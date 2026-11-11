@@ -7,14 +7,17 @@ import { renderHook, act } from '@testing-library/react';
 import { useThreads } from '../useThreads';
 
 // info 构造最小平台壳：记录调用通道与参数
-function createShell(threads: Array<{ id: string; title: string; updatedAt: number }>) {
+function createShell(
+  threads: Array<{ id: string; title: string; updatedAt: number }>,
+  messages: Array<{ role: 'user' | 'assistant'; content: string; id?: string; status?: 'failed' | 'aborted' }> = [],
+) {
   // info 通道调用记录
   const invoke = jest.fn(async (channel: string) => {
     if (channel === 'threads:listLightScoped' || channel === 'threads:listDetailsScoped') {
       return { ok: true, threads };
     }
     if (channel === 'threads:messages') {
-      return { ok: true, messages: [] };
+      return { ok: true, messages };
     }
     return { ok: true };
   });
@@ -95,5 +98,59 @@ describe('useThreads 显式作用域', () => {
       jest.useRealTimers();
       rafSpy.mockRestore();
     }
+  });
+
+  it('乐观消息与落库消息渲染字段一致时仍回填落库 id（中止轮可内联重发）', async () => {
+    const shell = createShell(
+      [{ id: 't1', title: '中止会话', updatedAt: 1 }],
+      [
+        { role: 'user', content: 'hi', id: 'msg-u1' },
+        { role: 'assistant', content: '已中止', id: 'msg-a1', status: 'aborted' },
+      ],
+    );
+    const { result } = renderHook(() => useThreads(asShell(shell), { scopeRoot: 'D:/yuna-ai/edge' }));
+    await act(async () => {
+      await result.current.refreshThreads();
+    });
+    act(() => {
+      result.current.setMessages([
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: '已中止', status: 'aborted' },
+      ]);
+      result.current.setMessagesThreadId('t1');
+    });
+
+    await act(async () => {
+      await result.current.loadMessages('t1');
+    });
+
+    expect(result.current.messages[0]?.id).toBe('msg-u1');
+    expect(result.current.messages[1]?.id).toBe('msg-a1');
+  });
+
+  it('保留本地终答时同步回填落库 id（不丢终答且恢复编辑锚点）', async () => {
+    const shell = createShell(
+      [{ id: 't1', title: '终答时序', updatedAt: 1 }],
+      [{ role: 'user', content: 'hi', id: 'msg-u1' }],
+    );
+    const { result } = renderHook(() => useThreads(asShell(shell), { scopeRoot: 'D:/yuna-ai/edge' }));
+    await act(async () => {
+      await result.current.refreshThreads();
+    });
+    act(() => {
+      result.current.setMessages([
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: '本地终答' },
+      ]);
+      result.current.setMessagesThreadId('t1');
+    });
+
+    await act(async () => {
+      await result.current.loadMessages('t1', undefined, { preserveTrailingFinal: true });
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[0]?.id).toBe('msg-u1');
+    expect(result.current.messages[1]?.content).toBe('本地终答');
   });
 });

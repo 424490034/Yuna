@@ -32,23 +32,14 @@ export interface PersonalityContent {
  * 使用 inode/mtime 缓存实现热加载：文件未变化时直接返回缓存，变化时重新读取
  */
 class PersonalityLoaderImpl {
-  /** IDENTITY.md 缓存 */
-  private identityCache: PersonalityCacheEntry | null = null;
-
-  /** SOUL.md 缓存 */
-  private soulCache: PersonalityCacheEntry | null = null;
-
-  /** AGENTS.md 缓存 */
-  private agentsCache: PersonalityCacheEntry | null = null;
-
-  /** USER.md 缓存 */
-  private userCache: PersonalityCacheEntry | null = null;
+  /** 文件路径 → 缓存条目（多人设目录按路径隔离） */
+  private readonly cache = new Map<string, PersonalityCacheEntry>();
 
   /** 读取单个文件（带缓存） */
   private async readFileWithCache(
     filePath: string,
-    cache: PersonalityCacheEntry | null,
   ): Promise<{ entry: PersonalityCacheEntry | null; content: string }> {
+    const cache = this.cache.get(filePath) ?? null;
     try {
       const stat = await fs.stat(filePath);
 
@@ -70,33 +61,32 @@ class PersonalityLoaderImpl {
         mtimeMs: stat.mtimeMs,
         size: stat.size,
       };
+      this.cache.set(filePath, entry);
       return { entry, content };
     } catch {
       /** 文件不存在或读取失败 */
+      this.cache.delete(filePath);
       return { entry: null, content: '' };
     }
   }
 
-  /** 加载所有性格文件（每轮对话调用，inode/mtime 缓存实现热加载） */
-  async load(): Promise<PersonalityContent> {
-    const identityPath = path.join(PERSONALITY_FOLDER_PATH, 'IDENTITY.md');
-    const soulPath = path.join(PERSONALITY_FOLDER_PATH, 'SOUL.md');
-    const agentsPath = path.join(PERSONALITY_FOLDER_PATH, 'AGENTS.md');
-    const userPath = path.join(PERSONALITY_FOLDER_PATH, 'USER.md');
+  /**
+   * 加载所有性格文件（每轮对话调用，inode/mtime 缓存实现热加载）
+   * @param root 人设根目录（缺省使用旧人格目录）
+   */
+  async load(root: string = PERSONALITY_FOLDER_PATH): Promise<PersonalityContent> {
+    const identityPath = path.join(root, 'IDENTITY.md');
+    const soulPath = path.join(root, 'SOUL.md');
+    const agentsPath = path.join(root, 'AGENTS.md');
+    const userPath = path.join(root, 'USER.md');
 
     const [identityResult, soulResult, agentsResult, userResult] =
       await Promise.all([
-        this.readFileWithCache(identityPath, this.identityCache),
-        this.readFileWithCache(soulPath, this.soulCache),
-        this.readFileWithCache(agentsPath, this.agentsCache),
-        this.readFileWithCache(userPath, this.userCache),
+        this.readFileWithCache(identityPath),
+        this.readFileWithCache(soulPath),
+        this.readFileWithCache(agentsPath),
+        this.readFileWithCache(userPath),
       ]);
-
-    /** 更新缓存 */
-    this.identityCache = identityResult.entry;
-    this.soulCache = soulResult.entry;
-    this.agentsCache = agentsResult.entry;
-    this.userCache = userResult.entry;
 
     return {
       identityMd: identityResult.content,
@@ -106,10 +96,13 @@ class PersonalityLoaderImpl {
     };
   }
 
-  /** 检查性格文件是否存在 */
-  async isAvailable(): Promise<boolean> {
+  /**
+   * 检查性格文件是否存在
+   * @param root 人设根目录（缺省使用旧人格目录）
+   */
+  async isAvailable(root: string = PERSONALITY_FOLDER_PATH): Promise<boolean> {
     try {
-      await fs.access(path.join(PERSONALITY_FOLDER_PATH, 'SOUL.md'));
+      await fs.access(path.join(root, 'SOUL.md'));
       return true;
     } catch {
       return false;
@@ -118,10 +111,7 @@ class PersonalityLoaderImpl {
 
   /** 清除缓存（部署后可调用，强制下次读取时重新加载） */
   clearCache(): void {
-    this.identityCache = null;
-    this.soulCache = null;
-    this.agentsCache = null;
-    this.userCache = null;
+    this.cache.clear();
   }
 }
 
@@ -133,8 +123,10 @@ export const PersonalityLoader = new PersonalityLoaderImpl();
  * 从 PERSONALITY_FOLDER_PATH 读取性格文件并拼装为 system prompt 片段
  * 文件不存在时返回空字符串，aiRuntime 将使用默认 prompt
  */
-export async function buildPersonalitySection(): Promise<string> {
-  const personality = await PersonalityLoader.load();
+export async function buildPersonalitySection(
+  root: string = PERSONALITY_FOLDER_PATH,
+): Promise<string> {
+  const personality = await PersonalityLoader.load(root);
 
   /** 性格文件全部为空时跳过注入 */
   if (

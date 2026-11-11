@@ -3,6 +3,7 @@ import {
 	type ChatMessage,
 	type ThreadInfo,
 	applyThreadRowsPreservingDetails,
+	adoptPersistedMessageIds,
 	chatMessagesListEqual,
 	mergeThreadDetailRows,
 	normalizeThreadRow,
@@ -135,7 +136,20 @@ function incomingMissesTrailingFinalAssistant(
 	if (typeof last.content === 'string' && last.content.trim() === '') {
 		return false;
 	}
-	return chatMessagesListEqual(prev.slice(0, -1), incoming);
+	return chatMessagesListEqual(prev.slice(0, -1), incoming, { ignoreId: true });
+}
+
+/**
+ * 保留本地消息时同步落库 id：乐观消息本身无 id，保留守卫若原样返回 prev，
+ * 内联重发会因缺少稳定锚点而无法编辑；此处仅回填前缀匹配项的 id。
+ */
+function keepPrevWithPersistedIds(
+	prev: { messages: ChatMessage[]; threadId: string | null },
+	incoming: ChatMessage[],
+	threadId: string,
+): { messages: ChatMessage[]; threadId: string | null } {
+	const messages = adoptPersistedMessageIds(prev.messages, incoming);
+	return messages === prev.messages ? prev : { messages, threadId };
 }
 
 /**
@@ -402,14 +416,14 @@ export function useThreads(
 									prev.threadId === id &&
 									incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
 								) {
-									return prev;
+									return keepPrevWithPersistedIds(prev, incoming, id);
 								}
 								// info 未落库失败轮守卫：发送失败保留的本地用户消息 + 失败气泡不被投影抹除
 								if (
 									prev.threadId === id &&
 									incomingMissesUnsentFailedRound(prev.messages, incoming)
 								) {
-									return prev;
+									return keepPrevWithPersistedIds(prev, incoming, id);
 								}
 								// info 终态终答守卫（仅 done 刷新携带 preserveTrailingFinal 时生效）：
 								// info incoming 缺本轮终答（落库时序旧转录）时保留 prev，防终答被覆盖为空白
@@ -418,7 +432,7 @@ export function useThreads(
 									opts?.preserveTrailingFinal &&
 									incomingMissesTrailingFinalAssistant(prev.messages, incoming)
 								) {
-									return prev;
+									return keepPrevWithPersistedIds(prev, incoming, id);
 								}
 								return { messages: incoming, threadId: id };
 							});

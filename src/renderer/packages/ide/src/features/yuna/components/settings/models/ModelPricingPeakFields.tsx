@@ -1,18 +1,21 @@
 /** 模型计价抽屉：单模型峰谷字段（模式 / 倍数 / 双套价 / 时段） */
 import { Button, Form, InputNumber, Select } from 'antd';
 import type { PeakMode } from '../../../../../../../../../main/utils/petDesktop/petSettings';
+import { priceCurrencySymbol, type PriceCurrency } from '../../../../../../../../../shared/ide/petPricing';
 import { useI18n } from '../../../i18n';
 
 type Props = {
 	/** 当前峰谷模式（Form.useWatch） */
 	peakMode: PeakMode;
+	/** 价目录入币种（双套价金额展示符号） */
+	currency: PriceCurrency;
 };
 
 /** 小时下拉选项（0-24） */
 const HOUR_OPTIONS = Array.from({ length: 25 }, (_, hour) => ({ value: hour, label: String(hour) }));
 
 /** 单模型峰谷字段 */
-export function ModelPricingPeakFields({ peakMode }: Props) {
+export function ModelPricingPeakFields({ peakMode, currency }: Props) {
 	const { t } = useI18n();
 	return (
 		<>
@@ -33,16 +36,16 @@ export function ModelPricingPeakFields({ peakMode }: Props) {
 			{peakMode === 'explicit' ? (
 				<div className="ref-price-pair-grid">
 					<Form.Item name="peakInput" label={t('settings.models.pricing.peakInput')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="peakOutput" label={t('settings.models.pricing.peakOutput')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="peakCacheRead" label={t('settings.models.pricing.peakCacheRead')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="peakCacheWrite" label={t('settings.models.pricing.peakCacheWrite')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 				</div>
 			) : null}

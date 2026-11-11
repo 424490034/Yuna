@@ -14,6 +14,7 @@ const entries: UserModelEntry[] = [
 
 /** 历史价目夹具 */
 const initial: PetModelPrice = {
+	currency: 'USD',
 	providerId: 'acct',
 	providerLabel: 'Acme',
 	modelId: 'gpt-x',
@@ -35,6 +36,7 @@ it('已有价目可映射到 provider + 模型目录并保留加价/峰谷', () 
 	expect(values.providerId).toBe('ocp-acct');
 	expect(values.modelEntryId).toBe('entry-1');
 	expect(values.crossProvider).toBe(false);
+	expect(values.currency).toBe('USD');
 	expect(values.markupMode).toBe('percent');
 	expect(values.markupValue).toBe(10);
 	expect(values.peakMode).toBe('multiplier');
@@ -50,11 +52,18 @@ it('提交时 provider 去 ocp-、模型取复合 id 最后一段', () => {
 	expect(price?.providerLabel).toBe('Acme');
 	expect(price?.modelLabel).toBe('GPT-X');
 	expect(price?.crossProvider).toBe(false);
+	expect(price?.currency).toBe('USD');
 	expect(price?.markupMode).toBe('percent');
 	expect(price?.markupValue).toBe(10);
 	expect(price?.peakMode).toBe('multiplier');
 	expect(price?.peakMultiplier).toBe(2);
 	expect(price?.peakHours).toEqual([{ start: 9, end: 12 }]);
+});
+
+it('价目币种可切换为人民币', () => {
+	const values = { ...buildFormValues(initial, providers, entries), currency: 'CNY' as const };
+	const price = buildPriceFromForm(values, initial, providers, entries);
+	expect(price?.currency).toBe('CNY');
 });
 
 it('显式峰谷只写入四个高峰桶', () => {

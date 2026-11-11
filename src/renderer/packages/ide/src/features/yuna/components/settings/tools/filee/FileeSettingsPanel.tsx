@@ -101,7 +101,12 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
       <FileeCleanCard
         enabled={settingsController.settings?.cleanEnabled === true}
         configured={settingsController.settings?.formatCleanConfigured === true}
-        modelId={settingsController.settings?.formatCleanModelId ?? ''}
+        modelLabel={
+          settingsController.settings?.formatCleanModelLabel ||
+          settingsController.settings?.formatCleanModelId ||
+          ''
+        }
+        inherited={settingsController.settings?.formatCleanInherited === true}
         saving={settingsController.saving}
         t={t}
         onToggle={handleToggleClean}

@@ -314,6 +314,7 @@ import type { AgentTurnFileChanges } from '../utils/agentTurnFileChanges';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
+import { useActivePersonaName } from '../hooks/useActivePersonaName';
 // info 编码 CLI ACP 菜单数据源与选择器合成（T20 入口接线）
 import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
 import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
@@ -747,6 +748,7 @@ function AppMainWorkspaceInner() {
     providerIdentityOverrides,
     providerProxyOverrides,
     globalProxy,
+    downloadProxy,
     hasSelectedModel,
     modelPickerItems,
     modelPillLabel,
@@ -777,6 +779,7 @@ function AppMainWorkspaceInner() {
     onChangeProviderIdentityOverride,
     onChangeProviderProxyOverride,
     onChangeGlobalProxy,
+    onChangeDownloadProxy,
     onChangeEditorSettings,
     onChangeTeamSettings,
     onChangeRoleModelSettings,
@@ -1189,7 +1192,9 @@ function AppMainWorkspaceInner() {
   /** 本轮联网搜索开关（+ 菜单切换；仅开启时随发送透传 webSearch=true） */
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   /** Composer 知识库多选状态（+ 菜单展开时拉列表；已选 id 随 chat:send 透传注入 system 上下文） */
-  const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
+	const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
+	/** 当前生效人设名称（+ 菜单悬浮展示，展开时懒加载） */
+	const activePersonaName = useActivePersonaName(shell, plusMenuOpen, currentId);
   /** 编码 CLI ACP 绑定表（T20 发送分流：threadId → binding；随 loadMessages 与选择回调维护） */
   const codeCliAcpBindingsRef = useRef<Record<string, import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding>>({});
   /** 编码 CLI ACP 启动在途标记（threadId → 取消句柄：模式行切换时标记取消，阻止启动成功后固化绑定复活） */
@@ -3738,6 +3743,11 @@ function AppMainWorkspaceInner() {
   );
   const handleOpenSettingsTools = useCallback(
     () => openSettingsPage('ecosystem'),
+    [openSettingsPage],
+  );
+  /** 打开人设设置页（+ 菜单人设入口跳转） */
+  const handleOpenSettingsPersona = useCallback(
+    () => openSettingsPage('persona'),
     [openSettingsPage],
   );
   const handleOpenAutoUpdate = useCallback(
@@ -9606,12 +9616,14 @@ function AppMainWorkspaceInner() {
       providerIdentityOverrides,
       providerProxyOverrides,
       globalProxy,
+      downloadProxy,
       onChangeProviderIdentityOverride,
       onChangeProviderProxyOverride,
       onChangeModelProviders,
       onChangeModelEntries,
       onChangeProviderIdentity,
       onChangeGlobalProxy,
+      onChangeDownloadProxy,
       onPickDefaultModel: (id) => void onPickDefaultModel(id),
       agentCustomization: mergedAgentCustomization,
       onChangeAgentCustomization: onChangeMergedAgentCustomization,
@@ -9667,12 +9679,14 @@ function AppMainWorkspaceInner() {
       providerIdentityOverrides,
       providerProxyOverrides,
       globalProxy,
+      downloadProxy,
       onChangeProviderIdentityOverride,
       onChangeProviderProxyOverride,
       onChangeModelProviders,
       onChangeModelEntries,
       onChangeProviderIdentity,
       onChangeGlobalProxy,
+      onChangeDownloadProxy,
       onPickDefaultModel,
       mergedAgentCustomization,
       onChangeMergedAgentCustomization,
@@ -10041,6 +10055,8 @@ function AppMainWorkspaceInner() {
             onOpenCodeCliSettings={handleOpenCodeCliSettings}
             // info 绑定态由「智能体+」行承载选中态（有会话时入口隐藏，无需高亮）
             acpActiveCliId={hasConversation ? null : (acpVisibleBound?.cliId ?? null)}
+            activePersonaName={activePersonaName}
+            onOpenPersonaSettings={handleOpenSettingsPersona}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}

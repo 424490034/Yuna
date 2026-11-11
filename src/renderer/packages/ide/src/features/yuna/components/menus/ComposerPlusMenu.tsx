@@ -175,6 +175,15 @@ function IconBook({ className }: { className?: string }) {
 	);
 }
 
+function IconPersona({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="12" cy="8" r="3.4" />
+			<path d="M5 20c0-3.4 3.1-6 7-6s7 2.6 7 6" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function IconChip({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -297,6 +306,10 @@ type Props = {
 	onOpenCodeCliSettings?: () => void;
 	// info 当前线程 ACP 绑定的 CLI id（非空 = 智能体+ 行高亮为当前模式，模式行取消高亮）
 	acpActiveCliId?: string | null;
+	// info 当前生效人设名称（+ 菜单悬浮展示）
+	activePersonaName?: string;
+	// info 打开人设设置页（传入时渲染人设入口）
+	onOpenPersonaSettings?: () => void;
 	// info 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body
 	container?: HTMLElement | null;
 };
@@ -330,6 +343,8 @@ export function ComposerPlusMenu({
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
 	acpActiveCliId,
+	activePersonaName,
+	onOpenPersonaSettings,
 	container,
 }: Props) {
 	const { t } = useI18n();
@@ -724,6 +739,29 @@ export function ComposerPlusMenu({
 					) : null}
 					<IconChevRight className="ref-plus-menu-chev" />
 				</button>
+				{onOpenPersonaSettings ? (
+					<button
+						type="button"
+						className="ref-plus-menu-row ref-plus-menu-row--sub"
+						role="menuitem"
+						title={
+							activePersonaName
+								? t('composer.plusPersonaCurrent', { name: activePersonaName })
+								: t('composer.plusPersona')
+						}
+						onMouseEnter={() => setSubmenu(null)}
+						onFocus={() => setSubmenu(null)}
+						onClick={() => {
+							onOpenPersonaSettings();
+							onClose();
+						}}
+					>
+						<span className="ref-plus-menu-ico">
+							<IconPersona />
+						</span>
+						<span className="ref-plus-menu-label">{t('composer.plusPersona')}</span>
+					</button>
+				) : null}
 			</div>
 
 			{submenuOpen && subLayout ? (

@@ -1,4 +1,5 @@
 import {
+	adoptPersistedMessageIds,
 	chatMessagesListEqual,
 	isAsideChatMessage,
 	isCompactionNoticeMessage,
@@ -78,6 +79,60 @@ describe('chatMessagesListEqual', () => {
 		const a = [makeMsg({ content: '1' }), makeMsg({ content: '2' })];
 		const b = [makeMsg({ content: '1' }), makeMsg({ content: '2', status: 'failed' })];
 		expect(chatMessagesListEqual(a, b)).toBe(false);
+	});
+
+	it('乐观消息无 id 与落库消息有 id 判不等（触发 id 回填刷新）', () => {
+		expect(
+			chatMessagesListEqual(
+				[makeMsg({ role: 'user', content: 'hi' })],
+				[makeMsg({ role: 'user', content: 'hi', id: 'msg-1-user' })],
+			),
+		).toBe(false);
+	});
+
+	it('两侧 id 不同判不等（分支/压缩后锚点必须更新）', () => {
+		expect(
+			chatMessagesListEqual(
+				[makeMsg({ role: 'user', id: 'msg-old-user' })],
+				[makeMsg({ role: 'user', id: 'msg-new-user' })],
+			),
+		).toBe(false);
+	});
+
+	it('ignoreId 时仅按渲染语义判等（终答保留守卫复用）', () => {
+		expect(
+			chatMessagesListEqual(
+				[makeMsg({ role: 'user', id: 'msg-old-user' })],
+				[makeMsg({ role: 'user', id: 'msg-new-user' })],
+				{ ignoreId: true },
+			),
+		).toBe(true);
+	});
+});
+
+describe('adoptPersistedMessageIds', () => {
+	it('前缀匹配时回填落库 id，并保留本地尾部消息', () => {
+		const prev = [
+			makeMsg({ role: 'user', content: 'hi' }),
+			makeMsg({ role: 'assistant', content: '本地终答' }),
+		];
+		const incoming = [makeMsg({ role: 'user', content: 'hi', id: 'msg-1-user' })];
+		const next = adoptPersistedMessageIds(prev, incoming);
+		expect(next).not.toBe(prev);
+		expect(next[0]?.id).toBe('msg-1-user');
+		expect(next[1]).toBe(prev[1]);
+		expect(next).toHaveLength(2);
+	});
+
+	it('无 id 可回填时返回原引用（避免无意义刷新）', () => {
+		const prev = [makeMsg({ role: 'user', content: 'hi' })];
+		expect(adoptPersistedMessageIds(prev, [makeMsg({ role: 'user', content: 'hi' })])).toBe(prev);
+	});
+
+	it('角色或正文不匹配时停止回填（防错锚定）', () => {
+		const prev = [makeMsg({ role: 'user', content: 'hi' })];
+		const incoming = [makeMsg({ role: 'user', content: 'hello', id: 'msg-1-user' })];
+		expect(adoptPersistedMessageIds(prev, incoming)).toBe(prev);
 	});
 });
 

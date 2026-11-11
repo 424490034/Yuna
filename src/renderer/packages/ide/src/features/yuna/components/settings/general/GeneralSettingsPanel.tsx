@@ -3,8 +3,7 @@
  */
 
 import { Suspense, lazy, useCallback, useState } from 'react';
-import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
-import type { GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
+import type { DownloadProxySettings, GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
 import type { AppColorMode, ThemeTransitionOrigin } from '../../../utils/colorMode';
 import type { AppAppearanceSettings } from '../../../utils/appearanceSettings';
 import type { AppLocale } from '../../../i18n';
@@ -56,10 +55,10 @@ export interface GeneralSettingsPanelProps {
 	globalProxy: GlobalProxySettings;
 	/** 代理设置变更 */
 	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
-	/** 工具能力设置 */
-	capabilitySettings: CapabilitySettings;
-	/** 能力设置变更 */
-	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
+	/** 本地下载代理设置 */
+	downloadProxy: DownloadProxySettings;
+	/** 本地下载代理设置变更 */
+	onChangeDownloadProxy: (next: DownloadProxySettings) => void;
 	/** 辅助角色模型设置 */
 	roleModelSettings: RoleModelSettings;
 	/** 角色模型设置变更 */
@@ -130,8 +129,8 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 					onChangeProviderIdentity={props.onChangeProviderIdentity}
 					globalProxy={props.globalProxy}
 					onChangeGlobalProxy={props.onChangeGlobalProxy}
-					capabilitySettings={props.capabilitySettings}
-					onChangeCapabilitySettings={props.onChangeCapabilitySettings}
+					downloadProxy={props.downloadProxy}
+					onChangeDownloadProxy={props.onChangeDownloadProxy}
 					roleModelSettings={props.roleModelSettings}
 					onChangeRoleModelSettings={props.onChangeRoleModelSettings}
 					modelEntries={props.modelEntries}

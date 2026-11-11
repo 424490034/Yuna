@@ -32,6 +32,7 @@ import {
   readAgentBehaviorState,
   writeAgentBehaviorState,
 } from './agentBehaviorSettingsCore';
+import { handlePersonaAction } from './personaRpc';
 import { aiLogger } from '../../../logger';
 
 export type IdeSettingsActionsReq = {
@@ -178,6 +179,11 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
   // info 调用方窗口身份：项目级配置按窗口生效根解析（窗口级工作区隔离）
   const yunaWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   const payload = (body.payload ?? {}) as Record<string, unknown>;
+
+  // info 多人设 action 统一分发（列表/增删改/启停/生效/文件/开关）
+  if (action.startsWith('settings:agentPersona')) {
+    return await handlePersonaAction(action, payload, yunaWinId);
+  }
 
   switch (action) {
     // info 模型发现：调 provider /models 接口（无 baseURL 时用协议默认端点）

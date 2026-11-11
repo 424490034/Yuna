@@ -156,7 +156,7 @@ beforeEach(() => {
 		},
 		promptTemplates: [],
 		// info 嵌入抽屉沿用全局能力开关；内置浏览器不可用，@Browser 一律按外置语义
-		capabilitySettings: { computerEnabled: true, browserEngine: 'builtin' },
+		capabilitySettings: { computerEnabled: true, browserEngine: 'builtin', externalBrowserMode: 'auto' },
 	} as unknown as ReturnType<typeof useAppShellSettings>);
 	mockedUseWorkspace.mockReturnValue({
 		workspace: null,

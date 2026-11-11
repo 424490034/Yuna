@@ -19,6 +19,8 @@ const darkPalette: YunaAntdPalette = {
   warning: '#facc15',
   error: '#f87171',
   onAccent: '#0b1116',
+  shadowCard: '0 20px 44px rgba(0, 0, 0, 0.26)',
+  shadowSoft: 'inset 0 1px 0 rgba(243, 247, 248, 0.03)',
   fontFamily: 'Test UI Font',
   fontFamilyCode: 'Test Code Font',
 };
@@ -38,6 +40,10 @@ describe('buildAntdThemeConfig', () => {
       colorTextTertiary: '#94a3af',
       colorTextQuaternary: '#657582',
       colorTextLightSolid: '#0b1116',
+      colorWhite: '#0b1116',
+      boxShadow: '0 20px 44px rgba(0, 0, 0, 0.26)',
+      boxShadowSecondary: '0 20px 44px rgba(0, 0, 0, 0.26)',
+      boxShadowTertiary: 'inset 0 1px 0 rgba(243, 247, 248, 0.03)',
       fontFamily: 'Test UI Font',
       fontFamilyCode: 'Test Code Font',
     });

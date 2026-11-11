@@ -26,6 +26,7 @@ import {
 } from '../protocol';
 
 import type { CapabilityToolHandler } from './capabilityToolTypes';
+import { ensureYunaBrowserRelay } from './browserRelayHost';
 import type { LspCapability } from './lspCapability';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
 
@@ -74,7 +75,12 @@ export interface WorkerFrameContext {
   /** 写出帧 */
   send: (frame: IdeToolWorkerToMainFrame) => void;
   /** 触碰会话（LRU 刷新 + 懒创建） */
-  touchSession: (sessionKey: string, cwd: string, model?: string) => WorkerSession;
+  touchSession: (
+    sessionKey: string,
+    cwd: string,
+    model?: string,
+    browserMode?: 'auto' | 'dedicated',
+  ) => WorkerSession;
   /** 取常驻工具实例 */
   getTool: (
     entry: { session: WorkerSession['session']; tools: Map<IdeToolName, IdeToolVendorTool> },
@@ -116,7 +122,7 @@ export function createFrameHandlers(context: WorkerFrameContext): {
       sendError(frame.id, 'UNKNOWN_TOOL', `未知工具: ${String(frame.tool)}`, false);
       return;
     }
-    const entry = context.touchSession(frame.sessionKey, frame.cwd, frame.model);
+    const entry = context.touchSession(frame.sessionKey, frame.cwd, frame.model, frame.browserMode);
     const controller = new AbortController();
     pending.set(frame.id, controller);
     try {
@@ -338,6 +344,15 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         break;
       case 'ping':
         context.send({ type: 'ok', id: frame.id, result: { pong: true, bunVersion: Bun.version } });
+        break;
+      case 'browser-relay-ensure':
+        void ensureYunaBrowserRelay()
+          .then((result) => {
+            context.send({ type: 'ok', id: frame.id, result });
+          })
+          .catch((error: unknown) => {
+            sendError(frame.id, 'TOOL_ERROR', `Browser Relay 启动失败: ${String(error)}`, false);
+          });
         break;
       case 'resolve-pending':
         void handleResolvePending(frame).catch((error: unknown) => {

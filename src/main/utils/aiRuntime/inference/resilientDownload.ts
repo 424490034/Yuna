@@ -658,7 +658,12 @@ export function workerResumableFetchFactory(): any {
   }
 
   // info 打开一次响应（自动带 Range），返回响应与上下文
-  async function openOnce(url: string, partPath: string, signal?: AbortSignal): Promise<{
+  async function openOnce(
+    url: string,
+    partPath: string,
+    signal: AbortSignal | undefined,
+    fetchImpl: (input: string, init?: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>,
+  ): Promise<{
     response: Response
     offset: number
     total?: number
@@ -686,7 +691,7 @@ export function workerResumableFetchFactory(): any {
       let offset = await fileSize(partPath)
       const headers: Record<string, string> = {}
       if (offset > 0) headers.Range = `bytes=${offset}-`
-      const response = await fetch(url, { headers, signal: controller.signal })
+      const response = await fetchImpl(url, { headers, signal: controller.signal })
       if (!response.ok) {
         const err = new Error(`HTTP ${response.status} for ${url}`)
         // info 非 5xx/408/429 视为该源不可用
@@ -711,7 +716,12 @@ export function workerResumableFetchFactory(): any {
   }
 
   // info 带重试地打开响应
-  async function openWithRetry(url: string, partPath: string, signal?: AbortSignal): Promise<{
+  async function openWithRetry(
+    url: string,
+    partPath: string,
+    signal: AbortSignal | undefined,
+    fetchImpl: (input: string, init?: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>,
+  ): Promise<{
     response: Response
     offset: number
     total?: number
@@ -723,7 +733,7 @@ export function workerResumableFetchFactory(): any {
     for (let attempt = 1; attempt <= POLICY.maxAttempts; attempt += 1) {
       try {
         // eslint-disable-next-line no-await-in-loop
-        return await openOnce(url, partPath, signal)
+        return await openOnce(url, partPath, signal, fetchImpl)
       } catch (error) {
         if (signal?.aborted) throw new Error('download cancelled')
         lastError = error
@@ -742,12 +752,21 @@ export function workerResumableFetchFactory(): any {
    * 响应体在内部自动重试并续传，调用方（transformers.js）无感
    * @param partDir 续传边车目录
    */
-  return function resumableFetch(partDir: string): (input: string | URL, init?: { signal?: AbortSignal }) => Promise<Response> {
+  return function resumableFetch(
+    partDir: string,
+    injectedFetch?: (input: string | URL, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>,
+  ): (input: string | URL, init?: { signal?: AbortSignal }) => Promise<Response> {
     const signalOf = (init?: { signal?: AbortSignal }): AbortSignal | undefined => init?.signal
+    // info 优先使用 Worker 注入的带代理 fetch（npm undici），否则回落全局 fetch
+    const requestFetch: (
+      input: string | URL,
+      init?: { headers?: Record<string, string>; signal?: AbortSignal },
+    ) => Promise<Response> =
+      typeof injectedFetch === 'function' ? injectedFetch : fetch
 
     return async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String(input)
-      if (!/^https?:/i.test(url)) return fetch(input, init)
+      if (!/^https?:/i.test(url)) return requestFetch(input, init)
 
       const signal = signalOf(init)
       const partPath = path.join(partDir, `${crypto.createHash('sha256').update(url).digest('hex')}.part`)
@@ -756,7 +775,7 @@ export function workerResumableFetchFactory(): any {
       return new Promise<Response>((resolve, reject) => {
         void (async () => {
           try {
-            const probe = await openWithRetry(url, partPath, signal)
+            const probe = await openWithRetry(url, partPath, signal, requestFetch)
             const headers: Record<string, string> = {}
             if (probe.total !== undefined) headers['content-length'] = String(probe.total)
             // info 一次性快照读取边车前缀：尚未开始 append，避免读到增长中的文件导致重复字节
@@ -822,7 +841,7 @@ export function workerResumableFetchFactory(): any {
                         if (attempt > POLICY.maxAttempts) throw error
                         // eslint-disable-next-line no-await-in-loop
                         await delay(backoff(attempt), signal)
-                        current = await openWithRetry(url, partPath, signal)
+                        current = await openWithRetry(url, partPath, signal, requestFetch)
                         offset = current.offset
                         total = current.total
                       }

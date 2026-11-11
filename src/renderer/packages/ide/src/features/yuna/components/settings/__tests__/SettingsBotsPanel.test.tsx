@@ -11,17 +11,31 @@ import type { UserModelEntry } from '../../../utils/modelCatalog';
 // info 扫码/日志/OneBot 区块为独立重组件，替换为可探测空壳（编辑器默认不打开，无需 mock 内联弹窗）
 jest.mock('../bots/WechatScanModal', () => ({ WechatScanModal: () => null }));
 jest.mock('../bots/BotChannelLogDialog', () => ({ BotChannelLogDialog: () => null }));
-jest.mock('../bots/OneBotConfigSection', () => ({ OneBotConfigSection: () => null }));
-jest.mock('../bots/OneBotRiskGateModal', () => ({ OneBotRiskGateModal: () => null }));
+jest.mock('../bots/OneBotConfigSection', () => ({
+  OneBotConfigSection: ({
+    riskAcknowledged,
+    onRequestRiskAck,
+  }: {
+    riskAcknowledged: boolean;
+    onRequestRiskAck: () => void;
+  }) => (
+    <div>
+      <span>{riskAcknowledged ? 'risk-ack-true' : 'risk-ack-false'}</span>
+      <button type="button" onClick={onRequestRiskAck}>
+        请求风险确认
+      </button>
+    </div>
+  ),
+}));
+jest.mock('../bots/OneBotRiskGateModal', () => ({
+  OneBotRiskGateModal: ({ open, onOk }: { open: boolean; onOk: () => void }) =>
+    open ? (
+      <button type="button" onClick={onOk}>
+        确认风险
+      </button>
+    ) : null,
+}));
 jest.mock('../../common/VoidSelect', () => ({ VoidSelect: () => null }));
-
-// info 请求 Hook：OneBot 风险门槛拉取
-jest.mock(
-  '../../../../../hooks/useRequest',
-  () => ({
-    useRequest: () => [{ data: undefined, loading: false }, jest.fn()] as const,
-  }),
-);
 
 /** 构造 shell mock */
 function makeShell(invoke: jest.Mock): NonNullable<Window['yunaShell']> {
@@ -118,6 +132,39 @@ describe('SettingsBotsPanel', () => {
     const next = onChange.mock.calls[0][0] as BotIntegrationConfig[];
     expect(next).toHaveLength(1);
     expect(next[0].id).toBe('bot-2');
+  });
+
+  it('每次打开 QQ 配置都会重置 OneBot 风险确认', () => {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+    const { onChange } = baseProps();
+    render(
+      <I18nProvider>
+        <SettingsBotsPanel
+          value={[]}
+          onChange={onChange}
+          modelEntries={[]}
+          shell={null}
+        />
+      </I18nProvider>,
+    );
+    const openQqEditor = () => {
+      const card = screen.getAllByRole('button').find((button) =>
+        button.textContent?.includes('QQ'),
+      );
+      expect(card).toBeDefined();
+      fireEvent.click(card as HTMLElement);
+    };
+    openQqEditor();
+    expect(screen.getByText('risk-ack-false')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('请求风险确认'));
+    fireEvent.click(screen.getByText('确认风险'));
+    expect(screen.getByText('risk-ack-true')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('取消'));
+    openQqEditor();
+    expect(screen.getByText('risk-ack-false')).toBeInTheDocument();
+    root.remove();
   });
 
   it('连接测试在无 shell 时被禁用', () => {

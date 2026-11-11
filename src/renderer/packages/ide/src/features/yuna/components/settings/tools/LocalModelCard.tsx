@@ -189,6 +189,12 @@ export function LocalModelCard(props: LocalModelCardProps) {
         </div>
       ) : null}
 
+      {status === 'error' && progressInfo?.error ? (
+        <p className="ref-local-model-error" title={progressInfo.error}>
+          {progressInfo.error}
+        </p>
+      ) : null}
+
       {online ? (
         <div className="ref-local-model-online">
           <CloudDownloadOutlined />

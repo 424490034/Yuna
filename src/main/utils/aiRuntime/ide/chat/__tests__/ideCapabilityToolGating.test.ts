@@ -63,6 +63,7 @@ jest.mock('ai', () => ({
 // info 能力设置读取可控（门控判定的唯一输入）
 const mockCapabilitySettings = {
   browserEngine: 'builtin' as 'builtin' | 'external',
+  externalBrowserMode: 'auto' as 'auto' | 'dedicated',
   computerEnabled: false,
 };
 jest.mock('../../settings/capabilitySettingsCore', () => ({

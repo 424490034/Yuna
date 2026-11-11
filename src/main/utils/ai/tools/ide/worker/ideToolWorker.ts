@@ -10,6 +10,7 @@ import { parentPort } from 'node:worker_threads';
 
 import { VERSION } from '@oh-my-pi/pi-coding-agent';
 import {
+  declareWorkerHostEntry,
   installWorkerInbox,
   isWorkerHostSelector,
 } from '@oh-my-pi/pi-utils/worker-host';
@@ -30,18 +31,44 @@ const TAB_WORKER_SELECTOR = '__omp_worker_tab';
 /** 上游电脑操作 worker 选择器（与上游 CLI 派发同构） */
 const COMPUTER_WORKER_SELECTOR = '__omp_worker_computer';
 
+/** 上游 daemon broker 选择器（浏览器共享 profile / 跨进程存活依赖） */
+const DAEMON_BROKER_SELECTOR = '__omp_worker_daemon_broker';
+
+/** 上游 browser-relay 子命令（broker 以非 worker 选择器形式拉起） */
+const BROWSER_RELAY_ARG = 'browser-relay';
+
+/** 默认 relay 端口（与 OMP relay 默认值一致） */
+const DEFAULT_BROWSER_RELAY_PORT = 9224;
+
 /**
  * 以 argv 选择器派发到上游独立 worker 模块。
  * 返回 true 表示本进程已作为该 worker 启动（调用方须停止 IDE worker 主流程）。
  */
 async function dispatchWorkerSelector(): Promise<boolean> {
   const selector = Bun.argv.find((value) => isWorkerHostSelector(value));
-  if (!selector) {
+  const relayIndex = Bun.argv.indexOf(BROWSER_RELAY_ARG);
+  if (!selector && relayIndex < 0) {
     return false;
   }
   // info 父进程可能在 worker handler 绑定前已同步投递 init：先装缓冲收件箱再动态导入 worker 模块
   if (parentPort) {
     installWorkerInbox(parentPort);
+  }
+  if (relayIndex >= 0) {
+    const portIndex = Bun.argv.indexOf('--port', relayIndex + 1);
+    const parsedPort = portIndex >= 0 ? Number(Bun.argv[portIndex + 1]) : NaN;
+    const port =
+      Number.isInteger(parsedPort) && parsedPort > 0
+        ? parsedPort
+        : DEFAULT_BROWSER_RELAY_PORT;
+    const { runBrowserRelayCommand } = await import(
+      '@oh-my-pi/pi-coding-agent/cli/browser-relay-cli'
+    );
+    process.stderr.write(
+      `[ide-tool-worker][dispatch] browser-relay 启动 (port=${port})\n`,
+    );
+    await runBrowserRelayCommand({ action: 'serve', port, group: true });
+    return true;
   }
   process.stderr.write(`[ide-tool-worker][dispatch] 派发到 ${selector}\n`);
   if (selector === TAB_WORKER_SELECTOR) {
@@ -55,6 +82,14 @@ async function dispatchWorkerSelector(): Promise<boolean> {
     );
     startComputerWorker();
     process.stderr.write('[ide-tool-worker][dispatch] 电脑操作 worker 已启动\n');
+    return true;
+  }
+  if (selector === DAEMON_BROKER_SELECTOR) {
+    const { startDaemonBrokerFromEnvironment } = await import(
+      '@oh-my-pi/pi-coding-agent/launch/broker'
+    );
+    process.stderr.write('[ide-tool-worker][dispatch] daemon broker 启动\n');
+    await startDaemonBrokerFromEnvironment();
     return true;
   }
   return false;
@@ -99,9 +134,11 @@ async function main(): Promise<void> {
 const runtime = createWorkerRuntime(send, readLspOverridesFromEnv);
 
 // info 入口自调度：命中选择器时本进程即该 worker（不启动 IDE worker 主流程）
-// info 不声明 worker 宿主入口（workerHostEntry）：置位该标志会让浏览器切到需要 daemon
-// info broker 的共享浏览器路径，而 IDE 是无 broker 的嵌入式宿主（上游为这类宿主保留
-// info 进程内自起路径）；电脑操作 worker 由自建工厂以本入口直接拉起，不依赖该标志
+// info 声明 worker 宿主入口：浏览器共享 daemon / relay 依赖上游 spawn 点重入本入口
+if (import.meta.main) {
+  declareWorkerHostEntry();
+}
+
 const dispatched = await dispatchWorkerSelector();
 
 if (!dispatched) {

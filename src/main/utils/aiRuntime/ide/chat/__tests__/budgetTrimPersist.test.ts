@@ -48,11 +48,20 @@ jest.mock('../subAgentCore', () => ({
 jest.mock('ai', () => ({
   ...jest.requireActual('ai'),
   streamText: jest.fn(),
-  generateText: jest.fn(async () => ({ text: '测试摘要内容' })),
+  generateText: jest.fn(async () => ({
+    content: [
+      {
+        type: 'text',
+        text: '测试摘要内容：保留任务目标、关键决策、已修改文件与待办事项。'.repeat(3),
+      },
+    ],
+  })),
 }));
 
 import {
   BUDGET_PERSIST_MIN_EXCESS_RATIO,
+  buildHistorySummaryInstruction,
+  buildNativeCompactionInstructions,
   compactHistoryForSend,
   computeCompactTokenLimit,
   computeHistoryToolResultBudgetTokens,
@@ -437,6 +446,178 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     expect(overridden.level).not.toBe('none');
     // info 覆盖阈值确实改写了发送副本（与输入非同引用；持久化字段由集成用例覆盖）
     expect(overridden.items).not.toBe(longHistory);
+  });
+
+  /** 构造手动压缩历史：超过保留窗口但远低于压缩阈值 */
+  function manualHistory(): Array<{ role: 'user' | 'assistant'; content: string }> {
+    return Array.from({ length: 12 }, (_, index) => ({
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      content: 'x'.repeat(8_000),
+    }));
+  }
+
+  it('force 手动压缩在阈值内仍执行，不回传 skipReason', async () => {
+    const compacted = await compactHistoryForModelSend(
+      manualHistory(),
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+    );
+    expect(compacted.level).not.toBe('none');
+    expect(compacted.skipReason).toBeUndefined();
+  });
+
+  it('短会话手动压缩回传 no-compactable-range', async () => {
+    const compacted = await compactHistoryForModelSend(
+      [
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好！' },
+      ],
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+    );
+    expect(compacted.level).toBe('none');
+    expect(compacted.skipReason).toBe('no-compactable-range');
+  });
+
+  it('空历史手动压缩回传 no-messages', async () => {
+    const compacted = await compactHistoryForModelSend(
+      [],
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+    );
+    expect(compacted.skipReason).toBe('no-messages');
+  });
+
+  it('显式 snapcompact 但模型无视觉能力回传 mode-unavailable', async () => {
+    const compacted = await compactHistoryForModelSend(
+      manualHistory(),
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['snapcompact'],
+    );
+    expect(compacted.level).toBe('none');
+    expect(compacted.skipReason).toBe('mode-unavailable');
+  });
+
+  it('focus 指令注入摘要指令并跳过旧摘要复用', async () => {
+    const compacted = await compactHistoryForModelSend(
+      manualHistory(),
+      summaryConfig,
+      CONTEXT_WINDOW,
+      { lastSummary: '旧摘要', summarizedUpTo: 1 },
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['soft'],
+      '保留接口设计',
+    );
+    expect(compacted.level).toBe('summary');
+    expect(compacted.retainedFrom).toBeDefined();
+  });
+
+  it('buildHistorySummaryInstruction 将 focus 追加在对话正文之后', () => {
+    const instruction = buildHistorySummaryInstruction({
+      conversation: '<conversation>历史正文</conversation>',
+      memoryContext: '记忆上下文',
+      focus: '保留接口设计',
+    });
+    expect(instruction).toContain('[记忆上下文]');
+    expect(instruction).toContain('历史正文');
+    expect(instruction).toContain('[压缩重点]\n保留接口设计');
+    expect(instruction.indexOf('[压缩重点]')).toBeGreaterThan(
+      instruction.indexOf('历史正文'),
+    );
+  });
+
+  it('buildNativeCompactionInstructions 保留基础摘要指令并追加 focus', () => {
+    const instruction = buildNativeCompactionInstructions({
+      basePrompt: '基础摘要指令',
+      memoryContext: '记忆上下文',
+      focus: '保留接口设计',
+    });
+    expect(instruction).toContain('基础摘要指令');
+    expect(instruction).toContain('[记忆上下文]\n记忆上下文');
+    expect(instruction).toContain('Additional focus: 保留接口设计');
+    expect(instruction?.indexOf('基础摘要指令')).toBeLessThan(
+      instruction?.indexOf('Additional focus:') ?? -1,
+    );
+  });
+
+  it('buildNativeCompactionInstructions 无额外指令时保持 API 默认', () => {
+    expect(
+      buildNativeCompactionInstructions({ basePrompt: '基础摘要指令' }),
+    ).toBeUndefined();
+  });
+
+  it('普通 /compact 配置只有 handoff 时回传 no-manual-method', async () => {
+    const compacted = await compactHistoryForModelSend(
+      manualHistory(),
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['handoff'],
+    );
+    expect(compacted.level).toBe('none');
+    expect(compacted.skipReason).toBe('no-manual-method');
+  });
+
+  it('remote-only 方法失败时回传 method-failed，不退化为丢条 fallback', async () => {
+    delete process.env.YUAN_NATIVE_COMPACTION;
+    const compacted = await compactHistoryForModelSend(
+      manualHistory(),
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['remote'],
+    );
+    expect(compacted.level).toBe('none');
+    expect(compacted.skipReason).toBe('method-failed');
+    expect(compacted.retainedFrom).toBeUndefined();
   });
 });
 

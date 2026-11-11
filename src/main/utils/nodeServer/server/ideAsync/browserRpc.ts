@@ -20,6 +20,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'agents',
   'search',
   'ecosystem',
+  'externalCalls',
   'tools',
   'diagnostics',
   'scheduler',

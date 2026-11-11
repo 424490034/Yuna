@@ -25,6 +25,7 @@ describe('capabilitySettingsCore', () => {
     clearStoredRoot();
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
+      externalBrowserMode: 'auto',
       computerEnabled: false,
     });
   });
@@ -45,6 +46,7 @@ describe('capabilitySettingsCore', () => {
     writeStoredRoot({ capabilities: { browserEngine: 'remote', computerEnabled: 'yes' } });
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
+      externalBrowserMode: 'auto',
       computerEnabled: false,
     });
   });
@@ -53,6 +55,7 @@ describe('capabilitySettingsCore', () => {
     writeStoredRoot('broken');
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
+      externalBrowserMode: 'auto',
       computerEnabled: false,
     });
   });

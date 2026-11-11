@@ -80,11 +80,18 @@ export function useLocalModels(
     [],
   );
 
-  /** 查询单个模型状态 */
+  /** 状态查询串行队列：共享 useRequest 实例并发会互相取消，必须排队执行 */
+  const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  /** 查询单个模型状态（入队串行执行） */
   const refreshStatus = useCallback(
-    async (query: LocalModelQuery): Promise<void> => {
-      const result = await queryStatus({ data: query });
-      if (result?.data) applySnapshot(query.kind, result.data);
+    (query: LocalModelQuery): Promise<void> => {
+      const run = statusQueueRef.current.then(async () => {
+        const result = await queryStatus({ data: query });
+        if (result?.data) applySnapshot(query.kind, result.data);
+      });
+      statusQueueRef.current = run.catch(() => undefined);
+      return run;
     },
     [applySnapshot, queryStatus],
   );
@@ -127,14 +134,15 @@ export function useLocalModels(
       ...(shell ? [] : [{ kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL }]),
     ];
     const loadAll = async (): Promise<void> => {
-      // info 并行查询四个模型状态：串行会显著拉长首次打开面板的等待
-      await Promise.all(
-        queries.map((query) =>
-          refreshRef.current(query).catch(() => {
-            // info 初始化失败等待后续操作重新获取
-          }),
-        ),
-      );
+      // info 串行查询：共享 useRequest 实例并发请求会互相取消，导致已下载模型被误判为未下载
+      for (const query of queries) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await refreshRef.current(query);
+        } catch {
+          // info 单个模型初始化失败不影响其余模型，等待后续操作重新获取
+        }
+      }
     };
     void loadAll();
   }, [shell]);
@@ -179,13 +187,29 @@ export function useLocalModels(
   /** 下载中按固定间隔轮询状态，全部结束后自动停止 */
   useEffect(() => {
     if (downloadingKinds.size === 0) return;
-    const timer = window.setInterval(() => {
-      const { sttTier: tier, ttsModel: model } = voiceRef.current;
-      /** Edge 在线模型不参与本地状态查询 */
-      const localModel = model === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : model;
-      for (const kind of downloadingKinds) {
-        refreshRef.current(buildQuery(kind, tier, localModel)).catch(() => undefined);
+    // info 串行轮询：共享 useRequest 实例并发请求会互相取消，导致进度/状态错乱
+    let polling = false;
+    const tick = async (): Promise<void> => {
+      if (polling) return;
+      polling = true;
+      try {
+        const { sttTier: tier, ttsModel: model } = voiceRef.current;
+        /** Edge 在线模型不参与本地状态查询 */
+        const localModel = model === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : model;
+        for (const kind of downloadingKinds) {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await refreshRef.current(buildQuery(kind, tier, localModel));
+          } catch {
+            // info 单个模型轮询失败不影响其余模型
+          }
+        }
+      } finally {
+        polling = false;
       }
+    };
+    const timer = window.setInterval(() => {
+      void tick();
     }, STATUS_POLL_INTERVAL);
     return () => window.clearInterval(timer);
   }, [downloadingKinds, ttsModel, sttTier]);

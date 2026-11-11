@@ -31,6 +31,7 @@ import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
 import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
+import { scheduleBrowserRelayAutoConnect } from './utils/aiRuntime/ide/browser/browserRelayBoot';
 import { bootstrapLanguageSupport } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
 import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
@@ -381,6 +382,8 @@ if (!gotTheLock) {
     // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
     // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
     openIdeWinForWorkspaceFileArgv(process.argv);
+    // info 常用浏览器自动连接：延迟后台执行，不阻塞主窗口与 IDE 初始化
+    scheduleBrowserRelayAutoConnect();
   });
 }
 

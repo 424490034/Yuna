@@ -49,6 +49,8 @@ export interface LocalModelStatusPayload {
   attempt?: number;
   /** 是否登记了外部目录 */
   external?: boolean;
+  /** 最近一次下载失败原因 */
+  error?: string;
 }
 
 /** 删除本地模型响应 */

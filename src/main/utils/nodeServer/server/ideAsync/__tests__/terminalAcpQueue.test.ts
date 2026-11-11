@@ -101,15 +101,15 @@ describe('队列 → ACP', () => {
 });
 
 describe('ACP 回合中的并发写入口守卫', () => {
-  it('/compact 被拦截（不修改历史/JSONL）', async () => {
+  it('/compact 消息不足时回显 no-messages 且不打断 ACP', async () => {
     await startAcpTurn();
     (isIdeChatRunning as jest.Mock).mockReturnValue(false);
     await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/compact' }]));
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(lastMessageContent(threadId)).toContain('/compact');
+    expect(lastMessageContent(threadId)).toContain('消息太少');
     expect(isTerminalAcpTurnActive(threadId)).toBe(true);
-    // info 压缩 LLM 未被调用（内层守卫命中）
+    // info 压缩 LLM 未被调用（消息不足前置门禁命中）
     expect(compactHistoryForModelSend).not.toHaveBeenCalled();
   });
 

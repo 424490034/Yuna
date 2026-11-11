@@ -48,7 +48,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   {
     id: 'agent.costGate',
     type: 'record',
-    default: { sessionBudgetUsd: 0, dailyBudgetUsd: 0 },
+    default: { currency: 'USD', sessionBudget: 0, dailyBudget: 0 },
     description: '成本闸预算（美元）',
   },
   // info blob 内容寻址外置（缺省关闭；关闭时持久化载荷行为与既有链路一致）
@@ -80,6 +80,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
   // info 工具能力（浏览器引擎 + 电脑操作开关）
   { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
+  { id: 'capabilities.externalBrowserMode', type: 'enum', default: 'auto', enumValues: ['auto', 'dedicated'], description: '外置浏览器登录态策略' },
   { id: 'capabilities.computerEnabled', type: 'boolean', default: false, description: '电脑操作开关' },
   // info TTS 朗读（/speak 与系统朗读宿主共享解析；voice/rate 未设置时回落环境变量）
   { id: 'tts.voice', type: 'string', default: '', description: '朗读音色' },

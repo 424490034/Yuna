@@ -27,6 +27,10 @@ describe('resolveBuiltinSlashCommand', () => {
       args: ['json'],
     });
     expect(resolveBuiltinSlashCommand('/compact  ')).toEqual({ name: 'compact', args: [] });
+    expect(resolveBuiltinSlashCommand('/compact soft 保留接口')).toEqual({
+      name: 'compact',
+      args: ['soft', '保留接口'],
+    });
   });
 
   it('非内置命令返回 null', () => {

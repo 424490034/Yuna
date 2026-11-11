@@ -23,6 +23,7 @@ import {
   focusYunaWindowById,
   createAsyncEditorWindow,
   resolveYunaWindowHostId,
+  broadcastToYunaWindows,
 } from '../../../routerWin/ide/yunaAppWindow';
 import { getSoftwareInfo } from '../../utils/getAppToolPath';
 import {
@@ -1356,6 +1357,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         });
       }
       writeSnapshot(snapshot);
+      // info 参考项目新增后广播：其它窗口（如 editor 窗口）据此刷新资源管理器根清单
+      broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
       return { ok: true, folder: buildFolder('reference', abs) };
     }
 
@@ -1405,6 +1408,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           refPaths: next,
         });
       }
+      // info 参考项目移除后广播：其它窗口（如 editor 窗口）据此刷新资源管理器根清单
+      broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
       return { ok: true };
     }
 

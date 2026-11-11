@@ -4,17 +4,31 @@
  */
 
 import {
-	isStructuredAssistantMessage,
-	parseAgentAssistantPayload,
-	parseAgentAssistantPayloadRepaired,
+  isStructuredAssistantMessage,
+  parseAgentAssistantPayload,
+  parseAgentAssistantPayloadRepaired,
 } from './structuredAssistantCore';
+
+/** 手动压缩无操作原因 */
+export type CompactionNoOpReason =
+  | 'no-messages'
+  | 'no-compactable-range'
+  | 'already-compacted'
+  | 'summary-unavailable'
+  | 'invalid-range'
+  | 'rewrite-failed'
+  | 'mode-unavailable'
+  | 'no-manual-method'
+  | 'method-failed'
+  | 'compaction-in-progress'
+  | 'running';
 
 /**
  * 判定文本是否为 /compact 命令：
  * 仅允许「/compact」或其后跟随空白，防误匹配 /compaction、/compact-x 等派生词
  */
 export function isCompactCommandText(text: string): boolean {
-  return /^\/compact$/.test(text.trim());
+  return /^\/compact(?:\s|$)/.test(text.trim());
 }
 
 /**
@@ -230,7 +244,10 @@ export function hasCompactableRealMessages<T extends { role: 'user' | 'assistant
 }
 
 /** 判定消息是否为压缩卡形状（role=user 且 meta.compaction 存在；与渲染层判定同构） */
-function isCompactionNoticeShape(message: { role: 'user' | 'assistant'; meta?: unknown }): boolean {
+export function isCompactionNoticeShape(message: {
+  role: 'user' | 'assistant';
+  meta?: unknown;
+}): boolean {
   if (message.role !== 'user') {
     return false;
   }
@@ -240,4 +257,93 @@ function isCompactionNoticeShape(message: { role: 'user' | 'assistant'; meta?: u
   }
   const compaction = (meta as { compaction?: unknown }).compaction;
   return compaction !== null && compaction !== undefined;
+}
+
+/** 判定消息是否为 /compact 命令原文（用于手动压缩前置消息数统计） */
+export function isCompactCommandMessage(message: {
+  role: 'user' | 'assistant';
+  content: string;
+}): boolean {
+  return message.role === 'user' && /^\/compact(?:\s|$)/.test(message.content.trim());
+}
+
+/** 统计可参与手动压缩判定的真实对话消息数（排除压缩卡与 /compact 命令原文） */
+export function countCompactableConversationMessages(
+  messages: readonly { role: 'user' | 'assistant'; content: string; meta?: unknown }[],
+): number {
+  return messages.filter((message) => {
+    const meta = message.meta as { compactCommand?: unknown } | undefined;
+    return (
+      meta?.compactCommand !== true &&
+      !isCompactionNoticeShape(message) &&
+      !isCompactCommandMessage(message)
+    );
+  }).length;
+}
+
+/**
+ * 判定上次压缩后是否没有新增消息：压缩卡固定在首位，卡片记录的 keptCount 即尾部消息数。
+ * 分隔线与命令结果会追加在压缩卡之后，统计时需排除这些控制消息；真实消息数等于
+ * keptCount 时，说明压缩后未产生任何新对话。
+ */
+export function hasNoMessagesSinceCompaction(
+  messages: readonly { role: 'user' | 'assistant'; content?: string; meta?: unknown }[],
+): boolean {
+  const first = messages[0];
+  if (!first || !isCompactionNoticeShape(first)) {
+    return false;
+  }
+  const compaction = (first.meta as { compaction?: { keptCount?: unknown } }).compaction;
+  const keptCount = compaction?.keptCount;
+  if (
+    typeof keptCount !== 'number' ||
+    !Number.isInteger(keptCount) ||
+    keptCount < 0
+  ) {
+    return false;
+  }
+  const realMessageCount = messages.filter((message) => {
+    const meta = message.meta as
+      | { compactCommand?: unknown; compactionDivider?: unknown }
+      | undefined;
+    if (meta?.compactCommand === true || meta?.compactionDivider != null) {
+      return false;
+    }
+    if (isCompactionNoticeShape(message)) {
+      return false;
+    }
+    return !(
+      typeof message.content === 'string' &&
+      isCompactCommandMessage({ role: message.role, content: message.content })
+    );
+  }).length;
+  return realMessageCount === keptCount;
+}
+
+/** 把无操作原因映射为用户可读文案 */
+export function resolveCompactionNoOpMessage(reason: CompactionNoOpReason): string {
+  switch (reason) {
+    case 'no-messages':
+      return '当前会话没有可压缩内容（消息太少）';
+    case 'no-compactable-range':
+      return '当前会话没有可压缩区间（历史都在保留窗口内）';
+    case 'already-compacted':
+      return '当前会话已压缩，暂无可压缩增量';
+    case 'summary-unavailable':
+      return '压缩摘要生成失败，未改写历史';
+    case 'invalid-range':
+      return '压缩区间无效，未改写历史';
+    case 'rewrite-failed':
+      return '压缩历史重写失败';
+    case 'mode-unavailable':
+      return '当前模型不支持所选压缩模式';
+    case 'no-manual-method':
+      return '当前配置没有可手动执行的压缩方法';
+    case 'method-failed':
+      return '所选压缩模式执行失败，未改写历史';
+    case 'compaction-in-progress':
+      return '当前会话正在压缩，请稍后重试';
+    case 'running':
+      return '当前会话正在运行，请稍后重试 /compact';
+  }
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { HourBucket, DayBucket } from '../../../../../../main/utils/petDesktop/petUsageCost';
+import type { PriceCurrency } from '../../../../../../main/utils/petDesktop/petSettings';
 import { Theme } from '../../../../consts/theme';
 import { YunaScope } from '../../../ai/yunaScope/YunaScope';
 import { formatCost, formatTokens, formatHourLabel, formatDayLabel } from './utils/usageFormat';
@@ -159,14 +160,16 @@ const LegendLine = styled.i`
 
 /** 看板入参 */
 export type UsageBoardProps = {
+  /** 报表币种（全局统计币种） */
+  currency: PriceCurrency;
   /** 小时桶（近 24 小时） */
   hours: HourBucket[];
   /** 日桶（近 7 天） */
   days: DayBucket[];
   /** 近 24 小时汇总 */
-  recent24h: { total: number; tokens: number; turns: number };
+  recent24h: { total: number; tokens: number; turns: number; currency: PriceCurrency };
   /** 今日汇总 */
-  today: { total: number; tokens: number; turns: number };
+  today: { total: number; tokens: number; turns: number; currency: PriceCurrency };
   /** 缓存命中率（null=无数据） */
   cacheHitRate: number | null;
   /** 铺放坐标（主进程规划：窗口内左上角） */
@@ -195,6 +198,7 @@ type BucketLike = {
 
 /** 三桶堆叠柱状看板（小时/日切换 + 花费/token 指标；铺放坐标由主进程规划） */
 export const UsageBoard: React.FC<UsageBoardProps> = ({
+  currency,
   hours,
   days,
   recent24h,
@@ -240,7 +244,8 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   );
 
   /** 数值格式化（按指标） */
-  const fmt = (v: number): string => (metric === 'cost' ? formatCost(v) : formatTokens(v));
+  const fmt = (v: number): string =>
+    metric === 'cost' ? formatCost(v, currency) : formatTokens(v);
 
   /** 柱高比例（堆叠总高） */
   const barTotal = (b: BucketLike): number =>
@@ -292,11 +297,11 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
       <SummaryRow data-board-info>
         <SummaryCell>
           <SummaryLabel>近 24 小时</SummaryLabel>
-          <SummaryValue>{formatCost(recent24h.total)}</SummaryValue>
+          <SummaryValue>{formatCost(recent24h.total, currency)}</SummaryValue>
         </SummaryCell>
         <SummaryCell>
           <SummaryLabel>今日</SummaryLabel>
-          <SummaryValue>{formatCost(today.total)}</SummaryValue>
+          <SummaryValue>{formatCost(today.total, currency)}</SummaryValue>
         </SummaryCell>
         <SummaryCell>
           <SummaryLabel>近 24h tokens</SummaryLabel>

@@ -69,6 +69,8 @@ export class IdeToolWorkerClient {
   private starting: Promise<void> | null = null;
   /** ready 握手完成标记 */
   private readyDone = false;
+  /** 最近一次 ready 帧携带的引擎版本 */
+  private engineVersion = '';
   /** ready 握手 resolve（start 期间挂起） */
   private readyResolve: (() => void) | null = null;
   /** ready 握手 reject（start 期间挂起） */
@@ -123,6 +125,7 @@ export class IdeToolWorkerClient {
         sessionKey: input.sessionKey,
         cwd: input.cwd,
         model: input.model,
+        browserMode: input.browserMode,
         tool: input.tool,
         params: input.params,
       }),
@@ -181,6 +184,22 @@ export class IdeToolWorkerClient {
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
     return result as { pong: boolean; bunVersion: string };
+  }
+
+  /** 确保 Yuna Browser Relay 已启动并返回连接状态 */
+  async ensureBrowserRelay(): Promise<{ running: boolean; connected: boolean }> {
+    await this.ensureReady();
+    const result = await this.sendRequest(
+      (id) => ({ op: 'browser-relay-ensure', id }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+    return result as { running: boolean; connected: boolean };
+  }
+
+  /** 取 IDE worker 引擎版本（扩展版本戳依赖） */
+  async getEngineVersion(): Promise<string> {
+    await this.ensureReady();
+    return this.engineVersion;
   }
 
   /** 应用/丢弃暂存预览（ast_edit 等工具的 xd://resolve / xd://reject 决议） */
@@ -309,6 +328,7 @@ export class IdeToolWorkerClient {
     switch (frame.type) {
       case 'ready':
         this.readyDone = true;
+        this.engineVersion = frame.ideToolVersion;
         this.log('info', `IDE worker 就绪 (IDE=${frame.ideToolVersion}, tools=${frame.tools.length})`);
         this.readyResolve?.();
         this.readyResolve = null;

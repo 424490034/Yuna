@@ -265,6 +265,8 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		const rootsChanged = sig !== rootsSigRef.current;
 		rootsSigRef.current = sig;
 		if (rootsChanged) {
+			// info 根清单变化即重算行：新增根先出根行，移除根立即清理（不能只依赖后续目录拉取的 bump）
+			bumpVersion();
 			// exists 根默认展开（VS Code collapseByDefault 仅作用非根目录）
 			applyExpanded((prev) => {
 				/** 是否有新增展开 */
@@ -308,7 +310,7 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		return () => {
 			cancelled = true;
 		};
-	}, [roots, fsEpoch, applyExpanded, fetchDir]);
+	}, [roots, fsEpoch, applyExpanded, fetchDir, bumpVersion]);
 
 	// reveal 定位：逐级懒加载祖先链 → 祖先入 expanded → 目标行选中（VS Code revealAndSelect 语义）
 	useEffect(() => {

@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import { resolveMarketplaceManifestPathSync } from './pluginFs';
+import { resolveDownloadProxyEnvOverrides } from '../../core/downloadProxyStore';
+import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
 
 /** 市场源结构（kind 决定物化方式） */
 export type MarketplaceSource =
@@ -154,7 +156,11 @@ export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string;
     args.push('--branch', source.ref.trim());
   }
   try {
-    await simpleGit().clone(repoUrl, targetDir, args);
+    // info 本地下载代理启用时把代理环境注入 git 子进程（git 走 http(s)/ALL_PROXY 环境链）
+    const proxyEnv = resolveDownloadProxyEnvOverrides();
+    await simpleGit()
+      .env({ ...process.env, ...proxyEnv })
+      .clone(repoUrl, targetDir, args);
   } catch (error) {
     throw new Error(formatGitError(error, 'Git command failed'));
   }
@@ -162,7 +168,8 @@ export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string;
 
 /** 下载远程清单文件（非 2xx 抛错；落盘前确保父目录存在） */
 export async function downloadFile(url: string, targetFile: string): Promise<void> {
-  const response = await fetch(url);
+  const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+  const response = await fetchImpl(url);
   if (!response.ok) {
     throw new Error(`Failed to download marketplace (${response.status} ${response.statusText}).`);
   }

@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
+import {
+	normalizePriceCurrency,
+	type PriceCurrency,
+} from '../../../../../../../shared/ide/petPricing';
 
 /** 会话费用聚合 summary（与主进程 ThreadUsageSummary 一致） */
 export type ThreadCostSummary = {
+	/** 统计币种 */
+	currency?: string;
 	inputTokens: number;
 	outputTokens: number;
 	cacheReadTokens: number;
@@ -29,9 +35,11 @@ const COST_POLL_MS = 8000;
 
 /** 会话费用 hook 返回值 */
 export type ThreadCostState = {
-	/** 会话累计费用（元；null=统计关闭/无数据） */
-	sessionCostCny: number | null;
-	/** 三桶明细（元） */
+	/** 会话累计费用（全局币种；null=统计关闭/无数据） */
+	sessionCost: number | null;
+	/** 费用币种 */
+	currency: PriceCurrency;
+	/** 三桶明细（全局币种） */
 	buckets: { cacheRead: number; input: number; output: number } | null;
 };
 
@@ -50,7 +58,9 @@ const readYunaWinId = (): string => {
  */
 export const useThreadCost = (threadId: string): ThreadCostState => {
 	/** 会话累计费用 */
-	const [sessionCostCny, setSessionCostCny] = useState<number | null>(null);
+	const [sessionCost, setSessionCost] = useState<number | null>(null);
+	/** 费用币种（默认美元） */
+	const [currency, setCurrency] = useState<PriceCurrency>('USD');
 	/** 三桶明细 */
 	const [buckets, setBuckets] = useState<ThreadCostState['buckets']>(null);
 	/** 会话切换标记（切换即立即刷新） */
@@ -59,7 +69,7 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 	/** 拉取一次费用 */
 	const fetchCost = useCallback(async () => {
 		if (!threadId) {
-			setSessionCostCny(null);
+			setSessionCost(null);
 			setBuckets(null);
 			return;
 		}
@@ -70,19 +80,20 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 				yunaWinId: readYunaWinId(),
 			});
 			if (data?.ok && data.summary && data.summary.turnCount > 0) {
-				setSessionCostCny(data.summary.total);
+				setSessionCost(data.summary.total);
+				setCurrency(normalizePriceCurrency(data.summary.currency));
 				setBuckets({
 					cacheRead: data.summary.cacheRead,
 					input: data.summary.input,
 					output: data.summary.output,
 				});
 			} else {
-				setSessionCostCny(null);
+				setSessionCost(null);
 				setBuckets(null);
 			}
 		} catch {
 			// info 统计关闭（reason=disabled）或请求失败：静默隐藏 pill
-			setSessionCostCny(null);
+			setSessionCost(null);
 			setBuckets(null);
 		}
 	}, [threadId]);
@@ -101,5 +112,5 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 		};
 	}, [fetchCost, threadId]);
 
-	return { sessionCostCny, buckets };
+	return { sessionCost, currency, buckets };
 };

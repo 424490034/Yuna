@@ -7,6 +7,7 @@ import {
 	normalizeCapabilitySettings,
 	type CapabilitySettings,
 } from '../../../../../../../shared/ide/capabilitySettings';
+import { isPriceCurrency } from '../../../../../../../shared/ide/petPricing';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import {
 	coerceDefaultModel,
@@ -21,8 +22,11 @@ import {
 	type ProviderIdentitySettings,
 } from '../utils/providerIdentitySettings';
 import {
+	DEFAULT_DOWNLOAD_PROXY_SETTINGS,
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
+	sanitizeDownloadProxySettings,
 	sanitizeGlobalProxySettings,
+	type DownloadProxySettings,
 	type GlobalProxySettings,
 	type ProviderProxyOverride,
 } from '../../../../../../../shared/ide/proxySettings';
@@ -76,10 +80,20 @@ function sanitizeCostGate(raw: unknown): AgentCostGateSettings | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
 		return undefined;
 	}
-	const section = raw as { sessionBudgetUsd?: unknown; dailyBudgetUsd?: unknown };
+	const section = raw as {
+		currency?: unknown;
+		sessionBudget?: unknown;
+		dailyBudget?: unknown;
+		sessionBudgetUsd?: unknown;
+		dailyBudgetUsd?: unknown;
+	};
 	const toBudget = (v: unknown): number | undefined =>
 		typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
-	return { sessionBudgetUsd: toBudget(section.sessionBudgetUsd), dailyBudgetUsd: toBudget(section.dailyBudgetUsd) };
+	return {
+		currency: isPriceCurrency(section.currency) ? section.currency : 'USD',
+		sessionBudget: toBudget(section.sessionBudget ?? section.sessionBudgetUsd),
+		dailyBudget: toBudget(section.dailyBudget ?? section.dailyBudgetUsd),
+	};
 }
 
 /** blob 外置分区宽松归一（非法形状回落关闭 + 缺省 TTL，与主进程 parseBlobDomain 同语义） */
@@ -170,6 +184,8 @@ export type LoadedSettingsSnapshot = {
 	providerIdentity?: ProviderIdentitySettings;
 	/** 全局网络代理设置（快照顶层 proxySettings 键） */
 	proxySettings?: GlobalProxySettings;
+	/** 本地下载代理设置（快照顶层 downloadProxySettings 键） */
+	downloadProxySettings?: DownloadProxySettings;
 	defaultModel?: string;
 	models?: {
 		providers?: UserLlmProvider[];
@@ -233,6 +249,8 @@ export function useSettings(
 	const [providerProxyOverrides, setProviderProxyOverrides] = useState<Record<string, ProviderProxyOverride>>({});
 	// info 全局网络代理设置（通用面板持久化域：proxySettings）
 	const [globalProxy, setGlobalProxy] = useState<GlobalProxySettings>(() => ({ ...DEFAULT_GLOBAL_PROXY_SETTINGS }));
+	// info 本地下载代理设置（通用面板持久化域：downloadProxySettings）
+	const [downloadProxy, setDownloadProxy] = useState<DownloadProxySettings>(() => ({ ...DEFAULT_DOWNLOAD_PROXY_SETTINGS }));
 
 	// ── Agent customization ──
 	const [agentCustomization, setAgentCustomization] = useState<AgentCustomization>(() => defaultAgentCustomization());
@@ -619,6 +637,15 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 本地下载代理设置变更即时落盘
+	const onChangeDownloadProxy = useCallback(
+		(next: DownloadProxySettings) => {
+			setDownloadProxy(next);
+			persistDomainDebounced('downloadProxySettings', { downloadProxySettings: next });
+		},
+		[persistDomainDebounced]
+	);
+
 	// info teamSettings 变更即时落盘
 	const onChangeTeamSettings = useCallback(
 		(next: TeamSettings) => {
@@ -831,6 +858,8 @@ export function useSettings(
 
 		// info 全局代理设置回填（缺失或非法时回落默认：关闭代理）
 		setGlobalProxy(sanitizeGlobalProxySettings(st?.proxySettings));
+		// info 本地下载代理设置回填（缺失或非法时回落默认：关闭代理）
+		setDownloadProxy(sanitizeDownloadProxySettings(st?.downloadProxySettings));
 
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
@@ -1094,6 +1123,7 @@ export function useSettings(
 		providerIdentityOverrides, setProviderIdentityOverrides,
 		providerProxyOverrides, setProviderProxyOverrides,
 		globalProxy,
+		downloadProxy,
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
@@ -1138,6 +1168,7 @@ export function useSettings(
 		onChangeProviderIdentityOverride,
 		onChangeProviderProxyOverride,
 		onChangeGlobalProxy,
+		onChangeDownloadProxy,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,

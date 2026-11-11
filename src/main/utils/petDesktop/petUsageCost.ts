@@ -8,18 +8,25 @@ import type {
 import { DEFAULT_PEAK_HOURS, CN_STATUTORY_HOLIDAYS, CN_STATUTORY_WORKDAYS } from './petSettings';
 import {
   applyPriceMarkup,
+  convertPriceAmount,
   normalizeModelKey,
   normalizeProviderKey,
+  type PriceCurrency,
 } from '../../../shared/ide/petPricing';
 import { uncachedInputTokens } from '../../../shared/ide/tokenUsage';
+import { queryModelPricingCard } from '../aiRuntime/ide/stats/pricingCatalog';
 
-/** 峰谷判定上下文（从 PetSettings 提取的峰谷配置切片） */
+/** 峰谷判定上下文（从 PetSettings 提取的峰谷配置与全局币种切片） */
 export interface PeakPricingContext {
   mode: PeakMode;
   globalMultiplier: number;
   globalHours: PeakHoursSpec;
   holidays: string[];
   workdays: string[];
+  /** 全局统计币种（费用统一换算到该币种） */
+  currency: PriceCurrency;
+  /** 1 USD = ? CNY（<=0 表示未配置） */
+  usdToCny: number;
 }
 
 /** 从设置提取峰谷判定上下文（内置节假日表合并用户自定义表） */
@@ -30,11 +37,13 @@ export function buildPeakContext(settings: PetSettings): PeakPricingContext {
     globalHours: settings.peakHours,
     holidays: [...new Set([...CN_STATUTORY_HOLIDAYS, ...settings.holidays])],
     workdays: [...new Set([...CN_STATUTORY_WORKDAYS, ...settings.workdays])],
+    currency: settings.pricingCurrency,
+    usdToCny: settings.usdToCny,
   };
 }
 
-/** 事件费用三桶 + 总额（元） */
-export interface EventCostCny {
+/** 事件费用三桶 + 总额（全局币种） */
+export interface EventCost {
   /** 输入（缓存未命中）费用 */
   input: number;
   /** 输出费用 */
@@ -47,8 +56,13 @@ export interface EventCostCny {
   total: number;
 }
 
+/** 旧名兼容（元口径时代的导出名） */
+export type EventCostCny = EventCost;
+
 /** 单会话用量汇总（收工气泡数据源） */
-export interface ThreadUsageSummary extends EventCostCny {
+export interface ThreadUsageSummary extends EventCost {
+  /** 汇总币种（全局统计币种） */
+  currency: PriceCurrency;
   /** 会话线程 id */
   threadId: string;
   /** 输入（缓存未命中）token */
@@ -64,7 +78,9 @@ export interface ThreadUsageSummary extends EventCostCny {
 }
 
 /** 北京小时桶（分时段看板数据源） */
-export interface HourBucket extends EventCostCny {
+export interface HourBucket extends EventCost {
+  /** 汇总币种（全局统计币种） */
+  currency: PriceCurrency;
   /** 北京小时（0-23） */
   hourKey: number;
   /** 输入（缓存未命中）token */
@@ -82,7 +98,9 @@ export interface HourBucket extends EventCostCny {
 }
 
 /** 北京日桶（日趋势看板数据源） */
-export interface DayBucket extends EventCostCny {
+export interface DayBucket extends EventCost {
+  /** 汇总币种（全局统计币种） */
+  currency: PriceCurrency;
   /** 北京日期（YYYY-MM-DD） */
   dayKey: string;
   /** 输入（缓存未命中）token */
@@ -147,8 +165,9 @@ const sum = (value: number | undefined): number => (value ?? 0);
 
 /**
  * 按模型 id 查价目：
- * 1. 归一化模型 id 精确匹配；跨 provider 开关关闭时还要求 provider 相同；
- * 2. 兼容历史命名空间前缀（价目 id 以 `/` 结尾，如 `deepseek/`）。
+ * 1. provider 精确匹配优先；
+ * 2. 未单独配置时沿用 crossProvider 的同模型价目（整条继承，含币种）；
+ * 3. 兼容历史命名空间前缀（价目 id 以 `/` 结尾，如 `deepseek/`）。
  */
 export function findModelPrice(
   modelId: string,
@@ -157,24 +176,23 @@ export function findModelPrice(
 ): PetModelPrice | null {
   const modelKey = normalizeModelKey(modelId);
   const providerKey = providerId ? normalizeProviderKey(providerId) : '';
-  /** 跨 provider 关闭时要求 provider 一致；事件缺 provider 时不做硬性拦截 */
-  const providerMatches = (price: PetModelPrice): boolean =>
-    price.crossProvider !== false ||
-    !providerKey ||
-    normalizeProviderKey(price.providerId) === providerKey;
-  const exact = pricing.find(
-    (price) => normalizeModelKey(price.modelId) === modelKey && providerMatches(price),
-  );
-  if (exact) {
-    return exact;
-  }
+  /** provider 精确匹配（事件缺 provider 时不做硬性拦截） */
+  const providerExact = (price: PetModelPrice): boolean =>
+    !providerKey || normalizeProviderKey(price.providerId) === providerKey;
+  /** 跨 provider 继承（必须显式开启） */
+  const crossProvider = (price: PetModelPrice): boolean =>
+    price.crossProvider !== false && (!providerKey || normalizeProviderKey(price.providerId) !== providerKey);
+  /** 模型精确匹配 */
+  const exactModel = (price: PetModelPrice): boolean => normalizeModelKey(price.modelId) === modelKey;
+  /** 历史前缀匹配 */
+  const prefixModel = (price: PetModelPrice): boolean =>
+    price.modelId.endsWith('/') && modelId.startsWith(price.modelId);
   return (
-    pricing.find(
-      (price) =>
-        price.modelId.endsWith('/') &&
-        modelId.startsWith(price.modelId) &&
-        providerMatches(price),
-    ) ?? null
+    pricing.find((price) => exactModel(price) && providerExact(price)) ??
+    pricing.find((price) => exactModel(price) && crossProvider(price)) ??
+    pricing.find((price) => prefixModel(price) && providerExact(price)) ??
+    pricing.find((price) => prefixModel(price) && crossProvider(price)) ??
+    null
   );
 }
 
@@ -233,16 +251,12 @@ const resolvePeakPrice = (
   };
 };
 
-/** 单事件费用三桶计算（峰谷上下文版：high 事件按高峰价） */
-export function computeEventCostCny(
+/** 按设置价目自身币种计算四桶费用（峰谷 + 加价） */
+const computePricedCost = (
   event: IdeUsageEvent,
-  pricing: PetModelPrice[],
+  price: PetModelPrice,
   ctx?: PeakPricingContext,
-): EventCostCny {
-  const price = findModelPrice(event.modelId, pricing, event.providerId);
-  if (!price) {
-    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-  }
+): EventCost => {
   // info 峰谷上下文缺省时按全空闲价（兼容旧调用）
   const active = ctx ? resolvePeakPrice(price, event.at, ctx) : null;
   const baseUnit = active ?? {
@@ -251,14 +265,15 @@ export function computeEventCostCny(
     cacheRead: price.cacheRead,
     cacheWrite: price.cacheWrite,
   };
-  // info 先算峰谷价，再按模型加价配置统一加价
+  // info 先算峰谷价，再按模型加价配置统一加价（固定金额按价目自身币种；负价归 0 防虚减耗用）
+  const nonNegative = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);
   const unit = {
-    input: applyPriceMarkup(baseUnit.input, price.markupMode, price.markupValue),
-    output: applyPriceMarkup(baseUnit.output, price.markupMode, price.markupValue),
-    cacheRead: applyPriceMarkup(baseUnit.cacheRead, price.markupMode, price.markupValue),
-    cacheWrite: applyPriceMarkup(baseUnit.cacheWrite, price.markupMode, price.markupValue),
+    input: nonNegative(applyPriceMarkup(nonNegative(baseUnit.input), price.markupMode, price.markupValue)),
+    output: nonNegative(applyPriceMarkup(nonNegative(baseUnit.output), price.markupMode, price.markupValue)),
+    cacheRead: nonNegative(applyPriceMarkup(nonNegative(baseUnit.cacheRead), price.markupMode, price.markupValue)),
+    cacheWrite: nonNegative(applyPriceMarkup(nonNegative(baseUnit.cacheWrite), price.markupMode, price.markupValue)),
   };
-  // info 单价口径：元/百万 token
+  // info 单价口径：价目币种 / 百万 token
   const M = 1_000_000;
   // info input 为含缓存的总 prompt，费用桶只按真实未缓存输入计价，避免缓存命中被重复计费
   const uncachedInput = uncachedInputTokens(event.input, event.cacheRead, event.cacheWrite);
@@ -266,12 +281,52 @@ export function computeEventCostCny(
   const output = (sum(event.output) / M) * unit.output;
   const cacheRead = (sum(event.cacheRead) / M) * unit.cacheRead;
   const cacheWrite = (sum(event.cacheWrite) / M) * unit.cacheWrite;
-  const total = input + output + cacheRead + cacheWrite;
-  return { input, output, cacheRead, cacheWrite, total };
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+};
+
+/** 内置目录口径四桶费用（USD；未登记返回 null） */
+const computeCatalogCostBuckets = (event: IdeUsageEvent): EventCost | null => {
+  const card = queryModelPricingCard(event.modelId, sum(event.input));
+  if (!card) {
+    return null;
+  }
+  const M = 1_000_000;
+  const uncachedInput = uncachedInputTokens(event.input, event.cacheRead, event.cacheWrite);
+  const cacheReadRate = card.cacheReadPerMillion ?? card.inputPerMillion;
+  const cacheWriteRate = card.cacheWritePerMillion ?? card.inputPerMillion;
+  const input = (uncachedInput / M) * card.inputPerMillion;
+  const output = (sum(event.output) / M) * card.outputPerMillion;
+  const cacheRead = (sum(event.cacheRead) / M) * cacheReadRate;
+  const cacheWrite = (sum(event.cacheWrite) / M) * cacheWriteRate;
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+};
+
+/** 单事件费用三桶计算（设置价目优先 → 内置目录 USD 回落 → 0；统一换算到全局币种） */
+export function computeEventCost(
+  event: IdeUsageEvent,
+  pricing: PetModelPrice[],
+  ctx?: PeakPricingContext,
+): EventCost {
+  const price = findModelPrice(event.modelId, pricing, event.providerId);
+  const sourceCurrency: PriceCurrency = price?.currency ?? 'USD';
+  const raw = price ? computePricedCost(event, price, ctx) : computeCatalogCostBuckets(event);
+  if (!raw) {
+    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  }
+  const targetCurrency = ctx?.currency ?? sourceCurrency;
+  const usdToCny = ctx?.usdToCny ?? 0;
+  const input = convertPriceAmount(raw.input, sourceCurrency, targetCurrency, usdToCny);
+  const output = convertPriceAmount(raw.output, sourceCurrency, targetCurrency, usdToCny);
+  const cacheRead = convertPriceAmount(raw.cacheRead, sourceCurrency, targetCurrency, usdToCny);
+  const cacheWrite = convertPriceAmount(raw.cacheWrite, sourceCurrency, targetCurrency, usdToCny);
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
 }
 
+/** 旧名兼容：历史调用方按元口径命名，行为已改为全局币种 */
+export const computeEventCostCny = computeEventCost;
+
 /** 费用三桶累加 */
-const addCost = (a: EventCostCny, b: EventCostCny): EventCostCny => ({
+const addCost = (a: EventCost, b: EventCost): EventCost => ({
   input: a.input + b.input,
   output: a.output + b.output,
   cacheRead: a.cacheRead + b.cacheRead,
@@ -290,6 +345,7 @@ export function aggregateThreadUsage(
 ): ThreadUsageSummary {
   /** 空汇总 */
   const empty = {
+    currency: ctx?.currency ?? ('USD' as PriceCurrency),
     threadId,
     inputTokens: 0,
     outputTokens: 0,
@@ -336,6 +392,7 @@ export function aggregateUsageByHour(
     let bucket = map.get(h);
     if (!bucket) {
       bucket = {
+        currency: ctx?.currency ?? 'USD',
         hourKey: h,
         inputTokens: 0,
         outputTokens: 0,
@@ -387,6 +444,7 @@ export function aggregateUsageByDay(
     let bucket = map.get(key);
     if (!bucket) {
       bucket = {
+        currency: ctx?.currency ?? 'USD',
         dayKey: key,
         inputTokens: 0,
         outputTokens: 0,

@@ -3,6 +3,7 @@ import {
   isExternalBrowserEngine,
   normalizeBrowserEngineMode,
   normalizeCapabilitySettings,
+  normalizeExternalBrowserMode,
 } from '../capabilitySettings';
 
 describe('capabilitySettings', () => {
@@ -27,9 +28,24 @@ describe('capabilitySettings', () => {
     expect(normalizeCapabilitySettings({}).computerEnabled).toBe(false);
   });
 
+  it('外置浏览器登录态模式归一化', () => {
+    expect(normalizeExternalBrowserMode('auto')).toBe('auto');
+    expect(normalizeExternalBrowserMode('dedicated')).toBe('dedicated');
+    expect(normalizeExternalBrowserMode('remote')).toBe('auto');
+    expect(normalizeExternalBrowserMode(undefined)).toBe('auto');
+  });
+
   it('组合字段逐项归一化', () => {
-    const result = normalizeCapabilitySettings({ browserEngine: 'external', computerEnabled: true });
-    expect(result).toEqual({ browserEngine: 'external', computerEnabled: true });
+    const result = normalizeCapabilitySettings({
+      browserEngine: 'external',
+      externalBrowserMode: 'dedicated',
+      computerEnabled: true,
+    });
+    expect(result).toEqual({
+      browserEngine: 'external',
+      externalBrowserMode: 'dedicated',
+      computerEnabled: true,
+    });
   });
 
   it('外置引擎判定', () => {

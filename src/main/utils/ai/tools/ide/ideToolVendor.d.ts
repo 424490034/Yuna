@@ -397,6 +397,77 @@ declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor' {
   ): Promise<number>;
 }
 
+// info 上游 daemon broker 入口声明（浏览器共享 profile / 跨进程存活依赖）
+declare module '@oh-my-pi/pi-coding-agent/launch/broker' {
+  /** 按 CLI worker 宿主注入的环境启动 detached broker */
+  export function startDaemonBrokerFromEnvironment(options?: {
+    onListening?: () => void;
+  }): Promise<void>;
+}
+
+// info 上游 Browser Relay 服务声明（Yuna 品牌 relay 在 IDE worker 内启动）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/relay/server' {
+  /** Relay 服务选项 */
+  export interface RelayServerOptions {
+    /** 监听端口 */
+    port: number;
+    /** 共享密钥 */
+    token?: string;
+    /** 标签分组外观 */
+    group?: boolean | { title: string; color: string };
+    /** 扩展自更新目录 */
+    extensionDir?: string;
+    /** 日志回调 */
+    log?: (message: string, data?: Record<string, unknown>) => void;
+  }
+
+  /** 运行中的 relay 服务 */
+  export interface RelayServer {
+    /** 监听端口 */
+    port: number;
+    /** 停止服务 */
+    stop(): void;
+  }
+
+  /** 启动 relay 服务（端口占用时抛错） */
+  export function startRelayServer(options: RelayServerOptions): RelayServer;
+}
+
+// info 上游 Browser Relay CLI 声明（broker 以 browser-relay 子命令拉起）
+declare module '@oh-my-pi/pi-coding-agent/cli/browser-relay-cli' {
+  /** Relay CLI 动作 */
+  export type BrowserRelayAction = 'serve' | 'install';
+
+  /** Relay CLI 参数 */
+  export interface BrowserRelayCommandArgs {
+    /** 动作 */
+    action: BrowserRelayAction;
+    /** 端口 */
+    port: number;
+    /** 共享密钥 */
+    token?: string;
+    /** 安装目录 */
+    dir?: string;
+    /** 是否分组标签 */
+    group?: boolean;
+    /** 详细日志 */
+    verbose?: boolean;
+  }
+
+  /** 执行 relay CLI */
+  export function runBrowserRelayCommand(args: BrowserRelayCommandArgs): Promise<void>;
+}
+
+// info 上游 Browser Relay 扩展安装声明（Yuna 独立目录安装/更新用）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files' {
+  /** 写出指定版本的扩展文件 */
+  export function writeRelayExtension(dir: string, ompVersion: string): Promise<void>;
+  /** 读取已安装扩展版本 */
+  export function installedRelayExtensionVersion(dir: string): Promise<string>;
+  /** 计算 unpacked 扩展 ID */
+  export function unpackedExtensionId(dir: string): Promise<string | null>;
+}
+
 declare module '@oh-my-pi/pi-ai' {
   /**
    * 把 IDE 工具参数（ArkType 可调用校验器）转为 JSON wire schema（与 LLM 请求同源）
@@ -413,4 +484,6 @@ declare const Bun: {
   argv: string[];
   /** 主模块路径（声明为 worker 宿主入口时供上游 spawn 点引用） */
   main: string;
+  /** 毫秒级休眠 */
+  sleep(ms: number): Promise<void>;
 };

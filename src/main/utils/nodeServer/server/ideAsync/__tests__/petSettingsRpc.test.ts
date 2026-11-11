@@ -2,9 +2,11 @@
 // info 模拟桌宠设置存储与事件桥（隔离 electron-store 与 Electron 依赖）
 const mockUpdateSettings = jest.fn();
 const mockBuildSnapshot = jest.fn();
+const mockGetSettings = jest.fn();
 
 jest.mock('../../../../petDesktop/petSettingsStore', () => ({
   getPetSettingsStore: () => ({
+    getSettings: mockGetSettings,
     updateSettings: mockUpdateSettings,
     buildSnapshot: mockBuildSnapshot,
   }),
@@ -42,6 +44,9 @@ const baseSnapshot = {
     posX: null,
     posY: null,
     clickToIde: true,
+    pricing: [],
+    pricingCurrency: 'USD',
+    usdToCny: 6.6693,
   },
 };
 
@@ -50,6 +55,8 @@ describe('petSettingsRpc', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockBuildSnapshot.mockReturnValue(baseSnapshot);
+    mockGetSettings.mockReturnValue(baseSnapshot.settings);
+    mockUpdateSettings.mockReturnValue(baseSnapshot.settings);
   });
 
   // info get：返回快照
@@ -170,6 +177,86 @@ describe('petSettingsRpc', () => {
     );
     expect(result.ok).toBe(false);
     expect(result.error).toBe('no-valid-fields');
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  // info 币种/汇率补丁写入
+  it('update 动作接受全局币种与汇率', async () => {
+    await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { pricingCurrency: 'CNY', usdToCny: 7.1 } }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ pricingCurrency: 'CNY', usdToCny: 7.1 });
+  });
+
+  // info 反向汇率按倒数折算为正向汇率落盘
+  it('update 动作接受人民币兑美元汇率并折算', async () => {
+    await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { cnyToUsd: 0.2 } }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ usdToCny: 5 });
+  });
+
+  // info 价目条目缺省币种归一为美元
+  it('update 动作归一价目条目币种', async () => {
+    await idePetSettingsRpc(
+      buildRequest({
+        action: 'update',
+        patch: {
+          pricing: [
+            { providerId: 'prov-a', modelId: 'gpt-x', input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+            { providerId: 'prov-a', modelId: 'glm-x', currency: 'CNY', input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          ],
+        },
+      }),
+    );
+    const patch = mockUpdateSettings.mock.calls[0]?.[0] as {
+      pricing: Array<{ modelId: string; currency: string }>;
+    };
+    expect(patch.pricing.find((item) => item.modelId === 'gpt-x')?.currency).toBe('USD');
+    expect(patch.pricing.find((item) => item.modelId === 'glm-x')?.currency).toBe('CNY');
+  });
+
+  // info 汇率未配置时禁止人民币价目
+  it('汇率未配置时拒绝人民币价目', async () => {
+    mockGetSettings.mockReturnValue({ ...baseSnapshot.settings, usdToCny: 0 });
+    const result = await idePetSettingsRpc(
+      buildRequest({
+        action: 'update',
+        patch: {
+          pricing: [
+            { providerId: 'prov-a', modelId: 'glm-x', currency: 'CNY', input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          ],
+        },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('currency-rate-required');
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  // info 汇率未配置时禁止全局切到人民币
+  it('汇率未配置时拒绝全局人民币币种', async () => {
+    mockGetSettings.mockReturnValue({ ...baseSnapshot.settings, usdToCny: 0 });
+    const result = await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { pricingCurrency: 'CNY' } }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('currency-rate-required');
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  // info 已存在人民币价目时禁止清空汇率
+  it('存在人民币价目时拒绝清空汇率', async () => {
+    mockGetSettings.mockReturnValue({
+      ...baseSnapshot.settings,
+      usdToCny: 6.6693,
+      pricing: [{ currency: 'CNY', providerId: 'prov-a', modelId: 'glm-x' }],
+    });
+    const result = await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { usdToCny: 0 } }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('currency-rate-required');
     expect(mockUpdateSettings).not.toHaveBeenCalled();
   });
 

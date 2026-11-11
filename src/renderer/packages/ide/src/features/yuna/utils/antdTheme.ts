@@ -35,6 +35,10 @@ export type YunaAntdPalette = {
   error: string;
   /** 强调色上的前景色 */
   onAccent: string;
+  /** 卡片/弹层阴影 */
+  shadowCard: string;
+  /** 内阴影 */
+  shadowSoft: string;
   /** 界面字体 */
   fontFamily: string;
   /** 代码字体 */
@@ -143,6 +147,16 @@ export function readYunaAntdPalette(): YunaAntdPalette {
     warning: readCssVar('--void-status-warning', dark ? '#facc15' : '#a16207'),
     error: readCssVar('--void-status-error', dark ? '#f87171' : '#b91c1c'),
     onAccent: readCssVar('--void-on-accent', dark ? '#0b1116' : '#ffffff'),
+    shadowCard: readCssVar(
+      '--void-shadow-card',
+      dark ? '0 20px 44px rgba(0, 0, 0, 0.26)' : '0 24px 72px rgba(24, 32, 46, 0.14)',
+    ),
+    shadowSoft: readCssVar(
+      '--void-shadow-soft',
+      dark
+        ? 'inset 0 1px 0 rgba(243, 247, 248, 0.03)'
+        : 'inset 0 1px 0 rgba(232, 237, 245, 0.94)',
+    ),
     fontFamily: readCssVar('--void-ui-font-family', DEFAULT_FONT_FAMILY),
     fontFamilyCode: readCssVar('--void-code-font-family', DEFAULT_CODE_FONT_FAMILY),
   };
@@ -150,7 +164,22 @@ export function readYunaAntdPalette(): YunaAntdPalette {
 
 /** 构建 antd 主题配置（核心 token + 高频浮层/表单/数据组件） */
 export function buildAntdThemeConfig(palette: YunaAntdPalette): ThemeConfig {
-  const { scheme, bg0, bg1, bg2, bg3, fg0, fg1, fg2, fg3, accent, success, warning, error } = palette;
+  const {
+    scheme,
+    bg0,
+    bg1,
+    bg2,
+    bg3,
+    fg0,
+    fg1,
+    fg2,
+    fg3,
+    accent,
+    success,
+    warning,
+    error,
+    onAccent,
+  } = palette;
   const dark = scheme === 'dark';
   /** 常规描边 */
   const border = withAlpha(fg1, dark ? 0.16 : 0.2);
@@ -186,6 +215,10 @@ export function buildAntdThemeConfig(palette: YunaAntdPalette): ThemeConfig {
       colorTextPlaceholder: withAlpha(fg2, 0.72),
       colorTextDisabled: withAlpha(fg2, 0.46),
       colorTextLightSolid: palette.onAccent,
+      colorWhite: palette.onAccent,
+      boxShadow: palette.shadowCard,
+      boxShadowSecondary: palette.shadowCard,
+      boxShadowTertiary: palette.shadowSoft,
       colorBgLayout: bg0,
       colorBgContainer: bg1,
       colorBgElevated: bg2,
@@ -264,6 +297,103 @@ export function buildAntdThemeConfig(palette: YunaAntdPalette): ThemeConfig {
         activeBorderColor: accent,
         activeOutlineColor: withAlpha(accent, dark ? 0.2 : 0.18),
         clearBg: bg1,
+        multipleItemBg: bg2,
+        multipleItemBorderColor: borderSoft,
+        multipleItemColorDisabled: fg3,
+      },
+      Cascader: {
+        optionSelectedBg: accentSoft,
+        optionSelectedColor: fg0,
+      },
+      TreeSelect: {
+        nodeHoverBg: bg2,
+        nodeSelectedBg: accentSoft,
+        nodeSelectedColor: fg0,
+      },
+      InputNumber: {
+        addonBg: bg2,
+        hoverBorderColor: withAlpha(accent, dark ? 0.5 : 0.46),
+        activeBorderColor: accent,
+        activeShadow: focusRing,
+        handleBg: bg2,
+        handleActiveBg: bg3,
+        filledHandleBg: bg2,
+      },
+      Switch: {
+        handleBg: fg2,
+        handleShadow: 'none',
+      },
+      Progress: {
+        defaultColor: accent,
+        remainingColor: bg3,
+        circleTextColor: fg0,
+      },
+      Radio: {
+        buttonBg: bg2,
+        buttonCheckedBg: accentSoft,
+        buttonColor: fg1,
+        buttonSolidCheckedBg: accent,
+        buttonSolidCheckedHoverBg: accent,
+        buttonSolidCheckedColor: onAccent,
+      },
+      Slider: {
+        railBg: bg3,
+        railHoverBg: bg3,
+        trackBg: accent,
+        trackHoverBg: accent,
+        handleColor: accent,
+        handleActiveColor: accent,
+        dotBorderColor: accent,
+        dotActiveBorderColor: accent,
+      },
+      Upload: {
+        actionsColor: accent,
+      },
+      Tree: {
+        nodeHoverBg: bg2,
+        nodeSelectedBg: accentSoft,
+        nodeSelectedColor: fg0,
+        directoryNodeSelectedBg: accent,
+        directoryNodeSelectedColor: onAccent,
+      },
+      Collapse: {
+        headerBg: bg1,
+        contentBg: bg1,
+      },
+      Descriptions: {
+        labelBg: bg2,
+        titleColor: fg0,
+        contentColor: fg1,
+        extraColor: fg2,
+      },
+      Avatar: {
+        groupBorderColor: bg1,
+      },
+      Notification: {
+        progressBg: accent,
+      },
+      DatePicker: {
+        cellHoverBg: bg2,
+        cellActiveWithRangeBg: accentSoft,
+        cellHoverWithRangeBg: accentSoft,
+        activeBorderColor: accent,
+        hoverBorderColor: withAlpha(accent, dark ? 0.5 : 0.46),
+        activeShadow: focusRing,
+      },
+      Calendar: {
+        fullBg: bg1,
+        itemActiveBg: accentSoft,
+      },
+      Breadcrumb: {
+        itemColor: fg2,
+        lastItemColor: fg1,
+        linkColor: fg2,
+        linkHoverColor: accent,
+        separatorColor: fg3,
+      },
+      Skeleton: {
+        gradientFromColor: bg2,
+        gradientToColor: bg3,
       },
       Table: {
         headerBg: bg2,
@@ -338,9 +468,6 @@ export function buildAntdThemeConfig(palette: YunaAntdPalette): ThemeConfig {
       },
       Message: {
         contentBg: bg2,
-      },
-      Notification: {
-        progressBg: accent,
       },
     },
   };

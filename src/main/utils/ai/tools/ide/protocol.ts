@@ -30,6 +30,9 @@ export type IdeCapabilityToolName = (typeof IDE_CAPABILITY_TOOL_NAMES)[number];
 
 export type IdeToolName = IdeFileToolName | IdeCapabilityToolName;
 
+/** 外置浏览器登录态策略（与 capabilities.externalBrowserMode 同源） */
+export type IdeExternalBrowserMode = 'auto' | 'dedicated';
+
 /** RPC 错误码；recoverable=true 表示重启/重试/降级 legacy 可能成功，false 表示工具级真实失败 */
 export type IdeToolRpcErrorCode =
   | 'NOT_READY' // worker 未就绪（ready 帧未到）
@@ -50,6 +53,8 @@ export type IdeToolCallFrame = {
   tool: IdeToolName;
   params: unknown;
   timeoutMs?: number;
+  /** 外置浏览器登录态策略（缺省 auto） */
+  browserMode?: IdeExternalBrowserMode;
 };
 
 // info 主进程 → worker：取工具动态描述（edit 按模型分档）
@@ -128,6 +133,9 @@ export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
 
 // info 主进程 → worker：存活探测
 export type IdeToolPingFrame = { op: 'ping'; id: number };
+
+/** 主进程 → worker：确保 Yuna Browser Relay 已启动并返回连接状态 */
+export type IdeBrowserRelayEnsureFrame = { op: 'browser-relay-ensure'; id: number };
 
 /** 预览决议动作：apply=应用暂存修改 / discard=丢弃暂存修改 */
 export type IdeToolResolveAction = 'apply' | 'discard';
@@ -211,6 +219,7 @@ export type IdeToolMainToWorkerFrame =
   | IdeToolFreezeFrame
   | IdeToolCancelFrame
   | IdeToolPingFrame
+  | IdeBrowserRelayEnsureFrame
   | IdeToolResolvePendingFrame
   | IdeLspManageFrame
   | IdeLspSyncFrame
@@ -360,6 +369,8 @@ export function isMainToWorkerFrame(
     case 'cancel':
       return typeof frame.targetId === 'number';
     case 'ping':
+      return typeof frame.id === 'number';
+    case 'browser-relay-ensure':
       return typeof frame.id === 'number';
     case 'resolve-pending':
       return (

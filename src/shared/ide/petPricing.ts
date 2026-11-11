@@ -1,7 +1,72 @@
 // info 模型计价共享口径（主进程费用计算与渲染层配置抽屉共用）
 
+/** 计价币种（全局统计币种与单条价目录入币种共用） */
+export type PriceCurrency = 'USD' | 'CNY';
+
+/** 默认全局币种（美元） */
+export const DEFAULT_PRICING_CURRENCY: PriceCurrency = 'USD';
+
+/** 默认汇率：1 USD = 6.6693 CNY（反向 0.1499 由倒数四舍五入得到） */
+export const DEFAULT_USD_TO_CNY = 6.6693;
+
+/** 汇率展示小数位（双向汇率输入框统一 4 位） */
+export const PRICE_RATE_FRACTION_DIGITS = 4;
+
 /** 加价模式：不加价 / 百分比 / 倍率 / 固定金额 */
 export type PriceMarkupMode = 'none' | 'percent' | 'multiplier' | 'fixed';
+
+/** 判定币种是否合法 */
+export function isPriceCurrency(raw: unknown): raw is PriceCurrency {
+  return raw === 'USD' || raw === 'CNY';
+}
+
+/** 归一化币种（非法值回落美元） */
+export function normalizePriceCurrency(raw: unknown): PriceCurrency {
+  return isPriceCurrency(raw) ? raw : DEFAULT_PRICING_CURRENCY;
+}
+
+/** 归一化美元兑人民币汇率（非法值回落默认；允许 0 表示未配置） */
+export function normalizeUsdToCny(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return DEFAULT_USD_TO_CNY;
+  }
+  return raw;
+}
+
+/** 由美元兑人民币汇率派生人民币兑美元汇率（未配置返回 0） */
+export function cnyToUsdRate(usdToCny: number): number {
+  const rate = normalizeUsdToCny(usdToCny);
+  return rate > 0 ? 1 / rate : 0;
+}
+
+/**
+ * 金额跨币种换算
+ * @param amount 原币种金额
+ * @param from 原币种
+ * @param to 目标币种
+ * @param usdToCny 1 USD = ? CNY（<=0 表示未配置）
+ * @returns 目标币种金额；同币种原样返回，未配置汇率返回 0
+ */
+export function convertPriceAmount(
+  amount: number,
+  from: PriceCurrency,
+  to: PriceCurrency,
+  usdToCny: number
+): number {
+  if (!Number.isFinite(amount) || amount === 0 || from === to) {
+    return Number.isFinite(amount) ? amount : 0;
+  }
+  const rate = normalizeUsdToCny(usdToCny);
+  if (rate <= 0) {
+    return 0;
+  }
+  return from === 'USD' ? amount * rate : amount / rate;
+}
+
+/** 币种符号（金额展示统一使用） */
+export function priceCurrencySymbol(currency: PriceCurrency): string {
+  return currency === 'CNY' ? '¥' : '$';
+}
 
 /** 判定加价模式是否合法 */
 export function isPriceMarkupMode(raw: unknown): raw is PriceMarkupMode {

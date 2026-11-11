@@ -573,6 +573,7 @@ export const WhalePet: React.FC = () => {
       {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
       {boardOpen && usageReport && panelLayout && (
         <UsageBoard
+          currency={usageReport.currency}
           hours={usageReport.hours}
           days={usageReport.days}
           recent24h={usageReport.recent24h}

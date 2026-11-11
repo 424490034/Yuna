@@ -1258,6 +1258,7 @@ export enum NodeIPCServerUrl {
   IdeMcpRpc = '/ide/mcp/rpc',
   // info IDE 浏览器跨窗口联动（打开设置/命令回执）
   IdeBrowserRpc = '/ide/browser/rpc',
+  IdeBrowserRelayRpc = '/ide/browser-relay/rpc',
   // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）
   IdeSettingsRpc = '/ide/settings/rpc',
   // info IDE 通用偏好键值（原渲染层 localStorage 迁移目标）

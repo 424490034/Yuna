@@ -1,7 +1,7 @@
 /** 设置页导航类型、导航白名单与旧导航重定向映射 */
 import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
-import type { GlobalProxySettings, ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
+import type { DownloadProxySettings, GlobalProxySettings, ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
 import type { AgentCustomization, RoleModelSettings, TeamSettings } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
@@ -22,6 +22,7 @@ export type SettingsNavId =
   | 'search'
   | 'marketplace'
   | 'ecosystem'
+  | 'externalCalls'
   | 'tools'
   | 'pet'
   | 'persona'
@@ -37,6 +38,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'search',
   'marketplace',
   'ecosystem',
+  'externalCalls',
   'tools',
   'pet',
   'persona',
@@ -140,6 +142,10 @@ export type SettingsPageProps = {
   globalProxy: GlobalProxySettings;
   /** 全局代理设置变更 */
   onChangeGlobalProxy: (next: GlobalProxySettings) => void;
+  /** 本地下载代理设置（通用面板持久化域：downloadProxySettings） */
+  downloadProxy: DownloadProxySettings;
+  /** 本地下载代理设置变更 */
+  onChangeDownloadProxy: (next: DownloadProxySettings) => void;
   onChangeModelProviders: (providers: UserLlmProvider[]) => void;
   onChangeModelEntries: (entries: UserModelEntry[]) => void;
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;

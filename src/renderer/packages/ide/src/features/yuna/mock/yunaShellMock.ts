@@ -626,6 +626,28 @@ const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'workspaceAgent:resetYunaDir',
   'settings:agentBehaviorGet',
   'settings:agentBehaviorSet',
+  'settings:agentPersonaList',
+  'settings:agentPersonaGet',
+  'settings:agentPersonaEffective',
+  'settings:agentPersonaCreate',
+  'settings:agentPersonaUpdate',
+  'settings:agentPersonaDelete',
+  'settings:agentPersonaSetEnabled',
+  'settings:agentPersonaSetActive',
+  'settings:agentPersonaSetTargets',
+  'settings:agentPersonaReadFiles',
+  'settings:agentPersonaWriteFile',
+  'settings:agentPersonaSetFollowOtherRuntimes',
+  'settings:agentPersonaSetStCompat',
+  'settings:agentPersonaImportCard',
+  'settings:agentPersonaExportCard',
+  'settings:agentPersonaReadCard',
+  'settings:agentPersonaConvertToManual',
+  'settings:agentPersonaReadLorebook',
+  'settings:agentPersonaPreviewLorebook',
+  'settings:agentPersonaCopyToOriginal',
+  'settings:agentPersonaSetThreadOverride',
+  'settings:agentPersonaClearThreadOverride',
   'promptCatalog:list',
   'promptCatalog:getOverride',
   'promptCatalog:setOverride',
@@ -2653,6 +2675,9 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
     ),
+  // info 主进程参考项目增删广播（跨窗口同步资源管理器根清单）
+  subscribeWorkspaceRefsChanged: (callback: () => void) =>
+    subscribePlatformChannel('yuna-shell:workspaceRefsChanged', () => callback()),
   // info 主进程大文件导入进度广播（分片复制/校验阶段）
   subscribeWorkspaceTransferProgress: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:workspaceTransferProgress', (payload) =>

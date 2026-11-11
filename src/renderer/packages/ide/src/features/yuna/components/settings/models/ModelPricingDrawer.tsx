@@ -3,7 +3,11 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button, Drawer, Form, InputNumber, Select, Switch } from 'antd';
 import type { PetModelPrice } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
-import { normalizeProviderKey } from '../../../../../../../../../shared/ide/petPricing';
+import {
+	normalizeProviderKey,
+	priceCurrencySymbol,
+	type PriceCurrency,
+} from '../../../../../../../../../shared/ide/petPricing';
 import { useI18n } from '../../../i18n';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import {
@@ -26,6 +30,8 @@ type Props = {
 	entries: UserModelEntry[];
 	/** 保存中 */
 	saving: boolean;
+	/** 汇率是否已配置（未配置时禁用人民币） */
+	rateConfigured: boolean;
 	/** 关闭 */
 	onCancel: () => void;
 	/** 提交价目 */
@@ -41,6 +47,7 @@ export function ModelPricingDrawer({
 	providers,
 	entries,
 	saving,
+	rateConfigured,
 	onCancel,
 	onSubmit,
 	onDelete,
@@ -61,6 +68,7 @@ export function ModelPricingDrawer({
 	}, [open, initial, form]);
 
 	const providerId = Form.useWatch('providerId', form);
+	const currency = (Form.useWatch('currency', form) as PriceCurrency | undefined) ?? 'USD';
 	const markupMode = Form.useWatch('markupMode', form);
 	const peakMode = Form.useWatch('peakMode', form) ?? 'off';
 
@@ -164,6 +172,26 @@ export function ModelPricingDrawer({
 					<Select options={modelOptions} showSearch optionFilterProp="label" />
 				</Form.Item>
 				<Form.Item
+					name="currency"
+					label={t('settings.models.pricing.currency')}
+					extra={
+						rateConfigured
+							? t('settings.models.pricing.currencyHint')
+							: t('settings.models.pricing.rateRequired')
+					}
+				>
+					<Select<PriceCurrency>
+						options={[
+							{ value: 'USD', label: t('settings.models.pricing.currencyUsd') },
+							{
+								value: 'CNY',
+								label: t('settings.models.pricing.currencyCny'),
+								disabled: !rateConfigured,
+							},
+						]}
+					/>
+				</Form.Item>
+				<Form.Item
 					name="crossProvider"
 					label={t('settings.models.pricing.sameModel')}
 					extra={t('settings.models.pricing.sameModelDesc')}
@@ -173,16 +201,16 @@ export function ModelPricingDrawer({
 				</Form.Item>
 				<div className="ref-price-pair-grid">
 					<Form.Item name="input" label={t('settings.models.pricing.input')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="output" label={t('settings.models.pricing.output')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="cacheRead" label={t('settings.models.pricing.cacheRead')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 					<Form.Item name="cacheWrite" label={t('settings.models.pricing.cacheWrite')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber min={0} step={0.01} className="ref-price-number" addonBefore={priceCurrencySymbol(currency)} />
 					</Form.Item>
 				</div>
 				<Form.Item name="markupMode" label={t('settings.models.pricing.markupMode')}>
@@ -191,16 +219,21 @@ export function ModelPricingDrawer({
 							{ value: 'none', label: t('settings.models.pricing.markupNone') },
 							{ value: 'percent', label: t('settings.models.pricing.markupPercent') },
 							{ value: 'multiplier', label: t('settings.models.pricing.markupMultiplier') },
-							{ value: 'fixed', label: t('settings.models.pricing.markupFixed') },
+							{ value: 'fixed', label: t('settings.models.pricing.markupFixed', { currency: priceCurrencySymbol(currency) }) },
 						]}
 					/>
 				</Form.Item>
 				{markupModeValue !== 'none' ? (
 					<Form.Item name="markupValue" label={t('settings.models.pricing.markupValue')}>
-						<InputNumber min={0} step={0.01} className="ref-price-number" />
+						<InputNumber
+							min={0}
+							step={0.01}
+							className="ref-price-number"
+							addonBefore={markupModeValue === 'fixed' ? priceCurrencySymbol(currency) : undefined}
+						/>
 					</Form.Item>
 				) : null}
-				<ModelPricingPeakFields peakMode={peakMode} />
+				<ModelPricingPeakFields peakMode={peakMode} currency={currency} />
 			</Form>
 		</Drawer>
 	);

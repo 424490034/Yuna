@@ -42,8 +42,9 @@ describe('defaultSettingsCatalogCore', () => {
     registerCoreSettings();
     expect(lookupSetting('agent.costGate')?.type).toBe('record');
     expect(lookupSetting('agent.costGate')?.default).toEqual({
-      sessionBudgetUsd: 0,
-      dailyBudgetUsd: 0,
+      currency: 'USD',
+      sessionBudget: 0,
+      dailyBudget: 0,
     });
   });
 

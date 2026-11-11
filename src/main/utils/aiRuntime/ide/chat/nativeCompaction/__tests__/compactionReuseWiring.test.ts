@@ -61,12 +61,12 @@ const compactionConfig = {
   apiKey: 'test-key',
 } as unknown as AIAssistantRuntimeConfig;
 
-/** 构造纯文本历史（无工具结果，force 触发压缩直达原生线路） */
+/** 构造纯文本历史（超过保留窗口，force 触发压缩直达原生线路） */
 function plainHistory(marker: string): IdeChatHistoryItem[] {
-  return [
-    { role: 'user', content: `问题 ${marker}` },
-    { role: 'assistant', content: `回答 ${marker}` },
-  ];
+  return Array.from({ length: 12 }, (_, index) => ({
+    role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+    content: `${index % 2 === 0 ? '问题' : '回答'} ${marker}-${index}`,
+  }));
 }
 
 /** 构造压缩成功响应（compaction 块 + 签名 + 用量） */
@@ -132,7 +132,35 @@ describe('压缩复用快照接线（compactHistoryForModelSend）', () => {
     expect(patches[0].clearAbort).toBeUndefined();
   });
 
+  it('focus 透传原生压缩完整 instructions（不替换基础摘要指令）', async () => {
+    const fetchMock = mockFetchSuccess('聚焦摘要', 'sig-focus');
+    const result = await compactHistoryForModelSend(
+      plainHistory('t-focus'),
+      compactionConfig,
+      200_000,
+      undefined,
+      undefined,
+      8_000,
+      true,
+      true,
+      { tools: [] },
+      undefined,
+      undefined,
+      undefined,
+      ['remote'],
+      '保留接口设计',
+    );
+    expect(result.line).toBe('native');
+    const init = fetchMock.mock.calls[0]?.[1] as { body?: string };
+    const body = JSON.parse(init.body ?? '{}') as {
+      compaction?: { instructions?: string };
+    };
+    expect(body.compaction?.instructions).toContain('你是对话历史摘要器');
+    expect(body.compaction?.instructions).toContain('Additional focus: 保留接口设计');
+  });
+
   it('重启恢复：持久化 preserve 命中后零网络复用（快照消费链路）', async () => {
+    mockFetchSuccess('成功摘要', 'sig-abc');
     const { patches, emit } = collectEmit();
     await compactHistoryForModelSend(
       plainHistory('t2'),

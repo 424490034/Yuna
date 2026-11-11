@@ -58,6 +58,13 @@ import {
 } from '../prompts/builtinPromptCatalog';
 // 行为档位（persona / delegationBias）读取，设置切片归一守卫
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
+import {
+  getEffectivePersonaFingerprint,
+  resolveEffectivePersonaState,
+} from '../persona/personaService';
+import { buildPersonaPromptSection } from '../persona/personaPrompt';
+import { insertLorebookDepthEntries } from '../persona/personaLorebookCore';
+import { buildEffectivePersonaLorebookTurn } from '../persona/personaLorebookService';
 import { collectStreamResult } from '../../core/streamCollector';
 // info 步级 usage 提取 + 轮级累计（失败/中止轮落账源）
 import { extractStepUsage, mergeUsage, type AccumulatedUsage } from '../../core/usageObserver';
@@ -665,6 +672,8 @@ import {
   shakeHistoryForModelSend,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
+  buildHistorySummaryInstruction,
+  buildNativeCompactionInstructions,
   wrapConversationForSummary,
   wrapPreviousSummaryForSummary,
   shouldPersistBudgetTrim,
@@ -835,12 +844,18 @@ import {
   STRATEGY_OBSERVE_TURN_STARTED,
 } from '../../core/strategy-events/eventTypes';
 import { evaluateCompactionTrigger } from './yunaCompactionTriggers';
-// info 成本闸（X3/X4）：会话/单日两档美元预算的轮前判定与轮末收口累计（纯核心与有态宿主在 costGateCore）
+// info 成本闸（X3/X4）：会话/单日两档预算（全局币种）的轮前判定与轮末收口累计（纯核心与有态宿主在 costGateCore）
 import {
+  convertCostGateBudgets,
   createCostGateStore,
-  formatUsd,
+  formatMoney,
+  normalizeBudget,
   type CostGateBudgets,
 } from './costGateCore';
+import { buildPeakContext, type PeakPricingContext } from '../../../petDesktop/petUsageCost';
+import type { PetModelPrice } from '../../../petDesktop/petSettings';
+import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
+import { isPriceCurrency } from '../../../../../shared/ide/petPricing';
 // info 成本闸子代理联动：子代理轮前判定复用父线程门、轮末用量按父线程 id 归集（纯核心在 subAgentCostGateCore）
 import {
   buildSubagentGateRefusalText,
@@ -883,7 +898,6 @@ import {
   recordTurnUsage,
   writeRuntimeDebugBundle,
 } from './runtimeObservabilityHost';
-import type { ModelPrice } from '../stats/costAttributionCore';
 import {
   normalizePlanDraft,
   normalizePlanQuestionArgs,
@@ -1253,9 +1267,13 @@ import {
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
 import {
+  isManualIdeCompactionMethod,
   planIdeCompactionMethods,
   resolveIdeCompactionMethodOrder,
+  type IdeCompactionMethod,
 } from './compactionMethodOrderCore';
+// info 手动压缩无操作原因（/compact 回显精确归因）
+import type { CompactionNoOpReason } from './compactCommandCore';
 import type {
   IdeSnapcompactBlock,
   IdeSnapcompactFileOps,
@@ -2355,6 +2373,8 @@ async function generateHistorySummary(
   signal?: AbortSignal,
   /** 记忆后端压缩前上下文（拼入摘要 prompt；无则不注入） */
   extraContext?: string,
+  /** 手动 /compact focus 指令（拼入摘要 prompt；无则不注入） */
+  customInstructions?: string,
 ): Promise<{ text: string; isFallback: boolean } | null> {
   // info 空历史短路：摘要区间为空（保留窗口覆盖全部消息/历史被截断）时无内容可摘要，
   // info 禁止对空区间发起 LLM 调用生成"无任务记录"式空摘要并污染跨轮缓存
@@ -2390,11 +2410,12 @@ async function generateHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered,
   );
-  // info 记忆后端压缩前上下文拼接（拼接进摘要指令；无则原样）
-  const instructionText =
-    extraContext && extraContext.trim()
-      ? `[记忆上下文]\n${extraContext.trim()}\n\n${budgeted}`
-      : budgeted;
+  // info 记忆上下文与手动 focus 指令拼接进摘要指令（无则不注入）
+  const instructionText = buildHistorySummaryInstruction({
+    conversation: budgeted,
+    ...(extraContext ? { memoryContext: extraContext } : {}),
+    ...(customInstructions ? { focus: customInstructions } : {}),
+  });
   // info 交接侧请求（原地交接）：系统提示与 prompt 缓存键沿用主链路口径，对话正文作为尾部 user
   // info 消息（唯一分歧点，缓存前缀与上一轮一致）；摘要侧请求不携带工具，工具选择语义为 none
   const sideRequest = buildHandoffSideRequest({
@@ -2658,6 +2679,10 @@ async function tryNativeCompaction(input: {
   oauthToken?: string;
   /** 压缩复用快照接线（持久化恢复 + 回写通道；缺省不恢复不落库） */
   reuse?: CompactionReuseRuntime;
+  /** 手动 /compact focus 指令（原生压缩请求透传） */
+  instructions?: string;
+  /** 压缩前记忆上下文（与本地摘要同源，追加到原生压缩 instructions） */
+  extraContext?: string;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
     return null;
@@ -2690,6 +2715,12 @@ async function tryNativeCompaction(input: {
     tools: prefixSource.tools,
     messages: input.history.map((item) => ({ role: item.role, content: item.content })),
   });
+  // info Anthropic instructions 会替换 API 默认摘要指令：focus/记忆只能追加，不能单独替换基础指令
+  const nativeInstructions = buildNativeCompactionInstructions({
+    basePrompt: HISTORY_SUMMARY_SYSTEM_PROMPT,
+    ...(input.instructions ? { focus: input.instructions } : {}),
+    ...(input.extraContext ? { memoryContext: input.extraContext } : {}),
+  });
   const cacheKey = createHash('sha256')
     .update(
       JSON.stringify({
@@ -2697,6 +2728,7 @@ async function tryNativeCompaction(input: {
         tools: prefix.tools,
         history: prefix.history,
         thinking: prefix.thinking,
+        instructions: nativeInstructions ?? '',
       }),
     )
     .digest('hex');
@@ -2772,7 +2804,13 @@ async function tryNativeCompaction(input: {
         apiKey: input.config.apiKey,
         model: input.config.modelId,
         input: responsesInput,
-        ...(prefix.system ? { instructions: prefix.system } : {}),
+        ...(prefix.system || nativeInstructions
+          ? {
+              instructions: [prefix.system, nativeInstructions]
+                .filter((part): part is string => Boolean(part && part.trim()))
+                .join('\n\n'),
+            }
+          : {}),
         ...(prefix.tools.length > 0 ? { tools: prefix.tools } : {}),
         ...(input.headers ? { headers: input.headers } : {}),
       },
@@ -2801,6 +2839,7 @@ async function tryNativeCompaction(input: {
     ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
     // info 接口版本覆盖（provider 配置 anthropicApiVersion 时生效；缺省 2023-06-01 零变化）
     ...(input.config.anthropicApiVersion ? { apiVersion: input.config.anthropicApiVersion } : {}),
+    ...(nativeInstructions ? { instructions: nativeInstructions } : {}),
     system: prefix.system,
     tools: prefix.tools,
     messages: prefix.history,
@@ -2999,6 +3038,10 @@ export async function compactHistoryForModelSend(
   threadId?: string,
   /** 主模型 id（snapcompact 能力与形状选择；缺省取 summaryConfig） */
   readerModelId?: string,
+  /** 手动 /compact 模式覆盖的方法顺序（缺省沿用设置域顺序） */
+  methodOrderOverride?: readonly IdeCompactionMethod[],
+  /** 手动 /compact focus 指令（注入摘要 prompt，并跳过缓存摘要复用） */
+  summaryInstructions?: string,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -3034,12 +3077,18 @@ export async function compactHistoryForModelSend(
   incompressible?: boolean;
   /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
   nonMessagePrefixTokens?: number;
+  /** 手动压缩无操作原因（/compact 精确回显） */
+  skipReason?: CompactionNoOpReason;
 }> {
   // info token 上限 = 设置域命中覆盖值；缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
   const tokenLimit =
     typeof thresholdTokensOverride === 'number' && thresholdTokensOverride > 0
       ? Math.floor(thresholdTokensOverride)
       : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+  // info 空历史直接回传无操作原因（手动命令据此回显，不空跑摘要模型）
+  if (history.length === 0) {
+    return { items: history, level: 'none', skipReason: 'no-messages' };
+  }
   // info 压缩门与计量条共用会话模型计数上下文，避免字符启发式与 tokenizer 口径分叉
   const tokenContext: TokenEstimateContext = {
     modelId: config.modelId,
@@ -3075,10 +3124,24 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
-  // info 压缩方法顺序：remote → snapcompact → handoff → shake → soft（按能力过滤）
-  const methodOrder = resolveIdeCompactionMethodOrder(
-    readAgentSettingsSnapshot().compactionMethodOrder,
-  );
+  // info 压缩方法顺序：手动模式覆盖优先，缺省走设置域顺序（remote → snapcompact → handoff → shake → soft）
+  const methodOrder =
+    methodOrderOverride && methodOrderOverride.length > 0
+      ? [...methodOrderOverride]
+      : resolveIdeCompactionMethodOrder(
+          readAgentSettingsSnapshot().compactionMethodOrder,
+        );
+  // info 手动 /compact 跳过 handoff/shake：二者不是手动摘要方法，不能把交接文档或机械裁剪当成压缩
+  const manualMethodOrder = manualCommand
+    ? methodOrder.filter(isManualIdeCompactionMethod)
+    : methodOrder;
+  if (manualCommand && manualMethodOrder.length === 0) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'no-manual-method',
+    };
+  }
   // info snapcompact 仅在读取模型支持图片输入时启用（优先取主模型能力）
   const snapReaderModelId =
     prefixContext?.readerModelId ?? readerModelId ?? config.modelId;
@@ -3086,10 +3149,23 @@ export async function compactHistoryForModelSend(
     prefixContext?.supportsVision ??
     (config.capabilities?.supportsVision === true ||
       /glm-5\.3(?:$|[-_/])/i.test(snapReaderModelId));
-  const plannedMethods = planIdeCompactionMethods(methodOrder, {
+  const plannedMethods = planIdeCompactionMethods(manualMethodOrder, {
     remote: true,
     snapcompact: snapcompactAvailable,
   });
+  // info 显式模式无可用方法（如 snapcompact 但模型无视觉）：直接回传原因，不回退到未授权模式
+  if (plannedMethods.length === 0) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'mode-unavailable',
+    };
+  }
+  // info 手动 focus 指令：原生压缩与本地摘要共用；存在时禁止复用旧摘要
+  const focusInstructions = summaryInstructions?.trim() ?? '';
+  // info 可生成本地摘要的方法：无这些方法时，原生/snapcompact 失败必须报错，不能退化为丢条 fallback
+  const summaryCapable =
+    plannedMethods.includes('handoff') || plannedMethods.includes('soft');
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 与 compactHistoryForSend 内部推导同源（同为锚定差值），供门禁与残余守卫共用
   const nonMessagePrefixTokens = deriveNonMessagePrefixTokens(history);
@@ -3180,6 +3256,10 @@ export async function compactHistoryForModelSend(
     summaryText: null,
     force,
   });
+  // info 保留窗口覆盖全部历史：没有可压缩区间，直接回传原因（手动命令不再误报阈值）
+  if (afterBudget.skipReason) {
+    return afterBudget;
+  }
   // info 裁剪后复估：仅当预算裁剪已降到阈值内才按 budget 收尾；
   // info 仍超限时继续走摘要压缩，避免「裁剪看似成功、发送仍溢出」
   const afterBudgetStillOver = estimateHistoryTokens(afterBudget.items) > tokenLimit;
@@ -3209,8 +3289,17 @@ export async function compactHistoryForModelSend(
       budgetTrimPlan,
     };
   }
+  // info 压缩前记忆上下文：原生压缩与本地摘要共用同一份，避免两条线路语义分叉
+  const compactionHistory = history.slice(0, Math.max(0, history.length - recentKeep));
+  const compactionExtraContext =
+    plannedMethods.includes('remote') || summaryCapable
+      ? await buildPreCompactionMemoryContext(
+          compactionHistory.map((item) => `${item.role}: ${item.content}`),
+        ).catch(() => undefined)
+      : undefined;
   // info 本地优先：预算裁剪仍超限时先做机械丢弃（可恢复工具结果文本 -> 占位），
   // info 达标则跳过原生/本地摘要 LLM；避免每次压缩都等待摘要模型，且保留消息结构
+  let methodFailure = false;
   const nativeOutcome = plannedMethods.includes('remote')
     ? await tryNativeCompaction({
     config,
@@ -3219,6 +3308,8 @@ export async function compactHistoryForModelSend(
     ...(prefixContext?.system ? { system: prefixContext.system } : {}),
     ...(prefixContext?.tools ? { tools: prefixContext.tools } : {}),
     ...(prefixContext?.reuse ? { reuse: prefixContext.reuse } : {}),
+    ...(focusInstructions ? { instructions: focusInstructions } : {}),
+    ...(compactionExtraContext ? { extraContext: compactionExtraContext } : {}),
     ...(typeof maxOutputTokens === 'number' && maxOutputTokens > 0
       ? { maxTokens: maxOutputTokens }
       : {}),
@@ -3259,80 +3350,102 @@ export async function compactHistoryForModelSend(
   if (nativeOutcome && !nativeOutcome.ok) {
     aiLogger.warn(`[ide-agent] 原生压缩失败，走本地摘要: reason=${nativeOutcome.reason}`);
   }
+  // info 原生方法已计划但未成功（含不可用返回 null）：标记方法失败，供无本地摘要兜底时阻断丢条 fallback
+  if (plannedMethods.includes('remote')) {
+    methodFailure = true;
+  }
   // info snapcompact：本地帧归档（严格顺序中位于原生之后、handoff 之前）
-  if (plannedMethods.includes('snapcompact') && threadId) {
-    const snapPrev = snapcompactStateByThread.get(threadId);
-    const snapHistory = history.slice(0, Math.max(0, history.length - recentKeep));
-    if (snapHistory.length > 0) {
-      try {
-        const snap = await getIdeToolWorkerClient().snapcompact({
-          messages: buildSnapcompactMessages(snapHistory),
-          firstKeptEntryId: 'snapcompact',
-          tokensBefore: estimateBefore,
-          ...(cachedSummary?.lastSummary
-            ? { previousSummary: cachedSummary.lastSummary }
-            : {}),
-          ...(snapPrev?.preserveData
-            ? { previousPreserveData: snapPrev.preserveData }
-            : {}),
-          fileOps: collectSnapcompactFileOps(snapHistory),
-          model: {
-            ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
-            ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
-              ? { api: prefixContext?.readerApiProtocol ?? config.apiProtocol }
+  if (plannedMethods.includes('snapcompact')) {
+    if (!threadId) {
+      methodFailure = true;
+    } else {
+      const snapPrev = snapcompactStateByThread.get(threadId);
+      const snapHistory = compactionHistory;
+      if (snapHistory.length > 0) {
+        try {
+          const snap = await getIdeToolWorkerClient().snapcompact({
+            messages: buildSnapcompactMessages(snapHistory),
+            firstKeptEntryId: 'snapcompact',
+            tokensBefore: estimateBefore,
+            ...(cachedSummary?.lastSummary
+              ? { previousSummary: cachedSummary.lastSummary }
               : {}),
-          },
-        });
-        const snapSend = compactHistoryForSend(history, {
-          tokenLimit,
-          recentKeep,
-          toolResultBudgetTokens,
-          summaryText: snap.summary,
-          force,
-        });
-        const fits =
-          estimateHistoryTokensAnchored(
-            snapSend.items,
-            nonMessagePrefixTokens,
-            tokenContext,
-          ) +
-            snap.estimatedImageTokens <=
-          tokenLimit;
-        if (snapSend.level === 'summary' && fits) {
-          snapcompactStateByThread.set(threadId, {
-            summary: snap.summary,
-            blocks: snap.blocks,
-            estimatedImageTokens: snap.estimatedImageTokens,
-            preserveData: snap.preserveData,
+            ...(snapPrev?.preserveData
+              ? { previousPreserveData: snapPrev.preserveData }
+              : {}),
+            fileOps: collectSnapcompactFileOps(snapHistory),
+            model: {
+              ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
+              ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
+                ? { api: prefixContext?.readerApiProtocol ?? config.apiProtocol }
+                : {}),
+            },
           });
-          aiLogger.info(
-            `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+          const snapSend = compactHistoryForSend(history, {
+            tokenLimit,
+            recentKeep,
+            toolResultBudgetTokens,
+            summaryText: snap.summary,
+            force,
+          });
+          const fits =
+            estimateHistoryTokensAnchored(
+              snapSend.items,
+              nonMessagePrefixTokens,
+              tokenContext,
+            ) +
+              snap.estimatedImageTokens <=
+            tokenLimit;
+          if (snapSend.level === 'summary' && fits) {
+            snapcompactStateByThread.set(threadId, {
+              summary: snap.summary,
+              blocks: snap.blocks,
+              estimatedImageTokens: snap.estimatedImageTokens,
+              preserveData: snap.preserveData,
+            });
+            aiLogger.info(
+              `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+            );
+            return {
+              ...snapSend,
+              level: 'summary',
+              line: 'snapcompact',
+              lastSummary: snap.summary,
+              snapcompactBlocks: snap.blocks,
+              snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
+              snapcompactPreserveData: snap.preserveData,
+              ...(snapSend.summarizedUpTo !== undefined
+                ? { summarizedUpTo: snapSend.summarizedUpTo }
+                : {}),
+            };
+          }
+          methodFailure = true;
+        } catch (err) {
+          methodFailure = true;
+          aiLogger.warn(
+            `[ide-agent] snapcompact 压缩失败，继续后续方法: ${err instanceof Error ? err.message : String(err)}`,
           );
-          return {
-            ...snapSend,
-            level: 'summary',
-            line: 'snapcompact',
-            lastSummary: snap.summary,
-            snapcompactBlocks: snap.blocks,
-            snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
-            snapcompactPreserveData: snap.preserveData,
-            ...(snapSend.summarizedUpTo !== undefined
-              ? { summarizedUpTo: snapSend.summarizedUpTo }
-              : {}),
-          };
         }
-      } catch (err) {
-        aiLogger.warn(
-          `[ide-agent] snapcompact 压缩失败，继续后续方法: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      } else {
+        methodFailure = true;
       }
     }
   }
+  // info 无本地摘要兜底时，已计划的方法全部失败必须报错，禁止退化为丢最旧消息的 fallback
+  if (!summaryCapable && methodFailure) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'method-failed',
+    };
+  }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
-  const summaryEnabled =
-    plannedMethods.includes('handoff') || plannedMethods.includes('soft');
+  const summaryEnabled = summaryCapable;
+  // info 手动 focus 指令要求重新生成摘要，禁止复用旧摘要（否则用户指令被静默忽略）
   const needRegen =
-    summaryEnabled && shouldRegenerateSummary(cachedSummary, history, tokenLimit);
+    summaryEnabled &&
+    (focusInstructions.length > 0 ||
+      shouldRegenerateSummary(cachedSummary, history, tokenLimit));
   // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
   // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（失败不产出正式摘要）
   let summaryText: string | null = null;
@@ -3377,16 +3490,13 @@ export async function compactHistoryForModelSend(
       summaryText = cachedSummary.lastSummary;
     }
   } else if (summaryEnabled) {
-    // info 压缩前记忆注入：拼接摘要 prompt；失败静默走后续压缩
-    const compactionHistory = history.slice(0, history.length - recentKeep);
-    const compactionExtraContext = await buildPreCompactionMemoryContext(
-      compactionHistory.map((item) => `${item.role}: ${item.content}`),
-    ).catch(() => undefined);
+    // info 压缩前记忆注入：与原生压缩共用同一份上下文；失败静默走后续压缩
     const generated = await generateHistorySummary(
       config,
       compactionHistory,
       signal,
       compactionExtraContext,
+      focusInstructions,
     );
     if (generated) {
       summaryText = generated.text;
@@ -4081,50 +4191,12 @@ export function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
-/**
- * 读取模型单价表（设置域 `agent.modelPrices`，单位：每百万 token 金额）
- * 导出供团队编排器成本闸收口复用（同源计价链）
- *
- * @returns 模型 id → 单价；非法条目忽略
- */
-export function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
-  const raw = readAgentSettingsSnapshot().modelPrices;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {};
-  }
-  const prices: Record<string, ModelPrice> = {};
-  for (const [modelId, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      continue;
-    }
-    const entry = value as Record<string, unknown>;
-    const input = Number(entry.inputPerMillion);
-    const output = Number(entry.outputPerMillion);
-    if (!Number.isFinite(input) || !Number.isFinite(output)) {
-      continue;
-    }
-    const cacheRead = Number(entry.cacheReadPerMillion);
-    const cacheWrite = Number(entry.cacheWritePerMillion);
-    prices[modelId] = {
-      inputPerMillion: input,
-      outputPerMillion: output,
-      ...(Number.isFinite(cacheRead) ? { cacheReadPerMillion: cacheRead } : {}),
-      ...(Number.isFinite(cacheWrite) ? { cacheWritePerMillion: cacheWrite } : {}),
-    };
-  }
-  return prices;
-}
-
-/** 预算数值归一（非有限/非正值归 0=不限，配置异常不误杀正常轮次） */
-function normalizeBudgetUsd(raw: unknown): number {
-  const value = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
 
 /**
- * 读取成本闸两档预算（设置域 `agent.costGate.sessionBudgetUsd` / `dailyBudgetUsd`，单位美元）
+ * 读取成本闸两档预算（设置域 `agent.costGate`，金额按全局币种记账）
  *
- * 口径：0=不限；每轮读取，设置改动即时生效（X5 设置域接入后无需再改本读取链）
+ * 口径：0=不限；存量 `sessionBudgetUsd` / `dailyBudgetUsd` 按美元迁移；
+ * 读取后按当前全局币种与汇率换算，保证预算与展示同币种。
  *
  * @returns 两档预算
  */
@@ -4134,10 +4206,23 @@ export function resolveCostGateBudgets(): CostGateBudgets {
     raw && typeof raw === 'object' && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
-  return {
-    sessionBudgetUsd: normalizeBudgetUsd(section.sessionBudgetUsd),
-    dailyBudgetUsd: normalizeBudgetUsd(section.dailyBudgetUsd),
+  const storedCurrency = isPriceCurrency(section.currency) ? section.currency : 'USD';
+  const petSettings = getPetSettingsStore().getSettings();
+  const budgets: CostGateBudgets = {
+    currency: storedCurrency,
+    sessionBudget: normalizeBudget(section.sessionBudget ?? section.sessionBudgetUsd),
+    dailyBudget: normalizeBudget(section.dailyBudget ?? section.dailyBudgetUsd),
   };
+  return convertCostGateBudgets(budgets, petSettings.pricingCurrency, petSettings.usdToCny);
+}
+
+/** 读取成本闸计价上下文（设置价目 + 全局币种/峰谷） */
+export function resolveCostGatePricing(): {
+  pricing: PetModelPrice[];
+  ctx: PeakPricingContext;
+} {
+  const settings = getPetSettingsStore().getSettings();
+  return { pricing: settings.pricing, ctx: buildPeakContext(settings) };
 }
 
 /**
@@ -10764,7 +10849,7 @@ export async function buildIdeToolSet(
               const subGateBudgets = resolveCostGateBudgets();
               // info 两档均未配置时零开销直通（缺省 bit-identical）
               const subGateArmed =
-                subGateBudgets.sessionBudgetUsd > 0 || subGateBudgets.dailyBudgetUsd > 0;
+                subGateBudgets.sessionBudget > 0 || subGateBudgets.dailyBudget > 0;
               // info 收口上下文回写：catch 补账据此读取本轮门状态与计价维度
               subGateArmedRound = subGateArmed;
               subGateModelIdRound = resolution.config.modelId;
@@ -10772,13 +10857,18 @@ export async function buildIdeToolSet(
               subGateProviderKeyRound = resolution.config.providerKey;
               // info 成本闸轮前判定（子代理轮共享父线程门）：预算耗尽即拒付本轮子代理轮
               if (subGateArmed) {
-                const subGateRefusal = costGateStore.judge(threadId, subGateBudgets, Date.now());
+                const subGateRefusal = costGateStore.judge(
+                  threadId,
+                  subGateBudgets,
+                  Date.now(),
+                  resolveCostGatePricing().ctx.usdToCny,
+                );
                 if (subGateRefusal) {
                   subTimeoutManager.stop();
                   // info 拒付文案：说明父会话共享预算耗尽（任务失败结果与观测透出共用）
                   const subGateText = buildSubagentGateRefusalText(subGateRefusal);
                   aiLogger.warn(
-                    `[ide-agent:sub] 成本闸拒付: thread=${threadId} taskId=${task.id} scope=${subGateRefusal.scope} spent=${subGateRefusal.spentUsd} budget=${subGateRefusal.budgetUsd}`,
+                    `[ide-agent:sub] 成本闸拒付: thread=${threadId} taskId=${task.id} scope=${subGateRefusal.scope} spent=${subGateRefusal.spent}${subGateRefusal.currency} budget=${subGateRefusal.budget}${subGateRefusal.currency}`,
                   );
                   // info 观测：子代理轮拦截发生（error_classified 复用 + action 区分 subagent）
                   emitObserve(
@@ -11708,7 +11798,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                   });
                   // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
                   if (subGateArmed) {
@@ -11716,7 +11806,7 @@ export async function buildIdeToolSet(
                       threadId,
                       modelId: resolution.config.modelId,
                       usage: subGateUsage,
-                      prices: resolveModelPrices(),
+                      ...resolveCostGatePricing(),
                       nowMs: Date.now(),
                     });
                     // info 已入账标记：防同轮后续 catch 路径补账双计
@@ -11731,7 +11821,7 @@ export async function buildIdeToolSet(
                         truncated: false,
                         transport: resolution.config.vendorId,
                         cont: false,
-                        reason: `子代理轮成本 ${formatUsd(subGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subGateRecord.dailySpentUsd)}`,
+                        reason: `子代理轮成本 ${formatMoney(subGateRecord.turnCost, subGateRecord.currency)}，会话累计 ${formatMoney(subGateRecord.sessionSpent, subGateRecord.currency)}，单日累计 ${formatMoney(subGateRecord.dailySpent, subGateRecord.currency)}`,
                       },
                       { threadId },
                     );
@@ -11905,7 +11995,7 @@ export async function buildIdeToolSet(
                     threadId,
                     modelId: subGateModelIdRound,
                     usage: subErrGateUsage,
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                     nowMs: Date.now(),
                   });
                   // info 遥测 + 归因：失败/中止轮已消耗用量照常入账（purpose=subagent，按父线程归集）
@@ -11931,7 +12021,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subErrGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                   });
                   // info 观测：子代理失败/中止轮入账发射（error_classified 复用 + action 区分）
                   emitObserve(
@@ -11943,7 +12033,7 @@ export async function buildIdeToolSet(
                       truncated: false,
                       transport: subGateVendorIdRound ?? 'unknown',
                       cont: false,
-                      reason: `子代理失败/中止轮成本 ${formatUsd(subErrGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subErrGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subErrGateRecord.dailySpentUsd)}`,
+                      reason: `子代理失败/中止轮成本 ${formatMoney(subErrGateRecord.turnCost, subErrGateRecord.currency)}，会话累计 ${formatMoney(subErrGateRecord.sessionSpent, subErrGateRecord.currency)}，单日累计 ${formatMoney(subErrGateRecord.dailySpent, subErrGateRecord.currency)}`,
                     },
                     { threadId },
                   );
@@ -12834,6 +12924,7 @@ export async function buildIdeToolSet(
             cwd: workspaceRoot ?? process.cwd(),
             tool: 'browser',
             params: input,
+            browserMode: readCapabilitySettings().externalBrowserMode,
             // info 显式超时：主进程收口晚于能力包动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
             timeoutMs: resolveCapabilityRpcTimeoutMs(input),
           });
@@ -14313,48 +14404,25 @@ function buildContinuationNudgeSection(options: {
 }
 
 /**
- * 构建行为档位注入段（名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + delegationBias 委派策略）
+ * 构建行为档位注入段（文件型人格 + 名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + 委派策略）
+ * @param workspaceRoot 当前工作区根（用于解析生效人设）
  * @returns 段文本；默认档且全部自定义为空时返回空串（零注入零漂移）
  */
-function buildAgentBehaviorSection(): string {
-  const behavior = readAgentBehavior();
-  const parts: string[] = [];
-  // info 名字体系段（openclaw IDENTITY theme 式：agent 名 + 用户称呼）
-  const nameParts: string[] = [];
-  if (behavior.agentName) {
-    nameParts.push(`你的名字是「${behavior.agentName}」。`);
+async function buildAgentBehaviorSection(
+  workspaceRoot?: string,
+  threadId?: string,
+): Promise<string> {
+  try {
+    // info 多人设生效配置与文件型人格（不可用时回落旧行为档位）
+    const persona = await resolveEffectivePersonaState(workspaceRoot, threadId);
+    return buildPersonaPromptSection({ config: persona.config, files: persona.files });
+  } catch {
+    // info 人设结构不可用时不阻断对话，继续使用旧行为档位
+    return buildPersonaPromptSection({
+      config: readAgentBehavior(),
+      files: { IDENTITY: '', SOUL: '', AGENTS: '', USER: '' },
+    });
   }
-  if (behavior.userNickname) {
-    nameParts.push(`称呼用户为「${behavior.userNickname}」。`);
-  }
-  if (nameParts.length > 0) {
-    parts.push(nameParts.join(''));
-  }
-  // info 身份介绍前置（openclaw IDENTITY theme 式一句话）
-  if (behavior.customIdentity) {
-    parts.push(behavior.customIdentity);
-  }
-  // info persona 段：自定义人设整体覆盖预设卡；仅非默认档且无自定义时取预设卡
-  if (behavior.customPersona) {
-    parts.push(behavior.customPersona);
-  } else if (behavior.personality !== 'default') {
-    const personaText = catalogPromptText(`persona.${behavior.personality}`, '');
-    if (personaText) {
-      parts.push(personaText);
-    }
-  }
-  // info 性格微调段（与预设卡/自定义人设拼接追加，优先级最低不覆盖前述段落）
-  if (behavior.personalityNote) {
-    parts.push(`性格补充：${behavior.personalityNote}`);
-  }
-  // info 委派段（二期行为不变）
-  if (behavior.delegationBias !== 'gated') {
-    const delegationText = catalogPromptText(`delegation.${behavior.delegationBias}`, '');
-    if (delegationText) {
-      parts.push(delegationText);
-    }
-  }
-  return parts.join('\n\n');
 }
 
 /**
@@ -14649,7 +14717,7 @@ async function buildIdeSystemPrompt(
   }
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
-  const behaviorSection = buildAgentBehaviorSection();
+  const behaviorSection = await buildAgentBehaviorSection(workspaceRoot, threadId);
   if (behaviorSection) {
     pushStatic('behavior', behaviorSection);
   }
@@ -15120,6 +15188,46 @@ export function resolveIdeAuxiliaryModelConfig(
   }
   const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
   return resolution.ok && 'config' in resolution ? resolution.config : null;
+}
+
+/** 辅助角色模型解析结果（含实际命中的条目 id 与展示名，供需要展示继承结果的消费方使用） */
+export interface IdeAuxiliaryModelSelection {
+  /** 实际命中的模型条目 id（显式配置或回退默认/全局模型） */
+  entryId: string;
+  /** 条目展示名（缺失时回退条目 id） */
+  displayName: string;
+  /** 是否为显式配置（false 表示继承会话/全局默认模型） */
+  explicit: boolean;
+  /** 运行时配置 */
+  config: AIAssistantRuntimeConfig;
+}
+
+/**
+ * 解析辅助角色模型并返回实际命中的条目信息：
+ * 显式配置优先，未配置时走「默认模型 → 配置表顺序」回退链；
+ * 全部不可用（未配置任何模型或凭据缺失）返回 null。
+ */
+export function resolveIdeAuxiliaryModelSelection(
+  role: IdeAuxiliaryRole,
+  threadId?: string,
+): IdeAuxiliaryModelSelection | null {
+  const explicitModelId = resolveIdeAuxiliaryModelId(role, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(explicitModelId, threadId);
+  if (!resolution.ok || !('config' in resolution)) {
+    return null;
+  }
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  const entry = (snapshot?.models?.entries ?? []).find(
+    (item) => item.id === resolution.entryId,
+  );
+  return {
+    entryId: resolution.entryId,
+    displayName: entry?.displayName?.trim() || resolution.entryId,
+    explicit: Boolean(explicitModelId),
+    config: resolution.config,
+  };
 }
 
 /** 线程级可审更新计数（审查节奏取模数据源） */
@@ -17061,17 +17169,22 @@ export async function runIdeChatTurn(
     return;
   }
 
-  // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档美元预算，0=不限
+  // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档预算（全局币种），0=不限
   const costGateBudgets = resolveCostGateBudgets();
   // info 两档均未配置时零开销直通（bit-identical）：判定、观测事件、收口累计全部跳过
   const costGateArmed =
-    costGateBudgets.sessionBudgetUsd > 0 || costGateBudgets.dailyBudgetUsd > 0;
+    costGateBudgets.sessionBudget > 0 || costGateBudgets.dailyBudget > 0;
   // info 成本闸轮前判定（X3）：会话/单日预算耗尽即拒付本轮（与网关冷却门同形态收口）
   if (costGateArmed) {
-    const costGateRefusal = costGateStore.judge(threadId, costGateBudgets, Date.now());
+    const costGateRefusal = costGateStore.judge(
+      threadId,
+      costGateBudgets,
+      Date.now(),
+      resolveCostGatePricing().ctx.usdToCny,
+    );
     if (costGateRefusal) {
       aiLogger.warn(
-        `[ide-agent] 成本闸拒付: thread=${threadId} scope=${costGateRefusal.scope} spent=${costGateRefusal.spentUsd} budget=${costGateRefusal.budgetUsd}`,
+        `[ide-agent] 成本闸拒付: thread=${threadId} scope=${costGateRefusal.scope} spent=${costGateRefusal.spent}${costGateRefusal.currency} budget=${costGateRefusal.budget}${costGateRefusal.currency}`,
       );
       // info 观测：拦截发生（无 cost 专属观测类型，按既有先例复用 error_classified + phase/action 区分）
       emitObserve(
@@ -17334,7 +17447,7 @@ export async function runIdeChatTurn(
           threadId,
           modelId: resolution.config.modelId,
           usage: errGateUsage,
-          prices: resolveModelPrices(),
+          ...resolveCostGatePricing(),
           nowMs: Date.now(),
         });
         // info 观测：失败/中止轮入账发射（error_classified 复用 + action 区分，快照透出两档累计）
@@ -17347,7 +17460,7 @@ export async function runIdeChatTurn(
             truncated: false,
             transport: resolution.config.vendorId,
             cont: false,
-            reason: `失败/中止轮成本 ${formatUsd(errGateRecord.turnCostUsd)}，会话累计 ${formatUsd(errGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(errGateRecord.dailySpentUsd)}`,
+            reason: `失败/中止轮成本 ${formatMoney(errGateRecord.turnCost, errGateRecord.currency)}，会话累计 ${formatMoney(errGateRecord.sessionSpent, errGateRecord.currency)}，单日累计 ${formatMoney(errGateRecord.dailySpent, errGateRecord.currency)}`,
           },
           { threadId },
         );
@@ -17690,9 +17803,17 @@ export async function runIdeChatTurn(
       .join('\n\n');
     // info 工具集先于 system 构建完成：提示词按本轮真实工具门控，不再使用静态超集
     const turnToolNames = Object.keys(turnTools as Record<string, unknown>).sort();
+    // info 生效人设参与缓存指纹：切换人设或编辑人设文件后新轮重建 system
+    let personaFingerprint = 'unavailable';
+    try {
+      personaFingerprint = await getEffectivePersonaFingerprint(workspaceRoot, threadId);
+    } catch {
+      // info 人设结构不可用时按不可用标记参与指纹
+    }
     const baseSystemFingerprint = [
       threadId,
       workspaceRoot ?? '',
+      personaFingerprint,
       options.mode ?? '',
       options.builtinRole ?? '',
       options.planExecute?.fromAbsPath ?? '',
@@ -18044,6 +18165,27 @@ export async function runIdeChatTurn(
       resolution.config.modelId,
     );
     const compactedHistory = compacted.items;
+    // info 人设世界书：按 ST 语义扫描最近消息，命中内容并入轮次上下文；atDepth 条目插入历史
+    let personaLorebook: Awaited<ReturnType<typeof buildEffectivePersonaLorebookTurn>> = null;
+    if (workspaceRoot) {
+      try {
+        personaLorebook = await buildEffectivePersonaLorebookTurn({
+          workspaceKey: workspaceRoot,
+          threadId,
+          messages: [...compactedHistory]
+            .reverse()
+            .map((item) => item.content)
+            .filter((content) => content.trim().length > 0),
+          // info 轮次按完整历史长度计（压缩后仍连续，避免 sticky/cooldown 因压缩重置）
+          turn: history.length,
+          maxContextTokens: contextWindowTokens,
+        });
+      } catch (error) {
+        aiLogger.warn(
+          `[ide-agent] 人设世界书扫描失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     // info snapcompact：把归档帧落盘并挂到摘要消息，后续由附件链路注入多模态内容
     const activeSnapcompact = compacted.snapcompactBlocks
       ? { summary: compacted.lastSummary ?? '', blocks: compacted.snapcompactBlocks }
@@ -18210,12 +18352,21 @@ export async function runIdeChatTurn(
       goalContinuation: options.goalContinuation === true,
       resumeTranscript: options.resumeTranscript !== undefined,
     });
-    // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
+    // info 人设世界书块并入轮次上下文（位置 before/after/AN/EM 与 system 深度条目）
+    if (personaLorebook?.blockText) {
+      prep.turnContextBlocks.push(personaLorebook.blockText);
+    }
+    // info 轮次上下文注入（git 快照/记忆召回/世界书）：追加到最后一条 user 消息而非 system，
     // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
     const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
+    // info 世界书 atDepth（user/assistant 角色）插入历史深度；system 角色已并入轮次块
+    const depthInjectedHistory =
+      personaLorebook && personaLorebook.depthEntries.length > 0
+        ? insertLorebookDepthEntries(screenshotHistory, personaLorebook.depthEntries)
+        : screenshotHistory;
     const contextInjectedHistory = turnContextSection
-      ? appendTurnContextToLastUser(screenshotHistory, turnContextSection)
-      : screenshotHistory;
+      ? appendTurnContextToLastUser(depthInjectedHistory, turnContextSection)
+      : depthInjectedHistory;
     // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
     // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
     const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
@@ -21242,7 +21393,7 @@ export async function runIdeChatTurn(
           cacheWriteTokens: usage.cacheWriteTokens,
         },
         purpose: 'turn',
-        prices: resolveModelPrices(),
+        ...resolveCostGatePricing(),
         durationMs: Date.now() - turnStartedAt,
       });
       turnCost = attribution.total.cost;
@@ -21257,7 +21408,7 @@ export async function runIdeChatTurn(
             cacheReadTokens: usage.cacheReadTokens,
             cacheWriteTokens: usage.cacheWriteTokens,
           },
-          prices: resolveModelPrices(),
+          ...resolveCostGatePricing(),
           nowMs: Date.now(),
         });
         // info 观测：逐轮成本累计（复用 error_classified + phase/action 区分，快照透出两档累计）
@@ -21270,7 +21421,7 @@ export async function runIdeChatTurn(
             truncated: false,
             transport: resolution.config.vendorId,
             cont: false,
-            reason: `本轮成本 ${formatUsd(gateRecord.turnCostUsd)}，会话累计 ${formatUsd(gateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(gateRecord.dailySpentUsd)}`,
+            reason: `本轮成本 ${formatMoney(gateRecord.turnCost, gateRecord.currency)}，会话累计 ${formatMoney(gateRecord.sessionSpent, gateRecord.currency)}，单日累计 ${formatMoney(gateRecord.dailySpent, gateRecord.currency)}`,
           },
           { threadId },
         );

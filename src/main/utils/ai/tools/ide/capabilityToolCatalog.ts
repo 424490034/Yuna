@@ -12,6 +12,7 @@ export const BROWSER_CAPABILITY_DESCRIPTION = [
   'run (execute a script in the page), tabs (list open tabs), targets (list attachable pages of an attached browser), console (read captured page console messages),',
   'errors (read uncaught exceptions and failed requests).',
   'The browser window is visible on the user desktop; the user may watch and take over at any time.',
+  'By default Yuna prefers the user everyday Chromium session through the relay, and falls back to a persistent Yuna-only profile when the relay extension is not connected.',
   'Prefer reading page content over guessing: use call with the text/html/ariaSnapshot methods to inspect a page',
   'before interacting with it.',
 ].join(' ');

@@ -100,7 +100,7 @@ const isAppWebContents = (webContents: WebContents): boolean => {
   return false;
 };
 
-/** 为本应用窗口会话安装媒体权限策略（同一会话幂等，仅放行本应用页面的媒体请求） */
+/** 为本应用窗口会话安装应用权限策略（同一会话幂等，仅放行本应用页面的媒体/剪贴板请求） */
 const ensureMediaPermissionPolicy = (win: BrowserWindow): void => {
   // info 会话缺失（测试桩窗口等）时跳过，不影响窗口其余初始化
   const targetSession = win.webContents?.session;
@@ -329,7 +329,7 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     surface: null,
     hostYunaWinId: yunaWinId,
   });
-  // info 宿主窗口放行本应用页面的麦克风/摄像头权限（会话级幂等安装）
+  // info 宿主窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限（会话级幂等安装）
   ensureMediaPermissionPolicy(win);
   // info 宿主窗口同样登记窗口根（种子=全局「上次工作区」，含 untitled 载体以保身份一致）：
   // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
@@ -385,7 +385,7 @@ export const registerYunaPlatformWindow = (
     hostYunaWinId: yunaWinId,
   });
   platformWindowIds.set(win, yunaWinId);
-  // info 平台窗口（主窗口/终端集成窗口）放行本应用页面的麦克风/摄像头权限
+  // info 平台窗口（主窗口/终端集成窗口）放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   // info 标记为平台窗口：仅参与身份解析与事件投递，不作为工作区业主参与打开/聚焦判定
   markPlatformWindow(yunaWinId);
@@ -506,7 +506,7 @@ const createYunaWindow = (opts: {
     hostYunaWinId: opts.hostYunaWinId,
   };
   entriesByYunaId.set(yunaWinId, entry);
-  // info async 独立窗口放行本应用页面的麦克风/摄像头权限
+  // info async 独立窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   win.once('closed', () => cleanupEntry(entry));
   // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，
@@ -684,11 +684,17 @@ export const createAsyncEditorWindow = (
   return 'created';
 };
 
+/** 解析布局窗口继承参数：agent/editor 都继承调用方当前工作区（组合工作区文件优先） */
+export const resolveInheritedLayoutWindowParams = (
+  callerYunaWinId?: string,
+): Record<string, string> | undefined =>
+  seedParams(readInheritedWorkspaceSeed(callerYunaWinId) ?? undefined);
+
 /**
  * 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface）
  * @param surface 目标布局（agent/editor）
  * @param hostYunaWinId 宿主窗口 id
- * @param callerYunaWinId 调用方窗口 id：exclude-self 判定；editor 窗口以其当前工作区为继承种子
+ * @param callerYunaWinId 调用方窗口 id：exclude-self 判定；agent/editor 均以其当前工作区为继承种子
  */
 export const openOrFocusAsyncSurfaceWindow = (
   surface: YunaWindowSurface,
@@ -697,16 +703,18 @@ export const openOrFocusAsyncSurfaceWindow = (
 ): 'focused' | 'created' => {
   const childKey = `layout:${surface}`;
   const existing = findChildEntry(hostYunaWinId, childKey);
+  // info 布局窗口统一继承调用方当前工作区：editor 带出同一项目；agent 不再回落到其他窗口的全局上次工作区
+  const extraParams = resolveInheritedLayoutWindowParams(callerYunaWinId);
   if (existing && existing.yunaWinId !== callerYunaWinId) {
     focusEntry(existing);
+    // info 已开 agent 布局聚焦时同步调用方工作区：否则会停留在上次打开时的工作区并显示错误会话列表
+    if (surface === 'agent' && extraParams?.projectPath) {
+      existing.win.webContents.send(YUNA_IDE_OPEN_PARAMS_CHANNEL, {
+        projectPath: extraParams.projectPath,
+      });
+    }
     return 'focused';
   }
-  // info editor 窗口继承调用方当前工作区作种子（组合工作区文件优先，可一并带出参考项目），
-  // info 开出来即同一项目而非空态欢迎页；agent 窗口种子由 createYunaWindow 内部按全局「上次工作区」处理
-  const extraParams =
-    surface === 'editor'
-      ? seedParams(readInheritedWorkspaceSeed(callerYunaWinId) ?? undefined)
-      : undefined;
   if (existing) {
     // info 命中的是调用方自身（exclude-self 语义）：跳过聚焦，新建同 surface 窗口
     const created = createYunaWindow({ kind: 'layout', surface, hostYunaWinId, extraParams });

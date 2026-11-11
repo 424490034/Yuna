@@ -57,10 +57,20 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     return path.join(this.modelsRootDir(), ...MODEL_REPO.split('/'))
   }
 
+  // info 权重是否已在磁盘（不含 onnxruntime 依赖）
+  override hasWeights(): boolean {
+    return containsFile(this.modelDir(), MODEL_FILE)
+  }
+
+  // info 运行时依赖：共享 onnxruntime 二进制
+  override runtimeReady(): boolean {
+    return onnxRuntimeBinaryService.isReady()
+  }
+
   protected isReady(): boolean {
-    const onnxReady = onnxRuntimeBinaryService.isReady()
+    const onnxReady = this.runtimeReady()
     const modelDirPath = this.modelDir()
-    const hasModelFile = containsFile(modelDirPath, MODEL_FILE)
+    const hasModelFile = this.hasWeights()
 
     // 诊断日志
     if (!onnxReady || !hasModelFile) {
@@ -144,12 +154,11 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     await registerLocalEmbeddingModel()
   }
 
+  // info 下载失败保留已缓存的权重与续传边车，避免每次重试从头开始；
+  // info 彻底清理走显式重置/删除
   protected override async cleanupAfterError(): Promise<void> {
     const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
-    await embeddingInferenceService.terminateThen(async () => {
-      await clearResumeParts(path.join(this.modelsRootDir(), '.resume'))
-      await fs.promises.rm(this.modelsRootDir(), { recursive: true, force: true })
-    })
+    await embeddingInferenceService.terminate()
   }
 
   override cancel(): void {

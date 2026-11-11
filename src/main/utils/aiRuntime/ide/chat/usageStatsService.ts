@@ -51,11 +51,11 @@ export interface IdeUsageEvent {
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
-// info 事件滚动上限（降低淘汰导致的 rollup 失真）；仅模块内使用，不导出（导出面收敛，且规避打包器跨 chunk 符号异常）
-const MAX_USAGE_EVENTS = 20000;
+// info 事件滚动上限（覆盖 62 天保留期，降低淘汰导致的 rollup 与统计失真）；仅模块内使用，不导出
+const MAX_USAGE_EVENTS = 40000;
 
-/** 用量保留天数（30 天裁剪） */
-const USAGE_RETENTION_DAYS = 30;
+/** 用量保留天数（62 天裁剪；覆盖自然月与 30 天统计区间） */
+const USAGE_RETENTION_DAYS = 62;
 
 /** 用量统计 electron-store（与 ideChatService 拆分实例，避免交叉写覆盖） */
 const usageStore = new Store<Record<string, unknown>>({

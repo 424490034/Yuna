@@ -2885,7 +2885,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				segments={composerSegments}
 				setSegments={setComposerSegments}
 				canSend={canSendComposer}
-				showGitBranchRow={false}
+				showGitBranchRow
 				senderPrefix={senderPrefix}
 				footer={footer}
 			/>
@@ -3134,7 +3134,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					segments={composerSegments}
 					setSegments={setComposerSegments}
 					canSend={canSendComposer}
-					showGitBranchRow={!isEditorRail}
+					showGitBranchRow
 					senderPrefix={senderPrefix}
 					footer={footer}
 				/>

@@ -75,6 +75,8 @@ export interface WorkerSession {
   pendingQueue: PendingPreviewQueue;
   /** 活跃模型名（分档挂点） */
   activeModel?: string;
+  /** 外置浏览器登录态策略 */
+  browserMode?: 'auto' | 'dedicated';
 }
 
 /** describe 会话桶：按活跃模型隔离（session 闭包捕获本桶模型，杜绝并发 describe 帧的全局竞态） */

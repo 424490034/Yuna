@@ -24,9 +24,9 @@ import {
   registerTeamGateObserver,
   costGateStore,
   resolveCostGateBudgets,
-  resolveModelPrices,
+  resolveCostGatePricing,
 } from '../chat/ideChatService';
-import { formatUsd } from '../chat/costGateCore';
+import { formatMoney } from '../chat/costGateCore';
 import { extractSubagentGateUsage } from '../chat/subAgentCostGateCore';
 // info 只读形态设备传输补位（外移设备在专家/规划工具面保持可达）
 import { ensureDeviceOnlyWriteTransport } from '../chat/ideXdevRuntimeCore';
@@ -798,7 +798,7 @@ function recordTeamCostGateTurn(input: {
   usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }): void {
   const budgets = resolveCostGateBudgets();
-  if (!(budgets.sessionBudgetUsd > 0 || budgets.dailyBudgetUsd > 0)) {
+  if (!(budgets.sessionBudget > 0 || budgets.dailyBudget > 0)) {
     return;
   }
   const gateUsage = extractSubagentGateUsage({
@@ -813,7 +813,7 @@ function recordTeamCostGateTurn(input: {
     threadId: input.threadId,
     modelId: input.modelId,
     usage: gateUsage,
-    prices: resolveModelPrices(),
+    ...resolveCostGatePricing(),
     nowMs: Date.now(),
   });
   // info 观测：团队轮入账发射（error_classified 复用 + action 区分 team，快照透出两档累计）
@@ -826,7 +826,7 @@ function recordTeamCostGateTurn(input: {
       truncated: false,
       transport: input.vendorId,
       cont: false,
-      reason: `团队轮成本 ${formatUsd(record.turnCostUsd)}，会话累计 ${formatUsd(record.sessionSpentUsd)}，单日累计 ${formatUsd(record.dailySpentUsd)}`,
+      reason: `团队轮成本 ${formatMoney(record.turnCost, record.currency)}，会话累计 ${formatMoney(record.sessionSpent, record.currency)}，单日累计 ${formatMoney(record.dailySpent, record.currency)}`,
     },
     { threadId: input.threadId },
   );
@@ -3425,11 +3425,16 @@ export function startTeamTurn(input: {
   }
   // info 成本闸轮前判定（团队轮）：预算耗尽即拒付本轮团队轮，不进入状态机（与主轮/子代理同门同累计器）
   const teamGateBudgets = resolveCostGateBudgets();
-  if (teamGateBudgets.sessionBudgetUsd > 0 || teamGateBudgets.dailyBudgetUsd > 0) {
-    const teamGateRefusal = costGateStore.judge(input.threadId, teamGateBudgets, Date.now());
+  if (teamGateBudgets.sessionBudget > 0 || teamGateBudgets.dailyBudget > 0) {
+    const teamGateRefusal = costGateStore.judge(
+      input.threadId,
+      teamGateBudgets,
+      Date.now(),
+      resolveCostGatePricing().ctx.usdToCny,
+    );
     if (teamGateRefusal) {
       aiLogger.warn(
-        `[ide-team] 成本闸拒付: thread=${input.threadId} scope=${teamGateRefusal.scope} spent=${teamGateRefusal.spentUsd} budget=${teamGateRefusal.budgetUsd}`,
+        `[ide-team] 成本闸拒付: thread=${input.threadId} scope=${teamGateRefusal.scope} spent=${teamGateRefusal.spent}${teamGateRefusal.currency} budget=${teamGateRefusal.budget}${teamGateRefusal.currency}`,
       );
       // info 观测：团队轮拦截发生（error_classified 复用 + action 区分 team）
       emitObserve(
