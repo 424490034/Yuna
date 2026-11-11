@@ -24,6 +24,7 @@ import {
   type ProviderOAuthDiscoveredModel,
 } from '../../../aiRuntime/ide/chat/providerOAuthDiscovery';
 import { computeDefaultModel } from './providerOauthDefaultModel';
+import { guardProviderLogin } from './providerLoginPolicyGate';
 import {
   buildClaudeAuthorizeFlow,
   exchangeClaudeCode,
@@ -94,6 +95,24 @@ async function resolveOauthKindFetch(
       ? target.paradigm.trim()
       : oauthKindProviderKey(kind);
   return resolveIdeProviderFetch(target?.proxy, globalThis.fetch, providerKey);
+}
+
+/** 收集登录策略别名：已有同通道 provider 记录 id（策略可按账户 id 配置） */
+function collectLoginPolicyAliases(
+  providers: ProviderLike[],
+  kind: 'codex' | 'claude' | 'antigravity',
+): string[] {
+  const aliases: string[] = [];
+  for (const provider of providers) {
+    const isSameKind =
+      kind === 'codex'
+        ? Boolean(provider.codexAuth) || provider.oauthAuth?.provider === 'codex'
+        : provider.oauthAuth?.provider === kind;
+    if (isSameKind && typeof provider.id === 'string' && provider.id.trim()) {
+      aliases.push(provider.id.trim());
+    }
+  }
+  return aliases;
 }
 
 type Props = LogicFuncProps<IdeProviderOauthRpcReq, IdeProviderOauthRpcResp>;
@@ -241,6 +260,23 @@ export default async function (props: Props): Promise<IdeProviderOauthRpcResp> {
     // info 发起 provider OAuth 登录（codex/claude/antigravity 三通道）
     case 'settings:runProviderOAuthLogin': {
       const provider = String(payload.provider ?? '');
+      // info 登录前策略门：停用直接拒绝；配置登录风险时必须显式确认后才发起 OAuth
+      if (provider === 'codex' || provider === 'claude' || provider === 'antigravity') {
+        const providers = Array.isArray(payload.providers) ? (payload.providers as ProviderLike[]) : [];
+        const guard = guardProviderLogin({
+          providerId: provider,
+          aliases: collectLoginPolicyAliases(providers, provider),
+          confirmed: payload.loginWarningConfirmed === true,
+        });
+        if (!guard.ok) {
+          return {
+            ok: false,
+            error: guard.error,
+            message: guard.message,
+            ...(guard.loginWarning ? { loginWarning: guard.loginWarning } : {}),
+          };
+        }
+      }
       if (provider === 'codex') {
         return runCodexLogin(payload);
       }

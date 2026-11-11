@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
 import { useI18n } from '../../../i18n';
 import type { ProviderDiscoverState } from './useProviderDiscover';
 import { ModelsGlobalDefaultSelect } from './ModelsGlobalDefaultSelect';
@@ -30,6 +31,10 @@ interface ModelsProviderListProps {
 	globalProviderIdentity: ProviderIdentitySettings;
 	/** 平台提供商身份覆盖层 */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** provider 级策略（停用原因 / 登录风险） */
+	providerPolicies?: ProviderPoliciesSettings;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 	/** 平台默认账户 id */
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射 */
@@ -129,6 +134,8 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 							defaultModel={defaultModel}
 							globalProviderIdentity={props.globalProviderIdentity}
 							providerIdentityOverrides={props.providerIdentityOverrides}
+							providerPolicies={props.providerPolicies}
+							onChangeProviderPolicies={props.onChangeProviderPolicies}
 							openclawDefaultAccountId={openclawDefaultAccountId}
 							openclawAccountTypes={openclawAccountTypes}
 							discoverState={providerDiscoverStateById[prov.id]}

@@ -47,6 +47,9 @@ import { wrapFetchForRequestCompression } from './requestCompressionFetch';
 import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 // info Anthropic 接口版本覆盖（opt-in；未配置零注入保持 SDK 内置缺省）
 import { buildAnthropicApiVersionHeaders } from './anthropicApiVersionCore';
+// info provider 级停用断言 + 会话亲和头（仅支持端点注入）
+import { assertProviderEnabled } from './providerPolicyCore';
+import { buildSessionAffinityHeaders } from './sessionAffinityCore';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -157,6 +160,8 @@ export function createLanguageModel(
   traceContext?: NativeModelTraceContext,
 ): LanguageModelV3 {
   const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId, apiKeys } = config;
+  // info 请求前统一策略断言：停用 provider 直接返回可读原因，不发网络请求
+  assertProviderEnabled(config.providerKey, [config.accountId, config.vendorId]);
   const compatContext =
     config.compatContext ?? createProviderCompatContext(config);
 
@@ -351,6 +356,13 @@ export function createLanguageModel(
       const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
         ? buildOpencodeSessionHeaders(undefined, true)
         : {};
+      // info 会话亲和头：仅对声明支持的端点 + chat completions 注入，缺省不注入
+      const sessionAffinityHeaders = buildSessionAffinityHeaders({
+        vendorId,
+        baseUrl: resolvedBaseUrl,
+        apiProtocol,
+        sessionId: config.sessionAffinityId,
+      });
 
       aiLogger.info(
         `[AiRuntimeCore] 使用原生 chat/completions provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
@@ -369,7 +381,7 @@ export function createLanguageModel(
             ? { rotationReclaimPrimaryKey: true }
             : {}),
           baseUrl: resolvedBaseUrl,
-          headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
+          headers: { ...opencodeSessionHeaders, ...sessionAffinityHeaders, ...(headers ?? {}) },
           provider: vendorId || 'openai-compatible',
           compatContext,
           capabilities: config.capabilities,

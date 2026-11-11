@@ -120,6 +120,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setProviderProxyOverrides'
 	| 'globalProxy'
 	| 'downloadProxy'
+	| 'providerPolicies'
+	| 'onChangeProviderPolicies'
 	| 'hasSelectedModel'
 	| 'modelPickerItems'
 	| 'modelPillLabel'

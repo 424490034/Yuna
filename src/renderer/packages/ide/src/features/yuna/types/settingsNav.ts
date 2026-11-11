@@ -4,6 +4,7 @@ import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings
 import type { DownloadProxySettings, GlobalProxySettings, ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
 import type { AgentCustomization, RoleModelSettings, TeamSettings } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
+import type { ProviderPoliciesSettings } from '../types/providerPolicyTypes';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import type { AppColorMode, ThemeTransitionOrigin } from '../utils/colorMode';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
@@ -143,6 +144,10 @@ export type SettingsPageProps = {
   downloadProxy: DownloadProxySettings;
   /** 本地下载代理设置变更 */
   onChangeDownloadProxy: (next: DownloadProxySettings) => void;
+  /** provider 级策略（停用原因 / 登录风险；缺省不影响既有行为） */
+  providerPolicies?: ProviderPoliciesSettings;
+  /** provider 级策略变更 */
+  onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
   onChangeModelProviders: (providers: UserLlmProvider[]) => void;
   onChangeModelEntries: (entries: UserModelEntry[]) => void;
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;

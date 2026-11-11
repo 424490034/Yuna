@@ -6,6 +6,7 @@ import { useCallback, useState } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
 import { Suspense, lazy } from 'react';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
@@ -45,6 +46,10 @@ export interface ModelsSettingsPanelProps {
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	/** 平台提供商代理覆盖层 */
 	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
+	/** provider 级策略（停用原因 / 登录风险） */
+	providerPolicies?: ProviderPoliciesSettings;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 	/** 提供商列表写回 */
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	/** 模型条目写回 */
@@ -102,6 +107,8 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 					providerIdentity={props.providerIdentity}
 					providerIdentityOverrides={props.providerIdentityOverrides}
 					providerProxyOverrides={props.providerProxyOverrides}
+					providerPolicies={props.providerPolicies}
+					onChangeProviderPolicies={props.onChangeProviderPolicies}
 					onChangeModelProviders={props.onChangeModelProviders}
 					onChangeModelEntries={props.onChangeModelEntries}
 					onPickDefaultModel={props.onPickDefaultModel}
