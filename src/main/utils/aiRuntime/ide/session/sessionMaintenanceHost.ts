@@ -14,6 +14,12 @@ import * as path from 'node:path';
 import { parseHeaderLine } from './sessionJsonlCore';
 import { resolveSessionGc, type SessionGcResult } from './sessionGcCore';
 import { planSessionResume, type ReloadedSessionMeta, type SessionResumePlan } from './sessionReloadCore';
+import {
+  resolveSessionStripConfigFromSettings,
+  runSessionStripPass,
+  type SessionStripPassResult,
+  type SessionStripRunOptions,
+} from './sessionStripHost';
 
 /** 扫描到的会话文件 */
 export interface ScannedSessionFile {
@@ -47,6 +53,8 @@ export interface SessionMaintenanceOptions {
   maxAgeMs?: number;
   /** 续跑活跃窗口 */
   resumeWindowMs?: number;
+  /** 回放数据剥离选项（缺省读设置域；设置缺省关闭） */
+  strip?: SessionStripRunOptions;
 }
 
 /** 维护结论 */
@@ -59,6 +67,8 @@ export interface SessionMaintenanceResult {
   resume: SessionResumePlan;
   /** 实际删除的线程 id */
   removed: string[];
+  /** 回放数据剥离结论（未启用时缺省） */
+  strip?: SessionStripPassResult;
 }
 
 /** 读取文件头行（最多 512 字节） */
@@ -242,5 +252,21 @@ export async function runSessionMaintenance(
     }
   }
 
-  return { scanned, gc, resume, removed };
+  // 回放数据剥离与 GC 共用同一次扫描与活跃判定；设置缺省关闭时完全跳过
+  const stripConfig = resolveSessionStripConfigFromSettings();
+  const stripEnabled = options.strip?.enabled ?? stripConfig.enabled;
+  let strip: SessionStripPassResult | undefined;
+  if (stripEnabled) {
+    strip = await runSessionStripPass({
+      items: scanned.map((item) => ({ file: item.file, active: item.active })),
+      now,
+      config: {
+        enabled: true,
+        idleDays: options.strip?.idleDays ?? stripConfig.idleDays,
+        apply: options.strip?.apply ?? stripConfig.apply,
+      },
+    });
+  }
+
+  return { scanned, gc, resume, removed, ...(strip ? { strip } : {}) };
 }

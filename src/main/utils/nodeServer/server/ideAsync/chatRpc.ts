@@ -1112,6 +1112,12 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         if (maintenance.resume.resumable.length > 0) {
           aiLogger.info(`[ideChat] 可续跑会话: root=${root}, resumable=${maintenance.resume.resumable.length}`);
         }
+        // info 回放数据剥离与 GC 共用触发入口；设置缺省关闭，启用后缺省干跑
+        if (maintenance.strip && (maintenance.strip.wouldStrip > 0 || maintenance.strip.stripped > 0)) {
+          aiLogger.info(
+            `[ideChat] 会话回放数据剥离: root=${root}, dryRun=${maintenance.strip.dryRun}, wouldStrip=${maintenance.strip.wouldStrip}, stripped=${maintenance.strip.stripped}, records=${maintenance.strip.records}, bytes=${maintenance.strip.bytes}`,
+          );
+        }
       } catch (err) {
         aiLogger.warn(
           `[ideChat] 运行期产物 TTL 清理失败: ${err instanceof Error ? err.message : String(err)}`,
