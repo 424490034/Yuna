@@ -35072,43 +35072,31 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	margin-bottom: 12px;
 }
 
-/* 选择触发器：与输入框统一 40px 高、6px 圆角、--void-border 描边 */
+/* 选择触发器：仅统一高度/间距/字号，颜色、描边与圆角完全沿用全局 VoidSelect 主题样式 */
 :root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger {
 	min-height: 40px;
 	padding: 9px 12px;
-	border: 1px solid var(--void-border);
-	border-radius: 6px;
-	background: var(--void-bg-0);
-	box-shadow: none;
 	font-size: 13px;
 	line-height: 1.35;
 }
 
-:root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger:hover:not(:disabled) {
-	border-color: var(--void-border);
-	background: var(--void-bg-2);
-}
-
-:root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger:focus {
-	border-color: var(--void-accent);
-	box-shadow: none;
-}
-
-/* 文本/数字输入：与选择器同高、同圆角、同描边 */
+/* 文本/数字输入：与设置页全局输入框保持一致的主题底色、圆角与聚焦描边 */
 .ref-voice-section input {
 	box-sizing: border-box;
 	min-height: 40px;
 	padding: 9px 12px;
 	border: 1px solid var(--void-border);
-	border-radius: 6px;
-	background: var(--void-bg-0);
+	border-radius: 10px;
+	background: var(--void-bg-1);
 	color: var(--void-fg-0);
 	font-size: 13px;
 	line-height: 1.35;
 }
 
 .ref-voice-section input:focus {
-	border-color: var(--void-accent);
+	outline: none;
+	border-color: var(--void-input-focus-border, var(--void-fg-3));
+	box-shadow: var(--void-input-focus-shadow, none);
 }
 
 /* 语速步进按钮：次级中性外观，避免与主操作按钮混淆 */

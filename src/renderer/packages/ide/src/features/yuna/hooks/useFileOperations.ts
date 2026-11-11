@@ -1,9 +1,15 @@
 import { useCallback, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { Modal } from 'antd';
 import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
 import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
 import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
 import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
+import {
+	getEditorDiskBaseline,
+	setEditorDiskBaseline,
+} from '../utils/editorDiskBaseline';
+import { getYunaRootPopupContainer } from '../utils/yunaPopupContainer';
 import {
 	displayNameFor,
 	EXTERNAL_ROOT_KEY,
@@ -374,6 +380,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					setEditorValue(r.content);
 					// info 外部内容同步进共享模型：分组布局模型即缓冲，刷新/打开链路需写回（脏缓冲受保护不覆盖）
 					writeGroupModel?.(normalizedRel, rootKey, r.content);
+					// info 登记磁盘基线：保存时据此识别磁盘是否在本次加载后被外部改写
+					setEditorDiskBaseline(
+						rootKey === EXTERNAL_ROOT_KEY
+							? externalFileIdFor(normalizedRel)
+							: fileIdFor(rootKey ?? MAIN_ROOT_KEY, normalizedRel),
+						r.content
+					);
 					const inlineDiff =
 						rootKey === MAIN_ROOT_KEY
 							? await resolveEditorInlineDiff(normalizedRel, r.content, revealLine, revealEndLine, options)
@@ -447,6 +460,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				editorLoadErrorRef.current = false;
 				markTabLoadError(filePath.trim(), false, rootKey);
 				setEditorValue(r.content);
+				// info 重载后刷新磁盘基线，避免下一次保存误判为外部变更
+				setEditorDiskBaseline(
+					rootKey === EXTERNAL_ROOT_KEY
+						? externalFileIdFor(filePath.trim())
+						: fileIdFor(rootKey, filePath.trim()),
+					r.content
+				);
 				const inlineDiff =
 					rootKey === MAIN_ROOT_KEY ? await resolveEditorInlineDiff(filePath.trim(), r.content) : null;
 				setEditorInlineDiffState(diffKey, inlineDiff);
@@ -471,6 +491,32 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setEditorInlineDiffState(diffKey, null);
 		}
 	}, [shell, filePath, activeRootKey, activeTabMediaPreview, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
+
+	/** 磁盘过期覆盖确认：保存前发现磁盘偏离基线时由用户决定是否强制保存 */
+	const confirmStaleOverwrite = useCallback(
+		(name: string): Promise<boolean> =>
+			new Promise<boolean>((resolve) => {
+				let settled = false;
+				/** 只结算一次（Modal 关闭与按钮回调可能同时触发） */
+				const finish = (value: boolean): void => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					resolve(value);
+				};
+				Modal.confirm({
+					title: t('editor.staleOnDiskTitle'),
+					content: t('editor.staleOnDiskDesc', { name }),
+					okText: t('editor.staleOnDiskOverwrite'),
+					cancelText: t('editor.staleOnDiskCancel'),
+					getContainer: getYunaRootPopupContainer,
+					onOk: () => finish(true),
+					onCancel: () => finish(false),
+				});
+			}),
+		[t]
+	);
 
 	const onSaveFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
@@ -499,6 +545,35 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			// info 内容真相源：分组布局直接读 tab 共享模型缓冲（vscode textFileEditorModel 语义），
 			// info 单值缓冲仅作无组布局回退；二者不一致时以模型为准
 			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? editorValue;
+			// info 保存前对账磁盘：磁盘内容偏离基线说明被外部/模型改写，需用户确认强制覆盖
+			const baseline = activeTabId ? getEditorDiskBaseline(activeTabId) : undefined;
+			/** 磁盘当前内容（读取失败/二进制时保持 undefined） */
+			let diskContent: string | undefined;
+			/** 磁盘文件是否已被删除 */
+			let diskMissing = false;
+			try {
+				const disk = (await shell.invoke('fs:readFile', filePath.trim(), {
+					rootKey: activeRootKey,
+				})) as { ok?: boolean; content?: string; error?: string };
+				if (disk?.ok && typeof disk.content === 'string') {
+					diskContent = disk.content;
+				} else if (disk?.ok === false && disk.error === 'not-found') {
+					diskMissing = true;
+				}
+			} catch {
+				// info 磁盘读取失败不阻断保存，写入结果仍由 fs:writeFile 返回兜底
+			}
+			const staleOnDisk =
+				baseline !== undefined &&
+				((diskContent !== undefined && diskContent !== baseline) || diskMissing);
+			if (staleOnDisk && diskContent !== contentToWrite) {
+				const overwrite = await confirmStaleOverwrite(
+					displayNameFor(folders, activeRootKey, filePath.trim())
+				);
+				if (!overwrite) {
+					return;
+				}
+			}
 			const r = (await shell.invoke('fs:writeFile', filePath.trim(), contentToWrite, '', {
 				rootKey: activeRootKey,
 			})) as {
@@ -514,6 +589,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			// info 写盘成功：登记保存版本号（脏标记回存基线），并清 dirty 与 draft
 			if (activeTabId) {
 				onTabSaved?.(activeTabId);
+				// info 保存后的磁盘内容成为新的对账基线
+				setEditorDiskBaseline(activeTabId, contentToWrite);
 			}
 			setOpenTabs((prev) =>
 				prev.map((tab) => (tab.id === activeTabId ? { ...tab, dirty: false, draft: undefined } : tab))
@@ -553,6 +630,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setSaveToastVisible,
 		refreshGit,
 		setEditorInlineDiffState,
+		confirmStaleOverwrite,
+		folders,
 	]);
 
 	const openFileInTab = useCallback(
