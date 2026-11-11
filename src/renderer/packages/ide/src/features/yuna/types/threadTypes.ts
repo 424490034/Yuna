@@ -225,8 +225,15 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 	return true;
 }
 
-/** 列表项引用或渲染语义字段（role/content/status/parts）均相同则视为相等，供 loadMessages 避免无意义的新数组引用 */
-export function chatMessagesListEqual(a: ChatMessage[], b: ChatMessage[]): boolean {
+/**
+ * 列表项渲染语义字段（role/content/status/thinking/parts/id）均相同则视为相等，
+ * 供 loadMessages 避免无意义的新数组引用；ignoreId 仅供保留本地尾消息的守卫使用。
+ */
+export function chatMessagesListEqual(
+	a: ChatMessage[],
+	b: ChatMessage[],
+	options?: { ignoreId?: boolean },
+): boolean {
 	if (a.length !== b.length) {
 		return false;
 	}
@@ -240,8 +247,34 @@ export function chatMessagesListEqual(a: ChatMessage[], b: ChatMessage[]): boole
 		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || x.thinking !== y.thinking || !sameUserParts(x.parts, y.parts)) {
 			return false;
 		}
+		// info id 纳入比较：乐观消息无 id，落库后必须刷新替换，否则内联重发缺少稳定锚点无法编辑
+		if (!options?.ignoreId && x.id !== y.id) {
+			return false;
+		}
 	}
 	return true;
+}
+
+/**
+ * 用落库消息 id 回填本地保留列表（保留守卫路径专用）。
+ * 仅在角色与正文一致的前缀上补 id，避免把本地未落库消息错误锚定到其他消息。
+ */
+export function adoptPersistedMessageIds(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+	const limit = Math.min(prev.length, incoming.length);
+	let next: ChatMessage[] | null = null;
+	for (let i = 0; i < limit; i++) {
+		const local = prev[i]!;
+		const persisted = incoming[i]!;
+		if (local.role !== persisted.role || local.content !== persisted.content) {
+			break;
+		}
+		if (!persisted.id || local.id === persisted.id) {
+			continue;
+		}
+		next ??= [...prev];
+		next[i] = { ...local, id: persisted.id };
+	}
+	return next ?? prev;
 }
 
 function sameStringList(a: string[] | undefined, b: string[] | undefined): boolean {
