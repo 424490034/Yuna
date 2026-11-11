@@ -4,12 +4,14 @@
 
 import {
   DEFAULT_REVIEW_POLICY,
+  createReviewState,
   decrementImmuneTurns,
   hasWriteToolCalls,
   maxReviewSeverity,
   normalizeReviewPolicy,
   normalizeReviewSeverity,
   normalizeReviewSyncBacklog,
+  planReviewAtBoundary,
   shouldContinueAfterReview,
   shouldScheduleReview,
   type ReviewPolicy,
@@ -148,6 +150,48 @@ describe('shouldScheduleReview', () => {
     });
     expect(result.scheduled).toBe(false);
     expect(result.eligibleUpdates).toBe(0);
+  });
+});
+
+describe('planReviewAtBoundary', () => {
+  it('欠账在续跑终态边界越间隔仍调度，且不推进节奏', () => {
+    const state = { ...createReviewState(), reviewOwed: true };
+    const result = planReviewAtBoundary(state, {
+      policy: policy({ reviewInterval: 5 }),
+      willContinue: false,
+      hadWrites: false,
+      isContinuation: true,
+      terminalBoundary: true,
+    });
+    expect(result.scheduled).toBe(true);
+    expect(result.eligible).toBe(false);
+    expect(result.state.reviewOwed).toBe(false);
+    expect(result.state.eligibleUpdates).toBe(0);
+  });
+
+  it('非终态边界不兑现欠账，欠账保留', () => {
+    const state = { ...createReviewState(), reviewOwed: true };
+    const result = planReviewAtBoundary(state, {
+      policy: policy({ reviewInterval: 1 }),
+      willContinue: false,
+      hadWrites: true,
+      isContinuation: true,
+      terminalBoundary: false,
+    });
+    expect(result.scheduled).toBe(false);
+    expect(result.state.reviewOwed).toBe(true);
+  });
+
+  it('无欠账时沿用常规节奏', () => {
+    const result = planReviewAtBoundary(createReviewState(), {
+      policy: policy({ reviewInterval: 2 }),
+      willContinue: false,
+      hadWrites: true,
+      isContinuation: false,
+      terminalBoundary: true,
+    });
+    expect(result.scheduled).toBe(false);
+    expect(result.state.eligibleUpdates).toBe(1);
   });
 });
 

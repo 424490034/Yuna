@@ -265,17 +265,26 @@ import type { AdvisorNote } from './advisorCore';
 import {
   advisorSeenFingerprints,
   clearAdvisorNotes,
+  discardAdvisorNotes,
   formatAdvisorNotesMessage,
   markAdvisorNotesSeen,
   pushAdvisorNotes,
   takeAdvisorNotes,
 } from './advisorNotes';
+import { resetAdvisorDelta } from './advisorDeltaSplitCore';
 import { runAdvisorReview } from './advisorRunner';
 import {
+  beginReview,
+  createReviewState,
   hasWriteToolCalls,
+  isReviewResultCurrent,
+  markReviewOwed,
   normalizeReviewPolicy,
-  shouldScheduleReview,
+  planReviewAtBoundary,
+  settleReview,
+  supersedeReview,
   type ReviewPolicy,
+  type ReviewState,
 } from './reviewPolicyCore';
 import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
 import { loadAdvisorContextFiles } from '../advisors/advisorContextLoader';
@@ -15230,8 +15239,19 @@ export function resolveIdeAuxiliaryModelSelection(
   };
 }
 
-/** 线程级可审更新计数（审查节奏取模数据源） */
-const reviewEligibleUpdatesByThread = new Map<string, number>();
+/** 线程级审查状态（节奏计数、欠账、在途句柄与代次） */
+const reviewStateByThread = new Map<string, ReviewState>();
+
+/** 读取线程审查状态（无则创建空状态并登记） */
+function getReviewState(threadId: string): ReviewState {
+  const existing = reviewStateByThread.get(threadId);
+  if (existing) {
+    return existing;
+  }
+  const created = createReviewState();
+  reviewStateByThread.set(threadId, created);
+  return created;
+}
 
 /**
  * 读取审查策略：设置 review 域显式配置优先；
@@ -16559,8 +16579,8 @@ export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
   // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
   clearAdvisorNotes(threadId);
-  // info 线程删除联动：清理审查节奏计数器
-  reviewEligibleUpdatesByThread.delete(threadId);
+  // info 线程删除联动：清理审查状态（含在途取消句柄）
+  reviewStateByThread.delete(threadId);
   // info 线程删除联动：中止进行中的记忆抽取（含重试退避与在途请求），防后台残留重试
   cancelMemoryExtractionForThread(threadId);
 }
@@ -17226,6 +17246,21 @@ export async function runIdeChatTurn(
 
   const controller = new AbortController();
   runningTurns.set(threadId, { controller, startedAt: Date.now() });
+
+  // info 续跑取代：新一轮续跑开始时取消仍在途或欠账的旧评审，
+  // info 其旁注不得再写入暂存或投递；被取代的改动登记欠账，待该续跑终态边界必审最终结果
+  if (continuationTurn) {
+    const superseded = supersedeReview(getReviewState(threadId));
+    let nextReviewState = superseded.state;
+    const discardedNotes = discardAdvisorNotes(threadId);
+    // info 只要存在被取消的评审或已暂存的旧旁注，即登记欠账（终态边界忽略节奏必审）
+    if (superseded.cancelled || discardedNotes.length > 0) {
+      nextReviewState = markReviewOwed(nextReviewState);
+      // info 重置增量切分：欠账重审需覆盖被取代的原始工作与最终修复结果
+      resetAdvisorDelta(threadId);
+    }
+    reviewStateByThread.set(threadId, nextReviewState);
+  }
 
   // info 轮次钉亲和注册：钉住解析生效时以 vendorId + apiKey 注册（与鉴权池 providerId/Key 维度
   // info 一致），fetch 层选路优先命中钉住账户保住 prompt cache；置于重复发送兜底之后，
@@ -21510,13 +21545,15 @@ export async function runIdeChatTurn(
         reviewEntry?.reviewMode || reviewRoster?.policy.reviewMode || baseReviewPolicy.reviewMode,
       reviewInterval: reviewEntry?.reviewInterval ?? baseReviewPolicy.reviewInterval,
     };
-    const reviewSchedule = shouldScheduleReview({
+    const reviewBoundary = planReviewAtBoundary(getReviewState(threadId), {
       policy: reviewPolicy,
-      eligibleUpdates: reviewEligibleUpdatesByThread.get(threadId) ?? 0,
       willContinue: awaitingAsyncWork,
       hadWrites: hasWriteToolCalls(summary.toolCalls),
+      isContinuation: continuationTurn,
+      // info 终态边界：无后台待办时才视为续跑终局，欠账在此兑现；否则留待后续边界
+      terminalBoundary: !awaitingAsyncWork,
     });
-    reviewEligibleUpdatesByThread.set(threadId, reviewSchedule.eligibleUpdates);
+    reviewStateByThread.set(threadId, reviewBoundary.state);
 
     /** 执行一次审查并投递建议（失败静默，不污染已完成轮次） */
     const runAdvisorReviewAndDeliver = async (): Promise<void> => {
@@ -21544,6 +21581,20 @@ export async function runIdeChatTurn(
         ) as ToolSet;
         const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
+        // info 登记在途审查：已有未结束的旧审查先中止并换代，旧结果不得再投递
+        const reviewController = new AbortController();
+        const reviewStateBeforeBegin = getReviewState(threadId);
+        const replacedInFlight =
+          reviewStateBeforeBegin.inFlight !== undefined && !reviewStateBeforeBegin.inFlight.signal.aborted;
+        const reviewStateAfterBegin = beginReview(reviewStateBeforeBegin, reviewController);
+        reviewStateByThread.set(threadId, reviewStateAfterBegin);
+        if (replacedInFlight) {
+          // info 旧审查增量已被消费但未完成：重置切分，防被中止的片段漏审
+          resetAdvisorDelta(threadId);
+        }
+        const reviewEpoch = reviewStateAfterBegin.epoch;
+        // info 审查信号与轮次中止合并：用户中止或续跑取代均可终止本次审查
+        const reviewSignal = AbortSignal.any([controller.signal, reviewController.signal]);
         AgentRegistryCore.global().register({
           id: advisorAgentId,
           displayName: advisorAgentId,
@@ -21558,10 +21609,19 @@ export async function runIdeChatTurn(
             systemPrompt,
             transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
             threadId,
-            signal: controller.signal,
+            signal: reviewSignal,
             ...(hasAdvisorTools ? { tools: advisorTools } : {}),
             previouslySeen: advisorSeenFingerprints(threadId),
           });
+          // info 结算：代次过期直接丢弃；已取消（信号中止）同样不得写入旁注或投递
+          const settled = settleReview(getReviewState(threadId), reviewEpoch);
+          if (!settled.accepted) {
+            return;
+          }
+          reviewStateByThread.set(threadId, settled.state);
+          if (!isReviewResultCurrent({ state: settled.state, epoch: reviewEpoch, signal: reviewSignal })) {
+            return;
+          }
           if (notes.length === 0) {
             return;
           }
@@ -21588,7 +21648,7 @@ export async function runIdeChatTurn(
     // info 顺序倒挂会让回读命中落库前的旧转录，把刚追加的终答覆盖为空白（切出切回才恢复）
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     // info 严格等待策略：strict 先完成审查再收尾；其余（含数字阈值）异步执行，避免长时间阻塞
-    if (reviewSchedule.scheduled && reviewPolicy.syncBacklog === 'strict') {
+    if (reviewBoundary.scheduled && reviewPolicy.syncBacklog === 'strict') {
       await runAdvisorReviewAndDeliver();
     }
     pushIdeChatEvent(yunaWinId, {
@@ -21622,7 +21682,7 @@ export async function runIdeChatTurn(
     onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 
     // info 异步审查策略：done 之后再执行，不阻塞收尾
-    if (reviewSchedule.scheduled && reviewPolicy.syncBacklog !== 'strict') {
+    if (reviewBoundary.scheduled && reviewPolicy.syncBacklog !== 'strict') {
       void runAdvisorReviewAndDeliver();
     }
 
