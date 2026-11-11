@@ -2,7 +2,9 @@
  * 中断轮恢复测试（W5.4）
  */
 import {
+  buildInterruptedTurnCheckpointKey,
   buildInterruptedTurnMessage,
+  buildInterruptedTurnRestorePlan,
   buildInterruptedTurnTranscript,
   shouldRestoreInterruptedTurn,
   INTERRUPTED_TURN_RESTORE_WINDOW_MS,
@@ -100,5 +102,98 @@ describe('buildInterruptedTurnMessage · 结构化优先', () => {
       buildInterruptedTurnTranscript({ threadId: 't1', updatedAt: 1, text: '半截产出' }),
     ).toBe('半截产出');
     expect(buildInterruptedTurnTranscript({ threadId: 't1', updatedAt: 1, text: '  ' })).toBeNull();
+  });
+});
+
+describe('buildInterruptedTurnRestorePlan · 顺序与幂等', () => {
+  /** 含未完成工具调用的检查点 */
+  const checkpoint = {
+    threadId: 't1',
+    updatedAt: 1,
+    text: '已读取入口文件',
+    structured: JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'text', text: '已读取入口文件' },
+        {
+          type: 'tool',
+          toolUseId: 'call-1',
+          name: 'read_file',
+          args: { path: 'a.ts' },
+          result: '',
+          success: false,
+        },
+      ],
+    }),
+  };
+
+  it('恢复动作固定先落记录再 salvage', () => {
+    const plan = buildInterruptedTurnRestorePlan({ checkpoint, messages: [], now: 2 });
+    expect(plan.actions).toEqual(['restore-record', 'salvage']);
+    expect(plan.record?.status).toBe('failed');
+    expect(plan.transcript).toContain('[tool] read_file');
+    expect(plan.actions.indexOf('restore-record')).toBeLessThan(
+      plan.actions.indexOf('salvage'),
+    );
+  });
+
+  it('无续跑转录时仅恢复记录', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint: { threadId: 't1', updatedAt: 1, text: '  ' },
+      messages: [],
+      now: 2,
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.clear).toBe(true);
+  });
+
+  it('二次/并发恢复幂等：已恢复键不再插入记录', () => {
+    const restoredKeys = new Set<string>();
+    const first = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      restoredKeys,
+      now: 2,
+    });
+    expect(first.record).not.toBeNull();
+    restoredKeys.add(first.key);
+    const second = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      restoredKeys,
+      now: 2,
+    });
+    expect(second.actions).toEqual([]);
+    expect(second.record).toBeNull();
+    expect(second.duplicate).toBe(true);
+  });
+
+  it('线程已有同内容记录时不再重复插入', () => {
+    const restored = buildInterruptedTurnMessage(checkpoint);
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [{ role: 'assistant', content: restored.content }],
+      now: 2,
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.duplicate).toBe(true);
+  });
+
+  it('旧检查点缺少代次时按 0 兼容', () => {
+    const key = buildInterruptedTurnCheckpointKey(checkpoint);
+    expect(key.startsWith(`t1\u00000\u0000`)).toBe(true);
+    const plan = buildInterruptedTurnRestorePlan({ checkpoint, messages: [], now: 2 });
+    expect(plan.record).not.toBeNull();
+  });
+
+  it('过期检查点不恢复且要求清理', () => {
+    const plan = buildInterruptedTurnRestorePlan({
+      checkpoint,
+      messages: [],
+      now: checkpoint.updatedAt + INTERRUPTED_TURN_RESTORE_WINDOW_MS + 1,
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.clear).toBe(true);
   });
 });

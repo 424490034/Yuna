@@ -11,6 +11,7 @@
 
 import { parseAgentAssistantPayload } from './structuredAssistantCore';
 import { transcriptChunkToText } from './subAgentTranscriptCore';
+import { normalizeRunEpoch } from './runEpochCore';
 
 /** 轮检查点 */
 export interface InterruptedTurnCheckpoint {
@@ -22,6 +23,8 @@ export interface InterruptedTurnCheckpoint {
   text: string;
   /** 结构化载荷（可选） */
   structured?: string;
+  /** 轮次代次（旧记录缺失按 0 兼容） */
+  epoch?: number;
 }
 
 /** 恢复配置 */
@@ -144,4 +147,128 @@ export function buildInterruptedTurnTranscript(
   }
   const text = checkpoint.text.trim();
   return text ? text : null;
+}
+
+/** 可参与重复判定的消息最小形状 */
+export interface RestorableTurnMessage {
+  /** 消息角色 */
+  role: string;
+  /** 消息正文 */
+  content: string;
+}
+
+/** 恢复动作（固定顺序：先恢复记录，再 salvage 续跑） */
+export type InterruptedTurnRestoreAction = 'restore-record' | 'salvage';
+
+/** 单检查点恢复计划 */
+export interface InterruptedTurnRestorePlan {
+  /** 幂等键（线程 + 代次 + 更新时间 + 内容） */
+  key: string;
+  /** 有序动作序列（无效或重复时为空） */
+  actions: readonly InterruptedTurnRestoreAction[];
+  /** 需追加的失败记录 */
+  record: { role: 'assistant'; content: string; status: 'failed' } | null;
+  /** salvage 续跑转录 */
+  transcript: string | null;
+  /** 是否应清理检查点 */
+  clear: boolean;
+  /** 是否命中重复或已恢复（幂等跳过插入） */
+  duplicate: boolean;
+}
+
+/** 恢复计划入参 */
+export interface InterruptedTurnRestorePlanInput {
+  /** 检查点 */
+  checkpoint: InterruptedTurnCheckpoint | undefined;
+  /** 线程现有消息 */
+  messages: readonly RestorableTurnMessage[] | undefined;
+  /** 已恢复检查点幂等键（并发/二次恢复去重） */
+  restoredKeys?: ReadonlySet<string>;
+  /** 当前时间 */
+  now?: number;
+  /** 恢复窗口 */
+  maxAgeMs?: number;
+  /** 开关 */
+  enabled?: boolean;
+}
+
+/**
+ * 构造检查点幂等键（旧记录缺代次按 0 兼容）
+ *
+ * @param checkpoint 检查点
+ * @returns 幂等键
+ */
+export function buildInterruptedTurnCheckpointKey(
+  checkpoint: InterruptedTurnCheckpoint,
+): string {
+  return [
+    checkpoint.threadId,
+    String(normalizeRunEpoch(checkpoint.epoch)),
+    String(checkpoint.updatedAt),
+    checkpoint.structured ?? '',
+    checkpoint.text,
+  ].join('\u0000');
+}
+
+/**
+ * 构造空计划（无恢复动作）
+ *
+ * @param key 幂等键
+ * @param duplicate 是否命中重复
+ * @returns 空计划
+ */
+function emptyRestorePlan(key: string, duplicate = false): InterruptedTurnRestorePlan {
+  return {
+    key,
+    actions: [],
+    record: null,
+    transcript: null,
+    clear: true,
+    duplicate,
+  };
+}
+
+/**
+ * 构造单检查点恢复计划：记录恢复固定先于 salvage 续跑，重复检查点不重复插入。
+ *
+ * @param input 计划入参
+ * @returns 恢复计划
+ */
+export function buildInterruptedTurnRestorePlan(
+  input: InterruptedTurnRestorePlanInput,
+): InterruptedTurnRestorePlan {
+  const checkpoint = input.checkpoint;
+  if (!checkpoint) {
+    return emptyRestorePlan('');
+  }
+  const key = buildInterruptedTurnCheckpointKey(checkpoint);
+  if (
+    !shouldRestoreInterruptedTurn(checkpoint, {
+      ...(input.now !== undefined ? { now: input.now } : {}),
+      ...(input.maxAgeMs !== undefined ? { maxAgeMs: input.maxAgeMs } : {}),
+      ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+    })
+  ) {
+    return emptyRestorePlan(key);
+  }
+  // info 并发/二次恢复幂等：已处理过的检查点不再插入
+  if (input.restoredKeys?.has(key)) {
+    return emptyRestorePlan(key, true);
+  }
+  const record = buildInterruptedTurnMessage(checkpoint);
+  const duplicate = (input.messages ?? []).some(
+    (message) => message.role === 'assistant' && message.content === record.content,
+  );
+  if (duplicate) {
+    return emptyRestorePlan(key, true);
+  }
+  const transcript = buildInterruptedTurnTranscript(checkpoint);
+  return {
+    key,
+    actions: transcript ? ['restore-record', 'salvage'] : ['restore-record'],
+    record,
+    transcript,
+    clear: true,
+    duplicate: false,
+  };
 }
