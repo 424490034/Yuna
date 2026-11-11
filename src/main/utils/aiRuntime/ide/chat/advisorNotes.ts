@@ -98,6 +98,30 @@ export function takeAdvisorNotes(threadId: string): AdvisorNote[] {
   return notes;
 }
 
+/**
+ * 丢弃该线程暂存旁注（被取代的评审不得投递），并撤销其已见指纹，
+ * 使欠账重审可重新报告最终结果中仍然存在的问题。
+ * @returns 被丢弃的旁注（无则空数组）
+ */
+export function discardAdvisorNotes(threadId: string): AdvisorNote[] {
+  const notes = pendingByThread.get(threadId);
+  if (!notes || notes.length === 0) {
+    pendingByThread.delete(threadId);
+    return [];
+  }
+  pendingByThread.delete(threadId);
+  const seen = seenByThread.get(threadId);
+  if (seen) {
+    for (const note of notes) {
+      const fingerprint = fingerprintAdvisorNote(note.text);
+      if (fingerprint) {
+        seen.delete(fingerprint);
+      }
+    }
+  }
+  return notes;
+}
+
 /** 清除该线程缓冲与已见指纹（线程删除联动） */
 export function clearAdvisorNotes(threadId: string): void {
   pendingByThread.delete(threadId);
