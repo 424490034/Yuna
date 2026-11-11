@@ -912,6 +912,9 @@ import {
   COMMAND_MAX_TOTAL_OUTPUT_BYTES,
   TailBuffer,
 } from './shellCommandCore';
+// info Windows 命令方言判定：cmd 开关（/c、/t、/all 等）走 cmd.exe，GNU 语法走 Git Bash
+import { resolveWindowsShellDialect } from './windowsShellDialectCore';
+import { describeWindowsShellChoice } from './windowsShellChoiceCore';
 // info 失控递归扫描预检（盘根/工作区外 dir /s、find、findstr /s、grep -r 等）
 import { detectRunawayScanCommand } from './commandRunawayGuard';
 // info 命令执行通道：通道判定与超时契约
@@ -7131,7 +7134,7 @@ export async function buildIdeToolSet(
       ...toolDefs.get('run_command', () => ({
         description:
           'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
-          'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
+          'On Windows, POSIX-style commands run in Git Bash; cmd-style commands (find /c, sort /r, timeout /t, whoami /all) run in cmd.exe. ' +
           'Run ONE fact command per call (pipelines are fine); complex scripts, heredocs and command substitution belong to a dedicated tool. ' +
           'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
           'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
@@ -7415,20 +7418,26 @@ export async function buildIdeToolSet(
         const shellGitBeforeState = snapshotHookActive
           ? await captureShellGitState(workspaceRoot)
           : null;
-        // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
+        // info Windows 命令方言：GNU 标记（-x/--x/()/!）走 Git Bash，cmd 开关（/c、/t、/all 等）走 cmd.exe
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
+        const winDialect = isWin ? resolveWindowsShellDialect(preparedCommand) : 'gnu';
+        // info GNU 方言且探测到 Git Bash 才用 bash；否则回退 cmd.exe（含 cmd 方言与未探测到 bash）
+        const winBashShell = isWin && winDialect === 'gnu' ? winBash : null;
+        const useCmdShell = isWin && winBashShell === null;
         const shellCommand = isWin
-          ? (winBash ?? resolveTrustedWindowsCmdExe())
+          ? (winBashShell ?? resolveTrustedWindowsCmdExe())
           : 'bash';
-        // info cmd 回退头部声明（「LLM 工具只支持 POSIX」约束的折中）：提示模型注意语法兼容性
-        const shellFallbackNote =
-          isWin && !winBash
-            ? '（当前 shell: cmd，POSIX 语法可能不兼容）\n'
-            : '';
+        // info 提示行与最终 shell 选择保持一致（cmd 方言/缺少 Git Bash 时才出现）
+        const shellFallbackNote = describeWindowsShellChoice({
+          isWin,
+          bashPath: winBash,
+          dialect: winDialect,
+          useCmd: useCmdShell,
+        });
         // info 命令通道 URL 改写产物入 shell 参数（重定向/glob/cd 的 scheme:// 已解析为宿主路径）
         const shellArgs = isWin
-          ? winBash
+          ? winBashShell
             ? //info -l login shell：加载用户 profile，nvm/自定义 PATH 可用
               ['-lc', preparedCommand]
             : ['/d', '/s', '/c', preparedCommand]
