@@ -12,6 +12,18 @@ import {
   hasSessionApprovalKey,
   markApprovalKeyForSession,
 } from '../../core/tools/approvalSessionMemory';
+// info 用户输入表单语义（字段类型/校验/备注）与主进程权威校验共用同一套纯逻辑
+import {
+  coerceUserInputAnswers,
+  coerceUserInputOptionNotes,
+  resolveUserInputQuestion,
+  resolveUserInputQuestions,
+  validateUserInputForm,
+  type UserInputAnswers,
+  type UserInputFieldKind,
+  type UserInputOptionNote,
+  type UserInputValidation,
+} from '../../../../../shared/ide/userInputForm';
 
 /** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 一致） */
 export type InteractionApprovalRequest = {
@@ -23,12 +35,18 @@ export type InteractionApprovalRequest = {
   detail?: string;
 };
 
-/** 用户输入问题（与渲染层 AgentUserInputQuestion 一致） */
+/** 用户输入问题（与渲染层 AgentUserInputQuestion 一致；新字段均可选，缺省等价单选） */
 export type InteractionUserQuestion = {
   id: string;
   header: string;
   question: string;
   options: { label: string; description: string }[];
+  kind?: UserInputFieldKind;
+  multiple?: boolean;
+  validation?: UserInputValidation;
+  placeholder?: string;
+  allowOther?: boolean;
+  allowNotes?: boolean;
 };
 
 /** 用户输入请求（与渲染层 AgentUserInputRequest 一致） */
@@ -61,8 +79,11 @@ export type FirstChunkGateDecision = { action: 'continue' } | { action: 'stop' }
 
 /** 工具审批等待器 */
 type ApprovalWaiter = (approved: boolean) => void;
-/** 用户输入等待器 */
-type UserInputWaiter = (payload: { answers: Record<string, string> }) => void;
+/** 用户输入等待器（选项备注可选，仅在有内容时回传） */
+type UserInputWaiter = (payload: {
+  answers: UserInputAnswers;
+  optionNotes?: UserInputOptionNote[];
+}) => void;
 /** 计划提问等待器 */
 type PlanQuestionWaiter = (payload: {
   answerText: string;
@@ -576,7 +597,10 @@ export function resolveToolApproval(
 
 // ── 用户输入门 ──
 
-/** 归一化用户输入问题选项（字符串/对象混合数组 → 统一形状，最多 3 选项 3 问题） */
+/** 单选/多选选项上限（文本/数字问题不需要选项） */
+const USER_INPUT_MAX_OPTIONS = 6;
+
+/** 归一化用户输入问题（兼容旧的 questions+options，新增字段全部可选） */
 export function normalizeInteractionQuestions(raw: unknown): {
   ok: boolean;
   questions: InteractionUserQuestion[];
@@ -597,43 +621,25 @@ export function normalizeInteractionQuestions(raw: unknown): {
   const questions = rawQuestions
     .slice(0, 3)
     .map((item, index): InteractionUserQuestion | null => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      const resolved = resolveUserInputQuestion(item, index);
+      if (!resolved) {
         return null;
       }
-      const row = item as Record<string, unknown>;
-      const question = String(row.question ?? '').trim();
-      if (!question) {
-        return null;
-      }
-      const rawOptions = Array.isArray(row.options) ? row.options : [];
-      const options = rawOptions
-        .map((opt): { label: string; description: string } | null => {
-          if (typeof opt === 'string') {
-            const label = opt.trim();
-            return label ? { label, description: '' } : null;
-          }
-          if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
-            return null;
-          }
-          const label = String(
-            (opt as Record<string, unknown>).label ?? '',
-          ).trim();
-          const description = String(
-            (opt as Record<string, unknown>).description ?? '',
-          ).trim();
-          return label ? { label, description } : null;
-        })
-        .filter((o): o is { label: string; description: string } => o !== null)
-        .slice(0, 3);
-      if (options.length < 2) {
+      const options = resolved.options.slice(0, USER_INPUT_MAX_OPTIONS);
+      const isChoice = resolved.kind === 'single' || resolved.kind === 'multiple';
+      if (isChoice && options.length < 2) {
         return null;
       }
       return {
-        id: String(row.id ?? '').trim() || `question_${index + 1}`,
-        header:
-          String(row.header ?? '').trim() || defaultHeader(question, index),
-        question,
-        options,
+        id: resolved.id,
+        header: resolved.header || defaultHeader(resolved.question, index),
+        question: resolved.question,
+        options: isChoice ? options : [],
+        kind: resolved.kind,
+        validation: resolved.validation,
+        ...(resolved.placeholder ? { placeholder: resolved.placeholder } : {}),
+        allowOther: resolved.allowOther,
+        allowNotes: resolved.allowNotes,
       };
     })
     .filter((q): q is InteractionUserQuestion => q !== null);
@@ -642,7 +648,7 @@ export function normalizeInteractionQuestions(raw: unknown): {
       ok: false,
       questions: [],
       error:
-        'request_user_input requires at least one valid question with 2-3 options.',
+        'request_user_input requires at least one valid question (2-6 options for choice fields).',
     };
   }
   return { ok: true, questions };
@@ -670,8 +676,18 @@ export function waitUserInput(params: {
     createdAt: Date.now(),
   };
   return new Promise<string>((resolve) => {
-    const finish = (payload: { answers: Record<string, string> }): void => {
-      resolve(JSON.stringify({ answers: payload.answers }, null, 2));
+    const finish = (payload: {
+      answers: UserInputAnswers;
+      optionNotes?: UserInputOptionNote[];
+    }): void => {
+      // info 备注仅在存在时附带，保持旧载荷返回结构不变
+      const result = {
+        answers: payload.answers,
+        ...(payload.optionNotes && payload.optionNotes.length > 0
+          ? { optionNotes: payload.optionNotes }
+          : {}),
+      };
+      resolve(JSON.stringify(result, null, 2));
     };
     if (params.signal.aborted) {
       finish({ answers: { _status: 'aborted' } });
@@ -725,28 +741,25 @@ export function waitUserInput(params: {
 }
 let waitUserInputSeq = 0;
 
-/** 归一化答案映射（非法键值过滤） */
-function normalizeAnswersMap(raw: unknown): Record<string, string> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {};
-  }
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const id = String(k ?? '').trim();
-    const answer = String(v ?? '').trim();
-    if (id && answer) {
-      out[id] = answer;
-    }
-  }
-  return out;
-}
-
-/** 由 RPC 通道解析用户输入（无对应等待器时返回 false） */
-export function resolveUserInput(requestId: string, answers: unknown): boolean {
+/**
+ * 由 RPC 通道解析用户输入（无对应等待器时返回 false）。
+ * 后端按原始问题 schema 做权威校验：未通过时保留等待器，交由前端修正后重提。
+ */
+export function resolveUserInput(
+  requestId: string,
+  answers: unknown,
+  optionNotes?: unknown,
+): boolean {
   const entry = userInputWaiters.get(requestId);
   if (!entry) {
     return false;
   }
+  const questions = resolveUserInputQuestions(entry.request.questions);
+  const coercedAnswers = coerceUserInputAnswers(answers);
+  if (validateUserInputForm(questions, coercedAnswers).length > 0) {
+    return false;
+  }
+  const notes = coerceUserInputOptionNotes(optionNotes);
   userInputWaiters.delete(requestId);
   notifyGate({
     action: 'remove',
@@ -754,7 +767,10 @@ export function resolveUserInput(requestId: string, answers: unknown): boolean {
     id: requestId,
     threadId: entry.threadId,
   });
-  entry.fn({ answers: normalizeAnswersMap(answers) });
+  entry.fn({
+    answers: coercedAnswers,
+    ...(notes.length > 0 ? { optionNotes: notes } : {}),
+  });
   return true;
 }
 

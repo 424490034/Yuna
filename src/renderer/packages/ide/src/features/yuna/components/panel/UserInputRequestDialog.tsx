@@ -1,107 +1,42 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'antd';
 import type { AgentUserInputRequest } from '../../types/agentSessionTypes';
 import { useI18n } from '../../i18n';
-
-type AnswerDraft = {
-	selected: string | null;
-	custom: string;
-};
+import {
+	useUserInputFormState,
+	type UserInputSubmitHandler,
+} from '../../hooks/useUserInputFormState';
+import {
+	createUserInputAnswerDraft,
+	formatUserInputFieldError,
+} from '../../utils/userInputForm';
+import { UserInputFormField } from './UserInputFormField';
 
 type FormProps = {
 	request: AgentUserInputRequest;
-	onSubmit: (answers: Record<string, string>) => Promise<void> | void;
+	onSubmit: UserInputSubmitHandler;
 	compact?: boolean;
 	submitLabel: string;
 	title: string;
 };
 
-function buildInitialDrafts(request: AgentUserInputRequest): Record<string, AnswerDraft> {
-	const next: Record<string, AnswerDraft> = {};
-	for (const question of request.questions) {
-		next[question.id] = { selected: null, custom: '' };
-	}
-	return next;
-}
-
-function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel, title }: FormProps) {
+/** 结构化提问表单主体 */
+function RequestUserInputForm({
+	request,
+	onSubmit,
+	compact = false,
+	submitLabel,
+	title,
+}: FormProps) {
 	const { t } = useI18n();
-	const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>(() => buildInitialDrafts(request));
-	const [submitting, setSubmitting] = useState(false);
-	const customInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+	const form = useUserInputFormState(request, onSubmit);
 	// info 降级灰态（快照损坏/上下文缺失）：禁用提交并展示原因提示
-	const degraded = !!request.interruptedReason;
-
-	/** 以 ref 捕获最新 request：effect 仅随 requestId 变化重置草稿，避免 request 引用每次刷新重建导致用户草稿被清空 */
-	const requestRef = useRef(request);
-	requestRef.current = request;
-
-	useEffect(() => {
-		setDrafts(buildInitialDrafts(requestRef.current));
-		customInputRefs.current = {};
-	}, [request.requestId]);
-
-	const canSubmit = useMemo(
-		() =>
-			request.questions.every((question) => {
-				const draft = drafts[question.id] ?? { selected: null, custom: '' };
-				if (!draft.selected) {
-					return false;
-				}
-				if (draft.selected === '__other__') {
-					return draft.custom.trim().length > 0;
-				}
-				return true;
-			}),
-		[drafts, request.questions]
-	);
-
-	const selectOption = (questionId: string, value: string) => {
-		setDrafts((prev) => ({
-			...prev,
-			[questionId]: {
-				...(prev[questionId] ?? { selected: null, custom: '' }),
-				selected: value,
-			},
-		}));
-		if (value === '__other__') {
-			setTimeout(() => customInputRefs.current[questionId]?.focus(), 30);
-		}
-	};
-
-	const updateCustom = (questionId: string, value: string) => {
-		setDrafts((prev) => ({
-			...prev,
-			[questionId]: {
-				...(prev[questionId] ?? { selected: '__other__', custom: '' }),
-				selected: '__other__',
-				custom: value,
-			},
-		}));
-	};
-
-	const handleSubmit = async () => {
-		if (!canSubmit || submitting || degraded) {
-			return;
-		}
-		const answers: Record<string, string> = {};
-		for (const question of request.questions) {
-			const draft = drafts[question.id];
-			if (!draft?.selected) {
-				continue;
-			}
-			answers[question.id] =
-				draft.selected === '__other__' ? draft.custom.trim() : draft.selected;
-		}
-		setSubmitting(true);
-		try {
-			await onSubmit(answers);
-		} finally {
-			setSubmitting(false);
-		}
-	};
+	const degraded = Boolean(request.interruptedReason);
+	const disabled = degraded || form.submitting;
 
 	return (
-		<div className={`ref-user-input-shell ${compact ? 'ref-user-input-shell--compact' : ''}`}>
+		<div
+			className={`ref-user-input-shell ${compact ? 'ref-user-input-shell--compact' : ''}`}
+		>
 			<div className="ref-user-input-head">
 				<div className="ref-user-input-head-main">
 					<span className="ref-plan-q-title">{title}</span>
@@ -109,93 +44,45 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 				</div>
 			</div>
 			<div className="ref-user-input-body">
-				{degraded ? (
+				{request.interruptedReason ? (
 					<p className="ref-plan-q-notice">
-						{t('agent.gateInterrupted', { reason: request.interruptedReason ?? '' })}
+						{t('agent.gateInterrupted', { reason: request.interruptedReason })}
 					</p>
 				) : request.interrupted ? (
-					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+					// info 恢复态来源标注：重启前挂起的门可续跑，标注来源防误认为新门
 					<p className="ref-plan-q-notice">{t('agent.gateRestored')}</p>
 				) : null}
-				{request.questions.map((question, index) => {
-					const draft = drafts[question.id] ?? { selected: null, custom: '' };
-					const otherSelected = draft.selected === '__other__';
+				{form.questions.map((question, index) => {
+					const fieldError = form.errors[question.id];
 					return (
-						<section key={question.id} className="ref-user-input-question">
-							<div className="ref-user-input-question-head">
-								<span className="ref-user-input-question-index">{index + 1}</span>
-								<div className="ref-user-input-question-copy">
-									<div className="ref-user-input-question-header">{question.header}</div>
-									<p className="ref-user-input-question-text">{question.question}</p>
-								</div>
-							</div>
-							<div className="ref-plan-q-options">
-								{question.options.map((option, optionIndex) => {
-									const active = draft.selected === option.label;
-									return (
-										<button
-											key={`${question.id}-${option.label}`}
-											type="button"
-											role="radio"
-											aria-checked={active}
-											className={`ref-plan-q-opt ${active ? 'is-selected' : ''}`}
-											onClick={() => selectOption(question.id, option.label)}
-										>
-											<span className="ref-plan-q-opt-id">{String.fromCharCode(65 + optionIndex)}</span>
-											<span className="ref-user-input-option-copy">
-												<span className="ref-plan-q-opt-label">{option.label}</span>
-												{option.description ? (
-													<span className="ref-user-input-option-description">{option.description}</span>
-												) : null}
-											</span>
-										</button>
-									);
-								})}
-								<button
-									type="button"
-									role="radio"
-									aria-checked={otherSelected}
-									className={`ref-plan-q-opt ${otherSelected ? 'is-selected' : ''}`}
-									onClick={() => selectOption(question.id, '__other__')}
-								>
-									<span className="ref-plan-q-opt-id">{String.fromCharCode(65 + question.options.length)}</span>
-									<span className="ref-plan-q-opt-label ref-plan-q-opt-label--other">
-										<span className="ref-plan-q-opt-other-prefix">{t('agent.userInput.other')}</span>
-										{otherSelected ? (
-											<input
-												ref={(node) => {
-													customInputRefs.current[question.id] = node;
-												}}
-												type="text"
-												className="ref-plan-q-custom-input"
-												placeholder={t('agent.userInput.customPlaceholder')}
-												value={draft.custom}
-												onClick={(event) => event.stopPropagation()}
-												onChange={(event) => updateCustom(question.id, event.target.value)}
-												onKeyDown={(event) => {
-													if (event.key === 'Enter' && canSubmit) {
-														event.preventDefault();
-														void handleSubmit();
-													}
-												}}
-											/>
-										) : null}
-									</span>
-								</button>
-							</div>
-						</section>
+						<UserInputFormField
+							key={question.id}
+							question={question}
+							index={index}
+							draft={form.drafts[question.id] ?? createUserInputAnswerDraft()}
+							errorText={
+								fieldError ? formatUserInputFieldError(fieldError, t) : undefined
+							}
+							disabled={disabled}
+							onPatch={(patch) => form.patchDraft(question.id, patch)}
+							onNote={(option, text) => form.setNote(question.id, option, text)}
+							registerRef={(node) => {
+								form.fieldRefs.current[question.id] = node;
+							}}
+						/>
 					);
 				})}
 			</div>
 			<div className="ref-plan-q-foot">
-				<button
-					type="button"
+				<Button
+					type="primary"
 					className="ref-plan-q-btn ref-plan-q-btn--primary"
-					disabled={degraded || !canSubmit || submitting}
-					onClick={() => void handleSubmit()}
+					disabled={disabled}
+					loading={form.submitting}
+					onClick={() => void form.submit()}
 				>
 					{submitLabel}
-				</button>
+				</Button>
 			</div>
 		</div>
 	);
@@ -203,9 +90,10 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 
 type DialogProps = {
 	request: AgentUserInputRequest;
-	onSubmit: (answers: Record<string, string>) => Promise<void> | void;
+	onSubmit: UserInputSubmitHandler;
 };
 
+/** 结构化提问弹窗 */
 export function UserInputRequestDialog({ request, onSubmit }: DialogProps) {
 	const { t } = useI18n();
 	return (
@@ -222,9 +110,10 @@ export function UserInputRequestDialog({ request, onSubmit }: DialogProps) {
 
 type InlineProps = {
 	request: AgentUserInputRequest;
-	onSubmit: (answers: Record<string, string>) => Promise<void> | void;
+	onSubmit: UserInputSubmitHandler;
 };
 
+/** 结构化提问内联卡 */
 export function UserInputRequestInlineCard({ request, onSubmit }: InlineProps) {
 	const { t } = useI18n();
 	return (

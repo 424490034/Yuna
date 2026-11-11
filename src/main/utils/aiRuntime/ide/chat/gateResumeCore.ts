@@ -5,6 +5,13 @@
  * 持久化动作由 Service 层经 sink 注入实现，本模块不依赖 chatRpc/electron。
  */
 
+// info 用户输入答案与备注归一化（与渲染层共用纯逻辑，续跑载荷保持同构）
+import {
+	coerceUserInputAnswers,
+	coerceUserInputOptionNotes,
+	type UserInputAnswers,
+	type UserInputOptionNote,
+} from '../../../../../shared/ide/userInputForm';
 // info 结构化轮次协议（partialTurn 序列化形态；纯协议模块无 IO 依赖）
 import {
 	parseAgentAssistantPayload,
@@ -65,7 +72,11 @@ export type PendingGateEvent =
 /** 续跑门响应注入（重建工具集时经 interaction.gateResume 携带，命中即跳过二次挂起） */
 export type PendingGateResume =
 	| { kind: 'tool_approval'; approved: boolean }
-	| { kind: 'user_input'; answers: Record<string, string> }
+	| {
+			kind: 'user_input';
+			answers: UserInputAnswers;
+			optionNotes?: UserInputOptionNote[];
+	  }
 	| { kind: 'plan_question'; answerText: string; skipped: boolean }
 	| { kind: 'mistake_limit'; decision: { action: 'continue' } | { action: 'stop'; message?: string } | { action: 'hint'; userText: string } }
 	| { kind: 'first_chunk_gate'; decision: { action: 'continue' } | { action: 'stop' } };
@@ -589,23 +600,14 @@ export function buildGateResumeResponse(
 		case 'tool_approval':
 			return { kind: 'tool_approval', approved: payload.approved === true };
 		case 'user_input': {
-			// info answers 逐值收窄（审查修复 M1.1）：仅保留字符串值，畸形快照/RPC 载荷防御
-			const rawAnswers = payload.answers;
-			const answers: Record<string, string> = {};
-			if (
-				rawAnswers &&
-				typeof rawAnswers === 'object' &&
-				!Array.isArray(rawAnswers)
-			) {
-				for (const [key, value] of Object.entries(
-					rawAnswers as Record<string, unknown>,
-				)) {
-					if (typeof value === 'string') {
-						answers[key] = value;
-					}
-				}
-			}
-			return { kind: 'user_input', answers };
+			// info 答案归一化兼容字符串/数组/数字，并保留选项备注；畸形快照/RPC 载荷防御
+			const answers = coerceUserInputAnswers(payload.answers);
+			const optionNotes = coerceUserInputOptionNotes(payload.optionNotes);
+			return {
+				kind: 'user_input',
+				answers,
+				...(optionNotes.length > 0 ? { optionNotes } : {}),
+			};
 		}
 		case 'plan_question':
 			return {

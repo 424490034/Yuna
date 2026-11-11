@@ -71,7 +71,10 @@ export { THINKING_EFFORT_IDS } from './types/ipcTypes';
 export type { CfgApprovalDecision, CfgApprovalPayload } from './components/panel/CfgApprovalCard';
 export type { MistakeLimitPayload } from './components/panel/AgentMistakeLimitDialog';
 export type { FirstChunkGatePayload } from './components/panel/AgentFirstChunkGateDialog';
-export type { AgentUserInputRequest } from './types/agentSessionTypes';
+export type {
+  AgentUserInputRequest,
+  AgentUserInputSubmission,
+} from './types/agentSessionTypes';
 export { segmentsToWireText, userMessageToSegments } from './utils/composerSegments';
 // info 消息 parts 还原为 Composer 片段（内联编辑重发入口复用）
 export { partsToSegments } from './utils/messageParts';

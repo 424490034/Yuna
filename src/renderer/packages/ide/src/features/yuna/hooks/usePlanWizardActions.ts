@@ -12,7 +12,7 @@ import type { TurnTokenUsage } from '../types/ipcTypes';
 import type { ChatPlanExecutePayload } from '../types/ipcTypes';
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { AgentUserInputRequest } from '../types/agentSessionTypes';
+import type { AgentUserInputRequest, AgentUserInputSubmission } from '../types/agentSessionTypes';
 import type { TeamSessionState } from '../hooks/useTeamSession';
 import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
 
@@ -103,7 +103,7 @@ export type UsePlanWizardActionsResult = {
 	onPlanQuestionSubmit: (answer: string) => void;
 	onPlanQuestionSkip: () => void;
 	getCurrentUserInputRequest: () => AgentUserInputRequest | null;
-	onUserInputSubmit: (answers: Record<string, string>) => Promise<void>;
+	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<void>;
 	onPlanBuild: (modelId: string) => void;
 	onExecutePlanFromEditor: (modelId: string) => void;
 	onPlanReviewClose: () => void;
@@ -290,7 +290,7 @@ export function usePlanWizardActions(
 	}, [composerMode, currentIdRef, getTeamSession, rootUserInputRequestsByThread]);
 
 	const onUserInputSubmit = useCallback(
-		async (answers: Record<string, string>) => {
+		async (submission: AgentUserInputSubmission) => {
 			const threadId = currentIdRef.current;
 			const request = getCurrentUserInputRequest();
 			if (!threadId || !request?.requestId || !shell) {
@@ -298,7 +298,10 @@ export function usePlanWizardActions(
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId: request.requestId,
-				answers,
+				answers: submission.answers,
+				...(submission.optionNotes?.length
+					? { optionNotes: submission.optionNotes }
+					: {}),
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('app.chatSendFailed'));

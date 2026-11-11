@@ -660,6 +660,17 @@ import {
   type PendingGateResume,
   type PendingGateSink,
 } from './gateResumeCore';
+// info 用户输入答案/备注类型（续跑与工具结果共用）
+import type {
+  UserInputAnswers,
+  UserInputOptionNote,
+} from '../../../../../shared/ide/userInputForm';
+// info request_user_input 工具输入契约（与团队规划器共用）
+import {
+  REQUEST_USER_INPUT_DESCRIPTION,
+  requestUserInputInputSchema,
+  type RequestUserInputToolInput,
+} from './userInputToolSchema';
 import {
   buildBudgetTrimMarker,
   compactHistoryForSend,
@@ -5419,16 +5430,16 @@ function consumeGateResumeApproval(
   return approved;
 }
 
-/** 消费恢复态用户输入响应（命中返回 answers 并置空；非续跑轮返回 undefined） */
+/** 消费恢复态用户输入响应（命中返回 answers + 备注并置空；非续跑轮返回 undefined） */
 function consumeGateResumeUserInput(
   interaction: IdeInteractionContext,
-): Record<string, string> | undefined {
+): { answers: UserInputAnswers; optionNotes?: UserInputOptionNote[] } | undefined {
   if (interaction.gateResume?.kind !== 'user_input') {
     return undefined;
   }
-  const answers = interaction.gateResume.answers;
+  const { answers, optionNotes } = interaction.gateResume;
   delete interaction.gateResume;
-  return answers;
+  return { answers, ...(optionNotes ? { optionNotes } : {}) };
 }
 
 /** 消费恢复态计划提问响应（命中返回 answerText/skipped 并置空；非续跑轮返回 undefined） */
@@ -10248,47 +10259,10 @@ export async function buildIdeToolSet(
     if (interaction) {
       set['request_user_input'] = aiTool({
         ...toolDefs.get('request_user_input', () => ({
-          description:
-            'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
-            'Use it when you need the user to make a decision or provide missing information before proceeding.',
-          inputSchema: z.object({
-            questions: z
-              .array(
-                z.object({
-                  id: z.string().optional().describe('Stable question id'),
-                  header: z
-                    .string()
-                    .optional()
-                    .describe('Short section header shown above the question'),
-                  question: z.string().min(1).describe('The question text'),
-                  options: z
-                    .array(
-                      z.object({
-                        label: z.string().min(1).describe('Option label'),
-                        description: z
-                          .string()
-                          .optional()
-                          .describe('Optional option description'),
-                      }),
-                    )
-                    .min(2)
-                    .max(3)
-                    .describe('2-3 selectable options'),
-                }),
-              )
-              .min(1)
-              .max(3)
-              .describe('Questions to ask'),
-          }),
+          description: REQUEST_USER_INPUT_DESCRIPTION,
+          inputSchema: requestUserInputInputSchema,
         })),
-        execute: async (input: {
-          questions: Array<{
-            id?: string;
-            header?: string;
-            question: string;
-            options: Array<{ label: string; description?: string }>;
-          }>;
-        }): Promise<string> => {
+        execute: async (input: RequestUserInputToolInput): Promise<string> => {
           const normalized = normalizeInteractionQuestions(input.questions);
           if (!normalized.ok) {
             return `error: ${normalized.error}`;
@@ -10296,7 +10270,16 @@ export async function buildIdeToolSet(
           // info 续跑注入命中：按恢复响应直接返回答案，跳过二次挂起（SP-1 两段式续跑）
           const resumedInput = consumeGateResumeUserInput(interaction);
           if (resumedInput) {
-            return JSON.stringify({ answers: resumedInput }, null, 2);
+            return JSON.stringify(
+              {
+                answers: resumedInput.answers,
+                ...(resumedInput.optionNotes?.length
+                  ? { optionNotes: resumedInput.optionNotes }
+                  : {}),
+              },
+              null,
+              2,
+            );
           }
           // info 子任务发起的提问：挂起期间任务标记 waiting_input（面板卡片即时切换，门解除回 running）
           if (interaction.agentId) {

@@ -3,7 +3,10 @@ import type { TFunction } from '../i18n';
 import type { ChatMessage } from '../types/threadTypes';
 import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
 import type { AgentSessionState } from '../hooks/useAgentSession';
-import type { AgentSessionSnapshot } from '../types/agentSessionTypes';
+import type {
+	AgentSessionSnapshot,
+	AgentUserInputSubmission,
+} from '../types/agentSessionTypes';
 
 export type UseAgentSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
@@ -42,7 +45,7 @@ export type UseAgentSessionActionsResult = {
 	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
 	onSubmitAgentUserInput: (
 		requestId: string,
-		answers: Record<string, string>
+		submission: AgentUserInputSubmission
 	) => Promise<void>;
 	onWaitAgent: (agentId: string) => Promise<boolean>;
 	onResumeAgent: (agentId: string) => Promise<boolean>;
@@ -145,13 +148,16 @@ export function useAgentSessionActions(
 	);
 
 	const onSubmitAgentUserInput = useCallback(
-		async (requestId: string, answers: Record<string, string>) => {
+		async (requestId: string, submission: AgentUserInputSubmission) => {
 			if (!currentId || !shell) {
 				return;
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId,
-				answers,
+				answers: submission.answers,
+				...(submission.optionNotes?.length
+					? { optionNotes: submission.optionNotes }
+					: {}),
 			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 			if (!result?.ok) {
 				showTransientToast(

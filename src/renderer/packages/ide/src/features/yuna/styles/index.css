@@ -27182,6 +27182,79 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-2);
 }
 
+/* 结构化提问扩展字段：多选 / 文本 / 数字 / 选项备注（视觉值仅取 --void-* 令牌） */
+.ref-user-input-choice-block {
+  display: grid;
+  gap: 6px;
+}
+
+.ref-user-input-choice-row {
+  align-items: flex-start;
+}
+
+.ref-user-input-choice-control {
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  color: var(--void-fg-1);
+  line-height: 1.5;
+}
+
+.ref-user-input-choice-row.is-selected .ref-user-input-choice-control {
+  color: inherit;
+}
+
+.ref-user-input-choice-control .ant-checkbox,
+.ref-user-input-choice-control .ant-radio {
+  margin-top: 2px;
+}
+
+.ref-user-input-choice-control .ant-checkbox + span,
+.ref-user-input-choice-control .ant-radio + span {
+  padding-inline-start: 8px;
+}
+
+.ref-user-input-note-toggle {
+  flex-shrink: 0;
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-user-input-note-toggle:hover:not(:disabled) {
+  background: var(--void-bg-hover);
+  color: var(--void-fg-0);
+}
+
+.ref-user-input-note-toggle:disabled {
+  color: var(--void-fg-3);
+  cursor: default;
+}
+
+.ref-user-input-note-input,
+.ref-user-input-textarea,
+.ref-user-input-number {
+  width: 100%;
+}
+
+.ref-user-input-custom-input {
+  margin-top: 6px;
+}
+
+.ref-user-input-field-error {
+  color: var(--void-status-error);
+  line-height: 1.45;
+}
+
+.ref-user-input-question:focus-visible {
+  outline: 1px solid var(--void-ring);
+  outline-offset: 2px;
+  border-radius: var(--void-radius-md);
+}
+
 :root[data-color-scheme='light'] .ref-plan-q {
   background: linear-gradient(
     180deg,
