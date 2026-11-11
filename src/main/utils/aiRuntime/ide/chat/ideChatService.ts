@@ -1274,6 +1274,8 @@ import {
 } from './compactionMethodOrderCore';
 // info 手动压缩无操作原因（/compact 回显精确归因）
 import type { CompactionNoOpReason } from './compactCommandCore';
+// info 分隔线标注用压缩方法类型（实际压缩入口透传）
+import type { CompactionDividerMethod } from './compactionDividerCore';
 import type {
   IdeSnapcompactBlock,
   IdeSnapcompactFileOps,
@@ -3048,6 +3050,8 @@ export async function compactHistoryForModelSend(
   summarizedUpTo?: number;
   /** 压缩线路：原生 / 本地摘要 / 位图帧归档 */
   line?: 'native' | 'local-summary' | 'snapcompact';
+  /** 实际执行的压缩方法（分隔线标注数据源；缺省不标注） */
+  method?: CompactionDividerMethod;
   /** snapcompact 归档内容块（发送前注入） */
   snapcompactBlocks?: IdeSnapcompactBlock[];
   /** snapcompact 图片 token 估算 */
@@ -3343,6 +3347,7 @@ export async function compactHistoryForModelSend(
         : {}),
       ...(nativeSend.progress !== undefined ? { progress: nativeSend.progress } : {}),
       line: 'native',
+      method: 'remote',
       ...(nativeOutcome.signature ? { signature: nativeOutcome.signature } : {}),
       ...(nativeOutcome.usage ? { usage: nativeOutcome.usage } : {}),
     };
@@ -3410,6 +3415,7 @@ export async function compactHistoryForModelSend(
               ...snapSend,
               level: 'summary',
               line: 'snapcompact',
+              method: 'snapcompact',
               lastSummary: snap.summary,
               snapcompactBlocks: snap.blocks,
               snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
@@ -3531,6 +3537,7 @@ export async function compactHistoryForModelSend(
         items: shaken.items,
         level: 'budget',
         nonMessagePrefixTokens,
+        method: 'shake',
       };
     }
   }
@@ -3576,6 +3583,12 @@ export async function compactHistoryForModelSend(
     ...(summaryText && !summaryIsFallback && !summaryUnchangedToPersisted
       ? { line: 'local-summary' as const }
       : {}),
+    // info 实际执行方法透传：本地摘要为 soft，丢最旧兜底为 compacted，预算机械裁剪为 shake
+    ...(result.level === 'summary' && summaryText && !summaryIsFallback
+      ? { method: 'soft' as const }
+      : {}),
+    ...(result.level === 'fallback' ? { method: 'compacted' as const } : {}),
+    ...(result.level === 'budget' ? { method: 'shake' as const } : {}),
   };
 }
 
@@ -15791,6 +15804,8 @@ export interface IdeChatTurnOptions {
     deadEndWarning?: string;
     /** 压缩线路（本地摘要 / 原生压缩；写入持久层供回放） */
     line?: 'native' | 'local-summary';
+    /** 实际执行的压缩方法（分隔线标注数据源） */
+    method?: CompactionDividerMethod;
     /** 原生压缩签名块 */
     signature?: string;
     /** 产生签名的模型 id（模型切换后禁止回放） */
@@ -18292,6 +18307,7 @@ export async function runIdeChatTurn(
           level: compactLevel,
           deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
           line: compacted.line === 'snapcompact' ? 'local-summary' : (compacted.line ?? 'local-summary'),
+          ...(compacted.method ? { method: compacted.method } : {}),
           modelId: resolution.config.modelId,
           ...(compacted.signature ? { signature: compacted.signature } : {}),
           ...(compacted.usage ? { usage: compacted.usage } : {}),

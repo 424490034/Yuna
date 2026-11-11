@@ -37653,3 +37653,16 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* 压缩分隔线徽标：方法标签与 token 量级分层着色（沿用徽标字号，仅补主题色） */
+.ref-compaction-divider-method {
+	color: var(--void-fg-1);
+}
+
+.ref-compaction-divider-sep {
+	color: var(--void-fg-3);
+}
+
+.ref-compaction-divider-amount {
+	color: var(--void-fg-2);
+}

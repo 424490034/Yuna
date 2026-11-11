@@ -284,6 +284,7 @@ import {
   isCompactionDividerMessage,
   suppressDuplicateDividers,
   type CompactionDivider,
+  type CompactionDividerMethod,
   type CompactionDividerTrigger,
 } from '../../../aiRuntime/ide/chat/compactionDividerCore';
 import {
@@ -1251,6 +1252,8 @@ function persistCompactionDividerAndSavings(input: {
   threadId: string;
   /** 压缩级别 */
   method: 'summary' | 'fallback';
+  /** 实际压缩方法（分隔线标注；缺省回落 compacted） */
+  dividerMethod?: CompactionDividerMethod;
   /** 压缩触发原因（manual=命令 / auto-post-turn=轮末调度 / overflow=溢出恢复） */
   trigger: CompactionDividerTrigger;
   /** 压缩前 token 估算 */
@@ -1284,6 +1287,7 @@ function persistCompactionDividerAndSavings(input: {
     const dividerInput = {
       level: input.method,
       trigger: input.trigger,
+      ...(input.dividerMethod ? { method: input.dividerMethod } : {}),
       tokensBefore: input.tokensBefore,
       tokensAfter: input.tokensAfter,
       compressedCount: input.compressedCount,
@@ -5512,6 +5516,7 @@ function dispatchTurn(
       persistCompactionDividerAndSavings({
         threadId,
         method: payload.level === 'summary' ? 'summary' : 'fallback',
+        ...(payload.method ? { dividerMethod: payload.method } : {}),
         trigger: payload.line === 'native' ? 'overflow' : 'auto-post-turn',
         tokensBefore: estimateHistoryTokens(prev),
         tokensAfter,
@@ -6615,6 +6620,7 @@ async function runCompactionForThread(
     persistCompactionDividerAndSavings({
       threadId,
       method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      ...(compacted.method ? { dividerMethod: compacted.method } : {}),
       trigger: 'manual',
       tokensBefore: beforeTokens,
       tokensAfter,

@@ -6,7 +6,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../i18n/I18nContext';
-import { readCompactionDividerMeta } from './compactionDividerView';
+import {
+	compactionDividerMethodLabelKey,
+	normalizeCompactionDividerMethod,
+	readCompactionDividerMeta,
+} from './compactionDividerView';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -32,11 +36,6 @@ function formatTokenCount(value: number | undefined): string {
 
 /** 窄面板断点（px）：行宽低于该值时徽标降级为短文案（全量徽标 ≈300px，加细线与入口后 ≈420px 起溢出） */
 const NARROW_BREAKPOINT_PX = 420;
-
-/** 窄态徽标短文案：取全量文案「·」前的主标记段（中英文案均以「 · 」衔接 token 段） */
-function deriveNarrowBadgeText(fullText: string): string {
-	return fullText.split('·')[0]?.trim() ?? fullText;
-}
 
 // info 细线容器（Q1：细线 + 徽标形态，弱化视觉不破版；颜色走 void 主题令牌）
 const DividerRow = styled.div`
@@ -149,31 +148,39 @@ export function CompactionDividerCard({
 		return null;
 	}
 
-	/** 节省徽标数值三元组（AC5：开关开启且三个 token 字段均为 number 才可用，否则 null 走无节省徽标） */
-	const savings =
-		showSavings &&
-		typeof divider.tokensBefore === 'number' &&
-		typeof divider.tokensAfter === 'number' &&
-		typeof divider.freedTokens === 'number'
-			? { before: divider.tokensBefore, after: divider.tokensAfter, freed: divider.freedTokens }
-			: null;
-
-	/** 徽标全量文案：节省可用时展示前→后 + 释放数（千分位）；否则仅展示前→后 token（AC5） */
-	const fullBadgeText = savings
-		? t('agent.compactionDivider.badgeSavings', {
-				before: savings.before.toLocaleString('en-US'),
-				after: savings.after.toLocaleString('en-US'),
-				freed: savings.freed.toLocaleString('en-US'),
-			})
-		: t('agent.compactionDivider.badge', {
-				before: formatTokenCount(divider.tokensBefore),
-				after: formatTokenCount(divider.tokensAfter),
-			});
-
+	/** 归一压缩方法（旧记录无 method 时回落 compacted，展示文案与既有「已压缩」一致） */
+	const method = normalizeCompactionDividerMethod(divider.method);
+	/** 方法标签文案（按方法区分：软压缩/交接/快照压缩/抖动压缩/远程压缩/已压缩） */
+	const methodLabel = t(compactionDividerMethodLabelKey(method));
+	/** 压缩前 token（非 number 视为缺失） */
+	const tokensBefore = typeof divider.tokensBefore === 'number' ? divider.tokensBefore : undefined;
+	/** 压缩后 token（非 number 视为缺失） */
+	const tokensAfter = typeof divider.tokensAfter === 'number' ? divider.tokensAfter : undefined;
+	/** 释放 token（节省徽标开关开启且为 number 时可用） */
+	const freedTokens =
+		showSavings && typeof divider.freedTokens === 'number' ? divider.freedTokens : undefined;
+	/** 量级文案：节省可用展示前→后+释放；缺后值只展示前值；前值缺失不展示量级 */
+	const amountText =
+		tokensBefore === undefined
+			? ''
+			: tokensAfter === undefined
+				? t('agent.compactionDivider.amountBefore', {
+						before: formatTokenCount(tokensBefore),
+					})
+				: freedTokens !== undefined
+					? t('agent.compactionDivider.amountSavings', {
+							before: formatTokenCount(tokensBefore),
+							after: formatTokenCount(tokensAfter),
+							freed: formatTokenCount(freedTokens),
+						})
+					: t('agent.compactionDivider.amountRange', {
+							before: formatTokenCount(tokensBefore),
+							after: formatTokenCount(tokensAfter),
+						});
+	/** 徽标全量文案（窄态移入 title 提示） */
+	const fullBadgeText = amountText ? `${methodLabel} · ${amountText}` : methodLabel;
 	/** 窄态判定：行宽实测值低于断点（未量测保持宽态全量文案） */
 	const isNarrow = rowWidth !== null && rowWidth < NARROW_BREAKPOINT_PX;
-	/** 徽标展示文案：窄态降级为短标记，token 详情经 title 提示保留 */
-	const badgeText = isNarrow ? deriveNarrowBadgeText(fullBadgeText) : fullBadgeText;
 
 	return (
 		<DividerRow ref={rowRef} data-role="compaction-divider" aria-label={t('agent.compactionDivider.ariaLabel')}>
@@ -181,7 +188,21 @@ export function CompactionDividerCard({
 				data-role="compaction-divider-badge"
 				title={isNarrow ? fullBadgeText : undefined}
 			>
-				<BadgeText>{badgeText}</BadgeText>
+				<BadgeText>
+					<span className="ref-compaction-divider-method" data-role="compaction-divider-method">
+						{methodLabel}
+					</span>
+					{!isNarrow && amountText ? (
+						<>
+							<span className="ref-compaction-divider-sep" aria-hidden>
+								{' · '}
+							</span>
+							<span className="ref-compaction-divider-amount" data-role="compaction-divider-amount">
+								{amountText}
+							</span>
+						</>
+					) : null}
+				</BadgeText>
 			</DividerBadge>
 			<DividerLine data-role="compaction-divider-line" aria-hidden />
 			{onExpand ? (
