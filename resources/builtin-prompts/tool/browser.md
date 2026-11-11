@@ -2,7 +2,7 @@
 key: tool.browser
 title: 外置浏览器提示
 category: tool
-version: 1
+version: 3
 description: 外置浏览器能力的动作、参数、方法目录与安全边界（模型可见工具描述）
 readonly: true
 ---
@@ -16,17 +16,24 @@ Actions (action):
 - run: execute a script in the page (code or fn, optional args).
 - call: invoke a method chain on the tab (chain).
 - tabs: list the managed tabs. Read-only actions are tabs and targets; every other action asks the user first.
-- targets: list attachable pages (Tern browser blocks or relay Chrome pages) without navigating; read-only.
+- targets: list attachable pages (relay Chromium pages or managed browser pages) without navigating; read-only.
 - console: read captured page console messages (level, since, limit, clear).
 - errors: read captured uncaught exceptions and failed requests (since, limit, clear).
+
+Default session:
+- Yuna prefers the user's everyday Chromium session through the relay. If the extension is not connected,
+  auto mode falls back to a Yuna-only persistent profile so sign-in is kept across restarts. The dedicated
+  mode never uses the relay. In auto mode with a connected relay, app.path and app.cdp_url are ignored so
+  the signed-in everyday browser is always used.
 
 Top level parameters:
 - name: tab name, defaults to "main".
 - url: target URL for open.
 - app: application mode. path launches a specific browser or Electron executable; cdp_url attaches to an
-  existing CDP endpoint; relay drives the user own Chrome through the relay bridge (the bridge must already
-  be installed and running, otherwise the call fails); target picks a window of the attached browser by URL
-  or title substring; args adds CLI args; tern forces or opts out of the picture-in-picture surface.
+  existing CDP endpoint; relay drives the user's own Chromium through the Yuna relay (Yuna starts the relay
+  automatically; if the extension is not connected, the default auto mode falls back to a Yuna-only
+  persistent profile); target picks a window of the attached browser by URL or title substring; args adds
+  CLI args; tern is not available in Yuna.
 - viewport: width, height, scale of the opened tab.
 - wait_until: navigation wait condition (load, domcontentloaded, networkidle0, networkidle2).
 - dialogs: auto-handle browser dialogs (accept, dismiss).

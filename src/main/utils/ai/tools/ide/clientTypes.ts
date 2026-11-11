@@ -70,6 +70,8 @@ export interface IdeToolCallInput {
   params: unknown;
   /** 活跃模型名（IDE classifyModel 分档挂点） */
   model?: string;
+  /** 外置浏览器登录态策略 */
+  browserMode?: 'auto' | 'dedicated';
   /** 本请求超时（毫秒，覆盖默认值） */
   timeoutMs?: number;
   /** 外部中止信号（触发 cancel 帧并立即拒绝） */

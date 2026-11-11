@@ -44,6 +44,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			'search',
 			'marketplace',
 			'ecosystem',
+			'externalCalls',
 			'tools',
 			'pet',
 			'persona',
@@ -63,7 +64,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(12);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(13);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}

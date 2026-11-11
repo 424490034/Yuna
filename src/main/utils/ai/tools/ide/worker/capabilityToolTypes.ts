@@ -54,6 +54,8 @@ export interface CapabilityToolSession {
   getSessionId(): string;
   /** 活跃模型名（分档挂点） */
   getActiveModelString?(): string | undefined;
+  /** 外置浏览器登录态策略（auto=常用浏览器优先；dedicated=仅 Yuna profile） */
+  getExternalBrowserMode?(): 'auto' | 'dedicated';
   /** 浏览器截图产物目录（设置后上游保存全分辨率原图到该目录；缺省落系统临时目录） */
   browserScreenshotDir?: string;
   /** 输出产物分配（长输出溢出的全文落盘位置；可经 artifact:// 引用回读） */

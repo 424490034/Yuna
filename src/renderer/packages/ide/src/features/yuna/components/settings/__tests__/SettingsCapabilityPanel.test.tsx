@@ -22,7 +22,7 @@ import {
 } from './helpers/capabilityStyleGuard';
 
 /** 默认能力设置 */
-const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', computerEnabled: false };
+const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', computerEnabled: false };
 
 /** 渲染面板（包 i18n Provider） */
 function renderPanel(
@@ -93,7 +93,7 @@ describe('SettingsCapabilityPanel', () => {
 	});
 
 	it('当前引擎档位标记为选中', () => {
-		renderPanel({ browserEngine: 'external', computerEnabled: true });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', computerEnabled: true });
 		expectEngineChecked(/外置浏览器/, true);
 		expectEngineChecked(/内置浏览器/, false);
 		expect(screen.getByRole('switch', { name: /电脑操作/ })).toHaveAttribute(
@@ -169,7 +169,7 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 	});
 
 	it('选中档位的卡片带选中态标记', () => {
-		renderPanel({ browserEngine: 'external', computerEnabled: true });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', computerEnabled: true });
 		expect(screen.getByRole('radio', { name: /外置浏览器/ }).className).toContain(
 			'is-selected',
 		);
@@ -179,7 +179,7 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 	});
 
 	it('电脑操作开关卡片在开启态带选中态标记', () => {
-		renderPanel({ browserEngine: 'builtin', computerEnabled: true });
+		renderPanel({ browserEngine: 'builtin', externalBrowserMode: 'auto', computerEnabled: true });
 		const card = screen.getByRole('switch', { name: /电脑操作/ }).closest(
 			'.ref-settings-capability-card',
 		);

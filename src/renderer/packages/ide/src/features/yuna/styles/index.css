@@ -23998,6 +23998,66 @@ button.ref-scm-section-head--toggle:hover {
   margin-bottom: 0;
 }
 
+.ref-settings-relay-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
+.ref-settings-relay-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--void-fg-3);
+}
+
+.ref-settings-relay-dot.is-on {
+  background: var(--void-success, var(--void-accent));
+  box-shadow: 0 0 0 3px var(--void-accent-soft);
+}
+
+.ref-settings-relay-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-relay-sep {
+  color: var(--void-fg-3);
+}
+
+.ref-settings-relay-warn {
+  color: var(--void-warning, var(--void-accent));
+}
+
+.ref-settings-relay-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-relay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ref-settings-relay-path {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .ref-settings-capability-block-head {
   display: flex;
   align-items: center;

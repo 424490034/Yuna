@@ -12924,6 +12924,7 @@ export async function buildIdeToolSet(
             cwd: workspaceRoot ?? process.cwd(),
             tool: 'browser',
             params: input,
+            browserMode: readCapabilitySettings().externalBrowserMode,
             // info 显式超时：主进程收口晚于能力包动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
             timeoutMs: resolveCapabilityRpcTimeoutMs(input),
           });

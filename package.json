@@ -46,6 +46,7 @@
     "test:cdp:e2e": "node scripts/cdp-e2e/run.mjs",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
+    "gen:browser-relay": "node scripts/generate-browser-relay-extension.mjs",
     "gen:pet-voice": "node scripts/gen-pet-voice-cues.mjs",
     "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
@@ -840,6 +841,10 @@
       {
         "from": "./build/ide/vendor/",
         "to": "ide/node_modules/"
+      },
+      {
+        "from": "./resources/browser-relay-extension/",
+        "to": "browser-relay-extension/"
       },
       {
         "from": "./build/preinstalled-skills/",

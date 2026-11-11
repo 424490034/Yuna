@@ -303,5 +303,13 @@ function handshakeSelfCheck() {
 await handshakeSelfCheck();
 // info 自检后清理临时解析目录，保持 dist 纯净（产物映射由 extraResources vendor → omp/node_modules 完成）
 rmSync(distNodeModules, { recursive: true, force: true });
+// info 同步生成 Yuna Browser Relay 扩展资源（随安装包分发，安装时由主进程写入 userData）
+const relayGen = spawnSync(process.execPath, [path.join(appRoot, 'scripts', 'generate-browser-relay-extension.mjs')], {
+  stdio: 'inherit',
+});
+if (relayGen.status !== 0) {
+  console.error('[bundle-ide-tool] Browser Relay 扩展资源生成失败');
+  process.exit(1);
+}
 console.log('[bundle-ide-tool] 握手自检通过');
 console.log(`[bundle-ide-tool] 完成: ${path.join(distDir, 'ide-tool-worker.js')}`);

@@ -22,6 +22,7 @@ export type SettingsNavId =
   | 'search'
   | 'marketplace'
   | 'ecosystem'
+  | 'externalCalls'
   | 'tools'
   | 'pet'
   | 'persona'
@@ -37,6 +38,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'search',
   'marketplace',
   'ecosystem',
+  'externalCalls',
   'tools',
   'pet',
   'persona',

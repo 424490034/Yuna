@@ -4,6 +4,7 @@ import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
 import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
 import { GeneralSettingsPanel } from './general/GeneralSettingsPanel';
+import { SettingsExternalCallsPanel } from './external/SettingsExternalCallsPanel';
 import { ModelsSettingsPanel } from './models/ModelsSettingsPanel';
 import { AgentsSettingsPanel } from './agents/AgentsSettingsPanel';
 import { SearchSettingsPanel } from './search/SearchSettingsPanel';
@@ -49,6 +50,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	search: 'settings.title.search',
 	marketplace: 'settings.title.marketplace',
 	ecosystem: 'settings.title.ecosystem',
+	externalCalls: 'settings.title.externalCalls',
 	tools: 'settings.title.tools',
 	pet: 'settings.title.pet',
 	persona: 'settings.title.persona',
@@ -216,6 +218,16 @@ function IconBack({ className }: { className?: string }) {
 }
 
 /** 按导航 id 返回侧栏图标 */
+function IconExternalCallNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M14 4h6v6" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M20 4l-8.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M19 14v4.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5v-11A1.5 1.5 0 0 1 6.5 6H11" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function navIcon(id: SettingsNavId) {
 	switch (id) {
 		case 'general':
@@ -234,6 +246,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconMarketNav />;
 		case 'ecosystem':
 			return <IconPuzzle />;
+		case 'externalCalls':
+			return <IconExternalCallNav />;
 		case 'tools':
 			return <IconTerminalNav />;
 		case 'pet':
@@ -462,8 +476,6 @@ export const SettingsPage = memo(function SettingsPage({
 									onChangeProviderIdentity={onChangeProviderIdentity}
 									globalProxy={globalProxy}
 									onChangeGlobalProxy={onChangeGlobalProxy}
-									capabilitySettings={capabilitySettings}
-									onChangeCapabilitySettings={onChangeCapabilitySettings}
 									roleModelSettings={roleModelSettings}
 									onChangeRoleModelSettings={onChangeRoleModelSettings}
 									modelEntries={modelEntries}
@@ -617,6 +629,13 @@ export const SettingsPage = memo(function SettingsPage({
 										)}
 									/>
 								</Suspense>
+							) : null}
+
+							{nav === 'externalCalls' ? (
+								<SettingsExternalCallsPanel
+									value={capabilitySettings}
+									onChange={onChangeCapabilitySettings}
+								/>
 							) : null}
 
 							{nav === 'tools' ? (

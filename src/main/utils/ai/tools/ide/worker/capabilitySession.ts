@@ -87,6 +87,8 @@ export interface CapabilitySessionParams {
   sessionKey: string;
   /** 活跃模型读取器（会话中途切换模型时实时生效；缺省表示无模型分档） */
   getActiveModel?: () => string | undefined;
+  /** 外置浏览器登录态策略读取器 */
+  getExternalBrowserMode?: () => 'auto' | 'dedicated';
 }
 
 /**
@@ -98,6 +100,9 @@ export interface CapabilitySessionParams {
 export function createCapabilitySession(params: CapabilitySessionParams): CapabilityToolSession {
   const settings = Settings.isolated({
     'browser.headless': false,
+    // info 外置引擎默认允许 relay；dedicated/回退路径由能力处理器按调用注入 app.relay=false
+    'browser.relay': true,
+    'browser.relayUrl': 'http://127.0.0.1:9224',
     'browser.tern': false,
     'browser.cmux': false,
     'computer.enabled': true,
@@ -115,6 +120,8 @@ export function createCapabilitySession(params: CapabilitySessionParams): Capabi
     browserScreenshotDir: capabilityBrowserScreenshotDir(params.cwd),
     // info 活跃模型实时读取（与常驻会话共享同一份可变模型状态，不取创建时快照）
     getActiveModelString: () => params.getActiveModel?.(),
+    // info 登录态策略实时读取（设置页切换后下一轮调用生效）
+    getExternalBrowserMode: () => params.getExternalBrowserMode?.() ?? 'auto',
     allocateOutputArtifact: (toolType: string) =>
       allocateOutputArtifact(params.cwd, toolType),
   };

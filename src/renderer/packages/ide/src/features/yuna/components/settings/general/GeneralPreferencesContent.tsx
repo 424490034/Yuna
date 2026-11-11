@@ -3,7 +3,6 @@
  */
 
 import { useCallback } from 'react';
-import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
 import type { GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
 import type { AppLocale } from '../../../i18n';
 import { useI18n } from '../../../i18n';
@@ -12,7 +11,6 @@ import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalo
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { StartupWindowPreference } from '../../../utils/preferencesSettings';
 import { VoidSelect } from '../../common/VoidSelect';
-import { SettingsCapabilityPanel } from '../SettingsCapabilityPanel';
 import { SettingsPreferencesSection } from '../SettingsPreferencesSection';
 import { SettingsRoleModelsPanel } from '../SettingsRoleModelsPanel';
 import { GeneralIdentitySection } from './GeneralIdentitySection';
@@ -41,10 +39,6 @@ export interface GeneralPreferencesContentProps {
 	globalProxy: GlobalProxySettings;
 	/** 代理设置变更 */
 	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
-	/** 工具能力设置 */
-	capabilitySettings: CapabilitySettings;
-	/** 能力设置变更 */
-	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
 	/** 辅助角色模型设置 */
 	roleModelSettings: RoleModelSettings;
 	/** 角色模型设置变更 */
@@ -101,8 +95,6 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 
 			<GeneralProxySection value={props.globalProxy} onChange={props.onChangeGlobalProxy} />
-
-			<SettingsCapabilityPanel value={props.capabilitySettings} onChange={props.onChangeCapabilitySettings} />
 
 			<SettingsRoleModelsPanel
 				value={props.roleModelSettings}

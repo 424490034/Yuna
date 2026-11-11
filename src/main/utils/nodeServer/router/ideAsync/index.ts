@@ -2,6 +2,7 @@ import { NodeIPCServerUrl } from '../../consts/router'
 import ideTerminalRpc from '../../server/ideAsync/terminalRpc'
 import ideMcpRpc from '../../server/ideAsync/ideMcpRpc'
 import ideBrowserRpc from '../../server/ideAsync/browserRpc'
+import ideBrowserRelayRpc from '../../server/ideAsync/browserRelayRpc'
 import ideSettingsRpc from '../../server/ideAsync/settingsRpc'
 import idePreferencesRpc from '../../server/ideAsync/preferencesRpc'
 import ideChatRpc from '../../server/ideAsync/chatRpc'
@@ -37,6 +38,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
   [NodeIPCServerUrl.IdeMcpRpc]: ideMcpRpc,
   [NodeIPCServerUrl.IdeBrowserRpc]: ideBrowserRpc,
+  [NodeIPCServerUrl.IdeBrowserRelayRpc]: ideBrowserRelayRpc,
   [NodeIPCServerUrl.IdeSettingsRpc]: ideSettingsRpc,
   [NodeIPCServerUrl.IdePreferencesRpc]: idePreferencesRpc,
   [NodeIPCServerUrl.IdeChatRpc]: ideChatRpc,

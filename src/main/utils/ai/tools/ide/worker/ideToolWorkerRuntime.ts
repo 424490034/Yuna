@@ -108,17 +108,24 @@ export function createWorkerRuntime(
   };
 
   /** 触碰会话（LRU 刷新 + 懒创建 + 超限淘汰最旧） */
-  const touchSession = (sessionKey: string, cwd: string, model?: string): WorkerSession => {
+  const touchSession = (
+    sessionKey: string,
+    cwd: string,
+    model?: string,
+    browserMode?: 'auto' | 'dedicated',
+  ): WorkerSession => {
     const existing = sessions.get(sessionKey);
     if (existing) {
       sessions.delete(sessionKey);
       sessions.set(sessionKey, existing);
       if (model !== undefined) existing.activeModel = model;
+      if (browserMode !== undefined) existing.browserMode = browserMode;
       return existing;
     }
     // info 模型分档挂点：activeModel 由 call/describe 帧刷新，IDE 内部 classifyModel 据此自动分档
     const created: WorkerSession = {
       activeModel: model,
+      browserMode,
       tools: new Map(),
       capabilityTools: new Map(),
       pendingQueue: new PendingPreviewQueue(),
@@ -150,6 +157,7 @@ export function createWorkerRuntime(
         cwd,
         sessionKey,
         getActiveModel: () => created.activeModel,
+        getExternalBrowserMode: () => created.browserMode ?? 'auto',
       }),
     };
     sessions.set(sessionKey, created);

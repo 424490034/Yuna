@@ -13,6 +13,10 @@ import {
   type CapabilityToolHandler,
   type CapabilityToolSession,
 } from './capabilityToolTypes';
+import {
+  ensureYunaBrowserRelay,
+  isYunaBrowserRelayConnected,
+} from './browserRelayHost';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
 
 export { BROWSER_CAPABILITY_DESCRIPTION, BROWSER_CAPABILITY_PARAMETERS };
@@ -93,6 +97,54 @@ async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<
   ]);
 }
 
+/** 需要按登录态策略分流的动作（其余动作沿用当前浏览器实例） */
+const BROWSER_ROUTE_ACTIONS = new Set(['open', 'targets']);
+
+/** 读取 app 子对象（非法结构返回空对象） */
+function readBrowserApp(params: Record<string, unknown>): Record<string, unknown> {
+  const app = params.app;
+  if (!app || typeof app !== 'object' || Array.isArray(app)) {
+    return {};
+  }
+  return app as Record<string, unknown>;
+}
+
+/**
+ * 按登录态策略改写本次浏览器动作：
+ * - dedicated：强制跳过 relay（保留 app.path / app.cdp_url 等显式方式）；
+ * - auto：relay 已连接则保持 relay，未连接则回退专用 profile。
+ */
+function applyBrowserMode(
+  params: unknown,
+  mode: 'auto' | 'dedicated',
+  relayConnected: boolean,
+): unknown {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return params;
+  }
+  const record = params as Record<string, unknown>;
+  const action = record.action;
+  if (typeof action !== 'string' || !BROWSER_ROUTE_ACTIONS.has(action)) {
+    return params;
+  }
+  const app = readBrowserApp(record);
+  // info dedicated 是用户显式选择：即使模型传入 relay:true 也强制关闭
+  if (mode === 'dedicated') {
+    return { ...record, app: { ...app, relay: false } };
+  }
+  // info auto + relay 可用：忽略模型传入的 path/cdp_url，强制走常用浏览器，
+  // info 避免模型按提示词自行选择独立 Chromium 导致登录态丢失。
+  if (relayConnected) {
+    const relayApp = { ...app };
+    delete relayApp.path;
+    delete relayApp.cdp_url;
+    relayApp.relay = true;
+    return { ...record, app: relayApp };
+  }
+  // info relay 不可用：统一回退专用 profile；显式 path/cdp_url 仍由上游优先使用
+  return { ...record, app: { ...app, relay: false } };
+}
+
 /** 创建外置浏览器能力处理器 */
 export function createBrowserCapabilityTool(
   session: CapabilityToolSession,
@@ -119,13 +171,29 @@ export function createBrowserCapabilityTool(
     description: BROWSER_CAPABILITY_DESCRIPTION,
     parameters: BROWSER_CAPABILITY_PARAMETERS,
     invoke: async (params: unknown, signal?: AbortSignal) => {
-      const prelude = await ensurePrelude();
       const action = (params as { action?: unknown } | null)?.action;
+      const mode = session.getExternalBrowserMode?.() ?? 'auto';
+      let relayConnected = false;
+      if (
+        mode === 'auto' &&
+        typeof action === 'string' &&
+        BROWSER_ROUTE_ACTIONS.has(action)
+      ) {
+        try {
+          await ensureYunaBrowserRelay();
+          relayConnected = await isYunaBrowserRelayConnected();
+        } catch {
+          // info relay 不可用按未连接处理，落到专用 profile，不阻断浏览器能力
+          relayConnected = false;
+        }
+      }
+      const routedParams = applyBrowserMode(params, mode, relayConnected);
+      const prelude = await ensurePrelude();
       // info console/errors 是扩展动作：上游能力只暴露 call，需要先翻译为方法链再执行
       const upstreamParams =
-        params && typeof params === 'object' && !Array.isArray(params) && isCaptureAction(action)
-          ? toCaptureCallParams(params as Record<string, unknown>, action)
-          : params;
+        routedParams && typeof routedParams === 'object' && !Array.isArray(routedParams) && isCaptureAction(action)
+          ? toCaptureCallParams(routedParams as Record<string, unknown>, action)
+          : routedParams;
       const result = await prelude.invoke(upstreamParams, {
         session,
         toolCallId: 'browser',
