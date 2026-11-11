@@ -128,6 +128,31 @@ describe('yuna 平台窗口登记', () => {
     expect(roots.unmarkPlatformWindow).toHaveBeenCalledWith(binding.yunaWinId);
   });
 
+  it('布局窗口继承调用方工作区种子（agent 与 editor 同源）', () => {
+    // info 调用方当前工作区为已保存的组合工作区文件：种子必须原样继承
+    const roots = jest.requireMock('../../../nodeServer/server/ideAsync/workspaceWindowRoots') as {
+      readInheritedWorkspaceSeed: jest.Mock;
+    };
+    roots.readInheritedWorkspaceSeed.mockReturnValue({
+      projectPath: 'D:/work/demo.yuna-workspace',
+    });
+
+    expect(yuna.resolveInheritedLayoutWindowParams('win-editor')).toEqual({
+      projectPath: 'D:/work/demo.yuna-workspace',
+    });
+    expect(roots.readInheritedWorkspaceSeed).toHaveBeenCalledWith('win-editor');
+  });
+
+  it('调用方无工作区种子时布局窗口不写 projectPath', () => {
+    // info 无种子由窗口工厂按 surface 处理：agent 回落全局，editor 保持空态
+    const roots = jest.requireMock('../../../nodeServer/server/ideAsync/workspaceWindowRoots') as {
+      readInheritedWorkspaceSeed: jest.Mock;
+    };
+    roots.readInheritedWorkspaceSeed.mockReturnValue(null);
+
+    expect(yuna.resolveInheritedLayoutWindowParams('win-empty')).toBeUndefined();
+  });
+
   it('同一窗口重复登记复用 id 与地址，不重复入表', () => {
     // info 同一平台窗口
     const win = createFakeWindow();

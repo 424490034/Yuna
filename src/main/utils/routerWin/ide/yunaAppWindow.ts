@@ -684,11 +684,17 @@ export const createAsyncEditorWindow = (
   return 'created';
 };
 
+/** 解析布局窗口继承参数：agent/editor 都继承调用方当前工作区（组合工作区文件优先） */
+export const resolveInheritedLayoutWindowParams = (
+  callerYunaWinId?: string,
+): Record<string, string> | undefined =>
+  seedParams(readInheritedWorkspaceSeed(callerYunaWinId) ?? undefined);
+
 /**
  * 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface）
  * @param surface 目标布局（agent/editor）
  * @param hostYunaWinId 宿主窗口 id
- * @param callerYunaWinId 调用方窗口 id：exclude-self 判定；editor 窗口以其当前工作区为继承种子
+ * @param callerYunaWinId 调用方窗口 id：exclude-self 判定；agent/editor 均以其当前工作区为继承种子
  */
 export const openOrFocusAsyncSurfaceWindow = (
   surface: YunaWindowSurface,
@@ -697,16 +703,18 @@ export const openOrFocusAsyncSurfaceWindow = (
 ): 'focused' | 'created' => {
   const childKey = `layout:${surface}`;
   const existing = findChildEntry(hostYunaWinId, childKey);
+  // info 布局窗口统一继承调用方当前工作区：editor 带出同一项目；agent 不再回落到其他窗口的全局上次工作区
+  const extraParams = resolveInheritedLayoutWindowParams(callerYunaWinId);
   if (existing && existing.yunaWinId !== callerYunaWinId) {
     focusEntry(existing);
+    // info 已开 agent 布局聚焦时同步调用方工作区：否则会停留在上次打开时的工作区并显示错误会话列表
+    if (surface === 'agent' && extraParams?.projectPath) {
+      existing.win.webContents.send(YUNA_IDE_OPEN_PARAMS_CHANNEL, {
+        projectPath: extraParams.projectPath,
+      });
+    }
     return 'focused';
   }
-  // info editor 窗口继承调用方当前工作区作种子（组合工作区文件优先，可一并带出参考项目），
-  // info 开出来即同一项目而非空态欢迎页；agent 窗口种子由 createYunaWindow 内部按全局「上次工作区」处理
-  const extraParams =
-    surface === 'editor'
-      ? seedParams(readInheritedWorkspaceSeed(callerYunaWinId) ?? undefined)
-      : undefined;
   if (existing) {
     // info 命中的是调用方自身（exclude-self 语义）：跳过聚焦，新建同 surface 窗口
     const created = createYunaWindow({ kind: 'layout', surface, hostYunaWinId, extraParams });
