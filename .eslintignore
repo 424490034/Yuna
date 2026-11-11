@@ -47,6 +47,7 @@ typings.d.ts
 public/prism.js
 public/prism.min.js
 public/react-pwa.js
+resources/browser-relay-extension/**
 src/renderer/src/components/audioPlayer/lib/**
 
 # eslint ignores hidden directories by default:
