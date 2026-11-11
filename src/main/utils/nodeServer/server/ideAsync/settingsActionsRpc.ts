@@ -72,13 +72,28 @@ function toApiProtocol(paradigm: unknown): 'openai-completions' | 'anthropic-mes
 }
 
 /** 发现条目形状（渲染层消费） */
-type DiscoveredModel = { id: string; displayName: string };
+type DiscoveredModel = {
+  id: string;
+  displayName: string;
+  contextWindowTokens?: number;
+  maxOutputTokens?: number;
+  supportsVision?: boolean;
+};
 
-/** 目录条目转发现条目（displayName 缺省回退 id） */
+/** 目录条目转发现条目（displayName 缺省回退 id，已知元数据随条目透传） */
 function catalogToDiscoverModels(catalog: ProviderModelCatalog): DiscoveredModel[] {
   return catalogToModelItems(catalog).map((item) => ({
     id: item.id,
     displayName: item.name ?? item.id,
+    ...(item.metadata?.contextWindow !== undefined
+      ? { contextWindowTokens: item.metadata.contextWindow }
+      : {}),
+    ...(item.metadata?.maxOutputTokens !== undefined
+      ? { maxOutputTokens: item.metadata.maxOutputTokens }
+      : {}),
+    ...(item.metadata?.supportsVision !== undefined
+      ? { supportsVision: item.metadata.supportsVision }
+      : {}),
   }));
 }
 

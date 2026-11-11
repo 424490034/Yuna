@@ -12,9 +12,12 @@ import {
   buildPricingCatalog,
   computeCatalogCost,
   resolveEffectivePricingCard,
+  resolvePricingCardPriority,
   type PricingCard,
 } from './pricingCatalogCore';
 import type { CostUsageSample } from './costAttributionCore';
+import { lookupDiscoveredPricing } from './discoveredPricingRegistry';
+import { ensureProviderModelCatalogHydrated } from '../../../aiHelper/ai/provider/providerModelCatalogStore';
 
 /** 首批登记源（公开定价页口径；DeepSeek 卡为峰值单价，非高峰时段官方半价未折算，估算偏保守） */
 const BUILTIN_PRICING_CATALOG_SOURCE: readonly unknown[] = [
@@ -91,13 +94,20 @@ const lookupStats = { hits: 0, misses: 0 };
  * @returns 生效单价卡或 null
  */
 export function queryModelPricingCard(modelId: string, inputTokens: number): PricingCard | null {
+  // info 首次查询时从持久化目录恢复发现单价索引（失败静默回退内置目录）
+  ensureProviderModelCatalogHydrated();
   const entry = builtinCatalog.get(modelId);
-  if (!entry) {
+  const fallbackCard = entry ? resolveEffectivePricingCard(entry, inputTokens) : null;
+  const card = resolvePricingCardPriority({
+    discovered: lookupDiscoveredPricing(modelId),
+    fallback: fallbackCard,
+  });
+  if (!card) {
     lookupStats.misses += 1;
     return null;
   }
   lookupStats.hits += 1;
-  return resolveEffectivePricingCard(entry, inputTokens);
+  return card;
 }
 
 /** 读取目录口径成本（去重输入后分腿计价） */

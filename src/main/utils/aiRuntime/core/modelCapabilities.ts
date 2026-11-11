@@ -2,6 +2,8 @@ import type { ModelCapabilities } from './types';
 import { aiLogger } from '../../logger';
 import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './protocolCapabilityMatrix';
 import { applyWireCompatAxesToCapabilities } from '../compat/requestCompatPolicyCore';
+import { ensureProviderModelCatalogHydrated } from '../../aiHelper/ai/provider/providerModelCatalogStore';
+import { lookupDiscoveredModelMetadata } from '../../aiHelper/ai/provider/discoveredModelRegistry';
 
 // info 思考占位回传能力扩展：部分严格 Anthropic 兼容端点（如 DeepSeek 官方 Anthropic 端点）在思考模式下
 // info 要求当前轮窗口内每条 assistant 消息都携带 thinking 块，缺块整体 400；
@@ -173,6 +175,35 @@ function inferReasoningCapabilities(
     }
   }
   return {};
+}
+
+// info 发现到的能力位（模型列表元数据）：仅包含明确提供的字段，
+// info 逐位覆盖模式规则推断，缺失字段不产生键
+function inferDiscoveredCapabilities(
+  modelId: string,
+): Partial<ThinkingPresenceCapabilities> {
+  ensureProviderModelCatalogHydrated();
+  const metadata = lookupDiscoveredModelMetadata(modelId);
+  if (!metadata) {
+    return {};
+  }
+  const caps: Partial<ThinkingPresenceCapabilities> = {};
+  if (metadata.contextWindow !== undefined) {
+    caps.contextWindow = metadata.contextWindow;
+  }
+  if (metadata.maxOutputTokens !== undefined) {
+    caps.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (metadata.supportsVision !== undefined) {
+    caps.supportsVision = metadata.supportsVision;
+  }
+  if (metadata.supportsReasoning !== undefined) {
+    caps.supportsReasoning = metadata.supportsReasoning;
+  }
+  if (metadata.supportsTools !== undefined) {
+    caps.supportsTools = metadata.supportsTools;
+  }
+  return caps;
 }
 
 // info 通过模式规则推断模型能力
@@ -442,6 +473,9 @@ export function resolveModelCapabilities(
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
 
+  // info 发现值（模型列表元数据）：优先于模式规则与 vendor 默认，缺失字段不覆盖
+  const discoveredCaps = inferDiscoveredCapabilities(modelId);
+
   // info 第 3 层：vendor 默认值（缓存分支与合并分支共用，提前求值）
   const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
 
@@ -456,6 +490,7 @@ export function resolveModelCapabilities(
             ...DEFAULT_CAPABILITIES,
             ...vendorCaps,
             ...openRouterCaps,
+            ...discoveredCaps,
             ...reasoningCaps,
           },
           apiProtocol,
@@ -477,6 +512,7 @@ export function resolveModelCapabilities(
         ...DEFAULT_CAPABILITIES,
         ...vendorCaps,
         ...patternCaps,
+        ...discoveredCaps,
         ...reasoningCaps,
       },
       apiProtocol,

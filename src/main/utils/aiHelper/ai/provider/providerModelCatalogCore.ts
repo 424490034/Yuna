@@ -1,6 +1,11 @@
 // info Provider 模型目录权威缓存核心（合并 / drop-list 保留 / 形状校验，纯函数无 IO）
 
 import type { ModelListItem } from './listModels';
+import {
+  mergeDiscoveredModelMetadata,
+  normalizeDiscoveredModelMetadata,
+  type DiscoveredModelMetadata,
+} from './discoveredModelMetadataCore';
 
 /** 目录内单个模型条目 */
 export interface CatalogModelEntry {
@@ -8,6 +13,8 @@ export interface CatalogModelEntry {
   id: string;
   /** 显示名（可选） */
   name?: string;
+  /** 发现到的元数据（可选；旧缓存无此字段照常工作） */
+  metadata?: DiscoveredModelMetadata;
   /** 上次在上游列表中出现的时间戳 */
   lastSeenAt: number;
   /** 连续未在上游列表出现的次数（出现即清零） */
@@ -57,9 +64,11 @@ function normalizeEntry(value: unknown): CatalogModelEntry | undefined {
   if (typeof record.lastSeenAt !== 'number' || typeof record.missCount !== 'number') {
     return undefined;
   }
+  const metadata = normalizeDiscoveredModelMetadata(record.metadata);
   return {
     id: record.id,
     ...(typeof record.name === 'string' && record.name ? { name: record.name } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
     lastSeenAt: record.lastSeenAt,
     missCount: record.missCount,
   };
@@ -102,13 +111,17 @@ export function mergeProviderModelCatalog(input: MergeCatalogInput): MergeCatalo
       continue;
     }
     freshIds.add(item.id);
+    const previousEntry = previousById.get(item.id);
     const name =
       typeof item.name === 'string' && item.name
         ? item.name
-        : previousById.get(item.id)?.name;
+        : previousEntry?.name;
+    // info 元数据逐字段合并：本次提供优先，本次缺省沿用上次缓存
+    const metadata = mergeDiscoveredModelMetadata(previousEntry?.metadata, item.metadata);
     models.push({
       id: item.id,
       ...(name !== undefined ? { name } : {}),
+      ...(metadata !== undefined ? { metadata } : {}),
       lastSeenAt: input.now,
       missCount: 0,
     });
