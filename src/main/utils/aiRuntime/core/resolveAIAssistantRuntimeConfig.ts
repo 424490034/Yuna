@@ -320,7 +320,11 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(resolvedModelId, account.vendorId, apiProtocol),
+      ...resolveModelCapabilities(resolvedModelId, account.vendorId, apiProtocol, {
+        ...(account.metadata?.base64SkipThoughtSignature === true
+          ? { base64SkipThoughtSignature: true }
+          : {}),
+      }),
       ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
       supportsVision: account.metadata?.enableVision === true,
     },
@@ -469,7 +473,11 @@ export async function resolveRuntimeConfigForAccount(
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(modelId, account.vendorId, apiProtocol),
+      ...resolveModelCapabilities(modelId, account.vendorId, apiProtocol, {
+        ...(account.metadata?.base64SkipThoughtSignature === true
+          ? { base64SkipThoughtSignature: true }
+          : {}),
+      }),
       ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
       supportsVision: account.metadata?.enableVision === true,
     },

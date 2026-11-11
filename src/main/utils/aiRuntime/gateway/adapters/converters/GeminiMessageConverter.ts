@@ -17,6 +17,14 @@ import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSe
 import { tool, zodSchema } from 'ai'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import type {
+  ThoughtSignatureReplayCapabilities,
+  ThoughtSignatureReplayMode
+} from '../../../compat/thoughtSignatureCompatCore'
+import {
+  resolveThoughtSignatureReplayMode,
+  stripThoughtSignatureFromPart
+} from '../../../compat/thoughtSignatureCompatCore'
 import { type JsonSchemaLike, jsonSchemaToZod } from './jsonSchemaToZod'
 import { mapGeminiThinkingToProviderOptions } from './providerOptionsMapper'
 
@@ -222,6 +230,12 @@ function geminiSchemaToJsonSchema(schema: unknown): JsonSchemaLike {
   return result as JsonSchemaLike
 }
 
+/** Gemini 消息转换器选项 */
+export interface GeminiMessageConverterOptions {
+  /** info 思考签名回放能力位（缺省保持原样回放） */
+  capabilities?: ThoughtSignatureReplayCapabilities
+}
+
 /**
  * Gemini Message Converter
  *
@@ -229,6 +243,13 @@ function geminiSchemaToJsonSchema(schema: unknown): JsonSchemaLike {
  * `ToolSet` for the gateway's unified `AiStreamManager` pipeline.
  */
 export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateContentRequest> {
+  /** 思考签名回放形态（strip 时不回放历史签名） */
+  private readonly thoughtSignatureReplayMode: ThoughtSignatureReplayMode
+
+  constructor(options: GeminiMessageConverterOptions = {}) {
+    this.thoughtSignatureReplayMode = resolveThoughtSignatureReplayMode(options.capabilities)
+  }
+
   /**
    * Convert Gemini `contents` (+ `systemInstruction`) to `UIMessage[]`.
    *
@@ -286,7 +307,12 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
       if (!Array.isArray(content.parts)) continue
 
       const parts: UIMessage['parts'] = []
-      for (const part of content.parts) {
+      for (const rawPart of content.parts) {
+        // info 能力位开启时先剥离签名，后续分支不再产出回放签名
+        const part =
+          this.thoughtSignatureReplayMode === 'strip'
+            ? stripThoughtSignatureFromPart(rawPart)
+            : rawPart
         // Gemini 3 attaches an opaque `thoughtSignature` to the model's thought /
         // text / functionCall parts and requires it echoed back verbatim on the next
         // turn (missing it → HTTP 400). Carry it through AI SDK provider metadata so

@@ -10,6 +10,7 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { Provider } from './types'
 import type { ToolSet, UIMessage, UIMessageChunk } from 'ai'
+import type { ThoughtSignatureReplayCapabilities } from '../../compat/thoughtSignatureCompatCore'
 
 /**
  * Token usage projection carried on `message-metadata` UIMessageChunks emitted
@@ -105,6 +106,8 @@ export interface StreamAdapterOptions {
   messageId?: string
   /** Initial input token count */
   inputTokens?: number
+  /** info 思考签名回放能力位（缺省保持原样回放） */
+  capabilities?: ThoughtSignatureReplayCapabilities
 }
 
 /**

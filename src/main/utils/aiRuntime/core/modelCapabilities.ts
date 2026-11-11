@@ -1,6 +1,7 @@
 import type { ModelCapabilities } from './types';
 import { aiLogger } from '../../logger';
 import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './protocolCapabilityMatrix';
+import type { WireCompatAxes } from '../compat/requestCompatPolicyCore';
 import { applyWireCompatAxesToCapabilities } from '../compat/requestCompatPolicyCore';
 import { ensureProviderModelCatalogHydrated } from '../../aiHelper/ai/provider/providerModelCatalogStore';
 import { lookupDiscoveredModelMetadata } from '../../aiHelper/ai/provider/discoveredModelRegistry';
@@ -469,6 +470,7 @@ export function resolveModelCapabilities(
   modelId: string,
   vendorId: string,
   apiProtocol?: string,
+  compat?: WireCompatAxes,
 ): ThinkingPresenceCapabilities {
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
@@ -498,6 +500,7 @@ export function resolveModelCapabilities(
         modelId,
         vendorId,
         apiProtocol,
+        compat,
       );
     }
   }
@@ -520,5 +523,6 @@ export function resolveModelCapabilities(
     modelId,
     vendorId,
     apiProtocol,
+    compat,
   );
 }

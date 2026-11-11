@@ -15,6 +15,7 @@ import {
   type ResponsesCreateParams
 } from '../converters/OpenAiResponsesMessageConverter'
 import type { IMessageConverter, InputFormat } from '../interfaces'
+import type { ThoughtSignatureReplayCapabilities } from '../../../compat/thoughtSignatureCompatCore'
 
 /**
  * Type mapping from input format to parameter type
@@ -32,6 +33,8 @@ export type InputParamsMap = {
 export interface ConverterOptions {
   googleReasoningCache?: ReasoningCache
   openRouterReasoningCache?: ReasoningCache
+  /** info 思考签名回放能力位（Gemini 输入链路使用，缺省保持原样回放） */
+  capabilities?: ThoughtSignatureReplayCapabilities
 }
 
 /**
@@ -69,7 +72,9 @@ export class MessageConverterFactory {
       return new OpenAiResponsesMessageConverter() as IMessageConverter<InputParamsMap[T]>
     }
     if (format === 'gemini') {
-      return new GeminiMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new GeminiMessageConverter({
+        capabilities: options.capabilities
+      }) as IMessageConverter<InputParamsMap[T]>
     }
     return new AnthropicMessageConverter({
       googleReasoningCache: options.googleReasoningCache,

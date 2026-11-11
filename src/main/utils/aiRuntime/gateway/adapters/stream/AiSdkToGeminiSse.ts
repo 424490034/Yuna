@@ -14,6 +14,13 @@
 import type { FinishReason, UIMessageChunk } from 'ai'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
+import type {
+  ThoughtSignatureReplayMode
+} from '../../../compat/thoughtSignatureCompatCore'
+import {
+  resolveThoughtSignatureReplayMode,
+  stripThoughtSignatureFromMetadata
+} from '../../../compat/thoughtSignatureCompatCore'
 import { BaseStreamAdapter } from './BaseStreamAdapter'
 
 /** A response `part` (subset of Gemini's Part used by the gateway). */
@@ -71,9 +78,12 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
   private accumulatedParts: GeminiResponsePart[] = []
   private thoughtsTokens = 0
   private finishReason = 'STOP'
+  /** 思考签名回放形态（strip 时不再外发签名） */
+  private readonly thoughtSignatureReplayMode: ThoughtSignatureReplayMode
 
   constructor(options: StreamAdapterOptions) {
     super(options)
+    this.thoughtSignatureReplayMode = resolveThoughtSignatureReplayMode(options.capabilities)
   }
 
   /** Gemini has no `message_start` frame; only mark the lazy-start flag. */
@@ -95,7 +105,12 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
         // Gemini 3 requires the model's thought signature echoed back on the next
         // function-calling turn; the Google provider surfaces it on the tool call's
         // provider metadata, so carry it out on the emitted functionCall part.
-        const meta = chunk.providerMetadata as Record<string, unknown> | undefined
+        const rawMeta = chunk.providerMetadata as Record<string, unknown> | undefined
+        // info 能力位开启时剥离 metadata 中的签名，后续不再外发
+        const meta =
+          this.thoughtSignatureReplayMode === 'strip'
+            ? stripThoughtSignatureFromMetadata(rawMeta)
+            : rawMeta
         const googleMeta = meta?.google as Record<string, unknown> | undefined
         const thoughtSignature =
           typeof googleMeta?.thoughtSignature === 'string' ? googleMeta.thoughtSignature : undefined

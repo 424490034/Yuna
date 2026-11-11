@@ -74,6 +74,8 @@ export interface WireCompatAxes {
   omitReasoningEffort?: boolean;
   /** 端点是否接受采样参数（false 时移除 temperature/top_p） */
   supportsSamplingParams?: boolean;
+  /** Gemini 兼容网关不接受回放的 base64 思考签名（开启后请求侧剥离，缺省保持回放） */
+  base64SkipThoughtSignature?: boolean;
 }
 
 /** 能力位 + 兼容轴的合成视图（兼容轴以可选位挂在能力对象上） */
@@ -84,6 +86,8 @@ export interface WireCompatAxesInput {
   modelId: string;
   vendorId: string;
   apiProtocol: string;
+  /** info 端点级显式兼容声明（按 provider/模型配置注入，优先于协议推断） */
+  compat?: WireCompatAxes;
 }
 
 /** 归一化视图：调用方传入的 ModelCapabilities 可能带兼容轴位 */
@@ -183,14 +187,29 @@ const QWEN_TEMPLATE_VENDORS = ['nvidia', 'nim'] as const;
 const CHAT_TEMPLATE_VENDORS = ['vllm', 'sglang', 'ollama', 'lmstudio', 'llamacpp'] as const;
 
 /**
- * 解析请求字段兼容轴（仅 openai-completions 协议声明家族轴；其余协议返回空对象）：
+ * 解析 Gemini 协议的思考签名剥离轴：
+ * - 仅当端点显式声明 base64SkipThoughtSignature 时开启；
+ * - 缺省返回空对象，保持历史回放语义（零漂移）。
+ */
+function resolveGoogleThoughtSignatureAxes(compat?: WireCompatAxes): WireCompatAxes {
+  return compat?.base64SkipThoughtSignature === true
+    ? { base64SkipThoughtSignature: true }
+    : {};
+}
+
+/**
+ * 解析请求字段兼容轴（仅 openai-completions / google-gemini 协议声明家族轴；其余协议返回空对象）：
  * - deepseek/glm/kimi/minimax/qwen/mimo 家族：system 保持角色、输出上限走 max_tokens；
  * - cerebras：流式不回传 usage（stream_options 会整体 400）；
  * - openai 官方：支持 developer 角色；
- * - kimi/moonshot：输出上限按模型真实上限放开且必须始终携带。
+ * - kimi/moonshot：输出上限按模型真实上限放开且必须始终携带；
+ * - google-gemini：只解析端点显式声明的思考签名剥离轴。
  */
 export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxes {
   const protocol = normalize(input.apiProtocol);
+  if (protocol === 'google-gemini') {
+    return resolveGoogleThoughtSignatureAxes(input.compat);
+  }
   if (protocol !== 'openai-completions') {
     return {};
   }
@@ -293,11 +312,12 @@ export function applyWireCompatAxesToCapabilities(
   modelId: string,
   vendorId: string,
   apiProtocol: string | undefined,
+  compat?: WireCompatAxes,
 ): ModelCapabilities {
   if (!apiProtocol) {
     return caps;
   }
-  const axes = resolveWireCompatAxes({ modelId, vendorId, apiProtocol });
+  const axes = resolveWireCompatAxes({ modelId, vendorId, apiProtocol, compat });
   const keys = Object.keys(axes) as Array<keyof WireCompatAxes>;
   if (keys.length === 0) {
     return caps;

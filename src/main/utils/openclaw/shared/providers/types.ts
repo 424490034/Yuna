@@ -162,6 +162,8 @@ export interface ProviderAccount {
     rotationKeyAllowlist?: string[];
     /** 主 Key 回收开关（opt-in）：轮转出去的流量在主 Key 排名胜出（恢复健康）时回切 */
     rotationReclaimPrimaryKey?: boolean;
+    /** Gemini 兼容网关不接受回放的 base64 思考签名（opt-in，缺省保持回放） */
+    base64SkipThoughtSignature?: boolean;
   };
   createdAt: string;
   updatedAt: string;
