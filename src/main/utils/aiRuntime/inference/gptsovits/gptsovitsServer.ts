@@ -19,21 +19,56 @@ import {
   resolveGptSovitsEngineDir,
   resolveGptSovitsPort,
 } from './gptsovitsSettings'
+import {
+  clearGptSovitsStartupLock,
+  isGptSovitsStartupLockStale,
+  isProcessAlive,
+  readGptSovitsStartupLock,
+  writeGptSovitsStartupLock,
+} from './gptsovitsStartupLock'
 
-/** 服务启动轮询次数 */
-const STARTUP_POLL_COUNT = 120
+/** 服务启动最长等待（毫秒；覆盖慢机 torch 导入与模型预热） */
+const STARTUP_WAIT_MS = 20 * 60_000
 
 /** 服务启动轮询间隔（毫秒） */
 const STARTUP_POLL_INTERVAL_MS = 500
 
+/** 启动探测超时（毫秒） */
+const STARTUP_PROBE_TIMEOUT_MS = 800
+
 /** 心跳间隔（毫秒） */
 const HEARTBEAT_INTERVAL_MS = 5000
+
+/** 子进程启动参数 */
+interface GptSovitsChildSpec {
+  /** 服务端口 */
+  port: number
+  /** 服务脚本 */
+  serverScript: string
+  /** Python 路径 */
+  pythonPath: string
+}
 
 /** 当前子进程 */
 let activeChild: ChildProcess | null = null
 
+/** 当前子进程启动参数（用于识别配置变更） */
+let activeChildSpec: GptSovitsChildSpec | null = null
+
 /** 启动中的 Promise（避免并发拉起） */
 let startingPromise: Promise<boolean> | null = null
+
+/** 启动失败或已退出的子进程集合 */
+const failedChildren = new WeakSet<ChildProcess>()
+
+/** 启动等待代次（shutdown 时递增，使旧等待失效） */
+let startupGeneration = 0
+
+/** 是否正在关闭服务（关闭期间拒绝新拉起） */
+let shuttingDown = false
+
+/** 关闭中的 Promise（避免并发重复关闭） */
+let shutdownPromise: Promise<void> | null = null
 
 /** 自动下载中的 Promise（避免重复安装） */
 let autoInstallPromise: Promise<void> | null = null
@@ -152,8 +187,69 @@ export async function resolveGptSovitsRuntimePaths(): Promise<GptSovitsRuntimePa
   }
 }
 
+/** 判断子进程是否仍存活 */
+function isChildAlive(child: ChildProcess | null): child is ChildProcess {
+  return Boolean(child && child.exitCode === null && child.signalCode === null)
+}
+
+/** 判断子进程是否已结束（含信号终止与启动失败） */
+function isChildGone(child: ChildProcess): boolean {
+  return (
+    child.exitCode !== null ||
+    child.signalCode !== null ||
+    failedChildren.has(child)
+  )
+}
+
+/** 当前子进程是否匹配指定启动参数 */
+function matchesActiveChildSpec(spec: GptSovitsChildSpec): boolean {
+  return Boolean(
+    activeChildSpec &&
+      activeChildSpec.port === spec.port &&
+      activeChildSpec.serverScript === spec.serverScript &&
+      activeChildSpec.pythonPath === spec.pythonPath,
+  )
+}
+
+/** 终止指定子进程并等待退出 */
+async function stopChildProcess(child: ChildProcess | null): Promise<void> {
+  if (!child) {
+    return
+  }
+  /** 子进程 PID */
+  const pid = child.pid
+  if (child.exitCode === null && child.signalCode === null) {
+    await new Promise<void>((resolve) => {
+      /** 结算标记（exit/error/超时仅取首项） */
+      let settled = false
+      const finish = (): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        resolve()
+      }
+      child.once('exit', finish)
+      child.once('error', finish)
+      try {
+        child.kill()
+      } catch {
+        finish()
+      }
+      setTimeout(finish, 2000).unref?.()
+    })
+  }
+  if (pid) {
+    clearGptSovitsStartupLock(pid)
+  }
+  if (activeChild === child) {
+    activeChild = null
+    activeChildSpec = null
+  }
+}
+
 /** 拉起服务进程 */
-async function spawnGptSovitsServer(): Promise<void> {
+async function spawnGptSovitsServer(): Promise<ChildProcess> {
   const paths = await resolveGptSovitsRuntimePaths()
   if (!paths.engine.installed && !paths.pythonPath) {
     throw new Error('语音引擎未安装')
@@ -173,10 +269,43 @@ async function spawnGptSovitsServer(): Promise<void> {
     },
   })
   child.unref()
-  child.on('error', (error) => {
+  child.once('exit', () => {
+    if (child.pid) {
+      clearGptSovitsStartupLock(child.pid)
+    }
+    if (activeChild === child) {
+      activeChild = null
+      activeChildSpec = null
+    }
+  })
+  child.once('error', (error) => {
+    failedChildren.add(child)
+    if (child.pid) {
+      clearGptSovitsStartupLock(child.pid)
+    }
+    if (activeChild === child) {
+      activeChild = null
+      activeChildSpec = null
+    }
     aiLogger.error('[gptsovits] 服务进程启动失败', error)
   })
   activeChild = child
+  activeChildSpec = {
+    port: resolveGptSovitsPort(),
+    serverScript: paths.serverScript,
+    pythonPath: paths.pythonPath,
+  }
+  if (child.pid) {
+    const locked = writeGptSovitsStartupLock({
+      pid: child.pid,
+      port: resolveGptSovitsPort(),
+      serverScript: paths.serverScript,
+    })
+    if (!locked) {
+      aiLogger.warn('[gptsovits] 写入启动锁失败，跨重启防重复拉起可能失效')
+    }
+  }
+  return child
 }
 
 /** 开始心跳（防止服务因无心跳退出） */
@@ -215,36 +344,128 @@ function startAutoInstallIfNeeded(): void {
 
 /** 确保服务在线（未安装或启动失败返回 false） */
 export async function ensureGptSovitsServer(): Promise<boolean> {
+  if (shuttingDown) {
+    return false
+  }
+  /** 本次启动等待代次 */
+  const generation = startupGeneration
   if (await probeGptSovitsServer()) {
+    if (generation !== startupGeneration || shuttingDown) {
+      return false
+    }
+    /** 当前端口对应的启动锁 */
+    const lock = readGptSovitsStartupLock()
+    if (lock && lock.port === resolveGptSovitsPort()) {
+      clearGptSovitsStartupLock(lock.pid)
+    }
     startHeartbeat()
     return true
   }
   if (startingPromise) return startingPromise
-  startingPromise = (async () => {
+  const currentPromise = (async () => {
+    /** 本次等待的服务进程（复用仍在启动的子进程，避免重复拉起） */
+    let child: ChildProcess | null = null
+    /** 其它应用实例写入的启动进程 PID（跨重启复用） */
+    let foreignPid: number | null = null
     try {
       const paths = await resolveGptSovitsRuntimePaths()
+      if (generation !== startupGeneration || shuttingDown) {
+        return false
+      }
       if (!paths.engine.installed && !fs.existsSync(paths.pythonPath)) {
         startAutoInstallIfNeeded()
         return false
       }
-      await spawnGptSovitsServer()
+      /** 当前配置对应的子进程参数 */
+      const spec: GptSovitsChildSpec = {
+        port: resolveGptSovitsPort(),
+        serverScript: paths.serverScript,
+        pythonPath: paths.pythonPath,
+      }
+      if (isChildAlive(activeChild) && !matchesActiveChildSpec(spec)) {
+        aiLogger.info('[gptsovits] 服务配置已变更，重启服务')
+        await stopChildProcess(activeChild)
+        if (generation !== startupGeneration || shuttingDown) {
+          return false
+        }
+      }
+      child = isChildAlive(activeChild) ? activeChild : null
+      if (!child) {
+        const lock = readGptSovitsStartupLock()
+        if (
+          lock &&
+          lock.serverScript === spec.serverScript &&
+          lock.port === spec.port &&
+          isProcessAlive(lock.pid) &&
+          !isGptSovitsStartupLockStale(lock)
+        ) {
+          foreignPid = lock.pid
+          aiLogger.info('[gptsovits] 检测到其它进程正在启动，继续等待')
+        } else {
+          if (lock) {
+            clearGptSovitsStartupLock(lock.pid)
+          }
+          child = await spawnGptSovitsServer()
+          if (generation !== startupGeneration || shuttingDown) {
+            child.kill()
+            return false
+          }
+        }
+      }
     } catch (error) {
       aiLogger.error('[gptsovits] 拉起服务失败', error)
       return false
     }
-    for (let index = 0; index < STARTUP_POLL_COUNT; index += 1) {
+    /** 启动截止时间（冷启动需等待 torch 导入与模型预热） */
+    const deadline = Date.now() + STARTUP_WAIT_MS
+    while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS))
-      if (await probeGptSovitsServer(800)) {
+      if (generation !== startupGeneration) {
+        aiLogger.info('[gptsovits] 启动等待已取消')
+        return false
+      }
+      if (await probeGptSovitsServer(STARTUP_PROBE_TIMEOUT_MS)) {
+        if (generation !== startupGeneration || shuttingDown) {
+          return false
+        }
+        if (child?.pid) {
+          clearGptSovitsStartupLock(child.pid)
+        } else if (foreignPid !== null) {
+          clearGptSovitsStartupLock(foreignPid)
+        }
         startHeartbeat()
         return true
       }
+      if (foreignPid !== null && !isProcessAlive(foreignPid)) {
+        aiLogger.warn('[gptsovits] 其它启动进程已退出，重新拉起')
+        clearGptSovitsStartupLock(foreignPid)
+        foreignPid = null
+        try {
+          child = await spawnGptSovitsServer()
+          if (generation !== startupGeneration || shuttingDown) {
+            child.kill()
+            return false
+          }
+        } catch (error) {
+          aiLogger.error('[gptsovits] 重新拉起服务失败', error)
+          return false
+        }
+      }
+      if (child && isChildGone(child)) {
+        aiLogger.warn('[gptsovits] 服务进程提前退出，停止等待')
+        return false
+      }
     }
+    aiLogger.warn(`[gptsovits] 服务启动等待超时（${STARTUP_WAIT_MS / 60_000} 分钟）`)
     return false
   })()
+  startingPromise = currentPromise
   try {
-    return await startingPromise
+    return await currentPromise
   } finally {
-    startingPromise = null
+    if (startingPromise === currentPromise) {
+      startingPromise = null
+    }
   }
 }
 
@@ -259,20 +480,34 @@ export async function stopGptSovitsPlayback(): Promise<void> {
 
 /** 停止服务进程 */
 export async function shutdownGptSovitsServer(): Promise<void> {
-  stopHeartbeat()
-  try {
-    await callGptSovitsServer('/shutdown', { timeoutMs: 5000 })
-  } catch {
-    // info 服务可能已退出
+  if (shutdownPromise) {
+    return shutdownPromise
   }
-  if (activeChild && activeChild.exitCode === null) {
+  shutdownPromise = (async () => {
+    shuttingDown = true
+    startupGeneration += 1
+    startingPromise = null
+    stopHeartbeat()
+    /** 待终止的子进程（关闭开始前固定归属） */
+    const child = activeChild
     try {
-      activeChild.kill()
-    } catch {
-      // info 进程已退出
+      try {
+        await callGptSovitsServer('/shutdown', { timeoutMs: 5000 })
+      } catch {
+        // info 服务可能已退出
+      }
+      await stopChildProcess(child)
+    } finally {
+      if (activeChild === child) {
+        activeChild = null
+        activeChildSpec = null
+      }
+      shuttingDown = false
     }
-  }
-  activeChild = null
+  })().finally(() => {
+    shutdownPromise = null
+  })
+  return shutdownPromise
 }
 
 /** 服务在线时刷新其内存音色缓存（写盘后避免 unknown voice） */
