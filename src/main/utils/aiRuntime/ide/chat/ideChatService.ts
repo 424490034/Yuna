@@ -35,6 +35,8 @@ import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import { resolveProxyFetch } from '../../core/proxyFetch';
+// info provider 级停用断言（选 key 前统一拦截）
+import { assertProviderEnabled, ProviderDisabledError } from '../../core/providerPolicyCore';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
 import type { ChatStageHandle, TurnLatencyCollector } from './chatLatencyTraceCore';
 import { installChatLatencyCacheStatsWiring } from './chatLatencyCacheStatsWiring';
@@ -15275,11 +15277,18 @@ export function resolveAdvisorModelConfig(
 function applyIdentityHeadersToResolution(
   resolution: IdeModelResolution,
   identityHeaders: Record<string, string>,
-  streamIncludeUsage?: boolean,
+  options?: {
+    /** 流式用量上报开关（仅 opencode 预设可关闭） */
+    streamIncludeUsage?: boolean;
+    /** 线程 id：支持的端点据此注入会话亲和头 */
+    sessionAffinityId?: string;
+  },
 ): IdeModelResolution {
   if (!resolution.ok) {
     return resolution;
   }
+  const streamIncludeUsage = options?.streamIncludeUsage;
+  const sessionAffinityId = options?.sessionAffinityId?.trim();
   return {
     ...resolution,
     config: {
@@ -15289,6 +15298,7 @@ function applyIdentityHeadersToResolution(
         ...(resolution.config.headers ?? {}),
       },
       ...(streamIncludeUsage !== undefined ? { streamIncludeUsage } : {}),
+      ...(sessionAffinityId ? { sessionAffinityId } : {}),
     },
   };
 }
@@ -15459,6 +15469,18 @@ function resolveIdeEntryRuntimeConfig(
       // info env 键段：平台账户取目录 vendorId（anthropic/openai/zai…），本地记录回退 paradigm
       platformConfig.vendorId || provider?.paradigm || undefined,
     );
+    // info 选 key 前统一策略断言：平台账户停用按可读原因返回（不抛穿回退编排）
+    try {
+      assertProviderEnabled(platformConfig.providerKey, [
+        platformConfig.accountId,
+        platformConfig.vendorId,
+      ]);
+    } catch (error) {
+      if (error instanceof ProviderDisabledError) {
+        return { ok: false, error: error.message, failureKind: 'credential-missing' };
+      }
+      throw error;
+    }
     return applyIdentityHeadersToResolution(
       buildIdePlatformResolution(
         snapshot,
@@ -15468,7 +15490,10 @@ function resolveIdeEntryRuntimeConfig(
         effectiveProxy,
       ),
       effectiveHeaders,
-      effectiveStreamIncludeUsage,
+      {
+        streamIncludeUsage: effectiveStreamIncludeUsage,
+        ...(threadId ? { sessionAffinityId: threadId } : {}),
+      },
     );
   }
 
@@ -15478,6 +15503,15 @@ function resolveIdeEntryRuntimeConfig(
       error: `模型「${entry.displayName || entry.id}」缺少 Provider 配置`,
       failureKind: 'provider-missing',
     };
+  }
+  // info 选 key 前统一策略断言：本地 provider 停用按可读原因返回（不抛穿回退编排）
+  try {
+    assertProviderEnabled(provider.id, [provider.paradigm ?? '']);
+  } catch (error) {
+    if (error instanceof ProviderDisabledError) {
+      return { ok: false, error: error.message, failureKind: 'credential-missing' };
+    }
+    throw error;
   }
   const apiKey =
     typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
@@ -15611,7 +15645,10 @@ function resolveIdeEntryRuntimeConfig(
       ...(providerIdentity ? { providerIdentity } : {}),
     },
     identityHeaders,
-    streamIncludeUsage,
+    {
+      streamIncludeUsage,
+      ...(threadId ? { sessionAffinityId: threadId } : {}),
+    },
   );
 }
 

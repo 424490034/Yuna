@@ -142,6 +142,8 @@ export interface AIAssistantRuntimeConfig {
   streamIncludeUsage?: boolean;
   // info 出站凭证脱敏开关（历史文本中的 API token 形态串替换为占位符；缺省关闭，host 权衡后开启）
   credentialRedaction?: boolean;
+  // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
+  sessionAffinityId?: string;
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

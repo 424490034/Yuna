@@ -52,6 +52,11 @@ import {
 	type AgentCompactionModelThresholdsSettings,
 } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
+import {
+	normalizeProviderPoliciesSettings,
+	type ProviderPoliciesSettings,
+	type ProviderPolicySetting,
+} from '../types/providerPolicyTypes';
 import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
@@ -218,6 +223,8 @@ export type LoadedSettingsSnapshot = {
 	preferences?: {
 		startupWindow?: unknown;
 	};
+	/** provider 级策略（停用原因 / 登录风险；缺省不影响既有行为） */
+	providerPolicies?: ProviderPoliciesSettings;
 };
 
 export function tagProjectOrigin<T extends { origin?: AgentItemOrigin }>(items: T[] | undefined): T[] {
@@ -250,6 +257,8 @@ export function useSettings(
 	const [globalProxy, setGlobalProxy] = useState<GlobalProxySettings>(() => ({ ...DEFAULT_GLOBAL_PROXY_SETTINGS }));
 	// info 本地下载代理设置（通用面板持久化域：downloadProxySettings）
 	const [downloadProxy, setDownloadProxy] = useState<DownloadProxySettings>(() => ({ ...DEFAULT_DOWNLOAD_PROXY_SETTINGS }));
+	// info provider 级策略（停用原因 / 登录风险；缺省空表零行为变化）
+	const [providerPolicies, setProviderPolicies] = useState<ProviderPoliciesSettings>({});
 
 	// ── Agent customization ──
 	const [agentCustomization, setAgentCustomization] = useState<AgentCustomization>(() => defaultAgentCustomization());
@@ -645,6 +654,23 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info provider 级策略变更即时落盘（停用原因 / 登录风险）
+	// info 删除的 provider 键以 null 落盘：设置域浅合并会保留旧键，主进程读侧把 null 归一为未配置
+	const onChangeProviderPolicies = useCallback(
+		(next: ProviderPoliciesSettings) => {
+			const normalized = normalizeProviderPoliciesSettings(next);
+			const patch: Record<string, ProviderPolicySetting | null> = { ...normalized };
+			for (const providerId of Object.keys(providerPolicies)) {
+				if (!(providerId in normalized)) {
+					patch[providerId] = null;
+				}
+			}
+			setProviderPolicies(normalized);
+			persistDomainDebounced('providerPolicies', { providerPolicies: patch });
+		},
+		[persistDomainDebounced, providerPolicies]
+	);
+
 	// info teamSettings 变更即时落盘
 	const onChangeTeamSettings = useCallback(
 		(next: TeamSettings) => {
@@ -859,6 +885,8 @@ export function useSettings(
 		setGlobalProxy(sanitizeGlobalProxySettings(st?.proxySettings));
 		// info 本地下载代理设置回填（缺失或非法时回落默认：关闭代理）
 		setDownloadProxy(sanitizeDownloadProxySettings(st?.downloadProxySettings));
+		// info provider 级策略回填（非法形状回落空表：未配置时零行为变化）
+		setProviderPolicies(normalizeProviderPoliciesSettings(st?.providerPolicies));
 
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
@@ -1121,6 +1149,7 @@ export function useSettings(
 		providerProxyOverrides, setProviderProxyOverrides,
 		globalProxy,
 		downloadProxy,
+		providerPolicies,
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
@@ -1166,6 +1195,7 @@ export function useSettings(
 		onChangeProviderProxyOverride,
 		onChangeGlobalProxy,
 		onChangeDownloadProxy,
+		onChangeProviderPolicies,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,
