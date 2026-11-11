@@ -1,4 +1,5 @@
 import {
+  appendCompactModeReport,
   COMPACT_MODES,
   findCompactMode,
   parseCompactArgs,
@@ -58,5 +59,15 @@ describe('COMPACT_MODES 方法顺序', () => {
   it('模式清单不重复', () => {
     const names = COMPACT_MODES.map((mode) => mode.name);
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe('appendCompactModeReport 结果附带模式', () => {
+  it('指定模式时在结果后附带模式名', () => {
+    expect(appendCompactModeReport('压缩完成', 'soft')).toBe('压缩完成（模式：soft）');
+  });
+
+  it('未指定模式时保持原文', () => {
+    expect(appendCompactModeReport('压缩完成')).toBe('压缩完成');
   });
 });

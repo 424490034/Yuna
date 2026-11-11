@@ -111,6 +111,7 @@ import {
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info /compact 模式与 focus 参数解析（soft / remote / snapcompact + focus）
 import {
+  appendCompactModeReport,
   findCompactMode,
   parseCompactArgs,
   type CompactMode,
@@ -273,7 +274,10 @@ import {
   mergeHydratedThreadMessages,
 } from '../../../aiRuntime/ide/session/sessionContextCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
-import { persistCompactionEntryCore } from '../../../aiRuntime/ide/chat/compactionPersistCore';
+import {
+  persistCompactionEntryCore,
+  resolveFirstKeptEntryId,
+} from '../../../aiRuntime/ide/chat/compactionPersistCore';
 // info 压缩救援分隔线 + 节省账目（WS-AC 落库接线：分隔线消息构建/重复抑制/账目追加）
 import {
   buildCompactionDividerMessage,
@@ -1881,10 +1885,17 @@ function resolveResumeDividerEntryId(
     if (!byId) {
       return null;
     }
-    return matchCompactionEntryByDivider(
+    const matched = matchCompactionEntryByDivider(
       (byId.meta as { compactionDivider?: CompactionDivider }).compactionDivider,
       entries,
     );
+    if (matched) {
+      return matched;
+    }
+    // info 旧分隔线缺少 firstKeptEntryId：回退到链上最后一条压缩标记，兼容历史数据
+    return isCompactionDividerMessage(byId)
+      ? ([...entries].reverse().find((entry) => entry.kind === 'compaction')?.id ?? null)
+      : null;
   }
   // info 缺省：消息流最后一条分隔线消息换算；无边界的兜底链上最后一条压缩标记
   const messages = readSnapshot().messages[threadId] ?? [];
@@ -5492,6 +5503,11 @@ function dispatchTurn(
         target.hasUserMessages = true;
       }
       writeSnapshot(next);
+      // info 分隔线必须携带压缩边界，否则「从摘要续聊」无法把消息 id 换算为 compaction entry
+      const dividerFirstKeptEntryId = resolveFirstKeptEntryId(
+        prev as readonly SessionStoreMessage[],
+        payload.retainedFrom,
+      );
       // info 救援分隔线与节省账目落库（WS-AC 接线：轮内臂；失败静默不影响压缩主流程）
       persistCompactionDividerAndSavings({
         threadId,
@@ -5501,6 +5517,7 @@ function dispatchTurn(
         tokensAfter,
         compressedCount: payload.retainedFrom,
         keptCount: keptTail.length,
+        ...(dividerFirstKeptEntryId ? { firstKeptEntryId: dividerFirstKeptEntryId } : {}),
       });
       // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
       persistCompactionEntry({
@@ -5669,6 +5686,8 @@ function appendCompactCommandResult(
       v: 1,
       parts: [{ type: 'text', text: resultText }],
     }),
+    // info 命令结果只用于界面回显，不进入模型上下文与压缩摘要
+    meta: { compactCommand: true },
   });
   next.messages[threadId] = messages;
   target.updatedAt = Date.now();
@@ -5826,7 +5845,7 @@ function interceptCompactCommand(
     appendCompactCommandResult(
       yunaWinId,
       threadId,
-      resolveCompactionNoOpMessage('no-messages'),
+      appendCompactModeReport(resolveCompactionNoOpMessage('no-messages'), parsed.mode),
     );
     return { ok: true };
   }
@@ -6285,15 +6304,30 @@ async function runCompactCommandAsync(
       ...(parsed.instructions ? { instructions: parsed.instructions } : {}),
     });
     if (result.error) {
-      appendCompactCommandResult(yunaWinId, threadId, `/compact 执行失败：${result.error}`);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        appendCompactModeReport(`/compact 执行失败：${result.error}`, parsed.mode),
+      );
       return;
     }
     if (result.blockedReason) {
-      appendCompactCommandResult(yunaWinId, threadId, result.blockedReason);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        appendCompactModeReport(result.blockedReason, parsed.mode),
+      );
       return;
     }
     if (!result.compacted) {
-      appendCompactCommandResult(yunaWinId, threadId, '当前对话无需压缩（未超过压缩阈值）');
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        appendCompactModeReport(
+          resolveCompactionNoOpMessage(result.skipReason ?? 'no-compactable-range'),
+          parsed.mode,
+        ),
+      );
     }
     // info 压缩成功的结果文案已由 notice 回显路径输出，此处不再重复追加
   } catch (err) {
@@ -6341,7 +6375,11 @@ async function runCompactionForThread(
 ): Promise<CompactionRunResult> {
   const echo = (text: string): void => {
     if (opts?.notice) {
-      appendCompactCommandResult(yunaWinId, threadId, text);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        appendCompactModeReport(text, opts.mode),
+      );
     }
   };
   // info 手动压缩中止在跑轮后，压缩成功或无压缩增量时恢复该轮继续推进
@@ -6405,6 +6443,11 @@ async function runCompactionForThread(
     const persistedPrev = prev.filter(
       (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
     );
+    // info 压缩后未产生新对话时直接回显已压缩，避免重复调用摘要模型并堆叠压缩卡
+    if (hasNoMessagesSinceCompaction(persistedPrev)) {
+      resumeEligible = true;
+      return { compacted: false, skipReason: 'already-compacted' };
+    }
     const historyItems = persistedPrev.map((m) => ({
       role: m.role,
       content: m.content,
@@ -6563,6 +6606,11 @@ async function runCompactionForThread(
       target.hasUserMessages = true;
     }
     writeSnapshot(next);
+    // info 分隔线必须携带压缩边界，否则「从摘要续聊」无法把消息 id 换算为 compaction entry
+    const dividerFirstKeptEntryId = resolveFirstKeptEntryId(
+      prevPersisted as readonly SessionStoreMessage[],
+      retainedFrom,
+    );
     // info 救援分隔线与节省账目落库（WS-AC 接线：强制臂；失败静默不影响压缩主流程）
     persistCompactionDividerAndSavings({
       threadId,
@@ -6572,6 +6620,7 @@ async function runCompactionForThread(
       tokensAfter,
       compressedCount: noticeMeta.compressedCount,
       keptCount: noticeMeta.keptCount,
+      ...(dividerFirstKeptEntryId ? { firstKeptEntryId: dividerFirstKeptEntryId } : {}),
     });
     // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
     // info 缺失此步时，重启后 hydrate 会用未折叠视图覆盖快照，压缩被撤销

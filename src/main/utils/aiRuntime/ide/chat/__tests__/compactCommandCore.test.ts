@@ -362,6 +362,7 @@ describe('countCompactableConversationMessages 手动压缩前置计数', () => 
       { role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
       { role: 'user' as const, content: 'Q1' },
       { role: 'assistant' as const, content: 'A1' },
+      { role: 'assistant' as const, content: '命令结果', meta: { compactCommand: true } },
     ];
     expect(countCompactableConversationMessages(messages)).toBe(2);
   });
@@ -385,6 +386,25 @@ describe('hasNoMessagesSinceCompaction 已压缩判定', () => {
       },
       { role: 'user' as const, content: '保留问题' },
       { role: 'assistant' as const, content: '保留回答' },
+    ];
+    expect(hasNoMessagesSinceCompaction(messages)).toBe(true);
+  });
+
+  it('压缩卡后追加分隔线与命令结果时仍判定已压缩', () => {
+    const messages = [
+      {
+        role: 'user' as const,
+        content: '[摘要]',
+        meta: { compaction: { level: 'summary' as const, compressedCount: 3, keptCount: 2, at: 1 } },
+      },
+      { role: 'user' as const, content: '保留问题' },
+      { role: 'assistant' as const, content: '保留回答' },
+      {
+        role: 'user' as const,
+        content: '已压缩 3 条历史消息',
+        meta: { compactionDivider: { kind: 'compaction_divider' } },
+      },
+      { role: 'assistant' as const, content: '已从模型上下文移除 3 条消息', meta: { compactCommand: true } },
     ];
     expect(hasNoMessagesSinceCompaction(messages)).toBe(true);
   });

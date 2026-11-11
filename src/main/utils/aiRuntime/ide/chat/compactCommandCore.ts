@@ -271,15 +271,20 @@ export function isCompactCommandMessage(message: {
 export function countCompactableConversationMessages(
   messages: readonly { role: 'user' | 'assistant'; content: string; meta?: unknown }[],
 ): number {
-  return messages.filter(
-    (message) =>
-      !isCompactionNoticeShape(message) && !isCompactCommandMessage(message),
-  ).length;
+  return messages.filter((message) => {
+    const meta = message.meta as { compactCommand?: unknown } | undefined;
+    return (
+      meta?.compactCommand !== true &&
+      !isCompactionNoticeShape(message) &&
+      !isCompactCommandMessage(message)
+    );
+  }).length;
 }
 
 /**
  * 判定上次压缩后是否没有新增消息：压缩卡固定在首位，卡片记录的 keptCount 即尾部消息数。
- * 总长度等于 1 + keptCount 时，说明压缩后未产生任何新消息。
+ * 分隔线与命令结果会追加在压缩卡之后，统计时需排除这些控制消息；真实消息数等于
+ * keptCount 时，说明压缩后未产生任何新对话。
  */
 export function hasNoMessagesSinceCompaction(
   messages: readonly { role: 'user' | 'assistant'; content?: string; meta?: unknown }[],
@@ -290,12 +295,29 @@ export function hasNoMessagesSinceCompaction(
   }
   const compaction = (first.meta as { compaction?: { keptCount?: unknown } }).compaction;
   const keptCount = compaction?.keptCount;
-  return (
-    typeof keptCount === 'number' &&
-    Number.isInteger(keptCount) &&
-    keptCount >= 0 &&
-    messages.length === keptCount + 1
-  );
+  if (
+    typeof keptCount !== 'number' ||
+    !Number.isInteger(keptCount) ||
+    keptCount < 0
+  ) {
+    return false;
+  }
+  const realMessageCount = messages.filter((message) => {
+    const meta = message.meta as
+      | { compactCommand?: unknown; compactionDivider?: unknown }
+      | undefined;
+    if (meta?.compactCommand === true || meta?.compactionDivider != null) {
+      return false;
+    }
+    if (isCompactionNoticeShape(message)) {
+      return false;
+    }
+    return !(
+      typeof message.content === 'string' &&
+      isCompactCommandMessage({ role: message.role, content: message.content })
+    );
+  }).length;
+  return realMessageCount === keptCount;
 }
 
 /** 把无操作原因映射为用户可读文案 */

@@ -48,6 +48,11 @@ export interface ParsedCompactArgs {
   instructions?: string;
 }
 
+/** 在命令结果中附带实际模式（未指定模式时保持原文） */
+export function appendCompactModeReport(text: string, mode?: CompactMode): string {
+  return mode ? `${text}（模式：${mode}）` : text;
+}
+
 /** 按名称查找手动压缩模式（大小写不敏感） */
 export function findCompactMode(name: string): CompactModeDefinition | undefined {
   const normalized = name.trim().toLowerCase();

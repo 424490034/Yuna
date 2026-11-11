@@ -210,6 +210,8 @@ describe('压缩落库臂展示开关（AC5 主进程侧）', () => {
     const divider = findDivider(threadId);
     expect(divider).not.toBeNull();
     expect(divider?.compactionDivider?.freedTokens).toBeDefined();
+    // info 分隔线必须携带压缩边界，供「从摘要续聊」把消息 id 换算为 compaction entry
+    expect(divider?.compactionDivider?.firstKeptEntryId).toBe('m2');
     expect(readSnapshot().compactionSavings?.[threadId]?.records.length).toBe(1);
   });
 

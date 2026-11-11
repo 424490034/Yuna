@@ -265,6 +265,36 @@ describe('thread:resumeFromSummary RPC（WS-AC4）', () => {
     expect(contents).not.toContain('压缩后消息');
   });
 
+  it('旧分隔线缺少 firstKeptEntryId 时回退最后一条压缩标记', async () => {
+    const threadId = await createThread();
+    await seedCompactedSession(threadId);
+    const dividerMessage = {
+      id: 'divider-legacy',
+      role: 'user',
+      content: '已压缩 2 条历史消息',
+      meta: {
+        compactionDivider: {
+          kind: 'compaction_divider',
+          level: 'summary',
+          trigger: 'manual',
+          tokensBefore: 1000,
+          tokensAfter: 100,
+          freedTokens: 900,
+          compressedCount: 2,
+          keptCount: 1,
+          at: 1,
+        },
+      },
+    };
+    readSnapshot().messages[threadId] = [dividerMessage] as SnapshotMessageList;
+    const res = await chatRpc(
+      makeChatProps('thread:resumeFromSummary', [{ threadId, dividerEntryId: 'divider-legacy' }]),
+    );
+    expect(res.ok).toBe(true);
+    const contents = (readSnapshot().messages[threadId] ?? []).map((m) => String(m.content));
+    expect(contents).toContain('被压缩第一条');
+  });
+
   it('缺省定位：无显式入参时恢复最后一条分隔线对应区间', async () => {
     const threadId = await createThread();
     await seedCompactedSession(threadId);

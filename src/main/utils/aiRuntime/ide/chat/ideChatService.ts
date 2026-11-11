@@ -3308,6 +3308,8 @@ export async function compactHistoryForModelSend(
     ...(prefixContext?.system ? { system: prefixContext.system } : {}),
     ...(prefixContext?.tools ? { tools: prefixContext.tools } : {}),
     ...(prefixContext?.reuse ? { reuse: prefixContext.reuse } : {}),
+    ...(focusInstructions ? { instructions: focusInstructions } : {}),
+    ...(compactionExtraContext ? { extraContext: compactionExtraContext } : {}),
     ...(typeof maxOutputTokens === 'number' && maxOutputTokens > 0
       ? { maxTokens: maxOutputTokens }
       : {}),
