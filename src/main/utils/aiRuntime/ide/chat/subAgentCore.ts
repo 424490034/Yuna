@@ -24,6 +24,8 @@ export interface SubAgentTask {
   prompt: string;
   /** 委派目标定义名（subagentType；resume 重派时回传，恢复定义提示/记忆/只读 profile） */
   subagentType?: string;
+  /** 按调用指定模型条目 id（resume 重派时回传；缺省沿用代理常规路由） */
+  model?: string;
   /** 创建该任务的 TaskCreate 工具调用 id（渲染层卡片锚定到创建它的消息；旧数据缺省为空串语义） */
   parentToolCallId?: string;
   /** 当前状态 */

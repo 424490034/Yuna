@@ -294,6 +294,8 @@ export type AgentCustomization = {
 	 * 未设置默认开启；显式 false 关闭。
 	 */
 	subagentCompletionProbe?: boolean;
+	/** 子代理按调用模型（开启后 TaskCreate 才声明 model 字段；默认关闭） */
+	subagentPerCallModel?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
 	/** provider 并发上限（同一 provider 在途请求数；0=不限，未设置=不限，环境变量优先） */
@@ -360,6 +362,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	autoContinuation: { enabled: true, maxRounds: 3 },
 	// info 子代理完成度探测默认开启，用户可在「智能体行为」关闭
 	subagentCompletionProbe: true,
+	// info 子代理按调用模型默认关闭（开启后 TaskCreate 才对外声明 model 字段）
+	subagentPerCallModel: false,
 	// info workpool 并发上限默认 4
 	workpoolMaxConcurrency: 4,
 	// info provider 并发上限默认 4（0=不限；环境变量优先）

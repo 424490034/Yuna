@@ -25,6 +25,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
   { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限' },
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
+  // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
+  { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
   // info xd:// 传输
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },

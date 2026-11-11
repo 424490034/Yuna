@@ -1088,6 +1088,15 @@ import {
   filterToolsForProfile,
 } from '../subagents/delegationCore';
 import { loadDiskSubagents } from '../subagents/diskScan';
+// info TaskCreate 按调用模型：归一/能力闸/可用性判定与入参 schema 拼装（纯核心）
+import {
+  buildTaskCreateInputSchema,
+  buildTaskCreateToolDescription,
+  judgeSubagentModelRequest,
+  judgeSubagentModelSelection,
+  resolveTaskBatchModelValue,
+  type TaskCreateToolInput,
+} from './taskCreateModelCore';
 // info 只读聚焦会话策略：别名判定/工具面收敛/派发契约校验（策略层独立模块，装配处钩子接入）
 import {
   SEANCE_SYSTEM_PROMPT,
@@ -4413,6 +4422,26 @@ export function readSubagentCompletionProbeEnabled(): boolean {
 }
 
 /**
+ * 读取子代理按调用模型能力开关（agent.subagentPerCallModel）。
+ * 语义：未设置时默认关闭；显式 true 才对外声明 TaskCreate 的 model 字段。
+ */
+export function readSubagentPerCallModelEnabled(): boolean {
+  return readAgentSettingsSnapshot().subagentPerCallModel === true;
+}
+
+/**
+ * 读取 IDE 已配置的模型条目 id 列表（按调用模型的存在性判定数据源）。
+ * @returns 模型条目 id 列表（未配置时为空数组）
+ */
+function readConfiguredIdeModelIds(): string[] {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  return (snapshot?.models?.entries ?? []).map((entry) => entry.id);
+}
+
+
+/**
  * 读取 workpool 并发上限（agent.workpoolMaxConcurrency）。
  * 语义：非有限正数时回退默认 4；结果再预留 1 槽并钳制到派发闸上限，
  * 保证池内 worker 不会占满全部槽位导致主代理紧急派发被拒。
@@ -5902,6 +5931,8 @@ interface IdeToolDefFingerprintInput {
   serviceChannelEnabled: boolean;
   /** 子代理目录（TaskCreate 描述内容；变化即重建工具定义） */
   subagentsCatalog?: string;
+  /** 子代理按调用模型能力（决定 TaskCreate 是否声明 model 字段） */
+  subagentPerCallModel?: boolean;
 }
 
 /**
@@ -5924,6 +5955,7 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.backgroundCommandEnabled ? 1 : 0,
     input.serviceChannelEnabled ? 1 : 0,
     input.subagentsCatalog ?? '',
+    input.subagentPerCallModel ? 1 : 0,
   ]);
 }
 
@@ -6308,6 +6340,8 @@ export async function buildIdeToolSet(
     // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
     // info 能力开关影响 run_command 的参数集合（能力关闭时对应参数不暴露），必须进指纹
     const execCapabilities = readExecChannelCapabilities();
+    // info 子代理按调用模型能力（决定 TaskCreate 是否对外声明 model 字段），必须进指纹
+    const subagentPerCallModel = readSubagentPerCallModelEnabled();
     const toolDefs = getThreadIdeToolDefCache(
       threadId ?? '',
       buildIdeToolDefFingerprint({
@@ -6324,6 +6358,7 @@ export async function buildIdeToolSet(
         backgroundCommandEnabled: execCapabilities.backgroundEnabled,
         serviceChannelEnabled: execCapabilities.serviceEnabled,
         subagentsCatalog,
+        subagentPerCallModel,
       }),
     );
     // info 记忆读取外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
@@ -10472,72 +10507,26 @@ export async function buildIdeToolSet(
     if (threadId && workspaceRoot) {
       const taskCreateSingle = aiTool({
         ...toolDefs.get('TaskCreate', () => ({
-          description:
+          description: buildTaskCreateToolDescription(
             'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
-            'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
-            'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
-            'When a configured subagent matches (see Available Agents), pass subagentType with its name. ' +
-            'Dispatch contract: each prompt must be self-contained and SCOPED — name the exact paths/modules, ' +
-            'acceptance criteria and stop conditions; never dispatch an O(n) "verify every X" task without a ' +
-            'sample plan (state coverage and what stays unverified); file discovery must use glob/grep with a ' +
-            'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out). ' +
-            'For multiple independent sub-tasks (e.g. sharded code review), pass tasks[] to dispatch them in parallel.' +
-            (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
-          inputSchema: z.object({
-            prompt: z
-              .string()
-              .min(1)
-              .optional()
-              .describe(
-                'Self-contained task instruction for the sub-agent (required unless tasks[] is used)',
-              ),
-            context: z
-              .string()
-              .optional()
-              .describe('Extra shared context appended to the prompt'),
-            subagentType: z
-              .string()
-              .optional()
-              .describe(
-                'Name of a configured subagent (from Available Agents); "explore" runs a read-only exploration agent without configuration; ' +
-                  '"seance" runs a focused read-only session (read/search tools only)',
-              ),
-            // info 上下文继承委派：复制父对话可见历史进子代理 prompt
-            fork_context: z
-              .boolean()
-              .optional()
-              .describe(
-                'Copy recent parent-conversation history into the sub-agent prompt',
-              ),
-            // info workpool 内部：keep-alive worker（轮末驻留等待下一批）；模型一般无需直接设置
-            keepAlive: z
-              .boolean()
-              .optional()
-              .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
-            // info 批量派发：一次调用并行派发多个独立子任务（reviewer 分片审查首选）
-            tasks: z
-              .array(
-                z.object({
-                  prompt: z.string().min(1),
-                  context: z.string().optional(),
-                  subagentType: z.string().optional(),
-                }),
-              )
-              .optional()
-              .describe(
-                'Batch dispatch: one sub-agent per item; runs in parallel. Prefer this over multiple separate calls for independent reviewer tasks.',
-              ),
+              'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
+              'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
+              'When a configured subagent matches (see Available Agents), pass subagentType with its name. ' +
+              'Dispatch contract: each prompt must be self-contained and SCOPED — name the exact paths/modules, ' +
+              'acceptance criteria and stop conditions; never dispatch an O(n) "verify every X" task without a ' +
+              'sample plan (state coverage and what stays unverified); file discovery must use glob/grep with a ' +
+              'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out). ' +
+              'For multiple independent sub-tasks (e.g. sharded code review), pass tasks[] to dispatch them in parallel.' +
+              (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
+            subagentPerCallModel,
+          ),
+          // info 按调用模型能力关闭时广告面不声明 model，但校验仍保留该键，由派发前拒绝
+          inputSchema: buildTaskCreateInputSchema({
+            advertiseModel: subagentPerCallModel,
           }),
         })),
         execute: async (
-          input: {
-            prompt?: string;
-            context?: string;
-            subagentType?: string;
-            fork_context?: boolean;
-            keepAlive?: boolean;
-            tasks?: Array<{ prompt: string; context?: string; subagentType?: string }>;
-          },
+          input: TaskCreateToolInput,
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
@@ -10546,7 +10535,7 @@ export async function buildIdeToolSet(
             const self = set['TaskCreate'] as
               | {
                   execute?: (
-                    item: { prompt: string; context?: string; subagentType?: string },
+                    item: { prompt: string; context?: string; subagentType?: string; model?: unknown },
                     itemOptions: { toolCallId: string },
                   ) => Promise<string>;
                 }
@@ -10557,13 +10546,45 @@ export async function buildIdeToolSet(
             }
             const results = await Promise.all(
               input.tasks.map((item, index) =>
-                batchExecute(item, { toolCallId: `${options.toolCallId}#${index}` }),
+                batchExecute(
+                  {
+                    ...item,
+                    model: resolveTaskBatchModelValue({
+                      itemValue: item.model,
+                      rootValue: input.model,
+                    }),
+                  },
+                  { toolCallId: `${options.toolCallId}#${index}` },
+                ),
               ),
             );
             return results.join('\n');
           }
           if (!input.prompt?.trim()) {
             return 'error: prompt is required (or pass tasks[])';
+          }
+          // info 按调用模型：先过能力闸与归一（空值视为未指定），能力关闭时擅自传入直接拒绝
+          const modelRequest = judgeSubagentModelRequest({
+            value: input.model,
+            capabilityEnabled: subagentPerCallModel,
+          });
+          if (!modelRequest.ok) {
+            return `error: ${modelRequest.message}`;
+          }
+          const perCallModel = modelRequest.selector;
+          // info 按调用模型可用性：不存在/无凭据/降级到其他模型均在派发前拒绝（不产生半启动子代理）
+          if (perCallModel) {
+            const modelResolution = resolveIdeModelRuntimeConfig(perCallModel, threadId);
+            const modelVerdict = judgeSubagentModelSelection({
+              selector: perCallModel,
+              configuredModelIds: readConfiguredIdeModelIds(),
+              resolution: modelResolution.ok
+                ? { ok: true, entryId: modelResolution.entryId }
+                : { ok: false, error: modelResolution.error },
+            });
+            if (!modelVerdict.ok) {
+              return `error: ${modelVerdict.message}`;
+            }
           }
           // info subagentType 委派：匹配定义池（设置双轨 + 磁盘）；命中时注入定义提示/profile/记忆
           const matched = input.subagentType
@@ -10628,6 +10649,7 @@ export async function buildIdeToolSet(
               status: 'running',
               task: taskPrompt,
               ...(input.subagentType?.trim() ? { subagentType: input.subagentType.trim() } : {}),
+              ...(perCallModel ? { model: perCallModel } : {}),
               ...(input.keepAlive === true ? { keepAlive: true } : {}),
               ...(workspaceRoot ? { workspaceRoot } : {}),
               ...(threadModelId ? { modelId: threadModelId } : {}),
@@ -10645,6 +10667,10 @@ export async function buildIdeToolSet(
           // info 记录委派目标定义名（resume 重派时回传，恢复定义提示/记忆/只读 profile）
           if (input.subagentType?.trim()) {
             task.subagentType = input.subagentType.trim();
+          }
+          // info 记录按调用模型（resume_agent 重派时回传，避免续跑静默漂移到常规路由）
+          if (perCallModel) {
+            task.model = perCallModel;
           }
           // info 记录创建工具调用 id：渲染层卡片按其锚定到创建它的消息（缺失回落空串 → 最新轮兜底）
           task.parentToolCallId = options.toolCallId || '';
@@ -10808,6 +10834,7 @@ export async function buildIdeToolSet(
               // info 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
               // info 定义 model 字段非空时按该模型条目 id 解析（小模型路由；解析失败回落主对话模型）
               // info @slow/@smol 角色引用：读取设置 roleModels.slow/smol，未配置回落主对话模型
+              // info 按调用 model：已在派发前完成存在性与可用性校验，命中时优先于定义模型与会话模型
               const rawSubModel = matchedDef?.model?.trim() ?? '';
               const roleRef = rawSubModel.startsWith('@') ? rawSubModel.slice(1).trim().toLowerCase() : '';
               const roleModelId = roleRef
@@ -10816,8 +10843,9 @@ export async function buildIdeToolSet(
                     roleRef as IdeAuxiliaryRole,
                   )
                 : undefined;
-              const subModelId =
+              const inheritedModelId =
                 roleModelId || (rawSubModel && !rawSubModel.startsWith('@') ? rawSubModel : '') || threadModelId;
+              const subModelId = perCallModel || inheritedModelId;
               let resolution = resolveIdeModelRuntimeConfig(subModelId, threadId);
               if (!resolution.ok && subModelId !== threadModelId) {
                 // info 指定模型解析失败：warn 后回落主对话模型重解析（指定错模型不让任务失败）
@@ -12137,13 +12165,6 @@ export async function buildIdeToolSet(
         },
       });
       // info 批量派发：单次调用创建多个子任务，共享顶层 context；仍返回逐任务 taskId
-      const batchCreateItemSchema = z.object({
-        prompt: z.string().min(1).describe('Self-contained task instruction for this sub-agent'),
-        context: z.string().optional().describe('Extra context for this sub-agent'),
-        subagentType: z.string().optional().describe('Configured subagent name'),
-        fork_context: z.boolean().optional().describe('Copy recent parent history into this sub-agent'),
-        keepAlive: z.boolean().optional().describe('Internal: keep the sub-agent alive for more work'),
-      });
       set['TaskCreate'] = {
         ...taskCreateSingle,
         description:
@@ -12151,36 +12172,16 @@ export async function buildIdeToolSet(
           'Batch mode: pass tasks[] to dispatch multiple independent sub-agents in one call. ' +
           'The top-level context is prepended to every item; each item keeps its own prompt/subagentType. ' +
           'Each task still returns its own taskId and runs in the background (max 8 per call).',
-        inputSchema: z.object({
-          prompt: z.string().optional().describe('Single task instruction (single mode)'),
-          context: z.string().optional().describe('Shared context for single/batch mode'),
-          subagentType: z.string().optional().describe('Configured subagent name (single mode)'),
-          fork_context: z.boolean().optional().describe('Copy recent parent history (single mode)'),
-          keepAlive: z.boolean().optional().describe('Internal: keep-alive worker (single mode)'),
-          tasks: z
-            .array(batchCreateItemSchema)
-            .max(8)
-            .optional()
-            .describe('Batch mode: independent sub-agent tasks (max 8)'),
+        // info 按调用模型：与单任务同源 schema，能力关闭时不声明 model 但保留校验键
+        inputSchema: buildTaskCreateInputSchema({
+          advertiseModel: subagentPerCallModel,
+          variant: 'batch',
         }),
         execute: async (
-          input: {
-            prompt?: string;
-            context?: string;
-            subagentType?: string;
-            fork_context?: boolean;
-            keepAlive?: boolean;
-            tasks?: Array<{
-              prompt: string;
-              context?: string;
-              subagentType?: string;
-              fork_context?: boolean;
-              keepAlive?: boolean;
-            }>;
-          },
+          input: TaskCreateToolInput,
           options: { toolCallId: string },
         ): Promise<string> => {
-          const singleExecute = taskCreateSingle.execute as (
+          const singleExecute = taskCreateSingle.execute as unknown as (
             input: Record<string, unknown>,
             options: { toolCallId: string },
           ) => Promise<string>;
@@ -12202,6 +12203,11 @@ export async function buildIdeToolSet(
                   ...(item.subagentType ? { subagentType: item.subagentType } : {}),
                   ...(item.fork_context !== undefined ? { fork_context: item.fork_context } : {}),
                   ...(item.keepAlive !== undefined ? { keepAlive: item.keepAlive } : {}),
+                  // info 按调用模型：项内实质模型优先，未指定时继承调用级默认模型
+                  model: resolveTaskBatchModelValue({
+                    itemValue: item.model,
+                    rootValue: input.model,
+                  }),
                 },
                 options,
               );
@@ -12224,6 +12230,7 @@ export async function buildIdeToolSet(
               ...(input.subagentType ? { subagentType: input.subagentType } : {}),
               ...(input.fork_context !== undefined ? { fork_context: input.fork_context } : {}),
               ...(input.keepAlive !== undefined ? { keepAlive: input.keepAlive } : {}),
+              ...(input.model !== undefined ? { model: input.model } : {}),
             },
             options,
           );
@@ -12634,6 +12641,7 @@ export async function buildIdeToolSet(
                 context?: string;
                 subagentType?: string;
                 fork_context?: boolean;
+                model?: string;
               },
               options: { toolCallId: string },
             ) => Promise<string>;
@@ -12642,6 +12650,8 @@ export async function buildIdeToolSet(
             {
               prompt: resumePrompt,
               ...(prev.subagentType ? { subagentType: prev.subagentType } : {}),
+              // info 按调用模型：续跑沿用原任务指定模型（缺省保持常规路由）
+              ...(prev.model ? { model: prev.model } : {}),
             },
             { toolCallId: options.toolCallId },
           );

@@ -3951,6 +3951,8 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.autoContinuationDesc': 'When the model stops early with work unfinished, automatically continue (up to 3 rounds per turn; resets on a new user message).',
   'agentSettings.subagentCompletionProbeTitle': 'Subagent completion probe',
   'agentSettings.subagentCompletionProbeDesc': 'Periodically asks a running subtask to self-estimate completion (0–100%) and shows progress in the subtask panel; costs a few extra probe calls.',
+  'agentSettings.subagentPerCallModelTitle': 'Per-call subagent model',
+  'agentSettings.subagentPerCallModelDesc': 'When enabled, TaskCreate advertises a model field so a single subagent task can pin a configured model. Omitted, empty, or whitespace-only values keep the agent normal routing; unknown or unavailable models are rejected before dispatch.',
   'agentSettings.workpoolConcurrencyLabel': 'Work pool concurrency',
   'agentSettings.workpoolConcurrencyDesc': 'Number of keep-alive sub-agent workers in a work pool (excess independent items queue); default 4.',
   'agentSettings.providerConcurrencyLabel': 'Provider concurrency',

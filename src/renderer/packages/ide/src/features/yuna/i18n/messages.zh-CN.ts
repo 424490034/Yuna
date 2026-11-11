@@ -3844,6 +3844,8 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.autoContinuationDesc': '模型提前收尾（任务未完成却停下）时自动续跑推进，每轮最多 3 次；用户发新消息即重置。',
   'agentSettings.subagentCompletionProbeTitle': '子代理完成度探测',
   'agentSettings.subagentCompletionProbeDesc': '周期性让运行中的子任务自评完成度（0–100%），在子任务面板展示进度；额外产生少量探测调用。',
+  'agentSettings.subagentPerCallModelTitle': '子代理按调用模型',
+  'agentSettings.subagentPerCallModelDesc': '开启后 TaskCreate 才会对外声明 model 字段，允许为单次子任务指定已配置的模型；未指定、空串或空白仍走代理常规模型路由，未知或不可用的模型在派发前拒绝。',
   'agentSettings.workpoolConcurrencyLabel': '工作池并发上限',
   'agentSettings.workpoolConcurrencyDesc': 'keep-alive 子代理工作池的 worker 并发数（超出排队的独立工作项）；默认 4。',
   'agentSettings.providerConcurrencyLabel': 'provider 并发上限',

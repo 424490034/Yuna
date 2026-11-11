@@ -49,6 +49,46 @@ describe('reviveSubagentWithDeps', () => {
     expect(resumed[0]?.taskId).toBe('ta-2');
   });
 
+  it('按调用模型随冷恢复重派回传', async () => {
+    let receivedModel: unknown;
+    await reviveSubagentWithDeps({
+      record: makeRecord({ model: 'provider/model-1' }),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (input: Record<string, unknown>) => {
+              receivedModel = input.model;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(receivedModel).toBe('provider/model-1');
+  });
+
+  it('记录缺省按调用模型时不额外传参', async () => {
+    let receivedModel: unknown = 'sentinel';
+    await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (input: Record<string, unknown>) => {
+              receivedModel = input.model;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(receivedModel).toBeUndefined();
+  });
+
   it('存在转录时携带上次进度续跑', async () => {
     let receivedPrompt = '';
     const result = await reviveSubagentWithDeps({
