@@ -183,6 +183,32 @@ describe('buildTaskCreateInputSchema', () => {
     expect(readBatchItemProperties(advertised).model).toBeDefined();
   });
 
+  it('隔离能力可用：顶层与批量子任务项均声明 isolated', () => {
+    const advertised = readAdvertisedSchema(
+      buildTaskCreateInputSchema({ advertiseModel: false, advertiseIsolated: true }),
+    );
+    expect(readProperties(advertised).isolated).toBeDefined();
+    expect(readBatchItemProperties(advertised).isolated).toBeDefined();
+  });
+
+  it('隔离能力不可用：广告面不声明 isolated（顶层与批量子任务项）', () => {
+    const advertised = readAdvertisedSchema(buildTaskCreateInputSchema({ advertiseModel: false }));
+    expect(readProperties(advertised).isolated).toBeUndefined();
+    expect(readBatchItemProperties(advertised).isolated).toBeUndefined();
+  });
+
+  it('隔离能力不可用：校验仍保留擅自传入的 isolated（不被静默丢弃）', () => {
+    const schema = buildTaskCreateInputSchema({ advertiseModel: false });
+    const parsed = readValidatedValue(schema, { prompt: 'task', isolated: true }) as {
+      isolated?: unknown;
+    };
+    expect(parsed.isolated).toBe(true);
+    const batchParsed = readValidatedValue(schema, {
+      tasks: [{ prompt: 'task', isolated: true }],
+    }) as { tasks?: Array<{ isolated?: unknown }> };
+    expect(batchParsed.tasks?.[0]?.isolated).toBe(true);
+  });
+
   it('能力关闭：广告面不声明 model（顶层与批量子任务项）', () => {
     const advertised = readAdvertisedSchema(buildTaskCreateInputSchema({ advertiseModel: false }));
     expect(readProperties(advertised).model).toBeUndefined();

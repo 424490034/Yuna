@@ -1136,6 +1136,11 @@ import {
   resolveTaskBatchModelValue,
   type TaskCreateToolInput,
 } from './taskCreateModelCore';
+// info TaskCreate 按任务隔离：归一/能力闸/批量继承（纯核心）
+import {
+  judgeTaskIsolationRequest,
+  resolveTaskBatchIsolationValue,
+} from '../worktree/taskIsolationCore';
 // info 只读聚焦会话策略：别名判定/工具面收敛/派发契约校验（策略层独立模块，装配处钩子接入）
 import {
   SEANCE_SYSTEM_PROMPT,
@@ -1165,10 +1170,13 @@ import {
 // info 子任务工作树隔离（git worktree 生命周期：prepare → 运行 → patch/branch → 清理）
 import {
   createGitWorktreeRunner,
-  type GitWorktreeRunner,
 } from '../worktree/gitWorktreeIsolation';
+// info 子任务隔离生命周期（活跃登记、按任务收尾、退出排水幂等）
+import { createTaskWorktreeLifecycle } from '../worktree/taskWorktreeLifecycle';
 // info 遗留工作树清扫（首用对账清理崩溃遗留目录）
 import { resolveWorktreeBaseDir, sweepOrphanWorktrees } from '../worktree/worktreeCleanup';
+// info git 仓库可用性判定（显式隔离前的派发前校准）
+import { isGitRepository } from '../worktree/worktreeGit';
 // info 子代理步数软预算（接近硬上限时每步注入收尾引导，防硬截断丢产出）
 // info 跨轮预算账本：yield 待决期间暂停计数（纯等待轮不计步），恢复后继续累计
 import {
@@ -5999,6 +6007,8 @@ interface IdeToolDefFingerprintInput {
   subagentsCatalog?: string;
   /** 子代理按调用模型能力（决定 TaskCreate 是否声明 model 字段） */
   subagentPerCallModel?: boolean;
+  /** 子任务隔离能力（决定 TaskCreate 是否声明 isolated 字段） */
+  subagentIsolation?: boolean;
 }
 
 /**
@@ -6022,6 +6032,7 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.serviceChannelEnabled ? 1 : 0,
     input.subagentsCatalog ?? '',
     input.subagentPerCallModel ? 1 : 0,
+    input.subagentIsolation ? 1 : 0,
   ]);
 }
 
@@ -6036,8 +6047,11 @@ function resolveCapabilitySessionKey(
   return threadId ?? interaction?.threadId ?? 'IDE-capability-shared';
 }
 
-/** 运行中的隔离工作树（taskId → 运行器与目录） */
-const activeWorktrees = new Map<string, { runner: GitWorktreeRunner; dir: string }>();
+/** 子任务隔离工作树生命周期（活跃登记 / 按任务收尾 / 退出排水） */
+const taskWorktreeLifecycle = createTaskWorktreeLifecycle({
+  createRunner: (mainRoot) => createGitWorktreeRunner({ mainRoot }),
+  beforePrepare: (mainRoot) => ensureWorktreeStartupSweep(mainRoot),
+});
 
 /** 遗留工作树清扫缓存（进程内仅执行一次，失败允许下次重试） */
 let worktreeSweepPromise: Promise<void> | null = null;
@@ -6051,7 +6065,7 @@ function ensureWorktreeStartupSweep(mainRoot: string): Promise<void> {
   if (!worktreeSweepPromise) {
     worktreeSweepPromise = (async () => {
       // 与进程内活跃工作树对账：活跃条目绝不删除
-      const activeDirs = new Set([...activeWorktrees.values()].map((entry) => entry.dir));
+      const activeDirs = new Set(taskWorktreeLifecycle.activeDirs());
       await sweepOrphanWorktrees({ mainRoot, baseDir: resolveWorktreeBaseDir(mainRoot), activeDirs });
     })().catch((error) => {
       worktreeSweepPromise = null;
@@ -6061,60 +6075,46 @@ function ensureWorktreeStartupSweep(mainRoot: string): Promise<void> {
   return worktreeSweepPromise;
 }
 
-/** 子任务工作树隔离开关 */
+/** 子任务隔离能力开关（全局工作树能力；按任务字段仅在此能力可用时对外声明） */
 function isWorktreeIsolationEnabled(): boolean {
   const raw = (process.env.YUAN_SUBAGENT_WORKTREE ?? '').trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'on';
 }
 
-/** 在途工作树收尾任务（退出排水需等待其完成） */
-const pendingWorktreeFinalizes = new Set<Promise<void>>();
+/** 工作区 git 可用性缓存（按主工作区根，进程内复用，避免每轮重复探测） */
+const worktreeRepoReadyCache = new Map<string, Promise<boolean>>();
 
 /**
- * 子任务工作树收尾：成功按模式合入并清理，失败保留目录
+ * 查询工作区是否具备隔离所需的 git 仓库能力
  *
- * @param taskId 任务 id
- * @param success 是否成功
+ * @param mainRoot 主工作区根
+ * @returns 是否可隔离
  */
-function finalizeTaskWorktree(taskId: string, success: boolean): Promise<void> {
-  const entry = activeWorktrees.get(taskId);
-  if (!entry) {
-    return Promise.resolve();
+function isWorktreeRepoAvailable(mainRoot: string): Promise<boolean> {
+  const cached = worktreeRepoReadyCache.get(mainRoot);
+  if (cached) {
+    return cached;
   }
-  activeWorktrees.delete(taskId);
-  const task = (async (): Promise<void> => {
-    try {
-      const result = await entry.runner.finalize({ dir: entry.dir, taskId, success });
-      const log = result.ok && !result.retained ? aiLogger.info : aiLogger.warn;
-      log(`[ide-agent] 子任务工作树收尾: ${result.message}`);
-    } catch (error) {
-      aiLogger.warn(
-        `[ide-agent] 子任务工作树收尾失败: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  })();
-  pendingWorktreeFinalizes.add(task);
-  void task.then(
-    () => pendingWorktreeFinalizes.delete(task),
-    () => pendingWorktreeFinalizes.delete(task),
-  );
-  return task;
+  // info 仅缓存成功结果：仓库后续初始化（git init）后重新探测
+  const probe = isGitRepository(mainRoot)
+    .catch(() => false)
+    .then((ready) => {
+      if (!ready) {
+        worktreeRepoReadyCache.delete(mainRoot);
+      }
+      return ready;
+    });
+  worktreeRepoReadyCache.set(mainRoot, probe);
+  return probe;
 }
 
 /**
  * 退出排水：收尾全部活跃隔离工作树并等待在途收尾完成
  *
- * 退出时任务结果已不可信，按失败语义保留工作树目录，避免半成品合入主分支。
+ * 退出时任务结果已不可信，按失败语义清理工作树目录，避免半成品合入主分支且不残留目录。
  */
 export async function finalizeActiveWorktreesOnShutdown(): Promise<void> {
-  // info 有界重试：兼容排水期间仍有子代理收尾路径并发登记新工作树的窗口
-  let rounds = 0;
-  while (activeWorktrees.size > 0 && rounds < 3) {
-    rounds += 1;
-    const taskIds = [...activeWorktrees.keys()];
-    await Promise.all(taskIds.map((taskId) => finalizeTaskWorktree(taskId, false)));
-  }
-  await Promise.all([...pendingWorktreeFinalizes]);
+  await taskWorktreeLifecycle.drain();
 }
 
 /**
@@ -6435,6 +6435,10 @@ export async function buildIdeToolSet(
     const execCapabilities = readExecChannelCapabilities();
     // info 子代理按调用模型能力（决定 TaskCreate 是否对外声明 model 字段），必须进指纹
     const subagentPerCallModel = readSubagentPerCallModelEnabled();
+    // info 子任务隔离能力：全局开关 + 仓库可用时才对外声明 isolated（必须进指纹）
+    const isolationCapabilityEnabled = isWorktreeIsolationEnabled();
+    const subagentIsolation =
+      isolationCapabilityEnabled && (await isWorktreeRepoAvailable(workspaceRoot));
     const toolDefs = getThreadIdeToolDefCache(
       threadId ?? '',
       buildIdeToolDefFingerprint({
@@ -6452,6 +6456,7 @@ export async function buildIdeToolSet(
         serviceChannelEnabled: execCapabilities.serviceEnabled,
         subagentsCatalog,
         subagentPerCallModel,
+        subagentIsolation,
       }),
     );
     // info 记忆读取外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
@@ -10689,10 +10694,12 @@ export async function buildIdeToolSet(
               'For multiple independent sub-tasks (e.g. sharded code review), pass tasks[] to dispatch them in parallel.' +
               (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
             subagentPerCallModel,
+            subagentIsolation,
           ),
-          // info 按调用模型能力关闭时广告面不声明 model，但校验仍保留该键，由派发前拒绝
+          // info 能力关闭时广告面不声明 model/isolated，但校验仍保留该键，由派发前拒绝
           inputSchema: buildTaskCreateInputSchema({
             advertiseModel: subagentPerCallModel,
+            advertiseIsolated: subagentIsolation,
           }),
         })),
         execute: async (
@@ -10705,7 +10712,13 @@ export async function buildIdeToolSet(
             const self = set['TaskCreate'] as
               | {
                   execute?: (
-                    item: { prompt: string; context?: string; subagentType?: string; model?: unknown },
+                    item: {
+                      prompt: string;
+                      context?: string;
+                      subagentType?: string;
+                      model?: unknown;
+                      isolated?: unknown;
+                    },
                     itemOptions: { toolCallId: string },
                   ) => Promise<string>;
                 }
@@ -10722,6 +10735,11 @@ export async function buildIdeToolSet(
                     model: resolveTaskBatchModelValue({
                       itemValue: item.model,
                       rootValue: input.model,
+                    }),
+                    // info 按任务隔离：项内显式值优先，未设置时继承调用级默认值
+                    isolated: resolveTaskBatchIsolationValue({
+                      itemValue: item.isolated,
+                      rootValue: input.isolated,
                     }),
                   },
                   { toolCallId: `${options.toolCallId}#${index}` },
@@ -10754,6 +10772,22 @@ export async function buildIdeToolSet(
             });
             if (!modelVerdict.ok) {
               return `error: ${modelVerdict.message}`;
+            }
+          }
+          // info 按任务隔离：先过能力闸与归一（未设置跟随全局），显式 true 在能力关闭时拒绝
+          const isolationRequest = judgeTaskIsolationRequest({
+            value: input.isolated,
+            capabilityEnabled: isolationCapabilityEnabled,
+          });
+          if (!isolationRequest.ok) {
+            return `error: ${isolationRequest.message ?? 'isolated 不可用'}`;
+          }
+          const isolateTask = isolationRequest.isolate;
+          // info 显式要求隔离时先校准仓库可用性，非 git 工作区在派发前给出可读错误
+          if (isolateTask && isolationRequest.explicit && workspaceRoot) {
+            const repoReady = await isWorktreeRepoAvailable(workspaceRoot);
+            if (!repoReady) {
+              return 'error: 当前工作区不是 git 仓库，无法隔离执行；请省略 isolated 字段或改为 false。';
             }
           }
           // info subagentType 委派：匹配定义池（设置双轨 + 磁盘）；命中时注入定义提示/profile/记忆
@@ -11102,14 +11136,14 @@ export async function buildIdeToolSet(
               // info 多根参考根透传：子代理与主线程同能力面（只读参考根 + 可写根按门禁）
               // info 子任务工作树隔离：开启且主工作区为 git 仓库时，工具面切到隔离目录
               let subWorkspaceRoot = workspaceRoot;
-              if (workspaceRoot && isWorktreeIsolationEnabled()) {
-                // info 首用清扫：清理崩溃遗留工作树（对账后绝不误删在用目录）
-                await ensureWorktreeStartupSweep(workspaceRoot);
-                const runner = createGitWorktreeRunner({ mainRoot: workspaceRoot });
-                const preparedWorktree = await runner.prepare(task.id);
+              // info 按任务隔离：显式 true 或未设置且全局开启时进入隔离工作树；显式 false 保持常规执行
+              if (workspaceRoot && isolateTask) {
+                const preparedWorktree = await taskWorktreeLifecycle.prepare({
+                  taskId: task.id,
+                  mainRoot: workspaceRoot,
+                });
                 if (preparedWorktree.ok && preparedWorktree.dir) {
                   subWorkspaceRoot = preparedWorktree.dir;
-                  activeWorktrees.set(task.id, { runner, dir: preparedWorktree.dir });
                 } else {
                   aiLogger.warn(
                     `[ide-agent] 子任务工作树隔离未启用: ${preparedWorktree.reason ?? 'unknown'}`,
@@ -12112,7 +12146,7 @@ export async function buildIdeToolSet(
                 subAgentRegistry.finish(task.id, 'completed', resultText);
                 persistSubagentState(threadId, task.id, 'completed');
               }
-              await finalizeTaskWorktree(task.id, true);
+              await taskWorktreeLifecycle.finalize(task.id, true);
               // info sidecar 配对落盘：终态结果写 <artifactsDir>/<agentId>.md（JSON 另写 .json）
               persistSubAgentSidecar(threadId, task.id, resultText);
               // info 子代理终态停放（保留会话文件供复活；IRC 可见性移除）
@@ -12307,7 +12341,7 @@ export async function buildIdeToolSet(
               );
               if (finished) {
                 persistSubagentState(threadId, task.id, 'failed');
-                await finalizeTaskWorktree(task.id, false);
+                await taskWorktreeLifecycle.finalize(task.id, false);
               }
               if (finished) {
                 // info 失败终态清理：live 三字段收敛（transcript 文件保留）
@@ -12348,9 +12382,10 @@ export async function buildIdeToolSet(
           'Batch mode: pass tasks[] to dispatch multiple independent sub-agents in one call. ' +
           'The top-level context is prepended to every item; each item keeps its own prompt/subagentType. ' +
           'Each task still returns its own taskId and runs in the background (max 8 per call).',
-        // info 按调用模型：与单任务同源 schema，能力关闭时不声明 model 但保留校验键
+        // info 按调用模型/按任务隔离：与单任务同源 schema，能力关闭时不声明对应字段但保留校验键
         inputSchema: buildTaskCreateInputSchema({
           advertiseModel: subagentPerCallModel,
+          advertiseIsolated: subagentIsolation,
           variant: 'batch',
         }),
         execute: async (
@@ -12384,6 +12419,11 @@ export async function buildIdeToolSet(
                     itemValue: item.model,
                     rootValue: input.model,
                   }),
+                  // info 按任务隔离：项内显式值优先，未设置时继承调用级默认值
+                  isolated: resolveTaskBatchIsolationValue({
+                    itemValue: item.isolated,
+                    rootValue: input.isolated,
+                  }),
                 },
                 options,
               );
@@ -12407,6 +12447,7 @@ export async function buildIdeToolSet(
               ...(input.fork_context !== undefined ? { fork_context: input.fork_context } : {}),
               ...(input.keepAlive !== undefined ? { keepAlive: input.keepAlive } : {}),
               ...(input.model !== undefined ? { model: input.model } : {}),
+              ...(input.isolated !== undefined ? { isolated: input.isolated } : {}),
             },
             options,
           );
@@ -12555,7 +12596,7 @@ export async function buildIdeToolSet(
           if (stopped) {
             persistSubagentState(threadId, task.id, 'stopped');
           }
-          void finalizeTaskWorktree(task.id, false);
+          void taskWorktreeLifecycle.finalize(task.id, false);
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
             // info 子任务终态时拒绝解锁其全部挂起审批（closeManagedAgent → abort → gate 清理，防等待器泄漏）
@@ -12743,7 +12784,7 @@ export async function buildIdeToolSet(
           if (stopped) {
             persistSubagentState(threadId, task.id, 'stopped');
           }
-          void finalizeTaskWorktree(task.id, false);
+          void taskWorktreeLifecycle.finalize(task.id, false);
           if (stopped) {
             // info 子任务终态时拒绝解锁其全部挂起审批（closeManagedAgent → abort → gate 清理，防等待器泄漏）
             resolveApprovalWaitersForAgent(task.id);
