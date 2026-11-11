@@ -939,11 +939,22 @@ import { completionKeyOf, completionKeyText } from '../services/daemon/completio
 import type { DaemonCompletionNotification } from '../services/daemon/protocolTypes';
 // info 等待内核（后台任务等待与常驻服务等待共用）
 import {
+  formatWaitDeliveryLabel,
+  formatWaitDuration,
+  formatWaitElapsedReport,
+  formatWaitIdleNotice,
   hasSettledWaitTarget,
   resolveWaitLimit,
+  resolveWaitRung,
   resolveWaitTargets,
   runWaitKernel,
   selectConsumableWaitJobIds,
+  WAIT_IDLE_NOTICE_RUNG,
+  WAIT_LADDER_MS,
+  WAIT_LADDER_RESET_MS,
+  type WaitDeliveryFacts,
+  type WaitIdleStreak,
+  type WaitJobView,
 } from './waitKernelCore';
 // info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
 import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
@@ -4319,6 +4330,9 @@ const serviceRegistries = new Map<string, ServiceRegistryService>();
 
 /** 常驻服务完成通知的已投递去重键（服务名 + 实例标识 + 启动时间） */
 const deliveredServiceCompletions = new Set<string>();
+
+/** 各线程的空闲等待阶梯状态（背靠背等待逐级放宽，间隔过久自动复位） */
+const waitIdleStreaksByThread = new Map<string, WaitIdleStreak>();
 
 /**
  * 处理守护进程推送的常驻服务完成事件。
@@ -7869,15 +7883,21 @@ export async function buildIdeToolSet(
         description:
           'Wait until work you started finishes. Use it when you have nothing else to do and a background command or ' +
           'persistent service you started is still running. ' +
-          'It returns as soon as any target finishes, a new message arrives, or the wait limit is reached. ' +
+          'It returns as soon as any target finishes, a new message arrives, or the current idle wait window elapses. ' +
+          `A single idle wait starts at ${formatWaitDuration(WAIT_LADDER_MS[0])} and grows to ` +
+          `${formatWaitDuration(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1])} across back-to-back waits; ` +
+          'an elapsed wait reports how long it waited and how long the next wait allows. ' +
           'Already-settled results are returned immediately and consumed, so they are not delivered twice. ' +
           'It only waits for work started in this conversation — never wait for another agent\'s work. ' +
           'Results of background commands are delivered automatically, so do not poll; use this tool only when you are ' +
-          'blocked and would otherwise sit idle.',
+          'blocked and would otherwise sit idle. Never start sleep jobs to wait longer.',
         inputSchema: z.object({
           job_id: z.string().optional().describe('Background job id to wait for (omit to wait for any of your own work)'),
           service: z.string().optional().describe('Persistent service name to wait for'),
-          timeout_ms: z.number().optional().describe('Wait limit in milliseconds (default 1800000, max 1800000)'),
+          timeout_ms: z
+            .number()
+            .optional()
+            .describe('Optional shorter wait cap in milliseconds; a single idle wait is also capped by the idle ladder'),
         }),
       })),
       execute: async (input: {
@@ -7891,17 +7911,41 @@ export async function buildIdeToolSet(
         if (!mgr && !serviceName) {
           return 'error: nothing to wait for: no background job or persistent service is running';
         }
-        const limitMs = resolveWaitLimit(input.timeout_ms);
+        // info 阶梯状态按线程累计：背靠背空闲等待逐级放宽，间隔过久回到起点
+        const waitThreadKey = threadId ?? '';
+        const callStartedAt = Date.now();
+        const priorStreak = waitIdleStreaksByThread.get(waitThreadKey);
+        const rung = resolveWaitRung(priorStreak, callStartedAt);
+        const limitMs = resolveWaitLimit(input.timeout_ms, rung);
         if (serviceName) {
           const registry = await getIdeServiceRegistry(workspaceRoot);
           if (!registry) {
             return 'error: service status unavailable: the persistent service registry is not available';
           }
           try {
+            const serviceStartedAt = Date.now();
             const result = await registry.operations.wait(serviceName, 'exit', { timeoutMs: limitMs });
-            return result.timedOut
-              ? `wait limit reached; ${registry.operations.statusText(result.snapshot)}`
-              : `wait finished; ${registry.operations.statusText(result.snapshot)}`;
+            if (!result.timedOut) {
+              waitIdleStreaksByThread.delete(waitThreadKey);
+              return `wait finished; ${registry.operations.statusText(result.snapshot)}`;
+            }
+            const waitedMs = Date.now() - serviceStartedAt;
+            const carriedMs =
+              priorStreak && callStartedAt - priorStreak.endedAt < WAIT_LADDER_RESET_MS
+                ? priorStreak.waitedMs
+                : 0;
+            const totalWaitedMs = carriedMs + waitedMs;
+            waitIdleStreaksByThread.set(waitThreadKey, {
+              rung,
+              endedAt: Date.now(),
+              waitedMs: totalWaitedMs,
+            });
+            const notice = rung >= WAIT_IDLE_NOTICE_RUNG ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}` : '';
+            return `${formatWaitElapsedReport({
+              what: 'service wait limit reached',
+              waitedMs,
+              rung,
+            })} ${registry.operations.statusText(result.snapshot)}${notice}`;
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             return `error: ${message}`;
@@ -7911,13 +7955,15 @@ export async function buildIdeToolSet(
           return 'error: nothing to wait for: no background job is running';
         }
         // info 目标选择：指定 id 含已结算/已消费；未指定取运行中 + 已结算未消费
-        const ownJobs = mgr.list(threadId ?? undefined).map((job) => ({
+        const ownJobs: WaitJobView[] = mgr.list(threadId ?? undefined).map((job) => ({
           id: job.id,
           status: job.status,
           label: job.label,
           ...(job.resultText !== undefined ? { resultText: job.resultText } : {}),
           ...(job.errorText !== undefined ? { errorText: job.errorText } : {}),
           delivered: job.delivered,
+          ...(job.endTime !== undefined ? { settledAtMs: job.endTime } : {}),
+          deliveryPending: mgr.isDeliveryPending(job.id),
         }));
         const targets = resolveWaitTargets(ownJobs, jobId);
         if (targets.length === 0) {
@@ -7925,18 +7971,39 @@ export async function buildIdeToolSet(
             ? `error: background job not found: ${jobId}`
             : 'error: nothing to wait for: no background job you started is running or awaiting delivery';
         }
+        // info 入口事实在消费前固定：区分本次送达 / 快照接管 / 迟交付 / 已消费
+        const entryFacts = new Map<string, WaitDeliveryFacts>();
+        for (const target of targets) {
+          entryFacts.set(target.id, {
+            settledAtEntry: target.status !== 'running',
+            deliveredAtEntry: target.delivered === true,
+            deliveryPending: target.deliveryPending === true,
+            ...(target.settledAtMs !== undefined ? { settledAtMs: target.settledAtMs } : {}),
+            startedAtMs: callStartedAt,
+          });
+        }
+        // info 单条任务渲染：已结算结果追加投递四态说明，运行中/已取消不追加
+        const formatTargetRow = (target: WaitJobView, includeDelivery: boolean): string => {
+          const job = mgr.get(target.id);
+          const row = job
+            ? formatIdeJobRow(job, 20_000)
+            : `[${target.id}] ${target.status} — ${target.label}（任务记录已回收）`;
+          const status = job?.status ?? target.status;
+          if (!includeDelivery || status === 'running' || status === 'cancelled') {
+            return row;
+          }
+          const facts = entryFacts.get(target.id);
+          return facts ? `${row}\n${formatWaitDeliveryLabel(facts).line}` : row;
+        };
         // info 已结算结果立即返回并消费，避免与自动投递重复
         if (hasSettledWaitTarget(targets)) {
           const consumed = selectConsumableWaitJobIds(targets);
           if (consumed.length > 0) {
             mgr.consumeJobResults(consumed);
           }
+          waitIdleStreaksByThread.delete(waitThreadKey);
           return targets
-            .map((target) =>
-              mgr.get(target.id)
-                ? formatIdeJobRow(mgr.get(target.id)!, 20_000)
-                : `[${target.id}] ${target.status} — ${target.label}（任务记录已回收）`,
-            )
+            .map((target) => formatTargetRow(target, true))
             .join('\n\n');
         }
         const runningIds = targets
@@ -7950,6 +8017,7 @@ export async function buildIdeToolSet(
         try {
           const result = await runWaitKernel({
             limitMs,
+            rung,
             subject: jobId || targets.map((target) => target.id).join(','),
             isReady: () =>
               targets.some((target) => {
@@ -7983,13 +8051,24 @@ export async function buildIdeToolSet(
             }
           }
           const rows = targets
-            .map((target) => {
-              const job = mgr.get(target.id);
-              return job
-                ? formatIdeJobRow(job, 20_000)
-                : `[${target.id}] ${target.status} — ${target.label}（任务记录已回收）`;
-            })
+            .map((target) => formatTargetRow(target, result.outcome === 'completed'))
             .join('\n\n');
+          if (result.outcome === 'timeout') {
+            // info 超时：累计阶梯等待时长，并从第二级起附加空闲等待提醒
+            const carriedMs =
+              priorStreak && callStartedAt - priorStreak.endedAt < WAIT_LADDER_RESET_MS
+                ? priorStreak.waitedMs
+                : 0;
+            const totalWaitedMs = carriedMs + result.elapsedMs;
+            waitIdleStreaksByThread.set(waitThreadKey, {
+              rung,
+              endedAt: Date.now(),
+              waitedMs: totalWaitedMs,
+            });
+            const notice = rung >= WAIT_IDLE_NOTICE_RUNG ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}` : '';
+            return `${result.text}\n${rows}${notice}`;
+          }
+          waitIdleStreaksByThread.delete(waitThreadKey);
           return `${result.text}\n${rows}`;
         } finally {
           if (runningIds.length > 0) {

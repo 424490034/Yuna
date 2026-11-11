@@ -92,6 +92,30 @@ describe('IdeAsyncJobManagerCore', () => {
     mgr.dispose();
   });
 
+  it('isDeliveryPending 反映排队/在途投递，消费后立即清除', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const mgr = createManager({
+      onDeliver: async () => {
+        await gate;
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'pending',
+      run: async () => 'p',
+    });
+    await delay(20);
+    expect(mgr.isDeliveryPending(job!.id)).toBe(true);
+    expect(mgr.consumeJobResults([job!.id])).toBe(1);
+    expect(mgr.isDeliveryPending(job!.id)).toBe(false);
+    release();
+    await delay(10);
+    mgr.dispose();
+  });
+
   it('投递失败按指数退避重试直至成功', async () => {
     let attempts = 0;
     const mgr = createManager({

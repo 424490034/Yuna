@@ -1,34 +1,133 @@
 /**
  * waitKernelCore 单测 — 等待内核。
  *
- * 覆盖：等待上限归一化（缺省 30 分钟、模型只能传更短）；完成即返回；
- * 消息打断；上限到期；中止打断；结束文案。
+ * 覆盖：空闲等待阶梯（表驱动）、单次等待上限、超时文案（已等待时长与下次额度）、
+ * 背靠背提示、投递四态判定、完成/消息/中止路径。
  */
 
 import {
+	formatWaitDeliveryLabel,
+	formatWaitDuration,
+	formatWaitElapsedReport,
+	formatWaitIdleNotice,
 	formatWaitOutcome,
 	hasSettledWaitTarget,
+	resolveWaitDeliveryState,
 	resolveWaitLimit,
+	resolveWaitRung,
 	resolveWaitTargets,
 	runWaitKernel,
 	selectConsumableWaitJobIds,
-	WAIT_DEFAULT_LIMIT_MS,
-	WAIT_MAX_LIMIT_MS,
+	WAIT_IDLE_NOTICE_RUNG,
+	WAIT_LADDER_MS,
+	WAIT_LADDER_RESET_MS,
+	waitLadderNextWindowMs,
+	waitLadderWindowMs,
+	type WaitDeliveryFacts,
+	type WaitIdleStreak,
 } from '../waitKernelCore';
 
+describe('空闲等待阶梯', () => {
+	const cases: Array<{
+		name: string;
+		streak?: WaitIdleStreak;
+		now: number;
+		expected: number;
+	}> = [
+		{ name: '无历史时从起点开始', now: 10_000, expected: 0 },
+		{
+			name: '背靠背等待升一级',
+			streak: { rung: 0, endedAt: 9_000, waitedMs: WAIT_LADDER_MS[0] },
+			now: 10_000,
+			expected: 1,
+		},
+		{
+			name: '间隔超过复位窗口回到起点',
+			streak: { rung: 3, endedAt: 1_000, waitedMs: 60_000 },
+			now: 1_000 + WAIT_LADDER_RESET_MS,
+			expected: 0,
+		},
+		{
+			name: '到达顶层后保持顶层',
+			streak: { rung: 4, endedAt: 9_000, waitedMs: WAIT_LADDER_MS[4] },
+			now: 10_000,
+			expected: 4,
+		},
+	];
+
+	it.each(cases)('$name', ({ streak, now, expected }) => {
+		expect(resolveWaitRung(streak, now)).toBe(expected);
+	});
+
+	it('窗口逐级放宽并封顶', () => {
+		expect(waitLadderWindowMs(0)).toBe(5_000);
+		expect(waitLadderNextWindowMs(0)).toBe(10_000);
+		expect(waitLadderWindowMs(1)).toBe(10_000);
+		expect(waitLadderNextWindowMs(1)).toBe(30_000);
+		expect(waitLadderWindowMs(4)).toBe(300_000);
+		expect(waitLadderNextWindowMs(4)).toBe(300_000);
+	});
+
+	it('越界级别收敛到合法范围', () => {
+		expect(waitLadderWindowMs(-1)).toBe(WAIT_LADDER_MS[0]);
+		expect(waitLadderWindowMs(99)).toBe(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1]);
+	});
+});
+
 describe('resolveWaitLimit', () => {
-	it('未提供时取缺省 30 分钟', () => {
-		expect(resolveWaitLimit()).toBe(WAIT_DEFAULT_LIMIT_MS);
+	it('未提供上限时取当前阶梯窗口', () => {
+		expect(resolveWaitLimit(undefined, 0)).toBe(5_000);
+		expect(resolveWaitLimit(undefined, 2)).toBe(30_000);
 	});
 
-	it('非法值回落缺省', () => {
-		expect(resolveWaitLimit(0)).toBe(WAIT_DEFAULT_LIMIT_MS);
-		expect(resolveWaitLimit(Number.NaN)).toBe(WAIT_DEFAULT_LIMIT_MS);
+	it('非法值回落阶梯窗口', () => {
+		expect(resolveWaitLimit(0, 1)).toBe(10_000);
+		expect(resolveWaitLimit(Number.NaN, 1)).toBe(10_000);
 	});
 
-	it('模型只能传更短的上限', () => {
-		expect(resolveWaitLimit(1000)).toBe(1000);
-		expect(resolveWaitLimit(WAIT_MAX_LIMIT_MS * 10)).toBe(WAIT_MAX_LIMIT_MS);
+	it('更短的上限生效，更长的上限被阶梯窗口截断', () => {
+		expect(resolveWaitLimit(1_000, 0)).toBe(1_000);
+		expect(resolveWaitLimit(30 * 60 * 1000, 0)).toBe(5_000);
+	});
+});
+
+describe('formatWaitElapsedReport', () => {
+	it('同时说明已等待时长与下次额度', () => {
+		const text = formatWaitElapsedReport({ what: 'No job finished', waitedMs: 5_000, rung: 0 });
+		expect(text).toContain('No job finished after 5.0s');
+		expect(text).toContain('up to 10.0s');
+	});
+
+	it('顶层额度保持顶层', () => {
+		const text = formatWaitElapsedReport({ what: 'No service finished', waitedMs: 300_000, rung: 4 });
+		expect(text).toContain('after 5m');
+		expect(text).toContain('up to 5m');
+	});
+});
+
+describe('formatWaitIdleNotice', () => {
+	it('背靠背提示点名禁止用 sleep 延长等待', () => {
+		const text = formatWaitIdleNotice(15_000);
+		expect(text).toContain('back-to-back');
+		expect(text).toContain('NEVER start `sleep` jobs');
+		expect(text).toContain('15.0s');
+	});
+
+	it('提醒级别从第二级开始', () => {
+		expect(WAIT_IDLE_NOTICE_RUNG).toBe(1);
+	});
+});
+
+describe('formatWaitDuration', () => {
+	const cases: Array<{ name: string; ms: number; expected: string }> = [
+		{ name: '毫秒级', ms: 450, expected: '450ms' },
+		{ name: '秒级保留一位小数', ms: 5_500, expected: '5.5s' },
+		{ name: '整分钟不带秒', ms: 300_000, expected: '5m' },
+		{ name: '分钟带秒', ms: 705_000, expected: '11m45s' },
+	];
+
+	it.each(cases)('$name', ({ ms, expected }) => {
+		expect(formatWaitDuration(ms)).toBe(expected);
 	});
 });
 
@@ -51,13 +150,16 @@ describe('runWaitKernel', () => {
 		expect(result.outcome).toBe('message');
 	});
 
-	it('达到上限时按超时结束', async () => {
+	it('达到上限时按超时结束并给出阶梯说明', async () => {
 		const result = await runWaitKernel({
 			limitMs: 30,
+			rung: 0,
 			isReady: () => false,
 			pollIntervalMs: 5,
 		});
 		expect(result.outcome).toBe('timeout');
+		expect(result.text).toContain('after');
+		expect(result.text).toContain('a back-to-back wait allows up to 10.0s');
 	});
 
 	it('中止信号触发时按中止结束', async () => {
@@ -70,6 +172,82 @@ describe('runWaitKernel', () => {
 			pollIntervalMs: 5,
 		});
 		expect(result.outcome).toBe('aborted');
+	});
+});
+
+describe('投递四态', () => {
+	const cases: Array<{
+		name: string;
+		facts: WaitDeliveryFacts;
+		state: ReturnType<typeof resolveWaitDeliveryState>;
+		includes: string[];
+	}> = [
+		{
+			name: '入口已结算且已消费',
+			facts: {
+				settledAtEntry: true,
+				deliveredAtEntry: true,
+				deliveryPending: false,
+				startedAtMs: 10_000,
+			},
+			state: 'consumed',
+			includes: ['already delivered or recovered'],
+		},
+		{
+			name: '本次调用内完成送达',
+			facts: {
+				settledAtEntry: false,
+				deliveredAtEntry: false,
+				deliveryPending: false,
+				settledAtMs: 12_000,
+				startedAtMs: 10_000,
+			},
+			state: 'delivered-now',
+			includes: ['delivered by this wait', 'finished while you were waiting'],
+		},
+		{
+			name: '本次快照接管并取代队列推送',
+			facts: {
+				settledAtEntry: true,
+				deliveredAtEntry: false,
+				deliveryPending: true,
+				settledAtMs: 6_000,
+				startedAtMs: 10_000,
+			},
+			state: 'snapshot-handover',
+			includes: ['handed over by this snapshot', 'superseded its queued completion push', '4.0s'],
+		},
+		{
+			name: '迟交付且未被自动投递',
+			facts: {
+				settledAtEntry: true,
+				deliveredAtEntry: false,
+				deliveryPending: false,
+				settledAtMs: 6_000,
+				startedAtMs: 10_000,
+			},
+			state: 'late',
+			includes: ['not auto-delivered', 'recovered by this snapshot', '4.0s'],
+		},
+	];
+
+	it.each(cases)('$name', ({ facts, state, includes }) => {
+		expect(resolveWaitDeliveryState(facts)).toBe(state);
+		const line = formatWaitDeliveryLabel(facts).line;
+		for (const part of includes) {
+			expect(line).toContain(part);
+		}
+	});
+
+	it('迟交付缺少结算时刻时不硬编时长', () => {
+		const line = formatWaitDeliveryLabel({
+			settledAtEntry: true,
+			deliveredAtEntry: false,
+			deliveryPending: false,
+			startedAtMs: 10_000,
+		}).line;
+		expect(line).toContain('not auto-delivered');
+		expect(line).not.toContain('before this call');
 	});
 });
 
@@ -105,5 +283,12 @@ describe('formatWaitOutcome', () => {
 		expect(formatWaitOutcome('message')).toContain('message');
 		expect(formatWaitOutcome('timeout')).toContain('limit reached');
 		expect(formatWaitOutcome('aborted')).toContain('aborted');
+	});
+
+	it('超时带阶梯信息时同时说明已等待与下次额度', () => {
+		const text = formatWaitOutcome('timeout', 'job_1', { waitedMs: 5_000, rung: 0 });
+		expect(text).toContain('job_1');
+		expect(text).toContain('after 5.0s');
+		expect(text).toContain('up to 10.0s');
 	});
 });

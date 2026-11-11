@@ -614,6 +614,11 @@ export class IdeAsyncJobManagerCore {
     return true;
   }
 
+  /** 结果是否仍排在自动投递队列中（含在途投递） */
+  isDeliveryPending(jobId: string): boolean {
+    return this.pendingDeliveries.some((entry) => entry.info.jobId === jobId);
+  }
+
   /** 投递是否被抑制（已消费 / 已确认 / 模型正在盯） */
   isDeliverySuppressed(jobId: string): boolean {
     return (
