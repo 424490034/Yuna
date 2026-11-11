@@ -32,9 +32,14 @@ describe('browserRelayCore 扩展安装', () => {
     const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
       name?: string;
       version_name?: string;
+      icons?: Record<string, string>;
     };
-    expect(manifest.name).toBe('Yuna Browser Relay');
+    expect(manifest.name).toBe('yuna浏览器控件');
     expect(manifest.version_name).toBe('18.16.0');
+    expect(manifest.icons?.['128']).toBe('icons/128.png');
+
+    const icon = await readFile(path.join(dir, 'icons', '128.png'));
+    expect(icon.length).toBeGreaterThan(0);
 
     const background = await readFile(path.join(dir, 'background.js'), 'utf8');
     expect(background.startsWith('const OMP_INSTALL_VERSION = "18.16.0";')).toBe(true);

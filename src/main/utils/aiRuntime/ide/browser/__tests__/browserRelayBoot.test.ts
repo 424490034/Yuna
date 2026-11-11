@@ -1,0 +1,72 @@
+// info 常用浏览器自动连接测试：安装后延迟启动、连接失败重试 3 次、未安装不启动
+
+/** 自动连接依赖替身 */
+const mockEnsure = jest.fn();
+const mockInstalled = jest.fn(async () => true);
+const mockStatus = jest.fn(async () => ({ service: { connected: false } }));
+
+jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
+  getIdeToolWorkerClient: () => ({ ensureBrowserRelay: mockEnsure }),
+}));
+
+jest.mock('../../settings/capabilitySettingsCore', () => ({
+  readCapabilitySettings: () => ({
+    browserEngine: 'external',
+    externalBrowserMode: 'auto',
+    computerEnabled: false,
+  }),
+}));
+
+jest.mock('../browserRelayCore', () => ({
+  isBrowserRelayExtensionInstalled: mockInstalled,
+  readBrowserRelayStatus: mockStatus,
+}));
+
+describe('browserRelayBoot', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.resetModules();
+    mockEnsure.mockReset();
+    mockInstalled.mockReset();
+    mockStatus.mockReset();
+    mockInstalled.mockResolvedValue(true);
+    mockStatus.mockResolvedValue({ service: { connected: false } });
+    mockEnsure.mockResolvedValue({ running: true, connected: false });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('启动后延迟连接，失败重试 3 次', async () => {
+    const { scheduleBrowserRelayAutoConnect } = await import('../browserRelayBoot');
+    scheduleBrowserRelayAutoConnect();
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(4);
+  });
+
+  it('扩展未安装时不启动 worker', async () => {
+    mockInstalled.mockResolvedValue(false);
+    const { scheduleBrowserRelayAutoConnect } = await import('../browserRelayBoot');
+    scheduleBrowserRelayAutoConnect();
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(mockEnsure).not.toHaveBeenCalled();
+  });
+
+  it('连接成功后停止重试', async () => {
+    mockEnsure.mockResolvedValue({ running: true, connected: true });
+    const { scheduleBrowserRelayAutoConnect } = await import('../browserRelayBoot');
+    scheduleBrowserRelayAutoConnect();
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+  });
+});

@@ -2525,7 +2525,7 @@ export const messagesEn: Record<string, string> = {
   'settings.externalCalls.loginModeDedicated': 'Yuna-only profile',
   'settings.externalCalls.loginModeDedicatedDesc': 'Do not read your everyday browser session; sign in once in the Yuna browser and keep it',
   'settings.externalCalls.relayTitle': 'Everyday browser connection',
-  'settings.externalCalls.relayDesc': 'Browsers do not allow apps to install extensions silently. Load Yuna Browser Relay once in your Chromium browser; after that, its existing tabs and signed-in sessions are reused.',
+  'settings.externalCalls.relayDesc': 'Browsers do not allow apps to install extensions silently. Load yuna浏览器控件 once in your Chromium browser; after that, its existing tabs and signed-in sessions are reused.',
   'settings.externalCalls.relayStateUnknown': 'Reading connection state',
   'settings.externalCalls.relayStateStopped': 'Relay service is not running',
   'settings.externalCalls.relayStateWaiting': 'Waiting for the extension',

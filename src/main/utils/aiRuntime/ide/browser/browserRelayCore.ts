@@ -1,7 +1,7 @@
 // info Yuna Browser Relay 主进程侧：扩展安装、状态探活与常用浏览器识别
 // info 扩展以独立目录安装，避免 OMP 自更新覆盖 Yuna 品牌；服务由 IDE worker 启动
 
-import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { app, shell } from 'electron';
@@ -57,6 +57,11 @@ async function readInstalledExtensionVersion(dir: string): Promise<string | unde
     // 缺失/损坏按未安装处理
   }
   return undefined;
+}
+
+/** 是否已安装 Yuna 扩展（仅检查本地文件，不启动 worker/中继） */
+export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
+  return (await readInstalledExtensionVersion(resolveBrowserRelayExtensionDir())) !== undefined;
 }
 
 /** relay `/json/version` 探活结果 */
@@ -163,6 +168,9 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
     }
     await copyFile(path.join(sourceDir, name), path.join(targetDir, name));
   }
+  await cp(path.join(sourceDir, 'icons'), path.join(targetDir, 'icons'), {
+    recursive: true,
+  });
   return targetDir;
 }
 
