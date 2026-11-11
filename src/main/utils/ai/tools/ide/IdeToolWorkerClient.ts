@@ -6,7 +6,6 @@ import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
-import { mapYunaLspOverridesToOmp } from './lspSettingsRuntime';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
 import {
@@ -482,7 +481,7 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
       if (Object.keys(settings.servers).length > 0) {
         void writeKernelLspConfigFile(settings.servers).catch(() => undefined);
       }
-      lspOverrides = mapYunaLspOverridesToOmp(resolveYunaLspSettingsForWorker());
+      lspOverrides = resolveWorkerLspOverrides();
     } catch {
       lspOverrides = undefined;
     }
@@ -491,8 +490,8 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
   return singleton;
 }
 
-/** 读取 yuna lsp 设置为扁平 overrides 形状（enabled/lazy/... 8 项，出现项才收集） */
-function resolveYunaLspSettingsForWorker(): Record<string, unknown> | undefined {
+/** 读取 yuna lsp 设置为 worker 下发的扁平 overrides 形状（enabled/lazy/... 8 项；worker 侧按扁平字段读取） */
+export function resolveWorkerLspOverrides(): Record<string, unknown> {
   const settings = resolveYunaLspSettings();
   return {
     enabled: settings.enabled,

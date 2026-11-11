@@ -4,13 +4,14 @@
 
 import { isLspManageOp, type IdeLspEventType } from '../protocol';
 import {
+  isYunaLspEnabled,
   isYunaLspOverrides,
   mapYunaLspOverridesToOmp,
   type YunaLspOverrides,
 } from '../lspSettingsRuntime';
 
 /** 共享映射/守卫 re-export（worker 侧调用面） */
-export { isYunaLspOverrides, mapYunaLspOverridesToOmp };
+export { isYunaLspEnabled, isYunaLspOverrides, mapYunaLspOverridesToOmp };
 export type { YunaLspOverrides };
 
 /** 文件诊断结果（内核轨主进程消费形状） */
@@ -103,6 +104,9 @@ async function ensureOmpTheme(): Promise<void> {
 
 /** 创建 LSP 能力域（每次进程启动一次，宿主持有） */
 export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
+  /** 总开关判定（唯一真相源：宿主注入的 overrides；直写各入口统一先行短路） */
+  const isEnabled = (): boolean => isYunaLspEnabled(deps.getOverrides());
+
   /** 会话级诊断账本（按 sessionKey 持有；已展示诊断折叠，只回传新增） */
   const ledgerByKey = new Map<
     string,
@@ -204,6 +208,10 @@ const activate = (): void => {
 
   /** 延迟诊断经 lsp-event 帧回推主进程 */
   const emitDeferredDiagnostics = (payload: unknown): void => {
+    // info 总开关关闭：丢弃延迟诊断，避免向界面回注已停用的诊断
+    if (!isEnabled()) {
+      return;
+    }
     deps.send({ type: 'lsp-event', event: 'deferred-diagnostics', payload });
   };
 
@@ -216,7 +224,7 @@ const activate = (): void => {
     sessionKey: string,
     flush: boolean,
   ): Promise<LspSyncOutcome | null> => {
-    if (deps.getOverrides()?.enabled === false) {
+    if (!isEnabled()) {
       return null;
     }
     try {
@@ -296,6 +304,10 @@ const activate = (): void => {
     kind: 'write' | 'edit',
     flush: boolean,
   ): Promise<LspSyncOutcome | null> => {
+    // info 总开关关闭：最外层短路，避免内联返回 null 后延迟通道又重建服务器
+    if (!isEnabled()) {
+      return null;
+    }
     const inline = await handleSync(cwd, absPath, content, kind, sessionKey, flush);
     if (inline) {
       // info 格式化重写场景：诊断延后到主进程二次 sync（此处直接返回，不走延迟通道）
@@ -345,6 +357,10 @@ const activate = (): void => {
 
   /** 格式化重写后的保存通知（didSave 扇出到同文件服务器）；尽力而为 */
   const handleSave = async (cwd: string, absPath: string): Promise<void> => {
+    // info 总开关关闭：不向任何存活客户端扇出 didSave
+    if (!isEnabled()) {
+      return;
+    }
     try {
       const [serversMod, configMod] = await Promise.all([
         import('@oh-my-pi/pi-coding-agent/lsp/servers'),
