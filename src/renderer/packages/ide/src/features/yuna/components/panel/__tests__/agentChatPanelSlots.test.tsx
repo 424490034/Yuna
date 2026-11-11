@@ -40,8 +40,10 @@ jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }
 jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
 jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
 jest.mock('../../services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
-// 输入区 Git 分支行订阅壳 Git/Settings 上下文，与插槽位置无关
-jest.mock('../ComposerGitBranchRow', () => ({ ComposerGitBranchRow: () => null }));
+// 输入区底部控件行订阅壳 Git/Settings 上下文，与插槽位置无关；保留可查询标记校验挂载位置
+jest.mock('../ComposerGitBranchRow', () => ({
+	ComposerGitBranchRow: () => <div data-testid="composer-git-branch-row" />,
+}));
 // 壳上下文与流式 store：测试只关心插槽位置
 jest.mock('../../shell/appShellContexts', () => ({
 	...jest.requireActual('../../shell/appShellContexts'),
@@ -150,8 +152,13 @@ it('editor-rail 有会话：四个插槽分别落入预期容器', () => {
 	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
 	// 消息区上方条紧邻消息列表之前
 	expect(aboveWrap?.nextElementSibling).toBe(document.querySelector('.ref-messages'));
-	// footer 位于输入胶囊之后（顺序断言）
-	expect(footerWrap?.previousElementSibling?.classList.contains('ref-capsule')).toBe(true);
+	// footer 位于输入胶囊之后（底部控件行位于二者之间）
+	const footerPrev = footerWrap?.previousElementSibling;
+	const beforeFooter =
+		footerPrev instanceof HTMLElement && footerPrev.dataset.testid === 'composer-git-branch-row'
+			? footerPrev.previousElementSibling
+			: footerPrev;
+	expect(beforeFooter?.classList.contains('ref-capsule')).toBe(true);
 });
 
 it('agent-center：headerExtra 与 aboveMessages 位于面板顶部、消息列表之前', () => {
@@ -198,4 +205,22 @@ it('不传插槽时不渲染任何插槽包裹节点', () => {
 	// 既有结构不受影响
 	expect(container.querySelector('.ref-messages')).not.toBeNull();
 	expect(container.querySelector('.ref-capsule')).not.toBeNull();
+});
+
+// editor-rail 有会话：底部控件行与 Agent 页面保持一致
+it('editor-rail 有会话渲染底部控件行', () => {
+	renderPanel();
+	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
+});
+
+// editor-rail 空会话：hero 输入区同样渲染底部控件行
+it('editor-rail 空会话渲染底部控件行', () => {
+	renderPanel({}, 'editor-rail', false);
+	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
+});
+
+// agent-center：底部控件行保持原行为
+it('agent-center 渲染底部控件行', () => {
+	renderPanel({}, 'agent-center');
+	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
 });
