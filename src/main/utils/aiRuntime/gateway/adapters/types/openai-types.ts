@@ -235,6 +235,8 @@ export namespace OpenAIChatCompletions {
         name: string
         description?: string
         parameters?: unknown
+        // 结构化输出开关；缺省表示调用方未声明
+        strict?: boolean
       }
     }>
     max_completion_tokens?: number
