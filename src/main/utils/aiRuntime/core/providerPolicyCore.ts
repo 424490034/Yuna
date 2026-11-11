@@ -111,13 +111,17 @@ export function readProviderPolicies(): ProviderPoliciesSettings {
 
 /** 按主 id 与别名顺序查找首个命中的策略 */
 export function resolveProviderPolicy(
-  providerId: string,
-  aliases: readonly string[] = [],
+  providerId: string | undefined,
+  aliases: readonly (string | undefined)[] = [],
 ): ProviderPolicySetting | undefined {
   const policies = readProviderPolicies();
   const candidates = [providerId, ...aliases];
   const seen = new Set<string>();
   for (const candidate of candidates) {
+    // info 运行期可能拿到缺省 provider 标识（测试桩、旧配置），非字符串直接跳过
+    if (typeof candidate !== 'string') {
+      continue;
+    }
     const key = candidate.trim();
     if (!key || seen.has(key)) {
       continue;
@@ -133,16 +137,16 @@ export function resolveProviderPolicy(
 
 /** 判断 provider 是否启用（未配置策略视为启用） */
 export function isProviderEnabled(
-  providerId: string,
-  aliases: readonly string[] = [],
+  providerId: string | undefined,
+  aliases: readonly (string | undefined)[] = [],
 ): boolean {
   return resolveProviderPolicy(providerId, aliases)?.disabledReason === undefined;
 }
 
 /** 统一停用断言入口：命中停用原因时抛出 ProviderDisabledError */
 export function assertProviderEnabled(
-  providerId: string,
-  aliases: readonly string[] = [],
+  providerId: string | undefined,
+  aliases: readonly (string | undefined)[] = [],
 ): void {
   const policy = resolveProviderPolicy(providerId, aliases);
   if (policy?.disabledReason) {
@@ -152,8 +156,8 @@ export function assertProviderEnabled(
 
 /** 读取 provider 的登录风险文案（未配置返回 undefined） */
 export function getProviderLoginWarning(
-  providerId: string,
-  aliases: readonly string[] = [],
+  providerId: string | undefined,
+  aliases: readonly (string | undefined)[] = [],
 ): string | undefined {
   return resolveProviderPolicy(providerId, aliases)?.loginWarning;
 }
