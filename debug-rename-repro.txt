@@ -1,6 +1,0 @@
- WARN  Unsupported engine: wanted: {"node":">=24.15.0"} (current: {"node":"v24.13.0","pnpm":"10.28.2"})
-
-> yuna@0.0.2 start:debug:ide D:\code\me\yuan-platform
-> cross-env YUNA_DEBUG_CDP_PORT=9223 YUNA_DEBUG_INSPECT_PORT=9230 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide YUNA_PREFIX_DUMP_DIR=node_modules/.cache/yuna-prefix-dumps YUNA_DEBUG_STARTUP=ide vite > output-debug-ide.txt 2>&1
-
- ELIFECYCLE  Command failed with exit code 1.
