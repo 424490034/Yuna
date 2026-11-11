@@ -11,6 +11,7 @@ import { tool as aiTool } from 'ai';
 import { z } from 'zod';
 import { stripAnsiControlSequences } from '../../terminal/ansiStripCore';
 import { detectCriticalShellCommand } from '../commandCriticalGuard';
+import { normalizeMsysDrivePath } from '../msysPathCore';
 import type { TerminalDomainInput } from '../terminalDomain';
 
 /** 终端回读最大字符数（与终端域既有回读上限同源） */
@@ -58,8 +59,10 @@ export function truncateTerminalOutput(
 function samePath(left: string, right: string): boolean {
   /** 归一后的路径 */
   const normalize = (value: string): string => {
+    // info MSYS 盘符别名先归一（/c/x → C:/x），再做分隔符与大小写归一
+    const msys = normalizeMsysDrivePath(value) ?? value;
     /** 统一斜杠并去掉尾部分隔符 */
-    const unified = value.replace(/\\/g, '/').replace(/\/+$/, '');
+    const unified = msys.replace(/\\/g, '/').replace(/\/+$/, '');
     return process.platform === 'win32' ? unified.toLowerCase() : unified;
   };
   return normalize(left) === normalize(right);
