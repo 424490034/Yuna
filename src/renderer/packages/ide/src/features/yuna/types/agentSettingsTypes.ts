@@ -281,6 +281,8 @@ export type AgentCustomization = {
 	cacheWarmingMode?: 'off' | 'streaming' | 'idle';
 	/** 单轮硬超时（ms） */
 	roundHardTimeoutMs?: number;
+	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */
+	toolApprovalIdleTimeoutMs?: number;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */
 	maxToolRounds?: number;
 	/**
@@ -374,6 +376,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	backgroundTaskRevive: 'discard',
 	// info 压缩展示默认全开（分隔线 + 节省徽标），用户可在「智能体行为」关闭
 	compactionDisplay: { showDivider: true, showSavings: true },
+	// info 工具审批空闲超时默认关闭，不改变既有审批阻塞语义
+	toolApprovalIdleTimeoutMs: 0,
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

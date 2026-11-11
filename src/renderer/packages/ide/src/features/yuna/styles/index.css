@@ -3718,6 +3718,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-0);
 }
 
+/* 「拒绝并发送」主操作：说明草稿非空时接管拒绝按钮，以危险色突出 */
+.ref-tool-approval-btn--deny-primary {
+  background: color-mix(in srgb, var(--void-status-danger) 18%, transparent);
+  color: var(--void-status-danger-text);
+  border-color: color-mix(in srgb, var(--void-status-danger) 42%, transparent);
+}
+
+.ref-tool-approval-btn--deny-primary:hover {
+  background: color-mix(in srgb, var(--void-status-danger) 28%, transparent);
+}
+
 .ref-tool-approval-btn--allow {
   background: rgba(34, 197, 94, 0.22);
   color: #86efac;

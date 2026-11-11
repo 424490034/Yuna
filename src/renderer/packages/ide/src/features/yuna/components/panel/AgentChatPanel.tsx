@@ -51,6 +51,7 @@ import { SkillScopeDialog } from './SkillScopeDialog';
 import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from './ToolApprovalCard';
+import { normalizeToolApprovalIdleTimeoutMs } from '../../utils/toolApprovalInteraction';
 import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
 // info 只读会话徽标（只读聚焦会话子任务标识；子任务卡与右侧栏共用）
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
@@ -237,7 +238,7 @@ export type AgentChatPanelProps = {
 	toolApprovalRequest: ToolApprovalPayload | null;
 
 	/** 回应工具审批（allow=false 拒绝；scope 存在时主进程记录会话内同类操作免审批） */
-	respondToolApproval: (allow: boolean, scope?: 'session') => void;
+	respondToolApproval: (allow: boolean, scope?: 'session') => void | Promise<void>;
 	/** cfg:// 设置写审批请求（三态卡数据源） */
 	cfgApprovalRequest: CfgApprovalPayload | null;
 	/** cfg 设置写审批决策回调（once/session/deny） */
@@ -493,6 +494,20 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const compactionDisplay = useMemo(
 		() => dividerAgentCustomization.compactionDisplay ?? { showDivider: true, showSavings: true },
 		[dividerAgentCustomization.compactionDisplay]
+	);
+	// info 工具审批空闲超时（0=关闭；高风险工具在审批卡侧自行排除）
+	const toolApprovalIdleTimeoutMs = useMemo(
+		() => normalizeToolApprovalIdleTimeoutMs(dividerAgentCustomization.toolApprovalIdleTimeoutMs),
+		[dividerAgentCustomization.toolApprovalIdleTimeoutMs]
+	);
+	// info 拒绝说明回传：先拒绝审批，再经既有用户消息通道发送说明
+	const sendTextToModel = sharedComposerProps.onSendText;
+	const handleToolApprovalDenyWithMessage = useCallback(
+		async (message: string) => {
+			await respondToolApproval(false);
+			sendTextToModel?.(message);
+		},
+		[respondToolApproval, sendTextToModel]
 	);
 	// info 「查看压缩前」跳回（AC3）：以分隔线消息 id 为锚调 thread:resumeFromSummary 恢复压缩前上下文；
 	// info 成功刷新由主进程 done 事件既有链（loadMessages）驱动，失败经队列反馈通道提示可操作文案
@@ -3042,6 +3057,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					payload={toolApprovalRequest}
 					onAllow={(scope) => void respondToolApproval(true, scope)}
 					onDeny={() => void respondToolApproval(false)}
+					onDenyWithMessage={
+						sendTextToModel ? handleToolApprovalDenyWithMessage : undefined
+					}
+					idleTimeoutMs={toolApprovalIdleTimeoutMs}
 					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
 					// info mcp__ 前缀为 MCP 工具调用审批；debug 为调试操作审批；其余为写入审批
 					title={
