@@ -76,6 +76,12 @@ import {
 } from '../../utils/streamingStore';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
 import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
+import { useTurnActions } from '../../hooks/useTurnActions';
+import { useRewindSession } from '../../hooks/useRewindSession';
+import { TurnActionsBar } from './TurnActionsBar';
+import { TurnActionsContextMenu } from './TurnActionsContextMenu';
+import { RewindPanel } from './RewindPanel';
+import { StatusToastHost } from './StatusToastHost';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import {
 	buildConversationRenderKey,
@@ -190,6 +196,17 @@ export type AgentChatPanelProps = {
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
 	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
+	/** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用） */
+	onRetryTurn?: (
+		userMessageIndex: number,
+		content: string,
+		parts?: UserMessagePart[],
+		messageId?: string
+	) => void;
+	/** 回退/撤销后刷新指定会话消息 */
+	onReloadThreadMessages?: (threadId: string) => Promise<void> | void;
+	/** 分叉后打开新会话 */
+	onOpenThread?: (threadId: string) => Promise<void> | void;
 	onOpenWorkspaceFile: (rel: string, lineRange?: ComposerLineRange) => void;
 	onOpenAgentConversationFile: (
 		rel: string,
@@ -420,6 +437,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	sharedComposerProps,
 	onStartInlineResend,
 	onRetryFailedAssistant,
+	onRetryTurn,
+	onReloadThreadMessages,
+	onOpenThread,
 	onOpenWorkspaceFile,
 	onOpenAgentConversationFile,
 	onRunCommand,
@@ -757,6 +777,43 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
 	const { shell: appShell } = useAppShellChromeCore();
+	// info 轮次右键菜单当前打开的消息下标；null 表示关闭
+	const [turnActionsMenuIndex, setTurnActionsMenuIndex] = useState<number | null>(null);
+	/** 关闭轮次右键菜单 */
+	const closeTurnActionsMenu = useCallback(() => {
+		setTurnActionsMenuIndex(null);
+	}, []);
+	/** 恢复回退前草稿（文本 + 附件 chip） */
+	const restoreComposerDraft = useCallback(
+		(segments: ComposerSegment[]) => {
+			setComposerSegments(segments);
+		},
+		[setComposerSegments]
+	);
+	// info 回退编排：复用主进程 checkpoint/branch 回退通道与撤销 leaf 恢复
+	const rewindSession = useRewindSession({
+		threadId: messagesThreadId ?? currentId,
+		messages: displayMessages,
+		draftSegments: composerSegments,
+		restoreDraft: restoreComposerDraft,
+		onReloadMessages: onReloadThreadMessages,
+		onOpenThread,
+		t,
+		shell: appShell,
+	});
+	// info 消息动作编排：复制/编辑重发/重试/回退/分叉统一出口
+	const turnActions = useTurnActions({
+		t,
+		messages: displayMessages,
+		awaitingReply,
+		shell: appShell,
+		onEditResend: onStartInlineResend,
+		onRetryTurn,
+		onRewind: rewindSession.open,
+		onFork: (messageId) => void rewindSession.forkFrom(messageId),
+	});
+	/** 轮次菜单无障碍名称 */
+	const turnActionsMenuLabel = useMemo(() => t('agent.turnActions.menu'), [t]);
 	const { gitStatusOk } = useAppShellGitMeta();
 	const { gitChangedPaths: _gitChangedPaths, diffPreviews: _diffPreviews } = useAppShellGitFiles();
 	// useDeferredValue：git 状态/diff 批量更新时，React 优先处理用户输入（打字、拖窗），
@@ -1984,7 +2041,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				const userSegs = cachedUserMessageToSegments(m.content, m.parts);
 
 				return (
-					<div className="ref-msg-slot ref-msg-slot--user">
+					<div
+						className="ref-msg-slot ref-msg-slot--user"
+						onContextMenu={(event) => {
+							if (!m.id) {
+								return;
+							}
+							event.preventDefault();
+							setTurnActionsMenuIndex(i);
+						}}
+					>
 						<button
 							type="button"
 							className="ref-msg-user"
@@ -1999,6 +2065,21 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						>
 							<UserMessageRich segments={userSegs} onFileClick={onOpenWorkspaceFile} />
 						</button>
+						{m.id ? (
+							<TurnActionsBar
+								items={turnActions.actionsFor(i)}
+								ariaLabel={turnActionsMenuLabel}
+								onRun={(action) => turnActions.runAction(i, action)}
+							/>
+						) : null}
+						{turnActionsMenuIndex === i ? (
+							<TurnActionsContextMenu
+								items={turnActions.actionsFor(i)}
+								ariaLabel={turnActionsMenuLabel}
+								onRun={(action) => turnActions.runAction(i, action)}
+								onClose={closeTurnActionsMenu}
+							/>
+						) : null}
 					</div>
 				);
 			}
@@ -2031,7 +2112,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!(isLast && awaitingReply);
 
 			return (
-				<div key={`a-${convoKey}-${i}`} className="ref-msg-slot ref-msg-slot--assistant">
+				<div
+					key={`a-${convoKey}-${i}`}
+					className="ref-msg-slot ref-msg-slot--assistant"
+					onContextMenu={(event) => {
+						if (!m.id) {
+							return;
+						}
+						event.preventDefault();
+						setTurnActionsMenuIndex(i);
+					}}
+				>
 					<div className="ref-msg-assistant-body">
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
@@ -2172,6 +2263,21 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							/>
 						) : null}
 					</div>
+					{m.id ? (
+						<TurnActionsBar
+							items={turnActions.actionsFor(i)}
+							ariaLabel={turnActionsMenuLabel}
+							onRun={(action) => turnActions.runAction(i, action)}
+						/>
+					) : null}
+					{turnActionsMenuIndex === i ? (
+						<TurnActionsContextMenu
+							items={turnActions.actionsFor(i)}
+							ariaLabel={turnActionsMenuLabel}
+							onRun={(action) => turnActions.runAction(i, action)}
+							onClose={closeTurnActionsMenu}
+						/>
+					) : null}
 				</div>
 			);
 	};
@@ -2919,6 +3025,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</div>
 	) : null;
 
+	// info 回退面板：仅在轮次动作打开时挂载，确认后由 hook 落库并弹撤销提示
+	const rewindOverlay = rewindSession.panel ? (
+		<RewindPanel
+			messages={displayMessages}
+			startIndex={rewindSession.panel.startIndex}
+			t={t}
+			busy={rewindSession.busy}
+			onConfirm={(index) => void rewindSession.confirm(index)}
+			onCancel={rewindSession.close}
+		/>
+	) : null;
+
 	const sharedOverlays = (
 		<>
 			{/* info 面板内 Composer 浮层：仅在宿主开启能力时装配（IDE 由 AppShellOverlays 承载） */}
@@ -3047,6 +3165,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 			{modelPickerOverlay}
+			{rewindOverlay}
+			<StatusToastHost />
 		</>
 	);
 
