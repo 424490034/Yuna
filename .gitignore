@@ -60,6 +60,7 @@ docs/*.png
 output.txt
 output-debug.txt
 output-debug-*.txt
+debug-*.txt
 scripts/aihelper/*.txt
 # Pulse 脚本执行的临时日志与中间脚本
 .pulse-*.txt
@@ -71,6 +72,7 @@ scripts/aihelper/*.txt
 # IDE 个人配置（不入仓库）
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
+.marscode/
 
 # Pulse 工作流引擎自动生成的技能与索引（CI 管理，不入仓库）
 .claude/skills/
