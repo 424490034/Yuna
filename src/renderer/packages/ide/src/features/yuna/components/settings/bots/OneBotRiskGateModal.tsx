@@ -65,6 +65,7 @@ export function OneBotRiskGateModal({ open, t, onOk, onCancel }: OneBotRiskGateM
 			cancelText={t('common.cancel')}
 			confirmLoading={loading}
 			width={620}
+			zIndex={2500}
 			getContainer={getYunaRootPopupContainer}
 		>
 			<div className="ref-settings-bot-tip">

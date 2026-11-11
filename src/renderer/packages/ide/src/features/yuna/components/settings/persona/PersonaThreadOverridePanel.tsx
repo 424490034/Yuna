@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PersonaRegistry } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
+import { VoidSelect } from '../../common/VoidSelect';
 
 interface ThreadSummary {
 	id: string;
@@ -100,6 +101,16 @@ export function PersonaThreadOverridePanel({ shell, registry, personaId, onChang
 		}
 	}, [shell, busy, threadId, onChanged]);
 
+	/** 会话下拉选项 */
+	const threadOptions = useMemo(
+		() =>
+			threads.map((thread) => ({
+				value: thread.id,
+				label: thread.title?.trim() || thread.id,
+			})),
+		[threads],
+	);
+
 	/** 覆盖条目 */
 	const overrides = useMemo(() => {
 		const map = registry?.threadOverrides ?? {};
@@ -126,13 +137,12 @@ export function PersonaThreadOverridePanel({ shell, registry, personaId, onChang
 				<>
 					<label className="ref-settings-field ref-settings-field--compact">
 						<span>{t('persona.threadLabel')}</span>
-						<select value={threadId} onChange={(event) => setThreadId(event.target.value)}>
-							{threads.map((thread) => (
-								<option value={thread.id} key={thread.id}>
-									{thread.title?.trim() || thread.id}
-								</option>
-							))}
-						</select>
+						<VoidSelect
+							value={threadId}
+							onChange={setThreadId}
+							ariaLabel={t('persona.threadLabel')}
+							options={threadOptions}
+						/>
 					</label>
 					<div className="ref-persona-toolbar">
 						<button

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
+import { VoidSelect } from '../../common/VoidSelect';
 
 interface Props {
 	/** yunaShell */
@@ -86,19 +87,18 @@ export function GlobalPersonaSwitcher({ shell, refreshToken, onChanged }: Props)
 				{t('persona.globalSwitchLabel')}
 				<span className="ref-persona-badge">{sourceLabel}</span>
 			</div>
-			<select
+			<VoidSelect
 				className="ref-persona-global-switcher-select"
 				value={personas.effectivePersonaId}
 				disabled={busy || options.length === 0}
-				onChange={(event) => void handleChange(event.target.value)}
-				aria-label={t('persona.globalSwitchLabel')}
-			>
-				{options.map((option) => (
-					<option value={option.id} key={option.id}>
-						{option.enabled ? option.label : `${option.label}（未启用）`}
-					</option>
-				))}
-			</select>
+				onChange={(next) => void handleChange(next)}
+				ariaLabel={t('persona.globalSwitchLabel')}
+				variant="compact"
+				options={options.map((option) => ({
+					value: option.id,
+					label: option.enabled ? option.label : `${option.label}（未启用）`,
+				}))}
+			/>
 		</div>
 	);
 }

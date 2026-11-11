@@ -180,22 +180,24 @@ export function PersonaTargetsCard({ shell, personaId }: Props) {
 				{t('persona.filesDesc')}
 			</p>
 			{FILE_KEYS.map((file) => (
-				<label className="ref-settings-field ref-settings-field--compact" key={file}>
+				<div className="ref-settings-field ref-settings-field--compact" key={file}>
 					<span>{t(`persona.file.${file}`)}</span>
 					<textarea
 						rows={4}
 						value={files[file]}
 						onChange={(e) => setFiles((prev) => ({ ...prev, [file]: e.target.value }))}
 					/>
-					<button
-						type="button"
-						className="ref-settings-agent-new-btn"
-						disabled={savingFile !== ''}
-						onClick={() => void saveFile(file)}
-					>
-						{savingFile === file ? t('persona.loading') : t('persona.save')}
-					</button>
-				</label>
+					<div className="ref-persona-file-actions">
+						<button
+							type="button"
+							className="ref-settings-agent-new-btn"
+							disabled={savingFile !== ''}
+							onClick={() => void saveFile(file)}
+						>
+							{savingFile === file ? t('persona.loading') : t('persona.save')}
+						</button>
+					</div>
+				</div>
 			))}
 		</div>
 	);

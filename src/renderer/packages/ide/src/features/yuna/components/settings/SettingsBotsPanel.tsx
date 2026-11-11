@@ -26,8 +26,6 @@ import { WechatScanModal } from './bots/WechatScanModal';
 import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
-import { useRequest } from '../../../../hooks/useRequest';
-import { NodeIPCServerUrl } from '../../../../consts/request';
 import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
 
 type Props = {
@@ -47,14 +45,6 @@ type BotAgentOption = {
 	id: string;
 	name: string;
 	permissionMode: string;
-};
-
-/** OneBot 风险门槛接口响应负载（state / acknowledge 同形） */
-type OneBotRiskStateResp = {
-	/** 请求是否成功 */
-	success?: boolean;
-	/** 当前持久化门槛状态 */
-	riskAcknowledged?: boolean;
 };
 
 /** 权限档位展示文案映射 */
@@ -623,7 +613,7 @@ type BotEditorModalProps = {
 	modelEntries: UserModelEntry[];
 	agentOptions: BotAgentOption[];
 	shell: NonNullable<Window['yunaShell']> | null;
-	/** OneBot 风险门槛是否已确认（面板级拉取） */
+	/** OneBot 风险门槛是否已确认（本次编辑会话级） */
 	riskAcknowledged: boolean;
 	/** 唤起 OneBot 风险确认弹框 */
 	onRequestRiskAck: () => void;
@@ -1367,19 +1357,14 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
 	const [draft, setDraft] = useState<BotIntegrationConfig | null>(null);
 	const [connectionStateById, setConnectionStateById] = useState<Record<string, BotConnectionUiState>>({});
+	// info 本次编辑会话的 OneBot 风险确认状态：每次打开编辑器重置，关闭即失效
+	const [editorRiskAcknowledged, setEditorRiskAcknowledged] = useState(false);
 	// info 可绑定 Agent 清单（面板打开时拉一次；失败退化为空，下拉仅剩「不绑定」）
 	const [agentOptions, setAgentOptions] = useState<BotAgentOption[]>([]);
 	// info 渠道日志弹窗目标（id + platform 组成 ChannelsLogs 查询键；null 即关闭）
 	const [logTarget, setLogTarget] = useState<{ id: string; platform: BotPlatform } | null>(null);
-	// info OneBot 风险确认状态（面板加载时拉取，确认成功后刷新）
-	const [{ data: riskState }, fetchRiskState] = useRequest<OneBotRiskStateResp, Record<string, never>>(
-		{ url: NodeIPCServerUrl.OnebotRiskState, method: 'post' },
-		{ manual: false },
-	);
 	// info 风险确认弹框开关
 	const [riskModalOpen, setRiskModalOpen] = useState(false);
-	// info 风险门槛已确认（接口失败时保持未确认，门槛 fail-closed）
-	const riskAcknowledged = riskState?.riskAcknowledged === true;
 
 	useEffect(() => {
 		if (!shell) {
@@ -1424,11 +1409,17 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const whitelistedUsers = value.reduce((sum, item) => sum + countAllowedUsers(item), 0);
 
 	const openCreate = (platform: BotPlatform) => {
+		// info 每次打开编辑器都重置风险门槛，强制本次编辑重新确认
+		setEditorRiskAcknowledged(false);
+		setRiskModalOpen(false);
 		setEditorMode('create');
 		setDraft(createBotForPlatform(platform, t));
 	};
 
 	const openEdit = (item: BotIntegrationConfig) => {
+		// info 每次打开编辑器都重置风险门槛，强制本次编辑重新确认
+		setEditorRiskAcknowledged(false);
+		setRiskModalOpen(false);
 		setEditorMode('edit');
 		setDraft(cloneIntegration(item));
 	};
@@ -1436,6 +1427,8 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const closeEditor = () => {
 		setEditorMode(null);
 		setDraft(null);
+		setEditorRiskAcknowledged(false);
+		setRiskModalOpen(false);
 	};
 
 	// info 打开渠道日志弹窗（channelType=平台、accountId=集成 id，与 ChannelsLogs 后端键一致）
@@ -1453,11 +1446,11 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 		setRiskModalOpen(true);
 	}, []);
 
-	// info 风险确认成功：关闭弹框并刷新门槛状态
+	// info 风险确认成功：仅本次编辑会话放行，关闭编辑器后失效
 	const handleRiskOk = useCallback(() => {
 		setRiskModalOpen(false);
-		void fetchRiskState();
-	}, [fetchRiskState]);
+		setEditorRiskAcknowledged(true);
+	}, []);
 
 	// info 取消/关闭风险确认弹框
 	const closeRiskGate = useCallback(() => {
@@ -1786,7 +1779,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 					modelEntries={modelEntries}
 					agentOptions={agentOptions}
 					shell={shell}
-					riskAcknowledged={riskAcknowledged}
+					riskAcknowledged={editorRiskAcknowledged}
 					onRequestRiskAck={openRiskGate}
 					onChangeDraft={setDraft}
 					onClose={closeEditor}
@@ -1794,7 +1787,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 				/>
 			) : null}
 
-			{/* info OneBot 风险确认弹框：确认成功后刷新门槛状态（fail-closed，失败保持未确认） */}
+			{/* info OneBot 风险确认弹框：确认成功后仅本次编辑会话放行（fail-closed，失败保持未确认） */}
 			<OneBotRiskGateModal
 				open={riskModalOpen}
 				t={t}

@@ -34579,6 +34579,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	margin-bottom: 4px;
 }
 
+.ref-settings-a-field-lead {
+	margin-top: 12px;
+	margin-bottom: 10px;
+}
+
 .ref-settings-a-field-tight {
 	margin-top: 8px;
 	margin-bottom: 4px;
@@ -36992,8 +36997,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-persona-target-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .ref-persona-target-row .ref-settings-field {
@@ -37001,12 +37006,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   margin-bottom: 0;
 }
 
+.ref-persona-file-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .ref-persona-row-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--void-fg-3);
   font-size: 12px;
   line-height: 1.5;
@@ -37023,14 +37034,14 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-persona-lorebook-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   max-height: 320px;
-  margin: 10px 0 12px;
+  margin: 12px 0 14px;
   overflow-y: auto;
 }
 
 .ref-persona-lorebook-entry {
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-sm, 6px);
   background: var(--void-bg-0);
@@ -37051,7 +37062,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-persona-lorebook-entry-keys {
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--void-fg-2);
   font-size: 12px;
   line-height: 1.5;
@@ -37062,27 +37073,14 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--void-fg-3);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .ref-persona-lorebook-test {
-  margin-top: 4px;
-}
-
-.ref-persona-lorebook-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: var(--void-radius-sm, 6px);
-  background: var(--void-bg-0);
-  color: var(--void-fg-1);
-  font-size: 12px;
-  line-height: 1.6;
-  resize: vertical;
+  margin-top: 8px;
 }
 
 .ref-persona-lorebook-preview {
@@ -37113,11 +37111,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-bottom: 12px;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
   border: 1px solid var(--void-border-soft);
-  border-radius: var(--void-radius-sm, 6px);
+  border-radius: var(--void-radius-lg);
   background: var(--void-bg-1);
 }
 
@@ -37131,14 +37129,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-persona-global-switcher-select {
-  min-width: 240px;
+  flex: 1 1 240px;
+  min-width: 200px;
   max-width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: var(--void-radius-sm, 6px);
+}
+
+.ref-persona-global-switcher-select .ref-void-select-trigger {
   background: var(--void-bg-0);
-  color: var(--void-fg-1);
-  font-size: 12px;
 }
 
 .ref-persona-library-head {
@@ -37147,21 +37144,21 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .ref-persona-library-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
 .ref-persona-library-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-sm, 6px);
   background: var(--void-bg-0);
@@ -37194,7 +37191,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-persona-library-detail {
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--void-border-soft);
 }
 

@@ -186,13 +186,14 @@ export function PersonaLorebookSection({ shell, personaId }: Props) {
         ))}
       </div>
       <div className="ref-persona-lorebook-test">
-        <textarea
-          className="ref-persona-lorebook-textarea"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder={t('persona.lorebookTestPlaceholder')}
-          rows={3}
-        />
+        <div className="ref-settings-field ref-settings-field--compact">
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder={t('persona.lorebookTestPlaceholder')}
+            rows={3}
+          />
+        </div>
         <div className="ref-persona-toolbar">
           <button
             type="button"

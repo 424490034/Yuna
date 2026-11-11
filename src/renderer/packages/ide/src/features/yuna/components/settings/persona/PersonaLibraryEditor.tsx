@@ -1,13 +1,14 @@
 /**
  * 库人设通用编辑器：名称、注入方式与核心人格正文。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
 	PersonaConfigShape,
 	PersonaFileSet,
 	PersonaSummary,
 } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
+import { VoidSelect } from '../../common/VoidSelect';
 
 interface Props {
 	/** yunaShell */
@@ -38,6 +39,15 @@ export function PersonaLibraryEditor({ shell, personaId, readOnly, onSaved }: Pr
 	const [injectionMode, setInjectionMode] = useState<'append' | 'replace'>('append');
 	const [loading, setLoading] = useState(false);
 	const [saving, setSaving] = useState(false);
+
+	/** 注入方式选项 */
+	const injectionOptions = useMemo(
+		() => [
+			{ value: 'append', label: t('persona.injectionMode.append') },
+			{ value: 'replace', label: t('persona.injectionMode.replace') },
+		],
+		[t],
+	);
 
 	/** 读取人设 */
 	const load = useCallback(async () => {
@@ -98,7 +108,7 @@ export function PersonaLibraryEditor({ shell, personaId, readOnly, onSaved }: Pr
 	return (
 		<div className="ref-settings-agent-card">
 			<div className="ref-settings-agent-card-title">{t('persona.libraryEditorTitle')}</div>
-			<label className="ref-settings-field ref-settings-field--compact">
+			<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-lead">
 				<span>{t('persona.nameLabel')}</span>
 				<input
 					type="text"
@@ -109,16 +119,13 @@ export function PersonaLibraryEditor({ shell, personaId, readOnly, onSaved }: Pr
 			</label>
 			<label className="ref-settings-field ref-settings-field--compact">
 				<span>{t('persona.injectionMode')}</span>
-				<select
+				<VoidSelect
 					value={injectionMode}
 					disabled={readOnly}
-					onChange={(event) =>
-						setInjectionMode(event.target.value === 'replace' ? 'replace' : 'append')
-					}
-				>
-					<option value="append">{t('persona.injectionMode.append')}</option>
-					<option value="replace">{t('persona.injectionMode.replace')}</option>
-				</select>
+					ariaLabel={t('persona.injectionMode')}
+					onChange={(next) => setInjectionMode(next === 'replace' ? 'replace' : 'append')}
+					options={injectionOptions}
+				/>
 			</label>
 			<label className="ref-settings-field ref-settings-field--compact">
 				<span>{t('persona.librarySoul')}</span>
