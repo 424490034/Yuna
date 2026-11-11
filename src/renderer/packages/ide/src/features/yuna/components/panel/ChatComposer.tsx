@@ -534,9 +534,9 @@ export function ChatComposer({
 	/** 输入区底部扩展：宿主未传时不产生任何节点 */
 	const footerSlot = footer != null ? <div className="ref-composer-footer">{footer}</div> : null;
 
-	// info 分支行仅 bottom 槽挂载（showGitBranchRow 关闭时整行隐藏）
+	// info 底部控件行支持 bottom 与 hero 槽（inline 编辑态不挂载；showGitBranchRow 关闭时整行隐藏）
 	const branchRow =
-		slot === 'bottom' && showGitBranchRow ? (
+		slot !== 'inline' && showGitBranchRow ? (
 			<ComposerGitBranchRow
 				ref={composerGitBranchAnchorRef}
 				onBeforeToggleGitBranchPicker={onBeforeToggleGitBranchPicker}
