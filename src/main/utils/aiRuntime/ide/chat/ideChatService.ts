@@ -1106,6 +1106,14 @@ import {
 import { attributeFailure } from './failureAttributionCore';
 // info 轮检查点：每 step 落盘 partial，异常退出后恢复
 import { clearTurnCheckpoint, writeTurnCheckpoint } from './turnCheckpointStore';
+// info 轮次代次：每次轮次启动递增，迟到结算按代次丢弃
+import {
+  beginRun,
+  createInitialRunEpochState,
+  isCurrentRunEpoch,
+  settleRun,
+  type RunEpochState,
+} from './runEpochCore';
 // info 子任务工作树隔离（git worktree 生命周期：prepare → 运行 → patch/branch → 清理）
 import {
   createGitWorktreeRunner,
@@ -16270,16 +16278,49 @@ async function distillAgentMemoryEntries(params: {
   }
 }
 
-/** 运行中对话轮条目（控制器 + 启动时间，供会话快照派生） */
+/** 运行中对话轮条目（控制器 + 启动时间 + 代次，供会话快照派生） */
 export interface IdeRunningTurnEntry {
   /** 中止控制器 */
   controller: AbortController;
   /** 启动时间戳 */
   startedAt: number;
+  /** 轮次代次（迟到结算据此丢弃） */
+  epoch: number;
 }
 
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
+
+/** 线程轮次代次状态（代次单调递增，轮次结束不回退） */
+const runEpochStates = new Map<string, RunEpochState>();
+
+/** 读取线程轮次代次状态（缺失按初始态兼容） */
+function readRunEpochState(threadId: string): RunEpochState {
+  return runEpochStates.get(threadId) ?? createInitialRunEpochState();
+}
+
+/** 开始新轮次代次并标记运行中 */
+function beginThreadRunEpoch(threadId: string): number {
+  const next = beginRun(readRunEpochState(threadId), Date.now());
+  runEpochStates.set(threadId, next);
+  return next.epoch;
+}
+
+/** 按代次结算轮次；旧代次迟到结算丢弃（返回是否命中当前代次） */
+function settleThreadRunEpoch(threadId: string, epoch: number): boolean {
+  const state = readRunEpochState(threadId);
+  if (!isCurrentRunEpoch(state, epoch)) {
+    return false;
+  }
+  runEpochStates.set(threadId, settleRun(state, epoch));
+  return true;
+}
+
+/** 判断代次是否为线程当前运行代次 */
+function isCurrentThreadRunEpoch(threadId: string, epoch: number): boolean {
+  const state = readRunEpochState(threadId);
+  return state.running && isCurrentRunEpoch(state, epoch);
+}
 
 /** 从事件载荷读取线程 id（非对象/缺失返回空串） */
 function readIdeChatEventThreadId(payload: unknown): string {
@@ -16492,7 +16533,9 @@ function scheduleAbortReconcile(
     } catch {
       /* controller 已释放时静默 */
     }
-    runningTurns.delete(threadId);
+    if (settleThreadRunEpoch(threadId, stuck.epoch)) {
+      runningTurns.delete(threadId);
+    }
     // info 强制收敛补齐联动清理（幂等）：门注册表/子任务/后台任务
     abortInteractionWaitersForThread(threadId);
     stopSubAgentTasksForThread(threadId, '主对话已中止（对账强制）');
@@ -16639,7 +16682,8 @@ export async function resumeIdeTurnFromGate(params: {
   replayPartsIntoBuilder(turnBuilder, validation.payload);
   // info 登记运行轮（续跑窗口内 abort/会话快照可见；finally 必注销防残留）
   const controller = new AbortController();
-  runningTurns.set(threadId, { controller, startedAt: Date.now() });
+  const runEpoch = beginThreadRunEpoch(threadId);
+  runningTurns.set(threadId, { controller, startedAt: Date.now(), epoch: runEpoch });
   try {
     switch (response.kind) {
       case 'tool_approval':
@@ -16727,6 +16771,9 @@ export async function resumeIdeTurnFromGate(params: {
         finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
         return { ok: true };
       }
+      default:
+        // info 未知门类型不续跑（防御性兜底，保持响应已消费语义）
+        return { ok: false, error: 'resume-unsupported' };
     }
   } catch (err) {
     // info 续跑兜底降级（审查修复 M3.2）：编排外异常一律降级重挂，响应已消费不复活挂起、不留半跑轮次
@@ -16738,7 +16785,10 @@ export async function resumeIdeTurnFromGate(params: {
     );
     return { ok: false, error: 'resume-failed' };
   } finally {
-    runningTurns.delete(threadId);
+    // info 按代次结算：续跑期间若已有更新轮次登记，旧代次迟到结算不得摘除新轮
+    if (settleThreadRunEpoch(threadId, runEpoch)) {
+      runningTurns.delete(threadId);
+    }
     // info 轮内回退收口（续跑轮兜底）：门续跑重建工具集可能重执行 rewind 工具，
     // info 中止收敛后同样需要消费登记执行回退，防登记残留
     await settleInTurnRewind(threadId);
@@ -16905,10 +16955,13 @@ async function tryInlineTurnAutoRetry(params: {
   options: IdeChatTurnOptions;
   /** 是否携带流序号（中止收尾 done 事件透传） */
   hasNonce: boolean;
+  /** 代次受控的终态回调（旧代次迟到结算由外层丢弃） */
+  onSettled: IdeChatTurnOptions['onSettled'];
   /** 失败 attempt 的 token 入账回调（自愈收尾前调用，防静默丢账） */
   onTurnErrorUsage?: () => void;
 }): Promise<boolean> {
-  const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce } = params;
+  const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce, onSettled } =
+    params;
   const autoRetryAttempt = options.autoRetryAttempt ?? 0;
   // info 错误分类：适配器已带 retryable（AiRuntimeError 透传）直接采用，否则按消息二次分类
   const classified =
@@ -16968,7 +17021,7 @@ async function tryInlineTurnAutoRetry(params: {
         text: turnBuilder.serialize(),
         ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
       });
-      options.onSettled?.('completed', healedText, {
+      onSettled?.('completed', healedText, {
         outcome: 'completed',
         hadToolCalls: false,
         assistantText: healedText,
@@ -17005,7 +17058,7 @@ async function tryInlineTurnAutoRetry(params: {
       terminalStatus: 'aborted',
       ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
     });
-    options.onSettled?.('aborted', '');
+    onSettled?.('aborted', '');
     return true;
   }
   // info 重跑前让出同线程轮次注册位：本轮语义已结束（无可见产出、不落库失败），
@@ -17013,7 +17066,7 @@ async function tryInlineTurnAutoRetry(params: {
   if (runningTurns.get(threadId)?.controller === controller) {
     runningTurns.delete(threadId);
   }
-  // info 重跑整轮（事件/落库/终态由重跑轮自行收尾；预算经 autoRetryAttempt 透传递增）
+  // info 重跑整轮（事件/落库/终态由重跑轮自行收尾；新代次在重跑轮启动时分配）
   await runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
   return true;
 }
@@ -17032,8 +17085,25 @@ export async function runIdeChatTurn(
     history,
     onFinish,
     onPersistPartial,
-    onSettled,
+    onSettled: rawOnSettled,
   } = options;
+  // info 本轮代次引用（登记运行轮时赋值；登记前失败路径无代次约束）
+  const activeRunEpochRef: { value: number | undefined } = { value: undefined };
+  // info 代次受控终态回调：更新轮次已启动时，旧代次迟到结算一律丢弃
+  const onSettled = (
+    outcome: 'completed' | 'failed' | 'aborted',
+    finalText: string,
+    signal?: TurnCompletionSignal,
+  ): void => {
+    const activeRunEpoch = activeRunEpochRef.value;
+    if (activeRunEpoch !== undefined && !isCurrentThreadRunEpoch(threadId, activeRunEpoch)) {
+      aiLogger.info(
+        `[ide-agent] 旧代次迟到结算已丢弃: threadId=${threadId}, epoch=${activeRunEpoch}`,
+      );
+      return;
+    }
+    rawOnSettled?.(outcome, finalText, signal);
+  };
   // info 续跑守卫：线程已删除或历史为空时不得以空 messages 调 provider
   const continuationTurn = options.continuation === true || options.goalContinuation === true;
   if (
@@ -17225,7 +17295,9 @@ export async function runIdeChatTurn(
   }
 
   const controller = new AbortController();
-  runningTurns.set(threadId, { controller, startedAt: Date.now() });
+  const runEpoch = beginThreadRunEpoch(threadId);
+  activeRunEpochRef.value = runEpoch;
+  runningTurns.set(threadId, { controller, startedAt: Date.now(), epoch: runEpoch });
 
   // info 轮次钉亲和注册：钉住解析生效时以 vendorId + apiKey 注册（与鉴权池 providerId/Key 维度
   // info 一致），fetch 层选路优先命中钉住账户保住 prompt cache；置于重复发送兜底之后，
@@ -19398,12 +19470,13 @@ export async function runIdeChatTurn(
         if (goalRuntimeForTurn) {
           accumulateGoalStepUsage(threadId, step);
         }
-        // info 中断恢复：每 step 落盘 partial（结构化 + 文本）
+        // info 中断恢复：每 step 落盘 partial（结构化 + 文本 + 代次）
         void writeTurnCheckpoint({
           threadId,
           updatedAt: Date.now(),
           text: turnBuilder.flattenText(),
           structured: turnBuilder.serialize(),
+          epoch: runEpoch,
         });
       },
     };
@@ -20054,6 +20127,7 @@ export async function runIdeChatTurn(
             evt,
             options,
             hasNonce,
+            onSettled,
             onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetried) {
@@ -20427,6 +20501,7 @@ export async function runIdeChatTurn(
             evt,
             options,
             hasNonce,
+            onSettled,
             onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetriedResume) {
@@ -22224,9 +22299,9 @@ export async function runIdeChatTurn(
     clearTurnPinnedAccountKey(resolution.config.vendorId);
     // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
     setPendingGateObserverForThread(threadId, null);
-    // info 仅删除本轮自己的注册位（瞬态自动重试会让位并由重跑轮重新注册，
-    // info 盲删会摘掉重跑轮/后续新轮的在途注册，重复发送兜底随之失效）
-    if (runningTurns.get(threadId)?.controller === controller) {
+    // info 仅结算本轮自己的代次（瞬态自动重试会让位并由重跑轮重新注册，
+    // info 旧代次迟到结算不得摘掉重跑轮/后续新轮的注册位）
+    if (settleThreadRunEpoch(threadId, runEpoch)) {
       runningTurns.delete(threadId);
     }
     // info 轮终态：注销线程 CLI 域状态（同名线程后续非终端轮次不再沿用门控）

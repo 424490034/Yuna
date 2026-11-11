@@ -141,9 +141,7 @@ import {
 } from '../../../aiRuntime/ide/chat/rewindHost';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
-  shouldRestoreInterruptedTurn,
-  buildInterruptedTurnMessage,
-  buildInterruptedTurnTranscript,
+  buildInterruptedTurnRestorePlan,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
 import {
   clearTurnCheckpoint,
@@ -1663,6 +1661,9 @@ function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): boolean {
 /** JSONL 读取权威标记（首载后异步触发一次） */
 let sessionHydrated = false;
 
+/** 已恢复检查点幂等键（并发/二次恢复不重复插入记录） */
+const restoredInterruptedTurnKeys = new Set<string>();
+
 /**
  * JSONL 读取权威：首载后异步用磁盘 JSONL 的**当前视图**与快照消息合并。
  * 视图全量采纳；快照独有消息按归档判据分流（已折叠归档的不复活、JSONL 滞后的追加），
@@ -1720,27 +1721,37 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
         continue;
       }
       const messages = snapshot.messages[checkpoint.threadId];
-      if (!messages || !shouldRestoreInterruptedTurn(checkpoint)) {
+      if (!messages) {
         await clearTurnCheckpoint(checkpoint.threadId);
         continue;
       }
-      const restored = buildInterruptedTurnMessage(checkpoint);
-      const duplicate = messages.some(
-        (message) => message.role === 'assistant' && message.content === restored.content,
-      );
-      if (!duplicate) {
-        messages.push({
-          id: createIdeChatMessageId('assistant'),
-          role: 'assistant',
-          content: restored.content,
-          status: 'failed',
-        } as IdeChatMessage);
-        changed = true;
+      // info 恢复计划：动作固定先恢复记录、再 salvage 续跑；重复检查点不重复插入
+      const plan = buildInterruptedTurnRestorePlan({
+        checkpoint,
+        messages,
+        restoredKeys: restoredInterruptedTurnKeys,
+      });
+      for (const action of plan.actions) {
+        if (action === 'restore-record') {
+          if (!plan.record) {
+            continue;
+          }
+          messages.push({
+            id: createIdeChatMessageId('assistant'),
+            role: 'assistant',
+            content: plan.record.content,
+            status: plan.record.status,
+          } as IdeChatMessage);
+          changed = true;
+          continue;
+        }
+        // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
+        if (plan.transcript) {
+          pendingResumes.push({ threadId: checkpoint.threadId, transcript: plan.transcript });
+        }
       }
-      // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
-      const transcript = buildInterruptedTurnTranscript(checkpoint);
-      if (transcript && !duplicate) {
-        pendingResumes.push({ threadId: checkpoint.threadId, transcript });
+      if (plan.record) {
+        restoredInterruptedTurnKeys.add(plan.key);
       }
       await clearTurnCheckpoint(checkpoint.threadId);
     }
