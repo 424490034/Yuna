@@ -103,7 +103,6 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 
 			<GeneralDownloadProxySection value={props.downloadProxy} onChange={props.onChangeDownloadProxy} />
 
-
 			<SettingsRoleModelsPanel
 				value={props.roleModelSettings}
 				onChange={props.onChangeRoleModelSettings}
