@@ -253,6 +253,8 @@ export function useSettingsPersistence(
 				restrictedFolders: agentCustomization.restrictedFolders ?? [],
 				// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
 				compactionDisplay: agentCustomization.compactionDisplay,
+				// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
+				toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
 			},
 			editor: editorSettings,
 			team: teamSettings,
