@@ -1,18 +1,19 @@
 /**
- * 钩子契约（三类钩子 + 异常隔离）
+ * 钩子契约（多类钩子 + 异常隔离）
  *
  * 口径：
- * - 三类钩子：工具执行前（可拒绝 / 可改写入参）、工具执行后（可标注结果）、会话结束（可落盘）；
+ * - 钩子类型：工具执行前（可拒绝 / 可改写入参）、工具执行后（可标注结果）、会话结束（可落盘）、
+ *   应用退出前（可拒绝本次退出）；
  * - 钩子异常**不阻断主流程**（默认放行），异常进 `errors` 供观测；
- * - 前置钩子显式拒绝时短路后续钩子并返回原因。
+ * - 前置钩子或退出前钩子显式拒绝时短路后续钩子并返回原因。
  */
 
 /** 钩子类型 */
-export type HookKind = 'pre-tool' | 'post-tool' | 'session-end';
+export type HookKind = 'pre-tool' | 'post-tool' | 'session-end' | 'pre-shutdown';
 
 /** 钩子结论 */
 export interface HookResult {
-  /** 是否放行（仅前置钩子的拒绝生效） */
+  /** 是否放行（前置钩子与退出前钩子的拒绝生效） */
   allow?: boolean;
   /** 拒绝原因 */
   reason?: string;
@@ -112,6 +113,18 @@ export async function runHooks(
             notes,
           };
         }
+      }
+      if (kind === 'pre-shutdown' && result.allow === false) {
+        allowed = false;
+        return {
+          allowed,
+          blockedBy: hook.name,
+          reason: result.reason ?? '退出前钩子拒绝退出',
+          input,
+          results,
+          errors,
+          notes,
+        };
       }
       if (kind === 'post-tool' && result.note) {
         notes.push(result.note);

@@ -5115,6 +5115,7 @@ export const messagesEn: Record<string, string> = {
   'ecosystem.hookKind.pre-tool': 'Before tool',
   'ecosystem.hookKind.post-tool': 'After tool',
   'ecosystem.hookKind.session-end': 'Session end',
+  'ecosystem.hookKind.pre-shutdown': 'Before app exit',
 
   // Message speech
   'agent.message.speak': 'Read this reply',
