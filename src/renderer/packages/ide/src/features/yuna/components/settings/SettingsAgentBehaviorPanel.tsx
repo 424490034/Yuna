@@ -576,6 +576,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
+				{/* info 子代理按调用模型：开启后 TaskCreate 才声明 model 字段（默认关闭） */}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentPerCallModelTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentPerCallModelDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.subagentPerCallModel === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.subagentPerCallModel === true}
+						onClick={() =>
+							patch({
+								subagentPerCallModel: v.subagentPerCallModel !== true,
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 			</div>
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">

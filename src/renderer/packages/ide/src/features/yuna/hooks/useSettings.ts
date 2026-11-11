@@ -886,6 +886,7 @@ export function useSettings(
 			shouldAvoidPermissionPrompts: ag?.shouldAvoidPermissionPrompts ?? defs.shouldAvoidPermissionPrompts,
 			hooksEnabled: ag?.hooksEnabled ?? defs.hooksEnabled,
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
+			subagentPerCallModel: ag?.subagentPerCallModel ?? defs.subagentPerCallModel,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
 			// info 四期第八轮扩展域回填（宽松归一：非法形状回落缺省）
 			costGate: sanitizeCostGate(ag?.costGate),

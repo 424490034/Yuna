@@ -44,6 +44,7 @@ describe('parseSubagentInit', () => {
       status: 'completed',
       createdAt: 5,
       subagentType: ' explore ',
+      model: ' provider/model-1 ',
       keepAlive: true,
       workspaceRoot: '/ws',
       modelId: 'm1',
@@ -51,6 +52,7 @@ describe('parseSubagentInit', () => {
     expect(record?.threadId).toBe('thread-1');
     expect(record?.status).toBe('completed');
     expect(record?.subagentType).toBe('explore');
+    expect(record?.model).toBe('provider/model-1');
     expect(record?.keepAlive).toBe(true);
   });
 

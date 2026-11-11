@@ -29,6 +29,8 @@ export interface SubagentInitRecord {
   task: string;
   /** 委派类型（配置子代理名或 explore） */
   subagentType?: string;
+  /** 按调用指定模型条目 id（冷恢复重派时回传；缺省沿用代理常规路由） */
+  model?: string;
   /** 是否 workpool keep-alive worker */
   keepAlive?: boolean;
   /** 创建工作区根（冷恢复工具面根） */
@@ -117,6 +119,7 @@ export function parseSubagentInit(raw: unknown): SubagentInitRecord | null {
     ...(typeof record.subagentType === 'string' && record.subagentType.trim()
       ? { subagentType: record.subagentType.trim() }
       : {}),
+    ...(typeof record.model === 'string' && record.model.trim() ? { model: record.model.trim() } : {}),
     ...(record.keepAlive === true ? { keepAlive: true } : {}),
     ...(typeof record.workspaceRoot === 'string' && record.workspaceRoot.trim()
       ? { workspaceRoot: record.workspaceRoot.trim() }

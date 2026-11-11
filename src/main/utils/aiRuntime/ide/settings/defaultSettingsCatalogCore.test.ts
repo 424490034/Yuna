@@ -16,6 +16,7 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.shellPermissionMode')?.default).toBe('always');
     expect(lookupSetting('agent.workpoolMaxConcurrency')?.default).toBe(4);
     expect(lookupSetting('agent.backgroundForkAgent')?.default).toBe(false);
+    expect(lookupSetting('agent.subagentPerCallModel')?.default).toBe(false);
   });
 
   it('重复注册幂等（不抛错）', () => {
