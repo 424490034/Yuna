@@ -28,10 +28,10 @@ describe('团队编排器成本闸接线（轮前判定拒付不进入状态机�
     // info 预算读取与启用门（两档均 0=不限时零开销直通）
     expect(block).toContain('const teamGateBudgets = resolveCostGateBudgets();');
     expect(block).toContain(
-      'teamGateBudgets.sessionBudgetUsd > 0 || teamGateBudgets.dailyBudgetUsd > 0',
+      'teamGateBudgets.sessionBudget > 0 || teamGateBudgets.dailyBudget > 0',
     );
     // info 复用会话线程门判定（同累计器，预算耗尽团队轮拒付）
-    expect(block).toContain('costGateStore.judge(input.threadId, teamGateBudgets');
+    expect(block).toContain('costGateStore.judge(');
     // info 观测：团队轮拦截发生（error_classified 复用 + action 区分 team-abort）
     expect(block).toContain('STRATEGY_OBSERVE_ERROR_CLASSIFIED');
     expect(block).toContain("phase: 'cost-gate'");
@@ -47,13 +47,13 @@ describe('团队编排器成本闸接线（轮末收口按会话线程归集）'
     const block = teamSource.slice(idx, idx + 1200);
     // info 启用门（缺省两档 0 时零开销直通）
     expect(block).toContain(
-      'if (!(budgets.sessionBudgetUsd > 0 || budgets.dailyBudgetUsd > 0))',
+      'if (!(budgets.sessionBudget > 0 || budgets.dailyBudget > 0))',
     );
     // info 用量有效性判定 + 按会话线程 id 归集并入累计器
     expect(block).toContain('extractSubagentGateUsage(');
     expect(block).toContain('costGateStore.recordTurn({');
     expect(block).toContain('threadId: input.threadId');
-    expect(block).toContain('prices: resolveModelPrices()');
+    expect(block).toContain('...resolveCostGatePricing(),');
     // info 观测：团队轮入账发射（action 区分 team-record）
     expect(block).toContain("action: 'team-record'");
   });

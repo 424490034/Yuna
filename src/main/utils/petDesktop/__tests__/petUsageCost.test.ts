@@ -38,6 +38,8 @@ const peakSettings = (overrides?: Partial<PetSettings>): PetSettings => ({
   launchWithIde: false,
   costEnabled: true,
   pricing: [],
+  pricingCurrency: 'USD',
+  usdToCny: 6.6693,
   peakMode: 'multiplier',
   peakMultiplier: 2,
   peakHours: [
@@ -74,6 +76,7 @@ const ev = (overrides: Partial<IdeUsageEvent>): IdeUsageEvent => ({
 
 /** 价目工厂（新口径必填字段默认补齐） */
 const price = (overrides: Partial<PetModelPrice> = {}): PetModelPrice => ({
+  currency: 'USD',
   providerId: 'prov-a',
   modelId: 'gpt-x',
   crossProvider: true,
@@ -156,6 +159,47 @@ describe('petUsageCost', () => {
   it('provider key 归一化 ocp- 前缀后匹配', () => {
     const pricing = [price({ providerId: 'ocp-prov-a', crossProvider: false })];
     expect(findModelPrice('gpt-x', pricing, 'prov-a')).not.toBeNull();
+  });
+
+  it('provider 精确匹配优先于跨 provider 继承', () => {
+    const pricing = [
+      price({ providerId: 'prov-b', crossProvider: true, input: 10 }),
+      price({ providerId: 'prov-a', crossProvider: false, input: 1 }),
+    ];
+    expect(findModelPrice('gpt-x', pricing, 'prov-a')?.input).toBe(1);
+    expect(findModelPrice('gpt-x', pricing, 'prov-c')?.input).toBe(10);
+  });
+
+  it('人民币价目按全局美元换算', () => {
+    const ctx = buildPeakContext(peakSettings());
+    const pricing = [price({ currency: 'CNY', input: 6.6693, output: 0, cacheRead: 0, cacheWrite: 0 })];
+    const cost = computeEventCostCny(ev({ input: 1_000_000 }), pricing, ctx);
+    expect(cost.input).toBeCloseTo(1, 6);
+    expect(cost.total).toBeCloseTo(1, 6);
+  });
+
+  it('美元价目按全局人民币换算', () => {
+    const ctx = buildPeakContext(peakSettings({ pricingCurrency: 'CNY' }));
+    const pricing = [price({ currency: 'USD', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 })];
+    const cost = computeEventCostCny(ev({ input: 1_000_000 }), pricing, ctx);
+    expect(cost.input).toBeCloseTo(6.6693, 6);
+  });
+
+  it('未配置汇率时跨币种费用记 0', () => {
+    const ctx = buildPeakContext(peakSettings({ usdToCny: 0 }));
+    const pricing = [price({ currency: 'CNY', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 })];
+    const cost = computeEventCostCny(ev({ input: 1_000_000 }), pricing, ctx);
+    expect(cost.total).toBe(0);
+  });
+
+  it('未配置价目时回落内置目录（USD）并换算全局币种', () => {
+    const ctx = buildPeakContext(peakSettings({ pricingCurrency: 'CNY' }));
+    const cost = computeEventCostCny(
+      ev({ modelId: 'deepseek-flash', input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+      [],
+      ctx,
+    );
+    expect(cost.total).toBeCloseTo(0.3 * 6.6693, 6);
   });
 
   it('按 threadId 聚合 usage 与费用', () => {
@@ -260,7 +304,7 @@ describe('petUsageCost', () => {
     expect(cost.input).toBeCloseTo(1.5, 6);
   });
 
-  it('固定加价：各桶分别加 2 元/百万 token', () => {
+  it('固定加价：各桶分别加 2 美元/百万 token', () => {
     const cost = computeEventCostCny(
       ev({ input: 1_000_000, output: 1_000_000 }),
       [price({ markupMode: 'fixed', markupValue: 2 })],

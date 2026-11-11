@@ -53,7 +53,8 @@ interface ChatComposerProps {
 	composerContextMeter?: ComposerContextMeterState | null;
 	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
 	composerCost?: {
-		sessionCostCny: number | null;
+		sessionCost: number | null;
+		currency: 'USD' | 'CNY';
 		buckets: { cacheRead: number; input: number; output: number } | null;
 	} | null;
 	composerRichHeroRef: ComposerRef;

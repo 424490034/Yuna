@@ -3,9 +3,10 @@ import type {
 	PeakMode,
 	PetModelPrice,
 } from '../../../../../../../../../main/utils/petDesktop/petSettings';
-import type { PriceMarkupMode } from '../../../../../../../../../shared/ide/petPricing';
+import type { PriceCurrency, PriceMarkupMode } from '../../../../../../../../../shared/ide/petPricing';
 import {
 	normalizeModelKey,
+	normalizePriceCurrency,
 	normalizeProviderKey,
 } from '../../../../../../../../../shared/ide/petPricing';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
@@ -21,6 +22,8 @@ export type ModelPricingFormValues = {
 	modelEntryId: string;
 	/** 是否允许同模型 id 跨 provider 共用 */
 	crossProvider: boolean;
+	/** 价目录入币种 */
+	currency: PriceCurrency;
 	/** 基础四桶单价 */
 	input: number;
 	output: number;
@@ -96,6 +99,7 @@ export function buildFormValues(
 		providerId,
 		modelEntryId,
 		crossProvider: initial?.crossProvider !== false,
+		currency: normalizePriceCurrency(initial?.currency),
 		input: initial?.input ?? 0,
 		output: initial?.output ?? 0,
 		cacheRead: initial?.cacheRead ?? 0,
@@ -147,6 +151,7 @@ export function buildPriceFromForm(
 		.filter((seg) => seg.end > seg.start && seg.end <= 24)
 		.map((seg) => ({ start: seg.start, end: seg.end }));
 	return {
+		currency: normalizePriceCurrency(values.currency),
 		providerId: providerKey,
 		...(providerLabel ? { providerLabel } : {}),
 		modelId,

@@ -4,12 +4,17 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { message } from 'antd';
 import type { PetModelPrice, PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import { useGetPetSettings, useUpdatePetSettings } from '../../../apis/petSettings';
+import { PRICING_CHANGED_EVENT } from '../../../hooks/usePricingCurrency';
 import { useI18n } from '../../../i18n';
 import { Section, SectionTitle, CardDesc, FieldHint } from '../general/generalPetSection.styles';
 import { ModelPricingGrid } from './ModelPricingGrid';
+import { ModelPricingCurrencyBar } from './ModelPricingCurrencyBar';
+import { CostDashboardPanel } from '../cost/CostDashboardPanel';
+import type { UsagePeriod } from '../../../../../../../../../shared/ide/usagePeriod';
 import { ModelPricingDrawer } from './ModelPricingDrawer';
 
 type Props = {
@@ -26,6 +31,8 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [editingIndex, setEditingIndex] = useState<number | null>(null);
+	/** 消耗统计区间（默认自然月） */
+	const [costPeriod, setCostPeriod] = useState<UsagePeriod>('month');
 	const [, getPetSettings] = useGetPetSettings();
 	const [updateResult, updatePetSettings] = useUpdatePetSettings();
 
@@ -70,6 +77,7 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 				const response = await updatePetSettings({ data: { action: 'update', patch: { pricing: next } } });
 				if (response.data?.ok && response.data.settings?.settings) {
 					setSettings(response.data.settings.settings);
+					window.dispatchEvent(new Event(PRICING_CHANGED_EVENT));
 					setDrawerOpen(false);
 					setEditingIndex(null);
 				}
@@ -78,6 +86,27 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 			}
 		},
 		[saving, updatePetSettings]
+	);
+
+	/** 保存全局币种与汇率（成功后回填快照） */
+	const saveCurrency = useCallback(
+		async (patch: { pricingCurrency: 'USD' | 'CNY'; usdToCny: number }) => {
+			if (saving) {
+				return;
+			}
+			try {
+				const response = await updatePetSettings({ data: { action: 'update', patch } });
+				if (response.data?.ok && response.data.settings?.settings) {
+					setSettings(response.data.settings.settings);
+					window.dispatchEvent(new Event(PRICING_CHANGED_EVENT));
+				} else {
+					message.error(t('settings.models.pricing.rateSaveFailed'));
+				}
+			} catch {
+				message.error(t('settings.models.pricing.rateSaveFailed'));
+			}
+		},
+		[saving, updatePetSettings, t]
 	);
 
 	/** 新建入口 */
@@ -140,13 +169,27 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 		<Section className="ref-model-pricing-section">
 			<SectionTitle>{t('settings.models.pricingTitle')}</SectionTitle>
 			<CardDesc>{t('settings.models.pricingLead')}</CardDesc>
+			<ModelPricingCurrencyBar
+				currency={settings.pricingCurrency}
+				usdToCny={settings.usdToCny}
+				saving={saving}
+				onSave={saveCurrency}
+			/>
 			<ModelPricingGrid pricing={pricing} onAdd={handleAdd} onEdit={handleEdit} />
+			<CostDashboardPanel
+				period={costPeriod}
+				onPeriodChange={setCostPeriod}
+				collapsible
+				modelEntries={modelEntries}
+				modelProviders={modelProviders}
+			/>
 			<ModelPricingDrawer
 				open={drawerOpen}
 				initial={editing}
 				providers={modelProviders}
 				entries={modelEntries}
 				saving={saving}
+				rateConfigured={settings.usdToCny > 0}
 				onCancel={() => setDrawerOpen(false)}
 				onSubmit={handleSubmit}
 				onDelete={editingIndex != null ? handleDelete : undefined}

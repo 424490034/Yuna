@@ -19,7 +19,7 @@ import {
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
 import { initPetDeepBridge } from './petDeepBridge';
-import type { PetSettingsSnapshot } from './petSettings';
+import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
 export const PET_DESKTOP_EVENT_CHANNEL = 'pet-desktop:event';
@@ -49,14 +49,16 @@ export type PetWorkEndPayload = {
 /** 用量报表事件负载（📊 看板数据源；收工后随 work-end 推送） */
 export type PetUsageReportPayload = {
   type: 'usage-report';
+  /** 报表币种（全局统计币种） */
+  currency: PriceCurrency;
   /** 近 24 小时小时桶 */
   hours: HourBucket[];
   /** 近 7 天日桶 */
   days: DayBucket[];
   /** 近 24 小时汇总 */
-  recent24h: { total: number; tokens: number; turns: number };
+  recent24h: { total: number; tokens: number; turns: number; currency: PriceCurrency };
   /** 今日（北京）汇总 */
-  today: { total: number; tokens: number; turns: number };
+  today: { total: number; tokens: number; turns: number; currency: PriceCurrency };
   /** 缓存命中率（prompt 侧：cacheRead/(input+cacheWrite+cacheRead)；无数据为 null） */
   cacheHitRate: number | null;
 };
@@ -219,10 +221,11 @@ const buildUsageReport = (): PetUsageReportPayload => {
   /** 默认空报表 */
   const empty: PetUsageReportPayload = {
     type: 'usage-report',
+    currency: 'USD',
     hours: [],
     days: [],
-    recent24h: { total: 0, tokens: 0, turns: 0 },
-    today: { total: 0, tokens: 0, turns: 0 },
+    recent24h: { total: 0, tokens: 0, turns: 0, currency: 'USD' },
+    today: { total: 0, tokens: 0, turns: 0, currency: 'USD' },
     cacheHitRate: null,
   };
   try {
@@ -234,19 +237,22 @@ const buildUsageReport = (): PetUsageReportPayload => {
       return empty;
     }
     const pricing = getPetSettingsStore().getSettings().pricing;
+    const ctx = buildPeakContext(getPetSettingsStore().getSettings());
+    const currency = ctx.currency;
     const now = Date.now();
     /** 小时桶（近 24 小时） */
-    const hours = aggregateUsageByHour(events, now - 24 * 3600_000, now + 1, pricing, buildPeakContext(getPetSettingsStore().getSettings()));
+    const hours = aggregateUsageByHour(events, now - 24 * 3600_000, now + 1, pricing, ctx);
     /** 日桶（近 7 天） */
-    const days = aggregateUsageByDay(events, now - 7 * 24 * 3600_000, now + 1, pricing, buildPeakContext(getPetSettingsStore().getSettings()));
+    const days = aggregateUsageByDay(events, now - 7 * 24 * 3600_000, now + 1, pricing, ctx);
     /** 近 24 小时汇总（小时桶求和） */
     const recent24h = hours.reduce(
       (acc, b) => ({
         total: acc.total + b.total,
         tokens: acc.tokens + b.inputTokens + b.outputTokens + b.cacheReadTokens + b.cacheWriteTokens,
         turns: acc.turns + b.turnCount,
+        currency,
       }),
-      { total: 0, tokens: 0, turns: 0 },
+      { total: 0, tokens: 0, turns: 0, currency: 'USD' as PriceCurrency },
     );
     // info 今日（北京）汇总：日桶取最后一天（聚合按北京日分桶，当天即最后一桶）
     const lastDay = days[days.length - 1];
@@ -256,8 +262,9 @@ const buildUsageReport = (): PetUsageReportPayload => {
           tokens:
             lastDay.inputTokens + lastDay.outputTokens + lastDay.cacheReadTokens + lastDay.cacheWriteTokens,
           turns: lastDay.turnCount,
+          currency,
         }
-      : { total: 0, tokens: 0, turns: 0 };
+      : { total: 0, tokens: 0, turns: 0, currency };
     /** 缓存命中率（窗口内 prompt 侧口径） */
     let promptTotal = 0;
     let cacheReadTotal = 0;
@@ -266,7 +273,7 @@ const buildUsageReport = (): PetUsageReportPayload => {
       cacheReadTotal += b.cacheReadTokens;
     }
     const cacheHitRate = promptTotal > 0 ? cacheReadTotal / promptTotal : null;
-    return { type: 'usage-report', hours, days, recent24h, today, cacheHitRate };
+    return { type: 'usage-report', currency, hours, days, recent24h, today, cacheHitRate };
   } catch (err) {
     aiLogger.warn(
       `[petIdeEventBridge] 用量报表构建失败: ${err instanceof Error ? err.message : String(err)}`,

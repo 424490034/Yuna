@@ -15,7 +15,7 @@ import {
 } from './usageStatsService';
 
 /** 与实现内常量同口径的上限（实现不导出，测试以行为断言锁定） */
-const MAX_USAGE_EVENTS = 20000;
+const MAX_USAGE_EVENTS = 40000;
 
 /** 当前测试的统计开关状态（经设置读取钩子注入） */
 let usageEnabled = true;
@@ -36,9 +36,9 @@ describe('usageStatsService 用量统计 Service 层', () => {
     expect(readAgentLineByDay()).toEqual({});
   });
 
-  it('30 天外的旧事件读取时被淘汰（保留窗口语义）', () => {
+  it('62 天外的旧事件读取时被淘汰（保留窗口语义）', () => {
     const now = Date.now();
-    recordUsageEvent({ at: now - 31 * 24 * 60 * 60 * 1000, modelId: 'old', input: 1, output: 1 });
+    recordUsageEvent({ at: now - 63 * 24 * 60 * 60 * 1000, modelId: 'old', input: 1, output: 1 });
     recordUsageEvent({ at: now, modelId: 'new', input: 2, output: 2 });
     const events = readIdeUsageEvents();
     expect(events).toHaveLength(1);
@@ -46,7 +46,7 @@ describe('usageStatsService 用量统计 Service 层', () => {
   });
 
   it('MAX_USAGE_EVENTS 为 20000（降低淘汰导致的 rollup 失真）', () => {
-    expect(MAX_USAGE_EVENTS).toBe(20000);
+    expect(MAX_USAGE_EVENTS).toBe(40000);
   });
 
   it('写入超过上限后仅保留最新事件', () => {

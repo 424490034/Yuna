@@ -1,6 +1,8 @@
 /** 与主进程 `settingsStore` 中 `agent` 字段结构一致（供设置 UI 使用） */
 
 /** global = 只读继承自宿主平台（乐享ai 全局 MCP/Skills 洋葱圈内圈） */
+import type { PriceCurrency } from '../../../../../../../shared/ide/petPricing';
+
 export type AgentItemOrigin = 'user' | 'project' | 'global';
 export type AgentMemoryScope = 'user' | 'project' | 'local';
 
@@ -188,12 +190,14 @@ export function normalizeRoleModelSettings(raw: unknown): RoleModelSettings {
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
 export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
 
-/** 成本闸两档美元预算（与主进程 costGateCore.CostGateBudgets 同构；0=不限） */
+/** 成本闸两档预算（与主进程 costGateCore.CostGateBudgets 同构；金额按全局币种；0=不限） */
 export type AgentCostGateSettings = {
-	/** 单会话累计预算（美元；0=不限） */
-	sessionBudgetUsd?: number;
-	/** 单日跨会话预算（美元，跨日滚动重置；0=不限） */
-	dailyBudgetUsd?: number;
+	/** 预算币种（全局统计币种） */
+	currency?: PriceCurrency;
+	/** 单会话累计预算（0=不限） */
+	sessionBudget?: number;
+	/** 单日跨会话预算（跨日滚动重置；0=不限） */
+	dailyBudget?: number;
 };
 
 /** blob 附件外置设置（与主进程 blobRegistryCore.BlobExternalizationConfig 同构） */
@@ -302,7 +306,7 @@ export type AgentCustomization = {
 	retryFallbackModel?: string;
 	/** 模型回退触发策略（any=任意可切换错误；usage-limit=仅用量上限；except-usage-limit=除用量上限外） */
 	retryFallbackOn?: RetryFallbackOn;
-	/** 成本闸两档美元预算（0=不限；主进程每轮读取，设置改动即时生效） */
+	/** 成本闸两档预算（按全局币种；0=不限；主进程每轮读取，设置改动即时生效） */
 	costGate?: AgentCostGateSettings;
 	/** blob 附件外置（内容寻址落盘；缺省关闭行为与既有链路一致） */
 	blob?: AgentBlobSettings;

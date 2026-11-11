@@ -9,6 +9,34 @@ import {
   sumStepGateUsage,
 } from '../subAgentCostGateCore';
 import { createCostGateStore, extractGateUsage } from '../costGateCore';
+import type { PeakPricingContext } from '../../../../petDesktop/petUsageCost';
+import type { PetModelPrice } from '../../../../petDesktop/petSettings';
+
+/** 全局美元上下文 */
+const ctxUsd: PeakPricingContext = {
+  mode: 'off',
+  globalMultiplier: 2,
+  globalHours: [],
+  holidays: [],
+  workdays: [],
+  currency: 'USD',
+  usdToCny: 6.6693,
+};
+
+/** 价目工厂 */
+const price = (overrides: Partial<PetModelPrice> = {}): PetModelPrice => ({
+  currency: 'USD',
+  providerId: 'prov-a',
+  modelId: 'm-1',
+  crossProvider: true,
+  markupMode: 'none',
+  markupValue: 0,
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  ...overrides,
+});
 
 describe('extractSubagentGateUsage 子代理轮入闸用量提取', () => {
   it('总量有效返回入闸用量（缓存腿非零透传，零腿省略）', () => {
@@ -135,8 +163,9 @@ describe('buildSubagentGateRefusalText 子代理轮拒付文案', () => {
   it('文案说明父会话共享预算耗尽语义并保留原始拦截信息', () => {
     const text = buildSubagentGateRefusalText({
       scope: 'session',
-      spentUsd: 1.5,
-      budgetUsd: 1.2,
+      spent: 1.5,
+      budget: 1.2,
+      currency: 'USD',
       message: '成本闸拦截：本会话已耗 $1.50，达到会话预算 $1.20，本轮请求未发送。',
     });
     expect(text).toContain('父会话');
@@ -148,37 +177,40 @@ describe('buildSubagentGateRefusalText 子代理轮拒付文案', () => {
 describe('子代理用量归集父线程（注入式）', () => {
   it('主轮与子代理轮同父线程 id 入账 → 会话累计为两笔之和，不新增线程键', () => {
     const store = createCostGateStore();
-    const prices = { 'm-1': { inputPerMillion: 1, outputPerMillion: 2 } };
+    const pricing = [price({ modelId: 'm-1', input: 1, output: 2 })];
     // info 主轮入账：1M 输入 → $1
     const main = store.recordTurn({
       threadId: 'parent-1',
       modelId: 'm-1',
       usage: { inputTokens: 1_000_000, outputTokens: 0 },
-      prices,
+      pricing,
+      ctx: ctxUsd,
     });
-    expect(main.sessionSpentUsd).toBe(1);
+    expect(main.sessionSpent).toBe(1);
     // info 子代理轮按父线程 id 归集入账：0.5M 输入 → $0.5
     const sub = store.recordTurn({
       threadId: 'parent-1',
       modelId: 'm-1',
       usage: { inputTokens: 500_000, outputTokens: 0 },
-      prices,
+      pricing,
+      ctx: ctxUsd,
     });
-    expect(sub.sessionSpentUsd).toBe(1.5);
+    expect(sub.sessionSpent).toBe(1.5);
     // info 其他线程无累计（未新增线程键的直接证据）
-    expect(store.judge('other-thread', { sessionBudgetUsd: 0.1, dailyBudgetUsd: 0 })).toBeUndefined();
+    expect(store.judge('other-thread', { currency: 'USD', sessionBudget: 0.1, dailyBudget: 0 })).toBeUndefined();
   });
 
   it('预算耗尽后 judge 拒付，子代理拒付文案传导父会话语义', () => {
     const store = createCostGateStore();
-    const prices = { 'm-1': { inputPerMillion: 1, outputPerMillion: 2 } };
+    const pricing = [price({ modelId: 'm-1', input: 1, output: 2 })];
     store.recordTurn({
       threadId: 'parent-2',
       modelId: 'm-1',
       usage: { inputTokens: 1_500_000, outputTokens: 0 },
-      prices,
+      pricing,
+      ctx: ctxUsd,
     });
-    const refusal = store.judge('parent-2', { sessionBudgetUsd: 1.2, dailyBudgetUsd: 0 });
+    const refusal = store.judge('parent-2', { currency: 'USD', sessionBudget: 1.2, dailyBudget: 0 });
     expect(refusal?.scope).toBe('session');
     expect(refusal).toBeDefined();
     const text = buildSubagentGateRefusalText(refusal!);

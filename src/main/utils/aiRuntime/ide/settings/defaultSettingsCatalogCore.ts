@@ -48,7 +48,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   {
     id: 'agent.costGate',
     type: 'record',
-    default: { sessionBudgetUsd: 0, dailyBudgetUsd: 0 },
+    default: { currency: 'USD', sessionBudget: 0, dailyBudget: 0 },
     description: '成本闸预算（美元）',
   },
   // info blob 内容寻址外置（缺省关闭；关闭时持久化载荷行为与既有链路一致）

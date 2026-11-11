@@ -1,4 +1,6 @@
-import type { PriceMarkupMode } from '../../../shared/ide/petPricing';
+import type { PriceCurrency, PriceMarkupMode } from '../../../shared/ide/petPricing';
+
+export type { PriceCurrency };
 
 /** 峰谷计价模式 */
 export type PeakMode = 'off' | 'multiplier' | 'explicit';
@@ -6,9 +8,11 @@ export type PeakMode = 'off' | 'multiplier' | 'explicit';
 /** 北京高峰时段定义（小时区间列表；区间含头不含尾） */
 export type PeakHoursSpec = Array<{ start: number; end: number }>;
 
-/** 模型价目（元/百万 token；缓存读与写单价分离） */
+/** 模型价目（价目自身币种 / 百万 token；缓存读与写单价分离） */
 export interface PetModelPrice {
-  /** 提供商运行时 key（平台目录去掉 ocp- 前缀；与 usage 事件 providerId 同源） */
+  /** 价目录入币种（默认 USD；统计时按全局币种换算） */
+  currency: PriceCurrency;
+  /** 提供商运行时 key（平台目录去 ocp- 前缀；与 usage 事件 providerId 同源） */
   providerId: string;
   /** 提供商展示名（目录移除后回显用） */
   providerLabel?: string;
@@ -20,7 +24,7 @@ export interface PetModelPrice {
   crossProvider: boolean;
   /** 加价模式（none=不加价） */
   markupMode: PriceMarkupMode;
-  /** 加价数值（percent=百分比；multiplier=倍率；fixed=元/百万 token） */
+  /** 加价数值（percent=百分比；multiplier=倍率；fixed=价目币种/百万 token） */
   markupValue: number;
   /** 输入（缓存未命中）单价 */
   input: number;
@@ -152,6 +156,10 @@ export interface PetSettings {
   costEnabled: boolean;
   /** 模型价目表（modelId → 三桶单价；费用计算唯一数据源） */
   pricing: PetModelPrice[];
+  /** 全局统计币种（所有费用展示与统计统一按该币种） */
+  pricingCurrency: PriceCurrency;
+  /** 1 USD = ? CNY（默认 6.6693；<=0 表示未配置，CNY 选项不可用） */
+  usdToCny: number;
   /** 峰谷计价模式（off=全按空闲价；multiplier=空闲价×倍数；explicit=按模型 peak* 双套价） */
   peakMode: PeakMode;
   /** 全局高峰倍数（multiplier 模式生效；>1 才有意义） */

@@ -176,7 +176,7 @@ export const usePetEventHandlers = ({
                 result.usage.outputTokens +
                 result.usage.cacheReadTokens +
                 result.usage.cacheWriteTokens,
-            )} tokens\n花费 ${formatCost(result.usage.total)}`
+            )} tokens\n花费 ${formatCost(result.usage.total, result.usage.currency)}`
           : '';
       if (result.ok) {
         animation.showMessage(
@@ -189,7 +189,7 @@ export const usePetEventHandlers = ({
           'complete',
           `任务完成：${result.title}，用时${durationText}${
             result.usage && result.usage.turnCount > 0
-              ? `，花费${formatCost(result.usage.total)}`
+              ? `，花费${formatCost(result.usage.total, result.usage.currency)}`
               : ''
           }`,
         );
@@ -254,7 +254,7 @@ export const usePetEventHandlers = ({
                 payload.usage.outputTokens +
                 payload.usage.cacheReadTokens +
                 payload.usage.cacheWriteTokens,
-            )} tokens ${formatCost(payload.usage.total)}`
+            )} tokens ${formatCost(payload.usage.total, payload.usage.currency)}`
           : '';
       /** 提示音设置切片 */
       const soundOptions = resolveSoundOptions(settingsRef.current);

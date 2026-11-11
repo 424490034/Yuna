@@ -10,7 +10,9 @@ import { DEFAULT_PEAK_HOURS } from './petSettings';
 import {
   isPriceMarkupMode,
   normalizeModelKey,
+  normalizePriceCurrency,
   normalizeProviderKey,
+  normalizeUsdToCny,
 } from '../../../shared/ide/petPricing';
 
 /** 桌宠设置存储 schema */
@@ -42,6 +44,8 @@ const DEFAULT_SETTINGS: PetSettings = {
   launchWithIde: false,
   costEnabled: true,
   pricing: [],
+  pricingCurrency: 'USD',
+  usdToCny: 6.6693,
   peakMode: 'multiplier',
   peakMultiplier: 2,
   peakHours: DEFAULT_PEAK_HOURS,
@@ -125,6 +129,7 @@ const normalizePricing = (raw: unknown): PetModelPrice[] => {
     }
     /** 条目（基础四桶 + provider/跨 provider/加价） */
     const entry: PetModelPrice = {
+      currency: normalizePriceCurrency(rec.currency),
       providerId,
       modelId,
       crossProvider: rec.crossProvider !== false,
@@ -225,6 +230,8 @@ class PetSettingsStore {
       launchWithIde: typeof raw?.launchWithIde === 'boolean' ? raw.launchWithIde : d.launchWithIde,
       costEnabled: raw?.costEnabled !== false,
       pricing: normalizePricing(raw?.pricing),
+      pricingCurrency: normalizePriceCurrency(raw?.pricingCurrency),
+      usdToCny: normalizeUsdToCny(raw?.usdToCny),
       peakMode: normalizePeakMode(raw?.peakMode),
       peakMultiplier:
         typeof raw?.peakMultiplier === 'number' &&
@@ -275,6 +282,12 @@ class PetSettingsStore {
       launchWithIde: patch.launchWithIde ?? current.launchWithIde,
       costEnabled: patch.costEnabled ?? current.costEnabled,
       pricing: Array.isArray(patch.pricing) ? normalizePricing(patch.pricing) : current.pricing,
+      pricingCurrency:
+        patch.pricingCurrency !== undefined
+          ? normalizePriceCurrency(patch.pricingCurrency)
+          : current.pricingCurrency,
+      usdToCny:
+        patch.usdToCny !== undefined ? normalizeUsdToCny(patch.usdToCny) : current.usdToCny,
       peakMode: patch.peakMode !== undefined ? normalizePeakMode(patch.peakMode) : current.peakMode,
       peakMultiplier:
         patch.peakMultiplier !== undefined &&

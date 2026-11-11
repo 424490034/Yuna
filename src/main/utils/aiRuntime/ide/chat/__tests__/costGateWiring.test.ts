@@ -25,7 +25,7 @@ describe('成本闸接线（X3 轮前判定闸）', () => {
     // info 预算来源为 agent 域设置快照 costGate 分区（X5 设置域接入点）
     expect(chatServiceSource).toContain('readAgentSettingsSnapshot().costGate');
     // info 0=不限归一：非法/负值按 0 处理，配置异常不误杀
-    expect(chatServiceSource).toContain('function normalizeBudgetUsd(');
+    expect(chatServiceSource).toContain('normalizeBudget(');
   });
 
   it('轮前闸位于网关冷却门之后、同线程重复发送拒绝之前（拒付走既有失败收口形态）', () => {
@@ -38,8 +38,8 @@ describe('成本闸接线（X3 轮前判定闸）', () => {
     const block = chatServiceSource.slice(gateStart, registerIdx);
     // info 预算读取与启用门（两档均 0=不限时零开销直通，缺省 bit-identical）
     expect(block).toContain('const costGateBudgets = resolveCostGateBudgets();');
-    expect(block).toContain('costGateBudgets.sessionBudgetUsd > 0 || costGateBudgets.dailyBudgetUsd > 0');
-    expect(block).toContain('costGateStore.judge(threadId, costGateBudgets');
+    expect(block).toContain('costGateBudgets.sessionBudget > 0 || costGateBudgets.dailyBudget > 0');
+    expect(block).toContain('costGateStore.judge(');
     // info 拒付收口与网关冷却门同形态：error 事件 + 失败落库 + settled(failed)
     expect(block).toContain("type: 'error'");
     expect(block).toContain('buildFailedTurnStructuredContent(gateText)');
@@ -58,7 +58,7 @@ describe('成本闸接线（X3 轮末收口累计）', () => {
     // info 启用门与轮前闸同源（costGateArmed），缺省两档 0 时零开销直通
     expect(after).toContain('if (costGateArmed)');
     expect(after).toContain('costGateStore.recordTurn({');
-    expect(after).toContain('prices: resolveModelPrices()');
+    expect(after).toContain('...resolveCostGatePricing(),');
   });
 });
 
@@ -70,8 +70,8 @@ describe('成本闸接线（X4 逐轮观测）', () => {
     expect(after).toContain("phase: 'cost-gate'");
     expect(after).toContain("action: 'record'");
     // info 快照透出：轮次成本 + 会话/单日累计
-    expect(after).toContain('gateRecord.turnCostUsd');
-    expect(after).toContain('gateRecord.sessionSpentUsd');
-    expect(after).toContain('gateRecord.dailySpentUsd');
+    expect(after).toContain('gateRecord.turnCost');
+    expect(after).toContain('gateRecord.sessionSpent');
+    expect(after).toContain('gateRecord.dailySpent');
   });
 });

@@ -40,7 +40,8 @@ export type ComposerGitBranchRowProps = {
 	contextMeter?: ComposerContextMeterState | null;
 	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
 	cost?: {
-		sessionCostCny: number | null;
+		sessionCost: number | null;
+		currency: 'USD' | 'CNY';
 		buckets: { cacheRead: number; input: number; output: number } | null;
 	} | null;
 };
@@ -100,8 +101,9 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 						/>
 					) : null}
 					<ComposerCostPill
-						sessionCostCny={cost?.sessionCostCny ?? null}
-						turnCostCny={null}
+						sessionCost={cost?.sessionCost ?? null}
+						currency={cost?.currency ?? 'USD'}
+						turnCost={null}
 						buckets={cost?.buckets ?? null}
 						t={t}
 					/>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
+import type { PetSettings, PriceCurrency } from '../../../../../../../main/utils/petDesktop/petSettings';
 import type {
   ThreadUsageSummary,
   HourBucket,
@@ -9,10 +9,11 @@ import type {
 /** 用量报表负载（📊 看板数据源，与主进程 PetUsageReportPayload 一致） */
 export type UsageReportPayload = {
   type: 'usage-report';
+  currency: PriceCurrency;
   hours: HourBucket[];
   days: DayBucket[];
-  recent24h: { total: number; tokens: number; turns: number };
-  today: { total: number; tokens: number; turns: number };
+  recent24h: { total: number; tokens: number; turns: number; currency: PriceCurrency };
+  today: { total: number; tokens: number; turns: number; currency: PriceCurrency };
   cacheHitRate: number | null;
 };
 

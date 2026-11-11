@@ -19,6 +19,12 @@ import type {
 import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
+import { CostDashboardPanel } from './cost/CostDashboardPanel';
+import {
+	USAGE_PERIODS,
+	resolveUsagePeriodRange,
+	type UsagePeriod,
+} from '../../../../../../../../shared/ide/usagePeriod';
 import { uncachedInputTokens } from '../../../../../../../../shared/ide/tokenUsage';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -230,7 +236,7 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 	// info 区间指标（小时 rollup + 脏小时回扫的真实查询结果）
 	const [rangeData, setRangeData] = useState<UsageStatsRangeResponse | null>(null);
 	const [loading, setLoading] = useState(false);
-	const [periodDays, setPeriodDays] = useState<1 | 7 | 30>(30);
+	const [period, setPeriod] = useState<UsagePeriod>('month');
 	const [selectDirBeforeEnableHint, setSelectDirBeforeEnableHint] = useState(false);
 
 	const loadSettingsUsage = useCallback(async () => {
@@ -285,21 +291,17 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 			setRangeData(null);
 			return;
 		}
-		const end = startOfLocalDay(new Date());
-		end.setHours(23, 59, 59, 999);
-		const start = new Date(end);
-		start.setDate(start.getDate() - (periodDays - 1));
-		start.setHours(0, 0, 0, 0);
+		const { fromMs, toMs } = resolveUsagePeriodRange(period, new Date());
 		try {
 			const r = (await shell.invoke('usageStats:range', {
-				fromMs: start.getTime(),
-				toMs: end.getTime(),
+				fromMs,
+				toMs,
 			})) as UsageStatsRangeResponse;
 			setRangeData(r);
 		} catch {
 			setRangeData(null);
 		}
-	}, [shell, periodDays]);
+	}, [shell, period]);
 
 	useEffect(() => {
 		void refreshRange();
@@ -464,13 +466,9 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 	// Token 事件列表，缓存避免失败分支每次渲染新建空数组
 	const tokenEvents = useMemo(() => (data?.ok ? data.tokenEvents : []), [data]);
 	const { rangeStart, rangeEnd } = useMemo(() => {
-		const end = startOfLocalDay(new Date());
-		end.setHours(23, 59, 59, 999);
-		const start = new Date(end);
-		start.setDate(start.getDate() - (periodDays - 1));
-		start.setHours(0, 0, 0, 0);
-		return { rangeStart: start, rangeEnd: end };
-	}, [periodDays]);
+		const { fromMs, toMs } = resolveUsagePeriodRange(period, new Date());
+		return { rangeStart: new Date(fromMs), rangeEnd: new Date(toMs) };
+	}, [period]);
 
 	const filteredEvents = useMemo(
 		() => tokenEvents.filter((e) => e.at >= rangeStart.getTime() && e.at <= rangeEnd.getTime()),
@@ -578,7 +576,7 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 
 	useEffect(() => {
 		setUsageTablePage(0);
-	}, [filteredEvents, periodDays]);
+	}, [filteredEvents, period]);
 
 	const usageTablePageCount = Math.max(1, Math.ceil(tableRowsAll.length / USAGE_TABLE_PAGE_SIZE));
 	const effectiveUsageTablePage = Math.min(usageTablePage, usageTablePageCount - 1);
@@ -628,10 +626,31 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 			</section>
 
 			<div className="ref-settings-usage-toolbar">
+				<div className="ref-settings-usage-seg">
+					{USAGE_PERIODS.map((item) => (
+						<button
+							key={item}
+							type="button"
+							className={period === item ? 'is-active' : ''}
+							onClick={() => setPeriod(item)}
+						>
+							{t(`settings.costStats.period.${item}`)}
+						</button>
+					))}
+				</div>
 				<button type="button" className="ref-settings-usage-refresh" onClick={() => void refresh()} disabled={loading}>
 					{t('settings.usage.reload')}
 				</button>
 			</div>
+
+			<CostDashboardPanel
+				period={period}
+				onPeriodChange={setPeriod}
+				showPeriodControl={false}
+				refreshToken={data?.ok ? data.tokenEvents.length : 0}
+				modelEntries={modelEntries}
+				modelProviders={modelProviders}
+			/>
 
 			{cacheMetrics ? (
 				<section className="ref-settings-usage-section" aria-label={t('settings.usage.cacheTitle')}>
@@ -752,18 +771,6 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 				<h2 className="ref-settings-usage-h2">{t('settings.usage.tokensTitle')}</h2>
 				<p className="ref-settings-usage-muted">{t('settings.usage.tokensSubtitle')}</p>
 				<div className="ref-settings-usage-tok-toolbar">
-					<div className="ref-settings-usage-seg">
-						{([1, 7, 30] as const).map((d) => (
-							<button
-								key={d}
-								type="button"
-								className={periodDays === d ? 'is-active' : ''}
-								onClick={() => setPeriodDays(d)}
-							>
-								{d === 1 ? t('settings.usage.period1d') : d === 7 ? t('settings.usage.period7d') : t('settings.usage.period30d')}
-							</button>
-						))}
-					</div>
 					<button type="button" className="ref-settings-usage-csv" onClick={exportCsv}>
 						{t('settings.usage.exportCsv')}
 					</button>

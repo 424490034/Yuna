@@ -15,8 +15,10 @@ import type {
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 import { pushPetSettingsSnapshot } from '../../../petDesktop/petIdeEventBridge';
 import {
+  isPriceCurrency,
   isPriceMarkupMode,
   normalizeModelKey,
+  normalizePriceCurrency,
   normalizeProviderKey,
 } from '../../../../../shared/ide/petPricing';
 
@@ -128,6 +130,7 @@ function pickPricing(patch: Record<string, unknown>): Partial<PetSettings> {
     }
     /** 条目（基础四桶 + 新计价口径） */
     const entry: PetModelPrice = {
+      currency: normalizePriceCurrency(rec.currency),
       providerId,
       modelId,
       crossProvider: rec.crossProvider !== false,
@@ -193,6 +196,34 @@ function pickPricing(patch: Record<string, unknown>): Partial<PetSettings> {
     pricing.push(entry);
   }
   return { pricing };
+}
+
+/** 从补丁中提取全局币种与汇率（只落盘美元兑人民币；反向汇率按倒数折算） */
+function pickPricingCurrency(patch: Record<string, unknown>): Partial<PetSettings> {
+  const out: Partial<PetSettings> = {};
+  if (isPriceCurrency(patch.pricingCurrency)) {
+    out.pricingCurrency = patch.pricingCurrency;
+  }
+  const usdToCny = patch.usdToCny;
+  if (typeof usdToCny === 'number' && Number.isFinite(usdToCny) && usdToCny >= 0) {
+    out.usdToCny = usdToCny;
+    return out;
+  }
+  const cnyToUsd = patch.cnyToUsd;
+  if (typeof cnyToUsd === 'number' && Number.isFinite(cnyToUsd) && cnyToUsd > 0) {
+    out.usdToCny = 1 / cnyToUsd;
+  }
+  return out;
+}
+
+/** 校验币种与汇率约束：使用 CNY 时必须先配置正向汇率 */
+function validateCurrencyConfig(current: PetSettings, patch: Partial<PetSettings>): string | null {
+  const nextCurrency = patch.pricingCurrency ?? current.pricingCurrency;
+  const nextRate = patch.usdToCny ?? current.usdToCny;
+  const nextPricing = patch.pricing ?? current.pricing;
+  const needsRate =
+    nextCurrency === 'CNY' || nextPricing.some((item) => item.currency === 'CNY');
+  return needsRate && !(nextRate > 0) ? 'currency-rate-required' : null;
 }
 
 /** 从补丁中提取宠物形态（whale/orb） */
@@ -271,15 +302,21 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
       ...pickNumbers(patchRaw as Record<string, unknown>),
       ...pickSoundDataUrl(patchRaw as Record<string, unknown>),
       ...pickPricing(patchRaw as Record<string, unknown>),
+      ...pickPricingCurrency(patchRaw as Record<string, unknown>),
       ...pickPeakConfig(patchRaw as Record<string, unknown>),
     };
     if (Object.keys(patch).length === 0) {
       return { ok: false, error: 'no-valid-fields' };
     }
-    getPetSettingsStore().updateSettings(patch);
+    const store = getPetSettingsStore();
+    const configError = validateCurrencyConfig(store.getSettings(), patch);
+    if (configError) {
+      return { ok: false, error: configError };
+    }
+    store.updateSettings(patch);
     // info 写入成功后把最新快照推送桌宠窗口（即时生效：音量/气泡/尺寸/行为等）
     pushPetSettingsSnapshot();
-    return { ok: true, settings: getPetSettingsStore().buildSnapshot() };
+    return { ok: true, settings: store.buildSnapshot() };
   }
 
   return { ok: false, error: 'invalid-action' };

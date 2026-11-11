@@ -25,9 +25,9 @@ describe('子代理成本闸接线（轮前判定共享父线程门）', () => {
     const block = chatServiceSource.slice(gateStart, gateEnd);
     // info 预算读取与启用门（两档均 0=不限时零开销直通，缺省 bit-identical）
     expect(block).toContain('const subGateBudgets = resolveCostGateBudgets();');
-    expect(block).toContain('subGateBudgets.sessionBudgetUsd > 0 || subGateBudgets.dailyBudgetUsd > 0');
+    expect(block).toContain('subGateBudgets.sessionBudget > 0 || subGateBudgets.dailyBudget > 0');
     // info 复用父线程既有门判定（同累计器，预算耗尽子代理轮拒付）
-    expect(block).toContain('costGateStore.judge(threadId, subGateBudgets');
+    expect(block).toContain('costGateStore.judge(');
     // info 拒付收口与任务失败同形态：落终态 + 宿主窗口通知
     expect(block).toContain("finish(task.id, 'failed', subGateText)");
     expect(block).toContain('onBackgroundTaskDone?.(');
@@ -53,12 +53,12 @@ describe('子代理成本闸接线（轮末收口按父线程归集）', () => {
     // info 归集父线程：recordTurn 直接使用闭包父 threadId（不新增线程键）
     expect(block).toContain('costGateStore.recordTurn({');
     expect(block).toContain('threadId,');
-    expect(block).toContain('prices: resolveModelPrices()');
+    expect(block).toContain('...resolveCostGatePricing(),');
     // info 观测：子代理入账发射（error_classified 复用 + action 区分 subagent）
     expect(block).toContain("action: 'subagent-record'");
-    expect(block).toContain('subGateRecord.turnCostUsd');
-    expect(block).toContain('subGateRecord.sessionSpentUsd');
-    expect(block).toContain('subGateRecord.dailySpentUsd');
+    expect(block).toContain('subGateRecord.turnCost');
+    expect(block).toContain('subGateRecord.sessionSpent');
+    expect(block).toContain('subGateRecord.dailySpent');
   });
 
   it('totalUsage 不可用时回退步级累计用量（sumStepGateUsage 兜底，防已消耗 token 被吞）', () => {

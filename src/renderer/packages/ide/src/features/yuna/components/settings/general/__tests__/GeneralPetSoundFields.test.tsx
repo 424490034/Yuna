@@ -44,6 +44,8 @@ const makeSettings = (
   launchWithIde: false,
   costEnabled: true,
   pricing: [],
+  pricingCurrency: 'USD',
+  usdToCny: 6.6693,
   peakMode: 'off',
   peakMultiplier: 1,
   peakHours: [],

@@ -7,6 +7,7 @@ import {
 	normalizeCapabilitySettings,
 	type CapabilitySettings,
 } from '../../../../../../../shared/ide/capabilitySettings';
+import { isPriceCurrency } from '../../../../../../../shared/ide/petPricing';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import {
 	coerceDefaultModel,
@@ -75,10 +76,20 @@ function sanitizeCostGate(raw: unknown): AgentCostGateSettings | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
 		return undefined;
 	}
-	const section = raw as { sessionBudgetUsd?: unknown; dailyBudgetUsd?: unknown };
+	const section = raw as {
+		currency?: unknown;
+		sessionBudget?: unknown;
+		dailyBudget?: unknown;
+		sessionBudgetUsd?: unknown;
+		dailyBudgetUsd?: unknown;
+	};
 	const toBudget = (v: unknown): number | undefined =>
 		typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
-	return { sessionBudgetUsd: toBudget(section.sessionBudgetUsd), dailyBudgetUsd: toBudget(section.dailyBudgetUsd) };
+	return {
+		currency: isPriceCurrency(section.currency) ? section.currency : 'USD',
+		sessionBudget: toBudget(section.sessionBudget ?? section.sessionBudgetUsd),
+		dailyBudget: toBudget(section.dailyBudget ?? section.dailyBudgetUsd),
+	};
 }
 
 /** blob 外置分区宽松归一（非法形状回落关闭 + 缺省 TTL，与主进程 parseBlobDomain 同语义） */

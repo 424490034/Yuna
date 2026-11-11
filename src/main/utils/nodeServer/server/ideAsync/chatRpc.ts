@@ -344,6 +344,7 @@ import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSes
 import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
+import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
@@ -9135,6 +9136,31 @@ async function dispatchChatRpcAction(
         exact: range.exact,
         dirtyHours: range.dirtyHoursInRange,
       };
+    }
+    // info 消耗统计视图（按全局币种聚合区间费用；只读，不写回用量事件）
+    case 'usageStats:costDashboard': {
+      const setting = readIdeUsageStatsSetting();
+      if (!setting.enabled) {
+        return { ok: false, reason: 'disabled' };
+      }
+      if (!setting.dataDir.trim()) {
+        return { ok: false, reason: 'no-directory' };
+      }
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : Number.NaN;
+      const toMs = typeof payload.toMs === 'number' ? payload.toMs : Number.NaN;
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
+        return { ok: false, error: 'invalid-range' };
+      }
+      const settings = getPetSettingsStore().getSettings();
+      const dashboard = buildCostDashboard({
+        events: readIdeUsageEvents(),
+        fromMs,
+        toMs,
+        pricing: settings.pricing,
+        ctx: buildPeakContext(settings),
+      });
+      return { ok: true, ...dashboard };
     }
     // info 逐会话缓存效果指标（核对 90-95% 命中率：hitRate=cacheRead/input）
     case 'usageStats:threadMetrics': {

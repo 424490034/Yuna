@@ -34,6 +34,8 @@ const FALLBACK_SETTINGS: PetSettings = {
   launchWithIde: false,
   costEnabled: true,
   pricing: [],
+  pricingCurrency: 'USD',
+  usdToCny: 6.6693,
   peakMode: 'multiplier',
   peakMultiplier: 2,
   peakHours: [

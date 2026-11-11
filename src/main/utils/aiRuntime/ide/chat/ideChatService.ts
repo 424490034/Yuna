@@ -837,12 +837,18 @@ import {
   STRATEGY_OBSERVE_TURN_STARTED,
 } from '../../core/strategy-events/eventTypes';
 import { evaluateCompactionTrigger } from './yunaCompactionTriggers';
-// info 成本闸（X3/X4）：会话/单日两档美元预算的轮前判定与轮末收口累计（纯核心与有态宿主在 costGateCore）
+// info 成本闸（X3/X4）：会话/单日两档预算（全局币种）的轮前判定与轮末收口累计（纯核心与有态宿主在 costGateCore）
 import {
+  convertCostGateBudgets,
   createCostGateStore,
-  formatUsd,
+  formatMoney,
+  normalizeBudget,
   type CostGateBudgets,
 } from './costGateCore';
+import { buildPeakContext, type PeakPricingContext } from '../../../petDesktop/petUsageCost';
+import type { PetModelPrice } from '../../../petDesktop/petSettings';
+import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
+import { isPriceCurrency } from '../../../../../shared/ide/petPricing';
 // info 成本闸子代理联动：子代理轮前判定复用父线程门、轮末用量按父线程 id 归集（纯核心在 subAgentCostGateCore）
 import {
   buildSubagentGateRefusalText,
@@ -885,7 +891,6 @@ import {
   recordTurnUsage,
   writeRuntimeDebugBundle,
 } from './runtimeObservabilityHost';
-import type { ModelPrice } from '../stats/costAttributionCore';
 import {
   normalizePlanDraft,
   normalizePlanQuestionArgs,
@@ -4177,50 +4182,12 @@ export function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
-/**
- * 读取模型单价表（设置域 `agent.modelPrices`，单位：每百万 token 金额）
- * 导出供团队编排器成本闸收口复用（同源计价链）
- *
- * @returns 模型 id → 单价；非法条目忽略
- */
-export function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
-  const raw = readAgentSettingsSnapshot().modelPrices;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {};
-  }
-  const prices: Record<string, ModelPrice> = {};
-  for (const [modelId, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      continue;
-    }
-    const entry = value as Record<string, unknown>;
-    const input = Number(entry.inputPerMillion);
-    const output = Number(entry.outputPerMillion);
-    if (!Number.isFinite(input) || !Number.isFinite(output)) {
-      continue;
-    }
-    const cacheRead = Number(entry.cacheReadPerMillion);
-    const cacheWrite = Number(entry.cacheWritePerMillion);
-    prices[modelId] = {
-      inputPerMillion: input,
-      outputPerMillion: output,
-      ...(Number.isFinite(cacheRead) ? { cacheReadPerMillion: cacheRead } : {}),
-      ...(Number.isFinite(cacheWrite) ? { cacheWritePerMillion: cacheWrite } : {}),
-    };
-  }
-  return prices;
-}
-
-/** 预算数值归一（非有限/非正值归 0=不限，配置异常不误杀正常轮次） */
-function normalizeBudgetUsd(raw: unknown): number {
-  const value = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
 
 /**
- * 读取成本闸两档预算（设置域 `agent.costGate.sessionBudgetUsd` / `dailyBudgetUsd`，单位美元）
+ * 读取成本闸两档预算（设置域 `agent.costGate`，金额按全局币种记账）
  *
- * 口径：0=不限；每轮读取，设置改动即时生效（X5 设置域接入后无需再改本读取链）
+ * 口径：0=不限；存量 `sessionBudgetUsd` / `dailyBudgetUsd` 按美元迁移；
+ * 读取后按当前全局币种与汇率换算，保证预算与展示同币种。
  *
  * @returns 两档预算
  */
@@ -4230,10 +4197,23 @@ export function resolveCostGateBudgets(): CostGateBudgets {
     raw && typeof raw === 'object' && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
-  return {
-    sessionBudgetUsd: normalizeBudgetUsd(section.sessionBudgetUsd),
-    dailyBudgetUsd: normalizeBudgetUsd(section.dailyBudgetUsd),
+  const storedCurrency = isPriceCurrency(section.currency) ? section.currency : 'USD';
+  const petSettings = getPetSettingsStore().getSettings();
+  const budgets: CostGateBudgets = {
+    currency: storedCurrency,
+    sessionBudget: normalizeBudget(section.sessionBudget ?? section.sessionBudgetUsd),
+    dailyBudget: normalizeBudget(section.dailyBudget ?? section.dailyBudgetUsd),
   };
+  return convertCostGateBudgets(budgets, petSettings.pricingCurrency, petSettings.usdToCny);
+}
+
+/** 读取成本闸计价上下文（设置价目 + 全局币种/峰谷） */
+export function resolveCostGatePricing(): {
+  pricing: PetModelPrice[];
+  ctx: PeakPricingContext;
+} {
+  const settings = getPetSettingsStore().getSettings();
+  return { pricing: settings.pricing, ctx: buildPeakContext(settings) };
 }
 
 /**
@@ -10860,7 +10840,7 @@ export async function buildIdeToolSet(
               const subGateBudgets = resolveCostGateBudgets();
               // info 两档均未配置时零开销直通（缺省 bit-identical）
               const subGateArmed =
-                subGateBudgets.sessionBudgetUsd > 0 || subGateBudgets.dailyBudgetUsd > 0;
+                subGateBudgets.sessionBudget > 0 || subGateBudgets.dailyBudget > 0;
               // info 收口上下文回写：catch 补账据此读取本轮门状态与计价维度
               subGateArmedRound = subGateArmed;
               subGateModelIdRound = resolution.config.modelId;
@@ -10868,13 +10848,18 @@ export async function buildIdeToolSet(
               subGateProviderKeyRound = resolution.config.providerKey;
               // info 成本闸轮前判定（子代理轮共享父线程门）：预算耗尽即拒付本轮子代理轮
               if (subGateArmed) {
-                const subGateRefusal = costGateStore.judge(threadId, subGateBudgets, Date.now());
+                const subGateRefusal = costGateStore.judge(
+                  threadId,
+                  subGateBudgets,
+                  Date.now(),
+                  resolveCostGatePricing().ctx.usdToCny,
+                );
                 if (subGateRefusal) {
                   subTimeoutManager.stop();
                   // info 拒付文案：说明父会话共享预算耗尽（任务失败结果与观测透出共用）
                   const subGateText = buildSubagentGateRefusalText(subGateRefusal);
                   aiLogger.warn(
-                    `[ide-agent:sub] 成本闸拒付: thread=${threadId} taskId=${task.id} scope=${subGateRefusal.scope} spent=${subGateRefusal.spentUsd} budget=${subGateRefusal.budgetUsd}`,
+                    `[ide-agent:sub] 成本闸拒付: thread=${threadId} taskId=${task.id} scope=${subGateRefusal.scope} spent=${subGateRefusal.spent}${subGateRefusal.currency} budget=${subGateRefusal.budget}${subGateRefusal.currency}`,
                   );
                   // info 观测：子代理轮拦截发生（error_classified 复用 + action 区分 subagent）
                   emitObserve(
@@ -11804,7 +11789,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                   });
                   // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
                   if (subGateArmed) {
@@ -11812,7 +11797,7 @@ export async function buildIdeToolSet(
                       threadId,
                       modelId: resolution.config.modelId,
                       usage: subGateUsage,
-                      prices: resolveModelPrices(),
+                      ...resolveCostGatePricing(),
                       nowMs: Date.now(),
                     });
                     // info 已入账标记：防同轮后续 catch 路径补账双计
@@ -11827,7 +11812,7 @@ export async function buildIdeToolSet(
                         truncated: false,
                         transport: resolution.config.vendorId,
                         cont: false,
-                        reason: `子代理轮成本 ${formatUsd(subGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subGateRecord.dailySpentUsd)}`,
+                        reason: `子代理轮成本 ${formatMoney(subGateRecord.turnCost, subGateRecord.currency)}，会话累计 ${formatMoney(subGateRecord.sessionSpent, subGateRecord.currency)}，单日累计 ${formatMoney(subGateRecord.dailySpent, subGateRecord.currency)}`,
                       },
                       { threadId },
                     );
@@ -12001,7 +11986,7 @@ export async function buildIdeToolSet(
                     threadId,
                     modelId: subGateModelIdRound,
                     usage: subErrGateUsage,
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                     nowMs: Date.now(),
                   });
                   // info 遥测 + 归因：失败/中止轮已消耗用量照常入账（purpose=subagent，按父线程归集）
@@ -12027,7 +12012,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subErrGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
-                    prices: resolveModelPrices(),
+                    ...resolveCostGatePricing(),
                   });
                   // info 观测：子代理失败/中止轮入账发射（error_classified 复用 + action 区分）
                   emitObserve(
@@ -12039,7 +12024,7 @@ export async function buildIdeToolSet(
                       truncated: false,
                       transport: subGateVendorIdRound ?? 'unknown',
                       cont: false,
-                      reason: `子代理失败/中止轮成本 ${formatUsd(subErrGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subErrGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subErrGateRecord.dailySpentUsd)}`,
+                      reason: `子代理失败/中止轮成本 ${formatMoney(subErrGateRecord.turnCost, subErrGateRecord.currency)}，会话累计 ${formatMoney(subErrGateRecord.sessionSpent, subErrGateRecord.currency)}，单日累计 ${formatMoney(subErrGateRecord.dailySpent, subErrGateRecord.currency)}`,
                     },
                     { threadId },
                   );
@@ -17197,17 +17182,22 @@ export async function runIdeChatTurn(
     return;
   }
 
-  // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档美元预算，0=不限
+  // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档预算（全局币种），0=不限
   const costGateBudgets = resolveCostGateBudgets();
   // info 两档均未配置时零开销直通（bit-identical）：判定、观测事件、收口累计全部跳过
   const costGateArmed =
-    costGateBudgets.sessionBudgetUsd > 0 || costGateBudgets.dailyBudgetUsd > 0;
+    costGateBudgets.sessionBudget > 0 || costGateBudgets.dailyBudget > 0;
   // info 成本闸轮前判定（X3）：会话/单日预算耗尽即拒付本轮（与网关冷却门同形态收口）
   if (costGateArmed) {
-    const costGateRefusal = costGateStore.judge(threadId, costGateBudgets, Date.now());
+    const costGateRefusal = costGateStore.judge(
+      threadId,
+      costGateBudgets,
+      Date.now(),
+      resolveCostGatePricing().ctx.usdToCny,
+    );
     if (costGateRefusal) {
       aiLogger.warn(
-        `[ide-agent] 成本闸拒付: thread=${threadId} scope=${costGateRefusal.scope} spent=${costGateRefusal.spentUsd} budget=${costGateRefusal.budgetUsd}`,
+        `[ide-agent] 成本闸拒付: thread=${threadId} scope=${costGateRefusal.scope} spent=${costGateRefusal.spent}${costGateRefusal.currency} budget=${costGateRefusal.budget}${costGateRefusal.currency}`,
       );
       // info 观测：拦截发生（无 cost 专属观测类型，按既有先例复用 error_classified + phase/action 区分）
       emitObserve(
@@ -17470,7 +17460,7 @@ export async function runIdeChatTurn(
           threadId,
           modelId: resolution.config.modelId,
           usage: errGateUsage,
-          prices: resolveModelPrices(),
+          ...resolveCostGatePricing(),
           nowMs: Date.now(),
         });
         // info 观测：失败/中止轮入账发射（error_classified 复用 + action 区分，快照透出两档累计）
@@ -17483,7 +17473,7 @@ export async function runIdeChatTurn(
             truncated: false,
             transport: resolution.config.vendorId,
             cont: false,
-            reason: `失败/中止轮成本 ${formatUsd(errGateRecord.turnCostUsd)}，会话累计 ${formatUsd(errGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(errGateRecord.dailySpentUsd)}`,
+            reason: `失败/中止轮成本 ${formatMoney(errGateRecord.turnCost, errGateRecord.currency)}，会话累计 ${formatMoney(errGateRecord.sessionSpent, errGateRecord.currency)}，单日累计 ${formatMoney(errGateRecord.dailySpent, errGateRecord.currency)}`,
           },
           { threadId },
         );
@@ -21378,7 +21368,7 @@ export async function runIdeChatTurn(
           cacheWriteTokens: usage.cacheWriteTokens,
         },
         purpose: 'turn',
-        prices: resolveModelPrices(),
+        ...resolveCostGatePricing(),
         durationMs: Date.now() - turnStartedAt,
       });
       turnCost = attribution.total.cost;
@@ -21393,7 +21383,7 @@ export async function runIdeChatTurn(
             cacheReadTokens: usage.cacheReadTokens,
             cacheWriteTokens: usage.cacheWriteTokens,
           },
-          prices: resolveModelPrices(),
+          ...resolveCostGatePricing(),
           nowMs: Date.now(),
         });
         // info 观测：逐轮成本累计（复用 error_classified + phase/action 区分，快照透出两档累计）
@@ -21406,7 +21396,7 @@ export async function runIdeChatTurn(
             truncated: false,
             transport: resolution.config.vendorId,
             cont: false,
-            reason: `本轮成本 ${formatUsd(gateRecord.turnCostUsd)}，会话累计 ${formatUsd(gateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(gateRecord.dailySpentUsd)}`,
+            reason: `本轮成本 ${formatMoney(gateRecord.turnCost, gateRecord.currency)}，会话累计 ${formatMoney(gateRecord.sessionSpent, gateRecord.currency)}，单日累计 ${formatMoney(gateRecord.dailySpent, gateRecord.currency)}`,
           },
           { threadId },
         );
