@@ -5046,7 +5046,7 @@ function dispatchTurn(
   // info 必须在轮次开始时判定并固定：轮内折入（prepareStep / 停止边界）会往历史追加 asyncJob
   // info user 消息，那是「轮中追加的结果」而非本轮的发起消息；若在收尾时回看历史会把
   // info 用户自己那一轮误判为投递轮（用户提问被标成系统通知）。
-  const turnStartedByDelivery = isAsyncResultTurnMessage(history);
+  const turnStartedByDelivery = isAsyncResultTurnMessage(modelHistory);
 
   // info 轮次 usage 锚捕获（onUsageAnchor 回调写入；onFinish 落库 assistant 消息时挂载）
   let turnUsageAnchor: {
