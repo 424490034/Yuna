@@ -3854,6 +3854,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.asyncJobs.collapse': '收起输出尾',
   'agent.asyncJobs.cancel': '取消任务',
   'agent.asyncJobs.cancelling': '取消中',
+  'agent.asyncJobs.cancelUnsupported': '该后台作业不支持取消',
+  'agent.asyncJobs.cancelFailed': '取消失败',
   'agent.asyncJobs.refresh': '刷新',
   'agent.asyncJobs.loading': '加载中',
   'agent.asyncJobs.empty': '暂无后台任务',

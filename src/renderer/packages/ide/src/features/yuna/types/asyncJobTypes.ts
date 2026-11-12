@@ -49,6 +49,10 @@ export interface AsyncJobRpcResponse {
   ok: boolean;
   /** 是否已取消 */
   cancelled?: boolean;
+  /** 是否属于当前不支持的操作 */
+  unsupported?: boolean;
+  /** 操作说明 */
+  message?: string;
   /** 任务快照 */
   jobs?: AsyncJobSnapshot[];
   /** 失败原因 */

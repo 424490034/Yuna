@@ -1,7 +1,8 @@
-/** useAsyncJobs — 后台任务快照轮询与取消状态。 */
+/** useAsyncJobs — 后台任务快照轮询、取消状态与操作提示。 */
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAsyncJobSnapshot, useCancelAsyncJob } from '../apis/asyncJobs';
+import { useI18n } from '../i18n';
 import type { AsyncJobSnapshot } from '../types/asyncJobTypes';
 
 /** 快照轮询间隔（毫秒） */
@@ -9,12 +10,15 @@ const REFRESH_INTERVAL_MS = 2500;
 
 /** 后台任务快照 hook（active=false 时不轮询） */
 export function useAsyncJobs(active: boolean) {
+  const { t } = useI18n();
   /** 任务快照列表 */
   const [jobs, setJobs] = useState<AsyncJobSnapshot[]>([]);
   /** 是否正在加载 */
   const [loading, setLoading] = useState(false);
   /** 错误文案 */
   const [error, setError] = useState<string | null>(null);
+  /** 操作提示（取消不支持等） */
+  const [notice, setNotice] = useState<string | null>(null);
   /** 取消中的任务 id */
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   /** 快照请求器 */
@@ -27,6 +31,7 @@ export function useAsyncJobs(active: boolean) {
     async (showLoading = false) => {
       if (showLoading) {
         setLoading(true);
+        setNotice(null);
       }
       try {
         const response = await snapshotRequest({ data: { action: 'snapshot' } });
@@ -50,18 +55,30 @@ export function useAsyncJobs(active: boolean) {
     [snapshotRequest],
   );
 
-  /** 取消任务并刷新列表 */
+  /** 取消任务并刷新列表；worker 作业返回不支持提示 */
   const cancel = useCallback(
     async (jobId: string) => {
       setBusyJobId(jobId);
+      setNotice(null);
       try {
-        await cancelRequest({ data: { action: 'cancel', jobId } });
+        const response = await cancelRequest({ data: { action: 'cancel', jobId } });
+        const data = response?.data;
+        if (data?.unsupported) {
+          setNotice(t('agent.asyncJobs.cancelUnsupported'));
+          return;
+        }
+        if (data?.ok === false) {
+          setNotice(data.error ?? t('agent.asyncJobs.cancelFailed'));
+          return;
+        }
         await refresh(false);
+      } catch {
+        setNotice(t('agent.asyncJobs.cancelFailed'));
       } finally {
         setBusyJobId(null);
       }
     },
-    [cancelRequest, refresh],
+    [cancelRequest, refresh, t],
   );
 
   useEffect(() => {
@@ -82,5 +99,5 @@ export function useAsyncJobs(active: boolean) {
     };
   }, [active, refresh]);
 
-  return { jobs, loading, error, busyJobId, refresh, cancel };
+  return { jobs, loading, error, notice, busyJobId, refresh, cancel };
 }

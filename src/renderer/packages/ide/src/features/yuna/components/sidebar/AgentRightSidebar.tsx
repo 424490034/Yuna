@@ -119,12 +119,15 @@ export function RightSidebarTabs({
 	openView,
 	closeSidebar,
 	extraActions,
+	hideClose,
 }: {
 	t: TFunction;
 	hasPlan: boolean;
 	openView: (view: AgentRightSidebarView) => void;
 	closeSidebar: () => void;
 	extraActions?: ReactNode;
+	/** 隐藏内置关闭按钮（关闭入口由面板操作区承载时使用） */
+	hideClose?: boolean;
 }) {
 	return (
 		<div className="ref-right-icon-tabs" aria-label={t('app.rightSidebarViews')}>
@@ -140,15 +143,17 @@ export function RightSidebarTabs({
 				</button>
 			) : null}
 			{extraActions}
-			<button
-				type="button"
-				aria-label={t('common.close')}
-				title={t('common.close')}
-				className="ref-right-icon-tab"
-				onClick={closeSidebar}
-			>
-				<IconCloseSmall />
-			</button>
+			{hideClose ? null : (
+				<button
+					type="button"
+					aria-label={t('common.close')}
+					title={t('common.close')}
+					className="ref-right-icon-tab"
+					onClick={closeSidebar}
+				>
+					<IconCloseSmall />
+				</button>
+			)}
 		</div>
 	);
 }
@@ -733,13 +738,16 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 		// info 收起时卸载面板，停止轮询与事件订阅
 		content = open ? (
 			<div className="ref-async-jobs-shell">
-				<RightSidebarTabs
-					t={t}
-					hasPlan={hasAgentPlanSidebarContent}
-					openView={openView}
-					closeSidebar={closeSidebar}
-				/>
-				<AsyncJobsPanel />
+				{hasAgentPlanSidebarContent ? (
+					<RightSidebarTabs
+						t={t}
+						hasPlan
+						openView={openView}
+						closeSidebar={closeSidebar}
+						hideClose
+					/>
+				) : null}
+				<AsyncJobsPanel onClose={closeSidebar} />
 			</div>
 		) : null;
 	} else if (view === 'team') {

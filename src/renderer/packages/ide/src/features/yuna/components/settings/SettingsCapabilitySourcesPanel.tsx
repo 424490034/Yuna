@@ -1,7 +1,7 @@
 /**
  * 能力源面板：按来源列出规则/技能/钩子/MCP/命令，并支持整源启停。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Switch } from 'antd';
 import type { AgentCustomization } from '../../types/agentSettingsTypes';
 import {
@@ -39,11 +39,32 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 	const { data, loading, error, call } = useEcosystemRpc();
 	const [actionError, setActionError] = useState<string | null>(null);
 
-	/** 加载能力源快照 */
+	/** 当前覆盖表 */
+	const overrides = useMemo(
+		() => normalizeCapabilitySourceOverrides(value.capabilitySourceOverrides),
+		[value.capabilitySourceOverrides],
+	);
+
+	/** 覆盖表版本键：仅在启停实际变化时触发快照重拉 */
+	const overridesKey = useMemo(
+		() =>
+			CAPABILITY_SOURCE_IDS.map(
+				(source) => `${source}:${isCapabilitySourceEnabled(overrides, source) ? 1 : 0}`,
+			).join('|'),
+		[overrides],
+	);
+
+	/** 最新覆盖表（重拉时读取，避免以覆盖表对象作为回调依赖） */
+	const overridesRef = useRef(overrides);
+	overridesRef.current = overrides;
+
+	/** 加载能力源快照（带上当前覆盖表，启停后立即按新状态取数） */
 	const refresh = useCallback(async () => {
 		setActionError(null);
 		try {
-			const response = await call('getState');
+			const response = await call('getState', {
+				capabilitySourceOverrides: overridesRef.current,
+			});
 			if (response.ok === false) {
 				setActionError(response.error ?? t('settings.capabilities.failed', { reason: '' }));
 			}
@@ -58,13 +79,7 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 
 	useEffect(() => {
 		void refresh();
-	}, [refresh]);
-
-	/** 当前覆盖表 */
-	const overrides = useMemo(
-		() => normalizeCapabilitySourceOverrides(value.capabilitySourceOverrides),
-		[value.capabilitySourceOverrides],
-	);
+	}, [refresh, overridesKey]);
 
 	/** 每个来源的条目（RPC 已按覆盖表过滤掉禁用来源） */
 	const groups = useMemo<CapabilitySourceGroup[]>(

@@ -448,6 +448,8 @@ import {
 } from './ideAsyncJobs';
 // info worker 后台作业结果投递（async-result 帧 → 会话消息流）
 import { deliverKernelAsyncResult } from './ideKernelAsyncResult';
+// info worker 后台作业登记（async-result 帧 → 后台任务面板可查询快照）
+import { recordWorkerAsyncJobResult } from './workerAsyncJobRegistry';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -14875,6 +14877,8 @@ function ensureKernelAsyncResultWired(): void {
   }
   kernelAsyncResultWired = true;
   getIdeToolWorkerClient().onAsyncResult((frame) => {
+    // info 先登记快照再投递：线程已删除时投递会被丢弃，但面板仍可查询该作业
+    recordWorkerAsyncJobResult(frame);
     void deliverKernelAsyncResult(frame).catch((error: unknown) => {
       aiLogger.warn(`[ide-agent] 后台作业结果投递失败: ${String(error)}`);
     });
