@@ -96,6 +96,9 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	job_status: true,
 	// info 交互与流程面
 	TodoWrite: true,
+	// info 上下文段管理：笔记读写与新上下文段常驻顶层，避免切段能力被设备面隐藏
+	context_notes: true,
+	new_context: true,
 	begin_outcome: true,
 	request_user_input: true,
 	plan_submit_draft: true,

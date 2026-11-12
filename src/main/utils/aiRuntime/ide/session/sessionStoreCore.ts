@@ -8,10 +8,18 @@ import {
   type BranchSummaryEntry,
   type BudgetTrimEntry,
   type CompactionEntry,
+  type CustomEntry,
   type CustomMessageEntry,
   type MessageEntry,
+  type ResetBoundaryEntry,
   type SessionEntry,
+  inferLeaf,
 } from './sessionEntriesCore';
+import {
+  type ContextNotesPayload,
+  CONTEXT_NOTES_TYPE,
+  resolveCurrentSegmentId,
+} from './contextNotesCore';
 import { refBlocksFromParts, type MessageContentBlock } from './sessionMessageBlocksCore';
 import {
   appendEntriesGuarded,
@@ -595,6 +603,116 @@ export async function appendBranchEntry(input: {
       cacheThreadSessionEntries(input.threadId, await readSessionEntries(file));
     }
     return { id: entry.id, parentId: input.fromEntryId, ok: result.ok };
+  }
+  return fallback;
+}
+
+/**
+ * 追加分支笔记条目：custom 载荷记录正文与写入时上下文段，parentId 缺省取当前分支叶。
+ * @param input 存储根、线程元数据、线程 id、笔记正文
+ * @returns 新条目 id、父条目 id、所属段 id 与写入结果
+ */
+export async function appendContextNotesEntry(input: {
+  /** 会话存储根 */
+  root: string;
+  /** 线程元数据 */
+  meta: SessionThreadMeta;
+  /** 线程 id */
+  threadId: string;
+  /** 笔记正文 */
+  text: string;
+  /** 显式父条目 id（缺省取当前分支叶） */
+  parentId?: string | null;
+  /** 时间戳注入（测试用） */
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; segmentId: string; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  let fallback: { id: string; parentId: string | null; segmentId: string; ok: boolean } = {
+    id: '',
+    parentId: null,
+    segmentId: '',
+    ok: false,
+  };
+  // info 追加冲突时重读一次，避免父节点漂移到其他分支
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, snapshot } = await readEntriesWithSize(file);
+    const parentId = input.parentId ?? inferLeaf(entries) ?? null;
+    const segmentId = resolveCurrentSegmentId(entries);
+    const data: ContextNotesPayload = {
+      type: CONTEXT_NOTES_TYPE,
+      version: 1,
+      text: input.text,
+      segmentId,
+    };
+    const entry: CustomEntry = {
+      id: makeEntryId('note'),
+      parentId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'custom',
+      data,
+    };
+    fallback = { id: entry.id, parentId, segmentId, ok: false };
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（context_notes）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
+    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    return { id: entry.id, parentId, segmentId, ok: result.ok };
+  }
+  return fallback;
+}
+
+/**
+ * 追加新上下文段边界：先写旧段归档摘要（branch_summary），再写 reset_boundary。
+ * 后续消息挂到 reset_boundary 之后，重新读取时旧段被边界遮蔽，归档摘要仍留在全量记录中。
+ * @param input 存储根、线程元数据、线程 id、归档摘要
+ * @returns 归档条目 id、边界条目 id 与写入结果
+ */
+export async function appendNewContextBoundary(input: {
+  /** 会话存储根 */
+  root: string;
+  /** 线程元数据 */
+  meta: SessionThreadMeta;
+  /** 线程 id */
+  threadId: string;
+  /** 旧段归档摘要 */
+  summary: string;
+  /** 时间戳注入（测试用） */
+  now?: () => number;
+}): Promise<{ branchEntryId: string; resetEntryId: string; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  let fallback = { branchEntryId: '', resetEntryId: '', ok: false };
+  // info 两条边界条目一次受控追加，防止只写入摘要或只写入边界的半完成状态
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, snapshot } = await readEntriesWithSize(file);
+    const stamp = input.now ? input.now() : Date.now();
+    const parentId = entries.length > 0 ? entries[entries.length - 1].id : null;
+    const branch: BranchSummaryEntry = {
+      id: makeEntryId('br'),
+      parentId,
+      timestamp: stamp,
+      kind: 'branch_summary',
+      summary: input.summary,
+    };
+    const reset: ResetBoundaryEntry = {
+      id: makeEntryId('rb'),
+      parentId: branch.id,
+      timestamp: stamp + 1,
+      kind: 'reset_boundary',
+    };
+    fallback = { branchEntryId: branch.id, resetEntryId: reset.id, ok: false };
+    const result = await appendEntriesGuarded({ file, entries: [branch, reset], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（reset_boundary）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
+    cacheThreadSessionEntries(input.threadId, [...entries, branch, reset]);
+    return { branchEntryId: branch.id, resetEntryId: reset.id, ok: result.ok };
   }
   return fallback;
 }

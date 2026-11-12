@@ -139,6 +139,15 @@ import {
   registerRewindHandler,
   type RewindResult,
 } from '../../../aiRuntime/ide/chat/rewindHost';
+// info 会话笔记与新上下文段宿主接入（工具层经桥接回调落库）
+import {
+  buildContextSegmentArchive,
+  registerContextNotesHost,
+} from '../../../aiRuntime/ide/chat/contextNotesHost';
+import {
+  MAX_CONTEXT_NOTES_BYTES,
+  readContextNotes,
+} from '../../../aiRuntime/ide/session/contextNotesCore';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
   buildInterruptedTurnRestorePlan,
@@ -249,7 +258,9 @@ import {
   appendBranchEntry,
   appendBudgetTrimEntry,
   appendCompactionEntry,
+  appendContextNotesEntry,
   appendMessageEntry,
+  appendNewContextBoundary,
   appendRewindRemounts,
   cacheThreadSessionEntries,
   getCachedSessionEntries,
@@ -2142,12 +2153,107 @@ async function loadThreadTranscriptMessages(
 // info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
 let historyProviderWired = false;
 
+// info 待切段线程集合：new_context 受理后，轮末统一切段并清空快照消息
+const pendingNewContextThreads = new Set<string>();
+
+/**
+ * 轮末结算新上下文段：同步清空内存快照，异步补写旧段消息并追加归档摘要与 reset_boundary。
+ * @param threadId 线程 id
+ */
+function settleNewContextAtTurnEnd(threadId: string): void {
+  if (!pendingNewContextThreads.delete(threadId)) {
+    return;
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  const messages = readSnapshot().messages[threadId] ?? [];
+  if (messages.length === 0) {
+    return;
+  }
+  const summary = buildContextSegmentArchive(messages);
+  // info 先同步清空快照，保证续跑/下一轮立即从新段读取；旧段消息在入队任务里补写 JSONL
+  const next = readSnapshot();
+  next.messages[threadId] = [];
+  const target = next.threads.find((thread) => thread.id === threadId);
+  if (target) {
+    target.updatedAt = Date.now();
+    target.previewCount = 0;
+  }
+  writeSnapshot(next);
+  if (!summary) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, async () => {
+    await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages });
+    const boundary = await appendNewContextBoundary({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      summary,
+    });
+    if (!boundary.ok) {
+      aiLogger.warn(`[ideChat] 新上下文段边界写入失败: thread=${threadId}`);
+    }
+  });
+}
+
+/** 注册会话笔记宿主：读写笔记与受理新上下文段请求（存储层 RPC 入口一次接入） */
+function registerContextNotesStoreHost(): void {
+  registerContextNotesHost({
+    read: async ({ threadId }) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return { ok: false, error: 'session-unavailable' };
+      }
+      const file = sessionFilePath({
+        root: ctx.root,
+        workspaceKey: ctx.meta.workspaceKey,
+        threadId,
+      });
+      const entries = await readSessionEntries(file);
+      return { ok: true, view: readContextNotes(entries) };
+    },
+    write: async ({ threadId, text }) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return { ok: false, error: 'session-unavailable' };
+      }
+      if (Buffer.byteLength(text, 'utf8') > MAX_CONTEXT_NOTES_BYTES) {
+        return { ok: false, error: 'context-notes-too-large' };
+      }
+      let response = { ok: false, entryId: '', segmentId: '', error: 'write-failed' };
+      await enqueueJsonlWrite(threadId, async () => {
+        const result = await appendContextNotesEntry({
+          root: ctx.root,
+          meta: ctx.meta,
+          threadId,
+          text,
+        });
+        response = result.ok
+          ? { ok: true, entryId: result.id, segmentId: result.segmentId, error: '' }
+          : { ok: false, entryId: '', segmentId: '', error: 'write-failed' };
+      });
+      return response;
+    },
+    requestNewContext: async ({ threadId }) => {
+      if (!sessionStoreContext(threadId)) {
+        return { ok: false, error: 'session-unavailable' };
+      }
+      pendingNewContextThreads.add(threadId);
+      return { ok: true };
+    },
+  });
+}
+
 /** 首次进入 RPC 入口时注入 history 提供方（会话快照适配） */
 function ensureHistoryProviderWired(): void {
   if (historyProviderWired) return;
   historyProviderWired = true;
   ensureIrcWired();
   ensureMemoryWired();
+  registerContextNotesStoreHost();
   registerRewindHandler((request) =>
     request.fromCheckpoint
       ? rewindThreadToCheckpoint(request.threadId, request.report ?? '')
@@ -5410,6 +5516,8 @@ function dispatchTurn(
       }
     },
     onSettled: (outcome, flattenedText, signal) => {
+      // info 新上下文段在轮末生效：先切段，后续续跑/下一轮从新段读取
+      settleNewContextAtTurnEnd(threadId);
       // info cache_control 拒绝学习：轮次失败信息命中即闩锁该模型（后续同模型退化为无断点普通请求）
       if (outcome === 'failed' && isCacheControlRejectionError(flattenedText)) {
         const failedModelId = readSnapshot().threads.find((t) => t.id === threadId)?.modelId;

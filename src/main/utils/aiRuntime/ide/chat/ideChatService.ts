@@ -522,6 +522,13 @@ import {
   requestRewind,
   settleInTurnRewind,
 } from './rewindHost';
+// info 会话笔记与新上下文段宿主桥接（工具层不直连存储 RPC）
+import {
+  formatContextNotesRead,
+  readContextNotesViaHost,
+  requestNewContextViaHost,
+  writeContextNotesViaHost,
+} from './contextNotesHost';
 // info 上下文检查点状态（checkpoint 开启 / rewind 清理）
 import { beginCheckpoint, getActiveCheckpoint } from './checkpointStateStore';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
@@ -10676,6 +10683,60 @@ export async function buildIdeToolSet(
           return `ok: rewound\n${result.report ?? ''}`;
         },
       });
+      // info 分支级实验笔记本：读取/整段替换当前上下文段的持久笔记（主线可用，子代理不写父会话）
+      if (!interaction.subagent) {
+        set['context_notes'] = declareToolTiers(aiTool({
+          ...toolDefs.get('context_notes', () => ({
+            description:
+              '读取或整段替换当前会话分支的实验笔记本。省略 text 表示读取最新笔记；' +
+              '传入 text 表示整段替换；传入空字符串表示清空。笔记上限 16 KiB（UTF-8），' +
+              '切换上下文段后旧段笔记仍可读取，用于跨段保留任务状态、决策、改动文件、证据、阻塞项与下一步。',
+            inputSchema: z.object({
+              text: z
+                .string()
+                .optional()
+                .describe('整段替换的笔记正文；省略表示读取；空字符串表示清空'),
+            }),
+          })),
+          execute: async (input: { text?: string }): Promise<string> => {
+            // info 省略 text 走读取；显式字符串（含空串）走整段替换
+            if (typeof input.text === 'string') {
+              const write = await writeContextNotesViaHost(interaction.threadId, input.text);
+              if (!write.ok) {
+                return `error: ${write.error ?? 'context-notes-write-failed'}`;
+              }
+              const bytes = Buffer.byteLength(input.text, 'utf8');
+              return `ok: 上下文笔记已保存（${bytes} 字节，段 ${write.segmentId ?? 'root'}）`;
+            }
+            const read = await readContextNotesViaHost(interaction.threadId);
+            return formatContextNotesRead(read);
+          },
+        }), {
+          loadMode: 'essential',
+          // info 只读免审；带 text 即写笔记，按写档送审
+          approvalTier: (args) => (typeof args.text === 'string' ? 'write' : 'read'),
+        });
+        // info 新上下文段：轮末切段，后续轮次从新段开始，旧段归档为可检索笔记
+        set['new_context'] = declareToolTiers(aiTool({
+          ...toolDefs.get('new_context', () => ({
+            description:
+              '请求在当前轮结束后开启新的上下文段。调用前应先用 context_notes 整理出可长期保留的' +
+              '任务状态与下一步；旧段消息会归档为可检索摘要，后续轮次只从新段继续。无参数。',
+            inputSchema: z.object({}),
+          })),
+          execute: async (): Promise<string> => {
+            const result = await requestNewContextViaHost(interaction.threadId);
+            if (!result.ok) {
+              return `error: ${result.error ?? 'new-context-unavailable'}`;
+            }
+            return 'ok: 新上下文段已受理，将在当前轮结束后生效；旧段笔记与原文仍可检索。';
+          },
+        }), {
+          loadMode: 'essential',
+          // info 切段属于会话状态变更，按写档送审
+          approvalTier: () => 'write',
+        });
+      }
     }
     // info 过程/结果阶段边界标记工具：模型在结束探索、开始输出最终答案前调用一次，
     // info 渲染层把它解析为 outcome_marker，其后的内容（总结 markdown/编辑/命令）移出 preflight 壳
