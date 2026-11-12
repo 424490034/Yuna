@@ -18,6 +18,12 @@ import {
   isYunaBrowserRelayConnected,
 } from './browserRelayHost';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
+import {
+  appendIdeCdpHint,
+  applyIdeCdpEndpoint,
+  isIdeCdpRequest,
+  resolveIdeCdpEndpoint,
+} from './ideCdpEndpoint';
 
 export { BROWSER_CAPABILITY_DESCRIPTION, BROWSER_CAPABILITY_PARAMETERS };
 
@@ -168,7 +174,7 @@ export function createBrowserCapabilityTool(
   };
   return {
     name: 'browser',
-    description: BROWSER_CAPABILITY_DESCRIPTION,
+    description: appendIdeCdpHint(BROWSER_CAPABILITY_DESCRIPTION),
     parameters: BROWSER_CAPABILITY_PARAMETERS,
     invoke: async (params: unknown, signal?: AbortSignal) => {
       const action = (params as { action?: unknown } | null)?.action;
@@ -187,13 +193,23 @@ export function createBrowserCapabilityTool(
           relayConnected = false;
         }
       }
+      // info 模型请求接管 IDE 渲染进程时用真实端点替换占位参数，端点缺失明确报错
+      const ideRequested = isIdeCdpRequest(params);
+      const ideEndpoint = ideRequested ? resolveIdeCdpEndpoint() : null;
+      if (ideRequested && !ideEndpoint) {
+        return {
+          content: [{ type: 'text', text: '无法接管 IDE 渲染进程：未检测到可用的 CDP 端点。' }],
+          isError: true,
+        };
+      }
       const routedParams = applyBrowserMode(params, mode, relayConnected);
+      const normalizedParams = ideEndpoint ? applyIdeCdpEndpoint(routedParams, ideEndpoint) : routedParams;
       const prelude = await ensurePrelude();
       // info console/errors 是扩展动作：上游能力只暴露 call，需要先翻译为方法链再执行
       const upstreamParams =
-        routedParams && typeof routedParams === 'object' && !Array.isArray(routedParams) && isCaptureAction(action)
-          ? toCaptureCallParams(routedParams as Record<string, unknown>, action)
-          : routedParams;
+        normalizedParams && typeof normalizedParams === 'object' && !Array.isArray(normalizedParams) && isCaptureAction(action)
+          ? toCaptureCallParams(normalizedParams as Record<string, unknown>, action)
+          : normalizedParams;
       const result = await prelude.invoke(upstreamParams, {
         session,
         toolCallId: 'browser',
