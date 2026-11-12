@@ -3,6 +3,7 @@
 import * as fs from 'node:fs';
 
 import { parseMarkdownFrontmatter } from '../ide/chat/markdownFrontmatterCore';
+import { resolveSkillDescription } from '../ide/chat/skillDescriptionCore';
 
 export interface SkillMetadata {
   name: string;
@@ -28,7 +29,7 @@ export function parseSkillContent(content: string): SkillMetadata | null {
 
   return {
     name: meta.name ?? 'unknown',
-    description: meta.description ?? '',
+    description: resolveSkillDescription({ description: meta.description, body }),
     author: meta.author,
     version: meta.version,
     tags,

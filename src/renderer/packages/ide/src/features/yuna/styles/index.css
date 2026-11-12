@@ -38523,7 +38523,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   gap: 6px;
 }
 
+.ref-async-job-head-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.ref-async-job-type {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}
+
 .ref-async-job-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--void-fg-0);
   font-size: var(--void-font-size-md);

@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/I18nContext';
 import type { TFunction } from '../../i18n';
 import { useAsyncJobs } from '../../hooks/useAsyncJobs';
 import type { AsyncJobSnapshot, AsyncJobStatus } from '../../types/asyncJobTypes';
+import { asyncJobTypeLabelKey } from '../../utils/asyncJobTypeLabels';
 import { AsyncJobWidgetList } from './AsyncJobWidgetList';
 
 /** 面板属性 */
@@ -28,6 +29,12 @@ function statusLabel(t: TFunction, status: AsyncJobStatus): string {
     default:
       return status;
   }
+}
+
+/** 任务类型文案（未知类型原样展示） */
+function typeLabel(t: TFunction, type: string): string {
+  const key = asyncJobTypeLabelKey(type);
+  return key ? t(key) : type;
 }
 
 /** 时间文案 */
@@ -72,8 +79,11 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
         return (
           <div key={job.id} className="ref-async-job-row" data-status={job.status}>
             <div className="ref-async-job-row-head">
-              <span className="ref-async-job-title" title={job.label}>
-                {job.label}
+              <span className="ref-async-job-head-main">
+                <span className="ref-async-job-type">{typeLabel(t, job.type)}</span>
+                <span className="ref-async-job-title" title={job.label}>
+                  {job.label}
+                </span>
               </span>
               <span className="ref-async-job-status">{statusLabel(t, job.status)}</span>
             </div>

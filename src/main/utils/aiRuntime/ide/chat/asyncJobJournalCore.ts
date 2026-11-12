@@ -8,9 +8,13 @@
  */
 
 import { resolveReviveJobs, type PersistedJob } from './asyncJobReviveCore';
+import type { IdeAsyncJobType } from './asyncJobManagerCore';
 
 /** 任务状态 */
 export type AsyncJobJournalStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+/** 日志记录来源（main=主进程任务行；worker=worker 作业登记表） */
+export type AsyncJobJournalOrigin = 'main' | 'worker';
 
 /** 日志记录 */
 export interface AsyncJobJournalRecord {
@@ -18,10 +22,12 @@ export interface AsyncJobJournalRecord {
   id: string;
   /** 归属线程 */
   threadId: string;
-  /** 任务类型（bash 命令 / eval 内核执行） */
-  type: 'bash' | 'eval';
+  /** 任务类型（bash 命令 / eval 内核执行 / task 子代理任务） */
+  type: IdeAsyncJobType;
   /** 任务标签 */
   label: string;
+  /** 记录来源（旧记录缺省按 main 处理） */
+  origin?: AsyncJobJournalOrigin;
   /** 原轮模型 id */
   modelId?: string;
   /** 状态 */
@@ -72,11 +78,13 @@ export interface AsyncJobJournal {
   start(input: {
     id: string;
     threadId: string;
-    /** 任务类型（bash 命令 / eval 内核执行） */
-    type: 'bash' | 'eval';
+    /** 任务类型（bash 命令 / eval 内核执行 / task 子代理任务） */
+    type: IdeAsyncJobType;
     label: string;
     modelId?: string;
     createdAt: number;
+    /** 记录来源（缺省 main） */
+    origin?: AsyncJobJournalOrigin;
   }): void;
   /** 批量心跳 */
   heartbeat(ids: readonly string[], now?: number): void;
@@ -176,6 +184,7 @@ export function createAsyncJobJournal(
           threadId: input.threadId,
           type: input.type,
           label: input.label,
+          origin: input.origin ?? 'main',
           ...(input.modelId ? { modelId: input.modelId } : {}),
           status: 'running',
           createdAt: input.createdAt,
