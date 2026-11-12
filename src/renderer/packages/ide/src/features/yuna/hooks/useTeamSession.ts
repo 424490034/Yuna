@@ -673,7 +673,8 @@ export function useTeamSession() {
 
 	const applyTeamPayload = useCallback(
 		(payload: ChatStreamPayload) => {
-			if (!payload.threadId) {
+			// info 语音回退通知等全局载荷不带 threadId：非团队会话载荷直接忽略
+			if (!('threadId' in payload) || !payload.threadId) {
 				return;
 			}
 			const threadId = payload.threadId;
