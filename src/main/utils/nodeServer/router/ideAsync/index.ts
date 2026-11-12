@@ -10,6 +10,8 @@ import ideUrlCompletionRpc from '../../server/ideAsync/urlCompletionRpc'
 import ideWorkspaceRpc from '../../server/ideAsync/workspaceRpc'
 import ideGitRpc from '../../server/ideAsync/gitRpc'
 import ideServiceRpc from '../../server/ideAsync/serviceRpc'
+import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
+import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
@@ -46,6 +48,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeWorkspaceRpc]: ideWorkspaceRpc,
   [NodeIPCServerUrl.IdeGitRpc]: ideGitRpc,
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
+  [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
+  [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,

@@ -38318,3 +38318,346 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+/* 目标状态条 */
+.ref-goal-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-goal-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ref-goal-status-title {
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+}
+
+.ref-goal-status-badge {
+  padding: 0 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-goal-status[data-status='budget-limited'] .ref-goal-status-badge {
+  background: color-mix(in srgb, var(--void-status-warning) 16%, transparent);
+  color: var(--void-status-warning);
+}
+
+.ref-goal-status[data-status='paused'] .ref-goal-status-badge {
+  background: color-mix(in srgb, var(--void-fg-3) 16%, transparent);
+  color: var(--void-fg-2);
+}
+
+.ref-goal-status[data-status='complete'] .ref-goal-status-badge {
+  background: color-mix(in srgb, var(--void-status-success) 16%, transparent);
+  color: var(--void-status-success);
+}
+
+.ref-goal-status-objective {
+  overflow: hidden;
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-goal-status-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-goal-status-tokens {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-goal-status-meter {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: var(--void-pill);
+  accent-color: var(--void-accent);
+}
+
+/* 后台任务面板 */
+.ref-async-jobs-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 12px;
+}
+
+.ref-async-jobs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 12px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-async-jobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ref-async-jobs-title {
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+}
+
+.ref-async-jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ref-async-jobs-empty,
+.ref-async-jobs-error {
+  padding: 12px;
+  border-radius: var(--void-radius-lg);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+  text-align: center;
+}
+
+.ref-async-jobs-error {
+  border: 1px solid color-mix(in srgb, var(--void-status-danger) 30%, transparent);
+  color: var(--void-status-danger-text);
+}
+
+.ref-async-job-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-2);
+}
+
+.ref-async-job-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ref-async-job-title {
+  overflow: hidden;
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-async-job-status {
+  flex: none;
+  padding: 0 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-row[data-status='completed'] .ref-async-job-status {
+  background: color-mix(in srgb, var(--void-status-success) 16%, transparent);
+  color: var(--void-status-success);
+}
+
+.ref-async-job-row[data-status='failed'] .ref-async-job-status {
+  background: color-mix(in srgb, var(--void-status-danger) 16%, transparent);
+  color: var(--void-status-danger-text);
+}
+
+.ref-async-job-row[data-status='cancelled'] .ref-async-job-status {
+  background: color-mix(in srgb, var(--void-fg-3) 16%, transparent);
+  color: var(--void-fg-2);
+}
+
+.ref-async-job-intent {
+  overflow: hidden;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-async-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-async-job-action {
+  padding: 2px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-pill);
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-xs);
+  cursor: pointer;
+}
+
+.ref-async-job-action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.ref-async-job-action--danger {
+  border-color: color-mix(in srgb, var(--void-status-danger) 35%, transparent);
+  color: var(--void-status-danger-text);
+}
+
+.ref-async-job-truncated {
+  color: var(--void-status-warning);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-widgets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-async-job-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-async-job-widget-label {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-async-job-widget-text,
+.ref-agent-structured-value {
+  overflow-x: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-0);
+  color: var(--void-fg-1);
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-async-job-widget-value {
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-async-job-widget-meter {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: var(--void-pill);
+  accent-color: var(--void-accent);
+}
+
+.ref-async-job-widget-fallback {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 子代理结构化结果卡片 */
+.ref-agent-structured-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-agent-structured-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ref-agent-structured-title {
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+}
+
+.ref-agent-structured-mode {
+  padding: 0 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-agent-structured-fallback {
+  color: var(--void-status-warning);
+  font-size: var(--void-font-size-xs);
+}
+
+.ref-agent-structured-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-agent-structured-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-agent-structured-key {
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}

@@ -1,0 +1,86 @@
+/** useAsyncJobs — 后台任务快照轮询与取消状态。 */
+
+import { useCallback, useEffect, useState } from 'react';
+import { useAsyncJobSnapshot, useCancelAsyncJob } from '../apis/asyncJobs';
+import type { AsyncJobSnapshot } from '../types/asyncJobTypes';
+
+/** 快照轮询间隔（毫秒） */
+const REFRESH_INTERVAL_MS = 2500;
+
+/** 后台任务快照 hook（active=false 时不轮询） */
+export function useAsyncJobs(active: boolean) {
+  /** 任务快照列表 */
+  const [jobs, setJobs] = useState<AsyncJobSnapshot[]>([]);
+  /** 是否正在加载 */
+  const [loading, setLoading] = useState(false);
+  /** 错误文案 */
+  const [error, setError] = useState<string | null>(null);
+  /** 取消中的任务 id */
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  /** 快照请求器 */
+  const [, snapshotRequest] = useAsyncJobSnapshot();
+  /** 取消请求器 */
+  const [, cancelRequest] = useCancelAsyncJob();
+
+  /** 拉取一次快照 */
+  const refresh = useCallback(
+    async (showLoading = false) => {
+      if (showLoading) {
+        setLoading(true);
+      }
+      try {
+        const response = await snapshotRequest({ data: { action: 'snapshot' } });
+        const data = response?.data;
+        if (!data?.ok) {
+          setError(data?.error ?? '后台任务不可用');
+          setJobs([]);
+          return;
+        }
+        setJobs(data.jobs ?? []);
+        setError(null);
+      } catch {
+        setError('后台任务不可用');
+        setJobs([]);
+      } finally {
+        if (showLoading) {
+          setLoading(false);
+        }
+      }
+    },
+    [snapshotRequest],
+  );
+
+  /** 取消任务并刷新列表 */
+  const cancel = useCallback(
+    async (jobId: string) => {
+      setBusyJobId(jobId);
+      try {
+        await cancelRequest({ data: { action: 'cancel', jobId } });
+        await refresh(false);
+      } finally {
+        setBusyJobId(null);
+      }
+    },
+    [cancelRequest, refresh],
+  );
+
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    void refresh(true);
+    const timer = setInterval(() => void refresh(false), REFRESH_INTERVAL_MS);
+    const unsubscribe = window.yunaShell?.subscribeChat?.((raw: unknown) => {
+      const payload = raw as { type?: string };
+      if (payload.type === 'async_job_update') {
+        void refresh(false);
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      unsubscribe?.();
+    };
+  }, [active, refresh]);
+
+  return { jobs, loading, error, busyJobId, refresh, cancel };
+}

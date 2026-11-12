@@ -227,6 +227,14 @@ export function buildTaskCreateToolDescription(
   return `${baseDescription}${modelSuffix}${isolatedSuffix}`;
 }
 
+/** 输出 schema 字段说明 */
+export const TASK_CREATE_OUTPUT_SCHEMA_FIELD_DESCRIPTION =
+  'Optional JSON Schema object (or JSON string) describing the structured result; parsed final JSON is validated against it.';
+
+/** 输出 schema 模式字段说明 */
+export const TASK_CREATE_SCHEMA_MODE_FIELD_DESCRIPTION =
+  'Optional schema validation mode: strict validates and falls back to permissive with a marker; permissive parses JSON without validation.';
+
 /** TaskCreate 批量子任务入参 */
 export interface TaskCreateBatchItemInput {
   /** 子任务指令 */
@@ -243,6 +251,10 @@ export interface TaskCreateBatchItemInput {
   model?: unknown;
   /** 按任务隔离（原始值，由派发前归一与校验处理） */
   isolated?: unknown;
+  /** 输出 schema（对象或 JSON 字符串） */
+  outputSchema?: unknown;
+  /** 输出 schema 模式（strict/permissive） */
+  schemaMode?: unknown;
 }
 
 /** TaskCreate 工具入参 */
@@ -261,6 +273,10 @@ export interface TaskCreateToolInput {
   model?: unknown;
   /** 按任务隔离（原始值，由派发前归一与校验处理） */
   isolated?: unknown;
+  /** 输出 schema（对象或 JSON 字符串） */
+  outputSchema?: unknown;
+  /** 输出 schema 模式（strict/permissive） */
+  schemaMode?: unknown;
   /** 批量并行派发 */
   tasks?: TaskCreateBatchItemInput[];
 }
@@ -285,6 +301,14 @@ function buildBatchItemShape(
       : z.string().optional(),
     fork_context: z.boolean().optional().describe('Copy recent parent history into this sub-agent'),
     keepAlive: z.boolean().optional().describe('Internal: keep the sub-agent alive for more work'),
+    outputSchema: z
+      .union([z.record(z.string(), z.unknown()), z.string()])
+      .optional()
+      .describe(TASK_CREATE_OUTPUT_SCHEMA_FIELD_DESCRIPTION),
+    schemaMode: z
+      .enum(['strict', 'permissive'])
+      .optional()
+      .describe(TASK_CREATE_SCHEMA_MODE_FIELD_DESCRIPTION),
     ...(advertiseModel
       ? { model: z.string().optional().describe(TASK_CREATE_MODEL_FIELD_DESCRIPTION) }
       : {}),
@@ -335,6 +359,14 @@ function buildTaskCreateShape(
           .boolean()
           .optional()
           .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
+    outputSchema: z
+      .union([z.record(z.string(), z.unknown()), z.string()])
+      .optional()
+      .describe(TASK_CREATE_OUTPUT_SCHEMA_FIELD_DESCRIPTION),
+    schemaMode: z
+      .enum(['strict', 'permissive'])
+      .optional()
+      .describe(TASK_CREATE_SCHEMA_MODE_FIELD_DESCRIPTION),
     ...(advertiseModel
       ? { model: z.string().optional().describe(TASK_CREATE_MODEL_FIELD_DESCRIPTION) }
       : {}),

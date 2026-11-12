@@ -1276,6 +1276,10 @@ export enum NodeIPCServerUrl {
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 常驻服务 RPC（列举/状态/日志/停止/重启）
   IdeServiceRpc = '/ide/service/rpc',
+  // info IDE 后台任务 RPC（快照列举/取消）
+  IdeAsyncJobRpc = '/ide/async-job/rpc',
+  // info IDE 目标模式状态 RPC（当前线程 goal 快照）
+  IdeGoalStateRpc = '/ide/goal-state/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）

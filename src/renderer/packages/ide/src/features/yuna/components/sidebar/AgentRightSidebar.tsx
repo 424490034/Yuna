@@ -19,6 +19,7 @@ import type { TeamSessionState } from '../../hooks/useTeamSession';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
+import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { AgentUserInputSubmission } from '../../types/agentSessionTypes';
 import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftSidebar';
@@ -728,6 +729,19 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				onSelectAgent={onSelectAgent}
 			/>
 		);
+	} else if (view === 'jobs') {
+		// info 收起时卸载面板，停止轮询与事件订阅
+		content = open ? (
+			<div className="ref-async-jobs-shell">
+				<RightSidebarTabs
+					t={t}
+					hasPlan={hasAgentPlanSidebarContent}
+					openView={openView}
+					closeSidebar={closeSidebar}
+				/>
+				<AsyncJobsPanel />
+			</div>
+		) : null;
 	} else if (view === 'team') {
 		const workflowItems = buildTeamWorkflowItems(teamSession);
 		content = (
