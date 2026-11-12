@@ -33,7 +33,6 @@ const DEFAULT_SETTINGS: PetSettings = {
   soundVolume: 60,
   soundDataUrl: '',
   voiceAnnounceEnabled: true,
-  voiceAnnounceVolume: 80,
   voiceAnnounceSourcePriority: 'tts',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
@@ -254,7 +253,6 @@ class PetSettingsStore {
       soundVolume: clampInt(raw?.soundVolume, 0, 100, d.soundVolume),
       soundDataUrl: typeof raw?.soundDataUrl === 'string' ? raw.soundDataUrl : '',
       voiceAnnounceEnabled: raw?.voiceAnnounceEnabled !== false,
-      voiceAnnounceVolume: clampInt(raw?.voiceAnnounceVolume, 0, 100, d.voiceAnnounceVolume),
       voiceAnnounceSourcePriority: normalizeVoiceAnnounceSourcePriority(
         raw?.voiceAnnounceSourcePriority,
       ),
@@ -306,12 +304,6 @@ class PetSettingsStore {
       soundVolume: clampInt(patch.soundVolume ?? current.soundVolume, 0, 100, current.soundVolume),
       soundDataUrl: typeof patch.soundDataUrl === 'string' ? patch.soundDataUrl : current.soundDataUrl,
       voiceAnnounceEnabled: patch.voiceAnnounceEnabled ?? current.voiceAnnounceEnabled,
-      voiceAnnounceVolume: clampInt(
-        patch.voiceAnnounceVolume ?? current.voiceAnnounceVolume,
-        0,
-        100,
-        current.voiceAnnounceVolume,
-      ),
       voiceAnnounceSourcePriority:
         patch.voiceAnnounceSourcePriority === 'cue' || patch.voiceAnnounceSourcePriority === 'tts'
           ? patch.voiceAnnounceSourcePriority

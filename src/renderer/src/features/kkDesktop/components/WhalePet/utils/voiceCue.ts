@@ -14,14 +14,12 @@ export type PetVoiceCueMeta = {
 /** 全部内置语音提示 */
 export const PET_VOICE_CUES = cueConfig as Record<PetVoiceCue, PetVoiceCueMeta>;
 
-/** 语音播报门槛字段（总开关 + 播报开关 + 独立音量） */
+/** 语音播报门槛字段（总开关 + 播报开关；音量取自解析后的 TTS profile） */
 export type VoiceAnnounceSettings = {
   /** 桌宠总开关 */
   enabled: boolean;
   /** 语音播报开关 */
   voiceAnnounceEnabled: boolean;
-  /** 语音播报音量（0-100） */
-  voiceAnnounceVolume: number;
 };
 
 /** 单次播报安全兜底时长（毫秒；异常未触发 ended 时释放忙标记） */
@@ -37,14 +35,12 @@ let activeTimer: number | null = null;
 export const resolveVoiceCueUrl = (cue: PetVoiceCue): string =>
   new URL(`voice/${PET_VOICE_CUES[cue].file}`, document.baseURI).href;
 
-/** 语音播报是否允许（总开关、播报开关、音量均需通过） */
-export const shouldAnnounce = (settings: VoiceAnnounceSettings | null | undefined): boolean =>
-  Boolean(
-    settings &&
-      settings.enabled &&
-      settings.voiceAnnounceEnabled &&
-      settings.voiceAnnounceVolume > 0,
-  );
+/** 语音播报是否允许（总开关、播报开关、解析后音量均需通过） */
+export const shouldAnnounce = (
+  settings: VoiceAnnounceSettings | null | undefined,
+  volume: number,
+): boolean =>
+  Boolean(settings && settings.enabled && settings.voiceAnnounceEnabled && volume > 0);
 
 /** 释放当前播报状态 */
 const releaseActive = (audio: HTMLAudioElement): void => {

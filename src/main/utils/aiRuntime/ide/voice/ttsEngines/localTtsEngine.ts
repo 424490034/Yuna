@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import ffmpeg from 'fluent-ffmpeg';
 import {
   LOCAL_TTS_MODELS,
   type LocalTtsModelId,
@@ -40,6 +41,42 @@ const READY_MARKER = '.ready.json';
 
 /** 默认采样率（模型未返回时兜底） */
 const DEFAULT_SAMPLE_RATE = 24_000;
+
+/** 语速映射为 atempo 倍数（-10~10 → 0.5~2.0 对称；0 或缺省不变速） */
+export function rateToTempo(rate: number | null | undefined): number | null {
+  if (rate === null || rate === undefined || !Number.isFinite(rate) || rate === 0) {
+    return null;
+  }
+  const clamped = Math.min(10, Math.max(-10, rate));
+  const tempo =
+    clamped > 0 ? 1 + clamped / 10 : 1 / (1 - clamped / 10);
+  return Math.min(2, Math.max(0.5, tempo));
+}
+
+/**
+ * 按语速对 wav 做变速（atempo 保持音高）
+ * @param inputPath 原始 wav
+ * @param outputPath 变速后 wav
+ * @param rate 语速（-10~10）
+ * @returns 无变速时不写文件
+ */
+export function applyWavRate(
+  inputPath: string,
+  outputPath: string,
+  rate: number | null | undefined,
+): Promise<void> {
+  const tempo = rateToTempo(rate);
+  if (tempo === null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    ffmpeg(inputPath)
+      .audioFilters(`atempo=${tempo.toFixed(3)}`)
+      .on('end', () => resolve())
+      .on('error', (error) => reject(error))
+      .save(outputPath);
+  });
+}
 
 /** 本地 TTS pipeline 可调用形状 */
 export type LocalTtsPipelineCallable = (
@@ -203,11 +240,13 @@ async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipeli
  * @param text 待合成文本
  * @param volume 播放音量（0-100；缺省服务默认）
  * @param awaitCompletion 是否等待播放结束
+ * @param rate 语速（-10~10；按倍数叠加到服务默认语速）
  */
 async function speakGptSovits(
   text: string,
   volume: number | undefined,
   awaitCompletion: boolean,
+  rate?: number | null,
 ): Promise<void> {
   const voice = await getDefaultGptSovitsVoice();
   if (!voice) {
@@ -217,11 +256,14 @@ async function speakGptSovits(
     throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
   }
   const settings = getGptSovitsSettings();
+  // info 语速叠加：服务默认语速 × 对称变速倍数，夹取到 0.5~2 倍
+  const tempo = rateToTempo(rate);
+  const speed = tempo === null ? settings.speed : Math.min(2, Math.max(0.5, settings.speed * tempo));
   const result = await callGptSovitsServer<{ ok?: boolean; seq?: number }>('/speak', {
     body: {
       text,
       voice: '',
-      speed: settings.speed,
+      speed,
       text_lang: voice.textLang || 'zh',
       ...(volume !== undefined ? { volume } : {}),
       wait: awaitCompletion,
@@ -255,7 +297,8 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       if (!text) {
         return;
       }
-      const model = context.settings.localTtsModel;
+      const { profile } = context;
+      const model = profile.localTtsModel;
       const current = generation + 1;
       generation = current;
       if (model === 'gptsovits') {
@@ -264,8 +307,9 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
         }
         await speakGptSovits(
           text,
-          context.options?.volume,
+          profile.volume,
           context.options?.awaitCompletion === true,
+          profile.rate,
         );
         return;
       }
@@ -275,15 +319,17 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
           `本地语音模型 ${model} 未下载`,
         );
       }
-      const filePath = path.join(tempDir(), `local-tts-${randomUUID()}.wav`);
+      const baseName = `local-tts-${randomUUID()}`;
+      const rawPath = path.join(tempDir(), `${baseName}-raw.wav`);
+      const filePath = path.join(tempDir(), `${baseName}.wav`);
       try {
         let result: unknown;
         try {
           const pipeline = await loadPipeline(model);
           const options: Record<string, unknown> = {};
           // info 仅声明支持 voice 的模型传入音色；留空时使用模型默认
-          if (LOCAL_TTS_MODELS[model].supportsVoice && context.settings.localTtsVoice) {
-            options.voice = context.settings.localTtsVoice;
+          if (LOCAL_TTS_MODELS[model].supportsVoice && profile.localTtsVoice) {
+            options.voice = profile.localTtsVoice;
           }
           result = await pipeline(text, options);
         } catch (error) {
@@ -300,16 +346,21 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
           throw createAbortError();
         }
         const { samples, sampleRate } = extractRawAudio(result);
-        await fs.promises.writeFile(
-          filePath,
-          encodeWav(samples, sampleRate, context.options?.volume),
-        );
-        await play(filePath);
+        await fs.promises.writeFile(rawPath, encodeWav(samples, sampleRate, profile.volume));
+        // info 语速非 0 时用 ffmpeg atempo 变速（保持音高），未设置直接播放原始 wav
+        const tempo = rateToTempo(profile.rate);
+        const playbackPath = tempo === null ? rawPath : filePath;
+        if (tempo !== null) {
+          await applyWavRate(rawPath, filePath, profile.rate);
+        }
+        await play(playbackPath);
       } finally {
-        try {
-          await fs.promises.unlink(filePath);
-        } catch {
-          // info 文件未创建或已清理
+        for (const file of [rawPath, filePath]) {
+          try {
+            await fs.promises.unlink(file);
+          } catch {
+            // info 文件未创建或已清理
+          }
         }
       }
     },

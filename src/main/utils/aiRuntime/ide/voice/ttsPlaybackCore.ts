@@ -7,6 +7,8 @@
  * - 支持中断（停止当前并清空）与跳过（丢弃当前继续下一段）。
  */
 
+import type { TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
+
 /** 播放片段 */
 export interface SpeechSegment {
   /** 片段 id */
@@ -15,12 +17,9 @@ export interface SpeechSegment {
   text: string;
   /** 优先级（数值越大越先播，缺省 0） */
   priority?: number;
-  /** 音色 / 语速 / 音量 / 回退 / 等待完成（可选） */
+  /** 传输参数（调用入口 / 等待完成；语音参数由入口 profile 决定） */
   options?: {
-    voice?: string;
-    rate?: number;
-    volume?: number;
-    allowSystemFallback?: boolean;
+    entry?: TtsEntryId;
     awaitCompletion?: boolean;
   };
 }

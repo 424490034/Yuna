@@ -27,8 +27,9 @@ import { run } from './media.js';
 
 // YUNA-PATCH(cjs-compat): 宿主主进程 bundle 为 CJS，import.meta 为解析期语法不可用；
 // 语义等价替换为当前模块目录（原实现为 vendor 目录，仅用于定位 bin/ocr-batch.ps1）
+// YUNA-PATCH(ocr-script): 宿主把内置脚本落盘后经 DSH_OCR_SCRIPT 注入，避免 asar 内脚本无法被 PowerShell 执行
 const HERE = typeof __dirname !== 'undefined' ? __dirname : '.';
-const SCRIPT = join(HERE, '..', 'bin', 'ocr-batch.ps1');
+const SCRIPT = process.env.DSH_OCR_SCRIPT || join(HERE, '..', 'bin', 'ocr-batch.ps1');
 const POWERSHELL = process.env.DSH_POWERSHELL || join(process.env.SystemRoot || 'C:\\Windows',
   'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
@@ -80,7 +81,7 @@ export function findOnPath(name, env = process.env) {
  * @returns {{ok:boolean, engine:string|null, kind?:string, reason?:string, bin?:string, cmd?:string}}
  */
 export function ocrBackend(env = process.env) {
-  const key = [env.DSH_OCR_CMD || '', env.DSH_OCR_BACKEND || '', env.PATH || env.Path || ''].join('|');
+  const key = [env.DSH_OCR_CMD || '', env.DSH_OCR_BACKEND || '', env.DSH_OCR_SCRIPT || '', env.PATH || env.Path || ''].join('|');
   const hit = BACKENDS.get(key);
   if (hit) return hit;
   const backend = pickBackend(env);

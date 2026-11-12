@@ -29,27 +29,27 @@ export const VOICE_ANNOUNCE_FIELD: Record<VoiceAnnounceCategory, keyof PetSettin
 };
 
 /**
- * 分类播报是否允许（总开关 + 分类开关）
+ * 分类播报是否允许（总开关 + 分类开关 + 解析后音量）
  * @param settings 桌宠设置
  * @param category 播报分类
+ * @param volume 解析后的 TTS 音量（0-100）
  * @returns 是否允许播报
  */
 export const shouldAnnounceCategory = (
 	settings: PetSettings | null | undefined,
 	category: VoiceAnnounceCategory,
+	volume: number,
 ): boolean =>
 	Boolean(
 		settings &&
-			shouldAnnounce(settings) &&
+			shouldAnnounce(settings, volume) &&
 			settings[VOICE_ANNOUNCE_FIELD[category]] !== false,
 	);
 
-/** 桌宠 TTS 调用参数 */
+/** 桌宠 TTS 调用参数（语音参数由 pet 入口 profile 决定，入口只决定是否使用 TTS） */
 export interface PetVoiceSpeakOptions {
-	/** 播报音量（0-100） */
-	volume: number;
-	/** 失败时是否允许系统语音回退 */
-	allowSystemFallback: boolean;
+	/** 调用入口（固定 pet） */
+	entry: 'pet';
 	/** 是否等待播放完成并返回失败 */
 	awaitCompletion: boolean;
 }
@@ -76,6 +76,8 @@ export interface PetVoiceAnnounceDeps {
 	speak: PetVoiceSpeak;
 	/** 预录播放 */
 	playCue: (cue: PetVoiceCue, options: PlayVoiceCueOptions) => boolean;
+	/** 播报音量（解析后的 TTS 音量，cue 与 TTS 共用） */
+	volume: number;
 }
 
 /**
@@ -89,18 +91,16 @@ export const announcePetVoice = (
 	settings: PetSettings | null | undefined,
 	deps: PetVoiceAnnounceDeps,
 ): void => {
-	if (!settings || !shouldAnnounceCategory(settings, input.category)) {
+	const volume = deps.volume;
+	if (!settings || !shouldAnnounceCategory(settings, input.category, volume)) {
 		return;
 	}
 	/** 是否优先使用 TTS 音色 */
 	const ttsFirst = settings.voiceAnnounceSourcePriority === 'tts';
-	/** 播报音量 */
-	const volume = settings.voiceAnnounceVolume;
-	/** 调用当前 TTS（TTS 优先时禁止系统回退并等待完成） */
+	/** 调用当前 TTS（引擎回退由主进程统一处理；TTS 优先时等待结果以决定是否回退预录） */
 	const speak = (): Promise<boolean> =>
 		deps.speak(input.fallbackText, {
-			volume,
-			allowSystemFallback: !ttsFirst,
+			entry: 'pet',
 			awaitCompletion: ttsFirst,
 		});
 	/** 播放预录；预录优先时失败回退 TTS */

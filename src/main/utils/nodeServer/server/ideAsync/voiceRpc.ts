@@ -2,15 +2,14 @@ import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
+import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 
 /** 朗读请求体 */
 export interface IdeVoiceSpeakReq {
   /** 待朗读文本 */
   text?: string;
-  /** 播放音量（0-100；缺省按引擎默认） */
-  volume?: number;
-  /** 引擎失败时是否允许系统语音回退（默认 true） */
-  allowSystemFallback?: boolean;
+  /** 调用入口（决定使用哪份定制化配置；缺省 readAloud） */
+  entry?: TtsEntryId;
   /** 是否等待播放完成并返回失败 */
   awaitCompletion?: boolean;
 }
@@ -85,28 +84,18 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   if (!text) {
     return { ok: false, error: 'empty-text' };
   }
-  /** 音量（非法值忽略；0-100 夹取） */
-  const volume =
-    typeof body.volume === 'number' && Number.isFinite(body.volume)
-      ? Math.max(0, Math.min(100, Math.round(body.volume)))
-      : undefined;
-  /** 是否允许系统语音回退（缺省允许） */
-  const allowSystemFallback = body.allowSystemFallback !== false;
+  /** 调用入口（非法值回落缺省朗读入口） */
+  const entry: TtsEntryId = isTtsEntryId(body.entry) ? body.entry : 'readAloud';
   /** 是否等待播放完成（缺省不等待） */
   const awaitCompletion = body.awaitCompletion === true;
-  /** 仅透传显式参数，保持旧调用行为不变 */
+  /** 仅透传传输参数；语音参数统一由入口 profile 解析 */
   const options: TtsSpeakOptions = {
-    ...(volume !== undefined ? { volume } : {}),
-    ...(allowSystemFallback === false ? { allowSystemFallback: false } : {}),
+    entry,
     ...(awaitCompletion ? { awaitCompletion: true } : {}),
   };
-  /** 是否携带可选参数 */
-  const hasOptions = Object.keys(options).length > 0;
-  /** 单段朗读（按是否携带参数选择调用形态） */
+  /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
-    hasOptions
-      ? systemTtsHost.speak(chunk, 0, options)
-      : systemTtsHost.speak(chunk, 0);
+    systemTtsHost.speak(chunk, 0, options);
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {

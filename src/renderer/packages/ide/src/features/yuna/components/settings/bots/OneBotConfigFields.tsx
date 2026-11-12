@@ -197,27 +197,6 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 							<span>{t('settings.bots.onebot.field.voiceOutputEnabled')}</span>
 						</label>
 						<label className="ref-settings-field">
-							<span>{t('settings.bots.onebot.field.voiceModel')}</span>
-							<div className="ref-settings-bot-segment">
-								<button
-									type="button"
-									className={`ref-settings-bot-segment-btn ${onebot.voiceModel === 'mms-en' || !onebot.voiceModel ? 'is-active' : ''}`}
-									onClick={() => onPatch({ voiceModel: 'mms-en' })}
-								>
-									<span>{t('settings.bots.onebot.field.voiceModelMmsEn')}</span>
-								</button>
-							</div>
-						</label>
-						<label className="ref-settings-field">
-							<span>{t('settings.bots.onebot.field.voiceName')}</span>
-							<input
-								type="text"
-								value={onebot.voiceName ?? ''}
-								onChange={(event) => onPatch({ voiceName: event.target.value })}
-								placeholder={t('settings.bots.onebot.field.voiceNamePlaceholder')}
-							/>
-						</label>
-						<label className="ref-settings-field">
 							<span>{t('settings.bots.onebot.field.voiceMaxChars')}</span>
 							<input
 								type="number"

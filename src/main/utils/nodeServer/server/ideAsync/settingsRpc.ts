@@ -329,6 +329,14 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         broadcastYunaSettingsChanged(domain);
       }
     }
+    // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
+    if (Object.prototype.hasOwnProperty.call(body.settings, 'voice')) {
+      void import('../../../petDesktop/petIdeEventBridge')
+        .then(({ pushPetVoiceSettingsChanged }) => {
+          pushPetVoiceSettingsChanged();
+        })
+        .catch(() => undefined);
+    }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
     const ui = (body.settings as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {

@@ -124,9 +124,7 @@ export interface PetSettings {
   soundDataUrl: string;
   /** 语音播报开关（审批/完成/失败等固定短句） */
   voiceAnnounceEnabled: boolean;
-  /** 语音播报音量（0-100，独立于提示音） */
-  voiceAnnounceVolume: number;
-  /** 播报音源优先级（cue=预录短句优先；tts=当前朗读音色优先） */
+  /** 播报音源优先级（cue=预录短句优先；tts=当前朗读音色优先；音量跟随 TTS 设置） */
   voiceAnnounceSourcePriority: 'cue' | 'tts';
   /** 播报审批与等待输入 */
   voiceAnnounceApproval: boolean;

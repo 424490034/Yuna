@@ -93,12 +93,25 @@ export function resolveEdgeLanguage(voice: string): string {
   return match ? match[1] : 'zh-CN';
 }
 
-/** 构建 SSML 文档（文本已转义） */
-export function buildEdgeSsml(text: string, voice: string): string {
+/** 语速归一化为 Edge prosody 百分比（-10~10 → -100%~+100%） */
+export function toEdgeProsodyRate(rate: number | null | undefined): string | null {
+  if (rate === null || rate === undefined || !Number.isFinite(rate) || rate === 0) {
+    return null;
+  }
+  const percent = Math.round(Math.max(-10, Math.min(10, rate)) * 10);
+  return `${percent > 0 ? '+' : ''}${percent}%`;
+}
+
+/** 构建 SSML 文档（文本已转义；语速非 0 时包裹 prosody） */
+export function buildEdgeSsml(text: string, voice: string, rate?: number | null): string {
   const language = resolveEdgeLanguage(voice);
+  const prosody = toEdgeProsodyRate(rate);
+  const body = escapeXml(text);
   return [
     `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${language}'>`,
-    `<voice name='${escapeXml(voice)}'>${escapeXml(text)}</voice>`,
+    `<voice name='${escapeXml(voice)}'>`,
+    prosody ? `<prosody rate='${prosody}'>${body}</prosody>` : body,
+    '</voice>',
     '</speak>',
   ].join('');
 }
@@ -126,7 +139,7 @@ export function buildEdgeConfigMessage(): string {
 }
 
 /** 构建 SSML 文本帧 */
-export function buildEdgeSsmlMessage(text: string, voice: string): string {
+export function buildEdgeSsmlMessage(text: string, voice: string, rate?: number | null): string {
   const requestId = randomUUID().replace(/-/g, '').toUpperCase();
   return [
     `X-RequestId:${requestId}`,
@@ -135,7 +148,7 @@ export function buildEdgeSsmlMessage(text: string, voice: string): string {
     'Path:ssml',
     '',
     '',
-    buildEdgeSsml(text, voice),
+    buildEdgeSsml(text, voice, rate),
   ].join('\r\n');
 }
 
@@ -200,12 +213,14 @@ export interface EdgeSynthesisHooks {
  * @param text 待合成文本
  * @param voice 音色
  * @param hooks 会话钩子
+ * @param rate 语速（-10~10；缺省不加 prosody）
  * @returns mp3 音频字节
  */
 export function synthesizeEdgeAudio(
   text: string,
   voice: string,
   hooks: EdgeSynthesisHooks,
+  rate?: number | null,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -251,7 +266,7 @@ export function synthesizeEdgeAudio(
     socket.on('open', () => {
       try {
         socket.send(buildEdgeConfigMessage());
-        socket.send(buildEdgeSsmlMessage(text, voice));
+        socket.send(buildEdgeSsmlMessage(text, voice, rate));
       } catch (error) {
         finish(
           new TtsEngineError(

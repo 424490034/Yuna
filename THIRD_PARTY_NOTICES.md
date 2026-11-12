@@ -36,18 +36,18 @@
 ## 2.1 第三方源码 vendor（内置 MCP server）
 
 ### dsh-video-vision（视频理解）
-- 来源: https://github.com/SAOS-3624 生态的 dsh-video-vision（v1.4.3 快照）
+- 来源: https://github.com/Destinhue/dsh-video-vision（v1.4.5 快照）
 - 位置: `src/main/utils/aiRuntime/mcp/builtins/videoVision/vendor/`
 - 用途: 视频理解工具核心——接触表网格、文字地图、讲座 OCR、B站链接直读
 - 协议: MIT
-- 修改: 仅少量 CJS 宿主兼容补丁（文件内标注 `YUNA-PATCH(cjs-compat)`：import.meta → __dirname、顶层 await → async IIFE），不改变逻辑语义
+- 修改: CJS 宿主兼容补丁（文件内标注 `YUNA-PATCH(cjs-compat)`：import.meta → __dirname、顶层 await → async IIFE）；OCR 批处理脚本内嵌并由 `DSH_OCR_SCRIPT` 注入（`YUNA-PATCH(ocr-script)`），不改变 vendor 逻辑语义
 
 ### dsh-feed-scroll（内容聚合）
-- 来源: https://github.com/ChencLi819/dsh-feed-scroll（v0.1.0 快照）
+- 来源: https://github.com/ChencLi819/dsh-feed-scroll（main 分支快照）
 - 位置: `src/main/utils/aiRuntime/mcp/builtins/feedScroll/vendor/`
 - 用途: 内容聚合工具核心——11 源拉取、正文/热评/字幕读取、图片转码落盘、浏览账本
 - 协议: MIT
-- 裁剪: 仅搬运 `lib/` 数据与抓取层；宿主耦合的 feed_share（QQ 发送白名单）与 feed_watch（计划任务/会话保活）未搬运，由本仓库薄包装层重新实现 4 个工具的 MCP 面
+- 修改: vendor `lib/` 与上游保持一致；宿主耦合的 feed_share（原 QQ 发送白名单）与 feed_watch（原 QQ 会话保活/计划任务）由本仓库包装层按 yuna 渠道能力重新实现，工具面为完整 6 工具
 
 ---
 

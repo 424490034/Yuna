@@ -1,14 +1,14 @@
 /**
  * petDesktop/voiceStatus — 桌宠语音能力自检
  *
- * 聚合 ide 语音设置与本地模型就绪态，供桌宠启动时判断 TTS/STT 是否可用：
- * - TTS：朗读设置引擎 +（本地引擎时）模型下载快照状态；
+ * 聚合 ide 语音设置（桌宠入口 profile）与本地模型就绪态，供桌宠启动时判断 TTS/STT 是否可用：
+ * - TTS：入口解析后的引擎 +（本地引擎时）模型下载快照状态 + 播报音量；
  * - STT：转写设置引擎 +（本地引擎时）模型档位就绪与 transformers 依赖。
  */
 import { LogicFuncProps } from '../../../router';
 import {
+  resolveTtsProfileForEntry,
   resolveVoiceSttSettings,
-  resolveVoiceTtsSettings,
 } from '../../../../aiRuntime/ide/voice/voiceSettingsCore';
 import { isLocalSttAvailable } from '../../../../aiRuntime/ide/voice/localSttRuntime';
 import { isTransformersResolvable } from '../../../../aiRuntime/ide/voice/localSttContract';
@@ -19,14 +19,14 @@ type VoiceStatusProps = LogicFuncProps<PetVoiceStatus, undefined>;
 
 /** /ai/petDesktop/voice-status 入口：桌宠语音能力自检 */
 export default async (_requestData: VoiceStatusProps): Promise<PetVoiceStatus> => {
-  /** TTS 设置（引擎跟随 ide 语音设置） */
-  const tts = resolveVoiceTtsSettings();
+  /** TTS 参数（桌宠入口覆盖 > 全局 TTS 设置） */
+  const tts = resolveTtsProfileForEntry('pet');
   /** STT 设置 */
   const stt = resolveVoiceSttSettings();
 
   /** 本地 TTS 模型就绪（非本地引擎时恒 true） */
   let ttsModelReady = true;
-  if (tts.ttsEngine === 'local') {
+  if (tts.engine === 'local') {
     try {
       ttsModelReady = await queryLocalModelReady({ kind: 'tts', modelId: tts.localTtsModel });
     } catch {
@@ -49,17 +49,18 @@ export default async (_requestData: VoiceStatusProps): Promise<PetVoiceStatus> =
   /** transformers 依赖是否存在（本地引擎前置依赖） */
   const transformersOk = isTransformersResolvable();
   /** GPT-SoVITS 走独立 Python 服务，不依赖 transformers */
-  const ttsNeedsTransformers = tts.ttsEngine === 'local' && tts.localTtsModel !== 'gptsovits';
+  const ttsNeedsTransformers = tts.engine === 'local' && tts.localTtsModel !== 'gptsovits';
 
   return {
     tts: {
-      engine: tts.ttsEngine,
+      engine: tts.engine,
       ok:
-        tts.ttsEngine === 'local'
+        tts.engine === 'local'
           ? ttsModelReady && (!ttsNeedsTransformers || transformersOk)
           : true,
       modelReady: ttsModelReady,
-      ...(tts.ttsEngine === 'local' ? { model: tts.localTtsModel } : {}),
+      ...(tts.engine === 'local' ? { model: tts.localTtsModel } : {}),
+      volume: tts.volume,
     },
     stt: {
       engine: stt.sttEngine,

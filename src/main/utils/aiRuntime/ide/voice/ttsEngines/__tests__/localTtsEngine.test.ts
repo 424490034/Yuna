@@ -6,16 +6,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createLocalTtsEngine, encodeWav, extractRawAudio } from '../localTtsEngine';
-import type { VoiceTtsSettings } from '../../../../../../../shared/ide/voiceTtsSettings';
+import { createLocalTtsEngine, encodeWav, extractRawAudio, rateToTempo } from '../localTtsEngine';
+import type { TtsVoiceParams } from '../../../../../../../shared/ide/voiceTtsSettings';
 
-/** 基础设置 */
-function makeSettings(overrides: Partial<VoiceTtsSettings> = {}): VoiceTtsSettings {
+/** 基础入口参数 */
+function makeProfile(overrides: Partial<TtsVoiceParams> = {}): TtsVoiceParams {
   return {
-    ttsEngine: 'local',
+    engine: 'local',
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
     localTtsModel: 'mms-en',
     localTtsVoice: '',
+    systemVoice: '',
+    rate: null,
+    volume: 100,
     ...overrides,
   };
 }
@@ -64,7 +67,7 @@ describe('localTtsEngine', () => {
       play,
       tempDir: () => os.tmpdir(),
     });
-    await expect(engine.speak({ text: '你好', settings: makeSettings() })).rejects.toMatchObject({
+    await expect(engine.speak({ text: '你好', profile: makeProfile() })).rejects.toMatchObject({
       code: 'LOCAL_TTS_NOT_READY',
     });
     expect(play).not.toHaveBeenCalled();
@@ -90,7 +93,7 @@ describe('localTtsEngine', () => {
 
     await engine.speak({
       text: '本地朗读',
-      settings: makeSettings({ localTtsVoice: 'zf_xiaobei' }),
+      profile: makeProfile({ localTtsVoice: 'zf_xiaobei' }),
     });
 
     expect(pipeline).toHaveBeenCalledWith('本地朗读', {});
@@ -113,7 +116,7 @@ describe('localTtsEngine', () => {
       tempDir: () => os.tmpdir(),
     });
 
-    const pending = engine.speak({ text: '待丢弃', settings: makeSettings() });
+    const pending = engine.speak({ text: '待丢弃', profile: makeProfile() });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     engine.stop();
     resolvePipeline?.({ audio: new Float32Array([0.1]), sampling_rate: 16_000 });
@@ -133,9 +136,25 @@ describe('localTtsEngine', () => {
     await expect(
       engine.speak({
         text: '你好',
-        settings: makeSettings({ localTtsModel: 'mms-en', localTtsVoice: 'ignored' }),
+        profile: makeProfile({ localTtsModel: 'mms-en', localTtsVoice: 'ignored' }),
       }),
     ).rejects.toMatchObject({ code: 'LOCAL_TTS_FAILED' });
     expect(pipeline).toHaveBeenCalledWith('你好', {});
+  });
+});
+
+describe('rateToTempo 语速映射', () => {
+  it('未设置/0 不变速', () => {
+    expect(rateToTempo(null)).toBeNull();
+    expect(rateToTempo(undefined)).toBeNull();
+    expect(rateToTempo(0)).toBeNull();
+  });
+
+  it('按 -10~10 对称映射到 0.5~2.0 倍并夹取', () => {
+    expect(rateToTempo(10)).toBe(2);
+    expect(rateToTempo(-10)).toBe(0.5);
+    expect(rateToTempo(5)).toBe(1.5);
+    expect(rateToTempo(-5)).toBeCloseTo(1 / 1.5);
+    expect(rateToTempo(-20)).toBe(0.5);
   });
 });
