@@ -863,7 +863,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	});
 
 	const isEditorRail = layout === 'editor-rail';
-	// info 审阅改动会话级显隐：默认隐藏；切换会话重置为隐藏（新会话不展示）
+	// info 底部「审阅改动」汇总卡显隐：默认隐藏；仅控制该汇总卡，不影响按轮改动条与消息内操作内容
 	const [reviewChangesVisible, setReviewChangesVisible] = useState(false);
 	// 展开的折叠条轮 id 集合（受控展开；↗ 入口与 ⌄ 切换复用同一状态）
 	const [expandedTurnIds, setExpandedTurnIds] = useState<Set<string>>(new Set());
@@ -2190,14 +2190,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								allowAgentFileActions={
 									composerMode === 'agent' && !awaitingReply && i === lastAssistantMessageIndex
 								}
-								hideFileEditCards={!reviewChangesVisible}
 								skipPlanTodo
 								renderMode={chatRenderMode}
 								typewriter={isLast && awaitingReply}
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+						{canSpeak || i === reviewBarAnchorIndex ? (
 							<div className="ref-msg-actions-row">
 								{canSpeak ? (
 									<AssistantSpeakButton
@@ -2206,7 +2205,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
 									/>
 								) : null}
-								{barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+								{i === reviewBarAnchorIndex ? (
 									<ReviewChangesButton
 										visible={reviewChangesVisible}
 										onToggle={handleToggleReviewChanges}
@@ -2249,11 +2248,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							// info 系统通知触发的回复（后台任务投递轮的收尾确认）：标注来源，避免被误读为用户提问的回答
 							<div className="ref-msg-system-event-tag">{t('agent.asyncJob.systemNotice')}</div>
 						) : null}
-						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
-						{/* info 受会话级「审阅改动」开关统一控制；同一轮已有按轮改动折叠条时不再重复渲染旧版待审条 */}
-						{i === reviewBarAnchorIndex &&
-						reviewChangesVisible &&
-						!barAnchorByAssistantIndex.has(i) ? (
+						{/* info 待审补丁汇总卡：跟随最近一轮 assistant 回复底部，与会话级「审阅改动」开关联动 */}
+						{i === reviewBarAnchorIndex && reviewChangesVisible ? (
 							<ChangeReviewBar
 								patches={pendingAgentPatches}
 								expanded={reviewBarExpanded}
@@ -2467,13 +2463,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 				}
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
-				// info 按轮审阅改动折叠条：仅在会话级开关开启时挂载，并排除流式进行中末条
+				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				if (
-					barTurn &&
-					reviewChangesVisible &&
-					!(awaitingReply && i === displayMessages.length - 1)
-				) {
+				if (barTurn && !(awaitingReply && i === displayMessages.length - 1)) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;
@@ -2562,7 +2554,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							liveThoughtMeta={liveThoughtMeta}
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
-							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 							typewriter={isWorking}
 						/>
@@ -2599,7 +2590,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							hidePendingActivityTextCluster
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
-							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 						/>
 					</div>
