@@ -191,6 +191,16 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'max-upload-limit', readKey: 'maxUploadLimit', label: '单任务上传限速', type: 'number', source: 'system', min: 0 },
         ],
       },
+      {
+        title: '限速计划',
+        fields: [
+          { key: 'speed-schedule-enable', readKey: 'speed-schedule-enable', label: '启用限速计划', desc: '在指定时间段内自动应用全局限速', type: 'switch', source: 'user' },
+          { key: 'speed-schedule-start', readKey: 'speed-schedule-start', label: '开始时间', desc: '格式 HH:mm，支持跨午夜时段', type: 'text', source: 'user' },
+          { key: 'speed-schedule-end', readKey: 'speed-schedule-end', label: '结束时间', desc: '格式 HH:mm，到达结束时间后恢复原限速', type: 'text', source: 'user' },
+          { key: 'speed-schedule-download-limit', readKey: 'speed-schedule-download-limit', label: '计划下载限速（字节/秒）', desc: '0 表示不限速', type: 'number', source: 'user', min: 0 },
+          { key: 'speed-schedule-upload-limit', readKey: 'speed-schedule-upload-limit', label: '计划上传限速（字节/秒）', desc: '0 表示不限速', type: 'number', source: 'user', min: 0 },
+        ],
+      },
     ],
   },
   {
@@ -207,7 +217,10 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'enable-dht', readKey: 'enableDht', label: '启用 IPv4 DHT', type: 'switch', source: 'system' },
           { key: 'enable-dht6', readKey: 'enableDht6', label: '启用 IPv6 DHT', type: 'switch', source: 'system' },
           { key: 'bt-enable-lpd', readKey: 'btEnableLpd', label: '启用本地节点发现', type: 'switch', source: 'system' },
+          { key: 'enable-peer-exchange', readKey: 'enablePeerExchange', label: '启用 Peer Exchange', desc: '与已连接节点交换 Peer 信息', type: 'switch', source: 'system' },
+          { key: 'bt-external-ip', readKey: 'btExternalIp', label: 'BT 外网 IP', desc: '留空自动检测；路由器端口映射异常时可手动指定', type: 'text', source: 'system' },
           { key: 'bt-max-peers', readKey: 'btMaxPeers', label: 'BT 最大节点数', type: 'number', source: 'system', min: 0 },
+          { key: 'bt-request-peer-speed-limit', readKey: 'btRequestPeerSpeedLimit', label: 'Peer 请求限速（字节/秒）', desc: '0 表示不限制', type: 'number', source: 'system', min: 0 },
           { key: 'bt-force-encryption', readKey: 'btForceEncryption', label: '强制 BT 加密', type: 'switch', source: 'system' },
         ],
       },

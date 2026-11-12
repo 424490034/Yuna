@@ -7,14 +7,14 @@ import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { DownloaderTabs } from '../ui/Tabs';
 import { DownloaderButton } from '../ui/Button';
 import { DownloaderTheme } from '../../styles/tokens';
-import { useLoadConfig } from '../../../../apis/aria2/app';
-import { FolderSelectInput } from '../../../../components/Form/FolderSelectInput';
+import { useLoadConfig, useLoadPreferences } from '../../../../apis/aria2/app';
 import {
   useAddTorrentTask,
   useAddUriTask,
 } from '../../../../apis/aria2/task';
 import { useMessage } from '../../../../hooks/useMessage';
 import { AdvancedFields } from './AdvancedFields';
+import { DirectoryInput } from './DirectoryInput';
 import { TorrentFilePanel } from './TorrentFilePanel';
 import { parseTaskInput } from './inputParsers';
 import { useParseTorrent } from '../../../../apis/aria2/downloader';
@@ -252,6 +252,7 @@ export const AddTaskDialog: React.FC = () => {
   const [torrentEntries, setTorrentEntries] = useState<TorrentEntry[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [configResult] = useLoadConfig();
+  const [preferencesResult, refetchPreferences] = useLoadPreferences();
   const [, addUri] = useAddUriTask({ uris: [] });
   const [, addTorrent] = useAddTorrentTask({ torrent: '' });
   const [, parseTorrent] = useParseTorrent();
@@ -288,6 +289,14 @@ export const AddTaskDialog: React.FC = () => {
     () => String(configResult.data?.dir ?? ''),
     [configResult.data?.dir],
   );
+
+  // 历史下载目录
+  const directoryHistory = useMemo(() => {
+    const raw = preferencesResult.data?.user['history-directories'];
+    return Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === 'string')
+      : [];
+  }, [preferencesResult.data?.user]);
 
   // 打开时写入默认目录
   useEffect(() => {
@@ -518,6 +527,7 @@ export const AddTaskDialog: React.FC = () => {
           throw new Error('任务创建失败');
         }
         message.success('任务已添加');
+        void refetchPreferences({ data: null });
         handleClose();
         navigate('downloads');
       } catch (err) {
@@ -649,6 +659,7 @@ export const AddTaskDialog: React.FC = () => {
       } else {
         message.success(`已添加 ${successCount} 个任务`);
       }
+      void refetchPreferences({ data: null });
       handleClose();
       navigate('downloads');
     } catch (err) {
@@ -665,6 +676,7 @@ export const AddTaskDialog: React.FC = () => {
     form,
     message,
     navigate,
+    refetchPreferences,
     tab,
     toLines,
     torrentEntries,
@@ -721,7 +733,10 @@ export const AddTaskDialog: React.FC = () => {
                 />
               </Form.Item>
               <Form.Item name="dir" label="保存到">
-                <FolderSelectInput placeholder="选择文件夹…" />
+                <DirectoryInput
+                  placeholder="选择文件夹…"
+                  history={directoryHistory}
+                />
               </Form.Item>
             </>
           ) : (
@@ -775,7 +790,10 @@ export const AddTaskDialog: React.FC = () => {
                 <Input placeholder="magnet:?xt=urn:btih:…" />
               </Form.Item>
               <Form.Item name="dir" label="保存到">
-                <FolderSelectInput placeholder="选择文件夹…" />
+                <DirectoryInput
+                  placeholder="选择文件夹…"
+                  history={directoryHistory}
+                />
               </Form.Item>
             </>
           )}

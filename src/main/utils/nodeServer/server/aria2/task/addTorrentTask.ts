@@ -1,6 +1,7 @@
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
+import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
 
 /**
  * 添加种子任务请求参数
@@ -64,6 +65,19 @@ export default async function addTorrentTask({
     result = [torrentGid];
     
     aria2Logger.info('[Aria2-Server] 种子文件任务添加成功');
+  }
+
+  // 记录下载目录历史，供新建任务时快速选择
+  const directory = typeof options?.dir === 'string' ? options.dir : '';
+  if (directory && Aria2Application.configManager) {
+    const history =
+      (Aria2Application.configManager.getUserConfig(
+        'history-directories',
+      ) as string[] | undefined) ?? [];
+    Aria2Application.configManager.setUserConfig(
+      'history-directories',
+      updateDirectoryHistory(history, directory),
+    );
   }
   
   return result;

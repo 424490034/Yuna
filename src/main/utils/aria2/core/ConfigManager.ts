@@ -124,6 +124,16 @@ export type UserConfig = {
   'auto-sync-tracker': boolean;
   /** Tracker 自动同步间隔（小时） */
   'tracker-sync-interval-hours': number;
+  /** 启用限速计划 */
+  'speed-schedule-enable': boolean;
+  /** 限速计划开始时间 HH:mm */
+  'speed-schedule-start': string;
+  /** 限速计划结束时间 HH:mm */
+  'speed-schedule-end': string;
+  /** 限速计划下载限速（字节/秒） */
+  'speed-schedule-download-limit': number;
+  /** 限速计划上传限速（字节/秒） */
+  'speed-schedule-upload-limit': number;
   /** 启用UPnP端口映射 */
   'enable-upnp': boolean;
   /** 引擎每个服务器的最大连接数 */
@@ -287,6 +297,11 @@ export default class ConfigManager {
       'auto-hide-window': false, // 不自动隐藏窗口
       'auto-sync-tracker': true, // 自动同步tracker列表
       'tracker-sync-interval-hours': 12, // Tracker 默认每 12 小时同步
+      'speed-schedule-enable': false, // 默认不启用限速计划
+      'speed-schedule-start': '00:00', // 限速计划开始时间
+      'speed-schedule-end': '07:00', // 限速计划结束时间
+      'speed-schedule-download-limit': 0, // 计划下载限速(0=不限速)
+      'speed-schedule-upload-limit': 0, // 计划上传限速(0=不限速)
       'enable-upnp': true, // 启用UPnP端口映射
       'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
@@ -434,6 +449,29 @@ export default class ConfigManager {
     );
     if (!Number.isFinite(trackerHours) || trackerHours < 1 || trackerHours > 168) {
       this.setUserConfig('tracker-sync-interval-hours', 12);
+    }
+
+    // 修复非法限速计划时间
+    const clockPattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    if (!clockPattern.test(String(this.getUserConfig('speed-schedule-start', '')))) {
+      this.setUserConfig('speed-schedule-start', '00:00');
+    }
+    if (!clockPattern.test(String(this.getUserConfig('speed-schedule-end', '')))) {
+      this.setUserConfig('speed-schedule-end', '07:00');
+    }
+
+    // 修复非法限速计划数值
+    const scheduleDown = Number(
+      this.getUserConfig('speed-schedule-download-limit', 0),
+    );
+    if (!Number.isFinite(scheduleDown) || scheduleDown < 0) {
+      this.setUserConfig('speed-schedule-download-limit', 0);
+    }
+    const scheduleUp = Number(
+      this.getUserConfig('speed-schedule-upload-limit', 0),
+    );
+    if (!Number.isFinite(scheduleUp) || scheduleUp < 0) {
+      this.setUserConfig('speed-schedule-upload-limit', 0);
     }
   }
 

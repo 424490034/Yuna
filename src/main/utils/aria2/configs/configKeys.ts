@@ -28,6 +28,11 @@ const userKeys = [
   'resume-all-when-app-launched', // 应用启动时恢复所有任务
   'run-mode', // 运行模式
   'show-progress-bar', // 显示进度条
+  'speed-schedule-enable', // 启用限速计划
+  'speed-schedule-start', // 限速计划开始时间
+  'speed-schedule-end', // 限速计划结束时间
+  'speed-schedule-download-limit', // 限速计划下载限速
+  'speed-schedule-upload-limit', // 限速计划上传限速
   'task-notification', // 任务通知
   'theme', // 主题设置
   'tracker-source', // Tracker源

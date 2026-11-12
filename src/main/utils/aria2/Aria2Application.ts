@@ -17,6 +17,10 @@ import ProtocolManager from './core/ProtocolManager';
 import SystemProxyDetector from './core/SystemProxyDetector';
 import Socks5Bridge, { isSocks5ProxyUrl } from './core/Socks5Bridge';
 import {
+  getSpeedScheduleState,
+  type SpeedScheduleConfig,
+} from './utils/speedSchedule';
+import {
   fetchBtTrackerSourceResults,
   convertTrackerDataToComma,
   reduceTrackerString,
@@ -80,6 +84,16 @@ class Aria2ApplicationClass {
   protocolManager: ProtocolManager | undefined;
   /** Tracker自动同步定时器 */
   trackerSyncTimer: NodeJS.Timeout | undefined;
+  /** 限速计划定时器 */
+  speedScheduleTimer: NodeJS.Timeout | undefined;
+  /** 限速计划当前是否生效 */
+  speedScheduleActive = false;
+  /** 限速计划生效前的限速基线 */
+  speedScheduleBaseline:
+    | { download: number; upload: number }
+    | undefined;
+  /** 上一次应用的限速计划签名 */
+  speedScheduleApplied = '';
   /** 系统代理检测器 */
   proxyDetector: SystemProxyDetector | undefined;
   /** SOCKS5 本地代理桥接 */
@@ -137,6 +151,10 @@ class Aria2ApplicationClass {
 
     // 步骤2.1：监听Tracker自动同步开关
     this.watchTrackerAutoSyncChange();
+
+    // 步骤2.2：启动限速计划
+    this.watchSpeedScheduleChange();
+    this.startSpeedSchedule();
 
     // 步骤2.5：在引擎启动前同步Tracker，确保bt-tracker参数生效
     await this.syncTrackersAndUpdateConfig();
@@ -387,6 +405,7 @@ class Aria2ApplicationClass {
     this.engineRestartAttempts = 0;
     this.startTrackerAutoSync();
     this.startProxyMonitor();
+    void this.applySpeedSchedule();
     Aria2Monitor.setRpcPort(this.getPort() ?? 0);
     if (this.engineClient) {
       Aria2Monitor.start(this.engineClient);
@@ -715,6 +734,7 @@ class Aria2ApplicationClass {
    * 使用Promise.allSettled确保所有停止操作都能完成，即使某些操作失败
    */
   async stopAllSettled() {
+    this.stopSpeedSchedule();
     await Promise.allSettled([...this.stop(), this.stopSocksBridge()]);
   }
 
@@ -873,6 +893,185 @@ class Aria2ApplicationClass {
       if (typeof user['task-notification'] === 'boolean') {
         Aria2Monitor.setTaskNotificationEnabled(user['task-notification']);
       }
+    }
+  }
+
+  /**
+   * 读取限速计划配置
+   * @returns 限速计划配置
+   */
+  getSpeedScheduleConfig(): SpeedScheduleConfig {
+    return {
+      enable: Boolean(
+        this.configManager?.getUserConfig('speed-schedule-enable', false),
+      ),
+      start: String(
+        this.configManager?.getUserConfig('speed-schedule-start', '00:00'),
+      ),
+      end: String(
+        this.configManager?.getUserConfig('speed-schedule-end', '07:00'),
+      ),
+      downloadLimit: Number(
+        this.configManager?.getUserConfig(
+          'speed-schedule-download-limit',
+          0,
+        ) ?? 0,
+      ),
+      uploadLimit: Number(
+        this.configManager?.getUserConfig(
+          'speed-schedule-upload-limit',
+          0,
+        ) ?? 0,
+      ),
+    };
+  }
+
+  /**
+   * 启动限速计划定时检查
+   */
+  startSpeedSchedule() {
+    if (this.speedScheduleTimer) {
+      clearInterval(this.speedScheduleTimer);
+    }
+    this.speedScheduleTimer = setInterval(() => {
+      void this.applySpeedSchedule();
+    }, 20000);
+    void this.applySpeedSchedule();
+  }
+
+  /**
+   * 停止限速计划定时检查
+   */
+  stopSpeedSchedule() {
+    if (this.speedScheduleTimer) {
+      clearInterval(this.speedScheduleTimer);
+      this.speedScheduleTimer = undefined;
+    }
+  }
+
+  /**
+   * 监听限速计划配置变化
+   */
+  watchSpeedScheduleChange() {
+    if (!this.configManager) {
+      return;
+    }
+    const keys = [
+      'speed-schedule-enable',
+      'speed-schedule-start',
+      'speed-schedule-end',
+      'speed-schedule-download-limit',
+      'speed-schedule-upload-limit',
+    ];
+    const userConfig = this.configManager.userConfig as unknown as {
+      onDidChange: (
+        key: string,
+        callback: () => void,
+      ) => () => EventEmitter;
+    };
+    keys.forEach((key) => {
+      this.configListeners[key] = userConfig.onDidChange(key, () => {
+        void this.applySpeedSchedule();
+      });
+    });
+  }
+
+  /**
+   * 应用全局限速
+   * @param download 下载限速（字节/秒）
+   * @param upload 上传限速（字节/秒）
+   * @returns 是否应用成功
+   */
+  private async applySpeedLimits(
+    download: number,
+    upload: number,
+  ): Promise<boolean> {
+    if (!this.engineClient) {
+      return false;
+    }
+    const limits = {
+      'max-overall-download-limit': String(Math.max(0, download)),
+      'max-overall-upload-limit': String(Math.max(0, upload)),
+    };
+    try {
+      await this.engineClient.changeGlobalOption(limits);
+      this.configManager?.setSystemConfig({
+        'max-overall-download-limit': Math.max(0, download),
+        'max-overall-upload-limit': Math.max(0, upload),
+      });
+      return true;
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply speed schedule failed:',
+        (err as { message?: string }).message,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * 根据当前时间应用限速计划
+   * 进入时段时保存原限速并应用计划限速，离开时段时恢复原限速
+   */
+  async applySpeedSchedule(): Promise<void> {
+    if (!this.configManager) {
+      return;
+    }
+    const state = getSpeedScheduleState(this.getSpeedScheduleConfig());
+
+    if (!state.enabled || !state.active) {
+      if (!this.speedScheduleActive) {
+        return;
+      }
+      const baseline = this.speedScheduleBaseline ?? {
+        download: 0,
+        upload: 0,
+      };
+      const restored = await this.applySpeedLimits(
+        baseline.download,
+        baseline.upload,
+      );
+      if (restored) {
+        this.speedScheduleActive = false;
+        this.speedScheduleApplied = '';
+        this.speedScheduleBaseline = undefined;
+      }
+      return;
+    }
+
+    const signature = `${state.downloadLimit}:${state.uploadLimit}`;
+    if (this.speedScheduleActive && signature === this.speedScheduleApplied) {
+      return;
+    }
+
+    if (!this.speedScheduleActive) {
+      const currentDown = Number(
+        this.configManager.getSystemConfig('max-overall-download-limit') ?? 0,
+      );
+      const currentUp = Number(
+        this.configManager.getSystemConfig('max-overall-upload-limit') ?? 0,
+      );
+      this.speedScheduleBaseline = {
+        download:
+          currentDown === state.downloadLimit &&
+          currentUp === state.uploadLimit
+            ? 0
+            : currentDown,
+        upload:
+          currentDown === state.downloadLimit &&
+          currentUp === state.uploadLimit
+            ? 0
+            : currentUp,
+      };
+    }
+
+    const applied = await this.applySpeedLimits(
+      state.downloadLimit,
+      state.uploadLimit,
+    );
+    if (applied) {
+      this.speedScheduleActive = true;
+      this.speedScheduleApplied = signature;
     }
   }
 
