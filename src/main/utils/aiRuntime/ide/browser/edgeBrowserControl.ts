@@ -73,6 +73,18 @@ export interface EdgeBrowserActionInput {
   filePath?: string;
   /** 下拉项目标值 */
   value?: string;
+  /** 目标 frame id（frame 级点击/输入） */
+  frameId?: string;
+  /** 下载 id（downloadWait/downloadCancel） */
+  downloadId?: string;
+  /** 待写入 Cookie（cookiesSet） */
+  cookie?: unknown;
+  /** PDF 纸张规格 */
+  paperFormat?: string;
+  /** PDF 是否横向 */
+  landscape?: boolean;
+  /** PDF 是否打印背景 */
+  printBackground?: boolean;
 }
 
 /** Edge 动作默认超时（与内置浏览器 browser_control 的 20s 保持一致） */

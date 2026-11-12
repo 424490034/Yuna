@@ -1308,8 +1308,11 @@ import { notifyInteractionGateIfNeeded } from './ideChatNotifyCore';
 import {
   awaitBrowserCommandResult,
   dispatchBrowserControl,
+  ensureBuiltInBrowserDownloadTracking,
+  executeBuiltInBrowserSurfaceAction,
   type YunaBrowserControlCommand,
 } from '../../ide/browser/browserControl';
+import { isBrowserSurfaceAction } from '../../ide/browser/browserSurfaceActions';
 // info 浏览器 AI 工具支撑：抓包服务 / Playwright over CDP 工具入口 / 浏览器配置读写核心
 import { handleCaptureAction } from '../../../nodeServer/server/asyncBrowser/captureService';
 import {
@@ -8891,6 +8894,9 @@ export async function buildIdeToolSet(
           'Control the built-in browser window: navigate, reload, go back/forward, read page text, ' +
           'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
           'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
+          'track downloads (downloadList/downloadWait/downloadCancel), export the page to PDF (pdf), ' +
+          'read or write cookies and storage state (cookiesGetAll/cookiesSet/cookiesClear/storageStateSave/storageStateLoad), ' +
+          'enumerate frames and run frame-scoped click/input (frameList + frame_id), ' +
           'read the active tab state, or close the active tab / the browser window. ' +
           'The built-in browser window is opened automatically when it is not open; no manual step is required. ' +
           'When this tool is called from the Edge browser window sidebar, every action targets that same window and its tabs instead. ' +
@@ -8914,6 +8920,16 @@ export async function buildIdeToolSet(
               'pressKey',
               'dragAndDrop',
               'uploadFile',
+              'downloadList',
+              'downloadWait',
+              'downloadCancel',
+              'pdf',
+              'cookiesGetAll',
+              'cookiesSet',
+              'cookiesClear',
+              'storageStateSave',
+              'storageStateLoad',
+              'frameList',
               'getConfig',
               'getState',
               'tabs',
@@ -8927,7 +8943,8 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe(
-              'For navigate: URL or plain search text (plain text opens as a Bing search)',
+              'For navigate: URL or plain search text (plain text opens as a Bing search). ' +
+                'For cookiesGetAll/cookiesClear: only return or remove cookies matching this URL.',
             ),
           new_tab: z
             .boolean()
@@ -8974,12 +8991,17 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe(
-              'For screenshotPage: workspace-relative save path (.png). For uploadFile: absolute path of the file to attach to the file input. Defaults to .yuna/browser-captures/<ts>.png',
+              'For screenshotPage: workspace-relative save path (.png). For uploadFile: absolute path of the file to attach to the file input. ' +
+                'For pdf: workspace-relative or absolute output path (.pdf), defaults to .yuna/exports/<ts>.pdf. ' +
+                'For storageStateSave/storageStateLoad: state file path (.json). ' +
+                'Defaults to .yuna/browser-captures/<ts>.png for screenshots',
             ),
           timeoutMs: z
             .number()
             .optional()
-            .describe('Per-command timeout (default 20000)'),
+            .describe(
+              'Per-command timeout (default 20000). For downloadWait: max wait in ms (default 30000)',
+            ),
           userAgent: z
             .string()
             .optional()
@@ -9061,6 +9083,44 @@ export async function buildIdeToolSet(
             .number()
             .optional()
             .describe('For dragAndDrop: absolute viewport y of the drop point'),
+          frame_id: z
+            .string()
+            .optional()
+            .describe(
+              'For clickElement/inputText: target frame id from frameList. When set, the action runs inside that frame instead of the main frame.',
+            ),
+          download_id: z
+            .string()
+            .optional()
+            .describe(
+              'For downloadWait/downloadCancel: download id from downloadList. downloadWait defaults to the latest download.',
+            ),
+          cookie: z
+            .object({
+              url: z.string().optional(),
+              name: z.string(),
+              value: z.string(),
+              domain: z.string().optional(),
+              path: z.string().optional(),
+              secure: z.boolean().optional(),
+              httpOnly: z.boolean().optional(),
+              expirationDate: z.number().optional(),
+              sameSite: z.enum(['Strict', 'Lax', 'None']).optional(),
+            })
+            .optional()
+            .describe('For cookiesSet: cookie to write into the browser session'),
+          paper_format: z
+            .string()
+            .optional()
+            .describe('For pdf: paper size (A3/A4/A5/Legal/Letter/Tabloid). Default A4'),
+          landscape: z
+            .boolean()
+            .optional()
+            .describe('For pdf: print landscape. Default false'),
+          print_background: z
+            .boolean()
+            .optional()
+            .describe('For pdf: print background graphics. Default true'),
         }),
       })),
       execute: async (input: {
@@ -9072,6 +9132,16 @@ export async function buildIdeToolSet(
           | 'pressKey'
           | 'dragAndDrop'
           | 'uploadFile'
+          | 'downloadList'
+          | 'downloadWait'
+          | 'downloadCancel'
+          | 'pdf'
+          | 'cookiesGetAll'
+          | 'cookiesSet'
+          | 'cookiesClear'
+          | 'storageStateSave'
+          | 'storageStateLoad'
+          | 'frameList'
           | 'getConfig'
           | 'getState'
           | 'tabs'
@@ -9105,6 +9175,22 @@ export async function buildIdeToolSet(
         target_selector?: string;
         to_x?: number;
         to_y?: number;
+        frame_id?: string;
+        download_id?: string;
+        cookie?: {
+          url?: string;
+          name: string;
+          value: string;
+          domain?: string;
+          path?: string;
+          secure?: boolean;
+          httpOnly?: boolean;
+          expirationDate?: number;
+          sameSite?: 'Strict' | 'Lax' | 'None';
+        };
+        paper_format?: string;
+        landscape?: boolean;
+        print_background?: boolean;
       }): Promise<string | ModelToolContent> => {
         // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
@@ -9161,6 +9247,24 @@ export async function buildIdeToolSet(
                 ...(input.file_path !== undefined
                   ? { filePath: input.file_path }
                   : {}),
+                ...(input.frame_id !== undefined
+                  ? { frameId: input.frame_id }
+                  : {}),
+                ...(input.download_id !== undefined
+                  ? { downloadId: input.download_id }
+                  : {}),
+                ...(input.cookie !== undefined
+                  ? { cookie: input.cookie }
+                  : {}),
+                ...(input.paper_format !== undefined
+                  ? { paperFormat: input.paper_format }
+                  : {}),
+                ...(input.landscape !== undefined
+                  ? { landscape: input.landscape }
+                  : {}),
+                ...(input.print_background !== undefined
+                  ? { printBackground: input.print_background }
+                  : {}),
                 ...(input.userAgent !== undefined
                   ? { userAgent: input.userAgent }
                   : {}),
@@ -9200,6 +9304,12 @@ export async function buildIdeToolSet(
         const hostKey =
           resolveYunaWindowHostId(interaction.yunaWinId) ??
           interaction.yunaWinId;
+        // info 每次调用顺带确保下载跟踪已装好：点击触发的下载也能被 downloadList 读取
+        ensureBuiltInBrowserDownloadTracking({
+          hostKey,
+          tabId: input.tab_id,
+          workspaceRoot: workspaceRoot ?? null,
+        });
         try {
           // info 需窗口的命令型 action：未开时自动打开（导航类以目标作为初始标签页），
           // info 取代此前「报错要求用户手动开窗」的语义；配置类与关闭类不触发开窗
@@ -9216,6 +9326,16 @@ export async function buildIdeToolSet(
             'clickElement',
             'inputText',
             'waitForSelector',
+            'downloadList',
+            'downloadWait',
+            'downloadCancel',
+            'pdf',
+            'cookiesGetAll',
+            'cookiesSet',
+            'cookiesClear',
+            'storageStateSave',
+            'storageStateLoad',
+            'frameList',
           ];
           const windowReady = windowActions.includes(input.action)
             ? await ensureYunaBrowserWindowReady(hostKey, {
@@ -9224,6 +9344,14 @@ export async function buildIdeToolSet(
             : null;
           if (windowReady && !windowReady.ok) {
             return `error: ${windowReady.error ?? 'browser-window-not-ready'}. Tried to open the built-in browser window automatically; please retry shortly.`;
+          }
+          // info 窗口刚打开时再次确保下载跟踪：本次点击触发的下载也能进入下载记录
+          if (windowReady?.ok) {
+            ensureBuiltInBrowserDownloadTracking({
+              hostKey,
+              tabId: input.tab_id,
+              workspaceRoot: workspaceRoot ?? null,
+            });
           }
           // info 窗口存活但页面未挂载：只读状态返回空清单，页面动作给出先导航的明确指引
           if (windowReady?.ok && !windowReady.hasWebview && input.action !== 'navigate') {
@@ -9333,6 +9461,52 @@ export async function buildIdeToolSet(
               );
             }
             default: {
+              // info 主进程动作（下载/PDF/Cookie/Storage/Frame）直接落到页面 webContents，不经渲染层往返
+              if (isBrowserSurfaceAction(input.action, input.frame_id)) {
+                const outcome = await executeBuiltInBrowserSurfaceAction({
+                  hostKey,
+                  tabId: input.tab_id,
+                  workspaceRoot: workspaceRoot ?? null,
+                  input: {
+                    action: input.action,
+                    ...(input.url !== undefined ? { url: input.url } : {}),
+                    ...(input.timeoutMs !== undefined
+                      ? { timeoutMs: input.timeoutMs }
+                      : {}),
+                    ...(input.download_id !== undefined
+                      ? { downloadId: input.download_id }
+                      : {}),
+                    ...(input.cookie !== undefined
+                      ? { cookie: input.cookie }
+                      : {}),
+                    ...(input.file_path !== undefined
+                      ? { filePath: input.file_path }
+                      : {}),
+                    ...(input.paper_format !== undefined
+                      ? { paperFormat: input.paper_format }
+                      : {}),
+                    ...(input.landscape !== undefined
+                      ? { landscape: input.landscape }
+                      : {}),
+                    ...(input.print_background !== undefined
+                      ? { printBackground: input.print_background }
+                      : {}),
+                    ...(input.frame_id !== undefined
+                      ? { frameId: input.frame_id }
+                      : {}),
+                    ...(input.selector !== undefined
+                      ? { selector: input.selector }
+                      : {}),
+                    ...(input.text !== undefined ? { text: input.text } : {}),
+                    ...(input.press_enter !== undefined
+                      ? { pressEnter: input.press_enter }
+                      : {}),
+                  },
+                });
+                return outcome.ok
+                  ? JSON.stringify(outcome.result, null, 2)
+                  : `error: ${outcome.error}`;
+              }
               // info 命令型 action：按浏览器配置语义逐 action 派发对应字段并等待回执
               if (input.action === 'navigate') {
                 // info 新建窗口时目标已作为初始标签页加载，无需重复派发（避免二次加载）
@@ -9664,7 +9838,9 @@ export async function buildIdeToolSet(
           '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
           '**Drag / dialog:** `drag` takes `from_*` and `to_*` prefixed locator args (same locator keys as click/hover) and drags the source to the target. ' +
           '`dialog` waits for the next native dialog and applies `accept` (+ optional `prompt_text`); use `timeout_ms` to bound the wait. ' +
-          'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, ' +
+          '**Frames:** `frame_list` enumerates frames (id/name/url/parentId). Pass `frame_id` with `click`/`fill` + `selector` to act inside that frame; ' +
+          'an unknown frame id fails explicitly instead of falling back to the main frame. ' +
+          'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, frame_id, ' +
           'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id, ' +
           'from_role, from_role_name, from_role_exact, from_text, from_text_exact, from_label, from_placeholder, from_test_id, from_selector, from_nth, ' +
           'to_role, to_role_name, to_role_exact, to_text, to_text_exact, to_label, to_placeholder, to_test_id, to_selector, to_nth, accept, prompt_text.',

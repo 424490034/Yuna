@@ -18,6 +18,19 @@ import {
   readEdgeBrowserAiConfig,
   resetEdgeBrowserAiConfig,
 } from './edgeBrowserConfig';
+import {
+  getEdgeViewWebContents,
+  resolveEdgeViewTabId,
+} from '../../agents/edge/edgeIpc/edgeWebViewHost';
+import {
+  executeBrowserSurfaceAction,
+  isBrowserSurfaceAction,
+  type BrowserSurfaceActionInput,
+} from './browserSurfaceActions';
+import {
+  installBrowserDownloadTracker,
+  resolveBrowserDownloadDir,
+} from './browserDownloadTracker';
 
 /** browser_control 入参（字段来自工具 schema；含 Edge 扩展动作字段） */
 export interface EdgeBrowserToolInput extends EdgeBrowserActionInput {
@@ -213,6 +226,43 @@ async function handleCloseAction(
   return `Tab closed (tabId=${tabId}).`;
 }
 
+/** 为 Edge 当前标签页安装下载跟踪（点击触发下载也能被记录） */
+function ensureEdgeDownloadTracking(
+  surface: EdgeBrowserSurface,
+  input: EdgeBrowserToolInput,
+  workspaceRoot?: string,
+): void {
+  const tabId = resolveEdgeViewTabId(surface.window, input.tabId);
+  const contents = tabId ? getEdgeViewWebContents(tabId) : undefined;
+  if (!contents) {
+    return;
+  }
+  installBrowserDownloadTracker(contents.session, {
+    downloadDir: resolveBrowserDownloadDir(workspaceRoot ?? null),
+  });
+}
+
+/** 把 Edge 工具入参裁剪成主进程动作入参 */
+function toSurfaceInput(input: EdgeBrowserToolInput): BrowserSurfaceActionInput {
+  return {
+    action: input.action,
+    ...(input.url !== undefined ? { url: input.url } : {}),
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.downloadId !== undefined ? { downloadId: input.downloadId } : {}),
+    ...(input.cookie !== undefined ? { cookie: input.cookie } : {}),
+    ...(input.filePath !== undefined ? { filePath: input.filePath } : {}),
+    ...(input.paperFormat !== undefined ? { paperFormat: input.paperFormat } : {}),
+    ...(input.landscape !== undefined ? { landscape: input.landscape } : {}),
+    ...(input.printBackground !== undefined
+      ? { printBackground: input.printBackground }
+      : {}),
+    ...(input.frameId !== undefined ? { frameId: input.frameId } : {}),
+    ...(input.selector !== undefined ? { selector: input.selector } : {}),
+    ...(input.text !== undefined ? { text: input.text } : {}),
+    ...(input.pressEnter !== undefined ? { pressEnter: input.pressEnter } : {}),
+  };
+}
+
 /**
  * 执行一次 Edge 浏览器工具调用
  * @param surface 已解析的 Edge 表面
@@ -230,6 +280,22 @@ export async function runEdgeBrowserTool(
     input.action === 'resetConfig'
   ) {
     return handleConfigAction(input);
+  }
+  ensureEdgeDownloadTracking(surface, input, workspaceRoot);
+  if (isBrowserSurfaceAction(input.action, input.frameId)) {
+    const tabId = resolveEdgeViewTabId(surface.window, input.tabId);
+    const contents = tabId ? getEdgeViewWebContents(tabId) : undefined;
+    if (!contents) {
+      return 'error: edge-browser-no-tab. The Edge browser window has no open tab.';
+    }
+    const outcome = await executeBrowserSurfaceAction({
+      target: { webContents: contents },
+      input: toSurfaceInput(input),
+      workspaceRoot: workspaceRoot ?? null,
+    });
+    return outcome.ok
+      ? JSON.stringify(outcome.result, null, 2)
+      : `error: ${outcome.error}`;
   }
   if (input.action === 'getState') {
     return JSON.stringify(readEdgeBrowserState(surface.window), null, 2);
