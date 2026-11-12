@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 
 import type { SecurityScanFinding, SecurityScanLevel } from '../ideSecurityScanStoreCore';
+import { buildSecurityScanScopeConstraint } from './scopeCore';
 import type {
 	SecurityScanRule,
 	SecurityScanTarget,
@@ -58,6 +59,8 @@ export function buildSecurityScanPrompt(input: {
 		'对当前工作区执行一次只读安全扫描，不要修改文件、不要执行命令。',
 		`工作区：${input.workspaceRoot}`,
 		`扫描范围：${describeSecurityScanTarget(input.target)}`,
+		'范围约束（强制）：只允许读取并只报告范围内文件，不得读取范围外路径；findings.file_path 必须位于范围内。',
+		buildSecurityScanScopeConstraint(input.target),
 		'关注规则：',
 		...ruleLines,
 		'只报告本次范围内可证明影响、可执行修复的安全问题；既有缺陷与风格问题不报。',

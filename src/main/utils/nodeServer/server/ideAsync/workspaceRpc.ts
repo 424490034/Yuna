@@ -18,6 +18,10 @@ import {
 import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import {
+  readMarkdownFrontmatterMeta,
+  stripMarkdownFrontmatter,
+} from '../../../aiRuntime/ide/chat/markdownFrontmatterCore';
+import {
   DISK_COMMAND_DIRS,
   mergeDiscoveredCommands,
   scanCommandDirectories,
@@ -187,26 +191,14 @@ type PromptTemplateEntry = {
   origin: 'project' | 'user';
 };
 
-/** 解析 md frontmatter 中的 name/description 简单键值（与技能扫描同语义） */
+/** 解析 md frontmatter 中的 name/description（统一 YAML 口径） */
 function parsePromptFrontmatter(content: string): { name?: string; description?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) {
-    return {};
-  }
-  const out: { name?: string; description?: string } = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
+  return readMarkdownFrontmatterMeta(content);
 }
 
 /** 剥离 markdown frontmatter 段（--- 包围） */
 function stripPromptFrontmatter(content: string): string {
-  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(content);
-  return m ? content.slice(m[0].length) : content;
+  return stripMarkdownFrontmatter(content);
 }
 
 /** 扫描单个提示词模板目录（*.md 一级文件；目录缺失/读失败静默跳过） */
@@ -792,20 +784,9 @@ function resolveAvailableEntryName(dirAbs: string, name: string): string | null 
 
 /** 外部工具启动核心（编辑器 CLI 候选/命令检测/分离进程启动/外部终端）已抽离 externalToolLaunchCore */
 
-/** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
+/** 解析 SKILL.md frontmatter 中的 name/description（统一 YAML 口径） */
 function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) {
-    return {};
-  }
-  const out: { name?: string; description?: string } = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
+  return readMarkdownFrontmatterMeta(content);
 }
 
 /** 扫描单个技能根目录（baseDirAbs = 技能根绝对路径；origin = 归属标记） */
@@ -834,7 +815,7 @@ async function scanSkillRoot(
         slug,
         name: meta.name ?? slug,
         description: meta.description ?? '',
-        content,
+        content: stripMarkdownFrontmatter(content),
         enabled: true,
         origin,
         skillSourceRelPath: skillMdRel,

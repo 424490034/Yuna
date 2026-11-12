@@ -18,6 +18,7 @@ import { startSecurityScan } from '../startCore';
 import { createSecurityScanStoreAdapter } from '../storeAdapter';
 import { normalizeSecurityScanTarget } from '../targetCore';
 import type {
+	SecurityScanSubagentProgress,
 	SecurityScanSubagentWaitResult,
 	SecurityScanToolDeps,
 } from '../types';
@@ -54,6 +55,34 @@ const COMPLETED_OUTPUT = JSON.stringify({
 			file_path: 'src/a.ts',
 			line_start: 10,
 			line_end: 12,
+		},
+	],
+});
+
+/** 含越界发现的输出 */
+const SCOPED_OUTPUT = JSON.stringify({
+	coverage_summary: 'src 目录',
+	findings: [
+		{
+			title: '范围内问题',
+			body: '范围内',
+			priority: 0,
+			file_path: 'src/a.ts',
+			line_start: 1,
+		},
+		{
+			title: '绝对路径范围内问题',
+			body: '绝对路径',
+			priority: 0,
+			file_path: 'D:/code/demo-project/src/c.ts',
+			line_start: 3,
+		},
+		{
+			title: '越界问题',
+			body: '范围外',
+			priority: 0,
+			file_path: 'docs/b.md',
+			line_start: 2,
 		},
 	],
 });
@@ -160,6 +189,80 @@ describe('securityScanRunner', () => {
 		expect(status?.scan.status).toBe('cancelled');
 		expect(status?.operation?.phase).toBe('cancelled');
 		expect((await cancelSecurityScan(deps, { operationId: started.operationId })).cancelled).toBe(false);
+	});
+
+	it('取消后进度回调不把运行阶段翻回 running', async () => {
+		let progressCallback: ((progress: SecurityScanSubagentProgress) => void) | undefined;
+		deps.waitSubagent = jest.fn((_taskId, onProgress) => {
+			progressCallback = onProgress;
+			return wait.promise;
+		});
+		const started = await startSecurityScan(deps, {
+			target: normalizeSecurityScanTarget({}),
+		});
+		await cancelSecurityScan(deps, { operationId: started.operationId });
+		progressCallback?.({ elapsedMs: 100, lastOutput: '迟到产出' });
+		const status = await getSecurityScanStatus(deps, { operationId: started.operationId });
+		expect(status?.operation?.phase).toBe('cancelled');
+		expect(status?.progress).toBeUndefined();
+		wait.resolve({ status: 'stopped' });
+	});
+
+	it('运行中写入进度与最近产出，status 透传进度字段', async () => {
+		deps.waitSubagent = jest.fn((_taskId, onProgress) => {
+			onProgress?.({ elapsedMs: 2_500, lastOutput: '正在读取 src/a.ts', completionPercent: 40 });
+			return wait.promise;
+		});
+		const started = await startSecurityScan(deps, {
+			target: normalizeSecurityScanTarget({}),
+		});
+		const running = await waitFor(
+			() => getSecurityScanStatus(deps, { operationId: started.operationId }),
+			(status) => Boolean(status.progress?.lastOutput),
+		);
+		expect(running.progress?.elapsedMs).toBeGreaterThanOrEqual(2_500);
+		expect(running.progress?.lastOutput).toBe('正在读取 src/a.ts');
+		expect(running.progress?.completionPercent).toBe(40);
+		expect(running.operation?.progress?.lastOutput).toBe('正在读取 src/a.ts');
+		wait.resolve({ status: 'stopped' });
+	});
+
+	it('超时落 failed 并停止子代理', async () => {
+		deps.timeoutMs = 40;
+		deps.waitSubagent = jest.fn(() => new Promise<never>(() => undefined));
+		const started = await startSecurityScan(deps, {
+			target: normalizeSecurityScanTarget({}),
+		});
+		const failed = await waitFor(
+			() => getSecurityScanStatus(deps, { operationId: started.operationId }),
+			(status) => status.operation?.phase === 'failed',
+		);
+		expect(failed.operation?.error).toContain('超时');
+		expect(deps.stopSubagent).toHaveBeenCalledWith('ta-42');
+		expect((await deps.store.get(started.scanId ?? ''))?.meta.status).toBe('failed');
+	});
+
+	it('scoped_path 任务书写入范围约束，越界发现被丢弃', async () => {
+		const started = await startSecurityScan(deps, {
+			target: normalizeSecurityScanTarget({ kind: 'scoped_path', includePaths: ['src'] }),
+		});
+		const dispatch = deps.dispatchSubagent as jest.MockedFunction<
+			SecurityScanToolDeps['dispatchSubagent']
+		>;
+		expect(dispatch.mock.calls[0]?.[0]?.prompt).toContain('范围约束（强制）');
+		expect(dispatch.mock.calls[0]?.[0]?.prompt).toContain('src');
+		wait.resolve({ status: 'completed', output: SCOPED_OUTPUT });
+		const completed = await waitFor(
+			() => getSecurityScanStatus(deps, { scanId: started.scanId }),
+			(status) => status.scan.status === 'completed',
+		);
+		expect(completed.findings.total).toBe(2);
+		const bundle = await deps.store.get(started.scanId ?? '');
+		expect(bundle?.findings.map((finding) => finding.locations[0]?.path)).toEqual([
+			'src/a.ts',
+			'D:/code/demo-project/src/c.ts',
+		]);
+		expect(bundle?.meta.provenance?.outOfScopeDropped).toBe(1);
 	});
 
 	it('validate 写回发现处置结论', async () => {

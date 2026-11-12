@@ -172,6 +172,7 @@ import { useComposerUrlCompletion } from '../hooks/useComposerUrlCompletion';
 import { useUrlCompletionSchemes } from '../apis/urlCompletion';
 import { extractInternalUrlContext } from '../utils/composerUrlToken';
 import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
+import { skillMenuDescription } from '../utils/composerSkillInvocations';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -6801,8 +6802,10 @@ function AppMainWorkspaceInner() {
           id: skill.id,
           name: skill.name,
           slug: skill.slug.trim(),
-          description:
-            skill.description.trim() || skill.content.trim().slice(0, 140),
+          description: skillMenuDescription({
+            description: skill.description,
+            content: skill.content,
+          }),
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [mergedAgentCustomization.skills],

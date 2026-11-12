@@ -2,6 +2,7 @@
  * 安全扫描工具出参文案：把结构化结果转成模型可读文本。
  */
 import { describeSecurityScanTarget } from './findingsCore';
+import { formatSecurityScanElapsed } from './progressCore';
 import type {
 	SecurityScanCancelResult,
 	SecurityScanPreflight,
@@ -56,6 +57,14 @@ export function formatSecurityScanStatus(status: SecurityScanStatusSnapshot | nu
 	];
 	if (status.operation) {
 		lines.push(`运行：${status.operation.operationId}（${status.operation.phase}）`);
+	}
+	if (status.progress) {
+		const percent =
+			status.progress.completionPercent !== undefined
+				? `，完成度 ${status.progress.completionPercent}%`
+				: '';
+		lines.push(`进度：已耗时 ${formatSecurityScanElapsed(status.progress.elapsedMs)}${percent}`);
+		if (status.progress.lastOutput) lines.push(`最近产出：${status.progress.lastOutput}`);
 	}
 	const severityText = Object.entries(status.findings.bySeverity)
 		.filter(([, count]) => count > 0)

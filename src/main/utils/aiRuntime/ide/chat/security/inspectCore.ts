@@ -70,6 +70,7 @@ export async function getSecurityScanStatus(
 	const meta = bundle.meta;
 	return {
 		...(operation ? { operation } : {}),
+		...(operation?.progress ? { progress: operation.progress } : {}),
 		scan: {
 			id: meta.id,
 			status: meta.status ?? 'completed',

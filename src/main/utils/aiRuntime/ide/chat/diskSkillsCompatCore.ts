@@ -6,6 +6,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import {
+  readMarkdownFrontmatterMeta,
+  stripMarkdownFrontmatter,
+} from './markdownFrontmatterCore';
+
 /** 兼容技能目录名（工作区/用户主目录下） */
 export const COMPAT_SKILLS_DIR_NAMES = ['.claude', '.cursor', '.opencode'] as const;
 
@@ -27,22 +32,6 @@ export type CompatSkillEntry = {
   skillsSubDir: string;
   origin: 'project' | 'user';
 };
-
-/** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
-function parseFrontmatter(content: string): { name?: string; description?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) {
-    return {};
-  }
-  const out: { name?: string; description?: string } = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
-}
 
 /**
  * 扫描单个兼容技能目录（`<baseRoot>/<dirName>/<skillsSubDir>/<slug>/SKILL.md`）
@@ -71,13 +60,13 @@ async function scanCompatDir(
       }
       try {
         const content = await fs.readFile(path.join(compatRoot, slug, 'SKILL.md'), 'utf8');
-        const meta = parseFrontmatter(content);
+        const meta = readMarkdownFrontmatterMeta(content);
         seen.add(slug);
         out.push({
           slug,
           name: meta.name ?? slug,
           description: meta.description ?? '',
-          content,
+          content: stripMarkdownFrontmatter(content),
           sourceDir: dirName,
           skillsSubDir,
           origin,

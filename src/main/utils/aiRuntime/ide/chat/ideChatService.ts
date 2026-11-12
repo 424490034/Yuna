@@ -14529,17 +14529,26 @@ export async function buildIdeToolSet(
           ? { ok: false, error: reply }
           : { ok: true, taskId };
       },
-      waitSubagent: async (taskId) => {
+      waitSubagent: async (taskId, onProgress) => {
         // info 30 分钟兜底：防子代理悬挂导致后台等待永不收敛
-        const deadline = Date.now() + 30 * 60_000;
+        const startedAt = Date.now();
+        const deadline = startedAt + 30 * 60_000;
         for (;;) {
           const status = getSubAgentTaskStatus(taskId);
+          const view = getSubAgentSnapshotView(taskId);
+          // info 运行中回传最近产出与完成度，供扫描运行表写入中间态
+          const lastOutput = (view?.liveOutput || view?.lastOutputSummary || '').trim();
+          onProgress?.({
+            elapsedMs: Date.now() - startedAt,
+            ...(lastOutput ? { lastOutput: lastOutput.slice(-280) } : {}),
+            ...(view?.completionPercent !== undefined
+              ? { completionPercent: view.completionPercent }
+              : {}),
+          });
           if (status === 'completed') {
-            const view = getSubAgentSnapshotView(taskId);
             return { status: 'completed', output: view?.lastResultSummary ?? '' };
           }
           if (status === 'failed') {
-            const view = getSubAgentSnapshotView(taskId);
             return { status: 'failed', error: view?.lastError ?? '子代理执行失败' };
           }
           if (status === 'stopped') return { status: 'stopped' };

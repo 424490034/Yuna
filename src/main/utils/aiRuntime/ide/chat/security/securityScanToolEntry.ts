@@ -61,6 +61,8 @@ interface SecurityScanToolInput {
 	finding_id?: string;
 	/** 处置结论 */
 	disposition?: SecurityScanDisposition;
+	/** 扫描总超时（秒；缺省 10 分钟） */
+	timeout_sec?: number;
 }
 
 /** 工具装配选项 */
@@ -75,6 +77,8 @@ export interface SecurityScanToolEntryOptions {
 	waitSubagent: SecurityScanSubagentWaiter;
 	/** 子代理停止 */
 	stopSubagent?: SecurityScanSubagentStopper;
+	/** 扫描总超时（毫秒；缺省 10 分钟） */
+	timeoutMs?: number;
 }
 
 /**
@@ -110,6 +114,12 @@ const securityScanInputSchema = z.object({
 		.enum(['validated', 'rejected', 'pending'])
 		.optional()
 		.describe('validated=true positive, rejected=false positive, pending=undetermined'),
+	timeout_sec: z
+		.number()
+		.int()
+		.positive()
+		.optional()
+		.describe('Total scan timeout in seconds (default 600)'),
 });
 
 /**
@@ -143,6 +153,7 @@ export function createSecurityScanToolEntry(
 		dispatchSubagent: options.dispatchSubagent,
 		waitSubagent: options.waitSubagent,
 		...(options.stopSubagent ? { stopSubagent: options.stopSubagent } : {}),
+		...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
 	};
 	return declareToolTiers(
 		aiTool({
@@ -160,7 +171,10 @@ export function createSecurityScanToolEntry(
 				}
 				if (input.action === 'start') {
 					return formatSecurityScanStart(
-						await startSecurityScan(deps, { target: targetFromInput(input) }),
+						await startSecurityScan(deps, {
+							target: targetFromInput(input),
+							...(input.timeout_sec ? { timeoutMs: input.timeout_sec * 1000 } : {}),
+						}),
 					);
 				}
 				if (input.action === 'status') {

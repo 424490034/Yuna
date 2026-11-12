@@ -11,6 +11,7 @@ import { extractInternalUrlContext } from '../../utils/composerUrlToken';
 import { getAtMentionRange } from '../../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../../utils/composerRichDom';
 import type { ComposerSegment } from '../../utils/composerSegments';
+import { skillMenuDescription } from '../../utils/composerSkillInvocations';
 import { useAppShellSettings, useAppShellWorkspace } from '../shell/appShellContexts';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import { buildComposerOverlaysConfig, insertSkillSegment } from './composerOverlaysBuilders';
@@ -78,7 +79,10 @@ export function useComposerOverlaysController(
 					id: skill.id,
 					name: skill.name,
 					slug: skill.slug.trim(),
-					description: skill.description ?? '',
+					description: skillMenuDescription({
+						description: skill.description,
+						content: skill.content,
+					}),
 				})),
 		[mergedAgentCustomization.skills]
 	);
