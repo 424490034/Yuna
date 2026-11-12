@@ -19,6 +19,14 @@ import {
 /** 非系统引擎标识 */
 export type RemoteTtsEngineId = Exclude<VoiceTtsEngine, 'system'>;
 
+/** 回退事件载荷（引擎标识 + 原始失败原因） */
+export interface TtsFallbackEvent {
+  /** 失败回退的引擎标识 */
+  engine: RemoteTtsEngineId;
+  /** 原始失败原因 */
+  reason: unknown;
+}
+
 /** 调度依赖 */
 export interface TtsDispatcherDeps {
   /** 读取语音合成设置 */
@@ -31,6 +39,8 @@ export interface TtsDispatcherDeps {
   warn?: (message: string, error: unknown) => void;
   /** 引擎选择日志 */
   info?: (message: string) => void;
+  /** 远端引擎回退系统语音时透出（供上层提示用户） */
+  onFallback?: (event: TtsFallbackEvent) => void;
 }
 
 /** 调度器 */
@@ -94,6 +104,7 @@ export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
           `[tts] ${engineId} 引擎失败，自动回退系统语音：${toErrorMessage(error)}`,
           error,
         );
+        deps.onFallback?.({ engine: engineId, reason: error });
         active = deps.system;
         await deps.system.speak(context);
       }

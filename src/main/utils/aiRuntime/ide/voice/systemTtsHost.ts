@@ -18,7 +18,7 @@ import {
 } from './ttsPlaybackCore';
 import { resolveTtsOptions } from './ttsSettingsCore';
 import { resolveVoiceTtsSettings } from './voiceSettingsCore';
-import { createTtsDispatcher, type RemoteTtsEngineId } from './ttsEngines/engineDispatch';
+import { createTtsDispatcher, type RemoteTtsEngineId, type TtsFallbackEvent } from './ttsEngines/engineDispatch';
 import { createSystemTtsEngine } from './ttsEngines/systemTtsEngine';
 import type { TtsEngine, TtsSpeakOptions } from './ttsEngines/types';
 
@@ -185,6 +185,7 @@ async function loadRemoteTtsEngine(engine: RemoteTtsEngineId): Promise<TtsEngine
 }
 
 /** 进程级调度器：每段按设置选引擎，失败回退系统语音 */
+const fallbackListeners = new Set<(event: TtsFallbackEvent) => void>();
 const ttsDispatcher = createTtsDispatcher({
   resolveSettings: () => resolveVoiceTtsSettings(),
   system: createSystemTtsEngine(systemTtsSegmentRunner),
@@ -195,7 +196,27 @@ const ttsDispatcher = createTtsDispatcher({
   info: (message) => {
     console.info(message);
   },
+  onFallback: (event) => {
+    for (const listener of fallbackListeners) {
+      listener(event);
+    }
+  },
 });
+
+/**
+ * 订阅进程级引擎回退事件（远端引擎失败回退系统语音时触发）
+ *
+ * @param listener 回退事件监听器
+ * @returns 取消订阅函数
+ */
+export function subscribeTtsFallback(
+  listener: (event: TtsFallbackEvent) => void,
+): () => void {
+  fallbackListeners.add(listener);
+  return () => {
+    fallbackListeners.delete(listener);
+  };
+}
 
 /** 默认执行器：按设置调度引擎，在线/本地失败回退系统语音 */
 export const defaultTtsSegmentRunner: TtsSegmentRunner = Object.assign(

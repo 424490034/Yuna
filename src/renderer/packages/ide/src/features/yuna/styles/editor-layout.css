@@ -3127,28 +3127,34 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 }
 
 
-/* ---- 标签尺寸三态（tabSizing：fit 撑满 / shrink 收缩 / fixed 定宽） ---- */
+/* ---- 标签尺寸三态（tabSizing：fit 定宽 / shrink 收缩 / fixed 定宽） ---- */
 
-.ref-editor-group-tabs-scroll .ref-tab-item {
-	flex: 1 1 0%;
-	min-width: 0;
-	max-width: 220px;
-}
-
+/* 固定标签不参与伸缩，始终占自身宽度 */
 .ref-editor-group-tabs-scroll .ref-tab-item.is-pinned {
 	flex: 0 0 auto;
 	min-width: 44px;
 }
 
-/* fixed：定宽（min/max 由 tabSizingFixedMin/MaxWidth 设置，此处取默认值域） */
-.ref-editor-group-tabs[data-tab-sizing='fixed'] .ref-tab-item:not(.is-pinned) {
+/* fit：标签保持完整可读宽度且不收缩，空间不足时由滚动容器横向滚动 */
+.ref-editor-group-tabs[data-tab-sizing='fit'] .ref-editor-group-tabs-scroll > .ref-tab-item:not(.is-pinned) {
 	flex: 0 0 auto;
-	width: clamp(50px, 120px, 160px);
+	width: 120px;
+	min-width: 120px;
+	max-width: 120px;
 }
 
-/* shrink：不撑满，按内容收缩至最小 */
-.ref-editor-group-tabs[data-tab-sizing='shrink'] .ref-tab-item:not(.is-pinned) {
-	flex: 0 1 auto;
+/* shrink：标签均匀伸展与收缩，最小 80px；低于最小宽度后转为横向滚动 */
+.ref-editor-group-tabs[data-tab-sizing='shrink'] .ref-editor-group-tabs-scroll > .ref-tab-item:not(.is-pinned) {
+	flex: 1 1 0;
+	min-width: 80px;
+	max-width: 220px;
+}
+
+/* fixed：宽度由 tabSizingFixedMinWidth/MaxWidth 设置驱动，均匀生长且不收缩到最小宽度以下 */
+.ref-editor-group-tabs[data-tab-sizing='fixed'] .ref-editor-group-tabs-scroll > .ref-tab-item:not(.is-pinned) {
+	flex: 1 0 0;
+	min-width: var(--ref-tab-fixed-min-width, 50px);
+	max-width: var(--ref-tab-fixed-max-width, 160px);
 }
 
 /* ---- 扩展宿主 workbench 容器（官方工作台部件如状态栏的挂载点） ---- */

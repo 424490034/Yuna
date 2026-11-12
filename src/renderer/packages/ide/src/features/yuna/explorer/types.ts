@@ -3,9 +3,18 @@
  */
 
 import type { YunaFolder } from '../utils/workspaceFolders';
+import type { ExplorerViewSettings } from './explorerSettings';
 
 /** 树条目（fs:listDir 产出） */
-export type DirEntry = { name: string; isDirectory: boolean; rel: string };
+export type DirEntry = {
+	name: string;
+	isDirectory: boolean;
+	rel: string;
+	/** 命中 .gitignore（仅标记，不隐藏；前端置灰） */
+	ignored?: boolean;
+	/** 修改时间（排序 modified 时由主进程附带） */
+	mtimeMs?: number;
+};
 
 /** 单目录列表数据（entries + 主进程 listDir 截断标记） */
 export type DirListData = { entries: DirEntry[]; truncated: boolean; total: number };
@@ -114,6 +123,16 @@ export type ExplorerTreeProps = {
 	rootKey?: string;
 	/** 失联降级：整树灰态不发起 fs 请求（单根旧形态；多根树用 roots[].exists 表达） */
 	folderMissing?: boolean;
+	/** 资源管理器视图设置（explorer.* 配置；缺省用默认值） */
+	settings?: Partial<ExplorerViewSettings>;
+	/** autoReveal=focusNoScroll：定位选中但不滚动到视口 */
+	revealFocusNoScroll?: boolean;
+	/** 打开文件相对路径（按根；files.exclude 豁免用） */
+	visibleRelsByRoot?: Record<string, string[]>;
+	/** 根目录拖拽重排（多根工作区；主根不参与） */
+	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void;
+	/** 可重排根键集合（参考根） */
+	reorderableRootKeys?: readonly string[];
 };
 
 /** 导出 folder 类型（树组件 props 用） */

@@ -43,12 +43,24 @@ export type UseExplorerDragDropParams = {
 	toggleDir: (rootKey: string, rel: string) => void;
 	/** 手动刷新（投放成功后即时重拉已加载目录，等价旧树定向 reloadDirs） */
 	refresh: () => void;
+	/** 是否启用拖拽（explorer.enableDragAndDrop） */
+	enabled?: boolean;
+	/** 投放落点展示名（确认文案用） */
+	describeDest?: (row: ExplorerRow | null) => string;
+	/** 投放前确认（explorer.confirmDragAndDrop；返回 false 取消） */
+	beforeDrop?: (info: { mode: 'move' | 'copy' | 'import'; destLabel: string; count: number }) => Promise<boolean>;
+	/** 根目录重排（多根资源管理器；仅参考根可排） */
+	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void;
+	/** 可重排根键集合（主根不参与） */
+	reorderableRootKeys?: readonly string[];
 };
 
 /** 事件绑定（row=null 表示树空白区=仓根投放目标） */
 export type ExplorerDragDropBinding = {
 	/** 当前投放高亮行键（空白区映射到根行键） */
 	dropTargetKey: string | null;
+	/** 根重排插入线（before/after 目标行） */
+	dropIndicator: { key: string; position: 'before' | 'after' } | null;
 	/** 行拖拽开始（写 MIME 载荷 + effectAllowed=move；无动作桥/截断标记行拒绝） */
 	onRowDragStart: (e: DragEvent, row: ExplorerRow) => void;
 	/** 行/空白区拖入（可投放才 preventDefault 并给光标语义；行事件阻止冒泡防双高亮） */
@@ -68,6 +80,12 @@ export type ExplorerDragDropBinding = {
  */
 export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragDropBinding {
 	const { rows, selection, actionsOfRow, rootKeyOfRow, shell, expanded, ensureDirLoaded, toggleDir, refresh } = p;
+	/** 拖拽开关与确认回调快照（避免事件闭包依赖膨胀） */
+	const enabled = p.enabled !== false;
+	const describeDest = p.describeDest;
+	const beforeDrop = p.beforeDrop;
+	const onReorderRoots = p.onReorderRoots;
+	const reorderableRootKeys = p.reorderableRootKeys;
 	/** 动作桥快照（回调内按行所属根解析；依赖以函数引用稳定为主） */
 	const actionsRef = useRef(actionsOfRow);
 	actionsRef.current = actionsOfRow;
@@ -76,6 +94,10 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 	rootKeyRef.current = rootKeyOfRow;
 	/** 投放高亮行键（null 表示无；空白区映射到根行键） */
 	const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+	/** 根重排插入线状态 */
+	const [dropIndicator, setDropIndicator] = useState<{ key: string; position: 'before' | 'after' } | null>(null);
+	/** 根重排插入位置镜像（drop 阶段同步读取） */
+	const dropPositionRef = useRef<'before' | 'after'>('before');
 	/** 悬停自动展开计时器（同目标不重臂；dragleave/drop/dragend 清除） */
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	/** 当前悬停行键（同目标连续 dragover 不重臂，保证 500ms 可达） */
@@ -116,11 +138,25 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		clearHover();
 		autoExpandedRef.current.clear();
 		setDropTargetKey(null);
+		setDropIndicator(null);
 	}, [clearHover]);
 
 	/** 行拖拽开始：构造在途载荷（多选整批，单行兜底）并写入自定义 MIME */
 	const onRowDragStart = useCallback(
 		(e: DragEvent, row: ExplorerRow) => {
+			if (!enabled) {
+				e.preventDefault();
+				return;
+			}
+			// 根行拖拽 = 多根工作区重排（仅参考根参与）
+			const isRootRow = row.node.rel === '' && row.node.kind === 'dir';
+			if (isRootRow && onReorderRoots && reorderableRootKeys?.includes(row.node.rootKey)) {
+				const payload = { rootKey: row.node.rootKey, items: [], isRoot: true };
+				setExplorerDragPayload(payload);
+				e.dataTransfer.effectAllowed = 'move';
+				e.dataTransfer.setData(EXPLORER_DRAG_MIME, serializeExplorerDragPayload(payload));
+				return;
+			}
 			const actions = actionsRef.current(row);
 			if (!actions || row.isTruncationMarker) {
 				e.preventDefault();
@@ -141,16 +177,16 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				items: sourceRows.map((r) => ({ rel: r.node.rel, isDir: r.node.kind === 'dir' })),
 			};
 			setExplorerDragPayload(payload);
-			e.dataTransfer.effectAllowed = 'move';
+			e.dataTransfer.effectAllowed = 'copyMove';
 			e.dataTransfer.setData(EXPLORER_DRAG_MIME, serializeExplorerDragPayload(payload));
 		},
-		[selection.selected, keyIndex, rows]
+		[enabled, onReorderRoots, reorderableRootKeys, selection.selected, keyIndex, rows]
 	);
 
 	/** 拖入判定与悬停处理（行与空白区共用；row=null 表示焦点根仓根落点） */
 	const onRowDragOver = useCallback(
 		(e: DragEvent, row: ExplorerRow | null) => {
-			if (!actionsRef.current(row)) {
+			if (!enabled || !actionsRef.current(row)) {
 				return;
 			}
 			const currentRootKey = rootKeyRef.current(row);
@@ -160,11 +196,39 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			if (!internal && !isExternalFilesDrag(types)) {
 				return;
 			}
+			// 根重排：仅参考根之间、落在根行上下半区
+			const rootPayload = internal ? getExplorerDragPayload() : null;
+			if (rootPayload?.isRoot) {
+				const isRootTarget = row !== null && row.node.rel === '' && row.node.kind === 'dir';
+				const allowed =
+					isRootTarget &&
+					Boolean(onReorderRoots) &&
+					rootPayload.rootKey !== row.node.rootKey &&
+					Boolean(reorderableRootKeys?.includes(row.node.rootKey));
+				if (!allowed) {
+					dt.dropEffect = 'none';
+					setDropIndicator(null);
+					setDropTargetKey(null);
+					return;
+				}
+				e.preventDefault();
+				e.stopPropagation();
+				const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+				const position = e.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+				dropPositionRef.current = position;
+				dt.dropEffect = 'move';
+				clearHover();
+				setDropTargetKey(null);
+				setDropIndicator({ key: row.key, position });
+				return;
+			}
 			const dest = destDirForRow(row);
+			/** 修饰键按下表示复制语义 */
+			const copyMode = e.ctrlKey || e.metaKey || e.altKey;
 			if (internal) {
-				// 在途载荷判定：跨根/自嵌套/无可移动项/截断标记行 → 拒绝光标（不 preventDefault）
+				// 在途载荷判定：跨根/自嵌套/无可处理项/截断标记行 → 拒绝光标（不 preventDefault）
 				const payload = getExplorerDragPayload();
-				if (!payload || row?.isTruncationMarker || !canDropInternalInto({ payload, destDirRel: dest, rootKey: currentRootKey, parentRelOf })) {
+				if (!payload || row?.isTruncationMarker || !canDropInternalInto({ payload, destDirRel: dest, rootKey: currentRootKey, parentRelOf, copy: copyMode })) {
 					dt.dropEffect = 'none';
 					clearHover();
 					setDropTargetKey(null);
@@ -177,7 +241,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			e.preventDefault();
 			// 行内事件阻止冒泡：否则树容器（仓根投放目标）同时进入投放态形成双重高亮
 			e.stopPropagation();
-			dt.dropEffect = internal ? 'move' : 'copy';
+			dt.dropEffect = internal && !(e.ctrlKey || e.metaKey || e.altKey) ? 'move' : 'copy';
 			setDropTargetKey(row ? row.key : `${currentRootKey}:`);
 			// 目录行悬停 500ms 自动展开（同目标不重臂；已展开/已自动展开不重复 toggle）
 			if (row && row.node.kind === 'dir' && hoverKeyRef.current !== row.key) {
@@ -197,7 +261,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				clearHover();
 			}
 		},
-		[destDirForRow, parentRelOf, clearHover, expanded, ensureDirLoaded, toggleDir]
+		[enabled, onReorderRoots, reorderableRootKeys, destDirForRow, parentRelOf, clearHover, expanded, ensureDirLoaded, toggleDir]
 	);
 
 	/** 拖离：行级清除本行高亮；容器级需确认真正离开树容器（子元素间移动不触发） */
@@ -206,6 +270,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			e.stopPropagation();
 			if (row) {
 				setDropTargetKey((prev) => (prev === row.key ? null : prev));
+				setDropIndicator((prev) => (prev?.key === row.key ? null : prev));
 				if (hoverKeyRef.current === row.key) {
 					clearHover();
 				}
@@ -228,7 +293,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		[expanded, toggleDir]
 	);
 
-	/** 放下：仓内=移动，仓外=复制导入（二次门禁与 dragover 判定同源） */
+	/** 放下：仓内=移动/复制（按修饰键），仓外=复制导入（二次门禁与 dragover 判定同源） */
 	const onRowDrop = useCallback(
 		(e: DragEvent, row: ExplorerRow | null) => {
 			e.preventDefault();
@@ -238,11 +303,43 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			const actions = actionsRef.current(row);
 			clearHover();
 			setDropTargetKey(null);
-			if (!actions) {
+			if (!enabled || !actions) {
 				return;
 			}
 			const dt = e.dataTransfer;
 			const types = Array.from(dt.types);
+			// 根重排投放（不进入文件移动链路）
+			if (isInternalExplorerDrag(types)) {
+				const rootPayload = getExplorerDragPayload();
+				if (rootPayload?.isRoot) {
+					setExplorerDragPayload(null);
+					clearHover();
+					setDropTargetKey(null);
+					setDropIndicator(null);
+					const targetRootKey = row && row.node.rel === '' && row.node.kind === 'dir' ? row.node.rootKey : null;
+					if (
+						targetRootKey &&
+						targetRootKey !== rootPayload.rootKey &&
+						onReorderRoots &&
+						reorderableRootKeys?.includes(targetRootKey)
+					) {
+						const destLabel = describeDest?.(row) ?? targetRootKey;
+						void (async () => {
+							const okConfirm = beforeDrop
+								? await beforeDrop({ mode: 'move', destLabel, count: 1 })
+								: true;
+							if (okConfirm) {
+								onReorderRoots(rootPayload.rootKey, targetRootKey, dropPositionRef.current);
+							}
+						})();
+					}
+					return;
+				}
+			}
+			/** 落点展示名（确认弹窗文案） */
+			const destLabel = describeDest?.(row) ?? (dest || currentRootKey);
+			/** 修饰键按下时复制，否则移动 */
+			const copyMode = e.ctrlKey || e.metaKey || e.altKey;
 			if (isInternalExplorerDrag(types)) {
 				// info 在途载荷必须在事件冒泡到 window 兜底清理前同步读取
 				const payload = getExplorerDragPayload();
@@ -251,19 +348,28 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 					return;
 				}
 				// info 二次门禁（与 dragover 判定同源）：兜底拦截跨根投放与目录拖进自身/子目录
-				if (!canDropInternalInto({ payload, destDirRel: dest, rootKey: currentRootKey, parentRelOf })) {
+				if (!canDropInternalInto({ payload, destDirRel: dest, rootKey: currentRootKey, parentRelOf, copy: copyMode })) {
 					return;
 				}
-				const items = movableDragItems(payload, dest, parentRelOf);
+				const items = movableDragItems(payload, dest, parentRelOf, copyMode);
 				if (items.length === 0) {
 					return;
 				}
-				void actions.moveEntries(dest, items).then((ok) => {
+				void (async () => {
+					const okConfirm = beforeDrop
+						? await beforeDrop({ mode: copyMode ? 'copy' : 'move', destLabel, count: items.length })
+						: true;
+					if (!okConfirm) {
+						return;
+					}
+					const ok = copyMode
+						? await actions.pasteEntries(dest, 'copy', items, {})
+						: await actions.moveEntries(dest, items);
 					if (ok) {
 						expandDest(currentRootKey, dest);
 						refresh();
 					}
-				});
+				})();
 				return;
 			}
 			if (isExternalFilesDrag(types)) {
@@ -277,15 +383,22 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				if (absPaths.length === 0) {
 					return;
 				}
-				void actions.importEntries(dest, absPaths).then((ok) => {
+				void (async () => {
+					const okConfirm = beforeDrop
+						? await beforeDrop({ mode: 'import', destLabel, count: absPaths.length })
+						: true;
+					if (!okConfirm) {
+						return;
+					}
+					const ok = await actions.importEntries(dest, absPaths);
 					if (ok) {
 						expandDest(currentRootKey, dest);
 						refresh();
 					}
-				});
+				})();
 			}
 		},
-		[destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh]
+		[enabled, onReorderRoots, reorderableRootKeys, describeDest, beforeDrop, destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh]
 	);
 
 	/** 拖拽结束：清在途载荷与全部投放态（含未成功投放的情况） */
@@ -308,5 +421,5 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		};
 	}, [resetDragVisual]);
 
-	return { dropTargetKey, onRowDragStart, onRowDragOver, onRowDragLeave, onRowDrop, onDragEnd };
+	return { dropTargetKey, dropIndicator, onRowDragStart, onRowDragOver, onRowDragLeave, onRowDrop, onDragEnd };
 }

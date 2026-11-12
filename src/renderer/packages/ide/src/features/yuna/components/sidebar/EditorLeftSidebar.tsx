@@ -24,11 +24,14 @@ import { useWorkspaceProblems } from '../../hooks/useWorkspaceProblems';
 import { EditorLeftSidebarProblemsPane } from './EditorLeftSidebarProblemsPane';
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { ExplorerTree } from '../../explorer/ExplorerTree';
+import { ExplorerOpenEditors } from '../../explorer/components/ExplorerOpenEditors';
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
 import { ExplorerIconFonts } from '../../explorer/fileIcons';
 import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
 import type { ExplorerSortOrder } from '../../explorer/explorerSort';
 import { useExplorerSortPrefs } from '../../explorer/explorerSortPrefs';
+import { explorerViewSettingsFromEditorSettings } from '../../explorer/explorerSettings';
+import type { EditorSettings } from '../editor/EditorSettingsPanel';
 import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import '../../explorer/styles/vscodeExplorerChrome.css';
 import type {
@@ -98,12 +101,12 @@ const EditorExplorerGitRefreshButton = memo(function EditorExplorerGitRefreshBut
 	);
 });
 
-/** 排序模式下拉（modified 模式无 mtime 数据源置灰，与现有 listDir 返回结构约束一致）。 */
+/** 排序模式下拉（五种模式；modified 需主进程附带 mtime）。 */
 const EditorExplorerSortMenu = memo(function EditorExplorerSortMenu() {
 	const { t } = useAppShellChromeCore();
 	// 排序偏好（模块级外部 store + localStore 持久化）
 	const { sortOrder, setSortOrder } = useExplorerSortPrefs();
-	// 五种模式菜单项（modified 置灰：fs:listDir 无 mtime，真实数据约束）
+	// 五种模式菜单项
 	const items = useMemo(
 		() => [
 			{ key: 'default', label: `${sortOrder === 'default' ? '✓ ' : ''}${t('explorer.sortDefault')}` },
@@ -113,8 +116,6 @@ const EditorExplorerSortMenu = memo(function EditorExplorerSortMenu() {
 			{
 				key: 'modified',
 				label: `${sortOrder === 'modified' ? '✓ ' : ''}${t('explorer.sortModified')}`,
-				disabled: true,
-				title: t('explorer.sortModifiedUnavailable'),
 			},
 		],
 		[t, sortOrder],
@@ -804,6 +805,9 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	setClipboard,
 	onFindInFolder,
 	onRemoveReferenceFolder,
+	editorSettings,
+	openTabs,
+	onReorderReferenceFolders,
 }: {
 	shell: Shell;
 	workspace: string;
@@ -822,9 +826,54 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	setClipboard: (c: ExplorerClipboardState) => void;
 	onFindInFolder: (dirRel: string, rootKey?: string) => void;
 	onRemoveReferenceFolder: (rootKey: string) => Promise<boolean>;
+	/** 编辑器设置（资源管理器视图配置来源） */
+	editorSettings?: EditorSettings;
+	/** 打开标签（files.exclude 豁免：已打开文件及其父目录保持可见） */
+	openTabs: EditorTab[];
+	/** 参考项目重排（多根资源管理器根行拖拽） */
+	onReorderReferenceFolders: (orderedRootKeys: string[]) => Promise<unknown>;
 }) {
 	const { gitPathStatus } = useAppShellGitFiles();
 	const { treeEpoch } = useAppShellGitMeta();
+	/** 资源管理器视图设置（compactFolders/openMode/expandMode 等） */
+	const explorerViewSettings = useMemo(
+		() => explorerViewSettingsFromEditorSettings(editorSettings),
+		[editorSettings],
+	);
+	/** 打开文件按根归集（files.exclude 祖先豁免） */
+	const visibleRelsByRoot = useMemo(() => {
+		const map: Record<string, string[]> = {};
+		for (const tab of openTabs) {
+			const rel = tab.filePath.trim().replace(/\\/g, '/');
+			if (!rel) {
+				continue;
+			}
+			const key = tab.rootKey ?? MAIN_ROOT_KEY;
+			(map[key] ??= []).push(rel);
+		}
+		return map;
+	}, [openTabs]);
+	/** 可重排根键（仅参考根；主根恒置首） */
+	const reorderableRootKeys = useMemo(
+		() => folders.filter((f) => f.kind === 'reference').map((f) => f.rootKey),
+		[folders]
+	);
+	/** 根行拖拽重排：按目标前后位置重写参考根顺序 */
+	const handleReorderRoots = useCallback(
+		(sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => {
+			if (sourceRootKey === targetRootKey) {
+				return;
+			}
+			const refs = reorderableRootKeys.filter((key) => key !== sourceRootKey);
+			const targetIdx = refs.indexOf(targetRootKey);
+			if (targetIdx < 0) {
+				return;
+			}
+			refs.splice(position === 'after' ? targetIdx + 1 : targetIdx, 0, sourceRootKey);
+			void onReorderReferenceFolders(refs);
+		},
+		[reorderableRootKeys, onReorderReferenceFolders]
+	);
 	// 根行展示名：取目录名（与 VS Code 多根顶层 folder 行一致，不显示完整路径）
 	const rootLabel = useMemo(() => {
 		const trimmed = workspace.replace(/[\\/]+$/, '');
@@ -883,6 +932,11 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			clipboard={clipboard}
 			setClipboard={setClipboard}
 			onFindInFolder={onFindInFolder}
+			settings={explorerViewSettings}
+			revealFocusNoScroll={editorSettings?.explorerAutoReveal === 'focusNoScroll'}
+			visibleRelsByRoot={visibleRelsByRoot}
+			onReorderRoots={handleReorderRoots}
+			reorderableRootKeys={reorderableRootKeys}
 		/>
 	);
 });
@@ -943,6 +997,8 @@ interface EditorLeftSidebarProps {
 	onAddReferenceFolder: (absPath: string) => Promise<boolean>;
 	/** 移除参考项目（toast 由父层统一反馈） */
 	onRemoveReferenceFolder: (rootKey: string) => Promise<boolean>;
+	/** 参考项目重排（多根资源管理器根行拖拽） */
+	onReorderReferenceFolders: (orderedRootKeys: string[]) => Promise<unknown>;
 	/** 打开参考项目内文件（编辑器 tab 携带 rootKey；opts.pinned 双击转正固定打开） */
 	onExplorerReferenceOpenFile: (rel: string, rootKey: string, opts?: { pinned?: boolean }) => void;
 	/** 参考项目只读 git 徽标（rootKey → pathStatus；仅驱动树行徽标） */
@@ -951,6 +1007,14 @@ interface EditorLeftSidebarProps {
 	onRefreshReferenceStatus: (rootKey: string) => void;
 	/** Git 面板桥接 props（AppMainWorkspace 统一组装，editor/agent 两布局共用同一份） */
 	gitPaneProps: EditorGitPaneProps;
+	/** 编辑器设置（资源管理器视图配置来源） */
+	editorSettings?: EditorSettings;
+	/** 当前活动标签 id（Open Editors 高亮） */
+	activeTabId: string | null;
+	/** 激活已打开编辑器（Open Editors 行点击） */
+	onActivateOpenEditor: (tabId: string) => void;
+	/** 关闭已打开编辑器（Open Editors 行关闭按钮） */
+	onCloseOpenEditor: (tabId: string) => void;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -986,10 +1050,15 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	referenceActionBusy,
 	onAddReferenceFolder,
 	onRemoveReferenceFolder,
+	onReorderReferenceFolders,
 	onExplorerReferenceOpenFile,
 	referencePathStatus,
 	onRefreshReferenceStatus,
 	gitPaneProps,
+	editorSettings,
+	activeTabId,
+	onActivateOpenEditor,
+	onCloseOpenEditor,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
@@ -1215,6 +1284,15 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								<ExplorerCodicon code={CodiconCode.ellipsis} />
 							</button>
 						</div>
+						{/* 已打开的编辑器分节（explorer.openEditors；位于工作区文件树上方） */}
+						{editorSettings?.explorerOpenEditorsVisible !== false && hasShellAndWorkspace ? (
+							<ExplorerOpenEditors
+								tabs={openTabs}
+								activeTabId={activeTabId}
+								onActivate={onActivateOpenEditor}
+								onClose={onCloseOpenEditor}
+							/>
+						) : null}
 						<div className="ref-editor-sidebar-section-bar">
 							<button
 								type="button"
@@ -1293,6 +1371,9 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 										setClipboard={setExplorerClipboard}
 										onFindInFolder={handleExplorerFindInFolder}
 										onRemoveReferenceFolder={onRemoveReferenceFolder}
+										editorSettings={editorSettings}
+										openTabs={openTabs}
+										onReorderReferenceFolders={onReorderReferenceFolders}
 									/>
 								</div>
 							) : (

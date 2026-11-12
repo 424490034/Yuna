@@ -10,6 +10,7 @@ import {
   FILTER_RESULT_LIMIT,
   countMatchesInChildren,
   filterTreeRows,
+  fuzzyMatchRanges,
   isRowMatched,
   matchRangesInSegment,
 } from '../explorerFilterCore';
@@ -285,6 +286,32 @@ describe('countMatchesInChildren 独立计数', () => {
   it('目录 key 不存在返回 0', () => {
     const model = createBasicModel();
     const rows = rowsOf(model);
-    expect(countMatchesInChildren(rows, 'rk:not-exist', () => true)).toBe(0);
-  });
+		expect(countMatchesInChildren(rows, 'rk:not-exist', () => true)).toBe(0);
+	});
+});
+
+describe('模糊匹配 fuzzyMatchRanges', () => {
+	it('按序命中并合并连续段', () => {
+		expect(fuzzyMatchRanges('fooBar.ts', 'fbt')).toEqual([
+			{ start: 0, end: 1 },
+			{ start: 3, end: 4 },
+			{ start: 7, end: 8 },
+		]);
+	});
+
+	it('连续命中合并为一段', () => {
+		expect(fuzzyMatchRanges('foobar.ts', 'foo')).toEqual([{ start: 0, end: 3 }]);
+	});
+
+	it('乱序或缺失字符不命中', () => {
+		expect(fuzzyMatchRanges('foobar.ts', 'of')).toEqual([]);
+		expect(fuzzyMatchRanges('foo', 'fox')).toEqual([]);
+	});
+
+	it('大小写与空白不敏感', () => {
+		expect(fuzzyMatchRanges('FooBar', 'f o b')).toEqual([
+			{ start: 0, end: 2 },
+			{ start: 3, end: 4 },
+		]);
+	});
 });

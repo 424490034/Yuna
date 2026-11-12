@@ -189,8 +189,12 @@ import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+// info TTS 引擎回退订阅（远端引擎失败回退系统语音时向窗口透出提示）
+import { subscribeTtsFallback } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info Markdown 朗读文本清洗
 import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
+// info 朗读正文提取（跳过分析过程与思考块，只读外显内容）
+import { extractSpeakableAssistantText } from '../../../aiRuntime/ide/voice/speakableReplyText';
 // info 朗读分片
 import { splitSpeechChunks } from './voiceRpc';
 // info 语音转写（复用现有 GPT 音频代理）
@@ -6304,6 +6308,27 @@ function interceptShareCommand(
 }
 
 /**
+ * /speak 内置命令的引擎回退提示节流窗口（同一窗口周期内只提示一次，避免长文本刷屏）
+ */
+const VOICE_FALLBACK_HINT_INTERVAL_MS = 30_000;
+/** 上次回退提示时间（进程级） */
+let lastVoiceFallbackHintAt = 0;
+
+// info 远端引擎回退系统语音时向全部 IDE 窗口透出轻提示（静默回退会让用户误以为设置未生效）
+subscribeTtsFallback((event) => {
+  const now = Date.now();
+  if (now - lastVoiceFallbackHintAt < VOICE_FALLBACK_HINT_INTERVAL_MS) {
+    return;
+  }
+  lastVoiceFallbackHintAt = now;
+  broadcastToYunaWindows('ide-chat:event', {
+    type: 'voice_fallback_notice',
+    engine: event.engine,
+    reason: event.reason instanceof Error ? event.reason.message : String(event.reason ?? ''),
+  });
+});
+
+/**
  * /speak 内置命令：朗读最近一条助手回复（系统语音，串行播放）
  */
 function interceptSpeakCommand(
@@ -6332,7 +6357,17 @@ function interceptSpeakCommand(
     appendCompactCommandResult(yunaWinId, threadId, '暂无可朗读的助手回复');
     return { ok: true };
   }
-  const content = toSpeechText(lastAssistant.content).slice(0, 4000);
+  // info 只提取外显正文：跳过分析过程叙述与思考块（与消息朗读按钮同一语义）
+  const speakable = extractSpeakableAssistantText(lastAssistant.content);
+  if (!speakable) {
+    appendCompactCommandResult(yunaWinId, threadId, '最近一条回复没有可朗读的正文');
+    return { ok: true };
+  }
+  const content = toSpeechText(speakable).slice(0, 4000);
+  if (!content) {
+    appendCompactCommandResult(yunaWinId, threadId, '最近一条回复没有可朗读的正文');
+    return { ok: true };
+  }
   appendCompactCommandResult(
     yunaWinId,
     threadId,

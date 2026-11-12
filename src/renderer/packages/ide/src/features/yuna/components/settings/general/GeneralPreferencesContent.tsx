@@ -1,5 +1,6 @@
 /**
- * 通用页「偏好设置」tab 内容：语言 / 偏好 / 语音朗读 / 身份 / 代理 / 辅助角色模型。
+ * 通用页「偏好设置」tab 内容：语言 / 偏好 / 身份 / 代理 / 辅助角色模型。
+ * 语音合成/识别已迁至 外部调用 设置页（TTS/STT tab）。
  */
 
 import { useCallback } from 'react';
@@ -16,7 +17,6 @@ import { SettingsRoleModelsPanel } from '../SettingsRoleModelsPanel';
 import { GeneralDownloadProxySection } from './GeneralDownloadProxySection';
 import { GeneralIdentitySection } from './GeneralIdentitySection';
 import { GeneralProxySection } from './GeneralProxySection';
-import { GeneralVoiceSection } from './GeneralVoiceSection';
 
 /** 偏好设置 tab 内容入参 */
 export interface GeneralPreferencesContentProps {
@@ -94,8 +94,6 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 			</div>
 
 			<SettingsPreferencesSection value={props.startupWindowPreference} onChange={props.onChangeStartupWindowPreference} />
-
-			<GeneralVoiceSection shell={props.shell} />
 
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 

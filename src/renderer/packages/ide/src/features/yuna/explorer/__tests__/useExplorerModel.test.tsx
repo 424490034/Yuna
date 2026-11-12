@@ -12,8 +12,13 @@ function createMockShell(dirs: Record<string, { name: string; isDirectory: boole
 		if (channel !== 'fs:listDir') {
 			return Promise.resolve(undefined);
 		}
-		// 逐参展开形式断言：('fs:listDir', rel, { rootKey })
-		expect(opts).toEqual({ rootKey: 'rk' });
+		// 逐参展开形式断言：('fs:listDir', rel, { rootKey, metadata, excludePatterns, visibleRels })
+		expect(opts).toEqual({
+			rootKey: 'rk',
+			metadata: false,
+			excludePatterns: [],
+			visibleRels: [],
+		});
 		const data = dirs[rel];
 		if (!data) {
 			return Promise.reject(new Error(`no mock dir: ${rel}`));

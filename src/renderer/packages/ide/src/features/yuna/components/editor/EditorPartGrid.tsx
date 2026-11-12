@@ -48,6 +48,10 @@ export type EditorPartGridProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
+	/** fixed 模式标签最小宽度（px） */
+	tabSizingFixedMinWidth?: number;
+	/** fixed 模式标签最大宽度（px） */
+	tabSizingFixedMaxWidth?: number;
 	/** 空组菜单动作（拆分方向/关闭组） */
 	onEmptyGroupAction?: (
 		groupId: string,
@@ -77,6 +81,8 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	tabSizingFixedMinWidth = 50,
+	tabSizingFixedMaxWidth = 160,
 	onEmptyGroupAction,
 	onActivateGroup,
 	renderGroupPane,
@@ -125,6 +131,8 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							showTabs={showTabs}
 							highlightModifiedTabs={highlightModifiedTabs}
 							tabSizing={tabSizing}
+							tabSizingFixedMinWidth={tabSizingFixedMinWidth}
+							tabSizingFixedMaxWidth={tabSizingFixedMaxWidth}
 							onEmptyGroupAction={onEmptyGroupAction}
 							onActivateGroup={onActivateGroup}
 							editorPane={renderGroupPane ? renderGroupPane(leaf.id) : null}

@@ -148,4 +148,47 @@ describe('TTS 引擎调度', () => {
     expect(loadEngine).toHaveBeenCalledTimes(1);
     expect(speak).toHaveBeenCalledTimes(2);
   });
+
+  it('回退系统语音时经 onFallback 透出引擎与原因', async () => {
+    const error = new TtsEngineError('EDGE_TTS_FAILED', '网络不可达');
+    const systemSpeak = jest.fn().mockResolvedValue(undefined);
+    const onFallback = jest.fn();
+    const dispatcher = createTtsDispatcher({
+      resolveSettings: () => makeSettings('edge'),
+      system: makeEngine(systemSpeak),
+      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
+      onFallback,
+    });
+
+    await dispatcher.run('在线朗读');
+
+    expect(onFallback).toHaveBeenCalledWith({ engine: 'edge', reason: error });
+  });
+
+  it('主动中断不触发 onFallback，禁止回退直接抛错', async () => {
+    const abort = new TtsEngineError('TTS_ABORTED', '已中断');
+    const failure = new TtsEngineError('EDGE_TTS_FAILED', '网络不可达');
+    const onFallback = jest.fn();
+    /** 依次抛中断、失败的引擎 */
+    const engineError = { thrown: abort };
+    const dispatcher = createTtsDispatcher({
+      resolveSettings: () => makeSettings('edge'),
+      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+      loadEngine: jest
+        .fn()
+        .mockResolvedValue(
+          makeEngine(jest.fn().mockImplementation(() => Promise.reject(engineError.thrown))),
+        ),
+      onFallback,
+    });
+
+    await dispatcher.run('主动中断');
+
+    engineError.thrown = failure;
+    await expect(
+      dispatcher.run('禁止回退', { allowSystemFallback: false }),
+    ).rejects.toBe(failure);
+
+    expect(onFallback).not.toHaveBeenCalled();
+  });
 });

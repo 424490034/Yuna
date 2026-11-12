@@ -1241,6 +1241,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				rt.showTransientToast(payload.ok !== false, String(payload.message ?? ''));
 				return;
 			}
+			if (payload.type === 'voice_fallback_notice') {
+				// info 在线/本地 TTS 引擎回退系统语音提示：进程级事件，全窗口可见（与线程无关）
+				rt.showTransientToast(
+					false,
+					rt.t('agent.voiceFallbackNotice', { engine: payload.engine, reason: payload.reason }),
+					6000,
+				);
+				return;
+			}
 			if (payload.type === 'advisor_note') {
 				// info advisor 旁路审阅旁注：仅当前查看线程提示；含 blocker 以警示色（ok=false）
 				if (payload.threadId !== rt.currentIdRef.current) {
