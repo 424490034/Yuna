@@ -18,7 +18,12 @@ import {
 /** 桌宠设置存储 schema */
 interface PetSettingsStoreSchema {
   settings: PetSettings;
+  /** 一次性迁移标记（key 存在即已执行） */
+  migrations?: Record<string, boolean>;
 }
+
+/** 存量播报音源优先级迁移标记 key（cue → tts 一次性同步） */
+const MIGRATION_VOICE_PRIORITY_TTS = 'voiceAnnounceSourcePriorityTts';
 
 /** 默认设置 */
 const DEFAULT_SETTINGS: PetSettings = {
@@ -29,7 +34,7 @@ const DEFAULT_SETTINGS: PetSettings = {
   soundDataUrl: '',
   voiceAnnounceEnabled: true,
   voiceAnnounceVolume: 80,
-  voiceAnnounceSourcePriority: 'cue',
+  voiceAnnounceSourcePriority: 'tts',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,
@@ -120,11 +125,11 @@ const normalizeSkin = (raw: unknown): PetSettings['skin'] => {
   return raw === 'orb' ? 'orb' : 'whale';
 };
 
-/** 归一化播报音源优先级（非法回退预录优先） */
+/** 归一化播报音源优先级 */
 const normalizeVoiceAnnounceSourcePriority = (
   raw: unknown,
 ): PetSettings['voiceAnnounceSourcePriority'] => {
-  return raw === 'tts' ? 'tts' : 'cue';
+  return raw === 'cue' ? 'cue' : 'tts';
 };
 
 /** 归一化价目条目（非法字段剔除；非法条目跳过） */
@@ -207,6 +212,25 @@ class PetSettingsStore {
     this.store = new Store<PetSettingsStoreSchema>({
       name: 'pet-settings',
       defaults: { settings: DEFAULT_SETTINGS },
+    });
+    this.runMigrations();
+  }
+
+  /** 一次性迁移：存量预录优先设置同步为 TTS 优先（用户升级前显式选择过 tts 则跳过） */
+  private runMigrations(): void {
+    const migrations = this.store.get('migrations');
+    if (migrations?.[MIGRATION_VOICE_PRIORITY_TTS]) {
+      return;
+    }
+    const raw = this.store.get('settings') as PetSettings | undefined;
+    if (raw?.voiceAnnounceSourcePriority !== 'tts') {
+      const merged = this.getSettings();
+      merged.voiceAnnounceSourcePriority = 'tts';
+      this.store.set('settings', merged);
+    }
+    this.store.set('migrations', {
+      ...(migrations ?? {}),
+      [MIGRATION_VOICE_PRIORITY_TTS]: true,
     });
   }
 

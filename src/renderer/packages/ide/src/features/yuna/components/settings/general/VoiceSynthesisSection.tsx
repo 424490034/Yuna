@@ -1,15 +1,15 @@
 /**
- * 通用面板「语音朗读」区块：TTS 音色与语速（持久化域：tts.voice / tts.rate）。
+ * 「语音合成」区块：引擎 + 随引擎切换的音色/模型/语速。
  *
- * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings tts 域
- * → 主进程 ttsSettingsCore（/speak 与系统朗读宿主共享解析）。
+ * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings voice/tts 域
+ * → 主进程 ttsDispatcher 按设置选引擎（消息朗读 / /speak / 桌宠播报共用）。
+ * 挂载位置：设置 → 外部调用 → 语音合成 tab。
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_TTS_SETTINGS, TTS_RATE_MAX, TTS_RATE_MIN, normalizeTtsRate, normalizeTtsSettings, type TtsSettings } from '../../../../../../../../../shared/ide/ttsSettings';
 import { DEFAULT_VOICE_TTS_SETTINGS, normalizeVoiceTtsSettings, type VoiceTtsSettings } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { useI18n } from '../../../i18n';
-import { GeneralVoiceInputFields } from './GeneralVoiceInputFields';
 import { GeneralVoiceTtsEngineFields } from './GeneralVoiceTtsEngineFields';
 import {
 	Section,
@@ -30,15 +30,16 @@ type SettingsSnapshot = {
 	voice?: unknown;
 } & Record<string, unknown>;
 
-interface GeneralVoiceSectionProps {
+/** 语音合成区块入参 */
+export interface VoiceSynthesisSectionProps {
 	/** 渲染进程 shell（null 时不落盘，仅本地编辑） */
 	shell: NonNullable<Window['yunaShell']> | null;
 }
 
 /**
- * 通用面板「语音朗读」区块
+ * 「语音合成」区块
  */
-export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
+export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 	const { t } = useI18n();
 	const [tts, setTts] = useState<TtsSettings>(DEFAULT_TTS_SETTINGS);
 	const [voiceTts, setVoiceTts] = useState<VoiceTtsSettings>(DEFAULT_VOICE_TTS_SETTINGS);
@@ -46,7 +47,7 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 	const [rateDraft, setRateDraft] = useState<string>('');
 	const [loadFailed, setLoadFailed] = useState(false);
 
-	// info 挂载时经 settings:get 读取 tts 域回显
+	// info 挂载时经 settings:get 读取 tts/voice 域回显
 	useEffect(() => {
 		let cancelled = false;
 		if (!shell) {
@@ -148,7 +149,6 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 	}, [persistTts, persistVoiceTts]);
 
 	return (
-		<>
 		<Section className="ref-voice-section ref-voice-section--tts">
 			<SectionTitle>{t('settings.general.voiceTitle')}</SectionTitle>
 			<CardDesc>{t('settings.general.voiceLead')}</CardDesc>
@@ -221,8 +221,5 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 				</ResetButton>
 			</ActionsRow>
 		</Section>
-
-		<GeneralVoiceInputFields shell={shell} />
-		</>
 	);
 }

@@ -660,6 +660,7 @@ export const SettingsPage = memo(function SettingsPage({
 								<SettingsExternalCallsPanel
 									value={capabilitySettings}
 									onChange={onChangeCapabilitySettings}
+									shell={shell}
 								/>
 							) : null}
 

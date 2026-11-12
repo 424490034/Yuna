@@ -283,6 +283,13 @@ type ChatStreamPayloadCore =
 			message: string;
 	  }
 	| {
+			type: 'voice_fallback_notice';
+			/** 回退前配置的引擎标识（edge/local） */
+			engine: string;
+			/** 回退原因可读文案 */
+			reason: string;
+	  }
+	| {
 			type: 'agent_pause_state';
 			/** 关联线程（进程级事件缺省为空） */
 			threadId?: string;

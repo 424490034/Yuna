@@ -7,9 +7,10 @@ import type { ChangeEvent } from 'react';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import { useI18n } from '../../../i18n';
 import { PetVoiceAnnounceSwitches } from './PetVoiceAnnounceSwitches';
-import { PetVoiceModelActions } from './PetVoiceModelActions';
 import {
-	GroupTitle,
+	PetBlock,
+	PetBlockTitle,
+	PetBlockDesc,
 	ToggleRow,
 	ToggleTextCol,
 	ToggleLabel,
@@ -141,24 +142,26 @@ export function GeneralPetSoundFields({
 
 	return (
 		<>
-			<GroupTitle>{t('settings.general.petSoundGroup')}</GroupTitle>
-			<ToggleRow>
-				<ToggleTextCol>
-					<ToggleLabel>{t('settings.general.petSoundToggle')}</ToggleLabel>
-					<FieldHint>{t('settings.general.petSoundToggleHint')}</FieldHint>
-				</ToggleTextCol>
-				<button
-					type="button"
-					className={`ref-settings-toggle ${settings.soundEnabled ? 'is-on' : ''}`}
-					role="switch"
-					aria-checked={settings.soundEnabled}
-					aria-label={t('settings.general.petSoundToggle')}
-					disabled={saving}
-					onClick={handleSoundToggle}
-				>
-					<span className="ref-settings-toggle-knob" />
-				</button>
-			</ToggleRow>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petSoundGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petSoundGroupDesc')}</PetBlockDesc>
+				<ToggleRow>
+					<ToggleTextCol>
+						<ToggleLabel>{t('settings.general.petSoundToggle')}</ToggleLabel>
+						<FieldHint>{t('settings.general.petSoundToggleHint')}</FieldHint>
+					</ToggleTextCol>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${settings.soundEnabled ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={settings.soundEnabled}
+						aria-label={t('settings.general.petSoundToggle')}
+						disabled={saving}
+						onClick={handleSoundToggle}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</ToggleRow>
 			{settings.soundEnabled ? (
 				<>
 					<SliderRow>
@@ -195,8 +198,11 @@ export function GeneralPetSoundFields({
 					{soundError ? <FieldHint>{soundError}</FieldHint> : null}
 				</>
 			) : null}
+			</PetBlock>
 
-			<GroupTitle>{t('settings.general.petVoiceAnnounceGroup')}</GroupTitle>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petVoiceAnnounceGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petVoiceAnnounceGroupDesc')}</PetBlockDesc>
 			<ToggleRow>
 				<ToggleTextCol>
 					<ToggleLabel>{t('settings.general.petVoiceAnnounceToggle')}</ToggleLabel>
@@ -268,14 +274,14 @@ export function GeneralPetSoundFields({
 								: t('settings.general.petVoicePriorityCueHint')}
 						</FieldHint>
 					</FieldRow>
-					<PetVoiceAnnounceSwitches
-						settings={settings}
-						saving={saving}
-						persistField={persistField}
-					/>
-					<PetVoiceModelActions enabled={settings.voiceAnnounceEnabled} />
-				</>
+				<PetVoiceAnnounceSwitches
+					settings={settings}
+					saving={saving}
+					persistField={persistField}
+				/>
+			</>
 			) : null}
+			</PetBlock>
 		</>
 	);
 }

@@ -10,7 +10,7 @@ const VOICE_DIR = 'src/renderer/packages/ide/src/features/yuna/components/settin
 
 /** 本次语音设置涉及的源码文件 */
 const TARGET_FILES = [
-	'GeneralVoiceSection.tsx',
+	'VoiceSynthesisSection.tsx',
 	'GeneralVoiceInputFields.tsx',
 	'GeneralVoiceTtsEngineFields.tsx',
 	'generalVoiceSection.styles.ts',

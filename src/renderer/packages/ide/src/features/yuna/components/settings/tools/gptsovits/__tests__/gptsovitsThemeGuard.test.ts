@@ -17,7 +17,6 @@ const TASK_FILES = [
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/useGptSovitsTraining.ts',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/useGptSovitsRecording.ts',
   'src/renderer/packages/ide/src/features/yuna/components/settings/general/PetVoiceAnnounceSwitches.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/general/PetVoiceModelActions.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/general/GeneralVoiceTtsEngineFields.tsx',
 ];
 
