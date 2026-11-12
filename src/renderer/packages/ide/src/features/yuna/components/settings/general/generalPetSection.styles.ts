@@ -228,6 +228,29 @@ export const PeakModeOption = styled.button<{ $active: boolean }>`
 	cursor: pointer;
 `;
 
+/** 音源优先级切换行 */
+export const PriorityRow = styled.div`
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+`;
+
+/** 音源优先级选项 */
+export const PriorityOption = styled.button<{ $active: boolean }>`
+	border: 1px solid var(--void-border-soft);
+	background: ${({ $active }) => ($active ? 'var(--void-accent)' : 'transparent')};
+	color: ${({ $active }) => ($active ? 'var(--void-on-accent)' : 'var(--void-fg-2)')};
+	font-size: 12px;
+	padding: 4px 12px;
+	border-radius: var(--void-radius-sm, 6px);
+	cursor: pointer;
+
+	&:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+`;
+
 /** 峰谷时段行 */
 export const PeakHoursRow = styled.div`
 	display: flex;

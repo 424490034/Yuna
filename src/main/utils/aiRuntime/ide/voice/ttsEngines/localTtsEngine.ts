@@ -17,6 +17,15 @@ import {
 } from '../../../../../../shared/ide/localVoiceModels';
 import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
 import { loadTtsPipeline, peekTtsPipeline } from '../../../inference/localVoicePipeline';
+import {
+  callGptSovitsServer,
+  ensureGptSovitsServer,
+  stopGptSovitsPlayback,
+  waitGptSovitsPlayback,
+} from '../../../inference/gptsovits/gptsovitsServer';
+import { getDefaultGptSovitsVoice } from '../../../inference/gptsovits/gptsovitsVoices';
+import { getGptSovitsSettings } from '../../../inference/gptsovits/gptsovitsSettings';
+import { isGptSovitsTtsReady } from '../../../inference/gptsovits/gptsovitsService';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import {
   TtsEngineError,
@@ -93,6 +102,10 @@ async function hasRepoWeights(repo: string): Promise<boolean> {
  * @returns 是否可推理
  */
 export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<boolean> {
+  // info GPT-SoVITS 需引擎与默认音色同时就绪
+  if (model === 'gptsovits') {
+    return isGptSovitsTtsReady();
+  }
   if (peekTtsPipeline(model)) {
     return true;
   }
@@ -101,10 +114,6 @@ export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<bool
     return false;
   }
   const spec = LOCAL_TTS_MODELS[model];
-  // info kokoro-js 使用自身嵌套 transformers 缓存，就绪标记即视为下载完成
-  if (spec.backend === 'kokoro') {
-    return true;
-  }
   return hasRepoWeights(spec.repo);
 }
 
@@ -157,14 +166,21 @@ function writeWavHeader(buffer: Buffer, dataLength: number, sampleRate: number):
  * 将 Float32 样本编码为 16-bit PCM WAV
  * @param samples 归一化音频样本
  * @param sampleRate 采样率
+ * @param volume 音量（0-100；缺省 100）
  * @returns WAV 字节
  */
-export function encodeWav(samples: Float32Array, sampleRate: number): Buffer {
+export function encodeWav(
+  samples: Float32Array,
+  sampleRate: number,
+  volume = 100,
+): Buffer {
   const dataLength = samples.length * 2;
   const buffer = Buffer.alloc(44 + dataLength);
   writeWavHeader(buffer, dataLength, sampleRate);
+  /** 音量缩放系数 */
+  const scale = Math.max(0, Math.min(100, volume)) / 100;
   for (let index = 0; index < samples.length; index += 1) {
-    const clamped = Math.max(-1, Math.min(1, samples[index]));
+    const clamped = Math.max(-1, Math.min(1, samples[index] * scale));
     const value = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
     buffer.writeInt16LE(Math.round(value), 44 + index * 2);
   }
@@ -180,6 +196,42 @@ async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipeli
     signal: new AbortController().signal,
   });
   return pipe as unknown as LocalTtsPipelineCallable;
+}
+
+/**
+ * 调用 GPT-SoVITS 本地服务合成并播放
+ * @param text 待合成文本
+ * @param volume 播放音量（0-100；缺省服务默认）
+ * @param awaitCompletion 是否等待播放结束
+ */
+async function speakGptSovits(
+  text: string,
+  volume: number | undefined,
+  awaitCompletion: boolean,
+): Promise<void> {
+  const voice = await getDefaultGptSovitsVoice();
+  if (!voice) {
+    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+  }
+  if (!(await ensureGptSovitsServer())) {
+    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
+  }
+  const settings = getGptSovitsSettings();
+  const result = await callGptSovitsServer<{ ok?: boolean; seq?: number }>('/speak', {
+    body: {
+      text,
+      voice: '',
+      speed: settings.speed,
+      text_lang: voice.textLang || 'zh',
+      ...(volume !== undefined ? { volume } : {}),
+      wait: awaitCompletion,
+    },
+    timeoutMs: awaitCompletion ? 90_000 : 20_000,
+  });
+  // info 等待模式要求拿到真实播放终态，服务端已同步等待；这里再兜底轮询一次
+  if (awaitCompletion && typeof result?.seq === 'number') {
+    await waitGptSovitsPlayback(result.seq);
+  }
 }
 
 /**
@@ -206,6 +258,17 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       const model = context.settings.localTtsModel;
       const current = generation + 1;
       generation = current;
+      if (model === 'gptsovits') {
+        if (!(await isReady(model))) {
+          throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+        }
+        await speakGptSovits(
+          text,
+          context.options?.volume,
+          context.options?.awaitCompletion === true,
+        );
+        return;
+      }
       if (!(await isReady(model))) {
         throw new TtsEngineError(
           'LOCAL_TTS_NOT_READY',
@@ -237,7 +300,10 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
           throw createAbortError();
         }
         const { samples, sampleRate } = extractRawAudio(result);
-        await fs.promises.writeFile(filePath, encodeWav(samples, sampleRate));
+        await fs.promises.writeFile(
+          filePath,
+          encodeWav(samples, sampleRate, context.options?.volume),
+        );
         await play(filePath);
       } finally {
         try {
@@ -251,6 +317,7 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
     stop(): void {
       generation += 1;
       stopPlayback();
+      void stopGptSovitsPlayback();
     },
   };
 }

@@ -16,7 +16,8 @@ export type LocalModelStatus =
   | 'ready'
   | 'error'
   | 'unsupported'
-  | 'online';
+  | 'online'
+  | 'needs_config';
 
 /** 本地模型状态查询入参 */
 export interface LocalModelQuery {
@@ -46,6 +47,8 @@ export interface LocalModelStatusPayload {
   mirror?: string;
   /** 当前镜像内的重试次数 */
   attempt?: number;
+  /** 是否登记了外部目录 */
+  external?: boolean;
   /** 最近一次下载失败原因 */
   error?: string;
 }
@@ -53,6 +56,32 @@ export interface LocalModelStatusPayload {
 /** 删除本地模型响应 */
 export interface LocalModelRemovePayload {
   /** 是否删除成功 */
+  removed: boolean;
+}
+
+/** 外部目录导入入参 */
+export interface LocalModelImportPayload extends LocalModelQuery {
+  /** 用户选择的目录 */
+  dir: string;
+}
+
+/** 外部目录导入结果 */
+export interface LocalModelExternalImportResult {
+  /** 是否登记成功 */
+  ok: boolean;
+  /** 登记后使用的目录 */
+  dir?: string;
+  /** 缺失文件 */
+  missing: string[];
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 清除外部目录结果 */
+export interface LocalModelClearExternalPayload {
+  /** 是否受理成功 */
+  ok: boolean;
+  /** 是否清除了登记 */
   removed: boolean;
 }
 
@@ -80,6 +109,8 @@ export interface LocalModelsController {
   progressInfo: Record<LocalModelKind, LocalModelStatusPayload | null>;
   /** 下载中的模型集合 */
   downloadingKinds: Set<LocalModelKind>;
+  /** 各模型是否登记外部目录 */
+  externalKinds: Record<LocalModelKind, boolean>;
   /** STT 档位 */
   sttTier: LocalSttTier;
   /** TTS 模型（本地模型或 Edge 在线） */
@@ -106,4 +137,8 @@ export interface LocalModelsController {
   remove: (kind: LocalModelKind) => Promise<void>;
   /** 手动重置（中断下载并清理残留） */
   reset: (kind: LocalModelKind) => Promise<void>;
+  /** 选择并登记外部目录 */
+  importExternal: (kind: LocalModelKind) => Promise<void>;
+  /** 清除外部目录登记 */
+  clearExternal: (kind: LocalModelKind) => Promise<void>;
 }

@@ -10,10 +10,14 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { app } from 'electron';
-import * as localModelPaths from '../../inference/localModelPaths';
+import { LOCAL_STT_MODELS } from '../../../../../shared/ide/localVoiceModels';
 import type { LocalSttTier } from '../../../../../shared/ide/voiceSttSettings';
+import {
+  getCachedSttPipeline,
+  isSttModelReady,
+} from '../../inference/LocalSttDownloadService';
+import { STT_MODELS_DIR } from '../../inference/localModelPaths';
 import { LocalSttError } from './localSttErrors';
-import { isRecord } from './localSttAudio';
 
 /** 推理管线（transformers.js ASR pipeline 的最小可调用形状） */
 export type SttPipeline = (
@@ -35,22 +39,19 @@ export interface LocalSttContract {
 
 /** transformers.js 模块最小形状 */
 interface TransformersModule {
+  /** 运行环境 */
+  env: {
+    /** 是否允许远程下载 */
+    allowRemoteModels: boolean;
+    /** 缓存目录 */
+    cacheDir: string | null;
+  };
+  /** pipeline 工厂 */
   pipeline: (
     task: string,
     repo: string,
     options: Record<string, unknown>,
   ) => Promise<SttPipeline>;
-}
-
-/** LocalSttDownloadService 契约形状 */
-interface SttServiceModule {
-  isSttModelReady?: (tier: LocalSttTier) => boolean;
-  getCachedSttPipeline?: (tier: LocalSttTier) => SttPipeline | null | Promise<SttPipeline | null>;
-}
-
-/** localVoiceModels 契约形状 */
-interface LocalVoiceModelsModule {
-  LOCAL_STT_MODELS?: unknown;
 }
 
 /** 读取项目 require（npm 包从项目根解析） */
@@ -62,15 +63,6 @@ function projectRequire(): ReturnType<typeof createRequire> {
     // info 非 Electron 环境回退当前工作目录
   }
   return createRequire(path.join(base, 'package.json'));
-}
-
-/** 读取源码相对模块（缺失时返回 null） */
-function sourceRequire<T>(specifier: string): T | null {
-  try {
-    return createRequire(__filename)(specifier) as T;
-  } catch {
-    return null;
-  }
 }
 
 /** transformers.js 是否可解析 */
@@ -92,56 +84,13 @@ function loadTransformers(): TransformersModule | null {
   }
 }
 
-/** 解析模型仓库名（兼容对象/数组两种契约形状） */
-function readModelRepo(models: LocalVoiceModelsModule | null, tier: LocalSttTier): string {
-  const raw = models?.LOCAL_STT_MODELS;
-  if (Array.isArray(raw)) {
-    const found = raw.find((item) => isRecord(item) && item.tier === tier);
-    if (isRecord(found) && typeof found.repo === 'string') {
-      return found.repo;
-    }
-  } else if (isRecord(raw)) {
-    const entry = raw[tier];
-    if (typeof entry === 'string') {
-      return entry;
-    }
-    if (isRecord(entry) && typeof entry.repo === 'string') {
-      return entry.repo;
-    }
-  }
-  return `Xenova/whisper-${tier}`;
-}
-
-/** 解析模型缓存目录（静态读取契约，缺失时按 local-models/stt 约定推算） */
-function readModelsDir(): string {
-  const contractDir = (localModelPaths as { STT_MODELS_DIR?: unknown }).STT_MODELS_DIR;
-  if (typeof contractDir === 'string' && contractDir) {
-    return contractDir;
-  }
-  try {
-    return path.join(app.getPath('userData'), 'local-models', 'stt');
-  } catch {
-    return path.join(process.cwd(), 'local-models', 'stt');
-  }
-}
-
-/** 动态解析并行线契约（任一依赖缺失视为未就绪） */
-export function resolveLocalSttContract(): LocalSttContract | null {
-  const service = sourceRequire<SttServiceModule>('../../inference/LocalSttDownloadService');
-  if (
-    !service ||
-    typeof service.isSttModelReady !== 'function' ||
-    typeof service.getCachedSttPipeline !== 'function'
-  ) {
-    return null;
-  }
-  const models = sourceRequire<LocalVoiceModelsModule>('../../../../../shared/ide/localVoiceModels');
-  const modelsDir = readModelsDir();
+/** 解析本地 STT 契约（静态导入，避免打包后相对路径失效） */
+export function resolveLocalSttContract(): LocalSttContract {
   return {
-    isSttModelReady: service.isSttModelReady,
-    getCachedSttPipeline: service.getCachedSttPipeline,
-    getModelRepo: (tier) => readModelRepo(models, tier),
-    getModelsDir: () => modelsDir,
+    isSttModelReady,
+    getCachedSttPipeline: (tier) => getCachedSttPipeline(tier) ?? null,
+    getModelRepo: (tier) => LOCAL_STT_MODELS[tier].repo,
+    getModelsDir: () => STT_MODELS_DIR,
   };
 }
 
@@ -158,8 +107,18 @@ export async function loadContractPipeline(
   if (!transformers) {
     throw new LocalSttError('LOCAL_STT_NOT_READY', 'transformers 推理模块不可加载');
   }
-  return transformers.pipeline('automatic-speech-recognition', contract.getModelRepo(tier), {
-    dtype: 'q8',
-    cache_dir: contract.getModelsDir(),
-  });
+  // info 本地模型已就绪时禁止远程下载，避免离线文件被判缺失后回退网络并阻塞转写
+  const previousAllowRemote = transformers.env.allowRemoteModels;
+  const previousCacheDir = transformers.env.cacheDir;
+  transformers.env.allowRemoteModels = false;
+  transformers.env.cacheDir = contract.getModelsDir();
+  try {
+    return await transformers.pipeline('automatic-speech-recognition', contract.getModelRepo(tier), {
+      dtype: 'q8',
+      cache_dir: contract.getModelsDir(),
+    });
+  } finally {
+    transformers.env.allowRemoteModels = previousAllowRemote;
+    transformers.env.cacheDir = previousCacheDir;
+  }
 }

@@ -1,5 +1,5 @@
 /**
- * 工具聚合设置面板：内置工具 / 编码 CLI / 语言服务器 / 调试适配器 / 本地模块 / 转换内核 六 tab。
+ * 工具聚合设置面板：内置工具 / 编码 CLI / 语言服务器 / 调试适配器 四 tab。
  */
 
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
@@ -20,21 +20,13 @@ const BuiltinToolsPanel = lazy(() =>
 const SettingsDebugAdaptersPanel = lazy(() =>
 	import('./SettingsDebugAdaptersPanel').then((m) => ({ default: m.SettingsDebugAdaptersPanel })),
 );
-const LocalModelsPanel = lazy(() =>
-	import('./LocalModelsPanel').then((m) => ({ default: m.LocalModelsPanel })),
-);
-const FileeSettingsPanel = lazy(() =>
-	import('./filee/FileeSettingsPanel').then((m) => ({ default: m.FileeSettingsPanel })),
-);
 
 /** 工具聚合面板 tab id */
 export type ToolsSettingsTabId =
 	| 'builtinTools'
 	| 'codeCli'
 	| 'languageServers'
-	| 'debugAdapters'
-	| 'localModels'
-	| 'fileeEngine';
+	| 'debugAdapters';
 
 /** 面板入参（自 SettingsPage 透传） */
 export interface ToolsSettingsPanelProps {
@@ -75,8 +67,6 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 			{ id: 'codeCli', label: t('settings.tab.codeCli') },
 			{ id: 'languageServers', label: t('settings.tab.languageServers') },
 			{ id: 'debugAdapters', label: t('settings.tab.debugAdapters') },
-			{ id: 'localModels', label: t('settings.tab.localModels') },
-			{ id: 'fileeEngine', label: t('settings.tab.fileeEngine') },
 		],
 		[t],
 	);
@@ -102,16 +92,6 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 			<SettingsTabBody hidden={tab !== 'debugAdapters'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					{visited.has('debugAdapters') ? <SettingsDebugAdaptersPanel shell={props.shell} /> : null}
-				</Suspense>
-			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'localModels'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('localModels') ? <LocalModelsPanel shell={props.shell} /> : null}
-				</Suspense>
-			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'fileeEngine'}>
-				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('fileeEngine') ? <FileeSettingsPanel active={tab === 'fileeEngine'} /> : null}
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

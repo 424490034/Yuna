@@ -56,6 +56,7 @@ import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } fro
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
+import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
 import {
@@ -445,7 +446,7 @@ export function useSettings(
 					maxToolRounds: next.maxToolRounds,
 					roundHardTimeoutMs: next.roundHardTimeoutMs,
 					cacheWarmingMode: next.cacheWarmingMode,
-					toolPermissionRules: next.toolPermissionRules ?? [],
+					toolPermissionRules: dedupeToolPermissionRules(next.toolPermissionRules ?? []),
 					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
 					memoryExtraction: next.memoryExtraction,
 					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
@@ -882,7 +883,9 @@ export function useSettings(
 			backgroundCommandEnabled: ag?.backgroundCommandEnabled ?? defs.backgroundCommandEnabled,
 			serviceChannelEnabled: ag?.serviceChannelEnabled ?? defs.serviceChannelEnabled,
 			serviceRegistryLimit: ag?.serviceRegistryLimit ?? defs.serviceRegistryLimit,
-			toolPermissionRules: Array.isArray(ag?.toolPermissionRules) ? ag.toolPermissionRules : [],
+			toolPermissionRules: Array.isArray(ag?.toolPermissionRules)
+				? dedupeToolPermissionRules(ag.toolPermissionRules)
+				: [],
 			shouldAvoidPermissionPrompts: ag?.shouldAvoidPermissionPrompts ?? defs.shouldAvoidPermissionPrompts,
 			hooksEnabled: ag?.hooksEnabled ?? defs.hooksEnabled,
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,

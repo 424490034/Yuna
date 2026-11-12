@@ -188,6 +188,10 @@ import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+// info Markdown 朗读文本清洗
+import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
+// info 朗读分片
+import { splitSpeechChunks } from './voiceRpc';
 // info 语音转写（复用现有 GPT 音频代理）
 import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
 // info 运行时调试包（事件/耗时/用量）
@@ -6190,25 +6194,27 @@ function interceptSpeakCommand(
     appendCompactCommandResult(yunaWinId, threadId, '暂无可朗读的助手回复');
     return { ok: true };
   }
-  const content = lastAssistant.content.trim().slice(0, 2000);
+  const content = toSpeechText(lastAssistant.content).slice(0, 4000);
   appendCompactCommandResult(
     yunaWinId,
     threadId,
     `正在朗读最近一条回复（${content.length} 字）`,
   );
-  // info 语音参数：由朗读宿主统一解析（设置项 > 环境变量 > 内置缺省），与宿主共享同一解析
-  void systemTtsHost
-    .speak(content, 0)
-    .catch((err) => {
-    aiLogger.warn(
-      `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    appendCompactCommandResult(
-      yunaWinId,
-      threadId,
-      `/speak 执行失败：${err instanceof Error ? err.message : String(err)}`,
-    );
-  });
+  /** 按句切片，避免长回复阻塞朗读队列 */
+  const chunks = splitSpeechChunks(content);
+  for (const chunk of chunks) {
+    // info 语音参数：由朗读宿主统一解析（设置项 > 环境变量 > 内置缺省），与宿主共享同一解析
+    void systemTtsHost.speak(chunk, 0).catch((err) => {
+      aiLogger.warn(
+        `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `/speak 执行失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }
   return { ok: true };
 }
 

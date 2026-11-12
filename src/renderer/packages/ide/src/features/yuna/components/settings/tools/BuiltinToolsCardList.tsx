@@ -53,6 +53,11 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
   const { t, expandedId, onToggle, settings, webSearch, webSearchFields } = props;
   // info 网页搜索 provider 值快照（展开时读取）
   const webSearchValues = webSearchFields.length > 0 && expandedId === WEB_SEARCH_CARD_ID ? props.buildWebSearchValues() : {};
+  // info 仅展示用户已填写 Key 的搜索源，未配置源不占列表
+  const configuredWebSearchFields = webSearchFields.filter((field) => {
+    const value = webSearchValues[field.key];
+    return typeof value === 'string' && value.trim() !== '';
+  });
 
   return (
     <ul className="ref-builtin-tools-list">
@@ -76,7 +81,12 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
         </button>
         {expandedId === WEB_SEARCH_CARD_ID && (
           <div className="ref-builtin-tool-body">
-            {webSearchFields.map((field) => {
+            {configuredWebSearchFields.length === 0 ? (
+              <p className="ref-builtin-tool-empty">
+                {t('settings.builtinTools.webSearchNoConfigured')}
+              </p>
+            ) : null}
+            {configuredWebSearchFields.map((field) => {
               // info provider 展示名（抽屉字段覆盖优先，其次取库中已存名，最后回退 id）
               const providerId = field.key.split('.')[1];
               const providerName =

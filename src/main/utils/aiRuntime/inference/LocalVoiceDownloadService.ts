@@ -4,10 +4,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import {
+  LOCAL_STT_MODELS,
+  LOCAL_TTS_MODELS,
+  type LocalSttTier,
+  type LocalTtsModelId,
+} from '../../../../shared/ide/localVoiceModels'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { ensureDirectoryPath } from './ensureDirectoryPath'
 import { clearResumeParts } from './resilientDownload'
 import { disposeVoicePipelines, type VoiceProgressHandler } from './localVoicePipeline'
+import { clearExternalModel } from './localModelExternalImport'
 
 // info 下载目标
 export interface VoiceDownloadTarget {
@@ -145,7 +152,7 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     if (!marker || marker.modelId !== target.modelId) return false
     // info 仓库升级（同 modelId 不同 repo）时旧标记失效
     if (marker.repo && marker.repo !== target.repo) return false
-    // info 新标记含 repo 且匹配时，kokoro 等自管缓存后端可只认标记
+    // info 新标记含 repo 且匹配时，允许自管缓存后端只认标记
     if (!requireWeights && marker.repo === target.repo) return true
     const repos = [target.repo, target.companionRepo].filter(
       (repo): repo is string => Boolean(repo),
@@ -197,6 +204,14 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
   async remove(): Promise<{ removed: boolean }> {
     const target = this.resolveTarget()
     await disposeVoicePipelines(this.kind as 'stt' | 'tts')
+    // info 外部登记以仓库为键，这里按当前档位/模型解析；只注销链接与标记，保留用户目录
+    const externalKey =
+      this.kind === 'stt'
+        ? LOCAL_STT_MODELS[target.modelId as LocalSttTier]?.repo
+        : LOCAL_TTS_MODELS[target.modelId as LocalTtsModelId]?.repo
+    if (externalKey && (await clearExternalModel(this.kind, externalKey))) {
+      return { removed: true }
+    }
     const marker = await readVoiceMarker(this.markerPath())
     const removed = await this.removeTargetFiles(target)
     if (marker && marker.modelId === target.modelId) {

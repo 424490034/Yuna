@@ -51,6 +51,7 @@ import {
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
+import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
@@ -2071,14 +2072,17 @@ function AppMainWorkspaceInner() {
       return;
     }
     try {
-      const rules = [...(mergedAgentCustomization.toolPermissionRules ?? [])];
-      rules.push({
-        behavior: 'allow',
-        toolName: req.toolName,
-        id: globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        ...(req.command ? { ruleContent: req.command } : {}),
-        ...(req.path ? { ruleContent: req.path } : {}),
-      });
+      const nextRules = [
+        ...(mergedAgentCustomization.toolPermissionRules ?? []),
+        {
+          behavior: 'allow' as const,
+          toolName: req.toolName,
+          id: globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          ...(req.command ? { ruleContent: req.command } : {}),
+          ...(req.path ? { ruleContent: req.path } : {}),
+        },
+      ];
+      const rules = dedupeToolPermissionRules(nextRules);
       onChangeMergedAgentCustomization({
         ...mergedAgentCustomization,
         toolPermissionRules: rules,

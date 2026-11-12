@@ -33,7 +33,7 @@ describe('synthesizeToWavFile 成功路径', () => {
 
     const result = await synthesizeToWavFile({
       text: '你好',
-      model: 'kokoro',
+      model: 'mms-en',
       outDir,
       deps: { isReady: async () => true, loadPipeline },
     })
@@ -54,7 +54,7 @@ describe('synthesizeToWavFile 成功路径', () => {
     expect(pipeline).toHaveBeenCalledWith('你好', {})
   })
 
-  it('kokoro 且指定音色时透传 voice', async () => {
+  it('GPT-SoVITS 指定音色时透传 voice', async () => {
     const pipeline = jest.fn().mockResolvedValue({
       audio: new Float32Array([0.1]),
       sampling_rate: 24_000,
@@ -62,7 +62,7 @@ describe('synthesizeToWavFile 成功路径', () => {
 
     await synthesizeToWavFile({
       text: '音色',
-      model: 'kokoro',
+      model: 'gptsovits',
       voice: 'zf_xiaobei',
       outDir,
       deps: { isReady: async () => true, loadPipeline: jest.fn().mockResolvedValue(pipeline) },
@@ -80,7 +80,7 @@ describe('synthesizeToWavFile 成功路径', () => {
 
     const result = await synthesizeToWavFile({
       text: '建目录',
-      model: 'kokoro',
+      model: 'mms-en',
       outDir: nested,
       deps: { isReady: async () => true, loadPipeline: jest.fn().mockResolvedValue(pipeline) },
     })
@@ -114,7 +114,7 @@ describe('synthesizeToWavFile 降级路径', () => {
 
     const result = await synthesizeToWavFile({
       text: '失败',
-      model: 'kokoro',
+      model: 'mms-en',
       outDir,
       deps: { isReady: async () => true, loadPipeline },
     })
@@ -131,7 +131,7 @@ describe('synthesizeToWavFile 降级路径', () => {
 
     const result = await synthesizeToWavFile({
       text: '格式错误',
-      model: 'kokoro',
+      model: 'mms-en',
       outDir,
       deps: { isReady: async () => true, loadPipeline: jest.fn().mockResolvedValue(pipeline) },
     })

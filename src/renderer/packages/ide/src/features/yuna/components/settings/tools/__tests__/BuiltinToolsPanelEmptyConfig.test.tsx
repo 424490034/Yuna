@@ -56,7 +56,8 @@ async function submitTavilyKey(key: string): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
   const tavilyInput = await screen.findByLabelText('Tavily', {}, { timeout: 3000 });
   fireEvent.change(tavilyInput, { target: { value: key } });
-  fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+  const saveButtons = screen.getAllByRole('button', { name: /保 ?存/ });
+  fireEvent.click(saveButtons[saveButtons.length - 1]);
   await waitFor(() => {
     expect(mockSaveWebSearch).toHaveBeenCalled();
   }, { timeout: 3000 });
@@ -80,9 +81,10 @@ describe('BuiltinToolsPanel 网页搜索配置容错', () => {
   it('库内配置为空对象时仍可渲染并保存补齐预设行', async () => {
     mockWebSearchConfig = {} as WebSearchStoreConfig;
     renderPanel();
-    // info 展开卡片不应因缺 providers 崩溃
+    // info 展开卡片不应因缺 providers 崩溃，且未配置源不展示
     fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
-    expect(screen.getByText('DeepSeek 搜索')).toBeInTheDocument();
+    expect(screen.queryByText('DeepSeek 搜索')).not.toBeInTheDocument();
+    expect(screen.getByText(/尚未配置可用的搜索源/)).toBeInTheDocument();
     await submitTavilyKey('tavily-empty');
     const saved = lastSavedConfig();
     expect(saved.enabled).toBe(true);
@@ -93,11 +95,34 @@ describe('BuiltinToolsPanel 网页搜索配置容错', () => {
     expect(mockRefetchWebSearch).toHaveBeenCalled();
   }, 120000);
 
+  // info 已配置 Key 的搜索源才在展开区展示
+  it('展开时仅展示已配置 Key 的搜索源', () => {
+    mockWebSearchConfig = {
+      enabled: true,
+      defaultSearchProvider: 'tavily',
+      defaultFetchProvider: 'jina-reader',
+      providers: [
+        {
+          id: 'tavily',
+          name: 'Tavily',
+          type: 'search',
+          apiKey: 'configured-key',
+          baseUrl: '',
+          enabled: true,
+        },
+      ],
+    };
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
+    expect(screen.getByText('Tavily')).toBeInTheDocument();
+    expect(screen.queryByText(/尚未配置可用的搜索源/)).not.toBeInTheDocument();
+  });
+
   // info 整份配置缺失时用默认骨架保存
   it('整份配置缺失时用默认骨架保存', async () => {
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
-    expect(screen.getByText('DeepSeek 搜索')).toBeInTheDocument();
+    expect(screen.queryByText('DeepSeek 搜索')).not.toBeInTheDocument();
     await submitTavilyKey('tavily-missing');
     const saved = lastSavedConfig();
     expect(saved.enabled).toBe(true);

@@ -57,6 +57,52 @@ describe('朗读接口 · speak', () => {
 
     expect(result).toEqual({ ok: false, error: '朗读通道不可用' });
   });
+
+  it('awaitCompletion=true 时逐段等待并在失败后停止入队', async () => {
+    speakMock.mockRejectedValueOnce(new Error('播放失败')).mockResolvedValueOnce(undefined);
+
+    const result = await ideVoiceSpeak(
+      buildProps({ text: '第一段\n第二段', awaitCompletion: true }),
+    );
+
+    expect(result).toEqual({ ok: false, error: '播放失败' });
+    expect(speakMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('awaitCompletion=true 时按分片顺序串行等待', async () => {
+    speakMock.mockReset();
+    /** 调用顺序 */
+    const order: string[] = [];
+    speakMock.mockImplementation(async (chunk: string) => {
+      order.push(chunk);
+    });
+
+    const result = await ideVoiceSpeak(
+      buildProps({ text: '第一段\n第二段', awaitCompletion: true }),
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(order).toEqual(['第一段', '第二段']);
+  });
+
+  it('新参数透传给朗读宿主', async () => {
+    speakMock.mockResolvedValue(undefined);
+
+    await ideVoiceSpeak(
+      buildProps({
+        text: '你好',
+        volume: 35,
+        allowSystemFallback: false,
+        awaitCompletion: true,
+      }),
+    );
+
+    expect(speakMock).toHaveBeenCalledWith('你好', 0, {
+      volume: 35,
+      allowSystemFallback: false,
+      awaitCompletion: true,
+    });
+  });
 });
 
 describe('朗读接口 · stop', () => {

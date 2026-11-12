@@ -34,7 +34,7 @@ describe('localModel 端点 kind 分发', () => {
     await expect(localModel.status(request({ kind: 'stt', tier: 'base' }))).resolves.toEqual(
       expect.objectContaining({ status: expect.any(String) }),
     );
-    await expect(localModel.status(request({ kind: 'tts', modelId: 'kokoro' }))).resolves.toEqual(
+    await expect(localModel.status(request({ kind: 'tts', modelId: 'mms-en' }))).resolves.toEqual(
       expect.objectContaining({ status: expect.any(String) }),
     );
     await expect(localModel.status(request({ kind: 'stt', tier: 'large' }))).rejects.toThrow(

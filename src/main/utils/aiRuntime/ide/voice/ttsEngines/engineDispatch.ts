@@ -86,6 +86,10 @@ export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
         if (isTtsAbortError(error) || stopped) {
           return;
         }
+        // info 调用方明确禁止回退时，把原始错误交给上层决定是否播预录
+        if (options?.allowSystemFallback === false) {
+          throw error;
+        }
         deps.warn?.(
           `[tts] ${engineId} 引擎失败，自动回退系统语音：${toErrorMessage(error)}`,
           error,

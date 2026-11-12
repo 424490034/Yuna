@@ -60,6 +60,7 @@ const WINDOWS_SPEAK_SCRIPT = [
   '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer;',
   'if ($env:TTS_VOICE) { $synth.SelectVoice($env:TTS_VOICE) };',
   'if ($env:TTS_RATE) { $synth.Rate = [int]$env:TTS_RATE };',
+  'if ($env:TTS_VOLUME) { $synth.Volume = [int]$env:TTS_VOLUME };',
   '$synth.Speak($text);',
 ].join(' ');
 
@@ -136,6 +137,11 @@ const systemTtsSegmentRunner: TtsSegmentRunner = async (text, options) => {
     if (rate !== undefined) {
       env.TTS_RATE = String(rate);
     }
+    if (options?.volume !== undefined) {
+      env.TTS_VOLUME = String(
+        Math.max(0, Math.min(100, Math.round(options.volume))),
+      );
+    }
     await waitForExit(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SPEAK_SCRIPT],
@@ -209,7 +215,11 @@ export function createSystemTtsHost(
   deps?: SystemTtsHostDeps,
 ): SystemTtsHost {
   const queue = createTtsPlaybackQueue();
-  const waiters = new Map<string, () => void>();
+  /** 单段等待者（awaitCompletion=true 时失败向调用方 reject） */
+  const waiters = new Map<
+    string,
+    { resolve: () => void; reject: (error: unknown) => void }
+  >();
   let draining = false;
 
   const drain = async (): Promise<void> => {
@@ -224,15 +234,23 @@ export function createSystemTtsHost(
           break;
         }
         queue.begin();
+        /** 本段执行错误（awaitCompletion=true 时回传给调用方） */
+        let segmentError: unknown;
         try {
           await runner(segment.text, segment.options);
         } catch (error) {
+          segmentError = error;
           // info 单段失败不阻断后续片段，错误经钩子上报
           deps?.onError?.(error, segment.text);
         } finally {
           queue.end();
-          waiters.get(segment.id)?.();
+          const waiter = waiters.get(segment.id);
           waiters.delete(segment.id);
+          if (segmentError !== undefined && segment.options?.awaitCompletion) {
+            waiter?.reject(segmentError);
+          } else {
+            waiter?.resolve();
+          }
         }
       }
     } finally {
@@ -253,6 +271,13 @@ export function createSystemTtsHost(
         ...(defaults.rate !== undefined ? { rate: defaults.rate } : {}),
         ...(options?.voice ? { voice: options.voice } : {}),
         ...(options?.rate !== undefined ? { rate: options.rate } : {}),
+        ...(options?.volume !== undefined ? { volume: options.volume } : {}),
+        ...(options?.allowSystemFallback !== undefined
+          ? { allowSystemFallback: options.allowSystemFallback }
+          : {}),
+        ...(options?.awaitCompletion !== undefined
+          ? { awaitCompletion: options.awaitCompletion }
+          : {}),
       };
       const hasOptions = Object.keys(merged).length > 0;
       const segment: SpeechSegment = {
@@ -262,8 +287,8 @@ export function createSystemTtsHost(
         ...(hasOptions ? { options: merged } : {}),
       };
       queue.enqueue(segment);
-      const done = new Promise<void>((resolve) => {
-        waiters.set(segment.id, resolve);
+      const done = new Promise<void>((resolve, reject) => {
+        waiters.set(segment.id, { resolve, reject });
       });
       void drain();
       return done;
@@ -271,8 +296,8 @@ export function createSystemTtsHost(
     stop(): void {
       queue.stop();
       runner.stop?.();
-      for (const resolve of waiters.values()) {
-        resolve();
+      for (const waiter of waiters.values()) {
+        waiter.resolve();
       }
       waiters.clear();
     },

@@ -369,12 +369,16 @@ if (!gotTheLock) {
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
     getEdgeViewRegistry().initialize();
     if (isIdeOnlyDebugMode()) {
-      // info IDE 专属调试会话：跳过主窗口与主窗口链路初始化，仅拉起 IDE 窗口，
-      // info 降低自动化测试启动开销（配合 pnpm start:debug:ide 使用）
+      // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
+      // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）
       await createIdeDebugSession();
     } else {
       createWindow();
     }
+    // info 延迟拉起 GPT-SoVITS 本地服务，避免启动阶段抢占 GPU 显存
+    void import('./utils/aiRuntime/inference/gptsovits/gptsovitsAutoStart')
+      .then((m) => m.scheduleGptSovitsAutoStart())
+      .catch(() => undefined);
     // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
     // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
     openIdeWinForWorkspaceFileArgv(process.argv);
