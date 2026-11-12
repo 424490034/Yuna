@@ -518,7 +518,7 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     ]);
   });
 
-  it('./slug 显式触发时索引块为 null（互斥）且索引根不重复收集', () => {
+  it('./slug 显式触发时索引块常驻（护缓存头）且索引根不重复收集', () => {
     const multi = [
       { slug: 'alpha', content: 'A 正文', skillDir: 'D:/ws/.yuna/skills/alpha' },
       { slug: 'beta', content: 'B 正文', skillDir: 'D:/ws/.yuna/skills/beta' },
@@ -527,8 +527,13 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     // info 触发轮 system 块为读取指引（正文经 read skill://alpha 按需获取）
     expect(prep.skillSystemBlock).toContain('read skill://alpha');
     expect(prep.skillSystemBlock).not.toContain('A 正文');
-    expect(prep.skillsIndexBlock).toBeNull();
-    expect(prep.skillIndexRoots).toHaveLength(0);
+    // info 索引块常驻：避免触发轮从缓存头摘除索引导致连续两轮 system 前缀漂移
+    expect(prep.skillsIndexBlock).toContain('- alpha');
+    expect(prep.skillsIndexBlock).toContain('- beta');
+    expect(prep.skillIndexRoots).toEqual([
+      expect.stringContaining('skills/alpha'),
+      expect.stringContaining('skills/beta'),
+    ]);
   });
 
   it('无技能时索引块与索引根均为空', () => {

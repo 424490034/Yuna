@@ -44,6 +44,14 @@ export type AcpConfigSnapshot = {
   options?: AcpConfigOption[];
 };
 
+// info 回合无响应状态（warning 仅提示；aborting 已进入自动中止）
+export type AcpStallInfo = {
+  // info 告警阶段
+  phase: 'warning' | 'aborting';
+  // info 距最近活动的空闲时长（ms）
+  idleMs: number;
+};
+
 // info 单线程 ACP 流式草稿：块序列 + 会话级状态（lifecycle 承载）
 export type AcpChatDraft = {
   blocks: AcpLiveBlock[];
@@ -57,6 +65,8 @@ export type AcpChatDraft = {
   pendingPermissions: PendingPermission[];
   // info 消息队列（lifecycle.queue_sync 全量覆盖；T27 队列 UI 数据源）
   queue: { id: string; text: string }[];
+  // info 回合无响应提示（lifecycle.turn_stalled 写入；回合活动/终结后清空）
+  stall: AcpStallInfo | null;
 };
 
 // info per-thread 流式状态条目（订阅层维护；boundGen 跟随唤醒后递增的代次）
@@ -70,6 +80,8 @@ export type AcpStreamEntry = {
   turnActive: boolean;
   // info 最近事件到达时间戳（T24 防御：15s 无活动自动判定回合完成）
   lastEventAt: number;
+  // info 最近一次 STATE 对账时间（限流：避免挂死时每 2s 轮询）
+  lastReconcileAt: number;
 };
 
 // info 块 id 自增（模块级，仅渲染层内存语义）
@@ -89,12 +101,20 @@ export function createEmptyAcpChatDraft(): AcpChatDraft {
     sessionState: null,
     pendingPermissions: [],
     queue: [],
+    stall: null,
   };
 }
 
 /** 空 per-thread 条目工厂（boundGen 由订阅层从 binding 初始化） */
 export function createEmptyAcpStreamEntry(boundGen: number): AcpStreamEntry {
-  return { draft: createEmptyAcpChatDraft(), lastSeq: 0, boundGen, turnActive: false, lastEventAt: Date.now() };
+  return {
+    draft: createEmptyAcpChatDraft(),
+    lastSeq: 0,
+    boundGen,
+    turnActive: false,
+    lastEventAt: Date.now(),
+    lastReconcileAt: 0,
+  };
 }
 
 /** 闭合尾部未结束的 thinking 块（新正文/工具事件到达时） */
@@ -300,6 +320,13 @@ export function applyAcpEvent(
   if (payload.lifecycle) {
     const life = payload.lifecycle;
     let next = draft;
+    if (life.kind === 'turn_stalled') {
+      // info 回合无响应：写入提示态（不与其它生命周期混用；后续活动/终结清空）
+      return {
+        draft: { ...draft, stall: { phase: life.phase, idleMs: life.idleMs } },
+        lastSeq: payload.seq,
+      };
+    }
     if (life.kind === 'state_change') {
       // info error/disconnected 强制收敛（防 UI 永久转圈）：清回合队列与挂起权限，仅保留状态与消息
       // info（进程退出后旧队列不可续发、旧权限不可答；恢复重建后由 STATE 快照重新水合）
@@ -307,6 +334,7 @@ export function applyAcpEvent(
         ...draft,
         sessionState: life.state,
         ...(life.message ? { stateMessage: life.message } : {}),
+        stall: null,
         ...(life.state === 'error'
           ? { queue: [], pendingPermissions: [], blocks: [] }
           : {}),
@@ -314,7 +342,7 @@ export function applyAcpEvent(
     } else if (life.kind === 'turn_finished') {
       // info 回合终结：正文已落库，blocks 清空（历史由消息列表承载，防双渲染）；
       // info 队列清空（续发已开新回合，queue_sync 事件会重推）
-      next = { ...draft, blocks: [], queue: [] };
+      next = { ...draft, blocks: [], queue: [], stall: null };
     } else if (life.kind === 'permission_pending') {
       next = { ...draft, pendingPermissions: life.list };
     } else if (life.kind === 'queue_sync') {
@@ -323,6 +351,9 @@ export function applyAcpEvent(
     // info session_assigned/session_reassigned 仅推进 seq（sid 由 binding 承载）
     return { draft: next, lastSeq: payload.seq };
   }
-  // info 更新流：块列表折叠
-  return { draft: { ...draft, blocks: applyUpdate(draft.blocks, payload.update) }, lastSeq: payload.seq };
+  // info 更新流：块列表折叠（任何真实活动都视为恢复，清空卡死提示）
+  return {
+    draft: { ...draft, stall: null, blocks: applyUpdate(draft.blocks, payload.update) },
+    lastSeq: payload.seq,
+  };
 }

@@ -7,8 +7,43 @@
 /** 单条工具结果字符预算（读文件/命令输出类长文本；超出后头尾保留中段省略） */
 export const SUB_AGENT_TOOL_RESULT_CHAR_CAP = 20_000;
 
-/** 续跑历史总字符预算（全部 messages 正文合计；超出后从最旧条目开始丢弃，保底保留最后一条） */
+/** 续跑历史总字符预算（全部 messages 正文合计；超出后先置空旧工具结果，仍超再从最旧丢弃） */
 export const SUB_AGENT_HISTORY_CHAR_CAP = 80_000;
+
+/** 旧工具结果裁剪占位（固定字节：多轮续跑时前缀稳定，不回退缓存） */
+export const SUB_AGENT_TOOL_RESULT_PLACEHOLDER = '[工具结果已裁剪以节省上下文]';
+
+/**
+ * 置空单条消息中的工具结果正文（保留 tool-result 结构与 toolCallId，护工具配对与前缀稳定）。
+ * 仅处理 AI SDK tool-result text 输出；其余形状原样透传。
+ * @param content 消息 content
+ * @returns 新 content 与释放字符数（无释放时返回原引用）
+ */
+function blankToolResultContent(content: unknown): { content: unknown; freed: number } {
+  if (!Array.isArray(content)) {
+    return { content, freed: 0 };
+  }
+  let freed = 0;
+  const next = content.map((part) => {
+    if (!part || typeof part !== 'object') {
+      return part;
+    }
+    const record = part as { type?: unknown; output?: unknown };
+    if (record.type !== 'tool-result') {
+      return part;
+    }
+    const output = record.output as { type?: unknown; value?: unknown } | undefined;
+    if (output?.type !== 'text' || typeof output.value !== 'string') {
+      return part;
+    }
+    if (output.value.length <= SUB_AGENT_TOOL_RESULT_PLACEHOLDER.length) {
+      return part;
+    }
+    freed += output.value.length - SUB_AGENT_TOOL_RESULT_PLACEHOLDER.length;
+    return { ...record, output: { ...output, value: SUB_AGENT_TOOL_RESULT_PLACEHOLDER } };
+  });
+  return freed > 0 ? { content: next, freed } : { content, freed: 0 };
+}
 
 /**
  * 超长文本截断：保留头部 60% + 尾部 25%，中段以省略标注替代（省略标注计入总长可控）。
@@ -77,8 +112,8 @@ export function wrapToolSetResultBudget(
 }
 
 /**
- * 续跑历史封顶：从最新条目向旧回溯累加正文长度，超预算的旧条目整体丢弃（确定性截断，
- * 非 LLM 压缩；保底至少保留最后一条，超长单条经 truncateToolResultText 收敛）。
+ * 续跑历史封顶：先置空最旧工具结果正文（保留消息与工具配对，确定性字节稳定），
+ * 仍超预算再从最旧条目整体丢弃（保底至少保留最后一条，超长单条经 truncateToolResultText 收敛）。
  * 泛型约束兼容 ModelMessage（content 可为 string 或部件数组）：字符串截断、
  * 非字符串按 JSON 体积计量并原样保留。未超预算时原数组原样返回。
  */
@@ -94,10 +129,24 @@ export function capSubAgentHistory<T extends { role: unknown; content: unknown }
   if (total <= cap) {
     return [...msgs];
   }
+  // info 阶段一：从最旧开始置空工具结果正文，消息条数与工具配对保持不变
+  const working = msgs.map((message) => ({ ...message })) as T[];
+  let used = total;
+  for (let i = 0; i < working.length - 1 && used > cap; i += 1) {
+    const blanked = blankToolResultContent(working[i].content);
+    if (blanked.freed > 0) {
+      working[i] = { ...working[i], content: blanked.content };
+      used -= blanked.freed;
+    }
+  }
+  if (used <= cap) {
+    return working;
+  }
+  // info 阶段二：仍超预算时按原策略从最旧整体丢弃
   const kept: T[] = [];
-  let used = 0;
-  for (let i = msgs.length - 1; i >= 0; i -= 1) {
-    const entry = msgs[i];
+  used = 0;
+  for (let i = working.length - 1; i >= 0; i -= 1) {
+    const entry = working[i];
     // info 保底：最后一条必保留（超长单条截断收敛），其余条目放不下即停
     if (kept.length > 0 && used + contentLen(entry.content) > cap) {
       break;

@@ -47,18 +47,52 @@ export function renderCompactionSystemText(
   return parts.length > 0 ? parts.join('\n\n') : undefined;
 }
 
-/** 单个工具定义 → Anthropic 线上形状 */
+/** 单个工具定义 → Anthropic 线上形状（保留头部缓存断点，压缩请求复用主轮缓存前缀） */
 function toAnthropicTool(name: string, definition: unknown): Record<string, unknown> {
   const record =
     definition && typeof definition === 'object'
       ? (definition as Record<string, unknown>)
       : {};
+  // info providerOptions.anthropic.cacheControl → Anthropic 工具级 cache_control
+  const providerOptions =
+    record.providerOptions && typeof record.providerOptions === 'object'
+      ? (record.providerOptions as Record<string, unknown>)
+      : undefined;
+  const anthropic =
+    providerOptions?.anthropic && typeof providerOptions.anthropic === 'object'
+      ? (providerOptions.anthropic as Record<string, unknown>)
+      : undefined;
+  const cacheControl = anthropic?.cacheControl;
   return {
     name,
     description: typeof record.description === 'string' ? record.description : '',
     input_schema:
       record.inputSchema ?? record.input_schema ?? record.parameters ?? { type: 'object' },
+    ...(cacheControl !== undefined ? { cache_control: cacheControl } : {}),
   };
+}
+
+/**
+ * 剥离压缩工具定义上的 cache_control（端点拒绝 cache_control 时的降级重试副本）。
+ * @param tools 压缩工具定义数组
+ * @returns 去掉 cache_control 的新数组（无命中零拷贝直通）
+ */
+export function stripCompactionToolCacheControl(tools: readonly unknown[]): unknown[] {
+  let changed = false;
+  const next = tools.map((tool) => {
+    if (!tool || typeof tool !== 'object') {
+      return tool;
+    }
+    const record = tool as Record<string, unknown>;
+    if (!('cache_control' in record)) {
+      return tool;
+    }
+    const copy = { ...record };
+    delete copy.cache_control;
+    changed = true;
+    return copy;
+  });
+  return changed ? next : [...tools];
 }
 
 /**

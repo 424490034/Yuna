@@ -19,6 +19,8 @@ const boundByThread = new Map<
 >();
 // info 订阅者集合（bump 通知）
 const listeners = new Set<() => void>();
+// info 快照合成卡死提示阈值（ms，服务端事件丢失时兜底提示）
+const SNAPSHOT_STALL_WARN_MS = 120_000;
 // info 全表挂起权限缓存（notify 时重建；保证 useSyncExternalStore getSnapshot 引用稳定）
 let pendingMapCache: ReadonlyMap<string, PendingPermission> = new Map();
 
@@ -162,6 +164,8 @@ export function restoreAcpStreamSnapshot(
     gen: number;
     turnActive: boolean;
     lastEventAt: number;
+    turnStartedAt?: number;
+    turnIdleTimeoutMs?: number;
     queue: { id: string; text: string }[];
     pendingPermissions: unknown[];
     supportsYolo?: boolean;
@@ -172,12 +176,23 @@ export function restoreAcpStreamSnapshot(
   if (snapshot.gen > entry.boundGen) {
     entry.boundGen = snapshot.gen;
   }
+  // info 服务端权威回合态：重载/切线程后恢复停止键（此前只清不复位，导致无法停止）
+  entry.turnActive = snapshot.turnActive;
+  entry.lastReconcileAt = Date.now();
+  // info 快照表明仍在回合中且久无活动：合成卡死提示（防事件丢失后 UI 无感）
+  const idleMs = Math.max(0, Date.now() - snapshot.lastEventAt);
+  const staleStall =
+    snapshot.turnActive && idleMs >= SNAPSHOT_STALL_WARN_MS && snapshot.pendingPermissions.length === 0
+      ? { phase: 'warning' as const, idleMs }
+      : null;
   const draft = entry.draft;
   entry.draft = {
     ...draft,
     sessionState: snapshot.state as AcpChatDraft['sessionState'],
     queue: snapshot.queue,
     pendingPermissions: snapshot.pendingPermissions as AcpChatDraft['pendingPermissions'],
+    // info 回合已结束：清除残留卡死提示；仍在回合中则保留/合成
+    stall: snapshot.turnActive ? draft.stall ?? staleStall : null,
   };
   // info YOLO 态随快照合并进绑定条目（T26：切线程对账为主恢复路径）
   if (snapshot.supportsYolo !== undefined || snapshot.yoloAutoAnswer !== undefined) {

@@ -9396,9 +9396,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-2);
 }
 
-.ref-cost-pill-detail-row span:last-child {
+.ref-cost-pill-detail-row > span:last-child {
   color: var(--void-fg-0);
   font-weight: 600;
+}
+
+.ref-cost-pill-detail-tokens {
+  margin-right: 6px;
+  color: var(--void-fg-3);
+  font-weight: 400;
 }
 
 .ref-composer-git-branch-trailing {

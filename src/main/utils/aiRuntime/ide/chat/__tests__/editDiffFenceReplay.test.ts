@@ -3,7 +3,7 @@
  * 主进程在 edit 成功回执尾部附加 ```yuna-edit-diff 围栏（渲染层展示修改卡数据源），
  * 历史回放发 LLM 前必须剥离，防多轮编辑导致上下文持续膨胀。
  */
-import { buildAssistantModelMessages } from '../chatHistoryReplayCore';
+import { buildAssistantModelMessages, stripEditDiffFenceFromModelMessages } from '../chatHistoryReplayCore';
 
 /** 构造含 edit 工具块（带 diff 围栏回执）的结构化载荷 */
 const buildContent = (result: string): string =>
@@ -59,5 +59,33 @@ describe('edit 回执 diff 围栏回放剥离', () => {
     const result = ['Updated f.ts', '```yuna-edit-diff', 'diff --git a/f.ts'].join('\n');
     const text = toolOutputText(buildContent(result));
     expect(text).toBe('Updated f.ts');
+  });
+
+  it('出站消息剥离与回放同字节（live 与 replay 前缀一致）', () => {
+    const result = ['Updated f.ts (1 line)', '```yuna-edit-diff', 'diff --git a/f.ts', '+new', '```'].join('\n');
+    // info live 侧工具结果（含围栏）经出站剥离
+    const liveMessages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'edit',
+            output: { type: 'text', value: result },
+          },
+        ],
+      },
+    ] as unknown as Parameters<typeof stripEditDiffFenceFromModelMessages>[0];
+    const outbound = stripEditDiffFenceFromModelMessages(liveMessages);
+    const toolMessage = outbound.find((message) => message.role === 'tool');
+    if (!toolMessage || typeof toolMessage.content === 'string') {
+      throw new Error('tool 消息形态不符');
+    }
+    const blocks = toolMessage.content as Array<Record<string, unknown>>;
+    const block = blocks.find((item) => item.type === 'tool-result');
+    const output = block?.output as { type?: string; value?: string } | undefined;
+    // info 与回放路径剥离结果逐字节一致
+    expect(output?.value).toBe(toolOutputText(buildContent(result)));
   });
 });

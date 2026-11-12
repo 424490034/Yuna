@@ -357,7 +357,7 @@ import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSes
 // info 会话锚点：只读快照包装（跨会话索引消费）
 import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
-import { aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
+import { aggregateLastTurnUsage, aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
 import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
@@ -9348,15 +9348,14 @@ async function dispatchChatRpcAction(
       }
       const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : 0;
       const toMs = typeof payload.toMs === 'number' ? payload.toMs : Date.now() + 1;
-      const summary = aggregateThreadUsage(
-        readIdeUsageEvents(),
-        threadId,
-        fromMs,
-        toMs,
-        getPetSettingsStore().getSettings().pricing,
-        buildPeakContext(getPetSettingsStore().getSettings()),
-      );
-      return { ok: true, summary };
+      const events = readIdeUsageEvents();
+      const settings = getPetSettingsStore().getSettings();
+      const pricing = settings.pricing;
+      const ctx = buildPeakContext(settings);
+      const summary = aggregateThreadUsage(events, threadId, fromMs, toMs, pricing, ctx);
+      // info 本轮费用：最近一轮主轮/失败轮（不含预热与子代理），供费用浮框「本轮」行展示
+      const lastTurn = aggregateLastTurnUsage(events, threadId, fromMs, toMs, pricing, ctx);
+      return { ok: true, summary, lastTurn };
     }
     // info 范围用量（小时 rollup + 脏小时回扫；面板区间指标数据源）
     case 'usageStats:range': {

@@ -27,6 +27,9 @@ import { spawnTerminalProcess } from './terminal-spawn';
 
 // info 客户端能力由能力协商决定（见 negotiateClientCapabilities：声明 terminal，fs 关闭）
 
+// info 终端 wait_for_exit 超时（ms）：长驻命令（dev server/watch）不无限阻塞回合
+const TERMINAL_WAIT_TIMEOUT_MS = 30 * 60_000;
+
 // info 连接事件回调集
 export interface AcpConnectionEvents {
   // info 规范化更新事件（update 流）
@@ -242,8 +245,8 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         return;
       }
       if (msg.method === 'terminal/wait_for_exit') {
-        // info 异步等待退出并回写（不阻塞 stdout reader）
-        void terminalDelegate.wait(terminalId).then(
+        // info 异步等待退出并回写（不阻塞 stdout reader；超时回写错误防永久挂起）
+        void terminalDelegate.wait(terminalId, TERMINAL_WAIT_TIMEOUT_MS).then(
           (exit) => respondRequest(id, { exitStatus: exit }),
           (e: Error) => respondError(id, e.message),
         );
@@ -301,6 +304,45 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   // info 连接自引用：service 接线覆盖可写事件回调（update/权限/exit），null 回退构造期 events
   let self: AcpConnection | null = null;
 
+  // info 进程退出标记（exit/error 只收敛一次）
+  let exitNotified = false;
+
+  // info 收敛全部在途 Promise（进程退出/启动失败时调用，避免永久悬挂）
+  function rejectPending(reason: Error): void {
+    inFlightPrompt = false;
+    for (const [id, pending] of pendingPrompts) {
+      pendingPrompts.delete(id);
+      pending.reject(reason);
+    }
+    for (const [id, pending] of pendingRequests) {
+      pendingRequests.delete(id);
+      pending.reject(reason);
+    }
+  }
+
+  // info 进程退出统一收敛：先通知上层（同步复位回合态），再拒绝在途 Promise
+  function notifyExit(code: number | null): void {
+    if (exitNotified) {
+      return;
+    }
+    exitNotified = true;
+    (self?.onExit ?? input.events.onExit)(code);
+    rejectPending(new Error('CLI process exited before responding'));
+  }
+
+  // info 方言信号结算：CLI 以非标准 session_end 收尾时结算在途 prompt（否则永久等待）
+  function resolveInFlightPrompt(stopReason: string): void {
+    if (pendingPrompts.size === 0) {
+      return;
+    }
+    const entries = [...pendingPrompts.entries()];
+    pendingPrompts.clear();
+    inFlightPrompt = false;
+    for (const [, pending] of entries) {
+      pending.resolve({ stopReason });
+    }
+  }
+
   // info stdout 单一有序 reader：逐行 → 方言预分类 → jsonrpc 分派
   let lineBuffer = '';
   child.stdout?.on('data', (chunk: Buffer) => {
@@ -323,9 +365,14 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     self?.onStderr?.(text);
   });
 
-  // info 退出事件（意外退出触发上层 recovering）
+  // info 退出事件（意外退出触发上层 error 收敛；同时拒绝在途请求/回合，防永久等待）
   child.once('exit', (code: number | null) => {
-    (self?.onExit ?? input.events.onExit)(code);
+    notifyExit(code);
+  });
+  // info spawn 失败/管道错误（ENOENT/EPIPE 只触发 error 不触发 exit）：同样收敛
+  child.once('error', (error: Error) => {
+    rejectPending(error);
+    notifyExit(null);
   });
 
   // info 单行分派
@@ -333,6 +380,10 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     // info 方言预分类：absorb 信号在传输边界消耗，不进 jsonrpc
     const classified = input.dialect.classify(input.cliId, line);
     if (classified.action === 'absorb') {
+      // info 会话终止信号：结算在途回合（部分 CLI 以此收尾而非返回 prompt 响应）
+      if (classified.signal === 'session_end') {
+        resolveInFlightPrompt('end_turn');
+      }
       return;
     }
     let msg: JsonRpcMessage;
@@ -496,7 +547,14 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       const payload = JSON.stringify({ jsonrpc: '2.0', id, method: 'session/prompt', params: { sessionId: currentSessionId, prompt: blocks } }) + '\n';
       return new Promise<{ stopReason: string }>((resolve, reject) => {
         pendingPrompts.set(id, { resolve, reject });
-        child.stdin?.write(payload);
+        try {
+          child.stdin?.write(payload);
+        } catch (error) {
+          // info stdin 写入失败（EPIPE）：立即释放串行标记并收敛
+          pendingPrompts.delete(id);
+          inFlightPrompt = false;
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
       });
     },
     // info 中断当前回合
@@ -507,8 +565,13 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     setConfigOption: async (configId, value) => {
       await request<unknown>('session/set_config_option', { sessionId: currentSessionId, configId, value }, input.handshakeTimeoutMs);
     },
-    // info 强杀进程树
-    kill: () => handle.kill(),
+    // info 强杀进程树（kill 后在途 Promise 一律收敛，防 kill 未回 exit 时永久挂起）
+    kill: async () => {
+      await handle.kill();
+      rejectPending(new Error('CLI connection killed'));
+      // info kill 未回 exit（5s 超时兜底）时也通知上层收敛，防状态机滞留 active
+      notifyExit(null);
+    },
     // info 进程句柄
     handle,
     // info 可写事件回调初始 null（回退构造期 events，service 接线后覆盖）

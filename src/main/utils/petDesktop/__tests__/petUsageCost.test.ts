@@ -1,5 +1,6 @@
 import {
   computeEventCostCny,
+  aggregateLastTurnUsage,
   aggregateThreadUsage,
   aggregateUsageByHour,
   aggregateUsageByDay,
@@ -143,6 +144,72 @@ describe('petUsageCost', () => {
     );
     expect(summary.inputTokens).toBe(900_000);
     expect(summary.cacheReadTokens).toBe(2_000_000);
+  });
+
+  it('缓存节省 = 全量未缓存 prompt 成本 − 实际四桶 prompt 成本', () => {
+    const cost = computeEventCostCny(
+      ev({ input: 3_000_000, output: 0, cacheRead: 2_000_000, cacheWrite: 100_000 }),
+      PRICING,
+    );
+    // info 全量未缓存 prompt 成本 = 3M × 1 = 3；实际 prompt = 0.9 + 0.2 + 0.05 = 1.15
+    expect(cost.saved).toBeCloseTo(1.85, 6);
+  });
+
+  it('最近一轮只取 turn / turn-error，忽略预热与子代理', () => {
+    const events = [
+      ev({ at: 1000, purpose: 'turn', input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+      ev({ at: 2000, purpose: 'cache-warm', input: 5_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+      ev({ at: 3000, purpose: 'subagent', input: 3_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+      ev({ at: 4000, purpose: 'turn-error', input: 2_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+    ];
+    const last = aggregateLastTurnUsage(events, 't1', 0, 5000, PRICING);
+    expect(last?.turnCount).toBe(1);
+    expect(last?.inputTokens).toBe(2_000_000);
+  });
+
+  it('无轮次事件时最近一轮返回 null', () => {
+    const events = [
+      ev({ at: 1000, purpose: 'cache-warm', input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }),
+    ];
+    expect(aggregateLastTurnUsage(events, 't1', 0, 5000, PRICING)).toBeNull();
+  });
+
+  it('会话聚合：未命中费用高于命中，但缓存节省仍大于未命中费用', () => {
+    const events = [
+      ev({ at: 1000, modelId: 'deepseek-v4-flash', input: 137_937, output: 587, cacheRead: 128_512 }),
+      ev({ at: 2000, modelId: 'deepseek-v4-flash', input: 189_285, output: 516, cacheRead: 183_808 }),
+      ev({ at: 3000, modelId: 'deepseek-v4-flash', input: 206_528, output: 633, cacheRead: 122_752 }),
+      ev({ at: 4000, modelId: 'deepseek-v4-flash', input: 86_212, output: 79, cacheRead: 80_128 }),
+    ];
+    const summary = aggregateThreadUsage(events, 't1', 0, 5000, []);
+    expect(summary.inputTokens).toBe(104_762);
+    expect(summary.cacheReadTokens).toBe(515_200);
+    expect(summary.input).toBeCloseTo(0.0314286, 7);
+    expect(summary.cacheRead).toBeCloseTo(0.0030912, 7);
+    // info 缓存节省 0.1515 远大于未命中费用 0.0314：命中单价低带来的节省已覆盖未命中支出
+    expect(summary.saved).toBeCloseTo(0.1514688, 7);
+    expect(summary.saved ?? 0).toBeGreaterThan(summary.input);
+  });
+
+  it('目录口径：DeepSeek 命中 token 远多于未命中时，未命中费用仍可能更高（单价差 50 倍）', () => {
+    // info 真实样本：input 189285 含 cacheRead 183808，真实未缓存输入仅 5477
+    const cost = computeEventCostCny(
+      ev({
+        modelId: 'deepseek-v4-flash',
+        providerId: 'prov-a',
+        input: 189_285,
+        output: 516,
+        cacheRead: 183_808,
+        cacheWrite: 0,
+      }),
+      [],
+    );
+    expect(cost.input).toBeCloseTo(0.0016431, 8);
+    expect(cost.cacheRead).toBeCloseTo(0.001102848, 8);
+    expect(cost.output).toBeCloseTo(0.0006192, 8);
+    expect(cost.saved).toBeCloseTo(0.054039552, 8);
+    // info 命中 token 是未命中的 33 倍，但输入单价是缓存读单价的 50 倍，故未命中费用更高
+    expect(cost.input).toBeGreaterThan(cost.cacheRead);
   });
 
   it('无价目模型费用为 0', () => {

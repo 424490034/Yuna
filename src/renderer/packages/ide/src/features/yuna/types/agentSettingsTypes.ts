@@ -279,6 +279,12 @@ export type AgentCustomization = {
 	 * - idle：轮结束后继续空闲期续热（缺省）
 	 */
 	cacheWarmingMode?: 'off' | 'streaming' | 'idle';
+	/**
+	 * 提示词缓存 TTL 档位（未设置默认 short）：
+	 * - short：5 分钟（默认，所有端点可用）
+	 * - long：1 小时（需端点支持 extended-cache-ttl，不支持时自动回退 short）
+	 */
+	promptCacheTtl?: 'short' | 'long';
 	/** 单轮硬超时（ms） */
 	roundHardTimeoutMs?: number;
 	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */

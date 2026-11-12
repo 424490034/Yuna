@@ -68,6 +68,8 @@ import { NodeIPCServerUrl } from '../../../consts/request';
 // info ACP 回合防御参数（T24）：15s 无活动判定超时；tick 周期 2s
 const ACP_TURN_IDLE_TIMEOUT_MS = 15_000;
 const ACP_DEFENSE_TICK_MS = 2_000;
+// info STATE 对账最小间隔（ms）：挂死时避免每 2s 轮询（主进程看门狗负责自动中止）
+const ACP_STATE_RECONCILE_MIN_MS = 30_000;
 
 export type StreamingToast = {
 	key: number;
@@ -646,12 +648,20 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				);
 				const data = res.data as { turnId?: string; msgId?: string | null; error?: { message?: string } } | undefined;
 				if (data?.error) {
+					// info 主进程拒绝：必须复位等待态/回合态，否则 UI 停在「停止生成」
+					setAcpTurnActive(targetThreadId, false);
+					rt.setAwaitingReply(false);
+					rt.setStreamingThreadId(null);
 					rt.flashComposerAttachErr(data.error.message || rt.t('app.codeCliAcpSendFailed'));
 					return;
 				}
 				// info 落库先行：prompt 即返后拉取消息（用户消息上屏；回复经事件流渲染、终结后随 loadMessages 入历史）
 				void rt.loadMessages(targetThreadId);
 			} catch (e) {
+				// info 网络/通道异常同样复位（防等待态永久滞留）
+				setAcpTurnActive(targetThreadId, false);
+				rt.setAwaitingReply(false);
+				rt.setStreamingThreadId(null);
 				rt.flashComposerAttachErr(e instanceof Error ? e.message : String(e));
 			}
 			return;
@@ -999,8 +1009,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			commitAcpStreamEntry(payload.threadId, applied);
 		};
 
-		// info T24 防御：15s 无活动 tick——turnActive 且超时且无待确认权限的线程收敛回合标记。
-		// info STATE 对账：收敛前拉主进程快照校准（服务端权威 stopReason 可能已终止而事件丢失）
+		// info T24 防御：15s 无活动 tick——仅做「状态对账 + 恢复等待态」，不再凭本地超时假收敛。
+		// info 根因：服务端 turnActive 未复位时，旧逻辑在 catch/超时分支清本地标记却不中止主进程，
+		// info 导致 UI 看似已结束、主进程仍卡死；现由主进程回合看门狗自动中止，本 tick 只读取权威快照。
 		const acpDefenseTimer = window.setInterval(() => {
 			const rt = runtimeRef.current;
 			const now = Date.now();
@@ -1017,11 +1028,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// info 权限等待暂停计时（等应答事件刷新活性）
 					continue;
 				}
-				// info STATE 对账后收敛（服务端 turnActive 已复位则本地收敛即安全）
+				// info 对账限流：挂死时 2s tick 不得演化为 2s 轮询
+				if (now - entry.lastReconcileAt < ACP_STATE_RECONCILE_MIN_MS) {
+					continue;
+				}
+				entry.lastReconcileAt = now;
 				void axiosInstance
 					.post(NodeIPCServerUrl.CodeCliAcpState, { threadId })
 					.then((res) => {
-						const snap = (res.data as { snapshot?: { gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; state: string } | null }).snapshot;
+						const snap = (res.data as { snapshot?: { gen: number; turnActive: boolean; lastEventAt: number; turnStartedAt?: number; turnIdleTimeoutMs?: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; state: string } | null }).snapshot;
 						if (!snap) {
 							setAcpTurnActive(threadId, false);
 							return;
@@ -1029,11 +1044,17 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						restoreAcpStreamSnapshot(threadId, snap);
 						if (!snap.turnActive) {
 							setAcpTurnActive(threadId, false);
+							return;
+						}
+						// info 服务端仍在执行：恢复等待态与停止键（重载/切线程后仍可中止）
+						const current = runtimeRef.current;
+						if (threadId === current.currentIdRef.current) {
+							current.setAwaitingReply(true);
+							current.setStreamingThreadId(threadId);
 						}
 					})
 					.catch(() => {
-						// info STATE 查询失败：本地超时兜底收敛（防永久回合态）
-						setAcpTurnActive(threadId, false);
+						// info 查询失败保持现状（不虚假收敛），由主进程看门狗/用户停止兜底
 					});
 			}
 			void rt;
