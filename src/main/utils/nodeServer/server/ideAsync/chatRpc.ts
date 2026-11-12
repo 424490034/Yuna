@@ -191,6 +191,8 @@ import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info Markdown 朗读文本清洗
 import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
+// info 朗读正文提取（跳过分析过程与思考块，只读外显内容）
+import { extractSpeakableAssistantText } from '../../../aiRuntime/ide/voice/speakableReplyText';
 // info 朗读分片
 import { splitSpeechChunks } from './voiceRpc';
 // info 语音转写（复用现有 GPT 音频代理）
@@ -6332,7 +6334,17 @@ function interceptSpeakCommand(
     appendCompactCommandResult(yunaWinId, threadId, '暂无可朗读的助手回复');
     return { ok: true };
   }
-  const content = toSpeechText(lastAssistant.content).slice(0, 4000);
+  // info 只提取外显正文：跳过分析过程叙述与思考块（与消息朗读按钮同一语义）
+  const speakable = extractSpeakableAssistantText(lastAssistant.content);
+  if (!speakable) {
+    appendCompactCommandResult(yunaWinId, threadId, '最近一条回复没有可朗读的正文');
+    return { ok: true };
+  }
+  const content = toSpeechText(speakable).slice(0, 4000);
+  if (!content) {
+    appendCompactCommandResult(yunaWinId, threadId, '最近一条回复没有可朗读的正文');
+    return { ok: true };
+  }
   appendCompactCommandResult(
     yunaWinId,
     threadId,
