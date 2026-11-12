@@ -167,6 +167,13 @@ const TARGET_CLASSES = [
 	'ref-scm-badge--a',
 	'ref-scm-badge--d',
 	'ref-scm-graph-ref--head',
+	'ref-scmv-row-badge--m',
+	'ref-scmv-row-badge--a',
+	'ref-scmv-row-badge--d',
+	'ref-scmv-row-badge--u',
+	'ref-scmv-row-badge--r',
+	'ref-scmv-row-badge--misc',
+	'ref-scm-gv-ref',
 	'ref-service-list',
 	'ref-service-list-error',
 	'ref-service-list-meta',
@@ -402,7 +409,7 @@ describe('主题配色对比度守卫', () => {
 	it('SCM 状态徽章与 refs 徽标不硬编码颜色（统一走 var(--void-*) token）', () => {
 		const offenders: string[] = [];
 		for (const rule of CTRL_RULES) {
-			if (!rule.selectors.some((s) => /ref-scm-(badge|graph-ref--head)/.test(s))) continue;
+			if (!rule.selectors.some((s) => /ref-scm-(badge|graph-ref--head)|ref-scmv-row-badge|ref-scm-gv-ref/.test(s))) continue;
 			for (const [prop, value] of rule.decls) {
 				if (prop !== 'color' && prop !== 'background' && prop !== 'background-color' && prop !== 'border-color') continue;
 				const stripped = value.replace(/var\([^)]*\)/g, '');

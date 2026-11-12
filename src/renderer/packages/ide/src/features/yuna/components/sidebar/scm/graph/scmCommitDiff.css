@@ -6,7 +6,7 @@
 	background: var(--void-bg-3);
 	color: var(--void-fg-2);
 	font-family: var(--void-code-font-family), ui-monospace, monospace;
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	line-height: 18px;
 }
 
@@ -18,5 +18,5 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--void-fg-2);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 }

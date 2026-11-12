@@ -19,7 +19,7 @@
   border-radius: var(--void-radius-lg);
   background: var(--void-bg-2);
   color: var(--void-fg-0);
-  font-size: 13px;
+  font-size: var(--void-font-size-md);
 }
 
 .ref-scm-settings-number .ant-input-number-input {

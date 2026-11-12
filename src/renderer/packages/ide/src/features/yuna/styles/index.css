@@ -2,6 +2,7 @@
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+  --void-radius-sm: 6px;
   --void-radius-lg: 12px;
   --void-radius-xl: 20px;
   --void-pill: 999px;
@@ -38323,7 +38324,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-width: 0;
 	padding: 4px 8px 8px;
 	color: var(--void-fg-1);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 }
 
 /* 仓库头整行（折叠开关） */
@@ -38334,7 +38335,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 22px;
 	min-height: 22px;
 	padding: 0 4px;
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	color: var(--void-fg-0);
 	font-weight: 600;
 	cursor: pointer;
@@ -38402,7 +38403,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: var(--void-pill);
 	background: transparent;
 	color: var(--void-fg-2);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-family: inherit;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -38453,7 +38454,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: var(--void-pill);
 	background: var(--void-accent);
 	color: var(--void-accent-contrast);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-weight: 600;
 	font-family: inherit;
 	cursor: pointer;
@@ -38481,7 +38482,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-3);
-	font-size: 13px;
+	font-size: var(--void-font-size-md);
 	line-height: 1;
 	cursor: pointer;
 }
@@ -38554,7 +38555,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	position: relative;
 	overflow: hidden;
 	border: 1px solid var(--void-border);
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	background: var(--void-bg-0);
 }
 
@@ -38575,7 +38576,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	left: 8px;
 	overflow: hidden;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	pointer-events: none;
@@ -38595,10 +38596,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 22px;
 	padding: 0 8px;
 	border: 1px solid var(--void-border-soft);
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	background: var(--void-bg-1);
 	color: var(--void-fg-2);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-family: inherit;
 	cursor: pointer;
 }
@@ -38631,7 +38632,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* 校验提示 */
 .ref-scmv-validation {
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	line-height: 1.4;
 }
 
@@ -38665,10 +38666,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-width: 0;
 	padding: 0 8px;
 	border: none;
-	border-radius: var(--void-radius-sm, 6px) 0 0 var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm) 0 0 var(--void-radius-sm);
 	background: var(--void-accent);
 	color: var(--void-accent-contrast);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	font-weight: 600;
 	font-family: inherit;
 	cursor: pointer;
@@ -38708,10 +38709,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	width: 24px;
 	border: none;
 	border-left: 1px solid color-mix(in srgb, var(--void-accent-contrast) 18%, transparent);
-	border-radius: 0 var(--void-radius-sm, 6px) var(--void-radius-sm, 6px) 0;
+	border-radius: 0 var(--void-radius-sm) var(--void-radius-sm) 0;
 	background: var(--void-accent);
 	color: var(--void-accent-contrast);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	line-height: 1;
 	cursor: pointer;
 }
@@ -38741,9 +38742,9 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 22px;
 	min-height: 22px;
 	padding: 0 4px;
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	color: var(--void-fg-2);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-weight: 600;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
@@ -38854,13 +38855,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-group-empty {
 	padding: 4px 8px 6px 22px;
 	color: var(--void-fg-3);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 }
 
 .ref-scmv-empty {
 	padding: 12px 8px;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	text-align: center;
 }
 
@@ -38872,7 +38873,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 22px;
 	min-height: 22px;
 	padding: 0 4px;
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	color: var(--void-fg-1);
 	cursor: pointer;
 }
@@ -38931,7 +38932,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 22px;
 	min-height: 22px;
 	padding: 0 4px;
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	color: var(--void-fg-1);
 	cursor: pointer;
 }
@@ -38973,7 +38974,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-width: 0;
 	overflow: hidden;
 	color: var(--void-fg-3);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -39005,7 +39006,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	line-height: 1;
 	cursor: pointer;
 }
@@ -39150,7 +39151,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-height: 20px;
 	padding: 0 8px;
 	border: 1px solid transparent;
-	border-radius: var(--void-radius-sm, 6px);
+	border-radius: var(--void-radius-sm);
 	background: transparent;
 	color: var(--void-fg-2);
 	font-size: var(--void-font-size-xs);
@@ -39487,7 +39488,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	max-width: 380px;
 	padding: 8px 10px;
 	border: 1px solid var(--void-border);
-	border-radius: 6px;
+	border-radius: var(--void-radius-sm);
 	background: var(--void-bg-2);
 	box-shadow: var(--void-shadow-card);
 	color: var(--void-fg-1);
@@ -39593,7 +39594,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--void-fg-2);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-weight: 600;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
@@ -39637,7 +39638,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-2);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	cursor: pointer;
 }
 
@@ -39658,7 +39659,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: var(--void-pill);
 	background: var(--void-bg-1);
 	color: var(--void-fg-1);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	cursor: pointer;
 }
 
@@ -39675,7 +39676,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-width: 0;
 	padding: 0 4px;
 	color: var(--void-fg-1);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 }
 
 .ref-scmv-repos-repo {
@@ -39807,7 +39808,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-repos-error {
 	padding: 2px 6px;
 	color: var(--void-fg-3);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 }
 
 .ref-scmv-repos-error {
@@ -39827,7 +39828,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	gap: 6px;
 	padding: 2px 6px;
 	color: var(--void-fg-2);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-weight: 600;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
@@ -39850,7 +39851,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	cursor: pointer;
 }
 
@@ -39870,7 +39871,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-1);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	text-align: left;
 	cursor: pointer;
 }
@@ -39908,13 +39909,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--void-fg-3);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 }
 
 .ref-scmv-repos-item-current {
 	flex-shrink: 0;
 	color: var(--void-accent);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 }
 
 /* info 名称弹窗字段间距 */
@@ -39931,12 +39932,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	max-height: 60vh;
 	overflow: auto;
 	padding: 4px 0;
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 	line-height: 1.5;
 }
 
 .ref-scmv-compare-hint {
 	padding: 8px 10px;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 }

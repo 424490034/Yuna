@@ -109,6 +109,15 @@ function severityClass(severity: ScmCommitValidation['severity']): string {
 }
 
 /** SCM 提交信息输入框 */
+/** 读取主题界面字体：提交框沿用 UI 字体，避免与占位提示字体不一致 */
+function readUiFontFamily(): string {
+	if (typeof document === 'undefined') {
+		return 'inherit';
+	}
+	const value = getComputedStyle(document.documentElement).getPropertyValue('--void-ui-font-family').trim();
+	return value || 'inherit';
+}
+
 export function ScmCommitInput({
 	value,
 	onChange,
@@ -202,6 +211,7 @@ export function ScmCommitInput({
 			scrollbar: { vertical: 'hidden', horizontal: 'hidden' },
 			fontSize: initial.fontSize,
 			lineHeight: initial.lineHeight,
+			fontFamily: readUiFontFamily(),
 			padding: { top: 2, bottom: 2 },
 			suggestOnTriggerCharacters: false,
 			quickSuggestions: false,

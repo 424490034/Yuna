@@ -333,6 +333,16 @@ describe('ScmCommitInput', () => {
 		expect(editor.layout).toHaveBeenLastCalledWith(expect.objectContaining({ height: 10 * lineHeight + 4 }));
 	});
 
+	it('编辑器字体取自主题界面字体令牌', () => {
+		document.documentElement.style.setProperty('--void-ui-font-family', 'Test UI Sans');
+		try {
+			renderInput();
+			expect(fakeMonaco.__fake.createOptions[0]?.fontFamily).toBe('Test UI Sans');
+		} finally {
+			document.documentElement.style.removeProperty('--void-ui-font-family');
+		}
+	});
+
 	it('卸载时销毁编辑器并清理监听', () => {
 		const { editor, unmount } = renderInput();
 		unmount();

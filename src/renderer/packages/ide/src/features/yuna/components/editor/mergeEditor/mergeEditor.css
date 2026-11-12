@@ -39,7 +39,7 @@
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-sm, 4px);
 	color: var(--void-accent);
-	font-size: 11px;
+	font-size: var(--void-font-size-xs);
 	font-weight: 600;
 	white-space: nowrap;
 }
@@ -50,5 +50,5 @@
 	align-items: center;
 	justify-content: center;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: var(--void-font-size-sm);
 }
