@@ -6,6 +6,7 @@ import quitAria2App from '../../server/aria2/app/quitAria2App';
 import loadConfigFromNativeStore from '../../server/aria2/app/loadConfigFromNativeStore';
 import loadPreferences from '../../server/aria2/app/loadPreferences';
 import savePreference from '../../server/aria2/app/savePreference';
+import saveRestartPreference from '../../server/aria2/app/saveRestartPreference';
 
 // 导入任务管理服务
 import addUriTask from '../../server/aria2/task/addUriTask';
@@ -33,6 +34,7 @@ import getTaskFiles from '../../server/aria2/query/getTaskFiles';
 import getTaskUris from '../../server/aria2/query/getTaskUris';
 import getTaskOptions from '../../server/aria2/query/getTaskOptions';
 import getTaskPeers from '../../server/aria2/query/getTaskPeers';
+import lookupPeerGeo from '../../server/aria2/query/lookupPeerGeo';
 import getTaskServers from '../../server/aria2/query/getTaskServers';
 import changeTaskPosition from '../../server/aria2/query/changeTaskPosition';
 import changeTaskUri from '../../server/aria2/query/changeTaskUri';
@@ -111,6 +113,9 @@ export const aria2Router = {
    * 保存用户的Aria2偏好配置
    */
   [NodeIPCServerUrl.Aria2SavePreference]: savePreference,
+
+  /** 保存需要重启引擎的配置 */
+  [NodeIPCServerUrl.Aria2SaveRestartPreference]: saveRestartPreference,
 
   // ==================== 任务管理接口 ====================
 
@@ -253,6 +258,9 @@ export const aria2Router = {
    * 获取指定GID任务的对等节点信息（BT任务）
    */
   [NodeIPCServerUrl.Aria2GetTaskPeers]: getTaskPeers,
+
+  /** 查询节点地理位置 */
+  [NodeIPCServerUrl.Aria2LookupPeerGeo]: lookupPeerGeo,
 
   /**
    * 获取任务服务器列表

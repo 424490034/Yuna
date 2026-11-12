@@ -23,6 +23,7 @@ const userKeys = [
   'new-task-show-downloading', // 新任务显示下载中
   'no-confirm-before-delete-task', // 删除任务前不确认
   'open-at-login', // 开机启动
+  'peer-geo-enable', // 查询节点地理位置
   'protocols', // 协议设置
   'proxy', // 代理设置
   'resume-all-when-app-launched', // 应用启动时恢复所有任务

@@ -1,8 +1,13 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import type { PeerInfo } from '../../../../../../apis/aria2/query';
+import {
+  useLookupPeerGeo,
+  type PeerInfo,
+} from '../../../../../../apis/aria2/query';
+import { useLoadPreferences } from '../../../../../../apis/aria2/app';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { formatBytes, formatSpeed } from '../../utils';
+import type { PeerGeoInfo } from '../../../../../../../../main/utils/aria2/utils/peerGeo';
 
 /** 摘要 */
 const Summary = styled.div`
@@ -27,7 +32,7 @@ const Table = styled.div`
 /** 表头 */
 const Header = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) 72px 96px 96px 64px;
+  grid-template-columns: minmax(0, 2.2fr) 88px 72px 96px 96px 64px;
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--dl-border);
@@ -39,7 +44,7 @@ const Header = styled.div`
 /** 行 */
 const Row = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) 72px 96px 96px 64px;
+  grid-template-columns: minmax(0, 2.2fr) 88px 72px 96px 96px 64px;
   gap: 8px;
   padding: 5px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 40%, transparent);
@@ -79,6 +84,47 @@ export interface PeersTabProps {
  * @returns 节点页元素
  */
 export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
+  const [preferences] = useLoadPreferences();
+  const [, lookupPeerGeo] = useLookupPeerGeo();
+  const [geoMap, setGeoMap] = useState<Map<string, PeerGeoInfo>>(new Map());
+  const geoEnabled = Boolean(preferences.data?.user['peer-geo-enable']);
+  const ipSignature = useMemo(
+    () =>
+      [...new Set(peers.map((peer) => peer.ip).filter(Boolean))]
+        .sort()
+        .join('|'),
+    [peers],
+  );
+
+  // 节点列表变化时查询地理位置
+  useEffect(() => {
+    if (!geoEnabled || !ipSignature) {
+      setGeoMap(new Map());
+      return;
+    }
+    let active = true;
+    const ips = ipSignature.split('|');
+    void lookupPeerGeo({ data: { ips: ips.slice(0, 50) } })
+      .then((result) => {
+        if (!active) {
+          return;
+        }
+        const next = new Map<string, PeerGeoInfo>();
+        (result.data?.results ?? []).forEach((item) => {
+          next.set(item.ip, item);
+        });
+        setGeoMap(next);
+      })
+      .catch(() => {
+        if (active) {
+          setGeoMap(new Map());
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [geoEnabled, ipSignature, lookupPeerGeo]);
+
   const downloadSpeed = peers.reduce(
     (sum, peer) => sum + Number(peer.downloadSpeed ?? 0),
     0,
@@ -99,6 +145,7 @@ export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
       <Table>
         <Header>
           <span>节点</span>
+          <span>地区</span>
           <span>客户端</span>
           <span>下载</span>
           <span>上传</span>
@@ -107,17 +154,23 @@ export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
         {peers.length === 0 ? (
           <Empty>暂无连接节点</Empty>
         ) : (
-          peers.map((peer) => (
-            <Row key={`${peer.ip}:${peer.port}`}>
-              <Address title={`${peer.ip}:${peer.port}`}>
-                {peer.ip}:{peer.port}
-              </Address>
-              <Address title={peer.peerId}>{peer.peerId ? 'P2P' : '—'}</Address>
-              <span>{formatBytes(Number(peer.downloadSpeed ?? 0))}/s</span>
-              <span>{formatBytes(Number(peer.uploadSpeed ?? 0))}/s</span>
-              <span>{peer.seeder === 'true' ? '做种' : '下载'}</span>
-            </Row>
-          ))
+          peers.map((peer) => {
+            const geo = geoMap.get(peer.ip);
+            return (
+              <Row key={`${peer.ip}:${peer.port}`}>
+                <Address title={`${peer.ip}:${peer.port}`}>
+                  {peer.ip}:{peer.port}
+                </Address>
+                <Address title={geo?.country || geo?.error || ''}>
+                  {geo?.countryCode || '—'}
+                </Address>
+                <Address title={peer.peerId}>{peer.peerId ? 'P2P' : '—'}</Address>
+                <span>{formatBytes(Number(peer.downloadSpeed ?? 0))}/s</span>
+                <span>{formatBytes(Number(peer.uploadSpeed ?? 0))}/s</span>
+                <span>{peer.seeder === 'true' ? '做种' : '下载'}</span>
+              </Row>
+            );
+          })
         )}
       </Table>
     </>

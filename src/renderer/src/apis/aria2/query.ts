@@ -29,6 +29,10 @@ import type {
   PeerInfo,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskPeers';
 import type {
+  LookupPeerGeoRequest,
+  LookupPeerGeoResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/lookupPeerGeo';
+import type {
   GetTaskServersRequest,
   ServerInfo,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskServers';
@@ -50,6 +54,8 @@ export type {
   TaskOptions,
   PeerInfo,
   ServerInfo,
+  LookupPeerGeoRequest,
+  LookupPeerGeoResponse,
 };
 
 // 获取任务状态
@@ -139,6 +145,17 @@ export const useGetTaskPeers = (initConfig: GetTaskPeersRequest) =>
     {
       manual: true,
     },
+  );
+
+// 查询节点地理位置
+export const useLookupPeerGeo = () =>
+  useRequest<LookupPeerGeoResponse, LookupPeerGeoRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2LookupPeerGeo,
+      method: 'post',
+      data: { ips: [] },
+    },
+    { manual: true },
   );
 
 // 获取任务服务器

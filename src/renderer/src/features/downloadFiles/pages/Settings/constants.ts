@@ -219,6 +219,7 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'bt-enable-lpd', readKey: 'btEnableLpd', label: '启用本地节点发现', type: 'switch', source: 'system' },
           { key: 'enable-peer-exchange', readKey: 'enablePeerExchange', label: '启用 Peer Exchange', desc: '与已连接节点交换 Peer 信息', type: 'switch', source: 'system' },
           { key: 'bt-external-ip', readKey: 'btExternalIp', label: 'BT 外网 IP', desc: '留空自动检测；路由器端口映射异常时可手动指定', type: 'text', source: 'system' },
+          { key: 'peer-geo-enable', readKey: 'peer-geo-enable', label: '节点地理位置', desc: '开启后会向公共 GeoIP 服务查询节点国家，默认关闭', type: 'switch', source: 'user' },
           { key: 'bt-max-peers', readKey: 'btMaxPeers', label: 'BT 最大节点数', type: 'number', source: 'system', min: 0 },
           { key: 'bt-request-peer-speed-limit', readKey: 'btRequestPeerSpeedLimit', label: 'Peer 请求限速（字节/秒）', desc: '0 表示不限制', type: 'number', source: 'system', min: 0 },
           { key: 'bt-force-encryption', readKey: 'btForceEncryption', label: '强制 BT 加密', type: 'switch', source: 'system' },
@@ -298,6 +299,12 @@ export const SETTING_CARDS: SettingCardDef[] = [
     desc: '重试、证书、超时与请求头',
     icon: Wrench,
     groups: [
+      {
+        title: '引擎 RPC',
+        fields: [
+          { key: 'rpc-listen-port', readKey: 'rpcListenPort', label: 'RPC 监听端口', desc: '修改后保存并自动重启引擎，避免运行时切换失败', type: 'number', source: 'system', min: 1024, max: 65535 },
+        ],
+      },
       {
         title: '可靠性与安全',
         fields: [

@@ -164,6 +164,8 @@ export type UserConfig = {
   'no-confirm-before-delete-task': boolean;
   /** 开机自启动 */
   'open-at-login': boolean;
+  /** 查询节点地理位置 */
+  'peer-geo-enable': boolean;
   /** 支持的协议配置 */
   protocols: { magnet: boolean; thunder: boolean };
   /** 代理配置 */
@@ -317,6 +319,7 @@ export default class ConfigManager {
       'new-task-show-downloading': true, // 新任务时显示下载页面
       'no-confirm-before-delete-task': false, // 删除任务前显示确认对话框
       'open-at-login': false, // 不开机自启动
+      'peer-geo-enable': false, // 默认不查询节点地理位置
       protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
       proxy: {
         enable: false, // 不启用代理

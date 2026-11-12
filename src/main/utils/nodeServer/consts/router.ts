@@ -379,6 +379,7 @@ export enum NodeIPCServerUrl {
   Aria2LoadConfig = '/aria2/app/load/config',
   Aria2LoadPreferences = '/aria2/app/load/preferences',
   Aria2SavePreference = '/aria2/app/save/preference',
+  Aria2SaveRestartPreference = '/aria2/app/save/restart-preference',
 
   // 任务管理接口 - 添加任务
   Aria2AddUriTask = '/aria2/task/add/uri',
@@ -408,6 +409,7 @@ export enum NodeIPCServerUrl {
   Aria2GetTaskUris = '/aria2/task/uris',
   Aria2GetTaskOptions = '/aria2/task/options',
   Aria2GetTaskPeers = '/aria2/task/peers',
+  Aria2LookupPeerGeo = '/aria2/peer/geo',
   Aria2GetTaskServers = '/aria2/task/servers',
   Aria2ChangeTaskPosition = '/aria2/task/position/change',
   Aria2ChangeTaskUri = '/aria2/task/uri/change',

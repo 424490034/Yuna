@@ -6,8 +6,16 @@ import type { InitAria2AppRequest } from '../../../../main/utils/nodeServer/serv
 import type { LoadConfigData } from '../../../../main/utils/nodeServer/server/aria2/app/loadConfigFromNativeStore';
 import type { SavePreferenceRequest } from '../../../../main/utils/nodeServer/server/aria2/app/savePreference';
 import type { LoadPreferencesResponse } from '../../../../main/utils/nodeServer/server/aria2/app/loadPreferences';
+import type {
+  SaveRestartPreferenceRequest,
+  SaveRestartPreferenceResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/app/saveRestartPreference';
 
-export type { LoadPreferencesResponse };
+export type {
+  LoadPreferencesResponse,
+  SaveRestartPreferenceRequest,
+  SaveRestartPreferenceResponse,
+};
 
 // 初始化Aria2应用
 export const useInitAria2App = (initConfig: InitAria2AppRequest) =>
@@ -48,6 +56,17 @@ export const useSavePreference = (
       data: initConfig,
     },
     { manual },
+  );
+
+// 保存需要重启引擎的配置
+export const useSaveRestartPreference = () =>
+  useRequest<SaveRestartPreferenceResponse, SaveRestartPreferenceRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2SaveRestartPreference,
+      method: 'post',
+      data: { system: {} },
+    },
+    { manual: true },
   );
 
 // 读取系统与用户偏好

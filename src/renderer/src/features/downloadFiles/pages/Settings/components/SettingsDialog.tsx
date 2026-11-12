@@ -4,7 +4,11 @@ import styled from 'styled-components';
 import { useDispatch } from 'react-redux';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { FolderSelectInput } from '../../../../../components/Form/FolderSelectInput';
-import { useLoadPreferences, useSavePreference } from '../../../../../apis/aria2/app';
+import {
+  useLoadPreferences,
+  useSavePreference,
+  useSaveRestartPreference,
+} from '../../../../../apis/aria2/app';
 import { useChangeGlobalOptions, useGetVersion, useRestartEngine } from '../../../../../apis/aria2/config';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { DownloaderInput, DownloaderSelect, DownloaderSwitch } from '../../../components/ui/Form';
@@ -127,6 +131,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [preferencesResult, refetchPreferences] = useLoadPreferences(true);
   const [, changeOptions] = useChangeGlobalOptions({ options: {} }, true);
   const [, savePreference] = useSavePreference({ preferences: {} }, true);
+  const [, saveRestartPreference] = useSaveRestartPreference();
   const [, restartEngine] = useRestartEngine();
   const [versionResult] = useGetVersion();
   const [draft, setDraft] = useState<Record<string, DraftValue>>({});
@@ -184,6 +189,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     setSaving(true);
     try {
       const systemOptions: Record<string, string> = {};
+      const restartSystemOptions: Record<string, string> = {};
       const userUpdates: Record<string, unknown> = {};
       let needRestart = false;
 
@@ -205,12 +211,17 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           }
 
           if (field.source === 'system') {
-            systemOptions[field.key] =
+            const serialized =
               typeof value === 'boolean'
                 ? value
                   ? 'true'
                   : 'false'
                 : String(value ?? '');
+            if (RESTART_KEYS.includes(field.key)) {
+              restartSystemOptions[field.key] = serialized;
+            } else {
+              systemOptions[field.key] = serialized;
+            }
           } else {
             userUpdates[field.key] = value;
           }
@@ -227,6 +238,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
       if (Object.keys(systemOptions).length > 0) {
         await changeOptions({ data: { options: systemOptions } });
+      }
+      if (Object.keys(restartSystemOptions).length > 0) {
+        await saveRestartPreference({
+          data: { system: restartSystemOptions },
+        });
       }
       if (Object.keys(userUpdates).length > 0) {
         await savePreference({ data: { preferences: { user: userUpdates } } });
@@ -261,6 +277,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     refetchPreferences,
     restartEngine,
     savePreference,
+    saveRestartPreference,
   ]);
 
   return (
