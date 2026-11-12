@@ -127,4 +127,20 @@ describe('useScmRowMenu 行菜单', () => {
 
 		expect(handlers.onStage).toHaveBeenCalledWith('src/a.ts');
 	});
+
+	it('打开 HEAD 与工作区比较点击转发目标路径', () => {
+		const handlers = buildHandlers({
+			onOpenFileHead: jest.fn(),
+			onCompareWithWorkspace: jest.fn(),
+		});
+		const { items } = openMenu('workingTree', handlers);
+
+		act(() => {
+			items.find((item) => item.key === 'openFileHead')?.onClick?.();
+			items.find((item) => item.key === 'compareWithWorkspace')?.onClick?.();
+		});
+
+		expect(handlers.onOpenFileHead).toHaveBeenCalledWith('src/a.ts');
+		expect(handlers.onCompareWithWorkspace).toHaveBeenCalledWith('src/a.ts');
+	});
 });

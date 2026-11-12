@@ -15,6 +15,8 @@ import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardAllCopy, buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmBranchList } from './scm/ScmBranchList';
 import { ScmStashList } from './scm/ScmStashList';
+import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
+import { useScmCompareWithWorkspace } from './scm/compare/useScmCompareWithWorkspace';
 
 /** SCM 主项目组：仓库头 + 提交输入 + 四分组变更列表 */
 export function ScmMainGroup({
@@ -36,6 +38,7 @@ export function ScmMainGroup({
 	onOpenMergeEditor,
 	copyPath,
 	reveal,
+	onOpenFileHead,
 	viewMode,
 	sortKey,
 	onOpenMultiDiff,
@@ -65,6 +68,8 @@ export function ScmMainGroup({
 		busy: actions.busy,
 		stage: (rels) => actions.stageFiles(rels),
 	});
+	// 工作区比较弹窗（单文件只读差异）
+	const compare = useScmCompareWithWorkspace({ shell, rootKey: 'main', t });
 
 	// 变更分区（视图模型与提交范围共用）
 	const status = useMemo(
@@ -79,6 +84,8 @@ export function ScmMainGroup({
 			onOpenMergeEditor,
 			onCopyPath: copyPath,
 			onReveal: reveal,
+			onOpenFileHead,
+			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(rel),
 			onUnstage: (rel) => void actions.unstage(rel),
 			onDiscard: (rel) => {
@@ -91,7 +98,7 @@ export function ScmMainGroup({
 				void actions.discardFile(rel, copy, !confirmDiscard);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions, t, untrackedSet, confirmDiscard]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, onOpenFileHead, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
 	);
 	// 分组级回调
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -371,6 +378,7 @@ export function ScmMainGroup({
 					onCancel: actions.cancelDanger,
 				}}
 			/>
+			<ScmDiffTextModal {...compare.modal} />
 		</div>
 	);
 }

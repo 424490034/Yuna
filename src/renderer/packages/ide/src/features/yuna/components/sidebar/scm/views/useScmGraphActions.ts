@@ -25,6 +25,8 @@ export interface UseScmGraphActionsOptions {
 	onActionInfo(message: string): void;
 	/** 打开提交内文件差异 */
 	onOpenCommitFile(rel: string, hash: string, rootKey: string): void;
+	/** 打开提交级多文件差异（缺省回落到首个文件） */
+	onOpenCommitDiff?(hash: string, rootKey: string): void;
 }
 
 /** Graph 视图回调集合 */
@@ -87,6 +89,7 @@ export function useScmGraphActions({
 	onActionError,
 	onActionInfo,
 	onOpenCommitFile,
+	onOpenCommitDiff,
 }: UseScmGraphActionsOptions): ScmGraphActionsState {
 	const { t } = useI18n();
 	// 写操作进行中
@@ -143,9 +146,13 @@ export function useScmGraphActions({
 		[shell, t, onActionInfo, onActionError],
 	);
 
-	/** 打开提交变更（未展开时补拉文件列表后打开首个文件） */
+	/** 打开提交变更（优先提交级多文件差异，缺省回落到首个文件） */
 	const openChanges = useCallback(
 		async (commit: GraphCommit, rels: string[]) => {
+			if (onOpenCommitDiff) {
+				onOpenCommitDiff(commit.hash, rootKey);
+				return;
+			}
 			const first = rels[0];
 			if (first) {
 				onOpenCommitFile(first, commit.hash, rootKey);
@@ -167,7 +174,7 @@ export function useScmGraphActions({
 				onActionError(t('scm.errAction'));
 			}
 		},
-		[shell, rootKey, onOpenCommitFile, onActionError, t],
+		[shell, rootKey, onOpenCommitFile, onOpenCommitDiff, onActionError, t],
 	);
 
 	// Graph 视图回调集合

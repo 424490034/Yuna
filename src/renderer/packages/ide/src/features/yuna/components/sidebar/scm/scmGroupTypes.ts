@@ -30,6 +30,10 @@ export interface ScmRepoRowHandlers {
 	onUnstage(rel: string): void;
 	/** 丢弃 */
 	onDiscard(rel: string): void;
+	/** 打开文件（HEAD 版本；缺省时不提供） */
+	onOpenFileHead?(rel: string): void;
+	/** 与工作区比较（缺省时不提供） */
+	onCompareWithWorkspace?(rel: string): void;
 }
 
 /** 分组级回调 */
@@ -88,6 +92,8 @@ export interface ScmMainGroupProps {
 	copyPath: (rel: string) => void;
 	/** 在资源管理器中显示 */
 	reveal: (rel: string) => void;
+	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
+	onOpenFileHead?: (rel: string) => void;
 	/** 视图模式 */
 	viewMode: ScmViewMode;
 	/** 列表排序键 */
@@ -180,6 +186,8 @@ export interface ReferenceScmGroupProps {
 	copyPath: (rel: string, rootKey: string) => void;
 	/** 在资源管理器中显示 */
 	reveal: (rel: string, rootKey: string) => void;
+	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
+	onOpenFileHead?: (rel: string, rootKey: string) => void;
 	/** 视图模式 */
 	viewMode: ScmViewMode;
 	/** 列表排序键 */

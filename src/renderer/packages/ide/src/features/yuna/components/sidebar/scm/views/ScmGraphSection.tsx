@@ -46,6 +46,8 @@ export interface ScmGraphSectionProps {
 	onActionInfo(message: string): void;
 	/** 打开提交内文件差异 */
 	onOpenCommitFile(rel: string, hash: string, rootKey: string): void;
+	/** 打开提交级多文件差异（缺省回落到首个文件） */
+	onOpenCommitDiff?(hash: string, rootKey: string): void;
 }
 
 /** SCM Graph 分节 */
@@ -60,6 +62,7 @@ export function ScmGraphSection({
 	onActionError,
 	onActionInfo,
 	onOpenCommitFile,
+	onOpenCommitDiff,
 }: ScmGraphSectionProps) {
 	const { t } = useI18n();
 	// 分节展开态（默认展开）
@@ -71,6 +74,7 @@ export function ScmGraphSection({
 		onActionError,
 		onActionInfo,
 		onOpenCommitFile,
+		onOpenCommitDiff,
 	});
 
 	// 当前画布仓库（选择项失效时回落首个）

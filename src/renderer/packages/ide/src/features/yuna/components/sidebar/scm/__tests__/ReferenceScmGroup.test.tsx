@@ -76,13 +76,24 @@ function makeActions(): ReferenceScmActions {
 	};
 }
 
+/** 渲染覆盖项（可选 shell 与打开 HEAD 回调） */
+interface RenderOverrides {
+	shell?: NonNullable<Window['yunaShell']>;
+	onOpenFileHead?: (rel: string, rootKey: string) => void;
+}
+
 /** 渲染参考项目组 */
-function renderGroup(paths: string[], pathStatus: Record<string, { xy: string; label: string }>, actions: ReferenceScmActions) {
+function renderGroup(
+	paths: string[],
+	pathStatus: Record<string, { xy: string; label: string }>,
+	actions: ReferenceScmActions,
+	overrides: RenderOverrides = {},
+) {
 	return render(
 		<I18nProvider>
 			<ReferenceScmGroup
 				folder={{ rootKey: 'ref1', absPath: 'D:/ref', name: 'ref', kind: 'reference' }}
-				shell={undefined}
+				shell={overrides.shell}
 				paths={paths}
 				pathStatus={pathStatus}
 				isRepo
@@ -93,6 +104,7 @@ function renderGroup(paths: string[], pathStatus: Record<string, { xy: string; l
 				onOpenMergeEditor={jest.fn()}
 				copyPath={jest.fn()}
 				reveal={jest.fn()}
+				onOpenFileHead={overrides.onOpenFileHead}
 				viewMode="tree"
 				sortKey="path"
 			/>
@@ -124,5 +136,25 @@ describe('ReferenceScmGroup 确认文案', () => {
 		fireEvent.click(screen.getByRole('button', { name: '确认' }));
 
 		expect(actions.stageFiles).toHaveBeenCalledWith('ref1', ['conflict.ts']);
+	});
+
+	it('行菜单打开 HEAD 与工作区比较按该根转发', async () => {
+		const actions = makeActions();
+		const onOpenFileHead = jest.fn();
+		const invoke = jest.fn(async () => ({ ok: true, diff: '+next' }));
+		const { container } = renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions, {
+			shell: { invoke } as unknown as NonNullable<Window['yunaShell']>,
+			onOpenFileHead,
+		});
+
+		fireEvent.contextMenu(container.querySelector('[data-rel="a.ts"]') as HTMLElement);
+		fireEvent.click(screen.getByRole('menuitem', { name: '打开文件（HEAD）' }));
+		expect(onOpenFileHead).toHaveBeenCalledWith('a.ts', 'ref1');
+
+		fireEvent.contextMenu(container.querySelector('[data-rel="a.ts"]') as HTMLElement);
+		fireEvent.click(screen.getByRole('menuitem', { name: '与工作区比较' }));
+
+		expect(invoke).toHaveBeenCalledWith('git:diffWorktree', { rel: 'a.ts' }, 'ref1');
+		expect(await screen.findByText('+next')).toBeInTheDocument();
 	});
 });

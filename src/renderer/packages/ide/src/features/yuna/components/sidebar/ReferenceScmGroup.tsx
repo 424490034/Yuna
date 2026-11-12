@@ -17,6 +17,8 @@ import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmRefBranchList } from './scm/ScmRefBranchList';
 import { ScmStashList } from './scm/ScmStashList';
+import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
+import { useScmCompareWithWorkspace } from './scm/compare/useScmCompareWithWorkspace';
 
 /** 本地危险操作确认态（回收站丢弃 / 操作中止） */
 interface LocalScmDanger {
@@ -43,6 +45,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	onOpenMergeEditor,
 	copyPath,
 	reveal,
+	onOpenFileHead,
 	viewMode,
 	sortKey,
 	onOpenMultiDiff,
@@ -87,6 +90,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		discard: (rel) => actions.discardFile(folder.rootKey, rel),
 		stage: (rels) => actions.stageFiles(folder.rootKey, rels),
 	});
+	// 工作区比较弹窗（单文件只读差异，按该根通道取数）
+	const compare = useScmCompareWithWorkspace({ shell, rootKey: folder.rootKey, t });
 
 	/** 本地写操作执行：busy 门 + 失败提示 + 通知父层刷新该根状态 */
 	const runLocal = useCallback(
@@ -179,6 +184,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onOpenMergeEditor: (rel) => onOpenMergeEditor(rel, folder.rootKey),
 			onCopyPath: (rel) => copyPath(rel, folder.rootKey),
 			onReveal: (rel) => reveal(rel, folder.rootKey),
+			onOpenFileHead: onOpenFileHead ? (rel) => onOpenFileHead(rel, folder.rootKey) : undefined,
+			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(folder.rootKey, rel),
 			onUnstage: (rel) => void actions.unstage(folder.rootKey, rel),
 			onDiscard: (rel) => {
@@ -195,7 +202,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				confirm.requestDiscard(rel, untracked);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, t]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, onOpenFileHead, compare.openCompare, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, t]
 	);
 	// 分组级回调（丢弃全部能力缺失，省略）
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -486,6 +493,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					},
 				}}
 			/>
+			<ScmDiffTextModal {...compare.modal} />
 		</div>
 	);
 });

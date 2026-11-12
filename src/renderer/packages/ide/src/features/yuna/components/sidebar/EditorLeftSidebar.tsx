@@ -187,6 +187,10 @@ export type EditorGitPaneProps = {
 	onOpenScmMergeEditor: (rel: string, rootKey?: string) => void;
 	/** 提交画布点击变更文件：编辑器 tab 打开 hash^ ↔ hash 内联 diff */
 	onOpenCommitFile: (rel: string, hash: string, rootKey: string) => void;
+	/** 打开文件 HEAD 版本（只读虚拟文档；rootKey 缺省主项目） */
+	onOpenScmFileHead: (rel: string, rootKey?: string) => void;
+	/** 打开提交级多文件差异（Graph 打开更改） */
+	onOpenScmCommitDiff?: (hash: string, rootKey: string) => void;
 	/** 打开聚合多文件差异视图（编辑器区浮层；rootKey 透传多根） */
 	onOpenScmMultiDiff: (rels: readonly string[], rootKey: string) => void;
 	/** 当前活动编辑器相对路径（自动定位变更行） */
@@ -210,7 +214,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	onOpenScmReferenceDiff,
 	onOpenScmMergeEditor,
 	onOpenCommitFile,
+	onOpenScmFileHead,
 	onOpenScmMultiDiff,
+	onOpenScmCommitDiff,
 	activeRel,
 	activeRootKey,
 }: EditorGitPaneProps & { active?: boolean }) {
@@ -345,6 +351,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							void shell?.invoke('shell:revealAbsolutePath', `${folder.absPath}/${rel}`);
 						}
 					}}
+					onOpenFileHead={(rel, rootKey) => onOpenScmFileHead(rel, rootKey)}
 					viewMode={scmViewPrefs.viewMode}
 					sortKey={scmViewPrefs.sortKey}
 					onOpenMultiDiff={(rels, rootKey) => onOpenScmMultiDiff(rels, rootKey)}
@@ -353,7 +360,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, activeRel, activeRootKey, hideRepoHeader]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, activeRel, activeRootKey, hideRepoHeader]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -731,6 +738,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								reveal={(rel) => {
 									void shell?.invoke('shell:revealAbsolutePath', `${workspace ?? ''}/${rel}`);
 								}}
+								onOpenFileHead={onOpenScmFileHead}
 								viewMode={scmViewPrefs.viewMode}
 								sortKey={scmViewPrefs.sortKey}
 								onOpenMultiDiff={(rels) => onOpenScmMultiDiff(rels, 'main')}
@@ -761,6 +769,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						onActionError={onGitActionError}
 						onActionInfo={onGitActionInfo}
 						onOpenCommitFile={onOpenCommitFile}
+						onOpenCommitDiff={
+							onOpenScmCommitDiff ? (hash, rootKey) => onOpenScmCommitDiff(hash, rootKey) : undefined
+						}
 					/>
 					<ScmRepositoriesSection
 						shell={shell}
