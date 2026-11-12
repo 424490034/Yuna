@@ -5,6 +5,8 @@ import { spawn, type SpawnOptions } from 'node:child_process';
 import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
+import { app } from 'electron';
+
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
@@ -280,7 +282,7 @@ export class IdeToolWorkerClient {
     const child = (this.options.spawnImpl ?? defaultSpawnImpl)(bunPath, ['--no-env-file', entry], {
       cwd: dirname(entry),
       // info 内核 LSP 会话设置随启动注入（overrides JSON；缺省不注入保持上游默认值）
-      env: buildWorkerEnv(this.options.lspOverrides),
+      env: buildWorkerEnv(this.options.lspOverrides, this.options.userDataDir),
       windowsHide: true,
     });
     this.child = child;
@@ -486,7 +488,14 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
     } catch {
       lspOverrides = undefined;
     }
-    singleton = new IdeToolWorkerClient({ lspOverrides });
+    // info 用户数据目录读取失败时不注入，worker 侧回落临时目录
+    let userDataDir: string | undefined;
+    try {
+      userDataDir = app.getPath('userData');
+    } catch {
+      userDataDir = undefined;
+    }
+    singleton = new IdeToolWorkerClient({ lspOverrides, userDataDir });
   }
   return singleton;
 }
