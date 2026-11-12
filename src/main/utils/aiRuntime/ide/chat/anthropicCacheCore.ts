@@ -167,13 +167,16 @@ export function selectCacheBreakpointIndexes(
  * 仅在启用缓存且有工具时挂；返回浅拷贝 record（命中工具对象亦克隆，避免跨轮共享对象被污染）。
  * @param tools 工具集 record（键序即 wire 序）
  * @param enabled 是否启用（false 原样返回）
+ * @param ttlMode TTL 档位
+ * @param order 可选 wire 序（缺省取 record 键序；传入后保证锚点与真实发送序一致）
  */
 export function markLastToolCacheBreakpoint<T extends Record<string, unknown>>(
   tools: T,
   enabled: boolean,
   ttlMode: PromptCacheTtlMode = 'short',
+  order?: readonly string[],
 ): T {
-  const names = Object.keys(tools);
+  const names = (order ? order.filter((name) => name in tools) : Object.keys(tools));
   if (!enabled || names.length === 0) {
     return tools;
   }

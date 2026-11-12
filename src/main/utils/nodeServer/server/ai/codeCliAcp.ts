@@ -34,6 +34,15 @@ import {
 // info 服务单例（懒创建：依赖主进程事件广播在 W4 接线后可用）
 let serviceInstance: CodeCliAcpService | null = null;
 
+// info 进程注册表实例（initCodeCliAcp 启动接线；spawn 登记/kill 注销）
+interface AcpProcessRegistryLike {
+  // info 登记子进程
+  register: (entry: { pid: number; threadId: string; cliId: CodeCli; registeredAt: number }) => void;
+  // info 注销子进程
+  unregister: (pid: number) => void;
+}
+let processRegistry: AcpProcessRegistryLike | null = null;
+
 // info 事件广播回调（由主进程启动接线注入；缺省丢弃）
 let eventPublisher: ((payload: AcpEventPayload) => void) = () => undefined;
 
@@ -87,6 +96,8 @@ export async function initCodeCliAcp(): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { app } = require('electron') as typeof import('electron');
     const registry = createProcessRegistry(join(app.getPath('userData'), 'codecli-acp', 'registry.json'));
+    // info 保存注册表实例：新建连接 spawn 后登记 pid，进程退出后注销（真正启用孤儿收割）
+    processRegistry = registry;
     const presets = CODE_CLI_TOOL_PRESET_MAP;
     await registry.reapOrphansOnBoot(async (entry) => {
       // info 校验：进程存活且命令行含对应 CLI/adapter 可执行名才判定孤儿
@@ -138,6 +149,13 @@ function getService(): CodeCliAcpService {
             // info 监听异常静默（不阻塞其它消费者）
           }
         }
+      },
+      // info 进程注册表：spawn 登记 / 退出注销（启动期孤儿收割依据）
+      onProcessSpawn: ({ pid, threadId, cliId }) => {
+        processRegistry?.register({ pid, threadId, cliId, registeredAt: Date.now() });
+      },
+      onProcessExit: (pid) => {
+        processRegistry?.unregister(pid);
       },
       // info T20：binding 变更回写会话存储（sid 固化/gen 递增/配置变更）
       onBindingPersist: (binding) => {
@@ -886,6 +904,8 @@ export async function acpStateHandler(rawInput: unknown): Promise<{
     gen: number;
     turnActive: boolean;
     lastEventAt: number;
+    turnStartedAt: number;
+    turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
   } | null;

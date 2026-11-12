@@ -488,6 +488,22 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						]}
 					/>
 				</label>
+				{/* info 提示词缓存 TTL 档位：short=5m（默认）/ long=1h（需端点支持 extended-cache-ttl） */}
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
+					<span>{t('agentSettings.promptCacheTtlLabel')}</span>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
+						{t('agentSettings.promptCacheTtlDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.promptCacheTtlLabel')}
+						value={v.promptCacheTtl ?? 'short'}
+						onChange={(next) => patch({ promptCacheTtl: next === 'long' ? 'long' : 'short' })}
+						options={[
+							{ value: 'short', label: t('agentSettings.promptCacheTtlShort') },
+							{ value: 'long', label: t('agentSettings.promptCacheTtlLong') },
+						]}
+					/>
+				</label>
 				{/* info 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换（空=关闭） */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.retryFallbackLabel')}</span>

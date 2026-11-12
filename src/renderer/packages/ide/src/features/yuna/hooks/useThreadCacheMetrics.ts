@@ -12,8 +12,16 @@ export type ThreadCacheMetrics = {
 	cacheReadTokens: number;
 	/** 缓存写入 token */
 	cacheWriteTokens: number;
-	/** 命中率（%）；无输入为 null */
+	/** 主会话命中率（%）；无输入为 null */
 	hitRate: number | null;
+	/** 子代理轮次请求数（单列，不计入主会话命中率） */
+	subagentTurns: number;
+	/** 子代理输入总量 */
+	subagentInputTokens: number;
+	/** 子代理缓存读取 token */
+	subagentCacheReadTokens: number;
+	/** 子代理命中率（%）；无输入为 null */
+	subagentHitRate: number | null;
 	/** 预热请求数 */
 	warmRequests: number;
 	/** 预热命中缓存读取 token */
@@ -54,7 +62,11 @@ export const useThreadCacheMetrics = (threadId: string): ThreadCacheMetrics | nu
 				args: [threadId],
 				yunaWinId: readYunaWinId(),
 			});
-			if (data?.ok && data.metrics && data.metrics.turns > 0) {
+			if (
+				data?.ok &&
+				data.metrics &&
+				(data.metrics.turns > 0 || (data.metrics.subagentTurns ?? 0) > 0)
+			) {
 				setMetrics(data.metrics as ThreadCacheMetrics);
 			} else {
 				setMetrics(null);

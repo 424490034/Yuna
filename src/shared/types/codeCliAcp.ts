@@ -243,7 +243,9 @@ export type AcpLifecycleEvent =
   | { kind: 'permission_pending'; list: PendingPermission[] }
   | { kind: 'queue_sync'; items: { id: string; text: string }[] }
   // info 回合终结（正文已落库；渲染层收敛等待态并从消息存储恢复历史）
-  | { kind: 'turn_finished'; error?: string };
+  | { kind: 'turn_finished'; error?: string }
+  // info 回合无响应：warning 仅提示，aborting 表示已进入 cancel→kill 自动中止
+  | { kind: 'turn_stalled'; phase: 'warning' | 'aborting'; idleMs: number };
 
 // info 主进程推送 ACP 事件的完整载荷（ide-chat:event 通道）
 export interface AcpEventPayload {

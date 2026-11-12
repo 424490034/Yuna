@@ -13,7 +13,7 @@ import {
 	type GitUnavailableReason,
 } from '../../utils/gitAvailability';
 import { ComposerContextMeter } from './ComposerContextMeter';
-import { ComposerCostPill } from './ComposerCostPill';
+import { ComposerCostPill, type ComposerCostData } from './ComposerCostPill';
 import type { ContextEstimate } from '../../utils/contextMeterFormat';
 import { IconChevron, IconGitSCM } from '../common/icons';
 
@@ -38,12 +38,8 @@ export type ComposerGitBranchRowProps = {
 	onBeforeToggleGitBranchPicker?: () => void;
 	/** 当前模型在设置中填写了上下文窗口时由 ChatComposer 传入 */
 	contextMeter?: ComposerContextMeterState | null;
-	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
-	cost?: {
-		sessionCost: number | null;
-		currency: 'USD' | 'CNY';
-		buckets: { cacheRead: number; input: number; output: number } | null;
-	} | null;
+	/** 桌宠费用 pill 数据（会话累计 + 本轮 + 四桶；null=统计关闭自动隐藏） */
+	cost?: ComposerCostData | null;
 };
 
 /**
@@ -103,8 +99,10 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 					<ComposerCostPill
 						sessionCost={cost?.sessionCost ?? null}
 						currency={cost?.currency ?? 'USD'}
-						turnCost={null}
+						turnCost={cost?.turnCost ?? null}
 						buckets={cost?.buckets ?? null}
+						tokens={cost?.tokens ?? null}
+						saved={cost?.saved ?? null}
 						t={t}
 					/>
 					{gitStatusOk ? (

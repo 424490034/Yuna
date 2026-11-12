@@ -178,13 +178,29 @@ export class TerminalDelegate {
   }
 
   // info 等待退出（支持多等待者）
-  wait(id: string): Promise<TerminalExit> {
+  // info 可选超时：长驻/交互式命令永不退出时按 timeout 收敛，避免 CLI 回合永久挂死
+  wait(id: string, timeoutMs?: number): Promise<TerminalExit> {
     const entry = this.require(id);
     if (entry.exitStatus) {
       return Promise.resolve(entry.exitStatus);
     }
-    return new Promise((resolve) => {
-      entry.waiters.push(resolve);
+    return new Promise<TerminalExit>((resolve, reject) => {
+      let timer: NodeJS.Timeout | null = null;
+      const onExit = (exit: TerminalExit): void => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(exit);
+      };
+      entry.waiters.push(onExit);
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          entry.waiters = entry.waiters.filter((waiter) => waiter !== onExit);
+          reject(new TerminalDelegateError('timeout', `terminal wait timeout after ${timeoutMs}ms: ${id}`));
+        }, timeoutMs);
+        timer.unref?.();
+      }
     });
   }
 

@@ -34,6 +34,7 @@ import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
 import { ServiceListMount } from '../services/ServiceListPanel';
 // info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
 import { AgentChatAcpStream } from './AgentChatAcpStream';
+import { AgentChatAcpStallBanner } from './AgentChatAcpStallBanner';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
@@ -2951,6 +2952,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{renderTurnContainers()}
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
 				<AgentChatAcpStream />
+				{/* info 编码 CLI ACP 回合卡死提示条（无提示不渲染；提供强制停止逃生入口） */}
+				<AgentChatAcpStallBanner />
 				{/* info 编码 CLI ACP 权限内联卡（T25：挂起权限四选项应答，订阅 acpStreamStore，无挂起不渲染） */}
 				<AgentChatAcpPermissionCard />
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}

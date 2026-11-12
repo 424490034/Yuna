@@ -3234,9 +3234,14 @@ function AppMainWorkspaceInner() {
       void axiosInstance
         .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: currentId })
         .then((res) => {
-          const snap = (res.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+          const snap = (res.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; turnStartedAt?: number; turnIdleTimeoutMs?: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
           if (snap) {
             restoreAcpStreamSnapshot(currentId, snap);
+            // info 服务端仍在回合中：恢复窗口等待态与停止键（重载/切线程后仍可中止）
+            if (snap.turnActive) {
+              setAwaitingReply(true);
+              setStreamingThreadId(currentId);
+            }
           }
         })
         .catch(() => {
@@ -3250,7 +3255,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -3883,7 +3888,7 @@ function AppMainWorkspaceInner() {
         void axiosInstance
           .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: targetThreadId })
           .then((snapRes) => {
-            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; turnStartedAt?: number; turnIdleTimeoutMs?: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
             if (snap) {
               restoreAcpStreamSnapshot(targetThreadId, snap);
             }

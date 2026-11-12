@@ -1,6 +1,7 @@
 import {
   SUB_AGENT_HISTORY_CHAR_CAP,
   SUB_AGENT_TOOL_RESULT_CHAR_CAP,
+  SUB_AGENT_TOOL_RESULT_PLACEHOLDER,
   capSubAgentHistory,
   truncateToolResultPayload,
   truncateToolResultText,
@@ -123,6 +124,31 @@ describe('capSubAgentHistory', () => {
     expect(out).toHaveLength(1);
     expect(out[0].content.length).toBeLessThan(2000);
     expect(out[0].content).toContain('已省略中段');
+  });
+
+  it('超预算优先置空旧工具结果（保留消息与配对，前缀稳定）', () => {
+    const cap = 1200;
+    const placeholder = SUB_AGENT_TOOL_RESULT_PLACEHOLDER;
+    const msgs = [
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c1',
+            toolName: 'read',
+            output: { type: 'text', value: 'R'.repeat(2000) },
+          },
+        ],
+      },
+      { role: 'assistant' as const, content: 'done' },
+    ];
+    const out = capSubAgentHistory(msgs, cap);
+    // info 消息条数不变，工具结果被置空且保留 toolCallId
+    expect(out).toHaveLength(2);
+    const blocks = out[0].content as Array<Record<string, unknown>>;
+    expect(blocks[0].toolCallId).toBe('c1');
+    expect((blocks[0].output as { value: string }).value).toBe(placeholder);
   });
 
   it('空历史返回空数组', () => {

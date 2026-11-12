@@ -953,16 +953,15 @@ export function prepareAgentUserTurn(args: {
   return {
     skillSystemBlock,
     slashSystemBlock,
-    // info 技能索引：未显式触发轮渲染索引块（显式触发轮互斥不注入）
-    skillsIndexBlock: skillHit
-      ? null
-      : renderSkillsIndexBlock(skills, {
-          descriptionCap: 80,
-          budgetBytes: 3 * 1024,
-          maxItems: 80,
-        }),
-    // info 技能索引根：非显式触发轮收集全部技能目录（供模型按需读取 SKILL.md 全文）
-    skillIndexRoots: skillHit ? [] : collectPrepReadableRoots(skills.map((s) => s.skillDir)),
+    // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
+    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化
+    skillsIndexBlock: renderSkillsIndexBlock(skills, {
+      descriptionCap: 80,
+      budgetBytes: 3 * 1024,
+      maxItems: 80,
+    }),
+    // info 技能索引根：始终收集全部技能目录（供模型按需读取 SKILL.md 全文）
+    skillIndexRoots: collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,

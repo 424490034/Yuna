@@ -57,7 +57,7 @@ function makeConnection(opts?: {
       kill: jest.fn(async () => undefined),
     },
   }) as ReturnType<typeof createAcpConnection>;
-  return { conn, childStdout, stdinChunks, events };
+  return { conn, childStdout, stdinChunks, events, exitCallbacks };
 }
 
 // info 完成握手（initialize 往返）
@@ -231,6 +231,36 @@ describe('createAcpConnection', () => {
     void conn.sendPrompt('t1', [{ type: 'text', text: 'a' }]);
     await new Promise((r) => setTimeout(r, 5));
     await expect(conn.sendPrompt('t1', [{ type: 'text', text: 'b' }])).rejects.toThrow('in-flight');
+  }, 10_000);
+
+  // info 进程退出：在途 prompt 必须 reject 且释放 stdin 串行标记（防永久挂起）
+  it('进程退出 reject 在途 prompt 并释放串行标记', async () => {
+    const { conn, childStdout, stdinChunks, exitCallbacks } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-exit');
+    const pending = conn.sendPrompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    exitCallbacks[0]?.(1);
+    await expect(pending).rejects.toThrow('exited before responding');
+    // info 串行标记已释放：可再次发起回合
+    const next = conn.sendPrompt('t1', [{ type: 'text', text: 'again' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    const req = JSON.parse(stdinChunks.filter((c) => c.includes('"session/prompt"')).pop() ?? '{}');
+    writeLine(childStdout, { jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+    await expect(next).resolves.toEqual({ stopReason: 'end_turn' });
+  }, 10_000);
+
+  // info 非标准 session_end 收尾：结算在途 prompt（否则回合永久等待）
+  it('session_end 方言信号结算在途 prompt', async () => {
+    const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-end');
+    const pending = conn.sendPrompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    writeLine(childStdout, {
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { update: { sessionUpdate: 'session_end' } },
+    });
+    await expect(pending).resolves.toEqual({ stopReason: 'end_turn' });
   }, 10_000);
 
   // info 方言 absorb：命中行不进 jsonrpc 解析（不崩溃不产生事件）

@@ -238,6 +238,8 @@ export function useSettingsPersistence(
 				maxToolRounds: agentCustomization.maxToolRounds,
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				cacheWarmingMode: agentCustomization.cacheWarmingMode,
+				// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
+				promptCacheTtl: agentCustomization.promptCacheTtl,
 				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,

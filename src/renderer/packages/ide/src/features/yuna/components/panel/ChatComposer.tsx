@@ -33,6 +33,7 @@ import {
 import { type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useSttSettings } from '../../hooks/useSttSettings';
 import { useVoiceConversation } from '../../hooks/useVoiceConversation';
+import type { ComposerCostData } from './ComposerCostPill';
 import { markVoiceTurnPending, requestVoicePlaybackStop } from '../../utils/voiceTurnSignal';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
@@ -51,12 +52,8 @@ interface ChatComposerProps {
 	showGitBranchRow?: boolean;
 	/** 当前模型在设置中配置了上下文窗口时显示 Git 行左侧圆环 */
 	composerContextMeter?: ComposerContextMeterState | null;
-	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
-	composerCost?: {
-		sessionCost: number | null;
-		currency: 'USD' | 'CNY';
-		buckets: { cacheRead: number; input: number; output: number } | null;
-	} | null;
+	/** 桌宠费用 pill 数据（会话累计 + 本轮 + 四桶；null=统计关闭自动隐藏） */
+	composerCost?: ComposerCostData | null;
 	composerRichHeroRef: ComposerRef;
 	composerRichBottomRef: ComposerRef;
 	composerRichInlineRef: ComposerRef;

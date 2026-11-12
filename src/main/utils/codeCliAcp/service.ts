@@ -35,6 +35,26 @@ const DEFAULT_MAX_ACTIVE_SESSIONS = 3;
 const IDLE_SCAN_INTERVAL_MS = 60_000;
 // info 默认空闲挂起阈值（ms）
 const DEFAULT_IDLE_TTL_MS = 600_000;
+// info 回合无响应告警阈值（ms，无任何事件即认为疑似卡死并提示）
+const DEFAULT_TURN_STALL_WARN_MS = 120_000;
+// info 回合无响应自动中止阈值（ms，0 关闭；env YUAN_ACP_TURN_IDLE_MS 可覆盖）
+const DEFAULT_TURN_IDLE_TIMEOUT_MS = 300_000;
+// info 自动中止后 cancel → kill 宽限（ms）
+const TURN_ABORT_KILL_GRACE_MS = 3_000;
+// info 用户 stop 后 cancel → kill 升级延迟（ms）
+const TURN_STOP_KILL_DELAY_MS = 3_000;
+// info 回合看门狗中止文案
+const TURN_IDLE_ABORT_MESSAGE = '回合长时间无响应，已自动中止（可重试或重启会话）';
+
+// info 解析毫秒环境变量（非法值回落默认；0 表示关闭）
+function resolveMsEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
 
 // info 服务依赖（全部可注入便于测试）
 export interface CodeCliAcpServiceDeps {
@@ -85,6 +105,18 @@ export interface CodeCliAcpServiceDeps {
   onTurnFinished?: (threadId: string, assistantText: string, cliId: CodeCli) => void;
   // info 握手能力缓存回写回调（按 cliId 落库；缺省不持久化，便于旧测试兼容）
   persistHandshake?: (cliId: string, snapshot: AcpHandshakeSnapshot) => void;
+  // info 回合无响应告警阈值（ms，测试可覆盖）
+  turnStallWarnMs?: number;
+  // info 回合无响应自动中止阈值（ms，测试可覆盖，0 关闭）
+  turnIdleTimeoutMs?: number;
+  // info 自动中止后 cancel→kill 宽限（ms，测试可覆盖）
+  turnKillGraceMs?: number;
+  // info 用户 stop 后 cancel→kill 升级延迟（ms，测试可覆盖）
+  turnStopKillDelayMs?: number;
+  // info 进程 spawn 登记回调（孤儿收割注册表接线；缺省不登记）
+  onProcessSpawn?: (info: { pid: number; threadId: string; cliId: CodeCli }) => void;
+  // info 进程退出注销回调（与 onProcessSpawn 配对）
+  onProcessExit?: (pid: number) => void;
 }
 
 // info 内部会话运行时
@@ -121,6 +153,16 @@ interface SessionRuntime {
   recovering: boolean;
   // info 用户主动 stop 标记（区分意外退出）
   userStopped: boolean;
+  // info 当前回合开始时间（epoch ms，0 表示无回合）
+  turnStartedAt: number;
+  // info 本回合是否已推送卡死告警（活动恢复后重置）
+  turnStalledWarned: boolean;
+  // info 回合无响应告警定时器
+  turnWarnTimer: NodeJS.Timeout | null;
+  // info 回合无响应中止定时器（含 cancel→kill 升级）
+  turnAbortTimer: NodeJS.Timeout | null;
+  // info 最近一次 spawn 的子进程 pid（退出注销注册表用）
+  lastProcessPid: number | null;
 }
 
 // info ACP 服务错误（携带错误分类供渲染层引导）
@@ -149,10 +191,23 @@ export class CodeCliAcpService {
   private readonly permissionRouter: ReturnType<typeof createPermissionRouter>;
   // info 已 dispose 标记（幂等）
   private disposed = false;
+  // info 回合无响应告警阈值
+  private readonly turnStallWarnMs: number;
+  // info 回合无响应自动中止阈值（0 关闭）
+  private readonly turnIdleTimeoutMs: number;
+  // info 自动中止后 cancel→kill 宽限
+  private readonly turnKillGraceMs: number;
+  // info 用户 stop 后 cancel→kill 升级延迟
+  private readonly turnStopKillDelayMs: number;
 
   constructor(deps: CodeCliAcpServiceDeps) {
     this.deps = deps;
     this.maxActive = deps.maxActiveSessions ?? DEFAULT_MAX_ACTIVE_SESSIONS;
+    this.turnStallWarnMs = deps.turnStallWarnMs ?? DEFAULT_TURN_STALL_WARN_MS;
+    this.turnIdleTimeoutMs =
+      deps.turnIdleTimeoutMs ?? resolveMsEnv('YUAN_ACP_TURN_IDLE_MS', DEFAULT_TURN_IDLE_TIMEOUT_MS);
+    this.turnKillGraceMs = deps.turnKillGraceMs ?? TURN_ABORT_KILL_GRACE_MS;
+    this.turnStopKillDelayMs = deps.turnStopKillDelayMs ?? TURN_STOP_KILL_DELAY_MS;
     // info 权限路由：变化回调经会话表 emit 广播 permission_pending（会话已删则静默）
     this.permissionRouter = createPermissionRouter((threadId, list) => {
       const target = this.sessions.get(threadId);
@@ -189,6 +244,138 @@ export class CodeCliAcpService {
   // info 回写 binding（T20：sid 固化/gen 递增/配置变更时同步持久化层）
   private persistBinding(runtime: SessionRuntime): void {
     this.deps.onBindingPersist?.({ ...runtime.binding });
+  }
+
+  // info 当前时间（测试可注入时钟）
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  // info 清理回合看门狗定时器（回合终结/重启/关闭时调用）
+  private clearTurnWatchdog(runtime: SessionRuntime): void {
+    if (runtime.turnWarnTimer) {
+      clearTimeout(runtime.turnWarnTimer);
+      runtime.turnWarnTimer = null;
+    }
+    if (runtime.turnAbortTimer) {
+      clearTimeout(runtime.turnAbortTimer);
+      runtime.turnAbortTimer = null;
+    }
+  }
+
+  // info 重挂回合看门狗：告警 → 中止（cancel → 宽限 kill）
+  private armTurnWatchdog(runtime: SessionRuntime): void {
+    this.clearTurnWatchdog(runtime);
+    if (!runtime.turnActive) {
+      return;
+    }
+    runtime.turnStalledWarned = false;
+    if (this.turnStallWarnMs > 0 && (this.turnIdleTimeoutMs <= 0 || this.turnStallWarnMs < this.turnIdleTimeoutMs)) {
+      runtime.turnWarnTimer = setTimeout(() => {
+        if (!runtime.turnActive || runtime.state !== 'active') {
+          return;
+        }
+        // info 等待用户审批不算卡死：顺延告警
+        if (this.permissionRouter.listPending(runtime.binding.threadId).length > 0) {
+          this.armTurnWatchdog(runtime);
+          return;
+        }
+        runtime.turnStalledWarned = true;
+        this.emit(runtime, {
+          lifecycle: {
+            kind: 'turn_stalled',
+            phase: 'warning',
+            idleMs: Math.max(0, this.now() - runtime.lastActivityAt),
+          },
+        });
+      }, this.turnStallWarnMs);
+      runtime.turnWarnTimer.unref?.();
+    }
+    if (this.turnIdleTimeoutMs > 0) {
+      runtime.turnAbortTimer = setTimeout(() => {
+        if (!runtime.turnActive) {
+          return;
+        }
+        // info 等待用户审批不算卡死：顺延中止窗口
+        if (this.permissionRouter.listPending(runtime.binding.threadId).length > 0) {
+          this.armTurnWatchdog(runtime);
+          return;
+        }
+        this.abortStalledTurn(runtime);
+      }, this.turnIdleTimeoutMs);
+      runtime.turnAbortTimer.unref?.();
+    }
+  }
+
+  // info 回合无响应自动中止：广播中止态 → cancel → 宽限后 kill 并强制收敛回合
+  private abortStalledTurn(runtime: SessionRuntime): void {
+    const idleMs = Math.max(0, this.now() - runtime.lastActivityAt);
+    this.emit(runtime, {
+      lifecycle: { kind: 'turn_stalled', phase: 'aborting', idleMs },
+    });
+    try {
+      runtime.conn.cancel();
+    } catch {
+      // info cancel 失败仍走宽限 kill
+    }
+    this.clearTurnWatchdog(runtime);
+    runtime.turnAbortTimer = setTimeout(() => {
+      if (!runtime.turnActive) {
+        return;
+      }
+      // info 不续发队列：会话即将被 kill，队列保留待重启/ensure 后恢复
+      this.settleTurn(runtime, TURN_IDLE_ABORT_MESSAGE, { drainQueue: false });
+      void runtime.conn.kill().catch(() => undefined);
+    }, this.turnKillGraceMs);
+    runtime.turnAbortTimer.unref?.();
+  }
+
+  // info 回合活动信号：刷新活动时间并重挂看门狗（update/权限/prompt 共用）
+  private bumpTurnActivity(runtime: SessionRuntime): void {
+    runtime.lastActivityAt = this.now();
+    runtime.suspend.bumpActivity();
+    if (runtime.turnActive) {
+      this.armTurnWatchdog(runtime);
+    }
+  }
+
+  // info 统一回合收敛：复位状态 + 落库/事件 + 可选续发队列（幂等：非回合中仅续发）
+  private settleTurn(
+    runtime: SessionRuntime,
+    error?: string,
+    options?: { drainQueue?: boolean },
+  ): boolean {
+    const wasActive = runtime.turnActive;
+    runtime.turnActive = false;
+    runtime.turnStartedAt = 0;
+    runtime.turnStalledWarned = false;
+    runtime.userStopped = false;
+    this.clearTurnWatchdog(runtime);
+    runtime.lastActivityAt = this.now();
+    if (!wasActive) {
+      if (options?.drainQueue) {
+        this.drainQueue(runtime);
+      }
+      return false;
+    }
+    this.finishTurnInternal(runtime, error);
+    if (options?.drainQueue) {
+      this.drainQueue(runtime);
+    }
+    return true;
+  }
+
+  // info 续发队列：仅在会话存活时发送（进程死/恢复中保留队列，待 ensure 后恢复）
+  private drainQueue(runtime: SessionRuntime): void {
+    if (runtime.state !== 'active' || runtime.recovering) {
+      return;
+    }
+    const next = runtime.queue.shift();
+    if (!next) {
+      return;
+    }
+    this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
+    void this.prompt(runtime.binding.threadId, [{ type: 'text', text: next.text }]).catch(() => undefined);
   }
 
   // info 终态错误驱逐：依错误分类清除持久化 sid / model
@@ -253,6 +440,11 @@ export class CodeCliAcpService {
       recovering: false,
       userStopped: false,
       turnAssistantText: '',
+      turnStartedAt: 0,
+      turnStalledWarned: false,
+      turnWarnTimer: null,
+      turnAbortTimer: null,
+      lastProcessPid: null,
     };
     // info 空闲挂起控制器（kill 走连接层；门禁含非 active/恢复中/待权限）
     runtime.suspend = createSuspendController({
@@ -339,6 +531,8 @@ export class CodeCliAcpService {
       if (update.kind === 'message_delta') {
         runtime.turnAssistantText += update.text;
       }
+      // info 任何 update 都视为回合活动（重挂无响应看门狗）
+      this.bumpTurnActivity(runtime);
       // info C3：能力类更新增量落库（模式/模型/配置项/可用命令）
       const handshakePartial = projectUpdateToHandshake(update);
       if (handshakePartial) {
@@ -356,8 +550,8 @@ export class CodeCliAcpService {
     };
     // info 权限接线（T25）：反向 RPC 权限请求入队路由器（notify 触发 permission_pending 广播）
     conn.onPermissionRequest = (request, respond) => {
-      // info 权限到达视为会话活动（防空闲挂起误杀等待中的会话）
-      runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
+      // info 权限到达视为会话活动（防空闲挂起/回合看门狗误杀等待中的会话）
+      this.bumpTurnActivity(runtime);
       // info YOLO 自动应答（T26）：开关开启且存在 allow 系选项时直接写回（不发明空应答，无 allow 仍入队）
       if (runtime.binding.yoloAutoAnswer) {
         const allowOpt =
@@ -370,6 +564,16 @@ export class CodeCliAcpService {
       }
       this.permissionRouter.enqueue(runtime.binding.threadId, request, respond);
     };
+    // info 进程注册表接线：spawn 后登记 pid（启动期孤儿收割的可靠来源）
+    const pid = (conn as { handle?: { child?: { pid?: number } } }).handle?.child?.pid;
+    if (typeof pid === 'number' && pid > 0) {
+      runtime.lastProcessPid = pid;
+      try {
+        this.deps.onProcessSpawn?.({ pid, threadId: runtime.binding.threadId, cliId: runtime.binding.cliId });
+      } catch {
+        // info 注册失败不影响会话
+      }
+    }
     return conn;
   }
 
@@ -378,16 +582,33 @@ export class CodeCliAcpService {
   private async handleExit(runtime: SessionRuntime, _code: number | null): Promise<void> {
     // info 进程已死：挂起权限全部取消（恢复后旧请求不可答，不滞留 30min）
     this.permissionRouter.cancelAll(runtime.binding.threadId);
+    // info 注册表注销（进程已退出，孤儿收割不再需要）
+    if (runtime.lastProcessPid !== null) {
+      try {
+        this.deps.onProcessExit?.(runtime.lastProcessPid);
+      } catch {
+        // info 注销失败不影响收敛
+      }
+      runtime.lastProcessPid = null;
+    }
     // info 表内守卫：runtime 已被移除（closeSession/dispose/启动失败清理的 kill 回声）时不再处理
     if (this.sessions.get(runtime.binding.threadId) !== runtime) {
+      this.clearTurnWatchdog(runtime);
       return;
     }
-    if (runtime.userStopped || this.disposed) {
-      this.emitState(runtime, 'error', 'unknown', 'session closed');
+    const wasStopped = runtime.userStopped;
+    if (this.disposed) {
+      this.settleTurn(runtime, 'session closed', { drainQueue: false });
       return;
     }
+    // info 回合必须收敛：否则 turnActive 恒真，后续消息静默入队形成永久死锁
+    this.settleTurn(
+      runtime,
+      wasStopped ? '已停止生成' : 'CLI 进程意外退出，可重试或重新发送消息',
+      { drainQueue: false },
+    );
     // info 意外退出：error 收敛（渲染层状态卡提供重试入口；退出后不自动重 spawn 防坏进程循环）
-    this.emitState(runtime, 'error', 'unknown', 'CLI 进程意外退出，可重试或重新发送消息');
+    this.emitState(runtime, 'error', 'unknown', wasStopped ? 'session closed' : 'CLI 进程意外退出，可重试或重新发送消息');
   }
 
   // info 重连后的会话恢复 + 配置对账（resume 三分支 + SessionNotFound 重建）
@@ -467,7 +688,15 @@ export class CodeCliAcpService {
   // info LRU 挂起：选最久空闲、非回合中、无挂起权限的会话执行挂起
   private async tryEvict(incomingThreadId: string): Promise<boolean> {
     const candidates = [...this.sessions.entries()]
-      .filter(([tid, s]) => tid !== incomingThreadId && !s.turnActive && !s.recovering && s.state === 'active')
+      .filter(
+        ([tid, s]) =>
+          tid !== incomingThreadId &&
+          !s.turnActive &&
+          !s.recovering &&
+          s.state === 'active' &&
+          // info 等待用户审批的会话不得被 LRU 驱逐（否则审批卡随进程被杀直接消失）
+          this.permissionRouter.listPending(tid).length === 0,
+      )
       .sort((a, b) => a[1].lastActivityAt - b[1].lastActivityAt);
     for (const [, runtime] of candidates) {
       // info 挂起：交控制器强制挂起（杀进程、保留 binding/sid、渲染层徽标变 dormant）
@@ -483,8 +712,7 @@ export class CodeCliAcpService {
     if (!runtime) {
       throw new AcpServiceError('unknown', `no acp session for thread ${threadId}`);
     }
-    runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
-    runtime.suspend.bumpActivity();
+    this.bumpTurnActivity(runtime);
     // info dormant：唤醒（重连 + resume + gen+1）后直发
     if (runtime.state === 'dormant') {
       runtime.binding.gen += 1;
@@ -511,8 +739,13 @@ export class CodeCliAcpService {
   // info 实际发送：prelude 注入 + turnActive 管理 + turnEnd 落库/续发/收敛
   private async sendPromptInternal(runtime: SessionRuntime, blocks: AcpPromptBlock[]): Promise<void> {
     runtime.turnActive = true;
+    runtime.turnStartedAt = this.now();
+    runtime.turnStalledWarned = false;
+    runtime.lastActivityAt = runtime.turnStartedAt;
     runtime.suspend.notifyTurnStart();
     runtime.turnAssistantText = '';
+    // info 回合看门狗：长时间无任何事件 → 告警 → 自动中止（防永久等待）
+    this.armTurnWatchdog(runtime);
     const sendBlocks = [...blocks];
     // info prelude：首条 prompt 前注入 preset_context + skill index（子开关由上层 config 控制，此处默认注入）
     if (runtime.pendingPrelude) {
@@ -532,22 +765,13 @@ export class CodeCliAcpService {
     }
     try {
       const result = await runtime.conn.sendPrompt(runtime.binding.threadId, sendBlocks);
-      // info 回合结束：正文落库 + turn_finished 推送 + 队列续发
-      runtime.turnActive = false;
-      runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
-      this.finishTurnInternal(runtime);
-      const next = runtime.queue.shift();
-      if (next) {
-        this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
-        // info 续发下一条（异步，不阻塞当前调用返回）
-        void this.prompt(runtime.binding.threadId, [{ type: 'text', text: next.text }]);
-      }
       void result;
+      // info 回合结束：正文落库 + turn_finished 推送 + 队列续发（统一收敛，防重复）
+      this.settleTurn(runtime, undefined, { drainQueue: true });
     } catch (error) {
-      runtime.turnActive = false;
-      runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
       // info 取消/异常同样收敛：部分正文落库 + turn_finished（携带错误信息）——渲染层等待态不滞留
-      this.finishTurnInternal(runtime, error instanceof Error ? error.message : String(error));
+      // info 不续发队列：错误后连接可能已失效，队列保留待重试/重启后恢复
+      this.settleTurn(runtime, error instanceof Error ? error.message : String(error), { drainQueue: false });
       this.evictOnError(runtime, error);
       throw error;
     }
@@ -575,14 +799,28 @@ export class CodeCliAcpService {
     runtime.userStopped = true;
     // info T28：挂起权限随 stop 全部取消（防 CLI 卡死后权限滞留 30min 超时）
     this.permissionRouter.cancelAll(threadId);
-    runtime.conn.cancel();
-    // info 3s 后若仍在回合中（无 stopReason）则 kill 触发恢复
+    try {
+      runtime.conn.cancel();
+    } catch {
+      // info cancel 失败仍走 kill 升级
+    }
+    // info 3s 后若仍在回合中（cancel 无响应）则 kill，并兜底强制收敛（不强依赖 exit 事件）
     setTimeout(() => {
-      if (runtime.turnActive && runtime.state === 'active') {
-        void runtime.conn.kill();
+      if (!runtime.turnActive) {
+        runtime.userStopped = false;
+        return;
       }
-      runtime.userStopped = false;
-    }, 3_000);
+      void (async () => {
+        try {
+          await runtime.conn.kill();
+        } catch {
+          // info kill 失败仍强制收敛
+        }
+        this.settleTurn(runtime, '已停止生成', {
+          drainQueue: runtime.state === 'active' && !runtime.recovering,
+        });
+      })();
+    }, this.turnStopKillDelayMs);
   }
 
   // info 权限应答（epoch 校验在路由器内完成；false=已过期或不存在，渲染层据此提示刷新）
@@ -665,6 +903,8 @@ export class CodeCliAcpService {
     if (!runtime || runtime.state !== 'dormant') {
       return;
     }
+    // info 防御：唤醒前收敛遗留回合态（否则新消息会静默入队）
+    this.settleTurn(runtime, undefined, { drainQueue: false });
     runtime.binding.gen += 1;
     runtime.conn = await this.buildConnection(runtime);
     runtime.authMethods = (await runtime.conn.initialize()).authMethods;
@@ -673,6 +913,8 @@ export class CodeCliAcpService {
     runtime.suspend.markActive();
     // info T20：gen+1/sid 变更回写持久化层
     this.persistBinding(runtime);
+    // info 唤醒后补发挂起期间排队的消息
+    this.drainQueue(runtime);
   }
 
   // info 运行时重启（T30）：无论当前状态，杀旧连接后按唤醒链路重建（gen+1 使旧事件失效）
@@ -681,6 +923,8 @@ export class CodeCliAcpService {
     if (!runtime) {
       return;
     }
+    // info 关键：先收敛在途回合（保留队列），否则 turnActive 残留会把后续消息静默入队
+    this.settleTurn(runtime, '会话重启，当前回合已中止', { drainQueue: false });
     try {
       await runtime.conn.kill();
     } catch {
@@ -695,6 +939,8 @@ export class CodeCliAcpService {
     this.emitState(runtime, 'active');
     runtime.suspend.markActive();
     this.persistBinding(runtime);
+    // info 重启后补发排队消息
+    this.drainQueue(runtime);
   }
 
   // info 认证（T14/T29）：按 auth_methods 的 id 触发 session/authenticate
@@ -754,23 +1000,38 @@ export class CodeCliAcpService {
         } catch {
           handoff = null;
         }
+        // info 换绑保留未发送队列（防卡死/换绑时用户排队消息丢失）
+        const preservedQueue = [...runtime.queue];
         await this.closeSession(threadId);
         const init = await this.startSession(threadId, cliId, cwd);
         const next = this.sessions.get(threadId);
         if (next) {
           next.handoffSummary = handoff;
+          next.queue = preservedQueue;
+          this.drainQueue(next);
         }
         return init;
       }
       if (runtime.state === 'error') {
-        // info error 残留：关闭后走新建
+        // info error 残留：关闭后走新建；保留未发送队列并在重建后补发
+        const preservedQueue = [...runtime.queue];
         await this.closeSession(threadId);
-      } else if (runtime.state === 'dormant') {
-        await this.wake(threadId);
-      } else {
-        // info connecting/active/suspending：会话存活，直接返回合成 init（幂等）
-        return this.foldSessionInitFromRuntime(runtime);
+        const init = await this.startSession(threadId, cliId, cwd);
+        const next = this.sessions.get(threadId);
+        if (next) {
+          next.queue = preservedQueue;
+          this.drainQueue(next);
+        }
+        return init;
       }
+      if (runtime.state === 'dormant') {
+        await this.wake(threadId);
+        const next = this.sessions.get(threadId);
+        // info 唤醒后按现状返回合成 init（不可再走 startSession，否则重复建会话）
+        return next ? this.foldSessionInitFromRuntime(next) : this.startSession(threadId, cliId, cwd);
+      }
+      // info connecting/active/suspending：会话存活，直接返回合成 init（幂等）
+      return this.foldSessionInitFromRuntime(runtime);
     }
     return this.startSession(threadId, cliId, cwd);
   }
@@ -795,6 +1056,9 @@ export class CodeCliAcpService {
       return;
     }
     this.sessions.delete(threadId);
+    // info 关闭前清理回合看门狗 + 复位回合态（防定时器在删除后仍触发）
+    this.clearTurnWatchdog(runtime);
+    runtime.turnActive = false;
     // info 挂起权限随会话关闭全部取消（respond null → 渲染层卡片收敛）
     this.permissionRouter.cancelAll(threadId);
     try {
@@ -808,8 +1072,10 @@ export class CodeCliAcpService {
   queueEdit(threadId: string, queueId: string, text: string): void {
     const runtime = this.sessions.get(threadId);
     const item = runtime?.queue.find((q) => q.id === queueId);
-    if (item) {
+    if (runtime && item) {
       item.text = text;
+      // info 队列变更必须广播（否则渲染层队列栏停留在旧内容）
+      this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
     }
   }
 
@@ -818,6 +1084,7 @@ export class CodeCliAcpService {
     const runtime = this.sessions.get(threadId);
     if (runtime) {
       runtime.queue = runtime.queue.filter((q) => q.id !== queueId);
+      this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
     }
   }
 
@@ -826,6 +1093,7 @@ export class CodeCliAcpService {
     const runtime = this.sessions.get(threadId);
     if (runtime) {
       runtime.queue = [];
+      this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
     }
   }
 
@@ -840,6 +1108,8 @@ export class CodeCliAcpService {
     gen: number;
     turnActive: boolean;
     lastEventAt: number;
+    turnStartedAt: number;
+    turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
     supportsYolo: boolean;
@@ -856,6 +1126,8 @@ export class CodeCliAcpService {
       turnActive: runtime.turnActive,
       // info lastEventAt=最近活动时间（回合 update/终止/唤醒均刷新），供渲染层超时防御
       lastEventAt: runtime.lastActivityAt,
+      turnStartedAt: runtime.turnStartedAt,
+      turnIdleTimeoutMs: this.turnIdleTimeoutMs,
       queue: [...runtime.queue],
       pendingPermissions: this.permissionRouter.listPending(threadId),
       // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
@@ -891,7 +1163,9 @@ export class CodeCliAcpService {
       this.idleTimer = null;
     }
     for (const [threadId, runtime] of this.sessions.entries()) {
-      // info 挂起权限随服务释放全部取消
+      // info 挂起权限随服务释放全部取消 + 清理回合看门狗
+      this.clearTurnWatchdog(runtime);
+      runtime.turnActive = false;
       this.permissionRouter.cancelAll(threadId);
       try {
         await runtime.conn.kill();

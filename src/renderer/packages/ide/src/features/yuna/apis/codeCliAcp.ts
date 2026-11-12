@@ -16,12 +16,25 @@ export interface AcpStateSnapshot {
   gen: number;
   turnActive: boolean;
   lastEventAt: number;
+  // info 回合开始时间与自动中止阈值（卡死提示/进度展示用）
+  turnStartedAt?: number;
+  turnIdleTimeoutMs?: number;
   queue: { id: string; text: string }[];
   pendingPermissions: PendingPermission[];
   // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
   supportsYolo?: boolean;
   yoloAutoAnswer?: boolean;
 }
+
+/** 停止当前回合（卡死提示条「强制停止」；主进程 cancel → 3s 升级 kill） */
+export const useCodeCliAcpStop = () =>
+  useRequest<{ data: { ok?: boolean; error?: AcpHandlerError } }, { threadId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpStop,
+      method: 'post',
+    },
+    { manual: true },
+  );
 
 /** 手动唤醒 dormant 会话（T23 会话头「立即唤醒」；唤醒=重 spawn+握手+resume，实测首启可达 47s+，覆盖默认 30s） */
 export const useCodeCliAcpWake = () =>

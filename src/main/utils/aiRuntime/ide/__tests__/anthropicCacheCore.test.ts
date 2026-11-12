@@ -288,6 +288,24 @@ describe('markLastToolCacheBreakpoint', () => {
     expect(markLastToolCacheBreakpoint(tools, false)).toBe(tools);
     expect(markLastToolCacheBreakpoint({}, true)).toEqual({});
   });
+
+  it('按传入 wire 序锚定最后静态工具（不受 record 插入序影响）', () => {
+    // info record 插入序把 mcp 动态工具放在前面，wire 序静态段在后
+    const tools: Record<string, unknown> = {
+      'mcp__srv__tool': { description: 'm' },
+      read: { description: 'r' },
+      bash: { description: 'b' },
+    };
+    const out = markLastToolCacheBreakpoint(tools, true, 'short', ['mcp__srv__tool', 'bash', 'read']);
+    // info wire 序最后静态工具是 read（bash 也是静态，但 read 在 order 末尾）
+    expect(
+      ((out.read as Record<string, unknown>).providerOptions as {
+        anthropic?: { cacheControl?: unknown };
+      })?.anthropic?.cacheControl,
+    ).toEqual({ type: 'ephemeral' });
+    expect((out.bash as Record<string, unknown>).providerOptions).toBeUndefined();
+    expect((out['mcp__srv__tool'] as Record<string, unknown>).providerOptions).toBeUndefined();
+  });
 });
 
 /** applyAnthropicCacheBreakpoints 多断点注入 */

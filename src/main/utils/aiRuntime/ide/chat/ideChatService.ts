@@ -557,6 +557,7 @@ import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPre
 import {
   buildCompactionPrefixContext,
   renderCompactionSystemText,
+  stripCompactionToolCacheControl,
   toAnthropicCompactionTools,
 } from './nativeCompaction/compactionPrefixContextCore';
 // info 文件读取版本登记：edit 前校验模型已见当前版本
@@ -1390,7 +1391,7 @@ import {
   resolveMemoryRetryRoutes,
   runWithMemoryRetry,
 } from '../memory/memoryRetryCore';
-import { buildAssistantModelMessages, canonicalizeToolResultOrder } from './chatHistoryReplayCore';
+import { buildAssistantModelMessages, canonicalizeToolResultOrder, stripEditDiffFenceFromModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
   buildProviderIdentityHeaders,
@@ -2935,6 +2936,41 @@ async function tryNativeCompaction(input: {
       },
       request,
     );
+    // info cache_control 被端点拒绝：剥离工具断点后单次重试（压缩产物优先于缓存优化）
+    if (
+      !result.ok &&
+      result.failure === 'client-error' &&
+      isCacheControlRejectionError(result.message) &&
+      prefix.tools.length > 0
+    ) {
+      aiLogger.warn(
+        `[ide-agent] 压缩端点拒绝 cache_control，剥离断点重试: ${result.message.slice(0, 120)}`,
+      );
+      const retryRequest = buildAnthropicCompactionRequest({
+        baseUrl,
+        apiKey: input.config.apiKey,
+        model: input.config.modelId,
+        ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
+        ...(input.headers ? { headers: input.headers } : {}),
+        ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
+        ...(input.config.anthropicApiVersion ? { apiVersion: input.config.anthropicApiVersion } : {}),
+        ...(nativeInstructions ? { instructions: nativeInstructions } : {}),
+        system: prefix.system,
+        tools: stripCompactionToolCacheControl(prefix.tools),
+        messages: prefix.history,
+      });
+      result = await executeAnthropicCompaction(
+        {
+          baseUrl,
+          apiKey: input.config.apiKey,
+          timeoutMs: 120_000,
+          maxAttempts: 1,
+          ...(proxyFetch ? { fetchImpl: proxyFetch } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        },
+        retryRequest,
+      );
+    }
   } catch (err) {
     // info 请求中途中止：落中止快照并统一为专用取消类型
     if (input.signal?.aborted) {
@@ -14727,8 +14763,6 @@ async function buildIdeSystemPrompt(
   mode?: IdeComposerMode,
   creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
   referenceRoots?: string[],
-  knowledgeBaseIds?: number[],
-  knowledgeItemIds?: string[],
   agentProfile?: IdeAgentTurnProfile | null,
   /** GAP-5 装配层窗口预算：上下文窗口（缺省回退固定预算，历史行为） */
   contextWindowTokens?: number,
@@ -14784,8 +14818,6 @@ async function buildIdeSystemPrompt(
         enabled: resolveStableKnowledgeSetting(),
       }).catch(() => undefined)
     : Promise.resolve(undefined);
-  const knowledgeBasePromise = buildKnowledgeBaseSection(knowledgeBaseIds);
-  const knowledgeDocumentPromise = buildKnowledgeDocumentSection(knowledgeItemIds);
   const workspaceSnapshotPromise = workspaceRoot
     ? threadWorkspaceContextCache
         .get(`${workspaceRoot}::${threadId}`, async () => {
@@ -14962,16 +14994,8 @@ async function buildIdeSystemPrompt(
       pushProject('memoryIndex', snapshot.memoryBlock);
     }
   }
-  // info 已选知识库段：用户在本轮显式选中的知识库及其 ID（未选中时零注入）
-  const knowledgeBaseSection = await knowledgeBasePromise;
-  if (knowledgeBaseSection) {
-    pushProject('knowledgeBase', knowledgeBaseSection);
-  }
-  // info 已选知识库文档段：用户本轮显式选中的具体文档（未选中时零注入）
-  const knowledgeDocumentSection = await knowledgeDocumentPromise;
-  if (knowledgeDocumentSection) {
-    pushProject('knowledgeDocument', knowledgeDocumentSection);
-  }
+  // info 知识库内容改为轮次上下文注入（末条 user），不计入 system 前缀与缓存指纹：
+  // info 用户逐轮可选/取消知识库时不再改写缓存头，避免整段历史重算
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
   const behaviorSection = await buildAgentBehaviorSection(workspaceRoot, threadId);
@@ -18364,8 +18388,6 @@ export async function runIdeChatTurn(
       options.planExecute?.inlineMarkdown ?? '',
       JSON.stringify(options.creatorDetail ?? null),
       (options.referenceRoots ?? []).join(','),
-      (options.knowledgeBaseIds ?? []).join(','),
-      (options.knowledgeItemIds ?? []).join(','),
       JSON.stringify(resolution.providerIdentity ?? null),
       // info 系统提示覆盖参与缓存指纹：覆盖值变更后新轮重建 system，不复用旧基座
       options.systemPromptOverride ?? '',
@@ -18396,8 +18418,6 @@ export async function runIdeChatTurn(
             options.mode,
             options.creatorDetail,
             options.referenceRoots,
-            options.knowledgeBaseIds,
-            options.knowledgeItemIds,
             agentProfile,
             contextWindowTokens,
             maxOutputTokens,
@@ -18532,11 +18552,21 @@ export async function runIdeChatTurn(
     aiLogger.debug(
       `[ide-agent] system blocks: ${describePromptBlockSizes(headLayout.blocks)}`,
     );
-    // info 头部断点预算：静态段 1 + 项目段 1 + 工具头部 1（有工具时），消息断点取剩余额度（合计 ≤4）
+    // info 工具线序归一：按稳定排序（静态段字典序 + 动态段贴尾）重建 record，
+    // info 使断点锚定位置与真实 wire 序一致（此前按插入序，MCP 动态段可能把锚点挤到尾部）
+    const orderedTurnToolNames = orderedToolNamesForWire(Object.keys(turnTools));
+    const orderedTurnTools = Object.fromEntries(
+      orderedTurnToolNames.map((name) => [name, (turnTools as Record<string, unknown>)[name]]),
+    ) as ToolSet;
+    // info system 头部断点：合并为 1 个（挂在最后一个稳定块上，前缀缓存覆盖其前全部内容），
+    // info 释放断点预算给消息锚点（否则 messageBudget 恒为 1，decimation/stable-prefix 永不生效）
+    const systemHeadBreakpoint: 'static' | 'project' | null = projectHead
+      ? 'project'
+      : staticHead
+        ? 'static'
+        : null;
     const anthropicHeadBreakpoints = anthropicCacheEnabled
-      ? (staticHead ? 1 : 0) +
-        (projectHead ? 1 : 0) +
-        (Object.keys(turnTools).length > 0 ? 1 : 0)
+      ? (systemHeadBreakpoint ? 1 : 0) + (orderedTurnToolNames.length > 0 ? 1 : 0)
       : 0;
     const anthropicMessageCacheOpts = {
       messageBudget: Math.max(1, ANTHROPIC_MAX_BREAKPOINTS - anthropicHeadBreakpoints),
@@ -18546,11 +18576,16 @@ export async function runIdeChatTurn(
     // info 工具 schema 在 system 文本漂移时仍命中缓存；浅拷贝不改 live record
     const sendTools = anthropicCacheEnabled
       ? (markLastToolCacheBreakpoint(
-          turnTools as Record<string, unknown>,
+          orderedTurnTools as Record<string, unknown>,
           true,
           promptCacheTtl,
+          orderedTurnToolNames,
         ) as ToolSet)
       : turnTools;
+    const systemHeadProviderOptions =
+      systemHeadBreakpoint !== null
+        ? { providerOptions: { anthropic: { cacheControl: buildCacheControl(promptCacheTtl) } } }
+        : {};
     const cacheSystem = anthropicCacheEnabled
       ? [
           ...(staticHead
@@ -18558,9 +18593,7 @@ export async function runIdeChatTurn(
                 {
                   role: 'system' as const,
                   content: staticHead,
-                  providerOptions: {
-                    anthropic: { cacheControl: buildCacheControl(promptCacheTtl) },
-                  },
+                  ...(systemHeadBreakpoint === 'static' ? systemHeadProviderOptions : {}),
                 },
               ]
             : []),
@@ -18569,9 +18602,7 @@ export async function runIdeChatTurn(
                 {
                   role: 'system' as const,
                   content: projectHead,
-                  providerOptions: {
-                    anthropic: { cacheControl: buildCacheControl(promptCacheTtl) },
-                  },
+                  ...(systemHeadBreakpoint === 'project' ? systemHeadProviderOptions : {}),
                 },
               ]
             : []),
@@ -18896,6 +18927,22 @@ export async function runIdeChatTurn(
       goalContinuation: options.goalContinuation === true,
       resumeTranscript: options.resumeTranscript !== undefined,
     });
+    // info 已选知识库/文档改为末条 user 注入（不进 system 前缀）：
+    // info 用户逐轮选择/取消知识库不再改写缓存头，避免整段历史重算
+    try {
+      const [knowledgeBaseSection, knowledgeDocumentSection] = await Promise.all([
+        buildKnowledgeBaseSection(options.knowledgeBaseIds),
+        buildKnowledgeDocumentSection(options.knowledgeItemIds),
+      ]);
+      if (knowledgeBaseSection) {
+        prep.turnContextBlocks.push(knowledgeBaseSection);
+      }
+      if (knowledgeDocumentSection) {
+        prep.turnContextBlocks.push(knowledgeDocumentSection);
+      }
+    } catch {
+      // info 知识库读取失败不阻断本轮
+    }
     // info 人设世界书块并入轮次上下文（位置 before/after/AN/EM 与 system 深度条目）
     if (personaLorebook?.blockText) {
       prep.turnContextBlocks.push(personaLorebook.blockText);
@@ -19415,6 +19462,9 @@ export async function runIdeChatTurn(
       blobSendRegistry
         ? resolveBlobRefsInMessages(messages, { registry: blobSendRegistry })
         : messages;
+    // info 最近一次真实出站消息（含本步尾部注入/裁剪/断点）：预热重放基线，
+    // info 修复多步轮次「预热只刷新轮首条目、最有价值的轮尾条目从未续热」问题
+    let lastStepRequestMessages: ModelMessage[] | null = null;
     const streamBaseParams = {
       model: streamModel,
       system: cacheSystem,
@@ -19449,26 +19499,32 @@ export async function runIdeChatTurn(
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
-        const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] =>
-          // info 先按端点单图限额剔除超限图片块（协议未登记时逐位直通），再走请求体字节预算
-          clampMessagesToImageBodyBudget(
+        const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] => {
+          const finalized = clampMessagesToImageBodyBudget(
             clampMessagesToImagePayloadLimits(
               finalizeBlobRefs(
                 withRollingCacheBreakpoints(
-                  buildStepRequestMessages({
-                    mode: sendPathMode,
-                    entries: contextEntries,
-                    // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
-                    // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
-                    legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                    ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
-                  }),
+                  // info edit diff 围栏在出站前统一剥离：与回放同字节（否则每条 edit 后历史整段缓存失效）
+                  stripEditDiffFenceFromModelMessages(
+                    buildStepRequestMessages({
+                      mode: sendPathMode,
+                      entries: contextEntries,
+                      // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
+                      // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
+                      legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
+                      ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+                    }),
+                  ),
                 ),
               ),
               imagePayloadLimitBytes,
             ),
             imageBudgetIdentity,
           );
+          // info 记录最近一次真实出站消息（预热重放基线）
+          lastStepRequestMessages = finalized;
+          return finalized;
+        };
         // info 死路停驻后不再发送：未裁剪视图必然超窗，继续请求只会反复 400 并浪费 token
         if (midTurnDeadEnd) {
           throw new MidTurnDeadEndError();
@@ -19985,7 +20041,11 @@ export async function runIdeChatTurn(
         stepSpanState.end?.({ outcome: 'step-finish' });
         stepSpanState.end = null;
         if (step.response?.messages) {
-          contextEntries = appendStepMessages(contextEntries, step.response.messages);
+          // info 入账前剥离 edit diff 围栏：账本与出站/回放视图保持同字节（防一致性命验误报）
+          contextEntries = appendStepMessages(
+            contextEntries,
+            stripEditDiffFenceFromModelMessages([...step.response.messages]),
+          );
         }
         // info usage 回流校准：实测输入 token 与本步估算比对，修正后续计量
         const stepUsage = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
@@ -20034,6 +20094,8 @@ export async function runIdeChatTurn(
     });
     // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
     let turnMessages = cacheMessages;
+    // info 预热基线初始为轮首请求；多步轮由 prepareStep 覆盖为末步真实出站消息
+    lastStepRequestMessages = turnMessages;
 
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
     // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
@@ -20134,8 +20196,10 @@ export async function runIdeChatTurn(
               model: createLanguageModel(resolution.config),
               system: cacheSystem,
               tools: sendTools,
+              // info 重放基线优先取最近一次真实出站消息（多步轮为末步），
+              // info 否则只续热轮首条目，轮尾高价值条目仍过期
               messages: applyAnthropicCacheBreakpoints(
-                turnMessages,
+                lastStepRequestMessages ?? turnMessages,
                 anthropicMessageCacheOpts,
               ) as typeof turnMessages,
               maxOutputTokens: 1,
