@@ -116,9 +116,26 @@ declare module '@oh-my-pi/pi-coding-agent/lsp' {
 
   /** 查询当前存活 LSP 客户端状态 */
   export function getLspStatus(): IdeLspServerStatusLite[];
+}
 
-  /** 启用/禁用共享 LSP（mux 客户端路径；须在首次 getOrCreateClient 前调用） */
-  export function setSharedLspEnabled(enabled: boolean): void;
+// info 内核 LSP 客户端生命周期声明（关停/替换/失败负缓存与共享 mux 持有语义）
+declare module '@oh-my-pi/pi-coding-agent/lsp/client' {
+  /** 共享 mux 持有句柄（持有栈语义：后持有者生效，释放后回退上一持有者） */
+  export interface IdeSharedLspHold {
+    /** 跟随设置变化调整共享开关 */
+    set(enabled: boolean): void;
+    /** 释放持有（回退上一持有者；无持有者时关闭共享） */
+    release(): void;
+  }
+
+  /** 是否启用共享 LSP（取持有栈顶；空栈为关闭） */
+  export function isSharedLspEnabled(): boolean;
+
+  /** 持有共享 LSP 模式（冷启动时生效；句柄需在会话结束时释放） */
+  export function holdSharedLsp(enabled: boolean): IdeSharedLspHold;
+
+  /** 订阅共享 LSP 模式变化（返回取消订阅） */
+  export function onSharedLspChange(listener: (enabled: boolean) => void): () => void;
 
   /** 关停全部 LSP 客户端（worker 退出清理） */
   export function shutdownAll(): Promise<void>;
@@ -173,17 +190,6 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
   /** 延迟诊断等待预算（max(12s, requestTimeout*1000)；冷启动慢服务器晚到而非丢弃） */
   export function deferredDiagnosticsWaitMs(requestTimeoutSec: number | undefined): number;
 
-  /** 会话级诊断账本（按文件记录已见诊断身份；reduce 只返回新增） */
-  export class DiagnosticsLedger {
-    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
-    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
-      server?: string;
-      messages: string[];
-      summary: string;
-      errored: boolean;
-    };
-  }
-
   /** 单文件诊断采集（内联等待预算内返回；无服务器时 undefined） */
   export function getDiagnosticsForFile(
     absolutePath: string,
@@ -208,6 +214,20 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
     servers: Array<[string, unknown]>,
     signal?: AbortSignal,
   ): Promise<{ content: string; failed: boolean; unsupported: boolean; formatter?: string }>;
+}
+
+// info 会话级诊断账本声明（按文件折叠已展示诊断，只回传新增）
+declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger' {
+  /** 会话级诊断账本（按文件记录已见诊断身份） */
+  export class DiagnosticsLedger {
+    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
+    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
+      server?: string;
+      messages: string[];
+      summary: string;
+      errored: boolean;
+    };
+  }
 }
 
 // info 外置浏览器宿主能力声明（独立 Chromium 实例；上游为宿主动作桥，非语言内核）
