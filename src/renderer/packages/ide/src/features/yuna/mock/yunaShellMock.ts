@@ -48,6 +48,12 @@ const IDE_CHAT_RPC_URL = '/ide/chat/rpc';
 const IDE_WORKSPACE_RPC_URL = '/ide/workspace/rpc';
 /** IDE Git RPC 路由 */
 const IDE_GIT_RPC_URL = '/ide/git/rpc';
+/**
+ * IDE Git RPC 超时档位：0 表示不设固定超时。
+ * 提交钩子（husky/lint-staged 等）与大型仓库命令耗时不可预估，主进程 runGit 亦不设超时；
+ * 此处沿用同一等待语义，避免请求先于 git 结束而误报，同时保留提交中「取消」中止能力。
+ */
+const IDE_GIT_RPC_TIMEOUT_MS = 0;
 
 /** IDE 全文搜索/替换 RPC URL */
 const IDE_CONTENT_SEARCH_RPC_URL = '/ide/content-search/rpc';
@@ -204,7 +210,10 @@ const readYunaWinId = (): string => {
   }
 };
 
-/** nodeServer POST 便捷封装（失败返回 null，由调用方决定降级行为；timeoutMs 覆盖默认超时） */
+/**
+ * nodeServer POST 便捷封装（失败返回 null，由调用方决定降级行为）。
+ * timeoutMs 覆盖默认超时；显式传 0 表示不设固定超时（axios timeout: 0 语义）。
+ */
 const postNodeServer = async (
   url: string,
   body: Record<string, unknown>,
@@ -212,7 +221,7 @@ const postNodeServer = async (
 ): Promise<Record<string, unknown> | null> => {
   try {
     // info 无 timeout 时不传第三参，避免尾部 undefined 破坏调用形状断言（toHaveBeenCalledWith 对多余尾部参数严格）
-    const resp = timeoutMs
+    const resp = timeoutMs !== undefined
       ? await axiosInstance.post(url, body, { timeout: timeoutMs })
       : await axiosInstance.post(url, body);
     return (resp.data ?? null) as Record<string, unknown> | null;
@@ -232,7 +241,7 @@ const postNodeServerDetail = async (
   timeoutMs?: number,
 ): Promise<{ data: Record<string, unknown> | null; errorDetail: string }> => {
   try {
-    const resp = timeoutMs
+    const resp = timeoutMs !== undefined
       ? await axiosInstance.post(url, body, { timeout: timeoutMs })
       : await axiosInstance.post(url, body);
     return {
@@ -526,11 +535,15 @@ const invokeIdeGitRpc = async (
   if (!getPlatformElectron()) {
     return null;
   }
-  return postNodeServer(IDE_GIT_RPC_URL, {
-    action: channel,
-    args: rpcArgs,
-    yunaWinId: readYunaWinId(),
-  });
+  return postNodeServer(
+    IDE_GIT_RPC_URL,
+    {
+      action: channel,
+      args: rpcArgs,
+      yunaWinId: readYunaWinId(),
+    },
+    IDE_GIT_RPC_TIMEOUT_MS,
+  );
 };
 
 /** 平台环境下走真实全文搜索 RPC 的通道集合（搜索/替换） */
