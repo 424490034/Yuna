@@ -12,8 +12,8 @@ export const EXPLORER_DRAG_MIME = 'application/x-yuna-explorer-items';
 /** 仓内拖拽条目（rel 为所属根内的相对路径） */
 export type ExplorerDragItem = { rel: string; isDir: boolean };
 
-/** 仓内拖拽载荷（rootKey 标识来源树；跨根拖拽不支持） */
-export type ExplorerDragPayload = { rootKey: string; items: ExplorerDragItem[] };
+/** 仓内拖拽载荷（rootKey 标识来源树；isRoot=根目录重排；跨根条目拖拽不支持） */
+export type ExplorerDragPayload = { rootKey: string; items: ExplorerDragItem[]; isRoot?: boolean };
 
 /** 在途仓内拖拽载荷（拖拽开始写入、结束清除；供目标树在 dragover 阶段判定可否投放） */
 let activeDragPayload: ExplorerDragPayload | null = null;
@@ -61,24 +61,29 @@ export function dropDirForEntry(
 	return ent.isDirectory ? ent.rel : parentRelOf(ent.rel);
 }
 
-/** 过滤出真正需要移动的条目：排除已位于目标目录内的项（原地投放不应触发复制改名） */
+/**
+ * 过滤出真正需要移动的条目：排除已位于目标目录内的项（原地投放不应触发移动改名）。
+ * copy=true 时保留全部条目（原地拖拽 + 修饰键 = 在同目录生成副本）。
+ */
 export function movableDragItems(
 	payload: ExplorerDragPayload,
 	destDirRel: string,
-	parentRelOf: (rel: string) => string
+	parentRelOf: (rel: string) => string,
+	copy = false
 ): ExplorerDragItem[] {
 	const dest = normalizeRel(destDirRel);
-	return payload.items.filter((item) => normalizeRel(parentRelOf(item.rel)) !== dest);
+	return copy ? [...payload.items] : payload.items.filter((item) => normalizeRel(parentRelOf(item.rel)) !== dest);
 }
 
-/** 仓内拖拽可否投放到目标目录：同根 + 目录未拖进自身/自身子目录 + 至少一项需要移动 */
+/** 仓内拖拽可否投放到目标目录：同根 + 目录未拖进自身/自身子目录 + 至少一项需要处理 */
 export function canDropInternalInto(params: {
 	payload: ExplorerDragPayload;
 	destDirRel: string;
 	rootKey: string;
 	parentRelOf: (rel: string) => string;
+	copy?: boolean;
 }): boolean {
-	const { payload, destDirRel, rootKey, parentRelOf } = params;
+	const { payload, destDirRel, rootKey, parentRelOf, copy } = params;
 	// info 跨根拖拽不支持：源与目标必须属于同一棵树（根不同则宁可拒绝也不做跨项目搬运）
 	if (payload.rootKey !== rootKey) {
 		return false;
@@ -89,7 +94,7 @@ export function canDropInternalInto(params: {
 			return false;
 		}
 	}
-	return movableDragItems(payload, destDirRel, parentRelOf).length > 0;
+	return movableDragItems(payload, destDirRel, parentRelOf, copy === true).length > 0;
 }
 
 /** 序列化拖拽载荷（dataTransfer 文本兜底；同窗判定以模块在途载荷为准） */
@@ -107,7 +112,7 @@ export function parseExplorerDragPayload(raw: string | null | undefined): Explor
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 			return null;
 		}
-		const record = parsed as { rootKey?: unknown; items?: unknown };
+		const record = parsed as { rootKey?: unknown; items?: unknown; isRoot?: unknown };
 		if (typeof record.rootKey !== 'string' || record.rootKey === '') {
 			return null;
 		}
@@ -125,7 +130,15 @@ export function parseExplorerDragPayload(raw: string | null | undefined): Explor
 			}
 			items.push({ rel: item.rel, isDir: item.isDir === true });
 		}
-		return items.length > 0 ? { rootKey: record.rootKey, items } : null;
+		if (items.length === 0 && record.isRoot !== true) {
+			return null;
+		}
+		/** 解析结果（isRoot 仅在根重排载荷时携带，普通载荷保持原形状） */
+		const payload: ExplorerDragPayload = { rootKey: record.rootKey, items };
+		if (record.isRoot === true) {
+			payload.isRoot = true;
+		}
+		return payload;
 	} catch {
 		return null;
 	}

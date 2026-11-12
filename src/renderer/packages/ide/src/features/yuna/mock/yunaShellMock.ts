@@ -386,6 +386,7 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   // info 多根工作区：参考项目管理与组合工作区生命周期
   'workspace:addReference',
   'workspace:removeReference',
+  'workspace:reorderReferences',
   'workspace:createUntitled',
   'workspace:saveUntitled',
   'workspace:discardUntitled',

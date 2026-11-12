@@ -73,6 +73,8 @@ function makeProps(over: Partial<ExplorerTreeProps> = {}): ExplorerTreeProps {
 		clipboard: null,
 		setClipboard: jest.fn(),
 		onFindInFolder: jest.fn(),
+		// 测试默认关闭删除确认与恢复过滤查找模式，避免弹窗依赖窗口根容器
+		settings: { confirmDelete: false, findMode: 'filter' },
 		...over,
 	};
 }

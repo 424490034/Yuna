@@ -277,6 +277,26 @@
 	color: inherit !important;
 }
 
+/* 根重排插入线（before/after 位置提示） */
+.yuna-explorer .monaco-list-row.drop-before::before,
+.yuna-explorer .monaco-list-row.drop-after::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 1px;
+	background: var(--vscode-focusBorder);
+	pointer-events: none;
+}
+
+.yuna-explorer .monaco-list-row.drop-before::before {
+	top: 0;
+}
+
+.yuna-explorer .monaco-list-row.drop-after::after {
+	bottom: 0;
+}
+
 /* ===== 9. 滚动条（原生隐藏；overlay 滚动条由 ExplorerScrollbar 组件渲染） ===== */
 .yuna-explorer {
 	scrollbar-width: none; /* Firefox */

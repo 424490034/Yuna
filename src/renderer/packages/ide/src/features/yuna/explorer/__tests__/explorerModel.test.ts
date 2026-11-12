@@ -20,6 +20,8 @@ function nodes(items: { name: string; kind: 'file' | 'dir' }[]): ExplorerNode[] 
 		parent: null,
 		children: it.kind === 'dir' ? null : [],
 		loaded: it.kind === 'file',
+		ignored: false,
+		mtimeMs: 0,
 	}));
 }
 

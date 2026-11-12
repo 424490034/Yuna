@@ -1,5 +1,17 @@
+import { useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import {
+	DEFAULT_FILE_NESTING_PATTERNS,
+	formatFileNestingPatterns,
+	parseFileNestingPatterns,
+	type ExplorerAutoRevealMode,
+} from '../../explorer/explorerSettings';
+import {
+	DEFAULT_AUTO_REVEAL_EXCLUDE,
+	formatGlobList,
+	parseGlobList,
+} from '../../../../../../../../shared/ide/explorerGlob';
 
 export type EditorSettings = {
 	tabSize: number;
@@ -38,7 +50,37 @@ export type EditorSettings = {
 	/** 关闭组内最后一个编辑器后自动移除空组 */
 	closeEmptyGroups: boolean;
 	/** 编辑器激活文件时资源管理器自动定位选中（explorer.autoReveal） */
-	explorerAutoReveal: boolean;
+	explorerAutoReveal: ExplorerAutoRevealMode;
+	/** 自动定位排除（explorer.autoRevealExclude） */
+	explorerAutoRevealExclude: string[];
+	/** 自定义隐藏项（files.exclude） */
+	explorerFilesExcludePatterns: string[];
+	/** 压缩单链目录（explorer.compactFolders） */
+	explorerCompactFolders: boolean;
+	/** 打开文件方式（workbench.list.openMode） */
+	explorerOpenMode: 'singleClick' | 'doubleClick';
+	/** 展开文件夹方式（workbench.tree.expandMode） */
+	explorerExpandMode: 'singleClick' | 'doubleClick';
+	/** 排序方向反转（explorer.sortOrderReverse） */
+	explorerSortOrderReverse: boolean;
+	/** 删除确认（explorer.confirmDelete） */
+	explorerConfirmDelete: boolean;
+	/** 拖放确认（explorer.confirmDragAndDrop） */
+	explorerConfirmDragAndDrop: boolean;
+	/** 启用拖放（explorer.enableDragAndDrop） */
+	explorerEnableDragAndDrop: boolean;
+	/** 文件嵌套（explorer.fileNesting.enabled） */
+	explorerFileNesting: boolean;
+	/** 文件嵌套默认展开（explorer.fileNesting.expand） */
+	explorerFileNestingExpand: boolean;
+	/** 文件嵌套规则（explorer.fileNesting.patterns） */
+	explorerFileNestingPatterns: Record<string, string>;
+	/** 已打开的编辑器分节可见 */
+	explorerOpenEditorsVisible: boolean;
+	/** 树查找模式（workbench.list.defaultFindMode） */
+	explorerFindMode: 'highlight' | 'filter';
+	/** 树查找匹配类型（workbench.list.defaultFindMatchType） */
+	explorerFindMatchType: 'fuzzy' | 'contiguous';
 	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
 	/** diff 对比视图布局：并排（true）/内联单栏（false） */
@@ -84,7 +126,22 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	openSideBySideDirection: 'right',
 	splitSizing: 'auto',
 	closeEmptyGroups: true,
-	explorerAutoReveal: true,
+	explorerAutoReveal: 'on',
+	explorerAutoRevealExclude: [...DEFAULT_AUTO_REVEAL_EXCLUDE],
+	explorerFilesExcludePatterns: [],
+	explorerCompactFolders: true,
+	explorerOpenMode: 'singleClick',
+	explorerExpandMode: 'singleClick',
+	explorerSortOrderReverse: false,
+	explorerConfirmDelete: true,
+	explorerConfirmDragAndDrop: true,
+	explorerEnableDragAndDrop: true,
+	explorerFileNesting: false,
+	explorerFileNestingExpand: true,
+	explorerFileNestingPatterns: DEFAULT_FILE_NESTING_PATTERNS,
+	explorerOpenEditorsVisible: true,
+	explorerFindMode: 'highlight',
+	explorerFindMatchType: 'fuzzy',
 	restoreViewState: true,
 	diffRenderSideBySide: false,
 	diffIgnoreTrimWhitespace: true,
@@ -111,6 +168,11 @@ const EDITOR_SETTINGS_ENUMS = {
 	tabActionLocation: ['left', 'right'],
 	openSideBySideDirection: ['right', 'down'],
 	splitSizing: ['auto', 'distribute', 'split'],
+	explorerOpenMode: ['singleClick', 'doubleClick'],
+	explorerExpandMode: ['singleClick', 'doubleClick'],
+	explorerFindMode: ['highlight', 'filter'],
+	explorerFindMatchType: ['fuzzy', 'contiguous'],
+	explorerAutoReveal: ['off', 'on', 'focusNoScroll'],
 } as const satisfies Partial<Record<keyof EditorSettings, readonly string[]>>;
 
 /** 归一化单个枚举型设置项：非法值回落默认取值 */
@@ -121,6 +183,10 @@ function normalizeEditorEnum<K extends keyof typeof EDITOR_SETTINGS_ENUMS>(
 ): EditorSettings[K] {
 	// info wordWrap 历史脏数据为布尔（true=开启换行），按语义映射回字符串枚举
 	if (key === 'wordWrap' && typeof value === 'boolean') {
+		return (value ? 'on' : 'off') as EditorSettings[K];
+	}
+	// info explorerAutoReveal 历史数据为布尔（true=开启自动定位），映射到三态字符串
+	if (key === 'explorerAutoReveal' && typeof value === 'boolean') {
 		return (value ? 'on' : 'off') as EditorSettings[K];
 	}
 	if (typeof value === 'string' && (EDITOR_SETTINGS_ENUMS[key] as readonly string[]).includes(value)) {
@@ -165,6 +231,15 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		defaults.openSideBySideDirection
 	);
 	next.splitSizing = normalizeEditorEnum('splitSizing', next.splitSizing, defaults.splitSizing);
+	next.explorerOpenMode = normalizeEditorEnum('explorerOpenMode', next.explorerOpenMode, defaults.explorerOpenMode);
+	next.explorerAutoReveal = normalizeEditorEnum('explorerAutoReveal', next.explorerAutoReveal, defaults.explorerAutoReveal);
+	next.explorerExpandMode = normalizeEditorEnum('explorerExpandMode', next.explorerExpandMode, defaults.explorerExpandMode);
+	next.explorerFindMode = normalizeEditorEnum('explorerFindMode', next.explorerFindMode, defaults.explorerFindMode);
+	next.explorerFindMatchType = normalizeEditorEnum(
+		'explorerFindMatchType',
+		next.explorerFindMatchType,
+		defaults.explorerFindMatchType
+	);
 
 	// info 数值项归一化：非有限数或越界值回落默认，避免输入框出现非法值
 	next.fontSize = normalizeEditorNumber(next.fontSize, defaults.fontSize, 8, 32);
@@ -185,8 +260,32 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		typeof next.highlightModifiedTabs === 'boolean' ? next.highlightModifiedTabs : defaults.highlightModifiedTabs;
 	next.enablePreview = typeof next.enablePreview === 'boolean' ? next.enablePreview : defaults.enablePreview;
 	next.closeEmptyGroups = typeof next.closeEmptyGroups === 'boolean' ? next.closeEmptyGroups : defaults.closeEmptyGroups;
-	next.explorerAutoReveal =
-		typeof next.explorerAutoReveal === 'boolean' ? next.explorerAutoReveal : defaults.explorerAutoReveal;
+	next.explorerAutoRevealExclude = Array.isArray(next.explorerAutoRevealExclude)
+		? next.explorerAutoRevealExclude.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+		: [...defaults.explorerAutoRevealExclude];
+	next.explorerFilesExcludePatterns = Array.isArray(next.explorerFilesExcludePatterns)
+		? next.explorerFilesExcludePatterns.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+		: [...defaults.explorerFilesExcludePatterns];
+	next.explorerCompactFolders =
+		typeof next.explorerCompactFolders === 'boolean' ? next.explorerCompactFolders : defaults.explorerCompactFolders;
+	next.explorerSortOrderReverse =
+		typeof next.explorerSortOrderReverse === 'boolean' ? next.explorerSortOrderReverse : defaults.explorerSortOrderReverse;
+	next.explorerConfirmDelete =
+		typeof next.explorerConfirmDelete === 'boolean' ? next.explorerConfirmDelete : defaults.explorerConfirmDelete;
+	next.explorerConfirmDragAndDrop =
+		typeof next.explorerConfirmDragAndDrop === 'boolean' ? next.explorerConfirmDragAndDrop : defaults.explorerConfirmDragAndDrop;
+	next.explorerEnableDragAndDrop =
+		typeof next.explorerEnableDragAndDrop === 'boolean' ? next.explorerEnableDragAndDrop : defaults.explorerEnableDragAndDrop;
+	next.explorerFileNesting =
+		typeof next.explorerFileNesting === 'boolean' ? next.explorerFileNesting : defaults.explorerFileNesting;
+	next.explorerFileNestingExpand =
+		typeof next.explorerFileNestingExpand === 'boolean' ? next.explorerFileNestingExpand : defaults.explorerFileNestingExpand;
+	next.explorerOpenEditorsVisible =
+		typeof next.explorerOpenEditorsVisible === 'boolean' ? next.explorerOpenEditorsVisible : defaults.explorerOpenEditorsVisible;
+	next.explorerFileNestingPatterns =
+		next.explorerFileNestingPatterns && typeof next.explorerFileNestingPatterns === 'object'
+			? next.explorerFileNestingPatterns
+			: defaults.explorerFileNestingPatterns;
 	next.restoreViewState = typeof next.restoreViewState === 'boolean' ? next.restoreViewState : defaults.restoreViewState;
 	next.diffRenderSideBySide =
 		typeof next.diffRenderSideBySide === 'boolean' ? next.diffRenderSideBySide : defaults.diffRenderSideBySide;
@@ -262,6 +361,25 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 	const { t } = useI18n();
 	// info 渲染边界统一归一：脏枚举值会让下拉框无可选项而渲染空白
 	const v = normalizeEditorSettings(value);
+
+	// 文本域草稿（失焦落地，避免逐字符触发资源管理器重拉）
+	const [filesExcludeDraft, setFilesExcludeDraft] = useState(() => formatGlobList(v.explorerFilesExcludePatterns));
+	const [autoRevealExcludeDraft, setAutoRevealExcludeDraft] = useState(() =>
+		formatGlobList(v.explorerAutoRevealExclude)
+	);
+	const [nestingPatternsDraft, setNestingPatternsDraft] = useState(() =>
+		formatFileNestingPatterns(v.explorerFileNestingPatterns)
+	);
+	// info 外部设置变化时同步草稿（失焦落地期间不会触发）
+	useEffect(() => {
+		setFilesExcludeDraft(formatGlobList(v.explorerFilesExcludePatterns));
+	}, [v.explorerFilesExcludePatterns]);
+	useEffect(() => {
+		setAutoRevealExcludeDraft(formatGlobList(v.explorerAutoRevealExclude));
+	}, [v.explorerAutoRevealExclude]);
+	useEffect(() => {
+		setNestingPatternsDraft(formatFileNestingPatterns(v.explorerFileNestingPatterns));
+	}, [v.explorerFileNestingPatterns]);
 
 	const patch = (p: Partial<EditorSettings>) => {
 		onChange({ ...v, ...p });
@@ -472,20 +590,269 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerAutoReveal')}</div>
 							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerAutoRevealDesc')}</p>
 						</div>
+						<VoidSelect
+							ariaLabel={t('editorSettings.explorerAutoReveal')}
+							value={v.explorerAutoReveal}
+							onChange={(s) => patch({ explorerAutoReveal: s as EditorSettings['explorerAutoReveal'] })}
+							options={[
+								{ value: 'off', label: t('editorSettings.optRevealOff') },
+								{ value: 'on', label: t('editorSettings.optRevealOn') },
+								{ value: 'focusNoScroll', label: t('editorSettings.optRevealNoScroll') },
+							]}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-search-field">
+					<label className="ref-settings-git-label" htmlFor="explorer-auto-reveal-exclude">
+						{t('editorSettings.explorerAutoRevealExclude')}
+					</label>
+					<textarea
+						id="explorer-auto-reveal-exclude"
+						className="ref-settings-search-textarea"
+						value={autoRevealExcludeDraft}
+						rows={3}
+						spellCheck={false}
+						onChange={(e) => setAutoRevealExcludeDraft(e.target.value)}
+						onBlur={() => patch({ explorerAutoRevealExclude: parseGlobList(autoRevealExcludeDraft) })}
+					/>
+					<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerAutoRevealExcludeDesc')}</p>
+				</div>
+			</section>
+
+			{/* ─── Explorer ─── */}
+			<section className="ref-settings-agent-section" aria-labelledby="editor-explorer-h">
+				<h2 id="editor-explorer-h" className="ref-settings-agent-section-title">{t('editorSettings.explorerSection')}</h2>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerOpenMode')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerOpenMode')}
+						value={v.explorerOpenMode}
+						onChange={(s) => patch({ explorerOpenMode: s as EditorSettings['explorerOpenMode'] })}
+						options={[
+							{ value: 'singleClick', label: t('editorSettings.optSingleClick') },
+							{ value: 'doubleClick', label: t('editorSettings.optDoubleClick') },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerExpandMode')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerExpandMode')}
+						value={v.explorerExpandMode}
+						onChange={(s) => patch({ explorerExpandMode: s as EditorSettings['explorerExpandMode'] })}
+						options={[
+							{ value: 'singleClick', label: t('editorSettings.optSingleClick') },
+							{ value: 'doubleClick', label: t('editorSettings.optDoubleClick') },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerFindMode')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerFindMode')}
+						value={v.explorerFindMode}
+						onChange={(s) => patch({ explorerFindMode: s as EditorSettings['explorerFindMode'] })}
+						options={[
+							{ value: 'highlight', label: t('editorSettings.optFindHighlight') },
+							{ value: 'filter', label: t('editorSettings.optFindFilter') },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerFindMatchType')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerFindMatchType')}
+						value={v.explorerFindMatchType}
+						onChange={(s) => patch({ explorerFindMatchType: s as EditorSettings['explorerFindMatchType'] })}
+						options={[
+							{ value: 'fuzzy', label: t('editorSettings.optFindFuzzy') },
+							{ value: 'contiguous', label: t('editorSettings.optFindContiguous') },
+						]}
+					/>
+				</label>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerCompactFolders')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerCompactFoldersDesc')}</p>
+						</div>
 						<button
 							type="button"
 							role="switch"
-							aria-checked={v.explorerAutoReveal}
-							className={`ref-settings-toggle ${v.explorerAutoReveal ? 'is-on' : ''}`}
-							onClick={() => patch({ explorerAutoReveal: !v.explorerAutoReveal })}
+							aria-checked={v.explorerCompactFolders}
+							className={`ref-settings-toggle ${v.explorerCompactFolders ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerCompactFolders: !v.explorerCompactFolders })}
 						>
 							<span className="ref-settings-toggle-knob" />
 						</button>
 					</div>
 				</div>
-			</section>
 
-			{/* ─── Display ─── */}
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerSortOrderReverse')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerSortOrderReverseDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerSortOrderReverse}
+							className={`ref-settings-toggle ${v.explorerSortOrderReverse ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerSortOrderReverse: !v.explorerSortOrderReverse })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerConfirmDelete')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerConfirmDeleteDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerConfirmDelete}
+							className={`ref-settings-toggle ${v.explorerConfirmDelete ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerConfirmDelete: !v.explorerConfirmDelete })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerConfirmDragAndDrop')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerConfirmDragAndDropDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerConfirmDragAndDrop}
+							className={`ref-settings-toggle ${v.explorerConfirmDragAndDrop ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerConfirmDragAndDrop: !v.explorerConfirmDragAndDrop })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerEnableDragAndDrop')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerEnableDragAndDropDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerEnableDragAndDrop}
+							className={`ref-settings-toggle ${v.explorerEnableDragAndDrop ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerEnableDragAndDrop: !v.explorerEnableDragAndDrop })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerFileNesting')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerFileNestingDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerFileNesting}
+							className={`ref-settings-toggle ${v.explorerFileNesting ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerFileNesting: !v.explorerFileNesting })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerFileNestingExpand')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerFileNestingExpandDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerFileNestingExpand}
+							className={`ref-settings-toggle ${v.explorerFileNestingExpand ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerFileNestingExpand: !v.explorerFileNestingExpand })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerOpenEditorsVisible')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerOpenEditorsVisibleDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerOpenEditorsVisible}
+							className={`ref-settings-toggle ${v.explorerOpenEditorsVisible ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerOpenEditorsVisible: !v.explorerOpenEditorsVisible })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-search-field">
+					<label className="ref-settings-git-label" htmlFor="explorer-files-exclude">
+						{t('editorSettings.explorerFilesExclude')}
+					</label>
+					<textarea
+						id="explorer-files-exclude"
+						className="ref-settings-search-textarea"
+						value={filesExcludeDraft}
+						rows={4}
+						spellCheck={false}
+						placeholder={t('editorSettings.explorerFilesExcludePlaceholder')}
+						onChange={(e) => setFilesExcludeDraft(e.target.value)}
+						onBlur={() => patch({ explorerFilesExcludePatterns: parseGlobList(filesExcludeDraft) })}
+					/>
+					<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerFilesExcludeDesc')}</p>
+				</div>
+
+				<div className="ref-settings-search-field">
+					<label className="ref-settings-git-label" htmlFor="explorer-nesting-patterns">
+						{t('editorSettings.explorerFileNestingPatterns')}
+					</label>
+					<textarea
+						id="explorer-nesting-patterns"
+						className="ref-settings-search-textarea"
+						value={nestingPatternsDraft}
+						rows={5}
+						spellCheck={false}
+						onChange={(e) => setNestingPatternsDraft(e.target.value)}
+						onBlur={() => patch({ explorerFileNestingPatterns: parseFileNestingPatterns(nestingPatternsDraft) })}
+					/>
+					<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerFileNestingPatternsDesc')}</p>
+				</div>
+			</section>
 			<section className="ref-settings-agent-section" aria-labelledby="editor-display-h">
 				<h2 id="editor-display-h" className="ref-settings-agent-section-title">{t('editorSettings.display')}</h2>
 

@@ -62,7 +62,7 @@ describe('EditorSettingsPanel — 开关渲染', () => {
 
 	it('编辑器分组区的其余开关同样具备可视控件结构', () => {
 		renderPanel();
-		for (const title of ['预览态编辑器', '恢复视图状态', '自动移除空分组', '自动定位活动文件']) {
+		for (const title of ['预览态编辑器', '恢复视图状态', '自动移除空分组']) {
 			const toggle = switchInCard(title);
 			expect(toggle).toHaveClass('ref-settings-toggle');
 			expect(toggle.querySelector('.ref-settings-toggle-knob')).not.toBeNull();

@@ -280,6 +280,36 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		[shell, workspace, referenceActionBusy, refreshFolders, refreshWorkspaceRecents]
 	);
 
+	/** 参考项目重排（多根资源管理器拖拽：按 orderedRootKeys 重写参考顺序） */
+	const reorderReferences = useCallback(
+		async (orderedRootKeys: string[]): Promise<ReferenceActionResult> => {
+			if (!shell || !workspace || referenceActionBusy) {
+				return { ok: false, error: 'busy' };
+			}
+			if (orderedRootKeys.length === 0) {
+				return { ok: true };
+			}
+			setReferenceActionBusy(true);
+			try {
+				const r = (await shell.invoke('workspace:reorderReferences', orderedRootKeys)) as {
+					ok?: boolean;
+					error?: string;
+				};
+				if (r?.ok) {
+					await refreshFolders();
+					await refreshWorkspaceRecents();
+					return { ok: true };
+				}
+				return { ok: false, error: r?.error ?? 'unknown' };
+			} catch (e) {
+				return { ok: false, error: e instanceof Error ? e.message : String(e) };
+			} finally {
+				setReferenceActionBusy(false);
+			}
+		},
+		[shell, workspace, referenceActionBusy, refreshFolders, refreshWorkspaceRecents]
+	);
+
 	// ── 文件列表（按需拉取）──────────────────────────────────────────────────
 	const workspaceFileListRef = useRef<string[]>([]);
 	const listLoadPromiseRef = useRef<Promise<string[]> | null>(null);
@@ -470,6 +500,8 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		addReferenceFolder,
 		/** 移除参考项目（请求期间 busy） */
 		removeReferenceFolder,
+		/** 参考项目重排（多根资源管理器拖拽） */
+		reorderReferences,
 		/** 参考项目增删请求进行中 */
 		referenceActionBusy,
 		workspaceFileListRef: workspaceFileListRef as MutableRefObject<string[]>,

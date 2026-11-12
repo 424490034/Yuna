@@ -14,12 +14,14 @@ export type ExplorerSortOrder = 'default' | 'mixed' | 'filesFirst' | 'type' | 'm
  * filesFirst=文件优先；type=文件夹优先+扩展名序；modified=文件夹优先+mtime 新在前。
  * @param children 待排序同级节点（不修改原数组）
  * @param order 排序模式
- * @param byModified modified 模式的 mtime 获取器（缺省退化为文件名序）
+ * @param byModified modified 模式的 mtime 获取器（缺省读节点 mtimeMs）
+ * @param reverse 是否反转排序方向（explorer.sortOrderReverse）
  */
 export function sortSiblings(
 	children: ExplorerNode[],
 	order: ExplorerSortOrder,
 	byModified?: (n: ExplorerNode) => number,
+	reverse = false,
 ): ExplorerNode[] {
 	const sorted = [...children];
 	switch (order) {
@@ -63,12 +65,10 @@ export function sortSiblings(
 				if (b.kind === 'dir' && a.kind !== 'dir') {
 					return 1;
 				}
-				if (byModified) {
-					const ma = byModified(a);
-					const mb = byModified(b);
-					if (ma !== mb) {
-						return ma < mb ? 1 : -1;
-					}
+				const ma = byModified ? byModified(a) : a.mtimeMs;
+				const mb = byModified ? byModified(b) : b.mtimeMs;
+				if (ma !== mb) {
+					return ma < mb ? 1 : -1;
 				}
 				return compareFileNamesDefault(a.name, b.name);
 			});
@@ -84,6 +84,9 @@ export function sortSiblings(
 				}
 				return compareFileNamesDefault(a.name, b.name);
 			});
+	}
+	if (reverse) {
+		sorted.reverse();
 	}
 	return sorted;
 }

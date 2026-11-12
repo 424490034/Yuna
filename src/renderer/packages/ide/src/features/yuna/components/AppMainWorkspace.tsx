@@ -681,6 +681,7 @@ function AppMainWorkspaceInner() {
     refreshWorkspaceRecents,
     addReferenceFolder,
     removeReferenceFolder,
+    reorderReferences,
     referenceActionBusy,
     workspaceFileListRef,
     ensureWorkspaceFileListLoaded,
@@ -2539,12 +2540,13 @@ function AppMainWorkspaceInner() {
   const editorSidebarRevealTarget = useMemo(
     () =>
       resolveExplorerRevealTarget({
-        autoReveal: editorSettings?.explorerAutoReveal ?? true,
+        autoReveal: editorSettings?.explorerAutoReveal ?? 'on',
+        autoRevealExclude: editorSettings?.explorerAutoRevealExclude,
         // info 以活动组活动 tab 为源：同 rel 跨根时 rootKey/rel 取自同一 tab，避免错根
         activeTab: openTabs.find((tab) => tab.id === activeTabId),
         folders,
       }),
-    [editorSettings?.explorerAutoReveal, openTabs, activeTabId, folders],
+    [editorSettings?.explorerAutoReveal, editorSettings?.explorerAutoRevealExclude, openTabs, activeTabId, folders],
   );
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
@@ -9341,6 +9343,29 @@ function AppMainWorkspaceInner() {
   }, [folders]);
 
 
+  /** Open Editors：按标签定位所属分组后激活（组感知切换） */
+  const onActivateOpenEditor = useCallback(
+    (tabId: string) => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
+      if (group) {
+        onSelectTabInGroup(group.id, tabId);
+      }
+    },
+    [editorGroupsApi.groups, onSelectTabInGroup],
+  );
+
+  /** Open Editors：按标签定位所属分组后关闭（走关闭链保持池同步） */
+  const onCloseOpenEditor = useCallback(
+    (tabId: string) => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
+      if (group) {
+        onCloseTabInGroup(group.id, tabId);
+      }
+    },
+    [editorGroupsApi.groups, onCloseTabInGroup],
+  );
+
+
   const editorLeftSidebarProps = useMemo(
     () => ({
       shell,
@@ -9377,11 +9402,16 @@ function AppMainWorkspaceInner() {
       referenceActionBusy,
       onAddReferenceFolder,
       onRemoveReferenceFolder,
+      onReorderReferenceFolders: reorderReferences,
       onExplorerReferenceOpenFile,
       referencePathStatus,
       onRefreshReferenceStatus: refreshReferenceStatus,
       // info Git 面板桥接 props（与 agent 右栏共用同一份 scmPaneBridge，Git 回调/数据均在桥内）
       gitPaneProps: scmPaneBridge,
+      editorSettings,
+      activeTabId,
+      onActivateOpenEditor,
+      onCloseOpenEditor,
     }),
     [
       shell,
@@ -9417,10 +9447,15 @@ function AppMainWorkspaceInner() {
       referenceActionBusy,
       onAddReferenceFolder,
       onRemoveReferenceFolder,
+      reorderReferences,
       onExplorerReferenceOpenFile,
       referencePathStatus,
       refreshReferenceStatus,
       scmPaneBridge,
+      editorSettings,
+      activeTabId,
+      onActivateOpenEditor,
+      onCloseOpenEditor,
     ],
   );
 
