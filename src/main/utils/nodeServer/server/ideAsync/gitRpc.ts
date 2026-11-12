@@ -23,6 +23,7 @@ import {
 	wsRelToRepoRel,
 } from './gitCore';
 import { runGit, readableError, abortGitRun, type GitRunResult } from './gitRunCore';
+import { handleExtendedGitAction, isExtendedGitAction } from './gitOpsRegistry';
 import { tailGitLog, clearGitLog } from './gitLogBuffer';
 import { parseGitStatusZ } from './gitStatusZCore';
 import {
@@ -347,6 +348,8 @@ async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
     lines: parsed.lines,
     pathStatus: parsed.pathStatus,
     changedPaths: parsed.changedPaths,
+    // info 逐条变更明细（渲染层用于重命名原路径、徽标与子模块等扩展信息）
+    entries: parsed.entries,
     stagedRels: parsed.stagedRels,
     unstagedRels: parsed.unstagedRels,
     conflictRels: parsed.conflictRels,
@@ -500,6 +503,21 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
   const winFolders = winRootEntry
     ? buildFoldersForWindowEntry(readWorkspaceSnapshotV2(), winRootEntry)
     : undefined;
+
+  // info 扩展 action：按域拆分的写/读操作，统一以末位字符串参数作为 rootKey 并完成仓库探测
+  if (isExtendedGitAction(action)) {
+    const rootKey = asString(argAt(args, args.length - 1));
+    const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
+    if (!probe.ok) {
+      return probe.resp;
+    }
+    const resp = await handleExtendedGitAction(
+      action,
+      { cwd: probe.cwd, topLevel: probe.topLevel, rootKey: rootKey || 'main' },
+      args,
+    );
+    return resp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
+  }
 
   switch (action) {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
