@@ -29,6 +29,7 @@ export {
   parseEdgeAudioFrame,
   resolveEdgeLanguage,
   synthesizeEdgeAudio,
+  toEdgeProsodyRate,
   type EdgeSynthesisHooks,
   type EdgeSynthesisSession,
 } from './edgeProtocol';
@@ -38,8 +39,8 @@ const FALLBACK_VOICE = 'zh-CN-XiaoxiaoNeural';
 
 /** Edge 引擎可注入依赖（测试可覆盖） */
 export interface EdgeTtsEngineDeps {
-  /** 合成器 */
-  synthesize?: (text: string, voice: string) => Promise<Buffer>;
+  /** 合成器（rate 为 -10~10 语速，缺省不加 prosody） */
+  synthesize?: (text: string, voice: string, rate?: number | null) => Promise<Buffer>;
   /** 音频转码（可带音量 0-100） */
   convert?: (inputPath: string, outputPath: string, volume?: number) => Promise<void>;
   /** 播放 */
@@ -103,16 +104,21 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
 
   const synthesize =
     deps.synthesize ??
-    ((text: string, voice: string) =>
-      synthesizeEdgeAudio(text, voice, {
-        timeoutMs,
-        onSession: (session) => {
-          activeAbort = session.abort;
+    ((text: string, voice: string, rate?: number | null) =>
+      synthesizeEdgeAudio(
+        text,
+        voice,
+        {
+          timeoutMs,
+          onSession: (session) => {
+            activeAbort = session.abort;
+          },
+          onSettled: () => {
+            activeAbort = null;
+          },
         },
-        onSettled: () => {
-          activeAbort = null;
-        },
-      }));
+        rate,
+      ));
 
   return {
     /** 合成并播放一段文本 */
@@ -122,14 +128,14 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         return;
       }
       aborted = false;
-      const voice = context.settings.edgeVoice || FALLBACK_VOICE;
+      const voice = context.profile.edgeVoice || FALLBACK_VOICE;
       const base = path.join(tempDir(), `edge-tts-${randomUUID()}`);
       const mp3Path = `${base}.mp3`;
       const wavPath = `${base}.wav`;
       try {
         let audio: Buffer;
         try {
-          audio = await synthesize(text, voice);
+          audio = await synthesize(text, voice, context.profile.rate);
         } catch (error) {
           if (aborted) {
             throw createAbortError();
@@ -148,7 +154,7 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         }
         await fs.promises.writeFile(mp3Path, audio);
         try {
-          await convert(mp3Path, wavPath, context.options?.volume);
+          await convert(mp3Path, wavPath, context.profile.volume);
         } catch (error) {
           throw new TtsEngineError(
             'EDGE_TTS_FAILED',

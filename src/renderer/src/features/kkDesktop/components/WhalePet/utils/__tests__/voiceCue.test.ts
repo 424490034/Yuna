@@ -69,12 +69,12 @@ describe('voiceCue', () => {
     expect(resolveVoiceCueUrl('approval')).toContain('/voice/approval.mp3');
   });
 
-  test('语音播报门槛：总开关/播报开关/音量均需通过', () => {
-    expect(shouldAnnounce(null)).toBe(false);
-    expect(shouldAnnounce({ enabled: false, voiceAnnounceEnabled: true, voiceAnnounceVolume: 80 })).toBe(false);
-    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: false, voiceAnnounceVolume: 80 })).toBe(false);
-    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: true, voiceAnnounceVolume: 0 })).toBe(false);
-    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: true, voiceAnnounceVolume: 80 })).toBe(true);
+  test('语音播报门槛：总开关/播报开关/解析后音量均需通过', () => {
+    expect(shouldAnnounce(null, 80)).toBe(false);
+    expect(shouldAnnounce({ enabled: false, voiceAnnounceEnabled: true }, 80)).toBe(false);
+    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: false }, 80)).toBe(false);
+    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: true }, 0)).toBe(false);
+    expect(shouldAnnounce({ enabled: true, voiceAnnounceEnabled: true }, 80)).toBe(true);
   });
 
   test('忙时丢弃新播报，停止后可再次播报', () => {

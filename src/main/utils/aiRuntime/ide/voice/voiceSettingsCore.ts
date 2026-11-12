@@ -13,9 +13,13 @@ import {
 } from '../../../../../shared/ide/voiceSttSettings';
 import {
   normalizeVoiceTtsSettings,
+  resolveTtsProfile,
+  type TtsEntryId,
+  type TtsVoiceParams,
   type VoiceTtsEngine,
   type VoiceTtsSettings,
 } from '../../../../../shared/ide/voiceTtsSettings';
+import { TTS_RATE_ENV, TTS_VOICE_ENV } from './ttsSettingsCore';
 
 export {
   DEFAULT_VOICE_STT_SETTINGS,
@@ -36,12 +40,24 @@ export {
   DEFAULT_VOICE_TTS_ENGINE,
   DEFAULT_VOICE_TTS_SETTINGS,
   EDGE_TTS_VOICES,
+  TTS_ENTRY_IDS,
+  DEFAULT_TTS_VOLUME,
+  resolveTtsProfile,
+  hasTtsOverride,
+  isTtsEntryId,
+  normalizeTtsOverride,
+  normalizeTtsOverrides,
+  normalizeTtsVolume,
   VOICE_TTS_ENGINES,
   normalizeEdgeVoice,
   normalizeLocalTtsModel,
   normalizeLocalTtsVoice,
   normalizeVoiceTtsEngine,
   normalizeVoiceTtsSettings,
+  type TtsEntryId,
+  type TtsOverride,
+  type TtsOverrides,
+  type TtsVoiceParams,
   type VoiceTtsEngine,
   type VoiceTtsSettings,
 } from '../../../../../shared/ide/voiceTtsSettings';
@@ -50,6 +66,8 @@ export {
 export interface ResolveVoiceSettingsInput {
   /** 设置快照（缺省读进程级 IDE 设置存储） */
   settingsRoot?: Record<string, unknown>;
+  /** 环境变量源（缺省 process.env；仅系统语音参数兜底使用） */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** 读取 IDE 设置快照（缺失或读取失败返回空对象） */
@@ -75,12 +93,45 @@ export function resolveVoiceSttSettings(
   return normalizeVoiceSttSettings(root.voice);
 }
 
-/** 解析语音合成设置：读取 voice 域并归一化 */
+/** 解析语音合成设置：读取 voice 域并归一化（旧 tts 域仅作系统音色/语速兜底） */
 export function resolveVoiceTtsSettings(
   input?: ResolveVoiceSettingsInput,
 ): VoiceTtsSettings {
   const root = input?.settingsRoot ?? readSettingsRoot();
-  return normalizeVoiceTtsSettings(root.voice);
+  return normalizeVoiceTtsSettings(root.voice, root.tts);
+}
+
+/** 从环境变量读取语速（未设置/非法回落 null） */
+function readEnvRate(env: NodeJS.ProcessEnv): number | null {
+  const raw = env[TTS_RATE_ENV];
+  if (raw === undefined || raw.trim() === '') {
+    return null;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * 解析指定入口的最终 TTS 参数：入口覆盖 > 全局 > 环境变量（仅系统语音参数）
+ *
+ * @param entry 调用入口（缺省使用全局）
+ * @param input 设置快照与环境变量源（缺省读进程值）
+ * @returns 合并后的完整参数
+ */
+export function resolveTtsProfileForEntry(
+  entry?: TtsEntryId,
+  input?: ResolveVoiceSettingsInput,
+): TtsVoiceParams {
+  const settings = resolveVoiceTtsSettings(input);
+  const profile = resolveTtsProfile(settings, entry);
+  const env = input?.env ?? process.env;
+  /** 环境变量仅作为系统语音兜底：远端/本地引擎只认设置项 */
+  if (profile.engine !== 'system') {
+    return profile;
+  }
+  const systemVoice = profile.systemVoice || (env[TTS_VOICE_ENV] ?? '').trim();
+  const rate = profile.rate ?? readEnvRate(env);
+  return { ...profile, systemVoice, rate };
 }
 
 /** 解析当前朗读引擎（供运行时调度读取） */

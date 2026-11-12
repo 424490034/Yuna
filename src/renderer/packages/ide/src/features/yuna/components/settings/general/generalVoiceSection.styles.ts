@@ -91,6 +91,108 @@ export const FieldHint = styled.p`
 	line-height: 1.5;
 `;
 
+/** 音量滑杆行 */
+export const SliderRow = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 10px;
+`;
+
+/** 音量滑杆 */
+export const VolumeSlider = styled.input`
+	flex: 1;
+	max-width: 260px;
+	accent-color: var(--void-accent, var(--void-fg-1));
+`;
+
+/** 滑杆当前值 */
+export const SliderValue = styled.span`
+	min-width: 32px;
+	color: var(--void-fg-1);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+`;
+
+/** 覆盖卡片列表 */
+export const OverrideList = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+`;
+
+/** 入口覆盖卡片 */
+export const OverrideCard = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-1);
+`;
+
+/** 覆盖卡片文案列 */
+export const OverrideCardText = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+`;
+
+/** 覆盖卡片标题 */
+export const OverrideCardTitle = styled.div`
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.45;
+`;
+
+/** 覆盖卡片描述 / 摘要 */
+export const OverrideCardDesc = styled.div`
+	color: var(--void-fg-3);
+	font-size: 12px;
+	line-height: 1.45;
+	word-break: break-word;
+`;
+
+/** 覆盖卡片操作列 */
+export const OverrideCardActions = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+`;
+
+/** 跟随全局 / 自定义 分段按钮组 */
+export const SegmentRow = styled.div`
+	display: inline-flex;
+	gap: 4px;
+	padding: 3px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 999px;
+	background: var(--void-bg-1);
+`;
+
+/** 分段按钮 */
+export const SegmentButton = styled.button<{ $active?: boolean }>`
+	appearance: none;
+	border: none;
+	border-radius: 999px;
+	padding: 4px 12px;
+	background: ${(props) => (props.$active ? 'var(--void-bg-3)' : 'transparent')};
+	color: ${(props) => (props.$active ? 'var(--void-fg-0)' : 'var(--void-fg-3)')};
+	font-size: 12px;
+	line-height: 1.4;
+	cursor: pointer;
+
+	&:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+`;
+
 /** 恢复默认按钮 */
 export const ResetButton = styled.button`
 	appearance: none;

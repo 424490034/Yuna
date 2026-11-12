@@ -1,30 +1,28 @@
 /**
- * 「语音合成」区块：引擎 + 随引擎切换的音色/模型/语速。
+ * 「语音合成」区块：全局 TTS 参数 + 入口定制化覆盖。
  *
- * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings voice/tts 域
- * → 主进程 ttsDispatcher 按设置选引擎（消息朗读 / /speak / 桌宠播报共用）。
+ * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings voice 域
+ * → 主进程 ttsDispatcher 按入口 profile 选引擎（朗读 / 桌宠 / QQ 语音回复共用）。
  * 挂载位置：设置 → 外部调用 → 语音合成 tab。
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_TTS_SETTINGS, TTS_RATE_MAX, TTS_RATE_MIN, normalizeTtsRate, normalizeTtsSettings, type TtsSettings } from '../../../../../../../../../shared/ide/ttsSettings';
-import { DEFAULT_VOICE_TTS_SETTINGS, normalizeVoiceTtsSettings, type VoiceTtsSettings } from '../../../../../../../../../shared/ide/voiceTtsSettings';
-import { useI18n } from '../../../i18n';
-import { GeneralVoiceTtsEngineFields } from './GeneralVoiceTtsEngineFields';
 import {
-	Section,
-	SectionTitle,
-	CardDesc,
-	FieldRow,
-	FieldLabel,
-	TextInput,
-	NumberInput,
-	FieldHint,
-	ActionsRow,
-	ResetButton,
-} from './generalVoiceSection.styles';
+	DEFAULT_VOICE_TTS_SETTINGS,
+	normalizeVoiceTtsSettings,
+	type TtsEntryId,
+	type TtsOverride,
+	type VoiceTtsSettings,
+} from '../../../../../../../../../shared/ide/voiceTtsSettings';
+import { normalizeTtsRate } from '../../../../../../../../../shared/ide/ttsSettings';
+import { useI18n } from '../../../i18n';
+import { GlobalVoiceTtsCard } from './GlobalVoiceTtsCard';
+import { TtsOverrideCard } from './TtsOverrideCard';
+import { TtsOverrideDrawer } from './TtsOverrideDrawer';
+import { TTS_OVERRIDE_META, type TtsOverrideMeta } from './ttsOverrideMeta';
+import { Section, SectionTitle, CardDesc, OverrideList } from './generalVoiceSection.styles';
 
-/** settings:get 响应中与本区块相关的形状（其余键随 settings:set 原样透传） */
+/** settings:get 响应中与本区块相关的形状（仅 voice 域；tts 域只读兜底） */
 type SettingsSnapshot = {
 	tts?: unknown;
 	voice?: unknown;
@@ -41,13 +39,14 @@ export interface VoiceSynthesisSectionProps {
  */
 export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 	const { t } = useI18n();
-	const [tts, setTts] = useState<TtsSettings>(DEFAULT_TTS_SETTINGS);
-	const [voiceTts, setVoiceTts] = useState<VoiceTtsSettings>(DEFAULT_VOICE_TTS_SETTINGS);
+	const [settings, setSettings] = useState<VoiceTtsSettings>(DEFAULT_VOICE_TTS_SETTINGS);
 	// info 语速输入框的原始文本（允许临时非法输入，失焦/步进时归一化）
-	const [rateDraft, setRateDraft] = useState<string>('');
+	const [rateDraft, setRateDraft] = useState('');
 	const [loadFailed, setLoadFailed] = useState(false);
+	// info 当前打开的入口覆盖抽屉
+	const [overrideEntry, setOverrideEntry] = useState<TtsOverrideMeta | null>(null);
 
-	// info 挂载时经 settings:get 读取 tts/voice 域回显
+	// info 挂载时经 settings:get 读取 voice 域回显（旧 tts 域仅作系统音色/语速兜底）
 	useEffect(() => {
 		let cancelled = false;
 		if (!shell) {
@@ -60,10 +59,9 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 					return;
 				}
 				const snap = snapshot as SettingsSnapshot | undefined;
-				const next = normalizeTtsSettings(snap?.tts);
-				setTts(next);
-				setVoiceTts(normalizeVoiceTtsSettings(snap?.voice));
-				setRateDraft(next.rate == null ? '' : String(next.rate));
+				const next = normalizeVoiceTtsSettings(snap?.voice, snap?.tts);
+				setSettings(next);
+				setRateDraft(next.rate === null ? '' : String(next.rate));
 			})
 			.catch(() => {
 				if (!cancelled) {
@@ -75,23 +73,11 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 		};
 	}, [shell]);
 
-	/** 写回 tts 域（settings:set 二级合并只携带变更字段，不影响其他设置域） */
-	const persistTts = useCallback(
-		(next: TtsSettings) => {
-			setTts(next);
-			if (!shell) {
-				return;
-			}
-			void shell.invoke('settings:set', { tts: { voice: next.voice, rate: next.rate } }).catch(() => undefined);
-		},
-		[shell],
-	);
-
-	/** 写回 voice 域的合成引擎字段（二级合并保留 stt 字段） */
-	const persistVoiceTts = useCallback(
+	/** 写回 voice 域（settings:set 二级合并只携带 TTS 键，不影响 STT 等字段） */
+	const persist = useCallback(
 		(patch: Partial<VoiceTtsSettings>) => {
-			const next = { ...voiceTts, ...patch };
-			setVoiceTts(next);
+			const next: VoiceTtsSettings = { ...settings, ...patch };
+			setSettings(next);
 			if (!shell) {
 				return;
 			}
@@ -102,124 +88,97 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 						edgeVoice: next.edgeVoice,
 						localTtsModel: next.localTtsModel,
 						localTtsVoice: next.localTtsVoice,
+						systemVoice: next.systemVoice,
+						ttsRate: next.rate,
+						ttsVolume: next.volume,
+						ttsOverrides: next.overrides,
 					},
 				})
 				.catch(() => undefined);
 		},
-		[shell, voiceTts],
+		[shell, settings],
 	);
 
-	/** 音色变更（点分 id：tts.voice） */
-	const handleVoiceChange = useCallback(
-		(event: React.ChangeEvent<HTMLInputElement>) => {
-			const voice = event.target.value;
-			persistTts({ ...tts, voice: voice.trim() ? voice : '' });
-		},
-		[tts, persistTts],
-	);
+	/** 提交语速（失焦/回车归一化） */
+	const commitRate = useCallback(() => {
+		const next = normalizeTtsRate(rateDraft === '' ? NaN : Number(rateDraft));
+		setRateDraft(next === null ? '' : String(next));
+		persist({ rate: next });
+	}, [rateDraft, persist]);
 
-	/** 语速草稿变更（仅更新输入框文本） */
-	const handleRateDraftChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-		setRateDraft(event.target.value);
-	}, []);
-
-	/** 语速步进（点分 id：tts.rate；步进后立即归一化落盘） */
-	const handleRateStep = useCallback(
+	/** 语速步进 */
+	const stepRate = useCallback(
 		(delta: number) => {
 			const base = normalizeTtsRate(rateDraft === '' ? NaN : Number(rateDraft)) ?? 0;
 			const next = normalizeTtsRate(base + delta);
-			setRateDraft(next == null ? '' : String(next));
-			persistTts({ ...tts, rate: next });
+			setRateDraft(next === null ? '' : String(next));
+			persist({ rate: next });
 		},
-		[rateDraft, tts, persistTts],
+		[rateDraft, persist],
 	);
 
-	/** 语速输入提交（失焦/回车时归一化） */
-	const handleRateCommit = useCallback(() => {
-		const next = normalizeTtsRate(rateDraft === '' ? NaN : Number(rateDraft));
-		setRateDraft(next == null ? '' : String(next));
-		persistTts({ ...tts, rate: next });
-	}, [rateDraft, tts, persistTts]);
+	/** 提交入口覆盖（undefined=删除该入口覆盖） */
+	const persistOverride = useCallback(
+		(entry: TtsEntryId, override: TtsOverride | undefined) => {
+			const overrides = { ...settings.overrides };
+			if (override && Object.keys(override).length > 0) {
+				overrides[entry] = override;
+			} else {
+				delete overrides[entry];
+			}
+			persist({ overrides });
+		},
+		[persist, settings.overrides],
+	);
 
-	/** 恢复默认（系统音色清空 + 语速未设置 + 引擎默认） */
+	/** 恢复默认（引擎/音色/模型/语速/音量/覆盖全部重置） */
 	const handleReset = useCallback(() => {
 		setRateDraft('');
-		persistTts({ ...DEFAULT_TTS_SETTINGS });
-		persistVoiceTts({ ...DEFAULT_VOICE_TTS_SETTINGS });
-	}, [persistTts, persistVoiceTts]);
+		persist({ ...DEFAULT_VOICE_TTS_SETTINGS });
+	}, [persist]);
 
 	return (
-		<Section className="ref-voice-section ref-voice-section--tts">
-			<SectionTitle>{t('settings.general.voiceTitle')}</SectionTitle>
-			<CardDesc>{t('settings.general.voiceLead')}</CardDesc>
+		<>
+			<GlobalVoiceTtsCard
+				settings={settings}
+				rateDraft={rateDraft}
+				onRateDraftChange={setRateDraft}
+				onRateCommit={commitRate}
+				onRateStep={stepRate}
+				onVolumeChange={(volume) => persist({ volume })}
+				onPatch={persist}
+				onReset={handleReset}
+				writable={shell !== null}
+				loadFailed={loadFailed}
+			/>
 
-			<GeneralVoiceTtsEngineFields settings={voiceTts} onPatch={persistVoiceTts} />
-
-			{voiceTts.ttsEngine === 'system' ? (
-				<>
-					<FieldRow>
-						<FieldLabel htmlFor="ref-settings-tts-voice">{t('settings.general.voiceName')}</FieldLabel>
-						<TextInput
-							id="ref-settings-tts-voice"
-							type="text"
-							value={tts.voice}
-							spellCheck={false}
-							placeholder={t('settings.general.voicePlaceholder')}
-							aria-label={t('settings.general.voiceName')}
-							onChange={handleVoiceChange}
+			<Section className="ref-voice-section ref-voice-section--tts-overrides">
+				<SectionTitle>{t('settings.general.ttsOverrideTitle')}</SectionTitle>
+				<CardDesc>{t('settings.general.ttsOverrideLead')}</CardDesc>
+				<OverrideList>
+					{TTS_OVERRIDE_META.map((meta) => (
+						<TtsOverrideCard
+							key={meta.id}
+							meta={meta}
+							settings={settings}
+							onEdit={() => setOverrideEntry(meta)}
+							onReset={() => persistOverride(meta.id, undefined)}
 						/>
-						<FieldHint>{t('settings.general.voiceHint')}</FieldHint>
-					</FieldRow>
+					))}
+				</OverrideList>
+			</Section>
 
-					<FieldRow>
-						<FieldLabel htmlFor="ref-settings-tts-rate">{t('settings.general.voiceRate')}</FieldLabel>
-						<ActionsRow>
-							<button
-								type="button"
-								className="ref-voice-step"
-								onClick={() => handleRateStep(-1)}
-								aria-label={t('settings.general.voiceRateDecrease')}
-								disabled={!shell}
-							>
-								−1
-							</button>
-							<NumberInput
-								id="ref-settings-tts-rate"
-								type="number"
-								min={TTS_RATE_MIN}
-								max={TTS_RATE_MAX}
-								step={1}
-								value={rateDraft}
-								aria-label={t('settings.general.voiceRate')}
-								onChange={handleRateDraftChange}
-								onBlur={handleRateCommit}
-								onKeyDown={(event) => {
-									if (event.key === 'Enter') {
-										handleRateCommit();
-									}
-								}}
-							/>
-							<button
-								type="button"
-								className="ref-voice-step"
-								onClick={() => handleRateStep(1)}
-								aria-label={t('settings.general.voiceRateIncrease')}
-								disabled={!shell}
-							>
-								+1
-							</button>
-						</ActionsRow>
-						<FieldHint>{t('settings.general.voiceRateHint')}</FieldHint>
-					</FieldRow>
-				</>
-			) : null}
-
-			{loadFailed ? <FieldHint>{t('settings.general.voiceLoadFailed')}</FieldHint> : null}
-			<ActionsRow>
-				<ResetButton type="button" onClick={handleReset}>
-					{t('settings.general.voiceReset')}
-				</ResetButton>
-			</ActionsRow>
-		</Section>
+			<TtsOverrideDrawer
+				open={overrideEntry !== null}
+				meta={overrideEntry ?? TTS_OVERRIDE_META[0]}
+				settings={settings}
+				onClose={() => setOverrideEntry(null)}
+				onChange={(override) => {
+					if (overrideEntry) {
+						persistOverride(overrideEntry.id, override);
+					}
+				}}
+			/>
+		</>
 	);
 }

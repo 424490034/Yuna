@@ -6,6 +6,7 @@ import {
   LOCAL_TTS_MODELS,
   type LocalTtsModelId,
 } from './localVoiceModels';
+import { normalizeTtsRate, type TtsSettings } from './ttsSettings';
 
 /** 语音合成引擎：system=系统语音，edge=Edge 在线神经语音，local=本地模型 */
 export type VoiceTtsEngine = 'system' | 'edge' | 'local';
@@ -19,6 +20,15 @@ export const DEFAULT_VOICE_TTS_ENGINE: VoiceTtsEngine = 'system';
 /** 默认 Edge 在线音色 */
 export const DEFAULT_EDGE_VOICE = 'zh-CN-XiaoxiaoNeural';
 
+/** 默认 TTS 音量（0-100） */
+export const DEFAULT_TTS_VOLUME = 100;
+
+/** TTS 音量下限 */
+export const TTS_VOLUME_MIN = 0;
+
+/** TTS 音量上限 */
+export const TTS_VOLUME_MAX = 100;
+
 /** Edge 内置音色选项 */
 export const EDGE_TTS_VOICES: readonly { value: string; label: string }[] = [
   { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · zh-CN' },
@@ -28,16 +38,55 @@ export const EDGE_TTS_VOICES: readonly { value: string; label: string }[] = [
   { value: 'en-US-GuyNeural', label: 'Guy · en-US' },
 ];
 
-/** 语音合成设置（settings 自由域 voice） */
-export interface VoiceTtsSettings {
+/** 可定制的 TTS 调用入口 */
+export type TtsEntryId = 'readAloud' | 'pet' | 'onebot';
+
+/** 全部 TTS 调用入口（覆盖配置与就绪自检共用） */
+export const TTS_ENTRY_IDS: readonly TtsEntryId[] = ['readAloud', 'pet', 'onebot'];
+
+/** 判断是否为合法 TTS 调用入口 */
+export function isTtsEntryId(raw: unknown): raw is TtsEntryId {
+  return raw === 'readAloud' || raw === 'pet' || raw === 'onebot';
+}
+
+/** TTS 播放参数（全局与入口覆盖共用形状） */
+export interface TtsVoiceParams {
   /** 合成引擎 */
-  ttsEngine: VoiceTtsEngine;
+  engine: VoiceTtsEngine;
   /** Edge 在线音色 */
   edgeVoice: string;
   /** 本地合成模型 */
   localTtsModel: LocalTtsModelId;
   /** 本地模型音色（空串使用模型默认） */
   localTtsVoice: string;
+  /** 系统语音音色（空串使用系统默认） */
+  systemVoice: string;
+  /** 语速（-10~10；null=未设置，走引擎默认） */
+  rate: number | null;
+  /** 播放音量（0-100） */
+  volume: number;
+}
+
+/** 单个入口的定制化配置（缺省字段跟随全局） */
+export type TtsOverride = Partial<TtsVoiceParams>;
+
+/** 入口覆盖配置表（未配置的入口跟随全局） */
+export interface TtsOverrides {
+  /** 语音朗读（消息朗读 + /speak） */
+  readAloud?: TtsOverride;
+  /** 桌宠播报 */
+  pet?: TtsOverride;
+  /** QQ 语音回复 */
+  onebot?: TtsOverride;
+}
+
+/** 语音合成设置（settings 自由域 voice；全局默认值） */
+export interface VoiceTtsSettings
+  extends Omit<TtsVoiceParams, 'engine'> {
+  /** 合成引擎（持久化键沿用 ttsEngine） */
+  ttsEngine: VoiceTtsEngine;
+  /** 入口级定制化配置 */
+  overrides: TtsOverrides;
 }
 
 /** 语音合成设置默认值 */
@@ -46,6 +95,10 @@ export const DEFAULT_VOICE_TTS_SETTINGS: VoiceTtsSettings = {
   edgeVoice: DEFAULT_EDGE_VOICE,
   localTtsModel: DEFAULT_LOCAL_TTS_MODEL,
   localTtsVoice: '',
+  systemVoice: '',
+  rate: null,
+  volume: DEFAULT_TTS_VOLUME,
+  overrides: {},
 };
 
 /** 归一化合成引擎：非法值回落系统语音 */
@@ -72,10 +125,92 @@ export function normalizeLocalTtsVoice(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-/** 归一化语音合成设置：非法字段逐项回落默认值 */
-export function normalizeVoiceTtsSettings(raw?: unknown): VoiceTtsSettings {
+/** 归一化系统语音音色：非字符串回落空串（表示使用系统默认） */
+export function normalizeSystemVoice(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/** 归一化 TTS 音量：非法值回落默认，区间外夹取为整数 */
+export function normalizeTtsVolume(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_TTS_VOLUME;
+  }
+  return Math.min(TTS_VOLUME_MAX, Math.max(TTS_VOLUME_MIN, Math.round(raw)));
+}
+
+/** 归一化语速：非法或未设置回落 null */
+export function normalizeTtsProfileRate(raw: unknown): number | null {
+  return raw === null || raw === undefined ? null : normalizeTtsRate(raw);
+}
+
+/** 归一化单个入口覆盖：只保留显式给出的合法字段（缺省字段表示跟随全局） */
+export function normalizeTtsOverride(raw: unknown): TtsOverride {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...DEFAULT_VOICE_TTS_SETTINGS };
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  /** 归一化结果 */
+  const next: TtsOverride = {};
+  if (obj.engine === 'system' || obj.engine === 'edge' || obj.engine === 'local') {
+    next.engine = obj.engine;
+  }
+  if (typeof obj.edgeVoice === 'string' && obj.edgeVoice.trim()) {
+    next.edgeVoice = obj.edgeVoice.trim();
+  }
+  if (
+    typeof obj.localTtsModel === 'string' &&
+    Object.prototype.hasOwnProperty.call(LOCAL_TTS_MODELS, obj.localTtsModel)
+  ) {
+    next.localTtsModel = obj.localTtsModel as LocalTtsModelId;
+  }
+  if (typeof obj.localTtsVoice === 'string') {
+    next.localTtsVoice = obj.localTtsVoice.trim();
+  }
+  if (typeof obj.systemVoice === 'string') {
+    next.systemVoice = obj.systemVoice.trim();
+  }
+  if (typeof obj.rate === 'number' && Number.isFinite(obj.rate)) {
+    next.rate = normalizeTtsRate(obj.rate);
+  }
+  if (typeof obj.volume === 'number' && Number.isFinite(obj.volume)) {
+    next.volume = normalizeTtsVolume(obj.volume);
+  }
+  return next;
+}
+
+/** 归一化入口覆盖表：非法入口与空覆盖直接剔除 */
+export function normalizeTtsOverrides(raw: unknown): TtsOverrides {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  /** 归一化结果 */
+  const next: TtsOverrides = {};
+  for (const entry of TTS_ENTRY_IDS) {
+    const override = normalizeTtsOverride(obj[entry]);
+    if (Object.keys(override).length > 0) {
+      next[entry] = override;
+    }
+  }
+  return next;
+}
+
+/**
+ * 归一化语音合成设置：非法字段逐项回落默认值
+ *
+ * @param raw settings voice 域原始值
+ * @param legacyTts settings tts 域原始值（旧朗读音色/语速，仅作只读兜底）
+ * @returns 归一化后的语音合成设置
+ */
+export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): VoiceTtsSettings {
+  /** 旧朗读参数（仅 voice 域未提供系统音色/语速时兜底） */
+  const legacy = normalizeLegacyTts(legacyTts);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ...DEFAULT_VOICE_TTS_SETTINGS,
+      systemVoice: legacy.voice,
+      rate: legacy.rate,
+    };
   }
   const obj = raw as Record<string, unknown>;
   return {
@@ -83,5 +218,53 @@ export function normalizeVoiceTtsSettings(raw?: unknown): VoiceTtsSettings {
     edgeVoice: normalizeEdgeVoice(obj.edgeVoice),
     localTtsModel: normalizeLocalTtsModel(obj.localTtsModel),
     localTtsVoice: normalizeLocalTtsVoice(obj.localTtsVoice),
+    systemVoice:
+      obj.systemVoice === undefined ? legacy.voice : normalizeSystemVoice(obj.systemVoice),
+    rate:
+      obj.ttsRate === undefined
+        ? legacy.rate
+        : normalizeTtsProfileRate(obj.ttsRate),
+    volume: normalizeTtsVolume(obj.ttsVolume),
+    overrides: normalizeTtsOverrides(obj.ttsOverrides),
   };
+}
+
+/** 归一化旧 tts 域（语音/语速），非法值回落未设置 */
+function normalizeLegacyTts(raw: unknown): Pick<TtsSettings, 'voice' | 'rate'> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { voice: '', rate: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    voice: normalizeSystemVoice(obj.voice),
+    rate: normalizeTtsProfileRate(obj.rate),
+  };
+}
+
+/**
+ * 解析指定入口的最终 TTS 参数（入口覆盖 > 全局）
+ *
+ * @param settings 语音合成设置
+ * @param entry 调用入口（缺省使用全局）
+ * @returns 合并后的完整参数
+ */
+export function resolveTtsProfile(
+  settings: VoiceTtsSettings,
+  entry?: TtsEntryId,
+): TtsVoiceParams {
+  const override = entry ? settings.overrides[entry] : undefined;
+  return {
+    engine: override?.engine ?? settings.ttsEngine,
+    edgeVoice: override?.edgeVoice ?? settings.edgeVoice,
+    localTtsModel: override?.localTtsModel ?? settings.localTtsModel,
+    localTtsVoice: override?.localTtsVoice ?? settings.localTtsVoice,
+    systemVoice: override?.systemVoice ?? settings.systemVoice,
+    rate: override?.rate !== undefined ? override.rate : settings.rate,
+    volume: override?.volume ?? settings.volume,
+  };
+}
+
+/** 判断入口是否存在定制化配置 */
+export function hasTtsOverride(settings: VoiceTtsSettings, entry: TtsEntryId): boolean {
+  return Object.keys(settings.overrides[entry] ?? {}).length > 0;
 }

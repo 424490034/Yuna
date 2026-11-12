@@ -6376,8 +6376,8 @@ function interceptSpeakCommand(
   /** 按句切片，避免长回复阻塞朗读队列 */
   const chunks = splitSpeechChunks(content);
   for (const chunk of chunks) {
-    // info 语音参数：由朗读宿主统一解析（设置项 > 环境变量 > 内置缺省），与宿主共享同一解析
-    void systemTtsHost.speak(chunk, 0).catch((err) => {
+    // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
+    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud' }).catch((err) => {
       aiLogger.warn(
         `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
       );

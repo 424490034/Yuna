@@ -28,6 +28,8 @@ export interface PetVoiceStatus {
     modelReady: boolean;
     /** 本地合成模型标识（非本地引擎缺省） */
     model?: string;
+    /** 播报音量（0-100；按桌宠入口 profile 解析） */
+    volume: number;
   };
   /** STT（转写）能力 */
   stt: {

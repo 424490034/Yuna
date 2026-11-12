@@ -174,9 +174,15 @@ export type PetTurnFailedPayload = {
   error: string;
 };
 
+/** 语音设置变更事件负载（TTS 参数改动后触发桌宠重取音量/引擎自检） */
+export type PetVoiceSettingsChangedPayload = {
+  type: 'voice-settings-changed';
+};
+
 /** 桌宠事件负载联合 */
 export type PetIdeEvent =
   | PetWorkStartPayload
+  | PetVoiceSettingsChangedPayload
   | PetWorkEndPayload
   | PetWorkLongPayload
   | PetWaitingInputPayload
@@ -346,6 +352,11 @@ const pushEvent = (event: PetIdeEvent): void => {
   }
   win.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
 };
+
+/** 推送语音设置变更（TTS 参数改动后桌宠重取引擎/音量自检） */
+export function pushPetVoiceSettingsChanged(): void {
+  pushEvent({ type: 'voice-settings-changed' });
+}
 
 /** 构建并推送用量报表（挂载首次拉取与看板打开刷新共用） */
 export function pushUsageReport(): void {

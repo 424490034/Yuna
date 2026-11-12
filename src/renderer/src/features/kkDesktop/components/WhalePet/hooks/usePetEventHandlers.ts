@@ -44,6 +44,8 @@ export type PetEventHandlersOptions = {
   reminderSettingsRef: MutableRefObject<LocalReminderSettings | null>;
   /** 工作输出打字机控制器（index.tsx 单实例注入，渲染层消费同一实例） */
   workOutput: WorkOutputBubbleState;
+  /** 解析后的 TTS 音量（pet 入口 profile，0-100；cue 与 TTS 共用） */
+  voiceVolume: number;
 };
 
 /** ide 事件与本地提醒处理器集合 */
@@ -82,6 +84,8 @@ export type PetEventHandlers = {
   handleInteraction: (payload: { threadId: string; kind: 'input' | 'approval'; title: string }) => void;
   /** 轮次失败安慰 */
   handleTurnFailed: (payload: { threadId: string; title: string; error: string }) => void;
+  /** 桌宠点击交互语音（播报气泡原文；门禁与节流由调用方处理） */
+  handlePetInteractSpeech: (text: string) => void;
 };
 
 /** 提示音设置切片形状 */
@@ -110,21 +114,21 @@ export const usePetEventHandlers = ({
   settings,
   reminderSettingsRef,
   workOutput,
+  voiceVolume,
 }: PetEventHandlersOptions): PetEventHandlers => {
-  /** ide 系统语音播报（失败静默降级） */
+  /** ide 语音播报（失败静默降级） */
   const [, ideVoiceSpeak] = useIdeVoiceSpeak();
   /** 播报引用（回调内读最新函数，避免依赖抖动） */
   const speakRef = useRef(ideVoiceSpeak);
   speakRef.current = ideVoiceSpeak;
-  /** 桌宠 TTS 调用（失败返回 false，不抛错） */
+  /** 桌宠 TTS 调用（失败返回 false，不抛错；语音参数由 pet 入口 profile 决定） */
   const speakPetVoice = useCallback(
     async (text: string, options: PetVoiceSpeakOptions): Promise<boolean> => {
       try {
         const response = await speakRef.current({
           data: {
             text,
-            volume: options.volume,
-            allowSystemFallback: options.allowSystemFallback,
+            entry: options.entry,
             awaitCompletion: options.awaitCompletion,
           },
         });
@@ -138,15 +142,24 @@ export const usePetEventHandlers = ({
   /** 提示音设置引用转发 */
   const { settingsRef } = settings;
 
-  /** 统一播报入口（按音源优先级选择预录或 TTS） */
+  /** 统一播报入口（按音源优先级选择预录或 TTS；音量取解析后的 TTS 音量） */
   const announce = useCallback(
     (input: PetVoiceAnnounceInput) => {
       announcePetVoice(input, settingsRef.current, {
         speak: speakPetVoice,
         playCue: playVoiceCue,
+        volume: voiceVolume,
       });
     },
-    [settingsRef, speakPetVoice],
+    [settingsRef, speakPetVoice, voiceVolume],
+  );
+
+  /** 桌宠点击交互语音（复用 interaction 分类门禁与 pet 入口音量） */
+  const handlePetInteractSpeech = useCallback(
+    (text: string) => {
+      announce({ category: 'interaction', fallbackText: text });
+    },
+    [announce],
   );
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
@@ -477,5 +490,6 @@ export const usePetEventHandlers = ({
     handleMilestone,
     handleInteraction,
     handleTurnFailed,
+    handlePetInteractSpeech,
   };
 };

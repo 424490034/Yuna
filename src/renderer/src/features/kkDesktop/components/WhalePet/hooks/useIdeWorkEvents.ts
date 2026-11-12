@@ -61,6 +61,7 @@ export type PetIdeEvent =
   | { type: 'milestone'; kind: 'git-commit' | 'tests-pass'; text: string; threadId: string | null }
   | { type: 'interaction'; threadId: string; kind: 'input' | 'approval'; title: string }
   | { type: 'turn-failed'; threadId: string; title: string; error: string }
+  | { type: 'voice-settings-changed' }
   | { settings: PetSettings };
 
 /** 收工结果负载 */
@@ -149,6 +150,8 @@ export type IdeWorkEventCallbacks = {
   onInteraction?: (payload: { threadId: string; kind: 'input' | 'approval'; title: string }) => void;
   /** 轮次失败（可选） */
   onTurnFailed?: (payload: { threadId: string; title: string; error: string }) => void;
+  /** 语音设置变更（可选；用于重取 TTS 音量/引擎自检） */
+  onVoiceSettingsChanged?: () => void;
 };
 
 /** 毫秒转人类可读时长（X分X秒） */
@@ -265,6 +268,9 @@ export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
           title: event.title,
           error: event.error,
         });
+        break;
+      case 'voice-settings-changed':
+        callbacksRef.current.onVoiceSettingsChanged?.();
         break;
       default:
         break;

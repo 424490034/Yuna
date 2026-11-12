@@ -204,7 +204,15 @@ export const WhalePet: React.FC = () => {
     handleMilestone,
     handleInteraction,
     handleTurnFailed,
-  } = usePetEventHandlers({ animation, settings: { settings, settingsRef }, reminderSettingsRef, workOutput });
+    handlePetInteractSpeech,
+  } = usePetEventHandlers({
+    animation,
+    settings: { settings, settingsRef },
+    reminderSettingsRef,
+    workOutput,
+    // info 自检未完成时静音，避免按默认 100 误播；拿到状态后再恢复解析音量
+    voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
+  });
 
   /** 位置记忆写入（拖动松手持久化宠物屏幕坐标，fire-and-forget） */
   const [, updatePetSettings] = usePetSettingsUpdate();
@@ -353,6 +361,8 @@ export const WhalePet: React.FC = () => {
     onWindowDragStart: petWindow.dragStart,
     onWindowDragMove: petWindow.dragMove,
     onWindowDragEnd: petWindow.dragEnd,
+    // info 点击交互语音：播报开关 + 交互分类 + pet 音量门禁统一在 announce 内
+    speakInteraction: handlePetInteractSpeech,
   });
 
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
@@ -417,6 +427,7 @@ export const WhalePet: React.FC = () => {
       setUsageReport(report);
     }, []),
     onSettings: () => undefined,
+    onVoiceSettingsChanged: voiceInput.refreshVoiceStatus,
     onToolEvent: handleToolEvent,
     onMilestone: handleMilestone,
     onInteraction: handleInteraction,

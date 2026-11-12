@@ -78,15 +78,6 @@ export function GeneralPetSoundFields({
 		);
 	}, [settings.voiceAnnounceEnabled, persistField]);
 
-	/** 语音播报音量变更（独立于提示音） */
-	const handleVoiceAnnounceVolumeChange = useCallback(
-		(event: ChangeEvent<HTMLInputElement>) => {
-			const volume = Math.min(100, Math.max(0, Math.round(Number(event.target.value))));
-			persistField({ voiceAnnounceVolume: volume }, 'voiceAnnounceVolume');
-		},
-		[persistField],
-	);
-
 	/** 触发音频文件选择 */
 	const handlePickSound = useCallback(() => {
 		setSoundError('');
@@ -222,20 +213,6 @@ export function GeneralPetSoundFields({
 			</ToggleRow>
 			{settings.voiceAnnounceEnabled ? (
 				<>
-					<SliderRow>
-						<ToggleLabel>{t('settings.general.petVoiceAnnounceVolume')}</ToggleLabel>
-						<VolumeSlider
-							type="range"
-							min={0}
-							max={100}
-							step={1}
-							value={settings.voiceAnnounceVolume}
-							aria-label={t('settings.general.petVoiceAnnounceVolume')}
-							disabled={saving}
-							onChange={handleVoiceAnnounceVolumeChange}
-						/>
-						<SliderValue>{settings.voiceAnnounceVolume}</SliderValue>
-					</SliderRow>
 					<FieldRow>
 						<ToggleLabel>{t('settings.general.petVoicePriority')}</ToggleLabel>
 						<PriorityRow>

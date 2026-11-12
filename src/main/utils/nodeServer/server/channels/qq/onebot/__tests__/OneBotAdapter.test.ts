@@ -9,7 +9,7 @@ import { parseInboundToMessage, parseOneBotConfig } from '../../OneBotAdapter';
 import { extractForwardIds, resolveOneBotSttTier } from '../onebotAdapterCore';
 import { sendVoiceReply } from '../onebotVoiceReply';
 import type { OneBotEventFrame } from '../onebotProtocol';
-import type { SynthesizeToWavResult } from '../onebotTtsSynth';
+import type { SynthesizeTtsFileResult } from '../../../../../../aiRuntime/ide/voice/ttsFileSynthesis';
 
 // info 构造最小渠道配置
 function makeConfig(custom: Record<string, string> = {}) {
@@ -176,10 +176,9 @@ describe('parseOneBotConfig', () => {
     expect(enabled.approvalRelayEnabled).toBe(true);
   });
 
-  it('语音回复默认关闭、MMS English、上限 200', () => {
+  it('语音回复默认关闭、上限 200', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceOutputEnabled).toBe(false);
-    expect(config.voiceModel).toBe('mms-en');
     expect(config.voiceMaxChars).toBe(200);
   });
 
@@ -187,19 +186,14 @@ describe('parseOneBotConfig', () => {
     const config = parseOneBotConfig(makeConfig({
       onebot_config: JSON.stringify({
         voiceOutputEnabled: true,
-        voiceModel: 'mms-en',
-        voiceName: ' zf_xiaobei ',
         voiceMaxChars: 80.9,
       }),
     }));
     expect(config.voiceOutputEnabled).toBe(true);
-    expect(config.voiceModel).toBe('mms-en');
-    expect(config.voiceName).toBe('zf_xiaobei');
     expect(config.voiceMaxChars).toBe(80);
     const invalid = parseOneBotConfig(makeConfig({
-      onebot_config: JSON.stringify({ voiceModel: 'other', voiceMaxChars: -1 }),
+      onebot_config: JSON.stringify({ voiceMaxChars: -1 }),
     }));
-    expect(invalid.voiceModel).toBe('mms-en');
     expect(invalid.voiceMaxChars).toBe(200);
   });
 });
@@ -388,7 +382,7 @@ describe('群聊前导 mention 剥离', () => {
 
 // info 语音回复依赖构造（sendAction / 合成 / 删除均可注入）
 function makeVoiceReplyDeps(overrides: {
-  result?: SynthesizeToWavResult;
+  result?: SynthesizeTtsFileResult;
   sendAction?: jest.Mock;
   synthesize?: jest.Mock;
 } = {}) {
@@ -422,7 +416,7 @@ describe('语音回复 send_record 动作帧', () => {
       ctx.deps,
     );
     expect(ctx.synthesize).toHaveBeenCalledWith(
-      expect.objectContaining({ text: '你好', model: 'mms-en', outDir: 'C:/tmp/onebot-tts' }),
+      expect.objectContaining({ text: '你好', entry: 'onebot', outDir: 'C:/tmp/onebot-tts' }),
     );
     expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
       group_id: 67890,
@@ -431,15 +425,15 @@ describe('语音回复 send_record 动作帧', () => {
     expect(ctx.removeFile).toHaveBeenCalledWith('C:/tmp/onebot-tts-a.wav');
   });
 
-  it('私聊：发送 send_record(user_id) 且透传音色与模型', async () => {
+  it('私聊：发送 send_record(user_id) 且按 onebot 入口合成', async () => {
     const ctx = makeVoiceReplyDeps();
     await sendVoiceReply(
       { externalChatId: 'private:12345', text: '晚安' },
-      { voiceOutputEnabled: true, voiceModel: 'gptsovits', voiceName: 'zf_xiaobei' },
+      { voiceOutputEnabled: true },
       ctx.deps,
     );
     expect(ctx.synthesize).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gptsovits', voice: 'zf_xiaobei' }),
+      expect.objectContaining({ text: '晚安', entry: 'onebot' }),
     );
     expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
       user_id: 12345,

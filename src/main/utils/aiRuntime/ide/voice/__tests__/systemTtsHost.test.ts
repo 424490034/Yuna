@@ -1,5 +1,5 @@
 /**
- * 系统朗读宿主单测（串行、优先级、中断、错误隔离）
+ * 系统朗读宿主单测（串行、优先级、中断、错误隔离、入口参数透传）
  *
  * @jest-environment node
  */
@@ -7,6 +7,11 @@
 // info 隔离真实子进程：Windows 链路只校验 spawn 参数与环境变量
 jest.mock('node:child_process', () => ({
   spawn: jest.fn(),
+}));
+
+// info 入口 profile 解析打桩：系统语音参数统一由 profile 注入
+jest.mock('../voiceSettingsCore', () => ({
+  resolveTtsProfileForEntry: jest.fn(),
 }));
 
 import { EventEmitter } from 'node:events';
@@ -17,9 +22,14 @@ import {
   defaultTtsSegmentRunner,
   type TtsSegmentRunner,
 } from '../systemTtsHost';
+import { resolveTtsProfileForEntry } from '../voiceSettingsCore';
 
 /** 被 mock 的 spawn 句柄 */
 const mockSpawn = spawn as jest.MockedFunction<typeof spawn>;
+/** 被 mock 的入口 profile 解析 */
+const mockResolveProfile = resolveTtsProfileForEntry as jest.MockedFunction<
+  typeof resolveTtsProfileForEntry
+>;
 
 /** 构造可控假子进程（EventEmitter + kill 桩） */
 function makeFakeChild(): EventEmitter & { kill: jest.Mock } {
@@ -43,8 +53,24 @@ function setPlatform(platform: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
 }
 
+/** 构造系统语音 profile（默认音量 100、无语速/音色） */
+function makeProfile(patch: Partial<ReturnType<typeof resolveTtsProfileForEntry>> = {}) {
+  return {
+    engine: 'system' as const,
+    edgeVoice: 'zh-CN-XiaoxiaoNeural',
+    localTtsModel: 'mms-en' as const,
+    localTtsVoice: '',
+    systemVoice: '',
+    rate: null,
+    volume: 100,
+    ...patch,
+  };
+}
+
 beforeEach(() => {
   mockSpawn.mockReset();
+  mockResolveProfile.mockReset();
+  mockResolveProfile.mockImplementation(() => makeProfile());
 });
 
 afterEach(() => {
@@ -77,15 +103,20 @@ describe('defaultTtsSegmentRunner Windows 传文本', () => {
     const script = args[args.length - 1];
     expect(script).toContain('$env:TTS_TEXT_B64');
     expect(script).not.toContain('[Console]::In');
+    // info 具体入口由调用方指定，调度层按入口 profile 取参数
+    expect(mockResolveProfile).toHaveBeenCalledWith(undefined);
     // info 未指定音色时不强制 SelectVoice，沿用系统默认
     expect(options.env.TTS_VOICE).toBeUndefined();
   });
 
-  it('Windows 系统朗读传递音量环境变量', async () => {
+  it('Windows 系统朗读按 profile 传递音量/音色/语速', async () => {
     setPlatform('win32');
     mockSpawn.mockImplementation(() => makeFakeChildExiting(0));
+    mockResolveProfile.mockImplementation(() =>
+      makeProfile({ volume: 35, systemVoice: 'Microsoft Huihui', rate: 2 }),
+    );
 
-    await defaultTtsSegmentRunner('你好', { volume: 35 });
+    await defaultTtsSegmentRunner('你好');
 
     const [, , options] = mockSpawn.mock.calls[0] as [
       string,
@@ -93,6 +124,8 @@ describe('defaultTtsSegmentRunner Windows 传文本', () => {
       { env: NodeJS.ProcessEnv },
     ];
     expect(options.env.TTS_VOLUME).toBe('35');
+    expect(options.env.TTS_VOICE).toBe('Microsoft Huihui');
+    expect(options.env.TTS_RATE).toBe('2');
   });
 
   it('空文本不启动进程', async () => {
@@ -196,36 +229,16 @@ describe('systemTtsHost', () => {
     expect(onError).toHaveBeenCalledWith(expect.any(Error), '会失败');
   });
 
-  it('音色与语速透传执行器', async () => {
+  it('入口与等待语义透传执行器，不再携带语音参数', async () => {
     const runner = jest.fn().mockResolvedValue(undefined);
     const host = createSystemTtsHost(runner);
-    await host.speak('你好', 0, { voice: 'zh-CN-Xiaoxiao', rate: 2 });
-    expect(runner).toHaveBeenCalledWith('你好', { voice: 'zh-CN-Xiaoxiao', rate: 2 });
+    await host.speak('你好', 0, { entry: 'pet', awaitCompletion: true });
+    expect(runner).toHaveBeenCalledWith('你好', { entry: 'pet', awaitCompletion: true });
   });
 
-  it('未显式传参时按解析钩子补默认参数', async () => {
+  it('未携带参数时执行器收到 undefined', async () => {
     const runner = jest.fn().mockResolvedValue(undefined);
-    const host = createSystemTtsHost(runner, {
-      resolveDefaults: () => ({ voice: '默认音色', rate: 2 }),
-    });
-    await host.speak('你好');
-    expect(runner).toHaveBeenCalledWith('你好', { voice: '默认音色', rate: 2 });
-  });
-
-  it('显式传参逐字段优先于解析默认', async () => {
-    const runner = jest.fn().mockResolvedValue(undefined);
-    const host = createSystemTtsHost(runner, {
-      resolveDefaults: () => ({ voice: '默认音色', rate: 2 }),
-    });
-    await host.speak('只覆盖音色', 0, { voice: '显式音色' });
-    expect(runner).toHaveBeenCalledWith('只覆盖音色', { voice: '显式音色', rate: 2 });
-    await host.speak('只覆盖语速', 0, { rate: -1 });
-    expect(runner).toHaveBeenCalledWith('只覆盖语速', { voice: '默认音色', rate: -1 });
-  });
-
-  it('解析默认为空时不携带参数（保持系统默认）', async () => {
-    const runner = jest.fn().mockResolvedValue(undefined);
-    const host = createSystemTtsHost(runner, { resolveDefaults: () => ({}) });
+    const host = createSystemTtsHost(runner);
     await host.speak('你好');
     expect(runner).toHaveBeenCalledWith('你好', undefined);
   });

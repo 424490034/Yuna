@@ -8,7 +8,11 @@
  * - stop 同时终止当前引擎（连接 / 子进程）与已加载引擎。
  */
 
-import type { VoiceTtsEngine, VoiceTtsSettings } from '../../../../../../shared/ide/voiceTtsSettings';
+import type {
+  TtsEntryId,
+  TtsVoiceParams,
+  VoiceTtsEngine,
+} from '../../../../../../shared/ide/voiceTtsSettings';
 import {
   isTtsAbortError,
   toErrorMessage,
@@ -29,8 +33,8 @@ export interface TtsFallbackEvent {
 
 /** 调度依赖 */
 export interface TtsDispatcherDeps {
-  /** 读取语音合成设置 */
-  resolveSettings: () => VoiceTtsSettings;
+  /** 解析指定入口的最终 TTS 参数（入口覆盖 > 全局） */
+  resolveProfile: (entry?: TtsEntryId) => TtsVoiceParams;
   /** 系统语音引擎 */
   system: TtsEngine;
   /** 按需加载 Edge / 本地引擎 */
@@ -73,13 +77,13 @@ export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
   };
 
   return {
-    /** 按设置调度引擎并执行回退 */
+    /** 按入口 profile 调度引擎并执行回退 */
     async run(text: string, options?: TtsSpeakOptions): Promise<void> {
       stopped = false;
-      const settings = deps.resolveSettings();
-      const engineId = settings.ttsEngine;
-      const context = { text, settings, ...(options ? { options } : {}) };
-      deps.info?.(`[tts] 使用 ${engineId} 引擎朗读`);
+      const profile = deps.resolveProfile(options?.entry);
+      const engineId = profile.engine;
+      const context = { text, profile, ...(options ? { options } : {}) };
+      deps.info?.(`[tts] 使用 ${engineId} 引擎朗读（入口 ${options?.entry ?? 'global'}）`);
       if (engineId === 'system') {
         active = deps.system;
         await deps.system.speak(context);
@@ -96,10 +100,7 @@ export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
         if (isTtsAbortError(error) || stopped) {
           return;
         }
-        // info 调用方明确禁止回退时，把原始错误交给上层决定是否播预录
-        if (options?.allowSystemFallback === false) {
-          throw error;
-        }
+        // info 远端引擎失败统一回退系统语音，由上层提示用户
         deps.warn?.(
           `[tts] ${engineId} 引擎失败，自动回退系统语音：${toErrorMessage(error)}`,
           error,

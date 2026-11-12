@@ -1,18 +1,18 @@
 // src/main/utils/nodeServer/server/channels/qq/onebot/onebotVoiceReply.ts
-// info OneBot 语音回复：把最终整段文本合成 wav 并通过 send_record 发出，任何失败仅告警不阻断文本
+// info OneBot 语音回复：按全局 TTS 设置（onebot 入口可定制）合成 wav 并通过 send_record 发出，
+// info 任何失败仅告警不阻断文本
 
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { ONEBOT_DEFAULT_VOICE_MAX_CHARS, type OneBotConfig } from '../onebot.types';
-import { DEFAULT_LOCAL_TTS_MODEL } from '../../../../../../../shared/ide/localVoiceModels';
-import { synthesizeToWavFile, type SynthesizeToWavResult } from './onebotTtsSynth';
+import {
+  synthesizeTtsFile,
+  type SynthesizeTtsFileResult,
+} from '../../../../../aiRuntime/ide/voice/ttsFileSynthesis';
 
 // info 语音回复配置切片（由 OneBotConfig 提供，测试可只传相关字段）
-export type VoiceReplyConfig = Pick<
-  OneBotConfig,
-  'voiceOutputEnabled' | 'voiceModel' | 'voiceName' | 'voiceMaxChars'
->;
+export type VoiceReplyConfig = Pick<OneBotConfig, 'voiceOutputEnabled' | 'voiceMaxChars'>;
 
 // info 语音回复输入
 export interface VoiceReplyInput {
@@ -28,8 +28,8 @@ export interface VoiceReplyDeps {
   sendAction: (action: string, params: Record<string, unknown>) => Promise<unknown>;
   // info wav 临时输出目录
   outDir: string;
-  // info 合成实现（缺省走本地 TTS）
-  synthesize?: (params: Parameters<typeof synthesizeToWavFile>[0]) => Promise<SynthesizeToWavResult>;
+  // info 合成实现（缺省按 onebot 入口 profile 合成）
+  synthesize?: (params: Parameters<typeof synthesizeTtsFile>[0]) => Promise<SynthesizeTtsFileResult>;
   // info 临时文件删除实现（缺省 fs.unlink）
   removeFile?: (filePath: string) => Promise<void>;
   // info 告警回调
@@ -94,15 +94,14 @@ export async function sendVoiceReply(
     warn(`未知会话标识，跳过语音回复（${input.externalChatId}）`);
     return false;
   }
-  const synthesize = deps.synthesize ?? synthesizeToWavFile;
+  const synthesize = deps.synthesize ?? synthesizeTtsFile;
   const removeFile = deps.removeFile ?? removeTempFile;
-  let result: SynthesizeToWavResult;
+  let result: SynthesizeTtsFileResult;
   try {
     result = await synthesize({
       text: input.text.trim(),
-      model: config.voiceModel ?? DEFAULT_LOCAL_TTS_MODEL,
-      ...(config.voiceName ? { voice: config.voiceName } : {}),
       outDir: deps.outDir,
+      entry: 'onebot',
     });
   } catch (error) {
     warn(`语音合成异常：${String(error)}`);

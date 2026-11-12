@@ -94,17 +94,16 @@ describe('petSettingsRpc', () => {
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  // info update：语音播报开关与音量在白名单内（此前缺失导致点击无反应）
-  it('update 动作接受语音播报开关与音量', async () => {
+  // info update：语音播报开关在白名单内（音量改由 TTS 设置统一控制）
+  it('update 动作接受语音播报开关', async () => {
     await idePetSettingsRpc(
       buildRequest({
         action: 'update',
-        patch: { voiceAnnounceEnabled: false, voiceAnnounceVolume: 45 },
+        patch: { voiceAnnounceEnabled: false },
       }),
     );
     expect(mockUpdateSettings).toHaveBeenCalledWith({
       voiceAnnounceEnabled: false,
-      voiceAnnounceVolume: 45,
     });
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });

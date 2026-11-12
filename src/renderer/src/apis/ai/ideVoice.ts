@@ -1,3 +1,4 @@
+import type { TtsEntryId } from '../../../../shared/ide/voiceTtsSettings';
 import { NodeIPCServerUrl } from '../../consts/request';
 import { useRequest } from '../../hooks/useRequest';
 
@@ -13,15 +14,13 @@ export interface IdeVoiceSpeakResult {
 export interface IdeVoiceSpeakBody {
   /** 待朗读文本 */
   text?: string;
-  /** 播放音量（0-100；缺省按引擎默认） */
-  volume?: number;
-  /** 引擎失败时是否允许系统语音回退（默认 true） */
-  allowSystemFallback?: boolean;
+  /** 调用入口（决定使用哪份定制化配置；缺省 readAloud） */
+  entry?: TtsEntryId;
   /** 是否等待播放完成并返回失败 */
   awaitCompletion?: boolean;
 }
 
-/** 调用 ide 内核系统 TTS 朗读（消费方，失败静默降级） */
+/** 调用 ide 内核 TTS 朗读（消费方，失败静默降级） */
 export const useIdeVoiceSpeak = () =>
   useRequest<IdeVoiceSpeakResult, IdeVoiceSpeakBody>(
     {
