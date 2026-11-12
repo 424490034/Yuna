@@ -1128,7 +1128,11 @@ import {
   type RuntimeSubagentDefinition,
 } from '../subagents/subagentProfileCore';
 import { IDE_BUILTIN_SUBAGENTS } from '../subagents/builtinAgents';
-import { parseSubagentStructuredOutput } from '../subagents/subagentOutputCore';
+import {
+  applySubagentOutputValidation,
+  normalizeOutputSchema,
+  normalizeSchemaMode,
+} from '../subagents/subagentSchemaCore';
 import {
   buildSubagentSystemPrompt,
   filterToolsForProfile,
@@ -1633,6 +1637,12 @@ export type SubAgentSnapshotView = {
   startedAt: number;
   /** 只读会话标记（只读聚焦会话任务为 true；渲染层只读徽标数据源） */
   readOnly?: boolean;
+  /** 结构化输出（定义或调用方 schema 解析成功时存在） */
+  structuredResult?: unknown;
+  /** 输出 schema 模式 */
+  schemaMode?: 'strict' | 'permissive';
+  /** 严格模式校验失败并回退宽松模式 */
+  schemaFallback?: boolean;
 };
 
 /** live 尾部截断（上限 20_000 字符） */
@@ -1686,6 +1696,12 @@ export function getSubAgentSnapshotView(
     startedAt: task.createdAt,
     // info 只读标记透传（渲染层只读徽标数据源；普通任务缺省不写字段）
     ...(task.readOnly === true ? { readOnly: true } : {}),
+    // info 结构化输出与 schema 模式透传（渲染层结果卡片数据源）
+    ...(task.structuredResult !== undefined
+      ? { structuredResult: task.structuredResult }
+      : {}),
+    ...(task.schemaMode ? { schemaMode: task.schemaMode } : {}),
+    ...(task.schemaFallback === true ? { schemaFallback: true } : {}),
   };
 }
 
@@ -7845,6 +7861,10 @@ export async function buildIdeToolSet(
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: effectiveCommand.replace(/\s+/g, ' ').slice(0, 80),
+          // info 任务意图：后台任务面板展示用户可读的命令目的（与原命令同源）
+          intent: effectiveCommand.replace(/\s+/g, ' ').trim(),
+          // info 有限超时任务写入截止时间，用于快照进度小组件
+          timeoutMs,
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
           modelId: threadModelId,
           // info 管道流挂载：proc://<id>/streams 可读（stdout/stderr 有界尾部保留）
@@ -10912,6 +10932,8 @@ export async function buildIdeToolSet(
                       subagentType?: string;
                       model?: unknown;
                       isolated?: unknown;
+                      outputSchema?: unknown;
+                      schemaMode?: unknown;
                     },
                     itemOptions: { toolCallId: string },
                   ) => Promise<string>;
@@ -10935,6 +10957,17 @@ export async function buildIdeToolSet(
                       itemValue: item.isolated,
                       rootValue: input.isolated,
                     }),
+                    // info 输出 schema：项内优先，未设置时继承调用级默认值
+                    ...(item.outputSchema !== undefined
+                      ? { outputSchema: item.outputSchema }
+                      : input.outputSchema !== undefined
+                        ? { outputSchema: input.outputSchema }
+                        : {}),
+                    ...(item.schemaMode !== undefined
+                      ? { schemaMode: item.schemaMode }
+                      : input.schemaMode !== undefined
+                        ? { schemaMode: input.schemaMode }
+                        : {}),
                   },
                   { toolCallId: `${options.toolCallId}#${index}` },
                 ),
@@ -11069,6 +11102,12 @@ export async function buildIdeToolSet(
           // info 记录按调用模型（resume_agent 重派时回传，避免续跑静默漂移到常规路由）
           if (perCallModel) {
             task.model = perCallModel;
+          }
+          // info 记录调用方输出 schema 与模式：严格模式校验失败时终态回退宽松并标注
+          const callOutputSchema = normalizeOutputSchema(input.outputSchema);
+          if (callOutputSchema) {
+            task.outputSchema = callOutputSchema;
+            task.schemaMode = normalizeSchemaMode(input.schemaMode);
           }
           // info 记录创建工具调用 id：渲染层卡片按其锚定到创建它的消息（缺失回落空串 → 最新轮兜底）
           task.parentToolCallId = options.toolCallId || '';
@@ -12328,11 +12367,19 @@ export async function buildIdeToolSet(
               }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
-              // info 结构化输出：定义声明 output 时解析最终 JSON（解析失败保留纯文本，不阻断任务）
-              if (matchedDef?.output && resultText) {
-                const parsed = parseSubagentStructuredOutput(resultText);
-                if (parsed !== null) {
-                  task.structuredResult = parsed;
+              // info 结构化输出：调用方 schema 优先于代理定义 output；strict 校验失败回退宽松并标注
+              const activeOutputSchema = task.outputSchema ?? matchedDef?.output;
+              if (activeOutputSchema && resultText) {
+                const applied = applySubagentOutputValidation({
+                  text: resultText,
+                  schema: activeOutputSchema,
+                  mode: task.schemaMode ?? 'permissive',
+                });
+                if (applied.structuredResult !== undefined) {
+                  task.structuredResult = applied.structuredResult;
+                  if (applied.schemaFallback) {
+                    task.schemaFallback = true;
+                  }
                 }
               }
               // info running 守卫：stopThread/TaskStop 已落终态时不再覆盖（终态收敛只此一次）
@@ -12630,6 +12677,17 @@ export async function buildIdeToolSet(
                     itemValue: item.isolated,
                     rootValue: input.isolated,
                   }),
+                  // info 输出 schema：项内优先，未设置时继承调用级默认值
+                  ...(item.outputSchema !== undefined
+                    ? { outputSchema: item.outputSchema }
+                    : input.outputSchema !== undefined
+                      ? { outputSchema: input.outputSchema }
+                      : {}),
+                  ...(item.schemaMode !== undefined
+                    ? { schemaMode: item.schemaMode }
+                    : input.schemaMode !== undefined
+                      ? { schemaMode: input.schemaMode }
+                      : {}),
                 },
                 options,
               );
@@ -12654,6 +12712,8 @@ export async function buildIdeToolSet(
               ...(input.keepAlive !== undefined ? { keepAlive: input.keepAlive } : {}),
               ...(input.model !== undefined ? { model: input.model } : {}),
               ...(input.isolated !== undefined ? { isolated: input.isolated } : {}),
+              ...(input.outputSchema !== undefined ? { outputSchema: input.outputSchema } : {}),
+              ...(input.schemaMode !== undefined ? { schemaMode: input.schemaMode } : {}),
             },
             options,
           );

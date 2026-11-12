@@ -1,6 +1,6 @@
 import { memo, type KeyboardEvent } from 'react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
-import { IconDoc, IconGitSCM, IconGlobe, IconTeam } from '../common/icons';
+import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconTeam } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import { AgentWorkspaceLauncher } from './AgentWorkspaceLauncher';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
@@ -16,7 +16,8 @@ export type AgentRightSidebarView =
 	| 'team'
 	| 'browser'
 	| 'agents'
-	| 'ai-changes';
+	| 'ai-changes'
+	| 'jobs';
 
 export type AgentAgentCenterColumnProps = {
 	t: TFunction;
@@ -163,6 +164,17 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 						aria-controls="agent-right-sidebar"
 					>
 						<IconGitSCM />
+					</button>
+					<button
+						type="button"
+						className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'jobs' ? 'is-open' : ''}`}
+						onClick={() => toggleAgentRightSidebarView('jobs')}
+						title={t('agent.asyncJobs.title')}
+						aria-label={t('agent.asyncJobs.title')}
+						aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'jobs'}
+						aria-controls="agent-right-sidebar"
+					>
+						<IconHistory />
 					</button>
 				</div>
 			) : null}

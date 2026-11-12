@@ -389,6 +389,7 @@ import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCo
 import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
+import type { GoalModeState } from '../../../aiRuntime/ide/goals/goalModeCore';
 import {
   createContinuationScheduler,
   shouldScheduleContinuation,
@@ -2801,6 +2802,12 @@ function attachSubAgentLiveOutput(
         view.messages.find((m) => m.role === 'user')?.content.slice(0, 120) ?? '',
       lastResultSummary: view.lastResultSummary,
       lastAssistantFullContent: view.archivedAssistantContent,
+      // info 结构化输出与 schema 回退标记透传（渲染层结果卡片数据源）
+      ...(view.structuredResult !== undefined
+        ? { structuredResult: view.structuredResult }
+        : {}),
+      ...(view.schemaMode ? { schemaMode: view.schemaMode } : {}),
+      ...(view.schemaFallback === true ? { schemaFallback: true } : {}),
       ...(view.usage ? { usage: view.usage } : {}),
       // info 完成度自评透传（渲染层进度条数据源；仅运行中由 view 携带）
       ...(view.completionPercent !== undefined
@@ -3783,6 +3790,25 @@ function readThreadWin(threadId: string): string {
     }
   }
   return '';
+}
+
+/**
+ * 推送目标模式状态变更到线程所在窗口。
+ * @param threadId 线程标识
+ * @param goal 目标档案（null=目标已清除）
+ * @param state 目标模式完整状态（缺省表示无挂载）
+ */
+export function pushGoalUpdatedEvent(
+  threadId: string,
+  goal: GoalModeState['goal'] | null,
+  state: GoalModeState | undefined,
+): void {
+  pushIdeChatEvent(readThreadWin(threadId), {
+    type: 'goal_updated',
+    threadId,
+    goal: goal ?? null,
+    state: state ?? null,
+  });
 }
 
 /**

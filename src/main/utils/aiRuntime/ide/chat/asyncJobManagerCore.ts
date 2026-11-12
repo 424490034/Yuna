@@ -146,6 +146,10 @@ export interface IdeAsyncJob {
   endTime?: number;
   /** 任务标签（命令摘要，渲染层卡片与 notice 文案共用） */
   label: string;
+  /** 任务意图（用户可读的命令目的，后台任务面板展示） */
+  intent?: string;
+  /** 任务截止时间（有限超时任务），无超时任务缺省 */
+  deadlineAt?: number;
   abortController: AbortController;
   /** 完成结果文本（工作体 resolve 值） */
   resultText?: string;
@@ -326,10 +330,14 @@ export class IdeAsyncJobManagerCore {
     threadId: string;
     type?: IdeAsyncJobType;
     label: string;
+    /** 任务意图（用户可读的命令目的，后台任务面板展示） */
+    intent?: string;
     /** 派发该命令的对话轮模型 id（投递轮透传） */
     modelId?: string;
     /** 保留的管道流（可选；转后台时由 spawn 站点挂载 stdout/stderr 记录器） */
     streams?: IdeJobPipeStreams;
+    /** 命令超时毫秒（null 表示无超时；有限值写入截止时间用于进度展示） */
+    timeoutMs?: number | null;
     run: IdeAsyncJobRunner;
   }): IdeAsyncJob | null {
     if (this.disposed) {
@@ -342,15 +350,20 @@ export class IdeAsyncJobManagerCore {
       return null;
     }
     this.counter += 1;
+    const startTime = Date.now();
     const job: IdeAsyncJob = {
-      id: `job_${Date.now().toString(36)}_${this.counter}`,
+      id: `job_${startTime.toString(36)}_${this.counter}`,
       threadId: input.threadId,
       type: input.type ?? 'bash',
       status: 'running',
-      startTime: Date.now(),
+      startTime,
       label: input.label,
       abortController: new AbortController(),
       delivered: false,
+      ...(input.intent ? { intent: input.intent } : {}),
+      ...(typeof input.timeoutMs === 'number' && input.timeoutMs > 0
+        ? { deadlineAt: startTime + input.timeoutMs }
+        : {}),
       ...(input.modelId ? { modelId: input.modelId } : {}),
       ...(input.streams ? { streams: input.streams } : {}),
     };

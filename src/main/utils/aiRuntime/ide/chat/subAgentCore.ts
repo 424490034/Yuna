@@ -32,8 +32,14 @@ export interface SubAgentTask {
   status: SubAgentTaskStatus;
   /** 结果文本（终态回填） */
   result?: string;
-  /** 结构化输出（定义声明 output 且最终文本可解析时回填；纯文本输出为 undefined） */
+  /** 结构化输出（定义声明 output 或调用方传入 outputSchema 且最终文本可解析时回填） */
   structuredResult?: unknown;
+  /** 调用方传入的输出 schema（优先于代理定义自带 output） */
+  outputSchema?: Record<string, unknown>;
+  /** 输出 schema 模式：strict 校验失败回退 permissive */
+  schemaMode?: 'strict' | 'permissive';
+  /** 严格模式校验失败并回退宽松模式 */
+  schemaFallback?: boolean;
   /** 创建时间 */
   createdAt: number;
   /** 最近活动时间（live 增量/终态回填时刷新） */
@@ -663,8 +669,12 @@ export type SubAgentTaskView = {
   /** 只读会话标记（只读聚焦会话任务为 true） */
   readOnly?: boolean;
   result?: string;
-  /** 结构化输出（定义声明 output 且解析成功时存在） */
+  /** 结构化输出（定义声明 output 或调用方 schema 且解析成功时存在） */
   structuredResult?: unknown;
+  /** 输出 schema 模式 */
+  schemaMode?: 'strict' | 'permissive';
+  /** 严格模式校验失败并回退宽松模式 */
+  schemaFallback?: boolean;
   createdAt: number;
   updatedAt?: number;
   finishedAt?: number;
@@ -692,6 +702,8 @@ export function toSubAgentTaskView(task: SubAgentTask): SubAgentTaskView {
     ...(task.structuredResult !== undefined
       ? { structuredResult: task.structuredResult }
       : {}),
+    ...(task.schemaMode ? { schemaMode: task.schemaMode } : {}),
+    ...(task.schemaFallback === true ? { schemaFallback: true } : {}),
     createdAt: task.createdAt,
     ...(task.updatedAt !== undefined ? { updatedAt: task.updatedAt } : {}),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),

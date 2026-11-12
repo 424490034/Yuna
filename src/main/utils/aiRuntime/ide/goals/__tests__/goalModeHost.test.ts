@@ -85,6 +85,21 @@ describe('goalModeHost 宿主组装', () => {
     expect(peekGoalModeStateForThread('t-host-2')?.goal.status).toBe('active');
   });
 
+  it('goal_updated 推送线程、目标与完整状态', async () => {
+    // info 注入事件推送替身，验证宿主 emit 透传 threadId/goal/state
+    const emitGoalUpdated = jest.fn();
+    configureGoalModeHost({ emitGoalUpdated });
+    const rt = ensureGoalRuntimeForThread('t-host-emit', 'ws-emit');
+    await rt.createGoal({ objective: '推送验证', tokenBudget: 100 });
+    expect(emitGoalUpdated).toHaveBeenCalledWith(
+      't-host-emit',
+      expect.objectContaining({ objective: '推送验证', status: 'active' }),
+      expect.objectContaining({ enabled: true, mode: 'active' }),
+    );
+    disposeGoalThread('t-host-emit');
+    configureGoalModeHost({ emitGoalUpdated: () => undefined });
+  });
+
   it('usage 累计器：累加 + 快照读', () => {
     accumulateThreadUsage('t-host-usage', { input: 10, output: 5, cacheRead: 100, cacheWrite: 2 });
     accumulateThreadUsage('t-host-usage', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 });
