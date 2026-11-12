@@ -213,3 +213,224 @@ export function toMonacoDiagnostics(diagnostics: Diagnostic[] | null | undefined
 		severity: toDiagnosticSeverity(item.severity),
 	}));
 }
+
+/** 单文件编辑组（跨文件编辑载荷的一项） */
+export interface MonacoFileEditsDto {
+	/** 目标文档 uri */
+	uri: string;
+	/** 文本编辑列表 */
+	edits: MonacoTextEditDto[];
+}
+
+/** 资源操作（新建 / 重命名 / 删除文件） */
+export interface MonacoResourceEditDto {
+	/** 新建文件 uri 列表 */
+	create: string[];
+	/** 重命名映射列表 */
+	rename: Array<{ from: string; to: string }>;
+	/** 删除文件 uri 列表 */
+	delete: string[];
+}
+
+/** 跨文件编辑载荷（重命名 / 代码操作共用） */
+export interface MonacoWorkspaceEditDto {
+	/** 各文件的文本编辑 */
+	files: MonacoFileEditsDto[];
+	/** 资源操作 */
+	resource: MonacoResourceEditDto;
+}
+
+/** 文本编辑数组 → DTO 数组（兼容 AnnotatedTextEdit 结构） */
+function editsOf(raw: unknown): MonacoTextEditDto[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return toMonacoTextEdits(raw as TextEdit[]);
+}
+
+/** WorkspaceEdit 响应 → 跨文件编辑载荷（无内容时返回空载荷） */
+export function toMonacoWorkspaceEdit(result: unknown): MonacoWorkspaceEditDto {
+	const payload: MonacoWorkspaceEditDto = {
+		files: [],
+		resource: { create: [], rename: [], delete: [] },
+	};
+	if (!result || typeof result !== 'object') {
+		return payload;
+	}
+	const edit = result as {
+		changes?: Record<string, TextEdit[]>;
+		documentChanges?: unknown[];
+	};
+	// info changes 形态：uri → 编辑数组
+	for (const [uri, changes] of Object.entries(edit.changes ?? {})) {
+		const edits = editsOf(changes);
+		if (edits.length > 0) {
+			payload.files.push({ uri, edits });
+		}
+	}
+	// info documentChanges 形态：文本编辑与资源操作混排
+	for (const change of edit.documentChanges ?? []) {
+		if (!change || typeof change !== 'object') {
+			continue;
+		}
+		const entry = change as {
+			kind?: string;
+			textDocument?: { uri?: string };
+			edits?: unknown;
+			uri?: string;
+			oldUri?: string;
+			newUri?: string;
+		};
+		if (entry.kind === 'create' && entry.uri) {
+			payload.resource.create.push(entry.uri);
+			continue;
+		}
+		if (entry.kind === 'rename' && entry.oldUri && entry.newUri) {
+			payload.resource.rename.push({ from: entry.oldUri, to: entry.newUri });
+			continue;
+		}
+		if (entry.kind === 'delete' && entry.uri) {
+			payload.resource.delete.push(entry.uri);
+			continue;
+		}
+		const uri = entry.textDocument?.uri;
+		const edits = editsOf(entry.edits);
+		if (uri && edits.length > 0) {
+			payload.files.push({ uri, edits });
+		}
+	}
+	return payload;
+}
+
+/** 代码操作 DTO（编辑型与命令型两类） */
+export interface MonacoCodeActionDto {
+	/** 操作标题 */
+	title: string;
+	/** 操作类别（如 quickfix / refactor） */
+	kind?: string;
+	/** 是否优先展示 */
+	isPreferred?: boolean;
+	/** 跨文件编辑（存在时优先应用） */
+	edit?: MonacoWorkspaceEditDto;
+	/** 服务器命令（命令型操作） */
+	command?: { title: string; command: string; arguments?: unknown[] };
+	/** 不可用原因（存在时置灰） */
+	disabledReason?: string;
+}
+
+/** CodeAction 响应 → DTO 数组（过滤无可执行载体的项） */
+export function toMonacoCodeActions(result: unknown): MonacoCodeActionDto[] {
+	if (!Array.isArray(result)) {
+		return [];
+	}
+	const actions: MonacoCodeActionDto[] = [];
+	for (const raw of result) {
+		if (!raw || typeof raw !== 'object') {
+			continue;
+		}
+		const item = raw as {
+			title?: string;
+			kind?: string;
+			isPreferred?: boolean;
+			edit?: unknown;
+			disabled?: { reason?: string };
+			command?: string | { title?: string; command?: string; arguments?: unknown[] };
+			arguments?: unknown[];
+		};
+		if (!item.title) {
+			continue;
+		}
+		const dto: MonacoCodeActionDto = { title: item.title };
+		if (item.kind) {
+			dto.kind = item.kind;
+		}
+		if (item.isPreferred === true) {
+			dto.isPreferred = true;
+		}
+		if (item.disabled?.reason) {
+			dto.disabledReason = item.disabled.reason;
+		}
+		if (item.edit) {
+			dto.edit = toMonacoWorkspaceEdit(item.edit);
+		}
+		// info 命令型：字符串 command 为独立 Command，对象形态为 CodeAction 附带命令
+		if (typeof item.command === 'string') {
+			dto.command = {
+				title: item.title,
+				command: item.command,
+				...(Array.isArray(item.arguments) ? { arguments: item.arguments } : {}),
+			};
+		} else if (item.command && typeof item.command.command === 'string') {
+			dto.command = {
+				title: item.command.title ?? item.title,
+				command: item.command.command,
+				...(Array.isArray(item.command.arguments) ? { arguments: item.command.arguments } : {}),
+			};
+		}
+		if (dto.edit || dto.command) {
+			actions.push(dto);
+		}
+	}
+	return actions;
+}
+
+/** 文件内符号 DTO（层级树） */
+export interface MonacoDocumentSymbolDto {
+	/** 符号名 */
+	name: string;
+	/** 补充说明 */
+	detail?: string;
+	/** 符号种类（LSP 与 Monaco 枚举数值一致，可直传） */
+	kind: number;
+	/** 符号整体区间 */
+	range: MonacoRange;
+	/** 选中区间（跳转定位） */
+	selectionRange: MonacoRange;
+	/** 子符号 */
+	children?: MonacoDocumentSymbolDto[];
+}
+
+/** documentSymbol 响应 → 层级 DTO（兼容扁平 SymbolInformation 形态） */
+export function toMonacoDocumentSymbols(result: unknown): MonacoDocumentSymbolDto[] {
+	if (!Array.isArray(result)) {
+		return [];
+	}
+	const out: MonacoDocumentSymbolDto[] = [];
+	for (const raw of result) {
+		if (!raw || typeof raw !== 'object') {
+			continue;
+		}
+		const item = raw as {
+			name?: string;
+			detail?: string;
+			kind?: number;
+			range?: unknown;
+			selectionRange?: unknown;
+			location?: { range?: unknown };
+			children?: unknown[];
+		};
+		const name = item.name;
+		const range = (item.range ?? item.location?.range) as LspRange | undefined;
+		if (!name || !range) {
+			continue;
+		}
+		const selection = (item.selectionRange ?? item.range ?? item.location?.range) as LspRange;
+		const dto: MonacoDocumentSymbolDto = {
+			name,
+			kind: item.kind ?? 0,
+			range: toMonacoRange(range),
+			selectionRange: toMonacoRange(selection),
+		};
+		if (item.detail) {
+			dto.detail = item.detail;
+		}
+		if (Array.isArray(item.children) && item.children.length > 0) {
+			const children = toMonacoDocumentSymbols(item.children);
+			if (children.length > 0) {
+				dto.children = children;
+			}
+		}
+		out.push(dto);
+	}
+	return out;
+}

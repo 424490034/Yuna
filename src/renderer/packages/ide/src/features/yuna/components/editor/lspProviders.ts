@@ -56,8 +56,44 @@ interface TextEditDto {
 	newText?: string;
 }
 
+/** 单文件编辑组 DTO */
+interface FileEditsDto {
+	uri?: string;
+	edits?: TextEditDto[];
+}
+
+/** 资源操作 DTO */
+interface ResourceEditDto {
+	create?: string[];
+	rename?: Array<{ from?: string; to?: string }>;
+	delete?: string[];
+}
+
+/** 跨文件编辑 DTO（重命名 / 代码操作） */
+interface WorkspaceEditDto {
+	files?: FileEditsDto[];
+	resource?: ResourceEditDto;
+}
+
+/** 代码操作 DTO */
+interface CodeActionDto {
+	title?: string;
+	kind?: string;
+	isPreferred?: boolean;
+	edit?: WorkspaceEditDto;
+	command?: { title?: string; command?: string; arguments?: unknown[] };
+	disabledReason?: string;
+}
+
 /** 已注册 provider 句柄 */
 let registered: Monaco.IDisposable[] = [];
+
+/** 服务器命令执行动作 id（代码操作的命令型分支） */
+const EXECUTE_COMMAND_ID = 'yuna.lsp.executeCommand';
+
+/** 命令执行动作是否已注册（Monaco 命令注册无句柄，进程内只需一次） */
+let commandRegistered = false;
+
 
 /** 注册通用 LSP provider（幂等：重复调用仅更新同步上下文） */
 export function ensureLspProviders(options: LspProvidersOptions): void {
@@ -73,6 +109,38 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 	const { monaco } = options;
 	const toRange = (range: MonacoRangeDto): Monaco.Range =>
 		new monaco.Range(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+
+	/** 跨文件编辑 DTO → Monaco 工作区编辑（无有效内容返回 null） */
+	const toWorkspaceEdit = (dto: WorkspaceEditDto | undefined): Monaco.languages.WorkspaceEdit | null => {
+		const edits: Monaco.languages.IWorkspaceTextEdit[] = [];
+		for (const file of dto?.files ?? []) {
+			if (!file.uri) {
+				continue;
+			}
+			const resource = monaco.Uri.parse(file.uri);
+			for (const edit of file.edits ?? []) {
+				if (!edit.range) {
+					continue;
+				}
+				edits.push({ resource, versionId: undefined, textEdit: { range: toRange(edit.range), text: edit.newText ?? '' } });
+			}
+		}
+		const resource = dto?.resource;
+		const create = (resource?.create ?? []).map((uri) => ({ uri: monaco.Uri.parse(uri) }));
+		const rename = (resource?.rename ?? [])
+			.filter((item): item is { from: string; to: string } => Boolean(item.from && item.to))
+			.map((item) => ({ oldUri: monaco.Uri.parse(item.from), newUri: monaco.Uri.parse(item.to) }));
+		const remove = (resource?.delete ?? []).map((uri) => ({ uri: monaco.Uri.parse(uri) }));
+		if (edits.length === 0 && create.length === 0 && rename.length === 0 && remove.length === 0) {
+			return null;
+		}
+		return {
+			edits,
+			...(create.length > 0 ? { create } : {}),
+			...(rename.length > 0 ? { rename } : {}),
+			...(remove.length > 0 ? { delete: remove } : {}),
+		};
+	};
 
 	/** 查询补全并映射为 Monaco 建议 */
 	const provideCompletionItems: Monaco.languages.CompletionItemProvider['provideCompletionItems'] = async (
@@ -123,11 +191,11 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 		};
 	};
 
-	/** 查询位置类结果（定义 / 引用共用） */
+	/** 查询位置类结果（定义 / 类型定义 / 实现 / 引用共用） */
 	const queryLocations = async (
 		model: Monaco.editor.ITextModel,
 		position: Monaco.Position,
-		op: 'definition' | 'references'
+		op: 'definition' | 'typeDefinition' | 'implementation' | 'references'
 	): Promise<Monaco.languages.Location[] | null> => {
 		const target = modelTargetOf(model);
 		if (!target) {
@@ -146,6 +214,17 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 			.map((item) => ({ uri: monaco.Uri.parse(item.uri), range: toRange(item.range) }));
 		return mapped.length > 0 ? mapped : null;
 	};
+
+	// info 命令型代码操作经 nodeServer 转交服务器 executeCommand（Monaco 命令注册无句柄，进程内一次）
+	if (!commandRegistered) {
+		monaco.editor.registerCommand(
+			EXECUTE_COMMAND_ID,
+			(_accessor, relPath: string, rootKey: string, command: string, args: unknown[]) => {
+				void invokeGenericLsp({ op: 'executeCommand', relPath, rootKey, command, arguments: args });
+			}
+		);
+		commandRegistered = true;
+	}
 
 	registered.push(
 		monaco.languages.registerCompletionItemProvider('*', { provideCompletionItems }),
@@ -172,8 +251,82 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 		monaco.languages.registerDefinitionProvider('*', {
 			provideDefinition: (model, position) => queryLocations(model, position, 'definition'),
 		}),
+		monaco.languages.registerTypeDefinitionProvider('*', {
+			provideTypeDefinition: (model, position) => queryLocations(model, position, 'typeDefinition'),
+		}),
+		monaco.languages.registerImplementationProvider('*', {
+			provideImplementation: (model, position) => queryLocations(model, position, 'implementation'),
+		}),
 		monaco.languages.registerReferenceProvider('*', {
 			provideReferences: (model, position) => queryLocations(model, position, 'references'),
+		}),
+		monaco.languages.registerRenameProvider('*', {
+			provideRenameEdits: async (model, position, newName) => {
+				const target = modelTargetOf(model);
+				if (!target) {
+					return null;
+				}
+				const resp = await invokeGenericLsp({
+					op: 'rename',
+					relPath: target.rel,
+					line: position.lineNumber,
+					character: position.column,
+					newName,
+					rootKey: target.rootKey,
+				});
+				return toWorkspaceEdit(resp?.edit as WorkspaceEditDto | undefined);
+			},
+		}),
+		monaco.languages.registerCodeActionProvider('*', {
+			provideCodeActions: async (model, range, context) => {
+				const target = modelTargetOf(model);
+				if (!target) {
+					return null;
+				}
+				const resp = await invokeGenericLsp({
+					op: 'codeAction',
+					relPath: target.rel,
+					line: range.startLineNumber,
+					character: range.startColumn,
+					endLine: range.endLineNumber,
+					endCharacter: range.endColumn,
+					rootKey: target.rootKey,
+				});
+				const list = Array.isArray(resp?.actions) ? (resp.actions as CodeActionDto[]) : [];
+				// info 仅保留可执行载体（编辑或命令）；诊断上下文直接透传编辑器 markers
+				const actions: Monaco.languages.CodeAction[] = [];
+				for (const action of list) {
+					if (!action.title) {
+						continue;
+					}
+					const edit = toWorkspaceEdit(action.edit);
+					const command = action.command?.command
+						? {
+								id: EXECUTE_COMMAND_ID,
+								title: action.command.title ?? action.title,
+								arguments: [
+									target.rel,
+									target.rootKey ?? '',
+									action.command.command,
+									action.command.arguments ?? [],
+								],
+							}
+						: undefined;
+					if (!edit && !command) {
+						continue;
+					}
+					actions.push({
+						title: action.title,
+						...(action.kind ? { kind: action.kind } : {}),
+						...(action.isPreferred ? { isPreferred: true } : {}),
+						...(edit ? { edit } : {}),
+						...(command ? { command } : {}),
+						diagnostics: context.markers,
+						...(action.disabledReason ? { disabled: action.disabledReason } : {}),
+					});
+				}
+				return actions.length > 0 ? { actions, dispose: () => undefined } : null;
+			},
 		}),
 		monaco.languages.registerDocumentFormattingEditProvider('*', {
 			provideDocumentFormattingEdits: async (model) => {
@@ -181,7 +334,12 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 				if (!target) {
 					return null;
 				}
-				const resp = await invokeGenericLsp({ op: 'formatting', relPath: target.rel, rootKey: target.rootKey });
+				const resp = await invokeGenericLsp({
+					op: 'formatting',
+					relPath: target.rel,
+					rootKey: target.rootKey,
+					text: model.getValue(),
+				});
 				const edits = Array.isArray(resp?.edits) ? (resp.edits as TextEditDto[]) : [];
 				const mapped = edits
 					.filter((edit): edit is TextEditDto & { range: MonacoRangeDto } => Boolean(edit.range))
