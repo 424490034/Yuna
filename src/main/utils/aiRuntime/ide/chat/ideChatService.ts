@@ -386,6 +386,8 @@ import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUr
 import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
 // info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
 import { createXdevPermissionGate } from './ideXdevPermissionGateCore';
+// info 本地安全扫描工具：preflight/start/status/cancel/validate（复用 TaskCreate 子代理派发）
+import { createSecurityScanToolEntry } from './security/securityScanToolEntry';
 // info 设备元数据注入缝（只读提示解析；进程级一次）
 import { setReadOnlyHintResolver } from './ideXdevCore';
 // info conflict 历史分桶（会话结束联动清理）
@@ -14137,6 +14139,64 @@ export async function buildIdeToolSet(
         });
       },
     }), { loadMode: 'discoverable', approvalTier: resolveDebugDeviceApprovalTier });
+  }
+  // info 本地安全扫描：复用 TaskCreate 派发 security-reviewer，后台等待终态写入扫描库
+  // info 仅在派发通道存在时注册，避免暴露无法启动的孤儿工具
+  if (
+    workspaceRoot &&
+    typeof (set['TaskCreate'] as { execute?: unknown } | undefined)?.execute === 'function'
+  ) {
+    set['security_scan'] = createSecurityScanToolEntry({
+      workspaceRoot,
+      dispatchSubagent: async (request) => {
+        const taskCreate = set['TaskCreate'] as
+          | {
+              execute?: (
+                input: { prompt: string; subagentType?: string },
+                options: { toolCallId: string },
+              ) => Promise<string>;
+            }
+          | undefined;
+        if (typeof taskCreate?.execute !== 'function') {
+          return { ok: false, error: 'TaskCreate 工具不可用（缺少工作区或线程）' };
+        }
+        const reply = await taskCreate.execute(
+          { prompt: request.prompt, subagentType: request.subagentType },
+          { toolCallId: `security-scan-${Date.now()}` },
+        );
+        const taskId = /taskId=(ta-\d+)/.exec(reply)?.[1];
+        return reply.startsWith('error:') || !taskId
+          ? { ok: false, error: reply }
+          : { ok: true, taskId };
+      },
+      waitSubagent: async (taskId) => {
+        // info 30 分钟兜底：防子代理悬挂导致后台等待永不收敛
+        const deadline = Date.now() + 30 * 60_000;
+        for (;;) {
+          const status = getSubAgentTaskStatus(taskId);
+          if (status === 'completed') {
+            const view = getSubAgentSnapshotView(taskId);
+            return { status: 'completed', output: view?.lastResultSummary ?? '' };
+          }
+          if (status === 'failed') {
+            const view = getSubAgentSnapshotView(taskId);
+            return { status: 'failed', error: view?.lastError ?? '子代理执行失败' };
+          }
+          if (status === 'stopped') return { status: 'stopped' };
+          if (status === null) return { status: 'missing', error: '子代理任务已消失' };
+          if (Date.now() >= deadline) return { status: 'timeout', error: '子代理执行超时' };
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      },
+      stopSubagent: async (taskId) => {
+        const taskStop = set['TaskStop'] as
+          | { execute?: (input: { taskId: string }) => Promise<string> }
+          | undefined;
+        if (typeof taskStop?.execute !== 'function') return false;
+        const reply = await taskStop.execute({ taskId });
+        return reply.startsWith('ok:');
+      },
+    });
   }
   // info 收集工具显式声明档位（entry.loadMode；缺省由 essential 名单兜底）
   const declaredModes: Record<string, 'essential' | 'discoverable'> = {};
