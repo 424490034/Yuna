@@ -61,7 +61,7 @@ export function findSecurityScanOperationByScan(
 export function updateSecurityScanOperation(
 	operationId: string,
 	phase: SecurityScanOperationPhase,
-	extra?: Partial<Pick<SecurityScanOperationSnapshot, 'findingCount' | 'error' | 'taskId'>>,
+	extra?: Partial<Pick<SecurityScanOperationSnapshot, 'findingCount' | 'error' | 'taskId' | 'progress'>>,
 ): SecurityScanOperationSnapshot | null {
 	const current = operations.get(operationId);
 	if (!current) return null;
@@ -72,6 +72,7 @@ export function updateSecurityScanOperation(
 		...(extra?.findingCount !== undefined ? { findingCount: extra.findingCount } : {}),
 		...(extra?.taskId ? { taskId: extra.taskId } : {}),
 		...(extra?.error ? { error: extra.error } : {}),
+		...(extra?.progress ? { progress: extra.progress } : {}),
 	};
 	operations.set(operationId, updated);
 	return { ...updated };

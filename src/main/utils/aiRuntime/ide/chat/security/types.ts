@@ -12,6 +12,12 @@ import type {
 	SecurityScanRegistration,
 	SecurityScanStatus,
 } from '../ideSecurityScanStoreCore';
+import type {
+	SecurityScanProgress,
+	SecurityScanSubagentProgress,
+} from './progressTypes';
+
+export type { SecurityScanProgress, SecurityScanSubagentProgress } from './progressTypes';
 
 /** 本地安全扫描动作白名单 */
 export type SecurityScanAction = 'preflight' | 'start' | 'status' | 'cancel' | 'validate';
@@ -98,6 +104,8 @@ export interface SecurityScanOperationSnapshot {
 	findingCount: number;
 	/** 失败原因 */
 	error?: string;
+	/** 运行进度（运行中周期写入） */
+	progress?: SecurityScanProgress;
 }
 
 /** 发现摘要条目 */
@@ -116,6 +124,8 @@ export interface SecurityScanFindingSummary {
 export interface SecurityScanStatusSnapshot {
 	/** 运行快照（存在进程内记录时） */
 	operation?: SecurityScanOperationSnapshot;
+	/** 运行进度（存在运行记录时） */
+	progress?: SecurityScanProgress;
 	/** 扫描元数据 */
 	scan: {
 		id: string;
@@ -199,9 +209,10 @@ export type SecurityScanSubagentDispatcher = (
 	request: SecurityScanSubagentRequest,
 ) => Promise<SecurityScanSubagentDispatchResult>;
 
-/** 子代理等待函数 */
+/** 子代理等待函数（可选择上报运行中进度） */
 export type SecurityScanSubagentWaiter = (
 	taskId: string,
+	onProgress?: (progress: SecurityScanSubagentProgress) => void,
 ) => Promise<SecurityScanSubagentWaitResult>;
 
 /** 子代理停止函数 */
@@ -231,6 +242,8 @@ export interface SecurityScanToolDeps {
 	waitSubagent: SecurityScanSubagentWaiter;
 	/** 子代理停止 */
 	stopSubagent?: SecurityScanSubagentStopper;
+	/** 扫描总超时（毫秒；缺省 10 分钟） */
+	timeoutMs?: number;
 	/** 当前时间（测试注入） */
 	now?: () => Date;
 }

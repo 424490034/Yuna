@@ -7,6 +7,10 @@
  * - 正文支持 `$ARGUMENTS` 等宏占位，替换由轮次预处理负责；
  * - 同名先扫描到的目录优先，项目级优先于用户级。
  */
+import {
+	parseMarkdownFrontmatter,
+	stripMarkdownFrontmatter,
+} from './markdownFrontmatterCore';
 
 /** 磁盘命令目录（相对工作区根/用户主目录；顺序即优先级） */
 export const DISK_COMMAND_DIRS: readonly string[] = [
@@ -39,32 +43,23 @@ export interface CommandScanDeps {
   readFile: (fileAbs: string) => Promise<string>;
 }
 
-/** 解析命令 frontmatter（仅单行键值：name/description/invocation） */
+/** 解析命令 frontmatter（name/description/invocation，兼容 YAML 与 BOM） */
 export function parseCommandFrontmatter(content: string): {
   name?: string;
   description?: string;
   invocation?: string;
 } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  const out: { name?: string; description?: string; invocation?: string } = {};
-  if (!match) {
-    return out;
-  }
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
-        .trim()
-        .replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
+  const { meta } = parseMarkdownFrontmatter(content);
+  return {
+    ...(meta.name ? { name: meta.name } : {}),
+    ...(meta.description ? { description: meta.description } : {}),
+    ...(meta.invocation ? { invocation: meta.invocation } : {}),
+  };
 }
 
 /** 剥离命令 frontmatter 段 */
 export function stripCommandFrontmatter(content: string): string {
-  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(content);
-  return m ? content.slice(m[0].length) : content;
+  return stripMarkdownFrontmatter(content);
 }
 
 /** 扫描单个命令目录（缺失或读失败返回空数组） */
