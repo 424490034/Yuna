@@ -13,7 +13,8 @@ export type VoiceAnnounceCategory =
 	| 'subtask'
 	| 'longWork'
 	| 'milestone'
-	| 'interaction';
+	| 'interaction'
+	| 'download';
 
 /** 分类到设置字段映射 */
 export const VOICE_ANNOUNCE_FIELD: Record<VoiceAnnounceCategory, keyof PetSettings> = {
@@ -24,6 +25,7 @@ export const VOICE_ANNOUNCE_FIELD: Record<VoiceAnnounceCategory, keyof PetSettin
 	longWork: 'voiceAnnounceLongWork',
 	milestone: 'voiceAnnounceMilestone',
 	interaction: 'voiceAnnounceInteraction',
+	download: 'downloadNotice',
 };
 
 /**

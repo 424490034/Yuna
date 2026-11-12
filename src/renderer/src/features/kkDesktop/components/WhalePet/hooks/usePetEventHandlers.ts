@@ -8,6 +8,7 @@ import type {
   SubTaskSettledPayload,
   WorkLongPayload,
   WaitingInputPayload,
+  DownloadNoticePayload,
 } from './useIdeWorkEvents';
 import { formatDuration } from './useIdeWorkEvents';
 import type { WorkOutputBubbleState } from './useWorkOutputBubble';
@@ -62,6 +63,8 @@ export type PetEventHandlers = {
   handleWorkOutput: (text: string) => void;
   /** 本地提醒事件（'notice' 负载统一入口） */
   handleNotice: (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => void;
+  /** 下载通知（气泡 + 音效 + 语音） */
+  handleDownloadNotice: (payload: DownloadNoticePayload) => void;
   /** 番茄钟到点 */
   handlePomodoro: () => void;
   /** 深夜关怀到点 */
@@ -427,6 +430,31 @@ export const usePetEventHandlers = ({
     [animation, settingsRef, announce, workOutputActive],
   );
 
+  /** 下载通知：气泡展示完整内容，按结果播放音效并播报摘要 */
+  const handleDownloadNotice = useCallback(
+    (payload: DownloadNoticePayload) => {
+      const current = settingsRef.current;
+      if (!current?.enabled || !current.downloadNotice) {
+        return;
+      }
+      const bubbleText = payload.body
+        ? `${payload.title}\n${payload.body}`
+        : payload.title;
+      animation.showMessage(bubbleText);
+      const soundOptions = resolveSoundOptions(current);
+      if (payload.ok) {
+        playSuccess(soundOptions);
+      } else {
+        playFail(soundOptions);
+      }
+      announce({
+        category: 'download',
+        fallbackText: payload.speech || payload.title,
+      });
+    },
+    [animation, settingsRef, announce],
+  );
+
   /** 番茄钟到点（本地调度入口，复用统一提醒通道） */
   const handlePomodoro = useCallback(() => {
     handleNotice('pomodoro', pickPhrase(PET_PHRASES.pomodoro));
@@ -470,6 +498,7 @@ export const usePetEventHandlers = ({
     handleSubTaskSettled,
     handleWorkOutput,
     handleNotice,
+    handleDownloadNotice,
     handlePomodoro,
     handleNightCare,
     handleTheater,

@@ -29,6 +29,7 @@ const FALLBACK_SETTINGS: PetSettings = {
   workOutputBubble: true,
   subagentBubble: true,
   bubbleNotice: true,
+  downloadNotice: false,
   pomodoroEnabled: true,
   pomodoroMinutes: 25,
   nightCareEnabled: true,

@@ -34,6 +34,7 @@ export default async function startEngine({
 
   // 检查引擎是否已经在运行
   if (Aria2Application.isRunning()) {
+    Aria2Application.startDownloadNoticeService();
     const result: EngineInfo = {
       pid: Aria2Application.getPid()!,
       port: Aria2Application.getPort()!,
@@ -47,8 +48,11 @@ export default async function startEngine({
   const isReady = await Aria2Application.initEngineClientWhenReady();
 
   if (!isReady) {
-    throw new Error('Aria2 引擎启动失败，RPC 服务未就绪');
+    throw new Error('Aria2 引擎启动失败：RPC 连接未就绪');
   }
+
+  // 引擎就绪后恢复下载通知监听
+  Aria2Application.startDownloadNoticeService();
 
   const result: EngineInfo = {
     pid: Aria2Application.getPid()!,

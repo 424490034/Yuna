@@ -48,6 +48,14 @@ export type PetIdeEvent =
     }
   | { type: 'work-output'; threadId: string; text: string }
   | { type: 'notice'; kind: 'pomodoro' | 'night-care' | 'theater'; text: string }
+  | {
+      type: 'download-notice';
+      kind: 'task' | 'operation' | 'engine';
+      ok: boolean;
+      title: string;
+      body: string;
+      speech: string;
+    }
   | UsageReportPayload
   | {
       type: 'tool-event';
@@ -77,6 +85,20 @@ export type WorkEndResult = {
   threadId: string;
   /** 本轮 token 用量与费用（ide 用量统计未启用时为 null） */
   usage: ThreadUsageSummary | null;
+};
+
+/** 下载通知负载 */
+export type DownloadNoticePayload = {
+  /** 通知类别（task=任务状态；operation=用户操作；engine=引擎状态） */
+  kind: 'task' | 'operation' | 'engine';
+  /** 是否成功 */
+  ok: boolean;
+  /** 标题 */
+  title: string;
+  /** 详情 */
+  body: string;
+  /** 语音播报文本 */
+  speech: string;
 };
 
 /** 等待输入负载 */
@@ -131,6 +153,8 @@ export type IdeWorkEventCallbacks = {
   onWorkOutput: (text: string) => void;
   /** 本地提醒（番茄钟/深夜关怀/小剧场） */
   onNotice: (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => void;
+  /** 下载通知（任务/操作/引擎） */
+  onDownloadNotice?: (payload: DownloadNoticePayload) => void;
   /** 用量报表（📊 看板数据源） */
   onUsageReport: (report: UsageReportPayload) => void;
   /** 设置快照推送 */
@@ -232,6 +256,15 @@ export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
         break;
       case 'notice':
         callbacksRef.current.onNotice(event.kind, event.text);
+        break;
+      case 'download-notice':
+        callbacksRef.current.onDownloadNotice?.({
+          kind: event.kind,
+          ok: event.ok,
+          title: event.title,
+          body: event.body,
+          speech: event.speech,
+        });
         break;
       case 'usage-report':
         callbacksRef.current.onUsageReport(event);

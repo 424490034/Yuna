@@ -20,6 +20,10 @@ import {
   reduceTrackerString,
 } from './utils/tracker';
 import { AUTO_SYNC_TRACKER_INTERVAL, PROXY_SCOPES } from './shared/constants';
+import {
+  initDownloadNoticeService,
+  stopDownloadNoticeService,
+} from './notice/aria2NoticeRuntime';
 
 // 错误类型定义
 type ErrorType = {
@@ -128,6 +132,8 @@ class Aria2ApplicationClass {
       this.startTrackerAutoSync();
       // 引擎客户端建立后，开启系统代理动态监控
       this.startProxyMonitor();
+      // 引擎客户端建立后，开启全局下载通知监听
+      this.startDownloadNoticeService();
     });
 
     // 步骤6：启动电源管理 - 防止系统休眠
@@ -474,6 +480,8 @@ class Aria2ApplicationClass {
       this.engine?.stop();
       await waitForClose;
     } finally {
+      // 关闭全局下载通知监听
+      stopDownloadNoticeService();
       this.clearEngineClient();
       // 关闭Tracker自动同步
       this.stopTrackerAutoSync();
@@ -574,6 +582,8 @@ class Aria2ApplicationClass {
     if (ready) {
       // 引擎重启后恢复系统代理监控
       this.startProxyMonitor();
+      // 引擎重启后恢复下载通知监听
+      this.startDownloadNoticeService();
     }
   }
 
@@ -929,6 +939,21 @@ class Aria2ApplicationClass {
       this.proxyMonitorTimer = undefined;
       aria2Logger.info('[Yuna-Aria2] system proxy monitor stopped');
     }
+  }
+
+  /** 启动全局下载通知监听 */
+  startDownloadNoticeService(): void {
+    if (!this.engineClient) {
+      return;
+    }
+    initDownloadNoticeService({
+      getEngineClient: () => this.engineClient,
+    });
+  }
+
+  /** 停止全局下载通知监听（引擎由外部直接关闭时调用） */
+  stopDownloadNotice(): void {
+    stopDownloadNoticeService();
   }
 
   /**

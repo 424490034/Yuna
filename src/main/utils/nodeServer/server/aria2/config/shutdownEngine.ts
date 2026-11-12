@@ -24,6 +24,7 @@ export default async function shutdownEngine(
   
   // 关闭引擎
   const result = await Aria2Application.engineClient.shutdown();
+  Aria2Application.stopDownloadNotice();
   
   aria2Logger.info('[Aria2-Server] 关闭引擎成功');
   
