@@ -38689,6 +38689,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-agent-structured-key {
   color: var(--void-fg-2);
   font-size: var(--void-font-size-xs);
+}
 .ref-user-input-field-help {
 	margin: 4px 0 0;
 	font-size: 12px;
