@@ -656,6 +656,7 @@ export class IdeSecurityUrlHandler implements ProtocolHandler {
 						...(meta.coverage ? { coverage: meta.coverage } : {}),
 						...(meta.provenance ? { provenance: meta.provenance } : {}),
 						...(bundle?.report !== undefined ? { report: bundle.report } : {}),
+						...(bundle?.sarif !== undefined ? { sarif: bundle.sarif } : {}),
 					});
 				}
 			} catch {

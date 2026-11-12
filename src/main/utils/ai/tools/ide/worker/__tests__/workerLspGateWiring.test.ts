@@ -37,6 +37,21 @@ jest.mock(
 );
 
 jest.mock(
+  '@oh-my-pi/pi-coding-agent/async',
+  () => ({
+    AsyncJobManager: class {
+      registerDeliverySink() {
+        return () => undefined;
+      }
+      async dispose() {
+        return true;
+      }
+    },
+  }),
+  { virtual: true },
+);
+
+jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser',
   () => ({
     createBrowserPrelude: () => ({

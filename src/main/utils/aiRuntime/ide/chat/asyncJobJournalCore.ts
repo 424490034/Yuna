@@ -18,8 +18,8 @@ export interface AsyncJobJournalRecord {
   id: string;
   /** 归属线程 */
   threadId: string;
-  /** 任务类型 */
-  type: 'bash';
+  /** 任务类型（bash 命令 / eval 内核执行） */
+  type: 'bash' | 'eval';
   /** 任务标签 */
   label: string;
   /** 原轮模型 id */
@@ -72,7 +72,8 @@ export interface AsyncJobJournal {
   start(input: {
     id: string;
     threadId: string;
-    type: 'bash';
+    /** 任务类型（bash 命令 / eval 内核执行） */
+    type: 'bash' | 'eval';
     label: string;
     modelId?: string;
     createdAt: number;

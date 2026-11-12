@@ -46,6 +46,7 @@ export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerH
   return startRelayServer({
     port: RELAY_PORT,
     group: { title: 'Yuna', color: 'cyan' },
-    extensionDir: path.join(os.tmpdir(), 'yuna-browser-relay-updater'),
+    // info 扩展自更新目录：优先用户数据目录（与已装扩展同源），缺省回落临时目录
+    extensionDir: path.join(process.env.YUNA_USER_DATA_DIR ?? os.tmpdir(), 'yuna-browser-relay-updater'),
   });
 }

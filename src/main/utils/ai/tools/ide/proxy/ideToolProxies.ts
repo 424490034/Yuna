@@ -147,6 +147,23 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
   // info 写类与命令执行类工具统一走危险 + 强审批（bash 可产生任意副作用，须用户审批兜底）
   const isMutating =
     tool === 'write' || tool === 'edit' || tool === 'ast_edit' || tool === 'bash';
+  // info eval（统一执行内核）可执行任意代码：按危险工具处理并强制审批
+  if (tool === 'eval') {
+    return {
+      name: entry.name,
+      description: entry.description,
+      parameters: entry.parameters,
+      category: 'runtime',
+      dangerous: true,
+      forceApproval: true,
+      readOnly: false,
+      // info 超时由工具自身 timeout 参数控制，RPC 层保持与其余工具一致
+      timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
+      toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
+      execute: (params) => executeIdeToolProxy(client, tool, params),
+      executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
+    };
+  }
   // info debug（DAP）按 action 分级审批：只读观察免审批、执行类强审批（其余工具保持 tool 级逻辑不变）
   if (tool === 'debug') {
     return {
@@ -181,7 +198,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
 }
 
 /**
- * 代理层排除集：内核 LSP 工具不在代理层产出（经 ideChatService 注册面提供审批分级与
+ * 代理层排除集：仅内核 LSP 工具不在代理层产出（经 ideChatService 注册面提供审批分级与
  * worker 转发；协议白名单保留 lsp 供 call 帧校验）。
  */
 const PROXY_EXCLUDED_TOOLS: readonly string[] = ['lsp'];

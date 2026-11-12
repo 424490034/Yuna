@@ -8712,10 +8712,6 @@ function AppMainWorkspaceInner() {
     if (!fp || !tab) {
       return undefined;
     }
-    // 仅 TS/JS 文件（documentSymbol 通道仅覆盖 TS 语言服务）
-    if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(fp)) {
-      return undefined;
-    }
     const rootKey = tab.rootKey ?? '';
     const cacheKey = `${rootKey}:${fp}`;
     // 已有缓存：不重复拉取（文件内容变更场景靠编辑器保存链路失效，一期接受滞后）

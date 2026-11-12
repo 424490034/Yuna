@@ -386,6 +386,8 @@ import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUr
 import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
 // info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
 import { createXdevPermissionGate } from './ideXdevPermissionGateCore';
+// info 本地安全扫描工具：preflight/start/status/cancel/validate（复用 TaskCreate 子代理派发）
+import { createSecurityScanToolEntry } from './security/securityScanToolEntry';
 // info 设备元数据注入缝（只读提示解析；进程级一次）
 import { setReadOnlyHintResolver } from './ideXdevCore';
 // info conflict 历史分桶（会话结束联动清理）
@@ -443,6 +445,8 @@ import {
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
+// info worker 后台作业结果投递（async-result 帧 → 会话消息流）
+import { deliverKernelAsyncResult } from './ideKernelAsyncResult';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -520,6 +524,13 @@ import {
   requestRewind,
   settleInTurnRewind,
 } from './rewindHost';
+// info 会话笔记与新上下文段宿主桥接（工具层不直连存储 RPC）
+import {
+  formatContextNotesRead,
+  readContextNotesViaHost,
+  requestNewContextViaHost,
+  writeContextNotesViaHost,
+} from './contextNotesHost';
 // info 上下文检查点状态（checkpoint 开启 / rewind 清理）
 import { beginCheckpoint, getActiveCheckpoint } from './checkpointStateStore';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
@@ -10710,6 +10721,60 @@ export async function buildIdeToolSet(
           return `ok: rewound\n${result.report ?? ''}`;
         },
       });
+      // info 分支级实验笔记本：读取/整段替换当前上下文段的持久笔记（主线可用，子代理不写父会话）
+      if (!interaction.subagent) {
+        set['context_notes'] = declareToolTiers(aiTool({
+          ...toolDefs.get('context_notes', () => ({
+            description:
+              '读取或整段替换当前会话分支的实验笔记本。省略 text 表示读取最新笔记；' +
+              '传入 text 表示整段替换；传入空字符串表示清空。笔记上限 16 KiB（UTF-8），' +
+              '切换上下文段后旧段笔记仍可读取，用于跨段保留任务状态、决策、改动文件、证据、阻塞项与下一步。',
+            inputSchema: z.object({
+              text: z
+                .string()
+                .optional()
+                .describe('整段替换的笔记正文；省略表示读取；空字符串表示清空'),
+            }),
+          })),
+          execute: async (input: { text?: string }): Promise<string> => {
+            // info 省略 text 走读取；显式字符串（含空串）走整段替换
+            if (typeof input.text === 'string') {
+              const write = await writeContextNotesViaHost(interaction.threadId, input.text);
+              if (!write.ok) {
+                return `error: ${write.error ?? 'context-notes-write-failed'}`;
+              }
+              const bytes = Buffer.byteLength(input.text, 'utf8');
+              return `ok: 上下文笔记已保存（${bytes} 字节，段 ${write.segmentId ?? 'root'}）`;
+            }
+            const read = await readContextNotesViaHost(interaction.threadId);
+            return formatContextNotesRead(read);
+          },
+        }), {
+          loadMode: 'essential',
+          // info 只读免审；带 text 即写笔记，按写档送审
+          approvalTier: (args) => (typeof args.text === 'string' ? 'write' : 'read'),
+        });
+        // info 新上下文段：轮末切段，后续轮次从新段开始，旧段归档为可检索笔记
+        set['new_context'] = declareToolTiers(aiTool({
+          ...toolDefs.get('new_context', () => ({
+            description:
+              '请求在当前轮结束后开启新的上下文段。调用前应先用 context_notes 整理出可长期保留的' +
+              '任务状态与下一步；旧段消息会归档为可检索摘要，后续轮次只从新段继续。无参数。',
+            inputSchema: z.object({}),
+          })),
+          execute: async (): Promise<string> => {
+            const result = await requestNewContextViaHost(interaction.threadId);
+            if (!result.ok) {
+              return `error: ${result.error ?? 'new-context-unavailable'}`;
+            }
+            return 'ok: 新上下文段已受理，将在当前轮结束后生效；旧段笔记与原文仍可检索。';
+          },
+        }), {
+          loadMode: 'essential',
+          // info 切段属于会话状态变更，按写档送审
+          approvalTier: () => 'write',
+        });
+      }
     }
     // info 过程/结果阶段边界标记工具：模型在结束探索、开始输出最终答案前调用一次，
     // info 渲染层把它解析为 outcome_marker，其后的内容（总结 markdown/编辑/命令）移出 preflight 壳
@@ -14111,6 +14176,64 @@ export async function buildIdeToolSet(
       },
     }), { loadMode: 'discoverable', approvalTier: resolveDebugDeviceApprovalTier });
   }
+  // info 本地安全扫描：复用 TaskCreate 派发 security-reviewer，后台等待终态写入扫描库
+  // info 仅在派发通道存在时注册，避免暴露无法启动的孤儿工具
+  if (
+    workspaceRoot &&
+    typeof (set['TaskCreate'] as { execute?: unknown } | undefined)?.execute === 'function'
+  ) {
+    set['security_scan'] = createSecurityScanToolEntry({
+      workspaceRoot,
+      dispatchSubagent: async (request) => {
+        const taskCreate = set['TaskCreate'] as
+          | {
+              execute?: (
+                input: { prompt: string; subagentType?: string },
+                options: { toolCallId: string },
+              ) => Promise<string>;
+            }
+          | undefined;
+        if (typeof taskCreate?.execute !== 'function') {
+          return { ok: false, error: 'TaskCreate 工具不可用（缺少工作区或线程）' };
+        }
+        const reply = await taskCreate.execute(
+          { prompt: request.prompt, subagentType: request.subagentType },
+          { toolCallId: `security-scan-${Date.now()}` },
+        );
+        const taskId = /taskId=(ta-\d+)/.exec(reply)?.[1];
+        return reply.startsWith('error:') || !taskId
+          ? { ok: false, error: reply }
+          : { ok: true, taskId };
+      },
+      waitSubagent: async (taskId) => {
+        // info 30 分钟兜底：防子代理悬挂导致后台等待永不收敛
+        const deadline = Date.now() + 30 * 60_000;
+        for (;;) {
+          const status = getSubAgentTaskStatus(taskId);
+          if (status === 'completed') {
+            const view = getSubAgentSnapshotView(taskId);
+            return { status: 'completed', output: view?.lastResultSummary ?? '' };
+          }
+          if (status === 'failed') {
+            const view = getSubAgentSnapshotView(taskId);
+            return { status: 'failed', error: view?.lastError ?? '子代理执行失败' };
+          }
+          if (status === 'stopped') return { status: 'stopped' };
+          if (status === null) return { status: 'missing', error: '子代理任务已消失' };
+          if (Date.now() >= deadline) return { status: 'timeout', error: '子代理执行超时' };
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      },
+      stopSubagent: async (taskId) => {
+        const taskStop = set['TaskStop'] as
+          | { execute?: (input: { taskId: string }) => Promise<string> }
+          | undefined;
+        if (typeof taskStop?.execute !== 'function') return false;
+        const reply = await taskStop.execute({ taskId });
+        return reply.startsWith('ok:');
+      },
+    });
+  }
   // info 收集工具显式声明档位（entry.loadMode；缺省由 essential 名单兜底）
   const declaredModes: Record<string, 'essential' | 'discoverable'> = {};
   for (const [name, entry] of Object.entries(set)) {
@@ -14406,6 +14529,22 @@ function ensureKernelLspEventWired(): void {
         errored: entry.errored ?? false,
       },
     ]);
+  });
+}
+
+/** 内核后台作业结果订阅是否已挂接（进程级一次性） */
+let kernelAsyncResultWired = false;
+
+/** 挂接 worker 后台作业结果订阅（async-result 帧 → 按会话键投递到会话消息流；幂等） */
+function ensureKernelAsyncResultWired(): void {
+  if (kernelAsyncResultWired) {
+    return;
+  }
+  kernelAsyncResultWired = true;
+  getIdeToolWorkerClient().onAsyncResult((frame) => {
+    void deliverKernelAsyncResult(frame).catch((error: unknown) => {
+      aiLogger.warn(`[ide-agent] 后台作业结果投递失败: ${String(error)}`);
+    });
   });
 }
 
@@ -17801,6 +17940,8 @@ export async function runIdeChatTurn(
 
   // info 内核 LSP 事件订阅（进程级一次性；deferred-diagnostics → 线程缓冲供本轮/后续轮注入）
   ensureKernelLspEventWired();
+  // info 内核后台作业结果订阅（进程级一次性；async-result → 会话消息流）
+  ensureKernelAsyncResultWired();
 
   // info 内核 LSP 预热（lazy=false 时轮次兜底；幂等由内核侧 warmup 单飞保证，失败静默）
   if (workspaceRoot) {

@@ -19,6 +19,7 @@ import { createBrowserCapabilityTool } from './browserCapabilityTool';
 import { createCapabilitySession } from './capabilitySession';
 import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
+import { createEvalAsyncJobRuntime, createEvalSessionShim } from './evalAsyncJobRuntime';
 import { createFrameHandlers } from './ideToolWorkerFrames';
 import {
   createLspCapability,
@@ -55,7 +56,8 @@ export function createWorkerRuntime(
 ): WorkerRuntime {
   /** 内核 LSP 能力域（管理操作/共享开关/事件回推） */
   const lspCapability = createLspCapability({ send, getOverrides: getLspOverrides });
-
+  /** eval 后台作业运行时（会话级管理器 + 结算结果回推帧） */
+  const evalJobs = createEvalAsyncJobRuntime(send);
   /** 会话表（Map 插入序即 LRU 序） */
   const sessions = new Map<string, WorkerSession>();
 
@@ -135,6 +137,7 @@ export function createWorkerRuntime(
       capabilityTools: new Map(),
       pendingQueue: new PendingPreviewQueue(),
       session: {
+        ...createEvalSessionShim(sessionKey, evalJobs),
         cwd,
         hasUI: false,
         // info 暂存预览队列：ast_edit 等工具注册待应用动作，xd://resolve/reject 经帧消费
@@ -144,6 +147,7 @@ export function createWorkerRuntime(
         getSessionFile: () => null,
         getSessionSpawns: () => null,
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
+        // info eval 每调用模型开关 task.perCallModel 上游默认 off，未启用时不读取 session.modelRegistry
         settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
         enableLsp: isYunaLspEnabled(getLspOverrides()),
@@ -173,6 +177,7 @@ export function createWorkerRuntime(
       if (oldest) {
         releaseCapabilityResources(oldest);
       }
+      evalJobs.release(oldestKey);
       sessions.delete(oldestKey);
     }
     return created;
@@ -223,6 +228,7 @@ export function createWorkerRuntime(
     if (entry) {
       releaseCapabilityResources(entry);
     }
+    evalJobs.release(sessionKey);
     sessions.delete(sessionKey);
   };
 

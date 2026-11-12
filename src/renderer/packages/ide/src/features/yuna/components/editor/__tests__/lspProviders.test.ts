@@ -20,7 +20,11 @@ function createHarness() {
 		registerCompletionItemProvider: jest.fn(() => fakeDisposable()),
 		registerHoverProvider: jest.fn(() => fakeDisposable()),
 		registerDefinitionProvider: jest.fn(() => fakeDisposable()),
+		registerTypeDefinitionProvider: jest.fn(() => fakeDisposable()),
+		registerImplementationProvider: jest.fn(() => fakeDisposable()),
 		registerReferenceProvider: jest.fn(() => fakeDisposable()),
+		registerRenameProvider: jest.fn(() => fakeDisposable()),
+		registerCodeActionProvider: jest.fn(() => fakeDisposable()),
 		registerDocumentFormattingEditProvider: jest.fn(() => fakeDisposable()),
 		CompletionItemKind: { Text: 1 },
 	};
@@ -40,6 +44,7 @@ function createHarness() {
 			onWillDisposeModel: jest.fn(() => fakeDisposable()),
 			getModels: jest.fn(() => []),
 			setModelMarkers: jest.fn(),
+			registerCommand: jest.fn(),
 		},
 		languages,
 		MarkerSeverity: { Error: 8, Warning: 4, Info: 2 },
@@ -78,7 +83,7 @@ describe('ensureLspProviders 注册', () => {
 		disposeLspProviders();
 	});
 
-	it('注册五个 provider 且重复调用幂等', () => {
+	it('注册九个 provider 且重复调用幂等', () => {
 		const harness = createHarness();
 		const options = buildOptions(harness);
 		ensureLspProviders(options);
@@ -87,7 +92,11 @@ describe('ensureLspProviders 注册', () => {
 			harness.languages.registerCompletionItemProvider,
 			harness.languages.registerHoverProvider,
 			harness.languages.registerDefinitionProvider,
+			harness.languages.registerTypeDefinitionProvider,
+			harness.languages.registerImplementationProvider,
 			harness.languages.registerReferenceProvider,
+			harness.languages.registerRenameProvider,
+			harness.languages.registerCodeActionProvider,
 			harness.languages.registerDocumentFormattingEditProvider,
 		]) {
 			expect(register).toHaveBeenCalledTimes(1);
@@ -96,20 +105,17 @@ describe('ensureLspProviders 注册', () => {
 
 	it('dispose 释放全部 provider 句柄', () => {
 		const harness = createHarness();
-		const disposables = [
-			fakeDisposable(),
-			fakeDisposable(),
-			fakeDisposable(),
-			fakeDisposable(),
-			fakeDisposable(),
-		];
-		harness.languages.registerCompletionItemProvider.mockReturnValue(disposables[0]!);
-		harness.languages.registerHoverProvider.mockReturnValue(disposables[1]!);
-		harness.languages.registerDefinitionProvider.mockReturnValue(disposables[2]!);
-		harness.languages.registerReferenceProvider.mockReturnValue(disposables[3]!);
-		harness.languages.registerDocumentFormattingEditProvider.mockReturnValue(disposables[4]!);
+		const disposables: Array<{ dispose: jest.Mock }> = [];
+		for (const register of Object.values(harness.languages)) {
+			if (typeof register === 'function' && 'mockReturnValue' in register) {
+				const disposable = fakeDisposable();
+				disposables.push(disposable);
+				(register as jest.Mock).mockReturnValue(disposable);
+			}
+		}
 		ensureLspProviders(buildOptions(harness));
 		disposeLspProviders();
+		expect(disposables).toHaveLength(9);
 		disposables.forEach((d) => expect(d.dispose).toHaveBeenCalled());
 	});
 });
@@ -195,6 +201,41 @@ describe('provider 让位与降级', () => {
 		) => Promise<{ incomplete?: boolean } | null>;
 		const result = await provide(fakeModel('python'), { lineNumber: 1, column: 1 } as Monaco.Position);
 		expect(result?.incomplete).toBe(false);
+	});
+
+	it('重命名 provider 把跨文件编辑映射为 Monaco 工作区编辑', async () => {
+		const harness = createHarness();
+		harness.invoke.mockResolvedValue({
+			ok: true,
+			edit: {
+				files: [
+					{
+						uri: 'file:///d%3A/ws/a.py',
+						edits: [
+							{
+								range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 },
+								newText: 'b',
+							},
+						],
+					},
+				],
+				resource: { create: [], rename: [], delete: [] },
+			},
+		});
+		ensureLspProviders(buildOptions(harness));
+		const provider = providerOf(harness.languages.registerRenameProvider);
+		const provide = provider.provideRenameEdits as (
+			m: Monaco.editor.ITextModel,
+			p: Monaco.Position,
+			newName: string
+		) => Promise<{ edits: Array<{ textEdit: { text: string } }> } | null>;
+		const result = await provide(fakeModel('python'), { lineNumber: 1, column: 1 } as Monaco.Position, 'b');
+		expect(harness.invoke).toHaveBeenCalledWith(
+			'workspace:lsp:generic',
+			expect.objectContaining({ op: 'rename', newName: 'b' })
+		);
+		expect(result?.edits).toHaveLength(1);
+		expect(result?.edits[0]?.textEdit.text).toBe('b');
 	});
 
 	it('格式化 provider 无编辑时返回 null', async () => {

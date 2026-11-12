@@ -39,6 +39,14 @@ declare module '@oh-my-pi/pi-coding-agent' {
     getActiveModelString?(): string | undefined;
     /** 活跃模型提示（描述密度 editPromptVariant；未提供时 IDE 回退 full 描述） */
     getActiveModel?(): { editPromptVariant?: 'full' | 'compact' } | undefined;
+    /** 后台作业管理器（eval 自动转后台与结果回推依赖；缺省时 eval 仅前台执行） */
+    asyncJobManager?: import('@oh-my-pi/pi-coding-agent/async').AsyncJobManager;
+    /** 代理标识（后台作业归属键） */
+    getAgentId?(): string | undefined;
+    /** eval 执行会话标识（跨调用保留内核状态） */
+    getEvalSessionId?(): string | null;
+    /** eval 内核归属标识（会话级内核清理） */
+    getEvalKernelOwnerId?(): string | null;
   }
 
   /** 内置工具工厂表（官方注释明确支持外部直调 BUILTIN_TOOLS.read(session)） */
@@ -55,6 +63,52 @@ declare module '@oh-my-pi/pi-coding-agent' {
 
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
+}
+
+// info 后台作业管理器声明（worker 侧经 '@oh-my-pi/pi-coding-agent/async' 使用）
+declare module '@oh-my-pi/pi-coding-agent/async' {
+  /** 后台作业状态 */
+  export type AsyncJobStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+  /** 后台作业快照（worker 结果回推所需最小面） */
+  export interface AsyncJob {
+    /** 作业 id */
+    id: string;
+    /** 作业类型 */
+    type: string;
+    /** 结算状态 */
+    status: AsyncJobStatus;
+    /** 开始时间 */
+    startTime: number;
+    /** 作业标签 */
+    label: string;
+  }
+
+  /** 作业结算投递回调 */
+  export type AsyncJobDeliverySink = (
+    jobId: string,
+    text: string,
+    job?: AsyncJob,
+  ) => void | Promise<void>;
+
+  /** 管理器构造选项（worker 仅使用默认保留与并发策略） */
+  export interface AsyncJobManagerOptions {
+    /** 无归属作业的结算投递回调 */
+    onJobComplete?: AsyncJobDeliverySink;
+    /** 运行中作业上限 */
+    maxRunningJobs?: number | (() => number);
+    /** 结算后作业行保留时长 */
+    retentionMs?: number;
+  }
+
+  /** 后台作业管理器（注册/结算/投递/释放） */
+  export class AsyncJobManager {
+    constructor(options?: AsyncJobManagerOptions);
+    /** 按归属注册结算投递 sink；返回注销函数 */
+    registerDeliverySink(ownerId: string, sink: AsyncJobDeliverySink): () => void;
+    /** 关停并清理全部作业 */
+    dispose(options?: { timeoutMs?: number }): Promise<boolean>;
+  }
 }
 
 // info LSP 内核声明（omp lsp 子系统依赖集成；worker 侧经 '@oh-my-pi/pi-coding-agent/lsp' 使用）
@@ -116,9 +170,26 @@ declare module '@oh-my-pi/pi-coding-agent/lsp' {
 
   /** 查询当前存活 LSP 客户端状态 */
   export function getLspStatus(): IdeLspServerStatusLite[];
+}
 
-  /** 启用/禁用共享 LSP（mux 客户端路径；须在首次 getOrCreateClient 前调用） */
-  export function setSharedLspEnabled(enabled: boolean): void;
+// info 内核 LSP 客户端生命周期声明（关停/替换/失败负缓存与共享 mux 持有语义）
+declare module '@oh-my-pi/pi-coding-agent/lsp/client' {
+  /** 共享 mux 持有句柄（持有栈语义：后持有者生效，释放后回退上一持有者） */
+  export interface IdeSharedLspHold {
+    /** 跟随设置变化调整共享开关 */
+    set(enabled: boolean): void;
+    /** 释放持有（回退上一持有者；无持有者时关闭共享） */
+    release(): void;
+  }
+
+  /** 是否启用共享 LSP（取持有栈顶；空栈为关闭） */
+  export function isSharedLspEnabled(): boolean;
+
+  /** 持有共享 LSP 模式（冷启动时生效；句柄需在会话结束时释放） */
+  export function holdSharedLsp(enabled: boolean): IdeSharedLspHold;
+
+  /** 订阅共享 LSP 模式变化（返回取消订阅） */
+  export function onSharedLspChange(listener: (enabled: boolean) => void): () => void;
 
   /** 关停全部 LSP 客户端（worker 退出清理） */
   export function shutdownAll(): Promise<void>;
@@ -173,17 +244,6 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
   /** 延迟诊断等待预算（max(12s, requestTimeout*1000)；冷启动慢服务器晚到而非丢弃） */
   export function deferredDiagnosticsWaitMs(requestTimeoutSec: number | undefined): number;
 
-  /** 会话级诊断账本（按文件记录已见诊断身份；reduce 只返回新增） */
-  export class DiagnosticsLedger {
-    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
-    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
-      server?: string;
-      messages: string[];
-      summary: string;
-      errored: boolean;
-    };
-  }
-
   /** 单文件诊断采集（内联等待预算内返回；无服务器时 undefined） */
   export function getDiagnosticsForFile(
     absolutePath: string,
@@ -208,6 +268,20 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
     servers: Array<[string, unknown]>,
     signal?: AbortSignal,
   ): Promise<{ content: string; failed: boolean; unsupported: boolean; formatter?: string }>;
+}
+
+// info 会话级诊断账本声明（按文件折叠已展示诊断，只回传新增）
+declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger' {
+  /** 会话级诊断账本（按文件记录已见诊断身份） */
+  export class DiagnosticsLedger {
+    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
+    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
+      server?: string;
+      messages: string[];
+      summary: string;
+      errored: boolean;
+    };
+  }
 }
 
 // info 外置浏览器宿主能力声明（独立 Chromium 实例；上游为宿主动作桥，非语言内核）
