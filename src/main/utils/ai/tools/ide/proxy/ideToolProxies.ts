@@ -183,8 +183,10 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
 /**
  * 代理层排除集：内核 LSP 工具不在代理层产出（经 ideChatService 注册面提供审批分级与
  * worker 转发；协议白名单保留 lsp 供 call 帧校验）。
+ * eval 同样保留在协议白名单供 call/describe 帧校验，但不产出代理条目：
+ * 静态目录暂无 eval 的描述与参数条目，直接产出会在代理构建期 fail-loud。
  */
-const PROXY_EXCLUDED_TOOLS: readonly string[] = ['lsp'];
+const PROXY_EXCLUDED_TOOLS: readonly string[] = ['lsp', 'eval'];
 
 /** 创建 IDE 代理工具集（文件套件 + 扩展 ast_grep/bash/think + DAP debug，顺序与协议白名单一致） */
 export function createIdeToolProxies(options?: { client?: IdeToolWorkerClient }): AnyAgentTool[] {

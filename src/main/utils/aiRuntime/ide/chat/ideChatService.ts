@@ -443,6 +443,8 @@ import {
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
+// info worker 后台作业结果投递（async-result 帧 → 会话消息流）
+import { deliverKernelAsyncResult } from './ideKernelAsyncResult';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -14373,6 +14375,22 @@ function ensureKernelLspEventWired(): void {
   });
 }
 
+/** 内核后台作业结果订阅是否已挂接（进程级一次性） */
+let kernelAsyncResultWired = false;
+
+/** 挂接 worker 后台作业结果订阅（async-result 帧 → 按会话键投递到会话消息流；幂等） */
+function ensureKernelAsyncResultWired(): void {
+  if (kernelAsyncResultWired) {
+    return;
+  }
+  kernelAsyncResultWired = true;
+  getIdeToolWorkerClient().onAsyncResult((frame) => {
+    void deliverKernelAsyncResult(frame).catch((error: unknown) => {
+      aiLogger.warn(`[ide-agent] 后台作业结果投递失败: ${String(error)}`);
+    });
+  });
+}
+
 /** 清理线程内核 LSP 延迟诊断缓冲（会话中止/删除时调用） */
 export function resetThreadKernelDiagnostics(threadId: string): void {
   clearKernelDeferredDiagnostics(threadId);
@@ -17777,6 +17795,8 @@ export async function runIdeChatTurn(
 
   // info 内核 LSP 事件订阅（进程级一次性；deferred-diagnostics → 线程缓冲供本轮/后续轮注入）
   ensureKernelLspEventWired();
+  // info 内核后台作业结果订阅（进程级一次性；async-result → 会话消息流）
+  ensureKernelAsyncResultWired();
 
   // info 内核 LSP 预热（lazy=false 时轮次兜底；幂等由内核侧 warmup 单飞保证，失败静默）
   if (workspaceRoot) {

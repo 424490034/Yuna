@@ -22,6 +22,7 @@ import {
   encodeOmpFrame,
   isWorkerToMainFrame,
   IdeToolJsonlParser,
+  type IdeAsyncResultFrame,
   type IdeLspEventFrame,
   type IdeLspManageOp,
   type IdeSnapcompactFrame,
@@ -97,6 +98,8 @@ export class IdeToolWorkerClient {
   private readonly options: IdeToolWorkerClientOptions;
   /** 内核 LSP 事件监听器（lsp-event 帧广播；返回退订函数） */
   private readonly lspEventListeners = new Set<(frame: IdeLspEventFrame) => void>();
+  /** 后台作业结果监听器（async-result 帧广播；返回退订函数） */
+  private readonly asyncResultListeners = new Set<(frame: IdeAsyncResultFrame) => void>();
 
   constructor(options: IdeToolWorkerClientOptions = {}) {
     this.options = options;
@@ -268,6 +271,14 @@ export class IdeToolWorkerClient {
     };
   }
 
+  /** 订阅后台作业结果（async-result 帧广播）；返回退订函数 */
+  onAsyncResult(listener: (frame: IdeAsyncResultFrame) => void): () => void {
+    this.asyncResultListeners.add(listener);
+    return () => {
+      this.asyncResultListeners.delete(listener);
+    };
+  }
+
   /** 停止 worker（进行中请求经 exit 收口拒绝） */
   shutdown(): void {
     this.child?.kill();
@@ -363,6 +374,16 @@ export class IdeToolWorkerClient {
             listener(frame);
           } catch (error) {
             this.log('warn', `LSP 事件监听器异常: ${String(error)}`);
+          }
+        }
+        break;
+      case 'async-result':
+        // info 后台作业结果帧不关联请求，广播给全部监听器（监听器异常不阻断分发）
+        for (const listener of [...this.asyncResultListeners]) {
+          try {
+            listener(frame);
+          } catch (error) {
+            this.log('warn', `后台作业结果监听器异常: ${String(error)}`);
           }
         }
         break;

@@ -39,6 +39,14 @@ declare module '@oh-my-pi/pi-coding-agent' {
     getActiveModelString?(): string | undefined;
     /** 活跃模型提示（描述密度 editPromptVariant；未提供时 IDE 回退 full 描述） */
     getActiveModel?(): { editPromptVariant?: 'full' | 'compact' } | undefined;
+    /** 后台作业管理器（eval 自动转后台与结果回推依赖；缺省时 eval 仅前台执行） */
+    asyncJobManager?: import('@oh-my-pi/pi-coding-agent/async').AsyncJobManager;
+    /** 代理标识（后台作业归属键） */
+    getAgentId?(): string | undefined;
+    /** eval 执行会话标识（跨调用保留内核状态） */
+    getEvalSessionId?(): string | null;
+    /** eval 内核归属标识（会话级内核清理） */
+    getEvalKernelOwnerId?(): string | null;
   }
 
   /** 内置工具工厂表（官方注释明确支持外部直调 BUILTIN_TOOLS.read(session)） */
@@ -55,6 +63,52 @@ declare module '@oh-my-pi/pi-coding-agent' {
 
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
+}
+
+// info 后台作业管理器声明（worker 侧经 '@oh-my-pi/pi-coding-agent/async' 使用）
+declare module '@oh-my-pi/pi-coding-agent/async' {
+  /** 后台作业状态 */
+  export type AsyncJobStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+  /** 后台作业快照（worker 结果回推所需最小面） */
+  export interface AsyncJob {
+    /** 作业 id */
+    id: string;
+    /** 作业类型 */
+    type: string;
+    /** 结算状态 */
+    status: AsyncJobStatus;
+    /** 开始时间 */
+    startTime: number;
+    /** 作业标签 */
+    label: string;
+  }
+
+  /** 作业结算投递回调 */
+  export type AsyncJobDeliverySink = (
+    jobId: string,
+    text: string,
+    job?: AsyncJob,
+  ) => void | Promise<void>;
+
+  /** 管理器构造选项（worker 仅使用默认保留与并发策略） */
+  export interface AsyncJobManagerOptions {
+    /** 无归属作业的结算投递回调 */
+    onJobComplete?: AsyncJobDeliverySink;
+    /** 运行中作业上限 */
+    maxRunningJobs?: number | (() => number);
+    /** 结算后作业行保留时长 */
+    retentionMs?: number;
+  }
+
+  /** 后台作业管理器（注册/结算/投递/释放） */
+  export class AsyncJobManager {
+    constructor(options?: AsyncJobManagerOptions);
+    /** 按归属注册结算投递 sink；返回注销函数 */
+    registerDeliverySink(ownerId: string, sink: AsyncJobDeliverySink): () => void;
+    /** 关停并清理全部作业 */
+    dispose(options?: { timeoutMs?: number }): Promise<boolean>;
+  }
 }
 
 // info LSP 内核声明（omp lsp 子系统依赖集成；worker 侧经 '@oh-my-pi/pi-coding-agent/lsp' 使用）

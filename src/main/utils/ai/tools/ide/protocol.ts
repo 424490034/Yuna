@@ -2,7 +2,7 @@
 // info 帧格式：每行一个 JSON 对象（JSON.stringify 保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 差异点：init 帧并入 worker 启动即发的 ready 帧
 
-/** IDE 工具白名单（文件套件 + 内核 LSP + 扩展 ast_grep/bash/think/debug，与工具引擎白名单保持一致） */
+/** IDE 工具白名单（文件套件 + 内核 LSP + 扩展 ast_grep/bash/eval/think/debug，与工具引擎白名单保持一致） */
 export const IDE_TOOL_NAMES = [
   'read',
   'write',
@@ -12,6 +12,7 @@ export const IDE_TOOL_NAMES = [
   'ast_grep',
   'ast_edit',
   'bash',
+  'eval',
   'lsp',
   'think',
   'debug',
@@ -175,6 +176,31 @@ export type IdeLspEventFrame = {
   payload: unknown;
 };
 
+/** 后台作业结果快照（worker 侧结算帧载荷，只带展示与路由必需字段） */
+export interface IdeAsyncResultJob {
+  /** 作业 id */
+  id: string;
+  /** 作业类型（eval 等） */
+  type: string;
+  /** 结算状态 */
+  status: string;
+  /** 开始时间（毫秒时间戳） */
+  startTime?: number;
+  /** 作业标签（代码首行摘要等） */
+  label?: string;
+}
+
+/** worker → 主进程：后台作业结果（按 sessionKey 路由到会话消息流） */
+export type IdeAsyncResultFrame = {
+  type: 'async-result';
+  /** 会话键（主轮即 threadId） */
+  sessionKey: string;
+  /** 作业快照 */
+  job: IdeAsyncResultJob;
+  /** 结果正文 */
+  text: string;
+};
+
 /** worker → 主进程：内核 LSP 管理操作应答（与 lsp-manage/lsp-sync/lsp-save 帧按 id 关联） */
 export type IdeLspManageResultFrame = {
   type: 'lsp-manage-result';
@@ -262,7 +288,8 @@ export type IdeToolWorkerToMainFrame =
   | IdeToolErrorFrame
   | IdeToolLogFrame
   | IdeLspEventFrame
-  | IdeLspManageResultFrame;
+  | IdeLspManageResultFrame
+  | IdeAsyncResultFrame;
 
 /** LSP 管理操作白名单 */
 const LSP_MANAGE_OPS: readonly string[] = ['warmup', 'status', 'reload', 'shutdown'];
@@ -324,6 +351,30 @@ export function isWorkerToMainFrame(
       );
     case 'lsp-manage-result':
       return typeof frame.id === 'number' && typeof frame.ok === 'boolean';
+    case 'async-result': {
+      if (typeof frame.sessionKey !== 'string' || typeof frame.text !== 'string') {
+        return false;
+      }
+      const job = frame.job;
+      if (typeof job !== 'object' || job === null) {
+        return false;
+      }
+      const jobRecord = job as Record<string, unknown>;
+      if (
+        typeof jobRecord.id !== 'string' ||
+        typeof jobRecord.type !== 'string' ||
+        typeof jobRecord.status !== 'string'
+      ) {
+        return false;
+      }
+      if (jobRecord.startTime !== undefined && typeof jobRecord.startTime !== 'number') {
+        return false;
+      }
+      if (jobRecord.label !== undefined && typeof jobRecord.label !== 'string') {
+        return false;
+      }
+      return true;
+    }
     default:
       return false;
   }
