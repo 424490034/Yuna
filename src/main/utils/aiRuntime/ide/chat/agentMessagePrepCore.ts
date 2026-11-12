@@ -18,6 +18,7 @@ import {
 } from '../../core/modelMentionCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
+import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -303,34 +304,20 @@ export function parseRuleFrontmatter(content: string): {
   };
 }
 
-/** 解析 frontmatter 简单键值（name/title/description/hide；供技能块头部展示与索引过滤） */
+/** 解析 frontmatter 键值（name/title/description/hide；块标量统一展开） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
   description?: string;
   hide?: boolean;
 } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!m) {
-    return {};
-  }
-  const meta: { name?: string; description?: string; hide?: boolean } = {};
-  for (const line of m[1].split('\n')) {
-    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (!kv) {
-      continue;
-    }
-    const value = kv[2].replace(/^["']|["']$/g, '').trim();
-    if (kv[1] === 'name' || kv[1] === 'title') {
-      meta.name ??= value;
-    }
-    if (kv[1] === 'description') {
-      meta.description ??= value;
-    }
-    if (kv[1] === 'hide' || kv[1] === 'disable-model-invocation') {
-      meta.hide ??= value === 'true';
-    }
-  }
-  return meta;
+  const { meta } = parseMarkdownFrontmatter(content);
+  const name = meta.name ?? meta.title;
+  const hide = meta.hide === 'true' || meta['disable-model-invocation'] === 'true';
+  return {
+    ...(name ? { name } : {}),
+    ...(meta.description ? { description: meta.description } : {}),
+    ...(hide ? { hide: true } : {}),
+  };
 }
 
 /** 设置域规则条目（与渲染端 AgentRule 契约一致的宽松形状） */

@@ -19,9 +19,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 裸块标量标记（解析异常时可能残留，直接视为无值） */
+const BLOCK_SCALAR_MARKER_RE = /^[|>][+-]?$/;
+
+/**
+ * 归一化元数据文本：统一换行、去掉首尾空行，保留内部换行与折叠结果。
+ * @param value 原始字符串
+ * @returns 归一化文本；空文本返回 undefined
+ */
+function normalizeMetaText(value: string): string | undefined {
+	const text = value.replace(/\r\n?/g, '\n');
+	if (BLOCK_SCALAR_MARKER_RE.test(text.trim())) return undefined;
+	const lines = text.split('\n');
+	while (lines.length > 0 && lines[0].trim() === '') lines.shift();
+	while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+	const normalized = lines.length <= 1 ? lines.join('\n').trim() : lines.join('\n');
+	return normalized || undefined;
+}
+
 /** 元数据值转字符串（数组以逗号连接；其他复杂值忽略） */
 function toMetaString(value: unknown): string | undefined {
-	if (typeof value === 'string') return value.trim() || undefined;
+	if (typeof value === 'string') return normalizeMetaText(value);
 	if (typeof value === 'number' || typeof value === 'boolean') return String(value);
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) {
