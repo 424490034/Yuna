@@ -21,38 +21,6 @@ jest.mock('@huggingface/transformers', () => {
   };
 });
 
-jest.mock('node:module', () => {
-  // 契约替身状态（由用例切换就绪与缓存）
-  const state: { ready: boolean; pipeline: unknown } = { ready: false, pipeline: null };
-  // 契约替身服务模块
-  const service = {
-    isSttModelReady: (tier: string) => tier === 'base' && state.ready,
-    getCachedSttPipeline: (tier: string) => (tier === 'base' ? state.pipeline : null),
-  };
-  // 模型目录契约替身
-  const models = {
-    LOCAL_STT_MODELS: {
-      tiny: { tier: 'tiny', repo: 'Xenova/whisper-tiny' },
-      base: { tier: 'base', repo: 'Xenova/whisper-base' },
-      small: { tier: 'small', repo: 'Xenova/whisper-small' },
-    },
-  };
-  // 按路径匹配源码模块
-  const requireStub = (specifier: string): unknown => {
-    if (specifier.includes('LocalSttDownloadService')) return service;
-    if (specifier.includes('localVoiceModels')) return models;
-    throw new Error(`unexpected module: ${specifier}`);
-  };
-  // resolve 恒成功，模拟推理包可加载
-  const resolveStub = (): string => 'stub-resolved';
-  const actual = jest.requireActual<typeof import('node:module')>('node:module');
-  return {
-    ...actual,
-    createRequire: () => Object.assign(requireStub, { resolve: resolveStub }),
-    __sttContractState: state,
-  };
-});
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,20 +34,6 @@ import { STT_MODELS_DIR } from '../../../inference/localModelPaths';
 import { resolveLocalSttContract } from '../localSttContract';
 import { isLocalSttAvailable, transcribeWithLocalStt } from '../localSttRuntime';
 import type { LocalSttTier } from '../../../../../../shared/ide/localVoiceModels';
-
-/** 契约替身状态形状 */
-interface SttContractMockState {
-  /** 是否就绪 */
-  ready: boolean;
-  /** 缓存管线 */
-  pipeline: ((audio: Float32Array, options: Record<string, unknown>) => Promise<unknown>) | null;
-}
-
-/** node:module 替身形状 */
-interface NodeModuleMock {
-  /** 契约替身状态 */
-  __sttContractState: SttContractMockState;
-}
 
 /** transformers 替身形状 */
 interface MockTransformers {
@@ -104,9 +58,6 @@ const TEST_ROOT = path.join(os.tmpdir(), 'yuan-platform-stt-contract-test');
 
 /** 读取 transformers 替身 */
 const transformers = jest.requireMock<MockTransformers>('@huggingface/transformers');
-
-/** 读取 node:module 替身状态 */
-const contractState = jest.requireMock<NodeModuleMock>('node:module').__sttContractState;
 
 /** 在缓存目录写入假权重文件 */
 async function writeFakeWeight(cacheDir: string | undefined, repo: string): Promise<void> {
@@ -158,28 +109,27 @@ describe('LocalSttDownloadService 契约导出', () => {
 });
 
 describe('resolveLocalSttContract 契约解析', () => {
-  beforeEach(() => {
-    contractState.ready = false;
-    contractState.pipeline = null;
+  beforeEach(async () => {
+    fs.rmSync(TEST_ROOT, { recursive: true, force: true });
+    localSttDownloadService.selectTier('base');
+    await localSttDownloadService.remove();
   });
 
   afterAll(() => {
-    contractState.ready = false;
-    contractState.pipeline = null;
+    fs.rmSync(TEST_ROOT, { recursive: true, force: true });
   });
 
   it('服务导出齐全时契约非 null 且档位仓库可解析', () => {
     const contract = resolveLocalSttContract();
-    expect(contract).not.toBeNull();
-    expect(contract?.getModelRepo('base')).toBe('Xenova/whisper-base');
-    expect(contract?.getModelsDir()).toBe(STT_MODELS_DIR);
+    expect(contract.getModelRepo('base')).toBe('Xenova/whisper-base');
+    expect(contract.getModelsDir()).toBe(STT_MODELS_DIR);
   });
 
-  it('模型就绪时契约与可用性判定为真', () => {
-    contractState.ready = true;
+  it('模型就绪时契约与可用性判定为真', async () => {
+    await localSttDownloadService.download();
     const contract = resolveLocalSttContract();
-    expect(contract?.isSttModelReady('base')).toBe(true);
-    expect(contract?.isSttModelReady('tiny')).toBe(false);
+    expect(contract.isSttModelReady('base')).toBe(true);
+    expect(contract.isSttModelReady('tiny')).toBe(false);
     expect(isLocalSttAvailable('base')).toBe(true);
   });
 

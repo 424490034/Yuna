@@ -37,6 +37,9 @@ const SettingsDiagnosticsPanel = lazy(() =>
 const SchedulerSettingsPanel = lazy(() =>
 	import('./scheduler/SchedulerSettingsPanel').then((m) => ({ default: m.SchedulerSettingsPanel })),
 );
+const LocalModelsPanel = lazy(() =>
+	import('./tools/LocalModelsPanel').then((m) => ({ default: m.LocalModelsPanel })),
+);
 
 type NavItem = { id: SettingsNavId; label: string };
 
@@ -52,6 +55,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	ecosystem: 'settings.title.ecosystem',
 	externalCalls: 'settings.title.externalCalls',
 	tools: 'settings.title.tools',
+	localModels: 'settings.title.localModels',
 	pet: 'settings.title.pet',
 	persona: 'settings.title.persona',
 	diagnostics: 'settings.title.diagnostics',
@@ -198,6 +202,16 @@ function IconPawNav({ className }: { className?: string }) {
 	);
 }
 
+/** 本地模型图标（分层模型） */
+function IconLocalModelsNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="m12 3 8 4-8 4-8-4 8-4Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="m4 12 8 4 8-4M4 17l8 4 8-4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 人设导航图标（人物轮廓） */
 function IconPersonaNav({ className }: { className?: string }) {
 	return (
@@ -250,6 +264,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconExternalCallNav />;
 		case 'tools':
 			return <IconTerminalNav />;
+		case 'localModels':
+			return <IconLocalModelsNav />;
 		case 'pet':
 			return <IconPawNav />;
 		case 'persona':
@@ -649,9 +665,19 @@ export const SettingsPage = memo(function SettingsPage({
 
 							{nav === 'tools' ? (
 								<ToolsSettingsPanel
-									initialTab={initialTab === 'codeCli' || initialTab === 'languageServers' ? initialTab : undefined}
+									initialTab={
+										initialTab === 'codeCli' || initialTab === 'languageServers'
+											? initialTab
+											: undefined
+									}
 									shell={shell}
 								/>
+							) : null}
+
+							{nav === 'localModels' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<LocalModelsPanel shell={shell} />
+								</Suspense>
 							) : null}
 
 							{nav === 'pet' ? <PetSettingsPanel /> : null}

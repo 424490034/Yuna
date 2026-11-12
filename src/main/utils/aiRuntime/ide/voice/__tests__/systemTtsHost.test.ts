@@ -81,6 +81,20 @@ describe('defaultTtsSegmentRunner Windows 传文本', () => {
     expect(options.env.TTS_VOICE).toBeUndefined();
   });
 
+  it('Windows 系统朗读传递音量环境变量', async () => {
+    setPlatform('win32');
+    mockSpawn.mockImplementation(() => makeFakeChildExiting(0));
+
+    await defaultTtsSegmentRunner('你好', { volume: 35 });
+
+    const [, , options] = mockSpawn.mock.calls[0] as [
+      string,
+      string[],
+      { env: NodeJS.ProcessEnv },
+    ];
+    expect(options.env.TTS_VOLUME).toBe('35');
+  });
+
   it('空文本不启动进程', async () => {
     setPlatform('win32');
     await defaultTtsSegmentRunner(' \n\t ');
@@ -148,6 +162,24 @@ describe('systemTtsHost', () => {
     host.stop();
     await pending;
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('awaitCompletion=true 时执行器失败向调用方 reject', async () => {
+    const runner = jest.fn().mockRejectedValue(new Error('boom'));
+    const onError = jest.fn();
+    const host = createSystemTtsHost(runner, { onError });
+
+    await expect(
+      host.speak('会失败', 0, { awaitCompletion: true }),
+    ).rejects.toThrow('boom');
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('awaitCompletion=false 时执行器失败仍 resolve', async () => {
+    const runner = jest.fn().mockRejectedValue(new Error('boom'));
+    const host = createSystemTtsHost(runner, { onError: jest.fn() });
+
+    await expect(host.speak('会失败')).resolves.toBeUndefined();
   });
 
   it('单段失败不阻断后续片段', async () => {

@@ -28,7 +28,7 @@ export default async (_requestData: VoiceStatusProps): Promise<PetVoiceStatus> =
   let ttsModelReady = true;
   if (tts.ttsEngine === 'local') {
     try {
-      ttsModelReady = queryLocalModelReady({ kind: 'tts', modelId: tts.localTtsModel });
+      ttsModelReady = await queryLocalModelReady({ kind: 'tts', modelId: tts.localTtsModel });
     } catch {
       ttsModelReady = false;
     }
@@ -40,7 +40,7 @@ export default async (_requestData: VoiceStatusProps): Promise<PetVoiceStatus> =
     try {
       sttLocalReady =
         isLocalSttAvailable(stt.sttLocalModel) ||
-        queryLocalModelReady({ kind: 'stt', tier: stt.sttLocalModel });
+        await queryLocalModelReady({ kind: 'stt', tier: stt.sttLocalModel });
     } catch {
       sttLocalReady = isLocalSttAvailable(stt.sttLocalModel);
     }
@@ -48,12 +48,18 @@ export default async (_requestData: VoiceStatusProps): Promise<PetVoiceStatus> =
 
   /** transformers 依赖是否存在（本地引擎前置依赖） */
   const transformersOk = isTransformersResolvable();
+  /** GPT-SoVITS 走独立 Python 服务，不依赖 transformers */
+  const ttsNeedsTransformers = tts.ttsEngine === 'local' && tts.localTtsModel !== 'gptsovits';
 
   return {
     tts: {
       engine: tts.ttsEngine,
-      ok: tts.ttsEngine === 'local' ? ttsModelReady && transformersOk : true,
+      ok:
+        tts.ttsEngine === 'local'
+          ? ttsModelReady && (!ttsNeedsTransformers || transformersOk)
+          : true,
       modelReady: ttsModelReady,
+      ...(tts.ttsEngine === 'local' ? { model: tts.localTtsModel } : {}),
     },
     stt: {
       engine: stt.sttEngine,

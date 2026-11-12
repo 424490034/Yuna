@@ -67,13 +67,13 @@ describe('voiceSettingsCore 语音转写设置', () => {
 });
 
 describe('voiceSettingsCore 语音合成设置', () => {
-  it('无设置时返回默认值（系统/晓晓/kokoro/空音色）', () => {
+  it('无设置时返回默认值（系统/晓晓/MMS/空音色）', () => {
     expect(normalizeVoiceTtsSettings(undefined)).toEqual(DEFAULT_VOICE_TTS_SETTINGS);
     expect(resolveVoiceTtsSettings({ settingsRoot: {} })).toEqual(DEFAULT_VOICE_TTS_SETTINGS);
     expect(DEFAULT_VOICE_TTS_SETTINGS).toEqual({
       ttsEngine: 'system',
       edgeVoice: DEFAULT_EDGE_VOICE,
-      localTtsModel: 'kokoro',
+      localTtsModel: 'mms-en',
       localTtsVoice: '',
     });
   });

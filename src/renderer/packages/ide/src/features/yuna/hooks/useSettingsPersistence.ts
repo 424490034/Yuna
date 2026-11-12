@@ -22,6 +22,7 @@ import type {
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
 import type { ThinkingLevel } from '../types/ipcTypes';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
+import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
 
@@ -237,7 +238,7 @@ export function useSettingsPersistence(
 				maxToolRounds: agentCustomization.maxToolRounds,
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				cacheWarmingMode: agentCustomization.cacheWarmingMode,
-				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],
+				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,

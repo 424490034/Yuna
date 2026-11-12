@@ -1,11 +1,18 @@
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 
 /** 朗读请求体 */
 export interface IdeVoiceSpeakReq {
   /** 待朗读文本 */
   text?: string;
+  /** 播放音量（0-100；缺省按引擎默认） */
+  volume?: number;
+  /** 引擎失败时是否允许系统语音回退（默认 true） */
+  allowSystemFallback?: boolean;
+  /** 是否等待播放完成并返回失败 */
+  awaitCompletion?: boolean;
 }
 
 /** 朗读接口响应 */
@@ -78,10 +85,40 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   if (!text) {
     return { ok: false, error: 'empty-text' };
   }
+  /** 音量（非法值忽略；0-100 夹取） */
+  const volume =
+    typeof body.volume === 'number' && Number.isFinite(body.volume)
+      ? Math.max(0, Math.min(100, Math.round(body.volume)))
+      : undefined;
+  /** 是否允许系统语音回退（缺省允许） */
+  const allowSystemFallback = body.allowSystemFallback !== false;
+  /** 是否等待播放完成（缺省不等待） */
+  const awaitCompletion = body.awaitCompletion === true;
+  /** 仅透传显式参数，保持旧调用行为不变 */
+  const options: TtsSpeakOptions = {
+    ...(volume !== undefined ? { volume } : {}),
+    ...(allowSystemFallback === false ? { allowSystemFallback: false } : {}),
+    ...(awaitCompletion ? { awaitCompletion: true } : {}),
+  };
+  /** 是否携带可选参数 */
+  const hasOptions = Object.keys(options).length > 0;
+  /** 单段朗读（按是否携带参数选择调用形态） */
+  const speakChunk = (chunk: string): Promise<void> =>
+    hasOptions
+      ? systemTtsHost.speak(chunk, 0, options)
+      : systemTtsHost.speak(chunk, 0);
   try {
+    const chunks = splitSpeechChunks(text);
+    if (awaitCompletion) {
+      // info 等待模式逐段执行；任一分片失败即停止后续入队并把错误交给调用方
+      for (const chunk of chunks) {
+        await speakChunk(chunk);
+      }
+      return { ok: true };
+    }
     // info 分片入队：队列串行播放，规避单次环境变量超限（长回复）
-    for (const chunk of splitSpeechChunks(text)) {
-      void systemTtsHost.speak(chunk, 0).catch((error: unknown) => {
+    for (const chunk of chunks) {
+      void speakChunk(chunk).catch((error: unknown) => {
         aiLogger.warn('[ide-voice] 朗读入队后播放失败:', error);
       });
     }

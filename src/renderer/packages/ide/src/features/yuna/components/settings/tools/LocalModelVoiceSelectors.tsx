@@ -70,6 +70,8 @@ export function LocalModelSttSelector(props: SttSelectorProps) {
 interface TtsSelectorProps {
   /** 当前模型（本地模型或 Edge 在线） */
   value: TtsModelChoice;
+  /** GPT-SoVITS 引擎是否已安装 */
+  gptSovitsInstalled: boolean;
   /** 是否禁用 */
   disabled?: boolean;
   /** 翻译函数 */
@@ -80,16 +82,21 @@ interface TtsSelectorProps {
 
 /** TTS 模型选择 */
 export function LocalModelTtsSelector(props: TtsSelectorProps) {
-  const { value, disabled, t, onChange } = props;
+  const { value, gptSovitsInstalled, disabled, t, onChange } = props;
   const options = useMemo(
     () => [
       ...Object.values(LOCAL_TTS_MODELS).map((spec) => ({
         value: spec.id,
-        label: `${spec.label} · ~${spec.approxSizeMb} MB`,
+        label: `${spec.label} · ~${spec.approxSizeMb} MB${
+          spec.id === 'gptsovits' && !gptSovitsInstalled
+            ? t('settings.localModels.gptNotInstalledSuffix')
+            : ''
+        }`,
+        disabled: spec.id === 'gptsovits' && !gptSovitsInstalled,
       })),
       { value: 'edge', label: t('settings.localModels.tts.edgeModel') },
     ],
-    [t],
+    [gptSovitsInstalled, t],
   );
   /** Edge 在线模型无本地规格 */
   const spec = value === 'edge' ? null : LOCAL_TTS_MODELS[value];

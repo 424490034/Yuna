@@ -109,6 +109,20 @@ describe('petSettingsRpc', () => {
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });
 
+  // info update：播报音源优先级在字符串白名单内
+  it('update 动作接受播报音源优先级', async () => {
+    await idePetSettingsRpc(
+      buildRequest({
+        action: 'update',
+        patch: { voiceAnnounceSourcePriority: 'tts' },
+      }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      voiceAnnounceSourcePriority: 'tts',
+    });
+    expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   // info update：越界数值被剔除（交由存储层默认值兜底语义由白名单保证）
   it('update 动作剔除越界数值字段', async () => {
     await idePetSettingsRpc(

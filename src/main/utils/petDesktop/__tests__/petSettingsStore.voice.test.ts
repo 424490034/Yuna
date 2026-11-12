@@ -52,4 +52,18 @@ describe('petSettingsStore 语音播报字段', () => {
     const updated = store.updateSettings({ voiceAnnounceVolume: -20 });
     expect(updated.voiceAnnounceVolume).toBe(0);
   });
+
+  test('播报音源优先级默认预录，非法更新保持原值', async () => {
+    const store = await loadStore();
+    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('cue');
+    expect(
+      store.updateSettings({ voiceAnnounceSourcePriority: 'invalid' as never })
+        .voiceAnnounceSourcePriority,
+    ).toBe('cue');
+    expect(
+      store.updateSettings({ voiceAnnounceSourcePriority: 'tts' })
+        .voiceAnnounceSourcePriority,
+    ).toBe('tts');
+    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('tts');
+  });
 });

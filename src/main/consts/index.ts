@@ -373,6 +373,8 @@ export enum StoreStorageKey {
   LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
   // info Filee 文件转换设置（运行时安装目录等）
   FileeSettingsStore = 'FILEE_SETTINGS_STORE',
+  // info GPT-SoVITS 本地语音合成设置（引擎目录/数据目录/语速等）
+  GptSovitsSettingsStore = 'GPTSOVITS_SETTINGS_STORE',
 
   // info 业务项目数据库
   ProjectManageStore = 'PROJECTMANAGESTORE',

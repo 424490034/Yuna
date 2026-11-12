@@ -61,6 +61,7 @@ import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
+import GptSovitsAction from '../../server/ai/gptsovitsAction';
 import * as FileeFunc from '../../server/filee';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
 import * as WebSearchFunc from '../../server/ai/webSearch';
@@ -142,6 +143,9 @@ export default {
   [NodeIPCServerUrl.LocalModelSettingsGet]: LocalModelFunc.settingsGet,
   [NodeIPCServerUrl.LocalModelSettingsSave]: LocalModelFunc.settingsSave,
   [NodeIPCServerUrl.LocalModelReset]: LocalModelFunc.reset,
+  [NodeIPCServerUrl.LocalModelImport]: LocalModelFunc.importModel,
+  [NodeIPCServerUrl.LocalModelClearExternal]: LocalModelFunc.clearExternalModelStatus,
+  [NodeIPCServerUrl.GptSovitsAction]: GptSovitsAction,
 
   // Filee 文件转换管理
   [NodeIPCServerUrl.FileeCliStatus]: FileeFunc.cliStatus,

@@ -22,11 +22,11 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 推理后端（transformers=原生 pipeline；kokoro=kokoro-js 独立后端） */
-export type LocalTtsBackend = 'transformers' | 'kokoro'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务） */
+export type LocalTtsBackend = 'transformers' | 'gptsovits'
 
 /** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'kokoro' | 'mms-en'
+export type LocalTtsModelId = 'mms-en' | 'gptsovits'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -81,15 +81,6 @@ export const LOCAL_STT_MODELS: Record<LocalSttTier, LocalSttModelSpec> = {
 
 /** 本地 TTS 模型目录 */
 export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
-  kokoro: {
-    id: 'kokoro',
-    backend: 'kokoro',
-    repo: 'onnx-community/Kokoro-82M-v1.1-zh-ONNX',
-    approxSizeMb: 330,
-    label: 'Kokoro 82M 中文',
-    description: '中文自然语音合成，音质优先',
-    supportsVoice: true,
-  },
   'mms-en': {
     id: 'mms-en',
     backend: 'transformers',
@@ -99,10 +90,19 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     description: '轻量英文语音合成，下载体积小',
     supportsVoice: false,
   },
+  gptsovits: {
+    id: 'gptsovits',
+    backend: 'gptsovits',
+    repo: 'GPT-SoVITS',
+    approxSizeMb: 11_400,
+    label: 'GPT-SoVITS 本地音色',
+    description: '本地 GPU 语音合成，支持自定义音色与训练',
+    supportsVoice: true,
+  },
 }
 
 /** 默认本地 STT 档位 */
 export const DEFAULT_LOCAL_STT_TIER: LocalSttTier = 'base'
 
 /** 默认本地 TTS 模型 */
-export const DEFAULT_LOCAL_TTS_MODEL: LocalTtsModelId = 'kokoro'
+export const DEFAULT_LOCAL_TTS_MODEL: LocalTtsModelId = 'mms-en'

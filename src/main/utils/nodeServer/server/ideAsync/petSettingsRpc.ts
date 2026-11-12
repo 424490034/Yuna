@@ -36,6 +36,13 @@ const PET_SETTING_BOOL_KEYS = [
   'enabled',
   'soundEnabled',
   'voiceAnnounceEnabled',
+  'voiceAnnounceApproval',
+  'voiceAnnounceWorkStart',
+  'voiceAnnounceWorkEnd',
+  'voiceAnnounceSubtask',
+  'voiceAnnounceLongWork',
+  'voiceAnnounceMilestone',
+  'voiceAnnounceInteraction',
   'workOutputBubble',
   'subagentBubble',
   'bubbleNotice',
@@ -235,6 +242,16 @@ function pickSkin(patch: Record<string, unknown>): Partial<PetSettings> {
   return {};
 }
 
+/** 从补丁中提取播报音源优先级（仅 cue/tts） */
+function pickVoiceAnnounceSourcePriority(
+  patch: Record<string, unknown>,
+): Partial<PetSettings> {
+  const value = patch.voiceAnnounceSourcePriority;
+  return value === 'cue' || value === 'tts'
+    ? { voiceAnnounceSourcePriority: value }
+    : {};
+}
+
 /** 从补丁中提取峰谷全局字段（mode/multiplier/peakHours/holidays/workdays） */
 function pickPeakConfig(patch: Record<string, unknown>): Partial<PetSettings> {
   const out: Partial<PetSettings> = {};
@@ -298,6 +315,7 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
     // info 白名单收窄补丁：形态/布尔/数值/音频/价目/峰谷六组各取合法字段，未知字段静默丢弃
     const patch: Partial<PetSettings> = {
       ...pickSkin(patchRaw as Record<string, unknown>),
+      ...pickVoiceAnnounceSourcePriority(patchRaw as Record<string, unknown>),
       ...pickBooleans(patchRaw as Record<string, unknown>),
       ...pickNumbers(patchRaw as Record<string, unknown>),
       ...pickSoundDataUrl(patchRaw as Record<string, unknown>),

@@ -176,10 +176,10 @@ describe('parseOneBotConfig', () => {
     expect(enabled.approvalRelayEnabled).toBe(true);
   });
 
-  it('语音回复默认关闭、kokoro、上限 200', () => {
+  it('语音回复默认关闭、MMS English、上限 200', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceOutputEnabled).toBe(false);
-    expect(config.voiceModel).toBe('kokoro');
+    expect(config.voiceModel).toBe('mms-en');
     expect(config.voiceMaxChars).toBe(200);
   });
 
@@ -199,7 +199,7 @@ describe('parseOneBotConfig', () => {
     const invalid = parseOneBotConfig(makeConfig({
       onebot_config: JSON.stringify({ voiceModel: 'other', voiceMaxChars: -1 }),
     }));
-    expect(invalid.voiceModel).toBe('kokoro');
+    expect(invalid.voiceModel).toBe('mms-en');
     expect(invalid.voiceMaxChars).toBe(200);
   });
 });
@@ -422,7 +422,7 @@ describe('语音回复 send_record 动作帧', () => {
       ctx.deps,
     );
     expect(ctx.synthesize).toHaveBeenCalledWith(
-      expect.objectContaining({ text: '你好', model: 'kokoro', outDir: 'C:/tmp/onebot-tts' }),
+      expect.objectContaining({ text: '你好', model: 'mms-en', outDir: 'C:/tmp/onebot-tts' }),
     );
     expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
       group_id: 67890,
@@ -435,11 +435,11 @@ describe('语音回复 send_record 动作帧', () => {
     const ctx = makeVoiceReplyDeps();
     await sendVoiceReply(
       { externalChatId: 'private:12345', text: '晚安' },
-      { voiceOutputEnabled: true, voiceModel: 'kokoro', voiceName: 'zf_xiaobei' },
+      { voiceOutputEnabled: true, voiceModel: 'gptsovits', voiceName: 'zf_xiaobei' },
       ctx.deps,
     );
     expect(ctx.synthesize).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'kokoro', voice: 'zf_xiaobei' }),
+      expect.objectContaining({ model: 'gptsovits', voice: 'zf_xiaobei' }),
     );
     expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
       user_id: 12345,

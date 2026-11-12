@@ -38,6 +38,8 @@ const mockReset = jest.fn();
 const mockSettingsGet = jest.fn();
 // info 设置保存替身
 const mockSettingsSave = jest.fn();
+// info GPT-SoVITS 安装状态替身
+let mockGptSovitsInstalled = true;
 
 // info mock 本地模型 API hooks
 jest.mock('../localModelsApi', () => ({
@@ -48,6 +50,21 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelReset: () => [{}, mockReset],
   useLocalModelSettingsGet: () => [{}, mockSettingsGet],
   useLocalModelSettingsSave: () => [{}, mockSettingsSave],
+  useLocalModelImport: () => [{}, jest.fn()],
+  useLocalModelClearExternal: () => [{}, jest.fn()],
+}));
+
+// info 目录选择替身（外部登记入口不触发原生对话框）
+jest.mock('../../../../apis/filee', () => ({
+  useYunaWindowPick: () => [{}, jest.fn()],
+}));
+
+// info GPT-SoVITS 安装状态替身（避免测试访问后端）
+jest.mock('../gptsovits/useGptSovitsInstalled', () => ({
+  useGptSovitsInstalled: () => ({
+    installed: mockGptSovitsInstalled,
+    refresh: jest.fn(),
+  }),
 }));
 
 /** 状态查询请求体 */
@@ -86,6 +103,7 @@ function cardFor(title: string): HTMLElement {
 describe('LocalModelsPanel 本地模型管理面板', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGptSovitsInstalled = true;
     useStatusTable({});
     mockDownload.mockResolvedValue({ data: { status: 'downloading', progress: 0 } });
     mockCancel.mockResolvedValue({ data: { status: 'not_downloaded', progress: 0 } });
@@ -105,6 +123,25 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     cleanup();
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('渲染通用模型、转换内核与 GPT-SoVITS 三个 tab', async () => {
+    renderPanel();
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+
+    expect(screen.getByRole('tab', { name: '通用模型' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '转换内核' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'GPT-SoVITS' })).toBeInTheDocument();
+  });
+
+  it('GPT-SoVITS 未安装时 TTS 选项禁用', async () => {
+    mockGptSovitsInstalled = false;
+    renderPanel();
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
+    const option = await screen.findByTitle(/GPT-SoVITS/);
+    expect(option).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('渲染四张模型卡并映射状态徽标', async () => {
@@ -146,10 +183,10 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     mockStatus.mockClear();
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
-    fireEvent.click(await screen.findByTitle(/MMS English/));
+    fireEvent.click(await screen.findByTitle(/GPT-SoVITS/));
 
     await waitFor(() =>
-      expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'mms-en' } }),
+      expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'gptsovits' } }),
     );
   });
 
@@ -168,7 +205,9 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     const view = renderPanel();
     await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
 
-    fireEvent.click(within(cardFor('本地 OCR 模型')).getByRole('button', { name: /下载/ }));
+    const ocrDownload = within(cardFor('本地 OCR 模型')).getByText('下载').closest('button');
+    if (!ocrDownload) throw new Error('未找到下载按钮');
+    fireEvent.click(ocrDownload);
     await waitFor(() => expect(mockDownload).toHaveBeenCalledWith({ data: { kind: 'ocr' } }));
 
     fireEvent.click(within(cardFor('语音识别（本地 Whisper）')).getByRole('button', { name: /取消/ }));
@@ -182,7 +221,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     );
 
     fireEvent.click(within(cardFor('语音合成（本地模型）')).getByRole('button', { name: /删除/ }));
-    await waitFor(() => expect(mockRemove).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'kokoro' } }));
+    await waitFor(() => expect(mockRemove).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'mms-en' } }));
     expect(confirmSpy).toHaveBeenCalled();
     // info 显式卸载，确保下载轮询定时器立即停止
     view.unmount();
@@ -281,6 +320,7 @@ describe('本地模型面板主题守卫', () => {
   /** 本任务源码文件 */
   const TASK_FILES = [
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsPanel.tsx',
+    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsGeneralTab.tsx',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelCard.tsx',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelMirrorSource.tsx',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelVoiceSelectors.tsx',

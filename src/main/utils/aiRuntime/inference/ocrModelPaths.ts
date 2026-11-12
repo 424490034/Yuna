@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { LOCAL_MODELS } from './localModelCatalog'
 import { OCR_MODELS_DIR } from './localModelPaths'
+import { getExternalModelPath } from './localModelSettings'
 
 // OCR 模型文件路径接口
 export interface OcrModelPaths {
@@ -13,9 +14,9 @@ export interface OcrModelPaths {
 
 const { weights, dictionary } = LOCAL_MODELS.ocr
 
-// OCR 模型目录
+// OCR 模型目录（登记外部目录时优先使用）
 export function ocrModelDir(): string {
-  return OCR_MODELS_DIR
+  return getExternalModelPath('ocr', 'ocr') || OCR_MODELS_DIR
 }
 
 // 获取 OCR 模型文件路径

@@ -18,6 +18,7 @@ import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCa
 import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
 import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
 import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
+import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
 const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 3_600_000;
@@ -57,7 +58,11 @@ type Props = {
 
 export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, modelEntries = [], modelProviders = [] }: Props) {
 	const { t } = useI18n();
-	const v = { ...defaultAgentCustomization(), ...value };
+	const v = {
+		...defaultAgentCustomization(),
+		...value,
+		toolPermissionRules: dedupeToolPermissionRules(value.toolPermissionRules ?? []),
+	};
 
 	const patch = (p: Partial<AgentCustomization>) => {
 		onChange({ ...v, ...p });

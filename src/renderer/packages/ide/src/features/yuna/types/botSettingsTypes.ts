@@ -72,9 +72,9 @@ export type OneBotBridgeConfig = {
 	voiceInputEnabled?: boolean;
 	/** 是否开启语音回复（本地 TTS，缺省 false） */
 	voiceOutputEnabled?: boolean;
-	/** 本地 TTS 模型（缺省 kokoro） */
+	/** 本地 TTS 模型（缺省 MMS English） */
 	voiceModel?: LocalTtsModelId;
-	/** TTS 音色名称（仅 kokoro 生效） */
+	/** TTS 音色名称（模型支持时生效） */
 	voiceName?: string;
 	/** 参与语音合成的文本长度上限（缺省 200） */
 	voiceMaxChars?: number;
