@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { EditorTabItem } from './EditorTabItem';
 import { EditorTabContextMenu } from './EditorTabContextMenu';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
@@ -25,6 +25,10 @@ export type EditorTabsControlProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed，容器 data 属性驱动 CSS） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
+	/** fixed 模式标签最小宽度（px，设置项 tabSizingFixedMinWidth） */
+	tabSizingFixedMinWidth?: number;
+	/** fixed 模式标签最大宽度（px，设置项 tabSizingFixedMaxWidth） */
+	tabSizingFixedMaxWidth?: number;
 	/** 标题动作栏（组标题行右侧：diff 导航/拆分/更多菜单；无标签时独立成行渲染） */
 	titleActions?: ReactNode;
 };
@@ -40,6 +44,8 @@ export function EditorTabsControl({
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	tabSizingFixedMinWidth = 50,
+	tabSizingFixedMaxWidth = 160,
 	titleActions,
 }: EditorTabsControlProps) {
 	// 右键菜单状态：目标 tab + 屏幕坐标（null 隐藏）
@@ -69,13 +75,47 @@ export function EditorTabsControl({
 		}
 	}, []);
 
+	// fixed 模式宽度设置注入为 CSS 变量（动态值只能通过自定义属性下发）
+	const tabsStyle = useMemo(
+		() =>
+			({
+				'--ref-tab-fixed-min-width': `${tabSizingFixedMinWidth}px`,
+				'--ref-tab-fixed-max-width': `${tabSizingFixedMaxWidth}px`,
+			}) as CSSProperties,
+		[tabSizingFixedMinWidth, tabSizingFixedMaxWidth]
+	);
+
+	// 标签 id 串：标签增删/替换时重建尺寸观察目标
+	const tabIdsKey = useMemo(() => tabs.map((tab) => tab.id).join('|'), [tabs]);
+
+	// 容器与标签尺寸变化时同步溢出状态（窗口缩放、组拆分、标签增删均能及时出现下拉入口）
+	useEffect(() => {
+		const el = scrollRef.current;
+		if (!el) {
+			return undefined;
+		}
+		syncOverflow();
+		// 测试环境（jsdom）无 ResizeObserver 时仅保留初次同步
+		if (typeof ResizeObserver === 'undefined') {
+			return undefined;
+		}
+		const observer = new ResizeObserver(() => syncOverflow());
+		observer.observe(el);
+		Array.from(el.children).forEach((child) => observer.observe(child));
+		return () => observer.disconnect();
+	}, [syncOverflow, tabIdsKey]);
+
 	// none 模式或无标签时不渲染标签区（有标题动作栏时仅渲染动作行，靠右显示）
 	if (showTabs === 'none' || tabs.length === 0) {
 		if (!titleActions) {
 			return null;
 		}
 		return (
-			<div className="ref-tab-bar ref-editor-group-tabs ref-editor-group-tabs--actions-only" data-tab-sizing={tabSizing}>
+			<div
+				className="ref-tab-bar ref-editor-group-tabs ref-editor-group-tabs--actions-only"
+				data-tab-sizing={tabSizing}
+				style={tabsStyle}
+			>
 				{titleActions}
 			</div>
 		);
@@ -88,6 +128,7 @@ export function EditorTabsControl({
 			className="ref-tab-bar ref-editor-group-tabs"
 			role="tablist"
 			data-tab-sizing={tabSizing}
+			style={tabsStyle}
 		>
 			<div
 				ref={scrollRef}

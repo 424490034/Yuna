@@ -87,6 +87,45 @@ describe('EditorTabsControl', () => {
 		);
 		expect(container.querySelector('.ref-tab-dot')).not.toBeNull();
 	});
+
+	it('fixed 模式把标签宽度设置写入 CSS 变量', () => {
+		const { container } = render(
+			<EditorTabsControl
+				groupId="g1"
+				tabs={[mkTab('tab:a')]}
+				activeTabId="tab:a"
+				onSelect={() => undefined}
+				onClose={() => undefined}
+				tabSizing="fixed"
+				tabSizingFixedMinWidth={64}
+				tabSizingFixedMaxWidth={200}
+			/>
+		);
+		const bar = container.querySelector('.ref-editor-group-tabs') as HTMLElement;
+		expect(bar.getAttribute('data-tab-sizing')).toBe('fixed');
+		expect(bar.style.getPropertyValue('--ref-tab-fixed-min-width')).toBe('64px');
+		expect(bar.style.getPropertyValue('--ref-tab-fixed-max-width')).toBe('200px');
+	});
+
+	it('容器宽度不足时渲染溢出下拉入口', () => {
+		const scrollWidthSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(500);
+		const clientWidthSpy = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+		try {
+			const { container } = render(
+				<EditorTabsControl
+					groupId="g1"
+					tabs={[mkTab('tab:a'), mkTab('tab:b')]}
+					activeTabId="tab:a"
+					onSelect={() => undefined}
+					onClose={() => undefined}
+				/>
+			);
+			expect(container.querySelector('.ref-editor-group-tabs-overflow-btn')).not.toBeNull();
+		} finally {
+			scrollWidthSpy.mockRestore();
+			clientWidthSpy.mockRestore();
+		}
+	});
 });
 
 describe('EditorGroupView', () => {

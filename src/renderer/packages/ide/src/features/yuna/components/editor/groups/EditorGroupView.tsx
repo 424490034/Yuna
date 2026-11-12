@@ -51,6 +51,10 @@ export type EditorGroupViewProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
+	/** fixed 模式标签最小宽度（px） */
+	tabSizingFixedMinWidth?: number;
+	/** fixed 模式标签最大宽度（px） */
+	tabSizingFixedMaxWidth?: number;
 	/** 内容容器引用上报（历史 portal 挂载点；每组常驻面板架构下可不传） */
 	contentRef?: (el: HTMLDivElement | null) => void;
 	/** 空组菜单动作分发（拆分方向/关闭组；由上层 glue 落命令） */
@@ -79,6 +83,8 @@ export function EditorGroupView({
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	tabSizingFixedMinWidth = 50,
+	tabSizingFixedMaxWidth = 160,
 	onEmptyGroupAction,
 	editorPane,
 	titleActions,
@@ -153,6 +159,8 @@ export function EditorGroupView({
 				showTabs={showTabs}
 				highlightModifiedTabs={highlightModifiedTabs}
 				tabSizing={tabSizing}
+				tabSizingFixedMinWidth={tabSizingFixedMinWidth}
+				tabSizingFixedMaxWidth={tabSizingFixedMaxWidth}
 				titleActions={titleActions}
 			/>
 			<div ref={contentRef} className="ref-editor-group-content">

@@ -9136,6 +9136,8 @@ function AppMainWorkspaceInner() {
         showTabs={editorSettings?.showTabs ?? 'multiple'}
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}
+        tabSizingFixedMinWidth={editorSettings?.tabSizingFixedMinWidth ?? 50}
+        tabSizingFixedMaxWidth={editorSettings?.tabSizingFixedMaxWidth ?? 160}
       />
       </>
     ),
