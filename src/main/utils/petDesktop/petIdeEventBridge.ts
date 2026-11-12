@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { aiLogger } from '../logger';
+import { winNotification } from '../ElectronNotification';
 import {
   getIdeRunningTurnSummaries,
   listSubAgentSnapshotViews,

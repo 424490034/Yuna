@@ -20,6 +20,14 @@ jest.mock('../petDeepBridge', () => ({
   initPetDeepBridge: jest.fn(),
 }));
 
+// info 应用通知桩：记录通知窗调用，避免真实创建窗口
+jest.mock('../../ElectronNotification', () => ({
+  winNotification: jest.fn(),
+}));
+
+import { winNotification } from '../../ElectronNotification';
+import { getPetSettingsStore } from '../petSettingsStore';
+
 /** 子任务视图桩（仅保留桥接器读取字段） */
 type FakeSubTaskView = {
   /** 子任务 id */
@@ -103,7 +111,8 @@ const sentEvents = (type: string): unknown[] => {
 
 describe('petIdeEventBridge 启动基线', () => {
   beforeEach(() => {
-    // info 清理推送记录与可变状态，防止跨用例串扰
+    // info 清理通知记录与可变状态，防止用例间串扰
+    jest.clearAllMocks();
     mockWin.webContents.send.mockClear();
     subTaskViews = [];
     runningTurns = [];
@@ -197,5 +206,40 @@ describe('petIdeEventBridge 启动基线', () => {
     expect(sentEvents('work-start')).toHaveLength(1);
     expect(sentEvents('subtask-settled')).toHaveLength(0);
     bridge.destroyPetIdeEventBridge();
+  });
+
+  it('下载通知开启时发送应用通知，桌宠总开关关闭时不发桌宠事件', async () => {
+    const settings = { enabled: false, downloadNotice: true };
+    (getPetSettingsStore as unknown as jest.Mock).mockReturnValue({
+      getSettings: () => settings,
+    });
+    const bridge = await loadBridge();
+    bridge.registerPetWindow(
+      mockWin as unknown as Parameters<typeof bridge.registerPetWindow>[0],
+    );
+
+    bridge.pushDownloadNotice({
+      kind: 'task',
+      ok: true,
+      title: '下载完成',
+      body: 'demo.bin',
+      speech: '下载完成：demo.bin',
+    });
+
+    expect(winNotification).toHaveBeenCalledWith({
+      title: '下载完成',
+      body: 'demo.bin',
+    });
+    expect(sentEvents('download-notice')).toHaveLength(0);
+
+    settings.enabled = true;
+    bridge.pushDownloadNotice({
+      kind: 'task',
+      ok: true,
+      title: '下载完成',
+      body: 'demo.bin',
+      speech: '下载完成：demo.bin',
+    });
+    expect(sentEvents('download-notice')).toHaveLength(1);
   });
 });
