@@ -6,7 +6,7 @@
  */
 
 import { runGit } from './gitRunCore';
-import { CHECK_IGNORE_BATCH_SIZE, chunkPaths, parseCheckIgnoreZ } from './gitIgnoreCore';
+import { CHECK_IGNORE_BATCH_SIZE, chunkPaths, parseCheckIgnoreLines } from './gitIgnoreCore';
 
 /** 忽略标记缓存有效期（ms）：兼顾 .gitignore 编辑后的及时性与重复展开开销 */
 const IGNORE_CACHE_TTL_MS = 2000;
@@ -58,14 +58,15 @@ export async function collectIgnoredNames(
   const ignored = new Set<string>();
   for (const batch of chunkPaths([...names], CHECK_IGNORE_BATCH_SIZE)) {
     // info check-ignore 命中时退出码 0，无命中时退出码 1：两种结果都读 stdout
-    const result = await runGit(dirAbs, ['check-ignore', '-z', '--', ...batch], {
+    // info 命令行传参不支持 -z（需 --stdin），用默认换行分隔输出
+    const result = await runGit(dirAbs, ['check-ignore', '--', ...batch], {
       rootKey,
       silent: true,
     });
     if (result.exitCode !== null && result.exitCode > 1) {
       continue;
     }
-    for (const hit of parseCheckIgnoreZ(result.stdout)) {
+    for (const hit of parseCheckIgnoreLines(result.stdout)) {
       ignored.add(hit);
     }
   }

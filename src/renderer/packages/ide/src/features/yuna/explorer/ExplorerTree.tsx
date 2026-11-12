@@ -220,9 +220,13 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					return false;
 				}
 				const ok = await actions.createEntry(parentRel, name, kind);
-				// VS Code：新建文件后以固定 tab 打开（新建文件夹仅选中）
+				// VS Code：新建文件后以固定 tab 打开（新建文件夹仅选中）；打开失败不影响新建提交闭环
 				if (ok && kind === 'file') {
-					onOpenFile(parentRel ? `${parentRel}/${name}` : name, rootKey);
+					try {
+						onOpenFile(parentRel ? `${parentRel}/${name}` : name, rootKey);
+					} catch {
+						// 编辑器基建未就绪等场景：吞掉打开异常，保证 inline 编辑态正常收口
+					}
 				}
 				return ok;
 			},
@@ -466,12 +470,17 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			if (!hit) {
 				// 空白区单选清除（编辑器资源管理器空白点击语义）
 				setSelection({ focusKey: null, selected: new Set(), anchorKey: null });
+				containerRef.current?.focus();
 				return;
 			}
 			if (inlineEdit.edit) {
 				return;
 			}
 			setSelection(applyRowClick(visibleRows, selection, hit.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }));
+			// 点击后焦点收拢到树容器（行 draggable 时浏览器在 mousedown 阶段把焦点重置回 body）
+			if (document.activeElement !== containerRef.current && !document.querySelector('.monaco-inputbox input')) {
+				containerRef.current?.focus();
+			}
 			if (e.shiftKey || hit.row.isTruncationMarker) {
 				return;
 			}
@@ -909,14 +918,22 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		return map;
 	}, [roots, statusOfRoot, visibleRows]);
 
-	/** git 状态字母查询：文件行查所属根状态映射（忽略态回落 I），目录行取该根内子树聚合状态 */
+	/** git 状态字母查询：文件行查所属根状态映射（忽略态回落 I）；目录行自身被忽略回落 I，否则取该根内子树聚合状态 */
 	const gitLabelOf = useCallback(
 		(row: ExplorerRow) => {
 			const rootStatus = statusOfRoot(row.node.rootKey);
+			// 自身被 .gitignore 命中且无 git 跟踪状态：文件/目录统一回落 'I'
+			const direct = rootStatus[row.node.rel]?.label;
+			if (direct) {
+				return direct;
+			}
+			if (row.node.ignored) {
+				return 'I';
+			}
 			if (row.node.kind === 'dir') {
 				return dirStatusOf(aggregatedByRoot.get(row.node.rootKey) ?? EMPTY_AGGREGATED, row.node.rel);
 			}
-			return rootStatus[row.node.rel]?.label ?? (row.node.ignored ? 'I' : '');
+			return '';
 		},
 		[statusOfRoot, aggregatedByRoot],
 	);
@@ -962,6 +979,16 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			data-testid="explorer-tree"
 			data-explorer-tree
 			onFocus={() => setTreeFocused(true)}
+			// 鼠标点击（含行内）后焦点收拢到树容器：点击行后 F2/Delete/Enter 等键盘语义立即可用
+			// info 行是 draggable：mousedown 阶段浏览器为拖拽初始化把焦点重置回 body，
+			// info 故在 click（拖拽未启动）与宏任务两个时机兜底收拢
+			onMouseDown={() => {
+				window.setTimeout(() => {
+					if (!inlineEdit.edit && document.activeElement !== containerRef.current && !document.querySelector('.monaco-inputbox input')) {
+						containerRef.current?.focus();
+					}
+				}, 0);
+			}}
 			onBlur={(e) => {
 				// 焦点仍在容器内（如 inline 输入框）不算失焦
 				if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {

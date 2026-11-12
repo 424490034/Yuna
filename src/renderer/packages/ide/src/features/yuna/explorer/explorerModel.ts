@@ -141,14 +141,21 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 					rootMap.delete(key);
 				}
 			}
+			// info 按新清单顺序重建插入位：Map 迭代序=插入序，仅改 name 不会跟随根拖拽重排
+			const rebuilt = new Map();
 			for (const spec of nextRoots) {
 				const existing = rootMap.get(spec.rootKey);
 				if (existing) {
-					// 同根更新显示名
 					existing.name = spec.label;
+					rebuilt.set(spec.rootKey, existing);
 				} else {
-					ensureRoot(spec);
+					const node = createDirNode(spec.rootKey, '', spec.label, null);
+					rebuilt.set(spec.rootKey, node);
 				}
+			}
+			rootMap.clear();
+			for (const [key, node] of rebuilt) {
+				rootMap.set(key, node);
 			}
 		},
 

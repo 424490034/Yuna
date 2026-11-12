@@ -11,12 +11,19 @@ const NON_PROPAGATING = new Set(['D']);
 
 /**
  * 聚合目录 → 状态字母。
- * 键按字典序排序后顺序写入，每个祖先目录保留首个可传播后代的状态。
- * @param pathStatus 文件级 git 状态映射（键为相对根路径）
+ * 键先按状态权重排序（git 状态优先于忽略标记），同权重再按字典序；
+ * 每个祖先目录保留首个可传播后代的状态。
+ * @param pathStatus 文件级 git 状态映射（键为相对根路径；ignored 项 label='I'）
  */
 export function aggregateDirStatus(pathStatus: GitPathStatusMap): Map<string, string> {
 	const result = new Map<string, string>();
-	const rels = Object.keys(pathStatus).sort();
+	/** 状态权重：git 跟踪状态（含冲突）高于 .gitignore 忽略标记 */
+	const weightOf = (label: string): number => (label.toUpperCase() === 'I' ? 1 : 0);
+	const rels = Object.keys(pathStatus).sort((a, b) => {
+		const wa = weightOf(pathStatus[a].label);
+		const wb = weightOf(pathStatus[b].label);
+		return wa !== wb ? wa - wb : a.localeCompare(b);
+	});
 	for (const rel of rels) {
 		const label = pathStatus[rel].label;
 		if (NON_PROPAGATING.has(label.toUpperCase())) {
