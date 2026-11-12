@@ -4,8 +4,8 @@
  * 纯依赖注入设计（定时/投递 sink 均外部提供），可直接单测。
  */
 
-/** 后台任务类型（bash 命令 / eval 内核执行；预留扩展位） */
-export type IdeAsyncJobType = 'bash' | 'eval';
+/** 后台任务类型（bash 命令 / eval 内核执行 / task 子代理任务；预留扩展位） */
+export type IdeAsyncJobType = 'bash' | 'eval' | 'task';
 
 /** 单条管道流的列举信息（proc://<id>/streams 行渲染） */
 export interface IdeJobStreamInfo {

@@ -34,4 +34,19 @@ describe('skillMenuDescription', () => {
 	it('折叠普通多行描述并压缩空白', () => {
 		expect(skillMenuDescription({ description: '第一行\r\n\r\n第二行' })).toBe('第一行 第二行');
 	});
+
+	it('清洗 description 中残留的 markdown 标题', () => {
+		expect(
+			skillMenuDescription({ description: '## 触发条件\n\n使用 LSP 工具。' }),
+		).toBe('使用 LSP 工具。');
+	});
+
+	it('无 description 时取正文首个非标题段落', () => {
+		const content = '# 标题\n\n## 触发条件\n\n第一段描述。\n\n第二段描述。';
+		expect(skillMenuDescription({ content })).toBe('第一段描述。');
+	});
+
+	it('正文只有标题时描述为空串', () => {
+		expect(skillMenuDescription({ content: '## 触发条件\n## 执行步骤' })).toBe('');
+	});
 });

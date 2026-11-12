@@ -584,6 +584,10 @@ import {
 // info 后台任务日志（进程重启后中断回执）：落盘记录 + 启动恢复规划
 import { createAsyncJobJournal } from '../../../aiRuntime/ide/chat/asyncJobJournalCore';
 import { createFileJournalStorage } from '../../../aiRuntime/ide/chat/asyncJobJournalFile';
+import {
+  restoreWorkerAsyncJobs,
+  setWorkerAsyncJobJournal,
+} from '../../../aiRuntime/ide/chat/workerAsyncJobRegistry';
 // info DAP 用户插件根注入（配置层不直接依赖 electron）
 import { setDapUserPluginsRoot } from '../../../aiRuntime/ide/dap/dapConfigCore';
 // info 投递消息身份常量（系统事件通知；落库 meta 与渲染层标注共用）
@@ -4091,6 +4095,29 @@ const asyncJobJournal = (() => {
   }
 })();
 
+// info worker 作业登记表接入同一日志：已结算作业跨重启保留
+setWorkerAsyncJobJournal({
+  start: (input) => asyncJobJournal.start(input),
+  settle: (id, status, now) => asyncJobJournal.settle(id, status, now),
+});
+
+/**
+ * 启动恢复：从任务日志还原最近已结算的 worker 作业
+ */
+async function restoreSettledWorkerJobs(): Promise<void> {
+  try {
+    const records = await asyncJobJournal.list();
+    const restored = restoreWorkerAsyncJobs(records, { now: Date.now() });
+    if (restored > 0) {
+      aiLogger.info(`[ide-chat] worker 后台作业恢复: count=${restored}`);
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-chat] worker 后台作业恢复失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 /**
  * 启动恢复：把上次进程退出时仍在运行的后台任务转为中断回执
  */
@@ -4155,7 +4182,7 @@ initIdeAsyncJobs({
   },
 });
 // info 启动恢复：中断回执走同一投递通道（线程存在时最终以系统事件消息送达）
-void recoverInterruptedAsyncJobs();
+void recoverInterruptedAsyncJobs().then(() => restoreSettledWorkerJobs());
 
 /** 单次启动最多冷恢复的子代理数（防一次性恢复风暴） */
 const SUBAGENT_RESTORE_MAX_PER_BOOT = 3;

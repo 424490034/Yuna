@@ -1,0 +1,67 @@
+/**
+ * skillDescriptionCore 单测：frontmatter 优先、标题清洗、正文首个非标题段落与长度限制。
+ */
+import {
+  deriveSkillDescriptionFromBody,
+  resolveSkillDescription,
+  sanitizeSkillDescription,
+  SKILL_DESCRIPTION_MAX_CHARS,
+} from '../skillDescriptionCore';
+
+describe('sanitizeSkillDescription', () => {
+  it('去掉描述中的标题行与空行并折叠为单行', () => {
+    expect(sanitizeSkillDescription('## 触发条件\n\n当用户询问 LSP 时使用。')).toBe(
+      '当用户询问 LSP 时使用。',
+    );
+  });
+
+  it('剔除裸块标量标记与代码围栏', () => {
+    expect(sanitizeSkillDescription('|\n```\n第一行\n第二行\n```')).toBe('第一行 第二行');
+  });
+
+  it('空描述返回空串', () => {
+    expect(sanitizeSkillDescription('  \n## 仅标题\n')).toBe('');
+  });
+});
+
+describe('deriveSkillDescriptionFromBody', () => {
+  it('跳过标题与空行，取正文首个非标题段落', () => {
+    const body = '# 技能名称\n\n## 触发条件\n\n第一段描述。\n\n第二段描述。';
+    expect(deriveSkillDescriptionFromBody(body)).toBe('第一段描述。');
+  });
+
+  it('多行同段落折叠为单行', () => {
+    expect(deriveSkillDescriptionFromBody('第一行\n第二行\n\n第二段')).toBe('第一行 第二行');
+  });
+
+  it('正文只有标题时返回空串', () => {
+    expect(deriveSkillDescriptionFromBody('## 触发条件\n## 执行步骤\n')).toBe('');
+  });
+});
+
+describe('resolveSkillDescription', () => {
+  it('优先使用清洗后的 frontmatter description', () => {
+    expect(
+      resolveSkillDescription({
+        description: '## 触发条件\n\n使用 LSP 工具。',
+        body: '正文描述。',
+      }),
+    ).toBe('使用 LSP 工具。');
+  });
+
+  it('描述缺失时回退正文首个非标题段落', () => {
+    expect(
+      resolveSkillDescription({
+        description: '',
+        body: '# 标题\n\n正文首段。\n\n正文次段。',
+      }),
+    ).toBe('正文首段。');
+  });
+
+  it('长描述限制为单行上限', () => {
+    const description = '描'.repeat(SKILL_DESCRIPTION_MAX_CHARS + 20);
+    const resolved = resolveSkillDescription({ description });
+    expect(resolved.length).toBeLessThanOrEqual(SKILL_DESCRIPTION_MAX_CHARS);
+    expect(resolved.endsWith('…')).toBe(true);
+  });
+});
