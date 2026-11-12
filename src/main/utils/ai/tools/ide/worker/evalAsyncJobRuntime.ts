@@ -74,7 +74,8 @@ export function createEvalAsyncJobRuntime(
   const getManager = (sessionKey: string): AsyncJobManager => {
     const existing = managers.get(sessionKey);
     if (existing) return existing;
-    const manager = new AsyncJobManager();
+    // info 上游构造器要求显式 options（缺省解构即报错）：投递走 owner sink，无需全局 complete 回调
+    const manager = new AsyncJobManager({});
     const sink: AsyncJobDeliverySink = (jobId, text, job) => {
       send(buildAsyncResultFrame(sessionKey, jobId, text, job));
     };

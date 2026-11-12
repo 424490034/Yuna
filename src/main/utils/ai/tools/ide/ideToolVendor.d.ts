@@ -415,6 +415,12 @@ declare module '@oh-my-pi/pi-utils/worker-host' {
   export function isWorkerHostSelector(value: string | undefined): value is string;
 }
 
+// info 上游 JS 求值内核入口声明（求值即接管 worker 线程）
+declare module '@oh-my-pi/pi-coding-agent/eval/js/worker-entry' {
+  /** 无导出：模块求值即接管 worker 线程 */
+  export {};
+}
+
 // info 上游标签页 worker 入口声明（模块副作用：求值即绑定父端口消息处理）
 declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry' {
   /** 无导出：模块求值即接管 worker 线程 */

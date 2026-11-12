@@ -38,6 +38,9 @@ const DAEMON_BROKER_SELECTOR = '__omp_worker_daemon_broker';
 /** 上游 browser-relay 子命令（broker 以非 worker 选择器形式拉起） */
 const BROWSER_RELAY_ARG = 'browser-relay';
 
+/** JS 求值隔离内核的选择器（上游以本进程入口 + argv 选择器拉起独立线程） */
+const JS_EVAL_WORKER_SELECTOR = '__omp_worker_js_eval';
+
 /** 默认 relay 端口（与 OMP relay 默认值一致） */
 const DEFAULT_BROWSER_RELAY_PORT = 9224;
 
@@ -72,6 +75,12 @@ async function dispatchWorkerSelector(): Promise<boolean> {
     return true;
   }
   process.stderr.write(`[ide-tool-worker][dispatch] 派发到 ${selector}\n`);
+  if (selector === JS_EVAL_WORKER_SELECTOR) {
+    // info 求值内核线程：模块求值即接管 parentPort，随后不再返回主 RPC 循环
+    await import('@oh-my-pi/pi-coding-agent/eval/js/worker-entry');
+    process.stderr.write('[ide-tool-worker][dispatch] JS 求值内核线程已接管\n');
+    return true;
+  }
   if (selector === TAB_WORKER_SELECTOR) {
     await import('@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry');
     process.stderr.write('[ide-tool-worker][dispatch] 标签页 worker 模块已求值\n');
