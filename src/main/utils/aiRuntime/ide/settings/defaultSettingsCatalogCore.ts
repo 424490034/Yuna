@@ -80,6 +80,13 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
+  // info 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能）
+  {
+    id: 'agent.autolearn',
+    type: 'record',
+    default: { enabled: false, minToolCalls: 5 },
+    description: '停轮自动学习（记忆经验 + 受管技能）',
+  },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
   // info 工具能力（浏览器引擎 + 电脑操作开关）

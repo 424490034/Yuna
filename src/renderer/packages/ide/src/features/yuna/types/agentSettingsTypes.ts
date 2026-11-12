@@ -94,6 +94,14 @@ export type AgentMemoryExtractionSettings = {
 	minToolCallsBetween?: number;
 };
 
+/** 停轮自动学习设置（缺省关闭） */
+export type AgentAutolearnSettings = {
+	/** 总开关 */
+	enabled?: boolean;
+	/** 生成受管技能的最低工具调用数 */
+	minToolCalls?: number;
+};
+
 export type TeamRoleType = 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
 export type TeamSource = 'builtin' | 'custom';
 export type TeamPresetId = 'engineering' | 'planning' | 'design';
@@ -339,6 +347,8 @@ export type AgentCustomization = {
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
+	/** 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能） */
+	autolearn?: AgentAutolearnSettings;
 	/** 磁盘扫描 skill（工作区 + 全局）的启用/禁用覆盖（key 为 slug） */
 	diskSkillEnabledOverrides?: Record<string, boolean>;
 	/** 只读继承自宿主平台的 skills 的 IDE 级启用/禁用覆盖（key 为 slug；未设置时跟随平台全局状态） */

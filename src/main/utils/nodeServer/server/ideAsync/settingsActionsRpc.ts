@@ -336,6 +336,31 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
+    // info 技能包发布：清单校验 + 发布前密钥扫描 + zip/tar 归档
+    case 'settings:publishSkillPackage': {
+      const skillDir = typeof payload.path === 'string' ? payload.path.trim() : '';
+      if (!skillDir) {
+        return { ok: false, error: 'missing-path', secrets: [], errors: ['missing-path'] };
+      }
+      const format = payload.format === 'tar' ? 'tar' : 'zip';
+      const artifactPath =
+        typeof payload.artifactPath === 'string' && payload.artifactPath.trim()
+          ? payload.artifactPath.trim()
+          : path.join(skillDir, format === 'tar' ? 'skill-package.tar.gz' : 'skill-package.zip');
+      const { publishSkillPackage } = await import(
+        '../../../aiRuntime/ide/skills/skillPackagePublish'
+      );
+      const result = await publishSkillPackage({ skillDir, artifactPath, format });
+      return {
+        ok: result.ok,
+        artifactPath: result.artifactPath,
+        format: result.format,
+        manifest: result.manifest,
+        secrets: result.secrets,
+        errors: result.errors,
+      };
+    }
+
     // info Bots 面板 → Channels 运行时桥接（实现在 botChannelsBridgeRpc.ts）
     case 'settings:syncBotChannels': {
       const { syncBotChannels } = await import('./botChannelsBridgeRpc');

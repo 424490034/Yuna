@@ -325,7 +325,8 @@ import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
-import { mergeAgentWithPluginRuntime, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
+import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
+import { executePluginTool } from '../plugins/pluginToolRuntime';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -1057,6 +1058,8 @@ import {
   resolveSkillExtractionSettings,
   shouldRunSkillExtraction,
 } from './extractSkillsCore';
+import { resolveAutolearnSettings } from '../autolearn/autolearnCore';
+import { runAutolearnAfterStop } from '../autolearn/autolearnService';
 import {
   buildRuleCreatorPrompt,
   buildSkillCreatorPrompt,
@@ -6521,6 +6524,35 @@ export async function buildIdeToolSet(
   // info ② kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；③ 免受 IDE 级 MCP 禁用开关影响。
   // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
   Object.assign(set, getIdeKnowledgeBaseToolSet());
+  // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
+  try {
+    const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
+    for (const pluginTool of pluginState.tools) {
+      if (pluginTool.name in set) {
+        continue;
+      }
+      set[pluginTool.name] = aiTool({
+        description: pluginTool.description || `插件工具：${pluginTool.name}`,
+        inputSchema: jsonSchema(
+          pluginTool.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
+        ),
+        execute: async (args: unknown) => {
+          const outcome = await executePluginTool({
+            tool: pluginTool,
+            args: (args ?? {}) as Record<string, unknown>,
+          });
+          if (!outcome.ok) {
+            throw new Error(outcome.error ?? '插件工具执行失败');
+          }
+          return outcome.output;
+        },
+      });
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-agent] 插件工具装配失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   // info 能力工具门控：引擎互斥（内置 / 外置二选一）+ 电脑操作开关
   // info 工具集在会话构建期快照：设置变更后新会话生效
   // info Edge 内嵌浏览器窗口强制内置 webview，避免全局外置引擎把浏览器动作发给系统 Chrome
@@ -22952,6 +22984,37 @@ export async function runIdeChatTurn(
           .catch(() => {
             /* 抽取异常已在内部兜底 */
           });
+      }
+    }
+
+    // info 停轮自动学习（默认关闭；开启后捕获经验写入记忆并生成受管技能，失败不阻断）
+    {
+      const autolearnSettings = resolveAutolearnSettings(
+        readAgentSettingsSnapshot().autolearn,
+      );
+      if (workspaceRoot) {
+        // info 取本轮最后一条用户消息作为学习主题锚点
+        let userText = '';
+        for (let index = history.length - 1; index >= 0; index -= 1) {
+          const item = history[index];
+          if (item.role === 'user') {
+            userText = typeof item.content === 'string' ? item.content : '';
+            break;
+          }
+        }
+        void runAutolearnAfterStop({
+          snapshot: {
+            workspaceRoot,
+            threadId,
+            userText,
+            assistantText: textAcc.text,
+            toolNames: summary.toolCalls.map((call) => call.toolName),
+            toolCallCount: summary.toolCalls.length,
+          },
+          settings: autolearnSettings,
+        }).catch(() => {
+          /* 告警已在自动学习服务内记录，不阻断主流程 */
+        });
       }
     }
   } catch (err) {

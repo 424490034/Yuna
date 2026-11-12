@@ -17,6 +17,7 @@ import {
   resolvePathWithinRoot,
   stripSimpleFrontmatter,
 } from './pluginMarkdown';
+import type { PluginHookItem, PluginSettingItem, PluginToolItem } from './pluginContributionExtended';
 
 /** 插件贡献的 skill 项（形状与渲染层 AgentSkill 契约一致） */
 export interface PluginSkillItem {
@@ -120,6 +121,14 @@ export interface PluginContributionView {
   commands: PluginCommandItem[];
   /** MCP server 贡献 */
   mcpServers: PluginMcpServerItem[];
+  /** 工具贡献（JSON Schema + 执行入口） */
+  tools?: PluginToolItem[];
+  /** 钩子贡献（hooksService 事件） */
+  hooks?: PluginHookItem[];
+  /** 设置贡献（设置注册表条目） */
+  settings?: PluginSettingItem[];
+  /** 贡献声明错误（fail-loud，隔离到单插件） */
+  contributionErrors?: string[];
 }
 
 /** 收集入参公共字段（对象入参规范） */
