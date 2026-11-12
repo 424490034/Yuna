@@ -1,5 +1,8 @@
 /** English UI copy */
+import { scmMessagesEn } from './scmMessages';
+
 export const messagesEn: Record<string, string> = {
+  ...scmMessagesEn,
   'common.truncatedSuffix': '\n… (truncated)',
   'common.soon': 'Soon',
   'common.close': 'Close',

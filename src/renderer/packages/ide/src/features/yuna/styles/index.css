@@ -38312,3 +38312,767 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+/* ===== SCM 视图（VS Code 对等） ===== */
+
+/* 视图根容器 */
+.ref-scmv-changes {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	padding: 4px 8px 8px;
+	color: var(--void-fg-1);
+	font-size: 12px;
+}
+
+/* 仓库头整行（折叠开关） */
+.ref-scmv-repo-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm, 6px);
+	color: var(--void-fg-0);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-head:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-repo-head:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-repo-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repo-icon {
+	flex-shrink: 0;
+	width: 14px;
+	height: 14px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repo-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repo-count {
+	flex-shrink: 0;
+	min-width: 16px;
+	padding: 0 4px;
+	border-radius: var(--void-pill);
+	background: color-mix(in srgb, var(--void-accent) 18%, transparent);
+	color: var(--void-fg-1);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
+.ref-scmv-repo-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+
+.ref-scmv-repo-branch {
+	max-width: 120px;
+	overflow: hidden;
+	padding: 1px 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-pill);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-family: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-branch:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repo-branch:disabled,
+.ref-scmv-repo-action:disabled,
+.ref-scmv-repo-commit:disabled,
+.ref-scmv-repo-more:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-repo-action {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-repo-action:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repo-commit {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 4px;
+	height: 20px;
+	padding: 0 8px;
+	border: none;
+	border-radius: var(--void-pill);
+	background: var(--void-accent);
+	color: var(--void-accent-contrast);
+	font-size: 11px;
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-commit:hover:not(:disabled) {
+	filter: brightness(1.06);
+}
+
+.ref-scmv-repo-commit-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repo-more {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-more:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* 同步计数与同步按钮 */
+.ref-scmv-sync-area {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+}
+
+.ref-scmv-sync-count {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 3px;
+	font-size: 10px;
+	font-family: var(--void-code-font-family);
+	line-height: 1;
+}
+
+.ref-scmv-sync-behind {
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-sync-ahead {
+	color: var(--void-git-added);
+}
+
+/* 加载旋转指示 */
+.ref-scmv-spin {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+	border-top-color: currentColor;
+	border-radius: 50%;
+	animation: ref-scmv-spin 0.8s linear infinite;
+}
+
+@keyframes ref-scmv-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* 提交输入行 */
+.ref-scmv-input-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+	padding: 2px 0;
+}
+
+.ref-scmv-input-main {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.ref-scmv-input-field {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-radius-sm, 6px);
+	background: var(--void-bg-0);
+}
+
+.ref-scmv-input-field:focus-within {
+	border-color: var(--void-ring);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--void-ring) 35%, transparent);
+}
+
+.ref-scmv-input {
+	width: 100%;
+	min-height: 22px;
+}
+
+.ref-scmv-input-placeholder {
+	position: absolute;
+	top: 5px;
+	right: 8px;
+	left: 8px;
+	overflow: hidden;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ref-scmv-input-toolbar {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: flex-end;
+}
+
+.ref-scmv-input-gen {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm, 6px);
+	background: var(--void-bg-1);
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-input-gen:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-input-gen:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-input-gen-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-input-spin {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border: 2px solid color-mix(in srgb, var(--void-fg-3) 30%, transparent);
+	border-top-color: var(--void-fg-2);
+	border-radius: 50%;
+	animation: ref-scmv-spin 0.8s linear infinite;
+}
+
+/* 校验提示 */
+.ref-scmv-validation {
+	font-size: 11px;
+	line-height: 1.4;
+}
+
+.ref-scmv-validation.is-info {
+	color: var(--void-fg-2);
+}
+
+.ref-scmv-validation.is-warning {
+	color: var(--void-status-warning);
+}
+
+.ref-scmv-validation.is-error {
+	color: var(--void-status-danger-text);
+}
+
+/* 主提交动作行 */
+.ref-scmv-action-row {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	height: 28px;
+	padding: 2px 0;
+}
+
+.ref-scmv-action-btn {
+	display: inline-flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 0 8px;
+	border: none;
+	border-radius: var(--void-radius-sm, 6px) 0 0 var(--void-radius-sm, 6px);
+	background: var(--void-accent);
+	color: var(--void-accent-contrast);
+	font-size: 12px;
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-action-btn:hover:not(:disabled) {
+	filter: brightness(1.06);
+}
+
+.ref-scmv-action-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-action-btn.is-running {
+	background: var(--void-status-danger);
+	color: var(--void-bg-0);
+}
+
+.ref-scmv-action-icon {
+	flex-shrink: 0;
+	width: 13px;
+	height: 13px;
+}
+
+.ref-scmv-action-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-action-more {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	border: none;
+	border-left: 1px solid color-mix(in srgb, var(--void-accent-contrast) 18%, transparent);
+	border-radius: 0 var(--void-radius-sm, 6px) var(--void-radius-sm, 6px) 0;
+	background: var(--void-accent);
+	color: var(--void-accent-contrast);
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-action-more:hover:not(:disabled) {
+	filter: brightness(1.06);
+}
+
+.ref-scmv-action-more:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* 分组容器 */
+.ref-scmv-group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+/* 分组头 */
+.ref-scmv-group-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm, 6px);
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+
+.ref-scmv-group-head:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-group-head:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-group-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-twistie {
+	display: inline-block;
+	transition: transform 0.12s ease;
+}
+
+.ref-scmv-twistie.is-collapsed {
+	transform: rotate(-90deg);
+}
+
+.ref-scmv-group-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-group-count {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-weight: 400;
+}
+
+.ref-scmv-group-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-group-head:hover .ref-scmv-group-actions,
+.ref-scmv-group-head:focus-within .ref-scmv-group-actions,
+.ref-scmv-group-actions.is-always {
+	opacity: 1;
+}
+
+.ref-scmv-group-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-group-action:hover:not(:disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-group-action.is-danger:hover:not(:disabled) {
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-group-action:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.ref-scmv-action-glyph {
+	width: 12px;
+	height: 12px;
+}
+
+/* 资源树 */
+.ref-scmv-tree {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	outline: none;
+}
+
+.ref-scmv-tree:focus-visible {
+	box-shadow: inset 0 0 0 1px var(--void-ring);
+}
+
+.ref-scmv-group-empty {
+	padding: 4px 8px 6px 22px;
+	color: var(--void-fg-3);
+	font-size: 11px;
+}
+
+.ref-scmv-empty {
+	padding: 12px 8px;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	text-align: center;
+}
+
+/* 目录行 */
+.ref-scmv-dir-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm, 6px);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.ref-scmv-dir-row:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-dir-row:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-dir-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-dir-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-dir-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-dir-row:hover .ref-scmv-dir-actions,
+.ref-scmv-dir-row:focus-within .ref-scmv-dir-actions,
+.ref-scmv-dir-actions.is-always {
+	opacity: 1;
+}
+
+/* 资源行 */
+.ref-scmv-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm, 6px);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.ref-scmv-row:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-row.is-selected {
+	background: color-mix(in srgb, var(--void-accent) 18%, transparent);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-row.is-focused {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-indent-guide {
+	display: inline-block;
+	flex-shrink: 0;
+	width: 8px;
+	height: 1px;
+}
+
+.ref-scmv-row-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-row-name.is-deleted {
+	opacity: 0.75;
+	text-decoration: line-through;
+}
+
+.ref-scmv-row-dir {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--void-fg-3);
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-row-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-row:hover .ref-scmv-row-actions,
+.ref-scmv-row:focus-within .ref-scmv-row-actions,
+.ref-scmv-row.is-selected .ref-scmv-row-actions,
+.ref-scmv-row-actions.is-always {
+	opacity: 1;
+}
+
+.ref-scmv-row-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-row-action:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-row-action.is-danger:hover {
+	color: var(--void-git-deleted);
+}
+
+/* 状态徽标 */
+.ref-scmv-row-badge {
+	flex-shrink: 0;
+	min-width: 16px;
+	padding: 0 3px;
+	border-radius: 3px;
+	font-size: 10px;
+	font-family: var(--void-code-font-family);
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
+.ref-scmv-row-badge--m {
+	background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
+	color: var(--void-git-modified);
+}
+
+.ref-scmv-row-badge--a {
+	background: color-mix(in srgb, var(--void-git-added) 12%, transparent);
+	color: var(--void-git-added);
+}
+
+.ref-scmv-row-badge--d {
+	background: color-mix(in srgb, var(--void-git-deleted) 12%, transparent);
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-row-badge--u {
+	background: color-mix(in srgb, var(--void-git-untracked) 12%, transparent);
+	color: var(--void-git-untracked);
+}
+
+.ref-scmv-row-badge--r {
+	background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
+	color: var(--void-git-modified);
+}
+
+.ref-scmv-row-badge--misc {
+	background: var(--void-bg-2);
+	color: var(--void-fg-3);
+}
+
+/* 交互按钮键盘焦点环 */
+.ref-scmv-repo-branch:focus-visible,
+.ref-scmv-repo-action:focus-visible,
+.ref-scmv-repo-commit:focus-visible,
+.ref-scmv-repo-more:focus-visible,
+.ref-scmv-input-gen:focus-visible,
+.ref-scmv-action-btn:focus-visible,
+.ref-scmv-action-more:focus-visible,
+.ref-scmv-group-action:focus-visible,
+.ref-scmv-dir-twistie:focus-visible,
+.ref-scmv-row-action:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: 1px;
+}

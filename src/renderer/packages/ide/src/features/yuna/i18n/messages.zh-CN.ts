@@ -1,7 +1,10 @@
 /**
  * 简体中文文案（国内软件常用说法）
  */
+import { scmMessagesZhCN } from './scmMessages';
+
 export const messagesZhCN: Record<string, string> = {
+  ...scmMessagesZhCN,
   // common
   'common.truncatedSuffix': '\n…（已截断）',
   'common.soon': '即将推出',
