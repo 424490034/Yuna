@@ -59,7 +59,7 @@ describe('ideNativeTools', () => {
   it('构建五件套工具（IDE 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'eval', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
@@ -269,7 +269,7 @@ describe('ideNativeTools', () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'eval', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
 
