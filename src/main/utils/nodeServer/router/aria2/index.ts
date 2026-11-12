@@ -36,6 +36,7 @@ import getTaskPeers from '../../server/aria2/query/getTaskPeers';
 import getTaskServers from '../../server/aria2/query/getTaskServers';
 import changeTaskPosition from '../../server/aria2/query/changeTaskPosition';
 import changeTaskUri from '../../server/aria2/query/changeTaskUri';
+import changeTaskTrackers from '../../server/aria2/query/changeTaskTrackers';
 import changeTaskOptions from '../../server/aria2/query/changeTaskOptions';
 import purgeTaskResult from '../../server/aria2/query/purgeTaskResult';
 import removeTaskResult from '../../server/aria2/query/removeTaskResult';
@@ -267,6 +268,9 @@ export const aria2Router = {
    * 更改指定GID任务的URI列表
    */
   [NodeIPCServerUrl.Aria2ChangeTaskUri]: changeTaskUri,
+
+  /** 修改任务 Tracker */
+  [NodeIPCServerUrl.Aria2ChangeTaskTrackers]: changeTaskTrackers,
 
   /**
    * 更改任务选项

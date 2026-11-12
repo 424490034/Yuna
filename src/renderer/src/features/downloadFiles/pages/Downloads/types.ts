@@ -57,6 +57,8 @@ export interface DownloadTaskView {
   isBitTorrent: boolean;
   /** 任务链接 */
   uris: string[];
+  /** BT InfoHash */
+  infoHash?: string;
   /** 是否做种中 */
   isSeeding: boolean;
 }

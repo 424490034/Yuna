@@ -411,6 +411,7 @@ export enum NodeIPCServerUrl {
   Aria2GetTaskServers = '/aria2/task/servers',
   Aria2ChangeTaskPosition = '/aria2/task/position/change',
   Aria2ChangeTaskUri = '/aria2/task/uri/change',
+  Aria2ChangeTaskTrackers = '/aria2/task/trackers/change',
   Aria2ChangeTaskOptions = '/aria2/task/options/change',
   Aria2PurgeTaskResult = '/aria2/task/result/purge',
   Aria2RemoveTaskResult = '/aria2/task/result/remove',

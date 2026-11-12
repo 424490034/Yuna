@@ -63,6 +63,7 @@ const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
         ),
       ),
     ],
+    infoHash: task.infoHash,
     createdAt: 0,
   };
 };

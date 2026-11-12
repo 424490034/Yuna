@@ -76,7 +76,21 @@ export const SETTING_CARDS: SettingCardDef[] = [
       {
         title: '行为',
         fields: [
-          { key: 'auto-sync-tracker', readKey: 'auto-sync-tracker', label: '自动同步 Tracker', desc: '每 12 小时自动更新公共 BT Tracker 列表', type: 'switch', source: 'user' },
+          { key: 'auto-sync-tracker', readKey: 'auto-sync-tracker', label: '自动同步 Tracker', desc: '自动更新公共 BT Tracker 列表', type: 'switch', source: 'user' },
+          {
+            key: 'tracker-sync-interval-hours',
+            readKey: 'tracker-sync-interval-hours',
+            label: 'Tracker 同步间隔',
+            desc: '自动同步的时间间隔',
+            type: 'select',
+            source: 'user',
+            options: [
+              { label: '每 1 小时', value: '1' },
+              { label: '每 6 小时', value: '6' },
+              { label: '每 12 小时', value: '12' },
+              { label: '每 24 小时', value: '24' },
+            ],
+          },
           { key: 'enable-upnp', readKey: 'enable-upnp', label: '启用 UPnP', desc: '自动向路由器申请端口映射', type: 'switch', source: 'user' },
           { key: 'task-notification', readKey: 'task-notification', label: '任务通知', desc: '任务完成或失败时记录通知', type: 'switch', source: 'user' },
           { key: 'auto-detect-proxy', readKey: 'auto-detect-proxy', label: '自动检测系统代理', desc: '跟随系统代理设置更新下载引擎代理', type: 'switch', source: 'user' },

@@ -41,6 +41,8 @@ export interface Aria2MonitorTask {
   isBitTorrent: boolean;
   /** 任务链接 */
   uris?: string[];
+  /** BT InfoHash */
+  infoHash?: string;
   /** 创建时间（毫秒） */
   createdAt: number;
 }

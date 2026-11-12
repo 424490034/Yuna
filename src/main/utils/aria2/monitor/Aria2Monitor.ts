@@ -1,3 +1,4 @@
+import { Notification } from 'electron';
 import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
 import { aria2Logger } from '../../logger';
@@ -36,6 +37,7 @@ const TASK_KEYS = [
   'errorMessage',
   'files',
   'bittorrent',
+  'infoHash',
 ];
 
 /** aria2 原始任务结构 */
@@ -52,6 +54,7 @@ interface RawTask {
   errorMessage?: string;
   files?: Array<{ path?: string; uris?: Array<{ uri?: string }> }>;
   bittorrent?: { info?: { name?: string } };
+  infoHash?: string;
 }
 
 /** aria2 全局统计原始结构 */
@@ -283,6 +286,7 @@ class Aria2MonitorClass {
           ),
         ),
       ],
+      infoHash: task.infoHash,
       createdAt: 0,
     };
   }
@@ -560,6 +564,20 @@ class Aria2MonitorClass {
 
     this.emit('notification-added', record);
     this.emit('notifications-changed', { unread: store.countUnread() });
+
+    // 任务完成/失败与引擎异常额外发送系统通知
+    if (['task-complete', 'task-error', 'engine'].includes(category)) {
+      try {
+        if (Notification?.isSupported?.()) {
+          new Notification({ title, body }).show();
+        }
+      } catch (err) {
+        aria2Logger.warn(
+          '[Yuna-Aria2] system notification failed:',
+          (err as { message?: string }).message,
+        );
+      }
+    }
   }
 
   /**

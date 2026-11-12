@@ -122,6 +122,8 @@ export type UserConfig = {
   'auto-hide-window': boolean;
   /** 自动同步tracker列表 */
   'auto-sync-tracker': boolean;
+  /** Tracker 自动同步间隔（小时） */
+  'tracker-sync-interval-hours': number;
   /** 启用UPnP端口映射 */
   'enable-upnp': boolean;
   /** 引擎每个服务器的最大连接数 */
@@ -284,6 +286,7 @@ export default class ConfigManager {
       'auto-detect-proxy': true, // 自动检测系统代理（默认开启）
       'auto-hide-window': false, // 不自动隐藏窗口
       'auto-sync-tracker': true, // 自动同步tracker列表
+      'tracker-sync-interval-hours': 12, // Tracker 默认每 12 小时同步
       'enable-upnp': true, // 启用UPnP端口映射
       'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
@@ -423,6 +426,14 @@ export default class ConfigManager {
     const badgeStyle = this.getUserConfig('notification-badge-style');
     if (!['count', 'dot', 'hidden'].includes(String(badgeStyle))) {
       this.setUserConfig('notification-badge-style', 'count');
+    }
+
+    // 修复非法 Tracker 同步间隔
+    const trackerHours = Number(
+      this.getUserConfig('tracker-sync-interval-hours', 12),
+    );
+    if (!Number.isFinite(trackerHours) || trackerHours < 1 || trackerHours > 168) {
+      this.setUserConfig('tracker-sync-interval-hours', 12);
     }
   }
 

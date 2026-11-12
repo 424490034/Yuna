@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import EventEmitter from 'node:events';
+import { createServer } from 'node:net';
 import ConfigManager, { SystemConfig, UserConfig } from './core/ConfigManager';
 import Context, { ContextType } from './core/Context';
 import Engine from './core/Engine';
@@ -19,7 +20,7 @@ import {
   convertTrackerDataToComma,
   reduceTrackerString,
 } from './utils/tracker';
-import { AUTO_SYNC_TRACKER_INTERVAL, PROXY_SCOPES } from './shared/constants';
+import { PROXY_SCOPES } from './shared/constants';
 import { Aria2Monitor } from './monitor/Aria2Monitor';
 import { broadcastToAllWindows } from '../nodeServer/utils/ipcBroadcast';
 import { IpcMainKey } from '../../consts';
@@ -92,7 +93,7 @@ class Aria2ApplicationClass {
   trackerSyncState: Aria2TrackerSyncState = {
     phase: 'idle',
     autoSync: true,
-    intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+    intervalMs: this.getTrackerIntervalMs(),
     lastAttemptAt: 0,
     lastSyncAt: 0,
     trackerCount: 0,
@@ -147,7 +148,7 @@ class Aria2ApplicationClass {
     this.initUPnPManager();
 
     // 步骤4：启动核心引擎 - 启动Aria2下载进程
-    this.startEngine();
+    void this.startEngine();
 
     // 步骤5：建立RPC连接 - 等待引擎RPC就绪
     void this.initEngineClientWhenReady().then((ready) => {
@@ -505,17 +506,65 @@ class Aria2ApplicationClass {
   }
 
   /**
-   * 启动Aria2引擎
-   * 使用当前配置创建并启动Aria2下载引擎进程
-   * 如果启动失败，会显示错误对话框并退出应用
+   * 检查端口是否可用
+   * @param port 端口
+   * @returns 是否可用
    */
-  startEngine() {
+  private isPortAvailable(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const server = createServer();
+      server.once('error', () => resolve(false));
+      server.once('listening', () => {
+        server.close(() => resolve(true));
+      });
+      server.listen(port, '127.0.0.1');
+    });
+  }
+
+  /**
+   * 确保 RPC 端口可用
+   * 端口被占用时自动向后寻找空闲端口并持久化
+   */
+  private async ensureRpcPort(): Promise<void> {
+    const current = Number(this.getPort());
+    if (!Number.isFinite(current) || current <= 0) {
+      return;
+    }
+    for (let offset = 0; offset < 20; offset += 1) {
+      const port = current + offset;
+      if (port > 65535) {
+        break;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const available = await this.isPortAvailable(port);
+      if (available) {
+        if (offset > 0) {
+          aria2Logger.warn('[Yuna-Aria2] rpc port occupied, switch port:', {
+            from: current,
+            to: port,
+          });
+          this.configManager?.setSystemConfig('rpc-listen-port', port);
+        }
+        return;
+      }
+    }
+    throw new Error('未找到可用的 RPC 端口');
+  }
+
+  /**
+   * 启动Aria2引擎
+   * 使用当前配置管理器创建Aria2引擎实例并启动进程
+   * 如果启动失败，将显示错误对话框并退出应用
+   */
+  async startEngine(): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
     if (!this.configManager) {
       return;
     }
     try {
+      // 先处理 RPC 端口占用，避免连到其他实例
+      await this.ensureRpcPort();
       // 使用系统配置和用户配置创建引擎实例
       this.engine = new Engine({
         systemConfig: this.configManager.getSystemConfig() as SystemConfig,
@@ -561,14 +610,15 @@ class Aria2ApplicationClass {
     });
     this.engineRestartTimer = setTimeout(() => {
       this.engineRestartTimer = undefined;
-      this.startEngine();
-      void this.initEngineClientWhenReady().then((ready) => {
-        if (ready) {
-          this.onEngineClientReady();
-        } else {
-          this.scheduleEngineClientRetry(1);
-        }
-      });
+      void this.startEngine().then(() =>
+        this.initEngineClientWhenReady().then((ready) => {
+          if (ready) {
+            this.onEngineClientReady();
+          } else {
+            this.scheduleEngineClientRetry(1);
+          }
+        }),
+      );
     }, delay);
   }
 
@@ -719,7 +769,7 @@ class Aria2ApplicationClass {
     await this.stopEngine();
     // 等待一段时间确保引擎完全停止
     await this.wait(1000);
-    this.startEngine();
+    await this.startEngine();
     const ready = await this.initEngineClientWhenReady();
     if (ready) {
       this.onEngineClientReady();
@@ -839,7 +889,21 @@ class Aria2ApplicationClass {
           (err as { message?: string }).message,
         );
       });
-    }, AUTO_SYNC_TRACKER_INTERVAL);
+    }, this.getTrackerIntervalMs());
+  }
+
+  /**
+   * 获取 Tracker 自动同步间隔
+   * @returns 间隔毫秒数
+   */
+  getTrackerIntervalMs() {
+    const hours = Number(
+      this.configManager?.getUserConfig('tracker-sync-interval-hours', 12) ??
+        12,
+    );
+    const safeHours =
+      Number.isFinite(hours) && hours >= 1 && hours <= 168 ? hours : 12;
+    return safeHours * 60 * 60 * 1000;
   }
 
   /**
@@ -865,6 +929,19 @@ class Aria2ApplicationClass {
         }
       },
     );
+
+    // 同步间隔变化时重建定时器
+    const intervalKey = 'tracker-sync-interval-hours';
+    this.configListeners[intervalKey] = (
+      this.configManager.userConfig as any
+    ).onDidChange(intervalKey, () => {
+      const enabled = Boolean(
+        this.configManager?.getUserConfig('auto-sync-tracker', true),
+      );
+      if (enabled) {
+        this.startTrackerAutoSync();
+      }
+    });
   }
 
   /**
@@ -1025,7 +1102,7 @@ class Aria2ApplicationClass {
       ...this.trackerSyncState,
       ...patch,
       autoSync,
-      intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+      intervalMs: this.getTrackerIntervalMs(),
     };
     Aria2Monitor.reportTrackerSync(this.trackerSyncState);
   }
@@ -1041,7 +1118,7 @@ class Aria2ApplicationClass {
     return {
       ...this.trackerSyncState,
       autoSync,
-      intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+      intervalMs: this.getTrackerIntervalMs(),
     };
   }
 

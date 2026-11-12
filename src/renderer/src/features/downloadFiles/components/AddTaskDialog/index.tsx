@@ -16,7 +16,9 @@ import {
 import { useMessage } from '../../../../hooks/useMessage';
 import { AdvancedFields } from './AdvancedFields';
 import { TorrentFilePanel } from './TorrentFilePanel';
+import { parseTaskInput } from './inputParsers';
 import { useParseTorrent } from '../../../../apis/aria2/downloader';
+import { useDownloadTasks } from '../../pages/Downloads/hooks/useDownloadTasks';
 import type { TorrentMetadata } from '../../../../../../main/utils/aria2/utils/torrent';
 
 /** 对话框头部 */
@@ -185,6 +187,33 @@ export const AddTaskDialog: React.FC = () => {
   const [, addUri] = useAddUriTask({ uris: [] });
   const [, addTorrent] = useAddTorrentTask({ torrent: '' });
   const [, parseTorrent] = useParseTorrent();
+  const { tasks } = useDownloadTasks();
+  // 进行中任务链接，用于重复任务提示
+  const activeUris = useMemo(
+    () =>
+      new Set(
+        tasks
+          .filter((task) =>
+            ['active', 'waiting', 'paused'].includes(task.status),
+          )
+          .flatMap((task) => task.uris),
+      ),
+    [tasks],
+  );
+  // 进行中 BT InfoHash
+  const activeHashes = useMemo(
+    () =>
+      new Set(
+        tasks
+          .filter(
+            (task) =>
+              ['active', 'waiting', 'paused'].includes(task.status) &&
+              Boolean(task.infoHash),
+          )
+          .map((task) => task.infoHash as string),
+      ),
+    [tasks],
+  );
 
   // 默认保存目录
   const defaultDir = useMemo(
@@ -312,10 +341,8 @@ export const AddTaskDialog: React.FC = () => {
     const values = form.getFieldsValue(true);
 
     if (tab === 'links') {
-      const inputUrls = [
-        ...toLines(values.urls),
-        ...toLines(values.extraUris),
-      ];
+      const parsed = parseTaskInput(values.urls ?? '');
+      const inputUrls = [...parsed.urls, ...toLines(values.extraUris)];
       if (inputUrls.length === 0) {
         message.error('请至少输入一个下载链接');
         return;
@@ -329,15 +356,23 @@ export const AddTaskDialog: React.FC = () => {
       if (invalidCount > 0) {
         message.warning(`已跳过 ${invalidCount} 条格式无效的链接`);
       }
+      const duplicate = urls.find((url) => activeUris.has(url));
+      if (duplicate) {
+        message.warning('该链接已在下载队列中，请勿重复添加');
+        return;
+      }
 
       const options: Record<string, string | string[]> = {};
       if (values.dir) options.dir = values.dir;
       if (values.split) options.split = String(values.split);
-      if (values.userAgent) options['user-agent'] = values.userAgent;
-      if (values.referer) options.referer = values.referer;
+      const userAgent = values.userAgent || parsed.userAgent;
+      const referer = values.referer || parsed.referer;
+      const cookie = values.cookie || parsed.cookie;
+      if (userAgent) options['user-agent'] = userAgent;
+      if (referer) options.referer = referer;
       if (values.allProxy) options['all-proxy'] = values.allProxy;
-      if (values.cookie) options.cookie = values.cookie;
-      const headers = toLines(values.headers);
+      if (cookie) options.cookie = cookie;
+      const headers = [...toLines(values.headers), ...parsed.headers];
       if (values.authorization) {
         headers.push(`Authorization: ${values.authorization}`);
       }
@@ -381,6 +416,13 @@ export const AddTaskDialog: React.FC = () => {
       message.error('请至少选择一个要下载的文件');
       return;
     }
+    if (
+      torrentMetadata?.infoHash &&
+      activeHashes.has(torrentMetadata.infoHash)
+    ) {
+      message.warning('该种子任务已在下载队列中，请勿重复添加');
+      return;
+    }
 
     const options: Record<string, string> = {};
     if (values.dir) options.dir = values.dir;
@@ -422,6 +464,8 @@ export const AddTaskDialog: React.FC = () => {
       setSubmitting(false);
     }
   }, [
+    activeHashes,
+    activeUris,
     addTorrent,
     addUri,
     handleClose,

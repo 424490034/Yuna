@@ -34,6 +34,10 @@ import type {
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskServers';
 import type { ChangeTaskPositionRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskPosition';
 import type { ChangeTaskUriRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskUri';
+import type {
+  ChangeTaskTrackersRequest,
+  ChangeTaskTrackersResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskTrackers';
 import type { ChangeTaskOptionsRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskOptions';
 import type { RemoveTaskResultRequest } from '../../../../main/utils/nodeServer/server/aria2/query/removeTaskResult';
 
@@ -167,6 +171,17 @@ export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>
   });
 
 // 更改任务选项
+// 修改任务 Tracker
+export const useChangeTaskTrackers = () =>
+  useRequest<ChangeTaskTrackersResponse, ChangeTaskTrackersRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskTrackers,
+      method: 'post',
+      data: { gid: '', trackers: [] },
+    },
+    { manual: true },
+  );
+
 export const useChangeTaskOptions = (
   initConfig: ChangeTaskOptionsRequest,
   manual = false,
