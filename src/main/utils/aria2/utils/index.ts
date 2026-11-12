@@ -436,11 +436,22 @@ export const formatOptionsForEngine = (
 
 /**
  * 合并任务结果数组
- * @param response 二维数组响应结果
+ * @param response multicall 响应结果（每个子调用结果包在单元素数组中）
  * @returns 扁平化后的一维数组
  */
-export const mergeTaskResult = <T = unknown>(response: T[][] = []): T[] => {
-  return response.flat();
+export const mergeTaskResult = <T = unknown>(response: unknown[] = []): T[] => {
+  // 逐个解包 multicall 的单元素结果包装，避免把空结果当成任务对象
+  const result: unknown[] = [];
+  response.forEach((item) => {
+    const value = Array.isArray(item) && item.length === 1 ? item[0] : item;
+    if (Array.isArray(value)) {
+      result.push(...value);
+    } else if (value !== null && value !== undefined) {
+      result.push(value);
+    }
+  });
+
+  return result as T[];
 };
 
 // ============ 对象键名转换工具函数 ============

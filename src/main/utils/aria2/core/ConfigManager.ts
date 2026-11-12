@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import is from 'electron-is';
 import Store from 'electron-store';
+import { randomBytes } from 'node:crypto';
 
 import {
   getConfigBasePath,
@@ -25,6 +26,13 @@ import {
 import { CHROME_UA } from '../configs/ua';
 import { separateConfig } from '../utils';
 import { reduceTrackerString } from '../utils/tracker';
+
+/**
+ * 生成RPC访问密钥
+ * 使用随机字节生成32位十六进制字符串，避免引擎无鉴权暴露
+ * @returns RPC访问密钥
+ */
+const createRpcSecret = () => randomBytes(16).toString('hex');
 
 /**
  * Aria2系统配置类型定义
@@ -81,10 +89,16 @@ export type SystemConfig = {
   'pause-metadata': boolean;
   /** 启动时暂停所有任务 */
   pause: boolean;
+  /** 允许任意来源访问RPC */
+  'rpc-allow-origin-all': boolean;
+  /** RPC监听所有网卡 */
+  'rpc-listen-all': boolean;
   /** RPC监听端口 */
   'rpc-listen-port': number;
   /** RPC访问密钥 */
   'rpc-secret': string;
+  /** 校验HTTPS证书 */
+  'check-certificate': boolean;
   /** 种子分享率，达到后停止上传 */
   'seed-ratio': number;
   /** 种子分享时间(分钟)，达到后停止上传 */
@@ -218,6 +232,7 @@ export default class ConfigManager {
         'bt-load-saved-metadata': true, // 加载保存的元数据
         'bt-save-metadata': true, // 保存元数据
         'bt-tracker': EMPTY_STRING, // BT tracker列表
+        'check-certificate': true, // 校验HTTPS证书，防止中间人替换下载内容
         continue: true, // 继续下载
         'dht-file-path': getDhtPath(IP_VERSION.V4), // DHT IPv4文件路径
         'dht-file-path6': getDhtPath(IP_VERSION.V6), // DHT IPv6文件路径
@@ -236,7 +251,9 @@ export default class ConfigManager {
         'pause-metadata': false, // 不暂停元数据下载
         pause: true, // 启动时暂停任务
         'rpc-listen-port': ENGINE_RPC_PORT, // RPC监听端口
-        'rpc-secret': EMPTY_STRING, // RPC访问密钥
+        'rpc-listen-all': false, // 仅监听本机回环，避免局域网控制引擎
+        'rpc-allow-origin-all': false, // 拒绝任意来源跨域读取RPC响应
+        'rpc-secret': createRpcSecret(), // RPC访问密钥，首次启动随机生成
         'seed-ratio': 2, // 种子分享率
         'seed-time': 2880, // 种子分享时间(48小时)
         split: getMaxConnectionPerServer(), // 文件分片数
@@ -325,6 +342,17 @@ export default class ConfigManager {
       Object.keys(others).forEach((key) => {
         this.systemConfig.delete(key as keyof SystemConfig);
       });
+    }
+
+    // 强制收紧RPC暴露面，覆盖历史配置，避免局域网或网页直接控制引擎
+    this.setSystemConfig('rpc-listen-all', false);
+    this.setSystemConfig('rpc-allow-origin-all', false);
+    // 强制开启HTTPS证书校验，升级后不再允许静默降级
+    this.setSystemConfig('check-certificate', true);
+    // 历史配置可能为空密钥，缺失或为空时重新生成并持久化
+    const secret = this.getSystemConfig('rpc-secret') as string;
+    if (!secret || secret.trim().length === 0) {
+      this.setSystemConfig('rpc-secret', createRpcSecret());
     }
 
     // 应用用户代理配置到系统配置

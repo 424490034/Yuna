@@ -1,0 +1,344 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import {
+  ChevronDown,
+  Copy,
+  FolderOpen,
+  Grid3x3,
+  Info,
+  Pause,
+  Play,
+  RadioTower,
+  RotateCw,
+  SquareActivity,
+  Trash2,
+  Users,
+  Files,
+} from 'lucide-react';
+import { useProjectOpenExplorer } from '../../../../../../apis/basicsOrder';
+import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
+import { copyText } from '../../../../../../utils/copy';
+import { DownloaderTabs } from '../../../../components/ui/Tabs';
+import { DownloaderButton } from '../../../../components/ui/Button';
+import { StatusPill } from '../../../../components/ui/Feedback';
+import { DownloaderTheme } from '../../../../styles/tokens';
+import { useWindowWrapperConfigContext } from '../../../../../../providers/windowWrapperConfig';
+import type { DownloadTaskView } from '../../types';
+import type { DownloadRowAction } from '../DownloadRow';
+import { useTaskDetail } from '../../hooks/useTaskDetail';
+import { formatBytes, getProgress } from '../../utils';
+import { OverviewTab } from './OverviewTab';
+import { FilesTab } from './FilesTab';
+import { PiecesTab } from './PiecesTab';
+import { PeersTab } from './PeersTab';
+import { TrackersTab } from './TrackersTab';
+import { ActivityTab } from './ActivityTab';
+
+/** 抽屉根元素 */
+const Root = styled.section<{ $height: number }>`
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  height: ${(props) => `${props.$height}px`};
+  border-top: 1px solid var(--dl-border);
+  background: var(--dl-background);
+  box-shadow: 0 -4px 16px rgb(15 23 42 / 10%);
+`;
+
+/** 拖拽手柄 */
+const ResizeHandle = styled.div`
+  height: 6px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  background: transparent;
+
+  &:hover {
+    background: color-mix(in srgb, var(--dl-focus-ring) 25%, transparent);
+  }
+`;
+
+/** 头部 */
+const Head = styled.div`
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 16px 8px;
+`;
+
+/** 标题区 */
+const TitleBlock = styled.div`
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+`;
+
+/** 名称 */
+const Name = styled.div`
+  min-width: 0;
+  font-size: ${DownloaderTheme.fontSize.body};
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 路径 */
+const PathText = styled.div`
+  min-width: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 头部右侧 */
+const HeadRight = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+`;
+
+/** 主体 */
+const Body = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  padding: 0 16px 16px;
+  overflow: auto;
+`;
+
+/** 操作栏 */
+const ActionBar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--dl-border);
+`;
+
+/** 检查器属性 */
+export interface InspectorProps {
+  /** 当前任务 */
+  task: DownloadTaskView | null;
+  /** 是否可见 */
+  visible: boolean;
+  /** 关闭 */
+  onClose: () => void;
+  /** 行操作 */
+  onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+}
+
+/**
+ * 任务检查器
+ * @param props 检查器属性
+ * @returns 检查器元素
+ */
+export const Inspector: React.FC<InspectorProps> = ({
+  task,
+  visible,
+  onClose,
+  onAction,
+}: InspectorProps) => {
+  const { contentHeight } = useWindowWrapperConfigContext();
+  const [height, setHeight] = useState<number | null>(null);
+  const [tab, setTab] = useState('overview');
+  const [, openExplorer] = useProjectOpenExplorer();
+  const [activityResult] = useQueryActivity({ sampleLimit: 1 });
+  const { status, files, peers, options } = useTaskDetail(
+    task?.id ?? '',
+    visible && Boolean(task),
+  );
+
+  // 切换任务时回到概览
+  useEffect(() => {
+    setTab('overview');
+  }, [task?.id]);
+
+  // 默认高度
+  const resolvedHeight = useMemo(() => {
+    if (height) {
+      return height;
+    }
+    const base = contentHeight && contentHeight > 0 ? contentHeight : 600;
+    return Math.max(260, Math.round(base * 0.55));
+  }, [contentHeight, height]);
+
+  // 拖拽调整高度
+  const handleResizeStart = useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault();
+      const startY = event.clientY;
+      const startHeight = resolvedHeight;
+      const containerHeight = contentHeight ?? 600;
+
+      const handleMove = (moveEvent: MouseEvent) => {
+        const next = startHeight - (moveEvent.clientY - startY);
+        setHeight(
+          Math.min(
+            Math.max(180, containerHeight - 120),
+            Math.max(180, next),
+          ),
+        );
+      };
+      const handleUp = () => {
+        document.removeEventListener('mousemove', handleMove);
+        document.removeEventListener('mouseup', handleUp);
+      };
+
+      document.addEventListener('mousemove', handleMove);
+      document.addEventListener('mouseup', handleUp);
+    },
+    [contentHeight, resolvedHeight],
+  );
+
+  // 复制链接
+  const handleCopyLink = useCallback(() => {
+    const uris = files.flatMap((file) =>
+      (file.uris ?? []).map((item) => item.uri),
+    );
+    if (uris.length > 0) {
+      copyText([...new Set(uris)].join('\n'));
+    }
+  }, [files]);
+
+  // 打开目录
+  const handleOpenFolder = useCallback(() => {
+    if (task?.dir) {
+      void openExplorer({
+        data: { projectLocalPath: `${task.dir}\\`, isSelect: true },
+      });
+    }
+  }, [openExplorer, task?.dir]);
+
+  if (!visible || !task) {
+    return null;
+  }
+
+  const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
+  const readOnly =
+    task.status === 'active' ||
+    task.status === 'complete' ||
+    task.status === 'removed' ||
+    files.length <= 1;
+
+  const tabs = [
+    { key: 'overview', label: '概览', icon: <Info /> },
+    { key: 'files', label: '文件', icon: <Files /> },
+    { key: 'pieces', label: '分片', icon: <Grid3x3 /> },
+    ...(isBt
+      ? [
+          { key: 'peers', label: '节点', icon: <Users /> },
+          { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
+        ]
+      : []),
+    { key: 'activity', label: '活动', icon: <SquareActivity /> },
+  ];
+
+  // 当前 tab 不可用时回退概览
+  const activeTab = tabs.some((item) => item.key === tab) ? tab : 'overview';
+
+  return (
+    <Root $height={resolvedHeight}>
+      <ResizeHandle
+        role="separator"
+        aria-label="调整详情高度"
+        onMouseDown={handleResizeStart}
+      />
+      <Head>
+        <TitleBlock>
+          <Name title={task.name}>{task.name}</Name>
+          <PathText title={task.dir}>{task.dir || '—'}</PathText>
+        </TitleBlock>
+        <HeadRight>
+          <StatusPill $tone={task.tone}>{task.statusText}</StatusPill>
+          <span>{getProgress(task).toFixed(1)}%</span>
+          <span>{formatBytes(task.totalBytes)}</span>
+          <DownloaderButton
+            size="icon-sm"
+            variant="ghost"
+            aria-label="关闭详情"
+            onClick={onClose}
+          >
+            <ChevronDown />
+          </DownloaderButton>
+        </HeadRight>
+      </Head>
+      <Body>
+        <DownloaderTabs items={tabs} value={activeTab} onChange={setTab} />
+        {activeTab === 'overview' ? (
+          <OverviewTab
+            task={task}
+            status={status}
+            events={activityResult.data?.events ?? []}
+          />
+        ) : null}
+        {activeTab === 'files' ? (
+          <FilesTab gid={task.id} files={files} readOnly={readOnly} />
+        ) : null}
+        {activeTab === 'pieces' ? <PiecesTab status={status} /> : null}
+        {activeTab === 'peers' ? <PeersTab peers={peers} /> : null}
+        {activeTab === 'trackers' ? <TrackersTab status={status} /> : null}
+        {activeTab === 'activity' ? (
+          <ActivityTab
+            gid={task.id}
+            events={activityResult.data?.events ?? []}
+          />
+        ) : null}
+      </Body>
+      <ActionBar>
+        {task.status === 'active' ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={() => onAction('pause', task)}
+          >
+            <Pause /> 暂停
+          </DownloaderButton>
+        ) : null}
+        {task.status === 'paused' || task.status === 'waiting' ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={() => onAction('resume', task)}
+          >
+            <Play /> 继续
+          </DownloaderButton>
+        ) : null}
+        {task.status === 'error' ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={() => onAction('retry', task)}
+          >
+            <RotateCw /> 重试
+          </DownloaderButton>
+        ) : null}
+        <DownloaderButton size="xs" variant="outline" onClick={handleOpenFolder}>
+          <FolderOpen /> 打开文件夹
+        </DownloaderButton>
+        <DownloaderButton size="xs" variant="outline" onClick={handleCopyLink}>
+          <Copy /> 复制链接
+        </DownloaderButton>
+        <DownloaderButton
+          size="xs"
+          variant="outline"
+          onClick={() => onAction('remove', task)}
+        >
+          <Trash2 /> 移除
+        </DownloaderButton>
+        <span>
+          {options?.split ? `连接数 ${options.split}` : ''}
+        </span>
+      </ActionBar>
+    </Root>
+  );
+};

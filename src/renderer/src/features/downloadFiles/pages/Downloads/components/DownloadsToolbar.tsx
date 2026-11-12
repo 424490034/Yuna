@@ -1,0 +1,271 @@
+import React, { useCallback } from 'react';
+import styled from 'styled-components';
+import type { MenuProps } from 'antd';
+import {
+  ChevronDown,
+  Columns3,
+  Info,
+  MoreHorizontal,
+  Search,
+} from 'lucide-react';
+import { DownloaderDropdown } from '../../../components/ui/Menu';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSearch } from '../../../components/Shell/Toolbar';
+import { Badge } from '../../../components/ui/Feedback';
+import { DownloaderTheme } from '../../../styles/tokens';
+import type {
+  DownloadColumn,
+  DownloadColumnId,
+  DownloadFilterKey,
+  DownloadSortColumn,
+} from '../types';
+
+/** 筛选计数 */
+export interface DownloadCounts {
+  /** 全部 */
+  all: number;
+  /** 进行中 */
+  active: number;
+  /** 已完成 */
+  completed: number;
+  /** 错误 */
+  error: number;
+}
+
+/** 标题菜单属性 */
+export interface DownloadsTitleProps {
+  /** 当前筛选 */
+  filter: DownloadFilterKey;
+  /** 计数 */
+  counts: DownloadCounts;
+  /** 可见数量 */
+  visibleCount: number;
+  /** 筛选变化 */
+  onChangeFilter: (filter: DownloadFilterKey) => void;
+}
+
+/** 标题容器 */
+const TitleRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+`;
+
+/** 标题按钮 */
+const TitleButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--dl-foreground);
+  font-size: ${DownloaderTheme.fontSize.panel};
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+  letter-spacing: -0.02em;
+  cursor: pointer;
+  outline: none;
+
+  & > svg {
+    width: 16px;
+    height: 16px;
+    color: var(--dl-muted-foreground);
+  }
+`;
+
+/** 筛选项文案 */
+const FILTER_LABELS: Record<DownloadFilterKey, string> = {
+  all: '全部',
+  active: '进行中',
+  completed: '已完成',
+  error: '错误',
+};
+
+/**
+ * 下载页标题
+ * @param props 标题属性
+ * @returns 标题元素
+ */
+export const DownloadsTitle: React.FC<DownloadsTitleProps> = ({
+  filter,
+  counts,
+  visibleCount,
+  onChangeFilter,
+}: DownloadsTitleProps) => {
+  const items: MenuProps['items'] = (
+    Object.keys(FILTER_LABELS) as DownloadFilterKey[]
+  ).map((key) => ({
+    key,
+    label: `${FILTER_LABELS[key]}  ${counts[key]}`,
+  }));
+
+  return (
+    <TitleRow>
+      <DownloaderDropdown
+        trigger={
+          <TitleButton type="button">
+            {FILTER_LABELS[filter]}
+            <ChevronDown />
+          </TitleButton>
+        }
+        items={items}
+        onSelect={(key) => onChangeFilter(key as DownloadFilterKey)}
+        align="start"
+      />
+      <Badge>
+        {visibleCount}/{counts.all}
+      </Badge>
+    </TitleRow>
+  );
+};
+
+/** 工具栏属性 */
+export interface DownloadsToolbarProps {
+  /** 搜索词 */
+  search: string;
+  /** 搜索变化 */
+  onChangeSearch: (value: string) => void;
+  /** 全部暂停 */
+  onPauseAll: () => void;
+  /** 全部恢复 */
+  onResumeAll: () => void;
+  /** 清理已完成 */
+  onPurge: () => void;
+  /** 全部列 */
+  columns: DownloadColumn[];
+  /** 切换列 */
+  onToggleColumn: (column: DownloadColumnId) => void;
+  /** 恢复默认列 */
+  onResetColumns: () => void;
+  /** 排序列 */
+  sortColumn: DownloadSortColumn;
+  /** 排序 */
+  onSort: (column: DownloadSortColumn) => void;
+  /** 检查器是否可用 */
+  inspectorEnabled: boolean;
+  /** 检查器是否可见 */
+  inspectorVisible: boolean;
+  /** 切换检查器 */
+  onToggleInspector: () => void;
+  /** 批量操作是否进行中 */
+  busy?: boolean;
+}
+
+/**
+ * 下载页工具栏
+ * @param props 工具栏属性
+ * @returns 工具栏元素
+ */
+export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
+  search,
+  onChangeSearch,
+  onPauseAll,
+  onResumeAll,
+  onPurge,
+  columns,
+  onToggleColumn,
+  onResetColumns,
+  sortColumn,
+  onSort,
+  inspectorEnabled,
+  inspectorVisible,
+  onToggleInspector,
+  busy = false,
+}: DownloadsToolbarProps) => {
+  // 更多菜单
+  const moreItems: MenuProps['items'] = [
+    { key: 'pause-all', label: '全部暂停' },
+    { key: 'resume-all', label: '全部继续' },
+    { type: 'divider' },
+    { key: 'purge', label: '清理已完成记录' },
+  ];
+
+  // 列菜单
+  const columnItems: MenuProps['items'] = [
+    {
+      key: 'sort',
+      label: '排序方式',
+      children: columns.map((column) => ({
+        key: `sort-${column.id}`,
+        label: `${column.label}${sortColumn === column.id ? ' ✓' : ''}`,
+      })),
+    },
+    { type: 'divider' },
+    ...columns.map((column) => ({
+      key: column.id,
+      label: `${column.visible ? '✓ ' : ''}${column.label}`,
+      disabled: column.id === 'name',
+    })),
+    { type: 'divider' },
+    { key: 'reset', label: '恢复默认列布局' },
+  ];
+
+  // 列菜单点击
+  const handleColumnSelect = useCallback(
+    (key: string) => {
+      if (key === 'reset') {
+        onResetColumns();
+        return;
+      }
+      if (key.startsWith('sort-')) {
+        onSort(key.replace('sort-', '') as DownloadSortColumn);
+        return;
+      }
+      onToggleColumn(key as DownloadColumnId);
+    },
+    [onResetColumns, onSort, onToggleColumn],
+  );
+
+  // 更多菜单点击
+  const handleMoreSelect = useCallback(
+    (key: string) => {
+      if (key === 'pause-all') {
+        onPauseAll();
+      } else if (key === 'resume-all') {
+        onResumeAll();
+      } else if (key === 'purge') {
+        onPurge();
+      }
+    },
+    [onPauseAll, onPurge, onResumeAll],
+  );
+
+  return (
+    <Toolbar>
+      <ToolbarGroup>
+        <DownloaderDropdown
+          trigger={
+            <ToolbarButton
+              label="更多"
+              icon={<MoreHorizontal />}
+              disabled={busy}
+            />
+          }
+          items={moreItems}
+          onSelect={handleMoreSelect}
+        />
+        <DownloaderDropdown
+          trigger={
+            <ToolbarButton label="列表显示" icon={<Columns3 />} />
+          }
+          items={columnItems}
+          onSelect={handleColumnSelect}
+        />
+        <ToolbarButton
+          label={inspectorVisible ? '隐藏详情' : '显示详情'}
+          icon={<Info />}
+          disabled={!inspectorEnabled}
+          aria-pressed={inspectorVisible}
+          onClick={onToggleInspector}
+        />
+      </ToolbarGroup>
+      <ToolbarSearch
+        value={search}
+        onChange={onChangeSearch}
+        placeholder="搜索下载任务"
+        icon={<Search />}
+      />
+    </Toolbar>
+  );
+};

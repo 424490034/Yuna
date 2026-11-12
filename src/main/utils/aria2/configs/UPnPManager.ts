@@ -15,6 +15,10 @@ type NatClient = {
 let client: NatClient | null = null;
 /** 端口映射状态记录 */
 const mappingStatus: Record<number, boolean> = {};
+/** 最近一次映射错误 */
+let lastError = '';
+/** 最近一次映射尝试时间 */
+let lastAttemptAt = 0;
 
 /**
  * UPnP端口映射管理器
@@ -57,6 +61,7 @@ export default class UPnPManager {
    */
   map(port: number) {
     this.init();
+    lastAttemptAt = Date.now();
 
     return new Promise((resolve, reject) => {
       aria2Logger.info('[Yuna-Aria2] UPnPManager port mapping: ', port);
@@ -69,6 +74,7 @@ export default class UPnPManager {
         // 执行端口映射
         client?.map(port, (err) => {
           if (err) {
+            lastError = err.message;
             aria2Logger.warn(
               `[Yuna-Aria2] UPnPManager map ${port} failed, error: `,
               err.message,
@@ -78,6 +84,7 @@ export default class UPnPManager {
           }
 
           // 记录映射状态
+          lastError = '';
           mappingStatus[port] = true;
           aria2Logger.info(
             `[Yuna-Aria2] UPnPManager port ${port} mapping succeeded`,
@@ -97,6 +104,7 @@ export default class UPnPManager {
    */
   unmap(port: number) {
     this.init();
+    lastAttemptAt = Date.now();
 
     return new Promise((resolve, reject) => {
       aria2Logger.info('[Yuna-Aria2] UPnPManager port unmapping: ', port);
@@ -137,6 +145,19 @@ export default class UPnPManager {
   }
 
   /**
+   * 获取端口映射状态
+   * @returns 客户端状态、端口映射与最近错误
+   */
+  getStatus() {
+    return {
+      clientActive: client !== null,
+      mappings: { ...mappingStatus },
+      lastError,
+      lastAttemptAt,
+    };
+  }
+
+  /**
    * 关闭UPnP客户端
    * 销毁客户端实例并清理资源
    */
@@ -149,6 +170,9 @@ export default class UPnPManager {
       // 销毁客户端实例
       client.destroy(() => {
         client = null;
+        Object.keys(mappingStatus).forEach((key) => {
+          delete mappingStatus[Number(key)];
+        });
       });
     } catch (err) {
       aria2Logger.warn('[Yuna-Aria2] close UPnP client fail', err);

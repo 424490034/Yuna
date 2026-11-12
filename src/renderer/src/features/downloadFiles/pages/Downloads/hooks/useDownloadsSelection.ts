@@ -1,0 +1,104 @@
+import { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import type { DownloadTaskView } from '../types';
+
+/**
+ * 下载列表选择状态
+ * 支持单选、Ctrl 多选、Shift 区间选择与全选
+ * @param tasks 当前可见任务
+ * @returns 选择状态与操作
+ */
+export const useDownloadsSelection = (tasks: DownloadTaskView[]) => {
+  // 已选任务
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // 当前焦点任务
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  // 区间锚点
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+
+  // 有效选中项
+  const selected = useMemo(
+    () => tasks.filter((task) => selectedIds.includes(task.id)),
+    [tasks, selectedIds],
+  );
+
+  // 处理行点击
+  const handleRowSelect = useCallback(
+    (task: DownloadTaskView, event: React.MouseEvent) => {
+      const additive = event.ctrlKey || event.metaKey;
+      const range = event.shiftKey;
+
+      if (range && anchorId) {
+        const anchorIndex = tasks.findIndex((item) => item.id === anchorId);
+        const currentIndex = tasks.findIndex((item) => item.id === task.id);
+        if (anchorIndex >= 0 && currentIndex >= 0) {
+          const [start, end] =
+            anchorIndex < currentIndex
+              ? [anchorIndex, currentIndex]
+              : [currentIndex, anchorIndex];
+          setSelectedIds(tasks.slice(start, end + 1).map((item) => item.id));
+          setFocusedId(task.id);
+          return;
+        }
+      }
+
+      if (additive) {
+        setSelectedIds((prev) =>
+          prev.includes(task.id)
+            ? prev.filter((id) => id !== task.id)
+            : [...prev, task.id],
+        );
+        setFocusedId(task.id);
+        setAnchorId(task.id);
+        return;
+      }
+
+      setSelectedIds([task.id]);
+      setFocusedId(task.id);
+      setAnchorId(task.id);
+    },
+    [anchorId, tasks],
+  );
+
+  // 复选框切换
+  const toggleTask = useCallback((taskId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(taskId)
+        ? prev.filter((id) => id !== taskId)
+        : [...prev, taskId],
+    );
+    setFocusedId(taskId);
+    setAnchorId(taskId);
+  }, []);
+
+  // 全选
+  const selectAll = useCallback(() => {
+    setSelectedIds(tasks.map((task) => task.id));
+  }, [tasks]);
+
+  // 清空选择
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+    setFocusedId(null);
+    setAnchorId(null);
+  }, []);
+
+  // 全选状态
+  const allSelected = tasks.length > 0 && selectedIds.length === tasks.length;
+  // 部分选中
+  const partiallySelected =
+    selectedIds.length > 0 && selectedIds.length < tasks.length;
+
+  return {
+    selectedIds,
+    selected,
+    focusedId,
+    allSelected,
+    partiallySelected,
+    handleRowSelect,
+    toggleTask,
+    selectAll,
+    clearSelection,
+    setSelectedIds,
+  };
+};

@@ -1,0 +1,593 @@
+import { mkdirSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import Database from 'better-sqlite3';
+import { aria2Logger } from '../../logger';
+import { getUserDataPath } from '../utils/index';
+import type {
+  Aria2ActivityEvent,
+  Aria2NotificationCategory,
+  Aria2NotificationRecord,
+  Aria2NotificationSeverity,
+  Aria2SpeedSample,
+  Aria2TaskDay,
+  Aria2TransferDay,
+} from '../types/monitor';
+
+/** 活动与采样保留天数 */
+const ACTIVITY_RETENTION_DAYS = 7;
+/** 数据库文件大小上限（50MB） */
+const DATABASE_SIZE_LIMIT = 50 * 1024 * 1024;
+/** 通知保留条数上限 */
+const NOTIFICATION_LIMIT = 500;
+
+/**
+ * 格式化本地日期键
+ * @param time 时间戳（毫秒）
+ * @returns YYYY-MM-DD
+ */
+export const formatDateKey = (time = Date.now()) => {
+  const date = new Date(time);
+  const year = date.getFullYear();
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * 下载历史数据库
+ * 负责活动采样、任务事件、传输统计与通知的持久化与清理
+ */
+export default class Aria2HistoryStore {
+  /** 数据库实例 */
+  private db: Database.Database | null = null;
+
+  /**
+   * 打开数据库并初始化表结构
+   */
+  open() {
+    if (this.db) {
+      return;
+    }
+
+    const dir = resolve(getUserDataPath(), './aria2');
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+
+    const dbPath = resolve(dir, './history.db');
+    this.db = new Database(dbPath);
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = NORMAL');
+    this.createTables();
+    this.cleanup();
+    aria2Logger.info('[Yuna-Aria2] history database opened:', dbPath);
+  }
+
+  /**
+   * 创建所需数据表与索引
+   */
+  private createTables() {
+    if (!this.db) {
+      return;
+    }
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS aria2_stats_sample (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        downSpeed INTEGER NOT NULL DEFAULT 0,
+        upSpeed INTEGER NOT NULL DEFAULT 0,
+        activeCount INTEGER NOT NULL DEFAULT 0,
+        createTime INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_stats_create_time
+        ON aria2_stats_sample (createTime);
+
+      CREATE TABLE IF NOT EXISTS aria2_activity_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gid TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        createTime INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_create_time
+        ON aria2_activity_event (createTime);
+      CREATE INDEX IF NOT EXISTS idx_activity_gid
+        ON aria2_activity_event (gid);
+
+      CREATE TABLE IF NOT EXISTS aria2_notification (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        gid TEXT NOT NULL DEFAULT '',
+        isRead INTEGER NOT NULL DEFAULT 0,
+        createTime INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_notification_create_time
+        ON aria2_notification (createTime);
+      CREATE INDEX IF NOT EXISTS idx_notification_read
+        ON aria2_notification (isRead);
+
+      CREATE TABLE IF NOT EXISTS aria2_transfer_daily (
+        dateKey TEXT PRIMARY KEY,
+        downBytes INTEGER NOT NULL DEFAULT 0,
+        upBytes INTEGER NOT NULL DEFAULT 0,
+        updatedAt INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS aria2_task_daily (
+        dateKey TEXT PRIMARY KEY,
+        added INTEGER NOT NULL DEFAULT 0,
+        completed INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        updatedAt INTEGER NOT NULL
+      );
+    `);
+  }
+
+  /**
+   * 数据库是否已打开
+   * @returns 是否可用
+   */
+  isOpen() {
+    return this.db !== null;
+  }
+
+  /**
+   * 关闭数据库
+   */
+  close() {
+    if (!this.db) {
+      return;
+    }
+    this.db.close();
+    this.db = null;
+  }
+
+  /**
+   * 写入速度采样
+   * @param sample 采样点
+   */
+  insertSample(sample: Aria2SpeedSample) {
+    this.db
+      ?.prepare(
+        `INSERT INTO aria2_stats_sample
+          (downSpeed, upSpeed, activeCount, createTime)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(
+        sample.downloadSpeed,
+        sample.uploadSpeed,
+        sample.activeCount,
+        sample.createTime,
+      );
+  }
+
+  /**
+   * 查询指定时间后的采样点
+   * @param since 起始时间戳
+   * @param limit 最大条数
+   * @returns 按时间升序的采样点
+   */
+  querySamples(since: number, limit = 3600): Aria2SpeedSample[] {
+    if (!this.db) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT downSpeed, upSpeed, activeCount, createTime
+         FROM aria2_stats_sample
+         WHERE createTime >= ?
+         ORDER BY createTime DESC
+         LIMIT ?`,
+      )
+      .all(since, limit) as Array<{
+      downSpeed: number;
+      upSpeed: number;
+      activeCount: number;
+      createTime: number;
+    }>;
+
+    // 查询按时间倒序取最新数据，返回前恢复为时间正序
+    return rows.reverse().map((row) => ({
+      downloadSpeed: row.downSpeed,
+      uploadSpeed: row.upSpeed,
+      activeCount: row.activeCount,
+      createTime: row.createTime,
+    }));
+  }
+
+  /**
+   * 写入活动事件
+   * @param event 事件数据
+   */
+  insertActivity(event: {
+    gid: string;
+    action: string;
+    status: string;
+    name: string;
+    detail: string;
+    createTime: number;
+  }) {
+    this.db
+      ?.prepare(
+        `INSERT INTO aria2_activity_event
+          (gid, action, status, name, detail, createTime)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.gid,
+        event.action,
+        event.status,
+        event.name,
+        event.detail,
+        event.createTime,
+      );
+  }
+
+  /**
+   * 查询最近活动事件
+   * @param limit 最大条数
+   * @returns 按时间倒序的事件
+   */
+  queryActivityEvents(limit = 200): Aria2ActivityEvent[] {
+    if (!this.db) {
+      return [];
+    }
+    return this.db
+      .prepare(
+        `SELECT id, gid, action, status, name, detail, createTime
+         FROM aria2_activity_event
+         ORDER BY createTime DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Aria2ActivityEvent[];
+  }
+
+  /**
+   * 清理活动事件与采样
+   */
+  clearActivity() {
+    this.db?.exec(
+      'DELETE FROM aria2_activity_event; DELETE FROM aria2_stats_sample;',
+    );
+  }
+
+  /**
+   * 累加当日传输字节
+   * @param downDelta 下载增量
+   * @param upDelta 上传增量
+   * @param time 采样时间
+   */
+  addTransferDelta(downDelta: number, upDelta: number, time = Date.now()) {
+    const dateKey = formatDateKey(time);
+    this.db
+      ?.prepare(
+        `INSERT INTO aria2_transfer_daily (dateKey, downBytes, upBytes, updatedAt)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(dateKey) DO UPDATE SET
+           downBytes = downBytes + excluded.downBytes,
+           upBytes = upBytes + excluded.upBytes,
+           updatedAt = excluded.updatedAt`,
+      )
+      .run(dateKey, Math.max(0, downDelta), Math.max(0, upDelta), time);
+  }
+
+  /**
+   * 查询指定日期传输统计
+   * @param dateKey 日期键
+   * @returns 当日统计
+   */
+  queryTransferDay(dateKey: string): Aria2TransferDay | undefined {
+    if (!this.db) {
+      return;
+    }
+    return this.db
+      .prepare(
+        `SELECT dateKey, downBytes AS downloadBytes, upBytes AS uploadBytes, updatedAt
+         FROM aria2_transfer_daily
+         WHERE dateKey = ?`,
+      )
+      .get(dateKey) as Aria2TransferDay | undefined;
+  }
+
+  /**
+   * 查询全部传输统计合计
+   * @returns 下载与上传总量
+   */
+  queryTransferTotal(): { downloadBytes: number; uploadBytes: number } {
+    if (!this.db) {
+      return { downloadBytes: 0, uploadBytes: 0 };
+    }
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(downBytes), 0) AS downloadBytes,
+                COALESCE(SUM(upBytes), 0) AS uploadBytes
+         FROM aria2_transfer_daily`,
+      )
+      .get() as { downloadBytes: number; uploadBytes: number };
+    return row;
+  }
+
+  /**
+   * 累加当日任务统计
+   * @param field 统计字段
+   * @param time 时间戳
+   */
+  addTaskDay(
+    field: 'added' | 'completed' | 'failed',
+    time = Date.now(),
+  ) {
+    const dateKey = formatDateKey(time);
+    const column = field;
+    this.db
+      ?.prepare(
+        `INSERT INTO aria2_task_daily (dateKey, ${column}, updatedAt)
+         VALUES (?, 1, ?)
+         ON CONFLICT(dateKey) DO UPDATE SET
+           ${column} = ${column} + 1,
+           updatedAt = excluded.updatedAt`,
+      )
+      .run(dateKey, time);
+  }
+
+  /**
+   * 查询指定日期之后的任务统计
+   * @param sinceDateKey 起始日期键
+   * @returns 按日期升序的统计
+   */
+  queryTaskDays(sinceDateKey: string): Aria2TaskDay[] {
+    if (!this.db) {
+      return [];
+    }
+    return this.db
+      .prepare(
+        `SELECT dateKey, added, completed, failed, updatedAt
+         FROM aria2_task_daily
+         WHERE dateKey >= ?
+         ORDER BY dateKey ASC`,
+      )
+      .all(sinceDateKey) as Aria2TaskDay[];
+  }
+
+  /**
+   * 写入通知
+   * @param notification 通知数据
+   * @returns 新通知记录
+   */
+  insertNotification(notification: {
+    category: Aria2NotificationCategory;
+    severity: Aria2NotificationSeverity;
+    title: string;
+    body: string;
+    gid: string;
+    createTime: number;
+  }): Aria2NotificationRecord | undefined {
+    if (!this.db) {
+      return;
+    }
+    const result = this.db
+      .prepare(
+        `INSERT INTO aria2_notification
+          (category, severity, title, body, gid, isRead, createTime)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      )
+      .run(
+        notification.category,
+        notification.severity,
+        notification.title,
+        notification.body,
+        notification.gid,
+        notification.createTime,
+      );
+
+    return this.getNotification(Number(result.lastInsertRowid));
+  }
+
+  /**
+   * 按主键查询通知
+   * @param id 通知主键
+   * @returns 通知记录
+   */
+  getNotification(id: number): Aria2NotificationRecord | undefined {
+    if (!this.db) {
+      return;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT id, category, severity, title, body, gid,
+                isRead, createTime
+         FROM aria2_notification
+         WHERE id = ?`,
+      )
+      .get(id) as
+      | (Omit<Aria2NotificationRecord, 'isRead'> & { isRead: number })
+      | undefined;
+    return row ? { ...row, isRead: Boolean(row.isRead) } : undefined;
+  }
+
+  /**
+   * 查询通知列表
+   * @param limit 最大条数
+   * @param onlyUnread 是否仅未读
+   * @returns 按时间倒序的通知
+   */
+  queryNotifications(
+    limit = 100,
+    onlyUnread = false,
+  ): Aria2NotificationRecord[] {
+    if (!this.db) {
+      return [];
+    }
+    const sql = onlyUnread
+      ? `SELECT id, category, severity, title, body, gid, isRead, createTime
+         FROM aria2_notification
+         WHERE isRead = 0
+         ORDER BY createTime DESC
+         LIMIT ?`
+      : `SELECT id, category, severity, title, body, gid, isRead, createTime
+         FROM aria2_notification
+         ORDER BY createTime DESC
+         LIMIT ?`;
+    const rows = this.db.prepare(sql).all(limit) as Array<
+      Omit<Aria2NotificationRecord, 'isRead'> & { isRead: number }
+    >;
+    return rows.map((row) => ({ ...row, isRead: Boolean(row.isRead) }));
+  }
+
+  /**
+   * 获取未读通知数量
+   * @returns 未读数量
+   */
+  countUnread(): number {
+    if (!this.db) {
+      return 0;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM aria2_notification WHERE isRead = 0`,
+      )
+      .get() as { count: number };
+    return row.count;
+  }
+
+  /**
+   * 标记单条通知为已读
+   * @param id 通知主键
+   * @returns 是否有变化
+   */
+  markRead(id: number): boolean {
+    const result = this.db
+      ?.prepare('UPDATE aria2_notification SET isRead = 1 WHERE id = ?')
+      .run(id);
+    return Boolean(result?.changes);
+  }
+
+  /**
+   * 标记全部通知为已读
+   * @returns 是否有变化
+   */
+  markAllRead(): boolean {
+    const result = this.db
+      ?.prepare('UPDATE aria2_notification SET isRead = 1 WHERE isRead = 0')
+      .run();
+    return Boolean(result?.changes);
+  }
+
+  /**
+   * 删除单条通知
+   * @param id 通知主键
+   * @returns 是否有变化
+   */
+  removeNotification(id: number): boolean {
+    const result = this.db
+      ?.prepare('DELETE FROM aria2_notification WHERE id = ?')
+      .run(id);
+    return Boolean(result?.changes);
+  }
+
+  /**
+   * 清空通知
+   */
+  clearNotifications() {
+    this.db?.prepare('DELETE FROM aria2_notification').run();
+  }
+
+  /**
+   * 清理过期数据并限制数据库体积
+   */
+  cleanup() {
+    if (!this.db) {
+      return;
+    }
+
+    const expireTime =
+      Date.now() - ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    this.db
+      .prepare('DELETE FROM aria2_stats_sample WHERE createTime < ?')
+      .run(expireTime);
+    this.db
+      .prepare('DELETE FROM aria2_activity_event WHERE createTime < ?')
+      .run(expireTime);
+    this.db
+      .prepare(
+        `DELETE FROM aria2_notification
+         WHERE id NOT IN (
+           SELECT id FROM aria2_notification ORDER BY createTime DESC LIMIT ?
+         )`,
+      )
+      .run(NOTIFICATION_LIMIT);
+
+    this.enforceSizeLimit();
+  }
+
+  /**
+   * 数据库超过体积上限时按时间淘汰采样
+   */
+  private enforceSizeLimit() {
+    const db = this.db;
+    if (!db) {
+      return;
+    }
+
+    const pageCount = Number(db.pragma('page_count', { simple: true }));
+    const pageSize = Number(db.pragma('page_size', { simple: true }));
+    if (pageCount * pageSize <= DATABASE_SIZE_LIMIT) {
+      return;
+    }
+
+    const deleteStmt = db.prepare(
+      `DELETE FROM aria2_stats_sample
+       WHERE id IN (
+         SELECT id FROM aria2_stats_sample ORDER BY createTime ASC LIMIT 500
+       )`,
+    );
+    for (let index = 0; index < 20; index += 1) {
+      const result = deleteStmt.run();
+      if (!result.changes) {
+        break;
+      }
+      db.exec('VACUUM');
+      const nextPageCount = Number(db.pragma('page_count', { simple: true }));
+      if (nextPageCount * pageSize <= DATABASE_SIZE_LIMIT) {
+        break;
+      }
+    }
+  }
+}
+
+/** 单例存储实例 */
+let store: Aria2HistoryStore | null = null;
+
+/**
+ * 获取历史数据库单例
+ * @returns 已打开的历史数据库
+ */
+export const getAria2HistoryStore = () => {
+  if (!store) {
+    store = new Aria2HistoryStore();
+  }
+  if (!store.isOpen()) {
+    try {
+      store.open();
+    } catch (err) {
+      // 打开失败时保持空实现，下次访问继续尝试，避免拖垮监控
+      aria2Logger.warn(
+        '[Yuna-Aria2] open history database failed:',
+        (err as Error).message,
+      );
+    }
+  }
+  return store;
+};
+
+/**
+ * 关闭历史数据库单例
+ */
+export const closeAria2HistoryStore = () => {
+  store?.close();
+  store = null;
+};

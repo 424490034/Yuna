@@ -167,19 +167,28 @@ export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>
   });
 
 // 更改任务选项
-export const useChangeTaskOptions = (initConfig: ChangeTaskOptionsRequest) =>
-  useRequest<string, ChangeTaskOptionsRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeTaskOptions,
-    method: 'post',
-    data: initConfig,
-  });
+export const useChangeTaskOptions = (
+  initConfig: ChangeTaskOptionsRequest,
+  manual = false,
+) =>
+  useRequest<string, ChangeTaskOptionsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskOptions,
+      method: 'post',
+      data: initConfig,
+    },
+    { manual },
+  );
 
 // 清除任务结果
-export const usePurgeTaskResult = () =>
-  useRequest<string, null>({
-    url: NodeIPCServerUrl.Aria2PurgeTaskResult,
-    method: 'post',
-  });
+export const usePurgeTaskResult = (manual = false) =>
+  useRequest<string, null>(
+    {
+      url: NodeIPCServerUrl.Aria2PurgeTaskResult,
+      method: 'post',
+    },
+    { manual },
+  );
 
 // 移除任务结果
 export const useRemoveTaskResult = (initConfig: RemoveTaskResultRequest) =>

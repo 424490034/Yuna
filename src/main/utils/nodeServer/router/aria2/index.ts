@@ -4,6 +4,7 @@ import { NodeIPCServerUrl } from '../../consts/router';
 import initAria2App from '../../server/aria2/app/initAria2App';
 import quitAria2App from '../../server/aria2/app/quitAria2App';
 import loadConfigFromNativeStore from '../../server/aria2/app/loadConfigFromNativeStore';
+import loadPreferences from '../../server/aria2/app/loadPreferences';
 import savePreference from '../../server/aria2/app/savePreference';
 
 // 导入任务管理服务
@@ -54,6 +55,22 @@ import startEngine from '../../server/aria2/config/startEngine';
 import stopEngine from '../../server/aria2/config/stopEngine';
 import restartEngine from '../../server/aria2/config/restartEngine';
 
+// 下载中心监控接口
+import queryActivity from '../../server/aria2/activity/query';
+import clearActivity from '../../server/aria2/activity/clear';
+import queryTransferStats from '../../server/aria2/activity/transfer';
+import queryNotifications from '../../server/aria2/notification/list';
+import markNotificationRead from '../../server/aria2/notification/read';
+import removeNotification from '../../server/aria2/notification/remove';
+import clearNotifications from '../../server/aria2/notification/clear';
+import getTrackerSources from '../../server/aria2/tracker/getSources';
+import saveTrackerSources from '../../server/aria2/tracker/saveSources';
+import getTrackerState from '../../server/aria2/tracker/getState';
+import syncTrackers from '../../server/aria2/tracker/sync';
+import getNatStatus from '../../server/aria2/nat/getStatus';
+import refreshNatMapping from '../../server/aria2/nat/refresh';
+import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
+
 /**
  * Aria2下载管理路由配置
  * 提供完整的Aria2下载引擎管理接口
@@ -78,6 +95,9 @@ export const aria2Router = {
    * 加载用户保存的Aria2配置
    */
   [NodeIPCServerUrl.Aria2LoadConfig]: loadConfigFromNativeStore,
+
+  /** 读取系统与用户偏好 */
+  [NodeIPCServerUrl.Aria2LoadPreferences]: loadPreferences,
 
   /**
    * 保存偏好设置
@@ -344,4 +364,51 @@ export const aria2Router = {
    * 重启Aria2引擎进程
    */
   [NodeIPCServerUrl.Aria2RestartEngine]: restartEngine,
+
+  // ==================== 下载中心监控接口 ====================
+
+  /** 查询下载活动数据 */
+  [NodeIPCServerUrl.Aria2QueryActivity]: queryActivity,
+
+  /** 清空下载活动数据 */
+  [NodeIPCServerUrl.Aria2ClearActivity]: clearActivity,
+
+  /** 查询传输统计 */
+  [NodeIPCServerUrl.Aria2QueryTransferStats]: queryTransferStats,
+
+  /** 查询通知列表 */
+  [NodeIPCServerUrl.Aria2QueryNotifications]: queryNotifications,
+
+  /** 标记通知已读 */
+  [NodeIPCServerUrl.Aria2MarkNotificationRead]: markNotificationRead,
+
+  /** 标记全部通知已读 */
+  [NodeIPCServerUrl.Aria2MarkAllNotificationsRead]: markNotificationRead,
+
+  /** 删除通知 */
+  [NodeIPCServerUrl.Aria2RemoveNotification]: removeNotification,
+
+  /** 清空通知 */
+  [NodeIPCServerUrl.Aria2ClearNotifications]: clearNotifications,
+
+  /** 获取Tracker源 */
+  [NodeIPCServerUrl.Aria2GetTrackerSources]: getTrackerSources,
+
+  /** 保存Tracker源 */
+  [NodeIPCServerUrl.Aria2SaveTrackerSources]: saveTrackerSources,
+
+  /** 获取Tracker状态 */
+  [NodeIPCServerUrl.Aria2GetTrackerState]: getTrackerState,
+
+  /** 立即同步Tracker */
+  [NodeIPCServerUrl.Aria2SyncTrackers]: syncTrackers,
+
+  /** 获取NAT状态 */
+  [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,
+
+  /** 刷新NAT映射 */
+  [NodeIPCServerUrl.Aria2RefreshNatMapping]: refreshNatMapping,
+
+  /** 批量删除任务与文件 */
+  [NodeIPCServerUrl.Aria2BatchDeleteFiles]: batchDeleteFiles,
 };

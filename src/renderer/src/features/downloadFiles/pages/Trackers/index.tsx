@@ -1,0 +1,315 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { PanelShell } from '../../components/Shell/PanelShell';
+import { Toolbar, ToolbarGroup, ToolbarSearch, ToolbarButton } from '../../components/Shell/Toolbar';
+import { DownloaderButton } from '../../components/ui/Button';
+import { DownloaderInput } from '../../components/ui/Form';
+import { Alert, DownloaderEmpty, Spinner, StatusPill } from '../../components/ui/Feedback';
+import { DownloaderTheme } from '../../styles/tokens';
+import {
+  useGetTrackerSources,
+  useSaveTrackerSources,
+  useSyncTrackers,
+} from '../../../../apis/aria2/tracker';
+import { useMessage } from '../../../../hooks/useMessage';
+
+/** 页内容器 */
+const Content = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  padding-bottom: 16px;
+`;
+
+/** 来源行 */
+const SourceRow = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px 100px 90px 36px;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 50%, transparent);
+  font-size: ${DownloaderTheme.fontSize.small};
+
+  &:last-child {
+    border-bottom: none;
+  }
+`;
+
+/** 来源地址 */
+const SourceUrl = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 表头 */
+const HeaderRow = styled(SourceRow)`
+  min-height: 36px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  text-transform: uppercase;
+  color: var(--dl-muted-foreground);
+`;
+
+/** 列表容器 */
+const List = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+`;
+
+/** 添加行 */
+const AddRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+`;
+
+/** 底部摘要 */
+const Footer = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 删除按钮 */
+const RemoveButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-destructive);
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--dl-destructive) 10%, transparent);
+  }
+
+  & > svg {
+    width: 14px;
+    height: 14px;
+  }
+`;
+
+/**
+ * Tracker 管理页
+ * @returns Tracker 页元素
+ */
+export const TrackersPage: React.FC = () => {
+  const message = useMessage();
+  const [sourcesResult, refetchSources] = useGetTrackerSources();
+  const [, saveSources] = useSaveTrackerSources();
+  const [, syncTrackers] = useSyncTrackers();
+  const [search, setSearch] = useState('');
+  const [newSource, setNewSource] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const sources = useMemo(
+    () => sourcesResult.data?.sources ?? [],
+    [sourcesResult.data?.sources],
+  );
+  const state = sourcesResult.data?.state;
+
+  // 逐源状态映射
+  const resultMap = useMemo(() => {
+    const map = new Map(
+      (state?.results ?? []).map((item) => [item.source, item]),
+    );
+    return map;
+  }, [state?.results]);
+
+  // 过滤来源
+  const filtered = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    return sources.filter((source) =>
+      keyword ? source.toLowerCase().includes(keyword) : true,
+    );
+  }, [search, sources]);
+
+  // 保存来源
+  const handleSaveSources = useCallback(
+    async (nextSources: string[]) => {
+      setSaving(true);
+      try {
+        await saveSources({ data: { sources: nextSources } });
+        await refetchSources();
+        message.success('Tracker 源已更新');
+        return true;
+      } catch (err) {
+        message.error((err as Error).message || '保存失败');
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [message, refetchSources, saveSources],
+  );
+
+  // 添加来源
+  const handleAdd = useCallback(async () => {
+    const value = newSource.trim();
+    if (!value || !/^https?:\/\//i.test(value)) {
+      message.error('请输入有效的 HTTP(S) 地址');
+      return;
+    }
+    if (sources.includes(value)) {
+      message.error('该来源已存在');
+      return;
+    }
+    const saved = await handleSaveSources([...sources, value]);
+    if (saved) {
+      setNewSource('');
+    }
+  }, [handleSaveSources, message, newSource, sources]);
+
+  // 删除来源
+  const handleRemove = useCallback(
+    async (source: string) => {
+      if (sources.length <= 1) {
+        message.error('至少保留一个 Tracker 源');
+        return;
+      }
+      await handleSaveSources(sources.filter((item) => item !== source));
+    },
+    [handleSaveSources, message, sources],
+  );
+
+  // 立即同步
+  const handleSync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      await syncTrackers({ data: null });
+      await refetchSources();
+      message.success('Tracker 同步完成');
+    } catch (err) {
+      message.error((err as Error).message || '同步失败');
+    } finally {
+      setSyncing(false);
+    }
+  }, [message, refetchSources, syncTrackers]);
+
+  return (
+    <PanelShell
+      title="Trackers"
+      actions={
+        <Toolbar>
+          <ToolbarGroup>
+            <ToolbarButton
+              label={syncing ? '同步中' : '立即同步'}
+              icon={syncing ? <Spinner $size={14} /> : <RefreshCw />}
+              disabled={syncing}
+              onClick={handleSync}
+            />
+          </ToolbarGroup>
+          <ToolbarSearch
+            value={search}
+            onChange={setSearch}
+            placeholder="按 URL 过滤…"
+            icon={<Search />}
+          />
+        </Toolbar>
+      }
+      footer={
+        <Footer>
+          <span>
+            {state?.phase === 'fetching' || state?.phase === 'applying'
+              ? '正在更新 Tracker…'
+              : `共 ${state?.trackerCount ?? 0} 个 Tracker`}
+          </span>
+          <span>
+            最近成功：
+            {state?.lastSyncAt
+              ? new Date(state.lastSyncAt).toLocaleString()
+              : '—'}
+          </span>
+        </Footer>
+      }
+    >
+      <Content>
+        {state?.phase === 'failed' && state.error ? (
+          <Alert $tone="warning">{state.error}</Alert>
+        ) : null}
+        <AddRow>
+          <DownloaderInput
+            value={newSource}
+            placeholder="https://example.com/trackers.txt"
+            onChange={(event) => setNewSource(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                void handleAdd();
+              }
+            }}
+          />
+          <DownloaderButton
+            size="sm"
+            variant="outline"
+            loading={saving}
+            onClick={handleAdd}
+          >
+            <Plus /> 添加
+          </DownloaderButton>
+        </AddRow>
+        <List>
+          <HeaderRow>
+            <span>来源地址</span>
+            <span>状态</span>
+            <span>Tracker 数</span>
+            <span>耗时</span>
+            <span />
+          </HeaderRow>
+          {filtered.length === 0 ? (
+            <DownloaderEmpty title="没有匹配的 Tracker 源" />
+          ) : (
+            filtered.map((source) => {
+              const result = resultMap.get(source);
+              const tone = result
+                ? result.success
+                  ? 'completed'
+                  : 'error'
+                : 'neutral';
+              return (
+                <SourceRow key={source}>
+                  <SourceUrl title={source}>{source}</SourceUrl>
+                  <StatusPill $tone={tone} $compact>
+                    {result
+                      ? result.success
+                        ? '可用'
+                        : '失败'
+                      : '未检查'}
+                  </StatusPill>
+                  <span>{result?.trackerCount ?? '—'}</span>
+                  <span>{result ? `${result.elapsedMs} ms` : '—'}</span>
+                  <RemoveButton
+                    type="button"
+                    aria-label="移除来源"
+                    onClick={() => handleRemove(source)}
+                  >
+                    <Trash2 />
+                  </RemoveButton>
+                </SourceRow>
+              );
+            })
+          )}
+        </List>
+      </Content>
+    </PanelShell>
+  );
+};

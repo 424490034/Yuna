@@ -742,7 +742,8 @@ const createWindow = async () => {
     log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
   }
 
-  if (!isDevelopment) Aria2Application.init();
+  // 下载引擎在开发与生产环境统一初始化，确保下载中心打开即可用
+  Aria2Application.init();
   ClipboardManager.getInstance();
 
   await handleRegisterTray({

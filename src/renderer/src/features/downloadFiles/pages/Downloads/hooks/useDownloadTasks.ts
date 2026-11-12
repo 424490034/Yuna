@@ -1,0 +1,163 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  useGetActiveTaskList,
+  useGetWaitingTaskList,
+  useGetStoppedTaskList,
+} from '../../../../../apis/aria2/query';
+import { useQueryActivity } from '../../../../../apis/aria2/downloader';
+import { IpcMainKey } from '../../../../../consts/ipcRenderer';
+import type { TaskInfo } from '../../../../../apis/aria2/query';
+import type {
+  Aria2MonitorEventPayload,
+  Aria2MonitorTask,
+} from '../../../../../../../main/utils/aria2/types/monitor';
+import { toTaskView } from '../utils';
+import type { DownloadTaskView } from '../types';
+
+/** 任务查询字段 */
+const TASK_KEYS = [
+  'gid',
+  'status',
+  'totalLength',
+  'completedLength',
+  'downloadSpeed',
+  'uploadSpeed',
+  'connections',
+  'dir',
+  'errorCode',
+  'errorMessage',
+  'files',
+  'bittorrent',
+];
+
+/**
+ * 将接口任务转换为监控任务
+ * @param task 接口任务
+ * @returns 监控任务
+ */
+const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
+  const firstPath = task.files?.[0]?.path ?? '';
+  const segments = firstPath.replace(/\\/g, '/').split('/').filter(Boolean);
+  const name =
+    task.bittorrent?.info?.name || segments[segments.length - 1] || task.gid;
+
+  return {
+    gid: task.gid,
+    name,
+    status: (task.status as Aria2MonitorTask['status']) ?? 'waiting',
+    totalLength: Number(task.totalLength ?? 0),
+    completedLength: Number(task.completedLength ?? 0),
+    downloadSpeed: Number(task.downloadSpeed ?? 0),
+    uploadSpeed: Number(task.uploadSpeed ?? 0),
+    connections: Number(task.connections ?? 0),
+    dir: task.dir ?? '',
+    errorCode: task.errorCode ?? '0',
+    errorMessage: task.errorMessage ?? '',
+    isBitTorrent: task.bittorrent !== undefined,
+    createdAt: 0,
+  };
+};
+
+/**
+ * 下载任务数据
+ * 初次读取接口快照，随后由主进程监控事件驱动
+ * @returns 任务列表与加载状态
+ */
+export const useDownloadTasks = () => {
+  // 监控任务快照
+  const [monitorTasks, setMonitorTasks] = useState<Aria2MonitorTask[]>([]);
+  // 是否已收到监控事件
+  const [receivedEvent, setReceivedEvent] = useState(false);
+
+  // 接口快照（引擎未就绪时兜底）
+  const [activeResult, refetchActive] = useGetActiveTaskList({
+    keys: TASK_KEYS,
+  });
+  const [waitingResult, refetchWaiting] = useGetWaitingTaskList({
+    keys: TASK_KEYS,
+  });
+  const [stoppedResult, refetchStopped] = useGetStoppedTaskList({
+    keys: TASK_KEYS,
+  });
+  // 活动事件用于补齐创建/完成时间
+  const [activityResult, refetchActivity] = useQueryActivity({
+    dayCount: 371,
+    sampleLimit: 1,
+  });
+
+  // 订阅主进程任务事件
+  useEffect(() => {
+    const unsubscribe = window.electron?.ipcRenderer.on(
+      IpcMainKey.Aria2MonitorEvent,
+      (...args: unknown[]) => {
+        const payload = args[0] as Aria2MonitorEventPayload | undefined;
+        if (!payload) {
+          return;
+        }
+        if (payload.type === 'task-updated') {
+          setReceivedEvent(true);
+          setMonitorTasks(payload.data as Aria2MonitorTask[]);
+        }
+        if (payload.type === 'activity-updated') {
+          void refetchActivity({ data: { dayCount: 371, sampleLimit: 1 } });
+        }
+        if (payload.type === 'engine-state') {
+          const state = payload.data as { online?: boolean };
+          if (!state.online) {
+            // 引擎离线时回退接口快照，避免列表冻结在监控快照
+            setReceivedEvent(false);
+            void refetchActive({ data: { keys: TASK_KEYS } });
+            void refetchWaiting({ data: { keys: TASK_KEYS } });
+            void refetchStopped({ data: { keys: TASK_KEYS } });
+          }
+        }
+      },
+    );
+
+    return () => {
+      unsubscribe?.();
+    };
+  }, [refetchActive, refetchActivity, refetchStopped, refetchWaiting]);
+
+  // 任务创建/完成时间映射
+  const timeMap = useMemo(() => {
+    const map = new Map<string, { createdAt: number; finishedAt: number }>();
+    const events = activityResult.data?.events ?? [];
+    events.forEach((event) => {
+      const current = map.get(event.gid) ?? { createdAt: 0, finishedAt: 0 };
+      if (event.action === 'add') {
+        current.createdAt = current.createdAt
+          ? Math.min(current.createdAt, event.createTime)
+          : event.createTime;
+      }
+      if (event.action === 'complete') {
+        current.finishedAt = current.finishedAt
+          ? Math.max(current.finishedAt, event.createTime)
+          : event.createTime;
+      }
+      map.set(event.gid, current);
+    });
+    return map;
+  }, [activityResult.data?.events]);
+
+  // 合并接口快照
+  const snapshotTasks = useMemo(() => {
+    const merged = [
+      ...(activeResult.data ?? []),
+      ...(waitingResult.data ?? []),
+      ...(stoppedResult.data ?? []),
+    ];
+    return merged.map(fromTaskInfo);
+  }, [activeResult.data, waitingResult.data, stoppedResult.data]);
+
+  // 最终任务视图
+  const tasks = useMemo<DownloadTaskView[]>(() => {
+    const source = receivedEvent ? monitorTasks : snapshotTasks;
+    return source.map((task) => {
+      const time = timeMap.get(task.gid);
+      return toTaskView(task, time?.createdAt ?? 0, time?.finishedAt ?? 0);
+    });
+  }, [receivedEvent, monitorTasks, snapshotTasks, timeMap]);
+
+  return { tasks, isLoading: !receivedEvent && tasks.length === 0 };
+};

@@ -69,6 +69,7 @@ const systemKeys = [
   'bt-tracker-timeout', // BT tracker超时
   'bt-tracker', // BT tracker列表
   'check-integrity', // 检查文件完整性
+  'check-certificate', // 校验HTTPS证书
   'checksum', // 校验和
   'conditional-get', // 条件GET请求
   'connect-timeout', // 连接超时
@@ -78,7 +79,10 @@ const systemKeys = [
   'dht-file-path6', // DHT IPv6文件路径
   'dht-listen-port', // DHT监听端口
   'dir', // 下载目录
+  'disk-cache', // 磁盘缓存
   'dry-run', // 试运行模式
+  'enable-dht', // 启用DHT
+  'enable-dht6', // 启用DHT IPv6
   'enable-http-keep-alive', // 启用HTTP保持连接
   'enable-http-pipelining', // 启用HTTP管道
   'enable-mmap', // 启用内存映射
@@ -148,6 +152,8 @@ const systemKeys = [
   'retry-wait', // 重试等待时间
   'reuse-uri', // 重用URI
   'rpc-listen-port', // RPC监听端口
+  'rpc-listen-all', // RPC监听所有网卡
+  'rpc-allow-origin-all', // 允许任意来源访问RPC
   'rpc-save-upload-metadata', // RPC保存上传元数据
   'rpc-secret', // RPC访问密钥
   'seed-ratio', // 做种比率

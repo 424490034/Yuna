@@ -377,6 +377,7 @@ export enum NodeIPCServerUrl {
   Aria2InitApp = '/aria2/app/init',
   Aria2QuitApp = '/aria2/app/quit',
   Aria2LoadConfig = '/aria2/app/load/config',
+  Aria2LoadPreferences = '/aria2/app/load/preferences',
   Aria2SavePreference = '/aria2/app/save/preference',
 
   // 任务管理接口 - 添加任务
@@ -430,6 +431,23 @@ export enum NodeIPCServerUrl {
   Aria2StartEngine = '/aria2/engine/start',
   Aria2StopEngine = '/aria2/engine/stop',
   Aria2RestartEngine = '/aria2/engine/restart',
+
+  // 下载中心监控接口
+  Aria2QueryActivity = '/aria2/activity/query',
+  Aria2ClearActivity = '/aria2/activity/clear',
+  Aria2QueryTransferStats = '/aria2/stats/transfer',
+  Aria2QueryNotifications = '/aria2/notification/list',
+  Aria2MarkNotificationRead = '/aria2/notification/read',
+  Aria2MarkAllNotificationsRead = '/aria2/notification/read/all',
+  Aria2RemoveNotification = '/aria2/notification/remove',
+  Aria2ClearNotifications = '/aria2/notification/clear',
+  Aria2GetTrackerSources = '/aria2/tracker/sources',
+  Aria2SaveTrackerSources = '/aria2/tracker/sources/save',
+  Aria2GetTrackerState = '/aria2/tracker/state',
+  Aria2SyncTrackers = '/aria2/tracker/sync',
+  Aria2GetNatStatus = '/aria2/nat/status',
+  Aria2RefreshNatMapping = '/aria2/nat/refresh',
+  Aria2BatchDeleteFiles = '/aria2/task/batch/delete/files',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',

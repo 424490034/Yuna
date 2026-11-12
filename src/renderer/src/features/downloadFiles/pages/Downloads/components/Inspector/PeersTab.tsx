@@ -1,0 +1,125 @@
+import React from 'react';
+import styled from 'styled-components';
+import type { PeerInfo } from '../../../../../../apis/aria2/query';
+import { DownloaderTheme } from '../../../../styles/tokens';
+import { formatBytes, formatSpeed } from '../../utils';
+
+/** 摘要 */
+const Summary = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 表格 */
+const Table = styled.div`
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+`;
+
+/** 表头 */
+const Header = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) 72px 96px 96px 64px;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--dl-border);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  text-transform: uppercase;
+  color: var(--dl-muted-foreground);
+`;
+
+/** 行 */
+const Row = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) 72px 96px 96px 64px;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 40%, transparent);
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-variant-numeric: tabular-nums;
+
+  &:last-child {
+    border-bottom: none;
+  }
+`;
+
+/** 地址 */
+const Address = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 空态 */
+const Empty = styled.div`
+  padding: 12px;
+  text-align: center;
+  font-size: ${DownloaderTheme.fontSize.body};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 节点页属性 */
+export interface PeersTabProps {
+  /** 节点列表 */
+  peers: PeerInfo[];
+}
+
+/**
+ * 检查器节点页
+ * @param props 节点页属性
+ * @returns 节点页元素
+ */
+export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
+  const downloadSpeed = peers.reduce(
+    (sum, peer) => sum + Number(peer.downloadSpeed ?? 0),
+    0,
+  );
+  const uploadSpeed = peers.reduce(
+    (sum, peer) => sum + Number(peer.uploadSpeed ?? 0),
+    0,
+  );
+
+  return (
+    <>
+      <Summary>
+        <span>{peers.length} 个节点</span>
+        <span>
+          ↑ {formatSpeed(uploadSpeed)} · ↓ {formatSpeed(downloadSpeed)}
+        </span>
+      </Summary>
+      <Table>
+        <Header>
+          <span>节点</span>
+          <span>客户端</span>
+          <span>下载</span>
+          <span>上传</span>
+          <span>进度</span>
+        </Header>
+        {peers.length === 0 ? (
+          <Empty>暂无连接节点</Empty>
+        ) : (
+          peers.map((peer) => (
+            <Row key={`${peer.ip}:${peer.port}`}>
+              <Address title={`${peer.ip}:${peer.port}`}>
+                {peer.ip}:{peer.port}
+              </Address>
+              <Address title={peer.peerId}>{peer.peerId ? 'P2P' : '—'}</Address>
+              <span>{formatBytes(Number(peer.downloadSpeed ?? 0))}/s</span>
+              <span>{formatBytes(Number(peer.uploadSpeed ?? 0))}/s</span>
+              <span>{peer.seeder === 'true' ? '做种' : '下载'}</span>
+            </Row>
+          ))
+        )}
+      </Table>
+    </>
+  );
+};

@@ -5,6 +5,9 @@ import { useRequest } from '../../hooks/useRequest';
 import type { InitAria2AppRequest } from '../../../../main/utils/nodeServer/server/aria2/app/initAria2App';
 import type { LoadConfigData } from '../../../../main/utils/nodeServer/server/aria2/app/loadConfigFromNativeStore';
 import type { SavePreferenceRequest } from '../../../../main/utils/nodeServer/server/aria2/app/savePreference';
+import type { LoadPreferencesResponse } from '../../../../main/utils/nodeServer/server/aria2/app/loadPreferences';
+
+export type { LoadPreferencesResponse };
 
 // 初始化Aria2应用
 export const useInitAria2App = (initConfig: InitAria2AppRequest) =>
@@ -34,9 +37,25 @@ export const useLoadConfig = (manual = false) =>
   );
 
 // 保存偏好设置
-export const useSavePreference = (initConfig: SavePreferenceRequest) =>
-  useRequest<void, SavePreferenceRequest>({
-    url: NodeIPCServerUrl.Aria2SavePreference,
-    method: 'post',
-    data: initConfig,
-  });
+export const useSavePreference = (
+  initConfig: SavePreferenceRequest,
+  manual = false,
+) =>
+  useRequest<void, SavePreferenceRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2SavePreference,
+      method: 'post',
+      data: initConfig,
+    },
+    { manual },
+  );
+
+// 读取系统与用户偏好
+export const useLoadPreferences = (manual = false) =>
+  useRequest<LoadPreferencesResponse, null>(
+    {
+      url: NodeIPCServerUrl.Aria2LoadPreferences,
+      method: 'post',
+    },
+    { manual },
+  );

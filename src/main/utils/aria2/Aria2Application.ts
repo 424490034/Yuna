@@ -15,11 +15,17 @@ import EnergyManager from './core/EnergyManager';
 import ProtocolManager from './core/ProtocolManager';
 import SystemProxyDetector from './core/SystemProxyDetector';
 import {
-  fetchBtTrackerFromSource,
+  fetchBtTrackerSourceResults,
   convertTrackerDataToComma,
   reduceTrackerString,
 } from './utils/tracker';
 import { AUTO_SYNC_TRACKER_INTERVAL, PROXY_SCOPES } from './shared/constants';
+import { Aria2Monitor } from './monitor/Aria2Monitor';
+import type {
+  Aria2NatStatus,
+  Aria2TrackerSourceResult,
+  Aria2TrackerSyncState,
+} from './types/monitor';
 
 // 错误类型定义
 type ErrorType = {
@@ -76,6 +82,21 @@ class Aria2ApplicationClass {
   proxyMonitorTimer: NodeJS.Timeout | undefined;
   /** RPC客户端是否可用 */
   engineClientReady = false;
+  /** Tracker同步状态 */
+  trackerSyncState: Aria2TrackerSyncState = {
+    phase: 'idle',
+    autoSync: true,
+    intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+    lastAttemptAt: 0,
+    lastSyncAt: 0,
+    trackerCount: 0,
+    results: [],
+    error: '',
+  };
+  /** Tracker同步进行中的任务 */
+  trackerSyncInFlight: Promise<void> | undefined;
+  /** 引擎客户端重试定时器 */
+  engineClientRetryTimer: NodeJS.Timeout | undefined;
 
   constructor() {}
 
@@ -104,6 +125,9 @@ class Aria2ApplicationClass {
     // 步骤2：初始化配置管理 - 加载所有配置数据
     this.initConfigManager();
 
+    // 步骤2.1：监听Tracker自动同步开关
+    this.watchTrackerAutoSyncChange();
+
     // 步骤2.5：在引擎启动前同步Tracker，确保bt-tracker参数生效
     await this.syncTrackersAndUpdateConfig();
 
@@ -122,12 +146,10 @@ class Aria2ApplicationClass {
     // 步骤5：建立RPC连接 - 等待引擎RPC就绪
     void this.initEngineClientWhenReady().then((ready) => {
       if (!ready) {
+        this.scheduleEngineClientRetry(1);
         return;
       }
-      // 引擎客户端建立后，开启Tracker自动同步（若开启了自动刷新）
-      this.startTrackerAutoSync();
-      // 引擎客户端建立后，开启系统代理动态监控
-      this.startProxyMonitor();
+      this.onEngineClientReady();
     });
 
     // 步骤6：启动电源管理 - 防止系统休眠
@@ -226,6 +248,7 @@ class Aria2ApplicationClass {
     } catch (e) {
       aria2Logger.warn('[Yuna-Aria2] stop UPnP mapping fail', e);
     }
+    Aria2Monitor.reportNatChanged(this.getNatStatus());
   }
 
   /**
@@ -281,6 +304,7 @@ class Aria2ApplicationClass {
         (e as ErrorType).message,
       );
     }
+    Aria2Monitor.reportNatChanged(this.getNatStatus());
   }
 
   /**
@@ -325,6 +349,48 @@ class Aria2ApplicationClass {
       secret,
     });
     this.engineClientReady = false;
+  }
+
+  /**
+   * 引擎客户端就绪后的启动动作
+   */
+  onEngineClientReady() {
+    this.startTrackerAutoSync();
+    this.startProxyMonitor();
+    Aria2Monitor.setRpcPort(this.getPort() ?? 0);
+    if (this.engineClient) {
+      Aria2Monitor.start(this.engineClient);
+    }
+  }
+
+  /**
+   * 安排引擎客户端重试
+   * @param attempt 当前重试次数
+   */
+  scheduleEngineClientRetry(attempt: number) {
+    if (attempt > 3 || this.engineClientRetryTimer) {
+      return;
+    }
+    this.engineClientRetryTimer = setTimeout(() => {
+      this.engineClientRetryTimer = undefined;
+      void this.initEngineClientWhenReady().then((ready) => {
+        if (ready) {
+          this.onEngineClientReady();
+          return;
+        }
+        this.scheduleEngineClientRetry(attempt + 1);
+      });
+    }, 3000);
+  }
+
+  /**
+   * 清理引擎客户端重试定时器
+   */
+  clearEngineClientRetry() {
+    if (this.engineClientRetryTimer) {
+      clearTimeout(this.engineClientRetryTimer);
+      this.engineClientRetryTimer = undefined;
+    }
   }
 
   /**
@@ -400,6 +466,10 @@ class Aria2ApplicationClass {
   initConfigManager() {
     this.configListeners = {};
     this.configManager = new ConfigManager();
+    // 同步任务通知开关到监控服务
+    Aria2Monitor.setTaskNotificationEnabled(
+      Boolean(this.configManager.getUserConfig('task-notification', true)),
+    );
   }
 
   /**
@@ -445,6 +515,9 @@ class Aria2ApplicationClass {
    */
   async stopEngine() {
     aria2Logger.info('[Yuna-Aria2] stopEngine===>');
+    // 先停止监控，避免主动停止过程产生引擎异常通知
+    Aria2Monitor.stop();
+    this.clearEngineClientRetry();
     const currentProcess = this.engine?.instance;
     const waitForClose = currentProcess
       ? new Promise<void>((resolve) => {
@@ -528,6 +601,8 @@ class Aria2ApplicationClass {
    */
   async quit() {
     await this.stopAllSettled();
+    // 释放监控与历史数据库资源
+    Aria2Monitor.dispose();
   }
 
   /**
@@ -572,8 +647,9 @@ class Aria2ApplicationClass {
     this.startEngine();
     const ready = await this.initEngineClientWhenReady();
     if (ready) {
-      // 引擎重启后恢复系统代理监控
-      this.startProxyMonitor();
+      this.onEngineClientReady();
+    } else {
+      this.scheduleEngineClientRetry(1);
     }
   }
 
@@ -635,6 +711,9 @@ class Aria2ApplicationClass {
     if (!isEmpty(user)) {
       aria2Logger.info('[Yuna-Aria2] main save user config: ', user);
       this.configManager?.setUserConfig(user);
+      if (typeof user['task-notification'] === 'boolean') {
+        Aria2Monitor.setTaskNotificationEnabled(user['task-notification']);
+      }
     }
   }
 
@@ -668,10 +747,34 @@ class Aria2ApplicationClass {
   }
 
   /**
+   * 监听Tracker自动同步开关
+   * 用户切换后立即启动或停止定时同步
+   */
+  watchTrackerAutoSyncChange() {
+    if (!this.configManager) {
+      return;
+    }
+    const key = 'auto-sync-tracker';
+    this.configListeners[key] = (this.configManager.userConfig as any).onDidChange(
+      key,
+      (newValue: boolean | undefined) => {
+        aria2Logger.info(
+          '[Yuna-Aria2] detected auto-sync-tracker change:',
+          newValue,
+        );
+        if (newValue) {
+          this.startTrackerAutoSync();
+        } else {
+          this.stopTrackerAutoSync();
+        }
+      },
+    );
+  }
+
+  /**
    * 停止Tracker自动同步
    */
-  stopTrackerAutoSync() {
-    if (this.trackerSyncTimer) {
+  stopTrackerAutoSync() {    if (this.trackerSyncTimer) {
       clearInterval(this.trackerSyncTimer);
       this.trackerSyncTimer = undefined;
     }
@@ -681,12 +784,30 @@ class Aria2ApplicationClass {
    * 抓取Tracker并更新系统配置与引擎全局选项
    * 在引擎启动前调用确保参数生效；运行时调用则通过RPC更新全局选项
    */
-  async syncTrackersAndUpdateConfig(): Promise<void> {
+  async syncTrackersAndUpdateConfig(force = false): Promise<void> {
+    if (this.trackerSyncInFlight) {
+      if (!force) {
+        return this.trackerSyncInFlight;
+      }
+      // 新源保存需要等待旧任务结束后重新抓取，避免旧结果覆盖新配置
+      await this.trackerSyncInFlight;
+    }
+
+    this.trackerSyncInFlight = this.performTrackerSync().finally(() => {
+      this.trackerSyncInFlight = undefined;
+    });
+
+    return this.trackerSyncInFlight;
+  }
+
+  /**
+   * 执行Tracker抓取与配置更新
+   */
+  private async performTrackerSync(): Promise<void> {
     if (!this.configManager) {
       return;
     }
 
-    // 从用户配置读取tracker源与代理配置
     const sources = this.configManager.getUserConfig(
       'tracker-source',
       [],
@@ -699,39 +820,216 @@ class Aria2ApplicationClass {
     }) as { enable: boolean; server: string; bypass: string; scope: string[] };
 
     if (sources.length === 0) {
+      this.updateTrackerSyncState({
+        phase: 'idle',
+        lastAttemptAt: Date.now(),
+        results: [],
+        error: '',
+      });
       return;
     }
 
-    // 抓取各源文本，拆分为逐行的tracker地址列表
-    const texts = await fetchBtTrackerFromSource(sources, proxy);
-    const trackerList = texts
-      .filter((text: unknown): text is string => typeof text === 'string')
-      .flatMap((text: string) => text.split(/\r?\n/g))
-      .map((item: string) => item.trim())
-      .filter((item: string) => item.length > 0);
+    this.updateTrackerSyncState({
+      phase: 'fetching',
+      lastAttemptAt: Date.now(),
+      error: '',
+    });
 
-    if (trackerList.length === 0) {
-      return;
-    }
-
-    // 转换为逗号分隔并截断至最大长度，避免Windows命令行过长
-    const trackerStr = convertTrackerDataToComma(trackerList);
-    const reduced = reduceTrackerString(trackerStr);
-
-    // 写入系统配置，确保引擎启动参数包含最新tracker
-    this.configManager.setSystemConfig('bt-tracker', reduced);
-    this.configManager.setUserConfig('last-sync-tracker-time', Date.now());
-
-    // 运行时更新引擎全局选项（如果客户端已建立）
     try {
-      await this.engineClient?.changeGlobalOption({ 'bt-tracker': reduced });
+      const results = await fetchBtTrackerSourceResults(sources, proxy);
+      const trackerList = results
+        .filter((item) => item.success)
+        .flatMap((item) => item.text.split(/\r?\n/g))
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+
+      if (trackerList.length === 0) {
+        const error = results.find((item) => item.error)?.error ?? '未获取到Tracker';
+        this.updateTrackerSyncState({
+          phase: 'failed',
+          results: this.toTrackerResults(results),
+          error,
+        });
+        return;
+      }
+
+      this.updateTrackerSyncState({
+        phase: 'applying',
+        results: this.toTrackerResults(results),
+      });
+
+      const trackerStr = convertTrackerDataToComma(trackerList);
+      const reduced = reduceTrackerString(trackerStr);
+
+      this.configManager.setSystemConfig('bt-tracker', reduced);
+      this.configManager.setUserConfig('last-sync-tracker-time', Date.now());
+
+      try {
+        await this.engineClient?.changeGlobalOption({ 'bt-tracker': reduced });
+      } catch (err) {
+        aria2Logger.warn(
+          '[Yuna-Aria2] runtime update bt-tracker failed:',
+          (err as { message?: string }).message,
+        );
+      }
+
+      const failed = results.filter((item) => !item.success);
+      this.updateTrackerSyncState({
+        phase: failed.length > 0 ? 'failed' : 'idle',
+        lastSyncAt: Date.now(),
+        trackerCount: trackerList.length,
+        results: this.toTrackerResults(results),
+        error:
+          failed.length > 0
+            ? `${failed.length} 个来源获取失败：${failed[0].source}`
+            : '',
+      });
     } catch (err) {
-      // 忽略运行时更新失败，仅保证系统配置已写入
-      aria2Logger.warn(
-        '[Yuna-Aria2] runtime update bt-tracker failed:',
-        (err as { message?: string }).message,
-      );
+      this.updateTrackerSyncState({
+        phase: 'failed',
+        error: (err as ErrorType).message,
+      });
     }
+  }
+
+  /**
+   * 转换逐源结果为可序列化结构
+   * @param results 原始结果
+   * @returns 精简结果
+   */
+  private toTrackerResults(
+    results: Array<{
+      source: string;
+      success: boolean;
+      trackerCount: number;
+      elapsedMs: number;
+      error: string;
+      finishedAt: number;
+    }>,
+  ): Aria2TrackerSourceResult[] {
+    return results.map((item) => ({
+      source: item.source,
+      success: item.success,
+      trackerCount: item.trackerCount,
+      elapsedMs: item.elapsedMs,
+      error: item.error,
+      finishedAt: item.finishedAt,
+    }));
+  }
+
+  /**
+   * 更新Tracker同步状态并广播
+   * @param patch 状态补丁
+   */
+  private updateTrackerSyncState(patch: Partial<Aria2TrackerSyncState>) {
+    const autoSync = Boolean(
+      this.configManager?.getUserConfig('auto-sync-tracker', true),
+    );
+    this.trackerSyncState = {
+      ...this.trackerSyncState,
+      ...patch,
+      autoSync,
+      intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+    };
+    Aria2Monitor.reportTrackerSync(this.trackerSyncState);
+  }
+
+  /**
+   * 获取Tracker同步状态
+   * @returns 同步状态
+   */
+  getTrackerSyncState(): Aria2TrackerSyncState {
+    const autoSync = Boolean(
+      this.configManager?.getUserConfig('auto-sync-tracker', true),
+    );
+    return {
+      ...this.trackerSyncState,
+      autoSync,
+      intervalMs: AUTO_SYNC_TRACKER_INTERVAL,
+    };
+  }
+
+  /**
+   * 保存Tracker源并立即同步
+   * @param sources 源地址列表
+   * @returns 同步状态
+   */
+  async saveTrackerSources(sources: string[]): Promise<Aria2TrackerSyncState> {
+    if (!this.configManager) {
+      throw new Error('Aria2配置管理器未初始化');
+    }
+
+    const normalized = [...new Set(
+      sources.map((item) => item.trim()).filter((item) => item.length > 0),
+    )];
+    if (normalized.length === 0) {
+      throw new Error('Tracker源不能为空');
+    }
+
+    this.configManager.setUserConfig('tracker-source', normalized);
+    this.trackerSyncState = {
+      ...this.trackerSyncState,
+      results: this.trackerSyncState.results.filter((item) =>
+        normalized.includes(item.source),
+      ),
+    };
+    await this.syncTrackersAndUpdateConfig(true);
+    return this.getTrackerSyncState();
+  }
+
+  /**
+   * 立即同步Tracker
+   * @returns 同步状态
+   */
+  async syncTrackersNow(): Promise<Aria2TrackerSyncState> {
+    await this.syncTrackersAndUpdateConfig(true);
+    return this.getTrackerSyncState();
+  }
+
+  /**
+   * 获取NAT端口映射状态
+   * @returns NAT状态
+   */
+  getNatStatus(): Aria2NatStatus {
+    const enabled = Boolean(
+      this.configManager?.getUserConfig('enable-upnp', true),
+    );
+    const btPort = Number(this.configManager?.getSystemConfig('listen-port') ?? 0);
+    const dhtPort = Number(
+      this.configManager?.getSystemConfig('dht-listen-port') ?? 0,
+    );
+    const upnpStatus = this.upnp?.getStatus() ?? {
+      clientActive: false,
+      mappings: {},
+      lastError: '',
+      lastAttemptAt: 0,
+    };
+
+    return {
+      enabled,
+      engineRunning: this.isRunning(),
+      clientActive: upnpStatus.clientActive,
+      btPort,
+      dhtPort,
+      mappings: Object.entries(upnpStatus.mappings).map(([port, mapped]) => ({
+        port: Number(port),
+        mapped,
+      })),
+      lastError: upnpStatus.lastError,
+      lastAttemptAt: upnpStatus.lastAttemptAt,
+    };
+  }
+
+  /**
+   * 刷新NAT端口映射
+   * @returns 最新NAT状态
+   */
+  async refreshNatMapping(): Promise<Aria2NatStatus> {
+    await this.stopUPnPMapping();
+    await this.startUPnPMapping();
+    const status = this.getNatStatus();
+    Aria2Monitor.reportNatChanged(status);
+    return status;
   }
 
   // ==================== 系统代理自动检测与监控 ====================

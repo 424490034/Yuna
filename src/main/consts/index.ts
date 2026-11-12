@@ -295,6 +295,9 @@ export enum IpcMainKey {
   BinaryToolChanged = 'binary-tool-changed',
   /** 托管进程状态变更推送（DSH / Hermes Dashboard 运行态，替代渲染层轮询） */
   ManagedToolStatusChanged = 'managed-tool-status-changed',
+
+  /** 下载引擎监控事件推送（任务/速度/引擎/通知/Tracker/NAT） */
+  Aria2MonitorEvent = 'aria2-monitor-event',
 }
 
 export enum StoreStorageKey {

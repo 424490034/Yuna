@@ -1,0 +1,314 @@
+import { createGlobalStyle } from 'styled-components';
+
+/**
+ * 下载中心主题令牌
+ * 采用 Motrix 的 oklch 色彩体系，作用域限定在下载窗口内
+ */
+export const DownloaderTheme = {
+  /** 圆角 */
+  radius: '10px',
+  /** 磁贴圆角 */
+  tileRadius: '18px',
+  /** 侧栏展开宽度 */
+  sidebarWidth: '200px',
+  /** 侧栏折叠宽度 */
+  sidebarCollapsedWidth: '48px',
+  /** 标题栏高度 */
+  headerHeight: '56px',
+  /** 列表行高 */
+  rowHeight: '36px',
+  /** 列表表头高度 */
+  tableHeaderHeight: '36px',
+  /** 字号 */
+  fontSize: {
+    micro: '10px',
+    tiny: '11px',
+    small: '12px',
+    form: '13px',
+    body: '14px',
+    large: '16px',
+    title: '18px',
+    panel: '24px',
+    metric: '32px',
+  },
+  /** 字重 */
+  fontWeight: {
+    regular: 400,
+    medium: 500,
+    semibold: 600,
+  },
+  /** 颜色（供 JS 内联图表等非 CSS 场景使用） */
+  color: {
+    chartDown: 'hsl(193 83% 50%)',
+    chartUp: 'hsl(243 96% 66%)',
+    selection: '#e4ebf3',
+    focusRing: '#7388a3',
+    downloadFill: '#e6f8fc',
+    uploadFill: '#f1f0ff',
+  },
+} as const;
+
+/**
+ * 下载中心全局样式
+ * 只在下载窗口根节点内注入令牌，避免污染其他窗口
+ */
+export const DownloaderGlobalStyle = createGlobalStyle`
+  .download-center-root {
+    --dl-background: oklch(1 0 0);
+    --dl-foreground: oklch(0.145 0 0);
+    --dl-card: oklch(1 0 0);
+    --dl-card-foreground: oklch(0.145 0 0);
+    --dl-popover: oklch(1 0 0);
+    --dl-popover-foreground: oklch(0.145 0 0);
+    --dl-primary: oklch(0.205 0 0);
+    --dl-primary-foreground: oklch(0.985 0 0);
+    --dl-secondary: oklch(0.97 0 0);
+    --dl-secondary-foreground: oklch(0.205 0 0);
+    --dl-muted: oklch(0.97 0 0);
+    --dl-muted-foreground: oklch(0.556 0 0);
+    --dl-accent: oklch(0.97 0 0);
+    --dl-accent-foreground: oklch(0.205 0 0);
+    --dl-destructive: oklch(0.577 0.245 27.325);
+    --dl-border: oklch(0.922 0 0);
+    --dl-input: oklch(0.922 0 0);
+    --dl-ring: oklch(0.708 0 0);
+    --dl-sidebar: oklch(0.985 0 0);
+    --dl-sidebar-foreground: oklch(0.145 0 0);
+    --dl-sidebar-accent: rgb(0 0 0 / 4%);
+    --dl-sidebar-active: rgb(0 0 0 / 9%);
+    --dl-tab-background: oklch(0.95 0 0);
+    --dl-chart-1: 193 83% 50%;
+    --dl-chart-2: 243 96% 66%;
+    --dl-download-fill: #e6f8fc;
+    --dl-upload-fill: #f1f0ff;
+    --dl-selection: #e4ebf3;
+    --dl-focus-ring: #7388a3;
+    --dl-radius: 10px;
+    --dl-tile-radius: 18px;
+
+    color: var(--dl-foreground);
+    background: var(--dl-background);
+  }
+
+  body[data-theme='dark'] .download-center-root,
+  .download-center-root[data-theme='dark'] {
+    --dl-background: oklch(0.145 0 0);
+    --dl-foreground: oklch(0.985 0 0);
+    --dl-card: oklch(0.205 0 0);
+    --dl-card-foreground: oklch(0.985 0 0);
+    --dl-popover: oklch(0.205 0 0);
+    --dl-popover-foreground: oklch(0.985 0 0);
+    --dl-primary: oklch(0.922 0 0);
+    --dl-primary-foreground: oklch(0.205 0 0);
+    --dl-secondary: oklch(0.269 0 0);
+    --dl-secondary-foreground: oklch(0.985 0 0);
+    --dl-muted: oklch(0.269 0 0);
+    --dl-muted-foreground: oklch(0.708 0 0);
+    --dl-accent: oklch(0.269 0 0);
+    --dl-accent-foreground: oklch(0.985 0 0);
+    --dl-destructive: oklch(0.704 0.191 22.216);
+    --dl-border: oklch(1 0 0 / 10%);
+    --dl-input: oklch(1 0 0 / 15%);
+    --dl-ring: oklch(0.556 0 0);
+    --dl-sidebar: oklch(0.205 0 0);
+    --dl-sidebar-foreground: oklch(0.985 0 0);
+    --dl-sidebar-accent: rgb(255 255 255 / 6%);
+    --dl-sidebar-active: rgb(255 255 255 / 14%);
+    --dl-tab-background: oklch(0.269 0 0);
+    --dl-chart-1: 193 83% 55%;
+    --dl-chart-2: 243 92% 72%;
+    --dl-download-fill: oklch(0.62 0.13 218 / 18%);
+    --dl-upload-fill: oklch(0.62 0.2 285 / 18%);
+    --dl-selection: #303d50;
+    --dl-focus-ring: #97aac4;
+  }
+
+  .download-center-root * {
+    box-sizing: border-box;
+  }
+
+  .download-center-root ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .download-center-root ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .download-center-root ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--dl-foreground) 30%, transparent);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .download-center-root ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--dl-foreground) 50%, transparent);
+    background-clip: padding-box;
+  }
+
+  .download-center-root button,
+  .download-center-root input,
+  .download-center-root textarea,
+  .download-center-root select {
+    font-family: inherit;
+  }
+
+  .download-center-root .dl-drag-region {
+    -webkit-app-region: drag;
+  }
+
+  .download-center-root .dl-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .dl-dropdown .ant-dropdown-menu {
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--dl-border);
+    background: var(--dl-popover);
+    box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
+  }
+
+  .dl-dropdown .ant-dropdown-menu-item {
+    min-height: 30px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--dl-foreground);
+  }
+
+  .dl-dropdown .ant-dropdown-menu-item:hover {
+    background: var(--dl-accent) !important;
+  }
+
+  .dl-dropdown .ant-dropdown-menu-item-disabled {
+    color: var(--dl-muted-foreground);
+  }
+
+  .dl-dropdown .ant-dropdown-menu-item-divider {
+    background: var(--dl-border);
+  }
+
+  .dl-dropdown .ant-dropdown-menu-submenu-title {
+    min-height: 30px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+
+  .dl-tooltip .ant-tooltip-inner {
+    min-height: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--dl-background);
+    background: var(--dl-foreground);
+  }
+
+  .dl-tooltip .ant-tooltip-arrow::before {
+    background: var(--dl-foreground);
+  }
+
+  .dl-popover .ant-popover-inner {
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--dl-border);
+    background: var(--dl-popover);
+  }
+
+  .dl-add-task-modal .ant-modal-content,
+  .dl-add-task-modal .ant-modal-container,
+  .dl-confirm-modal .ant-modal-content,
+  .dl-confirm-modal .ant-modal-container {
+    border-radius: 12px;
+    border: 1px solid var(--dl-border);
+    background: var(--dl-popover);
+    color: var(--dl-foreground);
+    box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
+  }
+
+  .dl-add-task-modal .ant-modal-content,
+  .dl-add-task-modal .ant-modal-container {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .dl-add-task-modal .ant-modal-header,
+  .dl-confirm-modal .ant-modal-header {
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  .dl-add-task-modal .ant-modal-header {
+    padding: 16px 16px 0;
+  }
+
+  .dl-add-task-modal .ant-modal-title {
+    color: var(--dl-foreground);
+  }
+
+  .dl-add-task-modal .ant-modal-body {
+    padding: 0;
+    user-select: text;
+  }
+
+  .dl-confirm-modal .ant-modal-title,
+  .dl-confirm-modal .ant-modal-body {
+    color: var(--dl-foreground);
+  }
+
+  .dl-confirm-modal .ant-modal-close,
+  .dl-add-task-modal .ant-modal-close {
+    color: var(--dl-muted-foreground);
+  }
+
+  .dl-confirm-modal .ant-modal-footer .ant-btn-default {
+    border-color: var(--dl-border);
+    background: var(--dl-secondary);
+    color: var(--dl-secondary-foreground);
+  }
+
+  .dl-confirm-modal .ant-modal-footer .ant-btn-primary {
+    border-color: transparent;
+    background: var(--dl-primary);
+    color: var(--dl-primary-foreground);
+  }
+
+  .dl-add-task-modal .ant-form-item {
+    margin-bottom: 12px;
+  }
+
+  .dl-add-task-modal .ant-form-item-label > label {
+    height: auto;
+    font-size: 12px;
+    color: var(--dl-muted-foreground);
+  }
+
+  .dl-add-task-modal .ant-input,
+  .dl-add-task-modal .ant-input-affix-wrapper,
+  .dl-add-task-modal .ant-select-selector {
+    border-radius: 6px;
+    border-color: var(--dl-input);
+    background: transparent;
+    color: var(--dl-foreground);
+    font-size: 13px;
+    box-shadow: none;
+  }
+
+  .dl-add-task-modal .ant-input::placeholder {
+    color: var(--dl-muted-foreground);
+  }
+
+  .dl-add-task-modal textarea.ant-input {
+    min-height: 92px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.6;
+  }
+
+  .dl-add-task-modal .ant-input-number {
+    width: 100%;
+  }
+`;

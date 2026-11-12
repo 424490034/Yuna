@@ -49,48 +49,75 @@ export const convertToAxiosProxy = (proxyServer = '') => {
 };
 
 /**
- * 从指定源获取BT Tracker列表
+ * 逐源抓取BT Tracker列表
+ * 保留每个源的抓取结果、耗时与错误，供状态展示与健康诊断使用
  * @param source Tracker源URL数组
  * @param proxyConfig 代理配置对象
- * @returns Promise<string[]> 去重后的Tracker列表
+ * @returns 逐源抓取结果
  */
-export const fetchBtTrackerFromSource = async (
+export const fetchBtTrackerSourceResults = async (
   source: string[] = [],
   proxyConfig: { enable?: boolean; server?: string; scope?: string[] } = {},
-) => {
+): Promise<
+  Array<{
+    source: string;
+    success: boolean;
+    text: string;
+    trackerCount: number;
+    elapsedMs: number;
+    error: string;
+    finishedAt: number;
+  }>
+> => {
   if (isEmpty(source)) {
     return [];
   }
 
-  // 添加时间戳避免缓存
   const now = Date.now();
   const { enable, server, scope = [] } = proxyConfig;
-
-  // 根据配置决定是否使用代理
   const proxy =
     enable && server && scope.includes(PROXY_SCOPES.UPDATE_TRACKERS)
       ? convertToAxiosProxy(server)
       : undefined;
 
-  // Axios的proxy配置仅在Node.js环境下有效
-  const promises = source.map(async (url: string) => {
-    return axios
-      .get(`${url}?t=${now}`, {
-        timeout: 30 * ONE_SECOND, // 30秒超时
-        proxy,
-      })
-      .then((value) => value.data);
-  });
+  const results = await Promise.all(
+    source.map(async (url: string) => {
+      const startedAt = Date.now();
+      try {
+        const response = await axios.get(`${url}${url.includes('?') ? '&' : '?'}t=${now}`, {
+          timeout: 30 * ONE_SECOND,
+          proxy,
+        });
+        const text = typeof response.data === 'string' ? response.data : '';
+        const trackerCount = text
+          .split(/\r?\n/g)
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0).length;
 
-  // 并发请求所有源，使用allSettled确保部分失败不影响其他请求
-  const results = await Promise.allSettled(promises);
-  const values = results.flatMap((item) =>
-    item.status === 'fulfilled' ? [item.value] : [],
+        return {
+          source: url,
+          success: true,
+          text,
+          trackerCount,
+          elapsedMs: Date.now() - startedAt,
+          error: '',
+          finishedAt: Date.now(),
+        };
+      } catch (err) {
+        return {
+          source: url,
+          success: false,
+          text: '',
+          trackerCount: 0,
+          elapsedMs: Date.now() - startedAt,
+          error: (err as Error).message,
+          finishedAt: Date.now(),
+        };
+      }
+    }),
   );
 
-  // 去重并返回结果
-  const result = [...new Set(values)];
-  return result;
+  return results;
 };
 
 /**
