@@ -6,6 +6,7 @@ import { getToolRegistry } from '../core/tools';
 import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
+import { isCapabilitySourceEnabledNow } from '../ide/ecosystem/capabilitySourcesService';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
 import type { ToolEntry } from '../core/tools/types';
@@ -19,6 +20,19 @@ export function isMcpToolForServer(
 ): boolean {
   const safeServerName = serverName.replace(/[^a-zA-Z0-9_-]/g, '_');
   return toolName.startsWith(`mcp__${safeServerName}__`);
+}
+
+/** 解析 MCP 服务器所属能力源（内置归 legacy，插件挂载归 plugin，其余归 user） */
+function resolveMcpCapabilitySource(
+  server: McpServerConfig,
+): 'user' | 'workspace' | 'plugin' | 'legacy' {
+  if (server.isBuiltin || server.source === 'builtin') {
+    return 'legacy';
+  }
+  if (server.id.startsWith('plugin-mcp:') || server.source === 'market') {
+    return 'plugin';
+  }
+  return 'user';
 }
 
 // info 将 MCP 工具调用响应转为模型可读的文本摘要
@@ -177,6 +191,10 @@ export async function registerMcpTools(serverId: string): Promise<string[]> {
   // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
   const config = McpClientRuntime.getEphemeralConfig(serverId) ?? (await McpServerStore.getById(serverId));
   if (!config) return [];
+  // info 整源启停：所属来源被禁用时不再注册该 server 的工具
+  if (!isCapabilitySourceEnabledNow(resolveMcpCapabilitySource(config))) {
+    return [];
+  }
 
   const registry = getToolRegistry();
   const registeredNames: string[] = [];
@@ -274,7 +292,12 @@ export async function syncMcpToolsToRegistry(
 
   // info 1. 拉取所有活跃 server 配置（isActive=true）
   const allServers = await McpServerStore.getAll();
-  const activeServers = allServers.filter((s) => s.isActive);
+  // info 整源启停：来源被禁用的 server 视为不活跃，工具不进入注册表
+  const activeServers = allServers.filter(
+    (server) =>
+      server.isActive &&
+      isCapabilitySourceEnabledNow(resolveMcpCapabilitySource(server)),
+  );
   const activeNamespaces = new Set(activeServers.map((s) => `mcp:${s.name}`));
 
   // info 2. 可选按 selectedToolIds 缩范围（淘汰逻辑仍全局执行）

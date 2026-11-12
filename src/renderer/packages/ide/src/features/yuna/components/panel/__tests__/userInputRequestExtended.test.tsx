@@ -4,7 +4,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { UserInputRequestDialog } from '../UserInputRequestDialog';
-import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
+import type {
+	AgentUserInputRequest,
+	AgentUserInputSubmission,
+} from '../../../types/agentSessionTypes';
 
 /** 构造请求基线 */
 function makeRequest(
@@ -27,10 +30,7 @@ function submitButton(): HTMLElement {
 /** 渲染弹窗并返回容器 */
 function renderDialog(
 	request: AgentUserInputRequest,
-	onSubmit: (submission: {
-		answers: Record<string, string | string[] | number>;
-		optionNotes?: { questionId: string; option: string; text: string }[];
-	}) => Promise<void>,
+	onSubmit: (submission: AgentUserInputSubmission) => Promise<void>,
 ) {
 	return render(
 		<I18nProvider>

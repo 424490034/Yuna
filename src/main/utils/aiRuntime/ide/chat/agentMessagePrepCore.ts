@@ -40,6 +40,8 @@ export type AgentPrepSkill = {
   skillDir?: string;
   /** 隐藏技能：不进模型技能索引，但仍可经 skill:// 寻址（显式调用可达） */
   hide?: boolean;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 磁盘规则条目 */
@@ -57,6 +59,8 @@ export type AgentPrepRule = {
   globPatterns?: string[];
   /** frontmatter description（规则清单展示用） */
   description?: string;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
@@ -235,6 +239,8 @@ export type AgentPrepCommand = {
   description?: string;
   /** 命令目录绝对路径（prompt 模式目录宏替换） */
   commandDir?: string;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 剥离 markdown frontmatter（--- 包围段） */

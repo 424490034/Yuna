@@ -16,6 +16,7 @@ import {
   clearWorkspaceHooksApproval,
   readWorkspaceHooksStatus,
 } from '../../../aiRuntime/ide/hooks/hooksService';
+import { collectCapabilitySources } from '../../../aiRuntime/ide/ecosystem/capabilitySourcesService';
 
 /** 请求体 */
 export type IdeEcosystemRpcReq = {
@@ -68,11 +69,13 @@ function readHooksEnabled(): boolean {
 async function buildState(yunaWinId?: string, force?: boolean): Promise<IdeEcosystemRpcResp> {
   const workspaceRoot = resolveWorkspaceRoot(yunaWinId);
   const enabled = readHooksEnabled();
-  const [discovery, hooks] = await Promise.all([
+  const agentSettings = readAgentSettingsSnapshot();
+  const [discovery, hooks, capabilitySources] = await Promise.all([
     discoverEcosystem(workspaceRoot, force ? { force: true } : undefined),
     readWorkspaceHooksStatus({ workspaceRoot, enabled }),
+    collectCapabilitySources(workspaceRoot, agentSettings.capabilitySourceOverrides),
   ]);
-  return { ok: true, discovery, hooks };
+  return { ok: true, discovery, hooks, capabilitySources };
 }
 
 export default async function handler(props: Props): Promise<IdeEcosystemRpcResp> {

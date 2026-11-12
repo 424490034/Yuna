@@ -17,6 +17,7 @@ import {
 	buildUserInputAnswers,
 	buildUserInputOptionNotes,
 	createUserInputAnswerDraft,
+	createUserInputAnswerDraftFor,
 	resolveUserInputQuestions,
 	validateUserInputForm,
 	type UserInputAnswerDraft,
@@ -46,7 +47,7 @@ function buildInitialDrafts(
 ): Record<string, UserInputAnswerDraft> {
 	const drafts: Record<string, UserInputAnswerDraft> = {};
 	for (const question of questions) {
-		drafts[question.id] = createUserInputAnswerDraft();
+		drafts[question.id] = createUserInputAnswerDraftFor(question);
 	}
 	return drafts;
 }

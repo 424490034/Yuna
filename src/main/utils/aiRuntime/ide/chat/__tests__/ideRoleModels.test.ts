@@ -91,5 +91,15 @@ describe('ideRoleModels', () => {
     it('非法角色键仍被丢弃（translate 回归）', () => {
       expect(normalizeRoleModels({ translate: 'm1', unknown: 'x' })).toEqual({ translate: 'm1' });
     });
+
+    it('plan role normalizes and resolves', () => {
+      const normalized = normalizeRoleModels({ plan: ' m-plan ', unknown: 'x' });
+      expect(normalized).toEqual({ plan: 'm-plan' });
+      expect(resolveIdeRoleModelId({ roleModels: normalized }, 'plan')).toBe('m-plan');
+    });
+
+    it('missing plan role falls back to main model', () => {
+      expect(resolveIdeRoleModelId({ roleModels: {} }, 'plan')).toBeUndefined();
+    });
   });
 });
