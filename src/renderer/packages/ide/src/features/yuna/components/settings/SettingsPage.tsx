@@ -286,8 +286,10 @@ export const SettingsPage = memo(function SettingsPage({
 	providerProxyOverrides,
 	globalProxy,
 	downloadProxy,
+	providerPolicies,
 	onChangeGlobalProxy,
 	onChangeDownloadProxy,
+	onChangeProviderPolicies,
 	onChangeModelProviders,
 	onChangeModelEntries,
 	onChangeProviderIdentity,
@@ -533,6 +535,8 @@ export const SettingsPage = memo(function SettingsPage({
 									providerIdentity={providerIdentity}
 									providerIdentityOverrides={providerIdentityOverrides}
 									providerProxyOverrides={providerProxyOverrides}
+									providerPolicies={providerPolicies}
+									onChangeProviderPolicies={onChangeProviderPolicies}
 									onChangeModelProviders={onChangeModelProviders}
 									onChangeModelEntries={onChangeModelEntries}
 									onPickDefaultModel={onPickDefaultModel}

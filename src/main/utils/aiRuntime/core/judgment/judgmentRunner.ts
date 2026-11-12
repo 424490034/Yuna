@@ -3,7 +3,7 @@
  *
  * 判定执行管线：缓存命中直接复用 → 冷却/熔断守卫命中回退默认 → 模型调用
  * （瞬态错误经一次性重试，复用 oneshotRetryCore）→ 输出解析为判定值 →
- * 写缓存并重置熔断计数。凭据类拒绝（401/402/403）进入候选冷却并计入熔断。
+ * 写缓存并重置熔断计数。持久性拒绝（401/402/403 账号被拒 / 404 模型不存在）进入候选冷却并计入熔断。
  * 全程不抛出：失败路径统一回退调用方声明的默认值（fail-open 语义）。
  */
 
@@ -18,7 +18,7 @@ export const JUDGMENT_COOLDOWN_MS = 5 * 60 * 1000;
 export interface JudgmentCooldownGuard {
   /** 候选是否仍在冷却 */
   isCoolingDown(candidateId: string, now?: number): boolean;
-  /** 标记候选被拒绝；非凭据类状态码忽略（返回是否已进入冷却） */
+  /** 标记候选被拒绝；非持久性拒绝状态码忽略（返回是否已进入冷却） */
   markRejected(candidateId: string, status: number, now?: number): boolean;
 }
 
@@ -92,9 +92,12 @@ export interface JudgmentRunnerDeps<T> {
   now?: () => number;
 }
 
-/** 是否为凭据类拒绝状态码（401 凭据失效 / 402 计费上限 / 403 无权限） */
+/**
+ * 是否为持久性拒绝状态码：短时重试无法恢复，需冷却后再试。
+ * 401 凭据失效 / 402 计费上限 / 403 无权限 / 404 模型或路由不存在。
+ */
 export function isJudgmentRejectionStatus(status: number): boolean {
-  return status === 401 || status === 402 || status === 403;
+  return status === 401 || status === 402 || status === 403 || status === 404;
 }
 
 /** 读取错误对象携带的 HTTP 状态码（status/statusCode 双口径） */
@@ -111,7 +114,7 @@ function readJudgmentErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
-/** 候选拒绝冷却表（候选标识 → 冷却截止时间；仅凭据类拒绝计入） */
+/** 候选拒绝冷却表（候选标识 → 冷却截止时间；仅持久性拒绝计入） */
 export class JudgmentCooldown implements JudgmentCooldownGuard {
   /** 候选标识 → 冷却截止时刻 */
   private readonly until = new Map<string, number>();
@@ -123,7 +126,7 @@ export class JudgmentCooldown implements JudgmentCooldownGuard {
   }
 
   /**
-   * 标记候选被拒绝；非凭据类状态码忽略。
+   * 标记候选被拒绝；非持久性拒绝状态码忽略。
    *
    * @param candidateId 候选标识
    * @param status HTTP 状态码
@@ -221,7 +224,7 @@ export class JudgmentRunner<T> {
       }
       return { value, source: 'model', attempts: retried.attempts, retried: retried.retried };
     } catch (error) {
-      // info 凭据类拒绝：候选进入冷却并计入熔断，防止冷却窗口内重复付费空转
+      // info 持久性拒绝（含 404 模型不存在）：候选进入冷却并计入熔断，防止冷却窗口内重复付费空转
       const status = readJudgmentErrorStatus(error);
       if (status !== undefined && isJudgmentRejectionStatus(status)) {
         this.deps.cooldown?.markRejected(options.candidateId, status, now());

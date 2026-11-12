@@ -21,6 +21,7 @@ import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
+import { buildUsageErrorFields } from './usageErrorCore';
 import {
   EMPTY_ROLLUP_STATE,
   markRollupHourDirty,
@@ -30,6 +31,13 @@ import {
   type UsageRollupState,
   type UsageRangeRead,
 } from '../stats/usageRollupStore';
+
+/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮） */
+export type IdeUsagePurpose =
+  | 'turn'
+  | 'cache-warm'
+  | 'turn-error'
+  | 'subagent';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -47,7 +55,13 @@ export interface IdeUsageEvent {
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
   /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集） */
-  purpose?: 'turn' | 'cache-warm' | 'turn-error' | 'subagent';
+  purpose?: IdeUsagePurpose;
+  /** 失败时的 provider 错误消息（截断后；成功事件缺省） */
+  errorMessage?: string;
+  /** 失败时的 provider HTTP 状态码（有则记录） */
+  errorStatus?: number;
+  /** 失败时的 provider 错误码（有则记录） */
+  errorCode?: string;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -86,6 +100,8 @@ function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
     output: event.output,
     cacheRead: event.cacheRead,
     cacheWrite: event.cacheWrite,
+    // info 带错误信息的事件计入 rollup 失败数（成功事件无该字段，口径与既有保持一致）
+    failed: Boolean(event.errorMessage),
   };
 }
 
@@ -277,6 +293,10 @@ export function aggregateThreadCacheMetrics(
   for (const event of events) {
     if (event.threadId !== threadId) continue;
     if (event.purpose === 'cache-warm') {
+      // info 失败预热无缓存命中样本，不进入预热请求与命中量口径
+      if (event.errorMessage) {
+        continue;
+      }
       warmRequests += 1;
       warmCacheReadTokens += event.cacheRead ?? 0;
       continue;
@@ -326,6 +346,49 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   usagePersistCadence.schedule();
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/** 侧调用失败落账入参 */
+export interface SideCallFailureInput {
+  /** 模型 id */
+  modelId: string;
+  /** 侧调用用途分类 */
+  purpose: IdeUsagePurpose;
+  /** 捕获到的原始错误 */
+  error: unknown;
+  /** 发生时刻（缺省当前时间） */
+  at?: number;
+  /** 运行时 provider key */
+  providerId?: string;
+  /** 会话线程 id */
+  threadId?: string;
+  /** 对话模式 */
+  mode?: string;
+}
+
+/**
+ * 记录一次侧调用失败用量（零用量 + 截断后的错误字段）。
+ * 无有效错误信息时不写事件，避免空错误污染用量账本。
+ * @param input 失败落账入参
+ */
+export function recordSideCallFailure(input: SideCallFailureInput): void {
+  const errorFields = buildUsageErrorFields(input.error);
+  if (!errorFields) {
+    return;
+  }
+  recordUsageEvent({
+    at: input.at ?? Date.now(),
+    modelId: input.modelId,
+    ...(input.providerId ? { providerId: input.providerId } : {}),
+    ...(input.threadId ? { threadId: input.threadId } : {}),
+    purpose: input.purpose,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    ...(input.mode ? { mode: input.mode } : {}),
+    ...errorFields,
+  });
 }
 
 /**

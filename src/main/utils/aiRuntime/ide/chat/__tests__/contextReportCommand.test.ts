@@ -4,7 +4,10 @@
 import { isContextCommandText } from '../compactCommandCore';
 import {
   buildContextReport,
+  buildContextReportText,
+  buildContextSourceReport,
   buildMessageUsages,
+  formatContextPromptSourceReport,
   formatContextSourceReport,
 } from '../contextReportCore';
 
@@ -75,5 +78,30 @@ describe('formatContextSourceReport', () => {
   it('空上下文给出空提示', () => {
     const text = formatContextSourceReport(buildContextReport([]));
     expect(text).toContain('上下文为空');
+  });
+});
+
+describe('提示词来源报告追加', () => {
+  it('追加在占用报告之后且不改变旧行结构', () => {
+    const breakdownText = buildContextReportText({
+      contextWindow: 1000,
+      usedTokens: 100,
+      categories: [{ label: 'System', tokens: 100 }],
+      autoCompactBufferTokens: 0,
+      freeTokens: 900,
+    });
+    const sourceText = formatContextPromptSourceReport(
+      buildContextSourceReport({
+        segments: [
+          { id: 'static', label: 'static', text: 'BASE', tokens: 10, section: 'system-prompt' },
+        ],
+        sources: [],
+        tools: [],
+      }),
+    );
+    const text = `${breakdownText}\n\n${sourceText}`;
+    expect(text).toContain('Context window: 1000 tokens');
+    expect(text).toContain('Prompt sources');
+    expect(text).toContain('系统提示主体');
   });
 });

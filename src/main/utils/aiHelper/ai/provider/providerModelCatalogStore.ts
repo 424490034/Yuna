@@ -9,9 +9,20 @@ import {
   normalizeCatalog,
   type ProviderModelCatalog,
 } from './providerModelCatalogCore';
+import {
+  clearDiscoveredModelRegistry,
+  registerDiscoveredModelMetadata,
+} from './discoveredModelRegistry';
+import {
+  clearDiscoveredPricingRegistry,
+  registerDiscoveredPricing,
+} from '../../../aiRuntime/ide/stats/discoveredPricingRegistry';
 
 /** 目录域键（settings store 顶层键，域值为 providerId → 目录映射） */
 const CATALOG_DOMAIN_KEY = 'providerModelCatalog';
+
+/** 元数据索引是否已从持久化目录重建 */
+let hydrated = false;
 
 /** 读取目录域映射（providerId → 未知值；缺失/非法返回空对象） */
 function readCatalogDomain(): Record<string, unknown> {
@@ -64,7 +75,50 @@ export function recordProviderModelDiscovery(
   });
   const catalog: ProviderModelCatalog = { models: merged.models, updatedAt: nowTs };
   writeProviderModelCatalog(providerId, catalog);
+  // info 落库成功后重建内存索引，能力与成本解析立即可用
+  rebuildDiscoveredRegistries();
+  hydrated = true;
   return catalog;
+}
+
+/** 从全部持久化目录重建内存索引（清空后重放，避免已移除模型残留） */
+function rebuildDiscoveredRegistries(): void {
+  clearDiscoveredModelRegistry();
+  clearDiscoveredPricingRegistry();
+  const domain = readCatalogDomain();
+  for (const value of Object.values(domain)) {
+    const catalog = normalizeCatalog(value);
+    if (!catalog) {
+      continue;
+    }
+    for (const entry of catalog.models) {
+      if (!entry.metadata) {
+        continue;
+      }
+      registerDiscoveredModelMetadata(entry.id, entry.metadata);
+      if (entry.metadata.pricing) {
+        registerDiscoveredPricing(entry.id, entry.metadata.pricing);
+      }
+    }
+  }
+}
+
+/** 惰性重建内存索引（首次能力/成本解析时从持久化目录恢复） */
+export function ensureProviderModelCatalogHydrated(): void {
+  if (hydrated) {
+    return;
+  }
+  hydrated = true;
+  try {
+    rebuildDiscoveredRegistries();
+  } catch {
+    // info 存储不可用时保持空索引，回退既有硬编码推断
+  }
+}
+
+/** 测试钩子：重置索引重建标记 */
+export function resetProviderModelCatalogHydrationForTest(): void {
+  hydrated = false;
 }
 
 /** 目录条目转通用模型列表项（返回渲染层/回落读取用） */
@@ -72,5 +126,6 @@ export function catalogToModelItems(catalog: ProviderModelCatalog): ModelListIte
   return catalog.models.map((entry) => ({
     id: entry.id,
     ...(entry.name !== undefined ? { name: entry.name } : {}),
+    ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
   }));
 }

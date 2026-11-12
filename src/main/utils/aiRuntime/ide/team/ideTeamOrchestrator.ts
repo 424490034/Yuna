@@ -70,6 +70,11 @@ import {
   waitPlanQuestion,
   waitUserInput,
 } from '../chat/agentInteractionCore';
+import {
+  REQUEST_USER_INPUT_DESCRIPTION,
+  requestUserInputInputSchema,
+  type RequestUserInputToolInput,
+} from '../chat/userInputToolSchema';
 import { normalizePlanQuestionArgs } from '../chat/planDraftCore';
 import {
   buildEscalateAnswerPrompt,
@@ -956,46 +961,9 @@ async function runLeadPlanningWithClarification(
     if (!isFinalRound) {
       // info 结构化提问工具（planner 工具池 request_user_input：1-3 问带选项，与 ask_plan_question 并用）
       planToolSet['request_user_input'] = aiTool({
-        description:
-          'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
-          'Use it when you need the user to make a decision or provide missing information before finalizing the team plan.',
-        inputSchema: z.object({
-          questions: z
-            .array(
-              z.object({
-                id: z.string().optional().describe('Stable question id'),
-                header: z
-                  .string()
-                  .optional()
-                  .describe('Short section header shown above the question'),
-                question: z.string().min(1).describe('The question text'),
-                options: z
-                  .array(
-                    z.object({
-                      label: z.string().min(1).describe('Option label'),
-                      description: z
-                        .string()
-                        .optional()
-                        .describe('Optional option description'),
-                    }),
-                  )
-                  .min(2)
-                  .max(3)
-                  .describe('2-3 selectable options'),
-              }),
-            )
-            .min(1)
-            .max(3)
-            .describe('Questions to ask'),
-        }),
-        execute: async (input: {
-          questions: Array<{
-            id?: string;
-            header?: string;
-            question: string;
-            options: Array<{ label: string; description?: string }>;
-          }>;
-        }): Promise<string> => {
+        description: REQUEST_USER_INPUT_DESCRIPTION,
+        inputSchema: requestUserInputInputSchema,
+        execute: async (input: RequestUserInputToolInput): Promise<string> => {
           const normalized = normalizeInteractionQuestions(input.questions);
           if (!normalized.ok) {
             return `error: ${normalized.error}`;

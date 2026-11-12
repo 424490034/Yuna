@@ -1,0 +1,185 @@
+/**
+ * 应用退出闸门接线：退出前钩子询问 + 轮次/子代理/隔离任务/终端排水。
+ *
+ * 口径：
+ * - 未启用钩子或无已注册工作区时不询问，直接进入排水；
+ * - 退出前钩子沿用工作区钩子的启用与审批门，异常不阻断退出；
+ * - 排水阶段按 轮次 → 子代理 → 隔离任务 → 终端 串行执行；
+ * - 全部阶段使用同一个总超时，超时由主进程强制退出。
+ */
+
+import log from 'electron-log';
+import {
+  SHUTDOWN_GATE_DEFAULT_TIMEOUT_MS,
+  ShutdownGate,
+  type ShutdownDrainStage,
+} from './shutdownGateCore';
+
+/** 退出排水总超时（毫秒） */
+export const SHUTDOWN_TOTAL_TIMEOUT_MS = SHUTDOWN_GATE_DEFAULT_TIMEOUT_MS;
+
+/** 退出前钩子会话 id */
+const SHUTDOWN_HOOK_SESSION_ID = 'app-shutdown';
+
+/**
+ * 收集当前已注册工作区根（去重）
+ *
+ * @returns 工作区根列表
+ */
+async function collectWorkspaceRoots(): Promise<string[]> {
+  const { listRegisteredWindowRoots, readIdeRootForWindow } = await import(
+    './nodeServer/server/ideAsync/workspaceWindowRoots'
+  );
+  const roots = new Set<string>();
+  for (const entry of listRegisteredWindowRoots()) {
+    roots.add(entry.root);
+  }
+  const fallback = readIdeRootForWindow();
+  if (fallback) {
+    roots.add(fallback);
+  }
+  return [...roots];
+}
+
+/**
+ * 询问退出前钩子：任一工作区钩子显式拒绝即取消本次退出
+ *
+ * @param signal 中止信号（二次退出或总超时触发）
+ * @returns 是否允许退出
+ */
+async function askPreShutdownHooks(signal: AbortSignal): Promise<boolean> {
+  try {
+    const { readAgentSettingsSnapshot } = await import(
+      './aiRuntime/ide/chat/ideChatService'
+    );
+    if (readAgentSettingsSnapshot().hooksEnabled !== true) {
+      return true;
+    }
+    const roots = await collectWorkspaceRoots();
+    if (roots.length === 0) {
+      return true;
+    }
+    const {
+      readWorkspaceHooksConfig,
+      isWorkspaceHooksApproved,
+      runPreShutdownHooks,
+    } = await import('./aiRuntime/ide/hooks/hooksService');
+    for (const workspaceRoot of roots) {
+      if (signal.aborted) {
+        return true;
+      }
+      const config = await readWorkspaceHooksConfig(workspaceRoot);
+      const entries = config.config.hooks.filter(
+        (hook) => hook.enabled && hook.kind === 'pre-shutdown',
+      );
+      if (entries.length === 0) {
+        continue;
+      }
+      const approved = await isWorkspaceHooksApproved({
+        workspaceRoot,
+        configHash: config.configHash,
+      });
+      if (!approved) {
+        // info 未审批的钩子保持不执行，沿用既有钩子安全门
+        continue;
+      }
+      const result = await runPreShutdownHooks({
+        workspaceRoot,
+        sessionId: SHUTDOWN_HOOK_SESSION_ID,
+        config: config.config,
+        signal,
+      });
+      if (result.errors.length > 0) {
+        log.warn('[shutdown] 退出前钩子执行异常', result.errors);
+      }
+      if (!result.allowed && !signal.aborted) {
+        log.info(
+          `[shutdown] 退出前钩子取消退出: ${result.blockedBy ?? 'unknown'} ${
+            result.reason ?? ''
+          }`.trim(),
+        );
+        return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    // info 钩子接线异常不阻断退出
+    log.warn(
+      `[shutdown] 退出前钩子询问失败: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return true;
+  }
+}
+
+/** 排水阶段：中止并等待运行中的对话轮 */
+async function drainRunningTurns(signal: AbortSignal): Promise<void> {
+  const { abortAllIdeChatTurns, waitForIdeChatTurnsIdle } = await import(
+    './aiRuntime/ide/chat/ideChatService'
+  );
+  abortAllIdeChatTurns('应用退出');
+  await waitForIdeChatTurnsIdle(signal);
+}
+
+/** 排水阶段：中止并等待运行中的子代理任务 */
+async function drainSubAgentTasks(signal: AbortSignal): Promise<void> {
+  const { stopAllSubAgentTasks, waitForSubAgentTasksIdle } = await import(
+    './aiRuntime/ide/chat/ideChatService'
+  );
+  stopAllSubAgentTasks('应用退出');
+  await waitForSubAgentTasksIdle(signal);
+}
+
+/** 排水阶段：收尾隔离工作树并等待在途 finalize */
+async function drainIsolatedWorktrees(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return;
+  }
+  const { finalizeActiveWorktreesOnShutdown } = await import(
+    './aiRuntime/ide/chat/ideChatService'
+  );
+  await finalizeActiveWorktreesOnShutdown();
+}
+
+/** 排水阶段：终端前台进程 TERM→KILL 收尾 */
+async function drainTerminalSessions(signal: AbortSignal): Promise<void> {
+  const { terminalSessionManager } = await import('./terminalSession/manager');
+  const terminated = await terminalSessionManager.drainAll({ signal });
+  if (terminated > 0) {
+    log.info(`[shutdown] 终端会话已收尾: count=${terminated}`);
+  }
+}
+
+/** 固定排水阶段（顺序即退出排水的先后关系） */
+function createDrainStages(): ShutdownDrainStage[] {
+  return [
+    { name: 'turns', run: drainRunningTurns },
+    { name: 'subagents', run: drainSubAgentTasks },
+    { name: 'isolated', run: drainIsolatedWorktrees },
+    { name: 'terminals', run: drainTerminalSessions },
+  ];
+}
+
+/**
+ * 创建生产退出闸门
+ *
+ * @returns 退出闸门实例
+ */
+export function createShutdownGate(): ShutdownGate {
+  return new ShutdownGate({
+    ask: askPreShutdownHooks,
+    stages: createDrainStages(),
+    timeoutMs: SHUTDOWN_TOTAL_TIMEOUT_MS,
+    onTimeout: (info) => {
+      log.error(`[shutdown] ${info.reason}`);
+    },
+    onStageError: (stageName, error) => {
+      log.warn(
+        `[shutdown] 排水阶段失败: ${stageName} ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    },
+  });
+}

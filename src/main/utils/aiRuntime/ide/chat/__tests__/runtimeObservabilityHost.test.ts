@@ -74,6 +74,30 @@ describe('runtimeObservabilityHost', () => {
     );
   });
 
+  it('失败归因事件保留错误字段且不改变金额口径', () => {
+    const listener = jest.fn();
+    runtimeEvents.on('chat.usage', listener);
+    const result = recordTurnUsage({
+      modelId: 'm1',
+      threadId: 't1',
+      usage: { inputTokens: 100, outputTokens: 0, cacheReadTokens: 0 },
+      prices: { m1: { inputPerMillion: 1, outputPerMillion: 1 } },
+      error: Object.assign(new Error('provider down'), {
+        status: 503,
+        code: 'overloaded',
+      }),
+    });
+    // info 错误字段只做排查留痕，金额仍按用量单价计算
+    expect(result.total.cost).toBeCloseTo(0.0001, 10);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        errorMessage: 'provider down',
+        errorStatus: 503,
+        errorCode: 'overloaded',
+      }),
+    );
+  });
+
   it('配置单价时按模型计算金额', () => {
     const result = recordTurnUsage({
       modelId: 'm1',

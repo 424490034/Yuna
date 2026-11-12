@@ -26,7 +26,7 @@ const RELAY_STATUS = {
   service: { url: 'http://127.0.0.1:9224', running: true, connected: false },
   extension: { installed: false, dir: 'C:\\Yuna\\browser-relay\\extension', needsUpdate: false },
   browser: { kind: 'chrome', label: 'Google Chrome', exePath: 'C:\\chrome.exe', extensionsUrl: 'chrome://extensions/' },
-  engineVersion: '18.16.0',
+  engineVersion: '18.18.9',
 };
 
 /** 渲染面板 */

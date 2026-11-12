@@ -20,7 +20,12 @@ import { createCapabilitySession } from './capabilitySession';
 import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import { createFrameHandlers } from './ideToolWorkerFrames';
-import { createLspCapability, type LspCapability, type YunaLspOverrides } from './lspCapability';
+import {
+  createLspCapability,
+  isYunaLspEnabled,
+  type LspCapability,
+  type YunaLspOverrides,
+} from './lspCapability';
 import { PendingPreviewQueue, type DescribeBucket, type WorkerSession } from './ideToolWorkerSession';
 
 /** 会话 LRU 上限（主进程 dispose 显式清理，此为兜底防泄漏） */
@@ -140,8 +145,8 @@ export function createWorkerRuntime(
         getSessionSpawns: () => null,
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
         settings: Settings.isolated(lspCapability.getOmpOverrides()),
-        // info 内核 LSP 工具与 edit/write writethrough 的总开关（omp 工厂读取 session.enableLsp ?? true）
-        enableLsp: getLspOverrides()?.enabled ?? true,
+        // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
+        enableLsp: isYunaLspEnabled(getLspOverrides()),
         // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
         queueDeferredDiagnostics: (entry) => {
           lspCapability.emitDeferredDiagnostics({ sessionKey, entry });

@@ -58,7 +58,12 @@ export interface HooksConfigParseResult {
 }
 
 /** 合法钩子类型集合 */
-const HOOK_KINDS: ReadonlySet<string> = new Set<HookKind>(['pre-tool', 'post-tool', 'session-end']);
+const HOOK_KINDS: ReadonlySet<string> = new Set<HookKind>([
+  'pre-tool',
+  'post-tool',
+  'session-end',
+  'pre-shutdown',
+]);
 
 /**
  * 解析钩子配置原文
@@ -102,7 +107,7 @@ function normalizeEntry(item: unknown, index: number, errors: string[]): HookCon
   const record = item as Record<string, unknown>;
   const kindRaw = typeof record.kind === 'string' ? record.kind.trim() : '';
   if (!HOOK_KINDS.has(kindRaw)) {
-    errors.push(`hooks[${index}] kind 非法（pre-tool/post-tool/session-end）`);
+    errors.push(`hooks[${index}] kind 非法（pre-tool/post-tool/session-end/pre-shutdown）`);
     return null;
   }
   const command = typeof record.command === 'string' ? record.command.trim() : '';
@@ -167,7 +172,7 @@ export function selectHooksForTool(
     if (!hook.enabled || hook.kind !== kind) {
       return false;
     }
-    if (kind === 'session-end') {
+    if (kind === 'session-end' || kind === 'pre-shutdown') {
       return true;
     }
     return hook.matcher === HOOK_MATCHER_ALL || hook.matcher === toolName;

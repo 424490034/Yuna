@@ -8,6 +8,8 @@
 
 import * as path from 'path';
 
+import { normalizeMsysDrivePath } from './msysPathCore';
+
 /** 文件工具错误类别 */
 export type FileToolErrorKind =
   | 'read_required'
@@ -109,8 +111,8 @@ export interface PathGuardValue {
 
 /** 归一化路径用于比较：resolve 后在 Windows 上转小写 */
 function normalizeComparablePath(input: string): string {
-  // 统一 resolve 消除 ..、./ 与分隔符差异
-  const resolved = path.resolve(input);
+  // 先归一 MSYS 盘符别名（/c/x → C:/x），避免 resolve 落到当前盘符
+  const resolved = path.resolve(normalizeMsysDrivePath(input) ?? input);
   // Windows 文件系统大小写不敏感，比较时转小写
   return path.sep === '\\' ? resolved.toLowerCase() : resolved;
 }
@@ -165,7 +167,7 @@ export function evaluatePathGuard(input: PathGuardInput): FileToolResult<PathGua
     return {
       ok: true,
       value: {
-        absPath: path.resolve(input.absPath),
+        absPath: path.resolve(normalizeMsysDrivePath(input.absPath) ?? input.absPath),
         relativePath: relativePathWithin(input.absPath, input.workspaceRoot),
       },
     };
@@ -177,7 +179,7 @@ export function evaluatePathGuard(input: PathGuardInput): FileToolResult<PathGua
       return {
         ok: true,
         value: {
-          absPath: path.resolve(input.absPath),
+          absPath: path.resolve(normalizeMsysDrivePath(input.absPath) ?? input.absPath),
           relativePath: relativePathWithin(input.absPath, root),
         },
       };

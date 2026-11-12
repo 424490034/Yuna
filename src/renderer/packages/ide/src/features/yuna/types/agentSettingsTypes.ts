@@ -281,6 +281,8 @@ export type AgentCustomization = {
 	cacheWarmingMode?: 'off' | 'streaming' | 'idle';
 	/** 单轮硬超时（ms） */
 	roundHardTimeoutMs?: number;
+	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */
+	toolApprovalIdleTimeoutMs?: number;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */
 	maxToolRounds?: number;
 	/**
@@ -294,6 +296,8 @@ export type AgentCustomization = {
 	 * 未设置默认开启；显式 false 关闭。
 	 */
 	subagentCompletionProbe?: boolean;
+	/** 子代理按调用模型（开启后 TaskCreate 才声明 model 字段；默认关闭） */
+	subagentPerCallModel?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
 	/** provider 并发上限（同一 provider 在途请求数；0=不限，未设置=不限，环境变量优先） */
@@ -360,6 +364,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	autoContinuation: { enabled: true, maxRounds: 3 },
 	// info 子代理完成度探测默认开启，用户可在「智能体行为」关闭
 	subagentCompletionProbe: true,
+	// info 子代理按调用模型默认关闭（开启后 TaskCreate 才对外声明 model 字段）
+	subagentPerCallModel: false,
 	// info workpool 并发上限默认 4
 	workpoolMaxConcurrency: 4,
 	// info provider 并发上限默认 4（0=不限；环境变量优先）
@@ -370,6 +376,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	backgroundTaskRevive: 'discard',
 	// info 压缩展示默认全开（分隔线 + 节省徽标），用户可在「智能体行为」关闭
 	compactionDisplay: { showDivider: true, showSavings: true },
+	// info 工具审批空闲超时默认关闭，不改变既有审批阻塞语义
+	toolApprovalIdleTimeoutMs: 0,
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

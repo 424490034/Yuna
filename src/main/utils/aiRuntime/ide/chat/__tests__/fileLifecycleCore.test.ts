@@ -82,6 +82,22 @@ describe('evaluatePathGuard 路径守卫', () => {
     }
   });
 
+  it('MSYS 盘符别名按归一后的盘符判定（win32）', () => {
+    // info 非 Windows 平台不做盘符归一，跳过
+    if (process.platform !== 'win32') {
+      return;
+    }
+    const result = evaluatePathGuard({
+      absPath: '/c/Users/u/proj/src/a.ts',
+      workspaceRoot: 'C:\\Users\\u\\proj',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.absPath.replace(/\\/g, '/')).toBe('C:/Users/u/proj/src/a.ts');
+      expect(result.value.relativePath).toBe('src/a.ts');
+    }
+  });
+
   it('计划保护根命中 -> plan_protected', () => {
     const target = path.join(WORKSPACE_ROOT, 'plan-out', 'p.md');
     const result = evaluatePathGuard({

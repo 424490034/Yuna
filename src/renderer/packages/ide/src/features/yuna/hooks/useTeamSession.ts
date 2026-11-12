@@ -287,7 +287,7 @@ function clonePendingUserInput(request: AgentUserInputRequest): AgentUserInputRe
 		...request,
 		questions: request.questions.map((question) => ({
 			...question,
-			options: question.options.map((option) => ({ ...option })),
+			options: (question.options ?? []).map((option) => ({ ...option })),
 		})),
 	};
 }

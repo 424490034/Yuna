@@ -16,6 +16,8 @@ import {
   parseRotationKeyAllowlist,
 } from './accountPoolPolicy';
 import { normalizeZhipuBaseUrl } from './zhipuTransport';
+// info provider 级策略：停用账户不参与选 key 与鉴权池轮转
+import { assertProviderEnabled, isProviderEnabled } from './providerPolicyCore';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
 import { overrideContextWindowCaps } from './userContextWindowOverride';
 
@@ -70,11 +72,13 @@ async function resolveSiblingApiKeys(
           .join(',')}）`,
       );
     }
-    if (kept.length <= 1) {
+    // info 停用账户不进鉴权池（主账户停用在上游断言阶段已拦截）
+    const usable = kept.filter((sibling) => isProviderEnabled(sibling.id, [sibling.vendorId]));
+    if (usable.length <= 1) {
       return undefined;
     }
     const keys = await Promise.all(
-      kept.map(async (sibling) => {
+      usable.map(async (sibling) => {
         if (sibling.id === primaryAccountId) {
           return primaryKey;
         }
@@ -239,6 +243,8 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     );
   }
 
+  // info 选 key 前统一策略断言：停用 provider 直接返回可读原因
+  assertProviderEnabled(account.id, [providerKey, account.vendorId]);
   // info 获取 API Key（store 优先，miss 时回退 openclaw auth-profiles）
   const apiKey = await resolveAccountApiKey(account.id, account.vendorId);
   if (!apiKey) {
@@ -314,7 +320,11 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(resolvedModelId, account.vendorId, apiProtocol),
+      ...resolveModelCapabilities(resolvedModelId, account.vendorId, apiProtocol, {
+        ...(account.metadata?.base64SkipThoughtSignature === true
+          ? { base64SkipThoughtSignature: true }
+          : {}),
+      }),
       ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
       supportsVision: account.metadata?.enableVision === true,
     },
@@ -381,6 +391,8 @@ export async function resolveRuntimeConfigForAccount(
     return null;
   }
 
+  // info 选 key 前统一策略断言：停用 provider 不允许解析运行时配置
+  assertProviderEnabled(account.id, [account.vendorId]);
   // info 获取 API Key（store 优先，miss 时回退 openclaw auth-profiles）
   const apiKey = await resolveAccountApiKey(account.id, account.vendorId);
   if (!apiKey) {
@@ -461,7 +473,11 @@ export async function resolveRuntimeConfigForAccount(
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(modelId, account.vendorId, apiProtocol),
+      ...resolveModelCapabilities(modelId, account.vendorId, apiProtocol, {
+        ...(account.metadata?.base64SkipThoughtSignature === true
+          ? { base64SkipThoughtSignature: true }
+          : {}),
+      }),
       ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
       supportsVision: account.metadata?.enableVision === true,
     },

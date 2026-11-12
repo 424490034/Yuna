@@ -7,6 +7,12 @@ import path from 'node:path';
 import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
+import {
+  classifyRelayProbeResponse,
+  isRelayVersionMismatch,
+  UNREACHABLE_RELAY_PROBE,
+  type RelayProbeSnapshot,
+} from '../../../ai/tools/ide/worker/browserRelayState';
 
 import {
   BROWSER_RELAY_EXTENSION_DIR_NAME,
@@ -64,41 +70,21 @@ export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
   return (await readInstalledExtensionVersion(resolveBrowserRelayExtensionDir())) !== undefined;
 }
 
-/** relay `/json/version` 探活结果 */
-interface RelayProbeResult {
-  running: boolean;
-  connected: boolean;
-  relayVersion?: string;
-  extensionVersion?: string;
-}
-
 /** 探测 relay 服务与扩展连接状态 */
-async function probeRelayService(): Promise<RelayProbeResult> {
+async function probeRelayService(): Promise<RelayProbeSnapshot> {
   try {
     const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/version`, {
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
     });
-    let body: Record<string, unknown> = {};
+    let body: unknown = null;
     try {
-      const parsed: unknown = await response.json();
-      if (parsed && typeof parsed === 'object') {
-        body = parsed as Record<string, unknown>;
-      }
+      body = await response.json();
     } catch {
       // 非 JSON 响应按无版本处理
     }
-    const relayVersion =
-      typeof body.ompRelayVersion === 'string' ? body.ompRelayVersion : undefined;
-    const extensionVersion =
-      typeof body.ompExtensionVersion === 'string' ? body.ompExtensionVersion : undefined;
-    return {
-      running: response.status === 200 || response.status === 503,
-      connected: response.status === 200,
-      ...(relayVersion ? { relayVersion } : {}),
-      ...(extensionVersion ? { extensionVersion } : {}),
-    };
+    return classifyRelayProbeResponse(response.status, body);
   } catch {
-    return { running: false, connected: false };
+    return UNREACHABLE_RELAY_PROBE;
   }
 }
 
@@ -109,11 +95,22 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
   const probe = await probeRelayService();
   const browser = await detectDefaultBrowser();
   const installed = installedVersion !== undefined;
+  const versionMismatch = isRelayVersionMismatch(
+    probe.relayVersion,
+    probe.extensionVersion,
+  );
+  const installedOutdated =
+    installed &&
+    typeof engineVersion === 'string' &&
+    engineVersion.length > 0 &&
+    installedVersion !== engineVersion;
   return {
     service: {
       url: DEFAULT_BROWSER_RELAY_URL,
       running: probe.running,
       connected: probe.connected,
+      versionMismatch,
+      extensionNeedsReload: versionMismatch,
       ...(probe.relayVersion ? { relayVersion: probe.relayVersion } : {}),
       ...(probe.extensionVersion ? { extensionVersion: probe.extensionVersion } : {}),
     },
@@ -121,11 +118,7 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
       installed,
       ...(installedVersion ? { version: installedVersion } : {}),
       dir: extensionDir,
-      needsUpdate:
-        installed &&
-        typeof engineVersion === 'string' &&
-        engineVersion.length > 0 &&
-        installedVersion !== engineVersion,
+      needsUpdate: installedOutdated || versionMismatch,
     },
     browser,
     ...(engineVersion ? { engineVersion } : {}),

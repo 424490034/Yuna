@@ -208,9 +208,13 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       const rawSchema = toolDef.function.parameters
       const schema = rawSchema ? jsonSchemaToZod(rawSchema as JsonSchemaLike) : jsonSchemaToZod({ type: 'object' })
 
+      // 仅在调用方显式声明布尔值时透传 strict，缺省则不产生该键
+      const strict = toolDef.function.strict
+
       const aiTool = tool({
         description: toolDef.function.description || '',
-        inputSchema: zodSchema(schema)
+        inputSchema: zodSchema(schema),
+        ...(typeof strict === 'boolean' ? { strict } : {})
       })
 
       aiSdkTools[toolDef.function.name] = aiTool

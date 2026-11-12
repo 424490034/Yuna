@@ -6,6 +6,7 @@ import { useDeferredValue, useCallback, useMemo, useState } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
 import { useI18n } from '../../../i18n';
 import { resolveProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import { ModelsToolbar } from './ModelsToolbar';
@@ -33,6 +34,10 @@ export interface ModelsPanelContentProps {
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	/** 平台提供商代理覆盖层 */
 	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
+	/** provider 级策略（停用原因 / 登录风险） */
+	providerPolicies?: ProviderPoliciesSettings;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 	/** 提供商列表写回 */
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	/** 模型条目写回 */
@@ -60,6 +65,8 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 		providerIdentity,
 		providerIdentityOverrides,
 		providerProxyOverrides,
+		providerPolicies,
+		onChangeProviderPolicies,
 		onChangeModelProviders,
 		onChangeModelEntries,
 		onPickDefaultModel,
@@ -189,6 +196,8 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				defaultModel={defaultModel}
 				globalProviderIdentity={resolveProviderIdentitySettings(providerIdentity)}
 				providerIdentityOverrides={providerIdentityOverrides}
+				providerPolicies={providerPolicies}
+				onChangeProviderPolicies={onChangeProviderPolicies}
 				openclawDefaultAccountId={openclawBridge.openclawDefaultAccountId ?? ''}
 				openclawAccountTypes={openclawAccountTypes}
 				providerDiscoverStateById={discover.providerDiscoverStateById}

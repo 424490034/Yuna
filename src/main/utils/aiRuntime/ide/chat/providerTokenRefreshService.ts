@@ -22,6 +22,7 @@ import {
   type ProviderTokenRefreshResult,
 } from './providerTokenRefreshCore';
 import { registerAccessTokenRefreshHandler } from '../../core/providerTokenRefreshHook';
+import { assertProviderEnabled } from '../../core/providerPolicyCore';
 import { fetchAntigravityProjectId } from '../../../nodeServer/server/ideAsync/antigravityOauth';
 import { stripLeakedMockModels } from '../../../nodeServer/server/ideAsync/settingsSnapshotSanitize';
 
@@ -212,6 +213,10 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
   if (!provider) {
     return;
   }
+  // info 停用 provider 不刷新凭证（轮次入口与 401 原地刷新共用本链路）
+  assertProviderEnabled(providerId, [
+    typeof provider.paradigm === 'string' ? provider.paradigm : '',
+  ]);
   // info 目标 provider 的有效代理（覆盖 + 全局 + env 链归并）；未启用回退 customFetch
   // info env 键段优先取记录 paradigm（anthropic/gemini/openai-compatible），旧记录缺省按通道派生
   const providerKey =
@@ -346,6 +351,10 @@ export async function refreshIdeProviderTokenNow(
   if (!provider) {
     return null;
   }
+  // info 停用 provider 不刷新凭证（401 原地刷新入口）
+  assertProviderEnabled(providerId, [
+    typeof provider.paradigm === 'string' ? provider.paradigm : '',
+  ]);
   const target = extractRefreshTarget(provider);
   if (!target) {
     return null;

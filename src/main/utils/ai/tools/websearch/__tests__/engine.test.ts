@@ -28,6 +28,33 @@ describe('planCandidateIds 候选链规划', () => {
   it('无 Key 时仅免费链', () => {
     expect(planCandidateIds(undefined, makeConfig())).toEqual(['duckduckgo', 'bing', 'startpage', 'mojeek', 'ecosia']);
   });
+
+  it('HN 限定查询把内置 HN 源置于候选链首位', () => {
+    const plan = planCandidateIds(undefined, makeConfig({ keysByProvider: { brave: 'k' } }), [
+      'news.ycombinator.com',
+      'news.ycombinator.com/item',
+    ]);
+    expect(plan).toEqual([
+      'hackernews',
+      'brave',
+      'duckduckgo',
+      'bing',
+      'startpage',
+      'mojeek',
+      'ecosia',
+    ]);
+  });
+
+  it('混合站点的查询不触发 HN 优先', () => {
+    const plan = planCandidateIds(undefined, makeConfig(), ['news.ycombinator.com', 'github.com']);
+    expect(plan).toEqual(['duckduckgo', 'bing', 'startpage', 'mojeek', 'ecosia']);
+  });
+
+  it('显式指定源优先于 HN 限定', () => {
+    expect(planCandidateIds('brave', makeConfig({ keysByProvider: { brave: 'k' } }), ['news.ycombinator.com'])).toEqual([
+      'brave',
+    ]);
+  });
 });
 
 describe('runEngineSearch 顺序降级', () => {
@@ -56,6 +83,59 @@ describe('runEngineSearch 顺序降级', () => {
     expect(outcome.providerId).toBe('duckduckgo');
     expect(outcome.results[0]?.title).toBe('Hit Title');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('HN 限定查询优先请求 HN Search API', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.origin + url.pathname === 'https://hn.algolia.com/api/v1/search') {
+        const kind = url.searchParams.get('tags');
+        const hits = kind === 'story' ? [{ objectID: '1', title: 'HN story' }] : [];
+        return new Response(JSON.stringify({ hits }), { status: 200 });
+      }
+      throw new Error(`unexpected url: ${String(input)}`);
+    });
+    const outcome = await runEngineSearch({
+      query: 'tern site:news.ycombinator.com',
+      config: makeConfig({ keysByProvider: { brave: 'k' } }),
+    });
+    expect(outcome.providerId).toBe('hackernews');
+    expect(outcome.results[0]?.url).toBe('https://news.ycombinator.com/item?id=1');
+  });
+
+  it('显式选择 HN 源时只走 HN API', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const kind = url.searchParams.get('tags');
+      const hits = kind === 'story' ? [{ objectID: '7', title: 'Explicit HN' }] : [];
+      return new Response(JSON.stringify({ hits }), { status: 200 });
+    });
+    const outcome = await runEngineSearch({ query: 'tern', providerId: 'hackernews', config: makeConfig() });
+    expect(outcome.providerId).toBe('hackernews');
+    expect(outcome.results[0]?.url).toBe('https://news.ycombinator.com/item?id=7');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('HN 请求失败后按既有顺序降级到免费链', async () => {
+    const ddgFixture = '<a class="result__a" href="https://example.com/free">Free</a>';
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://hn.algolia.com/api/v1/search')) {
+        return new Response('rate limited', { status: 429 });
+      }
+      return new Response(ddgFixture, { status: 200 });
+    });
+    const outcome = await runEngineSearch({ query: 'tern site:news.ycombinator.com', config: makeConfig() });
+    expect(outcome.providerId).toBe('duckduckgo');
+    expect(outcome.failures[0]?.providerId).toBe('hackernews');
+  });
+
+  it('非 HN 站点限定不请求 HN Search API', async () => {
+    const ddgFixture = '<a class="result__a" href="https://example.com/free">Free</a>';
+    fetchMock.mockResolvedValue(new Response(ddgFixture, { status: 200 }));
+    const outcome = await runEngineSearch({ query: 'tern site:github.com', config: makeConfig() });
+    expect(outcome.providerId).toBe('duckduckgo');
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('hn.algolia.com'))).toBe(false);
   });
 
   it('duckduckgo 失败后降级到 bing 命中即停止', async () => {

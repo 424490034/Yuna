@@ -51,6 +51,27 @@ describe('computerCapabilityTool', () => {
     expect(isReadOnlyComputerAction(undefined)).toBe(false);
   });
 
+  it('只读分档语义保持不变', () => {
+    expect(isReadOnlyComputerAction({ action: 'capabilities' })).toBe(true);
+    expect(isReadOnlyComputerAction({ action: 'call', chain: [{ method: 'windows', args: [] }] })).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [] }, { method: 'ax', args: [] }],
+      }),
+    ).toBe(true);
+    expect(isReadOnlyComputerAction({ action: 'call', chain: [{ method: 'click', args: [] }] })).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [] }, { method: 'click', args: [] }],
+      }),
+    ).toBe(false);
+    expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(true);
+    expect(isReadOnlyComputerAction({ action: 'run', read_only: false })).toBe(false);
+    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(false);
+  });
+
   it('参数 schema 声明动作枚举', () => {
     const actions = (
       COMPUTER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
@@ -128,5 +149,27 @@ describe('computerCapabilityTool', () => {
       invoke: async () => ({ content: [] }),
     }));
     await expect(tool.close?.()).resolves.toBeUndefined();
+  });
+
+  it('关闭后下一次调用重建控制器与能力句柄', async () => {
+    let created = 0;
+    const factory: ComputerPreludeFactory = (_session, createController) => {
+      created += 1;
+      const controller = createController();
+      return {
+        name: 'computer',
+        invoke: async (params: unknown) => {
+          const action = (params as { action?: unknown }).action;
+          if (action === 'close') {
+            await controller.close();
+          }
+          return { content: [] };
+        },
+      };
+    };
+    const tool = createComputerCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'close' });
+    await tool.invoke({ action: 'capabilities' });
+    expect(created).toBe(2);
   });
 });

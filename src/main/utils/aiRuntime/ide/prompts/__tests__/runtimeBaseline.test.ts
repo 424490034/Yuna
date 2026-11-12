@@ -212,6 +212,7 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       'persona.friendly',
       'persona.pragmatic',
       'delegation.eager',
+      'delegation.balanced',
       'delegation.restrained',
       // memory 空态引导 + subagent.creator 迁移
       'agent.memory.guideEmpty',

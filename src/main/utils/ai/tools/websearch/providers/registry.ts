@@ -36,6 +36,8 @@ export const PROVIDER_LOADERS: Record<string, ProviderLoader> = {
   startpage: () => import('../scrapers/freeChain').then((m) => new m.StartpageProvider()),
   mojeek: () => import('../scrapers/freeChain').then((m) => new m.MojeekProvider()),
   ecosia: () => import('../scrapers/freeChain').then((m) => new m.EcosiaProvider()),
+  // 垂直站点源（无需 Key，HN 限定查询时优先启用，不进入免费链）
+  hackernews: () => import('./hackernews').then((m) => new m.HackerNewsProvider()),
 };
 
 // 已注册源 ID 集合（由加载器表派生，避免双写漂移）

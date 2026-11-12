@@ -2,16 +2,21 @@
  * 提供商卡片：折叠头 + 凭证/身份字段 + 模型列表组合。
  */
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type {
+	ProviderPoliciesSettings,
+	ProviderPolicySetting,
+} from '../../../types/providerPolicyTypes';
 import { useI18n } from '../../../i18n';
 import { getProviderIconUrl } from '../../../utils/providerIcons';
 import { OPENCLAW_PROVIDER_ID_PREFIX, resolvePlatformAccountKey, providerOAuthUsageDisplay } from './modelsPanel.helpers';
 import type { ProviderDiscoverState } from './useProviderDiscover';
 import { ModelsProviderCredsFields } from './ModelsProviderCredsFields';
 import { ModelsProviderIdentityFields } from './ModelsProviderIdentityFields';
+import { ModelsProviderPolicyFields } from './ModelsProviderPolicyFields';
 import { ModelsProviderModelsList } from './ModelsProviderModelsList';
 
 /** 单个提供商卡片入参（编辑动作自 useProviderEditActions 透传） */
@@ -30,6 +35,10 @@ export interface ModelsProviderCardProps {
 	globalProviderIdentity: ProviderIdentitySettings;
 	/** 平台提供商身份覆盖层 */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** provider 级策略（停用原因 / 登录风险） */
+	providerPolicies?: ProviderPoliciesSettings;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 	/** 平台默认账户 id */
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射（图标解析用） */
@@ -88,6 +97,8 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		discoverState,
 		shell,
 		locale,
+		providerPolicies,
+		onChangeProviderPolicies,
 	} = props;
 	const { t } = useI18n();
 
@@ -101,6 +112,28 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		: provider.providerIdentity;
 	const platformAccountKey = useMemo(() => resolvePlatformAccountKey(provider), [provider]);
 	const oauthUsage = providerOAuthUsageDisplay(provider, locale, t);
+	// info 策略键：平台提供商按账户 id、本地提供商按 provider id（与主进程断言候选一致）
+	const policyKey = platformAccountKey ?? provider.id;
+	const providerPolicy = providerPolicies?.[policyKey];
+
+	/** 策略变更：空字段条目整体删除，避免留下无效策略 */
+	const handlePolicyChange = useCallback(
+		(next: ProviderPolicySetting) => {
+			const disabledReason = next.disabledReason?.trim() ?? '';
+			const loginWarning = next.loginWarning?.trim() ?? '';
+			const merged: ProviderPoliciesSettings = { ...(providerPolicies ?? {}) };
+			if (disabledReason || loginWarning) {
+				merged[policyKey] = {
+					...(disabledReason ? { disabledReason } : {}),
+					...(loginWarning ? { loginWarning } : {}),
+				};
+			} else {
+				delete merged[policyKey];
+			}
+			onChangeProviderPolicies?.(merged);
+		},
+		[policyKey, providerPolicies, onChangeProviderPolicies],
+	);
 
 	return (
 		<li className="ref-settings-provider-shell">
@@ -179,6 +212,7 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 								identityOverrideSource={identityOverrideSource}
 								onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
 							/>
+							<ModelsProviderPolicyFields policy={providerPolicy} onChange={handlePolicyChange} />
 						</div>
 						{oauthUsage ? (
 							<div className={`ref-settings-oauth-usage ref-settings-oauth-usage--${oauthUsage.tone}`}>

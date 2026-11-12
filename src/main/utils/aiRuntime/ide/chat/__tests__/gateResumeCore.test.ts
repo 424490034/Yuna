@@ -744,12 +744,15 @@ describe('reconcilePendingInteractions 子任务门降级', () => {
 	});
 });
 
-describe('buildGateResumeResponse answers 收窄', () => {
-	it('answers 非字符串值被剔除（畸形快照/RPC 载荷防御）', () => {
+describe('buildGateResumeResponse answers 归一化', () => {
+	it('保留字符串/数字/字符串数组，剔除对象与空值（畸形快照/RPC 载荷防御）', () => {
 		const out = buildGateResumeResponse('user_input', {
-			answers: { a: 'ok', b: 123, c: { d: 1 }, d: null },
+			answers: { a: 'ok', b: 123, c: { d: 1 }, d: null, e: ['x', ''] },
 		});
-		expect(out).toEqual({ kind: 'user_input', answers: { a: 'ok' } });
+		expect(out).toEqual({
+			kind: 'user_input',
+			answers: { a: 'ok', b: 123, e: ['x'] },
+		});
 	});
 
 	it('answers 为数组或原始值时退化为空表', () => {

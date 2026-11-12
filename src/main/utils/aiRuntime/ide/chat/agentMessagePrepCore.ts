@@ -17,6 +17,7 @@ import {
   type ModelMentionCandidate,
 } from '../../core/modelMentionCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
+import { closeUnclosedCodeFence } from './codeFenceCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -573,13 +574,14 @@ export function renderMagicKeywordNotice(keywords: string[]): string | null {
 
 /**
  * 规则全文块渲染（主轮与子代理基座共用）：
- * 块头标注来源目录清单（「从项目导入的规则」语义），逐条路径见各行
+ * 块头标注来源目录清单（「从项目导入的规则」语义），逐条路径见各行；
+ * 每条正文注入前补闭合自身结尾未闭合的代码围栏，避免后续系统提示段被当作代码块。
  */
 export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
   return rules.length > 0
     ? [
         `【项目规则】（${rules.length} 条；来源 AGENTS.md、.yuna/rules、.claude/rules、.cursor/rules、.opencode/rules、CLAUDE.md；请遵循）`,
-        ...rules.map((r) => `--- ${r.relPath} ---\n${r.content}`),
+        ...rules.map((r) => `--- ${r.relPath} ---\n${closeUnclosedCodeFence(r.content)}`),
       ].join('\n\n')
     : null;
 }
@@ -657,7 +659,7 @@ export function renderDiskAlwaysRulesBlock(rules: AgentPrepRule[]): string | nul
   return renderDiskAlwaysRules(rules).block;
 }
 
-/** 磁盘 glob 规则命中块渲染（atPaths 任一路径命中任一模式即注入，块头用 relPath 便于溯源） */
+/** 磁盘 glob 规则命中块渲染（atPaths 任一路径命中任一模式即注入，块头用 relPath 便于溯源；正文注入前补闭合围栏） */
 export function renderDiskGlobRuleBlocks(
   rules: AgentPrepRule[],
   atPaths: string[],
@@ -671,7 +673,7 @@ export function renderDiskGlobRuleBlocks(
       continue;
     }
     if (r.globPatterns.some((p) => atPaths.some((path) => pathMatchesGlobCore(path, p)))) {
-      blocks.push(`#### Rule（路径匹配）: ${r.relPath}\n${r.content}`);
+      blocks.push(`#### Rule（路径匹配）: ${r.relPath}\n${closeUnclosedCodeFence(r.content)}`);
     }
   }
   return blocks;

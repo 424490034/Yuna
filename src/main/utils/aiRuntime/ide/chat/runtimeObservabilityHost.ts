@@ -20,6 +20,7 @@ import {
   type ModelPrice,
 } from '../stats/costAttributionCore';
 import { resolveTurnPrice } from './turnPriceResolution';
+import { buildUsageErrorFields } from './usageErrorCore';
 import {
   IncrementalJsonlTail,
   type TailReadResult,
@@ -111,15 +112,19 @@ export interface TurnUsageInput {
   prices?: Readonly<Record<string, ModelPrice>>;
   /** 本轮耗时（毫秒，可选） */
   durationMs?: number;
+  /** 失败时的原始错误（可选；归因事件保留截断后的错误信息） */
+  error?: unknown;
 }
 
 /** 记录一轮用量并发布事件，返回成本归因结论 */
 export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
+  const errorFields = buildUsageErrorFields(input.error);
   const sample: CostUsageSample = {
     modelId: input.modelId,
     threadId: input.threadId,
     purpose: input.purpose ?? 'turn',
     ...input.usage,
+    ...(errorFields ?? {}),
   };
   const resolution = resolveTurnPrice({ modelId: input.modelId, inputTokens: input.usage.inputTokens, prices: input.prices });
   const result = attributeCosts(
@@ -137,6 +142,7 @@ export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
     cost: result.total.cost,
     durationMs: input.durationMs,
     priceSource: resolution.source,
+    ...(errorFields ?? {}),
   });
   aiLogger.debug(
     `[runtime-observability] 轮次用量: thread=${input.threadId} model=${input.modelId} in=${result.total.inputTokens} out=${result.total.outputTokens} cost=${result.total.cost} price=${resolution.source}`,

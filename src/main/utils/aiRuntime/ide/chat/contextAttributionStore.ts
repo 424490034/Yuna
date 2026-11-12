@@ -8,9 +8,12 @@
  * - 分解以 usage 锚定 usedTokens 为权威总量，六类目按本地估算占比分摊，Σ类目恒等于总量。 */
 import {
   allocateContextCategories,
+  buildContextSourceReport,
   computeContextBreakdown,
   isContextBreakdownDriftOverThreshold,
   type ContextBreakdown,
+  type ContextPromptSourceInput,
+  type ContextPromptSourceReport,
 } from './contextReportCore';
 import { aiLogger } from '../../../logger';
 
@@ -42,6 +45,8 @@ export interface ThreadContextSnapshot {
   bufferTokens: number;
   /** 待注入 steer 初始估算（内部记账；注入时吸收防双算） */
   pendingSteerTokens?: number;
+  /** 提示词来源分类明细（段/指令文件/技能/工具），缺省时 /context 只展示占用分解 */
+  promptSources?: ContextPromptSourceInput;
   /** 记录时间 */
   at: number;
 }
@@ -122,6 +127,23 @@ export function readThreadContextSnapshot(threadId: string): ThreadContextSnapsh
 /** 清理线程快照 */
 export function clearThreadContextSnapshot(threadId: string): void {
   snapshots.delete(threadId);
+}
+
+/**
+ * 由快照生成提示词来源分类报告
+ *
+ * 纯函数消费轮内记录的段与来源，按类别展示并标注 system 位置；
+ * 同一来源只归属一个类别，未归因来源保留在系统主体计费。
+ *
+ * @param threadId 线程 id
+ * @returns 来源报告；无快照或无来源明细返回 null
+ */
+export function buildThreadContextSourceReport(threadId: string): ContextPromptSourceReport | null {
+  const snapshot = snapshots.get(threadId);
+  if (!snapshot?.promptSources) {
+    return null;
+  }
+  return buildContextSourceReport(snapshot.promptSources);
 }
 
 /**

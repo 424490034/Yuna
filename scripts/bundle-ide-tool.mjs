@@ -280,7 +280,7 @@ function handshakeSelfCheck() {
         }
         if (frame.type === 'ready') {
           console.log(
-            `[bundle-ide-tool] worker ready (omp ${frame.engineVersion}, tools: ${frame.tools.join(',')})`,
+            `[bundle-ide-tool] worker ready (omp ${frame.ideToolVersion}, tools: ${frame.tools.join(',')})`,
           );
           child.stdin.write(`${JSON.stringify({ op: 'ping', id: 1 })}\n`);
         } else if (frame.type === 'ok' && frame.id === 1) {

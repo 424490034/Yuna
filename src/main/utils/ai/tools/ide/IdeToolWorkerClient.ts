@@ -6,7 +6,6 @@ import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
-import { mapYunaLspOverridesToOmp } from './lspSettingsRuntime';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
 import {
@@ -31,6 +30,7 @@ import {
   type IdeToolWorkerToMainFrame,
 } from './protocol';
 import { resolveIdeToolWorkerEntry } from './workerPaths';
+import type { BrowserRelayEnsureResult } from './worker/browserRelayHost';
 
 /** 进行中请求条目（定时器/中止监听随请求清理） */
 interface PendingRequest {
@@ -187,13 +187,13 @@ export class IdeToolWorkerClient {
   }
 
   /** 确保 Yuna Browser Relay 已启动并返回连接状态 */
-  async ensureBrowserRelay(): Promise<{ running: boolean; connected: boolean }> {
+  async ensureBrowserRelay(): Promise<BrowserRelayEnsureResult> {
     await this.ensureReady();
     const result = await this.sendRequest(
       (id) => ({ op: 'browser-relay-ensure', id }),
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
-    return result as { running: boolean; connected: boolean };
+    return result as BrowserRelayEnsureResult;
   }
 
   /** 取 IDE worker 引擎版本（扩展版本戳依赖） */
@@ -482,7 +482,7 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
       if (Object.keys(settings.servers).length > 0) {
         void writeKernelLspConfigFile(settings.servers).catch(() => undefined);
       }
-      lspOverrides = mapYunaLspOverridesToOmp(resolveYunaLspSettingsForWorker());
+      lspOverrides = resolveWorkerLspOverrides();
     } catch {
       lspOverrides = undefined;
     }
@@ -491,8 +491,8 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
   return singleton;
 }
 
-/** 读取 yuna lsp 设置为扁平 overrides 形状（enabled/lazy/... 8 项，出现项才收集） */
-function resolveYunaLspSettingsForWorker(): Record<string, unknown> | undefined {
+/** 读取 yuna lsp 设置为 worker 下发的扁平 overrides 形状（enabled/lazy/... 8 项；worker 侧按扁平字段读取） */
+export function resolveWorkerLspOverrides(): Record<string, unknown> {
   const settings = resolveYunaLspSettings();
   return {
     enabled: settings.enabled,

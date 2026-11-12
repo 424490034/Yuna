@@ -25,6 +25,10 @@ export interface RewindResult {
   error?: string;
   /** 可读报告 */
   report?: string;
+  /** 回退前分支 leaf entry id（撤销回退时恢复该 leaf） */
+  leafEntryId?: string;
+  /** 被截断的 entry 数（提示文案用） */
+  droppedCount?: number;
 }
 
 /** 轮内回退请求（附带发起窗口 id，供执行器回填结果） */

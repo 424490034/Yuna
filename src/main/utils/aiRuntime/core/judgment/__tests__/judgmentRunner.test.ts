@@ -3,7 +3,7 @@
  */
 import { JudgmentCache } from '../judgmentCache';
 import { JudgmentCircuit } from '../judgmentCircuit';
-import { JudgmentCooldown, JudgmentRunner } from '../judgmentRunner';
+import { JUDGMENT_COOLDOWN_MS, JudgmentCooldown, JudgmentRunner } from '../judgmentRunner';
 import type { JudgmentRunnerDeps } from '../judgmentRunner';
 
 /** 构造 runner（透传可选依赖） */
@@ -96,6 +96,122 @@ describe('JudgmentRunner 拒绝冷却', () => {
     });
     expect(outcome).toMatchObject({ value: 'fb', source: 'guarded-fallback', attempts: 0 });
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('JudgmentRunner 模型不存在（404）冷却', () => {
+  it('404 拒绝进入冷却并回退默认值', async () => {
+    const cooldown = new JudgmentCooldown();
+    const outcome = await createRunner({ cooldown }).run({
+      cacheKey: 'k1',
+      candidateId: 'c1',
+      run: jest.fn().mockRejectedValue({ status: 404 }),
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    expect(outcome).toMatchObject({ value: 'fb', source: 'error-fallback' });
+    expect(cooldown.isCoolingDown('c1')).toBe(true);
+  });
+
+  it('仅携带 statusCode 的 404（运行时错误口径）同样进入冷却', async () => {
+    const cooldown = new JudgmentCooldown();
+    await createRunner({ cooldown }).run({
+      cacheKey: 'k1',
+      candidateId: 'c1',
+      run: jest.fn().mockRejectedValue({ statusCode: 404 }),
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    expect(cooldown.isCoolingDown('c1')).toBe(true);
+  });
+
+  it('404 冷却期命中直接回退默认值（不重发失败请求）', async () => {
+    const cooldown = new JudgmentCooldown();
+    await createRunner({ cooldown }).run({
+      cacheKey: 'k1',
+      candidateId: 'c1',
+      run: jest.fn().mockRejectedValue({ status: 404 }),
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    const run = jest.fn();
+    const outcome = await createRunner({ cooldown }).run({
+      cacheKey: 'k2',
+      candidateId: 'c1',
+      run,
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    expect(outcome).toMatchObject({ value: 'fb', source: 'guarded-fallback', attempts: 0 });
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('JudgmentRunner 拒绝状态判定边界', () => {
+  it('401/403 仍进入冷却（不回归）', async () => {
+    for (const status of [401, 403]) {
+      const cooldown = new JudgmentCooldown();
+      await createRunner({ cooldown }).run({
+        cacheKey: 'k1',
+        candidateId: 'c1',
+        run: jest.fn().mockRejectedValue({ status }),
+        parse: parseYes,
+        fallback: 'fb',
+      });
+      expect(cooldown.isCoolingDown('c1')).toBe(true);
+    }
+  });
+
+  it('400/500 不进入冷却', async () => {
+    for (const status of [400, 500]) {
+      const cooldown = new JudgmentCooldown();
+      await createRunner({ cooldown }).run({
+        cacheKey: 'k1',
+        candidateId: 'c1',
+        run: jest.fn().mockRejectedValue({ status }),
+        parse: parseYes,
+        fallback: 'fb',
+      });
+      expect(cooldown.isCoolingDown('c1')).toBe(false);
+    }
+  });
+
+  it('404 冷却 5 分钟后自动恢复并重新调用模型', async () => {
+    let clock = 1_000_000;
+    const now = () => clock;
+    const cooldown = new JudgmentCooldown();
+    const runner = createRunner({ cooldown, now });
+    await runner.run({
+      cacheKey: 'k1',
+      candidateId: 'c1',
+      run: jest.fn().mockRejectedValue({ status: 404 }),
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    // info 冷却期内：守卫命中，不发起模型调用
+    clock += JUDGMENT_COOLDOWN_MS - 1;
+    const runInCooldown = jest.fn();
+    const guarded = await runner.run({
+      cacheKey: 'k2',
+      candidateId: 'c1',
+      run: runInCooldown,
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    expect(guarded).toMatchObject({ source: 'guarded-fallback' });
+    expect(runInCooldown).not.toHaveBeenCalled();
+    // info 冷却期满：恢复调用模型并正常返回判定值
+    clock += 1;
+    const runAfterCooldown = jest.fn().mockResolvedValue('YES');
+    const recovered = await runner.run({
+      cacheKey: 'k3',
+      candidateId: 'c1',
+      run: runAfterCooldown,
+      parse: parseYes,
+      fallback: 'fb',
+    });
+    expect(recovered).toMatchObject({ value: 'yes', source: 'model' });
+    expect(runAfterCooldown).toHaveBeenCalledTimes(1);
   });
 });
 

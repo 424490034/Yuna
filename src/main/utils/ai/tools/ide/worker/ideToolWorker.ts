@@ -24,6 +24,7 @@ import {
 } from '../protocol';
 
 import { createWorkerRuntime } from './ideToolWorkerRuntime';
+import { disposeYunaBrowserRelay } from './browserRelayHost';
 
 /** 上游标签页 worker 选择器（与上游 CLI 派发同构） */
 const TAB_WORKER_SELECTOR = '__omp_worker_tab';
@@ -146,9 +147,10 @@ if (!dispatched) {
   send({ type: 'ready', ideToolVersion: VERSION, tools: runtime.readyTools() });
   // info 内核 LSP：按 overrides 接线共享开关（mux 客户端路径；首次 getOrCreateClient 前生效）
   runtime.getLspCapability().activate();
-  // info 退出清理：关停全部语言服务器进程（正常退出与 Ctrl+C 同路径）
+  // info 退出清理：关停全部语言服务器进程并释放浏览器 relay 定时器/单飞状态
   process.on('beforeExit', () => {
     void runtime.getLspCapability().dispose();
+    disposeYunaBrowserRelay();
   });
   void main().catch((error: unknown) => {
     process.stderr.write(`[ide-tool-worker][fatal] ${String(error)}\n`);

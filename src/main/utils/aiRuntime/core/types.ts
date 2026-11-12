@@ -57,6 +57,11 @@ export interface ModelCapabilities {
    */
   requiresThinkingAsText?: boolean;
   /**
+   * info 上游 Gemini 兼容网关不接受回放的 base64 思考签名：
+   * info 开启后请求侧剥离历史 thoughtSignature、响应侧不再外发签名；缺省 false 保持原样回放。
+   */
+  base64SkipThoughtSignature?: boolean;
+  /**
    * info 声明端点接受 gzip 压缩请求体（Content-Encoding: gzip）：
    * info 仅官方/已验证端点声明；声明后大请求体自动压缩上传，
    * info 且需同时命中 provider 自身端点（网关/中转 host 永不压缩）；缺省不声明即零变化。
@@ -142,6 +147,8 @@ export interface AIAssistantRuntimeConfig {
   streamIncludeUsage?: boolean;
   // info 出站凭证脱敏开关（历史文本中的 API token 形态串替换为占位符；缺省关闭，host 权衡后开启）
   credentialRedaction?: boolean;
+  // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
+  sessionAffinityId?: string;
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

@@ -141,9 +141,7 @@ import {
 } from '../../../aiRuntime/ide/chat/rewindHost';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
-  shouldRestoreInterruptedTurn,
-  buildInterruptedTurnMessage,
-  buildInterruptedTurnTranscript,
+  buildInterruptedTurnRestorePlan,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
 import {
   clearTurnCheckpoint,
@@ -154,11 +152,13 @@ import {
   buildContextReport,
   buildContextReportText,
   buildMessageUsages,
+  formatContextPromptSourceReport,
   formatContextSourceReport,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
 import {
   buildThreadContextBreakdown,
+  buildThreadContextSourceReport,
   markThreadContextSteerPending,
 } from '../../../aiRuntime/ide/chat/contextAttributionStore';
 // info 会话导出命令（/export [md|json]）：解析、文件名与消息装配
@@ -180,6 +180,7 @@ import {
   buildSessionDocx,
   buildSessionPptx,
   buildSessionXlsx,
+  toHtmlSessionMessages,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
 import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
@@ -288,6 +289,7 @@ import {
   isCompactionDividerMessage,
   suppressDuplicateDividers,
   type CompactionDivider,
+  type CompactionDividerMethod,
   type CompactionDividerTrigger,
 } from '../../../aiRuntime/ide/chat/compactionDividerCore';
 import {
@@ -1116,6 +1118,12 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         if (maintenance.resume.resumable.length > 0) {
           aiLogger.info(`[ideChat] 可续跑会话: root=${root}, resumable=${maintenance.resume.resumable.length}`);
         }
+        // info 回放数据剥离与 GC 共用触发入口；设置缺省关闭，启用后缺省干跑
+        if (maintenance.strip && (maintenance.strip.wouldStrip > 0 || maintenance.strip.stripped > 0)) {
+          aiLogger.info(
+            `[ideChat] 会话回放数据剥离: root=${root}, dryRun=${maintenance.strip.dryRun}, wouldStrip=${maintenance.strip.wouldStrip}, stripped=${maintenance.strip.stripped}, records=${maintenance.strip.records}, bytes=${maintenance.strip.bytes}`,
+          );
+        }
       } catch (err) {
         aiLogger.warn(
           `[ideChat] 运行期产物 TTL 清理失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -1255,6 +1263,8 @@ function persistCompactionDividerAndSavings(input: {
   threadId: string;
   /** 压缩级别 */
   method: 'summary' | 'fallback';
+  /** 实际压缩方法（分隔线标注；缺省回落 compacted） */
+  dividerMethod?: CompactionDividerMethod;
   /** 压缩触发原因（manual=命令 / auto-post-turn=轮末调度 / overflow=溢出恢复） */
   trigger: CompactionDividerTrigger;
   /** 压缩前 token 估算 */
@@ -1288,6 +1298,7 @@ function persistCompactionDividerAndSavings(input: {
     const dividerInput = {
       level: input.method,
       trigger: input.trigger,
+      ...(input.dividerMethod ? { method: input.dividerMethod } : {}),
       tokensBefore: input.tokensBefore,
       tokensAfter: input.tokensAfter,
       compressedCount: input.compressedCount,
@@ -1667,6 +1678,9 @@ function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): boolean {
 /** JSONL 读取权威标记（首载后异步触发一次） */
 let sessionHydrated = false;
 
+/** 已恢复检查点幂等键（并发/二次恢复不重复插入记录） */
+const restoredInterruptedTurnKeys = new Set<string>();
+
 /**
  * JSONL 读取权威：首载后异步用磁盘 JSONL 的**当前视图**与快照消息合并。
  * 视图全量采纳；快照独有消息按归档判据分流（已折叠归档的不复活、JSONL 滞后的追加），
@@ -1724,27 +1738,37 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
         continue;
       }
       const messages = snapshot.messages[checkpoint.threadId];
-      if (!messages || !shouldRestoreInterruptedTurn(checkpoint)) {
+      if (!messages) {
         await clearTurnCheckpoint(checkpoint.threadId);
         continue;
       }
-      const restored = buildInterruptedTurnMessage(checkpoint);
-      const duplicate = messages.some(
-        (message) => message.role === 'assistant' && message.content === restored.content,
-      );
-      if (!duplicate) {
-        messages.push({
-          id: createIdeChatMessageId('assistant'),
-          role: 'assistant',
-          content: restored.content,
-          status: 'failed',
-        } as IdeChatMessage);
-        changed = true;
+      // info 恢复计划：动作固定先恢复记录、再 salvage 续跑；重复检查点不重复插入
+      const plan = buildInterruptedTurnRestorePlan({
+        checkpoint,
+        messages,
+        restoredKeys: restoredInterruptedTurnKeys,
+      });
+      for (const action of plan.actions) {
+        if (action === 'restore-record') {
+          if (!plan.record) {
+            continue;
+          }
+          messages.push({
+            id: createIdeChatMessageId('assistant'),
+            role: 'assistant',
+            content: plan.record.content,
+            status: plan.record.status,
+          } as IdeChatMessage);
+          changed = true;
+          continue;
+        }
+        // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
+        if (plan.transcript) {
+          pendingResumes.push({ threadId: checkpoint.threadId, transcript: plan.transcript });
+        }
       }
-      // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
-      const transcript = buildInterruptedTurnTranscript(checkpoint);
-      if (transcript && !duplicate) {
-        pendingResumes.push({ threadId: checkpoint.threadId, transcript });
+      if (plan.record) {
+        restoredInterruptedTurnKeys.add(plan.key);
       }
       await clearTurnCheckpoint(checkpoint.threadId);
     }
@@ -1806,6 +1830,8 @@ async function rewindThreadToMessage(
   const current = (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[];
   // info 先镜像当前快照，保证 JSONL 含完整历史后再追加分支
   await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
+  // info 回退前 leaf：镜像后的完整历史末条（撤销回退时以它为分支父节点恢复全量视图）
+  const leafEntryId = inferLeaf(await readSessionEntries(file));
   const branch = await appendBranchEntry({
     root: ctx.root,
     meta: ctx.meta,
@@ -1832,7 +1858,112 @@ async function rewindThreadToMessage(
   writeSnapshot(next);
   // info 任一回退成功后清理活动检查点，避免后续 rewind 命中过期锚点
   clearCheckpoint(threadId);
-  return { ok: true, ...(plan.report ? { report: plan.report } : {}) };
+  return {
+    ok: true,
+    ...(plan.report ? { report: plan.report } : {}),
+    ...(leafEntryId ? { leafEntryId } : {}),
+    ...(plan.droppedCount !== undefined ? { droppedCount: plan.droppedCount } : {}),
+  };
+}
+
+/**
+ * 恢复回退前的 leaf：以原 leaf entry 为父节点追加分支，撤销一次回退。
+ *
+ * @param threadId 线程 id
+ * @param leafEntryId 回退前分支 leaf entry id
+ * @returns 恢复结果
+ */
+async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise<RewindResult> {
+  if (isThreadBusyIncludingAcp(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  const entries = await readSessionEntries(file);
+  if (!entries.some((entry) => entry.id === leafEntryId)) {
+    return { ok: false, error: 'leaf-not-found' };
+  }
+  const snapshot = readSnapshot();
+  const current = (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[];
+  await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
+  const branch = await appendBranchEntry({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId,
+    fromEntryId: leafEntryId,
+    // info 摘要留空：撤销只恢复视图，不在会话流中追加分支卡片
+    summary: '',
+  });
+  if (!branch.ok) {
+    return { ok: false, error: 'branch-failed' };
+  }
+  const reloaded = await readSessionEntries(file);
+  const view = deriveCurrentView(reloaded);
+  const next = readSnapshot();
+  next.messages[threadId] = view.messages as unknown as IdeChatMessage[];
+  writeSnapshot(next);
+  return { ok: true };
+}
+
+/**
+ * 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用同一会话存储格式。
+ *
+ * @param threadId 源线程 id
+ * @param targetMessageId 分叉点消息 entry id
+ * @returns 新线程 id 与标题
+ */
+async function forkThreadFromMessage(
+  threadId: string,
+  targetMessageId: string,
+): Promise<{ ok: boolean; error?: string; id?: string; title?: string }> {
+  if (isThreadBusyIncludingAcp(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const snapshot = readSnapshot();
+  const source = snapshot.threads.find((thread) => thread.id === threadId);
+  if (!source) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  const entries = await readSessionEntries(file);
+  const view = deriveCurrentView(entries);
+  const index = view.messages.findIndex((message) => message.id === targetMessageId);
+  if (index < 0) {
+    return { ok: false, error: 'message-not-found' };
+  }
+  const copied = view.messages.slice(0, index + 1) as unknown as IdeChatMessage[];
+  const now = Date.now();
+  const newId = `thread-${now}-${randomUUID().slice(0, 6)}`;
+  const newThread: IdeChatThread = {
+    id: newId,
+    title: source.title,
+    createdAt: now,
+    updatedAt: now,
+    previewCount: copied.length,
+    hasUserMessages: copied.some((message) => message.role === 'user'),
+    workspaceRoot: source.workspaceRoot,
+    ...(source.originKind ? { originKind: source.originKind } : {}),
+  };
+  snapshot.threads.unshift(newThread);
+  snapshot.messages[newId] = copied;
+  // info 写入快照即触发统一 JSONL 镜像（沿用既有会话存储格式，幂等追加）
+  writeSnapshot(snapshot);
+  return { ok: true, id: newId, title: newThread.title };
 }
 
 /**
@@ -5516,6 +5647,7 @@ function dispatchTurn(
       persistCompactionDividerAndSavings({
         threadId,
         method: payload.level === 'summary' ? 'summary' : 'fallback',
+        ...(payload.method ? { dividerMethod: payload.method } : {}),
         trigger: payload.line === 'native' ? 'overflow' : 'auto-post-turn',
         tokensBefore: estimateHistoryTokens(prev),
         tokensAfter,
@@ -5903,7 +6035,12 @@ function interceptContextCommand(
   // info 优先使用轮内归因快照：六类来源 + 窗口/缓冲/剩余，与计量条 usedTokens 同源
   const breakdown = buildThreadContextBreakdown(threadId);
   if (breakdown) {
-    appendCompactCommandResult(yunaWinId, threadId, buildContextReportText(breakdown));
+    const lines = [buildContextReportText(breakdown)];
+    const sourceReport = buildThreadContextSourceReport(threadId);
+    if (sourceReport) {
+      lines.push(formatContextPromptSourceReport(sourceReport));
+    }
+    appendCompactCommandResult(yunaWinId, threadId, lines.join('\n\n'));
     return { ok: true };
   }
   // info 无快照（未跑过轮次）：回退按消息来源拆分
@@ -5997,7 +6134,8 @@ function interceptExportCommand(
     const safeTitle = anonymizeText(thread.title);
     const safeExportable = anonymizeDocMessages(exportable, anonymizeText);
     if (parsed.format === 'html') {
-      await fs.writeFile(file, buildSessionHtml(safeExportable, safeTitle), 'utf8');
+      const htmlMessages = toHtmlSessionMessages(safeExportable);
+      await fs.writeFile(file, buildSessionHtml(htmlMessages, safeTitle), 'utf8');
       appendCompactCommandResult(
         yunaWinId,
         threadId,
@@ -6621,6 +6759,7 @@ async function runCompactionForThread(
     persistCompactionDividerAndSavings({
       threadId,
       method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      ...(compacted.method ? { dividerMethod: compacted.method } : {}),
       trigger: 'manual',
       tokensBefore: beforeTokens,
       tokensAfter,
@@ -7307,6 +7446,17 @@ function threadsForWorkspaceRoot(
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root));
 }
 
+/** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
+function fallbackThreadIdAfterDelete(
+  snapshot: IdeChatSnapshot,
+  deletedThreadId: string,
+  deletedRoot: string | null
+): string | null {
+  return (
+    threadsForWorkspaceRoot(snapshot, deletedRoot).find((t) => t.id !== deletedThreadId)?.id ?? null
+  );
+}
+
 /**
  * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持；
  * 本窗口已登记过焦点但失效（会话被删/切走工作区）时回退该工作区首个线程；
@@ -7812,9 +7962,22 @@ async function dispatchChatRpcAction(
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
-      // info 先记被删线程归属（焦点回退需在同一工作区内取首个）
+      // info 先记被删线程归属（焦点回退需在同一工作区内取首个存活线程）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
-      // info 联动删除 JSONL 会话文件（避免孤儿文件泄漏；线程上下文仍可解析）
+      // info 焦点切换先于文件删除：回退目标排除被删线程自身，避免焦点仍指向将删会话
+      const fallbackId = fallbackThreadIdAfterDelete(snapshot, threadId, deletedRoot);
+      for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
+        if (cur === threadId) {
+          snapshot.currentIdByWin[winId] = fallbackId;
+        }
+      }
+      if (snapshot.currentId === threadId) {
+        snapshot.currentId = fallbackId;
+      }
+      // info 先落盘焦点切换（同步冲刷防抖窗口）：删除文件前持久化 current 已不指向被删会话
+      writeSnapshot(snapshot);
+      chatSnapshotPersist.flush();
+      // info 再删 JSONL 会话文件（线程元信息仍在快照内，路径可解析；缺失/失败静默）
       removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
@@ -7857,17 +8020,7 @@ async function dispatchChatRpcAction(
       setThreadSurfaceOrigin(threadId, null);
       // info 联动清理后台任务与待投递 follow-up：abortIdeChat 已取消 job，此处补投递队列（防已删线程复活轮次）
       dropFollowUpsForThread(threadId);
-      // info 清理各窗口指向被删线程的焦点（回退到同工作区列表首个）
-      const fallbackId =
-        threadsForWorkspaceRoot(snapshot, deletedRoot)[0]?.id ?? null;
-      for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
-        if (cur === threadId) {
-          snapshot.currentIdByWin[winId] = fallbackId;
-        }
-      }
-      if (snapshot.currentId === threadId) {
-        snapshot.currentId = fallbackId;
-      }
+      // info 其余清理结果二次落盘（线程条目与消息等联动数据移除）
       writeSnapshot(snapshot);
       return { ok: true };
     }
@@ -8603,7 +8756,11 @@ async function dispatchChatRpcAction(
       if (!requestId) {
         return { ok: false, error: 'invalid-request-id' };
       }
-      const resolved = resolveUserInput(requestId, payload.answers);
+      const resolved = resolveUserInput(
+        requestId,
+        payload.answers,
+        payload.optionNotes,
+      );
       if (resolved) {
         return { ok: true };
       }
@@ -9244,6 +9401,47 @@ async function dispatchChatRpcAction(
         last: readLastTurnLatency(threadId),
         recent: readRecentTurnLatency(threadId, limit),
       };
+    }
+    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId}）
+    case 'thread:rewind': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const targetMessageId = asString(payload.targetMessageId);
+      if (!threadId || !targetMessageId) {
+        return { ok: false, error: 'invalid-rewind-payload' };
+      }
+      const result = await rewindThreadToMessage(threadId, targetMessageId);
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+        ...(result.report ? { report: result.report } : {}),
+        ...(result.leafEntryId ? { leafEntryId: result.leafEntryId } : {}),
+        ...(result.droppedCount !== undefined ? { droppedCount: result.droppedCount } : {}),
+      };
+    }
+    // info 撤销回退：以记录的原 leaf 为父节点追加分支，恢复被截断视图（POST 入参 {threadId, leafEntryId}）
+    case 'thread:restoreLeaf': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const leafEntryId = asString(payload.leafEntryId);
+      if (!threadId || !leafEntryId) {
+        return { ok: false, error: 'invalid-restore-leaf-payload' };
+      }
+      const result = await restoreThreadLeaf(threadId, leafEntryId);
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+      };
+    }
+    // info 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用既有会话存储格式（POST 入参 {threadId, targetMessageId}）
+    case 'thread:forkFrom': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const targetMessageId = asString(payload.targetMessageId);
+      if (!threadId || !targetMessageId) {
+        return { ok: false, error: 'invalid-fork-payload' };
+      }
+      return forkThreadFromMessage(threadId, targetMessageId);
     }
     // info 从摘要续聊（WS-AC4）：定位压缩分隔线重锚压缩边界前，恢复被压缩上下文（POST 入参 {threadId, dividerEntryId?}）
     case 'thread:resumeFromSummary': {

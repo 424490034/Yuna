@@ -10,8 +10,8 @@
 /** 语气档位（default = 不注入任何段；非默认档为 openclaw 式结构化人设卡） */
 export type AgentPersonality = 'default' | 'friendly' | 'pragmatic' | 'sweet' | 'professional' | 'funny' | 'cool';
 
-/** 委派策略档位（gated = 默认行为不注入任何段） */
-export type AgentDelegationBias = 'eager' | 'gated' | 'restrained';
+/** 委派策略档位（gated = 默认行为不注入任何段；balanced 介于 eager 与 gated 之间） */
+export type AgentDelegationBias = 'eager' | 'balanced' | 'gated' | 'restrained';
 
 /** 行为档位解析结果 */
 export interface AgentBehavior {
@@ -59,9 +59,18 @@ function normalizePersonality(raw: unknown): AgentPersonality {
     : 'default';
 }
 
-/** 归一委派档位（非法回落 gated） */
+/** 归一委派档位（合法值保留；非法回落默认 gated） */
 function normalizeDelegationBias(raw: unknown): AgentDelegationBias {
-  return raw === 'eager' || raw === 'restrained' ? raw : 'gated';
+  return raw === 'eager' || raw === 'balanced' || raw === 'restrained' ? raw : 'gated';
+}
+
+/**
+ * 委派档位对应的内置提示词 key（gated 为默认档，不注入任何段）
+ * @param bias 委派档位
+ * @returns 提示词 key；gated 返回 null 表示零注入
+ */
+export function resolveDelegationPromptKey(bias: AgentDelegationBias): string | null {
+  return bias === 'gated' ? null : `delegation.${bias}`;
 }
 
 /**

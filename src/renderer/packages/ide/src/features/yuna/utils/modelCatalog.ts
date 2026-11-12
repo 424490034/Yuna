@@ -99,6 +99,8 @@ export type DiscoveredProviderModel = {
 	displayName?: string;
 	contextWindowTokens?: number;
 	maxOutputTokens?: number;
+	/** 发现到的视觉输入能力（未提供时不写条目键） */
+	supportsVision?: boolean;
 };
 
 export type MergeDiscoveredProviderModelsResult = {
@@ -229,12 +231,14 @@ function applyDiscoveredFields(entry: UserModelEntry, model: DiscoveredProviderM
 		isUnconfiguredEntry && discoveredMaxOutputTokens != null
 			? discoveredMaxOutputTokens
 			: entry.maxOutputTokens;
+	const supportsVision = entry.supportsVision ?? model.supportsVision;
 	return {
 		...entry,
 		requestName,
 		displayName,
 		...(maxOutputTokens != null ? { maxOutputTokens } : {}),
 		...(contextWindowTokens != null ? { contextWindowTokens } : {}),
+		...(supportsVision !== undefined ? { supportsVision } : {}),
 	};
 }
 

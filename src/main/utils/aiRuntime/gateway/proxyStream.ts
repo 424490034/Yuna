@@ -295,7 +295,10 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
   );
 
   // 2. 构建消息转换器和适配器
-  const converter = MessageConverterFactory.create(inputFormat, {});
+  // info 目标模型声明的思考签名回放能力位（缺省保持原样回放）
+  const converter = MessageConverterFactory.create(inputFormat, {
+    capabilities: providerRuntimeConfig.capabilities,
+  });
   const messages = converter.toUIMessages(params);
 
   // 3. 提取系统提示词和用户消息
@@ -368,6 +371,8 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     outputFormat,
     {
       model: `${providerId}:${modelId}`,
+      // info 目标模型声明的思考签名回放能力位（缺省保持原样回放）
+      capabilities: providerRuntimeConfig.capabilities,
     },
   );
   const formatter: ISseFormatter =

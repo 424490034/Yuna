@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Modal } from 'antd';
 import {
 	mergeDiscoveredProviderModels,
 	type DiscoveredProviderModel,
@@ -11,6 +12,7 @@ import {
 	type UserModelEntry,
 } from '../../../utils/modelCatalog';
 import type { TFunction } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 
 /** 提供商模型发现状态 */
 export type ProviderDiscoverState = {
@@ -42,6 +44,22 @@ export const OAUTH_LOGIN_PROVIDERS: OAuthProviderKind[] = ['codex', 'claude', 'a
 
 /** OAuth 登录 UI 超时（毫秒） */
 export const PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS = 5 * 60_000;
+
+/** 登录风险确认弹窗：确认返回 true，取消/关闭返回 false */
+function confirmProviderLoginWarning(t: TFunction, warning: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		Modal.confirm({
+			title: t('settings.oauthLoginWarningTitle'),
+			content: `${t('settings.oauthLoginWarningBody')} ${warning}`,
+			okText: t('settings.oauthLoginWarningOk'),
+			cancelText: t('common.cancel'),
+			centered: true,
+			getContainer: getYunaRootPopupContainer,
+			onOk: () => resolve(true),
+			onCancel: () => resolve(false),
+		});
+	});
+}
 
 /** hook 入参 */
 export interface UseProviderDiscoverProps {
@@ -156,7 +174,13 @@ export function useProviderDiscover(props: UseProviderDiscoverProps): UseProvide
 				const result = (await shell.invoke('settings:discoverProviderModels', provider)) as
 					| {
 							ok?: boolean;
-							models?: { id?: string; displayName?: string; contextWindowTokens?: number; maxOutputTokens?: number }[];
+							models?: {
+								id?: string;
+								displayName?: string;
+								contextWindowTokens?: number;
+								maxOutputTokens?: number;
+								supportsVision?: boolean;
+							}[];
 							oauthAuth?: UserLlmProvider['oauthAuth'];
 							message?: string;
 					  }
@@ -180,6 +204,7 @@ export function useProviderDiscover(props: UseProviderDiscoverProps): UseProvide
 						displayName: typeof model.displayName === 'string' ? model.displayName.trim() : undefined,
 						contextWindowTokens: model.contextWindowTokens,
 						maxOutputTokens: model.maxOutputTokens,
+						supportsVision: model.supportsVision,
 					}));
 				if (result.oauthAuth) {
 					patchProvider(provider.id, {
@@ -295,29 +320,63 @@ export function useProviderDiscover(props: UseProviderDiscoverProps): UseProvide
 				finishOAuthLogin(provider, false, t('settings.oauthLoginTimedOut', { provider: providerLabel }));
 				void shell.invoke('settings:cancelProviderOAuthLogin').catch(() => undefined);
 			}, PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS);
-			try {
-				const result = (await shell.invoke('settings:runProviderOAuthLogin', {
+			/** 登录结果（含策略拦截 code 与风险文案） */
+			type OAuthLoginResult =
+				| {
+						ok?: boolean;
+						providers?: UserLlmProvider[];
+						entries?: UserModelEntry[];
+						defaultModel?: string;
+						accountId?: string;
+						planType?: string;
+						email?: string;
+						projectId?: string;
+						modelCount?: number;
+						message?: string;
+						error?: string;
+						loginWarning?: string;
+				  }
+				| undefined;
+			/** 发起登录（confirmed=true 表示已确认登录风险） */
+			const invokeLogin = (confirmed: boolean): Promise<OAuthLoginResult> =>
+				shell.invoke('settings:runProviderOAuthLogin', {
 					provider,
 					providers: modelProviders,
 					entries: modelEntries,
 					defaultModel,
 					timeoutMs: PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS + 5_000,
-				})) as
-					| {
-							ok?: boolean;
-							providers?: UserLlmProvider[];
-							entries?: UserModelEntry[];
-							defaultModel?: string;
-							accountId?: string;
-							planType?: string;
-							email?: string;
-							projectId?: string;
-							modelCount?: number;
-							message?: string;
-					  }
-					| undefined;
+					...(confirmed ? { loginWarningConfirmed: true } : {}),
+				}) as Promise<OAuthLoginResult>;
+			try {
+				let result = await invokeLogin(false);
 				if (oauthLoginRequestIdRef.current !== requestId) {
 					return;
+				}
+				// info 登录风险未确认：展示风险文案，确认后带标记重试；取消则不发起 OAuth
+				if (
+					result?.ok !== true &&
+					result?.error === 'PROVIDER_LOGIN_WARNING_UNCONFIRMED'
+				) {
+					const accepted = await confirmProviderLoginWarning(
+						t,
+						result.loginWarning?.trim() || result.message?.trim() || '',
+					);
+					if (oauthLoginRequestIdRef.current !== requestId) {
+						return;
+					}
+					if (!accepted) {
+						clearOAuthLoginTimeout();
+						finishOAuthLogin(
+							provider,
+							false,
+							t('settings.oauthLoginCancelled', { provider: providerLabel }),
+						);
+						return;
+					}
+					result = await invokeLogin(true);
+					if (oauthLoginRequestIdRef.current !== requestId) {
+						return;
+					}
 				}
 				clearOAuthLoginTimeout();
 				if (result?.ok !== true || !Array.isArray(result.providers) || !Array.isArray(result.entries)) {

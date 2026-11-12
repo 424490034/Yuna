@@ -85,7 +85,7 @@ curl -s -X POST http://127.0.0.1:14520/public-api/public/agent/behavior \
 | 字段             | 说明           | 取值                                                                                                                                         |
 | ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `personality`    | 语气人设预设卡 | `default`（默认，不注入）/ `friendly`（友善）/ `pragmatic`（务实）/ `sweet`（甜美）/ `professional`（专业）/ `funny`（幽默）/ `cool`（高冷） |
-| `delegationBias` | 任务委派策略   | `gated`（默认，按需委派）/ `eager`（积极委派）/ `restrained`（尽量自己做）                                                                   |
+| `delegationBias` | 任务委派策略   | `gated`（默认，按需委派）/ `balanced`（建议并行探索）/ `eager`（积极委派）/ `restrained`（尽量自己做）                                       |
 | `customIdentity` | 身份介绍一句话 | 非空时前置注入；≤ 200 字；传空串清除                                                                                                         |
 | `customPersona`  | 自定义人设卡   | ≥ 10 字且 ≤ 32KB 时**整体覆盖**预设卡；传空串回落预设卡                                                                                      |
 

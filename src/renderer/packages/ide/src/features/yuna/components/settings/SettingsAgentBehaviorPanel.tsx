@@ -89,6 +89,17 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		return withCurrentNumericOption(base, String(v.roundHardTimeoutMs ?? DEFAULT_ROUND_HARD_TIMEOUT_OPTION));
 	}, [t, v.roundHardTimeoutMs]);
 
+	/** 工具审批空闲超时档位（0=关闭；缺省关闭，高风险工具不参与自动拒绝） */
+	const toolApprovalIdleTimeoutOptions = useMemo(
+		() => [
+			{ value: '0', label: t('agentSettings.toolApprovalIdleTimeoutOff') },
+			{ value: '60000', label: t('agentSettings.toolApprovalIdleTimeout60s') },
+			{ value: '120000', label: t('agentSettings.toolApprovalIdleTimeout120s') },
+			{ value: '300000', label: t('agentSettings.toolApprovalIdleTimeout300s') },
+		],
+		[t]
+	);
+
 	/** 单轮最大工具步数档位（0=不限制；未设置=默认 50，与主进程 resolveAgentMaxStepsFromRaw 语义一致） */
 	const maxToolRoundsOptions = useMemo(
 		() =>
@@ -372,6 +383,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						options={roundHardTimeoutOptions}
 					/>
 				</label>
+				{/* info 工具审批空闲超时：审批卡长时间无操作时自动拒绝（缺省关闭） */}
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
+					<span>{t('agentSettings.toolApprovalIdleTimeoutLabel')}</span>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
+						{t('agentSettings.toolApprovalIdleTimeoutDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.toolApprovalIdleTimeoutLabel')}
+						value={String(v.toolApprovalIdleTimeoutMs ?? 0)}
+						onChange={(next) => patch({ toolApprovalIdleTimeoutMs: Number(next) })}
+						options={toolApprovalIdleTimeoutOptions}
+					/>
+				</label>
 				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.maxToolRoundsLabel')}</span>
@@ -575,6 +599,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						onClick={() =>
 							patch({
 								subagentCompletionProbe: v.subagentCompletionProbe === false,
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				{/* info 子代理按调用模型：开启后 TaskCreate 才声明 model 字段（默认关闭） */}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentPerCallModelTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentPerCallModelDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.subagentPerCallModel === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.subagentPerCallModel === true}
+						onClick={() =>
+							patch({
+								subagentPerCallModel: v.subagentPerCallModel !== true,
 							})
 						}
 					>

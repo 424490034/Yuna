@@ -1,0 +1,51 @@
+// info Yuna Browser Relay 服务适配：默认端点探活与 relay 服务启动
+// info 服务动态加载，避免 worker 启动期引入大依赖
+
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import {
+  classifyRelayProbeResponse,
+  UNREACHABLE_RELAY_PROBE,
+  type RelayProbeSnapshot,
+} from './browserRelayState';
+import type { BrowserRelayServerHandle } from './browserRelayHostTypes';
+
+/** Yuna relay 默认端口（与扩展 options 默认值保持一致） */
+const RELAY_PORT = 9224;
+
+/** Yuna relay 端点 */
+const RELAY_URL = `http://127.0.0.1:${RELAY_PORT}`;
+
+/** relay 探活超时（毫秒） */
+const PROBE_TIMEOUT_MS = 1500;
+
+/** 探活 relay 端点 */
+export async function probeYunaBrowserRelay(): Promise<RelayProbeSnapshot> {
+  try {
+    const response = await fetch(`${RELAY_URL}/json/version`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // 非 JSON 响应按无版本处理
+    }
+    return classifyRelayProbeResponse(response.status, body);
+  } catch {
+    return UNREACHABLE_RELAY_PROBE;
+  }
+}
+
+/** 启动 relay 服务 */
+export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerHandle> {
+  const { startRelayServer } = await import(
+    '@oh-my-pi/pi-coding-agent/tools/browser/relay/server'
+  );
+  return startRelayServer({
+    port: RELAY_PORT,
+    group: { title: 'Yuna', color: 'cyan' },
+    extensionDir: path.join(os.tmpdir(), 'yuna-browser-relay-updater'),
+  });
+}

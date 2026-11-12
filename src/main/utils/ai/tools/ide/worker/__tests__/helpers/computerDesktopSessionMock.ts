@@ -15,6 +15,8 @@ export const mockSupervisor = {
   closeCalls: 0,
   /** 最近一次构造传入的 worker 工厂（桌面 worker 拉起入口） */
   lastCreateWorker: null as (() => unknown) | null,
+  /** 最近一次构造传入的超时配置 */
+  lastTimeouts: null as { startMs?: number; closeMs?: number } | null,
 };
 
 /** 上游监督器替身（实现控制器最小行为面） */
@@ -28,6 +30,10 @@ export class MockComputerSupervisor {
     mockSupervisor.instances += 1;
     mockSupervisor.lastCreateWorker =
       typeof createWorker === 'function' ? (createWorker as () => unknown) : null;
+    mockSupervisor.lastTimeouts =
+      typeof timeouts === 'object' && timeouts !== null
+        ? (timeouts as { startMs?: number; closeMs?: number })
+        : null;
   }
 
   /** 执行脚本 */

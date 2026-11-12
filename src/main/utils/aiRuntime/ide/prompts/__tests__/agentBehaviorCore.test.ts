@@ -6,6 +6,7 @@
  */
 import {
   normalizeAgentBehavior,
+  resolveDelegationPromptKey,
   CUSTOM_PERSONA_MIN_CHARS,
   CUSTOM_PERSONA_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
@@ -80,5 +81,30 @@ describe('agentBehaviorCore 扩展归一', () => {
   it('personalityNote 前后空白被 trim、空串归一为不注入', () => {
     expect(normalizeAgentBehavior({ personalityNote: '  简洁风格  ' }).personalityNote).toBe('简洁风格');
     expect(normalizeAgentBehavior({ personalityNote: '   ' }).personalityNote).toBe('');
+  });
+});
+
+describe('delegationBias 档位归一与提示词选择', () => {
+  it('balanced 为合法档位并原样保留', () => {
+    expect(normalizeAgentBehavior({ delegationBias: 'balanced' }).delegationBias).toBe('balanced');
+  });
+
+  it('旧配置值 eager/restrained 解析行为不变', () => {
+    expect(normalizeAgentBehavior({ delegationBias: 'eager' }).delegationBias).toBe('eager');
+    expect(normalizeAgentBehavior({ delegationBias: 'restrained' }).delegationBias).toBe('restrained');
+  });
+
+  it('未知档位仍回落默认 gated', () => {
+    expect(normalizeAgentBehavior({ delegationBias: 'aggressive' }).delegationBias).toBe('gated');
+    expect(normalizeAgentBehavior({ delegationBias: 1 }).delegationBias).toBe('gated');
+    expect(normalizeAgentBehavior({}).delegationBias).toBe('gated');
+    expect(normalizeAgentBehavior(null).delegationBias).toBe('gated');
+  });
+
+  it('提示词选择：gated 零注入，其余档位映射到对应 key', () => {
+    expect(resolveDelegationPromptKey('gated')).toBeNull();
+    expect(resolveDelegationPromptKey('balanced')).toBe('delegation.balanced');
+    expect(resolveDelegationPromptKey('eager')).toBe('delegation.eager');
+    expect(resolveDelegationPromptKey('restrained')).toBe('delegation.restrained');
   });
 });

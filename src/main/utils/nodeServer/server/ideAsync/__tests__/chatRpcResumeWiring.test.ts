@@ -376,3 +376,80 @@ describe('onModelMentionsAdded 回调消费（AH）', () => {
     expect(entries.some((entry) => entry.kind === 'model_mention')).toBe(false);
   });
 });
+
+/** 种子线性会话：u1 → a1 → u2 → a2 */
+async function seedLinearSession(threadId: string): Promise<void> {
+  const file = threadSessionFile(threadId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await writeSessionFile(
+    file,
+    { threadId, workspaceKey: threadWorkspaceKey(threadId), title: '测试会话', createdAt: 1 },
+    [
+      { id: 'e-u1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: '第一问' },
+      { id: 'e-a1', parentId: 'e-u1', timestamp: 2, kind: 'message', role: 'assistant', content: '第一答' },
+      { id: 'e-u2', parentId: 'e-a1', timestamp: 3, kind: 'message', role: 'user', content: '第二问' },
+      { id: 'e-a2', parentId: 'e-u2', timestamp: 4, kind: 'message', role: 'assistant', content: '第二答' },
+    ],
+  );
+}
+
+/** 读取线程当前视图正文 */
+function viewContents(threadId: string): string[] {
+  return (readSnapshot().messages[threadId] ?? []).map((message) => String(message.content));
+}
+
+describe('thread 轮次动作 RPC（回退 / 撤销 / 分叉）', () => {
+  it('回退截断目标消息之后的轮次并返回原 leaf', async () => {
+    const threadId = await createThread();
+    await seedLinearSession(threadId);
+    const res = (await chatRpc(
+      makeChatProps('thread:rewind', [{ threadId, targetMessageId: 'e-a1' }]),
+    )) as unknown as { ok?: boolean; leafEntryId?: string; droppedCount?: number };
+    expect(res.ok).toBe(true);
+    expect(res.leafEntryId).toBe('e-a2');
+    expect(res.droppedCount).toBeGreaterThan(0);
+    // info 回退视图保留目标及之前消息；分支摘要卡片随视图追加在末尾，后续轮次不再出现
+    expect(viewContents(threadId).slice(0, 2)).toEqual(['第一问', '第一答']);
+    expect(viewContents(threadId)).not.toContain('第二问');
+  });
+
+  it('撤销回退恢复被截断的 leaf', async () => {
+    const threadId = await createThread();
+    await seedLinearSession(threadId);
+    const rewind = (await chatRpc(
+      makeChatProps('thread:rewind', [{ threadId, targetMessageId: 'e-a1' }]),
+    )) as unknown as { leafEntryId?: string };
+    const res = await chatRpc(
+      makeChatProps('thread:restoreLeaf', [
+        { threadId, leafEntryId: rewind.leafEntryId ?? '' },
+      ]),
+    );
+    expect(res.ok).toBe(true);
+    expect(viewContents(threadId)).toEqual(['第一问', '第一答', '第二问', '第二答']);
+  });
+
+  it('从指定消息分叉为新会话并沿用既有存储格式', async () => {
+    const threadId = await createThread();
+    await seedLinearSession(threadId);
+    const res = (await chatRpc(
+      makeChatProps('thread:forkFrom', [{ threadId, targetMessageId: 'e-a1' }]),
+    )) as unknown as { ok?: boolean; id?: string };
+    expect(res.ok).toBe(true);
+    const newId = String(res.id ?? '');
+    expect(newId).not.toBe('');
+    expect(viewContents(newId)).toEqual(['第一问', '第一答']);
+    // info 快照写入触发异步 JSONL 镜像，等待落库收敛后再校验
+    await until(async () => (await readThreadEntries(newId)).length >= 2);
+    const entries = await readThreadEntries(newId);
+    expect(entries.map((entry) => entry.id)).toEqual(['e-u1', 'e-a1']);
+  });
+
+  it('非法载荷与未知线程拒绝', async () => {
+    expect((await chatRpc(makeChatProps('thread:rewind', [{}]))).ok).toBe(false);
+    expect(
+      (await chatRpc(makeChatProps('thread:rewind', [{ threadId: 'th-none', targetMessageId: 'e' }]))).ok,
+    ).toBe(false);
+    expect((await chatRpc(makeChatProps('thread:restoreLeaf', [{}]))).ok).toBe(false);
+    expect((await chatRpc(makeChatProps('thread:forkFrom', [{}]))).ok).toBe(false);
+  });
+});

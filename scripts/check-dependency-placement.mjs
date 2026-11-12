@@ -113,6 +113,8 @@ const RUNTIME_REQUIRED = new Set([
   '@tiptap/suggestion',
   '@tiptap/extension-history',
   '@tiptap/extension-placeholder',
+  // 本地语音 TTS 引擎：由渲染层本地语音链路动态加载（Vite 打包），src/main 无静态引用
+  'kokoro-js',
   // elysia 的 peerDependency，运行时被 elysia dist 顶层 require()，
   // src/main/ 无直接引用，但 electron-builder 需将其打包进 asar
   '@sinclair/typebox',

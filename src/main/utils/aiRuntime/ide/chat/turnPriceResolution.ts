@@ -1,9 +1,9 @@
 /**
- * 轮次单价解析：目录优先 → 设置单价表回落 → 未知
+ * 轮次单价解析：设置单价表（用户显式覆盖）→ 目录（发现值/内置）→ 未知
  *
  * 口径：
- * - 目录命中：按目录口径计价（输入去重，缓存读/写独立计价），解析器随归因下传；
- * - 目录未命中：回落设置单价表（与既有口径逐字段等价）；
+ * - 设置单价表命中：整条使用用户显式价目（最高优先）；
+ * - 设置未命中：目录命中按目录口径计价（发现值优先于内置价表，输入去重，缓存读/写独立计价）；
  * - 均未命中：金额记 0（只统计 token），来源标记供观测。
  */
 
@@ -32,7 +32,12 @@ export function resolveTurnPrice(input: {
   inputTokens: number;
   prices?: Readonly<Record<string, ModelPrice>>;
 }): TurnPriceResolution {
-  // info 目录命中：按目录口径计价（输入去重，缓存腿独立计价）
+  // info 设置单价表命中：用户显式覆盖最高优先
+  const settingsPrice = input.prices?.[input.modelId];
+  if (settingsPrice) {
+    return { price: settingsPrice, options: undefined, source: 'settings' };
+  }
+  // info 目录命中：按目录口径计价（发现值优先于内置价表，输入去重，缓存腿独立计价）
   const catalogCard = queryModelPricingCard(input.modelId, input.inputTokens);
   if (catalogCard) {
     return {
@@ -47,10 +52,6 @@ export function resolveTurnPrice(input: {
       source: 'catalog',
     };
   }
-  // info 目录未命中：回落设置单价表（与既有口径逐字段等价），再未命中按未知计
-  const settingsPrice = input.prices?.[input.modelId];
-  if (settingsPrice) {
-    return { price: settingsPrice, options: undefined, source: 'settings' };
-  }
+  // info 均未命中：按未知计（只统计 token）
   return { price: null, options: undefined, source: 'unknown' };
 }

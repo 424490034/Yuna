@@ -16,7 +16,10 @@ jest.mock(
   { virtual: true },
 );
 
-import { createDesktopController } from '../computerDesktopSession';
+import {
+  COMPUTER_SESSION_DEFAULT_TIMEOUTS,
+  createDesktopController,
+} from '../computerDesktopSession';
 
 describe('createDesktopController', () => {
   beforeEach(() => {
@@ -24,6 +27,7 @@ describe('createDesktopController', () => {
     mockSupervisor.runs = [];
     mockSupervisor.capabilityCalls = 0;
     mockSupervisor.closeCalls = 0;
+    mockSupervisor.lastTimeouts = null;
   });
 
   it('构造后具备控制器三方法', () => {
@@ -45,10 +49,13 @@ describe('createDesktopController', () => {
     expect(mockSupervisor.runs).toEqual([{ code: 'return 1;', timeoutMs: 1234 }]);
   });
 
-  it('关闭后再次调用抛出明确错误', async () => {
+  it('关闭后再次调用会按需重建监督器', async () => {
     const controller = createDesktopController(makeSession());
     await controller.close();
-    await expect(controller.capabilities(makeSnapshot())).rejects.toThrow(/closed|关闭/i);
+    expect(controller.isClosed()).toBe(true);
+    await expect(controller.capabilities(makeSnapshot())).resolves.toEqual({ backend: 'test' });
+    expect(mockSupervisor.instances).toBe(2);
+    expect(controller.isClosed()).toBe(false);
   });
 
   it('重复关闭只委托一次', async () => {
@@ -58,11 +65,19 @@ describe('createDesktopController', () => {
     expect(mockSupervisor.closeCalls).toBe(1);
   });
 
-  it('关闭后执行脚本同样被拒绝', async () => {
+  it('关闭后执行脚本同样会按需重建', async () => {
     const controller = createDesktopController(makeSession());
     await controller.close();
-    await expect(controller.run('return 1;', 1000, makeSnapshot())).rejects.toThrow(
-      /closed|关闭/i,
-    );
+    await expect(controller.run('return 1;', 1000, makeSnapshot())).resolves.toBeDefined();
+    expect(mockSupervisor.runs).toHaveLength(1);
+    expect(mockSupervisor.instances).toBe(2);
+  });
+
+  it('默认超时常量注入监督器启动与关闭预算', () => {
+    createDesktopController(makeSession());
+    expect(mockSupervisor.lastTimeouts).toEqual({
+      startMs: COMPUTER_SESSION_DEFAULT_TIMEOUTS.startMs,
+      closeMs: COMPUTER_SESSION_DEFAULT_TIMEOUTS.closeMs,
+    });
   });
 });

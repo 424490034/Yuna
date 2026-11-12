@@ -7,6 +7,7 @@ import { formatQuery, GOOGLE_QUERY_SYNTAX } from './format';
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './providers/types';
 import { ProviderSearchError, wrapProviderFailure } from './providers/types';
 import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider, PROVIDER_IDS } from './providers/registry';
+import { HACKER_NEWS_PROVIDER_ID, isHackerNewsScopedSites } from './providers/hackernewsQuery';
 import { filterExcludedDomains } from './domains';
 
 // 默认硬超时（毫秒）
@@ -88,16 +89,26 @@ function isProviderUsable(provider: SearchProvider, config: EngineConfig): boole
   return true;
 }
 
-// 计算候选源顺序：显式指定 → 已配 Key 源 → 免费链
-export function planCandidateIds(explicitProviderId: string | undefined, config: EngineConfig): string[] {
+// 计算候选源顺序：显式指定 → HN 限定优先 → 已配 Key 源 → 免费链
+export function planCandidateIds(
+  explicitProviderId: string | undefined,
+  config: EngineConfig,
+  sites: readonly string[] = [],
+): string[] {
   const candidates: string[] = [];
   if (explicitProviderId) {
     candidates.push(explicitProviderId);
     return candidates;
   }
+  // HN 限定查询优先尝试站内搜索 API，其余候选保留为降级链
+  if (isHackerNewsScopedSites(sites)) {
+    candidates.push(HACKER_NEWS_PROVIDER_ID);
+  }
   // 已配 Key 源在前（保持注册表顺序）
   for (const id of Object.keys(config.keysByProvider)) {
-    candidates.push(id);
+    if (!candidates.includes(id)) {
+      candidates.push(id);
+    }
   }
   // 免费链兜底
   for (const id of FREE_CHAIN_IDS) {
@@ -123,7 +134,7 @@ export async function runEngineSearch(input: {
 }): Promise<EngineSearchOutcome> {
   const context = buildContext(input.query);
   const count = input.count ?? DEFAULT_COUNT;
-  const candidateIds = planCandidateIds(input.providerId, input.config);
+  const candidateIds = planCandidateIds(input.providerId, input.config, context.parsed.sites);
   const failures: ProviderFailureRecord[] = [];
 
   // 基础请求骨架（方言回拼默认用经典方言；源内部可按需改用 keywordQuery）

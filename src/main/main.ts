@@ -31,7 +31,10 @@ import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
 import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
-import { scheduleBrowserRelayAutoConnect } from './utils/aiRuntime/ide/browser/browserRelayBoot';
+import {
+  disposeBrowserRelayAutoConnect,
+  scheduleBrowserRelayAutoConnect,
+} from './utils/aiRuntime/ide/browser/browserRelayBoot';
 import { bootstrapLanguageSupport } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
 import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
@@ -103,6 +106,7 @@ import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
 import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
 import { processErrorListen } from './utils/logger';
+import { createShutdownGate } from './utils/shutdownGateWiring';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
@@ -884,11 +888,17 @@ const createIdeDebugSession = async () => {
   });
 };
 
-// 监听应用退出前
-app.on('before-quit', async (event) => {
-  event.preventDefault();
+// info 退出闸门：并发多次退出只执行一次排水；询问期间再次退出会跳过退出前钩子
+const shutdownGate = createShutdownGate();
 
-  try {
+// info 既有退出清理（并发退出共用同一清理结果）
+let shutdownCleanupPromise: Promise<void> | null = null;
+
+// 执行既有退出清理（仅首次调用真正执行）
+function runShutdownCleanupOnce(): Promise<void> {
+  if (!shutdownCleanupPromise) {
+    shutdownCleanupPromise = (async () => {
+      try {
     // info IDE 会话快照防抖落盘兜底（退出前强制刷盘，防挂起窗口丢失最近变更）
     try {
       const { flushIdeChatStore } = await import(
@@ -992,6 +1002,22 @@ app.on('before-quit', async (event) => {
       log.error(`[shutdown] 复位 Edge Playwright wire 出错: ${edgeWireErr}`);
     }
 
+    // info 浏览器控制链路收尾：清空自动连接定时器、待回执命令与 CDP 桥接
+    try {
+      log.info('[shutdown] 释放浏览器控制链路');
+      disposeBrowserRelayAutoConnect();
+      const { disposeBrowserCommandChannel } = await import(
+        './utils/aiRuntime/ide/browser/browserControl'
+      );
+      disposeBrowserCommandChannel();
+      const { disposePlaywrightBridge } = await import(
+        './utils/aiRuntime/ide/browser/playwrightBridge'
+      );
+      await disposePlaywrightBridge();
+    } catch (browserErr) {
+      log.error(`[shutdown] 释放浏览器控制链路出错: ${browserErr}`);
+    }
+
     // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）
     // info 顶部已静态 import getNodeTraceService，此处直接调用工厂函数返回缓存的实例
     try {
@@ -1040,12 +1066,54 @@ app.on('before-quit', async (event) => {
       globalShortcut.unregisterAll();
       log.info('[shutdown] 快捷键已注销');
     }
-  } catch (err) {
-    log.error(`[shutdown] 关闭过程中出错: ${err}`);
+      } catch (err) {
+        log.error(`[shutdown] 关闭过程中出错: ${err}`);
+      }
+    })();
   }
+  return shutdownCleanupPromise;
+}
 
+// 真正退出：移除本监听后调用 app.quit，避免再次进入退出闸门
+function quitApplication(): void {
   app.removeAllListeners('before-quit');
   app.quit();
+}
+
+// 退出编排：退出前闸门 → 有序排水 → 既有清理 → 真正退出
+async function handleBeforeQuit(): Promise<void> {
+  const result = await shutdownGate.request();
+  if (result.outcome === 'cancelled') {
+    // info 已无任何窗口时不允许取消：否则应用会无界面驻留且无法再次触发退出
+    if (BrowserWindow.getAllWindows().length === 0) {
+      log.info('[shutdown] 无剩余窗口，忽略退出前钩子的取消请求');
+    } else {
+      log.info('[shutdown] 退出前钩子已取消本次退出');
+      return;
+    }
+  }
+  if (result.outcome === 'timeout') {
+    // info 超时强制退出：跳过既有清理，避免继续阻塞窗口关闭
+    log.error(`[shutdown] ${result.reason ?? '退出排水超时，强制退出'}`);
+    app.removeAllListeners('before-quit');
+    app.exit(1);
+    return;
+  }
+  await runShutdownCleanupOnce();
+  quitApplication();
+}
+
+// 监听应用退出前
+app.on('before-quit', (event) => {
+  event.preventDefault();
+  void handleBeforeQuit().catch((error) => {
+    // info 编排异常时兜底退出，避免事件被 preventDefault 后永久阻塞
+    log.error(
+      `[shutdown] 退出编排异常: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    app.removeAllListeners('before-quit');
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {

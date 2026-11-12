@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type {
   AgentUserInputRequest,
+  AgentUserInputSubmission,
   CfgApprovalDecision,
   CfgApprovalPayload,
   FirstChunkGatePayload,
@@ -32,8 +33,8 @@ export interface YunaInteractionGatesApi {
   cfgApprovalSubmitting: boolean;
   // info 回写决策
   respondCfgApproval: (decision: CfgApprovalDecision) => Promise<void>;
-  // info 提交用户输入答案
-  onUserInputSubmit: (answers: Record<string, string>) => Promise<void>;
+  // info 提交用户输入答案（含选项备注）
+  onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<void>;
   // info 错误上限决策（continue/stop/hint）
   respondMistakeLimit: (action: 'continue' | 'stop' | 'hint', hint?: string) => Promise<void>;
   // info 首包预警决策（continue/stop）
@@ -126,7 +127,7 @@ export function useYunaInteractionGates(
 
   // info 用户输入回写
   const onUserInputSubmit = useCallback(
-    async (answers: Record<string, string>): Promise<void> => {
+    async (submission: AgentUserInputSubmission): Promise<void> => {
       const request = userInputRequest;
       if (!request || submittingRef.current) {
         return;
@@ -135,7 +136,13 @@ export function useYunaInteractionGates(
       try {
         await invokeAndClear(
           'agent:userInputRespond',
-          { requestId: request.requestId, answers },
+          {
+            requestId: request.requestId,
+            answers: submission.answers,
+            ...(submission.optionNotes?.length
+              ? { optionNotes: submission.optionNotes }
+              : {}),
+          },
           () => setUserInputState(null),
         );
       } finally {

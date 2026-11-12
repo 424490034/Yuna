@@ -7,6 +7,8 @@
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
 
+import { normalizeMsysDrivePath } from './msysPathCore';
+
 /** 读取分页默认/上限（行） */
 export const READ_DEFAULT_LIMIT = 2000;
 
@@ -42,8 +44,11 @@ export const GREP_MAX_LINE_CHARS = 500;
  */
 export function isPathInsideRoot(rootAbs: string, abs: string): boolean {
   // info Windows 文件系统大小写不敏感：比较统一降小写（仅用于判定，不影响返回值）
-  const norm = (p: string): string =>
-    process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const norm = (p: string): string => {
+    // info 先归一 MSYS 盘符别名（/c/x → C:/x），再做 resolve，避免落到当前盘符
+    const resolved = path.resolve(normalizeMsysDrivePath(p) ?? p);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
   const rel = path.relative(norm(rootAbs), norm(abs));
   // info rel 为空 = 等于根；非 ../ 开头且非绝对 = 内部（跨盘符时 relative 返回绝对路径，isAbsolute 兜住）
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));

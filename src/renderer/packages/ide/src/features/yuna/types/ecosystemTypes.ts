@@ -60,7 +60,7 @@ export interface EcosystemDiscoverySnapshot {
 }
 
 /** 钩子类型 */
-export type EcosystemHookKind = 'pre-tool' | 'post-tool' | 'session-end';
+export type EcosystemHookKind = 'pre-tool' | 'post-tool' | 'session-end' | 'pre-shutdown';
 
 /** 钩子配置条目 */
 export interface EcosystemHookEntry {

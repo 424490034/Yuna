@@ -7,6 +7,11 @@ import {
   DEFAULT_ANTHROPIC_BASE_URL,
   DEFAULT_GOOGLE_BASE_URL,
 } from './endpoint';
+import {
+  hasDiscoveredModelMetadata,
+  parseDiscoveredModelMetadata,
+  type DiscoveredModelMetadata,
+} from './discoveredModelMetadataCore';
 
 // info 支持的 API 协议类型
 export type ApiProtocol =
@@ -21,6 +26,8 @@ export interface ModelListItem {
   id: string;
   // info 模型显示名称（可选）
   name?: string;
+  // info 发现到的元数据（可选；无可用字段时不产生该键）
+  metadata?: DiscoveredModelMetadata;
 }
 
 // info listModels 输入配置
@@ -167,8 +174,13 @@ export function parseModelList(
             : rawName;
           const displayName =
             typeof model.displayName === 'string' ? model.displayName : undefined;
+          const metadata = parseDiscoveredModelMetadata(model);
 
-          return { id, name: displayName || id };
+          return {
+            id,
+            name: displayName || id,
+            ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+          };
         })
         .filter((m): m is ModelListItem => m !== null);
     }
@@ -196,8 +208,13 @@ export function parseModelList(
             typeof model.display_name === 'string'
               ? model.display_name
               : undefined;
+          const metadata = parseDiscoveredModelMetadata(model);
 
-          return { id, name: displayName || id };
+          return {
+            id,
+            name: displayName || id,
+            ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+          };
         })
         .filter((m): m is ModelListItem => m !== null);
     }
@@ -225,8 +242,13 @@ export function parseModelList(
 
           const name =
             typeof model.name === 'string' ? model.name : undefined;
+          const metadata = parseDiscoveredModelMetadata(model);
 
-          return { id, name };
+          return {
+            id,
+            name,
+            ...(hasDiscoveredModelMetadata(metadata) ? { metadata } : {}),
+          };
         })
         .filter((m): m is ModelListItem => m !== null);
     }
