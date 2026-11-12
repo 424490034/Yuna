@@ -147,6 +147,17 @@ export const scmMessagesZhCN: Record<string, string> = {
   'settings.scm.confirmEmptyCommits': '空提交前确认',
   'settings.scm.confirmEmptyCommitsDesc': '创建空提交前弹出二次确认。',
   'settings.scm.reset': '恢复默认',
+  'scm.graph.fetchAll': '抓取全部',
+  'scm.graph.empty': '暂无提交历史',
+  'scm.graph.createTag': '创建标签…',
+  'scm.graph.compareRemote': '与远端比较',
+  'scm.graph.compareMergeBase': '与合并基点比较',
+  'scm.graph.compareRef': '与引用比较…',
+  'scm.mergeAcceptCurrent': '接受当前',
+  'scm.mergeAcceptIncoming': '接受传入',
+  'scm.mergeAcceptBoth': '两者都接受',
+  'scm.mergeResetResult': '重置结果',
+  'scm.mergeResultTitle': '结果',
 };
 
 /** English SCM copy */
@@ -292,4 +303,15 @@ export const scmMessagesEn: Record<string, string> = {
   'settings.scm.confirmEmptyCommits': 'Confirm empty commits',
   'settings.scm.confirmEmptyCommitsDesc': 'Ask for confirmation before creating an empty commit.',
   'settings.scm.reset': 'Restore defaults',
+  'scm.graph.fetchAll': 'Fetch All',
+  'scm.graph.empty': 'No commit history',
+  'scm.graph.createTag': 'Create Tag…',
+  'scm.graph.compareRemote': 'Compare with Remote',
+  'scm.graph.compareMergeBase': 'Compare with Merge Base',
+  'scm.graph.compareRef': 'Compare with Ref…',
+  'scm.mergeAcceptCurrent': 'Accept Current',
+  'scm.mergeAcceptIncoming': 'Accept Incoming',
+  'scm.mergeAcceptBoth': 'Accept Both',
+  'scm.mergeResetResult': 'Reset Result',
+  'scm.mergeResultTitle': 'Result',
 };

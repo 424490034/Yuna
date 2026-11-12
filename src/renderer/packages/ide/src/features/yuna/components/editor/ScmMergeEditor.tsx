@@ -1,15 +1,21 @@
-/**
- * SCM 合并编辑器（冲突解决）：三栏隔离模型承载共同祖先 / 当前 / 传入三方内容。
+﻿/**
+ * SCM 合并编辑器（冲突解决）：Base / Current / Incoming 三栏只读输入上方，
+ * 可编辑 Result 栏下方承载最终内容；接受操作按三方冲突区块生成结果。
  *
- * 与普通双栏 diff 的差异：三方各自使用独立内存模型（不进入编辑器 tab 池、不共享
- * 共享模型缓冲），因此在本编辑器内的编辑不会回写到任何已打开的同名文件 tab；
- * 落盘只经「保存」显式走 fs:writeFile，解决冲突后经 git:stageFile 标记已解决。
+ * 三方各自使用独立内存模型（不进入编辑器 tab 池），编辑只回写到 Result 模型；
+ * 落盘只经「保存」显式走 fs:writeFile，解决冲突后经 git:markResolved 标记已解决。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import type { TFunction } from '../../i18n';
-
-type Shell = NonNullable<Window['yunaShell']>;
+import { mergeBoth } from './mergeEditor/conflictHunks';
+import { countMergeMarkers, languageForPath, makeMergeUri } from './mergeEditor/editorHelpers';
+import { operationLabel } from './mergeEditor/mergeLabels';
+import { MergePanes } from './mergeEditor/MergePanes';
+import { MergeToolbar } from './mergeEditor/MergeToolbar';
+import { useMergeStages } from './mergeEditor/useMergeStages';
+import type { MergePaneLabels, Shell } from './mergeEditor/types';
+import './mergeEditor/mergeEditor.css';
 
 /** 合并编辑器入参 */
 export interface ScmMergeEditorProps {
@@ -27,15 +33,6 @@ export interface ScmMergeEditorProps {
 	onResolved?: () => void;
 }
 
-/** 单栏模型唯一 URI（合并过程内唯一，避免与任何 tab 共享模型） */
-const makeUri = (role: string, relPath: string): monaco.Uri =>
-	monaco.Uri.parse(`git-merge:///${role}/${relPath}`);
-
-/** 冲突标记占位计数（用于提示残留未清理的冲突块） */
-function countMarkers(text: string): number {
-	return (text.match(/^(<{7}|={7}|>{7})/gm) ?? []).length;
-}
-
 /** SCM 合并编辑器组件 */
 export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 	shell,
@@ -49,124 +46,110 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 	const baseRefEl = useRef<HTMLDivElement | null>(null);
 	const oursRefEl = useRef<HTMLDivElement | null>(null);
 	const theirsRefEl = useRef<HTMLDivElement | null>(null);
+	const resultRefEl = useRef<HTMLDivElement | null>(null);
+	const resultEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+	const editorsRef = useRef<monaco.editor.IStandaloneCodeEditor[]>([]);
 	const modelsRef = useRef<monaco.editor.ITextModel[]>([]);
-	const oursEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-	// 中间栏（当前侧）内容：保存与残留冲突检查的数据源
-	const [oursText, setOursText] = useState('');
-	const [loading, setLoading] = useState(true);
-	const [loadError, setLoadError] = useState('');
+	const { session, loading, error, setError } = useMergeStages({ shell, rootKey, relPath, theirs, t });
+	const [resultText, setResultText] = useState('');
 	const [saving, setSaving] = useState(false);
 	const [resolving, setResolving] = useState(false);
-	// 合并双方 ref（保存时用于提示/日志，仅展示）
-	const [refs, setRefs] = useState<{ baseRef: string; oursRef: string; theirsRef: string }>({
-		baseRef: '',
-		oursRef: '',
-		theirsRef: '',
-	});
 
-	/** 拉取三方内容并建三栏编辑器（模型为合并过程私有不入 tab 池） */
+	// info 会话就绪后创建四份进程内模型与编辑器；卸载或重载时统一销毁
 	useEffect(() => {
-		let disposed = false;
-		if (!shell) {
+		if (!session) {
 			return;
 		}
-		setLoading(true);
-		setLoadError('');
-		void (async () => {
-			try {
-				const r = (await shell.invoke('git:mergeInfo', { relPath, theirs, rootKey })) as {
-					ok?: boolean;
-					error?: string;
-					baseRef?: string;
-					oursRef?: string;
-					theirsRef?: string;
-					baseContent?: string;
-					oursContent?: string;
-					theirsContent?: string;
-				};
-				if (disposed) {
-					return;
-				}
-				if (!r?.ok) {
-					setLoadError(r?.error || t('app.commitGenericError'));
-					setLoading(false);
-					return;
-				}
-				setRefs({
-					baseRef: r.baseRef ?? '',
-					oursRef: r.oursRef ?? '',
-					theirsRef: r.theirsRef ?? '',
-				});
-				const language = relPath.endsWith('.ts')
-					? 'typescript'
-					: relPath.endsWith('.tsx')
-						? 'typescriptreact'
-						: relPath.endsWith('.js')
-							? 'javascript'
-							: relPath.endsWith('.json')
-								? 'json'
-								: 'plaintext';
-				const baseModel = monaco.editor.createModel(
-					r.baseContent ?? '',
-					language,
-					makeUri('base', relPath)
-				);
-				const oursModel = monaco.editor.createModel(r.oursContent ?? '', language, makeUri('ours', relPath));
-				const theirsModel = monaco.editor.createModel(
-					r.theirsContent ?? '',
-					language,
-					makeUri('theirs', relPath)
-				);
-				modelsRef.current = [baseModel, oursModel, theirsModel];
-				setOursText(oursModel.getValue());
-				if (baseRefEl.current) {
-					monaco.editor.create(baseRefEl.current, {
-						model: baseModel,
-						readOnly: true,
-						theme: 'vs-dark',
-						automaticLayout: true,
-					});
-				}
-				if (theirsRefEl.current) {
-					monaco.editor.create(theirsRefEl.current, {
-						model: theirsModel,
-						readOnly: true,
-						theme: 'vs-dark',
-						automaticLayout: true,
-					});
-				}
-				if (oursRefEl.current) {
-					const editor = monaco.editor.create(oursRefEl.current, {
-						model: oursModel,
-						theme: 'vs-dark',
-						automaticLayout: true,
-					});
-					oursEditorRef.current = editor;
-					editor.onDidChangeModelContent(() => setOursText(editor.getValue()));
-				}
-				setLoading(false);
-			} catch (e) {
-				if (!disposed) {
-					setLoadError(e instanceof Error ? e.message : String(e));
-					setLoading(false);
-				}
-			}
-		})();
+		const language = languageForPath(relPath);
+		const baseModel = monaco.editor.createModel(session.base, language, makeMergeUri('base', relPath));
+		const oursModel = monaco.editor.createModel(session.ours, language, makeMergeUri('ours', relPath));
+		const theirsModel = monaco.editor.createModel(session.theirs, language, makeMergeUri('theirs', relPath));
+		const resultModel = monaco.editor.createModel(session.ours, language, makeMergeUri('result', relPath));
+		modelsRef.current = [baseModel, oursModel, theirsModel, resultModel];
+		setResultText(session.ours);
+		const createEditor = (
+			element: HTMLDivElement | null,
+			model: monaco.editor.ITextModel,
+			readOnly: boolean,
+		): monaco.editor.IStandaloneCodeEditor | null =>
+			element
+				? monaco.editor.create(element, { model, readOnly, theme: 'vs-dark', automaticLayout: true })
+				: null;
+		const baseEditor = createEditor(baseRefEl.current, baseModel, true);
+		const oursEditor = createEditor(oursRefEl.current, oursModel, true);
+		const theirsEditor = createEditor(theirsRefEl.current, theirsModel, true);
+		const resultEditor = createEditor(resultRefEl.current, resultModel, false);
+		editorsRef.current = [baseEditor, oursEditor, theirsEditor, resultEditor].filter(
+			(editor): editor is monaco.editor.IStandaloneCodeEditor => editor !== null,
+		);
+		resultEditorRef.current = resultEditor;
+		const changeSub = resultEditor?.onDidChangeModelContent(() => setResultText(resultEditor.getValue()));
 		return () => {
-			disposed = true;
-			oursEditorRef.current = null;
-			// info 合并过程私有模型：随组件卸载一并销毁，不进入 tab 池也不落盘
-			for (const m of modelsRef.current) {
-				m.dispose();
+			changeSub?.dispose();
+			resultEditorRef.current = null;
+			for (const editor of editorsRef.current) {
+				editor.dispose();
+			}
+			editorsRef.current = [];
+			for (const model of modelsRef.current) {
+				model.dispose();
 			}
 			modelsRef.current = [];
 		};
-	}, [shell, rootKey, relPath, theirs, t]);
+	}, [session, relPath]);
+	/** 用整段替换写入结果模型（保留撤销栈） */
+	const applyResult = useCallback((text: string) => {
+		const model = resultEditorRef.current?.getModel();
+		if (!model) {
+			setResultText(text);
+			return;
+		}
+		model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+		setResultText(model.getValue());
+	}, []);
+	const base = session?.base ?? '';
+	const ours = session?.ours ?? '';
+	const theirsContent = session?.theirs ?? '';
+	const hasTheirs = session?.hasTheirs === true;
+	/** 结果栏当前内容（编辑器优先，避免状态尚未同步） */
+	const readResult = useCallback(
+		() => resultEditorRef.current?.getValue() ?? resultText,
+		[resultText],
+	);
 
 	/** 残留冲突标记数（>0 时阻断标记已解决） */
-	const remainingMarkers = useMemo(() => countMarkers(oursText), [oursText]);
+	const remainingMarkers = useMemo(() => countMergeMarkers(resultText), [resultText]);
+	/** 各栏标题（含来源符号） */
+	const labels = useMemo<MergePaneLabels>(
+		() => ({
+			base: `${t('scm.mergeBaseTitle')} · ${session?.baseLabel || 'BASE'}`,
+			ours: `${t('scm.mergeOursTitle')} · ${session?.oursLabel || 'HEAD'}`,
+			theirs: `${t('scm.mergeTheirsTitle')} · ${session?.theirsLabel || '—'}`,
+			result: t('scm.mergeResultTitle'),
+		}),
+		[session, t],
+	);
 
-	/** 保存中间栏内容到工作区文件（显式落盘，不回写其他 tab） */
+	/** 接受当前侧：结果恢复为当前阶段内容 */
+	const handleAcceptCurrent = useCallback(() => applyResult(ours), [applyResult, ours]);
+
+	/** 接受传入侧：结果整体替换为传入阶段内容 */
+	const handleAcceptIncoming = useCallback(() => {
+		if (hasTheirs) {
+			applyResult(theirsContent);
+		}
+	}, [applyResult, hasTheirs, theirsContent]);
+
+	/** 接受双方：冲突区块按当前在前、传入在后拼接 */
+	const handleAcceptBoth = useCallback(() => {
+		if (hasTheirs) {
+			applyResult(mergeBoth(base, ours, theirsContent));
+		}
+	}, [applyResult, base, ours, hasTheirs, theirsContent]);
+
+	/** 重置结果：回到加载时的当前阶段内容 */
+	const handleReset = useCallback(() => applyResult(ours), [applyResult, ours]);
+	/** 保存结果到工作区文件（显式落盘，不回写其他 tab） */
 	const handleSave = useCallback(async () => {
 		if (!shell || saving) {
 			return;
@@ -174,17 +157,17 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 		setSaving(true);
 		try {
 			// info fs:writeFile 为位置参数契约（路径、内容、编码、options），rootKey 走 options
-			const r = (await shell.invoke('fs:writeFile', relPath, oursText, '', { rootKey })) as {
+			const resp = (await shell.invoke('fs:writeFile', relPath, readResult(), '', { rootKey })) as {
 				ok?: boolean;
 				error?: string;
 			};
-			if (!r?.ok) {
-				setLoadError(r?.error || t('app.commitGenericError'));
+			if (!resp?.ok) {
+				setError(resp?.error || t('app.commitGenericError'));
 			}
 		} finally {
 			setSaving(false);
 		}
-	}, [shell, rootKey, relPath, oursText, saving, t]);
+	}, [shell, rootKey, relPath, readResult, saving, setError, t]);
 
 	/** 标记为已解决：先落盘再暂存该文件（暂存即视为已解决） */
 	const handleResolve = useCallback(async () => {
@@ -193,76 +176,75 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 		}
 		setResolving(true);
 		try {
+			const content = readResult();
 			// info fs:writeFile 为位置参数契约（路径、内容、编码、options），rootKey 走 options
-			const write = (await shell.invoke('fs:writeFile', relPath, oursText, '', { rootKey })) as {
+			const write = (await shell.invoke('fs:writeFile', relPath, content, '', { rootKey })) as {
 				ok?: boolean;
 				error?: string;
 			};
 			if (!write?.ok) {
-				setLoadError(write?.error || t('app.commitGenericError'));
+				setError(write?.error || t('app.commitGenericError'));
 				return;
 			}
-			const stage = (await shell.invoke('git:stageFile', relPath, rootKey)) as { ok?: boolean; error?: string };
-			if (!stage?.ok) {
-				setLoadError(stage?.error || t('app.commitGenericError'));
-				return;
+			const mark = (await shell.invoke('git:markResolved', { rel: relPath }, rootKey)) as {
+				ok?: boolean;
+				error?: string;
+			};
+			if (!mark?.ok) {
+				const unknownAction = String(mark?.error ?? '').includes('unknown-ide-git-action');
+				if (!unknownAction) {
+					setError(mark?.error || t('app.commitGenericError'));
+					return;
+				}
+				const stage = (await shell.invoke('git:stageFile', relPath, rootKey)) as { ok?: boolean; error?: string };
+				if (!stage?.ok) {
+					setError(stage?.error || t('app.commitGenericError'));
+					return;
+				}
 			}
 			onResolved?.();
 			onClose();
 		} finally {
 			setResolving(false);
 		}
-	}, [shell, rootKey, relPath, oursText, resolving, remainingMarkers, onResolved, onClose, t]);
+	}, [shell, rootKey, relPath, readResult, resolving, remainingMarkers, onResolved, onClose, setError, t]);
 
 	return (
 		<div className="ref-scm-merge" data-testid="scm-merge-editor">
-			<div className="ref-scm-merge__bar">
-				<span className="ref-scm-merge__title" title={relPath}>
-					{t('scm.mergeEditorTitle', { path: relPath })}
-				</span>
-				<span className="ref-scm-merge__refs">
-					{refs.baseRef ? `base ${refs.baseRef.slice(0, 8)}` : 'base —'} · {refs.oursRef.slice(0, 8)} ·{' '}
-					{refs.theirsRef ? refs.theirsRef.slice(0, 8) : 'theirs —'}
-				</span>
-				{remainingMarkers > 0 ? (
-					<span className="ref-scm-merge__warn">{t('scm.mergeRemainingMarkers', { count: remainingMarkers })}</span>
-				) : null}
-				{loadError ? <span className="ref-scm-merge__err">{loadError}</span> : null}
-				<button
-					type="button"
-					className="ref-scm-merge__btn"
-					disabled={saving || loading}
-					onClick={() => void handleSave()}
-				>
-					{saving ? t('scm.mergeSaving') : t('scm.mergeSave')}
-				</button>
-				<button
-					type="button"
-					className="ref-scm-merge__btn ref-scm-merge__btn--primary"
-					disabled={resolving || saving || loading || remainingMarkers > 0}
-					onClick={() => void handleResolve()}
-					data-testid="scm-merge-resolve"
-				>
-					{resolving ? t('scm.mergeResolving') : t('scm.mergeResolve')}
-				</button>
-				<button type="button" className="ref-scm-merge__btn" onClick={onClose}>
-					{t('common.close')}
-				</button>
-			</div>
-			<div className="ref-scm-merge__body">
-				<div className="ref-scm-merge__pane">
-					<div className="ref-scm-merge__paneTitle">{t('scm.mergeBaseTitle')}</div>
-					<div className="ref-scm-merge__editor" ref={baseRefEl} />
-				</div>
-				<div className="ref-scm-merge__pane">
-					<div className="ref-scm-merge__paneTitle">{t('scm.mergeOursTitle')}</div>
-					<div className="ref-scm-merge__editor" ref={oursRefEl} />
-				</div>
-				<div className="ref-scm-merge__pane">
-					<div className="ref-scm-merge__paneTitle">{t('scm.mergeTheirsTitle')}</div>
-					<div className="ref-scm-merge__editor" ref={theirsRefEl} />
-				</div>
-			</div>
+			<MergeToolbar
+				relPath={relPath}
+				operation={operationLabel(session?.operation ?? '', t)}
+				refs={{
+					base: session?.baseLabel || 'BASE',
+					ours: session?.oursLabel || 'HEAD',
+					theirs: session?.theirsLabel || '',
+				}}
+				remainingMarkers={remainingMarkers}
+				error={error}
+				loading={loading}
+				saving={saving}
+				resolving={resolving}
+				canAcceptTheirs={hasTheirs}
+				t={t}
+				onAcceptCurrent={handleAcceptCurrent}
+				onAcceptIncoming={handleAcceptIncoming}
+				onAcceptBoth={handleAcceptBoth}
+				onReset={handleReset}
+				onSave={() => void handleSave()}
+				onResolve={() => void handleResolve()}
+				onClose={onClose}
+			/>
+			{session ? (
+				<MergePanes
+					baseRef={baseRefEl}
+					oursRef={oursRefEl}
+					theirsRef={theirsRefEl}
+					resultRef={resultRefEl}
+					labels={labels}
+				/>
+			) : (
+				<div className="ref-scm-merge__empty">{loading ? t('common.loading') : ''}</div>
+			)}
 		</div>
 	);
 };

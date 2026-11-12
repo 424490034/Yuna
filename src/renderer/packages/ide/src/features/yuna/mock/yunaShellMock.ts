@@ -533,6 +533,10 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:repoState',
   'git:continueOperation',
   'git:abortOperation',
+  // info 冲突阶段读取/标记已解决与初始化仓库
+  'git:mergeStages',
+  'git:markResolved',
+  'git:initializeRepository',
   // info 标签与远端管理
   'git:listTags',
   'git:createTag',
