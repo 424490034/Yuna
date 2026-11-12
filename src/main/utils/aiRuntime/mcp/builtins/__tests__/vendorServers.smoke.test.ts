@@ -35,7 +35,7 @@ describe('内置 MCP server 冒烟（video-vision / feed-scroll）', () => {
   );
 
   it(
-    'feed-scroll server 注册 4 个裁剪版工具（无 share/watch）且 feed_history 可端到端调用',
+    'feed-scroll server 注册 6 个完整版工具（含 feed_share/feed_watch）且 feed_history 可端到端调用',
     async () => {
       const { createFeedScrollServer } = await import('../feedScroll/index');
       const server = createFeedScrollServer();
@@ -45,7 +45,9 @@ describe('内置 MCP server 冒烟（video-vision / feed-scroll）', () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      expect(names).toEqual(['feed_history', 'feed_read', 'feed_scroll', 'grab_image'].sort());
+      expect(names).toEqual(
+        ['feed_history', 'feed_read', 'feed_scroll', 'feed_share', 'feed_watch', 'grab_image'].sort(),
+      );
 
       // info history 读取空账本（测试环境 userData 隔离）应正常返回文本
       const result = await client.callTool({ name: 'feed_history', arguments: {} });

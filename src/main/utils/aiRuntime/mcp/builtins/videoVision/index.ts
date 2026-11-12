@@ -7,14 +7,56 @@
 // info 本文件为薄包装：dsh 工具调用面适配为 MCP server 工具（zod schema + InMemory transport）
 // info 图片经 MCP content 返回（base64 image part），文本索引经 text part 返回
 
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { aiLogger } from '../../../../logger';
 import { resolveFfmpegRuntime } from '../../../../node/ffmpegResolver';
+import { OCR_BATCH_SCRIPT } from './ocrScript';
 
 // info vendor 核心入口（原生 ESM JS；动态 import 保持 builtins 惰性加载约定）
 const importVendor = (): Promise<typeof import('./vendor/index.js')> =>
   import('./vendor/index.js') as Promise<typeof import('./vendor/index.js')>;
+
+// info Windows OCR 脚本只写一次：显式 DSH_OCR_SCRIPT 优先，否则把内嵌脚本落到临时目录
+let ocrScriptReady: Promise<void> | null = null;
+
+/** 落盘内嵌的 ocr-batch.ps1（asar 内脚本无法被 PowerShell 直接执行） */
+async function installOcrScript(): Promise<void> {
+  if (process.env.DSH_OCR_SCRIPT) {
+    return;
+  }
+  const dir = path.join(os.tmpdir(), 'yuna-video-vision');
+  const file = path.join(dir, 'ocr-batch.ps1');
+  try {
+    const current = await readFile(file, 'utf8');
+    if (current === OCR_BATCH_SCRIPT) {
+      process.env.DSH_OCR_SCRIPT = file;
+      return;
+    }
+  } catch {
+    // info 脚本不存在或不可读：走下面的重写流程
+  }
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, OCR_BATCH_SCRIPT, 'utf8');
+  process.env.DSH_OCR_SCRIPT = file;
+}
+
+/** 确保 DSH_OCR_SCRIPT 在 vendor 加载前就绪（非 Windows 直接跳过） */
+function ensureOcrScript(): Promise<void> {
+  if (process.platform !== 'win32') {
+    return Promise.resolve();
+  }
+  if (!ocrScriptReady) {
+    // info 脚本落盘失败不阻断非 OCR 工具，vendor 会在 video_read 时给出明确原因
+    ocrScriptReady = installOcrScript().catch((error) => {
+      aiLogger.warn(`[VideoVision] Windows OCR 脚本落盘失败：${String(error?.message ?? error)}`);
+    });
+  }
+  return ocrScriptReady;
+}
 
 // info ffmpeg/ffprobe 统一由 ffmpegResolver 解析（环境变量 -> Filee 转换内核 -> 历史内置 -> 系统 PATH）
 // info 仅在 vendor 自身发现链落空时作为兜底注入
@@ -49,7 +91,7 @@ function makeVendorAttachments(collector: VendorImage[]): {
  */
 export function createVideoVisionServer(): McpServer {
   const server = new McpServer(
-    { name: 'video-vision', version: '1.4.3' },
+    { name: 'video-vision', version: '1.4.5' },
     { capabilities: { tools: {} } },
   );
 
@@ -58,6 +100,8 @@ export function createVideoVisionServer(): McpServer {
     tool: 'storyboard' | 'zoom' | 'read' | 'outline' | 'probe',
     args: Record<string, unknown>,
   ): Promise<ReturnType<typeof toMcpResult>> => {
+    // info OCR 脚本先落盘，vendor 的 ocr.js 在模块加载期读取 DSH_OCR_SCRIPT
+    await ensureOcrScript();
     const vendor = await importVendor();
     // info 二进制兜底：vendor 发现链（env → PATH → 系统目录）优先，落空时注入解析器结果
     const runtime = resolveFfmpegRuntime();
@@ -96,18 +140,18 @@ export function createVideoVisionServer(): McpServer {
       }
       result = await spec.execute(args, {});
     }
-    return toMcpResult(result);
+    return toMcpResult(result, images);
   };
 
-  // info vendor 结果 → MCP content（图片 base64 + 文本）
-  function toMcpResult(result: VendorToolResult): {
+  // info vendor 结果 → MCP content（收集到的图片 base64 + 文本）
+  function toMcpResult(result: VendorToolResult, images: VendorImage[]): {
     content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
     isError?: boolean;
   } {
     const content: Array<
       { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
     > = [];
-    for (const image of result.images ?? []) {
+    for (const image of images) {
       content.push({
         type: 'image',
         data: Buffer.from(image.data).toString('base64'),
