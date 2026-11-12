@@ -58,6 +58,7 @@ import restartEngine from '../../server/aria2/config/restartEngine';
 
 // 下载中心监控接口
 import queryActivity from '../../server/aria2/activity/query';
+import queryTaskActivity from '../../server/aria2/activity/task';
 import clearActivity from '../../server/aria2/activity/clear';
 import queryTransferStats from '../../server/aria2/activity/transfer';
 import queryNotifications from '../../server/aria2/notification/list';
@@ -70,8 +71,10 @@ import getTrackerState from '../../server/aria2/tracker/getState';
 import syncTrackers from '../../server/aria2/tracker/sync';
 import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
 import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
+import probeTrackers from '../../server/aria2/tracker/probe';
 import getNatStatus from '../../server/aria2/nat/getStatus';
 import refreshNatMapping from '../../server/aria2/nat/refresh';
+import getNatExternalAddress from '../../server/aria2/nat/externalIp';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
 
@@ -377,6 +380,9 @@ export const aria2Router = {
   /** 查询下载活动数据 */
   [NodeIPCServerUrl.Aria2QueryActivity]: queryActivity,
 
+  /** 查询单任务速度采样 */
+  [NodeIPCServerUrl.Aria2QueryTaskActivity]: queryTaskActivity,
+
   /** 清空下载活动数据 */
   [NodeIPCServerUrl.Aria2ClearActivity]: clearActivity,
 
@@ -416,11 +422,17 @@ export const aria2Router = {
   /** 保存 Tracker 黑名单 */
   [NodeIPCServerUrl.Aria2SaveTrackerBlacklist]: saveTrackerBlacklist,
 
+  /** 探测 Tracker 健康状态 */
+  [NodeIPCServerUrl.Aria2ProbeTrackers]: probeTrackers,
+
   /** 获取NAT状态 */
   [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,
 
   /** 刷新NAT映射 */
   [NodeIPCServerUrl.Aria2RefreshNatMapping]: refreshNatMapping,
+
+  /** 检测 NAT 外网地址 */
+  [NodeIPCServerUrl.Aria2GetNatExternalAddress]: getNatExternalAddress,
 
   /** 批量删除任务与文件 */
   [NodeIPCServerUrl.Aria2BatchDeleteFiles]: batchDeleteFiles,

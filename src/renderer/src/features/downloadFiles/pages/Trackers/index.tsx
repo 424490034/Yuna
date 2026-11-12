@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Activity, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { Toolbar, ToolbarGroup, ToolbarSearch, ToolbarButton } from '../../components/Shell/Toolbar';
 import { DownloaderButton } from '../../components/ui/Button';
@@ -13,11 +13,13 @@ import { DownloaderTheme } from '../../styles/tokens';
 import {
   useGetEffectiveTrackers,
   useGetTrackerSources,
+  useProbeTrackers,
   useSaveTrackerBlacklist,
   useSaveTrackerSources,
   useSyncTrackers,
 } from '../../../../apis/aria2/tracker';
 import { useMessage } from '../../../../hooks/useMessage';
+import type { TrackerProbeResult } from '../../../../../../main/utils/aria2/utils/trackerProbe';
 
 /** 页内容器 */
 const Content = styled.div`
@@ -107,9 +109,19 @@ const Chips = styled.div`
 `;
 
 /** Tracker 标签 */
-const Chip = styled.span`
+const Chip = styled.span<{ $tone?: 'ok' | 'bad' }>`
   padding: 2px 6px;
   border-radius: 4px;
+  border: 1px solid
+    ${(props) => {
+      if (props.$tone === 'ok') {
+        return 'color-mix(in srgb, var(--dl-focus-ring) 55%, transparent)';
+      }
+      if (props.$tone === 'bad') {
+        return 'color-mix(in srgb, var(--dl-destructive) 45%, transparent)';
+      }
+      return 'transparent';
+    }};
   background: var(--dl-muted);
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.micro};
@@ -160,12 +172,14 @@ export const TrackersPage: React.FC = () => {
   const [, saveSources] = useSaveTrackerSources();
   const [, syncTrackers] = useSyncTrackers();
   const [, saveBlacklist] = useSaveTrackerBlacklist();
+  const [probeResult, probeTrackers] = useProbeTrackers();
   const [search, setSearch] = useState('');
   const [newSource, setNewSource] = useState('');
   const [blacklistText, setBlacklistText] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingBlacklist, setSavingBlacklist] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [probing, setProbing] = useState(false);
 
   // 同步黑名单文本
   useEffect(() => {
@@ -203,6 +217,45 @@ export const TrackersPage: React.FC = () => {
     );
     return map;
   }, [state?.results]);
+
+  // 健康探测结果映射
+  const probeMap = useMemo(() => {
+    const map = new Map<string, TrackerProbeResult>();
+    (probeResult.data?.results ?? []).forEach((item) => {
+      map.set(item.url, item);
+    });
+    return map;
+  }, [probeResult.data?.results]);
+
+  // 可达 Tracker 数量
+  const reachableCount = useMemo(
+    () => [...probeMap.values()].filter((item) => item.reachable).length,
+    [probeMap],
+  );
+
+  // 探测有效 Tracker
+  const handleProbe = useCallback(async () => {
+    const trackers = effectiveResult.data?.trackers ?? [];
+    if (trackers.length === 0) {
+      message.error('暂无有效 Tracker，请先同步');
+      return;
+    }
+    setProbing(true);
+    try {
+      const result = await probeTrackers({
+        data: { trackers: trackers.slice(0, 60) },
+      });
+      const reachable =
+        result.data?.results.filter((item) => item.reachable).length ?? 0;
+      message.success(
+        `检测完成：${reachable} / ${result.data?.results.length ?? 0} 个可达`,
+      );
+    } catch (err) {
+      message.error((err as Error).message || 'Tracker 检测失败');
+    } finally {
+      setProbing(false);
+    }
+  }, [effectiveResult.data?.trackers, message, probeTrackers]);
 
   // 过滤来源
   const filtered = useMemo(() => {
@@ -283,8 +336,14 @@ export const TrackersPage: React.FC = () => {
             <ToolbarButton
               label={syncing ? '同步中' : '立即同步'}
               icon={syncing ? <Spinner $size={14} /> : <RefreshCw />}
-              disabled={syncing}
+              disabled={syncing || probing}
               onClick={handleSync}
+            />
+            <ToolbarButton
+              label={probing ? '检测中' : '健康检测'}
+              icon={probing ? <Spinner $size={14} /> : <Activity />}
+              disabled={probing || syncing}
+              onClick={handleProbe}
             />
           </ToolbarGroup>
           <ToolbarSearch
@@ -380,11 +439,32 @@ export const TrackersPage: React.FC = () => {
         <DetailSection>
           <SectionTitle>
             有效 Tracker（{effectiveResult.data?.trackers.length ?? 0}）
+            {probeMap.size > 0
+              ? ` · 可达 ${reachableCount} / ${probeMap.size}`
+              : ''}
           </SectionTitle>
           <Chips>
-            {(effectiveResult.data?.trackers ?? []).slice(0, 120).map((tracker) => (
-              <Chip key={tracker}>{tracker}</Chip>
-            ))}
+            {(effectiveResult.data?.trackers ?? []).slice(0, 120).map((tracker) => {
+              const probe = probeMap.get(tracker);
+              return (
+                <Chip
+                  key={tracker}
+                  $tone={
+                    probe ? (probe.reachable ? 'ok' : 'bad') : undefined
+                  }
+                  title={
+                    probe
+                      ? `${probe.reachable ? '可达' : '不可达'} · ${
+                          probe.latencyMs
+                        } ms${probe.error ? ` · ${probe.error}` : ''}`
+                      : '点击“健康检测”查看可达性'
+                  }
+                >
+                  {tracker}
+                  {probe ? ` · ${probe.latencyMs}ms` : ''}
+                </Chip>
+              );
+            })}
             {(effectiveResult.data?.trackers.length ?? 0) === 0 ? (
               <span>暂无生效 Tracker，请先同步</span>
             ) : null}

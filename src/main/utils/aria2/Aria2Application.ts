@@ -15,6 +15,7 @@ import { isEmpty } from 'lodash';
 import EnergyManager from './core/EnergyManager';
 import ProtocolManager from './core/ProtocolManager';
 import SystemProxyDetector from './core/SystemProxyDetector';
+import Socks5Bridge, { isSocks5ProxyUrl } from './core/Socks5Bridge';
 import {
   fetchBtTrackerSourceResults,
   convertTrackerDataToComma,
@@ -81,6 +82,8 @@ class Aria2ApplicationClass {
   trackerSyncTimer: NodeJS.Timeout | undefined;
   /** 系统代理检测器 */
   proxyDetector: SystemProxyDetector | undefined;
+  /** SOCKS5 本地代理桥接 */
+  socksBridge: Socks5Bridge | undefined;
   /** 系统代理监控定时器 */
   proxyMonitorTimer: NodeJS.Timeout | undefined;
   /** RPC客户端是否可用 */
@@ -140,6 +143,9 @@ class Aria2ApplicationClass {
 
     // 步骤2.6：在引擎启动前自动检测系统代理，确保all-proxy参数生效
     await this.autoDetectAndApplyProxy();
+
+    // 步骤2.6.1：手动代理包含 SOCKS5 时启动本地 HTTP 桥接
+    await this.applyManualProxyBridge();
 
     // 步骤2.7：监听代理相关配置变更，实现即时响应
     this.watchProxyConfigChange();
@@ -709,7 +715,7 @@ class Aria2ApplicationClass {
    * 使用Promise.allSettled确保所有停止操作都能完成，即使某些操作失败
    */
   async stopAllSettled() {
-    await Promise.allSettled(this.stop());
+    await Promise.allSettled([...this.stop(), this.stopSocksBridge()]);
   }
 
   /**
@@ -840,9 +846,16 @@ class Aria2ApplicationClass {
       });
       // 保存到配置管理器
       this.configManager?.setSystemConfig<SystemConfig>(system as SystemConfig);
+      // SOCKS5 代理转换为本地 HTTP 桥接后再下发引擎
+      const engineOptions = { ...system };
+      if (typeof engineOptions['all-proxy'] === 'string') {
+        engineOptions['all-proxy'] = await this.resolveProxyUrlForEngine(
+          engineOptions['all-proxy'],
+        );
+      }
       // 通过RPC客户端更新Aria2引擎的全局选项
       try {
-        await this.engineClient?.changeGlobalOption(system);
+        await this.engineClient?.changeGlobalOption(engineOptions);
       } catch (err: unknown) {
         aria2Logger.warn(
           '[Yuna-Aria2] runtime update system config failed:',
@@ -1008,8 +1021,21 @@ class Aria2ApplicationClass {
       error: '',
     });
 
+    let fetchProxy = proxy;
+    if (
+      proxy.enable &&
+      proxy.server &&
+      proxy.scope.includes(PROXY_SCOPES.UPDATE_TRACKERS) &&
+      isSocks5ProxyUrl(proxy.server)
+    ) {
+      fetchProxy = {
+        ...proxy,
+        server: await this.resolveProxyUrlForEngine(proxy.server),
+      };
+    }
+
     try {
-      const results = await fetchBtTrackerSourceResults(sources, proxy);
+      const results = await fetchBtTrackerSourceResults(sources, fetchProxy);
       const trackerList = results
         .filter((item) => item.success)
         .flatMap((item) => item.text.split(/\r?\n/g))
@@ -1264,8 +1290,9 @@ class Aria2ApplicationClass {
           proxyConfig,
         );
         if (proxyConfig?.enable && proxyConfig?.server) {
-          // 用户启用了手动代理，停止自动检测监控
+          // 用户启用了手动代理，停止自动检测监控并应用 SOCKS5 桥接
           this.stopProxyMonitor();
+          await this.applyManualProxyBridge();
         } else if (
           !proxyConfig?.enable &&
           this.configManager?.getUserConfig('auto-detect-proxy', true)
@@ -1273,9 +1300,92 @@ class Aria2ApplicationClass {
           // 用户关闭了手动代理且自动检测开启，恢复自动检测监控
           await this.autoDetectAndApplyProxy();
           this.startProxyMonitor();
+        } else if (!proxyConfig?.enable) {
+          // 自动检测关闭时清除手动代理残留
+          await this.stopSocksBridge();
+          this.configManager?.setSystemConfig('all-proxy', '');
+          try {
+            await this.engineClient?.changeGlobalOption({ 'all-proxy': '' });
+          } catch (err) {
+            aria2Logger.warn(
+              '[Yuna-Aria2] clear manual proxy failed:',
+              (err as { message?: string }).message,
+            );
+          }
         }
       },
     );
+  }
+
+  /**
+   * 将代理地址转换为引擎可用地址
+   * SOCKS5 地址自动启动本地 HTTP 桥接，其余地址原样返回
+   * @param proxyUrl 代理地址
+   * @returns 引擎可用的代理地址
+   */
+  async resolveProxyUrlForEngine(proxyUrl: string): Promise<string> {
+    const value = proxyUrl.trim();
+    if (!value) {
+      await this.stopSocksBridge();
+      return '';
+    }
+    if (!isSocks5ProxyUrl(value)) {
+      await this.stopSocksBridge();
+      return value;
+    }
+    if (!this.socksBridge) {
+      this.socksBridge = new Socks5Bridge();
+    }
+    return this.socksBridge.start(value);
+  }
+
+  /**
+   * 停止 SOCKS5 本地桥接
+   */
+  async stopSocksBridge(): Promise<void> {
+    const bridge = this.socksBridge;
+    this.socksBridge = undefined;
+    await bridge?.stop();
+  }
+
+  /**
+   * 应用手动代理配置
+   * 包含 SOCKS5 时将其转换为本地 HTTP 代理地址，并在运行时同步引擎
+   */
+  async applyManualProxyBridge(): Promise<void> {
+    if (!this.configManager) {
+      return;
+    }
+    const proxy = this.configManager.getUserConfig('proxy', {
+      enable: false,
+      server: '',
+      bypass: '',
+      scope: [],
+    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
+
+    if (
+      !proxy.enable ||
+      !proxy.server ||
+      !proxy.scope.includes(PROXY_SCOPES.DOWNLOAD)
+    ) {
+      return;
+    }
+
+    const effective = await this.resolveProxyUrlForEngine(proxy.server);
+    this.configManager.setSystemConfig('all-proxy', effective);
+    this.configManager.setSystemConfig('no-proxy', proxy.bypass);
+
+    try {
+      await this.engineClient?.changeGlobalOption({
+        'all-proxy': effective,
+        'no-proxy': proxy.bypass,
+      });
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply manual proxy bridge failed:',
+        (err as { message?: string }).message,
+      );
+    }
   }
 
   /**
@@ -1328,6 +1438,7 @@ class Aria2ApplicationClass {
       aria2Logger.info(
         '[Yuna-Aria2] no system proxy detected, clear all-proxy',
       );
+      await this.stopSocksBridge();
       this.configManager.setSystemConfig('all-proxy', '');
       return;
     }
@@ -1336,7 +1447,8 @@ class Aria2ApplicationClass {
       '[Yuna-Aria2] auto-detected system proxy:',
       proxyInfo.proxyUrl,
     );
-    this.configManager.setSystemConfig('all-proxy', proxyInfo.proxyUrl);
+    const effective = await this.resolveProxyUrlForEngine(proxyInfo.proxyUrl);
+    this.configManager.setSystemConfig('all-proxy', effective);
   }
 
   /**
@@ -1437,18 +1549,19 @@ class Aria2ApplicationClass {
       currentProxyUrl,
     );
 
-    // 更新系统配置
+    // 更新系统配置，SOCKS5 地址转换为本地 HTTP 桥接
     const newProxyUrl = currentProxyUrl || '';
-    this.configManager.setSystemConfig('all-proxy', newProxyUrl);
+    const effectiveProxyUrl = await this.resolveProxyUrlForEngine(newProxyUrl);
+    this.configManager.setSystemConfig('all-proxy', effectiveProxyUrl);
 
     // 通过RPC动态更新Aria2引擎的全局代理选项
     try {
       await this.engineClient?.changeGlobalOption({
-        'all-proxy': newProxyUrl,
+        'all-proxy': effectiveProxyUrl,
       });
       aria2Logger.info(
         '[Yuna-Aria2] aria2 engine proxy updated to:',
-        newProxyUrl || '(no proxy)',
+        effectiveProxyUrl || '(no proxy)',
       );
     } catch (err) {
       aria2Logger.warn(

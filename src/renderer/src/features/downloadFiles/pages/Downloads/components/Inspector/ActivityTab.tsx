@@ -1,9 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
+import { useQueryTaskActivity } from '../../../../../../apis/aria2/downloader';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { formatBytes, formatSpeed, formatTaskTime } from '../../utils';
-import type { Aria2ActivityEvent } from '../../../../../../../../main/utils/aria2/types/monitor';
+import type {
+  Aria2ActivityEvent,
+  Aria2TaskSpeedSample,
+} from '../../../../../../../../main/utils/aria2/types/monitor';
 
 /** 图表容器 */
 const Chart = styled.div`
@@ -72,7 +75,7 @@ export interface ActivityTabProps {
 
 /**
  * 检查器活动页
- * 展示任务事件与最近全局速度曲线
+ * 展示任务事件与当前任务速度曲线
  * @param props 活动属性
  * @returns 活动页元素
  */
@@ -80,11 +83,44 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
   gid,
   events,
 }: ActivityTabProps) => {
-  const [activityResult] = useQueryActivity({ sampleLimit: 120 });
-  const samples = useMemo(
-    () => activityResult.data?.samples ?? [],
-    [activityResult.data?.samples],
-  );
+  const [, fetchTaskActivity] = useQueryTaskActivity();
+  const [samples, setSamples] = useState<Aria2TaskSpeedSample[]>([]);
+
+  // 定时刷新单任务速度采样
+  useEffect(() => {
+    if (!gid) {
+      setSamples([]);
+      return;
+    }
+
+    let active = true;
+    /** 拉取当前任务采样 */
+    const loadSamples = async () => {
+      try {
+        const result = await fetchTaskActivity({
+          data: { gid, limit: 120 },
+        });
+        if (active) {
+          setSamples(result.data?.samples ?? []);
+        }
+      } catch {
+        if (active) {
+          setSamples([]);
+        }
+      }
+    };
+
+    void loadSamples();
+    const timer = setInterval(() => {
+      void loadSamples();
+    }, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [fetchTaskActivity, gid]);
+
   const gidEvents = useMemo(
     () => events.filter((event) => event.gid === gid),
     [events, gid],
@@ -139,7 +175,7 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
         )}
       </Timeline>
       <Summary>
-        <span>全局速度采样 {samples.length} 个</span>
+        <span>任务速度采样 {samples.length} 个</span>
         <span>
           ↓ {formatSpeed(latest?.downloadSpeed ?? 0)} · ↑{' '}
           {formatSpeed(latest?.uploadSpeed ?? 0)}

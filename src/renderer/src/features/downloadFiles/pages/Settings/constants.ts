@@ -238,7 +238,7 @@ export const SETTING_CARDS: SettingCardDef[] = [
       {
         title: '代理',
         fields: [
-          { key: 'all-proxy', readKey: 'allProxy', label: '全局代理地址', type: 'text', source: 'system' },
+          { key: 'all-proxy', readKey: 'allProxy', label: '全局代理地址', desc: '支持 http:// 与 socks5://，SOCKS5 会自动转换为本地 HTTP 桥接', type: 'text', source: 'system' },
           { key: 'all-proxy-user', readKey: 'allProxyUser', label: '全局代理用户名', type: 'text', source: 'system' },
           { key: 'all-proxy-passwd', readKey: 'allProxyPasswd', label: '全局代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'text', source: 'system' },
           { key: 'http-proxy', readKey: 'httpProxy', label: 'HTTP 代理', type: 'text', source: 'system' },

@@ -48,6 +48,22 @@ export interface Aria2MonitorTask {
 }
 
 /**
+ * 单任务速度采样点
+ */
+export interface Aria2TaskSpeedSample {
+  /** 采样时间戳（毫秒） */
+  createTime: number;
+  /** 下载速度（字节/秒） */
+  downloadSpeed: number;
+  /** 上传速度（字节/秒） */
+  uploadSpeed: number;
+  /** 已完成字节数 */
+  completedLength: number;
+  /** 文件总字节数 */
+  totalLength: number;
+}
+
+/**
  * 全局速度采样点
  */
 export interface Aria2SpeedSample {
@@ -242,6 +258,22 @@ export interface Aria2TrackerSyncState {
   /** 逐源结果 */
   results: Aria2TrackerSourceResult[];
   /** 最近一次错误 */
+  error: string;
+}
+
+/**
+ * NAT 外网地址探测结果
+ */
+export interface Aria2ExternalAddressResult {
+  /** 外网 IP */
+  ip: string;
+  /** 外网端口 */
+  port: number;
+  /** 使用的 STUN 服务 */
+  server: string;
+  /** 探测耗时（毫秒） */
+  elapsedMs: number;
+  /** 错误信息 */
   error: string;
 }
 

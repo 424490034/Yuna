@@ -118,9 +118,18 @@ export default async function changeGlobalOptions({
     );
   });
 
+  // SOCKS5 代理转换为本地 HTTP 桥接后再下发引擎
+  const engineOptions = { ...options };
+  if (typeof engineOptions['all-proxy'] === 'string') {
+    engineOptions['all-proxy'] =
+      await Aria2Application.resolveProxyUrlForEngine(
+        engineOptions['all-proxy'],
+      );
+  }
+
   // 更改全局配置选项
   const result =
-    await Aria2Application.engineClient.changeGlobalOption(options);
+    await Aria2Application.engineClient.changeGlobalOption(engineOptions);
 
   if (Object.keys(persistSystemUpdates).length > 0) {
     Aria2Application.configManager.setSystemConfig(

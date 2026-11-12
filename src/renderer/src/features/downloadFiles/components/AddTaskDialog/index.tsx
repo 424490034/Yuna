@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, Input, Modal } from 'antd';
 import styled from 'styled-components';
-import { FileDown, X } from 'lucide-react';
+import { FileDown, Trash2, X } from 'lucide-react';
 import { useWindowWrapperConfigContext } from '../../../../providers/windowWrapperConfig';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { DownloaderTabs } from '../ui/Tabs';
@@ -131,6 +131,62 @@ const HiddenInput = styled.input`
   display: none;
 `;
 
+/** 种子列表 */
+const TorrentList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+/** 种子条目 */
+const TorrentEntryCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+/** 种子条目头部 */
+const TorrentEntryHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`;
+
+/** 种子文件名 */
+const TorrentEntryName = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+`;
+
+/** 移除种子按钮 */
+const RemoveTorrentButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-destructive);
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--dl-destructive) 10%, transparent);
+  }
+
+  & > svg {
+    width: 14px;
+    height: 14px;
+  }
+`;
+
 /** 表单字段 */
 const Field = styled.div`
   display: flex;
@@ -163,6 +219,20 @@ interface AddTaskFormValues {
   seedRatio?: number;
 }
 
+/** 种子条目 */
+interface TorrentEntry {
+  /** 唯一标识 */
+  key: string;
+  /** 文件名 */
+  name: string;
+  /** Base64 数据 */
+  base64: string;
+  /** 种子元数据 */
+  metadata: TorrentMetadata | null;
+  /** 选中文件索引 */
+  selected: number[];
+}
+
 /** URL 校验 */
 const isValidUrl = (value: string) =>
   /^(https?|ftp):\/\/\S+/i.test(value) || /^magnet:\?/i.test(value);
@@ -179,9 +249,7 @@ export const AddTaskDialog: React.FC = () => {
   const [form] = Form.useForm<AddTaskFormValues>();
   const [tab, setTab] = useState<'links' | 'torrent'>('links');
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [torrentFile, setTorrentFile] = useState<{ name: string; base64: string } | null>(null);
-  const [torrentMetadata, setTorrentMetadata] = useState<TorrentMetadata | null>(null);
-  const [selectedFiles, setSelectedFiles] = useState<number[]>([]);
+  const [torrentEntries, setTorrentEntries] = useState<TorrentEntry[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [configResult] = useLoadConfig();
   const [, addUri] = useAddUriTask({ uris: [] });
@@ -241,9 +309,7 @@ export const AddTaskDialog: React.FC = () => {
   // 重置表单状态
   const resetForm = useCallback(() => {
     form.resetFields();
-    setTorrentFile(null);
-    setTorrentMetadata(null);
-    setSelectedFiles([]);
+    setTorrentEntries([]);
     setTab('links');
     setAdvancedOpen(false);
   }, [form]);
@@ -254,51 +320,88 @@ export const AddTaskDialog: React.FC = () => {
     closeAddTask();
   }, [closeAddTask, resetForm]);
 
-  // 读取种子文件
-  const processTorrentFile = useCallback(
-    (file: File) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const result = String(reader.result ?? '');
-        const base64 = result.replace(/^data:[^;]+;base64,/, '');
-        setTorrentFile({ name: file.name, base64 });
-        setTorrentMetadata(null);
-        setSelectedFiles([]);
-        try {
-          const parsed = await parseTorrent({ data: { torrent: base64 } });
-          if (!parsed.data) {
-            throw new Error('种子文件解析失败');
-          }
-          setTorrentMetadata(parsed.data);
-          setSelectedFiles(parsed.data.files.map((item) => item.index));
-        } catch (err) {
-          message.error((err as Error).message || '种子文件解析失败');
+  // 读取文件为 Base64
+  const readFileBase64 = useCallback(
+    (file: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result ?? '');
+          resolve(result.replace(/^data:[^;]+;base64,/, ''));
+        };
+        reader.onerror = () => reject(new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      }),
+    [],
+  );
+
+  // 构建单个种子条目
+  const buildTorrentEntry = useCallback(
+    async (file: File): Promise<TorrentEntry | null> => {
+      try {
+        const base64 = await readFileBase64(file);
+        const parsed = await parseTorrent({ data: { torrent: base64 } });
+        if (!parsed.data) {
+          throw new Error('种子元数据解析失败');
         }
-      };
-      reader.readAsDataURL(file);
+        return {
+          key: crypto.randomUUID(),
+          name: file.name,
+          base64,
+          metadata: parsed.data,
+          selected: parsed.data.files.map((item) => item.index),
+        };
+      } catch (err) {
+        message.error(`${file.name}：${(err as Error).message || '解析失败'}`);
+        return null;
+      }
     },
-    [message, parseTorrent],
+    [message, parseTorrent, readFileBase64],
+  );
+
+  // 读取多个种子文件
+  const processTorrentFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) {
+        return;
+      }
+      setTab('torrent');
+      const entries = await Promise.all(files.map(buildTorrentEntry));
+      const validEntries = entries.filter(
+        (entry): entry is TorrentEntry => entry !== null,
+      );
+      if (validEntries.length > 0) {
+        setTorrentEntries((previous) => [...previous, ...validEntries]);
+      }
+    },
+    [buildTorrentEntry],
   );
 
   // 文件选择
   const handleFileChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (file) {
-        processTorrentFile(file);
+      const files = Array.from(event.target.files ?? []).filter((file) =>
+        file.name.toLowerCase().endsWith('.torrent'),
+      );
+      event.target.value = '';
+      if (files.length === 0) {
+        message.error('请选择 .torrent 文件');
+        return;
       }
+      void processTorrentFiles(files);
     },
-    [processTorrentFile],
+    [message, processTorrentFiles],
   );
 
   // 拖拽链接或种子文件
   const handleDrop = useCallback(
     (event: React.DragEvent) => {
       event.preventDefault();
-      const file = event.dataTransfer.files?.[0];
-      if (file && file.name.toLowerCase().endsWith('.torrent')) {
-        setTab('torrent');
-        processTorrentFile(file);
+      const files = Array.from(event.dataTransfer.files ?? []).filter((file) =>
+        file.name.toLowerCase().endsWith('.torrent'),
+      );
+      if (files.length > 0) {
+        void processTorrentFiles(files);
         return;
       }
       const text = event.dataTransfer.getData('text/plain').trim();
@@ -307,8 +410,27 @@ export const AddTaskDialog: React.FC = () => {
         form.setFieldsValue({ urls: text });
       }
     },
-    [form, processTorrentFile],
+    [form, processTorrentFiles],
   );
+
+  // 更新种子条目选中文件
+  const updateTorrentSelection = useCallback(
+    (key: string, selected: number[]) => {
+      setTorrentEntries((previous) =>
+        previous.map((entry) =>
+          entry.key === key ? { ...entry, selected } : entry,
+        ),
+      );
+    },
+    [],
+  );
+
+  // 移除种子条目
+  const removeTorrentEntry = useCallback((key: string) => {
+    setTorrentEntries((previous) =>
+      previous.filter((entry) => entry.key !== key),
+    );
+  }, []);
 
   // 打开时读取剪贴板链接
   useEffect(() => {
@@ -407,55 +529,126 @@ export const AddTaskDialog: React.FC = () => {
     }
 
     const magnet = values.magnet?.trim() ?? '';
-    if (!torrentFile && !magnet) {
+    if (torrentEntries.length === 0 && !magnet) {
       message.error('请选择种子文件或输入磁力链接');
       return;
     }
 
-    if (torrentFile && selectedFiles.length === 0) {
-      message.error('请至少选择一个要下载的文件');
-      return;
-    }
-    if (
-      torrentMetadata?.infoHash &&
-      activeHashes.has(torrentMetadata.infoHash)
-    ) {
-      message.warning('该种子任务已在下载队列中，请勿重复添加');
+    const emptySelection = torrentEntries.find(
+      (entry) => entry.metadata && entry.selected.length === 0,
+    );
+    if (emptySelection) {
+      message.error(`请为 ${emptySelection.name} 至少选择一个文件`);
       return;
     }
 
-    const options: Record<string, string> = {};
-    if (values.dir) options.dir = values.dir;
+    // 批量添加前去重，包含队列中已有任务与本批次重复种子
+    const seenHashes = new Set<string>();
+    const duplicate = torrentEntries.find((entry) => {
+      const infoHash = entry.metadata?.infoHash;
+      if (!infoHash) {
+        return false;
+      }
+      if (activeHashes.has(infoHash) || seenHashes.has(infoHash)) {
+        return true;
+      }
+      seenHashes.add(infoHash);
+      return false;
+    });
+    if (duplicate) {
+      message.warning(`种子 ${duplicate.name} 已在下载队列中，请勿重复添加`);
+      return;
+    }
+
+    const baseOptions: Record<string, string> = {};
+    if (values.dir) baseOptions.dir = values.dir;
     if (values.maxDownloadLimit) {
-      options['max-download-limit'] = String(values.maxDownloadLimit);
+      baseOptions['max-download-limit'] = String(values.maxDownloadLimit);
     }
     if (values.maxUploadLimit) {
-      options['max-upload-limit'] = String(values.maxUploadLimit);
+      baseOptions['max-upload-limit'] = String(values.maxUploadLimit);
     }
     if (values.seedRatio !== undefined && values.seedRatio !== null) {
-      options['seed-ratio'] = String(values.seedRatio);
+      baseOptions['seed-ratio'] = String(values.seedRatio);
     }
-    if (
-      torrentMetadata &&
-      selectedFiles.length > 0 &&
-      selectedFiles.length < torrentMetadata.files.length
-    ) {
-      options['select-file'] = selectedFiles.join(',');
-    }
+
+    // 添加单个种子并返回结果
+    const addEntry = async (
+      entry: TorrentEntry,
+    ): Promise<{ ok: boolean; name: string; error: string }> => {
+      const options = { ...baseOptions };
+      if (
+        entry.metadata &&
+        entry.selected.length > 0 &&
+        entry.selected.length < entry.metadata.files.length
+      ) {
+        options['select-file'] = entry.selected.join(',');
+      }
+      try {
+        const result = await addTorrent({
+          data: {
+            torrent: entry.base64,
+            options,
+          },
+        });
+        return {
+          ok: Boolean(result.data && result.data.length > 0),
+          name: entry.name,
+          error: '',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          name: entry.name,
+          error: (err as Error).message || '任务创建失败',
+        };
+      }
+    };
 
     setSubmitting(true);
     try {
-      const result = await addTorrent({
-        data: {
-          torrent: torrentFile?.base64 ?? magnet,
-          uris: toLines(values.extraUris),
-          options,
-        },
-      });
-      if (!result.data || result.data.length === 0) {
-        throw new Error('任务创建失败');
+      const results = await Promise.all(torrentEntries.map(addEntry));
+      const failures = results.filter((item) => !item.ok);
+      let successCount = results.length - failures.length;
+
+      if (magnet) {
+        try {
+          const result = await addTorrent({
+            data: {
+              torrent: magnet,
+              uris: toLines(values.extraUris),
+              options: baseOptions,
+            },
+          });
+          if (result.data && result.data.length > 0) {
+            successCount += 1;
+          } else {
+            failures.push({
+              ok: false,
+              name: '磁力链接',
+              error: '任务创建失败',
+            });
+          }
+        } catch (err) {
+          failures.push({
+            ok: false,
+            name: '磁力链接',
+            error: (err as Error).message || '任务创建失败',
+          });
+        }
       }
-      message.success('任务已添加');
+
+      if (successCount === 0) {
+        throw new Error(failures[0]?.error || '任务创建失败');
+      }
+
+      if (failures.length > 0) {
+        message.warning(
+          `已添加 ${successCount} 个任务，${failures.length} 个失败：${failures[0].name}`,
+        );
+      } else {
+        message.success(`已添加 ${successCount} 个任务`);
+      }
       handleClose();
       navigate('downloads');
     } catch (err) {
@@ -472,11 +665,9 @@ export const AddTaskDialog: React.FC = () => {
     form,
     message,
     navigate,
-    selectedFiles,
     tab,
     toLines,
-    torrentFile,
-    torrentMetadata,
+    torrentEntries,
   ]);
 
   return (
@@ -539,20 +730,46 @@ export const AddTaskDialog: React.FC = () => {
                 <FieldLabel>种子文件</FieldLabel>
                 <FilePicker>
                   <FileDown />
-                  {torrentFile ? torrentFile.name : '点击选择 .torrent 文件'}
+                  {torrentEntries.length > 0
+                    ? `继续添加种子文件（已选 ${torrentEntries.length} 个）`
+                    : '点击选择 .torrent 文件，可多选'}
                   <HiddenInput
                     type="file"
                     accept=".torrent"
+                    multiple
                     onChange={handleFileChange}
                   />
                 </FilePicker>
               </Field>
-              {torrentMetadata ? (
-                <TorrentFilePanel
-                  metadata={torrentMetadata}
-                  selected={selectedFiles}
-                  onChange={setSelectedFiles}
-                />
+              {torrentEntries.length > 0 ? (
+                <TorrentList>
+                  {torrentEntries.map((entry) => (
+                    <TorrentEntryCard key={entry.key}>
+                      <TorrentEntryHead>
+                        <TorrentEntryName title={entry.name}>
+                          {entry.name}
+                        </TorrentEntryName>
+                        <RemoveTorrentButton
+                          type="button"
+                          aria-label={`移除 ${entry.name}`}
+                          onClick={() => removeTorrentEntry(entry.key)}
+                        >
+                          <Trash2 />
+                        </RemoveTorrentButton>
+                      </TorrentEntryHead>
+                      {entry.metadata ? (
+                        <TorrentFilePanel
+                          metadata={entry.metadata}
+                          selected={entry.selected}
+                          showName={false}
+                          onChange={(selected) =>
+                            updateTorrentSelection(entry.key, selected)
+                          }
+                        />
+                      ) : null}
+                    </TorrentEntryCard>
+                  ))}
+                </TorrentList>
               ) : null}
               <Form.Item name="magnet" label="磁力链接">
                 <Input placeholder="magnet:?xt=urn:btih:…" />
@@ -571,7 +788,9 @@ export const AddTaskDialog: React.FC = () => {
         </Body>
         <Footer>
           <Hint>
-            {tab === 'links' ? '支持 HTTP / HTTPS / FTP / 磁力链接' : '支持种子文件与磁力链接'}
+            {tab === 'links'
+              ? '支持 HTTP / HTTPS / FTP / 磁力链接'
+              : '支持多选种子文件与磁力链接'}
           </Hint>
           <div>
             <DownloaderButton size="sm" variant="outline" onClick={handleClose}>

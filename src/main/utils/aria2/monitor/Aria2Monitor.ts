@@ -7,6 +7,7 @@ import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
 } from '../storage/Aria2HistoryStore';
+import { appendTaskSample } from '../utils/taskSamples';
 import type {
   Aria2ActivityAction,
   Aria2MonitorEventPayload,
@@ -14,6 +15,7 @@ import type {
   Aria2MonitorTask,
   Aria2NatStatus,
   Aria2NotificationCategory,
+  Aria2TaskSpeedSample,
   Aria2NotificationSeverity,
   Aria2TaskStatus,
   Aria2TrackerSyncState,
@@ -119,6 +121,8 @@ class Aria2MonitorClass {
   }
   /** 最近任务快照 */
   private tasks: Aria2MonitorTask[] = [];
+  /** 单任务速度采样 */
+  private taskSamples = new Map<string, Aria2TaskSpeedSample[]>();
 
   /**
    * 启动监控
@@ -167,6 +171,7 @@ class Aria2MonitorClass {
     this.bootstrapTicks = 0;
     this.lastStatTime = 0;
     this.tasks = [];
+    this.taskSamples.clear();
     this.emit('task-updated', []);
     this.setEngineOnline(false, '');
   }
@@ -185,6 +190,45 @@ class Aria2MonitorClass {
    */
   getTasks() {
     return this.tasks;
+  }
+
+  /**
+   * 获取单任务速度采样
+   * @param gid 任务标识
+   * @param limit 返回数量上限
+   * @returns 速度采样
+   */
+  getTaskSamples(gid: string, limit = 180) {
+    const samples = this.taskSamples.get(gid) ?? [];
+    return samples.slice(-Math.max(1, Math.floor(limit)));
+  }
+
+  /**
+   * 记录单任务速度采样
+   * @param tasks 本轮任务快照
+   */
+  private recordTaskSamples(tasks: Aria2MonitorTask[]) {
+    const now = Date.now();
+    tasks.forEach((task) => {
+      if (
+        task.status !== 'active' &&
+        task.status !== 'waiting' &&
+        task.status !== 'paused'
+      ) {
+        return;
+      }
+      const previous = this.taskSamples.get(task.gid) ?? [];
+      this.taskSamples.set(
+        task.gid,
+        appendTaskSample(previous, {
+          createTime: now,
+          downloadSpeed: task.downloadSpeed,
+          uploadSpeed: task.uploadSpeed,
+          completedLength: task.completedLength,
+          totalLength: task.totalLength,
+        }),
+      );
+    });
   }
 
   /**
@@ -239,6 +283,7 @@ class Aria2MonitorClass {
       const rawTasks = [...rawActive, ...rawStopped];
       const tasks = rawTasks.map((task) => this.toMonitorTask(task));
       this.tasks = tasks;
+      this.recordTaskSamples(tasks);
       this.handleTaskChanges(tasks);
       this.handleStats(globalStat as RawGlobalStat | undefined);
       this.setEngineOnline(true, '');

@@ -1,19 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Activity, Gauge, RefreshCw, Router } from 'lucide-react';
+import {
+  Activity,
+  Gauge,
+  Globe2,
+  RefreshCw,
+  Router,
+  Stethoscope,
+} from 'lucide-react';
 import { useLoadConfig } from '../../../../../apis/aria2/app';
 import {
   useChangeGlobalOptions,
   useRestartEngine,
 } from '../../../../../apis/aria2/config';
 import { useMessage } from '../../../../../hooks/useMessage';
-import { useRefreshNatMapping } from '../../../../../apis/aria2/tracker';
+import {
+  useGetNatExternalAddress,
+  useRefreshNatMapping,
+} from '../../../../../apis/aria2/tracker';
+import { Spinner } from '../../../components/ui/Feedback';
 import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
 import { formatSpeed } from '../../Downloads/utils';
 import { parseConfigNumber } from '../../Settings/utils';
 import type { Aria2NatStatus } from '../../../../../../../main/utils/aria2/types/monitor';
 import { DownloaderTheme } from '../../../styles/tokens';
 import { DashboardTile, TileCaption, TileMetric } from './DashboardTile';
+import { EngineDiagnosticsDialog } from './EngineDiagnosticsDialog';
 import type { EngineDisplay } from '../hooks/useDashboardData';
 
 /** 状态点 */
@@ -158,6 +170,7 @@ export const EngineTile: React.FC<EngineTileProps> = ({ engine }: EngineTileProp
   const [config] = useLoadConfig();
   const [, restartEngine] = useRestartEngine();
   const [restarting, setRestarting] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const message = useMessage();
   const tone = engine.online ? 'ok' : engine.reason ? 'bad' : 'idle';
 
@@ -175,22 +188,30 @@ export const EngineTile: React.FC<EngineTileProps> = ({ engine }: EngineTileProp
   }, [message, restartEngine]);
 
   return (
-    <DashboardTile
-      label="引擎"
-      action={
-        <>
-          <Dot $tone={tone} />
-          <IconButton
-            type="button"
-            aria-label="重启下载引擎"
-            disabled={restarting}
-            onClick={handleRestart}
-          >
-            <RefreshCw />
-          </IconButton>
-        </>
-      }
-    >
+    <>
+      <DashboardTile
+        label="引擎"
+        action={
+          <>
+            <Dot $tone={tone} />
+            <IconButton
+              type="button"
+              aria-label="引擎诊断"
+              onClick={() => setDiagnosticsOpen(true)}
+            >
+              <Stethoscope />
+            </IconButton>
+            <IconButton
+              type="button"
+              aria-label="重启下载引擎"
+              disabled={restarting}
+              onClick={handleRestart}
+            >
+              <RefreshCw />
+            </IconButton>
+          </>
+        }
+      >
       <Row>
         <TileMetric>
           {engine.online ? '运行中' : '未连接'}
@@ -213,7 +234,13 @@ export const EngineTile: React.FC<EngineTileProps> = ({ engine }: EngineTileProp
           <MetricValue>{String(config.data?.listenPort ?? '—')}</MetricValue>
         </Metric>
       </Metrics>
-    </DashboardTile>
+      </DashboardTile>
+      <EngineDiagnosticsDialog
+        open={diagnosticsOpen}
+        engine={engine}
+        onClose={() => setDiagnosticsOpen(false)}
+      />
+    </>
   );
 };
 
@@ -284,9 +311,12 @@ export interface NatTileProps {
  */
 export const NatTile: React.FC<NatTileProps> = ({ nat }: NatTileProps) => {
   const [, refreshNat] = useRefreshNatMapping();
+  const [externalResult, probeExternal] = useGetNatExternalAddress();
+  const message = useMessage();
   const [refreshing, setRefreshing] = useState(false);
+  const [probingExternal, setProbingExternal] = useState(false);
 
-  // 刷新映射
+  // ˢ��ӳ��
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -296,24 +326,55 @@ export const NatTile: React.FC<NatTileProps> = ({ nat }: NatTileProps) => {
     }
   }, [refreshNat]);
 
+  // 检测外网地址
+  const handleProbeExternal = useCallback(async () => {
+    setProbingExternal(true);
+    try {
+      const result = await probeExternal({ data: null });
+      if (result.data?.error) {
+        message.error(result.data.error);
+        return;
+      }
+      message.success(
+        `外网地址：${result.data?.ip}:${result.data?.port}`,
+      );
+    } catch (err) {
+      message.error((err as Error).message || '外网地址检测失败');
+    } finally {
+      setProbingExternal(false);
+    }
+  }, [message, probeExternal]);
+
   const mappedCount = useMemo(
     () => nat?.mappings?.filter((item) => item.mapped).length ?? 0,
     [nat?.mappings],
   );
   const tone = nat?.lastError ? 'bad' : mappedCount > 0 ? 'ok' : 'idle';
+  const external = externalResult.data;
 
   return (
     <DashboardTile
       label="NAT"
       action={
-        <IconButton
-          type="button"
-          aria-label="刷新端口映射"
-          disabled={refreshing}
-          onClick={handleRefresh}
-        >
-          <RefreshCw />
-        </IconButton>
+        <>
+          <IconButton
+            type="button"
+            aria-label="检测外网地址"
+            disabled={probingExternal}
+            aria-busy={probingExternal}
+            onClick={handleProbeExternal}
+          >
+            {probingExternal ? <Spinner $size={14} /> : <Globe2 />}
+          </IconButton>
+          <IconButton
+            type="button"
+            aria-label="ˢ�¶˿�ӳ��"
+            disabled={refreshing}
+            onClick={handleRefresh}
+          >
+            <RefreshCw />
+          </IconButton>
+        </>
       }
     >
       <Row>
@@ -338,6 +399,13 @@ export const NatTile: React.FC<NatTileProps> = ({ nat }: NatTileProps) => {
           </MetricValue>
         </Metric>
       </Metrics>
+      {external ? (
+        <TileCaption>
+          {external.error
+            ? `外网检测失败：${external.error}`
+            : `外网 ${external.ip}:${external.port} · ${external.elapsedMs}ms`}
+        </TileCaption>
+      ) : null}
       {nat?.lastError ? <TileCaption>{nat.lastError}</TileCaption> : null}
       {nat?.lastAttemptAt ? (
         <TileCaption>

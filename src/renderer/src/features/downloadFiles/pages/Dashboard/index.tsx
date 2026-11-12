@@ -1,5 +1,4 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import styled from 'styled-components';
 import { LayoutDashboard } from 'lucide-react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import {
@@ -25,65 +24,17 @@ import {
   TransferTile,
 } from './components/TransferTiles';
 import { ActivityTile } from './components/ActivityTile';
-
-/** 网格 */
-const Grid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: minmax(128px, 1fr);
-  gap: 16px;
-  flex: 1;
-  min-height: 0;
-  padding-bottom: 12px;
-  overflow: auto;
-
-  @media (max-width: 900px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-`;
-
-/** 跨两列 */
-const Span2 = styled.div`
-  grid-column: span 2;
-  min-width: 0;
-  display: flex;
-
-  & > * {
-    flex: 1;
-  }
-`;
-
-/** 磁贴标识 */
-type DashboardTileId =
-  | 'engine'
-  | 'speedLimit'
-  | 'speedDown'
-  | 'speedUp'
-  | 'active'
-  | 'transfer'
-  | 'activity'
-  | 'tasks'
-  | 'nat';
-
-/** 磁贴名称 */
-const TILE_LABELS: Record<DashboardTileId, string> = {
-  engine: '引擎',
-  speedLimit: '限速',
-  speedDown: '下载速度',
-  speedUp: '上传速度',
-  active: '活跃任务',
-  transfer: '传输',
-  activity: '活动',
-  tasks: '任务',
-  nat: 'NAT',
-};
-
-/** 布局预设 */
-const PRESETS: Record<string, DashboardTileId[]> = {
-  all: Object.keys(TILE_LABELS) as DashboardTileId[],
-  taskFocus: ['engine', 'speedLimit', 'active', 'tasks', 'nat'],
-  speedFocus: ['speedLimit', 'speedDown', 'speedUp', 'active', 'transfer'],
-};
+import {
+  DashboardGrid,
+  type DashboardGridItem,
+} from './components/DashboardGrid';
+import { useDashboardLayout } from './hooks/useDashboardLayout';
+import {
+  PRESETS,
+  TILE_LABELS,
+  packDashboardLayout,
+  type DashboardTileId,
+} from './constants';
 
 /** 存储键 */
 const HIDDEN_TILES_KEY = 'download-center-dashboard-hidden';
@@ -97,6 +48,7 @@ export const DashboardPage: React.FC = () => {
   const { samples, stats, transfer, engine, nat, activityDays } =
     useDashboardData();
   const { limited, toggle, config: speedConfig } = useSpeedLimit();
+  const { layout, handleLayoutChange } = useDashboardLayout();
   // 隐藏的磁贴
   const [hidden, setHidden] = useState<DashboardTileId[]>(() =>
     (Storage.get(HIDDEN_TILES_KEY, []) as DashboardTileId[]).filter((id) =>
@@ -196,6 +148,78 @@ export const DashboardPage: React.FC = () => {
     [tasks],
   );
 
+  // 可见磁贴标识
+  const visibleIds = useMemo(
+    () =>
+      (Object.keys(TILE_LABELS) as DashboardTileId[]).filter(
+        (id) => !hidden.includes(id),
+      ),
+    [hidden],
+  );
+
+  // 紧凑排列后的布局
+  const displayLayout = useMemo(
+    () => packDashboardLayout(layout, visibleIds),
+    [layout, visibleIds],
+  );
+
+  // 全部磁贴
+  const allItems: DashboardGridItem[] = [
+    {
+      id: 'engine',
+      node: <EngineTile engine={engine} />,
+    },
+    {
+      id: 'speedLimit',
+      node: (
+        <SpeedLimitTile
+          limited={limited}
+          limit={Number(speedConfig?.maxOverallDownloadLimit ?? 0)}
+          onToggle={toggle}
+        />
+      ),
+    },
+    {
+      id: 'speedDown',
+      node: (
+        <SpeedTile
+          kind="down"
+          speed={stats.downloadSpeed}
+          values={downValues}
+        />
+      ),
+    },
+    {
+      id: 'speedUp',
+      node: (
+        <SpeedTile kind="up" speed={stats.uploadSpeed} values={upValues} />
+      ),
+    },
+    {
+      id: 'active',
+      node: <ActiveTile tasks={tasks} activeCount={stats.activeCount} />,
+    },
+    {
+      id: 'transfer',
+      node: <TransferTile transfer={transfer} />,
+    },
+    {
+      id: 'activity',
+      node: <ActivityTile days={activityDays} />,
+    },
+    {
+      id: 'tasks',
+      node: <TasksTile tasks={activeTasks} />,
+    },
+    {
+      id: 'nat',
+      node: <NatTile nat={nat} />,
+    },
+  ];
+
+  // 可见磁贴
+  const gridItems = allItems.filter((item) => visible(item.id));
+
   return (
     <PanelShell
       title="仪表板"
@@ -215,43 +239,11 @@ export const DashboardPage: React.FC = () => {
         </Toolbar>
       }
     >
-      <Grid>
-        {visible('engine') ? <EngineTile engine={engine} /> : null}
-        {visible('speedLimit') ? (
-          <SpeedLimitTile
-            limited={limited}
-            limit={Number(speedConfig?.maxOverallDownloadLimit ?? 0)}
-            onToggle={toggle}
-          />
-        ) : null}
-        {visible('speedDown') ? (
-          <SpeedTile
-            kind="down"
-            speed={stats.downloadSpeed}
-            values={downValues}
-          />
-        ) : null}
-        {visible('speedUp') ? (
-          <SpeedTile kind="up" speed={stats.uploadSpeed} values={upValues} />
-        ) : null}
-        {visible('active') ? (
-          <Span2>
-            <ActiveTile tasks={tasks} activeCount={stats.activeCount} />
-          </Span2>
-        ) : null}
-        {visible('transfer') ? (
-          <Span2>
-            <TransferTile transfer={transfer} />
-          </Span2>
-        ) : null}
-        {visible('activity') ? (
-          <Span2>
-            <ActivityTile days={activityDays} />
-          </Span2>
-        ) : null}
-        {visible('tasks') ? <TasksTile tasks={activeTasks} /> : null}
-        {visible('nat') ? <NatTile nat={nat} /> : null}
-      </Grid>
+      <DashboardGrid
+        layout={displayLayout}
+        onLayoutChange={handleLayoutChange}
+        items={gridItems}
+      />
     </PanelShell>
   );
 };

@@ -148,6 +148,8 @@ export interface TorrentFilePanelProps {
   metadata: TorrentMetadata;
   /** 已选文件序号 */
   selected: number[];
+  /** 是否显示种子名称 */
+  showName?: boolean;
   /** 选择变更 */
   onChange: (selected: number[]) => void;
 }
@@ -160,6 +162,7 @@ export interface TorrentFilePanelProps {
 export const TorrentFilePanel: React.FC<TorrentFilePanelProps> = ({
   metadata,
   selected,
+  showName = true,
   onChange,
 }: TorrentFilePanelProps) => {
   // 当前类型筛选
@@ -210,7 +213,7 @@ export const TorrentFilePanel: React.FC<TorrentFilePanelProps> = ({
   return (
     <Root>
       <Summary>
-        <Name>{metadata.name}</Name>
+        {showName ? <Name>{metadata.name}</Name> : null}
         <span>
           {metadata.files.length} 个文件 · {formatBytes(metadata.totalLength)} ·
           已选 {selected.length}

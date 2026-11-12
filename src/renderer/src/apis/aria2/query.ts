@@ -156,11 +156,14 @@ export const useGetTaskServers = (initConfig: GetTaskServersRequest) =>
 
 // 更改任务位置
 export const useChangeTaskPosition = (initConfig: ChangeTaskPositionRequest) =>
-  useRequest<number, ChangeTaskPositionRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeTaskPosition,
-    method: 'post',
-    data: initConfig,
-  });
+  useRequest<number, ChangeTaskPositionRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskPosition,
+      method: 'post',
+      data: initConfig,
+    },
+    { manual: true },
+  );
 
 // 更改任务URI
 export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>

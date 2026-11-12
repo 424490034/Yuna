@@ -435,6 +435,7 @@ export enum NodeIPCServerUrl {
 
   // 下载中心监控接口
   Aria2QueryActivity = '/aria2/activity/query',
+  Aria2QueryTaskActivity = '/aria2/activity/task',
   Aria2ClearActivity = '/aria2/activity/clear',
   Aria2QueryTransferStats = '/aria2/stats/transfer',
   Aria2QueryNotifications = '/aria2/notification/list',
@@ -448,8 +449,10 @@ export enum NodeIPCServerUrl {
   Aria2SyncTrackers = '/aria2/tracker/sync',
   Aria2GetEffectiveTrackers = '/aria2/tracker/effective',
   Aria2SaveTrackerBlacklist = '/aria2/tracker/blacklist/save',
+  Aria2ProbeTrackers = '/aria2/tracker/probe',
   Aria2GetNatStatus = '/aria2/nat/status',
   Aria2RefreshNatMapping = '/aria2/nat/refresh',
+  Aria2GetNatExternalAddress = '/aria2/nat/external-address',
   Aria2BatchDeleteFiles = '/aria2/task/batch/delete/files',
   Aria2ParseTorrent = '/aria2/torrent/parse',
 

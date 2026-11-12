@@ -9,6 +9,10 @@ import type {
 import type { ClearActivityRequest } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
 import type { ClearActivityResponse } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
 import type {
+  QueryTaskActivityRequest,
+  QueryTaskActivityResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/activity/task';
+import type {
   QueryTransferStatsRequest,
   QueryTransferStatsResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/activity/transfer';
@@ -35,6 +39,8 @@ import type {
 export type {
   QueryActivityRequest,
   QueryActivityResponse,
+  QueryTaskActivityRequest,
+  QueryTaskActivityResponse,
   QueryTransferStatsRequest,
   QueryTransferStatsResponse,
   QueryNotificationsRequest,
@@ -60,7 +66,20 @@ export const useQueryActivity = (initConfig: QueryActivityRequest = {}) =>
   });
 
 /**
- * 清空下载活动数据
+ * 查询单任务速度采样
+ */
+export const useQueryTaskActivity = () =>
+  useRequest<QueryTaskActivityResponse, QueryTaskActivityRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2QueryTaskActivity,
+      method: 'post',
+      data: { gid: '', limit: 120 },
+    },
+    { manual: true },
+  );
+
+/**
+ * ������ػ����
  */
 export const useClearActivity = () =>
   useRequest<ClearActivityResponse, ClearActivityRequest | null>(
