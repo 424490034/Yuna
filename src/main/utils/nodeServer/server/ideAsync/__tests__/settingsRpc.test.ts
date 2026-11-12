@@ -7,6 +7,13 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
   runYunaProviderMigrationOnce: jest.fn(),
 }));
+// info 隔离能力源扫描链（此处仅验证设置域覆盖表持久化与读取一致性）
+jest.mock('../../../../aiRuntime/ide/ecosystem/capabilitySourcesScanCore', () => ({
+  collectEcosystemSources: jest.fn(),
+  collectHookSources: jest.fn(),
+  collectMcpSources: jest.fn(),
+  collectRuleSources: jest.fn(),
+}));
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,6 +31,7 @@ import {
 import { stripLeakedMockModels } from '../settingsSnapshotSanitize';
 import { workspaceStore } from '../workspaceSnapshot';
 import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
+import { readCapabilitySourceOverridesFromSettings } from '../../../../aiRuntime/ide/ecosystem/capabilitySourcesService';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
 
@@ -95,6 +103,13 @@ describe('ideSettingsRpc mergeSettings', () => {
     );
     const r = await ideSettingsRpc(makeProps({ action: 'get' }));
     expect((r.settings?.agent as Record<string, unknown>).toolPermissionRules).toEqual([]);
+  });
+
+  it('persists capability source overrides and reads them back consistently', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { capabilitySourceOverrides: { workspace: false } } } }),
+    );
+    expect(readCapabilitySourceOverridesFromSettings()).toEqual({ workspace: false });
   });
 
   it('returns stored snapshot via get and null before first write', async () => {

@@ -1,7 +1,7 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
-import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
+import { ALL_SETTINGS_NAV_IDS, hasSettingsNavOwnTitle, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
 import { GeneralSettingsPanel } from './general/GeneralSettingsPanel';
 import { SettingsExternalCallsPanel } from './external/SettingsExternalCallsPanel';
@@ -491,8 +491,8 @@ export const SettingsPage = memo(function SettingsPage({
 						{/* info key 含初始 tab：同导航不同 tab 的深链请求触发重挂载，落地到目标 tab */}
 						<div key={`${nav}:${initialTab ?? ''}`} className="ref-settings-nav-swap">
 							<div className="ref-settings-main-head">
-								{/* info 市场页自带页头大标题，壳层不再渲染避免重复 */}
-								{nav === 'marketplace' ? null : (
+								{/* info 市场页/能力源页自带标题，壳层不再渲染避免重复 */}
+								{hasSettingsNavOwnTitle(nav) ? null : (
 									<h1 className="ref-settings-title">{t(NAV_TITLE_KEY[nav])}</h1>
 								)}
 								{navPending ? (
