@@ -168,7 +168,7 @@ export interface AutoThinkingJudgeCandidate {
 export interface AutoThinkingJudgeDeps {
   /** 判定结果缓存（提示词指纹 × 候选 → 档位） */
   cache: JudgmentCache<AutoThinkingDifficulty>;
-  /** 候选拒绝冷却（凭据类拒绝后 5min 内跳过） */
+  /** 候选拒绝冷却（持久性拒绝后 5min 内跳过） */
   cooldown: JudgmentCooldown;
   /** 连续拒绝熔断（多候选链防反复撞墙） */
   circuit: JudgmentCircuit;

@@ -491,6 +491,12 @@ import {
   addThreadContextSteerTokens,
   recordThreadContextSnapshot,
 } from './contextAttributionStore';
+// info /context 提示词来源分类：从轮内装配产物解析段/指令文件/技能/工具明细
+import {
+  parsePromptSourceRecords,
+  type ContextPromptSegment,
+  type ContextPromptToolSource,
+} from './contextReportCore';
 // info 稳定前缀指纹：真实 wire tools/system 字节一致性可观测（工具变更即失效）
 import { computeStablePrefix } from './contextEntries/stablePrefix';
 // info 稳定前缀轮次复用（生产接线）：冻结前缀 + 压缩前缀产物驻留复用
@@ -682,6 +688,7 @@ import {
   deriveNonMessagePrefixTokens,
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
+  estimateTextTokens,
   expandRuleImports,
   MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
   MID_TURN_TRIM_IDLE_FLUSH_MS,
@@ -1134,6 +1141,7 @@ import {
   judgeSubagentModelRequest,
   judgeSubagentModelSelection,
   resolveTaskBatchModelValue,
+  resolveTaskCreateAdvert,
   type TaskCreateToolInput,
 } from './taskCreateModelCore';
 // info TaskCreate 按任务隔离：归一/能力闸/批量继承（纯核心）
@@ -3718,7 +3726,8 @@ export interface IdeModelSettingsSnapshot {
 const ideSettingsStore = getIdeYunaSettingsStore();
 
 /** Token 用量事件存储（usageStatsService 统一承载 ide-async-usage；此处仅转发消费） */
-import { recordUsageEvent } from './usageStatsService';
+import { recordSideCallFailure, recordUsageEvent } from './usageStatsService';
+import { buildUsageErrorFields } from './usageErrorCore';
 export {
   readIdeUsageEvents,
   recordUsageEvent,
@@ -4984,6 +4993,12 @@ async function buildTurnSystemAppend(
   subagentsCatalog: string;
   turnContextBlocks: string[];
   preparedUserText: string;
+  /** 稳定段规则全文块（指令文件来源） */
+  rulesSystemBlock: string | null;
+  /** 配置规则全文块（指令文件来源） */
+  configuredRuleBlocks: string[];
+  /** 技能索引块（技能来源） */
+  skillsIndexBlock: string | null;
   usedSkillSlug?: string;
   /** 本轮激活的可读资源根（skill/command 目录；工具层只读白名单数据源） */
   readableRoots: string[];
@@ -5234,6 +5249,9 @@ async function buildTurnSystemAppend(
       subagentsCatalog,
       turnContextBlocks,
       preparedUserText: prep.userText,
+      rulesSystemBlock: prep.rulesSystemBlock,
+      configuredRuleBlocks: prep.configuredRuleBlocks,
+      skillsIndexBlock: prep.skillsIndexBlock,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
       ...(skillHitForStats
         ? { usedSkillSlug: skillHitForStats.skill.slug }
@@ -5253,6 +5271,9 @@ async function buildTurnSystemAppend(
       subagentsCatalog: '',
       turnContextBlocks: [],
       preparedUserText: userText,
+      rulesSystemBlock: null,
+      configuredRuleBlocks: [],
+      skillsIndexBlock: null,
       readableRoots: [],
       addedModelMentions: [],
     };
@@ -6005,10 +6026,6 @@ interface IdeToolDefFingerprintInput {
   serviceChannelEnabled: boolean;
   /** 子代理目录（TaskCreate 描述内容；变化即重建工具定义） */
   subagentsCatalog?: string;
-  /** 子代理按调用模型能力（决定 TaskCreate 是否声明 model 字段） */
-  subagentPerCallModel?: boolean;
-  /** 子任务隔离能力（决定 TaskCreate 是否声明 isolated 字段） */
-  subagentIsolation?: boolean;
 }
 
 /**
@@ -6031,8 +6048,6 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.backgroundCommandEnabled ? 1 : 0,
     input.serviceChannelEnabled ? 1 : 0,
     input.subagentsCatalog ?? '',
-    input.subagentPerCallModel ? 1 : 0,
-    input.subagentIsolation ? 1 : 0,
   ]);
 }
 
@@ -6433,31 +6448,34 @@ export async function buildIdeToolSet(
     // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
     // info 能力开关影响 run_command 的参数集合（能力关闭时对应参数不暴露），必须进指纹
     const execCapabilities = readExecChannelCapabilities();
-    // info 子代理按调用模型能力（决定 TaskCreate 是否对外声明 model 字段），必须进指纹
+    // info 按调用模型/按任务隔离的实时能力：仅用于运行时校验与表面快照取数
     const subagentPerCallModel = readSubagentPerCallModelEnabled();
-    // info 子任务隔离能力：全局开关 + 仓库可用时才对外声明 isolated（必须进指纹）
     const isolationCapabilityEnabled = isWorktreeIsolationEnabled();
-    const subagentIsolation =
+    const isolationAvailable =
       isolationCapabilityEnabled && (await isWorktreeRepoAvailable(workspaceRoot));
-    const toolDefs = getThreadIdeToolDefCache(
-      threadId ?? '',
-      buildIdeToolDefFingerprint({
-        workspaceRoot,
-        threadId,
-        hasInteraction: interaction !== undefined,
-        mode,
-        goalEnabled: goalRuntimeEntry?.peekState()?.enabled === true,
-        referenceRoots,
-        writableExtraRoots,
-        extraReadableRoots,
-        promptOverrides: readPromptOverrides(),
-        ptyChannelEnabled: execCapabilities.ptyEnabled,
-        backgroundCommandEnabled: execCapabilities.backgroundEnabled,
-        serviceChannelEnabled: execCapabilities.serviceEnabled,
-        subagentsCatalog,
-        subagentPerCallModel,
-        subagentIsolation,
-      }),
+    // info 广告能力开关不进指纹：设置变化不重建表面，仅在表面重建时按快照刷新
+    const surfaceFingerprint = buildIdeToolDefFingerprint({
+      workspaceRoot,
+      threadId,
+      hasInteraction: interaction !== undefined,
+      mode,
+      goalEnabled: goalRuntimeEntry?.peekState()?.enabled === true,
+      referenceRoots,
+      writableExtraRoots,
+      extraReadableRoots,
+      promptOverrides: readPromptOverrides(),
+      ptyChannelEnabled: execCapabilities.ptyEnabled,
+      backgroundCommandEnabled: execCapabilities.backgroundEnabled,
+      serviceChannelEnabled: execCapabilities.serviceEnabled,
+      subagentsCatalog,
+    });
+    const toolDefs = getThreadIdeToolDefCache(threadId ?? '', surfaceFingerprint);
+    // info TaskCreate 广告面冻结在表面快照：同表面跨轮稳定，设置变化不中途改写描述
+    const taskCreateAdvert = resolveTaskCreateAdvert(
+      toolDefs.getSurfaceSnapshot(() => ({
+        perCallModelEnabled: subagentPerCallModel,
+        isolationEnabled: isolationAvailable,
+      })),
     );
     // info 记忆读取外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
     set['memory_read'] = declareToolTiers(aiTool({
@@ -10693,13 +10711,13 @@ export async function buildIdeToolSet(
               'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out). ' +
               'For multiple independent sub-tasks (e.g. sharded code review), pass tasks[] to dispatch them in parallel.' +
               (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
-            subagentPerCallModel,
-            subagentIsolation,
+            taskCreateAdvert.advertiseModel,
+            taskCreateAdvert.advertiseIsolated,
           ),
-          // info 能力关闭时广告面不声明 model/isolated，但校验仍保留该键，由派发前拒绝
+          // info 广告面按表面快照冻结；校验仍保留 model/isolated 键，由派发前按实时能力拒绝
           inputSchema: buildTaskCreateInputSchema({
-            advertiseModel: subagentPerCallModel,
-            advertiseIsolated: subagentIsolation,
+            advertiseModel: taskCreateAdvert.advertiseModel,
+            advertiseIsolated: taskCreateAdvert.advertiseIsolated,
           }),
         })),
         execute: async (
@@ -12242,6 +12260,7 @@ export async function buildIdeToolSet(
                     cacheRead: subErrGateUsage.cacheReadTokens,
                     cacheWrite: subErrGateUsage.cacheWriteTokens,
                     mode: 'agent',
+                    ...(buildUsageErrorFields(err) ?? {}),
                   });
                   recordTurnUsage({
                     modelId: subGateModelIdRound,
@@ -12253,6 +12272,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subErrGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
+                    error: err,
                     ...resolveCostGatePricing(),
                   });
                   // info 观测：子代理失败/中止轮入账发射（error_classified 复用 + action 区分）
@@ -12269,6 +12289,16 @@ export async function buildIdeToolSet(
                     },
                     { threadId },
                   );
+                } else {
+                  // info 无步级用量（provider 在建连/校验阶段失败）也记录错误，避免失败无迹可查
+                  recordSideCallFailure({
+                    modelId: subGateModelIdRound,
+                    providerId: subGateProviderKeyRound,
+                    threadId,
+                    purpose: 'subagent',
+                    mode: 'agent',
+                    error: err,
+                  });
                 }
               }
               // info 中断语义映射：AbortError/中止信号 → 「已由用户中断」，
@@ -12382,10 +12412,10 @@ export async function buildIdeToolSet(
           'Batch mode: pass tasks[] to dispatch multiple independent sub-agents in one call. ' +
           'The top-level context is prepended to every item; each item keeps its own prompt/subagentType. ' +
           'Each task still returns its own taskId and runs in the background (max 8 per call).',
-        // info 按调用模型/按任务隔离：与单任务同源 schema，能力关闭时不声明对应字段但保留校验键
+        // info 按调用模型/按任务隔离：与单任务同源 schema，广告面按表面快照冻结
         inputSchema: buildTaskCreateInputSchema({
-          advertiseModel: subagentPerCallModel,
-          advertiseIsolated: subagentIsolation,
+          advertiseModel: taskCreateAdvert.advertiseModel,
+          advertiseIsolated: taskCreateAdvert.advertiseIsolated,
           variant: 'batch',
         }),
         execute: async (
@@ -18028,6 +18058,9 @@ export async function runIdeChatTurn(
       subagentsCatalog: string;
       turnContextBlocks: string[];
       preparedUserText: string;
+      rulesSystemBlock: string | null;
+      configuredRuleBlocks: string[];
+      skillsIndexBlock: string | null;
       usedSkillSlug?: string;
       readableRoots: string[];
       addedModelMentions: ModelMention[];
@@ -18045,6 +18078,9 @@ export async function runIdeChatTurn(
           subagentsCatalog: '',
           turnContextBlocks: [],
           preparedUserText: lastUserText,
+          rulesSystemBlock: null,
+          configuredRuleBlocks: [],
+          skillsIndexBlock: null,
           readableRoots: [],
           addedModelMentions: [],
         };
@@ -19033,13 +19069,79 @@ export async function runIdeChatTurn(
         : null,
     );
     // info 上下文归因快照：六类来源与计量条 usedTokens 同源，供 /context 展示窗口/缓冲/剩余
+    // info /context 提示词来源明细：按最终生效段记录，供按类别展示并标注 system 位置
+    const promptSegments: ContextPromptSegment[] = [
+      ...(staticHead
+        ? [
+            {
+              id: 'static',
+              label: 'static',
+              text: staticHead,
+              tokens: estimateTextTokens(staticHead, tokenContext),
+              section: 'system-prompt' as const,
+            },
+          ]
+        : []),
+      ...(projectHead
+        ? [
+            {
+              id: 'project',
+              label: 'project',
+              text: projectHead,
+              tokens: estimateTextTokens(projectHead, tokenContext),
+              section: 'system-prompt' as const,
+            },
+          ]
+        : []),
+      ...(finalDynamicTail
+        ? [
+            {
+              id: 'dynamic',
+              label: 'dynamic',
+              text: finalDynamicTail,
+              tokens: estimateTextTokens(finalDynamicTail, tokenContext),
+              section: 'dynamic' as const,
+            },
+          ]
+        : []),
+    ];
+    // info 来源片段按装配时块头解析；解析不到或位置变化的来源由报告侧保留在系统主体计费
+    const promptSources = parsePromptSourceRecords({
+      rulesSystemBlock: prep.rulesSystemBlock,
+      configuredRuleBlocks: prep.configuredRuleBlocks,
+      skillsIndexBlock: prep.skillsIndexBlock,
+      dynamicSystemAppend: prep.systemAppend,
+      segmentId: 'project',
+      dynamicSegmentId: 'dynamic',
+      countTokens: (text) => estimateTextTokens(text, tokenContext),
+    });
+    // info 工具定义逐个计量，明细合计不超过工具整体估算
+    const promptToolSources: ContextPromptToolSource[] = turnToolNames.map((name) => {
+      const tool = (sendTools as Record<string, unknown>)[name];
+      return {
+        name,
+        tokens: estimateTextTokens(tool ? JSON.stringify(tool) : name, tokenContext),
+      };
+    });
+    // info 工具整体预算与计量条同源，供报告侧收缩明细防跨类别总量超实际注入
+    const promptToolBudget = estimateHistoryTokens(
+      [{ role: 'system', content: JSON.stringify(sendTools) }],
+      tokenContext,
+    );
     recordThreadContextSnapshot(threadId, {
+      ...(promptSegments.length > 0
+        ? {
+            promptSources: {
+              segments: promptSegments,
+              sources: promptSources,
+              tools: promptToolSources,
+              toolsBudget: promptToolBudget,
+            },
+          }
+        : {}),
       parts: {
         system: estimateHistoryTokens([{ role: 'system', content: baseSystem }], tokenContext),
-        tools: estimateHistoryTokens(
-          [{ role: 'system', content: JSON.stringify(sendTools) }],
-          tokenContext,
-        ),
+        tools: promptToolBudget,
         rules: stableAppendForHead
           ? estimateHistoryTokens([{ role: 'system', content: stableAppendForHead }], tokenContext)
           : 0,
@@ -20026,17 +20128,30 @@ export async function runIdeChatTurn(
         replay: async () => {
           // info 重放请求须与真实请求逐字节一致（model/system/tools/消息断点预算）：
           // info 差异会导致重放只预热头部条目而非尾部条目，报「命中」但下一轮尾部仍失效
-          const res = await generateText({
-            model: createLanguageModel(resolution.config),
-            system: cacheSystem,
-            tools: sendTools,
-            messages: applyAnthropicCacheBreakpoints(
-              turnMessages,
-              anthropicMessageCacheOpts,
-            ) as typeof turnMessages,
-            maxOutputTokens: 1,
-            abortSignal: AbortSignal.timeout(30_000),
-          });
+          let res: Awaited<ReturnType<typeof generateText>>;
+          try {
+            res = await generateText({
+              model: createLanguageModel(resolution.config),
+              system: cacheSystem,
+              tools: sendTools,
+              messages: applyAnthropicCacheBreakpoints(
+                turnMessages,
+                anthropicMessageCacheOpts,
+              ) as typeof turnMessages,
+              maxOutputTokens: 1,
+              abortSignal: AbortSignal.timeout(30_000),
+            });
+          } catch (error) {
+            // info 失败也留痕：provider 错误写入侧调用用量事件后再抛出（不吞掉原错误）
+            recordSideCallFailure({
+              modelId: resolution.config.modelId,
+              providerId: resolution.config.providerKey,
+              threadId,
+              purpose: 'cache-warm',
+              error,
+            });
+            throw error;
+          }
           const replayUsage = extractStepUsage({ usage: res.usage });
           if (replayUsage) {
             // info 预热请求用量入遥测（threadId + purpose=cache-warm）；命中即 cacheRead>0

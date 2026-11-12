@@ -173,6 +173,38 @@ export function judgeSubagentModelSelection(params: {
   return { ok: true };
 }
 
+/** TaskCreate 广告快照：工具表面建立时冻结的能力开关 */
+export interface TaskCreateAdvertSnapshot {
+  /** 快照建立时按调用模型能力是否开启 */
+  perCallModelEnabled: boolean;
+  /** 快照建立时按任务隔离能力是否可用 */
+  isolationEnabled: boolean;
+}
+
+/** TaskCreate 广告面判定结果 */
+export interface TaskCreateAdvert {
+  /** 是否对外声明按调用模型字段 */
+  advertiseModel: boolean;
+  /** 是否对外声明按任务隔离字段 */
+  advertiseIsolated: boolean;
+}
+
+/**
+ * 由工具表面快照判定 TaskCreate 广告面。
+ *
+ * 同一快照内跨轮恒定：能力开关变化不中途改写描述，避免打断提示词前缀缓存；
+ * 能力关闭时对应字段不广告，表面重建后按新开关重新判定。
+ *
+ * @param snapshot 表面建立时冻结的能力开关
+ * @returns 广告面判定结果
+ */
+export function resolveTaskCreateAdvert(snapshot: TaskCreateAdvertSnapshot): TaskCreateAdvert {
+  return {
+    advertiseModel: snapshot.perCallModelEnabled === true,
+    advertiseIsolated: snapshot.isolationEnabled === true,
+  };
+}
+
 /**
  * 按能力开关拼装 TaskCreate 工具描述。
  *

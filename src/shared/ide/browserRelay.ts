@@ -45,6 +45,10 @@ export interface BrowserRelayServiceInfo {
   relayVersion?: string;
   /** 已连接扩展版本 */
   extensionVersion?: string;
+  /** relay 与扩展版本是否不一致 */
+  versionMismatch?: boolean;
+  /** 扩展是否需要重载 */
+  extensionNeedsReload?: boolean;
 }
 
 /** 完整状态快照 */

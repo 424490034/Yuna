@@ -119,4 +119,30 @@ describe('prepareAgentUserTurn 规则 @ 引用内联展开', () => {
     expect(withRoot.diskGlobRuleBlocks).toEqual(withoutRoot.diskGlobRuleBlocks);
     expect(withRoot.ruleBudgetDegradations).toEqual(withoutRoot.ruleBudgetDegradations);
   });
+
+  it('@ 引用内容结尾未闭合围栏在主文件末尾补闭合且不改动原规则', () => {
+    const rules: AgentPrepRule[] = [{ relPath: 'AGENTS.md', content: '规则头\n@snippet.md' }];
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [],
+      rules,
+      workspaceRoot: 'D:/w',
+      ruleImportReader: mapReader({ 'D:/w/snippet.md': '```ts\nconst a = 1;' }),
+    });
+    expect(prep.rulesSystemBlock).toContain('const a = 1;\n```');
+    // info 仅注入块补闭合，原始规则内容不被就地修改
+    expect(rules[0].content).toBe('规则头\n@snippet.md');
+  });
+
+  it('未提供 workspaceRoot 时磁盘规则结尾未闭合围栏同样在注入块补闭合', () => {
+    const rules: AgentPrepRule[] = [{ relPath: 'AGENTS.md', content: '~~~\ncode' }];
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [],
+      rules,
+    });
+    expect(prep.rulesSystemBlock).toContain('~~~\ncode\n~~~');
+  });
 });

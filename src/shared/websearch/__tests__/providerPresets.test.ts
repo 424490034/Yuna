@@ -6,9 +6,9 @@ import {
 } from '../providerPresets';
 
 describe('WEB_SEARCH_PROVIDER_PRESETS 元数据完整性', () => {
-  // info 预设数量固定为 16 个
-  it('覆盖 16 个内置搜索源', () => {
-    expect(WEB_SEARCH_PROVIDER_PRESETS).toHaveLength(16);
+  // info 预设数量固定为 17 个
+  it('覆盖 17 个内置搜索源', () => {
+    expect(WEB_SEARCH_PROVIDER_PRESETS).toHaveLength(17);
   });
 
   // info 每个元数据字段均非空

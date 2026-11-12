@@ -69,4 +69,30 @@ describe('browserRelayBoot', () => {
     await jest.advanceTimersByTimeAsync(30_000);
     expect(mockEnsure).toHaveBeenCalledTimes(1);
   });
+
+  it('暴露调度状态并在释放后清理定时器', async () => {
+    mockEnsure.mockResolvedValue({ running: true, connected: true });
+    const {
+      disposeBrowserRelayAutoConnect,
+      getBrowserRelayAutoConnectSnapshot,
+      scheduleBrowserRelayAutoConnect,
+    } = await import('../browserRelayBoot');
+
+    scheduleBrowserRelayAutoConnect();
+    expect(getBrowserRelayAutoConnectSnapshot()).toMatchObject({
+      status: 'scheduled',
+      attempts: 0,
+    });
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(getBrowserRelayAutoConnectSnapshot()).toMatchObject({
+      status: 'connected',
+      attempts: 1,
+    });
+
+    disposeBrowserRelayAutoConnect();
+    expect(getBrowserRelayAutoConnectSnapshot().status).toBe('disposed');
+    scheduleBrowserRelayAutoConnect();
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+  });
 });

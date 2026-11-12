@@ -1,0 +1,189 @@
+// info 浏览器控制命令待回执登记表：按窗口聚合同步清理、超时与错误分类
+// info 本文件不依赖 Electron，便于单独验证悬挂与内存增长场景
+
+/** 命令默认超时（毫秒） */
+export const DEFAULT_BROWSER_COMMAND_TIMEOUT_MS = 20_000;
+
+/** 命令错误分类 */
+export type BrowserCommandErrorCode =
+  | 'command-timeout'
+  | 'no-window'
+  | 'window-destroyed'
+  | 'rejected';
+
+/** 命令返回结构（成功与失败字段稳定） */
+export interface BrowserCommandResult {
+  /** 是否成功 */
+  ok: boolean;
+  /** 成功结果 */
+  result?: unknown;
+  /** 失败原因 */
+  error?: string;
+  /** 失败分类 */
+  errorCode?: BrowserCommandErrorCode;
+}
+
+/** 超时输入：数字或选项对象 */
+export type BrowserCommandTimeoutInput = number | { timeoutMs?: number };
+
+/** 各错误分类的默认文案 */
+const DEFAULT_ERROR_TEXT: Record<BrowserCommandErrorCode, string> = {
+  'command-timeout': 'command-timeout',
+  'no-window': 'browser-window-not-open',
+  'window-destroyed': 'browser-window-destroyed',
+  rejected: 'command-failed',
+};
+
+/** 解析命令超时（默认 20 秒，显式值优先） */
+export function resolveBrowserCommandTimeout(input?: BrowserCommandTimeoutInput): number {
+  const raw = typeof input === 'number' ? input : input?.timeoutMs;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.floor(raw);
+  }
+  return DEFAULT_BROWSER_COMMAND_TIMEOUT_MS;
+}
+
+/** 构造失败结果 */
+export function createBrowserCommandError(
+  errorCode: BrowserCommandErrorCode,
+  error?: string,
+): BrowserCommandResult {
+  return { ok: false, error: error ?? DEFAULT_ERROR_TEXT[errorCode], errorCode };
+}
+
+/** 构造成功结果 */
+export function createBrowserCommandSuccess(result?: unknown): BrowserCommandResult {
+  return { ok: true, ...(result !== undefined ? { result } : {}) };
+}
+
+/** 登记项 */
+interface PendingEntry {
+  /** 宿主 key */
+  hostKey: string;
+  /** 唤醒器 */
+  resolve: (result: BrowserCommandResult) => void;
+  /** 超时定时器 */
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** 定时器依赖（测试可注入） */
+export interface BrowserCommandPendingRegistryOptions {
+  /** 创建定时器 */
+  setTimeoutFn?: (handler: () => void, timeoutMs: number) => ReturnType<typeof setTimeout>;
+  /** 清理定时器 */
+  clearTimeoutFn?: (timer: ReturnType<typeof setTimeout>) => void;
+}
+
+/** 登记入参 */
+export interface RegisterBrowserCommandInput {
+  /** 宿主 key */
+  hostKey: string;
+  /** 命令 id */
+  commandId: string;
+  /** 超时（毫秒） */
+  timeoutMs: number;
+  /** 唤醒器 */
+  resolve: (result: BrowserCommandResult) => void;
+}
+
+/** 命令待回执登记表 */
+export class BrowserCommandPendingRegistry {
+  /** commandId → 登记项 */
+  private readonly pending = new Map<string, PendingEntry>();
+
+  /** 宿主 → 命令 id 集合 */
+  private readonly byHost = new Map<string, Set<string>>();
+
+  /** 创建定时器 */
+  private readonly setTimeoutFn: (
+    handler: () => void,
+    timeoutMs: number,
+  ) => ReturnType<typeof setTimeout>;
+
+  /** 清理定时器 */
+  private readonly clearTimeoutFn: (timer: ReturnType<typeof setTimeout>) => void;
+
+  constructor(options: BrowserCommandPendingRegistryOptions = {}) {
+    this.setTimeoutFn = options.setTimeoutFn ?? ((handler, timeoutMs) => setTimeout(handler, timeoutMs));
+    this.clearTimeoutFn = options.clearTimeoutFn ?? ((timer) => clearTimeout(timer));
+  }
+
+  /** 登记一条待回执命令 */
+  register(input: RegisterBrowserCommandInput): boolean {
+    if (this.pending.has(input.commandId)) {
+      return false;
+    }
+    const timer = this.setTimeoutFn(() => {
+      this.settle(input.commandId, createBrowserCommandError('command-timeout'));
+    }, input.timeoutMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    this.pending.set(input.commandId, {
+      hostKey: input.hostKey,
+      resolve: input.resolve,
+      timer,
+    });
+    let hostCommands = this.byHost.get(input.hostKey);
+    if (!hostCommands) {
+      hostCommands = new Set<string>();
+      this.byHost.set(input.hostKey, hostCommands);
+    }
+    hostCommands.add(input.commandId);
+    return true;
+  }
+
+  /** 回执或超时后结算 */
+  settle(commandId: string, result: BrowserCommandResult): boolean {
+    const entry = this.pending.get(commandId);
+    if (!entry) {
+      return false;
+    }
+    this.clearTimeoutFn(entry.timer);
+    this.pending.delete(commandId);
+    const hostCommands = this.byHost.get(entry.hostKey);
+    if (hostCommands) {
+      hostCommands.delete(commandId);
+      if (hostCommands.size === 0) {
+        this.byHost.delete(entry.hostKey);
+      }
+    }
+    entry.resolve(result);
+    return true;
+  }
+
+  /** 清理某窗口的全部待回执命令 */
+  rejectHost(hostKey: string, result: BrowserCommandResult): number {
+    const hostCommands = this.byHost.get(hostKey);
+    if (!hostCommands) {
+      return 0;
+    }
+    const commandIds = [...hostCommands];
+    for (const commandId of commandIds) {
+      this.settle(commandId, result);
+    }
+    return commandIds.length;
+  }
+
+  /** 清理全部待回执命令 */
+  clear(result: BrowserCommandResult = createBrowserCommandError('window-destroyed')): number {
+    const commandIds = [...this.pending.keys()];
+    for (const commandId of commandIds) {
+      this.settle(commandId, result);
+    }
+    return commandIds.length;
+  }
+
+  /** 读取某窗口的待回执数量 */
+  countHost(hostKey: string): number {
+    return this.byHost.get(hostKey)?.size ?? 0;
+  }
+
+  /** 是否存在某窗口的待回执命令 */
+  hasHostPending(hostKey: string): boolean {
+    return this.countHost(hostKey) > 0;
+  }
+
+  /** 读取全部待回执数量 */
+  size(): number {
+    return this.pending.size;
+  }
+}

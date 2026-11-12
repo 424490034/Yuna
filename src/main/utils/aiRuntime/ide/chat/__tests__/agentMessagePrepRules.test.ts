@@ -96,6 +96,21 @@ describe('renderDiskAlwaysRules 只渲染恒注入内容', () => {
   });
 });
 
+describe('renderDiskAlwaysRules 注入前补闭合代码围栏', () => {
+  it('恒注入规则结尾未闭合围栏在注入块中补闭合', () => {
+    const source = rule({ relPath: 'AGENTS.md', content: '说明\n```ts\nconst a = 1;' });
+    const result = renderDiskAlwaysRules([source]);
+    expect(result.block).toContain('说明\n```ts\nconst a = 1;\n```');
+  });
+
+  it('已闭合围栏正文保持原样且不重复补闭合', () => {
+    const source = rule({ relPath: 'AGENTS.md', content: '```ts\nconst a = 1;\n```' });
+    const result = renderDiskAlwaysRules([source]);
+    expect(result.block).toContain('```ts\nconst a = 1;\n```');
+    expect(result.block).not.toContain('const a = 1;\n```\n```');
+  });
+});
+
 describe('renderRulesIndexBlock 按需规则可见', () => {
   it('未声明规则与手动规则进入索引', () => {
     const block = renderRulesIndexBlock({

@@ -4,7 +4,7 @@
  * 复用辅助角色模型（roleModels.judge）对末轮 assistant 正文做 yes/no 二分类：
  * 判定「声称要继续/调用工具却停住」→ 供通用续跑守卫决定是否自动续跑。
  * 执行管线统一走判官 runner：瞬态重试 + 结果缓存（消息指纹 → 判定，
- * TTL + 容量上限）+ 凭据类拒绝冷却；失败 fail-open 返回 undefined
+ * TTL + 容量上限）+ 持久性拒绝冷却；失败 fail-open 返回 undefined
  * （不因 judge 异常触发续跑）。
  */
 import { generateText } from 'ai';
@@ -45,7 +45,7 @@ const unifiedJudgeCache = new JudgmentCache<boolean>({
   maxEntries: JUDGMENT_CACHE_MAX_ENTRIES,
 });
 
-/** 统一判官候选冷却（凭据类拒绝后 5min 内跳过模型，fail-open 结论不变） */
+/** 统一判官候选冷却（持久性拒绝后 5min 内跳过模型，fail-open 结论不变） */
 const unifiedJudgeCooldown = new JudgmentCooldown();
 
 /** 统一判官执行体（瞬态重试 + 缓存 + 冷却） */

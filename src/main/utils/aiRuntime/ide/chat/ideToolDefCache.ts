@@ -13,12 +13,18 @@ export const IDE_TOOL_DEF_CACHE_MAX_ENTRIES = 64;
 /** 单条目定义缓存：未命中经 build 构建并驻留，命中复用同一对象引用 */
 export interface IdeToolDefCache {
   /**
-   * 取工具定义（同键返回同一对象引用）。
-   * @param name 工具名（缓存键）
-   * @param build 未命中时的定义构建器
-   * @returns 构建器产物（驻留复用）
+   * 取线程定义（同缓存内同名只构建一次）
+   * @param name 定义键名（工具名或内部槽位名）
+   * @param build 未命中时的定义工厂
+   * @returns 定义产物（驻留复用）
    */
   get<R>(name: string, build: () => R): R;
+  /**
+   * 取当前工具表面的冻结快照（同表面跨轮复用，表面重建时重新取快照）
+   * @param build 表面建立时的快照工厂
+   * @returns 冻结快照
+   */
+  getSurfaceSnapshot<T>(build: () => T): T;
 }
 
 /** 线程×指纹定义缓存注册表（插入序即 LRU 旧→新） */
@@ -40,6 +46,8 @@ function cacheKey(threadId: string, fingerprint: string): string {
  */
 function createIdeToolDefCache(): IdeToolDefCache {
   const defs = new Map<string, unknown>();
+  // info 表面冻结快照槽：同表面跨轮复用，表面重建（新缓存实例）时重新取快照
+  let surfaceSnapshot: { value: unknown } | undefined;
   return {
     get<R>(name: string, build: () => R): R {
       const hit = defs.get(name);
@@ -49,6 +57,12 @@ function createIdeToolDefCache(): IdeToolDefCache {
       const built = build();
       defs.set(name, built);
       return built;
+    },
+    getSurfaceSnapshot<T>(build: () => T): T {
+      if (surfaceSnapshot === undefined) {
+        surfaceSnapshot = { value: build() };
+      }
+      return surfaceSnapshot.value as T;
     },
   };
 }

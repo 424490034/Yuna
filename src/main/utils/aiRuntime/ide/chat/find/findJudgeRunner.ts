@@ -3,7 +3,7 @@
  *
  * 文本判官统一语义：把「state + 每个条目一个 noul 问题」渲染成
  * 系统提示 + user state，普通 chat 模型逐行回答 `id: yes|no`（或概率）；
- * 结果按请求指纹缓存，凭据类拒绝进入 5 分钟冷却，失败 fail-open 由级联降级。
+ * 结果按请求指纹缓存，持久性拒绝（401/402/403/404）进入 5 分钟冷却，失败 fail-open 由级联降级。
  */
 
 import { generateObject, generateText } from 'ai';
@@ -49,7 +49,7 @@ const findJudgeCache = new JudgmentCache<string>({
 	maxEntries: JUDGMENT_CACHE_MAX_ENTRIES,
 });
 
-/** 判官候选冷却（401/402/403 后 5min 跳过） */
+/** 判官候选冷却（401/402/403/404 后 5min 跳过） */
 const findJudgeCooldown = new JudgmentCooldown();
 
 /** XML 文本转义 */

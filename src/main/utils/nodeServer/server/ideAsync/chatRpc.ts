@@ -152,11 +152,13 @@ import {
   buildContextReport,
   buildContextReportText,
   buildMessageUsages,
+  formatContextPromptSourceReport,
   formatContextSourceReport,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
 import {
   buildThreadContextBreakdown,
+  buildThreadContextSourceReport,
   markThreadContextSteerPending,
 } from '../../../aiRuntime/ide/chat/contextAttributionStore';
 // info 会话导出命令（/export [md|json]）：解析、文件名与消息装配
@@ -6029,7 +6031,12 @@ function interceptContextCommand(
   // info 优先使用轮内归因快照：六类来源 + 窗口/缓冲/剩余，与计量条 usedTokens 同源
   const breakdown = buildThreadContextBreakdown(threadId);
   if (breakdown) {
-    appendCompactCommandResult(yunaWinId, threadId, buildContextReportText(breakdown));
+    const lines = [buildContextReportText(breakdown)];
+    const sourceReport = buildThreadContextSourceReport(threadId);
+    if (sourceReport) {
+      lines.push(formatContextPromptSourceReport(sourceReport));
+    }
+    appendCompactCommandResult(yunaWinId, threadId, lines.join('\n\n'));
     return { ok: true };
   }
   // info 无快照（未跑过轮次）：回退按消息来源拆分
@@ -7433,6 +7440,17 @@ function threadsForWorkspaceRoot(
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root));
 }
 
+/** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
+function fallbackThreadIdAfterDelete(
+  snapshot: IdeChatSnapshot,
+  deletedThreadId: string,
+  deletedRoot: string | null
+): string | null {
+  return (
+    threadsForWorkspaceRoot(snapshot, deletedRoot).find((t) => t.id !== deletedThreadId)?.id ?? null
+  );
+}
+
 /**
  * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持；
  * 本窗口已登记过焦点但失效（会话被删/切走工作区）时回退该工作区首个线程；
@@ -7938,9 +7956,22 @@ async function dispatchChatRpcAction(
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
-      // info 先记被删线程归属（焦点回退需在同一工作区内取首个）
+      // info 先记被删线程归属（焦点回退需在同一工作区内取首个存活线程）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
-      // info 联动删除 JSONL 会话文件（避免孤儿文件泄漏；线程上下文仍可解析）
+      // info 焦点切换先于文件删除：回退目标排除被删线程自身，避免焦点仍指向将删会话
+      const fallbackId = fallbackThreadIdAfterDelete(snapshot, threadId, deletedRoot);
+      for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
+        if (cur === threadId) {
+          snapshot.currentIdByWin[winId] = fallbackId;
+        }
+      }
+      if (snapshot.currentId === threadId) {
+        snapshot.currentId = fallbackId;
+      }
+      // info 先落盘焦点切换（同步冲刷防抖窗口）：删除文件前持久化 current 已不指向被删会话
+      writeSnapshot(snapshot);
+      chatSnapshotPersist.flush();
+      // info 再删 JSONL 会话文件（线程元信息仍在快照内，路径可解析；缺失/失败静默）
       removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
@@ -7983,17 +8014,7 @@ async function dispatchChatRpcAction(
       setThreadSurfaceOrigin(threadId, null);
       // info 联动清理后台任务与待投递 follow-up：abortIdeChat 已取消 job，此处补投递队列（防已删线程复活轮次）
       dropFollowUpsForThread(threadId);
-      // info 清理各窗口指向被删线程的焦点（回退到同工作区列表首个）
-      const fallbackId =
-        threadsForWorkspaceRoot(snapshot, deletedRoot)[0]?.id ?? null;
-      for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
-        if (cur === threadId) {
-          snapshot.currentIdByWin[winId] = fallbackId;
-        }
-      }
-      if (snapshot.currentId === threadId) {
-        snapshot.currentId = fallbackId;
-      }
+      // info 其余清理结果二次落盘（线程条目与消息等联动数据移除）
       writeSnapshot(snapshot);
       return { ok: true };
     }

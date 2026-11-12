@@ -31,7 +31,10 @@ import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
 import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
-import { scheduleBrowserRelayAutoConnect } from './utils/aiRuntime/ide/browser/browserRelayBoot';
+import {
+  disposeBrowserRelayAutoConnect,
+  scheduleBrowserRelayAutoConnect,
+} from './utils/aiRuntime/ide/browser/browserRelayBoot';
 import { bootstrapLanguageSupport } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
 import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
@@ -993,6 +996,22 @@ function runShutdownCleanupOnce(): Promise<void> {
       resetEdgePlaywrightWire();
     } catch (edgeWireErr) {
       log.error(`[shutdown] 复位 Edge Playwright wire 出错: ${edgeWireErr}`);
+    }
+
+    // info 浏览器控制链路收尾：清空自动连接定时器、待回执命令与 CDP 桥接
+    try {
+      log.info('[shutdown] 释放浏览器控制链路');
+      disposeBrowserRelayAutoConnect();
+      const { disposeBrowserCommandChannel } = await import(
+        './utils/aiRuntime/ide/browser/browserControl'
+      );
+      disposeBrowserCommandChannel();
+      const { disposePlaywrightBridge } = await import(
+        './utils/aiRuntime/ide/browser/playwrightBridge'
+      );
+      await disposePlaywrightBridge();
+    } catch (browserErr) {
+      log.error(`[shutdown] 释放浏览器控制链路出错: ${browserErr}`);
     }
 
     // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）

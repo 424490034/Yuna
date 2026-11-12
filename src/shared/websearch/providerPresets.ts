@@ -79,6 +79,12 @@ export const WEB_SEARCH_PROVIDER_PRESETS: readonly WebSearchProviderPreset[] = [
     group: 'global', supportsBaseUrl: false, keyPlaceholder: 'exa-...',
   },
   {
+    id: 'hackernews', name: 'Hacker News', type: 'search', requiresKey: false,
+    defaultBaseUrl: 'https://hn.algolia.com/api/v1',
+    description: 'Hacker News 站内搜索，基于 Algolia 公开接口', docsUrl: 'https://hn.algolia.com/api',
+    group: 'global', supportsBaseUrl: false, keyPlaceholder: '无需 Key',
+  },
+  {
     id: 'searxng', name: 'SearXNG', type: 'search', requiresKey: false,
     defaultBaseUrl: 'http://localhost:8080',
     description: '自建 SearXNG 元搜索实例，聚合多家引擎', docsUrl: 'https://docs.searxng.org/admin/installation.html',

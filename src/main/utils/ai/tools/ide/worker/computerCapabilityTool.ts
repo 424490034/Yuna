@@ -39,14 +39,33 @@ export function createComputerCapabilityTool(
   session: CapabilityToolSession,
   factory: ComputerPreludeFactory = defaultComputerPreludeFactory,
 ): CapabilityToolHandler {
-  // info 桌面会话控制器在处理器生命周期内保持单例（独立进程 + 会话与桌面原生资源复用）
-  const controller = createDesktopController(session);
+  // info 桌面会话控制器与上游能力句柄在可用期内复用（独立进程 + 会话与桌面原生资源复用）
+  let controller: ReturnType<typeof createDesktopController> | null = null;
   // info 上游能力句柄懒加载并缓存（能力包按需载入，避免无谓的依赖加载）
   let preludePromise: Promise<IdeComputerPrelude> | null = null;
-  /** 取上游能力句柄（首次调用时创建） */
+  /** 取上游能力句柄（首次调用创建；控制器关闭后重建句柄） */
   const ensurePrelude = async (): Promise<IdeComputerPrelude> => {
-    preludePromise ??= Promise.resolve(factory(session, () => controller));
-    return preludePromise;
+    if (preludePromise && controller && !controller.isClosed()) {
+      return preludePromise;
+    }
+    // info 关闭后按需重建：旧能力句柄已失效，必须连同控制器一起重建
+    const activeController = createDesktopController(session);
+    controller = activeController;
+    const created = Promise.resolve().then(() => factory(session, () => activeController));
+    preludePromise = created;
+    try {
+      return await created;
+    } catch (error) {
+      // info 句柄创建失败不固化：下一次调用可重试，并释放本次已创建的控制器
+      if (preludePromise === created) {
+        preludePromise = null;
+      }
+      if (controller === activeController) {
+        controller = null;
+      }
+      void activeController.close().catch(() => undefined);
+      throw error;
+    }
   };
   return {
     name: 'computer',
@@ -63,7 +82,7 @@ export function createComputerCapabilityTool(
     },
     // info 会话释放时关闭桌面会话（释放原生桌面资源与脚本运行时）
     close: async () => {
-      await controller.close();
+      await controller?.close();
     },
   };
 }

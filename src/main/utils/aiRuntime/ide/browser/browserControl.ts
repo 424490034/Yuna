@@ -4,7 +4,21 @@
 // info 洋葱分层：本文件为服务层，路由层（nodeServer）与渲染层桥接均只依赖此处导出
 
 import { randomUUID } from 'node:crypto';
+import type { BrowserWindow, WebContents } from 'electron';
 import { getYunaChildWindow, getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
+import {
+  BrowserCommandPendingRegistry,
+  createBrowserCommandError,
+  createBrowserCommandSuccess,
+  resolveBrowserCommandTimeout,
+  type BrowserCommandResult,
+  type BrowserCommandTimeoutInput,
+} from './browserCommandPending';
+import {
+  attachBrowserWindowCleanup,
+  detachBrowserWindowIfIdle,
+  disposeBrowserWindowBindings,
+} from './browserCommandWindow';
 
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
 export const YUNA_BROWSER_CONTROL_CHANNEL = 'yuna-shell:browserControl';
@@ -42,25 +56,18 @@ export type YunaBrowserControlCommand = {
   [key: string]: unknown;
 };
 
-/** 待回执命令条目 */
-interface PendingCommand {
-  resolve: (payload: { ok: boolean; result?: unknown; error?: string }) => void;
-  timer: NodeJS.Timeout;
-}
+/** 待回执命令登记表 */
+const pendingCommands = new BrowserCommandPendingRegistry();
 
-/** commandId → 待回执条目 */
-const pendingCommands = new Map<string, PendingCommand>();
-
-/** 命令回执默认超时 */
-const COMMAND_TIMEOUT_MS = 20_000;
-
-/** 按宿主解析存活的独立浏览器窗口 webContents（不存在返回 null） */
-const resolveBrowserWindowWebContents = (hostKey: string) => {
+/** 解析存活的独立浏览器窗口（不存在返回 null） */
+const resolveBrowserWindow = (
+  hostKey: string,
+): { window: BrowserWindow; webContents: WebContents } | null => {
   const win = getYunaChildWindow(hostKey, 'browser');
   if (!win || win.isDestroyed()) {
     return null;
   }
-  return win.webContents;
+  return { window: win, webContents: win.webContents };
 };
 
 /**
@@ -71,13 +78,17 @@ export const dispatchBrowserControl = (
   hostKey: string,
   command: Omit<YunaBrowserControlCommand, 'commandId'>,
 ): boolean => {
-  const wc = resolveBrowserWindowWebContents(hostKey);
-  if (!wc) {
+  const target = resolveBrowserWindow(hostKey);
+  if (!target) {
     return false;
   }
   const payload = { ...command, commandId: randomUUID() } as YunaBrowserControlCommand;
-  wc.send(YUNA_BROWSER_CONTROL_CHANNEL, payload);
-  return true;
+  try {
+    target.webContents.send(YUNA_BROWSER_CONTROL_CHANNEL, payload);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /**
@@ -86,22 +97,33 @@ export const dispatchBrowserControl = (
 export const awaitBrowserCommandResult = (
   hostKey: string,
   command: Omit<YunaBrowserControlCommand, 'commandId'>,
-  timeoutMs = COMMAND_TIMEOUT_MS,
-): Promise<{ ok: boolean; result?: unknown; error?: string }> =>
-  new Promise((resolve) => {
-    const wc = resolveBrowserWindowWebContents(hostKey);
-    if (!wc) {
-      resolve({ ok: false, error: 'browser-window-not-open' });
-      return;
+  timeout?: BrowserCommandTimeoutInput,
+): Promise<BrowserCommandResult> => {
+  const target = resolveBrowserWindow(hostKey);
+  if (!target) {
+    return Promise.resolve(createBrowserCommandError('no-window'));
+  }
+  attachBrowserWindowCleanup({ hostKey, target, pending: pendingCommands });
+
+  const commandId = randomUUID();
+  const resultPromise = new Promise<BrowserCommandResult>((resolve) => {
+    pendingCommands.register({
+      hostKey,
+      commandId,
+      timeoutMs: resolveBrowserCommandTimeout(timeout),
+      resolve,
+    });
+    try {
+      target.webContents.send(YUNA_BROWSER_CONTROL_CHANNEL, { ...command, commandId });
+    } catch {
+      pendingCommands.settle(
+        commandId,
+        createBrowserCommandError('window-destroyed', 'browser-window-send-failed'),
+      );
     }
-    const commandId = randomUUID();
-    const timer = setTimeout(() => {
-      pendingCommands.delete(commandId);
-      resolve({ ok: false, error: 'command-timeout' });
-    }, timeoutMs);
-    pendingCommands.set(commandId, { resolve, timer });
-    wc.send(YUNA_BROWSER_CONTROL_CHANNEL, { ...command, commandId });
   });
+  return resultPromise.finally(() => detachBrowserWindowIfIdle(hostKey, pendingCommands));
+};
 
 /**
  * 处理浏览器窗口渲染层的命令回执（browser:commandResult 通道）
@@ -113,21 +135,19 @@ export const resolveBrowserCommandResult = (payload: {
   error?: unknown;
 }): boolean => {
   const commandId = typeof payload?.commandId === 'string' ? payload.commandId : '';
-  const pending = pendingCommands.get(commandId);
-  if (!pending) {
+  if (!commandId) {
     return false;
   }
-  clearTimeout(pending.timer);
-  pendingCommands.delete(commandId);
   if (payload.ok === true) {
-    pending.resolve({ ok: true, result: payload.result });
-  } else {
-    pending.resolve({
-      ok: false,
-      error: typeof payload.error === 'string' ? payload.error : 'command-failed',
-    });
+    return pendingCommands.settle(commandId, createBrowserCommandSuccess(payload.result));
   }
-  return true;
+  return pendingCommands.settle(
+    commandId,
+    createBrowserCommandError(
+      'rejected',
+      typeof payload.error === 'string' ? payload.error : undefined,
+    ),
+  );
 };
 
 /** 配置热更新：独立浏览器窗口已开时推送 applyConfig 命令（不自动开窗） */
@@ -148,3 +168,9 @@ export const sendToHostWindow = (hostKey: string, channel: string, payload: unkn
 
 /** 判定宿主窗口是否存活 */
 export const isHostWindowAlive = (hostKey: string): boolean => !!getYunaWindowById(hostKey);
+
+/** 退出清理：清空待回执命令并解绑全部窗口监听 */
+export function disposeBrowserCommandChannel(): void {
+  pendingCommands.clear();
+  disposeBrowserWindowBindings();
+}

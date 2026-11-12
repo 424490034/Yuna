@@ -30,6 +30,7 @@ import {
   type IdeToolWorkerToMainFrame,
 } from './protocol';
 import { resolveIdeToolWorkerEntry } from './workerPaths';
+import type { BrowserRelayEnsureResult } from './worker/browserRelayHost';
 
 /** 进行中请求条目（定时器/中止监听随请求清理） */
 interface PendingRequest {
@@ -186,13 +187,13 @@ export class IdeToolWorkerClient {
   }
 
   /** 确保 Yuna Browser Relay 已启动并返回连接状态 */
-  async ensureBrowserRelay(): Promise<{ running: boolean; connected: boolean }> {
+  async ensureBrowserRelay(): Promise<BrowserRelayEnsureResult> {
     await this.ensureReady();
     const result = await this.sendRequest(
       (id) => ({ op: 'browser-relay-ensure', id }),
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
-    return result as { running: boolean; connected: boolean };
+    return result as BrowserRelayEnsureResult;
   }
 
   /** 取 IDE worker 引擎版本（扩展版本戳依赖） */

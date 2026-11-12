@@ -356,3 +356,584 @@ export function buildContextReportText(breakdown: ContextBreakdown | null): stri
   }
   return lines.join('\n');
 }
+
+// ─── 提示词来源分类报告（系统主体 / 指令文件 / 技能 / 工具 / 动态段） ───
+
+/** 提示词来源报告的类别 id（展示顺序固定） */
+export type ContextPromptSectionId =
+  | 'system-prompt'
+  | 'instruction-files'
+  | 'skills'
+  | 'tools'
+  | 'dynamic';
+
+/** 提示词段归属的报告类别 */
+export type ContextPromptSegmentSection = 'system-prompt' | 'dynamic';
+
+/** 指令文件/技能来源类别 */
+export type ContextPromptSourceCategory = 'instruction-files' | 'skills';
+
+/** 系统提示段（用于定位来源与去重计费） */
+export interface ContextPromptSegment {
+  /** 段 id（来源用它声明归属） */
+  id: string;
+  /** 段展示名 */
+  label: string;
+  /** 有效提示词文本 */
+  text: string;
+  /** 段 token 估算 */
+  tokens: number;
+  /** 段归属的报告类别 */
+  section: ContextPromptSegmentSection;
+}
+
+/** 待归因的指令文件/技能来源 */
+export interface ContextPromptSource {
+  /** 来源 id（同类内重复只计一次） */
+  id: string;
+  /** 来源类别 */
+  category: ContextPromptSourceCategory;
+  /** 展示名 */
+  label: string;
+  /** 文件路径（可选） */
+  path?: string;
+  /** 声明所在段 id */
+  segmentId: string;
+  /** 构建时写入 system 的精确片段 */
+  fragment: string;
+  /** 片段 token 估算 */
+  tokens: number;
+}
+
+/** 工具定义来源 */
+export interface ContextPromptToolSource {
+  /** 工具名 */
+  name: string;
+  /** token 估算 */
+  tokens: number;
+}
+
+/** 提示词来源报告输入 */
+export interface ContextPromptSourceInput {
+  /** 系统提示段（含动态段） */
+  segments: readonly ContextPromptSegment[];
+  /** 指令文件/技能来源 */
+  sources: readonly ContextPromptSource[];
+  /** 工具定义 */
+  tools: readonly ContextPromptToolSource[];
+  /** 工具定义整体预算（缺省按明细合计；用于保证跨类别总量不超过实际注入量） */
+  toolsBudget?: number;
+}
+
+/** 提示词来源报告条目 */
+export interface ContextPromptSourceItem {
+  /** 条目 id */
+  id: string;
+  /** 展示名 */
+  label: string;
+  /** token 估算 */
+  tokens: number;
+  /** 文件路径（可选） */
+  path?: string;
+  /** 在 system 中的位置（如 system #2 (project)） */
+  position?: string;
+  /** 从 system 文本中移出的位置标记 */
+  markers?: string[];
+}
+
+/** 提示词来源报告分类 */
+export interface ContextPromptSourceSection {
+  /** 分类 id */
+  id: ContextPromptSectionId;
+  /** 分类展示名 */
+  label: string;
+  /** 分类 token 合计 */
+  tokens: number;
+  /** 分类明细 */
+  items: ContextPromptSourceItem[];
+}
+
+/** 提示词来源报告 */
+export interface ContextPromptSourceReport {
+  /** 分类明细（固定五类） */
+  sections: ContextPromptSourceSection[];
+  /** 构建后改写或来源无法定位的提示 */
+  notices: string[];
+  /** 归因是否完整 */
+  complete: boolean;
+}
+
+/** 报告分类展示顺序与中文名 */
+const PROMPT_SECTION_LABELS: ReadonlyArray<{
+  id: ContextPromptSectionId;
+  label: string;
+}> = [
+  { id: 'system-prompt', label: '系统提示主体' },
+  { id: 'instruction-files', label: '指令文件' },
+  { id: 'skills', label: '技能' },
+  { id: 'tools', label: '工具定义' },
+  { id: 'dynamic', label: '其他动态段' },
+];
+
+/** 来源类别展示名 */
+const PROMPT_SOURCE_LABELS: Record<ContextPromptSourceCategory, string> = {
+  'instruction-files': '指令文件',
+  skills: '技能',
+};
+
+/** 已定位的候选来源片段 */
+interface ContextPromptClaim {
+  /** 来源定义 */
+  source: ContextPromptSource;
+  /** 所在段下标 */
+  segmentIndex: number;
+  /** 片段起点 */
+  start: number;
+  /** 片段终点（exclusive） */
+  end: number;
+  /** 参与计费的 token（已按段预算收缩） */
+  tokens: number;
+}
+
+/** 统计片段在文本中的出现次数 */
+function countPromptFragment(text: string, fragment: string): number {
+  if (!fragment) {
+    return 0;
+  }
+  let count = 0;
+  let cursor = text.indexOf(fragment);
+  while (cursor >= 0) {
+    count += 1;
+    cursor = text.indexOf(fragment, cursor + fragment.length);
+  }
+  return count;
+}
+
+/** 来源去重键：同一文件/同类只保留首次出现 */
+function promptSourceIdentity(source: ContextPromptSource): string {
+  return `${source.category}\u0001${source.path ?? source.label}`;
+}
+
+/**
+ * 按段预算收缩 token 列表（仅在合计超预算时按最大余数法等比下调）
+ *
+ * @param tokens 原始 token 列表
+ * @param budget 段预算
+ * @returns 收缩后的 token 列表（合计不超过预算）
+ */
+function fitPromptTokens(tokens: readonly number[], budget: number): number[] {
+  const safeBudget = Math.max(0, Math.floor(budget));
+  const safeTokens = tokens.map((token) => Math.max(0, Math.floor(token)));
+  const sum = safeTokens.reduce((total, token) => total + token, 0);
+  if (sum <= safeBudget) {
+    return safeTokens;
+  }
+  if (safeBudget === 0) {
+    return safeTokens.map(() => 0);
+  }
+  const scaled = safeTokens.map((token, index) => {
+    const exact = (token * safeBudget) / sum;
+    return { index, tokens: Math.floor(exact), remainder: exact - Math.floor(exact) };
+  });
+  const remainder = safeBudget - scaled.reduce((total, item) => total + item.tokens, 0);
+  const ranked = [...scaled].sort((left, right) => right.remainder - left.remainder || left.index - right.index);
+  for (let index = 0; index < remainder; index += 1) {
+    ranked[index % ranked.length].tokens += 1;
+  }
+  return scaled.map((item) => item.tokens);
+}
+
+/**
+ * 构建提示词来源分类报告
+ *
+ * 去重口径：
+ * - 同一类别同一路径（无路径则同标签）只计首次出现；
+ * - 同一片段只归属一个类别，重复/重叠/被移动的片段一律不归因，保留在系统主体计费；
+ * - 每个段内归因 token 合计不超过段预算，跨类别总量不超过实际注入量。
+ *
+ * @param input 段、来源与工具定义
+ * @returns 五类来源报告
+ */
+export function buildContextSourceReport(input: ContextPromptSourceInput): ContextPromptSourceReport {
+  const segmentIndexById = new Map<string, number>();
+  input.segments.forEach((segment, index) => {
+    segmentIndexById.set(segment.id, index);
+  });
+
+  const seenIdentities = new Set<string>();
+  const candidates: ContextPromptClaim[] = [];
+  let unattributedCount = 0;
+  for (const source of input.sources) {
+    const identity = promptSourceIdentity(source);
+    if (seenIdentities.has(identity)) {
+      continue;
+    }
+    seenIdentities.add(identity);
+    if (!source.fragment) {
+      unattributedCount += 1;
+      continue;
+    }
+    const segmentIndex = segmentIndexById.get(source.segmentId);
+    if (segmentIndex === undefined) {
+      unattributedCount += 1;
+      continue;
+    }
+    const segment = input.segments[segmentIndex];
+    const localCount = countPromptFragment(segment.text, source.fragment);
+    const totalCount = input.segments.reduce(
+      (count, item) => count + countPromptFragment(item.text, source.fragment),
+      0,
+    );
+    if (localCount !== 1 || totalCount !== 1) {
+      unattributedCount += 1;
+      continue;
+    }
+    const start = segment.text.indexOf(source.fragment);
+    candidates.push({
+      source,
+      segmentIndex,
+      start,
+      end: start + source.fragment.length,
+      tokens: Math.max(0, Math.floor(source.tokens)),
+    });
+  }
+
+  // 同段内重叠候选互相排斥：任何重叠都不得归因，避免同一内容重复计费
+  const claimedBySegment = new Map<number, ContextPromptClaim[]>();
+  for (const claim of candidates) {
+    const overlaps = candidates.some(
+      (other) =>
+        other !== claim &&
+        other.segmentIndex === claim.segmentIndex &&
+        claim.start < other.end &&
+        claim.end > other.start,
+    );
+    if (overlaps) {
+      unattributedCount += 1;
+      continue;
+    }
+    const list = claimedBySegment.get(claim.segmentIndex) ?? [];
+    list.push(claim);
+    claimedBySegment.set(claim.segmentIndex, list);
+  }
+
+  // 段内 token 收缩：保证归因合计不超过段自身预算
+  for (const [segmentIndex, claims] of claimedBySegment) {
+    const segment = input.segments[segmentIndex];
+    const fitted = fitPromptTokens(
+      claims.map((claim) => claim.tokens),
+      segment.tokens,
+    );
+    claims.forEach((claim, index) => {
+      claim.tokens = fitted[index];
+    });
+    claims.sort((left, right) => left.start - right.start);
+  }
+
+  const sectionItems = new Map<ContextPromptSectionId, ContextPromptSourceItem[]>();
+  for (const { id } of PROMPT_SECTION_LABELS) {
+    sectionItems.set(id, []);
+  }
+
+  input.segments.forEach((segment, segmentIndex) => {
+    const claims = claimedBySegment.get(segmentIndex) ?? [];
+    const claimedTokens = claims.reduce((sum, claim) => sum + claim.tokens, 0);
+    const remaining = Math.max(0, Math.floor(segment.tokens) - claimedTokens);
+    const markers = claims.map(
+      (claim) =>
+        `[→ ${PROMPT_SOURCE_LABELS[claim.source.category]}: ${claim.source.label}]`,
+    );
+    const item: ContextPromptSourceItem = {
+      id: `segment-${segment.id}`,
+      label: `System #${segmentIndex + 1} (${segment.label})`,
+      tokens: remaining,
+      ...(markers.length > 0 ? { markers } : {}),
+    };
+    sectionItems.get(segment.section)?.push(item);
+    for (const claim of claims) {
+      const categoryItems = sectionItems.get(claim.source.category);
+      categoryItems?.push({
+        id: claim.source.id,
+        label: claim.source.label,
+        path: claim.source.path,
+        tokens: claim.tokens,
+        position: `system #${segmentIndex + 1} (${segment.label})`,
+      });
+    }
+  });
+
+  const rawToolTokens = input.tools.map((tool) => Math.max(0, Math.floor(tool.tokens)));
+  const toolTokens = fitPromptTokens(
+    rawToolTokens,
+    input.toolsBudget ?? rawToolTokens.reduce((sum, tokens) => sum + tokens, 0),
+  );
+  input.tools.forEach((tool, index) => {
+    sectionItems.get('tools')?.push({
+      id: `tool-${tool.name}`,
+      label: tool.name,
+      tokens: toolTokens[index],
+    });
+  });
+
+  const sections: ContextPromptSourceSection[] = PROMPT_SECTION_LABELS.map(({ id, label }) => {
+    const items = sectionItems.get(id) ?? [];
+    return {
+      id,
+      label,
+      tokens: items.reduce((sum, item) => sum + item.tokens, 0),
+      items,
+    };
+  });
+
+  const notices: string[] = [];
+  if (unattributedCount > 0) {
+    notices.push(
+      `检测到构建后提示词被改写或来源位置变化，${unattributedCount} 个来源未能归因，已保留在系统提示主体中计费。`,
+    );
+  }
+  return { sections, notices, complete: notices.length === 0 };
+}
+
+/**
+ * 格式化提示词来源分类报告为多行文本
+ *
+ * 作为既有 /context 占用报告的追加段输出，不改变旧行结构。
+ *
+ * @param report 来源报告
+ * @returns 多行文本
+ */
+export function formatContextPromptSourceReport(report: ContextPromptSourceReport): string {
+  const lines = ['Prompt sources'];
+  for (const section of report.sections) {
+    lines.push(`  ${section.label}：${section.tokens} token`);
+    if (section.items.length === 0) {
+      lines.push('    - (none)');
+      continue;
+    }
+    for (const item of section.items) {
+      const position = item.position ? ` · ${item.position}` : '';
+      const markers = item.markers?.length ? ` · ${item.markers.join(' ')}` : '';
+      lines.push(`    - ${item.label}${position}：${item.tokens} token${markers}`);
+    }
+  }
+  if (report.notices.length > 0) {
+    lines.push('  Notes：');
+    for (const notice of report.notices) {
+      lines.push(`    - ${notice}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/** 提示词来源解析入参 */
+export interface PromptSourceParseInput {
+  /** 始终注入的规则全文块（含 --- 文件头） */
+  rulesSystemBlock?: string | null;
+  /** 配置规则全文块（#### Rule 头） */
+  configuredRuleBlocks?: readonly string[];
+  /** 技能索引块（- slug: description） */
+  skillsIndexBlock?: string | null;
+  /** 落在动态段的附加注入文本（显式技能触发、路径匹配规则等） */
+  dynamicSystemAppend?: string | null;
+  /** 稳定段 id */
+  segmentId: string;
+  /** 动态段 id（缺省回退稳定段） */
+  dynamicSegmentId?: string;
+  /** 文本 token 估算函数 */
+  countTokens: (text: string) => number;
+}
+
+/** 从规则全文块中拆出单个文件片段 */
+function parseRuleFileSources(
+  block: string,
+  category: ContextPromptSourceCategory,
+  segmentId: string,
+  countTokens: (text: string) => number,
+  idPrefix: string,
+): ContextPromptSource[] {
+  const marker = /^--- (.+?) ---$/gm;
+  const markers: Array<{ start: number; label: string }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = marker.exec(block)) !== null) {
+    markers.push({ start: match.index, label: match[1].trim() });
+  }
+  const sources: ContextPromptSource[] = [];
+  markers.forEach((current, index) => {
+    const end = markers[index + 1]?.start ?? block.length;
+    const fragment = block.slice(current.start, end).trimEnd();
+    if (!fragment || !current.label) {
+      return;
+    }
+    sources.push({
+      id: `${idPrefix}-${index + 1}`,
+      category,
+      label: current.label,
+      path: current.label,
+      segmentId,
+      fragment,
+      tokens: countTokens(fragment),
+    });
+  });
+  return sources;
+}
+
+/** 从 #### Rule 头块中拆出单条配置规则 */
+function parseConfiguredRuleSources(
+  blocks: readonly string[],
+  segmentId: string,
+  countTokens: (text: string) => number,
+  idPrefix: string,
+): ContextPromptSource[] {
+  const sources: ContextPromptSource[] = [];
+  blocks.forEach((block, index) => {
+    const firstLine = block.split('\n', 1)[0] ?? '';
+    const sep = firstLine.lastIndexOf('：') >= 0 ? firstLine.lastIndexOf('：') : firstLine.lastIndexOf(':');
+    const label = sep >= 0 ? firstLine.slice(sep + 1).trim() : firstLine.replace(/^#+\s*/, '').trim();
+    if (!label || !block.trim()) {
+      return;
+    }
+    sources.push({
+      id: `${idPrefix}-${index + 1}`,
+      category: 'instruction-files',
+      label,
+      segmentId,
+      fragment: block.trimEnd(),
+      tokens: countTokens(block.trimEnd()),
+    });
+  });
+  return sources;
+}
+
+/** 从技能索引块中拆出单个技能条目 */
+function parseSkillIndexSources(
+  block: string,
+  segmentId: string,
+  countTokens: (text: string) => number,
+  idPrefix: string,
+): ContextPromptSource[] {
+  const sources: ContextPromptSource[] = [];
+  let index = 0;
+  for (const line of block.split('\n')) {
+    if (!line.startsWith('- ')) {
+      continue;
+    }
+    const body = line.slice(2).trim();
+    const colon = body.indexOf(':');
+    const label = (colon >= 0 ? body.slice(0, colon) : body).trim();
+    if (!label) {
+      continue;
+    }
+    index += 1;
+    sources.push({
+      id: `${idPrefix}-${index}`,
+      category: 'skills',
+      label,
+      segmentId,
+      fragment: line,
+      tokens: countTokens(line),
+    });
+  }
+  return sources;
+}
+
+/** 从动态段中拆出显式技能触发块与路径匹配规则块 */
+function parseDynamicSources(
+  block: string,
+  segmentId: string,
+  countTokens: (text: string) => number,
+  idPrefix: string,
+): ContextPromptSource[] {
+  const sources: ContextPromptSource[] = [];
+  const blocks = block.split(/\n\n(?=#### )/);
+  blocks.forEach((part, index) => {
+    const firstLine = part.split('\n', 1)[0] ?? '';
+    const fragment = part.trimEnd();
+    if (!fragment) {
+      return;
+    }
+    if (firstLine.startsWith('#### Skill:')) {
+      const label = firstLine.slice('#### Skill:'.length).trim();
+      if (label) {
+        sources.push({
+          id: `${idPrefix}-skill-${index + 1}`,
+          category: 'skills',
+          label,
+          segmentId,
+          fragment,
+          tokens: countTokens(fragment),
+        });
+      }
+      return;
+    }
+    if (firstLine.startsWith('#### Rule')) {
+      const sep = firstLine.lastIndexOf('：') >= 0 ? firstLine.lastIndexOf('：') : firstLine.lastIndexOf(':');
+      const label = sep >= 0 ? firstLine.slice(sep + 1).trim() : '';
+      if (label) {
+        sources.push({
+          id: `${idPrefix}-rule-${index + 1}`,
+          category: 'instruction-files',
+          label,
+          segmentId,
+          fragment,
+          tokens: countTokens(fragment),
+        });
+      }
+    }
+  });
+  return sources;
+}
+
+/**
+ * 从提示词装配产物中解析来源记录
+ *
+ * 只解析可精确定位的片段；解析不到的来源不产生记录，由报告侧保留在系统主体计费。
+ *
+ * @param input 规则/技能/动态注入块与段 id
+ * @returns 来源记录（按类别内出现顺序）
+ */
+export function parsePromptSourceRecords(input: PromptSourceParseInput): ContextPromptSource[] {
+  const sources: ContextPromptSource[] = [];
+  const dynamicSegmentId = input.dynamicSegmentId ?? input.segmentId;
+  if (input.rulesSystemBlock) {
+    sources.push(
+      ...parseRuleFileSources(
+        input.rulesSystemBlock,
+        'instruction-files',
+        input.segmentId,
+        input.countTokens,
+        'instruction-file',
+      ),
+    );
+  }
+  if (input.configuredRuleBlocks?.length) {
+    sources.push(
+      ...parseConfiguredRuleSources(
+        input.configuredRuleBlocks,
+        input.segmentId,
+        input.countTokens,
+        'configured-rule',
+      ),
+    );
+  }
+  if (input.skillsIndexBlock) {
+    sources.push(
+      ...parseSkillIndexSources(
+        input.skillsIndexBlock,
+        input.segmentId,
+        input.countTokens,
+        'skill-index',
+      ),
+    );
+  }
+  if (input.dynamicSystemAppend) {
+    sources.push(
+      ...parseDynamicSources(
+        input.dynamicSystemAppend,
+        dynamicSegmentId,
+        input.countTokens,
+        'dynamic',
+      ),
+    );
+  }
+  return sources;
+}

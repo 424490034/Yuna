@@ -26,6 +26,12 @@ export interface CostUsageSample {
   cacheReadTokens?: number;
   /** 缓存写入 token（可选，缺省按 0 计） */
   cacheWriteTokens?: number;
+  /** 失败时的 provider 错误消息（可选；不参与金额计算） */
+  errorMessage?: string;
+  /** 失败时的 provider HTTP 状态码（可选；不参与金额计算） */
+  errorStatus?: number;
+  /** 失败时的 provider 错误码（可选；不参与金额计算） */
+  errorCode?: string;
 }
 
 /** 单价（每 100 万 token 的金额） */
