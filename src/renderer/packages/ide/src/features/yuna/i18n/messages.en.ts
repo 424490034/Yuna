@@ -4502,6 +4502,12 @@ export const messagesEn: Record<string, string> = {
   'agentBehavior.memFirst': 'Min messages before first extraction',
   'agentBehavior.memBetween': 'Min new messages between runs',
   'agentBehavior.memTools': 'Min tool calls between runs',
+  'agentBehavior.autolearnTitle': 'Post-stop auto-learn',
+  'agentBehavior.autolearnDesc':
+  	'After a stop, capture lessons into memory and mint reusable managed skills. Off by default.',
+  'agentBehavior.autolearnEnabled': 'Enable post-stop auto-learn',
+  'agentBehavior.autolearnEnabledDesc': 'Runs only when the turn meets the tool-call threshold; failures never block the main flow.',
+  'agentBehavior.autolearnMinTools': 'Minimum tool calls to trigger',
   'agentSettings.scopeFilterAll': 'All',
   'agentSettings.scopeFilterUser': 'All projects',
   'agentSettings.scopeFilterProject': 'This project',

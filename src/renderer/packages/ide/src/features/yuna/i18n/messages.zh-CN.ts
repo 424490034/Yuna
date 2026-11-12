@@ -4398,6 +4398,12 @@ export const messagesZhCN: Record<string, string> = {
   'agentBehavior.memFirst': '首次抽取最少消息条数',
   'agentBehavior.memBetween': '两次抽取间新增消息条数',
   'agentBehavior.memTools': '两次抽取间最少工具调用次数',
+  'agentBehavior.autolearnTitle': '停轮自动学习',
+  'agentBehavior.autolearnDesc':
+  	'停轮后把本轮经验写入记忆，并生成带受管标记的可复用技能；默认关闭。',
+  'agentBehavior.autolearnEnabled': '启用停轮自动学习',
+  'agentBehavior.autolearnEnabledDesc': '仅当本轮工具调用达到阈值时触发，失败不会阻断主流程。',
+  'agentBehavior.autolearnMinTools': '触发所需最少工具调用次数',
 
   'agentSettings.scopeFilterAll': '全部',
   'agentSettings.scopeFilterUser': '所有项目',
