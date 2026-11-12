@@ -16,8 +16,35 @@ export function stripSkillFrontmatterForDisplay(content: string): string {
 	return match ? text.slice(match[0].length) : text;
 }
 
+/** 裸块标量标记行（描述被原样保留时用于清洗） */
+const BLOCK_SCALAR_MARKER_LINE_RE = /^[ \t]*[|>][+-]?[ \t]*$/;
+
 /**
- * 技能菜单描述：优先 description，缺省回退剥净 frontmatter 的正文前缀。
+ * 清洗技能菜单描述：剔除裸块标量标记、统一缩进并折叠为单行。
+ * @param raw 原始描述
+ * @returns 清洗后的描述；无有效文本返回空串
+ */
+export function cleanSkillMenuDescription(raw?: string): string {
+	const text = (raw ?? '').replace(/\r\n?/g, '\n').trim();
+	if (!text) return '';
+	const lines = text.split('\n');
+	if (BLOCK_SCALAR_MARKER_LINE_RE.test(lines[0] ?? '')) {
+		lines.shift();
+	}
+	const contentLines = lines.filter((line) => line.trim().length > 0);
+	if (contentLines.length === 0) return '';
+	const minIndent = Math.min(
+		...contentLines.map((line) => /^[ \t]*/.exec(line)?.[0].length ?? 0)
+	);
+	return contentLines
+		.map((line) => line.slice(minIndent).trim())
+		.join(' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+/**
+ * 技能菜单描述：优先清洗后的 description，缺省回退剥净 frontmatter 的正文前缀。
  * @param input 技能描述与正文
  * @returns 展示描述
  */
@@ -25,11 +52,12 @@ export function skillMenuDescription(input: {
 	description?: string;
 	content?: string;
 }): string {
-	const description = (input.description ?? '').trim();
+	const description = cleanSkillMenuDescription(input.description);
 	if (description) return description;
-	return stripSkillFrontmatterForDisplay(input.content ?? '')
-		.trim()
-		.slice(0, SKILL_MENU_DESCRIPTION_MAX_CHARS);
+	return cleanSkillMenuDescription(stripSkillFrontmatterForDisplay(input.content ?? '')).slice(
+		0,
+		SKILL_MENU_DESCRIPTION_MAX_CHARS
+	);
 }
 
 export function filterSkillInvokeMenuItems(
