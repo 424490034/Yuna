@@ -9116,6 +9116,7 @@ function AppMainWorkspaceInner() {
               folders={folders}
               tabRootKey={tab.rootKey ?? ''}
               tabReadonly={tab.readonly === true}
+              tabDirty={tab.dirty === true}
               onOpenFileAtLocation={openFileAtLocation}
               onAddSelectionToChat={(rel, lineRange, rootKey) => {
                 // info 编辑器选区添加：与资源管理器右键共用共享插入实现（光标感知，无光标回落末尾）

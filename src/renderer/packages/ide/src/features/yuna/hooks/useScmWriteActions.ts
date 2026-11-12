@@ -12,10 +12,17 @@ export type UseScmWriteActionsParams = {
 	refreshGit: () => void | Promise<unknown>;
 };
 
-/** 待确认的危险操作（title/body 供确认弹窗展示；run 为原执行闭包） */
-export interface ScmPendingDanger {
-	title: string;
+/** 危险操作确认文案（body 必填，标题/按钮/提示留给调用方按目标类型定制） */
+export interface ScmDangerConfirmCopy {
+	title?: string;
 	body: string;
+	okText?: string;
+	hint?: string;
+}
+
+/** 待确认的危险操作（title/body 供确认弹窗展示；run 为原执行闭包） */
+export interface ScmPendingDanger extends ScmDangerConfirmCopy {
+	title: string;
 	run: () => Promise<unknown>;
 }
 
@@ -97,31 +104,82 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	const unstageAll = useCallback(() => run(() => shell!.invoke('git:unstage', '', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	// 危险操作：先挂起待确认（带 i18n 文案与原执行闭包），不直接执行
 	const discardFile = useCallback(
-		(rel: string) =>
+		(rel: string, copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmFileBody', { file: rel }),
-				run: () => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmFileBody', { file: rel }),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	// 危险操作：目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪），同样先挂起确认
 	const discardFolder = useCallback(
-		(rel: string) =>
+		(rel: string, copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', rel, false, 'dir', rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmFileBody', { file: rel }),
-				run: () => run(() => shell!.invoke('git:clean', rel, false, 'dir', rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmFileBody', { file: rel }),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	const discardAll = useCallback(
-		() =>
+		(copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmAllBody'),
-				run: () => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
+		[t, run, shell, rk]
+	);
+	// 危险操作：批量丢弃未跟踪文件（单次 busy 内顺序 clean，避免并发 IPC）
+	const discardFiles = useCallback(
+		(rels: readonly string[], copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () =>
+				run(async () => {
+					for (const rel of rels) {
+						const r = (await shell!.invoke('git:clean', rel, false, rk)) as GitRunResult;
+						if (!r?.ok) {
+							return r;
+						}
+					}
+					return { ok: true } as GitRunResult;
+				});
+			if (skipConfirm) {
+				return exec();
+			}
+			setPendingDanger({
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<GitRunResult>), [run, shell, rk]);
@@ -337,6 +395,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			discardFile,
 			discardFolder,
 			discardAll,
+			discardFiles,
 			stageAll,
 			stageFiles,
 			unstageFiles,
@@ -361,7 +420,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

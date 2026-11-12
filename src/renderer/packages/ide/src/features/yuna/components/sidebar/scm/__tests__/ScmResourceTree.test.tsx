@@ -1,5 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ScmGroupHeader, type ScmGroupHeaderProps } from '../ScmGroupHeader';
 import { ScmResourceRow, type ScmResourceRowLabels, type ScmResourceRowProps } from '../ScmResourceRow';
 import { ScmResourceTree, type ScmResourceTreeProps, type ScmResourceTreeSelection } from '../ScmResourceTree';
@@ -429,6 +429,62 @@ describe('ScmResourceTree 键盘导览', () => {
 		fireEvent.keyDown(tree, { key: 'c' });
 		fireEvent.keyDown(tree, { key: 'h' });
 		expect(selection.onMoveFocus).toHaveBeenLastCalledWith('cherry.ts');
+	});
+});
+
+describe('ScmResourceTree 自动定位', () => {
+	const scrollIntoView = jest.fn();
+	let rafSpy: jest.SpyInstance;
+	let cafSpy: jest.SpyInstance;
+
+	beforeEach(() => {
+		Element.prototype.scrollIntoView = scrollIntoView;
+		scrollIntoView.mockReset();
+		rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+			return window.setTimeout(() => callback(Date.now()), 0) as unknown as number;
+		});
+		cafSpy = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation((handle) => {
+			window.clearTimeout(handle);
+		});
+	});
+
+	afterEach(() => {
+		rafSpy.mockRestore();
+		cafSpy.mockRestore();
+	});
+
+	it('树模式展开祖先目录后滚动并聚焦目标行', async () => {
+		const group = makeGroup([makeResource('src/nested/a.ts'), makeResource('src/nested/b.ts')]);
+		const selection = makeSelection({ focusRel: 'src/nested' });
+		const { container, props, rerender } = renderTree(group, selection);
+
+		fireEvent.keyDown(container.querySelector('.ref-scmv-tree') as HTMLElement, { key: 'ArrowLeft' });
+		expect(container.querySelector('[data-rel="src/nested/a.ts"]')).toBeNull();
+
+		rerender(<ScmResourceTree {...props} revealRel="src/nested/a.ts" revealToken={1} />);
+		await waitFor(() => expect(selection.onMoveFocus).toHaveBeenCalledWith('src/nested/a.ts'));
+		expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+	});
+
+	it('列表模式直接滚动并聚焦目标行', async () => {
+		const group = makeGroup([makeResource('b.ts'), makeResource('a.ts')]);
+		const selection = makeSelection();
+		renderTree(group, selection, { viewMode: 'list', revealRel: 'a.ts', revealToken: 1 });
+
+		await waitFor(() => expect(selection.onMoveFocus).toHaveBeenCalledWith('a.ts'));
+		expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+	});
+
+	it('目标行不在本组时不做定位', async () => {
+		const group = makeGroup([makeResource('a.ts')]);
+		const selection = makeSelection();
+		renderTree(group, selection, { revealRel: 'missing.ts', revealToken: 1 });
+
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(selection.onMoveFocus).not.toHaveBeenCalled();
+		expect(scrollIntoView).not.toHaveBeenCalled();
 	});
 });
 

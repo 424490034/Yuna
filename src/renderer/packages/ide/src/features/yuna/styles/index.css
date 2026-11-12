@@ -39076,3 +39076,47 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	outline: 1px solid var(--void-ring);
 	outline-offset: 1px;
 }
+
+/* SCM codicon 字形：字体族与尺寸（--scm-icon-size 由行内按钮覆盖） */
+.ref-scmv-codicon {
+	font-family: 'yuna-codicon';
+	font-size: var(--scm-icon-size, 16px);
+	font-style: normal;
+	font-weight: normal;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+/* 仓库头图标尺寸 */
+.ref-scmv-repo-icon,
+.ref-scmv-repo-action,
+.ref-scmv-repo-more {
+	--scm-icon-size: 14px;
+}
+
+/* 主提交动作行图标尺寸 */
+.ref-scmv-action-icon {
+	--scm-icon-size: 13px;
+}
+
+.ref-scmv-action-more {
+	--scm-icon-size: 11px;
+}
+
+/* 分组头动作图标尺寸 */
+.ref-scmv-action-glyph {
+	--scm-icon-size: 12px;
+}
+
+/* 生成按钮图标与文字间距 */
+.ref-scmv-input-gen {
+	gap: 4px;
+}
+
+.ref-scmv-input-gen-icon {
+	--scm-icon-size: 12px;
+}

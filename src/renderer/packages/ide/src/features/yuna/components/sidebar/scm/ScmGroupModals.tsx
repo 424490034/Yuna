@@ -13,6 +13,10 @@ export interface ScmConfirmModalState {
 	title: string;
 	/** 正文 */
 	body: string;
+	/** 确认按钮文案（缺省使用通用确认） */
+	okText?: string;
+	/** 附加提示（如回收站说明） */
+	hint?: string;
 	/** 是否加载中 */
 	busy: boolean;
 	/** 确认 */
@@ -23,37 +27,38 @@ export interface ScmConfirmModalState {
 
 /** 确认弹窗集合 */
 export interface ScmGroupModalsProps {
-	/** 丢弃确认（缺省不展示） */
-	discard?: ScmConfirmModalState;
+	/** 通用确认（丢弃 / 暂存冲突；缺省不展示） */
+	confirm?: ScmConfirmModalState;
 	/** 危险操作确认 */
 	danger: ScmConfirmModalState;
 }
 
 /** 渲染确认弹窗 */
-export function ScmGroupModals({ discard, danger }: ScmGroupModalsProps) {
+export function ScmGroupModals({ confirm, danger }: ScmGroupModalsProps) {
 	const { t } = useI18n();
 	return (
 		<>
-			{discard ? (
+			{confirm ? (
 				<EditorThemeModal
-					open={discard.open}
-					title={discard.title}
-					okText={t('scm.confirmOk')}
+					open={confirm.open}
+					title={confirm.title}
+					okText={confirm.okText ?? t('scm.confirmOk')}
 					cancelText={t('common.cancel')}
 					okButtonProps={{ danger: true }}
-					confirmLoading={discard.busy}
+					confirmLoading={confirm.busy}
 					zIndex={12000}
 					destroyOnHidden
-					onOk={discard.onOk}
-					onCancel={discard.onCancel}
+					onOk={confirm.onOk}
+					onCancel={confirm.onCancel}
 				>
-					<p>{discard.body}</p>
+					<p>{confirm.body}</p>
+					{confirm.hint ? <p>{confirm.hint}</p> : null}
 				</EditorThemeModal>
 			) : null}
 			<EditorThemeModal
 				open={danger.open}
 				title={danger.title}
-				okText={t('scm.confirmOk')}
+				okText={danger.okText ?? t('scm.confirmOk')}
 				cancelText={t('common.cancel')}
 				okButtonProps={{ danger: true }}
 				confirmLoading={danger.busy}
@@ -63,6 +68,7 @@ export function ScmGroupModals({ discard, danger }: ScmGroupModalsProps) {
 				onCancel={danger.onCancel}
 			>
 				<p>{danger.body}</p>
+				{danger.hint ? <p>{danger.hint}</p> : null}
 			</EditorThemeModal>
 		</>
 	);

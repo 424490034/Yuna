@@ -46,6 +46,8 @@ import { ScmProgressBar } from './ScmProgressBar';
 import { GitOutputPanel } from './GitOutputPanel';
 import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { ScmCodicon } from './scm/ScmCodicon';
+import { buildScmTitleMenuItems } from './scm/scmTitleMenu';
 import { SearchPanel } from './SearchPanel';
 import { ExtensionsPane } from '../extensions/ExtensionsPane';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
@@ -395,83 +397,40 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		setViewMenu({ x: e.clientX, y: e.clientY });
 	}, []);
 
-	/** 空白区域右键菜单项：存储库子菜单（多仓库可见性切换）+ 视图模式 + 排序键（分组结构对照源码管理视图菜单） */
-	const viewMenuItems = useMemo((): ScmMenuItem[] => {
-		const items: ScmMenuItem[] = [];
-		// 存储库子菜单：仅多仓库时展示；勾选 = 当前可见；仅剩一个可见仓库时禁用隐藏动作
-		if (graphRepos.length > 1) {
-			const visibleCount = graphRepos.filter((r) => !scmViewPrefs.hiddenRepos.includes(r.rootKey)).length;
-			items.push({
-				key: 'repositories',
-				label: t('scm.viewSort.repositories'),
-				children: graphRepos.map((r) => {
-					const visible = !scmViewPrefs.hiddenRepos.includes(r.rootKey);
-					return {
-						key: r.rootKey,
-						label: r.name,
-						checked: visible,
-						disabled: visible && visibleCount <= 1,
-						onClick: () => scmViewPrefs.toggleRepoVisibility(r.rootKey),
-					};
-				}),
-			});
+	/** 标题按钮与空白区域右键共用的「视图与排序」菜单项 */
+	const viewMenuItems = useMemo(
+		(): ScmMenuItem[] =>
+			buildScmTitleMenuItems({
+				t,
+				repos: graphRepos,
+				hiddenRepos: scmViewPrefs.hiddenRepos,
+				viewMode: scmViewPrefs.viewMode,
+				sortKey: scmViewPrefs.sortKey,
+				alwaysShowActions: scmViewPrefs.alwaysShowActions,
+				autoReveal: scmViewPrefs.autoReveal,
+				onToggleRepo: scmViewPrefs.toggleRepoVisibility,
+				onViewMode: scmViewPrefs.setViewMode,
+				onSortKey: scmViewPrefs.setSortKey,
+				onToggleAlwaysShowActions: () => scmViewPrefs.setAlwaysShowActions(!scmViewPrefs.alwaysShowActions),
+				onToggleAutoReveal: () => scmViewPrefs.setAutoReveal(!scmViewPrefs.autoReveal),
+			}),
+		[t, graphRepos, scmViewPrefs],
+	);
+
+	/** 打开标题「视图与排序」菜单（锚定按钮下方） */
+	const openViewSortMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+		const rect = event.currentTarget.getBoundingClientRect();
+		event.currentTarget.blur();
+		setViewMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 2 });
+	}, []);
+
+	/** 广播全部仓库/分组折叠请求（分组组件监听 window 事件后自行折叠） */
+	const requestCollapseAll = useCallback((collapsed: boolean) => {
+		if (typeof window === 'undefined') {
+			return;
 		}
-		items.push(
-			// 视图模式组：树/列表互斥勾选
-			{
-				key: 'viewTree',
-				label: t('scm.viewSort.viewAsTree'),
-				checked: scmViewPrefs.viewMode === 'tree',
-				separatorBefore: true,
-				onClick: () => scmViewPrefs.setViewMode('tree'),
-			},
-			{
-				key: 'viewList',
-				label: t('scm.viewSort.viewAsList'),
-				checked: scmViewPrefs.viewMode === 'list',
-				onClick: () => scmViewPrefs.setViewMode('list'),
-			},
-			// 排序组：仅列表模式生效（树模式固定目录优先 + 名称），与源码管理视图行为一致
-			{
-				key: 'sortPath',
-				label: t('scm.viewSort.sortByPath'),
-				checked: scmViewPrefs.sortKey === 'path',
-				disabled: scmViewPrefs.viewMode !== 'list',
-				separatorBefore: true,
-				onClick: () => scmViewPrefs.setSortKey('path'),
-			},
-			{
-				key: 'sortName',
-				label: t('scm.viewSort.sortByName'),
-				checked: scmViewPrefs.sortKey === 'name',
-				disabled: scmViewPrefs.viewMode !== 'list',
-				onClick: () => scmViewPrefs.setSortKey('name'),
-			},
-			{
-				key: 'sortStatus',
-				label: t('scm.viewSort.sortByStatus'),
-				checked: scmViewPrefs.sortKey === 'status',
-				disabled: scmViewPrefs.viewMode !== 'list',
-				onClick: () => scmViewPrefs.setSortKey('status'),
-			},
-			// 恒显行内操作开关（scm.alwaysShowActions）
-			{
-				key: 'alwaysShowActions',
-				label: t('scm.viewSort.alwaysShowActions'),
-				checked: scmViewPrefs.alwaysShowActions,
-				separatorBefore: true,
-				onClick: () => scmViewPrefs.setAlwaysShowActions(!scmViewPrefs.alwaysShowActions),
-			},
-			// 自动定位活动文件开关（scm.autoReveal）
-			{
-				key: 'autoReveal',
-				label: t('scm.viewSort.autoReveal'),
-				checked: scmViewPrefs.autoReveal,
-				onClick: () => scmViewPrefs.setAutoReveal(!scmViewPrefs.autoReveal),
-			},
-		);
-		return items;
-	}, [t, graphRepos, scmViewPrefs]);
+		window.dispatchEvent(new CustomEvent<{ collapsed: boolean }>('yuna:scm-collapse-all', { detail: { collapsed } }));
+	}, []);
 
 	return (
 		<>
@@ -481,53 +440,27 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				</div>
 				{hasShellAndWorkspace ? (
 					<div className="ref-editor-sidebar-section-actions">
-						{/* info 变更面板视图模式切换（树/列表互斥） */}
-						<div className="ref-scm-view-toggle" role="group" aria-label={t('scm.viewSort.viewAsTree')}>
-							<button
-								type="button"
-								className={`ref-scm-view-toggle-btn ${scmViewPrefs.viewMode === 'tree' ? 'is-active' : ''}`}
-								aria-pressed={scmViewPrefs.viewMode === 'tree'}
-								title={t('scm.viewSort.viewAsTree')}
-								onClick={() => scmViewPrefs.setViewMode('tree')}
-							>
-								⊞
-							</button>
-							<button
-								type="button"
-								className={`ref-scm-view-toggle-btn ${scmViewPrefs.viewMode === 'list' ? 'is-active' : ''}`}
-								aria-pressed={scmViewPrefs.viewMode === 'list'}
-								title={t('scm.viewSort.viewAsList')}
-								onClick={() => scmViewPrefs.setViewMode('list')}
-							>
-								☰
-							</button>
-						</div>
-						{/* info 列表模式排序键子菜单（path/name/status；树模式固定目录优先 + 名称） */}
-						<Dropdown
-							trigger={['click']}
-							// info 挂载到窗口根容器：防跨窗口遮挡，且不被工具条 overflow 裁剪（Modal getContainer 同约定）
-							getPopupContainer={getYunaRootPopupContainer}
-							menu={{
-								items: [
-									{ key: 'path', label: t('scm.viewSort.sortByPath') },
-									{ key: 'name', label: t('scm.viewSort.sortByName') },
-									{ key: 'status', label: t('scm.viewSort.sortByStatus') },
-								],
-								selectable: true,
-								selectedKeys: [scmViewPrefs.sortKey],
-								onClick: ({ key }) => scmViewPrefs.setSortKey(key as 'path' | 'name' | 'status'),
-							}}
+						{/* info 标题动作：折叠全部仓库（分组组件监听 window 事件） */}
+						<button
+							type="button"
+							className="ref-editor-sidebar-action"
+							aria-label={t('scm.action.collapseAllRepositories')}
+							title={t('scm.action.collapseAllRepositories')}
+							onClick={() => requestCollapseAll(true)}
 						>
-							<button
-								type="button"
-								className="ref-editor-sidebar-action"
-								aria-label={t('scm.viewSort.sortByPath')}
-								title={t('scm.viewSort.sortByPath')}
-								disabled={scmViewPrefs.viewMode !== 'list'}
-							>
-								↕
-							</button>
-						</Dropdown>
+							<ScmCodicon name="collapseAll" />
+						</button>
+						{/* info 标题动作：展开全部仓库 */}
+						<button
+							type="button"
+							className="ref-editor-sidebar-action"
+							aria-label={t('scm.action.expandAllRepositories')}
+							title={t('scm.action.expandAllRepositories')}
+							onClick={() => requestCollapseAll(false)}
+						>
+							<ScmCodicon name="expandAll" />
+						</button>
+						{/* info 标题动作：刷新主项目与全部参考根状态 */}
 						<button
 							type="button"
 							className="ref-editor-sidebar-action"
@@ -541,7 +474,19 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								}
 							}}
 						>
-							<IconRefresh />
+							<ScmCodicon name="refresh" />
+						</button>
+						{/* info 标题动作：「视图与排序」菜单（复用空白区域右键菜单项） */}
+						<button
+							type="button"
+							className="ref-editor-sidebar-action"
+							aria-label={t('scm.action.viewAndSort')}
+							title={t('scm.action.viewAndSort')}
+							aria-haspopup="menu"
+							aria-expanded={viewMenu !== null}
+							onClick={openViewSortMenu}
+						>
+							<ScmCodicon name="ellipsis" />
 						</button>
 					</div>
 				) : null}

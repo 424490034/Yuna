@@ -13,6 +13,7 @@ import type { ScmCommitOptions } from '../../../hooks/useScmWriteActions';
 import type { ScmCommitAction } from '../../../hooks/useScmCommitAction';
 import { mapScmCommitValidation } from './scmGroupActions';
 import type { ScmCommitValidation } from './ScmCommitInput';
+import type { ScmCommitOnceAction } from './types';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -52,6 +53,8 @@ export interface ScmCommitComposer {
 	generate(): Promise<void>;
 	/** 提交（options 为一次性动作） */
 	submit(options?: ScmCommitOptions): Promise<boolean>;
+	/** 执行一次性提交动作（不改变记忆动作） */
+	submitOnce(action: ScmCommitOnceAction): Promise<boolean>;
 	/** 按记忆动作提交并在成功后推送/同步 */
 	runAction(action: ScmCommitAction): Promise<void>;
 	/** 浏览上一条历史提交信息 */
@@ -144,6 +147,23 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 		[diagnostics.blocked, draft, buildMessage, commit, reset],
 	);
 
+	/** 一次性提交动作 → 提交选项映射（修补沿用暂存区语义） */
+	const submitOnce = useCallback(
+		async (action: ScmCommitOnceAction): Promise<boolean> => {
+			switch (action) {
+				case 'commitAmend':
+					return submit({ amend: true });
+				case 'commitSignoff':
+					return submit({ signoff: true });
+				case 'commitAll':
+					return submit({ all: true });
+				case 'commitNoVerify':
+					return submit({ noVerify: true });
+			}
+		},
+		[submit],
+	);
+
 	/** 按记忆动作提交：成功后按动作继续推送/同步 */
 	const runAction = useCallback(
 		async (action: ScmCommitAction) => {
@@ -189,10 +209,11 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			generating,
 			generate,
 			submit,
+			submitOnce,
 			runAction,
 			historyPrevious,
 			historyNext,
 		}),
-		[draft, diagnostics, validation, canAmend, generating, generate, submit, runAction, historyPrevious, historyNext],
+		[draft, diagnostics, validation, canAmend, generating, generate, submit, submitOnce, runAction, historyPrevious, historyNext],
 	);
 }

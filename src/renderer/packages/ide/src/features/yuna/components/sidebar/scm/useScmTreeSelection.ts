@@ -5,7 +5,7 @@
  * 因此适配层用虚拟容器转发到新行类名，并单独维护树焦点（目录行也能参与导览）。
  */
 
-import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { useScmSelection } from '../../../hooks/useScmSelection';
 import type { ScmResourceTreeSelection } from './ScmResourceTree';
 
@@ -46,6 +46,21 @@ export interface ScmTreeSelectionParams {
 export interface ScmTreeSelection extends ScmResourceTreeSelection {
 	/** 清理已移出变更集的选中与焦点 */
 	prune(valid: ReadonlySet<string>): void;
+}
+
+/** 自动定位信号：定位目标变化时计数，保证重复路径也能再次触发 */
+export function useScmRevealToken(revealRel: string | undefined): number {
+	const [tick, setTick] = useState(0);
+	// 上一次定位目标（变化才递增）
+	const prevRef = useRef(revealRel);
+	useEffect(() => {
+		if (prevRef.current === revealRel) {
+			return;
+		}
+		prevRef.current = revealRel;
+		setTick((value) => value + 1);
+	}, [revealRel]);
+	return tick;
 }
 
 /** 资源树选择适配 hook */

@@ -17,6 +17,7 @@ import {
 } from './ScmResourceTree';
 import { ScmResourceRow, type ScmResourceRowLabels } from './ScmResourceRow';
 import type {
+	ScmCommitOnceAction,
 	ScmCommitPrimaryAction,
 	ScmGroup,
 	ScmGroupId,
@@ -37,6 +38,10 @@ export interface ScmChangesInputState {
 	onClearValidation?(): void;
 	historyPrevious?(): void;
 	historyNext?(): void;
+	/** 输入框行数上下限与字号（设置项驱动） */
+	minLines?: number;
+	maxLines?: number;
+	fontSize?: number;
 }
 
 /** 主提交动作区状态 */
@@ -47,6 +52,8 @@ export interface ScmChangesPrimaryState {
 	disabled: boolean;
 	running: boolean;
 	canAmend: boolean;
+	canSignoff?: boolean;
+	canNoVerify?: boolean;
 	canPublish: boolean;
 	onPrimary(): void;
 	onCancel?(): void;
@@ -87,6 +94,16 @@ export interface ScmChangesViewProps {
 	onOpenChange(resource: ScmResource): void;
 	onMiddleClick(resource: ScmResource): void;
 	emptyLabel: string;
+	/** 一次性提交动作（提交下拉的附加选项） */
+	onSelectOnce?(action: ScmCommitOnceAction): void;
+	/** 自动定位目标行 */
+	revealRel?: string;
+	/** 自动定位信号 */
+	revealToken?: number;
+	/** 是否显示提交动作按钮行 */
+	showActionButton?: boolean;
+	/** 树模式是否压缩单链目录 */
+	compactFolders?: boolean;
 }
 
 /** SCM Changes 视图 */
@@ -112,6 +129,11 @@ export function ScmChangesView({
 	onOpenChange,
 	onMiddleClick,
 	emptyLabel,
+	onSelectOnce,
+	revealRel,
+	revealToken,
+	showActionButton = true,
+	compactFolders = true,
 }: ScmChangesViewProps) {
 	const { t } = useI18n();
 	/** 树范围选择占位（选择上下文由上层维护） */
@@ -182,21 +204,29 @@ export function ScmChangesView({
 				onClearValidation={input.onClearValidation}
 				onHistoryPrevious={input.historyPrevious}
 				onHistoryNext={input.historyNext}
+				minLineCount={input.minLines}
+				maxLineCount={input.maxLines}
+				fontSize={input.fontSize}
 			/>
-			<ScmActionButtonRow
-				primary={primary.action}
-				primaryLabel={primary.label}
-				primaryTitle={primary.title}
-				disabled={primary.disabled}
-				running={primary.running}
-				canAmend={primary.canAmend}
-				canPublish={primary.canPublish}
-				onPrimary={primary.onPrimary}
-				onCancel={primary.onCancel}
-				onSelect={primary.onSelect}
-				onPublish={primary.onPublish}
-				onSync={primary.onSync}
-			/>
+			{showActionButton ? (
+				<ScmActionButtonRow
+					primary={primary.action}
+					primaryLabel={primary.label}
+					primaryTitle={primary.title}
+					disabled={primary.disabled}
+					running={primary.running}
+					canAmend={primary.canAmend}
+					canSignoff={primary.canSignoff}
+					canNoVerify={primary.canNoVerify}
+					canPublish={primary.canPublish}
+					onPrimary={primary.onPrimary}
+					onCancel={primary.onCancel}
+					onSelect={primary.onSelect}
+					onPublish={primary.onPublish}
+					onSync={primary.onSync}
+					onSelectOnce={onSelectOnce}
+				/>
+			) : null}
 			{model.groups.length === 0 ? <div className="ref-scmv-empty">{emptyLabel}</div> : null}
 			{model.groups.map((group) => {
 				const collapsed = collapsedGroups.has(group.id);
@@ -221,6 +251,9 @@ export function ScmChangesView({
 								emptyLabel={emptyLabel}
 								onRangeSelect={noopSelect}
 								onToggleFocus={noopSelect}
+								revealRel={revealRel}
+								revealToken={revealToken}
+								compactFolders={compactFolders}
 							/>
 						) : null}
 					</section>

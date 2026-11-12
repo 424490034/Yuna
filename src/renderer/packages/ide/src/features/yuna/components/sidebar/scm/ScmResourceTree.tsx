@@ -63,6 +63,12 @@ export interface ScmResourceTreeProps {
 	onRangeSelect(rel: string): void;
 	/** 切换焦点行选中态 */
 	onToggleFocus(rel: string): void;
+	/** 自动定位目标行 */
+	revealRel?: string;
+	/** 自动定位信号（目标未变也能再次触发） */
+	revealToken?: number;
+	/** 树模式是否压缩单链目录（默认压缩） */
+	compactFolders?: boolean;
 }
 
 /** 键盘可见行 */
@@ -153,11 +159,21 @@ export function ScmResourceTree({
 	renderFolderActions,
 	onRangeSelect,
 	onToggleFocus,
+	revealRel,
+	revealToken,
+	compactFolders = true,
 }: ScmResourceTreeProps) {
 	const isList = viewMode === 'list';
 	const { focusRel, selected, onMoveFocus, onSelectAll, onClear } = selection;
 	const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 	const typeBufferRef = useRef<{ text: string; timer: number | null }>({ text: '', timer: null });
+	// 树容器引用（自动定位滚动限定在本组）
+	const treeRef = useRef<HTMLDivElement>(null);
+	// 焦点移动回调最新引用（避免定位副作用依赖函数身份）
+	const moveFocusRef = useRef(onMoveFocus);
+	moveFocusRef.current = onMoveFocus;
+	// 已消费的定位信号（数据刷新但目标未变时不重复抢焦点）
+	const consumedRevealRef = useRef<string | null>(null);
 
 	// 相对路径到资源的映射（树节点与资源路径以正斜杠建立关联）
 	const resourcesByRel = useMemo(() => {
@@ -170,8 +186,8 @@ export function ScmResourceTree({
 
 	// 树模式构建压缩目录树；列表模式无需建树
 	const tree = useMemo(
-		() => (isList ? [] : buildScmTree(group.resources.map((resource) => normalizeRel(resource.rel)), true)),
-		[group.resources, isList],
+		() => (isList ? [] : buildScmTree(group.resources.map((resource) => normalizeRel(resource.rel)), compactFolders)),
+		[group.resources, isList, compactFolders],
 	);
 
 	// 目录路径到其下文件路径集合（目录行动作入参）
@@ -238,6 +254,56 @@ export function ScmResourceTree({
 			};
 		});
 	}, [isList, visibleNodes, sortedResources]);
+
+	// 自动定位：展开祖先目录后滚动并聚焦目标行（目标不在本组时不做任何事）
+	useEffect(() => {
+		if (!revealRel) {
+			return;
+		}
+		const target = normalizeRel(revealRel);
+		if (!resourcesByRel.has(target)) {
+			return;
+		}
+		const key = `${target}#${revealToken ?? 0}`;
+		if (consumedRevealRef.current === key) {
+			return;
+		}
+		consumedRevealRef.current = key;
+		if (!isList) {
+			const segments = target.split('/');
+			if (segments.length > 1) {
+				const ancestors: string[] = [];
+				let prefix = '';
+				for (let index = 0; index < segments.length - 1; index += 1) {
+					prefix = prefix ? `${prefix}/${segments[index]}` : segments[index]!;
+					ancestors.push(prefix);
+				}
+				setCollapsed((prev) => {
+					const next = new Set(prev);
+					let changed = false;
+					for (const ancestor of ancestors) {
+						if (next.delete(ancestor)) {
+							changed = true;
+						}
+					}
+					return changed ? next : prev;
+				});
+			}
+		}
+		const frame = window.requestAnimationFrame(() => {
+			const rows = treeRef.current?.querySelectorAll<HTMLElement>('.ref-scmv-row');
+			if (!rows) {
+				return;
+			}
+			const row = Array.from(rows).find((item) => normalizeRel(item.dataset.rel ?? '') === target);
+			if (!row) {
+				return;
+			}
+			row.scrollIntoView({ block: 'nearest' });
+			moveFocusRef.current(target);
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [revealRel, revealToken, isList, resourcesByRel]);
 
 	/** 切换目录折叠 */
 	const toggleDir = useCallback((rel: string) => {
@@ -400,6 +466,7 @@ export function ScmResourceTree({
 
 	return (
 		<div
+			ref={treeRef}
 			className={`ref-scmv-tree${isList ? ' is-list' : ''}${isEmpty ? ' is-empty' : ''}`}
 			role="tree"
 			aria-multiselectable

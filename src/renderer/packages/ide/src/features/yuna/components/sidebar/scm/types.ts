@@ -95,3 +95,6 @@ export type ScmPostCommitCommand = 'none' | 'push' | 'sync';
 
 /** 提交动作按钮主命令 */
 export type ScmCommitPrimaryAction = 'commit' | 'commitAmend' | 'commitPush' | 'commitSync';
+
+/** 提交动作菜单中的一次性动作 */
+export type ScmCommitOnceAction = 'commitAmend' | 'commitSignoff' | 'commitAll' | 'commitNoVerify';

@@ -19,6 +19,7 @@ import { buildRepositoryModel } from './viewModel';
 import { buildScmGroupActionMap } from './scmGroupActions';
 import { useScmRowMenu } from './useScmRowMenu';
 import { useScmTreeSelection, type ScmTreeSelection } from './useScmTreeSelection';
+import { useScmViewPrefs } from '../../../hooks/useScmViewPrefs';
 
 /** 仓库视图模型入参 */
 export interface ScmRepoViewModelParams {
@@ -56,6 +57,8 @@ export interface ScmRepoViewModel {
 	collapsedGroups: ReadonlySet<ScmGroupId>;
 	/** 切换分组折叠 */
 	toggleGroup(id: ScmGroupId): void;
+	/** 批量折叠/展开全部分组 */
+	setAllCollapsed(collapsed: boolean): void;
 	/** 取分组动作 */
 	groupActions(group: ScmGroup): ScmGroupAction[];
 	/** 取行内动作 */
@@ -84,6 +87,8 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 	// 行右键菜单
 	const rowMenuState: ScmRowMenu = useScmRowMenu(t, rowHandlers);
+	// 未跟踪文件展示方式与暂存分组常显偏好
+	const { untrackedChanges, alwaysShowStagedChangesGroup } = useScmViewPrefs();
 
 	// 全量变更路径（分组顺序）
 	const allRels = useMemo(
@@ -100,9 +105,11 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 				name,
 				isRepo,
 				status,
+				untrackedChanges,
+				alwaysShowStagedChangesGroup,
 				sync: sync ? { hasUpstream: sync.hasUpstream, ahead: sync.ahead, behind: sync.behind, upstream: sync.branch } : undefined,
 			}),
-		[rootKey, name, isRepo, status, sync]
+		[rootKey, name, isRepo, status, sync, untrackedChanges, alwaysShowStagedChangesGroup]
 	);
 	// 折叠分组集合
 	const collapsedGroups = useMemo(() => {
@@ -118,6 +125,16 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 	/** 切换分组折叠 */
 	const toggleGroup = useCallback((id: ScmGroupId) => {
 		setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }));
+	}, []);
+
+	/** 批量折叠/展开全部分组 */
+	const setAllCollapsed = useCallback((collapsed: boolean) => {
+		setCollapsedSections({
+			merge: collapsed,
+			index: collapsed,
+			workingTree: collapsed,
+			untracked: collapsed,
+		});
 	}, []);
 
 	// 变更集变化后清理失效选中
@@ -207,12 +224,13 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 			selection,
 			collapsedGroups,
 			toggleGroup,
+			setAllCollapsed,
 			groupActions,
 			rowActions,
 			onMiddleClick,
 			...rowMenuState,
 			labels,
 		}),
-		[model, selection, collapsedGroups, toggleGroup, groupActions, rowActions, onMiddleClick, rowMenuState, labels]
+		[model, selection, collapsedGroups, toggleGroup, setAllCollapsed, groupActions, rowActions, onMiddleClick, rowMenuState, labels]
 	);
 }

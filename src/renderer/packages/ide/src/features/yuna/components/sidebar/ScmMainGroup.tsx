@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
@@ -10,6 +10,9 @@ import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
 import { useScmMainCommit } from './scm/useScmMainCommit';
 import { useScmMainBranchList } from './scm/useScmMainBranchList';
 import { useScmStashList } from './scm/useScmStashList';
+import { useScmRevealToken } from './scm/useScmTreeSelection';
+import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
+import { buildScmDiscardAllCopy, buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmBranchList } from './scm/ScmBranchList';
 import { ScmStashList } from './scm/ScmStashList';
 
@@ -44,10 +47,23 @@ export function ScmMainGroup({
 	const [groupOpen, setGroupOpen] = useState(true);
 	// 更多菜单锚点
 	const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
-	// 行内操作是否恒显
-	const { alwaysShowActions } = useScmViewPrefs();
+	// 视图偏好（丢弃确认开关由偏好模块按需提供，缺省开启）
+	const prefs = useScmViewPrefs();
+	const alwaysShowActions = prefs.alwaysShowActions;
+	const confirmDiscard = (prefs as { confirmDiscard?: boolean }).confirmDiscard !== false;
+	// 自动定位信号（同一路径重复定位也能触发）
+	const revealToken = useScmRevealToken(revealRel);
 	// 主项目操作进行中判定
 	const isCommitting = useGitOperationRunning('main')('commit');
+	// 未跟踪与冲突路径集合（确认文案与暂存拦截共用）
+	const untrackedSet = useMemo(() => new Set(untracked.map(normalizeScmRel)), [untracked]);
+	const conflictSet = useMemo(() => new Set(conflicts.map(normalizeScmRel)), [conflicts]);
+	// 冲突暂存确认
+	const confirmStage = useScmGroupConfirm({
+		t,
+		busy: actions.busy,
+		stage: (rels) => actions.stageFiles(rels),
+	});
 
 	// 变更分区（视图模型与提交范围共用）
 	const status = useMemo(
@@ -64,20 +80,37 @@ export function ScmMainGroup({
 			onReveal: reveal,
 			onStage: (rel) => void actions.stageFile(rel),
 			onUnstage: (rel) => void actions.unstage(rel),
-			onDiscard: (rel) => actions.discardFile(rel),
+			onDiscard: (rel) => {
+				const copy = buildScmDiscardFileCopy(t, rel, untrackedSet.has(normalizeScmRel(rel)));
+				void actions.discardFile(rel, copy, !confirmDiscard);
+			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions, t, untrackedSet, confirmDiscard]
 	);
 	// 分组级回调
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
 		() => ({
-			onStageFiles: (rels) => void actions.stageFiles(rels),
+			onStageFiles: (rels) => {
+				const conflictRels = rels.filter((rel) => conflictSet.has(normalizeScmRel(rel)));
+				if (conflictRels.length === rels.length && rels.length > 0) {
+					confirmStage.requestStageConflicts(rels);
+					return;
+				}
+				void actions.stageFiles(rels);
+			},
 			onUnstageAll: () => void actions.unstageAll(),
 			onStageAll: () => void actions.stageAll(),
-			onDiscardAll: () => void actions.discardAll(),
+			onDiscardAll: () => {
+				const copy = buildScmDiscardAllCopy(t, unstaged.length + untracked.length, false);
+				void actions.discardAll(copy, !confirmDiscard);
+			},
+			onDiscardAllUntracked: () => {
+				const copy = buildScmDiscardAllCopy(t, untracked.length, true);
+				void actions.discardFiles(untracked, copy, !confirmDiscard);
+			},
 			onOpenMultiDiff: onOpenMultiDiff ? (rels) => onOpenMultiDiff(rels) : undefined,
 		}),
-		[actions, onOpenMultiDiff]
+		[actions, onOpenMultiDiff, conflictSet, t, untracked, unstaged, confirmDiscard, confirmStage]
 	);
 	// 仓库视图模型（分组 / 选择 / 行菜单）
 	const view = useScmRepoViewModel({
@@ -94,6 +127,18 @@ export function ScmMainGroup({
 	});
 	// 分支列表状态
 	const branchState = useScmMainBranchList({ current: branchListCurrent, onCheckout: onCheckoutBranch, actions });
+	// 标题栏折叠/展开全部仓库（跨组件事件契约）
+	const setAllCollapsed = view.setAllCollapsed;
+	useEffect(() => {
+		const onCollapseAll = (event: Event) => {
+			const detail = (event as CustomEvent<{ collapsed?: boolean }>).detail;
+			const collapsed = detail?.collapsed === true;
+			setGroupOpen(!collapsed);
+			setAllCollapsed(collapsed);
+		};
+		window.addEventListener('yuna:scm-collapse-all', onCollapseAll);
+		return () => window.removeEventListener('yuna:scm-collapse-all', onCollapseAll);
+	}, [setAllCollapsed]);
 	// 储藏列表状态
 	const stashList = useCallback(() => actions.stashList(), [actions]);
 	const stash = useScmStashList({ list: stashList });
@@ -124,6 +169,8 @@ export function ScmMainGroup({
 			disabled: commit.commitDisabled,
 			running: isCommitting,
 			canAmend: commit.canAmend,
+			canSignoff: true,
+			canNoVerify: prefs.allowNoVerifyCommit,
 			canPublish: !(sync?.hasUpstream ?? false),
 			onPrimary: () => void commit.runAction(commit.commitAction),
 			onCancel: () => void actions.abort(),
@@ -131,7 +178,7 @@ export function ScmMainGroup({
 			onPublish: () => void actions.push(),
 			onSync: () => void actions.sync(),
 		}),
-		[commit, isCommitting, sync, actions]
+		[commit, isCommitting, sync, actions, prefs.allowNoVerifyCommit]
 	);
 
 	return (
@@ -149,10 +196,13 @@ export function ScmMainGroup({
 					onChange: commit.setDraft,
 					onCommit: () => void commit.runAction(commit.commitAction),
 					generating: commit.generating,
-					onGenerate: () => void commit.generate(),
+					onGenerate: prefs.showInputActionButton ? () => void commit.generate() : undefined,
 					validation: commit.validation,
 					historyPrevious: commit.historyPrevious,
 					historyNext: commit.historyNext,
+					minLines: prefs.inputMinLineCount,
+					maxLines: prefs.inputMaxLineCount,
+					fontSize: prefs.inputFontSize,
 				}}
 				primary={primary}
 				viewMode={viewMode}
@@ -164,9 +214,14 @@ export function ScmMainGroup({
 				selection={view.selection}
 				labels={view.labels}
 				rowActions={view.rowActions}
-				onOpenChange={(resource) => onOpenChange(resource.rel)}
+				onOpenChange={(resource) => (prefs.openDiffOnClick ? onOpenChange(resource.rel) : onOpenFile(resource.rel))}
 				onMiddleClick={view.onMiddleClick}
 				emptyLabel={t('app.gitNoChanges')}
+				onSelectOnce={(action) => void commit.submitOnce(action)}
+				revealRel={revealRel}
+				revealToken={revealToken}
+				showActionButton={prefs.showActionButton}
+				compactFolders={prefs.compactFolders}
 			/>
 			{branchState.open ? (
 				<ScmBranchList
@@ -199,10 +254,13 @@ export function ScmMainGroup({
 				<ScmContextMenu x={view.rowMenu.x} y={view.rowMenu.y} items={view.rowMenuItems} onClose={view.closeRowMenu} />
 			) : null}
 			<ScmGroupModals
+				confirm={confirmStage.modal}
 				danger={{
 					open: actions.pendingDanger != null,
 					title: actions.pendingDanger?.title ?? '',
 					body: actions.pendingDanger?.body ?? '',
+					okText: actions.pendingDanger?.okText,
+					hint: actions.pendingDanger?.hint,
 					busy: actions.busy,
 					onOk: () => void actions.confirmDanger(),
 					onCancel: actions.cancelDanger,

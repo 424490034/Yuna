@@ -9,8 +9,8 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { IconChevron, IconGitSCM, IconRefresh, IconSync } from '../../common/icons';
 import { useI18n, type TFunction } from '../../../i18n';
+import { ScmCodicon } from './ScmCodicon';
 import type { ScmRepositoryModel, ScmSyncSummary } from './types';
 
 /** 仓库头组件属性 */
@@ -116,9 +116,9 @@ export function ScmRepositoryHeader({
 			onKeyDown={handleKeyDown}
 		>
 			<span className="ref-scmv-repo-twistie">
-				<IconChevron className={`ref-scmv-twistie${collapsed ? ' is-collapsed' : ''}`} />
+				<ScmCodicon name="chevronDown" className={`ref-scmv-twistie${collapsed ? ' is-collapsed' : ''}`} />
 			</span>
-			<IconGitSCM className="ref-scmv-repo-icon" />
+			<ScmCodicon name="repo" className="ref-scmv-repo-icon" />
 			<span className="ref-scmv-repo-name">{model.name}</span>
 			{model.totalChanges > 0 ? (
 				<span className="ref-scmv-repo-count">{model.totalChanges}</span>
@@ -148,7 +148,7 @@ export function ScmRepositoryHeader({
 						onRefresh();
 					}}
 				>
-					<IconRefresh />
+					<ScmCodicon name="refresh" />
 				</button>
 				<button
 					type="button"
@@ -189,7 +189,7 @@ export function ScmRepositoryHeader({
 							onSync();
 						}}
 					>
-						{syncRunning ? <span className="ref-scmv-spin" aria-hidden="true" /> : <IconSync />}
+						{syncRunning ? <span className="ref-scmv-spin" aria-hidden="true" /> : <ScmCodicon name="sync" />}
 					</button>
 				</div>
 				<button
@@ -203,7 +203,7 @@ export function ScmRepositoryHeader({
 						onMore(event);
 					}}
 				>
-					⋯
+					<ScmCodicon name="ellipsis" />
 				</button>
 			</div>
 		</div>

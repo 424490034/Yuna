@@ -1,14 +1,14 @@
 /**
  * SCM 主提交动作行：全宽主按钮 + 右侧拆分菜单。
  *
- * 主按钮按运行态切换为取消，菜单按可用性列出提交/修补/提交并推送/提交并同步/发布/同步。
+ * 主按钮按运行态切换为取消，菜单按可用性列出提交、一次性动作、发布与同步。
  */
 
 import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { IconCheckCircle, IconStop } from '../../common/icons';
 import { useI18n } from '../../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from '../ScmContextMenu';
-import type { ScmCommitPrimaryAction } from './types';
+import { ScmCodicon } from './ScmCodicon';
+import type { ScmCommitOnceAction, ScmCommitPrimaryAction } from './types';
 
 /** 主提交动作行组件属性 */
 export interface ScmActionButtonRowProps {
@@ -24,6 +24,10 @@ export interface ScmActionButtonRowProps {
 	running: boolean;
 	/** 是否允许修补上次提交 */
 	canAmend: boolean;
+	/** 是否允许签名提交 */
+	canSignoff?: boolean;
+	/** 是否允许跳过校验提交 */
+	canNoVerify?: boolean;
 	/** 是否允许发布分支 */
 	canPublish: boolean;
 	/** 触发主动作 */
@@ -32,6 +36,8 @@ export interface ScmActionButtonRowProps {
 	onCancel?(): void;
 	/** 选择主动作 */
 	onSelect(action: ScmCommitPrimaryAction): void;
+	/** 选择一次性提交动作 */
+	onSelectOnce?(action: ScmCommitOnceAction): void;
 	/** 发布分支 */
 	onPublish?(): void;
 	/** 同步更改 */
@@ -46,10 +52,13 @@ export function ScmActionButtonRow({
 	disabled,
 	running,
 	canAmend,
+	canSignoff = false,
+	canNoVerify = false,
 	canPublish,
 	onPrimary,
 	onCancel,
 	onSelect,
+	onSelectOnce,
 	onPublish,
 	onSync,
 }: ScmActionButtonRowProps) {
@@ -86,13 +95,22 @@ export function ScmActionButtonRow({
 		[onSelect],
 	);
 
+	/** 选中一次性动作后收起菜单并回传 */
+	const selectOnce = useCallback(
+		(action: ScmCommitOnceAction) => {
+			setMenuPos(null);
+			onSelectOnce?.(action);
+		},
+		[onSelectOnce],
+	);
+
 	/** 执行附加动作后收起菜单 */
 	const runExtra = useCallback((action?: () => void) => {
 		setMenuPos(null);
 		action?.();
 	}, []);
 
-	/** 菜单项：按提交动作、发布、同步的顺序装配 */
+	/** 菜单项：提交动作 → 一次性动作 → 分隔线 → 发布/同步 */
 	const items = useMemo<ScmMenuItem[]>(() => {
 		const list: ScmMenuItem[] = [
 			{
@@ -128,11 +146,34 @@ export function ScmActionButtonRow({
 				onClick: () => selectAction('commitSync'),
 			},
 		);
+		if (canSignoff) {
+			list.push({
+				key: 'commitSignoff',
+				label: t('scm.action.commitSigned'),
+				disabled: disabledAll,
+				onClick: () => selectOnce('commitSignoff'),
+			});
+		}
+		list.push({
+			key: 'commitAll',
+			label: t('scm.action.commitAll'),
+			disabled: disabledAll,
+			onClick: () => selectOnce('commitAll'),
+		});
+		if (canNoVerify) {
+			list.push({
+				key: 'commitNoVerify',
+				label: t('scm.action.commitNoVerify'),
+				disabled: disabledAll,
+				onClick: () => selectOnce('commitNoVerify'),
+			});
+		}
 		if (canPublish) {
 			list.push({
 				key: 'publish',
 				label: t('scm.action.publishBranch'),
 				disabled: disabledAll,
+				separatorBefore: true,
 				onClick: () => runExtra(onPublish),
 			});
 		}
@@ -140,10 +181,11 @@ export function ScmActionButtonRow({
 			key: 'sync',
 			label: t('scm.action.syncChanges'),
 			disabled: disabledAll,
+			separatorBefore: !canPublish,
 			onClick: () => runExtra(onSync),
 		});
 		return list;
-	}, [canAmend, canPublish, disabledAll, onPublish, onSync, primary, runExtra, selectAction, t]);
+	}, [canAmend, canNoVerify, canPublish, canSignoff, disabledAll, onPublish, onSync, primary, runExtra, selectAction, selectOnce, t]);
 
 	/** 主按钮点击：运行中取消，否则触发主提交 */
 	const handlePrimary = useCallback(() => {
@@ -170,7 +212,7 @@ export function ScmActionButtonRow({
 				disabled={disabledAll}
 				onClick={handlePrimary}
 			>
-				{running ? <IconStop className="ref-scmv-action-icon" /> : <IconCheckCircle className="ref-scmv-action-icon" />}
+				<ScmCodicon name={running ? 'stop' : 'check'} className="ref-scmv-action-icon" />
 				<span className="ref-scmv-action-label">{label}</span>
 			</button>
 			<button
@@ -183,7 +225,7 @@ export function ScmActionButtonRow({
 				disabled={disabledAll}
 				onClick={openMenu}
 			>
-				▾
+				<ScmCodicon name="chevronDown" />
 			</button>
 			{menuPos ? (
 				<ScmContextMenu x={menuPos.x} y={menuPos.y} items={items} onClose={closeMenu} />

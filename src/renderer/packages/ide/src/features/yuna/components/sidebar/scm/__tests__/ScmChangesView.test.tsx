@@ -171,8 +171,8 @@ describe('ScmChangesView 提交输入与动作行', () => {
 
 		fireEvent.click(container.querySelector('.ref-scmv-action-more') as HTMLElement);
 		expect(screen.queryByText('提交（修补上次提交）')).toBeNull();
-		fireEvent.click(screen.getByRole('menuitem', { name: /提交并推送/ }));
-		expect(props.primary.onSelect).toHaveBeenCalledWith('commitPush');
+		fireEvent.click(screen.getByRole('menuitem', { name: /提交更改/ }));
+		expect(props.primary.onSelect).toHaveBeenCalledWith('commit');
 	});
 	it('运行中主按钮调用取消回调', () => {
 		const onCancel = jest.fn();

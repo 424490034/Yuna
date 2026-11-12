@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { useI18n } from '../../../i18n';
+import { ScmCodicon } from './ScmCodicon';
 
 /** 提交信息校验级别与文案 */
 export interface ScmCommitValidation {
@@ -357,7 +358,10 @@ export function ScmCommitInput({
 						{generating ? (
 							<span className="ref-scmv-input-spin" aria-hidden="true" />
 						) : (
-							<span className="ref-scmv-input-gen-label">{t('scm.input.generate')}</span>
+							<>
+								<ScmCodicon name="sparkle" className="ref-scmv-input-gen-icon" />
+								<span className="ref-scmv-input-gen-label">{t('scm.input.generate')}</span>
+							</>
 						)}
 					</button>
 				</div>

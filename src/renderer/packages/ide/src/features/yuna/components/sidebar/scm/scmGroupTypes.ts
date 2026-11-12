@@ -42,6 +42,8 @@ export interface ScmRepoGroupHandlers {
 	onStageAll?(): void;
 	/** 丢弃全部（缺省不提供） */
 	onDiscardAll?(): void;
+	/** 丢弃全部未跟踪（缺省不提供） */
+	onDiscardAllUntracked?(): void;
 	/** 聚合多文件 Diff（缺省不提供） */
 	onOpenMultiDiff?(rels: readonly string[]): void;
 }

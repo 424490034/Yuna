@@ -1,5 +1,5 @@
 import { useCallback, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { IconChevron, IconCloseSmall, IconDiff, IconPlus, IconTrash } from '../../common/icons';
+import { ScmCodicon, type ScmCodiconName } from './ScmCodicon';
 import type { ScmGroup } from './types';
 
 /** 分组头动作图标标识 */
@@ -37,19 +37,17 @@ export interface ScmGroupHeaderProps {
 	onContextMenu?(event: ReactMouseEvent): void;
 }
 
+/** 分组动作图标到 codicon 名称的映射 */
+const GROUP_ACTION_CODICON: Record<ScmGroupActionIcon, ScmCodiconName> = {
+	add: 'add',
+	remove: 'remove',
+	discard: 'discard',
+	diff: 'diff',
+};
+
 /** 按标识渲染动作图标 */
 function GroupActionGlyph({ icon }: { icon: ScmGroupActionIcon }) {
-	switch (icon) {
-		case 'add':
-			return <IconPlus className="ref-scmv-action-glyph" />;
-		case 'remove':
-			return <IconCloseSmall className="ref-scmv-action-glyph" />;
-		case 'discard':
-			return <IconTrash className="ref-scmv-action-glyph" />;
-		case 'diff':
-		default:
-			return <IconDiff className="ref-scmv-action-glyph" />;
-	}
+	return <ScmCodicon name={GROUP_ACTION_CODICON[icon]} className="ref-scmv-action-glyph" />;
 }
 
 /** 分组头：折叠箭头 + 名称 + 数量 + 动作按钮，点击整行切换折叠 */
@@ -82,7 +80,7 @@ export function ScmGroupHeader({ group, collapsed, label, onToggle, actions, onC
 			onContextMenu={onContextMenu}
 		>
 			<span className="ref-scmv-group-twistie">
-				<IconChevron className={`ref-scmv-twistie${collapsed ? ' is-collapsed' : ''}`} />
+				<ScmCodicon name="chevronDown" className={`ref-scmv-twistie${collapsed ? ' is-collapsed' : ''}`} />
 			</span>
 			<span className="ref-scmv-group-name">{label}</span>
 			<span className="ref-scmv-group-count">{group.resources.length}</span>

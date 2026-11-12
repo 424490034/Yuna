@@ -4,10 +4,16 @@
 
 import type { TFunction } from '../../../i18n';
 import type { CommitDiagnosticsResult } from '../../../hooks/useCommitInputDiagnostics';
+import type { ScmDangerConfirmCopy } from '../../../hooks/useScmWriteActions';
 import type { ScmMenuItem } from '../ScmContextMenu';
 import type { ScmGroupAction } from './ScmGroupHeader';
 import type { ScmCommitValidation } from './ScmCommitInput';
 import type { ScmGroupId, ScmResourceState } from './types';
+
+/** 路径归一化（统一正斜杠后比较） */
+export function normalizeScmRel(rel: string): string {
+	return rel.replace(/\\/g, '/');
+}
 
 /** 提交诊断 → 输入框校验提示（首个 error 优先，其次首个 warning） */
 export function mapScmCommitValidation(diagnostics: CommitDiagnosticsResult): ScmCommitValidation | null {
@@ -17,6 +23,41 @@ export function mapScmCommitValidation(diagnostics: CommitDiagnosticsResult): Sc
 	}
 	const warning = diagnostics.diagnostics.find((item) => item.severity === 'warning');
 	return warning ? { severity: 'warning', message: warning.message } : null;
+}
+
+/** 构造单个文件丢弃确认文案（未跟踪删除 / 已跟踪还原） */
+export function buildScmDiscardFileCopy(t: TFunction, file: string, untracked: boolean): ScmDangerConfirmCopy {
+	if (untracked) {
+		return {
+			body: t('scm.confirm.discardUntrackedFile', { file }),
+			okText: t('scm.confirm.deleteFileButton'),
+			hint: t('scm.confirm.recycleHint'),
+		};
+	}
+	return {
+		body: t('scm.confirm.discardTrackedFile', { file }),
+		okText: t('scm.confirm.discardFileButton'),
+	};
+}
+
+/** 构造全部丢弃确认文案（未跟踪删除 / 已跟踪还原） */
+export function buildScmDiscardAllCopy(t: TFunction, count: number, untracked: boolean): ScmDangerConfirmCopy {
+	if (untracked) {
+		return {
+			body: t('scm.confirm.discardAllUntracked', { count }),
+			okText: t('scm.confirm.deleteAllButton', { count }),
+			hint: t('scm.confirm.recycleHint'),
+		};
+	}
+	return {
+		body: t('scm.confirm.discardAllTracked'),
+		okText: t('scm.confirm.discardAllButton', { count }),
+	};
+}
+
+/** 构造暂存冲突文件确认文案 */
+export function buildScmStageConflictsCopy(t: TFunction, count: number): { title: string; body: string } {
+	return { title: t('scm.stageAllConflicts'), body: t('scm.confirm.stageConflicts', { count }) };
 }
 
 /** 分组动作装配入参 */
