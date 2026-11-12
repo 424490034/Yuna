@@ -28,6 +28,10 @@ import {
   type PluginRuntimeState,
 } from './pluginRuntimeService';
 import { configurePluginInstallProviders, installMarketplacePlugin, pluginViewFromEntry } from './pluginInstall';
+import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
+import { toHookConfigEntries } from './pluginHooksProvider';
+import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
+import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import {
   addLocalDirectoryMarketplace,
   loadKnownMarketplaces,
@@ -205,6 +209,13 @@ configurePluginRuntimeProviders({
 configurePluginInstallProviders({
   getUserRoot: () => getUserPluginsRoot(),
   getProjectRoot: () => getProjectPluginsRoot(),
+});
+// info 插件钩子接入工作区钩子服务（事件与审批走同一套 hooksService 链路）
+configurePluginHookEntriesProvider((workspaceRoot) => toHookConfigEntries(workspaceRoot));
+// info 插件 MCP 工具委派到真实 MCP 客户端（server 未连接时由 runtime 明确报错）
+configurePluginMcpToolDelegate(async ({ server, tool, args }) => {
+  const result = await McpClientRuntime.callTool(server, tool, args);
+  return result.content;
 });
 
 /** 目录内读取插件摘要（多形态清单；不可识别返回 null） */

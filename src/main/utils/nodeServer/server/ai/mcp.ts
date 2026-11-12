@@ -21,12 +21,16 @@ import {
   getMcpPrompt,
   getMcpServerLogs,
   abortMcpToolCall,
+  reauthorizeMcpServer,
+  unauthorizeMcpServer,
 } from '../../../aiRuntime/mcp/McpService';
 import {
   getBuiltinMcpSettings,
   updateBuiltinMcpSettings,
 } from '../../../aiRuntime/mcp/builtins/builtinSettings';
 import { BUILTIN_SEED } from '../../../aiRuntime/mcp/builtins/seed';
+import { syncWorkspaceDiscoveredMcpServers } from '../../../aiRuntime/mcp/workspaceDiscovery';
+import { readIdeWorkspaceRoot } from '../ideAsync/workspaceSnapshot';
 import type {
   CreateMcpServerParams,
   UpdateMcpServerParams,
@@ -41,6 +45,8 @@ const BUILTIN_SERVER_NAMES = new Set(BUILTIN_SEED.map((seed) => seed.name));
 
 // info 获取所有 MCP server
 export async function mcpListServersHandler(): Promise<{ data: unknown }> {
+  // info 列表拉取顺带发现工作区配置（节流；导入失败不影响列表返回）
+  await syncWorkspaceDiscoveredMcpServers(readIdeWorkspaceRoot());
   const result = await getMcpList();
   return { data: result };
 }
@@ -215,6 +221,26 @@ export async function mcpAbortToolHandler({
 }): Promise<{ data: unknown }> {
   await abortMcpToolCall(requestBody.body.callId);
   return { data: { ok: true } };
+}
+
+// info 重新授权远程 server（清空旧凭据后重连，401 时拉起授权流程）
+export async function mcpReauthorizeHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string } };
+}): Promise<{ data: unknown }> {
+  const result = await reauthorizeMcpServer(requestBody.body.serverId);
+  return { data: result };
+}
+
+// info 取消授权（清空凭据并断开连接）
+export async function mcpUnauthorizeHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string } };
+}): Promise<{ data: unknown }> {
+  const result = await unauthorizeMcpServer(requestBody.body.serverId);
+  return { data: result };
 }
 
 // info 重试连接(内置 server 重建 transport+重新连接,用户 server 断开后重连)

@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { aiLogger } from '../logger';
+import { winNotification } from '../ElectronNotification';
 import {
   getIdeRunningTurnSummaries,
   listSubAgentSnapshotViews,
@@ -119,6 +120,21 @@ export type PetNoticePayload = {
   text: string;
 };
 
+/** 下载通知事件负载（任务/操作/引擎；开关在设置页控制） */
+export type PetDownloadNoticePayload = {
+  type: 'download-notice';
+  /** 通知类别（task=任务状态；operation=用户操作；engine=引擎状态） */
+  kind: 'task' | 'operation' | 'engine';
+  /** 是否成功（失败/取消/引擎异常为 false） */
+  ok: boolean;
+  /** 标题 */
+  title: string;
+  /** 详情 */
+  body: string;
+  /** 语音播报文本（比气泡更短） */
+  speech: string;
+};
+
 /** 工作输出打字机事件负载 */
 export type PetWorkOutputPayload = {
   type: 'work-output';
@@ -189,6 +205,7 @@ export type PetIdeEvent =
   | PetSubTaskSettledPayload
   | PetWorkOutputPayload
   | PetNoticePayload
+  | PetDownloadNoticePayload
   | PetUsageReportPayload
   | PetSettingsSnapshot
   | PetToolEventPayload
@@ -361,6 +378,30 @@ export function pushPetVoiceSettingsChanged(): void {
 /** 构建并推送用量报表（挂载首次拉取与看板打开刷新共用） */
 export function pushUsageReport(): void {
   pushEvent(buildUsageReport());
+}
+
+/** 推送下载通知（应用通知由下载通知开关控制；桌宠通知另受总开关控制） */
+export function pushDownloadNotice(
+  payload: Omit<PetDownloadNoticePayload, 'type'>,
+): void {
+  try {
+    const settings = getPetSettingsStore().getSettings();
+    if (!settings.downloadNotice) {
+      return;
+    }
+    winNotification({
+      title: payload.title,
+      body: payload.body || '下载任务状态已更新',
+    });
+    if (!settings.enabled) {
+      return;
+    }
+    pushEvent({ type: 'download-notice', ...payload });
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 下载通知推送失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 /**

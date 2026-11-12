@@ -9,7 +9,8 @@ export type AgentRightSidebarView =
 	| 'team'
 	| 'browser'
 	| 'agents'
-	| 'ai-changes';
+	| 'ai-changes'
+	| 'jobs';
 
 export type UseTeamSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;

@@ -111,6 +111,12 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 			</PetBlock>
 
 			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petDownloadNoticeGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petDownloadNoticeGroupDesc')}</PetBlockDesc>
+				{renderToggle('downloadNotice', 'settings.general.petDownloadNotice', 'settings.general.petDownloadNoticeHint')}
+			</PetBlock>
+
+			<PetBlock>
 				<PetBlockTitle>{t('settings.general.petReminderGroup')}</PetBlockTitle>
 				<PetBlockDesc>{t('settings.general.petReminderGroupDesc')}</PetBlockDesc>
 			<ToggleRow>

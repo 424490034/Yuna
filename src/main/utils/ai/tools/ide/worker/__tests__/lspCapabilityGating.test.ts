@@ -16,12 +16,17 @@ jest.mock(
     formatContent: jest.fn(),
     getDiagnosticsForFile: jest.fn(),
     deferredDiagnosticsWaitMs: jest.fn(() => 5),
-    DiagnosticsLedger: class {
+  }),
+  { virtual: true },
+);
+
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger',
+  () => ({
+    DiagnosticsLedger: jest.fn().mockImplementation(() => ({
       /** 去重替身：原样返回本次诊断 */
-      reduce(_path: string, result: unknown): unknown {
-        return result;
-      }
-    },
+      reduce: jest.fn((_path: string, result: unknown) => result),
+    })),
   }),
   { virtual: true },
 );
@@ -55,6 +60,11 @@ const diagnosticsMod = jest.requireMock('@oh-my-pi/pi-coding-agent/lsp/diagnosti
 const serversMod = jest.requireMock('@oh-my-pi/pi-coding-agent/lsp/servers') as {
   syncFileContent: jest.Mock;
   notifyFileSaved: jest.Mock;
+};
+
+/** 诊断账本替身（构造器可注入折叠结果） */
+const ledgerMod = jest.requireMock('@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger') as {
+  DiagnosticsLedger: jest.Mock;
 };
 
 /** 创建能力域（overrides 由宿主注入，模拟 worker 环境变量解析结果） */
@@ -216,6 +226,18 @@ describe('lsp.enabled 缺省时行为不变', () => {
     const outcome = await capability.handleSync('D:/w', 'D:/w/a.ts', 'const a=1', 'write', 's1', true);
     expect(serversMod.syncFileContent).toHaveBeenCalledTimes(1);
     expect(diagnosticsMod.getDiagnosticsForFile).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ formatted: false, diagnostics: null });
+  });
+
+  it('去重开启时走诊断账本，折叠为空则不回注', async () => {
+    arrangeAvailableServer();
+    // info 账本折叠为「无新增」：模拟同一诊断在上一轮已回注
+    ledgerMod.DiagnosticsLedger.mockImplementationOnce(() => ({
+      reduce: jest.fn(() => ({ server: 'ts', messages: [], summary: 'OK', errored: false })),
+    }));
+    const { capability } = createCapability({});
+    const outcome = await capability.handleSync('D:/w', 'D:/w/a.ts', 'const a=1', 'write', 's1', true);
+    expect(ledgerMod.DiagnosticsLedger).toHaveBeenCalledTimes(1);
     expect(outcome).toEqual({ formatted: false, diagnostics: null });
   });
 });

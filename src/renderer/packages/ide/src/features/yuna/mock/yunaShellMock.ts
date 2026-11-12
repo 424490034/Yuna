@@ -747,6 +747,12 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:stopServer',
   'mcp:restartServer',
   'mcp:deleteServer',
+  'mcp:listPrompts',
+  'mcp:listResources',
+  'mcp:getPrompt',
+  'mcp:readResource',
+  'mcp:reauthServer',
+  'mcp:unauthorizeServer',
 ]);
 
 /** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
@@ -1009,6 +1015,78 @@ const invokeIdeMcp = async (
       return null;
     }
     return { ok: true };
+  }
+  // info 提示模板列表：载荷 {serverId}，回包 {prompts}
+  if (channel === 'mcp:listPrompts' || channel === 'mcp:listResources') {
+    const rawArg = rpcArgs[0];
+    const payload = typeof rawArg === 'string' ? { serverId: rawArg } : ((rawArg ?? {}) as HostMcpRecord);
+    const serverId = String(payload.serverId ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id', prompts: [], resources: [] };
+    }
+    const url = channel === 'mcp:listPrompts' ? '/mcp/list-prompts' : '/mcp/list-resources';
+    const resp = await postNodeServer(url, { serverId });
+    if (!resp) {
+      return null;
+    }
+    const data = (resp.data ?? {}) as HostMcpRecord;
+    return {
+      ok: true,
+      prompts: channel === 'mcp:listPrompts' && Array.isArray(data.prompts) ? data.prompts : [],
+      resources: channel === 'mcp:listResources' && Array.isArray(data.resources) ? data.resources : [],
+    };
+  }
+  // info 提示模板内容：载荷 {serverId, name, args}，回包原样透传
+  if (channel === 'mcp:getPrompt') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.serverId ?? '');
+    const name = String(payload.name ?? '');
+    if (!serverId || !name) {
+      return { ok: false, error: 'invalid-prompt-request' };
+    }
+    const resp = await postNodeServer('/mcp/get-prompt', {
+      serverId,
+      name,
+      args: (payload.args ?? {}) as Record<string, string>,
+    });
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, content: resp.data };
+  }
+  // info 资源内容：载荷 {serverId, uri}，回包原样透传
+  if (channel === 'mcp:readResource') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.serverId ?? '');
+    const uri = String(payload.uri ?? '');
+    if (!serverId || !uri) {
+      return { ok: false, error: 'invalid-resource-request' };
+    }
+    const resp = await postNodeServer('/mcp/read-resource', { serverId, uri });
+    if (!resp) {
+      return null;
+    }
+    return { ok: true, content: resp.data };
+  }
+  // info 授权治理：重新授权 / 取消授权（宿主统一返回 {ok,status,error}）
+  if (channel === 'mcp:reauthServer' || channel === 'mcp:unauthorizeServer') {
+    const rawArg = rpcArgs[0];
+    const payload = typeof rawArg === 'string' ? { serverId: rawArg } : ((rawArg ?? {}) as HostMcpRecord);
+    const serverId = String(payload.serverId ?? payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, status: 'error', error: 'invalid-server-id' };
+    }
+    const url = channel === 'mcp:reauthServer' ? '/mcp/reauthorize' : '/mcp/unauthorize';
+    const resp = await postNodeServer(url, { serverId });
+    if (!resp) {
+      return null;
+    }
+    const data = (resp.data ?? {}) as HostMcpRecord;
+    return {
+      ok: data.ok === true,
+      status: String(data.status ?? (data.ok === true ? 'connected' : 'error')),
+      error: typeof data.error === 'string' ? data.error : undefined,
+    };
   }
   return null;
 };
@@ -2569,6 +2647,16 @@ const invokeHandler = async (
     }
     case channel === 'mcp:getServers':
       return { servers: [] };
+    case channel === 'mcp:listPrompts':
+    case channel === 'mcp:listResources':
+    case channel === 'mcp:getPrompt':
+    case channel === 'mcp:readResource':
+      // info 浏览器 mock：无宿主 MCP 运行时，取回入口诚实失败
+      return { ok: false, error: 'mock 环境不支持 MCP 内容读取' };
+    case channel === 'mcp:reauthServer':
+    case channel === 'mcp:unauthorizeServer':
+      // info 浏览器 mock：无 OAuth 凭据存储，授权治理诚实失败
+      return { ok: false, status: 'error', error: 'mock 环境不支持 MCP 授权治理' };
     case channel === 'mcp:startServer':
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':

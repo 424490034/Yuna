@@ -1,7 +1,7 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
-import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
+import { ALL_SETTINGS_NAV_IDS, hasSettingsNavOwnTitle, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
 import { GeneralSettingsPanel } from './general/GeneralSettingsPanel';
 import { SettingsExternalCallsPanel } from './external/SettingsExternalCallsPanel';
@@ -40,6 +40,11 @@ const SchedulerSettingsPanel = lazy(() =>
 const LocalModelsPanel = lazy(() =>
 	import('./tools/LocalModelsPanel').then((m) => ({ default: m.LocalModelsPanel })),
 );
+const SettingsCapabilitySourcesPanel = lazy(() =>
+	import('./SettingsCapabilitySourcesPanel').then((m) => ({
+		default: m.SettingsCapabilitySourcesPanel,
+	})),
+);
 
 type NavItem = { id: SettingsNavId; label: string };
 
@@ -58,6 +63,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	localModels: 'settings.title.localModels',
 	pet: 'settings.title.pet',
 	persona: 'settings.title.persona',
+	capabilities: 'settings.title.capabilities',
 	diagnostics: 'settings.title.diagnostics',
 };
 
@@ -242,6 +248,17 @@ function IconExternalCallNav({ className }: { className?: string }) {
 	);
 }
 
+/** 能力源图标（分层叠加） */
+function IconLayersNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z" strokeLinejoin="round" />
+			<path d="m3.5 12 8.5 4.5 8.5-4.5" strokeLinejoin="round" />
+			<path d="m3.5 16.5 8.5 4.5 8.5-4.5" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function navIcon(id: SettingsNavId) {
 	switch (id) {
 		case 'general':
@@ -270,6 +287,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconPawNav />;
 		case 'persona':
 			return <IconPersonaNav />;
+		case 'capabilities':
+			return <IconLayersNav />;
 		default:
 			return <IconSlidersNav />;
 	}
@@ -472,8 +491,8 @@ export const SettingsPage = memo(function SettingsPage({
 						{/* info key 含初始 tab：同导航不同 tab 的深链请求触发重挂载，落地到目标 tab */}
 						<div key={`${nav}:${initialTab ?? ''}`} className="ref-settings-nav-swap">
 							<div className="ref-settings-main-head">
-								{/* info 市场页自带页头大标题，壳层不再渲染避免重复 */}
-								{nav === 'marketplace' ? null : (
+								{/* info 市场页/能力源页自带标题，壳层不再渲染避免重复 */}
+								{hasSettingsNavOwnTitle(nav) ? null : (
 									<h1 className="ref-settings-title">{t(NAV_TITLE_KEY[nav])}</h1>
 								)}
 								{navPending ? (
@@ -684,6 +703,15 @@ export const SettingsPage = memo(function SettingsPage({
 							{nav === 'pet' ? <PetSettingsPanel /> : null}
 
 							{nav === 'persona' ? <PersonaSettingsPanel shell={shell} /> : null}
+
+							{nav === 'capabilities' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<SettingsCapabilitySourcesPanel
+										value={agentCustomization}
+										onChange={onChangeAgentCustomization}
+									/>
+								</Suspense>
+							) : null}
 
 							{nav === 'diagnostics' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>

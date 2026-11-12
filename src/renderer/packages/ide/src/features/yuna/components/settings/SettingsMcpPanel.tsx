@@ -2,11 +2,12 @@
  * MCP (Model Context Protocol) 设置面板
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { McpServerAuthActions } from './McpServerAuthActions';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
 import { MCP_SERVER_TEMPLATES } from '../../types/mcpTypes';
@@ -585,6 +586,8 @@ type McpServerRowProps = {
 	actionError?: string | null;
 	/** 删除请求进行中（禁用行删除按钮防重复提交） */
 	deleteBusy?: boolean;
+	/** 授权治理入口（远程 server 展示；缺失时不渲染） */
+	authActions?: ReactNode;
 };
 
 function deriveDisplayMcpStatus(
@@ -632,6 +635,7 @@ function McpServerRow({
 	pendingAction,
 	actionError,
 	deleteBusy = false,
+	authActions,
 }: McpServerRowProps) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState(false);
@@ -649,6 +653,9 @@ function McpServerRow({
 					) : null}
 					{config.pluginSourceName ? (
 						<span className="ref-settings-plugins-badge">{config.pluginSourceName}</span>
+					) : null}
+					{config.source === 'workspace' ? (
+						<span className="ref-settings-plugins-badge">{t('mcp.workspaceBadge')}</span>
 					) : null}
 					<span className="ref-mcp-server-transport">
 						<IconPlug />
@@ -704,6 +711,7 @@ function McpServerRow({
 							<IconTrash />
 						</button>
 					) : null}
+					{authActions}
 				</div>
 			</div>
 
@@ -799,7 +807,7 @@ export function SettingsMcpPanel({
 	inheritedOverrides,
 	onToggleInheritedServer,
 	onRefreshInheritedStatuses,
-	onRefreshInheritedServers: _onRefreshInheritedServers,
+	onRefreshInheritedServers,
 }: SettingsMcpPanelProps) {
 	const { t } = useI18n();
 	
@@ -1066,7 +1074,9 @@ export function SettingsMcpPanel({
 	useEffect(() => {
 		onRefreshStatuses();
 		onRefreshInheritedStatuses();
-	}, [onRefreshStatuses, onRefreshInheritedStatuses]);
+		// info 宿主列表同源刷新：工作区配置发现在该接口内完成，打开面板即可见
+		void onRefreshInheritedServers?.();
+	}, [onRefreshStatuses, onRefreshInheritedStatuses, onRefreshInheritedServers]);
 
 	useEffect(() => {
 		if (!shell) {
@@ -1203,6 +1213,18 @@ export function SettingsMcpPanel({
 										pendingAction={pendingActions[config.id]}
 										actionError={actionErrors[config.id] ?? null}
 										deleteBusy={deletingId === config.id}
+										authActions={
+											config.transport === 'stdio' ? null : (
+												<McpServerAuthActions
+													serverId={config.id}
+													shell={shell}
+													onDone={() => {
+														void onRefreshStatuses();
+														void onRefreshInheritedStatuses();
+													}}
+												/>
+											)
+										}
 									/>
 								</li>
 							))}

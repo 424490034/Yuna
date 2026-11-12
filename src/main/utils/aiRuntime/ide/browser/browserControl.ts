@@ -19,6 +19,16 @@ import {
   detachBrowserWindowIfIdle,
   disposeBrowserWindowBindings,
 } from './browserCommandWindow';
+import { resolveTargetWebContents } from './playwrightPageResolver';
+import {
+  executeBrowserSurfaceAction,
+  type BrowserSurfaceActionInput,
+  type BrowserSurfaceActionResult,
+} from './browserSurfaceActions';
+import {
+  installBrowserDownloadTracker,
+  resolveBrowserDownloadDir,
+} from './browserDownloadTracker';
 
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
 export const YUNA_BROWSER_CONTROL_CHANNEL = 'yuna-shell:browserControl';
@@ -168,6 +178,55 @@ export const sendToHostWindow = (hostKey: string, channel: string, payload: unkn
 
 /** 判定宿主窗口是否存活 */
 export const isHostWindowAlive = (hostKey: string): boolean => !!getYunaWindowById(hostKey);
+
+/**
+ * 确保内置浏览器会话已安装下载跟踪（点击触发下载也能被记录）
+ * @returns 找到页面 webContents 时返回 true
+ */
+export const ensureBuiltInBrowserDownloadTracking = (options: {
+  hostKey: string;
+  tabId?: string;
+  workspaceRoot: string | null;
+}): boolean => {
+  const contents = resolveTargetWebContents({
+    hostKey: options.hostKey,
+    tabId: options.tabId,
+  });
+  if (!contents) {
+    return false;
+  }
+  installBrowserDownloadTracker(contents.session, {
+    downloadDir: resolveBrowserDownloadDir(options.workspaceRoot),
+  });
+  return true;
+};
+
+/**
+ * 在内置浏览器页面执行主进程动作（下载 / PDF / Cookie / StorageState / Frame）
+ */
+export const executeBuiltInBrowserSurfaceAction = async (options: {
+  hostKey: string;
+  tabId?: string;
+  workspaceRoot: string | null;
+  input: BrowserSurfaceActionInput;
+}): Promise<BrowserSurfaceActionResult> => {
+  const contents = resolveTargetWebContents({
+    hostKey: options.hostKey,
+    tabId: options.tabId,
+  });
+  if (!contents) {
+    return {
+      ok: false,
+      error:
+        'browser-page-not-found: no page is loaded in the built-in browser window. Call navigate first.',
+    };
+  }
+  return executeBrowserSurfaceAction({
+    target: { webContents: contents },
+    input: options.input,
+    workspaceRoot: options.workspaceRoot,
+  });
+};
 
 /** 退出清理：清空待回执命令并解绑全部窗口监听 */
 export function disposeBrowserCommandChannel(): void {

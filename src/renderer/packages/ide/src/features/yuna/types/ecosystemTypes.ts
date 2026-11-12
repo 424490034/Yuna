@@ -1,6 +1,9 @@
 /**
- * 生态面板类型契约（与主进程 `/ide/ecosystem/rpc` 响应一致）。
+ * 生态能力契约（与主进程 `/ide/ecosystem/rpc` 响应一致）。
  */
+import type {
+	CapabilitySourceGroup,
+} from '../../../../../../../shared/ide/capabilitySources';
 
 /** 条目类型 */
 export type EcosystemItemKind = 'skill' | 'command' | 'agent' | 'plugin';
@@ -98,6 +101,16 @@ export interface EcosystemHooksStatus {
 	errors: string[];
 }
 
+/** 能力源快照 */
+export interface EcosystemCapabilitySourcesSnapshot {
+	/** 生成时间 */
+	generatedAt: number;
+	/** 按来源分组 */
+	groups: CapabilitySourceGroup[];
+	/** 扫描错误 */
+	errors: string[];
+}
+
 /** RPC 响应 */
 export interface EcosystemRpcResponse {
 	/** 是否成功 */
@@ -108,6 +121,8 @@ export interface EcosystemRpcResponse {
 	discovery?: EcosystemDiscoverySnapshot;
 	/** 钩子状态 */
 	hooks?: EcosystemHooksStatus;
+	/** 能力源快照 */
+	capabilitySources?: EcosystemCapabilitySourcesSnapshot;
 }
 
 /** RPC 动作 */

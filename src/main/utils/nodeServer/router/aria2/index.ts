@@ -1,4 +1,7 @@
 import { NodeIPCServerUrl } from '../../consts/router';
+import type { LogicFuncProps } from '../index';
+import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
+import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
 // 导入应用管理服务
 import initAria2App from '../../server/aria2/app/initAria2App';
@@ -54,6 +57,94 @@ import startEngine from '../../server/aria2/config/startEngine';
 import stopEngine from '../../server/aria2/config/stopEngine';
 import restartEngine from '../../server/aria2/config/restartEngine';
 
+/** Aria2 路由处理器 */
+type Aria2Handler<T, R> = (props: LogicFuncProps<T, R>) => Promise<R>;
+
+/** 操作结果摘要 */
+interface OperationResultSummary {
+  /** 是否全部成功 */
+  ok: boolean;
+  /** 成功数（全部操作为空） */
+  count?: number;
+  /** 失败数 */
+  failedCount?: number;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 读取请求影响的任务数 */
+const countFromRequestBody = (body: unknown): number | undefined => {
+  if (!body || typeof body !== 'object') {
+    return undefined;
+  }
+  const record = body as Record<string, unknown>;
+  if (Array.isArray(record.gids)) {
+    return record.gids.length;
+  }
+  return typeof record.gid === 'string' ? 1 : undefined;
+};
+
+/** 读取操作结果摘要 */
+const summarizeResult = (result: unknown): OperationResultSummary => {
+  if (Array.isArray(result)) {
+    return { ok: true, count: result.length };
+  }
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    if (
+      typeof record.successCount === 'number' &&
+      typeof record.failedCount === 'number'
+    ) {
+      const failures = Array.isArray(record.results)
+        ? record.results.filter(
+            (item) =>
+              item &&
+              typeof item === 'object' &&
+              (item as Record<string, unknown>).success === false,
+          )
+        : [];
+      const firstError = failures.find((item) =>
+        typeof (item as Record<string, unknown>).error === 'string',
+      );
+      return {
+        ok: record.failedCount === 0,
+        count: record.successCount,
+        failedCount: record.failedCount,
+        error:
+          firstError &&
+          typeof (firstError as Record<string, unknown>).error === 'string'
+            ? String((firstError as Record<string, unknown>).error)
+            : undefined,
+      };
+    }
+  }
+  return { ok: true, count: 1 };
+};
+
+/** 包装下载操作：成功/失败后上报桌宠通知 */
+const withDownloadNotice = <T, R>(
+  action: DownloadOperationAction,
+  handler: Aria2Handler<T, R>,
+  allTasks = false,
+): Aria2Handler<T, R> => async (props) => {
+  try {
+    const result = await handler(props);
+    const summary = allTasks
+      ? { ok: true, count: undefined }
+      : summarizeResult(result);
+    notifyDownloadOperation({ action, ...summary });
+    return result;
+  } catch (error) {
+    notifyDownloadOperation({
+      action,
+      ok: false,
+      count: allTasks ? undefined : countFromRequestBody(props.requestBody.body),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+};
+
 /**
  * Aria2下载管理路由配置
  * 提供完整的Aria2下载引擎管理接口
@@ -91,91 +182,91 @@ export const aria2Router = {
    * 添加URI下载任务
    * 支持HTTP/HTTPS、FTP、磁力链接等
    */
-  [NodeIPCServerUrl.Aria2AddUriTask]: addUriTask,
+  [NodeIPCServerUrl.Aria2AddUriTask]: withDownloadNotice('add', addUriTask),
 
   /**
    * 添加种子下载任务
    * 支持BT种子文件下载
    */
-  [NodeIPCServerUrl.Aria2AddTorrentTask]: addTorrentTask,
+  [NodeIPCServerUrl.Aria2AddTorrentTask]: withDownloadNotice('add', addTorrentTask),
 
   /**
    * 添加Metalink下载任务
    * 支持Metalink元数据文件下载
    */
-  [NodeIPCServerUrl.Aria2AddMetalinkTask]: addMetalinkTask,
+  [NodeIPCServerUrl.Aria2AddMetalinkTask]: withDownloadNotice('add', addMetalinkTask),
 
   /**
    * 暂停任务
    * 暂停指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2PauseTask]: pauseTask,
+  [NodeIPCServerUrl.Aria2PauseTask]: withDownloadNotice('pause', pauseTask),
 
   /**
    * 恢复任务
    * 恢复指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ResumeTask]: resumeTask,
+  [NodeIPCServerUrl.Aria2ResumeTask]: withDownloadNotice('resume', resumeTask),
 
   /**
    * 重新下载任务
    * 重新下载失败的任务
    */
-  [NodeIPCServerUrl.Aria2RestartTask]: restartTask,
+  [NodeIPCServerUrl.Aria2RestartTask]: withDownloadNotice('restart', restartTask),
 
   /**
    * 移除任务
    * 移除指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2RemoveTask]: removeTask,
+  [NodeIPCServerUrl.Aria2RemoveTask]: withDownloadNotice('remove', removeTask),
 
   /**
    * 强制暂停任务
    * 强制暂停指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForcePauseTask]: forcePauseTask,
+  [NodeIPCServerUrl.Aria2ForcePauseTask]: withDownloadNotice('pause', forcePauseTask),
 
   /**
    * 强制移除任务
    * 强制移除指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForceRemoveTask]: forceRemoveTask,
+  [NodeIPCServerUrl.Aria2ForceRemoveTask]: withDownloadNotice('remove', forceRemoveTask),
 
   /**
    * 批量暂停任务
    * 批量暂停多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchPauseTask]: batchPauseTask,
+  [NodeIPCServerUrl.Aria2BatchPauseTask]: withDownloadNotice('pause', batchPauseTask),
 
   /**
    * 批量恢复任务
    * 批量恢复多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchResumeTask]: batchResumeTask,
+  [NodeIPCServerUrl.Aria2BatchResumeTask]: withDownloadNotice('resume', batchResumeTask),
 
   /**
    * 批量移除任务
    * 批量移除多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchRemoveTask]: batchRemoveTask,
+  [NodeIPCServerUrl.Aria2BatchRemoveTask]: withDownloadNotice('remove', batchRemoveTask),
 
   /**
    * 暂停所有任务
    * 暂停所有正在进行的下载任务
    */
-  [NodeIPCServerUrl.Aria2PauseAllTask]: pauseAllTask,
+  [NodeIPCServerUrl.Aria2PauseAllTask]: withDownloadNotice('pause', pauseAllTask, true),
 
   /**
    * 恢复所有任务
    * 恢复所有暂停的下载任务
    */
-  [NodeIPCServerUrl.Aria2ResumeAllTask]: resumeAllTask,
+  [NodeIPCServerUrl.Aria2ResumeAllTask]: withDownloadNotice('resume', resumeAllTask, true),
 
   /**
    * 强制暂停所有任务
    * 强制暂停所有正在进行的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForcePauseAllTask]: forcePauseAllTask,
+  [NodeIPCServerUrl.Aria2ForcePauseAllTask]: withDownloadNotice('pause', forcePauseAllTask, true),
 
   // ==================== 任务查询接口 ====================
 

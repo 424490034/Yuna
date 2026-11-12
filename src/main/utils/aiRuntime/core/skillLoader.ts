@@ -4,6 +4,10 @@ import { getAllSkillConfigs } from '../../openclaw/utils/skill-config';
 import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
 import { SkillManagerStore } from '../../nodeServer/store/ai/skillManager';
 import { aiLogger } from '../../logger';
+import {
+  parseMarkdownFrontmatter,
+  stripMarkdownFrontmatter,
+} from '../ide/chat/markdownFrontmatterCore';
 import { AiRuntimeError, type OpenClawSkill } from './types';
 
 // info 用户 Skills 目录路径（优先级最高，包含 YuanX 预装 + 用户自装）
@@ -19,55 +23,22 @@ function getBundledSkillsDir(): string {
   return path.join(getOpenClawResolvedDir(), 'skills');
 }
 
-// info 解析 SKILL.md 文件的 YAML frontmatter
+// info 解析 SKILL.md 文件的 YAML frontmatter（块标量统一展开）
 // info frontmatter 格式：以 --- 开头和结尾的 YAML 块
 function parseSkillFrontmatter(
   content: string,
 ): { name: string; description: string } | null {
-  if (!content.startsWith('---')) {
-    return null;
-  }
-
-  const endIndex = content.indexOf('\n---', 3);
-  if (endIndex === -1) {
-    return null;
-  }
-
-  const frontmatter = content.slice(4, endIndex);
-
-  // info 解析 name 字段
-  const nameMatch = frontmatter.match(/^\s*name\s*:\s*(.+)\s*$/m);
-  const name = nameMatch?.[1]?.trim().replace(/^["']|["']$/g, '') ?? '';
-
-  // info 解析 description 字段
-  const descMatch = frontmatter.match(/^\s*description\s*:\s*(.+)\s*$/m);
-  const description = descMatch?.[1]?.trim().replace(/^["']|["']$/g, '') ?? '';
-
+  const { meta } = parseMarkdownFrontmatter(content);
+  const name = meta.name?.trim() ?? '';
   if (!name) {
     return null;
   }
-
-  return { name, description };
+  return { name, description: meta.description ?? '' };
 }
 
 // info 提取 SKILL.md 的 body 部分（排除 frontmatter），作为 systemPromptFragment
 function extractSkillBody(content: string): string {
-  if (!content.startsWith('---')) {
-    return content;
-  }
-
-  const endIndex = content.indexOf('\n---', 3);
-  if (endIndex === -1) {
-    return content;
-  }
-
-  // info 跳过分隔符
-  const nextLineStart = content.indexOf('\n', endIndex + 4);
-  if (nextLineStart === -1) {
-    return '';
-  }
-
-  return content.slice(nextLineStart + 1).trim();
+  return stripMarkdownFrontmatter(content).trim();
 }
 
 // info 计算字符串的简单校验和（非加密用途，仅用于变更检测）

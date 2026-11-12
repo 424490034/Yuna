@@ -197,6 +197,7 @@ export const WhalePet: React.FC = () => {
     handleSubTaskSettled,
     handleWorkOutput,
     handleNotice,
+    handleDownloadNotice,
     handlePomodoro,
     handleNightCare,
     handleTheater,
@@ -423,6 +424,7 @@ export const WhalePet: React.FC = () => {
     onSubTaskSettled: handleSubTaskSettled,
     onWorkOutput: handleWorkOutput,
     onNotice: handleNotice,
+    onDownloadNotice: handleDownloadNotice,
     onUsageReport: useCallback((report: UsageReportPayload) => {
       setUsageReport(report);
     }, []),

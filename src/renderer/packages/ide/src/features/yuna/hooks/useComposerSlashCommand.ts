@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
 import type { AgentCommand } from '../types/agentSettingsTypes';
 import type { ComposerPlusSkillItem } from '../components/menus/ComposerPlusMenu';
 import type { TFunction } from '../i18n';
@@ -11,8 +12,11 @@ import {
 	resolveSlashMenuRow,
 	type ComposerCommandMenuRow,
 	type PromptTemplateMenuItem,
+	type SlashMenuEntry,
 	type SlashMenuRowItem,
 } from '../utils/composerSlashCommands';
+import type { ComposerClientCommandAction } from '../utils/composerClientCommands';
+import type { ComposerMcpAssetSelection } from '../components/panel/useComposerMcpAssets';
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
@@ -46,9 +50,15 @@ export function useComposerSlashCommand(
 		userCommands?: AgentCommand[];
 		/** 提示词模板清单（.yuna/prompts/*.md；合并菜单第三分组数据源，并入命令组） */
 		promptTemplates?: PromptTemplateMenuItem[];
+		/** MCP 提示模板/资源条目（补位到命令组末尾，同名不抢占） */
+		mcpEntries?: SlashMenuEntry[];
 		/** 技能清单（合并菜单「技能」分组数据源，复用 Plus 菜单同源数据） */
 		skills: ComposerPlusSkillItem[];
 		sectionLabels: { commands: string; skills: string };
+		/** 执行客户端动作命令（导航/模式切换） */
+		onRunClientCommand?: (action: ComposerClientCommandAction) => void;
+		/** 取回 MCP 提示模板/资源内容（失败返回 null） */
+		onResolveMcpAsset?: (selection: ComposerMcpAssetSelection) => Promise<string | null>;
 	}
 ) {
 	const slashSlotRef = useRef<AtComposerSlot>('bottom');
@@ -61,8 +71,13 @@ export function useComposerSlashCommand(
 	const lastSlashQueryRef = useRef('');
 
 	const mergedEntries = useMemo(
-		() => mergeSlashMenuEntriesWithTemplates(opts.userCommands, opts.promptTemplates),
-		[opts.userCommands, opts.promptTemplates]
+		() =>
+			mergeSlashMenuEntriesWithTemplates(
+				opts.userCommands,
+				opts.promptTemplates,
+				opts.mcpEntries
+			),
+		[opts.userCommands, opts.promptTemplates, opts.mcpEntries]
 	);
 
 	const commandRows = useMemo(() => {
@@ -99,6 +114,14 @@ export function useComposerSlashCommand(
 		itemsRef.current = items;
 		hiRef.current = slashHighlight;
 	}, [items, slashHighlight]);
+
+	// info 动作回调经 ref 读取最新值，避免 menu 选中回调频繁重建
+	const onRunClientCommandRef = useRef(opts.onRunClientCommand);
+	onRunClientCommandRef.current = opts.onRunClientCommand;
+	const onResolveMcpAssetRef = useRef(opts.onResolveMcpAsset);
+	onResolveMcpAssetRef.current = opts.onResolveMcpAsset;
+	const tRef = useRef(opts.t);
+	tRef.current = opts.t;
 
 	const closeSlashMenu = useCallback(() => {
 		lastSlashQueryRef.current = '';
@@ -239,7 +262,34 @@ export function useComposerSlashCommand(
 				return;
 			}
 			const insert = picked.row.insert;
-			if (insert.type === 'chip') {
+			if (insert.type === 'action') {
+				// info 客户端动作命令：选择即执行，不写入输入框
+				onRunClientCommandRef.current?.(insert.action);
+			} else if (insert.type === 'mcp-prompt' || insert.type === 'mcp-resource') {
+				// info MCP 提示模板/资源：先取回内容，成功后替换令牌，失败提示且不插入
+				const resolveAsset = onResolveMcpAssetRef.current;
+				if (resolveAsset) {
+					void resolveAsset(insert)
+						.then((text) => {
+							if (!text) {
+								message.error(tRef.current('slashCmd.mcpAssetFailed'));
+								return;
+							}
+							const currentRoot = getRich();
+							if (!currentRoot) {
+								return;
+							}
+							applySlashTokenInsert(currentRoot, () => document.createTextNode(text), {
+								onPreview: () => undefined,
+								onStructureChange: () =>
+									setSeg(readSegmentsFromRoot(currentRoot)),
+							});
+						})
+						.catch(() => {
+							message.error(tRef.current('slashCmd.mcpAssetFailed'));
+						});
+				}
+			} else if (insert.type === 'chip') {
 				applySlashTokenInsert(
 					root,
 					() => createSlashCommandChipElement(newSegmentId(), insert.chip),

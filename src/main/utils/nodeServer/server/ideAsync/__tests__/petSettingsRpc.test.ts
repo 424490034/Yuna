@@ -108,6 +108,15 @@ describe('petSettingsRpc', () => {
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });
 
+  // info update：下载通知开关在布尔白名单内
+  it('update 动作接受下载通知开关', async () => {
+    await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { downloadNotice: true } }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ downloadNotice: true });
+    expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   // info update：播报音源优先级在字符串白名单内
   it('update 动作接受播报音源优先级', async () => {
     await idePetSettingsRpc(

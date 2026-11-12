@@ -25,6 +25,8 @@ import {
   mcpBuiltinUpdateSettingHandler,
   mcpBuiltinSetEnabledHandler,
   mcpReorderServersHandler,
+  mcpReauthorizeHandler,
+  mcpUnauthorizeHandler,
 } from '../../server/ai/mcp';
 import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
 
@@ -53,5 +55,7 @@ export default {
   [NodeIPCServerUrl.McpBuiltinUpdateSetting]: mcpBuiltinUpdateSettingHandler,
   [NodeIPCServerUrl.McpBuiltinSetEnabled]: mcpBuiltinSetEnabledHandler,
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
+  [NodeIPCServerUrl.McpReauthorize]: mcpReauthorizeHandler,
+  [NodeIPCServerUrl.McpUnauthorize]: mcpUnauthorizeHandler,
   [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
 };

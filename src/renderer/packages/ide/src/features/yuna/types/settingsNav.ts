@@ -28,6 +28,7 @@ export type SettingsNavId =
   | 'localModels'
   | 'pet'
   | 'persona'
+  | 'capabilities'
   | 'diagnostics';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
@@ -45,6 +46,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'localModels',
   'pet',
   'persona',
+  'capabilities',
   'diagnostics',
 ];
 
@@ -108,6 +110,11 @@ export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsN
   languageServers: { nav: 'tools', tab: 'languageServers' },
   localModels: { nav: 'localModels' },
 };
+
+/** 页面是否自带标题（壳层跳过主标题渲染，避免与页内标题重复） */
+export function hasSettingsNavOwnTitle(nav: SettingsNavId): boolean {
+  return nav === 'marketplace' || nav === 'capabilities';
+}
 
 /** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */
 export function isKnownSettingsNavRequest(raw: string): raw is SettingsNavRequest {

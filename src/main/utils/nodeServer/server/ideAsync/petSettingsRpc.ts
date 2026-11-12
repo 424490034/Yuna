@@ -45,6 +45,7 @@ const PET_SETTING_BOOL_KEYS = [
   'workOutputBubble',
   'subagentBubble',
   'bubbleNotice',
+  'downloadNotice',
   'pomodoroEnabled',
   'nightCareEnabled',
   'theaterEnabled',

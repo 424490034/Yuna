@@ -3,6 +3,7 @@ import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../type
 import type { TFunction } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
+import { AgentStructuredResultCard } from './AgentStructuredResultCard';
 import { IconArchive, IconCheckCircle, IconCloseSmall, IconPause, IconStop, IconSync } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
@@ -530,6 +531,14 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 						onScroll={onTranscriptScroll}
 					>
 						<div className="ref-agent-session-reply-stream">
+							{/* info 终态结构化输出卡片：schema 字段渲染，无法解析时仍走下方纯文本回复 */}
+							{!isWorking && selectedAgent?.structuredResult !== undefined ? (
+								<AgentStructuredResultCard
+									result={selectedAgent.structuredResult}
+									schemaMode={selectedAgent.schemaMode}
+									schemaFallback={selectedAgent.schemaFallback}
+								/>
+							) : null}
 							{shouldRenderPreflight
 								? renderAgentReply(`agent-preflight-${selectedAgent.id}`, preflightContent, {
 										workspaceRoot,

@@ -25,6 +25,7 @@ export default async function forceShutdownEngine(_props: ForceShutdownEnginePro
   
   // 强制关闭引擎
   const result = await Aria2Application.engineClient.forceShutdown();
+  Aria2Application.stopDownloadNotice();
   
   aria2Logger.info('[Aria2-Server] 强制关闭引擎成功');
   

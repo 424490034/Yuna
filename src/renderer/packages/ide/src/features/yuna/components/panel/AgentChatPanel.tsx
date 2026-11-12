@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
+import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
@@ -3233,6 +3234,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				</div>
 			) : null}
 			{!isEditorRail ? agentPlanSummaryCard : null}
+			{/* info 目标状态条：无 goal 时不占位 */}
+			<GoalStatusBar threadId={messagesThreadId ?? undefined} />
 			{/* info 编码 CLI ACP 连接状态卡（对话框上方浮动：connecting/dormant/error 展示，active 不渲染；不依赖会话存在） */}
 			<AgentChatAcpStatusCard />
 			{hasConversation && renderedBottomTodos.length > 0 ? (

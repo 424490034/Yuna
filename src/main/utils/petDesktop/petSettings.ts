@@ -146,6 +146,8 @@ export interface PetSettings {
   subagentBubble: boolean;
   /** 提醒气泡总开关（番茄钟/深夜关怀/小剧场等） */
   bubbleNotice: boolean;
+  /** 下载通知开关（完成/失败/操作结果/引擎异常） */
+  downloadNotice: boolean;
   /** 番茄钟提醒开关 */
   pomodoroEnabled: boolean;
   /** 番茄钟间隔（分钟） */

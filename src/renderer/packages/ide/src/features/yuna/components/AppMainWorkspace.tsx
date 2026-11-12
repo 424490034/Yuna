@@ -172,6 +172,7 @@ import { useComposerUrlCompletion } from '../hooks/useComposerUrlCompletion';
 import { useUrlCompletionSchemes } from '../apis/urlCompletion';
 import { extractInternalUrlContext } from '../utils/composerUrlToken';
 import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
+import { skillMenuDescription } from '../utils/composerSkillInvocations';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -374,7 +375,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
@@ -6801,8 +6802,10 @@ function AppMainWorkspaceInner() {
           id: skill.id,
           name: skill.name,
           slug: skill.slug.trim(),
-          description:
-            skill.description.trim() || skill.content.trim().slice(0, 140),
+          description: skillMenuDescription({
+            description: skill.description,
+            content: skill.content,
+          }),
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [mergedAgentCustomization.skills],
@@ -8710,10 +8713,6 @@ function AppMainWorkspaceInner() {
     const tab = tabId ? openTabs.find((tb) => tb.id === tabId) : null;
     const fp = tab?.filePath?.trim() ?? '';
     if (!fp || !tab) {
-      return undefined;
-    }
-    // 仅 TS/JS 文件（documentSymbol 通道仅覆盖 TS 语言服务）
-    if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(fp)) {
       return undefined;
     }
     const rootKey = tab.rootKey ?? '';

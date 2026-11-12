@@ -7,15 +7,21 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+	CodeActionRequest,
 	CompletionRequest,
 	DefinitionRequest,
 	DocumentFormattingRequest,
 	DocumentSymbolRequest,
+	ExecuteCommandRequest,
 	HoverRequest,
+	ImplementationRequest,
 	ReferencesRequest,
+	RenameRequest,
+	TypeDefinitionRequest,
 } from 'vscode-languageserver-protocol';
 import type { Diagnostic, PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { resolveFormattingOptions } from './lspFormatOptions';
 import { LspSessionManager } from './lspSessionManager';
 import type { LspSessionStarter } from './lspSessionManager';
 import { createLspSessionStarter } from './lspSessionStarter';
@@ -25,7 +31,11 @@ export type LspQueryKind =
 	| 'completion'
 	| 'hover'
 	| 'definition'
+	| 'typeDefinition'
+	| 'implementation'
 	| 'references'
+	| 'rename'
+	| 'codeAction'
 	| 'formatting'
 	| 'documentSymbol';
 
@@ -41,6 +51,14 @@ export interface LspQueryInput {
 	line: number;
 	/** 列号（1 起始） */
 	character: number;
+	/** 新名称（rename 使用） */
+	newName?: string;
+	/** 选中区间结束行（1 起始；codeAction 使用） */
+	endLine?: number;
+	/** 选中区间结束列（1 起始；codeAction 使用） */
+	endCharacter?: number;
+	/** 文档全文（格式化缩进探测使用） */
+	content?: string;
 }
 
 /** 服务构造参数 */
@@ -153,15 +171,39 @@ export class LspLanguageService {
 				return manager.requestForDocument(uri, HoverRequest.type, params);
 			case 'definition':
 				return manager.requestForDocument(uri, DefinitionRequest.type, params);
+			case 'typeDefinition':
+				return manager.requestForDocument(uri, TypeDefinitionRequest.type, params);
+			case 'implementation':
+				return manager.requestForDocument(uri, ImplementationRequest.type, params);
 			case 'references':
 				return manager.requestForDocument(uri, ReferencesRequest.type, {
 					...params,
 					context: { includeDeclaration: true },
 				});
+			case 'rename':
+				// info 重命名：交给服务器产出跨文件 WorkspaceEdit，落盘由编辑器侧应用
+				return manager.requestForDocument(uri, RenameRequest.type, {
+					...params,
+					newName: input.newName ?? '',
+				});
+			case 'codeAction':
+				// info 代码操作：按选中区间请求；诊断上下文由服务器自行补齐
+				return manager.requestForDocument(uri, CodeActionRequest.type, {
+					textDocument: { uri },
+					range: {
+						start: position,
+						end: {
+							line: Math.max(0, (input.endLine ?? input.line) - 1),
+							character: Math.max(0, (input.endCharacter ?? input.character) - 1),
+						},
+					},
+					context: { diagnostics: [] },
+				});
 			case 'formatting':
+				// info 缩进参数按 .editorconfig 与文件既有缩进推导，未命中时回落两空格
 				return manager.requestForDocument(uri, DocumentFormattingRequest.type, {
 					textDocument: { uri },
-					options: { tabSize: 2, insertSpaces: true },
+					options: await resolveFormattingOptions(input.filePath, input.content),
 				});
 			case 'documentSymbol':
 				// info 文件内符号树（面包屑符号段数据源；无需光标位置）
@@ -171,6 +213,20 @@ export class LspLanguageService {
 			default:
 				return null;
 		}
+	}
+
+	/** 执行服务器命令（代码操作等以 command 形式返回时使用） */
+	async executeCommand(
+		workspaceRoot: string,
+		filePath: string,
+		command: string,
+		args: unknown[]
+	): Promise<unknown> {
+		const manager = await this.managerFor(workspaceRoot);
+		return manager.requestForDocument(fileUriOf(filePath), ExecuteCommandRequest.type, {
+			command,
+			arguments: args,
+		});
 	}
 
 	/** 取某文件最近的诊断（无缓存返回空数组） */

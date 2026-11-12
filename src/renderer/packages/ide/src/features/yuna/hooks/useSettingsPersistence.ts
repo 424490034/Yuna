@@ -243,11 +243,13 @@ export function useSettingsPersistence(
 				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,
+				hideSecrets: agentCustomization.hideSecrets,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				subagentPerCallModel: agentCustomization.subagentPerCallModel,
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
+				capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
 				retryFallbackModel: agentCustomization.retryFallbackModel,
 				retryFallbackOn: agentCustomization.retryFallbackOn,
 				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录

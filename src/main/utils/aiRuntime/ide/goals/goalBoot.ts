@@ -33,7 +33,7 @@ export async function initGoalFrameworkOnBoot(): Promise<void> {
       aiLogger.info(`[goalBoot] 旧 goal 行迁移完成: ${migrated} 条`);
     }
     // info 宿主配置：sendHidden/emitGoalUpdated/续跑派发统一经动态 import chatRpc 注入（防模块环）
-    const { requestGoalContinuation } = await import(
+    const { requestGoalContinuation, pushGoalUpdatedEvent } = await import(
       '../../../nodeServer/server/ideAsync/chatRpc'
     );
     configureGoalModeHost({
@@ -45,8 +45,9 @@ export async function initGoalFrameworkOnBoot(): Promise<void> {
         );
         requestGoalContinuation(threadId);
       },
-      emitGoalUpdated: () => {
-        /* goal_updated 渲染层推送（渲染端未消费事件，事件面预留） */
+      emitGoalUpdated: (threadId, goal, state) => {
+        // info 目标状态变更实时推送到线程所在窗口；渲染层状态条据此更新
+        pushGoalUpdatedEvent(threadId, goal, state);
       },
     });
     // info 命令通道接线：runtimeFor 直读宿主挂载（chatRpc interceptGoalCommand 已先 ensure）

@@ -46,7 +46,7 @@ export interface LspCapabilityDeps {
 
 /** LSP 能力域对外能力 */
 export interface LspCapability {
-  /** 会话创建时注入：Settings.isolated overrides + setSharedLspEnabled 接线（幂等） */
+  /** 会话创建时注入：Settings.isolated overrides + 共享 LSP 持有接线（幂等） */
   activate: () => void;
   /** 取当前 overrides 的 omp 点分键形态（供 Settings.isolated 使用） */
   getOmpOverrides: () => Record<string, unknown>;
@@ -80,8 +80,8 @@ export interface LspCapability {
   dispose: () => Promise<void>;
 }
 
-/** 模块级单例标记：setSharedLspEnabled 只需在首次 getOrCreateClient 前调用一次 */
-let sharedLspApplied = false;
+/** 模块级共享 LSP 持有句柄（持有栈语义；进程内只持有一份，退出时释放） */
+let sharedLspHold: import('@oh-my-pi/pi-coding-agent/lsp/client').IdeSharedLspHold | null = null;
 
 /** omp pi-tui theme 已初始化标记（LspTool 渲染面依赖 theme 全局；无头 worker 需显式初始化） */
 let ompThemeApplied = false;
@@ -110,48 +110,58 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
   /** 会话级诊断账本（按 sessionKey 持有；已展示诊断折叠，只回传新增） */
   const ledgerByKey = new Map<
     string,
-    import('@oh-my-pi/pi-coding-agent/lsp/diagnostics').DiagnosticsLedger
+    import('@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger').DiagnosticsLedger
   >();
 
   /** 取指定会话的账本（懒创建；deduplicate 关闭时不建账本返回 undefined） */
   const getLedger = async (
     sessionKey: string,
-  ): Promise<import('@oh-my-pi/pi-coding-agent/lsp/diagnostics').DiagnosticsLedger | undefined> => {
+  ): Promise<import('@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger').DiagnosticsLedger | undefined> => {
     if (deps.getOverrides()?.diagnosticsDeduplicate === false) {
       return undefined;
     }
     const existing = ledgerByKey.get(sessionKey);
     if (existing) return existing;
-    const mod = await import('@oh-my-pi/pi-coding-agent/lsp/diagnostics');
+    const mod = await import('@oh-my-pi/pi-coding-agent/lsp/diagnostics-ledger');
     const ledger = new mod.DiagnosticsLedger();
     ledgerByKey.set(sessionKey, ledger);
     return ledger;
   };
 
-/** 激活：按 overrides 接线 omp 共享开关 + theme 全局初始化（幂等），完成后上报 startup 事件 */
-const activate = (): void => {
-  void ensureOmpTheme();
-  const shared = deps.getOverrides()?.shared;
-    if (!sharedLspApplied || shared !== undefined) {
-      void import('@oh-my-pi/pi-coding-agent/lsp')
-        .then((lsp) => {
-          lsp.setSharedLspEnabled(shared ?? true);
-          sharedLspApplied = true;
-          // info startup 事件：上报当前存活面（主进程日志观测内核就绪状态；不启动进程）
-          try {
-            deps.send({
-              type: 'lsp-event',
-              event: 'startup',
-              payload: { started: lsp.getLspStatus() },
-            });
-          } catch {
-            /* info 状态采集失败不阻断激活 */
-          }
-        })
-        .catch(() => {
-          /* info omp lsp 加载失败时保持默认私有 spawn，不阻断 worker */
-        });
+  /** 上报 startup 事件（主进程日志观测内核就绪状态；不启动进程） */
+  const reportStartup = async (): Promise<void> => {
+    try {
+      const lsp = await import('@oh-my-pi/pi-coding-agent/lsp');
+      deps.send({
+        type: 'lsp-event',
+        event: 'startup',
+        payload: { started: lsp.getLspStatus() },
+      });
+    } catch {
+      /* info 状态采集失败不阻断激活 */
     }
+  };
+
+  /** 接线共享 LSP 持有（首次建立句柄，之后跟随设置变化，避免重复入栈） */
+  const applySharedLsp = async (): Promise<void> => {
+    const shared = deps.getOverrides()?.shared;
+    if (sharedLspHold) {
+      // info 已持有：仅跟随设置变化
+      if (shared !== undefined) sharedLspHold.set(shared);
+      return;
+    }
+    const client = await import('@oh-my-pi/pi-coding-agent/lsp/client');
+    sharedLspHold = client.holdSharedLsp(shared ?? true);
+  };
+
+  /** 激活：接线共享开关 + theme 全局初始化（幂等），完成后上报 startup 事件 */
+  const activate = (): void => {
+    void ensureOmpTheme();
+    void applySharedLsp()
+      .then(() => reportStartup())
+      .catch(() => {
+        /* info omp lsp 加载失败时保持默认私有 spawn，不阻断 worker */
+      });
   };
 
   /** 取 omp 点分键形态的 overrides */
@@ -177,28 +187,29 @@ const activate = (): void => {
         return { discovered, started };
       }
       case 'reload': {
-        // info 重载按 omp reload action 同款语义：清 per-cwd 配置缓存（磁盘变更可见）
-        // info → 关停配置已替换的旧客户端（identity-aware key 失配）→ 清负缓存 → 重建（预热）
+        // info 重载语义：清 per-cwd 配置缓存（磁盘变更可见）→ 关停配置已替换的旧客户端
+        // info（identity-aware key 失配）→ 清负缓存 → 无 cwd 时全量关停（下次调用按新配置重建）
+        const client = await import('@oh-my-pi/pi-coding-agent/lsp/client');
         if (cwd) {
           const configMod = await import('@oh-my-pi/pi-coding-agent/lsp/config');
           configMod.configCache.delete(cwd);
           const refreshed = configMod.getConfig(cwd);
           const servers = configMod.getLspServers(refreshed);
-          await lsp.shutdownStaleClients(cwd, servers);
+          await client.shutdownStaleClients(cwd, servers);
           for (const [, serverConfig] of servers) {
-            lsp.clearInitializationFailure(serverConfig, cwd);
+            client.clearInitializationFailure(serverConfig, cwd);
           }
         }
-        const shared = deps.getOverrides()?.shared;
-        lsp.setSharedLspEnabled(shared ?? true);
-        // info 无 cwd 的全局 reload：全量关停（下次调用按新配置重建；有 cwd 时保留存活实例，仅替换失配项）
+        await applySharedLsp();
+        // info 有 cwd 时保留存活实例，仅替换失配项；无 cwd 时全量关停
         if (!cwd) {
-          await lsp.shutdownAll();
+          await client.shutdownAll();
         }
         return { reloaded: true, ...(cwd ? { cwd } : {}) };
       }
       case 'shutdown': {
-        await lsp.shutdownAll();
+        const client = await import('@oh-my-pi/pi-coding-agent/lsp/client');
+        await client.shutdownAll();
         return { stopped: true };
       }
       default:
@@ -375,11 +386,13 @@ const activate = (): void => {
     }
   };
 
-  /** 退出清理：关停全部语言服务器进程 */
+  /** 退出清理：释放共享持有并关停全部语言服务器进程 */
   const dispose = async (): Promise<void> => {
     try {
-      const lsp = await import('@oh-my-pi/pi-coding-agent/lsp');
-      await lsp.shutdownAll();
+      const client = await import('@oh-my-pi/pi-coding-agent/lsp/client');
+      sharedLspHold?.release();
+      sharedLspHold = null;
+      await client.shutdownAll();
     } catch {
       /* info 清理路径尽力而为，不阻断 worker 退出 */
     }

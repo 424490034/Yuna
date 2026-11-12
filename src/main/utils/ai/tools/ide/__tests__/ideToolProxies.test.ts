@@ -26,8 +26,10 @@ function makeMockClient(): { client: IdeToolWorkerClient; calls: IdeToolCallInpu
 describe('IDE 代理工具', () => {
   it('工具套件名称/描述/参数 schema 与 IDE 原版目录一致', () => {
     const tools = createIdeToolProxies({ client: makeMockClient().client });
-    // info 内核 LSP 不经代理层产出（ideChatService 注册面提供），其余与协议白名单一致
-    expect(tools.map((tool) => tool.name)).toEqual(IDE_TOOL_NAMES.filter((name) => name !== 'lsp'));
+    // info 内核 LSP 与 eval 不经代理层产出（LSP 由注册面提供、eval 目录条目待接入），其余与协议白名单一致
+    expect(tools.map((tool) => tool.name)).toEqual(
+      IDE_TOOL_NAMES.filter((name) => name !== 'lsp'),
+    );
     for (const tool of tools) {
       const entry = getIdeToolCatalogEntry(tool.name as 'read');
       expect(tool.description).toBe(entry.description);
@@ -39,6 +41,23 @@ describe('IDE 代理工具', () => {
     const tools = createIdeToolProxies({ client: makeMockClient().client });
     expect(IDE_TOOL_NAMES).toContain('ast_edit');
     expect(tools.some((tool) => tool.name === 'ast_edit')).toBe(true);
+  });
+
+  it('eval 按危险工具强制审批且参数透传', async () => {
+    const { client, calls } = makeMockClient();
+    const tools = createIdeToolProxies({ client });
+    const evalTool = tools.find((tool) => tool.name === 'eval');
+    expect(evalTool?.dangerous).toBe(true);
+    expect(evalTool?.forceApproval).toBe(true);
+    expect(evalTool?.readOnly).toBe(false);
+    await evalTool?.executeWithContext?.({ language: 'js', code: '1 + 1' } as never, {
+      toolCallId: 'tc-eval',
+      runId: 'r1',
+      sessionKey: 'thread-1',
+      timestamp: Date.now(),
+    });
+    expect(calls[0].tool).toBe('eval');
+    expect(calls[0].params).toEqual({ language: 'js', code: '1 + 1' });
   });
 
   it('审批/只读标记：write/edit/ast_edit/bash 强审批，read/grep/glob/ast_grep 只读', () => {

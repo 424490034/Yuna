@@ -59,10 +59,12 @@ describe('listBuiltinSlashCommands', () => {
   it('按规范名升序返回', () => {
     expect(listBuiltinSlashCommands().map((item) => item.name)).toEqual([
       'btw',
+      'cleanse',
       'compact',
       'context',
       'debugbundle',
       'export',
+      'loop',
       'pause',
       'resume',
       'review',
