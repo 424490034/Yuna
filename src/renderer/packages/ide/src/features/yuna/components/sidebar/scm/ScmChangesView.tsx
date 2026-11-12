@@ -104,6 +104,8 @@ export interface ScmChangesViewProps {
 	showActionButton?: boolean;
 	/** 树模式是否压缩单链目录 */
 	compactFolders?: boolean;
+	/** 单仓库时不渲染仓库头行 */
+	hideRepoHeader?: boolean;
 }
 
 /** SCM Changes 视图 */
@@ -134,6 +136,7 @@ export function ScmChangesView({
 	revealToken,
 	showActionButton = true,
 	compactFolders = true,
+	hideRepoHeader = false,
 }: ScmChangesViewProps) {
 	const { t } = useI18n();
 	/** 树范围选择占位（选择上下文由上层维护） */
@@ -179,7 +182,8 @@ export function ScmChangesView({
 
 	return (
 		<div className="ref-scmv-changes">
-			<ScmRepositoryHeader
+			{hideRepoHeader ? null : (
+				<ScmRepositoryHeader
 				model={model}
 				collapsed={repoCollapsed}
 				onToggle={onToggleRepo}
@@ -191,6 +195,7 @@ export function ScmChangesView({
 				busy={primary.running}
 				commitLabel={primary.label}
 			/>
+			)}
 			<ScmCommitInput
 				value={input.value}
 				onChange={input.onChange}

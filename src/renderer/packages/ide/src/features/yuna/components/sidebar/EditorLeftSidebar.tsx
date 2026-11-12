@@ -262,6 +262,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	);
 	// 主项目仓库是否被隐藏
 	const mainRepoHidden = scmViewPrefs.hiddenRepos.includes('main');
+	// 可见仓库数为 1 且未强制显示仓库头时隐藏仓库头行
+	const hideRepoHeader =
+		!scmViewPrefs.alwaysShowRepositories && visibleReferenceFolders.length + (mainRepoHidden ? 0 : 1) === 1;
 
 	// info Git 视图可见时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
 	// info 保活挂载下 active false→true（切回视图）重跑，补齐隐藏期间其它视图内的仓库变化
@@ -320,6 +323,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				<ReferenceScmGroup
 					key={ref.rootKey}
 					folder={ref}
+					hideRepoHeader={hideRepoHeader}
 					shell={shell}
 					paths={paths}
 					pathStatus={referencePathStatus[ref.rootKey] ?? {}}
@@ -349,7 +353,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, activeRel, activeRootKey]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, activeRel, activeRootKey, hideRepoHeader]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -701,6 +705,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						) : (
 							<ScmMainGroup
 								repoName={mainRepoName}
+								hideRepoHeader={hideRepoHeader}
 								shell={shell}
 								branch={gitBranch}
 								staged={gitStagedRels}

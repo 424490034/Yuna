@@ -50,6 +50,8 @@ export interface ScmRepoGroupHandlers {
 
 /** 主项目组属性 */
 export interface ScmMainGroupProps {
+	/** 单仓库时隐藏仓库头行（alwaysShowRepositories=false） */
+	hideRepoHeader?: boolean;
 	/** 主项目显示名 */
 	repoName: string;
 	/** shell（提交信息历史与生成通道） */
@@ -152,6 +154,8 @@ export interface ReferenceScmActions {
 
 /** 参考项目组属性 */
 export interface ReferenceScmGroupProps {
+	/** 单仓库时隐藏仓库头行（alwaysShowRepositories=false） */
+	hideRepoHeader?: boolean;
 	/** 参考项目 folder */
 	folder: YunaFolder;
 	/** shell（提交信息历史通道） */

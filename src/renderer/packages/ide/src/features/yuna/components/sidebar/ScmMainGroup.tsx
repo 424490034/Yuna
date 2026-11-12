@@ -41,6 +41,7 @@ export function ScmMainGroup({
 	onOpenMultiDiff,
 	revealRel,
 	sync,
+	hideRepoHeader = false,
 }: ScmMainGroupProps) {
 	const { t } = useI18n();
 	// 仓库组折叠态
@@ -325,6 +326,7 @@ export function ScmMainGroup({
 				revealToken={revealToken}
 				showActionButton={prefs.showActionButton}
 				compactFolders={prefs.compactFolders}
+				hideRepoHeader={hideRepoHeader}
 			/>
 			{branchState.open ? (
 				<ScmBranchList

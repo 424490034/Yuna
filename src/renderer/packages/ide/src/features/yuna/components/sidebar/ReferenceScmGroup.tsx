@@ -48,6 +48,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	onOpenMultiDiff,
 	revealRel,
 	sync,
+	hideRepoHeader = false,
 }: ReferenceScmGroupProps) {
 	const { t } = useI18n();
 	// 仓库组折叠态
@@ -436,6 +437,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				revealToken={revealToken}
 				showActionButton={prefs.showActionButton}
 				compactFolders={prefs.compactFolders}
+				hideRepoHeader={hideRepoHeader}
 			/>
 			{branchState.open ? (
 				<ScmRefBranchList
