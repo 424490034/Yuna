@@ -99,6 +99,25 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		return r?.ok === true;
 	}, [shell, rk]);
 
+	/** 继续进行中的合并/变基/拣选/还原（主进程按操作状态选择命令） */
+	const continueOperation = useCallback(
+		() => run(() => shell!.invoke('git:continueOperation', rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
+	/** 危险操作：中止进行中的合并/变基/拣选/还原（先挂起确认） */
+	const abortOperation = useCallback(
+		(copy: ScmDangerConfirmCopy) =>
+			setPendingDanger({
+				title: copy.title ?? t('scm.action.abortMerge'),
+				body: copy.body,
+				okText: copy.okText,
+				hint: copy.hint,
+				run: () => run(() => shell!.invoke('git:abortOperation', rk) as Promise<GitRunResult>),
+			}),
+		[t, run, shell, rk]
+	);
+
 	const stageFile = useCallback((rel: string) => run(() => shell!.invoke('git:stageFile', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const unstage = useCallback((rel: string) => run(() => shell!.invoke('git:unstage', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const unstageAll = useCallback(() => run(() => shell!.invoke('git:unstage', '', rk) as Promise<GitRunResult>), [run, shell, rk]);
@@ -168,6 +187,25 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 					}
 					return { ok: true } as GitRunResult;
 				});
+			if (skipConfirm) {
+				return exec();
+			}
+			setPendingDanger({
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
+		[t, run, shell, rk]
+	);
+	// 危险操作：未跟踪文件删除到回收站（主进程保证仅未跟踪文件可删）
+	const discardUntracked = useCallback(
+		(rels: readonly string[], copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () =>
+				run(() => shell!.invoke('git:discardUntracked', { rels: [...rels] }, rk) as Promise<GitRunResult>);
 			if (skipConfirm) {
 				return exec();
 			}
@@ -389,6 +427,8 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			busy,
 			pendingDanger,
 			abort,
+			continueOperation,
+			abortOperation,
 			stageFile,
 			unstage,
 			unstageAll,
@@ -396,6 +436,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			discardFolder,
 			discardAll,
 			discardFiles,
+			discardUntracked,
 			stageAll,
 			stageFiles,
 			unstageFiles,
@@ -420,7 +461,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

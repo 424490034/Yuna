@@ -33,8 +33,16 @@ export interface ScmRowMenu {
 	closeRowMenu(): void;
 }
 
+/** 行菜单回调（新增能力保持可选，调用方未提供时不渲染对应项） */
+export interface ScmRowMenuHandlers extends ScmRepoRowHandlers {
+	/** 打开文件（HEAD） */
+	onOpenFileHead?(rel: string): void;
+	/** 与工作区比较 */
+	onCompareWithWorkspace?(rel: string): void;
+}
+
 /** 行右键菜单 hook */
-export function useScmRowMenu(t: TFunction, handlers: ScmRepoRowHandlers): ScmRowMenu {
+export function useScmRowMenu(t: TFunction, handlers: ScmRowMenuHandlers): ScmRowMenu {
 	// 菜单锚点
 	const [rowMenu, setRowMenu] = useState<ScmRowMenuState | null>(null);
 
@@ -53,11 +61,15 @@ export function useScmRowMenu(t: TFunction, handlers: ScmRepoRowHandlers): ScmRo
 			return [];
 		}
 		const stageable = rowMenu.state === 'workingTree' || rowMenu.state === 'untracked';
+		const onOpenFileHead = handlers.onOpenFileHead;
+		const onCompareWithWorkspace = handlers.onCompareWithWorkspace;
 		return buildScmRowMenuItems({
 			t,
 			state: rowMenu.state,
 			onOpenFile: () => handlers.onOpenFile(rowMenu.rel),
 			onOpenChange: () => handlers.onOpenChange(rowMenu.rel),
+			onOpenFileHead: onOpenFileHead ? () => onOpenFileHead(rowMenu.rel) : undefined,
+			onCompareWithWorkspace: onCompareWithWorkspace ? () => onCompareWithWorkspace(rowMenu.rel) : undefined,
 			onCopyPath: () => handlers.onCopyPath(rowMenu.rel),
 			onReveal: () => handlers.onReveal(rowMenu.rel),
 			onStage: stageable ? () => handlers.onStage(rowMenu.rel) : undefined,

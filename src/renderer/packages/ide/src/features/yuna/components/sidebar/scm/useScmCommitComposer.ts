@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
+import { useScmViewPrefs } from '../../../hooks/useScmViewPrefs';
 import { notifyScmError } from '../../../hooks/useScmErrorToast';
 import { useCommitMessageHistory } from '../../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics, type CommitDiagnosticsResult } from '../../../hooks/useCommitInputDiagnostics';
@@ -25,6 +26,8 @@ export interface ScmCommitComposerParams {
 	rootKey: string;
 	/** 变更文件数（诊断规模） */
 	changeCount: number;
+	/** 已暂存文件数（用于智能提交门禁；缺省视为未知） */
+	stagedCount?: number;
 	/** 空消息自动生成 */
 	buildMessage(): string;
 	/** 执行提交（返回是否成功） */
@@ -47,6 +50,8 @@ export interface ScmCommitComposer {
 	validation: ScmCommitValidation | null;
 	/** 是否允许修补上次提交 */
 	canAmend: boolean;
+	/** 智能提交被禁用且暂存区为空（主提交按钮需置灰） */
+	smartCommitBlocked: boolean;
 	/** AI 生成请求态 */
 	generating: boolean;
 	/** 生成提交信息 */
@@ -65,8 +70,10 @@ export interface ScmCommitComposer {
 
 /** 提交 composer hook */
 export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommitComposer {
-	const { shell, rootKey, changeCount, buildMessage, commit, canAmendProbe, runAfter } = params;
+	const { shell, rootKey, changeCount, stagedCount, buildMessage, commit, canAmendProbe, runAfter } = params;
 	const { t } = useI18n();
+	// 提交相关视图偏好：署名、提交后动作与智能提交门禁
+	const { alwaysSignOff, postCommitCommand, enableSmartCommit } = useScmViewPrefs();
 	// 提交信息草稿
 	const [draft, setDraft] = useState('');
 	// 提交信息历史（↑/↓ 切换最近提交消息）
@@ -77,6 +84,11 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 	const [canAmend, setCanAmend] = useState(false);
 	// AI 生成请求态
 	const [generating, setGenerating] = useState(false);
+	// 智能提交门禁：暂存区为空且未启用智能提交时禁止主提交（避免静默全量暂存）
+	const smartCommitBlocked = useMemo(
+		() => stagedCount === 0 && changeCount > 0 && !enableSmartCommit,
+		[stagedCount, changeCount, enableSmartCommit]
+	);
 
 	// 提交能力探测：仅首次与探测函数变化时执行
 	useEffect(() => {
@@ -136,15 +148,22 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 				return false;
 			}
 			const amend = options?.amend === true;
+			// 智能提交被禁用时拒绝普通提交（显式“提交全部”与修补不受影响）
+			if (smartCommitBlocked && !amend && options?.all !== true) {
+				return false;
+			}
+			// 未显式指定署名时按设置自动追加 sign-off
+			const effectiveOptions =
+				alwaysSignOff && options?.signoff === undefined ? { ...(options ?? {}), signoff: true } : options;
 			const message = amend && !draft.trim() ? '' : draft.trim() || buildMessage();
-			const ok = await commit(message, options);
+			const ok = await commit(message, effectiveOptions);
 			if (ok) {
 				setDraft('');
 				reset();
 			}
 			return ok;
 		},
-		[diagnostics.blocked, draft, buildMessage, commit, reset],
+		[diagnostics.blocked, smartCommitBlocked, draft, buildMessage, commit, reset, alwaysSignOff],
 	);
 
 	/** 一次性提交动作 → 提交选项映射（修补沿用暂存区语义） */
@@ -164,7 +183,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 		[submit],
 	);
 
-	/** 按记忆动作提交：成功后按动作继续推送/同步 */
+	/** 按记忆动作提交：成功后按动作继续推送/同步（普通提交遵循提交后动作设置） */
 	const runAction = useCallback(
 		async (action: ScmCommitAction) => {
 			const ok = await submit();
@@ -173,9 +192,18 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			}
 			if (action === 'commitPush' || action === 'commitSync') {
 				await runAfter?.(action);
+				return;
+			}
+			// 普通提交：按设置追加推送或同步
+			if (action === 'commit') {
+				if (postCommitCommand === 'push') {
+					await runAfter?.('commitPush');
+				} else if (postCommitCommand === 'sync') {
+					await runAfter?.('commitSync');
+				}
 			}
 		},
-		[submit, runAfter],
+		[submit, runAfter, postCommitCommand],
 	);
 
 	/** 浏览上一条历史提交信息 */
@@ -206,6 +234,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			diagnostics,
 			validation,
 			canAmend,
+			smartCommitBlocked,
 			generating,
 			generate,
 			submit,
@@ -214,6 +243,6 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			historyPrevious,
 			historyNext,
 		}),
-		[draft, diagnostics, validation, canAmend, generating, generate, submit, submitOnce, runAction, historyPrevious, historyNext],
+		[draft, diagnostics, validation, canAmend, smartCommitBlocked, generating, generate, submit, submitOnce, runAction, historyPrevious, historyNext],
 	);
 }

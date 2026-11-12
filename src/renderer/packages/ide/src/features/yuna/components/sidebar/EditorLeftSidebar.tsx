@@ -452,6 +452,40 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		[refreshGit, referenceFolders, refreshReferenceStatus],
 	);
 
+	// 分组内联写操作完成后请求刷新对应仓库状态
+	useEffect(() => {
+		/** 处理分组刷新广播 */
+		const onRefreshRoot = (event: Event) => {
+			const rootKey = (event as CustomEvent<{ rootKey?: string }>).detail?.rootKey;
+			if (rootKey) {
+				refreshRepoStatus(rootKey);
+			}
+		};
+		window.addEventListener('yuna:scm-refresh-root', onRefreshRoot);
+		return () => window.removeEventListener('yuna:scm-refresh-root', onRefreshRoot);
+	}, [refreshRepoStatus]);
+
+	/** 初始化主项目仓库：成功后重拉状态与仓库分节 */
+	const initializeRepository = useCallback(async () => {
+		if (!shell) {
+			return;
+		}
+		const r = (await shell.invoke('git:initializeRepository', MAIN_ROOT_KEY)) as {
+			ok?: boolean;
+			error?: string;
+			message?: string;
+		};
+		if (r?.ok === true) {
+			refreshRepoStatus(MAIN_ROOT_KEY);
+			setRepoRefreshSignal((value) => value + 1);
+			return;
+		}
+		const failure = r?.message ?? r?.error ?? '';
+		if (failure) {
+			onGitActionError(failure);
+		}
+	}, [shell, refreshRepoStatus, onGitActionError]);
+
 	/** 空白区域右键：目标落在可交互元素/行/组头上时交由各自的菜单处理，仅空白处弹视图与排序菜单 */
 	const onPaneContextMenu = useCallback((e: ReactMouseEvent) => {
 		const target = e.target as HTMLElement;
@@ -465,6 +499,58 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		e.preventDefault();
 		setViewMenu({ x: e.clientX, y: e.clientY });
 	}, []);
+
+	/** 广播标题栏动作事件（分组组件按 rootKey 自行响应） */
+	const dispatchScmTitleAction = useCallback(
+		(name: string) => {
+			if (typeof window === 'undefined') {
+				return;
+			}
+			window.dispatchEvent(new CustomEvent<{ rootKey: string }>(name, { detail: { rootKey: activeGraphRoot.rootKey } }));
+		},
+		[activeGraphRoot.rootKey],
+	);
+
+	/** 标题栏网络动作：主项目与参考根分流执行 */
+	const runRepoNetworkAction = useCallback(
+		(kind: 'pull' | 'push' | 'fetch') => {
+			const rootKey = activeGraphRoot.rootKey;
+			if (rootKey === MAIN_ROOT_KEY) {
+				if (kind === 'pull') {
+					void scmActions.pull();
+				} else if (kind === 'push') {
+					void scmActions.push();
+				} else {
+					void scmActions.fetch();
+				}
+				return;
+			}
+			if (kind === 'pull') {
+				void referenceGit.pull(rootKey);
+			} else if (kind === 'push') {
+				void referenceGit.push(rootKey);
+			} else {
+				void referenceGit.fetch(rootKey);
+			}
+		},
+		[activeGraphRoot.rootKey, scmActions, referenceGit],
+	);
+
+	/** 标题栏动作菜单回调（分支/储藏/提交/更改定位复用分组现有 UI） */
+	const titleMenuActions = useMemo(
+		() => ({
+			onPull: () => runRepoNetworkAction('pull'),
+			onPush: () => runRepoNetworkAction('push'),
+			onFetch: () => runRepoNetworkAction('fetch'),
+			onCheckout: () => dispatchScmTitleAction('yuna:scm-open-branch'),
+			onCommit: () => dispatchScmTitleAction('yuna:scm-commit'),
+			onOpenChanges: () => dispatchScmTitleAction('yuna:scm-focus-changes'),
+			onOpenBranch: () => dispatchScmTitleAction('yuna:scm-open-branch'),
+			onStash: () => dispatchScmTitleAction('yuna:scm-toggle-stash'),
+			onShowGitOutput: () => expandGitLogPanel(),
+		}),
+		[runRepoNetworkAction, dispatchScmTitleAction],
+	);
 
 	/** 标题按钮与空白区域右键共用的「视图与排序」菜单项 */
 	const viewMenuItems = useMemo(
@@ -482,8 +568,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				onSortKey: scmViewPrefs.setSortKey,
 				onToggleAlwaysShowActions: () => scmViewPrefs.setAlwaysShowActions(!scmViewPrefs.alwaysShowActions),
 				onToggleAutoReveal: () => scmViewPrefs.setAutoReveal(!scmViewPrefs.autoReveal),
+				...titleMenuActions,
 			}),
-		[t, graphRepos, scmViewPrefs],
+		[t, graphRepos, scmViewPrefs, titleMenuActions],
 	);
 
 	/** 打开标题「视图与排序」菜单（锚定按钮下方） */
@@ -603,7 +690,12 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						gitUnavailableReason !== 'none' ? (
 							<div className="ref-editor-sidebar-file-list">
 								<div className="ref-editor-sidebar-empty">
-									<GitUnavailableState t={t} reason={gitUnavailableReason} detail={gitLines[0] ?? ''} />
+									<GitUnavailableState
+										t={t}
+										reason={gitUnavailableReason}
+										detail={gitLines[0] ?? ''}
+										onInitializeRepository={shell ? () => void initializeRepository() : undefined}
+									/>
 								</div>
 							</div>
 						) : (

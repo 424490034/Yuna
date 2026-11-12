@@ -41,6 +41,24 @@ export interface ScmTitleMenuInput {
 	onToggleAlwaysShowActions(): void;
 	/** 切换自动定位 */
 	onToggleAutoReveal(): void;
+	/** 拉取（缺省不展示） */
+	onPull?(): void;
+	/** 推送（缺省不展示） */
+	onPush?(): void;
+	/** 抓取（缺省不展示） */
+	onFetch?(): void;
+	/** 检出分支/标签（缺省不展示） */
+	onCheckout?(): void;
+	/** 提交当前更改（缺省不展示） */
+	onCommit?(): void;
+	/** 定位到更改列表（缺省不展示） */
+	onOpenChanges?(): void;
+	/** 打开分支列表（缺省不展示） */
+	onOpenBranch?(): void;
+	/** 打开储藏列表（缺省不展示） */
+	onStash?(): void;
+	/** 显示 Git 输出（缺省不展示） */
+	onShowGitOutput?(): void;
 }
 
 /**
@@ -51,6 +69,36 @@ export function buildScmTitleMenuItems(input: ScmTitleMenuInput): ScmMenuItem[] 
 	const { t, repos, hiddenRepos, viewMode, sortKey, alwaysShowActions, autoReveal } = input;
 	// 菜单项集合（按分组顺序追加）
 	const items: ScmMenuItem[] = [];
+	// 仓库网络动作组：拉取 / 推送 / 抓取
+	if (input.onPull) {
+		items.push({ key: 'pull', label: t('scm.pull'), onClick: input.onPull });
+	}
+	if (input.onPush) {
+		items.push({ key: 'push', label: t('scm.push'), onClick: input.onPush });
+	}
+	if (input.onFetch) {
+		items.push({ key: 'fetch', label: t('scm.fetch'), onClick: input.onFetch });
+	}
+	// 提交与更改组：检出 / 提交 / 更改定位
+	if (input.onCheckout) {
+		items.push({ key: 'checkout', label: t('scm.checkout'), separatorBefore: true, onClick: input.onCheckout });
+	}
+	if (input.onCommit) {
+		items.push({ key: 'commit', label: t('scm.commit'), onClick: input.onCommit });
+	}
+	if (input.onOpenChanges) {
+		items.push({ key: 'openChanges', label: t('scm.title.changes'), onClick: input.onOpenChanges });
+	}
+	// 分支/储藏/输出组
+	if (input.onOpenBranch) {
+		items.push({ key: 'openBranch', label: t('app.branch'), separatorBefore: true, onClick: input.onOpenBranch });
+	}
+	if (input.onStash) {
+		items.push({ key: 'stash', label: t('scm.stash'), onClick: input.onStash });
+	}
+	if (input.onShowGitOutput) {
+		items.push({ key: 'showGitOutput', label: t('scm.action.showGitOutput'), onClick: input.onShowGitOutput });
+	}
 	// 仓库子菜单：仅多仓库时展示；勾选 = 可见；至少保留一个可见仓库
 	if (repos.length > 1) {
 		const visibleCount = repos.filter((repo) => !hiddenRepos.includes(repo.rootKey)).length;

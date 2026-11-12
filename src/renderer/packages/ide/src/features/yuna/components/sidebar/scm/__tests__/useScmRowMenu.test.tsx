@@ -1,0 +1,130 @@
+/**
+ * useScmRowMenu 测试：行菜单顺序、可选动作与按分区裁剪。
+ */
+
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { act, renderHook } from '@testing-library/react';
+import { createTranslate } from '../../../../i18n';
+import { useScmRowMenu, type ScmRowMenuHandlers } from '../useScmRowMenu';
+import type { ScmResource, ScmResourceState } from '../types';
+
+const t = createTranslate('zh-CN');
+
+/** 构造完整行回调集合 */
+function buildHandlers(overrides: Partial<ScmRowMenuHandlers> = {}): ScmRowMenuHandlers {
+	return {
+		onOpenFile: jest.fn(),
+		onOpenChange: jest.fn(),
+		onOpenMergeEditor: jest.fn(),
+		onCopyPath: jest.fn(),
+		onReveal: jest.fn(),
+		onStage: jest.fn(),
+		onUnstage: jest.fn(),
+		onDiscard: jest.fn(),
+		...overrides,
+	};
+}
+
+/** 构造右键事件桩 */
+function makeEvent(): ReactMouseEvent {
+	return {
+		preventDefault: jest.fn(),
+		stopPropagation: jest.fn(),
+		clientX: 12,
+		clientY: 34,
+	} as unknown as ReactMouseEvent;
+}
+
+/** 打开指定分区资源的行菜单并返回菜单项 */
+function openMenu(state: ScmResourceState, handlers: ScmRowMenuHandlers) {
+	const view = renderHook(() => useScmRowMenu(t, handlers));
+	const resource: ScmResource = { rel: 'src/a.ts', xy: ' M', label: 'M', state };
+	act(() => view.result.current.openRowMenu(resource, makeEvent()));
+	return { ...view, items: view.result.current.rowMenuItems };
+}
+
+describe('useScmRowMenu 行菜单', () => {
+	it('工作区变更按 VS Code 顺序展示菜单项', () => {
+		const handlers = buildHandlers();
+		const { items, result } = openMenu('workingTree', handlers);
+
+		expect(result.current.rowMenu).toMatchObject({ x: 12, y: 34, rel: 'src/a.ts' });
+		expect(items.map((item) => item.key)).toEqual([
+			'openFile',
+			'openChange',
+			'stage',
+			'discard',
+			'copyPath',
+			'reveal',
+		]);
+		expect(items.map((item) => item.label)).toEqual([
+			'打开文件',
+			'打开变更',
+			'暂存更改',
+			'丢弃更改',
+			'复制路径',
+			'在资源管理器视图中显示',
+		]);
+		expect(items.find((item) => item.key === 'stage')?.separatorBefore).toBe(true);
+		expect(items.find((item) => item.key === 'discard')?.danger).toBe(true);
+		expect(items.find((item) => item.key === 'copyPath')?.separatorBefore).toBe(true);
+	});
+
+	it('提供可选回调时插入打开 HEAD 与工作区比较', () => {
+		const handlers = buildHandlers({
+			onOpenFileHead: jest.fn(),
+			onCompareWithWorkspace: jest.fn(),
+		});
+		const { items } = openMenu('workingTree', handlers);
+
+		expect(items.map((item) => item.key)).toEqual([
+			'openFile',
+			'openChange',
+			'openFileHead',
+			'stage',
+			'discard',
+			'compareWithWorkspace',
+			'copyPath',
+			'reveal',
+		]);
+		expect(items.find((item) => item.key === 'openFileHead')?.label).toBe('打开文件（HEAD）');
+		expect(items.find((item) => item.key === 'compareWithWorkspace')?.label).toBe('与工作区比较');
+		expect(items.find((item) => item.key === 'compareWithWorkspace')?.separatorBefore).toBe(true);
+	});
+
+	it('已暂存分区仅提供取消暂存', () => {
+		const { items } = openMenu('index', buildHandlers());
+
+		expect(items.map((item) => item.key)).toEqual(['openFile', 'openChange', 'unstage', 'copyPath', 'reveal']);
+		expect(items.find((item) => item.key === 'unstage')?.label).toBe('取消暂存更改');
+	});
+
+	it('未跟踪分区提供暂存与丢弃', () => {
+		const { items } = openMenu('untracked', buildHandlers());
+
+		expect(items.map((item) => item.key)).toEqual(['openFile', 'openChange', 'stage', 'discard', 'copyPath', 'reveal']);
+	});
+
+	it('冲突分区提供合并编辑器入口', () => {
+		const { items } = openMenu('merge', buildHandlers());
+
+		expect(items.map((item) => item.key)).toEqual([
+			'openFile',
+			'openChange',
+			'openMergeEditor',
+			'copyPath',
+			'reveal',
+		]);
+	});
+
+	it('菜单项点击转发到对应行回调', () => {
+		const handlers = buildHandlers();
+		const { items } = openMenu('workingTree', handlers);
+
+		act(() => {
+			items.find((item) => item.key === 'stage')?.onClick?.();
+		});
+
+		expect(handlers.onStage).toHaveBeenCalledWith('src/a.ts');
+	});
+});

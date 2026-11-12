@@ -1,7 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
+import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmChangesView } from './scm/ScmChangesView';
 import type { ReferenceScmGroupProps, ScmRepoGroupHandlers, ScmRepoRowHandlers } from './scm/scmGroupTypes';
@@ -13,9 +14,18 @@ import { useScmReferenceBranchList } from './scm/useScmReferenceBranchList';
 import { useScmStashList } from './scm/useScmStashList';
 import { useScmRevealToken } from './scm/useScmTreeSelection';
 import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
-import { normalizeScmRel } from './scm/scmGroupActions';
+import { buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmRefBranchList } from './scm/ScmRefBranchList';
 import { ScmStashList } from './scm/ScmStashList';
+
+/** 本地危险操作确认态（回收站丢弃 / 操作中止） */
+interface LocalScmDanger {
+	title: string;
+	body: string;
+	okText?: string;
+	hint?: string;
+	run: () => Promise<unknown>;
+}
 
 export type { ReferenceScmActions } from './scm/scmGroupTypes';
 
@@ -52,6 +62,18 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const revealToken = useScmRevealToken(revealRel);
 	// 该根操作进行中判定
 	const isCommitting = useGitOperationRunning(folder.rootKey)('commit');
+	// 本地写操作进行中（回收站丢弃 / 继续与中止操作）
+	const [localBusy, setLocalBusy] = useState(false);
+	// 本地危险操作确认态
+	const [localDanger, setLocalDanger] = useState<LocalScmDanger | null>(null);
+	// 组件是否仍挂载（异步写操作完成后避免更新已卸载组件）
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	// 四分区列表（与主项目 parseGitStatusZ 规则同源推导）
 	const sections = useMemo(() => buildSections(paths, pathStatus), [paths, pathStatus]);
@@ -64,6 +86,77 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		discard: (rel) => actions.discardFile(folder.rootKey, rel),
 		stage: (rels) => actions.stageFiles(folder.rootKey, rels),
 	});
+
+	/** 本地写操作执行：busy 门 + 失败提示 + 通知父层刷新该根状态 */
+	const runLocal = useCallback(
+		async (fn: () => Promise<{ ok?: boolean; error?: string; message?: string; detail?: string }>): Promise<boolean> => {
+			if (!shell || localBusy) {
+				return false;
+			}
+			setLocalBusy(true);
+			try {
+				const r = await fn();
+				if (r?.ok !== true) {
+					notifyScmError({ ...r, rootKey: folder.rootKey });
+					return false;
+				}
+				if (typeof window !== 'undefined') {
+					window.dispatchEvent(new CustomEvent<{ rootKey: string }>('yuna:scm-refresh-root', { detail: { rootKey: folder.rootKey } }));
+				}
+				return true;
+			} catch (error) {
+				notifyScmError({
+					error: error instanceof Error ? error.message : String(error),
+					message: t('app.commitGenericError'),
+					rootKey: folder.rootKey,
+				});
+				return false;
+			} finally {
+				if (mountedRef.current) {
+					setLocalBusy(false);
+				}
+			}
+		},
+		[shell, localBusy, folder.rootKey, t]
+	);
+
+	/** 未跟踪文件丢弃到回收站（确认文案沿用删除语义） */
+	const requestDiscardUntracked = useCallback(
+		(rels: readonly string[], copy: { body: string; okText?: string; hint?: string }) => {
+			if (!shell) {
+				return;
+			}
+			const exec = () =>
+				runLocal(() => shell.invoke('git:discardUntracked', { rels: [...rels] }, folder.rootKey) as Promise<{ ok?: boolean }>);
+			if (!confirmDiscard) {
+				void exec();
+				return;
+			}
+			setLocalDanger({
+				title: t('scm.discardConfirmTitle'),
+				body: copy.body,
+				okText: copy.okText,
+				hint: copy.hint,
+				run: exec,
+			});
+		},
+		[shell, folder.rootKey, confirmDiscard, runLocal, t]
+	);
+
+	/** 继续/中止当前仓库操作 */
+	const runOperation = useCallback(
+		(action: 'git:continueOperation' | 'git:abortOperation') =>
+			runLocal(() => shell!.invoke(action, folder.rootKey) as Promise<{ ok?: boolean; error?: string; message?: string }>),
+		[runLocal, shell, folder.rootKey]
+	);
+
+	/** 请求中止进行中的操作（先确认） */
+	const requestAbort = useCallback(
+		(label: string) => {
+			setLocalDanger({ title: label, body: label, run: () => runOperation('git:abortOperation') });
+		},
+		[runOperation]
+	);
 
 	/** 拉取分支列表 */
 	const listBranches = useCallback(() => actions.listBranches(folder.rootKey), [actions, folder.rootKey]);
@@ -89,6 +182,11 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onUnstage: (rel) => void actions.unstage(folder.rootKey, rel),
 			onDiscard: (rel) => {
 				const untracked = sections.untrackedRels.some((item) => normalizeScmRel(item) === normalizeScmRel(rel));
+				// 未跟踪文件优先走回收站删除通道
+				if (untracked && shell) {
+					requestDiscardUntracked([rel], buildScmDiscardFileCopy(t, rel, true));
+					return;
+				}
 				if (!confirmDiscard) {
 					void actions.discardFile(folder.rootKey, rel);
 					return;
@@ -96,7 +194,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				confirm.requestDiscard(rel, untracked);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions, folder.rootKey, sections, confirmDiscard, confirm]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, t]
 	);
 	// 分组级回调（丢弃全部能力缺失，省略）
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -118,6 +216,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	// 仓库视图模型（分组 / 选择 / 行菜单）
 	const view = useScmRepoViewModel({
 		t,
+		shell,
 		busy,
 		rootKey: folder.rootKey,
 		name: folder.name,
@@ -152,11 +251,83 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		paths,
 		stagedCount: sections.stagedRels.length,
 		busy,
+		operation: view.model.operation,
+		rebaseCommitMessage: view.repoState?.rebaseCommitMessage,
 	});
+	// 标题栏动作处理器引用（窗口事件按 rootKey 分发）
+	const titleActionRef = useRef({
+		toggleBranch: branchState.toggle,
+		toggleStash: stash.toggle,
+		commit: () => void commit.runAction(commit.commitAction),
+		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+	});
+	titleActionRef.current = {
+		toggleBranch: branchState.toggle,
+		toggleStash: stash.toggle,
+		commit: () => void commit.runAction(commit.commitAction),
+		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+	};
+	// 标题栏菜单动作（分支/储藏/提交/更改定位）
+	useEffect(() => {
+		/** 判断事件是否归属当前参考根 */
+		const isMine = (event: Event) => (event as CustomEvent<{ rootKey?: string }>).detail?.rootKey === folder.rootKey;
+		const onOpenBranch = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.toggleBranch();
+			}
+		};
+		const onToggleStash = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.toggleStash();
+			}
+		};
+		const onCommit = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.commit();
+			}
+		};
+		const onFocusChanges = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.focusChanges();
+			}
+		};
+		window.addEventListener('yuna:scm-open-branch', onOpenBranch);
+		window.addEventListener('yuna:scm-toggle-stash', onToggleStash);
+		window.addEventListener('yuna:scm-commit', onCommit);
+		window.addEventListener('yuna:scm-focus-changes', onFocusChanges);
+		return () => {
+			window.removeEventListener('yuna:scm-open-branch', onOpenBranch);
+			window.removeEventListener('yuna:scm-toggle-stash', onToggleStash);
+			window.removeEventListener('yuna:scm-commit', onCommit);
+			window.removeEventListener('yuna:scm-focus-changes', onFocusChanges);
+		};
+	}, [folder.rootKey]);
 
 	/** 更多菜单项 */
-	const moreItems = useMemo(
-		(): ScmMenuItem[] => [
+	const moreItems = useMemo((): ScmMenuItem[] => {
+		const items: ScmMenuItem[] = [];
+		// 进行中操作的「中止」入口按操作类型展示
+		const operation = view.model.operation;
+		const abortEntries: Array<{ key: string; label: string }> = [];
+		if (operation === 'merge') {
+			abortEntries.push({ key: 'abortMerge', label: t('scm.action.abortMerge') });
+		} else if (operation === 'rebase-merge' || operation === 'rebase-apply') {
+			abortEntries.push({ key: 'abortRebase', label: t('scm.action.abortRebase') });
+		} else if (operation === 'cherry-pick') {
+			abortEntries.push({ key: 'abortCherryPick', label: t('scm.action.abortCherryPick') });
+		} else if (operation === 'revert') {
+			abortEntries.push({ key: 'abortRevert', label: t('scm.action.abortRevert') });
+		}
+		for (const entry of abortEntries) {
+			items.push({
+				key: entry.key,
+				label: entry.label,
+				disabled: busy || localBusy,
+				danger: true,
+				onClick: () => requestAbort(entry.label),
+			});
+		}
+		items.push(
 			{ key: 'stageAll', label: t('scm.stageAll'), disabled: busy, onClick: () => void actions.stageAll(folder.rootKey) },
 			{ key: 'unstageAll', label: t('scm.unstageAll'), disabled: busy, onClick: () => void actions.unstageAll(folder.rootKey) },
 			{ key: 'pull', label: t('scm.pull'), disabled: busy, onClick: () => void actions.pull(folder.rootKey) },
@@ -164,14 +335,22 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			{ key: 'fetch', label: t('scm.fetch'), disabled: busy, onClick: () => void actions.fetch(folder.rootKey) },
 			{ key: 'stash', label: t('scm.stash'), disabled: busy, onClick: () => void actions.stash(folder.rootKey) },
 			{ key: 'stashList', label: `${t('scm.stashList')}${stash.open ? ' ✓' : ''}`, onClick: stash.toggle },
-			{ key: 'undoCommit', label: t('scm.undoCommit'), danger: true, disabled: busy, onClick: () => actions.undoCommit(folder.rootKey, (msg) => commit.setDraft(msg)) },
-		],
-		[t, busy, actions, folder.rootKey, stash.open, stash.toggle, commit]
-	);
+			{ key: 'undoCommit', label: t('scm.undoCommit'), danger: true, disabled: busy, onClick: () => actions.undoCommit(folder.rootKey, (msg) => commit.setDraft(msg)) }
+		);
+		return items;
+	}, [t, busy, localBusy, actions, folder.rootKey, stash.open, stash.toggle, commit, view.model.operation, requestAbort]);
 
-	/** 主提交动作区状态（参考根缺少发布与修补探测，省略对应动作） */
-	const primary = useMemo(
-		() => ({
+	/** 主提交动作区状态（合并/变基进行中切换为继续操作） */
+	const primary = useMemo(() => {
+		const operation = view.model.operation;
+		const continueLabel =
+			operation === 'merge'
+				? t('scm.action.continueMerge')
+				: operation === 'rebase-merge' || operation === 'rebase-apply'
+					? t('scm.action.continueRebase')
+					: null;
+		const disabled = busy || localBusy;
+		const base = {
 			action: commit.commitAction,
 			label: commit.commitActionLabel,
 			title: commit.commitActionLabel,
@@ -186,9 +365,19 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onSelect: commit.handleSelectAction,
 			onPublish: () => void actions.push(folder.rootKey),
 			onSync: () => void actions.sync(folder.rootKey),
-		}),
-		[commit, isCommitting, actions, folder.rootKey, prefs.allowNoVerifyCommit]
-	);
+		};
+		if (!continueLabel) {
+			return base;
+		}
+		return {
+			...base,
+			label: continueLabel,
+			title: continueLabel,
+			disabled: disabled || !view.repoState,
+			running: disabled,
+			onPrimary: () => void runOperation('git:continueOperation'),
+		};
+	}, [commit, isCommitting, actions, folder.rootKey, prefs.allowNoVerifyCommit, busy, localBusy, view.model.operation, view.repoState, runOperation, t]);
 
 	/** 非 git 仓库根：仅展示灰态文案 */
 	if (isRepo === false) {
@@ -271,12 +460,28 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			<ScmGroupModals
 				confirm={confirm.modal}
 				danger={{
-					open: actions.pendingDanger?.rootKey === folder.rootKey,
-					title: actions.pendingDanger?.title ?? '',
-					body: actions.pendingDanger?.body ?? '',
-					busy,
-					onOk: () => void actions.confirmDanger(),
-					onCancel: actions.cancelDanger,
+					open: localDanger != null || actions.pendingDanger?.rootKey === folder.rootKey,
+					title: localDanger?.title ?? actions.pendingDanger?.title ?? '',
+					body: localDanger?.body ?? actions.pendingDanger?.body ?? '',
+					okText: localDanger?.okText,
+					hint: localDanger?.hint,
+					busy: busy || localBusy,
+					onOk: () => {
+						if (localDanger) {
+							const run = localDanger.run;
+							setLocalDanger(null);
+							void run();
+							return;
+						}
+						void actions.confirmDanger();
+					},
+					onCancel: () => {
+						if (localDanger) {
+							setLocalDanger(null);
+							return;
+						}
+						actions.cancelDanger();
+					},
 				}}
 			/>
 		</div>

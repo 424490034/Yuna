@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
@@ -81,7 +81,12 @@ export function ScmMainGroup({
 			onStage: (rel) => void actions.stageFile(rel),
 			onUnstage: (rel) => void actions.unstage(rel),
 			onDiscard: (rel) => {
-				const copy = buildScmDiscardFileCopy(t, rel, untrackedSet.has(normalizeScmRel(rel)));
+				const untrackedRel = untrackedSet.has(normalizeScmRel(rel));
+				const copy = buildScmDiscardFileCopy(t, rel, untrackedRel);
+				if (untrackedRel) {
+					void actions.discardUntracked([rel], copy, !confirmDiscard);
+					return;
+				}
 				void actions.discardFile(rel, copy, !confirmDiscard);
 			},
 		}),
@@ -106,7 +111,7 @@ export function ScmMainGroup({
 			},
 			onDiscardAllUntracked: () => {
 				const copy = buildScmDiscardAllCopy(t, untracked.length, true);
-				void actions.discardFiles(untracked, copy, !confirmDiscard);
+				void actions.discardUntracked(untracked, copy, !confirmDiscard);
 			},
 			onOpenMultiDiff: onOpenMultiDiff ? (rels) => onOpenMultiDiff(rels) : undefined,
 		}),
@@ -115,6 +120,7 @@ export function ScmMainGroup({
 	// 仓库视图模型（分组 / 选择 / 行菜单）
 	const view = useScmRepoViewModel({
 		t,
+		shell,
 		busy: actions.busy,
 		rootKey: 'main',
 		name: repoName,
@@ -143,11 +149,91 @@ export function ScmMainGroup({
 	const stashList = useCallback(() => actions.stashList(), [actions]);
 	const stash = useScmStashList({ list: stashList });
 	// 提交状态（草稿 / 历史 / 诊断 / 动作）
-	const commit = useScmMainCommit({ t, shell, actions, staged, unstaged, untracked, conflicts });
+	const commit = useScmMainCommit({
+		t,
+		shell,
+		actions,
+		staged,
+		unstaged,
+		untracked,
+		conflicts,
+		operation: view.model.operation,
+		rebaseCommitMessage: view.repoState?.rebaseCommitMessage,
+	});
+	// 标题栏动作处理器引用（窗口事件按 rootKey 分发）
+	const titleActionRef = useRef({
+		toggleBranch: branchState.toggle,
+		toggleStash: stash.toggle,
+		commit: () => void commit.runAction(commit.commitAction),
+		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+	});
+	titleActionRef.current = {
+		toggleBranch: branchState.toggle,
+		toggleStash: stash.toggle,
+		commit: () => void commit.runAction(commit.commitAction),
+		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+	};
+	// 标题栏菜单动作（分支/储藏/提交/更改定位）
+	useEffect(() => {
+		/** 判断事件是否归属主项目 */
+		const isMine = (event: Event) => (event as CustomEvent<{ rootKey?: string }>).detail?.rootKey === 'main';
+		const onOpenBranch = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.toggleBranch();
+			}
+		};
+		const onToggleStash = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.toggleStash();
+			}
+		};
+		const onCommit = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.commit();
+			}
+		};
+		const onFocusChanges = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.focusChanges();
+			}
+		};
+		window.addEventListener('yuna:scm-open-branch', onOpenBranch);
+		window.addEventListener('yuna:scm-toggle-stash', onToggleStash);
+		window.addEventListener('yuna:scm-commit', onCommit);
+		window.addEventListener('yuna:scm-focus-changes', onFocusChanges);
+		return () => {
+			window.removeEventListener('yuna:scm-open-branch', onOpenBranch);
+			window.removeEventListener('yuna:scm-toggle-stash', onToggleStash);
+			window.removeEventListener('yuna:scm-commit', onCommit);
+			window.removeEventListener('yuna:scm-focus-changes', onFocusChanges);
+		};
+	}, []);
 
 	/** 更多菜单项 */
-	const moreItems = useMemo(
-		(): ScmMenuItem[] => [
+	const moreItems = useMemo((): ScmMenuItem[] => {
+		const items: ScmMenuItem[] = [];
+		// 进行中操作的「中止」入口按操作类型展示
+		const operation = view.model.operation;
+		const abortEntries: Array<{ key: string; label: string }> = [];
+		if (operation === 'merge') {
+			abortEntries.push({ key: 'abortMerge', label: t('scm.action.abortMerge') });
+		} else if (operation === 'rebase-merge' || operation === 'rebase-apply') {
+			abortEntries.push({ key: 'abortRebase', label: t('scm.action.abortRebase') });
+		} else if (operation === 'cherry-pick') {
+			abortEntries.push({ key: 'abortCherryPick', label: t('scm.action.abortCherryPick') });
+		} else if (operation === 'revert') {
+			abortEntries.push({ key: 'abortRevert', label: t('scm.action.abortRevert') });
+		}
+		for (const entry of abortEntries) {
+			items.push({
+				key: entry.key,
+				label: entry.label,
+				disabled: actions.busy,
+				danger: true,
+				onClick: () => actions.abortOperation({ title: entry.label, body: entry.label }),
+			});
+		}
+		items.push(
 			{ key: 'stageAll', label: t('scm.stageAll'), disabled: actions.busy, onClick: () => actions.stageAll() },
 			{ key: 'unstageAll', label: t('scm.unstageAll'), disabled: actions.busy, onClick: () => actions.unstageAll() },
 			{ key: 'pull', label: t('scm.pull'), disabled: actions.busy, onClick: () => actions.pull() },
@@ -155,14 +241,21 @@ export function ScmMainGroup({
 			{ key: 'fetch', label: t('scm.fetch'), disabled: actions.busy, onClick: () => actions.fetch() },
 			{ key: 'stash', label: t('scm.stash'), disabled: actions.busy, onClick: () => void actions.stash() },
 			{ key: 'stashList', label: `${t('scm.stashList')}${stash.open ? ' ✓' : ''}`, onClick: stash.toggle },
-			{ key: 'undoCommit', label: t('scm.undoCommit'), disabled: actions.busy, danger: true, onClick: () => actions.undoCommit((msg) => commit.setDraft(msg)) },
-		],
-		[t, stash.open, stash.toggle, actions, commit]
-	);
+			{ key: 'undoCommit', label: t('scm.undoCommit'), disabled: actions.busy, danger: true, onClick: () => actions.undoCommit((msg) => commit.setDraft(msg)) }
+		);
+		return items;
+	}, [t, stash.open, stash.toggle, actions, commit, view.model.operation]);
 
-	/** 主提交动作区状态 */
-	const primary = useMemo(
-		() => ({
+	/** 主提交动作区状态（合并/变基进行中切换为继续操作） */
+	const primary = useMemo(() => {
+		const operation = view.model.operation;
+		const continueLabel =
+			operation === 'merge'
+				? t('scm.action.continueMerge')
+				: operation === 'rebase-merge' || operation === 'rebase-apply'
+					? t('scm.action.continueRebase')
+					: null;
+		const base = {
 			action: commit.commitAction,
 			label: commit.commitActionLabel,
 			title: commit.commitActionLabel,
@@ -177,9 +270,19 @@ export function ScmMainGroup({
 			onSelect: commit.handleSelectAction,
 			onPublish: () => void actions.push(),
 			onSync: () => void actions.sync(),
-		}),
-		[commit, isCommitting, sync, actions, prefs.allowNoVerifyCommit]
-	);
+		};
+		if (!continueLabel) {
+			return base;
+		}
+		return {
+			...base,
+			label: continueLabel,
+			title: continueLabel,
+			disabled: actions.busy || !view.repoState,
+			running: actions.busy,
+			onPrimary: () => void actions.continueOperation(),
+		};
+	}, [commit, isCommitting, sync, actions, prefs.allowNoVerifyCommit, view.model.operation, view.repoState, t]);
 
 	return (
 		<div className={`ref-scm-main-group${alwaysShowActions ? ' ref-scm-show-actions' : ''}`} ref={view.containerRef}>

@@ -11,7 +11,7 @@ import type { ScmGroupAction } from './ScmGroupHeader';
 import type { ScmRowActions as ScmViewRowActions } from './ScmChangesView';
 import type { ScmResourceTreeLabels } from './ScmResourceTree';
 import type { GitSyncSummary } from '../../../hooks/useGitIntegration';
-import type { ScmGroup, ScmGroupId, ScmRepositoryModel, ScmResource } from './types';
+import type { ScmGroup, ScmGroupId, ScmOperationState, ScmRepositoryModel, ScmResource } from './types';
 import type { ScmRepoGroupHandlers, ScmRepoRowHandlers } from './scmGroupTypes';
 import type { ScmRowMenuState, ScmRowMenu } from './useScmRowMenu';
 import type { ScmStatusInput } from './viewModel';
@@ -21,10 +21,30 @@ import { useScmRowMenu } from './useScmRowMenu';
 import { useScmTreeSelection, type ScmTreeSelection } from './useScmTreeSelection';
 import { useScmViewPrefs } from '../../../hooks/useScmViewPrefs';
 
+/** 仓库操作状态快照（git:repoState 响应中的展示字段） */
+export interface ScmRepoStateSnapshot {
+	/** 进行中的操作类型 */
+	operation: ScmOperationState;
+	/** 是否分离头指针 */
+	isDetached: boolean;
+	/** 是否已有 HEAD 提交 */
+	hasHead: boolean;
+	/** 上游分支全名（无上游为空串） */
+	upstream: string;
+	/** 领先上游提交数 */
+	ahead: number;
+	/** 落后上游提交数 */
+	behind: number;
+	/** 变基进行中的提交信息（非变基为空串） */
+	rebaseCommitMessage: string;
+}
+
 /** 仓库视图模型入参 */
 export interface ScmRepoViewModelParams {
 	/** 国际化函数 */
 	t: TFunction;
+	/** shell 通道（仓库操作状态查询） */
+	shell?: NonNullable<Window['yunaShell']>;
 	/** 是否有写操作进行中 */
 	busy: boolean;
 	/** 仓库根键 */
@@ -51,6 +71,10 @@ export interface ScmRepoViewModel {
 	containerRef: RefObject<HTMLDivElement | null>;
 	/** 仓库模型 */
 	model: ScmRepositoryModel;
+	/** 仓库操作状态快照 */
+	repoState: ScmRepoStateSnapshot | null;
+	/** 重新拉取仓库操作状态 */
+	reloadRepoState(): Promise<void>;
 	/** 树选择上下文 */
 	selection: ScmTreeSelection;
 	/** 折叠分组 */
@@ -78,17 +102,71 @@ export interface ScmRepoViewModel {
 /** 全部折叠分组 id */
 const GROUP_IDS = ['merge', 'index', 'workingTree', 'untracked'] as const;
 
+/** 收窄仓库操作状态（未知值回落 none） */
+function toOperationState(value: unknown): ScmOperationState {
+	switch (value) {
+		case 'merge':
+		case 'rebase-merge':
+		case 'rebase-apply':
+		case 'cherry-pick':
+		case 'revert':
+			return value;
+		default:
+			return 'none';
+	}
+}
+
 /** 仓库视图模型 hook */
 export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoViewModel {
-	const { t, busy, rootKey, name, isRepo, status, sync, revealRel, rowHandlers, groupHandlers } = params;
+	const { t, shell, busy, rootKey, name, isRepo, status, sync, revealRel, rowHandlers, groupHandlers } = params;
 	// 组容器引用（可见行顺序来源）
 	const containerRef = useRef<HTMLDivElement>(null);
 	// 分组折叠态
 	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+	// 仓库操作状态（失败保持缺省，不阻断视图）
+	const [repoState, setRepoState] = useState<ScmRepoStateSnapshot | null>(null);
 	// 行右键菜单
 	const rowMenuState: ScmRowMenu = useScmRowMenu(t, rowHandlers);
 	// 未跟踪文件展示方式与暂存分组常显偏好
 	const { untrackedChanges, alwaysShowStagedChangesGroup } = useScmViewPrefs();
+
+	/** 拉取仓库操作状态：与状态刷新同源触发，错误静默保留缺省值 */
+	const reloadRepoState = useCallback(async () => {
+		if (!shell || !isRepo) {
+			return;
+		}
+		try {
+			const r = (await shell.invoke('git:repoState', rootKey)) as {
+				ok?: boolean;
+				state?: unknown;
+				isDetached?: boolean;
+				hasHead?: boolean;
+				upstream?: string;
+				ahead?: number;
+				behind?: number;
+				rebaseCommitMessage?: string;
+			};
+			if (r?.ok !== true) {
+				return;
+			}
+			setRepoState({
+				operation: toOperationState(r.state),
+				isDetached: r.isDetached === true,
+				hasHead: r.hasHead !== false,
+				upstream: typeof r.upstream === 'string' ? r.upstream : '',
+				ahead: typeof r.ahead === 'number' ? r.ahead : 0,
+				behind: typeof r.behind === 'number' ? r.behind : 0,
+				rebaseCommitMessage: typeof r.rebaseCommitMessage === 'string' ? r.rebaseCommitMessage : '',
+			});
+		} catch {
+			// info 状态探测失败时保留缺省值
+		}
+	}, [shell, rootKey, isRepo]);
+
+	// 状态刷新后同步仓库操作状态
+	useEffect(() => {
+		void reloadRepoState();
+	}, [reloadRepoState, status]);
 
 	// 全量变更路径（分组顺序）
 	const allRels = useMemo(
@@ -105,11 +183,23 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 				name,
 				isRepo,
 				status,
+				operation: repoState?.operation,
+				isDetached: repoState?.isDetached,
+				hasHead: repoState?.hasHead,
 				untrackedChanges,
 				alwaysShowStagedChangesGroup,
-				sync: sync ? { hasUpstream: sync.hasUpstream, ahead: sync.ahead, behind: sync.behind, upstream: sync.branch } : undefined,
+				sync: repoState
+					? {
+							hasUpstream: repoState.upstream.length > 0,
+							ahead: repoState.ahead,
+							behind: repoState.behind,
+							upstream: repoState.upstream,
+						}
+					: sync
+						? { hasUpstream: sync.hasUpstream, ahead: sync.ahead, behind: sync.behind, upstream: sync.branch }
+						: undefined,
 			}),
-		[rootKey, name, isRepo, status, sync, untrackedChanges, alwaysShowStagedChangesGroup]
+		[rootKey, name, isRepo, status, sync, repoState, untrackedChanges, alwaysShowStagedChangesGroup]
 	);
 	// 折叠分组集合
 	const collapsedGroups = useMemo(() => {
@@ -221,6 +311,8 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 		() => ({
 			containerRef,
 			model,
+			repoState,
+			reloadRepoState,
 			selection,
 			collapsedGroups,
 			toggleGroup,
@@ -231,6 +323,6 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 			...rowMenuState,
 			labels,
 		}),
-		[model, selection, collapsedGroups, toggleGroup, setAllCollapsed, groupActions, rowActions, onMiddleClick, rowMenuState, labels]
+		[model, repoState, reloadRepoState, selection, collapsedGroups, toggleGroup, setAllCollapsed, groupActions, rowActions, onMiddleClick, rowMenuState, labels]
 	);
 }

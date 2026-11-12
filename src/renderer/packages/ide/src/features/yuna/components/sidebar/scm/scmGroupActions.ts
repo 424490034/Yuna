@@ -167,6 +167,10 @@ export interface ScmRowMenuContext {
 	onOpenFile(): void;
 	/** 打开更改 */
 	onOpenChange(): void;
+	/** 打开文件（HEAD）（缺省时不提供） */
+	onOpenFileHead?(): void;
+	/** 与工作区比较（缺省时不提供） */
+	onCompareWithWorkspace?(): void;
 	/** 复制路径 */
 	onCopyPath(): void;
 	/** 在资源管理器中显示 */
@@ -185,25 +189,36 @@ export interface ScmRowMenuContext {
 export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 	const { t, state } = ctx;
 	const items: ScmMenuItem[] = [
-		{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: ctx.onOpenFile },
+		{ key: 'openFile', label: t('scm.action.openFile'), onClick: ctx.onOpenFile },
 		{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: ctx.onOpenChange },
 	];
+	if (ctx.onOpenFileHead) {
+		items.push({ key: 'openFileHead', label: t('scm.action.openFileHead'), onClick: ctx.onOpenFileHead });
+	}
 	if (state === 'merge' && ctx.onOpenMergeEditor) {
 		items.push({ key: 'openMergeEditor', label: t('scm.openMergeEditor'), onClick: ctx.onOpenMergeEditor });
 	}
 	const changeItems: ScmMenuItem[] = [];
 	if (ctx.onStage) {
-		changeItems.push({ key: 'stage', label: t('scm.ctx.stage'), onClick: ctx.onStage });
+		changeItems.push({ key: 'stage', label: t('scm.action.stageChanges'), onClick: ctx.onStage });
 	}
 	if (ctx.onUnstage) {
-		changeItems.push({ key: 'unstage', label: t('scm.ctx.unstage'), onClick: ctx.onUnstage });
+		changeItems.push({ key: 'unstage', label: t('scm.action.unstageChanges'), onClick: ctx.onUnstage });
 	}
 	if (ctx.onDiscard) {
-		changeItems.push({ key: 'discard', label: t('scm.ctx.discard'), danger: true, onClick: ctx.onDiscard });
+		changeItems.push({ key: 'discard', label: t('scm.action.discardChanges'), danger: true, onClick: ctx.onDiscard });
 	}
 	if (changeItems.length > 0) {
 		changeItems[0]!.separatorBefore = true;
 		items.push(...changeItems);
+	}
+	if (ctx.onCompareWithWorkspace) {
+		items.push({
+			key: 'compareWithWorkspace',
+			label: t('scm.action.compareWithWorkspace'),
+			separatorBefore: true,
+			onClick: ctx.onCompareWithWorkspace,
+		});
 	}
 	items.push(
 		{ key: 'copyPath', label: t('scm.ctx.copyPath'), separatorBefore: true, onClick: ctx.onCopyPath },

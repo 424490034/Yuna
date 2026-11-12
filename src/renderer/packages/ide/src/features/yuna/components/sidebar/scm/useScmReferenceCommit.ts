@@ -2,11 +2,11 @@
  * 参考根提交状态：暂存策略、消息生成与动作收口。
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { TFunction } from '../../../i18n';
 import type { ScmCommitOptions } from '../../../hooks/useScmWriteActions';
 import { useScmCommitAction, type ScmCommitAction } from '../../../hooks/useScmCommitAction';
-import type { ScmCommitPrimaryAction } from './types';
+import type { ScmCommitPrimaryAction, ScmOperationState } from './types';
 import type { ReferenceScmActions } from './scmGroupTypes';
 import { buildRefCommitMessage, scmCommitActionLabel } from './scmGroupUtils';
 import { useScmCommitComposer } from './useScmCommitComposer';
@@ -29,6 +29,10 @@ export interface ScmReferenceCommitParams {
 	stagedCount: number;
 	/** 是否有写操作进行中 */
 	busy: boolean;
+	/** 仓库进行中的操作状态 */
+	operation?: ScmOperationState;
+	/** 变基进行中的提交信息 */
+	rebaseCommitMessage?: string;
 }
 
 /** 参考根提交结果 */
@@ -45,7 +49,11 @@ export interface ScmReferenceCommitState extends ReturnType<typeof useScmCommitC
 
 /** 参考根提交 hook */
 export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmReferenceCommitState {
-	const { t, shell, rootKey, actions, paths, stagedCount, busy } = params;
+	const { t, shell, rootKey, actions, paths, stagedCount, busy, operation, rebaseCommitMessage } = params;
+	// 变基进行中标记
+	const rebaseActive = operation === 'rebase-merge' || operation === 'rebase-apply';
+	// 变基消息一次性回填标记
+	const rebasePrefilledRef = useRef(false);
 	// 提交动作偏好
 	const { action: commitAction, setAction: setCommitAction } = useScmCommitAction();
 	// 空消息自动生成
@@ -75,12 +83,33 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 		shell,
 		rootKey,
 		changeCount: paths.length,
+		stagedCount,
 		buildMessage,
 		commit,
 		runAfter,
 	});
+	// 变基进行中且草稿为空时一次性回填待继续提交信息
+	useEffect(() => {
+		if (!rebaseActive || rebasePrefilledRef.current) {
+			return;
+		}
+		const message = rebaseCommitMessage?.trim() ?? '';
+		if (!message || composer.draft.trim()) {
+			return;
+		}
+		rebasePrefilledRef.current = true;
+		composer.setDraft(message);
+	}, [rebaseActive, rebaseCommitMessage, composer]);
 	/** 提交按钮禁用条件 */
-	const commitDisabled = busy || paths.length === 0 || composer.diagnostics.blocked;
+	const commitDisabled = busy || paths.length === 0 || composer.diagnostics.blocked || composer.smartCommitBlocked;
+	/** 变基中提示消息只读（提交仍可继续） */
+	const validation = useMemo(
+		() =>
+			rebaseActive
+				? { severity: 'warning' as const, message: t('scm.validation.rebaseReadonly') }
+				: composer.validation,
+		[rebaseActive, t, composer.validation]
+	);
 
 	/** 主提交动作选择：修补为一次性动作，其余记忆并立即执行 */
 	const handleSelectAction = useCallback(
@@ -101,8 +130,9 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 			commitAction,
 			commitDisabled,
 			commitActionLabel: scmCommitActionLabel(t, commitAction),
+			validation,
 			handleSelectAction,
 		}),
-		[composer, commitAction, commitDisabled, t, handleSelectAction]
+		[composer, commitAction, commitDisabled, t, validation, handleSelectAction]
 	);
 }
