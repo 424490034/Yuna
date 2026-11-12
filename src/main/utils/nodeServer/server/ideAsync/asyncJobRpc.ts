@@ -1,14 +1,22 @@
 /**
  * asyncJobRpc — IDE 后台任务快照与取消通道。
  *
- * 渲染层通过 POST 调用：`snapshot` 返回当前管理器内全部任务快照，
- * `cancel` 按 jobId 中止运行中任务。任务数据全部来自真实后台任务管理器。
+ * 渲染层通过 POST 调用：`snapshot` 返回主进程任务与 worker 作业的合并快照，
+ * `cancel` 按 jobId 中止运行中任务。worker 作业只可查询，取消返回不支持标记。
  */
 
 import type { LogicFuncProps } from '../../router';
 import { getIdeAsyncJobManager } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
 import { buildIdeAsyncJobSnapshots } from '../../../aiRuntime/ide/chat/asyncJobSnapshotCore';
 import type { IdeAsyncJobSnapshot } from '../../../aiRuntime/ide/chat/asyncJobSnapshotCore';
+import {
+  hasWorkerAsyncJob,
+  listWorkerAsyncJobSnapshots,
+  mergeAsyncJobSnapshots,
+} from '../../../aiRuntime/ide/chat/workerAsyncJobRegistry';
+
+/** worker 作业取消不支持提示 */
+const WORKER_CANCEL_UNSUPPORTED = 'worker background jobs do not support cancellation';
 
 /** 后台任务 RPC 请求体 */
 export type IdeAsyncJobRpcReq = {
@@ -24,6 +32,10 @@ export interface IdeAsyncJobRpcResp {
   ok: boolean;
   /** 是否已取消 */
   cancelled?: boolean;
+  /** 是否属于当前不支持的操作 */
+  unsupported?: boolean;
+  /** 操作说明 */
+  message?: string;
   /** 任务快照列表 */
   jobs?: IdeAsyncJobSnapshot[];
   /** 失败原因 */
@@ -33,15 +45,21 @@ export interface IdeAsyncJobRpcResp {
 /** 路由 props 别名 */
 type Props = LogicFuncProps<IdeAsyncJobRpcReq, IdeAsyncJobRpcResp>;
 
-/** /ide/async-job/rpc：后台任务快照与取消 */
-export default async function (props: Props): Promise<IdeAsyncJobRpcResp> {
-  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+/**
+ * 处理后台任务 RPC 动作（默认路由与单测共用）。
+ * @param body 请求体
+ */
+export async function handleAsyncJobRpc(
+  body: IdeAsyncJobRpcReq,
+): Promise<IdeAsyncJobRpcResp> {
   const action = typeof body.action === 'string' ? body.action : '';
   const manager = getIdeAsyncJobManager();
   if (action === 'snapshot') {
+    const mainJobs = manager ? buildIdeAsyncJobSnapshots(manager.list()) : [];
+    const workerJobs = listWorkerAsyncJobSnapshots();
     return {
       ok: true,
-      jobs: manager ? buildIdeAsyncJobSnapshots(manager.list()) : [],
+      jobs: mergeAsyncJobSnapshots(mainJobs, workerJobs),
     };
   }
   if (action === 'cancel') {
@@ -49,11 +67,27 @@ export default async function (props: Props): Promise<IdeAsyncJobRpcResp> {
     if (!jobId) {
       return { ok: false, error: 'jobId is required' };
     }
+    if (manager?.cancel(jobId)) {
+      return { ok: true, cancelled: true };
+    }
+    if (hasWorkerAsyncJob(jobId)) {
+      return {
+        ok: true,
+        cancelled: false,
+        unsupported: true,
+        message: WORKER_CANCEL_UNSUPPORTED,
+      };
+    }
     if (!manager) {
       return { ok: false, error: 'background jobs are unavailable' };
     }
-    const cancelled = manager.cancel(jobId);
-    return { ok: cancelled, cancelled };
+    return { ok: false, error: `job not found or not running: ${jobId}` };
   }
   return { ok: false, error: `unknown action: ${action || '(empty)'}` };
+}
+
+/** /ide/async-job/rpc：后台任务快照与取消 */
+export default async function (props: Props): Promise<IdeAsyncJobRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as IdeAsyncJobRpcReq;
+  return handleAsyncJobRpc(body);
 }

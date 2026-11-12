@@ -27,6 +27,25 @@ export interface IdeAsyncJobWidgetInput {
   fallbackText?: string;
 }
 
+/** 快照源任务（主进程任务行与 worker 作业登记均可提供，缺失字段不补造） */
+export type IdeAsyncJobSnapshotSource = Pick<
+  IdeAsyncJob,
+  'id' | 'type' | 'status' | 'label' | 'startTime'
+> & {
+  /** 任务意图 */
+  intent?: string;
+  /** 结束时间（毫秒） */
+  endTime?: number;
+  /** 截止时间（毫秒） */
+  deadlineAt?: number;
+  /** 结算结果文本 */
+  resultText?: string;
+  /** 失败原因文本 */
+  errorText?: string;
+  /** 输出管道（主进程任务行提供） */
+  streams?: IdeAsyncJob['streams'];
+};
+
 /** 后台任务快照（渲染层后台任务面板数据源） */
 export interface IdeAsyncJobSnapshot {
   /** 任务 id */
@@ -81,7 +100,7 @@ function formatDuration(ms: number): string {
 }
 
 /** 读取管道输出文本与字节数（管道未挂载时返回空） */
-function readStreamOutput(job: IdeAsyncJob): { text: string; bytes: number; dropped: boolean } {
+function readStreamOutput(job: IdeAsyncJobSnapshotSource): { text: string; bytes: number; dropped: boolean } {
   if (!job.streams) {
     return { text: '', bytes: 0, dropped: false };
   }
@@ -103,7 +122,7 @@ function readStreamOutput(job: IdeAsyncJob): { text: string; bytes: number; drop
 }
 
 /** 读取任务输出文本（运行中优先管道输出，结算后取结果/错误文本） */
-function readJobOutput(job: IdeAsyncJob): { text: string; bytes: number; dropped: boolean } {
+function readJobOutput(job: IdeAsyncJobSnapshotSource): { text: string; bytes: number; dropped: boolean } {
   if (job.status === 'running') {
     return readStreamOutput(job);
   }
@@ -121,7 +140,7 @@ function tailOutput(text: string): { text: string; truncated: boolean } {
 }
 
 /** 生成进度说明文本 */
-function buildProgressText(job: IdeAsyncJob, bytes: number, now: number): string {
+function buildProgressText(job: IdeAsyncJobSnapshotSource, bytes: number, now: number): string {
   const end = job.endTime ?? now;
   const duration = formatDuration(Math.max(0, end - job.startTime));
   const size = formatBytes(bytes);
@@ -141,7 +160,7 @@ function buildProgressText(job: IdeAsyncJob, bytes: number, now: number): string
 
 /** 派生小组件输入：文本恒有，统计按字节数，进度仅在有限截止时间下生成 */
 function buildWidgetInputs(
-  job: IdeAsyncJob,
+  job: IdeAsyncJobSnapshotSource,
   output: { text: string; bytes: number; dropped: boolean },
   truncated: boolean,
   now: number,
@@ -193,7 +212,7 @@ function buildWidgetInputs(
  * @param now 当前时间（测试注入）
  */
 export function buildIdeAsyncJobSnapshot(
-  job: IdeAsyncJob,
+  job: IdeAsyncJobSnapshotSource,
   now = Date.now(),
 ): IdeAsyncJobSnapshot {
   const output = readJobOutput(job);
@@ -219,7 +238,7 @@ export function buildIdeAsyncJobSnapshot(
  * @param now 当前时间（测试注入）
  */
 export function buildIdeAsyncJobSnapshots(
-  jobs: readonly IdeAsyncJob[],
+  jobs: readonly IdeAsyncJobSnapshotSource[],
   now = Date.now(),
 ): IdeAsyncJobSnapshot[] {
   return jobs.map((job) => buildIdeAsyncJobSnapshot(job, now));

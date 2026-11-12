@@ -3931,6 +3931,8 @@ export const messagesEn: Record<string, string> = {
   'agent.asyncJobs.collapse': 'Collapse output tail',
   'agent.asyncJobs.cancel': 'Cancel job',
   'agent.asyncJobs.cancelling': 'Cancelling',
+  'agent.asyncJobs.cancelUnsupported': 'This background job cannot be cancelled',
+  'agent.asyncJobs.cancelFailed': 'Cancel failed',
   'agent.asyncJobs.refresh': 'Refresh',
   'agent.asyncJobs.loading': 'Loading',
   'agent.asyncJobs.empty': 'No background jobs',

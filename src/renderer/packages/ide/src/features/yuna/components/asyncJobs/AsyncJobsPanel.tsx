@@ -1,11 +1,18 @@
 /** AsyncJobsPanel — 后台任务面板：运行中/最近结算、输出尾、小组件与取消。 */
 
 import { useCallback, useMemo, useState } from 'react';
+import { IconCloseSmall } from '../common/icons';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TFunction } from '../../i18n';
 import { useAsyncJobs } from '../../hooks/useAsyncJobs';
 import type { AsyncJobSnapshot, AsyncJobStatus } from '../../types/asyncJobTypes';
 import { AsyncJobWidgetList } from './AsyncJobWidgetList';
+
+/** 面板属性 */
+export interface AsyncJobsPanelProps {
+  /** 关闭面板（提供时在操作区渲染关闭按钮） */
+  onClose?: () => void;
+}
 
 /** 状态文案 */
 function statusLabel(t: TFunction, status: AsyncJobStatus): string {
@@ -32,9 +39,9 @@ function formatClock(value: number | undefined): string {
 }
 
 /** 后台任务面板 */
-export function AsyncJobsPanel() {
+export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
   const { t } = useI18n();
-  const { jobs, loading, error, busyJobId, refresh, cancel } = useAsyncJobs(true);
+  const { jobs, loading, error, notice, busyJobId, refresh, cancel } = useAsyncJobs(true);
   /** 展开输出尾的任务 id 集合 */
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -110,15 +117,33 @@ export function AsyncJobsPanel() {
     <div className="ref-async-jobs-panel" data-testid="async-jobs-panel">
       <div className="ref-async-jobs-head">
         <span className="ref-async-jobs-title">{t('agent.asyncJobs.title')}</span>
-        <button
-          type="button"
-          className="ref-async-job-action"
-          disabled={loading}
-          onClick={handleRefresh}
-        >
-          {loading ? t('agent.asyncJobs.loading') : t('agent.asyncJobs.refresh')}
-        </button>
+        <div className="ref-async-jobs-head-actions">
+          <button
+            type="button"
+            className="ref-async-job-action"
+            disabled={loading}
+            onClick={handleRefresh}
+          >
+            {loading ? t('agent.asyncJobs.loading') : t('agent.asyncJobs.refresh')}
+          </button>
+          {onClose ? (
+            <button
+              type="button"
+              className="ref-async-job-action ref-async-jobs-close"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={onClose}
+            >
+              <IconCloseSmall />
+            </button>
+          ) : null}
+        </div>
       </div>
+      {notice ? (
+        <div className="ref-async-jobs-notice" role="status">
+          {notice}
+        </div>
+      ) : null}
       {error ? <div className="ref-async-jobs-error">{error}</div> : null}
       {loading && jobs.length === 0 ? (
         <div className="ref-async-jobs-empty">{t('agent.asyncJobs.loading')}</div>

@@ -10,6 +10,8 @@ export interface EcosystemRpcBody {
 	action: EcosystemRpcAction;
 	/** 调用窗口 id */
 	yunaWinId?: string;
+	/** 动作附加参数 */
+	payload?: Record<string, unknown>;
 }
 
 /**
@@ -35,7 +37,10 @@ export interface EcosystemRpcApi {
 	/** 请求错误 */
 	error: unknown;
 	/** 调用指定动作 */
-	call: (action: EcosystemRpcAction) => Promise<EcosystemRpcResponse>;
+	call: (
+		action: EcosystemRpcAction,
+		payload?: Record<string, unknown>,
+	) => Promise<EcosystemRpcResponse>;
 }
 
 /**
@@ -54,11 +59,18 @@ export function useEcosystemRpc(): EcosystemRpcApi {
 	);
 
 	const call = useCallback(
-		async (action: EcosystemRpcAction): Promise<EcosystemRpcResponse> => {
+		async (
+			action: EcosystemRpcAction,
+			payload?: Record<string, unknown>,
+		): Promise<EcosystemRpcResponse> => {
 			const response = await fetch({
 				url: NodeIPCServerUrl.IdeEcosystemRpc,
 				method: 'post',
-				data: { action, yunaWinId: readYunaWinId() },
+				data: {
+					action,
+					yunaWinId: readYunaWinId(),
+					...(payload ? { payload } : {}),
+				},
 			});
 			return response.data;
 		},
