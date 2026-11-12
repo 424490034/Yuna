@@ -22,13 +22,58 @@ interface ManagerMockRecord {
 /** 全部管理器替身记录（每次构造 push 一条） */
 const mockManagerRecords: ManagerMockRecord[] = [];
 
+/** 管理器替身暴露的作业注册能力（仅测试使用） */
+interface MockAsyncJobManager {
+  register: (
+    type: string,
+    label: string,
+    run: (context: {
+      jobId: string;
+      signal: AbortSignal;
+      reportProgress: (text: string, details?: unknown) => Promise<void>;
+    }) => Promise<string>,
+  ) => string;
+}
+
 jest.mock(
   '@oh-my-pi/pi-coding-agent/async',
   () => ({
     AsyncJobManager: class {
+      /** 本实例注册的结算 sink */
+      private sink?: AsyncJobDeliverySink;
       registerDeliverySink(ownerId: string, sink: AsyncJobDeliverySink) {
+        this.sink = sink;
         mockManagerRecords.push({ ownerId, sink, disposed: 0 });
         return () => undefined;
+      }
+      /** 模拟上游后台作业：执行 run 后按作业快照调用结算 sink */
+      register(
+        type: string,
+        label: string,
+        run: (context: {
+          jobId: string;
+          signal: AbortSignal;
+          reportProgress: (text: string, details?: unknown) => Promise<void>;
+        }) => Promise<string>,
+      ) {
+        const id = `job-${mockManagerRecords.length}`;
+        const startTime = Date.now();
+        void Promise.resolve(
+          run({
+            jobId: id,
+            signal: new AbortController().signal,
+            reportProgress: async () => undefined,
+          }),
+        ).then((text) => {
+          this.sink?.(id, String(text), {
+            id,
+            type,
+            status: 'completed',
+            startTime,
+            label,
+          } as Parameters<AsyncJobDeliverySink>[2]);
+        });
+        return id;
       }
       async dispose() {
         const record = mockManagerRecords.at(-1);
@@ -92,6 +137,37 @@ describe('eval 后台作业运行时', () => {
       job: { id: 'job-2', type: 'eval', status: 'completed' },
       text: '无快照结果',
     });
+  });
+
+  it('5 秒后台作业注册后结算并回推完成帧', async () => {
+    jest.useFakeTimers();
+    try {
+      const frames: IdeToolWorkerToMainFrame[] = [];
+      const runtime = createEvalAsyncJobRuntime((frame) => frames.push(frame));
+      const manager = runtime.getManager('s1') as unknown as MockAsyncJobManager;
+      manager.register('eval', '5 秒单元', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        return '等待完成';
+      });
+      expect(frames).toHaveLength(0);
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(frames).toEqual([
+        {
+          type: 'async-result',
+          sessionKey: 's1',
+          job: {
+            id: 'job-1',
+            type: 'eval',
+            status: 'completed',
+            startTime: expect.any(Number),
+            label: '5 秒单元',
+          },
+          text: '等待完成',
+        },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('释放会话关停管理器并可重新创建', () => {

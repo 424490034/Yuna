@@ -19,6 +19,7 @@ import { createBrowserCapabilityTool } from './browserCapabilityTool';
 import { createCapabilitySession } from './capabilitySession';
 import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
+import { mergeSessionSettingsOverrides, type EvalAutoBackgroundOverrides } from './evalAutoBackgroundSettings';
 import { createEvalAsyncJobRuntime, createEvalSessionShim } from './evalAsyncJobRuntime';
 import { createFrameHandlers } from './ideToolWorkerFrames';
 import {
@@ -37,7 +38,6 @@ const MAX_DESCRIBE_BUCKETS = 8;
 
 /** 能力工具名清单（随握手帧上报，供主进程侧日志与调试核对） */
 export const CAPABILITY_TOOL_NAMES: readonly IdeCapabilityToolName[] = ['browser', 'computer'];
-
 /** worker 运行时对外能力 */
 export interface WorkerRuntime {
   /** 处理主进程帧 */
@@ -53,6 +53,8 @@ export function createWorkerRuntime(
   send: (frame: IdeToolWorkerToMainFrame) => void,
   /** yuna lsp overrides 读取器（设置变更后返回新值；缺省为 omp 默认值） */
   getLspOverrides: () => YunaLspOverrides | undefined = () => undefined,
+  /** yuna eval 自动转后台 overrides 读取器（预留设置接线点；缺省用内置默认值） */
+  getEvalAutoBackgroundOverrides: () => EvalAutoBackgroundOverrides | undefined = () => undefined,
 ): WorkerRuntime {
   /** 内核 LSP 能力域（管理操作/共享开关/事件回推） */
   const lspCapability = createLspCapability({ send, getOverrides: getLspOverrides });
@@ -60,10 +62,8 @@ export function createWorkerRuntime(
   const evalJobs = createEvalAsyncJobRuntime(send);
   /** 会话表（Map 插入序即 LRU 序） */
   const sessions = new Map<string, WorkerSession>();
-
   /** describe 会话桶表 */
   const describeBuckets = new Map<string, DescribeBucket>();
-
   /** 取指定模型的 describe 会话桶（含工具实例缓存，跨帧复用 EditTool 等带管线的工厂产物） */
   const getDescribeBucket = (model: string | undefined): DescribeBucket => {
     const key = model ?? '';
@@ -79,8 +79,8 @@ export function createWorkerRuntime(
         hasUI: false,
         getSessionFile: () => null,
         getSessionSpawns: () => null,
-        // info 内核 LSP 描述面与执行会话同源：overrides 注入 lsp.* 键控制开关与行为
-        settings: Settings.isolated(lspCapability.getOmpOverrides()),
+        // info 描述面与执行会话同源：overrides 注入 lsp.* 与 eval 自动转后台键
+        settings: Settings.isolated(mergeSessionSettingsOverrides(lspCapability.getOmpOverrides(), getEvalAutoBackgroundOverrides())),
         // info 闭包捕获本桶模型：IDE resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
         getActiveModelString: () => model,
       },
@@ -147,8 +147,8 @@ export function createWorkerRuntime(
         getSessionFile: () => null,
         getSessionSpawns: () => null,
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
-        // info eval 每调用模型开关 task.perCallModel 上游默认 off，未启用时不读取 session.modelRegistry
-        settings: Settings.isolated(lspCapability.getOmpOverrides()),
+        // info eval 自动转后台默认开启并注入约 30s 阈值；task.perCallModel 保持上游默认 off
+        settings: Settings.isolated(mergeSessionSettingsOverrides(lspCapability.getOmpOverrides(), getEvalAutoBackgroundOverrides())),
         // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
         enableLsp: isYunaLspEnabled(getLspOverrides()),
         // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
