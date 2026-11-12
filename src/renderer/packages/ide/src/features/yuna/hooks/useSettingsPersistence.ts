@@ -243,6 +243,7 @@ export function useSettingsPersistence(
 				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,
+				hideSecrets: agentCustomization.hideSecrets,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				subagentPerCallModel: agentCustomization.subagentPerCallModel,
 				memoryExtraction: agentCustomization.memoryExtraction,

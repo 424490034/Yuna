@@ -222,8 +222,43 @@ describe('提示词模板并入 slash 菜单', () => {
 	});
 });
 
-describe('renderPromptTemplateBody 模板宏', () => {
-	it('含 {{args}} 占位符：余文注入占位符（多处全替换）', () => {
+describe('客户端动作命令并入 slash 菜单', () => {
+	it('设置类命令作为动作项出现', () => {
+		const merged = mergeSlashMenuEntries(undefined);
+		const settingsEntry = merged.find((entry) => entry.name === 'settings');
+		expect(settingsEntry?.insert).toEqual({
+			type: 'action',
+			action: { kind: 'open-settings', nav: 'general' },
+		});
+	});
+
+	it('用户命令与客户端动作同名时不重复出现', () => {
+		const userCommands = [{ id: 'u1', name: '设置', slash: 'settings', body: 'x' }];
+		const merged = mergeSlashMenuEntries(userCommands);
+		expect(merged.filter((entry) => entry.name === 'settings')).toHaveLength(1);
+	});
+
+	it('MCP 补位项同名不覆盖既有命令', () => {
+		const extras = [
+			{
+				id: 'mcp-prompt-1',
+				name: 'mcp:github:review',
+				descriptionLiteral: 'MCP 提示模板',
+				insert: {
+					type: 'mcp-prompt' as const,
+					serverId: 'srv-1',
+					serverName: 'GitHub',
+					promptName: 'review',
+				},
+				source: 'prompt' as const,
+			},
+		];
+		const merged = mergeSlashMenuEntriesWithTemplates(undefined, [], extras);
+		expect(merged.filter((entry) => entry.name === 'mcp:github:review')).toHaveLength(1);
+	});
+});
+
+describe('renderPromptTemplateBody 模板宏', () => {	it('含 {{args}} 占位符：余文注入占位符（多处全替换）', () => {
 		expect(renderPromptTemplateBody('请评审 {{args}} 的改动，输出 {{args}} 的风险', 'src/a.ts')).toBe(
 			'请评审 src/a.ts 的改动，输出 src/a.ts 的风险',
 		);

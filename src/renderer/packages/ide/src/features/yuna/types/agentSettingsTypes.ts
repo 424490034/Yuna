@@ -310,6 +310,8 @@ export type AgentCustomization = {
 	providerMaxConcurrency?: number;
 	/** 工作区钩子开关（`.yuna/hooks.json`，默认关闭；首次执行需会话内审批） */
 	hooksEnabled?: boolean;
+	/** 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位） */
+	hideSecrets?: boolean;
 	/** 重启后后台子代理复活策略（discard=丢弃并回执；resume=按转录冷恢复） */
 	backgroundTaskRevive?: 'resume' | 'discard';
 	/** 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换到的模型条目 id；空=关闭 */
@@ -378,6 +380,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	providerMaxConcurrency: 4,
 	// info 工作区钩子默认关闭（开启后首次执行需会话内审批）
 	hooksEnabled: false,
+	// info 隐藏密钥默认关闭（开启后出站请求以占位替换密钥）
+	hideSecrets: false,
 	// info 重启后台任务默认丢弃（不隐式调用模型）；可在「智能体行为」改为 resume
 	backgroundTaskRevive: 'discard',
 	// info 压缩展示默认全开（分隔线 + 节省徽标），用户可在「智能体行为」关闭

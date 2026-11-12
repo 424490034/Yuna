@@ -201,6 +201,21 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 				</div>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.hideSecretsTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.hideSecretsDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.hideSecrets === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.hideSecrets === true}
+						onClick={() => patch({ hideSecrets: v.hideSecrets !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.referencesEditableTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.referencesEditableDesc')}</p>
 					</div>

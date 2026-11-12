@@ -16,6 +16,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.shouldAvoidPermissionPrompts', type: 'boolean', default: false, description: '避免权限提示' },
   // info 工作区钩子（默认关闭；首次执行需会话内审批）
   { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
+  // info 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位）
+  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥' },
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
