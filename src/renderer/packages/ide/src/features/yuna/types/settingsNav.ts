@@ -111,6 +111,11 @@ export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsN
   localModels: { nav: 'localModels' },
 };
 
+/** 页面是否自带标题（壳层跳过主标题渲染，避免与页内标题重复） */
+export function hasSettingsNavOwnTitle(nav: SettingsNavId): boolean {
+  return nav === 'marketplace' || nav === 'capabilities';
+}
+
 /** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */
 export function isKnownSettingsNavRequest(raw: string): raw is SettingsNavRequest {
   return (ALL_SETTINGS_NAV_IDS as string[]).includes(raw) || raw in LEGACY_SETTINGS_NAV_REDIRECT;

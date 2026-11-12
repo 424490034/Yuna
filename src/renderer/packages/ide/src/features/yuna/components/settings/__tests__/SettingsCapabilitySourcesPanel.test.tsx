@@ -58,4 +58,16 @@ describe('SettingsCapabilitySourcesPanel', () => {
 			}),
 		);
 	});
+
+	it('能力源标题只渲染一次', () => {
+		render(
+			<I18nProvider>
+				<SettingsCapabilitySourcesPanel
+					value={defaultAgentCustomization()}
+					onChange={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		expect(screen.getAllByRole('heading', { name: '能力源' })).toHaveLength(1);
+	});
 });

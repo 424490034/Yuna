@@ -460,6 +460,7 @@ export function useSettings(
 					memoryExtraction: next.memoryExtraction,
 					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
 					inheritedSkillOverrides: next.inheritedSkillOverrides,
+					capabilitySourceOverrides: next.capabilitySourceOverrides,
 					costGate: next.costGate,
 					blob: next.blob,
 					stableKnowledge: next.stableKnowledge,

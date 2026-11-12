@@ -7,6 +7,7 @@
 import {
 	ALL_SETTINGS_NAV_IDS,
 	LEGACY_SETTINGS_NAV_REDIRECT,
+	hasSettingsNavOwnTitle,
 	isKnownSettingsNavRequest,
 	resolveSettingsNavRequest,
 } from '../settingsNav';
@@ -53,6 +54,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			'localModels',
 			'pet',
 			'persona',
+			'capabilities',
 			'diagnostics',
 		]) {
 			const target = resolveSettingsNavRequest(id);
@@ -69,7 +71,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(14);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(15);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}
@@ -84,5 +86,17 @@ describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('拒绝未知 id', () => {
 		expect(isKnownSettingsNavRequest('terminal')).toBe(false);
 		expect(isKnownSettingsNavRequest('about')).toBe(false);
+	});
+});
+
+describe('hasSettingsNavOwnTitle 页内标题归属', () => {
+	it('能力源页由页内标题承载，壳层不重复渲染', () => {
+		expect(hasSettingsNavOwnTitle('capabilities')).toBe(true);
+		expect(hasSettingsNavOwnTitle('marketplace')).toBe(true);
+	});
+
+	it('其余导航由壳层渲染标题', () => {
+		expect(hasSettingsNavOwnTitle('general')).toBe(false);
+		expect(hasSettingsNavOwnTitle('diagnostics')).toBe(false);
 	});
 });
