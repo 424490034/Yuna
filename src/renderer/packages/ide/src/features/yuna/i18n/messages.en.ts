@@ -2698,7 +2698,7 @@ export const messagesEn: Record<string, string> = {
   'settings.general.petDownloadNoticeGroup': 'Notifications',
   'settings.general.petDownloadNoticeGroupDesc': 'Notifications for download tasks and the download engine.',
   'settings.general.petDownloadNotice': 'Download notifications',
-  'settings.general.petDownloadNoticeHint': 'Notify via pet bubble, sound and voice for adding, pausing, resuming, deleting, completing or failing downloads, and engine errors.',
+  'settings.general.petDownloadNoticeHint': 'Show app notifications for adding, pausing, resuming, deleting, completing or failing downloads, and engine errors; when the pet is on, also use bubbles, sound and voice.',
   'settings.general.petReminderGroup': 'Reminders',
   'settings.general.petReminderGroupDesc': 'Pomodoro, late-night care and random theater reminders.',
   'settings.general.petPomodoro': 'Pomodoro reminder',
