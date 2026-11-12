@@ -22,6 +22,7 @@ const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey
 	{ key: 'vision', labelKey: 'settings.roleModels.vision.label', descKey: 'settings.roleModels.vision.desc' },
 	{ key: 'translate', labelKey: 'settings.roleModels.translate.label', descKey: 'settings.roleModels.translate.desc' },
 	{ key: 'formatClean', labelKey: 'settings.roleModels.formatClean.label', descKey: 'settings.roleModels.formatClean.desc' },
+	{ key: 'plan', labelKey: 'settings.roleModels.plan.label', descKey: 'settings.roleModels.plan.desc' },
 ];
 
 /** 通用设置内联的「辅助角色模型」区块（与「模型提供商标识」卡片同构：section + agent-card + field） */

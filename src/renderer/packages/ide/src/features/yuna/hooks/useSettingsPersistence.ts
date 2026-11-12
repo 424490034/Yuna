@@ -249,6 +249,7 @@ export function useSettingsPersistence(
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
+				capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
 				retryFallbackModel: agentCustomization.retryFallbackModel,
 				retryFallbackOn: agentCustomization.retryFallbackOn,
 				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录

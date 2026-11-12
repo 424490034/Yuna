@@ -14,12 +14,15 @@ import {
 } from '../../core/tools/approvalSessionMemory';
 // info 用户输入表单语义（字段类型/校验/备注）与主进程权威校验共用同一套纯逻辑
 import {
+  buildUserInputTimeoutAnswers,
   coerceUserInputAnswers,
   coerceUserInputOptionNotes,
+  resolveUserInputFields,
   resolveUserInputQuestion,
   resolveUserInputQuestions,
   validateUserInputForm,
   type UserInputAnswers,
+  type UserInputDefaultValue,
   type UserInputFieldKind,
   type UserInputOptionNote,
   type UserInputValidation,
@@ -45,6 +48,8 @@ export type InteractionUserQuestion = {
   multiple?: boolean;
   validation?: UserInputValidation;
   placeholder?: string;
+  help?: string;
+  defaultValue?: UserInputDefaultValue;
   allowOther?: boolean;
   allowNotes?: boolean;
 };
@@ -600,6 +605,50 @@ export function resolveToolApproval(
 /** 单选/多选选项上限（文本/数字问题不需要选项） */
 const USER_INPUT_MAX_OPTIONS = 6;
 
+/** 把已解析问题转成交互门载荷（选择类补齐选项约束） */
+function toInteractionQuestion(
+  resolved: ReturnType<typeof resolveUserInputQuestion>,
+  index: number,
+): InteractionUserQuestion | null {
+  if (!resolved) {
+    return null;
+  }
+  const isSelect = resolved.kind === 'select';
+  const isChoice =
+    resolved.kind === 'single' || resolved.kind === 'multiple' || isSelect;
+  const maxOptions = isSelect ? 20 : USER_INPUT_MAX_OPTIONS;
+  const minOptions = isSelect ? 1 : 2;
+  const options = isChoice
+    ? resolved.options.slice(0, maxOptions).map((option) => ({
+        label: option.label,
+        description: option.description,
+      }))
+    : [];
+  if (isChoice && options.length < minOptions) {
+    return null;
+  }
+  const defaultHeader = (question: string): string =>
+    /[\u4e00-\u9fff]/.test(question)
+      ? `问题 ${index + 1}`
+      : `Question ${index + 1}`;
+  return {
+    id: resolved.id,
+    header:
+      resolved.header || (resolved.label ? '' : defaultHeader(resolved.question)),
+    question: resolved.question,
+    options,
+    kind: resolved.kind,
+    validation: resolved.validation,
+    ...(resolved.placeholder ? { placeholder: resolved.placeholder } : {}),
+    ...(resolved.help ? { help: resolved.help } : {}),
+    ...(resolved.defaultValue !== undefined
+      ? { defaultValue: resolved.defaultValue }
+      : {}),
+    allowOther: resolved.allowOther,
+    allowNotes: resolved.allowNotes,
+  };
+}
+
 /** 归一化用户输入问题（兼容旧的 questions+options，新增字段全部可选） */
 export function normalizeInteractionQuestions(raw: unknown): {
   ok: boolean;
@@ -614,34 +663,11 @@ export function normalizeInteractionQuestions(raw: unknown): {
       error: 'request_user_input requires 1-3 questions.',
     };
   }
-  const defaultHeader = (question: string, index: number): string =>
-    /[\u4e00-\u9fff]/.test(question)
-      ? `问题 ${index + 1}`
-      : `Question ${index + 1}`;
   const questions = rawQuestions
     .slice(0, 3)
-    .map((item, index): InteractionUserQuestion | null => {
-      const resolved = resolveUserInputQuestion(item, index);
-      if (!resolved) {
-        return null;
-      }
-      const options = resolved.options.slice(0, USER_INPUT_MAX_OPTIONS);
-      const isChoice = resolved.kind === 'single' || resolved.kind === 'multiple';
-      if (isChoice && options.length < 2) {
-        return null;
-      }
-      return {
-        id: resolved.id,
-        header: resolved.header || defaultHeader(resolved.question, index),
-        question: resolved.question,
-        options: isChoice ? options : [],
-        kind: resolved.kind,
-        validation: resolved.validation,
-        ...(resolved.placeholder ? { placeholder: resolved.placeholder } : {}),
-        allowOther: resolved.allowOther,
-        allowNotes: resolved.allowNotes,
-      };
-    })
+    .map((item, index) =>
+      toInteractionQuestion(resolveUserInputQuestion(item, index), index),
+    )
     .filter((q): q is InteractionUserQuestion => q !== null);
   if (questions.length === 0) {
     return {
@@ -652,6 +678,48 @@ export function normalizeInteractionQuestions(raw: unknown): {
     };
   }
   return { ok: true, questions };
+}
+
+/** 归一化富表单 fields[]（name/label/type/options/required/defaultValue/help） */
+export function normalizeInteractionFields(raw: unknown): {
+  ok: boolean;
+  questions: InteractionUserQuestion[];
+  error?: string;
+} {
+  const rawFields = Array.isArray(raw) ? raw : [];
+  if (rawFields.length === 0) {
+    return {
+      ok: false,
+      questions: [],
+      error: 'request_user_input requires at least one field.',
+    };
+  }
+  const questions = resolveUserInputFields(rawFields, 0)
+    .slice(0, 20)
+    .map((resolved, index) => toInteractionQuestion(resolved, index))
+    .filter((q): q is InteractionUserQuestion => q !== null);
+  if (questions.length === 0) {
+    return {
+      ok: false,
+      questions: [],
+      error: 'request_user_input requires at least one valid field.',
+    };
+  }
+  return { ok: true, questions };
+}
+
+/** 归一化工具入参：fields 优先，缺省回落到 questions */
+export function normalizeInteractionInput(input: {
+  questions?: unknown;
+  fields?: unknown;
+}): {
+  ok: boolean;
+  questions: InteractionUserQuestion[];
+  error?: string;
+} {
+  return Array.isArray(input.fields) && input.fields.length > 0
+    ? normalizeInteractionFields(input.fields)
+    : normalizeInteractionQuestions(input.questions);
 }
 
 /**
@@ -695,7 +763,7 @@ export function waitUserInput(params: {
     }
     // info 已中止轮次不再下发输入载荷（先查 aborted 再 emit），防悬空提问卡
     params.emit(request);
-    // 决策超时守卫：超时按中止默认（aborted）结算，防提问卡挂死整轮
+    // 决策超时守卫：有默认值的表单按默认值提交，否则按中止结算，防提问卡挂死整轮
     const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
       params.signal.removeEventListener('abort', onAbort);
       userInputWaiters.delete(requestId);
@@ -705,7 +773,15 @@ export function waitUserInput(params: {
         id: requestId,
         threadId: params.threadId,
       });
-      finish({ answers: { _status: 'aborted' } });
+      const timeoutAnswers = buildUserInputTimeoutAnswers(
+        resolveUserInputQuestions(request.questions),
+      );
+      finish({
+        answers:
+          Object.keys(timeoutAnswers).length > 0
+            ? timeoutAnswers
+            : { _status: 'aborted' },
+      });
     });
     const onAbort = () => {
       userInputWaiters.delete(requestId);

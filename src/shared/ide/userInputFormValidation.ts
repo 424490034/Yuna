@@ -27,6 +27,18 @@ export function normalizeUserInputAnswer(
 	if (Array.isArray(value)) {
 		return normalizeUserInputAnswer(question, value[0]);
 	}
+	if (question.kind === 'boolean') {
+		if (typeof value === 'boolean') {
+			return value;
+		}
+		if (value === 'true') {
+			return true;
+		}
+		if (value === 'false') {
+			return false;
+		}
+		return undefined;
+	}
 	if (question.kind === 'number') {
 		if (typeof value === 'number') {
 			return Number.isFinite(value) ? value : undefined;
@@ -78,7 +90,11 @@ export function validateUserInputAnswer(
 			return { code: 'max', max: question.validation.max };
 		}
 	}
-	if (question.kind === 'text') {
+	if (
+		question.kind === 'text' ||
+		question.kind === 'input' ||
+		question.kind === 'textarea'
+	) {
 		const text = String(normalized);
 		if (
 			question.validation.minLength !== undefined &&

@@ -655,7 +655,7 @@ import { buildGoalInjectionSection } from '../goals/goalInjection';
 import {
   abortInteractionWaitersForThread,
   abortMainThreadWaitersForThread,
-  normalizeInteractionQuestions,
+  normalizeInteractionInput,
   resolveApprovalWaitersForAgent,
   setPendingGateObserverForThread,
   waitToolApproval,
@@ -678,11 +678,15 @@ import {
   type PendingGateResume,
   type PendingGateSink,
 } from './gateResumeCore';
-// info 用户输入答案/备注类型（续跑与工具结果共用）
-import type {
-  UserInputAnswers,
-  UserInputOptionNote,
+// info 用户输入答案/备注类型与无 UI 降级构造（续跑与工具结果共用）
+import {
+  buildUserInputHeadlessPayload,
+  resolveUserInputQuestions,
+  type UserInputAnswers,
+  type UserInputOptionNote,
 } from '../../../../../shared/ide/userInputForm';
+import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
+import { readCapabilitySourceOverridesFromSettings } from '../ecosystem/capabilitySourcesService';
 // info request_user_input 工具输入契约（与团队规划器共用）
 import {
   REQUEST_USER_INPUT_DESCRIPTION,
@@ -4169,8 +4173,10 @@ async function loadWorkspaceDiskSkills(
   // info 项目级优先：同 slug 时用户级实现被项目级覆盖
   const seen = new Set(projectSkills.map((s) => s.slug));
   const merged: AgentPrepSkill[] = [
-    ...projectSkills,
-    ...userSkills.filter((s) => !seen.has(s.slug)),
+    ...projectSkills.map((skill) => ({ ...skill, source: 'workspace' as const })),
+    ...userSkills
+      .filter((s) => !seen.has(s.slug))
+      .map((skill) => ({ ...skill, source: 'user' as const })),
   ];
   // info .claude/.cursor 生态技能只读兼容注入（同 slug .yuna 优先）
   try {
@@ -4190,6 +4196,7 @@ async function loadWorkspaceDiskSkills(
           0,
           SKILL_BODY_MAX_CHARS,
         ),
+        source: 'legacy',
       });
     }
   } catch {
@@ -4246,12 +4253,28 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     seen.add(relPath);
     // info frontmatter 元数据解析（alwaysApply/globs/description），正文剥离 frontmatter 并截断
     const parsed = parseRuleFrontmatter(content);
+    // info 兼容层目录归入 legacy 来源，.yuna/根级规范归入 workspace 来源
+    const legacyPrefixes = [
+      '.claude/',
+      '.cursor/',
+      '.cursorrules',
+      '.clinerules',
+      '.github/',
+      '.gemini/',
+      '.codex/',
+      '.opencode/',
+      '.windsurf/',
+    ];
+    const source = legacyPrefixes.some((prefix) => relPath.startsWith(prefix))
+      ? 'legacy'
+      : 'workspace';
     out.push({
       relPath,
       content: parsed.body.slice(0, RULE_FILE_MAX_CHARS),
       alwaysApply: parsed.alwaysApply,
       globPatterns: parsed.globPatterns,
       description: parsed.description,
+      source,
     });
   };
   // info @import 展开读取：规则文件内 @路径 引用递归内联（fence/循环/缺失防护），
@@ -4352,6 +4375,15 @@ export function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
+/** 按能力源整源启停过滤条目（缺省来源视为启用） */
+function filterByCapabilitySource<T extends { source?: CapabilitySourceId }>(
+  items: readonly T[],
+  overrides: ReturnType<typeof readCapabilitySourceOverridesFromSettings>,
+): T[] {
+  return items.filter(
+    (item) => !item.source || overrides[item.source] !== false,
+  );
+}
 
 /**
  * 读取成本闸两档预算（设置域 `agent.costGate`，金额按全局币种记账）
@@ -4827,6 +4859,7 @@ function loadUserCommands(): AgentPrepCommand[] {
         body,
         invocation,
         ...(description ? { description } : {}),
+        source: 'user' as const,
       };
     })
     .filter((c): c is AgentPrepCommand => c !== null);
@@ -5051,7 +5084,7 @@ async function buildTurnSystemAppend(
         return '';
       }
     })();
-    const [diskSkills, rules, gitBlock, subagentPool] = await Promise.all([
+    const [diskSkills, loadedRules, gitBlock, subagentPool] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
       loadWorkspaceRules(workspaceRoot),
       getGitContextBlock(workspaceRoot),
@@ -5066,6 +5099,10 @@ async function buildTurnSystemAppend(
         )
         .catch(() => [...IDE_BUILTIN_SUBAGENTS]),
     ]);
+    // info 能力源整源启停：禁用来源的规则/技能/命令/插件贡献不再进入装配
+    const capabilityOverrides = readCapabilitySourceOverridesFromSettings();
+    const rules = filterByCapabilitySource(loadedRules, capabilityOverrides);
+    const pluginSourceEnabled = capabilityOverrides.plugin !== false;
     // info 插件贡献结构化合并（skills 同 slug 用户优先、commands 追加在用户命令之后）；失败降级为仅用户贡献
     // info 磁盘命令并入（设置域优先，disk 补位；读取失败降级空数组）
     const diskCommands = await loadDiskCommands(workspaceRoot).catch(
@@ -5075,39 +5112,59 @@ async function buildTurnSystemAppend(
     // info 缺此补位时设置新建 skill 仅菜单可见，./slug 发送后 agent 侧查无此 slug 不注入正文
     const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills);
     const diskSlugSet = new Set(diskSkills.map((s) => s.slug.trim().toLowerCase()));
-    let skills = [...userSkills.filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase())), ...diskSkills];
+    let skills = [
+      ...userSkills
+        .filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase()))
+        .map((skill) => ({ ...skill, source: 'user' as const })),
+      ...diskSkills,
+    ];
     let commands = [...loadUserCommands(), ...diskCommands];
-    try {
-      const merged = await mergeAgentWithPluginRuntime(
-        // info 传入合并了设置域补位的完整 skills：仅传 diskSkills 会在插件合并成功路径上静默丢弃 userSkills
-        { skills, commands },
-        workspaceRoot,
-      );
-      skills = merged.skills;
-      commands = merged.commands;
-    } catch (err) {
-      aiLogger.warn(
-        `[ide-agent] 插件贡献合并失败: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    if (pluginSourceEnabled) {
+      try {
+        const merged = await mergeAgentWithPluginRuntime(
+          // info 传入合并了设置域补位的完整 skills：仅传 diskSkills 会在插件合并成功路径上静默丢弃 userSkills
+          { skills, commands },
+          workspaceRoot,
+        );
+        skills = merged.skills;
+        commands = merged.commands;
+      } catch (err) {
+        aiLogger.warn(
+          `[ide-agent] 插件贡献合并失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
     // info 洋葱圈内圈：合并宿主平台全局启用 skills（60s 缓存 + IDE 级覆盖）
     // info 同 slug 时 IDE 侧实现（磁盘/插件/设置域）优先，继承项仅补位（L1 优先级最低）
-    try {
-      const inherited = await getInheritedSkillsCached();
-      if (inherited.length > 0) {
-        const owned = new Set(skills.map((s) => s.slug.trim().toLowerCase()));
-        skills = [
-          ...skills,
-          ...inherited.filter((s) => !owned.has(s.slug.trim().toLowerCase())),
-        ];
+    if (pluginSourceEnabled) {
+      try {
+        const inherited = await getInheritedSkillsCached();
+        if (inherited.length > 0) {
+          const owned = new Set(skills.map((s) => s.slug.trim().toLowerCase()));
+          skills = [
+            ...skills,
+            ...inherited
+              .filter((s) => !owned.has(s.slug.trim().toLowerCase()))
+              .map((skill) => ({ ...skill, source: 'plugin' as const })),
+          ];
+        }
+      } catch (err) {
+        aiLogger.warn(
+          `[ide-agent] 继承 skills 合并失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-    } catch (err) {
-      aiLogger.warn(
-        `[ide-agent] 继承 skills 合并失败: ${err instanceof Error ? err.message : String(err)}`,
-      );
     }
+    // info 整源启停：过滤被禁用来源的技能与命令
+    skills = filterByCapabilitySource(skills, capabilityOverrides);
+    commands = filterByCapabilitySource(commands, capabilityOverrides);
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
-    const configuredRules = await loadConfiguredRules(workspaceRoot);
+    const configuredRules = filterByCapabilitySource(
+      (await loadConfiguredRules(workspaceRoot)).map((rule) => ({
+        ...rule,
+        source: rule.origin === 'user' ? ('user' as const) : ('workspace' as const),
+      })),
+      capabilityOverrides,
+    );
     // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；缺省走 30s 缓存枚举，避免每轮同步全树重扫）
     const files =
       workspaceFiles ?? (await listWorkspaceFilesCached(workspaceRoot));
@@ -5885,7 +5942,10 @@ async function buildTurnToolHookRuntime(params: {
   if (!workspaceRoot || !interaction) {
     return null;
   }
-  if (readAgentSettingsSnapshot().hooksEnabled !== true) {
+  if (
+    readAgentSettingsSnapshot().hooksEnabled !== true ||
+    readCapabilitySourceOverridesFromSettings().workspace === false
+  ) {
     return null;
   }
   const config = await readWorkspaceHooksConfig(workspaceRoot);
@@ -5920,7 +5980,11 @@ async function runTurnSessionEndHooks(params: {
   interaction?: IdeInteractionContext;
 }): Promise<void> {
   const { workspaceRoot, threadId, interaction } = params;
-  if (!workspaceRoot || readAgentSettingsSnapshot().hooksEnabled !== true) {
+  if (
+    !workspaceRoot ||
+    readAgentSettingsSnapshot().hooksEnabled !== true ||
+    readCapabilitySourceOverridesFromSettings().workspace === false
+  ) {
     return;
   }
   try {
@@ -10487,7 +10551,7 @@ export async function buildIdeToolSet(
           inputSchema: requestUserInputInputSchema,
         })),
         execute: async (input: RequestUserInputToolInput): Promise<string> => {
-          const normalized = normalizeInteractionQuestions(input.questions);
+          const normalized = normalizeInteractionInput(input);
           if (!normalized.ok) {
             return `error: ${normalized.error}`;
           }
@@ -10540,6 +10604,24 @@ export async function buildIdeToolSet(
               markSubAgentTaskWaiting(interaction.agentId, false);
             }
           }
+        },
+      });
+    } else {
+      // info 无 UI 通道降级：不挂起等待，直接按默认值返回并列出仍需人工回答的字段
+      set['request_user_input'] = aiTool({
+        ...toolDefs.get('request_user_input', () => ({
+          description: REQUEST_USER_INPUT_DESCRIPTION,
+          inputSchema: requestUserInputInputSchema,
+        })),
+        execute: async (input: RequestUserInputToolInput): Promise<string> => {
+          const normalized = normalizeInteractionInput(input);
+          if (!normalized.ok) {
+            return `error: ${normalized.error}`;
+          }
+          const payload = buildUserInputHeadlessPayload(
+            resolveUserInputQuestions(normalized.questions),
+          );
+          return JSON.stringify(payload, null, 2);
         },
       });
     }
@@ -11670,10 +11752,26 @@ export async function buildIdeToolSet(
               // info 子代理基座继承（合并语义）：
               // info 语言/工具纪律段 + 工作区规则块 + 设置域 always 规则（子代理与主代理同受规则约束；
               // info glob/manual 依赖用户消息上下文，子代理轮不适用）
-              const [subRules, subConfiguredRules] = await Promise.all([
+              const [loadedSubRules, loadedSubConfiguredRules] = await Promise.all([
                 loadWorkspaceRules(workspaceRoot),
                 loadConfiguredRules(workspaceRoot),
               ]);
+              // info 能力源整源启停同样约束子代理规则继承
+              const subSourceOverrides = readCapabilitySourceOverridesFromSettings();
+              const subRules = filterByCapabilitySource(
+                loadedSubRules,
+                subSourceOverrides,
+              );
+              const subConfiguredRules = filterByCapabilitySource(
+                loadedSubConfiguredRules.map((rule) => ({
+                  ...rule,
+                  source:
+                    rule.origin === 'user'
+                      ? ('user' as const)
+                      : ('workspace' as const),
+                })),
+                subSourceOverrides,
+              );
               const subRulesBlock = [
                 // info 分桶取恒注入规则（frontmatter 显式非恒注入的 .mdc 不随子代理继承）
                 renderDiskAlwaysRulesBlock(subRules) ?? '',
@@ -17938,12 +18036,18 @@ export async function runIdeChatTurn(
     options.featureType === 'app'
       ? await loadIdeAgentTurnProfile(options.agentId)
       : null;
-  // info 生效模型：plan 场景优先规划模型，其次智能体偏好模型，最后面板/全局默认
-  const modelId = resolveIdeAgentModelId(
-    options.modelId,
-    agentProfile,
-    options.mode === 'plan' ? 'plan' : 'chat',
-  );
+  // info 生效模型：plan 场景优先 plan 角色模型（退出模式自然恢复），其次智能体规划模型与面板默认
+  const planRoleModelId =
+    options.mode === 'plan'
+      ? resolveIdeRoleModelId({ roleModels: readIdeRoleModelsSnapshot() }, 'plan')
+      : undefined;
+  const modelId =
+    planRoleModelId ??
+    resolveIdeAgentModelId(
+      options.modelId,
+      agentProfile,
+      options.mode === 'plan' ? 'plan' : 'chat',
+    );
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);

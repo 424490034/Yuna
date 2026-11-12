@@ -66,7 +66,7 @@ import {
   withLlmTransportRetry,
 } from '../../core/llmTransportCore';
 import {
-  normalizeInteractionQuestions,
+  normalizeInteractionInput,
   waitPlanQuestion,
   waitUserInput,
 } from '../chat/agentInteractionCore';
@@ -964,7 +964,7 @@ async function runLeadPlanningWithClarification(
         description: REQUEST_USER_INPUT_DESCRIPTION,
         inputSchema: requestUserInputInputSchema,
         execute: async (input: RequestUserInputToolInput): Promise<string> => {
-          const normalized = normalizeInteractionQuestions(input.questions);
+          const normalized = normalizeInteractionInput(input);
           if (!normalized.ok) {
             return `error: ${normalized.error}`;
           }

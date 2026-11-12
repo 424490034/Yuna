@@ -17,6 +17,7 @@ export type AgentRunProfile = 'explore' | 'full';
 
 import type {
 	UserInputAnswers,
+	UserInputDefaultValue,
 	UserInputFieldKind,
 	UserInputOptionNote,
 	UserInputValidation,
@@ -40,6 +41,10 @@ export type AgentUserInputQuestion = {
 	validation?: UserInputValidation;
 	/** 文本/数字输入占位符 */
 	placeholder?: string;
+	/** 字段下方辅助说明 */
+	help?: string;
+	/** 字段默认值（预填与超时提交共用） */
+	defaultValue?: UserInputDefaultValue;
 	/** 是否提供自由填写的「其他」项 */
 	allowOther?: boolean;
 	/** 是否允许为任意选项附加备注 */

@@ -2,14 +2,38 @@
  * 用户输入提问表单的类型契约：字段类型、校验规则、提交答案与选项备注。
  */
 
-/** 字段类型：单选 / 多选 / 多行文本 / 数字 */
-export type UserInputFieldKind = 'single' | 'multiple' | 'text' | 'number';
+/** 字段类型：单选 / 多选 / 单行文本 / 多行文本 / 下拉 / 布尔 / 数字 */
+export type UserInputFieldKind =
+	| 'single'
+	| 'multiple'
+	| 'text'
+	| 'input'
+	| 'textarea'
+	| 'select'
+	| 'boolean'
+	| 'number';
 
 /** 合法字段类型集合 */
 export const USER_INPUT_FIELD_KINDS: readonly UserInputFieldKind[] = [
 	'single',
 	'multiple',
 	'text',
+	'input',
+	'textarea',
+	'select',
+	'boolean',
+	'number',
+];
+
+/** 表单字段声明的原始类型（fields[].type） */
+export type UserInputFieldType = 'text' | 'textarea' | 'select' | 'boolean' | 'number';
+
+/** 合法表单字段类型集合 */
+export const USER_INPUT_FIELD_TYPES: readonly UserInputFieldType[] = [
+	'text',
+	'textarea',
+	'select',
+	'boolean',
 	'number',
 ];
 
@@ -37,35 +61,58 @@ export interface UserInputValidation {
 	maxLength?: number;
 }
 
+/** 字段默认值（超时与初始草稿共用） */
+export type UserInputDefaultValue = string | number | boolean | string[];
+
 /** 原始问题载荷（兼容旧的 questions + options 形状） */
 export interface UserInputQuestion {
 	id?: string;
+	name?: string;
 	header?: string;
+	label?: string;
 	question: string;
 	kind?: UserInputFieldKind;
+	type?: UserInputFieldType;
 	multiple?: boolean;
 	options?: UserInputOptionInput[];
 	validation?: UserInputValidation;
 	placeholder?: string;
+	help?: string;
+	defaultValue?: UserInputDefaultValue;
 	allowOther?: boolean;
 	allowNotes?: boolean;
+}
+
+/** 富表单字段声明（fields[] 便捷写法） */
+export interface UserInputFieldInput {
+	name: string;
+	label?: string;
+	type: UserInputFieldType;
+	options?: UserInputOptionInput[];
+	required?: boolean;
+	defaultValue?: UserInputDefaultValue;
+	placeholder?: string;
+	help?: string;
 }
 
 /** 归一化后的问题 */
 export interface ResolvedUserInputQuestion {
 	id: string;
 	header: string;
+	label: string;
 	question: string;
 	kind: UserInputFieldKind;
 	options: UserInputChoice[];
 	validation: UserInputValidation;
 	placeholder: string;
+	help: string;
+	defaultValue?: UserInputDefaultValue;
 	allowOther: boolean;
 	allowNotes: boolean;
 }
 
-/** 单个字段的提交值：文本、选项数组或数字 */
-export type UserInputAnswerValue = string | string[] | number;
+/** 单个字段的提交值：文本、选项数组、数字或布尔 */
+export type UserInputAnswerValue = string | string[] | number | boolean;
 
 /** 提交答案映射（键为问题 id） */
 export type UserInputAnswers = Record<string, UserInputAnswerValue>;
@@ -97,10 +144,38 @@ export interface UserInputAnswerDraft {
 	selected: string;
 	selectedValues: string[];
 	text: string;
+	checked: boolean;
 	notes: Record<string, string>;
 }
 
 /** 创建空草稿 */
 export function createUserInputAnswerDraft(): UserInputAnswerDraft {
-	return { selected: '', selectedValues: [], text: '', notes: {} };
+	return { selected: '', selectedValues: [], text: '', checked: false, notes: {} };
+}
+
+/** 按字段类型与默认值创建初始草稿 */
+export function createUserInputAnswerDraftFor(
+	question: ResolvedUserInputQuestion,
+): UserInputAnswerDraft {
+	const draft = createUserInputAnswerDraft();
+	const value = question.defaultValue;
+	if (value === undefined) {
+		return draft;
+	}
+	if (question.kind === 'boolean') {
+		draft.checked = value === true || value === 'true';
+		return draft;
+	}
+	if (question.kind === 'multiple') {
+		draft.selectedValues = Array.isArray(value)
+			? value.filter((item): item is string => typeof item === 'string')
+			: [String(value)];
+		return draft;
+	}
+	if (question.kind === 'single' || question.kind === 'select') {
+		draft.selected = String(value);
+		return draft;
+	}
+	draft.text = String(value);
+	return draft;
 }

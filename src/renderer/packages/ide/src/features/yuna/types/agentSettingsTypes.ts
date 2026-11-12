@@ -153,6 +153,8 @@ export type RoleModelSettings = {
 	translate?: string;
 	/** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
 	formatClean?: string;
+	/** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
+	plan?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
@@ -166,6 +168,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'vision',
 	'translate',
 	'formatClean',
+	'plan',
 ];
 
 /**
@@ -340,6 +343,8 @@ export type AgentCustomization = {
 	diskSkillEnabledOverrides?: Record<string, boolean>;
 	/** 只读继承自宿主平台的 skills 的 IDE 级启用/禁用覆盖（key 为 slug；未设置时跟随平台全局状态） */
 	inheritedSkillOverrides?: Record<string, boolean>;
+	/** 能力源整源启停覆盖（key=user/workspace/plugin/legacy；false=禁用，缺省启用） */
+	capabilitySourceOverrides?: Record<string, boolean>;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({
