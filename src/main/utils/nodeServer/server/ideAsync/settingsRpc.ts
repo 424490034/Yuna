@@ -9,10 +9,21 @@ import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaPr
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
-import { readIdeIdentityForWindow } from './workspaceWindowRoots';
+import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** 设置写入后重新发现工作区 MCP 配置（失败不阻断保存主流程） */
+const triggerWorkspaceMcpDiscovery = (winId: string): void => {
+  void import('../../../aiRuntime/mcp/workspaceDiscovery')
+    .then(({ syncWorkspaceDiscoveredMcpServers }) =>
+      syncWorkspaceDiscoveredMcpServers(readIdeRootForWindow(winId), { force: true }),
+    )
+    .catch(() => {
+      // info 发现失败保持静默
+    });
+};
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
@@ -282,6 +293,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         ...layer,
         [identity]: mergeSettings(current, body.settings as Record<string, unknown>),
       });
+      triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
       return { ok: true };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
@@ -322,6 +334,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }
+    triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
     return { ok: true };
   }
   return { ok: false, error: 'invalid-action' };

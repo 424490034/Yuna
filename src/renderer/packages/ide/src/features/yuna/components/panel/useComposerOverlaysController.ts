@@ -1,12 +1,12 @@
 // info 面板内 Composer 浮层控制器：装配 + / @ / 斜杠 / URL 四套状态机与真实数据源
-import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n';
 import { useComposerAtMention, type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useComposerSlashCommand } from '../../hooks/useComposerSlashCommand';
 import { useComposerUrlCompletion } from '../../hooks/useComposerUrlCompletion';
 import { useComposerKnowledgeBases } from '../../hooks/useComposerKnowledgeBases';
 import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
-import { useUrlCompletionSchemes } from '../../apis/urlCompletion';
+import { useComposerUrlSchemesLazy } from './useComposerUrlSchemesLazy';
 import { extractInternalUrlContext } from '../../utils/composerUrlToken';
 import { getAtMentionRange } from '../../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../../utils/composerRichDom';
@@ -15,6 +15,7 @@ import { useAppShellSettings, useAppShellWorkspace } from '../shell/appShellCont
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import { buildComposerOverlaysConfig, insertSkillSegment } from './composerOverlaysBuilders';
 import { useComposerMcpMenu } from './useComposerMcpMenu';
+import { useComposerSlashExtras } from './useComposerSlashExtras';
 import type {
 	ComposerOverlaysControllerResult,
 	UseComposerOverlaysControllerParams,
@@ -42,30 +43,16 @@ export function useComposerOverlaysController(
 	const knowledgeBases = params.knowledgeBases ?? internalKnowledgeBases;
 	// info MCP 服务列表与启停/重试（真实 mcp:* 通道；菜单展开时拉取）
 	const mcpMenu = useComposerMcpMenu(params.plusMenuOpen);
+	// info 斜杠菜单扩展：客户端动作命令 + MCP 提示模板/资源
+	const slashExtras = useComposerSlashExtras({
+		composerMode: params.composerMode,
+		onSelectMode: params.onSelectMode,
+	});
 	// info 联网搜索入口可用性（已开启且存在已填 Key 的搜索源；不可用时不展示入口）
 	const { available: webSearchAvailable } = useWebSearchAvailability();
 
 	// info internal-URL scheme 首次同步时拉取一次（未触发补全前不发请求）
-	const [urlSchemes, setUrlSchemes] = useState<string[]>([]);
-	const [, fetchUrlSchemes] = useUrlCompletionSchemes();
-	const fetchSchemesRef = useRef(fetchUrlSchemes);
-	fetchSchemesRef.current = fetchUrlSchemes;
-	const schemesRequestedRef = useRef(false);
-	/** 首次需要 URL 补全时拉取 scheme 列表 */
-	const ensureUrlSchemes = useCallback(() => {
-		if (schemesRequestedRef.current) {
-			return;
-		}
-		schemesRequestedRef.current = true;
-		void (async () => {
-			try {
-				const resp = await fetchSchemesRef.current();
-				setUrlSchemes(resp?.data?.schemes ?? []);
-			} catch {
-				/* info 拉取失败：URL 补全不启用，其余菜单不受影响 */
-			}
-		})();
-	}, []);
+	const { schemes: urlSchemes, ensureSchemes: ensureUrlSchemes } = useComposerUrlSchemesLazy();
 
 	// info 按槽位选择输入片段写回器（inline 用于消息内编辑重发）
 	const getSegmentsSetter = useCallback(
@@ -114,7 +101,7 @@ export function useComposerOverlaysController(
 		computerEnabled: capabilitySettings?.computerEnabled === true,
 		browserExternal: true,
 	});
-	// info 斜杠菜单：内置命令 + 设置中的用户命令/提示词模板 + 技能
+	// info 斜杠菜单：内置命令 + 设置中的用户命令/提示词模板 + MCP 提示模板/资源 + 技能
 	const sectionLabels = useMemo(
 		() => ({ commands: t('slashCmd.sectionCommands'), skills: t('slashCmd.sectionSkills') }),
 		[t]
@@ -123,8 +110,11 @@ export function useComposerOverlaysController(
 		t,
 		userCommands: mergedAgentCustomization.commands,
 		promptTemplates,
+		mcpEntries: slashExtras.mcpEntries,
 		skills,
 		sectionLabels,
+		onRunClientCommand: slashExtras.runClientCommand,
+		onResolveMcpAsset: slashExtras.resolveMcpAsset,
 	});
 	// info internal-URL 补全菜单
 	const urlCompletion = useComposerUrlCompletion(getSegmentsSetter, richRefs, {

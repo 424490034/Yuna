@@ -3,6 +3,10 @@ import { isPluginImportedCommand, type AgentCommand } from '../types/agentSettin
 import type { SkillInvokeMenuItem } from './composerSkillInvocations';
 import type { SlashCommandToken } from '../utils/composerSegments';
 import type { TFunction } from '../i18n';
+import {
+	clientCommandsToSlashMenuEntries,
+	type ComposerClientCommandAction,
+} from './composerClientCommands';
 
 export type BuiltinSlashCommand = {
 	id: string;
@@ -13,6 +17,13 @@ export type BuiltinSlashCommand = {
 	insert: { type: 'chip'; chip: SlashCommandToken } | { type: 'text'; text: string };
 };
 
+/** 菜单项插入方式（chip=命令片；text=文本；action=本窗口动作；mcp-*=取回内容后插入） */
+export type SlashMenuInsert =
+	| BuiltinSlashCommand['insert']
+	| { type: 'action'; action: ComposerClientCommandAction }
+	| { type: 'mcp-prompt'; serverId: string; serverName: string; promptName: string }
+	| { type: 'mcp-resource'; serverId: string; serverName: string; uri: string };
+
 /** 合并后菜单项（内置 + 用户设置 + 提示词模板） */
 export type SlashMenuEntry = {
 	id: string;
@@ -20,7 +31,7 @@ export type SlashMenuEntry = {
 	name: string;
 	descriptionKey?: string;
 	descriptionLiteral?: string;
-	insert: BuiltinSlashCommand['insert'];
+	insert: SlashMenuInsert;
 	source: 'builtin' | 'user' | 'plugin' | 'prompt';
 };
 
@@ -68,12 +79,15 @@ const DSH_RUNTIME_SLASH_COMMANDS: BuiltinSlashCommand[] = [
 	},
 ];
 
-/** 将设置中的 Commands 转为菜单项（排除与内置同名的 slash） */
-export function agentCommandsToSlashMenuEntries(commands: AgentCommand[] | undefined): SlashMenuEntry[] {
+/** 将设置中的 Commands 转为菜单项（排除与内置/客户端动作同名的 slash） */
+export function agentCommandsToSlashMenuEntries(
+	commands: AgentCommand[] | undefined,
+	extraTakenNames?: ReadonlySet<string>
+): SlashMenuEntry[] {
 	if (!commands?.length) {
 		return [];
 	}
-	const taken = builtinNameKeys();
+	const taken = new Set<string>([...builtinNameKeys(), ...(extraTakenNames ?? [])]);
 	const out: SlashMenuEntry[] = [];
 	for (const c of commands) {
 		const raw = c.slash.trim().replace(/^\//, '');
@@ -106,9 +120,19 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		insert: b.insert,
 		source: 'builtin' as const,
 	}));
-	const userEntries = agentCommandsToSlashMenuEntries(userCommands);
+	// info 客户端动作命令补位（与内置同名时跳过，不抢占既有命令）
+	const clientEntries = clientCommandsToSlashMenuEntries(builtinNameKeys());
+	// info 用户命令再补位：与客户端动作同名的用户命令不重复展示
+	const userEntries = agentCommandsToSlashMenuEntries(
+		userCommands,
+		new Set(clientEntries.map((entry) => entry.name))
+	);
 	// info 运行时命令补位（用户同名命令优先，避免重复条目）
-	const takenNames = new Set([...builtinNameKeys(), ...userEntries.map((u) => u.name)]);
+	const takenNames = new Set([
+		...builtinNameKeys(),
+		...clientEntries.map((entry) => entry.name),
+		...userEntries.map((u) => u.name),
+	]);
 	const runtimeEntries: SlashMenuEntry[] = DSH_RUNTIME_SLASH_COMMANDS.filter(
 		(r) => !takenNames.has(r.name.toLowerCase()),
 	).map((r) => ({
@@ -129,7 +153,7 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		insert: { type: 'chip', chip: command.name },
 		source: 'builtin' as const,
 	}));
-	return [...builtins, ...userEntries, ...runtimeEntries, ...yunaEntries];
+	return [...builtins, ...clientEntries, ...userEntries, ...runtimeEntries, ...yunaEntries];
 }
 
 /** 提示词模板条目（.yuna/prompts/*.md；渲染层经 workspace:listPromptTemplates 拉取） */
@@ -188,12 +212,23 @@ export function renderPromptTemplateBody(body: string, argsTail: string): string
 export function mergeSlashMenuEntriesWithTemplates(
 	userCommands: AgentCommand[] | undefined,
 	templates: PromptTemplateMenuItem[] | undefined,
+	extraEntries?: SlashMenuEntry[],
 ): SlashMenuEntry[] {
 	// info 复用命令合并（含运行时命令补位），模板在其后补位
 	const base = mergeSlashMenuEntries(userCommands);
 	// info 模板补位：内置/运行时/用户命令已占用的名字不再注入模板
 	const taken = new Set<string>(base.map((e) => e.name));
-	return [...base, ...promptTemplatesToSlashMenuEntries(templates, taken)];
+	const templateEntries = promptTemplatesToSlashMenuEntries(templates, taken);
+	const takenWithTemplates = new Set<string>([...taken, ...templateEntries.map((e) => e.name)]);
+	// info 外部补位项（MCP 提示模板/资源）：仅补位，不抢占既有同名命令
+	const extras = (extraEntries ?? []).filter((entry) => {
+		if (takenWithTemplates.has(entry.name)) {
+			return false;
+		}
+		takenWithTemplates.add(entry.name);
+		return true;
+	});
+	return [...base, ...templateEntries, ...extras];
 }
 
 export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string): SlashMenuEntry[] {

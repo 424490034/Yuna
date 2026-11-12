@@ -18,6 +18,11 @@ import {
 import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import {
+  DISK_COMMAND_DIRS,
+  mergeDiscoveredCommands,
+  scanCommandDirectories,
+} from '../../../aiRuntime/ide/chat/commandDiscoveryCore';
+import {
   getYunaWindowById,
   getYunaWindowSurfaceById,
   focusYunaWindowById,
@@ -245,9 +250,6 @@ async function listPromptTemplates(root: string | null): Promise<PromptTemplateE
   return [...projectPrompts, ...userPrompts.filter((p) => !seen.has(p.name))];
 }
 
-/** 磁盘命令固定目录（相对工作区根/用户主目录） */
-const DISK_COMMANDS_DIR = '.yuna/commands';
-
 /** 磁盘命令条目（渲染层 slash 菜单数据源；与 agent 预处理 AgentPrepCommand 同形状） */
 type DiskCommandEntry = {
   name: string;
@@ -257,76 +259,28 @@ type DiskCommandEntry = {
   description?: string;
 };
 
-/** 解析命令 md frontmatter（name/description/invocation 简单键值） */
-function parseCommandMeta(content: string): {
-  name?: string;
-  description?: string;
-  invocation?: string;
-} {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  const out: { name?: string; description?: string; invocation?: string } = {};
-  if (!match) {
-    return out;
-  }
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
-        .trim()
-        .replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
-}
+/** 磁盘命令扫描依赖（fs 适配为最小只读形状） */
+const commandScanDeps = {
+  readdir: async (dirAbs: string): Promise<Array<{ name: string; isFile: boolean }>> => {
+    const entries = await fs.readdir(dirAbs, { withFileTypes: true });
+    return entries.map((ent) => ({ name: ent.name, isFile: ent.isFile() }));
+  },
+  readFile: (fileAbs: string): Promise<string> => fs.readFile(fileAbs, 'utf-8'),
+};
 
-/** 扫描单个磁盘命令目录（*.md 一级文件；文件名去 .md 即 slash 名，正文即命令模板） */
-async function scanCommandRoot(
-  commandsRootAbs: string,
-): Promise<DiskCommandEntry[]> {
-  const out: DiskCommandEntry[] = [];
-  let entries: import('fs').Dirent[];
-  try {
-    entries = await fs.readdir(commandsRootAbs, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const ent of entries) {
-    if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
-      continue;
-    }
-    try {
-      const raw = await fs.readFile(path.join(commandsRootAbs, ent.name), 'utf-8');
-      const meta = parseCommandMeta(raw);
-      const slash = ent.name.replace(/\.md$/i, '');
-      const body = stripPromptFrontmatter(raw).trim();
-      if (!slash || !body) {
-        continue;
-      }
-      out.push({
-        name: meta.name || slash,
-        slash,
-        body,
-        ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
-        ...(meta.description ? { description: meta.description } : {}),
-      });
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
-
-/** 扫描工作区与用户级磁盘命令（.yuna/commands/*.md；同名时项目级优先） */
+/** 扫描工作区与用户级磁盘命令（.yuna / .claude / .opencode 的 commands 目录；同名时项目级优先） */
 async function listDiskCommands(root: string | null): Promise<DiskCommandEntry[]> {
   const [projectCommands, userCommands] = await Promise.all([
-    root ? scanCommandRoot(path.join(root, DISK_COMMANDS_DIR)) : Promise.resolve([]),
-    scanCommandRoot(path.join(os.homedir(), DISK_COMMANDS_DIR)),
+    scanCommandDirectories({
+      dirsAbs: root ? DISK_COMMAND_DIRS.map((dir) => path.join(root, dir)) : [],
+      deps: commandScanDeps,
+    }),
+    scanCommandDirectories({
+      dirsAbs: DISK_COMMAND_DIRS.map((dir) => path.join(os.homedir(), dir)),
+      deps: commandScanDeps,
+    }),
   ]);
-  const seen = new Set(projectCommands.map((c) => c.slash.toLowerCase()));
-  return [
-    ...projectCommands,
-    ...userCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
-  ];
+  return mergeDiscoveredCommands({ project: projectCommands, user: userCommands, takenSlash: new Set() });
 }
 
 /** 读取快照（V2 语义：含 refsByProject 与 untitledConfigPath，V1 脏数据自动兜底） */

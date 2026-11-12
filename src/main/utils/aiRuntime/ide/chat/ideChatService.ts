@@ -851,6 +851,12 @@ import {
   resolveSecretTransformSetting,
 } from '../../core/secrets/obfuscatorCore';
 import { loadOrCreatePlaceholderKey } from '../../core/secrets/placeholderKeyCore';
+// info 磁盘命令发现：多目录扫描与合并去重
+import {
+  DISK_COMMAND_DIRS,
+  mergeDiscoveredCommands,
+  scanCommandDirectories,
+} from './commandDiscoveryCore';
 // info provider 并发上限：设置域值注入并发闸门（环境变量优先）
 import { setConfiguredProviderConcurrencyLimit } from './providerConcurrencyCore';
 import {
@@ -4760,81 +4766,33 @@ function loadUserCommands(): AgentPrepCommand[] {
     .filter((c): c is AgentPrepCommand => c !== null);
 }
 
-/** 磁盘命令目录名（相对工作区根/用户主目录） */
-const DISK_COMMANDS_DIR = '.yuna/commands';
-
-/** 解析命令 md frontmatter（description/invocation 简单键值；name 缺省回退文件名） */
-function parseCommandFrontmatter(
-  content: string,
-): { name?: string; description?: string; invocation?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  const out: { name?: string; description?: string; invocation?: string } = {};
-  if (!match) {
-    return out;
-  }
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
-        .trim()
-        .replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
-}
+/** 磁盘命令扫描依赖（fs 适配为最小只读形状） */
+const commandScanDeps = {
+  readdir: async (dirAbs: string): Promise<Array<{ name: string; isFile: boolean }>> => {
+    const entries = await fs.readdir(dirAbs, { withFileTypes: true });
+    return entries.map((ent) => ({ name: ent.name, isFile: ent.isFile() }));
+  },
+  readFile: (fileAbs: string): Promise<string> => fs.readFile(fileAbs, 'utf-8'),
+};
 
 /**
- * 扫描磁盘命令目录（*.md 一级文件；文件名去 .md 即 slash 名，正文即命令模板）：
- * frontmatter description/invocation 可选；同名设置域命令优先（disk 仅补位）
+ * 扫描磁盘命令目录（.yuna/commands、.claude/commands、.opencode/commands）：
+ * 同名设置域命令优先（disk 仅补位），项目级优先于用户级。
  */
 async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]> {
-  const scanOne = async (
-    commandsRootAbs: string,
-  ): Promise<AgentPrepCommand[]> => {
-    const out: AgentPrepCommand[] = [];
-    let entries: import('fs').Dirent[];
-    try {
-      entries = await fs.readdir(commandsRootAbs, { withFileTypes: true });
-    } catch {
-      return out;
-    }
-    for (const ent of entries) {
-      if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
-        continue;
-      }
-      try {
-        const raw = await fs.readFile(path.join(commandsRootAbs, ent.name), 'utf-8');
-        const meta = parseCommandFrontmatter(raw);
-        const slash = ent.name.replace(/\.md$/i, '');
-        const body = stripFrontmatter(raw).trim();
-        if (!slash || !body) {
-          continue;
-        }
-        out.push({
-          name: meta.name || slash,
-          slash,
-          body,
-          ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
-          ...(meta.description ? { description: meta.description } : {}),
-        });
-      } catch {
-        continue;
-      }
-    }
-    return out;
-  };
   const [projectCommands, userCommands] = await Promise.all([
-    root ? scanOne(path.join(root, DISK_COMMANDS_DIR)) : Promise.resolve([]),
-    scanOne(path.join(os.homedir(), DISK_COMMANDS_DIR)),
+    scanCommandDirectories({
+      dirsAbs: root ? DISK_COMMAND_DIRS.map((dir) => path.join(root, dir)) : [],
+      deps: commandScanDeps,
+    }),
+    scanCommandDirectories({
+      dirsAbs: DISK_COMMAND_DIRS.map((dir) => path.join(os.homedir(), dir)),
+      deps: commandScanDeps,
+    }),
   ]);
   // info 同 slash 名设置域优先，disk 仅补位（与子代理合并语义一致）
-  const seen = new Set(
-    loadUserCommands().map((c) => c.slash.toLowerCase()),
-  );
-  return [
-    ...projectCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
-    ...userCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
-  ];
+  const taken = new Set(loadUserCommands().map((c) => c.slash.toLowerCase()));
+  return mergeDiscoveredCommands({ project: projectCommands, user: userCommands, takenSlash: taken });
 }
 
 /**
@@ -19007,7 +18965,9 @@ export async function runIdeChatTurn(
       ...collectEnvironmentSecretEntries(),
     ];
     // info 密钥脱敏：默认关闭；开启后出站以稳定占位替换密钥，入站只还原本实例生成的占位
-    const secretTransformSetting = resolveSecretTransformSetting();
+    const secretTransformSetting = resolveSecretTransformSetting(undefined, {
+      hideSecrets: readAgentSettingsSnapshot().hideSecrets === true,
+    });
     const secretObfuscator =
       secretTransformSetting === 'off'
         ? null

@@ -916,6 +916,7 @@ export function useSettings(
 				: [],
 			shouldAvoidPermissionPrompts: ag?.shouldAvoidPermissionPrompts ?? defs.shouldAvoidPermissionPrompts,
 			hooksEnabled: ag?.hooksEnabled ?? defs.hooksEnabled,
+			hideSecrets: ag?.hideSecrets ?? defs.hideSecrets,
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
 			subagentPerCallModel: ag?.subagentPerCallModel ?? defs.subagentPerCallModel,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
