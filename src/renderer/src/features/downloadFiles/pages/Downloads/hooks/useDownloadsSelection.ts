@@ -100,5 +100,6 @@ export const useDownloadsSelection = (tasks: DownloadTaskView[]) => {
     selectAll,
     clearSelection,
     setSelectedIds,
+    setFocusedId,
   };
 };

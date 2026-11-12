@@ -1,14 +1,19 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { Toolbar, ToolbarGroup, ToolbarSearch, ToolbarButton } from '../../components/Shell/Toolbar';
 import { DownloaderButton } from '../../components/ui/Button';
-import { DownloaderInput } from '../../components/ui/Form';
+import {
+  DownloaderInput,
+  DownloaderTextarea,
+} from '../../components/ui/Form';
 import { Alert, DownloaderEmpty, Spinner, StatusPill } from '../../components/ui/Feedback';
 import { DownloaderTheme } from '../../styles/tokens';
 import {
+  useGetEffectiveTrackers,
   useGetTrackerSources,
+  useSaveTrackerBlacklist,
   useSaveTrackerSources,
   useSyncTrackers,
 } from '../../../../apis/aria2/tracker';
@@ -75,6 +80,42 @@ const AddRow = styled.div`
   flex-shrink: 0;
 `;
 
+/** Tracker 详情区 */
+const DetailSection = styled.section`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+`;
+
+/** 区块标题 */
+const SectionTitle = styled.h3`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+`;
+
+/** Tracker 标签列表 */
+const Chips = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 96px;
+  overflow: auto;
+`;
+
+/** Tracker 标签 */
+const Chip = styled.span`
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--dl-muted);
+  color: var(--dl-muted-foreground);
+  font-size: ${DownloaderTheme.fontSize.micro};
+  overflow-wrap: anywhere;
+`;
+
 /** 底部摘要 */
 const Footer = styled.div`
   display: flex;
@@ -115,12 +156,39 @@ const RemoveButton = styled.button`
 export const TrackersPage: React.FC = () => {
   const message = useMessage();
   const [sourcesResult, refetchSources] = useGetTrackerSources();
+  const [effectiveResult, refetchEffective] = useGetEffectiveTrackers();
   const [, saveSources] = useSaveTrackerSources();
   const [, syncTrackers] = useSyncTrackers();
+  const [, saveBlacklist] = useSaveTrackerBlacklist();
   const [search, setSearch] = useState('');
   const [newSource, setNewSource] = useState('');
+  const [blacklistText, setBlacklistText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingBlacklist, setSavingBlacklist] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // 同步黑名单文本
+  useEffect(() => {
+    setBlacklistText((effectiveResult.data?.blacklist ?? []).join('\n'));
+  }, [effectiveResult.data?.blacklist]);
+
+  // 保存黑名单
+  const handleSaveBlacklist = useCallback(async () => {
+    const trackers = blacklistText
+      .split(/\r?\n|,/g)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    setSavingBlacklist(true);
+    try {
+      await saveBlacklist({ data: { trackers } });
+      await refetchEffective();
+      message.success('Tracker 黑名单已保存');
+    } catch (err) {
+      message.error((err as Error).message || '保存黑名单失败');
+    } finally {
+      setSavingBlacklist(false);
+    }
+  }, [blacklistText, message, refetchEffective, saveBlacklist]);
 
   const sources = useMemo(
     () => sourcesResult.data?.sources ?? [],
@@ -309,6 +377,36 @@ export const TrackersPage: React.FC = () => {
             })
           )}
         </List>
+        <DetailSection>
+          <SectionTitle>
+            有效 Tracker（{effectiveResult.data?.trackers.length ?? 0}）
+          </SectionTitle>
+          <Chips>
+            {(effectiveResult.data?.trackers ?? []).slice(0, 120).map((tracker) => (
+              <Chip key={tracker}>{tracker}</Chip>
+            ))}
+            {(effectiveResult.data?.trackers.length ?? 0) === 0 ? (
+              <span>暂无生效 Tracker，请先同步</span>
+            ) : null}
+          </Chips>
+          <SectionTitle>黑名单 Tracker</SectionTitle>
+          <DownloaderTextarea
+            rows={4}
+            value={blacklistText}
+            placeholder="每行一个 Tracker URL，保存后立即生效"
+            onChange={(event) => setBlacklistText(event.target.value)}
+          />
+          <div>
+            <DownloaderButton
+              size="sm"
+              variant="outline"
+              loading={savingBlacklist}
+              onClick={handleSaveBlacklist}
+            >
+              保存黑名单
+            </DownloaderButton>
+          </div>
+        </DetailSection>
       </Content>
     </PanelShell>
   );

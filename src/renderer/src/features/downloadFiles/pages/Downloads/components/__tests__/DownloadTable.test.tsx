@@ -23,6 +23,7 @@ const createTask = (): DownloadTaskView => ({
   finishedAt: 0,
   errorMessage: '',
   isBitTorrent: false,
+  uris: ['https://example.com/demo.zip'],
   isSeeding: false,
 });
 

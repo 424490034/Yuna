@@ -166,6 +166,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <Value>{status?.numSeeders ?? '—'}</Value>
               </Field>
               <Field>
+                <Label>分享率</Label>
+                <Value>
+                  {Number(status?.completedLength ?? 0) > 0
+                    ? (
+                        Number(status?.uploadLength ?? 0) /
+                        Number(status?.completedLength ?? 1)
+                      ).toFixed(2)
+                    : '—'}
+                </Value>
+              </Field>
+              <Field>
                 <Label>分片</Label>
                 <Value>
                   {status?.numPieces
@@ -189,6 +200,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <Label>GID</Label>
             <Value title={task.id}>{task.id.slice(0, 12)}</Value>
           </Field>
+          {status?.infoHash ? (
+            <Field>
+              <Label>Info Hash</Label>
+              <Value title={status.infoHash}>
+                {status.infoHash.slice(0, 12)}
+              </Value>
+            </Field>
+          ) : null}
           <Field>
             <Label>保存目录</Label>
             <Value title={task.dir}>{task.dir || '—'}</Value>

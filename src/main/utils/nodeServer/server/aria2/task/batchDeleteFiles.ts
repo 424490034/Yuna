@@ -1,9 +1,23 @@
 import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve, dirname } from 'node:path';
+import { shell } from 'electron';
 import type { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
 import { Aria2Monitor } from '../../../../aria2/monitor/Aria2Monitor';
+
+/** 文件删除方式 */
+type FileDeletionMode = 'trash' | 'permanent';
+
+/** 文件删除结果 */
+interface FileDeleteResult {
+  /** 已删除文件数 */
+  deleted: number;
+  /** 删除失败文件数 */
+  failed: number;
+  /** 首个失败原因 */
+  error: string;
+}
 
 /**
  * 批量删除任务与文件请求参数
@@ -61,31 +75,48 @@ const isInsideDirectory = (target: string, root: string) => {
  * 删除任务对应的本地文件
  * @param dir 任务目录
  * @param filePaths 文件路径列表
- * @returns 删除数量
+ * @param mode 删除方式
+ * @returns 删除结果
  */
-const deleteTaskFiles = (dir: string, filePaths: string[]) => {
+const deleteTaskFiles = async (
+  dir: string,
+  filePaths: string[],
+  mode: FileDeletionMode,
+): Promise<FileDeleteResult> => {
   if (!dir || !isAbsolute(dir)) {
     throw new Error('任务目录无效，已跳过文件删除');
   }
 
   const root = resolve(dir);
-  let deleted = 0;
+  const result: FileDeleteResult = { deleted: 0, failed: 0, error: '' };
 
-  filePaths.forEach((filePath) => {
+  for (const filePath of filePaths) {
     const target = isAbsolute(filePath) ? filePath : resolve(root, filePath);
     if (!isInsideDirectory(target, root)) {
-      return;
+      continue;
     }
     if (!existsSync(target)) {
-      return;
+      continue;
     }
 
     const stats = lstatSync(target);
     if (stats.isDirectory()) {
-      return;
+      continue;
     }
-    rmSync(target, { force: true });
-    deleted += 1;
+
+    try {
+      if (mode === 'trash') {
+        // 优先移入系统回收站，避免误删无法恢复
+        await shell.trashItem(target);
+      } else {
+        rmSync(target, { force: true });
+      }
+      result.deleted += 1;
+    } catch (err) {
+      result.failed += 1;
+      result.error ||= (err as Error).message;
+      continue;
+    }
 
     // 清理空目录，避免残留种子目录结构
     let parent = dirname(target);
@@ -97,9 +128,44 @@ const deleteTaskFiles = (dir: string, filePaths: string[]) => {
       }
       parent = dirname(parent);
     }
-  });
+  }
 
-  return deleted;
+  return result;
+};
+
+/**
+ * 从引擎移除任务记录
+ * 已结束任务删除结果记录，进行中任务先停止再删除记录
+ * @param gid 任务标识
+ * @param status 任务状态
+ */
+const removeTaskFromEngine = async (
+  client: NonNullable<typeof Aria2Application.engineClient>,
+  gid: string,
+  status: string,
+) => {
+  const finished =
+    status === 'complete' || status === 'error' || status === 'removed';
+  const primary = finished
+    ? () => client.removeTaskResult(gid)
+    : () => client.removeTask({ gid });
+  const fallback = finished
+    ? () => client.removeTask({ gid })
+    : () => client.removeTaskResult(gid);
+
+  try {
+    await primary();
+  } catch (primaryError) {
+    try {
+      await fallback();
+    } catch (fallbackError) {
+      const primaryMessage = (primaryError as Error).message;
+      const fallbackMessage = (fallbackError as Error).message;
+      throw new Error(
+        `移除任务失败：${primaryMessage || fallbackMessage || '未知错误'}`,
+      );
+    }
+  }
 };
 
 /**
@@ -121,7 +187,16 @@ export default async function batchDeleteFiles({
     throw new Error('Aria2引擎客户端未初始化');
   }
 
-  aria2Logger.info('[Aria2-Server] 批量删除任务:', { gids, deleteFiles });
+  const deletionMode = Aria2Application.configManager?.getUserConfig(
+    'file-deletion-mode',
+    'trash',
+  ) as FileDeletionMode;
+
+  aria2Logger.info('[Aria2-Server] 批量删除任务:', {
+    gids,
+    deleteFiles,
+    deletionMode,
+  });
 
   const results: BatchDeleteFilesResponse['results'] = [];
   let deletedFileCount = 0;
@@ -130,17 +205,17 @@ export default async function batchDeleteFiles({
     try {
       let deletedFiles = 0;
       let dir = '';
-      let status = '';
       let filePaths: string[] = [];
 
-      // 先读取任务信息和文件路径，再释放任务，避免记录移除后无法获取路径
+      // 读取任务状态与文件路径，移除记录后无法再获取
+      const task = (await client.fetchTaskItem({
+        gid,
+        keys: ['dir', 'status'],
+      })) as { dir?: string; status?: string } | undefined;
+      dir = task?.dir ?? '';
+      const status = task?.status ?? '';
+
       if (deleteFiles) {
-        const task = (await client.fetchTaskItem({
-          gid,
-          keys: ['dir', 'status'],
-        })) as { dir?: string; status?: string } | undefined;
-        dir = task?.dir ?? '';
-        status = task?.status ?? '';
         const files = (await client.getTaskFiles({ gid })) as Array<{
           path?: string;
         }>;
@@ -149,23 +224,26 @@ export default async function batchDeleteFiles({
           .filter((file) => file.length > 0);
       }
 
-      // 先让引擎释放文件句柄，再删除本地文件
-      try {
-        if (status === 'active' || status === 'waiting' || status === 'paused') {
-          await client.removeTask({ gid });
-        } else {
-          await client.removeTaskResult(gid);
-        }
-      } catch {
-        try {
-          await client.removeTask({ gid });
-        } catch {
-          await client.removeTaskResult(gid);
-        }
-      }
+      // 必须先确认引擎移除成功，再删除本地文件
+      await removeTaskFromEngine(client, gid, status);
 
       if (deleteFiles && dir) {
-        deletedFiles = deleteTaskFiles(dir, filePaths);
+        const fileResult = await deleteTaskFiles(
+          dir,
+          filePaths,
+          deletionMode === 'permanent' ? 'permanent' : 'trash',
+        );
+        deletedFiles = fileResult.deleted;
+        deletedFileCount += deletedFiles;
+        if (fileResult.failed > 0) {
+          results.push({
+            gid,
+            success: false,
+            deletedFiles,
+            error: `任务已移除，但 ${fileResult.failed} 个文件删除失败：${fileResult.error}`,
+          });
+          continue;
+        }
       }
 
       // 清理已停止记录，避免列表残留 removed 项
@@ -175,7 +253,6 @@ export default async function batchDeleteFiles({
         // 记录可能已被移除，忽略
       }
 
-      deletedFileCount += deletedFiles;
       results.push({ gid, success: true, deletedFiles, error: '' });
     } catch (err) {
       results.push({

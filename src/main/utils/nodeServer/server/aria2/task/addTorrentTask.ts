@@ -8,7 +8,7 @@ import { aria2Logger } from '../../../../logger';
 export interface AddTorrentTaskRequest {
   torrent: string; // Base64编码的种子文件内容或磁力链接
   uris?: string[];
-  options?: Record<string, string>;
+  options?: Record<string, string | string[]>;
 }
 
 type AddTorrentTaskProps = LogicFuncProps<AddTorrentTaskRequest, string[]>;

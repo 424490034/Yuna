@@ -40,6 +40,10 @@ export default class Engine {
   systemConfig: SystemConfig;
   /** 用户配置 */
   userConfig: UserConfig;
+  /** 非主动停止时的退出回调 */
+  onUnexpectedExit?: () => void;
+  /** 是否正在主动停止 */
+  private stopping = false;
 
   /**
    * 构造函数
@@ -65,6 +69,7 @@ export default class Engine {
     if (this.instance) {
       return;
     }
+    this.stopping = false;
 
     // 获取引擎二进制文件路径和启动参数
     const binPath = this.getEngineBinPath();
@@ -72,7 +77,7 @@ export default class Engine {
 
     // 创建Aria2子进程
     this.instance = spawn(binPath, args, {
-      windowsHide: false, // Windows下不隐藏窗口
+      windowsHide: true, // 避免 Windows 下弹出控制台窗口
       stdio: is.dev() ? 'pipe' : 'ignore', // 开发环境下管道输出，生产环境忽略
     });
 
@@ -83,7 +88,7 @@ export default class Engine {
     }
 
     // 监听进程关闭事件，清理PID文件
-    this.instance.once('close', () => {
+    this.instance.once('close', (code, signal) => {
       try {
         unlink(pidPath, (err) => {
           if (err) {
@@ -97,20 +102,24 @@ export default class Engine {
           `[Yuna-Aria2] Unlink engine process pid file failed: ${err}`,
         );
       }
+      // 非主动停止时通知上层恢复
+      if (!this.stopping) {
+        aria2Logger.warn('[Yuna-Aria2] engine exited unexpectedly:', {
+          code,
+          signal,
+        });
+        this.onUnexpectedExit?.();
+      }
     });
 
     // 开发环境下监听进程输出
     if (is.dev()) {
       this.instance.stdout?.on('data', (data) => {
-        if (is.production()) {
-          aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
-        }
+        aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
       });
 
       this.instance.stderr?.on('data', (data) => {
-        if (is.production()) {
-          aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
-        }
+        aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
       });
     }
   }
@@ -121,6 +130,7 @@ export default class Engine {
    */
   stop() {
     aria2Logger.info('[Yuna-Aria2] engine.stop.instance');
+    this.stopping = true;
     if (this.instance) {
       this.instance.kill(); // 终止子进程
       this.instance = null; // 清理实例引用
@@ -180,8 +190,14 @@ export default class Engine {
     const sessionPath = getSessionPath();
     const sessionIsExist = existsSync(sessionPath);
 
-    // 基础启动参数：配置文件和会话保存路径
-    let result = [`--conf-path=${confPath}`, `--save-session=${sessionPath}`];
+    // 基础启动参数：配置、会话与进程生命周期
+    let result = [
+      `--conf-path=${confPath}`,
+      `--save-session=${sessionPath}`,
+      `--stop-with-process=${process.pid}`,
+      '--rpc-max-request-size=50M',
+      '--force-save=true',
+    ];
 
     // 如果会话文件存在，添加输入文件参数以恢复之前的下载任务
     if (sessionIsExist) {

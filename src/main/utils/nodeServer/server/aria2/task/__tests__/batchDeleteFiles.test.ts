@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, rmSync } from 'node:fs';
+import { shell } from 'electron';
 import { Aria2Application } from '../../../../../aria2/Aria2Application';
 import batchDeleteFiles from '../batchDeleteFiles';
 
@@ -8,6 +9,12 @@ jest.mock('node:fs', () => ({
   rmSync: jest.fn(),
 }));
 
+jest.mock('electron', () => ({
+  shell: {
+    trashItem: jest.fn(),
+  },
+}));
+
 jest.mock('../../../../../aria2/Aria2Application', () => ({
   Aria2Application: {
     engineClient: {
@@ -15,6 +22,9 @@ jest.mock('../../../../../aria2/Aria2Application', () => ({
       getTaskFiles: jest.fn(),
       removeTask: jest.fn(),
       removeTaskResult: jest.fn(),
+    },
+    configManager: {
+      getUserConfig: jest.fn(),
     },
   },
 }));
@@ -55,10 +65,33 @@ describe('batchDeleteFiles', () => {
     ]);
     (client.removeTask as jest.Mock).mockResolvedValue('OK');
     (client.removeTaskResult as jest.Mock).mockResolvedValue('OK');
+    (shell.trashItem as jest.Mock).mockResolvedValue(undefined);
+    const userConfigMock = Aria2Application.configManager
+      ?.getUserConfig as unknown as jest.Mock;
+    userConfigMock.mockImplementation(
+      (key: string, fallback: unknown) =>
+        key === 'file-deletion-mode' ? 'trash' : fallback,
+    );
   });
 
-  it('仅删除任务目录内的文件并移除任务', async () => {
+  it('默认移入回收站且仅处理任务目录内文件', async () => {
     const result = await batchDeleteFiles(request);
+
+    expect(shell.trashItem).toHaveBeenCalledWith('C:\\downloads\\ok.bin');
+    expect(shell.trashItem).not.toHaveBeenCalledWith('C:\\Windows\\evil.bin');
+    expect(result.successCount).toBe(1);
+    expect(result.deletedFileCount).toBe(1);
+  });
+
+  it('永久删除模式直接删除文件', async () => {
+    const userConfigMock = Aria2Application.configManager
+      ?.getUserConfig as unknown as jest.Mock;
+    userConfigMock.mockImplementation(
+      (key: string, fallback: unknown) =>
+        key === 'file-deletion-mode' ? 'permanent' : fallback,
+    );
+
+    await batchDeleteFiles(request);
 
     expect(rmSync).toHaveBeenCalledWith('C:\\downloads\\ok.bin', {
       force: true,
@@ -66,8 +99,43 @@ describe('batchDeleteFiles', () => {
     expect(rmSync).not.toHaveBeenCalledWith('C:\\Windows\\evil.bin', {
       force: true,
     });
-    expect(result.successCount).toBe(1);
-    expect(result.deletedFileCount).toBe(1);
+    expect(shell.trashItem).not.toHaveBeenCalled();
+  });
+
+  it('移除任务失败时不删除本地文件', async () => {
+    const client = Aria2Application.engineClient as NonNullable<
+      typeof Aria2Application.engineClient
+    >;
+    (client.removeTaskResult as jest.Mock).mockRejectedValue(
+      new Error('remove result failed'),
+    );
+    (client.removeTask as jest.Mock).mockRejectedValue(
+      new Error('remove task failed'),
+    );
+
+    const result = await batchDeleteFiles(request);
+
+    expect(result.successCount).toBe(0);
+    expect(result.results[0].error).toContain('移除任务失败');
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    expect(rmSync).not.toHaveBeenCalledWith('C:\\downloads\\ok.bin', {
+      force: true,
+    });
+  });
+
+  it('进行中任务先移除任务再删除文件', async () => {
+    const client = Aria2Application.engineClient as NonNullable<
+      typeof Aria2Application.engineClient
+    >;
+    (client.fetchTaskItem as jest.Mock).mockResolvedValue({
+      dir: 'C:\\downloads',
+      status: 'active',
+    });
+
+    await batchDeleteFiles(request);
+
+    expect(client.removeTask).toHaveBeenCalledWith({ gid: 'gid-1' });
+    expect(shell.trashItem).toHaveBeenCalledWith('C:\\downloads\\ok.bin');
   });
 
   it('引擎不可用时抛出错误', async () => {

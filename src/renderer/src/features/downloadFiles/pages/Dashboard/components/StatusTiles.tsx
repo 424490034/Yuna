@@ -2,8 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Activity, Gauge, RefreshCw, Router } from 'lucide-react';
 import { useLoadConfig } from '../../../../../apis/aria2/app';
-import { useChangeGlobalOptions } from '../../../../../apis/aria2/config';
+import {
+  useChangeGlobalOptions,
+  useRestartEngine,
+} from '../../../../../apis/aria2/config';
+import { useMessage } from '../../../../../hooks/useMessage';
 import { useRefreshNatMapping } from '../../../../../apis/aria2/tracker';
+import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
+import { formatSpeed } from '../../Downloads/utils';
+import { parseConfigNumber } from '../../Settings/utils';
 import type { Aria2NatStatus } from '../../../../../../../main/utils/aria2/types/monitor';
 import { DownloaderTheme } from '../../../styles/tokens';
 import { DashboardTile, TileCaption, TileMetric } from './DashboardTile';
@@ -104,6 +111,15 @@ const Modes = styled.div`
   padding-top: 12px;
 `;
 
+/** 文本链接按钮 */
+const LinkButton = styled.button`
+  border: none;
+  background: transparent;
+  color: var(--dl-focus-ring);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  cursor: pointer;
+`;
+
 /** 模式按钮 */
 const ModeButton = styled.button<{ $active: boolean }>`
   display: flex;
@@ -140,12 +156,40 @@ export interface EngineTileProps {
  */
 export const EngineTile: React.FC<EngineTileProps> = ({ engine }: EngineTileProps) => {
   const [config] = useLoadConfig();
+  const [, restartEngine] = useRestartEngine();
+  const [restarting, setRestarting] = useState(false);
+  const message = useMessage();
   const tone = engine.online ? 'ok' : engine.reason ? 'bad' : 'idle';
+
+  // 重启引擎
+  const handleRestart = useCallback(async () => {
+    setRestarting(true);
+    try {
+      await restartEngine({ data: null });
+      message.success('下载引擎已重启');
+    } catch (err) {
+      message.error((err as Error).message || '引擎重启失败');
+    } finally {
+      setRestarting(false);
+    }
+  }, [message, restartEngine]);
 
   return (
     <DashboardTile
       label="引擎"
-      action={<Dot $tone={tone} />}
+      action={
+        <>
+          <Dot $tone={tone} />
+          <IconButton
+            type="button"
+            aria-label="重启下载引擎"
+            disabled={restarting}
+            onClick={handleRestart}
+          >
+            <RefreshCw />
+          </IconButton>
+        </>
+      }
     >
       <Row>
         <TileMetric>
@@ -175,8 +219,10 @@ export const EngineTile: React.FC<EngineTileProps> = ({ engine }: EngineTileProp
 
 /** 限速磁贴属性 */
 export interface SpeedLimitTileProps {
-  /** 是否启用低速模式 */
+  /** 是否启用限速模式 */
   limited: boolean;
+  /** 当前全局下载限速 */
+  limit: number;
   /** 切换限速 */
   onToggle: (limited: boolean) => void;
 }
@@ -188,8 +234,11 @@ export interface SpeedLimitTileProps {
  */
 export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
   limited,
+  limit,
   onToggle,
 }: SpeedLimitTileProps) => {
+  const { navigate } = useDownloadCenterNav();
+
   return (
     <DashboardTile label="限速">
       <Modes>
@@ -211,7 +260,12 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
         </ModeButton>
       </Modes>
       <Row>
-        <TileCaption>{limited ? '限速已开启' : '不限速'}</TileCaption>
+        <TileCaption>
+          {limited ? `生效 ${formatSpeed(limit)}` : '不限速'}
+        </TileCaption>
+        <LinkButton type="button" onClick={() => navigate('settings')}>
+          设置
+        </LinkButton>
       </Row>
     </DashboardTile>
   );
@@ -285,6 +339,11 @@ export const NatTile: React.FC<NatTileProps> = ({ nat }: NatTileProps) => {
         </Metric>
       </Metrics>
       {nat?.lastError ? <TileCaption>{nat.lastError}</TileCaption> : null}
+      {nat?.lastAttemptAt ? (
+        <TileCaption>
+          上次检查 {new Date(nat.lastAttemptAt).toLocaleTimeString()}
+        </TileCaption>
+      ) : null}
     </DashboardTile>
   );
 };
@@ -301,8 +360,10 @@ export const useSpeedLimit = () => {
 
   // 根据当前配置初始化限速状态
   useEffect(() => {
-    const limit = Number(configResult.data?.maxOverallDownloadLimit ?? 0);
-    setLimited(limit > 0);
+    const limit = parseConfigNumber(
+      configResult.data?.maxOverallDownloadLimit,
+    );
+    setLimited(Number(limit) > 0);
   }, [configResult.data?.maxOverallDownloadLimit]);
 
   // 切换限速

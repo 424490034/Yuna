@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
 import { DownloaderTheme } from '../../../styles/tokens';
@@ -43,6 +43,25 @@ const RatioSegment = styled.div<{ $width: number; $up?: boolean }>`
   border-radius: 4px;
   background: ${(props) =>
     props.$up ? 'hsl(var(--dl-chart-2))' : 'hsl(var(--dl-chart-1))'};
+`;
+
+/** 统计范围切换 */
+const RangeRow = styled.div`
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+`;
+
+/** 范围按钮 */
+const RangeButton = styled.button<{ $active: boolean }>`
+  border: 1px solid var(--dl-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: ${(props) => (props.$active ? 'var(--dl-accent)' : 'transparent')};
+  color: ${(props) =>
+    props.$active ? 'var(--dl-foreground)' : 'var(--dl-muted-foreground)'};
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  cursor: pointer;
 `;
 
 /** 双列指标 */
@@ -169,17 +188,35 @@ export interface TransferTileProps {
 export const TransferTile: React.FC<TransferTileProps> = ({
   transfer,
 }: TransferTileProps) => {
-  const today = transfer?.today;
-  const down = Number(today?.downloadBytes ?? 0);
-  const up = Number(today?.uploadBytes ?? 0);
+  // 统计范围
+  const [range, setRange] = useState<'today' | 'allTime'>('today');
+  // 当前范围数据
+  const current =
+    range === 'today' ? transfer?.today : transfer?.allTime;
+  const down = Number(current?.downloadBytes ?? 0);
+  const up = Number(current?.uploadBytes ?? 0);
   const total = down + up;
   const upPercent = total > 0 ? (up / total) * 100 : 0;
 
   return (
-    <DashboardTile label="今日传输">
-      <TileMetric>
-        {formatBytes(total, 2)}
-      </TileMetric>
+    <DashboardTile label={range === 'today' ? '今日传输' : '累计传输'}>
+      <TileMetric>{formatBytes(total, 2)}</TileMetric>
+      <RangeRow>
+        <RangeButton
+          type="button"
+          $active={range === 'today'}
+          onClick={() => setRange('today')}
+        >
+          今日
+        </RangeButton>
+        <RangeButton
+          type="button"
+          $active={range === 'allTime'}
+          onClick={() => setRange('allTime')}
+        >
+          全部
+        </RangeButton>
+      </RangeRow>
       <RatioBar>
         <RatioSegment $width={100 - upPercent} />
         <RatioSegment $width={upPercent} $up />
@@ -195,7 +232,8 @@ export const TransferTile: React.FC<TransferTileProps> = ({
         </MetricBlock>
       </TwoCols>
       <TileCaption>
-        全部累计 {formatBytes(Number(transfer?.allTime.downloadBytes ?? 0))}
+        今日 {formatBytes(Number(transfer?.today?.downloadBytes ?? 0))} ·
+        全部 {formatBytes(Number(transfer?.allTime?.downloadBytes ?? 0))}
       </TileCaption>
     </DashboardTile>
   );
@@ -223,6 +261,7 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
     (task) => task.status === 'waiting' || task.status === 'paused',
   ).length;
   const seeding = tasks.filter((task) => task.isSeeding).length;
+  const failed = tasks.filter((task) => task.status === 'error').length;
 
   return (
     <DashboardTile label="活跃任务">
@@ -237,7 +276,9 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
           <BigValue>{waiting}</BigValue>
         </MetricBlock>
       </TwoCols>
-      <TileCaption>做种中 {seeding}</TileCaption>
+      <TileCaption>
+        做种中 {seeding} · 失败 {failed}
+      </TileCaption>
     </DashboardTile>
   );
 };
@@ -254,27 +295,42 @@ export interface TasksTileProps {
  * @returns 任务磁贴
  */
 export const TasksTile: React.FC<TasksTileProps> = ({ tasks }: TasksTileProps) => {
-  const { navigate, setFilter } = useDownloadCenterNav();
+  const { navigate, setFilter, setFocusTaskId, openAddTask } =
+    useDownloadCenterNav();
   const topTasks = useMemo(() => tasks.slice(0, 4), [tasks]);
 
-  // 打开任务
-  const handleOpen = useCallback(() => {
+  // 打开全部任务
+  const handleOpenAll = useCallback(() => {
     setFilter('active');
     navigate('downloads');
   }, [navigate, setFilter]);
+
+  // 打开指定任务
+  const handleOpenTask = useCallback(
+    (taskId: string) => {
+      setFilter('all');
+      setFocusTaskId(taskId);
+      navigate('downloads');
+    },
+    [navigate, setFilter, setFocusTaskId],
+  );
 
   return (
     <DashboardTile
       label="任务"
       action={
-        <button type="button" onClick={handleOpen}>
+        <button type="button" onClick={handleOpenAll}>
           查看全部
         </button>
       }
     >
       <TaskList>
         {topTasks.map((task) => (
-          <TaskRow key={task.id} type="button" onClick={handleOpen}>
+          <TaskRow
+            key={task.id}
+            type="button"
+            onClick={() => handleOpenTask(task.id)}
+          >
             <TaskName>{task.name}</TaskName>
             <TaskMeta>
               <StatusPill $tone={task.tone} $compact>
@@ -284,7 +340,13 @@ export const TasksTile: React.FC<TasksTileProps> = ({ tasks }: TasksTileProps) =
           </TaskRow>
         ))}
         {topTasks.length === 0 ? (
-          <TileCaption>暂无活跃任务</TileCaption>
+          <>
+            <TileCaption>暂无活跃任务</TileCaption>
+            <TaskRow type="button" onClick={openAddTask}>
+              <TaskName>新建任务</TaskName>
+              <TaskMeta>+</TaskMeta>
+            </TaskRow>
+          </>
         ) : null}
       </TaskList>
     </DashboardTile>

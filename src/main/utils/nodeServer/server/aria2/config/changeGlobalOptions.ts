@@ -16,6 +16,22 @@ type ChangeGlobalOptionsProps = LogicFuncProps<
   string
 >;
 
+/** 敏感配置键 */
+const SENSITIVE_KEY = /(passwd|password|secret|token|cookie|header)/i;
+
+/**
+ * 日志脱敏
+ * @param options 配置对象
+ * @returns 脱敏后的配置
+ */
+const redactOptions = (options: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(options).map(([key, value]) => [
+      key,
+      SENSITIVE_KEY.test(key) ? '***' : value,
+    ]),
+  );
+
 /**
  * 更改全局配置选项
  * 更改Aria2引擎的全局配置选项
@@ -26,7 +42,23 @@ export default async function changeGlobalOptions({
   responseBody: _responseBody,
 }: ChangeGlobalOptionsProps): Promise<string> {
   const { options } = requestBody.body;
-  aria2Logger.info('[Aria2-Server] 更改全局配置选项:', options);
+  // 安全相关配置只允许启动时修复，禁止运行时通过接口改写
+  const blockedKeys = Object.keys(options).filter((key) =>
+    [
+      'rpc-secret',
+      'rpc-listen-all',
+      'rpc-allow-origin-all',
+      'rpc-listen-port',
+      'check-certificate',
+    ].includes(key),
+  );
+  if (blockedKeys.length > 0) {
+    throw new Error(`安全相关配置不允许运行时修改：${blockedKeys.join(', ')}`);
+  }
+  aria2Logger.info(
+    '[Aria2-Server] 更改全局配置选项:',
+    redactOptions(options),
+  );
 
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');

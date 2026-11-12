@@ -43,8 +43,14 @@ export type DownloadRowAction =
   | 'remove'
   | 'open-folder'
   | 'copy-link'
+  | 'copy-path'
+  | 'copy-error'
   | 'details'
-  | 'remove-files';
+  | 'remove-files'
+  | 'move-top'
+  | 'move-up'
+  | 'move-down'
+  | 'move-bottom';
 
 /** 行属性 */
 export interface DownloadRowProps {
@@ -67,7 +73,12 @@ export interface DownloadRowProps {
 }
 
 /** 行根元素 */
-const Row = styled.div<{ $template: string; $selected: boolean; $focused: boolean }>`
+const Row = styled.div<{
+  $template: string;
+  $selected: boolean;
+  $focused: boolean;
+  $pending: boolean;
+}>`
   display: grid;
   grid-template-columns: ${(props) => props.$template};
   align-items: center;
@@ -78,6 +89,8 @@ const Row = styled.div<{ $template: string; $selected: boolean; $focused: boolea
   cursor: default;
   user-select: none;
   outline: none;
+  opacity: ${(props) => (props.$pending ? 0.6 : 1)};
+  pointer-events: ${(props) => (props.$pending ? 'none' : 'auto')};
   background: ${(props) =>
     props.$selected ? 'var(--dl-selection)' : 'transparent'};
   box-shadow: ${(props) =>
@@ -170,12 +183,25 @@ const buildMenuItems = (task: DownloadTaskView): MenuProps['items'] => {
   if (task.status === 'paused' || task.status === 'waiting') {
     items.push({ key: 'resume', label: '继续' });
   }
-  if (task.status === 'error') {
+  if (task.status === 'error' && !task.isBitTorrent) {
     items.push({ key: 'retry', label: '重试' });
+  }
+  if (task.status === 'waiting' || task.status === 'paused') {
+    items.push(
+      { key: 'move-top', label: '移到队首' },
+      { key: 'move-up', label: '上移一位' },
+      { key: 'move-down', label: '下移一位' },
+      { key: 'move-bottom', label: '移到队尾' },
+      { type: 'divider' },
+    );
   }
   items.push(
     { key: 'open-folder', label: '打开文件夹' },
     { key: 'copy-link', label: '复制链接' },
+    { key: 'copy-path', label: '复制文件路径' },
+    ...(task.errorMessage
+      ? [{ key: 'copy-error', label: '复制错误信息' }]
+      : []),
     { key: 'details', label: '查看详情' },
     { type: 'divider' },
     { key: 'remove', label: '移除任务', danger: true },
@@ -228,6 +254,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           $template={buildGridTemplate(columns)}
           $selected={selected}
           $focused={focused}
+          $pending={pending}
           onClick={onClick}
           data-pending={pending}
         >

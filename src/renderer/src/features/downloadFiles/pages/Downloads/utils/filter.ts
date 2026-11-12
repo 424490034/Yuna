@@ -3,7 +3,9 @@ import type {
   DownloadFilterKey,
   DownloadSortColumn,
   DownloadSortDirection,
+  DownloadTaskType,
   DownloadTaskView,
+  DownloadTypeFilter,
 } from '../types';
 
 /** 过滤条件 */
@@ -12,6 +14,8 @@ interface FilterOptions {
   tasks: DownloadTaskView[];
   /** 筛选键 */
   filter: DownloadFilterKey;
+  /** 类型筛选 */
+  typeFilter?: DownloadTypeFilter;
   /** 搜索词 */
   search: string;
   /** 排序列 */
@@ -87,6 +91,7 @@ export const filterAndSortTasks = (options: FilterOptions) => {
   const {
     tasks,
     filter,
+    typeFilter = 'all',
     search,
     sortColumn,
     sortDirection,
@@ -97,12 +102,18 @@ export const filterAndSortTasks = (options: FilterOptions) => {
     if (!matchesFilter(task, filter)) {
       return false;
     }
+    if (typeFilter !== 'all' && task.type !== typeFilter) {
+      return false;
+    }
     if (!normalizedSearch) {
       return true;
     }
     return (
       task.name.toLowerCase().includes(normalizedSearch) ||
-      task.dir.toLowerCase().includes(normalizedSearch)
+      task.dir.toLowerCase().includes(normalizedSearch) ||
+      task.uris.some((uri) =>
+        uri.toLowerCase().includes(normalizedSearch),
+      )
     );
   });
 
@@ -132,6 +143,14 @@ export const filterAndSortTasks = (options: FilterOptions) => {
         .length,
       error: tasks.filter((task) => matchesFilter(task, 'error')).length,
     },
+    typeCounts: {
+      all: tasks.filter((task) => task.status !== 'removed').length,
+      http: tasks.filter((task) => task.type === 'http').length,
+      ftp: tasks.filter((task) => task.type === 'ftp').length,
+      bt: tasks.filter((task) => task.type === 'bt').length,
+      magnet: tasks.filter((task) => task.type === 'magnet').length,
+      metalink: tasks.filter((task) => task.type === 'metalink').length,
+    } satisfies Record<DownloadTaskType | 'all', number>,
   };
 };
 

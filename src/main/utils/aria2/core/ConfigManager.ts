@@ -126,24 +126,26 @@ export type UserConfig = {
   'enable-upnp': boolean;
   /** 引擎每个服务器的最大连接数 */
   'engine-max-connection-per-server': number;
+  /** 删除任务文件的方式 */
+  'file-deletion-mode': 'trash' | 'permanent';
   /** 收藏的目录列表 */
-  'favorite-directories': [];
+  'favorite-directories': string[];
   /** 隐藏应用菜单栏 */
   'hide-app-menu': boolean;
   /** 历史目录列表 */
-  'history-directories': [];
+  'history-directories': string[];
   /** 保持做种状态 */
   'keep-seeding': boolean;
   /** 保持窗口状态 */
   'keep-window-state': boolean;
   /** 上次检查更新的时间戳 */
-  'last-check-update-time': 0;
+  'last-check-update-time': number;
   /** 上次同步tracker的时间戳 */
-  'last-sync-tracker-time': 0;
+  'last-sync-tracker-time': number;
   /** 应用语言设置 */
   locale: string;
   /** 日志级别 */
-  'log-level': 'warn';
+  'log-level': string;
   /** 新任务时显示下载页面 */
   'new-task-show-downloading': boolean;
   /** 删除任务前不显示确认对话框 */
@@ -171,6 +173,8 @@ export type UserConfig = {
   'show-progress-bar': boolean;
   /** 任务通知 */
   'task-notification': boolean;
+  /** 通知徽标样式 */
+  'notification-badge-style': 'count' | 'dot' | 'hidden';
   /** 应用主题 */
   theme: string;
   /** tracker源地址列表 */
@@ -180,7 +184,7 @@ export type UserConfig = {
   /** 托盘显示速度计 */
   'tray-speedometer': boolean;
   /** 更新通道 */
-  'update-channel': 'latest';
+  'update-channel': string;
   /** 窗口状态信息 */
   'window-state': Record<string, unknown>;
 };
@@ -195,10 +199,13 @@ export default class ConfigManager {
   systemConfig: Store<SystemConfig>;
   /** 用户配置存储实例 */
   userConfig: Store<UserConfig>;
+  /** 用户配置默认值 */
+  userConfigDefaults: UserConfig;
 
   constructor() {
     this.systemConfig = {} as Store<SystemConfig>;
     this.userConfig = {} as Store<UserConfig>;
+    this.userConfigDefaults = {} as UserConfig;
 
     this.init();
   }
@@ -270,6 +277,54 @@ export default class ConfigManager {
    * 设置用户界面和行为相关的配置项
    */
   initUserConfig() {
+    // 用户配置默认值
+    const defaults: UserConfig = {
+      /* eslint-disable quote-props */
+      'auto-check-update': is.macOS(), // 自动检查更新(macOS默认开启)
+      'auto-detect-proxy': true, // 自动检测系统代理（默认开启）
+      'auto-hide-window': false, // 不自动隐藏窗口
+      'auto-sync-tracker': true, // 自动同步tracker列表
+      'enable-upnp': true, // 启用UPnP端口映射
+      'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
+      'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
+      'favorite-directories': [], // 收藏目录列表
+      'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
+      'history-directories': [], // 历史目录列表
+      'keep-seeding': false, // 不保持做种状态
+      'keep-window-state': false, // 不保持窗口状态
+      'last-check-update-time': 0, // 上次检查更新时间戳
+      'last-sync-tracker-time': 0, // 上次同步tracker时间戳
+      locale: app.getLocale(), // 应用语言(系统默认)
+      'log-level': 'warn', // 日志级别
+      'new-task-show-downloading': true, // 新任务时显示下载页面
+      'no-confirm-before-delete-task': false, // 删除任务前显示确认对话框
+      'open-at-login': false, // 不开机自启动
+      protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
+      proxy: {
+        enable: false, // 不启用代理
+        server: EMPTY_STRING, // 代理服务器地址
+        bypass: EMPTY_STRING, // 代理绕过地址列表
+        scope: PROXY_SCOPE_OPTIONS, // 代理作用域
+      },
+      'resume-all-when-app-launched': false, // 启动时不恢复所有任务
+      'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
+      'show-progress-bar': true, // 显示进度条
+      'task-notification': true, // 启用任务通知
+      'notification-badge-style': 'count', // 通知徽标显示计数
+      theme: APP_THEME.AUTO, // 自动主题
+      'tracker-source': [
+        NGOSANG_TRACKERS_BEST_IP_URL_CDN, // 主要tracker源（IP列表）
+        NGOSANG_TRACKERS_BEST_URL_CDN, // 备用tracker源
+        XIU2_TRACKERS_HTTP_URL_CDN, // HTTP-only（适合受限网络）
+        XIU2_TRACKERS_BEST_URL_CDN, // 其他高质量源
+      ],
+      'tray-theme': APP_THEME.AUTO, // 托盘图标自动主题
+      'tray-speedometer': is.macOS(), // 托盘速度计(macOS默认开启)
+      'update-channel': 'latest', // 最新更新通道
+      'window-state': {}, // 窗口状态信息
+      /* eslint-enable quote-props */
+    };
+    this.userConfigDefaults = defaults;
     // 创建用户配置存储实例，使用默认配置值
     this.userConfig = new Store<UserConfig>({
       name: 'yuan-user', // 配置文件名
@@ -282,50 +337,7 @@ export default class ConfigManager {
       //     enum: ['auto', 'light', 'dark']
       //   }
       // },
-      /* eslint-disable quote-props */
-      defaults: {
-        'auto-check-update': is.macOS(), // 自动检查更新(macOS默认开启)
-        'auto-detect-proxy': true, // 自动检测系统代理（默认开启）
-        'auto-hide-window': false, // 不自动隐藏窗口
-        'auto-sync-tracker': true, // 自动同步tracker列表
-        'enable-upnp': true, // 启用UPnP端口映射
-        'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
-        'favorite-directories': [], // 收藏目录列表
-        'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
-        'history-directories': [], // 历史目录列表
-        'keep-seeding': false, // 不保持做种状态
-        'keep-window-state': false, // 不保持窗口状态
-        'last-check-update-time': 0, // 上次检查更新时间戳
-        'last-sync-tracker-time': 0, // 上次同步tracker时间戳
-        locale: app.getLocale(), // 应用语言(系统默认)
-        'log-level': 'warn', // 日志级别
-        'new-task-show-downloading': true, // 新任务时显示下载页面
-        'no-confirm-before-delete-task': false, // 删除任务前显示确认对话框
-        'open-at-login': false, // 不开机自启动
-        protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
-        proxy: {
-          enable: false, // 不启用代理
-          server: EMPTY_STRING, // 代理服务器地址
-          bypass: EMPTY_STRING, // 代理绕过地址列表
-          scope: PROXY_SCOPE_OPTIONS, // 代理作用域
-        },
-        'resume-all-when-app-launched': false, // 启动时不恢复所有任务
-        'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
-        'show-progress-bar': true, // 显示进度条
-        'task-notification': true, // 启用任务通知
-        theme: APP_THEME.AUTO, // 自动主题
-        'tracker-source': [
-          NGOSANG_TRACKERS_BEST_IP_URL_CDN, // 主要tracker源（IP列表）
-          NGOSANG_TRACKERS_BEST_URL_CDN, // 备用tracker源
-          XIU2_TRACKERS_HTTP_URL_CDN, // HTTP-only（适合受限网络）
-          XIU2_TRACKERS_BEST_URL_CDN, // 其他高质量源
-        ],
-        'tray-theme': APP_THEME.AUTO, // 托盘图标自动主题
-        'tray-speedometer': is.macOS(), // 托盘速度计(macOS默认开启)
-        'update-channel': 'latest', // 最新更新通道
-        'window-state': {}, // 窗口状态信息
-      },
-      /* eslint-enable quote-props */
+      defaults,
     });
     // 修复和验证用户配置
     this.fixUserConfig();
@@ -400,6 +412,18 @@ export default class ConfigManager {
         XIU2_TRACKERS_BEST_URL_CDN,
       ]);
     }
+
+    // 修复非法文件删除方式，默认使用回收站
+    const deletionMode = this.getUserConfig('file-deletion-mode');
+    if (deletionMode !== 'trash' && deletionMode !== 'permanent') {
+      this.setUserConfig('file-deletion-mode', 'trash');
+    }
+
+    // 修复非法通知徽标样式
+    const badgeStyle = this.getUserConfig('notification-badge-style');
+    if (!['count', 'dot', 'hidden'].includes(String(badgeStyle))) {
+      this.setUserConfig('notification-badge-style', 'count');
+    }
   }
 
   /**
@@ -436,6 +460,17 @@ export default class ConfigManager {
    */
   getLocale() {
     return this.getUserConfig('locale') || app.getLocale();
+  }
+
+  /**
+   * 获取合并默认值后的用户配置
+   * @returns 完整用户配置
+   */
+  getUserConfigWithDefaults(): UserConfig {
+    return {
+      ...this.userConfigDefaults,
+      ...this.userConfig.store,
+    };
   }
 
   /**

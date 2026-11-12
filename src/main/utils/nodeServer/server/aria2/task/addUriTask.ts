@@ -8,7 +8,7 @@ import { aria2Logger } from '../../../../logger';
 export interface AddUriTaskRequest {
   uris: string[];
   outs?: string[];
-  options?: Record<string, string>;
+  options?: Record<string, string | string[]>;
 }
 
 type AddUriTaskProps = LogicFuncProps<AddUriTaskRequest, string[]>;
@@ -21,7 +21,12 @@ export default async function addUriTask({
   requestBody,
 }: AddUriTaskProps): Promise<string[]> {
   const { uris, outs, options } = requestBody.body;
-  aria2Logger.info('[Aria2-Server] 添加URI任务:', { uris, outs, options });
+  // 日志只记录数量，避免链接中的签名参数泄露
+  aria2Logger.info('[Aria2-Server] 添加URI任务:', {
+    uriCount: uris.length,
+    outCount: outs?.length ?? 0,
+    optionKeys: Object.keys(options ?? {}),
+  });
   
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');

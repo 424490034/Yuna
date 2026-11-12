@@ -67,9 +67,12 @@ import getTrackerSources from '../../server/aria2/tracker/getSources';
 import saveTrackerSources from '../../server/aria2/tracker/saveSources';
 import getTrackerState from '../../server/aria2/tracker/getState';
 import syncTrackers from '../../server/aria2/tracker/sync';
+import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
+import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
 import getNatStatus from '../../server/aria2/nat/getStatus';
 import refreshNatMapping from '../../server/aria2/nat/refresh';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
+import parseTorrent from '../../server/aria2/task/parseTorrent';
 
 /**
  * Aria2下载管理路由配置
@@ -403,6 +406,12 @@ export const aria2Router = {
   /** 立即同步Tracker */
   [NodeIPCServerUrl.Aria2SyncTrackers]: syncTrackers,
 
+  /** 获取有效 Tracker 与黑名单 */
+  [NodeIPCServerUrl.Aria2GetEffectiveTrackers]: getEffectiveTrackers,
+
+  /** 保存 Tracker 黑名单 */
+  [NodeIPCServerUrl.Aria2SaveTrackerBlacklist]: saveTrackerBlacklist,
+
   /** 获取NAT状态 */
   [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,
 
@@ -411,4 +420,7 @@ export const aria2Router = {
 
   /** 批量删除任务与文件 */
   [NodeIPCServerUrl.Aria2BatchDeleteFiles]: batchDeleteFiles,
+
+  /** 解析种子文件 */
+  [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
 };

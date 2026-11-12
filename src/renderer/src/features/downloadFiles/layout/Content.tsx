@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useResizeDetector } from 'react-resize-detector';
 import styled from 'styled-components';
 import { WinContentWrapper } from '../../../components/winContentWrapper';
 import { WindowWrapperConfigProvider } from '../../../providers/windowWrapperConfig';
 import { useDownloadCenterNav } from '../providers/useDownloadCenterNav';
+import { PageErrorBoundary } from '../components/Shell/PageErrorBoundary';
 import { DashboardPage } from '../pages/Dashboard';
 import { DownloadsPage } from '../pages/Downloads';
 import { TrackersPage } from '../pages/Trackers';
@@ -28,23 +29,31 @@ interface ContentProps {
 export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
   const { width, height, ref } = useResizeDetector();
   const { navKey } = useDownloadCenterNav();
+  // 已访问页面，切换时保留状态
+  const [visited, setVisited] = useState<Set<string>>(
+    () => new Set(['downloads']),
+  );
 
-  // 当前页面
-  const page = useMemo(() => {
-    switch (navKey) {
-      case 'dashboard':
-        return <DashboardPage />;
-      case 'trackers':
-        return <TrackersPage />;
-      case 'settings':
-        return <SettingsPage />;
-      case 'notifications':
-        return <NotificationsPage />;
-      case 'downloads':
-      default:
-        return <DownloadsPage />;
-    }
+  // 记录已访问页面
+  useEffect(() => {
+    setVisited((prev) => {
+      if (prev.has(navKey)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(navKey);
+      return next;
+    });
   }, [navKey]);
+
+  // 页面定义
+  const pages: Array<{ key: string; node: React.ReactNode }> = [
+    { key: 'dashboard', node: <DashboardPage /> },
+    { key: 'downloads', node: <DownloadsPage /> },
+    { key: 'trackers', node: <TrackersPage /> },
+    { key: 'settings', node: <SettingsPage /> },
+    { key: 'notifications', node: <NotificationsPage /> },
+  ];
 
   return (
     <Container>
@@ -55,12 +64,27 @@ export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
         className="windowScreen wnstore"
       >
         <WindowWrapperConfigProvider id={WrapperID} width={width} height={height}>
-          {page}
+          {pages.map((item) => (
+            <Pane key={item.key} $visible={navKey === item.key}>
+              <PageErrorBoundary>
+                {visited.has(item.key) ? item.node : null}
+              </PageErrorBoundary>
+            </Pane>
+          ))}
         </WindowWrapperConfigProvider>
       </Wrapper>
     </Container>
   );
 };
+
+/** 页面容器，隐藏但保留状态 */
+const Pane = styled.div<{ $visible: boolean }>`
+  display: ${(props) => (props.$visible ? 'flex' : 'none')};
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+`;
 
 /** 内容区根元素 */
 const Container = styled.div`

@@ -51,7 +51,7 @@ export default async function loadPreferences(
     delete system[key];
   });
   const user =
-    (Aria2Application.configManager?.getUserConfig() as Record<
+    (Aria2Application.configManager?.getUserConfigWithDefaults() as Record<
       string,
       unknown
     >) ?? {};

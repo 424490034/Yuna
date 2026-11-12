@@ -5,10 +5,13 @@ import { useRequest } from '../../hooks/useRequest';
 import type { GetTrackerSourcesResponse } from '../../../../main/utils/nodeServer/server/aria2/tracker/getSources';
 import type { SaveTrackerSourcesRequest } from '../../../../main/utils/nodeServer/server/aria2/tracker/saveSources';
 import type { Aria2TrackerSyncState } from '../../../../main/utils/aria2/types/monitor';
+import type { GetEffectiveTrackersResponse } from '../../../../main/utils/nodeServer/server/aria2/tracker/getEffective';
+import type { SaveTrackerBlacklistRequest } from '../../../../main/utils/nodeServer/server/aria2/tracker/saveBlacklist';
 import type { Aria2NatStatus } from '../../../../main/utils/aria2/types/monitor';
 
 export type { GetTrackerSourcesResponse, SaveTrackerSourcesRequest };
 export type { Aria2TrackerSyncState, Aria2NatStatus };
+export type { GetEffectiveTrackersResponse, SaveTrackerBlacklistRequest };
 
 /**
  * 获取Tracker源与同步状态
@@ -81,6 +84,24 @@ export const useRefreshNatMapping = () =>
       url: NodeIPCServerUrl.Aria2RefreshNatMapping,
       method: 'post',
       data: null,
+    },
+    { manual: true },
+  );
+
+/** 获取有效 Tracker 与黑名单 */
+export const useGetEffectiveTrackers = () =>
+  useRequest<GetEffectiveTrackersResponse, null>({
+    url: NodeIPCServerUrl.Aria2GetEffectiveTrackers,
+    method: 'post',
+  });
+
+/** 保存 Tracker 黑名单 */
+export const useSaveTrackerBlacklist = () =>
+  useRequest<GetEffectiveTrackersResponse, SaveTrackerBlacklistRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2SaveTrackerBlacklist,
+      method: 'post',
+      data: { trackers: [] },
     },
     { manual: true },
   );

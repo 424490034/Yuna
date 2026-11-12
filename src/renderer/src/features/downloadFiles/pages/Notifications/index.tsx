@@ -271,10 +271,12 @@ export const NotificationsPage: React.FC = () => {
     try {
       await markAllRead({ data: { all: true } });
       await refetchNotifications();
+    } catch (err) {
+      message.error((err as Error).message || '全部已读失败');
     } finally {
       setBusy(false);
     }
-  }, [markAllRead, refetchNotifications]);
+  }, [markAllRead, message, refetchNotifications]);
 
   // 清空
   const handleClear = useCallback(async () => {
@@ -283,6 +285,8 @@ export const NotificationsPage: React.FC = () => {
       await clearNotifications({ data: null });
       await refetchNotifications();
       message.success('通知已清空');
+    } catch (err) {
+      message.error((err as Error).message || '清空通知失败');
     } finally {
       setBusy(false);
     }
@@ -291,26 +295,37 @@ export const NotificationsPage: React.FC = () => {
   // 删除单条
   const handleRemove = useCallback(
     async (item: Aria2NotificationRecord) => {
-      await removeNotification({ data: { id: item.id } });
-      await refetchNotifications();
+      setBusy(true);
+      try {
+        await removeNotification({ data: { id: item.id } });
+        await refetchNotifications();
+      } catch (err) {
+        message.error((err as Error).message || '删除通知失败');
+      } finally {
+        setBusy(false);
+      }
     },
-    [refetchNotifications, removeNotification],
+    [message, refetchNotifications, removeNotification],
   );
 
   // 打开通知
   const handleOpen = useCallback(
     async (item: Aria2NotificationRecord) => {
-      if (!item.isRead) {
-        await markRead({ data: { id: item.id } });
-      }
-      if (item.gid) {
-        setFocusTaskId(item.gid);
-        navigate('downloads');
-      } else {
-        await refetchNotifications();
+      try {
+        if (!item.isRead) {
+          await markRead({ data: { id: item.id } });
+        }
+        if (item.gid) {
+          setFocusTaskId(item.gid);
+          navigate('downloads');
+        } else {
+          await refetchNotifications();
+        }
+      } catch (err) {
+        message.error((err as Error).message || '打开通知失败');
       }
     },
-    [markRead, navigate, refetchNotifications, setFocusTaskId],
+    [markRead, message, navigate, refetchNotifications, setFocusTaskId],
   );
 
   return (

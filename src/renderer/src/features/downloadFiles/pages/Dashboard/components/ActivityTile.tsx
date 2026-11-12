@@ -8,9 +8,10 @@ import { DashboardTile, TileCaption } from './DashboardTile';
 const Calendar = styled.div`
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 10px);
-  grid-auto-columns: 10px;
+  grid-template-columns: repeat(53, minmax(0, 1fr));
+  grid-template-rows: repeat(7, minmax(6px, 1fr));
   gap: 2px;
+  width: 100%;
   margin-top: 12px;
   direction: ltr;
   overflow: hidden;
@@ -18,6 +19,21 @@ const Calendar = styled.div`
 
 /** 日期单元 */
 const Cell = styled.span<{ $depth: number }>`
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 6px;
+  border-radius: 2px;
+  background: ${(props) => {
+    if (props.$depth <= 0) {
+      return 'var(--dl-muted)';
+    }
+    const alpha = [0.25, 0.45, 0.7, 1][Math.min(3, props.$depth - 1)];
+    return `hsl(var(--dl-chart-1) / ${alpha})`;
+  }};
+`;
+
+/** 图例单元 */
+const LegendCell = styled.span<{ $depth: number }>`
   width: 10px;
   height: 10px;
   border-radius: 2px;
@@ -99,11 +115,11 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
       </Calendar>
       <Legend>
         <TileCaption>共 {total} 次任务活动</TileCaption>
-        <Cell $depth={0} />
-        <Cell $depth={1} />
-        <Cell $depth={2} />
-        <Cell $depth={3} />
-        <Cell $depth={4} />
+        <LegendCell $depth={0} />
+        <LegendCell $depth={1} />
+        <LegendCell $depth={2} />
+        <LegendCell $depth={3} />
+        <LegendCell $depth={4} />
         <span>活跃度</span>
       </Legend>
     </DashboardTile>

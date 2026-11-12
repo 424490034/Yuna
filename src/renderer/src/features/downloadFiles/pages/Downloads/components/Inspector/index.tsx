@@ -33,6 +33,7 @@ import { PiecesTab } from './PiecesTab';
 import { PeersTab } from './PeersTab';
 import { TrackersTab } from './TrackersTab';
 import { ActivityTab } from './ActivityTab';
+import { MultiSelectionSummary } from './MultiSelectionSummary';
 
 /** 抽屉根元素 */
 const Root = styled.section<{ $height: number }>`
@@ -129,6 +130,8 @@ const ActionBar = styled.div`
 export interface InspectorProps {
   /** 当前任务 */
   task: DownloadTaskView | null;
+  /** 已选任务 */
+  selectedTasks?: DownloadTaskView[];
   /** 是否可见 */
   visible: boolean;
   /** 关闭 */
@@ -144,6 +147,7 @@ export interface InspectorProps {
  */
 export const Inspector: React.FC<InspectorProps> = ({
   task,
+  selectedTasks = [],
   visible,
   onClose,
   onAction,
@@ -219,16 +223,53 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   }, [openExplorer, task?.dir]);
 
-  if (!visible || !task) {
+  if (!visible) {
+    return null;
+  }
+
+  // 多选任务汇总
+  if (selectedTasks.length > 1) {
+    return (
+      <Root $height={resolvedHeight}>
+        <ResizeHandle
+          role="separator"
+          aria-label="调整详情高度"
+          onMouseDown={handleResizeStart}
+        />
+        <Head>
+          <TitleBlock>
+            <Name>已选择 {selectedTasks.length} 个任务</Name>
+            <PathText>多选汇总</PathText>
+          </TitleBlock>
+          <HeadRight>
+            <DownloaderButton
+              size="icon-sm"
+              variant="ghost"
+              aria-label="关闭详情"
+              onClick={onClose}
+            >
+              <ChevronDown />
+            </DownloaderButton>
+          </HeadRight>
+        </Head>
+        <Body>
+          <MultiSelectionSummary tasks={selectedTasks} />
+        </Body>
+      </Root>
+    );
+  }
+
+  if (!task) {
     return null;
   }
 
   const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
   const readOnly =
-    task.status === 'active' ||
+    !isBt ||
+    files.length <= 1 ||
     task.status === 'complete' ||
-    task.status === 'removed' ||
-    files.length <= 1;
+    task.status === 'error' ||
+    task.status === 'removed';
 
   const tabs = [
     { key: 'overview', label: '概览', icon: <Info /> },

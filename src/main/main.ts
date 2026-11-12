@@ -554,6 +554,7 @@ const createWindow = async () => {
     await flushQuickStartPending(mainWindow);
     // info 刷新缓存的 MCP 协议安装链接
     await flushPendingMcpUrls(mainWindow);
+    handleAria2ProtocolArgv((process as unknown as NodeJS.Process).argv);
     await handleQuickStartArgv(
       (process as unknown as NodeJS.Process).argv,
       mainWindow,
@@ -974,10 +975,8 @@ app.on('before-quit', async (event) => {
       log.error(`[shutdown] 销毁知识库存储出错: ${akErr}`);
     }
 
-    if (!isDevelopment) {
-      log.info('[shutdown] 优雅关闭 Aria2');
-      await Aria2Application.quit();
-    }
+    log.info('[shutdown] 关闭 Aria2');
+    await Aria2Application.quit();
 
     // info Edge 内核复位：释放仿真器/检查器等 wire 级资源，避免退出时拦截器残留
     try {
@@ -1104,6 +1103,28 @@ app
   })
   .catch(console.log);
 
+/**
+ * 处理命令行中的下载协议链接
+ * @param argv 启动参数
+ */
+const handleAria2ProtocolArgv = (argv: string[]) => {
+  const target = argv.find(
+    (arg) =>
+      /^(https?|ftp|magnet|thunder|mo|motrix):/i.test(arg) &&
+      !arg.includes('127.0.0.1:3000') &&
+      !arg.includes('localhost:3000'),
+  );
+  if (target) {
+    Aria2Application.protocolManager?.handle(target);
+  }
+};
+
+// 监听 macOS 外部协议唤起
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  Aria2Application.protocolManager?.handle(url);
+});
+
 // 在主进程中监听文件打开事件
 app.on('second-instance', async (_, argv) => {
   log.info('[second-instance] 检测到第二个实例启动，聚焦到现有窗口');
@@ -1128,6 +1149,7 @@ app.on('second-instance', async (_, argv) => {
   }
 
   mainWindow?.webContents.send(IpcMainKey.FileOpened, ['=======>', argv]);
+  handleAria2ProtocolArgv(argv);
   await handleQuickStartArgv(argv, mainWindow);
   // info 处理 second-instance 中可能的 MCP 协议安装链接
   await handleMcpArgv(argv, mainWindow);

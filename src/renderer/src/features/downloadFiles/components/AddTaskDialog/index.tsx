@@ -8,12 +8,16 @@ import { DownloaderTabs } from '../ui/Tabs';
 import { DownloaderButton } from '../ui/Button';
 import { DownloaderTheme } from '../../styles/tokens';
 import { useLoadConfig } from '../../../../apis/aria2/app';
+import { FolderSelectInput } from '../../../../components/Form/FolderSelectInput';
 import {
   useAddTorrentTask,
   useAddUriTask,
 } from '../../../../apis/aria2/task';
 import { useMessage } from '../../../../hooks/useMessage';
 import { AdvancedFields } from './AdvancedFields';
+import { TorrentFilePanel } from './TorrentFilePanel';
+import { useParseTorrent } from '../../../../apis/aria2/downloader';
+import type { TorrentMetadata } from '../../../../../../main/utils/aria2/utils/torrent';
 
 /** 对话框头部 */
 const Head = styled.div`
@@ -147,6 +151,9 @@ interface AddTaskFormValues {
   userAgent?: string;
   referer?: string;
   allProxy?: string;
+  cookie?: string;
+  authorization?: string;
+  headers?: string;
   extraUris?: string;
   magnet?: string;
   maxDownloadLimit?: number;
@@ -163,17 +170,21 @@ const isValidUrl = (value: string) =>
  * @returns 对话框元素
  */
 export const AddTaskDialog: React.FC = () => {
-  const { addTaskOpen, closeAddTask, navigate } = useDownloadCenterNav();
+  const { addTaskOpen, closeAddTask, navigate, pendingUrl, clearPendingUrl } =
+    useDownloadCenterNav();
   const { containerId } = useWindowWrapperConfigContext();
   const message = useMessage();
   const [form] = Form.useForm<AddTaskFormValues>();
   const [tab, setTab] = useState<'links' | 'torrent'>('links');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [torrentFile, setTorrentFile] = useState<{ name: string; base64: string } | null>(null);
+  const [torrentMetadata, setTorrentMetadata] = useState<TorrentMetadata | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [configResult] = useLoadConfig();
   const [, addUri] = useAddUriTask({ uris: [] });
   const [, addTorrent] = useAddTorrentTask({ torrent: '' });
+  const [, parseTorrent] = useParseTorrent();
 
   // 默认保存目录
   const defaultDir = useMemo(
@@ -188,10 +199,22 @@ export const AddTaskDialog: React.FC = () => {
     }
   }, [addTaskOpen, defaultDir, form]);
 
+  // 外部协议链接自动填入
+  useEffect(() => {
+    if (!addTaskOpen || !pendingUrl) {
+      return;
+    }
+    setTab('links');
+    form.setFieldsValue({ urls: pendingUrl });
+    clearPendingUrl();
+  }, [addTaskOpen, clearPendingUrl, form, pendingUrl]);
+
   // 重置表单状态
   const resetForm = useCallback(() => {
     form.resetFields();
     setTorrentFile(null);
+    setTorrentMetadata(null);
+    setSelectedFiles([]);
     setTab('links');
     setAdvancedOpen(false);
   }, [form]);
@@ -203,24 +226,76 @@ export const AddTaskDialog: React.FC = () => {
   }, [closeAddTask, resetForm]);
 
   // 读取种子文件
-  const handleFileChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (!file) {
-        return;
-      }
+  const processTorrentFile = useCallback(
+    (file: File) => {
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         const result = String(reader.result ?? '');
-        setTorrentFile({
-          name: file.name,
-          base64: result.replace(/^data:[^;]+;base64,/, ''),
-        });
+        const base64 = result.replace(/^data:[^;]+;base64,/, '');
+        setTorrentFile({ name: file.name, base64 });
+        setTorrentMetadata(null);
+        setSelectedFiles([]);
+        try {
+          const parsed = await parseTorrent({ data: { torrent: base64 } });
+          if (!parsed.data) {
+            throw new Error('种子文件解析失败');
+          }
+          setTorrentMetadata(parsed.data);
+          setSelectedFiles(parsed.data.files.map((item) => item.index));
+        } catch (err) {
+          message.error((err as Error).message || '种子文件解析失败');
+        }
       };
       reader.readAsDataURL(file);
     },
-    [],
+    [message, parseTorrent],
   );
+
+  // 文件选择
+  const handleFileChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      if (file) {
+        processTorrentFile(file);
+      }
+    },
+    [processTorrentFile],
+  );
+
+  // 拖拽链接或种子文件
+  const handleDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      const file = event.dataTransfer.files?.[0];
+      if (file && file.name.toLowerCase().endsWith('.torrent')) {
+        setTab('torrent');
+        processTorrentFile(file);
+        return;
+      }
+      const text = event.dataTransfer.getData('text/plain').trim();
+      if (text && isValidUrl(text)) {
+        setTab('links');
+        form.setFieldsValue({ urls: text });
+      }
+    },
+    [form, processTorrentFile],
+  );
+
+  // 打开时读取剪贴板链接
+  useEffect(() => {
+    if (!addTaskOpen || pendingUrl || !navigator.clipboard?.readText) {
+      return;
+    }
+    void navigator.clipboard
+      .readText()
+      .then((text) => {
+        const value = text.trim();
+        if (isValidUrl(value)) {
+          form.setFieldsValue({ urls: value });
+        }
+      })
+      .catch(() => undefined);
+  }, [addTaskOpen, form, pendingUrl]);
 
   // 解析多行文本
   const toLines = useCallback(
@@ -237,23 +312,38 @@ export const AddTaskDialog: React.FC = () => {
     const values = form.getFieldsValue(true);
 
     if (tab === 'links') {
-      const urls = [...toLines(values.urls), ...toLines(values.extraUris)];
-      if (urls.length === 0) {
-        message.error('请输入至少一个下载链接');
+      const inputUrls = [
+        ...toLines(values.urls),
+        ...toLines(values.extraUris),
+      ];
+      if (inputUrls.length === 0) {
+        message.error('请至少输入一个下载链接');
         return;
       }
-      const invalid = urls.find((url) => !isValidUrl(url));
-      if (invalid) {
-        message.error(`链接格式无效：${invalid}`);
+      const urls = inputUrls.filter((url) => isValidUrl(url));
+      const invalidCount = inputUrls.length - urls.length;
+      if (urls.length === 0) {
+        message.error('没有有效的下载链接');
         return;
+      }
+      if (invalidCount > 0) {
+        message.warning(`已跳过 ${invalidCount} 条格式无效的链接`);
       }
 
-      const options: Record<string, string> = {};
+      const options: Record<string, string | string[]> = {};
       if (values.dir) options.dir = values.dir;
       if (values.split) options.split = String(values.split);
       if (values.userAgent) options['user-agent'] = values.userAgent;
       if (values.referer) options.referer = values.referer;
       if (values.allProxy) options['all-proxy'] = values.allProxy;
+      if (values.cookie) options.cookie = values.cookie;
+      const headers = toLines(values.headers);
+      if (values.authorization) {
+        headers.push(`Authorization: ${values.authorization}`);
+      }
+      if (headers.length > 0) {
+        options.header = headers;
+      }
 
       setSubmitting(true);
       try {
@@ -287,6 +377,11 @@ export const AddTaskDialog: React.FC = () => {
       return;
     }
 
+    if (torrentFile && selectedFiles.length === 0) {
+      message.error('请至少选择一个要下载的文件');
+      return;
+    }
+
     const options: Record<string, string> = {};
     if (values.dir) options.dir = values.dir;
     if (values.maxDownloadLimit) {
@@ -297,6 +392,13 @@ export const AddTaskDialog: React.FC = () => {
     }
     if (values.seedRatio !== undefined && values.seedRatio !== null) {
       options['seed-ratio'] = String(values.seedRatio);
+    }
+    if (
+      torrentMetadata &&
+      selectedFiles.length > 0 &&
+      selectedFiles.length < torrentMetadata.files.length
+    ) {
+      options['select-file'] = selectedFiles.join(',');
     }
 
     setSubmitting(true);
@@ -326,9 +428,11 @@ export const AddTaskDialog: React.FC = () => {
     form,
     message,
     navigate,
+    selectedFiles,
     tab,
     toLines,
     torrentFile,
+    torrentMetadata,
   ]);
 
   return (
@@ -354,7 +458,16 @@ export const AddTaskDialog: React.FC = () => {
         </CloseButton>
       </Head>
       <Form form={form} layout="vertical" initialValues={{ split: 5 }}>
-        <Body>
+        <Body
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={handleDrop}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+              event.preventDefault();
+              void handleSubmit();
+            }
+          }}
+        >
           <DownloaderTabs
             items={[
               { key: 'links', label: '链接' },
@@ -373,7 +486,7 @@ export const AddTaskDialog: React.FC = () => {
                 />
               </Form.Item>
               <Form.Item name="dir" label="保存到">
-                <Input placeholder="选择文件夹…" />
+                <FolderSelectInput placeholder="选择文件夹…" />
               </Form.Item>
             </>
           ) : (
@@ -390,11 +503,18 @@ export const AddTaskDialog: React.FC = () => {
                   />
                 </FilePicker>
               </Field>
+              {torrentMetadata ? (
+                <TorrentFilePanel
+                  metadata={torrentMetadata}
+                  selected={selectedFiles}
+                  onChange={setSelectedFiles}
+                />
+              ) : null}
               <Form.Item name="magnet" label="磁力链接">
                 <Input placeholder="magnet:?xt=urn:btih:…" />
               </Form.Item>
               <Form.Item name="dir" label="保存到">
-                <Input placeholder="选择文件夹…" />
+                <FolderSelectInput placeholder="选择文件夹…" />
               </Form.Item>
             </>
           )}

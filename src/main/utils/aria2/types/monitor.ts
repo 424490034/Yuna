@@ -39,7 +39,9 @@ export interface Aria2MonitorTask {
   errorMessage: string;
   /** 是否 BitTorrent 任务 */
   isBitTorrent: boolean;
-  /** 创建时间戳（毫秒） */
+  /** 任务链接 */
+  uris?: string[];
+  /** 创建时间（毫秒） */
   createdAt: number;
 }
 

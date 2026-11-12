@@ -6,6 +6,9 @@ export type DownloadTaskType = 'http' | 'ftp' | 'bt' | 'magnet' | 'metalink';
 /** 下载筛选键 */
 export type DownloadFilterKey = 'all' | 'active' | 'completed' | 'error';
 
+/** 下载类型筛选键 */
+export type DownloadTypeFilter = DownloadTaskType | 'all';
+
 /** 任务状态色调 */
 export type DownloadTaskTone =
   | 'queued'
@@ -52,6 +55,8 @@ export interface DownloadTaskView {
   errorMessage: string;
   /** 是否 BT 任务 */
   isBitTorrent: boolean;
+  /** 任务链接 */
+  uris: string[];
   /** 是否做种中 */
   isSeeding: boolean;
 }

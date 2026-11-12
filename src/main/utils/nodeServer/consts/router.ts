@@ -445,9 +445,12 @@ export enum NodeIPCServerUrl {
   Aria2SaveTrackerSources = '/aria2/tracker/sources/save',
   Aria2GetTrackerState = '/aria2/tracker/state',
   Aria2SyncTrackers = '/aria2/tracker/sync',
+  Aria2GetEffectiveTrackers = '/aria2/tracker/effective',
+  Aria2SaveTrackerBlacklist = '/aria2/tracker/blacklist/save',
   Aria2GetNatStatus = '/aria2/nat/status',
   Aria2RefreshNatMapping = '/aria2/nat/refresh',
   Aria2BatchDeleteFiles = '/aria2/task/batch/delete/files',
+  Aria2ParseTorrent = '/aria2/torrent/parse',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',

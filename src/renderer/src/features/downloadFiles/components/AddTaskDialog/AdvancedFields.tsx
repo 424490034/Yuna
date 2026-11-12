@@ -76,6 +76,21 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
           <Form.Item name="allProxy" noStyle>
             <Input placeholder="[http://][USER:PASSWORD@]HOST[:PORT]" />
           </Form.Item>
+          <Label>Cookie</Label>
+          <Form.Item name="cookie" noStyle>
+            <Input placeholder="name=value; name2=value2" />
+          </Form.Item>
+          <Label>Authorization</Label>
+          <Form.Item name="authorization" noStyle>
+            <Input placeholder="Bearer … 或 Basic …" />
+          </Form.Item>
+          <Label>自定义 Header</Label>
+          <Form.Item name="headers" noStyle>
+            <Input.TextArea
+              rows={3}
+              placeholder="每行一个，例如：X-Token: value"
+            />
+          </Form.Item>
         </>
       )}
       <Label>附加链接</Label>

@@ -21,6 +21,8 @@ import {
 } from './utils/tracker';
 import { AUTO_SYNC_TRACKER_INTERVAL, PROXY_SCOPES } from './shared/constants';
 import { Aria2Monitor } from './monitor/Aria2Monitor';
+import { broadcastToAllWindows } from '../nodeServer/utils/ipcBroadcast';
+import { IpcMainKey } from '../../consts';
 import type {
   Aria2NatStatus,
   Aria2TrackerSourceResult,
@@ -82,6 +84,10 @@ class Aria2ApplicationClass {
   proxyMonitorTimer: NodeJS.Timeout | undefined;
   /** RPC客户端是否可用 */
   engineClientReady = false;
+  /** 引擎异常退出后的重启次数 */
+  engineRestartAttempts = 0;
+  /** 引擎异常重启定时器 */
+  engineRestartTimer: NodeJS.Timeout | undefined;
   /** Tracker同步状态 */
   trackerSyncState: Aria2TrackerSyncState = {
     phase: 'idle',
@@ -170,6 +176,22 @@ class Aria2ApplicationClass {
     }) as Record<string, boolean>;
     this.protocolManager = new ProtocolManager({
       protocols,
+    });
+
+    // 外部链接协议：通知渲染进程打开新建任务
+    this.protocolManager.on('new-task', (url: string) => {
+      broadcastToAllWindows(null, IpcMainKey.Aria2ProtocolUrl, {
+        kind: 'url',
+        url,
+      });
+    });
+
+    // 应用内协议：通知渲染进程切换页面
+    this.protocolManager.on('command', (command: string) => {
+      broadcastToAllWindows(null, IpcMainKey.Aria2ProtocolUrl, {
+        kind: 'command',
+        command,
+      });
     });
   }
 
@@ -355,11 +377,21 @@ class Aria2ApplicationClass {
    * 引擎客户端就绪后的启动动作
    */
   onEngineClientReady() {
+    this.engineRestartAttempts = 0;
     this.startTrackerAutoSync();
     this.startProxyMonitor();
     Aria2Monitor.setRpcPort(this.getPort() ?? 0);
     if (this.engineClient) {
       Aria2Monitor.start(this.engineClient);
+    }
+    // 启动时按用户偏好恢复所有任务
+    if (
+      this.configManager?.getUserConfig(
+        'resume-all-when-app-launched',
+        false,
+      )
+    ) {
+      void this.engineClient?.resumeAllTask();
     }
   }
 
@@ -489,6 +521,10 @@ class Aria2ApplicationClass {
         systemConfig: this.configManager.getSystemConfig() as SystemConfig,
         userConfig: this.configManager.getUserConfig() as UserConfig,
       });
+      // 异常退出时自动尝试恢复
+      this.engine.onUnexpectedExit = () => {
+        this.handleEngineCrash();
+      };
       // 启动引擎进程
       this.engine.start();
     } catch (err) {
@@ -510,13 +546,44 @@ class Aria2ApplicationClass {
   }
 
   /**
+   * 处理引擎异常退出
+   * 使用指数退避自动重启，避免持续失败时不断重启
+   */
+  handleEngineCrash() {
+    if (this.engineRestartTimer) {
+      return;
+    }
+    this.engineRestartAttempts += 1;
+    const delay = Math.min(30000, 2000 * this.engineRestartAttempts);
+    aria2Logger.warn('[Yuna-Aria2] schedule engine restart:', {
+      attempt: this.engineRestartAttempts,
+      delay,
+    });
+    this.engineRestartTimer = setTimeout(() => {
+      this.engineRestartTimer = undefined;
+      this.startEngine();
+      void this.initEngineClientWhenReady().then((ready) => {
+        if (ready) {
+          this.onEngineClientReady();
+        } else {
+          this.scheduleEngineClientRetry(1);
+        }
+      });
+    }, delay);
+  }
+
+  /**
    * 停止Aria2引擎
    * 通过RPC客户端发送关闭命令，然后停止引擎进程
    */
   async stopEngine() {
     aria2Logger.info('[Yuna-Aria2] stopEngine===>');
-    // 先停止监控，避免主动停止过程产生引擎异常通知
+    // 先停止监控，避免将主动停止误报为异常通知
     Aria2Monitor.stop();
+    if (this.engineRestartTimer) {
+      clearTimeout(this.engineRestartTimer);
+      this.engineRestartTimer = undefined;
+    }
     this.clearEngineClientRetry();
     const currentProcess = this.engine?.instance;
     const waitForClose = currentProcess
@@ -600,6 +667,14 @@ class Aria2ApplicationClass {
    * 等待所有组件完全停止后退出
    */
   async quit() {
+    try {
+      await this.engineClient?.saveSession();
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] save session before quit failed:',
+        (err as ErrorType).message,
+      );
+    }
     await this.stopAllSettled();
     // 释放监控与历史数据库资源
     Aria2Monitor.dispose();
@@ -688,12 +763,31 @@ class Aria2ApplicationClass {
    * @param config 包含系统配置和用户配置的偏好设置对象
    */
   async savePreference(config: SavePreferenceConfig): Promise<void> {
-    aria2Logger.info('[Yuna-Aria2] save preference:', config);
     const { system, user } = config as SavePreferenceConfig;
+    aria2Logger.info('[Yuna-Aria2] save preference keys:', {
+      system: Object.keys(system ?? {}),
+      user: Object.keys(user ?? {}),
+    });
+
+    // 安全相关配置只允许启动时修复
+    const blockedKeys = Object.keys(system ?? {}).filter((key) =>
+      [
+        'rpc-secret',
+        'rpc-listen-all',
+        'rpc-allow-origin-all',
+        'rpc-listen-port',
+        'check-certificate',
+      ].includes(key),
+    );
+    if (blockedKeys.length > 0) {
+      throw new Error(`安全相关配置不允许运行时修改：${blockedKeys.join(', ')}`);
+    }
 
     // 处理系统配置更新
     if (!isEmpty(system)) {
-      aria2Logger.info('[Yuna-Aria2] main save system config: ', system);
+      aria2Logger.info('[Yuna-Aria2] main save system config keys:', {
+        keys: Object.keys(system),
+      });
       // 保存到配置管理器
       this.configManager?.setSystemConfig<SystemConfig>(system as SystemConfig);
       // 通过RPC客户端更新Aria2引擎的全局选项
@@ -709,7 +803,9 @@ class Aria2ApplicationClass {
 
     // 处理用户配置更新
     if (!isEmpty(user)) {
-      aria2Logger.info('[Yuna-Aria2] main save user config: ', user);
+      aria2Logger.info('[Yuna-Aria2] main save user config keys:', {
+        keys: Object.keys(user),
+      });
       this.configManager?.setUserConfig(user);
       if (typeof user['task-notification'] === 'boolean') {
         Aria2Monitor.setTaskNotificationEnabled(user['task-notification']);

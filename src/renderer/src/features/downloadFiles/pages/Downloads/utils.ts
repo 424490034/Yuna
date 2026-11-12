@@ -183,6 +183,7 @@ export const toTaskView = (
     finishedAt,
     errorMessage: task.errorMessage,
     isBitTorrent: task.isBitTorrent,
+    uris: task.uris ?? [],
     isSeeding:
       task.isBitTorrent &&
       task.status === 'complete' &&

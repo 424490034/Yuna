@@ -3,7 +3,7 @@ import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../components/ui/Button';
-import { DownloaderEmpty } from '../../components/ui/Feedback';
+import { Alert, DownloaderEmpty } from '../../components/ui/Feedback';
 import { formatBytes, formatSpeed } from './utils';
 import { filterAndSortTasks } from './utils/filter';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
@@ -17,8 +17,11 @@ import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar'
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
-import type { DownloadTaskView } from './types';
-import { useGetTaskFiles } from '../../../../apis/aria2/query';
+import type { DownloadTaskView, DownloadTypeFilter } from './types';
+import {
+  useChangeTaskPosition,
+  useGetTaskFiles,
+} from '../../../../apis/aria2/query';
 import { useProjectOpenExplorer } from '../../../../apis/basicsOrder';
 import {
   usePauseAllTask,
@@ -53,6 +56,13 @@ const TableArea = styled.div`
   min-height: 0;
 `;
 
+/** 状态提示条 */
+const StateBanner = styled(Alert)`
+  margin-bottom: 8px;
+  align-items: center;
+  justify-content: space-between;
+`;
+
 /** 底部统计 */
 const FooterStats = styled.div`
   display: flex;
@@ -75,11 +85,18 @@ const SelectionActions = styled.div`
  * @returns 下载列表页元素
  */
 export const DownloadsPage: React.FC = () => {
-  const { filter, setFilter, focusTaskId, setFocusTaskId } =
-    useDownloadCenterNav();
-  const { tasks, isLoading } = useDownloadTasks();
+  const {
+    filter,
+    setFilter,
+    focusTaskId,
+    setFocusTaskId,
+    openAddTask,
+    navigate,
+  } = useDownloadCenterNav();
+  const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
   const stats = useDownloadStats();
   const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<DownloadTypeFilter>('all');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [inspectorVisible, setInspectorVisible] = useState(false);
   // 待确认的操作
@@ -107,6 +124,7 @@ export const DownloadsPage: React.FC = () => {
     selectAll,
     clearSelection,
     setSelectedIds,
+    setFocusedId,
   } = useDownloadsSelection(tasks);
   const {
     pendingIds,
@@ -119,6 +137,11 @@ export const DownloadsPage: React.FC = () => {
     deleteTasks,
   } = useTaskActions();
   const [, fetchFiles] = useGetTaskFiles({ gid: '' });
+  const [, changePosition] = useChangeTaskPosition({
+    gid: '',
+    pos: 0,
+    how: 'POS_SET',
+  });
   const [, openExplorer] = useProjectOpenExplorer();
   const [, pauseAll] = usePauseAllTask();
   const [, resumeAll] = useResumeAllTask();
@@ -127,17 +150,87 @@ export const DownloadsPage: React.FC = () => {
   const { height, ref } = useResizeDetector();
 
   // 过滤与排序
-  const { sorted, counts } = useMemo(
+  const { sorted, counts, typeCounts } = useMemo(
     () =>
       filterAndSortTasks({
         tasks,
         filter,
+        typeFilter,
         search,
         sortColumn: preferences.sortColumn,
         sortDirection: preferences.sortDirection,
       }),
-    [tasks, filter, search, preferences.sortColumn, preferences.sortDirection],
+    [
+      tasks,
+      filter,
+      typeFilter,
+      search,
+      preferences.sortColumn,
+      preferences.sortDirection,
+    ],
   );
+
+  // 空态与错误态
+  const emptyState = useMemo(() => {
+    if (error) {
+      return (
+        <DownloaderEmpty
+          title={offline ? '下载引擎未连接' : '读取任务失败'}
+          description={error}
+        >
+          <DownloaderButton size="xs" variant="outline" onClick={retry}>
+            重试
+          </DownloaderButton>
+        </DownloaderEmpty>
+      );
+    }
+    if (search.trim().length > 0) {
+      return (
+        <DownloaderEmpty
+          title="没有匹配的任务"
+          description={`没有找到包含「${search.trim()}」的任务`}
+        >
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={() => setSearch('')}
+          >
+            清除搜索
+          </DownloaderButton>
+        </DownloaderEmpty>
+      );
+    }
+    if (typeFilter !== 'all' && tasks.length > 0) {
+      return (
+        <DownloaderEmpty
+          title="当前类型无任务"
+          description="切换任务类型查看其他下载任务"
+        >
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={() => setTypeFilter('all')}
+          >
+            查看全部类型
+          </DownloaderButton>
+        </DownloaderEmpty>
+      );
+    }
+    if (filter !== 'all' && tasks.length > 0) {
+      return (
+        <DownloaderEmpty
+          title="当前筛选无任务"
+          description="切换筛选条件查看其他下载任务"
+        />
+      );
+    }
+    return (
+      <DownloaderEmpty
+        title="暂无下载任务"
+        description="点击侧栏“新建任务”或拖入链接开始下载"
+      />
+    );
+  }, [error, filter, offline, retry, search, tasks.length, typeFilter]);
 
   // 聚焦来自通知的任务
   useEffect(() => {
@@ -146,13 +239,15 @@ export const DownloadsPage: React.FC = () => {
     }
     const target = tasks.find((task) => task.id === focusTaskId);
     if (!target) {
+      setFocusTaskId(null);
+      message.warning('关联任务已移除');
       return;
     }
     setFilter('all');
     setSelectedIds([focusTaskId]);
     setInspectorVisible(true);
     setFocusTaskId(null);
-  }, [focusTaskId, setFilter, setFocusTaskId, setSelectedIds, tasks]);
+  }, [focusTaskId, message, setFilter, setFocusTaskId, setSelectedIds, tasks]);
 
   const selectedTask = selected[0] ?? null;
   const inspectorEnabled = Boolean(selectedTask);
@@ -179,6 +274,32 @@ export const DownloadsPage: React.FC = () => {
               data: { projectLocalPath: `${task.dir}\\`, isSelect: true },
             });
             break;
+          case 'copy-path':
+            copyText(task.dir);
+            break;
+          case 'copy-error':
+            copyText(task.errorMessage || '无错误信息');
+            break;
+          case 'move-top':
+            await changePosition({
+              data: { gid: task.id, pos: 0, how: 'POS_SET' },
+            });
+            break;
+          case 'move-up':
+            await changePosition({
+              data: { gid: task.id, pos: -1, how: 'POS_CUR' },
+            });
+            break;
+          case 'move-down':
+            await changePosition({
+              data: { gid: task.id, pos: 1, how: 'POS_CUR' },
+            });
+            break;
+          case 'move-bottom':
+            await changePosition({
+              data: { gid: task.id, pos: 0, how: 'POS_END' },
+            });
+            break;
           case 'remove-files':
             setConfirmRequest({ kind: 'remove-files', task });
             break;
@@ -201,8 +322,99 @@ export const DownloadsPage: React.FC = () => {
         message.error((err as Error).message || '操作失败');
       }
     },
-    [fetchFiles, message, openExplorer, pauseTask, restartTask, resumeTask],
+    [
+      changePosition,
+      fetchFiles,
+      message,
+      openExplorer,
+      pauseTask,
+      restartTask,
+      resumeTask,
+    ],
   );
+
+  // 列表键盘操作
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        selectAll();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'i') {
+        event.preventDefault();
+        setInspectorVisible((prev) => !prev);
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        openAddTask();
+        return;
+      }
+      if (modifier && event.key === ',') {
+        event.preventDefault();
+        navigate('settings');
+        return;
+      }
+
+      const currentIndex = sorted.findIndex((task) => task.id === focusedId);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (sorted.length === 0) {
+          return;
+        }
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex =
+          currentIndex < 0
+            ? 0
+            : Math.min(sorted.length - 1, Math.max(0, currentIndex + delta));
+        const nextTask = sorted[nextIndex];
+        setSelectedIds([nextTask.id]);
+        setFocusedId(nextTask.id);
+        return;
+      }
+
+      if (!focusedId) {
+        return;
+      }
+      const focusedTask = sorted.find((task) => task.id === focusedId);
+      if (!focusedTask) {
+        return;
+      }
+      if (event.key === 'Delete') {
+        event.preventDefault();
+        setConfirmRequest({ kind: 'remove', task: focusedTask });
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        void handleAction('copy-link', focusedTask);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    focusedId,
+    handleAction,
+    navigate,
+    openAddTask,
+    selectAll,
+    setFocusedId,
+    setSelectedIds,
+    sorted,
+  ]);
 
   // 行点击
   const handleRowClick = useCallback(
@@ -262,6 +474,36 @@ export const DownloadsPage: React.FC = () => {
     }
   }, [message, purge]);
 
+  // 批量暂停所选任务
+  const handlePauseSelected = useCallback(async () => {
+    if (selectedIds.length === 0) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await pauseTasks(selectedIds);
+    } catch (err) {
+      message.error((err as Error).message || '暂停失败');
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [message, pauseTasks, selectedIds]);
+
+  // 批量恢复所选任务
+  const handleResumeSelected = useCallback(async () => {
+    if (selectedIds.length === 0) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await resumeTasks(selectedIds);
+    } catch (err) {
+      message.error((err as Error).message || '继续失败');
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [message, resumeTasks, selectedIds]);
+
   // 确认对话框标题
   const confirmTitle = useMemo(() => {
     if (!confirmRequest) {
@@ -290,12 +532,12 @@ export const DownloadsPage: React.FC = () => {
       return `确定移除「${confirmRequest.task.name}」？已下载文件不会被删除。`;
     }
     if (confirmRequest.kind === 'remove-files') {
-      return `确定删除「${confirmRequest.task.name}」及其本地文件？此操作不可恢复。`;
+      return `确定删除「${confirmRequest.task.name}」及其本地文件？文件将按设置移入回收站或永久删除。`;
     }
     if (confirmRequest.kind === 'batch-remove') {
       return `确定移除 ${confirmRequest.gids.length} 个任务？已下载文件不会被删除。`;
     }
-    return `确定删除 ${confirmRequest.gids.length} 个任务及其本地文件？此操作不可恢复。`;
+    return `确定删除 ${confirmRequest.gids.length} 个任务及其本地文件？文件将按设置移入回收站或永久删除。`;
   }, [confirmRequest]);
 
   // 确认操作
@@ -343,6 +585,9 @@ export const DownloadsPage: React.FC = () => {
           <DownloadsToolbar
             search={search}
             onChangeSearch={setSearch}
+            typeFilter={typeFilter}
+            typeCounts={typeCounts}
+            onChangeTypeFilter={setTypeFilter}
             onPauseAll={handlePauseAll}
             onResumeAll={handleResumeAll}
             onPurge={handlePurge}
@@ -371,7 +616,7 @@ export const DownloadsPage: React.FC = () => {
                   size="xs"
                   variant="outline"
                   loading={bulkBusy}
-                  onClick={() => pauseTasks(selectedIds)}
+                  onClick={handlePauseSelected}
                 >
                   暂停
                 </DownloaderButton>
@@ -379,7 +624,7 @@ export const DownloadsPage: React.FC = () => {
                   size="xs"
                   variant="outline"
                   loading={bulkBusy}
-                  onClick={() => resumeTasks(selectedIds)}
+                  onClick={handleResumeSelected}
                 >
                   继续
                 </DownloaderButton>
@@ -410,6 +655,14 @@ export const DownloadsPage: React.FC = () => {
         contentPadding="0 24px 12px"
       >
         <TableArea ref={ref}>
+          {error && tasks.length > 0 ? (
+            <StateBanner $tone="error">
+              <span>{error}</span>
+              <DownloaderButton size="xs" variant="outline" onClick={retry}>
+                重试
+              </DownloaderButton>
+            </StateBanner>
+          ) : null}
           <DownloadTable
             tasks={sorted}
             columns={visibleColumns}
@@ -432,16 +685,12 @@ export const DownloadsPage: React.FC = () => {
             pendingIds={pendingIds}
             height={Math.max(120, (height ?? 360) - 4)}
             loading={isLoading}
-            empty={
-              <DownloaderEmpty
-                title="暂无下载任务"
-                description="点击侧栏“新建任务”或拖入链接开始下载"
-              />
-            }
+            empty={emptyState}
           />
         </TableArea>
         <Inspector
           task={selectedTask}
+          selectedTasks={selected}
           visible={inspectorVisible && inspectorEnabled}
           onClose={() => setInspectorVisible(false)}
           onAction={handleAction}

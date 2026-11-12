@@ -298,6 +298,8 @@ export enum IpcMainKey {
 
   /** 下载引擎监控事件推送（任务/速度/引擎/通知/Tracker/NAT） */
   Aria2MonitorEvent = 'aria2-monitor-event',
+  /** 外部下载协议请求 */
+  Aria2ProtocolUrl = 'aria2-protocol-url',
 }
 
 export enum StoreStorageKey {

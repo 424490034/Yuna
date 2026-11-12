@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Columns3,
   Info,
+  ListFilter,
   MoreHorizontal,
   Search,
 } from 'lucide-react';
@@ -17,6 +18,8 @@ import type {
   DownloadColumnId,
   DownloadFilterKey,
   DownloadSortColumn,
+  DownloadTaskType,
+  DownloadTypeFilter,
 } from '../types';
 
 /** 筛选计数 */
@@ -30,6 +33,9 @@ export interface DownloadCounts {
   /** 错误 */
   error: number;
 }
+
+/** 类型筛选计数 */
+export type DownloadTypeCounts = Record<DownloadTaskType | 'all', number>;
 
 /** 标题菜单属性 */
 export interface DownloadsTitleProps {
@@ -126,6 +132,12 @@ export interface DownloadsToolbarProps {
   search: string;
   /** 搜索变化 */
   onChangeSearch: (value: string) => void;
+  /** 类型筛选 */
+  typeFilter: DownloadTypeFilter;
+  /** 类型计数 */
+  typeCounts: DownloadTypeCounts;
+  /** 类型筛选变化 */
+  onChangeTypeFilter: (value: DownloadTypeFilter) => void;
   /** 全部暂停 */
   onPauseAll: () => void;
   /** 全部恢复 */
@@ -160,6 +172,9 @@ export interface DownloadsToolbarProps {
 export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   search,
   onChangeSearch,
+  typeFilter,
+  typeCounts,
+  onChangeTypeFilter,
   onPauseAll,
   onResumeAll,
   onPurge,
@@ -180,6 +195,22 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
     { type: 'divider' },
     { key: 'purge', label: '清理已完成记录' },
   ];
+
+  // 类型筛选菜单
+  const typeLabels: Record<DownloadTaskType | 'all', string> = {
+    all: '全部类型',
+    http: 'HTTP',
+    ftp: 'FTP',
+    bt: 'BT',
+    magnet: '磁力',
+    metalink: 'Metalink',
+  };
+  const typeItems: MenuProps['items'] = (
+    Object.keys(typeLabels) as Array<DownloadTaskType | 'all'>
+  ).map((key) => ({
+    key,
+    label: `${typeLabels[key]}  ${typeCounts[key]}`,
+  }));
 
   // 列菜单
   const columnItems: MenuProps['items'] = [
@@ -244,6 +275,16 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
           }
           items={moreItems}
           onSelect={handleMoreSelect}
+        />
+        <DownloaderDropdown
+          trigger={
+            <ToolbarButton
+              label={typeLabels[typeFilter]}
+              icon={<ListFilter />}
+            />
+          }
+          items={typeItems}
+          onSelect={(key) => onChangeTypeFilter(key as DownloadTypeFilter)}
         />
         <DownloaderDropdown
           trigger={

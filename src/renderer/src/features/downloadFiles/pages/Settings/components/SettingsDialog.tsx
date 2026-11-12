@@ -3,6 +3,7 @@ import { Modal } from 'antd';
 import styled from 'styled-components';
 import { useDispatch } from 'react-redux';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
+import { FolderSelectInput } from '../../../../../components/Form/FolderSelectInput';
 import { useLoadPreferences, useSavePreference } from '../../../../../apis/aria2/app';
 import { useChangeGlobalOptions, useGetVersion, useRestartEngine } from '../../../../../apis/aria2/config';
 import { useMessage } from '../../../../../hooks/useMessage';
@@ -13,6 +14,7 @@ import { DownloaderTheme } from '../../../styles/tokens';
 import type { LoadPreferencesResponse } from '../../../../../apis/aria2/app';
 import type { SettingCardDef, SettingField } from '../constants';
 import { RESTART_KEYS } from '../constants';
+import { parseConfigNumber } from '../utils';
 
 /** 主体 */
 const Body = styled.div`
@@ -126,7 +128,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [, changeOptions] = useChangeGlobalOptions({ options: {} }, true);
   const [, savePreference] = useSavePreference({ preferences: {} }, true);
   const [, restartEngine] = useRestartEngine();
-  const [versionResult] = useGetVersion(true);
+  const [versionResult] = useGetVersion();
   const [draft, setDraft] = useState<Record<string, DraftValue>>({});
   const [initial, setInitial] = useState<Record<string, DraftValue>>({});
   const [saving, setSaving] = useState(false);
@@ -152,7 +154,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         if (field.type === 'switch') {
           next[field.key] = toBoolean(raw);
         } else if (field.type === 'number') {
-          next[field.key] = raw === undefined ? '' : Number(raw);
+          next[field.key] = parseConfigNumber(raw);
         } else {
           next[field.key] = raw === undefined ? '' : String(raw);
         }
@@ -217,6 +219,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           }
         });
       });
+
+      // 手动填写代理时关闭自动检测，避免系统代理覆盖用户配置
+      if (systemOptions['all-proxy']?.trim()) {
+        userUpdates['auto-detect-proxy'] = false;
+      }
 
       if (Object.keys(systemOptions).length > 0) {
         await changeOptions({ data: { options: systemOptions } });
@@ -358,6 +365,15 @@ const FieldControl: React.FC<FieldControlProps> = ({
         options={field.options ?? []}
         value={String(value ?? '')}
         onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+
+  if (field.type === 'folder') {
+    return (
+      <FolderSelectInput
+        value={String(value ?? '')}
+        onChange={(next) => onChange(next ?? '')}
       />
     );
   }

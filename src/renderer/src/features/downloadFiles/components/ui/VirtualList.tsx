@@ -27,6 +27,8 @@ export interface VirtualListProps<T> {
   empty?: React.ReactNode;
   /** 额外预渲染行数 */
   overscan?: number;
+  /** 需要滚动到的行索引 */
+  scrollToIndex?: number;
 }
 
 /** 滚动容器 */
@@ -78,6 +80,7 @@ export function VirtualList<T>({
   headerHeight = 0,
   empty,
   overscan = 5,
+  scrollToIndex,
 }: VirtualListProps<T>) {
   // 当前滚动位置
   const [scrollTop, setScrollTop] = useState(0);
@@ -98,6 +101,25 @@ export function VirtualList<T>({
 
   // 计算可视窗口
   const viewportHeight = Math.max(0, height - headerHeight);
+
+  // 滚动到指定行
+  useEffect(() => {
+    if (scrollToIndex === undefined || scrollToIndex < 0) {
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+    const targetTop = headerHeight + scrollToIndex * rowHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + viewportHeight;
+    if (targetTop < viewTop) {
+      container.scrollTop = Math.max(0, targetTop - headerHeight);
+    } else if (targetTop + rowHeight > viewBottom) {
+      container.scrollTop = targetTop + rowHeight - viewportHeight;
+    }
+  }, [headerHeight, rowHeight, scrollToIndex, viewportHeight]);
   const startIndex = Math.max(
     0,
     Math.floor(Math.max(0, scrollTop - headerHeight) / rowHeight) - overscan,

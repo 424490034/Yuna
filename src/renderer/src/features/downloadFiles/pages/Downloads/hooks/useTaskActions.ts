@@ -160,7 +160,15 @@ export const useTaskActions = () => {
     async (gids: string[], deleteFiles: boolean) => {
       markPending(gids, true);
       try {
-        await batchDelete({ data: { gids, deleteFiles } });
+        const response = await batchDelete({ data: { gids, deleteFiles } });
+        const result = response.data;
+        if (result.failedCount > 0) {
+          const firstError =
+            result.results.find((item) => !item.success)?.error ??
+            '部分任务操作失败';
+          throw new Error(firstError);
+        }
+        return result;
       } finally {
         markPending(gids, false);
       }

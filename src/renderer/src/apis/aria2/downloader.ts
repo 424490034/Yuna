@@ -27,6 +27,10 @@ import type {
 import type { BatchDeleteFilesRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { BatchDeleteFilesResponse } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { ClearNotificationsResponse } from '../../../../main/utils/nodeServer/server/aria2/notification/clear';
+import type {
+  ParseTorrentRequest,
+  ParseTorrentResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/parseTorrent';
 
 export type {
   QueryActivityRequest,
@@ -41,6 +45,8 @@ export type {
   RemoveNotificationResponse,
   BatchDeleteFilesRequest,
   BatchDeleteFilesResponse,
+  ParseTorrentRequest,
+  ParseTorrentResponse,
 };
 
 /**
@@ -151,6 +157,19 @@ export const useBatchDeleteFiles = () =>
       url: NodeIPCServerUrl.Aria2BatchDeleteFiles,
       method: 'post',
       data: { gids: [], deleteFiles: false },
+    },
+    { manual: true },
+  );
+
+/**
+ * 解析种子文件
+ */
+export const useParseTorrent = () =>
+  useRequest<ParseTorrentResponse, ParseTorrentRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ParseTorrent,
+      method: 'post',
+      data: { torrent: '' },
     },
     { manual: true },
   );

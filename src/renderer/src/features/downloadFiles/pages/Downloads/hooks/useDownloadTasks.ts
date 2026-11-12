@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   useGetActiveTaskList,
   useGetWaitingTaskList,
@@ -54,6 +54,15 @@ const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
     errorCode: task.errorCode ?? '0',
     errorMessage: task.errorMessage ?? '',
     isBitTorrent: task.bittorrent !== undefined,
+    uris: [
+      ...new Set(
+        (task.files ?? []).flatMap((file) =>
+          (file.uris ?? [])
+            .map((item) => item.uri ?? '')
+            .filter(Boolean),
+        ),
+      ),
+    ],
     createdAt: 0,
   };
 };
@@ -68,6 +77,10 @@ export const useDownloadTasks = () => {
   const [monitorTasks, setMonitorTasks] = useState<Aria2MonitorTask[]>([]);
   // 是否已收到监控事件
   const [receivedEvent, setReceivedEvent] = useState(false);
+  // 引擎是否在线
+  const [engineOnline, setEngineOnline] = useState(true);
+  // 接口快照是否已完成
+  const [snapshotReady, setSnapshotReady] = useState(false);
 
   // 接口快照（引擎未就绪时兜底）
   const [activeResult, refetchActive] = useGetActiveTaskList({
@@ -84,6 +97,33 @@ export const useDownloadTasks = () => {
     dayCount: 371,
     sampleLimit: 1,
   });
+
+  // 汇总接口快照加载状态与错误
+  const snapshotLoading =
+    activeResult.loading || waitingResult.loading || stoppedResult.loading;
+  const snapshotError =
+    activeResult.error ?? waitingResult.error ?? stoppedResult.error;
+
+  // 快照完成标记：空数组或错误都视为已完成，避免永久加载
+  useEffect(() => {
+    if (snapshotLoading) {
+      return;
+    }
+    if (
+      activeResult.data !== undefined ||
+      waitingResult.data !== undefined ||
+      stoppedResult.data !== undefined ||
+      snapshotError
+    ) {
+      setSnapshotReady(true);
+    }
+  }, [
+    activeResult.data,
+    snapshotError,
+    snapshotLoading,
+    stoppedResult.data,
+    waitingResult.data,
+  ]);
 
   // 订阅主进程任务事件
   useEffect(() => {
@@ -105,10 +145,14 @@ export const useDownloadTasks = () => {
           const state = payload.data as { online?: boolean };
           if (!state.online) {
             // 引擎离线时回退接口快照，避免列表冻结在监控快照
+            setEngineOnline(false);
             setReceivedEvent(false);
+            setSnapshotReady(false);
             void refetchActive({ data: { keys: TASK_KEYS } });
             void refetchWaiting({ data: { keys: TASK_KEYS } });
             void refetchStopped({ data: { keys: TASK_KEYS } });
+          } else {
+            setEngineOnline(true);
           }
         }
       },
@@ -159,5 +203,25 @@ export const useDownloadTasks = () => {
     });
   }, [receivedEvent, monitorTasks, snapshotTasks, timeMap]);
 
-  return { tasks, isLoading: !receivedEvent && tasks.length === 0 };
+  // 错误文案
+  const errorMessage = snapshotError
+    ? (snapshotError as Error).message || '读取下载任务失败'
+    : !engineOnline
+      ? '下载引擎未连接，请检查引擎状态后重试'
+      : '';
+
+  // 重新拉取接口快照
+  const retry = useCallback(() => {
+    setReceivedEvent(false);
+    setSnapshotReady(false);
+    setEngineOnline(true);
+    void refetchActive({ data: { keys: TASK_KEYS } });
+    void refetchWaiting({ data: { keys: TASK_KEYS } });
+    void refetchStopped({ data: { keys: TASK_KEYS } });
+  }, [refetchActive, refetchStopped, refetchWaiting]);
+
+  // 加载中：未收到监控事件且快照未完成
+  const isLoading = !receivedEvent && !snapshotReady && !errorMessage;
+
+  return { tasks, isLoading, error: errorMessage, offline: !engineOnline, retry };
 };

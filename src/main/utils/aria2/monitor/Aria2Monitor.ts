@@ -274,6 +274,15 @@ class Aria2MonitorClass {
       errorCode: task.errorCode ?? '0',
       errorMessage: task.errorMessage ?? '',
       isBitTorrent: task.bittorrent !== undefined,
+      uris: [
+        ...new Set(
+          files.flatMap((file) =>
+            (file.uris ?? [])
+              .map((item) => item.uri ?? '')
+              .filter(Boolean),
+          ),
+        ),
+      ],
       createdAt: 0,
     };
   }

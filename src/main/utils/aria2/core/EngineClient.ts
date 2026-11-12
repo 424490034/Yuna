@@ -137,7 +137,11 @@ export default class EngineClient {
    * 使用配置的host、port、secret创建客户端连接
    */
   async connect() {
-    aria2Logger.info('[Yuna-Aria2] main engine client connect', this.options);
+    aria2Logger.info('[Yuna-Aria2] main engine client connect', {
+      host: this.options.host,
+      port: this.options.port,
+      secret: this.options.secret ? '***' : '',
+    });
     const { host, port, secret } = this.options;
     // 创建Aria2 RPC客户端实例
     this.client = new Aria2({
@@ -252,13 +256,17 @@ export default class EngineClient {
 
     // 保存用户配置
     if (!isEmpty(user)) {
-      aria2Logger.info('[Yuna-Aria2] save user config: ', user);
+      aria2Logger.info('[Yuna-Aria2] save user config keys:', {
+        keys: Object.keys(user),
+      });
       config.user = user as UserConfig;
     }
 
     // 保存系统配置并更新活动任务选项
     if (!isEmpty(system)) {
-      aria2Logger.info('[Yuna-Aria2] save system config: ', system);
+      aria2Logger.info('[Yuna-Aria2] save system config keys:', {
+        keys: Object.keys(system),
+      });
       config.system = system as SystemConfig;
       this.updateActiveTaskOption(system);
     }

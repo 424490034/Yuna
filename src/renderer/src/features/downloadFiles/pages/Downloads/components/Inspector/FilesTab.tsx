@@ -137,6 +137,10 @@ export const FilesTab: React.FC<FilesTabProps> = ({
 
   // 保存选择
   const handleSave = useCallback(async () => {
+    if (selected.length === 0) {
+      message.error('请至少选择一个文件');
+      return;
+    }
     setSaving(true);
     try {
       await changeOptions({

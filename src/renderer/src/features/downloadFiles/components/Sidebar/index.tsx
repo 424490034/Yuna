@@ -17,6 +17,7 @@ import { useWindowDrag } from '../../../../hooks/useWindowDrag';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import type { DownloadCenterNavKey } from '../../providers/useDownloadCenterNav';
 import { useQueryNotifications } from '../../../../apis/aria2/downloader';
+import { useLoadPreferences } from '../../../../apis/aria2/app';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import { DownloaderTheme } from '../../styles/tokens';
 import { DownloaderTooltip } from '../ui/Menu';
@@ -129,6 +130,7 @@ const NavList = styled.nav`
 
 /** 导航按钮 */
 const NavButton = styled.button<{ $active: boolean; $collapsed: boolean }>`
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -180,11 +182,22 @@ const UnreadBadge = styled.span`
   min-width: 18px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #007aff;
-  color: #ffffff;
+  background: var(--dl-primary);
+  color: var(--dl-primary-foreground);
   font-size: ${DownloaderTheme.fontSize.tiny};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
   line-height: 1;
+`;
+
+/** 折叠态未读圆点 */
+const UnreadDot = styled.span`
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dl-destructive);
 `;
 
 /** 侧栏底部 */
@@ -262,7 +275,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
   const [notificationsResult, refetchNotifications] = useQueryNotifications({
     limit: 1,
   });
+  const [preferencesResult] = useLoadPreferences();
   const unread = notificationsResult.data?.unread ?? 0;
+  const badgeStyle = String(
+    preferencesResult.data?.user?.['notification-badge-style'] ?? 'count',
+  );
 
   // 保存刷新函数引用
   const refetchRef = useRef(refetchNotifications);
@@ -334,7 +351,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
       <NavList>
         <NavButton
           type="button"
-          $active={navKey === 'downloads'}
+          $active={false}
           $collapsed={collapsed}
           onClick={handleAddTask}
         >
@@ -378,7 +395,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
         >
           <Bell />
           <NavLabel $hidden={collapsed}>通知</NavLabel>
-          {unread > 0 ? (
+          {unread > 0 &&
+          badgeStyle !== 'hidden' &&
+          (collapsed || badgeStyle === 'dot') ? (
+            <UnreadDot />
+          ) : null}
+          {unread > 0 && !collapsed && badgeStyle === 'count' ? (
             <UnreadBadge>{unread > 99 ? '99+' : unread}</UnreadBadge>
           ) : null}
         </NavButton>

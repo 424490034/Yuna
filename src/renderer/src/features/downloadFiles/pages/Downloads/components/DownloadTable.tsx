@@ -282,6 +282,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       getKey={(task) => task.id}
       header={menuHeader}
       empty={empty}
+      scrollToIndex={tasks.findIndex((task) => task.id === focusedId)}
       renderRow={(task) => (
         <DownloadRow
           task={task}
