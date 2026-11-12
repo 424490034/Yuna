@@ -77,6 +77,7 @@ describe('useScmGraphData 首页与过滤', () => {
 		await waitFor(() => expect(callsOf(invoke, 'git:logGraph')).toHaveLength(2));
 		expect(callsOf(invoke, 'git:logGraph')[1]).toEqual(['git:logGraph', 20, 0, 'dev', 'main']);
 		expect(callsOf(invoke, 'git:logRange')).toHaveLength(1);
+		await waitFor(() => expect(result.current.viewModel.items).toHaveLength(1));
 		expect(result.current.viewModel.items[0]?.incoming).toBe(false);
 		expect(result.current.viewModel.items[0]?.outgoing).toBe(false);
 	});

@@ -16,7 +16,6 @@ import {
 	IconExtensions,
 	IconGitSCM,
 	IconPlugin,
-	IconRefresh,
 	IconSearch,
 	IconWarning,
 } from '../common/icons';
@@ -41,7 +40,8 @@ import { buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from 
 import { isExternalFilesDrag, isInternalExplorerDrag } from '../../utils/explorerDropImport';
 import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
-import { ScmGraphView } from './ScmGraphView';
+import { ScmGraphSection } from './scm/views/ScmGraphSection';
+import { ScmRepositoriesSection } from './scm/views/ScmRepositoriesSection';
 import { ScmProgressBar } from './ScmProgressBar';
 import { GitOutputPanel } from './GitOutputPanel';
 import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
@@ -53,14 +53,11 @@ import { ExtensionsPane } from '../extensions/ExtensionsPane';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
-import type { GraphCommitRef } from '../../types/scmGraph';
+import type { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/repositories/types';
 import type { EditorTab } from '../editor/EditorTabBar';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
-
-/** 画布引用过滤的「全部引用」选项键（非空避免与空过滤值冲突） */
-const GRAPH_REF_ALL = '__all__';
 
 /**
  * 在容器内按选择器顺序移动焦点到相邻元素（dir=1 下一个 / -1 上一个；边界夹取）。
@@ -358,16 +355,12 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
 	// 主项目显示名（主项目仓库行折叠头展示，与参考仓库行同级同构）
 	const mainRepoName = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? 'main') : 'main';
-	// 提交画布展开态（底部固定 dock 折叠头，默认展开）
-	const [graphOpen, setGraphOpen] = useState(true);
 	// Git 日志面板展开态（常驻底部命令输出流，默认折叠；可由错误提示的「打开 Git 日志」动作展开）
 	const gitLogExpanded = useGitLogPanelExpanded();
 	// 提交画布当前展示的仓库（默认主项目；点击选择器切换画布数据源）
 	const [graphRootKey, setGraphRootKey] = useState('main');
-	// 画布已加载历史中出现的引用（引用过滤选择器数据源；由 ScmGraphView 上抛）
-	const [graphRefs, setGraphRefs] = useState<GraphCommitRef[]>([]);
-	// 画布刷新令牌（自增触发画布重挂载，重新拉取历史）
-	const [graphRefreshToken, setGraphRefreshToken] = useState(0);
+	// Repositories 工件刷新令牌（Git 状态刷新后自增，驱动分节重拉工件）
+	const [repoRefreshSignal, setRepoRefreshSignal] = useState(0);
 	// 画布仓库选择列表（主项目 + git 参考仓库；非仓库根不进画布）
 	const graphRepos = useMemo(() => {
 		const list: Array<{ rootKey: string; name: string }> = [{ rootKey: 'main', name: mainRepoName }];
@@ -380,15 +373,91 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	}, [mainRepoName, referenceFolders, referenceIsRepo]);
 	// 当前画布仓库（选择项失效时回落主项目）
 	const activeGraphRoot = graphRepos.find((r) => r.rootKey === graphRootKey) ?? graphRepos[0]!;
-	// 画布仓库是否多于一个（单仓库隐藏选择器，与 VS Code 一致）
-	const graphRepoPickerVisible = graphRepos.length > 1;
+	// Repositories 仓库展示模型（主项目 + 可见参考仓库）
+	const repositoryViews = useMemo<ScmRepositoriesRepoView[]>(() => {
+		const list: ScmRepositoriesRepoView[] = [];
+		if (!mainRepoHidden) {
+			list.push({
+				rootKey: MAIN_ROOT_KEY,
+				name: mainRepoName,
+				branch: gitBranch === '—' ? '' : gitBranch,
+				sync: {
+					hasUpstream: gitSync.hasUpstream,
+					ahead: gitSync.ahead,
+					behind: gitSync.behind,
+					upstream: gitSync.branch,
+				},
+				totalChanges: gitChangedPaths.length,
+			});
+		}
+		for (const ref of visibleReferenceFolders) {
+			const sync = referenceSyncStatus[ref.rootKey];
+			list.push({
+				rootKey: ref.rootKey,
+				name: ref.name,
+				branch: sync?.branch ?? '',
+				sync: sync
+					? {
+							hasUpstream: sync.hasUpstream,
+							ahead: sync.ahead,
+							behind: sync.behind,
+							upstream: sync.branch,
+						}
+					: undefined,
+				totalChanges: (referenceChangedPaths[ref.rootKey] ?? []).length,
+			});
+		}
+		return list;
+	}, [
+		mainRepoHidden,
+		mainRepoName,
+		gitBranch,
+		gitSync,
+		gitChangedPaths,
+		visibleReferenceFolders,
+		referenceSyncStatus,
+		referenceChangedPaths,
+	]);
+	// Repositories 工件加载入参（非仓库根显式标记跳过）
+	const repositoryInputs = useMemo<ScmRepositoriesRepoInput[]>(() => {
+		const list: ScmRepositoriesRepoInput[] = [];
+		if (!mainRepoHidden) {
+			list.push({ rootKey: MAIN_ROOT_KEY, name: mainRepoName, isRepo: true });
+		}
+		for (const ref of visibleReferenceFolders) {
+			list.push({
+				rootKey: ref.rootKey,
+				name: ref.name,
+				isRepo: referenceIsRepo[ref.rootKey] !== false,
+			});
+		}
+		return list;
+	}, [mainRepoHidden, mainRepoName, visibleReferenceFolders, referenceIsRepo]);
+	/** 刷新仓库状态（缺省主项目 + 全部参考根；指定根时仅刷新该根） */
+	const refreshRepoStatus = useCallback(
+		(rootKey?: string) => {
+			if (!rootKey || rootKey === MAIN_ROOT_KEY) {
+				void refreshGit();
+			}
+			if (!rootKey) {
+				for (const ref of referenceFolders) {
+					void refreshReferenceStatus(ref.rootKey);
+				}
+				return;
+			}
+			if (rootKey !== MAIN_ROOT_KEY) {
+				void refreshReferenceStatus(rootKey);
+			}
+		},
+		[refreshGit, referenceFolders, refreshReferenceStatus],
+	);
 
 	/** 空白区域右键：目标落在可交互元素/行/组头上时交由各自的菜单处理，仅空白处弹视图与排序菜单 */
 	const onPaneContextMenu = useCallback((e: ReactMouseEvent) => {
 		const target = e.target as HTMLElement;
 		if (
 			target.closest(
-				'button, input, textarea, .ref-scm-row, .ref-scm-tree-dir-row, .ref-scm-head, .ref-scm-repo-row, .ref-scm-group-head, .ref-scm-section-head, .ref-scm-branch-item-row, .ref-scm-branch-item',
+				'button, input, textarea, .ref-scm-row, .ref-scm-tree-dir-row, .ref-scm-head, .ref-scm-repo-row, .ref-scm-group-head, .ref-scm-section-head, .ref-scm-branch-item-row, .ref-scm-branch-item, .ref-scmv-section',
 			)
 		) {
 			return;
@@ -467,11 +536,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							aria-label={t('app.explorerRefreshAria')}
 							title={t('common.refresh')}
 							onClick={() => {
-								void refreshGit();
-								// info 刷新时同步重拉全部参考根的只读状态
-								for (const ref of referenceFolders) {
-									void refreshReferenceStatus(ref.rootKey);
-								}
+								// info 刷新主项目与全部参考根的只读状态，并驱动 Repositories 分节重拉工件
+								refreshRepoStatus();
+								setRepoRefreshSignal((value) => value + 1);
 							}}
 						>
 							<ScmCodicon name="refresh" />
@@ -554,11 +621,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								onCheckoutBranch={(name) => void scmActions.checkoutBranch(name)}
 								actions={scmActions}
 								onRefresh={() => {
-									void refreshGit();
-									// info 组头刷新与顶栏同语义：同步重拉全部参考根的只读状态
-									for (const ref of referenceFolders) {
-										void refreshReferenceStatus(ref.rootKey);
-									}
+									// info 组头刷新与顶栏同语义：重拉全部状态并驱动 Repositories 分节刷新
+									refreshRepoStatus();
+									setRepoRefreshSignal((value) => value + 1);
 								}}
 								onOpenFile={onExplorerOpenFile}
 								onOpenChange={onOpenScmDiff}
@@ -587,136 +652,29 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							</div>
 						</div>
 					) : null}
+					{/* info Graph / Repositories 分节：随变更列表滚动，Graph 默认展开，Repositories 默认折叠 */}
+					<ScmGraphSection
+						shell={shell}
+						rootKey={activeGraphRoot.rootKey}
+						repos={graphRepos}
+						active={active}
+						historyViewMode={scmViewPrefs.historyViewMode}
+						onRootKeyChange={setGraphRootKey}
+						refreshGit={refreshGit}
+						onActionError={onGitActionError}
+						onActionInfo={onGitActionInfo}
+						onOpenCommitFile={onOpenCommitFile}
+					/>
+					<ScmRepositoriesSection
+						shell={shell}
+						repos={repositoryViews}
+						repoInputs={repositoryInputs}
+						refreshSignal={repoRefreshSignal}
+						onRefreshStatus={refreshRepoStatus}
+						onActionError={onGitActionError}
+					/>
 				</div>
 			)}
-			{/* 提交画布固定底部（独立面板分割区域，不随变更列表滚动；折叠头可收起，多仓库点击选择器切换） */}
-			{hasShellAndWorkspace ? (
-				<div className="ref-scm-graph-dock">
-					<div className="ref-scm-graph-dock-bar">
-						<button
-							type="button"
-							className="ref-scm-graph-dock-toggle"
-							aria-expanded={graphOpen}
-							onClick={() => setGraphOpen(!graphOpen)}
-						>
-							<span className={`ref-search-group-chev ${graphOpen ? '' : 'is-collapsed'}`}>▸</span>
-							<span className="ref-scm-graph-dock-title">{t('scm.graphView')}</span>
-						</button>
-						{/* info 提交内容视图模式切换（树/列表互斥） */}
-						<div className="ref-scm-view-toggle" role="group" aria-label={t('scm.viewSort.viewAsTree')}>
-							<button
-								type="button"
-								className={`ref-scm-view-toggle-btn ${scmViewPrefs.historyViewMode === 'tree' ? 'is-active' : ''}`}
-								aria-pressed={scmViewPrefs.historyViewMode === 'tree'}
-								title={t('scm.viewSort.viewAsTree')}
-								onClick={() => scmViewPrefs.setHistoryViewMode('tree')}
-							>
-								⊞
-							</button>
-							<button
-								type="button"
-								className={`ref-scm-view-toggle-btn ${scmViewPrefs.historyViewMode === 'list' ? 'is-active' : ''}`}
-								aria-pressed={scmViewPrefs.historyViewMode === 'list'}
-								title={t('scm.viewSort.viewAsList')}
-								onClick={() => scmViewPrefs.setHistoryViewMode('list')}
-							>
-								☰
-							</button>
-						</div>
-						{graphRepoPickerVisible ? (
-							<Dropdown
-								trigger={['click']}
-								// info 挂载到窗口根容器：防跨窗口遮挡，且不被 dock 工具条裁剪（Modal getContainer 同约定）
-								getPopupContainer={getYunaRootPopupContainer}
-								menu={{
-									items: graphRepos.map((r) => ({
-										key: r.rootKey,
-										label: r.rootKey === activeGraphRoot.rootKey ? `✓ ${r.name}` : r.name,
-									})),
-									onClick: ({ key }) => setGraphRootKey(String(key)),
-								}}
-							>
-								<button type="button" className="ref-scm-graph-dock-repo" title={t('scm.graphRepoPicker')}>
-									{activeGraphRoot.name}
-								</button>
-							</Dropdown>
-						) : null}
-						{/* info 引用过滤选择器（按分支 / 远端 / 标签过滤画布历史） */}
-						<Dropdown
-							trigger={['click']}
-							// info 挂载到窗口根容器：防跨窗口遮挡，且不被 dock 工具条裁剪（Modal getContainer 同约定）
-							getPopupContainer={getYunaRootPopupContainer}
-							menu={{
-								items: [
-									{
-										key: GRAPH_REF_ALL,
-										label: scmViewPrefs.graphRefFilter ? t('scm.graph.allRefs') : `✓ ${t('scm.graph.allRefs')}`,
-									},
-									...graphRefs.map((ref) => ({
-										key: ref.name,
-										label: scmViewPrefs.graphRefFilter === ref.name ? `✓ ${ref.name}` : ref.name,
-									})),
-								],
-								onClick: ({ key }) => scmViewPrefs.setGraphRefFilter(key === GRAPH_REF_ALL ? '' : String(key)),
-							}}
-						>
-							<button
-								type="button"
-								className={`ref-scm-graph-dock-ref ${scmViewPrefs.graphRefFilter ? 'is-active' : ''}`}
-								title={t('scm.graph.refFilter')}
-							>
-								{scmViewPrefs.graphRefFilter || t('scm.graph.allRefs')}
-							</button>
-						</Dropdown>
-						{/* info 传入 / 传出变更显示开关 */}
-						<button
-							type="button"
-							className={`ref-scm-graph-dock-btn ${scmViewPrefs.graphShowIncoming ? 'is-active' : ''}`}
-							aria-pressed={scmViewPrefs.graphShowIncoming}
-							title={t('scm.graph.showIncoming')}
-							onClick={() => scmViewPrefs.setGraphShowIncoming(!scmViewPrefs.graphShowIncoming)}
-						>
-							↓
-						</button>
-						<button
-							type="button"
-							className={`ref-scm-graph-dock-btn ${scmViewPrefs.graphShowOutgoing ? 'is-active' : ''}`}
-							aria-pressed={scmViewPrefs.graphShowOutgoing}
-							title={t('scm.graph.showOutgoing')}
-							onClick={() => scmViewPrefs.setGraphShowOutgoing(!scmViewPrefs.graphShowOutgoing)}
-						>
-							↑
-						</button>
-						{/* info 刷新画布历史（重挂载触发重新拉取） */}
-						<button
-							type="button"
-							className="ref-scm-graph-dock-btn"
-							title={t('common.refresh')}
-							onClick={() => setGraphRefreshToken((n) => n + 1)}
-						>
-							<IconRefresh />
-						</button>
-					</div>
-					{graphOpen ? (
-						<ScmGraphView
-							key={`${activeGraphRoot.rootKey}:${graphRefreshToken}`}
-							active={active}
-							shell={shell}
-							rootKey={activeGraphRoot.rootKey}
-							onActionError={onGitActionError}
-							onActionInfo={onGitActionInfo}
-							onActionDone={() => void refreshGit()}
-							onOpenCommitFile={onOpenCommitFile}
-							historyViewMode={scmViewPrefs.historyViewMode}
-							sync={activeGraphRoot.rootKey === 'main' ? gitSync : referenceSyncStatus[activeGraphRoot.rootKey]}
-						refFilter={scmViewPrefs.graphRefFilter}
-						onRefsChange={setGraphRefs}
-						showIncoming={scmViewPrefs.graphShowIncoming}
-						showOutgoing={scmViewPrefs.graphShowOutgoing}
-						/>
-					) : null}
-				</div>
-			) : null}
 			{/* Git 日志面板：常驻底部命令输出流（默认折叠，展开后增量追加并自动滚动） */}
 			{hasShellAndWorkspace ? (
 				<GitOutputPanel

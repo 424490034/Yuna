@@ -1,0 +1,210 @@
+/**
+ * Repositories 分节动作接线 — 工件数据加载、引用/储藏/工作树操作与确认弹窗状态。
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useI18n } from '../../../../i18n';
+import { useScmRepositoriesData } from '../repositories/useScmRepositoriesData';
+import type { ScmRepositoriesActions } from '../repositories/types';
+import type { ScmRefCompareTarget } from './ScmRefCompareModal';
+import type {
+	GitActionResult,
+	ScmBranchFromTarget,
+	ScmRepositoriesActionsState,
+	UseScmRepositoriesActionsOptions,
+} from './scmRepoActionTypes';
+import { useScmRepoConfirms } from './useScmRepoConfirms';
+
+/** Repositories 分节动作 hook */
+export function useScmRepositoriesActions({
+	shell,
+	repoInputs,
+	expanded,
+	refreshSignal,
+	onRefreshStatus,
+	onActionError,
+}: UseScmRepositoriesActionsOptions): ScmRepositoriesActionsState {
+	const { t } = useI18n();
+	// 操作进行中
+	const [busy, setBusy] = useState(false);
+	// 引用比较目标
+	const [compareTarget, setCompareTarget] = useState<ScmRefCompareTarget | null>(null);
+	// 新建分支目标
+	const [branchFrom, setBranchFrom] = useState<ScmBranchFromTarget | null>(null);
+	// 新建标签仓库根
+	const [tagRootKey, setTagRootKey] = useState<string | null>(null);
+	const { byRoot, loadingByRoot, errorByRoot, refresh } = useScmRepositoriesData(shell, repoInputs);
+
+	// 展开或 Git 状态刷新后重拉工件
+	useEffect(() => {
+		if (expanded) {
+			void refresh();
+		}
+	}, [expanded, refreshSignal, refresh]);
+
+	/** 执行仓库操作并刷新工件与状态 */
+	const runAction = useCallback(
+		async (rootKey: string, channel: string, args: unknown[]): Promise<boolean> => {
+			if (!shell) {
+				return false;
+			}
+			setBusy(true);
+			try {
+				const result = (await shell.invoke(channel, ...args)) as GitActionResult;
+				if (result?.ok !== true) {
+					onActionError(
+						result?.error === 'conflict'
+							? t('scm.conflictHint')
+							: result?.detail || result?.error || t('scm.errAction'),
+					);
+					return false;
+				}
+				await refresh(rootKey);
+				onRefreshStatus(rootKey);
+				return true;
+			} catch {
+				onActionError(t('scm.errAction'));
+				return false;
+			} finally {
+				setBusy(false);
+			}
+		},
+		[shell, t, onActionError, refresh, onRefreshStatus],
+	);
+
+	const confirms = useScmRepoConfirms({ runAction });
+
+	/** 检出引用：标签/远端分支分离 HEAD，其余走本地分支切换 */
+	const handleCheckout = useCallback(
+		(rootKey: string, ref: string) => {
+			const groups = byRoot[rootKey] ?? [];
+			const detached =
+				groups.find((group) => group.id === 'tags')?.items.find((item) => item.ref === ref) ??
+				groups.find((group) => group.id === 'remoteBranches')?.items.find((item) => item.ref === ref);
+			if (detached) {
+				// info 标签与远端分支按引用名分离 HEAD（附注标签的 hash 指向 tag 对象，不能直接切出）
+				void runAction(rootKey, 'git:checkoutCommit', [ref, rootKey]);
+				return;
+			}
+			void runAction(rootKey, 'git:checkoutBranch', [ref, rootKey]);
+		},
+		[byRoot, runAction],
+	);
+
+	/** 打开工作树目录（文件打开失败时回退为系统定位） */
+	const handleOpenWorktree = useCallback(
+		(_rootKey: string, path: string) => {
+			if (!shell) {
+				return;
+			}
+			void (async () => {
+				try {
+					const r = (await shell.invoke('shell:openDefault', path)) as GitActionResult;
+					if (r?.ok !== true) {
+						await shell.invoke('shell:revealAbsolutePath', path);
+					}
+				} catch {
+					onActionError(t('scm.errAction'));
+				}
+			})();
+		},
+		[shell, t, onActionError],
+	);
+
+	// 工件动作集合
+	const actions = useMemo<ScmRepositoriesActions>(
+		() => ({
+			onCheckout: handleCheckout,
+			onCreateBranchFrom: (rootKey, ref) => setBranchFrom({ rootKey, ref }),
+			onDeleteBranch: confirms.requestDeleteBranch,
+			onDeleteTag: confirms.requestDeleteTag,
+			onCreateTag: (rootKey) => setTagRootKey(rootKey),
+			onStashApply: (rootKey, index) => void runAction(rootKey, 'git:stashApply', [{ index }, rootKey]),
+			onStashPop: (rootKey, index) => void runAction(rootKey, 'git:stashPop', [index, rootKey]),
+			onStashDrop: confirms.requestStashDrop,
+			onOpenWorktree: handleOpenWorktree,
+			onDeleteWorktree: confirms.requestDeleteWorktree,
+			onCompare: (rootKey, ref) => setCompareTarget({ base: ref, target: 'HEAD', rootKey }),
+		}),
+		[
+			handleCheckout,
+			confirms.requestDeleteBranch,
+			confirms.requestDeleteTag,
+			runAction,
+			confirms.requestStashDrop,
+			handleOpenWorktree,
+			confirms.requestDeleteWorktree,
+		],
+	);
+
+	/** 提交新建分支草稿 */
+	const submitBranch = useCallback(
+		({ name }: { name: string; message: string }) => {
+			if (!branchFrom) {
+				return;
+			}
+			void runAction(branchFrom.rootKey, 'git:createBranch', [
+				name,
+				branchFrom.rootKey,
+				branchFrom.ref,
+			]).then((ok) => {
+				if (ok) {
+					setBranchFrom(null);
+				}
+			});
+		},
+		[branchFrom, runAction],
+	);
+
+	/** 提交新建标签草稿 */
+	const submitTag = useCallback(
+		({ name, message }: { name: string; message: string }) => {
+			if (!tagRootKey) {
+				return;
+			}
+			void runAction(tagRootKey, 'git:createTag', [{ name, message }, tagRootKey]).then((ok) => {
+				if (ok) {
+					setTagRootKey(null);
+				}
+			});
+		},
+		[tagRootKey, runAction],
+	);
+
+	/** 刷新全部工件与仓库状态 */
+	const refreshAll = useCallback(() => {
+		void refresh();
+		onRefreshStatus();
+	}, [refresh, onRefreshStatus]);
+
+	/** 刷新单个仓库工件与状态 */
+	const refreshRepo = useCallback(
+		(rootKey: string) => {
+			void refresh(rootKey);
+			onRefreshStatus(rootKey);
+		},
+		[refresh, onRefreshStatus],
+	);
+
+	return {
+		byRoot,
+		loadingByRoot,
+		errorByRoot,
+		actions,
+		busy,
+		confirmBusy: confirms.confirmBusy,
+		confirm: confirms.confirm,
+		branchFrom,
+		tagRootKey,
+		compareTarget,
+		cancelBranch: () => setBranchFrom(null),
+		cancelTag: () => setTagRootKey(null),
+		cancelConfirm: confirms.cancelConfirm,
+		closeCompare: () => setCompareTarget(null),
+		submitBranch,
+		submitTag,
+		confirmOk: confirms.confirmOk,
+		refreshAll,
+		refreshRepo,
+	};
+}
