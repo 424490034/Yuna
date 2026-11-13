@@ -22,7 +22,9 @@ import {
   renderMagicKeywordNotice,
   renderRulesIndexBlock,
   renderRulesSystemBlock,
+  resolveSideCommandQuestion,
   stripFrontmatter,
+  type AgentPrepCommand,
 } from '../chat/agentMessagePrepCore';
 
 /** collectDirContextEntries：深层目录规则文件筛选 */
@@ -124,6 +126,34 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
   it('renderCommandBody 统一宏填充', () => {
     expect(renderCommandBody('部署到 $ARGUMENTS', 'prod')).toBe('部署到 prod');
     expect(renderCommandBody('a {{args}} b {{input}}', 'x')).toBe('a x b x');
+  });
+
+  it('resolveSideCommandQuestion 仅接管 side:true 文件命令并展开参数', () => {
+    const sideCommands: AgentPrepCommand[] = [
+      { name: '侧问', slash: 'ask', body: '解释 $ARGUMENTS', side: true },
+      { name: '普通', slash: 'plain', body: '普通 $ARGUMENTS' },
+    ];
+    const hit = resolveSideCommandQuestion('/ask 这段代码', sideCommands);
+    expect(hit?.command.slash).toBe('ask');
+    expect(hit?.question).toBe('解释 这段代码');
+    // info 无参数时占位为空，不注入占位符
+    expect(resolveSideCommandQuestion('/ask', sideCommands)?.question).toBe('解释');
+    // info 未声明 side 或未命中命令时不接管
+    expect(resolveSideCommandQuestion('/plain x', sideCommands)).toBeNull();
+    expect(resolveSideCommandQuestion('/unknown x', sideCommands)).toBeNull();
+    // info 命令目录宏按正斜杠展开，便于侧问直接读取命令目录内资源
+    const dirCommand: AgentPrepCommand[] = [
+      {
+        name: '目录',
+        slash: 'dir',
+        body: '读取 ${CLAUDE_SKILL_DIR}/ref.md 并回答 $ARGUMENTS',
+        side: true,
+        commandDir: 'C:\\ws\\commands',
+      },
+    ];
+    expect(resolveSideCommandQuestion('/dir 问题', dirCommand)?.question).toBe(
+      '读取 C:/ws/commands/ref.md 并回答 问题',
+    );
   });
 
   it('prepareAgentUserTurn template 展开替换 userText', () => {

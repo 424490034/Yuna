@@ -29,6 +29,8 @@ export interface DiscoveredCommandEntry {
   body: string;
   /** 注入方式（prompt=按需说明；缺省 template=宏展开替换用户文本） */
   invocation?: 'prompt';
+  /** 侧路问答命令（frontmatter side: true；侧问不写入主会话） */
+  side?: boolean;
   /** 说明 */
   description?: string;
   /** 命令所在目录绝对路径（prompt 模式目录宏替换） */
@@ -43,17 +45,20 @@ export interface CommandScanDeps {
   readFile: (fileAbs: string) => Promise<string>;
 }
 
-/** 解析命令 frontmatter（name/description/invocation，兼容 YAML 与 BOM） */
+/** 解析命令 frontmatter（name/description/invocation/side，兼容 YAML 与 BOM） */
 export function parseCommandFrontmatter(content: string): {
   name?: string;
   description?: string;
   invocation?: string;
+  side?: boolean;
 } {
   const { meta } = parseMarkdownFrontmatter(content);
   return {
     ...(meta.name ? { name: meta.name } : {}),
     ...(meta.description ? { description: meta.description } : {}),
     ...(meta.invocation ? { invocation: meta.invocation } : {}),
+    // info YAML 布尔值在统一元数据层转字符串，`side: true` 归一为布尔标记
+    ...(meta.side === 'true' ? { side: true } : {}),
   };
 }
 
@@ -91,6 +96,7 @@ export async function scanCommandDirectory(params: {
         slash,
         body,
         ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
+        ...(meta.side ? { side: true } : {}),
         ...(meta.description ? { description: meta.description } : {}),
         commandDir: params.dirAbs,
       });

@@ -47,6 +47,11 @@ describe('parseCommandFrontmatter', () => {
     });
   });
 
+  it('解析 side: true 侧路命令标记', () => {
+    const raw = ['---', 'description: 侧问', 'side: true', '---', '正文'].join('\n');
+    expect(parseCommandFrontmatter(raw)).toEqual({ description: '侧问', side: true });
+  });
+
   it('无 frontmatter 返回空对象', () => {
     expect(parseCommandFrontmatter('正文')).toEqual({});
   });
@@ -74,6 +79,14 @@ describe('scanCommandDirectory', () => {
       body: '部署到 $ARGUMENTS',
       commandDir: '/ws/.yuna/commands',
     });
+  });
+
+  it('side: true 随扫描结果透传', async () => {
+    const deps = createDeps({
+      '/ws/.yuna/commands/ask.md': ['---', 'side: true', '---', '回答 $ARGUMENTS'].join('\n'),
+    });
+    const out = await scanCommandDirectory({ dirAbs: '/ws/.yuna/commands', deps });
+    expect(out[0]).toMatchObject({ slash: 'ask', side: true });
   });
 
   it('目录缺失返回空数组', async () => {

@@ -1098,6 +1098,7 @@ import {
   parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
+  resolveSideCommandQuestion,
   collectDirContextEntries,
   renderAlwaysRuleBlocks,
   renderDirContextBlock,
@@ -4767,14 +4768,16 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '- 结果只写结论、关键路径/证据与未完成项；不复述任务描述，不粘贴大段工具输出。',
   '## 同伴通信',
   '本轮工具集中存在 `write` 工具时适用以下同伴通信；否则忽略本段。',
-  '- 对等通信：可用 `write agent://<id>` 向主会话或同伴子代理投递消息；`write agent://all` 向全部可见同伴广播。消息只用于快速协调，勿发送长篇内容。',
+  '- 分配范围即范围：只在分派给你的文件与模块内改动，不越界。',
+  '- 对等通信：可用 `write agent://<id>` 定向投递消息；仅发送会阻塞你的提问或阻塞/决策报告，消息保持简短，禁止长篇内容。',
+  '- 禁止广播：不要使用 `agent://all`，也不要发送进度汇报或「正在编辑 <文件>」之类的公告。',
+  '- 范围外改动：需要改动分配范围外的文件时，先问该文件的归属者或主会话，由对方决定。',
   '- 发现同伴：读取裸 `history://` 得到已注册会话索引（含同伴转录入口与磁盘转录来源标注），据此确定可通信的 id。',
   '- 自身 id：读取裸 `history://` 或 `agent://` 索引，在索引中查看自己所在的行即可获得自身 id。',
   '- 精确寻址：只按索引中出现过的 id 投递消息，禁止编造 id。',
   '- 投递不阻塞：`write agent://` 写入即返回，不会挂起等待；收到同伴提问时先直接回答问题。',
   '- 回答勿引用：回复同伴问题时直接给出答案，不要求复述或引用对方消息原文。',
-  '- 消息取舍：不要发送进度或完成汇报类消息，只发提问、阻塞与需要决策的消息。',
-  '- 协调编辑：兄弟子代理可能并发编辑共享文件；修改前先向可能拥有该文件的同伴发消息协调，避免编辑冲突。',
+  '- 等待约束：被提问后继续处理不受阻塞的工作，禁止等待同伴或主会话的进度；只等待自己启动的任务。',
   '- 主会话协同：最终结果自动送达主会话；仅在提问、阻塞或需要决策时才向主会话发消息，不要发送进度汇报。',
 ].join('\n');
 
@@ -4863,6 +4866,8 @@ function loadUserCommands(): AgentPrepCommand[] {
         slash,
         body,
         invocation,
+        // info 设置域命令同样可声明 side: true（与磁盘文件命令同一执行语义）
+        ...(rec.side === true || rec.side === 'true' ? { side: true } : {}),
         ...(description ? { description } : {}),
         source: 'user' as const,
       };
@@ -4897,6 +4902,38 @@ async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]
   // info 同 slash 名设置域优先，disk 仅补位（与子代理合并语义一致）
   const taken = new Set(loadUserCommands().map((c) => c.slash.toLowerCase()));
   return mergeDiscoveredCommands({ project: projectCommands, user: userCommands, takenSlash: taken });
+}
+
+/** 斜杠命令 token 的廉价前置探测（无命中时跳过磁盘扫描与插件合并） */
+const SIDE_COMMAND_PROBE_RE = /(^|[\s\n])\/[\w-]+(?=\s|$)/;
+
+/**
+ * 解析本轮命中的 side:true 文件命令（设置域同名优先；插件命令只补位不覆盖）。
+ * 仅当输入含斜杠命令 token 时才读取磁盘与插件命令，普通消息零额外 IO。
+ * @param workspaceRoot 工作区根（无工作区时只扫描用户级命令）
+ * @param text 用户原始输入
+ * @returns 侧问命令与展开后的问题；未命中或非 side 命令时 null
+ */
+export async function resolveSideCommandForSend(
+  workspaceRoot: string | null,
+  text: string,
+): Promise<{ slash: string; question: string } | null> {
+  if (!SIDE_COMMAND_PROBE_RE.test(text)) {
+    return null;
+  }
+  const diskCommands = await loadDiskCommands(workspaceRoot).catch(
+    () => [] as AgentPrepCommand[],
+  );
+  let commands: AgentPrepCommand[] = [...loadUserCommands(), ...diskCommands];
+  try {
+    // info 插件命令追加在末位不覆盖先到命令；合并失败时保留设置域与磁盘命令
+    const merged = await mergeAgentWithPluginRuntime({ skills: [], commands }, workspaceRoot);
+    commands = merged.commands;
+  } catch {
+    // info 插件运行时不可用时降级：侧命令仍按设置域 + 磁盘命令解析
+  }
+  const hit = resolveSideCommandQuestion(text, commands);
+  return hit ? { slash: hit.command.slash, question: hit.question } : null;
 }
 
 /**
