@@ -8,6 +8,7 @@ import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
 import { isCapabilitySourceEnabledNow } from '../ide/ecosystem/capabilitySourcesService';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
+import { mcpResultToTextSummary } from './mcpResultSummaryCore';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
@@ -33,55 +34,6 @@ function resolveMcpCapabilitySource(
     return 'plugin';
   }
   return 'user';
-}
-
-// info 将 MCP 工具调用响应转为模型可读的文本摘要
-// info 非文本 content 转为占位符文本而非丢弃
-// info 图片/资源等已交付给用户的内容用 [Image: ...] / [Resource: ...] 标注，模型据此理解上下文
-// info @param result MCP 工具调用完整响应
-// info @returns 模型可读的文本摘要（多 part 用换行连接）
-// info B-P1-4: 摘要最大长度上限 — 超大结果（大文件内容/长日志）截断，避免撑爆模型上下文
-const MAX_TOOL_RESULT_SUMMARY_LENGTH = 32 * 1024;
-
-function mcpResultToTextSummary(result: McpCallToolResponse): string {
-  // info 响应异常时退化为 JSON 字符串，避免模型看到空内容
-  if (!result || !result.content || !Array.isArray(result.content)) {
-    return JSON.stringify(result).slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH);
-  }
-
-  const parts: string[] = [];
-  for (const item of result.content) {
-    switch (item.type) {
-      case 'text':
-        parts.push(item.text || '');
-        break;
-      case 'image':
-        parts.push(
-          `[Image: ${item.mimeType || 'image/png'}, delivered to user]`,
-        );
-        break;
-      case 'resource':
-        // info blob 资源（二进制）标注为已交付，text 资源直接取文本
-        if (item.resource?.blob) {
-          parts.push(
-            `[Resource: ${item.resource.mimeType || 'application/octet-stream'}, uri=${item.resource.uri || 'unknown'}, delivered to user]`,
-          );
-        } else {
-          parts.push(item.resource?.text || JSON.stringify(item));
-        }
-        break;
-      default:
-        // info 未知类型（如 audio）退化为 JSON 字符串，避免信息丢失
-        parts.push(JSON.stringify(item));
-        break;
-    }
-  }
-  const summary = parts.join('\n');
-  // info B-P1-4: 超出上限时截断并标注，保留模型决策所需的前缀信息
-  if (summary.length > MAX_TOOL_RESULT_SUMMARY_LENGTH) {
-    return `${summary.slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH)}\n...[MCP 工具结果过长已截断，原始长度 ${summary.length} 字符]`;
-  }
-  return summary;
 }
 
 // info 构建单个 MCP 工具的 ToolEntry

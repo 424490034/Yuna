@@ -58,6 +58,19 @@ describe('classifyMcpReplayRisk 风险分类', () => {
   it('401 鉴权拒绝不误判为连接中断', () => {
     expect(classifyMcpReplayRisk(new Error('HTTP 401 Unauthorized'), 'other')).toBe('none');
   });
+
+  it('DNS 解析失败未送达服务端 → none（允许重试）', () => {
+    expect(classifyMcpReplayRisk(new Error('getaddrinfo ENOTFOUND mcp.example.com'), 'other')).toBe('none');
+    expect(classifyMcpReplayRisk(new Error('getaddrinfo EAI_AGAIN mcp.example.com'), 'other')).toBe('none');
+  });
+
+  it('socket-open 失败未送达服务端 → none（允许重试）', () => {
+    expect(classifyMcpReplayRisk(new Error('FailedToOpenSocket'), 'other')).toBe('none');
+  });
+
+  it('连接被拒绝未送达服务端 → none（允许重试）', () => {
+    expect(classifyMcpReplayRisk(new Error('fetch failed: ECONNREFUSED'), 'other')).toBe('none');
+  });
 });
 
 describe('shouldBlockReplay 重发阻断决策', () => {

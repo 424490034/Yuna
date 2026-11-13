@@ -11,13 +11,13 @@
 
 import type { McpToolErrorKind } from './mcpTimeoutCore';
 import type { McpToolAnnotations } from './types';
+import { classifyMcpTransportFailure } from './mcpTransportFailureCore';
 
 /** 请求可能已执行的风险分类 */
 export type McpReplayRiskKind = 'timeout' | 'connection-lost' | 'none';
 
-/** 连接中断类错误特征（请求在途时 transport 断开/重置，响应未达） */
-const CONNECTION_LOST_PATTERN =
-  /connection closed|not connected|socket hang up|econnreset|econnaborted|fetch failed|network error/i;
+/** 兜底连接中断特征（未命中结构化分类时保守判定） */
+const CONNECTION_LOST_PATTERN = /network error/i;
 
 /**
  * 判定工具是否只读：仅注解显式 readOnlyHint=true 认定只读；
@@ -37,6 +37,11 @@ export function isMcpToolReadonly(annotations?: McpToolAnnotations): boolean {
 export function classifyMcpReplayRisk(err: unknown, errorKind: McpToolErrorKind): McpReplayRiskKind {
   if (errorKind === 'timeout') return 'timeout';
   if (errorKind === 'caller-abort') return 'none';
+  const failure = classifyMcpTransportFailure(err, 'send');
+  // info 建连类失败（DNS/socket-open/拒绝/不可达）请求未送达，不属防重放场景
+  if (failure.kind === 'connect') return 'none';
+  // info 重置/EOF 发生在请求发出后，服务端可能已执行
+  if (failure.kind === 'reset' || failure.kind === 'eof') return 'connection-lost';
   const message = err instanceof Error ? err.message : String(err ?? '');
   return CONNECTION_LOST_PATTERN.test(message) ? 'connection-lost' : 'none';
 }

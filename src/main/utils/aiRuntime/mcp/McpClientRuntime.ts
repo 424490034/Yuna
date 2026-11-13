@@ -24,6 +24,7 @@ import {
   resetReconnectStormState,
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
+import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import {
   buildMcpReplayBlockedMessage,
@@ -784,6 +785,8 @@ class McpClientRuntimeClass {
     skipHealthCheck = false,
   ): Promise<McpServerRuntimeInfo> {
     const { config } = managed;
+    // info 建连取消信号：超时/失败时中止在途 stdio 建连（含 Windows PATH 解析）并清理子进程
+    const connectAbort = new AbortController();
 
     try {
       this.setStatus(managed, 'connecting');
@@ -798,11 +801,13 @@ class McpClientRuntimeClass {
       const transport = await runTransportFallback(
         getTransportCandidates(config as unknown as McpServerConfig),
         async (type) => {
-          if (type === undefined) {
-            return createTransport(config as unknown as McpServerConfig, undefined, persistentProvider);
-          }
-          const typedConfig = { ...config, transport: type };
-          return createTransport(typedConfig as unknown as McpServerConfig, undefined, persistentProvider);
+          // info 降级候选覆盖传输类型；signal 贯穿建连，取消时中止在途创建
+          const candidateConfig = type === undefined ? config : { ...config, transport: type };
+          return createTransport({
+            config: candidateConfig as unknown as McpServerConfig,
+            authProvider: persistentProvider,
+            signal: connectAbort.signal,
+          });
         },
         isTransportFallbackError,
       );
@@ -844,11 +849,18 @@ class McpClientRuntimeClass {
           // info 外层 race 的 120s 窗口对 SDK 内部请求不生效
           client.connect(transport, { timeout: timeoutMs }),
           new Promise<never>((_, reject) =>
-            connectTimeout = setTimeout(() => reject(new Error(`连接超时 ${timeoutMs}ms`)), timeoutMs),
+            connectTimeout = setTimeout(() => {
+              // info 超时同时中止在途建连，避免 stdio 子进程/PATH 解析继续存活
+              const timeoutError = new Error(`连接超时 ${timeoutMs}ms`);
+              connectAbort.abort(timeoutError);
+              reject(timeoutError);
+            }, timeoutMs),
           ),
         ]);
       } catch (connectErr) {
         clearTimeout(connectTimeout);
+        // info 建连失败后中止信号（幂等），让在途 stdio 创建尽早退出
+        if (!connectAbort.signal.aborted) connectAbort.abort(connectErr);
         const errMsg = connectErr instanceof Error ? connectErr.message : String(connectErr);
         const errName = connectErr instanceof Error ? connectErr.name : '';
         // info 仅在 SSE/HTTP 传输的 auth 错误时触发 OAuth
@@ -938,6 +950,8 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] ${config.name} 连接成功`);
       return { serverId: config.id, status: 'connected', toolCount: managed.tools.length };
     } catch (err) {
+      // info 失败兜底：中止信号幂等收口，确保在途建连不留悬挂任务
+      if (!connectAbort.signal.aborted) connectAbort.abort(err);
       const errorMsg = err instanceof Error ? err.message : String(err);
       aiLogger.error(`[McpRuntime] ${config.name} 连接失败: ${errorMsg}`);
       // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
@@ -945,8 +959,9 @@ class McpClientRuntimeClass {
       this.setStatus(managed, 'error');
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'error', message: `连接失败: ${errorMsg}` });
       // info 重连链续接（修复退避第一步即断）：健康检查/断线触发的重连失败继续按退避序列重试直至 crashed；
-      // 手动首连（reconnectAttempts=0）不自动续接，由调用方决策
-      if (managed.reconnectAttempts > 0) {
+      // info 建连类失败（DNS/socket-open/拒绝/不可达）即使首次连接也进入退避重试，网络恢复后自动连上；
+      // info 其余首次连接失败（鉴权/协议/配置）仍由调用方决策，不自动续接
+      if (managed.reconnectAttempts > 0 || isRetryableMcpConnectFailure(err)) {
         this.scheduleReconnect(managed);
       }
       return { serverId: config.id, status: 'error', error: errorMsg };
