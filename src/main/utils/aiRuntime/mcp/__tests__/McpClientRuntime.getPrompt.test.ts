@@ -40,9 +40,10 @@ jest.mock('../transport/index', () => ({
 import { McpClientRuntime } from '../McpClientRuntime';
 import type { McpPrompt } from '../types';
 
-// info mock client 仅需 getPrompt 方法
+// info mock client 需要 getPrompt 与 listPrompts 方法
 interface MockPromptClient {
   getPrompt: jest.Mock;
+  listPrompts?: jest.Mock;
 }
 
 // info 运行时内部状态桥接
@@ -96,6 +97,16 @@ function makeClient(): MockPromptClient {
       messages: [{ role: 'user', content: { type: 'text', text: 'ok' } }],
     }),
   };
+}
+
+// info 构造带 prompts/list 的 mock client
+function makeClientWithList(listPrompts: jest.Mock): MockPromptClient {
+  return { ...makeClient(), listPrompts };
+}
+
+// info 构造 prompts/list 成功回包
+function listResult(): { prompts: Array<{ name: string; arguments: Array<{ name: string }> }> } {
+  return { prompts: [{ name: 'review', arguments: [{ name: 'path' }, { name: 'mode' }] }] };
 }
 
 // info 每个用例后清理单例状态
@@ -172,5 +183,54 @@ describe('McpClientRuntime.getPrompt 参数贯通', () => {
     await expect(
       McpClientRuntime.getPrompt({ serverId: 'missing', name: 'review' }),
     ).rejects.toThrow(/未连接/);
+  });
+});
+
+describe('McpClientRuntime.getPrompt 提示列表缓存', () => {
+  // info 首次按需拉取后回写缓存，连续两次调用只拉一次 prompts/list
+  it('连续两次 getPrompt 只拉一次 prompts/list 并回写缓存', async () => {
+    const listPrompts = jest.fn().mockResolvedValue(listResult());
+    const client = makeClientWithList(listPrompts);
+    injectServer('srv-cache-1', client, []);
+
+    await McpClientRuntime.getPrompt({
+      serverId: 'srv-cache-1',
+      name: 'review',
+      tokens: ['src/app.ts', 'strict'],
+    });
+    await McpClientRuntime.getPrompt({
+      serverId: 'srv-cache-1',
+      name: 'review',
+      tokens: ['other.ts', 'loose'],
+    });
+
+    expect(listPrompts).toHaveBeenCalledTimes(1);
+    expect(getInternals().servers.get('srv-cache-1')?.prompts).toEqual([
+      { name: 'review', arguments: [{ name: 'path' }, { name: 'mode' }] },
+    ]);
+    expect(client.getPrompt).toHaveBeenLastCalledWith({
+      name: 'review',
+      arguments: { path: 'other.ts', mode: 'loose' },
+    });
+  });
+
+  // info 拉取失败后短 TTL 内不重复拉取
+  it('prompts/list 失败后 TTL 内不重拉', async () => {
+    const listPrompts = jest.fn().mockRejectedValue(new Error('list-failed'));
+    const client = makeClientWithList(listPrompts);
+    injectServer('srv-cache-2', client, []);
+
+    await McpClientRuntime.getPrompt({
+      serverId: 'srv-cache-2',
+      name: 'review',
+      tokens: ['src/app.ts'],
+    });
+    await McpClientRuntime.getPrompt({
+      serverId: 'srv-cache-2',
+      name: 'review',
+      tokens: ['src/app.ts'],
+    });
+
+    expect(listPrompts).toHaveBeenCalledTimes(1);
   });
 });

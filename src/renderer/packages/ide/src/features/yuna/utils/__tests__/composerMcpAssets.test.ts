@@ -78,6 +78,21 @@ describe('MCP 提示参数输入', () => {
     expect(parseMcpPromptTokens('mcp:github:review', 'mcp:github:review')).toEqual([]);
     expect(parseMcpPromptTokens('mcp:github:reviewx tail', 'mcp:github:review')).toEqual([]);
   });
+
+  it('引号内空白不切分且去除引号', () => {
+    expect(
+      parseMcpPromptTokens('mcp:github:review "src/my file.ts" mode="strict x"', 'mcp:github:review'),
+    ).toEqual(['src/my file.ts', 'mode=strict x']);
+    expect(
+      parseMcpPromptTokens("mcp:github:review 'a b'", 'mcp:github:review'),
+    ).toEqual(['a b']);
+  });
+
+  it('未闭合引号把剩余内容作为单个 token', () => {
+    expect(parseMcpPromptTokens('mcp:github:review "src/app.ts tail', 'mcp:github:review')).toEqual([
+      'src/app.ts tail',
+    ]);
+  });
 });
 
 describe('mcpPromptContentToText', () => {

@@ -31,6 +31,42 @@ function normalizeName(raw: string): string {
 }
 
 /**
+ * 引号感知切分：空白分隔 token，引号内空白保留，输出去掉引号。
+ * 未闭合引号把剩余内容整体作为最后一个 token。
+ */
+function splitQuotedTokens(input: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (const char of input) {
+    if (quote) {
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += char;
+  }
+  if (current) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+/**
  * 提取斜杠查询中命令名之后的位置 token。
  * 仅当查询以「命令名 + 空白」开头时取其后内容；命令名不完全匹配返回空数组。
  */
@@ -43,11 +79,7 @@ export function parseMcpPromptTokens(query: string, entryName: string): string[]
   if (!trimmed.toLowerCase().startsWith(`${name.toLowerCase()} `)) {
     return [];
   }
-  return trimmed
-    .slice(name.length)
-    .trim()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  return splitQuotedTokens(trimmed.slice(name.length));
 }
 
 /**

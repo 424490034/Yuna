@@ -97,6 +97,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
+  promptsFetchFailedUntil?: number;
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
   emptyToolsRetryUntil?: number;
   failedToolsRetryUntil?: number;
@@ -113,6 +115,9 @@ const PREWARM_TIMEOUT = 3000;
 // info 重试退避时间常量
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
 const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
+
+// info 提示列表拉取失败的负缓存时长（避免每轮 getPrompt 重复拉取）
+const PROMPTS_NEGATIVE_CACHE_TTL_MS = 30 * 1000;
 
 // info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
@@ -1410,8 +1415,13 @@ class McpClientRuntimeClass {
         })));
         cursor = result.nextCursor;
       } while (cursor);
+      // info 拉取成功回写缓存，后续 getPrompt 直接命中声明参数
+      managed.prompts = all;
+      managed.promptsFetchFailedUntil = 0;
       return all;
     } catch {
+      // info 失败登记短 TTL 负缓存，避免每轮调用重复拉取
+      managed.promptsFetchFailedUntil = Date.now() + PROMPTS_NEGATIVE_CACHE_TTL_MS;
       return [];
     }
   }
@@ -1423,8 +1433,8 @@ class McpClientRuntimeClass {
     const tokens = input.tokens ?? [];
     const hasPositional = tokens.some((token) => token.length > 0 && token.indexOf('=') <= 0);
     let declared = managed.prompts.find((prompt) => prompt.name === input.name)?.arguments;
-    // info 仅在确有位置 token 且缓存无声明时拉取列表，具名 token 不需要声明信息
-    if (!declared && hasPositional) {
+    // info 仅在确有位置 token 且缓存无声明时拉取列表，负缓存有效期内跳过重拉
+    if (!declared && hasPositional && (managed.promptsFetchFailedUntil ?? 0) <= Date.now()) {
       const prompts = await this.listDiscoveredPrompts(input.serverId);
       declared = prompts.find((prompt) => prompt.name === input.name)?.arguments;
     }
