@@ -47,6 +47,17 @@ describe('classifyMcpReplayRisk 风险分类', () => {
     expect(classifyMcpReplayRisk(new Error('fetch failed: ECONNRESET'), 'other')).toBe('connection-lost');
   });
 
+  it('ECONNRESET 叠加 aborted 文案仍判定连接中断（不误判安全重放）', () => {
+    const err = new Error('socket aborted: fetch failed ECONNRESET');
+    expect(classifyMcpReplayRisk(err, 'other')).toBe('connection-lost');
+  });
+
+  it('ECONNABORTED 判定连接中断（不因 Windows aborted 文案判 none）', () => {
+    const err = new Error('A connection was aborted by the software') as Error & { code: string };
+    err.code = 'ECONNABORTED';
+    expect(classifyMcpReplayRisk(err, 'other')).toBe('connection-lost');
+  });
+
   it('其他错误 → none', () => {
     expect(classifyMcpReplayRisk(new Error('tool crashed'), 'other')).toBe('none');
   });

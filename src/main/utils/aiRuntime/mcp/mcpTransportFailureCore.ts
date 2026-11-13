@@ -47,8 +47,10 @@ const RESET_PATTERN = /\b(?:ECONNRESET|ECONNABORTED)\b/i;
 const EOF_PATTERN = /\b(?:EPIPE|EOF|CONNECTION CLOSED|TRANSPORT CLOSED|SOCKET CLOSED|SOCKET HANG UP)\b/i;
 /** 超时特征 */
 const TIMEOUT_PATTERN = /\b(?:TIMEOUT|TIMED OUT)\b/i;
-/** HTTP 状态行特征 */
-const HTTP_STATUS_PATTERN = /^HTTP\s+(\d{3})\b/i;
+/** HTTP 状态特征（允许出现在文案任意位置，仅匹配 3 位状态码） */
+const HTTP_STATUS_PATTERN = /\bHTTP\s+(\d{3})\b/i;
+/** 明确拒绝特征（鉴权/资源类文案不得归入可重试建连类） */
+const PERMANENT_HTTP_TEXT_PATTERN = /\b(?:UNAUTHORIZED|FORBIDDEN|NOT[\s_-]?FOUND)\b/i;
 
 /** 可重试的 HTTP 状态码（陈旧会话/网关瞬态） */
 const RETRYABLE_HTTP_STATUS = new Set([404, 502, 503]);
@@ -83,6 +85,21 @@ function extractMessage(error: unknown, depth = 0): string {
   return `${own} ${nested}`.trim();
 }
 
+/** 递归检查错误链上是否挂载已中止的信号 */
+function hasAbortedSignal(error: unknown, depth = 0): boolean {
+  if (depth > 5 || !isRecord(error)) return false;
+  const signal = error.signal;
+  if (isRecord(signal) && signal.aborted === true) return true;
+  return hasAbortedSignal(error.cause, depth + 1);
+}
+
+/** 判断是否为明确的中止错误（AbortError/ABORT_ERR/中止信号），文案不作为依据 */
+function isExplicitAbort(error: unknown): boolean {
+  if (extractErrorName(error) === 'AbortError') return true;
+  if (extractErrorCode(error) === 'ABORT_ERR') return true;
+  return hasAbortedSignal(error);
+}
+
 /** 构造分类结果 */
 function buildInfo(
   kind: McpTransportFailureKind,
@@ -106,11 +123,18 @@ export function classifyMcpTransportFailure(
 ): McpTransportFailureInfo {
   const code = extractErrorCode(error);
   const normalizedCode = typeof code === 'string' ? code.toUpperCase() : code;
-  const name = extractErrorName(error);
   const message = extractMessage(error);
 
-  // info 主动取消优先：无论错误文案如何都不自动重试
-  if (name === 'AbortError' || /\bABORT(?:ED)?\b/i.test(message)) {
+  // info 错误码优先：连接已建立后的重置/EOF 不能被文案中的 aborted 误判为主动取消
+  if (typeof normalizedCode === 'string' && RESET_PATTERN.test(normalizedCode)) {
+    return buildInfo('reset', true, stage, code);
+  }
+  if (typeof normalizedCode === 'string' && EOF_PATTERN.test(normalizedCode)) {
+    return buildInfo('eof', true, stage, code);
+  }
+
+  // info 主动取消：仅明确的 AbortError/ABORT_ERR/中止信号成立，不自动重试
+  if (isExplicitAbort(error)) {
     return buildInfo('aborted', false, stage, code);
   }
 
@@ -166,7 +190,11 @@ export function classifyMcpTransportFailure(
   }
 
   // info 通用网络建连文案（无结构化错误码时兜底）
-  if (/\b(?:FETCH FAILED|NOT CONNECTED|CONNECTION FAILED)\b/i.test(message)) {
+  // info 明确鉴权/资源拒绝不得归入可重试建连类
+  if (
+    !PERMANENT_HTTP_TEXT_PATTERN.test(message) &&
+    /\b(?:FETCH FAILED|NOT CONNECTED|CONNECTION FAILED)\b/i.test(message)
+  ) {
     return buildInfo('connect', true, stage, code);
   }
 
