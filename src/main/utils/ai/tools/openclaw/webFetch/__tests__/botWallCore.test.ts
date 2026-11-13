@@ -29,6 +29,42 @@ describe('detectBotWall', () => {
     expect(result.blocked).toBe(false);
   });
 
+  it('2xx 短页仅有通用短语不判墙', () => {
+    const bodies = [
+      '<html><head><title>Access Denied: a history</title></head><body><p>Short abstract.</p></body></html>',
+      '<html><head><title>Security check notes</title></head><body><p>Short abstract.</p></body></html>',
+      '<html><head><title>One more step to publish</title></head><body><p>Short abstract.</p></body></html>',
+    ];
+    for (const body of bodies) {
+      const result = detectBotWall({
+        status: 200,
+        contentType: 'text/html',
+        body,
+      });
+      expect(result.blocked).toBe(false);
+    }
+  });
+
+  it('2xx 短页带挑战脚本特征才判墙', () => {
+    const result = detectBotWall({
+      status: 200,
+      contentType: 'text/html',
+      body: '<html><head><title>Access Denied: a history</title></head><body><p>Short abstract.</p><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>',
+    });
+    expect(result.blocked).toBe(true);
+    expect(result.kind).toBe('challenge');
+  });
+
+  it('2xx 短页带 captcha 资源才判墙', () => {
+    const result = detectBotWall({
+      status: 200,
+      contentType: 'text/html',
+      body: '<html><head><title>Security check</title></head><body><p>Short abstract.</p><script src="https://ct.captcha-delivery.com/i.js"></script></body></html>',
+    });
+    expect(result.blocked).toBe(true);
+    expect(result.kind).toBe('challenge');
+  });
+
   it('cf-mitigated challenge 响应头命中 Cloudflare', () => {
     const result = detectBotWall({
       status: 200,
@@ -96,6 +132,17 @@ describe('detectBotWall', () => {
     expect(result.retryAfterMs).toBe(7000);
   });
 
+  it('503 解析 Retry-After 并限制在 10 秒内', () => {
+    const result = detectBotWall({
+      status: 503,
+      contentType: 'text/html',
+      headers: { 'retry-after': '60' },
+      body: '<html><body>service unavailable</body></html>',
+    });
+    expect(result.blocked).toBe(true);
+    expect(result.retryAfterMs).toBe(10_000);
+  });
+
   it('503 带 DataDome 标记命中对应厂商', () => {
     const result = detectBotWall({
       status: 503,
@@ -124,19 +171,28 @@ describe('detectBotWall', () => {
     expect(result.blocked).toBe(false);
   });
 
-  it('200 短挑战标题命中，长文不命中', () => {
+  it('200 短挑战标题且带脚本特征命中，长文不命中', () => {
     const short = detectBotWall({
       status: 200,
       contentType: 'text/html',
-      body: '<html><head><title>Just a moment...</title></head><body>Checking your browser</body></html>',
+      body: '<html><head><title>Just a moment...</title></head><body>Checking your browser<script>window._cf_chl_opt={}</script></body></html>',
     });
     expect(short.blocked).toBe(true);
     const long = detectBotWall({
       status: 200,
       contentType: 'text/html',
-      body: `<html><head><title>Just a moment...</title></head><body>${'story '.repeat(1200)}</body></html>`,
+      body: `<html><head><title>Just a moment...</title></head><body>${'story '.repeat(1200)}<script>window._cf_chl_opt={}</script></body></html>`,
     });
     expect(long.blocked).toBe(false);
+  });
+
+  it('200 短挑战标题但无专用信号不判墙', () => {
+    const result = detectBotWall({
+      status: 200,
+      contentType: 'text/html',
+      body: '<html><head><title>Just a moment...</title></head><body>Checking your browser</body></html>',
+    });
+    expect(result.blocked).toBe(false);
   });
 });
 
