@@ -242,6 +242,8 @@ export type AgentCustomization = {
 	importThirdPartyConfigs?: boolean;
 	rules?: AgentRule[];
 	skills?: AgentSkill[];
+	/** 仅手动触发技能的 glob 名单：命中 slug/展示名的条目不进模型技能索引，仍可 ./slug 与 skill:// 调用 */
+	manualSkills?: string[];
 	subagents?: AgentSubagent[];
 	commands?: AgentCommand[];
 	/**

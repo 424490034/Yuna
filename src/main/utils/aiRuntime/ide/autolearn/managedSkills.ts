@@ -4,7 +4,8 @@
  * 口径：
  * - 受管技能与用户技能同库（`.yuna/skills/<slug>/SKILL.md`），技能列表可直接识别；
  * - 仅允许创建新文件或覆盖既有受管文件，绝不改写用户手写技能；
- * - 原子写入（临时文件 + rename），失败抛出由调用方降级告警。
+ * - 原子写入（临时文件 + rename），失败抛出由调用方降级告警；
+ * - 符号链接边界：根可指向现存目录；断链/非目录与技能目录/SKILL.md 链接一律拒绝。
  */
 
 import fs from 'node:fs/promises';
@@ -34,25 +35,92 @@ export function resolveWorkspaceSkillsRoot(workspaceRoot: string): string {
   return path.join(workspaceRoot, WORKSPACE_SKILLS_DIR);
 }
 
-/** 原子写入受管技能文件（拒绝覆盖用户手写技能） */
+/** 判断错误是否为 ENOENT */
+function isEnoent(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
+/**
+ * 校验技能库根边界：根为符号链接时只允许解析到现存目录；
+ * 断链或指向非目录没有明确写入目标，直接拒绝。
+ */
+async function assertSkillsRootSafe(skillsRoot: string): Promise<void> {
+  const rootStat = await fs.lstat(skillsRoot).catch((error) => {
+    if (isEnoent(error)) return null;
+    throw error;
+  });
+  if (!rootStat?.isSymbolicLink()) {
+    return;
+  }
+  const targetStat = await fs.stat(skillsRoot).catch((error) => {
+    if (isEnoent(error)) {
+      throw new Error(`技能库根目录 ${skillsRoot} 是断链符号链接，拒绝写入`);
+    }
+    throw error;
+  });
+  if (!targetStat.isDirectory()) {
+    throw new Error(`技能库根目录 ${skillsRoot} 指向非目录，拒绝写入`);
+  }
+}
+
+/**
+ * 校验技能目录真实存在形态：符号链接目录会让写入逃出技能库根，
+ * 必须在拼接 SKILL.md 之前拒绝。
+ */
+async function assertSkillDirSafe(skillDir: string, slug: string): Promise<void> {
+  const dirStat = await fs.lstat(skillDir).catch((error) => {
+    if (isEnoent(error)) return null;
+    throw error;
+  });
+  if (dirStat?.isSymbolicLink()) {
+    throw new Error(`受管技能 ${slug} 目录是符号链接，拒绝写入技能库外`);
+  }
+}
+
+/**
+ * 校验 SKILL.md 可安全覆盖：符号链接会读到库外内容，
+ * 硬链接可能与用户手写文件共享 inode，均拒绝。
+ */
+async function assertSkillFileSafe(filePath: string, slug: string): Promise<boolean> {
+  const fileStat = await fs.lstat(filePath).catch((error) => {
+    if (isEnoent(error)) return null;
+    throw error;
+  });
+  if (!fileStat) {
+    return false;
+  }
+  if (fileStat.isSymbolicLink()) {
+    throw new Error(`受管技能 ${slug} 的 SKILL.md 是符号链接，拒绝覆盖`);
+  }
+  if (fileStat.nlink > 1) {
+    throw new Error(`受管技能 ${slug} 的 SKILL.md 存在硬链接，拒绝覆盖可能属于用户手写的文件`);
+  }
+  return true;
+}
+
+/** 原子写入受管技能文件（拒绝覆盖用户手写技能与链接逃逸） */
 export async function writeManagedSkill(params: {
   workspaceRoot: string;
   draft: ManagedSkillDraft;
 }): Promise<ManagedSkillWriteResult> {
   const slug = assertManagedSkillSlug(params.draft.slug);
   const skillsRoot = resolveWorkspaceSkillsRoot(params.workspaceRoot);
+  await assertSkillsRootSafe(skillsRoot);
   const skillDir = path.join(skillsRoot, slug);
+  await assertSkillDirSafe(skillDir, slug);
   const filePath = path.join(skillDir, 'SKILL.md');
   const content = renderManagedSkill({ ...params.draft, slug });
   let updated = false;
-  const existing = await fs.readFile(filePath, 'utf8').catch(() => null);
-  if (existing !== null) {
+  if (await assertSkillFileSafe(filePath, slug)) {
+    const existing = await fs.readFile(filePath, 'utf8');
     if (!isManagedSkillContent(existing)) {
       throw new Error(`技能 ${slug} 已存在且非受管来源，拒绝覆盖`);
     }
     updated = true;
   }
   await fs.mkdir(skillDir, { recursive: true });
+  // info 目录可能在 lstat 后被换成链接：落盘前复核真实形态
+  await assertSkillDirSafe(skillDir, slug);
   const tmpPath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
     await fs.writeFile(tmpPath, content, 'utf8');
@@ -64,13 +132,13 @@ export async function writeManagedSkill(params: {
   return { slug, filePath, updated };
 }
 
-/** 列举当前工作区受管技能 slug（读取 frontmatter 标记） */
+/** 列举当前工作区受管技能 slug（读取 frontmatter 标记；跳过符号链接目录） */
 export async function listManagedSkillSlugs(workspaceRoot: string): Promise<string[]> {
   const skillsRoot = resolveWorkspaceSkillsRoot(workspaceRoot);
   let entries: string[] = [];
   try {
     entries = (await fs.readdir(skillsRoot, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
       .map((entry) => entry.name);
   } catch {
     return [];

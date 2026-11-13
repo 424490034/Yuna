@@ -192,6 +192,17 @@ export function isSkillSuperseded(
  */
 const inFlightRediscoveries = new Map<object, Promise<readonly UrlSkillMeta[]>>();
 
+/** 未知名重发现最小间隔：拼写错误循环读只按间隔重扫，避免每次 miss 全量发现 */
+const UNKNOWN_SKILL_REDISCOVERY_INTERVAL_MS = 2_000;
+
+/** 下一次未知名重发现最早可开始的毫秒时间戳 */
+let nextUnknownSkillRediscoveryAt = 0;
+
+/** 重置未知名重发现节流窗口（测试与诊断用） */
+export function resetUnknownSkillRediscoveryWindow(): void {
+	nextUnknownSkillRediscoveryAt = 0;
+}
+
 /**
  * 合流执行一轮发现：同键（发现函数）并发调用共享同一 in-flight promise，
  * 结束（含失败）即清理，后续 miss 重新发起。
@@ -268,6 +279,27 @@ export function rediscoverSkills(holder: SkillRediscoveryHost): Promise<readonly
 	// info 进程级 in-flight 合流：同一重同步回调的并发 miss 共享一次刷新
 	if (holder.refreshSkills) return coalescedDiscovery(holder.refreshSkills, () => runRediscoveryPass(holder));
 	return runRediscoveryPass(holder);
+}
+
+/**
+ * 未知名对应的重发现：清单里没有任何技能拥有该名时触发，
+ * 以发现函数为合流键——在途发现恒加入（并发 miss 共享同一轮），
+ * 否则按 2 秒窗口节流；固定清单（无重同步/全量发现能力）不发现。
+ * @param holder 重发现宿主
+ * @returns 新鲜清单；窗口内或固定清单返回持有清单
+ */
+export function rediscoverSkillsForUnknownName(
+	holder: SkillRediscoveryHost,
+): Promise<readonly UrlSkillMeta[]> {
+	const discovery = holder.refreshSkills ?? holder.loadSkills;
+	// info 固定清单：不虚构发现能力
+	if (!discovery) return Promise.resolve(holder.skills);
+	// info 已有在途发现：并入并共享结果（不受节流窗口限制）
+	if (inFlightRediscoveries.has(discovery)) return rediscoverSkills(holder);
+	const now = Date.now();
+	if (now < nextUnknownSkillRediscoveryAt) return Promise.resolve(holder.skills);
+	nextUnknownSkillRediscoveryAt = now + UNKNOWN_SKILL_REDISCOVERY_INTERVAL_MS;
+	return rediscoverSkills(holder);
 }
 
 /**

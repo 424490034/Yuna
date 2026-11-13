@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { resolveSkillDescription } from './skillDescriptionCore';
+import { listContainedSkillDirs } from './skillDirScanCore';
 
 /** 兼容技能目录名（工作区/用户主目录下） */
 export const COMPAT_SKILLS_DIR_NAMES = ['.claude', '.cursor', '.opencode'] as const;
@@ -44,20 +45,13 @@ async function scanCompatDir(
   const seen = new Set<string>();
   for (const skillsSubDir of SKILLS_SUBDIR_CANDIDATES[dirName as keyof typeof SKILLS_SUBDIR_CANDIDATES] ?? ['skills']) {
     const compatRoot = path.join(baseRoot, dirName, skillsSubDir);
-    let slugs: string[];
-    try {
-      slugs = (await fs.readdir(compatRoot, { withFileTypes: true }))
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name);
-    } catch {
-      continue;
-    }
-    for (const slug of slugs) {
+    const skillDirs = await listContainedSkillDirs(compatRoot);
+    for (const { name: slug, dir: skillDir } of skillDirs) {
       if (seen.has(slug)) {
         continue;
       }
       try {
-        const content = await fs.readFile(path.join(compatRoot, slug, 'SKILL.md'), 'utf8');
+        const content = await fs.readFile(path.join(skillDir, 'SKILL.md'), 'utf8');
         const { meta, body } = parseMarkdownFrontmatter(content);
         seen.add(slug);
         out.push({

@@ -7,6 +7,9 @@
 /** 单行描述最大长度 */
 export const SKILL_DESCRIPTION_MAX_CHARS = 140;
 
+/** 词边界回退下限：过短的词边界会丢弃过多内容，改按预算截断 */
+export const SKILL_DESCRIPTION_MIN_WORD_CUT = 40;
+
 /** Markdown ATX 标题行 */
 const HEADING_LINE_RE = /^\s{0,3}#{1,6}\s+/;
 
@@ -26,12 +29,16 @@ function toSingleLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 截断到单行长度上限 */
+/** 截断到单行长度上限（有空格时回退到最后一个词边界，不截半个词） */
 function truncateDescription(text: string): string {
   if (text.length <= SKILL_DESCRIPTION_MAX_CHARS) {
     return text;
   }
-  return `${text.slice(0, SKILL_DESCRIPTION_MAX_CHARS - 1).trimEnd()}…`;
+  const boundary = text.slice(0, SKILL_DESCRIPTION_MAX_CHARS - 1);
+  // info 词边界过早（如 CJK 中夹一个英文词）时按预算截断，避免丢弃过多内容
+  const space = boundary.lastIndexOf(' ');
+  const cut = space >= SKILL_DESCRIPTION_MIN_WORD_CUT ? boundary.slice(0, space) : boundary;
+  return `${cut.trimEnd()}…`;
 }
 
 /** 判断是否为应跳过的结构行 */
