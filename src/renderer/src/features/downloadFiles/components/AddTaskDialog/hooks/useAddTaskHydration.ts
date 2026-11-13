@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { FormInstance } from 'antd';
 import { analyzeDownloadInput } from '../../../../../../../shared/lib/download-source-input';
-import type { AddTaskFormValues } from '../types';
+import type { AddTaskFormValues, TaskPrefillInput } from '../types';
 
 /** 新建任务水合参数 */
 export interface UseAddTaskHydrationParams {
@@ -9,6 +9,8 @@ export interface UseAddTaskHydrationParams {
   open: boolean;
   /** 外部协议链接 */
   pendingUrl: string | null;
+  /** 重试预填数据 */
+  prefill: TaskPrefillInput | null;
   /** 默认保存目录 */
   defaultDir: string;
   /** 表单实例 */
@@ -17,6 +19,8 @@ export interface UseAddTaskHydrationParams {
   clearPendingUrl: () => void;
   /** 切换标签页 */
   setTab: (tab: 'links' | 'torrent') => void;
+  /** 展开高级选项 */
+  setAdvancedOpen: (open: boolean) => void;
 }
 
 /**
@@ -26,17 +30,53 @@ export interface UseAddTaskHydrationParams {
 export const useAddTaskHydration = ({
   open,
   pendingUrl,
+  prefill,
   defaultDir,
   form,
   clearPendingUrl,
   setTab,
+  setAdvancedOpen,
 }: UseAddTaskHydrationParams): void => {
-  // 打开时写入默认目录
+  // 打开时写入默认目录，重试预填时保留原目录
   useEffect(() => {
-    if (open && defaultDir) {
+    if (open && defaultDir && !prefill) {
       form.setFieldsValue({ dir: defaultDir });
     }
-  }, [open, defaultDir, form]);
+  }, [open, defaultDir, form, prefill]);
+
+  // 重试预填数据自动回填
+  useEffect(() => {
+    if (!open || !prefill) {
+      return;
+    }
+    setTab('links');
+    form.setFieldsValue({
+      urls: prefill.url,
+      dir: prefill.dir,
+      filename: prefill.filename,
+      split: prefill.split,
+      userAgent: prefill.userAgent,
+      referer: prefill.referer,
+      allProxy: prefill.allProxy,
+      cookie: prefill.cookie,
+      authorization: prefill.authorization,
+      headers: prefill.headers,
+    });
+    // 预填包含高级字段时自动展开，便于核对参数
+    const hasAdvancedValues = [
+      prefill.filename,
+      prefill.split,
+      prefill.userAgent,
+      prefill.referer,
+      prefill.allProxy,
+      prefill.cookie,
+      prefill.authorization,
+      prefill.headers,
+    ].some((value) => value !== undefined && value !== '');
+    if (hasAdvancedValues) {
+      setAdvancedOpen(true);
+    }
+  }, [open, prefill, form, setTab, setAdvancedOpen]);
 
   // 外部协议链接自动填入
   useEffect(() => {
@@ -50,7 +90,7 @@ export const useAddTaskHydration = ({
 
   // 打开时读取剪贴板链接，仅在所有行均可提交时填入
   useEffect(() => {
-    if (!open || pendingUrl || !navigator.clipboard?.readText) {
+    if (!open || pendingUrl || prefill || !navigator.clipboard?.readText) {
       return;
     }
     void navigator.clipboard
@@ -68,5 +108,5 @@ export const useAddTaskHydration = ({
         }
       })
       .catch(() => undefined);
-  }, [open, pendingUrl, form]);
+  }, [open, pendingUrl, prefill, form]);
 };

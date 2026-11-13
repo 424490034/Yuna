@@ -40,7 +40,10 @@ export type DownloadRowAction =
   | 'pause'
   | 'resume'
   | 'retry'
+  | 'retry-with-params'
   | 'remove'
+  | 'open-file'
+  | 'copy-magnet'
   | 'open-folder'
   | 'copy-link'
   | 'copy-path'
@@ -193,6 +196,10 @@ export const buildMenuItems = (
   }
   if (task.status === 'error') {
     items.push({ key: 'retry', label: '重试' });
+    // HTTP 类错误任务支持带原请求参数重试
+    if (task.type === 'http' || task.type === 'ftp') {
+      items.push({ key: 'retry-with-params', label: '带参数重试' });
+    }
   }
   if (task.status === 'complete' && task.isBitTorrent) {
     items.push({ key: 'reseed', label: '重新做种' });
@@ -230,9 +237,19 @@ export const buildMenuItems = (
       { type: 'divider' },
     );
   }
+  // 已完成单文件任务可直接用系统默认程序打开
+  if (
+    task.status === 'complete' &&
+    (task.type === 'http' || task.type === 'ftp')
+  ) {
+    items.push({ key: 'open-file', label: '打开文件' });
+  }
   items.push(
     { key: 'open-folder', label: '打开文件夹' },
     { key: 'copy-link', label: '复制链接' },
+    ...(task.isBitTorrent
+      ? [{ key: 'copy-magnet', label: '复制磁力链接' }]
+      : []),
     { key: 'copy-path', label: '复制文件路径' },
     ...(task.errorMessage
       ? [{ key: 'copy-error', label: '复制错误信息' }]

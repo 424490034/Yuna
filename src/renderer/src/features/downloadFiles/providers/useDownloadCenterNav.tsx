@@ -14,6 +14,7 @@ import { Storage } from '../../../utils/storage';
 import { useMessage } from '../../../hooks/useMessage';
 import type { DefIcon } from '../../../reducers/apps';
 import type { DownloadFilterKey } from '../pages/Downloads/types';
+import type { TaskPrefillInput } from '../components/AddTaskDialog/types';
 
 /** 下载中心导航键 */
 export type DownloadCenterNavKey =
@@ -44,10 +45,14 @@ interface DownloadCenterNavContextValue {
   wnapp: DefIcon;
   /** 打开新增任务对话框 */
   openAddTask: () => void;
+  /** 打开新增任务对话框并带入重试预填数据 */
+  openAddTaskWithPrefill: (prefill: TaskPrefillInput) => void;
   /** 新增任务对话框是否打开 */
   addTaskOpen: boolean;
   /** 关闭新增任务对话框 */
   closeAddTask: () => void;
+  /** 重试预填数据 */
+  addTaskPrefill: TaskPrefillInput | null;
   /** 外部协议带入的链接 */
   pendingUrl: string | null;
   /** 清空外部协议链接 */
@@ -85,6 +90,9 @@ export const DownloadCenterNavProvider: React.FC<
   );
   // 新增任务对话框状态
   const [addTaskOpen, setAddTaskOpen] = useState(false);
+  // 重试预填数据
+  const [addTaskPrefill, setAddTaskPrefill] =
+    useState<TaskPrefillInput | null>(null);
   // 外部协议带入的链接
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   // 需要聚焦的任务
@@ -131,12 +139,20 @@ export const DownloadCenterNavProvider: React.FC<
 
   // 打开新增任务
   const openAddTask = useCallback(() => {
+    setAddTaskPrefill(null);
+    setAddTaskOpen(true);
+  }, []);
+
+  // 打开新增任务并带入重试预填数据
+  const openAddTaskWithPrefill = useCallback((prefill: TaskPrefillInput) => {
+    setAddTaskPrefill(prefill);
     setAddTaskOpen(true);
   }, []);
 
   // 关闭新增任务
   const closeAddTask = useCallback(() => {
     setAddTaskOpen(false);
+    setAddTaskPrefill(null);
   }, []);
 
   // 清空外部协议链接
@@ -182,6 +198,7 @@ export const DownloadCenterNavProvider: React.FC<
         if (payload.kind === 'url' && payload.url) {
           setNavKey('downloads');
           setPendingUrl(payload.url);
+          setAddTaskPrefill(null);
           setAddTaskOpen(true);
           return;
         }
@@ -193,6 +210,7 @@ export const DownloadCenterNavProvider: React.FC<
           payload.command === 'application:new-bt-task'
         ) {
           setNavKey('downloads');
+          setAddTaskPrefill(null);
           setAddTaskOpen(true);
           return;
         }
@@ -284,8 +302,10 @@ export const DownloadCenterNavProvider: React.FC<
       toggleCollapsed,
       wnapp,
       openAddTask,
+      openAddTaskWithPrefill,
       addTaskOpen,
       closeAddTask,
+      addTaskPrefill,
       pendingUrl,
       clearPendingUrl,
       focusTaskId,
@@ -300,8 +320,10 @@ export const DownloadCenterNavProvider: React.FC<
       toggleCollapsed,
       wnapp,
       openAddTask,
+      openAddTaskWithPrefill,
       addTaskOpen,
       closeAddTask,
+      addTaskPrefill,
       pendingUrl,
       clearPendingUrl,
       focusTaskId,

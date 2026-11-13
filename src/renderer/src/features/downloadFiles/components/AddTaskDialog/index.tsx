@@ -32,8 +32,14 @@ import type { AddTaskFormValues } from './types';
  * @returns 对话框元素
  */
 export const AddTaskDialog: React.FC = () => {
-  const { addTaskOpen, closeAddTask, navigate, pendingUrl, clearPendingUrl } =
-    useDownloadCenterNav();
+  const {
+    addTaskOpen,
+    closeAddTask,
+    navigate,
+    pendingUrl,
+    clearPendingUrl,
+    addTaskPrefill,
+  } = useDownloadCenterNav();
   const { containerId } = useWindowWrapperConfigContext();
   const message = useMessage();
   const [form] = Form.useForm<AddTaskFormValues>();
@@ -99,10 +105,12 @@ export const AddTaskDialog: React.FC = () => {
   useAddTaskHydration({
     open: addTaskOpen,
     pendingUrl,
+    prefill: addTaskPrefill,
     defaultDir,
     form,
     clearPendingUrl,
     setTab,
+    setAdvancedOpen,
   });
 
   /** 拖拽链接或种子文件 */

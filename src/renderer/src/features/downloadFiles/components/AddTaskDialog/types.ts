@@ -34,6 +34,30 @@ export interface AddTaskFormValues {
   seedRatio?: number;
 }
 
+/** 新建任务预填数据 */
+export interface TaskPrefillInput {
+  /** 下载地址 */
+  url: string;
+  /** 保存目录 */
+  dir?: string;
+  /** 输出文件名 */
+  filename?: string;
+  /** 连接数 */
+  split?: number;
+  /** User-Agent */
+  userAgent?: string;
+  /** Referer */
+  referer?: string;
+  /** 代理 */
+  allProxy?: string;
+  /** Cookie */
+  cookie?: string;
+  /** Authorization */
+  authorization?: string;
+  /** 其他请求头 */
+  headers?: string;
+}
+
 /** 种子条目 */
 export interface TorrentEntry {
   /** 唯一标识 */
