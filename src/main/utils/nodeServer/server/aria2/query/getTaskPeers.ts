@@ -42,12 +42,21 @@ export default async function getTaskPeers({
     throw new Error('Aria2引擎客户端未初始化');
   }
 
-  // 获取任务的对等节点信息
-  const result = await Aria2Application.engineClient.fetchTaskItemPeers({
-    gid,
-  });
+  try {
+    // 获取任务的对等节点信息
+    const result = await Aria2Application.engineClient.fetchTaskItemPeers({
+      gid,
+    });
 
-  aria2Logger.info('[Aria2-Server] 获取任务对等节点成功');
+    aria2Logger.info('[Aria2-Server] 获取任务对等节点成功');
 
-  return result;
+    return Array.isArray(result) ? result : [];
+  } catch (err) {
+    // HTTP 任务无对等节点或任务已移除时按空列表处理，避免轮询产生错误提示
+    aria2Logger.warn(
+      '[Aria2-Server] 获取任务对等节点为空:',
+      (err as { message?: string }).message,
+    );
+    return [];
+  }
 }

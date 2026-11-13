@@ -23,11 +23,17 @@ const userKeys = [
   'new-task-show-downloading', // 新任务显示下载中
   'no-confirm-before-delete-task', // 删除任务前不确认
   'open-at-login', // 开机启动
+  'peer-geo-enable', // 查询节点地理位置
   'protocols', // 协议设置
   'proxy', // 代理设置
   'resume-all-when-app-launched', // 应用启动时恢复所有任务
   'run-mode', // 运行模式
   'show-progress-bar', // 显示进度条
+  'speed-schedule-enable', // 启用限速计划
+  'speed-schedule-start', // 限速计划开始时间
+  'speed-schedule-end', // 限速计划结束时间
+  'speed-schedule-download-limit', // 限速计划下载限速
+  'speed-schedule-upload-limit', // 限速计划上传限速
   'task-notification', // 任务通知
   'theme', // 主题设置
   'tracker-source', // Tracker源
@@ -69,16 +75,22 @@ const systemKeys = [
   'bt-tracker-timeout', // BT tracker超时
   'bt-tracker', // BT tracker列表
   'check-integrity', // 检查文件完整性
+  'check-certificate', // 校验HTTPS证书
   'checksum', // 校验和
   'conditional-get', // 条件GET请求
   'connect-timeout', // 连接超时
   'content-disposition-default-utf8', // 内容处置默认UTF8
   'continue', // 继续下载
+  'dht-entry-point', // DHT入口节点
   'dht-file-path', // DHT文件路径
   'dht-file-path6', // DHT IPv6文件路径
   'dht-listen-port', // DHT监听端口
   'dir', // 下载目录
+  'disable-ipv6', // 禁用IPv6
+  'disk-cache', // 磁盘缓存
   'dry-run', // 试运行模式
+  'enable-dht', // 启用DHT
+  'enable-dht6', // 启用DHT IPv6
   'enable-http-keep-alive', // 启用HTTP保持连接
   'enable-http-pipelining', // 启用HTTP管道
   'enable-mmap', // 启用内存映射
@@ -111,11 +123,13 @@ const systemKeys = [
   'https-proxy-user', // HTTPS代理用户名
   'https-proxy', // HTTPS代理服务器
   'index-out', // 索引输出
+  'keep-unfinished-download-result', // 保留未完成任务结果
   'listen-port', // BT监听端口
   'lowest-speed-limit', // 最低速度限制
   'max-concurrent-downloads', // 最大并发下载数
   'max-connection-per-server', // 每服务器最大连接数
   'max-download-limit', // 最大下载限制
+  'max-download-result', // 最大保留结果数
   'max-file-not-found', // 最大文件未找到次数
   'max-mmap-limit', // 最大内存映射限制
   'max-overall-download-limit', // 全局最大下载限制
@@ -139,6 +153,8 @@ const systemKeys = [
   'parameterized-uri', // 参数化URI
   'pause-metadata', // 暂停元数据
   'pause', // 暂停下载
+  'peer-agent', // 对等节点客户端标识
+  'peer-id-prefix', // 对等节点ID前缀
   'piece-length', // 分片长度
   'proxy-method', // 代理方法
   'realtime-chunk-checksum', // 实时块校验和
@@ -148,6 +164,8 @@ const systemKeys = [
   'retry-wait', // 重试等待时间
   'reuse-uri', // 重用URI
   'rpc-listen-port', // RPC监听端口
+  'rpc-listen-all', // RPC监听所有网卡
+  'rpc-allow-origin-all', // 允许任意来源访问RPC
   'rpc-save-upload-metadata', // RPC保存上传元数据
   'rpc-secret', // RPC访问密钥
   'seed-ratio', // 做种比率

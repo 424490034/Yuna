@@ -1,0 +1,48 @@
+import type { LogicFuncProps } from '../../../router';
+import { Aria2Application } from '../../../../aria2/Aria2Application';
+import { aria2Logger } from '../../../../logger';
+import type { GetEffectiveTrackersResponse } from './getEffective';
+
+/** 保存 Tracker 黑名单请求 */
+export interface SaveTrackerBlacklistRequest {
+  /** 黑名单 Tracker */
+  trackers: string[];
+}
+
+type SaveTrackerBlacklistProps = LogicFuncProps<
+  SaveTrackerBlacklistRequest,
+  GetEffectiveTrackersResponse
+>;
+
+/**
+ * 保存 Tracker 黑名单
+ */
+export default async function saveTrackerBlacklist({
+  requestBody,
+}: SaveTrackerBlacklistProps): Promise<GetEffectiveTrackersResponse> {
+  if (!Aria2Application.engineClient) {
+    throw new Error('Aria2引擎客户端未初始化');
+  }
+  const trackers = (requestBody.body.trackers ?? [])
+    .map((item: string) => item.trim())
+    .filter(Boolean);
+  const value = trackers.join(',');
+
+  await Aria2Application.engineClient.changeGlobalOption({
+    'bt-exclude-tracker': value,
+  });
+  Aria2Application.configManager?.setSystemConfig('bt-exclude-tracker', value);
+
+  aria2Logger.info('[Aria2-Server] 保存 Tracker 黑名单:', {
+    count: trackers.length,
+  });
+
+  const options = await Aria2Application.engineClient.getGlobalOption();
+  return {
+    trackers: String(options.btTracker ?? '')
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean),
+    blacklist: trackers,
+  };
+}

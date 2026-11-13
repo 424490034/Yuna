@@ -29,11 +29,19 @@ import type {
   PeerInfo,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskPeers';
 import type {
+  LookupPeerGeoRequest,
+  LookupPeerGeoResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/lookupPeerGeo';
+import type {
   GetTaskServersRequest,
   ServerInfo,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskServers';
 import type { ChangeTaskPositionRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskPosition';
 import type { ChangeTaskUriRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskUri';
+import type {
+  ChangeTaskTrackersRequest,
+  ChangeTaskTrackersResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskTrackers';
 import type { ChangeTaskOptionsRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskOptions';
 import type { RemoveTaskResultRequest } from '../../../../main/utils/nodeServer/server/aria2/query/removeTaskResult';
 
@@ -46,6 +54,8 @@ export type {
   TaskOptions,
   PeerInfo,
   ServerInfo,
+  LookupPeerGeoRequest,
+  LookupPeerGeoResponse,
 };
 
 // 获取任务状态
@@ -137,6 +147,17 @@ export const useGetTaskPeers = (initConfig: GetTaskPeersRequest) =>
     },
   );
 
+// 查询节点地理位置
+export const useLookupPeerGeo = () =>
+  useRequest<LookupPeerGeoResponse, LookupPeerGeoRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2LookupPeerGeo,
+      method: 'post',
+      data: { ips: [] },
+    },
+    { manual: true },
+  );
+
 // 获取任务服务器
 export const useGetTaskServers = (initConfig: GetTaskServersRequest) =>
   useRequest<ServerInfo[], GetTaskServersRequest>(
@@ -152,11 +173,14 @@ export const useGetTaskServers = (initConfig: GetTaskServersRequest) =>
 
 // 更改任务位置
 export const useChangeTaskPosition = (initConfig: ChangeTaskPositionRequest) =>
-  useRequest<number, ChangeTaskPositionRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeTaskPosition,
-    method: 'post',
-    data: initConfig,
-  });
+  useRequest<number, ChangeTaskPositionRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskPosition,
+      method: 'post',
+      data: initConfig,
+    },
+    { manual: true },
+  );
 
 // 更改任务URI
 export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>
@@ -167,19 +191,39 @@ export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>
   });
 
 // 更改任务选项
-export const useChangeTaskOptions = (initConfig: ChangeTaskOptionsRequest) =>
-  useRequest<string, ChangeTaskOptionsRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeTaskOptions,
-    method: 'post',
-    data: initConfig,
-  });
+// 修改任务 Tracker
+export const useChangeTaskTrackers = () =>
+  useRequest<ChangeTaskTrackersResponse, ChangeTaskTrackersRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskTrackers,
+      method: 'post',
+      data: { gid: '', trackers: [] },
+    },
+    { manual: true },
+  );
+
+export const useChangeTaskOptions = (
+  initConfig: ChangeTaskOptionsRequest,
+  manual = false,
+) =>
+  useRequest<string, ChangeTaskOptionsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeTaskOptions,
+      method: 'post',
+      data: initConfig,
+    },
+    { manual },
+  );
 
 // 清除任务结果
-export const usePurgeTaskResult = () =>
-  useRequest<string, null>({
-    url: NodeIPCServerUrl.Aria2PurgeTaskResult,
-    method: 'post',
-  });
+export const usePurgeTaskResult = (manual = false) =>
+  useRequest<string, null>(
+    {
+      url: NodeIPCServerUrl.Aria2PurgeTaskResult,
+      method: 'post',
+    },
+    { manual },
+  );
 
 // 移除任务结果
 export const useRemoveTaskResult = (initConfig: RemoveTaskResultRequest) =>

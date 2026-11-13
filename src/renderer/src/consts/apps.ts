@@ -81,6 +81,13 @@ const apps = [
     icon: 'downloadFlat',
     type: 'app',
     action: 'DOWNLOAD_FILES',
+    payload: 'resize',
+    dim: {
+      width: 'min(914px, calc(100vw - 32px))',
+      height: 'min(672px, calc(100vh - 120px))',
+      top: 'max(48px, calc((100vh - min(672px, calc(100vh - 120px))) / 2))',
+      left: 'max(16px, calc((100vw - min(914px, calc(100vw - 32px))) / 2))',
+    },
   },
   {
     name: '乐享投屏',
