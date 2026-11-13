@@ -7,6 +7,9 @@
 
 // info Chromium 网络栈瞬态判定（白名单 + 家族兜底，与 isRetryableTransportError 同口径单一事实源）
 import { isChromiumTransientNetError } from './networkErrorCopy';
+import { parseGoogleRpcRateLimitReason } from './googleRpcErrorCore';
+import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
+import { getShouldRetryFromError } from './retryAfterCore';
 
 /** 限流/额度类错误细分原因 */
 export type RateLimitReason =
@@ -55,7 +58,14 @@ const TPM_RPM_THROTTLE_PATTERN =
   /\b(?:tpm|rpm)\b[^\n]{0,40}\b(?:exhaust\w*|exceed\w*|limit\w*|throttl\w*|reach\w*)\b|\b(?:exhaust\w*|exceed\w*|limit\w*|throttl\w*|reach\w*)\b[^\n]{0,40}\b(?:tpm|rpm)\b/i;
 /** 通用额度耗尽英文文案 */
 const USAGE_LIMIT_PATTERN =
-  /usage.?limit|usage_limit_reached|quota.?(?:exceeded|reached|insufficient)|insufficient.?(?:balance|quota)|balance.?exhausted|run out of credits|out of credits|exhausted your capacity|quota will reset/i;
+  /usage.?limit|usage_limit_reached|usage_not_included|limit_reached|quota.?(?:exceeded|reached|insufficient)|insufficient.?(?:balance|quota)|balance.?exhausted|run out of credits|out of credits|exhausted your capacity|quota will reset|spending[- _]?limit|clinepass limit|free limit reached on model|access_terminated_error/i;
+/** 预付费信用/余额耗尽文案（账户本地，可轮换兄弟凭据） */
+const CREDITS_EXHAUSTED_PATTERN =
+  /\b(?:exceed\w*|insufficient|not enough)\b[^\n]{0,40}\bcredits?\b|\bcredits?\b[^\n]{0,40}\b(?:exhausted|depleted)\b/i;
+/** Google/Antigravity 长周期配额文案（先于容量分支判定） */
+const LONG_QUOTA_WINDOW_PATTERN = /quota will reset|exhausted your capacity on this model/i;
+/** gRPC 状态名：剥离后若无可分类文案，按容量不足短退避处理 */
+const RESOURCE_EXHAUSTED_STATUS_PATTERN = /resource.?exhausted/gi;
 
 /**
  * 从错误信息解析限流/额度细分原因
@@ -63,7 +73,20 @@ const USAGE_LIMIT_PATTERN =
  * @param errorMessage 原始错误文案（含 JSON body 时全文参与匹配）
  */
 export function parseRateLimitReason(errorMessage: string): RateLimitReason {
-  const lower = errorMessage.toLowerCase();
+  // info Google RPC 结构化细节优先于任何文案启发式
+  const structured = parseGoogleRpcRateLimitReason(errorMessage);
+  if (structured !== undefined) {
+    return structured;
+  }
+
+  const lowerWithStatus = errorMessage.toLowerCase();
+  const lower = lowerWithStatus.replace(RESOURCE_EXHAUSTED_STATUS_PATTERN, '');
+  const hasResourceExhaustedStatus = lower !== lowerWithStatus;
+
+  // info 长周期配额文案先于容量分支：quota will reset 是长等待信号，应轮换凭据
+  if (LONG_QUOTA_WINDOW_PATTERN.test(errorMessage)) {
+    return 'QUOTA_EXHAUSTED';
+  }
 
   // info 中文额度耗尽：排除速率/并发类瞬时上限，避免误判为额度耗尽导致快速失败
   if (CN_QUOTA_EXHAUSTED_PATTERN.test(errorMessage) && !CN_TRANSIENT_CAP_PATTERN.test(errorMessage)) {
@@ -74,7 +97,7 @@ export function parseRateLimitReason(errorMessage: string): RateLimitReason {
     return 'CONCURRENT_LIMIT';
   }
 
-  if (lower.includes('capacity') || lower.includes('overloaded') || lower.includes('529')) {
+  if (lower.includes('capacity') || lower.includes('overloaded') || lower.includes('529') || lower.includes('503')) {
     return 'MODEL_CAPACITY_EXHAUSTED';
   }
 
@@ -109,13 +132,19 @@ export function parseRateLimitReason(errorMessage: string): RateLimitReason {
     lower.includes('exhausted') ||
     lower.includes('quota') ||
     lower.includes('usage limit') ||
-    USAGE_LIMIT_PATTERN.test(errorMessage)
+    USAGE_LIMIT_PATTERN.test(errorMessage) ||
+    CREDITS_EXHAUSTED_PATTERN.test(errorMessage)
   ) {
     return 'QUOTA_EXHAUSTED';
   }
 
   if (lower.includes('500') || lower.includes('internal error') || lower.includes('internal server error')) {
     return 'SERVER_ERROR';
+  }
+
+  // info 裸 RESOURCE_EXHAUSTED 状态：无可分类文案时属容量不足（短退避可重试）
+  if (hasResourceExhaustedStatus) {
+    return 'MODEL_CAPACITY_EXHAUSTED';
   }
 
   return 'UNKNOWN';
@@ -242,13 +271,28 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
   }
   const message = extractErrorMessage(e);
   const status = extractErrorStatus(e);
+  // info 流内错误帧挂载的 RPC details 重建为 JSON 信封参与分类，不影响用户文案
+  const rpcEnvelope = buildRpcEnvelopeText(e);
+  const classifyText = rpcEnvelope ? `${message}\n${rpcEnvelope}` : message;
+
+  if (isUsageLimitOutcome(status, classifyText)) {
+    return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };
+  }
+
+  // info 服务端显式 x-should-retry 压过状态码与文案启发式（额度上限已先行处理）
+  const shouldRetryVerdict = getShouldRetryFromError(e);
+  if (shouldRetryVerdict !== undefined) {
+    return {
+      retryable: shouldRetryVerdict,
+      delayMs: shouldRetryVerdict
+        ? Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 250)
+        : 0,
+      reason: 'transport',
+    };
+  }
 
   if (AUTH_ERROR_PATTERN.test(message) || status === 401 || status === 403) {
     return { retryable: false, delayMs: 0, reason: 'auth' };
-  }
-
-  if (isUsageLimitOutcome(status, message)) {
-    return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };
   }
 
   // info 传输类连接错误沿用指数退避（有界抖动），与既有行为保持一致；
@@ -270,7 +314,9 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
 
   // info 429 或文案命中细分原因：按原因差异化退避（并发 5s 短等待、限流/容量长退避受上限收敛）
   const reason: RateLimitReason =
-    status === 429 || /resource.?exhausted/i.test(message) ? parseRateLimitReason(message) : 'UNKNOWN';
+    status === 429 || /resource.?exhausted/i.test(classifyText)
+      ? parseRateLimitReason(classifyText)
+      : 'UNKNOWN';
   if (status === 429 || reason !== 'UNKNOWN') {
     const resolved: RateLimitReason = reason === 'UNKNOWN' ? 'RATE_LIMIT_EXCEEDED' : reason;
     return {

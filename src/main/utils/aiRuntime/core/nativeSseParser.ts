@@ -9,6 +9,7 @@ import {
   isKeepaliveRawValue,
   type SseKeepaliveMarker,
 } from './streamKeepaliveCore';
+import { buildInBandStreamError } from './inBandStreamErrorCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -120,47 +121,6 @@ function createErrorPart(error: unknown): LanguageModelV3StreamPart {
     type: 'error',
     error,
   };
-}
-
-// info 将未知值安全收窄为对象
-function toRecord(value: unknown): Record<string, unknown> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined;
-  }
-  return value as Record<string, unknown>;
-}
-
-// info 从 in-band 错误帧载荷提取 HTTP 状态码（仅接受 100-599 数字或三位数字串，不得从文案杜撰）
-function readInBandStatus(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599) {
-    return value;
-  }
-  if (typeof value === 'string' && /^\d{3}$/.test(value.trim())) {
-    const parsed = Number(value.trim());
-    return parsed >= 100 && parsed <= 599 ? parsed : undefined;
-  }
-  return undefined;
-}
-
-// info 构建 in-band 错误帧的流错误：字符串载荷直接作消息；对象载荷取 message 并随行状态码，
-// info 可重试性判定沿用下游既有错误分类链路（本层不自行发明重试语义）
-function buildInBandStreamError(payload: unknown): Error {
-  if (typeof payload === 'string' && payload.trim()) {
-    return new Error(payload);
-  }
-  const record = toRecord(payload);
-  const message =
-    typeof record?.message === 'string' && record.message
-      ? record.message
-      : JSON.stringify(payload ?? null).substring(0, 200);
-  const error = new Error(message);
-  const status = readInBandStatus(record?.status) ?? readInBandStatus(record?.code);
-  if (status !== undefined) {
-    // info 与既有非 2xx 错误 part 同形态：状态码随错误对象携带供下游分类识别
-    (error as unknown as Record<string, unknown>).statusCode = status;
-    (error as unknown as Record<string, unknown>).status = status;
-  }
-  return error;
 }
 
 const THINK_OPEN = '<think>';
@@ -286,6 +246,8 @@ export async function* parseSseStream(
     // info 保留 HTTP 状态码供下游 classifyStreamError 识别（429→RATE_LIMITED 等）
     (error as unknown as Record<string, unknown>).statusCode = response.status;
     (error as unknown as Record<string, unknown>).status = response.status;
+    // info 响应头随错误对象传递，供 x-should-retry 覆盖重试裁决
+    (error as unknown as Record<string, unknown>).headers = response.headers;
     yield createErrorPart(error);
     return;
   }
@@ -355,7 +317,7 @@ export async function* parseSseStream(
         `[NativeSSE] 流内错误帧: ${joinedData.substring(0, 200)}`,
       );
       terminated = true;
-      yield createErrorPart(buildInBandStreamError(chunk.error));
+      yield createErrorPart(buildInBandStreamError(chunk.error, { headers: response.headers }));
       return;
     }
 

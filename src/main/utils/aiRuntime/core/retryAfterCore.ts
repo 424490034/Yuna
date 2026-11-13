@@ -100,6 +100,23 @@ function parseResetAfterHeader(value: string | undefined): number | undefined {
 }
 
 /**
+ * 读取服务端显式 x-should-retry 裁决：true/false 有效，缺失或未识别返回 undefined。
+ * 该头由部分供应商与重试网关下发，存在时压过状态码与文案启发式。
+ */
+export function getShouldRetryFromHeaders(headers: HeadersLike): boolean | undefined {
+  if (!headers) return undefined;
+  const value = getHeaderValue(headers, 'x-should-retry');
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return undefined;
+}
+
+/** 从错误对象（含 cause 链）读取 x-should-retry 裁决 */
+export function getShouldRetryFromError(error: unknown): boolean | undefined {
+  return getShouldRetryFromHeaders(getHeadersFromError(error));
+}
+
+/**
  * 从响应头解析建议重试时延（ms）：五类来源取最大值，均无效返回 undefined。
  */
 export function getRetryAfterMsFromHeaders(headers: HeadersLike): number | undefined {

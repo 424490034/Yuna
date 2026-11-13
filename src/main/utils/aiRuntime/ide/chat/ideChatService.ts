@@ -642,6 +642,8 @@ import {
 import { buildTranscriptResumeContext } from './transcriptResumeCore';
 // info 用量上限类错误细分（回退触发策略 usage-limit 判据）
 import { isUsageLimitOutcome } from '../../core/llmErrorClassifyCore';
+// info 思考环护栏按模型分档（Claude 关闭、DeepSeek/Gemini/Grok 语义档）
+import { resolveThinkingLoopGuardLevel } from '../../core/thinkingLoopGuardLevelCore';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
 import {
   describeMediaLimitDeadEndMessage,
@@ -20815,6 +20817,11 @@ export async function runIdeChatTurn(
           ? streamTimeoutConfig.idleMs
           : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        // info 思考环护栏按模型档位运行，避免 Claude/摘要态正常推理被误杀
+        loopGuardLevel: resolveThinkingLoopGuardLevel({
+          providerKey: resolution.config.providerKey,
+          modelId: resolution.config.modelId,
+        }),
         // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（内层空闲截止由适配器自续）
         onKeepalive: () => timeoutManager.onChunk(),
       },

@@ -1,6 +1,13 @@
 import { AiRuntimeError } from './types';
 import { aiLogger } from '../../logger';
-import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
+import {
+  getHeadersFromError,
+  getRetryAfterMsFromHeaders,
+  getShouldRetryFromError,
+} from './retryAfterCore';
+import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
+import { classifyUsageLimitKind } from './usageLimitKindCore';
+import { isUsageLimitOutcome } from './llmErrorClassifyCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
 import {
@@ -193,6 +200,18 @@ export function formatUpstreamShellMessage(shell: UpstreamErrorShell): string | 
   return parts.join(': ');
 }
 
+// info 将重置时延格式化为简短中文提示（无法判定时不追加）
+function formatUsageResetHint(retryAfterMs: number | undefined): string {
+  if (retryAfterMs === undefined || retryAfterMs <= 0) {
+    return '';
+  }
+  const minutes = Math.ceil(retryAfterMs / 60_000);
+  if (minutes >= 60) {
+    return `（约 ${Math.ceil(minutes / 60)} 小时后重置）`;
+  }
+  return minutes > 0 ? `（约 ${minutes} 分钟后重置）` : '';
+}
+
 // info 从 Error 对象中提取 Retry-After 头（ms）
 // info 来源优先级：结构化字段 → 响应头（retry-after-ms / Retry-After / x-ratelimit-reset*）→ 错误体配额文案
 function extractRetryAfterMs(error: unknown): number | undefined {
@@ -219,7 +238,7 @@ function extractRetryAfterMs(error: unknown): number | undefined {
 // info 上游 JSON 错误壳（{type:error,error:{type,message}} 等）提取后：
 //   - 用户可读消息追加 `上游类型: 消息原文`，避免笼统文案掩盖真实原因；
 //   - 分类码/重试判定仍按状态码与原文关键词（壳不改变语义）。
-function buildClassifiedError(error: unknown): AiRuntimeError {
+function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
   if (error instanceof AiRuntimeError) {
     return error;
   }
@@ -232,6 +251,9 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   const errorMsg = error instanceof Error ? error.message : (messageOf ?? String(error));
   const statusCode = extractStatusCode(error);
   const retryAfterMs = extractRetryAfterMs(error);
+  // info 流内错误帧挂载的 RPC details 重建为 JSON 信封参与分类，不影响展示文案
+  const rpcEnvelope = buildRpcEnvelopeText(error);
+  const classifyText = rpcEnvelope ? `${errorMsg}\n${rpcEnvelope}` : errorMsg;
 
   // info 上游错误壳增强（仅增强消息与 detail，不影响分类分支判定）
   const shell = parseUpstreamErrorShell(errorMsg);
@@ -242,6 +264,23 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   // info A2.5 网络类文案区分：按 DNS/拒绝/离线/超时给出专属文案，不可判定回落通用文案
   const networkFallbackMessage = 'AI 调用超时，请检查网络后重试';
   const networkMessage = buildNetworkFailureMessage(error) ?? networkFallbackMessage;
+
+  // info 额度上限按账单/窗口二分给出可执行文案：充值 vs 等待重置，二者均不自动重试
+  const usageLimitKind = classifyUsageLimitKind(statusCode, classifyText);
+  if (usageLimitKind) {
+    const resetHint = formatUsageResetHint(retryAfterMs);
+    return new AiRuntimeError(
+      'AIRUNTIME_RATE_LIMITED',
+      usageLimitKind === 'billing'
+        ? 'AI 账户额度或余额已用尽，请充值或更换账号后重试'
+        : `AI 用量已达上限，配额窗口重置后可恢复，请稍后重试${resetHint}`,
+      detailWithShell,
+      false,
+      statusCode,
+      retryAfterMs,
+      error,
+    );
+  }
 
   // info 按 HTTP 状态码分类（结构化，优先级高于文本匹配）
   if (statusCode === 429) {
@@ -551,6 +590,27 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     undefined,
     error,
   );
+}
+
+/**
+ * 分类入口：先按状态码/文案分类，再用服务端 x-should-retry 显式裁决覆盖重试标记。
+ * 额度上限保持不可重试（头不得让计费墙重放）。
+ */
+function buildClassifiedError(error: unknown): AiRuntimeError {
+  const classified = buildClassifiedErrorCore(error);
+  const verdict = getShouldRetryFromError(error);
+  if (verdict === undefined) {
+    return classified;
+  }
+  if (!verdict) {
+    classified.retryable = false;
+    return classified;
+  }
+  const statusCode = extractStatusCode(error);
+  if (!isUsageLimitOutcome(statusCode, extractErrorBodyText(error))) {
+    classified.retryable = true;
+  }
+  return classified;
 }
 
 // info 对 streamChat 中的异常进行分类和包装
