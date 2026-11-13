@@ -1,11 +1,16 @@
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createAssumedCapabilities } from '../activation';
 import { LegacyImportService } from '../service';
 import { createMemoryLegacyImportStore } from '../store';
 import type {
   LegacyImportEngine,
   LegacyImportReport,
 } from '../types';
-import { createTestProfile } from './helpers/fixtures';
+import {
+  createSingleFileTorrent,
+  createTestProfile,
+} from './helpers/fixtures';
 
 /** 创建测试报告 */
 const createInterruptedReport = (): LegacyImportReport => ({
@@ -164,6 +169,220 @@ describe('旧版任务迁移服务', () => {
     expect(recovered.stage).toBe('failed');
     expect(recovered.items[0].outcome).toBe('failed');
     expect(recovered.items[0].reason).toBe('stopped');
+    await service.drain();
+  });
+
+  it('HTTP 检查点存在时使用继续下载', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin'), 'payload');
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), 'control');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const options: Array<Record<string, string>> = [];
+    const engine: LegacyImportEngine = {
+      capabilities: async () => createAssumedCapabilities(),
+      addHttp: async (input) => {
+        options.push(input.options);
+        return 'a'.repeat(16);
+      },
+      addTorrent: async () => 'b'.repeat(16),
+      activate: async () => undefined,
+    };
+    const service = new LegacyImportService({
+      store: createMemoryLegacyImportStore(),
+      engine: () => engine,
+      backupRoot: path.join(profile.root, '..', 'backups'),
+      isProcessRunning: () => false,
+    });
+    const source = await service.addSource(profile.root);
+    const preview = await service.scan(source.sourceHandle);
+    expect(preview.checkpointImportAvailable).toBe(true);
+    const report = await service.commit({
+      previewId: preview.previewId,
+      itemIds: preview.items.map((item) => item.itemId),
+    });
+    await service.waitForRun(report.runId);
+    const finished = service.getRun(report.runId);
+    expect(finished.items[0].reason).toBe('progress-retained');
+    expect(options[0].continue).toBe('true');
+    await service.drain();
+  });
+
+  it('HTTP 控制文件过期时回退重新下载', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), 'control');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const options: Array<Record<string, string>> = [];
+    const engine: LegacyImportEngine = {
+      capabilities: async () => createAssumedCapabilities(),
+      addHttp: async (input) => {
+        options.push(input.options);
+        return 'a'.repeat(16);
+      },
+      addTorrent: async () => 'b'.repeat(16),
+      activate: async () => undefined,
+    };
+    const service = new LegacyImportService({
+      store: createMemoryLegacyImportStore(),
+      engine: () => engine,
+      backupRoot: path.join(profile.root, '..', 'backups'),
+      isProcessRunning: () => false,
+    });
+    const source = await service.addSource(profile.root);
+    const preview = await service.scan(source.sourceHandle);
+    const report = await service.commit({
+      previewId: preview.previewId,
+      itemIds: preview.items.map((item) => item.itemId),
+    });
+    await service.waitForRun(report.runId);
+    const finished = service.getRun(report.runId);
+    expect(finished.items[0].reason).toBe('fresh-download-required');
+    expect(options[0].continue).toBe('false');
+    expect(options[0]['remove-control-file']).toBe('true');
+    await service.drain();
+  });
+
+  it('HTTP 恢复失败时回退重新下载', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin'), 'payload');
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), 'control');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const options: Array<Record<string, string>> = [];
+    let calls = 0;
+    const engine: LegacyImportEngine = {
+      capabilities: async () => createAssumedCapabilities(),
+      addHttp: async (input) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('resume failed');
+        }
+        options.push(input.options);
+        return 'a'.repeat(16);
+      },
+      addTorrent: async () => 'b'.repeat(16),
+      activate: async () => undefined,
+    };
+    const service = new LegacyImportService({
+      store: createMemoryLegacyImportStore(),
+      engine: () => engine,
+      backupRoot: path.join(profile.root, '..', 'backups'),
+      isProcessRunning: () => false,
+    });
+    const source = await service.addSource(profile.root);
+    const preview = await service.scan(source.sourceHandle);
+    const report = await service.commit({
+      previewId: preview.previewId,
+      itemIds: preview.items.map((item) => item.itemId),
+    });
+    await service.waitForRun(report.runId);
+    const finished = service.getRun(report.runId);
+    expect(finished.items[0].outcome).toBe('imported');
+    expect(finished.items[0].reason).toBe('fresh-download-required');
+    expect(options[0].continue).toBe('false');
+    expect(options[0]['remove-control-file']).toBe('true');
+    await service.drain();
+  });
+
+  it('BT 检查点存在时校验并恢复', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await profile.write('meta.torrent', createSingleFileTorrent());
+    await writeFile(path.join(profile.downloadDir, 'movie.bin'), 'payload');
+    await writeFile(
+      path.join(profile.downloadDir, 'movie.bin.aria2'),
+      'control',
+    );
+    await profile.write(
+      'download.session',
+      ['meta.torrent', '  gid=0123456789abcdef', '  select-file=1'].join('\n'),
+    );
+    const options: Array<Record<string, string>> = [];
+    const engine: LegacyImportEngine = {
+      capabilities: async () => createAssumedCapabilities(),
+      addHttp: async () => 'a'.repeat(16),
+      addTorrent: async (input) => {
+        options.push(input.options);
+        return 'b'.repeat(16);
+      },
+      activate: async () => undefined,
+    };
+    const service = new LegacyImportService({
+      store: createMemoryLegacyImportStore(),
+      engine: () => engine,
+      backupRoot: path.join(profile.root, '..', 'backups'),
+      isProcessRunning: () => false,
+    });
+    const source = await service.addSource(profile.root);
+    const preview = await service.scan(source.sourceHandle);
+    const report = await service.commit({
+      previewId: preview.previewId,
+      itemIds: preview.items.map((item) => item.itemId),
+    });
+    await service.waitForRun(report.runId);
+    const finished = service.getRun(report.runId);
+    expect(finished.items[0].reason).toBe('verification-required');
+    expect(options[0]['check-integrity']).toBe('true');
+    expect(options[0]['bt-seed-unverified']).toBe('false');
+    await service.drain();
+  });
+
+  it('BT 恢复失败时回退重新下载', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await profile.write('meta.torrent', createSingleFileTorrent());
+    await writeFile(path.join(profile.downloadDir, 'movie.bin'), 'payload');
+    await writeFile(
+      path.join(profile.downloadDir, 'movie.bin.aria2'),
+      'control',
+    );
+    await profile.write(
+      'download.session',
+      ['meta.torrent', '  gid=0123456789abcdef', '  select-file=1'].join('\n'),
+    );
+    const options: Array<Record<string, string>> = [];
+    let calls = 0;
+    const engine: LegacyImportEngine = {
+      capabilities: async () => createAssumedCapabilities(),
+      addHttp: async () => 'a'.repeat(16),
+      addTorrent: async (input) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('resume failed');
+        }
+        options.push(input.options);
+        return 'b'.repeat(16);
+      },
+      activate: async () => undefined,
+    };
+    const service = new LegacyImportService({
+      store: createMemoryLegacyImportStore(),
+      engine: () => engine,
+      backupRoot: path.join(profile.root, '..', 'backups'),
+      isProcessRunning: () => false,
+    });
+    const source = await service.addSource(profile.root);
+    const preview = await service.scan(source.sourceHandle);
+    const report = await service.commit({
+      previewId: preview.previewId,
+      itemIds: preview.items.map((item) => item.itemId),
+    });
+    await service.waitForRun(report.runId);
+    const finished = service.getRun(report.runId);
+    expect(finished.items[0].outcome).toBe('imported');
+    expect(finished.items[0].reason).toBe('fresh-download-required');
+    expect(options[0]['check-integrity']).toBe('false');
+    expect(options[0]['remove-control-file']).toBe('true');
     await service.drain();
   });
 });

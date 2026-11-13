@@ -11,6 +11,12 @@ import {
   safeLegacyOutput,
 } from './profile';
 import {
+  createAssumedCapabilities,
+  decideBtActivation,
+  decideHttpActivation,
+} from './activation';
+import { authorizeLegacyPath } from './authorization';
+import {
   parseLegacySession,
   parseSelectFile,
   recognizableType,
@@ -19,6 +25,7 @@ import {
 import { readTorrentTrackers } from './torrent';
 import type {
   LegacyCandidate,
+  LegacyEngineCapabilities,
   LegacyImportItem,
   LegacyItemType,
   LegacyLedgerRecord,
@@ -33,6 +40,8 @@ import type {
 export interface LegacyScanDeps {
   /** 进程存活判断 */
   isProcessRunning: (pid: number) => boolean;
+  /** 引擎能力 */
+  capabilities?: LegacyEngineCapabilities;
   /** 已知导入账本（按条目键） */
   ledger?: Map<string, LegacyLedgerRecord>;
   /** 已被占用的输出路径 */
@@ -102,6 +111,28 @@ const btHasCheckpoint = (outputPath: string, multiFile: boolean): boolean => {
   return multiFile && pathExists(outputPath)
     ? hasControlFile(outputPath)
     : false;
+};
+
+/**
+ * 校验路径是否位于授权目录内
+ * @param candidate 待校验路径
+ * @param root 授权根目录
+ * @returns 是否通过授权
+ */
+const isAuthorizedPath = async (
+  candidate: string,
+  root: string,
+): Promise<boolean> => {
+  try {
+    await authorizeLegacyPath({
+      candidate,
+      roots: [root],
+      allowMissing: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /**
@@ -271,6 +302,7 @@ export const scanLegacySource = async (
     Number.isSafeInteger(pid) &&
     pid > 0 &&
     deps.isProcessRunning(pid);
+  const capabilities = deps.capabilities ?? createAssumedCapabilities();
   const claimed = [...(deps.claimedPaths ?? [])];
   const candidates: LegacyCandidate[] = [];
   for (const entry of parseLegacySession(session.bytes)) {
@@ -328,21 +360,35 @@ export const scanLegacySource = async (
             rejectItem(item, 'unsafe-path');
             return;
           }
+          if (
+            !(await isAuthorizedPath(candidate.outputPath, dir)) ||
+            !(await isAuthorizedPath(`${candidate.outputPath}.aria2`, dir))
+          ) {
+            rejectItem(item, 'unsafe-path');
+            return;
+          }
           if (item.requestOptions?.length && entry.uris.length > 1) {
             rejectItem(item, 'mirrors-unsupported');
             return;
           }
           const control = `${candidate.outputPath}.aria2`;
-          if (pathExists(candidate.outputPath) && !pathExists(control)) {
+          const controlExists = pathExists(control);
+          if (pathExists(candidate.outputPath) && !controlExists) {
             rejectItem(item, 'path-conflict');
             return;
           }
+          const decision = await decideHttpActivation({
+            outputPath: candidate.outputPath,
+            capabilities,
+          });
+          if (decision.outcome === 'unavailable') {
+            rejectItem(item, decision.reason);
+            return;
+          }
           item.reason =
-            item.requestOptions?.length && !pathExists(control)
+            item.requestOptions?.length && !controlExists
               ? 'request-settings-required'
-              : pathExists(control)
-                ? 'verification-required'
-                : 'fresh-download-required';
+              : decision.reason;
           return;
         }
         const reference = resolveTorrentReference(source.root, first);
@@ -422,9 +468,34 @@ export const scanLegacySource = async (
           rejectItem(item, 'unsafe-path');
           return;
         }
+        if (
+          !(await isAuthorizedPath(candidate.outputPath, dir)) ||
+          !(await isAuthorizedPath(`${candidate.outputPath}.aria2`, dir))
+        ) {
+          rejectItem(item, 'unsafe-path');
+          return;
+        }
+        if (pathExists(candidate.outputPath) && torrent.multiFile) {
+          for (const file of torrent.files) {
+            const member = path.join(candidate.outputPath, file.path);
+            if (!(await isAuthorizedPath(member, dir))) {
+              rejectItem(item, 'unsafe-path');
+              return;
+            }
+          }
+        }
         if (pathExists(candidate.outputPath)) {
           if (!btHasCheckpoint(candidate.outputPath, torrent.multiFile)) {
             rejectItem(item, 'path-conflict');
+            return;
+          }
+          const decision = await decideBtActivation({
+            outputPath: candidate.outputPath,
+            multiFile: torrent.multiFile,
+            capabilities,
+          });
+          if (decision.outcome === 'unavailable') {
+            rejectItem(item, decision.reason);
             return;
           }
           item.reason = 'verification-required';

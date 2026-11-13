@@ -129,7 +129,7 @@ export const RunPanel: React.FC<RunPanelProps> = ({
                   ? REASON_LABELS[item.reason]
                   : item.activation === 'active'
                     ? t("Activated")
-                    : t("Pause")}
+                    : REASON_LABELS[item.reason]}
               </MetaText>
               {canActivate && taskId ? (
                 <ActionRow>

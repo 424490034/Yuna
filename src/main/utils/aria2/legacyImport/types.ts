@@ -4,6 +4,8 @@ import type { TorrentMetadata } from '../utils/torrent';
 export type LegacyReason =
   | 'fresh-download-required'
   | 'verification-required'
+  | 'progress-retained'
+  | 'activation-unavailable'
   | 'metadata-required'
   | 'selection-required'
   | 'request-settings-required'
@@ -238,8 +240,26 @@ export interface LegacyLedgerRecord {
   state: 'imported' | 'deleted';
 }
 
+/** 旧引擎能力 */
+export interface LegacyEngineCapabilities {
+  /** 引擎是否可用 */
+  available: boolean;
+  /** 是否支持 HTTP 续传 */
+  supportsHttp: boolean;
+  /** 是否支持 BT 任务 */
+  supportsBt: boolean;
+  /** 是否支持检查点导入 */
+  supportsCheckpoint: boolean;
+  /** 引擎版本 */
+  version: string | null;
+  /** 不可用原因 */
+  reason: string | null;
+}
+
 /** 旧引擎适配接口 */
 export interface LegacyImportEngine {
+  /** 探测引擎能力 */
+  capabilities?(): Promise<LegacyEngineCapabilities>;
   /** 添加 HTTP 任务 */
   addHttp(input: {
     uris: string[];

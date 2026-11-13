@@ -113,6 +113,11 @@ export const LegacyImportPage: React.FC = () => {
                 {flow.preview.running ? t(" · Legacy app is still running") : ''}
               </Hint>
             </SectionTitleRow>
+            {flow.preview.checkpointImportAvailable ? null : (
+              <Alert $tone="warning">
+                {t("Checkpoint import is unavailable; affected tasks restart from scratch.")}
+              </Alert>
+            )}
             <TaskTable
               items={flow.preview.items}
               selected={flow.selected}

@@ -1,5 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  createAssumedCapabilities,
+  createUnavailableCapabilities,
+} from '../activation';
 import { authorizeLegacySource } from '../profile';
 import { scanLegacySource } from '../scanner';
 import type { LegacyLedgerRecord } from '../types';
@@ -172,6 +176,82 @@ describe('旧版来源扫描与预检原因', () => {
     });
     expect(snapshot.candidates[0].item.reason).toBe('already-imported');
     expect(snapshot.candidates[0].item.selectable).toBe(false);
+  });
+
+  it('HTTP 目标与控制文件存在时保留进度', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin'), 'payload');
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), 'control');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const source = await authorizeLegacySource(profile.root);
+    const snapshot = await scanLegacySource(source, {
+      ...scanDeps,
+      capabilities: createAssumedCapabilities(),
+    });
+    expect(snapshot.candidates[0].item.reason).toBe('progress-retained');
+    expect(snapshot.candidates[0].item.selectable).toBe(true);
+  });
+
+  it('HTTP 控制文件为空时需校验', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin'), 'payload');
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), '');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const source = await authorizeLegacySource(profile.root);
+    const snapshot = await scanLegacySource(source, {
+      ...scanDeps,
+      capabilities: createAssumedCapabilities(),
+    });
+    expect(snapshot.candidates[0].item.reason).toBe('verification-required');
+    expect(snapshot.candidates[0].item.selectable).toBe(true);
+  });
+
+  it('引擎不可用时检查点条目不可激活', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await writeFile(path.join(profile.downloadDir, 'a.bin'), 'payload');
+    await writeFile(path.join(profile.downloadDir, 'a.bin.aria2'), 'control');
+    await profile.write(
+      'download.session',
+      ['https://example.com/a.bin', '  gid=0123456789abcdef'].join('\n'),
+    );
+    const source = await authorizeLegacySource(profile.root);
+    const snapshot = await scanLegacySource(source, {
+      ...scanDeps,
+      capabilities: createUnavailableCapabilities(),
+    });
+    expect(snapshot.candidates[0].item.reason).toBe('activation-unavailable');
+    expect(snapshot.candidates[0].item.selectable).toBe(false);
+  });
+
+  it('BT 控制文件存在时进入校验', async () => {
+    const profile = await createTestProfile();
+    cleanup = profile.cleanup;
+    await profile.write('meta.torrent', createSingleFileTorrent());
+    await writeFile(path.join(profile.downloadDir, 'movie.bin'), 'payload');
+    await writeFile(
+      path.join(profile.downloadDir, 'movie.bin.aria2'),
+      'control',
+    );
+    await profile.write(
+      'download.session',
+      ['meta.torrent', '  gid=0123456789abcdef', '  select-file=1'].join('\n'),
+    );
+    const source = await authorizeLegacySource(profile.root);
+    const snapshot = await scanLegacySource(source, {
+      ...scanDeps,
+      capabilities: createAssumedCapabilities(),
+    });
+    expect(snapshot.candidates[0].item.reason).toBe('verification-required');
+    expect(snapshot.candidates[0].item.selectable).toBe(true);
   });
 
   it('同批次输出路径重复时后者路径冲突', async () => {

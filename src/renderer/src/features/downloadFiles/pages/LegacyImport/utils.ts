@@ -9,6 +9,8 @@ import type {
 export const REASON_LABELS: Record<LegacyReason, string> = localized({
   'fresh-download-required': "Re-download required",
   'verification-required': "Existing files need verification",
+  'progress-retained': "Existing progress will be kept",
+  'activation-unavailable': "In-place activation unavailable",
   'metadata-required': "Torrent metadata required",
   'selection-required': "File selection required",
   'request-settings-required': "Request settings will be reused",
@@ -31,6 +33,7 @@ const BLOCKING_REASONS = new Set<LegacyReason>([
   'mirrors-unsupported',
   'invalid-record',
   'unsafe-path',
+  'activation-unavailable',
   'already-imported',
   'deleted-import',
   'path-conflict',

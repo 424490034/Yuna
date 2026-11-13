@@ -14,6 +14,21 @@ export {
   safeLegacyOutput,
 } from './profile';
 export {
+  createAssumedCapabilities,
+  createUnavailableCapabilities,
+  decideBtActivation,
+  decideHttpActivation,
+  defaultLegacyActivationFs,
+} from './activation';
+export type {
+  LegacyActivationDecision,
+  LegacyActivationFs,
+  LegacyActivationOutcome,
+  LegacyPathStat,
+} from './activation';
+export { authorizeLegacyPath } from './authorization';
+export type { LegacyAuthorizedPath } from './authorization';
+export {
   parseLegacySession,
   parseSelectFile,
   recognizableType,

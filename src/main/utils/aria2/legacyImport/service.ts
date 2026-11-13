@@ -11,12 +11,21 @@ import {
   digestBytes,
   probeLegacySource,
 } from './profile';
+import {
+  createAssumedCapabilities,
+  createUnavailableCapabilities,
+  decideBtActivation,
+  decideHttpActivation,
+} from './activation';
+import type { LegacyActivationDecision } from './activation';
+import { authorizeLegacyPath } from './authorization';
 import { scanLegacySource } from './scanner';
 import { LegacyImportStore } from './store';
 import type { LegacyImportStoreLike } from './store';
 import type {
   LegacyCandidate,
   LegacyDetectResult,
+  LegacyEngineCapabilities,
   LegacyImportEngineProvider,
   LegacyImportPreview,
   LegacyImportReport,
@@ -173,6 +182,25 @@ export class LegacyImportService {
   }
 
   /**
+   * 探测当前引擎能力
+   * @returns 引擎能力
+   */
+  private async probeCapabilities(): Promise<LegacyEngineCapabilities> {
+    const engine = this.engine();
+    if (!engine) {
+      return createUnavailableCapabilities();
+    }
+    if (!engine.capabilities) {
+      return createAssumedCapabilities();
+    }
+    try {
+      return await engine.capabilities();
+    } catch {
+      return createUnavailableCapabilities();
+    }
+  }
+
+  /**
    * 识别候选路径
    * @param paths 候选路径
    * @returns 识别结果
@@ -266,8 +294,10 @@ export class LegacyImportService {
     if (!source) {
       throw new Error('legacyImport.errors.sourceNotAuthorized');
     }
+    const capabilities = await this.probeCapabilities();
     const snapshot = await scanLegacySource(source, {
       isProcessRunning: this.isProcessRunning,
+      capabilities,
       ledger: this.store.getLedgerMap(createSourceId(source)),
     });
     this.expirePreviews();
@@ -284,7 +314,8 @@ export class LegacyImportService {
       sourceName: path.basename(source.root),
       items: snapshot.candidates.map((candidate) => candidate.item),
       running: snapshot.running,
-      checkpointImportAvailable: false,
+      checkpointImportAvailable:
+        capabilities.available && capabilities.supportsCheckpoint,
       expiresAt: this.now() + PREVIEW_TTL,
     };
     this.previews.set(dto.previewId, { dto, snapshot });
@@ -413,6 +444,7 @@ export class LegacyImportService {
       report.backupPath = backupPath;
       report.stage = 'committing';
       this.store.updateReport(runId, report, backupPath);
+      const capabilities = await this.probeCapabilities();
       for (
         let offset = 0;
         offset < selected.length;
@@ -433,6 +465,7 @@ export class LegacyImportService {
             preview.snapshot.sourceId,
             candidate,
             report,
+            capabilities,
           );
         }
         this.store.updateReport(runId, report);
@@ -465,14 +498,17 @@ export class LegacyImportService {
   /**
    * 导入单个候选，失败不阻断其他条目
    * @param runId 运行标识
+   * @param sourceId 来源标识
    * @param candidate 候选
    * @param report 报告
+   * @param capabilities 引擎能力
    */
   private async importCandidate(
     runId: string,
     sourceId: string,
     candidate: LegacyCandidate,
     report: LegacyImportReport,
+    capabilities: LegacyEngineCapabilities,
   ): Promise<void> {
     const item = report.items.find(
       (entry) => entry.itemId === candidate.item.itemId,
@@ -480,49 +516,124 @@ export class LegacyImportService {
     if (!item || !candidate.outputPath) {
       return;
     }
+    const outputPath = candidate.outputPath;
+    let decision: LegacyActivationDecision;
+    try {
+      const saveDir = path.dirname(outputPath);
+      await authorizeLegacyPath({
+        candidate: outputPath,
+        roots: [saveDir],
+        allowMissing: true,
+      });
+      await authorizeLegacyPath({
+        candidate: `${outputPath}.aria2`,
+        roots: [saveDir],
+        allowMissing: true,
+      });
+      if (candidate.torrent?.multiFile) {
+        for (const file of candidate.torrent.files) {
+          await authorizeLegacyPath({
+            candidate: path.join(outputPath, file.path),
+            roots: [saveDir],
+            allowMissing: true,
+          });
+        }
+      }
+      decision =
+        candidate.item.type === 'http'
+          ? await decideHttpActivation({
+              outputPath,
+              capabilities,
+            })
+          : await decideBtActivation({
+              outputPath,
+              multiFile: candidate.torrent?.multiFile ?? false,
+              capabilities,
+            });
+    } catch {
+      item.outcome = 'failed';
+      item.reason = 'unsafe-path';
+      item.taskId = null;
+      report.processed += 1;
+      this.store.updateReport(runId, report);
+      return;
+    }
+    item.reason = decision.reason;
+    if (decision.outcome === 'unavailable') {
+      item.outcome = 'failed';
+      item.taskId = null;
+      report.processed += 1;
+      this.store.updateReport(runId, report);
+      return;
+    }
     try {
       const engine = this.engine();
       if (!engine) {
         throw new Error('legacyImport.errors.engineUnavailable');
       }
-      let taskId: string;
-      if (candidate.item.type === 'http') {
-        taskId = await engine.addHttp({
-          uris: candidate.entry.uris,
-          options: {
-            dir: path.dirname(candidate.outputPath),
-            out: path.basename(candidate.outputPath),
+      const buildOptions = (resuming: boolean): Record<string, string> => {
+        if (candidate.item.type === 'http') {
+          const options: Record<string, string> = {
+            dir: path.dirname(outputPath),
+            out: path.basename(outputPath),
             pause: 'true',
-            continue: 'true',
+            continue: resuming ? 'true' : 'false',
             'allow-overwrite': 'false',
             'auto-file-renaming': 'false',
             'check-integrity': 'false',
             ...buildRequestOptions(candidate.entry, 'http'),
-          },
-        });
-      } else {
-        if (!candidate.torrentBytes) {
-          throw new Error('legacyImport.errors.metadataMissing');
+          };
+          if (!resuming && decision.controlPresent) {
+            options['remove-control-file'] = 'true';
+          }
+          return options;
         }
         const options: Record<string, string> = {
-          dir: path.dirname(candidate.outputPath),
+          dir: path.dirname(outputPath),
           pause: 'true',
           'bt-save-metadata': 'false',
           'seed-time': '0',
-          'bt-seed-unverified': 'true',
+          'bt-seed-unverified': resuming ? 'false' : 'true',
+          'check-integrity': resuming ? 'true' : 'false',
           'allow-overwrite': 'false',
           'auto-file-renaming': 'false',
         };
+        if (!resuming && decision.controlPresent) {
+          options['remove-control-file'] = 'true';
+        }
         if (candidate.selectionKnown && candidate.selectedFiles.length) {
           options['select-file'] = toSelectFileValue(candidate.selectedFiles);
         }
         if (candidate.trackers.length) {
           options['bt-tracker'] = candidate.trackers.join(',');
         }
-        taskId = await engine.addTorrent({
+        return options;
+      };
+      const addTask = async (resuming: boolean): Promise<string> => {
+        if (candidate.item.type === 'http') {
+          return engine.addHttp({
+            uris: candidate.entry.uris,
+            options: buildOptions(resuming),
+          });
+        }
+        if (!candidate.torrentBytes) {
+          throw new Error('legacyImport.errors.metadataMissing');
+        }
+        return engine.addTorrent({
           torrentBase64: candidate.torrentBytes.toString('base64'),
-          options,
+          options: buildOptions(resuming),
         });
+      };
+      const resuming = decision.outcome === 'resume';
+      let taskId: string;
+      try {
+        taskId = await addTask(resuming);
+      } catch (error) {
+        if (!resuming) {
+          throw error;
+        }
+        taskId = await addTask(false);
+        item.reason = 'fresh-download-required';
       }
       item.outcome = 'imported';
       item.taskId = taskId;
@@ -560,8 +671,10 @@ export class LegacyImportService {
    * @param snapshot 快照
    */
   private async assertSnapshotCurrent(snapshot: LegacySnapshot): Promise<void> {
+    const capabilities = await this.probeCapabilities();
     const current = await scanLegacySource(snapshot.source, {
       isProcessRunning: this.isProcessRunning,
+      capabilities,
       ledger: this.store.getLedgerMap(snapshot.sourceId),
     });
     if (current.digest !== snapshot.digest) {
