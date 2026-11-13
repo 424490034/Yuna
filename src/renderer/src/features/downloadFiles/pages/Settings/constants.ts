@@ -10,7 +10,13 @@ import {
 } from 'lucide-react';
 
 /** 字段类型 */
-export type SettingFieldType = 'text' | 'number' | 'switch' | 'select' | 'folder';
+export type SettingFieldType =
+  | 'text'
+  | 'password'
+  | 'number'
+  | 'switch'
+  | 'select'
+  | 'folder';
 
 /** 设置字段 */
 export interface SettingField {
@@ -95,6 +101,7 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'task-notification', readKey: 'task-notification', label: '任务通知', desc: '任务完成或失败时记录通知', type: 'switch', source: 'user' },
           { key: 'auto-detect-proxy', readKey: 'auto-detect-proxy', label: '自动检测系统代理', desc: '跟随系统代理设置更新下载引擎代理', type: 'switch', source: 'user' },
           { key: 'keep-seeding', readKey: 'keep-seeding', label: '保持做种', desc: '下载完成后继续上传，重启引擎后生效', type: 'switch', source: 'user' },
+          { key: 'resume-all-when-app-launched', readKey: 'resume-all-when-app-launched', label: '启动后恢复任务', desc: '应用启动时自动恢复上次未完成的任务', type: 'switch', source: 'user' },
         ],
       },
     ],
@@ -149,6 +156,7 @@ export const SETTING_CARDS: SettingCardDef[] = [
         fields: [
           { key: 'dir', readKey: 'dir', label: '默认下载目录', type: 'folder', source: 'system' },
           { key: 'max-concurrent-downloads', readKey: 'maxConcurrentDownloads', label: '最大并发下载数', type: 'number', source: 'system', min: 1, max: 1000 },
+          { key: 'max-download-result', readKey: 'maxDownloadResult', label: '最大保留结果数', desc: '内存中保留的已完成任务上限，0 表示不限制', type: 'number', source: 'system', min: 0 },
           { key: 'split', readKey: 'split', label: '单文件分片数', type: 'number', source: 'system', min: 1, max: 128 },
           { key: 'max-connection-per-server', readKey: 'maxConnectionPerServer', label: '每服务器最大连接数', type: 'number', source: 'system', min: 1, max: 128 },
           { key: 'min-split-size', readKey: 'minSplitSize', label: '最小分片大小（字节）', type: 'number', source: 'system', min: 0 },
@@ -168,6 +176,9 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'auto-file-renaming', readKey: 'autoFileRenaming', label: '自动重命名', type: 'switch', source: 'system' },
           { key: 'allow-overwrite', readKey: 'allowOverwrite', label: '允许覆盖', type: 'switch', source: 'system' },
           { key: 'enable-mmap', readKey: 'enableMmap', label: '启用内存映射', type: 'switch', source: 'system' },
+          { key: 'max-mmap-limit', readKey: 'maxMmapLimit', label: '内存映射上限（字节）', desc: '启用内存映射时允许的最大映射大小', type: 'number', source: 'system', min: 0 },
+          { key: 'no-file-allocation-limit', readKey: 'noFileAllocationLimit', label: '免分配文件大小上限（字节）', desc: '小于该值的文件跳过预分配', type: 'number', source: 'system', min: 0 },
+          { key: 'keep-unfinished-download-result', readKey: 'keepUnfinishedDownloadResult', label: '保留未完成任务结果', desc: '保留未完成任务的下载结果供后续恢复', type: 'switch', source: 'system' },
           {
             key: 'file-deletion-mode',
             readKey: 'file-deletion-mode',
@@ -223,6 +234,22 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'bt-max-peers', readKey: 'btMaxPeers', label: 'BT 最大节点数', type: 'number', source: 'system', min: 0 },
           { key: 'bt-request-peer-speed-limit', readKey: 'btRequestPeerSpeedLimit', label: 'Peer 请求限速（字节/秒）', desc: '0 表示不限制', type: 'number', source: 'system', min: 0 },
           { key: 'bt-force-encryption', readKey: 'btForceEncryption', label: '强制 BT 加密', type: 'switch', source: 'system' },
+          { key: 'bt-require-crypto', readKey: 'btRequireCrypto', label: '要求 BT 加密', desc: '拒绝未加密连接，优先使用加密握手', type: 'switch', source: 'system' },
+          { key: 'bt-min-crypto-level', readKey: 'btMinCryptoLevel', label: '最低加密级别', type: 'select', source: 'system', options: [
+            { label: 'plain', value: 'plain' },
+            { label: 'arc', value: 'arc' },
+          ] },
+          { key: 'bt-prioritize-piece', readKey: 'btPrioritizePiece', label: '分片优先策略', desc: '优先下载文件头部或尾部分片', type: 'select', source: 'system', options: [
+            { label: 'head', value: 'head' },
+            { label: 'tail', value: 'tail' },
+            { label: 'head,tail', value: 'head,tail' },
+          ] },
+          { key: 'bt-remove-unselected-file', readKey: 'btRemoveUnselectedFile', label: '移除未选择文件', desc: '下载完成后删除未被选中的文件', type: 'switch', source: 'system' },
+          { key: 'bt-stop-timeout', readKey: 'btStopTimeout', label: 'BT 停滞超时（秒）', desc: '0 表示不因速度过低自动停止', type: 'number', source: 'system', min: 0 },
+          { key: 'bt-tracker-interval', readKey: 'btTrackerInterval', label: 'Tracker 请求间隔（秒）', desc: '0 表示使用 Tracker 返回的间隔', type: 'number', source: 'system', min: 0 },
+          { key: 'dht-entry-point', readKey: 'dhtEntryPoint', label: 'DHT 入口节点', desc: '格式 HOST:PORT', type: 'text', source: 'system' },
+          { key: 'peer-agent', readKey: 'peerAgent', label: 'Peer Agent', desc: '向 Tracker 报告的客户端标识', type: 'text', source: 'system' },
+          { key: 'peer-id-prefix', readKey: 'peerIdPrefix', label: 'Peer ID 前缀', desc: '自定义节点标识前缀', type: 'text', source: 'system' },
         ],
       },
       {
@@ -230,6 +257,7 @@ export const SETTING_CARDS: SettingCardDef[] = [
         fields: [
           { key: 'seed-ratio', readKey: 'seedRatio', label: '分享率上限', type: 'number', source: 'system', min: 0 },
           { key: 'seed-time', readKey: 'seedTime', label: '做种时长（分钟）', type: 'number', source: 'system', min: 0 },
+          { key: 'bt-seed-unverified', readKey: 'btSeedUnverified', label: '做种未校验文件', desc: '哈希校验前先做种，加速分享', type: 'switch', source: 'system' },
         ],
       },
       {
@@ -237,6 +265,8 @@ export const SETTING_CARDS: SettingCardDef[] = [
         fields: [
           { key: 'bt-save-metadata', readKey: 'btSaveMetadata', label: '保存种子元数据', type: 'switch', source: 'system' },
           { key: 'bt-load-saved-metadata', readKey: 'btLoadSavedMetadata', label: '加载已保存元数据', type: 'switch', source: 'system' },
+          { key: 'bt-metadata-only', readKey: 'btMetadataOnly', label: '仅下载元数据', desc: '只获取种子元数据，不下载文件内容', type: 'switch', source: 'system' },
+          { key: 'rpc-save-upload-metadata', readKey: 'rpcSaveUploadMetadata', label: '保存上传元数据', desc: '通过 RPC 上传的种子自动保存元数据', type: 'switch', source: 'system' },
           { key: 'follow-torrent', readKey: 'followTorrent', label: '自动跟随种子', type: 'switch', source: 'system' },
           { key: 'follow-metalink', readKey: 'followMetalink', label: '自动跟随 Metalink', type: 'switch', source: 'system' },
         ],
@@ -254,16 +284,16 @@ export const SETTING_CARDS: SettingCardDef[] = [
         fields: [
           { key: 'all-proxy', readKey: 'allProxy', label: '全局代理地址', desc: '支持 http:// 与 socks5://，SOCKS5 会自动转换为本地 HTTP 桥接', type: 'text', source: 'system' },
           { key: 'all-proxy-user', readKey: 'allProxyUser', label: '全局代理用户名', type: 'text', source: 'system' },
-          { key: 'all-proxy-passwd', readKey: 'allProxyPasswd', label: '全局代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'text', source: 'system' },
+          { key: 'all-proxy-passwd', readKey: 'allProxyPasswd', label: '全局代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
           { key: 'http-proxy', readKey: 'httpProxy', label: 'HTTP 代理', type: 'text', source: 'system' },
           { key: 'http-proxy-user', readKey: 'httpProxyUser', label: 'HTTP 代理用户名', type: 'text', source: 'system' },
-          { key: 'http-proxy-passwd', readKey: 'httpProxyPasswd', label: 'HTTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'text', source: 'system' },
+          { key: 'http-proxy-passwd', readKey: 'httpProxyPasswd', label: 'HTTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
           { key: 'https-proxy', readKey: 'httpsProxy', label: 'HTTPS 代理', type: 'text', source: 'system' },
           { key: 'https-proxy-user', readKey: 'httpsProxyUser', label: 'HTTPS 代理用户名', type: 'text', source: 'system' },
-          { key: 'https-proxy-passwd', readKey: 'httpsProxyPasswd', label: 'HTTPS 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'text', source: 'system' },
+          { key: 'https-proxy-passwd', readKey: 'httpsProxyPasswd', label: 'HTTPS 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
           { key: 'ftp-proxy', readKey: 'ftpProxy', label: 'FTP 代理', type: 'text', source: 'system' },
           { key: 'ftp-proxy-user', readKey: 'ftpProxyUser', label: 'FTP 代理用户名', type: 'text', source: 'system' },
-          { key: 'ftp-proxy-passwd', readKey: 'ftpProxyPasswd', label: 'FTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'text', source: 'system' },
+          { key: 'ftp-proxy-passwd', readKey: 'ftpProxyPasswd', label: 'FTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
           { key: 'no-proxy', readKey: 'noProxy', label: '不使用代理的地址', type: 'text', source: 'system' },
           { key: 'proxy-method', readKey: 'proxyMethod', label: '代理方式', type: 'select', source: 'system', options: [
             { label: 'get', value: 'get' },
@@ -289,6 +319,17 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'enable-http-pipelining', readKey: 'enableHttpPipelining', label: 'HTTP 管道', type: 'switch', source: 'system' },
           { key: 'http-accept-gzip', readKey: 'httpAcceptGzip', label: '接受 GZip', type: 'switch', source: 'system' },
           { key: 'http-no-cache', readKey: 'httpNoCache', label: '禁用缓存', type: 'switch', source: 'system' },
+          { key: 'http-user', readKey: 'httpUser', label: 'HTTP 用户名', type: 'text', source: 'system' },
+          { key: 'http-passwd', readKey: 'httpPasswd', label: 'HTTP 密码', type: 'password', source: 'system' },
+          { key: 'disable-ipv6', readKey: 'disableIpv6', label: '禁用 IPv6', desc: '仅使用 IPv4 建立连接', type: 'switch', source: 'system' },
+        ],
+      },
+      {
+        title: 'FTP / SSH',
+        fields: [
+          { key: 'ftp-user', readKey: 'ftpUser', label: 'FTP 用户名', type: 'text', source: 'system' },
+          { key: 'ftp-passwd', readKey: 'ftpPasswd', label: 'FTP 密码', type: 'password', source: 'system' },
+          { key: 'ssh-host-key-md', readKey: 'sshHostKeyMd', label: 'SSH 主机密钥校验值', desc: '格式 md5 或 sha-1', type: 'text', source: 'system' },
         ],
       },
     ],

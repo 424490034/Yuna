@@ -410,6 +410,15 @@ class Aria2ApplicationClass {
     if (this.engineClient) {
       Aria2Monitor.start(this.engineClient);
     }
+    // 引擎就绪后恢复中断的 BT 存储操作
+    void import('./storage/btStorageRuntime')
+      .then(({ recoverBtStorageRuntime }) => recoverBtStorageRuntime())
+      .catch((err: unknown) => {
+        aria2Logger.warn(
+          '[Yuna-Aria2] recover BT storage operations failed:',
+          err instanceof Error ? err.message : String(err),
+        );
+      });
     // 启动时按用户偏好恢复所有任务
     if (
       this.configManager?.getUserConfig(
@@ -588,8 +597,6 @@ class Aria2ApplicationClass {
       return;
     }
     try {
-      // 先处理 RPC 端口占用，避免连到其他实例
-      await this.ensureRpcPort();
       // 使用系统配置和用户配置创建引擎实例
       this.engine = new Engine({
         systemConfig: this.configManager.getSystemConfig() as SystemConfig,
@@ -599,8 +606,12 @@ class Aria2ApplicationClass {
       this.engine.onUnexpectedExit = () => {
         this.handleEngineCrash();
       };
+      // 清理上次异常退出遗留的引擎进程，避免其继续占用端口与资源
+      await this.engine.cleanupStaleProcess();
+      // 先处理 RPC 端口占用，避免连到其他实例
+      await this.ensureRpcPort();
       // 启动引擎进程
-      this.engine.start();
+      await this.engine.start();
     } catch (err) {
       // 启动失败时显示错误对话框
       const { message } = err as ErrorType;
@@ -754,6 +765,10 @@ class Aria2ApplicationClass {
     await this.stopAllSettled();
     // 释放监控与历史数据库资源
     Aria2Monitor.dispose();
+    // 释放存储操作运行时
+    void import('./storage/btStorageRuntime')
+      .then(({ disposeBtStorageRuntime }) => disposeBtStorageRuntime())
+      .catch(() => undefined);
   }
 
   /**

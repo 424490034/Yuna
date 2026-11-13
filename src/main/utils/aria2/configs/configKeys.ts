@@ -81,10 +81,12 @@ const systemKeys = [
   'connect-timeout', // 连接超时
   'content-disposition-default-utf8', // 内容处置默认UTF8
   'continue', // 继续下载
+  'dht-entry-point', // DHT入口节点
   'dht-file-path', // DHT文件路径
   'dht-file-path6', // DHT IPv6文件路径
   'dht-listen-port', // DHT监听端口
   'dir', // 下载目录
+  'disable-ipv6', // 禁用IPv6
   'disk-cache', // 磁盘缓存
   'dry-run', // 试运行模式
   'enable-dht', // 启用DHT
@@ -121,11 +123,13 @@ const systemKeys = [
   'https-proxy-user', // HTTPS代理用户名
   'https-proxy', // HTTPS代理服务器
   'index-out', // 索引输出
+  'keep-unfinished-download-result', // 保留未完成任务结果
   'listen-port', // BT监听端口
   'lowest-speed-limit', // 最低速度限制
   'max-concurrent-downloads', // 最大并发下载数
   'max-connection-per-server', // 每服务器最大连接数
   'max-download-limit', // 最大下载限制
+  'max-download-result', // 最大保留结果数
   'max-file-not-found', // 最大文件未找到次数
   'max-mmap-limit', // 最大内存映射限制
   'max-overall-download-limit', // 全局最大下载限制
@@ -149,6 +153,8 @@ const systemKeys = [
   'parameterized-uri', // 参数化URI
   'pause-metadata', // 暂停元数据
   'pause', // 暂停下载
+  'peer-agent', // 对等节点客户端标识
+  'peer-id-prefix', // 对等节点ID前缀
   'piece-length', // 分片长度
   'proxy-method', // 代理方法
   'realtime-chunk-checksum', // 实时块校验和

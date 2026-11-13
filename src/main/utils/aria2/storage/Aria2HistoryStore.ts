@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { aria2Logger } from '../../logger';
 import { getUserDataPath } from '../utils/index';
+import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
 import type {
   Aria2ActivityEvent,
   Aria2NotificationCategory,
@@ -10,6 +11,7 @@ import type {
   Aria2NotificationSeverity,
   Aria2SpeedSample,
   Aria2TaskDay,
+  Aria2TaskSpeedSample,
   Aria2TransferDay,
 } from '../types/monitor';
 
@@ -111,6 +113,26 @@ export default class Aria2HistoryStore {
       CREATE INDEX IF NOT EXISTS idx_notification_read
         ON aria2_notification (isRead);
 
+      CREATE TABLE IF NOT EXISTS aria2_task_sample (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gid TEXT NOT NULL,
+        downSpeed INTEGER NOT NULL DEFAULT 0,
+        upSpeed INTEGER NOT NULL DEFAULT 0,
+        completedLength INTEGER NOT NULL DEFAULT 0,
+        totalLength INTEGER NOT NULL DEFAULT 0,
+        createTime INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_sample_gid_create_time
+        ON aria2_task_sample (gid, createTime);
+      CREATE INDEX IF NOT EXISTS idx_task_sample_create_time
+        ON aria2_task_sample (createTime);
+
+      CREATE TABLE IF NOT EXISTS aria2_task_uri (
+        gid TEXT PRIMARY KEY,
+        uris TEXT NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS aria2_transfer_daily (
         dateKey TEXT PRIMARY KEY,
         downBytes INTEGER NOT NULL DEFAULT 0,
@@ -198,6 +220,155 @@ export default class Aria2HistoryStore {
       activeCount: row.activeCount,
       createTime: row.createTime,
     }));
+  }
+
+  /**
+   * 批量写入单任务速度采样
+   * 单事务完成写入与超限裁剪，避免逐任务开启事务
+   * @param samples 采样列表
+   */
+  insertTaskSamples(
+    samples: Array<{ gid: string } & Aria2TaskSpeedSample>,
+  ) {
+    if (!this.db || samples.length === 0) {
+      return;
+    }
+
+    const insert = this.db.prepare(
+      `INSERT INTO aria2_task_sample
+        (gid, downSpeed, upSpeed, completedLength, totalLength, createTime)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    const trim = this.db.prepare(
+      `DELETE FROM aria2_task_sample
+       WHERE id IN (
+         SELECT id FROM aria2_task_sample
+         WHERE gid = ?
+         ORDER BY createTime DESC, id DESC
+         LIMIT -1 OFFSET ?
+       )`,
+    );
+
+    const write = this.db.transaction(
+      (items: Array<{ gid: string } & Aria2TaskSpeedSample>) => {
+        const gids = new Set<string>();
+        items.forEach((sample) => {
+          if (!sample.gid) {
+            return;
+          }
+          insert.run(
+            sample.gid,
+            sample.downloadSpeed,
+            sample.uploadSpeed,
+            sample.completedLength,
+            sample.totalLength,
+            sample.createTime,
+          );
+          gids.add(sample.gid);
+        });
+        gids.forEach((gid) => {
+          trim.run(gid, TASK_SAMPLE_RETENTION_LIMIT);
+        });
+      },
+    );
+
+    write(samples);
+  }
+
+  /**
+   * 查询单任务速度采样
+   * @param gid 任务标识
+   * @param limit 最大条数
+   * @returns 按时间升序的采样
+   */
+  queryTaskSamples(gid: string, limit = 180): Aria2TaskSpeedSample[] {
+    if (!this.db) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT downSpeed, upSpeed, completedLength, totalLength, createTime
+         FROM aria2_task_sample
+         WHERE gid = ?
+         ORDER BY createTime DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(gid, Math.max(1, Math.floor(limit))) as Array<{
+      downSpeed: number;
+      upSpeed: number;
+      completedLength: number;
+      totalLength: number;
+      createTime: number;
+    }>;
+
+    // 查询按时间倒序取最新数据，返回前恢复为时间正序
+    return rows.reverse().map((row) => ({
+      downloadSpeed: row.downSpeed,
+      uploadSpeed: row.upSpeed,
+      completedLength: row.completedLength,
+      totalLength: row.totalLength,
+      createTime: row.createTime,
+    }));
+  }
+
+  /**
+   * 批量缓存任务原始 URI
+   * 引擎完成任务后可能不再返回 URI，重加任务时依赖该缓存
+   * @param items 任务 URI 列表
+   */
+  upsertTaskUris(
+    items: Array<{ gid: string; uris: string[]; updatedAt?: number }>,
+  ) {
+    if (!this.db || items.length === 0) {
+      return;
+    }
+    const statement = this.db.prepare(
+      `INSERT INTO aria2_task_uri (gid, uris, updatedAt)
+       VALUES (?, ?, ?)
+       ON CONFLICT(gid) DO UPDATE SET
+         uris = excluded.uris,
+         updatedAt = excluded.updatedAt`,
+    );
+    const write = this.db.transaction(
+      (list: Array<{ gid: string; uris: string[]; updatedAt?: number }>) => {
+        list.forEach((item) => {
+          if (!item.gid || item.uris.length === 0) {
+            return;
+          }
+          statement.run(
+            item.gid,
+            JSON.stringify(item.uris),
+            item.updatedAt ?? Date.now(),
+          );
+        });
+      },
+    );
+    write(items);
+  }
+
+  /**
+   * 查询任务缓存的原始 URI
+   * @param gid 任务标识
+   * @returns URI 列表
+   */
+  queryTaskUris(gid: string): string[] {
+    if (!this.db || !gid) {
+      return [];
+    }
+    const row = this.db
+      .prepare('SELECT uris FROM aria2_task_uri WHERE gid = ?')
+      .get(gid) as { uris: string } | undefined;
+    if (!row) {
+      return [];
+    }
+    try {
+      const parsed: unknown = JSON.parse(row.uris);
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -513,6 +684,14 @@ export default class Aria2HistoryStore {
       .prepare('DELETE FROM aria2_activity_event WHERE createTime < ?')
       .run(expireTime);
     this.db
+      .prepare('DELETE FROM aria2_task_sample WHERE createTime < ?')
+      .run(expireTime);
+    this.db
+      .prepare(
+        'DELETE FROM aria2_task_uri WHERE updatedAt < ?',
+      )
+      .run(Date.now() - 365 * 24 * 60 * 60 * 1000);
+    this.db
       .prepare(
         `DELETE FROM aria2_notification
          WHERE id NOT IN (
@@ -545,9 +724,16 @@ export default class Aria2HistoryStore {
          SELECT id FROM aria2_stats_sample ORDER BY createTime ASC LIMIT 500
        )`,
     );
+    const deleteTaskStmt = db.prepare(
+      `DELETE FROM aria2_task_sample
+       WHERE id IN (
+         SELECT id FROM aria2_task_sample ORDER BY createTime ASC LIMIT 500
+       )`,
+    );
     for (let index = 0; index < 20; index += 1) {
       const result = deleteStmt.run();
-      if (!result.changes) {
+      const taskResult = deleteTaskStmt.run();
+      if (!result.changes && !taskResult.changes) {
         break;
       }
       db.exec('VACUUM');

@@ -2,6 +2,9 @@ import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
 import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
+import { parseTorrentMetadata } from '../../../../aria2/utils/torrent';
+import { getAria2TorrentStore } from '../../../../aria2/storage/Aria2TorrentStore';
+import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
 
 /**
  * 添加种子任务请求参数
@@ -29,7 +32,20 @@ export default async function addTorrentTask({
   
   // 检测是否为磁力链接
   const isMagnetLink = torrent.startsWith('magnet:');
-  
+
+  // 种子文件解析 info hash 并写入缓存，磁力链接跳过
+  if (!isMagnetLink) {
+    try {
+      const metadata = parseTorrentMetadata(torrent);
+      getAria2TorrentStore().saveBase64(metadata.infoHash, torrent);
+    } catch (err) {
+      aria2Logger.warn(
+        '[Aria2-Server] 缓存种子文件失败:',
+        (err as Error).message,
+      );
+    }
+  }
+
   let result: string[];
   
   if (isMagnetLink) {
@@ -40,11 +56,22 @@ export default async function addTorrentTask({
       options 
     });
     
+    const magnetUris = [torrent, ...(uris || [])];
     result = await Aria2Application.engineClient.addUri({
-      uris: [torrent, ...(uris || [])],
+      uris: magnetUris,
       options,
     });
-    
+
+    // 缓存磁力链接，种子元数据缺失时仍可重新添加
+    if (result.length > 0) {
+      getAria2HistoryStore().upsertTaskUris(
+        result.map((gid, index) => ({
+          gid,
+          uris: [magnetUris[index] ?? torrent],
+        })),
+      );
+    }
+
     aria2Logger.info('[Aria2-Server] 磁力链接任务添加成功');
   } else {
     // 处理种子文件 - 使用 addTorrent 方法

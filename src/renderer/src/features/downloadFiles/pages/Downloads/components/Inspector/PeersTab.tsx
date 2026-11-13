@@ -7,6 +7,7 @@ import {
 import { useLoadPreferences } from '../../../../../../apis/aria2/app';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { formatBytes, formatSpeed } from '../../utils';
+import { formatPeerClient, formatPeerFlags } from '../../utils/peerClient';
 import type { PeerGeoInfo } from '../../../../../../../../main/utils/aria2/utils/peerGeo';
 
 /** 摘要 */
@@ -32,7 +33,7 @@ const Table = styled.div`
 /** 表头 */
 const Header = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) 88px 72px 96px 96px 64px;
+  grid-template-columns: minmax(0, 2.2fr) 72px 96px 150px 88px 88px;
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--dl-border);
@@ -44,7 +45,7 @@ const Header = styled.div`
 /** 行 */
 const Row = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) 88px 72px 96px 96px 64px;
+  grid-template-columns: minmax(0, 2.2fr) 72px 96px 150px 88px 88px;
   gap: 8px;
   padding: 5px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 40%, transparent);
@@ -58,6 +59,14 @@ const Row = styled.div`
 
 /** 地址 */
 const Address = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 状态文本 */
+const Status = styled.span`
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -147,9 +156,9 @@ export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
           <span>节点</span>
           <span>地区</span>
           <span>客户端</span>
+          <span>状态</span>
           <span>下载</span>
           <span>上传</span>
-          <span>进度</span>
         </Header>
         {peers.length === 0 ? (
           <Empty>暂无连接节点</Empty>
@@ -164,10 +173,12 @@ export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
                 <Address title={geo?.country || geo?.error || ''}>
                   {geo?.countryCode || '—'}
                 </Address>
-                <Address title={peer.peerId}>{peer.peerId ? 'P2P' : '—'}</Address>
+                <Address title={peer.peerId}>{formatPeerClient(peer.peerId)}</Address>
+                <Status title={formatPeerFlags(peer)}>
+                  {formatPeerFlags(peer)}
+                </Status>
                 <span>{formatBytes(Number(peer.downloadSpeed ?? 0))}/s</span>
                 <span>{formatBytes(Number(peer.uploadSpeed ?? 0))}/s</span>
-                <span>{peer.seeder === 'true' ? '做种' : '下载'}</span>
               </Row>
             );
           })

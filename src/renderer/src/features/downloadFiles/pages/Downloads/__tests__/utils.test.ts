@@ -51,12 +51,89 @@ describe('下载列表工具函数', () => {
     expect(task.etaSeconds).toBeCloseTo(6);
   });
 
+  it('映射存储管理标记', () => {
+    expect(toTaskView(createTask()).canManageStorage).toBeUndefined();
+    expect(
+      toTaskView(createTask({ canManageStorage: true })).canManageStorage,
+    ).toBe(true);
+    expect(
+      toTaskView(createTask({ canManageStorage: false })).canManageStorage,
+    ).toBe(false);
+  });
+
   it('错误码优先判定为错误状态', () => {
     const task = toTaskView(
       createTask({ status: 'active', errorCode: '1', errorMessage: '404' }),
     );
     expect(task.status).toBe('error');
     expect(task.statusText).toBe('错误');
+  });
+
+  it('BT 任务按做种端标识与完成度判定做种', () => {
+    const flagged = toTaskView(
+      createTask({
+        isBitTorrent: true,
+        status: 'active',
+        seeder: true,
+        totalLength: 1000,
+        completedLength: 400,
+      }),
+    );
+    expect(flagged.isSeeding).toBe(true);
+    expect(flagged.tone).toBe('seeding');
+    expect(flagged.statusText).toBe('做种中');
+
+    const completedActive = toTaskView(
+      createTask({
+        isBitTorrent: true,
+        status: 'active',
+        seeder: false,
+        totalLength: 1000,
+        completedLength: 1000,
+      }),
+    );
+    expect(completedActive.isSeeding).toBe(true);
+    expect(completedActive.tone).toBe('seeding');
+
+    const downloading = toTaskView(
+      createTask({
+        isBitTorrent: true,
+        status: 'active',
+        totalLength: 1000,
+        completedLength: 999,
+      }),
+    );
+    expect(downloading.isSeeding).toBe(false);
+
+    const notBitTorrent = toTaskView(
+      createTask({
+        isBitTorrent: false,
+        status: 'active',
+        totalLength: 1000,
+        completedLength: 1000,
+      }),
+    );
+    expect(notBitTorrent.isSeeding).toBe(false);
+
+    const completed = toTaskView(
+      createTask({
+        isBitTorrent: true,
+        status: 'complete',
+        seeder: false,
+      }),
+    );
+    expect(completed.isSeeding).toBe(false);
+
+    const pausedSeeder = toTaskView(
+      createTask({
+        isBitTorrent: true,
+        status: 'paused',
+        seeder: true,
+        totalLength: 1000,
+        completedLength: 1000,
+      }),
+    );
+    expect(pausedSeeder.isSeeding).toBe(false);
   });
 
   it('网格模板为名称列保留自适应宽度', () => {

@@ -24,6 +24,11 @@ import batchRemoveTask from '../../server/aria2/task/batchRemoveTask';
 import pauseAllTask from '../../server/aria2/task/pauseAllTask';
 import resumeAllTask from '../../server/aria2/task/resumeAllTask';
 import forcePauseAllTask from '../../server/aria2/task/forcePauseAllTask';
+import reAddTask from '../../server/aria2/task/reAddTask';
+import stopSeeding from '../../server/aria2/task/stopSeeding';
+import changeBtStorage from '../../server/aria2/task/changeBtStorage';
+import getBtStorageOperation from '../../server/aria2/task/getBtStorageOperation';
+import cancelBtStorageOperation from '../../server/aria2/task/cancelBtStorageOperation';
 
 // 导入任务查询服务
 import getTaskStatus from '../../server/aria2/query/getTaskStatus';
@@ -300,6 +305,30 @@ export const aria2Router = {
    * 移除指定GID任务的结果记录
    */
   [NodeIPCServerUrl.Aria2RemoveTaskResult]: removeTaskResult,
+
+  /**
+   * 重新添加任务
+   * 按重试、重新下载或重新做种模式重建任务
+   */
+  [NodeIPCServerUrl.Aria2ReAddTask]: reAddTask,
+
+  /**
+   * 停止做种
+   * 强制暂停活动中的做种任务
+   */
+  [NodeIPCServerUrl.Aria2StopSeeding]: stopSeeding,
+
+  /**
+   * 变更 BT 存储
+   * 支持重新校验、重新定位和搬移文件
+   */
+  [NodeIPCServerUrl.Aria2ChangeBtStorage]: changeBtStorage,
+
+  /** 查询 BT 存储操作进度 */
+  [NodeIPCServerUrl.Aria2GetBtStorageOperation]: getBtStorageOperation,
+
+  /** 取消 BT 存储操作 */
+  [NodeIPCServerUrl.Aria2CancelBtStorageOperation]: cancelBtStorageOperation,
 
   // ==================== 配置管理接口 ====================
 

@@ -417,6 +417,11 @@ export enum NodeIPCServerUrl {
   Aria2ChangeTaskOptions = '/aria2/task/options/change',
   Aria2PurgeTaskResult = '/aria2/task/result/purge',
   Aria2RemoveTaskResult = '/aria2/task/result/remove',
+  Aria2ReAddTask = '/aria2/task/readd',
+  Aria2StopSeeding = '/aria2/task/seed/stop',
+  Aria2ChangeBtStorage = '/aria2/task/storage/change',
+  Aria2GetBtStorageOperation = '/aria2/task/storage/operation',
+  Aria2CancelBtStorageOperation = '/aria2/task/storage/cancel',
 
   // 配置管理接口
   Aria2GetGlobalOptions = '/aria2/config/global/options',

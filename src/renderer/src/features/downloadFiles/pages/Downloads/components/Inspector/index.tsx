@@ -2,20 +2,22 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
   ChevronDown,
+  CircleStop,
   Copy,
+  Download,
   FolderOpen,
   Grid3x3,
   Info,
   Pause,
   Play,
   RadioTower,
+  RefreshCw,
   RotateCw,
   SquareActivity,
   Trash2,
   Users,
   Files,
 } from 'lucide-react';
-import { useProjectOpenExplorer } from '../../../../../../apis/basicsOrder';
 import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
 import { copyText } from '../../../../../../utils/copy';
 import { DownloaderTabs } from '../../../../components/ui/Tabs';
@@ -137,7 +139,10 @@ export interface InspectorProps {
   /** 关闭 */
   onClose: () => void;
   /** 行操作 */
-  onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  onAction: (
+    action: DownloadRowAction,
+    task: DownloadTaskView,
+  ) => void | Promise<void>;
 }
 
 /**
@@ -155,7 +160,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   const { contentHeight } = useWindowWrapperConfigContext();
   const [height, setHeight] = useState<number | null>(null);
   const [tab, setTab] = useState('overview');
-  const [, openExplorer] = useProjectOpenExplorer();
+  const [pendingAction, setPendingAction] =
+    useState<DownloadRowAction | null>(null);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
   const { status, files, peers, options } = useTaskDetail(
     task?.id ?? '',
@@ -214,14 +220,21 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   }, [files]);
 
-  // 打开目录
-  const handleOpenFolder = useCallback(() => {
-    if (task?.dir) {
-      void openExplorer({
-        data: { projectLocalPath: `${task.dir}\\`, isSelect: true },
-      });
-    }
-  }, [openExplorer, task?.dir]);
+  // 执行任务动作并防止重复提交
+  const runAction = useCallback(
+    async (action: DownloadRowAction) => {
+      if (!task || pendingAction) {
+        return;
+      }
+      setPendingAction(action);
+      try {
+        await onAction(action, task);
+      } finally {
+        setPendingAction(null);
+      }
+    },
+    [onAction, pendingAction, task],
+  );
 
   if (!visible) {
     return null;
@@ -340,7 +353,9 @@ export const Inspector: React.FC<InspectorProps> = ({
           <DownloaderButton
             size="xs"
             variant="outline"
-            onClick={() => onAction('pause', task)}
+            loading={pendingAction === 'pause'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('pause')}
           >
             <Pause /> 暂停
           </DownloaderButton>
@@ -349,7 +364,9 @@ export const Inspector: React.FC<InspectorProps> = ({
           <DownloaderButton
             size="xs"
             variant="outline"
-            onClick={() => onAction('resume', task)}
+            loading={pendingAction === 'resume'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('resume')}
           >
             <Play /> 继续
           </DownloaderButton>
@@ -358,12 +375,53 @@ export const Inspector: React.FC<InspectorProps> = ({
           <DownloaderButton
             size="xs"
             variant="outline"
-            onClick={() => onAction('retry', task)}
+            loading={pendingAction === 'retry'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('retry')}
           >
             <RotateCw /> 重试
           </DownloaderButton>
         ) : null}
-        <DownloaderButton size="xs" variant="outline" onClick={handleOpenFolder}>
+        {task.status === 'complete' && isBt ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            loading={pendingAction === 'reseed'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('reseed')}
+          >
+            <RefreshCw /> 重新做种
+          </DownloaderButton>
+        ) : null}
+        {task.status === 'complete' ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            loading={pendingAction === 'redownload'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('redownload')}
+          >
+            <Download /> 重新下载
+          </DownloaderButton>
+        ) : null}
+        {task.isSeeding ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            loading={pendingAction === 'stop-seeding'}
+            disabled={pendingAction !== null}
+            onClick={() => void runAction('stop-seeding')}
+          >
+            <CircleStop /> 停止做种
+          </DownloaderButton>
+        ) : null}
+        <DownloaderButton
+          size="xs"
+          variant="outline"
+          loading={pendingAction === 'open-folder'}
+          disabled={pendingAction !== null}
+          onClick={() => void runAction('open-folder')}
+        >
           <FolderOpen /> 打开文件夹
         </DownloaderButton>
         <DownloaderButton size="xs" variant="outline" onClick={handleCopyLink}>
@@ -372,7 +430,9 @@ export const Inspector: React.FC<InspectorProps> = ({
         <DownloaderButton
           size="xs"
           variant="outline"
-          onClick={() => onAction('remove', task)}
+          loading={pendingAction === 'remove'}
+          disabled={pendingAction !== null}
+          onClick={() => void runAction('remove')}
         >
           <Trash2 /> 移除
         </DownloaderButton>

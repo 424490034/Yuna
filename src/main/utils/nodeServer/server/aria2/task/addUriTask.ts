@@ -2,6 +2,7 @@ import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
 import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
+import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
 
 /**
  * 添加URI任务请求参数
@@ -39,6 +40,16 @@ export default async function addUriTask({
     outs,
     options,
   });
+
+  // 缓存任务原始 URI，完成任务后引擎可能不再返回 URI
+  if (result.length > 0) {
+    getAria2HistoryStore().upsertTaskUris(
+      result.map((gid, index) => ({
+        gid,
+        uris: result.length === uris.length ? [uris[index]] : uris,
+      })),
+    );
+  }
 
   // 记录下载目录历史，供新建任务时快速选择
   const directory = typeof options?.dir === 'string' ? options.dir : '';

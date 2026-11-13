@@ -28,6 +28,8 @@ const TASK_KEYS = [
   'errorMessage',
   'files',
   'bittorrent',
+  'seeder',
+  'numSeeders',
 ];
 
 /**
@@ -54,6 +56,8 @@ const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
     errorCode: task.errorCode ?? '0',
     errorMessage: task.errorMessage ?? '',
     isBitTorrent: task.bittorrent !== undefined,
+    seeder: task.seeder === 'true',
+    numSeeders: Number(task.numSeeders ?? 0),
     uris: [
       ...new Set(
         (task.files ?? []).flatMap((file) =>

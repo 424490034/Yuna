@@ -16,6 +16,8 @@ import { DownloadTable } from './components/DownloadTable';
 import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { BtStorageDialog } from './components/BtStorageDialog';
+import type { BtStorageMode } from './components/BtStorageDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
 import type { DownloadTaskView, DownloadTypeFilter } from './types';
 import {
@@ -36,8 +38,17 @@ import { DownloaderTheme } from '../../styles/tokens';
 type ConfirmRequest =
   | { kind: 'remove'; task: DownloadTaskView }
   | { kind: 'remove-files'; task: DownloadTaskView }
+  | { kind: 'redownload'; task: DownloadTaskView }
   | { kind: 'batch-remove'; gids: string[] }
   | { kind: 'batch-remove-files'; gids: string[] };
+
+/** BT 存储操作请求 */
+interface BtStorageRequest {
+  /** 目标任务 */
+  task: DownloadTaskView;
+  /** 操作模式 */
+  mode: BtStorageMode;
+}
 
 /** 页面根元素 */
 const PageRoot = styled.div`
@@ -105,6 +116,9 @@ export const DownloadsPage: React.FC = () => {
   );
   // 确认操作处理中
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // BT 存储操作
+  const [btStorageRequest, setBtStorageRequest] =
+    useState<BtStorageRequest | null>(null);
   const {
     preferences,
     visibleColumns,
@@ -130,8 +144,11 @@ export const DownloadsPage: React.FC = () => {
     pendingIds,
     pauseTask,
     resumeTask,
-    restartTask,
+    retryTask,
     removeTask,
+    redownloadTask,
+    reseedTask,
+    stopSeedingTask,
     pauseTasks,
     resumeTasks,
     deleteTasks,
@@ -264,7 +281,27 @@ export const DownloadsPage: React.FC = () => {
             await resumeTask(task.id);
             break;
           case 'retry':
-            await restartTask(task.id);
+            await retryTask(task.id);
+            break;
+          case 'redownload':
+            setConfirmRequest({ kind: 'redownload', task });
+            break;
+          case 'reseed':
+            await reseedTask(task.id);
+            message.success('已重新做种');
+            break;
+          case 'stop-seeding':
+            await stopSeedingTask(task.id);
+            message.success('已停止做种');
+            break;
+          case 'bt-move':
+            setBtStorageRequest({ task, mode: 'move' });
+            break;
+          case 'bt-locate':
+            setBtStorageRequest({ task, mode: 'locate' });
+            break;
+          case 'bt-recheck':
+            setBtStorageRequest({ task, mode: 'recheck' });
             break;
           case 'remove':
             setConfirmRequest({ kind: 'remove', task });
@@ -328,8 +365,10 @@ export const DownloadsPage: React.FC = () => {
       message,
       openExplorer,
       pauseTask,
-      restartTask,
+      reseedTask,
+      retryTask,
       resumeTask,
+      stopSeedingTask,
     ],
   );
 
@@ -514,6 +553,8 @@ export const DownloadsPage: React.FC = () => {
         return '移除任务';
       case 'remove-files':
         return '移除并删除文件';
+      case 'redownload':
+        return '重新下载';
       case 'batch-remove':
         return '移除所选任务';
       case 'batch-remove-files':
@@ -534,6 +575,9 @@ export const DownloadsPage: React.FC = () => {
     if (confirmRequest.kind === 'remove-files') {
       return `确定删除「${confirmRequest.task.name}」及其本地文件？文件将按设置移入回收站或永久删除。`;
     }
+    if (confirmRequest.kind === 'redownload') {
+      return `确定重新下载「${confirmRequest.task.name}」？将使用原任务链接重新开始下载。`;
+    }
     if (confirmRequest.kind === 'batch-remove') {
       return `确定移除 ${confirmRequest.gids.length} 个任务？已下载文件不会被删除。`;
     }
@@ -553,6 +597,9 @@ export const DownloadsPage: React.FC = () => {
       } else if (confirmRequest.kind === 'remove-files') {
         await deleteTasks([confirmRequest.task.id], true);
         message.success('任务与文件已删除');
+      } else if (confirmRequest.kind === 'redownload') {
+        await redownloadTask(confirmRequest.task.id);
+        message.success('已开始重新下载');
       } else if (confirmRequest.kind === 'batch-remove') {
         await deleteTasks(confirmRequest.gids, false);
         clearSelection();
@@ -568,7 +615,24 @@ export const DownloadsPage: React.FC = () => {
     } finally {
       setConfirmLoading(false);
     }
-  }, [clearSelection, confirmRequest, deleteTasks, message, removeTask]);
+  }, [
+    clearSelection,
+    confirmRequest,
+    deleteTasks,
+    message,
+    redownloadTask,
+    removeTask,
+  ]);
+
+  // 关闭 BT 存储对话框
+  const handleBtStorageClose = useCallback(() => {
+    setBtStorageRequest(null);
+  }, []);
+
+  // BT 存储操作成功后刷新任务列表
+  const handleBtStorageSuccess = useCallback(() => {
+    retry();
+  }, [retry]);
 
   return (
     <PageRoot>
@@ -712,6 +776,16 @@ export const DownloadsPage: React.FC = () => {
           }
         }}
       />
+      {btStorageRequest ? (
+        <BtStorageDialog
+          key={`${btStorageRequest.task.id}-${btStorageRequest.mode}`}
+          open
+          task={btStorageRequest.task}
+          mode={btStorageRequest.mode}
+          onClose={handleBtStorageClose}
+          onSuccess={handleBtStorageSuccess}
+        />
+      ) : null}
     </PageRoot>
   );
 };

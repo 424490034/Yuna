@@ -221,7 +221,9 @@ export const DownloaderGlobalStyle = createGlobalStyle`
   .dl-add-task-modal .ant-modal-content,
   .dl-add-task-modal .ant-modal-container,
   .dl-confirm-modal .ant-modal-content,
-  .dl-confirm-modal .ant-modal-container {
+  .dl-confirm-modal .ant-modal-container,
+  .dl-bt-storage-modal .ant-modal-content,
+  .dl-bt-storage-modal .ant-modal-container {
     border-radius: 12px;
     border: 1px solid var(--dl-border);
     background: var(--dl-popover);
@@ -256,12 +258,15 @@ export const DownloaderGlobalStyle = createGlobalStyle`
   }
 
   .dl-confirm-modal .ant-modal-title,
-  .dl-confirm-modal .ant-modal-body {
+  .dl-confirm-modal .ant-modal-body,
+  .dl-bt-storage-modal .ant-modal-title,
+  .dl-bt-storage-modal .ant-modal-body {
     color: var(--dl-foreground);
   }
 
   .dl-confirm-modal .ant-modal-close,
-  .dl-add-task-modal .ant-modal-close {
+  .dl-add-task-modal .ant-modal-close,
+  .dl-bt-storage-modal .ant-modal-close {
     color: var(--dl-muted-foreground);
   }
 

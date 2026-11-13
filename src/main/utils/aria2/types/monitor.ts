@@ -39,10 +39,16 @@ export interface Aria2MonitorTask {
   errorMessage: string;
   /** 是否 BitTorrent 任务 */
   isBitTorrent: boolean;
+  /** 当前是否作为做种端 */
+  seeder?: boolean;
+  /** 已连接做种端数量 */
+  numSeeders?: number;
   /** 任务链接 */
   uris?: string[];
   /** BT InfoHash */
   infoHash?: string;
+  /** 是否可管理存储 */
+  canManageStorage?: boolean;
   /** 创建时间（毫秒） */
   createdAt: number;
 }

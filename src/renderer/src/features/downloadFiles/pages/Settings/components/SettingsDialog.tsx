@@ -407,6 +407,17 @@ const FieldControl: React.FC<FieldControlProps> = ({
     );
   }
 
+  if (field.type === 'password') {
+    return (
+      <DownloaderInput
+        type="password"
+        autoComplete="new-password"
+        value={String(value ?? '')}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+
   return (
     <DownloaderInput
       value={String(value ?? '')}

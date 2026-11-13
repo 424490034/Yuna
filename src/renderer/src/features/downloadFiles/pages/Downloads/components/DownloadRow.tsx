@@ -50,7 +50,13 @@ export type DownloadRowAction =
   | 'move-top'
   | 'move-up'
   | 'move-down'
-  | 'move-bottom';
+  | 'move-bottom'
+  | 'redownload'
+  | 'reseed'
+  | 'stop-seeding'
+  | 'bt-move'
+  | 'bt-locate'
+  | 'bt-recheck';
 
 /** 行属性 */
 export interface DownloadRowProps {
@@ -174,7 +180,9 @@ const CheckCell = styled.div`
  * @param task 任务
  * @returns 菜单项
  */
-const buildMenuItems = (task: DownloadTaskView): MenuProps['items'] => {
+export const buildMenuItems = (
+  task: DownloadTaskView,
+): MenuProps['items'] => {
   const items: MenuProps['items'] = [];
 
   if (task.status === 'active') {
@@ -183,8 +191,17 @@ const buildMenuItems = (task: DownloadTaskView): MenuProps['items'] => {
   if (task.status === 'paused' || task.status === 'waiting') {
     items.push({ key: 'resume', label: '继续' });
   }
-  if (task.status === 'error' && !task.isBitTorrent) {
+  if (task.status === 'error') {
     items.push({ key: 'retry', label: '重试' });
+  }
+  if (task.status === 'complete' && task.isBitTorrent) {
+    items.push({ key: 'reseed', label: '重新做种' });
+  }
+  if (task.status === 'complete') {
+    items.push({ key: 'redownload', label: '重新下载' });
+  }
+  if (task.isSeeding) {
+    items.push({ key: 'stop-seeding', label: '停止做种' });
   }
   if (task.status === 'waiting' || task.status === 'paused') {
     items.push(
@@ -192,6 +209,24 @@ const buildMenuItems = (task: DownloadTaskView): MenuProps['items'] => {
       { key: 'move-up', label: '上移一位' },
       { key: 'move-down', label: '下移一位' },
       { key: 'move-bottom', label: '移到队尾' },
+      { type: 'divider' },
+    );
+  }
+  if (task.canManageStorage) {
+    const lastItem = items[items.length - 1];
+    const lastIsDivider =
+      lastItem !== undefined &&
+      lastItem !== null &&
+      typeof lastItem === 'object' &&
+      'type' in lastItem &&
+      lastItem.type === 'divider';
+    if (items.length > 0 && !lastIsDivider) {
+      items.push({ type: 'divider' });
+    }
+    items.push(
+      { key: 'bt-move', label: '移动存储位置' },
+      { key: 'bt-locate', label: '定位文件' },
+      { key: 'bt-recheck', label: '重新校验' },
       { type: 'divider' },
     );
   }

@@ -7,6 +7,7 @@ import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
 } from '../storage/Aria2HistoryStore';
+import { getAria2TorrentStore } from '../storage/Aria2TorrentStore';
 import { appendTaskSample } from '../utils/taskSamples';
 import type {
   Aria2ActivityAction,
@@ -40,6 +41,8 @@ const TASK_KEYS = [
   'files',
   'bittorrent',
   'infoHash',
+  'seeder',
+  'numSeeders',
 ];
 
 /** aria2 原始任务结构 */
@@ -57,6 +60,8 @@ interface RawTask {
   files?: Array<{ path?: string; uris?: Array<{ uri?: string }> }>;
   bittorrent?: { info?: { name?: string } };
   infoHash?: string;
+  seeder?: string;
+  numSeeders?: string;
 }
 
 /** aria2 全局统计原始结构 */
@@ -199,8 +204,35 @@ class Aria2MonitorClass {
    * @returns 速度采样
    */
   getTaskSamples(gid: string, limit = 180) {
-    const samples = this.taskSamples.get(gid) ?? [];
-    return samples.slice(-Math.max(1, Math.floor(limit)));
+    const safeLimit = Math.max(1, Math.floor(limit));
+    const samples = this.taskSamples.get(gid);
+    if (samples && samples.length > 0) {
+      return samples.slice(-safeLimit);
+    }
+    // 内存无数据时回读数据库，保证重启后仍可展示历史曲线
+    return getAria2HistoryStore().queryTaskSamples(gid, safeLimit);
+  }
+
+  /**
+   * 持久化任务原始 URI
+   * 完成任务后引擎可能不再返回 URI，重加任务时回退到缓存
+   * @param tasks 本轮任务快照
+   */
+  private persistTaskUris(tasks: Aria2MonitorTask[]) {
+    const items = tasks
+      .filter((task) => task.gid && (task.uris?.length ?? 0) > 0)
+      .map((task) => ({ gid: task.gid, uris: task.uris ?? [] }));
+    if (items.length === 0) {
+      return;
+    }
+    try {
+      getAria2HistoryStore().upsertTaskUris(items);
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] persist task uris failed:',
+        (err as Error).message,
+      );
+    }
   }
 
   /**
@@ -209,6 +241,7 @@ class Aria2MonitorClass {
    */
   private recordTaskSamples(tasks: Aria2MonitorTask[]) {
     const now = Date.now();
+    const pending: Array<{ gid: string } & Aria2TaskSpeedSample> = [];
     tasks.forEach((task) => {
       if (
         task.status !== 'active' &&
@@ -217,18 +250,36 @@ class Aria2MonitorClass {
       ) {
         return;
       }
+      const sample: Aria2TaskSpeedSample = {
+        createTime: now,
+        downloadSpeed: task.downloadSpeed,
+        uploadSpeed: task.uploadSpeed,
+        completedLength: task.completedLength,
+        totalLength: task.totalLength,
+      };
       const previous = this.taskSamples.get(task.gid) ?? [];
       this.taskSamples.set(
         task.gid,
-        appendTaskSample(previous, {
-          createTime: now,
-          downloadSpeed: task.downloadSpeed,
-          uploadSpeed: task.uploadSpeed,
-          completedLength: task.completedLength,
-          totalLength: task.totalLength,
-        }),
+        appendTaskSample(previous, sample),
       );
+      // 仅落库活动任务，避免暂停/等待任务重复写入
+      if (task.status === 'active') {
+        pending.push({ gid: task.gid, ...sample });
+      }
     });
+
+    // 单次批量落库，避免逐任务开启事务
+    if (pending.length === 0) {
+      return;
+    }
+    try {
+      getAria2HistoryStore().insertTaskSamples(pending);
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] persist task samples failed:',
+        (err as Error).message,
+      );
+    }
   }
 
   /**
@@ -283,6 +334,7 @@ class Aria2MonitorClass {
       const rawTasks = [...rawActive, ...rawStopped];
       const tasks = rawTasks.map((task) => this.toMonitorTask(task));
       this.tasks = tasks;
+      this.persistTaskUris(tasks);
       this.recordTaskSamples(tasks);
       this.handleTaskChanges(tasks);
       this.handleStats(globalStat as RawGlobalStat | undefined);
@@ -295,6 +347,32 @@ class Aria2MonitorClass {
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * 判断任务是否允许管理存储
+   * @param task 原始任务
+   * @returns 是否允许
+   */
+  private canManageStorage(task: RawTask): boolean {
+    const infoHash = task.infoHash ?? '';
+    if (!infoHash || task.bittorrent === undefined) {
+      return false;
+    }
+    const totalLength = Number(task.totalLength ?? 0);
+    const completedLength = Number(task.completedLength ?? 0);
+    const status = task.status ?? '';
+    const completed = completedLength >= totalLength;
+    if (totalLength <= 0) {
+      return false;
+    }
+    if (status !== 'complete' && status !== 'error' && !completed) {
+      return false;
+    }
+    if (!['complete', 'error', 'paused', 'active'].includes(status)) {
+      return false;
+    }
+    return getAria2TorrentStore().has(infoHash, [task.dir ?? '']);
   }
 
   /**
@@ -322,6 +400,9 @@ class Aria2MonitorClass {
       errorCode: task.errorCode ?? '0',
       errorMessage: task.errorMessage ?? '',
       isBitTorrent: task.bittorrent !== undefined,
+      canManageStorage: this.canManageStorage(task),
+      seeder: task.seeder === 'true',
+      numSeeders: Number(task.numSeeders ?? 0),
       uris: [
         ...new Set(
           files.flatMap((file) =>

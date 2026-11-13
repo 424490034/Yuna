@@ -164,14 +164,19 @@ export const toTaskView = (
       ? remainingBytes / task.downloadSpeed
       : null;
   const status = task.errorCode !== '0' ? 'error' : task.status;
+  const isSeeding =
+    task.isBitTorrent &&
+    task.status === 'active' &&
+    (Boolean(task.seeder) ||
+      (task.totalLength > 0 && task.completedLength >= task.totalLength));
 
   return {
     id: task.gid,
     name: task.name || task.gid,
     type: getTaskType(task),
     status,
-    tone: toTone(status),
-    statusText: STATUS_TEXT[status] ?? status,
+    tone: isSeeding ? 'seeding' : toTone(status),
+    statusText: isSeeding ? '做种中' : (STATUS_TEXT[status] ?? status),
     totalBytes: task.totalLength,
     completedBytes: task.completedLength,
     downloadSpeed: task.downloadSpeed,
@@ -183,12 +188,10 @@ export const toTaskView = (
     finishedAt,
     errorMessage: task.errorMessage,
     isBitTorrent: task.isBitTorrent,
+    canManageStorage: task.canManageStorage,
     uris: task.uris ?? [],
     infoHash: task.infoHash,
-    isSeeding:
-      task.isBitTorrent &&
-      task.status === 'complete' &&
-      task.uploadSpeed > 0,
+    isSeeding,
   };
 };
 

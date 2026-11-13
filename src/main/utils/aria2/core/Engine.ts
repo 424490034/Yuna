@@ -10,6 +10,10 @@ import {
   getSessionPath,
   transformConfig,
 } from '../utils/index';
+import {
+  buildOwnershipRecord,
+  cleanupStaleEngineProcessFile,
+} from '../utils/engineProcess';
 import { aria2Logger } from '../../logger';
 import { SystemConfig, UserConfig } from './ConfigManager';
 import { ChildProcess } from 'node:child_process';
@@ -57,10 +61,28 @@ export default class Engine {
   }
 
   /**
+   * 清理上次遗留的引擎进程
+   * 在端口检查前调用，避免旧进程继续占用配置端口
+   */
+  async cleanupStaleProcess(): Promise<void> {
+    const pidPath = getEnginePidPath();
+    if (!existsSync(pidPath)) {
+      return;
+    }
+    await cleanupStaleEngineProcessFile({
+      pidPath,
+      expected: {
+        binaryPath: this.getEngineBinPath(),
+        args: this.getStartArgs(),
+      },
+    });
+  }
+
+  /**
    * 启动Aria2引擎
    * 创建子进程启动Aria2，设置进程监听和日志记录
    */
-  start() {
+  async start(): Promise<void> {
     // 获取进程ID文件路径
     const pidPath = getEnginePidPath();
     aria2Logger.info('[Yuna-Aria2] Engie pid path:', pidPath);
@@ -69,11 +91,15 @@ export default class Engine {
     if (this.instance) {
       return;
     }
-    this.stopping = false;
 
     // 获取引擎二进制文件路径和启动参数
     const binPath = this.getEngineBinPath();
     const args = this.getStartArgs();
+
+    // 启动前清理上次遗留的引擎进程，避免直接覆盖 PID 文件
+    await this.cleanupStaleProcess();
+
+    this.stopping = false;
 
     // 创建Aria2子进程
     this.instance = spawn(binPath, args, {
@@ -81,10 +107,15 @@ export default class Engine {
       stdio: is.dev() ? 'pipe' : 'ignore', // 开发环境下管道输出，生产环境忽略
     });
 
-    // 写入进程ID到文件
-    const pid = this.instance.pid?.toString();
+    // 写入带归属信息的 PID 记录
+    const pid = this.instance.pid;
     if (pid) {
-      this.writePidFile(pidPath, pid);
+      this.writePidFile(
+        pidPath,
+        JSON.stringify(
+          buildOwnershipRecord({ pid, binaryPath: binPath, args }),
+        ),
+      );
     }
 
     // 监听进程关闭事件，清理PID文件
@@ -138,12 +169,12 @@ export default class Engine {
   }
 
   /**
-   * 写入进程ID到文件
+   * 写入进程归属记录
    * @param pidPath PID文件路径
-   * @param pid 进程ID
+   * @param content 归属记录内容
    */
-  writePidFile(pidPath: string, pid: string) {
-    writeFile(pidPath, pid, (err) => {
+  writePidFile(pidPath: string, content: string) {
+    writeFile(pidPath, content, (err) => {
       if (err) {
         aria2Logger.error(
           `[Yuna-Aria2] Write engine process pid failed: ${err}`,
@@ -243,8 +274,8 @@ export default class Engine {
    * 重启Aria2引擎
    * 先停止当前引擎，然后重新启动
    */
-  restart() {
+  async restart(): Promise<void> {
     this.stop();
-    this.start();
+    await this.start();
   }
 }

@@ -5,9 +5,11 @@ import {
   useBatchResumeTask,
   useForcePauseTask,
   usePauseTask,
+  useReAddTask,
   useRemoveTask,
   useRestartTask,
   useResumeTask,
+  useStopSeeding,
 } from '../../../../../apis/aria2/task';
 import { useRemoveTaskResult } from '../../../../../apis/aria2/query';
 import { useBatchDeleteFiles } from '../../../../../apis/aria2/downloader';
@@ -27,6 +29,10 @@ export const useTaskActions = () => {
   const [, remove] = useRemoveTask({ gid: '' });
   const [, removeResult] = useRemoveTaskResult({ gid: '' });
   const [, forcePause] = useForcePauseTask({ gid: '' });
+  // 重新下载与重新做种
+  const [, reAddTask] = useReAddTask({ gid: '', mode: 'redownload' });
+  // 停止做种
+  const [, stopSeeding] = useStopSeeding();
   // 批量操作
   const [, batchPause] = useBatchPauseTask({ gids: [] });
   const [, batchResume] = useBatchResumeTask({ gids: [] });
@@ -116,6 +122,49 @@ export const useTaskActions = () => {
     [forcePause, markPending],
   );
 
+  // 执行单任务操作并维护处理中状态
+  const runSingleAction = useCallback(
+    async (gid: string, action: () => Promise<unknown>) => {
+      markPending([gid], true);
+      try {
+        await action();
+      } finally {
+        markPending([gid], false);
+      }
+    },
+    [markPending],
+  );
+
+  // 重试失败或已移除任务
+  const retryTask = useCallback(
+    (gid: string) =>
+      runSingleAction(gid, () => reAddTask({ data: { gid, mode: 'retry' } })),
+    [reAddTask, runSingleAction],
+  );
+
+  // 重新下载完成任务
+  const redownloadTask = useCallback(
+    (gid: string) =>
+      runSingleAction(gid, () =>
+        reAddTask({ data: { gid, mode: 'redownload' } }),
+      ),
+    [reAddTask, runSingleAction],
+  );
+
+  // 重新做种
+  const reseedTask = useCallback(
+    (gid: string) =>
+      runSingleAction(gid, () => reAddTask({ data: { gid, mode: 'reseed' } })),
+    [reAddTask, runSingleAction],
+  );
+
+  // 停止做种
+  const stopSeedingTask = useCallback(
+    (gid: string) =>
+      runSingleAction(gid, () => stopSeeding({ data: { gid } })),
+    [runSingleAction, stopSeeding],
+  );
+
   // 批量暂停
   const pauseTasks = useCallback(
     async (gids: string[]) => {
@@ -181,8 +230,12 @@ export const useTaskActions = () => {
     pauseTask,
     resumeTask,
     restartTask,
+    retryTask,
     removeTask,
     forcePauseTask,
+    redownloadTask,
+    reseedTask,
+    stopSeedingTask,
     pauseTasks,
     resumeTasks,
     removeTasks,

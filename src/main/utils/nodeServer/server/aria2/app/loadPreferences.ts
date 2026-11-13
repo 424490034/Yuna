@@ -47,6 +47,8 @@ export default async function loadPreferences(
     'httpProxyPasswd',
     'httpsProxyPasswd',
     'ftpProxyPasswd',
+    'httpPasswd',
+    'ftpPasswd',
   ].forEach((key) => {
     delete system[key];
   });

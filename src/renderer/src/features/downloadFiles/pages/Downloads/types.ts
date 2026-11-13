@@ -55,6 +55,8 @@ export interface DownloadTaskView {
   errorMessage: string;
   /** 是否 BT 任务 */
   isBitTorrent: boolean;
+  /** 是否可管理存储 */
+  canManageStorage?: boolean;
   /** 任务链接 */
   uris: string[];
   /** BT InfoHash */
