@@ -5,6 +5,7 @@ import { DownloaderButton } from '../../../components/ui/Button';
 import { BridgeStatusCard } from './BridgeStatusCard';
 import { CliCard } from './CliCard';
 import { ExtensionCaptureCard } from './ExtensionCaptureCard';
+import { NativeHostCard } from './NativeHostCard';
 import { PairingCard } from './PairingCard';
 import { RevokeDialog } from './RevokeDialog';
 import { SystemProtocolsCard } from './SystemProtocolsCard';
@@ -48,6 +49,16 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onCopyExtensionPath,
     onOpenExtensionFolder,
     onOpenProtocolSettings,
+    nativeHost,
+    nativeHostLoading,
+    nativeHostInstallLoading,
+    nativeHostUninstallLoading,
+    nativeHostIds,
+    nativeHostMessage,
+    onRefreshNativeHost,
+    onInstallNativeHost,
+    onUninstallNativeHost,
+    onNativeHostIdChange,
   } = props;
 
   return (
@@ -65,6 +76,19 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           pendingAction={cliIntegrationAction}
           onCopyPath={onCopyExtensionPath}
           onOpenFolder={onOpenExtensionFolder}
+        />
+
+        <NativeHostCard
+          status={nativeHost}
+          ids={nativeHostIds}
+          loading={nativeHostLoading}
+          installLoading={nativeHostInstallLoading}
+          uninstallLoading={nativeHostUninstallLoading}
+          message={nativeHostMessage}
+          onRefresh={onRefreshNativeHost}
+          onInstall={onInstallNativeHost}
+          onUninstall={onUninstallNativeHost}
+          onIdChange={onNativeHostIdChange}
         />
 
         <CliCard

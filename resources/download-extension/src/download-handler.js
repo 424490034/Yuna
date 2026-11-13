@@ -9,45 +9,8 @@
   function createDownloadHandler(options) {
     var api = options.api;
     var policy = options.policy;
-    var bridgeApi = options.bridgeApi;
+    var submitService = options.submitService;
     var activeDownloads = new Set();
-
-    /** 读取 Cookie 列表 */
-    async function readCookies(url) {
-      try {
-        var parsed = new URL(url);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return [];
-        }
-        if (!api.cookies) {
-          return [];
-        }
-        var cookies = await api.cookies.getAll({ url: url });
-        return cookies.slice(0, 100).map(function (cookie) {
-          return { name: cookie.name, value: cookie.value };
-        });
-      } catch {
-        return [];
-      }
-    }
-
-    /** 提交到本地桥 */
-    async function submitPayload(payload) {
-      try {
-        var config = await options.readConfig();
-        var result = await bridgeApi.submitDownload(config, payload);
-        options.setBadge('↓');
-        await api.storage.local.set({ lastError: '' });
-        return { ok: true, taskId: result.taskId };
-      } catch (error) {
-        if (error.status === 401) {
-          await api.storage.local.set({ token: '', clientId: '' });
-          options.onAuthFailure();
-        }
-        await options.rememberError(error.reason, error.message);
-        return { ok: false, reason: error.reason, message: error.message };
-      }
-    }
 
     /** 处理浏览器原生下载 */
     async function handleDownloadCreated(item) {
@@ -71,12 +34,12 @@
         var filename = item.filename
           ? String(item.filename).split(/[\\/]/).pop()
           : policy.filenameFromUrl(url);
-        var result = await submitPayload({
+        var result = await submitService.submitPayload({
           url: url,
           filename: filename || undefined,
           referrer: item.referrer || undefined,
           userAgent: navigator.userAgent,
-          cookies: await readCookies(url),
+          cookies: await submitService.readCookies(url),
           submitId: String(item.id),
         });
         if (result.ok) {
@@ -107,12 +70,12 @@
         await options.rememberError('invalid-token', '请先在扩展中完成配对');
         return;
       }
-      await submitPayload({
+      await submitService.submitPayload({
         url: info.linkUrl,
         filename: policy.filenameFromUrl(info.linkUrl),
         referrer: info.pageUrl || undefined,
         userAgent: navigator.userAgent,
-        cookies: await readCookies(info.linkUrl),
+        cookies: await submitService.readCookies(info.linkUrl),
         submitId: 'menu:' + Date.now(),
       });
     }

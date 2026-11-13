@@ -40,7 +40,7 @@ export const PluginList: React.FC<PluginListProps> = ({
 }: PluginListProps) => (
   <ListPanel>
     <ListHeader>
-      <span>{t("Built-in plugins")}</span>
+      <span>{t("Installed plugins")}</span>
       <span>{plugins.length} {t("items")}</span>
     </ListHeader>
     <ListScroll>
@@ -55,7 +55,9 @@ export const PluginList: React.FC<PluginListProps> = ({
           >
             <RowTitle>{plugin.manifest.name}</RowTitle>
             <RowMeta>
-              v{plugin.manifest.version} · {plugin.manifest.hooks.length} {t("hooks")}
+              {plugin.manifest.builtin ? t("Built-in") : t("External")} · v
+              {plugin.manifest.version} · {plugin.manifest.hooks.length}{' '}
+              {t("hooks")}
             </RowMeta>
           </SelectArea>
           <DownloaderSwitch

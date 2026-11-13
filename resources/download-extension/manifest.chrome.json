@@ -4,7 +4,15 @@
   "version": "1.0.0",
   "description": "将浏览器下载安全地交给 Yuna 下载中心，仅通过本机回环桥通信。",
   "minimum_chrome_version": "120",
-  "permissions": ["downloads", "storage", "contextMenus", "cookies", "alarms"],
+  "permissions": [
+    "downloads",
+    "storage",
+    "contextMenus",
+    "cookies",
+    "alarms",
+    "nativeMessaging",
+    "webRequest"
+  ],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {

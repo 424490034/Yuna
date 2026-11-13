@@ -1,6 +1,16 @@
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../styles/tokens';
 
+/** 页面工具栏 */
+export const PageToolbar = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-bottom: 12px;
+`;
+
 /** 页面布局 */
 export const PageLayout = styled.div`
   display: grid;

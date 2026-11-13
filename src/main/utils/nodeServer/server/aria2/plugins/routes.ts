@@ -8,6 +8,14 @@ export const DOWNLOAD_PLUGIN_ROUTES = {
   config: '/aria2/plugins/config',
   /** 查询插件日志 */
   logs: '/aria2/plugins/logs',
+  /** 安装外部插件 */
+  install: '/aria2/plugins/install',
+  /** 更新外部插件 */
+  update: '/aria2/plugins/update',
+  /** 卸载外部插件 */
+  uninstall: '/aria2/plugins/uninstall',
+  /** 查询插件诊断 */
+  diagnostics: '/aria2/plugins/diagnostics',
 } as const;
 
 /** 下载插件路由键 */

@@ -5,6 +5,14 @@ import type {
   UpdateDownloadPluginConfigResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/config';
 import type {
+  GetDownloadPluginDiagnosticsRequest,
+  GetDownloadPluginDiagnosticsResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/diagnostics';
+import type {
+  InstallDownloadPluginRequest,
+  InstallDownloadPluginResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/install';
+import type {
   ListDownloadPluginsResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/list';
 import type {
@@ -15,15 +23,31 @@ import type {
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/toggle';
+import type {
+  UninstallDownloadPluginRequest,
+  UninstallDownloadPluginResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/uninstall';
+import type {
+  UpdateDownloadPluginRequest,
+  UpdateDownloadPluginResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/update';
 
 export type {
   UpdateDownloadPluginConfigRequest,
   UpdateDownloadPluginConfigResponse,
+  GetDownloadPluginDiagnosticsRequest,
+  GetDownloadPluginDiagnosticsResponse,
+  InstallDownloadPluginRequest,
+  InstallDownloadPluginResponse,
   ListDownloadPluginsResponse,
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,
+  UninstallDownloadPluginRequest,
+  UninstallDownloadPluginResponse,
+  UpdateDownloadPluginRequest,
+  UpdateDownloadPluginResponse,
 };
 
 /** 查询插件列表 */
@@ -65,4 +89,48 @@ export const useDownloadPluginLogs = (id: string, limit = 100) =>
     url: DOWNLOAD_PLUGIN_ROUTES.logs,
     method: 'post',
     data: { id, limit },
+  });
+
+/** 安装外部插件 */
+export const useInstallDownloadPlugin = () =>
+  useRequest<InstallDownloadPluginResponse, InstallDownloadPluginRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.install,
+      method: 'post',
+      data: { sourcePath: '' },
+    },
+    { manual: true },
+  );
+
+/** 更新外部插件 */
+export const useUpdateDownloadPlugin = () =>
+  useRequest<UpdateDownloadPluginResponse, UpdateDownloadPluginRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.update,
+      method: 'post',
+      data: { id: '', sourcePath: '' },
+    },
+    { manual: true },
+  );
+
+/** 卸载外部插件 */
+export const useUninstallDownloadPlugin = () =>
+  useRequest<UninstallDownloadPluginResponse, UninstallDownloadPluginRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.uninstall,
+      method: 'post',
+      data: { id: '' },
+    },
+    { manual: true },
+  );
+
+/** 查询插件诊断 */
+export const useDownloadPluginDiagnostics = () =>
+  useRequest<
+    GetDownloadPluginDiagnosticsResponse,
+    GetDownloadPluginDiagnosticsRequest
+  >({
+    url: DOWNLOAD_PLUGIN_ROUTES.diagnostics,
+    method: 'post',
+    data: {},
   });

@@ -96,6 +96,7 @@ export class DownloadBridgeServer {
         store: this.store,
         registry: this.connections,
         getPort: () => this.port,
+        submit: (client, payload) => this.submission.submit(client, payload),
       });
       return;
     }

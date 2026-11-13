@@ -899,6 +899,10 @@
         "to": "download-extension/"
       },
       {
+        "from": "./resources/native-host/",
+        "to": "native-host/"
+      },
+      {
         "from": "./tools/download-cli/",
         "to": "download-cli/",
         "filter": [

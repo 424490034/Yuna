@@ -10,6 +10,14 @@ const mockToggle = jest.fn().mockResolvedValue({ data: {} });
 const mockUpdateConfig = jest.fn().mockResolvedValue({ data: {} });
 /** 日志刷新 mock */
 const mockRefetchLogs = jest.fn().mockResolvedValue(undefined);
+/** 安装插件 mock */
+const mockInstall = jest.fn().mockResolvedValue({ data: {} });
+/** 更新插件 mock */
+const mockUpdatePlugin = jest.fn().mockResolvedValue({ data: {} });
+/** 卸载插件 mock */
+const mockUninstall = jest.fn().mockResolvedValue({ data: {} });
+/** 诊断刷新 mock */
+const mockRefetchDiagnostics = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('../../../../../apis/aria2/plugins', () => ({
   useDownloadPluginsList: () => [
@@ -57,6 +65,36 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
   ],
   useToggleDownloadPlugin: () => [{}, mockToggle],
   useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
+  useInstallDownloadPlugin: () => [{}, mockInstall],
+  useUpdateDownloadPlugin: () => [{}, mockUpdatePlugin],
+  useUninstallDownloadPlugin: () => [{}, mockUninstall],
+  useDownloadPluginDiagnostics: () => [
+    {
+      loading: false,
+      data: {
+        generatedAt: 1700000000000,
+        packagesRoot: 'C:/data/download-plugins/packages',
+        totals: { installed: 1, enabled: 1, loadErrors: 0 },
+        plugins: [
+          {
+            id: 'builtin.filename-template',
+            name: '文件名模板',
+            version: '1.0.0',
+            builtin: true,
+            enabled: true,
+            sourceType: 'builtin',
+            manifestErrors: [],
+            contributions: [],
+            ruleCount: 0,
+            recentLogs: [],
+          },
+        ],
+        nodes: [],
+        edges: [],
+      },
+    },
+    mockRefetchDiagnostics,
+  ],
   useDownloadPluginLogs: () => [
     {
       loading: false,
@@ -111,6 +149,19 @@ describe('PluginsPage', () => {
           id: 'builtin.filename-template',
           patch: { template: '{name}' },
         },
+      });
+    });
+  });
+
+  it('输入路径安装外部插件', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '安装插件' }));
+    const input = await screen.findByPlaceholderText('插件目录或 .zip 路径');
+    fireEvent.change(input, { target: { value: 'C:/plugins/demo' } });
+    fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
+    await waitFor(() => {
+      expect(mockInstall).toHaveBeenCalledWith({
+        data: { sourcePath: 'C:/plugins/demo' },
       });
     });
   });

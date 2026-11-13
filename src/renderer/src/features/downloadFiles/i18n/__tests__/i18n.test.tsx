@@ -49,6 +49,16 @@ const integrationProps: IntegrationViewProps = {
   onCopyExtensionPath: jest.fn(),
   onOpenExtensionFolder: jest.fn(),
   onOpenProtocolSettings: jest.fn(),
+  nativeHost: null,
+  nativeHostLoading: false,
+  nativeHostInstallLoading: false,
+  nativeHostUninstallLoading: false,
+  nativeHostIds: { chrome: '', edge: '', firefox: '' },
+  nativeHostMessage: null,
+  onRefreshNativeHost: jest.fn(),
+  onInstallNativeHost: jest.fn(),
+  onUninstallNativeHost: jest.fn(),
+  onNativeHostIdChange: jest.fn(),
 };
 
 /** 语言切换测试组件 */

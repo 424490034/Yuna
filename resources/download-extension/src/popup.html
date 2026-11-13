@@ -29,6 +29,10 @@
           <span class="label">扩展 ID</span>
           <span id="extension-id" class="value mono">-</span>
         </div>
+        <div class="row">
+          <span class="label">原生通道</span>
+          <span id="native-status" class="value">未检测</span>
+        </div>
       </section>
 
       <section class="card">
@@ -61,14 +65,22 @@
           <span>自动接管新下载</span>
         </label>
         <label class="toggle">
+          <input id="media-auto-detect" type="checkbox" />
+          <span>自动识别 HLS / DASH 媒体流</span>
+        </label>
+        <label class="toggle">
+          <input id="prefer-native" type="checkbox" />
+          <span>优先使用原生消息通道</span>
+        </label>
+        <label class="toggle">
           <input id="allow-private" type="checkbox" />
           <span>允许私网与回环地址（应用侧也需开启，不推荐）</span>
         </label>
         <button id="permission-button" type="button" class="secondary">
-          授权读取 Cookie
+          授权站点访问
         </button>
         <p class="hint">
-          读取 Cookie 需要可选站点权限；不授权时仍可提交下载，但不携带 Cookie。
+          读取 Cookie 与识别媒体流需要可选站点权限；不授权时仍可提交下载，但不携带 Cookie。
         </p>
       </section>
 

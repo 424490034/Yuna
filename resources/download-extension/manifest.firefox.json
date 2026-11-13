@@ -3,16 +3,28 @@
   "name": "Yuna 下载接管",
   "version": "1.0.0",
   "description": "将浏览器下载安全地交给 Yuna 下载中心，仅通过本机回环桥通信。",
-  "permissions": ["downloads", "storage", "contextMenus", "cookies", "alarms"],
+  "permissions": [
+    "downloads",
+    "storage",
+    "contextMenus",
+    "cookies",
+    "alarms",
+    "nativeMessaging",
+    "webRequest"
+  ],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "scripts": [
       "shared/constants.js",
       "shared/url-policy.js",
+      "shared/media-policy.js",
       "shared/bridge-api.js",
+      "shared/native-client.js",
+      "src/submit-service.js",
       "src/socket-client.js",
       "src/download-handler.js",
+      "src/media-detector.js",
       "src/pairing-messages.js",
       "src/background.js"
     ]

@@ -11,6 +11,16 @@
     var policy = options.policy;
     var bridgeApi = options.bridgeApi;
 
+    /**
+     * 重置并探活原生通道
+     * @param {object} config 扩展配置
+     * @returns {Promise<object>} 原生状态
+     */
+    async function refreshNative(config) {
+      options.nativeClient.reset('');
+      return options.nativeClient.ping(config || {});
+    }
+
     /** 处理扩展消息 */
     return async function handleMessage(message) {
       if (!message || typeof message.type !== 'string') {
@@ -49,6 +59,7 @@
           options.socketClient.disconnect();
           options.socketClient.reset();
           void options.socketClient.connect();
+          await refreshNative(await options.readConfig());
           return { ok: true, port: paired.bridgePort };
         } catch (error) {
           await options.rememberError(error.reason, error.message);
@@ -61,6 +72,7 @@
       }
       if (message.type === 'forget') {
         options.socketClient.disconnect();
+        options.nativeClient.reset('');
         await options.saveConfig({ token: '', clientId: '', lastError: '' });
         options.setBadge('');
         return { ok: true };
@@ -70,6 +82,12 @@
         if (typeof message.autoIntercept === 'boolean') {
           patch.autoIntercept = message.autoIntercept;
         }
+        if (typeof message.mediaAutoDetect === 'boolean') {
+          patch.mediaAutoDetect = message.mediaAutoDetect;
+        }
+        if (typeof message.preferNative === 'boolean') {
+          patch.preferNative = message.preferNative;
+        }
         if (typeof message.allowPrivate === 'boolean') {
           patch.allowPrivate = message.allowPrivate;
         }
@@ -77,10 +95,11 @@
         if (policy.isValidPort(nextPort)) {
           patch.bridgePort = nextPort;
         }
-        await options.saveConfig(patch);
+        var saved = await options.saveConfig(patch);
         options.socketClient.disconnect();
         options.socketClient.reset();
         void options.socketClient.connect();
+        await refreshNative(saved);
         return { ok: true };
       }
       if (message.type === 'state') {
@@ -102,11 +121,14 @@
             }
           }
         }
+        var nativeStatus = await refreshNative(current);
         return {
           ok: true,
           config: {
             bridgePort: current.bridgePort,
             autoIntercept: current.autoIntercept,
+            mediaAutoDetect: current.mediaAutoDetect,
+            preferNative: current.preferNative,
             allowPrivate: current.allowPrivate,
             paired: Boolean(current.token),
             clientId: current.clientId,
@@ -115,6 +137,7 @@
             browser: options.detectBrowser(),
             connected: options.socketClient.isConnected(),
           },
+          native: nativeStatus,
           health: health,
         };
       }

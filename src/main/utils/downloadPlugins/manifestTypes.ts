@@ -38,6 +38,46 @@ export interface DownloadPluginConfigOption {
   value: string;
 }
 
+/** 下载插件规则匹配方式 */
+export type DownloadPluginRuleMatchType = 'prefix' | 'host' | 'regex';
+
+/** 下载插件规则匹配条件 */
+export interface DownloadPluginRuleMatch {
+  /** 匹配方式 */
+  type: DownloadPluginRuleMatchType;
+  /** 匹配内容 */
+  value: string;
+}
+
+/** 下载插件 URL 重写规则 */
+export interface DownloadPluginUrlRewriteRule {
+  /** 规则标识 */
+  id: string;
+  /** 规则类型 */
+  type: 'urlRewrite';
+  /** 匹配条件 */
+  match: DownloadPluginRuleMatch;
+  /** 替换内容 */
+  replacement: string;
+}
+
+/** 下载插件文件名模板规则 */
+export interface DownloadPluginFilenameTemplateRule {
+  /** 规则标识 */
+  id: string;
+  /** 规则类型 */
+  type: 'filenameTemplate';
+  /** 可选匹配条件 */
+  match?: DownloadPluginRuleMatch;
+  /** 文件名模板 */
+  template: string;
+}
+
+/** 下载插件声明式规则 */
+export type DownloadPluginDeclarativeRule =
+  | DownloadPluginUrlRewriteRule
+  | DownloadPluginFilenameTemplateRule;
+
 /** 下载插件配置字段定义 */
 export interface DownloadPluginConfigField {
   /** 字段键 */
@@ -82,4 +122,8 @@ export interface DownloadPluginManifest {
   permissions: DownloadPluginCapabilityName[];
   /** 配置字段 */
   config: DownloadPluginConfigField[];
+  /** 外部插件清单版本 */
+  apiVersion?: number;
+  /** 声明式规则 */
+  rules?: DownloadPluginDeclarativeRule[];
 }

@@ -4,6 +4,11 @@ import type {
   TrustedClientInfo,
 } from '../../../../../../main/utils/downloadBridge/types';
 import type { DownloadCliIntegrationInfo } from '../../../../../../main/utils/aria2/downloadCliIntegration';
+import type {
+  NativeHostBrowser,
+  NativeHostStatus,
+} from '../../../../../../main/utils/downloadBridge/nativeHost/types';
+import type { NativeHostIdForm } from './hooks/useNativeHost';
 
 /** CLI 信息 */
 export type IntegrationCliInfo = DownloadCliIntegrationInfo['cli'];
@@ -23,6 +28,30 @@ export type CliIntegrationAction =
   | 'open-cli'
   | 'open-extension'
   | 'open-protocols';
+
+/** 原生消息主机卡片属性 */
+export interface NativeHostCardProps {
+  /** 主机状态 */
+  status: NativeHostStatus | null;
+  /** 扩展标识表单 */
+  ids: NativeHostIdForm;
+  /** 状态加载中 */
+  loading: boolean;
+  /** 安装加载中 */
+  installLoading: boolean;
+  /** 卸载加载中 */
+  uninstallLoading: boolean;
+  /** 操作提示 */
+  message: { text: string; error: boolean } | null;
+  /** 刷新状态 */
+  onRefresh: () => void;
+  /** 安装或更新 */
+  onInstall: () => void;
+  /** 卸载 */
+  onUninstall: () => void;
+  /** 更新浏览器扩展标识 */
+  onIdChange: (browser: NativeHostBrowser, value: string) => void;
+}
 
 /** 扩展集成视图属性 */
 export interface IntegrationViewProps {
@@ -44,6 +73,26 @@ export interface IntegrationViewProps {
   onOpenExtensionFolder: () => void;
   /** 打开系统默认应用设置 */
   onOpenProtocolSettings: () => void;
+  /** 原生消息主机状态 */
+  nativeHost: NativeHostStatus | null;
+  /** 原生消息主机加载中 */
+  nativeHostLoading: boolean;
+  /** 原生消息主机安装中 */
+  nativeHostInstallLoading: boolean;
+  /** 原生消息主机卸载中 */
+  nativeHostUninstallLoading: boolean;
+  /** 原生消息主机扩展标识 */
+  nativeHostIds: NativeHostIdForm;
+  /** 原生消息主机提示 */
+  nativeHostMessage: { text: string; error: boolean } | null;
+  /** 刷新原生消息主机 */
+  onRefreshNativeHost: () => void;
+  /** 安装原生消息主机 */
+  onInstallNativeHost: () => void;
+  /** 卸载原生消息主机 */
+  onUninstallNativeHost: () => void;
+  /** 更新浏览器扩展标识 */
+  onNativeHostIdChange: (browser: NativeHostBrowser, value: string) => void;
   /** 桥接状态 */
   health: BridgeHealthInfo | null;
   /** 可信扩展列表 */

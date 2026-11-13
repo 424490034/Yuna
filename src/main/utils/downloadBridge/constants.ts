@@ -43,6 +43,24 @@ export const BRIDGE_DIRECTORY_NAME = 'download-bridge';
 /** 令牌请求头 */
 export const TOKEN_HEADER = 'authorization';
 
+/** 原生消息主机名称 */
+export const NATIVE_HOST_NAME = 'com.yuna.download_host';
+
+/** 原生消息协议版本 */
+export const NATIVE_HOST_PROTOCOL_VERSION = 1;
+
+/** 原生消息单条最大字节数 */
+export const NATIVE_HOST_MAX_MESSAGE_BYTES = 1024 * 1024;
+
+/** 媒体流提交频率窗口 */
+export const MEDIA_RATE_WINDOW_MS = 30_000;
+
+/** 媒体流窗口内最大提交次数 */
+export const MEDIA_RATE_MAX_REQUESTS = 6;
+
+/** 媒体流最大并发提交数 */
+export const MEDIA_RATE_MAX_CONCURRENT = 2;
+
 /** 允许的请求体字段上限 */
 export const LIMITS = {
   /** URL 最大长度 */

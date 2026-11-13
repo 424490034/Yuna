@@ -1,7 +1,11 @@
+import getDownloadPluginDiagnostics from './diagnostics';
 import getDownloadPluginLogs from './logs';
+import installDownloadPlugin from './install';
 import listDownloadPlugins from './list';
 import { DOWNLOAD_PLUGIN_ROUTES } from './routes';
 import toggleDownloadPlugin from './toggle';
+import uninstallDownloadPlugin from './uninstall';
+import updateDownloadPlugin from './update';
 import updateDownloadPluginConfig from './config';
 
 /**
@@ -13,6 +17,10 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.toggle]: toggleDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.config]: updateDownloadPluginConfig,
   [DOWNLOAD_PLUGIN_ROUTES.logs]: getDownloadPluginLogs,
+  [DOWNLOAD_PLUGIN_ROUTES.install]: installDownloadPlugin,
+  [DOWNLOAD_PLUGIN_ROUTES.update]: updateDownloadPlugin,
+  [DOWNLOAD_PLUGIN_ROUTES.uninstall]: uninstallDownloadPlugin,
+  [DOWNLOAD_PLUGIN_ROUTES.diagnostics]: getDownloadPluginDiagnostics,
 };
 
 export {
@@ -24,6 +32,14 @@ export type {
   UpdateDownloadPluginConfigRequest,
   UpdateDownloadPluginConfigResponse,
 } from './config';
+export type {
+  GetDownloadPluginDiagnosticsRequest,
+  GetDownloadPluginDiagnosticsResponse,
+} from './diagnostics';
+export type {
+  InstallDownloadPluginRequest,
+  InstallDownloadPluginResponse,
+} from './install';
 export type { ListDownloadPluginsResponse } from './list';
 export type {
   GetDownloadPluginLogsRequest,
@@ -33,3 +49,11 @@ export type {
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,
 } from './toggle';
+export type {
+  UninstallDownloadPluginRequest,
+  UninstallDownloadPluginResponse,
+} from './uninstall';
+export type {
+  UpdateDownloadPluginRequest,
+  UpdateDownloadPluginResponse,
+} from './update';

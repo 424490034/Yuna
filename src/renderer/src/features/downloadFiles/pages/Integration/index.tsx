@@ -3,6 +3,7 @@ import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { IntegrationView } from './components/IntegrationView';
 import { useCliIntegration } from './hooks/useCliIntegration';
 import { useIntegrationController } from './hooks/useIntegrationController';
+import { useNativeHost } from './hooks/useNativeHost';
 
 /**
  * 扩展集成页面
@@ -12,6 +13,7 @@ export const IntegrationPage: React.FC = () => {
   const { wnapp } = useDownloadCenterNav();
   const controller = useIntegrationController();
   const cliIntegration = useCliIntegration();
+  const nativeHost = useNativeHost(controller.clients);
 
   return (
     <IntegrationView
@@ -42,6 +44,16 @@ export const IntegrationPage: React.FC = () => {
       onCopyExtensionPath={cliIntegration.copyExtensionPath}
       onOpenExtensionFolder={cliIntegration.openExtensionFolder}
       onOpenProtocolSettings={cliIntegration.openProtocolSettings}
+      nativeHost={nativeHost.status}
+      nativeHostLoading={nativeHost.loading}
+      nativeHostInstallLoading={nativeHost.installLoading}
+      nativeHostUninstallLoading={nativeHost.uninstallLoading}
+      nativeHostIds={nativeHost.ids}
+      nativeHostMessage={nativeHost.message}
+      onRefreshNativeHost={nativeHost.refresh}
+      onInstallNativeHost={nativeHost.install}
+      onUninstallNativeHost={nativeHost.uninstall}
+      onNativeHostIdChange={nativeHost.setBrowserIds}
     />
   );
 };

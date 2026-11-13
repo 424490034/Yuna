@@ -7,18 +7,26 @@
     globalThis.importScripts(
       api.runtime.getURL('shared/constants.js'),
       api.runtime.getURL('shared/url-policy.js'),
+      api.runtime.getURL('shared/media-policy.js'),
       api.runtime.getURL('shared/bridge-api.js'),
+      api.runtime.getURL('shared/native-client.js'),
+      api.runtime.getURL('src/submit-service.js'),
       api.runtime.getURL('src/socket-client.js'),
       api.runtime.getURL('src/download-handler.js'),
+      api.runtime.getURL('src/media-detector.js'),
       api.runtime.getURL('src/pairing-messages.js'),
     );
   }
 
   var constants = globalThis.YunaBridgeConstants;
   var policy = globalThis.YunaBridgePolicy;
+  var mediaPolicy = globalThis.YunaMediaPolicy;
   var bridgeApi = globalThis.YunaBridgeApi;
+  var nativeFactory = globalThis.YunaNativeClient;
+  var submitFactory = globalThis.YunaSubmitService;
   var socketFactory = globalThis.YunaSocketClient;
   var downloadHandlerFactory = globalThis.YunaDownloadHandler;
+  var mediaDetectorFactory = globalThis.YunaMediaDetector;
   var MENU_ID = 'yuna-download-link';
   var badgeTimer = null;
 
@@ -101,18 +109,46 @@
     },
   });
 
-  var downloadHandler = downloadHandlerFactory.createDownloadHandler({
+  var nativeClient = nativeFactory.createNativeClient({
     api: api,
-    policy: policy,
+    hostName: constants.nativeHostName,
+    protocolVersion: constants.nativeProtocolVersion,
+    origin: api.runtime.getURL('').replace(/\/$/, ''),
+  });
+
+  var submitService = submitFactory.createSubmitService({
+    api: api,
     bridgeApi: bridgeApi,
-    menuId: MENU_ID,
+    nativeClient: nativeClient,
+    socketClient: socketClient,
     readConfig: readConfig,
     setBadge: setBadge,
     rememberError: rememberError,
     onAuthFailure: function () {
       socketClient.disconnect();
+      nativeClient.reset('native-auth-failed');
     },
   });
+
+  var downloadHandler = downloadHandlerFactory.createDownloadHandler({
+    api: api,
+    policy: policy,
+    submitService: submitService,
+    menuId: MENU_ID,
+    readConfig: readConfig,
+    setBadge: setBadge,
+    rememberError: rememberError,
+  });
+
+  var mediaDetector = mediaDetectorFactory.createMediaDetector({
+    api: api,
+    policy: mediaPolicy,
+    submitService: submitService,
+    readConfig: readConfig,
+    setBadge: setBadge,
+    rememberError: rememberError,
+  });
+  mediaDetector.register();
 
   /** 处理扩展消息 */
   var messageHandler = globalThis.YunaPairingMessages.createMessageHandler({
@@ -120,6 +156,7 @@
     policy: policy,
     bridgeApi: bridgeApi,
     socketClient: socketClient,
+    nativeClient: nativeClient,
     readConfig: readConfig,
     saveConfig: saveConfig,
     rememberError: rememberError,
@@ -159,6 +196,7 @@
     void readConfig().then(function (config) {
       if (config.token) {
         void socketClient.connect();
+        void nativeClient.ping(config);
       }
     });
   }
@@ -176,6 +214,7 @@
       void readConfig().then(function (config) {
         if (config.token) {
           void socketClient.connect();
+          void nativeClient.ping(config);
         }
       });
     }

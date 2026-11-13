@@ -1,0 +1,148 @@
+import type { DownloadPluginDefinition } from '../types';
+import type { DownloadPluginRegistry } from '../registryTypes';
+import type {
+  DownloadPluginDiagnostics,
+  DownloadPluginDiagnosticsItem,
+  DownloadPluginGraphEdge,
+  DownloadPluginGraphNode,
+  DownloadPluginHookContribution,
+  DownloadPluginInstallRecord,
+} from './externalTypes';
+import { describeRule } from './ruleValidator';
+import type { ExternalPluginRecordStore } from './recordStore';
+
+/** 构造诊断条目 */
+const buildDiagnosticsItem = ({
+  registry,
+  definition,
+  enabled,
+  record,
+  loadError,
+}: {
+  registry: DownloadPluginRegistry;
+  definition?: DownloadPluginDefinition;
+  enabled: boolean;
+  record?: DownloadPluginInstallRecord;
+  loadError?: string;
+}): DownloadPluginDiagnosticsItem => {
+  const manifest = definition?.manifest;
+  const id = manifest?.id ?? record?.id ?? '';
+  const rules = manifest?.rules ?? [];
+  const contributions: DownloadPluginHookContribution[] = (
+    manifest?.hooks ?? []
+  ).map((hook) => ({
+    hook,
+    rules: rules.map((rule) => ({
+      id: rule.id,
+      type: rule.type,
+      summary: describeRule(rule),
+    })),
+  }));
+  return {
+    id,
+    name: manifest?.name ?? record?.id ?? id,
+    version: manifest?.version ?? record?.version ?? '',
+    builtin: manifest?.builtin ?? false,
+    enabled,
+    sourceType:
+      record?.sourceType ?? (manifest?.builtin ? 'builtin' : 'directory'),
+    sourcePath: record?.sourcePath,
+    digest: record?.digest,
+    installedAt: record?.installedAt,
+    updatedAt: record?.updatedAt,
+    manifestErrors: loadError ? [loadError] : [],
+    loadError,
+    contributions,
+    ruleCount: rules.length,
+    recentLogs: id ? registry.getLogs(id, 20) : [],
+  };
+};
+
+/** 构建调用关系图 */
+const buildGraph = (items: DownloadPluginDiagnosticsItem[]) => {
+  const nodes: DownloadPluginGraphNode[] = [];
+  const edges: DownloadPluginGraphEdge[] = [];
+  const hookNodes = new Set<string>();
+  items.forEach((item) => {
+    const pluginNode = `plugin:${item.id}`;
+    nodes.push({
+      id: pluginNode,
+      label: `${item.name}@${item.version}`,
+      kind: 'plugin',
+    });
+    item.contributions.forEach((contribution) => {
+      const hookNode = `hook:${contribution.hook}`;
+      if (!hookNodes.has(hookNode)) {
+        hookNodes.add(hookNode);
+        nodes.push({
+          id: hookNode,
+          label: contribution.hook,
+          kind: 'hook',
+        });
+      }
+      edges.push({ from: hookNode, to: pluginNode, label: 'invokes' });
+      contribution.rules.forEach((rule) => {
+        const ruleNode = `rule:${item.id}:${rule.id}`;
+        nodes.push({ id: ruleNode, label: rule.id, kind: 'rule' });
+        edges.push({ from: pluginNode, to: ruleNode, label: rule.type });
+      });
+    });
+  });
+  return { nodes, edges };
+};
+
+/** 构建外部插件诊断快照 */
+export const buildExternalDiagnostics = ({
+  registry,
+  store,
+  packageRoot,
+  now,
+}: {
+  /** 插件注册表 */
+  registry: DownloadPluginRegistry;
+  /** 安装记录存储 */
+  store: ExternalPluginRecordStore;
+  /** 插件包根目录 */
+  packageRoot: string;
+  /** 时间源 */
+  now: () => number;
+}): DownloadPluginDiagnostics => {
+  const state = store.load();
+  const items: DownloadPluginDiagnosticsItem[] = registry
+    .list()
+    .map((descriptor) =>
+      buildDiagnosticsItem({
+        registry,
+        definition: registry.getDefinition(descriptor.manifest.id),
+        enabled: descriptor.enabled,
+        record: state.plugins[descriptor.manifest.id],
+      }),
+    );
+  const registered = new Set(items.map((item) => item.id));
+  Object.values(state.plugins).forEach((record) => {
+    if (registered.has(record.id)) {
+      return;
+    }
+    items.push(
+      buildDiagnosticsItem({
+        registry,
+        enabled: false,
+        record,
+        loadError: record.lastError ?? '插件未注册',
+      }),
+    );
+  });
+  const { nodes, edges } = buildGraph(items);
+  return {
+    generatedAt: now(),
+    packagesRoot: packageRoot,
+    totals: {
+      installed: items.length,
+      enabled: items.filter((item) => item.enabled).length,
+      loadErrors: items.filter((item) => Boolean(item.loadError)).length,
+    },
+    plugins: items,
+    nodes,
+    edges,
+  };
+};

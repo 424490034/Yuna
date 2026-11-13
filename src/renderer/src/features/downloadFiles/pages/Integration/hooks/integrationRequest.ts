@@ -25,11 +25,16 @@ export const TERMINAL_PAIR_STATUSES = ['approved', 'denied', 'expired', 'failed'
  * @returns 提示文本
  */
 export const readErrorText = (error: unknown): string => {
-  const response = (
+  const value = (
     error as {
-      response?: { data?: { message?: string } };
-      message?: string;
+      response?: { data?: { message?: unknown } };
+      message?: unknown;
     }
-  )?.response;
-  return response?.data?.message || (error as Error)?.message || t("Operation failed");
+  );
+  const raw = value?.response?.data?.message ?? value?.message;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text || /<\/?[a-z][\s\S]*>/i.test(text)) {
+    return t('Operation failed');
+  }
+  return text;
 };

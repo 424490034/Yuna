@@ -4,8 +4,10 @@ import type {
   DownloadPluginConfig,
   DownloadPluginDescriptor,
 } from '../../../../../../../main/utils/downloadPlugins/types';
+import type { DownloadPluginDiagnosticsItem } from '../../../../../../../main/utils/downloadPlugins/external';
 import { DownloaderSwitch } from '../../../components/ui/Form';
 import { PluginConfigForm } from './PluginConfigForm';
+import { PluginDiagnostics } from './PluginDiagnostics';
 import { PluginLogsPanel } from './PluginLogsPanel';
 import { PluginPermissions } from './PluginPermissions';
 import {
@@ -24,6 +26,12 @@ export interface PluginDetailProps {
   plugin: DownloadPluginDescriptor;
   /** 是否操作中 */
   busy: boolean;
+  /** 诊断条目 */
+  diagnostics?: DownloadPluginDiagnosticsItem;
+  /** 诊断是否加载中 */
+  diagnosticsLoading: boolean;
+  /** 刷新诊断 */
+  onRefreshDiagnostics: () => void;
   /** 启用或停用 */
   onToggle: (plugin: DownloadPluginDescriptor, enabled: boolean) => void;
   /** 保存配置 */
@@ -41,6 +49,9 @@ export interface PluginDetailProps {
 export const PluginDetail: React.FC<PluginDetailProps> = ({
   plugin,
   busy,
+  diagnostics,
+  diagnosticsLoading,
+  onRefreshDiagnostics,
   onToggle,
   onSaveConfig,
 }: PluginDetailProps) => (
@@ -67,6 +78,11 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
       </Actions>
     </DetailHeader>
     <PluginPermissions manifest={plugin.manifest} />
+    <PluginDiagnostics
+      item={diagnostics}
+      loading={diagnosticsLoading}
+      onRefresh={onRefreshDiagnostics}
+    />
     <PluginConfigForm
       key={plugin.manifest.id}
       plugin={plugin}

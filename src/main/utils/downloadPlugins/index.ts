@@ -1,19 +1,17 @@
 import { aria2Logger } from '../logger';
-import { BUILTIN_DOWNLOAD_PLUGINS } from './builtin';
 import { subscribeDownloadPluginTasks } from './monitorBridge';
 import { broadcastDownloadPluginNotification } from './notifyBridge';
-import { createDownloadPluginRegistry } from './registry';
-import type { DownloadPluginRegistry } from './registry';
+import {
+  disposeDownloadPluginRegistry,
+  getDownloadPluginRegistry,
+  getDownloadPluginRegistryAsync,
+} from './registryAccess';
 import { createDownloadPluginRuntime } from './runtime';
 import type { DownloadPluginRuntime } from './runtime';
-import { createDownloadPluginStore } from './store';
 import type {
   BeforeCreatePluginRequest,
   BeforeCreatePluginResult,
 } from './types';
-
-/** 注册表单例 */
-let registry: DownloadPluginRegistry | null = null;
 
 /** 运行时的单例 */
 let runtime: DownloadPluginRuntime | null = null;
@@ -21,19 +19,10 @@ let runtime: DownloadPluginRuntime | null = null;
 /** 取消监控订阅 */
 let unsubscribe: (() => void) | null = null;
 
-/**
- * 读取插件注册表
- * @returns 插件注册表
- */
-export const getDownloadPluginRegistry = (): DownloadPluginRegistry => {
-  if (!registry) {
-    registry = createDownloadPluginRegistry({
-      store: createDownloadPluginStore(),
-      definitions: BUILTIN_DOWNLOAD_PLUGINS,
-    });
-  }
-  return registry;
-};
+export {
+  getDownloadPluginRegistry,
+  getDownloadPluginRegistryAsync,
+} from './registryAccess';
 
 /**
  * 读取插件运行时
@@ -42,6 +31,7 @@ export const getDownloadPluginRegistry = (): DownloadPluginRegistry => {
 export const getDownloadPluginRuntime = (): DownloadPluginRuntime => {
   if (!runtime) {
     const currentRegistry = getDownloadPluginRegistry();
+    void getDownloadPluginRegistryAsync();
     runtime = createDownloadPluginRuntime({
       registry: currentRegistry,
       broadcast: broadcastDownloadPluginNotification,
@@ -70,6 +60,7 @@ export const applyBeforeCreatePluginHooks = async (
   request: BeforeCreatePluginRequest,
 ): Promise<BeforeCreatePluginResult> => {
   try {
+    await getDownloadPluginRegistryAsync();
     return await getDownloadPluginRuntime().applyBeforeCreate(request);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -93,7 +84,7 @@ export const disposeDownloadPluginRuntime = (): void => {
   unsubscribe = null;
   runtime?.dispose();
   runtime = null;
-  registry = null;
+  disposeDownloadPluginRegistry();
 };
 
 export type { DownloadPluginRegistry } from './registry';

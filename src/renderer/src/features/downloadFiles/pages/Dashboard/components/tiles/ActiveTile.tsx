@@ -12,7 +12,7 @@ import {
 import { SectionLabel } from './TilePrimitives';
 
 /** 双列指标 */
-const TwoCols = styled.div<{ $columns?: number }>`
+const TwoCols = styled.div<{ $columns?: number; $summary?: boolean }>`
   display: grid;
   grid-template-columns: repeat(
     ${(props) => props.$columns ?? 2},
@@ -20,7 +20,7 @@ const TwoCols = styled.div<{ $columns?: number }>`
   );
   gap: 10px;
   min-width: 0;
-  margin-top: 8px;
+  margin-top: ${(props) => (props.$summary ? '4px' : '8px')};
 `;
 
 /** 指标块 */
@@ -98,12 +98,16 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
   const level = getTileContentLevel(resolvedSpan);
   const compact = level === 'compact';
   const detailed = level === 'detailed';
+  const summary = !compact && !detailed;
   const narrow = isNarrowTile(resolvedSpan);
   const total = activeCount || downloading;
 
   return (
     <DashboardTile label={t("Active tasks")} compact={compact}>
-      <TileMetric $compact={compact} title={t("Active tasks {0}", { "0": total })}>
+      <TileMetric
+        $compact={compact || summary}
+        title={t("Active tasks {0}", { "0": total })}
+      >
         {total}
       </TileMetric>
       {compact ? (
@@ -123,7 +127,7 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
         </CompactRow>
       ) : (
         <>
-          <TwoCols $columns={narrow ? 1 : 2}>
+          <TwoCols $columns={narrow ? 1 : 2} $summary={summary}>
             <MetricBlock>
               <TileCaption>{t("Downloading")}</TileCaption>
               <BigValue>{downloading}</BigValue>
@@ -146,7 +150,10 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
             ) : null}
           </TwoCols>
           {!detailed ? (
-            <TileCaption title={t("Seeding {0} · Failed {1}", { "0": seeding, "1": failed })}>
+            <TileCaption
+              $compact={summary}
+              title={t("Seeding {0} · Failed {1}", { "0": seeding, "1": failed })}
+            >
               {t("Seeding")} {seeding} {t(" · Failed")} {failed}
             </TileCaption>
           ) : null}

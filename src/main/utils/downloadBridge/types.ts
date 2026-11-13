@@ -21,6 +21,9 @@ export type BridgeFailureReason =
   | 'private-url'
   | 'engine-unavailable'
   | 'store-error'
+  | 'media-protected'
+  | 'media-unsupported'
+  | 'native-host-unavailable'
   | 'protocol';
 
 /** 可信扩展客户端（对外视图） */
@@ -142,6 +145,30 @@ export interface PairPollResult {
   clientId?: string;
 }
 
+/** 媒体流类型 */
+export type MediaStreamKind = 'hls' | 'dash';
+
+/** 媒体清单类型 */
+export type MediaPlaylistType = 'master' | 'media' | 'unknown';
+
+/** 媒体流提交信息 */
+export interface DownloadMediaInfo {
+  /** 媒体流类型 */
+  kind: MediaStreamKind;
+  /** 清单类型 */
+  playlistType?: MediaPlaylistType;
+  /** 主清单地址 */
+  masterUrl?: string;
+  /** 可选码率数量 */
+  variantCount?: number;
+  /** 是否受 DRM 保护 */
+  drm?: boolean;
+  /** 是否加密 */
+  encrypted?: boolean;
+  /** 来源页面 */
+  sourcePage?: string;
+}
+
 /** 扩展提交下载请求 */
 export interface DownloadSubmitRequest {
   /** 下载地址 */
@@ -154,6 +181,10 @@ export interface DownloadSubmitRequest {
   userAgent?: string;
   /** Cookie 列表 */
   cookies?: Array<{ name: string; value: string }>;
+  /** 仅允许安全头的附加请求头 */
+  headers?: Record<string, string>;
+  /** 媒体流识别信息 */
+  media?: DownloadMediaInfo;
   /** 提交幂等标识 */
   submitId?: string;
 }

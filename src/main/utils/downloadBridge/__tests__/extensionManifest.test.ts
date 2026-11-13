@@ -41,11 +41,18 @@ describe('下载接管扩展清单', () => {
     const manifest = readManifest(fileName);
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.permissions).not.toContain('debugger');
-    expect(manifest.permissions).not.toContain('webRequest');
+    expect(manifest.permissions).not.toContain('webRequestBlocking');
     expect(manifest.permissions).not.toContain('<all_urls>');
     expect(JSON.stringify(manifest)).not.toContain('<all_urls>');
     expect(manifest.permissions).toEqual(
-      expect.arrayContaining(['downloads', 'storage', 'contextMenus', 'cookies']),
+      expect.arrayContaining([
+        'downloads',
+        'storage',
+        'contextMenus',
+        'cookies',
+        'nativeMessaging',
+        'webRequest',
+      ]),
     );
     expect(manifest.host_permissions).toEqual([
       'http://127.0.0.1/*',
@@ -88,13 +95,29 @@ describe('下载接管扩展清单', () => {
       path.join(EXTENSION_ROOT, 'src/download-handler.js'),
       'utf8',
     );
+    const nativeClient = fs.readFileSync(
+      path.join(EXTENSION_ROOT, 'shared/native-client.js'),
+      'utf8',
+    );
+    const mediaDetector = fs.readFileSync(
+      path.join(EXTENSION_ROOT, 'src/media-detector.js'),
+      'utf8',
+    );
     expect(constants).toContain("'http:'");
     expect(constants).toContain("'https:'");
     expect(constants).toContain("'ftp:'");
     expect(constants).toContain("'magnet:'");
+    expect(constants).toContain('com.yuna.download_host');
     expect(background).toContain('downloads.onCreated');
+    expect(background).toContain('mediaDetector.register');
+    expect(background).toContain('YunaNativeClient');
     expect(downloadHandler).toContain('downloads.cancel');
     expect(bridgeApi).toContain('Authorization');
+    expect(nativeClient).toContain('connectNative');
+    expect(nativeClient).toContain('postMessage');
+    expect(background).toContain('YunaSubmitService');
+    expect(mediaDetector).toContain('onHeadersReceived');
+    expect(mediaDetector).toContain('classifyMediaUrl');
     expect(bridgeApi).not.toContain('?token=');
     expect(background).not.toContain('?token=');
   });

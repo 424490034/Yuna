@@ -4,6 +4,9 @@ import {
   downloadBridgeClientsList,
   downloadBridgeClientsRevoke,
   downloadBridgeHealth,
+  downloadBridgeNativeHostInstall,
+  downloadBridgeNativeHostStatus,
+  downloadBridgeNativeHostUninstall,
   downloadBridgePairStart,
   downloadBridgePairStatus,
   downloadBridgeSubmit,
@@ -724,6 +727,15 @@ export const aria2Router = {
 
   /** 查询桥接健康状态 */
   [NodeIPCServerUrl.DownloadBridgeHealth]: downloadBridgeHealth,
+
+  /** 查询原生消息主机状态 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostStatus]: downloadBridgeNativeHostStatus,
+
+  /** 安装原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostInstall]: downloadBridgeNativeHostInstall,
+
+  /** 卸载原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostUninstall]: downloadBridgeNativeHostUninstall,
 
   // ==================== 创建种子接口 ====================
 

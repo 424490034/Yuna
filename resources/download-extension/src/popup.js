@@ -68,7 +68,15 @@
     byId('extension-id').textContent = config.extensionId || '-';
     byId('port-input').value = String(port);
     byId('auto-intercept').checked = Boolean(config.autoIntercept);
+    byId('media-auto-detect').checked = Boolean(config.mediaAutoDetect);
+    byId('prefer-native').checked = Boolean(config.preferNative);
     byId('allow-private').checked = Boolean(config.allowPrivate);
+    var native = state.native || {};
+    byId('native-status').textContent = native.available
+      ? native.bridgeAvailable
+        ? '可用'
+        : '可用，应用未运行'
+      : native.lastError || '不可用';
     byId('last-error').textContent = config.lastError || '无';
   }
 
@@ -82,9 +90,9 @@
     }
     try {
       var granted = await api.permissions.contains({ origins: ORIGINS });
-      button.textContent = granted ? '已授权读取 Cookie' : '授权读取 Cookie';
+      button.textContent = granted ? '已授权站点访问' : '授权站点访问';
     } catch {
-      button.textContent = '授权读取 Cookie';
+      button.textContent = '授权站点访问';
     }
   }
 
@@ -126,6 +134,8 @@
       type: 'settings',
       bridgePort: Number(byId('port-input').value),
       autoIntercept: byId('auto-intercept').checked,
+      mediaAutoDetect: byId('media-auto-detect').checked,
+      preferNative: byId('prefer-native').checked,
       allowPrivate: byId('allow-private').checked,
     });
     if (result.ok) {
@@ -145,7 +155,7 @@
     setBusy(button, true, '请求授权…');
     try {
       var granted = await api.permissions.request({ origins: ORIGINS });
-      showMessage(granted ? '已授权读取 Cookie' : '未获得站点权限', granted ? 'ok' : 'error');
+      showMessage(granted ? '已授权站点访问' : '未获得站点权限', granted ? 'ok' : 'error');
     } catch {
       showMessage('授权失败', 'error');
     } finally {
@@ -174,6 +184,12 @@
     void handleForget();
   });
   byId('auto-intercept').addEventListener('change', function () {
+    void saveSettings();
+  });
+  byId('media-auto-detect').addEventListener('change', function () {
+    void saveSettings();
+  });
+  byId('prefer-native').addEventListener('change', function () {
     void saveSettings();
   });
   byId('allow-private').addEventListener('change', function () {

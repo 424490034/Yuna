@@ -46,7 +46,7 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
     ))}
     <Notice>
       {t(
-        'v1 runs only built-in trusted plugins. The capability bridge exposes logging, app info, localization, storage, metadata and in-app notifications only; plugins cannot access the file system, network or child processes directly.',
+        'Built-in plugins use trusted host code. External plugins are declarative packages: they contribute URL rewrite and filename template rules only and never execute third-party JavaScript, file system, network or child process APIs.',
       )}
     </Notice>
   </Section>

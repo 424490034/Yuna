@@ -221,6 +221,43 @@ export const Steps = styled.ol`
   line-height: 1.8;
 `;
 
+/** 扩展标识输入网格 */
+export const FieldGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+`;
+
+/** 扩展标识字段 */
+export const Field = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`;
+
+/** 扩展标识标签 */
+export const FieldLabel = styled.span`
+  color: var(--dl-muted-foreground);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+`;
+
+/** 扩展标识输入框 */
+export const FieldInput = styled.input`
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+  background: var(--dl-background);
+  color: var(--dl-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: ${DownloaderTheme.fontSize.small};
+
+  &:focus {
+    outline: none;
+    border-color: var(--dl-chart-1);
+  }
+`;
+
 /** 撤销确认文本 */
 export const DialogText = styled.p`
   margin: 0 0 8px;

@@ -170,6 +170,14 @@ export const LogMessage = styled.span`
   overflow-wrap: anywhere;
 `;
 
+/** 操作按钮行 */
+export const ActionRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+`;
+
 /** 空状态文本 */
 export const EmptyText = styled.p`
   margin: 0;

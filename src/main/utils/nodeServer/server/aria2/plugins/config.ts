@@ -1,5 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import { getDownloadPluginRegistry } from '../../../../downloadPlugins';
+import { getDownloadPluginRegistryAsync } from '../../../../downloadPlugins/registryAccess';
 import type { DownloadPluginDescriptor } from '../../../../downloadPlugins/types';
 
 /** 更新插件配置请求 */
@@ -34,6 +34,6 @@ export default async function updateDownloadPluginConfig({
     throw new Error('插件标识与配置补丁不能为空');
   }
   return {
-    plugin: getDownloadPluginRegistry().updateConfig(id, patch),
+    plugin: (await getDownloadPluginRegistryAsync()).updateConfig(id, patch),
   };
 }

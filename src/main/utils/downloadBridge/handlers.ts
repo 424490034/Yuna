@@ -165,8 +165,14 @@ export const downloadBridgeSubmit = async (
   return server.submitDownload(localClient, body);
 };
 
+export {
+  downloadBridgeNativeHostInstall,
+  downloadBridgeNativeHostStatus,
+  downloadBridgeNativeHostUninstall,
+} from './nativeHost/handlers';
+
 /**
- * 健康检查
+ * 读取桥接状态
  * @param props 路由参数
  * @returns 桥接状态
  */

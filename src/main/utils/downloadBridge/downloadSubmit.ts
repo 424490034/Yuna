@@ -1,13 +1,23 @@
 import { LIMITS } from './constants';
 import { BridgeError } from './errors';
 import {
+  assertMediaPolicy,
+  buildSafeHeaderLines,
+  deriveMediaFilename,
+  normalizeMediaInfo,
+} from './mediaPolicy';
+import {
   assertSafeDownloadUrl,
   sanitizeFilename,
   sanitizeReferer,
   sanitizeUserAgent,
   type HostResolver,
 } from './security';
-import type { DownloadSubmitRequest, DownloadSubmitResult } from './types';
+import type {
+  DownloadMediaInfo,
+  DownloadSubmitRequest,
+  DownloadSubmitResult,
+} from './types';
 import { Aria2Application } from '../aria2/Aria2Application';
 import { getAria2HistoryStore } from '../aria2/storage/Aria2HistoryStore';
 
@@ -21,6 +31,8 @@ export interface BuiltDownloadRequest {
   options: Record<string, string | string[]>;
   /** 是否携带 Cookie */
   hasCookies: boolean;
+  /** 媒体流识别信息 */
+  media?: DownloadMediaInfo;
 }
 
 /** 提交器依赖 */
@@ -104,10 +116,16 @@ export const buildAria2Request = async (
     resolveHost: deps.resolveHost,
     allowPrivateHosts: deps.allowPrivateHosts,
   });
-  const filename = sanitizeFilename(payload.filename);
+  const media = normalizeMediaInfo(payload.media);
+  assertMediaPolicy(url.toString(), media);
+  const filename =
+    sanitizeFilename(payload.filename) ?? deriveMediaFilename(url.toString(), media);
   const referer = sanitizeReferer(payload.referrer);
   const userAgent = sanitizeUserAgent(payload.userAgent);
   const cookieHeader = buildCookieHeader(payload.cookies);
+  const headerLines = buildSafeHeaderLines(payload.headers).filter(
+    (line) => !(referer && line.toLowerCase().startsWith('referer:')),
+  );
 
   const options: Record<string, string | string[]> = {};
   const defaultDir = deps.getDefaultDir?.();
@@ -121,7 +139,10 @@ export const buildAria2Request = async (
     options['user-agent'] = userAgent;
   }
   if (cookieHeader) {
-    options.header = [`Cookie: ${cookieHeader}`];
+    headerLines.push(`Cookie: ${cookieHeader}`);
+  }
+  if (headerLines.length > 0) {
+    options.header = headerLines;
   }
 
   return {
@@ -129,6 +150,7 @@ export const buildAria2Request = async (
     outs: filename ? [filename] : undefined,
     options,
     hasCookies: Boolean(cookieHeader),
+    media,
   };
 };
 

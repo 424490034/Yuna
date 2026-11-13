@@ -455,6 +455,10 @@ export enum NodeIPCServerUrl {
   Aria2DownloadPluginToggle = '/aria2/plugins/toggle',
   Aria2DownloadPluginConfig = '/aria2/plugins/config',
   Aria2DownloadPluginLogs = '/aria2/plugins/logs',
+  Aria2DownloadPluginInstall = '/aria2/plugins/install',
+  Aria2DownloadPluginUpdate = '/aria2/plugins/update',
+  Aria2DownloadPluginUninstall = '/aria2/plugins/uninstall',
+  Aria2DownloadPluginDiagnostics = '/aria2/plugins/diagnostics',
   Aria2GetGlobalStats = '/aria2/stats/global',
   Aria2SaveSession = '/aria2/session/save',
   Aria2ShutdownEngine = '/aria2/engine/shutdown',
@@ -518,6 +522,9 @@ export enum NodeIPCServerUrl {
   DownloadBridgeClientsRevoke = '/download-bridge/clients/revoke',
   DownloadBridgeDownloadSubmit = '/download-bridge/download/submit',
   DownloadBridgeHealth = '/download-bridge/health',
+  DownloadBridgeNativeHostStatus = '/download-bridge/native-host/status',
+  DownloadBridgeNativeHostInstall = '/download-bridge/native-host/install',
+  DownloadBridgeNativeHostUninstall = '/download-bridge/native-host/uninstall',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',

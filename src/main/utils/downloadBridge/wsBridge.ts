@@ -7,12 +7,14 @@ import {
   WS_HEARTBEAT_MS,
 } from './constants';
 import type { BridgeConnectionRegistry } from './connectionRegistry';
+import { isBridgeError } from './errors';
 import {
   isClientOriginValid,
   isExtensionOrigin,
   isValidHostHeader,
 } from './security';
 import type { TrustedClientStore } from './tokenStore';
+import type { DownloadSubmitResult, StoredTrustedClient } from './types';
 
 /** WebSocket 附加配置 */
 export interface AttachBridgeWebSocketOptions {
@@ -24,7 +26,43 @@ export interface AttachBridgeWebSocketOptions {
   registry: BridgeConnectionRegistry;
   /** 获取监听端口 */
   getPort: () => number | null;
+  /** 已认证客户端的下载提交器 */
+  submit?: (
+    client: StoredTrustedClient,
+    payload: Record<string, unknown>,
+  ) => Promise<DownloadSubmitResult>;
 }
+
+/** WebSocket 提交消息 */
+interface SubmitMessage {
+  /** 消息类型 */
+  type: 'submit';
+  /** 请求标识 */
+  requestId: string;
+  /** 下载内容 */
+  payload: Record<string, unknown>;
+}
+
+/**
+ * 判断提交消息是否合法
+ * @param value 解析后的值
+ * @returns 是否合法
+ */
+const isSubmitMessage = (value: unknown): value is SubmitMessage => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    record.type === 'submit' &&
+    typeof record.requestId === 'string' &&
+    record.requestId.length > 0 &&
+    record.requestId.length <= 128 &&
+    Boolean(record.payload) &&
+    typeof record.payload === 'object' &&
+    !Array.isArray(record.payload)
+  );
+};
 
 /** 鉴权消息 */
 interface AuthMessage {
@@ -63,7 +101,7 @@ export const attachBridgeWebSocket = (
   const { server, store, registry, getPort } = options;
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: 16 * 1024,
+    maxPayload: 256 * 1024,
     handleProtocols: (protocols) =>
       protocols.has(DOWNLOAD_BRIDGE_WS_PROTOCOL)
         ? DOWNLOAD_BRIDGE_WS_PROTOCOL
@@ -109,6 +147,7 @@ export const attachBridgeWebSocket = (
   wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     const origin = req.headers.origin;
     let clientId: string | undefined;
+    let authedClient: StoredTrustedClient | undefined;
     let heartbeat: NodeJS.Timeout | undefined;
     const alive = { value: true };
 
@@ -131,8 +170,65 @@ export const attachBridgeWebSocket = (
       alive.value = true;
     });
 
+    /**
+     * 处理已认证连接的提交消息
+     * @param raw 原始消息
+     * @param client 已认证客户端
+     */
+    const handleAuthenticatedMessage = async (
+      raw: Buffer | ArrayBuffer | Buffer[],
+      client: StoredTrustedClient,
+    ): Promise<void> => {
+      let message: unknown;
+      try {
+        message = JSON.parse(String(raw));
+      } catch {
+        ws.send(JSON.stringify({ type: 'error', code: 'invalid-message' }));
+        return;
+      }
+      if (!isSubmitMessage(message)) {
+        ws.send(JSON.stringify({ type: 'error', code: 'invalid-message' }));
+        return;
+      }
+      if (!options.submit) {
+        ws.send(
+          JSON.stringify({
+            type: 'submitResult',
+            requestId: message.requestId,
+            ok: false,
+            reason: 'bridge-unavailable',
+          }),
+        );
+        return;
+      }
+      try {
+        const result = await options.submit(client, message.payload);
+        ws.send(
+          JSON.stringify({
+            type: 'submitResult',
+            requestId: message.requestId,
+            ok: true,
+            result,
+          }),
+        );
+      } catch (error) {
+        const bridgeError = isBridgeError(error) ? error : null;
+        ws.send(
+          JSON.stringify({
+            type: 'submitResult',
+            requestId: message.requestId,
+            ok: false,
+            reason: bridgeError?.reason ?? 'protocol',
+            status: bridgeError?.statusCode ?? 400,
+            message: bridgeError?.message ?? '提交失败',
+          }),
+        );
+      }
+    };
+
     ws.on('message', (raw) => {
-      if (clientId) {
+      if (authedClient) {
+        void handleAuthenticatedMessage(raw, authedClient);
         return;
       }
       let message: unknown;
@@ -165,6 +261,7 @@ export const attachBridgeWebSocket = (
         return;
       }
       clientId = client.id;
+      authedClient = client;
       clearTimeout(authTimer);
       registry.add(client.id, ws);
       void store.touch(client.id).catch(() => undefined);

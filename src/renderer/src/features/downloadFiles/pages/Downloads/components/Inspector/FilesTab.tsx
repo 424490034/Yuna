@@ -225,8 +225,8 @@ export const FilesTab: React.FC<FilesTabProps> = ({
       <Footer>
         <Summary>
           {t("Selected")} {selectedCount} / {files.length} {t("files · currently filtered")}{' '}
-          {visibleFiles.length} {t("items ·")} {formatBytes(totalSize)}{t("(filtered")}{' '}
-          {formatBytes(visibleSize)})
+          {visibleFiles.length} {t("items ·")} {formatBytes(totalSize)}{' '}
+          {t("(filtered {0})", { "0": formatBytes(visibleSize) })}
         </Summary>
         {!readOnly ? (
           <>

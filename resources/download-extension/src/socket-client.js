@@ -14,6 +14,20 @@
     var reconnectDelay = constants.reconnectBaseMs || 2000;
     var manualClose = false;
     var connected = false;
+    var pending = new Map();
+    var sequence = 0;
+
+    /**
+     * 拒绝所有等待中的提交
+     * @param {string} reason 原因
+     */
+    function rejectPending(reason) {
+      pending.forEach(function (entry) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason || 'ws-unavailable'));
+      });
+      pending.clear();
+    }
 
     /**
      * 清理重连定时器
@@ -84,6 +98,7 @@
         }
         if (message.type === 'authError') {
           connected = false;
+          rejectPending(message.reason || 'invalid-token');
           if (options.onAuthError) {
             options.onAuthError(message.reason || 'invalid-token');
           }
@@ -92,15 +107,34 @@
         }
         if (message.type === 'revoked') {
           connected = false;
+          rejectPending('token-revoked');
           if (options.onRevoked) {
             options.onRevoked();
           }
           socket.close();
+          return;
+        }
+        if (message.type === 'submitResult') {
+          var entry = pending.get(message.requestId);
+          if (!entry) {
+            return;
+          }
+          pending.delete(message.requestId);
+          clearTimeout(entry.timer);
+          if (message.ok) {
+            entry.resolve(message.result || {});
+            return;
+          }
+          var error = new Error(message.message || message.reason || '提交失败');
+          error.reason = message.reason || 'protocol';
+          error.status = message.status;
+          entry.reject(error);
         }
       };
       socket.onclose = function () {
         connected = false;
         socket = null;
+        rejectPending('ws-unavailable');
         if (!manualClose) {
           void scheduleReconnect();
         }
@@ -123,6 +157,7 @@
       manualClose = true;
       connected = false;
       clearReconnect();
+      rejectPending('ws-unavailable');
       if (socket) {
         try {
           socket.close();
@@ -140,10 +175,43 @@
       manualClose = false;
     }
 
+    /**
+     * 通过 WebSocket 提交下载
+     * @param {object} payload 下载内容
+     * @returns {Promise<object>} 提交结果
+     */
+    function submit(payload) {
+      if (!connected || !socket) {
+        var unavailable = new Error('ws-unavailable');
+        unavailable.reason = 'ws-unavailable';
+        return Promise.reject(unavailable);
+      }
+      var requestId = 'ws-submit-' + String(sequence += 1);
+      return new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+          pending.delete(requestId);
+          reject(new Error('ws-timeout'));
+        }, constants.nativeSubmitTimeoutMs || 15000);
+        pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+        try {
+          socket.send(JSON.stringify({
+            type: 'submit',
+            requestId: requestId,
+            payload: payload,
+          }));
+        } catch (error) {
+          clearTimeout(timer);
+          pending.delete(requestId);
+          reject(error);
+        }
+      });
+    }
+
     return {
       connect: connect,
       disconnect: disconnect,
       reset: reset,
+      submit: submit,
       isConnected: function () {
         return connected;
       },

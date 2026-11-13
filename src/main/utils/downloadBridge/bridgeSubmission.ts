@@ -1,9 +1,14 @@
 import { SUBMIT_IDEMPOTENCY_TTL_MS } from './constants';
 import type { DownloadSubmitter } from './downloadSubmit';
 import { readString } from './httpHelpers';
+import { normalizeMediaInfo } from './mediaPolicy';
+import { createMediaRateLimiter } from './mediaRateLimit';
 import { redactUrlForLog } from './security';
 import type { TrustedClientStore } from './tokenStore';
-import type { DownloadSubmitResult, StoredTrustedClient } from './types';
+import type {
+  DownloadSubmitResult,
+  StoredTrustedClient,
+} from './types';
 
 /** 幂等缓存项 */
 interface SubmitCacheEntry {
@@ -48,6 +53,7 @@ export const createBridgeSubmissionService = (
   const { submitter, store } = options;
   const now = options.now ?? Date.now;
   const cache = new Map<string, SubmitCacheEntry>();
+  const mediaLimiter = createMediaRateLimiter({ now });
 
   /**
    * 清理过期幂等缓存
@@ -77,30 +83,45 @@ export const createBridgeSubmissionService = (
         }
       }
       const url = typeof payload.url === 'string' ? payload.url : '';
+      const media = normalizeMediaInfo(payload.media);
+      const headers =
+        payload.headers &&
+        typeof payload.headers === 'object' &&
+        !Array.isArray(payload.headers)
+          ? (payload.headers as Record<string, string>)
+          : undefined;
       console.info('[DownloadBridge] 提交下载', {
         clientId: client.id,
         browser: client.browser,
         scheme: redactUrlForLog(url),
         hasCookies: Array.isArray(payload.cookies),
+        mediaKind: media?.kind,
       });
-      const result = await submitter.submit({
-        url,
-        filename: readString(payload, 'filename'),
-        referrer: readString(payload, 'referrer'),
-        userAgent: readString(payload, 'userAgent'),
-        cookies: Array.isArray(payload.cookies)
-          ? (payload.cookies as Array<{ name: string; value: string }>)
-          : undefined,
-        submitId: submitId || undefined,
-      });
-      if (cacheKey) {
-        cache.set(cacheKey, {
-          result,
-          expiresAt: now() + SUBMIT_IDEMPOTENCY_TTL_MS,
+      const releaseMedia = media ? mediaLimiter.begin(client.id) : null;
+      try {
+        const result = await submitter.submit({
+          url,
+          filename: readString(payload, 'filename'),
+          referrer: readString(payload, 'referrer'),
+          userAgent: readString(payload, 'userAgent'),
+          cookies: Array.isArray(payload.cookies)
+            ? (payload.cookies as Array<{ name: string; value: string }>)
+            : undefined,
+          headers,
+          media,
+          submitId: submitId || undefined,
         });
+        if (cacheKey) {
+          cache.set(cacheKey, {
+            result,
+            expiresAt: now() + SUBMIT_IDEMPOTENCY_TTL_MS,
+          });
+        }
+        void store.touch(client.id).catch(() => undefined);
+        return result;
+      } finally {
+        releaseMedia?.();
       }
-      void store.touch(client.id).catch(() => undefined);
-      return result;
     },
   };
 };
