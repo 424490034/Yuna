@@ -17,9 +17,11 @@ describe('resolveThinkingLoopGuardLevel 模型档位', () => {
     expect(resolveThinkingLoopGuardLevel({ providerKey: 'xai', modelId: 'grok-4' })).toBe('semantic');
   });
 
-  it('未登记模型回落 exact 档（仅精确环）', () => {
-    expect(resolveThinkingLoopGuardLevel({ providerKey: 'openai', modelId: 'gpt-5' })).toBe('exact');
-    expect(resolveThinkingLoopGuardLevel({})).toBe('exact');
+  it('未登记模型回落 semantic 档（保持旧语义检测面）', () => {
+    expect(resolveThinkingLoopGuardLevel({ providerKey: 'openai', modelId: 'gpt-5' })).toBe('semantic');
+    expect(resolveThinkingLoopGuardLevel({ providerKey: 'qwen' })).toBe('semantic');
+    expect(resolveThinkingLoopGuardLevel({ providerKey: 'glm' })).toBe('semantic');
+    expect(resolveThinkingLoopGuardLevel({})).toBe('semantic');
   });
 });
 

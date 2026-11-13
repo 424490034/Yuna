@@ -7,7 +7,6 @@ import {
 } from './retryAfterCore';
 import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
 import { classifyUsageLimitKind } from './usageLimitKindCore';
-import { isUsageLimitOutcome } from './llmErrorClassifyCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
 import {
@@ -592,9 +591,15 @@ function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
   );
 }
 
+/** 拼接分类文本（消息 + RPC details 信封），与 buildClassifiedErrorCore 同口径 */
+function buildClassifyText(error: unknown, message: string | undefined): string | undefined {
+  const rpcEnvelope = buildRpcEnvelopeText(error);
+  return rpcEnvelope ? `${message ?? ''}\n${rpcEnvelope}` : message;
+}
+
 /**
  * 分类入口：先按状态码/文案分类，再用服务端 x-should-retry 显式裁决覆盖重试标记。
- * 额度上限保持不可重试（头不得让计费墙重放）。
+ * 额度上限与认证失败保持不可重试（头不得让计费墙重放，也不得把认证失败置为可重试）。
  */
 function buildClassifiedError(error: unknown): AiRuntimeError {
   const classified = buildClassifiedErrorCore(error);
@@ -607,7 +612,14 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return classified;
   }
   const statusCode = extractStatusCode(error);
-  if (!isUsageLimitOutcome(statusCode, extractErrorBodyText(error))) {
+  // info 复核与分类同源：账单专属文案也按额度墙处理，RPC details 信封一并参与
+  const usageLimitKind = classifyUsageLimitKind(
+    statusCode,
+    buildClassifyText(error, extractErrorBodyText(error)),
+  );
+  const authFailure =
+    statusCode === 401 || statusCode === 403 || classified.code === 'AIRUNTIME_UNAUTHORIZED';
+  if (!usageLimitKind && !authFailure) {
     classified.retryable = true;
   }
   return classified;

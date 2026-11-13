@@ -8,6 +8,8 @@ import type { StreamTextResult, ToolSet } from 'ai';
 import type { EdgeChatSseEvent } from '../../agents/edge/types';
 import { AiRuntimeError } from '../types';
 import { adaptChatStream as adapt } from '../chatStreamAdapter';
+import { rebuildErrorFromStreamEvent } from '../inBandStreamErrorCore';
+import { decideTransportRetry } from '../llmErrorClassifyCore';
 
 // info 可中止 sleep（真实定时器，短窗口 + 充裕裕量防抖）
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -160,6 +162,53 @@ describe('adaptChatStream（in-band 错误帧透传）', () => {
       code: 'AIRUNTIME_SERVER_ERROR',
       statusCode: 503,
       retryable: true,
+    });
+  });
+
+  it('流内错误帧的结构化字段随事件透传（errorCode / errorStatus / rpcDetails / headers）', async () => {
+    const plainError = new Error('quota exceeded');
+    Object.assign(plainError, {
+      statusCode: 429,
+      errorCode: 'insufficient_quota',
+      errorStatus: 'RESOURCE_EXHAUSTED',
+      rpcDetails: [
+        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'QUOTA_EXHAUSTED' },
+      ],
+      headers: new Headers({ 'x-should-retry': 'true' }),
+    });
+    const events = await collect(
+      [{ part: { type: 'error', error: plainError }, delayMs: 0 }],
+      { idleTimeoutMs: 0, firstItemTimeoutMs: 0, terminalGraceMs: 0 },
+    );
+    const errorEvent = events[0] as Extract<EdgeChatSseEvent, { type: 'error' }>;
+    expect(errorEvent).toMatchObject({
+      type: 'error',
+      code: 'PROVIDER_ERROR',
+      errorCode: 'insufficient_quota',
+      errorStatus: 'RESOURCE_EXHAUSTED',
+    });
+    expect(errorEvent.rpcDetails).toHaveLength(1);
+    expect(errorEvent.headers?.get('x-should-retry')).toBe('true');
+    // info 重建后的错误进入统一裁决：RPC details 判额度墙，x-should-retry true 不得覆盖
+    expect(decideTransportRetry(rebuildErrorFromStreamEvent(errorEvent), 0)).toMatchObject({
+      retryable: false,
+      reason: 'QUOTA_EXHAUSTED',
+    });
+  });
+
+  it('流内错误帧的 x-should-retry false 参与统一重试裁决', async () => {
+    const plainError = new Error('upstream down');
+    Object.assign(plainError, {
+      statusCode: 503,
+      headers: new Headers({ 'x-should-retry': 'false' }),
+    });
+    const events = await collect(
+      [{ part: { type: 'error', error: plainError }, delayMs: 0 }],
+      { idleTimeoutMs: 0, firstItemTimeoutMs: 0, terminalGraceMs: 0 },
+    );
+    const errorEvent = events[0] as Extract<EdgeChatSseEvent, { type: 'error' }>;
+    expect(decideTransportRetry(rebuildErrorFromStreamEvent(errorEvent), 0)).toMatchObject({
+      retryable: false,
     });
   });
 });

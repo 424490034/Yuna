@@ -3,7 +3,7 @@
  *
  * - off：关闭护栏，适合正常推理中合法重复结构较多的模型（Claude 系）；
  * - semantic：精确后缀环 + 近重复段落 + 词表停滞，适合易退化推理的模型；
- * - exact：仅精确后缀环，作为未登记模型的保守默认。
+ * - exact：仅精确后缀环，仅供显式需要收窄检测面的场景。
  */
 
 /** 思考环护栏档位 */
@@ -24,7 +24,8 @@ const GUARD_SEMANTIC_PATTERN = /deepseek|gemini|grok|xai/i;
 
 /**
  * 按 provider/模型标识解析护栏档位：
- * Claude 系关闭，DeepSeek/Gemini/Grok 系启用语义档，其余仅精确环。
+ * Claude 系关闭；未登记 provider 默认保持语义档（近重复段/词表停滞检测不关闭），
+ * 已登记易退化模型同样走语义档。
  */
 export function resolveThinkingLoopGuardLevel(
   context: ThinkingLoopGuardContext,
@@ -36,5 +37,6 @@ export function resolveThinkingLoopGuardLevel(
   if (GUARD_SEMANTIC_PATTERN.test(identity)) {
     return 'semantic';
   }
-  return 'exact';
+  // info 未登记 provider 保持旧 semantic 档，避免主链路漏杀近重复思考环
+  return 'semantic';
 }

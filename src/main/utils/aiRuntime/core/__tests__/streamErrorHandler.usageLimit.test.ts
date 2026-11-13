@@ -31,4 +31,25 @@ describe('describeStreamError 额度上限文案二分', () => {
     expect(desc.retryable).toBe(true);
     expect(desc.message).toContain('过于频繁');
   });
+
+  it('账单专属文案 + x-should-retry true 仍不可重试（不被头覆盖）', () => {
+    for (const message of [
+      'prepaid balance is used up',
+      'monthly spend limit reached',
+      'usage credits are required',
+    ]) {
+      const error = errWithStatus(429, message);
+      (error as Error & { headers?: Headers }).headers = new Headers({ 'x-should-retry': 'true' });
+      const desc = describeStreamError(error);
+      expect(desc.retryable).toBe(false);
+      expect(desc.message).toContain('充值');
+    }
+  });
+
+  it('认证错误 + x-should-retry true 仍不可重试（头不得覆盖 auth）', () => {
+    const error = errWithStatus(401, 'Unauthorized');
+    (error as Error & { headers?: Headers }).headers = new Headers({ 'x-should-retry': 'true' });
+    const desc = describeStreamError(error);
+    expect(desc.retryable).toBe(false);
+  });
 });

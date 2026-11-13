@@ -539,6 +539,13 @@ export async function* adaptChatStream(
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
         // info 上游原始错误详情（与日志同源），供事件透传到界面展开
         const detail = err instanceof AiRuntimeError ? err.detail : undefined;
+        // info 流内错误帧的结构化字段：供下游重试门重建统一分类（RPC details / x-should-retry）
+        const providerErrorCode =
+          typeof errRecord?.errorCode === 'string' ? errRecord.errorCode : undefined;
+        const errorStatus =
+          typeof errRecord?.errorStatus === 'string' ? errRecord.errorStatus : undefined;
+        const rpcDetails = Array.isArray(errRecord?.rpcDetails) ? errRecord.rpcDetails : undefined;
+        const headers = errRecord?.headers instanceof Headers ? errRecord.headers : undefined;
         yield {
           type: 'error',
           message: msg,
@@ -547,6 +554,10 @@ export async function* adaptChatStream(
           retryable,
           retryAfterMs,
           detail,
+          ...(providerErrorCode ? { errorCode: providerErrorCode } : {}),
+          ...(errorStatus ? { errorStatus } : {}),
+          ...(rpcDetails ? { rpcDetails } : {}),
+          ...(headers ? { headers } : {}),
         };
         return;
       }

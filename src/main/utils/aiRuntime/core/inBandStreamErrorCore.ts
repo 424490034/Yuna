@@ -101,6 +101,49 @@ export function buildInBandStreamError(payload: unknown, options?: InBandErrorOp
   return error;
 }
 
+/** 流错误事件携带的结构化字段（供重试门重建统一分类错误） */
+export interface StreamErrorEventFields {
+  // info 展示消息
+  message: string;
+  // info HTTP 状态码
+  statusCode?: number;
+  // info provider 原始错误码（如 insufficient_quota）
+  errorCode?: string;
+  // info Google RPC 状态名（如 RESOURCE_EXHAUSTED）
+  errorStatus?: string;
+  // info Google RPC 详情数组（结构化配额细分）
+  rpcDetails?: unknown[];
+  // info 上游响应头（x-should-retry / retry-after-*）
+  headers?: Headers;
+}
+
+/**
+ * 由流错误事件字段重建错误对象：
+ * 保留状态码、错误码、RPC 状态/详情与响应头，供 describeStreamError 与重试裁决统一消费。
+ */
+export function rebuildErrorFromStreamEvent(fields: StreamErrorEventFields): Error {
+  const error = new Error(fields.message);
+  const carrier = error as unknown as Record<string, unknown>;
+  if (fields.statusCode !== undefined) {
+    // info 同时写入 status/statusCode，兼容两套既有的状态码读取口径
+    carrier.statusCode = fields.statusCode;
+    carrier.status = fields.statusCode;
+  }
+  if (fields.errorCode) {
+    carrier.errorCode = fields.errorCode;
+  }
+  if (fields.errorStatus) {
+    carrier.errorStatus = fields.errorStatus;
+  }
+  if (fields.rpcDetails) {
+    carrier.rpcDetails = fields.rpcDetails;
+  }
+  if (fields.headers) {
+    carrier.headers = fields.headers;
+  }
+  return error;
+}
+
 /**
  * 把错误对象上挂载的结构化细节重建成 Google RPC 错误信封文本。
  * 结构化细分核心按 JSON 文本解析，拼在消息后参与分类而不影响界面展示。

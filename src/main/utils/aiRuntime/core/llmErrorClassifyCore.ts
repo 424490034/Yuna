@@ -53,6 +53,36 @@ const SUBSCRIPTION_CAP_PATTERN =
 const TRANSIENT_INTERVAL_RATE_LIMIT_PATTERN = /\bper\s+(?:second|minute)\b/i;
 /** 消费上限文案（spend limit/cap，注意排除 spending capacity 节流义） */
 const SPEND_LIMIT_PATTERN = /spend(?:ing)?[\s_-]?(?:limit|cap)\b/i;
+/** 余额/信用/充值类账单语义（充值或更换账号可解，非时钟窗口） */
+const OUT_OF_CREDIT_PATTERN = /\bout of credit|\badd (?:more )?credit|\btop ?up\b/i;
+const INSUFFICIENT_BALANCE_PATTERN = /insufficient.?balance/i;
+/** 订阅权益墙（该账号无法服务该模型） */
+const CREDITS_REQUIRED_PATTERN = /\busage credits are required\b|\bcredits_required\b/i;
+const PREPAID_BALANCE_PATTERN =
+  /\busage_pricing_required\b|\bprepaid balance\b[^\n]{0,40}\b(?:used up|exhausted|depleted)\b/i;
+/** 402 账单语义（付款要求/账户停用/余额不足） */
+const STATUS_402_BILLING_PATTERN =
+  /\b(?:payment(?:\s+is)?[-_.\s]*required|deactivated_workspace|insufficient.?(?:balance|account.?funds))\b/i;
+/** 文档锚点标注的每分钟 token 节流：虽有计费措辞，仍属瞬态 */
+const DASHSCOPE_TOKEN_LIMIT_DOC_PATTERN = /error-code[^()\s]*#token-limit/i;
+const DASHSCOPE_TOKEN_LIMIT_MESSAGE_PATTERN =
+  /\byou exceeded your current quota, please check your plan and billing details\b/i;
+
+/** 判定文案是否命中账单类上限（余额/信用/预付费/订阅权益/消费上限） */
+export function isBillingCapText(message: string | undefined): boolean {
+  if (!message) {
+    return false;
+  }
+  return (
+    OUT_OF_CREDIT_PATTERN.test(message) ||
+    INSUFFICIENT_BALANCE_PATTERN.test(message) ||
+    CREDITS_EXHAUSTED_PATTERN.test(message) ||
+    CREDITS_REQUIRED_PATTERN.test(message) ||
+    PREPAID_BALANCE_PATTERN.test(message) ||
+    SPEND_LIMIT_PATTERN.test(message) ||
+    /\binsufficient_quota\b/i.test(message)
+  );
+}
 /** TPM/RPM 滚动窗口节流（分钟窗口自愈，不属额度耗尽） */
 const TPM_RPM_THROTTLE_PATTERN =
   /\b(?:tpm|rpm)\b[^\n]{0,40}\b(?:exhaust\w*|exceed\w*|limit\w*|throttl\w*|reach\w*)\b|\b(?:exhaust\w*|exceed\w*|limit\w*|throttl\w*|reach\w*)\b[^\n]{0,40}\b(?:tpm|rpm)\b/i;
@@ -203,7 +233,8 @@ export function isUsageLimitOutcome(status: number | undefined, message: string 
     if (reason === 'CONCURRENT_LIMIT' && status !== 402) {
       return false;
     }
-    if (reason === 'QUOTA_EXHAUSTED') {
+    // info 账单专属文案（余额/预付费/消费上限）即使未被通用额度正则命中，也应快速失败
+    if (reason === 'QUOTA_EXHAUSTED' || isBillingCapText(message)) {
       return true;
     }
   }
@@ -218,6 +249,49 @@ export function isUsageLimitOutcome(status: number | undefined, message: string 
     return true;
   }
   return parseRateLimitReason(message) === 'QUOTA_EXHAUSTED';
+}
+
+/** 额度上限类型（billing=充值可解，window=等待窗口重置） */
+export type UsageLimitKind = 'billing' | 'window';
+
+// info 判定 DashScope 类每分钟 token 节流（虽有计费措辞仍属瞬态）
+function isPerMinuteTokenThrottle(message: string): boolean {
+  return (
+    DASHSCOPE_TOKEN_LIMIT_DOC_PATTERN.test(message) &&
+    DASHSCOPE_TOKEN_LIMIT_MESSAGE_PATTERN.test(message)
+  );
+}
+
+/** 判定额度上限是否为账单类（余额/信用/消费上限），而非时钟窗口 */
+export function isBillingCapUsageLimit(
+  status: number | undefined,
+  message: string | undefined,
+): boolean {
+  if (message === undefined) return false;
+  // info 并发上限在非 402 状态属可重试节流
+  if (parseRateLimitReason(message) === 'CONCURRENT_LIMIT' && status !== 402) return false;
+  if (isPerMinuteTokenThrottle(message)) return false;
+  if (status === 402) {
+    if (isOpaqueStatusBody(message)) return true;
+    if (STATUS_402_BILLING_PATTERN.test(message)) return true;
+    const reason = parseRateLimitReason(message);
+    return reason === 'QUOTA_EXHAUSTED' || reason === 'CONCURRENT_LIMIT';
+  }
+  return isBillingCapText(message);
+}
+
+/**
+ * 分类额度上限：非额度语义返回 undefined；账单类 billing，其余 window。
+ */
+export function classifyUsageLimitKind(
+  status: number | undefined,
+  message: string | undefined,
+): UsageLimitKind | undefined {
+  // info 账单措辞（余额/预付费/消费上限）即使未被通用额度文案命中，也属充值可解的账单上限
+  if (isBillingCapUsageLimit(status, message)) {
+    return 'billing';
+  }
+  return isUsageLimitOutcome(status, message) ? 'window' : undefined;
 }
 
 /** 从错误对象提取 HTTP 状态码（兼容 status/statusCode 两种字段） */
@@ -275,11 +349,15 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
   const rpcEnvelope = buildRpcEnvelopeText(e);
   const classifyText = rpcEnvelope ? `${message}\n${rpcEnvelope}` : message;
 
-  if (isUsageLimitOutcome(status, classifyText)) {
+  // info 额度墙与认证墙优先于 x-should-retry：头不得让计费墙重放，也不得把认证失败置为可重试
+  if (classifyUsageLimitKind(status, classifyText) !== undefined) {
     return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };
   }
+  if (AUTH_ERROR_PATTERN.test(message) || status === 401 || status === 403) {
+    return { retryable: false, delayMs: 0, reason: 'auth' };
+  }
 
-  // info 服务端显式 x-should-retry 压过状态码与文案启发式（额度上限已先行处理）
+  // info 服务端显式 x-should-retry 压过其余状态码与文案启发式
   const shouldRetryVerdict = getShouldRetryFromError(e);
   if (shouldRetryVerdict !== undefined) {
     return {
@@ -289,10 +367,6 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
         : 0,
       reason: 'transport',
     };
-  }
-
-  if (AUTH_ERROR_PATTERN.test(message) || status === 401 || status === 403) {
-    return { retryable: false, delayMs: 0, reason: 'auth' };
   }
 
   // info 传输类连接错误沿用指数退避（有界抖动），与既有行为保持一致；
