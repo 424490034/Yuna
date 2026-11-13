@@ -91,10 +91,20 @@ export function resolveCfgSegments(segments: readonly string[]): CfgResolvedSegm
   return { path, leaf, members };
 }
 
-// info 单条渲染选项（value 用于命令值解析后的展示值）
+// info 项目层/路径作用域覆盖值（高于全局层时用于单条渲染）
+export interface CfgEffectiveValue {
+  // info 生效值
+  readonly value: unknown;
+  // info 来源标签
+  readonly label: string;
+}
+
+// info 单条渲染选项（value 用于命令值解析后的展示值，label 用于作用域来源标签）
 export interface RenderCfgLeafOptions {
   // info 已解析的展示值（缺省读当前生效值）
   value?: unknown;
+  // info 来源标签（缺省取会话配置来源）
+  label?: string;
 }
 
 // info 渲染单条设置（value/type/default/source/values/description）
@@ -104,11 +114,12 @@ export function renderCfgLeaf(
   options: RenderCfgLeafOptions = {},
 ): string {
   const value = Object.prototype.hasOwnProperty.call(options, 'value') ? options.value : settings.get(handle);
+  const sourceLabel = options.label ?? PROVENANCE_LABELS[settings.provenance(handle)];
   const lines = [
     `${handle.id}: ${formatSettingValue(handle, value)}`,
     `type: ${handle.type}`,
     `default: ${formatSettingValue(handle, handle.default)}`,
-    `source: ${PROVENANCE_LABELS[settings.provenance(handle)]}`,
+    `source: ${sourceLabel}`,
   ];
   if (handle.type === 'enum' && handle.enumValues.length > 0) {
     lines.push(`values: [${handle.enumValues.join(', ')}]`);
