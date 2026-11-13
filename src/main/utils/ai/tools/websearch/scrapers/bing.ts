@@ -4,7 +4,8 @@
  */
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
 import { wrapProviderFailure } from '../providers/types';
-import { decodeHtmlText, getText } from '../providers/http';
+import { decodeHtmlText } from '../providers/http';
+import { fetchSearchPage } from './searchPageFetch';
 import {
   extractClass,
   extractHref,
@@ -130,7 +131,7 @@ export class BingProvider implements SearchProvider {
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
       const requestUrl = `${BING_SEARCH_URL}?q=${encodeURIComponent(parsed.query)}`;
-      const html = await getText(requestUrl, {
+      const html = await fetchSearchPage(requestUrl, {
         headers: {
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
           Referer: 'https://www.bing.com/',

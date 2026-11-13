@@ -10,6 +10,7 @@ export const GOOGLE_QUERY_SYNTAX: QuerySyntax = {
   negation: true,
   or: true,
   site: true,
+  filetype: true,
   dateRange: true,
 };
 
@@ -55,6 +56,13 @@ export function formatQuery(query: StructuredQuery, syntax: QuerySyntax = {}): s
     else parts.push(...query.sites.map((s) => `site:${s}`));
     parts.push(...query.excludedSites.map((s) => `-site:${s}`));
   }
+  if (syntax.filetype) {
+    const filetypes = query.filetypes ?? [];
+    const excludedFiletypes = query.excludedFiletypes ?? [];
+    if (filetypes.length > 1 && syntax.or) parts.push(`(${filetypes.map((ext) => `filetype:${ext}`).join(' OR ')})`);
+    else parts.push(...filetypes.map((ext) => `filetype:${ext}`));
+    parts.push(...excludedFiletypes.map((ext) => `-filetype:${ext}`));
+  }
   if (syntax.dateRange) {
     if (query.after) parts.push(`after:${query.after}`);
     if (query.before) parts.push(`before:${query.before}`);
@@ -62,7 +70,9 @@ export function formatQuery(query: StructuredQuery, syntax: QuerySyntax = {}): s
   let result = parts.join(' ').trim();
   // 仅含操作符且方言未启用时：约束值降级为关键词
   if (!result) {
-    result = [...query.sites, ...query.excludedSites].join(' ').trim();
+    result = [...query.sites, ...query.excludedSites, ...(query.filetypes ?? []), ...(query.excludedFiletypes ?? [])]
+      .join(' ')
+      .trim();
   }
   return result || query.raw.trim();
 }

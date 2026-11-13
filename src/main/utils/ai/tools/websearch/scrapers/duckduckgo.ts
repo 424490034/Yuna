@@ -4,7 +4,8 @@
  */
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
 import { wrapProviderFailure } from '../providers/types';
-import { decodeHtmlText, getText } from '../providers/http';
+import { decodeHtmlText } from '../providers/http';
+import { fetchSearchPage } from './searchPageFetch';
 import { extractClass, extractHref, resolveAbsoluteUrl, toScrapedResult, type ScrapedResult } from './parse';
 
 // DuckDuckGo 无 JS HTML 搜索入口
@@ -78,7 +79,7 @@ export class DuckDuckGoProvider implements SearchProvider {
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
       const requestUrl = `${DDG_HTML_URL}?q=${encodeURIComponent(parsed.query)}`;
-      const html = await getText(requestUrl, {
+      const html = await fetchSearchPage(requestUrl, {
         headers: { Referer: 'https://html.duckduckgo.com/' },
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,

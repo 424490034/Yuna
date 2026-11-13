@@ -25,6 +25,7 @@ import {
 import { fetchWithSsrFGuard, SsrFBlockedError } from '../utils/fetchGuard';
 import { wrapExternalContent, wrapWebContent } from '../utils/externalContent';
 import { retryAsync, createCircuitBreaker } from '../../../infra';
+import { resolveFeedContent } from './feedFetch';
 
 // Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
 function normalizeSecretInput(value: unknown): string {
@@ -719,7 +720,22 @@ async function runWebFetch(
     let title: string | undefined;
     let extractor = 'raw';
     let text = body;
-    if (contentType.includes('text/markdown')) {
+    // 订阅源识别：直接响应为 RSS/Atom，或页面声明了 alternate 订阅链接
+    const feedCandidate =
+      /html|xml|rss|atom/i.test(contentType) || body.slice(0, 256).trimStart().startsWith('<');
+    const feed = feedCandidate
+      ? await resolveFeedContent({
+          html: body,
+          url: finalUrl,
+          contentType,
+          timeoutSeconds: params.timeoutSeconds,
+        })
+      : null;
+    if (feed) {
+      text = params.extractMode === 'text' ? markdownToText(feed.text) : feed.text;
+      title = feed.title;
+      extractor = 'feed';
+    } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';
       if (params.extractMode === 'text') {
