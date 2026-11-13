@@ -4361,6 +4361,7 @@ export const messagesZhCN: Record<string, string> = {
 
   // team plan review
   'team.plan.aria': '团队方案评审',
+  'team.workflow.closePanel': '关闭专家面板，返回编辑器',
   'team.plan.label': '等待确认方案',
   'team.plan.preflightOk': '评审专家：需求清晰',
   'team.plan.preflightNeedsClarification': '评审专家：需澄清',

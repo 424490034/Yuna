@@ -4467,6 +4467,7 @@ export const messagesEn: Record<string, string> = {
 
   // team plan review
   'team.plan.aria': 'Team plan review',
+  'team.workflow.closePanel': 'Close expert panel and return to editor',
   'team.plan.label': 'Awaiting plan approval',
   'team.plan.preflightOk': 'Reviewer: requirement clear',
   'team.plan.preflightNeedsClarification': 'Reviewer: needs clarification',

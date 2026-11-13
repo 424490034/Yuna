@@ -1,5 +1,6 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
+import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { TFunction } from '../i18n';
 
 export type AgentRightSidebarView =
@@ -16,6 +17,8 @@ export type UseTeamSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	currentId: string | null;
 	layoutMode: ShellLayoutMode;
+	/** 当前输入模式（editor 布局下非 team 模式点击历史专家卡时打开团队抽屉） */
+	composerMode: ComposerMode;
 	setSelectedTask: (threadId: string, taskId: string) => void;
 	markTeamPlanProposalDecided: (
 		threadId: string,
@@ -52,6 +55,7 @@ export function useTeamSessionActions(
 		shell,
 		currentId,
 		layoutMode,
+		composerMode,
 		setSelectedTask,
 		markTeamPlanProposalDecided,
 		syncTeamSessionSnapshot,
@@ -68,11 +72,13 @@ export function useTeamSessionActions(
 			}
 			setSelectedTask(currentId, taskId);
 			setAgentRightSidebarView('team');
-			if (layoutMode === 'agent') {
+			// info editor 布局下 team 模式由中央面板承载详情；其他模式（如 agent 历史）
+			// info 打开右侧团队抽屉，避免点击任务卡无可见反馈
+			if (layoutMode === 'agent' || composerMode !== 'team') {
 				setAgentRightSidebarOpen(true);
 			}
 		},
-		[currentId, setSelectedTask, layoutMode, setAgentRightSidebarView, setAgentRightSidebarOpen]
+		[currentId, setSelectedTask, layoutMode, composerMode, setAgentRightSidebarView, setAgentRightSidebarOpen]
 	);
 
 	// info 响应校验：not-pending（陈旧提案卡）时自愈刷新，返回是否需要提示用户重试

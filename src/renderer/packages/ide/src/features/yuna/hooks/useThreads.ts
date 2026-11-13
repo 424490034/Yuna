@@ -360,7 +360,12 @@ export function useThreads(
 			onLoad?: (
 				msgs: ChatMessage[],
 				threadId: string,
-				extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
+				extra?: {
+					teamSession?: unknown;
+					teamTurns?: unknown;
+					agentSession?: unknown;
+					codeCliAcpBinding?: unknown;
+				}
 			) => void,
 			opts?: LoadMessagesOptions,
 		) => {
@@ -375,6 +380,7 @@ export function useThreads(
 							ok: boolean;
 							messages?: ChatMessage[];
 							teamSession?: unknown;
+							teamTurns?: unknown;
 							agentSession?: unknown;
 							codeCliAcpBinding?: unknown;
 						};
@@ -436,7 +442,12 @@ export function useThreads(
 								}
 								return { messages: incoming, threadId: id };
 							});
-							onLoad?.(incoming, id, { teamSession: r.teamSession, agentSession: r.agentSession, codeCliAcpBinding: r.codeCliAcpBinding });
+							onLoad?.(incoming, id, {
+								teamSession: r.teamSession,
+								teamTurns: r.teamTurns,
+								agentSession: r.agentSession,
+								codeCliAcpBinding: r.codeCliAcpBinding,
+							});
 						});
 							// info IPC 与状态更新已完成：先释放并发去重登记，避免后续回读复用旧 Promise
 							// info 而在窗口不可见（rAF 不触发）时永远拿不到新消息

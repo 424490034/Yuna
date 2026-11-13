@@ -1068,7 +1068,10 @@ function AppMainWorkspaceInner() {
     clearPendingUserInput: clearTeamPendingUserInput,
     abortTeamSession,
     startTeamSession,
+    dismissTeamTaskPanel,
+    getTeamTurns,
     restoreTeamSession,
+    restoreTeamTurns,
     syncTeamSessionIfDrifted,
     markTeamPlanProposalDecided,
   } = useTeamSession();
@@ -3138,7 +3141,12 @@ function AppMainWorkspaceInner() {
     (
       msgs: ChatMessage[],
       threadId: string,
-      extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown },
+      extra?: {
+        teamSession?: unknown;
+        teamTurns?: unknown;
+        agentSession?: unknown;
+        codeCliAcpBinding?: unknown;
+      },
     ) => {
       // info T20：恢复本线程 ACP 绑定（发送分流数据源；无绑定时清除残留防止误分流）
       if (extra?.codeCliAcpBinding && typeof extra.codeCliAcpBinding === 'object') {
@@ -3163,6 +3171,13 @@ function AppMainWorkspaceInner() {
         restoreTeamSession(
           threadId,
           extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot,
+        );
+      }
+      // info 全部团队轮次快照：历史时间线按轮次锚定混排（跨 composerMode 保留）
+      if (Array.isArray(extra?.teamTurns)) {
+        restoreTeamTurns(
+          threadId,
+          extra.teamTurns as import('../hooks/useTeamSession').TeamSessionSnapshot[],
         );
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
@@ -3193,6 +3208,7 @@ function AppMainWorkspaceInner() {
     [
       restoreFileChangesState,
       restoreTeamSession,
+      restoreTeamTurns,
       restoreAgentSession,
       refreshRevertableSnapshots,
       setRevertNotice,
@@ -5565,6 +5581,11 @@ function AppMainWorkspaceInner() {
     () => getTeamSession(currentId),
     [getTeamSession, currentId],
   );
+  /** 当前会话全部团队轮次快照（历史时间线混排） */
+  const teamTurns = useMemo(
+    () => getTeamTurns(currentId),
+    [getTeamTurns, currentId],
+  );
   /** 当前会话的 Agent 会话状态 */
   const agentSession = useMemo(
     () => getAgentSession(currentId),
@@ -7199,6 +7220,7 @@ function AppMainWorkspaceInner() {
       shell,
       currentId,
       layoutMode,
+      composerMode,
       setSelectedTask,
       markTeamPlanProposalDecided,
       syncTeamSessionSnapshot,
@@ -7956,6 +7978,7 @@ function AppMainWorkspaceInner() {
     scheduleMessagesScrollToBottom,
     agentPlanSummaryCard,
     teamSession,
+    teamTurns,
     agentSession,
     onSelectAgentSession,
     onSelectTeamExpert: onSelectTeamTask,
@@ -8114,6 +8137,13 @@ function AppMainWorkspaceInner() {
   });
 
   // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
+  // 关闭中央专家面板：清空选中并抑制后续自动弹出，恢复编辑区操作
+  const handleCloseTeamWorkflowPanel = useCallback(() => {
+    if (currentId) {
+      dismissTeamTaskPanel(currentId);
+    }
+  }, [currentId, dismissTeamTaskPanel]);
+
   const editorSingletonOverlay = useMemo(() => {
     if (showEditorTeamWorkflowInCenter) {
       return (
@@ -8123,6 +8153,7 @@ function AppMainWorkspaceInner() {
             session={teamSession}
             selectedTaskId={teamSession?.selectedTaskId ?? null}
             onSelectTask={onSelectTeamTask}
+            onClose={handleCloseTeamWorkflowPanel}
             layout="editor-center"
             workspaceRoot={workspace}
             onOpenAgentFile={onAgentConversationOpenFile}
@@ -8198,6 +8229,7 @@ function AppMainWorkspaceInner() {
     t,
     teamSession,
     onSelectTeamTask,
+    handleCloseTeamWorkflowPanel,
     workspace,
     onAgentConversationOpenFile,
     revertedFiles,
