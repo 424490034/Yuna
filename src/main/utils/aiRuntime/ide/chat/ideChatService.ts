@@ -425,6 +425,8 @@ import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 import { createShellOutputSpillWriter } from './commandOutputSpill';
+// info 无工作区会话的内存产物存储（线程结束回收）
+import { inMemoryArtifactStore } from './inMemoryArtifactStore';
 // info 后台任务管道流记录器（proc://<id>/streams 读取；spawn 站点喂入字节）
 import { IdeJobStreamRecorder } from './asyncJobManagerCore';
 // info 命令通道 URL 文件系统（scheme:// 操作数改写 + out:// 回复槽投递）
@@ -8001,7 +8003,7 @@ export async function buildIdeToolSet(
             const stdoutBuf = new TailBuffer();
             const stderrBuf = new TailBuffer();
             // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
-            const spillWriter = createShellOutputSpillWriter(workspaceRoot);
+            const spillWriter = createShellOutputSpillWriter(workspaceRoot, threadId);
             let settled = false;
             const snapshotShellChanges = async (): Promise<void> => {
               // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
@@ -8032,8 +8034,11 @@ export async function buildIdeToolSet(
                 const spillResult = spillWriter?.finalize();
                 const artifactPath =
                   spillResult?.spilled === true ? spillResult.logRelPath : undefined;
+                // info 内存产物无文件路径：提示用 read 选择器回读，避免 grep 文件路径落空
                 const spillNotice = artifactPath
-                  ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
+                  ? spillResult?.inMemory === true
+                    ? `\n[full output kept in memory at ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); read it with selectors such as ${artifactPath}:1-3000]`
+                    : `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
                   : '';
                 resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
               });
@@ -17470,6 +17475,8 @@ export function onIdeThreadEnded(threadId: string): void {
   sessionTopToolNames.delete(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
   forgetThreadCompactionProgress(threadId);
+  // info 回收无工作区会话的内存产物（编号与条目一并失效）
+  inMemoryArtifactStore.clearSession(threadId);
   onThreadEnded(threadId);
   disposeConflictHistory(threadId);
 }
