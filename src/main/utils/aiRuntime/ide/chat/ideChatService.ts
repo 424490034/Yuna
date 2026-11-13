@@ -1219,6 +1219,8 @@ import {
   resolveTaskCreateAdvert,
   type TaskCreateToolInput,
 } from './taskCreateModelCore';
+// info TaskCreate 步骤图：DAG 校验/并发调度/失败传播（纯核心 + 运行期接线）
+import { runTaskSteps } from './taskStepsRuntime';
 // info TaskCreate 按任务隔离：归一/能力闸/批量继承（纯核心）
 import {
   judgeTaskIsolationRequest,
@@ -11335,6 +11337,71 @@ export async function buildIdeToolSet(
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
+          // info 步骤图模式：steps[] 与 prompt/tasks 互斥，逐步派发并按依赖调度
+          if (Array.isArray(input.steps) && input.steps.length > 0) {
+            if (input.prompt?.trim() || (Array.isArray(input.tasks) && input.tasks.length > 0)) {
+              return 'error: steps[] is exclusive with prompt/tasks[]';
+            }
+            const dispatchTool = set['TaskCreate'] as
+              | {
+                  execute?: (
+                    item: Record<string, unknown>,
+                    itemOptions: { toolCallId: string },
+                  ) => Promise<string>;
+                }
+              | undefined;
+            const dispatchExecute = dispatchTool?.execute;
+            if (typeof dispatchExecute !== 'function') {
+              return 'error: TaskCreate steps unavailable';
+            }
+            const abortSignal = (options as { abortSignal?: AbortSignal }).abortSignal;
+            return runTaskSteps({
+              steps: input.steps,
+              toolCallId: options.toolCallId,
+              ...(input.autoParallel !== undefined ? { autoParallel: input.autoParallel } : {}),
+              ...(abortSignal ? { signal: abortSignal } : {}),
+              deps: {
+                dispatch: async ({ step, toolCallId }) => {
+                  const text = await dispatchExecute(
+                    {
+                      prompt: step.prompt,
+                      ...(step.context ? { context: step.context } : {}),
+                      ...(step.subagentType ? { subagentType: step.subagentType } : {}),
+                      ...(step.model !== undefined ? { model: step.model } : {}),
+                      ...(step.isolated !== undefined ? { isolated: step.isolated } : {}),
+                      ...(input.fork_context !== undefined
+                        ? { fork_context: input.fork_context }
+                        : {}),
+                    },
+                    { toolCallId },
+                  );
+                  const taskId = /taskId=(ta-\d+)/.exec(text)?.[1];
+                  return { text, ...(taskId ? { taskId } : {}) };
+                },
+                waitForSettlement: (taskId, signal) =>
+                  subAgentRegistry.waitForSettlement(taskId, signal),
+                stop: (taskId) => {
+                  // info 优先复用 TaskStop 的完整停止语义（通知/持久化/审批解锁）
+                  const taskStop = set['TaskStop'] as
+                    | { execute?: (input: { taskId: string }) => Promise<string> }
+                    | undefined;
+                  if (typeof taskStop?.execute === 'function') {
+                    void taskStop.execute({ taskId });
+                    return;
+                  }
+                  const task = subAgentRegistry.get(taskId);
+                  if (!task) {
+                    return;
+                  }
+                  const runtime = task.runtime as
+                    | { controller?: AbortController }
+                    | undefined;
+                  runtime?.controller?.abort();
+                  subAgentRegistry.finish(taskId, 'stopped', '步骤已取消');
+                },
+              },
+            });
+          }
           // info 批量 tasks[]：逐项复用单任务派发路径并行执行，返回各自 taskId/错误
           if (Array.isArray(input.tasks) && input.tasks.length > 0) {
             const self = set['TaskCreate'] as
@@ -13064,7 +13131,9 @@ export async function buildIdeToolSet(
           `${taskCreateSingle.description}\n\n` +
           'Batch mode: pass tasks[] to dispatch multiple independent sub-agents in one call. ' +
           'The top-level context is prepended to every item; each item keeps its own prompt/subagentType. ' +
-          'Each task still returns its own taskId and runs in the background (max 8 per call).',
+          'Each task still returns its own taskId and runs in the background (max 8 per call).\n\n' +
+          'Steps mode: pass steps[] (with optional dependsOn) to run a task graph; pair it with autoParallel ' +
+          'to bound concurrency/timeouts and choose failurePolicy. Steps[] is exclusive with prompt/tasks[].',
         // info 按调用模型/按任务隔离：与单任务同源 schema，广告面按表面快照冻结
         inputSchema: buildTaskCreateInputSchema({
           advertiseModel: taskCreateAdvert.advertiseModel,
@@ -13129,6 +13198,13 @@ export async function buildIdeToolSet(
               });
             }
             return JSON.stringify({ ok: true, dispatched: results }, null, 2);
+          }
+          // info 步骤图模式：直接交给单任务执行体（其中完成 DAG 校验与调度）
+          if (Array.isArray(input.steps) && input.steps.length > 0) {
+            if (batch.length > 0 || input.prompt?.trim()) {
+              return 'error: steps[] is exclusive with prompt/tasks[]';
+            }
+            return singleExecute(input as unknown as Record<string, unknown>, options);
           }
           if (!input.prompt?.trim()) {
             return 'error: prompt is required in single mode; pass tasks[] for batch mode';
