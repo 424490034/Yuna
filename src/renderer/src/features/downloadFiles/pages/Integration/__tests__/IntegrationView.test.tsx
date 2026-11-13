@@ -49,6 +49,39 @@ const createProps = (
   onCancelRevoke: jest.fn(),
   onConfirmRevoke: jest.fn(),
   containerId: 'downloadFlatApp',
+  cliIntegration: {
+    cli: {
+      available: true,
+      version: '1.0.0',
+      scriptPath: 'C:\\Yuna\\resources\\download-cli\\bin\\yuna-download.js',
+      command:
+        'node "C:\\Yuna\\resources\\download-cli\\bin\\yuna-download.js" list',
+      builtinCommand:
+        'node "C:\\Yuna\\resources\\download-cli\\bin\\yuna-download.js" list',
+      globalCommandDetected: false,
+      nodeRequirement: '>=22',
+      endpointFile: 'C:\\Users\\me\\AppData\\Roaming\\Yuna\\aria2\\cli-endpoint.json',
+    },
+    protocols: {
+      platform: 'win32',
+      supported: true,
+      yuna: true,
+      magnet: false,
+      settingsTarget: 'ms-settings:defaultapps',
+    },
+    extension: {
+      directory: 'C:\\Yuna\\resources\\download-extension',
+      available: true,
+    },
+  },
+  cliIntegrationLoading: false,
+  cliIntegrationAction: null,
+  onRefreshCliIntegration: jest.fn(),
+  onCopyCliCommand: jest.fn(),
+  onOpenCliFolder: jest.fn(),
+  onCopyExtensionPath: jest.fn(),
+  onOpenExtensionFolder: jest.fn(),
+  onOpenProtocolSettings: jest.fn(),
   ...overrides,
 });
 
@@ -110,6 +143,36 @@ describe('IntegrationView', () => {
     expect(props.onApprove).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '拒绝' }));
     expect(props.onDeny).toHaveBeenCalledTimes(1);
+  });
+
+  it('展示 CLI 状态并触发复制与打开操作', () => {
+    const props = createProps();
+    render(<IntegrationView {...props} />);
+    expect(screen.getByText('下载 CLI')).toBeInTheDocument();
+    expect(screen.getByText('1.0.0')).toBeInTheDocument();
+    expect(screen.getByText(/Yuna\\aria2\\cli-endpoint.json/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '复制 CLI 命令' }));
+    expect(props.onCopyCliCommand).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '打开 CLI 目录' }));
+    expect(props.onOpenCliFolder).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '复制扩展路径' }));
+    expect(props.onCopyExtensionPath).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '打开扩展目录' }));
+    expect(props.onOpenExtensionFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it('展示系统协议状态并打开默认应用设置', () => {
+    const props = createProps();
+    render(<IntegrationView {...props} />);
+    expect(screen.getByText('系统协议')).toBeInTheDocument();
+    expect(screen.getByText('已注册')).toBeInTheDocument();
+    expect(screen.getByText('未注册')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '打开默认应用设置' }),
+    );
+    expect(props.onOpenProtocolSettings).toHaveBeenCalledTimes(1);
   });
 
   it('请求撤销并确认撤销', () => {

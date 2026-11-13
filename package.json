@@ -899,6 +899,14 @@
         "to": "download-extension/"
       },
       {
+        "from": "./tools/download-cli/",
+        "to": "download-cli/",
+        "filter": [
+          "!**/node_modules/**",
+          "!**/tests/**"
+        ]
+      },
+      {
         "from": "./build/preinstalled-skills/",
         "to": "resources/preinstalled-skills/"
       },

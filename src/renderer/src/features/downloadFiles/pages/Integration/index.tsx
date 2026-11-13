@@ -1,6 +1,7 @@
 import React from 'react';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { IntegrationView } from './components/IntegrationView';
+import { useCliIntegration } from './hooks/useCliIntegration';
 import { useIntegrationController } from './hooks/useIntegrationController';
 
 /**
@@ -10,6 +11,7 @@ import { useIntegrationController } from './hooks/useIntegrationController';
 export const IntegrationPage: React.FC = () => {
   const { wnapp } = useDownloadCenterNav();
   const controller = useIntegrationController();
+  const cliIntegration = useCliIntegration();
 
   return (
     <IntegrationView
@@ -31,6 +33,15 @@ export const IntegrationPage: React.FC = () => {
       onCancelRevoke={controller.cancelRevoke}
       onConfirmRevoke={controller.confirmRevoke}
       containerId={`${wnapp.icon}App`}
+      cliIntegration={cliIntegration.info}
+      cliIntegrationLoading={cliIntegration.loading}
+      cliIntegrationAction={cliIntegration.pendingAction}
+      onRefreshCliIntegration={cliIntegration.refresh}
+      onCopyCliCommand={cliIntegration.copyCliCommand}
+      onOpenCliFolder={cliIntegration.openCliFolder}
+      onCopyExtensionPath={cliIntegration.copyExtensionPath}
+      onOpenExtensionFolder={cliIntegration.openExtensionFolder}
+      onOpenProtocolSettings={cliIntegration.openProtocolSettings}
     />
   );
 };

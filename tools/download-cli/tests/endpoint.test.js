@@ -103,6 +103,32 @@ test('自动发现应用约定 endpoint 文件', (t) => {
   assert.equal(endpoint.tokenSource, 'app-endpoint');
 });
 
+test('应用 endpoint 文件优先于 electron-store 配置', (t) => {
+  const home = createTempDir(t, 'yuna-dl-home-');
+  const userData = path.join(home, '.config', 'Yuna');
+  writeJson(path.join(userData, 'aria2', 'cli-endpoint.json'), {
+    port: 5123,
+    token: 'endpoint-token',
+    pid: 1,
+    updatedAt: '2026-11-13T10:00:00.000Z',
+  });
+  writeJson(path.join(userData, 'config.json'), {
+    LOCAL_SERVE_PORT: 6666,
+    TOKEN: 'store-token',
+  });
+
+  const endpoint = resolveEndpoint({
+    cli: {},
+    env: {},
+    deps: { home, platform: 'linux', cwd: home },
+  });
+
+  assert.equal(endpoint.ports[0], 5123);
+  assert.equal(endpoint.token, 'endpoint-token');
+  assert.equal(endpoint.tokenSource, 'app-endpoint');
+  assert.ok(endpoint.ports.includes(6666));
+});
+
 test('自动发现应用 store 配置与调试就绪文件', (t) => {
   const home = createTempDir(t, 'yuna-dl-home-');
   const cwd = createTempDir(t, 'yuna-dl-cwd-');

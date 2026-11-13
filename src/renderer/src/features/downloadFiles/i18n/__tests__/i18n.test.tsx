@@ -40,6 +40,15 @@ const integrationProps: IntegrationViewProps = {
   onCancelRevoke: jest.fn(),
   onConfirmRevoke: jest.fn(),
   containerId: 'downloadFlatApp',
+  cliIntegration: null,
+  cliIntegrationLoading: false,
+  cliIntegrationAction: null,
+  onRefreshCliIntegration: jest.fn(),
+  onCopyCliCommand: jest.fn(),
+  onOpenCliFolder: jest.fn(),
+  onCopyExtensionPath: jest.fn(),
+  onOpenExtensionFolder: jest.fn(),
+  onOpenProtocolSettings: jest.fn(),
 };
 
 /** 语言切换测试组件 */

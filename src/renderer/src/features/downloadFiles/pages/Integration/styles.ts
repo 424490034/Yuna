@@ -76,6 +76,19 @@ export const Mono = styled.span`
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 `;
 
+/** 命令展示块 */
+export const CodeBlock = styled.div`
+  padding: 8px 10px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: var(--dl-muted);
+  color: var(--dl-foreground);
+  font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+`;
+
 /** 配对码展示 */
 export const PairingCode = styled.div`
   display: flex;

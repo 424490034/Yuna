@@ -3,18 +3,14 @@ import React from 'react';
 import { PanelShell } from '../../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { BridgeStatusCard } from './BridgeStatusCard';
+import { CliCard } from './CliCard';
+import { ExtensionCaptureCard } from './ExtensionCaptureCard';
 import { PairingCard } from './PairingCard';
 import { RevokeDialog } from './RevokeDialog';
+import { SystemProtocolsCard } from './SystemProtocolsCard';
 import { TrustedClientsCard } from './TrustedClientsCard';
 import type { IntegrationViewProps } from '../types';
-import {
-  Card,
-  CardDescription,
-  CardTitle,
-  Hint,
-  PageScroll,
-  Steps,
-} from '../styles';
+import { Hint, PageScroll } from '../styles';
 
 /**
  * 扩展集成视图
@@ -43,6 +39,15 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onCancelRevoke,
     onConfirmRevoke,
     containerId,
+    cliIntegration,
+    cliIntegrationLoading,
+    cliIntegrationAction,
+    onRefreshCliIntegration,
+    onCopyCliCommand,
+    onOpenCliFolder,
+    onCopyExtensionPath,
+    onOpenExtensionFolder,
+    onOpenProtocolSettings,
   } = props;
 
   return (
@@ -55,20 +60,29 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
       }
     >
       <PageScroll>
-        <Card>
-          <CardTitle>{t("Browser download capture")}</CardTitle>
-          <CardDescription>
-            {t(
-              'After installing the browser extension, right-click links or native browser downloads are handed to the download center. The extension holds only a local loopback token; cookies and tokens are never written to logs.',
-            )}
-          </CardDescription>
-          <Steps>
-            <li>{t("Load the matching browser manifest from resources/download-extension.")}</li>
-            <li>{t("Generate a pairing code below and enter it in the extension popup.")}</li>
-            <li>{t("Check the extension details and click \"Allow\" to trust it.")}</li>
-            <li>{t("Grant cookie access in the extension as needed and enable automatic capture.")}</li>
-          </Steps>
-        </Card>
+        <ExtensionCaptureCard
+          info={cliIntegration?.extension ?? null}
+          pendingAction={cliIntegrationAction}
+          onCopyPath={onCopyExtensionPath}
+          onOpenFolder={onOpenExtensionFolder}
+        />
+
+        <CliCard
+          info={cliIntegration?.cli ?? null}
+          loading={cliIntegrationLoading}
+          pendingAction={cliIntegrationAction}
+          onRefresh={onRefreshCliIntegration}
+          onCopyCommand={onCopyCliCommand}
+          onOpenFolder={onOpenCliFolder}
+        />
+
+        <SystemProtocolsCard
+          info={cliIntegration?.protocols ?? null}
+          loading={cliIntegrationLoading}
+          pendingAction={cliIntegrationAction}
+          onRefresh={onRefreshCliIntegration}
+          onOpenSettings={onOpenProtocolSettings}
+        />
 
         <BridgeStatusCard health={health} />
 

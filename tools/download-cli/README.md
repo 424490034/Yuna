@@ -9,28 +9,33 @@
 
 ## 安装与运行
 
-在仓库根目录直接运行：
+CLI 随 Yuna 安装包分发，打包后的目录位于应用资源目录下的 `download-cli/`：
+
+- Windows：`<安装目录>/resources/download-cli`
+- macOS / Linux：`<应用资源目录>/download-cli`
+
+安装目录可在「下载中心 → 集成 → 下载 CLI」中查看，并可直接复制调用命令。运行环境需要 Node.js 22+：
+
+```bash
+node "<应用资源目录>/download-cli/bin/yuna-download.js" --help
+node "<应用资源目录>/download-cli/bin/yuna-download.js" list
+```
+
+在仓库中开发时可直接运行：
 
 ```bash
 node tools/download-cli/bin/yuna-download.js --help
 ```
 
-也可以进入 CLI 目录运行：
-
-```bash
-cd tools/download-cli
-node bin/yuna-download.js list
-```
-
 如需全局命令，可在 CLI 目录执行：
 
 ```bash
-npm link
-# 或 pnpm link --global
+pnpm link --global
+# 或 npm link
 yuna-download --help
 ```
 
-Windows PowerShell 中同理，将 `~` 替换为 `$HOME` 或具体路径。
+也可以把 CLI 目录加入 `PATH` 后使用 `yuna-download`。Windows PowerShell 中同理，将 `~` 替换为 `$HOME` 或具体路径。
 
 ## 快速开始
 
@@ -109,7 +114,21 @@ CLI 按以下顺序解析连接信息，先命中的来源优先：
 
 `<userData>` 会自动尝试平台常见目录（Windows 的 `%APPDATA%/Yuna`、macOS 的 `~/Library/Application Support/Yuna`、Linux 的 `~/.config/Yuna` 等）。
 
-> 应用当前不会主动生成 `aria2/cli-endpoint.json`。该文件是可选约定文件，可手动创建；即使不存在，CLI 仍会读取 electron-store 配置和调试就绪文件。
+Yuna 启动并成功监听 nodeServer 后会生成 `<userData>/aria2/cli-endpoint.json`：
+
+```json
+{
+  "port": 14520,
+  "token": "",
+  "pid": 12345,
+  "updatedAt": "2026-11-13T10:00:00.000Z"
+}
+```
+
+- 文件中的端口与 token 来自 nodeServer 实际运行值，token 未配置时为空字符串。
+- 文件权限在 POSIX 上为 `0600`；Windows 无法通过 mode 设置 ACL，文件继承 `%APPDATA%` 目录的 DACL，请确保仅当前用户可读。
+- 应用退出或服务停止时会删除该文件，避免 CLI 读取失效端口。
+- 即使 endpoint 文件不存在，CLI 仍会回退到 electron-store 配置、调试就绪文件和默认端口。
 
 ## 命令
 
@@ -169,6 +188,8 @@ yuna-download remove <gid...>
 - 推荐通过环境变量、`--token-stdin` 或配置文件提供 token。
 - 如果使用 `--token <token>`，CLI 会在 stderr 提示该参数可能被 shell 历史记录。
 - 使用配置文件或 endpoint/store 文件中的 token 时，CLI 会检查文件权限并给出提示。
+- 应用生成的 endpoint 文件使用 `0600` 权限；Windows 上仅能继承父目录 ACL，CLI 会给出通用提示。
+- token 不会写入日志、URL 或协议链接；endpoint 发现只读取本机文件。
 - HTTPS/TLS 保留为未来远程场景扩展；v1 默认使用 `http`，远程 endpoint 尚未开放。
 
 ## 退出码
