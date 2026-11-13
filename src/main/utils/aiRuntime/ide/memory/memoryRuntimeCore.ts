@@ -55,10 +55,10 @@ export class MemoryRuntimeCore {
       : Promise.resolve(undefined);
   }
 
-  // info 压缩前拼接记忆上下文（后端未实现时返回 undefined）
-  preCompactionContext(messages: readonly string[]): Promise<string | undefined> {
+  // info 压缩前拼接记忆上下文（后端未实现时返回 undefined；signal 随压缩取消）
+  preCompactionContext(messages: readonly string[], signal?: AbortSignal): Promise<string | undefined> {
     return this.backend.preCompactionContext
-      ? this.backend.preCompactionContext(messages)
+      ? this.backend.preCompactionContext(messages, signal)
       : Promise.resolve(undefined);
   }
 

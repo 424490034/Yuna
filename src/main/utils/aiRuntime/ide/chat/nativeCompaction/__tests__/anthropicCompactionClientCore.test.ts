@@ -67,6 +67,37 @@ describe('anthropicCompactionClientCore', () => {
     expect(request.headers['x-custom']).toBe('1');
   });
 
+  it('自定义 Authorization 大小写不敏感覆盖默认凭据头', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'sk-default',
+      model: 'claude-test',
+      messages: [],
+      headers: { Authorization: 'Bearer gateway-token' },
+    });
+    const authKeys = Object.keys(request.headers).filter(
+      (key) => key.toLowerCase() === 'authorization',
+    );
+    expect(authKeys).toHaveLength(1);
+    expect(request.headers[authKeys[0] ?? '']).toBe('Bearer gateway-token');
+    expect(request.headers['x-api-key']).toBeUndefined();
+  });
+
+  it('自定义大写下划线的版本头覆盖默认头', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'sk-default',
+      model: 'claude-test',
+      messages: [],
+      headers: { 'Anthropic-Version': '2026-01-01' },
+    });
+    const versionKeys = Object.keys(request.headers).filter(
+      (key) => key.toLowerCase() === 'anthropic-version',
+    );
+    expect(versionKeys).toHaveLength(1);
+    expect(request.headers[versionKeys[0] ?? '']).toBe('2026-01-01');
+  });
+
   it('解析压缩块的 content 与 signature', () => {
     const payload = JSON.stringify({
       content: [{ type: 'compaction', content: '压缩摘要', signature: 'sig-1' }],

@@ -14,6 +14,7 @@ import {
   type CompactionOutputItem,
 } from './responsesCompactionParseCore';
 import { buildCompactionTriggerItem } from './responsesCompactionRequestCore';
+import { mergeCompactionHeaders } from './compactionHeaderMergeCore';
 
 /** Responses 压缩请求入参 */
 export interface ResponsesCompactionRequestInput {
@@ -190,11 +191,13 @@ export async function executeResponsesCompaction(
     try {
       const response = await fetchImpl(buildResponsesUrl(input.baseUrl), {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${input.apiKey}`,
-          ...(input.headers ?? {}),
-        },
+        headers: mergeCompactionHeaders(
+          {
+            'content-type': 'application/json',
+            authorization: `Bearer ${input.apiKey}`,
+          },
+          input.headers,
+        ),
         body: JSON.stringify(body),
         signal,
       });

@@ -13,6 +13,7 @@ import {
   ANTHROPIC_COMPACTION_BETA,
   buildAnthropicMessagesUrl,
 } from './anthropicCompactionProbe';
+import { mergeCompactionHeaders } from './compactionHeaderMergeCore';
 
 /** 压缩请求构造入参 */
 export interface AnthropicCompactionRequestInput {
@@ -136,15 +137,17 @@ export function buildAnthropicCompactionRequest(
   };
   return {
     url: buildAnthropicMessagesUrl(input.baseUrl),
-    headers: {
-      'content-type': 'application/json',
-      ...(input.oauthToken
-        ? { authorization: `Bearer ${input.oauthToken}` }
-        : { 'x-api-key': input.apiKey }),
-      'anthropic-version': resolveAnthropicApiVersion(input.apiVersion),
-      'anthropic-beta': ANTHROPIC_COMPACTION_BETA,
-      ...(input.headers ?? {}),
-    },
+    headers: mergeCompactionHeaders(
+      {
+        'content-type': 'application/json',
+        ...(input.oauthToken
+          ? { authorization: `Bearer ${input.oauthToken}` }
+          : { 'x-api-key': input.apiKey }),
+        'anthropic-version': resolveAnthropicApiVersion(input.apiVersion),
+        'anthropic-beta': ANTHROPIC_COMPACTION_BETA,
+      },
+      input.headers,
+    ),
     body: JSON.stringify(body),
   };
 }

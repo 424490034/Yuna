@@ -4,6 +4,7 @@
 import { MemoryRuntimeCore, commitRecall, findPersistedRecall } from './memoryRuntimeCore';
 import { resolveMemoryCaller, type MemoryCallerContext, type MemoryCallerResolution } from './memoryCallerCore';
 import { createMemoryPromptPreparation } from './memoryBackendTypes';
+import { createDeferredMemoryRecall } from './compactionMemoryRecallCore';
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 
 // info 当前轮次调用者上下文（装配期设置；记忆构建期消费）
@@ -82,12 +83,14 @@ export async function buildMemoryPromptSection(input: {
  * 构建压缩前记忆上下文（记忆后端 preCompactionContext 钩子；拼入摘要 prompt）。
  * 失败静默返回 undefined（记忆后端异常不得阻断压缩恢复路径）。
  * @param messages 待摘要消息文本
- * @returns 记忆上下文；无可用后端/无产出 undefined
+ * @param signal 压缩轮次中止信号
+ * @returns 记忆上下文；无可用后端/已取消/无产出 undefined
  */
 export async function buildPreCompactionMemoryContext(
 	messages: readonly string[],
+	signal?: AbortSignal,
 ): Promise<string | undefined> {
-	if (!currentTurnMemory) return undefined;
+	if (!currentTurnMemory || signal?.aborted) return undefined;
 	const runtime = new MemoryRuntimeCore(currentTurnMemory.settings);
 	// info 有状态生命周期：注入 cwd/设置（后端钩子读取会话上下文）
 	await runtime.start({
@@ -96,5 +99,23 @@ export async function buildPreCompactionMemoryContext(
 		taskDepth: 0,
 		settings: currentTurnMemory.settings,
 	});
-	return runtime.preCompactionContext(messages);
+	// info 启动期间可能已取消：不再发起召回
+	if (signal?.aborted) return undefined;
+	return runtime.preCompactionContext(messages, signal);
+}
+
+/**
+ * 创建压缩前记忆上下文的惰性加载器：压缩路径实际消费时才召回，取消后跳过。
+ * @param messages 待摘要消息文本
+ * @param signal 压缩轮次中止信号
+ * @returns 惰性加载函数
+ */
+export function createPreCompactionMemoryLoader(
+	messages: readonly string[],
+	signal?: AbortSignal,
+): () => Promise<string | undefined> {
+	return createDeferredMemoryRecall({
+		recall: (recallSignal) => buildPreCompactionMemoryContext(messages, recallSignal),
+		...(signal ? { signal } : {}),
+	});
 }
