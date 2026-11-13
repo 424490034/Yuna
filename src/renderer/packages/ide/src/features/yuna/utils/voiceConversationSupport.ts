@@ -5,6 +5,7 @@
  */
 
 import type { SttLanguage } from '../../../../../../../shared/ide/sttSettings';
+import type { SttSubmitTrigger } from '../../../../../../../shared/ide/sttSubmitTrigger';
 import { VOICE_FRAME_MS } from './voiceAudioCapture';
 
 /** 语音输入状态 */
@@ -27,15 +28,13 @@ export interface VoiceConversationError {
 export interface UseVoiceConversationParams {
   /** 识别语言设置 */
   language: SttLanguage;
-  /** 转写完成回调（由调用方发送消息） */
+  /** 转写提交策略 */
+  submitTrigger: SttSubmitTrigger;
+  /** 策略判定为提交时的回调 */
   onTranscript: (text: string) => void | Promise<void>;
+  /** 策略判定为填入草稿时的回调 */
+  onInsert: (text: string) => void | Promise<void>;
 }
-
-/** 最短有效录音时长（毫秒） */
-export const MIN_RECORD_MS = 300;
-
-/** 最短有效语音能量阈值 */
-export const MIN_VOICE_RMS = 0.008;
 
 /** 端点检测配置：20ms 帧、900ms 静音结束、300ms 最短语音 */
 export const ENDPOINT_OPTIONS = {

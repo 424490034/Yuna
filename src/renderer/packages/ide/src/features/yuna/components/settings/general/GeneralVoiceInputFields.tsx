@@ -3,7 +3,6 @@
  * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings
  * 引擎/档位/语言落在 voice 域；开关与语言同步写 stt 域，保持既有语音输入链路兼容。
  */
-
 import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_STT_SETTINGS,
@@ -29,13 +28,12 @@ import {
   FieldHint,
   ActionsRow,
 } from './generalVoiceSection.styles';
-
+import { VoiceSubmitTriggerField } from './VoiceSubmitTriggerField';
 /** settings:get 响应中与本字段组相关的形状 */
 type SettingsSnapshot = {
   stt?: unknown;
   voice?: unknown;
 } & Record<string, unknown>;
-
 /** 判断未知值是否为普通对象 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -243,6 +241,8 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
         />
         <FieldHint>{t('settings.general.voiceInputLanguageHint')}</FieldHint>
       </FieldRow>
+
+      <VoiceSubmitTriggerField shell={shell} />
 
       {loadFailed ? <FieldHint>{t('settings.general.voiceLoadFailed')}</FieldHint> : null}
     </Section>

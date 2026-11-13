@@ -137,8 +137,9 @@ describe('useVoiceConversation', () => {
     pushEvents = [{ type: 'speech-end', atMs: 800, durationMs: 500 }];
     mockTranscribe.mockResolvedValue({ data: { text: ' 你好世界 ' } });
     const onTranscript = jest.fn();
+    const onInsert = jest.fn();
     const { result } = renderHook(() =>
-      useVoiceConversation({ language: 'auto', onTranscript }),
+      useVoiceConversation({ language: 'auto', submitTrigger: 'release', onTranscript, onInsert }),
     );
 
     await act(async () => {
@@ -162,8 +163,9 @@ describe('useVoiceConversation', () => {
 
   it('过短录音丢弃并提示未检测到语音', async () => {
     const onTranscript = jest.fn();
+    const onInsert = jest.fn();
     const { result } = renderHook(() =>
-      useVoiceConversation({ language: 'zh', onTranscript }),
+      useVoiceConversation({ language: 'auto', submitTrigger: 'release', onTranscript, onInsert }),
     );
 
     await act(async () => {
@@ -185,8 +187,9 @@ describe('useVoiceConversation', () => {
       response: { status: 401, data: { message: 'Unauthorized' } },
     });
     const onTranscript = jest.fn();
+    const onInsert = jest.fn();
     const { result } = renderHook(() =>
-      useVoiceConversation({ language: 'en', onTranscript }),
+      useVoiceConversation({ language: 'en', submitTrigger: 'release', onTranscript, onInsert }),
     );
 
     await act(async () => {
@@ -208,13 +211,245 @@ describe('useVoiceConversation', () => {
     expect(request.data.language).toBe('en');
   });
 
+  it('never 策略只填入草稿不发送', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: ' 你好世界 ' } });
+    const onTranscript = jest.fn();
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'never',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(onInsert).toHaveBeenCalledWith('你好世界');
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('say-submit 命中口令后裁剪并发送', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: '帮我检查一下 submit' } });
+    const onTranscript = jest.fn();
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'say-submit',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(onTranscript).toHaveBeenCalledWith('帮我检查一下');
+    expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('重复停止只提交一次', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: '继续' } });
+    const onTranscript = jest.fn();
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'release',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    await act(async () => {
+      await Promise.all([result.current.stop(), result.current.stop()]);
+    });
+
+    expect(mockTranscribe).toHaveBeenCalledTimes(1);
+    expect(onTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('转写期间取消后忽略迟到结果', async () => {
+    let resolveTranscribe: ((value: { data: { text: string } }) => void) | undefined;
+    mockTranscribe.mockImplementation(
+      () =>
+        new Promise<{ data: { text: string } }>((resolve) => {
+          resolveTranscribe = resolve;
+        }),
+    );
+    const onTranscript = jest.fn();
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'release',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    let stopPromise: Promise<void> = Promise.resolve();
+    act(() => {
+      stopPromise = result.current.stop();
+    });
+    await waitFor(() => expect(mockTranscribe).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.cancel();
+    });
+    await act(async () => {
+      resolveTranscribe?.({ data: { text: '继续' } });
+      await stopPromise;
+    });
+
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('发送失败时回退填入草稿并提示', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: '继续' } });
+    const onTranscript = jest.fn().mockRejectedValue(new Error('send failed'));
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'release',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(onInsert).toHaveBeenCalledWith('继续');
+    expect(result.current.error?.key).toBe('app.voiceErrSubmit');
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('提交期间取消后不再回填草稿', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: '继续' } });
+    let rejectTranscript: ((reason: Error) => void) | undefined;
+    const onTranscript = jest.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectTranscript = reject;
+        }),
+    );
+    const onInsert = jest.fn();
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'release',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    let stopPromise: Promise<void> = Promise.resolve();
+    act(() => {
+      stopPromise = result.current.stop();
+    });
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.cancel();
+    });
+    await act(async () => {
+      rejectTranscript?.(new Error('send failed'));
+      await stopPromise;
+    });
+
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(result.current.error).toBeNull();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('填入草稿失败时提示写入失败', async () => {
+    mockTranscribe.mockResolvedValue({ data: { text: '你好世界' } });
+    const onTranscript = jest.fn();
+    const onInsert = jest.fn().mockRejectedValue(new Error('insert failed'));
+    const { result } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'never',
+        onTranscript,
+        onInsert,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(result.current.error?.key).toBe('app.voiceErrInsert');
+    expect(result.current.status).toBe('idle');
+  });
+
   it('麦克风未授权时给出可读错误并回到空闲态', async () => {
     const denial = new Error('denied');
     denial.name = 'NotAllowedError';
     getUserMedia.mockRejectedValue(denial);
     const onTranscript = jest.fn();
+    const onInsert = jest.fn();
     const { result } = renderHook(() =>
-      useVoiceConversation({ language: 'auto', onTranscript }),
+      useVoiceConversation({ language: 'auto', submitTrigger: 'release', onTranscript, onInsert }),
     );
 
     await act(async () => {

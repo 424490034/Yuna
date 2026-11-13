@@ -6,8 +6,8 @@ import type { TerminalSelectionSnapshot } from '../../utils/terminalSnapshot';
 /** 聊天输入区核心动作：由 App 注入，避免经 sharedComposerProps 每层传递新函数引用 */
 export type ComposerActionsValue = {
 	onSend: () => void;
-	/** 以指定文本直接发送（语音转写等纯文本入口） */
-	onSendText?: (text: string) => void;
+	/** 以指定文本直接发送（语音转写等纯文本入口；可返回 Promise 以支持失败回退） */
+	onSendText?: (text: string) => void | Promise<void>;
 	onAbort: () => void;
 	onNewThread: () => void;
 	onExplorerOpenFile: (rel: string, lineRange?: ComposerLineRange) => void;
