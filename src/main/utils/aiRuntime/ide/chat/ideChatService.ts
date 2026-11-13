@@ -60,6 +60,13 @@ import {
 } from '../prompts/builtinPromptCatalog';
 // 行为档位（persona / delegationBias）读取，设置切片归一守卫
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
+// 每模型提示模板与委派档位：配置读取 + 装配规划（纯核）
+import type { ModelDelegationTier } from '../prompts/modelPromptCore';
+import {
+  resolveModelPromptPlan,
+  type ResolvedModelPromptPlan,
+} from '../prompts/modelPromptAssembly';
+import { readModelPromptSettings } from '../prompts/modelPromptSettings';
 import {
   getEffectivePersonaFingerprint,
   resolveEffectivePersonaState,
@@ -15175,20 +15182,33 @@ function buildContinuationNudgeSection(options: {
 /**
  * 构建行为档位注入段（文件型人格 + 名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + 委派策略）
  * @param workspaceRoot 当前工作区根（用于解析生效人设）
+ * @param threadId 会话线程 id（用于解析生效人设）
+ * @param delegationTierOverride 模型轴委派档位（命中时覆盖人设/全局档位）
  * @returns 段文本；默认档且全部自定义为空时返回空串（零注入零漂移）
  */
 async function buildAgentBehaviorSection(
   workspaceRoot?: string,
   threadId?: string,
+  delegationTierOverride?: ModelDelegationTier,
 ): Promise<string> {
+  // info 模型轴档位命中时覆盖配置档位；未命中保持原配置，默认行为零变化
+  const applyDelegationTier = <T extends { delegationBias: ModelDelegationTier }>(
+    config: T,
+  ): T =>
+    delegationTierOverride
+      ? { ...config, delegationBias: delegationTierOverride }
+      : config;
   try {
     // info 多人设生效配置与文件型人格（不可用时回落旧行为档位）
     const persona = await resolveEffectivePersonaState(workspaceRoot, threadId);
-    return buildPersonaPromptSection({ config: persona.config, files: persona.files });
+    return buildPersonaPromptSection({
+      config: applyDelegationTier(persona.config),
+      files: persona.files,
+    });
   } catch {
     // info 人设结构不可用时不阻断对话，继续使用旧行为档位
     return buildPersonaPromptSection({
-      config: readAgentBehavior(),
+      config: applyDelegationTier(readAgentBehavior()),
       files: { IDENTITY: '', SOUL: '', AGENTS: '', USER: '' },
     });
   }
@@ -15246,6 +15266,8 @@ async function buildIdeSystemPrompt(
   maxOutputTokens?: number,
   /** 本轮实际可用工具名（提示词按真实工具集门控；缺省保留静态超集） */
   toolNames?: readonly string[],
+  /** 每模型提示规划（模板覆盖与委派档位；缺省回退默认提示/全局档位） */
+  modelPromptPlan?: ResolvedModelPromptPlan,
 ): Promise<{ staticText: string; projectText: string; blocks: IdePromptBlock[] }> {
   // info 显式分块：static 跨线程稳定，project 随工作区/会话变化，各自独立缓存断点
   const blocks: IdePromptBlock[] = [];
@@ -15259,7 +15281,10 @@ async function buildIdeSystemPrompt(
       blocks.push({ bucket: 'project', id, text });
     }
   };
-  const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
+  // info 每模型模板命中时替换默认基座；未命中/显式覆盖/坏模板时保持默认文本不变
+  const baseSection =
+    modelPromptPlan?.template.text ??
+    catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   pushStatic('base', baseSection);
   // info 网络研究规范段：静态文本紧随基础段注入（不随请求变化，保护 provider 前缀缓存）
   const webResearchSection = catalogPromptText('agent.webResearch', '');
@@ -15474,7 +15499,11 @@ async function buildIdeSystemPrompt(
   // info 用户逐轮可选/取消知识库时不再改写缓存头，避免整段历史重算
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
-  const behaviorSection = await buildAgentBehaviorSection(workspaceRoot, threadId);
+  const behaviorSection = await buildAgentBehaviorSection(
+    workspaceRoot,
+    threadId,
+    modelPromptPlan?.delegation?.tier,
+  );
   if (behaviorSection) {
     pushStatic('behavior', behaviorSection);
   }
@@ -18861,6 +18890,17 @@ export async function runIdeChatTurn(
     } catch {
       // info 人设结构不可用时按不可用标记参与指纹
     }
+    // info 每模型提示规划先于缓存指纹求值：只把实际生效的模板/档位写入指纹
+    const promptOverrides = readPromptOverrides();
+    const modelPromptPlan = resolveModelPromptPlan({
+      settings: readModelPromptSettings(),
+      model: resolution.config.modelRef,
+      defaultText:
+        resolvePromptText('agent.system.base', promptOverrides)?.text ??
+        IDE_AGENT_SYSTEM_PROMPT,
+      resolveText: (key) => resolvePromptText(key, promptOverrides)?.text ?? null,
+      explicitDefaultOverride: promptOverrides['agent.system.base'] !== undefined,
+    });
     const baseSystemFingerprint = [
       threadId,
       workspaceRoot ?? '',
@@ -18884,6 +18924,8 @@ export async function runIdeChatTurn(
       String(maxOutputTokens),
       // info 工具集变更即重建提示词：工具门控与实际可用面保持一致
       turnToolNames.join(','),
+      // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
+      modelPromptPlan.fingerprint,
     ].join('\u0001');
     const baseSystemBlocks = await threadBaseSystemCache.get(baseSystemFingerprint, async () => {
       // info 无头轮次显式覆盖：非空覆盖替换 IDE 基座提示，空值沿用原构建结果
@@ -18906,6 +18948,7 @@ export async function runIdeChatTurn(
             contextWindowTokens,
             maxOutputTokens,
             turnToolNames,
+            modelPromptPlan,
           );
       const identityPrefix = resolveProviderIdentitySettings(
         resolution.providerIdentity,
