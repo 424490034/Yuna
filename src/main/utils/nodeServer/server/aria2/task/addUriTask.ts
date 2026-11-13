@@ -1,19 +1,109 @@
+import path from 'node:path';
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
 import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
 import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
+import type { BtDuplicatePolicy } from '../../../../aria2/task/btDuplicatePolicy';
+import {
+  assertNoBtStorageOperationOverlap,
+  findBtOutputConflict,
+} from '../../../../aria2/task/btOutputConflict';
+import {
+  attachBtOutputGid,
+  releaseBtOutputReservation,
+  reserveBtOutput,
+  withBtOutputAdmission,
+} from '../../../../aria2/task/btOutputReservation';
+import { getMagnetMetadataManager } from '../../../../aria2/task/magnetMetadataRuntime';
+import { readMagnetMetadataSettings } from '../../../../aria2/task/magnetMetadataOptions';
+import { setMagnetMetadataProviders } from '../../../../aria2/task/magnetMetadataProvider';
+import type { MagnetMetadataEngine } from '../../../../aria2/task/magnetMetadataTypes';
 
 /**
  * 添加URI任务请求参数
  */
 export interface AddUriTaskRequest {
+  /** 下载链接列表 */
   uris: string[];
+  /** 输出文件名列表 */
   outs?: string[];
+  /** 引擎选项 */
   options?: Record<string, string | string[]>;
+  /** 去重策略 */
+  duplicatePolicy?: BtDuplicatePolicy;
 }
 
 type AddUriTaskProps = LogicFuncProps<AddUriTaskRequest, string[]>;
+
+/**
+ * 解析保存目录
+ * @param options 引擎选项
+ * @returns 保存目录
+ */
+const resolveSaveDir = (
+  options: Record<string, string | string[]> | undefined,
+): string => {
+  const configured = typeof options?.dir === 'string' ? options.dir.trim() : '';
+  if (configured) {
+    return configured;
+  }
+  const fallback = Aria2Application.configManager?.getSystemConfig('dir');
+  return typeof fallback === 'string' ? fallback : '';
+};
+
+/**
+ * 记录下载目录历史
+ * @param directory 下载目录
+ */
+const rememberDirectory = (directory: string): void => {
+  if (!directory || !Aria2Application.configManager) {
+    return;
+  }
+  const history =
+    (Aria2Application.configManager.getUserConfig(
+      'history-directories',
+    ) as string[] | undefined) ?? [];
+  Aria2Application.configManager.setUserConfig(
+    'history-directories',
+    updateDirectoryHistory(history, directory),
+  );
+};
+
+/**
+ * 检查并预留输出文件
+ * @param saveDir 保存目录
+ * @param outs 输出文件名
+ * @returns 预留标识列表
+ */
+const reserveOutputs = async (
+  saveDir: string,
+  outs: string[] | undefined,
+): Promise<string[]> => {
+  if (!outs || outs.length === 0 || !saveDir) {
+    return [];
+  }
+  const reservationIds: string[] = [];
+  for (const out of outs) {
+    if (!out) {
+      reservationIds.push('');
+      continue;
+    }
+    const conflict = await findBtOutputConflict(saveDir, out, false);
+    if (conflict) {
+      throw new Error(`目标目录已存在同名文件：${conflict.existingPath}`);
+    }
+    reservationIds.push(
+      reserveBtOutput({
+        gid: `pending:${out}`,
+        finalPath: path.join(saveDir, out),
+        infoHash: '',
+        multiFile: false,
+      }),
+    );
+  }
+  return reservationIds;
+};
 
 /**
  * 添加URI下载任务
@@ -22,24 +112,86 @@ type AddUriTaskProps = LogicFuncProps<AddUriTaskRequest, string[]>;
 export default async function addUriTask({
   requestBody,
 }: AddUriTaskProps): Promise<string[]> {
-  const { uris, outs, options } = requestBody.body;
+  const { uris, outs, options, duplicatePolicy } =
+    requestBody.body as AddUriTaskRequest;
   // 日志只记录数量，避免链接中的签名参数泄露
   aria2Logger.info('[Aria2-Server] 添加URI任务:', {
     uriCount: uris.length,
     outCount: outs?.length ?? 0,
     optionKeys: Object.keys(options ?? {}),
   });
-  
+
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');
   }
-  
-  // 添加URI任务
-  const result = await Aria2Application.engineClient.addUri({
-    uris,
-    outs,
-    options,
+  setMagnetMetadataProviders({
+    getEngine: () =>
+      Aria2Application.engineClient as unknown as MagnetMetadataEngine,
+    getSettings: () =>
+      readMagnetMetadataSettings(Aria2Application.configManager),
   });
+  const engine = Aria2Application.engineClient;
+  const saveDir = resolveSaveDir(options);
+  const magnetUris = uris.filter((uri: string) =>
+    /^magnet:\?/i.test(uri.trim()),
+  );
+  const directEntries = uris
+    .map((uri, index) => ({ uri, index }))
+    .filter(({ uri }) => !/^magnet:\?/i.test(uri.trim()));
+  const directUris = directEntries.map(({ uri }) => uri);
+  const passthroughUris: string[] = [];
+  const result: string[] = [];
+
+  // 磁力链接走两阶段元数据流程，普通链接保持既有 addUri 行为
+  for (const magnet of magnetUris) {
+    const submitted = await getMagnetMetadataManager().submit({
+      magnetUri: magnet,
+      saveDir,
+      options,
+      duplicatePolicy,
+    });
+    if (submitted.kind === 'passthrough') {
+      passthroughUris.push(magnet);
+      continue;
+    }
+    result.push(submitted.gid);
+  }
+
+  const pendingUris = [...directUris, ...passthroughUris];
+  const pendingOuts = outs
+    ? [
+        ...directEntries.map(({ index }) => outs[index] ?? ''),
+        ...passthroughUris.map(() => ''),
+      ]
+    : undefined;
+  if (pendingUris.length > 0) {
+    const gids = await withBtOutputAdmission([saveDir], async () => {
+      await assertNoBtStorageOperationOverlap([saveDir]);
+      const reservationIds = await reserveOutputs(saveDir, pendingOuts);
+      try {
+        const added = await engine.addUri({
+          uris: pendingUris,
+          outs: pendingOuts,
+          options,
+        });
+        added.forEach((gid, index) => {
+          const reservationId = reservationIds[index];
+          if (gid && reservationId) {
+            attachBtOutputGid(reservationId, gid);
+          }
+        });
+        return added;
+      } catch (error) {
+        reservationIds.forEach((id) => {
+          if (id) {
+            releaseBtOutputReservation(id);
+          }
+        });
+        throw error;
+      }
+    });
+    result.push(...gids);
+  }
 
   // 缓存任务原始 URI，完成任务后引擎可能不再返回 URI
   if (result.length > 0) {
@@ -51,20 +203,10 @@ export default async function addUriTask({
     );
   }
 
-  // 记录下载目录历史，供新建任务时快速选择
-  const directory = typeof options?.dir === 'string' ? options.dir : '';
-  if (directory && Aria2Application.configManager) {
-    const history =
-      (Aria2Application.configManager.getUserConfig(
-        'history-directories',
-      ) as string[] | undefined) ?? [];
-    Aria2Application.configManager.setUserConfig(
-      'history-directories',
-      updateDirectoryHistory(history, directory),
-    );
-  }
-  
-  aria2Logger.info('[Aria2-Server] URI�������ӳɹ�');
-  
+  rememberDirectory(saveDir);
+  aria2Logger.info('[Aria2-Server] URI任务添加完成', {
+    count: result.length,
+  });
+
   return result;
 }

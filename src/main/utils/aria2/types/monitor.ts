@@ -338,7 +338,12 @@ export type Aria2MonitorEventType =
   | 'tracker-sync'
   | 'nat-changed'
   | 'activity-updated'
-  | 'transfer-stats-updated';
+  | 'transfer-stats-updated'
+  | 'magnet-metadata-ready'
+  | 'magnet-metadata-settled'
+  | 'magnet-metadata-timeout'
+  | 'magnet-metadata-failed'
+  | 'bt-duplicate-conflict';
 
 /**
  * 监控事件载荷

@@ -1,6 +1,8 @@
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
+import { assertNoBtStorageOperationOverlap } from '../../../../aria2/task/btOutputConflict';
+import { withBtOutputAdmission } from '../../../../aria2/task/btOutputReservation';
 
 /**
  * 添加Metalink任务请求参数
@@ -19,20 +21,22 @@ type AddMetalinkTaskProps = LogicFuncProps<AddMetalinkTaskRequest, string[]>;
 export default async function addMetalinkTask({
   requestBody,
 }: AddMetalinkTaskProps): Promise<string[]> {
-  const { metalink, options } = requestBody.body;
-  aria2Logger.info('[Aria2-Server] 添加Metalink任务:', { metalink: '***', options });
-  
-  if (!Aria2Application.engineClient) {
+  const { metalink, options } = requestBody.body as AddMetalinkTaskRequest;
+  aria2Logger.info('[Aria2-Server] 添加Metalink任务:', {
+    metalink: '***',
+    optionKeys: Object.keys(options ?? {}),
+  });
+
+  const client = Aria2Application.engineClient;
+  if (!client) {
     throw new Error('Aria2引擎客户端未初始化');
   }
-  
-  // 添加Metalink任务
-  const result = await Aria2Application.engineClient.addMetalink({
-    metalink,
-    options,
+  const directory = typeof options?.dir === 'string' ? options.dir : '';
+  const result = await withBtOutputAdmission([directory], async () => {
+    await assertNoBtStorageOperationOverlap([directory]);
+    return client.addMetalink({ metalink, options });
   });
-  
+
   aria2Logger.info('[Aria2-Server] Metalink任务添加成功');
-  
   return result;
 }

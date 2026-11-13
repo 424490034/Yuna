@@ -24,6 +24,7 @@ import {
   PROXY_SCOPE_OPTIONS,
 } from '../shared/constants';
 import { CHROME_UA } from '../configs/ua';
+import { normalizePersistenceSettings } from '../engine/persistence';
 import { separateConfig } from '../utils';
 import { reduceTrackerString } from '../utils/tracker';
 import {
@@ -54,6 +55,8 @@ export type SystemConfig = {
   'allow-overwrite': boolean;
   /** 自动文件重命名，避免文件名冲突 */
   'auto-file-renaming': boolean;
+  /** 是否启用异步DNS解析 */
+  'async-dns': boolean;
   /** BT排除的tracker列表 */
   'bt-exclude-tracker': string;
   /** 强制BT加密 */
@@ -147,6 +150,14 @@ export type UserConfig = {
   'enable-upnp': boolean;
   /** 引擎每个服务器的最大连接数 */
   'engine-max-connection-per-server': number;
+  /** 引擎是否启用 sqlite3 持久化 */
+  'engine-sqlite3-persistence': boolean;
+  /** 引擎 sqlite3 数据库路径 */
+  'engine-sqlite3-db-path': string;
+  /** 引擎 sqlite3 历史记录上限 */
+  'engine-sqlite3-history-limit': number;
+  /** 引擎文本会话保存间隔（秒） */
+  'engine-session-save-interval': number;
   /** 删除任务文件的方式 */
   'file-deletion-mode': 'trash' | 'permanent';
   /** 收藏的目录列表 */
@@ -271,6 +282,7 @@ export default class ConfigManager {
         'all-proxy': EMPTY_STRING, // 全局代理
         'allow-overwrite': false, // 不允许覆盖文件
         'auto-file-renaming': true, // 自动重命名文件
+        'async-dns': true, // 默认使用异步DNS，失败时回退系统解析
         'bt-exclude-tracker': EMPTY_STRING, // BT排除tracker
         'bt-force-encryption': false, // 不强制BT加密
         'bt-load-saved-metadata': true, // 加载保存的元数据
@@ -329,6 +341,10 @@ export default class ConfigManager {
       'speed-schedule-upload-limit': 0, // 计划上传限速(0=不限速)
       'enable-upnp': true, // 启用UPnP端口映射
       'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
+      'engine-sqlite3-persistence': true, // 支持时默认启用 sqlite3 持久化
+      'engine-sqlite3-db-path': EMPTY_STRING, // sqlite3 数据库路径，空表示默认路径
+      'engine-sqlite3-history-limit': -1, // sqlite3 历史记录上限，-1 表示不限制
+      'engine-session-save-interval': 15, // 文本会话保存间隔（秒）
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
       'favorite-directories': [], // 收藏目录列表
       'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
@@ -474,6 +490,59 @@ export default class ConfigManager {
     const badgeStyle = this.getUserConfig('notification-badge-style');
     if (!['count', 'dot', 'hidden'].includes(String(badgeStyle))) {
       this.setUserConfig('notification-badge-style', 'count');
+    }
+
+    // 修复引擎持久化设置，保证启动参数构建不会收到非法值
+    const persistence = normalizePersistenceSettings({
+      sqlite3Persistence: this.getUserConfig(
+        'engine-sqlite3-persistence',
+        true,
+      ) as boolean,
+      sqlite3DbPath: this.getUserConfig(
+        'engine-sqlite3-db-path',
+        EMPTY_STRING,
+      ) as string,
+      sqlite3HistoryLimit: this.getUserConfig(
+        'engine-sqlite3-history-limit',
+        -1,
+      ) as number,
+      sessionSaveInterval: this.getUserConfig(
+        'engine-session-save-interval',
+        15,
+      ) as number,
+    });
+    if (
+      persistence.sqlite3Persistence !==
+      this.getUserConfig('engine-sqlite3-persistence', true)
+    ) {
+      this.setUserConfig(
+        'engine-sqlite3-persistence',
+        persistence.sqlite3Persistence,
+      );
+    }
+    if (
+      persistence.sqlite3DbPath !==
+      this.getUserConfig('engine-sqlite3-db-path', EMPTY_STRING)
+    ) {
+      this.setUserConfig('engine-sqlite3-db-path', persistence.sqlite3DbPath);
+    }
+    if (
+      persistence.sqlite3HistoryLimit !==
+      this.getUserConfig('engine-sqlite3-history-limit', -1)
+    ) {
+      this.setUserConfig(
+        'engine-sqlite3-history-limit',
+        persistence.sqlite3HistoryLimit,
+      );
+    }
+    if (
+      persistence.sessionSaveInterval !==
+      this.getUserConfig('engine-session-save-interval', 15)
+    ) {
+      this.setUserConfig(
+        'engine-session-save-interval',
+        persistence.sessionSaveInterval,
+      );
     }
 
     // 修复非法 Tracker 同步间隔

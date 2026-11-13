@@ -23,6 +23,13 @@ import {
   getAria2HistoryStore,
 } from '../storage/Aria2HistoryStore';
 import { getAria2TorrentStore } from '../storage/Aria2TorrentStore';
+import { releaseMissingBtOutputReservations } from '../task/btOutputReservation';
+import {
+  isMagnetMetadataGid,
+  observeMagnetMetadata,
+  resetMagnetMetadataRuntime,
+} from '../task/magnetMetadataRuntime';
+import { shouldSkipForPendingMagnetMetadata } from '../task/metadataTaskFilter';
 import { appendTaskSample } from '../utils/taskSamples';
 import { MonitorEventThrottle } from '../activity/eventThrottle';
 import { TransferStatsAccumulator } from '../activity/transferStats';
@@ -148,6 +155,16 @@ class Aria2MonitorClass {
   };
   /** 单一系统通知桥 */
   private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
+  private taskErrorHandler: ((task: Aria2MonitorTask) => void) | null = null;
+
+  /**
+   * 设置任务失败处理器
+   * @param handler 处理器，null 表示移除
+   */
+  setTaskErrorHandler(handler: ((task: Aria2MonitorTask) => void) | null) {
+    this.taskErrorHandler = handler;
+  }
 
   /**
    * 设置任务通知总开关（兼容旧调用）
@@ -338,6 +355,7 @@ class Aria2MonitorClass {
     this.bootstrapTicks = 0;
     this.tasks = [];
     this.taskSamples.clear();
+    resetMagnetMetadataRuntime();
     this.emit('task-updated', []);
     this.setEngineOnline(false, '');
   }
@@ -519,14 +537,23 @@ class Aria2MonitorClass {
       const rawStopped = (stoppedTasks ?? []) as RawTask[];
       const rawTasks = [...rawActive, ...rawStopped];
       const tasks = rawTasks.map((task) => this.toMonitorTask(task));
-      this.tasks = tasks;
-      this.persistTaskUris(tasks);
-      this.recordTaskSamples(tasks);
-      this.handleTaskChanges(tasks);
+      // 先观测元数据任务就绪状态，再将元数据任务从普通列表与通知中隔离
+      observeMagnetMetadata(tasks);
+      const metadataObserver = { isOwnedGid: isMagnetMetadataGid };
+      const visibleTasks = tasks.filter(
+        (task) => !shouldSkipForPendingMagnetMetadata(task.gid, metadataObserver),
+      );
+      releaseMissingBtOutputReservations(
+        new Set(visibleTasks.map((task) => task.gid)),
+      );
+      this.tasks = visibleTasks;
+      this.persistTaskUris(visibleTasks);
+      this.recordTaskSamples(visibleTasks);
+      this.handleTaskChanges(visibleTasks);
       this.handleStats(globalStat as RawGlobalStat | undefined);
       this.coverageGapActive = false;
       this.setEngineOnline(true, '');
-      this.emit('task-updated', tasks);
+      this.emit('task-updated', visibleTasks);
     } catch (err) {
       const message = (err as Error).message;
       this.markCoverageGap();
@@ -712,6 +739,14 @@ class Aria2MonitorClass {
             task.errorMessage || `错误码 ${task.errorCode}`,
             task.gid,
           );
+          try {
+            this.taskErrorHandler?.(task);
+          } catch (err) {
+            aria2Logger.warn(
+              '[Yuna-Aria2] task error handler failed:',
+              (err as Error).message,
+            );
+          }
         } else if (task.status === 'removed') {
           this.recordActivity('remove', task);
         }

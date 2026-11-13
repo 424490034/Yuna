@@ -18,6 +18,8 @@ export interface TorrentMetadata {
   infoHash: string;
   /** 总大小 */
   totalLength: number;
+  /** 是否为多文件种子 */
+  multiFile: boolean;
   /** 文件列表 */
   files: TorrentFileEntry[];
 }
@@ -157,6 +159,7 @@ export const parseTorrentMetadata = (base64: string): TorrentMetadata => {
 
   const files: TorrentFileEntry[] = [];
   const fileList = info.dict.get('files')?.list;
+  const multiFile = Boolean(fileList && fileList.length > 0);
   if (fileList && fileList.length > 0) {
     fileList.forEach((item, fileIndex) => {
       if (!item.dict) {
@@ -187,5 +190,5 @@ export const parseTorrentMetadata = (base64: string): TorrentMetadata => {
     .update(buffer.subarray(info.start, info.end))
     .digest('hex');
 
-  return { name, infoHash, totalLength, files };
+  return { name, infoHash, totalLength, multiFile, files };
 };

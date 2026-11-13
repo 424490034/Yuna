@@ -13,12 +13,14 @@ import { useDownloadTasks } from './hooks/useDownloadTasks';
 import { useDownloadStats } from './hooks/useDownloadStats';
 import { useDownloadViewPreferences } from './hooks/useDownloadViewPreferences';
 import { useDownloadsSelection } from './hooks/useDownloadsSelection';
+import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
 import { DownloadTable } from './components/DownloadTable';
 import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { BtStorageDialog } from './components/BtStorageDialog';
+import { MagnetFileSelectionDialog } from './components/MagnetFileSelectionDialog';
 import { TaskBatchResultDialog } from './components/TaskBatchResultDialog';
 import type { BtStorageMode } from './components/BtStorageDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
@@ -132,6 +134,7 @@ export const DownloadsPage: React.FC = () => {
     navigate,
   } = useDownloadCenterNav();
   const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
+  const magnetSelection = useMagnetMetadataSelection();
   const stats = useDownloadStats();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<DownloadTypeFilter>('all');
@@ -1138,6 +1141,11 @@ export const DownloadsPage: React.FC = () => {
         title={batchResult?.title ?? ''}
         items={batchResult?.items ?? []}
         onClose={() => setBatchResult(null)}
+      />
+      <MagnetFileSelectionDialog
+        session={magnetSelection.session}
+        onClose={magnetSelection.dismiss}
+        onConfirmed={magnetSelection.dismiss}
       />
     </PageRoot>
   );

@@ -11,6 +11,10 @@ const userKeys = [
   'enable-upnp', // 启用UPnP端口映射
   'engine-bin-path', // 引擎二进制文件路径
   'engine-max-connection-per-server', // 引擎每服务器最大连接数
+  'engine-sqlite3-persistence', // 引擎 sqlite3 持久化开关
+  'engine-sqlite3-db-path', // 引擎 sqlite3 数据库路径
+  'engine-sqlite3-history-limit', // 引擎 sqlite3 历史记录上限
+  'engine-session-save-interval', // 引擎文本会话保存间隔
   'favorite-directories', // 收藏的目录列表
   'hide-app-menu', // 隐藏应用菜单
   'history-directories', // 历史目录列表

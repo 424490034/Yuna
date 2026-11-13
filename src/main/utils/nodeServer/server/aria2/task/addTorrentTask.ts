@@ -5,17 +5,85 @@ import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory
 import { parseTorrentMetadata } from '../../../../aria2/utils/torrent';
 import { getAria2TorrentStore } from '../../../../aria2/storage/Aria2TorrentStore';
 import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
+import type { BtDuplicatePolicy } from '../../../../aria2/task/btDuplicatePolicy';
+import { getMagnetMetadataManager } from '../../../../aria2/task/magnetMetadataRuntime';
+import { readMagnetMetadataSettings } from '../../../../aria2/task/magnetMetadataOptions';
+import { setMagnetMetadataProviders } from '../../../../aria2/task/magnetMetadataProvider';
+import type { MagnetMetadataEngine } from '../../../../aria2/task/magnetMetadataTypes';
+import {
+  addParsedBtTask,
+  resolveTorrentSelectedFiles,
+} from '../../../../aria2/task/torrentTaskAdd';
 
 /**
  * 添加种子任务请求参数
  */
 export interface AddTorrentTaskRequest {
-  torrent: string; // Base64编码的种子文件内容或磁力链接
+  /** Base64编码的种子文件内容或磁力链接 */
+  torrent: string;
+  /** 额外下载链接 */
   uris?: string[];
+  /** 引擎选项 */
   options?: Record<string, string | string[]>;
+  /** 去重策略 */
+  duplicatePolicy?: BtDuplicatePolicy;
+  /** 待确认的磁力元数据任务 GID */
+  metadataGid?: string;
 }
 
 type AddTorrentTaskProps = LogicFuncProps<AddTorrentTaskRequest, string[]>;
+
+/**
+ * 解析保存目录
+ * @param options 引擎选项
+ * @returns 保存目录
+ */
+const resolveSaveDir = (
+  options: Record<string, string | string[]> | undefined,
+): string => {
+  const configured = typeof options?.dir === 'string' ? options.dir.trim() : '';
+  if (configured) {
+    return configured;
+  }
+  const fallback = Aria2Application.configManager?.getSystemConfig('dir');
+  return typeof fallback === 'string' ? fallback : '';
+};
+
+/**
+ * 读取用户选择的文件序号
+ * @param options 引擎选项
+ * @returns 文件序号列表
+ */
+const readSelectedFiles = (
+  options: Record<string, string | string[]> | undefined,
+): number[] => {
+  const raw = options?.['select-file'];
+  if (typeof raw !== 'string') {
+    return [];
+  }
+  return raw
+    .split(',')
+    .map((item) => Number(item.trim()))
+    .filter((item) => Number.isFinite(item) && item > 0);
+};
+
+/**
+ * 记录下载目录历史
+ * @param directory 下载目录
+ */
+const rememberDirectory = (directory: string): void => {
+  if (!directory || !Aria2Application.configManager) {
+    return;
+  }
+  const history =
+    (Aria2Application.configManager.getUserConfig(
+      'history-directories',
+    ) as string[] | undefined) ?? [];
+  Aria2Application.configManager.setUserConfig(
+    'history-directories',
+    updateDirectoryHistory(history, directory),
+  );
+};
 
 /**
  * 添加种子下载任务
@@ -24,88 +92,102 @@ type AddTorrentTaskProps = LogicFuncProps<AddTorrentTaskRequest, string[]>;
 export default async function addTorrentTask({
   requestBody,
 }: AddTorrentTaskProps): Promise<string[]> {
-  const { torrent, uris, options } = requestBody.body;
-  
+  const { torrent, uris, options, duplicatePolicy, metadataGid } =
+    requestBody.body as AddTorrentTaskRequest;
+
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');
   }
-  
-  // 检测是否为磁力链接
+  setMagnetMetadataProviders({
+    getEngine: () =>
+      Aria2Application.engineClient as unknown as MagnetMetadataEngine,
+    getSettings: () =>
+      readMagnetMetadataSettings(Aria2Application.configManager),
+  });
+  const engine = Aria2Application.engineClient;
+  const saveDir = resolveSaveDir(options);
+
+  // 用户确认磁力文件选择后，原地替换元数据任务为正式 BT 任务
+  if (metadataGid) {
+    const result = await getMagnetMetadataManager().finalize({
+      gid: metadataGid,
+      selectedFiles: readSelectedFiles(options),
+      duplicatePolicy,
+      saveDir,
+    });
+    rememberDirectory(saveDir);
+    aria2Logger.info('[Aria2-Server] 磁力任务文件选择已确认', {
+      metadataGid,
+      newGid: result.gid,
+    });
+    return [result.gid];
+  }
+
   const isMagnetLink = torrent.startsWith('magnet:');
-
-  // 种子文件解析 info hash 并写入缓存，磁力链接跳过
-  if (!isMagnetLink) {
-    try {
-      const metadata = parseTorrentMetadata(torrent);
-      getAria2TorrentStore().saveBase64(metadata.infoHash, torrent);
-    } catch (err) {
-      aria2Logger.warn(
-        '[Aria2-Server] 缓存种子文件失败:',
-        (err as Error).message,
-      );
-    }
-  }
-
-  let result: string[];
-  
   if (isMagnetLink) {
-    // 处理磁力链接 - 使用 addUri 方法
-    aria2Logger.info('[Aria2-Server] 添加磁力链接任务:', { 
-      torrent: torrent.substring(0, 50) + '...', 
-      uris, 
-      options 
-    });
-    
-    const magnetUris = [torrent, ...(uris || [])];
-    result = await Aria2Application.engineClient.addUri({
-      uris: magnetUris,
+    const result = await getMagnetMetadataManager().submit({
+      magnetUri: torrent,
+      saveDir,
+      extraUris: uris,
       options,
+      duplicatePolicy,
     });
-
-    // 缓存磁力链接，种子元数据缺失时仍可重新添加
-    if (result.length > 0) {
+    let gids: string[];
+    if (result.kind === 'passthrough') {
+      gids = await engine.addUri({
+        uris: [torrent, ...(uris ?? [])],
+        options,
+      });
+    } else {
+      gids = [result.gid];
+    }
+    if (gids.length > 0) {
       getAria2HistoryStore().upsertTaskUris(
-        result.map((gid, index) => ({
-          gid,
-          uris: [magnetUris[index] ?? torrent],
-        })),
+        gids.map((gid) => ({ gid, uris: [torrent] })),
       );
     }
-
-    aria2Logger.info('[Aria2-Server] 磁力链接任务添加成功');
-  } else {
-    // 处理种子文件 - 使用 addTorrent 方法
-    aria2Logger.info('[Aria2-Server] 添加种子文件任务:', { 
-      torrent: '***', 
-      uris, 
-      options 
+    rememberDirectory(saveDir);
+    aria2Logger.info('[Aria2-Server] 磁力链接任务已提交:', {
+      mode: result.kind,
+      count: gids.length,
     });
-    
-    const torrentGid = await Aria2Application.engineClient.addTorrent({
-      torrent,
-      uris,
-      options,
-    });
-    if (!torrentGid) {
-      throw new Error('种子任务添加未返回有效GID');
-    }
-    result = [torrentGid];
-    
-    aria2Logger.info('[Aria2-Server] 种子文件任务添加成功');
+    return gids;
   }
 
-  // 记录下载目录历史，供新建任务时快速选择
-  const directory = typeof options?.dir === 'string' ? options.dir : '';
-  if (directory && Aria2Application.configManager) {
-    const history =
-      (Aria2Application.configManager.getUserConfig(
-        'history-directories',
-      ) as string[] | undefined) ?? [];
-    Aria2Application.configManager.setUserConfig(
-      'history-directories',
-      updateDirectoryHistory(history, directory),
+  let metadata;
+  try {
+    metadata = parseTorrentMetadata(torrent);
+  } catch (error) {
+    throw new Error(
+      `种子解析失败：${(error as Error).message || '无效的种子文件'}`,
     );
   }
-  
-  return result;
+  try {
+    getAria2TorrentStore().saveBase64(metadata.infoHash, torrent);
+  } catch (err) {
+    aria2Logger.warn(
+      '[Aria2-Server] 缓存种子文件失败:',
+      (err as Error).message,
+    );
+  }
+
+  const selectedFiles = resolveTorrentSelectedFiles(metadata.files, options);
+  const gid = await addParsedBtTask(engine, {
+    torrentBase64: torrent,
+    infoHash: metadata.infoHash,
+    name: metadata.name,
+    multiFile: metadata.multiFile,
+    files: metadata.files,
+    selectedFiles,
+    saveDir,
+    duplicatePolicy: duplicatePolicy ?? 'reuse',
+    options,
+    uris,
+  });
+  if (gid) {
+    getAria2HistoryStore().upsertTaskUris([{ gid, uris: uris ?? [] }]);
+  }
+  rememberDirectory(saveDir);
+  aria2Logger.info('[Aria2-Server] 种子文件任务添加成功');
+  return [gid];
 }

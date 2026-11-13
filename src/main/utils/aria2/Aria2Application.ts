@@ -54,7 +54,24 @@ import {
 import { Aria2Monitor } from './monitor/Aria2Monitor';
 import { broadcastToAllWindows } from '../nodeServer/utils/ipcBroadcast';
 import { IpcMainKey } from '../../consts';
-import type { Aria2NatStatus, Aria2TrackerSyncState } from './types/monitor';
+import type {
+  Aria2MonitorTask,
+  Aria2NatStatus,
+  Aria2TrackerSyncState,
+} from './types/monitor';
+import {
+  CompletedTaskStartupGuard,
+  DnsFallbackController,
+  EngineSupervisor,
+  isSqliteCorruptionDiagnostic,
+  quarantineSqliteDatabase,
+  readEnginePersistenceSettings,
+} from './engine';
+import type {
+  EngineLifecycleState,
+  EnginePersistenceSettings,
+} from './engine';
+import { getAria2HistoryStore } from './storage/Aria2HistoryStore';
 
 // 错误类型定义
 type ErrorType = {
@@ -129,10 +146,12 @@ class Aria2ApplicationClass {
   proxyMonitorTimer: NodeJS.Timeout | undefined;
   /** RPC客户端是否可用 */
   engineClientReady = false;
-  /** 引擎异常退出后的重启次数 */
-  engineRestartAttempts = 0;
-  /** 引擎异常重启定时器 */
-  engineRestartTimer: NodeJS.Timeout | undefined;
+  /** 引擎崩溃监督 */
+  engineSupervisor: EngineSupervisor | undefined;
+  /** DNS 回退控制器 */
+  dnsFallbackController: DnsFallbackController | undefined;
+  /** sqlite3 损坏回退是否已尝试 */
+  sqliteFallbackAttempted = false;
   /** Tracker同步状态 */
   trackerSyncState: Aria2TrackerSyncState = {
     phase: 'idle',
@@ -151,7 +170,21 @@ class Aria2ApplicationClass {
   /** 引擎客户端重试定时器 */
   engineClientRetryTimer: NodeJS.Timeout | undefined;
 
-  constructor() {}
+  constructor() {
+    // 崩溃监督仅负责调度，实际重启动作由应用生命周期方法执行
+    this.engineSupervisor = new EngineSupervisor({
+      restart: () => this.restartEngineAfterCrash(),
+      onStateChange: (state: EngineLifecycleState) => {
+        aria2Logger.info('[Yuna-Aria2] engine lifecycle:', state);
+      },
+      onExhausted: (attempts: number) => {
+        aria2Logger.error(
+          '[Yuna-Aria2] engine restart attempts exhausted:',
+          attempts,
+        );
+      },
+    });
+  }
 
   /**
    * 初始化Aria2应用程序 - 主入口方法
@@ -177,6 +210,9 @@ class Aria2ApplicationClass {
 
     // 步骤2：初始化配置管理 - 加载所有配置数据
     this.initConfigManager();
+
+    // 步骤2.0：初始化 DNS 回退与监控错误接线
+    this.initDnsFallback();
 
     // 步骤2.0.1：初始化设置域、GeoIP 与 NAT 诊断
     this.initSettingsService();
@@ -208,18 +244,17 @@ class Aria2ApplicationClass {
     // 步骤3：初始化网络服务 - 设置UPnP端口映射
     this.initUPnPManager();
 
-    // 步骤4：启动核心引擎 - 启动Aria2下载进程
-    void this.startEngine();
-
-    // 步骤5：建立RPC连接 - 等待引擎RPC就绪
-    void this.initEngineClientWhenReady().then((ready) => {
-      if (!ready) {
-        this.scheduleEngineClientRetry(1);
-        return;
-      }
-      // 引擎客户端建立后，启动监控、Tracker 同步、代理监控与下载通知
-      this.onEngineClientReady();
-    });
+    // 步骤4：启动核心引擎并在进程创建后建立RPC连接
+    void this.startEngine()
+      .then(() => this.initEngineClientWhenReady())
+      .then((ready) => {
+        if (!ready) {
+          void this.recoverEngineReadyFailure();
+          return;
+        }
+        // 引擎客户端建立后，启动监控、Tracker 同步、代理监控与下载通知
+        void this.onEngineClientReady();
+      });
 
     // 步骤6：启动电源管理 - 防止系统休眠
     this.initEnergyManager();
@@ -464,8 +499,17 @@ class Aria2ApplicationClass {
   /**
    * 引擎客户端就绪后的启动动作
    */
-  onEngineClientReady() {
-    this.engineRestartAttempts = 0;
+  async onEngineClientReady(): Promise<void> {
+    // 启动恢复必须早于监控首轮快照，避免已完成任务被重复恢复
+    try {
+      await this.engine?.reconcileStartup();
+    } catch (error) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] reconcile engine startup failed:',
+        (error as { message?: string }).message,
+      );
+    }
+    this.engineSupervisor?.markReady();
     this.startTrackerAutoSync();
     this.startProxyMonitor();
     void this.applySpeedSchedule();
@@ -507,14 +551,18 @@ class Aria2ApplicationClass {
    * @param attempt 当前重试次数
    */
   scheduleEngineClientRetry(attempt: number) {
-    if (attempt > 3 || this.engineClientRetryTimer) {
+    if (attempt > 3) {
+      this.engineSupervisor?.markFailed();
+      return;
+    }
+    if (this.engineClientRetryTimer) {
       return;
     }
     this.engineClientRetryTimer = setTimeout(() => {
       this.engineClientRetryTimer = undefined;
       void this.initEngineClientWhenReady().then((ready) => {
         if (ready) {
-          this.onEngineClientReady();
+          void this.onEngineClientReady();
           return;
         }
         this.scheduleEngineClientRetry(attempt + 1);
@@ -1028,15 +1076,18 @@ class Aria2ApplicationClass {
       return;
     }
     try {
-      // 使用系统配置和用户配置创建引擎实例
+      // 使用系统配置、用户配置与持久化设置创建引擎实例
       this.engine = new Engine({
         systemConfig: this.configManager.getSystemConfig() as SystemConfig,
         userConfig: this.configManager.getUserConfig() as UserConfig,
+        persistenceSettings: this.getEnginePersistenceSettings(),
+        startupGuard: this.createStartupGuard(),
       });
       // 异常退出时自动尝试恢复
       this.engine.onUnexpectedExit = () => {
         this.handleEngineCrash();
       };
+      this.engineSupervisor?.markStarting();
       // 清理上次异常退出遗留的引擎进程，避免其继续占用端口与资源
       await this.engine.cleanupStaleProcess();
       // 先处理 RPC 端口占用，避免连到其他实例
@@ -1044,6 +1095,7 @@ class Aria2ApplicationClass {
       // 启动引擎进程
       await this.engine.start();
     } catch (err) {
+      this.engineSupervisor?.markFailed();
       // 启动失败时显示错误对话框
       const { message } = err as ErrorType;
       dialog
@@ -1063,30 +1115,203 @@ class Aria2ApplicationClass {
 
   /**
    * 处理引擎异常退出
-   * 使用指数退避自动重启，避免持续失败时不断重启
+   * 由崩溃监督执行指数退避、最大重启次数与崩溃循环保护
    */
   handleEngineCrash() {
-    if (this.engineRestartTimer) {
-      return;
+    this.engineSupervisor?.handleUnexpectedExit();
+  }
+
+  /**
+   * 崩溃监督触发的实际重启
+   * @returns 是否恢复就绪
+   */
+  private async restartEngineAfterCrash(): Promise<boolean> {
+    await this.startEngine();
+    const ready = await this.initEngineClientWhenReady();
+    if (ready) {
+      await this.onEngineClientReady();
+      return true;
     }
-    this.engineRestartAttempts += 1;
-    const delay = Math.min(30000, 2000 * this.engineRestartAttempts);
-    aria2Logger.warn('[Yuna-Aria2] schedule engine restart:', {
-      attempt: this.engineRestartAttempts,
-      delay,
+    // sqlite3 损坏时隔离数据库并以文本会话重试一次
+    if (await this.trySqliteFallback()) {
+      await this.stopEngine();
+      await this.startEngine();
+      const retried = await this.initEngineClientWhenReady();
+      if (retried) {
+        await this.onEngineClientReady();
+      }
+      return retried;
+    }
+    // 由崩溃监督继续按退避策略重试，避免与客户端重试重复拉起引擎
+    return false;
+  }
+
+  /**
+   * 读取引擎持久化设置
+   * @returns 持久化设置
+   */
+  getEnginePersistenceSettings(): EnginePersistenceSettings {
+    return readEnginePersistenceSettings((key, defaultValue) =>
+      this.configManager?.getUserConfig(key, defaultValue),
+    );
+  }
+
+  /**
+   * 创建已完成任务启动守卫
+   * @returns 启动守卫
+   */
+  private createStartupGuard(): CompletedTaskStartupGuard {
+    return new CompletedTaskStartupGuard({
+      completedGids: () => {
+        try {
+          return new Set(
+            getAria2HistoryStore()
+              .queryTaskStates()
+              .filter((state) => state.status === 'complete')
+              .map((state) => state.gid),
+          );
+        } catch (error) {
+          aria2Logger.warn(
+            '[Yuna-Aria2] read completed task states failed:',
+            (error as { message?: string }).message,
+          );
+          return new Set<string>();
+        }
+      },
+      resumeOnStartup: () =>
+        Boolean(
+          this.configManager?.getUserConfig(
+            'resume-all-when-app-launched',
+            false,
+          ),
+        ),
+      rpc: {
+        tellStatus: async (gid) => {
+          const task = (await this.engineClient?.fetchTaskItem({
+            gid,
+            keys: ['status'],
+          })) as { status?: string } | undefined;
+          return task?.status ?? null;
+        },
+        forceRemove: async (gid) => {
+          await this.engineClient?.forceRemoveTask({ gid });
+        },
+        unpause: async (gid) => {
+          await this.engineClient?.resumeTask({ gid });
+        },
+        changeGlobalOption: async (options) => {
+          await this.engineClient?.changeGlobalOption(options);
+        },
+      },
+      removeResult: async (gid) => {
+        await this.engineClient?.removeTaskResult(gid);
+      },
     });
-    this.engineRestartTimer = setTimeout(() => {
-      this.engineRestartTimer = undefined;
-      void this.startEngine().then(() =>
-        this.initEngineClientWhenReady().then((ready) => {
-          if (ready) {
-            this.onEngineClientReady();
-          } else {
-            this.scheduleEngineClientRetry(1);
-          }
-        }),
+  }
+
+  /**
+   * 初始化 DNS 回退
+   * 监控任务失败后由引擎侧判断是否切换系统解析器
+   */
+  private initDnsFallback() {
+    this.dnsFallbackController = new DnsFallbackController({
+      getAsyncDns: () => {
+        const value = this.configManager?.getSystemConfig('async-dns');
+        return value === undefined ? true : Boolean(value);
+      },
+      applyAsyncDns: async (enabled) => {
+        await this.engineClient?.changeGlobalOption({
+          'async-dns': String(enabled),
+        });
+        this.configManager?.setSystemConfig('async-dns', enabled);
+      },
+      recordEvent: (input) => {
+        const record = getAria2HistoryStore().insertNotification({
+          sourceKey: input.sourceKey,
+          category: 'engine',
+          severity: 'info',
+          title: input.title,
+          body: input.body,
+          gid: input.gid,
+          createTime: Date.now(),
+        });
+        // 仅刷新站内通知事件，不直接触发系统通知
+        if (record) {
+          Aria2Monitor.notifyNotificationsChanged();
+        }
+      },
+      log: {
+        info: (message, detail) =>
+          aria2Logger.info(`[Yuna-Aria2] ${message}`, detail),
+        warn: (message, detail) =>
+          aria2Logger.warn(`[Yuna-Aria2] ${message}`, detail),
+      },
+    });
+    Aria2Monitor.setTaskErrorHandler((task: Aria2MonitorTask) => {
+      void this.dnsFallbackController?.handleTaskError({
+        gid: task.gid,
+        name: task.name,
+        errorMessage: task.errorMessage,
+      });
+    });
+  }
+
+  /**
+   * 处理引擎就绪失败
+   * sqlite3 损坏时隔离数据库并重试，否则按既有策略重试 RPC
+   */
+  private async recoverEngineReadyFailure(): Promise<void> {
+    if (await this.trySqliteFallback()) {
+      await this.stopEngine();
+      await this.startEngine();
+      const ready = await this.initEngineClientWhenReady();
+      if (ready) {
+        await this.onEngineClientReady();
+        return;
+      }
+    }
+    this.scheduleEngineClientRetry(1);
+  }
+
+  /**
+   * 尝试隔离损坏的 sqlite3 数据库并回退文本会话
+   * @returns 是否已执行回退
+   */
+  private async trySqliteFallback(): Promise<boolean> {
+    if (this.sqliteFallbackAttempted || !this.engine || !this.configManager) {
+      return false;
+    }
+    const capabilities = this.engine.getCapabilities();
+    const settings = this.getEnginePersistenceSettings();
+    if (!capabilities.hasSqlitePersistence || !settings.sqlite3Persistence) {
+      return false;
+    }
+    const diagnostic = `${this.engine.getLastStartError()}\n${this.engine.getRecentStderr()}`;
+    if (!isSqliteCorruptionDiagnostic(diagnostic)) {
+      return false;
+    }
+
+    this.sqliteFallbackAttempted = true;
+    try {
+      const result = await quarantineSqliteDatabase(
+        this.engine.getSqliteDbPath(),
       );
-    }, delay);
+      aria2Logger.warn(
+        '[Yuna-Aria2] corrupt sqlite database quarantined, fallback to text session:',
+        result,
+      );
+    } catch (error) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] quarantine sqlite database failed:',
+        (error as { message?: string }).message,
+      );
+    }
+    this.configManager.setUserConfig('engine-sqlite3-persistence', false);
+    this.engine.setPersistenceSettings({
+      ...settings,
+      sqlite3Persistence: false,
+    });
+    return true;
   }
 
   /**
@@ -1097,10 +1322,8 @@ class Aria2ApplicationClass {
     aria2Logger.info('[Yuna-Aria2] stopEngine===>');
     // 先停止监控，避免将主动停止误报为异常通知
     Aria2Monitor.stop();
-    if (this.engineRestartTimer) {
-      clearTimeout(this.engineRestartTimer);
-      this.engineRestartTimer = undefined;
-    }
+    // 停止崩溃监督，防止主动关闭后再次自动重启
+    this.engineSupervisor?.markStopped();
     this.clearEngineClientRetry();
     const currentProcess = this.engine?.instance;
     const waitForClose = currentProcess
@@ -1244,6 +1467,7 @@ class Aria2ApplicationClass {
    * 先停止当前引擎，然后重新启动
    */
   async restartEngine(): Promise<void> {
+    this.engineSupervisor?.reset();
     await this.stopEngine();
     // 等待一段时间确保引擎完全停止
     await this.wait(1000);
@@ -1251,7 +1475,7 @@ class Aria2ApplicationClass {
     const ready = await this.initEngineClientWhenReady();
     if (ready) {
       // 引擎重启后恢复监控、Tracker 同步、代理监控与下载通知
-      this.onEngineClientReady();
+      await this.onEngineClientReady();
     } else {
       this.scheduleEngineClientRetry(1);
     }
@@ -1263,6 +1487,7 @@ class Aria2ApplicationClass {
    */
   forceShutdownEngine(): void {
     this.engine?.stop();
+    this.engineSupervisor?.markStopped();
   }
 
   // ==================== 以下为与渲染进程通信的接口方法 ====================
