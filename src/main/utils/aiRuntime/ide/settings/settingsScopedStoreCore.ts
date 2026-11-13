@@ -1,6 +1,7 @@
-// info 作用域设置存储：可写三层内存快照 + 就近解析 + 变更订阅
-import { isValidSettingValue, resolveScopedSettingValue } from './scopedSettingsResolveCore';
-import { normalizeScopePath } from './settingsScopeMatchCore';
+// info 作用域设置存储：可写三层内存快照 + 归一化校验 + 就近解析 + 变更订阅
+import { resolveScopedSettingValue } from './scopedSettingsResolveCore';
+import { resolveScopePath, scopePathsKey } from './settingsScopedFileCore';
+import { prepareScopedSettingValue, type ScopedCommandResolver } from './settingsScopedValueAdapter';
 import type {
   ResolvedScopedSetting,
   SettingsFileLayers,
@@ -38,14 +39,18 @@ export interface ScopedSettingsStoreOptions {
   readonly initial?: SettingsFileLayers;
   // info 平台（缺省取进程平台）
   readonly platform?: NodeJS.Platform;
+  // info 工作区根目录（相对作用域路径以此为基准）
+  readonly workspaceRoot?: string;
   // info 告警接收器
   readonly warn?: SettingsWarnSink;
+  // info 命令值解析器
+  readonly resolveCommand?: ScopedCommandResolver;
 }
 
 // info 作用域设置存储
 export interface ScopedSettingsStore {
   // info 就近解析单项设置
-  resolve(input: ResolveStoredSettingInput): ResolvedScopedSetting;
+  resolve(input: ResolveStoredSettingInput): Promise<ResolvedScopedSetting>;
   // info 当前层快照（克隆）
   getLayers(): SettingsFileLayers;
   // info 写入指定层（非法值抛错且不改变层）
@@ -63,21 +68,18 @@ function cloneLayers(layers: SettingsFileLayers): SettingsFileLayers {
   return {
     user: { ...layers.user },
     project: { ...layers.project },
-    scopes: layers.scopes.map((scope) => ({ paths: [...scope.paths], values: { ...scope.values } })),
+    scopes: layers.scopes.map((scope) => ({
+      paths: [...scope.paths],
+      ...(scope.rawPaths ? { rawPaths: [...scope.rawPaths] } : {}),
+      values: { ...scope.values },
+    })),
   };
-}
-
-// info 路径列表归一为比较键
-function scopeKey(paths: readonly string[], platform: NodeJS.Platform): string {
-  return paths
-    .map((item) => normalizeScopePath(item, platform))
-    .sort()
-    .join('\u0000');
 }
 
 // info 创建作用域设置存储
 export function createScopedSettingsStore(options: ScopedSettingsStoreOptions = {}): ScopedSettingsStore {
   const platform = options.platform ?? process.platform;
+  const workspaceRoot = options.workspaceRoot ?? process.cwd();
   let layers = cloneLayers(options.initial ?? { user: {}, project: {}, scopes: [] });
   let revisionValue = 0;
   const listeners = new Set<(layers: SettingsFileLayers) => void>();
@@ -96,51 +98,67 @@ export function createScopedSettingsStore(options: ScopedSettingsStoreOptions = 
     if (paths.length === 0) {
       throw new Error('路径作用域写入必须提供 paths');
     }
-    const key = scopeKey(paths, platform);
-    let found = false;
-    const scopes = layers.scopes.map((scope) => {
-      if (scopeKey(scope.paths, platform) !== key) {
-        return scope;
+    const rawPaths = [...paths];
+    const resolvedPaths = rawPaths.map((item) =>
+      resolveScopePath({ value: item, workspaceRoot, platform }),
+    );
+    const key = scopePathsKey(resolvedPaths, platform);
+    let merged: SettingsPathScope | undefined;
+    const scopes: SettingsPathScope[] = [];
+    for (const scope of layers.scopes) {
+      if (scopePathsKey(scope.paths, platform) !== key) {
+        scopes.push(scope);
+        continue;
       }
-      found = true;
-      return { paths: [...scope.paths], values: { ...scope.values, [handle.id]: value } };
-    });
-    if (!found) {
-      scopes.push({ paths: [...paths], values: { [handle.id]: value } });
+      merged = merged
+        ? {
+            paths: merged.paths,
+            ...(merged.rawPaths ? { rawPaths: merged.rawPaths } : {}),
+            values: { ...merged.values, ...scope.values },
+          }
+        : cloneScope(scope);
+    }
+    if (merged) {
+      scopes.push({ ...merged, values: { ...merged.values, [handle.id]: value } });
+    } else {
+      scopes.push({ paths: resolvedPaths, rawPaths, values: { [handle.id]: value } });
     }
     return scopes;
   }
 
   return {
-    resolve(input) {
-      return resolveScopedSettingValue({
+    async resolve(input) {
+      return await resolveScopedSettingValue({
         handle: input.handle,
         cwd: input.cwd,
         platform,
         layers,
         warn: options.warn,
+        resolveCommand: options.resolveCommand,
       });
     },
     getLayers() {
       return cloneLayers(layers);
     },
     set(input) {
-      if (!isValidSettingValue(input.handle, input.value)) {
+      const prepared = prepareScopedSettingValue(input.handle, input.value);
+      if (!prepared.ok) {
         throw new Error(`设置值非法：${input.handle.id}（类型 ${input.handle.type}）`);
       }
+      const value = prepared.value;
       const project = { ...layers.project };
       const user = { ...layers.user };
       if (input.layer === 'user') {
-        user[input.handle.id] = input.value;
-        commit({ user, project, scopes: layers.scopes.map((scope) => ({ paths: scope.paths, values: scope.values })) });
+        user[input.handle.id] = value;
+        commit({ user, project, scopes: layers.scopes.map((scope) => cloneScope(scope)) });
         return;
       }
       if (input.layer === 'project') {
-        project[input.handle.id] = input.value;
-        commit({ user, project, scopes: layers.scopes.map((scope) => ({ paths: scope.paths, values: scope.values })) });
+        project[input.handle.id] = value;
+        commit({ user, project, scopes: layers.scopes.map((scope) => cloneScope(scope)) });
         return;
       }
-      commit({ user, project, scopes: writePathScope(input.handle, input.value, input.paths ?? []) });
+      commit({ user, project, scopes: writePathScope(input.handle, value, input.paths ?? []) });
     },
     applySnapshot(next) {
       commit(cloneLayers(next));
@@ -154,5 +172,14 @@ export function createScopedSettingsStore(options: ScopedSettingsStoreOptions = 
     revision() {
       return revisionValue;
     },
+  };
+}
+
+// info 克隆单条作用域（保留原始路径写法）
+function cloneScope(scope: SettingsPathScope): SettingsPathScope {
+  return {
+    paths: [...scope.paths],
+    ...(scope.rawPaths ? { rawPaths: [...scope.rawPaths] } : {}),
+    values: { ...scope.values },
   };
 }

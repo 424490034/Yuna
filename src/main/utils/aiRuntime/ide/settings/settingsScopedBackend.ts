@@ -3,7 +3,13 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { SettingHandle } from './settingsRegistryCore';
-import { parseProjectSettingsFile, resolveScopePath } from './settingsScopedFileCore';
+import { writeAtomicFile } from './settingsScopedAtomicFile';
+import {
+  parseProjectSettingsFile,
+  resolveScopePath,
+  scopePathsKey,
+  serializeProjectSettingsRoot,
+} from './settingsScopedFileCore';
 import type { SettingsFileLayers, SettingsPathScope } from './settingsScopeTypes';
 
 // info 项目设置文件相对路径
@@ -42,9 +48,6 @@ export interface WritePathScopedSettingInput extends WriteProjectSettingInput {
 // info 按文件路径串行写入队列
 const writeQueues = new Map<string, Promise<void>>();
 
-// info 原子写临时文件序号
-let tempSequence = 0;
-
 // info 项目设置文件绝对路径
 export function projectSettingsFilePath(workspaceRoot: string): string {
   return path.join(workspaceRoot, ...PROJECT_SETTINGS_RELATIVE_PATH.split('/'));
@@ -79,22 +82,6 @@ function parseRoot(text: string | null): Record<string, unknown> {
       : {};
   } catch {
     return {};
-  }
-}
-
-// info 原子替换文件；Windows 上 rename 覆盖失败时先删目标再重试
-async function writeAtomic(file: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  tempSequence += 1;
-  const temp = `${file}.${process.pid}.${tempSequence}.tmp`;
-  await fs.writeFile(temp, content, 'utf8');
-  try {
-    await fs.rename(temp, file);
-  } catch {
-    await fs.rm(file, { force: true });
-    await fs.rename(temp, file);
-  } finally {
-    await fs.rm(temp, { force: true });
   }
 }
 
@@ -146,8 +133,10 @@ async function mutateProjectFile(input: {
         ? { project: {}, scopes: [] }
         : parseProjectSettingsFile({ text, workspaceRoot: input.workspaceRoot, platform: input.platform });
     const next = input.mutate(parsed);
-    const nextRoot = { ...root, settings: next.project, pathScopes: next.scopes };
-    await writeAtomic(file, `${JSON.stringify(nextRoot, null, 2)}\n`);
+    await writeAtomicFile(
+      file,
+      serializeProjectSettingsRoot({ root, project: next.project, scopes: next.scopes }),
+    );
   });
 }
 
@@ -166,22 +155,36 @@ export async function writeProjectSettingToDisk(input: WriteProjectSettingInput)
 // info 写入路径作用域单项设置（同路径列表合并，否则新增条目）
 export async function writePathScopedSettingToDisk(input: WritePathScopedSettingInput): Promise<void> {
   const platform = input.platform ?? process.platform;
-  const paths = input.paths.map((value) => resolveScopePath({ value, workspaceRoot: input.workspaceRoot, platform }));
-  const scopeKey = [...paths].sort().join('\u0000');
+  const rawPaths = [...input.paths];
+  const paths = rawPaths.map((value) => resolveScopePath({ value, workspaceRoot: input.workspaceRoot, platform }));
+  const scopeKey = scopePathsKey(paths, platform);
   await mutateProjectFile({
     workspaceRoot: input.workspaceRoot,
     platform,
     mutate: (current) => {
-      let found = false;
-      const scopes = current.scopes.map((scope) => {
-        if ([...scope.paths].sort().join('\u0000') !== scopeKey) {
-          return scope;
+      let merged: SettingsPathScope | undefined;
+      const scopes: SettingsPathScope[] = [];
+      for (const scope of current.scopes) {
+        if (scopePathsKey(scope.paths, platform) !== scopeKey) {
+          scopes.push(scope);
+          continue;
         }
-        found = true;
-        return { paths: scope.paths, values: { ...scope.values, [input.handle.id]: input.value } };
-      });
-      if (!found) {
-        scopes.push({ paths, values: { [input.handle.id]: input.value } });
+        merged = merged
+          ? {
+              paths: merged.paths,
+              rawPaths: merged.rawPaths,
+              values: { ...merged.values, ...scope.values },
+            }
+          : {
+              paths: scope.paths,
+              rawPaths: scope.rawPaths,
+              values: { ...scope.values },
+            };
+      }
+      if (merged) {
+        scopes.push({ ...merged, values: { ...merged.values, [input.handle.id]: input.value } });
+      } else {
+        scopes.push({ paths, rawPaths, values: { [input.handle.id]: input.value } });
       }
       return { project: { ...current.project }, scopes };
     },

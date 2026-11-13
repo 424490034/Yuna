@@ -1,6 +1,7 @@
 // info 分层解析：默认 < 用户 < 项目 < 路径作用域（就近覆盖），非法值回退并只告警一次
 import type { SettingHandle } from './settingsRegistryCore';
 import { selectMatchingPathScopes } from './settingsScopeMatchCore';
+import { prepareScopedSettingValue, resolveScopedCommandValue, isScopedCommandValue } from './settingsScopedValueAdapter';
 import type {
   ResolvedScopedSetting,
   ResolveScopedSettingInput,
@@ -38,55 +39,6 @@ export function createSettingsWarnSink(logger?: (message: string) => void): Sett
 // info 进程级缺省告警接收器（跨解析调用去重）
 const defaultWarnSink = createSettingsWarnSink();
 
-// info 按声明类型校验原始值（凭证不参与形态判断）
-export function isValidSettingValue(handle: SettingHandle, value: unknown): boolean {
-  if (value === undefined || value === null) {
-    return false;
-  }
-  switch (handle.type) {
-    case 'boolean':
-      if (typeof value !== 'boolean') {
-        return false;
-      }
-      break;
-    case 'string':
-      if (typeof value !== 'string') {
-        return false;
-      }
-      break;
-    case 'number':
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        return false;
-      }
-      break;
-    case 'enum':
-      if (typeof value !== 'string' || !handle.enumValues.includes(value)) {
-        return false;
-      }
-      break;
-    case 'array':
-      if (!Array.isArray(value)) {
-        return false;
-      }
-      break;
-    case 'record':
-      if (typeof value !== 'object' || Array.isArray(value)) {
-        return false;
-      }
-      break;
-    default:
-      return false;
-  }
-  if (handle.definition.validate) {
-    try {
-      handle.definition.validate(value);
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
 // info 层值读取入口
 interface LayerEntry {
   // info 来源层
@@ -112,12 +64,42 @@ function buildLayerEntries(
   ];
 }
 
+// info 归一化并校验单层原始值
+function prepareLayerValue(
+  handle: SettingHandle,
+  raw: unknown,
+  source: SettingsValueSource,
+  sink: SettingsWarnSink,
+): { ok: true; value: unknown } | { ok: false } {
+  const prepared = prepareScopedSettingValue(handle, raw);
+  if (!prepared.ok) {
+    warnInvalid(handle, source, sink);
+    return { ok: false };
+  }
+  return { ok: true, value: prepared.value };
+}
+
+// info 解析字符串命令值（失败回落默认值）
+async function resolveCommandLayerValue(
+  handle: SettingHandle,
+  value: unknown,
+  resolveCommand?: (value: string) => Promise<string | undefined>,
+): Promise<unknown> {
+  if (handle.isCredential || handle.type !== 'string' || !isScopedCommandValue(value)) {
+    return value;
+  }
+  const resolver = resolveCommand ?? resolveScopedCommandValue;
+  const resolved = await resolver(value);
+  return resolved === undefined || resolved.length === 0 ? handle.default : resolved;
+}
+
 // info 数组类型跨层追加：低层条目在前，高层追加在后
-function resolveArrayValue(
+async function resolveArrayValue(
   handle: SettingHandle,
   entries: readonly LayerEntry[],
   sink: SettingsWarnSink,
-): ResolvedScopedSetting {
+  resolveCommand?: (value: string) => Promise<string | undefined>,
+): Promise<ResolvedScopedSetting> {
   const appended: unknown[] = [];
   let provenance: SettingsValueSource = 'default';
   let matched = false;
@@ -126,13 +108,14 @@ function resolveArrayValue(
     if (raw === undefined || raw === null) {
       continue;
     }
-    if (!isValidSettingValue(handle, raw)) {
-      warnInvalid(handle, entry.source, sink);
+    const prepared = prepareLayerValue(handle, raw, entry.source, sink);
+    if (!prepared.ok) {
       continue;
     }
     matched = true;
     provenance = entry.source;
-    appended.push(...(raw as unknown[]));
+    const resolved = await resolveCommandLayerValue(handle, prepared.value, resolveCommand);
+    appended.push(...(Array.isArray(resolved) ? resolved : []));
   }
   if (!matched) {
     return { matched: false, value: handle.default, provenance: 'default' };
@@ -141,7 +124,7 @@ function resolveArrayValue(
 }
 
 // info 解析单个设置项的有效值与来源层
-export function resolveScopedSettingValue(input: ResolveScopedSettingInput): ResolvedScopedSetting {
+export async function resolveScopedSettingValue(input: ResolveScopedSettingInput): Promise<ResolvedScopedSetting> {
   const sink = input.warn ?? defaultWarnSink;
   const matches = selectMatchingPathScopes({
     scopes: input.layers.scopes,
@@ -153,7 +136,7 @@ export function resolveScopedSettingValue(input: ResolveScopedSettingInput): Res
     matches.map((match) => match.scope),
   );
   if (input.handle.type === 'array') {
-    return resolveArrayValue(input.handle, entries, sink);
+    return await resolveArrayValue(input.handle, entries, sink, input.resolveCommand);
   }
   // info 单值从高到低扫描：路径作用域窄 → 宽，再项目层、用户层
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -162,11 +145,12 @@ export function resolveScopedSettingValue(input: ResolveScopedSettingInput): Res
     if (raw === undefined || raw === null) {
       continue;
     }
-    if (!isValidSettingValue(input.handle, raw)) {
-      warnInvalid(input.handle, entry.source, sink);
+    const prepared = prepareLayerValue(input.handle, raw, entry.source, sink);
+    if (!prepared.ok) {
       continue;
     }
-    return { matched: true, value: raw, provenance: entry.source };
+    const value = await resolveCommandLayerValue(input.handle, prepared.value, input.resolveCommand);
+    return { matched: true, value, provenance: entry.source };
   }
   return { matched: false, value: input.handle.default, provenance: 'default' };
 }

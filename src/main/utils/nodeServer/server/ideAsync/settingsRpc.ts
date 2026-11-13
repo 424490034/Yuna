@@ -14,6 +14,7 @@ import {
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
+import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -36,6 +37,8 @@ export type IdeSettingsRpcReq = {
   settings?: Record<string, unknown>;
   /** set 动作写入层级：global=全局（缺省）/ workspace=当前工作区覆盖层 */
   scope?: 'global' | 'workspace';
+  /** workspace 层写入路径作用域时的命中路径（为空则写项目层） */
+  paths?: string[];
 };
 
 export type IdeSettingsRpcResp = {
@@ -300,6 +303,20 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
       if (!identity) {
         return { ok: false, error: 'no-workspace' };
+      }
+      // info 已注册设置项同步写入项目设置文件：paths 非空写路径作用域，否则写项目层
+      const scopedPaths = Array.isArray(body.paths)
+        ? body.paths.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        : [];
+      try {
+        await persistScopedSettingsPatch({
+          workspaceRoot: readIdeRootForWindow(asWinId(body.yunaWinId)),
+          patch: body.settings as Record<string, unknown>,
+          layer: scopedPaths.length > 0 ? 'path' : 'project',
+          paths: scopedPaths,
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       const prev = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>

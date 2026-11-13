@@ -1009,6 +1009,16 @@ function runShutdownCleanupOnce(): Promise<void> {
       log.error(`[shutdown] 用量统计清理失败: ${usageErr}`);
     }
 
+    // info 释放作用域设置运行态：关闭文件监听并丢弃内存快照
+    try {
+      const { disposeAllSettingsScopedRuntimes } = await import(
+        './utils/aiRuntime/ide/settings/settingsScopedService'
+      );
+      disposeAllSettingsScopedRuntimes();
+    } catch (scopedErr) {
+      log.error(`[shutdown] 作用域设置清理失败: ${scopedErr}`);
+    }
+
     // info 退出前终止全部调试会话，避免适配器与被调试进程孤儿化
     try {
       const { dapSessionManager } = await import(

@@ -61,8 +61,90 @@ describe('settingsScopedBackend', () => {
     await writePathScopedSettingToDisk({ workspaceRoot, handle, value: false, paths: ['src/app'] });
     const layers = await readScopedSettingsLayers({ workspaceRoot, platform: process.platform });
     expect(layers.scopes).toEqual([
-      { paths: [path.join(workspaceRoot, 'src/app')], values: { 'a.flag': false } },
+      {
+        paths: [path.join(workspaceRoot, 'src/app')],
+        rawPaths: ['src/app'],
+        values: { 'a.flag': false },
+      },
     ]);
+  });
+
+  it('写回时保留用户原始相对路径写法', async () => {
+    const handle = makeHandle('a.flag');
+    await writePathScopedSettingToDisk({ workspaceRoot, handle, value: true, paths: ['src/app'] });
+    const raw = JSON.parse(await fs.readFile(projectFile(), 'utf8')) as {
+      pathScopes: Array<{ paths: string[] }>;
+    };
+    expect(raw.pathScopes[0].paths).toEqual(['src/app']);
+  });
+
+  it('绝对路径写回时保持绝对写法', async () => {
+    const handle = makeHandle('a.flag');
+    const absolute = path.join(workspaceRoot, 'packages', 'app');
+    await writePathScopedSettingToDisk({ workspaceRoot, handle, value: true, paths: [absolute] });
+    const raw = JSON.parse(await fs.readFile(projectFile(), 'utf8')) as {
+      pathScopes: Array<{ paths: string[] }>;
+    };
+    expect(raw.pathScopes[0].paths).toEqual([absolute]);
+  });
+
+  it('大小写与分隔符差异归并到同一条路径作用域', async () => {
+    const handle = makeHandle('a.flag');
+    const platform = 'win32' as const;
+    await writePathScopedSettingToDisk({
+      workspaceRoot,
+      handle,
+      value: true,
+      paths: ['src/app'],
+      platform,
+    });
+    await writePathScopedSettingToDisk({
+      workspaceRoot,
+      handle,
+      value: false,
+      paths: ['src\\app'],
+      platform,
+    });
+    await writePathScopedSettingToDisk({
+      workspaceRoot,
+      handle,
+      value: true,
+      paths: ['SRC/APP'],
+      platform,
+    });
+    const raw = JSON.parse(await fs.readFile(projectFile(), 'utf8')) as {
+      pathScopes: Array<{ paths: string[]; values: Record<string, unknown> }>;
+    };
+    expect(raw.pathScopes).toHaveLength(1);
+    expect(raw.pathScopes[0].values['a.flag']).toBe(true);
+  });
+
+  it('写入时归并已存在的重复作用域条目', async () => {
+    const handle = makeHandle('a.flag');
+    const platform = 'win32' as const;
+    await fs.mkdir(path.dirname(projectFile()), { recursive: true });
+    await fs.writeFile(
+      projectFile(),
+      JSON.stringify({
+        pathScopes: [
+          { paths: ['src/app'], values: { 'a.flag': true } },
+          { paths: ['SRC\\APP'], values: { 'a.other': true } },
+        ],
+      }),
+      'utf8',
+    );
+    await writePathScopedSettingToDisk({
+      workspaceRoot,
+      handle,
+      value: false,
+      paths: ['src\\app'],
+      platform,
+    });
+    const raw = JSON.parse(await fs.readFile(projectFile(), 'utf8')) as {
+      pathScopes: Array<{ paths: string[]; values: Record<string, unknown> }>;
+    };
+    expect(raw.pathScopes).toHaveLength(1);
+    expect(raw.pathScopes[0].values).toMatchObject({ 'a.flag': false, 'a.other': true });
   });
 
   it('并发写入全部落盘且无丢失更新', async () => {
