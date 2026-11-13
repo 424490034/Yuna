@@ -33,6 +33,9 @@ export interface TempDocumentStoreOptions {
   maxSingleBytes?: number;
 }
 
+/** 崩溃遗留临时文件的最小存活期（毫秒，短于此不清理以免误删在途写入） */
+const STALE_TEMP_FILE_MS = 10 * 60 * 1000;
+
 /** 临时文档引用 */
 export interface TempDocumentRef {
   /** 文件名 */
@@ -158,7 +161,32 @@ export class TempDocumentStore {
     return documents;
   }
 
-  /** 执行 TTL 与容量回收（永不抛出） */
+  /** 列出崩溃遗留的 .tmp-* 文件（仅超过存活期的项，避免误删在途写入） */
+  private async listStaleTempFiles(nowMs: number): Promise<string[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.rootDir);
+    } catch {
+      return [];
+    }
+    const stale: string[] = [];
+    for (const name of names) {
+      if (!name.startsWith('.tmp-')) {
+        continue;
+      }
+      try {
+        const info = await stat(join(this.rootDir, name));
+        if (info.isFile() && nowMs - info.mtimeMs >= STALE_TEMP_FILE_MS) {
+          stale.push(name);
+        }
+      } catch {
+        /* 单个文件读取失败不影响其余文件 */
+      }
+    }
+    return stale;
+  }
+
+  /** 执行 TTL、容量与崩溃遗留临时文件回收（永不抛出） */
   async cleanup(nowMs: number = Date.now()): Promise<TempDocumentCleanupResult> {
     const documents = await this.list();
     const plan = planTempDocumentCleanup({
@@ -168,7 +196,8 @@ export class TempDocumentStore {
       maxCount: this.maxCount,
       maxTotalBytes: this.maxTotalBytes,
     });
-    const victims = [...new Set([...plan.expired, ...plan.overflow])];
+    const staleTempFiles = await this.listStaleTempFiles(nowMs);
+    const victims = [...new Set([...plan.expired, ...plan.overflow, ...staleTempFiles])];
     const removed: string[] = [];
     const failed: Array<{ name: string; message: string }> = [];
     for (const name of victims) {

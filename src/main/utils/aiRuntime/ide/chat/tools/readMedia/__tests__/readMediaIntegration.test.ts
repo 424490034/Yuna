@@ -1,13 +1,14 @@
 /**
  * readMediaIntegration 测试 — 媒体目标编排、临时文档与安全拒绝。
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
+import { isPathAllowedRead } from '../../../workspaceToolsCore';
 import {
   cleanupWorkspaceTempDocuments,
   readMediaTarget,
@@ -77,14 +78,28 @@ describe('readMediaTarget', () => {
     expect(text).toContain('error unsafe_member');
   });
 
-  it('超大结果写入临时文档并返回 local:// 引用', async () => {
-    await createZip('x'.repeat(5000));
+  it('超大结果按返回的 Path 经 read 白名单可回读全文', async () => {
+    const payload = 'x'.repeat(5000);
+    await createZip(payload);
     const text = await readMediaTarget({
       workspaceRoot,
       targetPath: 'bundle.zip:hello.txt',
       maxOutputChars: 1000,
     });
-    expect(text).toContain('local://media-docs/');
+    expect(text).not.toBeNull();
+    const delivered = text ?? '';
+    // info 取交付文本中的相对路径，与实际 read 工具一致地按工作区根解析
+    const match = /\nPath: (\S+)/.exec(delivered);
+    expect(match).not.toBeNull();
+    const absPath = resolve(workspaceRoot, match?.[1] ?? '');
+    // info 走真实 read 白名单判定：工作区相对路径必须放行
+    expect(isPathAllowedRead(absPath, workspaceRoot)).toBe(true);
+    const content = await readFile(absPath, 'utf8');
+    // info 回读内容与本次完整渲染结果一致（预览为全文前缀）
+    expect(content).toContain(payload);
+    expect(content.startsWith(delivered.slice(0, 1000))).toBe(true);
+    // info 不再回传无法解析的 local:// 引用
+    expect(delivered).not.toContain('local://media-docs/');
     const cleanup = await cleanupWorkspaceTempDocuments(workspaceRoot);
     expect(cleanup.scanned).toBeGreaterThan(0);
   });

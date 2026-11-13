@@ -1,7 +1,7 @@
 /**
  * tempDocumentStore 测试 — 临时目录创建、回收与失败隔离。
  */
-import { access, mkdtemp, rm, utimes } from 'node:fs/promises';
+import { access, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -78,6 +78,19 @@ describe('TempDocumentStore 回收', () => {
     expect(names).toContain('second.txt');
     expect(names).not.toContain('first.txt');
     expect(second).not.toBeNull();
+  });
+
+  it('崩溃遗留的 .tmp-* 纳入清理且不出现在列表', async () => {
+    const store = createStore();
+    const crashPath = join(rootDir, '.tmp-999-crash');
+    await writeFile(crashPath, 'partial');
+    const oldTime = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(crashPath, oldTime, oldTime);
+    const names = (await store.list()).map((item) => item.name);
+    expect(names).not.toContain('.tmp-999-crash');
+    const result = await store.cleanup();
+    expect(result.removed).toContain('.tmp-999-crash');
+    await expect(access(crashPath)).rejects.toBeDefined();
   });
 
   it('目录不存在时清理返回空结果且不抛错', async () => {
