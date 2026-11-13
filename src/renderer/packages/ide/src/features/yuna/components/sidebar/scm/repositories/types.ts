@@ -69,6 +69,8 @@ export interface ScmRepositoriesActions {
 	onCheckout(rootKey: string, ref: string): void;
 	/** 基于引用新建分支 */
 	onCreateBranchFrom(rootKey: string, ref: string): void;
+	/** 重命名本地分支（未接线时不渲染对应菜单项） */
+	onRenameBranch?(rootKey: string, oldName: string): void;
 	/** 删除本地分支 */
 	onDeleteBranch(rootKey: string, name: string): void;
 	/** 删除标签 */

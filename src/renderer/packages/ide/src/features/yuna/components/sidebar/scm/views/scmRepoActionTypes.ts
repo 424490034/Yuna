@@ -33,6 +33,14 @@ export interface ScmBranchFromTarget {
 	ref: string;
 }
 
+/** 分支重命名目标 */
+export interface ScmRenameBranchTarget {
+	/** 仓库根 */
+	rootKey: string;
+	/** 原分支名 */
+	oldName: string;
+}
+
 /** 动作接线入参 */
 export interface UseScmRepositoriesActionsOptions {
 	/** shell 调用入口 */
@@ -69,12 +77,16 @@ export interface ScmRepositoriesActionsState {
 	branchFrom: ScmBranchFromTarget | null;
 	/** 新建标签仓库根 */
 	tagRootKey: string | null;
+	/** 分支重命名目标 */
+	renameTarget: ScmRenameBranchTarget | null;
 	/** 引用比较目标 */
 	compareTarget: ScmRefCompareTarget | null;
 	/** 取消新建分支 */
 	cancelBranch(): void;
 	/** 取消新建标签 */
 	cancelTag(): void;
+	/** 取消重命名 */
+	cancelRename(): void;
 	/** 取消确认 */
 	cancelConfirm(): void;
 	/** 关闭比较 */
@@ -83,6 +95,8 @@ export interface ScmRepositoriesActionsState {
 	submitBranch(payload: { name: string; message: string }): void;
 	/** 提交新建标签草稿 */
 	submitTag(payload: { name: string; message: string }): void;
+	/** 提交重命名草稿 */
+	submitRename(newName: string): void;
 	/** 确认执行 */
 	confirmOk(): void;
 	/** 刷新全部工件与仓库状态 */

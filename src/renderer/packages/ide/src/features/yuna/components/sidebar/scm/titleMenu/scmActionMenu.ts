@@ -9,10 +9,14 @@ import type { ScmMenuItem } from '../../ScmContextMenu';
 export interface ScmActionMenuHandlers {
 	/** 同步更改 */
 	onSync(): void;
+	/** 从指定远端分支拉取 */
+	onPullFrom(): void;
 	/** 拉取 */
 	onPull(): void;
 	/** 推送 */
 	onPush(): void;
+	/** 推送到指定远端 */
+	onPushTo(): void;
 	/** 抓取 */
 	onFetch(): void;
 	/** 合并分支 */
@@ -240,8 +244,10 @@ export function buildScmActionMenuItems(input: ScmActionMenuInput): ScmMenuItem[
 		label: t('scm.menu.pullPush'),
 		children: [
 			{ key: 'sync', label: t('scm.action.syncChanges'), onClick: handlers.onSync },
+			{ key: 'pullFrom', label: t('scm.action.pullFrom'), onClick: handlers.onPullFrom },
 			{ key: 'pull', label: t('scm.pull'), onClick: handlers.onPull },
 			{ key: 'push', label: t('scm.push'), onClick: handlers.onPush },
+			{ key: 'pushTo', label: t('scm.action.pushTo'), onClick: handlers.onPushTo },
 			{ key: 'fetch', label: t('scm.fetch'), onClick: handlers.onFetch },
 		],
 	});

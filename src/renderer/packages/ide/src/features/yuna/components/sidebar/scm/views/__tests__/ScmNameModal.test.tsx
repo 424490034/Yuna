@@ -1,8 +1,8 @@
 /**
- * ScmNameModal 测试：名称弹窗按钮文案不插入空格。
+ * ScmNameModal 测试：名称弹窗按钮文案不插入空格与初始名称草稿。
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../../../../i18n';
 import { ScmNameModal } from '../ScmNameModal';
 
@@ -62,5 +62,56 @@ describe('ScmNameModal 弹窗按钮文案', () => {
 
 		expect(okButton).toHaveTextContent(/^确定$/);
 		expect(screen.queryByText('确 定')).toBeNull();
+	});
+});
+
+describe('ScmNameModal 初始名称', () => {
+	it('打开时以初始名称作为草稿', () => {
+		render(
+			<I18nProvider>
+				<ScmNameModal
+					open
+					title="重命名分支"
+					namePlaceholder="分支名称"
+					initialName="dev"
+					onCancel={jest.fn()}
+					onSubmit={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+
+		const input = screen.getByPlaceholderText('分支名称') as HTMLInputElement;
+
+		expect(input.value).toBe('dev');
+	});
+
+	it('名称与初始名相同时禁用确认，修改后放行', async () => {
+		const onSubmit = jest.fn();
+		render(
+			<I18nProvider>
+				<ScmNameModal
+					open
+					title="重命名分支"
+					namePlaceholder="分支名称"
+					initialName="dev"
+					onCancel={jest.fn()}
+					onSubmit={onSubmit}
+				/>
+			</I18nProvider>,
+		);
+
+		const input = screen.getByPlaceholderText('分支名称');
+		const okButton = await screen.findByRole('button', { name: '确认' });
+
+		// 未改名时确认按钮禁用且不触发提交
+		expect(okButton).toBeDisabled();
+		fireEvent.click(okButton);
+		expect(onSubmit).not.toHaveBeenCalled();
+
+		// 改名后确认可用并回传新名
+		fireEvent.change(input, { target: { value: 'dev2' } });
+		expect(okButton).toBeEnabled();
+		fireEvent.click(okButton);
+		expect(onSubmit).toHaveBeenCalledWith({ name: 'dev2', message: '' });
 	});
 });

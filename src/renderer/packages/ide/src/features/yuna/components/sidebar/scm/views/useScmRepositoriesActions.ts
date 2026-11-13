@@ -10,6 +10,7 @@ import type { ScmRefCompareTarget } from './ScmRefCompareModal';
 import type {
 	GitActionResult,
 	ScmBranchFromTarget,
+	ScmRenameBranchTarget,
 	ScmRepositoriesActionsState,
 	UseScmRepositoriesActionsOptions,
 } from './scmRepoActionTypes';
@@ -40,6 +41,8 @@ export function useScmRepositoriesActions({
 	const [compareTarget, setCompareTarget] = useState<ScmRefCompareTarget | null>(null);
 	// 新建分支目标
 	const [branchFrom, setBranchFrom] = useState<ScmBranchFromTarget | null>(null);
+	// 分支重命名目标
+	const [renameTarget, setRenameTarget] = useState<ScmRenameBranchTarget | null>(null);
 	// 新建标签仓库根
 	const [tagRootKey, setTagRootKey] = useState<string | null>(null);
 	const { byRoot, loadingByRoot, errorByRoot, refresh } = useScmRepositoriesData(shell, repoInputs);
@@ -139,6 +142,7 @@ export function useScmRepositoriesActions({
 			onCompare: (rootKey, ref) => setCompareTarget({ base: ref, target: 'HEAD', rootKey }),
 			onMergeBranch: (rootKey, ref) => void runAction(rootKey, 'git:merge', [{ ref }, rootKey]),
 			onRebaseBranch: (rootKey, ref) => void runAction(rootKey, 'git:rebase', [{ ref }, rootKey]),
+			onRenameBranch: (rootKey, oldName) => setRenameTarget({ rootKey, oldName }),
 		}),
 		[
 			handleCheckout,
@@ -186,6 +190,28 @@ export function useScmRepositoriesActions({
 		[tagRootKey, runAction],
 	);
 
+	/** 提交重命名草稿：成功后关闭弹窗 */
+	const submitRename = useCallback(
+		(newName: string) => {
+			if (!renameTarget) {
+				return;
+			}
+			void runAction(renameTarget.rootKey, 'git:renameBranch', [
+				renameTarget.oldName,
+				newName,
+				renameTarget.rootKey,
+			]).then((ok) => {
+				if (ok) {
+					setRenameTarget(null);
+				}
+			});
+		},
+		[renameTarget, runAction],
+	);
+
+	/** 取消重命名 */
+	const cancelRename = useCallback(() => setRenameTarget(null), []);
+
 	/** 刷新全部工件与仓库状态 */
 	const refreshAll = useCallback(() => {
 		void refresh();
@@ -212,13 +238,16 @@ export function useScmRepositoriesActions({
 		confirm: remote.remoteConfirm ?? confirms.confirm,
 		branchFrom,
 		tagRootKey,
+		renameTarget,
 		compareTarget,
 		cancelBranch: () => setBranchFrom(null),
 		cancelTag: () => setTagRootKey(null),
+		cancelRename,
 		cancelConfirm: remote.remoteConfirm ? remote.cancelRemoteConfirm : confirms.cancelConfirm,
 		closeCompare: () => setCompareTarget(null),
 		submitBranch,
 		submitTag,
+		submitRename,
 		confirmOk: remote.remoteConfirm ? remote.confirmRemote : confirms.confirmOk,
 		refreshAll,
 		refreshRepo,

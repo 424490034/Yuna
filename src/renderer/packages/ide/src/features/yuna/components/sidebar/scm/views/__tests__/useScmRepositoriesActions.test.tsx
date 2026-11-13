@@ -1,5 +1,5 @@
 ﻿/**
- * useScmRepositoriesActions 测试：分支合并/变基 RPC 路由与根标识。
+ * useScmRepositoriesActions 测试：分支合并/变基/重命名 RPC 路由与根标识。
  */
 
 import type { ReactNode } from 'react';
@@ -19,6 +19,8 @@ interface RefOpsActions extends ScmRepositoriesActions {
 	onMergeBranch(rootKey: string, ref: string): void;
 	/** 当前分支变基到指定引用 */
 	onRebaseBranch(rootKey: string, ref: string): void;
+	/** 重命名本地分支 */
+	onRenameBranch(rootKey: string, oldName: string): void;
 }
 
 /** 语言 Provider 包装 */
@@ -92,6 +94,81 @@ describe('useScmRepositoriesActions 分支操作', () => {
 			expect(invoke).toHaveBeenCalledWith('git:rebase', { ref: 'dev' }, 'main');
 		});
 		expect(onRefreshStatus).toHaveBeenCalledWith('main');
+	});
+
+	it('重命名打开弹窗，提交调用 RPC 并刷新后关闭，取消不发起 RPC', async () => {
+		const invoke = jest.fn(async () => ({ ok: true }));
+		const onRefreshStatus = jest.fn();
+		const { result } = renderHook(
+			() =>
+				useScmRepositoriesActions({
+					shell: { invoke } as unknown as GraphShell,
+					repoInputs: [{ rootKey: 'main', name: 'main' }],
+					expanded: false,
+					refreshSignal: 0,
+					onRefreshStatus,
+					onActionError: jest.fn(),
+				}),
+			{ wrapper },
+		);
+		const actions = result.current.actions as unknown as RefOpsActions;
+
+		// 打开重命名弹窗并记录目标
+		act(() => {
+			actions.onRenameBranch('main', 'dev');
+		});
+		expect(result.current.renameTarget).toEqual({ rootKey: 'main', oldName: 'dev' });
+
+		// 取消不发起任何 RPC
+		act(() => {
+			result.current.cancelRename();
+		});
+		expect(result.current.renameTarget).toBeNull();
+		expect(invoke).not.toHaveBeenCalled();
+
+		// 重新打开后提交，调用重命名 RPC 并在成功后关闭
+		act(() => {
+			actions.onRenameBranch('main', 'dev');
+		});
+		act(() => {
+			result.current.submitRename('dev2');
+		});
+		await waitFor(() => {
+			expect(invoke).toHaveBeenCalledWith('git:renameBranch', 'dev', 'dev2', 'main');
+		});
+		await waitFor(() => {
+			expect(result.current.renameTarget).toBeNull();
+		});
+		expect(onRefreshStatus).toHaveBeenCalledWith('main');
+	});
+
+	it('重命名失败时保持弹窗开启', async () => {
+		const invoke = jest.fn(async () => ({ ok: false, error: 'conflict' }));
+		const onActionError = jest.fn();
+		const { result } = renderHook(
+			() =>
+				useScmRepositoriesActions({
+					shell: { invoke } as unknown as GraphShell,
+					repoInputs: [{ rootKey: 'main', name: 'main' }],
+					expanded: false,
+					refreshSignal: 0,
+					onRefreshStatus: jest.fn(),
+					onActionError,
+				}),
+			{ wrapper },
+		);
+		const actions = result.current.actions as unknown as RefOpsActions;
+
+		act(() => {
+			actions.onRenameBranch('main', 'dev');
+		});
+		act(() => {
+			result.current.submitRename('dev2');
+		});
+		await waitFor(() => {
+			expect(onActionError).toHaveBeenCalled();
+		});
+		expect(result.current.renameTarget).toEqual({ rootKey: 'main', oldName: 'dev' });
 	});
 });
 

@@ -192,6 +192,27 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 						run(() => shell.invoke('git:removeRemote', { name: value }, rootKey) as Promise<ScmActionResult>),
 					);
 					return;
+				case 'pullFrom': {
+					// 拆分完整引用为远端与分支短名后按远端拉取
+					const parts = splitRemoteRef(value);
+					if (!parts.remote || !parts.branch) {
+						onError(t('scm.errAction'));
+						return;
+					}
+					void run(
+						() =>
+							shell.invoke(
+								'git:pullFrom',
+								{ remote: parts.remote, branch: parts.branch },
+								rootKey,
+							) as Promise<ScmActionResult>,
+					);
+					return;
+				}
+				case 'pushTo':
+					// 省略 branch，git 推送当前 HEAD 分支
+					void run(() => shell.invoke('git:pushTo', { remote: value }, rootKey) as Promise<ScmActionResult>);
+					return;
 			default:
 				return;
 			}

@@ -184,8 +184,10 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 				showWorktrees,
 				handlers: {
 					onSync: network.onSync,
+					onPullFrom: () => openPicker('pullFrom'),
 					onPull: network.onPull,
 					onPush: network.onPush,
+					onPushTo: () => openPicker('pushTo'),
 					onFetch: network.onFetch,
 					onMerge: () => openPicker('merge'),
 					onRebase: () => openPicker('rebase'),

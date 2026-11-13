@@ -26,6 +26,8 @@ export interface ScmNameModalProps {
 	messagePlaceholder?: string;
 	/** 提交按钮文案 */
 	okText?: string;
+	/** 打开时的初始名称草稿（缺省为空） */
+	initialName?: string;
 	/** 提交中 */
 	busy?: boolean;
 	/** 取消 */
@@ -42,6 +44,7 @@ export function ScmNameModal({
 	withMessage,
 	messagePlaceholder,
 	okText,
+	initialName = '',
 	busy,
 	onCancel,
 	onSubmit,
@@ -55,19 +58,22 @@ export function ScmNameModal({
 	// 每次打开重置草稿
 	useEffect(() => {
 		if (open) {
-			setName('');
+			setName(initialName);
 			setMessage('');
 		}
-	}, [open]);
+	}, [open, initialName]);
 
-	/** 提交草稿（名称非空才放行） */
+	// 名称去空白后不可为空，提供初始名时还须与新名不同
+	const canSubmit = name.trim().length > 0 && name.trim() !== initialName;
+
+	/** 提交草稿（名称非空且与初始名不同才放行） */
 	const submit = useCallback(() => {
 		const trimmed = name.trim();
-		if (!trimmed) {
+		if (!canSubmit) {
 			return;
 		}
 		onSubmit({ name: trimmed, message: message.trim() });
-	}, [name, message, onSubmit]);
+	}, [name, message, canSubmit, onSubmit]);
 
 	return (
 		<ConfigProvider button={MODAL_BUTTON_CONFIG}>
@@ -77,7 +83,7 @@ export function ScmNameModal({
 				okText={okText ?? t('scm.confirmOk')}
 				cancelText={t('common.cancel')}
 				confirmLoading={busy}
-				okButtonProps={{ disabled: name.trim().length === 0 }}
+				okButtonProps={{ disabled: !canSubmit }}
 				zIndex={12000}
 				destroyOnHidden
 				onOk={submit}

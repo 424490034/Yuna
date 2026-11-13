@@ -33,6 +33,8 @@ const PICKER_TITLE_KEYS: Record<ScmTitlePickerKind, string> = {
 	openWorktree: 'scm.openWorktree',
 	deleteWorktree: 'scm.deleteWorktree',
 	removeRemote: 'scm.removeRemote',
+	pullFrom: 'scm.action.pullFrom',
+	pushTo: 'scm.action.pushTo',
 };
 
 /** 读取本地分支（成功返回列表，失败返回空列表） */
@@ -133,6 +135,10 @@ export async function loadScmTitlePickerOptions(input: {
 				description: row.branch,
 			}));
 		case 'removeRemote':
+			return (await readRemotes(shell, rootKey)).map((name) => ({ value: name, label: name }));
+		case 'pullFrom':
+			return remoteOptions(await readRemoteBranches(shell, rootKey));
+		case 'pushTo':
 			return (await readRemotes(shell, rootKey)).map((name) => ({ value: name, label: name }));
 		default:
 			return [];

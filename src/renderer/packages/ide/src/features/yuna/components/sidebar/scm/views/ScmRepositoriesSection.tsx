@@ -93,6 +93,16 @@ export function ScmRepositoriesSection({
 				onSubmit={data.submitBranch}
 			/>
 			<ScmNameModal
+				open={data.renameTarget !== null}
+				title={t('scm.renameBranch')}
+				namePlaceholder={t('scm.newBranchPlaceholder')}
+				initialName={data.renameTarget?.oldName ?? ''}
+				okText={t('scm.confirmOk')}
+				busy={data.busy}
+				onCancel={data.cancelRename}
+				onSubmit={({ name }) => data.submitRename(name)}
+			/>
+			<ScmNameModal
 				open={data.tagRootKey !== null}
 				title={t('scm.graph.createTag')}
 				namePlaceholder={t('scm.tagNamePlaceholder')}

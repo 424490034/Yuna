@@ -75,6 +75,15 @@ function buildLocalRefMenu(
 			onClick: () => rebaseBranch(rootKey, ref),
 		});
 	}
+	// info 本地分支均可重命名，仅在动作接线后渲染
+	const renameBranch = refOps.onRenameBranch;
+	if (renameBranch) {
+		items.push({
+			key: 'renameBranch',
+			label: t('scm.renameBranch'),
+			onClick: () => renameBranch(rootKey, ref),
+		});
+	}
 	items.push(
 		{ key: 'compare', label: t('scm.compareRef'), onClick: () => actions.onCompare(rootKey, ref) },
 		{

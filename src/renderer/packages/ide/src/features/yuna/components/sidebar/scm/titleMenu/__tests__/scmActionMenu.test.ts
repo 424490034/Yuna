@@ -12,8 +12,10 @@ const t = createTranslate('zh-CN');
 function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActionMenuHandlers {
 	return {
 		onSync: jest.fn(),
+		onPullFrom: jest.fn(),
 		onPull: jest.fn(),
 		onPush: jest.fn(),
+		onPushTo: jest.fn(),
 		onFetch: jest.fn(),
 		onMerge: jest.fn(),
 		onRebase: jest.fn(),
@@ -132,6 +134,31 @@ describe('SCM 标题动作菜单', () => {
 		expect(handlers.onStashChanges).toHaveBeenCalledTimes(1);
 		expect(handlers.onStashIncludeUntracked).toHaveBeenCalledTimes(1);
 		expect(handlers.onStashStaged).toHaveBeenCalledTimes(1);
+	});
+
+	it('拉取推送子菜单按同步、从远端拉取、拉取、推送、推送到远端、抓取排序', () => {
+		const items = buildScmActionMenuItems(createInput());
+		expect(keys(childrenOf(items, 'pullPushGroup'))).toEqual([
+			'sync',
+			'pullFrom',
+			'pull',
+			'push',
+			'pushTo',
+			'fetch',
+		]);
+	});
+
+	it('拉取推送子菜单变体回调分别触发', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		const pullPushItems = childrenOf(items, 'pullPushGroup');
+		pullPushItems.forEach((item) => item.onClick?.());
+		expect(handlers.onSync).toHaveBeenCalledTimes(1);
+		expect(handlers.onPullFrom).toHaveBeenCalledTimes(1);
+		expect(handlers.onPull).toHaveBeenCalledTimes(1);
+		expect(handlers.onPush).toHaveBeenCalledTimes(1);
+		expect(handlers.onPushTo).toHaveBeenCalledTimes(1);
+		expect(handlers.onFetch).toHaveBeenCalledTimes(1);
 	});
 
 	it('头部动作回调触发对应处理函数', () => {

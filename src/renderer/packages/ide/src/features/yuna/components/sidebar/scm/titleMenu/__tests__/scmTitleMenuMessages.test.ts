@@ -12,8 +12,10 @@ const en = createTranslate('en');
 function createHandlers(): ScmActionMenuHandlers {
 	return {
 		onSync: jest.fn(),
+		onPullFrom: jest.fn(),
 		onPull: jest.fn(),
 		onPush: jest.fn(),
+		onPushTo: jest.fn(),
 		onFetch: jest.fn(),
 		onMerge: jest.fn(),
 		onRebase: jest.fn(),

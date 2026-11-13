@@ -34,7 +34,9 @@ export type ScmTitlePickerKind =
 	| 'deleteRemoteTag'
 	| 'openWorktree'
 	| 'deleteWorktree'
-	| 'removeRemote';
+	| 'removeRemote'
+	| 'pullFrom'
+	| 'pushTo';
 
 /** 选择器弹窗状态 */
 export interface ScmTitlePickerState {
