@@ -4908,7 +4908,7 @@ async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]
 const SIDE_COMMAND_PROBE_RE = /(^|[\s\n])\/[\w-]+(?=\s|$)/;
 
 /**
- * 解析本轮命中的 side:true 文件命令（设置域同名优先；插件命令只补位不覆盖）。
+ * 解析本轮命中的 side:true 文件命令（设置域与插件命令优先；磁盘命令仅补位）。
  * 仅当输入含斜杠命令 token 时才读取磁盘与插件命令，普通消息零额外 IO。
  * @param workspaceRoot 工作区根（无工作区时只扫描用户级命令）
  * @param text 用户原始输入
@@ -4924,14 +4924,19 @@ export async function resolveSideCommandForSend(
   const diskCommands = await loadDiskCommands(workspaceRoot).catch(
     () => [] as AgentPrepCommand[],
   );
-  let commands: AgentPrepCommand[] = [...loadUserCommands(), ...diskCommands];
+  // info 同名优先级：设置域命令 > 插件命令 > 磁盘文件命令，前两者命中时侧语义不接管
+  let pluginCommands: AgentPrepCommand[] = [];
   try {
-    // info 插件命令追加在末位不覆盖先到命令；合并失败时保留设置域与磁盘命令
-    const merged = await mergeAgentWithPluginRuntime({ skills: [], commands }, workspaceRoot);
-    commands = merged.commands;
+    const runtime = await getPluginRuntimeState(workspaceRoot);
+    pluginCommands = runtime.commands;
   } catch {
-    // info 插件运行时不可用时降级：侧命令仍按设置域 + 磁盘命令解析
+    // info 插件运行时不可用时降级：仅设置域 + 磁盘命令参与解析
   }
+  const commands: AgentPrepCommand[] = [
+    ...loadUserCommands(),
+    ...pluginCommands,
+    ...diskCommands,
+  ];
   const hit = resolveSideCommandQuestion(text, commands);
   return hit ? { slash: hit.command.slash, question: hit.question } : null;
 }
