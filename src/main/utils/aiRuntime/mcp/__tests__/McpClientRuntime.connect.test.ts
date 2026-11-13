@@ -147,7 +147,9 @@ describe('doConnect 传输选择', () => {
     expect(result.status).toBe('connected');
     // info createTransport 收到的 config.transport 必须保持 stdio(不得被覆盖为 sse)
     const call = (createTransport as jest.Mock).mock.calls[0];
-    expect(call[0].transport).toBe('stdio');
+    expect(call[0].config.transport).toBe('stdio');
+    // info 建连 signal 必须贯穿到传输创建（stdio 建连可取消）
+    expect(call[0].signal).toBeInstanceOf(AbortSignal);
   });
 
   // info 测试用例 2: inMemory 内置 server 直连,createTransport 收到 inMemory
@@ -166,8 +168,8 @@ describe('doConnect 传输选择', () => {
 
     expect(result.status).toBe('connected');
     const call = (createTransport as jest.Mock).mock.calls[0];
-    expect(call[0].transport).toBe('inMemory');
-    expect(call[0].builtinId).toBe('builtin.fetch');
+    expect(call[0].config.transport).toBe('inMemory');
+    expect(call[0].config.builtinId).toBe('builtin.fetch');
   });
 
   // info 测试用例 3: sse server 使用 getTransportCandidates 返回的候选列表
@@ -194,5 +196,49 @@ describe('doConnect 传输选择', () => {
 
     expect(getTransportCandidates).toHaveBeenCalledWith(config);
     expect(result.status).toBe('connected');
+  });
+});
+
+// ============================================================================
+// info doConnect 建连失败重试:DNS/socket-open 失败自动进入退避重试
+// ============================================================================
+describe('doConnect 建连失败重试', () => {
+  it('首次连接遇 DNS 解析失败时自动调度重连', async () => {
+    const config = makeConfig({
+      transport: 'sse',
+      baseUrl: 'http://mcp.example.com/sse',
+      command: undefined,
+    });
+    (McpServerStore.getById as jest.Mock).mockResolvedValue(config);
+    (getTransportCandidates as jest.Mock).mockReturnValue(null);
+    const dnsError = new Error('getaddrinfo ENOTFOUND mcp.example.com') as Error & { code: string };
+    dnsError.code = 'ENOTFOUND';
+    (createTransport as jest.Mock).mockRejectedValue(dnsError);
+
+    const result = await McpClientRuntime.connect('srv-1');
+
+    expect(result.status).toBe('error');
+    const managed = getInternals().servers.get('srv-1');
+    // info 建连类失败进入退避队列，网络恢复后可自愈
+    expect(managed?.reconnectAttempts).toBe(1);
+    expect(managed?.reconnectTimer).not.toBeNull();
+  });
+
+  it('首次连接遇鉴权错误时不自动重连', async () => {
+    const config = makeConfig({
+      transport: 'sse',
+      baseUrl: 'http://mcp.example.com/sse',
+      command: undefined,
+    });
+    (McpServerStore.getById as jest.Mock).mockResolvedValue(config);
+    (getTransportCandidates as jest.Mock).mockReturnValue(null);
+    (createTransport as jest.Mock).mockRejectedValue(new Error('Unauthorized'));
+
+    const result = await McpClientRuntime.connect('srv-1');
+
+    expect(result.status).toBe('error');
+    const managed = getInternals().servers.get('srv-1');
+    expect(managed?.reconnectAttempts).toBe(0);
+    expect(managed?.reconnectTimer).toBeNull();
   });
 });

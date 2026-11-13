@@ -493,6 +493,35 @@ describe('buildStdioTransport stdio 构建器', () => {
     ).rejects.toThrow(/npx/);
   });
 
+  it('signal 已中止时在构建前抛 AbortError', async () => {
+    const cfg = makeConfig({ command: 'npx' });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      buildStdioTransport(cfg, {
+        shellEnv: {},
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(StdioClientTransport).not.toHaveBeenCalled();
+  });
+
+  it('命令解析期间中止时不再构造 transport', async () => {
+    const cfg = makeConfig({ command: 'npx' });
+    const controller = new AbortController();
+    await expect(
+      buildStdioTransport(cfg, {
+        shellEnv: {},
+        findCommand: async () => {
+          controller.abort();
+          return '/usr/bin/npx';
+        },
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(StdioClientTransport).not.toHaveBeenCalled();
+  });
+
   it('command=uvx 系统有 uvx 时使用系统路径', async () => {
     const cfg = makeConfig({ command: 'uvx', args: ['tool'] });
     await buildStdioTransport(cfg, {
@@ -623,32 +652,45 @@ describe('createTransport 入口', () => {
 
   it('typeOverride 覆盖 config.transport', async () => {
     const cfg = makeConfig({ transport: 'sse', baseUrl: 'http://localhost:1234/mcp' });
-    const t = await createTransport(cfg, 'streamableHttp');
+    const t = await createTransport({ config: cfg, typeOverride: 'streamableHttp' });
     expect(t).toBeDefined();
   });
 
   it('默认使用 config.transport', async () => {
     const cfg = makeConfig({ transport: 'sse', baseUrl: 'http://localhost:1234/sse' });
-    const t = await createTransport(cfg);
+    const t = await createTransport({ config: cfg });
     expect(t).toBeDefined();
   });
 
   it('inMemory 调用 BuiltinMcpRegistry.getClientTransport', async () => {
     const cfg = makeConfig({ transport: 'inMemory', builtinId: 'builtin-x' });
-    const t = await createTransport(cfg);
+    const t = await createTransport({ config: cfg });
     expect(t).toEqual({ __inMemory: true });
   });
 
   it('inMemory 缺失 builtinId 抛错', async () => {
     const cfg = makeConfig({ transport: 'inMemory' });
     cfg.builtinId = undefined;
-    await expect(createTransport(cfg)).rejects.toThrow(/builtinId/);
+    await expect(createTransport({ config: cfg })).rejects.toThrow(/builtinId/);
   });
 
   it('不支持的类型抛错', async () => {
     const cfg = makeConfig();
     cfg.transport = 'unknown' as unknown as McpServerConfig['transport'];
-    await expect(createTransport(cfg)).rejects.toThrow(/不支持的传输类型/);
+    await expect(createTransport({ config: cfg })).rejects.toThrow(/不支持的传输类型/);
+  });
+
+  it('stdio 建连 signal 已中止时抛 AbortError 且不构造 transport', async () => {
+    const cfg = makeConfig({ transport: 'stdio', command: 'npx' });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      createTransport({
+        config: cfg,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(StdioClientTransport).not.toHaveBeenCalled();
   });
 });
 

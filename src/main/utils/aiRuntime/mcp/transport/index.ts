@@ -156,6 +156,18 @@ export interface BuildStdioOptions {
   binaryExists?: (name: string) => Promise<boolean>;
   // info 二进制路径获取(省略时用 getBinaryPath)
   binaryPath?: (name: string) => Promise<string>;
+  // info 建连取消信号：贯穿 Shell 环境解析与命令查找（Windows PATH 解析可能较慢）
+  signal?: AbortSignal;
+}
+
+// info 取消检查：已中止时抛出 AbortError，阻止在途建连继续构造 transport
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  const error = new Error('MCP 传输建连已取消');
+  error.name = 'AbortError';
+  throw error;
 }
 
 // info 构建 stdio Transport
@@ -164,14 +176,19 @@ export async function buildStdioTransport(
   config: McpServerConfig,
   options: BuildStdioOptions = {},
 ): Promise<Transport> {
+  const { signal } = options;
   const command = config.command || 'npx';
   const args = [...(config.args || [])];
   const findCmd = options.findCommand ?? findCommandInShellEnv;
   const binExists = options.binaryExists ?? isBinaryExists;
   const binPath = options.binaryPath ?? getBinaryPath;
 
+  // info 建连前先检查取消，避免已中止的连接继续解析 Shell/PATH
+  throwIfAborted(signal);
+
   // info 获取登录 shell 环境(用于命令定位与子进程 env)
   const loginShellEnv = options.shellEnv ?? (await getShellEnv());
+  throwIfAborted(signal);
 
   // info 连接专用 env(不修改 config.env，避免缓存 key 漂移)
   const connectEnv: Record<string, string> = { ...config.env };
@@ -181,6 +198,7 @@ export async function buildStdioTransport(
   if (command === 'npx') {
     // info 优先在 shell 环境中查找系统 npx
     const npxPath = await findCmd('npx', loginShellEnv);
+    throwIfAborted(signal);
     if (npxPath) {
       effectiveCommand = npxPath;
       aiLogger.debug(`[McpTransport] 使用系统 npx: ${npxPath}`);
@@ -188,7 +206,9 @@ export async function buildStdioTransport(
       // info 系统无 npx，回退到捆绑 bun
       aiLogger.debug(`[McpTransport] 系统未找到 npx，尝试捆绑 bun`);
       if (await binExists('bun')) {
+        throwIfAborted(signal);
         effectiveCommand = await binPath('bun');
+        throwIfAborted(signal);
         aiLogger.info(`[McpTransport] 回退到捆绑 bun: ${effectiveCommand}`);
         // info 转换 args 为 bun x -y 格式
         if (args.length > 0) {
@@ -204,6 +224,7 @@ export async function buildStdioTransport(
   } else if (command === 'uvx' || command === 'uv') {
     // info 优先在 shell 环境中查找系统 uvx/uv
     const uvPath = await findCmd(command, loginShellEnv);
+    throwIfAborted(signal);
     if (uvPath) {
       effectiveCommand = uvPath;
       aiLogger.debug(`[McpTransport] 使用系统 ${command}: ${uvPath}`);
@@ -211,7 +232,9 @@ export async function buildStdioTransport(
       // info 系统无 uvx/uv，回退到捆绑版本
       aiLogger.debug(`[McpTransport] 系统未找到 ${command}，尝试捆绑版本`);
       if (await binExists(command)) {
+        throwIfAborted(signal);
         effectiveCommand = await binPath(command);
+        throwIfAborted(signal);
         aiLogger.info(`[McpTransport] 回退到捆绑 ${command}: ${effectiveCommand}`);
       } else {
         throw new Error(
@@ -220,6 +243,9 @@ export async function buildStdioTransport(
       }
     }
   }
+
+  // info 构造前最终检查：取消后不再启动子进程
+  throwIfAborted(signal);
 
   // info 合并 shell 环境、连接 env 与 process.env；
   // info win32 补 PYTHONUTF8=1 兜底（防 Python 系 server 以 GBK
@@ -321,19 +347,31 @@ function buildInMemoryTransport(config: McpServerConfig): Transport {
   return BuiltinMcpRegistry.getClientTransport(builtinId);
 }
 
+// info 创建 transport 的入参
+export interface CreateTransportOptions {
+  // info server 配置
+  config: McpServerConfig;
+  // info 传输层降级重试时的类型覆盖
+  typeOverride?: McpTransportType;
+  // info 远程 transport 的 OAuth provider
+  authProvider?: OAuthClientProvider;
+  // info 建连取消信号（stdio 建连与 Windows PATH 解析可中断）
+  signal?: AbortSignal;
+}
+
 // info 根据配置创建对应的 Transport
 // info typeOverride 用于传输层降级重试时覆盖配置类型
 // info authProvider 透传：远程 transport（sse/streamableHttp）挂 provider 后 SDK 在 401 时
 // info 自动用缓存 token/refresh_token 刷新（会话中凭据自愈，无需用户交互）
 export async function createTransport(
-  config: McpServerConfig,
-  typeOverride?: McpTransportType,
-  authProvider?: OAuthClientProvider,
+  options: CreateTransportOptions,
 ): Promise<Transport> {
+  const { config, typeOverride, authProvider, signal } = options;
+  throwIfAborted(signal);
   const type = typeOverride ?? config.transport;
   switch (type) {
     case 'stdio':
-      return buildStdioTransport(config);
+      return buildStdioTransport(config, { signal });
     case 'sse':
       return buildSseTransport(config, authProvider);
     case 'streamableHttp':
