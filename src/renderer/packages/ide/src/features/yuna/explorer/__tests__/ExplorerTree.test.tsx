@@ -104,6 +104,7 @@ function makeActions(over: Partial<WorkspaceExplorerActions> = {}): WorkspaceExp
 		rename: jest.fn().mockResolvedValue(true),
 		trashEntries: jest.fn().mockResolvedValue(true),
 		deletePermanentEntries: jest.fn().mockResolvedValue(true),
+		compareFiles: jest.fn(),
 		...over,
 	};
 }

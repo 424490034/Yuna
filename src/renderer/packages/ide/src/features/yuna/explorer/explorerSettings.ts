@@ -47,6 +47,12 @@ export type ExplorerViewSettings = {
 	fileNestingPatterns: Record<string, string>;
 	/** 编辑器列表分节可见（Open Editors） */
 	openEditorsVisible: boolean;
+	/** git 装饰着色开关（explorer.decorations.colors；false 时文件/目录名不做 git 着色，徽标保留） */
+	gitDecorationsColors: boolean;
+	/** git 装饰徽标开关（explorer.decorations.badges；false 时隐藏字母徽标与气泡，着色保留） */
+	gitDecorationsBadges: boolean;
+	/** .gitignore 置灰开关（true=命中项置灰标记；false=不置灰也不过滤，且跳过主进程 check-ignore 查询） */
+	excludeGitIgnore: boolean;
 	/** 树查找模式 */
 	findMode: ExplorerFindMode;
 	/** 树查找匹配类型 */
@@ -79,6 +85,9 @@ export const DEFAULT_EXPLORER_VIEW_SETTINGS: ExplorerViewSettings = {
 	fileNestingExpand: true,
 	fileNestingPatterns: DEFAULT_FILE_NESTING_PATTERNS,
 	openEditorsVisible: true,
+	gitDecorationsColors: true,
+	gitDecorationsBadges: true,
+	excludeGitIgnore: true,
 	findMode: 'highlight',
 	findMatchType: 'fuzzy',
 };
@@ -140,6 +149,9 @@ export function normalizeExplorerViewSettings(
 		fileNestingExpand: boolOr(src.fileNestingExpand, DEFAULT_EXPLORER_VIEW_SETTINGS.fileNestingExpand),
 		fileNestingPatterns: Object.keys(patterns).length > 0 ? patterns : DEFAULT_FILE_NESTING_PATTERNS,
 		openEditorsVisible: boolOr(src.openEditorsVisible, DEFAULT_EXPLORER_VIEW_SETTINGS.openEditorsVisible),
+		gitDecorationsColors: boolOr(src.gitDecorationsColors, DEFAULT_EXPLORER_VIEW_SETTINGS.gitDecorationsColors),
+		gitDecorationsBadges: boolOr(src.gitDecorationsBadges, DEFAULT_EXPLORER_VIEW_SETTINGS.gitDecorationsBadges),
+		excludeGitIgnore: boolOr(src.excludeGitIgnore, DEFAULT_EXPLORER_VIEW_SETTINGS.excludeGitIgnore),
 		findMode: src.findMode === 'filter' ? 'filter' : 'highlight',
 		findMatchType: src.findMatchType === 'contiguous' ? 'contiguous' : 'fuzzy',
 	};
@@ -161,6 +173,9 @@ export type ExplorerEditorSettingsSource = {
 	explorerFileNestingExpand?: boolean;
 	explorerFileNestingPatterns?: Record<string, string>;
 	explorerOpenEditorsVisible?: boolean;
+	explorerGitDecorationsColors?: boolean;
+	explorerGitDecorationsBadges?: boolean;
+	explorerExcludeGitIgnore?: boolean;
 	explorerFindMode?: ExplorerFindMode;
 	explorerFindMatchType?: ExplorerFindMatchType;
 };
@@ -187,6 +202,9 @@ export function explorerViewSettingsFromEditorSettings(
 		fileNestingExpand: source?.explorerFileNestingExpand,
 		fileNestingPatterns: source?.explorerFileNestingPatterns,
 		openEditorsVisible: source?.explorerOpenEditorsVisible,
+		gitDecorationsColors: source?.explorerGitDecorationsColors,
+		gitDecorationsBadges: source?.explorerGitDecorationsBadges,
+		excludeGitIgnore: source?.explorerExcludeGitIgnore,
 		findMode: source?.explorerFindMode,
 		findMatchType: source?.explorerFindMatchType,
 	});

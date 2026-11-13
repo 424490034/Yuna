@@ -38,6 +38,64 @@ export function isInternalExplorerDrag(types: readonly string[]): boolean {
 	return types.includes(EXPLORER_DRAG_MIME);
 }
 
+/** 树拖出编辑器区来源标记 MIME（dragstart 写入；编辑器区据此识别「来自树」的拖拽） */
+export const EXPLORER_DRAGOUT_MIME = 'application/x-yuna-explorer-dragout';
+
+/** 标准 URI 列表 MIME（承载 file:// URI，每行一条） */
+export const URI_LIST_MIME = 'text/uri-list';
+
+/** 拖拽类型集合是否为树拖出（携带来源标记即为真；编辑器区专用于开档判定） */
+export function isExplorerDragOutDrag(types: readonly string[]): boolean {
+	return types.includes(EXPLORER_DRAGOUT_MIME);
+}
+
+/** 绝对路径 → file:// URI（正斜杠归一 + encodeURI 编码保留字符与中文） */
+function fileUriFor(absPath: string): string {
+	return encodeURI(`file://${absPath.replace(/\\/g, '/')}`);
+}
+
+/** 绝对路径批次 → uri-list 文本（每行一条 file:// URI，CRLF 连接） */
+export function buildFileUriList(absPaths: readonly string[]): string {
+	return absPaths.map(fileUriFor).join('\r\n');
+}
+
+/** file:// URI → 绝对路径（去前缀 + 解码；非法形态返回 null） */
+function absPathForUri(uri: string): string | null {
+	if (!uri.startsWith('file://')) {
+		return null;
+	}
+	let rest = uri.slice('file://'.length);
+	try {
+		rest = decodeURI(rest);
+	} catch {
+		return null;
+	}
+	// info 三斜杠盘符形态（file:///D:/...）剥去多余领头斜杠，归一为本仓库绝对路径写法
+	if (/^\/[a-zA-Z]:\//.test(rest)) {
+		rest = rest.slice(1);
+	}
+	return rest || null;
+}
+
+/** uri-list 文本 → 绝对路径批次（跳过空行与 # 注释；解码失败的行丢弃） */
+export function parseFileUriList(raw: string | null | undefined): string[] {
+	if (!raw) {
+		return [];
+	}
+	const paths: string[] = [];
+	for (const line of raw.split(/\r\n|\r|\n/)) {
+		const uri = line.trim();
+		if (!uri || uri.startsWith('#')) {
+			continue;
+		}
+		const abs = absPathForUri(uri);
+		if (abs) {
+			paths.push(abs);
+		}
+	}
+	return paths;
+}
+
 /** 归一化相对路径为单个正斜杠形式（用于前缀比较） */
 function normalizeRel(rel: string): string {
 	return rel.replace(/\\/g, '/').replace(/\/+$/, '');

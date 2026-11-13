@@ -147,6 +147,9 @@ const MAX_SEARCH_FILES = 50000;
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
 
+/** 空忽略名集合（fs:listDir 关闭 ignored 标记时复用，避免逐次分配） */
+const EMPTY_NAME_SET: ReadonlySet<string> = new Set();
+
 /** 大文件分片复制阈值（字节）：超过后走断点续传 + 摘要校验 + 进度广播 */
 const LARGE_FILE_CHUNK_THRESHOLD = 4 * 1024 * 1024;
 
@@ -2004,12 +2007,16 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           );
         // info 单目录条目超限截断（先排序后截取；返回 truncated/total 供前端显示占位行，向后兼容）
         const cut = truncateWithTotal(entries, DIR_LIST_MAX_ENTRIES);
-        // info .gitignore 命中项只做标记不过滤（ignored=true 由前端置灰）
-        const ignored = await collectIgnoredNames(
-          target.abs,
-          cut.items.map((entry) => entry.name),
-          listRootKey ?? 'main',
-        );
+        // info .gitignore 命中项只做标记不过滤（ignored=true 由前端置灰）；
+        // info 渲染层传 ignored:false 时跳过 check-ignore 查询（关闭置灰装饰时省去 git 子进程开销）
+        const wantIgnored = listOptions.ignored !== false;
+        const ignored = wantIgnored
+          ? await collectIgnoredNames(
+              target.abs,
+              cut.items.map((entry) => entry.name),
+              listRootKey ?? 'main',
+            )
+          : EMPTY_NAME_SET;
         // info 排序需要修改时间时才逐个 stat（默认排序不读元数据）
         const withMetadata = listOptions.metadata === true;
         const withFlags = await Promise.all(

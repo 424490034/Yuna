@@ -4,7 +4,12 @@ import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
 import { computeDropZone, DROP_MIME, parseDropPayload, type DropZone } from '../useEditorDropTarget';
 import { collectExternalDropEntries, splitExternalDropEntries } from '../../../utils/editorExternalDrop';
-import { isExternalFilesDrag } from '../../../utils/explorerDropImport';
+import {
+	isExplorerDragOutDrag,
+	isExternalFilesDrag,
+	parseFileUriList,
+	URI_LIST_MIME,
+} from '../../../utils/explorerDropImport';
 import type { EditorTab } from '../EditorTabBar';
 import { useI18nOptional } from '../../../i18n/I18nContext';
 
@@ -43,6 +48,11 @@ export type EditorGroupViewProps = {
 		zone: DropZone,
 		dropped: { files: File[]; directories: File[] }
 	) => void;
+	/**
+	 * 资源管理器树拖出本组（uri-list 承载 file:// URI；上层换算归属根后开档）。
+	 * 语义为打开而非导入复制：命中分区边缘=新建组承载，中部=并入本组。
+	 */
+	onDropExplorerDragOut?: (targetGroupId: string, zone: DropZone, absPaths: string[]) => void;
 	/** 默认拆分方向（命中矩阵参数） */
 	sideBySideDirection?: 'right' | 'down';
 	/** 标签显示模式（multiple/single/none） */
@@ -79,6 +89,7 @@ export function EditorGroupView({
 	onContextAction,
 	onDropIntoGroup,
 	onDropExternalFiles,
+	onDropExplorerDragOut,
 	sideBySideDirection = 'right',
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
@@ -111,6 +122,12 @@ export function EditorGroupView({
 			}}
 			// 拖放：操作系统文件投放优先于跨组标签拖放；内容区命中分区（边缘拆分/中部并入）
 			onDragOver={(e) => {
+				// info 树拖出（uri-list + 来源标记，无 Files）：复制语义开档，先于 Files 判定（条目类型不同源）
+				if (onDropExplorerDragOut && isExplorerDragOutDrag(Array.from(e.dataTransfer.types))) {
+					e.preventDefault();
+					e.dataTransfer.dropEffect = 'copy';
+					return;
+				}
 				// info 仓外文件拖入：复制语义（编辑器原地打开，不移动源文件）；
 				// info 含 Files 即一律 preventDefault，避免 Electron 按浏览器默认行为导航到 file://
 				if (Array.from(e.dataTransfer.types).includes('Files')) {
@@ -131,6 +148,15 @@ export function EditorGroupView({
 					sideBySideDirection,
 					e.altKey
 				);
+				// info 树拖出开档：按 uri-list 批次上抛（数据必须在 drop 事件内读取，事件外 dataTransfer 失效）
+				if (onDropExplorerDragOut && isExplorerDragOutDrag(Array.from(e.dataTransfer.types))) {
+					const absPaths = parseFileUriList(e.dataTransfer.getData(URI_LIST_MIME));
+					if (absPaths.length === 0) return;
+					e.preventDefault();
+					e.stopPropagation();
+					onDropExplorerDragOut(groupId, zone, absPaths);
+					return;
+				}
 				if (onDropExternalFiles && isExternalFilesDrag(Array.from(e.dataTransfer.types))) {
 					// info 条目必须在 drop 事件内物化：dataTransfer 只在事件期间有效
 					const dropped = splitExternalDropEntries(collectExternalDropEntries(e.dataTransfer));

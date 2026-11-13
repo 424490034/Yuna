@@ -907,6 +907,19 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 		});
 		return map;
 	}, [folders, referenceActionDeps, workspaceExplorerActions]);
+	/** 按根键映射绝对路径（树拖出 uri-list 构造：行相对路径拼所属根绝对路径；未知根返回 null） */
+	const resolveAbsPath = useCallback(
+		(rootKey: string, relPath: string) => {
+			const folder = folders.find((f) => f.rootKey === rootKey);
+			if (!folder || folder.exists === false || !folder.absPath) {
+				return null;
+			}
+			const base = folder.absPath.replace(/[\\/]+$/, '');
+			const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+			return rel ? `${base}/${rel}` : base;
+		},
+		[folders],
+	);
 	return (
 		<ExplorerTree
 			key={workspace}
@@ -937,6 +950,7 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			visibleRelsByRoot={visibleRelsByRoot}
 			onReorderRoots={handleReorderRoots}
 			reorderableRootKeys={reorderableRootKeys}
+			resolveAbsPath={resolveAbsPath}
 		/>
 	);
 });
@@ -1015,6 +1029,14 @@ interface EditorLeftSidebarProps {
 	onActivateOpenEditor: (tabId: string) => void;
 	/** 关闭已打开编辑器（Open Editors 行关闭按钮） */
 	onCloseOpenEditor: (tabId: string) => void;
+	/** 关闭全部已打开编辑器（逐个走既有关闭链） */
+	onCloseAllOpenEditors: (tabIds: readonly string[]) => void;
+	/** 保存全部已打开编辑器（仅待保存集合批量落盘） */
+	onSaveAllOpenEditors: (tabs: readonly EditorTab[]) => Promise<void> | void;
+	/** 保存全部进行中（Open Editors 保存按钮 loading） */
+	savingOpenEditors: boolean;
+	/** Open Editors 行拖拽组内重排（来源 tab 落到目标 tab 前/后） */
+	onReorderOpenEditors: (fromTabId: string, toTabId: string, position: 'before' | 'after') => void;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -1059,6 +1081,10 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	activeTabId,
 	onActivateOpenEditor,
 	onCloseOpenEditor,
+	onCloseAllOpenEditors,
+	onSaveAllOpenEditors,
+	savingOpenEditors,
+	onReorderOpenEditors,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
@@ -1291,6 +1317,10 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								activeTabId={activeTabId}
 								onActivate={onActivateOpenEditor}
 								onClose={onCloseOpenEditor}
+								onCloseAll={onCloseAllOpenEditors}
+								onSaveAll={onSaveAllOpenEditors}
+								saving={savingOpenEditors}
+								onReorder={onReorderOpenEditors}
 							/>
 						) : null}
 						<div className="ref-editor-sidebar-section-bar">

@@ -10,6 +10,9 @@ import styled from 'styled-components';
 import { ExplorerFileIcon } from '../fileIcons';
 import type { ExplorerRow } from '../flattenRows';
 
+/** git 状态字母 → i18n 状态名查表入参（tooltip 用；键随语言包注入） */
+export type GitStatusLabelOf = (label: string) => string;
+
 /** 缩进步进（workbench.tree.indent 默认 8） */
 const INDENT_STEP = 8;
 /** 基础缩进（TreeRenderer.DefaultIndent = 8） */
@@ -107,8 +110,16 @@ export type ExplorerRowProps = {
 	gitLabel: string;
 	/** git 状态徽标字母（忽略态不显示徽标，仅置灰） */
 	gitBadge?: string;
+	/** git 状态字母 → 本地化名称（徽标/气泡 title） */
+	gitStatusName?: GitStatusLabelOf;
 	/** 目录子项装饰气泡（颜色向父目录聚合时显示） */
 	showBubble?: boolean;
+	/** 目录气泡标题（聚合状态本地化名；空串不设 title） */
+	bubbleTitle?: string;
+	/** git 名称着色开关（false 时文件/目录名不做状态着色） */
+	gitColorsEnabled: boolean;
+	/** git 徽标开关（false 时隐藏字母徽标与气泡） */
+	gitBadgesEnabled: boolean;
 	/** 文件行是否可展开（文件嵌套） */
 	expandable?: boolean;
 	/** 目录列表截断提示（截断标记行专用） */
@@ -175,8 +186,8 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 			</div>
 		);
 	}
-	/** 末段名称着色（git 状态色，无状态走默认前景） */
-	const nameColor = p.gitLabel ? gitStatusColor(p.gitLabel) : '';
+	/** 末段名称着色（git 状态色，无状态或着色开关关闭走默认前景） */
+	const nameColor = p.gitColorsEnabled && p.gitLabel ? gitStatusColor(p.gitLabel) : '';
 
 	// 行类名（选中/焦点/拖放目标/截断标记）
 	const rowClasses = ['monaco-list-row'];
@@ -281,8 +292,14 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 								</span>
 							</span>
 						</span>
-						{p.gitBadge ? <StatusBadge color={gitStatusColor(p.gitBadge)}>{p.gitBadge}</StatusBadge> : null}
-						{isDir && p.showBubble && nameColor ? <BubbleDot color={nameColor} /> : null}
+					{p.gitBadgesEnabled && p.gitBadge ? (
+						<StatusBadge color={gitStatusColor(p.gitBadge)} title={p.gitStatusName?.(p.gitBadge)}>
+							{p.gitBadge}
+						</StatusBadge>
+					) : null}
+					{isDir && p.gitBadgesEnabled && p.showBubble && nameColor ? (
+						<BubbleDot color={nameColor} title={p.bubbleTitle || undefined} />
+					) : null}
 						{isDir && (p.matchCount ?? 0) > 0 ? <MatchBadge>{p.matchCount}</MatchBadge> : null}
 					</div>
 				</div>

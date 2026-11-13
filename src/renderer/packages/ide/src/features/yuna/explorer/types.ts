@@ -66,6 +66,8 @@ export type WorkspaceExplorerActions = {
 	trashEntries: (rels: string[]) => Promise<boolean>;
 	/** 永久删除条目（不可恢复；多选批量），成功返回 true */
 	deletePermanentEntries: (rels: string[]) => Promise<boolean>;
+	/** 以 Monaco DiffEditor 打开两文件对比（A=左侧 original，B=右侧 modified；A/B 同根） */
+	compareFiles: (a: { relPath: string; rootKey: string }, b: { relPath: string; rootKey: string }) => void | Promise<void>;
 };
 
 /** inline 输入状态机（新建文件/新建文件夹/重命名共用同一输入行；多根树携带目标根键） */
@@ -133,6 +135,8 @@ export type ExplorerTreeProps = {
 	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void;
 	/** 可重排根键集合（参考根） */
 	reorderableRootKeys?: readonly string[];
+	/** 行相对路径 → 绝对路径（树拖出编辑器区开档用；上层按根映射提供，缺省不写 uri-list） */
+	resolveAbsPath?: (rootKey: string, relPath: string) => string | null;
 };
 
 /** 导出 folder 类型（树组件 props 用） */

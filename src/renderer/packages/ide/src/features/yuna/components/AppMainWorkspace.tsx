@@ -240,6 +240,8 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
+import { saveTabs } from '../explorer/utils/saveTabs';
+import { reorderIndexForDrop } from '../explorer/openEditorsCore';
 import {
   EXTERNAL_ROOT_KEY,
   GIT_ERROR_ROOT_KEY,
@@ -4678,6 +4680,7 @@ function AppMainWorkspaceInner() {
   const {
     onLoadFile,
     onSaveFile,
+    saveInProgress,
     openFileInTab,
     openVirtualDocInTab,
     activeTabReadonly,
@@ -4747,6 +4750,11 @@ function AppMainWorkspaceInner() {
     // info 锁定组打开回落按视觉叶序取第一个未锁定组
     openGroupLeafOrder: () => editorGridLayout.getAllLeafIds(),
   });
+
+  // info 批量保存防重入 ref（「保存全部」与 Ctrl+S 共用同一写入通道，互斥防并发写盘）
+  const saveAllInProgressRef = useRef(false);
+  // 批量保存进行中状态（Open Editors「保存全部」按钮 loading）
+  const [saveAllInProgress, setSaveAllInProgress] = useState(false);
 
   /** 工作区切换/关闭时清理旧工作区编辑器状态（旧布局已由落盘 effect 在清理前保存） */
   const resetEditorWorkspaceState = useCallback(() => {
@@ -9029,6 +9037,38 @@ function AppMainWorkspaceInner() {
     [shell, openWorkspacePathForSurface, editorGroupsApi, openFileInTab, openFileFromAbsPath]
   );
 
+  /**
+   * 资源管理器树拖出编辑器区投放（uri-list 承载工作区内文件绝对路径）：
+   * 归属换算与外部文件投放共用同一打开通道——根内文件按普通/参考 tab 打开，
+   * 根外路径（树拖出不产生，兜底防御）按 ext 轨直读打开；边缘命中先建同向组承载
+   */
+  const handleEditorDropExplorerDragOut = useCallback(
+    (targetGroupId: string, zone: 'left' | 'right' | 'up' | 'down' | 'center', absPaths: string[]) => {
+      if (absPaths.length === 0) {
+        return;
+      }
+      // info 落点拆分：边缘命中先建同向组并激活（组焦点跟随新组）
+      let openTargetId = targetGroupId;
+      if (zone !== 'center') {
+        openTargetId = editorGroupsApi.addGroup(targetGroupId, zone, {});
+      }
+      if (openTargetId !== editorGroupsApi.activeGroupId) {
+        editorGroupsApi.activateGroup(openTargetId);
+      }
+      for (const abs of absPaths) {
+        // info 归属优先：工作区内/参考根内文件按普通 tab 打开（同文件双 tab 会共用同一 Monaco 模型）
+        if (openFileFromAbsPath(abs, openTargetId)) {
+          continue;
+        }
+        void openFileInTab(abs, undefined, undefined, {
+          rootKey: EXTERNAL_ROOT_KEY,
+          targetGroupId: openTargetId,
+        });
+      }
+    },
+    [editorGroupsApi, openFileInTab, openFileFromAbsPath]
+  );
+
   /** 引导页（无工作区）拖入：同一投放链路，落点为当前活动组（空窗口拖入即打开编辑器） */
   const handleWelcomeExternalFilesDrop = useCallback(
     (dropped: { files: File[]; directories: File[] }) => {
@@ -9154,6 +9194,7 @@ function AppMainWorkspaceInner() {
         onContextAction={onTabContextAction}
         onDropIntoGroup={onTabDropAction}
         onDropExternalFiles={handleEditorDropExternalFiles}
+        onDropExplorerDragOut={handleEditorDropExplorerDragOut}
         renderTitleActions={renderTitleActions}
         onEmptyGroupAction={(groupId, action) => {
           if (action === 'closeGroup') {
@@ -9215,6 +9256,7 @@ function AppMainWorkspaceInner() {
       onGroupDiffHasChanges,
       renderTitleActions,
       handleEditorDropExternalFiles,
+      handleEditorDropExplorerDragOut,
       modelUriForTab,
       onConsumeTabReveal,
       breadcrumbSymbolsByPath,
@@ -9369,6 +9411,62 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi.groups, onCloseTabInGroup],
   );
 
+  /** Open Editors 关闭全部：逐 tab 走既有关闭链（dirty 项由关闭链弹确认） */
+  const onCloseAllOpenEditors = useCallback(
+    (tabIds: readonly string[]) => {
+      for (const tabId of tabIds) {
+        onCloseOpenEditor(tabId);
+      }
+    },
+    [onCloseOpenEditor],
+  );
+
+  /** Open Editors 保存全部：批量落盘待保存集合（独立防重入标志，避免并发写盘） */
+  const onSaveAllOpenEditors = useCallback(
+    async (tabs: readonly EditorTab[]) => {
+      if (!shell || saveAllInProgressRef.current) {
+        return;
+      }
+      saveAllInProgressRef.current = true;
+      setSaveAllInProgress(true);
+      try {
+        // info 内容真相源：分组布局读共享模型缓冲，回退 tab 草稿 / 单值缓冲（与单 tab 保存一致）
+        await saveTabs(
+          shell,
+          tabs,
+          (tab) => resolveGroupModel(tab.id)?.getValue() ?? tab.draft ?? editorValue,
+          { onTabSaved: markTabSavedVersion, refreshGit },
+        );
+        // info 全部写盘完成后统一清脏标与草稿（写盘失败项由 saveTabs 保持脏态语义，这里按保存集合同步清）
+        setOpenTabs((prev) =>
+          prev.map((tab) => (tabs.some((x) => x.id === tab.id) ? { ...tab, dirty: false, draft: undefined } : tab)),
+        );
+        setSaveToastKey((k) => k + 1);
+        setSaveToastVisible(true);
+        setTimeout(() => setSaveToastVisible(false), 1900);
+      } finally {
+        saveAllInProgressRef.current = false;
+        setSaveAllInProgress(false);
+      }
+    },
+    [shell, resolveGroupModel, editorValue, markTabSavedVersion, refreshGit, setOpenTabs, setSaveToastKey, setSaveToastVisible],
+  );
+
+  /** Open Editors 行拖拽组内重排：按标签反查所属分组后调用组内重排 */
+  const onReorderOpenEditors = useCallback(
+    (fromTabId: string, toTabId: string, position: 'before' | 'after') => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(toTabId));
+      if (!group) {
+        return;
+      }
+      const toIndex = reorderIndexForDrop(group.tabIds, fromTabId, toTabId, position);
+      if (toIndex != null) {
+        editorGroupsApi.reorderTabInGroup(group.id, fromTabId, toIndex);
+      }
+    },
+    [editorGroupsApi],
+  );
+
 
   const editorLeftSidebarProps = useMemo(
     () => ({
@@ -9416,6 +9514,10 @@ function AppMainWorkspaceInner() {
       activeTabId,
       onActivateOpenEditor,
       onCloseOpenEditor,
+      onCloseAllOpenEditors,
+      onSaveAllOpenEditors,
+      savingOpenEditors: saveAllInProgress || saveInProgress,
+      onReorderOpenEditors,
     }),
     [
       shell,
@@ -9460,6 +9562,11 @@ function AppMainWorkspaceInner() {
       activeTabId,
       onActivateOpenEditor,
       onCloseOpenEditor,
+      onCloseAllOpenEditors,
+      onSaveAllOpenEditors,
+      saveInProgress,
+      saveAllInProgress,
+      onReorderOpenEditors,
     ],
   );
 

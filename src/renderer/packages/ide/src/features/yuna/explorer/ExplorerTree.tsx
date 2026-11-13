@@ -9,7 +9,7 @@ import styled from 'styled-components';
 import { useI18n } from '../i18n';
 import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
 import { applyRowClick, createTypeAhead, dispatchKey } from './behaviorTable';
-import { aggregateDirStatus, dirStatusOf } from './gitDecorate';
+import { aggregateDirStatus, dirStatusOf, dirStatusTitleOf } from './gitDecorate';
 import { useExplorerModel } from './useExplorerModel';
 import { useExplorerDragDrop } from './useExplorerDragDrop';
 import { ExplorerContextMenu, type ExplorerMenuRunner, type ExplorerMenuState } from './ExplorerContextMenu';
@@ -23,6 +23,7 @@ import {
 } from './explorerFilterCore';
 import { useExplorerSortPrefs } from './explorerSortPrefs';
 import { normalizeExplorerViewSettings } from './explorerSettings';
+import { clearCompareSelection, setCompareSelection, useCompareSelection } from './compareSelection';
 import { nestCollapsedKey } from './flattenRows';
 import { EditorThemeModal } from '../components/common/editorThemeModal.styles';
 import './styles/vscodeExplorer.css';
@@ -39,6 +40,15 @@ const OVERSCAN = 10;
 const EMPTY_AGGREGATED: Map<string, string> = new Map();
 /** 过滤输入防抖时长 */
 const FILTER_DEBOUNCE_MS = 200;
+/** git 状态字母 → i18n 状态名键后缀（U/M/A/D/C/I → explorer.gitDecoration.*） */
+const GIT_STATUS_I18N_KEYS: Record<string, string> = {
+	U: 'explorer.gitDecoration.untracked',
+	M: 'explorer.gitDecoration.modified',
+	A: 'explorer.gitDecoration.added',
+	D: 'explorer.gitDecoration.deleted',
+	C: 'explorer.gitDecoration.conflict',
+	I: 'explorer.gitDecoration.ignored',
+};
 
 /** 过滤输入 + 结果计数行（树区顶部，VS Code explorer filter 观感） */
 const FilterBar = styled.div`
@@ -74,7 +84,7 @@ const TreeHost = styled.div`
 
 /** 树组件（forwardRef 暴露 beginCreate/collapseAll 兼容旧 WorkspaceExplorerHandle 契约） */
 export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProps>(function ExplorerTree(props, ref) {
-	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys } = props;
+	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys, resolveAbsPath } = props;
 	const { t } = useI18n();
 	/** 资源管理器视图设置（未注入时用默认值） */
 	const viewSettings = useMemo(() => normalizeExplorerViewSettings(settings), [settings]);
@@ -137,9 +147,14 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	const filterInputRef = useRef<HTMLInputElement | null>(null);
 	/** 过滤防抖计时器 */
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	/** 比较基线快照（域级暂存镜像；菜单派发读最新值，不进渲染路径） */
+	const compareSelectionRef = useRef<{ rootKey: string; relPath: string; displayName: string } | null>(null);
 
 	// 排序偏好（模块级外部 store + localStore 持久化；多实例共享）
 	const { sortOrder } = useExplorerSortPrefs();
+	// 比较基线（模块级外部 store；快照同步到 ref 供事件回调读取，不进渲染路径）
+	const compareSelection = useCompareSelection();
+	compareSelectionRef.current = compareSelection;
 
 	/** 过滤输入转发：即时更新 draft 并 200ms 防抖落地 query */
 	const handleFilterChange = useCallback((v: string) => {
@@ -208,6 +223,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		sortReverse: viewSettings.sortOrderReverse,
 		compactFolders: viewSettings.compactFolders,
 		filesExcludePatterns: viewSettings.filesExcludePatterns,
+		markGitIgnored: viewSettings.excludeGitIgnore,
 		visibleRelsByRoot,
 		fileNesting,
 		// info 定位根键取激活 tab 归属根（多根树定位到对应子树），缺省回落树焦点根（单根树/旧调用零改动）
@@ -312,6 +328,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		),
 		onReorderRoots,
 		reorderableRootKeys,
+		resolveAbsPath,
 	});
 
 	/** 行 key → 索引映射（事件委托定位） */
@@ -738,6 +755,28 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	/** 关闭右键菜单 */
 	const closeMenu = useCallback(() => setMenu(null), []);
 
+	/** 暂存当前文件为比较基线（文件名作菜单展示名） */
+	const handleSelectForCompare = useCallback((sel: { rootKey: string; relPath: string; displayName: string }) => {
+		setCompareSelection(sel);
+	}, []);
+
+	/** 与基线比较（disabled=true 跨根：置灰项不派发）；同根读取两文件走现成 diff tab 通道 */
+	const handleCompareWith = useCallback(
+		(disabled: boolean) => {
+			if (disabled || !menu || !menu.row || menu.row.node.kind !== 'file') {
+				return;
+			}
+			const sel = compareSelectionRef.current;
+			if (!sel) {
+				return;
+			}
+			const target = menu.row.node;
+			void actionsOf(target.rootKey)?.compareFiles({ relPath: sel.relPath, rootKey: sel.rootKey }, { relPath: target.rel, rootKey: target.rootKey });
+			clearCompareSelection();
+		},
+		[menu, actionsOf],
+	);
+
 	/** 右键菜单动作闭包集（按当前菜单目标所属根接线到树动作；菜单组件只负责渲染） */
 	const menuRunner = useMemo<ExplorerMenuRunner | null>(() => {
 		const row = menu?.row ?? null;
@@ -759,6 +798,16 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			openInBrowser: () => {
 				if (row) {
 					actions.openInBrowser(row.node.rel);
+				}
+			},
+			openWithEditor: () => {
+				if (row) {
+					void actions.openWithDefault(row.node.rel);
+				}
+			},
+			openWithSystem: () => {
+				if (row) {
+					void actions.openInExternalEditor(row.node.rel, menuRootKey);
 				}
 			},
 			revealInOs: () => actions.revealInOs(row?.node.rel ?? ''),
@@ -906,28 +955,39 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	const aggregatedByRoot = useMemo(() => {
 		const map = new Map<string, Map<string, string>>();
 		roots.forEach((r) => {
-			/** 合并映射：git 状态优先，未被 git 跟踪的忽略项补 'I' */
+			/** 合并映射：git 状态优先，未被 git 跟踪的忽略项补 'I'（置灰开关关闭时忽略项不参与装饰） */
 			const merged = { ...statusOfRoot(r.rootKey) };
-			visibleRows.forEach((row) => {
-				if (!row.isTruncationMarker && row.node.rootKey === r.rootKey && row.node.ignored && !merged[row.node.rel]) {
-					merged[row.node.rel] = { xy: '!!', label: 'I' };
-				}
-			});
+			if (viewSettings.excludeGitIgnore) {
+				visibleRows.forEach((row) => {
+					if (!row.isTruncationMarker && row.node.rootKey === r.rootKey && row.node.ignored && !merged[row.node.rel]) {
+						merged[row.node.rel] = { xy: '!!', label: 'I' };
+					}
+				});
+			}
 			map.set(r.rootKey, aggregateDirStatus(merged));
 		});
 		return map;
-	}, [roots, statusOfRoot, visibleRows]);
+	}, [roots, statusOfRoot, visibleRows, viewSettings.excludeGitIgnore]);
+
+	/** git 状态字母 → 本地化状态名（徽标/气泡 title；未知字母返回空串不设 title） */
+	const gitStatusName = useCallback(
+		(label: string) => {
+			const key = GIT_STATUS_I18N_KEYS[label.toUpperCase()];
+			return key ? t(key) : '';
+		},
+		[t],
+	);
 
 	/** git 状态字母查询：文件行查所属根状态映射（忽略态回落 I）；目录行自身被忽略回落 I，否则取该根内子树聚合状态 */
 	const gitLabelOf = useCallback(
 		(row: ExplorerRow) => {
 			const rootStatus = statusOfRoot(row.node.rootKey);
-			// 自身被 .gitignore 命中且无 git 跟踪状态：文件/目录统一回落 'I'
+			// 自身被 .gitignore 命中且无 git 跟踪状态：文件/目录统一回落 'I'（置灰开关关闭时不回落）
 			const direct = rootStatus[row.node.rel]?.label;
 			if (direct) {
 				return direct;
 			}
-			if (row.node.ignored) {
+			if (row.node.ignored && viewSettings.excludeGitIgnore) {
 				return 'I';
 			}
 			if (row.node.kind === 'dir') {
@@ -935,7 +995,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			}
 			return '';
 		},
-		[statusOfRoot, aggregatedByRoot],
+		[statusOfRoot, aggregatedByRoot, viewSettings.excludeGitIgnore],
 	);
 
 	/** 目录行是否展示子项装饰气泡（自身无直接状态、颜色由后代聚合而来） */
@@ -946,6 +1006,13 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			!statusOfRoot(row.node.rootKey)[row.node.rel] &&
 			Boolean(dirStatusOf(aggregatedByRoot.get(row.node.rootKey) ?? EMPTY_AGGREGATED, row.node.rel)),
 		[statusOfRoot, aggregatedByRoot],
+	);
+
+	/** 目录行气泡 title（聚合状态本地化名；无状态空串） */
+	const bubbleTitleOf = useCallback(
+		(row: ExplorerRow) =>
+			dirStatusTitleOf(aggregatedByRoot.get(row.node.rootKey) ?? EMPTY_AGGREGATED, row.node.rel, gitStatusName),
+		[aggregatedByRoot, gitStatusName],
 	);
 
 	/** 焦点行祖先链层数（引导线 active 覆盖；VS Code activeIndentNodes 语义） */
@@ -1056,6 +1123,10 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 							}
 							gitLabel={gitLabelOf(row)}
 							gitBadge={row.node.kind === 'file' && gitLabelOf(row) !== 'I' ? gitLabelOf(row) : ''}
+							gitStatusName={gitStatusName}
+							bubbleTitle={bubbleTitleOf(row)}
+							gitColorsEnabled={viewSettings.gitDecorationsColors}
+							gitBadgesEnabled={viewSettings.gitDecorationsBadges}
 							showBubble={showBubbleOf(row)}
 							cut={clipboard?.mode === 'cut' && clipboard.rootKey === row.node.rootKey && clipboard.items.some((i) => i.rel === row.node.rel)}
 							missing={missingRootKeys.has(row.node.rootKey) && row.node.rel === ''}
@@ -1084,6 +1155,8 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					clipboard={clipboard}
 					treeRootKey={menu.row?.node.rootKey ?? focusRootKey}
 					onAddToChat={(rel, isDir, newChat, label) => handleAddToChat(rel, isDir, newChat, menu.row?.node.rootKey ?? focusRootKey, label)}
+					onSelectForCompare={handleSelectForCompare}
+					onCompareWith={handleCompareWith}
 					onRemoveRoot={onRemoveRoot}
 					onClose={closeMenu}
 				/>

@@ -38,6 +38,8 @@ export type UseExplorerModelParams = {
 	fileNesting?: { enabled: boolean; expand: boolean; patterns: Record<string, string> };
 	/** 自定义隐藏 glob（files.exclude） */
 	filesExcludePatterns?: string[];
+	/** .gitignore 置灰标记开关（true=fs:listDir 请求 ignored 标记；false=跳过主进程 check-ignore 查询） */
+	markGitIgnored?: boolean;
 	/** 打开文件相对路径（按根；files.exclude 豁免用） */
 	visibleRelsByRoot?: Record<string, string[]>;
 };
@@ -126,6 +128,8 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	const lastExcludeSigRef = useRef(JSON.stringify(p.filesExcludePatterns ?? []));
 	/** 打开文件集合上次消费签名（files.exclude 豁免变化时重拉） */
 	const lastVisibleSigRef = useRef(JSON.stringify(p.visibleRelsByRoot ?? {}));
+	/** .gitignore 置灰开关上次消费值（切换时重拉已加载目录） */
+	const lastMarkGitIgnoredRef = useRef(p.markGitIgnored !== false);
 	/** 根清单内容签名（上次消费值；仅内容变化时应用默认展开） */
 	const rootsSigRef = useRef<string | null>(null);
 	/** 同级既有名集合解析（B5.5 冲突校验：新建取目标父目录子名，重命名取其父目录子名；均按条目所属根） */
@@ -162,6 +166,8 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 					// info 仅 modified 排序需要逐条 mtime，其余排序不读元数据
 					metadata: paramsRef.current.sortOrder === 'modified',
 					excludePatterns: paramsRef.current.filesExcludePatterns ?? [],
+					// info 置灰开关关闭时跳过 ignored 标记：主进程不再执行 git check-ignore
+					ignored: paramsRef.current.markGitIgnored !== false,
 					visibleRels: paramsRef.current.visibleRelsByRoot?.[rootKey] ?? [],
 				});
 				if (isDirListData(data)) {
@@ -492,6 +498,16 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		lastVisibleSigRef.current = sig;
 		refresh();
 	}, [p.visibleRelsByRoot, refresh]);
+
+	// .gitignore 置灰开关变化：重拉已加载目录（ignored 标记请求立即生效）
+	useEffect(() => {
+		const next = p.markGitIgnored !== false;
+		if (next === lastMarkGitIgnoredRef.current) {
+			return;
+		}
+		lastMarkGitIgnoredRef.current = next;
+		refresh();
+	}, [p.markGitIgnored, refresh]);
 
 	/** 可见行（version 作为模型可变结构的重算信号；排序模式参与派生） */
 	const model = modelRef.current;

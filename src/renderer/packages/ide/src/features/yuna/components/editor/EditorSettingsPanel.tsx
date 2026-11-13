@@ -77,6 +77,12 @@ export type EditorSettings = {
 	explorerFileNestingPatterns: Record<string, string>;
 	/** 已打开的编辑器分节可见 */
 	explorerOpenEditorsVisible: boolean;
+	/** git 装饰着色开关（文件/目录名的 git 状态色） */
+	explorerGitDecorationsColors: boolean;
+	/** git 装饰徽标开关（字母徽标与目录气泡） */
+	explorerGitDecorationsBadges: boolean;
+	/** .gitignore 置灰显示开关 */
+	explorerExcludeGitIgnore: boolean;
 	/** 树查找模式（workbench.list.defaultFindMode） */
 	explorerFindMode: 'highlight' | 'filter';
 	/** 树查找匹配类型（workbench.list.defaultFindMatchType） */
@@ -140,6 +146,9 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	explorerFileNestingExpand: true,
 	explorerFileNestingPatterns: DEFAULT_FILE_NESTING_PATTERNS,
 	explorerOpenEditorsVisible: true,
+	explorerGitDecorationsColors: true,
+	explorerGitDecorationsBadges: true,
+	explorerExcludeGitIgnore: true,
 	explorerFindMode: 'highlight',
 	explorerFindMatchType: 'fuzzy',
 	restoreViewState: true,
@@ -282,6 +291,16 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		typeof next.explorerFileNestingExpand === 'boolean' ? next.explorerFileNestingExpand : defaults.explorerFileNestingExpand;
 	next.explorerOpenEditorsVisible =
 		typeof next.explorerOpenEditorsVisible === 'boolean' ? next.explorerOpenEditorsVisible : defaults.explorerOpenEditorsVisible;
+	next.explorerGitDecorationsColors =
+		typeof next.explorerGitDecorationsColors === 'boolean'
+			? next.explorerGitDecorationsColors
+			: defaults.explorerGitDecorationsColors;
+	next.explorerGitDecorationsBadges =
+		typeof next.explorerGitDecorationsBadges === 'boolean'
+			? next.explorerGitDecorationsBadges
+			: defaults.explorerGitDecorationsBadges;
+	next.explorerExcludeGitIgnore =
+		typeof next.explorerExcludeGitIgnore === 'boolean' ? next.explorerExcludeGitIgnore : defaults.explorerExcludeGitIgnore;
 	next.explorerFileNestingPatterns =
 		next.explorerFileNestingPatterns && typeof next.explorerFileNestingPatterns === 'object'
 			? next.explorerFileNestingPatterns
@@ -814,6 +833,60 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							aria-checked={v.explorerOpenEditorsVisible}
 							className={`ref-settings-toggle ${v.explorerOpenEditorsVisible ? 'is-on' : ''}`}
 							onClick={() => patch({ explorerOpenEditorsVisible: !v.explorerOpenEditorsVisible })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerGitDecorationsColors')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerGitDecorationsColorsDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerGitDecorationsColors}
+							className={`ref-settings-toggle ${v.explorerGitDecorationsColors ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerGitDecorationsColors: !v.explorerGitDecorationsColors })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerGitDecorationsBadges')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerGitDecorationsBadgesDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerGitDecorationsBadges}
+							className={`ref-settings-toggle ${v.explorerGitDecorationsBadges ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerGitDecorationsBadges: !v.explorerGitDecorationsBadges })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerExcludeGitIgnore')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerExcludeGitIgnoreDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerExcludeGitIgnore}
+							className={`ref-settings-toggle ${v.explorerExcludeGitIgnore ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerExcludeGitIgnore: !v.explorerExcludeGitIgnore })}
 						>
 							<span className="ref-settings-toggle-knob" />
 						</button>

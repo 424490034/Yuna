@@ -5,6 +5,7 @@ import type { EditorTab } from '../components/editor/EditorTabBar';
 import { readStoredWorkspaceLauncher } from '../components/shell/workspaceLaunchers';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { EditorInlineDiffState } from './useEditorTabs';
+import { createExplorerCompareAction } from './explorerCompareAction';
 import { createExplorerMutations } from './useExplorerMutations';
 import type { TFunction } from '../i18n';
 import type { TurnTokenUsage } from '../types/ipcTypes';
@@ -163,6 +164,12 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 				flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
 			}
 		},
+		// 比较两文件（A=暂存基线左侧 original，B=当前文件右侧 modified）：走内联 DiffEditor 只读对比通道
+		compareFiles: createExplorerCompareAction({
+			shell,
+			setEditorInlineDiffByPath: deps.setEditorInlineDiffByPath,
+			openFileInTab: deps.openFileInTab,
+		}),
 		createEntry: mutations.createEntry,
 		importEntries: mutations.importEntries,
 		moveEntries: mutations.moveEntries,

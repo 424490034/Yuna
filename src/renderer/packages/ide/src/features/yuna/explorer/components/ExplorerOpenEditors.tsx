@@ -1,14 +1,17 @@
 /**
  * ExplorerOpenEditors — 资源管理器顶部「已打开的编辑器」分节：
- * 只读展示当前打开的标签（图标 + 名称 + 所在目录），点击激活、悬停显示关闭按钮。
+ * 展示当前打开的标签（行渲染见 ExplorerOpenEditorsRow），点击激活、悬停关闭单标签；
+ * 分节头动作区提供「保存全部 / 关闭全部」（保存期间 loading），行支持拖拽重排（组内）。
  */
 
 import { memo, useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../i18n';
-import { ExplorerFileIcon } from '../fileIcons';
 import { ExplorerCodicon, CodiconCode } from '../ExplorerCodicon';
 import type { EditorTab } from '../../components/editor/EditorTabBar';
+import { pickSavableTabs, type OpenEditorsDropPosition } from '../openEditorsCore';
+import { useOpenEditorsDrag } from '../useOpenEditorsDrag';
+import { ExplorerOpenEditorsRow } from './ExplorerOpenEditorsRow';
 
 /** 分节容器（与工作区分节视觉一致，边框走主题令牌） */
 const Section = styled.section`
@@ -45,72 +48,36 @@ const HeaderTitle = styled.span`
 	white-space: nowrap;
 `;
 
-/** 标签行（22px，与树行一致） */
-const EditorRow = styled.div<{ $active: boolean }>`
-	display: flex;
+/** 分节头动作区（悬停标题行时浮现） */
+const HeaderActions = styled.span`
+	display: none;
 	align-items: center;
-	height: 22px;
-	padding: 0 8px 0 20px;
-	cursor: pointer;
-	color: var(--void-fg-1);
-	background: ${(p) => (p.$active ? 'var(--void-accent-soft, rgba(64, 140, 255, 0.16))' : 'transparent')};
-	&:hover {
-		background: var(--surface-tint-soft, rgba(127, 127, 127, 0.1));
+	gap: 2px;
+	${SectionHeader}:hover & {
+		display: inline-flex;
 	}
 `;
 
-/** 名称（主文本，超长省略） */
-const RowName = styled.span`
-	flex: 0 1 auto;
-	max-width: 60%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 13px;
-`;
-
-/** 路径描述（次要文本，弱化色） */
-const RowPath = styled.span`
-	flex: 1 1 auto;
-	min-width: 0;
-	margin-left: 6px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 11px;
-	color: var(--void-fg-3);
-`;
-
-/** 图标槽（16px，与树行图标尺寸一致） */
-const IconSlot = styled.span`
+/** 分节头动作按钮（18px，与树行关闭钮同规格） */
+const HeaderActionButton = styled.button`
 	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	width: 16px;
-	margin-right: 6px;
-`;
-
-/** 悬停关闭按钮 */
-const CloseButton = styled.button`
-	display: none;
 	align-items: center;
 	justify-content: center;
 	width: 18px;
 	height: 18px;
-	margin-left: 4px;
 	padding: 0;
 	border: none;
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-2);
 	cursor: pointer;
-	${EditorRow}:hover & {
-		display: inline-flex;
-	}
-	&:hover {
+	&:hover:not(:disabled) {
 		background: var(--void-bg-3);
 		color: var(--void-fg-0);
+	}
+	&:disabled {
+		color: var(--void-fg-3);
+		cursor: default;
 	}
 `;
 
@@ -131,6 +98,14 @@ export type ExplorerOpenEditorsProps = {
 	onActivate: (tabId: string) => void;
 	/** 关闭标签 */
 	onClose: (tabId: string) => void;
+	/** 关闭全部标签（逐个走既有关闭链） */
+	onCloseAll: (tabIds: readonly string[]) => void;
+	/** 保存全部标签（仅保存待保存集合） */
+	onSaveAll: (tabs: readonly EditorTab[]) => Promise<void> | void;
+	/** 组内拖拽重排（来源 tab 落到目标 tab 前/后） */
+	onReorder: (fromTabId: string, toTabId: string, position: OpenEditorsDropPosition) => void;
+	/** 保存全部进行中（按钮 loading / 禁用） */
+	saving?: boolean;
 };
 
 /** 取路径最后一段 */
@@ -148,12 +123,18 @@ function dirNameOf(path: string): string {
 
 /**
  * 已打开的编辑器分节。
- * @param p 标签数据与激活/关闭回调
+ * @param p 标签数据与激活/关闭/保存/重排回调
  */
 export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: ExplorerOpenEditorsProps) {
 	const { t } = useI18n();
 	/** 分节展开态（本地状态；默认展开，与编辑器资源管理器一致） */
 	const [expanded, setExpanded] = useState(true);
+	/** 解构回调（保持 useCallback 依赖数组精确） */
+	const { onClose, onCloseAll, onSaveAll, onReorder, saving, onActivate } = p;
+	/** tab id 序列（拖拽重排计算输入，按渲染顺序） */
+	const tabIdList = useMemo(() => p.tabs.map((tab) => tab.id), [p.tabs]);
+	/** 待保存标签集合（保存全部数据源 + 按钮启用判定） */
+	const savableTabs = useMemo(() => pickSavableTabs(p.tabs), [p.tabs]);
 	/** 标签行数据（名称/目录预计算，避免渲染期重复拆分） */
 	const rows = useMemo(
 		() =>
@@ -164,49 +145,61 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 			})),
 		[p.tabs],
 	);
+	/** 行拖拽编排（指示线状态 + 行级 drag 回调） */
+	const drag = useOpenEditorsDrag({ tabIds: tabIdList, onReorder });
 	/** 切换分节折叠 */
 	const toggleExpanded = useCallback(() => setExpanded((v) => !v), []);
+	/** 关闭全部：逐个走既有关闭链（dirty 项由关闭链弹确认） */
+	const handleCloseAll = useCallback(() => {
+		onCloseAll(tabIdList);
+	}, [onCloseAll, tabIdList]);
+	/** 保存全部：交由挂载层批量落盘（保存期间按钮禁用） */
+	const handleSaveAll = useCallback(() => {
+		void onSaveAll(savableTabs);
+	}, [onSaveAll, savableTabs]);
+	/** 行关闭回调（绑行数据，供 Row 组件 memo 复用） */
+	const handleRowClose = useCallback((tabId: string) => onClose(tabId), [onClose]);
+	/** 行激活回调（绑行数据，供 Row 组件 memo 复用） */
+	const handleRowActivate = useCallback((tabId: string) => onActivate(tabId), [onActivate]);
 	return (
 		<Section aria-label={t('explorer.openEditorsSection')}>
 			<SectionHeader type="button" onClick={toggleExpanded} aria-expanded={expanded}>
 				<ExplorerCodicon code={expanded ? CodiconCode.chevronDown : CodiconCode.chevronRight} />
 				<HeaderTitle>{t('explorer.openEditorsSection')}</HeaderTitle>
+				<HeaderActions>
+					<HeaderActionButton
+						type="button"
+						title={t('explorer.openEditorsSaveAll')}
+						aria-label={t('explorer.openEditorsSaveAll')}
+						disabled={savableTabs.length === 0 || saving === true}
+						onClick={handleSaveAll}
+					>
+						<ExplorerCodicon code={CodiconCode.saveAll} />
+					</HeaderActionButton>
+					<HeaderActionButton
+						type="button"
+						title={t('explorer.openEditorsCloseAll')}
+						aria-label={t('explorer.openEditorsCloseAll')}
+						disabled={saving === true}
+						onClick={handleCloseAll}
+					>
+						<ExplorerCodicon code={CodiconCode.closeAll} />
+					</HeaderActionButton>
+				</HeaderActions>
 			</SectionHeader>
 			{expanded ? (
 				rows.length === 0 ? (
 					<EmptyHint>{t('explorer.openEditorsEmpty')}</EmptyHint>
 				) : (
-					rows.map(({ tab, name, dir }) => (
-						<EditorRow
-							key={tab.id}
-							$active={tab.id === p.activeTabId}
-							role="button"
-							tabIndex={0}
-							onClick={() => p.onActivate(tab.id)}
-							onKeyDown={(e) => {
-								if (e.key === 'Enter' || e.key === ' ') {
-									e.preventDefault();
-									p.onActivate(tab.id);
-								}
-							}}
-						>
-							<IconSlot>
-								<ExplorerFileIcon fileName={name} isDirectory={false} expanded={false} />
-							</IconSlot>
-							<RowName title={tab.filePath}>{name}</RowName>
-							<RowPath title={tab.filePath}>{dir}</RowPath>
-							{tab.dirty ? <span aria-label={t('common.save')}>●</span> : null}
-							<CloseButton
-								type="button"
-								aria-label={t('common.close')}
-								onClick={(e) => {
-									e.stopPropagation();
-									p.onClose(tab.id);
-								}}
-							>
-								<ExplorerCodicon code={CodiconCode.close} />
-							</CloseButton>
-						</EditorRow>
+					rows.map((row) => (
+						<ExplorerOpenEditorsRow
+							key={row.tab.id}
+							row={row}
+							active={row.tab.id === p.activeTabId}
+							onClose={handleRowClose}
+							onActivate={handleRowActivate}
+							drag={drag}
+						/>
 					))
 				)
 			) : null}

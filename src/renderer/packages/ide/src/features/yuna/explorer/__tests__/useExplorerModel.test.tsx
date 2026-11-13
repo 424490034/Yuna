@@ -12,11 +12,12 @@ function createMockShell(dirs: Record<string, { name: string; isDirectory: boole
 		if (channel !== 'fs:listDir') {
 			return Promise.resolve(undefined);
 		}
-		// 逐参展开形式断言：('fs:listDir', rel, { rootKey, metadata, excludePatterns, visibleRels })
+		// 逐参展开形式断言：('fs:listDir', rel, { rootKey, metadata, excludePatterns, ignored, visibleRels })
 		expect(opts).toEqual({
 			rootKey: 'rk',
 			metadata: false,
 			excludePatterns: [],
+			ignored: true,
 			visibleRels: [],
 		});
 		const data = dirs[rel];
@@ -356,5 +357,50 @@ describe('useExplorerModel 数据编排', () => {
 			expect(result.current.expanded.has('rk:src')).toBe(true);
 			expect(result.current.rows.map((r) => r.key)).toContain('rk:src/n.ts');
 		});
+	});
+
+	it('markGitIgnored=false：fs:listDir 传 ignored:false 且开关变化时重拉', async () => {
+		/** 目录数据表 */
+		const dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]> = {
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+		};
+		/** invoke 桩：记录每次请求的 ignored 参数 */
+		const ignoredFlags: Array<boolean | undefined> = [];
+		const invoke = jest.fn((channel: string, rel: string, opts?: { ignored?: boolean }) => {
+			if (channel !== 'fs:listDir') {
+				return Promise.resolve(undefined);
+			}
+			ignoredFlags.push(opts?.ignored);
+			const data = dirs[rel];
+			if (!data) {
+				return Promise.reject(new Error(`no mock dir: ${rel}`));
+			}
+			return Promise.resolve({ entries: data, truncated: false, total: data.length });
+		});
+		const shell = { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+		const { result, rerender } = renderHook(
+			({ markGitIgnored }: { markGitIgnored?: boolean }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget: null,
+					markGitIgnored,
+				}),
+			{ initialProps: { markGitIgnored: false as boolean | undefined } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		});
+		// 关闭置灰：请求携带 ignored:false（主进程跳过 check-ignore）
+		expect(ignoredFlags.every((f) => f === false)).toBe(true);
+		/** 基线调用次数 */
+		const callsBefore = shell.invoke.mock.calls.length;
+		rerender({ markGitIgnored: true });
+		await waitFor(() => {
+			expect(shell.invoke.mock.calls.length).toBeGreaterThan(callsBefore);
+		});
+		// 开关切换后新请求携带 ignored:true
+		expect(ignoredFlags[ignoredFlags.length - 1]).toBe(true);
 	});
 });

@@ -40,6 +40,12 @@ export type EditorPartGridProps = {
 		zone: 'left' | 'right' | 'up' | 'down' | 'center',
 		dropped: { files: File[]; directories: File[] }
 	) => void;
+	/** 资源管理器树拖出某组（uri-list 承载 file:// URI；上层换算归属根后开档） */
+	onDropExplorerDragOut?: (
+		targetGroupId: string,
+		zone: 'left' | 'right' | 'up' | 'down' | 'center',
+		absPaths: string[]
+	) => void;
 	/** 默认拆分方向（命中矩阵参数） */
 	sideBySideDirection?: 'right' | 'down';
 	/** 标签显示模式（multiple/single/none） */
@@ -77,6 +83,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	onContextAction,
 	onDropIntoGroup,
 	onDropExternalFiles,
+	onDropExplorerDragOut,
 	sideBySideDirection = 'right',
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
@@ -127,6 +134,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 									: undefined
 							}
 							onDropExternalFiles={onDropExternalFiles}
+						onDropExplorerDragOut={onDropExplorerDragOut}
 							sideBySideDirection={sideBySideDirection}
 							showTabs={showTabs}
 							highlightModifiedTabs={highlightModifiedTabs}

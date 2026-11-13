@@ -7,6 +7,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
 	EXPLORER_DRAG_MIME,
+	EXPLORER_DRAGOUT_MIME,
+	URI_LIST_MIME,
+	buildFileUriList,
 	canDropInternalInto,
 	dropDirForEntry,
 	getExplorerDragPayload,
@@ -53,6 +56,8 @@ export type UseExplorerDragDropParams = {
 	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void;
 	/** 可重排根键集合（主根不参与） */
 	reorderableRootKeys?: readonly string[];
+	/** 行相对路径 → 绝对路径（树拖出编辑器区开档用；缺失返回 null 且该批不带 uri-list） */
+	resolveAbsPath?: (rootKey: string, relPath: string) => string | null;
 };
 
 /** 事件绑定（row=null 表示树空白区=仓根投放目标） */
@@ -86,6 +91,9 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 	const beforeDrop = p.beforeDrop;
 	const onReorderRoots = p.onReorderRoots;
 	const reorderableRootKeys = p.reorderableRootKeys;
+	/** 行相对路径 → 绝对路径解析（树拖出 uri-list 构造；上层按根映射注入） */
+	const resolveAbsPathRef = useRef(p.resolveAbsPath);
+	resolveAbsPathRef.current = p.resolveAbsPath;
 	/** 动作桥快照（回调内按行所属根解析；依赖以函数引用稳定为主） */
 	const actionsRef = useRef(actionsOfRow);
 	actionsRef.current = actionsOfRow;
@@ -141,13 +149,42 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		setDropIndicator(null);
 	}, [clearHover]);
 
-	/** 行拖拽开始：构造在途载荷（多选整批，单行兜底）并写入自定义 MIME */
+	/**
+	 * 行拖拽开始：构造在途载荷（多选整批，单行兜底）并写入自定义 MIME；
+	 * 同批写入 uri-list（file:// URI 每行一条）与拖出来源标记，供编辑器区识别「来自树」的拖拽并开档
+	 */
 	const onRowDragStart = useCallback(
 		(e: DragEvent, row: ExplorerRow) => {
 			if (!enabled) {
 				e.preventDefault();
 				return;
 			}
+			/**
+			 * 拖出开档 uri-list 写入（仅文件条目参与：目录拖出按文件打开会产生坏 tab）；
+			 * 全部条目可解析绝对路径才写，部分缺失宁可不写防开错档
+			 */
+			const writeDragOutUris = (items: { rootKey: string; rel: string; isDir: boolean }[]) => {
+				const resolve = resolveAbsPathRef.current;
+				if (!resolve) {
+					return;
+				}
+				const absPaths: string[] = [];
+				for (const item of items) {
+					if (item.isDir) {
+						continue;
+					}
+					const abs = resolve(item.rootKey, item.rel);
+					if (!abs) {
+						return;
+					}
+					absPaths.push(abs);
+				}
+				if (absPaths.length === 0) {
+					return;
+				}
+				e.dataTransfer.setData(URI_LIST_MIME, buildFileUriList(absPaths));
+				e.dataTransfer.setData(EXPLORER_DRAGOUT_MIME, '');
+			};
 			// 根行拖拽 = 多根工作区重排（仅参考根参与）
 			const isRootRow = row.node.rel === '' && row.node.kind === 'dir';
 			if (isRootRow && onReorderRoots && reorderableRootKeys?.includes(row.node.rootKey)) {
@@ -179,6 +216,8 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			setExplorerDragPayload(payload);
 			e.dataTransfer.effectAllowed = 'copyMove';
 			e.dataTransfer.setData(EXPLORER_DRAG_MIME, serializeExplorerDragPayload(payload));
+			// 拖出标记与 uri-list：仅文件条目参与（目录开档语义不在本功能范围）
+			writeDragOutUris(sourceRows.map((r) => ({ rootKey: r.node.rootKey, rel: r.node.rel, isDir: r.node.kind === 'dir' })));
 		},
 		[enabled, onReorderRoots, reorderableRootKeys, selection.selected, keyIndex, rows]
 	);

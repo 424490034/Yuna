@@ -6,8 +6,11 @@
 import { act, renderHook } from '@testing-library/react';
 import type { DragEvent } from 'react';
 import {
+	EXPLORER_DRAGOUT_MIME,
 	EXPLORER_DRAG_MIME,
+	URI_LIST_MIME,
 	getExplorerDragPayload,
+	parseFileUriList,
 	setExplorerDragPayload,
 } from '../../utils/explorerDropImport';
 import { useExplorerDragDrop, type UseExplorerDragDropParams } from '../useExplorerDragDrop';
@@ -57,7 +60,7 @@ function makeActions(): { actions: WorkspaceExplorerActions; moveEntries: jest.M
 	return { actions: { moveEntries, importEntries } as unknown as WorkspaceExplorerActions, moveEntries, importEntries };
 }
 
-/** 构造合成 DataTransfer（types/files 可注入；setData/getData 走 Map 存储） */
+/** 构造合成 DataTransfer（types/files 可注入；setData/getData 走 Map 存储，setData 同步 types 模拟真实行为） */
 function makeDataTransfer(types: string[], files: File[] = []): DataTransfer {
 	const store = new Map<string, string>();
 	return {
@@ -67,6 +70,9 @@ function makeDataTransfer(types: string[], files: File[] = []): DataTransfer {
 		dropEffect: 'uninitialized',
 		setData: (t: string, v: string) => {
 			store.set(t, v);
+			if (!types.includes(t)) {
+				types.push(t);
+			}
 		},
 		getData: (t: string) => store.get(t) ?? '',
 	} as unknown as DataTransfer;
@@ -266,5 +272,60 @@ describe('useExplorerDragDrop', () => {
 		});
 		expect(evt.preventDefault).toHaveBeenCalled();
 		expect(getExplorerDragPayload()).toEqual({ rootKey: 'rk', items: [{ rel: 'src/b.ts', isDir: false }] });
+	});
+
+	it('dragStart 拖出：写入 uri-list 与来源标记（中文/反斜杠路径编码可往返），多选整批同写', () => {
+		const p = makeParams({
+			selection: { focusKey: 'rk:a.ts', selected: new Set(['rk:a.ts', 'rk:src']), anchorKey: 'rk:a.ts' },
+			resolveAbsPath: (rootKey, rel) => (rootKey === 'rk' ? `D:\\work\\rk\\${rel.replace(/\//g, '\\')}` : null),
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		const dt = makeDataTransfer([]);
+		act(() => {
+			result.current.onRowDragStart(makeDragEvent(dt), rows[3]);
+		});
+		// 多选整批：目录条目不参与拖出，仅文件 a.ts 一条 URI，反斜杠已归一
+		expect(dt.types).toContain(EXPLORER_DRAGOUT_MIME);
+		expect(dt.types).toContain(URI_LIST_MIME);
+		expect(parseFileUriList(dt.getData(URI_LIST_MIME))).toEqual(['D:/work/rk/a.ts']);
+		// 未选中行拖拽：仅携带自身（中文路径编码往返）
+		const dt2 = makeDataTransfer([]);
+		act(() => {
+			result.current.onRowDragStart(makeDragEvent(dt2), rows[4]);
+		});
+		expect(parseFileUriList(dt2.getData(URI_LIST_MIME))).toEqual(['D:/work/rk/src/b.ts']);
+	});
+
+	it('dragStart 拖出：无 resolveAbsPath 或部分条目不可解析时不写 uri-list（宁缺勿错开）', () => {
+		// 未提供 resolveAbsPath：不写任何拖出数据
+		const pNone = makeParams();
+		const { result: rNone } = renderHook(() => useExplorerDragDrop(pNone));
+		const dtNone = makeDataTransfer([]);
+		act(() => {
+			rNone.current.onRowDragStart(makeDragEvent(dtNone), rows[3]);
+		});
+		expect(dtNone.types).not.toContain(URI_LIST_MIME);
+		expect(dtNone.types).not.toContain(EXPLORER_DRAGOUT_MIME);
+		// 提供但返回 null：整批放弃（防半截批次开错档）
+		const pPartial = makeParams({ resolveAbsPath: () => null });
+		const { result: rPartial } = renderHook(() => useExplorerDragDrop(pPartial));
+		const dtPartial = makeDataTransfer([]);
+		act(() => {
+			rPartial.current.onRowDragStart(makeDragEvent(dtPartial), rows[3]);
+		});
+		expect(dtPartial.types).not.toContain(URI_LIST_MIME);
+		expect(dtPartial.types).not.toContain(EXPLORER_DRAGOUT_MIME);
+		// 纯目录批次（拖选中目录行）：目录不参与拖出，不写 uri-list
+		const pDir = makeParams({
+			selection: { focusKey: 'rk:src', selected: new Set(['rk:src']), anchorKey: 'rk:src' },
+			resolveAbsPath: () => 'D:/work/rk/src',
+		});
+		const { result: rDir } = renderHook(() => useExplorerDragDrop(pDir));
+		const dtDir = makeDataTransfer([]);
+		act(() => {
+			rDir.current.onRowDragStart(makeDragEvent(dtDir), rows[1]);
+		});
+		expect(dtDir.types).not.toContain(URI_LIST_MIME);
+		expect(dtDir.types).not.toContain(EXPLORER_DRAGOUT_MIME);
 	});
 });
