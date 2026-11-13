@@ -10,7 +10,16 @@ export const GOOGLE_QUERY_SYNTAX: QuerySyntax = {
   negation: true,
   or: true,
   site: true,
+  pathOperators: true,
   dateRange: true,
+};
+
+// HTML 免密引擎方言：路径型操作符降级为关键词，否定式保留，避免整页零结果
+export const HTML_QUERY_SYNTAX: QuerySyntax = {
+  phrases: true,
+  negation: true,
+  or: true,
+  demotePathOperators: true,
 };
 
 // 渲染单个词条（按方言决定引号/否定）
@@ -54,7 +63,22 @@ export function formatQuery(query: StructuredQuery, syntax: QuerySyntax = {}): s
     if (query.sites.length > 1 && syntax.or) parts.push(`(${query.sites.map((s) => `site:${s}`).join(' OR ')})`);
     else parts.push(...query.sites.map((s) => `site:${s}`));
     parts.push(...query.excludedSites.map((s) => `-site:${s}`));
+  } else if (syntax.demotePathOperators) {
+    // info 正向 site 降级为关键词（HTML 引擎常把 site: 当字面量导致零结果）
+    parts.push(...query.sites);
+    // info 否定式保留，继续表达排除意图
+    parts.push(...query.excludedSites.map((s) => `-site:${s}`));
   }
+  // path 域回拼：正向可降级为关键词，否定式始终保留
+  if (syntax.pathOperators) {
+    parts.push(...(query.inUrl ?? []).map((value) => `inurl:${value}`));
+    parts.push(...(query.fileTypes ?? []).map((value) => `filetype:${value}`));
+  } else if (syntax.demotePathOperators) {
+    parts.push(...(query.inUrl ?? []));
+    parts.push(...(query.fileTypes ?? []));
+  }
+  parts.push(...(query.excludedInUrl ?? []).map((value) => `-inurl:${value}`));
+  parts.push(...(query.excludedFileTypes ?? []).map((value) => `-filetype:${value}`));
   if (syntax.dateRange) {
     if (query.after) parts.push(`after:${query.after}`);
     if (query.before) parts.push(`before:${query.before}`);

@@ -8,6 +8,7 @@ import type {
   WebSearchCheckProviderResponse,
 } from '../../../../_shared/webSearchTypes';
 import { extractReadableContent } from '../../../utils/webFetchUtils';
+import { decodeResponseBody } from '../../../utils/webCharsetCore';
 
 /**
  * Fetch Provider - 使用 linkedom + Readability 本地解析网页
@@ -22,24 +23,26 @@ const FETCH_MAX_BYTES = 200 * 1024;
 async function readBodyWithLimit(response: Response, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) {
-    return response.text();
+    return decodeResponseBody(new Uint8Array(await response.arrayBuffer()), response.headers.get('content-type'));
   }
-  const decoder = new TextDecoder();
-  let html = '';
+  const contentType = response.headers.get('content-type');
+  const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
       break;
     }
+    chunks.push(value);
     received += value.byteLength;
-    html += decoder.decode(value, { stream: true });
     if (received >= maxBytes) {
       void reader.cancel().catch(() => undefined);
       break;
     }
   }
-  return html;
+  // info 先按字节聚合再按声明字符集解码，避免非 UTF-8 页面乱码
+  const joined = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).subarray(0, maxBytes);
+  return decodeResponseBody(joined, contentType);
 }
 
 export class FetchProvider extends BaseWebSearchProvider {

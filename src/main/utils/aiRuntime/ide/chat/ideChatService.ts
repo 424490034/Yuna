@@ -767,7 +767,7 @@ import {
   type FuzzyReplaceRegion,
 } from './tools/fuzzyEditCore';
 import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
-import { runRgSearchStreaming, type RgSearchMatch, type RgSearchRunStats } from '../../../nodeServer/server/ideAsync/searchRgCore';
+import { runRgSearchStreaming, probeBinaryMatches, type RgSearchMatch, type RgSearchParams, type RgSearchRunStats } from '../../../nodeServer/server/ideAsync/searchRgCore';
 import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/ideAsync/searchSettingsCore';
 // info 特性上下文轮次注入块（信封解析结果落地到本轮上下文）
 import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
@@ -7087,6 +7087,8 @@ export async function buildIdeToolSet(
         }, GREP_RG_TIMEOUT_MS);
         // info 每根一次运行遥测：rg 缺失/被杀/正常结束在日志中可区分
         const rootStats: RgSearchRunStats[] = [];
+        // info 主扫描零命中时用于二进制探测的同参数输入（目录扫描默认跳过二进制）
+        const probeInputs: RgSearchParams[] = [];
         // info 收尾超时标记：与 rg 阶段超时分开记录（定位卡在不同阶段）
         let finalizeTimedOut = false;
         let finalizeTimer: NodeJS.Timeout | null = null;
@@ -7124,6 +7126,10 @@ export async function buildIdeToolSet(
               searchSettings,
             });
             isMultiScope = isMultiScope || mapped.isMultiScope;
+            // info 目录/glob 扫描保留跳过二进制语义，零命中时再做一次二进制命中探测
+            if (!mapped.rg.textMode) {
+              probeInputs.push(mapped.rg);
+            }
             for (const sel of mapped.selectors) {
               // info 选择器键与命中呈现路径同口径（主根相对 / 参考根绝对），否则行范围过滤失效
               const selAbs = path.isAbsolute(sel.path) ? sel.path : path.resolve(root, sel.path);
@@ -7223,6 +7229,18 @@ export async function buildIdeToolSet(
         // info 大文件部分覆盖说明（无命中时进 headline；有命中时附尾注）
         const oversizedCoverageNote =
           oversizedTargets.length > 0 ? oversizedTargets.join(', ') : undefined;
+        // info 零命中的目录扫描补一次二进制命中探测：仅提示，不把二进制内容当正文返回
+        const binaryMatches: string[] = [];
+        if (matches.length === 0) {
+          // info 探测共享 5s 预算，避免多根场景无限期拖住工具调用
+          const probeSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]);
+          for (const probeInput of probeInputs) {
+            const found = await probeBinaryMatches(probeInput, probeSignal);
+            for (const rel of found) {
+              binaryMatches.push(toDisplayPath(probeInput.directory, path.resolve(probeInput.directory, rel)));
+            }
+          }
+        }
         const selection = selectGrepMatches({ matches, isMultiScope, skip: input.skip });
         // info 分页提示统一进入尾注，避免被正文字节截断切断
         const rendered = renderGrepSelection(selection, {
@@ -7243,6 +7261,7 @@ export async function buildIdeToolSet(
           hasMatches: matches.length > 0,
           ...(oversizedTargets.length > 0 ? { oversizedTargets } : {}),
           ...(resolvedInput.missing.length > 0 ? { missingPaths: resolvedInput.missing } : {}),
+          ...(binaryMatches.length > 0 ? { binaryMatches } : {}),
         });
         // info 正文按尾注长度预留预算，尾注本身始终保留（不被截断吞掉）
         const bodyBudget = Math.max(0, GREP_RG_OUTPUT_MAX_CHARS - notes.length);
@@ -7309,6 +7328,7 @@ export async function buildIdeToolSet(
           extraKeywords: input.grep_keywords ?? [],
           searchSettings: readSearchSettingsFromPreferences(),
           ...(input.max_results ? { maxResults: input.max_results } : {}),
+          ...(findSettings.hitThreshold !== undefined ? { threshold: findSettings.hitThreshold } : {}),
           ...(input.path ? { scopePath: input.path } : {}),
           ...(interaction?.signal ? { signal: interaction.signal } : {}),
           ...(findJudge ? { judge: findJudge } : {}),

@@ -3,7 +3,7 @@
  * @jest-environment node
  */
 import { parseSearchQuery, primaryLang } from '../query';
-import { formatQuery, GOOGLE_QUERY_SYNTAX } from '../format';
+import { formatQuery, GOOGLE_QUERY_SYNTAX, HTML_QUERY_SYNTAX } from '../format';
 
 describe('parseSearchQuery 基础解析', () => {
   it('纯文本查询原样保留', () => {
@@ -76,6 +76,20 @@ describe('parseSearchQuery 基础解析', () => {
   it('domain: 作为 site: 别名', () => {
     expect(parseSearchQuery('x domain:example.org').sites).toEqual(['example.org']);
   });
+
+  it('解析 inurl: 与 filetype: 路径型操作符', () => {
+    const parsed = parseSearchQuery('raw pointer inurl:docs filetype:md');
+    expect(parsed.inUrl).toEqual(['docs']);
+    expect(parsed.fileTypes).toEqual(['md']);
+    expect(parsed.text).toBe('raw pointer');
+    expect(parsed.hasDirectives).toBe(true);
+  });
+
+  it('路径型操作符否定式保留', () => {
+    const parsed = parseSearchQuery('api -inurl:legacy -filetype:pdf');
+    expect(parsed.excludedInUrl).toEqual(['legacy']);
+    expect(parsed.excludedFileTypes).toEqual(['pdf']);
+  });
 });
 
 describe('parseSearchQuery 容错降级', () => {
@@ -127,6 +141,17 @@ describe('formatQuery 方言回拼', () => {
   it('仅含操作符且方言未启用时以约束值兜底', () => {
     const parsed = parseSearchQuery('site:example.com');
     expect(formatQuery(parsed)).toBe('example.com');
+  });
+
+  it('HTML 引擎降级：正向路径约束转为关键词，否定式保留', () => {
+    const parsed = parseSearchQuery('serde site:docs.rs inurl:guide filetype:md -site:reddit.com');
+    expect(formatQuery(parsed, HTML_QUERY_SYNTAX)).toBe('serde docs.rs -site:reddit.com guide md');
+  });
+
+  it('HTML 引擎降级：同时含关键词与操作符时不整页零结果', () => {
+    const parsed = parseSearchQuery('react inurl:hooks');
+    expect(formatQuery(parsed, HTML_QUERY_SYNTAX)).toContain('react');
+    expect(formatQuery(parsed, HTML_QUERY_SYNTAX)).toContain('hooks');
   });
 });
 

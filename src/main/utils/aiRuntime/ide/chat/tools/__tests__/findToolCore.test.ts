@@ -122,6 +122,17 @@ describe('runFind 级联检索（真实 rg）', () => {
     expect(outcome.text).toContain('showing first 1 hits');
   });
 
+  it('词法回退同样使用可配阈值', async () => {
+    const outcome = await runFind({
+      root,
+      query: 'compute retry backoff',
+      extraKeywords: [],
+      threshold: 1,
+    });
+    expect(outcome.threshold).toBe(1);
+    expect(outcome.text).toContain('τ 1.00');
+  });
+
   it('默认排除目录不参与检索（node_modules）', async () => {
     const outcome = await runFind({ root, query: 'computeRetryBackoff', extraKeywords: [] });
     expect(outcome.hits.map((hit) => hit.rel)).not.toContain('node_modules/fake/retry.ts');

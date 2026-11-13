@@ -2075,6 +2075,8 @@ export const messagesEn: Record<string, string> = {
   'settings.builtinTools.findCard': 'Find (semantic grep)',
   'settings.builtinTools.findCardDesc': 'A judge model scores file names and passages; auto enables only with a native judge, on always enables, off disables',
   'settings.builtinTools.findEnabled': 'Mode',
+  'settings.builtinTools.findHitThreshold': 'Hit threshold',
+  'settings.builtinTools.findHitThresholdHint': '0-1, leave empty for the default 0.2; higher is stricter',
   'settings.builtinTools.findJudgeModel': 'Judge model',
   'settings.builtinTools.findJudgeInherit': 'Inherit judge role / session model',
   'settings.builtinTools.findAuto': 'Auto (native judge only)',

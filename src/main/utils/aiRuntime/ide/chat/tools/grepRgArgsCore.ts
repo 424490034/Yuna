@@ -167,6 +167,17 @@ export function resolveGrepPathForRoot(pathInput: string | undefined, root: stri
 }
 
 /**
+ * 判断路径列表是否全部为显式命名的文件目标（无目录 / 无 glob / 无类型过滤）。
+ * 仅在此形态下启用文本模式搜索二进制，避免目录扫描被二进制噪声淹没。
+ */
+export function isExplicitFileScope(pathItems: readonly string[], type?: string, glob?: string): boolean {
+	if (pathItems.length === 0 || type?.trim() || glob?.trim()) {
+		return false;
+	}
+	return pathItems.every((item) => item !== '.' && looksLikeFile(item) && !hasGlobChars(item));
+}
+
+/**
  * 构建 ripgrep 运行参数与 scope 判定。
  * - 大小写：`case` 缺省 true → `matchCase`；
  * - gitignore：`gitignore` 缺省 true → `respectGitIgnore`；
@@ -263,6 +274,8 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     maxFileSize,
     maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+    // info 显式命名文件按文本搜索；目录/glob 扫描保持 rg 默认跳过二进制
+    ...(isExplicitFileScope(pathItems, input.type, input.glob) ? { textMode: true } : {}),
     ...(scope
       ? {
           respectGlobalIgnore: scope.respectGlobalIgnore,

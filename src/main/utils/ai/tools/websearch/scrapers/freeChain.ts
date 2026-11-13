@@ -3,6 +3,7 @@
  * 无 Key，浏览器 UA 直接抓取服务端渲染结果页并解析
  */
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
+import { HTML_QUERY_SYNTAX, formatQuery } from '../format';
 import { wrapProviderFailure } from '../providers/types';
 import { getText } from '../providers/http';
 import { decodeHtmlText } from '../providers/http';
@@ -161,7 +162,7 @@ export class StartpageProvider implements SearchProvider {
   // 执行搜索：GET 查询串请求结果页并解析
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
-      const requestUrl = `${STARTPAGE_SEARCH_URL}?query=${encodeURIComponent(parsed.query)}`;
+      const requestUrl = `${STARTPAGE_SEARCH_URL}?query=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
       const html = await getText(requestUrl, {
         headers: { Referer: 'https://www.startpage.com/' },
         signal: parsed.signal,
@@ -188,7 +189,7 @@ export class MojeekProvider implements SearchProvider {
   // 执行搜索：GET 查询串请求结果页并解析
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
-      const requestUrl = `${MOJEEK_SEARCH_URL}?q=${encodeURIComponent(parsed.query)}`;
+      const requestUrl = `${MOJEEK_SEARCH_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
       const html = await getText(requestUrl, {
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,
@@ -214,7 +215,7 @@ export class EcosiaProvider implements SearchProvider {
   // 执行搜索：GET 查询串请求结果页并解析
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
-      const requestUrl = `${ECOSIA_SEARCH_URL}?q=${encodeURIComponent(parsed.query)}`;
+      const requestUrl = `${ECOSIA_SEARCH_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
       const html = await getText(requestUrl, {
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,

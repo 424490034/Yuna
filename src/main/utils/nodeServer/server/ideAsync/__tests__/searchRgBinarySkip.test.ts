@@ -1,14 +1,19 @@
 /**
- * rg 二进制文件过滤防回归：封装层保持 rg 默认行为——含 NUL 字节的二进制文件
- * 不作为文本搜索（不引入 --binary / --text / -a / --null-data 开关），
- * 并以真实 rg 进程验证 NUL 文件不命中、纯文本文件正常命中。
+ * rg 二进制文件语义防回归：目录扫描保持 rg 默认——含 NUL 字节的二进制文件
+ * 不作为正文命中；显式命名文件时按文本搜索；零命中探测单独列出二进制命中路径。
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { buildRgArgs, runRgSearch, runRgSearchStreaming, type RgStreamEvent } from '../searchRgCore';
+import {
+  buildRgArgs,
+  probeBinaryMatches,
+  runRgSearch,
+  runRgSearchStreaming,
+  type RgStreamEvent,
+} from '../searchRgCore';
 
 /** 建临时工作区（真实路径，避免 Windows 短路径干扰） */
 function makeWorkspace(): string {
@@ -46,11 +51,16 @@ describe('rg 二进制文件过滤', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('参数层不引入二进制文本化开关', () => {
+  it('目录扫描参数不引入二进制文本化开关', () => {
     const args = buildRgArgs({ directory: root, query: 'needle' });
-    // 任意开关出现都意味着二进制文件会被当文本搜索
+    // 目录扫描保持 rg 默认：任意开关出现都意味着二进制文件会被当文本搜索
     const hasBinarySwitch = args.some((arg) => arg === '--binary' || arg.startsWith('--text') || arg === '-a' || arg.startsWith('--null-data'));
     expect(hasBinarySwitch).toBe(false);
+  });
+
+  it('显式命名文件时启用 --text', () => {
+    const args = buildRgArgs({ directory: root, query: 'needle', textMode: true });
+    expect(args).toContain('--text');
   });
 
   it('含 NUL 的文件不出现在聚合搜索结果，文本文件正常命中', async () => {
@@ -66,5 +76,10 @@ describe('rg 二进制文件过滤', () => {
     const binHits = events.filter((event) => event.type === 'match' && event.match.filePath.endsWith('.bin'));
     expect(binHits).toHaveLength(0);
     expect(events.some((event) => event.type === 'done')).toBe(true);
+  });
+
+  it('零命中探测只列出内容匹配的二进制相对路径', async () => {
+    const found = await probeBinaryMatches({ directory: root, query: 'needle' });
+    expect(found.sort()).toEqual(['nul_after_hit.bin', 'nul_start.bin']);
   });
 });

@@ -2043,6 +2043,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.builtinTools.findCard': 'Find 语义检索',
   'settings.builtinTools.findCardDesc': '判官模型评分文件名与代码片段；auto 仅 native judge 可用，on 始终启用，off 关闭',
   'settings.builtinTools.findEnabled': '启用档位',
+  'settings.builtinTools.findHitThreshold': '命中阈值',
+  'settings.builtinTools.findHitThresholdHint': '0~1，留空沿用默认 0.2；越高越严格',
   'settings.builtinTools.findJudgeModel': '判官模型',
   'settings.builtinTools.findJudgeInherit': '继承辅助 judge / 会话模型',
   'settings.builtinTools.findAuto': 'Auto（仅 native judge）',
