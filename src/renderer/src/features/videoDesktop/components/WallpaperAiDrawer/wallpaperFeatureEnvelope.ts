@@ -34,6 +34,7 @@ const ENVELOPE_CHANNELS: ReadonlySet<string> = new Set([
   'chat:send',
   'queue:enqueue',
   'chat:editResend',
+  'chat:continue',
 ]);
 
 // info 判断值是否为普通对象（仅对象字面量参与 envelope 合并）

@@ -54,7 +54,7 @@ describe('terminalFeatureEnvelope', () => {
     expect(envelope.featureContext.sessionKey).toBeUndefined();
   });
 
-  it('chat:send / queue:enqueue / editResend 注入信封并保留原载荷', async () => {
+  it('chat:send / queue:enqueue / editResend / continue 注入信封并保留原载荷', async () => {
     const { shell, invoke } = createShell();
     const wrapped = createTerminalEnvelopeShell(shell, () => ({
       mode: 'opencode',
@@ -65,6 +65,7 @@ describe('terminalFeatureEnvelope', () => {
     await wrapped.invoke('chat:send', { threadId: 't1', text: 'hello' });
     await wrapped.invoke('queue:enqueue', { threadId: 't1', text: 'queued' });
     await wrapped.invoke('chat:editResend', { threadId: 't1', visibleIndex: 1, text: 'edit' });
+    await wrapped.invoke('chat:continue', { threadId: 't1', streamNonce: 3 });
 
     // info 原字段保留，信封字段追加
     expect(invoke.mock.calls[0]?.[1]).toMatchObject({
@@ -75,6 +76,12 @@ describe('terminalFeatureEnvelope', () => {
     });
     expect(invoke.mock.calls[1]?.[1]).toMatchObject({ featureType: 'terminal', text: 'queued' });
     expect(invoke.mock.calls[2]?.[1]).toMatchObject({ featureType: 'terminal', visibleIndex: 1 });
+    expect(invoke.mock.calls[3]?.[1]).toMatchObject({
+      threadId: 't1',
+      streamNonce: 3,
+      featureType: 'terminal',
+      featureContext: { mode: 'opencode', cwd: 'D:/work/demo', sessionKey: 'term-2' },
+    });
   });
 
   it('chat:steer 与其它通道保持位置参数透传，不注入信封', async () => {

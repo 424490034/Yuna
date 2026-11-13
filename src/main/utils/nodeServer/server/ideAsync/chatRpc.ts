@@ -811,6 +811,8 @@ interface IdeChatSnapshot {
   compactionSavings?: Record<string, CompactionSavingsJournal>;
   /** 每线程编码 CLI ACP 绑定（T20 threadId:cliId 会话锁定；进程注册表/acpSessionId 重放恢复数据源） */
   codeCliAcpBindings: Record<string, CodeCliAcpBinding>;
+  /** 待补偿丢弃轮标记（threadId → 已从快照移除但 JSONL 折叠未完成的 entry id，重载时过滤防复活） */
+  pendingTurnDiscards?: Record<string, string[]>;
 }
 
 /** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
@@ -916,6 +918,24 @@ function normalizeCompactStateMap(raw: unknown): IdeChatSnapshot['compactState']
   return result;
 }
 
+/** 规范化待补偿丢弃标记（重载期脏数据不阻断会话加载） */
+function normalizePendingTurnDiscards(raw: unknown): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return result;
+  }
+  for (const [threadId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(value)) {
+      continue;
+    }
+    const ids = value.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (ids.length > 0) {
+      result[threadId] = ids;
+    }
+  }
+  return result;
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -953,6 +973,8 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
         ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
         : EMPTY_SNAPSHOT().codeCliAcpBindings,
+    // info 待补偿丢弃轮标记：重载后据此过滤未折叠空轮，避免被丢弃轮复活
+    pendingTurnDiscards: normalizePendingTurnDiscards(raw?.pendingTurnDiscards),
     // info xd 挂载 notice 历史回读（resume 重播种源；缺失时为空对象，防重启后重复公告破前缀缓存）
     xdevMountNotices:
       raw?.xdevMountNotices && typeof raw.xdevMountNotices === 'object'
@@ -1190,6 +1212,8 @@ function appendSessionEntry(threadId: string): void {
   if (!ctx) {
     return;
   }
+  // info 下次写入前重试待补偿折叠：先折叠尾部空轮，再追加新消息，避免空轮夹在历史中
+  retryPendingTurnDiscards(threadId);
   const messages = readSnapshot().messages[threadId] ?? [];
   void enqueueJsonlWrite(threadId, () =>
     syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages }),
@@ -1727,7 +1751,13 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
       });
       if (loaded.source !== 'jsonl') continue;
       const view = deriveCurrentView(loaded.entries);
-      const jsonlMessages = view.items.map((item) => item.message) as unknown as IdeChatMessage[];
+      // info 待补偿丢弃轮：JSONL 尚未折叠时从加载视图剔除，重载不复活被丢弃空轮
+      const pendingDiscardIds = new Set(readPendingTurnDiscards(thread.id));
+      const jsonlMessages = view.items
+        .filter((item) => !pendingDiscardIds.has(item.entryId))
+        .map((item) => item.message) as unknown as IdeChatMessage[];
+      // info 加载期重试补偿折叠（尾部已可折叠时落盘并清标记）
+      retryPendingTurnDiscards(thread.id);
       const current = snapshot.messages[thread.id] ?? [];
       // info entries 已读入即入缓存（含压缩前原文）：供全量视图渲染与历史搜索复用
       cacheThreadSessionEntries(thread.id, loaded.entries);
@@ -2132,6 +2162,20 @@ export function readChatSnapshotReadonly(): Readonly<IdeChatSnapshot> {
   return toReadonlySnapshot(readSnapshot());
 }
 
+/** 从读取视图剔除待补偿丢弃轮（UI/检索读取路径同样不得复活已丢弃空轮） */
+function excludePendingDiscardedMessages<T extends { id?: string }>(
+  threadId: string,
+  messages: readonly T[],
+): readonly T[] {
+  const pending = new Set(readPendingTurnDiscards(threadId));
+  if (pending.size === 0) {
+    return messages;
+  }
+  return messages.filter(
+    (message) => !(typeof message.id === 'string' && pending.has(message.id)),
+  );
+}
+
 /**
  * 读取线程全量视图消息（UI 消费；压缩区间内联可见，不做折叠）。
  * 三层回退：entries 进程缓存 → 磁盘 JSONL 只读 → 快照折叠视图（无会话文件的兜底线程）。
@@ -2146,7 +2190,10 @@ async function loadThreadTranscriptMessages(
   await jsonlWriteChains.get(threadId);
   const cached = getCachedSessionEntries(threadId);
   if (cached && cached.length > 0) {
-    return deriveTranscriptView(cached).messages as unknown as IdeChatMessage[];
+    return excludePendingDiscardedMessages(
+      threadId,
+      deriveTranscriptView(cached).messages,
+    ) as unknown as IdeChatMessage[];
   }
   const ctx = sessionStoreContext(threadId);
   if (ctx) {
@@ -2155,13 +2202,16 @@ async function loadThreadTranscriptMessages(
       const entries = await readSessionEntries(file);
       if (entries.length > 0) {
         cacheThreadSessionEntries(threadId, entries);
-        return deriveTranscriptView(entries).messages as unknown as IdeChatMessage[];
+        return excludePendingDiscardedMessages(
+          threadId,
+          deriveTranscriptView(entries).messages,
+        ) as unknown as IdeChatMessage[];
       }
     } catch {
       // info 磁盘读取失败：回落快照视图
     }
   }
-  return fallback;
+  return excludePendingDiscardedMessages(threadId, fallback);
 }
 
 // info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
@@ -5164,6 +5214,48 @@ function dropTrailingEmptyAssistantTurn(threadId: string): void {
   }
 }
 
+/** 记录待补偿丢弃轮（合并去重；仅标记变化时落快照，避免重复写入） */
+function markPendingTurnDiscards(threadId: string, messageIds: readonly string[]): void {
+  if (messageIds.length === 0) {
+    return;
+  }
+  const snapshot = readSnapshot();
+  const current = snapshot.pendingTurnDiscards?.[threadId] ?? [];
+  const merged = [...new Set([...current, ...messageIds])];
+  if (merged.length === current.length) {
+    return;
+  }
+  snapshot.pendingTurnDiscards = {
+    ...(snapshot.pendingTurnDiscards ?? {}),
+    [threadId]: merged,
+  };
+  writeSnapshot(snapshot);
+}
+
+/** 清除线程待补偿标记（折叠成功或对应 entry 已不存在） */
+function clearPendingTurnDiscards(threadId: string): void {
+  const snapshot = readSnapshot();
+  if (!snapshot.pendingTurnDiscards?.[threadId]) {
+    return;
+  }
+  delete snapshot.pendingTurnDiscards[threadId];
+  writeSnapshot(snapshot);
+}
+
+/** 读取线程待补偿丢弃轮 id（无标记返回空数组） */
+function readPendingTurnDiscards(threadId: string): string[] {
+  return readSnapshot().pendingTurnDiscards?.[threadId] ?? [];
+}
+
+/** 下次写入前重试待补偿折叠：尾部已可折叠时落盘清理，仍失败则保留标记供加载过滤 */
+function retryPendingTurnDiscards(threadId: string): void {
+  const ids = readPendingTurnDiscards(threadId);
+  if (ids.length === 0) {
+    return;
+  }
+  persistTrailingTurnDiscard(threadId, ids);
+}
+
 /**
  * 持久化丢弃末尾连续轮次：
  * JSONL 追加空摘要 branch 折叠，parentId 指向最早被丢弃 entry 之前；派生视图据此截断。
@@ -5177,6 +5269,8 @@ function persistTrailingTurnDiscard(threadId: string, messageIds: readonly strin
   if (!ctx) {
     return;
   }
+  // info 先落补偿标记：即使折叠任一步失败/进程退出，重载仍能过滤被丢弃轮
+  markPendingTurnDiscards(threadId, messageIds);
   const idSet = new Set(messageIds);
   const file = sessionFilePath({
     root: ctx.root,
@@ -5184,6 +5278,10 @@ function persistTrailingTurnDiscard(threadId: string, messageIds: readonly strin
     threadId,
   });
   void enqueueJsonlWrite(threadId, async () => {
+    // info 先前补偿已折叠并清标记：本队列任务无需重复折叠
+    if (readPendingTurnDiscards(threadId).length === 0) {
+      return;
+    }
     const entries = await readSessionEntries(file);
     let firstDroppedIndex = -1;
     for (let index = 0; index < entries.length; index += 1) {
@@ -5196,7 +5294,9 @@ function persistTrailingTurnDiscard(threadId: string, messageIds: readonly strin
         break;
       }
     }
+    // info 条目已不在 JSONL（从未落盘或已折叠）：补偿完成，清除标记
     if (firstDroppedIndex < 0) {
+      clearPendingTurnDiscards(threadId);
       return;
     }
     // info 尾部必须全部是本次丢弃的 entry；混入并发追加或元数据时放弃折叠
@@ -5210,13 +5310,16 @@ function persistTrailingTurnDiscard(threadId: string, messageIds: readonly strin
       }
     }
     const target = entries[firstDroppedIndex];
-    await appendBranchEntry({
+    const result = await appendBranchEntry({
       root: ctx.root,
       meta: ctx.meta,
       threadId,
       fromEntryId: target.parentId ?? null,
       summary: '',
     });
+    if (result.ok) {
+      clearPendingTurnDiscards(threadId);
+    }
   });
 }
 
@@ -8885,6 +8988,14 @@ async function dispatchChatRpcAction(
       if (!threadId) {
         return { ok: false, error: 'invalid-continue-payload' };
       }
+      // info 特性信封与发送同口径：非法信封直接拒绝，合法信封随续跑轮透传
+      const featureEnvelope = extractFeatureTurnInput(payload);
+      if (!featureEnvelope.ok) {
+        return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
+      }
+      // info 流 nonce 随两类续跑派发回传，保证增量/终态事件通过渲染层陈旧过滤
+      const streamNonce =
+        typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined;
       // info 运行中继续会与在途轮抢同一段历史：由渲染层在空闲后重试
       if (isThreadBusyIncludingAcp(threadId)) {
         return { ok: false, error: 'chat-in-flight' };
@@ -8920,17 +9031,30 @@ async function dispatchChatRpcAction(
           persistTrailingTurnDiscard(threadId, dropIds);
         }
         // info 原样续跑：不追加用户消息、不注入续跑提示，直接让模型回答原始 prompt
-        dispatchTurn(readThreadWin(threadId), threadId, plan.promptText, {});
+        dispatchTurn(
+          readThreadWin(threadId),
+          threadId,
+          plan.promptText,
+          streamNonce !== undefined ? { streamNonce } : {},
+          featureEnvelope.value,
+        );
         return { ok: true, resumed: true };
       }
       // info 上轮已有产出：以隐藏续跑指令接续，避免合成用户提示造成重复回答
       resetGenericContinuation(threadId);
-      dispatchTurn(readThreadWin(threadId), threadId, '', {
-        continuation: true,
-        continuationReason: 'manual-continue',
-        continuationRound: 1,
-        continuationMaxRounds: 1,
-      });
+      dispatchTurn(
+        readThreadWin(threadId),
+        threadId,
+        '',
+        {
+          ...(streamNonce !== undefined ? { streamNonce } : {}),
+          continuation: true,
+          continuationReason: 'manual-continue',
+          continuationRound: 1,
+          continuationMaxRounds: 1,
+        },
+        featureEnvelope.value,
+      );
       return { ok: true, resumed: false };
     }
     // info 中止当前对话轮
