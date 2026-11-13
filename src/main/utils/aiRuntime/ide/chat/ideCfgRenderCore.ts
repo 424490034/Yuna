@@ -91,9 +91,19 @@ export function resolveCfgSegments(segments: readonly string[]): CfgResolvedSegm
   return { path, leaf, members };
 }
 
+// info 单条渲染选项（value 用于命令值解析后的展示值）
+export interface RenderCfgLeafOptions {
+  // info 已解析的展示值（缺省读当前生效值）
+  value?: unknown;
+}
+
 // info 渲染单条设置（value/type/default/source/values/description）
-export function renderCfgLeaf(settings: LayeredSettings, handle: SettingHandle): string {
-  const value = settings.get(handle);
+export function renderCfgLeaf(
+  settings: LayeredSettings,
+  handle: SettingHandle,
+  options: RenderCfgLeafOptions = {},
+): string {
+  const value = Object.prototype.hasOwnProperty.call(options, 'value') ? options.value : settings.get(handle);
   const lines = [
     `${handle.id}: ${formatSettingValue(handle, value)}`,
     `type: ${handle.type}`,

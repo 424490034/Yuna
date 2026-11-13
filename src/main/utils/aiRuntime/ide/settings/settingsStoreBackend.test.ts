@@ -1,12 +1,16 @@
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { StoreStorageKey } from '../../../../consts';
 import { clearSettingsForTests, lookupSetting, registerSetting } from './settingsRegistryCore';
-import { persistGlobalSetting, readGlobalSettingsLayer } from './settingsStoreBackend';
+import {
+  clearGlobalSettingsStoreForTests,
+  persistGlobalSetting,
+  readGlobalSettingsLayer,
+} from './settingsStoreBackend';
 
 describe('settingsStoreBackend', () => {
   beforeEach(() => {
     clearSettingsForTests();
-    getIdeYunaSettingsStore().delete(StoreStorageKey.IdeYunaSettingsStore);
+    clearGlobalSettingsStoreForTests();
   });
 
   it('读取全局层：按点分 id 从快照嵌套取值（未持久化项跳过）', () => {
@@ -40,5 +44,50 @@ describe('settingsStoreBackend', () => {
     persistGlobalSetting(lookupSetting('a.b.c')!, 7);
     const layer = readGlobalSettingsLayer();
     expect(layer.get('a.b.c')).toBe(7);
+  });
+
+  it('读取全局层时归一化持久值', () => {
+    registerSetting({
+      id: 'agent.limit',
+      type: 'number',
+      default: 1,
+      normalize: (value) => (typeof value === 'number' ? Math.max(1, Math.floor(value)) : value),
+    });
+    getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { limit: 3.9 },
+    });
+    const layer = readGlobalSettingsLayer();
+    expect(layer.get('agent.limit')).toBe(3);
+  });
+
+  it('读取非法持久值跳过并告警一次（不阻塞加载）', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    registerSetting({ id: 'agent.limit', type: 'number', default: 1 });
+    getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { limit: 'bad' },
+    });
+    const first = readGlobalSettingsLayer();
+    const second = readGlobalSettingsLayer();
+    expect(first.has('agent.limit')).toBe(false);
+    expect(second.has('agent.limit')).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('agent.limit');
+    warn.mockRestore();
+  });
+
+  it('持久化前归一化并拒绝非法值（不改动原快照）', () => {
+    registerSetting({
+      id: 'agent.limit',
+      type: 'number',
+      default: 1,
+      normalize: (value) => (typeof value === 'number' ? Math.max(1, Math.floor(value)) : value),
+    });
+    const handle = lookupSetting('agent.limit');
+    if (!handle) throw new Error('handle missing');
+    persistGlobalSetting(handle, 4.8);
+    const layer = readGlobalSettingsLayer();
+    expect(layer.get('agent.limit')).toBe(4);
+    expect(() => persistGlobalSetting(handle, 'bad')).toThrow(/Invalid value for agent\.limit/);
+    expect(readGlobalSettingsLayer().get('agent.limit')).toBe(4);
   });
 });

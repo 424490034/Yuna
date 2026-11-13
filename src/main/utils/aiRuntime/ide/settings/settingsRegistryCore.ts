@@ -1,3 +1,6 @@
+// info 设置值守卫（类型判定 / 归一化 / 校验）
+import { prepareSettingValue } from './settingsValueGuardCore';
+
 // info 设置项类型
 export type SettingType = 'boolean' | 'string' | 'number' | 'enum' | 'array' | 'record';
 
@@ -15,8 +18,10 @@ export interface SettingDefinition {
   enumValues?: readonly string[];
   // info 凭证标记（读/导出脱敏）
   credential?: boolean;
-  // info 写入前校验
+  // info 写入前校验（加载 / 解析 / 写入统一执行）
   validate?: (value: unknown) => void;
+  // info 归一化（写入 / 加载 / 解析前统一钳制）
+  normalize?: (value: unknown) => unknown;
 }
 
 // info 设置项句柄（注册表对外视图）
@@ -100,7 +105,7 @@ function buildHandle(definition: SettingDefinition): SettingHandle {
     type: definition.type,
     enumValues: definition.enumValues ?? [],
     isCredential: definition.credential === true,
-    parse: (text: string) => parseByType(definition.type, text),
+    parse: (text: string) => prepareSettingValue(definition, parseByType(definition.type, text)),
   };
 }
 

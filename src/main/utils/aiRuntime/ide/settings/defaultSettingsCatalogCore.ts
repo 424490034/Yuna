@@ -2,6 +2,16 @@
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
 
+// info 非负整数钳制（非数字原样返回，交给类型校验报错）
+function normalizeNonNegativeInt(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : value;
+}
+
+// info 正整数钳制（至少为 1；非数字原样返回）
+function normalizePositiveInt(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : value;
+}
+
 // info 核心设置声明（id / type / default / description）
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
@@ -21,11 +31,11 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
-  { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数' },
+  { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数', normalize: normalizeNonNegativeInt },
   { id: 'agent.mistakeLimitEnabled', type: 'boolean', default: true, description: '错误上限启用' },
   // info 后台
   { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
-  { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限' },
+  { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限', normalize: normalizePositiveInt },
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
   // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
   { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
@@ -43,11 +53,11 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.ptyChannelEnabled', type: 'boolean', default: true, description: 'pty 通道能力' },
   { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },
   // info 命令截止时间全局上限（秒；0 = 无全局上限，先封顶再套单工具上下界）
-  { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）' },
+  { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）', normalize: normalizeNonNegativeInt },
   // info 常驻服务能力（默认关闭）：开启后 run_command 可按名注册常驻服务
   { id: 'agent.serviceChannelEnabled', type: 'boolean', default: false, description: '常驻服务能力' },
   // info 常驻服务注册表条目数量上限
-  { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限' },
+  { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限', normalize: normalizePositiveInt },
   // info 成本闸两档美元预算（0=不限；会话档轮前判定，单日档跨日滚动）
   {
     id: 'agent.costGate',

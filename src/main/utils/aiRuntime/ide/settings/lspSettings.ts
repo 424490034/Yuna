@@ -3,7 +3,7 @@
 
 import { StoreStorageKey } from '../../../../consts';
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
-import { lookupSetting } from './settingsRegistryCore';
+import { lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 
 /** yuna LSP 服务器配置（内核 ServerConfig 可直传字段子集，字段同名） */
 export interface YunaLspServerConfig {
@@ -160,12 +160,7 @@ export function resolveYunaLspSettings(
 }
 
 /** 注册 lsp 段设置定义（幂等；经 defaultSettingsCatalogCore 装配调用） */
-export function lspSettingDefinitions(): readonly {
-  id: string;
-  type: 'boolean' | 'number' | 'record';
-  default: unknown;
-  description: string;
-}[] {
+export function lspSettingDefinitions(): readonly SettingDefinition[] {
   return [
     { id: 'lsp.enabled', type: 'boolean', default: true, description: '内核 LSP 总开关' },
     { id: 'lsp.lazy', type: 'boolean', default: true, description: '语言服务器懒启动（首次使用才拉起）' },
@@ -174,7 +169,17 @@ export function lspSettingDefinitions(): readonly {
     { id: 'lsp.diagnosticsOnWrite', type: 'boolean', default: true, description: '写后 LSP 诊断回注' },
     { id: 'lsp.diagnosticsOnEdit', type: 'boolean', default: false, description: '编辑后 LSP 诊断回注' },
     { id: 'lsp.diagnosticsDeduplicate', type: 'boolean', default: true, description: '延迟诊断去重' },
-    { id: 'lsp.requestTimeout', type: 'number', default: 10, description: 'LSP 请求超时（秒，10/20/30/60/120/300）' },
+    {
+      id: 'lsp.requestTimeout',
+      type: 'number',
+      default: 10,
+      description: 'LSP 请求超时（秒，10/20/30/60/120/300）',
+      validate: (value) => {
+        if (typeof value !== 'number' || !REQUEST_TIMEOUT_ALLOWED.includes(value)) {
+          throw new Error(`expected one of ${REQUEST_TIMEOUT_ALLOWED.join(', ')}`);
+        }
+      },
+    },
     { id: 'lsp.servers', type: 'record', default: {}, description: '自定义 LSP 服务器映射（同名覆盖内置默认）' },
   ];
 }
