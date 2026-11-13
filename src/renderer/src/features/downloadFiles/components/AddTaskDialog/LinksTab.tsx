@@ -1,10 +1,11 @@
 import { t } from '../../i18n';
 import React, { useCallback, useMemo } from 'react';
-import { Form, Input } from 'antd';
+import { Form, Input, Switch } from 'antd';
 import { analyzeDownloadInput } from '../../../../../../shared/lib/download-source-input';
 import { infoHashToMagnetUri } from '../../../../../../shared/schemas/magnet-input';
 import type { SourceCorrection } from '../../../../../../shared/schemas/download-source';
 import { useMessage } from '../../../../hooks/useMessage';
+import { ClipboardLabel, ClipboardRow } from './styles';
 import { DirectoryInput } from './DirectoryInput';
 import { UrlDiagnostics } from './UrlDiagnostics';
 import { builtinInterpreters } from './inputParsers';
@@ -17,6 +18,14 @@ export interface LinksTabProps {
   history: string[];
   /** 是否禁用 */
   disabled?: boolean;
+  /** 是否启用剪贴板自动填充 */
+  autoFillClipboard: boolean;
+  /** 切换剪贴板自动填充 */
+  onAutoFillClipboardChange: (enabled: boolean) => void;
+  /** 是否存在提交错误 */
+  hasError?: boolean;
+  /** 错误提示元素标识 */
+  errorId?: string;
 }
 
 /**
@@ -49,6 +58,10 @@ const spliceUrls = (
 export const LinksTab: React.FC<LinksTabProps> = ({
   history,
   disabled,
+  autoFillClipboard,
+  onAutoFillClipboardChange,
+  hasError = false,
+  errorId = 'dl-add-task-submission-error',
 }: LinksTabProps) => {
   const form = Form.useFormInstance<AddTaskFormValues>();
   const message = useMessage();
@@ -175,11 +188,27 @@ export const LinksTab: React.FC<LinksTabProps> = ({
 
   return (
     <>
+      <ClipboardRow>
+        <ClipboardLabel htmlFor="dl-add-task-autofill-clipboard">
+          {t("Autofill from clipboard")}
+        </ClipboardLabel>
+        <Switch
+          id="dl-add-task-autofill-clipboard"
+          size="small"
+          checked={autoFillClipboard}
+          disabled={disabled}
+          aria-label={t("Autofill from clipboard")}
+          onChange={onAutoFillClipboardChange}
+        />
+      </ClipboardRow>
       <Form.Item name="urls" label={t("Link")}>
         <Input.TextArea
           rows={5}
+          autoFocus
           disabled={disabled}
           onPaste={handlePaste}
+          aria-invalid={hasError ? true : undefined}
+          aria-describedby={hasError ? errorId : undefined}
           placeholder={t("One link per line; supports URLs, magnet links, cURL and JSON")}
         />
       </Form.Item>

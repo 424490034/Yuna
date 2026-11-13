@@ -30,9 +30,14 @@ export const CloseButton = styled.button`
   color: var(--dl-muted-foreground);
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--dl-accent);
     color: var(--dl-foreground);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   & > svg {
@@ -221,6 +226,80 @@ export const DiagnosticReason = styled.span`
   flex: 1;
   min-width: 0;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-foreground);
+`;
+
+/** 剪贴板自动填充开关行 */
+export const ClipboardRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-muted) 45%, transparent);
+`;
+
+/** 剪贴板自动填充标签 */
+export const ClipboardLabel = styled.label`
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+  cursor: pointer;
+`;
+
+/** 提交错误提示 */
+export const SubmissionError = styled.div`
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--dl-destructive) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-destructive) 8%, transparent);
+  color: var(--dl-destructive);
+  font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
+  white-space: pre-wrap;
+`;
+
+/** 冲突对话框正文 */
+export const ConflictBody = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+/** 冲突序号 */
+export const ConflictPosition = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 冲突原因 */
+export const ConflictReason = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.body};
+  line-height: 1.6;
+  color: var(--dl-foreground);
+`;
+
+/** 冲突任务信息 */
+export const ConflictMeta = styled.span`
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+  word-break: break-all;
+`;
+
+/** 冲突操作区 */
+export const ConflictActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+`;
+
+/** 对话框说明文本 */
+export const DialogText = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.body};
+  line-height: 1.6;
   color: var(--dl-foreground);
 `;
 
