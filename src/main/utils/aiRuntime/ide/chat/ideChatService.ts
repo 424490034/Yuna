@@ -5689,16 +5689,18 @@ export function resolveToolGateDecision(
   }
   // info shell 命令参数（run_command / terminal 三档判定用；非字符串视为未携带，与历史可选语义一致）
   const shellCommand = typeof args.command === 'string' ? args.command : undefined;
+  // info 调用级工作目录（工具自报 args.cwd）：受限目录按真实执行目录判定，而非固定会话工作区
+  const callCwd = typeof args.cwd === 'string' ? args.cwd : undefined;
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && shellCommand !== undefined) {
-    return shouldGateShellCommand(safety, shellCommand)
+    return shouldGateShellCommand(safety, shellCommand, callCwd)
       ? { action: 'ask', reason: '用户未批准此次命令执行。' }
       : { action: 'pass' };
   }
   if (toolName === 'terminal') {
     // info terminal 写入/run/exec 视同 shell 命令走三档；open 会话创建在规则未放行时恒确认
     if (shellCommand !== undefined) {
-      return shouldGateShellCommand(safety, shellCommand)
+      return shouldGateShellCommand(safety, shellCommand, callCwd)
         ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
         : { action: 'pass' };
     }
@@ -5726,8 +5728,8 @@ export function resolveToolGateDecision(
             ? args.from
             : undefined;
     // info 写类闸门纳入三档（与 run_command 一致）：always 不审阅 / ask_every_time 恒审 / rules 按开关
-    // info 携带目标路径供受限目录守卫按写目标升级判定
-    return shouldGateWriteTool(interaction.safety, targetPath)
+    // info 携带目标路径与调用工作目录供受限目录守卫升级判定（args.cwd 与路径同判）
+    return shouldGateWriteTool(interaction.safety, targetPath, callCwd)
       ? { action: 'ask', reason: '用户未批准此次文件变更。' }
       : { action: 'pass' };
   }
@@ -7510,6 +7512,8 @@ export async function buildIdeToolSet(
         if (interaction) {
           const gate = resolveToolGateDecision(interaction, 'run_command', {
             command: input.command,
+            // info 真实执行目录进入受限目录判定（前导 cd 归一后的 effectiveCwd 优先）
+            ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
           });
           // info CRITICAL 命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底（提权审批语义，避免直接拒绝误拦不可恢复）
           const effectiveGate =

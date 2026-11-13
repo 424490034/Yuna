@@ -151,7 +151,7 @@ export interface IdeNativeToolOptions {
   resolveGate?: (
     interaction: IdeInteractionContext,
     toolName: string,
-    args: { path?: string; command?: string },
+    args: { path?: string; command?: string; cwd?: string },
   ) => IdeToolGateDecision;
   /** 续跑注入审批消费回调（注入 ideChatService.consumeGateResumeApproval） */
   consumeResume?: (interaction: IdeInteractionContext) => boolean | undefined;
@@ -837,9 +837,12 @@ function buildIdeNativeTool(
         const gateKey = IDE_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
         // info bash：命令正文必须进入门（三档策略/命令内容规则/审批卡展示）；此前仅传 path 致 shell 策略被跳过
         const command = proxyTool.name === 'bash' ? String(params.command ?? '') : undefined;
+        // info bash 自报工作目录同样进入受限目录判定（未携带时按会话工作区回落）
+        const callCwd = typeof params.cwd === 'string' ? params.cwd : undefined;
         const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, {
           path: relPath,
           ...(command !== undefined ? { command } : {}),
+          ...(callCwd !== undefined ? { cwd: callCwd } : {}),
         });
         // info CRITICAL 危险命令命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底
         const criticalReason = command !== undefined ? detectCriticalShellCommand(command) : null;
