@@ -147,10 +147,26 @@ describe('C4 + F：会话结束清理（chatRpc threads:delete）', () => {
 
 	it('onIdeThreadEnded 一并回收 xdev 线程状态与 conflict 历史分桶', () => {
 		const idx = indexOfOrThrow(chatServiceSource, 'export function onIdeThreadEnded(threadId: string): void {');
-		const block = chatServiceSource.slice(idx, idx + 420);
+		const block = chatServiceSource.slice(idx, idx + 520);
 		expect(block).toContain('setOutReplyInjector(threadId, undefined)');
 		expect(block).toContain('sessionTopToolNames.delete(threadId)');
+		expect(block).toContain('forgetThreadCompactionProgress(threadId)');
 		expect(block).toContain('onThreadEnded(threadId)');
 		expect(block).toContain('disposeConflictHistory(threadId)');
+	});
+
+	it('发送前与轮内预闸均走一次性消费判定（上轮未降仅抑制一轮）', () => {
+		const matches = chatServiceSource.match(/evaluateThresholdCompactionGateAndConsume\(/g) ?? [];
+		expect(matches.length).toBe(2);
+		expect(chatServiceSource).toContain('consumeCompactionTokensAfter(threadId)');
+	});
+
+	it('压缩残余写入统一使用 usage 锚定估算口径', () => {
+		expect(chatServiceSource).toContain(
+			'const residualTokensAfterSendCompaction = estimateHistoryTokensAnchored(',
+		);
+		expect(chatServiceSource).toContain(
+			'const residualTokensAfterMidTurnCompaction = estimateHistoryTokensAnchored(',
+		);
 	});
 });
