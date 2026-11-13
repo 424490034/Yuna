@@ -50,7 +50,7 @@ const rateLimitError = (retryAfterMs?: number): Error => {
   return Object.assign(error, { statusCode: 429, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
 };
 
-/** 基础审阅选项（限流参数调小加速测试） */
+/** 基础审阅选项（限流参数调小加速测试；关闭普通失败退避以隔离限流语义） */
 const baseOptions = {
   modelConfig: {} as AIAssistantRuntimeConfig,
   systemPrompt: 'system',
@@ -58,6 +58,7 @@ const baseOptions = {
   rateLimitBaseDelayMs: 1,
   rateLimitMaxDelayMs: 50,
   rateLimitMaxRetries: 2,
+  failureMaxRetries: 0,
 };
 
 describe('planAdvisorRateLimitWait（纯决策）', () => {
@@ -147,7 +148,7 @@ describe('runAdvisorReview 限流等待行为', () => {
     expect(isAdvisorQuarantined('rl-1')).toBe(false);
   });
 
-  it('非限流错误不等待（单次调用即返回）', async () => {
+  it('普通失败退避预算为 0 时单次调用即返回', async () => {
     (generateText as jest.Mock).mockRejectedValue(new Error('network down'));
     const notes = await runAdvisorReview({ ...baseOptions, threadId: 'rl-1' });
     expect(generateText).toHaveBeenCalledTimes(1);

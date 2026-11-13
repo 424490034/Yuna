@@ -75,6 +75,20 @@ describe('renderStableKnowledgeBlock 渲染', () => {
     expect(tight).toContain('截断');
   });
 
+  it('每条种子超出份额时仍保留全部种子（预扣段头与分节分隔开销）', () => {
+    const seeds: StableKnowledgeSeed[] = [
+      { id: 'a', name: '项目规范', content: 'x'.repeat(40_000), source: 'memory' },
+      { id: 'b', name: '项目决策', content: 'y'.repeat(40_000), source: 'memory' },
+      { id: 'c', name: '用户偏好', content: 'z'.repeat(40_000), source: 'memory' },
+    ];
+    const block = renderStableKnowledgeBlock(seeds, 16_000);
+    expect(block.length).toBeLessThanOrEqual(16_000);
+    expect(block).toContain('# 项目规范');
+    expect(block).toContain('# 项目决策');
+    expect(block).toContain('# 用户偏好');
+    expect(block).toContain('截断');
+  });
+
   it('缺省预算常量为渲染上限', () => {
     const longSeed: StableKnowledgeSeed[] = [
       { id: 'big', name: '大块', content: '字'.repeat(STABLE_KNOWLEDGE_BLOCK_BUDGET_CHARS), source: 'memory' },
