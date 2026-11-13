@@ -197,6 +197,12 @@ import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
 import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
 // info 会话片段装配（脱敏、截断、有效期）
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
+// info 自定义分享脚本（受控目录加载，失败回退默认分享）
+import {
+  CUSTOM_SHARE_DIR_NAME,
+  runCustomShare,
+  type CustomShareResult,
+} from '../../../aiRuntime/ide/docs/customShareCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info TTS 引擎回退订阅（远端引擎失败回退系统语音时向窗口透出提示）
@@ -6565,6 +6571,21 @@ async function sweepExpiredClipFiles(dir: string): Promise<void> {
   );
 }
 
+/**
+ * 组装自定义分享结果提示
+ *
+ * @param result 自定义分享结论
+ * @param filePath 片段文件路径
+ * @returns 展示文本
+ */
+function formatCustomShareOutcome(result: CustomShareResult, filePath: string): string {
+  const lines: string[] = [];
+  if (result.url) lines.push(`分享地址：${result.url}`);
+  if (result.message) lines.push(result.message);
+  if (lines.length === 0) lines.push(`已通过自定义分享脚本处理：${filePath}`);
+  return lines.join('\n');
+}
+
 function interceptShareCommand(
   yunaWinId: string,
   threadId: string,
@@ -6607,6 +6628,24 @@ function interceptShareCommand(
       `> 片段 ${payload.id} · ${new Date(payload.createdAt).toISOString()} · ` +
       `过期 ${new Date(payload.expiresAt).toISOString()}\n\n`;
     await fs.writeFile(file, `${header}${payload.text}`, 'utf8');
+    // info 自定义分享脚本优先：仅从受控目录加载，失败回退默认本地分享
+    const custom = await runCustomShare({
+      dir: path.join(app.getPath('userData'), CUSTOM_SHARE_DIR_NAME),
+      filePath: file,
+    });
+    if (custom.handled) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        formatCustomShareOutcome(custom, file),
+      );
+      return;
+    }
+    if (custom.error) {
+      aiLogger.warn(
+        `[ide-chat] /share 自定义分享失败，已回退默认分享: ${custom.error}`,
+      );
+    }
     // info 复制路径便于粘贴分发（片段正文不落剪贴板，避免大文本污染）
     clipboard.writeText(file);
     appendCompactCommandResult(
