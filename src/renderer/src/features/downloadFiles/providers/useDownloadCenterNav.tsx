@@ -24,6 +24,7 @@ import type {
 export type DownloadCenterNavKey =
   | 'dashboard'
   | 'downloads'
+  | 'createTorrent'
   | 'trackers'
   | 'settings'
   | 'notifications';

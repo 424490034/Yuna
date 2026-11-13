@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux';
 import {
   Bell,
   Download,
+  FilePlus2,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
@@ -36,6 +37,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', label: '仪表板', icon: <LayoutDashboard /> },
   { key: 'downloads', label: '下载', icon: <Download /> },
+  { key: 'createTorrent', label: '创建种子', icon: <FilePlus2 /> },
   { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
   { key: 'settings', label: '设置', icon: <Settings /> },
 ];

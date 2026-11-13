@@ -7,6 +7,7 @@ import { useDownloadCenterNav } from '../providers/useDownloadCenterNav';
 import { PageErrorBoundary } from '../components/Shell/PageErrorBoundary';
 import { DashboardPage } from '../pages/Dashboard';
 import { DownloadsPage } from '../pages/Downloads';
+import { CreateTorrentPage } from '../pages/CreateTorrent';
 import { TrackersPage } from '../pages/Trackers';
 import { SettingsPage } from '../pages/Settings';
 import { NotificationsPage } from '../pages/Notifications';
@@ -50,6 +51,7 @@ export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
   const pages: Array<{ key: string; node: React.ReactNode }> = [
     { key: 'dashboard', node: <DashboardPage /> },
     { key: 'downloads', node: <DownloadsPage /> },
+    { key: 'createTorrent', node: <CreateTorrentPage /> },
     { key: 'trackers', node: <TrackersPage /> },
     { key: 'settings', node: <SettingsPage /> },
     { key: 'notifications', node: <NotificationsPage /> },
