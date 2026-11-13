@@ -111,6 +111,22 @@ describe('mergeFormattingOptions', () => {
 			insertSpaces: false,
 		});
 	});
+
+	it('制表符风格使用 tab_width 作为显示宽度', () => {
+		const options = mergeFormattingOptions({
+			config: { indentStyle: 'tab', tabWidth: 2 },
+			detected: {},
+		});
+		expect(options).toEqual({ tabSize: 2, insertSpaces: false });
+	});
+
+	it('制表符风格可继承缩进宽度作为显示宽度', () => {
+		const options = mergeFormattingOptions({
+			config: { indentStyle: 'tab', indentSize: 2 },
+			detected: {},
+		});
+		expect(options).toEqual({ tabSize: 2, insertSpaces: false });
+	});
 });
 
 describe('parseEditorConfig', () => {
@@ -129,5 +145,10 @@ describe('parseEditorConfig', () => {
 	it('非法缩进宽度不采纳', () => {
 		const text = ['[*]', 'indent_size = 0', ''].join('\n');
 		expect(parseEditorConfig(text, 'a.ts')).toEqual({});
+	});
+
+	it('读取 tab_width 作为制表符显示宽度', () => {
+		const text = ['[*]', 'indent_style = tab', 'tab_width = 2', ''].join('\n');
+		expect(parseEditorConfig(text, 'a.ts')).toEqual({ indentStyle: 'tab', tabWidth: 2 });
 	});
 });

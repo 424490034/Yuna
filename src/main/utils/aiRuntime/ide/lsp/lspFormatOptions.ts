@@ -1,7 +1,7 @@
 /**
  * lspFormatOptions — 编辑器格式化参数探测。
  *
- * 优先级：最近一级 .editorconfig（indent_style / indent_size）> 文件内容既有缩进 > 默认两空格。
+ * 优先级：.editorconfig 链（indent_style / indent_size / tab_width，就近覆盖）> 文件内容既有缩进 > 默认两空格。
  * 仅解析与缩进相关的键，未支持的段落形态按不命中处理，保证任何工程下都不会因配置解析失败而中断格式化。
  */
 import fs from 'node:fs/promises';
@@ -37,6 +37,8 @@ export interface EditorConfigMatch {
 	indentStyle?: 'tab' | 'space';
 	/** 缩进宽度 */
 	indentSize?: number;
+	/** 制表符显示宽度 */
+	tabWidth?: number;
 }
 
 /** 格式化参数合并入参 */
@@ -122,40 +124,51 @@ export function parseEditorConfig(text: string, relPath: string): EditorConfigMa
 		if (key === 'indent_style' && (value === 'tab' || value === 'space')) {
 			match.indentStyle = value;
 		}
-		if (key === 'indent_size' && /^\d+$/.test(value)) {
+		if ((key === 'indent_size' || key === 'tab_width') && /^\d+$/.test(value)) {
 			const size = Number(value);
 			if (size > 0 && size <= 16) {
-				match.indentSize = size;
+				// info 分别记录空格缩进宽度与制表符显示宽度
+				if (key === 'indent_size') {
+					match.indentSize = size;
+				} else {
+					match.tabWidth = size;
+				}
 			}
 		}
 	}
 	return match;
 }
 
-/** 从文件向上查找并合并 .editorconfig（root=true 终止；返回距离最近一级的命中） */
+/** 从文件向上查找并合并 .editorconfig（就近覆盖父级，root=true 终止） */
 async function findEditorConfig(absPath: string): Promise<EditorConfigMatch | null> {
+	/** 逐级累积的配置，越近的层级优先级越高 */
+	let merged: EditorConfigMatch = {};
+	/** 当前查找目录 */
 	let dir = path.dirname(absPath);
 	for (;;) {
 		const candidate = path.join(dir, '.editorconfig');
+		let text: string | null = null;
 		try {
-			const text = await fs.readFile(candidate, 'utf8');
-			const relPath = path.relative(dir, absPath);
-			const match = parseEditorConfig(text, relPath);
-			if (match.indentStyle !== undefined || match.indentSize !== undefined) {
-				return match;
-			}
-			if (/^\s*root\s*=\s*true\s*$/im.test(text)) {
-				return null;
-			}
+			text = await fs.readFile(candidate, 'utf8');
 		} catch {
 			// info 无该层配置：继续向上
 		}
+		if (text !== null) {
+			const match = parseEditorConfig(text, path.relative(dir, absPath));
+			// info 父级只补齐未定义项，已累积的近处配置保持优先
+			merged = { ...match, ...merged };
+			if (/^\s*root\s*=\s*true\s*$/im.test(text)) {
+				break;
+			}
+		}
 		const parent = path.dirname(dir);
 		if (parent === dir) {
-			return null;
+			break;
 		}
 		dir = parent;
 	}
+	const matched = merged.indentStyle !== undefined || merged.indentSize !== undefined || merged.tabWidth !== undefined;
+	return matched ? merged : null;
 }
 
 /**
@@ -166,16 +179,19 @@ async function findEditorConfig(absPath: string): Promise<EditorConfigMatch | nu
  * 此处不按扩展名另设宽度，避免与服务器行为冲突。
  */
 export function mergeFormattingOptions(input: MergeFormattingInput): LspFormattingOptions {
+	/** 是否使用空格缩进：显式风格 > 内容侦测 > 默认空格 */
 	const insertSpaces =
 		input.config?.indentStyle === 'tab'
 			? false
 			: input.config?.indentStyle === 'space'
 				? true
 				: input.detected.insertSpaces ?? DEFAULT_OPTIONS.insertSpaces;
-	const tabSize =
-		input.config?.indentSize ??
-		input.detected.tabSize ??
-		(insertSpaces ? DEFAULT_SPACE_WIDTH : DEFAULT_TAB_WIDTH);
+	/** 显式缩进宽度：空格风格取 indent_size，制表符风格优先取 tab_width */
+	const configWidth = insertSpaces
+		? input.config?.indentSize ?? input.config?.tabWidth
+		: input.config?.tabWidth ?? input.config?.indentSize;
+	/** 缩进显示宽度：显式配置 > 内容侦测 > 按风格回退 */
+	const tabSize = configWidth ?? input.detected.tabSize ?? (insertSpaces ? DEFAULT_SPACE_WIDTH : DEFAULT_TAB_WIDTH);
 	return { tabSize, insertSpaces };
 }
 
