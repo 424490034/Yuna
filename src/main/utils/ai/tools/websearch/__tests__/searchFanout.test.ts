@@ -3,6 +3,7 @@
  * @jest-environment node
  */
 import { runSearchFanout } from '../searchFanout';
+import { DEFAULT_FANOUT_MAX_PROVIDERS, normalizeFanoutMaxProviders } from '../fanoutPolicy';
 import type { EngineConfig } from '../engine';
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
 
@@ -48,6 +49,7 @@ describe('runSearchFanout 多源扇出', () => {
       keywords: ['test'],
       config: makeConfig(),
       loadProviderImpl: loader,
+      fanoutMaxProviders: 5,
       budget: { concurrency: 5, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
     });
     expect(outcome.results.map((item) => item.url)).toEqual([
@@ -79,6 +81,7 @@ describe('runSearchFanout 多源扇出', () => {
       keywords: ['test'],
       config: makeConfig(),
       loadProviderImpl: loader,
+      fanoutMaxProviders: 5,
       budget: { concurrency: 2, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
     });
     expect(outcome.results).toHaveLength(5);
@@ -105,6 +108,7 @@ describe('runSearchFanout 多源扇出', () => {
       keywords: ['test'],
       config: makeConfig(),
       loadProviderImpl: loader,
+      fanoutMaxProviders: 5,
       budget: { concurrency: 5, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
     });
     expect(outcome.results).toHaveLength(0);
@@ -146,9 +150,97 @@ describe('runSearchFanout 多源扇出', () => {
       keywords: ['test'],
       config: makeConfig(),
       loadProviderImpl: loader,
+      fanoutMaxProviders: 5,
       budget: { concurrency: 5, softDeadlineMs: 10, hardDeadlineMs: 20 },
     });
     expect(outcome.results).toHaveLength(0);
     expect(outcome.failures.some((failure) => failure.message === '总预算耗尽未完成')).toBe(true);
+  });
+
+  it('默认按 fanoutMaxProviders 收敛单个关键词的请求量', async () => {
+    const called: string[] = [];
+    const loader = makeLoader(
+      Object.fromEntries(
+        FREE_IDS.map((id) => [
+          id,
+          async () => {
+            called.push(id);
+            return [makeItem(`https://example.com/${id}`)];
+          },
+        ]),
+      ),
+    );
+    const outcome = await runSearchFanout({
+      keywords: ['test'],
+      config: makeConfig(),
+      loadProviderImpl: loader,
+      budget: { concurrency: 5, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
+    });
+    expect(called).toHaveLength(DEFAULT_FANOUT_MAX_PROVIDERS);
+    expect(called).toEqual(['duckduckgo', 'bing', 'startpage']);
+    expect(outcome.providerIds).toEqual(['duckduckgo', 'bing', 'startpage']);
+  });
+
+  it('自定义 fanoutMaxProviders 进一步限制请求量', async () => {
+    const called: string[] = [];
+    const loader = makeLoader(
+      Object.fromEntries(
+        FREE_IDS.map((id) => [
+          id,
+          async () => {
+            called.push(id);
+            return [makeItem(`https://example.com/${id}`)];
+          },
+        ]),
+      ),
+    );
+    const outcome = await runSearchFanout({
+      keywords: ['alpha', 'beta'],
+      config: makeConfig(),
+      loadProviderImpl: loader,
+      fanoutMaxProviders: 1,
+      budget: { concurrency: 5, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
+    });
+    expect(called).toEqual(['duckduckgo', 'duckduckgo']);
+    expect(outcome.providerIds).toEqual(['duckduckgo']);
+    expect(outcome.results).toHaveLength(2);
+  });
+
+  it('显式 providerId 仅请求指定源并保持顺序路径', async () => {
+    const called: string[] = [];
+    const loader = makeLoader(
+      Object.fromEntries(
+        FREE_IDS.map((id) => [
+          id,
+          async () => {
+            called.push(id);
+            return [makeItem(`https://example.com/${id}`)];
+          },
+        ]),
+      ),
+    );
+    const outcome = await runSearchFanout({
+      keywords: ['alpha', 'beta'],
+      providerId: 'bing',
+      config: makeConfig(),
+      loadProviderImpl: loader,
+      budget: { concurrency: 5, softDeadlineMs: 1000, hardDeadlineMs: 1000 },
+    });
+    expect(called).toEqual(['bing', 'bing']);
+    expect(outcome.providerIds).toEqual(['bing']);
+  });
+});
+
+describe('normalizeFanoutMaxProviders 请求量配置', () => {
+  it('非法值回退默认值', () => {
+    expect(normalizeFanoutMaxProviders(undefined)).toBe(DEFAULT_FANOUT_MAX_PROVIDERS);
+    expect(normalizeFanoutMaxProviders(0)).toBe(DEFAULT_FANOUT_MAX_PROVIDERS);
+    expect(normalizeFanoutMaxProviders(-3)).toBe(DEFAULT_FANOUT_MAX_PROVIDERS);
+    expect(normalizeFanoutMaxProviders(Number.NaN)).toBe(DEFAULT_FANOUT_MAX_PROVIDERS);
+  });
+
+  it('合法值取整并钳制上限', () => {
+    expect(normalizeFanoutMaxProviders(2.9)).toBe(2);
+    expect(normalizeFanoutMaxProviders(999)).toBe(32);
   });
 });

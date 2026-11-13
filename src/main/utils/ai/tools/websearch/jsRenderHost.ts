@@ -3,7 +3,7 @@
  * 使用隐藏 BrowserWindow 渲染目标页并回传 HTML；渲染槽位全局串行，避免请求风暴
  */
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, session, type Session } from 'electron';
 import type { JsRenderRequest, StaticPage } from './jsFallbackCore';
 
 // 单次渲染上限（毫秒）
@@ -17,6 +17,11 @@ const MAX_CONCURRENT_RENDERS = 1;
 
 // 当前活跃渲染数
 let activeRenders = 0;
+
+// 读取当前活跃渲染数（诊断与测试用）
+export function getActiveRenderCount(): number {
+  return activeRenders;
+}
 
 // 等待渲染槽位的回调队列
 const renderWaiters: Array<() => void> = [];
@@ -95,10 +100,13 @@ export async function renderHtmlWithBrowser(request: JsRenderRequest): Promise<S
   const timeoutMs = Math.max(1_000, Math.min(request.timeoutMs, MAX_RENDER_TIMEOUT_MS));
   const partition = `websearch-js-${randomUUID()}`;
   // 独立会话（无缓存，渲染结束即废弃）
-  const isolatedSession = session.fromPartition(partition, { cache: false });
+  let isolatedSession: Session | undefined;
   // 隐藏渲染窗口
   let win: BrowserWindow | undefined;
   try {
+    // 会话不可用（无 Electron 运行环境）时直接降级
+    if (!session) return null;
+    isolatedSession = session.fromPartition(partition, { cache: false });
     win = new BrowserWindow({
       width: 1200,
       height: 800,
@@ -120,7 +128,7 @@ export async function renderHtmlWithBrowser(request: JsRenderRequest): Promise<S
     return null;
   } finally {
     if (win && !win.isDestroyed()) win.destroy();
-    void isolatedSession.clearStorageData().catch(() => undefined);
+    if (isolatedSession) void isolatedSession.clearStorageData().catch(() => undefined);
     release();
   }
 }
