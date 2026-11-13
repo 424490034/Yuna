@@ -32,8 +32,11 @@ import {
   resolveEngineConfig,
   resolveProviderOverrides,
 } from './configRuntime';
-import { mergeEngineOutcomes, dedupeEngineResults } from './resultMerge';
+import { mergeEngineOutcomes, dedupeEngineResults, type MergedEngineResults } from './resultMerge';
 import { runWithApiKeyRetry } from './driverRetry';
+import { runSearchFanout } from '../../websearch/searchFanout';
+import { applyResultConstraintsBySource } from '../../websearch/searchConstraintsCore';
+import { parseSearchQuery } from '../../websearch/query';
 
 export {
   setProviderOverrides,
@@ -70,26 +73,45 @@ export class WebSearchService {
     const keywords = normalizeSearchKeywords(request.keywords);
     // 配置从库内读取并合并显式覆盖（冷启动无需先保存）
     const engineConfig = await resolveEngineConfig();
-    // 扇出执行：多个关键词并行搜索，单关键词失败不阻塞其余
-    const settledResults = await Promise.allSettled(
-      keywords.map((keyword) =>
-        runEngineSearch({
-          query: keyword,
-          providerId: request.providerId,
-          signal: httpOptions?.signal ?? undefined,
-          config: engineConfig,
-        }).then(assertEngineOutcome),
-      ),
-    );
-
-    const merged = mergeEngineOutcomes(settledResults);
+    // 结果归集（显式源走单源顺序降级，自动选源走多源扇出）
+    let merged: MergedEngineResults;
+    if (request.providerId) {
+      const settledResults = await Promise.allSettled(
+        keywords.map((keyword) =>
+          runEngineSearch({
+            query: keyword,
+            providerId: request.providerId,
+            signal: httpOptions?.signal ?? undefined,
+            config: engineConfig,
+          }).then(assertEngineOutcome),
+        ),
+      );
+      merged = mergeEngineOutcomes(settledResults);
+    } else {
+      // 多源多查询扇出：并发与总预算由扇出核心约束
+      const fanout = await runSearchFanout({
+        keywords,
+        signal: httpOptions?.signal ?? undefined,
+        config: engineConfig,
+      });
+      merged = {
+        results: fanout.results,
+        errors: fanout.failures.map((failure) => `${failure.providerId}: ${failure.message}`),
+        providerIds: fanout.providerIds,
+      };
+    }
     // 全部失败则抛出
     if (merged.results.length === 0 && merged.errors.length > 0) {
       throw new Error(`Web search failed: ${merged.errors.join('; ')}`);
     }
 
-    // 去重 + 限制数量（域名过滤已由引擎按 excludeDomains 承接）
+    // 去重 + 结果层约束兜底（site/filetype/日期按各关键词独立生效）
     const deduped = dedupeEngineResults(merged.results);
+    const queriesBySource = new Map(keywords.map((keyword) => [keyword, parseSearchQuery(keyword)] as const));
+    const { results: constrained } = applyResultConstraintsBySource({
+      results: deduped,
+      queriesBySource,
+    });
 
     return {
       // info 首个成功源作为主 providerId
@@ -99,7 +121,7 @@ export class WebSearchService {
         : {}),
       capability: 'searchKeywords',
       inputs: keywords,
-      results: deduped.slice(0, getExecutionConfig().maxResults).map((item) => ({
+      results: constrained.slice(0, getExecutionConfig().maxResults).map((item) => ({
         title: item.title,
         url: item.url,
         content: item.content,

@@ -5,8 +5,8 @@
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
 import { HTML_QUERY_SYNTAX, formatQuery } from '../format';
 import { wrapProviderFailure } from '../providers/types';
-import { getText } from '../providers/http';
 import { decodeHtmlText } from '../providers/http';
+import { fetchSearchPage } from './searchPageFetch';
 import { extractClass, extractHref, resolveAbsoluteUrl, toScrapedResult, type ScrapedResult } from './parse';
 
 // Startpage 搜索入口（GET 即可返回服务端渲染结果页）
@@ -163,7 +163,7 @@ export class StartpageProvider implements SearchProvider {
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
       const requestUrl = `${STARTPAGE_SEARCH_URL}?query=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
-      const html = await getText(requestUrl, {
+      const html = await fetchSearchPage(requestUrl, {
         headers: { Referer: 'https://www.startpage.com/' },
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,
@@ -190,7 +190,7 @@ export class MojeekProvider implements SearchProvider {
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
       const requestUrl = `${MOJEEK_SEARCH_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
-      const html = await getText(requestUrl, {
+      const html = await fetchSearchPage(requestUrl, {
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,
       });
@@ -216,7 +216,7 @@ export class EcosiaProvider implements SearchProvider {
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
       const requestUrl = `${ECOSIA_SEARCH_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
-      const html = await getText(requestUrl, {
+      const html = await fetchSearchPage(requestUrl, {
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,
       });

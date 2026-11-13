@@ -31,6 +31,7 @@ import {
   sliceUrlBody,
   type UrlReadSelector,
 } from './urlReadSelectorCore';
+import { resolveFeedContent } from './feedFetch';
 
 // Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
 function normalizeSecretInput(value: unknown): string {
@@ -804,6 +805,19 @@ async function runWebFetch(
       params.selector.kind === 'raw' ||
       (params.selector.kind === 'lines' && params.selector.raw) ||
       (params.selector.kind === 'tail' && params.selector.raw);
+    // 订阅源识别：未命中反爬墙且非 raw 模式时，直接响应为 RSS/Atom 或页面声明 alternate 订阅链接
+    const feedCandidate =
+      !wall.blocked &&
+      !rawMode &&
+      (/html|xml|rss|atom/i.test(contentType) || body.slice(0, 256).trimStart().startsWith('<'));
+    const feed = feedCandidate
+      ? await resolveFeedContent({
+          html: body,
+          url: finalUrl,
+          contentType,
+          timeoutSeconds: params.timeoutSeconds,
+        })
+      : null;
     if (wall.blocked) {
       const firecrawl = params.firecrawlEnabled
         ? await tryFirecrawlFallback({ ...params, url: finalUrl })
@@ -816,6 +830,10 @@ async function runWebFetch(
       extractor = 'firecrawl';
     } else if (rawMode) {
       extractor = 'raw';
+    } else if (feed) {
+      text = params.extractMode === 'text' ? markdownToText(feed.text) : feed.text;
+      title = feed.title;
+      extractor = 'feed';
     } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';

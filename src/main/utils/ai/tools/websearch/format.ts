@@ -11,6 +11,7 @@ export const GOOGLE_QUERY_SYNTAX: QuerySyntax = {
   or: true,
   site: true,
   pathOperators: true,
+  filetype: true,
   dateRange: true,
 };
 
@@ -70,15 +71,22 @@ export function formatQuery(query: StructuredQuery, syntax: QuerySyntax = {}): s
     parts.push(...query.excludedSites.map((s) => `-site:${s}`));
   }
   // path 域回拼：正向可降级为关键词，否定式始终保留
+  const inUrl = query.inUrl ?? [];
+  const fileTypes = query.fileTypes ?? query.filetypes ?? [];
+  const excludedFileTypes = query.excludedFileTypes ?? query.excludedFiletypes ?? [];
   if (syntax.pathOperators) {
-    parts.push(...(query.inUrl ?? []).map((value) => `inurl:${value}`));
-    parts.push(...(query.fileTypes ?? []).map((value) => `filetype:${value}`));
+    parts.push(...inUrl.map((value) => `inurl:${value}`));
+    if (fileTypes.length > 1 && syntax.or) parts.push(`(${fileTypes.map((ext) => `filetype:${ext}`).join(' OR ')})`);
+    else parts.push(...fileTypes.map((ext) => `filetype:${ext}`));
+  } else if (syntax.filetype) {
+    if (fileTypes.length > 1 && syntax.or) parts.push(`(${fileTypes.map((ext) => `filetype:${ext}`).join(' OR ')})`);
+    else parts.push(...fileTypes.map((ext) => `filetype:${ext}`));
   } else if (syntax.demotePathOperators) {
-    parts.push(...(query.inUrl ?? []));
-    parts.push(...(query.fileTypes ?? []));
+    parts.push(...inUrl);
+    parts.push(...fileTypes);
   }
   parts.push(...(query.excludedInUrl ?? []).map((value) => `-inurl:${value}`));
-  parts.push(...(query.excludedFileTypes ?? []).map((value) => `-filetype:${value}`));
+  parts.push(...excludedFileTypes.map((ext) => `-filetype:${ext}`));
   if (syntax.dateRange) {
     if (query.after) parts.push(`after:${query.after}`);
     if (query.before) parts.push(`before:${query.before}`);
@@ -86,7 +94,14 @@ export function formatQuery(query: StructuredQuery, syntax: QuerySyntax = {}): s
   let result = parts.join(' ').trim();
   // 仅含操作符且方言未启用时：约束值降级为关键词
   if (!result) {
-    result = [...query.sites, ...query.excludedSites].join(' ').trim();
+    result = [
+      ...query.sites,
+      ...query.excludedSites,
+      ...(query.fileTypes ?? query.filetypes ?? []),
+      ...(query.excludedFileTypes ?? query.excludedFiletypes ?? []),
+    ]
+      .join(' ')
+      .trim();
   }
   return result || query.raw.trim();
 }

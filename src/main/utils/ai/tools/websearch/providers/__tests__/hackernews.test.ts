@@ -111,6 +111,7 @@ describe('Hacker News 结果映射', () => {
       url: 'https://news.ycombinator.com/item?id=102',
       content: "12 points, 3 comments, by pg, 2026-07-08T10:00:00Z — I'm curious. Why now?",
       sourceInput: 'raw query',
+      publishedDate: '2026-07-08T10:00:00Z',
     });
   });
 
@@ -129,6 +130,7 @@ describe('Hacker News 结果映射', () => {
       url: 'https://news.ycombinator.com/item?id=201',
       content: '> a full rewrite Considering this was fast. — 2026-07-08T11:00:00Z',
       sourceInput: 'raw query',
+      publishedDate: '2026-07-08T11:00:00Z',
     });
   });
 
