@@ -33,6 +33,7 @@ import { shouldSkipForPendingMagnetMetadata } from '../task/metadataTaskFilter';
 import { appendTaskSample } from '../utils/taskSamples';
 import { MonitorEventThrottle } from '../activity/eventThrottle';
 import { TransferStatsAccumulator } from '../activity/transferStats';
+import { publishCompletionShutdownTasks } from '../completionShutdown/taskSnapshot';
 import type {
   Aria2ActivityAccuracy,
   Aria2ActivityAction,
@@ -157,6 +158,8 @@ class Aria2MonitorClass {
   private systemBridge: Aria2SystemNotificationBridge | null = null;
   /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
   private taskErrorHandler: ((task: Aria2MonitorTask) => void) | null = null;
+  /** 是否已加载完成后关机运行时 */
+  private completionShutdownRuntimeLoading = false;
 
   /**
    * 设置任务失败处理器
@@ -273,11 +276,39 @@ class Aria2MonitorClass {
   private taskSamples = new Map<string, Aria2TaskSpeedSample[]>();
 
   /**
+   * 加载完成后关机运行时
+   * 使用动态导入避免应用生命周期模块形成循环依赖
+   */
+  private ensureCompletionShutdownRuntime() {
+    if (this.completionShutdownRuntimeLoading) {
+      return;
+    }
+    this.completionShutdownRuntimeLoading = true;
+    void import('../completionShutdown/runtime')
+      .then((runtime) => runtime.initCompletionShutdownRuntime())
+      .catch((err: unknown) => {
+        aria2Logger.warn(
+          '[Yuna-Aria2] load completion shutdown runtime failed:',
+          (err as Error).message,
+        );
+      });
+  }
+
+  /**
+   * 获取监控基线是否已就绪
+   * @returns 是否已完成首轮基线建立
+   */
+  isBootstrapped() {
+    return this.bootstrapped;
+  }
+
+  /**
    * 启动监控
    * @param client 引擎客户端
    */
   start(client: EngineClient) {
     this.client = client;
+    this.ensureCompletionShutdownRuntime();
     const store = getAria2HistoryStore();
     if (!this.activityThrottle) {
       this.activityThrottle = new MonitorEventThrottle(
@@ -550,6 +581,7 @@ class Aria2MonitorClass {
       this.persistTaskUris(visibleTasks);
       this.recordTaskSamples(visibleTasks);
       this.handleTaskChanges(visibleTasks);
+      publishCompletionShutdownTasks(visibleTasks, this.bootstrapped);
       this.handleStats(globalStat as RawGlobalStat | undefined);
       this.coverageGapActive = false;
       this.setEngineOnline(true, '');

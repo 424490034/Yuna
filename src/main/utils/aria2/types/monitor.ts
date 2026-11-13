@@ -343,7 +343,8 @@ export type Aria2MonitorEventType =
   | 'magnet-metadata-settled'
   | 'magnet-metadata-timeout'
   | 'magnet-metadata-failed'
-  | 'bt-duplicate-conflict';
+  | 'bt-duplicate-conflict'
+  | 'completion-shutdown-updated';
 
 /**
  * 监控事件载荷

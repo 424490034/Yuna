@@ -1,0 +1,142 @@
+import React from 'react';
+import { ChevronUp } from 'lucide-react';
+import { useResizeDetector } from 'react-resize-detector';
+import { DownloaderPopover } from '../../../../components/ui/Menu';
+import { formatBytes } from '../../utils';
+import { EngineBadge, ENGINE_TEXT } from './EngineBadge';
+import { NatBadge, NAT_TEXT } from './NatBadge';
+import { SpeedLimitBadge } from './SpeedLimitBadge';
+import {
+  BadgeGroup,
+  BadgeGroupEnd,
+  CompactRow,
+  PopoverContent,
+  PopoverLabel,
+  PopoverRow,
+  SpeedText,
+  StatusBarRoot,
+  SummaryTrigger,
+} from './styles';
+import { TransferSpeedBadge } from './TransferSpeedBadge';
+import { useStatusBarSources } from './useStatusBarSources';
+import type { StatusBarSources } from './types';
+
+/** 折叠宽度阈值 */
+const COMPACT_WIDTH = 640;
+
+/**
+ * 格式化速度摘要
+ * @param value 字节/秒
+ * @returns 文本
+ */
+const formatRate = (value: number | null): string => {
+  if (value === null) {
+    return '未知';
+  }
+  return value <= 0 ? '0 B/s' : `${formatBytes(value, 1)}/s`;
+};
+
+/** 状态栏视图属性 */
+export interface StatusBarViewProps {
+  /** 数据源 */
+  sources: StatusBarSources;
+  /** 是否折叠为 Popover */
+  compact: boolean;
+  /** 宽度测量容器引用 */
+  containerRef?: React.Ref<HTMLDivElement>;
+}
+
+/**
+ * 状态栏视图
+ * @param props 视图属性
+ * @returns 状态栏元素
+ */
+export const StatusBarView: React.FC<StatusBarViewProps> = ({
+  sources,
+  compact,
+  containerRef,
+}: StatusBarViewProps) => {
+  if (!compact) {
+    return (
+      <StatusBarRoot ref={containerRef} data-testid="downloads-status-bar">
+        <BadgeGroup>
+          <SpeedLimitBadge
+            downloadLimit={sources.downloadLimit}
+            uploadLimit={sources.uploadLimit}
+          />
+          <TransferSpeedBadge
+            downloadSpeed={sources.downloadSpeed}
+            uploadSpeed={sources.uploadSpeed}
+          />
+        </BadgeGroup>
+        <BadgeGroupEnd>
+          <NatBadge status={sources.nat} />
+          <EngineBadge status={sources.engine} />
+        </BadgeGroupEnd>
+      </StatusBarRoot>
+    );
+  }
+
+  return (
+    <StatusBarRoot ref={containerRef} data-testid="downloads-status-bar">
+      <CompactRow>
+        <DownloaderPopover
+          align="start"
+          trigger={
+            <SummaryTrigger
+              type="button"
+              aria-label="下载状态详情"
+              title="下载状态详情"
+            >
+              <SpeedText>↓ {formatRate(sources.downloadSpeed)}</SpeedText>
+              <span>{NAT_TEXT[sources.nat]}</span>
+              <span>{ENGINE_TEXT[sources.engine]}</span>
+              <ChevronUp aria-hidden="true" />
+            </SummaryTrigger>
+          }
+          content={
+            <PopoverContent>
+              <PopoverRow>
+                <PopoverLabel>传输速度</PopoverLabel>
+                <TransferSpeedBadge
+                  downloadSpeed={sources.downloadSpeed}
+                  uploadSpeed={sources.uploadSpeed}
+                />
+              </PopoverRow>
+              <PopoverRow>
+                <PopoverLabel>下载限速</PopoverLabel>
+                <SpeedLimitBadge
+                  downloadLimit={sources.downloadLimit}
+                  uploadLimit={sources.uploadLimit}
+                />
+              </PopoverRow>
+              <PopoverRow>
+                <PopoverLabel>NAT</PopoverLabel>
+                <NatBadge status={sources.nat} />
+              </PopoverRow>
+              <PopoverRow>
+                <PopoverLabel>引擎</PopoverLabel>
+                <EngineBadge status={sources.engine} />
+              </PopoverRow>
+            </PopoverContent>
+          }
+        />
+      </CompactRow>
+    </StatusBarRoot>
+  );
+};
+
+/**
+ * 下载中心全局状态栏
+ * 读取真实速度、限速、NAT 与引擎状态，窄屏折叠为 Popover
+ * @returns 状态栏元素
+ */
+export const StatusBar: React.FC = () => {
+  const sources = useStatusBarSources();
+  const { ref, width } = useResizeDetector();
+  const compact = typeof width === 'number' && width > 0 && width < COMPACT_WIDTH;
+
+  return (
+    <StatusBarView sources={sources} compact={compact} containerRef={ref} />
+  );
+};

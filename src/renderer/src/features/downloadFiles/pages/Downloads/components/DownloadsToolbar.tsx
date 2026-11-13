@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import type { MenuProps } from 'antd';
 import {
@@ -10,6 +10,8 @@ import {
   Search,
 } from 'lucide-react';
 import { DownloaderDropdown } from '../../../components/ui/Menu';
+import { useMessage } from '../../../../../hooks/useMessage';
+import { useCompletionShutdown } from './StatusBar/useCompletionShutdown';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSearch } from '../../../components/Shell/Toolbar';
 import { Badge } from '../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../styles/tokens';
@@ -188,13 +190,54 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   onToggleInspector,
   busy = false,
 }: DownloadsToolbarProps) => {
+  const message = useMessage();
+  const {
+    active: shutdownActive,
+    available: shutdownAvailable,
+    description: shutdownDescription,
+    pending: shutdownPending,
+    state: shutdownState,
+    toggle: toggleShutdown,
+  } = useCompletionShutdown();
+
+  // 完成后关机菜单文案
+  const shutdownLabel = useMemo(() => {
+    if (shutdownPending) {
+      return '完成后关机：处理中…';
+    }
+    return shutdownActive ? '取消完成后关机' : '完成后关机';
+  }, [shutdownActive, shutdownPending]);
+
   // 更多菜单
-  const moreItems: MenuProps['items'] = [
-    { key: 'pause-all', label: '全部暂停' },
-    { key: 'resume-all', label: '全部继续' },
-    { type: 'divider' },
-    { key: 'purge', label: '清理已完成记录' },
-  ];
+  const moreItems: MenuProps['items'] = useMemo(
+    () => [
+      { key: 'pause-all', label: '全部暂停' },
+      { key: 'resume-all', label: '全部继续' },
+      { type: 'divider' },
+      { key: 'purge', label: '清理已完成记录' },
+      { type: 'divider' },
+      {
+        key: 'completion-shutdown',
+        label: shutdownLabel,
+        disabled:
+          !shutdownAvailable ||
+          shutdownPending ||
+          shutdownState?.phase === 'requested',
+      },
+      {
+        key: 'completion-shutdown-status',
+        label: shutdownDescription,
+        disabled: true,
+      },
+    ],
+    [
+      shutdownAvailable,
+      shutdownDescription,
+      shutdownPending,
+      shutdownState?.phase,
+      shutdownLabel,
+    ],
+  );
 
   // 类型筛选菜单
   const typeLabels: Record<DownloadTaskType | 'all', string> = {
@@ -257,9 +300,21 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
         onResumeAll();
       } else if (key === 'purge') {
         onPurge();
+      } else if (key === 'completion-shutdown') {
+        void (async () => {
+          const wasActive = shutdownActive;
+          const error = await toggleShutdown();
+          if (error) {
+            message.error(error);
+            return;
+          }
+          message.success(
+            wasActive ? '已取消完成后关机' : '已启用完成后关机',
+          );
+        })();
       }
     },
-    [onPauseAll, onPurge, onResumeAll],
+    [message, onPauseAll, onPurge, onResumeAll, shutdownActive, toggleShutdown],
   );
 
   return (
@@ -270,7 +325,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
             <ToolbarButton
               label="更多"
               icon={<MoreHorizontal />}
-              disabled={busy}
+              disabled={busy || shutdownPending}
             />
           }
           items={moreItems}

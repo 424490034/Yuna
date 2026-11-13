@@ -17,6 +17,7 @@ import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
 import { DownloadTable } from './components/DownloadTable';
 import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
+import { StatusBar } from './components/StatusBar';
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { BtStorageDialog } from './components/BtStorageDialog';
@@ -1068,6 +1069,7 @@ export const DownloadsPage: React.FC = () => {
         }
         contentPadding="0 24px 12px"
       >
+        <StatusBar />
         <TableArea ref={ref}>
           {error && tasks.length > 0 ? (
             <StateBanner $tone="error">
