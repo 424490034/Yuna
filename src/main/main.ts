@@ -109,6 +109,12 @@ import { processErrorListen } from './utils/logger';
 import { createShutdownGate } from './utils/shutdownGateWiring';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
+import {
+  ProtocolIngressQueue,
+  isTorrentFilePath,
+  readTorrentFilePayload,
+  type ProtocolIngress,
+} from './utils/aria2/core/ProtocolManager';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
 import { openKKDesktopWin } from './utils/routerWin/kkDesktop/win';
 import { getPetSettingsStore } from './utils/petDesktop/petSettingsStore';
@@ -400,6 +406,76 @@ let mainWindow: BrowserWindow | null = null;
 // info 渲染进程通过 invoke 查询此状态，规避 backend:ready 推送早于渲染进程注册监听而丢失的竞态
 let isBackendReady = false;
 
+// info 下载中心系统入口队列：second-instance / open-url / open-file / argv 统一入队
+const downloadIngressQueue = new ProtocolIngressQueue();
+
+/** 判断是否为下载协议参数 */
+const isDownloadProtocolArg = (arg: string): boolean =>
+  /^(https?|ftp|magnet|yuna|mo|motrix):/i.test(arg) &&
+  !arg.includes('127.0.0.1:3000') &&
+  !arg.includes('localhost:3000');
+
+/** 按命令行原始顺序将下载协议与种子文件入队 */
+const enqueueDownloadIngressArgv = (argv: string[]): void => {
+  argv.forEach((arg) => {
+    if (isTorrentFilePath(arg)) {
+      downloadIngressQueue.pushTorrentFile(arg);
+      return;
+    }
+    if (isDownloadProtocolArg(arg)) {
+      downloadIngressQueue.pushRaw(arg);
+    }
+  });
+};
+
+/** 显示并聚焦主窗口 */
+const focusMainWindowForIngress = (): void => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+};
+
+/** 将单条系统入口事件投递到渲染层 */
+const deliverDownloadIngress = async (
+  item: ProtocolIngress,
+): Promise<void> => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  if (item.kind === 'rejected') {
+    log.warn('[download-ingress] 拒绝系统入口事件:', item.reason);
+    return;
+  }
+  focusMainWindowForIngress();
+  if (item.kind === 'torrent') {
+    try {
+      const payload = await readTorrentFilePayload(item.filePath);
+      if (!payload) {
+        log.warn('[download-ingress] 忽略无效种子文件:', item.filePath);
+        return;
+      }
+      mainWindow.webContents.send(IpcMainKey.DownloadCenterIngress, {
+        kind: 'torrent',
+        file: payload,
+      });
+    } catch (error) {
+      log.warn('[download-ingress] 读取种子文件失败:', error);
+    }
+    return;
+  }
+  mainWindow.webContents.send(IpcMainKey.DownloadCenterIngress, item);
+};
+
+// info 渲染层下载中心挂载后主动通知主进程，之后队列按序消费
+ipcMainHandle(IpcMainKey.DownloadCenterIngressReady, () => {
+  downloadIngressQueue.setConsumer(deliverDownloadIngress);
+});
+
 // info 注册后端就绪状态查询处理器（主进程加载即注册，确保渲染进程任意时刻 invoke 均可得到结果）
 ipcMainHandle(IpcMainKey.BackendIsReady, () => isBackendReady);
 
@@ -538,10 +614,17 @@ const createWindow = async () => {
 
     const argv = (process as unknown as NodeJS.Process).argv.slice(1);
 
-    // 如果命令行参数包含文件路径，则发送到主窗口
+    // 下载协议与种子文件先入队，渲染层就绪后按序消费
+    enqueueDownloadIngressArgv(argv);
+
+    // 如果命令行参数包含文件路径，则发送到主窗口（种子文件由下载中心入口消费）
     if (argv.length > 1) {
       const fileFilter = argv.filter((item) => {
-        return isAbsolute(item) && item.indexOf('Yuna') === -1;
+        return (
+          isAbsolute(item) &&
+          item.indexOf('Yuna') === -1 &&
+          !isTorrentFilePath(item)
+        );
       });
       if (fileFilter.length > 0) {
         const systemFileType = await systemArgvHandout(
@@ -562,7 +645,6 @@ const createWindow = async () => {
     await flushQuickStartPending(mainWindow);
     // info 刷新缓存的 MCP 协议安装链接
     await flushPendingMcpUrls(mainWindow);
-    handleAria2ProtocolArgv((process as unknown as NodeJS.Process).argv);
     await handleQuickStartArgv(
       (process as unknown as NodeJS.Process).argv,
       mainWindow,
@@ -769,6 +851,8 @@ const createWindow = async () => {
     // info 清理缓存文件夹下的所有文件
     cleanCacheFolder();
 
+    // info 窗口关闭后暂停消费，等待新窗口重新通知就绪
+    downloadIngressQueue.setConsumer(null);
     mainWindow = null;
   });
 
@@ -1175,26 +1259,19 @@ app
   })
   .catch(console.log);
 
-/**
- * 处理命令行中的下载协议链接
- * @param argv 启动参数
- */
-const handleAria2ProtocolArgv = (argv: string[]) => {
-  const target = argv.find(
-    (arg) =>
-      /^(https?|ftp|magnet|thunder|mo|motrix):/i.test(arg) &&
-      !arg.includes('127.0.0.1:3000') &&
-      !arg.includes('localhost:3000'),
-  );
-  if (target) {
-    Aria2Application.protocolManager?.handle(target);
-  }
-};
-
 // 监听 macOS 外部协议唤起
 app.on('open-url', (event, url) => {
   event.preventDefault();
-  Aria2Application.protocolManager?.handle(url);
+  enqueueDownloadIngressArgv([url]);
+});
+
+// 监听 macOS 文件打开事件，仅接收用户明确打开的种子文件
+app.on('open-file', (event, filePath) => {
+  if (!isTorrentFilePath(filePath)) {
+    return;
+  }
+  event.preventDefault();
+  downloadIngressQueue.pushTorrentFile(filePath);
 });
 
 // 在主进程中监听文件打开事件
@@ -1220,8 +1297,8 @@ app.on('second-instance', async (_, argv) => {
     log.debug('[second-instance] 主窗口尚未就绪，延迟聚焦直到 ready-to-show');
   }
 
-  mainWindow?.webContents.send(IpcMainKey.FileOpened, ['=======>', argv]);
-  handleAria2ProtocolArgv(argv);
+  // info 下载协议与种子文件统一入队，渲染层就绪后按序消费
+  enqueueDownloadIngressArgv(argv);
   await handleQuickStartArgv(argv, mainWindow);
   // info 处理 second-instance 中可能的 MCP 协议安装链接
   await handleMcpArgv(argv, mainWindow);
@@ -1233,7 +1310,10 @@ app.on('second-instance', async (_, argv) => {
   // 如果有文件路径，则发送到主窗口
   if (argv.length > 1 && mainWindow) {
     const fileFilter = argv.filter(
-      (item) => isAbsolute(item) && item.indexOf('Yuna') === -1,
+      (item) =>
+        isAbsolute(item) &&
+        item.indexOf('Yuna') === -1 &&
+        !isTorrentFilePath(item),
     );
     if (fileFilter.length > 0) {
       const systemFileType = await systemArgvHandout(

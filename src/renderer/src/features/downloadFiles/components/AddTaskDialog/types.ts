@@ -58,6 +58,20 @@ export interface TaskPrefillInput {
   headers?: string;
 }
 
+/** 种子预填负载 */
+export interface TorrentPrefillPayload {
+  /** 文件名 */
+  name: string;
+  /** 文件 Base64 */
+  base64: string;
+}
+
+/** 待消费种子预填 */
+export interface PendingTorrentPrefill extends TorrentPrefillPayload {
+  /** 唯一标识 */
+  id: string;
+}
+
 /** 种子条目 */
 export interface TorrentEntry {
   /** 唯一标识 */

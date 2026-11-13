@@ -1,4 +1,10 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Form, Modal } from 'antd';
 import { X } from 'lucide-react';
 import { useWindowWrapperConfigContext } from '../../../../providers/windowWrapperConfig';
@@ -39,12 +45,17 @@ export const AddTaskDialog: React.FC = () => {
     pendingUrl,
     clearPendingUrl,
     addTaskPrefill,
+    addTaskTab,
+    pendingTorrents,
+    consumePendingTorrents,
   } = useDownloadCenterNav();
   const { containerId } = useWindowWrapperConfigContext();
   const message = useMessage();
   const [form] = Form.useForm<AddTaskFormValues>();
   const [tab, setTab] = useState<'links' | 'torrent'>('links');
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 系统入口种子预填串行链，保证多批事件仍按到达顺序入队
+  const torrentIngressChain = useRef<Promise<void>>(Promise.resolve());
   const [configResult] = useLoadConfig();
   const [preferencesResult, refetchPreferences] = useLoadPreferences();
   const { activeUris, activeHashes } = useActiveTaskIndex();
@@ -67,6 +78,7 @@ export const AddTaskDialog: React.FC = () => {
   const torrentFiles = useTorrentFiles(handleFilesAdded);
   const resetTorrentFiles = torrentFiles.reset;
   const addTorrentFiles = torrentFiles.addFiles;
+  const addTorrentPayloads = torrentFiles.addTorrentPayloads;
 
   /** 重置表单状态 */
   const resetForm = useCallback(() => {
@@ -112,6 +124,31 @@ export const AddTaskDialog: React.FC = () => {
     setTab,
     setAdvancedOpen,
   });
+
+  // 应用系统入口指定的默认标签页
+  useEffect(() => {
+    if (addTaskOpen) {
+      setTab(addTaskTab);
+    }
+  }, [addTaskOpen, addTaskTab]);
+
+  // 消费系统入口种子预填，按序加入种子队列并切换标签
+  useEffect(() => {
+    if (!addTaskOpen || pendingTorrents.length === 0) {
+      return;
+    }
+    const batch = pendingTorrents;
+    consumePendingTorrents(batch.map((item) => item.id));
+    setTab('torrent');
+    torrentIngressChain.current = torrentIngressChain.current
+      .then(() => addTorrentPayloads(batch))
+      .catch(() => undefined);
+  }, [
+    addTaskOpen,
+    pendingTorrents,
+    consumePendingTorrents,
+    addTorrentPayloads,
+  ]);
 
   /** 拖拽链接或种子文件 */
   const handleDrop = useCallback(

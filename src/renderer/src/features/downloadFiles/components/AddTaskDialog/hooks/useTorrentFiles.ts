@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useParseTorrent } from '../../../../../apis/aria2/downloader';
 import { useMessage } from '../../../../../hooks/useMessage';
-import type { TorrentEntry } from '../types';
+import type { TorrentEntry, TorrentPrefillPayload } from '../types';
 
 /** 种子文件状态与操作 */
 export interface UseTorrentFilesResult {
@@ -10,6 +10,8 @@ export interface UseTorrentFilesResult {
   entries: TorrentEntry[];
   /** 解析并添加文件 */
   addFiles: (files: File[]) => Promise<void>;
+  /** 添加外部传入的种子预填 */
+  addTorrentPayloads: (payloads: TorrentPrefillPayload[]) => Promise<void>;
   /** 文件选择回调 */
   handleFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   /** 更新选中文件 */
@@ -48,30 +50,45 @@ export const useTorrentFiles = (
   const [entries, setEntries] = useState<TorrentEntry[]>([]);
   const [, parseTorrent] = useParseTorrent();
 
-  /** 构建单个种子条目 */
-  const buildEntry = useCallback(
-    async (file: File): Promise<TorrentEntry | null> => {
+  /** 由预填负载构建单个种子条目 */
+  const buildEntryFromPayload = useCallback(
+    async (payload: TorrentPrefillPayload): Promise<TorrentEntry | null> => {
       try {
-        const base64 = await readFileBase64(file);
-        const parsed = await parseTorrent({ data: { torrent: base64 } });
+        const parsed = await parseTorrent({
+          data: { torrent: payload.base64 },
+        });
         if (!parsed.data) {
           throw new Error('种子元数据解析失败');
         }
         return {
           key: crypto.randomUUID(),
-          name: file.name,
-          base64,
+          name: payload.name,
+          base64: payload.base64,
           metadata: parsed.data,
           selected: parsed.data.files.map((item) => item.index),
         };
       } catch (error) {
         message.error(
-          `${file.name}：${(error as Error).message || '解析失败'}`,
+          `${payload.name}：${(error as Error).message || '解析失败'}`,
         );
         return null;
       }
     },
     [message, parseTorrent],
+  );
+
+  /** 构建单个本地种子条目 */
+  const buildEntry = useCallback(
+    async (file: File): Promise<TorrentEntry | null> => {
+      try {
+        const base64 = await readFileBase64(file);
+        return await buildEntryFromPayload({ name: file.name, base64 });
+      } catch (error) {
+        message.error(`${file.name}：${(error as Error).message || '读取失败'}`);
+        return null;
+      }
+    },
+    [buildEntryFromPayload, message],
   );
 
   /** 解析并追加文件 */
@@ -90,6 +107,24 @@ export const useTorrentFiles = (
       }
     },
     [buildEntry, onFilesAdded],
+  );
+
+  /** 解析并追加外部传入的种子预填，保持输入顺序 */
+  const addTorrentPayloads = useCallback(
+    async (payloads: TorrentPrefillPayload[]) => {
+      if (payloads.length === 0) {
+        return;
+      }
+      onFilesAdded();
+      const parsed = await Promise.all(payloads.map(buildEntryFromPayload));
+      const valid = parsed.filter(
+        (entry): entry is TorrentEntry => entry !== null,
+      );
+      if (valid.length > 0) {
+        setEntries((previous) => [...previous, ...valid]);
+      }
+    },
+    [buildEntryFromPayload, onFilesAdded],
   );
 
   /** 文件选择 */
@@ -130,6 +165,7 @@ export const useTorrentFiles = (
   return {
     entries,
     addFiles,
+    addTorrentPayloads,
     handleFileChange,
     updateSelection,
     removeEntry,

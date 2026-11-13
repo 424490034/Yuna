@@ -686,6 +686,20 @@
       "dist-electron/**/*",
       "package.json"
     ],
+    "protocols": [
+      {
+        "name": "Yuna Protocol",
+        "schemes": [
+          "yuna"
+        ]
+      },
+      {
+        "name": "Magnet Protocol",
+        "schemes": [
+          "magnet"
+        ]
+      }
+    ],
     "mac": {
       "sign": ".erb/scripts/notarize.js",
       "notarize": false,
@@ -701,6 +715,14 @@
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
       "gatekeeperAssess": false,
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "mimeType": "application/x-bittorrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
+      ],
       "extraResources": [
         {
           "from": "resources/bin/darwin-${arch}",
@@ -750,6 +772,13 @@
           "description": "Yuna 组合工作区文件",
           "role": "Editor",
           "icon": "assets/icon.ico"
+        },
+        {
+          "ext": "torrent",
+          "name": "Torrent",
+          "description": "BitTorrent 种子文件",
+          "role": "Viewer",
+          "icon": "assets/icon.ico"
         }
       ],
       "extraResources": [
@@ -780,6 +809,24 @@
         "AppImage"
       ],
       "category": "Development",
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "mimeType": "application/x-bittorrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
+      ],
+      "mimeTypes": [
+        "application/x-bittorrent",
+        "x-scheme-handler/magnet",
+        "x-scheme-handler/yuna"
+      ],
+      "desktop": {
+        "entry": {
+          "MimeType": "application/x-bittorrent;x-scheme-handler/magnet;x-scheme-handler/yuna;"
+        }
+      },
       "extraResources": [
         {
           "from": "resources/bin/linux-${arch}",
