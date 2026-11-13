@@ -449,4 +449,10 @@ export interface Aria2NatStatus {
   lastError: string;
   /** 最近一次尝试时间 */
   lastAttemptAt: number;
+  /** 首选映射协议 */
+  preferredProtocol?: string;
+  /** 映射 TTL（秒） */
+  mappingTtl?: number;
+  /** 实际网关 */
+  gateway?: string;
 }
