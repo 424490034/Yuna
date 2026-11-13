@@ -3,6 +3,7 @@
  * 覆盖：兼容根识别、同 slug 首源优先、损坏目录跳过、空目录静默
  */
 
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,24 @@ import {
   listDiskSkillsCompat,
   COMPAT_SKILLS_DIR_NAMES,
 } from './diskSkillsCompatCore';
+
+/** 探测环境能否创建文件符号链接 */
+function detectFileSymlinkSupport(): boolean {
+  const probeRoot = fsSync.mkdtempSync(path.join(os.tmpdir(), 'yuna-skill-compat-probe-'));
+  try {
+    const target = path.join(probeRoot, 'target.txt');
+    fsSync.writeFileSync(target, 'probe', 'utf8');
+    fsSync.symlinkSync(target, path.join(probeRoot, 'link'), 'file');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fsSync.rmSync(probeRoot, { recursive: true, force: true });
+  }
+}
+
+/** 文件符号链接用例（不支持时显式跳过） */
+const itWithFileSymlink = detectFileSymlinkSupport() ? it : it.skip;
 
 /** 创建临时工作区目录 */
 async function makeTmpWorkspace(): Promise<string> {
@@ -112,6 +131,24 @@ describe('listDiskSkillsCompat', () => {
 
     const skills = await listDiskSkillsCompat(ws, 'project');
     expect(skills[0]?.description).toBe('使用 LSP 工具。');
+  });
+
+  itWithFileSymlink('SKILL.md 符号链接逃逸技能根外时跳过读取', async () => {
+    const ws = await makeTmpWorkspace();
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-skill-compat-out-'));
+    try {
+      await writeSkill(ws, '.claude', 'good', 'good-name');
+      const escapeDir = path.join(ws, '.claude', 'skills', 'escape');
+      await fs.mkdir(escapeDir, { recursive: true });
+      const outsideFile = path.join(outside, 'SKILL.md');
+      await fs.writeFile(outsideFile, '---\nname: escaped\n---\n\n根外内容', 'utf8');
+      await fs.symlink(outsideFile, path.join(escapeDir, 'SKILL.md'), 'file');
+
+      const skills = await listDiskSkillsCompat(ws, 'project');
+      expect(skills.map((s) => s.slug)).toEqual(['good']);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
   });
 
   it('无 compat 目录时返回空', async () => {

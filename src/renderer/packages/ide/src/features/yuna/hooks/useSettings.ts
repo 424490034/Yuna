@@ -438,6 +438,7 @@ export function useSettings(
 					importThirdPartyConfigs: true,
 					rules: ur,
 					skills: us,
+					manualSkills: next.manualSkills ?? [],
 					subagents: ua,
 					commands: commandsPersist,
 					shellPermissionMode: next.shellPermissionMode,
