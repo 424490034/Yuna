@@ -67,9 +67,18 @@ export function canonicalProjectDir(projectDir: string): string {
 
 /** 作用域键：canonicalDir 的 sha256 前 16 位小写十六进制 */
 export function computeScopeKey(canonicalDir: string): string {
-  // sha256 摘要的十六进制串
-  const digest = createHash('sha256').update(canonicalDir, 'utf8').digest('hex');
-  return digest.slice(0, SCOPE_KEY_LENGTH);
+	// sha256 摘要（十六进制）
+	const digest = createHash('sha256').update(canonicalDir, 'utf8').digest('hex');
+	return digest.slice(0, SCOPE_KEY_LENGTH);
+}
+
+/**
+ * 判断目录名是否为作用域键形态。
+ * @param name 目录名
+ * @returns 是否为 16 位小写十六进制
+ */
+export function isDaemonScopeKey(name: string): boolean {
+	return name.length === SCOPE_KEY_LENGTH && /^[0-9a-f]+$/.test(name);
 }
 
 /** 守护进程运行时根目录：<userDataDir>/run/daemons */
