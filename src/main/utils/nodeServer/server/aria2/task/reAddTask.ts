@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
@@ -8,6 +9,7 @@ import {
   buildReAddOptions,
   checkReAddMode,
   collectReAddUris,
+  collectTaskTargetPaths,
   isBtTask,
 } from '../../../../aria2/utils/btTask';
 
@@ -57,6 +59,27 @@ interface ReAddTaskStatus {
 type ReAddTaskProps = LogicFuncProps<ReAddTaskRequest, ReAddTaskResponse>;
 
 /**
+ * 重新下载覆盖保护
+ * 未显式确认覆盖时，目标文件已存在则拒绝重新下载
+ * @param task 原任务状态
+ * @param overwrite 是否显式确认覆盖
+ */
+const assertRedownloadTargetAvailable = (
+  task: ReAddTaskStatus,
+  overwrite: boolean,
+): void => {
+  if (overwrite) {
+    return;
+  }
+  const existing = collectTaskTargetPaths(task).filter((target) =>
+    existsSync(target),
+  );
+  if (existing.length > 0) {
+    throw new Error(`目标文件已存在，需确认覆盖后重新下载：${existing[0]}`);
+  }
+};
+
+/**
  * 移除旧任务
  * @param client 引擎客户端
  * @param gid 任务 GID
@@ -81,13 +104,16 @@ const removeOldTask = async (
 };
 
 /**
- * 重新添加任务
+ * 重新添加任务核心逻辑
  * 按重加模式读取种子或 URI，新任务成功后再移除旧任务
+ * @param input 重加请求参数
+ * @returns 新任务 GID 与来源
  */
-export default async function reAddTask({
-  requestBody,
-}: ReAddTaskProps): Promise<ReAddTaskResponse> {
-  const { gid, mode, overwrite } = requestBody.body;
+export async function reAddTaskCore({
+  gid,
+  mode,
+  overwrite,
+}: ReAddTaskRequest): Promise<ReAddTaskResponse> {
   if (!gid) {
     throw new Error('任务 GID 不能为空');
   }
@@ -122,6 +148,11 @@ export default async function reAddTask({
   // 校验模式与当前状态是否匹配
   const isBt = isBtTask(task);
   checkReAddMode({ mode, status: task.status, isBt });
+
+  // 重新下载默认先检查目标文件，未显式确认覆盖时禁止静默覆盖
+  if (mode === 'redownload') {
+    assertRedownloadTargetAvailable(task, overwrite === true);
+  }
 
   // 读取原任务选项并生成重加选项
   const originalOptions = (await client.getOption({ gid })) as
@@ -204,4 +235,15 @@ export default async function reAddTask({
   });
 
   return { gid: newGid, source };
+}
+
+/**
+ * 重新添加任务路由处理器
+ * @param props 路由请求上下文
+ * @returns 新任务 GID 与来源
+ */
+export default async function reAddTask({
+  requestBody,
+}: ReAddTaskProps): Promise<ReAddTaskResponse> {
+  return reAddTaskCore(requestBody.body);
 }

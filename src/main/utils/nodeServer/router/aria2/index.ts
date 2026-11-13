@@ -29,6 +29,10 @@ import resumeAllTask from '../../server/aria2/task/resumeAllTask';
 import forcePauseAllTask from '../../server/aria2/task/forcePauseAllTask';
 import reAddTask from '../../server/aria2/task/reAddTask';
 import stopSeeding from '../../server/aria2/task/stopSeeding';
+import batchReAddTask from '../../server/aria2/task/batchReAddTask';
+import batchStopSeeding from '../../server/aria2/task/batchStopSeeding';
+import openTaskFile from '../../server/aria2/task/openTaskFile';
+import moveTasks from '../../server/aria2/task/moveTasks';
 import changeBtStorage from '../../server/aria2/task/changeBtStorage';
 import getBtStorageOperation from '../../server/aria2/task/getBtStorageOperation';
 import cancelBtStorageOperation from '../../server/aria2/task/cancelBtStorageOperation';
@@ -50,6 +54,9 @@ import changeTaskTrackers from '../../server/aria2/query/changeTaskTrackers';
 import changeTaskOptions from '../../server/aria2/query/changeTaskOptions';
 import purgeTaskResult from '../../server/aria2/query/purgeTaskResult';
 import removeTaskResult from '../../server/aria2/query/removeTaskResult';
+import checkTaskFileExists from '../../server/aria2/query/checkTaskFileExists';
+import getTaskMagnet from '../../server/aria2/query/getTaskMagnet';
+import getTaskRequestPrefill from '../../server/aria2/query/getTaskRequestPrefill';
 
 // 导入配置管理服务
 import getGlobalOptions from '../../server/aria2/config/getGlobalOptions';
@@ -408,6 +415,33 @@ export const aria2Router = {
    * 强制暂停活动中的做种任务
    */
   [NodeIPCServerUrl.Aria2StopSeeding]: withDownloadNotice('pause', stopSeeding),
+
+  /** 批量重新添加任务（retry/redownload/reseed） */
+  [NodeIPCServerUrl.Aria2BatchReAddTask]: withDownloadNotice(
+    'add',
+    batchReAddTask,
+  ),
+
+  /** 批量停止做种 */
+  [NodeIPCServerUrl.Aria2BatchStopSeeding]: withDownloadNotice(
+    'pause',
+    batchStopSeeding,
+  ),
+
+  /** 批量移动等待队列任务 */
+  [NodeIPCServerUrl.Aria2MoveTasks]: moveTasks,
+
+  /** 打开已完成单文件任务 */
+  [NodeIPCServerUrl.Aria2OpenTaskFile]: openTaskFile,
+
+  /** 检查任务目标文件是否存在及大小 */
+  [NodeIPCServerUrl.Aria2CheckTaskFileExists]: checkTaskFileExists,
+
+  /** 获取任务磁力链接 */
+  [NodeIPCServerUrl.Aria2GetTaskMagnet]: getTaskMagnet,
+
+  /** 获取任务重试预填数据 */
+  [NodeIPCServerUrl.Aria2GetTaskRequestPrefill]: getTaskRequestPrefill,
 
   /**
    * 变更 BT 存储

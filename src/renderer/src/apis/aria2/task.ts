@@ -26,6 +26,22 @@ import type {
   StopSeedingResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/task/stopSeeding';
 import type {
+  BatchReAddTaskRequest,
+  BatchReAddTaskResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/batchReAddTask';
+import type {
+  BatchStopSeedingRequest,
+  BatchStopSeedingResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/batchStopSeeding';
+import type {
+  OpenTaskFileRequest,
+  OpenTaskFileResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/openTaskFile';
+import type {
+  MoveTasksRequest,
+  MoveTasksResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/moveTasks';
+import type {
   StartBtStorageRequest,
   StartBtStorageResponse,
   GetBtStorageOperationRequest,
@@ -39,6 +55,14 @@ export type {
   ReAddTaskResponse,
   StopSeedingRequest,
   StopSeedingResponse,
+  BatchReAddTaskRequest,
+  BatchReAddTaskResponse,
+  BatchStopSeedingRequest,
+  BatchStopSeedingResponse,
+  OpenTaskFileRequest,
+  OpenTaskFileResponse,
+  MoveTasksRequest,
+  MoveTasksResponse,
   StartBtStorageRequest,
   StartBtStorageResponse,
   GetBtStorageOperationRequest,
@@ -257,6 +281,58 @@ export const useStopSeeding = () =>
     {
       url: NodeIPCServerUrl.Aria2StopSeeding,
       method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 批量重新添加任务
+export const useBatchReAddTask = (initConfig: BatchReAddTaskRequest) =>
+  useRequest<BatchReAddTaskResponse, BatchReAddTaskRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2BatchReAddTask,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 批量停止做种
+export const useBatchStopSeeding = (initConfig: BatchStopSeedingRequest) =>
+  useRequest<BatchStopSeedingResponse, BatchStopSeedingRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2BatchStopSeeding,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 批量移动等待队列任务
+export const useMoveTasks = (initConfig: MoveTasksRequest) =>
+  useRequest<MoveTasksResponse, MoveTasksRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2MoveTasks,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 打开已完成单文件任务
+export const useOpenTaskFile = (initConfig: OpenTaskFileRequest) =>
+  useRequest<OpenTaskFileResponse, OpenTaskFileRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2OpenTaskFile,
+      method: 'post',
+      data: initConfig,
     },
     {
       manual: true,

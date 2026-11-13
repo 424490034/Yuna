@@ -40,6 +40,18 @@ export interface BuildReAddOptionsParams {
   overwrite?: boolean;
 }
 
+/** 磁力链接构建参数 */
+export interface BuildMagnetUriParams {
+  /** 种子 info hash */
+  infoHash: string;
+  /** 显示名称 */
+  name?: string;
+  /** 引擎返回的 tracker 分组 */
+  announceList?: string[][];
+  /** 补充 tracker 列表 */
+  trackers?: string[];
+}
+
 /** 判断 URI 是否可用于重新添加 */
 export const isReAddUri = (uri: string): boolean => {
   // 统一小写后判断协议前缀
@@ -115,6 +127,72 @@ export const collectReAddUris = (
   return filterReAddUris(uris);
 };
 
+/** 校验 info hash 是否为 40 位十六进制或 32 位 Base32 */
+export const isValidInfoHash = (infoHash: string): boolean => {
+  const value = infoHash.trim();
+  return /^[0-9a-f]{40}$/i.test(value) || /^[a-z2-7]{32}$/i.test(value);
+};
+
+/** 展平并去重 tracker 地址 */
+export const collectTrackerUrls = (
+  announceList: string[][] = [],
+  trackers: string[] = [],
+): string[] => {
+  // 汇总引擎分组与补充列表
+  const result: string[] = [];
+  const append = (uri: string) => {
+    const text = uri.trim();
+    if (text && !result.includes(text)) {
+      result.push(text);
+    }
+  };
+  announceList.forEach((group) => {
+    group.forEach(append);
+  });
+  trackers.forEach(append);
+  return result;
+};
+
+/** 基于 info hash 与 tracker 重建磁力链接，缺少合法 hash 时返回 null */
+export const buildMagnetUri = ({
+  infoHash,
+  name,
+  announceList,
+  trackers,
+}: BuildMagnetUriParams): string | null => {
+  const hash = infoHash.trim();
+  if (!isValidInfoHash(hash)) {
+    return null;
+  }
+  // 基础 xt 参数后追加名称与去重 tracker
+  const parts = [`xt=urn:btih:${hash}`];
+  const displayName = name?.trim();
+  if (displayName) {
+    parts.push(`dn=${encodeURIComponent(displayName)}`);
+  }
+  collectTrackerUrls(announceList, trackers).forEach((tracker) => {
+    parts.push(`tr=${encodeURIComponent(tracker)}`);
+  });
+  return `magnet:?${parts.join('&')}`;
+};
+
+/** 收集覆盖确认与文件检查所需的任务目标路径 */
+export const collectTaskTargetPaths = (task: {
+  dir?: string;
+  files?: BtTaskFileLike[];
+}): string[] => {
+  // 优先使用引擎返回的文件绝对路径
+  const paths = (task.files ?? [])
+    .map((file) => file.path.trim())
+    .filter(Boolean);
+  if (paths.length > 0) {
+    return [...new Set(paths)];
+  }
+  // 无文件明细时回退到任务目录
+  const dir = task.dir?.trim();
+  return dir ? [dir] : [];
+};
+
 /** 判断是否为 BT 任务 */
 export const isBtTask = (task: {
   infoHash?: string;
@@ -171,9 +249,12 @@ export const buildReAddOptions = ({
   }
 
   if (mode === 'redownload') {
-    // 重新下载必须覆盖旧文件且禁止自动重命名
-    options.allowOverwrite = 'true';
+    // 重新下载禁止自动重命名，只有显式确认后才允许覆盖
     options.autoFileRenaming = 'false';
+    delete options.allowOverwrite;
+    if (overwrite === true) {
+      options.allowOverwrite = 'true';
+    }
   }
 
   if (overwrite === true && mode !== 'redownload') {

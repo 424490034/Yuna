@@ -26,13 +26,14 @@ type StopSeedingProps = LogicFuncProps<
 >;
 
 /**
- * 停止做种
+ * 停止做种核心逻辑
  * 仅对活动任务执行强制暂停
+ * @param request 停止做种请求
+ * @returns 停止结果
  */
-export default async function stopSeeding({
-  requestBody,
-}: StopSeedingProps): Promise<StopSeedingResponse> {
-  const { gid } = requestBody.body;
+export async function stopSeedingCore({
+  gid,
+}: StopSeedingRequest): Promise<StopSeedingResponse> {
   if (!gid) {
     throw new Error('任务 GID 不能为空');
   }
@@ -58,4 +59,15 @@ export default async function stopSeeding({
   aria2Logger.info('[Aria2-Server] 停止做种成功:', { gid });
 
   return { gid, stopped: true };
+}
+
+/**
+ * 停止做种路由处理器
+ * @param props 路由请求上下文
+ * @returns 停止结果
+ */
+export default async function stopSeeding({
+  requestBody,
+}: StopSeedingProps): Promise<StopSeedingResponse> {
+  return stopSeedingCore(requestBody.body);
 }
