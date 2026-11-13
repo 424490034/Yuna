@@ -2808,9 +2808,7 @@ async function tryNativeCompaction(input: {
   reuse?: CompactionReuseRuntime;
   /** 手动 /compact focus 指令（原生压缩请求透传） */
   instructions?: string;
-  /** 压缩前记忆上下文（与本地摘要同源，追加到原生压缩 instructions） */
-  extraContext?: string;
-  /** 压缩前记忆上下文惰性加载（原生压缩实际构造指令时才召回） */
+  /** 压缩前记忆上下文惰性加载（缓存未命中并实际构造指令时才召回） */
   loadExtraContext?: () => Promise<string | undefined>;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
@@ -2844,15 +2842,10 @@ async function tryNativeCompaction(input: {
     tools: prefixSource.tools,
     messages: input.history.map((item) => ({ role: item.role, content: item.content })),
   });
-  // info 记忆上下文按需召回：仅原生压缩实际构造指令时读取，避免未执行/取消后仍发起召回
-  const extraContext = input.loadExtraContext
-    ? await input.loadExtraContext()
-    : input.extraContext;
-  // info Anthropic instructions 会替换 API 默认摘要指令：focus/记忆只能追加，不能单独替换基础指令
-  const nativeInstructions = buildNativeCompactionInstructions({
+  // info 复用指纹只取基础指令（focus）：记忆上下文不参与指纹，命中复用前无需召回
+  const baseInstructions = buildNativeCompactionInstructions({
     basePrompt: HISTORY_SUMMARY_SYSTEM_PROMPT,
     ...(input.instructions ? { focus: input.instructions } : {}),
-    ...(extraContext ? { memoryContext: extraContext } : {}),
   });
   const cacheKey = createHash('sha256')
     .update(
@@ -2861,7 +2854,7 @@ async function tryNativeCompaction(input: {
         tools: prefix.tools,
         history: prefix.history,
         thinking: prefix.thinking,
-        instructions: nativeInstructions ?? '',
+        instructions: baseInstructions ?? '',
       }),
     )
     .digest('hex');
@@ -2917,6 +2910,16 @@ async function tryNativeCompaction(input: {
     emitAbortSnapshot();
     throw new CompactionAbortError();
   }
+  // info 缓存未命中才按需召回：记忆上下文只用于本次构造指令，取消后加载器自行短路
+  const extraContext = input.loadExtraContext
+    ? await input.loadExtraContext()
+    : undefined;
+  // info Anthropic instructions 会替换 API 默认摘要指令：focus/记忆只能追加，不能单独替换基础指令
+  const nativeInstructions = buildNativeCompactionInstructions({
+    basePrompt: HISTORY_SUMMARY_SYSTEM_PROMPT,
+    ...(input.instructions ? { focus: input.instructions } : {}),
+    ...(extraContext ? { memoryContext: extraContext } : {}),
+  });
   // info 压缩请求复用 provider 代理通道（与主对话同源）
   const proxyFetch = input.config.proxyUrl
     ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
