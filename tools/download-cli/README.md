@@ -1,0 +1,214 @@
+# Yuna 下载中心 CLI（v1）
+
+`yuna-download` 是 Yuna 下载中心的本地命令行客户端。它直接调用主进程 nodeServer 已有的 aria2 POST 路由，不依赖 Electron，也不要求安装额外运行时依赖。
+
+- 运行环境：Node.js 22+
+- 运行时依赖：无（仅使用 Node 内置 `fetch`、`readline`、`node:test`）
+- 默认连接：`127.0.0.1`
+- 当前版本：v1，仅支持本机回环地址
+
+## 安装与运行
+
+在仓库根目录直接运行：
+
+```bash
+node tools/download-cli/bin/yuna-download.js --help
+```
+
+也可以进入 CLI 目录运行：
+
+```bash
+cd tools/download-cli
+node bin/yuna-download.js list
+```
+
+如需全局命令，可在 CLI 目录执行：
+
+```bash
+npm link
+# 或 pnpm link --global
+yuna-download --help
+```
+
+Windows PowerShell 中同理，将 `~` 替换为 `$HOME` 或具体路径。
+
+## 快速开始
+
+```bash
+# URL
+yuna-download add https://example.com/file.iso --dir ~/Downloads
+
+# 磁力链接
+yuna-download add "magnet:?xt=urn:btih:..." --dir ~/Downloads
+
+# 本地种子文件
+yuna-download add ./ubuntu.torrent --dir ~/Downloads
+
+# 查看任务
+yuna-download list
+yuna-download list --status active
+
+# 查看单个任务详情
+yuna-download status <gid>
+
+# 流式统计（NDJSON）
+yuna-download watch --stats
+yuna-download watch --stats --interval 500 --duration 10000
+
+# 暂停 / 恢复 / 移除
+yuna-download pause <gid>
+yuna-download resume <gid>
+yuna-download remove <gid>
+```
+
+## 配置
+
+默认配置文件：`~/.yuna-download-cli.json`
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 14520,
+  "token": "可选的本地 token",
+  "endpointFile": "C:/Users/you/AppData/Roaming/Yuna/aria2/cli-endpoint.json"
+}
+```
+
+所有字段都是可选的。建议将配置文件权限收紧：
+
+```bash
+chmod 600 ~/.yuna-download-cli.json
+```
+
+Windows 上无法通过文件 mode 判断 ACL，CLI 在使用配置文件 token 时会给出通用权限提示。
+
+### 环境变量
+
+| 变量 | 作用 |
+| --- | --- |
+| `YUNA_DOWNLOAD_HOST` | 服务主机，仅允许本机回环地址 |
+| `YUNA_DOWNLOAD_PORT` | 服务端口 |
+| `YUNA_DOWNLOAD_TOKEN` | 访问 token |
+| `YUNA_DOWNLOAD_CONFIG` | 用户配置文件路径 |
+| `YUNA_DOWNLOAD_ENDPOINT_FILE` | 应用约定 endpoint 文件路径 |
+| `YUNA_DOWNLOAD_TIMEOUT` | 请求超时毫秒数 |
+| `YUNA_DOWNLOAD_PROTOCOL` | `http` 或 `https` |
+| `YUNA_USER_DATA` | 额外指定应用 userData 目录 |
+
+### endpoint 发现顺序
+
+CLI 按以下顺序解析连接信息，先命中的来源优先：
+
+1. 命令行参数（`--host` / `--port` / `--token` / `--endpoint-file`）
+2. 环境变量
+3. 用户配置文件 `~/.yuna-download-cli.json`
+4. 应用约定文件 `<userData>/aria2/cli-endpoint.json`
+5. 应用 electron-store 配置 `<userData>/config.json` 中的 `LOCAL_SERVE_PORT` / `TOKEN`
+6. 调试就绪文件 `node_modules/.cache/yuna-debug/ready.json` 中的 `servePort`
+7. 默认端口 `14520`（生产）与 `13114`（开发）
+
+`<userData>` 会自动尝试平台常见目录（Windows 的 `%APPDATA%/Yuna`、macOS 的 `~/Library/Application Support/Yuna`、Linux 的 `~/.config/Yuna` 等）。
+
+> 应用当前不会主动生成 `aria2/cli-endpoint.json`。该文件是可选约定文件，可手动创建；即使不存在，CLI 仍会读取 electron-store 配置和调试就绪文件。
+
+## 命令
+
+### add
+
+```bash
+yuna-download add <source...> [--dir <path>] [--out <name>...] [--duplicate-policy <policy>]
+```
+
+- 支持 URL、`magnet:?` 磁力链接、`.torrent` 文件。
+- URL 使用 `addUri` 路由，磁力链接和种子文件使用 `addTorrent` 路由。
+- `--out` 仅适用于 URL，且数量必须与 URL 数量一致。
+- `--duplicate-policy` 可选值：`reuse`、`create-copy`、`use-existing`。
+
+### list
+
+```bash
+yuna-download list [--status <all|active|waiting|stopped>] [--json]
+```
+
+`all` 会并行读取活动、等待、已停止三个列表并合并展示。
+
+### status
+
+```bash
+yuna-download status <gid...>
+```
+
+输出任务详情 JSON。
+
+### watch
+
+```bash
+yuna-download watch --stats [--interval <ms>] [--duration <ms>] [--once]
+```
+
+`--stats` 必填。输出活动与等待/暂停任务的统计流，每行一个 JSON 对象（NDJSON）：
+
+```json
+{"type":"stats","ts":"2026-11-13T10:00:00.000Z","count":1,"tasks":[{"gid":"...","status":"active","progress":25,"totalLength":100,"completedLength":25,"downloadSpeed":1024,"uploadSpeed":0,"name":"file.iso"}]}
+```
+
+### pause / resume / remove
+
+```bash
+yuna-download pause <gid...>
+yuna-download resume <gid...>
+yuna-download remove <gid...>
+```
+
+支持一次操作多个 GID。任一任务失败时仍会继续处理其余任务，最终退出码非 0。
+
+## 安全说明
+
+- v1 仅允许连接 `127.0.0.1`、`localhost`、`::1`，其他地址会在发起请求前被拒绝。
+- token 只放在请求头，不进入 URL。
+- 推荐通过环境变量、`--token-stdin` 或配置文件提供 token。
+- 如果使用 `--token <token>`，CLI 会在 stderr 提示该参数可能被 shell 历史记录。
+- 使用配置文件或 endpoint/store 文件中的 token 时，CLI 会检查文件权限并给出提示。
+- HTTPS/TLS 保留为未来远程场景扩展；v1 默认使用 `http`，远程 endpoint 尚未开放。
+
+## 退出码
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 2 | 参数或用法错误 |
+| 3 | 配置文件错误 |
+| 4 | 连接失败、超时或网络错误 |
+| 5 | 服务端/API 错误，或批量操作部分失败 |
+| 6 | endpoint 安全校验失败（非本机地址） |
+| 7 | 下载源或种子文件错误 |
+| 130 | 收到中断信号 |
+
+错误输出格式：
+
+```text
+error [CODE]: 可读错误信息
+```
+
+## 测试
+
+```bash
+cd tools/download-cli
+node --test
+```
+
+测试覆盖：
+
+- 参数解析与命令选项校验
+- endpoint 发现优先级、默认端口与非本机地址拒绝
+- HTTP 请求成功、错误码映射、超时与连接拒绝
+- watch NDJSON 结构与 `--once` 行为
+- 种子文件/磁力链接识别
+- token stdin 与配置文件权限提示
+
+## v1 限制
+
+- 仅支持本机回环地址，不提供远程配对与 TLS。
+- `watch --stats` 只统计活动与等待/暂停任务，不包含已完成/已失败任务。
+- `--out` 仅支持 URL；种子任务的文件名由 aria2 处理。
+- 应用侧 `/api` 当前对本机访问不强制校验 token；CLI 仍会按配置转发 token，便于未来远程能力复用。
