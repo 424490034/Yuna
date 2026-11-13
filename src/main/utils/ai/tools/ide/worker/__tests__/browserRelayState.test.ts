@@ -5,6 +5,7 @@ import {
   computeRelayBackoffMs,
   deriveRelayLifecycleStatus,
   isAddressInUseError,
+  isRelayExtensionProtocolCompatible,
   isRelayVersionMismatch,
   normalizeRelayVersion,
 } from '../browserRelayState';
@@ -26,6 +27,8 @@ describe('browserRelayState', () => {
     const ready = classifyRelayProbeResponse(200, {
       ompRelayVersion: '18.18.9',
       ompExtensionVersion: '18.18.9',
+      ompRelayDiscardedTabsProtocol: '1',
+      ompExtensionDiscardedTabsProtocol: 1,
     });
     expect(ready).toMatchObject({
       reachable: true,
@@ -33,10 +36,28 @@ describe('browserRelayState', () => {
       connected: true,
       relayVersion: '18.18.9',
       extensionVersion: '18.18.9',
+      relayProtocol: 1,
+      extensionProtocol: 1,
     });
+    expect(isRelayExtensionProtocolCompatible(ready)).toBe(true);
 
     const waiting = classifyRelayProbeResponse(503, null);
     expect(waiting).toMatchObject({ reachable: true, running: true, connected: false });
+  });
+
+  it('协议字段缺失视为未知兼容，显式 0 视为不兼容', () => {
+    const legacy = classifyRelayProbeResponse(200, { ompRelayVersion: '18.18.9' });
+    expect(legacy.relayProtocol).toBeUndefined();
+    expect(legacy.extensionProtocol).toBeUndefined();
+    expect(isRelayExtensionProtocolCompatible(legacy)).toBe(true);
+
+    const incompatible = classifyRelayProbeResponse(200, {
+      ompRelayVersion: '18.18.9',
+      ompExtensionVersion: '18.18.9',
+      ompExtensionDiscardedTabsProtocol: '0',
+    });
+    expect(incompatible.extensionProtocol).toBe(0);
+    expect(isRelayExtensionProtocolCompatible(incompatible)).toBe(false);
   });
 
   it('非 relay 响应标记为不可运行但可达', () => {
