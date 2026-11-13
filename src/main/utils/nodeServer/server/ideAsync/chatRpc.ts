@@ -203,6 +203,7 @@ import {
   runCustomShare,
   type CustomShareResult,
 } from '../../../aiRuntime/ide/docs/customShareCore';
+import { createSharePackage } from '../../../aiRuntime/ide/share/sharePackageCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info TTS 引擎回退订阅（远端引擎失败回退系统语音时向窗口透出提示）
@@ -6615,6 +6616,9 @@ function interceptShareCommand(
     return { ok: true };
   }
 
+  // info 密封包模式：/share seal 生成带校验和的 JSON 包
+  const sealRequested = /^\/share\s+seal\b/i.test(text.trim());
+
   void (async () => {
     // info 片段正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
     const payload = createClipPayload(shareable, {
@@ -6626,6 +6630,30 @@ function interceptShareCommand(
     await fs.mkdir(dir, { recursive: true });
     // info 写入前清理过期片段，避免文件永久留存
     await sweepExpiredClipFiles(dir);
+    if (sealRequested) {
+      // info 密封包按字段类型脱敏并附带校验和
+      const sealed = createSharePackage({
+        schema: 'yuna-session-share',
+        schemaVersion: 1,
+        title: thread.title,
+        createdAt: payload.createdAt,
+        context: {},
+        messages: shareable.map((message) => ({
+          role: message.role === 'assistant' ? 'assistant' : 'user',
+          content: message.content,
+          ...(message.at ? { at: message.at } : {}),
+        })),
+      });
+      const sealFile = path.join(dir, `${payload.id}.yshare`);
+      await fs.writeFile(sealFile, sealed.text, 'utf8');
+      clipboard.writeText(sealFile);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已生成会话密封包（${payload.messageCount} 条）并复制路径：${sealFile}`,
+      );
+      return;
+    }
     const file = path.join(dir, `${payload.id}.md`);
     const header =
       `# ${payload.title}\n\n` +
