@@ -31,6 +31,26 @@ function normalizeName(raw: string): string {
 }
 
 /**
+ * 提取斜杠查询中命令名之后的位置 token。
+ * 仅当查询以「命令名 + 空白」开头时取其后内容；命令名不完全匹配返回空数组。
+ */
+export function parseMcpPromptTokens(query: string, entryName: string): string[] {
+  const trimmed = query.trim();
+  const name = entryName.trim();
+  if (!trimmed || !name) {
+    return [];
+  }
+  if (!trimmed.toLowerCase().startsWith(`${name.toLowerCase()} `)) {
+    return [];
+  }
+  return trimmed
+    .slice(name.length)
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length > 0);
+}
+
+/**
  * 转菜单项
  *
  * @param sources 各 server 的提示模板与资源

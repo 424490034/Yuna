@@ -3,8 +3,10 @@ import {
   mcpAssetsToSlashMenuEntries,
   mcpPromptContentToText,
   mcpResourceContentToText,
+  parseMcpPromptTokens,
   type McpAssetSource,
 } from '../composerMcpAssets';
+import { filterSlashMenuEntries } from '../composerSlashCommands';
 
 /** 构造 server 资源替身 */
 function source(overrides: Partial<McpAssetSource> = {}): McpAssetSource {
@@ -57,6 +59,24 @@ describe('mcpAssetsToSlashMenuEntries', () => {
       source({ prompts: [{ name: '   ' }], resources: [{ uri: '' }] }),
     ]);
     expect(entries).toEqual([]);
+  });
+});
+
+describe('MCP 提示参数输入', () => {
+  it('查询带位置参数时仍保留对应菜单项', () => {
+    const entries = mcpAssetsToSlashMenuEntries([
+      source({ prompts: [{ name: 'review', description: '代码评审' }] }),
+    ]);
+    expect(filterSlashMenuEntries(entries, 'mcp:github:review src/app.ts')).toHaveLength(1);
+  });
+
+  it('提取命令名之后的 token 并支持 key=value 与引号外空白', () => {
+    expect(parseMcpPromptTokens('mcp:github:review src/app.ts mode=strict', 'mcp:github:review')).toEqual([
+      'src/app.ts',
+      'mode=strict',
+    ]);
+    expect(parseMcpPromptTokens('mcp:github:review', 'mcp:github:review')).toEqual([]);
+    expect(parseMcpPromptTokens('mcp:github:reviewx tail', 'mcp:github:review')).toEqual([]);
   });
 });
 

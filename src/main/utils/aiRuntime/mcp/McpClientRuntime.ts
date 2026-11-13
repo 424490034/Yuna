@@ -51,6 +51,7 @@ import {
   type ToolsCacheConfigInput,
 } from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { resolvePromptArguments } from './promptArgumentsCore';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
 import { IpcMainKey } from '../../../consts';
@@ -128,6 +129,18 @@ function normalizeMcpInputSchema(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : EMPTY_OBJECT_SCHEMA;
+}
+
+// info 获取提示模板入参（参数超过 3 个统一对象入参）
+export interface McpGetPromptInput {
+  // info server ID
+  serverId: string;
+  // info 提示模板名
+  name: string;
+  // info 显式具名参数（优先）
+  args?: Record<string, string>;
+  // info 用户键入的位置/具名 token（按模板声明顺序映射）
+  tokens?: readonly string[];
 }
 
 class McpClientRuntimeClass {
@@ -1403,11 +1416,23 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 获取提示模板内容
-  async getPrompt(serverId: string, name: string, args?: Record<string, string>): Promise<McpPromptContent> {
-    const managed = this.servers.get(serverId);
-    if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
-    const result = await managed.client.getPrompt({ name, arguments: args });
+  // info 获取提示模板内容（声明参数缺失位置映射所需缓存时按需拉取一次）
+  async getPrompt(input: McpGetPromptInput): Promise<McpPromptContent> {
+    const managed = this.servers.get(input.serverId);
+    if (!managed?.client) throw new Error(`MCP server ${input.serverId} 未连接`);
+    const tokens = input.tokens ?? [];
+    const hasPositional = tokens.some((token) => token.length > 0 && token.indexOf('=') <= 0);
+    let declared = managed.prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    // info 仅在确有位置 token 且缓存无声明时拉取列表，具名 token 不需要声明信息
+    if (!declared && hasPositional) {
+      const prompts = await this.listDiscoveredPrompts(input.serverId);
+      declared = prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    }
+    const args = resolvePromptArguments(declared, input.args, tokens);
+    const params = Object.keys(args).length > 0
+      ? { name: input.name, arguments: args }
+      : { name: input.name };
+    const result = await managed.client.getPrompt(params);
     return {
       messages: result.messages?.map((m) => ({
         role: m.role,

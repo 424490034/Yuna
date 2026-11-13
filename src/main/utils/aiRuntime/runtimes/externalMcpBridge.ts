@@ -207,11 +207,11 @@ export function createExternalMcpBridgeServer(
   });
 
   rawServer.setRequestHandler(GetPromptRequestSchema, async (request) => {
-    const prompt = await McpClientRuntime.getPrompt(
+    const prompt = await McpClientRuntime.getPrompt({
       serverId,
-      request.params.name,
-      request.params.arguments,
-    );
+      name: request.params.name,
+      args: request.params.arguments,
+    });
     return { messages: prompt.messages };
   });
 
