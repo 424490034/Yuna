@@ -144,6 +144,26 @@ describe('layeredSettingsCore', () => {
     await expect(settings.resolve(plain)).resolves.toBe('literal');
   });
 
+  it('resolve 对凭证不执行命令值，直接返回默认值', async () => {
+    registerSetting({ id: 'a.apiKey', type: 'string', default: 'fallback', credential: true });
+    const resolveCommandValue = jest.fn(async () => 'resolved');
+    const settings = createLayeredSettings({ resolveCommandValue });
+    const handle = lookupSetting('a.apiKey');
+    if (!handle) throw new Error('handle missing');
+    settings.override(handle, '!op read item');
+    await expect(settings.resolve(handle)).resolves.toBe('fallback');
+    expect(resolveCommandValue).not.toHaveBeenCalled();
+  });
+
+  it('resolve 对凭证字面值同样返回默认值', async () => {
+    registerSetting({ id: 'a.apiKey', type: 'string', default: 'fallback', credential: true });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.apiKey');
+    if (!handle) throw new Error('handle missing');
+    settings.override(handle, 'literal-secret');
+    await expect(settings.resolve(handle)).resolves.toBe('fallback');
+  });
+
   it('unset 移除全部层后回落 default', () => {
     registerSetting({ id: 'a.flag', type: 'boolean', default: true });
     const settings = createLayeredSettings();

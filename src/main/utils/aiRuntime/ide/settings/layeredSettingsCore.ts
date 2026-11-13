@@ -104,6 +104,10 @@ export function createLayeredSettings(options: LayeredSettingsOptions = {}): Lay
   return {
     get: effective,
     async resolve(handle) {
+      // info 凭证不执行命令值，也不返回原文：统一返回默认值（调用点护栏之外的纵深防御）
+      if (handle.isCredential) {
+        return handle.default;
+      }
       const raw = effective(handle);
       if (handle.type !== 'string' || !isCommandSettingValue(raw)) {
         return raw;
