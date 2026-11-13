@@ -68,12 +68,28 @@ function truncateWithEllipsis(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars - 1)}…`;
 }
 
-/** 渲染单条种子的块内分节（标题 + 说明行 + 正文，返回是否发生截断） */
-function renderSeedSection(seed: StableKnowledgeSeed, perSeedBudget: number): { section: string; truncated: boolean } {
-  const header = `# ${seed.name.trim() || seed.id}`;
+/** 分节分隔符（预算预扣与最终拼接共用同一常量） */
+const SECTION_SEPARATOR = '\n\n';
+
+/** 单条种子的段头文本（标题行，不含换行） */
+function seedHeaderOf(seed: StableKnowledgeSeed): string {
+  return `# ${seed.name.trim() || seed.id}`;
+}
+
+/** 单条种子的固定段头开销（标题 + 可选说明行 + 换行） */
+function seedHeaderCost(seed: StableKnowledgeSeed): number {
   const description = seed.description?.trim();
-  const bodyBudget = Math.max(1, perSeedBudget - header.length - (description ? description.length + 1 : 0) - 1);
-  const body = truncateWithEllipsis(seed.content.trim(), bodyBudget);
+  return seedHeaderOf(seed).length + 1 + (description ? description.length + 1 : 0);
+}
+
+/** 渲染单条种子的块内分节（标题 + 说明行 + 正文，正文按 bodyBudget 截断） */
+function renderSeedSection(
+  seed: StableKnowledgeSeed,
+  bodyBudget: number,
+): { section: string; truncated: boolean } {
+  const header = seedHeaderOf(seed);
+  const description = seed.description?.trim();
+  const body = truncateWithEllipsis(seed.content.trim(), Math.max(1, bodyBudget));
   return {
     section: description ? `${header}\n${description}\n${body}` : `${header}\n${body}`,
     truncated: body.length < seed.content.trim().length,
@@ -94,18 +110,21 @@ export function renderStableKnowledgeBlock(
   if (budgetChars < wrapperOverhead + MIN_CONTENT_ROOM_CHARS) {
     return '';
   }
-  // info 内容区预算预扣截断标记与分隔空行，保证截断态也不超总预算
+  // info 内容区预算预扣截断标记、包裹换行、段头与分节分隔，保证截断态也不超总预算
   const innerBudget = Math.max(0, budgetChars - wrapperOverhead - TRUNCATION_MARKER.length - 2);
-  const perSeedBudget = Math.max(PER_SEED_MIN_CHARS, Math.floor(innerBudget / usable.length));
+  const headerCost = usable.reduce((sum, seed) => sum + seedHeaderCost(seed), 0);
+  const separatorCost = SECTION_SEPARATOR.length * Math.max(0, usable.length - 1);
+  const variableBudget = Math.max(0, innerBudget - headerCost - separatorCost);
+  const perSeedBodyBudget = Math.max(PER_SEED_MIN_CHARS, Math.floor(variableBudget / usable.length));
   const sections: string[] = [];
   let consumed = 0;
   let truncated = false;
   for (const seed of usable) {
-    const rendered = renderSeedSection(seed, perSeedBudget);
+    const rendered = renderSeedSection(seed, perSeedBodyBudget);
     if (rendered.truncated) {
       truncated = true;
     }
-    const sectionCost = rendered.section.length + (sections.length > 0 ? 2 : 0);
+    const sectionCost = rendered.section.length + (sections.length > 0 ? SECTION_SEPARATOR.length : 0);
     if (consumed + sectionCost > innerBudget && sections.length > 0) {
       truncated = true;
       break;
@@ -113,12 +132,12 @@ export function renderStableKnowledgeBlock(
     sections.push(rendered.section);
     consumed += sectionCost;
   }
-  const tail = truncated ? `\n\n${TRUNCATION_MARKER}` : '';
-  let assembled = `${STABLE_KNOWLEDGE_BLOCK_TAG_OPEN}\n${sections.join('\n\n')}${tail}\n${STABLE_KNOWLEDGE_BLOCK_TAG_CLOSE}`;
+  const tail = truncated ? `${SECTION_SEPARATOR}${TRUNCATION_MARKER}` : '';
+  let assembled = `${STABLE_KNOWLEDGE_BLOCK_TAG_OPEN}\n${sections.join(SECTION_SEPARATOR)}${tail}\n${STABLE_KNOWLEDGE_BLOCK_TAG_CLOSE}`;
   // info 最终硬顶：小预算下逐条预算仍可能超限，保包裹完整截断正文区
   if (assembled.length > budgetChars) {
     const room = Math.max(0, budgetChars - wrapperOverhead - TRUNCATION_MARKER.length - 2);
-    const body = sections.join('\n\n').slice(0, room).trimEnd();
+    const body = sections.join(SECTION_SEPARATOR).slice(0, room).trimEnd();
     assembled = `${STABLE_KNOWLEDGE_BLOCK_TAG_OPEN}\n${body}\n${TRUNCATION_MARKER}\n${STABLE_KNOWLEDGE_BLOCK_TAG_CLOSE}`;
   }
   return assembled;
