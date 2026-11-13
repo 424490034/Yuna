@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import styled from 'styled-components';
-import type { TaskStatus } from '../../../../../../apis/aria2/query';
+import type {
+  TaskOptions,
+  TaskStatus,
+} from '../../../../../../apis/aria2/query';
 import type { DownloadTaskView } from '../../types';
 import type { Aria2ActivityEvent } from '../../../../../../../../main/utils/aria2/types/monitor';
 import { Alert, StatusPill } from '../../../../components/ui/Feedback';
@@ -12,6 +15,7 @@ import {
   formatTaskTime,
   getProgress,
 } from '../../utils';
+import { buildSeedingMetrics } from './utils/seeding';
 
 /** 卡片网格 */
 const Grid = styled.div`
@@ -86,6 +90,8 @@ export interface OverviewTabProps {
   task: DownloadTaskView;
   /** 任务状态 */
   status?: TaskStatus;
+  /** 任务选项 */
+  options?: TaskOptions;
   /** 任务事件 */
   events: Aria2ActivityEvent[];
 }
@@ -98,10 +104,16 @@ export interface OverviewTabProps {
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   task,
   status,
+  options,
   events,
 }: OverviewTabProps) => {
   const progress = getProgress(task);
   const taskEvents = events.filter((event) => event.gid === task.id);
+  // 做种指标
+  const seeding = useMemo(
+    () => buildSeedingMetrics(task, status, options),
+    [options, status, task],
+  );
 
   return (
     <>
@@ -167,14 +179,19 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               </Field>
               <Field>
                 <Label>分享率</Label>
-                <Value>
-                  {Number(status?.completedLength ?? 0) > 0
-                    ? (
-                        Number(status?.uploadLength ?? 0) /
-                        Number(status?.completedLength ?? 1)
-                      ).toFixed(2)
-                    : '—'}
-                </Value>
+                <Value>{seeding.ratioText}</Value>
+              </Field>
+              <Field>
+                <Label>分享率目标</Label>
+                <Value>{seeding.ratioTargetText}</Value>
+              </Field>
+              <Field>
+                <Label>做种时长</Label>
+                <Value>{seeding.durationText}</Value>
+              </Field>
+              <Field>
+                <Label>做种时限</Label>
+                <Value>{seeding.limitText}</Value>
               </Field>
               <Field>
                 <Label>分片</Label>

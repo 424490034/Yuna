@@ -1,0 +1,105 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { FilesTab } from '../FilesTab';
+import type { FileInfo } from '../../../../../../../apis/aria2/query';
+
+/** 修改任务选项 mock */
+const changeOptions = jest.fn();
+
+jest.mock('../../../../../../../apis/aria2/query', () => ({
+  useChangeTaskOptions: () => [{}, changeOptions],
+}));
+
+jest.mock('../../../../../../../hooks/useMessage', () => ({
+  useMessage: () => ({
+    success: jest.fn(),
+    error: jest.fn(),
+    warning: jest.fn(),
+    info: jest.fn(),
+    loading: jest.fn(),
+    open: jest.fn(),
+    confirm: jest.fn(),
+  }),
+}));
+
+/** 构造文件 */
+const createFile = (
+  index: number,
+  path: string,
+  selected = 'false',
+): FileInfo => ({
+  index: `${index}`,
+  path,
+  length: '100',
+  completedLength: '0',
+  selected,
+  uris: [],
+});
+
+describe('FilesTab', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    changeOptions.mockResolvedValue({ data: '' });
+  });
+
+  it('全选后按 select-file 保存文件选择', async () => {
+    const files = [
+      createFile(1, 'movie.mp4'),
+      createFile(2, 'music.flac'),
+      createFile(3, 'doc.pdf'),
+    ];
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    fireEvent.click(screen.getByText('全选'));
+    fireEvent.click(screen.getByText('保存'));
+
+    await waitFor(() => {
+      expect(changeOptions).toHaveBeenCalledWith({
+        data: {
+          gid: 'gid-1',
+          options: { 'select-file': '1-3' },
+        },
+      });
+    });
+  });
+
+  it('按类型筛选后只全选当前类型文件', async () => {
+    const files = [
+      createFile(1, 'movie.mp4'),
+      createFile(2, 'music.flac'),
+      createFile(3, 'doc.pdf'),
+    ];
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    fireEvent.change(screen.getByLabelText('筛选文件类型'), {
+      target: { value: 'video' },
+    });
+    fireEvent.click(screen.getByText('全选'));
+    fireEvent.click(screen.getByText('保存'));
+
+    await waitFor(() => {
+      expect(changeOptions).toHaveBeenCalledWith({
+        data: {
+          gid: 'gid-1',
+          options: { 'select-file': '1' },
+        },
+      });
+    });
+  });
+
+  it('只读时展示原因并隐藏保存操作', () => {
+    render(
+      <FilesTab
+        gid="gid-1"
+        files={[createFile(1, 'movie.mp4')]}
+        readOnly
+        readOnlyReason="任务已完成，文件选择只读"
+      />,
+    );
+
+    expect(screen.getByText('任务已完成，文件选择只读')).toBeInTheDocument();
+    expect(screen.queryByText('保存')).not.toBeInTheDocument();
+  });
+});

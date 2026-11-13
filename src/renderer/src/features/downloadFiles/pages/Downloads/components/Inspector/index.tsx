@@ -36,6 +36,8 @@ import { PeersTab } from './PeersTab';
 import { TrackersTab } from './TrackersTab';
 import { ActivityTab } from './ActivityTab';
 import { MultiSelectionSummary } from './MultiSelectionSummary';
+import { MultiSelectionActions } from './MultiSelectionActions';
+import { buildSeedingMetrics } from './utils/seeding';
 
 /** 抽屉根元素 */
 const Root = styled.section<{ $height: number }>`
@@ -163,9 +165,15 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [pendingAction, setPendingAction] =
     useState<DownloadRowAction | null>(null);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
-  const { status, files, peers, options } = useTaskDetail(
+  const { status, files, peers, options, refresh } = useTaskDetail(
     task?.id ?? '',
     visible && Boolean(task),
+  );
+
+  // 做种指标
+  const seeding = useMemo(
+    () => (task ? buildSeedingMetrics(task, status, options) : null),
+    [options, status, task],
   );
 
   // 切换任务时回到概览
@@ -268,6 +276,9 @@ export const Inspector: React.FC<InspectorProps> = ({
         <Body>
           <MultiSelectionSummary tasks={selectedTasks} />
         </Body>
+        <ActionBar>
+          <MultiSelectionActions tasks={selectedTasks} />
+        </ActionBar>
       </Root>
     );
   }
@@ -277,12 +288,19 @@ export const Inspector: React.FC<InspectorProps> = ({
   }
 
   const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
-  const readOnly =
-    !isBt ||
-    files.length <= 1 ||
-    task.status === 'complete' ||
-    task.status === 'error' ||
-    task.status === 'removed';
+  const isMetalink = task.type === 'metalink';
+  const canSelectFiles = isBt || isMetalink;
+  // 文件选择只读原因
+  const fileReadOnlyReason = !canSelectFiles
+    ? '仅 BT / Metalink 任务支持文件选择'
+    : task.status === 'complete'
+      ? '任务已完成，文件选择只读'
+      : task.status === 'removed'
+        ? '任务已移除，文件选择只读'
+        : files.length <= 1
+          ? '文件列表尚未就绪或仅包含单个文件'
+          : '';
+  const filesReadOnly = Boolean(fileReadOnlyReason);
 
   const tabs = [
     { key: 'overview', label: '概览', icon: <Info /> },
@@ -332,15 +350,23 @@ export const Inspector: React.FC<InspectorProps> = ({
           <OverviewTab
             task={task}
             status={status}
+            options={options}
             events={activityResult.data?.events ?? []}
           />
         ) : null}
         {activeTab === 'files' ? (
-          <FilesTab gid={task.id} files={files} readOnly={readOnly} />
+          <FilesTab
+            gid={task.id}
+            files={files}
+            readOnly={filesReadOnly}
+            readOnlyReason={fileReadOnlyReason}
+          />
         ) : null}
         {activeTab === 'pieces' ? <PiecesTab status={status} /> : null}
         {activeTab === 'peers' ? <PeersTab peers={peers} /> : null}
-        {activeTab === 'trackers' ? <TrackersTab status={status} /> : null}
+        {activeTab === 'trackers' ? (
+          <TrackersTab task={task} status={status} onRefresh={refresh} />
+        ) : null}
         {activeTab === 'activity' ? (
           <ActivityTab
             gid={task.id}
@@ -436,6 +462,14 @@ export const Inspector: React.FC<InspectorProps> = ({
         >
           <Trash2 /> 移除
         </DownloaderButton>
+        {isBt && seeding ? (
+          <>
+            <span>分享率 {seeding.ratioText}</span>
+            <span>
+              做种 {seeding.durationText} / {seeding.limitText}
+            </span>
+          </>
+        ) : null}
         <span>
           {options?.split ? `连接数 ${options.split}` : ''}
         </span>
