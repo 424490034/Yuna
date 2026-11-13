@@ -1,6 +1,6 @@
 /**
  * openEditorsCore — 「已打开的编辑器」分节的纯逻辑：
- * 待保存标签筛选（保存全部数据源）、行拖拽落点判定与组内重排下标计算。
+ * 待保存标签筛选（保存全部数据源）、未保存计数与首个脏标签选择、行排序与拖拽落点/重排下标计算。
  * 供组件、文件保存链与测试共用，避免同类判定在多处漂移。
  */
 
@@ -9,6 +9,49 @@ import { isMediaPreviewActive } from '../utils/mediaPreview';
 
 /** 拖拽落点相对目标行的位置（上半=before / 下半=after） */
 export type OpenEditorsDropPosition = 'before' | 'after';
+
+/** 「已打开的编辑器」行排序模式（editorOrder=按编辑器打开顺序） */
+export type OpenEditorsSortOrder = 'editorOrder' | 'alphabetical' | 'fullPath';
+
+/** 路径末段（反斜杠归一后取最后一段） */
+export function openEditorsBaseName(path: string): string {
+	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
+	return segs[segs.length - 1] ?? path;
+}
+
+/** 标签展示名：参考项目 tab 用消歧名，其余取路径末段 */
+export function openEditorsTabName(tab: EditorTab): string {
+	return tab.displayName ?? openEditorsBaseName(tab.filePath);
+}
+
+/** 未保存（脏）标签计数（分节头徽标数据源） */
+export function countDirtyTabs(tabs: readonly EditorTab[]): number {
+	return tabs.reduce((count, tab) => (tab.dirty ? count + 1 : count), 0);
+}
+
+/** 首个未保存标签 id（按传入顺序取首个脏标签；无脏标签返回 null） */
+export function firstDirtyTabId(tabs: readonly EditorTab[]): string | null {
+	return tabs.find((tab) => tab.dirty)?.id ?? null;
+}
+
+/** fullPath 排序键（根键前缀 + 相对路径，避免多根同名路径相互穿插） */
+function openEditorsFullPathKey(tab: EditorTab): string {
+	return `${tab.rootKey ?? ''}\u0000${tab.filePath}`;
+}
+
+/**
+ * 按排序模式排列标签（不修改入参）：
+ * editorOrder=保持原序；alphabetical=按展示名；fullPath=按完整相对路径。
+ */
+export function sortTabsForOpenEditors(tabs: readonly EditorTab[], order: OpenEditorsSortOrder): EditorTab[] {
+	const sorted = [...tabs];
+	if (order === 'alphabetical') {
+		sorted.sort((a, b) => openEditorsTabName(a).localeCompare(openEditorsTabName(b)));
+	} else if (order === 'fullPath') {
+		sorted.sort((a, b) => openEditorsFullPathKey(a).localeCompare(openEditorsFullPathKey(b)));
+	}
+	return sorted;
+}
 
 /** 判定标签是否待保存：脏标记或存在未保存草稿缓冲 */
 export function isTabSavable(tab: EditorTab): boolean {

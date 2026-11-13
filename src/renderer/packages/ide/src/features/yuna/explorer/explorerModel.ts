@@ -22,6 +22,8 @@ export type ExplorerNode = {
 	ignored: boolean;
 	/** 修改时间（排序 modified 用；未请求元数据时为 0） */
 	mtimeMs: number;
+	/** 软链接条目（目录与文件均覆盖） */
+	symlink?: boolean;
 };
 
 /** 根清单项（rootKey 唯一标识根，label 为显示名） */
@@ -70,6 +72,7 @@ function createChildNode(rootKey: string, parentRel: string, entry: DirEntry, pa
 		loaded: !entry.isDirectory,
 		ignored: entry.ignored === true,
 		mtimeMs: entry.mtimeMs ?? 0,
+		symlink: entry.symlink === true,
 	};
 }
 
@@ -188,6 +191,7 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 					prev.rel = entry.rel;
 					prev.ignored = entry.ignored === true;
 					prev.mtimeMs = entry.mtimeMs ?? 0;
+					prev.symlink = entry.symlink === true;
 					nextChildren.push(prev);
 				} else {
 					nextChildren.push(createChildNode(rootKey, rel, entry, dirNode));

@@ -1,15 +1,22 @@
 /**
- * openEditorsDrag 测试 — Open Editors 行拖拽会话标记与源隔离（不接收资源管理器树拖入）。
+ * openEditorsDrag 测试 — Open Editors 行拖拽会话标记、拖出开档载荷与源隔离（不接收资源管理器树拖入）。
  */
 
 import {
 	OPEN_EDITORS_DRAG_MIME,
+	OPEN_EDITORS_DRAGOUT_MIME,
 	beginOpenEditorsTabDrag,
 	endOpenEditorsTabDrag,
 	acceptOpenEditorsDrop,
 	isOpenEditorsDrag,
+	isOpenEditorsDragOutDrag,
+	buildOpenEditorsDragOutUriList,
 } from '../openEditorsDrag';
-import { EXPLORER_DRAG_MIME } from '../../utils/explorerDropImport';
+import {
+	buildFileUriList,
+	EXPLORER_DRAG_MIME,
+	URI_LIST_MIME,
+} from '../../utils/explorerDropImport';
 
 /** 构造最小 DataTransfer 形状（types 只读列表 + setData/getData 存储） */
 function makeDataTransfer(types: string[]): DataTransfer {
@@ -57,14 +64,14 @@ describe('beginOpenEditorsTabDrag / endOpenEditorsTabDrag', () => {
 	it('拖拽开始登记会话标记与来源 tab id，结束后可读回', () => {
 		const dt = makeDataTransfer([]);
 		const event = { dataTransfer: dt } as unknown as DragEvent;
-		beginOpenEditorsTabDrag(event, 'tab:1');
+		beginOpenEditorsTabDrag(event, { fromTabId: 'tab:1', absPath: null });
 		expect(endOpenEditorsTabDrag(event)).toBe('tab:1');
 	});
 
 	it('文本兜底：dragover 阶段后标记仍在（getData 可读）', () => {
 		const dt = makeDataTransfer([]);
 		const event = { dataTransfer: dt } as unknown as DragEvent;
-		beginOpenEditorsTabDrag(event, 'tab:x');
+		beginOpenEditorsTabDrag(event, { fromTabId: 'tab:x', absPath: null });
 		expect(dt.getData('text/plain')).toBe('tab:x');
 	});
 
@@ -72,5 +79,31 @@ describe('beginOpenEditorsTabDrag / endOpenEditorsTabDrag', () => {
 		const dt = makeDataTransfer([]);
 		const event = { dataTransfer: dt } as unknown as DragEvent;
 		expect(endOpenEditorsTabDrag(event)).toBeNull();
+	});
+});
+
+describe('拖出到编辑器区载荷', () => {
+	it('带绝对路径时写入来源标记与 uri-list', () => {
+		const dt = makeDataTransfer([]);
+		const event = { dataTransfer: dt } as unknown as DragEvent;
+		const absPath = 'D:\\work\\项目\\a.ts';
+		beginOpenEditorsTabDrag(event, { fromTabId: 'tab:1', absPath });
+		expect(dt.getData(OPEN_EDITORS_DRAGOUT_MIME)).toBe('');
+		expect(dt.getData(URI_LIST_MIME)).toBe(buildFileUriList([absPath]));
+	});
+
+	it('无绝对路径时仅写来源标记，不写 uri-list', () => {
+		const dt = makeDataTransfer([]);
+		const event = { dataTransfer: dt } as unknown as DragEvent;
+		beginOpenEditorsTabDrag(event, { fromTabId: 'tab:1', absPath: null });
+		expect(dt.getData(OPEN_EDITORS_DRAGOUT_MIME)).toBe('');
+		expect(dt.getData(URI_LIST_MIME)).toBe('');
+	});
+
+	it('来源标记判定与空路径 uri-list 构造', () => {
+		expect(isOpenEditorsDragOutDrag([OPEN_EDITORS_DRAGOUT_MIME])).toBe(true);
+		expect(isOpenEditorsDragOutDrag([OPEN_EDITORS_DRAG_MIME])).toBe(false);
+		expect(buildOpenEditorsDragOutUriList(null)).toBeNull();
+		expect(buildOpenEditorsDragOutUriList('D:/a.ts')).toBe(buildFileUriList(['D:/a.ts']));
 	});
 });

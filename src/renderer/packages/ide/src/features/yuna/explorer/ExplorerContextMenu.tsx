@@ -157,9 +157,16 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 		[isFile, row, compareSel],
 	);
 
-	/** 打开方式分组动作（仅文件行接线） */
+	/** 打开方式分组动作（仅文件行接线：内置编辑器 / 系统默认程序 / 外部工具） */
 	const openWithGroup = useMemo<OpenWithGroup | null>(
-		() => (isFile ? { openWithEditor: runner.openWithEditor, openWithSystem: runner.openWithSystem } : null),
+		() =>
+			isFile
+				? {
+						openWithEditor: runner.openWithEditor,
+						openWithSystem: runner.openWithSystem,
+						openWithExternal: runner.openInExternalEditor,
+					}
+				: null,
 		[isFile, runner],
 	);
 	/** 比较分组动作与可用性（仅文件行接线） */
@@ -203,7 +210,6 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 				openInBrowser: runner.openInBrowser,
 				revealInOs: runner.revealInOs,
 				openInTerminal: runner.openInTerminal,
-				openInExternalEditor: runner.openInExternalEditor,
 				findInFolder: runner.findInFolder,
 				copyPath: runner.copyPath,
 				copyRelativePath: runner.copyRelativePath,

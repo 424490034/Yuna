@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_AUTO_REVEAL_EXCLUDE } from '../../../../../../../shared/ide/explorerGlob';
+import type { IncrementalNamingMode } from '../../../../../../../shared/ide/incrementalNaming';
 
 /** 单击/双击语义（workbench.list.openMode / workbench.tree.expandMode） */
 export type ExplorerClickMode = 'singleClick' | 'doubleClick';
@@ -57,6 +58,8 @@ export type ExplorerViewSettings = {
 	findMode: ExplorerFindMode;
 	/** 树查找匹配类型 */
 	findMatchType: ExplorerFindMatchType;
+	/** 重名增量命名策略（explorer.incrementalNaming） */
+	incrementalNaming: IncrementalNamingMode;
 };
 
 /** 默认文件嵌套规则（与编辑器资源管理器默认值一致） */
@@ -90,6 +93,7 @@ export const DEFAULT_EXPLORER_VIEW_SETTINGS: ExplorerViewSettings = {
 	excludeGitIgnore: true,
 	findMode: 'highlight',
 	findMatchType: 'fuzzy',
+	incrementalNaming: 'simple',
 };
 
 /** 布尔项规整（非布尔回落默认） */
@@ -114,6 +118,11 @@ function autoRevealModeOf(value: unknown): ExplorerAutoRevealMode {
 		return 'off';
 	}
 	return value === 'focusNoScroll' || value === 'on' || value === 'off' ? value : 'on';
+}
+
+/** 重名增量命名策略规整（非法取值回落 simple） */
+function incrementalNamingModeOf(value: unknown): IncrementalNamingMode {
+	return value === 'smart' || value === 'disabled' ? value : 'simple';
 }
 
 /**
@@ -154,6 +163,7 @@ export function normalizeExplorerViewSettings(
 		excludeGitIgnore: boolOr(src.excludeGitIgnore, DEFAULT_EXPLORER_VIEW_SETTINGS.excludeGitIgnore),
 		findMode: src.findMode === 'filter' ? 'filter' : 'highlight',
 		findMatchType: src.findMatchType === 'contiguous' ? 'contiguous' : 'fuzzy',
+		incrementalNaming: incrementalNamingModeOf(src.incrementalNaming),
 	};
 }
 
@@ -178,6 +188,7 @@ export type ExplorerEditorSettingsSource = {
 	explorerExcludeGitIgnore?: boolean;
 	explorerFindMode?: ExplorerFindMode;
 	explorerFindMatchType?: ExplorerFindMatchType;
+	explorerIncrementalNaming?: IncrementalNamingMode;
 };
 
 /**
@@ -207,6 +218,7 @@ export function explorerViewSettingsFromEditorSettings(
 		excludeGitIgnore: source?.explorerExcludeGitIgnore,
 		findMode: source?.explorerFindMode,
 		findMatchType: source?.explorerFindMatchType,
+		incrementalNaming: source?.explorerIncrementalNaming,
 	});
 }
 

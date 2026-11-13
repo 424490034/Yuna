@@ -508,6 +508,7 @@ export enum NodeIPCServerUrl {
   ClipboardReplay = '/clipboard/replay',
   ClipboardWriteFiles = '/clipboard/write/files',
   ClipboardWriteImage = '/clipboard/write/image',
+  ClipboardReadFilePaths = '/clipboard/read/file-paths',
 
   // ! OpenClaw 模块接口
   // info Gateway 管理

@@ -11,6 +11,11 @@ import { useExplorerInlineEdit } from './useExplorerInlineEdit';
 import type { ExplorerSelectionState } from './behaviorTable';
 import type { DirListData, ExplorerInlineEdit } from './types';
 import { DEFAULT_AUTO_REVEAL_EXCLUDE, isPathOrAncestorExcluded } from '../../../../../../../shared/ide/explorerGlob';
+import { deriveTreeWorkspaceKey, readPersistedTreeState, writePersistedTreeState } from './treeStatePersistence';
+import { useTreeStateRestore, type TreeRestoreLoadStatus } from './useTreeStateRestore';
+
+/** 展开态持久化防抖时长（毫秒） */
+const TREE_STATE_PERSIST_DEBOUNCE_MS = 300;
 
 /** hook 参数（shell 可缺省：IDE 窗口初始化早期 yunaShell 尚未注入） */
 export type UseExplorerModelParams = {
@@ -18,6 +23,8 @@ export type UseExplorerModelParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	/** 根清单（主树=当前 workspace 单根；参考树=参考项目单根；模型天然支持多根） */
 	roots: { rootKey: string; label: string; exists: boolean }[];
+	/** 工作区持久化标识（展开态按此隔离；缺省按路径形态根键推导，无法推导时不持久化） */
+	persistKey?: string;
 	/** 外部刷新信号（useWorkspaceFileWatcher 防抖后的自增 epoch；变化时重拉已加载目录 diff 合并） */
 	fsEpoch: number;
 	/** 编辑器激活文件 reveal（VS Code 语义：传入时逐级加载定位并选中） */
@@ -104,6 +111,13 @@ function isDirListData(v: unknown): v is DirListData {
  */
 export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelResult {
 	const { roots, fsEpoch, revealTarget } = p;
+	/** 工作区持久化标识（显式参数优先，其次按路径形态根键推导；空串=不持久化） */
+	const treeWorkspaceKey = useMemo(() => deriveTreeWorkspaceKey(p.persistKey, roots ?? []), [p.persistKey, roots]);
+	/** 根清单内容签名（以字符串作为 effect 依赖，避免上层每次渲染新建数组导致 effect 反复重启） */
+	const rootsSig = useMemo(
+		() => (roots ?? []).map((r) => `${r.rootKey}:${r.exists ? 1 : 0}:${r.label}`).join('|'),
+		[roots],
+	);
 	/** 参数快照（异步回调读最新值，避免 effect 依赖膨胀） */
 	const paramsRef = useRef(p);
 	paramsRef.current = p;
@@ -114,10 +128,23 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	}
 	/** 树结构版本号（模型可变，bump 驱动 rows 重算） */
 	const [version, setVersion] = useState(0);
-	/** 展开集合（键 rootKey:rel） */
-	const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => new Set());
+	/** 展开态恢复世代（根目录加载完成后自增，驱动恢复加载器） */
+	const [restoreEpoch, setRestoreEpoch] = useState(0);
+	/** 展开集合（键 rootKey:rel；挂载时从工作区持久化恢复） */
+	const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => readPersistedTreeState(treeWorkspaceKey));
 	/** 展开集合镜像（applyExpanded 同步维护，reveal 行匹配读取） */
 	const expandedRef = useRef<ReadonlySet<string>>(expanded);
+	/** 已应用持久化状态的工作区标识（工作区切换检测基准） */
+	const restoredWorkspaceKeyRef = useRef(treeWorkspaceKey);
+	/** 当前工作区标识镜像（防抖写入/卸载落盘读取最新值） */
+	const workspaceKeyRef = useRef(treeWorkspaceKey);
+	workspaceKeyRef.current = treeWorkspaceKey;
+	/** 上次已持久化的展开集合引用（相同引用跳过重复写） */
+	const lastPersistedSetRef = useRef<ReadonlySet<string>>(expandedRef.current);
+	/** 上次已持久化的工作区标识 */
+	const lastPersistedKeyRef = useRef(treeWorkspaceKey);
+	/** 展开态防抖写入计时器 */
+	const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	/** 选择状态 */
 	const [selection, setSelection] = useState<ExplorerSelectionState>({ focusKey: null, selected: new Set(), anchorKey: null });
 	/** fsEpoch 上次消费值（变化检测基准） */
@@ -143,6 +170,9 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	/** bump 版本驱动 rows 重算 */
 	const bumpVersion = useCallback(() => setVersion((v) => v + 1), []);
 
+	/** bump 恢复世代（根目录就绪后触发恢复加载器扫描） */
+	const bumpRestoreEpoch = useCallback(() => setRestoreEpoch((v) => v + 1), []);
+
 	/** 展开集合统一写入口：updater 基于镜像计算，返回原引用时跳过 setState（bail-out 防死循环） */
 	const applyExpanded = useCallback((updater: (prev: ReadonlySet<string>) => ReadonlySet<string>) => {
 		const next = updater(expandedRef.current);
@@ -153,12 +183,81 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		setExpandedState(next);
 	}, []);
 
-	/** 拉取目录并合入模型（成功 diff 复用引用；失败静默缓存空态防抖动） */
+	// 工作区切换：先把旧工作区待写状态落盘，再重读目标工作区展开集合（避免串工作区）
+	useEffect(() => {
+		if (treeWorkspaceKey === restoredWorkspaceKeyRef.current) {
+			return;
+		}
+		/** 切换前的工作区标识 */
+		const previousKey = restoredWorkspaceKeyRef.current;
+		if (previousKey) {
+			writePersistedTreeState(previousKey, expandedRef.current);
+		}
+		restoredWorkspaceKeyRef.current = treeWorkspaceKey;
+		if (persistTimerRef.current) {
+			clearTimeout(persistTimerRef.current);
+			persistTimerRef.current = null;
+		}
+		applyExpanded(() => readPersistedTreeState(treeWorkspaceKey));
+		// 记录基准：本次恢复不算用户改动，防抖写入不会把旧集合写进新键
+		lastPersistedKeyRef.current = treeWorkspaceKey;
+		lastPersistedSetRef.current = expandedRef.current;
+	}, [treeWorkspaceKey, applyExpanded]);
+
+	// 展开态变化：防抖持久化（引用未变或工作区未变时跳过重复写）
+	useEffect(() => {
+		if (!treeWorkspaceKey) {
+			return;
+		}
+		if (lastPersistedKeyRef.current === treeWorkspaceKey && lastPersistedSetRef.current === expanded) {
+			return;
+		}
+		if (persistTimerRef.current) {
+			clearTimeout(persistTimerRef.current);
+		}
+		persistTimerRef.current = setTimeout(() => {
+			persistTimerRef.current = null;
+			// 定时器触发时读最新镜像，避免闭包持有过期集合
+			lastPersistedKeyRef.current = treeWorkspaceKey;
+			lastPersistedSetRef.current = expandedRef.current;
+			writePersistedTreeState(treeWorkspaceKey, expandedRef.current);
+		}, TREE_STATE_PERSIST_DEBOUNCE_MS);
+		return () => {
+			if (persistTimerRef.current) {
+				clearTimeout(persistTimerRef.current);
+				persistTimerRef.current = null;
+			}
+		};
+	}, [expanded, treeWorkspaceKey]);
+
+	// 卸载：把防抖窗口内的最新展开态落盘（切换工作区由上方 effect 负责）
+	useEffect(() => {
+		return () => {
+			if (persistTimerRef.current) {
+				clearTimeout(persistTimerRef.current);
+				persistTimerRef.current = null;
+			}
+			/** 卸载时的工作区标识 */
+			const key = workspaceKeyRef.current;
+			if (!key) {
+				return;
+			}
+			if (lastPersistedKeyRef.current === key && lastPersistedSetRef.current === expandedRef.current) {
+				return;
+			}
+			writePersistedTreeState(key, expandedRef.current);
+		};
+	}, []);
+
+	/**
+	 * 拉取目录并合入模型（成功 diff 复用引用；失败静默缓存空态防抖动）。
+	 * @returns 加载结果状态（not-found=协议明确失败，供恢复器清理陈旧展开键）
+	 */
 	const fetchDir = useCallback(
-		async (rootKey: string, rel: string): Promise<void> => {
+		async (rootKey: string, rel: string): Promise<TreeRestoreLoadStatus> => {
 			const shell = paramsRef.current.shell;
 			if (!shell) {
-				return;
+				return 'skipped';
 			}
 			try {
 				const data = await shell.invoke('fs:listDir', rel, {
@@ -177,7 +276,13 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 						total: data.total ?? data.entries.length,
 					});
 					bumpVersion();
+					return 'loaded';
 				}
+				// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
+				if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
+					return 'not-found';
+				}
+				return 'failed';
 			} catch {
 				// 加载失败：已加载目录保留旧 children 等待下次 fsEpoch 重试；未加载目录缓存空态防抖动
 				const node = modelRef.current?.getNode(rootKey, rel);
@@ -185,22 +290,60 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 					modelRef.current?.loadDir(rootKey, rel, { entries: [], truncated: false, total: 0 });
 					bumpVersion();
 				}
+				return 'failed';
 			}
 		},
 		[bumpVersion],
 	);
 
-	/** 确保目录已加载（已加载或非目录直接返回） */
-	const ensureDirLoaded = useCallback(
-		async (rootKey: string, rel: string): Promise<void> => {
+	/** 确保目录已加载并返回结果（节点缺失/非目录/已加载返回 skipped） */
+	const ensureDirLoadedStatus = useCallback(
+		async (rootKey: string, rel: string): Promise<TreeRestoreLoadStatus> => {
 			const node = modelRef.current?.getNode(rootKey, rel);
-			if (!node || node.kind !== 'dir' || node.loaded) {
-				return;
+			if (!node || node.kind !== 'dir') {
+				return 'skipped';
 			}
-			await fetchDir(rootKey, rel);
+			if (node.loaded) {
+				return 'loaded';
+			}
+			return fetchDir(rootKey, rel);
 		},
 		[fetchDir],
 	);
+
+	/** 确保目录已加载（已加载或非目录直接返回） */
+	const ensureDirLoaded = useCallback(
+		async (rootKey: string, rel: string): Promise<void> => {
+			await ensureDirLoadedStatus(rootKey, rel);
+		},
+		[ensureDirLoadedStatus],
+	);
+
+	/** 移除陈旧展开键（恢复加载返回 not-found 时清理） */
+	const pruneExpandedKey = useCallback(
+		(key: string) => {
+			applyExpanded((prev) => {
+				if (!prev.has(key)) {
+					return prev;
+				}
+				const next = new Set(prev);
+				next.delete(key);
+				return next;
+			});
+		},
+		[applyExpanded],
+	);
+
+	// 展开态恢复加载：根目录加载完成后补齐持久化展开目录的子项，并清理已不存在的陈旧键
+	useTreeStateRestore({
+		workspaceKey: treeWorkspaceKey,
+		restoreEpoch,
+		// info 读镜像而非渲染闭包：工作区切换 effect 与恢复 effect 同批执行，闭包内的 expanded 仍是旧值
+		getExpanded: () => expandedRef.current,
+		rootKeys: (roots ?? []).map((r) => r.rootKey),
+		ensureDirLoadedStatus,
+		onPruneKey: pruneExpandedKey,
+	});
 
 	/** 新建提交桥：成功后展开并加载父目录、选中新条目（VS Code 新建语义；rootKey=目标根） */
 	const handleCommitNew = useCallback(
@@ -281,15 +424,13 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		}
 		/** 竞态标记（清理函数置位） */
 		let cancelled = false;
-		/** 根规格快照 */
-		const rootSpecs = roots ?? [];
+		/** 根规格快照（读最新参数，effect 只随内容签名重启） */
+		const rootSpecs = paramsRef.current.roots ?? [];
 		// 同步根清单（同名根保留加载状态）
 		model.setRoots(rootSpecs.map((r) => ({ rootKey: r.rootKey, label: r.label })));
-		// 根清单内容签名（仅内容变化时应用默认展开，避免覆盖用户折叠态）
-		const sig = rootSpecs.map((r) => `${r.rootKey}:${r.exists ? 1 : 0}:${r.label}`).join('|');
 		/** 根清单是否真实变化（首挂载恒 true） */
-		const rootsChanged = sig !== rootsSigRef.current;
-		rootsSigRef.current = sig;
+		const rootsChanged = rootsSig !== rootsSigRef.current;
+		rootsSigRef.current = rootsSig;
 		if (rootsChanged) {
 			// info 根清单变化即重算行：新增根先出根行，移除根立即清理（不能只依赖后续目录拉取的 bump）
 			bumpVersion();
@@ -322,6 +463,11 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 					await fetchDir(r.rootKey, '');
 				}
 			}
+			// 根清单变化且根目录已就绪：触发展开态恢复加载器补齐持久化展开目录的子项
+			// info 仅在根清单真实变化时 bump：避免每次渲染的新数组引用触发无休止重跑
+			if (rootsChanged && !cancelled) {
+				bumpRestoreEpoch();
+			}
 			// fsEpoch 变化：重拉全部已加载目录（loadDir diff 复用同名同 kind 节点引用）
 			if (fsEpoch !== lastEpochRef.current) {
 				lastEpochRef.current = fsEpoch;
@@ -336,7 +482,7 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		return () => {
 			cancelled = true;
 		};
-	}, [roots, fsEpoch, applyExpanded, fetchDir, bumpVersion]);
+	}, [rootsSig, fsEpoch, applyExpanded, fetchDir, bumpVersion, bumpRestoreEpoch]);
 
 	// reveal 定位：逐级懒加载祖先链 → 祖先入 expanded → 目标行选中（VS Code revealAndSelect 语义）
 	useEffect(() => {

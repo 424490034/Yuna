@@ -14,6 +14,8 @@ export type DirEntry = {
 	ignored?: boolean;
 	/** 修改时间（排序 modified 时由主进程附带） */
 	mtimeMs?: number;
+	/** 软链接条目（目录与文件均覆盖；主进程按链接目标判定 isDirectory） */
+	symlink?: boolean;
 };
 
 /** 单目录列表数据（entries + 主进程 listDir 截断标记） */
@@ -21,6 +23,18 @@ export type DirListData = { entries: DirEntry[]; truncated: boolean; total: numb
 
 /** 剪贴板条目（剪切/复制携带的文件项） */
 export type ExplorerClipboardItem = { rel: string; isDir: boolean };
+
+/** 粘贴结果（结构化返回：区分整体成败、已完成落点与未完成源路径） */
+export type ExplorerPasteResult = {
+	/** 是否全部条目均完成 */
+	ok: boolean;
+	/** 已完成移动的落点相对路径 */
+	moved: string[];
+	/** 已完成复制的落点相对路径 */
+	copied: string[];
+	/** 未完成（失败或未处理）的源相对路径 */
+	failed: string[];
+};
 
 /** 资源管理器剪贴板状态（主树与参考树共享；mode 决定粘贴语义） */
 export type ExplorerClipboardState = {
@@ -36,6 +50,7 @@ export type GitPathStatusMap = Record<string, { xy: string; label: string }>;
 export type WorkspaceExplorerActions = {
 	openToSide: (rel: string) => void;
 	openInBrowser: (rel: string) => void;
+	/** 系统默认程序打开（主进程 shell.openPath 语义，交给操作系统关联程序） */
 	openWithDefault: (rel: string) => void;
 	revealInOs: (rel: string) => void;
 	/** 传入作为 PTY 工作目录的相对路径（文件则为所在目录）；rootKey 由树实例透传 */
@@ -53,7 +68,7 @@ export type WorkspaceExplorerActions = {
 		mode: 'copy' | 'cut',
 		items: ExplorerClipboardItem[],
 		nameOverrides: Record<string, string>,
-	) => Promise<boolean>;
+	) => Promise<ExplorerPasteResult>;
 	/** 导入仓外（操作系统）文件/文件夹到目标目录：复制语义，重名自动增量命名；成功/部分成功返回 true */
 	importEntries: (destDirRel: string, absPaths: string[]) => Promise<boolean>;
 	/** 仓内拖拽移动条目到目标目录：剪切粘贴语义（重名自动增量命名），成功返回 true */
@@ -119,6 +134,8 @@ export type ExplorerTreeProps = {
 	/** 共享剪贴板状态（多根互通；粘贴/剪切/复制仅同根启用） */
 	clipboard: ExplorerClipboardState;
 	setClipboard: (c: ExplorerClipboardState) => void;
+	/** 取消剪切态（提供时 Esc 清空剪切优先调用；缺省回退 setClipboard(null)） */
+	onCancelCut?: () => void;
 	/** 目录行「在文件夹中查找」回调（rootKey 由树透传） */
 	onFindInFolder: (dirRel: string, rootKey?: string) => void;
 	/** 参考树传，主树省略（剪贴板归属/reveal 根判定；多根树省略） */
@@ -137,6 +154,14 @@ export type ExplorerTreeProps = {
 	reorderableRootKeys?: readonly string[];
 	/** 行相对路径 → 绝对路径（树拖出编辑器区开档用；上层按根映射提供，缺省不写 uri-list） */
 	resolveAbsPath?: (rootKey: string, relPath: string) => string | null;
+	/** 工作区持久化标识（显式键优先；缺省按路径形态的根键推导，无法推导则不持久化） */
+	persistKey?: string;
+	/** 只读根键集合（显式清单优先；未提供时按 referenceRootsEditable 推导） */
+	readOnlyRootKeys?: readonly string[];
+	/** 参考根是否可编辑（未接线 undefined 时不置锁；false 时全部参考根展示只读锁，主根永不置锁） */
+	referenceRootsEditable?: boolean;
+	/** 错误提示通道（粘贴部分失败时汇总未完成数量） */
+	notifyError?: (msg: string) => void;
 };
 
 /** 导出 folder 类型（树组件 props 用） */

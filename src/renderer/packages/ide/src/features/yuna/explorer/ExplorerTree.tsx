@@ -12,11 +12,16 @@ import { applyRowClick, createTypeAhead, dispatchKey } from './behaviorTable';
 import { aggregateDirStatus, dirStatusOf, dirStatusTitleOf } from './gitDecorate';
 import { useExplorerModel } from './useExplorerModel';
 import { useExplorerDragDrop } from './useExplorerDragDrop';
+import { useClipboardFilePaths } from './useClipboardFilePaths';
 import { ExplorerContextMenu, type ExplorerMenuRunner, type ExplorerMenuState } from './ExplorerContextMenu';
 import { ExplorerRowView } from './components/ExplorerRow';
 import { ExplorerIconFonts } from './fileIcons';
 import { ExplorerScrollbar } from './ExplorerScrollbar';
 import { ExplorerFilterInput } from './components/ExplorerFilterInput';
+import { ExplorerStickyHeaderView } from './components/ExplorerStickyHeader';
+import { resolveStickyHeader } from './explorerStickyHeader';
+import { useExplorerPendingDirs } from './hooks/useExplorerPendingDirs';
+import { useExplorerSegmentNav } from './hooks/useExplorerSegmentNav';
 import {
   filterTreeRows,
   type ExplorerFilterRange,
@@ -25,10 +30,13 @@ import { useExplorerSortPrefs } from './explorerSortPrefs';
 import { normalizeExplorerViewSettings } from './explorerSettings';
 import { clearCompareSelection, setCompareSelection, useCompareSelection } from './compareSelection';
 import { nestCollapsedKey } from './flattenRows';
+import { clearExplorerUndoJournal } from './explorerUndoJournal';
+import { useExplorerUndoKeys } from './useExplorerUndoKeys';
 import { EditorThemeModal } from '../components/common/editorThemeModal.styles';
 import './styles/vscodeExplorer.css';
 import { ExplorerInlineInput } from './components/ExplorerInlineInput';
 import { ExplorerEmptyView } from './components/ExplorerEmptyView';
+import { summarizeClipboardImport } from './clipboardImportSummary';
 import type { ExplorerRow } from './flattenRows';
 import type { ExplorerTreeProps, WorkspaceExplorerHandle } from './types';
 
@@ -74,6 +82,37 @@ const TreeScroll = styled.div`
 	outline: none;
 `;
 
+/** 系统剪贴板导入目标目录说明 */
+const ImportDestLine = styled.p`
+	margin: 0 0 6px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm, 12px);
+`;
+
+/** 系统剪贴板导入文件名清单（限高滚动） */
+const ImportNameList = styled.ul`
+	max-height: 180px;
+	margin: 4px 0 0;
+	padding-left: 18px;
+	overflow-y: auto;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm, 12px);
+`;
+
+/** 系统剪贴板导入文件名条目（单行省略） */
+const ImportNameItem = styled.li`
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+`;
+
+/** 系统剪贴板导入溢出提示 */
+const ImportOverflowLine = styled.p`
+	margin: 4px 0 0;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm, 12px);
+`;
+
 /** 树外框（overlay 滚动条的定位宿主；原生滚动条隐藏） */
 const TreeHost = styled.div`
 	position: relative;
@@ -84,7 +123,7 @@ const TreeHost = styled.div`
 
 /** 树组件（forwardRef 暴露 beginCreate/collapseAll 兼容旧 WorkspaceExplorerHandle 契约） */
 export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProps>(function ExplorerTree(props, ref) {
-	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys, resolveAbsPath } = props;
+	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, onCancelCut, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys, resolveAbsPath, persistKey, readOnlyRootKeys, referenceRootsEditable, notifyError } = props;
 	const { t } = useI18n();
 	/** 资源管理器视图设置（未注入时用默认值） */
 	const viewSettings = useMemo(() => normalizeExplorerViewSettings(settings), [settings]);
@@ -109,6 +148,16 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		(rootKeyOfRow: string | undefined) => (rootKeyOfRow ? pathStatusByRoot?.[rootKeyOfRow] ?? pathStatus : pathStatus),
 		[pathStatusByRoot, pathStatus]
 	);
+	/** 只读根键集合（显式清单优先；未接线 undefined 时不置锁；参考根不可编辑时整组置锁，主根永不置锁） */
+	const readOnlyRootSet = useMemo(() => {
+		if (readOnlyRootKeys) {
+			return new Set(readOnlyRootKeys);
+		}
+		if (referenceRootsEditable === undefined || referenceRootsEditable === true) {
+			return new Set<string>();
+		}
+		return new Set(roots.filter((r) => r.rootKey !== MAIN_ROOT_KEY).map((r) => r.rootKey));
+	}, [readOnlyRootKeys, referenceRootsEditable, roots]);
 	/** 失联根键集合（exists=false 的根：灰态展示且不发起 fs 请求） */
 	const missingRootKeys = useMemo(() => {
 		const set = new Set<string>();
@@ -137,6 +186,10 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		count: number;
 		resolve: (ok: boolean) => void;
 	} | null>(null);
+	/** 待确认的系统剪贴板文件导入（内部剪贴板为空时 Ctrl+V 触发） */
+	const [pendingImport, setPendingImport] = useState<{ destRel: string; rootKey: string; paths: string[] } | null>(null);
+	/** 系统剪贴板导入请求进行中（确认按钮 loading） */
+	const [importing, setImporting] = useState(false);
 	/** 过滤输入框即时值（受控） */
 	const [filterDraft, setFilterDraft] = useState('');
 	/** 生效过滤查询（防抖后落地） */
@@ -149,6 +202,13 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	/** 比较基线快照（域级暂存镜像；菜单派发读最新值，不进渲染路径） */
 	const compareSelectionRef = useRef<{ rootKey: string; relPath: string; displayName: string } | null>(null);
+	/** 系统剪贴板文件路径读取器（内部剪贴板为空时 Ctrl+V 回退） */
+	const readClipboardFilePaths = useClipboardFilePaths();
+	/** 系统剪贴板导入确认清单（文件名限条展示 + 目标相对目录） */
+	const pendingImportSummary = useMemo(
+		() => (pendingImport ? summarizeClipboardImport(pendingImport.paths, pendingImport.destRel) : null),
+		[pendingImport],
+	);
 
 	// 排序偏好（模块级外部 store + localStore 持久化；多实例共享）
 	const { sortOrder } = useExplorerSortPrefs();
@@ -226,6 +286,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		markGitIgnored: viewSettings.excludeGitIgnore,
 		visibleRelsByRoot,
 		fileNesting,
+		persistKey,
 		// info 定位根键取激活 tab 归属根（多根树定位到对应子树），缺省回落树焦点根（单根树/旧调用零改动）
 		revealTarget: useMemo(() => (selectedRel ? { rootKey: selectedRootKey ?? treeRootKey, rel: selectedRel } : null), [selectedRel, selectedRootKey, treeRootKey]),
 		autoRevealExclude: viewSettings.autoRevealExclude,
@@ -258,6 +319,14 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	});
 	const { rows, expanded, toggleDir, collapseAll, selection, setSelection, inlineEdit, ensureDirLoaded, refresh, expandDir, toggleExpandedKey, truncatedTotal } = model;
 
+	// 工作区切换清空撤销日志（旧工作区路径不再适用）
+	useEffect(() => {
+		clearExplorerUndoJournal();
+	}, [persistKey]);
+
+	// 撤销/重做键盘执行器（成功后重拉已加载目录；提示由日志条目闭包发出）
+	const { runUndo, runRedo } = useExplorerUndoKeys({ refresh });
+
 	/** 过滤派生：按设置的模式与匹配类型产出可见行 + 命中区间 + 目录角标（空查询 rows 原引用直通） */
 	const filtered = useMemo(
 		() => filterTreeRows(rows, filterQuery, { mode: viewSettings.findMode, matchType: viewSettings.findMatchType }),
@@ -269,6 +338,12 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	const highlightByKey = filtered.highlightByKey;
 	/** 行 key → 目录后代命中数（目录角标） */
 	const countByKey = filtered.countByKey;
+	/** 未加载目录展开请求中的行 key（行内 loading 兜底） */
+	const pendingDirs = useExplorerPendingDirs(visibleRows);
+	/** 加载中标记与查询（稳定引用，供回调依赖） */
+	const { markPending: markPendingDir, isPending: isPendingDir } = pendingDirs;
+	/** 压缩链分段焦点（←/→ 段间移动；Esc 清除） */
+	const segmentNav = useExplorerSegmentNav({ focusKey: selection.focusKey, rows: visibleRows });
 
 	/** 焦点根键（键盘焦点行所属根；无焦点回退首个根。空白区/键盘操作的上下文根） */
 	const focusRootKey = useMemo(() => {
@@ -390,6 +465,15 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		estimateSize: () => ROW_HEIGHT,
 		overscan: OVERSCAN,
 	});
+	/** 虚拟行（粘性表头与行渲染共用一次读取） */
+	const virtualItems = virtualizer.getVirtualItems();
+	/** 滚动偏移（虚拟器权威值；测试桩缺省时回落首个虚拟行起点） */
+	const scrollTop = virtualizer.scrollOffset ?? virtualItems[0]?.start ?? 0;
+	/** 视口顶部粘性祖先行（首个可见行的折叠层级） */
+	const stickyHeader = useMemo(
+		() => resolveStickyHeader({ rows: visibleRows, scrollOffset: scrollTop, rowHeight: ROW_HEIGHT }),
+		[visibleRows, scrollTop],
+	);
 
 	// 焦点/选中变化滚动进视口（虚拟列表未滚动区域不可见）
 	useEffect(() => {
@@ -456,6 +540,10 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				return;
 			}
 			if (row.node.kind === 'dir') {
+				// 展开未加载目录：先标记行加载中（模型加载完成后按 loaded 收口）
+				if (!expanded.has(row.key) && !row.node.loaded) {
+					markPendingDir(row.key);
+				}
 				toggleDir(row.node.rootKey, row.node.rel);
 				return;
 			}
@@ -463,7 +551,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				toggleExpandedKey(viewSettings.fileNestingExpand ? nestCollapsedKey(row.key) : row.key);
 			}
 		},
-		[toggleDir, toggleExpandedKey, viewSettings.fileNestingExpand],
+		[toggleDir, toggleExpandedKey, viewSettings.fileNestingExpand, expanded, markPendingDir],
 	);
 
 	/** 点击是否落在展开箭头上（arrow 区域优先展开/折叠，不触发打开） */
@@ -633,13 +721,39 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			const contextRootKey = curRow?.node.rootKey ?? focusRootKey;
 			if (op === 'paste') {
 				const actions = actionsOf(contextRootKey);
-				if (!actions || !clipboard || clipboard.rootKey !== contextRootKey || !curRow) {
+				if (!actions) {
 					return;
 				}
-				const dest = curRow.node.kind === 'dir' ? curRow.node.rel : curRow.node.parent?.rel ?? '';
-				void actions.pasteEntries(dest, clipboard.mode, clipboard.items, {}).then((ok) => {
-					if (ok && clipboard.mode === 'cut') {
-						setClipboard(null);
+				/** 下拉落点目录：目录行=自身；文件行=父目录；空白区=根 */
+				const dest = curRow ? (curRow.node.kind === 'dir' ? curRow.node.rel : curRow.node.parent?.rel ?? '') : '';
+				const hasInternalClipboard = clipboard !== null && clipboard.items.length > 0;
+				if (hasInternalClipboard) {
+					// 跨根剪贴板不参与本根粘贴（与跨根拖拽同口径）
+					if (clipboard.rootKey !== contextRootKey) {
+						return;
+					}
+					void actions.pasteEntries(dest, clipboard.mode, clipboard.items, {}).then((result) => {
+						// info 仅全部完成才清空剪切剪贴板；部分失败保留剪贴板供用户重试
+						if (result.ok === true) {
+							if (clipboard.mode === 'cut') {
+								setClipboard(null);
+							}
+							return;
+						}
+						if (result.failed.length > 0) {
+							notifyError?.(
+								t(clipboard.mode === 'cut' ? 'explorer.moveFailedCount' : 'explorer.pasteFailedCount', {
+									count: result.failed.length,
+								}),
+							);
+						}
+					});
+					return;
+				}
+				// 内部剪贴板为空：回退读取系统剪贴板文件并弹确认
+				void readClipboardFilePaths().then((paths) => {
+					if (paths.length > 0) {
+						setPendingImport({ destRel: dest, rootKey: contextRootKey, paths });
 					}
 				});
 				return;
@@ -658,8 +772,39 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			}
 			setClipboard({ mode: op, items, rootKey: contextRootKey });
 		},
-		[actionsOf, focusRootKey, clipboard, setClipboard, selection.selected, keyIndex, visibleRows],
+		[actionsOf, focusRootKey, clipboard, setClipboard, selection.selected, keyIndex, visibleRows, readClipboardFilePaths, notifyError, t],
 	);
+
+	/** 取消剪切态（优先走上层回调，缺省直接清空共享剪贴板） */
+	const handleCancelCut = useCallback(() => {
+		if (onCancelCut) {
+			onCancelCut();
+			return;
+		}
+		setClipboard(null);
+	}, [onCancelCut, setClipboard]);
+
+	/** 确认导入系统剪贴板文件到目标目录（复用 importEntries 链路并刷新树） */
+	const handleConfirmImportClipboard = useCallback(async () => {
+		if (!pendingImport) {
+			return;
+		}
+		const actions = actionsOf(pendingImport.rootKey);
+		if (!actions) {
+			setPendingImport(null);
+			return;
+		}
+		setImporting(true);
+		try {
+			const ok = await actions.importEntries(pendingImport.destRel, pendingImport.paths);
+			if (ok) {
+				refresh();
+			}
+		} finally {
+			setImporting(false);
+			setPendingImport(null);
+		}
+	}, [pendingImport, actionsOf, refresh]);
 
 	/** 菜单落点目录：目录行=自身；文件行=父目录；空白区=仓根 */
 	const menuDestOf = useCallback((row: ExplorerRow | null) => (row ? (row.node.kind === 'dir' ? row.node.rel : row.node.parent?.rel ?? '') : ''), []);
@@ -801,13 +946,15 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				}
 			},
 			openWithEditor: () => {
+				// 内置编辑器：走树内打开链路（与单击/双击同一接线，不经过系统默认程序）
 				if (row) {
-					void actions.openWithDefault(row.node.rel);
+					onOpenFile(row.node.rel, row.node.rootKey);
 				}
 			},
 			openWithSystem: () => {
+				// 系统默认程序：主进程 shell.openPath 语义
 				if (row) {
-					void actions.openInExternalEditor(row.node.rel, menuRootKey);
+					void actions.openWithDefault(row.node.rel);
 				}
 			},
 			revealInOs: () => actions.revealInOs(row?.node.rel ?? ''),
@@ -840,7 +987,8 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			trash: () => deleteSelection(false),
 			deletePermanent: () => deleteSelection(true),
 		};
-	}, [actionsOf, focusRootKey, menu, menuDestOf, onFindInFolder, inlineEdit, handleClipboard, deleteSelection]);
+	// menuRunner 依赖（openWithEditor 走 onOpenFile 内开链路）
+	}, [actionsOf, focusRootKey, menu, menuDestOf, onFindInFolder, inlineEdit, handleClipboard, deleteSelection, onOpenFile]);
 
 	/** 键盘语义分派（B4.1-B4.9 + type-ahead） */
 	const onKeyDown = useCallback(
@@ -849,9 +997,20 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			if (inlineEdit.edit) {
 				return;
 			}
-			const action = dispatchKey(e.key, { ctrl: e.ctrlKey || e.metaKey });
+			const action = dispatchKey(e.key, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
 			const cur = selection.focusKey ? keyIndex.get(selection.focusKey) ?? -1 : -1;
 			const curRow = cur >= 0 ? visibleRows[cur] : null;
+			// 压缩链行：←/→ 优先段间移动、Home/End 直落首末段，边界退化为原有树行为
+			if (curRow && curRow.trail.length > 1) {
+				const segAction =
+					action.type === 'expand-or-descend' || action.type === 'collapse-or-ascend' || action.type === 'focus-first' || action.type === 'focus-last'
+						? action.type
+						: null;
+				if (segAction && segmentNav.applyKey(curRow.key, curRow.trail.length, segAction)) {
+					e.preventDefault();
+					return;
+				}
+			}
 			switch (action.type) {
 				case 'focus-move': {
 					const base = cur < 0 ? (action.delta > 0 ? -1 : 0) : cur;
@@ -915,7 +1074,33 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					e.preventDefault();
 					return;
 				}
+				case 'undo': {
+					runUndo();
+					e.preventDefault();
+					return;
+				}
+				case 'redo': {
+					runRedo();
+					e.preventDefault();
+					return;
+				}
 				case 'escape': {
+					// 优先级：分段焦点清除 → 剪切态取消 → 过滤清空（内联编辑在函数入口已提前返回，由输入行自身接管）
+					if (segmentNav.state) {
+						segmentNav.clear();
+						e.preventDefault();
+						return;
+					}
+					if (clipboard?.mode === 'cut') {
+						handleCancelCut();
+						e.preventDefault();
+						return;
+					}
+					if (filterOpen || filterDraft !== '') {
+						handleFilterEscape();
+						e.preventDefault();
+						return;
+					}
 					inlineEdit.cancel();
 					return;
 				}
@@ -931,7 +1116,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				}
 			}
 		},
-		[inlineEdit, selection, keyIndex, visibleRows, isRowExpanded, toggleRowExpanded, onOpenFile, focusIndex, focusParentOf, handleClipboard, deleteSelection],
+		[inlineEdit, selection, keyIndex, visibleRows, isRowExpanded, toggleRowExpanded, onOpenFile, focusIndex, focusParentOf, handleClipboard, deleteSelection, clipboard, handleCancelCut, filterOpen, filterDraft, handleFilterEscape, runUndo, runRedo, segmentNav],
 	);
 
 	// 对外命令：标题栏 inline 新建 / 折叠全部 / 手动刷新（兼容旧 WorkspaceExplorerHandle）
@@ -1075,6 +1260,17 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		>
 			{/* Seti/codicon 图标字体（@font-face 全局注入一次） */}
 			<ExplorerIconFonts />
+			{/* 粘性目录表头（滚动时固定首个可见行的最近祖先） */}
+			{stickyHeader ? (
+				<ExplorerStickyHeaderView
+					header={stickyHeader}
+					title={t('explorer.stickyJump')}
+					onActivate={() => {
+						focusIndex(stickyHeader.index);
+						virtualizer.scrollToIndex(stickyHeader.index, { align: 'start' });
+					}}
+				/>
+			) : null}
 			{/* 空态区分：过滤无命中给专用文案，「无文件」仅留给真实空目录 */}
 			{visibleRows.length === 0 && filterQuery.trim() ? (
 				<ExplorerEmptyView text={t('explorer.filterNoResults')} missing={false} />
@@ -1082,7 +1278,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				<ExplorerEmptyView text={t('explorer.empty')} missing={false} />
 			) : null}
 			<div className="monaco-list-rows" style={{ height: virtualizer.getTotalSize() }}>
-				{virtualizer.getVirtualItems().map((vi) => {
+				{virtualItems.map((vi) => {
 					// 新建输入行（VS Code：作为目标目录最后一个子项内联插入）
 					if (inlineNewSpot && vi.index === inlineNewSpot.index) {
 						return (
@@ -1136,6 +1332,12 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 							dropPosition={dnd.dropIndicator?.key === row.key ? dnd.dropIndicator.position : undefined}
 							matchRanges={highlightByKey.get(row.key) as ExplorerFilterRange[] | undefined}
 							matchCount={countByKey.get(row.key)}
+							symlinkTitle={t('explorer.symlink')}
+							readOnly={readOnlyRootSet.has(row.node.rootKey)}
+							readOnlyTitle={t('explorer.readonly')}
+							loading={row.node.kind === 'dir' && isRowExpanded(row) && isPendingDir(row.key)}
+							loadingTitle={t('explorer.loading')}
+							activeSegmentIndex={segmentNav.activeIndexFor(row.key)}
 							style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
 							draggable={viewSettings.enableDragAndDrop && Boolean(actionsOf(row.node.rootKey))}
 							onDragStart={(e) => dnd.onRowDragStart(e, row)}
@@ -1203,6 +1405,38 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 							dest: pendingDrop.destLabel,
 						})}
 					</p>
+				</EditorThemeModal>
+			) : null}
+			{/* 系统剪贴板文件导入确认（内部剪贴板为空时 Ctrl+V 触发） */}
+			{pendingImport !== null ? (
+				<EditorThemeModal
+					open
+					title={t('explorer.importClipboardTitle')}
+					okText={t('common.confirm')}
+					cancelText={t('common.cancel')}
+					confirmLoading={importing}
+					okButtonProps={{ disabled: importing }}
+					onOk={() => void handleConfirmImportClipboard()}
+					onCancel={() => setPendingImport(null)}
+				>
+					<p>{t('explorer.confirmImportClipboardFiles', { count: pendingImport.paths.length })}</p>
+					{pendingImportSummary ? (
+						<>
+							<ImportDestLine>
+								{t('explorer.confirmImportClipboardDest', { dest: pendingImportSummary.destRel || '/' })}
+							</ImportDestLine>
+							<ImportNameList>
+								{pendingImportSummary.names.map((name, index) => (
+									<ImportNameItem key={`${name}:${index}`}>{name}</ImportNameItem>
+								))}
+							</ImportNameList>
+							{pendingImportSummary.overflowCount > 0 ? (
+								<ImportOverflowLine>
+									{t('explorer.confirmImportClipboardOverflow', { count: pendingImportSummary.overflowCount })}
+								</ImportOverflowLine>
+							) : null}
+						</>
+					) : null}
 				</EditorThemeModal>
 			) : null}
 			</TreeScroll>

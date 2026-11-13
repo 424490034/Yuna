@@ -2,7 +2,17 @@
  * openEditorsCore 测试 — 待保存筛选（保存全部数据源）、拖拽落点判定与组内重排下标计算。
  */
 
-import { pickSavableTabs, isTabSavable, isTabWritable, dropPositionFromClientY, reorderIndexForDrop } from '../openEditorsCore';
+import {
+	pickSavableTabs,
+	isTabSavable,
+	isTabWritable,
+	dropPositionFromClientY,
+	reorderIndexForDrop,
+	countDirtyTabs,
+	firstDirtyTabId,
+	sortTabsForOpenEditors,
+	openEditorsTabName,
+} from '../openEditorsCore';
 import type { EditorTab } from '../../components/editor/EditorTabBar';
 
 /** 构造基础 tab（可覆写字段） */
@@ -81,5 +91,56 @@ describe('reorderIndexForDrop', () => {
 	it('来源或目标不在序列内不重排', () => {
 		expect(reorderIndexForDrop(['a', 'b'], 'x', 'b', 'before')).toBeNull();
 		expect(reorderIndexForDrop(['a', 'b'], 'a', 'x', 'before')).toBeNull();
+	});
+});
+
+describe('countDirtyTabs / firstDirtyTabId', () => {
+	it('仅统计脏标签数量', () => {
+		const tabs = [makeTab({ id: 't1', dirty: true }), makeTab({ id: 't2' }), makeTab({ id: 't3', dirty: true })];
+		expect(countDirtyTabs(tabs)).toBe(2);
+		expect(countDirtyTabs([])).toBe(0);
+	});
+
+	it('首个脏标签取渲染顺序第一项，无脏标签返回 null', () => {
+		const tabs = [makeTab({ id: 't1' }), makeTab({ id: 't2', dirty: true }), makeTab({ id: 't3', dirty: true })];
+		expect(firstDirtyTabId(tabs)).toBe('t2');
+		expect(firstDirtyTabId([makeTab({ id: 't1' })])).toBeNull();
+	});
+});
+
+describe('sortTabsForOpenEditors', () => {
+	it('editorOrder 保持原序且不修改入参', () => {
+		const tabs = [makeTab({ id: 't1' }), makeTab({ id: 't2' }), makeTab({ id: 't3' })];
+		const sorted = sortTabsForOpenEditors(tabs, 'editorOrder');
+		expect(sorted.map((t) => t.id)).toEqual(['t1', 't2', 't3']);
+		expect(sorted).not.toBe(tabs);
+	});
+
+	it('alphabetical 按展示名（消歧名优先，否则路径末段）', () => {
+		const tabs = [
+			makeTab({ id: 't1', filePath: 'src/zeta/b.ts' }),
+			makeTab({ id: 't2', filePath: 'src/alpha.ts' }),
+			makeTab({ id: 't3', filePath: 'x/a.ts', displayName: 'a.ts' }),
+		];
+		expect(openEditorsTabName(tabs[0])).toBe('b.ts');
+		expect(openEditorsTabName(tabs[2])).toBe('a.ts');
+		expect(sortTabsForOpenEditors(tabs, 'alphabetical').map((t) => t.id)).toEqual(['t3', 't2', 't1']);
+	});
+
+	it('fullPath 按完整相对路径排序', () => {
+		const tabs = [
+			makeTab({ id: 't1', filePath: 'b/a.ts' }),
+			makeTab({ id: 't2', filePath: 'a/z.ts' }),
+			makeTab({ id: 't3', filePath: 'a/b.ts' }),
+		];
+		expect(sortTabsForOpenEditors(tabs, 'fullPath').map((t) => t.id)).toEqual(['t3', 't2', 't1']);
+	});
+
+	it('fullPath 排序带根键前缀（多根不交叉）', () => {
+		const tabs = [
+			makeTab({ id: 't1', rootKey: 'ref', filePath: 'a.ts' }),
+			makeTab({ id: 't2', rootKey: 'main', filePath: 'z.ts' }),
+		];
+		expect(sortTabsForOpenEditors(tabs, 'fullPath').map((t) => t.id)).toEqual(['t2', 't1']);
 	});
 });

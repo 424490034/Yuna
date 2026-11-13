@@ -5850,6 +5850,8 @@ function AppMainWorkspaceInner() {
     setInlineResendSegments,
     setResendFromUserIndex,
     refreshGit,
+    // info 重名增量命名策略随设置实时生效（粘贴/导入链路消费）
+    incrementalNaming: editorSettings?.explorerIncrementalNaming,
   });
 
   /** 参考树动作集工厂依赖包（EditorLeftSidebar 参考项渲染处按 rootKey 调纯工厂构造，操作项与主树一致） */
@@ -5893,6 +5895,8 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       setResendFromUserIndex,
       refreshGit,
+      // info 参考树与主树共用同一增量命名策略
+      incrementalNaming: editorSettings?.explorerIncrementalNaming,
     }),
     [
       shell, workspace, t, flashComposerAttachErr, flashComposerInfo, folders, openFileInTab, setOpenTabs, activeTabId,
@@ -5902,6 +5906,8 @@ function AppMainWorkspaceInner() {
       setLastTurnUsage, setAwaitingReply, setStreamingThreadId, setStreaming, setStreamingThinking,
       clearStreamingToolPreviewNow, resetLiveAgentBlocks, setParsedPlan, setPlanFilePath,
       setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
+      // info 增量命名策略透传给参考树动作集（与主树同一策略）
+      editorSettings?.explorerIncrementalNaming,
       // info 两个计时 ref 在 useMemo 内被读取：ref 身份稳定，补入依赖不改变 memo 缓存行为
       streamStartedAtRef, firstTokenAtRef,
     ],
@@ -9069,6 +9075,12 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, openFileInTab, openFileFromAbsPath]
   );
 
+  /** Open Editors 行拖出到编辑器区：复用树拖出通道，落点为组内中心 */
+  const handleEditorDropOpenEditorsDragOut = useCallback(
+    (uris: string[], groupId: string) => handleEditorDropExplorerDragOut(groupId, 'center', uris),
+    [handleEditorDropExplorerDragOut],
+  );
+
   /** 引导页（无工作区）拖入：同一投放链路，落点为当前活动组（空窗口拖入即打开编辑器） */
   const handleWelcomeExternalFilesDrop = useCallback(
     (dropped: { files: File[]; directories: File[] }) => {
@@ -9195,6 +9207,8 @@ function AppMainWorkspaceInner() {
         onDropIntoGroup={onTabDropAction}
         onDropExternalFiles={handleEditorDropExternalFiles}
         onDropExplorerDragOut={handleEditorDropExplorerDragOut}
+        // info Open Editors 行拖出到编辑器区：与树拖出同一开档通道（组内落点）
+        onDropOpenEditorsDragOut={handleEditorDropOpenEditorsDragOut}
         renderTitleActions={renderTitleActions}
         onEmptyGroupAction={(groupId, action) => {
           if (action === 'closeGroup') {
@@ -9257,6 +9271,7 @@ function AppMainWorkspaceInner() {
       renderTitleActions,
       handleEditorDropExternalFiles,
       handleEditorDropExplorerDragOut,
+      handleEditorDropOpenEditorsDragOut,
       modelUriForTab,
       onConsumeTabReveal,
       breadcrumbSymbolsByPath,
@@ -9508,6 +9523,10 @@ function AppMainWorkspaceInner() {
       onExplorerReferenceOpenFile,
       referencePathStatus,
       onRefreshReferenceStatus: refreshReferenceStatus,
+      // info 参考根只读锁跟随 agent 设置（referencesEditable 默认 true=可编辑）
+      referenceRootsEditable: mergedAgentCustomization.referencesEditable,
+      // info 资源管理器错误提示（粘贴部分失败汇总）复用全局 toast 通道
+      notifyError: (msg: string) => showTransientToast(false, msg),
       // info Git 面板桥接 props（与 agent 右栏共用同一份 scmPaneBridge，Git 回调/数据均在桥内）
       gitPaneProps: scmPaneBridge,
       editorSettings,
@@ -9557,6 +9576,7 @@ function AppMainWorkspaceInner() {
       onExplorerReferenceOpenFile,
       referencePathStatus,
       refreshReferenceStatus,
+      mergedAgentCustomization.referencesEditable,
       scmPaneBridge,
       editorSettings,
       activeTabId,

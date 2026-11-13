@@ -789,6 +789,17 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 );
 });
 
+/** 按根键把相对路径拼成本根绝对路径（未知/失联根返回 null） */
+function folderAbsPathOf(folders: readonly YunaFolder[], rootKey: string, relPath: string): string | null {
+	const folder = folders.find((f) => f.rootKey === rootKey);
+	if (!folder || folder.exists === false || !folder.absPath) {
+		return null;
+	}
+	const base = folder.absPath.replace(/[\\/]+$/, '');
+	const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+	return rel ? `${base}/${rel}` : base;
+}
+
 /** 仅订阅 Git Files，使资源管理器装饰与左侧栏其它区（search/git tab）在 fullStatus 时解耦 */
 const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	shell,
@@ -808,6 +819,8 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	editorSettings,
 	openTabs,
 	onReorderReferenceFolders,
+	referenceRootsEditable,
+	notifyError,
 }: {
 	shell: Shell;
 	workspace: string;
@@ -832,6 +845,10 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	openTabs: EditorTab[];
 	/** 参考项目重排（多根资源管理器根行拖拽） */
 	onReorderReferenceFolders: (orderedRootKeys: string[]) => Promise<unknown>;
+	/** 参考根是否可编辑（false 时参考根展示只读锁；undefined 未接线不置锁） */
+	referenceRootsEditable?: boolean;
+	/** 错误提示通道（粘贴部分失败汇总） */
+	notifyError?: (msg: string) => void;
 }) {
 	const { gitPathStatus } = useAppShellGitFiles();
 	const { treeEpoch } = useAppShellGitMeta();
@@ -909,17 +926,11 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	}, [folders, referenceActionDeps, workspaceExplorerActions]);
 	/** 按根键映射绝对路径（树拖出 uri-list 构造：行相对路径拼所属根绝对路径；未知根返回 null） */
 	const resolveAbsPath = useCallback(
-		(rootKey: string, relPath: string) => {
-			const folder = folders.find((f) => f.rootKey === rootKey);
-			if (!folder || folder.exists === false || !folder.absPath) {
-				return null;
-			}
-			const base = folder.absPath.replace(/[\\/]+$/, '');
-			const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-			return rel ? `${base}/${rel}` : base;
-		},
+		(rootKey: string, relPath: string) => folderAbsPathOf(folders, rootKey, relPath),
 		[folders],
 	);
+	/** 取消剪切态：直接清空共享剪贴板（Esc 取消剪切的上层入口） */
+	const handleCancelCut = useCallback(() => setClipboard(null), [setClipboard]);
 	return (
 		<ExplorerTree
 			key={workspace}
@@ -944,6 +955,7 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			onRemoveRoot={onRemoveReferenceFolder}
 			clipboard={clipboard}
 			setClipboard={setClipboard}
+			onCancelCut={handleCancelCut}
 			onFindInFolder={onFindInFolder}
 			settings={explorerViewSettings}
 			revealFocusNoScroll={editorSettings?.explorerAutoReveal === 'focusNoScroll'}
@@ -951,6 +963,10 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			onReorderRoots={handleReorderRoots}
 			reorderableRootKeys={reorderableRootKeys}
 			resolveAbsPath={resolveAbsPath}
+			// info 展开/折叠状态按工作区隔离持久化（缺省 null 时不落盘）
+			persistKey={workspace ?? undefined}
+			referenceRootsEditable={referenceRootsEditable}
+			notifyError={notifyError}
 		/>
 	);
 });
@@ -1037,6 +1053,10 @@ interface EditorLeftSidebarProps {
 	savingOpenEditors: boolean;
 	/** Open Editors 行拖拽组内重排（来源 tab 落到目标 tab 前/后） */
 	onReorderOpenEditors: (fromTabId: string, toTabId: string, position: 'before' | 'after') => void;
+	/** 参考根是否可编辑（false 时参考根展示只读锁；undefined 未接线不置锁） */
+	referenceRootsEditable?: boolean;
+	/** 错误提示通道（粘贴部分失败汇总） */
+	notifyError?: (msg: string) => void;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -1085,6 +1105,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	onSaveAllOpenEditors,
 	savingOpenEditors,
 	onReorderOpenEditors,
+	referenceRootsEditable,
+	notifyError,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
@@ -1109,6 +1131,11 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	const [pickerBusy, setPickerBusy] = useState(false);
 	// 合并单树 ref（标题栏 inline 新建/折叠全部/手动刷新）
 	const mainTreeRef = useRef<WorkspaceExplorerHandle>(null);
+	// Open Editors 行绝对路径解析（复用按根拼路径逻辑，供拖出到编辑器区开档）
+	const resolveTabAbsPath = useCallback(
+		(tab: EditorTab) => folderAbsPathOf(folders, tab.rootKey ?? MAIN_ROOT_KEY, tab.filePath),
+		[folders],
+	);
 	// 保活视图集合（懒挂载：首次访问后常驻；渲染期登记当前视图，保证切换当帧挂载）
 	const visitedViewsRef = useRef<ReadonlySet<string>>(new Set(['explorer']));
 	if (!visitedViewsRef.current.has(editorLeftSidebarView)) {
@@ -1321,6 +1348,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								onSaveAll={onSaveAllOpenEditors}
 								saving={savingOpenEditors}
 								onReorder={onReorderOpenEditors}
+								// info 拖出到编辑器区开档：按 tab 归属根拼绝对路径（未知根返回 null 不写 uri-list）
+								resolveTabAbsPath={resolveTabAbsPath}
 							/>
 						) : null}
 						<div className="ref-editor-sidebar-section-bar">
@@ -1404,6 +1433,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 										editorSettings={editorSettings}
 										openTabs={openTabs}
 										onReorderReferenceFolders={onReorderReferenceFolders}
+										referenceRootsEditable={referenceRootsEditable}
+										notifyError={notifyError}
 									/>
 								</div>
 							) : (

@@ -1,6 +1,6 @@
 /**
  * ExplorerOpenEditorsRow — 「已打开的编辑器」单行（图标 + 名称 + 目录 + 关闭钮）：
- * 预览态斜体、拖拽悬停指示线与行级 drag 事件透传。
+ * 预览态斜体、中键关闭、拖拽悬停指示线与行级 drag 事件透传。
  */
 
 import { memo, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
@@ -100,6 +100,8 @@ export type ExplorerOpenEditorsRowProps = {
 	onClose: (tabId: string) => void;
 	/** 行激活回调 */
 	onActivate: (tabId: string) => void;
+	/** 是否允许拖拽（非编辑器顺序排序模式下禁用重排与拖出） */
+	dragEnabled: boolean;
 	/** 行级拖拽回调集（drag hook 提供） */
 	drag: UseOpenEditorsDragResult;
 };
@@ -130,6 +132,20 @@ export const ExplorerOpenEditorsRow = memo(function ExplorerOpenEditorsRow(p: Ex
 			p.onActivate(tab.id);
 		}
 	};
+	/** 中键按下即阻止浏览器自动滚动（关闭动作由 onAuxClick 承担） */
+	const handleMouseDown = (e: ReactMouseEvent) => {
+		if (e.button === 1) {
+			e.preventDefault();
+		}
+	};
+	/** 中键关闭标签（阻止中键默认滚动） */
+	const handleAuxClick = (e: ReactMouseEvent) => {
+		if (e.button !== 1) {
+			return;
+		}
+		e.preventDefault();
+		p.onClose(tab.id);
+	};
 	/** 行拖拽事件（hook 回调绑本行 tab id） */
 	const onDragStart = (e: DragEvent) => p.drag.handleDragStart(e, tab.id);
 	/** 行拖拽悬停 */
@@ -146,13 +162,15 @@ export const ExplorerOpenEditorsRow = memo(function ExplorerOpenEditorsRow(p: Ex
 			role="button"
 			tabIndex={0}
 			aria-droptarget={p.drag.dropTarget?.tabId === tab.id ? 'true' : undefined}
-			draggable
+			draggable={p.dragEnabled}
 			onDragStart={onDragStart}
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}
 			onDragEnd={p.drag.handleDragEnd}
+			onMouseDown={handleMouseDown}
 			onClick={handleActivate}
+			onAuxClick={handleAuxClick}
 			onKeyDown={handleKeyDown}
 		>
 			<IconSlot>

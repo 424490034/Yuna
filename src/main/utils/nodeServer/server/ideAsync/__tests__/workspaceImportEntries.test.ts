@@ -186,6 +186,15 @@ describe('fs:importEntries 校验与门禁', () => {
     expect(r).toMatchObject({ ok: false, error: 'path-not-found' });
   });
 
+  it('UNC 网络路径拒绝导入（network-path）', async () => {
+    const r = await workspaceRpc(
+      makeProps('fs:importEntries', [{ absPaths: ['\\\\server\\share\\ext-a.ts'], destDirRel: '' }]),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.imported).toEqual([]);
+    expect(r.skipped).toEqual([{ name: 'ext-a.ts', reason: 'network-path' }]);
+  });
+
   it('源为目标目录自身/祖先时跳过（自嵌套保护）', async () => {
     const r = await workspaceRpc(makeProps('fs:importEntries', [{ absPaths: [mainRoot], destDirRel: 'src' }]));
     expect(r.ok).toBe(true);

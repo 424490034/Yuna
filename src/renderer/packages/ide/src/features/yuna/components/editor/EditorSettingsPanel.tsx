@@ -12,6 +12,7 @@ import {
 	formatGlobList,
 	parseGlobList,
 } from '../../../../../../../../shared/ide/explorerGlob';
+import type { IncrementalNamingMode } from '../../../../../../../../shared/ide/incrementalNaming';
 
 export type EditorSettings = {
 	tabSize: number;
@@ -87,6 +88,8 @@ export type EditorSettings = {
 	explorerFindMode: 'highlight' | 'filter';
 	/** 树查找匹配类型（workbench.list.defaultFindMatchType） */
 	explorerFindMatchType: 'fuzzy' | 'contiguous';
+	/** 重名增量命名策略（explorer.incrementalNaming） */
+	explorerIncrementalNaming: IncrementalNamingMode;
 	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
 	/** diff 对比视图布局：并排（true）/内联单栏（false） */
@@ -151,6 +154,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	explorerExcludeGitIgnore: true,
 	explorerFindMode: 'highlight',
 	explorerFindMatchType: 'fuzzy',
+	explorerIncrementalNaming: 'simple',
 	restoreViewState: true,
 	diffRenderSideBySide: false,
 	diffIgnoreTrimWhitespace: true,
@@ -181,6 +185,7 @@ const EDITOR_SETTINGS_ENUMS = {
 	explorerExpandMode: ['singleClick', 'doubleClick'],
 	explorerFindMode: ['highlight', 'filter'],
 	explorerFindMatchType: ['fuzzy', 'contiguous'],
+	explorerIncrementalNaming: ['simple', 'smart', 'disabled'],
 	explorerAutoReveal: ['off', 'on', 'focusNoScroll'],
 } as const satisfies Partial<Record<keyof EditorSettings, readonly string[]>>;
 
@@ -248,6 +253,11 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		'explorerFindMatchType',
 		next.explorerFindMatchType,
 		defaults.explorerFindMatchType
+	);
+	next.explorerIncrementalNaming = normalizeEditorEnum(
+		'explorerIncrementalNaming',
+		next.explorerIncrementalNaming,
+		defaults.explorerIncrementalNaming
 	);
 
 	// info 数值项归一化：非有限数或越界值回落默认，避免输入框出现非法值
@@ -691,6 +701,22 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						options={[
 							{ value: 'fuzzy', label: t('editorSettings.optFindFuzzy') },
 							{ value: 'contiguous', label: t('editorSettings.optFindContiguous') },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerIncrementalNaming')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerIncrementalNaming')}
+						value={v.explorerIncrementalNaming}
+						onChange={(s) =>
+							patch({ explorerIncrementalNaming: s as EditorSettings['explorerIncrementalNaming'] })
+						}
+						options={[
+							{ value: 'simple', label: t('editorSettings.optNamingSimple') },
+							{ value: 'smart', label: t('editorSettings.optNamingSmart') },
+							{ value: 'disabled', label: t('editorSettings.optNamingDisabled') },
 						]}
 					/>
 				</label>

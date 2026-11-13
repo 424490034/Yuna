@@ -104,12 +104,12 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 		expect(labels).toEqual([
 			'在侧边打开',
 			'在浏览器中打开',
-			'默认编辑器（内置）',
+			'编辑器打开（内置）',
 			'系统默认程序',
+			'外部工具',
 			'选择以进行比较',
 			'在文件资源管理器中显示',
 			'在集成终端中打开',
-			'在外部编辑器中打开',
 			'复制路径',
 			'复制相对路径',
 			'剪切',
@@ -162,22 +162,22 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 
 	it('目录行菜单不展示打开方式分组（仅文件行）', () => {
 		renderMenu(makeProps({ menu: { x: 10, y: 10, row: makeRow('src', 'dir') } }));
-		expect(screen.queryByText('默认编辑器（内置）')).toBeNull();
+		expect(screen.queryByText('编辑器打开（内置）')).toBeNull();
 		expect(screen.queryByText('系统默认程序')).toBeNull();
 	});
 
 	it('空白区菜单不展示打开方式与比较分组', () => {
 		renderMenu(makeProps({ menu: { x: 10, y: 10, row: null } }));
-		expect(screen.queryByText('默认编辑器（内置）')).toBeNull();
+		expect(screen.queryByText('编辑器打开（内置）')).toBeNull();
 		expect(screen.queryByText('选择以进行比较')).toBeNull();
 		expect((screen.getByText('剪切').closest('button') as HTMLButtonElement).disabled).toBe(true);
 		expect((screen.getByText('粘贴').closest('button') as HTMLButtonElement).disabled).toBe(true);
 	});
 
-	it('点击「默认编辑器（内置）」触发 runner.openWithEditor 并关闭菜单', () => {
+	it('点击「编辑器打开（内置）」触发 runner.openWithEditor 并关闭菜单', () => {
 		const props = makeProps();
 		renderMenu(props);
-		fireEvent.mouseDown(screen.getByText('默认编辑器（内置）'));
+		fireEvent.mouseDown(screen.getByText('编辑器打开（内置）'));
 		expect(props.runner.openWithEditor).toHaveBeenCalledTimes(1);
 		expect(props.onClose).toHaveBeenCalledTimes(1);
 	});
@@ -187,6 +187,14 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 		renderMenu(props);
 		fireEvent.mouseDown(screen.getByText('系统默认程序'));
 		expect(props.runner.openWithSystem).toHaveBeenCalledTimes(1);
+		expect(props.onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it('点击「外部工具」触发 runner.openInExternalEditor 并关闭菜单', () => {
+		const props = makeProps();
+		renderMenu(props);
+		fireEvent.mouseDown(screen.getByText('外部工具'));
+		expect(props.runner.openInExternalEditor).toHaveBeenCalledTimes(1);
 		expect(props.onClose).toHaveBeenCalledTimes(1);
 	});
 

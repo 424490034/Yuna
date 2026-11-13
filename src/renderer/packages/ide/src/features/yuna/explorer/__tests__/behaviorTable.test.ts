@@ -71,8 +71,8 @@ describe('applyRowClick 点击选择（B3.4-B3.6）', () => {
 
 describe('dispatchKey 键盘语义分发表（B4.1-B4.9）', () => {
 	/** 便捷断言 */
-	function keyOf(k: string, mods?: { ctrl?: boolean }): ExplorerKeyAction {
-		return dispatchKey(k, { ctrl: mods?.ctrl ?? false });
+	function keyOf(k: string, mods?: { ctrl?: boolean; shift?: boolean }): ExplorerKeyAction {
+		return dispatchKey(k, { ctrl: mods?.ctrl ?? false, shift: mods?.shift });
 	}
 
 	it('ArrowDown/ArrowUp → focus-move ±1', () => {
@@ -96,6 +96,14 @@ describe('dispatchKey 键盘语义分发表（B4.1-B4.9）', () => {
 		expect(keyOf('c', { ctrl: true })).toEqual({ type: 'clipboard', op: 'copy' });
 		expect(keyOf('x', { ctrl: true })).toEqual({ type: 'clipboard', op: 'cut' });
 		expect(keyOf('v', { ctrl: true })).toEqual({ type: 'clipboard', op: 'paste' });
+	});
+
+	it('ctrl+z → 撤销；ctrl+shift+z / ctrl+y → 重做（大小写兼容）', () => {
+		expect(keyOf('z', { ctrl: true })).toEqual({ type: 'undo' });
+		expect(keyOf('Z', { ctrl: true, shift: true })).toEqual({ type: 'redo' });
+		expect(keyOf('z', { ctrl: true, shift: true })).toEqual({ type: 'redo' });
+		expect(keyOf('y', { ctrl: true })).toEqual({ type: 'redo' });
+		expect(keyOf('Y', { ctrl: true })).toEqual({ type: 'redo' });
 	});
 
 	it('其他键（含无修饰的 c/x/v、Home 等）→ none', () => {

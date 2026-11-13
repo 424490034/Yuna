@@ -12,6 +12,7 @@ import {
 } from '../../../utils/explorerDropImport';
 import type { EditorTab } from '../EditorTabBar';
 import { useI18nOptional } from '../../../i18n/I18nContext';
+import { isOpenEditorsDragOutDrag } from '../../../explorer/openEditorsDrag';
 
 /** 编辑器组容器：标签条 + 内容挂载点（活动组 portal 目标）+ 空态水印 + active/inactive 样式 */
 export type EditorGroupViewProps = {
@@ -53,6 +54,11 @@ export type EditorGroupViewProps = {
 	 * 语义为打开而非导入复制：命中分区边缘=新建组承载，中部=并入本组。
 	 */
 	onDropExplorerDragOut?: (targetGroupId: string, zone: DropZone, absPaths: string[]) => void;
+	/**
+	 * 「已打开的编辑器」行拖出本组（uri-list 承载 file:// URI，投放时解析为绝对路径）。
+	 * 语义为在本组打开：不新建组，也不复制文件。
+	 */
+	onDropOpenEditorsDragOut?: (uris: string[], targetGroupId: string) => void;
 	/** 默认拆分方向（命中矩阵参数） */
 	sideBySideDirection?: 'right' | 'down';
 	/** 标签显示模式（multiple/single/none） */
@@ -90,6 +96,7 @@ export function EditorGroupView({
 	onDropIntoGroup,
 	onDropExternalFiles,
 	onDropExplorerDragOut,
+	onDropOpenEditorsDragOut,
 	sideBySideDirection = 'right',
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
@@ -128,6 +135,13 @@ export function EditorGroupView({
 					e.dataTransfer.dropEffect = 'copy';
 					return;
 				}
+				// info 已打开编辑器行拖出：复制语义在本组打开（无 uri-list 时投放由 drop 忽略；
+				// info 无论是否已接线回调都阻止默认，避免 uri-list 触发浏览器导航）
+				if (isOpenEditorsDragOutDrag(Array.from(e.dataTransfer.types))) {
+					e.preventDefault();
+					e.dataTransfer.dropEffect = onDropOpenEditorsDragOut ? 'copy' : 'none';
+					return;
+				}
 				// info 仓外文件拖入：复制语义（编辑器原地打开，不移动源文件）；
 				// info 含 Files 即一律 preventDefault，避免 Electron 按浏览器默认行为导航到 file://
 				if (Array.from(e.dataTransfer.types).includes('Files')) {
@@ -155,6 +169,16 @@ export function EditorGroupView({
 					e.preventDefault();
 					e.stopPropagation();
 					onDropExplorerDragOut(groupId, zone, absPaths);
+					return;
+				}
+				// info 已打开编辑器行拖出开档：uri-list → 绝对路径批次上抛（缺失/未接线时仅吞掉投放）
+				if (isOpenEditorsDragOutDrag(Array.from(e.dataTransfer.types))) {
+					const uris = parseFileUriList(e.dataTransfer.getData(URI_LIST_MIME));
+					e.preventDefault();
+					e.stopPropagation();
+					if (onDropOpenEditorsDragOut && uris.length > 0) {
+						onDropOpenEditorsDragOut(uris, groupId);
+					}
 					return;
 				}
 				if (onDropExternalFiles && isExternalFilesDrag(Array.from(e.dataTransfer.types))) {

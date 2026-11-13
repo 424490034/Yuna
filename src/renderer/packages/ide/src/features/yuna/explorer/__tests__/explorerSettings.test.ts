@@ -55,3 +55,20 @@ describe('explorerViewSettingsFromEditorSettings 装饰开关映射', () => {
 		expect(s.excludeGitIgnore).toBe(true);
 	});
 });
+
+describe('incrementalNaming 增量命名策略', () => {
+	test('缺省与非法值回落 simple', () => {
+		expect(normalizeExplorerViewSettings(null).incrementalNaming).toBe('simple');
+		const dirty = { incrementalNaming: 'unknown' } as unknown as Parameters<
+			typeof normalizeExplorerViewSettings
+		>[0];
+		expect(normalizeExplorerViewSettings(dirty).incrementalNaming).toBe('simple');
+	});
+
+	test('smart 与 disabled 正常保留并可从编辑器设置映射', () => {
+		const smart = explorerViewSettingsFromEditorSettings({ explorerIncrementalNaming: 'smart' });
+		expect(smart.incrementalNaming).toBe('smart');
+		const disabled = explorerViewSettingsFromEditorSettings({ explorerIncrementalNaming: 'disabled' });
+		expect(disabled.incrementalNaming).toBe('disabled');
+	});
+});

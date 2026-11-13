@@ -382,4 +382,78 @@ describe('ExplorerTree（plan Task 8 Step 4）', () => {
 			expect(container.querySelector('[data-key="rk:late.txt"]')).toBeTruthy();
 		});
 	});
+
+	it('「编辑器打开（内置）」走树内打开链路，「系统默认程序」走 shell 默认程序动作', async () => {
+		const actions = makeActions();
+		const onOpenFile = jest.fn();
+		const props = makeProps({ explorerActions: actions, onOpenFile });
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.contextMenu(container.querySelector('[data-key="rk:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('编辑器打开（内置）'));
+		expect(onOpenFile).toHaveBeenCalledWith('a.ts', 'rk');
+		expect(actions.openWithDefault).not.toHaveBeenCalled();
+		fireEvent.contextMenu(container.querySelector('[data-key="rk:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('系统默认程序'));
+		expect(actions.openWithDefault).toHaveBeenCalledWith('a.ts');
+	});
+
+	it('剪切粘贴全部成功：清空共享剪贴板', async () => {
+		const setClipboard = jest.fn();
+		const pasteEntries = jest.fn().mockResolvedValue({ ok: true, moved: ['a.ts'], copied: [], failed: [] });
+		const props = makeProps({
+			explorerActions: makeActions({ pasteEntries }),
+			clipboard: { mode: 'cut', items: [{ rel: 'a.ts', isDir: false }], rootKey: 'rk' },
+			setClipboard,
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.keyDown(container.querySelector('[data-testid="explorer-tree"]') as HTMLElement, { key: 'v', ctrlKey: true });
+		await waitFor(() => expect(pasteEntries).toHaveBeenCalled());
+		await waitFor(() => expect(setClipboard).toHaveBeenCalledWith(null));
+	});
+
+	it('剪切粘贴失败：保留剪贴板并提示未完成数量', async () => {
+		const setClipboard = jest.fn();
+		const notifyError = jest.fn();
+		const pasteEntries = jest.fn().mockResolvedValue({ ok: false, moved: [], copied: [], failed: ['a.ts'] });
+		const props = makeProps({
+			explorerActions: makeActions({ pasteEntries }),
+			clipboard: { mode: 'cut', items: [{ rel: 'a.ts', isDir: false }], rootKey: 'rk' },
+			setClipboard,
+			notifyError,
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.keyDown(container.querySelector('[data-testid="explorer-tree"]') as HTMLElement, { key: 'v', ctrlKey: true });
+		await waitFor(() => expect(notifyError).toHaveBeenCalledWith('移动失败，1 项未完成。'));
+		expect(setClipboard).not.toHaveBeenCalled();
+	});
+
+	it('Esc 取消剪切：清空共享剪贴板，不清空过滤/不进入内联取消', async () => {
+		const setClipboard = jest.fn();
+		const props = makeProps({
+			clipboard: { mode: 'cut', items: [{ rel: 'a.ts', isDir: false }], rootKey: 'rk' },
+			setClipboard,
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.keyDown(container.querySelector('[data-testid="explorer-tree"]') as HTMLElement, { key: 'Escape' });
+		expect(setClipboard).toHaveBeenCalledWith(null);
+	});
+
+	it('Esc 取消剪切：提供 onCancelCut 时优先调用上层回调', async () => {
+		const setClipboard = jest.fn();
+		const onCancelCut = jest.fn();
+		const props = makeProps({
+			clipboard: { mode: 'cut', items: [{ rel: 'a.ts', isDir: false }], rootKey: 'rk' },
+			setClipboard,
+			onCancelCut,
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.keyDown(container.querySelector('[data-testid="explorer-tree"]') as HTMLElement, { key: 'Escape' });
+		expect(onCancelCut).toHaveBeenCalledTimes(1);
+		expect(setClipboard).not.toHaveBeenCalled();
+	});
 });

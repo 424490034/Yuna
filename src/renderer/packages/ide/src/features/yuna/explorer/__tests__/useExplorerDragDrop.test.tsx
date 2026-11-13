@@ -18,13 +18,13 @@ import type { ExplorerNode } from '../explorerModel';
 import type { ExplorerRow } from '../flattenRows';
 import type { WorkspaceExplorerActions } from '../types';
 
-/** 构造树节点（parent 链按传入挂接；rootKey 固定 rk） */
-function makeNode(rel: string, kind: 'file' | 'dir', parent: ExplorerNode | null): ExplorerNode {
+/** 构造树节点（parent 链按传入挂接；rootKey 缺省 rk） */
+function makeNode(rel: string, kind: 'file' | 'dir', parent: ExplorerNode | null, rootKey = 'rk'): ExplorerNode {
 	return {
 		rel,
 		name: rel === '' ? 'proj' : rel.slice(rel.lastIndexOf('/') + 1),
 		kind,
-		rootKey: 'rk',
+		rootKey,
 		parent,
 		children: kind === 'dir' ? [] : null,
 		loaded: kind === 'dir',
@@ -35,7 +35,7 @@ function makeNode(rel: string, kind: 'file' | 'dir', parent: ExplorerNode | null
 
 /** 构造可见行（无压缩链；键与 model 规则一致 rootKey:rel） */
 function makeRow(node: ExplorerNode, depth: number): ExplorerRow {
-	return { key: `rk:${node.rel}`, node, depth, trail: [node], isTruncationMarker: false, nestedCount: 0 };
+	return { key: `${node.rootKey}:${node.rel}`, node, depth, trail: [node], isTruncationMarker: false, nestedCount: 0 };
 }
 
 const rootNode = makeNode('', 'dir', null);
@@ -229,6 +229,117 @@ describe('useExplorerDragDrop', () => {
 				jest.advanceTimersByTime(600);
 			});
 			expect(p.toggleDir).toHaveBeenCalledTimes(1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('拖拽结束复原本次自动展开的目录（原折叠→折叠），用户手动展开的目录不受影响', async () => {
+		jest.useFakeTimers();
+		try {
+			const p = makeParams({ expanded: new Set(['rk:']) });
+			const { result, rerender } = renderHook((props: UseExplorerDragDropParams) => useExplorerDragDrop(props), { initialProps: p });
+			setExplorerDragPayload({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] });
+			const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+			act(() => {
+				result.current.onRowDragOver(makeDragEvent(dt), rows[1]);
+			});
+			await act(async () => {
+				jest.advanceTimersByTime(500);
+			});
+			// 自动展开一次（src 由折叠变展开）
+			expect(p.toggleDir).toHaveBeenCalledTimes(1);
+			// 模拟展开集合回写到父层
+			rerender({ ...p, expanded: new Set(['rk:', 'rk:src']) });
+			act(() => {
+				result.current.onDragEnd();
+			});
+			// 拖拽结束再次 toggle 复原为折叠
+			expect(p.toggleDir).toHaveBeenCalledTimes(2);
+			expect(p.toggleDir).toHaveBeenLastCalledWith('rk', 'src');
+			// 用户手动展开的目录（不在自动集合内）不会被折叠
+			act(() => {
+				result.current.onDragEnd();
+			});
+			expect(p.toggleDir).toHaveBeenCalledTimes(2);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('投放到悬停自动展开的目录：投放后目标目录保持展开，不被复原折叠', async () => {
+		jest.useFakeTimers();
+		try {
+			const p = makeParams({ expanded: new Set(['rk:']) });
+			const { result, rerender } = renderHook((props: UseExplorerDragDropParams) => useExplorerDragDrop(props), { initialProps: p });
+			setExplorerDragPayload({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] });
+			const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+			act(() => {
+				result.current.onRowDragOver(makeDragEvent(dt), rows[1]);
+			});
+			await act(async () => {
+				jest.advanceTimersByTime(500);
+			});
+			// 悬停自动展开 src
+			expect(p.toggleDir).toHaveBeenCalledTimes(1);
+			expect(p.toggleDir).toHaveBeenCalledWith('rk', 'src');
+			// 模拟展开集合回写到父层
+			rerender({ ...p, expanded: new Set(['rk:', 'rk:src']) });
+			await act(async () => {
+				result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+			});
+			// 投放目标保留展开：不出现复原折叠 src 的第二次 toggle
+			expect(p.toggleDir).toHaveBeenCalledTimes(1);
+			expect(p.moveEntries).toHaveBeenCalledWith('src', [{ rel: 'a.ts', isDir: false }]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('参考根（路径形态 rootKey 含冒号）悬停自动展开后拖拽结束可正确复原', async () => {
+		jest.useFakeTimers();
+		try {
+			/** 参考根键（路径形态，含冒号） */
+			const refRoot = 'd:/ref';
+			const refRootNode = makeNode('', 'dir', null, refRoot);
+			const libNode = makeNode('lib', 'dir', refRootNode, refRoot);
+			const refRows = [makeRow(refRootNode, 0), makeRow(libNode, 1)];
+			const toggleDir = jest.fn();
+			const params: UseExplorerDragDropParams = {
+				rows: refRows,
+				selection: { focusKey: `${refRoot}:lib`, selected: new Set([`${refRoot}:lib`]), anchorKey: `${refRoot}:lib` },
+				actionsOfRow: () =>
+					({
+						moveEntries: jest.fn(async () => true),
+						importEntries: jest.fn(async () => true),
+					}) as unknown as WorkspaceExplorerActions,
+				rootKeyOfRow: (row) => row?.node.rootKey ?? refRoot,
+				shell: undefined,
+				expanded: new Set([`${refRoot}:`]),
+				ensureDirLoaded: jest.fn(async () => undefined),
+				toggleDir,
+				refresh: jest.fn(),
+			};
+			const { result, rerender } = renderHook((props: UseExplorerDragDropParams) => useExplorerDragDrop(props), {
+				initialProps: params,
+			});
+			setExplorerDragPayload({ rootKey: refRoot, items: [{ rel: 'a.ts', isDir: false }] });
+			const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+			act(() => {
+				result.current.onRowDragOver(makeDragEvent(dt), refRows[1]);
+			});
+			await act(async () => {
+				jest.advanceTimersByTime(500);
+			});
+			expect(toggleDir).toHaveBeenCalledWith(refRoot, 'lib');
+			// 模拟展开集合回写
+			rerender({ ...params, expanded: new Set([`${refRoot}:`, `${refRoot}:lib`]) });
+			act(() => {
+				result.current.onDragEnd();
+			});
+			// 复原调用携带完整路径根键（不被冒号切分截断）
+			expect(toggleDir).toHaveBeenLastCalledWith(refRoot, 'lib');
+			expect(toggleDir).toHaveBeenCalledTimes(2);
 		} finally {
 			jest.useRealTimers();
 		}

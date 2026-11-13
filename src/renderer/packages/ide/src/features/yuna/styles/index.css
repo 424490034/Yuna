@@ -2,6 +2,9 @@
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+  --void-radius-xs: 2px;
+  --void-radius-sm: 6px;
+  --void-radius-md: 10px;
   --void-radius-lg: 12px;
   --void-radius-xl: 20px;
   --void-pill: 999px;

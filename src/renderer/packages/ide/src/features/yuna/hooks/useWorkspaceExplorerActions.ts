@@ -13,6 +13,7 @@ import type { ParsedPlan } from '../utils/planParser';
 import type { WorkspaceExplorerActions } from '../explorer/types';
 import type { AgentConversationFileOpenOptions } from './useFileOperations';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
+import type { IncrementalNamingMode } from '../../../../../../../shared/ide/incrementalNaming';
 
 /** 动作集工厂依赖（主树与参考树共用；setter 引用稳定） */
 export type WorkspaceExplorerActionDeps = {
@@ -67,6 +68,9 @@ export type WorkspaceExplorerActionDeps = {
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
 
 	refreshGit: () => void | Promise<unknown>;
+
+	/** 重名增量命名策略（explorer.incrementalNaming：simple/smart/disabled；缺省 simple） */
+	incrementalNaming?: IncrementalNamingMode;
 };
 
 /**
@@ -98,6 +102,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		setEditorValue: deps.setEditorValue,
 		setEditorInlineDiffByPath: deps.setEditorInlineDiffByPath,
 		refreshGit: deps.refreshGit,
+		incrementalNaming: deps.incrementalNaming,
 	});
 	/** 相对路径 → 本根绝对路径（复制路径/外部编辑器用） */
 	const joinAbs = (rel: string) => mutations.joinAbs(rel);
@@ -284,6 +289,7 @@ export function useWorkspaceExplorerActions(
 			deps.setInlineResendSegments,
 			deps.setResendFromUserIndex,
 			deps.refreshGit,
+			deps.incrementalNaming,
 		]
 	);
 }

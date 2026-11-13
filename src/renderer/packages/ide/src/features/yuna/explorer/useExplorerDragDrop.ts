@@ -22,6 +22,7 @@ import {
 import type { ExplorerRow } from './flattenRows';
 import type { ExplorerSelectionState } from './behaviorTable';
 import type { WorkspaceExplorerActions } from './types';
+import { computeAutoCollapseKeys, type AutoExpandedEntry } from './explorerDragAutoExpand';
 
 /** 目录行悬停自动展开延时（VS Code explorer 拖拽悬停展开节奏） */
 const HOVER_EXPAND_DELAY = 500;
@@ -110,8 +111,11 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	/** 当前悬停行键（同目标连续 dragover 不重臂，保证 500ms 可达） */
 	const hoverKeyRef = useRef<string | null>(null);
-	/** 本次拖拽已自动展开的目录键（防二次 toggle 收起；dragend 清空） */
-	const autoExpandedRef = useRef<Set<string>>(new Set());
+	/** 本次拖拽已自动展开的条目（显式保存根键与路径，防二次 toggle 收起；dragend 清空） */
+	const autoExpandedRef = useRef<AutoExpandedEntry[]>([]);
+	/** 展开集合镜像（拖拽结束复原时读取最新态，避免闭包过期） */
+	const expandedRef = useRef(expanded);
+	expandedRef.current = expanded;
 
 	/** 行键 → 索引映射（dragStart 整批条目定位） */
 	const keyIndex = useMemo(() => {
@@ -141,13 +145,26 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		hoverKeyRef.current = null;
 	}, []);
 
-	/** 重置全部投放视觉态（高亮/计时/自动展开集合） */
+	/**
+	 * 复原本次拖拽自动展开的目录（仅原本折叠且当前仍展开的，避免影响用户手动展开）。
+	 * @param preserveKeys 保留展开的目录键（投放目标及祖先链；投放后目标需保持可见）
+	 */
+	const restoreAutoExpanded = useCallback(
+		(preserveKeys?: ReadonlySet<string>) => {
+			const collapseEntries = computeAutoCollapseKeys(autoExpandedRef.current, expandedRef.current, preserveKeys);
+			autoExpandedRef.current = [];
+			collapseEntries.forEach((entry) => toggleDir(entry.rootKey, entry.rel));
+		},
+		[toggleDir],
+	);
+
+	/** 重置全部投放视觉态（高亮/计时/自动展开复原） */
 	const resetDragVisual = useCallback(() => {
 		clearHover();
-		autoExpandedRef.current.clear();
+		restoreAutoExpanded();
 		setDropTargetKey(null);
 		setDropIndicator(null);
-	}, [clearHover]);
+	}, [clearHover, restoreAutoExpanded]);
 
 	/**
 	 * 行拖拽开始：构造在途载荷（多选整批，单行兜底）并写入自定义 MIME；
@@ -291,8 +308,10 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				hoverTimerRef.current = setTimeout(() => {
 					hoverKeyRef.current = null;
 					const key = `${rootKey}:${rel}`;
-					if (!autoExpandedRef.current.has(key) && !expanded.has(key)) {
-						autoExpandedRef.current.add(key);
+					/** 是否已记录为本次自动展开 */
+					const alreadyAuto = autoExpandedRef.current.some((e) => e.rootKey === rootKey && e.rel === rel);
+					if (!alreadyAuto && !expanded.has(key)) {
+						autoExpandedRef.current.push({ rootKey, rel });
 						void ensureDirLoaded(rootKey, rel).then(() => toggleDir(rootKey, rel));
 					}
 				}, HOVER_EXPAND_DELAY);
@@ -322,14 +341,24 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		[clearHover, resetDragVisual]
 	);
 
-	/** 投放成功后展开目标目录（已展开则跳过，防 toggle 收起） */
+	/**
+	 * 投放成功后展开目标目录及其祖先链（读最新展开镜像判定，已展开的跳过避免 toggle 收起）。
+	 * 使用展开镜像而非渲染闭包：投放前复原自动展开时同批 toggle 尚未回写 props。
+	 */
 	const expandDest = useCallback(
 		(rootKey: string, dest: string) => {
-			if (dest !== '' && !expanded.has(`${rootKey}:${dest}`)) {
-				toggleDir(rootKey, dest);
+			if (dest === '') {
+				return;
 			}
+			const segments = dest.split('/').filter(Boolean);
+			const chain = segments.map((_, index) => segments.slice(0, index + 1).join('/'));
+			chain.forEach((rel) => {
+				if (!expandedRef.current.has(`${rootKey}:${rel}`)) {
+					toggleDir(rootKey, rel);
+				}
+			});
 		},
-		[expanded, toggleDir]
+		[toggleDir]
 	);
 
 	/** 放下：仓内=移动/复制（按修饰键），仓外=复制导入（二次门禁与 dragover 判定同源） */
@@ -341,6 +370,16 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			const currentRootKey = rootKeyRef.current(row);
 			const actions = actionsRef.current(row);
 			clearHover();
+			// 投放目标及其祖先链保留展开：先复原本次自动展开的其余目录，避免投放后目标被折叠
+			const preserveKeys = new Set<string>();
+			if (dest !== '') {
+				const segments = dest.split('/').filter(Boolean);
+				preserveKeys.add(`${currentRootKey}:`);
+				segments.forEach((_, index) => {
+					preserveKeys.add(`${currentRootKey}:${segments.slice(0, index + 1).join('/')}`);
+				});
+			}
+			restoreAutoExpanded(preserveKeys);
 			setDropTargetKey(null);
 			if (!enabled || !actions) {
 				return;
@@ -401,8 +440,9 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 					if (!okConfirm) {
 						return;
 					}
+					// info 复制走结构化粘贴结果，整体成败以 ok 字段判定（部分失败不展开不刷新）
 					const ok = copyMode
-						? await actions.pasteEntries(dest, 'copy', items, {})
+						? (await actions.pasteEntries(dest, 'copy', items, {})).ok === true
 						: await actions.moveEntries(dest, items);
 					if (ok) {
 						expandDest(currentRootKey, dest);
@@ -437,7 +477,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				})();
 			}
 		},
-		[enabled, onReorderRoots, reorderableRootKeys, describeDest, beforeDrop, destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh]
+		[enabled, onReorderRoots, reorderableRootKeys, describeDest, beforeDrop, destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh, restoreAutoExpanded]
 	);
 
 	/** 拖拽结束：清在途载荷与全部投放态（含未成功投放的情况） */

@@ -6,12 +6,14 @@
 /** 菜单项定义 */
 export type MenuItemDef = { key: string; label: string; keybinding?: string; disabled?: boolean; run: () => void };
 
-/** 「打开方式」内嵌分组的两个动作（默认编辑器=内置打开链路；系统默认程序=外部程序打开） */
+/** 「打开方式」内嵌分组的三项动作（内置编辑器 / 系统默认程序 / 外部工具） */
 export type OpenWithGroup = {
-	/** 内置默认编辑器打开 */
+	/** 内置编辑器打开（走树内打开链路） */
 	openWithEditor: () => void;
-	/** 系统默认程序打开 */
+	/** 系统默认程序打开（交给操作系统关联程序） */
 	openWithSystem: () => void;
+	/** 外部工具打开 */
+	openWithExternal: () => void;
 };
 
 /** 比较分组动作与可用性（无基线时 compareWith 为 hidden，不参与渲染） */
@@ -48,7 +50,6 @@ export type ContextMenuGroupsInput = {
 		openInBrowser: () => void;
 		revealInOs: () => void;
 		openInTerminal: () => void;
-		openInExternalEditor: () => void;
 		findInFolder: () => void;
 		copyPath: () => void;
 		copyRelativePath: () => void;
@@ -95,11 +96,12 @@ export function buildContextMenuGroups(t: MenuT, input: ContextMenuGroupsInput):
 	if (input.isFile) {
 		groups.push([item('open-side', t('explorer.ctx.openToSide'), actions.openToSide, { keybinding: 'Ctrl+Enter' }), item('open-browser', t('explorer.ctx.openInBrowser'), actions.openInBrowser, { disabled: !input.canBrowser })]);
 	}
-	// 打开方式分组（仅文件行；两项并列内嵌，不弹二级菜单）
+	// 打开方式分组（仅文件行；三项并列内嵌，不弹二级菜单）
 	if (input.isFile && input.openWith) {
 		groups.push([
 			item('open-with-editor', t('explorer.ctx.openWithDefaultEditor'), input.openWith.openWithEditor),
 			item('open-with-system', t('explorer.ctx.openWithSystem'), input.openWith.openWithSystem),
+			item('open-with-external', t('explorer.ctx.openInExternalEditor'), input.openWith.openWithExternal),
 		]);
 	}
 	// 比较分组（仅文件行；暂存基线后其他文件菜单出现「与 <文件名> 进行比较」）
@@ -111,11 +113,10 @@ export function buildContextMenuGroups(t: MenuT, input: ContextMenuGroupsInput):
 		}
 		groups.push(group);
 	}
-	// navigation 组：Reveal（条目行与空白区均可）
+	// navigation 组：Reveal + 终端（外部工具并入上方「打开方式」分组）
 	groups.push([
 		item('reveal', t('explorer.ctx.revealInExplorer'), actions.revealInOs, { keybinding: 'Shift+Alt+R' }),
 		item('terminal', t('explorer.ctx.openInTerminal'), actions.openInTerminal),
-		item('external', t('explorer.ctx.openInExternalEditor'), actions.openInExternalEditor),
 	]);
 	// 4_search 组：在文件夹中查找（仅目录行）
 	if (input.isDir) {

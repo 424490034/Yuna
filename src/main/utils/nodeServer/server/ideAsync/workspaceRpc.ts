@@ -119,6 +119,7 @@ import {
   validateEntryName,
 } from './workspaceGuardCore';
 import { collectIgnoredNames } from './explorerIgnored';
+import { isUncNetworkPath } from './clipboardFilePathsCore';
 import { syncWorkspaceWatchers } from './workspaceFsWatcher';
 import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import {
@@ -139,6 +140,10 @@ import {
   type ComposerImageMetaDto,
 } from './imageMetaUtil';
 import { isPathExcludedByGlobs } from '../../../../../shared/ide/explorerGlob';
+import {
+  incrementalEntryName,
+  type IncrementalNamingMode,
+} from '../../../../../shared/ide/incrementalNaming';
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
 const MAX_LIST_FILES = 5000;
@@ -758,26 +763,30 @@ async function copyIntoAttachments(absPath: string): Promise<string | null> {
 const IMPORT_NAME_ATTEMPT_LIMIT = 500;
 
 /**
- * 生成增量命名候选（`a.ts` → `a - copy.ts` / `a - copy 2.ts`）。
- * 与资源管理器粘贴链路的重名策略保持同一语义，用户在两处看到一致的命名结果。
+ * 规整导入重名命名策略：非法取值或缺省一律回落 simple（与渲染层粘贴策略默认一致）。
+ * @param value 渲染层透传的策略值
  */
-function incrementalEntryName(name: string, ordinal: number): string {
-  const dot = name.lastIndexOf('.');
-  const base = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  return ordinal <= 1 ? `${base} - copy${ext}` : `${base} - copy ${ordinal}${ext}`;
+function importNamingModeOf(value: unknown): IncrementalNamingMode {
+  return value === 'smart' || value === 'disabled' ? value : 'simple';
 }
 
 /**
- * 在目标目录内解析可用条目名：原名空闲直接用原名，否则按增量命名递增探测。
- * @returns 可用名；探测上限用尽返回 null（由调用方按跳过项上报，不静默改名）
+ * 在目标目录内解析可用条目名：原名空闲直接用原名，否则按策略递增探测。
+ * @returns 可用名；禁用策略冲突或探测上限用尽返回 null（由调用方按跳过项上报，不静默改名）
  */
-function resolveAvailableEntryName(dirAbs: string, name: string): string | null {
+function resolveAvailableEntryName(
+  dirAbs: string,
+  name: string,
+  mode: IncrementalNamingMode,
+): string | null {
   if (!nodeFsExistsSync(path.join(dirAbs, name))) {
     return name;
   }
+  if (mode === 'disabled') {
+    return null;
+  }
   for (let ordinal = 1; ordinal <= IMPORT_NAME_ATTEMPT_LIMIT; ordinal += 1) {
-    const candidate = incrementalEntryName(name, ordinal);
+    const candidate = incrementalEntryName(name, ordinal, mode);
     if (!nodeFsExistsSync(path.join(dirAbs, candidate))) {
       return candidate;
     }
@@ -1992,19 +2001,35 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           }
           return true;
         });
-        const entries = filtered
-          .map((ent) => ({
-            name: ent.name,
-            isDirectory: ent.isDirectory(),
-            rel: rel ? `${rel}/${ent.name}` : ent.name,
-          }))
-          .sort((a, b) =>
-            a.isDirectory === b.isDirectory
-              ? a.name.localeCompare(b.name)
-              : a.isDirectory
-                ? -1
-                : 1,
-          );
+        // info 软链接标识与目标类型：Dirent 对链接不展开，需按目标 stat 判定目录/文件
+        const resolved = await Promise.all(
+          filtered.map(async (ent) => {
+            /** 软链接标记（readdir 直读，无额外开销） */
+            const symlink = ent.isSymbolicLink();
+            /** 目录判定（软链接按目标类型修正；悬空链接按文件展示） */
+            let isDirectory = ent.isDirectory();
+            if (symlink) {
+              try {
+                isDirectory = (await fs.stat(path.join(target.abs, ent.name))).isDirectory();
+              } catch {
+                isDirectory = false;
+              }
+            }
+            return {
+              name: ent.name,
+              isDirectory,
+              rel: rel ? `${rel}/${ent.name}` : ent.name,
+              ...(symlink ? { symlink: true } : {}),
+            };
+          }),
+        );
+        const entries = resolved.sort((a, b) =>
+          a.isDirectory === b.isDirectory
+            ? a.name.localeCompare(b.name)
+            : a.isDirectory
+              ? -1
+              : 1,
+        );
         // info 单目录条目超限截断（先排序后截取；返回 truncated/total 供前端显示占位行，向后兼容）
         const cut = truncateWithTotal(entries, DIR_LIST_MAX_ENTRIES);
         // info .gitignore 命中项只做标记不过滤（ignored=true 由前端置灰）；
@@ -2535,6 +2560,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'invalid-import-payload' };
       }
       const destDirRel = asString(payload.destDirRel).replace(/\\/g, '/');
+      const namingMode = importNamingModeOf(payload.incrementalNaming);
       const dest = resolveChannelTarget(folders, rootKeyFromOptions(payload), destDirRel);
       if (!dest) {
         return { ok: false, error: 'path-outside-workspace' };
@@ -2554,6 +2580,12 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const imported: Array<{ name: string; rel: string }> = [];
       const skipped: Array<{ name: string; reason: string }> = [];
       for (const rawAbs of rawPaths) {
+        // info UNC 网络路径一律拒绝：不发起远端 IO，也不跨网络复制到工作区
+        if (isUncNetworkPath(rawAbs.trim())) {
+          const segs = rawAbs.trim().replace(/\\/g, '/').split('/').filter(Boolean);
+          skipped.push({ name: segs[segs.length - 1] ?? rawAbs, reason: 'network-path' });
+          continue;
+        }
         const srcAbs = path.resolve(rawAbs);
         const name = path.basename(srcAbs);
         // info 条目名合法性：与仓内新建/复制同规则（非法字符/段尾点/..）
@@ -2574,9 +2606,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           skipped.push({ name, reason: 'invalid-copy-target' });
           continue;
         }
-        const finalName = resolveAvailableEntryName(dest.abs, name);
+        const finalName = resolveAvailableEntryName(dest.abs, name, namingMode);
         if (!finalName) {
-          skipped.push({ name, reason: 'name-unavailable' });
+          skipped.push({ name, reason: namingMode === 'disabled' ? 'name-conflict' : 'name-unavailable' });
           continue;
         }
         try {

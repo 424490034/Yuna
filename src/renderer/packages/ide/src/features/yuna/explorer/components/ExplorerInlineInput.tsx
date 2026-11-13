@@ -56,6 +56,9 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 	const typedRef = useRef(false);
 	/** 被动抖动重聚焦次数上限（防焦点循环） */
 	const earlyBlurRetriesRef = useRef(0);
+	/** 提交回调最新引用（卸载收尾读取，避免闭包过期） */
+	const commitRef = useRef(commit);
+	commitRef.current = commit;
 	/** 图标预览是否目录态（新建文件夹/重命名目录条目） */
 	const isDir = edit?.kind === 'new-dir' || (edit?.kind === 'rename' && edit.isDir);
 	/** twistie 左内边距（与树行一致） */
@@ -83,9 +86,9 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 	}, [edit, inputRef]);
 
 	/**
-	 * 失焦处理（VS Code 语义：点树内其它位置/空白即取消编辑）。
+	 * 失焦处理：按 Enter 语义提交（滚动离开编辑行时不丢失用户输入），仅 Esc 显式取消。
 	 * 初始焦点稳定窗（聚焦后 350ms 内且未输入任何字符）内的 blur 视为同手势焦点重排
-	 * （菜单卸载、浏览器默认聚焦行为导致的抖动）：重新聚焦一次而非取消，防编辑框闪现即逝。
+	 * （菜单卸载、浏览器默认聚焦行为导致的抖动）：重新聚焦一次，防编辑框闪现即逝。
 	 */
 	const handleBlur = useCallback(() => {
 		setFocused(false);
@@ -104,11 +107,22 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 			}
 			return;
 		}
+		// 滚动离开编辑行（虚拟列表卸载）等项目失焦：按 Enter 语义提交，而非静默取消
 		if (!committedRef.current) {
 			committedRef.current = true;
-			cancel();
+			commit();
 		}
-	}, [cancel, inputRef]);
+	}, [commit, inputRef]);
+
+	// 卸载收尾：虚拟列表滚动离开导致行被移除时，按 Enter 语义提交（Esc 已置位则跳过）
+	useEffect(() => {
+		return () => {
+			if (!committedRef.current) {
+				committedRef.current = true;
+				commitRef.current();
+			}
+		};
+	}, []);
 
 	/** F2 段循环选择：扩展名段 ↔ 主名段（挂载已选主名段，首次 F2 直切扩展名段） */
 	const cycleSelection = useCallback(() => {
@@ -142,6 +156,8 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 			if (e.key === 'Escape') {
 				e.preventDefault();
 				e.stopPropagation();
+				// 显式取消优先：阻止随后卸载触发的失焦提交
+				committedRef.current = true;
 				cancel();
 				return;
 			}
