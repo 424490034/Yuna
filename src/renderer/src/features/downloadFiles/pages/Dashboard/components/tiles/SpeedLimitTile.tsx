@@ -1,0 +1,141 @@
+import React, { useCallback, useState } from 'react';
+import { Activity, Gauge } from 'lucide-react';
+import { useDownloadCenterNav } from '../../../../providers/useDownloadCenterNav';
+import { Spinner } from '../../../../components/ui/Feedback';
+import { formatSpeed } from '../../../Downloads/utils';
+import { DashboardTile, TileCaption } from '../DashboardTile';
+import {
+  DEFAULT_SPEED_LIMIT_BYTES,
+  getTileContentLevel,
+  isNarrowTile,
+  type DashboardTileSpan,
+} from '../../constants';
+import {
+  LinkButton,
+  Metric,
+  Metrics,
+  MetricValue,
+  ModeButton,
+  Modes,
+  Row,
+  SectionLabel,
+} from './TilePrimitives';
+
+/** 限速磁贴属性 */
+export interface SpeedLimitTileProps {
+  /** 是否启用限速模式 */
+  limited: boolean;
+  /** 当前全局下载限速 */
+  downloadLimit: number;
+  /** 当前全局上传限速 */
+  uploadLimit: number;
+  /** 切换限速 */
+  onToggle: (limited: boolean) => void | Promise<void>;
+  /** 磁贴占位 */
+  span?: DashboardTileSpan;
+}
+
+/**
+ * 限速磁贴
+ * @param props 限速属性
+ * @returns 限速磁贴
+ */
+export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
+  limited,
+  downloadLimit,
+  uploadLimit,
+  onToggle,
+  span,
+}: SpeedLimitTileProps) => {
+  const { navigate } = useDownloadCenterNav();
+  const [pending, setPending] = useState<boolean | null>(null);
+  const resolvedSpan = span ?? { w: 1, h: 1 };
+  const level = getTileContentLevel(resolvedSpan);
+  const compact = level === 'compact';
+  const detailed = level === 'detailed';
+  const narrow = isNarrowTile(resolvedSpan);
+  const effectiveDownload = downloadLimit || DEFAULT_SPEED_LIMIT_BYTES;
+  const effectiveUpload = uploadLimit || DEFAULT_SPEED_LIMIT_BYTES;
+
+  // 切换限速模式
+  const handleToggle = useCallback(
+    async (nextLimited: boolean) => {
+      if (pending !== null || nextLimited === limited) {
+        return;
+      }
+      setPending(nextLimited);
+      try {
+        await onToggle(nextLimited);
+      } finally {
+        setPending(null);
+      }
+    },
+    [limited, onToggle, pending],
+  );
+
+  return (
+    <DashboardTile label="限速" compact={compact}>
+      <Modes $compact={compact}>
+        <ModeButton
+          type="button"
+          $compact={compact}
+          $active={!limited}
+          disabled={pending !== null}
+          aria-busy={pending === false}
+          onClick={() => void handleToggle(false)}
+        >
+          {pending === false ? <Spinner $size={compact ? 15 : 18} /> : <Gauge />}
+          常规
+        </ModeButton>
+        <ModeButton
+          type="button"
+          $compact={compact}
+          $active={limited}
+          disabled={pending !== null}
+          aria-busy={pending === true}
+          onClick={() => void handleToggle(true)}
+        >
+          {pending === true ? (
+            <Spinner $size={compact ? 15 : 18} />
+          ) : (
+            <Activity />
+          )}
+          低速
+        </ModeButton>
+      </Modes>
+      {detailed ? (
+        <Metrics $columns={narrow ? 1 : 2}>
+          <Metric>
+            <SectionLabel>下载限速</SectionLabel>
+            <MetricValue title={formatSpeed(effectiveDownload)}>
+              {formatSpeed(effectiveDownload)}
+            </MetricValue>
+          </Metric>
+          <Metric>
+            <SectionLabel>上传限速</SectionLabel>
+            <MetricValue title={formatSpeed(effectiveUpload)}>
+              {formatSpeed(effectiveUpload)}
+            </MetricValue>
+          </Metric>
+        </Metrics>
+      ) : null}
+      <Row $compact={compact}>
+        <TileCaption
+          $compact={compact}
+          title={
+            limited
+              ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)}`
+              : '当前不限速'
+          }
+        >
+          {limited
+            ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)}`
+            : '不限速'}
+        </TileCaption>
+        <LinkButton type="button" onClick={() => navigate('settings')}>
+          设置
+        </LinkButton>
+      </Row>
+    </DashboardTile>
+  );
+};

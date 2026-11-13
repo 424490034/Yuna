@@ -1,10 +1,12 @@
 import React from 'react';
 import RGL, { WidthProvider, type Layout } from 'react-grid-layout';
 import styled from 'styled-components';
-import type {
-  DashboardLayoutItem,
-  DashboardTileId,
+import {
+  TILE_LABELS,
+  type DashboardLayoutItem,
+  type DashboardTileId,
 } from '../constants';
+import { TileErrorBoundary } from './TileErrorBoundary';
 
 const ReactGridLayout = WidthProvider(RGL);
 
@@ -19,6 +21,7 @@ const Wrapper = styled.div`
 /** 磁贴插槽 */
 const Slot = styled.div`
   height: 100%;
+  min-width: 0;
 
   & > * {
     height: 100%;
@@ -72,7 +75,11 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
       >
         {items.map((item) => (
           <div key={item.id}>
-            <Slot>{item.node}</Slot>
+            <Slot>
+              <TileErrorBoundary tile={TILE_LABELS[item.id]}>
+                {item.node}
+              </TileErrorBoundary>
+            </Slot>
           </div>
         ))}
       </ReactGridLayout>

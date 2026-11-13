@@ -3,12 +3,13 @@ import styled from 'styled-components';
 import { DownloaderTheme } from '../../../styles/tokens';
 
 /** 磁贴容器 */
-const Tile = styled.div`
+const Tile = styled.div<{ $compact?: boolean }>`
   display: flex;
   flex-direction: column;
-  min-height: 128px;
+  min-height: ${(props) => (props.$compact ? '112px' : '128px')};
   min-width: 0;
-  padding: 16px;
+  padding: ${(props) => (props.$compact ? '12px' : '16px')};
+  overflow: hidden;
   border-radius: var(--dl-tile-radius);
   border: 1px solid color-mix(in srgb, var(--dl-foreground) 7%, transparent);
   background: linear-gradient(
@@ -17,7 +18,8 @@ const Tile = styled.div`
       color-mix(in srgb, var(--dl-card) 93%, transparent)
     ),
     var(--dl-card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  box-shadow: 0 1px 2px
+    color-mix(in srgb, var(--dl-foreground) 5%, transparent);
 
   body[data-theme='dark'] & {
     border-color: color-mix(in srgb, var(--dl-foreground) 10%, transparent);
@@ -41,9 +43,12 @@ const Head = styled.div`
 `;
 
 /** 磁贴标签 */
-const Label = styled.span`
+const Label = styled.span<{ $compact?: boolean }>`
   min-width: 0;
-  font-size: ${DownloaderTheme.fontSize.micro};
+  font-size: ${(props) =>
+    props.$compact
+      ? DownloaderTheme.fontSize.micro
+      : DownloaderTheme.fontSize.tiny};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   line-height: 16px;
   letter-spacing: 0.04em;
@@ -70,29 +75,46 @@ const Content = styled.div`
   flex: 1;
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
 `;
 
 /** 主数值 */
-export const TileMetric = styled.div`
+export const TileMetric = styled.div<{ $compact?: boolean }>`
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
-  font-size: ${DownloaderTheme.fontSize.metric};
+  min-width: 0;
+  max-width: 100%;
+  font-size: ${(props) =>
+    props.$compact
+      ? DownloaderTheme.fontSize.panel
+      : DownloaderTheme.fontSize.metric};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `;
 
 /** 主数值单位 */
-export const TileUnit = styled.span`
-  font-size: ${DownloaderTheme.fontSize.small};
+export const TileUnit = styled.span<{ $compact?: boolean }>`
+  font-size: ${(props) =>
+    props.$compact
+      ? DownloaderTheme.fontSize.tiny
+      : DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.regular};
   color: var(--dl-foreground);
 `;
 
 /** 副文本 */
-export const TileCaption = styled.span`
-  font-size: ${DownloaderTheme.fontSize.tiny};
+export const TileCaption = styled.span<{ $compact?: boolean }>`
+  min-width: 0;
+  max-width: 100%;
+  font-size: ${(props) =>
+    props.$compact
+      ? DownloaderTheme.fontSize.micro
+      : DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,6 +129,8 @@ export interface DashboardTileProps {
   action?: React.ReactNode;
   /** 内容 */
   children: React.ReactNode;
+  /** 是否紧凑 */
+  compact?: boolean;
 }
 
 /**
@@ -118,11 +142,12 @@ export const DashboardTile: React.FC<DashboardTileProps> = ({
   label,
   action,
   children,
+  compact = false,
 }: DashboardTileProps) => {
   return (
-    <Tile>
+    <Tile $compact={compact}>
       <Head>
-        <Label>{label}</Label>
+        <Label $compact={compact}>{label}</Label>
         {action ? <Action>{action}</Action> : null}
       </Head>
       <Content>{children}</Content>

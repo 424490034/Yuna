@@ -14,10 +14,16 @@ import type { Aria2SpeedSample } from '../../../../../../../main/utils/aria2/typ
 export interface EngineDisplay {
   /** 是否在线 */
   online: boolean;
+  /** 进程是否运行 */
+  isRunning: boolean;
+  /** RPC 是否就绪 */
+  rpcReady: boolean;
   /** 版本 */
   version: string;
   /** RPC 端口 */
   port: number;
+  /** 进程 PID */
+  pid?: number;
   /** 失败原因 */
   reason: string;
 }
@@ -79,6 +85,8 @@ export const useDashboardData = () => {
           };
           setEngineState({
             online: state.online,
+            isRunning: state.online,
+            rpcReady: state.online,
             version: state.version,
             port: state.rpcPort,
             reason: state.reason,
@@ -109,11 +117,16 @@ export const useDashboardData = () => {
     if (engineState) {
       return engineState;
     }
+    const isRunning = Boolean(engineResult.data?.isRunning);
+    const rpcReady = Boolean(engineResult.data?.rpcReady);
     return {
-      online: Boolean(engineResult.data?.rpcReady),
+      online: rpcReady,
+      isRunning,
+      rpcReady,
       version: '',
       port: Number(engineResult.data?.port ?? 0),
-      reason: engineResult.data?.isRunning ? '' : '引擎未运行',
+      pid: engineResult.data?.pid,
+      reason: isRunning ? '' : '引擎未运行',
     };
   }, [engineResult.data, engineState]);
 
