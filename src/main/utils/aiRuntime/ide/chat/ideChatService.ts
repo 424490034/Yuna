@@ -836,8 +836,10 @@ import {
 import { reviewSummaryDraft } from './summaryQualityCore';
 // info 摘要完成度守卫：长度上限截断（finishReason=length）的摘要/交接产物一律不可用
 import { resolveSummaryText } from './summaryCompletenessCore';
-// info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径
-import { evaluateThresholdCompactionGate } from './thresholdCompactionGateCore';
+// info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径（后者命中即一次性消费）
+import { evaluateThresholdCompactionGateAndConsume } from './thresholdCompactionGateCore';
+// info 线程级容量受限注册表：压缩残余与死路告警去重共用 FIFO 上限，线程删除时回收
+import { createThreadScopedRegistry } from './threadScopedRegistryCore';
 // info 压缩守卫纯核：载荷拒绝区分（阻断无效自动续跑）+ 不完整输出恢复次数预算
 import {
   allowIncompleteRecovery,
@@ -2335,29 +2337,28 @@ function rememberThreadPromptTokens(threadId: string, tokens: number): void {
   }
 }
 
-/**
- * 每线程最近一次阈值压缩后的残余 token 估算（上轮未降抑制输入）：
- * 压缩完成时写入，下一次阈值判定前读取；无记录表示尚未压缩或尚未记录。
- */
-const lastCompactionTokensAfterByThread = new Map<string, number>();
-
 /** lastCompactionTokensAfterByThread 容量上限（FIFO 淘汰最早条目，防线程泄漏增长） */
 const COMPACTION_TOKENS_BY_THREAD_MAX = 1000;
 
-/** 固定上下文死路告警去重集合（每线程每次死路仅提示一次，恢复后清除） */
-const fixedContextDeadEndNotifiedThreads = new Set<string>();
+/** fixedContextDeadEndNotifiedThreads 容量上限（FIFO 淘汰最早条目，防线程泄漏增长） */
+const COMPACTION_DEAD_END_NOTICE_BY_THREAD_MAX = 1000;
+
+/**
+ * 每线程最近一次阈值压缩后的残余 token 估算（上轮未降抑制输入）：
+ * 压缩完成时写入，下一次阈值判定前读取；命中抑制后一次性消费清除。
+ */
+const lastCompactionTokensAfterByThread = createThreadScopedRegistry<number>(
+  COMPACTION_TOKENS_BY_THREAD_MAX,
+);
+
+/** 固定上下文死路告警去重登记（每线程每次死路仅提示一次，恢复或线程删除后清除） */
+const fixedContextDeadEndNotifiedThreads = createThreadScopedRegistry<true>(
+  COMPACTION_DEAD_END_NOTICE_BY_THREAD_MAX,
+);
 
 /** 记录线程最近一次压缩后的残余 token（超容量 FIFO 淘汰） */
 function rememberCompactionTokensAfter(threadId: string, tokens: number): void {
-  lastCompactionTokensAfterByThread.delete(threadId);
   lastCompactionTokensAfterByThread.set(threadId, tokens);
-  while (lastCompactionTokensAfterByThread.size > COMPACTION_TOKENS_BY_THREAD_MAX) {
-    const oldest = lastCompactionTokensAfterByThread.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    lastCompactionTokensAfterByThread.delete(oldest.value);
-  }
 }
 
 /** 读取线程最近一次压缩后的残余 token（无记录返回 undefined） */
@@ -2365,17 +2366,28 @@ function readCompactionTokensAfter(threadId: string): number | undefined {
   return lastCompactionTokensAfterByThread.get(threadId);
 }
 
+/** 消费线程残余 token 记录（上轮未降抑制命中后清除，下一轮重新允许压缩） */
+function consumeCompactionTokensAfter(threadId: string): void {
+  lastCompactionTokensAfterByThread.delete(threadId);
+}
+
 /** 固定上下文死路首次告警判定（true=本次需要提示并登记去重） */
 function claimFixedContextDeadEndNotice(threadId: string): boolean {
   if (fixedContextDeadEndNotifiedThreads.has(threadId)) {
     return false;
   }
-  fixedContextDeadEndNotifiedThreads.add(threadId);
+  fixedContextDeadEndNotifiedThreads.set(threadId, true);
   return true;
 }
 
 /** 固定上下文回到恢复带内后清除告警去重登记（下次死路重新提示一次） */
 function clearFixedContextDeadEndNotice(threadId: string): void {
+  fixedContextDeadEndNotifiedThreads.delete(threadId);
+}
+
+/** 线程删除时回收压缩进度与告警去重登记（防进程级注册表随线程数累积） */
+function forgetThreadCompactionProgress(threadId: string): void {
+  lastCompactionTokensAfterByThread.delete(threadId);
   fixedContextDeadEndNotifiedThreads.delete(threadId);
 }
 
@@ -17299,6 +17311,8 @@ export function isIdeChatRunning(threadId: string): boolean {
 export function onIdeThreadEnded(threadId: string): void {
   setOutReplyInjector(threadId, undefined);
   sessionTopToolNames.delete(threadId);
+  // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
+  forgetThreadCompactionProgress(threadId);
   onThreadEnded(threadId);
   disposeConflictHistory(threadId);
 }
@@ -19261,18 +19275,22 @@ export async function runIdeChatTurn(
       tokenContext,
     );
     // info 阈值压缩统一预闸：固定上下文超恢复带 → 跳过压缩并阻断自动续跑；
-    // info 上轮压缩残余仍不低于阈值 → 仅跳过本轮，避免每轮重复摘要调用
+    // info 上轮压缩残余仍不低于阈值 → 仅跳过本轮并消费该记录（下轮重新允许尝试）
     // info 上轮压缩残余（无记录时不参与上轮未降判定）
     const lastCompactionTokensAfter = threadId
       ? readCompactionTokensAfter(threadId)
       : undefined;
     // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩
-    const thresholdCompactionGate = evaluateThresholdCompactionGate({
-      fixedContextTokens: fixedContextTokensForCompaction,
-      thresholdTokens: effectiveThresholdTokens,
-      currentContextTokens: preCompactTokens,
-      ...(lastCompactionTokensAfter !== undefined ? { lastCompactionTokensAfter } : {}),
-    });
+    const thresholdCompactionGate = evaluateThresholdCompactionGateAndConsume(
+      {
+        fixedContextTokens: fixedContextTokensForCompaction,
+        thresholdTokens: effectiveThresholdTokens,
+        currentContextTokens: preCompactTokens,
+        ...(lastCompactionTokensAfter !== undefined ? { lastCompactionTokensAfter } : {}),
+      },
+      // info 上轮未降抑制命中即消费：清除残余记录，下一轮重新允许阈值压缩
+      threadId ? () => consumeCompactionTokensAfter(threadId) : undefined,
+    );
     // info 是否跳过本轮阈值压缩
     const skipThresholdCompaction = thresholdCompactionGate.action === 'skip';
     if (skipThresholdCompaction) {
@@ -19403,9 +19421,16 @@ export async function runIdeChatTurn(
     if (compacted.level !== 'none') {
       // info 记录压缩完成时刻：供轮内触发链的小窗冷却护栏判定
       lastCompactionAtMs = Date.now();
-      // info 记录压缩后残余：下一轮阈值压缩据此判定上轮是否已降下来
+      // info 记录压缩后残余：下一轮阈值压缩据此判定上轮是否已降下来；
+      // info 残余统一采用「usage 锚定估算（无锚回退本地估算 + 固定上下文前缀）」口径，
+      // info 与发送前预闸的当前上下文判定同源，禁止再用 UI 计量值/轮内拼接值混写同一字段
       if (threadId) {
-        rememberCompactionTokensAfter(threadId, meterUsedTokens);
+        const residualTokensAfterSendCompaction = estimateHistoryTokensAnchored(
+          compacted.items,
+          fixedContextTokensForCompaction,
+          tokenContext,
+        );
+        rememberCompactionTokensAfter(threadId, residualTokensAfterSendCompaction);
       }
       aiLogger.info(
         `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${effectiveThresholdTokens} tokens`,
@@ -20323,15 +20348,19 @@ export async function runIdeChatTurn(
         // info 轮内阈值压缩统一预闸：固定上下文超恢复带或上轮未降时跳过本轮阈值压缩
         // info 上轮压缩残余（无记录时不参与上轮未降判定）
         const lastMidTurnCompactionTokensAfter = readCompactionTokensAfter(threadId);
-        // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩
-        const midTurnCompactionGate = evaluateThresholdCompactionGate({
-          fixedContextTokens: immutablePrefixTokens,
-          thresholdTokens: stepTokenLimit,
-          currentContextTokens: immutablePrefixTokens + stepUsedTokens,
-          ...(lastMidTurnCompactionTokensAfter !== undefined
-            ? { lastCompactionTokensAfter: lastMidTurnCompactionTokensAfter }
-            : {}),
-        });
+        // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩；
+        // info 上轮未降命中即消费记录，避免同一份未降上下文永久关闭线程自动压缩
+        const midTurnCompactionGate = evaluateThresholdCompactionGateAndConsume(
+          {
+            fixedContextTokens: immutablePrefixTokens,
+            thresholdTokens: stepTokenLimit,
+            currentContextTokens: immutablePrefixTokens + stepUsedTokens,
+            ...(lastMidTurnCompactionTokensAfter !== undefined
+              ? { lastCompactionTokensAfter: lastMidTurnCompactionTokensAfter }
+              : {}),
+          },
+          () => consumeCompactionTokensAfter(threadId),
+        );
         // info 本轮轮内摘要压缩是否放行
         const midTurnSummaryAllowed = midTurnCompactionGate.action === 'allow';
         if (!midTurnSummaryAllowed) {
@@ -20486,8 +20515,15 @@ export async function runIdeChatTurn(
                 context: tokenContext,
               });
               lastStepPromptEstimate = stepUsedTokens;
-              // info 记录压缩后残余（含固定上下文）：下一轮阈值压缩据此判定上轮是否已降下来
-              rememberCompactionTokensAfter(threadId, immutablePrefixTokens + stepUsedTokens);
+              // info 记录压缩后残余：下一轮阈值压缩据此判定上轮是否已降下来；
+              // info 与发送前写入同口径（usage 锚定估算，轮内消息无锚时回退本地估算 + 固定上下文前缀），
+              // info 避免同一字段在两条压缩路径上使用不同刻度
+              const residualTokensAfterMidTurnCompaction = estimateHistoryTokensAnchored(
+                withSteer.map(projectStepEstimateItem),
+                immutablePrefixTokens,
+                tokenContext,
+              );
+              rememberCompactionTokensAfter(threadId, residualTokensAfterMidTurnCompaction);
               // info 收益门槛：压缩后至少释放 5%（且不少于 1 token）才算有效，
               // info 否则本轮不再重复摘要，避免同一份历史反复触发 LLM 压缩
               const gainedTokens = tokensBeforeCompaction - stepUsedTokens;

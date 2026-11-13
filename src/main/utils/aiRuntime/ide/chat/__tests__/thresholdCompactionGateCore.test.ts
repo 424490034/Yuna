@@ -2,7 +2,10 @@
  * 阈值压缩统一预闸测试 — 固定上下文超恢复带与上轮未降两条抑制路径。
  */
 
-import { evaluateThresholdCompactionGate } from '../thresholdCompactionGateCore';
+import {
+  evaluateThresholdCompactionGate,
+  evaluateThresholdCompactionGateAndConsume,
+} from '../thresholdCompactionGateCore';
 
 describe('evaluateThresholdCompactionGate 阈值压缩预闸', () => {
   it('固定上下文超出恢复带时跳过并阻断自动续跑', () => {
@@ -98,5 +101,76 @@ describe('evaluateThresholdCompactionGate 阈值压缩预闸', () => {
     }
     expect(decision.reason).toBe('fixed-context-dead-end');
     expect(decision.blockAutoContinue).toBe(true);
+  });
+});
+
+describe('evaluateThresholdCompactionGateAndConsume 上轮未降一次性消费', () => {
+  it('连续两轮都未降时第二轮恢复允许压缩', () => {
+    // info 模拟进程级残余记录：首轮命中后按消费语义清除
+    let storedTokensAfter: number | undefined = 120_000;
+    const consume = (): void => {
+      storedTokensAfter = undefined;
+    };
+    const evaluateRound = () =>
+      evaluateThresholdCompactionGateAndConsume(
+        {
+          fixedContextTokens: 10_000,
+          thresholdTokens: 100_000,
+          currentContextTokens: 130_000,
+          ...(storedTokensAfter !== undefined
+            ? { lastCompactionTokensAfter: storedTokensAfter }
+            : {}),
+        },
+        consume,
+      );
+
+    // info 第一轮：残余仍不低于阈值，跳过本轮并消费记录
+    const first = evaluateRound();
+    expect(first.action).toBe('skip');
+    if (first.action !== 'skip') {
+      throw new Error('首轮应命中上轮未降抑制');
+    }
+    expect(first.reason).toBe('last-pass-no-progress');
+    expect(storedTokensAfter).toBeUndefined();
+
+    // info 第二轮：记录已消费，即便历史仍未下降也必须恢复允许压缩
+    const second = evaluateRound();
+    expect(second.action).toBe('allow');
+  });
+
+  it('固定上下文死路不消费上轮未降记录', () => {
+    let consumed = 0;
+    const decision = evaluateThresholdCompactionGateAndConsume(
+      {
+        fixedContextTokens: 90_000,
+        thresholdTokens: 100_000,
+        lastCompactionTokensAfter: 110_000,
+      },
+      () => {
+        consumed += 1;
+      },
+    );
+    expect(decision.action).toBe('skip');
+    if (decision.action !== 'skip') {
+      throw new Error('应命中固定上下文死路');
+    }
+    expect(decision.reason).toBe('fixed-context-dead-end');
+    expect(consumed).toBe(0);
+  });
+
+  it('放行时不消费上轮未降记录', () => {
+    let consumed = 0;
+    const decision = evaluateThresholdCompactionGateAndConsume(
+      {
+        fixedContextTokens: 10_000,
+        thresholdTokens: 100_000,
+        lastCompactionTokensAfter: 99_999,
+      },
+      () => {
+        consumed += 1;
+      },
+    );
+    expect(decision.action).toBe('allow');
+    expect(consumed).toBe(0);
   });
 });

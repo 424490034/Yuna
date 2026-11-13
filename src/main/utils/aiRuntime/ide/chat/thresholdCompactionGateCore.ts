@@ -4,7 +4,9 @@
  * 两个抑制条件（自动路径生效，手动/显式请求豁免）：
  * 1. 固定上下文（system prompt + 工具定义）超出恢复带：任何阈值压缩都无法落到恢复带内，
  *    再跑只会每轮重写历史，故跳过并阻断自动续跑。
- * 2. 上轮压缩后残余仍不低于阈值：同一份上下文无法再降，跳过本轮但不阻断续跑。
+ * 2. 上轮压缩后残余仍不低于阈值：同一份上下文无法再降，跳过本轮但不阻断续跑；
+ *    该抑制只消费一轮（命中后清除残余记录），下一轮重新允许尝试压缩，
+ *    避免一次无进展把线程的自动阈值压缩永久关闭。
  */
 
 import { COMPACTION_RECOVERY_BAND } from './chatContextCore';
@@ -102,4 +104,23 @@ export function evaluateThresholdCompactionGate(
     };
   }
   return allow;
+}
+
+/**
+ * 阈值压缩预闸判定 + 上轮未降一次性消费：
+ * 命中 `last-pass-no-progress` 时调用方注入的消费回调（清除残余记录），
+ * 使同一线程下一轮恢复允许压缩；固定上下文死路与放行路径不消费。
+ * @param input 预闸判定入参
+ * @param consumeLastPassProgress 命中上轮未降时的消费回调（线程维度清除残余记录）
+ * @returns 预闸判定结论
+ */
+export function evaluateThresholdCompactionGateAndConsume(
+  input: ThresholdCompactionGateInput,
+  consumeLastPassProgress?: () => void,
+): ThresholdCompactionGateDecision {
+  const decision = evaluateThresholdCompactionGate(input);
+  if (decision.action === 'skip' && decision.reason === 'last-pass-no-progress') {
+    consumeLastPassProgress?.();
+  }
+  return decision;
 }
