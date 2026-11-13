@@ -11,6 +11,13 @@
 
 import { jsonSchema, zodSchema, type Schema } from 'ai';
 import { z } from 'zod';
+import type { TaskAutoParallelInput, TaskStepInput } from './taskStepsTypes';
+import {
+  TASK_CREATE_AUTO_PARALLEL_FIELD_DESCRIPTION,
+  TASK_CREATE_STEPS_FIELD_DESCRIPTION,
+  buildTaskAutoParallelShape,
+  buildTaskStepsShape,
+} from './taskStepsToolSchemaCore';
 
 /** 按调用模型的 `model` 字段描述（仅在能力开启时对外声明） */
 export const TASK_CREATE_MODEL_FIELD_DESCRIPTION =
@@ -279,6 +286,10 @@ export interface TaskCreateToolInput {
   schemaMode?: unknown;
   /** 批量并行派发 */
   tasks?: TaskCreateBatchItemInput[];
+  /** 显式步骤图（与 prompt/tasks 互斥） */
+  steps?: TaskStepInput[];
+  /** 自动并行配置（缺省顺序执行） */
+  autoParallel?: TaskAutoParallelInput;
 }
 
 /** 工具入参 schema 变体（单任务定义 / 批量外壳定义，仅影响字段描述文本） */
@@ -382,6 +393,15 @@ function buildTaskCreateShape(
           ? 'Batch mode: independent sub-agent tasks (max 8)'
           : 'Batch dispatch: one sub-agent per item; runs in parallel. Prefer this over multiple separate calls for independent reviewer tasks.',
       ),
+    steps: buildTaskStepsShape({
+      advertiseModel,
+      advertiseIsolated,
+    })
+      .optional()
+      .describe(TASK_CREATE_STEPS_FIELD_DESCRIPTION),
+    autoParallel: buildTaskAutoParallelShape()
+      .optional()
+      .describe(TASK_CREATE_AUTO_PARALLEL_FIELD_DESCRIPTION),
   };
 }
 
@@ -428,6 +448,12 @@ export function buildTaskCreateInputSchema(options: {
       )
       .max(8)
       .optional(),
+    steps: buildTaskStepsShape({
+      advertiseModel: options.advertiseModel,
+      advertiseIsolated,
+      relaxed: true,
+    }).optional(),
+    autoParallel: buildTaskAutoParallelShape().optional(),
   };
   const validatorSchema = z.object(validatorShape);
   const advertised = zodSchema(advertisedSchema).jsonSchema;
