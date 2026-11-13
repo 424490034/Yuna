@@ -102,6 +102,18 @@ export function normalizeModelDelegationTierMap(raw: unknown): ModelDelegationTi
   return out;
 }
 
+/**
+ * 将命中的模型委派档位覆盖到行为配置（persona/全局档位）。
+ * @param config 原始行为配置
+ * @param tier 模型轴命中档位；未命中传 null/undefined 时原样返回
+ */
+export function applyModelDelegationTier<T extends { delegationBias: ModelDelegationTier }>(
+  config: T,
+  tier: ModelDelegationTier | null | undefined,
+): T {
+  return tier ? { ...config, delegationBias: tier } : config;
+}
+
 /** 模型委派档位解析结果 */
 export interface ResolvedModelDelegationTier {
   /** 生效档位 */
@@ -189,9 +201,16 @@ export interface ModelPromptSettings {
  */
 export function parseModelPromptSettings(raw: unknown): ModelPromptSettings {
   const rec = isRecordLike(raw) ? raw : {};
+  // info 优先读取 agent 子域，兼容历史 agentCustomization 与早期顶层字段
+  const agent = isRecordLike(rec.agent)
+    ? rec.agent
+    : isRecordLike(rec.agentCustomization)
+      ? rec.agentCustomization
+      : {};
+  const pick = (key: string): unknown => (agent[key] !== undefined ? agent[key] : rec[key]);
   return {
-    templates: normalizeModelPromptTemplateMap(rec.modelPromptTemplates),
-    tiers: normalizeModelDelegationTierMap(rec.modelDelegationTiers),
+    templates: normalizeModelPromptTemplateMap(pick('modelPromptTemplates')),
+    tiers: normalizeModelDelegationTierMap(pick('modelDelegationTiers')),
   };
 }
 

@@ -61,7 +61,10 @@ import {
 // 行为档位（persona / delegationBias）读取，设置切片归一守卫
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
 // 每模型提示模板与委派档位：配置读取 + 装配规划（纯核）
-import type { ModelDelegationTier } from '../prompts/modelPromptCore';
+import {
+  applyModelDelegationTier,
+  type ModelDelegationTier,
+} from '../prompts/modelPromptCore';
 import {
   resolveModelPromptPlan,
   type ResolvedModelPromptPlan,
@@ -15506,10 +15509,7 @@ async function buildAgentBehaviorSection(
   // info 模型轴档位命中时覆盖配置档位；未命中保持原配置，默认行为零变化
   const applyDelegationTier = <T extends { delegationBias: ModelDelegationTier }>(
     config: T,
-  ): T =>
-    delegationTierOverride
-      ? { ...config, delegationBias: delegationTierOverride }
-      : config;
+  ): T => applyModelDelegationTier(config, delegationTierOverride);
   try {
     // info 多人设生效配置与文件型人格（不可用时回落旧行为档位）
     const persona = await resolveEffectivePersonaState(workspaceRoot, threadId);

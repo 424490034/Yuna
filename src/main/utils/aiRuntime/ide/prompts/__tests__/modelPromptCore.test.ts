@@ -3,6 +3,7 @@
  */
 
 import {
+  applyModelDelegationTier,
   buildModelPromptFingerprint,
   matchLongestModelPattern,
   normalizeModelDelegationTierMap,
@@ -183,6 +184,33 @@ describe('parseModelPromptSettings 每模型配置解析', () => {
     expect(parseModelPromptSettings(null)).toEqual({ templates: {}, tiers: {} });
     expect(parseModelPromptSettings({})).toEqual({ templates: {}, tiers: {} });
     expect(parseModelPromptSettings('broken')).toEqual({ templates: {}, tiers: {} });
+  });
+
+  it('优先读取 agent 子域并兼容历史 agentCustomization 键', () => {
+    const agent = parseModelPromptSettings({
+      modelPromptTemplates: { legacy: 'legacy.base' },
+      agent: {
+        modelPromptTemplates: { claude: 'custom.base' },
+        modelDelegationTiers: { claude: 'balanced' },
+      },
+    });
+    expect(agent.templates).toEqual({ claude: 'custom.base' });
+    expect(agent.tiers).toEqual({ claude: 'balanced' });
+
+    const legacy = parseModelPromptSettings({
+      agentCustomization: { modelDelegationTiers: { claude: 'eager' } },
+    });
+    expect(legacy.tiers).toEqual({ claude: 'eager' });
+  });
+});
+
+describe('applyModelDelegationTier 模型轴档位覆盖', () => {
+  it('命中模型档位时覆盖传入配置，未命中保持原配置', () => {
+    const persona = { delegationBias: 'restrained' as const };
+    const global = { delegationBias: 'gated' as const };
+    expect(applyModelDelegationTier(persona, 'eager').delegationBias).toBe('eager');
+    expect(applyModelDelegationTier(global, 'balanced').delegationBias).toBe('balanced');
+    expect(applyModelDelegationTier(persona, undefined)).toBe(persona);
   });
 });
 

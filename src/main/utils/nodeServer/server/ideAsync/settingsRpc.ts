@@ -7,6 +7,10 @@ import type { LogicFuncProps } from '../../router';
 import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import {
+  normalizeModelPromptSettingsFields,
+  notifyModelPromptSettingsChanged,
+} from '../../../aiRuntime/ide/prompts/modelPromptSettings';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
@@ -274,6 +278,22 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     if (!body.settings || typeof body.settings !== 'object') {
       return { ok: false, error: 'invalid-settings' };
     }
+    // info 每模型提示字段归一：仅显式携带键写入，空值/非法值归一为空映射（清空回退）
+    const incoming = body.settings as Record<string, unknown>;
+    const modelPromptPatch = normalizeModelPromptSettingsFields(incoming.agent);
+    const settingsPatch =
+      modelPromptPatch &&
+      incoming.agent &&
+      typeof incoming.agent === 'object' &&
+      !Array.isArray(incoming.agent)
+        ? {
+            ...incoming,
+            agent: {
+              ...(incoming.agent as Record<string, unknown>),
+              ...modelPromptPatch,
+            },
+          }
+        : incoming;
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
     // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {
@@ -291,9 +311,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           : {};
       settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
         ...layer,
-        [identity]: mergeSettings(current, body.settings as Record<string, unknown>),
+        [identity]: mergeSettings(current, settingsPatch),
       });
       triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
+      // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
+      if (modelPromptPatch) {
+        await notifyModelPromptSettingsChanged();
+      }
       return { ok: true };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
@@ -301,19 +325,23 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
         | Record<string, unknown>
         | undefined,
-      body.settings as Record<string, unknown>,
+      settingsPatch,
     );
     // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
     const { next } = stripLeakedMockModels(merged);
     settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
+    // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
+    if (modelPromptPatch) {
+      await notifyModelPromptSettingsChanged();
+    }
     // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
-    if ((body.settings as { models?: unknown }).models) {
+    if ((settingsPatch as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
     }
     // info 凭据轮换：models.providers 变更（改 key/baseUrl）时重置账号级状态，
     // info 避免换 key 后仍沿用旧失效配置/模型目录（GAP-6）。经迁移同步到账号库前先行失效，
     // info 与 provider-service.updateAccount 侧互为兜底（两处幂等重复清无害）
-    const modelsDomain = (body.settings as { models?: { providers?: unknown } }).models;
+    const modelsDomain = (settingsPatch as { models?: { providers?: unknown } }).models;
     if (modelsDomain && Array.isArray(modelsDomain.providers) && modelsDomain.providers.length > 0) {
       void import('../../../aiRuntime/core/credentialRotationReset')
         .then(({ resetAccountStateOnCredentialChange }) => {
@@ -324,13 +352,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         });
     }
     // info 非 ui 域变更广播（设置面板按域重取回显；ui 走外观专用通道）
-    for (const domain of Object.keys(body.settings as Record<string, unknown>)) {
+    for (const domain of Object.keys(settingsPatch)) {
       if (domain !== 'ui') {
         broadcastYunaSettingsChanged(domain);
       }
     }
     // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
-    if (Object.prototype.hasOwnProperty.call(body.settings, 'voice')) {
+    if (Object.prototype.hasOwnProperty.call(settingsPatch, 'voice')) {
       void import('../../../petDesktop/petIdeEventBridge')
         .then(({ pushPetVoiceSettingsChanged }) => {
           pushPetVoiceSettingsChanged();
@@ -338,7 +366,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         .catch(() => undefined);
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
-    const ui = (body.settings as { ui?: unknown }).ui;
+    const ui = (settingsPatch as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }

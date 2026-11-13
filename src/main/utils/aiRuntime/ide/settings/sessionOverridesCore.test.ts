@@ -1,6 +1,16 @@
 // info 会话级设置视图：按 threadId 隔离 runtime override 层
+jest.mock('../prompts/modelPromptSettings', () => ({
+  isModelPromptSettingsId: (id: string) =>
+    id === 'agent.modelPromptTemplates' || id === 'agent.modelDelegationTiers',
+  notifyModelPromptSettingsChanged: jest.fn().mockResolvedValue(undefined),
+}));
+
 import { registerSetting, lookupSetting, clearSettingsForTests } from './settingsRegistryCore';
 import { getSessionSettings, disposeSessionSettings, clearSessionSettingsForTests } from './sessionOverridesCore';
+import { notifyModelPromptSettingsChanged } from '../prompts/modelPromptSettings';
+
+/** 缓存失效通知 mock */
+const notifyMock = jest.mocked(notifyModelPromptSettingsChanged);
 
 // info 每个用例前清空注册表与会话视图
 beforeEach(() => {
@@ -32,5 +42,23 @@ describe('sessionOverridesCore', () => {
 
   it('同一 threadId 重复获取返回同一实例', () => {
     expect(getSessionSettings('thread-same')).toBe(getSessionSettings('thread-same'));
+  });
+
+  it('每模型提示配置持久化后触发提示缓存失效', () => {
+    registerSetting({ id: 'agent.modelPromptTemplates', type: 'record', default: {} });
+    const handle = lookupSetting('agent.modelPromptTemplates');
+    if (!handle) throw new Error('missing');
+    notifyMock.mockClear();
+    getSessionSettings('thread-prompt').set(handle, { claude: 'custom.base' }, 'global');
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('非每模型提示设置持久化不触发提示缓存失效', () => {
+    registerSetting({ id: 'agent.otherFlag', type: 'boolean', default: false });
+    const handle = lookupSetting('agent.otherFlag');
+    if (!handle) throw new Error('missing');
+    notifyMock.mockClear();
+    getSessionSettings('thread-other').set(handle, true, 'global');
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });

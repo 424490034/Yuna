@@ -2,6 +2,10 @@
 import { createLayeredSettings, type LayeredSettings } from './layeredSettingsCore';
 import { lookupSetting } from './settingsRegistryCore';
 import { persistGlobalSetting, readGlobalSettingsLayer } from './settingsStoreBackend';
+import {
+  isModelPromptSettingsId,
+  notifyModelPromptSettingsChanged,
+} from '../prompts/modelPromptSettings';
 
 // info 会话设置注册表：threadId → 分层视图
 const sessionSettings = new Map<string, LayeredSettings>();
@@ -34,6 +38,10 @@ function createSessionSettings(): LayeredSettings {
           } catch {
             /* info 监听器异常不阻断设置写入 */
           }
+        }
+        // info 每模型提示配置持久化后失效提示缓存，确保下一轮生效
+        if (isModelPromptSettingsId(id)) {
+          void notifyModelPromptSettingsChanged();
         }
       }
     },
