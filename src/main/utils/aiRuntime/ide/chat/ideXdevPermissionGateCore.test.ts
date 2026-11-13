@@ -74,14 +74,38 @@ describe('createXdevPermissionGate', () => {
     expect(createXdevPermissionGate(makeDeps().deps)(tool)).toBe(tool);
   });
 
-  it('xdevApproved 打标短路：不弹审批直接执行', async () => {
+  it('审批键与目标一致时短路：不弹审批直接执行', async () => {
     const { tool, calls } = makeTool('bash');
     const ctx = makeDeps();
     const wrapped = createXdevPermissionGate(ctx.deps)(tool);
-    const result = await wrapped.execute({ command: 'ls' }, { context: { xdevApproved: true } } as never);
+    const result = await wrapped.execute(
+      { command: 'ls' },
+      { context: { xdevApproved: true, xdevPolicyKey: 'bash' } } as never,
+    );
     expect(result.text).toBe('ok');
     expect(calls()).toBe(1);
     expect(ctx.approvals()).toBe(0);
+  });
+
+  it('审批键跨目标不可复用：其它设备的键仍走审批', async () => {
+    const { tool } = makeTool('bash');
+    const ctx = makeDeps();
+    const wrapped = createXdevPermissionGate(ctx.deps)(tool);
+    await wrapped.execute(
+      { command: 'rm -rf build' },
+      { context: { xdevApproved: true, xdevPolicyKey: 'edit' } } as never,
+    );
+    // info 键不匹配说明外层批准的是别的目标，必须重新审批
+    expect(ctx.approvals()).toBe(1);
+  });
+
+  it('缺少审批键不短路：按未审批处理', async () => {
+    const { tool } = makeTool('bash');
+    const ctx = makeDeps();
+    const wrapped = createXdevPermissionGate(ctx.deps)(tool);
+    await wrapped.execute({ command: 'ls' }, { context: { xdevApproved: true } } as never);
+    // info 无键的裸布尔标记不可伪造为审批通过
+    expect(ctx.approvals()).toBe(1);
   });
 
   it('persisted allow_always 短路执行', async () => {

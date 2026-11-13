@@ -6,7 +6,7 @@
  * - agent://<taskId>：任务输出 markdown（运行中给进度视图兜底）
  * - agent://<taskId>/<jsonPath>：终态结果 JSON 字段提取（value 形态；
  *   `/` 分段优先（agent://P.C/reports/0/data），段内点号按点拆分以兼容既有点分形态
- * - write agent://<taskId>：向对等子代理投递消息；write agent://all：广播
+ * - write agent://<taskId>：向对等子代理投递消息；write agent://all：广播（仅主代理可发起）
  * - ?progress：单目标进度更新标记（广播不接受）
  *
  * 数据源经 SubAgentRecordProvider 缝注入（对接 subAgentCore 注册表）。
@@ -74,6 +74,8 @@ export interface IrcSendProvider {
 	resolveSenderId(context?: ResolveContext | WriteContext): string;
 	/** 鉴权链校验（registry + 启用开关 + taskDepth 门禁） */
 	canSend(senderId: string, context?: ResolveContext | WriteContext): { ok: boolean; error?: string };
+	/** 广播授权校验（仅主代理可向 agent://all 广播，其余发送者拒绝） */
+	canBroadcast(senderId: string): { ok: boolean; error?: string };
 	/** 单目标投递（返回四态回执） */
 	send(from: string, to: string, body: string, options?: IrcSendOptions): Promise<IrcDeliveryReceipt>;
 	/** 广播目标列表（agent://all） */
@@ -723,7 +725,7 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * IRC 写投递：`agent://<id>` 单目标 / `agent://all` 广播（?progress 进度标记）。
+	 * IRC 写投递：`agent://<id>` 单目标 / `agent://all` 广播（仅主代理，?progress 进度标记）。
 	 * @param url 已解析 URL
 	 * @param content 消息正文
 	 * @param context 写上下文
@@ -761,8 +763,16 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 			throw new Error('agent:// messages require non-empty content.');
 		}
 		const options: IrcSendOptions | undefined = progress ? { progress: true } : undefined;
-		// info 广播：向可见对等方全员投递，全部失败才置错误
+		// info 广播：仅主代理可发起（子代理/advisor 拒绝并指向显式单目标），再向可见对等方全员投递
 		if (target === 'all') {
+			const broadcastGate = provider.canBroadcast(sender);
+			// info 越权广播按错误回执返回且零投递，模型不误判为已广播
+			if (!broadcastGate.ok) {
+				return {
+					content: [{ type: 'text', text: broadcastGate.error ?? 'agent://all 广播被拒绝。' }],
+					isError: true,
+				};
+			}
 			const targets = provider.broadcastTargets(sender);
 			const receipts = await Promise.all(targets.map((to) => provider.send(sender, to, content, options)));
 			return {
