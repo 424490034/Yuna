@@ -1416,7 +1416,11 @@ import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 // info 子代理身份登记（IRC 对等通信 / 生命周期可见性）
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 // info 记忆后端系统提示追加段（memory.backend 解析）
-import { buildMemoryPromptSection, buildPreCompactionMemoryContext, setMemoryTurnCaller } from '../memory/memoryTurnCore';
+import {
+  buildMemoryPromptSection,
+  createPreCompactionMemoryLoader,
+  setMemoryTurnCaller,
+} from '../memory/memoryTurnCore';
 // info 背景抽取有界重试（指数退避可中止；预算跨路由/跨组固定）
 import {
   createMemoryRetryBudget,
@@ -2806,6 +2810,8 @@ async function tryNativeCompaction(input: {
   instructions?: string;
   /** 压缩前记忆上下文（与本地摘要同源，追加到原生压缩 instructions） */
   extraContext?: string;
+  /** 压缩前记忆上下文惰性加载（原生压缩实际构造指令时才召回） */
+  loadExtraContext?: () => Promise<string | undefined>;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
     return null;
@@ -2838,11 +2844,15 @@ async function tryNativeCompaction(input: {
     tools: prefixSource.tools,
     messages: input.history.map((item) => ({ role: item.role, content: item.content })),
   });
+  // info 记忆上下文按需召回：仅原生压缩实际构造指令时读取，避免未执行/取消后仍发起召回
+  const extraContext = input.loadExtraContext
+    ? await input.loadExtraContext()
+    : input.extraContext;
   // info Anthropic instructions 会替换 API 默认摘要指令：focus/记忆只能追加，不能单独替换基础指令
   const nativeInstructions = buildNativeCompactionInstructions({
     basePrompt: HISTORY_SUMMARY_SYSTEM_PROMPT,
     ...(input.instructions ? { focus: input.instructions } : {}),
-    ...(input.extraContext ? { memoryContext: input.extraContext } : {}),
+    ...(extraContext ? { memoryContext: extraContext } : {}),
   });
   const cacheKey = createHash('sha256')
     .update(
@@ -3449,13 +3459,14 @@ export async function compactHistoryForModelSend(
       budgetTrimPlan,
     };
   }
-  // info 压缩前记忆上下文：原生压缩与本地摘要共用同一份，避免两条线路语义分叉
+  // info 压缩前记忆上下文：原生压缩与本地摘要共用同一份惰性加载，实际消费时才召回
   const compactionHistory = history.slice(0, Math.max(0, history.length - recentKeep));
-  const compactionExtraContext =
+  const loadCompactionMemory =
     plannedMethods.includes('remote') || summaryCapable
-      ? await buildPreCompactionMemoryContext(
+      ? createPreCompactionMemoryLoader(
           compactionHistory.map((item) => `${item.role}: ${item.content}`),
-        ).catch(() => undefined)
+          signal,
+        )
       : undefined;
   // info 本地优先：预算裁剪仍超限时先做机械丢弃（可恢复工具结果文本 -> 占位），
   // info 达标则跳过原生/本地摘要 LLM；避免每次压缩都等待摘要模型，且保留消息结构
@@ -3469,7 +3480,7 @@ export async function compactHistoryForModelSend(
     ...(prefixContext?.tools ? { tools: prefixContext.tools } : {}),
     ...(prefixContext?.reuse ? { reuse: prefixContext.reuse } : {}),
     ...(focusInstructions ? { instructions: focusInstructions } : {}),
-    ...(compactionExtraContext ? { extraContext: compactionExtraContext } : {}),
+    ...(loadCompactionMemory ? { loadExtraContext: loadCompactionMemory } : {}),
     ...(typeof maxOutputTokens === 'number' && maxOutputTokens > 0
       ? { maxTokens: maxOutputTokens }
       : {}),
@@ -3652,7 +3663,8 @@ export async function compactHistoryForModelSend(
       summaryText = cachedSummary.lastSummary;
     }
   } else if (summaryEnabled) {
-    // info 压缩前记忆注入：与原生压缩共用同一份上下文；失败静默走后续压缩
+    // info 压缩前记忆注入：与原生压缩共用同一份惰性加载结果；失败静默走后续压缩
+    const compactionExtraContext = loadCompactionMemory ? await loadCompactionMemory() : undefined;
     const generated = await generateHistorySummary(
       config,
       compactionHistory,

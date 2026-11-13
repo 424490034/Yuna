@@ -155,8 +155,8 @@ export interface MemoryBackend {
     promptText: string;
     signal?: AbortSignal;
   }): Promise<MemoryPromptPreparation | undefined>;
-  // info 压缩摘要前拼接额外上下文
-  preCompactionContext?(messages: readonly string[]): Promise<string | undefined>;
+  // info 压缩摘要前拼接额外上下文（signal 随压缩取消，后端应尽早停止召回）
+  preCompactionContext?(messages: readonly string[], signal?: AbortSignal): Promise<string | undefined>;
   // info 运行时应用后端自身设置变更
   applySettings?(changed: readonly string[]): Promise<void>;
 }
