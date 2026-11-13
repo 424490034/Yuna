@@ -8,7 +8,7 @@
  */
 
 import { BrowserWindow, type WebContents } from 'electron';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import * as os from 'node:os';
@@ -26,6 +26,14 @@ import {
 	type TerminalSessionScopeView,
 } from './terminalSessionScopeCore';
 import { selectOrphanTerminalSessionIds } from './terminalSessionReapCore';
+import { buildNonInteractiveEnv } from './nonInteractiveEnvCore';
+import {
+	createTerminalLifecycle,
+	planTerminalTeardown,
+	reduceTerminalLifecycle,
+	type TerminalSessionLifecycle,
+} from './terminalSessionLifecycleCore';
+import { buildWindowsTreeKillArgs, isValidPid, shouldForceTreeKill } from './terminalProcessTreeCore';
 
 // 是否为 Windows 平台（进程启动后不会变化，模块加载时求值一次）
 const IS_WINDOWS = os.platform() === 'win32';
@@ -114,6 +122,15 @@ type Session = {
 	origin: TerminalSessionOrigin;
 	/** 归属窗口 id（窗口会话为创建窗口；agent 会话为派发窗口；未知为 null） */
 	ownerWinId: string | null;
+	/** 生命周期状态机（收尾等待与输出接管判定源） */
+	lifecycle: TerminalSessionLifecycle;
+	/** 一次性命令会话：退出后进入 detached 输出保留窗口 */
+	detachedOnExit: boolean;
+	/** 收尾定时器（强杀升级 / 延迟释放与硬截止） */
+	teardownTimers: {
+		escalation: NodeJS.Timeout | null;
+		dispose: NodeJS.Timeout | null;
+	};
 };
 
 // 全部活跃会话表
@@ -170,6 +187,71 @@ function flushPendingBroadcast(s: Session): void {
 	s.pendingBroadcastChunks = [];
 	s.pendingBroadcastChars = 0;
 	broadcastToSubscribers(s, 'term:data', s.id, data, s.seq);
+}
+
+// 清理会话的全部收尾定时器
+function clearSessionTimers(s: Session): void {
+	if (s.teardownTimers.escalation) {
+		clearTimeout(s.teardownTimers.escalation);
+		s.teardownTimers.escalation = null;
+	}
+	if (s.teardownTimers.dispose) {
+		clearTimeout(s.teardownTimers.dispose);
+		s.teardownTimers.dispose = null;
+	}
+}
+
+// 创建不阻止进程退出的定时器（收尾是后台行为）
+function scheduleUnrefTimer(callback: () => void, delayMs: number): NodeJS.Timeout {
+	const timer = setTimeout(callback, delayMs);
+	timer.unref?.();
+	return timer;
+}
+
+// 删除会话表项：先冲刷待广播输出，再释放 pty 与广播列表变化
+function disposeSession(s: Session): void {
+	if (s.lifecycle.phase === 'disposed') {
+		return;
+	}
+	clearSessionTimers(s);
+	flushPendingBroadcast(s);
+	s.lifecycle = reduceTerminalLifecycle(s.lifecycle, { type: 'dispose' });
+	try {
+		s.pty.kill();
+	} catch {
+		/* 进程可能已退出，幂等忽略 */
+	}
+	sessions.delete(s.id);
+	broadcastListChanged();
+}
+
+// 延迟释放会话：退出后先保留输出窗口，到期再删表
+function scheduleSessionDispose(s: Session, delayMs: number): void {
+	if (s.teardownTimers.dispose) {
+		clearTimeout(s.teardownTimers.dispose);
+	}
+	s.teardownTimers.dispose = scheduleUnrefTimer(() => {
+		s.teardownTimers.dispose = null;
+		disposeSession(s);
+	}, delayMs);
+}
+
+// 按进程树强杀（Windows ConPTY 子进程可能存活于 shell 退出之后）
+function forceKillSessionTree(s: Session): void {
+	const pid = s.pty.pid;
+	if (!shouldForceTreeKill(os.platform()) || !isValidPid(pid)) {
+		return;
+	}
+	try {
+		const child = spawn('taskkill.exe', buildWindowsTreeKillArgs(pid), {
+			windowsHide: true,
+			stdio: 'ignore',
+		});
+		child.on('error', () => undefined);
+		child.unref();
+	} catch {
+		/* 强杀失败由硬截止兜底 */
+	}
 }
 
 // 排队广播数据块：攒批合并，超过上限立即刷出，否则等下一个 setImmediate
@@ -308,6 +390,8 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 	const cols = Math.max(2, Math.floor(opts.cols ?? 120));
 	const rows = Math.max(1, Math.floor(opts.rows ?? 30));
 	const id = randomUUID();
+	// 会话来源：窗口交互终端保持用户环境，agent 终端注入非交互环境
+	const origin = opts.origin ?? 'window';
 	// mise 终端：在用户传入 env 基础上再合并 mise 隔离环境（shims PATH 前置 + MISE_* 变量）
 	const baseEnv = opts.mise ? getBinaryEnv() : undefined;
 	let mergedEnv = process.env as { [key: string]: string };
@@ -324,6 +408,15 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 			mergedEnv[pathKey] = mergedEnv.PATH;
 			delete mergedEnv.PATH;
 		}
+	}
+	// info agent 会话注入非交互环境：pager/编辑器/GCM 等交互界面不会挂起命令；
+	// info 显式传入的 env 优先于默认值（窗口交互终端保持用户环境不变）
+	if (origin === 'agent') {
+		mergedEnv = buildNonInteractiveEnv({
+			baseEnv: mergedEnv,
+			overrides: opts.env,
+			platform: os.platform(),
+		});
 	}
 	// info shell integration：显式请求注入时按 shell 生效性计算（支持的 shell 才改参数与环境）
 	let spawnArgs = opts.args ?? args;
@@ -399,8 +492,11 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		pendingBroadcastChunks: [],
 		pendingBroadcastChars: 0,
 		broadcastScheduled: false,
-		origin: opts.origin ?? 'window',
+		origin,
 		ownerWinId: opts.ownerWinId ?? null,
+		lifecycle: createTerminalLifecycle(),
+		detachedOnExit: false,
+		teardownTimers: { escalation: null, dispose: null },
 	};
 	sessions.set(id, session);
 	proc.onData((data) => {
@@ -429,6 +525,21 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		flushPendingBroadcast(session);
 		broadcastToSubscribers(session, 'term:exit', id, session.exitCode);
 		broadcastListChanged();
+		// info 生命周期推进：退出后输出仍保留（一次性命令的 detached 接管）
+		session.lifecycle = reduceTerminalLifecycle(session.lifecycle, { type: 'exit' });
+		// info 退出后不再升级强杀：残留子进程的输出应继续被会话缓冲接管
+		if (session.teardownTimers.escalation) {
+			clearTimeout(session.teardownTimers.escalation);
+			session.teardownTimers.escalation = null;
+		}
+		const plan = planTerminalTeardown(os.platform());
+		if (session.detachedOnExit) {
+			// info 一次性命令：保留输出窗口，晚到的孤儿输出仍可被读取
+			scheduleSessionDispose(session, plan.detachedRetainMs);
+		} else if (session.lifecycle.killRequested) {
+			// info 显式关闭：待广播输出冲刷完再释放，避免删表前丢尾块
+			scheduleSessionDispose(session, plan.outputDrainMs);
+		}
 	});
 	broadcastListChanged();
 	return toInfo(session);
@@ -437,7 +548,8 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 // 向会话写入数据；会话不存在或已退出时返回 false
 export function writeTerminalSession(id: string, data: string): boolean {
 	const s = sessions.get(id);
-	if (!s || !s.alive) {
+	// info 收尾中的会话拒绝写入：与「关闭即不可操作」语义一致
+	if (!s || !s.alive || s.lifecycle.phase !== 'running') {
 		return false;
 	}
 	try {
@@ -464,7 +576,7 @@ export function writeTerminalLine(id: string, text: string): boolean {
 // 响应当前待处理的认证提示（写入密码/口令）
 export function respondToTerminalSessionAuthPrompt(id: string, data: string): boolean {
 	const s = sessions.get(id);
-	if (!s || !s.alive || !s.pendingAuthPrompt) {
+	if (!s || !s.alive || !s.pendingAuthPrompt || s.lifecycle.phase !== 'running') {
 		return false;
 	}
 	try {
@@ -494,19 +606,37 @@ export function resizeTerminalSession(id: string, cols: number, rows: number): b
 	}
 }
 
-// 终止并移除会话
+// 终止会话：先请求关闭并等待退出事件，冲刷输出后再删表（必要时按进程树强杀）
 export function killTerminalSession(id: string): boolean {
 	const s = sessions.get(id);
 	if (!s) {
 		return false;
 	}
+	const plan = planTerminalTeardown(os.platform());
+	const next = reduceTerminalLifecycle(s.lifecycle, { type: 'kill' });
+	// info 已退出的会话被显式关闭：无需等待，直接释放
+	if (next.phase === 'disposed') {
+		disposeSession(s);
+		return true;
+	}
+	s.lifecycle = next;
+	clearSessionTimers(s);
 	try {
 		s.pty.kill();
 	} catch {
-		/* ignore */
+		/* 进程可能已退出，忽略 */
 	}
-	sessions.delete(id);
-	broadcastListChanged();
+	// info 退出事件迟迟不到时升级为进程树强杀（Windows ConPTY 子进程）
+	s.teardownTimers.escalation = scheduleUnrefTimer(() => {
+		s.teardownTimers.escalation = null;
+		s.lifecycle = reduceTerminalLifecycle(s.lifecycle, { type: 'escalate' });
+		forceKillSessionTree(s);
+	}, plan.forceKillDelayMs);
+	// info 硬截止：退出事件始终缺失时也必须清理，避免会话表永久残留
+	s.teardownTimers.dispose = scheduleUnrefTimer(() => {
+		s.teardownTimers.dispose = null;
+		disposeSession(s);
+	}, plan.forceKillDelayMs + plan.outputDrainMs);
 	return true;
 }
 
@@ -741,6 +871,11 @@ export function startOneShotCommandSession(opts: {
 		origin: 'agent',
 		ownerWinId: opts.ownerWinId ?? null,
 	});
+	// info 一次性命令：退出后进入 detached 输出保留窗口，晚到的残留输出仍可读取
+	const created = sessions.get(info.id);
+	if (created) {
+		created.detachedOnExit = true;
+	}
 	const cr = IS_WINDOWS ? '\r\n' : '\n';
 	const submitted = writeTerminalSession(info.id, opts.command + cr + (IS_WINDOWS ? 'exit\r\n' : 'exit\n'));
 	if (!submitted) {
@@ -784,12 +919,8 @@ export async function runOneShotCommand(opts: {
 				});
 				return;
 			}
-			try {
-				session.pty.kill();
-			} catch {
-				/* ignore */
-			}
-			sessions.delete(info.id);
+			// info 超时关闭走收尾状态机：等待退出并冲刷输出后再删表（不在此处立即 delete）
+			killTerminalSession(info.id);
 			resolve({
 				id: info.id,
 				exitCode: null,
@@ -806,8 +937,11 @@ export async function runOneShotCommand(opts: {
 			settled = true;
 			clearTimeout(timer);
 			disposeExit.dispose();
+			// info 退出前先冲刷攒批输出，确保返回文本包含最后一个数据块
+			flushPendingBroadcast(session);
 			const slice = getTerminalBuffer(info.id, MAX_BUFFER_BYTES);
-			sessions.delete(info.id);
+			// info 输出由会话 detached 窗口接管，不在此处删表
+			session.detachedOnExit = true;
 			resolve({
 				id: info.id,
 				exitCode: typeof exitCode === 'number' ? exitCode : null,

@@ -1034,6 +1034,8 @@ import { resolveWallpaperDomainTurn } from './wallpaperDomain';
 import { buildWallpaperDomainToolSet, isWallpaperWriteToolName } from './wallpaper/tools';
 // info 会话内执行：完成探针、串行队列
 import { detectShellFamily } from '../terminal/terminalCommandRunnerCore';
+// info 非交互命令环境：统一关闭 pager/编辑器/GCM 交互界面
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
 import {
   createInSessionQueue,
   runInSession,
@@ -7756,7 +7758,11 @@ export async function buildIdeToolSet(
             const child = spawn(shellCommand, shellArgs, {
               cwd: effectiveCwd,
               // info 智能体环境变量叠加到进程环境（已过滤危险键；无配置时保持原样）
-              env: agentEnvActive ? { ...process.env, ...agentEnv } : process.env,
+              env: buildNonInteractiveEnv({
+                baseEnv: process.env,
+                overrides: agentEnv,
+                platform: process.platform,
+              }),
               windowsHide: true,
               ...(process.platform !== 'win32' ? { detached: true } : {}),
             });
