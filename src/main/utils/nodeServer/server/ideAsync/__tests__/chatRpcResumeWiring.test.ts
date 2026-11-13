@@ -48,6 +48,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   isSubAgentRunning: jest.fn(() => false),
   readIdeSettingsRootSnapshot: jest.fn(() => ({})),
   readAgentSettingsSnapshot: jest.fn(() => ({})),
+  resolveSideCommandForSend: jest.fn(async () => null),
   resumeSubagentFromInit: jest.fn(),
   runBtwQuestion: jest.fn(),
   invalidateTurnWorkspaceFileList: jest.fn(),
