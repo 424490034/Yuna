@@ -12,10 +12,14 @@ const t = createTranslate('zh-CN');
 function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActionMenuHandlers {
 	return {
 		onSync: jest.fn(),
+		onSyncRebase: jest.fn(),
 		onPullFrom: jest.fn(),
 		onPull: jest.fn(),
+		onPullRebase: jest.fn(),
 		onPush: jest.fn(),
 		onPushTo: jest.fn(),
+		onForcePush: jest.fn(),
+		onClone: jest.fn(),
 		onFetch: jest.fn(),
 		onMerge: jest.fn(),
 		onRebase: jest.fn(),
@@ -70,9 +74,24 @@ function childrenOf(items: ScmMenuItem[], key: string): ScmMenuItem[] {
 }
 
 describe('SCM 标题动作菜单', () => {
-	it('头部按拉取、推送、检出、抓取排序', () => {
+	it('头部按拉取、推送、克隆、检出、抓取排序', () => {
 		const items = buildScmActionMenuItems(createInput());
-		expect(keys(items).slice(0, 4)).toEqual(['headerPull', 'headerPush', 'headerCheckout', 'headerFetch']);
+		expect(keys(items).slice(0, 5)).toEqual([
+			'headerPull',
+			'headerPush',
+			'headerClone',
+			'headerCheckout',
+			'headerFetch',
+		]);
+	});
+
+	it('克隆菜单项文案与回调绑定', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		const cloneItem = items.find((item) => item.key === 'headerClone');
+		expect(cloneItem?.label).toBe('克隆…');
+		cloneItem?.onClick?.();
+		expect(handlers.onClone).toHaveBeenCalledTimes(1);
 	});
 
 	it('分组顺序与折叠项完整', () => {
@@ -80,6 +99,7 @@ describe('SCM 标题动作菜单', () => {
 		expect(keys(items)).toEqual([
 			'headerPull',
 			'headerPush',
+			'headerClone',
 			'headerCheckout',
 			'headerFetch',
 			'viewSort',
@@ -136,14 +156,17 @@ describe('SCM 标题动作菜单', () => {
 		expect(handlers.onStashStaged).toHaveBeenCalledTimes(1);
 	});
 
-	it('拉取推送子菜单按同步、从远端拉取、拉取、推送、推送到远端、抓取排序', () => {
+	it('拉取推送子菜单按同步、同步变基、从远端拉取、拉取、拉取变基、推送、推送到远端、强制推送、抓取排序', () => {
 		const items = buildScmActionMenuItems(createInput());
 		expect(keys(childrenOf(items, 'pullPushGroup'))).toEqual([
 			'sync',
+			'syncRebase',
 			'pullFrom',
 			'pull',
+			'pullRebase',
 			'push',
 			'pushTo',
+			'forcePush',
 			'fetch',
 		]);
 	});
@@ -154,10 +177,13 @@ describe('SCM 标题动作菜单', () => {
 		const pullPushItems = childrenOf(items, 'pullPushGroup');
 		pullPushItems.forEach((item) => item.onClick?.());
 		expect(handlers.onSync).toHaveBeenCalledTimes(1);
+		expect(handlers.onSyncRebase).toHaveBeenCalledTimes(1);
 		expect(handlers.onPullFrom).toHaveBeenCalledTimes(1);
 		expect(handlers.onPull).toHaveBeenCalledTimes(1);
+		expect(handlers.onPullRebase).toHaveBeenCalledTimes(1);
 		expect(handlers.onPush).toHaveBeenCalledTimes(1);
 		expect(handlers.onPushTo).toHaveBeenCalledTimes(1);
+		expect(handlers.onForcePush).toHaveBeenCalledTimes(1);
 		expect(handlers.onFetch).toHaveBeenCalledTimes(1);
 	});
 
@@ -168,8 +194,10 @@ describe('SCM 标题动作菜单', () => {
 		items[1]?.onClick?.();
 		items[2]?.onClick?.();
 		items[3]?.onClick?.();
+		items[4]?.onClick?.();
 		expect(handlers.onPull).toHaveBeenCalledTimes(1);
 		expect(handlers.onPush).toHaveBeenCalledTimes(1);
+		expect(handlers.onClone).toHaveBeenCalledTimes(1);
 		expect(handlers.onCheckout).toHaveBeenCalledTimes(1);
 		expect(handlers.onFetch).toHaveBeenCalledTimes(1);
 	});

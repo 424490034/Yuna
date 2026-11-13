@@ -36,7 +36,15 @@ export type ScmTitlePickerKind =
 	| 'deleteWorktree'
 	| 'removeRemote'
 	| 'pullFrom'
-	| 'pushTo';
+	// 拉取（变基）：候选同 pullFrom，提交时带 rebase 标志并可接续推送
+	| 'pullFromRebase'
+	| 'pushTo'
+	// 推送第二步：选择待推送的本地分支
+	| 'pushToBranch'
+	// 强制推送第一步：选择远端（第二步走 pushToBranchForce）
+	| 'pushToForce'
+	// 强制推送第二步：选择分支后按 --force-with-lease 推送
+	| 'pushToBranchForce';
 
 /** 选择器弹窗状态 */
 export interface ScmTitlePickerState {
@@ -80,6 +88,14 @@ export interface ScmTitleWorktreeInput {
 	branch: string;
 	/** 是否创建新分支 */
 	createBranch: boolean;
+}
+
+/** 克隆仓库弹窗提交值 */
+export interface ScmTitleCloneInput {
+	/** 仓库地址 */
+	url: string;
+	/** 目标目录（空串表示未选择） */
+	path: string;
 }
 
 /** 分支读取结果（宽松形状，字段缺失按空值降级） */

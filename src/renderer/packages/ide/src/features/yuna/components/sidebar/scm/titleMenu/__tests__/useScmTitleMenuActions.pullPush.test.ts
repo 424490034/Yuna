@@ -10,8 +10,12 @@ import { useScmTitleMenuActions } from '../useScmTitleMenuActions';
 
 const t = createTranslate('zh-CN');
 
-/** shell 桩：按通道返回远端分支与远端列表 */
-function makeShell(remoteBranches: string[], remotes: string[]): { shell: ScmTitleShell; invoke: jest.Mock } {
+/** shell 桩：按通道返回远端分支、远端与本地分支列表 */
+function makeShell(
+	remoteBranches: string[],
+	remotes: string[],
+	localBranches: Array<{ name: string; current: boolean }> = [],
+): { shell: ScmTitleShell; invoke: jest.Mock } {
 	const invoke = jest.fn(async (channel: string) => {
 		if (channel === 'git:listRemoteBranches') {
 			return {
@@ -21,6 +25,9 @@ function makeShell(remoteBranches: string[], remotes: string[]): { shell: ScmTit
 		}
 		if (channel === 'git:listRemotes') {
 			return { ok: true, remotes: remotes.map((name) => ({ name })) };
+		}
+		if (channel === 'git:listBranchesDetailed') {
+			return { ok: true, branches: localBranches };
 		}
 		return { ok: true };
 	});
@@ -84,23 +91,58 @@ describe('SCM 标题拉取推送选择器', () => {
 		expect(onRefresh).toHaveBeenCalledWith('main');
 	});
 
-	it('推送到远端加载远程列表并省略分支提交', async () => {
-		const { shell, invoke } = makeShell([], ['upstream', 'origin']);
+	it('推送到远端先选远端再选分支后按远端与分支提交', async () => {
+		const { shell, invoke } = makeShell([], ['upstream', 'origin'], [
+			{ name: 'master', current: true },
+			{ name: 'feature/x', current: false },
+		]);
 		const { hook, onRefresh } = setup(shell);
 
 		act(() => {
 			pullPushItem(hook.result.current.menuItems, 'pushTo').onClick?.();
 		});
+		// 第一步：加载远端列表
 		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(2));
 		expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['upstream', 'origin']);
 
+		// 提交远端后进入第二步分支选择，不触发推送
 		await act(async () => {
 			hook.result.current.submitPicker('upstream');
 		});
+		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(2));
+		expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['master', 'feature/x']);
+		expect(invoke).not.toHaveBeenCalledWith('git:pushTo', { remote: 'upstream' }, 'main');
+		expect(invoke).not.toHaveBeenCalledWith('git:pushTo', expect.objectContaining({ remote: 'upstream' }), 'main');
 
+		// 第二步：提交分支后按远端与分支推送
+		await act(async () => {
+			hook.result.current.submitPicker('master');
+		});
 		await waitFor(() => expect(hook.result.current.picker).toBeNull());
-		expect(invoke).toHaveBeenCalledWith('git:pushTo', { remote: 'upstream' }, 'main');
+		expect(invoke).toHaveBeenCalledWith('git:pushTo', { remote: 'upstream', branch: 'master' }, 'main');
 		expect(onRefresh).toHaveBeenCalledWith('main');
+	});
+
+	it('推送分支选择阶段取消仅关闭且不触发推送', async () => {
+		const { shell, invoke } = makeShell([], ['origin'], [{ name: 'master', current: true }]);
+		const { hook } = setup(shell);
+
+		act(() => {
+			pullPushItem(hook.result.current.menuItems, 'pushTo').onClick?.();
+		});
+		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(1));
+
+		await act(async () => {
+			hook.result.current.submitPicker('origin');
+		});
+		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(1));
+
+		act(() => {
+			hook.result.current.cancelPicker();
+		});
+
+		expect(hook.result.current.picker).toBeNull();
+		expect(invoke).not.toHaveBeenCalledWith('git:pushTo', expect.anything(), 'main');
 	});
 
 	it('无法识别远端的引用提交时提示错误', async () => {
@@ -117,5 +159,89 @@ describe('SCM 标题拉取推送选择器', () => {
 		});
 
 		expect(onError).toHaveBeenCalled();
+	});
+
+	it('拉取（变基）确认后按 rebase 标志提交', async () => {
+		const { shell, invoke } = makeShell(['origin/feature/x'], []);
+		const { hook } = setup(shell);
+
+		act(() => {
+			pullPushItem(hook.result.current.menuItems, 'pullRebase').onClick?.();
+		});
+		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(1));
+
+		await act(async () => {
+			hook.result.current.submitPicker('origin/feature/x');
+		});
+
+		// 弹出变基确认弹窗并确认
+		await waitFor(() => expect(hook.result.current.confirm).not.toBeNull());
+		await act(async () => {
+			await hook.result.current.confirm?.run();
+		});
+
+		await waitFor(() => expect(invoke).toHaveBeenCalledWith(
+			'git:pullFrom',
+			{ remote: 'origin', branch: 'feature/x', rebase: true },
+			'main',
+		));
+	});
+
+	it('同步（变基）确认后拉取成功再接续推送', async () => {
+		const { shell, invoke } = makeShell(['origin/master'], []);
+		const { hook } = setup(shell);
+
+		act(() => {
+			pullPushItem(hook.result.current.menuItems, 'syncRebase').onClick?.();
+		});
+		await waitFor(() => expect(hook.result.current.picker?.options).toHaveLength(1));
+
+		await act(async () => {
+			hook.result.current.submitPicker('origin/master');
+		});
+		await waitFor(() => expect(hook.result.current.confirm).not.toBeNull());
+		await act(async () => {
+			await hook.result.current.confirm?.run();
+		});
+
+		await waitFor(() => {
+			expect(invoke).toHaveBeenCalledWith('git:pullFrom', { remote: 'origin', branch: 'master', rebase: true }, 'main');
+			expect(invoke).toHaveBeenCalledWith('git:push', 'main');
+		});
+	});
+
+	it('强制推送两步选择后确认按 --force-with-lease 提交', async () => {
+		const { shell, invoke } = makeShell([], ['origin'], [
+			{ name: 'master', current: true },
+			{ name: 'feature/x', current: false },
+		]);
+		const { hook } = setup(shell);
+
+		act(() => {
+			pullPushItem(hook.result.current.menuItems, 'forcePush').onClick?.();
+		});
+		// 第一步：远端列表
+		await waitFor(() => expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['origin']));
+
+		await act(async () => {
+			hook.result.current.submitPicker('origin');
+		});
+		// 第二步：本地分支列表
+		await waitFor(() => expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['master', 'feature/x']));
+
+		await act(async () => {
+			hook.result.current.submitPicker('master');
+		});
+		// 强推确认弹窗
+		await waitFor(() => expect(hook.result.current.confirm).not.toBeNull());
+		await act(async () => {
+			await hook.result.current.confirm?.run();
+		});
+
+		await waitFor(() => expect(invoke).toHaveBeenCalledWith(
+			'git:pushTo',
+			{ remote: 'origin', branch: 'master', forceWithLease: true },
+			'main',
+		));
 	});
 });

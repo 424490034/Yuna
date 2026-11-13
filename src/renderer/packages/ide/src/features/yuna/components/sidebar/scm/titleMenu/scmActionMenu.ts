@@ -9,14 +9,22 @@ import type { ScmMenuItem } from '../../ScmContextMenu';
 export interface ScmActionMenuHandlers {
 	/** 同步更改 */
 	onSync(): void;
+	/** 同步（变基） */
+	onSyncRebase(): void;
 	/** 从指定远端分支拉取 */
 	onPullFrom(): void;
 	/** 拉取 */
 	onPull(): void;
+	/** 拉取（变基） */
+	onPullRebase(): void;
 	/** 推送 */
 	onPush(): void;
 	/** 推送到指定远端 */
 	onPushTo(): void;
+	/** 强制推送 */
+	onForcePush(): void;
+	/** 克隆仓库 */
+	onClone(): void;
 	/** 抓取 */
 	onFetch(): void;
 	/** 合并分支 */
@@ -95,11 +103,17 @@ export interface ScmActionMenuInput {
 	showWorktrees?: boolean;
 }
 
+/** 构建头部克隆动作项 */
+function buildCloneItem(t: TFunction, handlers: ScmActionMenuHandlers): ScmMenuItem {
+	return { key: 'headerClone', label: t('scm.action.clone'), onClick: handlers.onClone };
+}
+
 /** 构建头部网络动作项 */
 function buildHeaderItems(t: TFunction, handlers: ScmActionMenuHandlers): ScmMenuItem[] {
 	return [
 		{ key: 'headerPull', label: t('scm.pull'), onClick: handlers.onPull },
 		{ key: 'headerPush', label: t('scm.push'), onClick: handlers.onPush },
+		buildCloneItem(t, handlers),
 		{ key: 'headerCheckout', label: t('scm.action.checkoutBranch'), onClick: handlers.onCheckout },
 		{ key: 'headerFetch', label: t('scm.fetch'), onClick: handlers.onFetch },
 	];
@@ -244,10 +258,18 @@ export function buildScmActionMenuItems(input: ScmActionMenuInput): ScmMenuItem[
 		label: t('scm.menu.pullPush'),
 		children: [
 			{ key: 'sync', label: t('scm.action.syncChanges'), onClick: handlers.onSync },
+			{ key: 'syncRebase', label: t('scm.action.syncRebase'), onClick: handlers.onSyncRebase },
 			{ key: 'pullFrom', label: t('scm.action.pullFrom'), onClick: handlers.onPullFrom },
 			{ key: 'pull', label: t('scm.pull'), onClick: handlers.onPull },
+			{ key: 'pullRebase', label: t('scm.action.pullRebase'), onClick: handlers.onPullRebase },
 			{ key: 'push', label: t('scm.push'), onClick: handlers.onPush },
 			{ key: 'pushTo', label: t('scm.action.pushTo'), onClick: handlers.onPushTo },
+			{
+				key: 'forcePush',
+				label: t('scm.action.forcePush'),
+				danger: true,
+				onClick: handlers.onForcePush,
+			},
 			{ key: 'fetch', label: t('scm.fetch'), onClick: handlers.onFetch },
 		],
 	});

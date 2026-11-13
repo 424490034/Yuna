@@ -537,6 +537,8 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:mergeStages',
   'git:markResolved',
   'git:initializeRepository',
+  // info 克隆仓库（面向尚无仓库的目标目录，独立于上下文仓库探测）
+  'git:clone',
   // info 标签与远端管理
   'git:listTags',
   'git:createTag',

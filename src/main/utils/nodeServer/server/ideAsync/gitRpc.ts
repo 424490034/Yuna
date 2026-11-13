@@ -59,6 +59,7 @@ import {
 	blame as actBlame,
 	assertSafeRef,
 } from './gitRpcReadActions';
+import { clone as actClone } from './gitRpcClone';
 import { aiLogger } from '../../../logger';
 // info 智能 commit 信息生成（F5）：辅助角色模型解析与语言模型工厂（同进程复用 aiRuntime 单例链）
 import { catalogPromptText, resolveIdeAuxiliaryModelConfig, readAgentSettingsSnapshot } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -529,6 +530,12 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
   const winFolders = winRootEntry
     ? buildFoldersForWindowEntry(readWorkspaceSnapshotV2(), winRootEntry)
     : undefined;
+
+  // info 克隆仓库面向尚不存在的目标目录：跳过仓库探测，校验与执行由 handler 自行完成
+  if (action === 'git:clone') {
+    const rootKey = asString(argAt(args, args.length - 1)) || 'main';
+    return actClone({ cwd: root, topLevel: root, rootKey }, args);
+  }
 
   // info 扩展 action：按域拆分的写/读操作，统一以末位字符串参数作为 rootKey 并完成仓库探测
   if (isExtendedGitAction(action)) {

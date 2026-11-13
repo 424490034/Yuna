@@ -34,7 +34,15 @@ const PICKER_TITLE_KEYS: Record<ScmTitlePickerKind, string> = {
 	deleteWorktree: 'scm.deleteWorktree',
 	removeRemote: 'scm.removeRemote',
 	pullFrom: 'scm.action.pullFrom',
+	// 拉取（变基）：标题复用拉取（变基）动作文案
+	pullFromRebase: 'scm.action.pullRebase',
 	pushTo: 'scm.action.pushTo',
+	// 强制推送第一步标题：选择远端
+	pushToForce: 'scm.action.forcePush',
+	// 推送第二步标题（键由 i18n 侧补充，缺失时回退键名）
+	pushToBranch: 'scm.action.pushToBranch',
+	// 强制推送第二步标题：选择待强制覆盖的分支
+	pushToBranchForce: 'scm.action.pushToBranch',
 };
 
 /** 读取本地分支（成功返回列表，失败返回空列表） */
@@ -137,9 +145,15 @@ export async function loadScmTitlePickerOptions(input: {
 		case 'removeRemote':
 			return (await readRemotes(shell, rootKey)).map((name) => ({ value: name, label: name }));
 		case 'pullFrom':
+		case 'pullFromRebase':
 			return remoteOptions(await readRemoteBranches(shell, rootKey));
 		case 'pushTo':
+		case 'pushToForce':
 			return (await readRemotes(shell, rootKey)).map((name) => ({ value: name, label: name }));
+		// 推送第二步：列出本地分支（含当前分支）供选择
+		case 'pushToBranch':
+		case 'pushToBranchForce':
+			return localOptions(await readLocalBranches(shell, rootKey), false);
 		default:
 			return [];
 	}

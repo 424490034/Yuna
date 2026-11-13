@@ -34,6 +34,10 @@ export interface ScmTitleMenuPickerResult {
 	pickerLoading: boolean;
 	/** 打开选择器 */
 	openPicker(kind: ScmTitlePickerKind): void;
+	/** 打开拉取（变基）选择器（withSync 为真时成功后接续推送） */
+	openRebasePicker(withSync: boolean): void;
+	/** 打开强制推送选择器（两步：远端 → 分支） */
+	openForcePicker(): void;
 	/** 关闭选择器 */
 	cancelPicker(): void;
 	/** 提交选择器值 */
@@ -49,6 +53,12 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 	const [pickerLoading, setPickerLoading] = useState(false);
 	// 选择器请求序号（关闭后忽略过期加载结果）
 	const pickerSeqRef = useRef(0);
+	// 推送第二步挂起的远端名（第一步选定后暂存）
+	const pendingPushRemoteRef = useRef('');
+	// 同步（变基）挂起标志：拉取（变基）成功后接续推送
+	const syncAfterPullRef = useRef(false);
+	// 强制推送挂起的远端名（pushToForce 第一步选定后暂存）
+	const pendingForceRemoteRef = useRef('');
 
 	/** 打开选择器并按种类加载候选 */
 	const openPicker = useCallback(
@@ -81,9 +91,12 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 		[shell, rootKey, t],
 	);
 
-	/** 关闭选择器并作废未完成的候选加载 */
+	/** 关闭选择器并作废未完成的候选加载（同时清空挂起远端与变基接续标志） */
 	const cancelPicker = useCallback(() => {
 		pickerSeqRef.current += 1;
+		pendingPushRemoteRef.current = '';
+		pendingForceRemoteRef.current = '';
+		syncAfterPullRef.current = false;
 		setPicker(null);
 		setPickerLoading(false);
 	}, []);
@@ -192,33 +205,131 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 						run(() => shell.invoke('git:removeRemote', { name: value }, rootKey) as Promise<ScmActionResult>),
 					);
 					return;
-				case 'pullFrom': {
-					// 拆分完整引用为远端与分支短名后按远端拉取
-					const parts = splitRemoteRef(value);
-					if (!parts.remote || !parts.branch) {
-						onError(t('scm.errAction'));
-						return;
-					}
-					void run(
+			case 'pullFrom':
+			case 'pullFromRebase': {
+				// 拆分完整引用为远端与分支短名
+				const parts = splitRemoteRef(value);
+				if (!parts.remote || !parts.branch) {
+					onError(t('scm.errAction'));
+					return;
+				}
+				const isRebase = kind === 'pullFromRebase';
+				// 变基会改写未推送提交，先确认再执行；成功后按同步（变基）标志接续推送
+				const pullTask = () =>
+					run(
 						() =>
 							shell.invoke(
 								'git:pullFrom',
-								{ remote: parts.remote, branch: parts.branch },
+								// 仅变基路径携带 rebase 标志，普通拉取保持原入参形态
+								isRebase
+									? { remote: parts.remote, branch: parts.branch, rebase: true }
+									: { remote: parts.remote, branch: parts.branch },
+								rootKey,
+							) as Promise<ScmActionResult>,
+					);
+				if (!isRebase) {
+					void pullTask();
+					return;
+				}
+				const pullRemote = parts.remote;
+				const pullBranch = parts.branch;
+				const doSyncPush = syncAfterPullRef.current;
+				requestConfirm(
+					t('scm.action.pullRebase'),
+					t('scm.pullRebaseConfirmBody', { remote: pullRemote, branch: pullBranch }),
+					async () => {
+						const ok = await pullTask();
+						if (!ok || !doSyncPush) {
+							syncAfterPullRef.current = false;
+							return ok;
+						}
+						syncAfterPullRef.current = false;
+						// 同步（变基）：变基拉取成功后推送当前分支
+						return run(() => shell.invoke('git:push', rootKey) as Promise<ScmActionResult>);
+					},
+				);
+				return;
+			}
+				case 'pushTo':
+					// 第一步：记录远端并进入分支选择，不直接推送
+					pendingPushRemoteRef.current = value;
+					openPicker('pushToBranch');
+					return;
+				// 强制推送第一步：记录远端并进入分支选择
+				case 'pushToForce':
+					pendingForceRemoteRef.current = value;
+					openPicker('pushToBranchForce');
+					return;
+				// 推送第二步：按挂起远端与所选分支推送
+				case 'pushToBranch': {
+					// 挂起远端缺失（异常路径）时提示错误
+					const remote = pendingPushRemoteRef.current;
+					if (!remote) {
+						onError(t('scm.errAction'));
+						return;
+					}
+					pendingPushRemoteRef.current = '';
+					void run(
+						() =>
+							shell.invoke(
+								'git:pushTo',
+								{ remote, branch: value },
 								rootKey,
 							) as Promise<ScmActionResult>,
 					);
 					return;
 				}
-				case 'pushTo':
-					// 省略 branch，git 推送当前 HEAD 分支
-					void run(() => shell.invoke('git:pushTo', { remote: value }, rootKey) as Promise<ScmActionResult>);
+				// 强制推送第二步：确认后按挂起远端与所选分支执行 --force-with-lease 推送
+				case 'pushToBranchForce': {
+					const remote = pendingForceRemoteRef.current;
+					if (!remote) {
+						onError(t('scm.errAction'));
+						return;
+					}
+					pendingForceRemoteRef.current = '';
+					requestConfirm(
+						t('scm.action.forcePush'),
+						t('scm.forcePushConfirmBody', { remote, branch: value }),
+						() =>
+							run(
+								() =>
+									shell.invoke(
+										'git:pushTo',
+										{ remote, branch: value, forceWithLease: true },
+										rootKey,
+									) as Promise<ScmActionResult>,
+							),
+					);
 					return;
-			default:
+				}
+				default:
 				return;
 			}
 		},
-		[picker, shell, rootKey, run, requestConfirm, startRename, onError, t],
+		[picker, shell, rootKey, run, requestConfirm, startRename, onError, t, openPicker],
 	);
 
-	return { picker, pickerLoading, openPicker, cancelPicker, submitPicker };
+	/** 打开拉取（变基）选择器，并可标记成功后接续推送（同步（变基）） */
+	const openRebasePicker = useCallback(
+		(withSync: boolean) => {
+			syncAfterPullRef.current = withSync;
+			openPicker('pullFromRebase');
+		},
+		[openPicker],
+	);
+
+	/** 打开强制推送两步选择器 */
+	const openForcePicker = useCallback(() => {
+		openPicker('pushToForce');
+	}, [openPicker]);
+
+	return {
+		picker,
+		pickerLoading,
+		openPicker,
+		openRebasePicker,
+		openForcePicker,
+		cancelPicker,
+		submitPicker,
+	};
 }

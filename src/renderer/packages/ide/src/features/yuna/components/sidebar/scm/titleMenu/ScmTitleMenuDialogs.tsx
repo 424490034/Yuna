@@ -5,6 +5,7 @@
 import { useI18n } from '../../../../i18n';
 import { ScmStashMessageModal } from '../ScmStashMessageModal';
 import { ScmNameModal } from '../views/ScmNameModal';
+import { ScmCloneFlow } from './clone/ScmCloneFlow';
 import { ScmTitleConfirmModal } from './ScmTitleConfirmModal';
 import { ScmTitleInputModal } from './ScmTitleInputModal';
 import { ScmTitlePickerModal } from './ScmTitlePickerModal';
@@ -71,6 +72,7 @@ export function ScmTitleMenuDialogs({ actions }: ScmTitleMenuDialogsProps) {
 				onCancel={actions.closeStash}
 				onSubmit={actions.submitStash}
 			/>
+			<ScmCloneFlow clone={actions.clone} busy={actions.busy} />
 			<ScmTitleConfirmModal
 				open={actions.confirm !== null}
 				title={actions.confirm?.title ?? ''}

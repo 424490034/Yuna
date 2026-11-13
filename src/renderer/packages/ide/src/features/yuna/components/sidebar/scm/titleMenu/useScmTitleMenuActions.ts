@@ -8,6 +8,7 @@ import type { ScmMenuItem } from '../../ScmContextMenu';
 import { buildScmActionMenuItems, type ScmChangesCommand, type ScmCommitCommand } from './scmActionMenu';
 import type { ScmTitleShell } from './titleMenuData';
 import type { ScmActionResult } from './titleMenuTypes';
+import { useScmClone, type ScmCloneResult } from './clone/useScmClone';
 import { useScmTitleMenuDialogs, type ScmTitleMenuDialogsResult } from './useScmTitleMenuDialogs';
 import { useScmTitleMenuPicker, type ScmTitleMenuPickerResult } from './useScmTitleMenuPicker';
 import { useScmTitleMenuStash, type ScmTitleMenuStashResult } from './useScmTitleMenuStash';
@@ -64,6 +65,8 @@ export interface UseScmTitleMenuActionsParams {
 export type ScmTitleMenuActionsResult = ScmTitleMenuDialogsResult &
 	ScmTitleMenuPickerResult &
 	ScmTitleMenuStashResult & {
+		/** 克隆弹窗状态与动作 */
+		clone: ScmCloneResult;
 		/** 菜单项 */
 		menuItems: ScmMenuItem[];
 		/** 进行中 */
@@ -139,10 +142,16 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 	});
 	// 储藏弹窗（标题菜单三条储藏变体共用）
 	const stash = useScmTitleMenuStash({ shell, rootKey, run });
+	// 克隆弹窗（仓库地址 + 目标目录选择 + git:clone 执行）
+	const clone = useScmClone({ shell, rootKey, t, run, onError });
 	// 打开储藏弹窗（菜单项与依赖复用同一引用）
 	const openStash = stash.openStash;
 	// 打开选择器（菜单项与依赖复用同一引用）
 	const openPicker = picker.openPicker;
+	// 拉取（变基）/同步（变基）选择器入口
+	const openRebasePicker = picker.openRebasePicker;
+	// 强制推送两步选择器入口
+	const openForcePicker = picker.openForcePicker;
 	// 危险确认入队（确认弹窗状态复用同一引用）
 	const requestConfirm = dialogs.requestConfirm;
 
@@ -184,10 +193,17 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 				showWorktrees,
 				handlers: {
 					onSync: network.onSync,
+					// 同步（变基）：变基拉取成功后接续推送当前分支
+					onSyncRebase: () => openRebasePicker(true),
 					onPullFrom: () => openPicker('pullFrom'),
 					onPull: network.onPull,
+					// 拉取（变基）：确认后按 rebase 标志拉取
+					onPullRebase: () => openRebasePicker(false),
 					onPush: network.onPush,
 					onPushTo: () => openPicker('pushTo'),
+					// 强制推送：两步选择远端与分支后按 --force-with-lease 推送
+					onForcePush: openForcePicker,
+					onClone: clone.openClone,
 					onFetch: network.onFetch,
 					onMerge: () => openPicker('merge'),
 					onRebase: () => openPicker('rebase'),
@@ -225,6 +241,8 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 			showWorktrees,
 			network,
 			openPicker,
+			openRebasePicker,
+			openForcePicker,
 			onOpenBranchList,
 			onCreateBranch,
 			onPublishBranch,
@@ -236,9 +254,10 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 			onViewStashes,
 			applyLatestStash,
 			popLatestStash,
+			clone.openClone,
 			onShowGitOutput,
 		],
 	);
 
-	return { ...dialogs, ...picker, ...stash, menuItems, busy };
+	return { ...dialogs, ...picker, ...stash, clone, menuItems, busy };
 }
