@@ -440,3 +440,96 @@ describe('useExplorerDragDrop', () => {
 		expect(dtDir.types).not.toContain(EXPLORER_DRAGOUT_MIME);
 	});
 });
+describe('useExplorerDragDrop 覆盖导入与失败提示', () => {
+	it('确认覆盖：只把冲突名作为 overwriteNames 传入，不再整批 overwrite', async () => {
+		/** 导入通道桩（带第三参类型以便断言） */
+		const importEntries = jest.fn(
+			async (
+				_dest: string,
+				_absPaths: string[],
+				_options?: { overwriteNames?: string[]; overwrite?: boolean },
+			) => true,
+		);
+		const p = makeParams({
+			actionsOfRow: () => ({ importEntries }) as unknown as WorkspaceExplorerActions,
+			shell: { getPathForFile: jest.fn(() => 'D:/ext/a.txt') } as unknown as NonNullable<Window['yunaShell']>,
+			existingNamesOf: async () => new Set(['a.txt']),
+			confirmOverwrite: async () => true,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		const dt = makeDataTransfer(['Files'], [new File(['x'], 'a.txt')]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(importEntries).toHaveBeenCalledTimes(1);
+		/** 导入选项（第三参） */
+		expect(importEntries.mock.calls[0][2]).toEqual({ overwriteNames: ['a.txt'], onImported: expect.any(Function) });
+	});
+
+	it('取消覆盖确认：不传 overwriteNames，按增量命名导入', async () => {
+		/** 导入通道桩 */
+		const importEntries = jest.fn(async () => true);
+		const p = makeParams({
+			actionsOfRow: () => ({ importEntries }) as unknown as WorkspaceExplorerActions,
+			shell: { getPathForFile: jest.fn(() => 'D:/ext/a.txt') } as unknown as NonNullable<Window['yunaShell']>,
+			existingNamesOf: async () => new Set(['a.txt']),
+			confirmOverwrite: async () => false,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		const dt = makeDataTransfer(['Files'], [new File(['x'], 'a.txt')]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(importEntries).not.toHaveBeenCalled();
+	});
+
+	it('复制投放失败：复用错误翻译提示只读目标文案', async () => {
+		/** 复制粘贴桩（只读目标失败） */
+		const pasteEntries = jest.fn(async () => ({
+			ok: false,
+			moved: [],
+			copied: [],
+			failed: ['a.ts'],
+			errorCode: 'path-readonly',
+		}));
+		const notifyError = jest.fn();
+		const p = makeParams({
+			actionsOfRow: () => ({ pasteEntries }) as unknown as WorkspaceExplorerActions,
+			notifyError,
+			t: (key: string) => key,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		setExplorerDragPayload({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] });
+		const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+		/** 复制语义拖拽事件（Ctrl 按下） */
+		const copyEvent = {
+			dataTransfer: dt,
+			preventDefault: jest.fn(),
+			stopPropagation: jest.fn(),
+			ctrlKey: true,
+		} as unknown as DragEvent;
+		await act(async () => {
+			result.current.onRowDrop(copyEvent, rows[1]);
+		});
+		expect(pasteEntries).toHaveBeenCalledWith('src', 'copy', [{ rel: 'a.ts', isDir: false }], {});
+		expect(notifyError).toHaveBeenCalledWith('explorer.errTargetReadonly');
+	});
+
+	it('移动投放失败：提示未完成移动计数文案', async () => {
+		/** 移动通道桩（整批失败） */
+		const moveEntries = jest.fn(async () => false);
+		const notifyError = jest.fn();
+		const p = makeParams({
+			actionsOfRow: () => ({ moveEntries }) as unknown as WorkspaceExplorerActions,
+			notifyError,
+			t: (key: string) => key,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		setExplorerDragPayload({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] });
+		const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(notifyError).toHaveBeenCalledWith('explorer.moveFailedCount');
+	});
+});

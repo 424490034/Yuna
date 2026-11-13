@@ -6,14 +6,18 @@
 
 import { useEffect, useRef, useCallback, useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
+import { defaultT, useI18nOptional } from '../../i18n';
 import { ExplorerFileIcon } from '../fileIcons';
 import type { useExplorerInlineEdit } from '../useExplorerInlineEdit';
 import { renameSelectRange } from '../nameValidation';
 
-/** 缩进步进（workbench.tree.indent 默认 8） */
+/** 缩进步进默认值（workbench.tree.indent 默认 8） */
 const INDENT_STEP = 8;
 /** 基础缩进（TreeRenderer.DefaultIndent = 8） */
 const DEFAULT_INDENT = 8;
+
+/** F2 选段三态（主名段 → 全名 → 扩展名段） */
+type SelectPhase = 'prefix' | 'all' | 'suffix';
 
 /** hook 产出类型（避免循环依赖，用 ReturnType 引用） */
 type InlineEditState = ReturnType<typeof useExplorerInlineEdit>;
@@ -35,17 +39,21 @@ export type ExplorerInlineInputProps = {
 	errorText?: string;
 	/** 所在行的列表 key（写入 data-key：编辑期保持行身份，事件委托可定位回该行） */
 	rowKey?: string;
+	/** 每层缩进步进（与树行保持一致；缺省 8） */
+	indentStep?: number;
 };
 
 /**
  * inline 输入行。
- * @param p state/depth/errorText/rowKey
+ * @param p state/depth/errorText/rowKey/indentStep
  */
-export function ExplorerInlineInput({ state, depth, errorText, rowKey }: ExplorerInlineInputProps) {
+export function ExplorerInlineInput({ state, depth, errorText, rowKey, indentStep = INDENT_STEP }: ExplorerInlineInputProps) {
+	/** 翻译函数（无 Provider 时回退默认语言，便于独立渲染） */
+	const t = useI18nOptional()?.t ?? defaultT;
 	/** 编辑态快照 */
 	const { edit, draftName, setDraftName, commit, cancel, inputRef, errorMessage } = state;
-	/** F2 段循环状态（ext=下一次切扩展名段；base=下一次切主名段） */
-	const phaseRef = useRef<'base' | 'ext'>('ext');
+	/** F2 段循环状态（三态循环：主名段 → 全名 → 扩展名段） */
+	const phaseRef = useRef<SelectPhase>('prefix');
 	/** 防重复提交（失焦 + Enter 竞态） */
 	const committedRef = useRef(false);
 	/** 输入框聚焦态（驱动 .focused 类） */
@@ -61,12 +69,12 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 	commitRef.current = commit;
 	/** 图标预览是否目录态（新建文件夹/重命名目录条目） */
 	const isDir = edit?.kind === 'new-dir' || (edit?.kind === 'rename' && edit.isDir);
-	/** twistie 左内边距（与树行一致） */
-	const indentSize = DEFAULT_INDENT + depth * INDENT_STEP;
+	/** twistie 左内边距（与树行一致，步进取视图设置） */
+	const indentSize = DEFAULT_INDENT + depth * indentStep;
 	/** 引导线容器宽度 */
-	const guideWidth = depth * INDENT_STEP;
+	const guideWidth = depth * indentStep;
 
-	// 挂载后聚焦：重命名按 base 段全选，新建空值
+	// 挂载后聚焦：重命名按文件三态初值（主名段）或目录全选，新建空值
 	useEffect(() => {
 		const el = inputRef.current;
 		if (!el) {
@@ -77,13 +85,19 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 		typedRef.current = false;
 		earlyBlurRetriesRef.current = 0;
 		if (edit?.kind === 'rename') {
-			// 重命名默认选中主名段（不含扩展名）；下一次 F2 直接切扩展名段
-			const range = renameSelectRange(edit.initial, 'base');
-			el.setSelectionRange(range.start, range.end);
-			phaseRef.current = 'ext';
+			if (isDir) {
+				// 目录重命名直接全选，不参与 F2 三态循环
+				el.setSelectionRange(0, edit.initial.length);
+				phaseRef.current = 'all';
+			} else {
+				// 文件重命名默认选中主名段（不含扩展名），下一次 F2 切全名
+				const range = renameSelectRange(edit.initial, 'base');
+				el.setSelectionRange(range.start, range.end);
+				phaseRef.current = 'prefix';
+			}
 		}
 		return () => el.blur();
-	}, [edit, inputRef]);
+	}, [edit, inputRef, isDir]);
 
 	/**
 	 * 失焦处理：按 Enter 语义提交（滚动离开编辑行时不丢失用户输入），仅 Esc 显式取消。
@@ -124,23 +138,32 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 		};
 	}, []);
 
-	/** F2 段循环选择：扩展名段 ↔ 主名段（挂载已选主名段，首次 F2 直切扩展名段） */
-	const cycleSelection = useCallback(() => {
-		const el = inputRef.current;
-		if (!el) {
-			return;
-		}
-		const name = draftName;
-		if (phaseRef.current === 'ext') {
-			const range = renameSelectRange(name, 'ext');
+	/** 按段应用选中范围（prefix=主名段 / all=全名 / suffix=扩展名段） */
+	const applySelection = useCallback(
+		(phase: SelectPhase) => {
+			const el = inputRef.current;
+			if (!el) {
+				return;
+			}
+			if (phase === 'all') {
+				el.setSelectionRange(0, draftName.length);
+				return;
+			}
+			const range = renameSelectRange(draftName, phase === 'suffix' ? 'ext' : 'base');
 			el.setSelectionRange(range.start, range.end);
-			phaseRef.current = 'base';
+		},
+		[draftName, inputRef],
+	);
+
+	/** F2 段循环选择：主名段 → 全名 → 扩展名段 → 主名段（目录不响应） */
+	const cycleSelection = useCallback(() => {
+		if (isDir) {
 			return;
 		}
-		const base = renameSelectRange(name, 'base');
-		el.setSelectionRange(base.start, base.end);
-		phaseRef.current = 'ext';
-	}, [draftName, inputRef]);
+		const next: SelectPhase = phaseRef.current === 'prefix' ? 'all' : phaseRef.current === 'all' ? 'suffix' : 'prefix';
+		phaseRef.current = next;
+		applySelection(next);
+	}, [isDir, applySelection]);
 
 	/** 键盘分派：Enter 提交 / Escape 取消 / F2 段循环 */
 	const handleKeyDown = useCallback(
@@ -175,7 +198,7 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 	const shownError = errorMessage || errorText;
 
 	return (
-		<InlineRow className="explorer-inline-row" role="treeitem" data-testid="explorer-inline-input" data-key={rowKey}>
+		<InlineRow className="explorer-inline-row yuna-row-edited" role="treeitem" aria-level={depth + 1} data-testid="explorer-inline-input" data-key={rowKey}>
 			<div className="monaco-tl-indent" style={{ width: guideWidth }} />
 			<div className="monaco-tl-twistie" style={{ paddingLeft: indentSize }} />
 			<div className="monaco-tl-contents">
@@ -190,7 +213,7 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 								className="input"
 								value={draftName}
 								spellCheck={false}
-								aria-label="Explorer inline input"
+								aria-label={t('explorer.inlineInputLabel')}
 								onChange={(e) => {
 									typedRef.current = true;
 									setDraftName(e.target.value);

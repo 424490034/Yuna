@@ -24,12 +24,16 @@ import { useWorkspaceProblems } from '../../hooks/useWorkspaceProblems';
 import { EditorLeftSidebarProblemsPane } from './EditorLeftSidebarProblemsPane';
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { ExplorerTree } from '../../explorer/ExplorerTree';
-import { ExplorerOpenEditors } from '../../explorer/components/ExplorerOpenEditors';
+import { EditorOpenEditorsSection } from './EditorOpenEditorsSection';
+import type { OpenEditorsGroup } from '../../explorer/openEditorsCore';
+import type { OpenEditorsExternalDropPayload } from '../../explorer/openEditorsDrag';
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
 import { ExplorerIconFonts } from '../../explorer/fileIcons';
 import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
 import type { ExplorerSortOrder } from '../../explorer/explorerSort';
-import { useExplorerSortPrefs } from '../../explorer/explorerSortPrefs';
+import { useExplorerSortPrefs, useExplorerSortLexicographic } from '../../explorer/explorerSortPrefs';
+import { isRowReadonlyByGlobs, isRowDirtyByOpenTabs, type ExplorerPolicyRow } from '../../explorer/explorerRowPolicy';
+import type { ExplorerSortLexicographic } from '../../explorer/fileComparers';
 import { explorerViewSettingsFromEditorSettings } from '../../explorer/explorerSettings';
 import type { EditorSettings } from '../editor/EditorSettingsPanel';
 import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
@@ -101,27 +105,50 @@ const EditorExplorerGitRefreshButton = memo(function EditorExplorerGitRefreshBut
 	);
 });
 
-/** 排序模式下拉（五种模式；modified 需主进程附带 mtime）。 */
+/** 排序模式下拉（六种模式 + 字典序分组；modified 需主进程附带 mtime）。 */
 const EditorExplorerSortMenu = memo(function EditorExplorerSortMenu() {
 	const { t } = useAppShellChromeCore();
 	// 排序偏好（模块级外部 store + localStore 持久化）
 	const { sortOrder, setSortOrder } = useExplorerSortPrefs();
-	// 五种模式菜单项
+	// 字典序偏好（default/upper/lower/unicode）
+	const { lexicographic, setLexicographic } = useExplorerSortLexicographic();
+	// 排序模式菜单项（勾选当前生效项）
 	const items = useMemo(
 		() => [
 			{ key: 'default', label: `${sortOrder === 'default' ? '✓ ' : ''}${t('explorer.sortDefault')}` },
 			{ key: 'mixed', label: `${sortOrder === 'mixed' ? '✓ ' : ''}${t('explorer.sortMixed')}` },
 			{ key: 'filesFirst', label: `${sortOrder === 'filesFirst' ? '✓ ' : ''}${t('explorer.sortFilesFirst')}` },
+			{ key: 'foldersNestsFiles', label: `${sortOrder === 'foldersNestsFiles' ? '✓ ' : ''}${t('explorer.sortFoldersNestsFiles')}` },
 			{ key: 'type', label: `${sortOrder === 'type' ? '✓ ' : ''}${t('explorer.sortType')}` },
 			{
 				key: 'modified',
 				label: `${sortOrder === 'modified' ? '✓ ' : ''}${t('explorer.sortModified')}`,
 			},
+			// 字典序分组：四项互斥勾选（写入独立持久化键）
+			{
+				type: 'group' as const,
+				label: t('explorer.sortLexicographicGroup'),
+				children: [
+					{ key: 'lex:default', label: `${lexicographic === 'default' ? '✓ ' : ''}${t('explorer.sortLexicographicDefault')}` },
+					{ key: 'lex:upper', label: `${lexicographic === 'upper' ? '✓ ' : ''}${t('explorer.sortLexicographicUpper')}` },
+					{ key: 'lex:lower', label: `${lexicographic === 'lower' ? '✓ ' : ''}${t('explorer.sortLexicographicLower')}` },
+					{ key: 'lex:unicode', label: `${lexicographic === 'unicode' ? '✓ ' : ''}${t('explorer.sortLexicographicUnicode')}` },
+				],
+			},
 		],
-		[t, sortOrder],
+		[t, sortOrder, lexicographic],
 	);
-	/** 模式切换（key 已由菜单约束为合法模式） */
-	const handleClick = useCallback(({ key }: { key: string }) => setSortOrder(key as ExplorerSortOrder), [setSortOrder]);
+	/** 菜单选择：lex: 前缀写字典序偏好，其余按排序模式切换 */
+	const handleClick = useCallback(
+		({ key }: { key: string }) => {
+			if (key.startsWith('lex:')) {
+				setLexicographic(key.slice(4) as ExplorerSortLexicographic);
+				return;
+			}
+			setSortOrder(key as ExplorerSortOrder);
+		},
+		[setSortOrder, setLexicographic],
+	);
 	return (
 		<Dropdown
 			trigger={['click']}
@@ -821,6 +848,9 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	onReorderReferenceFolders,
 	referenceRootsEditable,
 	notifyError,
+	isReadonlyRel,
+	onDontAskDelete,
+	focusEditor,
 }: {
 	shell: Shell;
 	workspace: string;
@@ -849,6 +879,12 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	referenceRootsEditable?: boolean;
 	/** 错误提示通道（粘贴部分失败汇总） */
 	notifyError?: (msg: string) => void;
+	/** 导入目标只读判定（系统剪贴板导入门禁；缺省按非只读处理） */
+	isReadonlyRel?: (rootKey: string, rel: string) => boolean;
+	/** 删除确认「不再询问」写回（关闭 explorer.confirmDelete） */
+	onDontAskDelete: () => void;
+	/** Enter 打开文件后请求编辑器获得焦点 */
+	focusEditor: () => void;
 }) {
 	const { gitPathStatus } = useAppShellGitFiles();
 	const { treeEpoch } = useAppShellGitMeta();
@@ -870,24 +906,37 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 		}
 		return map;
 	}, [openTabs]);
+	/** 只读 glob 清单（files.readonlyInclude / readonlyExclude 设置映射） */
+	const readonlyInclude = explorerViewSettings.readonlyInclude;
+	const readonlyExclude = explorerViewSettings.readonlyExclude;
+	/** 行级只读判定：命中只读 glob 且未命中只读豁免（根级只读由树内规则叠加） */
+	const isExplorerRowReadonly = useCallback(
+		(row: ExplorerPolicyRow) => isRowReadonlyByGlobs(row, readonlyInclude, readonlyExclude),
+		[readonlyInclude, readonlyExclude],
+	);
+	/** 行级未保存判定：同根下文件自身或目录后代存在脏标签 */
+	const isExplorerRowDirty = useCallback(
+		(row: ExplorerPolicyRow) => isRowDirtyByOpenTabs(row, openTabs),
+		[openTabs],
+	);
 	/** 可重排根键（仅参考根；主根恒置首） */
 	const reorderableRootKeys = useMemo(
 		() => folders.filter((f) => f.kind === 'reference').map((f) => f.rootKey),
 		[folders]
 	);
-	/** 根行拖拽重排：按目标前后位置重写参考根顺序 */
+	/** 根行拖拽重排：按目标前后位置重写参考根顺序（返回 Promise 供树确认弹窗展示执行期 loading） */
 	const handleReorderRoots = useCallback(
 		(sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => {
 			if (sourceRootKey === targetRootKey) {
-				return;
+				return Promise.resolve();
 			}
 			const refs = reorderableRootKeys.filter((key) => key !== sourceRootKey);
 			const targetIdx = refs.indexOf(targetRootKey);
 			if (targetIdx < 0) {
-				return;
+				return Promise.resolve();
 			}
 			refs.splice(position === 'after' ? targetIdx + 1 : targetIdx, 0, sourceRootKey);
-			void onReorderReferenceFolders(refs);
+			return onReorderReferenceFolders(refs);
 		},
 		[reorderableRootKeys, onReorderReferenceFolders]
 	);
@@ -967,6 +1016,11 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			persistKey={workspace ?? undefined}
 			referenceRootsEditable={referenceRootsEditable}
 			notifyError={notifyError}
+			isReadonlyRow={isExplorerRowReadonly}
+			isReadonlyRel={isReadonlyRel}
+			isRowDirty={isExplorerRowDirty}
+			onDontAskDelete={onDontAskDelete}
+			focusEditor={focusEditor}
 		/>
 	);
 });
@@ -1051,12 +1105,36 @@ interface EditorLeftSidebarProps {
 	onSaveAllOpenEditors: (tabs: readonly EditorTab[]) => Promise<void> | void;
 	/** 保存全部进行中（Open Editors 保存按钮 loading） */
 	savingOpenEditors: boolean;
+	/** 正在保存的 Open Editors 分组 id（组头保存按钮 loading） */
+	savingGroupId?: string | null;
 	/** Open Editors 行拖拽组内重排（来源 tab 落到目标 tab 前/后） */
 	onReorderOpenEditors: (fromTabId: string, toTabId: string, position: 'before' | 'after') => void;
+	/** 编辑器分组数据（多组时 Open Editors 按组渲染组头） */
+	openEditorGroups?: readonly OpenEditorsGroup[];
+	/** 保存指定分组（组内待保存标签逐个落盘） */
+	onSaveOpenEditorGroup: (groupId: string) => void;
+	/** 关闭指定分组（组内标签逐个走关闭链） */
+	onCloseOpenEditorGroup: (groupId: string) => void;
+	/** 预览标签固定（清除预览态） */
+	onUnpinOpenEditor: (tabId: string) => void;
+	/** 外部文件拖入 Open Editors 分组 */
+	onDropOpenEditorsExternal: (payload: OpenEditorsExternalDropPayload) => void;
+	/** 新建未命名文件（文件菜单同款保存对话框通道） */
+	onNewUntitledFile: () => void;
+	/** 切换编辑器组布局（单组 ↔ 双列） */
+	onToggleEditorGroupLayout: () => void;
+	/** 资源管理器树命令句柄（标题按钮与命令面板共用） */
+	explorerTreeRef: RefObject<WorkspaceExplorerHandle | null>;
+	/** 删除确认「不再询问」写回 */
+	onDontAskExplorerDelete: () => void;
+	/** Enter 打开文件后聚焦编辑器 */
+	focusEditor: () => void;
 	/** 参考根是否可编辑（false 时参考根展示只读锁；undefined 未接线不置锁） */
 	referenceRootsEditable?: boolean;
 	/** 错误提示通道（粘贴部分失败汇总） */
 	notifyError?: (msg: string) => void;
+	/** 导入目标只读判定（系统剪贴板导入门禁；缺省按非只读处理） */
+	isReadonlyRel?: (rootKey: string, rel: string) => boolean;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -1104,9 +1182,21 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	onCloseAllOpenEditors,
 	onSaveAllOpenEditors,
 	savingOpenEditors,
+	savingGroupId,
 	onReorderOpenEditors,
+	openEditorGroups,
+	onSaveOpenEditorGroup,
+	onCloseOpenEditorGroup,
+	onUnpinOpenEditor,
+	onDropOpenEditorsExternal,
+	onNewUntitledFile,
+	onToggleEditorGroupLayout,
+	explorerTreeRef,
+	onDontAskExplorerDelete,
+	focusEditor,
 	referenceRootsEditable,
 	notifyError,
+	isReadonlyRel,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
@@ -1129,12 +1219,18 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
 	// 添加参考项目弹层选择器请求进行中
 	const [pickerBusy, setPickerBusy] = useState(false);
-	// 合并单树 ref（标题栏 inline 新建/折叠全部/手动刷新）
-	const mainTreeRef = useRef<WorkspaceExplorerHandle>(null);
+	// 侧栏空白区拖入追加参考根进行中（防同批次并发请求）
+	const rootDropBusyRef = useRef(false);
+	// 合并单树 ref 由上层持有（标题栏 inline 新建/折叠全部/手动刷新与命令面板共用）
 	// Open Editors 行绝对路径解析（复用按根拼路径逻辑，供拖出到编辑器区开档）
 	const resolveTabAbsPath = useCallback(
 		(tab: EditorTab) => folderAbsPathOf(folders, tab.rootKey ?? MAIN_ROOT_KEY, tab.filePath),
 		[folders],
+	);
+	// OS 拖入兜底：uri-list 缺失时经 shell 解析文件绝对路径（解析不到返回 null）
+	const resolveDroppedFilePath = useCallback(
+		(file: File) => shell?.getPathForFile?.(file) ?? null,
+		[shell],
 	);
 	// 保活视图集合（懒挂载：首次访问后常驻；渲染期登记当前视图，保证切换当帧挂载）
 	const visitedViewsRef = useRef<ReadonlySet<string>>(new Set(['explorer']));
@@ -1164,14 +1260,14 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 
 	/** 折叠合并树全部已展开目录（多根单树；与 VS Code 多根 collapse all 一致） */
 	const collapseAllTrees = useCallback(() => {
-		mainTreeRef.current?.collapseAll();
-	}, []);
+		explorerTreeRef.current?.collapseAll();
+	}, [explorerTreeRef]);
 
 	/** 手动刷新：git 徽标 + 合并树全量重拉（B10.2 全量重载当前 roots） */
 	const refreshAllTrees = useCallback(() => {
 		refreshGit();
-		mainTreeRef.current?.refresh();
-	}, [refreshGit]);
+		explorerTreeRef.current?.refresh();
+	}, [refreshGit, explorerTreeRef]);
 
 	/** 目录行「在文件夹中查找」：按行所属根置范围并切搜索视图 */
 	const handleExplorerFindInFolder = useCallback(
@@ -1193,10 +1289,52 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		}
 	}, []);
 
-	/** 侧栏兜底：落在树外的放下仅阻止默认行为（防渲染进程被文件拖放导航走） */
-	const handleSidebarDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
-		e.preventDefault();
-	}, []);
+	/**
+	 * 侧栏空白区拖入：仓外文件夹追加为参考根（树内空白区由树自身承接导入/移动，不在此重复处理）。
+	 * 落点位于树容器内时跳过，避免与树内空白区投放语义重叠。
+	 */
+	const handleSidebarDrop = useCallback(
+		(e: DragEvent<HTMLDivElement>) => {
+			e.preventDefault();
+			const types = Array.from(e.dataTransfer.types);
+			if (!isExternalFilesDrag(types) || !shell || !workspace || referenceActionBusy) {
+				return;
+			}
+			// info 树内事件已阻止冒泡；仍以标记属性兜底，避免与树内空白区投放语义重叠
+			const target = e.target;
+			if (target instanceof HTMLElement && target.closest('[data-explorer-tree]')) {
+				return;
+			}
+			if (rootDropBusyRef.current) {
+				return;
+			}
+			const files = Array.from(e.dataTransfer.files ?? []);
+			if (files.length === 0) {
+				return;
+			}
+			const absPaths: string[] = [];
+			for (const file of files) {
+				const absPath = shell.getPathForFile?.(file) ?? null;
+				if (absPath) {
+					absPaths.push(absPath);
+				}
+			}
+			if (absPaths.length === 0) {
+				return;
+			}
+			rootDropBusyRef.current = true;
+			void (async () => {
+				try {
+					for (const absPath of absPaths) {
+						await onAddReferenceFolder(absPath);
+					}
+				} finally {
+					rootDropBusyRef.current = false;
+				}
+			})();
+		},
+		[shell, workspace, referenceActionBusy, onAddReferenceFolder],
+	);
 
 	/** "+" 按钮：原生目录选择 → 添加为参考项目 */
 	const handlePickReferenceFolder = useCallback(async () => {
@@ -1222,6 +1360,18 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	// 标题「…」菜单项：工作区级操作 + 添加参考项目（自参考项目分节「+」迁入，节头保持 4 个工具按钮）
 	const explorerHeaderMenuItems = useMemo(
 		(): ScmMenuItem[] => [
+			{
+				key: 'newUntitledFile',
+				label: t('explorer.newUntitledFile'),
+				disabled: !hasShellAndWorkspace,
+				onClick: onNewUntitledFile,
+			},
+			{
+				key: 'toggleEditorGroupLayout',
+				label: t('explorer.toggleEditorGroupLayout'),
+				disabled: !hasShellAndWorkspace,
+				onClick: onToggleEditorGroupLayout,
+			},
 			{ key: 'openWorkspace', label: t('app.openWorkspace'), onClick: () => setWorkspacePickerOpen(true) },
 			{
 				key: 'revealInOs',
@@ -1242,7 +1392,18 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 				},
 			},
 		],
-		[t, workspace, revealWorkspaceInOs, setWorkspacePickerOpen, referenceActionBusy, pickerBusy, handlePickReferenceFolder],
+		[
+			t,
+			workspace,
+			revealWorkspaceInOs,
+			setWorkspacePickerOpen,
+			referenceActionBusy,
+			pickerBusy,
+			handlePickReferenceFolder,
+			hasShellAndWorkspace,
+			onNewUntitledFile,
+			onToggleEditorGroupLayout,
+		],
 	);
 
 	return (
@@ -1339,7 +1500,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						</div>
 						{/* 已打开的编辑器分节（explorer.openEditors；位于工作区文件树上方） */}
 						{editorSettings?.explorerOpenEditorsVisible !== false && hasShellAndWorkspace ? (
-							<ExplorerOpenEditors
+							<EditorOpenEditorsSection
 								tabs={openTabs}
 								activeTabId={activeTabId}
 								onActivate={onActivateOpenEditor}
@@ -1347,9 +1508,20 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								onCloseAll={onCloseAllOpenEditors}
 								onSaveAll={onSaveAllOpenEditors}
 								saving={savingOpenEditors}
+								savingGroupId={savingGroupId}
 								onReorder={onReorderOpenEditors}
 								// info 拖出到编辑器区开档：按 tab 归属根拼绝对路径（未知根返回 null 不写 uri-list）
 								resolveTabAbsPath={resolveTabAbsPath}
+								// info OS 拖入兜底：仅 Files 无 uri-list 时解析文件名路径
+								resolveDroppedFilePath={resolveDroppedFilePath}
+								// info 多分组视图：组头保存/关闭组与行内固定预览
+								groups={openEditorGroups}
+								onSaveGroup={onSaveOpenEditorGroup}
+								onCloseGroup={onCloseOpenEditorGroup}
+								onUnpin={onUnpinOpenEditor}
+								onDropExternal={onDropOpenEditorsExternal}
+								// info 列表最大可见行数（0 表示不限制）
+								minVisible={editorSettings?.explorerOpenEditorsMinVisible ?? 0}
 							/>
 						) : null}
 						<div className="ref-editor-sidebar-section-bar">
@@ -1380,7 +1552,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									className="ref-editor-sidebar-action"
 									title={t('app.fileMenu.newFile')}
 									aria-label={t('app.fileMenu.newFile')}
-									onClick={() => mainTreeRef.current?.beginCreate('file')}
+									onClick={() => explorerTreeRef.current?.beginCreate('file')}
 								>
 									<ExplorerCodicon code={CodiconCode.newFile} />
 								</button>
@@ -1389,7 +1561,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									className="ref-editor-sidebar-action"
 									title={t('explorer.ctx.newFolder')}
 									aria-label={t('explorer.ctx.newFolder')}
-									onClick={() => mainTreeRef.current?.beginCreate('dir')}
+									onClick={() => explorerTreeRef.current?.beginCreate('dir')}
 								>
 									<ExplorerCodicon code={CodiconCode.newFolder} />
 								</button>
@@ -1425,7 +1597,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 										referencePathStatus={referencePathStatus}
 										onExplorerOpenFile={onExplorerOpenFile}
 										onExplorerReferenceOpenFile={onExplorerReferenceOpenFile}
-										treeRef={mainTreeRef}
+										treeRef={explorerTreeRef}
 										clipboard={explorerClipboard}
 										setClipboard={setExplorerClipboard}
 										onFindInFolder={handleExplorerFindInFolder}
@@ -1435,6 +1607,9 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 										onReorderReferenceFolders={onReorderReferenceFolders}
 										referenceRootsEditable={referenceRootsEditable}
 										notifyError={notifyError}
+										isReadonlyRel={isReadonlyRel}
+										onDontAskDelete={onDontAskExplorerDelete}
+										focusEditor={focusEditor}
 									/>
 								</div>
 							) : (

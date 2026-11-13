@@ -13,10 +13,32 @@ export type OpenEditorsDropPosition = 'before' | 'after';
 /** 「已打开的编辑器」行排序模式（editorOrder=按编辑器打开顺序） */
 export type OpenEditorsSortOrder = 'editorOrder' | 'alphabetical' | 'fullPath';
 
+/** 编辑器分组（groupId 稳定标识，tabIds 为组内标签顺序） */
+export interface OpenEditorsGroup {
+	/** 组标识（动作回调回传） */
+	groupId: string;
+	/** 组显示名 */
+	label: string;
+	/** 组内标签 id 序列 */
+	tabIds: readonly string[];
+}
+
+/** 分组视图渲染行（组头行 / 标签行） */
+export type OpenEditorsRenderRow =
+	| { kind: 'group'; groupId: string; label: string; tabIds: readonly string[] }
+	| { kind: 'tab'; tab: EditorTab; name: string; dir: string; groupId: string | null };
+
 /** 路径末段（反斜杠归一后取最后一段） */
 export function openEditorsBaseName(path: string): string {
 	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
 	return segs[segs.length - 1] ?? path;
+}
+
+/** 路径所在目录（反斜杠归一后去掉末段；无目录返回空串） */
+export function openEditorsDirName(path: string): string {
+	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
+	segs.pop();
+	return segs.join('/');
 }
 
 /** 标签展示名：参考项目 tab 用消歧名，其余取路径末段 */
@@ -51,6 +73,71 @@ export function sortTabsForOpenEditors(tabs: readonly EditorTab[], order: OpenEd
 		sorted.sort((a, b) => openEditorsFullPathKey(a).localeCompare(openEditorsFullPathKey(b)));
 	}
 	return sorted;
+}
+
+/** 是否启用分组视图（至少两个分组才渲染组头，单组保持平铺） */
+export function isOpenEditorsGroupedView(groups?: readonly OpenEditorsGroup[]): boolean {
+	return groups != null && groups.length > 1;
+}
+
+/**
+ * 行拖拽重排门禁：仅编辑器顺序模式且非分组视图允许组内重排。
+ * 分组视图下跨组语义未定义，内部重排整体禁用。
+ */
+export function isOpenEditorsReorderEnabled(
+	sortOrder: OpenEditorsSortOrder,
+	groups?: readonly OpenEditorsGroup[]
+): boolean {
+	return sortOrder === 'editorOrder' && !isOpenEditorsGroupedView(groups);
+}
+
+/** 标签 → 标签渲染行（组归属可为空，未归组时为 null） */
+function tabRenderRow(tab: EditorTab, groupId: string | null): OpenEditorsRenderRow {
+	return {
+		kind: 'tab',
+		tab,
+		name: openEditorsTabName(tab),
+		dir: openEditorsDirName(tab.filePath),
+		groupId,
+	};
+}
+
+/**
+ * 构建分组视图渲染行：
+ * - 未提供分组或仅一个分组：按排序模式平铺（保持既有单分节行为）；
+ * - 多个分组：按组顺序输出组头行 + 组内标签行，组内仍按当前排序模式；
+ * - 未归组的标签追加在末尾且不渲染组头，避免分组数据不全时丢行；
+ * - 同一标签出现在多个分组时只在首个分组渲染一次。
+ */
+export function buildOpenEditorsRows(params: {
+	tabs: readonly EditorTab[];
+	groups?: readonly OpenEditorsGroup[];
+	sortOrder: OpenEditorsSortOrder;
+}): OpenEditorsRenderRow[] {
+	const { tabs, groups, sortOrder } = params;
+	if (!isOpenEditorsGroupedView(groups)) {
+		return sortTabsForOpenEditors(tabs, sortOrder).map((tab) => tabRenderRow(tab, null));
+	}
+	// info 按 id 建索引，组内排序只重排组内成员
+	const tabById = new Map(tabs.map((tab) => [tab.id, tab]));
+	const seen = new Set<string>();
+	const rows: OpenEditorsRenderRow[] = [];
+	for (const group of groups ?? []) {
+		const members: EditorTab[] = [];
+		for (const tabId of group.tabIds) {
+			const tab = tabById.get(tabId);
+			if (!tab || seen.has(tabId)) {
+				continue;
+			}
+			seen.add(tabId);
+			members.push(tab);
+		}
+		rows.push({ kind: 'group', groupId: group.groupId, label: group.label, tabIds: group.tabIds });
+		rows.push(...sortTabsForOpenEditors(members, sortOrder).map((tab) => tabRenderRow(tab, group.groupId)));
+	}
+	const orphans = tabs.filter((tab) => !seen.has(tab.id));
+	rows.push(...sortTabsForOpenEditors(orphans, sortOrder).map((tab) => tabRenderRow(tab, null)));
+	return rows;
 }
 
 /** 判定标签是否待保存：脏标记或存在未保存草稿缓冲 */

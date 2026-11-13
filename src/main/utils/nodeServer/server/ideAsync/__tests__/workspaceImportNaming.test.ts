@@ -121,7 +121,7 @@ describe('fs:importEntries disabled 策略', () => {
     await fs.mkdir(path.join(mainRoot, 'dm'), { recursive: true });
     // info 首次导入无冲突：按原名落地
     const first = await importOne(path.join(externalRoot, 'a.ts'), 'dm', 'disabled');
-    expect(first.imported).toEqual([{ name: 'a.ts', rel: 'dm/a.ts' }]);
+    expect(first.imported).toEqual([{ name: 'a.ts', rel: 'dm/a.ts', isDir: false }]);
     // info 二次导入冲突：不生成副本名，按 name-conflict 跳过
     const conflict = await importOne(path.join(externalRoot, 'a.ts'), 'dm', 'disabled');
     expect(conflict.imported).toEqual([]);

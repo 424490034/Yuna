@@ -8,16 +8,19 @@
 import { Fragment, memo, type CSSProperties, type DragEventHandler } from 'react';
 import styled from 'styled-components';
 import { ExplorerFileIcon } from '../fileIcons';
-import { ExplorerReadOnlyBadge, ExplorerRowLoading, ExplorerSymlinkBadge } from './ExplorerRowBadges';
+import { ExplorerMissingBadge, ExplorerReadOnlyBadge, ExplorerRowLoading, ExplorerSymlinkBadge } from './ExplorerRowBadges';
 import type { ExplorerRow } from '../flattenRows';
 
 /** git 状态字母 → i18n 状态名查表入参（tooltip 用；键随语言包注入） */
 export type GitStatusLabelOf = (label: string) => string;
 
-/** 缩进步进（workbench.tree.indent 默认 8） */
-const INDENT_STEP = 8;
+/** 默认缩进步进（workbench.tree.indent 默认 8） */
+const DEFAULT_INDENT_STEP = 8;
 /** 基础缩进（TreeRenderer.DefaultIndent = 8） */
 const DEFAULT_INDENT = 8;
+
+/** 缩进参考线模式（workbench.tree.renderIndentGuides 取值） */
+export type ExplorerIndentGuidesMode = 'always' | 'onHover' | 'none';
 
 /** 命中高亮区间（半开区间 [start, end)，坐标为行显示名原始字符位） */
 export type RowMatchRange = { start: number; end: number };
@@ -133,6 +136,8 @@ export type ExplorerRowProps = {
 	missing?: boolean;
 	/** 失联根行名称后缀（如「（未找到）」） */
 	missingSuffix?: string;
+	/** 失联根徽标提示（本地化「无法解析工作区文件夹」） */
+	missingTitle?: string;
 	/** 过滤命中区间（组合显示名坐标；压缩行含前段；无命中省略） */
 	matchRanges?: RowMatchRange[];
 	/** 目录后代命中计数（>0 时行右侧渲染角标） */
@@ -149,6 +154,12 @@ export type ExplorerRowProps = {
 	loadingTitle?: string;
 	/** 压缩链条激活段索引（仅多段行） */
 	activeSegmentIndex?: number;
+	/** 缩进步长（workbench.tree.indent；缺省 8） */
+	indentStep?: number;
+	/** 缩进参考线模式（none 时不渲染参考线） */
+	indentGuides?: ExplorerIndentGuidesMode;
+	/** 压缩链段无障碍文案中的「压缩」词（本地化；空串时仅段名与路径） */
+	compressedLabel?: string;
 	/** 虚拟行定位（react-virtual 注入） */
 	style: CSSProperties;
 	/** 是否可拖拽 */
@@ -179,14 +190,26 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 	const isSymlink = row.trail.some((n) => n.symlink === true);
 	/** 可展开判定（目录或含嵌套子项的文件行） */
 	const expandable = p.expandable ?? isDir;
+	/** 缩进步长（设置注入；缺省 8） */
+	const indentStep = p.indentStep ?? DEFAULT_INDENT_STEP;
 	/** twistie 左内边距（VS Code indentSize = defaultIndent + depth*indent） */
-	const indentSize = DEFAULT_INDENT + row.depth * INDENT_STEP;
+	const indentSize = DEFAULT_INDENT + row.depth * indentStep;
 	/** 引导线容器宽度（VS Code indentSize + indent - 16） */
-	const guideWidth = row.depth * INDENT_STEP;
+	const guideWidth = row.depth * indentStep;
+	/** 是否渲染缩进参考线（none 模式整列不渲染） */
+	const showGuides = (p.indentGuides ?? 'onHover') !== 'none';
 	/** 截断提示行：仅渲染弱化文案，不参与图标/状态 */
 	if (p.truncationHint) {
 		return (
-			<div className="monaco-list-row" data-key={row.key} style={p.style} role="treeitem" aria-selected={false}>
+			<div
+				className="monaco-list-row"
+				data-key={row.key}
+				style={p.style}
+				role="treeitem"
+				aria-label={p.truncationHint}
+				aria-level={row.depth + 1}
+				aria-selected={false}
+			>
 				<div className="monaco-tl-row">
 					<div className="monaco-tl-indent" style={{ width: guideWidth }} />
 					<div className="monaco-tl-twistie" style={{ paddingLeft: indentSize }} />
@@ -273,7 +296,9 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 						<SegmentName
 							$color={isTail ? nameColor || 'inherit' : 'var(--void-fg-3)'}
 							$active={isActive}
+							data-segment-index={i}
 							data-segment-active={isActive ? 'true' : undefined}
+							aria-label={`${segment.name}${p.compressedLabel ? `, ${p.compressedLabel}, ` : ', '}${segment.rel}`}
 						>
 							{segment.name}
 						</SegmentName>
@@ -284,11 +309,16 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 		return nameColor ? <SegmentName $color={nameColor}>{tailName}</SegmentName> : <span>{tailName}</span>;
 	};
 
+	/** 无障碍行名（压缩行取完整链名，否则末段名） */
+	const rowLabel = trail.length > 1 ? trail.map((n) => n.name).join('/') : tailName;
+
 	return (
 		<div
 			className={rowClasses.join(' ')}
 			data-key={row.key}
 			role="treeitem"
+			aria-label={rowLabel}
+			aria-level={row.depth + 1}
 			aria-selected={p.selected}
 			aria-expanded={expandable ? p.expanded : undefined}
 			style={p.style}
@@ -301,9 +331,11 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 		>
 			<div className="monaco-tl-row">
 				<div className="monaco-tl-indent" style={{ width: guideWidth }}>
-					{Array.from({ length: row.depth }, (_, i) => (
-						<div key={i} className={i < p.activeDepth ? 'indent-guide active' : 'indent-guide'} style={{ width: INDENT_STEP }} />
-					))}
+					{showGuides
+						? Array.from({ length: row.depth }, (_, i) => (
+								<div key={i} className={i < p.activeDepth ? 'indent-guide active' : 'indent-guide'} style={{ width: indentStep }} />
+						  ))
+						: null}
 				</div>
 				<div className={twistieClasses.join(' ')} style={{ paddingLeft: indentSize }} />
 				<div className="monaco-tl-contents">
@@ -320,6 +352,7 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 							</span>
 						</span>
 						{isSymlink ? <ExplorerSymlinkBadge title={p.symlinkTitle} /> : null}
+						{isMissingRow ? <ExplorerMissingBadge title={p.missingTitle} /> : null}
 						{p.readOnly ? <ExplorerReadOnlyBadge title={p.readOnlyTitle} /> : null}
 					{p.gitBadgesEnabled && p.gitBadge ? (
 						<StatusBadge color={gitStatusColor(p.gitBadge)} title={p.gitStatusName?.(p.gitBadge)}>

@@ -5,7 +5,12 @@
  */
 
 import { dropPositionFromClientY, type OpenEditorsDropPosition } from './openEditorsCore';
-import { buildFileUriList, isInternalExplorerDrag, URI_LIST_MIME } from '../utils/explorerDropImport';
+import {
+	buildFileUriList,
+	isExplorerDragOutDrag,
+	isInternalExplorerDrag,
+	URI_LIST_MIME,
+} from '../utils/explorerDropImport';
 
 /** Open Editors 行拖拽会话标记（与资源管理器树的自定义 MIME 区分，互不接受对方投放） */
 export const OPEN_EDITORS_DRAG_MIME = 'application/x-yuna-open-editors-tab';
@@ -13,12 +18,25 @@ export const OPEN_EDITORS_DRAG_MIME = 'application/x-yuna-open-editors-tab';
 /** Open Editors 行拖出编辑器区来源标记 MIME（dragstart 写入；编辑器区据此识别拖出开档） */
 export const OPEN_EDITORS_DRAGOUT_MIME = 'application/x-yuna-open-editors-dragout';
 
+/** 投放判定结果：internal=行间重排 / external=外部文件拖入 / reject=拒绝 */
+export type OpenEditorsDropAcceptance = 'internal' | 'external' | 'reject';
+
+/** 外部文件投放载荷（uris 缺失时仅表示启动开档流程，无可用路径） */
+export interface OpenEditorsExternalDropPayload {
+	/** 解析出的绝对路径批次（缺失表示未携带 uri-list） */
+	uris?: string[];
+	/** 投放目标分组 id（平铺视图缺省） */
+	groupId?: string;
+}
+
 /** 拖拽开始参数 */
 export interface BeginOpenEditorsTabDragParams {
 	/** 来源 tab id（行间重排用） */
 	fromTabId: string;
 	/** 标签文件绝对路径（缺省则只写来源标记，不写 uri-list） */
 	absPath: string | null;
+	/** 是否允许行间重排（false 时只承载拖出开档载荷；缺省 true） */
+	reorder?: boolean;
 }
 
 /** 判定拖拽源是否为 Open Editors 行（dragover 阶段浏览器仅暴露类型列表） */
@@ -42,7 +60,9 @@ export function beginOpenEditorsTabDrag(e: DragEvent, params: BeginOpenEditorsTa
 	if (!dt) {
 		return;
 	}
-	dt.effectAllowed = 'all';
+	// info 会话标记恒写入（内部重排是否生效由投放方判定）；重排关闭时效果仅保留复制/开档
+	const reorder = params.reorder !== false;
+	dt.effectAllowed = reorder ? 'all' : 'copy';
 	dt.setData(OPEN_EDITORS_DRAG_MIME, params.fromTabId);
 	dt.setData('text/plain', params.fromTabId);
 	// info 来源标记恒写入（空串），绝对路径缺失时编辑器区仅识别来源、不解析开档
@@ -53,12 +73,27 @@ export function beginOpenEditorsTabDrag(e: DragEvent, params: BeginOpenEditorsTa
 	}
 }
 
-/** 拖拽悬停判定：仅 Open Editors 行拖拽可投放；返回 reject 表示拒绝（不高亮、不阻止默认） */
-export function acceptOpenEditorsDrop(types: readonly string[]): OpenEditorsDropPosition | 'reject' {
-	if (!isOpenEditorsDrag(types) || isInternalExplorerDrag(types)) {
-		return 'reject';
+/** 判定是否为外部文件拖入：系统文件列表 / uri-list / 资源管理器拖出标记 */
+export function isExternalOpenEditorsDrop(types: readonly string[]): boolean {
+	return (
+		types.includes('Files') ||
+		types.includes(URI_LIST_MIME) ||
+		isExplorerDragOutDrag(types) ||
+		isOpenEditorsDragOutDrag(types)
+	);
+}
+
+/**
+ * 拖拽悬停判定：
+ * - Open Editors 行拖拽（且不带资源管理器树标记）= internal，供行间重排；
+ * - 外部文件拖入 = external，由上层打开到目标组；
+ * - 其余（树内拖拽 / 纯文本等）返回 reject（不高亮、不阻止默认）。
+ */
+export function acceptOpenEditorsDrop(types: readonly string[]): OpenEditorsDropAcceptance {
+	if (isOpenEditorsDrag(types)) {
+		return isInternalExplorerDrag(types) ? 'reject' : 'internal';
 	}
-	return 'before';
+	return isExternalOpenEditorsDrop(types) ? 'external' : 'reject';
 }
 
 /** 拖拽悬停落点：按光标相对行几何中心的位置返回插前/插后 */

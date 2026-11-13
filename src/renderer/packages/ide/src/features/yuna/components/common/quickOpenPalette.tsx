@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTypeIcon } from './fileTypeIcons';
+import { useExplorerQuickCommands } from './explorerQuickCommands';
 import type { TFunction } from '../../i18n';
 
 type QuickMode = 'files' | 'commands' | 'symbol' | 'text' | 'goline';
@@ -139,6 +140,7 @@ export type QuickOpenExtensionCommand = { id: string; title: string; extensionId
 type NavRow =
 	| { kind: 'action'; id: string; label: string; kbd?: string; insertPrefix?: string }
 	| { kind: 'command'; id: string; label: string; source: string }
+	| { kind: 'explorerCommand'; id: string; label: string; enabled: boolean; run: () => void }
 	| {
 			kind: 'file';
 			path: string;
@@ -228,6 +230,8 @@ export function QuickOpenPalette({
 	const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
 	const parsed = useMemo(() => parseQuickOpenInput(query), [query]);
+	// info 资源管理器命令清单由挂载层注册（无工作区时为空，命令模式自动隐藏）
+	const explorerQuickCommands = useExplorerQuickCommands();
 
 	// info 提权路径列表用 ref 承载最新值：调用方（含缺省值）可能每次渲染产生新数组引用，
 	// info 若直接作为 useEffect 依赖会导致搜索 effect 无限重跑（结果永不回填、loading 卡死）
@@ -360,6 +364,19 @@ export function QuickOpenPalette({
 				}
 				out.push({ kind: 'command', id: command.id, label: command.title, source: command.extensionId });
 			}
+			// info 资源管理器命令同样参与标题/id 过滤（禁用项保留展示但不执行）
+			for (const command of explorerQuickCommands) {
+				if (f && !command.label.toLowerCase().includes(f) && !command.id.toLowerCase().includes(f)) {
+					continue;
+				}
+				out.push({
+					kind: 'explorerCommand',
+					id: command.id,
+					label: command.label,
+					enabled: command.enabled,
+					run: command.run,
+				});
+			}
 			return out;
 		}
 
@@ -415,7 +432,7 @@ export function QuickOpenPalette({
 		}
 
 		return out;
-	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits, extensionCommands]);
+	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits, extensionCommands, explorerQuickCommands]);
 
 	useEffect(() => {
 		if (!open) {
@@ -561,6 +578,15 @@ export function QuickOpenPalette({
 			}
 			if (row.kind === 'command') {
 				onRunExtensionCommand?.(row.id);
+				onClose();
+				return;
+			}
+			if (row.kind === 'explorerCommand') {
+				// info 禁用命令不执行（保留列表面板打开，便于继续选择其他命令）
+				if (!row.enabled) {
+					return;
+				}
+				row.run();
 				onClose();
 				return;
 			}
@@ -745,6 +771,30 @@ export function QuickOpenPalette({
 										>
 											<span className="ref-quick-open-row-label">{row.label}</span>
 											<kbd className="ref-quick-open-row-kbd">{row.source}</kbd>
+										</button>
+									);
+								}
+								if (row.kind === 'explorerCommand') {
+									return (
+										<button
+											key={`excmd-${row.id}-${idx}`}
+											type="button"
+											ref={(el) => {
+												if (el) {
+													rowRefs.current.set(idx, el);
+												} else {
+													rowRefs.current.delete(idx);
+												}
+											}}
+											role="option"
+											aria-selected={isSel}
+											aria-disabled={!row.enabled}
+											disabled={!row.enabled}
+											className={`ref-quick-open-row ref-quick-open-row--action ${isSel ? 'is-selected' : ''}`}
+											onMouseEnter={() => setSelected(idx)}
+											onClick={() => runRow(row)}
+										>
+											<span className="ref-quick-open-row-label">{row.label}</span>
 										</button>
 									);
 								}

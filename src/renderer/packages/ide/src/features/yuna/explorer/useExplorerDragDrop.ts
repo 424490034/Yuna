@@ -21,11 +21,23 @@ import {
 } from '../utils/explorerDropImport';
 import type { ExplorerRow } from './flattenRows';
 import type { ExplorerSelectionState } from './behaviorTable';
-import type { WorkspaceExplorerActions } from './types';
+import type { ExplorerImportItem, ExplorerPasteResult, WorkspaceExplorerActions } from './types';
+import type { ExplorerImportOptionsWithOverwrite } from './importOverwrite';
+import { describePasteFailure } from './fsErrorText';
+import { defaultT, type TFunction } from '../i18n';
 import { computeAutoCollapseKeys, type AutoExpandedEntry } from './explorerDragAutoExpand';
+import { DRAG_SCROLL_STOP_MS, resolveDragScroll } from './explorerDragAutoScroll';
 
 /** 目录行悬停自动展开延时（VS Code explorer 拖拽悬停展开节奏） */
 const HOVER_EXPAND_DELAY = 500;
+
+/** 移动布尔结果 → 结构化粘贴结果（失败项按整批未完成计，供统一提示） */
+function moveFailureResult(ok: boolean, items: { rel: string }[]): ExplorerPasteResult {
+	if (ok) {
+		return { ok: true, moved: [], copied: [], failed: [] };
+	}
+	return { ok: false, moved: [], copied: [], failed: items.map((item) => item.rel) };
+}
 
 /** hook 参数 */
 export type UseExplorerDragDropParams = {
@@ -59,6 +71,28 @@ export type UseExplorerDragDropParams = {
 	reorderableRootKeys?: readonly string[];
 	/** 行相对路径 → 绝对路径（树拖出编辑器区开档用；缺失返回 null 且该批不带 uri-list） */
 	resolveAbsPath?: (rootKey: string, relPath: string) => string | null;
+	/** 只读判定（目标目录/条目命中只读规则时拒绝投放） */
+	isReadonlyRel?: (rootKey: string, rel: string, isDir: boolean) => boolean;
+	/** 目标目录已有子项名集合（仓外拖入同名冲突预判） */
+	existingNamesOf?: (rootKey: string, destRel: string) => Promise<ReadonlySet<string>>;
+	/** 同名覆盖确认（返回 true 时以确认名单 overwriteNames 重试） */
+	confirmOverwrite?: (info: { names: string[]; destLabel: string }) => Promise<boolean>;
+	/** 根重排确认（root→root 拖拽专用） */
+	beforeReorderRoots?: (info: {
+		sourceRootKey: string;
+		targetRootKey: string;
+		position: 'before' | 'after';
+	}) => Promise<boolean>;
+	/** 拖入单个文件后自动打开（explorer.autoOpenDroppedFile） */
+	autoOpenDroppedFile?: boolean;
+	/** 文件打开回调（自动打开拖入文件用） */
+	onOpenFile?: (rel: string, rootKey: string, opts?: { pinned?: boolean; preserveFocus?: boolean }) => void;
+	/** 树滚动容器（拖拽边缘自动滚动宿主） */
+	scrollContainer?: () => HTMLElement | null;
+	/** 错误提示通道（投放失败时与 Ctrl+V 同源提示） */
+	notifyError?: (msg: string) => void;
+	/** 翻译函数（投放失败文案本地化；缺省使用内置中文） */
+	t?: TFunction;
 };
 
 /** 事件绑定（row=null 表示树空白区=仓根投放目标） */
@@ -95,6 +129,31 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 	/** 行相对路径 → 绝对路径解析（树拖出 uri-list 构造；上层按根映射注入） */
 	const resolveAbsPathRef = useRef(p.resolveAbsPath);
 	resolveAbsPathRef.current = p.resolveAbsPath;
+	/** 只读判定快照（事件回调内读取最新配置） */
+	const isReadonlyRef = useRef(p.isReadonlyRel);
+	isReadonlyRef.current = p.isReadonlyRel;
+	/** 目标目录已有子项名解析快照 */
+	const existingNamesRef = useRef(p.existingNamesOf);
+	existingNamesRef.current = p.existingNamesOf;
+	/** 同名覆盖确认快照 */
+	const confirmOverwriteRef = useRef(p.confirmOverwrite);
+	confirmOverwriteRef.current = p.confirmOverwrite;
+	/** 根重排确认快照 */
+	const beforeReorderRootsRef = useRef(p.beforeReorderRoots);
+	beforeReorderRootsRef.current = p.beforeReorderRoots;
+	/** 拖入自动打开开关/打开回调快照 */
+	const autoOpenDroppedFileRef = useRef(p.autoOpenDroppedFile);
+	autoOpenDroppedFileRef.current = p.autoOpenDroppedFile;
+	const onOpenFileRef = useRef(p.onOpenFile);
+	onOpenFileRef.current = p.onOpenFile;
+	/** 树滚动容器解析快照 */
+	const scrollContainerRef = useRef(p.scrollContainer);
+	scrollContainerRef.current = p.scrollContainer;
+	/** 失败提示通道与翻译函数快照 */
+	const notifyErrorRef = useRef(p.notifyError);
+	notifyErrorRef.current = p.notifyError;
+	const tRef = useRef(p.t);
+	tRef.current = p.t;
 	/** 动作桥快照（回调内按行所属根解析；依赖以函数引用稳定为主） */
 	const actionsRef = useRef(actionsOfRow);
 	actionsRef.current = actionsOfRow;
@@ -130,10 +189,96 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		return i <= 0 ? '' : rel.slice(0, i);
 	}, []);
 
-	/** 投放落点目录：目录行=自身；文件行=所在目录；空白区=仓根 */
+	/** 投放落点目录：目录行=自身；文件行=所在目录；空白区=仓根；压缩链段=该段目录 */
 	const destDirForRow = useCallback(
-		(row: ExplorerRow | null) => (row ? dropDirForEntry({ rel: row.node.rel, isDirectory: row.node.kind === 'dir' }, parentRelOf) : ''),
+		(row: ExplorerRow | null, segmentIndex?: number) => {
+			if (!row) {
+				return '';
+			}
+			// info 拖到压缩链某段：以该段目录为目标（最后一段按常规目录/父目录语义）
+			if (segmentIndex !== undefined && segmentIndex >= 0 && segmentIndex < row.trail.length) {
+				const segment = row.trail[segmentIndex];
+				if (segment.kind === 'dir') {
+					return segment.rel;
+				}
+			}
+			return dropDirForEntry({ rel: row.node.rel, isDirectory: row.node.kind === 'dir' }, parentRelOf);
+		},
 		[parentRelOf]
+	);
+
+	/** 由拖拽事件目标解析压缩链段索引（未命中返回 undefined） */
+	const segmentIndexFromEvent = useCallback((e: DragEvent): number | undefined => {
+		const el = (e.target as HTMLElement | null)?.closest?.('[data-segment-index]');
+		if (!el) {
+			return undefined;
+		}
+		const raw = el.getAttribute('data-segment-index');
+		const index = raw === null ? Number.NaN : Number(raw);
+		return Number.isInteger(index) && index >= 0 ? index : undefined;
+	}, []);
+
+	/** 边缘自动滚动状态（方向/帧句柄/停止计时） */
+	const autoScrollRef = useRef<{
+		direction: -1 | 0 | 1;
+		step: number;
+		rafId: number | null;
+		stopTimer: ReturnType<typeof setTimeout> | null;
+	}>({ direction: 0, step: 0, rafId: null, stopTimer: null });
+
+	/** 停止边缘自动滚动并清理帧/计时器 */
+	const stopAutoScroll = useCallback(() => {
+		const state = autoScrollRef.current;
+		state.direction = 0;
+		if (state.rafId !== null) {
+			cancelAnimationFrame(state.rafId);
+			state.rafId = null;
+		}
+		if (state.stopTimer !== null) {
+			clearTimeout(state.stopTimer);
+			state.stopTimer = null;
+		}
+	}, []);
+
+	/** 按帧推进滚动（方向为 0 时终止） */
+	const runAutoScroll = useCallback(() => {
+		const state = autoScrollRef.current;
+		if (state.direction === 0) {
+			state.rafId = null;
+			return;
+		}
+		const el = scrollContainerRef.current?.() ?? null;
+		if (el) {
+			el.scrollTop += state.direction * state.step;
+		}
+		state.rafId = requestAnimationFrame(runAutoScroll);
+	}, []);
+
+	/** dragover 时更新自动滚动方向并重置 1000ms 停止计时 */
+	const updateAutoScroll = useCallback(
+		(e: DragEvent) => {
+			const el = scrollContainerRef.current?.() ?? null;
+			const state = autoScrollRef.current;
+			if (!el) {
+				stopAutoScroll();
+				return;
+			}
+			const rect = el.getBoundingClientRect();
+			const resolved = resolveDragScroll(e.clientY, rect);
+			state.direction = resolved.direction;
+			state.step = resolved.step;
+			if (resolved.direction !== 0 && state.rafId === null) {
+				state.rafId = requestAnimationFrame(runAutoScroll);
+			}
+			if (state.stopTimer !== null) {
+				clearTimeout(state.stopTimer);
+			}
+			state.stopTimer = setTimeout(() => {
+				state.stopTimer = null;
+				stopAutoScroll();
+			}, DRAG_SCROLL_STOP_MS);
+		},
+		[runAutoScroll, stopAutoScroll]
 	);
 
 	/** 清除悬停自动展开计时 */
@@ -158,13 +303,30 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		[toggleDir],
 	);
 
-	/** 重置全部投放视觉态（高亮/计时/自动展开复原） */
+	/** 重置全部投放视觉态（高亮/计时/自动展开复原/边缘滚动） */
 	const resetDragVisual = useCallback(() => {
 		clearHover();
+		stopAutoScroll();
 		restoreAutoExpanded();
 		setDropTargetKey(null);
 		setDropIndicator(null);
-	}, [clearHover, restoreAutoExpanded]);
+	}, [clearHover, restoreAutoExpanded, stopAutoScroll]);
+
+	/**
+	 * 投放失败提示（只读目标/只读源/源缺失/冲突分别给出专用文案）。
+	 * @param kind 复制或移动
+	 * @param result 结构化粘贴结果
+	 */
+	const notifyPasteFailure = useCallback((kind: 'copy' | 'move', result: ExplorerPasteResult) => {
+		if (result.ok) {
+			return;
+		}
+		const notify = notifyErrorRef.current;
+		if (!notify) {
+			return;
+		}
+		notify(describePasteFailure(tRef.current ?? defaultT, kind, result));
+	}, []);
 
 	/**
 	 * 行拖拽开始：构造在途载荷（多选整批，单行兜底）并写入自定义 MIME；
@@ -226,10 +388,19 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 							.map((i) => rows[i])
 							.filter((r) => !r.isTruncationMarker && r.node.rootKey === rootKey)
 					: [row];
-			const payload = {
-				rootKey,
-				items: sourceRows.map((r) => ({ rel: r.node.rel, isDir: r.node.kind === 'dir' })),
-			};
+			// info 折叠的嵌套父文件 ：整组携带其嵌套子文件（落点后由扫描自然恢复嵌套关系）
+			const payloadItems = sourceRows.map((r) => ({ rel: r.node.rel, isDir: r.node.kind === 'dir' }));
+			const knownRels = new Set(payloadItems.map((item) => item.rel));
+			sourceRows.forEach((r) => {
+				(r.nestedRels ?? []).forEach((nestedRel) => {
+					if (knownRels.has(nestedRel)) {
+						return;
+					}
+					knownRels.add(nestedRel);
+					payloadItems.push({ rel: nestedRel, isDir: false });
+				});
+			});
+			const payload = { rootKey, items: payloadItems };
 			setExplorerDragPayload(payload);
 			e.dataTransfer.effectAllowed = 'copyMove';
 			e.dataTransfer.setData(EXPLORER_DRAG_MIME, serializeExplorerDragPayload(payload));
@@ -242,6 +413,8 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 	/** 拖入判定与悬停处理（行与空白区共用；row=null 表示焦点根仓根落点） */
 	const onRowDragOver = useCallback(
 		(e: DragEvent, row: ExplorerRow | null) => {
+			// 拖拽中维护边缘自动滚动（与动作桥可用性无关）
+			updateAutoScroll(e);
 			if (!enabled || !actionsRef.current(row)) {
 				return;
 			}
@@ -278,7 +451,15 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				setDropIndicator({ key: row.key, position });
 				return;
 			}
-			const dest = destDirForRow(row);
+			const segmentIndex = segmentIndexFromEvent(e);
+			const dest = destDirForRow(row, segmentIndex);
+			// 只读目标目录拒绝投放
+			if (currentRootKey && isReadonlyRef.current?.(currentRootKey, dest, true)) {
+				dt.dropEffect = 'none';
+				clearHover();
+				setDropTargetKey(null);
+				return;
+			}
 			/** 修饰键按下表示复制语义 */
 			const copyMode = e.ctrlKey || e.metaKey || e.altKey;
 			if (internal) {
@@ -319,7 +500,7 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				clearHover();
 			}
 		},
-		[enabled, onReorderRoots, reorderableRootKeys, destDirForRow, parentRelOf, clearHover, expanded, ensureDirLoaded, toggleDir]
+		[enabled, onReorderRoots, reorderableRootKeys, destDirForRow, parentRelOf, clearHover, expanded, ensureDirLoaded, toggleDir, updateAutoScroll, segmentIndexFromEvent]
 	);
 
 	/** 拖离：行级清除本行高亮；容器级需确认真正离开树容器（子元素间移动不触发） */
@@ -366,10 +547,12 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 		(e: DragEvent, row: ExplorerRow | null) => {
 			e.preventDefault();
 			e.stopPropagation();
-			const dest = destDirForRow(row);
+			const segmentIndex = segmentIndexFromEvent(e);
+			const dest = destDirForRow(row, segmentIndex);
 			const currentRootKey = rootKeyRef.current(row);
 			const actions = actionsRef.current(row);
 			clearHover();
+			stopAutoScroll();
 			// 投放目标及其祖先链保留展开：先复原本次自动展开的其余目录，避免投放后目标被折叠
 			const preserveKeys = new Set<string>();
 			if (dest !== '') {
@@ -381,6 +564,10 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 			}
 			restoreAutoExpanded(preserveKeys);
 			setDropTargetKey(null);
+			// 只读目标目录拒绝投放（拖拽链路二次门禁）
+			if (currentRootKey && isReadonlyRef.current?.(currentRootKey, dest, true)) {
+				return;
+			}
 			if (!enabled || !actions) {
 				return;
 			}
@@ -401,13 +588,18 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 						onReorderRoots &&
 						reorderableRootKeys?.includes(targetRootKey)
 					) {
-						const destLabel = describeDest?.(row) ?? targetRootKey;
+						/** 根重排专用确认（不复用普通拖放确认） */
+						const position = dropPositionRef.current;
 						void (async () => {
-							const okConfirm = beforeDrop
-								? await beforeDrop({ mode: 'move', destLabel, count: 1 })
+							const okConfirm = beforeReorderRootsRef.current
+								? await beforeReorderRootsRef.current({
+										sourceRootKey: rootPayload.rootKey,
+										targetRootKey,
+										position,
+									})
 								: true;
 							if (okConfirm) {
-								onReorderRoots(rootPayload.rootKey, targetRootKey, dropPositionRef.current);
+								onReorderRoots(rootPayload.rootKey, targetRootKey, position);
 							}
 						})();
 					}
@@ -440,14 +632,16 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 					if (!okConfirm) {
 						return;
 					}
-					// info 复制走结构化粘贴结果，整体成败以 ok 字段判定（部分失败不展开不刷新）
-					const ok = copyMode
-						? (await actions.pasteEntries(dest, 'copy', items, {})).ok === true
-						: await actions.moveEntries(dest, items);
-					if (ok) {
+					// info 复制走结构化粘贴结果；移动复用布尔结果，失败统一走提示通道
+					const result: ExplorerPasteResult = copyMode
+						? await actions.pasteEntries(dest, 'copy', items, {})
+						: moveFailureResult(await actions.moveEntries(dest, items), items);
+					if (result.ok) {
 						expandDest(currentRootKey, dest);
 						refresh();
+						return;
 					}
+					notifyPasteFailure(copyMode ? 'copy' : 'move', result);
 				})();
 				return;
 			}
@@ -463,13 +657,54 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 					return;
 				}
 				void (async () => {
+					/** 待导入条目的目标名（同名冲突预判） */
+					const incomingNames = absPaths.map((abs) => abs.replace(/\\/g, '/').split('/').pop() ?? abs);
+					const existing = existingNamesRef.current
+						? await existingNamesRef.current(currentRootKey, dest)
+						: null;
+					const conflicts = existing ? incomingNames.filter((name) => existing.has(name)) : [];
+					/** 确认允许覆盖的冲突条目名（仅这些名允许替换既有条目） */
+					let overwriteNames: string[] = [];
+					if (conflicts.length > 0) {
+						// 无法确认覆盖时按增量命名导入，避免静默覆盖用户文件
+						if (!confirmOverwriteRef.current) {
+							overwriteNames = [];
+						} else {
+							const okOverwrite = await confirmOverwriteRef.current({ names: conflicts, destLabel });
+							if (!okOverwrite) {
+								return;
+							}
+							overwriteNames = conflicts;
+						}
+					}
 					const okConfirm = beforeDrop
 						? await beforeDrop({ mode: 'import', destLabel, count: absPaths.length })
 						: true;
 					if (!okConfirm) {
 						return;
 					}
-					const ok = await actions.importEntries(dest, absPaths);
+					// info 仅在需要覆盖或自动打开时传第三参，保持既有调用形状
+					const wantAutoOpen = Boolean(autoOpenDroppedFileRef.current) && absPaths.length === 1;
+					const importOptions: ExplorerImportOptionsWithOverwrite | undefined =
+						overwriteNames.length > 0 || wantAutoOpen
+							? {
+									...(overwriteNames.length > 0 ? { overwriteNames } : {}),
+									onImported: (imported: ExplorerImportItem[]) => {
+										// info 拖入单个文件且开启自动打开时，固定打开落点文件
+										if (!wantAutoOpen || imported.length !== 1) {
+											return;
+										}
+										const landed = imported[0];
+										if (landed.isDir) {
+											return;
+										}
+										onOpenFileRef.current?.(landed.rel, currentRootKey, { pinned: true, preserveFocus: true });
+									},
+							  }
+							: undefined;
+					const ok = importOptions
+						? await actions.importEntries(dest, absPaths, importOptions)
+						: await actions.importEntries(dest, absPaths);
 					if (ok) {
 						expandDest(currentRootKey, dest);
 						refresh();
@@ -477,14 +712,18 @@ export function useExplorerDragDrop(p: UseExplorerDragDropParams): ExplorerDragD
 				})();
 			}
 		},
-		[enabled, onReorderRoots, reorderableRootKeys, describeDest, beforeDrop, destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh, restoreAutoExpanded]
+		[enabled, onReorderRoots, reorderableRootKeys, describeDest, beforeDrop, destDirForRow, parentRelOf, clearHover, shell, expandDest, refresh, restoreAutoExpanded, segmentIndexFromEvent, stopAutoScroll, notifyPasteFailure]
 	);
 
 	/** 拖拽结束：清在途载荷与全部投放态（含未成功投放的情况） */
 	const onDragEnd = useCallback(() => {
 		setExplorerDragPayload(null);
+		stopAutoScroll();
 		resetDragVisual();
-	}, [resetDragVisual]);
+	}, [resetDragVisual, stopAutoScroll]);
+
+	// 卸载时停止边缘自动滚动（防止帧循环泄漏）
+	useEffect(() => stopAutoScroll, [stopAutoScroll]);
 
 	// 拖拽在树外结束（窗口任意 dragend/drop）时兜底清理投放态与在途载荷，防止状态残留
 	useEffect(() => {

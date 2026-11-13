@@ -6,8 +6,9 @@
  * 文件嵌套（explorer.fileNesting）在子级排序后按规则把相关文件挂到父文件行下。
  */
 
-import { sortSiblings, type ExplorerSortOrder } from './explorerSort';
+import { sortSiblings, type ExplorerSortOrder, type HasNestsOf } from './explorerSort';
 import { nestSiblings } from './explorerFileNesting';
+import type { ExplorerSortLexicographic } from './fileComparers';
 import type { ExplorerModel, ExplorerNode } from './explorerModel';
 
 /** 可见行（压缩目录在 flatten 层生成复合节点） */
@@ -24,6 +25,8 @@ export type ExplorerRow = {
 	isTruncationMarker: boolean;
 	/** 文件嵌套子项数（>0 时文件行渲染展开箭头） */
 	nestedCount: number;
+	/** 文件嵌套子项相对路径（拖拽整组携带用；无嵌套时缺省） */
+	nestedRels?: string[];
 };
 
 /** 展开状态键格式（rootKey:rel，与行 key 一致） */
@@ -49,6 +52,12 @@ export type FlattenOptions = {
 	sortReverse?: boolean;
 	/** 文件嵌套配置（缺省关闭） */
 	fileNesting?: { enabled: boolean; expand: boolean; patterns: Record<string, string> };
+	/** 字典序选项（缺省 default） */
+	lexicographic?: ExplorerSortLexicographic;
+	/** 目录是否含嵌套子项的判定器（foldersNestsFiles 模式用） */
+	hasNestsOf?: HasNestsOf;
+	/** 过滤时平铺：为 true 时不套用文件嵌套（缺省 false，保持既有调用行为） */
+	bypassNesting?: boolean;
 };
 
 /** 展开状态键（rootKey + rel 拼接） */
@@ -118,9 +127,16 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 		if (!dirNode.children) {
 			return;
 		}
-		const sorted = sortSiblings(dirNode.children, opts.order, undefined, opts.sortReverse === true);
-		/** 嵌套配置 */
-		const nesting = opts.fileNesting;
+		const sorted = sortSiblings(
+			dirNode.children,
+			opts.order,
+			undefined,
+			opts.sortReverse === true,
+			opts.hasNestsOf,
+			opts.lexicographic,
+		);
+		/** 嵌套配置（过滤时平铺：不套用文件嵌套） */
+		const nesting = opts.bypassNesting === true ? undefined : opts.fileNesting;
 		/** 顶层项（node + 其下嵌套文件） */
 		const entries = nesting?.enabled ? nestSiblings(sorted, nesting.patterns) : sorted.map((node) => ({ node, nested: [] }));
 		entries.forEach((entry) => {
@@ -132,6 +148,7 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 			const parentRow = rows[rows.length - 1];
 			if (parentRow && parentRow.node === entry.node) {
 				parentRow.nestedCount = entry.nested.length;
+				parentRow.nestedRels = entry.nested.map((nestedNode) => nestedNode.rel);
 			}
 			const key = expandKey(entry.node.rootKey, entry.node.rel);
 			// 嵌套可见性：expand=true 默认展开（可折叠标记覆盖），否则按展开集合

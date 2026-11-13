@@ -2,7 +2,7 @@ import { app, dialog, shell } from 'electron';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
-import { existsSync as nodeFsExistsSync } from 'node:fs';
+import { existsSync as nodeFsExistsSync, type Stats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
 import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
@@ -120,6 +120,11 @@ import {
 } from './workspaceGuardCore';
 import { collectIgnoredNames } from './explorerIgnored';
 import { isUncNetworkPath } from './clipboardFilePathsCore';
+import {
+  copyEntryWithAtomicReplace,
+  isSameResolvedPath,
+  parseOverwriteNames,
+} from './workspaceImportGuards';
 import { syncWorkspaceWatchers } from './workspaceFsWatcher';
 import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import {
@@ -2293,7 +2298,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 重命名（同目录内；返回新相对路径供渲染层更新标签页；可选 rootKey 指向参考项目，受只读门禁约束）
     case 'fs:renameEntry': {
-      const rel = asString(argAt(args, 0));
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      // info 根目录禁止重命名（越界兜底：渲染层漏网也不下发到 fs）
+      if (rel === '') {
+        return { ok: false, error: 'root-not-allowed' };
+      }
       const nextName = asString(argAt(args, 1)).trim();
       // info 新名必须是纯文件名：禁分隔符与相对目录段，防止改名移动位置
       if (
@@ -2315,6 +2324,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: gateError };
       }
       const abs = target.abs;
+      // info 根目录越界兜底：按解析后的绝对路径比较，覆盖 '.'、'./'、'a/..' 等归一化写法
+      if (path.resolve(abs) === path.resolve(target.folder.absPath)) {
+        return { ok: false, error: 'root-not-allowed' };
+      }
       const parentDir = path.dirname(abs);
       const nextAbs = path.join(parentDir, nextName);
       if (!resolveInRoot(target.folder.absPath, path.relative(target.folder.absPath, nextAbs))) {
@@ -2340,7 +2353,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 删除（文件/目录递归；越界拒绝；目标不存在显式报错；可选 rootKey 指向参考项目，受只读门禁约束）
     case 'fs:removeEntry': {
-      const rel = asString(argAt(args, 0));
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      // info 根目录禁止删除（越界兜底）
+      if (rel === '') {
+        return { ok: false, error: 'root-not-allowed' };
+      }
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
@@ -2353,6 +2370,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: gateError };
       }
       const abs = target.abs;
+      // info 根目录越界兜底：按解析后的绝对路径比较，覆盖 '.'、'./'、'a/..' 等归一化写法
+      if (path.resolve(abs) === path.resolve(target.folder.absPath)) {
+        return { ok: false, error: 'root-not-allowed' };
+      }
       // info 存在性检查（not found 拒绝）：force 删除对不存在路径假成功会掩盖状态
       if (!nodeFsExistsSync(abs)) {
         return { ok: false, error: 'not found' };
@@ -2370,7 +2391,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 移到回收站（shell.trashItem；与 VS Code moveFileToTrash 主删除语义一致；可选 rootKey，受只读门禁约束）
     case 'fs:trashEntry': {
-      const rel = asString(argAt(args, 0));
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      // info 根目录禁止移入回收站（越界兜底）
+      if (rel === '') {
+        return { ok: false, error: 'root-not-allowed' };
+      }
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
@@ -2381,6 +2406,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const gateError = assertFolderWritable(target.folder);
       if (gateError) {
         return { ok: false, error: gateError };
+      }
+      // info 根目录越界兜底：按解析后的绝对路径比较，覆盖 '.'、'./'、'a/..' 等归一化写法
+      if (path.resolve(target.abs) === path.resolve(target.folder.absPath)) {
+        return { ok: false, error: 'root-not-allowed' };
       }
       if (!nodeFsExistsSync(target.abs)) {
         return { ok: false, error: 'not found' };
@@ -2561,6 +2590,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       const destDirRel = asString(payload.destDirRel).replace(/\\/g, '/');
       const namingMode = importNamingModeOf(payload.incrementalNaming);
+      // info 覆盖白名单：仅确认弹窗展示过的冲突条目名允许替换，其余仍走增量命名/跳过
+      const overwriteNames = parseOverwriteNames(payload.overwriteNames);
       const dest = resolveChannelTarget(folders, rootKeyFromOptions(payload), destDirRel);
       if (!dest) {
         return { ok: false, error: 'path-outside-workspace' };
@@ -2577,8 +2608,59 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       } catch {
         return { ok: false, error: 'path-not-found' };
       }
-      const imported: Array<{ name: string; rel: string }> = [];
+      const imported: Array<{ name: string; rel: string; isDir: boolean; overwritten?: boolean }> = [];
       const skipped: Array<{ name: string; reason: string }> = [];
+      /**
+       * 复制源到指定路径（调用方决定临时名或最终名）。
+       * 大文件走分片复制并按百分比节流广播进度；普通条目保持「绝不静默覆盖」语义。
+       */
+      const copySourceTo = async (
+        srcAbs: string,
+        srcStat: Stats,
+        copyAbs: string,
+        displayName: string,
+      ): Promise<void> => {
+        if (srcStat.isFile() && srcStat.size >= LARGE_FILE_CHUNK_THRESHOLD) {
+          // info 大文件走分片复制：断点续传 + 摘要校验，并按百分比节流广播进度
+          const transferId = randomUUID();
+          let lastBucket = -1;
+          let lastPhase = '';
+          await copyFileChunked(srcAbs, copyAbs, {
+            onProgress: (progress) => {
+              const bucket =
+                progress.phase === 'verify' ? 100 : Math.floor(progress.percent / 10) * 10;
+              if (progress.phase === lastPhase && bucket === lastBucket) {
+                return;
+              }
+              lastPhase = progress.phase;
+              lastBucket = bucket;
+              pushWorkspaceTransferProgress({
+                id: transferId,
+                name: displayName,
+                copiedBytes: progress.copiedBytes,
+                totalBytes: progress.totalBytes,
+                percent: progress.phase === 'verify' ? 99 : progress.percent,
+                phase: progress.phase,
+              });
+            },
+          });
+          pushWorkspaceTransferProgress({
+            id: transferId,
+            name: displayName,
+            copiedBytes: srcStat.size,
+            totalBytes: srcStat.size,
+            percent: 100,
+            phase: 'done',
+          });
+          return;
+        }
+        // info force=false + errorOnExist=true：绝不静默覆盖同名条目（探测与落盘间存在竞态时以失败上报）
+        await fs.cp(srcAbs, copyAbs, {
+          recursive: srcStat.isDirectory(),
+          errorOnExist: true,
+          force: false,
+        });
+      };
       for (const rawAbs of rawPaths) {
         // info UNC 网络路径一律拒绝：不发起远端 IO，也不跨网络复制到工作区
         if (isUncNetworkPath(rawAbs.trim())) {
@@ -2594,7 +2676,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           skipped.push({ name, reason: invalidName });
           continue;
         }
-        let srcStat: Awaited<ReturnType<typeof fs.stat>>;
+        let srcStat: Stats;
         try {
           srcStat = await fs.stat(srcAbs);
         } catch {
@@ -2606,56 +2688,41 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           skipped.push({ name, reason: 'invalid-copy-target' });
           continue;
         }
-        const finalName = resolveAvailableEntryName(dest.abs, name, namingMode);
+        /** 是否允许覆盖该条目（需同时命中确认白名单） */
+        const allowOverwrite = overwriteNames.has(name);
+        // info 同路径导入禁止覆盖：目标即源本身，替换会先删源导致数据丢失
+        if (
+          allowOverwrite &&
+          isSameResolvedPath(srcAbs, path.join(dest.abs, name))
+        ) {
+          skipped.push({ name, reason: 'same-path' });
+          continue;
+        }
+        // info 白名单内保留原名；其余按增量命名策略挑选可用名（绝不删除既有条目）
+        const finalName = allowOverwrite ? name : resolveAvailableEntryName(dest.abs, name, namingMode);
         if (!finalName) {
           skipped.push({ name, reason: namingMode === 'disabled' ? 'name-conflict' : 'name-unavailable' });
           continue;
         }
         try {
           const targetAbs = path.join(dest.abs, finalName);
-          if (srcStat.isFile() && srcStat.size >= LARGE_FILE_CHUNK_THRESHOLD) {
-            // info 大文件走分片复制：断点续传 + 摘要校验，并按百分比节流广播进度
-            const transferId = randomUUID();
-            let lastBucket = -1;
-            let lastPhase = '';
-            await copyFileChunked(srcAbs, targetAbs, {
-              onProgress: (progress) => {
-                const bucket =
-                  progress.phase === 'verify' ? 100 : Math.floor(progress.percent / 10) * 10;
-                if (progress.phase === lastPhase && bucket === lastBucket) {
-                  return;
-                }
-                lastPhase = progress.phase;
-                lastBucket = bucket;
-                pushWorkspaceTransferProgress({
-                  id: transferId,
-                  name: finalName,
-                  copiedBytes: progress.copiedBytes,
-                  totalBytes: progress.totalBytes,
-                  percent: progress.phase === 'verify' ? 99 : progress.percent,
-                  phase: progress.phase,
-                });
-              },
+          /** 是否实际替换了既有条目 */
+          let replacedExisting = false;
+          if (allowOverwrite) {
+            // info 先复制到临时名，成功后原子替换目标；失败保留原目标
+            const replaceResult = await copyEntryWithAtomicReplace({
+              targetAbs,
+              copyTo: (tempAbs) => copySourceTo(srcAbs, srcStat, tempAbs, finalName),
             });
-            pushWorkspaceTransferProgress({
-              id: transferId,
-              name: finalName,
-              copiedBytes: srcStat.size,
-              totalBytes: srcStat.size,
-              percent: 100,
-              phase: 'done',
-            });
+            replacedExisting = replaceResult.replacedExisting;
           } else {
-            // info force=false + errorOnExist=true：绝不静默覆盖同名条目（探测与落盘间存在竞态时以失败上报）
-            await fs.cp(srcAbs, targetAbs, {
-              recursive: srcStat.isDirectory(),
-              errorOnExist: true,
-              force: false,
-            });
+            await copySourceTo(srcAbs, srcStat, targetAbs, finalName);
           }
           imported.push({
             name: finalName,
             rel: destDirRel ? `${destDirRel}/${finalName}` : finalName,
+            isDir: srcStat.isDirectory(),
+            ...(replacedExisting ? { overwritten: true } : {}),
           });
         } catch (err) {
           skipped.push({ name, reason: err instanceof Error ? err.message : String(err) });

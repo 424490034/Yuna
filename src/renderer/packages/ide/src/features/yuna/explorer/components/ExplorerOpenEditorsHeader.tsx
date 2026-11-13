@@ -85,7 +85,7 @@ const saveSpin = keyframes`
 `;
 
 /** 保存中旋转指示器（替换保存图标，保持按钮禁用） */
-const SaveSpinner = styled.span`
+export const SaveSpinner = styled.span`
 	display: inline-block;
 	width: 12px;
 	height: 12px;

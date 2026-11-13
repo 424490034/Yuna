@@ -153,6 +153,20 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 		expect(props.onAddToChat).toHaveBeenCalledWith('.', true, false, 'my-project');
 	});
 
+	it('根行菜单：「剪切」「复制」置灰（根行不进入剪贴板）', () => {
+		const rootRow: ExplorerRow = {
+			key: 'rk:',
+			node: { rel: '', name: 'my-project', kind: 'dir', rootKey: 'rk', parent: null, children: [], loaded: true, ignored: false, mtimeMs: 0 },
+			depth: 0,
+			trail: [],
+			isTruncationMarker: false,
+			nestedCount: 0,
+		};
+		renderMenu(makeProps({ menu: { x: 10, y: 10, row: rootRow } }));
+		expect((screen.getByText('剪切').closest('button') as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByText('复制').closest('button') as HTMLButtonElement).disabled).toBe(true);
+	});
+
 	it('目录行菜单：含新建组与在文件夹中查找，无打开到侧边', () => {
 		renderMenu(makeProps({ menu: { x: 10, y: 10, row: makeRow('src', 'dir') } }));
 		expect(screen.getByText('新建文件...')).toBeTruthy();

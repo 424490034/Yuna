@@ -4,9 +4,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createExplorerModel, type ExplorerModel } from './explorerModel';
+import { createExplorerModel, type ExplorerModel, type ExplorerNode } from './explorerModel';
 import { flattenRows, type ExplorerRow } from './flattenRows';
 import type { ExplorerSortOrder } from './explorerSort';
+import { nestSiblings } from './explorerFileNesting';
+import { useExplorerSortLexicographic } from './explorerSortPrefs';
 import { useExplorerInlineEdit } from './useExplorerInlineEdit';
 import type { ExplorerSelectionState } from './behaviorTable';
 import type { DirListData, ExplorerInlineEdit } from './types';
@@ -49,6 +51,12 @@ export type UseExplorerModelParams = {
 	markGitIgnored?: boolean;
 	/** 打开文件相对路径（按根；files.exclude 豁免用） */
 	visibleRelsByRoot?: Record<string, string[]>;
+	/** 过滤生效时平铺：为 true 时不套用文件嵌套 */
+	bypassNesting?: boolean;
+	/** 单根工作区首次加载自动展开（explorer.expandSingleFolderWorkspaces；多根沿用原行为） */
+	expandSingleFolderWorkspaces?: boolean;
+	/** 目录加载失败回调（非根目录；根目录失败由 rootErrorKeys 表达） */
+	onLoadFailed?: (info: { rootKey: string; rel: string; isRoot: boolean }) => void;
 };
 
 /** hook 产出（ExplorerTree 消费契约） */
@@ -79,6 +87,10 @@ export type UseExplorerModelResult = {
 	isTruncated: (rootKey: string, rel: string) => boolean;
 	/** 截断目录的实际条目总数 */
 	truncatedTotal: (rootKey: string, rel: string) => number;
+	/** 根目录加载失败集合（根行渲染错误标记用） */
+	rootErrorKeys: ReadonlySet<string>;
+	/** 目录子项名集合（外部拖入同名冲突预判用；未加载返回空集） */
+	childNamesOf: (rootKey: string, rel: string) => ReadonlySet<string>;
 };
 
 /** 默认提交回调（未注入动作桥时拒绝提交） */
@@ -130,6 +142,8 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	const [version, setVersion] = useState(0);
 	/** 展开态恢复世代（根目录加载完成后自增，驱动恢复加载器） */
 	const [restoreEpoch, setRestoreEpoch] = useState(0);
+	/** 根目录加载失败集合（根行错误标记） */
+	const [rootErrorKeys, setRootErrorKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
 	/** 展开集合（键 rootKey:rel；挂载时从工作区持久化恢复） */
 	const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => readPersistedTreeState(treeWorkspaceKey));
 	/** 展开集合镜像（applyExpanded 同步维护，reveal 行匹配读取） */
@@ -249,6 +263,35 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		};
 	}, []);
 
+	/** 写入/清除根目录加载失败标记 */
+	const setRootError = useCallback((rootKey: string, failed: boolean) => {
+		setRootErrorKeys((prev) => {
+			const has = prev.has(rootKey);
+			if (failed === has) {
+				return prev;
+			}
+			const next = new Set(prev);
+			if (failed) {
+				next.add(rootKey);
+			} else {
+				next.delete(rootKey);
+			}
+			return next;
+		});
+	}, []);
+
+	/** 上报目录加载失败（根目录标记错误，其余目录走提示通道） */
+	const reportLoadFailure = useCallback(
+		(rootKey: string, rel: string) => {
+			if (rel === '') {
+				setRootError(rootKey, true);
+				return;
+			}
+			paramsRef.current.onLoadFailed?.({ rootKey, rel, isRoot: false });
+		},
+		[setRootError],
+	);
+
 	/**
 	 * 拉取目录并合入模型（成功 diff 复用引用；失败静默缓存空态防抖动）。
 	 * @returns 加载结果状态（not-found=协议明确失败，供恢复器清理陈旧展开键）
@@ -275,13 +318,18 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 						truncated: !!data.truncated,
 						total: data.total ?? data.entries.length,
 					});
+					if (rel === '') {
+						setRootError(rootKey, false);
+					}
 					bumpVersion();
 					return 'loaded';
 				}
 				// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
 				if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
+					reportLoadFailure(rootKey, rel);
 					return 'not-found';
 				}
+				reportLoadFailure(rootKey, rel);
 				return 'failed';
 			} catch {
 				// 加载失败：已加载目录保留旧 children 等待下次 fsEpoch 重试；未加载目录缓存空态防抖动
@@ -290,10 +338,11 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 					modelRef.current?.loadDir(rootKey, rel, { entries: [], truncated: false, total: 0 });
 					bumpVersion();
 				}
+				reportLoadFailure(rootKey, rel);
 				return 'failed';
 			}
 		},
-		[bumpVersion],
+		[bumpVersion, setRootError, reportLoadFailure],
 	);
 
 	/** 确保目录已加载并返回结果（节点缺失/非目录/已加载返回 skipped） */
@@ -434,14 +483,16 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		if (rootsChanged) {
 			// info 根清单变化即重算行：新增根先出根行，移除根立即清理（不能只依赖后续目录拉取的 bump）
 			bumpVersion();
-			// exists 根默认展开（VS Code collapseByDefault 仅作用非根目录）
+			// info 单根工作区是否自动展开由 explorer.expandSingleFolderWorkspaces 决定；多根沿用原行为
+			const expandRoots =
+				rootSpecs.length > 1 ? true : paramsRef.current.expandSingleFolderWorkspaces !== false;
 			applyExpanded((prev) => {
 				/** 是否有新增展开 */
 				let changed = false;
 				/** 合并集合 */
 				const next = new Set(prev);
 				rootSpecs.forEach((r) => {
-					if (r.exists && !next.has(`${r.rootKey}:`)) {
+					if (r.exists && expandRoots && !next.has(`${r.rootKey}:`)) {
 						next.add(`${r.rootKey}:`);
 						changed = true;
 					}
@@ -663,6 +714,28 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	const sortReverse = p.sortReverse === true;
 	const compactFolders = p.compactFolders !== false;
 	const fileNesting = p.fileNesting;
+	/** 字典序偏好（文件比较器使用） */
+	const { lexicographic } = useExplorerSortLexicographic();
+	/** 有嵌套子项的目录 rel 集合（foldersNestsFiles 排序优先判定） */
+	const nestedDirRels = useMemo(() => {
+		void version;
+		const result = new Set<string>();
+		if (!model || !fileNesting?.enabled) {
+			return result;
+		}
+		/** 递归扫描已加载目录，标记含嵌套子项的目录 */
+		const walk = (node: ExplorerNode) => {
+			if (node.kind !== 'dir' || !node.children) {
+				return;
+			}
+			if (nestSiblings(node.children, fileNesting.patterns).some((entry) => entry.nested.length > 0)) {
+				result.add(node.rel);
+			}
+			node.children.forEach(walk);
+		};
+		model.getRoots().forEach(walk);
+		return result;
+	}, [model, version, fileNesting]);
 	const rows = useMemo(() => {
 		void version;
 		return model
@@ -672,9 +745,12 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 					sortReverse,
 					compactFolders,
 					fileNesting,
+					lexicographic,
+					hasNestsOf: (rel: string) => nestedDirRels.has(rel),
+					bypassNesting: p.bypassNesting === true,
 			  })
 			: [];
-	}, [model, expanded, version, sortOrder, sortReverse, compactFolders, fileNesting]);
+	}, [model, expanded, version, sortOrder, sortReverse, compactFolders, fileNesting, lexicographic, nestedDirRels, p.bypassNesting]);
 
 	/** 目录截断查询（透传模型） */
 	const isTruncated = useCallback(
@@ -686,6 +762,11 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		(rootKey: string, rel: string) => modelRef.current?.truncatedTotal(rootKey, rel) ?? 0,
 		[],
 	);
+	/** 目录子项名集合（外部拖入同名冲突预判；未加载返回空集） */
+	const childNamesOf = useCallback((rootKey: string, rel: string): ReadonlySet<string> => {
+		const node = modelRef.current?.getNode(rootKey, rel);
+		return new Set((node?.children ?? []).map((child) => child.name));
+	}, []);
 
 	return {
 		rows,
@@ -701,5 +782,7 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		inlineEdit,
 		isTruncated,
 		truncatedTotal,
+		rootErrorKeys,
+		childNamesOf,
 	};
 }

@@ -509,6 +509,7 @@ export enum NodeIPCServerUrl {
   ClipboardWriteFiles = '/clipboard/write/files',
   ClipboardWriteImage = '/clipboard/write/image',
   ClipboardReadFilePaths = '/clipboard/read/file-paths',
+  ClipboardWriteFilePaths = '/clipboard/write/file-paths',
 
   // ! OpenClaw 模块接口
   // info Gateway 管理

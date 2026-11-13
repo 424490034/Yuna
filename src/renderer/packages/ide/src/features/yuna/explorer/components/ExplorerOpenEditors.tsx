@@ -9,15 +9,19 @@ import styled from 'styled-components';
 import { useI18n } from '../../i18n';
 import type { EditorTab } from '../../components/editor/EditorTabBar';
 import {
+	buildOpenEditorsRows,
 	countDirtyTabs,
 	firstDirtyTabId,
-	openEditorsTabName,
+	isOpenEditorsReorderEnabled,
 	pickSavableTabs,
 	sortTabsForOpenEditors,
 	type OpenEditorsDropPosition,
+	type OpenEditorsGroup,
 } from '../openEditorsCore';
 import { nextOpenEditorsSortOrder, useOpenEditorsSortPrefs } from '../openEditorsPrefs';
+import type { OpenEditorsExternalDropPayload } from '../openEditorsDrag';
 import { useOpenEditorsDrag } from '../useOpenEditorsDrag';
+import { ExplorerOpenEditorsGroupHeader } from './ExplorerOpenEditorsGroupHeader';
 import { ExplorerOpenEditorsHeader } from './ExplorerOpenEditorsHeader';
 import { ExplorerOpenEditorsRow } from './ExplorerOpenEditorsRow';
 
@@ -34,13 +38,6 @@ const EmptyHint = styled.div`
 	font-size: var(--void-font-size-sm, 12px);
 	color: var(--void-fg-3);
 `;
-
-/** 取路径所在目录 */
-function dirNameOf(path: string): string {
-	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
-	segs.pop();
-	return segs.join('/');
-}
 
 /** 组件 props */
 export type ExplorerOpenEditorsProps = {
@@ -65,6 +62,23 @@ export type ExplorerOpenEditorsProps = {
 	 * 上层未提供时仅写来源标记 MIME，编辑器区识别到拖出但无路径可开。
 	 */
 	resolveTabAbsPath?: (tab: EditorTab) => string | null;
+	/**
+	 * 编辑器分组数据（缺省或仅一组时保持平铺；多组时按组渲染组头）。
+	 * tabIds 为组内标签 id，未归组的标签追加在末尾。
+	 */
+	groups?: readonly OpenEditorsGroup[];
+	/** 保存组（组头悬停动作；缺省不渲染） */
+	onSaveGroup?: (groupId: string) => void;
+	/** 关闭组（组头悬停动作；缺省不渲染） */
+	onCloseGroup?: (groupId: string) => void;
+	/** 固定预览态标签（行内固定按钮；缺省不渲染固定按钮） */
+	onUnpin?: (tabId: string) => void;
+	/** 外部文件拖入（缺省仅阻止默认，不开档） */
+	onDropExternal?: (payload: OpenEditorsExternalDropPayload) => void;
+	/** OS 文件绝对路径兜底解析（uri-list 缺失时用；缺省忽略文件项） */
+	resolveDroppedFilePath?: (file: File) => string | null;
+	/** 正在保存的组 id（组头保存按钮 loading；null=无） */
+	savingGroupId?: string | null;
 };
 
 /**
@@ -78,26 +92,35 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 	/** 排序模式偏好（模块级 store，跨实例共享） */
 	const { sortOrder, setSortOrder } = useOpenEditorsSortPrefs();
 	/** 解构回调（保持 useCallback 依赖数组精确） */
-	const { onClose, onCloseAll, onSaveAll, onReorder, saving, onActivate, resolveTabAbsPath } = p;
+	const {
+		onClose,
+		onCloseAll,
+		onSaveAll,
+		onReorder,
+		saving,
+		onActivate,
+		resolveTabAbsPath,
+		onUnpin,
+		onDropExternal,
+		onSaveGroup,
+		onCloseGroup,
+		resolveDroppedFilePath,
+		savingGroupId,
+	} = p;
 	/** 按当前排序模式排列的标签（重排仅编辑器顺序模式可用） */
 	const sortedTabs = useMemo(() => sortTabsForOpenEditors(p.tabs, sortOrder), [p.tabs, sortOrder]);
-	/** 是否允许行拖拽（其余排序模式下顺序由排序决定，禁用重排） */
-	const dragEnabled = sortOrder === 'editorOrder';
+	/** 是否允许内部拖拽重排（分组视图与非编辑器顺序模式均禁用） */
+	const reorderEnabled = isOpenEditorsReorderEnabled(sortOrder, p.groups);
 	/** tab id 序列（拖拽重排计算输入，按渲染顺序） */
 	const tabIdList = useMemo(() => sortedTabs.map((tab) => tab.id), [sortedTabs]);
 	/** 待保存标签集合（保存全部数据源 + 按钮启用判定） */
 	const savableTabs = useMemo(() => pickSavableTabs(p.tabs), [p.tabs]);
 	/** 未保存标签计数（分节头徽标数据源） */
 	const dirtyCount = useMemo(() => countDirtyTabs(p.tabs), [p.tabs]);
-	/** 标签行数据（名称/目录预计算，避免渲染期重复拆分） */
+	/** 渲染行数据（名称/目录预计算；分组视图含组头行） */
 	const rows = useMemo(
-		() =>
-			sortedTabs.map((tab) => ({
-				tab,
-				name: openEditorsTabName(tab),
-				dir: dirNameOf(tab.filePath),
-			})),
-		[sortedTabs],
+		() => buildOpenEditorsRows({ tabs: p.tabs, groups: p.groups, sortOrder }),
+		[p.tabs, p.groups, sortOrder],
 	);
 	/** 来源 tab 绝对路径解析（按 tab id 查记录后交上层换算） */
 	const resolveAbsPath = useCallback(
@@ -110,8 +133,15 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 		},
 		[resolveTabAbsPath, p.tabs],
 	);
-	/** 行拖拽编排（指示线状态 + 行级 drag 回调 + 拖出开档载荷） */
-	const drag = useOpenEditorsDrag({ tabIds: tabIdList, onReorder, enabled: dragEnabled, resolveAbsPath });
+	/** 行拖拽编排（内部重排门禁与拖出开档分离；指示线状态 + 行级 drag 回调） */
+	const drag = useOpenEditorsDrag({
+		tabIds: tabIdList,
+		onReorder,
+		reorderEnabled,
+		resolveAbsPath,
+		onDropExternal,
+		resolveDroppedFilePath,
+	});
 	/** 切换分节折叠 */
 	const toggleExpanded = useCallback(() => setExpanded((v) => !v), []);
 	/** 关闭全部：逐个走既有关闭链（dirty 项由关闭链弹确认） */
@@ -137,6 +167,18 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 	const handleRowClose = useCallback((tabId: string) => onClose(tabId), [onClose]);
 	/** 行激活回调（绑行数据，供 Row 组件 memo 复用） */
 	const handleRowActivate = useCallback((tabId: string) => onActivate(tabId), [onActivate]);
+	/** 组保存回调（缺省时不传，组头据此隐藏动作） */
+	const handleGroupSave = useCallback((groupId: string) => onSaveGroup?.(groupId), [onSaveGroup]);
+	/** 组关闭回调（缺省时不传，组头据此隐藏动作） */
+	const handleGroupClose = useCallback((groupId: string) => onCloseGroup?.(groupId), [onCloseGroup]);
+	/** 行固定回调（缺省时不传，行内不渲染固定按钮） */
+	const handleRowUnpin = useCallback((tabId: string) => onUnpin?.(tabId), [onUnpin]);
+	/** 组保存动作（仅上层提供回调时下发） */
+	const saveGroupAction = onSaveGroup ? handleGroupSave : undefined;
+	/** 组关闭动作（仅上层提供回调时下发） */
+	const closeGroupAction = onCloseGroup ? handleGroupClose : undefined;
+	/** 行固定动作（仅上层提供回调时下发） */
+	const unpinAction = onUnpin ? handleRowUnpin : undefined;
 	return (
 		<Section aria-label={t('explorer.openEditorsSection')}>
 			<ExplorerOpenEditorsHeader
@@ -155,17 +197,30 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 				rows.length === 0 ? (
 					<EmptyHint>{t('explorer.openEditorsEmpty')}</EmptyHint>
 				) : (
-					rows.map((row) => (
-						<ExplorerOpenEditorsRow
-							key={row.tab.id}
-							row={row}
-							active={row.tab.id === p.activeTabId}
-							dragEnabled={dragEnabled}
-							onClose={handleRowClose}
-							onActivate={handleRowActivate}
-							drag={drag}
-						/>
-					))
+					rows.map((row) =>
+						row.kind === 'group' ? (
+							<ExplorerOpenEditorsGroupHeader
+								key={`group:${row.groupId}`}
+								groupId={row.groupId}
+								label={row.label}
+								saving={savingGroupId === row.groupId}
+								onSaveGroup={saveGroupAction}
+								onCloseGroup={closeGroupAction}
+							/>
+						) : (
+							<ExplorerOpenEditorsRow
+								key={row.groupId ? `${row.groupId}:${row.tab.id}` : row.tab.id}
+								row={row}
+								groupId={row.groupId ?? undefined}
+								active={row.tab.id === p.activeTabId}
+								dragEnabled
+								onUnpin={unpinAction}
+								onClose={handleRowClose}
+								onActivate={handleRowActivate}
+								drag={drag}
+							/>
+						)
+					)
 				)
 			) : null}
 		</Section>

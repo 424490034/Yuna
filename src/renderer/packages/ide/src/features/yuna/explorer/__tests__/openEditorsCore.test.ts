@@ -12,6 +12,10 @@ import {
 	firstDirtyTabId,
 	sortTabsForOpenEditors,
 	openEditorsTabName,
+	openEditorsDirName,
+	buildOpenEditorsRows,
+	isOpenEditorsGroupedView,
+	isOpenEditorsReorderEnabled,
 } from '../openEditorsCore';
 import type { EditorTab } from '../../components/editor/EditorTabBar';
 
@@ -142,5 +146,108 @@ describe('sortTabsForOpenEditors', () => {
 			makeTab({ id: 't2', rootKey: 'main', filePath: 'z.ts' }),
 		];
 		expect(sortTabsForOpenEditors(tabs, 'fullPath').map((t) => t.id)).toEqual(['t2', 't1']);
+	});
+});
+
+describe('openEditorsDirName', () => {
+	it('取路径所在目录并归一反斜杠', () => {
+		expect(openEditorsDirName('src/a.ts')).toBe('src');
+		expect(openEditorsDirName('a\\b\\c.ts')).toBe('a/b');
+		expect(openEditorsDirName('c.ts')).toBe('');
+	});
+});
+
+describe('buildOpenEditorsRows', () => {
+	/** 分组视图测试用标签集 */
+	const tabs = [
+		makeTab({ id: 't1', filePath: 'a/b.ts' }),
+		makeTab({ id: 't2', filePath: 'a/a.ts' }),
+		makeTab({ id: 't3', filePath: 'c/d.ts' }),
+	];
+
+	it('无分组时按排序模式平铺且不含组头', () => {
+		const rows = buildOpenEditorsRows({ tabs, sortOrder: 'alphabetical' });
+		expect(rows.every((row) => row.kind === 'tab')).toBe(true);
+		expect(rows.map((row) => (row.kind === 'tab' ? row.tab.id : ''))).toEqual(['t2', 't1', 't3']);
+	});
+
+	it('仅一个分组时保持平铺', () => {
+		const rows = buildOpenEditorsRows({
+			tabs,
+			groups: [{ groupId: 'g1', label: 'G1', tabIds: ['t3', 't2', 't1'] }],
+			sortOrder: 'editorOrder',
+		});
+		expect(rows.map((row) => row.kind)).toEqual(['tab', 'tab', 'tab']);
+	});
+
+	it('多分组时按组顺序输出组头与组内标签（组内按排序模式）', () => {
+		const rows = buildOpenEditorsRows({
+			tabs,
+			groups: [
+				{ groupId: 'g2', label: 'G2', tabIds: ['t3'] },
+				{ groupId: 'g1', label: 'G1', tabIds: ['t1', 't2'] },
+			],
+			sortOrder: 'alphabetical',
+		});
+		expect(rows.map((row) => row.kind)).toEqual(['group', 'tab', 'group', 'tab', 'tab']);
+		expect(rows[0]).toMatchObject({ kind: 'group', groupId: 'g2', label: 'G2' });
+		expect(rows[1]).toMatchObject({ kind: 'tab', groupId: 'g2', tab: { id: 't3' } });
+		expect(rows[2]).toMatchObject({ kind: 'group', groupId: 'g1' });
+		// 组内 alphabetical：a.ts 在 b.ts 前
+		expect(rows.slice(3).map((row) => (row.kind === 'tab' ? row.tab.id : ''))).toEqual(['t2', 't1']);
+	});
+
+	it('同一标签只渲染一次，未归组标签追加在末尾', () => {
+		const rows = buildOpenEditorsRows({
+			tabs,
+			groups: [
+				{ groupId: 'g1', label: 'G1', tabIds: ['t1', 't2'] },
+				{ groupId: 'g2', label: 'G2', tabIds: ['t1', 't3'] },
+			],
+			sortOrder: 'editorOrder',
+		});
+		const tabRows = rows.filter((row) => row.kind === 'tab');
+		expect(tabRows.length).toBe(3);
+		expect(tabRows[0]).toMatchObject({ groupId: 'g1', tab: { id: 't1' } });
+		expect(tabRows[1]).toMatchObject({ groupId: 'g1', tab: { id: 't2' } });
+		// t3 归入 g2；重复的 t1 不再出现
+		expect(tabRows[2]).toMatchObject({ groupId: 'g2', tab: { id: 't3' } });
+	});
+
+	it('未归组标签无组头且追加在分组之后', () => {
+		const rows = buildOpenEditorsRows({
+			tabs,
+			groups: [
+				{ groupId: 'g1', label: 'G1', tabIds: ['t1'] },
+				{ groupId: 'g2', label: 'G2', tabIds: ['t2'] },
+			],
+			sortOrder: 'editorOrder',
+		});
+		const last = rows[rows.length - 1];
+		expect(last).toMatchObject({ kind: 'tab', groupId: null, tab: { id: 't3' } });
+	});
+});
+
+describe('isOpenEditorsGroupedView / isOpenEditorsReorderEnabled', () => {
+	const twoGroups = [
+		{ groupId: 'g1', label: 'G1', tabIds: ['t1'] },
+		{ groupId: 'g2', label: 'G2', tabIds: ['t2'] },
+	];
+
+	it('至少两个分组才进入分组视图', () => {
+		expect(isOpenEditorsGroupedView(undefined)).toBe(false);
+		expect(isOpenEditorsGroupedView([])).toBe(false);
+		expect(isOpenEditorsGroupedView([twoGroups[0]])).toBe(false);
+		expect(isOpenEditorsGroupedView(twoGroups)).toBe(true);
+	});
+
+	it('重排门禁矩阵：仅编辑器顺序 + 非分组视图启用', () => {
+		expect(isOpenEditorsReorderEnabled('editorOrder')).toBe(true);
+		expect(isOpenEditorsReorderEnabled('editorOrder', [twoGroups[0]])).toBe(true);
+		expect(isOpenEditorsReorderEnabled('editorOrder', twoGroups)).toBe(false);
+		expect(isOpenEditorsReorderEnabled('alphabetical')).toBe(false);
+		expect(isOpenEditorsReorderEnabled('fullPath')).toBe(false);
+		expect(isOpenEditorsReorderEnabled('alphabetical', twoGroups)).toBe(false);
+		expect(isOpenEditorsReorderEnabled('fullPath', twoGroups)).toBe(false);
 	});
 });

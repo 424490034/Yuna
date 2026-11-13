@@ -64,6 +64,7 @@ export function createExplorerUndoBatchRecorder(
 			kind: 'move',
 			rootKey,
 			label,
+			itemCount: pairs.length,
 			undo: async () => {
 				/** 已成功移回的路径对 */
 				const restoredPairs: ExplorerUndoRemapPair[] = [];
@@ -121,6 +122,7 @@ export function createExplorerUndoBatchRecorder(
 			kind: 'copy',
 			rootKey,
 			label,
+			itemCount: pairs.length,
 			undo: async () => {
 				if (!(await fs.removeMany(pairs.map((pair) => pair.newRel)))) {
 					reporter.undoError();
@@ -165,6 +167,7 @@ export function createExplorerUndoBatchRecorder(
 			kind: 'import',
 			rootKey,
 			label,
+			itemCount: rels.length,
 			undo: async () => {
 				if (!(await fs.removeMany(rels))) {
 					reporter.undoError();

@@ -70,28 +70,43 @@ export type ExplorerKeyAction =
 	| { type: 'expand-or-descend' }
 	| { type: 'collapse-or-ascend' }
 	| { type: 'open' }
+	| { type: 'preview-open' }
+	| { type: 'toggle-select' }
+	| { type: 'select-all' }
+	| { type: 'page-move'; direction: -1 | 1 }
 	| { type: 'begin-rename' }
 	| { type: 'begin-delete' }
 	| { type: 'escape' }
+	| { type: 'find' }
 	| { type: 'clipboard'; op: 'copy' | 'cut' | 'paste' }
 	| { type: 'undo' }
 	| { type: 'redo' }
 	| { type: 'none' };
 
 /** 键盘事件输入（key + 修饰键） */
-export type KeyEventInput = { key: string; ctrl: boolean; shift?: boolean };
+export type KeyEventInput = { key: string; ctrl: boolean; shift?: boolean; alt?: boolean };
 
 /**
  * 键盘语义分发表（B4.1-B4.9）：↑↓ 焦点移动、→ 展开/下钻、← 折叠/上移、
- * Enter 打开、F2 重命名、Delete 删除、Escape 取消、ctrl+C/X/V 剪贴板、
- * ctrl+Z 撤销、ctrl+shift+Z / ctrl+Y 重做；其余 none。
+ * Enter 打开、Space 预览打开、F2 重命名、Delete 删除、Escape 取消、ctrl+A 全选、
+ * ctrl+shift+Enter 切换多选、PageUp/PageDown 翻页、F3 与 ctrl+alt+F 查找、
+ * ctrl+C/X/V 剪贴板、ctrl+Z 撤销、ctrl+shift+Z / ctrl+Y 重做；其余 none。
  * @param key 键名（KeyboardEvent.key）
  * @param mods 修饰键状态
  */
-export function dispatchKey(key: string, mods: { ctrl: boolean; shift?: boolean }): ExplorerKeyAction {
+export function dispatchKey(key: string, mods: { ctrl: boolean; shift?: boolean; alt?: boolean }): ExplorerKeyAction {
 	if (mods.ctrl) {
-		// ctrl 组合：剪贴板三键 + 撤销/重做（大小写兼容 CapsLock 场景）
+		// ctrl 组合：全选 / 切换多选 / 查找 / 剪贴板三键 / 撤销重做（大小写兼容 CapsLock 场景）
 		const lower = key.toLowerCase();
+		if (key === 'Enter') {
+			return mods.shift ? { type: 'toggle-select' } : { type: 'none' };
+		}
+		if (lower === 'a') {
+			return { type: 'select-all' };
+		}
+		if (lower === 'f' && mods.alt) {
+			return { type: 'find' };
+		}
 		if (lower === 'c') {
 			return { type: 'clipboard', op: 'copy' };
 		}
@@ -122,13 +137,19 @@ export function dispatchKey(key: string, mods: { ctrl: boolean; shift?: boolean 
 			return { type: 'focus-first' };
 		case 'End':
 			return { type: 'focus-last' };
+		case 'PageUp':
+			return { type: 'page-move', direction: -1 };
+		case 'PageDown':
+			return { type: 'page-move', direction: 1 };
 		case ' ':
 		case 'Spacebar':
-			return { type: 'open' };
+			return { type: 'preview-open' };
 		case 'Enter':
 			return { type: 'open' };
 		case 'F2':
 			return { type: 'begin-rename' };
+		case 'F3':
+			return { type: 'find' };
 		case 'Delete':
 			return { type: 'begin-delete' };
 		case 'Escape':

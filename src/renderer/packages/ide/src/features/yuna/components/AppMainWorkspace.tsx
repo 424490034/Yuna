@@ -241,7 +241,11 @@ import {
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
 import { saveTabs } from '../explorer/utils/saveTabs';
-import { reorderIndexForDrop } from '../explorer/openEditorsCore';
+import { reorderIndexForDrop, pickSavableTabs, type OpenEditorsGroup } from '../explorer/openEditorsCore';
+import type { OpenEditorsExternalDropPayload } from '../explorer/openEditorsDrag';
+import { clearCompareSelection, useCompareSelection } from '../explorer/compareSelection';
+import type { EditorPartLayout } from './editor/grid/applyLayout';
+import { setExplorerQuickCommands, type ExplorerQuickCommand } from './common/explorerQuickCommands';
 import {
   EXTERNAL_ROOT_KEY,
   GIT_ERROR_ROOT_KEY,
@@ -332,8 +336,9 @@ import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
-import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
-import { resolveExplorerRevealTarget } from '../explorer/explorerRevealTarget';
+import type { ExplorerClipboardState, ExplorerFindScope, WorkspaceExplorerHandle } from '../explorer/types';
+import { resolveExplorerRevealTarget, type ExplorerRevealTarget } from '../explorer/explorerRevealTarget';
+import { isRowReadonlyByGlobs } from '../explorer/explorerRowPolicy';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -2551,6 +2556,18 @@ function AppMainWorkspaceInner() {
       }),
     [editorSettings?.explorerAutoReveal, editorSettings?.explorerAutoRevealExclude, openTabs, activeTabId, folders],
   );
+  // info 命令触发的强制定位请求（autoReveal 关闭时也能在资源管理器中显示活动文件；短时消费后清除）
+  const [explorerRevealRequest, setExplorerRevealRequest] = useState<ExplorerRevealTarget | null>(null);
+  /** 下发给侧栏的定位目标：强制请求优先于自动联动 */
+  const effectiveExplorerRevealTarget = explorerRevealRequest ?? editorSidebarRevealTarget;
+  // info 强制定位请求消费后自动清除，避免长期覆盖自动联动目标
+  useEffect(() => {
+    if (!explorerRevealRequest) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setExplorerRevealRequest(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [explorerRevealRequest]);
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
     () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
@@ -4755,6 +4772,10 @@ function AppMainWorkspaceInner() {
   const saveAllInProgressRef = useRef(false);
   // 批量保存进行中状态（Open Editors「保存全部」按钮 loading）
   const [saveAllInProgress, setSaveAllInProgress] = useState(false);
+  /** 正在保存的 Open Editors 分组 id（组头保存按钮 loading） */
+  const [savingOpenEditorGroupId, setSavingOpenEditorGroupId] = useState<string | null>(null);
+  /** 组保存防重入标记 */
+  const savingOpenEditorGroupRef = useRef(false);
 
   /** 工作区切换/关闭时清理旧工作区编辑器状态（旧布局已由落盘 effect 在清理前保存） */
   const resetEditorWorkspaceState = useCallback(() => {
@@ -5852,6 +5873,12 @@ function AppMainWorkspaceInner() {
     refreshGit,
     // info 重名增量命名策略随设置实时生效（粘贴/导入链路消费）
     incrementalNaming: editorSettings?.explorerIncrementalNaming,
+    // info 复制路径分隔符按设置实时生效（auto 跟随平台）
+    copyPathSeparator: editorSettings?.explorerCopyPathSeparator,
+    copyRelativePathSeparator: editorSettings?.explorerCopyRelativePathSeparator,
+    // info 只读 glob 写入门禁（files.readonlyInclude / files.readonlyExclude）
+    readonlyInclude: editorSettings?.filesReadonlyInclude,
+    readonlyExclude: editorSettings?.filesReadonlyExclude,
   });
 
   /** 参考树动作集工厂依赖包（EditorLeftSidebar 参考项渲染处按 rootKey 调纯工厂构造，操作项与主树一致） */
@@ -5897,6 +5924,12 @@ function AppMainWorkspaceInner() {
       refreshGit,
       // info 参考树与主树共用同一增量命名策略
       incrementalNaming: editorSettings?.explorerIncrementalNaming,
+      // info 参考树复制路径分隔符与主树同一设置
+      copyPathSeparator: editorSettings?.explorerCopyPathSeparator,
+      copyRelativePathSeparator: editorSettings?.explorerCopyRelativePathSeparator,
+      // info 参考树只读 glob 门禁与主树同一设置
+      readonlyInclude: editorSettings?.filesReadonlyInclude,
+      readonlyExclude: editorSettings?.filesReadonlyExclude,
     }),
     [
       shell, workspace, t, flashComposerAttachErr, flashComposerInfo, folders, openFileInTab, setOpenTabs, activeTabId,
@@ -5908,6 +5941,12 @@ function AppMainWorkspaceInner() {
       setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
       // info 增量命名策略透传给参考树动作集（与主树同一策略）
       editorSettings?.explorerIncrementalNaming,
+      // info 复制路径分隔符设置透传给参考树动作集
+      editorSettings?.explorerCopyPathSeparator,
+      editorSettings?.explorerCopyRelativePathSeparator,
+      // info 只读 glob 设置透传给参考树动作集
+      editorSettings?.filesReadonlyInclude,
+      editorSettings?.filesReadonlyExclude,
       // info 两个计时 ref 在 useMemo 内被读取：ref 身份稳定，补入依赖不改变 memo 缓存行为
       streamStartedAtRef, firstTokenAtRef,
     ],
@@ -9483,6 +9522,256 @@ function AppMainWorkspaceInner() {
   );
 
 
+  /** 资源管理器树命令句柄（标题按钮与命令面板共用；由侧栏挂载） */
+  const explorerTreeRef = useRef<WorkspaceExplorerHandle>(null);
+  /** 比较基线（「与选中项比较」命令可用性数据源） */
+  const compareSelection = useCompareSelection();
+
+  /** 多分组数据（仅多组时启用分组视图；单组保持平铺） */
+  const openEditorGroups = useMemo<readonly OpenEditorsGroup[] | undefined>(() => {
+    const groups = editorGroupsApi.groups;
+    if (groups.length <= 1) {
+      return undefined;
+    }
+    return groups.map((group, index) => ({
+      groupId: group.id,
+      label: t('explorer.openEditorsGroupLabel', { n: String(index + 1) }),
+      tabIds: group.tabIds,
+    }));
+  }, [editorGroupsApi.groups, t]);
+
+  /** 保存分组：组内待保存标签逐个落盘（复用保存全部通道；保存期间组头按钮 loading） */
+  const onSaveOpenEditorGroup = useCallback(
+    (groupId: string) => {
+      if (savingOpenEditorGroupRef.current) {
+        return;
+      }
+      const group = editorGroupsApi.getGroup(groupId);
+      if (!group) {
+        return;
+      }
+      const savable = pickSavableTabs(openTabs.filter((tab) => group.tabIds.includes(tab.id)));
+      if (savable.length === 0) {
+        return;
+      }
+      savingOpenEditorGroupRef.current = true;
+      setSavingOpenEditorGroupId(groupId);
+      void onSaveAllOpenEditors(savable).finally(() => {
+        savingOpenEditorGroupRef.current = false;
+        setSavingOpenEditorGroupId(null);
+      });
+    },
+    [editorGroupsApi, openTabs, onSaveAllOpenEditors],
+  );
+
+  /** 关闭分组：组内标签逐个走关闭链（脏项由关闭链弹确认） */
+  const onCloseOpenEditorGroup = useCallback(
+    (groupId: string) => {
+      const group = editorGroupsApi.getGroup(groupId);
+      if (!group) {
+        return;
+      }
+      closeTabsInGroupViaCloseChain(groupId, group.tabIds);
+    },
+    [editorGroupsApi, closeTabsInGroupViaCloseChain],
+  );
+
+  /** 固定预览标签（清除预览态，后续打开不再替换该标签） */
+  const onUnpinOpenEditor = useCallback(
+    (tabId: string) => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
+      if (group) {
+        editorGroupsApi.keepEditor(group.id, tabId);
+      }
+    },
+    [editorGroupsApi],
+  );
+
+  /** 外部文件拖入 Open Editors：落点为组中心（缺省活动组） */
+  const onDropOpenEditorsExternal = useCallback(
+    (payload: OpenEditorsExternalDropPayload) => {
+      if (!payload.uris || payload.uris.length === 0) {
+        return;
+      }
+      handleEditorDropExplorerDragOut(payload.groupId ?? editorGroupsApi.activeGroupId, 'center', payload.uris);
+    },
+    [handleEditorDropExplorerDragOut, editorGroupsApi],
+  );
+
+  /**
+   * 资源管理器导入目标只读判定（系统剪贴板导入门禁）：
+   * 参考根不可编辑时整体只读；其余按 files.readonlyInclude/readonlyExclude 判定。
+   */
+  const isExplorerReadonlyRel = useCallback(
+    (rootKey: string, rel: string) => {
+      if (rootKey !== MAIN_ROOT_KEY && mergedAgentCustomization.referencesEditable === false) {
+        return true;
+      }
+      if (rel === '') {
+        return false;
+      }
+      return isRowReadonlyByGlobs(
+        { node: { rel, kind: 'dir', rootKey } },
+        editorSettings?.filesReadonlyInclude ?? [],
+        editorSettings?.filesReadonlyExclude ?? [],
+      );
+    },
+    [mergedAgentCustomization.referencesEditable, editorSettings?.filesReadonlyInclude, editorSettings?.filesReadonlyExclude],
+  );
+
+  /** 删除确认「不再询问」：写回关闭 explorer.confirmDelete */
+  const onDontAskExplorerDelete = useCallback(() => {
+    onChangeEditorSettings({ ...editorSettings, explorerConfirmDelete: false });
+  }, [onChangeEditorSettings, editorSettings]);
+
+  /** Enter 打开文件后聚焦活动组编辑器（无组实例时回退全局编辑器引用） */
+  const focusEditorAfterOpen = useCallback(() => {
+    const editor = groupMonacoEditorsRef.current.get(editorGroupsApi.activeGroupId) ?? monacoEditorRef.current;
+    editor?.focus();
+  }, [editorGroupsApi, monacoEditorRef]);
+
+  /** 切换编辑器组布局：多组归并为单组，单组扩为双列（复用预设布局应用通道） */
+  const onToggleEditorGroupLayout = useCallback(() => {
+    const single: EditorPartLayout = { orientation: 'horizontal', groups: [{}] };
+    const twoColumns: EditorPartLayout = { orientation: 'horizontal', groups: [{}, {}] };
+    editorGroupsApi.applyGridLayout(editorGroupsApi.groups.length > 1 ? single : twoColumns);
+  }, [editorGroupsApi]);
+
+  /** 按活动标签归属根取动作集（参考根现场构造；主根共用已建动作集） */
+  const actionsForActiveTab = useCallback(
+    (tab: EditorTab | undefined) => {
+      if (!tab) {
+        return null;
+      }
+      return tab.rootKey && tab.rootKey !== MAIN_ROOT_KEY
+        ? buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: tab.rootKey })
+        : workspaceExplorerActions;
+    },
+    [referenceActionDeps, workspaceExplorerActions],
+  );
+
+  /** 命令面板资源管理器命令（无工作区时为空清单=整体隐藏） */
+  const explorerQuickCommands = useMemo<readonly ExplorerQuickCommand[]>(() => {
+    if (!workspace) {
+      return [];
+    }
+    const activeTab = openTabs.find((tab) => tab.id === activeTabId);
+    const activeRel = activeTab?.filePath?.trim().replace(/\\/g, '/') ?? '';
+    const activeRootKey = activeTab?.rootKey ?? MAIN_ROOT_KEY;
+    const activeActions = actionsForActiveTab(activeTab);
+    // info 显示活动文件：不受 autoReveal 设置限制（命令即显式请求）
+    const revealTarget = resolveExplorerRevealTarget({
+      autoReveal: 'on',
+      autoRevealExclude: editorSettings?.explorerAutoRevealExclude,
+      activeTab,
+      folders,
+    });
+    // info 比较命令仅在存在同根异文件基线时可用
+    const compareReady =
+      compareSelection != null &&
+      activeRel !== '' &&
+      compareSelection.rootKey === activeRootKey &&
+      compareSelection.relPath !== activeRel;
+    const canCopy = activeRel !== '' && activeActions != null && activeTab?.virtualContent == null;
+    return [
+      {
+        id: 'explorer.newFile',
+        label: t('explorer.command.newFile'),
+        enabled: true,
+        run: () => explorerTreeRef.current?.beginCreate('file'),
+      },
+      {
+        id: 'explorer.newFolder',
+        label: t('explorer.command.newFolder'),
+        enabled: true,
+        run: () => explorerTreeRef.current?.beginCreate('dir'),
+      },
+      {
+        id: 'explorer.refresh',
+        label: t('explorer.command.refresh'),
+        enabled: true,
+        run: () => {
+          void refreshGit();
+          explorerTreeRef.current?.refresh();
+        },
+      },
+      {
+        id: 'explorer.collapseAll',
+        label: t('explorer.command.collapseAll'),
+        enabled: true,
+        run: () => explorerTreeRef.current?.collapseAll(),
+      },
+      {
+        id: 'explorer.revealActiveFile',
+        label: t('explorer.command.revealActiveFile'),
+        enabled: revealTarget != null,
+        run: () => {
+          if (!revealTarget) {
+            return;
+          }
+          setLayoutMode('editor');
+          setLeftSidebarOpen(true);
+          setEditorLeftSidebarView('explorer');
+          setExplorerRevealRequest(revealTarget);
+        },
+      },
+      {
+        id: 'explorer.copyActivePath',
+        label: t('explorer.command.copyActivePath'),
+        enabled: canCopy,
+        run: () => {
+          if (canCopy) {
+            activeActions?.copyAbsolutePath(activeRel);
+          }
+        },
+      },
+      {
+        id: 'explorer.copyActiveRelativePath',
+        label: t('explorer.command.copyActiveRelativePath'),
+        enabled: canCopy,
+        run: () => {
+          if (canCopy) {
+            activeActions?.copyRelativePath(activeRel);
+          }
+        },
+      },
+      {
+        id: 'explorer.compareWithSelected',
+        label: t('explorer.command.compareWithSelected'),
+        enabled: compareReady,
+        run: () => {
+          if (!compareReady || !compareSelection) {
+            return;
+          }
+          void activeActions?.compareFiles(
+            { relPath: compareSelection.relPath, rootKey: compareSelection.rootKey },
+            { relPath: activeRel, rootKey: activeRootKey },
+          );
+          clearCompareSelection();
+        },
+      },
+    ];
+  }, [
+    workspace,
+    openTabs,
+    activeTabId,
+    actionsForActiveTab,
+    editorSettings?.explorerAutoRevealExclude,
+    folders,
+    compareSelection,
+    t,
+    refreshGit,
+    setLayoutMode,
+    setLeftSidebarOpen,
+    setEditorLeftSidebarView,
+  ]);
+
+  // info 命令清单写入外部 store（命令面板订阅；卸载时清空）
+  useEffect(() => {
+    setExplorerQuickCommands(explorerQuickCommands);
+    return () => setExplorerQuickCommands([]);
+  }, [explorerQuickCommands]);
+
   const editorLeftSidebarProps = useMemo(
     () => ({
       shell,
@@ -9492,7 +9781,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarRevealTarget,
+      editorSidebarRevealTarget: effectiveExplorerRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -9537,6 +9826,22 @@ function AppMainWorkspaceInner() {
       onSaveAllOpenEditors,
       savingOpenEditors: saveAllInProgress || saveInProgress,
       onReorderOpenEditors,
+      // info 分组视图与组级动作（多组时 Open Editors 按组渲染）
+      openEditorGroups,
+      onSaveOpenEditorGroup,
+      savingGroupId: savingOpenEditorGroupId,
+      onCloseOpenEditorGroup,
+      onUnpinOpenEditor,
+      onDropOpenEditorsExternal,
+      // info 系统剪贴板导入目标只读门禁（参考根不可编辑 + 只读 glob）
+      isReadonlyRel: isExplorerReadonlyRel,
+      // info 标题区命令：新建未命名文件与组布局切换
+      onNewUntitledFile: fileMenuNewFile,
+      onToggleEditorGroupLayout,
+      // info 资源管理器树句柄与行策略回调
+      explorerTreeRef,
+      onDontAskExplorerDelete,
+      focusEditor: focusEditorAfterOpen,
     }),
     [
       shell,
@@ -9546,7 +9851,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarRevealTarget,
+      effectiveExplorerRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -9587,6 +9892,17 @@ function AppMainWorkspaceInner() {
       saveInProgress,
       saveAllInProgress,
       onReorderOpenEditors,
+      openEditorGroups,
+      onSaveOpenEditorGroup,
+      savingOpenEditorGroupId,
+      onCloseOpenEditorGroup,
+      onUnpinOpenEditor,
+      onDropOpenEditorsExternal,
+      isExplorerReadonlyRel,
+      onToggleEditorGroupLayout,
+      explorerTreeRef,
+      onDontAskExplorerDelete,
+      focusEditorAfterOpen,
     ],
   );
 

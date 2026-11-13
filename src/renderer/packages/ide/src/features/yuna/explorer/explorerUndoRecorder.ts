@@ -50,6 +50,7 @@ export function createExplorerUndoRecorder(deps: ExplorerUndoRecorderDeps): Expl
 			kind: 'create',
 			rootKey,
 			label,
+			itemCount: 1,
 			undo: async () => {
 				if (!(await fs.removeMany([createdRel]))) {
 					reporter.undoError();
@@ -82,6 +83,7 @@ export function createExplorerUndoRecorder(deps: ExplorerUndoRecorderDeps): Expl
 			kind: 'rename',
 			rootKey,
 			label,
+			itemCount: 1,
 			undo: async () => {
 				const restored = await fs.renameEntry(newRel, oldName);
 				if (restored == null) {

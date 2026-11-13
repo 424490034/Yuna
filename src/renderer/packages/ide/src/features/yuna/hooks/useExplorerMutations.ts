@@ -10,8 +10,16 @@ import {
 } from '../utils/workspaceFolders';
 import type { EditorInlineDiffState } from './useEditorTabs';
 import type { TFunction } from '../i18n';
-import type { ExplorerClipboardItem, ExplorerPasteResult } from '../explorer/types';
+import type {
+	ExplorerClipboardItem,
+	ExplorerImportOptions,
+	ExplorerPasteResult,
+} from '../explorer/types';
+import { isReadonlyByGlobs, type ExplorerReadonlyGlobs } from '../explorer/explorerReadonly';
 import { createExplorerUndoRecorder } from '../explorer/explorerUndoRecorder';
+import { translateFsError } from '../explorer/fsErrorText';
+import { readOverwriteNames } from '../explorer/importOverwrite';
+import type { ExplorerDeleteBatchResult } from '../explorer/deleteDetails';
 import {
 	resolveIncrementalName,
 	type IncrementalNamingMode,
@@ -32,6 +40,8 @@ export type CreateExplorerMutationsParams = {
 	notifyInfo: (msg: string) => void;
 	/** 重名增量命名策略（缺省 simple；禁用时重名直接报冲突） */
 	incrementalNaming?: IncrementalNamingMode;
+	/** 只读 glob 配置（files.readonlyInclude/readonlyExclude；写操作前门禁） */
+	readonlyGlobs?: ExplorerReadonlyGlobs;
 
 	// editor tabs 同步
 	setOpenTabs: Dispatch<SetStateAction<EditorTab[]>>;
@@ -54,6 +64,7 @@ const IMPORT_SKIPPED_REASON_KEYS: Record<string, string> = {
 	'path-not-found': 'explorer.skippedReason.path-not-found',
 	'invalid-copy-target': 'explorer.skippedReason.invalid-copy-target',
 	'invalid-entry-name': 'explorer.skippedReason.invalid-entry-name',
+	'same-path': 'explorer.skippedReason.same-path',
 };
 
 /** 汇总导入跳过原因（按原因计数并本地化，未知原因归入通用项） */
@@ -78,7 +89,7 @@ function childRelOf(destDirRel: string, name: string): string {
 export type ExplorerMutations = {
 	createEntry: (parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
 	/** 导入仓外（操作系统）条目到目标目录：复制语义，重名自动增量命名；部分成功也返回 true */
-	importEntries: (destDirRel: string, absPaths: string[]) => Promise<boolean>;
+	importEntries: (destDirRel: string, absPaths: string[], options?: ExplorerImportOptions) => Promise<boolean>;
 	/** 仓内拖拽移动条目到目标目录：剪切粘贴语义（重名自动增量命名 + 打开标签路径同步） */
 	moveEntries: (destDirRel: string, items: ExplorerClipboardItem[]) => Promise<boolean>;
 	rename: (rel: string, isDir: boolean, nextName: string) => Promise<boolean>;
@@ -90,9 +101,15 @@ export type ExplorerMutations = {
 		nameOverrides: Record<string, string>
 	) => Promise<ExplorerPasteResult>;
 	trashEntries: (rels: string[]) => Promise<boolean>;
+	/** 移到回收站并返回逐项结果（降级永久删除时只重试失败项用） */
+	trashEntriesDetailed: (rels: string[]) => Promise<ExplorerDeleteBatchResult>;
 	deletePermanentEntries: (rels: string[]) => Promise<boolean>;
+	/** 永久删除并返回逐项结果 */
+	deletePermanentDetailed: (rels: string[]) => Promise<ExplorerDeleteBatchResult>;
 	/** 相对路径 → 本根绝对路径 */
 	joinAbs: (rel: string) => string;
+	/** 相对路径只读判定（文件/目录；供原生粘贴等入口在发起写请求前复用） */
+	isReadonlyRel: (rel: string, isDirectory?: boolean) => boolean;
 };
 
 /** 路径归一化（反斜杠 → 正斜杠） */
@@ -124,9 +141,13 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		setEditorValue,
 		setEditorInlineDiffByPath,
 		refreshGit,
+		readonlyGlobs,
 	} = params;
 	const effectiveRootKey = rootKey && rootKey !== MAIN_ROOT_KEY ? rootKey : MAIN_ROOT_KEY;
 	const isMain = effectiveRootKey === MAIN_ROOT_KEY;
+	/** 只读门禁判定（未配置只读 glob 时一律放行） */
+	const isReadonlyRel = (rel: string, isDirectory = false): boolean =>
+		readonlyGlobs ? isReadonlyByGlobs(rel, isDirectory, readonlyGlobs) : false;
 
 	/** 本根目录绝对路径（join 相对路径用） */
 	const joinAbs = (rel: string): string => {
@@ -286,12 +307,17 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 	/** 创建条目（文件/文件夹；支持多级路径） */
 	const createEntry = async (parentRel: string, name: string, kind: 'file' | 'dir'): Promise<boolean> => {
 		const full = parentRel ? `${parentRel}/${name}` : name;
+		// info 只读门禁：目标目录或新建条目命中只读规则时拒绝下发
+		if (isReadonlyRel(full, kind === 'dir') || (parentRel !== '' && isReadonlyRel(parentRel, true))) {
+			notifyError(t('explorer.errTargetReadonly'));
+			return false;
+		}
 		const r = (await shell.invoke('fs:createEntry', full, kind, rootOptions)) as {
 			ok?: boolean;
 			error?: string;
 		};
 		if (!r?.ok) {
-			notifyError(r?.error ?? t('explorer.errCreate'));
+			notifyError(translateFsError(t, r?.error, 'explorer.errCreate', 'generic'));
 			return false;
 		}
 		// info 成功后记录逆动作（撤销=删除新条目，重做=按原路径重建）
@@ -306,13 +332,18 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		if (next === '') {
 			return false;
 		}
+		// info 只读门禁：条目本身命中只读规则时拒绝重命名
+		if (isReadonlyRel(rel, isDir)) {
+			notifyError(t('explorer.errTargetReadonly'));
+			return false;
+		}
 		const r = (await shell.invoke('fs:renameEntry', rel, next, rootOptions)) as {
 			ok?: boolean;
 			newRel?: string;
 			error?: string;
 		};
 		if (!r?.ok) {
-			notifyError(r?.error ?? t('explorer.errRename'));
+			notifyError(translateFsError(t, r?.error, 'explorer.errRename', 'generic'));
 			return false;
 		}
 		applyRemap([{ rel, newRel: r.newRel ?? rel, isDir }]);
@@ -336,6 +367,14 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		items: ExplorerClipboardItem[],
 		nameOverrides: Record<string, string>
 	): Promise<ExplorerPasteResult> => {
+		// info 只读门禁：目标目录命中只读规则时拒绝粘贴
+		if (isReadonlyRel(destDirRel, true)) {
+			return { ok: false, moved: [], copied: [], failed: items.map((item) => item.rel), errorCode: 'path-readonly' };
+		}
+		// info 剪切会移除源条目：源侧只读必须拦截；复制只读取源内容，允许放行
+		if (mode === 'cut' && items.some((item) => isReadonlyRel(item.rel, item.isDir))) {
+			return { ok: false, moved: [], copied: [], failed: items.map((item) => item.rel), errorCode: 'source-readonly' };
+		}
 		// info 目标目录已有条目名集合（重名增量命名基准）
 		const destList = (await shell.invoke('fs:listDir', destDirRel, rootOptions)) as {
 			ok?: boolean;
@@ -346,6 +385,8 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		const copiedPairs: Array<{ rel: string; newRel: string; isDir: boolean }> = [];
 		/** 未完成的源相对路径（单条失败 + 其后未处理条目） */
 		const failed: string[] = [];
+		/** 首个失败原因（调用方统一映射文案） */
+		let errorCode: string | undefined;
 		/** 批量结果：冲突或单条失败即停止，但已完成的剪切条目仍同步标签 */
 		let ok = true;
 		for (let index = 0; index < items.length; index++) {
@@ -361,7 +402,7 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 			if (!r?.ok && r?.error === 'destination exists') {
 				const resolved = nextAvailableName(nextName, taken);
 				if (resolved == null) {
-					notifyError(t('explorer.errNameConflict'));
+					errorCode = 'name-conflict';
 					ok = false;
 				} else {
 					nextName = resolved;
@@ -373,7 +414,7 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 				}
 			}
 			if (ok && !r?.ok) {
-				notifyError(r?.error ?? t(mode === 'copy' ? 'explorer.errPaste' : 'explorer.errMove'));
+				errorCode = r?.error ?? 'unknown';
 				ok = false;
 			}
 			if (!ok) {
@@ -408,6 +449,7 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 			moved: movedPairs.map((pair) => pair.newRel),
 			copied: copiedPairs.map((pair) => pair.newRel),
 			failed,
+			...(errorCode ? { errorCode } : {}),
 		};
 	};
 
@@ -415,25 +457,36 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 	 * 导入仓外（操作系统拖入）条目到目标目录：一律复制，重名由主进程按增量命名避让。
 	 * 逐项独立成败：全部失败按失败反馈，部分成功按计数反馈，不清空用户操作意图。
 	 */
-	const importEntries = async (destDirRel: string, absPaths: string[]): Promise<boolean> => {
+	const importEntries = async (
+		destDirRel: string,
+		absPaths: string[],
+		options?: ExplorerImportOptions
+	): Promise<boolean> => {
 		// info 空源不发起请求（主进程会以 invalid-import-payload 拒绝，属调用侧错误）
 		if (absPaths.length === 0) {
 			return false;
 		}
+		// info 只读门禁：目标目录命中只读规则时拒绝导入
+		if (isReadonlyRel(destDirRel, true)) {
+			notifyError(t('explorer.errTargetReadonly'));
+			return false;
+		}
+		// info 覆盖白名单：仅确认弹窗展示过的冲突名允许替换，其余保持增量命名/跳过语义
+		const overwriteNames = readOverwriteNames(options);
 		const r = (await shell.invoke('fs:importEntries', {
 			absPaths,
 			destDirRel,
 			incrementalNaming,
+			...(overwriteNames.length > 0 ? { overwriteNames } : {}),
 			...(rootOptions ? rootOptions : {}),
 		})) as {
 			ok?: boolean;
-			imported?: Array<{ name: string; rel: string }>;
+			imported?: Array<{ name: string; rel: string; isDir?: boolean; overwritten?: boolean }>;
 			skipped?: Array<{ name: string; reason: string }>;
 			error?: string;
 		};
 		if (!r?.ok) {
-			// info 参考项目只读是最常见的可恢复失败，单独出文案；其余错误统一提示（与粘贴/移动链路一致）
-			notifyError(r?.error === 'path-readonly' ? t('explorer.errReadonly') : t('explorer.errImport'));
+			notifyError(translateFsError(t, r?.error, 'explorer.errImport', 'generic'));
 			return false;
 		}
 		const imported = r.imported ?? [];
@@ -457,9 +510,12 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 					})
 				: t('explorer.imported', { count: imported.length })
 		);
-		// info 仅全部导入成功才记录撤销（有跳过项视为部分失败，不写入日志）；导入源在仓外，不提供重做
-		if (skipped.length === 0) {
-			undoRecorder.recordImport(imported.map((item) => item.rel));
+		// info 落点明细回传（外部拖入单个文件时按需自动打开）
+		options?.onImported?.(imported);
+		// info 覆盖替换的条目不得写入撤销（撤销会删除替换结果且原文件已不可恢复）；纯新增才记录
+		const undoRels = imported.filter((item) => item.overwritten !== true).map((item) => item.rel);
+		if (skipped.length === 0 && undoRels.length > 0) {
+			undoRecorder.recordImport(undoRels);
 		}
 		await refreshGit();
 		return true;
@@ -470,44 +526,66 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		destDirRel: string,
 		items: ExplorerClipboardItem[]
 	): Promise<boolean> => {
-		/** 粘贴明细结果 */
-		const result = await pasteEntries(destDirRel, 'cut', items, {});
-		return result.ok;
+		/** 粘贴明细结果（失败提示由调用方按结构化结果统一处理） */
+		return (await pasteEntries(destDirRel, 'cut', items, {})).ok;
+	};
+
+	/**
+	 * 逐项删除执行器：单条失败不影响同批其余项，成功项同步标签并刷新 git。
+	 * @param rels 待删除相对路径
+	 * @param channel 删除通道（回收站 / 永久删除）
+	 */
+	const runDeleteBatch = async (
+		rels: string[],
+		channel: 'fs:trashEntry' | 'fs:removeEntry'
+	): Promise<ExplorerDeleteBatchResult> => {
+		// info 只读门禁：任一目标命中只读规则时整批拒绝（失败项保留供降级重试判定）
+		if (rels.some((rel) => isReadonlyRel(rel, false) || isReadonlyRel(rel, true))) {
+			notifyError(t('explorer.errTargetReadonly'));
+			return { ok: false, succeeded: [], failed: [...rels], errorCode: 'path-readonly' };
+		}
+		/** 成功项 */
+		const succeeded: string[] = [];
+		/** 失败项 */
+		const failed: string[] = [];
+		/** 首个失败原因 */
+		let errorCode: string | undefined;
+		for (const rel of rels) {
+			const r = (await shell.invoke(channel, rel, rootOptions)) as {
+				ok?: boolean;
+				error?: string;
+			};
+			if (r?.ok) {
+				succeeded.push(rel);
+				continue;
+			}
+			failed.push(rel);
+			errorCode = errorCode ?? r?.error ?? 'unknown';
+		}
+		if (succeeded.length > 0) {
+			applyRemoval(succeeded);
+			await refreshGit();
+		}
+		if (failed.length > 0) {
+			notifyError(translateFsError(t, errorCode, 'explorer.errDelete', 'delete'));
+		}
+		return { ok: failed.length === 0, succeeded, failed, ...(errorCode ? { errorCode } : {}) };
 	};
 
 	/** 批量删除（移到回收站）：不写入撤销日志（回收站内容无法可靠还原） */
-	const trashEntries = async (rels: string[]): Promise<boolean> => {
-		for (const rel of rels) {
-			const r = (await shell.invoke('fs:trashEntry', rel, rootOptions)) as {
-				ok?: boolean;
-				error?: string;
-			};
-			if (!r?.ok) {
-				notifyError(r?.error ?? t('explorer.errDelete'));
-				return false;
-			}
-		}
-		applyRemoval(rels);
-		await refreshGit();
-		return true;
-	};
+	const trashEntriesDetailed = (rels: string[]): Promise<ExplorerDeleteBatchResult> =>
+		runDeleteBatch(rels, 'fs:trashEntry');
+
+	/** 移到回收站的布尔兼容入口 */
+	const trashEntries = async (rels: string[]): Promise<boolean> => (await trashEntriesDetailed(rels)).ok;
 
 	/** 批量永久删除（不可恢复）：不写入撤销日志（无法可靠还原） */
-	const deletePermanentEntries = async (rels: string[]): Promise<boolean> => {
-		for (const rel of rels) {
-			const r = (await shell.invoke('fs:removeEntry', rel, rootOptions)) as {
-				ok?: boolean;
-				error?: string;
-			};
-			if (!r?.ok) {
-				notifyError(r?.error ?? t('explorer.errDelete'));
-				return false;
-			}
-		}
-		applyRemoval(rels);
-		await refreshGit();
-		return true;
-	};
+	const deletePermanentDetailed = (rels: string[]): Promise<ExplorerDeleteBatchResult> =>
+		runDeleteBatch(rels, 'fs:removeEntry');
+
+	/** 永久删除的布尔兼容入口 */
+	const deletePermanentEntries = async (rels: string[]): Promise<boolean> =>
+		(await deletePermanentDetailed(rels)).ok;
 
 	return {
 		createEntry,
@@ -516,7 +594,10 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		rename,
 		pasteEntries,
 		trashEntries,
+		trashEntriesDetailed,
 		deletePermanentEntries,
+		deletePermanentDetailed,
 		joinAbs,
+		isReadonlyRel,
 	};
 }

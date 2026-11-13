@@ -2,7 +2,7 @@
  * explorerFileNesting 单测：默认规则嵌套、目录不参与、先匹配者优先。
  */
 
-import { nestSiblings } from '../explorerFileNesting';
+import { collectNestedRels, nestSiblings, shouldBypassNesting } from '../explorerFileNesting';
 import {
 	DEFAULT_FILE_NESTING_PATTERNS,
 	formatFileNestingPatterns,
@@ -68,6 +68,53 @@ describe('nestSiblings', () => {
 		expect(entries.map((e) => e.node.name)).toEqual(['a.ts', 'a.tsx']);
 		expect(entries[0].nested.map((n) => n.name)).toEqual(['a.js']);
 		expect(entries[1].nested).toEqual([]);
+	});
+
+	it('${dirname} 展开为父文件所在目录名', () => {
+		const patterns = { '*.ts': '${dirname}.gen.ts' };
+		const entries = nestSiblings([file('src/a.ts'), file('src/src.gen.ts'), file('src/b.ts')], patterns);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts', 'b.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['src.gen.ts']);
+	});
+
+	it('链式嵌套归并到最上层祖先（a.ts → a.js → a.min.js）', () => {
+		const entries = nestSiblings(
+			[file('a.ts'), file('a.js'), file('a.min.js')],
+			DEFAULT_FILE_NESTING_PATTERNS,
+		);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['a.js', 'a.min.js']);
+	});
+
+	it('链式嵌套成环时丢弃成环边（防环）', () => {
+		const patterns = { 'a.ts': 'b.ts', 'b.ts': 'a.ts' };
+		const entries = nestSiblings([file('a.ts'), file('b.ts')], patterns);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['b.ts']);
+	});
+});
+
+describe('collectNestedRels', () => {
+	it('收集整组嵌套文件 rel（不含父文件自身）', () => {
+		const entries = nestSiblings(
+			[file('a.ts'), file('a.js'), file('a.min.js')],
+			DEFAULT_FILE_NESTING_PATTERNS,
+		);
+		expect(collectNestedRels(entries[0])).toEqual(['a.js', 'a.min.js']);
+	});
+
+	it('无嵌套时返回空数组', () => {
+		expect(collectNestedRels({ node: file('a.ts'), nested: [] })).toEqual([]);
+	});
+});
+
+describe('shouldBypassNesting', () => {
+	it('过滤生效时绕过嵌套', () => {
+		expect(shouldBypassNesting(true)).toBe(true);
+	});
+
+	it('过滤未生效时不绕过嵌套', () => {
+		expect(shouldBypassNesting(false)).toBe(false);
 	});
 });
 

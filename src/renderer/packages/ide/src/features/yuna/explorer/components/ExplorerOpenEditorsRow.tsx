@@ -1,15 +1,20 @@
 /**
- * ExplorerOpenEditorsRow — 「已打开的编辑器」单行（图标 + 名称 + 目录 + 关闭钮）：
- * 预览态斜体、中键关闭、拖拽悬停指示线与行级 drag 事件透传。
+ * ExplorerOpenEditorsRow — 「已打开的编辑器」单行（图标 + 名称 + 目录 + 悬停动作）：
+ * 预览态斜体、未保存圆点、固定/关闭按钮、中键关闭、拖拽悬停指示线与行级 drag 事件透传。
  */
 
-import { memo, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+	memo,
+	useCallback,
+	type DragEvent,
+	type KeyboardEvent as ReactKeyboardEvent,
+	type MouseEvent as ReactMouseEvent,
+} from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../i18n';
 import { ExplorerFileIcon } from '../fileIcons';
 import { ExplorerCodicon, CodiconCode } from '../ExplorerCodicon';
 import type { EditorTab } from '../../components/editor/EditorTabBar';
-import type { OpenEditorsDropPosition } from '../openEditorsCore';
 import type { UseOpenEditorsDragResult } from '../useOpenEditorsDrag';
 
 /** 标签行（22px，与树行一致；拖拽悬停时按落点显示插入指示线） */
@@ -67,28 +72,52 @@ const IconSlot = styled.span`
 	margin-right: 6px;
 `;
 
-/** 悬停关闭按钮 */
-const CloseButton = styled.button`
+/** 未保存圆点（悬停或行内聚焦时让位给动作按钮） */
+const DirtyDot = styled.span`
+	display: inline-flex;
+	align-items: center;
+	margin-left: 4px;
+	font-size: 10px;
+	color: var(--void-fg-3);
+	${EditorRow}:hover &,
+	${EditorRow}:focus-within & {
+		display: none;
+	}
+`;
+
+/** 行内动作区（悬停或行内聚焦时浮现，键盘可达） */
+const RowActions = styled.span`
 	display: none;
+	align-items: center;
+	gap: 2px;
+	margin-left: 4px;
+	${EditorRow}:hover &,
+	${EditorRow}:focus-within & {
+		display: inline-flex;
+	}
+`;
+
+/** 行内动作按钮（固定 / 关闭同规格） */
+const RowActionButton = styled.button`
+	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	width: 18px;
 	height: 18px;
-	margin-left: 4px;
 	padding: 0;
 	border: none;
 	border-radius: 4px;
 	background: transparent;
 	color: var(--void-fg-2);
 	cursor: pointer;
-	${EditorRow}:hover & {
-		display: inline-flex;
-	}
 	&:hover {
 		background: var(--void-bg-3);
 		color: var(--void-fg-0);
 	}
 `;
+
+/** 固定字形码位（pin） */
+const PIN_CODICON = 0xeb2b;
 
 /** 行组件 props */
 export type ExplorerOpenEditorsRowProps = {
@@ -100,10 +129,14 @@ export type ExplorerOpenEditorsRowProps = {
 	onClose: (tabId: string) => void;
 	/** 行激活回调 */
 	onActivate: (tabId: string) => void;
-	/** 是否允许拖拽（非编辑器顺序排序模式下禁用重排与拖出） */
+	/** 行是否可拖拽（拖出开档恒允许；内部重排由 drag hook 门禁） */
 	dragEnabled: boolean;
 	/** 行级拖拽回调集（drag hook 提供） */
 	drag: UseOpenEditorsDragResult;
+	/** 所属分组 id（外部文件投放定位分组；平铺视图缺省） */
+	groupId?: string;
+	/** 固定（取消预览态）回调；缺省不渲染固定按钮 */
+	onUnpin?: (tabId: string) => void;
 };
 
 /**
@@ -112,24 +145,39 @@ export type ExplorerOpenEditorsRowProps = {
  */
 export const ExplorerOpenEditorsRow = memo(function ExplorerOpenEditorsRow(p: ExplorerOpenEditorsRowProps) {
 	const { t } = useI18n();
+	/** 解构回调（保持 useCallback 依赖数组精确） */
+	const { onClose, onUnpin, onActivate, drag, groupId, dragEnabled, active } = p;
 	/** 行内 tab（缩短引用） */
 	const tab = p.row.tab;
 	/** 拖拽指示线落点（本行是否为目标行与方向） */
-	const dropBefore = p.drag.dropTarget?.tabId === tab.id && p.drag.dropTarget.position === 'before';
+	const dropBefore = drag.dropTarget?.tabId === tab.id && drag.dropTarget.position === 'before';
 	/** 拖拽指示线落点（本行下半区） */
-	const dropAfter = p.drag.dropTarget?.tabId === tab.id && p.drag.dropTarget.position === 'after';
+	const dropAfter = drag.dropTarget?.tabId === tab.id && drag.dropTarget.position === 'after';
+	/** 是否渲染固定按钮（预览态且上层提供固定回调） */
+	const showPin = tab.preview === true && onUnpin != null;
 	/** 关闭按钮点击（阻止行激活冒泡） */
-	const handleClose = (e: ReactMouseEvent) => {
-		e.stopPropagation();
-		p.onClose(tab.id);
-	};
+	const handleClose = useCallback(
+		(e: ReactMouseEvent) => {
+			e.stopPropagation();
+			onClose(tab.id);
+		},
+		[onClose, tab.id],
+	);
+	/** 固定按钮点击（阻止行激活冒泡；预览态转常驻） */
+	const handleUnpin = useCallback(
+		(e: ReactMouseEvent) => {
+			e.stopPropagation();
+			onUnpin?.(tab.id);
+		},
+		[onUnpin, tab.id],
+	);
 	/** 行点击激活 */
-	const handleActivate = () => p.onActivate(tab.id);
+	const handleActivate = () => onActivate(tab.id);
 	/** 行键盘激活（Enter / Space） */
 	const handleKeyDown = (e: ReactKeyboardEvent) => {
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			p.onActivate(tab.id);
+			onActivate(tab.id);
 		}
 	};
 	/** 中键按下即阻止浏览器自动滚动（关闭动作由 onAuxClick 承担） */
@@ -144,30 +192,30 @@ export const ExplorerOpenEditorsRow = memo(function ExplorerOpenEditorsRow(p: Ex
 			return;
 		}
 		e.preventDefault();
-		p.onClose(tab.id);
+		onClose(tab.id);
 	};
 	/** 行拖拽事件（hook 回调绑本行 tab id） */
-	const onDragStart = (e: DragEvent) => p.drag.handleDragStart(e, tab.id);
-	/** 行拖拽悬停 */
-	const onDragOver = (e: DragEvent) => p.drag.handleDragOver(e, tab.id);
+	const onDragStart = (e: DragEvent) => drag.handleDragStart(e, tab.id);
+	/** 行拖拽悬停（携带分组 id 供外部投放定位） */
+	const onDragOver = (e: DragEvent) => drag.handleDragOver(e, tab.id, groupId);
 	/** 行拖拽离开 */
-	const onDragLeave = (e: DragEvent) => p.drag.handleDragLeave(e, tab.id);
-	/** 行投放 */
-	const onDrop = (e: DragEvent) => p.drag.handleDrop(e, tab.id);
+	const onDragLeave = (e: DragEvent) => drag.handleDragLeave(e, tab.id);
+	/** 行投放（携带分组 id 供外部投放定位） */
+	const onDrop = (e: DragEvent) => drag.handleDrop(e, tab.id, groupId);
 	return (
 		<EditorRow
-			$active={p.active}
+			$active={active}
 			$dropBefore={dropBefore}
 			$dropAfter={dropAfter}
 			role="button"
 			tabIndex={0}
-			aria-droptarget={p.drag.dropTarget?.tabId === tab.id ? 'true' : undefined}
-			draggable={p.dragEnabled}
+			aria-droptarget={drag.dropTarget?.tabId === tab.id ? 'true' : undefined}
+			draggable={dragEnabled}
 			onDragStart={onDragStart}
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}
-			onDragEnd={p.drag.handleDragEnd}
+			onDragEnd={drag.handleDragEnd}
 			onMouseDown={handleMouseDown}
 			onClick={handleActivate}
 			onAuxClick={handleAuxClick}
@@ -180,13 +228,26 @@ export const ExplorerOpenEditorsRow = memo(function ExplorerOpenEditorsRow(p: Ex
 				{p.row.name}
 			</RowName>
 			<RowPath title={tab.filePath}>{p.row.dir}</RowPath>
-			{tab.dirty ? <span aria-label={t('common.save')}>●</span> : null}
-			<CloseButton type="button" aria-label={t('common.close')} onClick={handleClose}>
-				<ExplorerCodicon code={CodiconCode.close} />
-			</CloseButton>
+			{tab.dirty ? (
+				<DirtyDot role="img" aria-label={t('explorer.openEditorsDirty')} title={t('explorer.openEditorsDirty')}>
+					●
+				</DirtyDot>
+			) : null}
+			<RowActions>
+				{showPin ? (
+					<RowActionButton
+						type="button"
+						title={t('explorer.openEditorsPin')}
+						aria-label={t('explorer.openEditorsPin')}
+						onClick={handleUnpin}
+					>
+						<ExplorerCodicon code={PIN_CODICON} />
+					</RowActionButton>
+				) : null}
+				<RowActionButton type="button" aria-label={t('common.close')} onClick={handleClose}>
+					<ExplorerCodicon code={CodiconCode.close} />
+				</RowActionButton>
+			</RowActions>
 		</EditorRow>
 	);
 });
-
-/** 落点位置类型再导出（父组件列表映射用） */
-export type { OpenEditorsDropPosition };

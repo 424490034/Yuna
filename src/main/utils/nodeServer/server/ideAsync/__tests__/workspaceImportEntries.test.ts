@@ -102,7 +102,7 @@ describe('fs:importEntries 复制语义', () => {
       ]),
     );
     expect(r.ok).toBe(true);
-    expect(r.imported).toEqual([{ name: 'ext-a.ts', rel: 'src/ext-a.ts' }]);
+    expect(r.imported).toEqual([{ name: 'ext-a.ts', rel: 'src/ext-a.ts', isDir: false }]);
     expect(r.skipped).toEqual([]);
     await expect(fs.readFile(path.join(mainRoot, 'src', 'ext-a.ts'), 'utf-8')).resolves.toBe(
       'export const extA = 1;\n',

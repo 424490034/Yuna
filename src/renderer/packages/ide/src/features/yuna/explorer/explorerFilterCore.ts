@@ -14,7 +14,7 @@ export type ExplorerFilterRange = { start: number; end: number };
 export type ExplorerFilterMode = 'filter' | 'highlight';
 
 /** 过滤结果上限（超出截断并提示，防超大工作区卡顿） */
-export const FILTER_RESULT_LIMIT = 500;
+export const FILTER_RESULT_LIMIT = 512;
 
 /** 过滤纯函数产出 */
 export type ExplorerFilterResult = {

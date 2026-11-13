@@ -245,7 +245,11 @@ describe('filterTreeRows 高亮模式', () => {
 });
 
 describe('filterTreeRows 上限保护', () => {
-  it('命中行超上限：截断至 500 并标记 truncated', () => {
+  it('上限常量为 512', () => {
+    expect(FILTER_RESULT_LIMIT).toBe(512);
+  });
+
+  it('命中行超上限：截断至 512 并标记 truncated', () => {
     const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
     const entries = Array.from({ length: FILTER_RESULT_LIMIT + 50 }, (_, i) => ({
       name: `f${i}.ts`,
@@ -271,6 +275,28 @@ describe('filterTreeRows 上限保护', () => {
     const result = filterTreeRows(rows, 'f', { mode: 'filter' });
     expect(result.rows).toHaveLength(11);
     expect(result.truncated).toBe(false);
+  });
+});
+
+describe('filterTreeRows 过滤模式平铺', () => {
+  it('配合 bypassNesting 构建的行在过滤后仍为平铺（无嵌套行）', () => {
+    const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
+    model.loadDir('rk', '', dirData([
+      { name: 'a.ts', isDirectory: false, rel: 'a.ts' },
+      { name: 'a.js', isDirectory: false, rel: 'a.js' },
+      { name: 'b.ts', isDirectory: false, rel: 'b.ts' },
+    ]));
+    const rows = flattenRows(model, {
+      expanded: new Set([expKey('rk', '')]),
+      order: 'default',
+      fileNesting: { enabled: true, expand: true, patterns: { '*.ts': '${capture}.js' } },
+      bypassNesting: true,
+    });
+    // 平铺行：所有文件同层且无嵌套计数
+    expect(rows.every((r) => r.nestedCount === 0)).toBe(true);
+    expect(rows.slice(1).every((r) => r.depth === 1)).toBe(true);
+    const result = filterTreeRows(rows, 'a', { mode: 'filter' });
+    expect(result.rows.map((r) => r.node.name)).toEqual(['proj', 'a.js', 'a.ts']);
   });
 });
 

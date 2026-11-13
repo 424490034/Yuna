@@ -198,6 +198,8 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 			isFile,
 			isDir,
 			hasRow: row !== null,
+			// info 根行不提供重命名/删除（工作区根不可重命名或删除）
+			isRootRow: row !== null && row.node.rel === '',
 			canBrowser,
 			canPaste,
 			openWith: openWithGroup,

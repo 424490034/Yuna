@@ -78,6 +78,32 @@ export type EditorSettings = {
 	explorerFileNestingPatterns: Record<string, string>;
 	/** 已打开的编辑器分节可见 */
 	explorerOpenEditorsVisible: boolean;
+	/** 已打开的编辑器最小可见行数（0 = 不限制） */
+	explorerOpenEditorsMinVisible: number;
+	/** 粘贴系统剪贴板文件前确认 */
+	explorerConfirmPasteNative: boolean;
+	/** 启用资源管理器撤销/重做 */
+	explorerEnableUndo: boolean;
+	/** 撤销确认级别 */
+	explorerConfirmUndo: 'verbose' | 'default' | 'light';
+	/** 单文件夹工作区首次加载自动展开 */
+	explorerExpandSingleFolderWorkspaces: boolean;
+	/** 拖入单个文件后自动打开 */
+	explorerAutoOpenDroppedFile: boolean;
+	/** 复制路径分隔符 */
+	explorerCopyPathSeparator: 'auto' | '/' | '\\';
+	/** 复制相对路径分隔符 */
+	explorerCopyRelativePathSeparator: 'auto' | '/' | '\\';
+	/** 删除时使用回收站（关闭则永久删除） */
+	filesEnableTrash: boolean;
+	/** 只读 glob（命中路径在树中标记只读） */
+	filesReadonlyInclude: string[];
+	/** 只读豁免 glob */
+	filesReadonlyExclude: string[];
+	/** 树缩进像素 */
+	workbenchTreeIndent: number;
+	/** 缩进参考线模式 */
+	workbenchTreeRenderIndentGuides: 'always' | 'onHover' | 'none';
 	/** git 装饰着色开关（文件/目录名的 git 状态色） */
 	explorerGitDecorationsColors: boolean;
 	/** git 装饰徽标开关（字母徽标与目录气泡） */
@@ -149,6 +175,19 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	explorerFileNestingExpand: true,
 	explorerFileNestingPatterns: DEFAULT_FILE_NESTING_PATTERNS,
 	explorerOpenEditorsVisible: true,
+	explorerOpenEditorsMinVisible: 0,
+	explorerConfirmPasteNative: true,
+	explorerEnableUndo: true,
+	explorerConfirmUndo: 'default',
+	explorerExpandSingleFolderWorkspaces: true,
+	explorerAutoOpenDroppedFile: true,
+	explorerCopyPathSeparator: 'auto',
+	explorerCopyRelativePathSeparator: 'auto',
+	filesEnableTrash: true,
+	filesReadonlyInclude: [],
+	filesReadonlyExclude: [],
+	workbenchTreeIndent: 8,
+	workbenchTreeRenderIndentGuides: 'onHover',
 	explorerGitDecorationsColors: true,
 	explorerGitDecorationsBadges: true,
 	explorerExcludeGitIgnore: true,
@@ -187,6 +226,10 @@ const EDITOR_SETTINGS_ENUMS = {
 	explorerFindMatchType: ['fuzzy', 'contiguous'],
 	explorerIncrementalNaming: ['simple', 'smart', 'disabled'],
 	explorerAutoReveal: ['off', 'on', 'focusNoScroll'],
+	explorerConfirmUndo: ['verbose', 'default', 'light'],
+	explorerCopyPathSeparator: ['auto', '/', '\\'],
+	explorerCopyRelativePathSeparator: ['auto', '/', '\\'],
+	workbenchTreeRenderIndentGuides: ['always', 'onHover', 'none'],
 } as const satisfies Partial<Record<keyof EditorSettings, readonly string[]>>;
 
 /** 归一化单个枚举型设置项：非法值回落默认取值 */
@@ -218,6 +261,14 @@ function normalizeEditorNumber(value: unknown, fallback: number, min: number, ma
 		return fallback;
 	}
 	return value;
+}
+
+/** 夹取数值型设置项：非有限数回落默认，其余取整并夹取到范围内 */
+function clampEditorNumber(value: unknown, fallback: number, min: number, max: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return fallback;
+	}
+	return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 /**
@@ -259,6 +310,22 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		next.explorerIncrementalNaming,
 		defaults.explorerIncrementalNaming
 	);
+	next.explorerConfirmUndo = normalizeEditorEnum('explorerConfirmUndo', next.explorerConfirmUndo, defaults.explorerConfirmUndo);
+	next.explorerCopyPathSeparator = normalizeEditorEnum(
+		'explorerCopyPathSeparator',
+		next.explorerCopyPathSeparator,
+		defaults.explorerCopyPathSeparator
+	);
+	next.explorerCopyRelativePathSeparator = normalizeEditorEnum(
+		'explorerCopyRelativePathSeparator',
+		next.explorerCopyRelativePathSeparator,
+		defaults.explorerCopyRelativePathSeparator
+	);
+	next.workbenchTreeRenderIndentGuides = normalizeEditorEnum(
+		'workbenchTreeRenderIndentGuides',
+		next.workbenchTreeRenderIndentGuides,
+		defaults.workbenchTreeRenderIndentGuides
+	);
 
 	// info 数值项归一化：非有限数或越界值回落默认，避免输入框出现非法值
 	next.fontSize = normalizeEditorNumber(next.fontSize, defaults.fontSize, 8, 32);
@@ -266,6 +333,13 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 	next.tabSizingFixedMinWidth = normalizeEditorNumber(next.tabSizingFixedMinWidth, defaults.tabSizingFixedMinWidth, 20, 400);
 	next.tabSizingFixedMaxWidth = normalizeEditorNumber(next.tabSizingFixedMaxWidth, defaults.tabSizingFixedMaxWidth, 20, 600);
 	next.stickyScrollMaxLineCount = normalizeEditorNumber(next.stickyScrollMaxLineCount, defaults.stickyScrollMaxLineCount, 1, 20);
+	next.explorerOpenEditorsMinVisible = clampEditorNumber(
+		next.explorerOpenEditorsMinVisible,
+		defaults.explorerOpenEditorsMinVisible,
+		0,
+		20
+	);
+	next.workbenchTreeIndent = clampEditorNumber(next.workbenchTreeIndent, defaults.workbenchTreeIndent, 4, 40);
 
 	// info 布尔项归一化：非布尔值回落默认，避免开关态与 aria-checked 不一致
 	next.insertSpaces = typeof next.insertSpaces === 'boolean' ? next.insertSpaces : defaults.insertSpaces;
@@ -301,6 +375,28 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		typeof next.explorerFileNestingExpand === 'boolean' ? next.explorerFileNestingExpand : defaults.explorerFileNestingExpand;
 	next.explorerOpenEditorsVisible =
 		typeof next.explorerOpenEditorsVisible === 'boolean' ? next.explorerOpenEditorsVisible : defaults.explorerOpenEditorsVisible;
+	next.explorerConfirmPasteNative =
+		typeof next.explorerConfirmPasteNative === 'boolean'
+			? next.explorerConfirmPasteNative
+			: defaults.explorerConfirmPasteNative;
+	next.explorerEnableUndo =
+		typeof next.explorerEnableUndo === 'boolean' ? next.explorerEnableUndo : defaults.explorerEnableUndo;
+	next.explorerExpandSingleFolderWorkspaces =
+		typeof next.explorerExpandSingleFolderWorkspaces === 'boolean'
+			? next.explorerExpandSingleFolderWorkspaces
+			: defaults.explorerExpandSingleFolderWorkspaces;
+	next.explorerAutoOpenDroppedFile =
+		typeof next.explorerAutoOpenDroppedFile === 'boolean'
+			? next.explorerAutoOpenDroppedFile
+			: defaults.explorerAutoOpenDroppedFile;
+	next.filesEnableTrash =
+		typeof next.filesEnableTrash === 'boolean' ? next.filesEnableTrash : defaults.filesEnableTrash;
+	next.filesReadonlyInclude = Array.isArray(next.filesReadonlyInclude)
+		? next.filesReadonlyInclude.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+		: [...defaults.filesReadonlyInclude];
+	next.filesReadonlyExclude = Array.isArray(next.filesReadonlyExclude)
+		? next.filesReadonlyExclude.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+		: [...defaults.filesReadonlyExclude];
 	next.explorerGitDecorationsColors =
 		typeof next.explorerGitDecorationsColors === 'boolean'
 			? next.explorerGitDecorationsColors
@@ -399,6 +495,9 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 	const [nestingPatternsDraft, setNestingPatternsDraft] = useState(() =>
 		formatFileNestingPatterns(v.explorerFileNestingPatterns)
 	);
+	// 只读 glob 文本域草稿（失焦落地）
+	const [readonlyIncludeDraft, setReadonlyIncludeDraft] = useState(() => formatGlobList(v.filesReadonlyInclude));
+	const [readonlyExcludeDraft, setReadonlyExcludeDraft] = useState(() => formatGlobList(v.filesReadonlyExclude));
 	// info 外部设置变化时同步草稿（失焦落地期间不会触发）
 	useEffect(() => {
 		setFilesExcludeDraft(formatGlobList(v.explorerFilesExcludePatterns));
@@ -409,6 +508,12 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 	useEffect(() => {
 		setNestingPatternsDraft(formatFileNestingPatterns(v.explorerFileNestingPatterns));
 	}, [v.explorerFileNestingPatterns]);
+	useEffect(() => {
+		setReadonlyIncludeDraft(formatGlobList(v.filesReadonlyInclude));
+	}, [v.filesReadonlyInclude]);
+	useEffect(() => {
+		setReadonlyExcludeDraft(formatGlobList(v.filesReadonlyExclude));
+	}, [v.filesReadonlyExclude]);
 
 	const patch = (p: Partial<EditorSettings>) => {
 		onChange({ ...v, ...p });
@@ -863,6 +968,220 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							<span className="ref-settings-toggle-knob" />
 						</button>
 					</div>
+				</div>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerOpenEditorsMinVisible')}</span>
+					<input
+						type="number"
+						min={0}
+						max={20}
+						value={v.explorerOpenEditorsMinVisible}
+						onChange={(e) => {
+							const n = Number(e.target.value);
+							if (Number.isFinite(n) && n >= 0 && n <= 20) patch({ explorerOpenEditorsMinVisible: n });
+						}}
+					/>
+				</label>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerConfirmPasteNative')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerConfirmPasteNativeDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerConfirmPasteNative}
+							className={`ref-settings-toggle ${v.explorerConfirmPasteNative ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerConfirmPasteNative: !v.explorerConfirmPasteNative })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerEnableUndo')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerEnableUndoDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerEnableUndo}
+							className={`ref-settings-toggle ${v.explorerEnableUndo ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerEnableUndo: !v.explorerEnableUndo })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerConfirmUndo')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerConfirmUndo')}
+						value={v.explorerConfirmUndo}
+						onChange={(s) => patch({ explorerConfirmUndo: s as EditorSettings['explorerConfirmUndo'] })}
+						options={[
+							{ value: 'verbose', label: t('editorSettings.explorerConfirmUndoOptVerbose') },
+							{ value: 'default', label: t('editorSettings.explorerConfirmUndoOptDefault') },
+							{ value: 'light', label: t('editorSettings.explorerConfirmUndoOptLight') },
+						]}
+					/>
+				</label>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerExpandSingleFolderWorkspaces')}</div>
+							<p className="ref-settings-agent-card-desc">
+								{t('editorSettings.explorerExpandSingleFolderWorkspacesDesc')}
+							</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerExpandSingleFolderWorkspaces}
+							className={`ref-settings-toggle ${v.explorerExpandSingleFolderWorkspaces ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerExpandSingleFolderWorkspaces: !v.explorerExpandSingleFolderWorkspaces })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerAutoOpenDroppedFile')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerAutoOpenDroppedFileDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerAutoOpenDroppedFile}
+							className={`ref-settings-toggle ${v.explorerAutoOpenDroppedFile ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerAutoOpenDroppedFile: !v.explorerAutoOpenDroppedFile })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerCopyPathSeparator')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerCopyPathSeparator')}
+						value={v.explorerCopyPathSeparator}
+						onChange={(s) => patch({ explorerCopyPathSeparator: s as EditorSettings['explorerCopyPathSeparator'] })}
+						options={[
+							{ value: 'auto', label: t('editorSettings.explorerCopyPathSeparatorOptAuto') },
+							{ value: '/', label: t('editorSettings.explorerCopyPathSeparatorOptForwardSlash') },
+							{ value: '\\', label: t('editorSettings.explorerCopyPathSeparatorOptBackslash') },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.explorerCopyRelativePathSeparator')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.explorerCopyRelativePathSeparator')}
+						value={v.explorerCopyRelativePathSeparator}
+						onChange={(s) =>
+							patch({ explorerCopyRelativePathSeparator: s as EditorSettings['explorerCopyRelativePathSeparator'] })
+						}
+						options={[
+							{ value: 'auto', label: t('editorSettings.explorerCopyRelativePathSeparatorOptAuto') },
+							{ value: '/', label: t('editorSettings.explorerCopyRelativePathSeparatorOptForwardSlash') },
+							{ value: '\\', label: t('editorSettings.explorerCopyRelativePathSeparatorOptBackslash') },
+						]}
+					/>
+				</label>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.filesEnableTrash')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.filesEnableTrashDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.filesEnableTrash}
+							className={`ref-settings-toggle ${v.filesEnableTrash ? 'is-on' : ''}`}
+							onClick={() => patch({ filesEnableTrash: !v.filesEnableTrash })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.workbenchTreeIndent')}</span>
+					<input
+						type="number"
+						min={4}
+						max={40}
+						value={v.workbenchTreeIndent}
+						onChange={(e) => {
+							const n = Number(e.target.value);
+							if (Number.isFinite(n) && n >= 4 && n <= 40) patch({ workbenchTreeIndent: n });
+						}}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.workbenchTreeRenderIndentGuides')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.workbenchTreeRenderIndentGuides')}
+						value={v.workbenchTreeRenderIndentGuides}
+						onChange={(s) =>
+							patch({
+								workbenchTreeRenderIndentGuides: s as EditorSettings['workbenchTreeRenderIndentGuides'],
+							})
+						}
+						options={[
+							{ value: 'always', label: t('editorSettings.workbenchTreeRenderIndentGuidesOptAlways') },
+							{ value: 'onHover', label: t('editorSettings.workbenchTreeRenderIndentGuidesOptOnHover') },
+							{ value: 'none', label: t('editorSettings.workbenchTreeRenderIndentGuidesOptNone') },
+						]}
+					/>
+				</label>
+
+				<div className="ref-settings-search-field">
+					<label className="ref-settings-git-label" htmlFor="files-readonly-include">
+						{t('editorSettings.filesReadonlyInclude')}
+					</label>
+					<textarea
+						id="files-readonly-include"
+						className="ref-settings-search-textarea"
+						value={readonlyIncludeDraft}
+						rows={3}
+						spellCheck={false}
+						onChange={(e) => setReadonlyIncludeDraft(e.target.value)}
+						onBlur={() => patch({ filesReadonlyInclude: parseGlobList(readonlyIncludeDraft) })}
+					/>
+					<p className="ref-settings-agent-card-desc">{t('editorSettings.filesReadonlyIncludeDesc')}</p>
+				</div>
+
+				<div className="ref-settings-search-field">
+					<label className="ref-settings-git-label" htmlFor="files-readonly-exclude">
+						{t('editorSettings.filesReadonlyExclude')}
+					</label>
+					<textarea
+						id="files-readonly-exclude"
+						className="ref-settings-search-textarea"
+						value={readonlyExcludeDraft}
+						rows={3}
+						spellCheck={false}
+						onChange={(e) => setReadonlyExcludeDraft(e.target.value)}
+						onBlur={() => patch({ filesReadonlyExclude: parseGlobList(readonlyExcludeDraft) })}
+					/>
+					<p className="ref-settings-agent-card-desc">{t('editorSettings.filesReadonlyExcludeDesc')}</p>
 				</div>
 
 				<div className="ref-settings-agent-card">

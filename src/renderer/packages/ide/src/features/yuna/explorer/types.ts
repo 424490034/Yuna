@@ -4,6 +4,7 @@
 
 import type { YunaFolder } from '../utils/workspaceFolders';
 import type { ExplorerViewSettings } from './explorerSettings';
+import type { ExplorerRow } from './flattenRows';
 
 /** 树条目（fs:listDir 产出） */
 export type DirEntry = {
@@ -34,6 +35,19 @@ export type ExplorerPasteResult = {
 	copied: string[];
 	/** 未完成（失败或未处理）的源相对路径 */
 	failed: string[];
+	/** 失败原因（主进程错误码或 name-conflict；全部成功时缺省） */
+	errorCode?: string;
+};
+
+/** 仓外导入结果条目（name=落点名称，rel=落点相对路径，isDir=是否目录） */
+export type ExplorerImportItem = { name: string; rel: string; isDir?: boolean };
+
+/** 仓外导入选项（同名覆盖仅按 overwriteNames 白名单；onImported 回传落点明细） */
+export type ExplorerImportOptions = {
+	/** 允许覆盖的条目名白名单（仅确认弹窗展示过的冲突名，未列入者走增量命名/跳过） */
+	overwriteNames?: string[];
+	/** 落点明细回调（自动打开拖入文件用） */
+	onImported?: (imported: ExplorerImportItem[]) => void;
 };
 
 /** 资源管理器剪贴板状态（主树与参考树共享；mode 决定粘贴语义） */
@@ -70,7 +84,7 @@ export type WorkspaceExplorerActions = {
 		nameOverrides: Record<string, string>,
 	) => Promise<ExplorerPasteResult>;
 	/** 导入仓外（操作系统）文件/文件夹到目标目录：复制语义，重名自动增量命名；成功/部分成功返回 true */
-	importEntries: (destDirRel: string, absPaths: string[]) => Promise<boolean>;
+	importEntries: (destDirRel: string, absPaths: string[], options?: ExplorerImportOptions) => Promise<boolean>;
 	/** 仓内拖拽移动条目到目标目录：剪切粘贴语义（重名自动增量命名），成功返回 true */
 	moveEntries: (destDirRel: string, items: ExplorerClipboardItem[]) => Promise<boolean>;
 	copyAbsolutePath: (rel: string) => void;
@@ -124,7 +138,7 @@ export type ExplorerTreeProps = {
 	/** 外部 fs 刷新 epoch（沿用旧 treeEpoch 传参位） */
 	fsEpoch: number;
 	/** 文件行打开回调（rootKey 由树透传：主根/参考根分别路由；opts.pinned=true 双击转正固定打开） */
-	onOpenFile: (rel: string, rootKey?: string, opts?: { pinned?: boolean }) => void;
+	onOpenFile: (rel: string, rootKey?: string, opts?: { pinned?: boolean; preserveFocus?: boolean }) => void;
 	/** 兜底动作集（actionsByRoot 未覆盖该根时使用；单根树直接传当前根动作集） */
 	explorerActions: WorkspaceExplorerActions | null;
 	/** 按根的动作集（多根合并树用：每根一组动作，缺省回退 explorerActions） */
@@ -148,8 +162,8 @@ export type ExplorerTreeProps = {
 	revealFocusNoScroll?: boolean;
 	/** 打开文件相对路径（按根；files.exclude 豁免用） */
 	visibleRelsByRoot?: Record<string, string[]>;
-	/** 根目录拖拽重排（多根工作区；主根不参与） */
-	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void;
+	/** 根目录拖拽重排（多根工作区；主根不参与；可返回 Promise 以承载执行期 loading） */
+	onReorderRoots?: (sourceRootKey: string, targetRootKey: string, position: 'before' | 'after') => void | Promise<unknown>;
 	/** 可重排根键集合（参考根） */
 	reorderableRootKeys?: readonly string[];
 	/** 行相对路径 → 绝对路径（树拖出编辑器区开档用；上层按根映射提供，缺省不写 uri-list） */
@@ -162,6 +176,16 @@ export type ExplorerTreeProps = {
 	referenceRootsEditable?: boolean;
 	/** 错误提示通道（粘贴部分失败时汇总未完成数量） */
 	notifyError?: (msg: string) => void;
+	/** 行级只读判定（缺省仅按只读根集合判定；上层可补充其他只读来源） */
+	isReadonlyRow?: (row: ExplorerRow) => boolean;
+	/** 根内相对路径只读判定（系统剪贴板导入目标门禁用；缺省按非只读处理） */
+	isReadonlyRel?: (rootKey: string, rel: string) => boolean;
+	/** 行级未保存修改判定（删除前置警告用；缺省跳过未保存检查） */
+	isRowDirty?: (row: ExplorerRow) => boolean;
+	/** 「不再询问」勾选后的写回回调（缺省不展示复选框；仅回收站删除确认使用） */
+	onDontAskDelete?: () => void;
+	/** Enter 打开文件后请求编辑器获得焦点（缺省不处理；Space 预览打开不调用） */
+	focusEditor?: () => void;
 };
 
 /** 导出 folder 类型（树组件 props 用） */

@@ -3,18 +3,22 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
+import { peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
 import { useExplorerUndoKeys } from '../useExplorerUndoKeys';
 
 jest.mock('../explorerUndoJournal', () => ({
 	undoExplorerAction: jest.fn(),
 	redoExplorerAction: jest.fn(),
+	peekExplorerUndoEntry: jest.fn(() => null),
+	peekExplorerRedoEntry: jest.fn(() => null),
 }));
 
 /** 撤销执行桩 */
 const undoMock = undoExplorerAction as jest.MockedFunction<typeof undoExplorerAction>;
 /** 重做执行桩 */
 const redoMock = redoExplorerAction as jest.MockedFunction<typeof redoExplorerAction>;
+/** 撤销栈顶读取桩 */
+const peekUndoMock = peekExplorerUndoEntry as jest.MockedFunction<typeof peekExplorerUndoEntry>;
 
 beforeEach(() => {
 	jest.clearAllMocks();
@@ -43,6 +47,60 @@ describe('useExplorerUndoKeys', () => {
 		});
 		expect(redoMock).toHaveBeenCalledTimes(1);
 		expect(refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('enableUndo=false 时不执行撤销', () => {
+		/** 刷新桩 */
+		const refresh = jest.fn();
+		const { result } = renderHook(() => useExplorerUndoKeys({ refresh, enabled: false }));
+		act(() => {
+			result.current.runUndo();
+		});
+		expect(undoMock).not.toHaveBeenCalled();
+	});
+
+	it('confirmUndo=verbose 时先进入待确认态', () => {
+		peekUndoMock.mockReturnValue({
+			id: 1,
+			kind: 'rename',
+			rootKey: 'main',
+			label: '重命名 a.ts',
+			itemCount: 1,
+			undo: async () => true,
+			redo: async () => true,
+		});
+		/** 刷新桩 */
+		const refresh = jest.fn();
+		const { result } = renderHook(() => useExplorerUndoKeys({ refresh, confirmUndo: 'verbose' }));
+		act(() => {
+			result.current.runUndo();
+		});
+		expect(undoMock).not.toHaveBeenCalled();
+		expect(result.current.pendingConfirm).toMatchObject({ action: 'undo', label: '重命名 a.ts' });
+		act(() => {
+			result.current.confirmPending();
+		});
+		expect(undoMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('confirmUndo=default 时单条直接执行、批量需确认', () => {
+		peekUndoMock.mockReturnValue({
+			id: 2,
+			kind: 'move',
+			rootKey: 'main',
+			label: '移动 3 个项目',
+			itemCount: 3,
+			undo: async () => true,
+			redo: async () => true,
+		});
+		/** 刷新桩 */
+		const refresh = jest.fn();
+		const { result } = renderHook(() => useExplorerUndoKeys({ refresh, confirmUndo: 'default' }));
+		act(() => {
+			result.current.runUndo();
+		});
+		expect(undoMock).not.toHaveBeenCalled();
+		expect(result.current.pendingConfirm).toMatchObject({ count: 3 });
 	});
 
 	it('空栈/重入/失败不刷新', async () => {

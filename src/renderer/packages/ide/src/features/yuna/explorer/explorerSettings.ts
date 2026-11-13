@@ -18,6 +18,21 @@ export type ExplorerFindMatchType = 'fuzzy' | 'contiguous';
 /** 自动定位模式（explorer.autoReveal） */
 export type ExplorerAutoRevealMode = 'off' | 'on' | 'focusNoScroll';
 
+/** 撤销确认级别（explorer.confirmUndo） */
+export type ExplorerConfirmUndo = 'verbose' | 'default' | 'light';
+
+/** 复制路径分隔符（explorer.copyPathSeparator / explorer.copyRelativePathSeparator） */
+export type ExplorerPathSeparator = 'auto' | '/' | '\\';
+
+/** 缩进参考线模式（workbench.tree.renderIndentGuides） */
+export type ExplorerIndentGuidesMode = 'always' | 'onHover' | 'none';
+
+/** Open Editors 最小可见行数范围（0 表示不限制） */
+export const OPEN_EDITORS_MIN_VISIBLE_RANGE = { min: 0, max: 20 } as const;
+
+/** 树缩进像素范围 */
+export const TREE_INDENT_RANGE = { min: 4, max: 40 } as const;
+
 /** 资源管理器视图设置 */
 export type ExplorerViewSettings = {
 	/** 自动定位活动文件（explorer.autoReveal） */
@@ -48,6 +63,32 @@ export type ExplorerViewSettings = {
 	fileNestingPatterns: Record<string, string>;
 	/** 编辑器列表分节可见（Open Editors） */
 	openEditorsVisible: boolean;
+	/** 已打开的编辑器最小可见行数（explorer.openEditors.minVisible；0 表示不限制） */
+	openEditorsMinVisible: number;
+	/** 粘贴系统剪贴板文件前确认（explorer.confirmPasteNative） */
+	confirmPasteNative: boolean;
+	/** 启用撤销/重做（explorer.enableUndo） */
+	enableUndo: boolean;
+	/** 撤销确认级别（explorer.confirmUndo） */
+	confirmUndo: ExplorerConfirmUndo;
+	/** 单文件夹工作区首次加载自动展开（explorer.expandSingleFolderWorkspaces） */
+	expandSingleFolderWorkspaces: boolean;
+	/** 拖入单个文件后自动打开（explorer.autoOpenDroppedFile） */
+	autoOpenDroppedFile: boolean;
+	/** 复制路径分隔符（explorer.copyPathSeparator） */
+	copyPathSeparator: ExplorerPathSeparator;
+	/** 复制相对路径分隔符（explorer.copyRelativePathSeparator） */
+	copyRelativePathSeparator: ExplorerPathSeparator;
+	/** 删除时使用回收站（files.enableTrash；关闭则永久删除） */
+	filesEnableTrash: boolean;
+	/** 只读 glob（files.readonlyInclude） */
+	readonlyInclude: string[];
+	/** 只读豁免 glob（files.readonlyExclude） */
+	readonlyExclude: string[];
+	/** 树缩进像素（workbench.tree.indent） */
+	treeIndent: number;
+	/** 缩进参考线模式（workbench.tree.renderIndentGuides） */
+	renderIndentGuides: ExplorerIndentGuidesMode;
 	/** git 装饰着色开关（explorer.decorations.colors；false 时文件/目录名不做 git 着色，徽标保留） */
 	gitDecorationsColors: boolean;
 	/** git 装饰徽标开关（explorer.decorations.badges；false 时隐藏字母徽标与气泡，着色保留） */
@@ -88,6 +129,19 @@ export const DEFAULT_EXPLORER_VIEW_SETTINGS: ExplorerViewSettings = {
 	fileNestingExpand: true,
 	fileNestingPatterns: DEFAULT_FILE_NESTING_PATTERNS,
 	openEditorsVisible: true,
+	openEditorsMinVisible: 0,
+	confirmPasteNative: true,
+	enableUndo: true,
+	confirmUndo: 'default',
+	expandSingleFolderWorkspaces: true,
+	autoOpenDroppedFile: true,
+	copyPathSeparator: 'auto',
+	copyRelativePathSeparator: 'auto',
+	filesEnableTrash: true,
+	readonlyInclude: [],
+	readonlyExclude: [],
+	treeIndent: 8,
+	renderIndentGuides: 'onHover',
 	gitDecorationsColors: true,
 	gitDecorationsBadges: true,
 	excludeGitIgnore: true,
@@ -125,6 +179,34 @@ function incrementalNamingModeOf(value: unknown): IncrementalNamingMode {
 	return value === 'smart' || value === 'disabled' ? value : 'simple';
 }
 
+/** 枚举项规整（取值不在白名单内回落默认） */
+function enumOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+	return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+/** 数字项规整：非有限数回落默认，其余取整并夹取到范围内 */
+function clampedIntOr(value: unknown, fallback: number, range: { min: number; max: number }): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return fallback;
+	}
+	return Math.min(range.max, Math.max(range.min, Math.round(value)));
+}
+
+/** 撤销确认级别规整（非法取值回落 default） */
+function confirmUndoOf(value: unknown): ExplorerConfirmUndo {
+	return enumOf(value, ['verbose', 'default', 'light'] as const, 'default');
+}
+
+/** 路径分隔符规整（非法取值回落 auto） */
+function pathSeparatorOf(value: unknown): ExplorerPathSeparator {
+	return enumOf(value, ['auto', '/', '\\'] as const, 'auto');
+}
+
+/** 缩进参考线模式规整（非法取值回落 onHover） */
+function indentGuidesOf(value: unknown): ExplorerIndentGuidesMode {
+	return enumOf(value, ['always', 'onHover', 'none'] as const, 'onHover');
+}
+
 /**
  * 规整资源管理器视图设置：非法枚举/类型回落默认值。
  * @param partial 来源设置（可为空）
@@ -158,6 +240,26 @@ export function normalizeExplorerViewSettings(
 		fileNestingExpand: boolOr(src.fileNestingExpand, DEFAULT_EXPLORER_VIEW_SETTINGS.fileNestingExpand),
 		fileNestingPatterns: Object.keys(patterns).length > 0 ? patterns : DEFAULT_FILE_NESTING_PATTERNS,
 		openEditorsVisible: boolOr(src.openEditorsVisible, DEFAULT_EXPLORER_VIEW_SETTINGS.openEditorsVisible),
+		openEditorsMinVisible: clampedIntOr(
+			src.openEditorsMinVisible,
+			DEFAULT_EXPLORER_VIEW_SETTINGS.openEditorsMinVisible,
+			OPEN_EDITORS_MIN_VISIBLE_RANGE
+		),
+		confirmPasteNative: boolOr(src.confirmPasteNative, DEFAULT_EXPLORER_VIEW_SETTINGS.confirmPasteNative),
+		enableUndo: boolOr(src.enableUndo, DEFAULT_EXPLORER_VIEW_SETTINGS.enableUndo),
+		confirmUndo: confirmUndoOf(src.confirmUndo),
+		expandSingleFolderWorkspaces: boolOr(
+			src.expandSingleFolderWorkspaces,
+			DEFAULT_EXPLORER_VIEW_SETTINGS.expandSingleFolderWorkspaces
+		),
+		autoOpenDroppedFile: boolOr(src.autoOpenDroppedFile, DEFAULT_EXPLORER_VIEW_SETTINGS.autoOpenDroppedFile),
+		copyPathSeparator: pathSeparatorOf(src.copyPathSeparator),
+		copyRelativePathSeparator: pathSeparatorOf(src.copyRelativePathSeparator),
+		filesEnableTrash: boolOr(src.filesEnableTrash, DEFAULT_EXPLORER_VIEW_SETTINGS.filesEnableTrash),
+		readonlyInclude: stringListOr(src.readonlyInclude, []),
+		readonlyExclude: stringListOr(src.readonlyExclude, []),
+		treeIndent: clampedIntOr(src.treeIndent, DEFAULT_EXPLORER_VIEW_SETTINGS.treeIndent, TREE_INDENT_RANGE),
+		renderIndentGuides: indentGuidesOf(src.renderIndentGuides),
 		gitDecorationsColors: boolOr(src.gitDecorationsColors, DEFAULT_EXPLORER_VIEW_SETTINGS.gitDecorationsColors),
 		gitDecorationsBadges: boolOr(src.gitDecorationsBadges, DEFAULT_EXPLORER_VIEW_SETTINGS.gitDecorationsBadges),
 		excludeGitIgnore: boolOr(src.excludeGitIgnore, DEFAULT_EXPLORER_VIEW_SETTINGS.excludeGitIgnore),
@@ -183,6 +285,19 @@ export type ExplorerEditorSettingsSource = {
 	explorerFileNestingExpand?: boolean;
 	explorerFileNestingPatterns?: Record<string, string>;
 	explorerOpenEditorsVisible?: boolean;
+	explorerOpenEditorsMinVisible?: number;
+	explorerConfirmPasteNative?: boolean;
+	explorerEnableUndo?: boolean;
+	explorerConfirmUndo?: ExplorerConfirmUndo;
+	explorerExpandSingleFolderWorkspaces?: boolean;
+	explorerAutoOpenDroppedFile?: boolean;
+	explorerCopyPathSeparator?: ExplorerPathSeparator;
+	explorerCopyRelativePathSeparator?: ExplorerPathSeparator;
+	filesEnableTrash?: boolean;
+	filesReadonlyInclude?: string[];
+	filesReadonlyExclude?: string[];
+	workbenchTreeIndent?: number;
+	workbenchTreeRenderIndentGuides?: ExplorerIndentGuidesMode;
 	explorerGitDecorationsColors?: boolean;
 	explorerGitDecorationsBadges?: boolean;
 	explorerExcludeGitIgnore?: boolean;
@@ -213,6 +328,19 @@ export function explorerViewSettingsFromEditorSettings(
 		fileNestingExpand: source?.explorerFileNestingExpand,
 		fileNestingPatterns: source?.explorerFileNestingPatterns,
 		openEditorsVisible: source?.explorerOpenEditorsVisible,
+		openEditorsMinVisible: source?.explorerOpenEditorsMinVisible,
+		confirmPasteNative: source?.explorerConfirmPasteNative,
+		enableUndo: source?.explorerEnableUndo,
+		confirmUndo: source?.explorerConfirmUndo,
+		expandSingleFolderWorkspaces: source?.explorerExpandSingleFolderWorkspaces,
+		autoOpenDroppedFile: source?.explorerAutoOpenDroppedFile,
+		copyPathSeparator: source?.explorerCopyPathSeparator,
+		copyRelativePathSeparator: source?.explorerCopyRelativePathSeparator,
+		filesEnableTrash: source?.filesEnableTrash,
+		readonlyInclude: source?.filesReadonlyInclude,
+		readonlyExclude: source?.filesReadonlyExclude,
+		treeIndent: source?.workbenchTreeIndent,
+		renderIndentGuides: source?.workbenchTreeRenderIndentGuides,
 		gitDecorationsColors: source?.explorerGitDecorationsColors,
 		gitDecorationsBadges: source?.explorerGitDecorationsBadges,
 		excludeGitIgnore: source?.explorerExcludeGitIgnore,

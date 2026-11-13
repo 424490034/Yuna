@@ -32,6 +32,8 @@ export type ContextMenuGroupsInput = {
 	isDir: boolean;
 	/** 菜单目标行是否存在（null=树空白区） */
 	hasRow: boolean;
+	/** 菜单目标是否根行（根行不允许重命名/删除） */
+	isRootRow?: boolean;
 	/** 浏览器可打开判定（html/htm/svg） */
 	canBrowser: boolean;
 	/** 粘贴可用性（剪贴板非空且同根） */
@@ -127,14 +129,14 @@ export function buildContextMenuGroups(t: MenuT, input: ContextMenuGroupsInput):
 		item('copy-path', t('explorer.ctx.copyPath'), actions.copyPath, { keybinding: 'Shift+Alt+C', disabled: !input.hasRow }),
 		item('copy-rel-path', t('explorer.ctx.copyRelPath'), actions.copyRelativePath, { keybinding: 'Ctrl+K Ctrl+Shift+C', disabled: !input.hasRow }),
 	]);
-	// 5_cutcopypaste 组
+	// 5_cutcopypaste 组（根行不进入剪贴板，剪切/复制置灰）
 	groups.push([
-		item('cut', t('explorer.ctx.cut'), actions.cut, { keybinding: 'Ctrl+X', disabled: !input.hasRow }),
-		item('copy', t('explorer.ctx.copy'), actions.copy, { keybinding: 'Ctrl+C', disabled: !input.hasRow }),
+		item('cut', t('explorer.ctx.cut'), actions.cut, { keybinding: 'Ctrl+X', disabled: !input.hasRow || input.isRootRow === true }),
+		item('copy', t('explorer.ctx.copy'), actions.copy, { keybinding: 'Ctrl+C', disabled: !input.hasRow || input.isRootRow === true }),
 		item('paste', t('explorer.ctx.paste'), actions.paste, { keybinding: 'Ctrl+V', disabled: !input.canPaste }),
 	]);
-	// 7_modification 组：重命名 + 删除（Alt 切永久删除）
-	if (input.hasRow) {
+	// 7_modification 组：重命名 + 删除（Alt 切永久删除；根行不提供）
+	if (input.hasRow && !input.isRootRow) {
 		groups.push([
 			item('rename', t('explorer.ctx.rename'), actions.rename, { keybinding: 'F2' }),
 			input.altHeld

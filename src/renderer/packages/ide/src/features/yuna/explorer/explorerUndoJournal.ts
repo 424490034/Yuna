@@ -18,6 +18,8 @@ export type ExplorerUndoEntry = {
 	rootKey: string;
 	/** 展示名（成功提示用） */
 	label: string;
+	/** 本条操作影响的条目数（批量撤销确认判定用） */
+	itemCount?: number;
 	/** 逆动作：返回是否成功 */
 	undo: () => Promise<boolean>;
 	/** 正向重做：返回是否成功 */
@@ -113,6 +115,16 @@ export function canUndoExplorerAction(): boolean {
 /** 是否可重做 */
 export function canRedoExplorerAction(): boolean {
 	return redoStack.length > 0;
+}
+
+/** 读取下一条可撤销条目（确认弹窗展示用；空栈返回 null） */
+export function peekExplorerUndoEntry(): ExplorerUndoEntry | null {
+	return undoStack[undoStack.length - 1] ?? null;
+}
+
+/** 读取下一条可重做条目（确认弹窗展示用；空栈返回 null） */
+export function peekExplorerRedoEntry(): ExplorerUndoEntry | null {
+	return redoStack[redoStack.length - 1] ?? null;
 }
 
 /**

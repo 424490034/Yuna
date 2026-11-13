@@ -47,6 +47,19 @@ const LoadingRing = styled.span`
 	animation: ${spinnerSpin} 0.8s linear infinite;
 `;
 
+/** 失联根徽标（红色感叹号，提示工作区文件夹无法解析） */
+const MissingMark = styled.span`
+	flex-shrink: 0;
+	margin-left: 6px;
+	padding: 0 5px;
+	border: 1px solid var(--void-status-error);
+	border-radius: 9px;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 14px;
+	color: var(--void-status-error);
+`;
+
 /** 徽标 props（title 为本地化提示） */
 export type ExplorerBadgeProps = {
 	/** 本地化提示 */
@@ -83,4 +96,16 @@ export function ExplorerReadOnlyBadge({ title }: ExplorerBadgeProps) {
  */
 export function ExplorerRowLoading({ title }: ExplorerBadgeProps) {
 	return <LoadingRing className="yuna-explorer-row-loading" title={title} data-explorer-loading="true" aria-label={title} role="status" />;
+}
+
+/**
+ * 失联根徽标（红色「!」）。
+ * @param p title
+ */
+export function ExplorerMissingBadge({ title }: ExplorerBadgeProps) {
+	return (
+		<MissingMark title={title} data-explorer-missing="true" aria-label={title}>
+			!
+		</MissingMark>
+	);
 }
