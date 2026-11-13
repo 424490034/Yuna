@@ -40,17 +40,24 @@ export type ExplorerUndoOutcome = {
 	label?: string;
 };
 
-/** 日志快照（供可选 UI 订阅按钮态） */
+/** 撤销/重做日志快照（菜单可用性与标签展示数据源，引用在变更时才更新） */
 export type ExplorerUndoJournalSnapshot = {
-	/** 是否可撤销 */
+	/** 撤销栈是否非空 */
 	canUndo: boolean;
-	/** 是否可重做 */
+	/** 重做栈是否非空 */
 	canRedo: boolean;
+	/** 撤销栈条目数 */
+	undoCount: number;
+	/** 重做栈条目数 */
+	redoCount: number;
 	/** 下一条可撤销条目展示名 */
 	undoLabel: string | null;
 	/** 下一条可重做条目展示名 */
 	redoLabel: string | null;
 };
+
+/** 日志变更订阅回调（快照经 getExplorerUndoJournalSnapshot 读取） */
+export type ExplorerUndoJournalListener = () => void;
 
 /** 日志容量上限 */
 const MAX_ENTRIES = 20;
@@ -70,49 +77,53 @@ let inFlight = false;
 /** 日志代次（clear 递增，用于丢弃执行中的过期结果） */
 let generation = 0;
 
-/** 订阅者集合 */
-const listeners = new Set<() => void>();
+/** 快照订阅者集合 */
+const journalListeners = new Set<ExplorerUndoJournalListener>();
 
-/** 当前快照（内容变化时重建，保证引用稳定） */
-let snapshot: ExplorerUndoJournalSnapshot = {
-	canUndo: false,
-	canRedo: false,
-	undoLabel: null,
-	redoLabel: null,
-};
-
-/** 重建快照并通知订阅者 */
-function emitChange(): void {
-	const undoTop = undoStack[undoStack.length - 1];
-	const redoTop = redoStack[redoStack.length - 1];
-	snapshot = {
-		canUndo: Boolean(undoTop),
-		canRedo: Boolean(redoTop),
-		undoLabel: undoTop?.label ?? null,
-		redoLabel: redoTop?.label ?? null,
+/** 根据双栈构造快照 */
+function buildSnapshot(): ExplorerUndoJournalSnapshot {
+	const undoEntry = undoStack[undoStack.length - 1] ?? null;
+	const redoEntry = redoStack[redoStack.length - 1] ?? null;
+	return {
+		canUndo: undoEntry !== null,
+		canRedo: redoEntry !== null,
+		undoCount: undoStack.length,
+		redoCount: redoStack.length,
+		undoLabel: undoEntry?.label ?? null,
+		redoLabel: redoEntry?.label ?? null,
 	};
-	listeners.forEach((listener) => listener());
 }
 
-/** 读取当前日志快照（引用随变更更新，可直接用于 useSyncExternalStore） */
+/** 当前快照（订阅方读取；引用仅在栈变更时更新） */
+let journalSnapshot: ExplorerUndoJournalSnapshot = buildSnapshot();
+
+/** 重建快照并通知订阅者（栈内容变更后调用） */
+function publishSnapshot(): void {
+	journalSnapshot = buildSnapshot();
+	for (const listener of [...journalListeners]) {
+		listener();
+	}
+}
+
+/** 读取当前日志快照（菜单可用性与标签展示用） */
 export function getExplorerUndoJournalSnapshot(): ExplorerUndoJournalSnapshot {
-	return snapshot;
+	return journalSnapshot;
 }
 
-/** 订阅日志变化（返回取消订阅函数） */
-export function subscribeExplorerUndoJournal(listener: () => void): () => void {
-	listeners.add(listener);
+/** 订阅日志变更（返回取消订阅函数） */
+export function subscribeExplorerUndoJournal(listener: ExplorerUndoJournalListener): () => void {
+	journalListeners.add(listener);
 	return () => {
-		listeners.delete(listener);
+		journalListeners.delete(listener);
 	};
 }
 
-/** 是否可撤销 */
+/** 是否存在可撤销条目 */
 export function canUndoExplorerAction(): boolean {
 	return undoStack.length > 0;
 }
 
-/** 是否可重做 */
+/** 是否存在可重做条目 */
 export function canRedoExplorerAction(): boolean {
 	return redoStack.length > 0;
 }
@@ -141,7 +152,7 @@ export function pushExplorerUndoEntry(entry: ExplorerUndoEntryInput): void {
 		undoStack = undoStack.slice(undoStack.length - MAX_ENTRIES);
 	}
 	redoStack = [];
-	emitChange();
+	publishSnapshot();
 }
 
 /**
@@ -169,7 +180,6 @@ export async function undoExplorerAction(): Promise<ExplorerUndoOutcome> {
 			return { status: 'failed', label: entry.label };
 		}
 		redoStack.push(entry);
-		emitChange();
 		return { status: 'done', label: entry.label };
 	} catch {
 		if (gen === generation) {
@@ -178,6 +188,7 @@ export async function undoExplorerAction(): Promise<ExplorerUndoOutcome> {
 		return { status: 'failed', label: entry.label };
 	} finally {
 		inFlight = false;
+		publishSnapshot();
 	}
 }
 
@@ -206,7 +217,6 @@ export async function redoExplorerAction(): Promise<ExplorerUndoOutcome> {
 			return { status: 'failed', label: entry.label };
 		}
 		undoStack.push(entry);
-		emitChange();
 		return { status: 'done', label: entry.label };
 	} catch {
 		if (gen === generation) {
@@ -215,6 +225,7 @@ export async function redoExplorerAction(): Promise<ExplorerUndoOutcome> {
 		return { status: 'failed', label: entry.label };
 	} finally {
 		inFlight = false;
+		publishSnapshot();
 	}
 }
 
@@ -223,5 +234,5 @@ export function clearExplorerUndoJournal(): void {
 	generation += 1;
 	undoStack = [];
 	redoStack = [];
-	emitChange();
+	publishSnapshot();
 }

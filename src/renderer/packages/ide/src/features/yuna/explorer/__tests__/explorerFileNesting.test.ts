@@ -2,7 +2,7 @@
  * explorerFileNesting 单测：默认规则嵌套、目录不参与、先匹配者优先。
  */
 
-import { collectNestedRels, nestSiblings, shouldBypassNesting } from '../explorerFileNesting';
+import { nestSiblings } from '../explorerFileNesting';
 import {
 	DEFAULT_FILE_NESTING_PATTERNS,
 	formatFileNestingPatterns,
@@ -91,30 +91,6 @@ describe('nestSiblings', () => {
 		const entries = nestSiblings([file('a.ts'), file('b.ts')], patterns);
 		expect(entries.map((e) => e.node.name)).toEqual(['a.ts']);
 		expect(entries[0].nested.map((n) => n.name)).toEqual(['b.ts']);
-	});
-});
-
-describe('collectNestedRels', () => {
-	it('收集整组嵌套文件 rel（不含父文件自身）', () => {
-		const entries = nestSiblings(
-			[file('a.ts'), file('a.js'), file('a.min.js')],
-			DEFAULT_FILE_NESTING_PATTERNS,
-		);
-		expect(collectNestedRels(entries[0])).toEqual(['a.js', 'a.min.js']);
-	});
-
-	it('无嵌套时返回空数组', () => {
-		expect(collectNestedRels({ node: file('a.ts'), nested: [] })).toEqual([]);
-	});
-});
-
-describe('shouldBypassNesting', () => {
-	it('过滤生效时绕过嵌套', () => {
-		expect(shouldBypassNesting(true)).toBe(true);
-	});
-
-	it('过滤未生效时不绕过嵌套', () => {
-		expect(shouldBypassNesting(false)).toBe(false);
 	});
 });
 

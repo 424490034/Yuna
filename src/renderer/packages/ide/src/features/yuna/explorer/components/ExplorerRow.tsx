@@ -9,7 +9,7 @@ import { Fragment, memo, type CSSProperties, type DragEventHandler } from 'react
 import styled from 'styled-components';
 import { ExplorerFileIcon } from '../fileIcons';
 import { ExplorerMissingBadge, ExplorerReadOnlyBadge, ExplorerRowLoading, ExplorerSymlinkBadge } from './ExplorerRowBadges';
-import type { ExplorerRow } from '../flattenRows';
+import { buildExpandedKey, type ExplorerRow } from '../flattenRows';
 
 /** git 状态字母 → i18n 状态名查表入参（tooltip 用；键随语言包注入） */
 export type GitStatusLabelOf = (label: string) => string;
@@ -291,7 +291,7 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 				/** 激活段（分段键盘焦点） */
 				const isActive = p.activeSegmentIndex === i;
 				return (
-					<Fragment key={`${segment.rootKey}:${segment.rel}`}>
+					<Fragment key={buildExpandedKey(segment.rootKey, segment.rel)}>
 						{i > 0 ? <span>/</span> : null}
 						<SegmentName
 							$color={isTail ? nameColor || 'inherit' : 'var(--void-fg-3)'}

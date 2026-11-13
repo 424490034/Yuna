@@ -1,16 +1,18 @@
 /**
  * saveTabs — 批量保存指定标签（「保存全部」链路）：
- * 逐 tab 写盘 → 登记保存版本号 → 刷新磁盘基线 → 清脏标与草稿；
- * 全部结束后刷新一次 git 状态。写盘失败保持该 tab 的脏态，不中断其余 tab 的保存。
+ * 逐 tab 走共享写盘核心（写盘 + 保存版本登记 + 磁盘基线更新）；
+ * 失败保持该 tab 的脏态，不中断其余 tab 的保存；全部结束后刷新一次 git 状态。
  */
 
 import type { EditorTab } from '../../components/editor/EditorTabBar';
-import { setEditorDiskBaseline } from '../../utils/editorDiskBaseline';
+import { saveFileCore } from './saveFileCore';
 
 /** 批量保存回调集（由挂载层注入；写盘通道与既有单 tab 保存一致） */
 export type SaveTabsCallbacks = {
 	/** tab 内容成功落盘后的登记回调（记录保存版本号，撤销回存点自动清脏） */
 	onTabSaved?: (tabId: string) => void;
+	/** 写盘失败上报（缺省静默） */
+	onWriteError?: (error: string) => void;
 	/** 保存后刷新 git 状态（全部 tab 写完调用一次） */
 	refreshGit?: () => void | Promise<unknown>;
 };
@@ -23,7 +25,7 @@ export type SaveTabsResult = { saved: number; failed: number };
  * @param shell 主进程通道（缺省直接返回空结果）
  * @param tabs 待保存标签列表
  * @param resolveContent 内容真相源解析（优先共享模型缓冲，回退草稿/编辑器缓冲）
- * @param callbacks 保存版本登记与 git 刷新回调
+ * @param callbacks 保存版本登记、失败上报与 git 刷新回调
  */
 export async function saveTabs(
 	shell: NonNullable<Window['yunaShell']> | undefined,
@@ -40,22 +42,21 @@ export async function saveTabs(
 	}
 	for (const tab of tabs) {
 		// info 逐 tab 写盘：内容真相源由调用方解析（分组布局读共享模型缓冲）
-		const r = (await shell.invoke('fs:writeFile', tab.filePath.trim(), resolveContent(tab), '', {
+		const content = resolveContent(tab);
+		const result = await saveFileCore({
+			shell,
+			filePath: tab.filePath,
+			content,
 			rootKey: tab.rootKey,
-		})) as {
-			ok?: boolean;
-			error?: string;
-		};
+			baselineKey: tab.id,
+			onSaved: () => callbacks?.onTabSaved?.(tab.id),
+			onWriteError: callbacks?.onWriteError,
+		});
 		// info 写盘失败保持 dirty 状态并计数，不中断其余 tab 的保存
-		if (r?.ok === false) {
-			// eslint-disable-next-line no-console
-			console.error('[ide] 批量保存写盘失败:', tab.filePath, r.error ?? 'unknown');
+		if (!result.ok) {
 			failed += 1;
 			continue;
 		}
-		callbacks?.onTabSaved?.(tab.id);
-		// info 保存后的磁盘内容成为新的对账基线
-		setEditorDiskBaseline(tab.id, resolveContent(tab));
 		saved += 1;
 	}
 	if (saved > 0) {

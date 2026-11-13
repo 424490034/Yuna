@@ -3,7 +3,7 @@
  */
 
 import { createExplorerMutations, type CreateExplorerMutationsParams } from '../../hooks/useExplorerMutations';
-import { canUndoExplorerAction, clearExplorerUndoJournal, redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
+import { clearExplorerUndoJournal, peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
 
 /** 通道桩实现 */
 type InvokeImpl = (channel: string, ...args: unknown[]) => Promise<unknown>;
@@ -76,7 +76,7 @@ describe('写操作撤销日志记录', () => {
 		expect(result.copied).toEqual(['dest/a.ts', 'dest/b.ts']);
 		expect(result.moved).toEqual([]);
 		expect(result.failed).toEqual([]);
-		expect(canUndoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
 		const outcome = await undoExplorerAction();
 		expect(outcome.status).toBe('done');
 		expect(lastCallArgs(invoke, 'fs:removeEntry')).toEqual(['dest/b.ts']);
@@ -115,7 +115,7 @@ describe('写操作撤销日志记录', () => {
 		expect(result.moved).toEqual([]);
 		expect(result.failed).toEqual(['b.ts']);
 		// 已完成部分记录一条撤销，撤销只删除已完成副本
-		expect(canUndoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
 		expect((await undoExplorerAction()).status).toBe('done');
 		expect(lastCallArgs(invoke, 'fs:removeEntry')).toEqual(['dest/a.ts']);
 	});
@@ -211,7 +211,7 @@ describe('写操作撤销日志记录', () => {
 			return Promise.resolve({ ok: true });
 		});
 		expect(await mutations.importEntries('dest', ['C:/ext/x.ts'])).toBe(true);
-		expect(canUndoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
 		// 部分跳过视为部分失败，不写入撤销日志
 		importResult = {
 			ok: true,
@@ -220,14 +220,14 @@ describe('写操作撤销日志记录', () => {
 		};
 		clearExplorerUndoJournal();
 		expect(await mutations.importEntries('dest', ['C:/ext/y.ts', 'C:/ext/z.ts'])).toBe(true);
-		expect(canUndoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).toBeNull();
 	});
 
 	it('移到回收站/永久删除：不记录撤销', async () => {
 		const { mutations } = makeMutations(() => Promise.resolve({ ok: true }));
 		expect(await mutations.trashEntries(['a.ts'])).toBe(true);
-		expect(canUndoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).toBeNull();
 		expect(await mutations.deletePermanentEntries(['b.ts'])).toBe(true);
-		expect(canUndoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).toBeNull();
 	});
 });

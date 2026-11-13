@@ -6,6 +6,8 @@
  *   故在途载荷由本模块的模块级变量承载（同一时刻窗口内至多一次拖拽）
  */
 
+import { normalizeRel as normalizeRelPath } from '../explorer/pathUtils';
+
 /** 仓内拖拽自定义 MIME 类型（用于与操作系统文件拖放区分） */
 export const EXPLORER_DRAG_MIME = 'application/x-yuna-explorer-items';
 
@@ -96,9 +98,9 @@ export function parseFileUriList(raw: string | null | undefined): string[] {
 	return paths;
 }
 
-/** 归一化相对路径为单个正斜杠形式（用于前缀比较） */
+/** 归一化相对路径为单个正斜杠形式并去掉尾部分隔符（用于前缀比较；分隔符归一复用公共路径工具） */
 function normalizeRel(rel: string): string {
-	return rel.replace(/\\/g, '/').replace(/\/+$/, '');
+	return normalizeRelPath(rel).replace(/\/+$/, '');
 }
 
 /** rel 是否位于 dirRel 之内（dirRel 为空串表示仓根，恒成立；含 dirRel 自身） */
@@ -158,6 +160,18 @@ export function canDropInternalInto(params: {
 /** 序列化拖拽载荷（dataTransfer 文本兜底；同窗判定以模块在途载荷为准） */
 export function serializeExplorerDragPayload(payload: ExplorerDragPayload): string {
 	return JSON.stringify(payload);
+}
+
+/**
+ * 投放时的仓内载荷来源解析：优先模块在途载荷（同窗口），缺失时回退 dataTransfer 文本（跨窗口）。
+ * @param active 模块在途载荷
+ * @param raw dataTransfer 中的载荷 JSON
+ */
+export function resolveExplorerDragPayload(
+	active: ExplorerDragPayload | null,
+	raw: string | null | undefined
+): ExplorerDragPayload | null {
+	return active ?? parseExplorerDragPayload(raw);
 }
 
 /** 解析拖拽载荷文本（形状非法 / 空条目的载荷返回 null，避免脏数据驱动文件操作） */

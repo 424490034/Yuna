@@ -8,7 +8,6 @@ import { flattenRows, type ExplorerRow } from '../flattenRows';
 import type { DirListData } from '../types';
 import {
   FILTER_RESULT_LIMIT,
-  countMatchesInChildren,
   filterTreeRows,
   fuzzyMatchRanges,
   isRowMatched,
@@ -298,22 +297,6 @@ describe('filterTreeRows 过滤模式平铺', () => {
     const result = filterTreeRows(rows, 'a', { mode: 'filter' });
     expect(result.rows.map((r) => r.node.name)).toEqual(['proj', 'a.js', 'a.ts']);
   });
-});
-
-describe('countMatchesInChildren 独立计数', () => {
-  it('统计目录后代命中行数（跨压缩行）', () => {
-    const model = createChainModel();
-    const rows = rowsOf(model, ['', 'a/b/c']);
-    const isMatch = (r: ExplorerRow) => isRowMatched(r, 'f1');
-    expect(countMatchesInChildren(rows, expKey('rk', ''), isMatch)).toBe(1);
-    expect(countMatchesInChildren(rows, expKey('rk', 'a/b/c'), isMatch)).toBe(1);
-  });
-
-  it('目录 key 不存在返回 0', () => {
-    const model = createBasicModel();
-    const rows = rowsOf(model);
-		expect(countMatchesInChildren(rows, 'rk:not-exist', () => true)).toBe(0);
-	});
 });
 
 describe('模糊匹配 fuzzyMatchRanges', () => {

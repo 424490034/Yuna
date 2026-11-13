@@ -115,9 +115,6 @@ export type WorkspaceExplorerHandle = {
 	refresh: () => void;
 };
 
-/** 侧栏搜索结果条目 */
-export type ExplorerSearchResult = { rel: string; fileName: string; dir: string };
-
 /** Find in Folder 范围（rootKey 定位根，dirRel 为目录相对路径） */
 export type ExplorerFindScope = { rootKey: string; dirRel: string } | null;
 

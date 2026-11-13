@@ -32,6 +32,51 @@ export type ExplorerRow = {
 /** 展开状态键格式（rootKey:rel，与行 key 一致） */
 export type ExpandedSet = ReadonlySet<string>;
 
+/** 展开键分隔符（rootKey 与 rel 之间；根键可能自带冒号，解析按最长根键前缀匹配） */
+export const EXPANDED_KEY_SEPARATOR = ':';
+
+/** 展开键解析结果 */
+export type ParsedExpandedKey = {
+	/** 原始展开键（rootKey:rel） */
+	key: string;
+	/** 根键（可为含冒号的路径形态） */
+	rootKey: string;
+	/** 相对根路径（可为空串，表示根目录自身） */
+	rel: string;
+};
+
+/**
+ * 拼接展开键（rootKey:rel）。
+ * @param rootKey 根键
+ * @param rel 相对根路径（可为空串）
+ */
+export function buildExpandedKey(rootKey: string, rel: string): string {
+	return `${rootKey}${EXPANDED_KEY_SEPARATOR}${rel}`;
+}
+
+/**
+ * 解析展开键为根键与相对路径：按「最长匹配根键」切分，不能取第一个冒号（路径形态根键含冒号）。
+ * @param key 展开键（rootKey:rel）
+ * @param rootKeys 当前根键清单
+ * @returns 解析结果；无匹配根键返回 null（文件嵌套折叠标记键等跳过）
+ */
+export function parseExpandedKey(key: string, rootKeys: readonly string[]): ParsedExpandedKey | null {
+	/** 已匹配的最长根键 */
+	let matched: string | null = null;
+	for (const rootKey of rootKeys) {
+		if (rootKey.length === 0 || !key.startsWith(buildExpandedKey(rootKey, ''))) {
+			continue;
+		}
+		if (matched === null || rootKey.length > matched.length) {
+			matched = rootKey;
+		}
+	}
+	if (matched === null) {
+		return null;
+	}
+	return { key, rootKey: matched, rel: key.slice(matched.length + EXPANDED_KEY_SEPARATOR.length) };
+}
+
 /** 文件嵌套默认展开时的「已折叠」标记前缀（与展开键共用同一集合） */
 export const NEST_COLLAPSED_PREFIX = '\u0001nest-collapsed\u0001';
 
@@ -59,11 +104,6 @@ export type FlattenOptions = {
 	/** 过滤时平铺：为 true 时不套用文件嵌套（缺省 false，保持既有调用行为） */
 	bypassNesting?: boolean;
 };
-
-/** 展开状态键（rootKey + rel 拼接） */
-function expandKey(rootKey: string, rel: string): string {
-	return `${rootKey}:${rel}`;
-}
 
 /** 目录是否可压缩：已加载且恰好一个子且该子为目录（根节点 rel='' 不参与） */
 function isCompressable(node: ExplorerNode): boolean {
@@ -101,7 +141,7 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 		if (compact && node.rel !== '' && isCompressable(node)) {
 			const trail = buildTrail(node);
 			const tail = trail[trail.length - 1];
-			const key = expandKey(node.rootKey, tail.rel);
+			const key = buildExpandedKey(node.rootKey, tail.rel);
 			rows.push({ key, node: tail, depth, trail, isTruncationMarker: false, nestedCount: 0 });
 			// 链尾展开 → 渲染链尾子级（截断标记 + 排序递归）
 			if (opts.expanded.has(key)) {
@@ -110,14 +150,14 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 			return;
 		}
 		rows.push({
-			key: expandKey(node.rootKey, node.rel),
+			key: buildExpandedKey(node.rootKey, node.rel),
 			node,
 			depth,
 			trail: [node],
 			isTruncationMarker: false,
 			nestedCount: 0,
 		});
-		if (node.kind === 'dir' && node.loaded && opts.expanded.has(expandKey(node.rootKey, node.rel))) {
+		if (node.kind === 'dir' && node.loaded && opts.expanded.has(buildExpandedKey(node.rootKey, node.rel))) {
 			walkChildren(node, depth + 1);
 		}
 	};
@@ -150,7 +190,7 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 				parentRow.nestedCount = entry.nested.length;
 				parentRow.nestedRels = entry.nested.map((nestedNode) => nestedNode.rel);
 			}
-			const key = expandKey(entry.node.rootKey, entry.node.rel);
+			const key = buildExpandedKey(entry.node.rootKey, entry.node.rel);
 			// 嵌套可见性：expand=true 默认展开（可折叠标记覆盖），否则按展开集合
 			const nestedExpanded =
 				nesting?.expand === true ? !opts.expanded.has(nestCollapsedKey(key)) : opts.expanded.has(key);
@@ -161,7 +201,7 @@ export function flattenRows(model: ExplorerModel, opts: FlattenOptions): Explore
 		// 截断标记行（IDE 约定差异：行尾提示目录列表被截断）
 		if (model.isTruncated(dirNode.rootKey, dirNode.rel)) {
 			rows.push({
-				key: `${expandKey(dirNode.rootKey, dirNode.rel)}:truncated`,
+				key: `${buildExpandedKey(dirNode.rootKey, dirNode.rel)}:truncated`,
 				node: dirNode,
 				depth: childDepth,
 				trail: [dirNode],

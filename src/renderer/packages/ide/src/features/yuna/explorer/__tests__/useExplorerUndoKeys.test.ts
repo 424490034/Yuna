@@ -103,6 +103,29 @@ describe('useExplorerUndoKeys', () => {
 		expect(result.current.pendingConfirm).toMatchObject({ count: 3 });
 	});
 
+	it('confirmUndo=light 时单条与批量均直接执行（不进待确认态）', async () => {
+		peekUndoMock.mockReturnValue({
+			id: 3,
+			kind: 'move',
+			rootKey: 'main',
+			label: '移动 5 个项目',
+			itemCount: 5,
+			undo: async () => true,
+			redo: async () => true,
+		});
+		undoMock.mockResolvedValue({ status: 'done', label: '移动 5 个项目' });
+		/** 刷新桩 */
+		const refresh = jest.fn();
+		const { result } = renderHook(() => useExplorerUndoKeys({ refresh, confirmUndo: 'light' }));
+		await act(async () => {
+			result.current.runUndo();
+		});
+		// info 批量在 light 档也不弹确认，直接执行
+		expect(result.current.pendingConfirm).toBeNull();
+		expect(undoMock).toHaveBeenCalledTimes(1);
+		expect(refresh).toHaveBeenCalledTimes(1);
+	});
+
 	it('空栈/重入/失败不刷新', async () => {
 		/** 刷新桩 */
 		const refresh = jest.fn();

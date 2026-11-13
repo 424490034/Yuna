@@ -14,7 +14,6 @@ import {
 	firstDirtyTabId,
 	isOpenEditorsReorderEnabled,
 	pickSavableTabs,
-	sortTabsForOpenEditors,
 	type OpenEditorsDropPosition,
 	type OpenEditorsGroup,
 } from '../openEditorsCore';
@@ -79,6 +78,8 @@ export type ExplorerOpenEditorsProps = {
 	resolveDroppedFilePath?: (file: File) => string | null;
 	/** 正在保存的组 id（组头保存按钮 loading；null=无） */
 	savingGroupId?: string | null;
+	/** 正在关闭的组 id（组头关闭按钮 loading；null=无） */
+	closingGroupId?: string | null;
 };
 
 /**
@@ -106,22 +107,26 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 		onCloseGroup,
 		resolveDroppedFilePath,
 		savingGroupId,
+		closingGroupId,
 	} = p;
-	/** 按当前排序模式排列的标签（重排仅编辑器顺序模式可用） */
-	const sortedTabs = useMemo(() => sortTabsForOpenEditors(p.tabs, sortOrder), [p.tabs, sortOrder]);
 	/** 是否允许内部拖拽重排（分组视图与非编辑器顺序模式均禁用） */
 	const reorderEnabled = isOpenEditorsReorderEnabled(sortOrder, p.groups);
-	/** tab id 序列（拖拽重排计算输入，按渲染顺序） */
-	const tabIdList = useMemo(() => sortedTabs.map((tab) => tab.id), [sortedTabs]);
 	/** 待保存标签集合（保存全部数据源 + 按钮启用判定） */
 	const savableTabs = useMemo(() => pickSavableTabs(p.tabs), [p.tabs]);
 	/** 未保存标签计数（分节头徽标数据源） */
 	const dirtyCount = useMemo(() => countDirtyTabs(p.tabs), [p.tabs]);
-	/** 渲染行数据（名称/目录预计算；分组视图含组头行） */
+	/** 渲染行数据（唯一排序源：行模型直接输出最终顺序；分组视图含组头行） */
 	const rows = useMemo(
 		() => buildOpenEditorsRows({ tabs: p.tabs, groups: p.groups, sortOrder }),
 		[p.tabs, p.groups, sortOrder],
 	);
+	/** 渲染顺序标签序列（从行模型派生，保证拖拽下标与脏标签激活与展示顺序一致） */
+	const orderedTabs = useMemo(
+		() => rows.flatMap((row) => (row.kind === 'tab' ? [row.tab] : [])),
+		[rows],
+	);
+	/** tab id 序列（拖拽重排计算输入，按渲染顺序） */
+	const tabIdList = useMemo(() => orderedTabs.map((tab) => tab.id), [orderedTabs]);
 	/** 来源 tab 绝对路径解析（按 tab id 查记录后交上层换算） */
 	const resolveAbsPath = useCallback(
 		(tabId: string) => {
@@ -156,13 +161,13 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 	const handleCycleSort = useCallback(() => {
 		setSortOrder(nextOpenEditorsSortOrder(sortOrder));
 	}, [setSortOrder, sortOrder]);
-	/** 点击未保存徽标：激活排序后列表中的首个脏标签（与行展示顺序一致） */
+	/** 点击未保存徽标：激活渲染顺序中的首个脏标签（与行展示顺序一致） */
 	const handleActivateFirstDirty = useCallback(() => {
-		const firstId = firstDirtyTabId(sortedTabs);
+		const firstId = firstDirtyTabId(orderedTabs);
 		if (firstId) {
 			onActivate(firstId);
 		}
-	}, [onActivate, sortedTabs]);
+	}, [onActivate, orderedTabs]);
 	/** 行关闭回调（绑行数据，供 Row 组件 memo 复用） */
 	const handleRowClose = useCallback((tabId: string) => onClose(tabId), [onClose]);
 	/** 行激活回调（绑行数据，供 Row 组件 memo 复用） */
@@ -204,6 +209,7 @@ export const ExplorerOpenEditors = memo(function ExplorerOpenEditors(p: Explorer
 								groupId={row.groupId}
 								label={row.label}
 								saving={savingGroupId === row.groupId}
+								closing={closingGroupId === row.groupId}
 								onSaveGroup={saveGroupAction}
 								onCloseGroup={closeGroupAction}
 							/>

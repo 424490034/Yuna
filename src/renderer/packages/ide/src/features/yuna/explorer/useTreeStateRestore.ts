@@ -8,19 +8,13 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { parseExpandedKey, type ParsedExpandedKey } from './flattenRows';
 
 /** 恢复加载结果状态（skipped=节点缺失/非目录/已加载，无需请求） */
 export type TreeRestoreLoadStatus = 'loaded' | 'skipped' | 'not-found' | 'failed';
 
-/** 展开键解析结果 */
-export type ResolvedExpandedKey = {
-	/** 原始展开键（rootKey:rel） */
-	key: string;
-	/** 根键（可为含冒号的路径形态） */
-	rootKey: string;
-	/** 相对根路径（非空） */
-	rel: string;
-};
+/** 展开键解析结果（与扁平化层共用同一解析实现） */
+export type ResolvedExpandedKey = ParsedExpandedKey;
 
 /** 同深度补加载最大并发数 */
 export const TREE_RESTORE_CONCURRENCY = 4;
@@ -49,20 +43,7 @@ export type UseTreeStateRestoreParams = {
  * @returns 解析结果；无匹配根键返回 null（文件嵌套标记键等跳过）
  */
 export function resolveExpandedKey(key: string, rootKeys: readonly string[]): ResolvedExpandedKey | null {
-	/** 已匹配的最长根键 */
-	let matched: string | null = null;
-	for (const rootKey of rootKeys) {
-		if (rootKey.length === 0 || !key.startsWith(`${rootKey}:`)) {
-			continue;
-		}
-		if (matched === null || rootKey.length > matched.length) {
-			matched = rootKey;
-		}
-	}
-	if (matched === null) {
-		return null;
-	}
-	return { key, rootKey: matched, rel: key.slice(matched.length + 1) };
+	return parseExpandedKey(key, rootKeys);
 }
 
 /** 相对路径深度（根 '' 为 0，'a' 为 1，'a/b' 为 2） */

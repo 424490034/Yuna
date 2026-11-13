@@ -5,6 +5,8 @@
  * 根键本身可能含冒号（如盘符路径），取第一个冒号切分会得到错误根键。
  */
 
+import { buildExpandedKey } from './flattenRows';
+
 /** 自动展开条目（根键 + 相对路径） */
 export type AutoExpandedEntry = {
 	/** 条目所属根键 */
@@ -29,7 +31,7 @@ export function computeAutoCollapseKeys(
 	const collapse: AutoExpandedEntry[] = [];
 	for (const entry of autoExpanded) {
 		/** 条目对应的展开键 */
-		const key = `${entry.rootKey}:${entry.rel}`;
+		const key = buildExpandedKey(entry.rootKey, entry.rel);
 		if (!expanded.has(key)) {
 			continue;
 		}

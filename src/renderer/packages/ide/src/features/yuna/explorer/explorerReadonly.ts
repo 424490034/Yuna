@@ -6,6 +6,7 @@
  */
 
 import { isPathExcludedByGlobs } from '../../../../../../../shared/ide/explorerGlob';
+import { normalizeRel as normalizeRelPath } from './pathUtils';
 
 /** 只读 glob 配置 */
 export type ExplorerReadonlyGlobs = {
@@ -15,9 +16,11 @@ export type ExplorerReadonlyGlobs = {
 	exclude: readonly string[];
 };
 
-/** 路径归一（去空白 + 反斜杠转正斜杠 + 去掉首尾斜杠） */
+/** 路径归一（去空白 + 反斜杠转正斜杠 + 去掉首尾斜杠；分隔符归一复用公共路径工具） */
 function normalizeRel(relPath: string): string {
-	return relPath.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+	return normalizeRelPath(relPath.trim())
+		.replace(/^\/+/, '')
+		.replace(/\/+$/, '');
 }
 
 /**
@@ -71,23 +74,4 @@ export function isReadonlyByGlobs(
 		return false;
 	}
 	return !isPathOrAncestorInGlobs(relPath, isDirectory, globs.exclude);
-}
-
-/**
- * 创建相对路径只读判定器（缺省按文件类型判定）。
- * 供动作桥/树层在发起写请求前复用同一份 glob 语义。
- * @param globs 只读 glob 配置
- */
-export function createReadonlyRelChecker(
-	globs: ExplorerReadonlyGlobs,
-): (relPath: string, isDirectory?: boolean) => boolean {
-	return (relPath, isDirectory = false) => isReadonlyByGlobs(relPath, isDirectory, globs);
-}
-
-/**
- * 只读配置是否启用（include 非空）。
- * @param globs 只读 glob 配置
- */
-export function hasReadonlyGlobs(globs: ExplorerReadonlyGlobs): boolean {
-	return globs.include.length > 0;
 }

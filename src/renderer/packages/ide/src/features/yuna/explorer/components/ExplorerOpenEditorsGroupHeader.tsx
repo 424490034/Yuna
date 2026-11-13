@@ -59,9 +59,13 @@ const GroupActionButton = styled.button`
 	background: transparent;
 	color: var(--void-fg-2);
 	cursor: pointer;
-	&:hover {
+	&:hover:not(:disabled) {
 		background: var(--void-bg-3);
 		color: var(--void-fg-0);
+	}
+	&:disabled {
+		color: var(--void-fg-3);
+		cursor: default;
 	}
 `;
 
@@ -77,6 +81,8 @@ export type ExplorerOpenEditorsGroupHeaderProps = {
 	onCloseGroup?: (groupId: string) => void;
 	/** 组保存进行中（保存按钮 loading 并禁用） */
 	saving?: boolean;
+	/** 组关闭进行中（关闭按钮 loading 并禁用） */
+	closing?: boolean;
 };
 
 /**
@@ -91,6 +97,8 @@ export const ExplorerOpenEditorsGroupHeader = memo(function ExplorerOpenEditorsG
 	const { groupId, onSaveGroup, onCloseGroup } = p;
 	/** 是否保存中（保存按钮 loading 并禁用） */
 	const saving = p.saving === true;
+	/** 是否关闭中（关闭按钮 loading 并禁用） */
+	const closing = p.closing === true;
 	/** 是否存在组级动作（无动作时不渲染动作容器） */
 	const hasActions = onSaveGroup != null || onCloseGroup != null;
 	/** 保存组（回传组标识；保存中忽略重复点击） */
@@ -99,8 +107,12 @@ export const ExplorerOpenEditorsGroupHeader = memo(function ExplorerOpenEditorsG
 			onSaveGroup?.(groupId);
 		}
 	}, [onSaveGroup, groupId, saving]);
-	/** 关闭组（回传组标识） */
-	const handleClose = useCallback(() => onCloseGroup?.(groupId), [onCloseGroup, groupId]);
+	/** 关闭组（回传组标识；关闭中忽略重复点击） */
+	const handleClose = useCallback(() => {
+		if (!closing) {
+			onCloseGroup?.(groupId);
+		}
+	}, [onCloseGroup, groupId, closing]);
 	return (
 		<GroupRow role="group" aria-label={p.label}>
 			<GroupTitle title={p.label}>{p.label}</GroupTitle>
@@ -121,11 +133,13 @@ export const ExplorerOpenEditorsGroupHeader = memo(function ExplorerOpenEditorsG
 					{onCloseGroup ? (
 						<GroupActionButton
 							type="button"
-							title={t('explorer.openEditorsCloseGroup')}
-							aria-label={t('explorer.openEditorsCloseGroup')}
+							title={t(closing ? 'explorer.openEditorsClosingGroup' : 'explorer.openEditorsCloseGroup')}
+							aria-label={t(closing ? 'explorer.openEditorsClosingGroup' : 'explorer.openEditorsCloseGroup')}
+							aria-busy={closing}
+							disabled={closing}
 							onClick={handleClose}
 						>
-							<ExplorerCodicon code={CodiconCode.closeAll} />
+							{closing ? <SaveSpinner aria-hidden="true" /> : <ExplorerCodicon code={CodiconCode.closeAll} />}
 						</GroupActionButton>
 					) : null}
 				</GroupActions>

@@ -4,7 +4,7 @@
  * 优先落在被删行的下一个兄弟行；没有时回退到父目录；父目录不存在则返回 null。
  */
 
-import type { ExplorerRow } from './flattenRows';
+import { buildExpandedKey, type ExplorerRow } from './flattenRows';
 
 /**
  * 解析删除后的焦点行 key。
@@ -37,7 +37,7 @@ export function resolveDeleteFocus(rows: ExplorerRow[], targetKeys: ReadonlySet<
 		break;
 	}
 	if (anchor.node.parent) {
-		return `${anchor.node.parent.rootKey}:${anchor.node.parent.rel}`;
+		return buildExpandedKey(anchor.node.parent.rootKey, anchor.node.parent.rel);
 	}
 	return null;
 }

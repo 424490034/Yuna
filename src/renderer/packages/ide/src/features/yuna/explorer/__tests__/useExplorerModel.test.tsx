@@ -3,7 +3,11 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { nestCollapsedKey } from '../flattenRows';
 import { useExplorerModel } from '../useExplorerModel';
+
+/** 文件嵌套配置（`*.ts` 收纳同名 `.js`；expand 控制默认展开） */
+const NESTING_PATTERNS = { '*.ts': '${capture}.js' };
 
 /** 构造 mock shell（invoke 注册目录数据表；返回类型保留 jest.Mock 供断言） */
 function createMockShell(dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]>) {
@@ -402,5 +406,117 @@ describe('useExplorerModel 数据编排', () => {
 		});
 		// 开关切换后新请求携带 ignored:true
 		expect(ignoredFlags[ignoredFlags.length - 1]).toBe(true);
+	});
+});
+
+describe('useExplorerModel reveal 嵌套父展开', () => {
+	it('reveal 嵌套子项：清除嵌套父的折叠标记并露出目标行', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [
+				{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' },
+				{ name: 'a.js', isDirectory: false, rel: 'src/a.js' },
+			],
+		});
+		const { result, rerender } = renderHook(
+			({ revealTarget }: { revealTarget: { rootKey: string; rel: string } | null }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget,
+					fileNesting: { enabled: true, expand: true, patterns: NESTING_PATTERNS },
+				}),
+			{ initialProps: { revealTarget: null as { rootKey: string; rel: string } | null } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		});
+		// 展开 src：默认展开模式下嵌套子项可见
+		await act(async () => {
+			result.current.toggleDir('rk', 'src');
+		});
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src/a.js');
+		});
+		// 折叠嵌套父：嵌套子项隐藏
+		act(() => {
+			result.current.toggleExpandedKey(nestCollapsedKey('rk:src/a.ts'));
+		});
+		expect(result.current.expanded.has(nestCollapsedKey('rk:src/a.ts'))).toBe(true);
+		expect(result.current.rows.map((r) => r.key)).not.toContain('rk:src/a.js');
+		// reveal 嵌套子项：折叠标记被清除且目标行可见
+		rerender({ revealTarget: { rootKey: 'rk', rel: 'src/a.js' } });
+		await waitFor(() => {
+			expect(result.current.expanded.has(nestCollapsedKey('rk:src/a.ts'))).toBe(false);
+		});
+		expect(result.current.rows.map((r) => r.key)).toContain('rk:src/a.js');
+	});
+
+	it('reveal 默认折叠模式的嵌套子项：补入嵌套父展开键', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [
+				{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' },
+				{ name: 'a.js', isDirectory: false, rel: 'src/a.js' },
+			],
+		});
+		const { result, rerender } = renderHook(
+			({ revealTarget }: { revealTarget: { rootKey: string; rel: string } | null }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget,
+					fileNesting: { enabled: true, expand: false, patterns: NESTING_PATTERNS },
+				}),
+			{ initialProps: { revealTarget: null as { rootKey: string; rel: string } | null } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		});
+		await act(async () => {
+			result.current.toggleDir('rk', 'src');
+		});
+		// 默认折叠：嵌套子项不可见
+		expect(result.current.rows.map((r) => r.key)).not.toContain('rk:src/a.js');
+		rerender({ revealTarget: { rootKey: 'rk', rel: 'src/a.js' } });
+		await waitFor(() => {
+			expect(result.current.expanded.has('rk:src/a.ts')).toBe(true);
+		});
+		expect(result.current.rows.map((r) => r.key)).toContain('rk:src/a.js');
+	});
+
+	it('reveal 非嵌套文件：无关嵌套父折叠标记保持不变', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [
+				{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' },
+				{ name: 'a.js', isDirectory: false, rel: 'src/a.js' },
+				{ name: 'c.ts', isDirectory: false, rel: 'src/c.ts' },
+			],
+		});
+		const { result, rerender } = renderHook(
+			({ revealTarget }: { revealTarget: { rootKey: string; rel: string } | null }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget,
+					fileNesting: { enabled: true, expand: true, patterns: NESTING_PATTERNS },
+				}),
+			{ initialProps: { revealTarget: null as { rootKey: string; rel: string } | null } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		});
+		act(() => {
+			result.current.toggleExpandedKey(nestCollapsedKey('rk:src/a.ts'));
+		});
+		rerender({ revealTarget: { rootKey: 'rk', rel: 'src/c.ts' } });
+		await waitFor(() => {
+			expect(result.current.expanded.has('rk:src')).toBe(true);
+		});
+		expect(result.current.expanded.has(nestCollapsedKey('rk:src/a.ts'))).toBe(true);
 	});
 });

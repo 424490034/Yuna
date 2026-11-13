@@ -2,7 +2,7 @@
  * fileComparers 单测 — 四态字典序：default 自然数字/大小写混排、upper/lower 首字符分组、unicode 码元序。
  */
 
-import { compareFileExtensions, compareFileNames, compareFileNamesDefault } from '../fileComparers';
+import { compareFileExtensions, compareFileNames } from '../fileComparers';
 
 /** 按比较器对名称数组排序 */
 function sortNames(names: string[], mode: Parameters<typeof compareFileNames>[2]): string[] {
@@ -25,12 +25,6 @@ describe('compareFileNames default（自然数字 + 大小写混排）', () => {
 	it('等值消歧按码元而非长度：foo01 在 foo1 之前', () => {
 		expect(compareFileNames('foo01', 'foo1', 'default')).toBeLessThan(0);
 		expect(compareFileNames('foo1', 'foo01', 'default')).toBeGreaterThan(0);
-	});
-
-	it('default 包装入口与显式 default 一致', () => {
-		expect(compareFileNamesDefault('file2.ts', 'file10.ts')).toBe(
-			compareFileNames('file2.ts', 'file10.ts', 'default'),
-		);
 	});
 });
 

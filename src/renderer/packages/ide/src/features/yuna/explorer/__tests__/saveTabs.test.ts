@@ -51,15 +51,17 @@ describe('saveTabs', () => {
 	it('写盘失败的 tab 保持脏态计数，不中断其余 tab', async () => {
 		const shell = makeShell({ 'src/t1.ts': { ok: false, error: 'disk-full' } });
 		const onTabSaved = jest.fn();
+		const onWriteError = jest.fn();
 		const result = await saveTabs(
 			shell,
 			[makeTab('t1'), makeTab('t2')],
 			() => 'content',
-			{ onTabSaved, refreshGit: jest.fn() },
+			{ onTabSaved, onWriteError, refreshGit: jest.fn() },
 		);
 		expect(result).toEqual({ saved: 1, failed: 1 });
 		expect(onTabSaved).not.toHaveBeenCalledWith('t1');
 		expect(onTabSaved).toHaveBeenCalledWith('t2');
+		expect(onWriteError).toHaveBeenCalledWith('disk-full');
 	});
 
 	it('无通道 / 空列表直接返回空结果（不刷新 git）', async () => {

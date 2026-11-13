@@ -3,6 +3,8 @@
  * 把绝对路径折算为文件名清单（限条数并给出溢出数量），同时携带目标工作区相对目录。
  */
 
+import { baseNameOf } from './pathUtils';
+
 /** 清单默认展示条目上限 */
 export const CLIPBOARD_IMPORT_NAME_LIMIT = 20;
 
@@ -21,8 +23,7 @@ export type ClipboardImportSummary = {
  * @param absPath 绝对路径
  */
 export function clipboardEntryName(absPath: string): string {
-	const segments = absPath.replace(/\\/g, '/').split('/').filter(Boolean);
-	return segments[segments.length - 1] ?? absPath;
+	return baseNameOf(absPath);
 }
 
 /**

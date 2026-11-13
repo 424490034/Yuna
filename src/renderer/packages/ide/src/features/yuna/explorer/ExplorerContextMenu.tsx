@@ -11,6 +11,7 @@ import type { ExplorerClipboardState } from './types';
 import { resolveCompareAvailability, useCompareSelection, type ExplorerCompareSelection } from './compareSelection';
 import { MenuBox, MenuItemButton, ItemLabel, ItemKey, MenuSeparator } from './contextMenuStyles';
 import { buildContextMenuGroups, type MenuItemDef, type OpenWithGroup, type CompareGroup, type ContextMenuGroupsInput } from './contextMenuItems';
+import { extNameOf } from './pathUtils';
 
 /** 菜单锚点状态（row=null 表示树空白区=根级菜单） */
 export type ExplorerMenuState = { x: number; y: number; row: ExplorerRow | null };
@@ -148,7 +149,7 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 	const isDir = row !== null && row.node.kind === 'dir';
 	/** 浏览器可打开判定（html/htm/svg） */
 	const canBrowser =
-		row !== null && row.node.kind === 'file' && ['.html', '.htm', '.svg'].includes(row.node.name.slice(row.node.name.lastIndexOf('.')).toLowerCase());
+		row !== null && row.node.kind === 'file' && ['.html', '.htm', '.svg'].includes(extNameOf(row.node.name).toLowerCase());
 	/** 粘贴可用性：剪贴板非空且同根（跨根粘贴禁用） */
 	const canPaste = p.clipboard !== null && p.clipboard.items.length > 0 && p.clipboard.rootKey === p.treeRootKey;
 	/** 比较菜单可用性（无基线 hidden / 同文件 hidden / 跨根 disabled / 同根异文件 enabled） */

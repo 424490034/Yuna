@@ -7,6 +7,8 @@ import {
 	canUndoExplorerAction,
 	clearExplorerUndoJournal,
 	getExplorerUndoJournalSnapshot,
+	peekExplorerRedoEntry,
+	peekExplorerUndoEntry,
 	pushExplorerUndoEntry,
 	redoExplorerAction,
 	subscribeExplorerUndoJournal,
@@ -32,15 +34,15 @@ describe('explorerUndoJournal', () => {
 	it('入栈后可撤销，撤销成功后进入重做栈', async () => {
 		const entry = makeEntry('新建 a.ts');
 		pushExplorerUndoEntry(entry);
-		expect(canUndoExplorerAction()).toBe(true);
-		expect(canRedoExplorerAction()).toBe(false);
-		expect(getExplorerUndoJournalSnapshot().undoLabel).toBe('新建 a.ts');
+		expect(peekExplorerUndoEntry()).not.toBeNull();
+		expect(peekExplorerRedoEntry()).toBeNull();
+		expect(peekExplorerUndoEntry()?.label).toBe('新建 a.ts');
 
 		const outcome = await undoExplorerAction();
 		expect(outcome).toEqual({ status: 'done', label: '新建 a.ts' });
 		expect(entry.undo).toHaveBeenCalledTimes(1);
-		expect(canUndoExplorerAction()).toBe(false);
-		expect(canRedoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).toBeNull();
+		expect(peekExplorerRedoEntry()).not.toBeNull();
 	});
 
 	it('重做成功后回到撤销栈', async () => {
@@ -50,17 +52,17 @@ describe('explorerUndoJournal', () => {
 		const outcome = await redoExplorerAction();
 		expect(outcome).toEqual({ status: 'done', label: '重命名 b.ts' });
 		expect(entry.redo).toHaveBeenCalledTimes(1);
-		expect(canUndoExplorerAction()).toBe(true);
-		expect(canRedoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
+		expect(peekExplorerRedoEntry()).toBeNull();
 	});
 
 	it('新操作写入时清空重做栈', async () => {
 		pushExplorerUndoEntry(makeEntry('第一次'));
 		await undoExplorerAction();
-		expect(canRedoExplorerAction()).toBe(true);
+		expect(peekExplorerRedoEntry()).not.toBeNull();
 		pushExplorerUndoEntry(makeEntry('第二次'));
-		expect(canRedoExplorerAction()).toBe(false);
-		expect(getExplorerUndoJournalSnapshot().undoLabel).toBe('第二次');
+		expect(peekExplorerRedoEntry()).toBeNull();
+		expect(peekExplorerUndoEntry()?.label).toBe('第二次');
 	});
 
 	it('容量上限 20：超出后淘汰最旧条目', async () => {
@@ -83,8 +85,8 @@ describe('explorerUndoJournal', () => {
 		pushExplorerUndoEntry(failed);
 		const outcome = await undoExplorerAction();
 		expect(outcome).toEqual({ status: 'failed', label: '失败条目' });
-		expect(canUndoExplorerAction()).toBe(true);
-		expect(canRedoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
+		expect(peekExplorerRedoEntry()).toBeNull();
 		// 重试成功后可正常出栈
 		failed.undo.mockResolvedValueOnce(true);
 		expect((await undoExplorerAction()).status).toBe('done');
@@ -96,7 +98,7 @@ describe('explorerUndoJournal', () => {
 		await undoExplorerAction();
 		const outcome = await redoExplorerAction();
 		expect(outcome).toEqual({ status: 'failed', label: '重做失败' });
-		expect(canRedoExplorerAction()).toBe(true);
+		expect(peekExplorerRedoEntry()).not.toBeNull();
 	});
 
 	it('执行异常按失败处理并还原条目', async () => {
@@ -105,7 +107,7 @@ describe('explorerUndoJournal', () => {
 		pushExplorerUndoEntry(entry);
 		const outcome = await undoExplorerAction();
 		expect(outcome.status).toBe('failed');
-		expect(canUndoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
 	});
 
 	it('重入保护：执行中再次撤销返回 busy 且只执行一次', async () => {
@@ -143,26 +145,69 @@ describe('explorerUndoJournal', () => {
 		release(true);
 		await running;
 		// 并发写入被丢弃，撤销栈为空（仅慢操作进入重做栈）
-		expect(canUndoExplorerAction()).toBe(false);
-		expect(canRedoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).toBeNull();
+		expect(peekExplorerRedoEntry()).not.toBeNull();
 	});
 
-	it('clear 清空双栈并通知订阅者', () => {
-		const listener = jest.fn();
-		const unsubscribe = subscribeExplorerUndoJournal(listener);
+	it('clear 清空双栈', async () => {
 		pushExplorerUndoEntry(makeEntry('条目'));
-		expect(listener).toHaveBeenCalled();
+		await undoExplorerAction();
+		expect(peekExplorerRedoEntry()).not.toBeNull();
 		clearExplorerUndoJournal();
-		expect(canUndoExplorerAction()).toBe(false);
-		expect(canRedoExplorerAction()).toBe(false);
-		unsubscribe();
-		pushExplorerUndoEntry(makeEntry('后续'));
-		// 取消订阅后不再收到通知（push 后订阅计数保持 2：入栈 + 清空）
-		expect(listener).toHaveBeenCalledTimes(2);
+		expect(peekExplorerUndoEntry()).toBeNull();
+		expect(peekExplorerRedoEntry()).toBeNull();
 	});
 
 	it('空栈撤销/重做返回 empty', async () => {
 		expect(await undoExplorerAction()).toEqual({ status: 'empty' });
 		expect(await redoExplorerAction()).toEqual({ status: 'empty' });
+	});
+});
+
+describe('日志快照与订阅', () => {
+	it('空栈快照不可撤销/重做', () => {
+		const snapshot = getExplorerUndoJournalSnapshot();
+		expect(snapshot).toMatchObject({ canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 });
+		expect(canUndoExplorerAction()).toBe(false);
+		expect(canRedoExplorerAction()).toBe(false);
+	});
+
+	it('入栈后快照带栈顶标签与数量', async () => {
+		pushExplorerUndoEntry(makeEntry('新建 a.ts'));
+		expect(getExplorerUndoJournalSnapshot()).toMatchObject({
+			canUndo: true,
+			canRedo: false,
+			undoCount: 1,
+			undoLabel: '新建 a.ts',
+		});
+		await undoExplorerAction();
+		expect(getExplorerUndoJournalSnapshot()).toMatchObject({
+			canUndo: false,
+			canRedo: true,
+			redoLabel: '新建 a.ts',
+		});
+	});
+
+	it('订阅在入栈/撤销/重做/清空时收到通知，取消订阅后不再通知', async () => {
+		const listener = jest.fn();
+		const unsubscribe = subscribeExplorerUndoJournal(listener);
+		pushExplorerUndoEntry(makeEntry('条目'));
+		await undoExplorerAction();
+		await redoExplorerAction();
+		clearExplorerUndoJournal();
+		expect(listener).toHaveBeenCalledTimes(4);
+		unsubscribe();
+		pushExplorerUndoEntry(makeEntry('取消订阅后'));
+		expect(listener).toHaveBeenCalledTimes(4);
+	});
+
+	it('撤销失败也发布快照（条目还原后仍可撤销）', async () => {
+		const listeners = jest.fn();
+		const unsubscribe = subscribeExplorerUndoJournal(listeners);
+		pushExplorerUndoEntry(makeEntry('失败条目', false));
+		await undoExplorerAction();
+		expect(canUndoExplorerAction()).toBe(true);
+		expect(canRedoExplorerAction()).toBe(false);
+		unsubscribe();
 	});
 });

@@ -6,6 +6,9 @@
 
 import type { TFunction } from '../i18n';
 
+/** 路径工具统一到 pathUtils，保留原导出名避免调用方连锁改动 */
+export { baseNameOf, parentRelOf } from './pathUtils';
+
 /** fs 通道返回结构（仅取本域关心的字段） */
 export type FsResult = { ok?: boolean; rel?: string; newRel?: string; error?: string };
 
@@ -61,18 +64,6 @@ export type ExplorerUndoReporter = {
 	/** 重做失败提示 */
 	redoError: () => void;
 };
-
-/** 取相对路径的父目录（根级返回空串） */
-export function parentRelOf(rel: string): string {
-	const idx = rel.lastIndexOf('/');
-	return idx > 0 ? rel.slice(0, idx) : '';
-}
-
-/** 取相对路径末段名称 */
-export function baseNameOf(rel: string): string {
-	const idx = rel.lastIndexOf('/');
-	return idx >= 0 ? rel.slice(idx + 1) : rel;
-}
 
 /** 目标目录拼接子项相对路径（根目录为空串时不带前导斜杠） */
 export function childRelOf(destDirRel: string, name: string): string {

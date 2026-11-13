@@ -2,7 +2,7 @@
  * explorerReadonly 单测 — files.readonlyInclude / files.readonlyExclude 判定语义。
  */
 
-import { createReadonlyRelChecker, hasReadonlyGlobs, isReadonlyByGlobs } from '../explorerReadonly';
+import { isReadonlyByGlobs } from '../explorerReadonly';
 
 describe('isReadonlyByGlobs', () => {
 	it('include 为空时不启用只读', () => {
@@ -50,23 +50,3 @@ describe('isReadonlyByGlobs', () => {
 	});
 });
 
-describe('createReadonlyRelChecker', () => {
-	it('返回可复用的相对路径判定函数（缺省按文件判定）', () => {
-		const check = createReadonlyRelChecker({ include: ['vendor'], exclude: ['vendor/editable'] });
-		expect(check('vendor/a.ts')).toBe(true);
-		expect(check('vendor/editable/a.ts')).toBe(false);
-		expect(check('src/a.ts')).toBe(false);
-	});
-
-	it('include 为空时一律放行', () => {
-		const check = createReadonlyRelChecker({ include: [], exclude: [] });
-		expect(check('vendor/a.ts', true)).toBe(false);
-	});
-});
-
-describe('hasReadonlyGlobs', () => {
-	it('include 非空表示启用', () => {
-		expect(hasReadonlyGlobs({ include: ['**/*.lock'], exclude: [] })).toBe(true);
-		expect(hasReadonlyGlobs({ include: [], exclude: [] })).toBe(false);
-	});
-});

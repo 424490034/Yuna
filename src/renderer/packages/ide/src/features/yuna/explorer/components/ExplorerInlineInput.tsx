@@ -30,13 +30,11 @@ const InlineRow = styled.div`
 	height: 22px;
 `;
 
-/** 组件 props：inlineEdit hook 产出 + 行层级 + 主进程校验错误提示 */
+/** 组件 props：inlineEdit hook 产出 + 行层级 */
 export type ExplorerInlineInputProps = {
 	state: InlineEditState;
 	/** 行层级（根下第一层为 1；输入行缩进与所在层级一致） */
 	depth: number;
-	/** 主进程校验失败提示（非空时红框展示） */
-	errorText?: string;
 	/** 所在行的列表 key（写入 data-key：编辑期保持行身份，事件委托可定位回该行） */
 	rowKey?: string;
 	/** 每层缩进步进（与树行保持一致；缺省 8） */
@@ -45,9 +43,9 @@ export type ExplorerInlineInputProps = {
 
 /**
  * inline 输入行。
- * @param p state/depth/errorText/rowKey/indentStep
+ * @param p state/depth/rowKey/indentStep
  */
-export function ExplorerInlineInput({ state, depth, errorText, rowKey, indentStep = INDENT_STEP }: ExplorerInlineInputProps) {
+export function ExplorerInlineInput({ state, depth, rowKey, indentStep = INDENT_STEP }: ExplorerInlineInputProps) {
 	/** 翻译函数（无 Provider 时回退默认语言，便于独立渲染） */
 	const t = useI18nOptional()?.t ?? defaultT;
 	/** 编辑态快照 */
@@ -194,8 +192,8 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey, indentSte
 
 	/** 显示名（图标预览用；新建空值时按通用文件名渲染） */
 	const previewName = draftName || 'file';
-	/** 错误文案（hook 错误优先，其次外部 errorText） */
-	const shownError = errorMessage || errorText;
+	/** 错误文案（内联编辑状态机产出的校验错误） */
+	const shownError = errorMessage;
 
 	return (
 		<InlineRow className="explorer-inline-row yuna-row-edited" role="treeitem" aria-level={depth + 1} data-testid="explorer-inline-input" data-key={rowKey}>

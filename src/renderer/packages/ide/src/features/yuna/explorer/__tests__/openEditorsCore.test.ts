@@ -228,6 +228,46 @@ describe('buildOpenEditorsRows', () => {
 	});
 });
 
+describe('排序单源一致性（行模型即最终顺序）', () => {
+	/** 三种排序模式下顺序互不相同的标签集 */
+	const tabs = [
+		makeTab({ id: 't1', filePath: 'src/zeta.ts' }),
+		makeTab({ id: 't2', filePath: 'app/alpha.ts' }),
+		makeTab({ id: 't3', filePath: 'lib/mid.ts' }),
+	];
+
+	/** 行模型输出的标签 id 序列 */
+	const rowTabIds = (order: 'editorOrder' | 'alphabetical' | 'fullPath'): string[] =>
+		buildOpenEditorsRows({ tabs, sortOrder: order }).map((row) => (row.kind === 'tab' ? row.tab.id : ''));
+
+	it('三种排序模式的平铺行顺序与排序函数结果一致', () => {
+		for (const order of ['editorOrder', 'alphabetical', 'fullPath'] as const) {
+			expect(rowTabIds(order)).toEqual(sortTabsForOpenEditors(tabs, order).map((tab) => tab.id));
+		}
+	});
+
+	it('分组视图组内标签顺序与 group.tabIds 一致（editorOrder）', () => {
+		const rows = buildOpenEditorsRows({
+			tabs,
+			groups: [
+				{ groupId: 'g1', label: 'G1', tabIds: ['t3', 't1'] },
+				{ groupId: 'g2', label: 'G2', tabIds: ['t2'] },
+			],
+			sortOrder: 'editorOrder',
+		});
+		const g1 = rows.filter((row) => row.kind === 'tab' && row.groupId === 'g1');
+		expect(g1.map((row) => (row.kind === 'tab' ? row.tab.id : ''))).toEqual(['t3', 't1']);
+		// info 分组视图的渲染顺序即分组与组内顺序串联
+		expect(rows.map((row) => (row.kind === 'tab' ? row.tab.id : row.groupId))).toEqual([
+			'g1',
+			't3',
+			't1',
+			'g2',
+			't2',
+		]);
+	});
+});
+
 describe('isOpenEditorsGroupedView / isOpenEditorsReorderEnabled', () => {
 	const twoGroups = [
 		{ groupId: 'g1', label: 'G1', tabIds: ['t1'] },

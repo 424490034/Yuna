@@ -338,7 +338,7 @@ import { useWorkspaceExplorerActions, buildWorkspaceExplorerActions, type Worksp
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import type { ExplorerClipboardState, ExplorerFindScope, WorkspaceExplorerHandle } from '../explorer/types';
 import { resolveExplorerRevealTarget, type ExplorerRevealTarget } from '../explorer/explorerRevealTarget';
-import { isRowReadonlyByGlobs } from '../explorer/explorerRowPolicy';
+import { isReadonlyByGlobs } from '../explorer/explorerReadonly';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -4694,6 +4694,15 @@ function AppMainWorkspaceInner() {
     [openTabs, modelUriForTab],
   );
 
+  /** 保存链只读 glob 配置（files.readonlyInclude / files.readonlyExclude，随写盘请求下发主进程门禁） */
+  const saveReadonlyGlobs = useMemo(
+    () => ({
+      include: editorSettings?.filesReadonlyInclude ?? [],
+      exclude: editorSettings?.filesReadonlyExclude ?? [],
+    }),
+    [editorSettings?.filesReadonlyInclude, editorSettings?.filesReadonlyExclude],
+  );
+
   const {
     onLoadFile,
     onSaveFile,
@@ -4763,6 +4772,7 @@ function AppMainWorkspaceInner() {
     onTabSaved: markTabSavedVersion,
     writeGroupModel: writeModelFromDisk,
     onTabClosed: releaseClosedTabResources,
+    readonlyGlobs: saveReadonlyGlobs,
     enablePreview: editorSettings?.enablePreview ?? false,
     // info 锁定组打开回落按视觉叶序取第一个未锁定组
     openGroupLeafOrder: () => editorGridLayout.getAllLeafIds(),
@@ -4776,6 +4786,10 @@ function AppMainWorkspaceInner() {
   const [savingOpenEditorGroupId, setSavingOpenEditorGroupId] = useState<string | null>(null);
   /** 组保存防重入标记 */
   const savingOpenEditorGroupRef = useRef(false);
+  /** 正在关闭的 Open Editors 分组 id（组头关闭按钮 loading） */
+  const [closingOpenEditorGroupId, setClosingOpenEditorGroupId] = useState<string | null>(null);
+  /** 组关闭防重入标记 */
+  const closingOpenEditorGroupRef = useRef(false);
 
   /** 工作区切换/关闭时清理旧工作区编辑器状态（旧布局已由落盘 effect 在清理前保存） */
   const resetEditorWorkspaceState = useCallback(() => {
@@ -9564,14 +9578,24 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, openTabs, onSaveAllOpenEditors],
   );
 
-  /** 关闭分组：组内标签逐个走关闭链（脏项由关闭链弹确认） */
+  /** 关闭分组：组内标签逐个走关闭链（脏项由关闭链弹确认；关闭期间组头按钮 loading 并防重入） */
   const onCloseOpenEditorGroup = useCallback(
     (groupId: string) => {
+      if (closingOpenEditorGroupRef.current) {
+        return;
+      }
       const group = editorGroupsApi.getGroup(groupId);
       if (!group) {
         return;
       }
-      closeTabsInGroupViaCloseChain(groupId, group.tabIds);
+      closingOpenEditorGroupRef.current = true;
+      setClosingOpenEditorGroupId(groupId);
+      void Promise.resolve()
+        .then(() => closeTabsInGroupViaCloseChain(groupId, group.tabIds))
+        .finally(() => {
+          closingOpenEditorGroupRef.current = false;
+          setClosingOpenEditorGroupId(null);
+        });
     },
     [editorGroupsApi, closeTabsInGroupViaCloseChain],
   );
@@ -9610,11 +9634,10 @@ function AppMainWorkspaceInner() {
       if (rel === '') {
         return false;
       }
-      return isRowReadonlyByGlobs(
-        { node: { rel, kind: 'dir', rootKey } },
-        editorSettings?.filesReadonlyInclude ?? [],
-        editorSettings?.filesReadonlyExclude ?? [],
-      );
+      return isReadonlyByGlobs(rel, true, {
+        include: editorSettings?.filesReadonlyInclude ?? [],
+        exclude: editorSettings?.filesReadonlyExclude ?? [],
+      });
     },
     [mergedAgentCustomization.referencesEditable, editorSettings?.filesReadonlyInclude, editorSettings?.filesReadonlyExclude],
   );
@@ -9830,6 +9853,7 @@ function AppMainWorkspaceInner() {
       openEditorGroups,
       onSaveOpenEditorGroup,
       savingGroupId: savingOpenEditorGroupId,
+      closingGroupId: closingOpenEditorGroupId,
       onCloseOpenEditorGroup,
       onUnpinOpenEditor,
       onDropOpenEditorsExternal,
@@ -9895,6 +9919,7 @@ function AppMainWorkspaceInner() {
       openEditorGroups,
       onSaveOpenEditorGroup,
       savingOpenEditorGroupId,
+      closingOpenEditorGroupId,
       onCloseOpenEditorGroup,
       onUnpinOpenEditor,
       onDropOpenEditorsExternal,

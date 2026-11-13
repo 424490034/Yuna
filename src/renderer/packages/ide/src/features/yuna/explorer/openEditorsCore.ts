@@ -6,6 +6,7 @@
 
 import type { EditorTab } from '../components/editor/EditorTabBar';
 import { isMediaPreviewActive } from '../utils/mediaPreview';
+import { baseNameOf, dirNameOf } from './pathUtils';
 
 /** 拖拽落点相对目标行的位置（上半=before / 下半=after） */
 export type OpenEditorsDropPosition = 'before' | 'after';
@@ -28,17 +29,14 @@ export type OpenEditorsRenderRow =
 	| { kind: 'group'; groupId: string; label: string; tabIds: readonly string[] }
 	| { kind: 'tab'; tab: EditorTab; name: string; dir: string; groupId: string | null };
 
-/** 路径末段（反斜杠归一后取最后一段） */
+/** 路径末段（统一走共享路径工具） */
 export function openEditorsBaseName(path: string): string {
-	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
-	return segs[segs.length - 1] ?? path;
+	return baseNameOf(path);
 }
 
-/** 路径所在目录（反斜杠归一后去掉末段；无目录返回空串） */
+/** 路径所在目录（统一走共享路径工具；无目录返回空串） */
 export function openEditorsDirName(path: string): string {
-	const segs = path.replace(/\\/g, '/').split('/').filter(Boolean);
-	segs.pop();
-	return segs.join('/');
+	return dirNameOf(path);
 }
 
 /** 标签展示名：参考项目 tab 用消歧名，其余取路径末段 */

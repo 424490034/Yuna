@@ -83,6 +83,22 @@ function makeDragEvent(dt: DataTransfer): DragEvent {
 	return { dataTransfer: dt, preventDefault: jest.fn(), stopPropagation: jest.fn() } as unknown as DragEvent;
 }
 
+/** 构造带压缩链命中段的拖拽事件（目标元素暴露 data-segment-index） */
+function makeSegmentDragEvent(dt: DataTransfer, segmentIndex: number): DragEvent {
+	const target = {
+		closest: () => ({
+			getAttribute: (name: string) => (name === 'data-segment-index' ? String(segmentIndex) : null),
+		}),
+	};
+	return { dataTransfer: dt, preventDefault: jest.fn(), stopPropagation: jest.fn(), target } as unknown as DragEvent;
+}
+
+/** 构造压缩链行（trail 多段，末段为链尾节点） */
+function makeCompressedRow(trail: ExplorerNode[], depth: number): ExplorerRow {
+	const tail = trail[trail.length - 1];
+	return { key: `${tail.rootKey}:${tail.rel}`, node: tail, depth, trail, isTruncationMarker: false, nestedCount: 0 };
+}
+
 /** 构造 hook 参数（默认已展开仓根、moveEntries 成功、shell 提供 getPathForFile） */
 function makeParams(over: Partial<UseExplorerDragDropParams> = {}): UseExplorerDragDropParams & { moveEntries: jest.Mock; importEntries: jest.Mock; toggleDir: jest.Mock; ensureDirLoaded: jest.Mock; refresh: jest.Mock } {
 	const { moveEntries, importEntries, actions } = makeActions();
@@ -531,5 +547,99 @@ describe('useExplorerDragDrop 覆盖导入与失败提示', () => {
 			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
 		});
 		expect(notifyError).toHaveBeenCalledWith('explorer.moveFailedCount');
+	});
+
+	it('跨窗口拖拽：模块在途载荷缺失时从 dataTransfer 文本解析并完成移动', async () => {
+		const p = makeParams();
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		// 模块级载荷为空（跨窗口场景），仅 dataTransfer 携带可解析载荷
+		const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+		dt.setData(EXPLORER_DRAG_MIME, JSON.stringify({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] }));
+		act(() => {
+			result.current.onRowDragOver(makeDragEvent(dt), rows[1]);
+		});
+		// 内容不可读时按目标可投性放行：高亮合法目录行并给出移动光标
+		expect(dt.dropEffect).toBe('move');
+		expect(result.current.dropTargetKey).toBe('rk:src');
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(p.moveEntries).toHaveBeenCalledWith('src', [{ rel: 'a.ts', isDir: false }]);
+	});
+});
+describe('useExplorerDragDrop 确定性收口与压缩段文案', () => {
+	it('仓外导入成功：完成后回调 settled(ok=true)', async () => {
+		const onExternalImportSettled = jest.fn();
+		const p = makeParams({ onExternalImportSettled });
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		const dt = makeDataTransfer(['Files'], [new File(['x'], 'a.txt')]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(p.importEntries).toHaveBeenCalledTimes(1);
+		expect(onExternalImportSettled).toHaveBeenCalledWith({ ok: true });
+	});
+
+	it('仓外导入失败：完成后回调 settled(ok=false)', async () => {
+		const onExternalImportSettled = jest.fn();
+		const importEntries = jest.fn(async () => false);
+		const p = makeParams({
+			actionsOfRow: () => ({ importEntries }) as unknown as WorkspaceExplorerActions,
+			onExternalImportSettled,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		const dt = makeDataTransfer(['Files'], [new File(['x'], 'a.txt')]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), rows[1]);
+		});
+		expect(importEntries).toHaveBeenCalledTimes(1);
+		expect(onExternalImportSettled).toHaveBeenCalledWith({ ok: false });
+	});
+
+	it('根重排执行完成：回调 settled(true)', async () => {
+		const mainRootNode = makeNode('', 'dir', null, 'main');
+		const refRootNode = makeNode('', 'dir', null, 'ref');
+		const reorderRows = [makeRow(mainRootNode, 0), makeRow(refRootNode, 0)];
+		const onReorderRoots = jest.fn(async () => undefined);
+		const onRootReorderSettled = jest.fn();
+		const p = makeParams({
+			rows: reorderRows,
+			actionsOfRow: () =>
+				({ moveEntries: jest.fn(async () => true), importEntries: jest.fn(async () => true) }) as unknown as WorkspaceExplorerActions,
+			onReorderRoots,
+			reorderableRootKeys: ['ref'],
+			onRootReorderSettled,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		setExplorerDragPayload({ rootKey: 'main', items: [], isRoot: true });
+		const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+		await act(async () => {
+			result.current.onRowDrop(makeDragEvent(dt), reorderRows[1]);
+		});
+		expect(onReorderRoots).toHaveBeenCalledWith('main', 'ref', 'before');
+		expect(onRootReorderSettled).toHaveBeenCalledWith(true);
+	});
+
+	it('压缩段投放：确认文案与落点展示命中段真实目录名', async () => {
+		const aNode = makeNode('a', 'dir', rootNode);
+		const bNode = makeNode('a/b', 'dir', aNode);
+		const cNode = makeNode('a/b/c', 'dir', bNode);
+		const compressedRow = makeCompressedRow([aNode, bNode, cNode], 1);
+		const beforeDrop = jest.fn(async () => true);
+		const p = makeParams({
+			rows: [...rows, compressedRow],
+			describeDest: () => 'a/b/c',
+			beforeDrop,
+		});
+		const { result } = renderHook(() => useExplorerDragDrop(p));
+		setExplorerDragPayload({ rootKey: 'rk', items: [{ rel: 'a.ts', isDir: false }] });
+		const dt = makeDataTransfer([EXPLORER_DRAG_MIME]);
+		await act(async () => {
+			result.current.onRowDrop(makeSegmentDragEvent(dt, 1), compressedRow);
+		});
+		expect(beforeDrop).toHaveBeenCalledWith(
+			expect.objectContaining({ mode: 'move', destLabel: 'a/b', destRel: 'a/b', segmentIndex: 1, count: 1 }),
+		);
+		expect(p.moveEntries).toHaveBeenCalledWith('a/b', [{ rel: 'a.ts', isDir: false }]);
 	});
 });

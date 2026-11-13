@@ -118,13 +118,3 @@ export function compareFileExtensions(
 		compareFileNames(left, right, mode)
 	);
 }
-
-/** default 字典序的完整文件名比较（兼容旧调用入口） */
-export function compareFileNamesDefault(one: string | null, other: string | null): number {
-	return compareFileNames(one, other, 'default');
-}
-
-/** default 字典序的扩展名比较（兼容旧调用入口） */
-export function compareFileExtensionsDefault(one: string | null, other: string | null): number {
-	return compareFileExtensions(one, other, 'default');
-}

@@ -4,6 +4,7 @@
  */
 
 import type { ExplorerNode } from './explorerModel';
+import { baseNameOf, dirNameOf, extNameOf } from './pathUtils';
 
 /** 嵌套结果项：顶层节点 + 其下嵌套子文件（链式嵌套已归并到最上层祖先） */
 export type ExplorerNestEntry = { node: ExplorerNode; nested: ExplorerNode[] };
@@ -20,14 +21,13 @@ function globToRegExp(glob: string): RegExp {
 
 /** 主名（不含扩展名；dotfile 视为全名） */
 function basenameOf(name: string): string {
-	const dot = name.lastIndexOf('.');
-	return dot > 0 ? name.slice(0, dot) : name;
+	const extension = extNameOf(name);
+	return extension ? name.slice(0, name.length - extension.length) : name;
 }
 
 /** 扩展名（含点；无扩展名返回空串） */
 function extnameOf(name: string): string {
-	const dot = name.lastIndexOf('.');
-	return dot > 0 ? name.slice(dot) : '';
+	return extNameOf(name);
 }
 
 /**
@@ -35,13 +35,7 @@ function extnameOf(name: string): string {
  * @param node 父文件节点
  */
 function dirnameOf(node: ExplorerNode): string {
-	const slash = node.rel.lastIndexOf('/');
-	if (slash <= 0) {
-		return '';
-	}
-	const dirPath = node.rel.slice(0, slash);
-	const lastSlash = dirPath.lastIndexOf('/');
-	return lastSlash >= 0 ? dirPath.slice(lastSlash + 1) : dirPath;
+	return baseNameOf(dirNameOf(node.rel));
 }
 
 /** 父规则匹配得到的 capture（`*.ts` → 去掉 `.ts` 后缀部分） */
@@ -162,20 +156,4 @@ export function nestSiblings(
 			node,
 			nested: files.filter((file) => parentOf.has(file) && topAncestorOf(file, parentOf) === node),
 		}));
-}
-
-/**
- * 收集整组嵌套文件的 rel（拖拽父文件时整组携带用；不含父文件自身）。
- * @param entry 嵌套结果项
- */
-export function collectNestedRels(entry: ExplorerNestEntry): string[] {
-	return entry.nested.map((node) => node.rel);
-}
-
-/**
- * 过滤模式是否应绕过嵌套（树接线时用于决定 flatten 是否套用 fileNesting）。
- * @param filterActive 过滤是否生效（findMode='filter' 且查询非空）
- */
-export function shouldBypassNesting(filterActive: boolean): boolean {
-	return filterActive;
 }

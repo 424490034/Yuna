@@ -7,8 +7,8 @@ import {
 	createExplorerMutations,
 	type CreateExplorerMutationsParams,
 } from '../../hooks/useExplorerMutations';
-import type { ExplorerImportOptionsWithOverwrite } from '../importOverwrite';
-import { canUndoExplorerAction, clearExplorerUndoJournal, undoExplorerAction } from '../explorerUndoJournal';
+import type { ExplorerImportOptions } from '../types';
+import { clearExplorerUndoJournal, peekExplorerUndoEntry, undoExplorerAction } from '../explorerUndoJournal';
 
 /** 通道桩实现 */
 type InvokeImpl = (channel: string, ...args: unknown[]) => Promise<unknown>;
@@ -63,7 +63,7 @@ describe('importEntries 覆盖白名单', () => {
 			return Promise.resolve({ ok: true });
 		});
 		/** 导入选项（覆盖白名单为扩展字段） */
-		const options: ExplorerImportOptionsWithOverwrite = { overwriteNames: ['a.ts'] };
+		const options: ExplorerImportOptions = { overwriteNames: ['a.ts'] };
 		expect(await mutations.importEntries('dir', ['C:/ext/a.ts'], options)).toBe(true);
 		/** 导入载荷 */
 		const payload = lastCallArgs(invoke, 'fs:importEntries')?.[0] as Record<string, unknown>;
@@ -88,9 +88,9 @@ describe('importEntries 覆盖白名单', () => {
 		expect(
 			await mutations.importEntries('dir', ['C:/ext/a.ts', 'C:/ext/b.ts'], {
 				overwriteNames: ['a.ts'],
-			} as ExplorerImportOptionsWithOverwrite),
+			} as ExplorerImportOptions),
 		).toBe(true);
-		expect(canUndoExplorerAction()).toBe(true);
+		expect(peekExplorerUndoEntry()).not.toBeNull();
 		expect((await undoExplorerAction()).status).toBe('done');
 		// info 撤销只删除纯新增条目，覆盖结果保留
 		expect(lastCallArgs(invoke, 'fs:removeEntry')).toEqual(['dir/b.ts']);
@@ -110,9 +110,9 @@ describe('importEntries 覆盖白名单', () => {
 		expect(
 			await mutations.importEntries('dir', ['C:/ext/a.ts'], {
 				overwriteNames: ['a.ts'],
-			} as ExplorerImportOptionsWithOverwrite),
+			} as ExplorerImportOptions),
 		).toBe(true);
-		expect(canUndoExplorerAction()).toBe(false);
+		expect(peekExplorerUndoEntry()).toBeNull();
 	});
 });
 

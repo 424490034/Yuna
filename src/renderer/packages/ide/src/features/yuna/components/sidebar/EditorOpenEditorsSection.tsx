@@ -57,6 +57,7 @@ export const EditorOpenEditorsSection = memo(function EditorOpenEditorsSection(p
 				onDropExternal={p.onDropExternal}
 				resolveDroppedFilePath={p.resolveDroppedFilePath}
 				savingGroupId={p.savingGroupId}
+				closingGroupId={p.closingGroupId}
 			/>
 		</Clamp>
 	);

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { Dropdown } from 'antd';
 import {
 	useAppShellChromeCore,
@@ -30,9 +30,17 @@ import type { OpenEditorsExternalDropPayload } from '../../explorer/openEditorsD
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
 import { ExplorerIconFonts } from '../../explorer/fileIcons';
 import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
+import {
+	getExplorerUndoJournalSnapshot,
+	subscribeExplorerUndoJournal,
+} from '../../explorer/explorerUndoJournal';
+import { useExplorerUndoKeys } from '../../explorer/useExplorerUndoKeys';
+import { ExplorerUndoConfirmDialog } from '../../explorer/components/ExplorerRecoveryDialogs';
+import { normalizeRel } from '../../explorer/pathUtils';
 import type { ExplorerSortOrder } from '../../explorer/explorerSort';
 import { useExplorerSortPrefs, useExplorerSortLexicographic } from '../../explorer/explorerSortPrefs';
-import { isRowReadonlyByGlobs, isRowDirtyByOpenTabs, type ExplorerPolicyRow } from '../../explorer/explorerRowPolicy';
+import { isRowDirtyByOpenTabs, type ExplorerPolicyRow } from '../../explorer/explorerRowPolicy';
+import { isReadonlyByGlobs } from '../../explorer/explorerReadonly';
 import type { ExplorerSortLexicographic } from '../../explorer/fileComparers';
 import { explorerViewSettingsFromEditorSettings } from '../../explorer/explorerSettings';
 import type { EditorSettings } from '../editor/EditorSettingsPanel';
@@ -823,7 +831,7 @@ function folderAbsPathOf(folders: readonly YunaFolder[], rootKey: string, relPat
 		return null;
 	}
 	const base = folder.absPath.replace(/[\\/]+$/, '');
-	const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+	const rel = normalizeRel(relPath).replace(/^\/+/, '');
 	return rel ? `${base}/${rel}` : base;
 }
 
@@ -897,7 +905,7 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	const visibleRelsByRoot = useMemo(() => {
 		const map: Record<string, string[]> = {};
 		for (const tab of openTabs) {
-			const rel = tab.filePath.trim().replace(/\\/g, '/');
+			const rel = normalizeRel(tab.filePath.trim());
 			if (!rel) {
 				continue;
 			}
@@ -906,13 +914,15 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 		}
 		return map;
 	}, [openTabs]);
-	/** 只读 glob 清单（files.readonlyInclude / readonlyExclude 设置映射） */
-	const readonlyInclude = explorerViewSettings.readonlyInclude;
-	const readonlyExclude = explorerViewSettings.readonlyExclude;
-	/** 行级只读判定：命中只读 glob 且未命中只读豁免（根级只读由树内规则叠加） */
+	/** 只读 glob 配置（files.readonlyInclude / readonlyExclude 设置映射） */
+	const readonlyGlobs = useMemo(
+		() => ({ include: explorerViewSettings.readonlyInclude, exclude: explorerViewSettings.readonlyExclude }),
+		[explorerViewSettings.readonlyInclude, explorerViewSettings.readonlyExclude],
+	);
+	/** 行级只读判定：直接调用共享只读判定（根级只读由树内规则叠加） */
 	const isExplorerRowReadonly = useCallback(
-		(row: ExplorerPolicyRow) => isRowReadonlyByGlobs(row, readonlyInclude, readonlyExclude),
-		[readonlyInclude, readonlyExclude],
+		(row: ExplorerPolicyRow) => isReadonlyByGlobs(row.node.rel, row.node.kind === 'dir', readonlyGlobs),
+		[readonlyGlobs],
 	);
 	/** 行级未保存判定：同根下文件自身或目录后代存在脏标签 */
 	const isExplorerRowDirty = useCallback(
@@ -1107,6 +1117,8 @@ interface EditorLeftSidebarProps {
 	savingOpenEditors: boolean;
 	/** 正在保存的 Open Editors 分组 id（组头保存按钮 loading） */
 	savingGroupId?: string | null;
+	/** 正在关闭的 Open Editors 分组 id（组头关闭按钮 loading） */
+	closingGroupId?: string | null;
 	/** Open Editors 行拖拽组内重排（来源 tab 落到目标 tab 前/后） */
 	onReorderOpenEditors: (fromTabId: string, toTabId: string, position: 'before' | 'after') => void;
 	/** 编辑器分组数据（多组时 Open Editors 按组渲染组头） */
@@ -1183,6 +1195,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	onSaveAllOpenEditors,
 	savingOpenEditors,
 	savingGroupId,
+	closingGroupId,
 	onReorderOpenEditors,
 	openEditorGroups,
 	onSaveOpenEditorGroup,
@@ -1268,6 +1281,16 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		refreshGit();
 		explorerTreeRef.current?.refresh();
 	}, [refreshGit, explorerTreeRef]);
+
+	/** 撤销/重做菜单执行器（与树键盘共用同一日志执行链路与确认级别） */
+	const undoMenu = useExplorerUndoKeys({
+		refresh: refreshAllTrees,
+		enabled: editorSettings?.explorerEnableUndo !== false,
+		confirmUndo: editorSettings?.explorerConfirmUndo,
+	});
+
+	/** 日志快照订阅（菜单项可用性随栈变化实时刷新） */
+	const undoJournal = useSyncExternalStore(subscribeExplorerUndoJournal, getExplorerUndoJournalSnapshot);
 
 	/** 目录行「在文件夹中查找」：按行所属根置范围并切搜索视图 */
 	const handleExplorerFindInFolder = useCallback(
@@ -1391,6 +1414,20 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					void handlePickReferenceFolder();
 				},
 			},
+			// info 撤销/重做文件操作：可用性取日志快照，执行与键盘共用同一链路（enableUndo 关闭或栈空时禁用）
+			{
+				key: 'undoFileOperation',
+				label: t('explorer.menuUndo'),
+				separatorBefore: true,
+				disabled: editorSettings?.explorerEnableUndo === false || !undoJournal.canUndo,
+				onClick: undoMenu.runUndo,
+			},
+			{
+				key: 'redoFileOperation',
+				label: t('explorer.menuRedo'),
+				disabled: editorSettings?.explorerEnableUndo === false || !undoJournal.canRedo,
+				onClick: undoMenu.runRedo,
+			},
 		],
 		[
 			t,
@@ -1403,6 +1440,11 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 			hasShellAndWorkspace,
 			onNewUntitledFile,
 			onToggleEditorGroupLayout,
+			editorSettings?.explorerEnableUndo,
+			undoJournal.canUndo,
+			undoJournal.canRedo,
+			undoMenu.runUndo,
+			undoMenu.runRedo,
 		],
 	);
 
@@ -1509,6 +1551,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								onSaveAll={onSaveAllOpenEditors}
 								saving={savingOpenEditors}
 								savingGroupId={savingGroupId}
+								closingGroupId={closingGroupId}
 								onReorder={onReorderOpenEditors}
 								// info 拖出到编辑器区开档：按 tab 归属根拼绝对路径（未知根返回 null 不写 uri-list）
 								resolveTabAbsPath={resolveTabAbsPath}
@@ -1705,6 +1748,12 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					onClose={() => setExplorerHeaderMenu(null)}
 				/>
 			) : null}
+			{/* 撤销/重做确认（explorer.confirmUndo；菜单与键盘共用同一弹窗范式） */}
+			<ExplorerUndoConfirmDialog
+				pending={undoMenu.pendingConfirm}
+				onConfirm={undoMenu.confirmPending}
+				onCancel={undoMenu.cancelPending}
+			/>
 		</div>
 	);
 });
