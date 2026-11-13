@@ -167,7 +167,7 @@ function normalizeOption(decision: string | undefined): XdevPermissionOptionId |
 
 /**
  * 创建设备执行权限门装饰器。
- * 仅包装白名单工具；外层已审批（xdevApproved）与持久决策短路；
+ * 仅包装白名单工具；外层审批键与本工具规范名一致时短路，持久决策短路；
  * 未知审批选项按拒绝结算（fail-closed）。
  * @param deps 审批链与持久决策依赖
  * @returns 设备实例装饰器
@@ -182,9 +182,10 @@ export function createXdevPermissionGate(
     return {
       ...tool,
       execute: async (args, opts) => {
-        // info 外层 write 门已批准（xdevApproved 打标）：短路免二次弹窗
-        const context = (opts as { context?: { xdevApproved?: boolean } } | undefined)?.context;
-        if (context?.xdevApproved === true) {
+        // info 外层 write 门已按本工具规范名批准（xdevApproved + 键匹配）：短路免二次弹窗
+        const context = (opts as { context?: { xdevApproved?: boolean; xdevPolicyKey?: string } } | undefined)
+          ?.context;
+        if (context?.xdevApproved === true && context.xdevPolicyKey === tool.name) {
           // info 外层已批准：以批准时刻的参数快照执行
           return tool.execute(cloneArgs(args), opts);
         }

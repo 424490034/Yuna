@@ -257,6 +257,7 @@ import { findMnemopiHitById, listMnemopiIds } from '../../../aiRuntime/ide/memor
 // info IRC 进程总线 + agent 注册表装配
 import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
+import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
@@ -2441,6 +2442,9 @@ function ensureIrcWired(): void {
         to,
         body: options?.progress ? `${body} (progress; reply follows)` : body,
       }),
+    // info 广播授权：仅主代理可 agent://all，子代理/advisor/未登记发送者拒绝
+    canBroadcast: (senderId) =>
+      resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
   });
 }

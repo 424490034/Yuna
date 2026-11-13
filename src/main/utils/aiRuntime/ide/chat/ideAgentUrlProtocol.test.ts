@@ -60,6 +60,7 @@ function makeIrcProvider(options?: {
 	targets?: string[];
 	outcome?: IrcDeliveryReceipt['outcome'];
 	error?: string;
+	broadcastDenied?: string;
 }): { provider: IrcSendProvider; calls: Array<{ to: string; options?: IrcSendOptions }> } {
 	const calls: Array<{ to: string; options?: IrcSendOptions }> = [];
 	const outcome = options?.outcome ?? 'injected';
@@ -68,6 +69,8 @@ function makeIrcProvider(options?: {
 		provider: {
 			resolveSenderId: () => 'main',
 			canSend: () => ({ ok: true }),
+			canBroadcast: () =>
+				options?.broadcastDenied ? { ok: false, error: options.broadcastDenied } : { ok: true },
 			send: async (_from, to, _body, sendOptions) => {
 				calls.push({ to, ...(sendOptions ? { options: sendOptions } : {}) });
 				return {
@@ -393,6 +396,23 @@ describe('agent:// 写投递', () => {
 		expect(result?.isError).toBe(true);
 		expect(writeText(result)).toContain('Failed: sub-1');
 		expect(writeText(result)).toContain('not running');
+	});
+
+	it('越权广播被拒绝且零投递，单目标消息不受影响', async () => {
+		const stub = makeIrcProvider({
+			targets: ['a', 'b'],
+			broadcastDenied: 'Only the main agent can broadcast (agent://all). Send agent://<id> to one peer instead.',
+		});
+		setIrcSendProvider(stub.provider);
+		const handler = new IdeAgentUrlHandler();
+		const refused = await handler.write(makeUrl('all'), 'editing auth.ts', {} as WriteContext);
+		// info 拒绝必须可辨识，且不得产生任何广播投递
+		expect(refused?.isError).toBe(true);
+		expect(writeText(refused)).toContain('Only the main agent can broadcast');
+		expect(stub.calls).toEqual([]);
+		const direct = await handler.write(makeUrl('b'), 'who owns auth.ts?', {} as WriteContext);
+		expect(direct?.isError).toBe(false);
+		expect(stub.calls.map((call) => call.to)).toEqual(['b']);
 	});
 
 	it('agent://all 读取给只写引导', async () => {

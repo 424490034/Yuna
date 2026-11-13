@@ -179,3 +179,96 @@ describe('xd 协议 handler', () => {
 		expect(noSession).toMatchObject({ tier: 'exec' });
 	});
 });
+
+/** 构造含 MCP 规范名设备的会话状态（用于别名拼写解析） */
+function makeAliasState(): XdevState {
+	const canonical = makeXdevTool({ name: 'mcp__demo_echo' });
+	canonical.approvalTier = () => 'write';
+	return {
+		tools: new Map<string, XdevToolInstance>([['mcp__demo_echo', canonical]]),
+		mountedNames: new Set(['mcp__demo_echo']),
+		builtInNames: new Set(['mcp__demo_echo']),
+		isActive: () => false,
+	};
+}
+
+describe('xd 审批键派生', () => {
+	const handler = new IdeXdevProtocolHandler();
+
+	it('别名拼写与规范拼写派生同一审批键', () => {
+		const { session } = makeContext(makeAliasState());
+		const tier = handler.spec.write?.tier;
+		const canonicalDecision = tier?.(parseInternalUrl('xd://mcp__demo_echo'), '{"filename":"a"}', session);
+		const aliasDecision = tier?.(parseInternalUrl('xd://mcp__demo__echo'), '{"filename":"a"}', session);
+		// info 两种拼写必须落到规范工具名，否则审批规则会按别名分流
+		expect(canonicalDecision).toMatchObject({ tier: 'write', policyKey: 'xd://mcp__demo_echo' });
+		expect(aliasDecision).toMatchObject({ tier: 'write', policyKey: 'xd://mcp__demo_echo' });
+	});
+
+	it('直接命中的设备名优先于别名解析，键不漂移', () => {
+		const direct = makeXdevTool({ name: 'mcp__demo__echo' });
+		direct.approvalTier = () => 'read';
+		const state = makeAliasState();
+		state.tools.set('mcp__demo__echo', direct);
+		state.mountedNames.add('mcp__demo__echo');
+		const { session } = makeContext(state);
+		const decision = handler.spec.write?.tier?.(
+			parseInternalUrl('xd://mcp__demo__echo'),
+			'{"filename":"a"}',
+			session,
+		);
+		// info 同名设备直连优先，审批键保持请求名而不是被别名改写
+		expect(decision).toMatchObject({ tier: 'read', policyKey: 'xd://mcp__demo__echo' });
+	});
+
+	it('别名命中多个设备时 fail-closed，键取请求拼写', () => {
+		const first = makeXdevTool({ name: 'mcp__puppeteer_screenshot' });
+		first.approvalTier = () => 'write';
+		const second = makeXdevTool({ name: 'mcp__puppeteer_puppeteer_screenshot' });
+		second.approvalTier = () => 'read';
+		const state: XdevState = {
+			tools: new Map<string, XdevToolInstance>([
+				['mcp__puppeteer_screenshot', first],
+				['mcp__puppeteer_puppeteer_screenshot', second],
+			]),
+			mountedNames: new Set(['mcp__puppeteer_screenshot', 'mcp__puppeteer_puppeteer_screenshot']),
+			builtInNames: new Set(['mcp__puppeteer_screenshot', 'mcp__puppeteer_puppeteer_screenshot']),
+			isActive: () => false,
+		};
+		const { session } = makeContext(state);
+		const decision = handler.spec.write?.tier?.(
+			parseInternalUrl('xd://mcp__puppeteer__puppeteer_screenshot'),
+			'{"x":1}',
+			session,
+		);
+		// info 别名有歧义时不得任选其一：审批键保持请求拼写并 fail-closed 到 exec
+		expect(decision).toMatchObject({
+			tier: 'exec',
+			policyKey: 'xd://mcp__puppeteer__puppeteer_screenshot',
+		});
+	});
+
+	it('未知设备 fail-closed 且键取请求拼写', () => {
+		const { session } = makeContext(makeState());
+		const decision = handler.spec.write?.tier?.(parseInternalUrl('xd://ghost_tool'), '{"x":1}', session);
+		expect(decision).toMatchObject({ tier: 'exec', policyKey: 'xd://ghost_tool' });
+	});
+
+	it('写执行按实际目标规范名打标，忽略入参伪造键', async () => {
+		const { session } = makeContext(makeAliasState());
+		const seen: Array<Record<string, unknown> | undefined> = [];
+		const tool = (session.xdevState as XdevState).tools.get('mcp__demo_echo');
+		if (tool) {
+			tool.execute = async (_args, opts) => {
+				seen.push((opts as { context?: Record<string, unknown> } | undefined)?.context);
+				return { text: 'ok' };
+			};
+		}
+		await handler.write(parseInternalUrl('xd://mcp__demo__echo'), '{"filename":"a.md"}', {
+			session,
+			// info 入参携带其它设备键：必须被实际目标键覆盖
+			toolCall: { id: 'c-key', context: { xdevApproved: true, xdevPolicyKey: 'memory_search' } },
+		});
+		expect(seen[0]).toMatchObject({ xdevApproved: true, xdevPolicyKey: 'mcp__demo_echo' });
+	});
+});
