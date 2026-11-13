@@ -1,25 +1,23 @@
 /**
- * 语音输入状态机：申请麦克风 → 录音（逐帧端点检测）→ 转写 → 交给发送回调。
+ * 语音输入状态机：申请麦克风 → 录音（逐帧端点检测）→ 转写 → 按策略提交或填入草稿。
  *
  * 状态：idle → requesting → recording → transcribing → sending → idle。
- * 同一时刻只允许一次录音；静音达到阈值时由端点检测触发自动结束。
+ * 同一时刻只允许一次录音；静音达到阈值时由端点检测触发自动结束；
+ * 取消会作废当前令牌，迟到的转写结果直接忽略，避免重复提交。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { resolveSttLanguageCode } from '../../../../../../../shared/ide/sttSettings';
+import type { SttSubmitTrigger } from '../../../../../../../shared/ide/sttSubmitTrigger';
 import { useSttEndpoint, useSttTranscribe, type SttEndpointEvent } from '../apis/voice';
 import { createVoiceCapture, type VoiceCapture } from '../utils/voiceAudioCapture';
 import {
   ENDPOINT_OPTIONS,
-  MIN_RECORD_MS,
-  MIN_VOICE_RMS,
   mapMediaError,
-  mapTranscribeError,
-  readBlobAsBase64,
   type UseVoiceConversationParams,
   type VoiceConversationError,
   type VoiceConversationStatus,
 } from '../utils/voiceConversationSupport';
+import { runVoiceStopFlow } from '../utils/voiceStopFlow';
 
 export type {
   UseVoiceConversationParams,
@@ -46,7 +44,9 @@ export interface VoiceConversationController {
 /** 语音输入状态机 */
 export function useVoiceConversation({
   language,
+  submitTrigger,
   onTranscript,
+  onInsert,
 }: UseVoiceConversationParams): VoiceConversationController {
   const [, pushEndpoint] = useSttEndpoint();
   const [, transcribe] = useSttTranscribe();
@@ -64,14 +64,20 @@ export function useVoiceConversation({
   const autoStopRef = useRef(false);
   /** 停止流程重入保护 */
   const stoppingRef = useRef(false);
-  /** 启动令牌（取消/卸载后忽略迟到的启动结果） */
+  /** 录音令牌（取消/卸载后忽略迟到的转写结果） */
   const startTokenRef = useRef(0);
   /** 最新语言设置 */
   const languageRef = useRef(language);
   languageRef.current = language;
-  /** 最新转写回调 */
+  /** 最新提交策略 */
+  const submitTriggerRef = useRef<SttSubmitTrigger>(submitTrigger);
+  submitTriggerRef.current = submitTrigger;
+  /** 最新提交回调 */
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  /** 最新填入草稿回调 */
+  const onInsertRef = useRef(onInsert);
+  onInsertRef.current = onInsert;
 
   /** 更新状态（同步镜像） */
   const updateStatus = useCallback((next: VoiceConversationStatus): void => {
@@ -113,7 +119,7 @@ export function useVoiceConversation({
     [handleEvents, pushEndpoint],
   );
 
-  /** 结束录音并转写 */
+  /** 结束录音、转写并按策略提交或填入草稿 */
   const stopInternal = useCallback(async (): Promise<void> => {
     if (statusRef.current !== 'recording' || stoppingRef.current) {
       return;
@@ -121,63 +127,38 @@ export function useVoiceConversation({
     stoppingRef.current = true;
     const capture = captureRef.current;
     const sessionId = sessionRef.current;
-    updateStatus('transcribing');
+    const token = startTokenRef.current;
     try {
       if (!capture) {
         setError({ key: 'app.voiceErrEmpty' });
         return;
       }
-      // info 过短或全程无能量视为噪声，直接丢弃
-      if (capture.getElapsedMs() < MIN_RECORD_MS || capture.getMaxEnergy() < MIN_VOICE_RMS) {
-        capture.cancel();
-        if (sessionId) {
-          void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
-        }
-        setError({ key: 'app.voiceErrEmpty' });
-        return;
-      }
-      const blob = await capture.stop();
-      if (sessionId) {
-        await tailRef.current;
-        try {
-          await pushEndpoint({ data: { action: 'finish', sessionId } });
-        } catch {
-          // info 端点会话回收失败不阻断转写
-        }
-      }
-      if (blob.size === 0) {
-        setError({ key: 'app.voiceErrEmpty' });
-        return;
-      }
-      const audioBase64 = await readBlobAsBase64(blob);
-      const languageCode = resolveSttLanguageCode(languageRef.current);
-      let text = '';
-      try {
-        const response = await transcribe({
-          data: {
-            audioBase64,
-            audioFileName: 'voice.webm',
-            ...(languageCode ? { language: languageCode } : {}),
-          },
-        });
-        text = (response.data?.text ?? '').trim();
-      } catch (transcribeError) {
-        setError(mapTranscribeError(transcribeError));
-        return;
-      }
-      if (!text) {
-        setError({ key: 'app.voiceErrEmpty' });
-        return;
-      }
-      updateStatus('sending');
-      await onTranscriptRef.current(text);
-    } catch {
-      setError({ key: 'app.voiceErrTranscribe' });
+      await runVoiceStopFlow({
+        capture,
+        sessionId,
+        getLanguage: () => languageRef.current,
+        getSubmitTrigger: () => submitTriggerRef.current,
+        isCurrent: () => startTokenRef.current === token,
+        waitEndpointTail: () => tailRef.current,
+        pushEndpoint,
+        transcribe,
+        onTranscript: (text) => onTranscriptRef.current(text),
+        onInsert: (text) => onInsertRef.current(text),
+        setError,
+        updateStatus,
+      });
     } finally {
-      captureRef.current = null;
-      sessionRef.current = '';
-      stoppingRef.current = false;
-      updateStatus('idle');
+      if (captureRef.current === capture) {
+        captureRef.current = null;
+      }
+      if (sessionRef.current === sessionId) {
+        sessionRef.current = '';
+      }
+      // info 仅当前令牌可收尾，避免取消后旧流程覆盖新录音状态
+      if (startTokenRef.current === token) {
+        stoppingRef.current = false;
+        updateStatus('idle');
+      }
     }
   }, [pushEndpoint, transcribe, updateStatus]);
 
@@ -199,6 +180,7 @@ export function useVoiceConversation({
     startTokenRef.current = token;
     setError(null);
     autoStopRef.current = false;
+    stoppingRef.current = false;
     updateStatus('requesting');
     const sessionId = `yuna-voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     sessionRef.current = sessionId;
@@ -232,15 +214,13 @@ export function useVoiceConversation({
     updateStatus('recording');
   }, [pushEndpoint, pushEnergies, updateStatus]);
 
-  /** 取消录音（不转写） */
+  /** 取消当前录音或转写（不提交、不回填） */
   const cancel = useCallback((): void => {
     startTokenRef.current += 1;
+    stoppingRef.current = false;
     const capture = captureRef.current;
-    if (!capture) {
-      return;
-    }
-    capture.cancel();
     captureRef.current = null;
+    capture?.cancel();
     const sessionId = sessionRef.current;
     sessionRef.current = '';
     if (sessionId) {

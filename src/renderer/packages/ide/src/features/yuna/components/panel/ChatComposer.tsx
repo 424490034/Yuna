@@ -15,7 +15,7 @@ import { ComposerGitBranchRow, type ComposerContextMeterState } from './Composer
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
-import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, segmentsToWireText } from '../../utils/composerSegments';
+import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, newSegmentId, segmentsToWireText } from '../../utils/composerSegments';
 import { partsToSegments } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf, type ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
@@ -88,8 +88,8 @@ interface ChatComposerProps {
 	/** 未传时尝试使用 ComposerActionsContext（App 根已提供） */
 	onAbort?: () => void;
 	onSend?: () => void;
-	/** 以指定文本直接发送（语音转写等纯文本入口；未提供时麦克风不可用） */
-	onSendText?: (text: string) => void;
+	/** 以指定文本直接发送（语音转写等纯文本入口；可返回 Promise 以支持失败回退） */
+	onSendText?: (text: string) => void | Promise<void>;
 	onNewThread?: () => void;
 	onExplorerOpenFile?: (rel: string, lineRange?: ComposerLineRange) => void;
 	/** 图片上传（多模态模型可用；门控由调用方按当前模型判定） */
@@ -188,21 +188,48 @@ export function ChatComposer({
 	const onSendTextFn = injected?.onSendText ?? onSendText;
 	/** 语音输入设置 */
 	const sttSettings = useSttSettings();
-	/** 转写完成：标记语音轮次并直接发送 */
-	const handleVoiceTranscript = useCallback(
+	/** 语音转写按策略填入草稿（不发送、不朗读） */
+	const handleVoiceInsert = useCallback(
 		(text: string) => {
 			const trimmed = text.trim();
-			if (!trimmed || !onSendTextFn) {
+			if (!trimmed) {
 				return;
 			}
-			markVoiceTurnPending();
-			onSendTextFn(trimmed);
+			setSegments((prev) => {
+				const last = prev[prev.length - 1];
+				// info 与已有行内文本衔接时补一个空格，避免中英文粘连
+				if (last?.kind === 'text' && last.text && !/\s$/.test(last.text)) {
+					const next = prev.slice(0, -1);
+					next.push({ ...last, text: `${last.text} ${trimmed}` });
+					return next;
+				}
+				return [...prev, { id: newSegmentId(), kind: 'text', text: trimmed }];
+			});
 		},
-		[onSendTextFn],
+		[setSegments],
+	);
+	/** 语音转写按策略提交：发送成功后再标记语音轮次，失败交由状态机回退草稿 */
+	const handleVoiceTranscript = useCallback(
+		async (text: string): Promise<void> => {
+			const trimmed = text.trim();
+			if (!trimmed) {
+				return;
+			}
+			// info 提交入口缺失时降级为填入草稿，避免内容丢失
+			if (!onSendTextFn) {
+				handleVoiceInsert(trimmed);
+				return;
+			}
+			await onSendTextFn(trimmed);
+			markVoiceTurnPending();
+		},
+		[handleVoiceInsert, onSendTextFn],
 	);
 	const voice = useVoiceConversation({
 		language: sttSettings.language,
+		submitTrigger: sttSettings.submitTrigger,
 		onTranscript: handleVoiceTranscript,
+		onInsert: handleVoiceInsert,
 	});
 	const { start: startVoice, stop: stopVoice, cancel: cancelVoice, clearError: clearVoiceError } = voice;
 	/** 语音错误文案（含服务端细节） */
@@ -213,8 +240,8 @@ export function ChatComposer({
 		const base = t(voice.error.key);
 		return voice.error.detail ? `${base}（${voice.error.detail}）` : base;
 	}, [voice.error, t]);
-	/** 语音输入是否具备使用条件 */
-	const voiceUsable = sttSettings.enabled && Boolean(onSendTextFn) && !awaitingReply;
+	/** 语音输入是否具备使用条件（未配置发送入口时仍可填入草稿） */
+	const voiceUsable = sttSettings.enabled && !awaitingReply;
 	/** 转写/请求阶段：按钮禁用并展示 loading */
 	const voiceBusy =
 		voice.status === 'requesting' || voice.status === 'transcribing' || voice.status === 'sending';
@@ -223,15 +250,13 @@ export function ChatComposer({
 	/** 麦克风按钮提示 */
 	const voiceTitle = !sttSettings.enabled
 		? t('app.voiceDisabledTitle')
-		: !onSendTextFn
-			? t('app.voiceUnavailableTitle')
-			: awaitingReply
-				? t('app.voiceAwaitingTitle')
-				: voiceRecording
-					? t('app.voiceStopTitle')
-					: voiceBusy
-						? t('app.voiceTranscribing')
-						: t('app.voiceStartTitle');
+		: awaitingReply
+			? t('app.voiceAwaitingTitle')
+			: voiceRecording
+				? t('app.voiceStopTitle')
+				: voiceBusy
+					? t('app.voiceTranscribing')
+					: t('app.voiceStartTitle');
 	/** 麦克风点击：开始录音 / 结束录音 */
 	const handleVoiceClick = useCallback(() => {
 		if (!voiceUsable || voiceBusy) {
