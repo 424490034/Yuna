@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
@@ -5,23 +6,79 @@ import { aria2Logger } from '../../logger';
 import { getUserDataPath } from '../utils/index';
 import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
 import { buildNotificationHiddenFilter } from '../notice/aria2NotificationPolicy';
+import {
+  ACTIVITY_RETENTION_DAYS,
+  buildActivityDayBoundaries,
+  buildActivitySnapshot,
+  mapLegacyActivityAction,
+  type ActivityEventLike,
+} from '../activity/activityStats';
+import {
+  TRANSFER_RETENTION_MS,
+  type TransferBucketDelta,
+} from '../activity/transferStats';
 import type {
   Aria2ActivityEvent,
+  Aria2ActivityKind,
+  Aria2ActivitySnapshot,
   Aria2NotificationCategory,
   Aria2NotificationRecord,
   Aria2NotificationSeverity,
+  Aria2PersistedTaskState,
   Aria2SpeedSample,
   Aria2TaskDay,
   Aria2TaskSpeedSample,
+  Aria2TaskStatus,
   Aria2TransferDay,
 } from '../types/monitor';
 
-/** 活动与采样保留天数 */
-const ACTIVITY_RETENTION_DAYS = 7;
+/** 单任务采样保留天数 */
+const TASK_SAMPLE_RETENTION_DAYS = 90;
+/** 任务状态基线保留天数 */
+const TASK_STATE_RETENTION_DAYS = 90;
 /** 数据库文件大小上限（50MB） */
 const DATABASE_SIZE_LIMIT = 50 * 1024 * 1024;
 /** 通知保留条数上限 */
 const NOTIFICATION_LIMIT = 500;
+/** 活动旧数据迁移标记 */
+const ACTIVITY_MIGRATION_KEY = 'activity-legacy-import';
+/** 传输旧数据迁移标记 */
+const TRANSFER_MIGRATION_KEY = 'transfer-legacy-import';
+
+/** SQLite 数值转 BigInt */
+const toBigIntValue = (value: unknown): bigint => {
+  if (typeof value === 'bigint') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return BigInt(Math.trunc(value));
+  }
+  return 0n;
+};
+
+/** SQLite 数值转安全整数 */
+const toSafeNumber = (value: unknown): number => {
+  if (typeof value === 'bigint') {
+    const numeric = Number(value);
+    return Number.isSafeInteger(numeric) ? numeric : 0;
+  }
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    return value;
+  }
+  return 0;
+};
+
+/**
+ * 启用 safeIntegers 读取大整数
+ * @param statement SQL 语句
+ * @returns 可读取 BigInt 的语句
+ */
+const withSafeIntegers = <T extends object>(statement: T): T => {
+  const candidate = statement as T & { safeIntegers?: () => T };
+  return typeof candidate.safeIntegers === 'function'
+    ? candidate.safeIntegers()
+    : statement;
+};
 
 /**
  * 格式化本地日期键
@@ -157,9 +214,59 @@ export default class Aria2HistoryStore {
         failed INTEGER NOT NULL DEFAULT 0,
         updatedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS aria2_task_activity_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        occurredAt INTEGER NOT NULL,
+        accuracy TEXT NOT NULL,
+        createTime INTEGER NOT NULL,
+        UNIQUE (gid, kind)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_activity_occurred_at
+        ON aria2_task_activity_event (occurredAt);
+
+      CREATE TABLE IF NOT EXISTS aria2_activity_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        generation TEXT NOT NULL,
+        trackingStartedAt INTEGER NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0,
+        coverageGapAt INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS aria2_stats_migration (
+        key TEXT PRIMARY KEY,
+        appliedAt INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS aria2_transfer_totals (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        downloadBytes INTEGER NOT NULL DEFAULT 0,
+        uploadBytes INTEGER NOT NULL DEFAULT 0,
+        trackingStartedAt INTEGER NOT NULL,
+        coverageGapAt INTEGER,
+        revision INTEGER NOT NULL DEFAULT 0,
+        updatedAt INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS aria2_transfer_bucket (
+        bucketStartMs INTEGER PRIMARY KEY,
+        downloadBytes INTEGER NOT NULL DEFAULT 0,
+        uploadBytes INTEGER NOT NULL DEFAULT 0,
+        updatedAt INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS aria2_task_state (
+        gid TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
     `);
 
     this.ensureNotificationSourceKey();
+    this.ensureActivitySchema();
+    this.ensureTransferSchema();
   }
 
   /**
@@ -184,6 +291,260 @@ export default class Aria2HistoryStore {
         ON aria2_notification (sourceKey)
         WHERE sourceKey IS NOT NULL
     `);
+  }
+
+  /**
+   * 初始化活动元数据并迁移旧活动事件
+   */
+  private ensureActivitySchema() {
+    const db = this.db;
+    if (!db) {
+      return;
+    }
+
+    const meta = this.readActivityMeta();
+    if (!meta) {
+      const legacy = db
+        .prepare(
+          `SELECT MIN(createTime) AS value
+           FROM aria2_activity_event
+           WHERE action IN ('add', 'complete')`,
+        )
+        .get() as { value: number | null } | undefined;
+      const oldest = toSafeNumber(legacy?.value);
+      const trackingStartedAt =
+        oldest > 0 ? Math.min(oldest, Date.now()) : Date.now();
+      db.prepare(
+        `INSERT OR IGNORE INTO aria2_activity_meta
+          (id, generation, trackingStartedAt, revision, coverageGapAt)
+         VALUES (1, ?, ?, 0, NULL)`,
+      ).run(randomUUID(), trackingStartedAt);
+    }
+
+    const migrated = db
+      .prepare('SELECT key FROM aria2_stats_migration WHERE key = ?')
+      .get(ACTIVITY_MIGRATION_KEY) as { key?: string } | undefined;
+    if (migrated?.key) {
+      return;
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT gid, action, createTime
+         FROM aria2_activity_event
+         WHERE createTime >= ?
+         ORDER BY createTime ASC`,
+      )
+      .all(
+        Date.now() - ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      ) as
+      | Array<{ gid: string; action: string; createTime: number }>
+      | undefined;
+
+    let inserted = 0;
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO aria2_task_activity_event
+        (gid, kind, occurredAt, accuracy, createTime)
+       VALUES (?, ?, ?, 'exact', ?)`,
+    );
+    (Array.isArray(rows) ? rows : []).forEach((row) => {
+      const kind = mapLegacyActivityAction(row.action);
+      if (!kind || !row.gid) {
+        return;
+      }
+      const result = insert.run(
+        row.gid,
+        kind,
+        row.createTime,
+        row.createTime,
+      );
+      inserted += result.changes ?? 0;
+    });
+
+    if (inserted > 0) {
+      db.prepare(
+        'UPDATE aria2_activity_meta SET revision = revision + ? WHERE id = 1',
+      ).run(inserted);
+    }
+    db.prepare(
+      `INSERT OR REPLACE INTO aria2_stats_migration (key, appliedAt)
+       VALUES (?, ?)`,
+    ).run(ACTIVITY_MIGRATION_KEY, Date.now());
+  }
+
+  /**
+   * 初始化传输元数据并迁移旧每日统计
+   */
+  private ensureTransferSchema() {
+    const db = this.db;
+    if (!db) {
+      return;
+    }
+
+    const totals = db
+      .prepare(
+        `SELECT trackingStartedAt
+         FROM aria2_transfer_totals
+         WHERE id = 1`,
+      )
+      .get() as { trackingStartedAt: number } | undefined;
+    if (!totals) {
+      db.prepare(
+        `INSERT OR IGNORE INTO aria2_transfer_totals
+          (id, downloadBytes, uploadBytes, trackingStartedAt, coverageGapAt,
+           revision, updatedAt)
+         VALUES (1, 0, 0, ?, NULL, 0, NULL)`,
+      ).run(Date.now());
+    }
+
+    const migrated = db
+      .prepare('SELECT key FROM aria2_stats_migration WHERE key = ?')
+      .get(TRANSFER_MIGRATION_KEY) as { key?: string } | undefined;
+    if (migrated?.key) {
+      return;
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT dateKey, downBytes, upBytes, updatedAt
+         FROM aria2_transfer_daily
+         ORDER BY dateKey ASC`,
+      )
+      .all() as
+      | Array<{
+          dateKey: string;
+          downBytes: number;
+          upBytes: number;
+          updatedAt: number;
+        }>
+      | undefined;
+
+    let totalDown = 0n;
+    let totalUp = 0n;
+    let oldestStart = Number.MAX_SAFE_INTEGER;
+    let latestUpdate = 0;
+    const upsert = db.prepare(
+      `INSERT INTO aria2_transfer_bucket
+        (bucketStartMs, downloadBytes, uploadBytes, updatedAt)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(bucketStartMs) DO UPDATE SET
+         downloadBytes = aria2_transfer_bucket.downloadBytes +
+           excluded.downloadBytes,
+         uploadBytes = aria2_transfer_bucket.uploadBytes +
+           excluded.uploadBytes,
+         updatedAt = excluded.updatedAt`,
+    );
+
+    (Array.isArray(rows) ? rows : []).forEach((row) => {
+      const startMs = this.parseLegacyDateKey(row.dateKey);
+      if (startMs === null) {
+        return;
+      }
+      const down = BigInt(Math.max(0, Math.trunc(row.downBytes ?? 0)));
+      const up = BigInt(Math.max(0, Math.trunc(row.upBytes ?? 0)));
+      if (down === 0n && up === 0n) {
+        return;
+      }
+      totalDown += down;
+      totalUp += up;
+      oldestStart = Math.min(oldestStart, startMs);
+      latestUpdate = Math.max(latestUpdate, row.updatedAt ?? 0);
+      upsert.run(
+        BigInt(startMs),
+        down,
+        up,
+        BigInt(row.updatedAt ?? Date.now()),
+      );
+    });
+
+    if (totalDown > 0n || totalUp > 0n) {
+      db.prepare(
+        `UPDATE aria2_transfer_totals
+         SET
+           downloadBytes = downloadBytes + ?,
+           uploadBytes = uploadBytes + ?,
+           trackingStartedAt = CASE
+             WHEN trackingStartedAt > ? THEN ? ELSE trackingStartedAt END,
+           revision = revision + 1,
+           updatedAt = CASE
+             WHEN updatedAt IS NULL OR updatedAt < ? THEN ? ELSE updatedAt END
+         WHERE id = 1`,
+      ).run(
+        totalDown,
+        totalUp,
+        BigInt(oldestStart),
+        BigInt(oldestStart),
+        BigInt(latestUpdate),
+        BigInt(latestUpdate),
+      );
+    }
+
+    db.prepare(
+      `INSERT OR REPLACE INTO aria2_stats_migration (key, appliedAt)
+       VALUES (?, ?)`,
+    ).run(TRANSFER_MIGRATION_KEY, Date.now());
+  }
+
+  /**
+   * 解析旧版日期键为本地零点时间戳
+   * @param dateKey 日期键
+   * @returns 时间戳或 null
+   */
+  private parseLegacyDateKey(dateKey: string): number | null {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+    if (!match) {
+      return null;
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (
+      !Number.isInteger(year) ||
+      !Number.isInteger(month) ||
+      !Number.isInteger(day)
+    ) {
+      return null;
+    }
+    const date = new Date(year, month - 1, day);
+    return Number.isSafeInteger(date.getTime()) ? date.getTime() : null;
+  }
+
+  /**
+   * 读取活动元数据
+   * @returns 元数据或 undefined
+   */
+  private readActivityMeta():
+    | {
+        generation: string;
+        trackingStartedAt: number;
+        revision: number;
+        coverageGapAt: number | null;
+      }
+    | undefined {
+    const row = this.db
+      ?.prepare(
+        `SELECT generation, trackingStartedAt, revision, coverageGapAt
+         FROM aria2_activity_meta
+         WHERE id = 1`,
+      )
+      .get() as
+      | {
+          generation: string;
+          trackingStartedAt: number;
+          revision: number;
+          coverageGapAt: number | null;
+        }
+      | undefined;
+    if (!row || typeof row.generation !== 'string') {
+      return undefined;
+    }
+    return {
+      generation: row.generation,
+      trackingStartedAt: toSafeNumber(row.trackingStartedAt),
+      revision: toSafeNumber(row.revision),
+      coverageGapAt:
+        row.coverageGapAt === null ? null : toSafeNumber(row.coverageGapAt),
+    };
   }
 
   /**
@@ -458,9 +819,456 @@ export default class Aria2HistoryStore {
    * 清理活动事件与采样
    */
   clearActivity() {
-    this.db?.exec(
-      'DELETE FROM aria2_activity_event; DELETE FROM aria2_stats_sample;',
+    if (!this.db) {
+      return;
+    }
+    this.db.exec(
+      `DELETE FROM aria2_activity_event;
+       DELETE FROM aria2_task_activity_event;
+       DELETE FROM aria2_stats_sample;`,
     );
+    this.db
+      .prepare(
+        `UPDATE aria2_activity_meta
+         SET revision = revision + 1, trackingStartedAt = ?
+         WHERE id = 1`,
+      )
+      .run(Date.now());
+  }
+
+  /**
+   * 记录任务活动事件
+   * @param input 活动事件
+   * @returns 新修订信息，重复事件返回 null
+   */
+  recordTaskActivity(input: {
+    gid: string;
+    kind: Aria2ActivityKind;
+    occurredAt: number;
+    accuracy: 'exact' | 'recovered';
+  }): {
+    generation: string;
+    revision: number;
+    kind: Aria2ActivityKind;
+    occurredAt: number;
+    accuracy: 'exact' | 'recovered';
+  } | null {
+    const db = this.db;
+    if (!db || !input.gid) {
+      return null;
+    }
+
+    const write = db.transaction(() => {
+      const inserted = db
+        .prepare(
+          `INSERT OR IGNORE INTO aria2_task_activity_event
+            (gid, kind, occurredAt, accuracy, createTime)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.gid,
+          input.kind,
+          input.occurredAt,
+          input.accuracy,
+          Date.now(),
+        );
+      if (!inserted.changes) {
+        return null;
+      }
+      db.prepare(
+        'UPDATE aria2_activity_meta SET revision = revision + 1 WHERE id = 1',
+      ).run();
+      const meta = this.readActivityMeta();
+      if (!meta) {
+        return null;
+      }
+      return {
+        generation: meta.generation,
+        revision: meta.revision,
+        kind: input.kind,
+        occurredAt: input.occurredAt,
+        accuracy: input.accuracy,
+      };
+    });
+
+    return write();
+  }
+
+  /**
+   * 标记活动覆盖率缺口
+   * @param at 缺口时间
+   * @returns 新修订信息，无变化返回 null
+   */
+  markActivityCoverageGap(at: number): {
+    generation: string;
+    revision: number;
+    coverageGapAt: number;
+  } | null {
+    const db = this.db;
+    if (!db || !Number.isSafeInteger(at) || at <= 0) {
+      return null;
+    }
+
+    const write = db.transaction(() => {
+      const changed = db
+        .prepare(
+          `UPDATE aria2_activity_meta
+           SET coverageGapAt = ?, revision = revision + 1
+           WHERE id = 1
+             AND (coverageGapAt IS NULL OR coverageGapAt > ?)`,
+        )
+        .run(at, at);
+      if (!changed.changes) {
+        return null;
+      }
+      const meta = this.readActivityMeta();
+      if (!meta || meta.coverageGapAt === null) {
+        return null;
+      }
+      return {
+        generation: meta.generation,
+        revision: meta.revision,
+        coverageGapAt: meta.coverageGapAt,
+      };
+    });
+
+    return write();
+  }
+
+  /**
+   * 查询活动快照
+   * @param now 当前时间
+   * @param dayCount 天数
+   * @returns 活动快照
+   */
+  queryActivitySnapshot(
+    now = Date.now(),
+    dayCount = ACTIVITY_RETENTION_DAYS,
+  ): Aria2ActivitySnapshot {
+    const boundaries = buildActivityDayBoundaries(now, dayCount);
+    const meta = this.readActivityMeta();
+    if (!this.db || !meta || boundaries.length === 0) {
+      return {
+        generation: meta?.generation ?? '',
+        revision: meta?.revision ?? 0,
+        coverage: {
+          trackingStartedAt: meta?.trackingStartedAt ?? now,
+          coverageGapAt: meta?.coverageGapAt ?? null,
+        },
+        days: buildActivitySnapshot({
+          generation: meta?.generation ?? '',
+          revision: meta?.revision ?? 0,
+          trackingStartedAt: meta?.trackingStartedAt ?? now,
+          coverageGapAt: meta?.coverageGapAt ?? null,
+          boundaries,
+          events: [],
+        }).days,
+        accuracy: 'exact',
+      };
+    }
+
+    const fromMs = boundaries[0].fromMs;
+    const toMs = boundaries[boundaries.length - 1].toMs;
+    const rows = this.db
+      .prepare(
+        `SELECT gid, kind, occurredAt, accuracy
+         FROM aria2_task_activity_event
+         WHERE occurredAt >= ? AND occurredAt < ?
+         ORDER BY occurredAt ASC`,
+      )
+      .all(fromMs, toMs) as
+      | Array<{
+          gid: string;
+          kind: Aria2ActivityKind;
+          occurredAt: number;
+          accuracy: 'exact' | 'recovered';
+        }>
+      | undefined;
+    const events: ActivityEventLike[] = (Array.isArray(rows) ? rows : []).map(
+      (row) => ({
+        gid: row.gid,
+        kind: row.kind,
+        occurredAt: toSafeNumber(row.occurredAt),
+        accuracy: row.accuracy === 'recovered' ? 'recovered' : 'exact',
+      }),
+    );
+
+    return buildActivitySnapshot({
+      generation: meta.generation,
+      revision: meta.revision,
+      trackingStartedAt: meta.trackingStartedAt,
+      coverageGapAt: meta.coverageGapAt,
+      boundaries,
+      events,
+    });
+  }
+
+  /**
+   * 写入传输分桶增量
+   * @param deltas 分桶增量
+   * @param updatedAt 采样时间
+   * @returns 新修订号
+   */
+  checkpointTransfer(
+    deltas: ReadonlyMap<number, TransferBucketDelta>,
+    updatedAt: number,
+  ): number {
+    const db = this.db;
+    if (!db || deltas.size === 0) {
+      return this.readTransferMeta()?.revision ?? 0;
+    }
+
+    let totalDown = 0n;
+    let totalUp = 0n;
+    const entries: Array<[number, bigint, bigint]> = [];
+    deltas.forEach((delta, bucketStartMs) => {
+      if (delta.downloadBytes === 0n && delta.uploadBytes === 0n) {
+        return;
+      }
+      totalDown += delta.downloadBytes;
+      totalUp += delta.uploadBytes;
+      entries.push([
+        bucketStartMs,
+        delta.downloadBytes,
+        delta.uploadBytes,
+      ]);
+    });
+    if (entries.length === 0) {
+      return this.readTransferMeta()?.revision ?? 0;
+    }
+
+    const write = db.transaction(() => {
+      db.prepare(
+        `UPDATE aria2_transfer_totals
+         SET
+           downloadBytes = downloadBytes + ?,
+           uploadBytes = uploadBytes + ?,
+           revision = revision + 1,
+           updatedAt = CASE
+             WHEN updatedAt IS NULL OR updatedAt < ? THEN ? ELSE updatedAt END
+         WHERE id = 1`,
+      ).run(totalDown, totalUp, updatedAt, updatedAt);
+
+      const upsert = db.prepare(
+        `INSERT INTO aria2_transfer_bucket
+          (bucketStartMs, downloadBytes, uploadBytes, updatedAt)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(bucketStartMs) DO UPDATE SET
+           downloadBytes = aria2_transfer_bucket.downloadBytes +
+             excluded.downloadBytes,
+           uploadBytes = aria2_transfer_bucket.uploadBytes +
+             excluded.uploadBytes,
+           updatedAt = excluded.updatedAt`,
+      );
+      entries.forEach(([bucketStartMs, downloadBytes, uploadBytes]) => {
+        upsert.run(
+          BigInt(bucketStartMs),
+          downloadBytes,
+          uploadBytes,
+          BigInt(updatedAt),
+        );
+      });
+    });
+
+    write();
+    return this.readTransferMeta()?.revision ?? 0;
+  }
+
+  /**
+   * 标记传输覆盖率缺口
+   * @param at 缺口时间
+   * @returns 新修订号
+   */
+  markTransferCoverageGap(at: number): number {
+    if (!this.db || !Number.isSafeInteger(at) || at <= 0) {
+      return 0;
+    }
+    this.db
+      .prepare(
+        `UPDATE aria2_transfer_totals
+         SET coverageGapAt = ?, revision = revision + 1
+         WHERE id = 1
+           AND (coverageGapAt IS NULL OR coverageGapAt > ?)`,
+      )
+      .run(at, at);
+    return this.readTransferMeta()?.revision ?? 0;
+  }
+
+  /**
+   * 读取传输元数据
+   * @returns 元数据
+   */
+  private readTransferMeta():
+    | {
+        trackingStartedAt: number;
+        coverageGapAt: number | null;
+        revision: number;
+        updatedAt: number | null;
+      }
+    | undefined {
+    const row = this.db
+      ?.prepare(
+        `SELECT trackingStartedAt, coverageGapAt, revision, updatedAt
+         FROM aria2_transfer_totals
+         WHERE id = 1`,
+      )
+      .get() as
+      | {
+          trackingStartedAt: number;
+          coverageGapAt: number | null;
+          revision: number;
+          updatedAt: number | null;
+        }
+      | undefined;
+    if (!row) {
+      return undefined;
+    }
+    return {
+      trackingStartedAt: toSafeNumber(row.trackingStartedAt),
+      coverageGapAt:
+        row.coverageGapAt === null ? null : toSafeNumber(row.coverageGapAt),
+      revision: toSafeNumber(row.revision),
+      updatedAt:
+        row.updatedAt === null ? null : toSafeNumber(row.updatedAt),
+    };
+  }
+
+  /**
+   * 查询持久化的传输统计
+   * @param dayStartMs 当天起点
+   * @param dayEndMs 当天终点
+   * @returns 原始统计
+   */
+  queryPersistedTransfer(dayStartMs: number, dayEndMs: number): {
+    downloadBytes: bigint;
+    uploadBytes: bigint;
+    todayDownloadBytes: bigint;
+    todayUploadBytes: bigint;
+    trackingStartedAt: number;
+    coverageGapAt: number | null;
+    revision: number;
+    updatedAt: number | null;
+  } {
+    const meta = this.readTransferMeta();
+    if (!this.db || !meta) {
+      return {
+        downloadBytes: 0n,
+        uploadBytes: 0n,
+        todayDownloadBytes: 0n,
+        todayUploadBytes: 0n,
+        trackingStartedAt: Date.now(),
+        coverageGapAt: null,
+        revision: 0,
+        updatedAt: null,
+      };
+    }
+
+    const totals = withSafeIntegers(
+      this.db.prepare(
+        `SELECT downloadBytes, uploadBytes
+         FROM aria2_transfer_totals
+         WHERE id = 1`,
+      ),
+    ).get() as
+      | { downloadBytes: bigint | number; uploadBytes: bigint | number }
+      | undefined;
+    const buckets = withSafeIntegers(
+      this.db.prepare(
+        `SELECT downloadBytes, uploadBytes
+         FROM aria2_transfer_bucket
+         WHERE bucketStartMs >= ? AND bucketStartMs < ?`,
+      ),
+    ).all(BigInt(dayStartMs), BigInt(dayEndMs)) as
+      | Array<{ downloadBytes: bigint | number; uploadBytes: bigint | number }>
+      | undefined;
+
+    let todayDownloadBytes = 0n;
+    let todayUploadBytes = 0n;
+    (Array.isArray(buckets) ? buckets : []).forEach((bucket) => {
+      todayDownloadBytes += toBigIntValue(bucket.downloadBytes);
+      todayUploadBytes += toBigIntValue(bucket.uploadBytes);
+    });
+
+    return {
+      downloadBytes: toBigIntValue(totals?.downloadBytes),
+      uploadBytes: toBigIntValue(totals?.uploadBytes),
+      todayDownloadBytes,
+      todayUploadBytes,
+      trackingStartedAt: meta.trackingStartedAt,
+      coverageGapAt: meta.coverageGapAt,
+      revision: meta.revision,
+      updatedAt: meta.updatedAt,
+    };
+  }
+
+  /**
+   * 删除过期传输分桶
+   * @param cutoffMs 截止时间
+   * @returns 删除条数
+   */
+  pruneTransferBuckets(cutoffMs: number): number {
+    if (!this.db) {
+      return 0;
+    }
+    return this.db
+      .prepare('DELETE FROM aria2_transfer_bucket WHERE bucketStartMs < ?')
+      .run(BigInt(cutoffMs)).changes;
+  }
+
+  /**
+   * 批量写入任务状态基线
+   * @param states 状态列表
+   */
+  upsertTaskStates(
+    states: Array<{ gid: string; status: Aria2TaskStatus; updatedAt: number }>,
+  ) {
+    if (!this.db || states.length === 0) {
+      return;
+    }
+    const statement = this.db.prepare(
+      `INSERT INTO aria2_task_state (gid, status, updatedAt)
+       VALUES (?, ?, ?)
+       ON CONFLICT(gid) DO UPDATE SET
+         status = excluded.status,
+         updatedAt = excluded.updatedAt`,
+    );
+    const write = this.db.transaction(
+      (
+        items: Array<{
+          gid: string;
+          status: Aria2TaskStatus;
+          updatedAt: number;
+        }>,
+      ) => {
+        items.forEach((item) => {
+          if (!item.gid) {
+            return;
+          }
+          statement.run(item.gid, item.status, item.updatedAt);
+        });
+      },
+    );
+    write(states);
+  }
+
+  /**
+   * 查询任务状态基线
+   * @returns 状态列表
+   */
+  queryTaskStates(): Aria2PersistedTaskState[] {
+    if (!this.db) {
+      return [];
+    }
+    const rows = this.db
+      .prepare('SELECT gid, status, updatedAt FROM aria2_task_state')
+      .all() as
+      | Array<{ gid: string; status: string; updatedAt: number }>
+      | undefined;
+    return (Array.isArray(rows) ? rows : []).map((row) => ({
+      gid: row.gid,
+      status: row.status as Aria2TaskStatus,
+      updatedAt: toSafeNumber(row.updatedAt),
+    }));
   }
 
   /**
@@ -752,22 +1560,33 @@ export default class Aria2HistoryStore {
       return;
     }
 
-    const expireTime =
-      Date.now() - ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const activityExpireTime =
+      now - ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const transferExpireTime = now - TRANSFER_RETENTION_MS;
     this.db
       .prepare('DELETE FROM aria2_stats_sample WHERE createTime < ?')
-      .run(expireTime);
+      .run(now - 7 * 24 * 60 * 60 * 1000);
     this.db
       .prepare('DELETE FROM aria2_activity_event WHERE createTime < ?')
-      .run(expireTime);
+      .run(activityExpireTime);
+    this.db
+      .prepare(
+        'DELETE FROM aria2_task_activity_event WHERE occurredAt < ?',
+      )
+      .run(activityExpireTime);
     this.db
       .prepare('DELETE FROM aria2_task_sample WHERE createTime < ?')
-      .run(expireTime);
+      .run(now - TASK_SAMPLE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    this.db
+      .prepare('DELETE FROM aria2_task_state WHERE updatedAt < ?')
+      .run(now - TASK_STATE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
     this.db
       .prepare(
         'DELETE FROM aria2_task_uri WHERE updatedAt < ?',
       )
-      .run(Date.now() - 365 * 24 * 60 * 60 * 1000);
+      .run(now - 365 * 24 * 60 * 60 * 1000);
+    this.pruneTransferBuckets(transferExpireTime);
     this.db
       .prepare(
         `DELETE FROM aria2_notification

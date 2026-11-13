@@ -30,7 +30,7 @@ import {
  */
 export const DashboardPage: React.FC = () => {
   const { tasks } = useDownloadTasks();
-  const { samples, stats, transfer, engine, nat, activityDays } =
+  const { samples, stats, transfer, engine, nat, activity } =
     useDashboardData();
   const { limited, toggle, downloadLimit, uploadLimit } = useSpeedLimit();
   const {
@@ -147,7 +147,7 @@ export const DashboardPage: React.FC = () => {
       },
       {
         id: 'activity',
-        node: <ActivityTile days={activityDays} span={spanOf('activity')} />,
+        node: <ActivityTile activity={activity} span={spanOf('activity')} />,
       },
       {
         id: 'tasks',
@@ -160,7 +160,7 @@ export const DashboardPage: React.FC = () => {
     ],
     [
       activeTasks,
-      activityDays,
+      activity,
       downValues,
       downloadLimit,
       engine,

@@ -186,6 +186,146 @@ export interface Aria2TaskDay {
 }
 
 /**
+ * 活动事件精度
+ * exact 表示事件发生时被精确观测，recovered 表示断点后恢复补记
+ */
+export type Aria2ActivityAccuracy = 'exact' | 'recovered';
+
+/**
+ * 活动事件类型
+ */
+export type Aria2ActivityKind = 'submitted' | 'download_completed';
+
+/**
+ * 任务活动日聚合
+ */
+export interface Aria2ActivityDay {
+  /** 日期键，格式 YYYY-MM-DD */
+  dateKey: string;
+  /** 提交任务数 */
+  submitted: number;
+  /** 下载完成数 */
+  downloadCompleted: number;
+  /** 恢复补记的下载完成数 */
+  recoveredDownloadCompleted: number;
+}
+
+/**
+ * 活动覆盖率信息
+ */
+export interface Aria2ActivityCoverage {
+  /** 开始统计的时间戳（毫秒） */
+  trackingStartedAt: number;
+  /** 覆盖率缺口时间戳（毫秒），无缺口为 null */
+  coverageGapAt: number | null;
+}
+
+/**
+ * 活动快照
+ */
+export interface Aria2ActivitySnapshot {
+  /** 数据代次，重建统计后变化 */
+  generation: string;
+  /** 单调递增修订号 */
+  revision: number;
+  /** 覆盖率信息 */
+  coverage: Aria2ActivityCoverage;
+  /** 按日期升序的活动聚合 */
+  days: Aria2ActivityDay[];
+  /** 精度说明 */
+  accuracy: 'exact';
+}
+
+/**
+ * 活动更新事件载荷
+ */
+export interface Aria2ActivityUpdatedPayload {
+  /** 数据代次 */
+  generation: string;
+  /** 单调递增修订号 */
+  revision: number;
+  /** 更新类型 */
+  type: 'inserted' | 'coverage_degraded';
+  /** 事件类型（inserted 时存在） */
+  kind?: Aria2ActivityKind;
+  /** 事件发生时间（inserted 时存在） */
+  occurredAt?: number;
+  /** 事件精度（inserted 时存在） */
+  accuracy?: Aria2ActivityAccuracy;
+  /** 覆盖率缺口时间（coverage_degraded 时存在） */
+  coverageGapAt?: number;
+}
+
+/**
+ * 传输区间统计
+ * 字节数使用字符串序列化，避免超过 Number.MAX_SAFE_INTEGER 后丢精度
+ */
+export interface Aria2TransferRangeStats {
+  /** 下载字节数（十进制字符串） */
+  downloadBytes: string;
+  /** 上传字节数（十进制字符串） */
+  uploadBytes: string;
+  /** 总字节数（十进制字符串） */
+  totalBytes: string;
+  /** 区间起点 */
+  startedAt: number;
+  /** 区间终点 */
+  endsAt?: number;
+  /** 有效覆盖起点 */
+  coverageStartedAt: number;
+}
+
+/**
+ * 传输覆盖率信息
+ */
+export interface Aria2TransferCoverage extends Aria2ActivityCoverage {
+  /** 本次查询区间的有效覆盖起点 */
+  coverageStartedAt: number;
+}
+
+/**
+ * 传输统计快照
+ */
+export interface Aria2TransferStatsSnapshot {
+  /** 今日统计 */
+  today: Aria2TransferRangeStats & { endsAt: number };
+  /** 累计统计 */
+  allTime: Aria2TransferRangeStats;
+  /** 查询区间 */
+  range: { startMs: number; endMs: number };
+  /** 覆盖率信息 */
+  coverage: Aria2TransferCoverage;
+  /** 单调递增修订号 */
+  revision: number;
+  /** 最近一次有效采样时间 */
+  updatedAt: number | null;
+  /** 精度说明 */
+  accuracy: 'estimated';
+}
+
+/**
+ * 传输统计更新事件载荷
+ */
+export interface Aria2TransferStatsUpdatedPayload {
+  /** 单调递增修订号 */
+  revision: number;
+  /** 最近一次有效采样时间 */
+  updatedAt: number | null;
+}
+
+/**
+ * 持久化的任务状态基线
+ */
+export interface Aria2PersistedTaskState {
+  /** 任务标识 */
+  gid: string;
+  /** 最近一次观测到的状态 */
+  status: Aria2TaskStatus;
+  /** 最近一次观测时间 */
+  updatedAt: number;
+}
+
+/**
  * 监控事件类型
  */
 export type Aria2MonitorEventType =
@@ -197,7 +337,8 @@ export type Aria2MonitorEventType =
   | 'task-focus'
   | 'tracker-sync'
   | 'nat-changed'
-  | 'activity-updated';
+  | 'activity-updated'
+  | 'transfer-stats-updated';
 
 /**
  * 监控事件载荷

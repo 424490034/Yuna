@@ -1,10 +1,12 @@
 import type { LogicFuncProps } from '../../../router';
 import { aria2Logger } from '../../../../logger';
-import { getAria2HistoryStore, formatDateKey } from '../../../../aria2/storage/Aria2HistoryStore';
+import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
+import { buildActivityDayBoundaries } from '../../../../aria2/activity/activityStats';
 import type {
+  Aria2ActivityCoverage,
+  Aria2ActivityDay,
   Aria2ActivityEvent,
   Aria2SpeedSample,
-  Aria2TaskDay,
 } from '../../../../aria2/types/monitor';
 
 /**
@@ -23,10 +25,20 @@ export interface QueryActivityRequest {
  * 活动查询响应
  */
 export interface QueryActivityResponse {
+  /** 数据代次 */
+  generation: string;
+  /** 单调递增修订号 */
+  revision: number;
+  /** 覆盖率信息 */
+  coverage: Aria2ActivityCoverage;
+  /** 每日任务统计 */
+  days: Aria2ActivityDay[];
+  /** 精度说明 */
+  accuracy: 'exact';
+  /** 统计区间 */
+  range: { fromMs: number; toMs: number };
   /** 速度采样点 */
   samples: Aria2SpeedSample[];
-  /** 每日任务统计 */
-  days: Aria2TaskDay[];
   /** 最近活动事件 */
   events: Aria2ActivityEvent[];
 }
@@ -51,15 +63,23 @@ export default async function queryActivity({
     5000,
     Math.max(1, Number(sampleLimit) || 3600),
   );
-  const safeDayCount = Math.min(3710, Math.max(1, Number(dayCount) || 371));
-  const sampleSince = since ?? Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const daySince = formatDateKey(
-    Date.now() - safeDayCount * 24 * 60 * 60 * 1000,
-  );
+  const safeDayCount = Math.min(371, Math.max(1, Number(dayCount) || 371));
+  const now = Date.now();
+  const sampleSince = since ?? now - 7 * 24 * 60 * 60 * 1000;
+  const boundaries = buildActivityDayBoundaries(now, safeDayCount);
+  const snapshot = store.queryActivitySnapshot(now, safeDayCount);
 
   return {
+    generation: snapshot.generation,
+    revision: snapshot.revision,
+    coverage: snapshot.coverage,
+    days: snapshot.days,
+    accuracy: snapshot.accuracy,
+    range: {
+      fromMs: boundaries[0]?.fromMs ?? now,
+      toMs: boundaries[boundaries.length - 1]?.toMs ?? now,
+    },
     samples: store.querySamples(sampleSince, safeSampleLimit),
-    days: store.queryTaskDays(daySince),
     events: store.queryActivityEvents(200),
   };
 }

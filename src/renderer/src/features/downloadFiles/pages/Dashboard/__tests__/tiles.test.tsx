@@ -1,8 +1,12 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Aria2NatStatus } from '../../../../../../../main/utils/aria2/types/monitor';
-import type { QueryTransferStatsResponse } from '../../../../../apis/aria2/downloader';
+import type { QueryActivityResponse } from '../../../../../apis/aria2/downloader';
 import type { DownloadTaskView } from '../../Downloads/types';
+import type {
+  ActivityTileData,
+  TransferTileData,
+} from '../hooks/useDashboardData';
 import { EngineTile } from '../components/tiles/EngineTile';
 import { SpeedLimitTile } from '../components/tiles/SpeedLimitTile';
 import { SpeedTile } from '../components/tiles/SpeedTile';
@@ -91,17 +95,79 @@ const createTask = (
   ...overrides,
 });
 
+/** 获取当天日期键 */
+const getTodayKey = (): string => {
+  const now = new Date();
+  const month = `${now.getMonth() + 1}`.padStart(2, '0');
+  const day = `${now.getDate()}`.padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+};
+
+/** 当天起止 */
+const dayStart = new Date();
+dayStart.setHours(0, 0, 0, 0);
+const dayEnd = new Date(dayStart);
+dayEnd.setDate(dayStart.getDate() + 1);
+
 /** 传输统计夹具 */
-const transfer: QueryTransferStatsResponse = {
-  today: {
-    dateKey: '2026-01-01',
-    downloadBytes: 1024,
-    uploadBytes: 512,
+const transfer: TransferTileData = {
+  state: 'ready',
+  retry: jest.fn(),
+  snapshot: {
+    today: {
+      downloadBytes: '1024',
+      uploadBytes: '512',
+      totalBytes: '1536',
+      startedAt: dayStart.getTime(),
+      endsAt: dayEnd.getTime(),
+      coverageStartedAt: dayStart.getTime(),
+    },
+    allTime: {
+      downloadBytes: '2048',
+      uploadBytes: '1024',
+      totalBytes: '3072',
+      startedAt: dayStart.getTime(),
+      coverageStartedAt: dayStart.getTime(),
+    },
+    range: { startMs: dayStart.getTime(), endMs: dayEnd.getTime() },
+    coverage: {
+      trackingStartedAt: dayStart.getTime(),
+      coverageStartedAt: dayStart.getTime(),
+      coverageGapAt: null,
+    },
+    revision: 1,
     updatedAt: 0,
+    accuracy: 'estimated',
   },
-  allTime: { downloadBytes: 2048, uploadBytes: 1024 },
-  accuracy: 'estimated',
-  updatedAt: 0,
+};
+
+/** 活动统计夹具 */
+const activitySnapshot: QueryActivityResponse = {
+  generation: 'generation-1',
+  revision: 1,
+  coverage: {
+    trackingStartedAt: dayStart.getTime(),
+    coverageGapAt: null,
+  },
+  days: [
+    {
+      dateKey: getTodayKey(),
+      submitted: 1,
+      downloadCompleted: 0,
+      recoveredDownloadCompleted: 0,
+    },
+  ],
+  accuracy: 'exact',
+  range: { fromMs: dayStart.getTime(), toMs: dayEnd.getTime() },
+  samples: [],
+  events: [],
+};
+
+/** 活动磁贴夹具 */
+const activity: ActivityTileData = {
+  state: 'ready',
+  snapshot: activitySnapshot,
+  retry: jest.fn(),
 };
 
 /** NAT 状态夹具 */
@@ -114,17 +180,6 @@ const nat: Aria2NatStatus = {
   mappings: [{ port: 6881, mapped: true }],
   lastError: '',
   lastAttemptAt: 0,
-};
-
-/**
- * 获取当天日期键
- * @returns YYYY-MM-DD
- */
-const getTodayKey = (): string => {
-  const now = new Date();
-  const month = `${now.getMonth() + 1}`.padStart(2, '0');
-  const day = `${now.getDate()}`.padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
 };
 
 describe('dashboard tiles', () => {
@@ -240,28 +295,63 @@ describe('dashboard tiles', () => {
     expect(screen.getByText('映射 1')).toBeInTheDocument();
   });
 
-  it('活动日历包含月份、星期与覆盖率信息', () => {
-    const days = [
-      {
-        dateKey: getTodayKey(),
-        added: 1,
-        completed: 0,
-        failed: 0,
-        updatedAt: 0,
-      },
-    ];
-    render(<ActivityTile days={days} span={{ w: 2, h: 1 }} />);
+  it('活动日历包含月份、星期与今日/累计信息', () => {
+    render(<ActivityTile activity={activity} span={{ w: 2, h: 1 }} />);
     expect(
       screen.getByRole('grid', { name: '任务活动日历' }),
     ).toBeInTheDocument();
     expect(screen.getByText('一')).toBeInTheDocument();
     expect(screen.getByText('三')).toBeInTheDocument();
     expect(screen.getByText('五')).toBeInTheDocument();
-    expect(screen.getByText('共 1 次 · 覆盖 1%')).toBeInTheDocument();
+    expect(screen.getByText('今日 提交 1 · 完成 0')).toBeInTheDocument();
+    expect(screen.getByText('累计 提交 1 · 完成 0')).toBeInTheDocument();
   });
 
-  it('活动日历无数据时展示空提示', () => {
-    render(<ActivityTile days={[]} span={{ w: 2, h: 1 }} />);
-    expect(screen.getByText('暂无活动数据')).toBeInTheDocument();
+  it('活动磁贴加载失败时展示不可用与重试', () => {
+    const retry = jest.fn();
+    render(
+      <ActivityTile
+        activity={{ state: 'unavailable', snapshot: null, retry }}
+        span={{ w: 2, h: 1 }}
+      />,
+    );
+    expect(screen.getByText('活动数据不可用')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('重试'));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('活动磁贴过期时保留快照并提示重试', () => {
+    render(
+      <ActivityTile
+        activity={{ ...activity, state: 'stale' }}
+        span={{ w: 2, h: 1 }}
+      />,
+    );
+    expect(screen.getByText('数据可能不是最新')).toBeInTheDocument();
+    expect(screen.getByRole('grid', { name: '任务活动日历' })).toBeInTheDocument();
+  });
+
+  it('传输磁贴加载失败时展示不可用与重试', () => {
+    const retry = jest.fn();
+    render(
+      <TransferTile
+        transfer={{ state: 'unavailable', snapshot: null, retry }}
+        span={{ w: 1, h: 1 }}
+      />,
+    );
+    expect(screen.getByText('传输统计不可用')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('重试'));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('传输磁贴过期时保留快照并提示重试', () => {
+    render(
+      <TransferTile
+        transfer={{ ...transfer, state: 'stale' }}
+        span={{ w: 1, h: 1 }}
+      />,
+    );
+    expect(screen.getByText('今日 1.0 KB · 累计 2.0 KB')).toBeInTheDocument();
+    expect(screen.getByText('数据可能不是最新')).toBeInTheDocument();
   });
 });
