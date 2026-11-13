@@ -1,5 +1,6 @@
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
+import { applyBeforeCreatePluginHooks } from '../../../../downloadPlugins';
 import { aria2Logger } from '../../../../logger';
 import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
 import { parseTorrentMetadata } from '../../../../aria2/utils/torrent';
@@ -92,8 +93,11 @@ const rememberDirectory = (directory: string): void => {
 export default async function addTorrentTask({
   requestBody,
 }: AddTorrentTaskProps): Promise<string[]> {
-  const { torrent, uris, options, duplicatePolicy, metadataGid } =
-    requestBody.body as AddTorrentTaskRequest;
+  const request = requestBody.body as AddTorrentTaskRequest;
+  const { duplicatePolicy, metadataGid } = request;
+  let torrent = request.torrent;
+  let uris = request.uris;
+  let options = request.options;
 
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');
@@ -105,7 +109,7 @@ export default async function addTorrentTask({
       readMagnetMetadataSettings(Aria2Application.configManager),
   });
   const engine = Aria2Application.engineClient;
-  const saveDir = resolveSaveDir(options);
+  let saveDir = resolveSaveDir(options);
 
   // 用户确认磁力文件选择后，原地替换元数据任务为正式 BT 任务
   if (metadataGid) {
@@ -124,6 +128,34 @@ export default async function addTorrentTask({
   }
 
   const isMagnetLink = torrent.startsWith('magnet:');
+  // 创建任务前钩子失败不阻断下载，仅使用原始请求继续
+  const pluginResult = await applyBeforeCreatePluginHooks({
+    taskType: 'torrent',
+    uris: isMagnetLink ? [torrent, ...(uris ?? [])] : (uris ?? []),
+    saveDir,
+    options,
+  });
+  const pluginUris = pluginResult.request.uris;
+  if (isMagnetLink && pluginUris.length > 0) {
+    torrent = pluginUris[0];
+  }
+  uris = isMagnetLink
+    ? pluginUris.slice(1)
+    : pluginUris.length > 0
+      ? pluginUris
+      : undefined;
+  options = pluginResult.request.options;
+  saveDir = pluginResult.request.saveDir;
+  if (saveDir) {
+    options = { ...(options ?? {}), dir: saveDir };
+  }
+  if (pluginResult.appliedPlugins.length > 0) {
+    aria2Logger.info('[Aria2-Server] 下载插件已应用:', {
+      plugins: pluginResult.appliedPlugins,
+      errorCount: pluginResult.errors.length,
+    });
+  }
+
   if (isMagnetLink) {
     const result = await getMagnetMetadataManager().submit({
       magnetUri: torrent,

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
+import { applyBeforeCreatePluginHooks } from '../../../../downloadPlugins';
 import { aria2Logger } from '../../../../logger';
 import { updateDirectoryHistory } from '../../../../aria2/utils/directoryHistory';
 import { getAria2HistoryStore } from '../../../../aria2/storage/Aria2HistoryStore';
@@ -112,13 +113,13 @@ const reserveOutputs = async (
 export default async function addUriTask({
   requestBody,
 }: AddUriTaskProps): Promise<string[]> {
-  const { uris, outs, options, duplicatePolicy } =
-    requestBody.body as AddUriTaskRequest;
+  const request = requestBody.body as AddUriTaskRequest;
+  const { duplicatePolicy } = request;
   // 日志只记录数量，避免链接中的签名参数泄露
   aria2Logger.info('[Aria2-Server] 添加URI任务:', {
-    uriCount: uris.length,
-    outCount: outs?.length ?? 0,
-    optionKeys: Object.keys(options ?? {}),
+    uriCount: request.uris.length,
+    outCount: request.outs?.length ?? 0,
+    optionKeys: Object.keys(request.options ?? {}),
   });
 
   if (!Aria2Application.engineClient) {
@@ -131,7 +132,24 @@ export default async function addUriTask({
       readMagnetMetadataSettings(Aria2Application.configManager),
   });
   const engine = Aria2Application.engineClient;
-  const saveDir = resolveSaveDir(options);
+  // 创建任务前钩子失败不阻断下载，仅使用原始请求继续
+  const pluginResult = await applyBeforeCreatePluginHooks({
+    taskType: 'uri',
+    uris: request.uris,
+    outs: request.outs,
+    saveDir: resolveSaveDir(request.options),
+    options: request.options,
+  });
+  const { uris, outs, saveDir } = pluginResult.request;
+  const options = saveDir
+    ? { ...(pluginResult.request.options ?? {}), dir: saveDir }
+    : pluginResult.request.options;
+  if (pluginResult.appliedPlugins.length > 0) {
+    aria2Logger.info('[Aria2-Server] 下载插件已应用:', {
+      plugins: pluginResult.appliedPlugins,
+      errorCount: pluginResult.errors.length,
+    });
+  }
   const magnetUris = uris.filter((uri: string) =>
     /^magnet:\?/i.test(uri.trim()),
   );
