@@ -2,7 +2,8 @@
  * restrictedFolderCore — 受限目录命中判定纯核心（洋葱圈 Core 层）
  * ：把配置条目（支持 ~ 展开与相对 cwd 解析）归一为目录键（symlink 解析 + Windows 大小写折叠），
  * 按工具形态抽取命中主体：read/write/edit 取目标路径（单层）、grep/glob 取搜索根（递归）、
- * bash/MCP 等无路径工具按 cwd 判定；目录覆盖自身及全部下级，兄弟前缀不误配。
+ * bash/MCP 等无路径工具按工作目录判定；工具自报 args.cwd 覆盖会话工作目录并与路径同判；
+ * 目录覆盖自身及全部下级，兄弟前缀不误配。
  * realpath 为唯一 IO（键归一必需），无事件，便于单测；审批门（agentApprovalCore）以此做命中判定。
  */
 
@@ -10,11 +11,14 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-/** 受限目录命中主体（绝对路径 + 是否递归搜索） */
-interface RestrictionSubject {
-  path: string;
-  recursive: boolean;
-}
+import {
+  FILE_PATH_ARG_KEYS,
+  SEARCH_PATH_ARG_KEYS,
+  collectPathArgValues,
+  resolveEffectiveWorkingCwd,
+  toAbsoluteSubjects,
+} from './restrictedFolderArgsCore';
+import type { RestrictionSubject } from './restrictedFolderArgsCore';
 
 /** 解析后的受限目录（key 用于比对，label 用于提示展示） */
 interface ResolvedRestrictedFolder {
@@ -30,7 +34,7 @@ export interface RestrictedFolderCheckInput {
   toolName: string;
   /** 工具入参 */
   args: Record<string, unknown>;
-  /** 会话工作目录（相对条目与相对工具参数的解析基准） */
+  /** 会话工作目录（相对条目与未自报 cwd 时相对工具参数的解析基准） */
   cwd?: string;
 }
 
@@ -83,25 +87,6 @@ const PATH_BEARING_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...SEARCH_TOOL_NAMES,
 ]);
 
-/** 文件路径类参数字段（write/edit/read 通用，含 move/copy 的源与目标） */
-const FILE_PATH_ARG_KEYS: readonly string[] = [
-  'file_path',
-  'path',
-  'relPath',
-  'rel_path',
-  'source',
-  'destination',
-  // info move_path/copy_path 的源与目标字段
-  'from',
-  'to',
-];
-
-/** 搜索根类参数字段 */
-const SEARCH_PATH_ARG_KEYS: readonly string[] = ['path', 'directory', 'dir', 'scope'];
-
-/** 非本地寻址（URL 形态）不产生路径主体 */
-const NON_LOCAL_TARGET_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
-
 /** ~ 前缀展开（仅裸 ~ 与 ~/、~\ 形态；~user 视为字面路径不做展开） */
 export function expandTildePath(input: string, home: string = os.homedir()): string {
   if (input === '~') {
@@ -148,55 +133,31 @@ function isPathWithinFolder(rootKey: string, candidateKey: string): boolean {
   return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
 }
 
-/** 收集入参中的字符串路径字段值（去空 trim） */
-function collectPathArgValues(args: Record<string, unknown>, keys: readonly string[]): string[] {
-  const values: string[] = [];
-  for (const key of keys) {
-    const value = args[key];
-    if (typeof value === 'string' && value.trim() !== '') {
-      values.push(value.trim());
-    }
-  }
-  return values;
-}
-
-/** 参数路径解析为绝对路径主体（相对参数对 cwd；URL 形态与无 cwd 跳过） */
-function toAbsoluteSubjects(
-  raws: readonly string[],
-  cwd: string | undefined,
-  recursive: boolean,
-): RestrictionSubject[] {
-  const subjects: RestrictionSubject[] = [];
-  for (const raw of raws) {
-    if (NON_LOCAL_TARGET_PATTERN.test(raw)) {
-      continue;
-    }
-    let absolute: string | undefined;
-    if (path.isAbsolute(raw)) {
-      absolute = path.resolve(raw);
-    } else if (cwd !== undefined) {
-      absolute = path.resolve(cwd, raw);
-    }
-    if (absolute !== undefined) {
-      subjects.push({ path: absolute, recursive });
-    }
-  }
-  return subjects;
-}
-
-/** 按工具形态抽取命中主体（带路径工具未携带可用路径时退化为 cwd 主体） */
+/**
+ * 按工具形态抽取命中主体：
+ * 相对路径按工具自报工作目录（args.cwd）解析，缺省回落到会话工作目录；
+ * args.cwd 自身与显式路径同判（宁严不宽）；带路径工具未携带可用路径或
+ * 未携带工作目录时退化为会话 cwd 主体。
+ */
 function resolveRestrictionSubjects(
   toolName: string,
   args: Record<string, unknown>,
   cwd: string | undefined,
 ): RestrictionSubject[] {
+  const declaredCwd = resolveEffectiveWorkingCwd(args, cwd);
+  const workingCwd = declaredCwd ?? cwd;
+  const subjects: RestrictionSubject[] = [];
   if (PATH_BEARING_TOOL_NAMES.has(toolName)) {
     const recursive = SEARCH_TOOL_NAMES.has(toolName);
     const keys = recursive ? SEARCH_PATH_ARG_KEYS : FILE_PATH_ARG_KEYS;
-    const subjects = toAbsoluteSubjects(collectPathArgValues(args, keys), cwd, recursive);
-    if (subjects.length > 0) {
-      return subjects;
-    }
+    subjects.push(...toAbsoluteSubjects(collectPathArgValues(args, keys), workingCwd, recursive));
+  }
+  // info 工具自报调用目录本身也是判定主体：显式目标在外也不能绕过受限工作目录
+  if (declaredCwd !== undefined) {
+    subjects.push({ path: declaredCwd, recursive: false });
+  }
+  if (subjects.length > 0) {
+    return subjects;
   }
   if (cwd === undefined) {
     return [];

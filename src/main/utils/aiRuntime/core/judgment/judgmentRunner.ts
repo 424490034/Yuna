@@ -1,26 +1,38 @@
 /**
- * judgmentRunner — 统一判官执行体（模型调用 + 瞬态重试 + 拒绝冷却/熔断守卫）
+ * judgmentRunner — 统一判官执行体（模型调用 + 瞬态重试 + 拒绝/超时冷却 + 熔断守卫）
  *
  * 判定执行管线：缓存命中直接复用 → 冷却/熔断守卫命中回退默认 → 模型调用
  * （瞬态错误经一次性重试，复用 oneshotRetryCore）→ 输出解析为判定值 →
- * 写缓存并重置熔断计数。持久性拒绝（401/402/403 账号被拒 / 404 模型不存在）进入候选冷却并计入熔断。
- * 全程不抛出：失败路径统一回退调用方声明的默认值（fail-open 语义）。
+ * 写缓存并重置熔断计数。持久性拒绝（401/402/403 账号被拒 / 404 模型不存在）进入候选冷却并计入熔断；
+ * 单次调用有硬截止，超时不重试并进入短时超时冷却。全程不抛出：失败路径统一回退调用方声明的默认值（fail-open 语义）。
  */
 
 // info 瞬态重试判据与一次性重试执行体复用既有传输层能力
 import { isRetryableOneshotError, runOneshotRetry } from '../oneshotRetryCore';
 import type { JudgmentCache } from './judgmentCache';
+import { isJudgmentRejectionStatus } from './judgmentCooldown';
+import type { JudgmentCooldownGuard } from './judgmentCooldown';
+import { isJudgmentTimeoutError, runWithJudgmentTimeout } from './judgmentTimeout';
+import type { JudgmentTimeoutEvent, JudgmentTimeoutGuard } from './judgmentTimeout';
 
-/** 候选拒绝冷却默认时长（5 分钟，避免冷却窗口内重复付费空转） */
-export const JUDGMENT_COOLDOWN_MS = 5 * 60 * 1000;
-
-/** 冷却守卫契约（结构化最小接口，测试可注入替身） */
-export interface JudgmentCooldownGuard {
-  /** 候选是否仍在冷却 */
-  isCoolingDown(candidateId: string, now?: number): boolean;
-  /** 标记候选被拒绝；非持久性拒绝状态码忽略（返回是否已进入冷却） */
-  markRejected(candidateId: string, status: number, now?: number): boolean;
-}
+// info 拒绝冷却实现与状态判定对外保持既有 import 路径
+export {
+  JUDGMENT_COOLDOWN_MS,
+  JudgmentCooldown,
+  isJudgmentRejectionStatus,
+} from './judgmentCooldown';
+export type { JudgmentCooldownGuard } from './judgmentCooldown';
+// info 超时守卫能力对外导出（调用方/测试按需组合）
+export {
+  JUDGMENT_ATTEMPT_TIMEOUT_MS,
+  JUDGMENT_TIMEOUT_COOLDOWN_MS,
+  JUDGMENT_TIMEOUT_COOLDOWN_MAX_ENTRIES,
+  JudgmentAttemptTimeoutError,
+  JudgmentTimeoutCooldown,
+  isJudgmentTimeoutError,
+  runWithJudgmentTimeout,
+} from './judgmentTimeout';
+export type { JudgmentTimeoutEvent, JudgmentTimeoutGuard } from './judgmentTimeout';
 
 /** 熔断守卫契约（结构化最小接口，与守卫熔断器实现兼容） */
 export interface JudgmentCircuitGuard {
@@ -46,7 +58,9 @@ export type JudgmentRunSource =
   /** 冷却/熔断守卫命中，回退默认值 */
   | 'guarded-fallback'
   /** 模型调用失败，回退默认值 */
-  | 'error-fallback';
+  | 'error-fallback'
+  /** 单次调用超时，回退默认值 */
+  | 'timeout-fallback';
 
 /** 执行结论 */
 export interface JudgmentRunOutcome<T> {
@@ -66,8 +80,8 @@ export interface JudgmentRunOptions<T> {
   cacheKey: string;
   /** 候选标识（冷却/熔断按此维度记录） */
   candidateId: string;
-  /** 模型调用体（返回原始文本；超时信号由调用方闭包处理） */
-  run: () => Promise<string>;
+  /** 模型调用体（接收中止信号，支持时用于取消底层请求） */
+  run: (signal: AbortSignal) => Promise<string>;
   /** 输出解析（judgmentCore 校验或领域解析） */
   parse: JudgmentParse<T>;
   /** 失败回退默认值 */
@@ -78,6 +92,8 @@ export interface JudgmentRunOptions<T> {
   isRetryable?: (error: unknown) => boolean;
   /** 重试前回调（可观测） */
   onRetry?: (error: unknown) => void;
+  /** 本次调用硬超时（覆盖 runner 配置；两侧都未配置时不设截止，非正数关闭） */
+  attemptTimeoutMs?: number;
 }
 
 /** runner 依赖 */
@@ -88,16 +104,14 @@ export interface JudgmentRunnerDeps<T> {
   cooldown?: JudgmentCooldownGuard;
   /** 熔断守卫（缺省不熔断） */
   circuit?: JudgmentCircuitGuard;
+  /** 超时冷却守卫（缺省不冷却） */
+  timeoutCooldown?: JudgmentTimeoutGuard;
+  /** 单次调用硬超时（未显式配置不设截止；非正数关闭） */
+  attemptTimeoutMs?: number;
+  /** 超时回调（可观测；仅在真实超时并进入冷却时触发一次） */
+  onTimeout?: (event: JudgmentTimeoutEvent) => void;
   /** 时钟源（测试可注入受控时钟，缺省系统时间） */
   now?: () => number;
-}
-
-/**
- * 是否为持久性拒绝状态码：短时重试无法恢复，需冷却后再试。
- * 401 凭据失效 / 402 计费上限 / 403 无权限 / 404 模型或路由不存在。
- */
-export function isJudgmentRejectionStatus(status: number): boolean {
-  return status === 401 || status === 402 || status === 403 || status === 404;
 }
 
 /** 读取错误对象携带的 HTTP 状态码（status/statusCode 双口径） */
@@ -114,61 +128,9 @@ function readJudgmentErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
-/** 候选拒绝冷却表（候选标识 → 冷却截止时间；仅持久性拒绝计入） */
-export class JudgmentCooldown implements JudgmentCooldownGuard {
-  /** 候选标识 → 冷却截止时刻 */
-  private readonly until = new Map<string, number>();
-  /** 冷却时长 */
-  private readonly cooldownMs: number;
-
-  constructor(cooldownMs: number = JUDGMENT_COOLDOWN_MS) {
-    this.cooldownMs = cooldownMs;
-  }
-
-  /**
-   * 标记候选被拒绝；非持久性拒绝状态码忽略。
-   *
-   * @param candidateId 候选标识
-   * @param status HTTP 状态码
-   * @param now 当前时刻（缺省系统时间）
-   * @returns 是否已进入冷却
-   */
-  markRejected(candidateId: string, status: number, now: number = Date.now()): boolean {
-    if (!isJudgmentRejectionStatus(status)) {
-      return false;
-    }
-    this.until.set(candidateId, now + this.cooldownMs);
-    return true;
-  }
-
-  /**
-   * 候选是否仍在冷却（期满自动清除）。
-   *
-   * @param candidateId 候选标识
-   * @param now 当前时刻（缺省系统时间）
-   * @returns 是否冷却中
-   */
-  isCoolingDown(candidateId: string, now: number = Date.now()): boolean {
-    const deadline = this.until.get(candidateId);
-    if (deadline === undefined) {
-      return false;
-    }
-    if (deadline <= now) {
-      this.until.delete(candidateId);
-      return false;
-    }
-    return true;
-  }
-
-  /** 清空冷却记录（测试/复位用） */
-  clear(): void {
-    this.until.clear();
-  }
-}
-
 /** 统一判官执行体（判定管线编排，全程不抛出） */
 export class JudgmentRunner<T> {
-  /** runner 依赖（缓存/冷却/熔断/时钟） */
+  /** runner 依赖（缓存/冷却/熔断/超时/时钟） */
   private readonly deps: JudgmentRunnerDeps<T>;
 
   constructor(deps: JudgmentRunnerDeps<T> = {}) {
@@ -184,6 +146,8 @@ export class JudgmentRunner<T> {
   async run(options: JudgmentRunOptions<T>): Promise<JudgmentRunOutcome<T>> {
     const now = this.deps.now ?? Date.now;
     const useCache = options.useCache !== false;
+    // info 未显式配置超时时不施加截止，避免未来调用方被静默截断
+    const timeoutMs = options.attemptTimeoutMs ?? this.deps.attemptTimeoutMs;
     // info 缓存命中：同指纹判定直接复用，不再调模型
     if (useCache && this.deps.cache) {
       const cached = this.deps.cache.get(options.cacheKey, now());
@@ -194,6 +158,7 @@ export class JudgmentRunner<T> {
     // info 冷却/熔断守卫命中：直接回退默认值，不发起模型调用
     if (
       this.deps.cooldown?.isCoolingDown(options.candidateId, now()) ||
+      this.deps.timeoutCooldown?.isCoolingDown(options.candidateId, now()) ||
       this.deps.circuit?.isOpen(options.candidateId, now())
     ) {
       return { value: options.fallback, source: 'guarded-fallback', attempts: 0, retried: false };
@@ -203,9 +168,11 @@ export class JudgmentRunner<T> {
       const retried = await runOneshotRetry({
         run: () => {
           attempts += 1;
-          return options.run();
+          return runWithJudgmentTimeout((signal) => options.run(signal), timeoutMs);
         },
-        isRetryable: options.isRetryable ?? isRetryableOneshotError,
+        // info 超时不得重试（即使调用方自定义判据声明可重试），否则会二次拖住整轮
+        isRetryable: (error) =>
+          !isJudgmentTimeoutError(error) && (options.isRetryable ?? isRetryableOneshotError)(error),
         onRetry: options.onRetry,
       });
       const value = options.parse(retried.value);
@@ -224,6 +191,17 @@ export class JudgmentRunner<T> {
       }
       return { value, source: 'model', attempts: retried.attempts, retried: retried.retried };
     } catch (error) {
+      // info 单次超时：候选进入短时冷却并回退默认值（不重试，避免持续拖住整轮）
+      if (isJudgmentTimeoutError(error)) {
+        this.deps.timeoutCooldown?.markTimedOut(options.candidateId, now());
+        this.deps.onTimeout?.({
+          candidateId: options.candidateId,
+          // info 传输层自带超时错误时 runner 可能未配置阈值，以 0 表示未知
+          timeoutMs: timeoutMs ?? 0,
+          cooldownMs: this.deps.timeoutCooldown?.cooldownMs ?? 0,
+        });
+        return { value: options.fallback, source: 'timeout-fallback', attempts, retried: false };
+      }
       // info 持久性拒绝（含 404 模型不存在）：候选进入冷却并计入熔断，防止冷却窗口内重复付费空转
       const status = readJudgmentErrorStatus(error);
       if (status !== undefined && isJudgmentRejectionStatus(status)) {

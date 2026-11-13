@@ -9,10 +9,15 @@
  */
 import { generateText } from 'ai';
 
+import { aiLogger } from '../../../logger';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { createLanguageModel } from '../../core/modelFactory';
 import { JUDGMENT_CACHE_MAX_ENTRIES, JUDGMENT_CACHE_TTL_MS, JudgmentCache, judgmentFingerprint } from '../../core/judgment/judgmentCache';
-import { JudgmentCooldown, JudgmentRunner } from '../../core/judgment/judgmentRunner';
+import {
+  JudgmentCooldown,
+  JudgmentRunner,
+  JudgmentTimeoutCooldown,
+} from '../../core/judgment/judgmentRunner';
 import {
   buildUnexpectedStopJudgePrompt,
   parseUnexpectedStopAnswer,
@@ -48,10 +53,21 @@ const unifiedJudgeCache = new JudgmentCache<boolean>({
 /** 统一判官候选冷却（持久性拒绝后 5min 内跳过模型，fail-open 结论不变） */
 const unifiedJudgeCooldown = new JudgmentCooldown();
 
-/** 统一判官执行体（瞬态重试 + 缓存 + 冷却） */
+/** 统一判官候选超时冷却（卡死候选 30s 内跳过，避免连续拖住续跑判定） */
+const unifiedJudgeTimeoutCooldown = new JudgmentTimeoutCooldown();
+
+/** 统一判官执行体（瞬态重试 + 缓存 + 拒绝/超时冷却 + 超时可观测） */
 const unifiedJudgeRunner = new JudgmentRunner<boolean>({
   cache: unifiedJudgeCache,
   cooldown: unifiedJudgeCooldown,
+  timeoutCooldown: unifiedJudgeTimeoutCooldown,
+  // info 超时冷却窗口内不会重复触发：日志按真实超时次数输出，不刷屏
+  onTimeout: (event) => {
+    aiLogger.warn(
+      `[ide-agent] 续跑判官候选超时，冷却跳过: model=${event.candidateId}, ` +
+        `timeout=${event.timeoutMs}ms, cooldown=${event.cooldownMs}ms`,
+    );
+  },
 });
 
 /**
@@ -62,11 +78,13 @@ export async function runUnexpectedStopJudge(
   options: UnexpectedStopJudgeOptions,
 ): Promise<boolean | undefined> {
   const request = options.request?.trim();
+  // info 硬截止与传输超时取同一阈值，runner 中止时同步取消底层请求
+  const timeoutMs = options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS;
   const outcome = await unifiedJudgeRunner.run({
     // info 缓存键同时包含用户请求与末轮正文，避免同一句进度更新在不同任务下复用旧结论
     cacheKey: judgmentFingerprint(request ? `${request}\u0000${options.message}` : options.message),
     candidateId: options.modelConfig.modelId,
-    run: async () => {
+    run: async (signal) => {
       const result = await generateText({
         model: createLanguageModel(options.modelConfig),
         prompt: buildUnexpectedStopJudgePrompt({
@@ -75,13 +93,16 @@ export async function runUnexpectedStopJudge(
         }),
         maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
         temperature: 0,
-        abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
+        // info 同时保留传输层自身超时兜底，任一信号触发即取消请求
+        abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
       return result.text;
     },
     parse: parseUnexpectedStopAnswer,
     fallback: undefined,
     useCache: options.useCache,
+    // info 硬截止与传输超时同量级：传输层忽略信号时仍能保证单次判定有界
+    attemptTimeoutMs: timeoutMs,
   });
   return outcome.value;
 }

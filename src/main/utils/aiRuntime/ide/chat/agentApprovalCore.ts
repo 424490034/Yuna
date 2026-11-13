@@ -12,6 +12,8 @@ import path from 'node:path';
 
 import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 import { findRestrictedFolderReason } from './restrictedFolderCore';
+// info 调用级工作目录解析：相对目标按工具自报 args.cwd 解析，缺省回落到会话工作目录
+import { resolveEffectiveWorkingCwd } from './restrictedFolderArgsCore';
 // info 审批目标键派生：受限目录升级判定的按键比对口径（symlink 穿越 + 大小写折叠）
 import { approvalKeyForFilePath, restrictedFolderReason } from '../../core/tools/approvalTargets';
 
@@ -74,7 +76,7 @@ const RESTRICT_FOLDER_URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
  * 从门入参抽取文件目标的审批键（按键比对口径）：
  * path / file_path 字段为本地路径时归一为规范文件键（绝对化 + symlink 穿越 + 大小写折叠），
  * 相对路径按会话 cwd 解析；URL 形态、空值与无路径入参不产键（回落路径口径判定）。
- * @param args 工具门入参
+ * @param args 工具门入参（可携带 cwd 覆盖相对路径解析基准）
  * @param cwd 会话工作目录（相对路径解析基准；缺省进程 cwd）
  */
 function restrictedFolderTargetKey(
@@ -89,7 +91,8 @@ function restrictedFolderTargetKey(
   if (RESTRICT_FOLDER_URL_PATTERN.test(trimmed)) {
     return undefined;
   }
-  const base = cwd ?? process.cwd();
+  // info 工具自报工作目录优先于会话工作目录（与路径口径判定基准一致）
+  const base = resolveEffectiveWorkingCwd(args, cwd) ?? cwd ?? process.cwd();
   return approvalKeyForFilePath(path.isAbsolute(trimmed) ? trimmed : path.resolve(base, trimmed));
 }
 
@@ -133,16 +136,18 @@ export function resolveRestrictedFolderGateAction(input: {
  * Bash 命令是否需要审批门（规则 delegate 之后调用）：
  * always 恒放行；rules 档下安全命令按设置跳过；ask_every_time 恒拦截。
  * 受限目录命中时优先升级：无论档位（含 always）一律强制审批。
+ * @param callCwd 本次调用的工作目录（工具自报 args.cwd，相对值按会话工作区解析）
  */
 export function shouldGateShellCommand(
   settings: RestrictedFolderSafetySettings,
   command: string,
+  callCwd?: string,
 ): boolean {
-  // info 受限目录升级：shell 类按 cwd 判定，命中即强审（deny 已在规则引擎先行拒绝）
+  // info 受限目录升级：shell 类按调用工作目录判定，命中即强审（deny 已在规则引擎先行拒绝）
   const restriction = resolveRestrictedFolderGateAction({
     restrictedFolders: settings.restrictedFolders ?? [],
     toolName: 'run_command',
-    args: {},
+    args: callCwd !== undefined && callCwd.trim() !== '' ? { cwd: callCwd } : {},
     cwd: settings.restrictedFolderCwd,
     interactive: true,
   });
@@ -164,17 +169,26 @@ export function shouldGateShellCommand(
  * 写类工具是否需要审批门（规则 delegate 之后调用，与 run_command 三档语义一致）：
  * always 恒放行（「总是执行」模式下写文件不再审阅）；ask_every_time 恒拦截；
  * rules 档沿用 confirmWritesBeforeExecute 开关（细粒度 allow 规则已在一级规则引擎放行）。
- * 受限目录命中时优先升级：带目标路径按目标判定，未携带路径按 cwd 判定，命中即强审。
+ * 受限目录命中时优先升级：目标路径与调用工作目录同判（宁严不宽），命中即强审。
+ * @param callCwd 本次调用的工作目录（工具自报 args.cwd，相对值按会话工作区解析）
  */
 export function shouldGateWriteTool(
   settings: RestrictedFolderSafetySettings,
   targetPath?: string,
+  callCwd?: string,
 ): boolean {
-  // info 受限目录升级：写目标在受限目录内时无论档位（含 always）一律强制审批
+  // info 受限目录升级：写目标或调用工作目录在受限目录内时无论档位（含 always）一律强制审批
+  const args: Record<string, unknown> = {};
+  if (targetPath !== undefined && targetPath.trim() !== '') {
+    args.path = targetPath;
+  }
+  if (callCwd !== undefined && callCwd.trim() !== '') {
+    args.cwd = callCwd;
+  }
   const restriction = resolveRestrictedFolderGateAction({
     restrictedFolders: settings.restrictedFolders ?? [],
     toolName: 'write_file',
-    args: targetPath !== undefined && targetPath.trim() !== '' ? { path: targetPath } : {},
+    args,
     cwd: settings.restrictedFolderCwd,
     interactive: true,
   });
