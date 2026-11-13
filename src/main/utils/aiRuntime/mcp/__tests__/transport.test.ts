@@ -239,6 +239,22 @@ describe('isTransportFallbackError 降级判定', () => {
     expect(isTransportFallbackError(makeSseError(401))).toBe(false);
   });
 
+  it('文案含 HTTP 404/405 时可降级（无 SseError 类型）', () => {
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 404)'))).toBe(true);
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 405)'))).toBe(true);
+  });
+
+  it('文案含 HTTP 401/403/500 时不可降级', () => {
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 401)'))).toBe(false);
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 403)'))).toBe(false);
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 500)'))).toBe(false);
+  });
+
+  it('文案中的非 3 位数字不识别为状态码', () => {
+    expect(isTransportFallbackError(new Error('Error POSTing to endpoint (HTTP 4040)'))).toBe(false);
+    expect(isTransportFallbackError(new Error('retry after 4050ms'))).toBe(false);
+  });
+
   it('StreamableHTTPError 405 可降级', () => {
     expect(isTransportFallbackError(new StreamableHTTPError(405, 'm'))).toBe(true);
   });

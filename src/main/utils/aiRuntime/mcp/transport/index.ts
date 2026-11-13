@@ -70,14 +70,27 @@ export function getTransportCandidates(
   return null;
 }
 
+// info 文案中的 HTTP 状态码（仅提取 3 位状态码，避免误匹配长数字）
+const HTTP_STATUS_TEXT_PATTERN = /\bHTTP\s+(\d{3})\b/i;
+
+// info 从错误文案解析 HTTP 状态码（无匹配返回 null）
+function parseHttpStatusFromMessage(error: unknown): number | null {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const match = HTTP_STATUS_TEXT_PATTERN.exec(message);
+  return match ? Number(match[1]) : null;
+}
+
 // info 判断错误是否可降级：仅传输层协议错误(405/404)才回退
 // info 排除 401/403(认证错误)和 5xx(服务端错误)，避免掩盖真实问题
+// info SDK 以文案抛出状态时按文本回退解析
 export function isTransportFallbackError(error: unknown): boolean {
   if (error instanceof SseError) return error.code === 405;
   if (error instanceof StreamableHTTPError) {
     return error.code === 405 || error.code === 404;
   }
-  return false;
+  const status = parseHttpStatusFromMessage(error);
+  return status === 405 || status === 404;
 }
 
 // info shell 环境与命令查找已抽到独立模块（src/main/utils/shellEnv.ts）：

@@ -83,12 +83,92 @@ describe('classifyMcpTransportFailure 失败分类', () => {
     expect(result.retryable).toBe(false);
   });
 
+  it('ECONNABORTED 优先归为 reset（Windows 文案含 aborted 不误判主动取消）', () => {
+    const err = makeCodedError('ECONNABORTED', 'A connection was aborted by the software');
+    const result = classifyMcpTransportFailure(err, 'send');
+    expect(result.kind).toBe('reset');
+    expect(result.retryable).toBe(true);
+  });
+
+  it('ECONNRESET 叠加 aborted 文案仍归 reset', () => {
+    const err = makeCodedError('ECONNRESET', 'socket aborted / connection reset by peer');
+    const result = classifyMcpTransportFailure(err, 'send');
+    expect(result.kind).toBe('reset');
+    expect(result.retryable).toBe(true);
+  });
+
+  it('EPIPE 叠加 aborted 文案仍归 eof', () => {
+    const err = makeCodedError('EPIPE', 'write pipe aborted');
+    expect(classifyMcpTransportFailure(err, 'send').kind).toBe('eof');
+  });
+
+  it('嵌套 cause 为 ECONNRESET 时优先判定连接中断', () => {
+    const err = new Error('The operation was aborted', { cause: makeCodedError('ECONNRESET') });
+    const result = classifyMcpTransportFailure(err, 'send');
+    expect(result.kind).toBe('reset');
+    expect(result.retryable).toBe(true);
+  });
+
+  it('仅文案含 aborted 且无明确取消信号时不归 aborted', () => {
+    const result = classifyMcpTransportFailure(new Error('The operation was aborted'), 'send');
+    expect(result.kind).not.toBe('aborted');
+  });
+
+  it('ABORT_ERR 错误码归为 aborted 且不可重试', () => {
+    const err = makeCodedError('ABORT_ERR', 'operation cancelled');
+    const result = classifyMcpTransportFailure(err, 'send');
+    expect(result.kind).toBe('aborted');
+    expect(result.retryable).toBe(false);
+  });
+
   it('HTTP 404/502/503 可重试，500 不可重试', () => {
     expect(classifyMcpTransportFailure(new Error('HTTP 404: not found'), 'connect').kind).toBe('http-status');
     expect(classifyMcpTransportFailure(new Error('HTTP 404: not found'), 'connect').retryable).toBe(true);
     expect(classifyMcpTransportFailure(new Error('HTTP 502: bad gateway'), 'connect').retryable).toBe(true);
     expect(classifyMcpTransportFailure(new Error('HTTP 503: unavailable'), 'connect').retryable).toBe(true);
     expect(classifyMcpTransportFailure(new Error('HTTP 500: boom'), 'connect').retryable).toBe(false);
+  });
+
+  it('Connection failed 兜底不吞带 4xx 状态的鉴权错误', () => {
+    const unauthorized = classifyMcpTransportFailure(
+      new Error('Connection failed: HTTP 401 Unauthorized'),
+      'connect',
+    );
+    expect(unauthorized.kind).not.toBe('connect');
+    expect(unauthorized.kind).toBe('http-status');
+    expect(unauthorized.retryable).toBe(false);
+    expect(unauthorized.code).toBe(401);
+
+    const forbidden = classifyMcpTransportFailure(
+      new Error('Connection failed: HTTP 403 Forbidden'),
+      'connect',
+    );
+    expect(forbidden.kind).not.toBe('connect');
+    expect(forbidden.retryable).toBe(false);
+
+    const notFound = classifyMcpTransportFailure(
+      new Error('Connection failed: HTTP 404 Not Found'),
+      'connect',
+    );
+    expect(notFound.kind).not.toBe('connect');
+  });
+
+  it('Connection failed 文案含 Unauthorized/Forbidden/NotFound 不归 connect', () => {
+    for (const text of [
+      'Connection failed: Unauthorized',
+      'Connection failed: Forbidden',
+      'Connection failed: NotFound',
+    ]) {
+      const result = classifyMcpTransportFailure(new Error(text), 'connect');
+      expect(result.kind).not.toBe('connect');
+      expect(result.retryable).toBe(false);
+    }
+  });
+
+  it('Connection failed 纯网络文案仍归 connect 且可重试', () => {
+    const result = classifyMcpTransportFailure(new Error('Connection failed'), 'connect');
+    expect(result.kind).toBe('connect');
+    expect(result.retryable).toBe(true);
   });
 
   it('未知错误归为 unknown 且不可重试', () => {
