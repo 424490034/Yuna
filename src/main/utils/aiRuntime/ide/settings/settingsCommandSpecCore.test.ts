@@ -67,4 +67,44 @@ describe('settingsCommandSpecCore', () => {
     expect(commands).not.toContain('powershell');
     expect(commands).not.toContain('node');
   });
+
+  it('允许各 CLI 的只读子命令', () => {
+    expect(parseSettingCommand('!op read "op://Vault/Item/field"').command).toBe('op');
+    expect(parseSettingCommand('!bw get item').args).toEqual(['get', 'item']);
+    expect(parseSettingCommand('!pass show work').command).toBe('pass');
+    expect(parseSettingCommand('!security find-generic-password -s svc -w').command).toBe('security');
+    expect(parseSettingCommand('!aws s3 ls').args).toEqual(['s3', 'ls']);
+    expect(parseSettingCommand('!aws secretsmanager get-secret-value --secret-id x').command).toBe('aws');
+    expect(parseSettingCommand('!aws --region us-east-1 secretsmanager get-secret-value').command).toBe('aws');
+    expect(parseSettingCommand('!gcloud secrets versions access latest').command).toBe('gcloud');
+    expect(parseSettingCommand('!az keyvault secret show --name x').command).toBe('az');
+    expect(parseSettingCommand('!vault kv get secret/app').command).toBe('vault');
+    expect(parseSettingCommand('!gpg --decrypt secret.gpg').command).toBe('gpg');
+    expect(parseSettingCommand('!sops -d secret.yaml').command).toBe('sops');
+  });
+
+  it('拒绝破坏性/写子命令', () => {
+    expect(() => parseSettingCommand('!aws s3 rm s3://bucket/key')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!aws s3 cp local s3://bucket/key')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!aws secretsmanager delete-secret --secret-id x')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!aws --region us-east-1 secretsmanager delete-secret')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!aws s3 rb s3://bucket')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!aws --unknown list s3 rm s3://bucket/key')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!gcloud compute instances delete vm-1')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!gcloud --project get-prod compute instances delete vm-1')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!gcloud compute ssh vm-1')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!az keyvault secret delete --name x')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!az --resource-group list vm delete --name x')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!vault kv delete secret/app')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!op item delete x')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!bw delete item')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!pass rm work')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!secret-tool store key value')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!security delete-generic-password -s svc')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!gpg --encrypt secret.txt')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!gpg --output out.txt --decrypt secret.gpg')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!sops --encrypt secret.yaml')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!kwallet-query -w key wallet')).toThrow(/command arguments not allowed/);
+    expect(() => parseSettingCommand('!keychain --clear')).toThrow(/command arguments not allowed/);
+  });
 });

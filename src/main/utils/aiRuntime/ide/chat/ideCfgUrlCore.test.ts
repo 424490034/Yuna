@@ -71,6 +71,16 @@ describe('IdeCfgUrlHandler', () => {
     expect(resource.content).toContain('source: default');
   });
 
+  it('resolve 凭证走调用点护栏并脱敏（不执行命令值）', async () => {
+    registerSetting({ id: 'a.apiKey', type: 'string', default: '', credential: true });
+    const handle = lookupSetting('a.apiKey');
+    if (!handle) throw new Error('missing');
+    getSessionSettings('t1').override(handle, '!op read item');
+    const handler = new IdeCfgUrlHandler();
+    const resource = await handler.resolve(makeUrl('cfg://a.apiKey'), makeResolveContext('t1'));
+    expect(resource.content).toContain('a.apiKey: <redacted>');
+  });
+
   it('resolve 返回 details.cfg（path/count/modified 深比较）', async () => {
     registerSetting({ id: 'agent.a', type: 'record', default: { b: 2, a: 1 } });
     registerSetting({ id: 'agent.c', type: 'boolean', default: false });

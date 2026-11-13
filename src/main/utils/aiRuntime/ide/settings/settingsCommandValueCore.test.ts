@@ -71,6 +71,22 @@ describe('settingsCommandValueCore', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('白名单命令的破坏性子命令同样不执行', async () => {
+    const { runner, run } = createRunner({ ok: true, stdout: 'x' });
+    await expect(resolveSettingCommandValue('!aws s3 rm s3://bucket/key', { runner })).resolves.toBeUndefined();
+    await expect(resolveSettingCommandValue('!gcloud compute instances delete vm-1', { runner })).resolves.toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('白名单命令的只读子命令正常执行', async () => {
+    const { runner, run } = createRunner({ ok: true, stdout: 'secret' });
+    await expect(resolveSettingCommandValue('!aws secretsmanager get-secret-value', { runner })).resolves.toBe('secret');
+    expect(run).toHaveBeenCalledWith(
+      { command: 'aws', args: ['secretsmanager', 'get-secret-value'] },
+      SETTING_COMMAND_TIMEOUT_MS,
+    );
+  });
+
   it('空输出按失败处理', async () => {
     const { runner } = createRunner({ ok: true, stdout: '   ' });
     await expect(resolveSettingCommandValue('!op read item', { runner })).resolves.toBeUndefined();

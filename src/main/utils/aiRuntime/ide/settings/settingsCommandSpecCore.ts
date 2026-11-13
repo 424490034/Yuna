@@ -1,5 +1,6 @@
-// info 设置命令值规格：! 前缀识别 + 参数分词 + 受控命令白名单
-// info 安全口径：不经过 shell，仅允许白名单中的密钥/密管 CLI，拒绝路径、解释器与 shell 操作符
+// info 设置命令值规格：! 前缀识别 + 参数分词 + 受控命令白名单 + 只读动作校验
+// info 安全口径：不经过 shell，仅允许白名单中的密钥/密管 CLI，拒绝路径、解释器、shell 操作符与写动作
+import { assertSettingCommandReadOnly } from './settingsCommandPolicyCore';
 
 // info 命令值前缀（字符串值以 ! 开头表示执行命令取标准输出）
 export const SETTING_COMMAND_PREFIX = '!';
@@ -151,5 +152,8 @@ export function parseSettingCommand(value: string): SettingCommandSpec {
   if (!rawCommand) {
     throw new Error('command value is empty');
   }
-  return { command: assertCommandAllowed(rawCommand), args };
+  const command = assertCommandAllowed(rawCommand);
+  // info 命令名合法后继续校验参数只读，避免白名单 CLI 的破坏性子命令被放行
+  assertSettingCommandReadOnly(command, args);
+  return { command, args };
 }

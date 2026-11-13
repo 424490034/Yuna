@@ -5,6 +5,7 @@ import {
   parseSettingCommand,
   type SettingCommandSpec,
 } from './settingsCommandSpecCore';
+import { resolveSettingCommandExecution } from './settingsCommandExecCore';
 
 // info 单次命令执行超时（毫秒）
 export const SETTING_COMMAND_TIMEOUT_MS = 10_000;
@@ -56,18 +57,22 @@ function commandKey(value: string): string {
   return value.slice(1).trim();
 }
 
-// info 默认执行器（execFile 不经过 shell，带超时与输出上限）
+// info 默认执行器（execFile 不经过用户 shell；Windows .cmd/.bat 由 ComSpec 包装）
 const defaultRunner: SettingCommandRunner = {
   run(spec, timeoutMs) {
+    // info 先解析平台执行计划：Windows .exe 优先，脚本经 ComSpec 安全包装
+    const execution = resolveSettingCommandExecution(spec);
     return new Promise((resolve) => {
       execFile(
-        spec.command,
-        spec.args,
+        execution.command,
+        execution.args,
         {
           timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: SETTING_COMMAND_MAX_BUFFER,
           encoding: 'utf8',
+          // info ComSpec 包装时命令行为已引用，交给系统原样传递，避免二次引用破坏引号
+          ...(execution.viaCmdShell ? { windowsVerbatimArguments: true } : {}),
         },
         (error, stdout) => {
           if (error) {
