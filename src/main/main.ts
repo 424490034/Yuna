@@ -49,6 +49,10 @@ import { createAppUpdater } from './utils/openclaw/updater';
 import { resolveHtmlPath } from './util';
 import { appPath, isDevelopment, main } from './config/config';
 import { openServe } from './utils/nodeServer';
+import {
+  startDownloadBridge,
+  stopDownloadBridge,
+} from './utils/downloadBridge';
 import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
   clearDebugReadyFile,
@@ -751,6 +755,14 @@ const createWindow = async () => {
   DesktopTrayLnk.init();
   await KnexDatabase.connect();
   const closeExpress = await openServe(mainWindow);
+  try {
+    await startDownloadBridge();
+  } catch (err) {
+    log.warn(
+      '[DownloadBridge] 启动失败:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 
   // info 启动时崩溃恢复 — 清理 zombie pending 消息
   // info 直接走 SqliteBackend：findPendingMessages 查遗留占位符，markMessagesError 收敛状态
@@ -847,6 +859,7 @@ const createWindow = async () => {
     // info 清除指定缓存数据
     FormatControlModel.clearFormatControl();
     if (closeExpress) closeExpress();
+    void stopDownloadBridge();
 
     // info 清理缓存文件夹下的所有文件
     cleanCacheFolder();
@@ -923,6 +936,14 @@ const createIdeDebugSession = async () => {
   // 监听成功后 debugReady 写入 ready-ide.json 供外部 agent 轮询）
   await KnexDatabase.connect();
   const closeExpress = await openServe(ideWin);
+  try {
+    await startDownloadBridge();
+  } catch (err) {
+    log.warn(
+      '[DownloadBridge] 启动失败:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 
   // F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息（DB 就绪后时序安全）
   try {
@@ -971,6 +992,7 @@ const createIdeDebugSession = async () => {
   // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {
     if (closeExpress) closeExpress();
+    void stopDownloadBridge();
   });
 };
 
@@ -1144,6 +1166,13 @@ function runShutdownCleanupOnce(): Promise<void> {
       }
     } catch (gatewayErr) {
       log.error(`[shutdown] 停止 Gateway 出错: ${gatewayErr}`);
+    }
+
+    try {
+      log.info('[shutdown] 停止本地下载桥');
+      await stopDownloadBridge();
+    } catch (bridgeErr) {
+      log.error(`[shutdown] 停止本地下载桥出错: ${bridgeErr}`);
     }
 
     if (app.isReady()) {

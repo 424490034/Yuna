@@ -28,6 +28,7 @@ export type DownloadCenterNavKey =
   | 'legacyImport'
   | 'plugins'
   | 'trackers'
+  | 'integration'
   | 'settings'
   | 'notifications';
 

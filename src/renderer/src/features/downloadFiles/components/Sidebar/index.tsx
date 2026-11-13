@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux';
 import {
   ArchiveRestore,
   Bell,
+  Cable,
   Download,
   FilePlus2,
   LayoutDashboard,
@@ -43,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'legacyImport', label: '旧版迁移', icon: <ArchiveRestore /> },
   { key: 'plugins', label: '插件', icon: <Puzzle /> },
   { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
+  { key: 'integration', label: '扩展集成', icon: <Cable /> },
   { key: 'settings', label: '设置', icon: <Settings /> },
 ];
 

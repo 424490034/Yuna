@@ -511,6 +511,14 @@ export enum NodeIPCServerUrl {
   Aria2CancelTorrentJob = '/aria2/torrent/cancel',
   Aria2ExportTorrent = '/aria2/torrent/export',
 
+  // info 浏览器下载接管扩展 - 本地配对与提交
+  DownloadBridgePairStart = '/download-bridge/pair/start',
+  DownloadBridgePairStatus = '/download-bridge/pair/status',
+  DownloadBridgeClientsList = '/download-bridge/clients/list',
+  DownloadBridgeClientsRevoke = '/download-bridge/clients/revoke',
+  DownloadBridgeDownloadSubmit = '/download-bridge/download/submit',
+  DownloadBridgeHealth = '/download-bridge/health',
+
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',
   LTCGetVersion = '/ltc/get/version',

@@ -11,6 +11,7 @@ import { CreateTorrentPage } from '../pages/CreateTorrent';
 import { LegacyImportPage } from '../pages/LegacyImport';
 import { PluginsPage } from '../pages/Plugins';
 import { TrackersPage } from '../pages/Trackers';
+import { IntegrationPage } from '../pages/Integration';
 import { SettingsPage } from '../pages/Settings';
 import { NotificationsPage } from '../pages/Notifications';
 
@@ -57,6 +58,7 @@ export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
     { key: 'legacyImport', node: <LegacyImportPage /> },
     { key: 'plugins', node: <PluginsPage /> },
     { key: 'trackers', node: <TrackersPage /> },
+    { key: 'integration', node: <IntegrationPage /> },
     { key: 'settings', node: <SettingsPage /> },
     { key: 'notifications', node: <NotificationsPage /> },
   ];

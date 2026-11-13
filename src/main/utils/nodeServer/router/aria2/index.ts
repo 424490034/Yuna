@@ -1,5 +1,13 @@
 import { NodeIPCServerUrl } from '../../consts/router';
 import type { LogicFuncProps } from '../index';
+import {
+  downloadBridgeClientsList,
+  downloadBridgeClientsRevoke,
+  downloadBridgeHealth,
+  downloadBridgePairStart,
+  downloadBridgePairStatus,
+  downloadBridgeSubmit,
+} from '../../../downloadBridge/handlers';
 import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
 import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
@@ -696,6 +704,26 @@ export const aria2Router = {
 
   /** 解析种子文件 */
   [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
+
+  // ==================== 浏览器下载接管桥接口 ====================
+
+  /** 创建一次性配对码 */
+  [NodeIPCServerUrl.DownloadBridgePairStart]: downloadBridgePairStart,
+
+  /** 查询配对状态或批准/拒绝 */
+  [NodeIPCServerUrl.DownloadBridgePairStatus]: downloadBridgePairStatus,
+
+  /** 查询可信扩展列表 */
+  [NodeIPCServerUrl.DownloadBridgeClientsList]: downloadBridgeClientsList,
+
+  /** 撤销可信扩展 */
+  [NodeIPCServerUrl.DownloadBridgeClientsRevoke]: downloadBridgeClientsRevoke,
+
+  /** 本地受信入口提交下载 */
+  [NodeIPCServerUrl.DownloadBridgeDownloadSubmit]: downloadBridgeSubmit,
+
+  /** 查询桥接健康状态 */
+  [NodeIPCServerUrl.DownloadBridgeHealth]: downloadBridgeHealth,
 
   // ==================== 创建种子接口 ====================
 

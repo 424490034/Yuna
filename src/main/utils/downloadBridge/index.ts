@@ -1,0 +1,101 @@
+import path from 'node:path';
+import { app } from 'electron';
+import { BRIDGE_DIRECTORY_NAME, CLIENTS_STORE_FILENAME } from './constants';
+import { DownloadBridgeServer } from './bridgeServer';
+import { createAria2Submitter } from './downloadSubmit';
+import { PairingService } from './pairingService';
+import { TrustedClientStore } from './tokenStore';
+import type { BridgeHealthInfo } from './types';
+
+/** 桥接运行时 */
+interface DownloadBridgeRuntime {
+  /** 桥接服务 */
+  server: DownloadBridgeServer;
+  /** 令牌存储 */
+  store: TrustedClientStore;
+  /** 配对服务 */
+  pairing: PairingService;
+}
+
+/** 单例运行时 */
+let runtime: DownloadBridgeRuntime | null = null;
+
+/** 启动中的 Promise，避免并发重复启动 */
+let starting: Promise<void> | null = null;
+
+/**
+ * 启动本地下载桥
+ * 重复调用安全
+ */
+export const startDownloadBridge = async (): Promise<void> => {
+  if (runtime) {
+    return;
+  }
+  if (starting) {
+    return starting;
+  }
+  starting = (async () => {
+    const store = new TrustedClientStore({
+      filePath: path.join(
+        app.getPath('userData'),
+        BRIDGE_DIRECTORY_NAME,
+        CLIENTS_STORE_FILENAME,
+      ),
+    });
+    const pairing = new PairingService({ store });
+    const server = new DownloadBridgeServer({
+      store,
+      pairing,
+      submitter: createAria2Submitter({
+        allowPrivateHosts:
+          (process as unknown as NodeJS.Process).env
+            .YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE === '1',
+      }),
+    });
+    await server.start();
+    runtime = { server, store, pairing };
+  })();
+  try {
+    await starting;
+  } finally {
+    starting = null;
+  }
+};
+
+/**
+ * 停止本地下载桥
+ */
+export const stopDownloadBridge = async (): Promise<void> => {
+  const current = runtime;
+  runtime = null;
+  if (!current) {
+    return;
+  }
+  await current.server.stop();
+};
+
+/**
+ * 获取桥接运行时
+ * @returns 运行时或 null
+ */
+export const getDownloadBridgeRuntime = (): DownloadBridgeRuntime | null =>
+  runtime;
+
+/**
+ * 获取桥接健康状态
+ * @returns 健康信息
+ */
+export const getDownloadBridgeHealth = (): BridgeHealthInfo => {
+  if (!runtime) {
+    return {
+      running: false,
+      port: null,
+      address: null,
+      wsUrl: null,
+      protocolVersion: 1,
+      clientCount: 0,
+      connectedCount: 0,
+    };
+  }
+  return runtime.server.getHealth();
+};

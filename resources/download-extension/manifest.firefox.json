@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Yuna 下载接管",
+  "version": "1.0.0",
+  "description": "将浏览器下载安全地交给 Yuna 下载中心，仅通过本机回环桥通信。",
+  "permissions": ["downloads", "storage", "contextMenus", "cookies", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "scripts": [
+      "shared/constants.js",
+      "shared/url-policy.js",
+      "shared/bridge-api.js",
+      "src/socket-client.js",
+      "src/download-handler.js",
+      "src/pairing-messages.js",
+      "src/background.js"
+    ]
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Yuna 下载接管"
+  },
+  "options_ui": {
+    "page": "src/popup.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "download-bridge@yuna.local",
+      "strict_min_version": "121.0"
+    }
+  }
+}
