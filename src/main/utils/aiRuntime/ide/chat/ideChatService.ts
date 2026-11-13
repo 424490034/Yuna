@@ -1173,7 +1173,7 @@ import {
   recordSkillSuccessRate,
 } from './skillSelfImproveCore';
 import { listDiskSkillsCompat } from './diskSkillsCompatCore';
-import { listContainedSkillDirs } from './skillDirScanCore';
+import { listContainedSkillDirs, resolveContainedSkillFile } from './skillDirScanCore';
 import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
@@ -4243,15 +4243,19 @@ const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 /** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
 const USER_SKILLS_DIR = '.yuna/skills';
 
-/** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败静默跳过） */
+/** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败/文件逃逸根外均跳过） */
 async function scanSkillsFromRoot(
   skillsRoot: string,
 ): Promise<AgentPrepSkill[]> {
   const out: AgentPrepSkill[] = [];
   const dirs = await listContainedSkillDirs(skillsRoot);
   for (const { name: slug, dir: skillDir } of dirs) {
+    const resolved = await resolveContainedSkillFile(skillsRoot, skillDir);
+    if (!resolved.filePath) {
+      continue;
+    }
     try {
-      const content = await fs.readFile(path.join(skillDir, 'SKILL.md'), 'utf-8');
+      const content = await fs.readFile(resolved.filePath, 'utf-8');
       const meta = parseFrontmatterMeta(content);
       out.push({
         slug,

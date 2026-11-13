@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { resolveSkillDescription } from './skillDescriptionCore';
-import { listContainedSkillDirs } from './skillDirScanCore';
+import { listContainedSkillDirs, resolveContainedSkillFile } from './skillDirScanCore';
 
 /** 兼容技能目录名（工作区/用户主目录下） */
 export const COMPAT_SKILLS_DIR_NAMES = ['.claude', '.cursor', '.opencode'] as const;
@@ -50,8 +50,12 @@ async function scanCompatDir(
       if (seen.has(slug)) {
         continue;
       }
+      const resolved = await resolveContainedSkillFile(compatRoot, skillDir);
+      if (!resolved.filePath) {
+        continue;
+      }
       try {
-        const content = await fs.readFile(path.join(skillDir, 'SKILL.md'), 'utf8');
+        const content = await fs.readFile(resolved.filePath, 'utf8');
         const { meta, body } = parseMarkdownFrontmatter(content);
         seen.add(slug);
         out.push({

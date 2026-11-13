@@ -217,6 +217,7 @@ export function useSettingsPersistence(
 				importThirdPartyConfigs: true,
 				rules: agentCustomization.rules ?? [],
 				skills: agentCustomization.skills ?? [],
+				manualSkills: agentCustomization.manualSkills ?? [],
 				subagents: agentCustomization.subagents ?? [],
 				commands: agentCustomization.commands ?? [],
 				shellPermissionMode: agentCustomization.shellPermissionMode,

@@ -8,6 +8,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { aiLogger } from '../../../logger';
+
+/** 已告警过的技能文件逃逸路径（同一文件仅提示一次，避免每轮扫描刷屏） */
+const warnedSkillFileEscapes = new Set<string>();
+
 /** 扫描到的技能目录条目 */
 export interface SkillDirEntry {
   /** 目录名（技能 slug） */
@@ -65,4 +70,50 @@ export async function listContainedSkillDirs(skillsRoot: string): Promise<SkillD
     out.push({ name: entry.name, dir });
   }
   return out;
+}
+
+/** SKILL.md 根内解析结果 */
+export interface ContainedSkillFile {
+  /** 根内可读文件路径；缺失或逃逸时为 null */
+  filePath: string | null;
+  /** 是否检测到文件符号链接逃逸技能根 */
+  escaped: boolean;
+}
+
+/** 对逃逸文件告警一次（同一路径只记录首次） */
+function warnSkillFileEscapeOnce(filePath: string): void {
+  if (warnedSkillFileEscapes.has(filePath)) {
+    return;
+  }
+  warnedSkillFileEscapes.add(filePath);
+  aiLogger.warn(`[ide-agent] 技能文件 ${filePath} 指向技能根外，已跳过读取`);
+}
+
+/**
+ * 读取前校验技能目录内 SKILL.md 的真实路径仍在技能根内。
+ * @param skillsRoot 技能根目录
+ * @param skillDir 技能目录
+ * @returns 根内可读路径与逃逸标记
+ */
+export async function resolveContainedSkillFile(
+  skillsRoot: string,
+  skillDir: string,
+): Promise<ContainedSkillFile> {
+  const filePath = path.join(skillDir, 'SKILL.md');
+  const targetStat = await fs.stat(filePath).catch(() => null);
+  if (!targetStat?.isFile()) {
+    return { filePath: null, escaped: false };
+  }
+  const [realRoot, realFile] = await Promise.all([
+    fs.realpath(skillsRoot).catch(() => null),
+    fs.realpath(filePath).catch(() => null),
+  ]);
+  if (!realRoot || !realFile) {
+    return { filePath: null, escaped: false };
+  }
+  if (!isWithinRoot(realRoot, realFile)) {
+    warnSkillFileEscapeOnce(filePath);
+    return { filePath: null, escaped: true };
+  }
+  return { filePath, escaped: false };
 }
