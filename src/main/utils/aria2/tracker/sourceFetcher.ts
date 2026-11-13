@@ -1,5 +1,6 @@
 import axios, { type AxiosProxyConfig } from 'axios';
 import { PROXY_SCOPES } from '../shared/constants';
+import { isBypassedHost } from '../proxy/bypass';
 import { convertToAxiosProxy } from '../utils/tracker';
 import { normalizeTrackerUrl } from './selector';
 import {
@@ -92,16 +93,30 @@ const parseRetryAfter = (value: string | undefined): number | undefined => {
 /**
  * 构造 Axios 代理配置
  * @param proxy 代理配置
+ * @param target 目标地址
  * @returns Axios 代理配置
  */
 const resolveAxiosProxy = (
   proxy: TrackerProxyConfig,
-): AxiosProxyConfig | undefined =>
-  proxy.enable &&
-  proxy.server &&
-  proxy.scope.includes(PROXY_SCOPES.UPDATE_TRACKERS)
-    ? (convertToAxiosProxy(proxy.server) as AxiosProxyConfig | undefined)
-    : undefined;
+  target: string,
+): AxiosProxyConfig | undefined => {
+  if (
+    !proxy.enable ||
+    !proxy.server ||
+    !proxy.scope.includes(PROXY_SCOPES.UPDATE_TRACKERS)
+  ) {
+    return undefined;
+  }
+  try {
+    const hostname = new URL(target).hostname;
+    if (proxy.bypass && isBypassedHost(hostname, proxy.bypass)) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return convertToAxiosProxy(proxy.server) as AxiosProxyConfig | undefined;
+};
 
 /**
  * 抓取单个来源
@@ -134,7 +149,7 @@ export const fetchSource = async (
   try {
     const response = await axios.get(source.url, {
       timeout: TRACKER_SOURCE_TIMEOUT_MS,
-      proxy: resolveAxiosProxy(proxy),
+      proxy: resolveAxiosProxy(proxy, source.url),
       responseType: 'text',
       transformResponse: [(data) => data],
       maxContentLength: TRACKER_MAX_SOURCE_BYTES,

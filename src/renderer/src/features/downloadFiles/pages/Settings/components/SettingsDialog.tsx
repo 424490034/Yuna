@@ -23,6 +23,8 @@ import { NatSettingsPanel } from './NatSettingsPanel';
 import { NatDiagnosticsPanel } from './NatDiagnosticsPanel';
 import { GeoIpPanel } from './GeoIpPanel';
 import { NetworkStatusPanel } from './NetworkStatusPanel';
+import { SpeedLimitSettingsPanel } from './SpeedLimitSettingsPanel';
+import { ProxySettingsPanel } from './ProxySettingsPanel';
 
 /** 主体 */
 const Body = styled.div`
@@ -141,7 +143,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [draft, setDraft] = useState<Record<string, DraftValue>>({});
   const [initial, setInitial] = useState<Record<string, DraftValue>>({});
   const [saving, setSaving] = useState(false);
-  const customCard = ['nat', 'natDiagnostics', 'geoip'].includes(card?.id ?? '');
+  const customCard = [
+    'nat',
+    'natDiagnostics',
+    'geoip',
+    'speedLimit',
+    'proxy',
+  ].includes(card?.id ?? '');
 
   // 打开时加载偏好
   useEffect(() => {
@@ -316,6 +324,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         {card?.id === 'nat' ? <NatSettingsPanel /> : null}
         {card?.id === 'natDiagnostics' ? <NatDiagnosticsPanel /> : null}
         {card?.id === 'geoip' ? <GeoIpPanel /> : null}
+        {card?.id === 'speedLimit' ? <SpeedLimitSettingsPanel /> : null}
+        {card?.id === 'proxy' ? <ProxySettingsPanel /> : null}
         {card?.id === 'network' ? <NetworkStatusPanel /> : null}
         {!customCard
           ? card?.groups.map((group) => (

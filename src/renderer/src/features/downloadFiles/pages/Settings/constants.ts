@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   Download,
+  Gauge,
   Globe2,
   Info,
   Network,
@@ -9,6 +10,7 @@ import {
   Router,
   Settings2,
   Share2,
+  ShieldCheck,
   Wrench,
 } from 'lucide-react';
 
@@ -202,22 +204,10 @@ export const SETTING_CARDS: SettingCardDef[] = [
         ],
       },
       {
-        title: '速度限制',
+        title: '单任务限速',
         fields: [
-          { key: 'max-overall-download-limit', readKey: 'maxOverallDownloadLimit', label: '全局下载限速（字节/秒）', type: 'number', source: 'system', min: 0 },
-          { key: 'max-overall-upload-limit', readKey: 'maxOverallUploadLimit', label: '全局上传限速（字节/秒）', type: 'number', source: 'system', min: 0 },
           { key: 'max-download-limit', readKey: 'maxDownloadLimit', label: '单任务下载限速', type: 'number', source: 'system', min: 0 },
           { key: 'max-upload-limit', readKey: 'maxUploadLimit', label: '单任务上传限速', type: 'number', source: 'system', min: 0 },
-        ],
-      },
-      {
-        title: '限速计划',
-        fields: [
-          { key: 'speed-schedule-enable', readKey: 'speed-schedule-enable', label: '启用限速计划', desc: '在指定时间段内自动应用全局限速', type: 'switch', source: 'user' },
-          { key: 'speed-schedule-start', readKey: 'speed-schedule-start', label: '开始时间', desc: '格式 HH:mm，支持跨午夜时段', type: 'text', source: 'user' },
-          { key: 'speed-schedule-end', readKey: 'speed-schedule-end', label: '结束时间', desc: '格式 HH:mm，到达结束时间后恢复原限速', type: 'text', source: 'user' },
-          { key: 'speed-schedule-download-limit', readKey: 'speed-schedule-download-limit', label: '计划下载限速（字节/秒）', desc: '0 表示不限速', type: 'number', source: 'user', min: 0 },
-          { key: 'speed-schedule-upload-limit', readKey: 'speed-schedule-upload-limit', label: '计划上传限速（字节/秒）', desc: '0 表示不限速', type: 'number', source: 'user', min: 0 },
         ],
       },
     ],
@@ -287,21 +277,8 @@ export const SETTING_CARDS: SettingCardDef[] = [
     icon: Network,
     groups: [
       {
-        title: '代理',
+        title: 'HTTP',
         fields: [
-          { key: 'all-proxy', readKey: 'allProxy', label: '全局代理地址', desc: '支持 http:// 与 socks5://，SOCKS5 会自动转换为本地 HTTP 桥接', type: 'text', source: 'system' },
-          { key: 'all-proxy-user', readKey: 'allProxyUser', label: '全局代理用户名', type: 'text', source: 'system' },
-          { key: 'all-proxy-passwd', readKey: 'allProxyPasswd', label: '全局代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
-          { key: 'http-proxy', readKey: 'httpProxy', label: 'HTTP 代理', type: 'text', source: 'system' },
-          { key: 'http-proxy-user', readKey: 'httpProxyUser', label: 'HTTP 代理用户名', type: 'text', source: 'system' },
-          { key: 'http-proxy-passwd', readKey: 'httpProxyPasswd', label: 'HTTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
-          { key: 'https-proxy', readKey: 'httpsProxy', label: 'HTTPS 代理', type: 'text', source: 'system' },
-          { key: 'https-proxy-user', readKey: 'httpsProxyUser', label: 'HTTPS 代理用户名', type: 'text', source: 'system' },
-          { key: 'https-proxy-passwd', readKey: 'httpsProxyPasswd', label: 'HTTPS 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
-          { key: 'ftp-proxy', readKey: 'ftpProxy', label: 'FTP 代理', type: 'text', source: 'system' },
-          { key: 'ftp-proxy-user', readKey: 'ftpProxyUser', label: 'FTP 代理用户名', type: 'text', source: 'system' },
-          { key: 'ftp-proxy-passwd', readKey: 'ftpProxyPasswd', label: 'FTP 代理密码', desc: '出于安全考虑不回显，留空表示不修改', type: 'password', source: 'system' },
-          { key: 'no-proxy', readKey: 'noProxy', label: '不使用代理的地址', type: 'text', source: 'system' },
           { key: 'proxy-method', readKey: 'proxyMethod', label: '代理方式', type: 'select', source: 'system', options: [
             { label: 'get', value: 'get' },
             { label: 'tunnel', value: 'tunnel' },
@@ -317,11 +294,6 @@ export const SETTING_CARDS: SettingCardDef[] = [
             { label: '顺序', value: 'inorder' },
             { label: '自适应', value: 'adaptive' },
           ] },
-        ],
-      },
-      {
-        title: 'HTTP',
-        fields: [
           { key: 'enable-http-keep-alive', readKey: 'enableHttpKeepAlive', label: '保持连接', type: 'switch', source: 'system' },
           { key: 'enable-http-pipelining', readKey: 'enableHttpPipelining', label: 'HTTP 管道', type: 'switch', source: 'system' },
           { key: 'http-accept-gzip', readKey: 'httpAcceptGzip', label: '接受 GZip', type: 'switch', source: 'system' },
@@ -340,6 +312,20 @@ export const SETTING_CARDS: SettingCardDef[] = [
         ],
       },
     ],
+  },
+  {
+    id: 'speedLimit',
+    title: '限速',
+    desc: '双档限速、低速模式、日程与自适应',
+    icon: Gauge,
+    groups: [],
+  },
+  {
+    id: 'proxy',
+    title: '代理',
+    desc: '作用域、绕过列表、系统代理与 SOCKS5 桥接',
+    icon: ShieldCheck,
+    groups: [],
   },
   {
     id: 'nat',

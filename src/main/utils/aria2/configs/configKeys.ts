@@ -38,6 +38,7 @@ const userKeys = [
   'speed-schedule-end', // 限速计划结束时间
   'speed-schedule-download-limit', // 限速计划下载限速
   'speed-schedule-upload-limit', // 限速计划上传限速
+  'speed-limit', // 双档限速与自适应设置域
   'task-notification', // 任务通知
   'theme', // 主题设置
   'tracker-source', // Tracker源

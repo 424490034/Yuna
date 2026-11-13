@@ -1,0 +1,146 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  useGetAppliedProxy,
+  useImportSystemProxy,
+  useValidateProxy,
+} from '../../../../../apis/aria2/proxy';
+import type { ProxySettings } from '../../../../../apis/aria2/proxy';
+import { useSavePreference } from '../../../../../apis/aria2/app';
+import { useMessage } from '../../../../../hooks/useMessage';
+import { DownloaderButton } from '../../../components/ui/Button';
+import { Spinner } from '../../../components/ui/Feedback';
+import {
+  Actions,
+  PanelSection,
+  PanelTitle,
+  StatusCard,
+  StatusLine,
+} from './PanelStyles';
+import { ProxyStatusCard } from './ProxyStatusCard';
+import { ProxySettingsFields } from './ProxySettingsFields';
+
+/**
+ * 代理设置面板
+ * @returns 代理设置面板
+ */
+export const ProxySettingsPanel: React.FC = () => {
+  const message = useMessage();
+  const [appliedResult, refetch] = useGetAppliedProxy(true);
+  const [importResult, importSystem] = useImportSystemProxy();
+  const [validateResult, validate] = useValidateProxy();
+  const [, savePreference] = useSavePreference({ preferences: {} }, true);
+  const [draft, setDraft] = useState<ProxySettings | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // 首次读取
+  useEffect(() => {
+    void refetch();
+  }, [refetch]);
+
+  // 初始化草稿
+  useEffect(() => {
+    if (appliedResult.data?.settings && !draft) {
+      setDraft(appliedResult.data.settings);
+    }
+  }, [appliedResult.data?.settings, draft]);
+
+  // 导入系统代理
+  const handleImport = useCallback(async () => {
+    try {
+      const response = await importSystem({ data: null });
+      const result = response.data;
+      if (!result?.ok) {
+        message.info(result?.reason || '未检测到可用的系统代理');
+        return;
+      }
+      setDraft(result.settings);
+      await refetch();
+      message.success('已导入并应用系统代理');
+    } catch (error) {
+      message.error((error as Error).message || '导入系统代理失败');
+    }
+  }, [importSystem, message, refetch]);
+
+  // 校验代理
+  const handleValidate = useCallback(async () => {
+    if (!draft) {
+      return;
+    }
+    try {
+      const response = await validate({ data: { settings: draft } });
+      if (response.data?.ok) {
+        message.success('代理配置校验通过');
+      } else {
+        message.error(response.data?.reason || '代理配置校验失败');
+      }
+    } catch (error) {
+      message.error((error as Error).message || '代理校验失败');
+    }
+  }, [draft, message, validate]);
+
+  // 保存代理
+  const handleSave = useCallback(async () => {
+    if (!draft) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await savePreference({
+        data: { preferences: { user: { proxy: draft } } },
+      });
+      await refetch();
+      message.success('代理设置已保存');
+    } catch (error) {
+      message.error((error as Error).message || '代理设置保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }, [draft, message, refetch, savePreference]);
+
+  if (appliedResult.loading && !draft) {
+    return (
+      <StatusCard>
+        <StatusLine>
+          <span>
+            <Spinner $size={14} /> 正在读取代理状态…
+          </span>
+        </StatusLine>
+      </StatusCard>
+    );
+  }
+
+  return (
+    <PanelSection>
+      <PanelTitle>代理状态</PanelTitle>
+      <ProxyStatusCard applied={appliedResult.data} />
+      {draft ? (
+        <>
+          <ProxySettingsFields draft={draft} onChange={setDraft} />
+          <Actions>
+            <DownloaderButton
+              variant="outline"
+              loading={importResult.loading}
+              onClick={() => void handleImport()}
+            >
+              导入系统代理
+            </DownloaderButton>
+            <DownloaderButton
+              variant="outline"
+              loading={validateResult.loading}
+              onClick={() => void handleValidate()}
+            >
+              校验代理
+            </DownloaderButton>
+            <DownloaderButton
+              variant="primary"
+              loading={saving}
+              onClick={() => void handleSave()}
+            >
+              保存代理设置
+            </DownloaderButton>
+          </Actions>
+        </>
+      ) : null}
+    </PanelSection>
+  );
+};

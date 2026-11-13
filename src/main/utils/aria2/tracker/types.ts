@@ -243,6 +243,8 @@ export interface TrackerProxyConfig {
   server: string;
   /** 代理作用域 */
   scope: string[];
+  /** 绕过列表 */
+  bypass?: string[];
 }
 
 export type * from './viewTypes';

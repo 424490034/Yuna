@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Activity, Gauge } from 'lucide-react';
+import type { TurtleState } from '../../../../../../apis/aria2/speedLimit';
 import { useDownloadCenterNav } from '../../../../providers/useDownloadCenterNav';
 import { Spinner } from '../../../../components/ui/Feedback';
 import { formatSpeed } from '../../../Downloads/utils';
@@ -31,6 +32,10 @@ export interface SpeedLimitTileProps {
   uploadLimit: number;
   /** 切换限速 */
   onToggle: (limited: boolean) => void | Promise<void>;
+  /** 低速模式 */
+  turtle?: TurtleState;
+  /** 生效原因 */
+  reason?: string;
   /** 磁贴占位 */
   span?: DashboardTileSpan;
 }
@@ -45,6 +50,8 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
   downloadLimit,
   uploadLimit,
   onToggle,
+  turtle,
+  reason,
   span,
 }: SpeedLimitTileProps) => {
   const { navigate } = useDownloadCenterNav();
@@ -124,7 +131,7 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
           $compact={compact}
           title={
             limited
-              ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)}`
+              ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)} · ${reason ?? turtle ?? 'on'}`
               : '当前不限速'
           }
         >

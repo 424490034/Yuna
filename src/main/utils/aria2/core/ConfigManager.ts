@@ -20,13 +20,24 @@ import {
   NGOSANG_TRACKERS_BEST_URL_CDN,
   XIU2_TRACKERS_BEST_URL_CDN,
   XIU2_TRACKERS_HTTP_URL_CDN,
-  PROXY_SCOPES,
-  PROXY_SCOPE_OPTIONS,
 } from '../shared/constants';
 import { CHROME_UA } from '../configs/ua';
 import { normalizePersistenceSettings } from '../engine/persistence';
 import { separateConfig } from '../utils';
 import { reduceTrackerString } from '../utils/tracker';
+import {
+  DEFAULT_SPEED_LIMIT_SETTINGS,
+  migrateLegacySpeedLimitSettings,
+  normalizeSpeedLimitSettings,
+  type SpeedLimitSettings,
+} from '../speedLimit';
+import {
+  DEFAULT_PROXY_SETTINGS,
+  migrateLegacyProxySettings,
+  normalizeProxySettings,
+  needsProxyMigration,
+  type ProxySettings,
+} from '../proxy';
 import {
   Aria2SettingsService,
   DEFAULT_GEOIP_SETTINGS,
@@ -189,16 +200,9 @@ export type UserConfig = {
   /** 支持的协议配置 */
   protocols: { magnet: boolean; thunder: boolean };
   /** 代理配置 */
-  proxy: {
-    /** 是否启用代理 */
-    enable: boolean;
-    /** 代理服务器地址 */
-    server: string;
-    /** 代理绕过地址列表 */
-    bypass: string;
-    /** 代理作用域 */
-    scope: string[];
-  };
+  proxy: ProxySettings;
+  /** 双档限速与自适应设置域 */
+  'speed-limit': SpeedLimitSettings;
   /** 应用启动时恢复所有任务 */
   'resume-all-when-app-launched': boolean;
   /** 运行模式 */
@@ -361,11 +365,12 @@ export default class ConfigManager {
       'peer-geo-enable': false, // 默认不查询节点地理位置
       protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
       proxy: {
-        enable: false, // 不启用代理
-        server: EMPTY_STRING, // 代理服务器地址
-        bypass: EMPTY_STRING, // 代理绕过地址列表
-        scope: PROXY_SCOPE_OPTIONS, // 代理作用域
-      },
+        ...DEFAULT_PROXY_SETTINGS,
+        scopes: { ...DEFAULT_PROXY_SETTINGS.scopes },
+      }, // 代理设置域
+      'speed-limit': normalizeSpeedLimitSettings(
+        DEFAULT_SPEED_LIMIT_SETTINGS,
+      ), // 双档限速设置域
       'resume-all-when-app-launched': false, // 启动时不恢复所有任务
       'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
       'show-progress-bar': true, // 显示进度条
@@ -434,18 +439,9 @@ export default class ConfigManager {
       this.setSystemConfig('rpc-secret', createRpcSecret());
     }
 
-    // 应用用户代理配置到系统配置
-    const proxy = this.getUserConfig('proxy', { enable: false }) as {
-      enable: boolean;
-      server: string;
-      bypass: string;
-      scope: string[];
-    };
-    const { enable, server, bypass, scope = [] } = proxy;
-    if (enable && server && scope.includes(PROXY_SCOPES.DOWNLOAD)) {
-      this.setSystemConfig('all-proxy', server);
-      this.setSystemConfig('no-proxy', bypass);
-    }
+    // 代理由 Aria2Application 在引擎启动前统一解析，这里清除历史残留
+    this.setSystemConfig('all-proxy', EMPTY_STRING);
+    this.setSystemConfig('no-proxy', EMPTY_STRING);
 
     // 修复Windows下spawn ENAMETOOLONG错误
     // 通过减少tracker字符串长度来避免命令行参数过长
@@ -576,12 +572,67 @@ export default class ConfigManager {
       this.setUserConfig('speed-schedule-upload-limit', 0);
     }
 
+    this.fixSpeedLimitConfig();
+    this.fixProxyConfig();
+
     // 迁移设置域并同步旧版扁平键，确保历史配置平滑升级
     new Aria2SettingsService({
       getUserConfig: (key, defaultValue) =>
         this.getUserConfig(key, defaultValue),
       setUserConfig: (key, value) => this.setUserConfig(key, value),
     }).ensureMigrated();
+  }
+
+  /**
+   * 修复限速设置域
+   * 首次升级时从旧版限速计划键迁移
+   */
+  private fixSpeedLimitConfig(): void {
+    const current = this.getUserConfig('speed-limit');
+    const normalized = normalizeSpeedLimitSettings(current);
+    const legacyEnabled = Boolean(
+      this.getUserConfig('speed-schedule-enable', false),
+    );
+    const shouldMigrate =
+      legacyEnabled &&
+      normalized.turtle === 'off' &&
+      !normalized.auto.schedule.enabled;
+    const next = shouldMigrate
+      ? migrateLegacySpeedLimitSettings({
+          enable: legacyEnabled,
+          start: this.getUserConfig('speed-schedule-start', '00:00'),
+          end: this.getUserConfig('speed-schedule-end', '07:00'),
+          downloadLimit: this.getUserConfig(
+            'speed-schedule-download-limit',
+            0,
+          ),
+          uploadLimit: this.getUserConfig(
+            'speed-schedule-upload-limit',
+            0,
+          ),
+        })
+      : normalized;
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      this.setUserConfig('speed-limit', next);
+    }
+  }
+
+  /**
+   * 修复代理设置域
+   * 旧版扁平代理配置自动迁移为作用域模型
+   */
+  private fixProxyConfig(): void {
+    const current = this.getUserConfig('proxy');
+    const next = needsProxyMigration(current)
+      ? migrateLegacyProxySettings(
+          current && typeof current === 'object'
+            ? (current as Record<string, unknown>)
+            : {},
+        )
+      : normalizeProxySettings(current);
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      this.setUserConfig('proxy', next);
+    }
   }
 
   /**

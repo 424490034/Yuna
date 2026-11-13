@@ -32,7 +32,8 @@ export const DashboardPage: React.FC = () => {
   const { tasks } = useDownloadTasks();
   const { samples, stats, transfer, engine, nat, activity } =
     useDashboardData();
-  const { limited, toggle, downloadLimit, uploadLimit } = useSpeedLimit();
+  const { limited, toggle, downloadLimit, uploadLimit, turtle, reason } =
+    useSpeedLimit();
   const {
     layout,
     hidden,
@@ -105,6 +106,8 @@ export const DashboardPage: React.FC = () => {
             downloadLimit={downloadLimit}
             uploadLimit={uploadLimit}
             onToggle={toggle}
+            turtle={turtle}
+            reason={reason}
             span={spanOf('speedLimit')}
           />
         ),
@@ -166,11 +169,13 @@ export const DashboardPage: React.FC = () => {
       engine,
       limited,
       nat,
+      reason,
       spanOf,
       stats,
       tasks,
       toggle,
       transfer,
+      turtle,
       upValues,
       uploadLimit,
     ],

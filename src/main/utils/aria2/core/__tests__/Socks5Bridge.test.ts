@@ -7,6 +7,17 @@ import Socks5Bridge, {
 } from '../Socks5Bridge';
 
 /**
+ * 构造代理认证头
+ * @param proxyUrl 本地代理地址
+ * @returns 认证头
+ */
+const createAuthHeader = (proxyUrl: string): string => {
+  const url = new URL(proxyUrl);
+  const raw = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  return `Basic ${Buffer.from(raw).toString('base64')}`;
+};
+
+/**
  * 创建最小 SOCKS5 服务
  * @returns 服务与端口
  */
@@ -120,7 +131,10 @@ describe('Socks5Bridge', () => {
           port: proxyPort,
           method: 'GET',
           path: `http://127.0.0.1:${target.port}/hello`,
-          headers: { host: `127.0.0.1:${target.port}` },
+          headers: {
+            host: `127.0.0.1:${target.port}`,
+            'proxy-authorization': createAuthHeader(proxyUrl),
+          },
         },
         (response) => {
           let data = '';
@@ -152,7 +166,7 @@ describe('Socks5Bridge', () => {
     const response = await new Promise<string>((resolve, reject) => {
       const socket = connect(proxyPort, '127.0.0.1', () => {
         socket.write(
-          `CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\n\r\n`,
+          `CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\nProxy-Authorization: ${createAuthHeader(proxyUrl)}\r\n\r\n`,
         );
       });
       let data = '';
@@ -176,5 +190,76 @@ describe('Socks5Bridge', () => {
 
     expect(response).toContain('200 Connection Established');
     expect(response).toContain('bridge-ok');
+  });
+
+  it('拒绝未携带本地认证的连接', async () => {
+    const socks = await createMockSocksServer();
+    socksServer = socks.server;
+    bridge = new Socks5Bridge();
+    const proxyUrl = await bridge.start(
+      `socks5://127.0.0.1:${socks.port}`,
+    );
+    const proxyPort = Number(new URL(proxyUrl).port);
+
+    const response = await new Promise<string>((resolve, reject) => {
+      const socket = connect(proxyPort, '127.0.0.1', () => {
+        socket.write(
+          'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n',
+        );
+      });
+      let data = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk) => {
+        data += chunk;
+      });
+      socket.on('end', () => resolve(data));
+      socket.on('error', reject);
+    });
+
+    expect(response).toContain('407 Proxy Authentication Required');
+  });
+
+  it('切换上游时保持本地端口稳定', async () => {
+    const first = await createMockSocksServer();
+    socksServer = first.server;
+    const second = await createMockSocksServer();
+    bridge = new Socks5Bridge();
+    const firstUrl = await bridge.start(
+      `socks5://127.0.0.1:${first.port}`,
+    );
+    const secondUrl = await bridge.start(
+      `socks5://127.0.0.1:${second.port}`,
+    );
+    expect(new URL(secondUrl).port).toBe(new URL(firstUrl).port);
+    expect(bridge.getStatus().upstream).toBe(`127.0.0.1:${second.port}`);
+    await new Promise<void>((resolve) => {
+      second.server.close(() => resolve());
+    });
+  });
+
+  it('上游连接失败时记录可读错误状态', async () => {
+    bridge = new Socks5Bridge();
+    const proxyUrl = await bridge.start('socks5://127.0.0.1:1');
+    const proxyPort = Number(new URL(proxyUrl).port);
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = connect(proxyPort, '127.0.0.1', () => {
+        socket.write(
+          `CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: ${createAuthHeader(proxyUrl)}\r\n\r\n`,
+        );
+      });
+      let data = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk) => {
+        data += chunk;
+      });
+      socket.on('end', () => {
+        expect(data).toContain('502 Bad Gateway');
+        resolve();
+      });
+      socket.on('error', reject);
+    });
+
+    expect(bridge.getStatus().lastError.length).toBeGreaterThan(0);
   });
 });
