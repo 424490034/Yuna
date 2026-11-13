@@ -71,6 +71,8 @@ export interface GrepRgInput {
   after?: number;
   /** 应作为字面路径处理的条目（判定为真实存在的字面路径时不解析 `:N-M` 选择器） */
   literalPaths?: string[];
+  /** 执行层已确认存在且为文件的显式目标（无扩展名文件也适用；目录不得传入） */
+  explicitFilePaths?: readonly string[];
   /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
   searchSettings?: SearchSettings;
 }
@@ -116,6 +118,17 @@ function looksLikeFile(value: string): boolean {
     return false;
   }
   return !hasGlobChars(value) && base.includes('.');
+}
+
+/**
+ * 是否显式文件目标：形似文件（带扩展名），或执行层已确认存在的真实文件。
+ * 无扩展名的目录不会被确认集合命中，因此仍按目录处理。
+ */
+function isExplicitFile(value: string, confirmedFiles: ReadonlySet<string>): boolean {
+  if (hasGlobChars(value)) {
+    return false;
+  }
+  return looksLikeFile(value) || confirmedFiles.has(value);
 }
 
 /**
@@ -170,11 +183,17 @@ export function resolveGrepPathForRoot(pathInput: string | undefined, root: stri
  * 判断路径列表是否全部为显式命名的文件目标（无目录 / 无 glob / 无类型过滤）。
  * 仅在此形态下启用文本模式搜索二进制，避免目录扫描被二进制噪声淹没。
  */
-export function isExplicitFileScope(pathItems: readonly string[], type?: string, glob?: string): boolean {
+export function isExplicitFileScope(
+	pathItems: readonly string[],
+	type?: string,
+	glob?: string,
+	explicitFilePaths?: readonly string[],
+): boolean {
 	if (pathItems.length === 0 || type?.trim() || glob?.trim()) {
 		return false;
 	}
-	return pathItems.every((item) => item !== '.' && looksLikeFile(item) && !hasGlobChars(item));
+	const confirmedFiles = new Set(explicitFilePaths ?? []);
+	return pathItems.every((item) => item !== '.' && isExplicitFile(item, confirmedFiles));
 }
 
 /**
@@ -204,6 +223,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
   }
   // info 位置目标（目录/文件，无 glob）→ pathGlobs（精确锚定）；含 glob 的 path 条目 / type / glob → include
+  const confirmedFiles = new Set(input.explicitFilePaths ?? []);
   const pathGlobs: string[] = [];
   const include: string[] = [];
   for (const item of pathItems) {
@@ -212,7 +232,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
     if (hasGlobChars(item)) {
       include.push(item);
-    } else if (looksLikeFile(item)) {
+    } else if (isExplicitFile(item, confirmedFiles)) {
       pathGlobs.push(item);
     } else {
       pathGlobs.push(`${item}/**`);
@@ -275,7 +295,9 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
     // info 显式命名文件按文本搜索；目录/glob 扫描保持 rg 默认跳过二进制
-    ...(isExplicitFileScope(pathItems, input.type, input.glob) ? { textMode: true } : {}),
+    ...(isExplicitFileScope(pathItems, input.type, input.glob, input.explicitFilePaths)
+      ? { textMode: true }
+      : {}),
     ...(scope
       ? {
           respectGlobalIgnore: scope.respectGlobalIgnore,
@@ -295,8 +317,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
   // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）
   const singleFileOnly =
     pathItems.length === 1 &&
-    looksLikeFile(pathItems[0]) &&
-    !hasGlobChars(pathItems[0]) &&
+    isExplicitFile(pathItems[0], confirmedFiles) &&
     !input.type?.trim() &&
     !input.glob?.trim();
 

@@ -782,7 +782,12 @@ import {
   readFindSettings,
   shouldEnableFindTool,
 } from './find/findSettingsCore';
-import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
+import {
+  defaultGrepPathProbe,
+  defaultPathInputContext,
+  hasGlobPathChars,
+  resolveGrepPathInput,
+} from './tools/grepPathResolve';
 import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
 import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
@@ -7103,12 +7108,25 @@ export async function buildIdeToolSet(
             anyRootSearched = true;
             // info 字面优先：条目整体（含 `:N-M`）真实存在时按字面路径，不解析选择器
             const literalPaths: string[] = [];
+            // info 显式命名且真实存在为文件（无扩展名也适用）→ 文本模式；目录与 glob 不参与
+            const explicitFilePaths: string[] = [];
             for (const entry of splitGrepPathList(resolvedPath)) {
+              const entryBase = splitPathSelector(entry).path;
               if (
                 splitPathSelector(entry).ranges !== undefined &&
                 (await defaultGrepPathProbe(path.resolve(root, entry))) === 'exists'
               ) {
                 literalPaths.push(entry);
+              }
+              if (!hasGlobPathChars(entryBase)) {
+                try {
+                  const stat = await fs.stat(path.resolve(root, entryBase));
+                  if (stat.isFile()) {
+                    explicitFilePaths.push(entryBase);
+                  }
+                } catch {
+                  // info 不存在/无权限：交由存在性分区与 rg 处理
+                }
               }
             }
             const mapped = buildGrepRgSearchParams({
@@ -7123,6 +7141,7 @@ export async function buildIdeToolSet(
               before: input.before,
               after: input.after,
               literalPaths,
+              explicitFilePaths,
               searchSettings,
             });
             isMultiScope = isMultiScope || mapped.isMultiScope;
