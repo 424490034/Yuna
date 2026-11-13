@@ -194,7 +194,11 @@ export function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
 }
 
-export { copyPathReplacing } from './marketplaceReplace';
+export {
+  cleanupMarketplaceReplacementResidues,
+  cleanupReplacementResiduesForTarget,
+  copyPathReplacing,
+} from './marketplaceReplace';
 
 /** 把市场源物化为可读清单（远程源落临时目录；失败时清理临时产物） */
 export async function materializeMarketplaceSourceToTemp(source: MarketplaceSource): Promise<MaterializedMarketplaceSource> {

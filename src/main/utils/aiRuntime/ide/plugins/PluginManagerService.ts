@@ -41,7 +41,7 @@ import {
   type KnownMarketplaceEntry,
   type LegacyMarketplaceRecord,
 } from './marketplaceStore';
-import { sourceLabelOfMarketplace } from './marketplaceSources';
+import { cleanupMarketplaceReplacementResidues, sourceLabelOfMarketplace } from './marketplaceSources';
 
 /** 已安装插件记录（持久化；installDir 为真实绝对路径） */
 export interface InstalledPluginRecord {
@@ -319,6 +319,14 @@ export async function scanInstalledPlugins(yunaWinId?: string): Promise<Installe
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
   if (projectRoot) {
     roots.push({ root: projectRoot, scope: 'project' });
+  }
+  // info 启动扫描时顺带回收上次中断遗留的替换残留
+  for (const item of roots) {
+    try {
+      cleanupMarketplaceReplacementResidues(item.root);
+    } catch {
+      // info 残留清扫失败不阻断插件扫描
+    }
   }
   const found: InstalledPluginRecord[] = [];
   for (const item of roots) {
