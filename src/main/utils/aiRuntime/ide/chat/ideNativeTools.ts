@@ -73,6 +73,9 @@ import {
 	renderJsonQueryRead,
 	resolveJsonReadRequest,
 } from './tools/jsonReadIntegration';
+// info read 的 PDF/归档目标：本地解析并回传文本，超大结果落临时文档
+import { parseMediaReadTarget } from './tools/readMedia/mediaReadTargetCore';
+import { readMediaTarget } from './tools/readMedia/readMediaIntegration';
 // info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
 import {
 	buildImageOversizeTextFallback,
@@ -771,8 +774,20 @@ function buildIdeNativeTool(
         }
       }
       // info file:// URI 归一为本地路径参与判定（传给 worker 的 params 保持原样，维持 IDE 原生行为）
-      const guardPath =
+      let guardPath =
         rawPath && /^file:\/\//i.test(rawPath) ? fileUriToLocalPath(rawPath) : rawPath;
+      // info read 媒体目标（PDF 文本 / 归档清单 / 归档成员）：本地路径由本地层解析，
+      // info 归档成员后缀先剥离再参与白名单校验与路径换算，避免把 `:member` 当成文件名
+      let mediaTargetPath: string | null = null;
+      if (proxyTool.name === 'read' && guardPath && !isIdeUrlTarget(guardPath)) {
+        const mediaTarget = parseMediaReadTarget(guardPath);
+        if (mediaTarget) {
+          mediaTargetPath = guardPath;
+          params = { ...params, path: mediaTarget.filePath };
+          rawPath = mediaTarget.filePath;
+          guardPath = mediaTarget.filePath;
+        }
+      }
       // info 本地绝对路径统一换算（白名单校验 / 防过期编辑门 / seen 登记共用）
       const abs =
         guardPath && !isNonLocalPath(guardPath)
@@ -798,6 +813,16 @@ function buildIdeNativeTool(
           return withUrlSection(
             `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`,
           );
+        }
+      }
+      // info 媒体目标读取（命中白名单后执行）：PDF 文本 / 归档清单 / 归档成员
+      if (mediaTargetPath) {
+        const mediaText = await readMediaTarget({
+          workspaceRoot: options.workspaceRoot,
+          targetPath: mediaTargetPath,
+        });
+        if (mediaText !== null) {
+          return withUrlSection(withConflictPrefixNote(mediaText));
         }
       }
       // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
