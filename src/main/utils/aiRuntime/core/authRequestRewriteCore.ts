@@ -24,22 +24,132 @@ export interface RotationRequest {
   signal: AbortSignal | null;
 }
 
+/** 精确优先的凭据头（整值交换） */
+const EXACT_KEY_HEADERS = ['authorization', 'x-api-key'] as const;
+
+/** 允许回退匹配的凭据头（其余头部一律不识别、不改写） */
+const FALLBACK_KEY_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+  'api-key',
+  'x-goog-api-key',
+  'x-auth-token',
+  'api-token',
+]);
+
+/** Key 词边界字符集 */
+const KEY_TOKEN_CHAR = /[A-Za-z0-9_-]/;
+
+/** 判断字符是否属于 Key 标识符 */
+function isKeyTokenChar(value: string | undefined): boolean {
+  return value !== undefined && KEY_TOKEN_CHAR.test(value);
+}
+
+/** 判断 Key 在指定位置是否处于词边界 */
+function isBoundedOccurrence(value: string, key: string, index: number): boolean {
+  if (index < 0) {
+    return false;
+  }
+  const before = index > 0 ? value[index - 1] : undefined;
+  const after = value[index + key.length];
+  return !isKeyTokenChar(before) && !isKeyTokenChar(after);
+}
+
+/** 按最长优先查找处于词边界的 Key */
+function findBoundedKey(value: string, keys: readonly string[]): string | undefined {
+  const ordered = [...keys].sort((left, right) => right.length - left.length);
+  for (const key of ordered) {
+    if (!key) {
+      continue;
+    }
+    let index = value.indexOf(key);
+    while (index >= 0) {
+      if (isBoundedOccurrence(value, key, index)) {
+        return key;
+      }
+      index = value.indexOf(key, index + key.length);
+    }
+  }
+  return undefined;
+}
+
+/** 精确头整值识别（支持 Bearer 前缀） */
+function matchExactHeaderKey(value: string, keys: readonly string[]): string | undefined {
+  const candidates = new Set(keys);
+  if (candidates.has(value)) {
+    return value;
+  }
+  const bearer = /^Bearer\s+(\S+)\s*$/i.exec(value);
+  if (bearer && candidates.has(bearer[1])) {
+    return bearer[1];
+  }
+  return undefined;
+}
+
+/** 精确头整值改写（保留 Bearer 前缀与尾随空白） */
+function rewriteExactHeaderValue(
+  value: string,
+  from: string,
+  to: string,
+): string | undefined {
+  if (value === from) {
+    return to;
+  }
+  const bearer = /^(Bearer\s+)(\S+)(\s*)$/i.exec(value);
+  if (bearer && bearer[2] === from) {
+    return `${bearer[1]}${to}${bearer[3]}`;
+  }
+  return undefined;
+}
+
+/** 按词边界替换 Key（不触碰边界外的子串） */
+function replaceBoundedKey(value: string, from: string, to: string): string {
+  let result = '';
+  let cursor = 0;
+  let index = value.indexOf(from);
+  while (index >= 0) {
+    if (isBoundedOccurrence(value, from, index)) {
+      result += value.slice(cursor, index) + to;
+      cursor = index + from.length;
+    }
+    index = value.indexOf(from, index + from.length);
+  }
+  return cursor === 0 ? value : result + value.slice(cursor);
+}
+
 /** 从请求头或 URL 中提取当前使用的 Key */
 export function extractRequestKey(
   url: string,
   headers: Headers,
   keys: readonly string[],
 ): string | undefined {
-  const candidates = new Set(keys);
-  for (const [, value] of headers.entries()) {
-    for (const key of candidates) {
-      if (value === key || value.includes(key)) {
-        return key;
-      }
+  for (const name of EXACT_KEY_HEADERS) {
+    const value = headers.get(name);
+    if (!value) {
+      continue;
+    }
+    const matched = matchExactHeaderKey(value, keys);
+    if (matched) {
+      return matched;
     }
   }
+  // info 回退匹配跨凭据头取最长命中，避免短 Key 抢先覆盖长 Key
+  let fallbackKey: string | undefined;
+  for (const [name, value] of headers.entries()) {
+    if (!FALLBACK_KEY_HEADERS.has(name.toLowerCase())) {
+      continue;
+    }
+    const matched = findBoundedKey(value, keys);
+    if (matched && (!fallbackKey || matched.length > fallbackKey.length)) {
+      fallbackKey = matched;
+    }
+  }
+  if (fallbackKey) {
+    return fallbackKey;
+  }
   const urlKey = new URL(url).searchParams.get('key');
-  if (urlKey && candidates.has(urlKey)) {
+  if (urlKey && keys.includes(urlKey)) {
     return urlKey;
   }
   return undefined;
@@ -53,13 +163,28 @@ export function rewriteRequestKey(
   to: string,
 ): { url: string; headers: Headers } {
   const nextHeaders = new Headers(headers);
-  for (const [name, value] of nextHeaders.entries()) {
-    if (value === from) {
-      nextHeaders.set(name, to);
+  for (const name of EXACT_KEY_HEADERS) {
+    const value = nextHeaders.get(name);
+    if (!value) {
       continue;
     }
-    if (value.includes(from)) {
-      nextHeaders.set(name, value.split(from).join(to));
+    // info 精确头先整值交换；非标准方案（如 Token 前缀）回退到词边界替换
+    const replaced = rewriteExactHeaderValue(value, from, to) ?? replaceBoundedKey(value, from, to);
+    if (replaced !== value) {
+      nextHeaders.set(name, replaced);
+    }
+  }
+  for (const [name, value] of [...nextHeaders.entries()]) {
+    const lowerName = name.toLowerCase();
+    if ((EXACT_KEY_HEADERS as readonly string[]).includes(lowerName)) {
+      continue;
+    }
+    if (!FALLBACK_KEY_HEADERS.has(lowerName)) {
+      continue;
+    }
+    const replaced = replaceBoundedKey(value, from, to);
+    if (replaced !== value) {
+      nextHeaders.set(name, replaced);
     }
   }
   let nextUrl = url;
