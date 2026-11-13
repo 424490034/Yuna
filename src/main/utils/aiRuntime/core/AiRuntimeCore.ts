@@ -19,6 +19,7 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { collectStreamResult } from './streamCollector';
 import { classifyStreamError } from './streamErrorHandler';
+import { decideTransportRetry } from './llmErrorClassifyCore';
 import { buildMessages, createAgent } from './messageBuilder';
 import { fitRuntimeOutputTokens } from './outputBudgetWiring';
 import { runFeatureIntegration } from './featureIntegration';
@@ -84,6 +85,43 @@ function getOrCreateKeyRotator(
   const rotator = new ApiKeyRotator(keys);
   keyRotatorCache.set(cacheKey, rotator);
   return rotator;
+}
+
+/** 读取错误对象状态码（兼容 status/statusCode 两字段） */
+function readRetryStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') {
+    return undefined;
+  }
+  const record = err as { status?: unknown; statusCode?: unknown };
+  const value = record.status ?? record.statusCode;
+  return typeof value === 'number' ? value : undefined;
+}
+
+/**
+ * 非 AiRuntimeError 的重试裁决：
+ * 统一决策消费 RPC details / x-should-retry / 计费墙信号；
+ * 401 保留 Key 轮转重试入口，不可分类错误保留既有保守重试。
+ */
+function shouldRetryNonRuntimeError(err: unknown, attempt: number): boolean {
+  const status = readRetryStatus(err);
+  const decision = decideTransportRetry(err, attempt);
+  // info 额度墙优先终态（即使状态码为 401 也不得借轮转重放计费墙）
+  if (decision.reason === 'QUOTA_EXHAUSTED') {
+    return false;
+  }
+  if (decision.retryable) {
+    return true;
+  }
+  // info 401 认证保留 Key 轮转重试（统一决策按终态认证处理）
+  if (status === 401) {
+    return true;
+  }
+  // info 其余 4xx 保持永久性错误语义
+  if (typeof status === 'number' && status >= 400 && status < 500 && status !== 429) {
+    return false;
+  }
+  // info 未知错误保守重试（最多 3 次）
+  return decision.reason === 'UNKNOWN' && attempt < 3;
 }
 
 // info P0-A: 探测流式结果首个 part — 让模型 HTTP 错误在 retryAsync 内部暴露
@@ -719,25 +757,14 @@ export class AiRuntimeCore {
               }
               return true;
             }
-            // info P1: 带状态码的永久性错误（4xx 除 429/401）不重试，避免无效请求消耗配额
-            // info 429/401 可重试：429 限流可等退避，401 触发 onRetry 中的 Key 轮转
-            const status =
-              (err as { status?: number; statusCode?: number }).status ??
-              (err as { statusCode?: number }).statusCode;
-            if (
-              typeof status === 'number' &&
-              status >= 400 &&
-              status < 500 &&
-              status !== 429 &&
-              status !== 401
-            ) {
+            // info 统一重试决策消费结构化字段（RPC details / x-should-retry / 计费墙）
+            const retryable = shouldRetryNonRuntimeError(err, attempt);
+            if (!retryable) {
               aiLogger.info(
-                `[AiRuntimeCore] HTTP ${status} 永久性错误，放弃重试 (attempt=${attempt})`,
+                `[AiRuntimeCore] 非可重试错误，放弃重试 (attempt=${attempt})`,
               );
-              return false;
             }
-            // info 未知错误保守重试（最多 3 次）
-            return attempt < 3;
+            return retryable;
           },
           onRetry: ({ attempt, maxAttempts, delayMs, err }) => {
             // info L6: 429/配额错误时切换 Key
@@ -1055,25 +1082,14 @@ export class AiRuntimeCore {
                 }
                 return true;
               }
-              // info P1: 带状态码的永久性错误（4xx 除 429/401）不重试，避免无效请求消耗配额
-              // info 429/401 可重试：429 限流可等退避，401 触发 onRetry 中的 Key 轮转
-              const status =
-                (err as { status?: number; statusCode?: number }).status ??
-                (err as { statusCode?: number }).statusCode;
-              if (
-                typeof status === 'number' &&
-                status >= 400 &&
-                status < 500 &&
-                status !== 429 &&
-                status !== 401
-              ) {
+              // info 统一重试决策消费结构化字段（RPC details / x-should-retry / 计费墙）
+              const retryable = shouldRetryNonRuntimeError(err, attempt);
+              if (!retryable) {
                 aiLogger.info(
-                  `[AiRuntimeCore] generate HTTP ${status} 永久性错误，放弃重试 (attempt=${attempt})`,
+                  `[AiRuntimeCore] generate 非可重试错误，放弃重试 (attempt=${attempt})`,
                 );
-                return false;
               }
-              // info 未知错误保守重试（最多 3 次）
-              return attempt < 3;
+              return retryable;
             },
             onRetry: ({ attempt, maxAttempts, delayMs, err }) => {
               // info g2: 429/配额错误时切换 Key

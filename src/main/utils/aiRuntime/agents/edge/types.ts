@@ -93,6 +93,14 @@ export type EdgeChatSseEvent =
       retryAfterMs?: number;
       /** 上游原始错误详情（透传到界面供用户展开，与日志同源） */
       detail?: string;
+      /** provider 原始错误码（流内错误帧的 code/type，供统一分类重建） */
+      errorCode?: string;
+      /** Google RPC 状态名（如 RESOURCE_EXHAUSTED） */
+      errorStatus?: string;
+      /** Google RPC 详情数组（结构化配额细分） */
+      rpcDetails?: unknown[];
+      /** 上游响应头（x-should-retry 等，供统一重试裁决） */
+      headers?: Headers;
     };
 
 // info Edge 元素语义属性

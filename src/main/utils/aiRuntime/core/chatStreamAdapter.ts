@@ -19,6 +19,7 @@ import {
   GeminiHeaderRunDetector,
 } from './geminiHeaderRunCore';
 import { buildThinkingLoopError } from './thinkingLoopCore';
+import type { ThinkingLoopGuardLevel } from './thinkingLoopGuardLevelCore';
 
 // info 默认空闲超时 120 秒 — 防止 Provider 连接僵死导致流永远挂起
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
@@ -49,6 +50,8 @@ export interface ChatStreamAdapterOptions {
   transformText?: (text: string) => string;
   // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
   onKeepalive?: () => void;
+  // info 思考环护栏档位（缺省 semantic 保持既有行为；off 关闭，exact 仅精确环）
+  loopGuardLevel?: ThinkingLoopGuardLevel;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -234,22 +237,30 @@ export async function* adaptChatStream(
   // info 逻辑终态时间戳（收到 finish part 时置位），供终态宽限判定
   let terminalAtMs: number | undefined;
 
-  // info 思考死循环检测器（有状态）：精确后缀环 + 近重复段 + 词表停滞
-  const thinkingLoopDetector = new ThinkingLoopDetector();
-  // info 摘要标题 runaway 检测器（Gemini 类连续标题形态）
+  // info 思考环护栏档位：off 关闭；exact 仅精确环；semantic 叠加语义启发式
+  const loopGuardLevel = options.loopGuardLevel ?? 'semantic';
+  const loopGuardEnabled = loopGuardLevel !== 'off';
+  // info 思考死循环检测器（有状态）：精确后缀环 +（semantic 档）近重复段 + 词表停滞
+  const thinkingLoopDetector = new ThinkingLoopDetector(loopGuardLevel === 'semantic');
+  // info 摘要标题 runaway 检测器（Gemini 类连续标题形态，仅 semantic 档启用）
   const headerRunDetector = new GeminiHeaderRunDetector();
   // info 正文死循环检测器（并列实例）：与思考通道独立计数，正文复述思考不构成跨通道重复
-  const textLoopDetector = new ThinkingLoopDetector(true, { shortCycle: false });
+  const textLoopDetector = new ThinkingLoopDetector(loopGuardLevel === 'semantic', {
+    shortCycle: false,
+  });
   // info 正文检测武装位：正文增量启用；出现工具调用后永久解除（工具轮间样板正文不累计）
   let textLoopArmed = true;
 
   // info 思考增量检测：命中返回可读原因，未命中返回 null
   const detectThinkingLoop = (delta: string): string | null => {
+    if (!loopGuardEnabled) {
+      return null;
+    }
     const reason = thinkingLoopDetector.push(delta);
     if (reason) {
       return reason;
     }
-    if (headerRunDetector.push(delta)) {
+    if (loopGuardLevel === 'semantic' && headerRunDetector.push(delta)) {
       return `${GEMINI_HEADER_RUNAWAY_THRESHOLD} consecutive reasoning-summary headers without tool use`;
     }
     return null;
@@ -333,7 +344,7 @@ export async function* adaptChatStream(
         const rawText = readDeltaText(part);
         const text = rawText ? transformText(rawText) : '';
         // info 正文死循环检测：命中即停流并产出可重试错误（命中增量不再转发，与思考环同一链路）
-        if (rawText && textLoopArmed) {
+        if (loopGuardEnabled && rawText && textLoopArmed) {
           const loopReason = textLoopDetector.push(rawText);
           if (loopReason) {
             yield emitThinkingLoopEvent(loopReason);
@@ -350,7 +361,9 @@ export async function* adaptChatStream(
 
       // info 新思考块开始：重置标题 runaway 计数（按思考块独立判定）；脱敏思考块同时捕获密文
       if (part.type === 'reasoning-start') {
-        headerRunDetector.reset();
+        if (loopGuardLevel === 'semantic') {
+          headerRunDetector.reset();
+        }
         const redactedData = readReasoningRedactedData(part);
         if (redactedData) {
           yield { type: 'think', content: '', redactedData };
@@ -526,6 +539,13 @@ export async function* adaptChatStream(
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
         // info 上游原始错误详情（与日志同源），供事件透传到界面展开
         const detail = err instanceof AiRuntimeError ? err.detail : undefined;
+        // info 流内错误帧的结构化字段：供下游重试门重建统一分类（RPC details / x-should-retry）
+        const providerErrorCode =
+          typeof errRecord?.errorCode === 'string' ? errRecord.errorCode : undefined;
+        const errorStatus =
+          typeof errRecord?.errorStatus === 'string' ? errRecord.errorStatus : undefined;
+        const rpcDetails = Array.isArray(errRecord?.rpcDetails) ? errRecord.rpcDetails : undefined;
+        const headers = errRecord?.headers instanceof Headers ? errRecord.headers : undefined;
         yield {
           type: 'error',
           message: msg,
@@ -534,12 +554,16 @@ export async function* adaptChatStream(
           retryable,
           retryAfterMs,
           detail,
+          ...(providerErrorCode ? { errorCode: providerErrorCode } : {}),
+          ...(errorStatus ? { errorStatus } : {}),
+          ...(rpcDetails ? { rpcDetails } : {}),
+          ...(headers ? { headers } : {}),
         };
         return;
       }
     }
     // info 流正常收尾：武装中的正文检测器做收尾扫描（尾段可能补全重复簇，不漏判）
-    if (textLoopArmed) {
+    if (loopGuardEnabled && textLoopArmed) {
       const tailReason = textLoopDetector.flush();
       if (tailReason) {
         yield emitThinkingLoopEvent(tailReason);

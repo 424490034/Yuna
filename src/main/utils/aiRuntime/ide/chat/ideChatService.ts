@@ -88,6 +88,11 @@ import {
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
+import {
+  buildRpcEnvelopeText,
+  rebuildErrorFromStreamEvent,
+} from '../../core/inBandStreamErrorCore';
+import { classifyUsageLimitKind } from '../../core/usageLimitKindCore';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { readIdeDiscoveredModelMetadata } from './ideDiscoveredModelMetadata';
@@ -647,6 +652,8 @@ import {
 import { buildTranscriptResumeContext } from './transcriptResumeCore';
 // info 用量上限类错误细分（回退触发策略 usage-limit 判据）
 import { isUsageLimitOutcome } from '../../core/llmErrorClassifyCore';
+// info 思考环护栏按模型分档（Claude 关闭、DeepSeek/Gemini/Grok 语义档）
+import { resolveThinkingLoopGuardLevel } from '../../core/thinkingLoopGuardLevelCore';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
 import {
   describeMediaLimitDeadEndMessage,
@@ -1556,6 +1563,10 @@ function formatIdeStreamErrorMessage(evt: {
   message: string;
   code?: string;
   statusCode?: number;
+  errorCode?: string;
+  errorStatus?: string;
+  rpcDetails?: unknown[];
+  headers?: Headers;
 }): string {
   if (
     evt.code &&
@@ -1563,10 +1574,8 @@ function formatIdeStreamErrorMessage(evt: {
   ) {
     return evt.message;
   }
-  return describeStreamError({
-    message: evt.message,
-    statusCode: evt.statusCode,
-  }).message;
+  // info 重建时保留 RPC details 与响应头，避免二次分类只看裸消息/状态码
+  return describeStreamError(rebuildErrorFromStreamEvent(evt)).message;
 }
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
@@ -18013,7 +18022,16 @@ async function tryInlineTurnAutoRetry(params: {
   /** 未配对工具调用（视为可见产出，绝不重放） */
   openToolCalls: readonly SalvageOpenToolCall[];
   /** 流错误事件（message/code/statusCode/retryable 与适配器同源） */
-  evt: { message: string; code?: string; statusCode?: number; retryable?: boolean };
+  evt: {
+    message: string;
+    code?: string;
+    statusCode?: number;
+    retryable?: boolean;
+    errorCode?: string;
+    errorStatus?: string;
+    rpcDetails?: unknown[];
+    headers?: Headers;
+  };
   /** 本轮完整选项（重跑透传；autoRetryAttempt 驱动预算计数） */
   options: IdeChatTurnOptions;
   /** 是否携带流序号（中止收尾 done 事件透传） */
@@ -18026,18 +18044,20 @@ async function tryInlineTurnAutoRetry(params: {
   const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce, onSettled } =
     params;
   const autoRetryAttempt = options.autoRetryAttempt ?? 0;
-  // info 错误分类：适配器已带 retryable（AiRuntimeError 透传）直接采用，否则按消息二次分类
+  // info 重建错误对象：RPC details/响应头随事件保留，统一分类才能看到结构化信号
+  const retryError = rebuildErrorFromStreamEvent(evt);
+  // info 错误分类：适配器已带 retryable（AiRuntimeError 透传）直接采用，否则按统一分类二次裁决
   const classified =
     evt.retryable !== undefined
       ? { retryable: evt.retryable, statusCode: evt.statusCode }
-      : describeStreamError({
-          message: evt.message,
-          ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
-        });
-  const usageLimitFailure = isUsageLimitOutcome(
-    classified.statusCode ?? evt.statusCode,
-    `${evt.code ?? ''} ${evt.message}`,
-  );
+      : describeStreamError(retryError);
+  // info 额度复核与分类同源：账单专属文案与 RPC details 都参与，避免计费墙被自动重试
+  const rpcEnvelope = buildRpcEnvelopeText(retryError);
+  const usageLimitFailure =
+    classifyUsageLimitKind(
+      classified.statusCode ?? evt.statusCode,
+      rpcEnvelope ? `${evt.message}\n${rpcEnvelope}` : `${evt.code ?? ''} ${evt.message}`,
+    ) !== undefined;
   if (
     !shouldAutoRetryTurn({
       aborted: controller.signal.aborted,
@@ -21056,6 +21076,11 @@ export async function runIdeChatTurn(
           ? streamTimeoutConfig.idleMs
           : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        // info 思考环护栏按模型档位运行，避免 Claude/摘要态正常推理被误杀
+        loopGuardLevel: resolveThinkingLoopGuardLevel({
+          providerKey: resolution.config.providerKey,
+          modelId: resolution.config.modelId,
+        }),
         // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（内层空闲截止由适配器自续）
         onKeepalive: () => timeoutManager.onChunk(),
       },
