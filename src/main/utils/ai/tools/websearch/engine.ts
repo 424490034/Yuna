@@ -8,7 +8,7 @@ import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './pr
 import { ProviderSearchError, wrapProviderFailure } from './providers/types';
 import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider, PROVIDER_IDS } from './providers/registry';
 import { HACKER_NEWS_PROVIDER_ID, isHackerNewsScopedSites } from './providers/hackernewsQuery';
-import { filterExcludedDomains } from './domains';
+import { filterScopedResults } from './domains';
 
 // 默认硬超时（毫秒）
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -173,8 +173,12 @@ export async function runEngineSearch(input: {
     }
     try {
       const request = buildRequest(baseRequest, provider, input.config);
-      // 域名过滤在源结果之后统一执行（含子域）
-      const results = filterExcludedDomains(await provider.search(request), input.config.excludeDomains);
+      // 站点包含/排除与全局域名过滤在源结果之后统一执行（含子域）
+      const results = filterScopedResults(await provider.search(request), {
+        sites: context.parsed.sites,
+        excludedSites: context.parsed.excludedSites,
+        excludeDomains: input.config.excludeDomains,
+      });
       // 空结果视为该源失败，继续降级
       if (results.length === 0) {
         failures.push({ providerId: id, message: '无结果' });
@@ -187,6 +191,10 @@ export async function runEngineSearch(input: {
       // 用户主动取消：不再降级，直接终止
       if (input.signal?.aborted) {
         break;
+      }
+      // 致命错误（如参数非法）：直接抛出可读错误，不再降级换源
+      if (providerError.kind === 'fatal') {
+        throw providerError;
       }
     }
   }

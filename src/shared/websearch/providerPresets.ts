@@ -14,6 +14,8 @@ export interface WebSearchProviderPreset {
   type: 'search' | 'fetch';
   // info 是否必须配置 API Key
   requiresKey: boolean;
+  // info 是否允许选择性配置 API Key（无 Key 时走公共端点）
+  keyOptional?: boolean;
   // info 默认接口地址
   defaultBaseUrl: string;
   // info 一句话用途说明
@@ -133,10 +135,10 @@ export const WEB_SEARCH_PROVIDER_PRESETS: readonly WebSearchProviderPreset[] = [
     group: 'global', supportsBaseUrl: false, keyPlaceholder: 'API Key',
   },
   {
-    id: 'keenable', name: 'Keenable', type: 'search', requiresKey: true,
+    id: 'keenable', name: 'Keenable', type: 'search', requiresKey: false, keyOptional: true,
     defaultBaseUrl: 'https://api.keenable.ai',
-    description: 'Keenable 搜索 API，未配 Key 时可显式走公共端点', docsUrl: 'https://docs.keenable.ai/api-reference/search',
-    group: 'global', supportsBaseUrl: false, keyPlaceholder: 'API Key',
+    description: 'Keenable 搜索 API，未配 Key 时走公共端点，配置 Key 可提升额度', docsUrl: 'https://docs.keenable.ai/api-reference/search',
+    group: 'global', supportsBaseUrl: false, keyPlaceholder: '可选 API Key',
   },
   {
     id: 'ollama', name: 'Ollama', type: 'search', requiresKey: false,

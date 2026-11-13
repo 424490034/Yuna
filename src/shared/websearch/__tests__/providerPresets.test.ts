@@ -39,13 +39,20 @@ describe('WEB_SEARCH_PROVIDER_PRESETS 元数据完整性', () => {
     }
   });
 
-  // info 无 Key 源使用统一提示
+  // info 无 Key 源使用统一提示（可选 Key 源单独提示）
   it('无 Key 源的 Key 提示为无需 Key', () => {
-    const free = WEB_SEARCH_PROVIDER_PRESETS.filter((preset) => !preset.requiresKey);
+    const free = WEB_SEARCH_PROVIDER_PRESETS.filter((preset) => !preset.requiresKey && !preset.keyOptional);
     expect(free.length).toBeGreaterThan(0);
     for (const preset of free) {
       expect(preset.keyPlaceholder).toBe('无需 Key');
     }
+  });
+
+  // info Keenable 可无 Key 使用公共端点，也可选择性配置 Key
+  it('Keenable 声明可选 Key 语义', () => {
+    const keenable = WEB_SEARCH_PROVIDER_PRESET_MAP.keenable;
+    expect(keenable.requiresKey).toBe(false);
+    expect(keenable.keyOptional).toBe(true);
   });
 
   // info 分组集合与索引保持一致
