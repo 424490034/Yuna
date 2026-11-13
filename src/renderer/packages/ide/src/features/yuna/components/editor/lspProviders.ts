@@ -283,6 +283,8 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 				if (!target) {
 					return null;
 				}
+				// info 编辑器显式请求某类操作（如 Source Action 菜单）时透传 kind 过滤
+				const only = context.only;
 				const resp = await invokeGenericLsp({
 					op: 'codeAction',
 					relPath: target.rel,
@@ -291,6 +293,7 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 					endLine: range.endLineNumber,
 					endCharacter: range.endColumn,
 					rootKey: target.rootKey,
+					...(only ? { only: [only] } : {}),
 				});
 				const list = Array.isArray(resp?.actions) ? (resp.actions as CodeActionDto[]) : [];
 				// info 仅保留可执行载体（编辑或命令）；诊断上下文直接透传编辑器 markers

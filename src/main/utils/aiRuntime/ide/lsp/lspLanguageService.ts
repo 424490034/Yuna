@@ -21,6 +21,7 @@ import {
 } from 'vscode-languageserver-protocol';
 import type { Diagnostic, PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { requestCodeActions } from './lspCodeActions';
 import { resolveFormattingOptions } from './lspFormatOptions';
 import { LspSessionManager } from './lspSessionManager';
 import type { LspSessionStarter } from './lspSessionManager';
@@ -57,6 +58,8 @@ export interface LspQueryInput {
 	endLine?: number;
 	/** 选中区间结束列（1 起始；codeAction 使用） */
 	endCharacter?: number;
+	/** 代码操作 kind 过滤（如 source / source.organizeImports） */
+	only?: string[];
 	/** 文档全文（格式化缩进探测使用） */
 	content?: string;
 }
@@ -187,18 +190,21 @@ export class LspLanguageService {
 					newName: input.newName ?? '',
 				});
 			case 'codeAction':
-				// info 代码操作：按选中区间请求；诊断上下文由服务器自行补齐
-				return manager.requestForDocument(uri, CodeActionRequest.type, {
-					textDocument: { uri },
-					range: {
-						start: position,
-						end: {
-							line: Math.max(0, (input.endLine ?? input.line) - 1),
-							character: Math.max(0, (input.endCharacter ?? input.character) - 1),
+				// info 代码操作：默认补取 source 类（整理导入等），显式 kind 时按其过滤
+				return requestCodeActions(
+					(params) => manager.requestForDocument(uri, CodeActionRequest.type, params),
+					{
+						uri,
+						range: {
+							start: position,
+							end: {
+								line: Math.max(0, (input.endLine ?? input.line) - 1),
+								character: Math.max(0, (input.endCharacter ?? input.character) - 1),
+							},
 						},
-					},
-					context: { diagnostics: [] },
-				});
+						...(input.only ? { only: input.only } : {}),
+					}
+				);
 			case 'formatting':
 				// info 缩进参数按 .editorconfig 与文件既有缩进推导，未命中时回落两空格
 				return manager.requestForDocument(uri, DocumentFormattingRequest.type, {

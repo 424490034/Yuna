@@ -158,6 +158,18 @@ describe('runGenericLspAction 查询换算', () => {
 		]);
 	});
 
+	it('codeAction 透传 only 过滤数组', async () => {
+		const service = new FakeService();
+		await run({ op: 'codeAction', relPath: 'a.py', only: ['source'] }, service);
+		expect(service.queries[0]).toMatchObject({ kind: 'codeAction', only: ['source'] });
+	});
+
+	it('codeAction 非法 only 时忽略过滤', async () => {
+		const service = new FakeService();
+		await run({ op: 'codeAction', relPath: 'a.py', only: 'source' }, service);
+		expect(service.queries[0]!.only).toBeUndefined();
+	});
+
 	it('非法行号列号回落为 1', async () => {
 		const service = new FakeService();
 		await run({ op: 'hover', relPath: 'a.py', line: 0, character: 'abc' }, service);
