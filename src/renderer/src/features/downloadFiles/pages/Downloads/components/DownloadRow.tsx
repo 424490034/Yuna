@@ -1,0 +1,378 @@
+import React, { useCallback } from 'react';
+import styled from 'styled-components';
+import {
+  FileDown,
+  Globe,
+  Magnet,
+  Package,
+  Server,
+  type LucideIcon,
+} from 'lucide-react';
+import type { MenuProps } from 'antd';
+import { DownloaderDropdown } from '../../../components/ui/Menu';
+import { DownloaderCheckbox } from '../../../components/ui/Form';
+import {
+  DownloaderProgress,
+  StatusPill,
+} from '../../../components/ui/Feedback';
+import { DownloaderTheme } from '../../../styles/tokens';
+import type { DownloadColumn, DownloadTaskView } from '../types';
+import {
+  buildGridTemplate,
+  formatBytes,
+  formatSpeed,
+  formatTaskTime,
+  getEtaText,
+  getProgress,
+} from '../utils';
+
+/** 任务类型图标 */
+const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
+  http: Globe,
+  ftp: Server,
+  bt: FileDown,
+  magnet: Magnet,
+  metalink: Package,
+};
+
+/** 行操作 */
+export type DownloadRowAction =
+  | 'pause'
+  | 'resume'
+  | 'retry'
+  | 'remove'
+  | 'open-folder'
+  | 'copy-link'
+  | 'copy-path'
+  | 'copy-error'
+  | 'details'
+  | 'remove-files'
+  | 'move-top'
+  | 'move-up'
+  | 'move-down'
+  | 'move-bottom'
+  | 'redownload'
+  | 'reseed'
+  | 'stop-seeding'
+  | 'bt-move'
+  | 'bt-locate'
+  | 'bt-recheck';
+
+/** 行属性 */
+export interface DownloadRowProps {
+  /** 任务 */
+  task: DownloadTaskView;
+  /** 可见列 */
+  columns: DownloadColumn[];
+  /** 是否选中 */
+  selected: boolean;
+  /** 是否焦点 */
+  focused: boolean;
+  /** 是否处理中 */
+  pending: boolean;
+  /** 行点击 */
+  onClick: (event: React.MouseEvent) => void;
+  /** 复选框切换 */
+  onToggle: () => void;
+  /** 行操作 */
+  onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+}
+
+/** 行根元素 */
+const Row = styled.div<{
+  $template: string;
+  $selected: boolean;
+  $focused: boolean;
+  $pending: boolean;
+}>`
+  display: grid;
+  grid-template-columns: ${(props) => props.$template};
+  align-items: center;
+  height: 36px;
+  padding: 0 4px;
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-foreground);
+  cursor: default;
+  user-select: none;
+  outline: none;
+  opacity: ${(props) => (props.$pending ? 0.6 : 1)};
+  pointer-events: ${(props) => (props.$pending ? 'none' : 'auto')};
+  background: ${(props) =>
+    props.$selected ? 'var(--dl-selection)' : 'transparent'};
+  box-shadow: ${(props) =>
+    props.$focused ? 'inset 0 0 0 1px var(--dl-focus-ring)' : 'none'};
+
+  &:nth-child(even) {
+    background: ${(props) =>
+      props.$selected
+        ? 'var(--dl-selection)'
+        : 'color-mix(in srgb, var(--dl-muted) 35%, transparent)'};
+  }
+`;
+
+/** 单元格 */
+const Cell = styled.div<{ $numeric?: boolean; $center?: boolean }>`
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-align: ${(props) =>
+    props.$center ? 'center' : props.$numeric ? 'right' : 'left'};
+  white-space: nowrap;
+`;
+
+/** 名称单元格 */
+const NameCell = styled(Cell)`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+`;
+
+/** 类型图标 */
+const TypeIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--dl-muted-foreground);
+
+  & > svg {
+    width: 14px;
+    height: 14px;
+  }
+`;
+
+/** 名称文本 */
+const NameText = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 进度单元格 */
+const ProgressCell = styled(Cell)`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+`;
+
+/** 进度文本 */
+const ProgressText = styled.span`
+  min-width: 40px;
+  text-align: right;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 复选框单元格 */
+const CheckCell = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`;
+
+/**
+ * 生成行菜单
+ * @param task 任务
+ * @returns 菜单项
+ */
+export const buildMenuItems = (
+  task: DownloadTaskView,
+): MenuProps['items'] => {
+  const items: MenuProps['items'] = [];
+
+  if (task.status === 'active') {
+    items.push({ key: 'pause', label: '暂停' });
+  }
+  if (task.status === 'paused' || task.status === 'waiting') {
+    items.push({ key: 'resume', label: '继续' });
+  }
+  if (task.status === 'error') {
+    items.push({ key: 'retry', label: '重试' });
+  }
+  if (task.status === 'complete' && task.isBitTorrent) {
+    items.push({ key: 'reseed', label: '重新做种' });
+  }
+  if (task.status === 'complete') {
+    items.push({ key: 'redownload', label: '重新下载' });
+  }
+  if (task.isSeeding) {
+    items.push({ key: 'stop-seeding', label: '停止做种' });
+  }
+  if (task.status === 'waiting' || task.status === 'paused') {
+    items.push(
+      { key: 'move-top', label: '移到队首' },
+      { key: 'move-up', label: '上移一位' },
+      { key: 'move-down', label: '下移一位' },
+      { key: 'move-bottom', label: '移到队尾' },
+      { type: 'divider' },
+    );
+  }
+  if (task.canManageStorage) {
+    const lastItem = items[items.length - 1];
+    const lastIsDivider =
+      lastItem !== undefined &&
+      lastItem !== null &&
+      typeof lastItem === 'object' &&
+      'type' in lastItem &&
+      lastItem.type === 'divider';
+    if (items.length > 0 && !lastIsDivider) {
+      items.push({ type: 'divider' });
+    }
+    items.push(
+      { key: 'bt-move', label: '移动存储位置' },
+      { key: 'bt-locate', label: '定位文件' },
+      { key: 'bt-recheck', label: '重新校验' },
+      { type: 'divider' },
+    );
+  }
+  items.push(
+    { key: 'open-folder', label: '打开文件夹' },
+    { key: 'copy-link', label: '复制链接' },
+    { key: 'copy-path', label: '复制文件路径' },
+    ...(task.errorMessage
+      ? [{ key: 'copy-error', label: '复制错误信息' }]
+      : []),
+    { key: 'details', label: '查看详情' },
+    { type: 'divider' },
+    { key: 'remove', label: '移除任务', danger: true },
+    { key: 'remove-files', label: '移除并删除文件', danger: true },
+  );
+
+  return items;
+};
+
+/**
+ * 下载任务行
+ * @param props 行属性
+ * @returns 行元素
+ */
+export const DownloadRow: React.FC<DownloadRowProps> = ({
+  task,
+  columns,
+  selected,
+  focused,
+  pending,
+  onClick,
+  onToggle,
+  onAction,
+}: DownloadRowProps) => {
+  const TypeIconComponent = TYPE_ICONS[task.type];
+  const progress = getProgress(task);
+
+  // 菜单点击
+  const handleMenuSelect = useCallback(
+    (key: string) => {
+      onAction(key as DownloadRowAction, task);
+    },
+    [onAction, task],
+  );
+
+  // 复选框点击
+  const handleToggle = useCallback(
+    (event: React.MouseEvent) => {
+      event.stopPropagation();
+      onToggle();
+    },
+    [onToggle],
+  );
+
+  return (
+    <DownloaderDropdown
+      triggerType="contextMenu"
+      trigger={
+        <Row
+          $template={buildGridTemplate(columns)}
+          $selected={selected}
+          $focused={focused}
+          $pending={pending}
+          onClick={onClick}
+          data-pending={pending}
+        >
+          <CheckCell onClick={handleToggle}>
+            <DownloaderCheckbox
+              checked={selected}
+              ariaLabel={`选择任务 ${task.name}`}
+              onChange={() => undefined}
+            />
+          </CheckCell>
+          {columns.map((column) => {
+            switch (column.id) {
+              case 'name':
+                return (
+                  <NameCell key={column.id}>
+                    <TypeIcon>
+                      <TypeIconComponent />
+                    </TypeIcon>
+                    <NameText title={task.name}>{task.name}</NameText>
+                  </NameCell>
+                );
+              case 'size':
+                return (
+                  <Cell key={column.id} $numeric>
+                    {formatBytes(task.totalBytes)}
+                  </Cell>
+                );
+              case 'progress':
+                return (
+                  <ProgressCell key={column.id}>
+                    <DownloaderProgress percent={progress} tone={task.tone} />
+                    <ProgressText>{Math.round(progress)}%</ProgressText>
+                  </ProgressCell>
+                );
+              case 'status':
+                return (
+                  <Cell key={column.id}>
+                    <StatusPill $tone={task.tone} $compact>
+                      {task.statusText}
+                    </StatusPill>
+                  </Cell>
+                );
+              case 'down':
+                return (
+                  <Cell key={column.id} $numeric>
+                    {formatSpeed(task.downloadSpeed)}
+                  </Cell>
+                );
+              case 'up':
+                return (
+                  <Cell key={column.id} $numeric>
+                    {formatSpeed(task.uploadSpeed)}
+                  </Cell>
+                );
+              case 'eta':
+                return (
+                  <Cell key={column.id} $numeric>
+                    {getEtaText(task)}
+                  </Cell>
+                );
+              case 'connections':
+                return (
+                  <Cell key={column.id} $numeric>
+                    {task.connections}
+                  </Cell>
+                );
+              case 'createdAt':
+                return (
+                  <Cell key={column.id}>{formatTaskTime(task.createdAt)}</Cell>
+                );
+              case 'finishedAt':
+                return (
+                  <Cell key={column.id}>{formatTaskTime(task.finishedAt)}</Cell>
+                );
+              default:
+                return <Cell key={column.id} />;
+            }
+          })}
+        </Row>
+      }
+      items={buildMenuItems(task)}
+      onSelect={handleMenuSelect}
+      align="start"
+    />
+  );
+};

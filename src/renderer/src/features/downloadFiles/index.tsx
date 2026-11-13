@@ -1,52 +1,79 @@
 import React from 'react';
-import { AllReducers } from '../../reducers';
 import { useSelector } from 'react-redux';
 import styled from 'styled-components';
-import { DownloadFilesTabConfigProvider } from './providers/useDownloadFilesTabConfig';
-import { Content } from './layout/Content';
-import { DownloadFilesColor } from './styles/DownloadFilesColor';
+import { AllReducers } from '../../reducers';
 import MoveSize from '../../components/MoveSize';
-import { Sidebar } from './components/Sidebar';
-import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
 import { TotpVerifyGate } from '../../components/TotpVerify/TotpVerifyGate';
+import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
+import { DownloadCenterNavProvider } from './providers/useDownloadCenterNav';
+import { DownloaderGlobalStyle } from './styles/tokens';
+import { Sidebar } from './components/Sidebar';
+import { Content } from './layout/Content';
+import { AddTaskDialog } from './components/AddTaskDialog';
 
+/**
+ * 下载中心窗口页面
+ * 仅负责窗口外壳、全局样式与导航上下文组装
+ */
 export const DownloadFilesPage = () => {
+  // 下载窗口状态
   const wnapp = useSelector((state: AllReducers) => state.apps.downloadFlat);
-
-  const containerId = wnapp.icon + 'App';
+  // 窗口容器标识
+  const containerId = `${wnapp.icon}App`;
 
   return (
     <Wrapper
-      className="msfiles floatTab dpShad relative"
+      className="msfiles floatTab dpShad relative download-center-root"
       data-size={wnapp.size}
       data-max={wnapp.max}
+      data-hide={wnapp.hide}
+      id={containerId}
       style={{
-        ...(wnapp.size == 'cstm' ? wnapp.dim : null),
+        ...(wnapp.size === 'cstm' ? wnapp.dim : null),
         borderRadius: wnapp.size === 'full' ? 0 : 12,
         zIndex: wnapp.z,
       }}
-      data-hide={wnapp.hide}
-      id={containerId}
     >
       {!wnapp.hide && (
-        <TotpVerifyGate>
-          <DownloadFilesTabConfigProvider>
+        <>
+          <MoveSize app={wnapp.action as string} />
+          <TotpVerifyGate>
             <WindowWrapperConfigProvider id={containerId}>
-              <>
-                <Sidebar app={wnapp.action} size={wnapp.size} invert />
-                <MoveSize app={wnapp.action} />
-                <Content action={wnapp.action as string} />
-              </>
+              <DownloadCenterNavProvider>
+                <DownloaderGlobalStyle />
+                <WindowBody className="download-center-root">
+                  <Sidebar app={wnapp.action as string} size={wnapp.size} />
+                  <Content action={wnapp.action as string} />
+                  <AddTaskDialog />
+                </WindowBody>
+              </DownloadCenterNavProvider>
             </WindowWrapperConfigProvider>
-          </DownloadFilesTabConfigProvider>
-        </TotpVerifyGate>
+          </TotpVerifyGate>
+        </>
       )}
     </Wrapper>
   );
 };
 
+/** 窗口根元素 */
 const Wrapper = styled.div`
-  background: ${DownloadFilesColor.MainBackground};
   display: flex;
   flex-direction: row;
+  background: var(--dl-background);
+  overflow: hidden;
+`;
+
+/** 窗口内容根元素 */
+const WindowBody = styled.div`
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dl-background);
+  color: var(--dl-foreground);
+  font-family: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'Microsoft YaHei UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
 `;

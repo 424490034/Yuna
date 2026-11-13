@@ -100,6 +100,20 @@ describe('listDiskSkillsCompat', () => {
     expect(skills.map((s) => s.slug)).toEqual(['good']);
   });
 
+  it('无 description 时取正文首个非标题段落，并清洗标题行', async () => {
+    const ws = await makeTmpWorkspace();
+    const dir = path.join(ws, '.claude', 'skills', 'heading-skill');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'SKILL.md'),
+      '---\nname: heading-skill\n---\n\n# 标题\n\n## 触发条件\n\n使用 LSP 工具。\n\n第二段描述。',
+      'utf8',
+    );
+
+    const skills = await listDiskSkillsCompat(ws, 'project');
+    expect(skills[0]?.description).toBe('使用 LSP 工具。');
+  });
+
   it('无 compat 目录时返回空', async () => {
     const ws = await makeTmpWorkspace();
     const skills = await listDiskSkillsCompat(ws, 'project');

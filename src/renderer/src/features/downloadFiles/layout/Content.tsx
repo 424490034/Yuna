@@ -1,85 +1,107 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useResizeDetector } from 'react-resize-detector';
-import { useDownloadFilesTabConfigContext } from '../providers/useDownloadFilesTabConfig';
-import { WinContentWrapper } from '../../../components/winContentWrapper';
 import styled from 'styled-components';
+import { WinContentWrapper } from '../../../components/winContentWrapper';
 import { WindowWrapperConfigProvider } from '../../../providers/windowWrapperConfig';
-import { SwitchTransition } from '../../../components/SwitchTransition';
-import { DownloadFilesTabPages } from '../pages';
-import { ContentBackground } from '../../shareFolder/layout/ContentBackground';
+import { useDownloadCenterNav } from '../providers/useDownloadCenterNav';
+import { PageErrorBoundary } from '../components/Shell/PageErrorBoundary';
+import { DashboardPage } from '../pages/Dashboard';
+import { DownloadsPage } from '../pages/Downloads';
+import { TrackersPage } from '../pages/Trackers';
+import { SettingsPage } from '../pages/Settings';
+import { NotificationsPage } from '../pages/Notifications';
 
-const WrapperID = 'download-file-wrapper';
+/** 内容区容器标识 */
+const WrapperID = 'download-center-content';
 
-type ContentProps = {
+/** 内容区属性 */
+interface ContentProps {
+  /** 窗口动作 */
   action: string;
-};
+}
 
-export const Content = ({ action }: ContentProps) => {
+/**
+ * 下载中心内容区
+ * 根据导航键渲染对应页面
+ * @param props 内容区属性
+ * @returns 内容区元素
+ */
+export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
   const { width, height, ref } = useResizeDetector();
+  const { navKey } = useDownloadCenterNav();
+  // 已访问页面，切换时保留状态
+  const [visited, setVisited] = useState<Set<string>>(
+    () => new Set(['downloads']),
+  );
 
-  const { downloadFilesTabKey } = useDownloadFilesTabConfigContext();
+  // 记录已访问页面
+  useEffect(() => {
+    setVisited((prev) => {
+      if (prev.has(navKey)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(navKey);
+      return next;
+    });
+  }, [navKey]);
 
-  const Comp = useMemo(() => {
-    return DownloadFilesTabPages[downloadFilesTabKey];
-  }, [downloadFilesTabKey]);
+  // 页面定义
+  const pages: Array<{ key: string; node: React.ReactNode }> = [
+    { key: 'dashboard', node: <DashboardPage /> },
+    { key: 'downloads', node: <DownloadsPage /> },
+    { key: 'trackers', node: <TrackersPage /> },
+    { key: 'settings', node: <SettingsPage /> },
+    { key: 'notifications', node: <NotificationsPage /> },
+  ];
 
   return (
     <Container>
-      <ContentBackground />
-      <ContentArea>
-        <Wrapper
-          action={action}
-          customRef={ref}
-          id={WrapperID}
-          className="windowScreen wnstore"
-          style={{
-            background: 'rgba(0,0,0,0)',
-          }}
-        >
-          <WindowWrapperConfigProvider
-            id={WrapperID}
-            width={width}
-            height={height}
-          >
-            <SwitchTransition statusKey={downloadFilesTabKey} timeout={200}>
-              <BodyWrapper id="image-and-content-wrapper">
-                <Comp />
-              </BodyWrapper>
-            </SwitchTransition>
-          </WindowWrapperConfigProvider>
-        </Wrapper>
-      </ContentArea>
+      <Wrapper
+        action={action}
+        customRef={ref}
+        id={WrapperID}
+        className="windowScreen wnstore"
+      >
+        <WindowWrapperConfigProvider id={WrapperID} width={width} height={height}>
+          {pages.map((item) => (
+            <Pane key={item.key} $visible={navKey === item.key}>
+              <PageErrorBoundary>
+                {visited.has(item.key) ? item.node : null}
+              </PageErrorBoundary>
+            </Pane>
+          ))}
+        </WindowWrapperConfigProvider>
+      </Wrapper>
     </Container>
   );
 };
 
-const Wrapper = styled(WinContentWrapper)`
-  position: relative;
-`;
-
-const BodyWrapper = styled.div`
+/** 页面容器，隐藏但保留状态 */
+const Pane = styled.div<{ $visible: boolean }>`
+  display: ${(props) => (props.$visible ? 'flex' : 'none')};
+  flex: 1;
   width: 100%;
-  height: 100%;
-  background: linear-gradient(160deg, #ffffff 70%, #e3f2fd 100%);
-  background-attachment: fixed; /* 保持渐变稳定不滚动 */
+  min-width: 0;
+  min-height: 0;
 `;
 
+/** 内容区根元素 */
 const Container = styled.div`
   display: flex;
-  width: 100%;
-  height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
-    Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-  border-radius: 8px;
+  background: var(--dl-background);
 `;
 
-const ContentArea = styled.div`
-  flex-grow: 1;
-  background-color: white;
-  display: flex;
-  flex-direction: column;
+/** 内容区滚动容器 */
+const Wrapper = styled(WinContentWrapper)`
   position: relative;
-  z-index: 50;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
 `;

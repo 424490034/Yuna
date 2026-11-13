@@ -55,6 +55,11 @@ for (let i = 0; i < allApps.length; i++) {
   defState[allApps[i].icon].max = null;
   defState[allApps[i].icon].z = 0;
 
+  if (allApps[i].icon === 'downloadFlat' && allApps[i].dim) {
+    defState[allApps[i].icon].size = 'cstm';
+    defState[allApps[i].icon].dim = allApps[i].dim;
+  }
+
   if (allApps[i].icon == dev) {
     defState[allApps[i].icon].size = 'mini';
     defState[allApps[i].icon].hide = false;
@@ -235,7 +240,7 @@ const appReducer = (state = defState, action: any) => {
           obj3.max = true;
           if (obj3.z != tmpState.hz) tmpState.hz += 1;
           obj3.z = tmpState.hz;
-          obj3.dim = action.dim;
+          obj3.dim = action.dim ?? obj3.dim;
           if (action.params) {
             obj3.params = action.params;
           }

@@ -27,14 +27,20 @@ export const useGetGlobalOptions = (manual = false) =>
   );
 
 // 更改全局选项
-export const useChangeGlobalOptions = (initConfig: ChangeGlobalOptionsRequest) =>
-  useRequest<string, ChangeGlobalOptionsRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeGlobalOptions,
-    method: 'post',
-    data: initConfig,
-  },{
-    manual: true
-  });
+export const useChangeGlobalOptions = (
+  initConfig: ChangeGlobalOptionsRequest,
+  manual = false,
+) =>
+  useRequest<string, ChangeGlobalOptionsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeGlobalOptions,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual,
+    },
+  );
 
 // 获取全局统计
 export const useGetGlobalStats = () =>
