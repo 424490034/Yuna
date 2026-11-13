@@ -26,6 +26,15 @@ import {
 import { CHROME_UA } from '../configs/ua';
 import { separateConfig } from '../utils';
 import { reduceTrackerString } from '../utils/tracker';
+import {
+  Aria2SettingsService,
+  DEFAULT_GEOIP_SETTINGS,
+  DEFAULT_NAT_SETTINGS,
+  CURRENT_ARIA2_SETTINGS_VERSION,
+  type Aria2SettingsMeta,
+  type GeoIpSettings,
+  type NatSettings,
+} from '../settings';
 
 /**
  * 生成RPC访问密钥
@@ -209,6 +218,12 @@ export type UserConfig = {
   'update-channel': string;
   /** 窗口状态信息 */
   'window-state': Record<string, unknown>;
+  /** 设置域版本元数据 */
+  settings: Aria2SettingsMeta;
+  /** NAT 设置域 */
+  nat: NatSettings;
+  /** GeoIP 设置域 */
+  geoip: GeoIpSettings;
 };
 
 /**
@@ -355,6 +370,9 @@ export default class ConfigManager {
       'tray-speedometer': is.macOS(), // 托盘速度计(macOS默认开启)
       'update-channel': 'latest', // 最新更新通道
       'window-state': {}, // 窗口状态信息
+      settings: { version: CURRENT_ARIA2_SETTINGS_VERSION }, // 设置域版本
+      nat: { ...DEFAULT_NAT_SETTINGS, stunServers: [...DEFAULT_NAT_SETTINGS.stunServers] }, // NAT 设置域
+      geoip: { ...DEFAULT_GEOIP_SETTINGS }, // GeoIP 设置域
       /* eslint-enable quote-props */
     };
     this.userConfigDefaults = defaults;
@@ -488,6 +506,13 @@ export default class ConfigManager {
     if (!Number.isFinite(scheduleUp) || scheduleUp < 0) {
       this.setUserConfig('speed-schedule-upload-limit', 0);
     }
+
+    // 迁移设置域并同步旧版扁平键，确保历史配置平滑升级
+    new Aria2SettingsService({
+      getUserConfig: (key, defaultValue) =>
+        this.getUserConfig(key, defaultValue),
+      setUserConfig: (key, value) => this.setUserConfig(key, value),
+    }).ensureMigrated();
   }
 
   /**

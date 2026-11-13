@@ -37,7 +37,10 @@ const userKeys = [
   'task-notification', // 任务通知
   'theme', // 主题设置
   'tracker-source', // Tracker源
-  'tray-speedometer' // 托盘速度计
+  'tray-speedometer', // 托盘速度计
+  'nat', // NAT 设置域
+  'geoip', // GeoIP 设置域
+  'settings' // 设置域版本
 ]
 
 /**

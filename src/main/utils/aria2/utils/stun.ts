@@ -32,6 +32,24 @@ export interface StunProbeResult extends StunAddress {
   elapsedMs: number;
 }
 
+/** STUN 服务失败明细 */
+export interface StunProbeFailure {
+  /** 服务地址 */
+  server: string;
+  /** 失败原因 */
+  error: string;
+}
+
+/** 多服务 STUN 探测结果 */
+export interface StunProbeCollection {
+  /** 成功样本 */
+  samples: StunProbeResult[];
+  /** 失败明细 */
+  failures: StunProbeFailure[];
+  /** 总耗时（毫秒） */
+  elapsedMs: number;
+}
+
 /**
  * 解析 STUN 地址属性
  * @param value 属性值
@@ -230,4 +248,45 @@ export const getExternalAddress = async (
   };
 
   return tryServer(0);
+};
+
+/**
+ * 并发请求多个 STUN 服务
+ * 用于 NAT 类型分类：多个服务返回相同映射可提高锥形判断置信度
+ * @param servers STUN 服务列表
+ * @param timeoutMs 单个服务超时时间
+ * @returns 成功样本与失败明细
+ */
+export const probeStunServers = async (
+  servers = DEFAULT_STUN_SERVERS,
+  timeoutMs = 5000,
+): Promise<StunProbeCollection> => {
+  const startedAt = Date.now();
+  const targets = servers.length > 0 ? servers : DEFAULT_STUN_SERVERS;
+  const settled = await Promise.allSettled(
+    targets.map(async (server) => {
+      const serverStartedAt = Date.now();
+      const address = await queryStunServer(server, timeoutMs);
+      return {
+        ...address,
+        server,
+        elapsedMs: Date.now() - serverStartedAt,
+      } satisfies StunProbeResult;
+    }),
+  );
+
+  const samples: StunProbeResult[] = [];
+  const failures: StunProbeFailure[] = [];
+  settled.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      samples.push(result.value);
+    } else {
+      failures.push({
+        server: targets[index],
+        error: (result.reason as Error)?.message ?? 'STUN 请求失败',
+      });
+    }
+  });
+
+  return { samples, failures, elapsedMs: Date.now() - startedAt };
 };

@@ -1,9 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Activity,
   Download,
+  Globe2,
   Info,
   Network,
   Palette,
+  Router,
   Settings2,
   Share2,
   Wrench,
@@ -67,7 +70,6 @@ export const RESTART_KEYS = [
   'listen-port',
   'dht-listen-port',
   'rpc-listen-port',
-  'rpc-secret',
   'keep-seeding',
 ];
 
@@ -100,7 +102,6 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'tracker-max-count', readKey: 'tracker-max-count', label: 'Tracker 最大数量', desc: '选择并写入引擎的 Tracker 上限', type: 'number', source: 'user', min: 5, max: 200 },
           { key: 'tracker-min-success-rate', readKey: 'tracker-min-success-rate', label: 'Tracker 最小成功率', desc: '低于该成功率的连续失败 Tracker 会进入冷却（0~1）', type: 'number', source: 'user', min: 0, max: 1 },
           { key: 'tracker-probe-enabled', readKey: 'tracker-probe-enabled', label: 'Tracker 健康探测', desc: '同步后探测 Tracker 可达性与延迟', type: 'switch', source: 'user' },
-          { key: 'enable-upnp', readKey: 'enable-upnp', label: '启用 UPnP', desc: '自动向路由器申请端口映射', type: 'switch', source: 'user' },
           { key: 'task-notification', readKey: 'task-notification', label: '任务通知总开关', desc: '关闭后站内与系统任务通知同时停用', type: 'switch', source: 'user' },
           { key: 'notify-in-app-on-complete', readKey: 'notify-in-app-on-complete', label: '站内完成通知', desc: '在通知中心记录任务完成', type: 'switch', source: 'user' },
           { key: 'notify-in-app-on-error', readKey: 'notify-in-app-on-error', label: '站内失败通知', desc: '在通知中心记录任务失败', type: 'switch', source: 'user' },
@@ -237,7 +238,6 @@ export const SETTING_CARDS: SettingCardDef[] = [
           { key: 'bt-enable-lpd', readKey: 'btEnableLpd', label: '启用本地节点发现', type: 'switch', source: 'system' },
           { key: 'enable-peer-exchange', readKey: 'enablePeerExchange', label: '启用 Peer Exchange', desc: '与已连接节点交换 Peer 信息', type: 'switch', source: 'system' },
           { key: 'bt-external-ip', readKey: 'btExternalIp', label: 'BT 外网 IP', desc: '留空自动检测；路由器端口映射异常时可手动指定', type: 'text', source: 'system' },
-          { key: 'peer-geo-enable', readKey: 'peer-geo-enable', label: '节点地理位置', desc: '开启后会向公共 GeoIP 服务查询节点国家，默认关闭', type: 'switch', source: 'user' },
           { key: 'bt-max-peers', readKey: 'btMaxPeers', label: 'BT 最大节点数', type: 'number', source: 'system', min: 0 },
           { key: 'bt-request-peer-speed-limit', readKey: 'btRequestPeerSpeedLimit', label: 'Peer 请求限速（字节/秒）', desc: '0 表示不限制', type: 'number', source: 'system', min: 0 },
           { key: 'bt-force-encryption', readKey: 'btForceEncryption', label: '强制 BT 加密', type: 'switch', source: 'system' },
@@ -340,6 +340,27 @@ export const SETTING_CARDS: SettingCardDef[] = [
         ],
       },
     ],
+  },
+  {
+    id: 'nat',
+    title: 'NAT 与端口映射',
+    desc: '协议能力、映射 TTL、网关与 STUN 服务',
+    icon: Router,
+    groups: [],
+  },
+  {
+    id: 'natDiagnostics',
+    title: '网络诊断',
+    desc: 'NAT 类型、端口可达性与诊断导出',
+    icon: Activity,
+    groups: [],
+  },
+  {
+    id: 'geoip',
+    title: 'GeoIP 数据库',
+    desc: '本地库下载、版本、更新与隐私控制',
+    icon: Globe2,
+    groups: [],
   },
   {
     id: 'advanced',

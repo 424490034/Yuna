@@ -96,6 +96,16 @@ import saveTrackerSettings from '../../server/aria2/tracker/saveSettings';
 import getNatStatus from '../../server/aria2/nat/getStatus';
 import refreshNatMapping from '../../server/aria2/nat/refresh';
 import getNatExternalAddress from '../../server/aria2/nat/externalIp';
+import getNatCapabilities from '../../server/aria2/nat/getCapabilities';
+import runNatDiagnostic from '../../server/aria2/nat/runDiagnostic';
+import getNatDiagnostics from '../../server/aria2/nat/getDiagnostics';
+import exportNatDiagnostics from '../../server/aria2/nat/exportBundle';
+import enableNat from '../../server/aria2/nat/enable';
+import disableNat from '../../server/aria2/nat/disable';
+import getSettingsDomains from '../../server/aria2/settings/getSettings';
+import saveSettingsDomains from '../../server/aria2/settings/saveSettings';
+import getGeoIpStatus from '../../server/aria2/settings/geoipStatus';
+import updateGeoIpDatabase from '../../server/aria2/settings/geoipUpdate';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
 
@@ -611,6 +621,36 @@ export const aria2Router = {
 
   /** 检测 NAT 外网地址 */
   [NodeIPCServerUrl.Aria2GetNatExternalAddress]: getNatExternalAddress,
+
+  /** 读取 NAT 能力标记 */
+  [NodeIPCServerUrl.Aria2GetNatCapabilities]: getNatCapabilities,
+
+  /** 执行 NAT 诊断 */
+  [NodeIPCServerUrl.Aria2RunNatDiagnostic]: runNatDiagnostic,
+
+  /** 读取 NAT 诊断状态 */
+  [NodeIPCServerUrl.Aria2GetNatDiagnostics]: getNatDiagnostics,
+
+  /** 导出 NAT 诊断包 */
+  [NodeIPCServerUrl.Aria2ExportNatDiagnostics]: exportNatDiagnostics,
+
+  /** 启用 NAT 端口映射 */
+  [NodeIPCServerUrl.Aria2EnableNat]: enableNat,
+
+  /** 禁用 NAT 端口映射 */
+  [NodeIPCServerUrl.Aria2DisableNat]: disableNat,
+
+  /** 读取 NAT/GeoIP 设置域 */
+  [NodeIPCServerUrl.Aria2GetSettingsDomains]: getSettingsDomains,
+
+  /** 保存 NAT/GeoIP 设置域 */
+  [NodeIPCServerUrl.Aria2SaveSettingsDomains]: saveSettingsDomains,
+
+  /** 读取 GeoIP 状态 */
+  [NodeIPCServerUrl.Aria2GetGeoIpStatus]: getGeoIpStatus,
+
+  /** 手动更新 GeoIP 数据库 */
+  [NodeIPCServerUrl.Aria2UpdateGeoIpDatabase]: updateGeoIpDatabase,
 
   /** 批量删除任务与文件 */
   [NodeIPCServerUrl.Aria2BatchDeleteFiles]: withDownloadNotice(

@@ -12,6 +12,23 @@ import EngineClient, {
   SavePreferenceConfig,
 } from './core/EngineClient';
 import UPnPManager from './configs/UPnPManager';
+import { Aria2SettingsService } from './settings';
+import type { Aria2SettingsPatch } from './settings';
+import type {
+  Aria2SettingsDomains,
+  GeoIpSettings,
+  GeoIpStatus,
+  NatCapabilities,
+  NatDiagnosticsBundle,
+  NatDiagnosticsSnapshot,
+  NatSettings,
+} from './settings/types';
+import { GeoIpManager } from './geoip';
+import { NatDiagnosticsService } from './natDiagnostics';
+import {
+  setPeerGeoLocalResolver,
+  setPeerGeoRemoteAllowed,
+} from './utils/peerGeo';
 import { isEmpty } from 'lodash';
 import EnergyManager from './core/EnergyManager';
 import ProtocolManager from './core/ProtocolManager';
@@ -82,6 +99,12 @@ class Aria2ApplicationClass {
   engineClient: EngineClient | undefined;
   /** UPnP端口映射管理器 */
   upnp: UPnPManager | undefined;
+  /** 设置域服务 */
+  settingsService: Aria2SettingsService | undefined;
+  /** 本地 GeoIP 管理器 */
+  geoIpManager: GeoIpManager | undefined;
+  /** NAT 诊断服务 */
+  natDiagnostics: NatDiagnosticsService | undefined;
   /** 电源管理器，防止系统休眠 */
   energyManager: EnergyManager | undefined;
   /** 协议管理器，处理自定义协议 */
@@ -154,6 +177,11 @@ class Aria2ApplicationClass {
 
     // 步骤2：初始化配置管理 - 加载所有配置数据
     this.initConfigManager();
+
+    // 步骤2.0.1：初始化设置域、GeoIP 与 NAT 诊断
+    this.initSettingsService();
+    this.initGeoIpManager();
+    this.initNatDiagnostics();
 
     // 步骤2.0：初始化 Tracker 全量服务 - 加载持久化状态
     this.initTrackerService();
@@ -261,8 +289,10 @@ class Aria2ApplicationClass {
             newValue,
             oldValue,
           );
-          // 检查是否启用了UPnP
-          const enable = this.configManager?.getUserConfig('enable-upnp');
+          // 检查是否启用了端口映射
+          const enable =
+            this.settingsService?.getNat().enabled ??
+            this.configManager?.getUserConfig('enable-upnp');
           if (!enable) {
             return;
           }
@@ -344,6 +374,11 @@ class Aria2ApplicationClass {
    * 为BT端口和DHT端口创建UPnP映射，使外部网络可以访问
    */
   async startUPnPMapping() {
+    // 应用最新 NAT 设置，确保 TTL/网关/协议偏好生效
+    const natSettings = this.settingsService?.getNat();
+    if (natSettings) {
+      this.applyNatSettings(natSettings);
+    }
     // 获取需要映射的端口
     const btPort = Number(this.configManager?.getSystemConfig('listen-port'));
     const dhtPort = Number(
@@ -369,8 +404,17 @@ class Aria2ApplicationClass {
    * 创建UPnP管理器实例，设置监听器，并根据配置启动端口映射
    */
   initUPnPManager() {
-    // 创建UPnP管理器实例
-    this.upnp = new UPnPManager();
+    // 读取 NAT 域设置并应用 TTL、网关与协议偏好
+    const natSettings = this.settingsService?.getNat();
+    this.upnp = new UPnPManager(
+      natSettings
+        ? {
+            ttl: natSettings.mappingTtl,
+            gateway: natSettings.gateway,
+            preferredProtocol: natSettings.preferredProtocol,
+          }
+        : undefined,
+    );
 
     // 设置UPnP启用状态变更监听
     this.watchUPnPEnabledChange();
@@ -379,12 +423,21 @@ class Aria2ApplicationClass {
     this.watchUPnPPortsChange();
 
     // 如果用户启用了UPnP，则立即开始端口映射
-    const enabled = this.configManager?.getUserConfig('enable-upnp');
+    const enabled = natSettings?.enabled;
     if (!enabled) {
       return;
     }
 
     this.startUPnPMapping();
+  }
+
+  /**
+   * 重建 NAT 端口映射
+   * 供诊断与网络变化重映射复用
+   */
+  async remapNatPorts(): Promise<void> {
+    this.applyNatSettings(this.getNatSettings());
+    await this.refreshNatMapping();
   }
 
   /**
@@ -554,6 +607,287 @@ class Aria2ApplicationClass {
     this.configManager = new ConfigManager();
     // 同步站内/系统通知双通道偏好到监控服务
     this.syncNotificationPreferences();
+  }
+
+  /**
+   * 初始化设置域服务
+   * 负责 NAT/GeoIP 设置的读取、校验、迁移与旧版键同步
+   */
+  initSettingsService() {
+    if (!this.configManager) {
+      return;
+    }
+    const configManager = this.configManager;
+    this.settingsService = new Aria2SettingsService({
+      getUserConfig: (key, defaultValue) =>
+        configManager.getUserConfig(key, defaultValue),
+      setUserConfig: (key, value) => configManager.setUserConfig(key, value),
+    });
+  }
+
+  /**
+   * 初始化本地 GeoIP 管理器
+   * 启动时加载本地库，并把本地解析器接入节点查询
+   */
+  initGeoIpManager() {
+    const settingsService = this.settingsService;
+    if (!settingsService) {
+      return;
+    }
+    const manager = new GeoIpManager({
+      dbPath: resolve(getUserDataPath(), './aria2/geoip/geoip-db.json'),
+      getSettings: () => settingsService.getGeoIp(),
+      updateSettings: (patch) => settingsService.save({ geoip: patch }),
+    });
+    this.geoIpManager = manager;
+    setPeerGeoLocalResolver((ip) => {
+      const result = manager.lookup(ip);
+      return result.origin === 'local'
+        ? { countryCode: result.countryCode, country: result.countryCode }
+        : null;
+    });
+    setPeerGeoRemoteAllowed(settingsService.getGeoIp().allowRemoteLookup);
+    void manager.start().catch((error: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] init GeoIP manager failed:',
+        (error as { message?: string }).message,
+      );
+    });
+  }
+
+  /**
+   * 初始化 NAT 诊断服务
+   * 自动诊断、网络变化重映射与失败原因均由该服务维护
+   */
+  initNatDiagnostics() {
+    const settingsService = this.settingsService;
+    if (!settingsService) {
+      return;
+    }
+    this.natDiagnostics = new NatDiagnosticsService({
+      getSettings: () => settingsService.getNat(),
+      getEngine: () => ({
+        btPort: Number(this.configManager?.getSystemConfig('listen-port') ?? 0),
+        dhtPort: Number(
+          this.configManager?.getSystemConfig('dht-listen-port') ?? 0,
+        ),
+        engineRunning: this.isRunning(),
+      }),
+      getMappingStatus: () =>
+        this.upnp?.getStatus() ?? {
+          clientActive: false,
+          mappings: {},
+          lastError: '',
+          lastAttemptAt: 0,
+        },
+      remap: () => this.remapNatPorts(),
+      onChanged: () => {
+        Aria2Monitor.reportNatChanged(this.getNatStatus());
+      },
+    });
+    this.natDiagnostics.start();
+    this.watchSettingsDomainsChange();
+  }
+
+  /**
+   * 监听 NAT/GeoIP 设置域变化
+   * 设置变更后即时应用映射参数、诊断调度与本地库状态
+   */
+  watchSettingsDomainsChange() {
+    const settingsService = this.settingsService;
+    if (!settingsService || !this.configManager) {
+      return;
+    }
+    let previousNat = settingsService.getNat();
+    let previousGeoIp = settingsService.getGeoIp();
+
+    const userConfig = this.configManager.userConfig as unknown as {
+      onDidChange: (
+        key: string,
+        callback: () => void,
+      ) => () => EventEmitter;
+    };
+    this.configListeners.nat = userConfig.onDidChange('nat', () => {
+      const next = settingsService.getNat();
+      this.applyNatSettings(next);
+      if (previousNat.enabled !== next.enabled) {
+        if (next.enabled) {
+          void this.startUPnPMapping();
+        } else {
+          void this.stopUPnPMapping().then(() => this.upnp?.closeClient());
+        }
+      }
+      previousNat = next;
+      this.natDiagnostics?.refresh();
+    });
+    this.configListeners.geoip = userConfig.onDidChange('geoip', () => {
+      const next = settingsService.getGeoIp();
+      setPeerGeoRemoteAllowed(next.allowRemoteLookup);
+      void this.geoIpManager?.onSettingsChanged(previousGeoIp, next);
+      previousGeoIp = next;
+    });
+  }
+
+  /**
+   * 把 NAT 设置应用到 UPnP 管理器
+   * @param settings NAT 设置
+   */
+  applyNatSettings(settings: NatSettings) {
+    this.upnp?.applySettings({
+      ttl: settings.mappingTtl,
+      gateway: settings.gateway,
+      preferredProtocol: settings.preferredProtocol,
+    });
+  }
+
+  /**
+   * 读取设置域快照
+   * @returns 设置域快照
+   */
+  getSettingsDomains(): Aria2SettingsDomains {
+    if (!this.settingsService) {
+      throw new Error('设置域服务未初始化');
+    }
+    return this.settingsService.get();
+  }
+
+  /**
+   * 保存设置域补丁
+   * @param patch 设置补丁
+   * @returns 最新快照
+   */
+  saveSettingsDomains(patch: Aria2SettingsPatch): Aria2SettingsDomains {
+    if (!this.settingsService) {
+      throw new Error('设置域服务未初始化');
+    }
+    const previousNat = this.settingsService.getNat();
+    const previousGeoIp = this.settingsService.getGeoIp();
+    const result = this.settingsService.save(patch);
+    if (!result.ok) {
+      throw new Error(
+        result.issues.map((issue) => issue.message).join('；') ||
+          '设置校验失败',
+      );
+    }
+    if (patch.nat) {
+      this.applyNatSettings(result.snapshot.nat);
+      if (previousNat.enabled !== result.snapshot.nat.enabled) {
+        if (result.snapshot.nat.enabled) {
+          void this.startUPnPMapping();
+        } else {
+          void this.stopUPnPMapping().then(() => this.upnp?.closeClient());
+        }
+      }
+      this.natDiagnostics?.refresh();
+    }
+    if (patch.geoip) {
+      setPeerGeoRemoteAllowed(result.snapshot.geoip.allowRemoteLookup);
+      void this.geoIpManager?.onSettingsChanged(
+        previousGeoIp,
+        result.snapshot.geoip,
+      );
+    }
+    return result.snapshot;
+  }
+
+  /**
+   * 读取 NAT 设置
+   * @returns NAT 设置
+   */
+  getNatSettings(): NatSettings {
+    return this.getSettingsDomains().nat;
+  }
+
+  /**
+   * 读取 GeoIP 设置
+   * @returns GeoIP 设置
+   */
+  getGeoIpSettings(): GeoIpSettings {
+    return this.getSettingsDomains().geoip;
+  }
+
+  /**
+   * 获取 NAT 能力标记
+   * @returns NAT 能力
+   */
+  getNatCapabilities(): NatCapabilities {
+    return (
+      this.natDiagnostics?.getCapabilities() ?? {
+        upnp: true,
+        natpmp: true,
+        pcp: false,
+        stun: true,
+        portReachability: true,
+        gatewayOverride: true,
+        mappingTtl: true,
+        mappingTtlRange: { min: 1200, max: 7200 },
+      }
+    );
+  }
+
+  /**
+   * 执行 NAT 诊断
+   * @returns 诊断快照
+   */
+  async runNatDiagnostic(): Promise<NatDiagnosticsSnapshot> {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.runDiagnostic();
+  }
+
+  /**
+   * 读取 NAT 诊断快照
+   * @returns 诊断快照
+   */
+  getNatDiagnostics(): NatDiagnosticsSnapshot {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.getSnapshot();
+  }
+
+  /**
+   * 导出 NAT 诊断包
+   * @returns 导出内容
+   */
+  exportNatDiagnostics(): NatDiagnosticsBundle {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.exportBundle();
+  }
+
+  /**
+   * 启用或禁用 NAT 端口映射
+   * @param enabled 是否启用
+   * @returns 最新设置快照
+   */
+  async setNatEnabled(enabled: boolean): Promise<Aria2SettingsDomains> {
+    const snapshot = this.saveSettingsDomains({ nat: { enabled } });
+    return snapshot;
+  }
+
+  /**
+   * 读取 GeoIP 状态
+   * @returns GeoIP 状态
+   */
+  getGeoIpStatus(): GeoIpStatus {
+    if (!this.geoIpManager) {
+      throw new Error('GeoIP 管理器未初始化');
+    }
+    return this.geoIpManager.getStatus();
+  }
+
+  /**
+   * 手动更新 GeoIP 数据库
+   * @returns 最新状态
+   */
+  async updateGeoIpDatabase(): Promise<GeoIpStatus> {
+    if (!this.geoIpManager) {
+      throw new Error('GeoIP 管理器未初始化');
+    }
+    return this.geoIpManager.triggerUpdate();
   }
 
   /**
@@ -812,7 +1146,9 @@ class Aria2ApplicationClass {
    * 如果启用了UPnP，先停止端口映射，然后关闭UPnP客户端
    */
   async shutdownUPnPManager() {
-    const enable = this.configManager?.getUserConfig('enable-upnp');
+    const enable =
+      this.settingsService?.getNat().enabled ??
+      this.configManager?.getUserConfig('enable-upnp');
     if (enable) {
       // 停止所有端口映射
       await this.stopUPnPMapping();
@@ -845,6 +1181,8 @@ class Aria2ApplicationClass {
    */
   async stopAllSettled() {
     this.stopSpeedSchedule();
+    this.natDiagnostics?.stop();
+    this.geoIpManager?.stop();
     await Promise.allSettled([...this.stop(), this.stopSocksBridge()]);
   }
 
@@ -1005,6 +1343,9 @@ class Aria2ApplicationClass {
         keys: Object.keys(user),
       });
       this.configManager?.setUserConfig(user);
+      this.settingsService?.syncLegacyKeys(
+        user as Record<string, unknown>,
+      );
       this.syncNotificationPreferences();
     }
   }
@@ -1367,7 +1708,8 @@ class Aria2ApplicationClass {
    */
   getNatStatus(): Aria2NatStatus {
     const enabled = Boolean(
-      this.configManager?.getUserConfig('enable-upnp', true),
+      this.settingsService?.getNat().enabled ??
+        this.configManager?.getUserConfig('enable-upnp', true),
     );
     const btPort = Number(this.configManager?.getSystemConfig('listen-port') ?? 0);
     const dhtPort = Number(
@@ -1378,6 +1720,9 @@ class Aria2ApplicationClass {
       mappings: {},
       lastError: '',
       lastAttemptAt: 0,
+      preferredProtocol: 'auto',
+      mappingTtl: 1200,
+      gateway: '',
     };
 
     return {
@@ -1392,6 +1737,9 @@ class Aria2ApplicationClass {
       })),
       lastError: upnpStatus.lastError,
       lastAttemptAt: upnpStatus.lastAttemptAt,
+      preferredProtocol: upnpStatus.preferredProtocol,
+      mappingTtl: upnpStatus.mappingTtl,
+      gateway: upnpStatus.gateway,
     };
   }
 

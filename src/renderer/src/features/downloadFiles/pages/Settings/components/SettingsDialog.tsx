@@ -19,6 +19,10 @@ import type { LoadPreferencesResponse } from '../../../../../apis/aria2/app';
 import type { SettingCardDef, SettingField } from '../constants';
 import { RESTART_KEYS } from '../constants';
 import { parseConfigNumber } from '../utils';
+import { NatSettingsPanel } from './NatSettingsPanel';
+import { NatDiagnosticsPanel } from './NatDiagnosticsPanel';
+import { GeoIpPanel } from './GeoIpPanel';
+import { NetworkStatusPanel } from './NetworkStatusPanel';
 
 /** 主体 */
 const Body = styled.div`
@@ -137,6 +141,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [draft, setDraft] = useState<Record<string, DraftValue>>({});
   const [initial, setInitial] = useState<Record<string, DraftValue>>({});
   const [saving, setSaving] = useState(false);
+  const customCard = ['nat', 'natDiagnostics', 'geoip'].includes(card?.id ?? '');
 
   // 打开时加载偏好
   useEffect(() => {
@@ -297,7 +302,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       }
     >
       <Body>
-        {preferencesResult.loading ? (
+        {preferencesResult.loading && !customCard ? (
           <div>
             <Spinner $size={14} /> 正在读取设置…
           </div>
@@ -307,30 +312,37 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             version={versionResult.data?.version ?? '—'}
             engineInfo={preferencesResult.data}
           />
-        ) : null}        {card?.groups.map((group) => (
-          <Group key={group.title}>
-            <GroupTitle>{group.title}</GroupTitle>
-            {group.fields.map((field) => (
-              <FieldRow key={field.key}>
-                <FieldText>
-                  <FieldLabel>{field.label}</FieldLabel>
-                  {field.desc ? <FieldHint>{field.desc}</FieldHint> : null}
-                </FieldText>
-                <FieldControl
-                  field={field}
-                  value={draft[field.key]}
-                  onChange={(value) => setField(field.key, value)}
-                />
-              </FieldRow>
-            ))}
-          </Group>
-        ))}
+        ) : null}
+        {card?.id === 'nat' ? <NatSettingsPanel /> : null}
+        {card?.id === 'natDiagnostics' ? <NatDiagnosticsPanel /> : null}
+        {card?.id === 'geoip' ? <GeoIpPanel /> : null}
+        {card?.id === 'network' ? <NetworkStatusPanel /> : null}
+        {!customCard
+          ? card?.groups.map((group) => (
+              <Group key={group.title}>
+                <GroupTitle>{group.title}</GroupTitle>
+                {group.fields.map((field) => (
+                  <FieldRow key={field.key}>
+                    <FieldText>
+                      <FieldLabel>{field.label}</FieldLabel>
+                      {field.desc ? <FieldHint>{field.desc}</FieldHint> : null}
+                    </FieldText>
+                    <FieldControl
+                      field={field}
+                      value={draft[field.key]}
+                      onChange={(value) => setField(field.key, value)}
+                    />
+                  </FieldRow>
+                ))}
+              </Group>
+            ))
+          : null}
       </Body>
       <Footer>
         <DownloaderButton size="sm" variant="outline" onClick={onClose}>
           关闭
         </DownloaderButton>
-        {card?.id !== 'about' ? (
+        {card?.id !== 'about' && !customCard ? (
           <DownloaderButton
             size="sm"
             variant="primary"
