@@ -45,6 +45,8 @@ export interface Aria2MonitorTask {
   numSeeders?: number;
   /** 任务链接 */
   uris?: string[];
+  /** 主文件路径（用于通知点击定位文件） */
+  filePath?: string;
   /** BT InfoHash */
   infoHash?: string;
   /** 是否可管理存储 */
@@ -135,6 +137,8 @@ export type Aria2NotificationSeverity = 'info' | 'warning' | 'error';
 export interface Aria2NotificationRecord {
   /** 自增主键 */
   id: number;
+  /** 幂等键（重复事件不会重复写入） */
+  sourceKey: string | null;
   /** 通知分类 */
   category: Aria2NotificationCategory;
   /** 通知级别 */
@@ -190,6 +194,7 @@ export type Aria2MonitorEventType =
   | 'engine-state'
   | 'notification-added'
   | 'notifications-changed'
+  | 'task-focus'
   | 'tracker-sync'
   | 'nat-changed'
   | 'activity-updated';

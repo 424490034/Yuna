@@ -221,6 +221,14 @@ export const DownloadCenterNavProvider: React.FC<
         const payload = args[0] as
           | { type?: string; data?: unknown }
           | undefined;
+        if (payload?.type === 'task-focus') {
+          const focus = payload.data as { gid?: string } | undefined;
+          if (focus?.gid) {
+            setNavKey('downloads');
+            setFocusTaskId(focus.gid);
+          }
+          return;
+        }
         if (payload?.type !== 'notification-added') {
           return;
         }

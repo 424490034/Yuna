@@ -187,6 +187,14 @@ export type UserConfig = {
   'show-progress-bar': boolean;
   /** 任务通知 */
   'task-notification': boolean;
+  /** 站内完成通知 */
+  'notify-in-app-on-complete': boolean;
+  /** 站内失败通知 */
+  'notify-in-app-on-error': boolean;
+  /** 系统完成通知 */
+  'notify-on-complete': boolean;
+  /** 系统失败通知 */
+  'notify-on-error': boolean;
   /** 通知徽标样式 */
   'notification-badge-style': 'count' | 'dot' | 'hidden';
   /** 应用主题 */
@@ -331,6 +339,10 @@ export default class ConfigManager {
       'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
       'show-progress-bar': true, // 显示进度条
       'task-notification': true, // 启用任务通知
+      'notify-in-app-on-complete': true, // 站内完成通知
+      'notify-in-app-on-error': true, // 站内失败通知
+      'notify-on-complete': true, // 系统完成通知
+      'notify-on-error': true, // 系统失败通知
       'notification-badge-style': 'count', // 通知徽标显示计数
       theme: APP_THEME.AUTO, // 自动主题
       'tracker-source': [

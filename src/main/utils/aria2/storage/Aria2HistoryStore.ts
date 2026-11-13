@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { aria2Logger } from '../../logger';
 import { getUserDataPath } from '../utils/index';
 import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
+import { buildNotificationHiddenFilter } from '../notice/aria2NotificationPolicy';
 import type {
   Aria2ActivityEvent,
   Aria2NotificationCategory,
@@ -100,6 +101,7 @@ export default class Aria2HistoryStore {
 
       CREATE TABLE IF NOT EXISTS aria2_notification (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sourceKey TEXT,
         category TEXT NOT NULL,
         severity TEXT NOT NULL,
         title TEXT NOT NULL,
@@ -112,6 +114,14 @@ export default class Aria2HistoryStore {
         ON aria2_notification (createTime);
       CREATE INDEX IF NOT EXISTS idx_notification_read
         ON aria2_notification (isRead);
+
+      CREATE TABLE IF NOT EXISTS aria2_notification_occurrence (
+        sourceKey TEXT PRIMARY KEY,
+        gid TEXT NOT NULL DEFAULT '',
+        createTime INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_notification_occurrence_create_time
+        ON aria2_notification_occurrence (createTime);
 
       CREATE TABLE IF NOT EXISTS aria2_task_sample (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +157,32 @@ export default class Aria2HistoryStore {
         failed INTEGER NOT NULL DEFAULT 0,
         updatedAt INTEGER NOT NULL
       );
+    `);
+
+    this.ensureNotificationSourceKey();
+  }
+
+  /**
+   * 兼容旧库：补齐通知幂等键列与唯一索引
+   */
+  private ensureNotificationSourceKey() {
+    const db = this.db;
+    if (!db) {
+      return;
+    }
+    const columns = db
+      .prepare('PRAGMA table_info(aria2_notification)')
+      .all() as Array<{ name: string }> | undefined;
+    if (
+      !Array.isArray(columns) ||
+      !columns.some((column) => column.name === 'sourceKey')
+    ) {
+      db.exec('ALTER TABLE aria2_notification ADD COLUMN sourceKey TEXT');
+    }
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_source_key
+        ON aria2_notification (sourceKey)
+        WHERE sourceKey IS NOT NULL
     `);
   }
 
@@ -526,10 +562,12 @@ export default class Aria2HistoryStore {
 
   /**
    * 写入通知
+   * 带幂等键时先写投递台账，重复事件直接返回空
    * @param notification 通知数据
-   * @returns 新通知记录
+   * @returns 新通知记录（重复事件返回空）
    */
   insertNotification(notification: {
+    sourceKey?: string;
     category: Aria2NotificationCategory;
     severity: Aria2NotificationSeverity;
     title: string;
@@ -537,25 +575,51 @@ export default class Aria2HistoryStore {
     gid: string;
     createTime: number;
   }): Aria2NotificationRecord | undefined {
-    if (!this.db) {
+    const db = this.db;
+    if (!db) {
       return;
     }
-    const result = this.db
-      .prepare(
-        `INSERT INTO aria2_notification
-          (category, severity, title, body, gid, isRead, createTime)
-         VALUES (?, ?, ?, ?, ?, 0, ?)`,
-      )
-      .run(
-        notification.category,
-        notification.severity,
-        notification.title,
-        notification.body,
-        notification.gid,
-        notification.createTime,
-      );
 
-    return this.getNotification(Number(result.lastInsertRowid));
+    const write = db.transaction(
+      (): Aria2NotificationRecord | undefined => {
+        if (notification.sourceKey) {
+          const ledger = db
+            .prepare(
+              `INSERT OR IGNORE INTO aria2_notification_occurrence
+                (sourceKey, gid, createTime)
+               VALUES (?, ?, ?)`,
+            )
+            .run(
+              notification.sourceKey,
+              notification.gid,
+              notification.createTime,
+            );
+          if (!ledger.changes) {
+            return;
+          }
+        }
+
+        const result = db
+          .prepare(
+            `INSERT INTO aria2_notification
+              (sourceKey, category, severity, title, body, gid, isRead, createTime)
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+          )
+          .run(
+            notification.sourceKey ?? null,
+            notification.category,
+            notification.severity,
+            notification.title,
+            notification.body,
+            notification.gid,
+            notification.createTime,
+          );
+
+        return this.getNotification(Number(result.lastInsertRowid));
+      },
+    );
+
+    return write();
   }
 
   /**
@@ -569,7 +633,7 @@ export default class Aria2HistoryStore {
     }
     const row = this.db
       .prepare(
-        `SELECT id, category, severity, title, body, gid,
+        `SELECT id, sourceKey, category, severity, title, body, gid,
                 isRead, createTime
          FROM aria2_notification
          WHERE id = ?`,
@@ -584,26 +648,27 @@ export default class Aria2HistoryStore {
    * 查询通知列表
    * @param limit 最大条数
    * @param onlyUnread 是否仅未读
+   * @param hiddenKinds 需要隐藏的分类
    * @returns 按时间倒序的通知
    */
   queryNotifications(
     limit = 100,
     onlyUnread = false,
+    hiddenKinds: readonly string[] = [],
   ): Aria2NotificationRecord[] {
     if (!this.db) {
       return [];
     }
-    const sql = onlyUnread
-      ? `SELECT id, category, severity, title, body, gid, isRead, createTime
-         FROM aria2_notification
-         WHERE isRead = 0
-         ORDER BY createTime DESC
-         LIMIT ?`
-      : `SELECT id, category, severity, title, body, gid, isRead, createTime
-         FROM aria2_notification
-         ORDER BY createTime DESC
-         LIMIT ?`;
-    const rows = this.db.prepare(sql).all(limit) as Array<
+    const hidden = buildNotificationHiddenFilter(hiddenKinds);
+    const sql = `SELECT id, sourceKey, category, severity, title, body, gid,
+                        isRead, createTime
+                 FROM aria2_notification
+                 WHERE 1 = 1${onlyUnread ? ' AND isRead = 0' : ''}${
+                   hidden.clause
+                 }
+                 ORDER BY createTime DESC
+                 LIMIT ?`;
+    const rows = this.db.prepare(sql).all(...hidden.params, limit) as Array<
       Omit<Aria2NotificationRecord, 'isRead'> & { isRead: number }
     >;
     return rows.map((row) => ({ ...row, isRead: Boolean(row.isRead) }));
@@ -611,17 +676,20 @@ export default class Aria2HistoryStore {
 
   /**
    * 获取未读通知数量
+   * @param hiddenKinds 需要隐藏的分类
    * @returns 未读数量
    */
-  countUnread(): number {
+  countUnread(hiddenKinds: readonly string[] = []): number {
     if (!this.db) {
       return 0;
     }
+    const hidden = buildNotificationHiddenFilter(hiddenKinds);
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS count FROM aria2_notification WHERE isRead = 0`,
+        `SELECT COUNT(*) AS count FROM aria2_notification
+         WHERE isRead = 0${hidden.clause}`,
       )
-      .get() as { count: number };
+      .get(...hidden.params) as { count: number };
     return row.count;
   }
 
@@ -639,12 +707,17 @@ export default class Aria2HistoryStore {
 
   /**
    * 标记全部通知为已读
+   * @param hiddenKinds 需要隐藏的分类
    * @returns 是否有变化
    */
-  markAllRead(): boolean {
+  markAllRead(hiddenKinds: readonly string[] = []): boolean {
+    const hidden = buildNotificationHiddenFilter(hiddenKinds);
     const result = this.db
-      ?.prepare('UPDATE aria2_notification SET isRead = 1 WHERE isRead = 0')
-      .run();
+      ?.prepare(
+        `UPDATE aria2_notification SET isRead = 1
+         WHERE isRead = 0${hidden.clause}`,
+      )
+      .run(...hidden.params);
     return Boolean(result?.changes);
   }
 
@@ -662,9 +735,13 @@ export default class Aria2HistoryStore {
 
   /**
    * 清空通知
+   * @param hiddenKinds 需要隐藏的分类（隐藏项不参与清空）
    */
-  clearNotifications() {
-    this.db?.prepare('DELETE FROM aria2_notification').run();
+  clearNotifications(hiddenKinds: readonly string[] = []) {
+    const hidden = buildNotificationHiddenFilter(hiddenKinds);
+    this.db
+      ?.prepare(`DELETE FROM aria2_notification WHERE 1 = 1${hidden.clause}`)
+      .run(...hidden.params);
   }
 
   /**
@@ -699,6 +776,16 @@ export default class Aria2HistoryStore {
          )`,
       )
       .run(NOTIFICATION_LIMIT);
+    // 幂等台账保留更久，避免清空列表后旧事件再次写入
+    this.db
+      .prepare(
+        `DELETE FROM aria2_notification_occurrence
+         WHERE sourceKey NOT IN (
+           SELECT sourceKey FROM aria2_notification_occurrence
+           ORDER BY createTime DESC LIMIT ?
+         )`,
+      )
+      .run(NOTIFICATION_LIMIT * 4);
 
     this.enforceSizeLimit();
   }

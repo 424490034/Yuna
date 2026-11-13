@@ -1,8 +1,23 @@
-import { Notification } from 'electron';
+import { existsSync } from 'node:fs';
 import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
+import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
+import { winNotification } from '../../ElectronNotification';
+import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
+import {
+  buildPeriodicNotificationSourceKey,
+  buildTaskNotificationSourceKey,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  getHiddenNotificationKinds as resolveHiddenNotificationKinds,
+  normalizeNotificationPreferences,
+  type Aria2NotificationPreferences,
+} from '../notice/aria2NotificationPolicy';
+import {
+  createAria2SystemNotificationBridge,
+  type Aria2SystemNotificationBridge,
+} from '../notice/aria2SystemNotificationBridge';
 import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
@@ -106,15 +121,105 @@ class Aria2MonitorClass {
   private engineOnline = false;
   /** 最近一次引擎失败原因 */
   private engineReason = '';
-  /** 是否启用任务通知 */
-  private taskNotificationEnabled = true;
+  /** 通知偏好（站内/系统双通道） */
+  private notificationPreferences: Aria2NotificationPreferences = {
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+  };
+  /** 单一系统通知桥 */
+  private systemBridge: Aria2SystemNotificationBridge | null = null;
 
   /**
-   * 设置任务通知开关
+   * 设置任务通知总开关（兼容旧调用）
    * @param enabled 是否启用
    */
   setTaskNotificationEnabled(enabled: boolean) {
-    this.taskNotificationEnabled = enabled;
+    this.notificationPreferences = {
+      ...this.notificationPreferences,
+      taskNotification: enabled,
+    };
+  }
+
+  /**
+   * 更新通知偏好
+   * @param preferences 通知偏好
+   */
+  setNotificationPreferences(preferences: Aria2NotificationPreferences) {
+    this.notificationPreferences = normalizeNotificationPreferences(preferences);
+  }
+
+  /**
+   * 获取站内通知需要隐藏的分类
+   * @returns 隐藏分类列表
+   */
+  getHiddenNotificationKinds() {
+    return resolveHiddenNotificationKinds(this.notificationPreferences);
+  }
+
+  /**
+   * 按任务标识读取当前任务视图
+   * @param gid 任务标识
+   * @returns 任务视图
+   */
+  getNotificationTask(gid: string) {
+    const task = this.tasks.find((item) => item.gid === gid);
+    if (!task) {
+      return null;
+    }
+    return {
+      status: task.status,
+      filePath: task.filePath ?? '',
+      dir: task.dir,
+    };
+  }
+
+  /**
+   * 获取单一系统通知桥（懒加载）
+   * @returns 系统通知桥
+   */
+  private getSystemBridge(): Aria2SystemNotificationBridge {
+    if (!this.systemBridge) {
+      this.systemBridge = createAria2SystemNotificationBridge({
+        getPreferences: () => this.notificationPreferences,
+        getTask: (gid) => this.getNotificationTask(gid),
+        showMainWindow: () => {
+          const win = WindowClass.mainWindow;
+          if (!win || win.isDestroyed()) {
+            return;
+          }
+          if (win.isMinimized()) {
+            win.restore();
+          }
+          win.show();
+          win.focus();
+        },
+        navigateToTask: (gid) => {
+          this.emit('task-focus', { gid });
+        },
+        navigateToDownloads: () => {
+          broadcastToAllWindows(null, IpcMainKey.Aria2ProtocolUrl, {
+            kind: 'command',
+            command: 'application:task-list',
+          });
+        },
+        revealTaskInFolder: async (task) => {
+          const candidates = [task.filePath, task.dir].filter(
+            (item): item is string => Boolean(item),
+          );
+          const target = candidates.find((item) => existsSync(item));
+          if (!target) {
+            throw new Error('任务文件不存在');
+          }
+          showItemInFolder(target);
+        },
+        notify: ({ title, body, onClick }) => {
+          winNotification({ title, body, onClick: () => onClick() });
+        },
+        warn: (message, error) => {
+          aria2Logger.warn(message, error);
+        },
+      });
+    }
+    return this.systemBridge;
   }
 
   /**
@@ -186,6 +291,8 @@ class Aria2MonitorClass {
    */
   dispose() {
     this.stop();
+    this.systemBridge?.dispose();
+    this.systemBridge = null;
     closeAria2HistoryStore();
   }
 
@@ -412,6 +519,7 @@ class Aria2MonitorClass {
           ),
         ),
       ],
+      filePath: firstPath,
       infoHash: task.infoHash,
       createdAt: 0,
     };
@@ -651,6 +759,33 @@ class Aria2MonitorClass {
   }
 
   /**
+   * 构建通知幂等键
+   * @param category 通知分类
+   * @param gid 任务标识
+   * @param detail 通知详情
+   * @param now 当前时间戳
+   * @returns 幂等键
+   */
+  private buildNotificationSourceKey(
+    category: Aria2NotificationCategory,
+    gid: string,
+    detail: string,
+    now: number,
+  ): string {
+    if (
+      category === 'task-add' ||
+      category === 'task-complete' ||
+      category === 'task-error'
+    ) {
+      return buildTaskNotificationSourceKey(category, gid);
+    }
+    if (category === 'engine' || category === 'tracker') {
+      return buildPeriodicNotificationSourceKey(category, detail, now);
+    }
+    return '';
+  }
+
+  /**
    * 写入通知并广播
    * @param category 分类
    * @param severity 级别
@@ -665,45 +800,33 @@ class Aria2MonitorClass {
     body: string,
     gid: string,
   ) {
-    // 任务类通知受用户开关控制
-    if (
-      !this.taskNotificationEnabled &&
-      (category === 'task-add' ||
-        category === 'task-complete' ||
-        category === 'task-error')
-    ) {
-      return;
-    }
-
     const store = getAria2HistoryStore();
+    const now = Date.now();
     const record = store.insertNotification({
+      sourceKey: this.buildNotificationSourceKey(
+        category,
+        gid,
+        body || title,
+        now,
+      ),
       category,
       severity,
       title,
       body,
       gid,
-      createTime: Date.now(),
+      createTime: now,
     });
+    // 重复事件不重复写入，也不重复系统弹窗
     if (!record) {
       return;
     }
 
     this.emit('notification-added', record);
-    this.emit('notifications-changed', { unread: store.countUnread() });
-
-    // 任务完成/失败与引擎异常额外发送系统通知
-    if (['task-complete', 'task-error', 'engine'].includes(category)) {
-      try {
-        if (Notification?.isSupported?.()) {
-          new Notification({ title, body }).show();
-        }
-      } catch (err) {
-        aria2Logger.warn(
-          '[Yuna-Aria2] system notification failed:',
-          (err as { message?: string }).message,
-        );
-      }
-    }
+    this.emit('notifications-changed', {
+      unread: store.countUnread(this.getHiddenNotificationKinds()),
+    });
+    // 系统通知统一经单一桥投递
+    this.getSystemBridge().handle(record);
   }
 
   /**
@@ -711,7 +834,9 @@ class Aria2MonitorClass {
    */
   notifyNotificationsChanged() {
     this.emit('notifications-changed', {
-      unread: getAria2HistoryStore().countUnread(),
+      unread: getAria2HistoryStore().countUnread(
+        this.getHiddenNotificationKinds(),
+      ),
     });
   }
 

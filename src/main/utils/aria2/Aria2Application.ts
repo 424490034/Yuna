@@ -540,10 +540,35 @@ class Aria2ApplicationClass {
   initConfigManager() {
     this.configListeners = {};
     this.configManager = new ConfigManager();
-    // 同步任务通知开关到监控服务
-    Aria2Monitor.setTaskNotificationEnabled(
-      Boolean(this.configManager.getUserConfig('task-notification', true)),
-    );
+    // 同步站内/系统通知双通道偏好到监控服务
+    this.syncNotificationPreferences();
+  }
+
+  /**
+   * 同步通知偏好到监控服务
+   */
+  private syncNotificationPreferences() {
+    const configManager = this.configManager;
+    if (!configManager) {
+      return;
+    }
+    Aria2Monitor.setNotificationPreferences({
+      taskNotification: Boolean(
+        configManager.getUserConfig('task-notification', true),
+      ),
+      notifyInAppOnComplete: Boolean(
+        configManager.getUserConfig('notify-in-app-on-complete', true),
+      ),
+      notifyInAppOnError: Boolean(
+        configManager.getUserConfig('notify-in-app-on-error', true),
+      ),
+      notifyOnComplete: Boolean(
+        configManager.getUserConfig('notify-on-complete', true),
+      ),
+      notifyOnError: Boolean(
+        configManager.getUserConfig('notify-on-error', true),
+      ),
+    });
   }
 
   /**
@@ -915,9 +940,7 @@ class Aria2ApplicationClass {
         keys: Object.keys(user),
       });
       this.configManager?.setUserConfig(user);
-      if (typeof user['task-notification'] === 'boolean') {
-        Aria2Monitor.setTaskNotificationEnabled(user['task-notification']);
-      }
+      this.syncNotificationPreferences();
     }
   }
 

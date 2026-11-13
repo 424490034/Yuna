@@ -208,7 +208,7 @@ describe('petIdeEventBridge 启动基线', () => {
     bridge.destroyPetIdeEventBridge();
   });
 
-  it('下载通知开启时发送应用通知，桌宠总开关关闭时不发桌宠事件', async () => {
+  it('桌宠下载通知只走桌宠通道且受总开关控制', async () => {
     const settings = { enabled: false, downloadNotice: true };
     (getPetSettingsStore as unknown as jest.Mock).mockReturnValue({
       getSettings: () => settings,
@@ -226,10 +226,7 @@ describe('petIdeEventBridge 启动基线', () => {
       speech: '下载完成：demo.bin',
     });
 
-    expect(winNotification).toHaveBeenCalledWith({
-      title: '下载完成',
-      body: 'demo.bin',
-    });
+    expect(winNotification).not.toHaveBeenCalled();
     expect(sentEvents('download-notice')).toHaveLength(0);
 
     settings.enabled = true;
@@ -241,5 +238,6 @@ describe('petIdeEventBridge 启动基线', () => {
       speech: '下载完成：demo.bin',
     });
     expect(sentEvents('download-notice')).toHaveLength(1);
+    expect(winNotification).not.toHaveBeenCalled();
   });
 });
