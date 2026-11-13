@@ -9,7 +9,8 @@ import {
   truncateText,
   type ExtractMode,
 } from '../utils/webFetchUtils';
-import { detectBotWall, type BotWallResult } from './botWallCore';
+import { detectBotWall } from './botWallCore';
+import { createBotWallError } from './botWallError';
 import { extractWithReaderChain } from './readerPipeline';
 import type { ReaderAttempt, ReaderMethod } from './readerChainCore';
 import {
@@ -415,13 +416,6 @@ function headersToRecord(headers: Headers): Record<string, string> {
   return record;
 }
 
-// 组装反爬墙可操作错误
-function buildBotWallError(result: BotWallResult, status: number): Error {
-  const vendor = result.vendor ? ` / ${result.vendor}` : '';
-  const message = result.message ?? 'bot protection challenge';
-  return new Error(`Web fetch blocked (${status}${vendor}): ${message}`);
-}
-
 // reader 提取方法对外展示名称
 const READER_METHOD_LABELS: Record<ReaderMethod, string> = {
   site: 'site-reader',
@@ -738,7 +732,7 @@ async function runWebFetch(
         body: rawDetail,
       });
       if (wall.blocked) {
-        throw buildBotWallError(wall, res.status);
+        throw createBotWallError(wall, res.status);
       }
       const detail = formatWebFetchErrorDetail({
         detail: rawDetail,
@@ -783,7 +777,7 @@ async function runWebFetch(
         ? await tryFirecrawlFallback({ ...params, url: finalUrl })
         : null;
       if (!firecrawl) {
-        throw buildBotWallError(wall, res.status);
+        throw createBotWallError(wall, res.status);
       }
       text = firecrawl.text;
       title = firecrawl.title;
@@ -874,7 +868,10 @@ async function tryFirecrawlFallback(
   try {
     const firecrawl = await fetchFirecrawlContent(firecrawlParams);
     return { text: firecrawl.text, title: firecrawl.title };
-  } catch {
+  } catch (error) {
+    aiToolLogger.debug(
+      `[web-fetch] Firecrawl fallback failed for ${redactUrlForDebugLog(params.url)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return null;
   }
 }

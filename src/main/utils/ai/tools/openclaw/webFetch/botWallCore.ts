@@ -23,6 +23,9 @@ const CHALLENGE_PAGE_MAX_CHARS = 64 * 1024;
 // 2xx 挑战页正文可见文本上限，超过视为正常文章
 const CHALLENGE_VISIBLE_TEXT_MAX_CHARS = 1024;
 
+// 挑战脚本专用特征，避免通用短语误判
+const CHALLENGE_SCRIPT_MARKERS = ['challenge-platform', '__cf_chl', 'cf_chl_'];
+
 // 正文供应商特征
 const VENDOR_MARKERS: Array<{ marker: string; vendor: string }> = [
   { marker: '_cf_chl_opt', vendor: 'Cloudflare' },
@@ -112,6 +115,15 @@ function detectVendor(body: string): string | undefined {
   return hit?.vendor;
 }
 
+// 判断正文是否含挑战专用信号（脚本特征或验证码资源）
+function hasChallengeSignal(body: string): boolean {
+  const lower = body.toLowerCase();
+  if (VENDOR_MARKERS.some((item) => lower.includes(item.marker))) {
+    return true;
+  }
+  return CHALLENGE_SCRIPT_MARKERS.some((marker) => lower.includes(marker));
+}
+
 // 解析 Retry-After 为有界毫秒数
 function parseRetryAfterMs(value: string | undefined): number {
   if (!value) {
@@ -158,13 +170,15 @@ export function detectBotWall(input: BotWallInput): BotWallResult {
   const title = extractHtmlTitle(body);
 
   if (ok) {
-    // 2xx 只在窄口径命中挑战特征，避免误伤正常文章
+    // 2xx 必须同时具备标题特征、短正文和挑战专用信号，避免误伤正常文章
     if (
       isChallengeTitle(title) &&
-      visibleTextLength(body) <= CHALLENGE_VISIBLE_TEXT_MAX_CHARS
+      visibleTextLength(body) <= CHALLENGE_VISIBLE_TEXT_MAX_CHARS &&
+      hasChallengeSignal(body)
     ) {
       return blockedResult({
         kind: 'challenge',
+        vendor: detectVendor(body),
         reason: `title:${title?.toLowerCase() ?? ''}`,
       });
     }
@@ -177,7 +191,7 @@ export function detectBotWall(input: BotWallInput): BotWallResult {
 
   const vendor = detectVendor(body);
   const retryAfterMs =
-    input.status === 429
+    input.status === 429 || input.status === 503
       ? parseRetryAfterMs(readHeader(input.headers, 'retry-after'))
       : undefined;
   const kind: BotWallKind =
