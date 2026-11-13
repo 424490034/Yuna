@@ -1,6 +1,36 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
+import { isModelDelegationTier } from '../prompts/modelPromptCore';
+
+// info 判断写入值是否为普通对象
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// info 每模型提示模板校验：键与值均为非空字符串
+function validateModelPromptTemplates(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.modelPromptTemplates 必须为对象映射');
+  }
+  for (const [pattern, key] of Object.entries(value)) {
+    if (!pattern.trim() || typeof key !== 'string' || !key.trim()) {
+      throw new Error('agent.modelPromptTemplates 的键与值必须为非空字符串');
+    }
+  }
+}
+
+// info 每模型委派档位校验：键非空且档位取值合法
+function validateModelDelegationTiers(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.modelDelegationTiers 必须为对象映射');
+  }
+  for (const [pattern, tier] of Object.entries(value)) {
+    if (!pattern.trim() || !isModelDelegationTier(tier)) {
+      throw new Error('agent.modelDelegationTiers 的键非空且档位必须为 eager/balanced/restrained/gated');
+    }
+  }
+}
 
 // info 核心设置声明（id / type / default / description）
 const CORE_SETTINGS: readonly SettingDefinition[] = [
@@ -68,6 +98,22 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, entries: [] },
     description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
+  // info 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射 = 不覆盖默认提示）
+  {
+    id: 'agent.modelPromptTemplates',
+    type: 'record',
+    default: {},
+    description: '每模型提示模板（模型子串 → 提示词目录 key）',
+    validate: validateModelPromptTemplates,
+  },
+  // info 每模型委派档位（模型子串 → eager/balanced/restrained/gated；缺省空映射 = 沿用全局档位）
+  {
+    id: 'agent.modelDelegationTiers',
+    type: 'record',
+    default: {},
+    description: '每模型委派档位（模型子串 → 委派档位）',
+    validate: validateModelDelegationTiers,
   },
   // info 稳定知识块（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作）
   {

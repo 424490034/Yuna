@@ -261,6 +261,9 @@ export function useSettingsPersistence(
 				compactionDisplay: agentCustomization.compactionDisplay,
 				// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
 				toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
+				// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
+				modelPromptTemplates: agentCustomization.modelPromptTemplates,
+				modelDelegationTiers: agentCustomization.modelDelegationTiers,
 			},
 			editor: editorSettings,
 			team: teamSettings,

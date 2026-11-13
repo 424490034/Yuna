@@ -466,6 +466,9 @@ export function useSettings(
 					stableKnowledge: next.stableKnowledge,
 					restrictedFolders: next.restrictedFolders ?? [],
 					compactionModelThresholds: next.compactionModelThresholds,
+					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
+					modelPromptTemplates: next.modelPromptTemplates,
+					modelDelegationTiers: next.modelDelegationTiers,
 				},
 			});
 		},

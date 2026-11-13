@@ -237,6 +237,9 @@ export type AgentCompactionModelThresholdsSettings = {
 	entries?: AgentCompactionModelThresholdEntry[];
 };
 
+/** 每模型委派档位取值域（与主进程委派档位一致） */
+export type AgentModelDelegationTier = 'eager' | 'balanced' | 'restrained' | 'gated';
+
 export type AgentCustomization = {
 	/** 从工作区 `.yuna/rules`、`.cursor/rules` 等目录导入规则文本 */
 	importThirdPartyConfigs?: boolean;
@@ -339,6 +342,10 @@ export type AgentCustomization = {
 	restrictedFolders?: string[];
 	/** 按模型压缩阈值覆盖（match 支持 id / provider/id 精确与 * 前缀；缺省关闭走内置窗口档位表） */
 	compactionModelThresholds?: AgentCompactionModelThresholdsSettings;
+	/** 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射不覆盖默认提示） */
+	modelPromptTemplates?: Record<string, string>;
+	/** 每模型委派档位（模型子串 → 档位；缺省空映射沿用全局档位） */
+	modelDelegationTiers?: Record<string, AgentModelDelegationTier>;
 	/**
 	 * 压缩展示开关（AC5：缺省开；分隔线关闭时消息流不渲染分隔线条目，
 	 * 节省关闭时分隔线徽标不含节省 token 数）
@@ -403,6 +410,9 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	compactionDisplay: { showDivider: true, showSavings: true },
 	// info 工具审批空闲超时默认关闭，不改变既有审批阻塞语义
 	toolApprovalIdleTimeoutMs: 0,
+	// info 每模型提示配置默认空映射：缺省零覆盖，默认提示与全局档位不变
+	modelPromptTemplates: {},
+	modelDelegationTiers: {},
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

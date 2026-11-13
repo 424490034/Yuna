@@ -78,4 +78,24 @@ describe('defaultSettingsCatalogCore', () => {
       entries: [],
     });
   });
+
+  it('每模型提示模板与委派档位默认空映射（缺省零覆盖）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.modelPromptTemplates')?.type).toBe('record');
+    expect(lookupSetting('agent.modelPromptTemplates')?.default).toEqual({});
+    expect(lookupSetting('agent.modelDelegationTiers')?.type).toBe('record');
+    expect(lookupSetting('agent.modelDelegationTiers')?.default).toEqual({});
+  });
+
+  it('每模型提示配置写入前校验形状与档位取值', () => {
+    registerCoreSettings();
+    const templates = lookupSetting('agent.modelPromptTemplates');
+    const tiers = lookupSetting('agent.modelDelegationTiers');
+    expect(() => templates?.definition.validate?.({ claude: 'custom.base' })).not.toThrow();
+    expect(() => templates?.definition.validate?.({ ' ': 'x' })).toThrow();
+    expect(() => templates?.definition.validate?.({ claude: '' })).toThrow();
+    expect(() => tiers?.definition.validate?.({ claude: 'eager' })).not.toThrow();
+    expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
+    expect(() => tiers?.definition.validate?.(['x'])).toThrow();
+  });
 });
