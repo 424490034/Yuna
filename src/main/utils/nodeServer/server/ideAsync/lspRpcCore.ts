@@ -56,6 +56,8 @@ export interface GenericLspPayload {
 	endLine?: unknown;
 	/** 选中区间结束列（1 起始；codeAction 使用） */
 	endCharacter?: unknown;
+	/** 代码操作 kind 过滤（如 source / source.organizeImports） */
+	only?: unknown;
 	/** 服务器命令名（executeCommand 使用） */
 	command?: unknown;
 	/** 服务器命令参数（executeCommand 使用） */
@@ -109,6 +111,15 @@ function positiveInt(raw: unknown): number {
 	return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
 }
 
+/** 字符串数组解析（过滤非字符串与空串；无有效项时返回 undefined） */
+function stringArrayOf(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) {
+		return undefined;
+	}
+	const values = raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
+	return values.length > 0 ? values : undefined;
+}
+
 /** 执行通用 LSP 动作；service 可注入以便单测 */
 export async function runGenericLspAction(
 	payload: GenericLspPayload,
@@ -156,6 +167,8 @@ export async function runGenericLspAction(
 		return { ok: false, error: 'invalid-action' };
 	}
 	const kind = op as LspQueryKind;
+	/** 代码操作 kind 过滤（仅 codeAction 使用） */
+	const only = stringArrayOf(payload.only);
 	const result = await service.query({
 		workspaceRoot: absRoot,
 		filePath,
@@ -165,6 +178,7 @@ export async function runGenericLspAction(
 		...(typeof payload.newName === 'string' ? { newName: payload.newName } : {}),
 		...(payload.endLine !== undefined ? { endLine: positiveInt(payload.endLine) } : {}),
 		...(payload.endCharacter !== undefined ? { endCharacter: positiveInt(payload.endCharacter) } : {}),
+		...(only ? { only } : {}),
 		...(typeof payload.text === 'string' ? { content: payload.text } : {}),
 	});
 	return { ok: true, ...toQueryPayload(kind, result) };

@@ -238,6 +238,35 @@ describe('provider 让位与降级', () => {
 		expect(result?.edits[0]?.textEdit.text).toBe('b');
 	});
 
+	it('代码操作 provider 透传 source kind 过滤', async () => {
+		const harness = createHarness();
+		harness.invoke.mockResolvedValue({
+			ok: true,
+			actions: [
+				{
+					title: 'Organize Imports',
+					kind: 'source.organizeImports',
+					command: { title: 'Organize Imports', command: 'organize' },
+				},
+			],
+		});
+		ensureLspProviders(buildOptions(harness));
+		const provider = providerOf(harness.languages.registerCodeActionProvider);
+		const provide = provider.provideCodeActions as (
+			m: Monaco.editor.ITextModel,
+			r: Monaco.Range,
+			c: Monaco.languages.CodeActionContext
+		) => Promise<{ actions: Array<Record<string, unknown>> } | null>;
+		const range = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 } as Monaco.Range;
+		const context = { markers: [], only: 'source' } as unknown as Monaco.languages.CodeActionContext;
+		const result = await provide(fakeModel('python'), range, context);
+		expect(harness.invoke).toHaveBeenCalledWith(
+			'workspace:lsp:generic',
+			expect.objectContaining({ op: 'codeAction', only: ['source'] })
+		);
+		expect(result?.actions[0]).toMatchObject({ title: 'Organize Imports', kind: 'source.organizeImports' });
+	});
+
 	it('格式化 provider 无编辑时返回 null', async () => {
 		const harness = createHarness();
 		harness.invoke.mockResolvedValue({ ok: true, edits: [] });

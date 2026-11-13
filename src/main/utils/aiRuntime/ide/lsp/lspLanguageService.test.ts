@@ -19,16 +19,18 @@ class FakeSession implements LspSessionHandle {
 	readonly requests: Array<{ method: string; params: unknown }> = [];
 	/** 请求固定响应 */
 	response: unknown = null;
+	/** 请求响应工厂（优先于固定响应，可按入参区分响应） */
+	responseFactory: ((params: unknown) => unknown) | null = null;
 
 	/** 会话是否可用 */
 	isRunning(): boolean {
 		return this.running;
 	}
 
-	/** 记录请求并返回固定响应 */
+	/** 记录请求并返回响应（工厂优先） */
 	async request<P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>): Promise<R> {
 		this.requests.push({ method: type.method, params });
-		return this.response as R;
+		return (this.responseFactory ? this.responseFactory(params) : this.response) as R;
 	}
 
 	/** 记录通知 */
@@ -137,6 +139,52 @@ describe('LspLanguageService 语义查询', () => {
 		const request = factory.created[0]!.requests[0]!;
 		expect(request.method).toBe('textDocument/references');
 		expect((request.params as { context: unknown }).context).toEqual({ includeDeclaration: true });
+	});
+
+	it('codeAction 默认同时请求 source 类并合并结果', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		const quickFix = { title: 'Quick Fix', kind: 'quickfix', command: { title: 'Quick Fix', command: 'quickfix' } };
+		const organize = {
+			title: 'Organize Imports',
+			kind: 'source.organizeImports',
+			command: { title: 'Organize Imports', command: 'organize' },
+		};
+		session.responseFactory = (params) => {
+			const only = (params as { context?: { only?: string[] } }).context?.only;
+			return only?.includes('source') ? [organize] : [quickFix];
+		};
+		const result = await service.query({
+			workspaceRoot: ROOT,
+			filePath: PY_FILE,
+			kind: 'codeAction',
+			line: 1,
+			character: 1,
+		});
+		expect(result).toEqual([quickFix, organize]);
+		const requests = session.requests.filter((r) => r.method === 'textDocument/codeAction');
+		expect(requests).toHaveLength(2);
+		expect(requests[0]!.params).toMatchObject({ context: { diagnostics: [] } });
+		expect(requests[1]!.params).toMatchObject({ context: { only: ['source'] } });
+	});
+
+	it('codeAction 显式 only 时只请求一次', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		session.responseFactory = () => [];
+		await service.query({
+			workspaceRoot: ROOT,
+			filePath: PY_FILE,
+			kind: 'codeAction',
+			line: 1,
+			character: 1,
+			only: ['source.organizeImports'],
+		});
+		const requests = session.requests.filter((r) => r.method === 'textDocument/codeAction');
+		expect(requests).toHaveLength(1);
+		expect(requests[0]!.params).toMatchObject({ context: { only: ['source.organizeImports'] } });
 	});
 
 	it('formatting 查询不携带位置且带格式化选项', async () => {
