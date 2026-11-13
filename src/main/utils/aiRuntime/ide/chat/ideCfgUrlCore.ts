@@ -63,7 +63,13 @@ export class IdeCfgUrlHandler implements ProtocolHandler {
     // info 叶子非默认计入 modified（深比较，键序不敏感）
     let modified = 0;
     if (leaf) {
-      sections.push(renderCfgLeaf(settings, leaf));
+      // info 非凭证字符串支持 !cmd 命令值解析（失败回退默认值）；凭证只脱敏不执行
+      const resolvedValue = leaf.isCredential ? undefined : await settings.resolve(leaf);
+      sections.push(
+        leaf.isCredential
+          ? renderCfgLeaf(settings, leaf)
+          : renderCfgLeaf(settings, leaf, { value: resolvedValue }),
+      );
       if (!cfgDeepEqual(settings.get(leaf), leaf.default)) {
         modified += 1;
       }

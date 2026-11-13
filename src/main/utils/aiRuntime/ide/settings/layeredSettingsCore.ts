@@ -1,5 +1,8 @@
 // info 设置层标识（优先级由高到低：env → runtime → overlay → project → global → default）
 import type { SettingHandle } from './settingsRegistryCore';
+import { prepareSettingValue } from './settingsValueGuardCore';
+import { isCommandSettingValue } from './settingsCommandSpecCore';
+import { invalidateSettingCommandValue, resolveSettingCommandValue } from './settingsCommandValueCore';
 
 // info 设置层标识
 export type SettingLayer = 'env' | 'runtime' | 'overlay' | 'project' | 'global' | 'default';
@@ -15,12 +18,16 @@ export interface LayeredSettingsOptions {
   initialGlobal?: ReadonlyMap<string, unknown>;
   // info 全局层写入回调（set(…, 'global') 时持久化到磁盘真源）
   persistGlobal?: (id: string, value: unknown) => void;
+  // info 命令值解析器（!cmd 前缀；缺省用主进程内置解析器）
+  resolveCommandValue?: (value: string) => Promise<string | undefined>;
 }
 
 // info 分层读取器
 export interface LayeredSettings {
   // info 有效值（env 优先，其次分层）
   get(handle: SettingHandle): unknown;
+  // info 有效值（字符串 !cmd 命令值解析；失败回退默认值）
+  resolve(handle: SettingHandle): Promise<unknown>;
   // info 忽略 env 的分层值
   layered(handle: SettingHandle): unknown;
   // info 来源层判定
@@ -75,13 +82,34 @@ export function createLayeredSettings(options: LayeredSettingsOptions = {}): Lay
     return handle.default;
   }
 
+  // info 有效值（env 文本按类型解析，其余走分层）
+  function effective(handle: SettingHandle): unknown {
+    const envText = options.readEnv?.(handle);
+    if (envText !== undefined) {
+      return handle.parse(envText);
+    }
+    return layered(handle);
+  }
+
+  // info 命令值解析器（缺省内置）
+  const resolveCommandValue = options.resolveCommandValue ?? resolveSettingCommandValue;
+
+  // info 字符串命令值失效（写入/移除后强制下次重新解析）
+  function invalidateCommand(raw: unknown): void {
+    if (typeof raw === 'string') {
+      invalidateSettingCommandValue(raw);
+    }
+  }
+
   return {
-    get(handle) {
-      const envText = options.readEnv?.(handle);
-      if (envText !== undefined) {
-        return handle.parse(envText);
+    get: effective,
+    async resolve(handle) {
+      const raw = effective(handle);
+      if (handle.type !== 'string' || !isCommandSettingValue(raw)) {
+        return raw;
       }
-      return layered(handle);
+      const resolved = await resolveCommandValue(raw);
+      return resolved ?? handle.default;
     },
     layered,
     provenance(handle) {
@@ -96,22 +124,36 @@ export function createLayeredSettings(options: LayeredSettingsOptions = {}): Lay
       return 'default';
     },
     set(handle, value, layer) {
-      layers.get(layer)?.set(handle.id, value);
-      // info 全局层写入同步持久化到磁盘真源
+      // info 写入前统一归一化 + 校验（非法值抛出可读错误，不落层）
+      const prepared = prepareSettingValue(handle.definition, value);
+      const previous = layered(handle);
+      // info 全局层先落盘成功再更新内存层（落盘失败不产生半写状态）
       if (layer === 'global') {
-        options.persistGlobal?.(handle.id, value);
+        options.persistGlobal?.(handle.id, prepared);
       }
+      layers.get(layer)?.set(handle.id, prepared);
+      invalidateCommand(previous);
+      invalidateCommand(prepared);
     },
     override(handle, value) {
-      layers.get('runtime')?.set(handle.id, value);
+      // info 运行时 override 与持久写入采用同一套归一化 + 校验
+      const prepared = prepareSettingValue(handle.definition, value);
+      const previous = layers.get('runtime')?.get(handle.id);
+      layers.get('runtime')?.set(handle.id, prepared);
+      invalidateCommand(previous);
+      invalidateCommand(prepared);
     },
     unset(handle) {
+      const previous = layered(handle);
       for (const bucket of layers.values()) {
         bucket.delete(handle.id);
       }
+      invalidateCommand(previous);
     },
     clearOverride(handle) {
+      const previous = layers.get('runtime')?.get(handle.id);
       layers.get('runtime')?.delete(handle.id);
+      invalidateCommand(previous);
     },
     getLayerSnapshot() {
       const snapshot: Record<string, Record<string, unknown>> = {};

@@ -56,6 +56,29 @@ describe('settingsRegistryCore', () => {
     expect(lookupSetting('c.list')?.default).toEqual(['x']);
   });
 
+  it('parse 应用 normalize 并执行 validate', () => {
+    const validated: unknown[] = [];
+    registerSetting({
+      id: 'd.count',
+      type: 'number',
+      default: 1,
+      normalize: (value) => (typeof value === 'number' ? Math.max(1, Math.floor(value)) : value),
+      validate: (value) => {
+        validated.push(value);
+        if (typeof value !== 'number' || value < 1) throw new Error('must be positive');
+      },
+    });
+    expect(lookupSetting('d.count')?.parse('3.9')).toBe(3);
+    expect(validated).toEqual([3]);
+  });
+
+  it('parse 拒绝类型不匹配与非法枚举', () => {
+    registerSetting({ id: 'd.list', type: 'array', default: [] });
+    registerSetting({ id: 'd.mode', type: 'enum', default: 'a', enumValues: ['a', 'b'] });
+    expect(() => lookupSetting('d.list')?.parse('"x"')).toThrow(/Invalid value for d\.list/);
+    expect(() => lookupSetting('d.mode')?.parse('c')).toThrow(/Invalid value for d\.mode/);
+  });
+
   it('credential 标记与脱敏格式', () => {
     registerSetting({ id: 'key.api', type: 'string', default: '', credential: true });
     registerSetting({ id: 'plain.value', type: 'string', default: 'x' });
