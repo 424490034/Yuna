@@ -90,15 +90,28 @@ describe('sessionJsonlCore', () => {
     await expect(readEntries(file)).rejects.toThrow();
   });
 
-  it('写失败回滚到原长度（不残留半截）', async () => {
+  it('循环引用降级写入（不阻断整批落盘）', async () => {
     await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
     const before = fs.statSync(file).size;
-    // info 传不可序列化循环对象触发写入异常
+    // info 循环引用经降级投影后丢弃自引用字段，entry 其余字段正常落盘
     const cyclic: Record<string, unknown> = { id: 'bad', parentId: null, timestamp: 1, kind: 'custom' };
     cyclic.self = cyclic;
     const r = await appendEntries(file, [cyclic as never]);
+    expect(r.ok).toBe(true);
+    expect(fs.statSync(file).size).toBeGreaterThan(before);
+    const read = await readEntries(file);
+    expect(read.entries.map((entry) => entry.id)).toEqual(['bad']);
+    expect(read.entries[0].self).toBeUndefined();
+  });
+
+  it('磁盘 IO 失败仍回滚（不残留半截）', async () => {
+    // info 目标为目录：open('a') 抛错走回滚分支
+    const dirPath = path.join(dir, 'as-directory');
+    fs.mkdirSync(dirPath);
+    const r = await appendEntries(dirPath, [
+      { id: 'e1', parentId: null, timestamp: 1, kind: 'message', content: 'a' } as never,
+    ]);
     expect(r.ok).toBe(false);
-    expect(fs.statSync(file).size).toBe(before);
   });
 
   it('快照校验：外部追加后旧快照写入被判冲突且不落盘', async () => {

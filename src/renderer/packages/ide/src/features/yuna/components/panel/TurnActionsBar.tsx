@@ -3,7 +3,7 @@
  */
 import { useMemo } from 'react';
 import type { TurnActionId, TurnActionMenuItem } from '../../utils/turnActionsCore';
-import { IconCopy, IconGitSCM, IconHistory, IconPencil, IconRefresh } from '../common/icons';
+import { IconCopy, IconGitSCM, IconHistory, IconPencil, IconPlay, IconRefresh } from '../common/icons';
 
 /** 组件参数 */
 export interface TurnActionsBarProps {
@@ -20,6 +20,7 @@ const ACTION_ICONS = {
   copy: IconCopy,
   edit: IconPencil,
   retry: IconRefresh,
+  continue: IconPlay,
   rewind: IconHistory,
   fork: IconGitSCM,
 } as const;

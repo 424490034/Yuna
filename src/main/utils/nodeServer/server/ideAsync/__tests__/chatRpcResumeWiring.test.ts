@@ -453,3 +453,47 @@ describe('thread 轮次动作 RPC（回退 / 撤销 / 分叉）', () => {
     expect((await chatRpc(makeChatProps('thread:forkFrom', [{}]))).ok).toBe(false);
   });
 });
+
+describe('chat:continue RPC（用户继续原生续跑）', () => {
+  it('未回答 prompt：丢弃截断空助手轮后原样续跑', async () => {
+    const threadId = await createThread();
+    const emptyAssistant = JSON.stringify({ _asyncAssistant: 1, v: 1, parts: [] });
+    readSnapshot().messages[threadId] = [
+      { id: 'u1', role: 'user', content: '实现登录' },
+      { id: 'a1', role: 'assistant', content: emptyAssistant },
+    ] as SnapshotMessageList;
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId }]));
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(true);
+    expect(viewContents(threadId)).toEqual(['实现登录']);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      history?: Array<{ role: string; content: string }>;
+    };
+    expect(captured.continuation).toBeFalsy();
+    expect(captured.history?.at(-1)).toMatchObject({ role: 'user' });
+  });
+
+  it('已有产出：注入隐藏续跑指令且不改写历史', async () => {
+    const threadId = await createThread();
+    const assistantContent = JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'text', text: '已实现登录' }],
+    });
+    readSnapshot().messages[threadId] = [
+      { id: 'u1', role: 'user', content: '实现登录' },
+      { id: 'a1', role: 'assistant', content: assistantContent },
+    ] as SnapshotMessageList;
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId }]));
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(false);
+    expect(viewContents(threadId)).toEqual(['实现登录', assistantContent]);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      continuationReason?: string;
+    };
+    expect(captured.continuation).toBe(true);
+    expect(captured.continuationReason).toBe('manual-continue');
+  });
+});

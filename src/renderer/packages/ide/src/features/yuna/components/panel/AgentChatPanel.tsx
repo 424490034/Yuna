@@ -212,6 +212,8 @@ export type AgentChatPanelProps = {
 		parts?: UserMessagePart[],
 		messageId?: string
 	) => void;
+	/** 原生续跑：让模型接着最近一轮产出继续执行 */
+	onContinueTurn?: (assistantMessageIndex: number) => void;
 	/** 回退/撤销后刷新指定会话消息 */
 	onReloadThreadMessages?: (threadId: string) => Promise<void> | void;
 	/** 分叉后打开新会话 */
@@ -447,6 +449,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onStartInlineResend,
 	onRetryFailedAssistant,
 	onRetryTurn,
+	onContinueTurn,
 	onReloadThreadMessages,
 	onOpenThread,
 	onOpenWorkspaceFile,
@@ -820,6 +823,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		shell: appShell,
 		onEditResend: onStartInlineResend,
 		onRetryTurn,
+		onContinueTurn,
 		onRewind: rewindSession.open,
 		onFork: (messageId) => void rewindSession.forkFrom(messageId),
 	});

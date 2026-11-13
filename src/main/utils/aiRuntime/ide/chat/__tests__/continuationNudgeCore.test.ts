@@ -9,6 +9,7 @@ const texts = {
   inlineEdit: 'INLINE',
   unfinishedTodo: 'TODO',
   transportTruncated: 'TRUNCATED',
+  manualContinue: 'MANUAL',
 };
 
 describe('pickContinuationNudgeText', () => {
@@ -20,6 +21,7 @@ describe('pickContinuationNudgeText', () => {
     expect(pickContinuationNudgeText('unfinished-todo', texts)).toBe('TODO');
     expect(pickContinuationNudgeText('transport-truncated', texts)).toBe('TRUNCATED');
     expect(pickContinuationNudgeText('paused-turn', texts)).toBe('PAUSED');
+    expect(pickContinuationNudgeText('manual-continue', texts)).toBe('MANUAL');
   });
 });
 

@@ -420,6 +420,11 @@ import {
   type TurnCompletionSignal,
 } from '../../../aiRuntime/ide/chat/continuationCore';
 import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
+// info 用户「继续」原生续跑：识别未被回答的原始 prompt 与需丢弃的截断空助手轮
+import {
+  resolveTurnResumePlan,
+  type ResumeTurnMessage,
+} from '../../../aiRuntime/ide/chat/turnResumeCore';
 import {
   createLongTaskProgressState,
   observeLongTaskRound,
@@ -3285,7 +3290,8 @@ function asContinuationReason(value: unknown): ContinuationReason | undefined {
     value === 'budget' ||
     value === 'inline-edit' ||
     value === 'unexpected-stop' ||
-    value === 'unfinished-todo'
+    value === 'unfinished-todo' ||
+    value === 'manual-continue'
     ? value
     : undefined;
 }
@@ -5154,21 +5160,24 @@ function dropTrailingEmptyAssistantTurn(threadId: string): void {
   writeSnapshot(next);
   // info 空轮已落盘时追加空摘要 branch 折叠，锚定空轮之前 entry，重载后不再恢复该空轮
   if (removedId) {
-    persistTrailingEmptyTurnDiscard(threadId, removedId);
+    persistTrailingTurnDiscard(threadId, [removedId]);
   }
 }
 
 /**
- * 持久化丢弃末尾空 assistant 轮：
- * JSONL 追加空摘要 branch 折叠，parentId 指向空轮之前 entry；派生视图据此截断空轮。
- * 仅当目标 entry 仍是 JSONL 最后一条记录时执行：其后若已有 model_mention 等元数据，
- * 折叠会把元数据挂到非活动分支，此时宁可跳过持久化丢弃（快照已移除空轮）。
+ * 持久化丢弃末尾连续轮次：
+ * JSONL 追加空摘要 branch 折叠，parentId 指向最早被丢弃 entry 之前；派生视图据此截断。
+ * 仅当这些 entry 仍以同一顺序位于 JSONL 尾部时执行；其后若已有并发追加，放弃折叠避免误伤。
  */
-function persistTrailingEmptyTurnDiscard(threadId: string, messageId: string): void {
+function persistTrailingTurnDiscard(threadId: string, messageIds: readonly string[]): void {
+  if (messageIds.length === 0) {
+    return;
+  }
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return;
   }
+  const idSet = new Set(messageIds);
   const file = sessionFilePath({
     root: ctx.root,
     workspaceKey: ctx.meta.workspaceKey,
@@ -5176,21 +5185,31 @@ function persistTrailingEmptyTurnDiscard(threadId: string, messageId: string): v
   });
   void enqueueJsonlWrite(threadId, async () => {
     const entries = await readSessionEntries(file);
-    let targetIndex = -1;
+    let firstDroppedIndex = -1;
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
       if (
         (entry.kind === 'message' || entry.kind === 'custom_message') &&
-        entry.id === messageId
+        idSet.has(entry.id)
       ) {
-        targetIndex = index;
+        firstDroppedIndex = index;
+        break;
       }
     }
-    // info 目标已不是末条记录（并发追加了新消息或元数据），放弃折叠避免误伤
-    if (targetIndex < 0 || targetIndex !== entries.length - 1) {
+    if (firstDroppedIndex < 0) {
       return;
     }
-    const target = entries[targetIndex];
+    // info 尾部必须全部是本次丢弃的 entry；混入并发追加或元数据时放弃折叠
+    for (let index = firstDroppedIndex; index < entries.length; index += 1) {
+      const entry = entries[index];
+      const isDropped =
+        (entry.kind === 'message' || entry.kind === 'custom_message') &&
+        idSet.has(entry.id);
+      if (!isDropped) {
+        return;
+      }
+    }
+    const target = entries[firstDroppedIndex];
     await appendBranchEntry({
       root: ctx.root,
       meta: ctx.meta,
@@ -5198,6 +5217,42 @@ function persistTrailingEmptyTurnDiscard(threadId: string, messageId: string): v
       fromEntryId: target.parentId ?? null,
       summary: '',
     });
+  });
+}
+
+/** 把会话消息投影为续跑判定输入（正文拍平 + 工具调用标记 + 是否参与对话回放） */
+function projectResumeTurnMessages(
+  messages: readonly IdeChatMessage[],
+): ResumeTurnMessage[] {
+  return messages.map((message) => {
+    // info 结构化助手载荷即使为空 parts 也不得回退原始 JSON 文本，否则空轮会被误判为已回答
+    const structured =
+      message.role === 'assistant' && isStructuredAssistantMessage(message.content);
+    const parsed = structured
+      ? parseAgentAssistantPayload(message.content) ??
+        parseAgentAssistantPayloadRepaired(message.content)
+      : null;
+    const hasToolCall = parsed
+      ? parsed.parts.some((part) => part.type === 'tool')
+      : !structured && message.role === 'assistant' && /<tool_call\s/i.test(message.content);
+    let text = structured ? '' : message.content;
+    if (parsed) {
+      const textParts: string[] = [];
+      for (const part of parsed.parts) {
+        if (part.type === 'text') {
+          textParts.push(part.text);
+        }
+      }
+      text = textParts.join('\n');
+    }
+    // info 旁注/压缩卡片/后台结果不参与续跑判定，避免把系统通知当作用户 prompt
+    const meta = message.meta;
+    const conversational =
+      meta?.compactCommand !== true &&
+      !meta?.compaction &&
+      !meta?.asyncJob &&
+      !meta?.advisor;
+    return { role: message.role, text, hasToolCall, conversational };
   });
 }
 
@@ -8822,6 +8877,61 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'run-not-found' };
       }
       return { ok: true, run: snapshot };
+    }
+    // info 用户「继续」：优先原样续跑未被回答的 prompt，否则注入隐藏续跑指令
+    case 'chat:continue': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-continue-payload' };
+      }
+      // info 运行中继续会与在途轮抢同一段历史：由渲染层在空闲后重试
+      if (isThreadBusyIncludingAcp(threadId)) {
+        return { ok: false, error: 'chat-in-flight' };
+      }
+      const snapshot = readSnapshot();
+      const history = snapshot.messages[threadId];
+      if (!history || history.length === 0) {
+        return {
+          ok: false,
+          error: snapshot.threads.some((thread) => thread.id === threadId)
+            ? 'continue-empty-history'
+            : 'thread-not-found',
+        };
+      }
+      // info 编码 CLI 会话由 ACP 承接回合，不参与原生续跑
+      if (snapshot.codeCliAcpBindings[threadId]) {
+        return { ok: false, error: 'continue-acp-unsupported' };
+      }
+      rememberThreadWin(threadId, yunaWinId);
+      const plan = resolveTurnResumePlan(projectResumeTurnMessages(history));
+      if (plan.kind === 'resume') {
+        const dropIds = plan.dropIndexes
+          .map((index) => history[index]?.id)
+          .filter((id): id is string => !!id);
+        if (plan.dropIndexes.length > 0) {
+          const dropIndexSet = new Set(plan.dropIndexes);
+          const next = readSnapshot();
+          // info 按下标剔除：未落库 id 的截断轮同样必须移出上下文
+          next.messages[threadId] = (next.messages[threadId] ?? []).filter(
+            (_message, index) => !dropIndexSet.has(index),
+          );
+          writeSnapshot(next);
+          persistTrailingTurnDiscard(threadId, dropIds);
+        }
+        // info 原样续跑：不追加用户消息、不注入续跑提示，直接让模型回答原始 prompt
+        dispatchTurn(readThreadWin(threadId), threadId, plan.promptText, {});
+        return { ok: true, resumed: true };
+      }
+      // info 上轮已有产出：以隐藏续跑指令接续，避免合成用户提示造成重复回答
+      resetGenericContinuation(threadId);
+      dispatchTurn(readThreadWin(threadId), threadId, '', {
+        continuation: true,
+        continuationReason: 'manual-continue',
+        continuationRound: 1,
+        continuationMaxRounds: 1,
+      });
+      return { ok: true, resumed: false };
     }
     // info 中止当前对话轮
     case 'chat:abort': {

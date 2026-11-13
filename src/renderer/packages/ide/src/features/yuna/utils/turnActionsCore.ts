@@ -6,7 +6,7 @@ import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
 import type { ComposerSegment } from './composerSegments';
 
 /** 轮次动作标识 */
-export type TurnActionId = 'copy' | 'edit' | 'retry' | 'rewind' | 'fork';
+export type TurnActionId = 'copy' | 'edit' | 'retry' | 'continue' | 'rewind' | 'fork';
 
 /** 单个菜单项可用状态（文案由调用方按语言解析） */
 export interface TurnActionAvailability {
@@ -34,16 +34,25 @@ export interface TurnActionContext {
   hasContent: boolean;
   /** 重试落点（用户消息下标；-1 表示无可重试目标） */
   retryUserIndex: number;
+  /** 是否为当前会话最后一条消息（「继续」只在末条助手轮开放） */
+  isLastMessage?: boolean;
 }
 
-/** 按顺序给出五个轮次动作的可用状态 */
+/** 按顺序给出六个轮次动作的可用状态 */
 export function buildTurnActionAvailability(context: TurnActionContext): TurnActionAvailability[] {
   const editable = context.role === 'user' && context.persisted && !context.awaitingReply;
   const persistedIdle = context.persisted && !context.awaitingReply;
+  // info 继续执行只在末条助手消息开放：续跑语义针对最近一轮产出
+  const canContinue =
+    context.role === 'assistant' &&
+    context.persisted &&
+    !context.awaitingReply &&
+    context.isLastMessage === true;
   return [
     { id: 'copy', enabled: context.hasContent },
     { id: 'edit', enabled: editable },
     { id: 'retry', enabled: context.retryUserIndex >= 0 && !context.awaitingReply },
+    { id: 'continue', enabled: canContinue },
     { id: 'rewind', enabled: persistedIdle },
     { id: 'fork', enabled: persistedIdle },
   ];
