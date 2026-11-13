@@ -78,11 +78,13 @@ export async function runUnexpectedStopJudge(
   options: UnexpectedStopJudgeOptions,
 ): Promise<boolean | undefined> {
   const request = options.request?.trim();
+  // info 硬截止与传输超时取同一阈值，runner 中止时同步取消底层请求
+  const timeoutMs = options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS;
   const outcome = await unifiedJudgeRunner.run({
     // info 缓存键同时包含用户请求与末轮正文，避免同一句进度更新在不同任务下复用旧结论
     cacheKey: judgmentFingerprint(request ? `${request}\u0000${options.message}` : options.message),
     candidateId: options.modelConfig.modelId,
-    run: async () => {
+    run: async (signal) => {
       const result = await generateText({
         model: createLanguageModel(options.modelConfig),
         prompt: buildUnexpectedStopJudgePrompt({
@@ -91,7 +93,8 @@ export async function runUnexpectedStopJudge(
         }),
         maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
         temperature: 0,
-        abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
+        // info 同时保留传输层自身超时兜底，任一信号触发即取消请求
+        abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
       return result.text;
     },
@@ -99,7 +102,7 @@ export async function runUnexpectedStopJudge(
     fallback: undefined,
     useCache: options.useCache,
     // info 硬截止与传输超时同量级：传输层忽略信号时仍能保证单次判定有界
-    attemptTimeoutMs: options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS,
+    attemptTimeoutMs: timeoutMs,
   });
   return outcome.value;
 }

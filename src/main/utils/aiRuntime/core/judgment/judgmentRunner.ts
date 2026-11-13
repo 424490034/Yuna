@@ -12,11 +12,7 @@ import { isRetryableOneshotError, runOneshotRetry } from '../oneshotRetryCore';
 import type { JudgmentCache } from './judgmentCache';
 import { isJudgmentRejectionStatus } from './judgmentCooldown';
 import type { JudgmentCooldownGuard } from './judgmentCooldown';
-import {
-  JUDGMENT_ATTEMPT_TIMEOUT_MS,
-  isJudgmentTimeoutError,
-  runWithJudgmentTimeout,
-} from './judgmentTimeout';
+import { isJudgmentTimeoutError, runWithJudgmentTimeout } from './judgmentTimeout';
 import type { JudgmentTimeoutEvent, JudgmentTimeoutGuard } from './judgmentTimeout';
 
 // info 拒绝冷却实现与状态判定对外保持既有 import 路径
@@ -84,8 +80,8 @@ export interface JudgmentRunOptions<T> {
   cacheKey: string;
   /** 候选标识（冷却/熔断按此维度记录） */
   candidateId: string;
-  /** 模型调用体（返回原始文本） */
-  run: () => Promise<string>;
+  /** 模型调用体（接收中止信号，支持时用于取消底层请求） */
+  run: (signal: AbortSignal) => Promise<string>;
   /** 输出解析（judgmentCore 校验或领域解析） */
   parse: JudgmentParse<T>;
   /** 失败回退默认值 */
@@ -96,7 +92,7 @@ export interface JudgmentRunOptions<T> {
   isRetryable?: (error: unknown) => boolean;
   /** 重试前回调（可观测） */
   onRetry?: (error: unknown) => void;
-  /** 本次调用硬超时（覆盖 runner 缺省值；非正数关闭） */
+  /** 本次调用硬超时（覆盖 runner 配置；两侧都未配置时不设截止，非正数关闭） */
   attemptTimeoutMs?: number;
 }
 
@@ -110,7 +106,7 @@ export interface JudgmentRunnerDeps<T> {
   circuit?: JudgmentCircuitGuard;
   /** 超时冷却守卫（缺省不冷却） */
   timeoutCooldown?: JudgmentTimeoutGuard;
-  /** 单次调用硬超时（缺省 JUDGMENT_ATTEMPT_TIMEOUT_MS；非正数关闭） */
+  /** 单次调用硬超时（未显式配置不设截止；非正数关闭） */
   attemptTimeoutMs?: number;
   /** 超时回调（可观测；仅在真实超时并进入冷却时触发一次） */
   onTimeout?: (event: JudgmentTimeoutEvent) => void;
@@ -150,7 +146,8 @@ export class JudgmentRunner<T> {
   async run(options: JudgmentRunOptions<T>): Promise<JudgmentRunOutcome<T>> {
     const now = this.deps.now ?? Date.now;
     const useCache = options.useCache !== false;
-    const timeoutMs = options.attemptTimeoutMs ?? this.deps.attemptTimeoutMs ?? JUDGMENT_ATTEMPT_TIMEOUT_MS;
+    // info 未显式配置超时时不施加截止，避免未来调用方被静默截断
+    const timeoutMs = options.attemptTimeoutMs ?? this.deps.attemptTimeoutMs;
     // info 缓存命中：同指纹判定直接复用，不再调模型
     if (useCache && this.deps.cache) {
       const cached = this.deps.cache.get(options.cacheKey, now());
@@ -171,7 +168,7 @@ export class JudgmentRunner<T> {
       const retried = await runOneshotRetry({
         run: () => {
           attempts += 1;
-          return runWithJudgmentTimeout(options.run, timeoutMs);
+          return runWithJudgmentTimeout((signal) => options.run(signal), timeoutMs);
         },
         // info 超时不得重试（即使调用方自定义判据声明可重试），否则会二次拖住整轮
         isRetryable: (error) =>
@@ -199,7 +196,8 @@ export class JudgmentRunner<T> {
         this.deps.timeoutCooldown?.markTimedOut(options.candidateId, now());
         this.deps.onTimeout?.({
           candidateId: options.candidateId,
-          timeoutMs,
+          // info 传输层自带超时错误时 runner 可能未配置阈值，以 0 表示未知
+          timeoutMs: timeoutMs ?? 0,
           cooldownMs: this.deps.timeoutCooldown?.cooldownMs ?? 0,
         });
         return { value: options.fallback, source: 'timeout-fallback', attempts, retried: false };

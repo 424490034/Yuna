@@ -142,8 +142,8 @@ export function resolveAutoThinkingLevel(
 export interface AutoThinkingJudgeCandidate {
   /** 候选标识（模型 ID；缓存/冷却/熔断按此维度隔离） */
   id: string;
-  /** 模型调用体（输入分类提示词，返回原始文本） */
-  run: (prompt: string) => Promise<string>;
+  /** 模型调用体（输入分类提示词与中止信号，返回原始文本） */
+  run: (prompt: string, signal: AbortSignal) => Promise<string>;
 }
 
 /** 统一判官分类执行体依赖（缓存/冷却/熔断/超时实例组） */
@@ -229,9 +229,9 @@ export async function classifyAutoThinkingViaJudge(
     const outcome = await runner.run({
       cacheKey: `${candidate.id}:${judgmentFingerprint(prompt)}`,
       candidateId: candidate.id,
-      run: async () => {
+      run: async (signal) => {
         calls += 1;
-        const text = await candidate.run(prompt);
+        const text = await candidate.run(prompt, signal);
         // info 空响应按候选失败处理（与宿主口径一致：换下一候选，不落缓存）
         if (!text.trim()) {
           throw new Error('auto-thinking 分类器空响应');

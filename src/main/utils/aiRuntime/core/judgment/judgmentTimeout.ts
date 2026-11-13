@@ -2,12 +2,12 @@
  * judgmentTimeout — 判官候选单次硬超时 + 超时冷却
  *
  * 模型调用体可能忽略传输层中止信号（native judge 卡死），仅靠调用方 AbortSignal
- * 无法保证单次调用有界。此处以计时竞态给出硬截止：到点即判本次尝试超时，
- * 不重试（重试只会继续拖住整轮），并按候选维度进入短时冷却，避免后续判定
+ * 无法保证单次调用有界。此处以计时竞态给出硬截止：到点即判本次尝试超时并中止
+ * 底层请求，不重试（重试只会继续拖住整轮），并按候选维度进入短时冷却，避免后续判定
  * 反复撞上同一条卡死路由。冷却表有容量上限，长期存活的进程不会无限增长。
  */
 
-/** 候选单次调用默认硬超时（含建连、请求与响应体等待） */
+/** 候选单次调用推荐硬超时（调用方显式配置时使用；未配置不施加截止） */
 export const JUDGMENT_ATTEMPT_TIMEOUT_MS = 10_000;
 
 /** 超时冷却默认时长（卡死路由短时跳过，避免下一轮立刻重撞） */
@@ -56,7 +56,7 @@ export interface JudgmentTimeoutGuard {
 export interface JudgmentTimeoutEvent {
   /** 候选标识 */
   candidateId: string;
-  /** 本次尝试的硬超时阈值 */
+  /** 本次尝试的硬超时阈值（未配置时为 0） */
   timeoutMs: number;
   /** 生效的冷却时长（未配置冷却时为 0） */
   cooldownMs: number;
@@ -134,35 +134,57 @@ export class JudgmentTimeoutCooldown implements JudgmentTimeoutGuard {
 }
 
 /**
- * 以硬截止执行一次尝试：到点即拒绝为超时错误，不等待模型调用体落定。
+ * 以硬截止执行一次尝试：到点即中止调用体信号并拒绝为超时错误，不等待模型调用体落定。
  *
- * @param task 模型调用体
- * @param timeoutMs 硬超时阈值（非正数表示不设截止）
+ * @param task 模型调用体（接收中止信号，支持时用于取消底层请求）
+ * @param timeoutMs 硬超时阈值（未提供或非正数表示不设截止）
  * @returns 调用体结果
  */
 export function runWithJudgmentTimeout<T>(
-  task: () => Promise<T>,
-  timeoutMs: number,
+  task: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number | undefined,
 ): Promise<T> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return task();
+  // info 统一创建中止控制器：限时与否都向调用体提供信号，限时路径到点触发取消
+  const controller = new AbortController();
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return task(controller.signal);
   }
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new JudgmentAttemptTimeoutError(timeoutMs)), timeoutMs);
+    // info 本次尝试是否已落定：超时后底层迟到结果一律忽略，避免二次结算
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      const error = new JudgmentAttemptTimeoutError(timeoutMs);
+      // info 先中止底层传输层请求，再以超时错误结束本次尝试
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
     let pending: Promise<T>;
     try {
-      pending = task();
+      pending = task(controller.signal);
     } catch (error) {
+      settled = true;
       clearTimeout(timer);
       reject(error);
       return;
     }
     pending.then(
       (value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         clearTimeout(timer);
         resolve(value);
       },
       (error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         clearTimeout(timer);
         reject(error);
       },

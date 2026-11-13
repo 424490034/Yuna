@@ -2421,7 +2421,7 @@ async function classifyAutoThinkingLevelViaLlm(
     lastUserText,
     candidates: candidates.map((candidate) => ({
       id: candidate.config.modelId,
-      run: async (prompt: string) => {
+      run: async (prompt: string, signal: AbortSignal) => {
         // info 走流式通道采集：部分兼容网关对 stream:false 应答返回非 JSON（Invalid JSON response），
         // info 而 SSE 流式应答正常——判定输出仅一个单词，流式拼接成本可忽略
         const streamResult = streamText({
@@ -2430,7 +2430,11 @@ async function classifyAutoThinkingLevelViaLlm(
           prompt,
           maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
           temperature: 0,
-          abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
+          // info 同时保留传输层自身超时兜底，任一信号触发即取消请求
+          abortSignal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
+          ]),
         });
         const text = await streamResult.text;
         judgeRawText = text;
@@ -8600,19 +8604,21 @@ export async function buildIdeToolSet(
           return resolved;
         };
         // info terminal 审批门（规则引擎两级判定 + ask 交互确认；agentId 任务作用域标识「来自子任务」）
-        const gateTerminal = async (
-          label: string,
-          decisionCommand: string | undefined,
-          failText: string,
-        ): Promise<string | null> => {
+        const gateTerminal = async (params: {
+          label: string;
+          decisionCommand?: string;
+          failText: string;
+          cwd?: string;
+        }): Promise<string | null> => {
+          const { label, decisionCommand, failText, cwd } = params;
           if (!interaction) {
             return `error: terminal ${label} requires an interactive session`;
           }
-          const gate = resolveToolGateDecision(
-            interaction,
-            'terminal',
-            decisionCommand !== undefined ? { command: decisionCommand } : {},
-          );
+          const gate = resolveToolGateDecision(interaction, 'terminal', {
+            ...(decisionCommand !== undefined ? { command: decisionCommand } : {}),
+            // info 调用级 cwd 参与受限目录升级判定（按真实执行目录而非固定会话目录）
+            ...(cwd !== undefined && cwd.trim() !== '' ? { cwd } : {}),
+          });
           if (gate.action !== 'ask') {
             return gate.action === 'pass'
               ? null
@@ -8656,11 +8662,10 @@ export async function buildIdeToolSet(
             }
             case 'open': {
               // info 会话创建可交互执行命令，挂审批门（规则未放行时恒确认；无交互上下文时诚实失败）
-              const gateError = await gateTerminal(
-                'open',
-                undefined,
-                '用户未批准此次终端会话创建。',
-              );
+              const gateError = await gateTerminal({
+                label: 'open',
+                failText: '用户未批准此次终端会话创建。',
+              });
               if (gateError) {
                 return gateError;
               }
@@ -8734,11 +8739,10 @@ export async function buildIdeToolSet(
                 return `error: ${writeRunaway.reason}。${writeRunaway.suggestion}`;
               }
               // info 写入即向 pty 提交按键（可能执行任意命令，多行按键流无法可靠过安全白名单），恒确认
-              const writeGateError = await gateTerminal(
-                'write',
-                undefined,
-                '用户未批准此次终端写入。',
-              );
+              const writeGateError = await gateTerminal({
+                label: 'write',
+                failText: '用户未批准此次终端写入。',
+              });
               if (writeGateError) {
                 return writeGateError;
               }
@@ -8800,21 +8804,23 @@ export async function buildIdeToolSet(
                   'or use list_profiles + open + write/read for a persistent interactive session.'
                 );
               }
-              // info 失控扫描预检：盘根/工作区外递归枚举在执行前直接拒绝（附可操作建议）
-              const runGateError = await gateTerminal(
-                'run',
-                command,
-                '用户未批准此次命令执行。',
-              );
-              if (runGateError) {
-                return runGateError;
-              }
               // info 会话内执行：在既有会话中运行并等待完成（工作目录与环境延续）
               const existingSessionId = (input.session_id ?? '').trim();
               // info 预检基准 cwd：既有会话用 session.cwd（可能已 cd 到工作区外），否则用入参 cwd/工作区根
               const runBaseCwd = existingSessionId
                 ? svc.getTerminalSession(existingSessionId)?.cwd
                 : input.cwd;
+              // info 审批门携带真实执行目录：受限目录升级不再只看会话 cwd
+              const runGateError = await gateTerminal({
+                label: 'run',
+                decisionCommand: command,
+                failText: '用户未批准此次命令执行。',
+                cwd: runBaseCwd,
+              });
+              if (runGateError) {
+                return runGateError;
+              }
+              // info 失控扫描预检：盘根/工作区外递归枚举在执行前直接拒绝（附可操作建议）
               const runRunaway = detectRunawayScanCommand(command, {
                 workspaceRoot,
                 baseCwd: runBaseCwd,
@@ -8933,11 +8939,12 @@ export async function buildIdeToolSet(
               const execResolvedCwd = execEffectiveCwd
                 ? resolveCwd(execEffectiveCwd)
                 : undefined;
-              const execGateError = await gateTerminal(
-                'exec',
-                command,
-                '用户未批准此次命令执行。',
-              );
+              const execGateError = await gateTerminal({
+                label: 'exec',
+                decisionCommand: command,
+                failText: '用户未批准此次命令执行。',
+                cwd: input.cwd,
+              });
               if (execGateError) {
                 return execGateError;
               }
