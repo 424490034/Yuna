@@ -1,7 +1,7 @@
 /**
  * readMediaIntegration — read 媒体目标编排层
  * 解析 PDF/归档目标，调用对应服务并把结果交给模型；
- * 超大结果写入工作区临时文档，返回 local:// 引用供后续回读。
+ * 超大结果写入工作区临时文档，返回工作区相对路径供 read 回读。
  */
 
 import { isAbsolute, join, basename } from 'node:path';
@@ -24,11 +24,8 @@ import {
   type TempDocumentCleanupResult,
 } from './tempDocumentStore';
 
-/** 临时文档相对目录（位于 local:// 根内，可被 read 回读） */
+/** 临时文档相对目录（工作区相对路径，落在 read 白名单内） */
 export const MEDIA_DOCUMENT_REL_DIR = '.yuna/local/media-docs';
-
-/** 临时文档展示前缀（local:// 根之后的相对路径） */
-const MEDIA_DOCUMENT_DISPLAY_PREFIX = 'media-docs';
 
 /** 编排入参 */
 export interface MediaReadContext {
@@ -45,16 +42,16 @@ function resolveTargetPath(workspaceRoot: string, filePath: string): string {
   return isAbsolute(filePath) ? filePath : join(workspaceRoot, filePath);
 }
 
-/** 创建临时文档存储（工作区 local:// 根内） */
+/** 创建临时文档存储（工作区相对目录内，展示路径同为工作区相对路径） */
 function createDocumentStore(workspaceRoot: string): TempDocumentStore {
   return new TempDocumentStore({
     rootDir: join(workspaceRoot, ...MEDIA_DOCUMENT_REL_DIR.split('/')),
-    displayPrefix: MEDIA_DOCUMENT_DISPLAY_PREFIX,
+    displayPrefix: MEDIA_DOCUMENT_REL_DIR,
   });
 }
 
 /**
- * 交付文本：未超上限直接返回；超限时先写临时文档再返回预览与 local:// 引用。
+ * 交付文本：未超上限直接返回；超限时先写临时文档再返回预览与工作区相对路径。
  * 临时文档写入失败时降级为截断预览，不影响本次读取。
  */
 async function deliverText(input: {
@@ -74,8 +71,8 @@ async function deliverText(input: {
       return `${preview}\n\n[内容超过输出上限，临时文档写入失败；请缩小读取范围]`;
     }
     return (
-      `${preview}\n\n[完整内容已存入临时文档: local://${ref.displayPath}` +
-      `（${formatByteSize(ref.bytes)}，保留 24 小时）]`
+      `${preview}\n\n[完整内容已存入临时文档]\nPath: ${ref.displayPath}\n` +
+      `[${formatByteSize(ref.bytes)}，保留 24 小时；用 read 读取上述相对路径获取全文]`
     );
   } catch {
     return `${preview}\n\n[内容超过输出上限，临时文档写入失败；请缩小读取范围]`;
