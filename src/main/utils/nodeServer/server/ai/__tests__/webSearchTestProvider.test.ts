@@ -96,6 +96,25 @@ describe('testProviderHandler 搜索源连接测试', () => {
     jest.useRealTimers();
   });
 
+  // info Keenable 无 Key 时不得按预设拦截，应交给引擎验证公共端点
+  it('Keenable 无 Key 时调用引擎验证公共端点', async () => {
+    runEngineSearchMock.mockResolvedValue({
+      providerId: 'keenable',
+      results: [{ title: 'Public', url: 'https://example.com/public', content: 'c', sourceInput: 'q' }],
+      failures: [],
+    });
+
+    const result = await testProviderHandler(makeRequest({ providerId: 'keenable' }));
+
+    expect(result.data.ok).toBe(true);
+    expect(runEngineSearchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'keenable',
+        config: expect.objectContaining({ keysByProvider: {} }),
+      }),
+    );
+  });
+
   // info 缺 Key 路径：需要 Key 的源直接拒绝且不调用引擎
   it('缺少 API Key 时直接返回提示', async () => {
     const result = await testProviderHandler(makeRequest({ providerId: 'tavily' }));

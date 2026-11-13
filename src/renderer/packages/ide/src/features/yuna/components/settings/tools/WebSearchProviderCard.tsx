@@ -32,13 +32,16 @@ export interface WebSearchProviderCardProps {
   onTest: (providerId: string) => void;
 }
 
-// info 状态徽标（免费 / 已配置 / 未配置）
+// info 状态徽标（免费 / 已配置 / 未配置；可选 Key 源无 Key 时按免费展示）
 function resolveStatus(
   preset: WebSearchProviderPreset,
   apiKey: string,
   t: (key: string) => string,
 ): { label: string; className: string } {
   if (!preset.requiresKey) {
+    if (preset.keyOptional && apiKey.trim().length > 0) {
+      return { label: t('settings.builtinTools.statusConfigured'), className: 'ref-mcp-status--connected' };
+    }
     return { label: t('settings.builtinTools.ws.freeBadge'), className: 'ref-mcp-status--connected' };
   }
   if (apiKey.trim().length > 0) {
@@ -73,8 +76,8 @@ export function WebSearchProviderCard(props: WebSearchProviderCardProps) {
           {t('settings.builtinTools.ws.getKey')}
         </a>
       </div>
-      {/* info 免费/自建源无需 Key，隐藏输入框 */}
-      {preset.requiresKey && (
+      {/* info 必配或可选 Key 的源展示输入框，纯免费源隐藏 */}
+      {(preset.requiresKey || preset.keyOptional) && (
         <Form.Item
           className="ref-ws-provider-field"
           name={`provider.${row.id}.apiKey`}

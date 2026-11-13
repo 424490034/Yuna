@@ -117,7 +117,7 @@ describe('runEngineSearch 顺序降级', () => {
   });
 
   it('HN 请求失败后按既有顺序降级到免费链', async () => {
-    const ddgFixture = '<a class="result__a" href="https://example.com/free">Free</a>';
+    const ddgFixture = '<a class="result__a" href="https://news.ycombinator.com/item?id=99">Free</a>';
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('https://hn.algolia.com/api/v1/search')) {
@@ -131,7 +131,7 @@ describe('runEngineSearch 顺序降级', () => {
   });
 
   it('非 HN 站点限定不请求 HN Search API', async () => {
-    const ddgFixture = '<a class="result__a" href="https://example.com/free">Free</a>';
+    const ddgFixture = '<a class="result__a" href="https://github.com/example/free">Free</a>';
     fetchMock.mockResolvedValue(new Response(ddgFixture, { status: 200 }));
     const outcome = await runEngineSearch({ query: 'tern site:github.com', config: makeConfig() });
     expect(outcome.providerId).toBe('duckduckgo');
