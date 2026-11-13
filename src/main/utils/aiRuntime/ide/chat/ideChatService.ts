@@ -876,6 +876,11 @@ import {
   mergeDiscoveredCommands,
   scanCommandDirectories,
 } from './commandDiscoveryCore';
+// info 侧路命令解析：探针收紧与来源优先级统一
+import {
+  hasSideCommandProbe,
+  resolveSideCommandFromSources,
+} from './sideCommandCore';
 // info provider 并发上限：设置域值注入并发闸门（环境变量优先）
 import { setConfiguredProviderConcurrencyLimit } from './providerConcurrencyCore';
 import {
@@ -1098,7 +1103,6 @@ import {
   parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
-  resolveSideCommandQuestion,
   collectDirContextEntries,
   renderAlwaysRuleBlocks,
   renderDirContextBlock,
@@ -4904,12 +4908,9 @@ async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]
   return mergeDiscoveredCommands({ project: projectCommands, user: userCommands, takenSlash: taken });
 }
 
-/** 斜杠命令 token 的廉价前置探测（无命中时跳过磁盘扫描与插件合并） */
-const SIDE_COMMAND_PROBE_RE = /(^|[\s\n])\/[\w-]+(?=\s|$)/;
-
 /**
- * 解析本轮命中的 side:true 文件命令（设置域与插件命令优先；磁盘命令仅补位）。
- * 仅当输入含斜杠命令 token 时才读取磁盘与插件命令，普通消息零额外 IO。
+ * 解析本轮命中的 side:true 文件命令（优先级与普通轮一致：设置域 > 磁盘 > 插件）。
+ * 仅当输入以 /name 起行时才读取磁盘与插件命令，普通路径文本零额外 IO。
  * @param workspaceRoot 工作区根（无工作区时只扫描用户级命令）
  * @param text 用户原始输入
  * @returns 侧问命令与展开后的问题；未命中或非 side 命令时 null
@@ -4918,26 +4919,32 @@ export async function resolveSideCommandForSend(
   workspaceRoot: string | null,
   text: string,
 ): Promise<{ slash: string; question: string } | null> {
-  if (!SIDE_COMMAND_PROBE_RE.test(text)) {
+  if (!hasSideCommandProbe(text)) {
     return null;
   }
+  // info 能力源启停：插件源关闭时跳过插件命令发现，用户命令在合并后按来源过滤
+  const overrides = readCapabilitySourceOverridesFromSettings();
+  const pluginSourceEnabled = overrides.plugin !== false;
   const diskCommands = await loadDiskCommands(workspaceRoot).catch(
     () => [] as AgentPrepCommand[],
   );
-  // info 同名优先级：设置域命令 > 插件命令 > 磁盘文件命令，前两者命中时侧语义不接管
   let pluginCommands: AgentPrepCommand[] = [];
-  try {
-    const runtime = await getPluginRuntimeState(workspaceRoot);
-    pluginCommands = runtime.commands;
-  } catch {
-    // info 插件运行时不可用时降级：仅设置域 + 磁盘命令参与解析
+  if (pluginSourceEnabled) {
+    try {
+      const runtime = await getPluginRuntimeState(workspaceRoot);
+      pluginCommands = runtime.commands;
+    } catch {
+      // info 插件运行时不可用时降级：仅设置域 + 磁盘命令参与解析
+    }
   }
-  const commands: AgentPrepCommand[] = [
-    ...loadUserCommands(),
-    ...pluginCommands,
-    ...diskCommands,
-  ];
-  const hit = resolveSideCommandQuestion(text, commands);
+  const hit = resolveSideCommandFromSources({
+    text,
+    userCommands: loadUserCommands(),
+    diskCommands,
+    pluginCommands,
+    pluginSourceEnabled,
+    overrides,
+  });
   return hit ? { slash: hit.command.slash, question: hit.question } : null;
 }
 
