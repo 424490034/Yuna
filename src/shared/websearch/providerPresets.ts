@@ -127,6 +127,18 @@ export const WEB_SEARCH_PROVIDER_PRESETS: readonly WebSearchProviderPreset[] = [
     group: 'global', supportsBaseUrl: false, keyPlaceholder: 'API Key',
   },
   {
+    id: 'sofya', name: 'Sofya', type: 'search', requiresKey: true,
+    defaultBaseUrl: 'https://sofya.co',
+    description: 'Sofya 网页搜索 API，站点与日期约束可原生下推', docsUrl: 'https://sofya.co/docs',
+    group: 'global', supportsBaseUrl: false, keyPlaceholder: 'API Key',
+  },
+  {
+    id: 'keenable', name: 'Keenable', type: 'search', requiresKey: true,
+    defaultBaseUrl: 'https://api.keenable.ai',
+    description: 'Keenable 搜索 API，未配 Key 时可显式走公共端点', docsUrl: 'https://docs.keenable.ai/api-reference/search',
+    group: 'global', supportsBaseUrl: false, keyPlaceholder: 'API Key',
+  },
+  {
     id: 'ollama', name: 'Ollama', type: 'search', requiresKey: false,
     defaultBaseUrl: 'http://localhost:11434',
     description: '本地 Ollama 联网搜索接口，数据不出本机', docsUrl: 'https://docs.ollama.com/api/web-search',
