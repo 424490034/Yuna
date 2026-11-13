@@ -1,5 +1,8 @@
-// info Yuna Browser Relay 纯状态判定：探活结果解析、版本一致性、失败分类与退避计算
+// info Yuna Browser Relay 纯状态判定：探活结果解析、版本一致性、能力协议、失败分类与退避计算
 // info 本文件不依赖 Electron/Bun，便于主进程与 worker 共用并单独测试
+
+/** 扩展发现协议最低版本（低于该版本无法安全驱动标签页） */
+export const MIN_RELAY_EXTENSION_PROTOCOL = 1;
 
 /** relay 探活快照 */
 export interface RelayProbeSnapshot {
@@ -13,6 +16,10 @@ export interface RelayProbeSnapshot {
   relayVersion?: string;
   /** 已连接扩展版本 */
   extensionVersion?: string;
+  /** relay 支持的发现协议版本 */
+  relayProtocol?: number;
+  /** 已连接扩展支持的发现协议版本（0 表示无兼容扩展） */
+  extensionProtocol?: number;
 }
 
 /** Relay 生命周期状态 */
@@ -82,6 +89,18 @@ function readRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** 读取协议版本号（兼容数字与数字字符串） */
+function readProtocolNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
 /** 归一化版本号：去空白与前置 v */
 export function normalizeRelayVersion(value: string | undefined): string {
   return (value ?? '').trim().replace(/^v/i, '');
@@ -104,6 +123,8 @@ export function classifyRelayProbeResponse(status: number, body: unknown): Relay
     typeof record.ompRelayVersion === 'string' ? record.ompRelayVersion : undefined;
   const extensionVersion =
     typeof record.ompExtensionVersion === 'string' ? record.ompExtensionVersion : undefined;
+  const relayProtocol = readProtocolNumber(record.ompRelayDiscardedTabsProtocol);
+  const extensionProtocol = readProtocolNumber(record.ompExtensionDiscardedTabsProtocol);
   const running = status === 200 || status === 503;
   return {
     reachable: true,
@@ -111,7 +132,17 @@ export function classifyRelayProbeResponse(status: number, body: unknown): Relay
     connected: status === 200,
     ...(relayVersion ? { relayVersion } : {}),
     ...(extensionVersion ? { extensionVersion } : {}),
+    ...(relayProtocol === undefined ? {} : { relayProtocol }),
+    ...(extensionProtocol === undefined ? {} : { extensionProtocol }),
   };
+}
+
+/** 判断已连接扩展的发现协议是否兼容（relay 未上报时视为未知兼容） */
+export function isRelayExtensionProtocolCompatible(snapshot: RelayProbeSnapshot): boolean {
+  if (!snapshot.connected || snapshot.extensionProtocol === undefined) {
+    return true;
+  }
+  return snapshot.extensionProtocol >= MIN_RELAY_EXTENSION_PROTOCOL;
 }
 
 /** 判断启动异常是否表示端口被占用 */

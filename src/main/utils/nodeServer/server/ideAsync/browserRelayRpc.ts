@@ -11,6 +11,7 @@ import {
   openBrowserRelayExtensionFolder,
   readBrowserRelayStatus,
 } from '../../../aiRuntime/ide/browser/browserRelayCore';
+import { ensureBrowserRelayExtensionUpgrade } from '../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly';
 import type { LogicFuncProps } from '../../router';
 
 type Props = LogicFuncProps<BrowserRelayRpcRequest, BrowserRelayRpcResponse>;
@@ -41,14 +42,18 @@ export default async function browserRelayRpc(
   }
 
   try {
+    // info 仅 ensure/install 需要引擎版本；状态与打开页不启动 worker
+    const needsEngineVersion = action === 'ensure' || action === 'install';
+    const engineVersion = needsEngineVersion ? await readEngineVersion() : '';
     if (action === 'ensure') {
+      await ensureBrowserRelayExtensionUpgrade(engineVersion);
       await getIdeToolWorkerClient().ensureBrowserRelay();
+      await ensureBrowserRelayExtensionUpgrade(engineVersion);
     }
-    const engineVersion = await readEngineVersion();
     if (action === 'install') {
       await installBrowserRelayExtension(engineVersion);
     }
-    const status = await readBrowserRelayStatus(engineVersion);
+    const status = await readBrowserRelayStatus(engineVersion || undefined);
     if (action === 'openExtensions') {
       const opened = await openBrowserExtensionsPage(status.browser);
       return opened

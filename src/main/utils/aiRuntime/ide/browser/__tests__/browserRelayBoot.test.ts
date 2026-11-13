@@ -4,9 +4,13 @@
 const mockEnsure = jest.fn();
 const mockInstalled = jest.fn(async () => true);
 const mockStatus = jest.fn(async () => ({ service: { connected: false } }));
+const mockUpgrade = jest.fn(async () => ({ action: 'none', reason: 'in-sync', wrote: false }));
 
 jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
-  getIdeToolWorkerClient: () => ({ ensureBrowserRelay: mockEnsure }),
+  getIdeToolWorkerClient: () => ({
+    ensureBrowserRelay: mockEnsure,
+    getEngineVersion: async () => '18.18.9',
+  }),
 }));
 
 jest.mock('../../settings/capabilitySettingsCore', () => ({
@@ -22,6 +26,10 @@ jest.mock('../browserRelayCore', () => ({
   readBrowserRelayStatus: mockStatus,
 }));
 
+jest.mock('../browserRelayUpgradeAssembly', () => ({
+  ensureBrowserRelayExtensionUpgrade: mockUpgrade,
+}));
+
 describe('browserRelayBoot', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -29,9 +37,11 @@ describe('browserRelayBoot', () => {
     mockEnsure.mockReset();
     mockInstalled.mockReset();
     mockStatus.mockReset();
+    mockUpgrade.mockReset();
     mockInstalled.mockResolvedValue(true);
     mockStatus.mockResolvedValue({ service: { connected: false } });
     mockEnsure.mockResolvedValue({ running: true, connected: false });
+    mockUpgrade.mockResolvedValue({ action: 'none', reason: 'in-sync', wrote: false });
   });
 
   afterEach(() => {
@@ -43,6 +53,9 @@ describe('browserRelayBoot', () => {
     scheduleBrowserRelayAutoConnect();
     await jest.advanceTimersByTimeAsync(12_000);
     expect(mockEnsure).toHaveBeenCalledTimes(1);
+    expect(mockUpgrade.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEnsure.mock.invocationCallOrder[0],
+    );
 
     await jest.advanceTimersByTimeAsync(5_000);
     expect(mockEnsure).toHaveBeenCalledTimes(2);
@@ -50,6 +63,22 @@ describe('browserRelayBoot', () => {
     expect(mockEnsure).toHaveBeenCalledTimes(3);
     await jest.advanceTimersByTimeAsync(15_000);
     expect(mockEnsure).toHaveBeenCalledTimes(4);
+  });
+
+  it('连接前先执行扩展升级，升级失败不阻断连接', async () => {
+    mockUpgrade.mockRejectedValue(new Error('probe failed'));
+    mockEnsure.mockResolvedValue({ running: true, connected: true });
+    const {
+      getBrowserRelayAutoConnectSnapshot,
+      scheduleBrowserRelayAutoConnect,
+    } = await import('../browserRelayBoot');
+
+    scheduleBrowserRelayAutoConnect();
+    await jest.advanceTimersByTimeAsync(12_000);
+
+    expect(mockUpgrade).toHaveBeenCalledWith('18.18.9');
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+    expect(getBrowserRelayAutoConnectSnapshot().status).toBe('connected');
   });
 
   it('扩展未安装时不启动 worker', async () => {

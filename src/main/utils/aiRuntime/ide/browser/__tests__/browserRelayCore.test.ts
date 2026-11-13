@@ -1,6 +1,9 @@
+/**
+ * @jest-environment node
+ */
 // info Yuna Browser Relay 安装测试：扩展写入独立目录并用引擎版本盖章
 import { readFileSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -44,9 +47,49 @@ import {
   installBrowserRelayExtension,
   resolveBrowserRelayExtensionDir,
 } from '../browserRelayCore';
+import { ensureBrowserRelayExtensionUpgrade } from '../browserRelayUpgradeAssembly';
+
+/** 构造 fetch 替身 */
+function mockFetchBody(body: unknown, status = 200): void {
+  global.fetch = jest.fn(async () => ({
+    status,
+    json: async () => body,
+  })) as unknown as typeof fetch;
+}
+
+/** 构造无响应 fetch 替身 */
+function mockFetchUnreachable(): void {
+  global.fetch = jest.fn(async () => {
+    throw new Error('connect ECONNREFUSED');
+  }) as unknown as typeof fetch;
+}
+
+/** 读取安装后的背景脚本 */
+async function readInstalledBackground(): Promise<string> {
+  return readFile(path.join(resolveBrowserRelayExtensionDir(), 'background.js'), 'utf8');
+}
+
+/** 将安装文件改写为旧版本 */
+async function downgradeInstalledFiles(version: string): Promise<void> {
+  const dir = resolveBrowserRelayExtensionDir();
+  const background = await readFile(path.join(dir, 'background.js'), 'utf8');
+  await writeFile(
+    path.join(dir, 'background.js'),
+    background.replace(/^const OMP_INSTALL_VERSION = .*;$/m, `const OMP_INSTALL_VERSION = ${JSON.stringify(version)};`),
+    'utf8',
+  );
+  const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
+    version_name?: string;
+  };
+  manifest.version_name = version;
+  await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`, 'utf8');
+}
 
 describe('browserRelayCore 扩展安装', () => {
+  const originalFetch = global.fetch;
+
   afterEach(async () => {
+    global.fetch = originalFetch;
     await rm(userDataDir, { recursive: true, force: true });
   });
 
@@ -73,4 +116,79 @@ describe('browserRelayCore 扩展安装', () => {
   it('引擎版本缺失时拒绝安装', async () => {
     await expect(installBrowserRelayExtension('')).rejects.toThrow(/引擎版本/);
   });
+
+  it('安装文件落后且无扩展连接时由应用侧原地改写', async () => {
+    await installBrowserRelayExtension(ENGINE_VERSION);
+    await downgradeInstalledFiles('18.18.8');
+    mockFetchUnreachable();
+
+    const result = await ensureBrowserRelayExtensionUpgrade(ENGINE_VERSION);
+
+    expect(result).toMatchObject({ action: 'upgrade', wrote: true });
+    expect(await readInstalledBackground()).toContain(
+      `const OMP_INSTALL_VERSION = ${JSON.stringify(ENGINE_VERSION)};`,
+    );
+  });
+
+  it('扩展可自更新时保留 relay 原地改写路径', async () => {
+    await installBrowserRelayExtension(ENGINE_VERSION);
+    await downgradeInstalledFiles('18.18.8');
+    mockFetchBody({
+      ompRelayVersion: ENGINE_VERSION,
+      ompExtensionVersion: '18.18.8',
+      ompRelayDiscardedTabsProtocol: '1',
+      ompExtensionDiscardedTabsProtocol: '1',
+    });
+
+    const result = await ensureBrowserRelayExtensionUpgrade(ENGINE_VERSION);
+
+    expect(result).toMatchObject({ action: 'upgrade', wrote: false });
+    expect(await readInstalledBackground()).toContain(
+      'const OMP_INSTALL_VERSION = "18.18.8";',
+    );
+  });
+
+  it('扩展低于自更新最低版本时由应用侧改写并等待手动重载', async () => {
+    await installBrowserRelayExtension(ENGINE_VERSION);
+    await downgradeInstalledFiles('18.12.0');
+    mockFetchBody({
+      ompRelayVersion: ENGINE_VERSION,
+      ompExtensionVersion: '18.12.0',
+      ompRelayDiscardedTabsProtocol: '1',
+      ompExtensionDiscardedTabsProtocol: '1',
+    });
+
+    const result = await ensureBrowserRelayExtensionUpgrade(ENGINE_VERSION);
+
+    expect(result).toMatchObject({ action: 'upgrade', wrote: true });
+    expect(await readInstalledBackground()).toContain(
+      `const OMP_INSTALL_VERSION = ${JSON.stringify(ENGINE_VERSION)};`,
+    );
+  });
+
+  it('检测到品牌被改写时在扩展重载后恢复 Yuna 品牌', async () => {
+    await installBrowserRelayExtension(ENGINE_VERSION);
+    const dir = resolveBrowserRelayExtensionDir();
+    const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
+      name?: string;
+    };
+    manifest.name = 'OMP Browser Relay';
+    await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`, 'utf8');
+    mockFetchBody({
+      ompRelayVersion: ENGINE_VERSION,
+      ompExtensionVersion: ENGINE_VERSION,
+      ompRelayDiscardedTabsProtocol: '1',
+      ompExtensionDiscardedTabsProtocol: '1',
+    });
+
+    const result = await ensureBrowserRelayExtensionUpgrade(ENGINE_VERSION);
+
+    expect(result).toMatchObject({ action: 'none', reason: 'branding-restored', wrote: true });
+    const restored = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
+      name?: string;
+    };
+    expect(restored.name).toBe('yuna浏览器控件');
+  });
 });
+
+
