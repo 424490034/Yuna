@@ -8,6 +8,7 @@ import {
   createShellOutputSpillWriter,
   SHELL_SPILL_THRESHOLD_BYTES,
 } from '../commandOutputSpill';
+import { inMemoryArtifactStore } from '../inMemoryArtifactStore';
 
 describe('createShellOutputSpillWriter', () => {
   // info 每个 it 独立临时目录：Windows 下 afterEach rmSync 与下一 it 的 mkdir 同目录
@@ -24,6 +25,27 @@ describe('createShellOutputSpillWriter', () => {
 
   it('无工作区时返回 null（调用方跳过落盘）', () => {
     expect(createShellOutputSpillWriter(undefined)).toBeNull();
+  });
+
+  it('无工作区但会话存在时保留到内存产物并广告 artifact:// 位置', () => {
+    const sessionId = 'thread-mem-spill';
+    inMemoryArtifactStore.clearSession(sessionId);
+    try {
+      const writer = createShellOutputSpillWriter(undefined, sessionId);
+      expect(writer).not.toBeNull();
+      writer?.append(Buffer.from('B'.repeat(SHELL_SPILL_THRESHOLD_BYTES + 1000), 'utf8'));
+
+      const result = writer!.finalize();
+
+      expect(result.spilled).toBe(true);
+      expect(result.logRelPath).toMatch(/^artifact:\/\/\d+$/);
+      const id = result.logRelPath.slice('artifact://'.length);
+      expect(inMemoryArtifactStore.get(sessionId, id)?.content).toHaveLength(
+        SHELL_SPILL_THRESHOLD_BYTES + 1000,
+      );
+    } finally {
+      inMemoryArtifactStore.clearSession(sessionId);
+    }
   });
 
   it('短输出未超阈值：finalize 后删除文件零残留', () => {
