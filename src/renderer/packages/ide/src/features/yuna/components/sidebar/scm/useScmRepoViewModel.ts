@@ -258,6 +258,7 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 				busy,
 				mergeRels: status.conflictRels,
 				stagedRels: status.stagedRels,
+				unstagedRels: status.unstagedRels,
 				untrackedRels: status.untrackedRels,
 				onStageFiles: groupHandlers.onStageFiles,
 				onUnstageAll: groupHandlers.onUnstageAll,

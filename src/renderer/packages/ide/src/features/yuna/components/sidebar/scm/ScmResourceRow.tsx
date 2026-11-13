@@ -5,6 +5,7 @@ import {
 	type ReactNode,
 } from 'react';
 import { FileTypeIcon } from '../../common/fileTypeIcons';
+import { ScmCodicon } from './ScmCodicon';
 import type { ScmResource } from './types';
 
 /** 行内操作按钮文案集合 */
@@ -37,6 +38,10 @@ export interface ScmResourceRowProps {
 	hasSelectionContext: boolean;
 	/** 行内操作文案 */
 	labels: ScmResourceRowLabels;
+	/** 是否展示行内打开动作（默认展示） */
+	showOpenAction?: boolean;
+	/** 行内打开目标：差异或文件（默认文件） */
+	openAction?: 'diff' | 'file';
 	/** 行点击（选择分流） */
 	onSelect(event: ReactMouseEvent): void;
 	/** 打开更改 */
@@ -47,8 +52,6 @@ export interface ScmResourceRowProps {
 	onStage?(): void;
 	/** 取消暂存 */
 	onUnstage?(): void;
-	/** 丢弃 */
-	onDiscard?(): void;
 	/** 右键菜单 */
 	onContextMenu(event: ReactMouseEvent): void;
 	/** 中键点击 */
@@ -94,12 +97,13 @@ export function ScmResourceRow({
 	focused,
 	hasSelectionContext,
 	labels,
+	showOpenAction = true,
+	openAction = 'file',
 	onSelect,
 	onOpenChange,
 	onOpenFile,
 	onStage,
 	onUnstage,
-	onDiscard,
 	onContextMenu,
 	onMiddleClick,
 }: ScmResourceRowProps) {
@@ -169,34 +173,26 @@ export function ScmResourceRow({
 			<span className={`ref-scmv-row-name${isDeleted ? ' is-deleted' : ''}`}>{fileName}</span>
 			{showDir ? <span className="ref-scmv-row-dir">{directory}</span> : null}
 			<div className="ref-scmv-row-actions">
-				<button
-					type="button"
-					className="ref-scmv-row-action"
-					data-icon="open-change"
-					title={labels.openChange}
-					aria-label={labels.openChange}
-					onClick={(event) => {
-						// 行内按钮不触发行选择与打开
-						event.stopPropagation();
-						onOpenChange();
-					}}
-				>
-					↔
-				</button>
-				<button
-					type="button"
-					className="ref-scmv-row-action"
-					data-icon="open-file"
-					title={labels.openFile}
-					aria-label={labels.openFile}
-					onClick={(event) => {
-						// 行内按钮不触发行选择与打开
-						event.stopPropagation();
-						onOpenFile();
-					}}
-				>
-					↗
-				</button>
+				{showOpenAction ? (
+					<button
+						type="button"
+						className="ref-scmv-row-action"
+						data-icon={openAction === 'file' ? 'open-file' : 'open-change'}
+						title={openAction === 'file' ? labels.openFile : labels.openChange}
+						aria-label={openAction === 'file' ? labels.openFile : labels.openChange}
+						onClick={(event) => {
+							// 行内按钮不触发行选择与打开
+							event.stopPropagation();
+							if (openAction === 'file') {
+								onOpenFile();
+							} else {
+								onOpenChange();
+							}
+						}}
+					>
+						<ScmCodicon name={openAction === 'file' ? 'openFile' : 'openChange'} />
+					</button>
+				) : null}
 				{onStage ? (
 					<button
 						type="button"
@@ -210,7 +206,7 @@ export function ScmResourceRow({
 							onStage();
 						}}
 					>
-						+
+						<ScmCodicon name="add" />
 					</button>
 				) : null}
 				{onUnstage ? (
@@ -226,23 +222,7 @@ export function ScmResourceRow({
 							onUnstage();
 						}}
 					>
-						−
-					</button>
-				) : null}
-				{onDiscard ? (
-					<button
-						type="button"
-						className="ref-scmv-row-action is-danger"
-						data-icon="discard"
-						title={labels.discard}
-						aria-label={labels.discard}
-						onClick={(event) => {
-							// 行内按钮不触发行选择与打开
-							event.stopPropagation();
-							onDiscard();
-						}}
-					>
-						↺
+						<ScmCodicon name="remove" />
 					</button>
 				) : null}
 			</div>

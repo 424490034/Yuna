@@ -15,6 +15,10 @@ import type { GraphExpandedState, GraphItem, GraphViewModel, ScmGraphData, UseSc
 const PAGE_SIZE = 20;
 /** 上游差异单次读取上限 */
 const RANGE_LIMIT = 50;
+/** 仓库变更事件名（git 写操作成功后派发） */
+const REPOSITORY_CHANGED_EVENT = 'yuna:scm-repository-changed';
+/** 仓库变更事件合并窗口（毫秒） */
+const REPOSITORY_CHANGED_DEBOUNCE_MS = 120;
 
 /** 空展开态（未展开提交） */
 const EMPTY_EXPANDED: GraphExpandedState = { hash: null, files: [], loading: false };
@@ -56,6 +60,8 @@ export function useScmGraphData({
 	const detailReqRef = useRef<string | null>(null);
 	// 最新 loadPage 引用（迟到响应补偿取最新闭包）
 	const loadPageRef = useRef<(page: number) => Promise<void>>(async () => {});
+	// 仓库变更事件合并定时器
+	const repositoryChangedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	/** 拉取一页提交并增量续算布局（迟到响应整包丢弃） */
 	const loadPage = useCallback(
@@ -187,6 +193,44 @@ export function useScmGraphData({
 		pendingResetRef.current = false;
 		await loadPage(0);
 	}, [shell, active, loadPage, resetData]);
+
+	// 最新 refresh 引用（事件监听避免因回调身份变化重订阅）
+	const refreshRef = useRef(refresh);
+
+	// 同步最新 refresh 回调
+	useEffect(() => {
+		refreshRef.current = refresh;
+	}, [refresh]);
+
+	// 监听仓库变更事件：可见且根匹配时合并刷新，写操作序列不重叠加载
+	useEffect(() => {
+		if (!active) {
+			return undefined;
+		}
+		/** 事件处理器：跳过其他根的事件并推迟刷新 */
+		const handleRepositoryChanged = (event: Event): void => {
+			const detail = (event as CustomEvent<{ rootKey?: string } | undefined>).detail;
+			const eventRootKey = detail?.rootKey;
+			if (eventRootKey && eventRootKey !== rootKey) {
+				return;
+			}
+			if (repositoryChangedTimerRef.current !== null) {
+				clearTimeout(repositoryChangedTimerRef.current);
+			}
+			repositoryChangedTimerRef.current = setTimeout(() => {
+				repositoryChangedTimerRef.current = null;
+				void refreshRef.current();
+			}, REPOSITORY_CHANGED_DEBOUNCE_MS);
+		};
+		window.addEventListener(REPOSITORY_CHANGED_EVENT, handleRepositoryChanged);
+		return () => {
+			window.removeEventListener(REPOSITORY_CHANGED_EVENT, handleRepositoryChanged);
+			if (repositoryChangedTimerRef.current !== null) {
+				clearTimeout(repositoryChangedTimerRef.current);
+				repositoryChangedTimerRef.current = null;
+			}
+		};
+	}, [active, rootKey]);
 
 	/** 加载下一页（滚动触底调用） */
 	const loadMore = useCallback(async () => {

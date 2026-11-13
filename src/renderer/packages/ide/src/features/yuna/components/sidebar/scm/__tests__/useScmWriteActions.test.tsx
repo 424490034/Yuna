@@ -15,9 +15,9 @@ function makeShell() {
 }
 
 /** 渲染写操作 hook */
-function renderActions(shell: NonNullable<Window['yunaShell']>) {
+function renderActions(shell: NonNullable<Window['yunaShell']>, rootKey?: string) {
 	const refreshGit = jest.fn(async () => undefined);
-	const hook = renderHook(() => useScmWriteActions({ shell, t, refreshGit }));
+	const hook = renderHook(() => useScmWriteActions({ shell, t, rootKey, refreshGit }));
 	return { hook, refreshGit };
 }
 
@@ -61,5 +61,36 @@ describe('useScmWriteActions 仓库操作', () => {
 
 		expect(shell.invoke).toHaveBeenCalledWith('git:abortOperation', 'main');
 		expect(hook.result.current.pendingDanger).toBeNull();
+	});
+
+	it('写操作成功后广播仓库变更事件并携带根标识', async () => {
+		const shell = makeShell();
+		const { hook } = renderActions(shell, 'ref/demo');
+		const listener = jest.fn();
+		window.addEventListener('yuna:scm-repository-changed', listener);
+
+		await act(async () => {
+			await hook.result.current.continueOperation();
+		});
+
+		window.removeEventListener('yuna:scm-repository-changed', listener);
+		expect(listener).toHaveBeenCalledTimes(1);
+		const event = listener.mock.calls[0][0] as CustomEvent<{ rootKey: string }>;
+		expect(event.detail).toEqual({ rootKey: 'ref/demo' });
+	});
+
+	it('合并与变基按引用参数调用对应 RPC', async () => {
+		const shell = makeShell();
+		const { hook } = renderActions(shell, 'ref/demo');
+
+		await act(async () => {
+			await hook.result.current.mergeBranch('dev');
+		});
+		await act(async () => {
+			await hook.result.current.rebaseBranch('main');
+		});
+
+		expect(shell.invoke).toHaveBeenCalledWith('git:merge', { ref: 'dev' }, 'ref/demo');
+		expect(shell.invoke).toHaveBeenCalledWith('git:rebase', { ref: 'main' }, 'ref/demo');
 	});
 });

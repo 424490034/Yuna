@@ -76,19 +76,20 @@ function makeProps(overrides: Partial<ScmChangesViewProps> = {}): ScmChangesView
 		model: makeModel(),
 		repoCollapsed: false,
 		onToggleRepo: jest.fn(),
-		onRefresh: jest.fn(),
 		onMoreRepo: jest.fn(),
 		onCheckoutBranch: jest.fn(),
 		onSync: jest.fn(),
 		input: { value: '', onChange: jest.fn(), onCommit: jest.fn() },
 		primary: {
+			kind: 'commit',
 			action: 'commit',
 			label: '提交',
 			title: '提交更改',
+			icon: 'check',
 			disabled: false,
+			commitDisabled: false,
 			running: false,
 			canAmend: true,
-			canPublish: false,
 			onPrimary: jest.fn(),
 			onSelect: jest.fn(),
 		},
@@ -134,20 +135,14 @@ describe('ScmChangesView 仓库头', () => {
 		expect(container.querySelector('.ref-scmv-repo-name')).toHaveTextContent('yuna');
 		expect(container.querySelector('.ref-scmv-repo-count')).toHaveTextContent('5');
 		expect(container.querySelector('.ref-scmv-repo-branch')).toHaveTextContent('main');
-		expect(container.querySelector('.ref-scmv-repo-commit')).toHaveTextContent('提交');
 		expect(container.querySelector('.ref-scmv-sync-count')).toHaveTextContent('↓1');
 		expect(container.querySelector('.ref-scmv-sync-count')).toHaveTextContent('↑2');
 	});
-	it('仓库头点击与动作按钮分别触发折叠和回调', () => {
+	it('仓库头点击触发折叠', () => {
 		const onToggleRepo = jest.fn();
-		const onRefresh = jest.fn();
-		const { container } = renderView(makeProps({ onToggleRepo, onRefresh }));
+		const { container } = renderView(makeProps({ onToggleRepo }));
 
 		fireEvent.click(container.querySelector('.ref-scmv-repo-head') as HTMLElement);
-		expect(onToggleRepo).toHaveBeenCalledTimes(1);
-
-		fireEvent.click(container.querySelector('.ref-scmv-repo-action') as HTMLElement);
-		expect(onRefresh).toHaveBeenCalledTimes(1);
 		expect(onToggleRepo).toHaveBeenCalledTimes(1);
 	});
 });
@@ -170,9 +165,37 @@ describe('ScmChangesView 提交输入与动作行', () => {
 		expect(props.primary.onPrimary).toHaveBeenCalledTimes(1);
 
 		fireEvent.click(container.querySelector('.ref-scmv-action-more') as HTMLElement);
-		expect(screen.queryByText('提交（修补上次提交）')).toBeNull();
+		expect(screen.getByRole('menuitem', { name: /提交（修补上次提交）/ })).toHaveAttribute('aria-disabled', 'true');
 		fireEvent.click(screen.getByRole('menuitem', { name: /提交更改/ }));
 		expect(props.primary.onSelect).toHaveBeenCalledWith('commit');
+	});
+	it('无暂存变更提示渲染选项并转发回调', async () => {
+		const root = document.createElement('div');
+		root.id = 'root';
+		document.body.appendChild(root);
+		const onYes = jest.fn();
+		renderView(
+			makeProps({
+				primary: {
+					...makeProps().primary,
+					smartCommitPrompt: {
+						open: true,
+						busy: false,
+						onYes,
+						onAlways: jest.fn(),
+						onNever: jest.fn(),
+						onCancel: jest.fn(),
+					},
+				},
+			}),
+		);
+
+		expect(
+			await screen.findByText('没有已暂存的更改。是否要暂存全部更改并直接提交？'),
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: '是' }));
+		expect(onYes).toHaveBeenCalledTimes(1);
+		root.remove();
 	});
 	it('运行中主按钮调用取消回调', () => {
 		const onCancel = jest.fn();

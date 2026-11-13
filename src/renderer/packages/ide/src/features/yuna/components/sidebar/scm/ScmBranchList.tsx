@@ -2,7 +2,7 @@
  * SCM 分支列表：当前分支标记、行右键菜单、内联重命名与新建分支输入。
  */
 
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 
 /** 分支重命名内联态 */
 export interface ScmBranchRenaming {
@@ -38,6 +38,10 @@ export interface ScmBranchListProps {
 	onNewDraftChange(value: string): void;
 	/** 提交新建分支 */
 	onNewSubmit(): void;
+	/** 新建分支输入聚焦信号（0 = 不聚焦） */
+	focusNewToken?: number;
+	/** 聚焦完成回调（用于清除信号，避免后续重渲染再次抢焦点） */
+	onNewFocused?(): void;
 }
 
 /** 分支列表 */
@@ -54,7 +58,24 @@ export function ScmBranchList({
 	onRenameCancel,
 	onNewDraftChange,
 	onNewSubmit,
+	focusNewToken = 0,
+	onNewFocused,
 }: ScmBranchListProps) {
+	// 新建分支输入引用（聚焦信号触发）
+	const newInputRef = useRef<HTMLInputElement>(null);
+	// 聚焦回调最新引用（避免回调变化导致重复聚焦）
+	const onNewFocusedRef = useRef(onNewFocused);
+	onNewFocusedRef.current = onNewFocused;
+
+	// 收到聚焦信号时聚焦新建输入并通知调用方清除信号
+	useEffect(() => {
+		if (!focusNewToken) {
+			return;
+		}
+		newInputRef.current?.focus();
+		onNewFocusedRef.current?.();
+	}, [focusNewToken]);
+
 	return (
 		<div className="ref-scm-branch-list">
 			{branches.map((name) => (
@@ -97,6 +118,7 @@ export function ScmBranchList({
 				</div>
 			))}
 			<input
+				ref={newInputRef}
 				type="text"
 				className="ref-scm-branch-rename"
 				value={newDraft}

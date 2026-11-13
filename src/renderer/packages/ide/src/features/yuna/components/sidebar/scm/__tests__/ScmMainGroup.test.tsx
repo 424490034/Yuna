@@ -1,0 +1,111 @@
+/**
+ * ScmMainGroup 测试：主动作同步计数、发布分支提示与无暂存提交可用性。
+ */
+
+import { render } from '@testing-library/react';
+import { I18nProvider } from '../../../../i18n';
+import type { GitPathStatusMap } from '../../../../explorer/types';
+import type { ScmWriteActions } from '../../../../hooks/useScmWriteActions';
+import { ScmMainGroup } from '../../ScmMainGroup';
+import type { ScmMainGroupProps } from '../scmGroupTypes';
+
+// 文件图标桩：避免引入 react-dom/server
+jest.mock('../../../common/fileTypeIcons', () => ({
+	FileTypeIcon: ({ fileName, isDirectory }: { fileName: string; isDirectory: boolean }) => (
+		<span data-testid="file-icon">{isDirectory ? `dir:${fileName}` : `file:${fileName}`}</span>
+	),
+}));
+
+// 提交输入桩：避开 Monaco 编辑器
+jest.mock('../ScmCommitInput', () => ({
+	ScmCommitInput: (props: { branch: string }) => <textarea data-testid="commit-input" data-branch={props.branch} />,
+}));
+
+/** 构造主项目写操作桩 */
+function makeActions(): ScmWriteActions {
+	return {
+		busy: false,
+		commit: jest.fn(async () => true),
+		commitOptions: jest.fn(async () => ({ canAmend: true })),
+		push: jest.fn(async () => true),
+		sync: jest.fn(async () => true),
+		abort: jest.fn(async () => true),
+		stashList: jest.fn(async () => null),
+	} as unknown as ScmWriteActions;
+}
+
+/** 构造主项目组属性 */
+function makeProps(overrides: Partial<ScmMainGroupProps> = {}): ScmMainGroupProps {
+	return {
+		repoName: 'yuna',
+		shell: undefined,
+		branch: 'main',
+		staged: [],
+		unstaged: [],
+		untracked: [],
+		conflicts: [],
+		pathStatus: {} as GitPathStatusMap,
+		branchList: [],
+		branchListCurrent: 'main',
+		onCheckoutBranch: jest.fn(),
+		actions: makeActions(),
+		onRefresh: jest.fn(),
+		onOpenFile: jest.fn(),
+		onOpenChange: jest.fn(),
+		onOpenMergeEditor: jest.fn(),
+		copyPath: jest.fn(),
+		reveal: jest.fn(),
+		revealInOs: jest.fn(),
+		viewMode: 'tree',
+		sortKey: 'path',
+		...overrides,
+	};
+}
+
+/** 渲染主项目组 */
+function renderGroup(props: ScmMainGroupProps) {
+	return render(
+		<I18nProvider>
+			<ScmMainGroup {...props} />
+		</I18nProvider>,
+	);
+}
+
+describe('ScmMainGroup 主动作', () => {
+	it('同步更改按钮文案与提示包含落后/领先计数', () => {
+		const { container } = renderGroup(
+			makeProps({ sync: { hasUpstream: true, ahead: 2, behind: 1, branch: 'main' } }),
+		);
+		const row = container.querySelector('.ref-scmv-action-row') as HTMLElement;
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(row).toHaveAttribute('data-primary-kind', 'sync');
+		expect(button).toHaveTextContent('同步更改 1↓ 2↑');
+		expect(button).toHaveAttribute('title', '同步更改 1↓ 2↑');
+	});
+
+	it('发布分支提示包含分支名且文案保持简短', () => {
+		const { container } = renderGroup(
+			makeProps({ branch: 'feat/x', sync: { hasUpstream: false, ahead: 0, behind: 0, branch: 'feat/x' } }),
+		);
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(button).toHaveTextContent('发布分支');
+		expect(button).toHaveAttribute('title', '发布分支 "feat/x"');
+	});
+
+	it('仅有未暂存变更时提交按钮可用', () => {
+		const { container } = renderGroup(
+			makeProps({
+				unstaged: ['a.ts'],
+				pathStatus: { 'a.ts': { xy: ' M', label: 'M' } } as GitPathStatusMap,
+				sync: { hasUpstream: true, ahead: 0, behind: 0, branch: 'main' },
+			}),
+		);
+		const row = container.querySelector('.ref-scmv-action-row') as HTMLElement;
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(row).toHaveAttribute('data-primary-kind', 'commit');
+		expect(button).not.toBeDisabled();
+	});
+});

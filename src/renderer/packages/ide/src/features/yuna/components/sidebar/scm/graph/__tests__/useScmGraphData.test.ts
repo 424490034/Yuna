@@ -27,6 +27,11 @@ function callsOf(invoke: jest.Mock, channel: string): unknown[][] {
 	return invoke.mock.calls.filter((call) => call[0] === channel);
 }
 
+/** 真实定时器下等待指定毫秒 */
+function wait(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** 构造 hook 入参 */
 function makeProps(shell: { invoke: jest.Mock }, overrides: Partial<UseScmGraphDataOptions> = {}): UseScmGraphDataOptions {
 	return { shell, rootKey: 'main', ...overrides };
@@ -228,5 +233,65 @@ describe('useScmGraphData 上游与详情', () => {
 		expect(callsOf(invoke, 'git:logGraph')).toHaveLength(2);
 		expect(callsOf(invoke, 'git:logGraph')[1]).toEqual(['git:logGraph', 20, 0, '', 'main']);
 		expect(result.current.viewModel.items).toHaveLength(1);
+	});
+});
+
+describe('useScmGraphData 仓库变更事件', () => {
+	it('active 且根匹配时合并事件后重拉首页', async () => {
+		const invoke = jest.fn(async (channel: string) => {
+			if (channel === 'git:logGraph') {
+				return { ok: true, commits: [makeCommit('a')] };
+			}
+			return { ok: true, incoming: [], outgoing: [] };
+		});
+		const shell = { invoke };
+		const { result } = renderHook(() => useScmGraphData(makeProps(shell)));
+		await waitFor(() => expect(callsOf(invoke, 'git:logGraph')).toHaveLength(1));
+
+		// 连续两次事件（含缺省 rootKey）合并为一次刷新
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed', { detail: { rootKey: 'main' } }));
+			window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed'));
+		});
+
+		await waitFor(() => expect(callsOf(invoke, 'git:logGraph')).toHaveLength(2));
+		expect(callsOf(invoke, 'git:logGraph')[1]).toEqual(['git:logGraph', 20, 0, '', 'main']);
+		await waitFor(() => expect(result.current.viewModel.items).toHaveLength(1));
+	});
+
+	it('active=false 时忽略事件', async () => {
+		const invoke = jest.fn(async () => ({ ok: true, commits: [] }));
+		const shell = { invoke };
+		renderHook(() => useScmGraphData(makeProps(shell, { active: false })));
+
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed', { detail: { rootKey: 'main' } }));
+		});
+		await act(async () => {
+			await wait(200);
+		});
+
+		expect(invoke).not.toHaveBeenCalled();
+	});
+
+	it('不同 rootKey 的事件被忽略', async () => {
+		const invoke = jest.fn(async (channel: string) => {
+			if (channel === 'git:logGraph') {
+				return { ok: true, commits: [makeCommit('a')] };
+			}
+			return { ok: true, incoming: [], outgoing: [] };
+		});
+		const shell = { invoke };
+		renderHook(() => useScmGraphData(makeProps(shell)));
+		await waitFor(() => expect(callsOf(invoke, 'git:logGraph')).toHaveLength(1));
+
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed', { detail: { rootKey: 'other' } }));
+		});
+		await act(async () => {
+			await wait(200);
+		});
+
+		expect(callsOf(invoke, 'git:logGraph')).toHaveLength(1);
 	});
 });

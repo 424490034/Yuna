@@ -221,7 +221,6 @@ describe('ScmResourceRow 交互', () => {
 		const onOpenFile = jest.fn();
 		const onStage = jest.fn();
 		const onUnstage = jest.fn();
-		const onDiscard = jest.fn();
 		const { container } = render(
 			<ScmResourceRow
 				{...makeRowProps(makeResource('src/a.ts'), {
@@ -230,7 +229,6 @@ describe('ScmResourceRow 交互', () => {
 					onOpenFile,
 					onStage,
 					onUnstage,
-					onDiscard,
 				})}
 			/>,
 		);
@@ -238,15 +236,11 @@ describe('ScmResourceRow 交互', () => {
 
 		fireEvent.click(row.querySelector('[data-icon="stage"]') as HTMLElement);
 		fireEvent.click(row.querySelector('[data-icon="unstage"]') as HTMLElement);
-		fireEvent.click(row.querySelector('[data-icon="discard"]') as HTMLElement);
 		fireEvent.click(row.querySelector('[data-icon="open-file"]') as HTMLElement);
-		fireEvent.click(row.querySelector('[data-icon="open-change"]') as HTMLElement);
 
 		expect(onStage).toHaveBeenCalledTimes(1);
 		expect(onUnstage).toHaveBeenCalledTimes(1);
-		expect(onDiscard).toHaveBeenCalledTimes(1);
 		expect(onOpenFile).toHaveBeenCalledTimes(1);
-		expect(onOpenChange).toHaveBeenCalledTimes(1);
 		expect(onSelect).not.toHaveBeenCalled();
 	});
 

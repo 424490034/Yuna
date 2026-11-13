@@ -1,196 +1,145 @@
 /**
- * SCM 主提交动作行：全宽主按钮 + 右侧拆分菜单。
- *
- * 主按钮按运行态切换为取消，菜单按可用性列出提交、一次性动作、发布与同步。
+ * SCM 主提交动作行：VS Code 风格分裂按钮（图标 + 文本）与四项提交下拉。
+ * 主按钮按仓库状态选择 提交 / 同步更改 / 发布分支 / 继续合并或变基；
+ * 下拉仅保留 提交、提交（修补）、提交并推送、提交并同步，其余命令移至标题 More Actions。
  */
 
-import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useI18n } from '../../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from '../ScmContextMenu';
-import { ScmCodicon } from './ScmCodicon';
-import type { ScmCommitOnceAction, ScmCommitPrimaryAction } from './types';
+import { ScmCodicon, type ScmCodiconName } from './ScmCodicon';
+import type { ScmCommitPrimaryAction } from './types';
+
+/** 主按钮当前承载的动作 */
+export type ScmCommitButtonPrimaryKind =
+	| 'commit'
+	| 'commitPush'
+	| 'commitSync'
+	| 'sync'
+	| 'publish'
+	| 'continueMerge'
+	| 'continueRebase';
 
 /** 主提交动作行组件属性 */
 export interface ScmActionButtonRowProps {
-	/** 当前主动作 */
-	primary: ScmCommitPrimaryAction;
+	/** 主按钮动作类型 */
+	primaryKind: ScmCommitButtonPrimaryKind;
 	/** 主按钮文案 */
 	primaryLabel: string;
 	/** 主按钮悬浮标题 */
 	primaryTitle: string;
-	/** 是否禁用全部动作 */
-	disabled: boolean;
-	/** 是否有提交进行中 */
+	/** 主按钮图标 */
+	primaryIcon: ScmCodiconName;
+	/** 主按钮禁用条件（运行中仍可点击取消） */
+	primaryDisabled: boolean;
+	/** 提交菜单四项是否禁用（无变更 / 校验阻断） */
+	commitDisabled: boolean;
+	/** 是否有操作进行中 */
 	running: boolean;
+	/** 当前记忆的提交动作（用于菜单勾选语义，无勾选样式时仅作默认提示） */
+	commitAction: ScmCommitPrimaryAction;
 	/** 是否允许修补上次提交 */
 	canAmend: boolean;
-	/** 是否允许签名提交 */
-	canSignoff?: boolean;
-	/** 是否允许跳过校验提交 */
-	canNoVerify?: boolean;
-	/** 是否允许发布分支 */
-	canPublish: boolean;
-	/** 是否允许提交全部更改（存在任意变更即可） */
-	canCommitAll?: boolean;
-	/** 触发主动作 */
+	/** 触发主按钮 */
 	onPrimary(): void;
 	/** 取消进行中的提交 */
 	onCancel?(): void;
-	/** 选择主动作 */
-	onSelect(action: ScmCommitPrimaryAction): void;
-	/** 选择一次性提交动作 */
-	onSelectOnce?(action: ScmCommitOnceAction): void;
-	/** 发布分支 */
-	onPublish?(): void;
-	/** 同步更改 */
-	onSync?(): void;
+	/** 选择提交动作并执行 */
+	onCommitAction(action: ScmCommitPrimaryAction): void;
 }
 
 /** SCM 主提交动作行 */
 export function ScmActionButtonRow({
-	primary,
+	primaryKind,
 	primaryLabel,
 	primaryTitle,
-	disabled,
+	primaryIcon,
+	primaryDisabled,
+	commitDisabled,
 	running,
+	commitAction,
 	canAmend,
-	canSignoff = false,
-	canNoVerify = false,
-	canPublish,
-	canCommitAll = true,
 	onPrimary,
 	onCancel,
-	onSelect,
-	onSelectOnce,
-	onPublish,
-	onSync,
+	onCommitAction,
 }: ScmActionButtonRowProps) {
 	const { t } = useI18n();
 	/** 菜单锚点（null 表示收起） */
 	const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
-	/** 非运行状态下才整体禁用 */
-	const disabledAll = disabled && !running;
+	/** 提交四项统一禁用条件 */
+	const commitItemsDisabled = commitDisabled || running;
+	/** 仅提交类主按钮提供二级提交命令，同步/发布/继续操作无下拉 */
+	const showMore = primaryKind === 'commit' || primaryKind === 'commitPush' || primaryKind === 'commitSync';
 
-	/** 打开拆分菜单并记录锚点 */
+	// 主按钮动作类型切换时收起残留菜单
+	useEffect(() => {
+		setMenuPos(null);
+	}, [primaryKind]);
+
+	/** 打开分裂菜单并记录锚点 */
 	const openMenu = useCallback(
 		(event: ReactMouseEvent<HTMLButtonElement>) => {
-			if (running) {
+			if (running || !showMore) {
 				return;
 			}
 			event.stopPropagation();
 			const rect = event.currentTarget.getBoundingClientRect();
-			setMenuPos({ x: rect.left, y: rect.bottom });
+			setMenuPos({ x: rect.left, y: rect.bottom + 2 });
 		},
-		[running],
+		[running, showMore],
 	);
 
-	/** 关闭拆分菜单 */
+	/** 关闭分裂菜单 */
 	const closeMenu = useCallback(() => {
 		setMenuPos(null);
 	}, []);
 
-	/** 选中动作后收起菜单并回传 */
-	const selectAction = useCallback(
+	/** 选中提交动作后收起菜单并执行 */
+	const selectCommit = useCallback(
 		(action: ScmCommitPrimaryAction) => {
 			setMenuPos(null);
-			onSelect(action);
+			onCommitAction(action);
 		},
-		[onSelect],
+		[onCommitAction],
 	);
 
-	/** 选中一次性动作后收起菜单并回传 */
-	const selectOnce = useCallback(
-		(action: ScmCommitOnceAction) => {
-			setMenuPos(null);
-			onSelectOnce?.(action);
-		},
-		[onSelectOnce],
-	);
-
-	/** 执行附加动作后收起菜单 */
-	const runExtra = useCallback((action?: () => void) => {
-		setMenuPos(null);
-		action?.();
-	}, []);
-
-	/** 菜单项：提交动作 → 一次性动作 → 分隔线 → 发布/同步 */
-	const items = useMemo<ScmMenuItem[]>(() => {
-		const list: ScmMenuItem[] = [
+	/** 下拉菜单项：VS Code 的四项提交命令（分组：提交/修补 与 推送/同步） */
+	const items = useMemo<ScmMenuItem[]>(
+		() => [
 			{
 				key: 'commit',
 				label: t('scm.action.commitChanges'),
-				checked: primary === 'commit',
-				disabled: disabledAll,
-				onClick: () => selectAction('commit'),
+				icon: 'check',
+				disabled: commitItemsDisabled,
+				onClick: () => selectCommit('commit'),
 			},
-		];
-		if (canAmend) {
-			list.push({
+			{
 				key: 'commitAmend',
 				label: t('scm.action.commitAmend'),
-				checked: primary === 'commitAmend',
-				disabled: disabledAll,
-				onClick: () => selectAction('commitAmend'),
-			});
-		}
-		list.push(
+				icon: 'check',
+				disabled: commitItemsDisabled || !canAmend,
+				onClick: () => selectCommit('commitAmend'),
+			},
 			{
 				key: 'commitPush',
 				label: t('scm.action.commitAndPush'),
-				checked: primary === 'commitPush',
-				disabled: disabledAll,
-				onClick: () => selectAction('commitPush'),
+				icon: 'arrowUp',
+				separatorBefore: true,
+				disabled: commitItemsDisabled,
+				onClick: () => selectCommit('commitPush'),
 			},
 			{
 				key: 'commitSync',
 				label: t('scm.action.commitAndSync'),
-				checked: primary === 'commitSync',
-				disabled: disabledAll,
-				onClick: () => selectAction('commitSync'),
+				icon: 'sync',
+				disabled: commitItemsDisabled,
+				onClick: () => selectCommit('commitSync'),
 			},
-		);
-		if (canSignoff) {
-			list.push({
-				key: 'commitSignoff',
-				label: t('scm.action.commitSigned'),
-				disabled: disabledAll,
-				onClick: () => selectOnce('commitSignoff'),
-			});
-		}
-		list.push({
-			key: 'commitAll',
-			label: t('scm.action.commitAll'),
-			disabled: running || !canCommitAll,
-			onClick: () => selectOnce('commitAll'),
-		});
-		if (canNoVerify) {
-			list.push({
-				key: 'commitNoVerify',
-				label: t('scm.action.commitNoVerify'),
-				disabled: disabledAll,
-				onClick: () => selectOnce('commitNoVerify'),
-			});
-		}
-		if (canPublish) {
-			list.push({
-				key: 'publish',
-				label: t('scm.action.publishBranch'),
-				disabled: running,
-				separatorBefore: true,
-				onClick: () => runExtra(onPublish),
-			});
-		}
-		list.push({
-			key: 'sync',
-			label: t('scm.action.syncChanges'),
-			disabled: running,
-			separatorBefore: !canPublish,
-			onClick: () => runExtra(onSync),
-		});
-		return list;
-	}, [canAmend, canNoVerify, canPublish, canSignoff, canCommitAll, disabledAll, running, onPublish, onSync, primary, runExtra, selectAction, selectOnce, t]);
+		],
+		[canAmend, commitItemsDisabled, selectCommit, t],
+	);
 
-	/** 主按钮点击：运行中取消，否则触发主提交 */
+	/** 主按钮点击：运行中取消，否则触发主动作 */
 	const handlePrimary = useCallback(() => {
 		if (running) {
 			(onCancel ?? onPrimary)();
@@ -199,37 +148,38 @@ export function ScmActionButtonRow({
 		onPrimary();
 	}, [onCancel, onPrimary, running]);
 
-	/** 主按钮文案 */
+	/** 运行中按钮切换为取消提示 */
 	const label = running ? t('scm.cancelCommit') : primaryLabel;
-	/** 主按钮悬浮标题 */
 	const title = running ? t('scm.cancelCommit') : primaryTitle;
 
 	return (
-		<div className="ref-scmv-action-row">
+		<div className="ref-scmv-action-row" data-primary-kind={primaryKind} data-commit-action={commitAction}>
 			<button
 				type="button"
 				className={`ref-scmv-action-btn${running ? ' is-running' : ''}`}
 				title={title}
 				aria-label={title}
 				aria-busy={running || undefined}
-				disabled={disabledAll}
+				disabled={primaryDisabled && !running}
 				onClick={handlePrimary}
 			>
-				<ScmCodicon name={running ? 'stop' : 'check'} className="ref-scmv-action-icon" />
+				<ScmCodicon name={running ? 'stop' : primaryIcon} className="ref-scmv-action-icon" />
 				<span className="ref-scmv-action-label">{label}</span>
 			</button>
-			<button
-				type="button"
-				className="ref-scmv-action-more"
-				title={t('scm.more')}
-				aria-label={t('scm.more')}
-				aria-haspopup="menu"
-				aria-expanded={menuPos !== null}
-				disabled={running}
-				onClick={openMenu}
-			>
-				<ScmCodicon name="chevronDown" />
-			</button>
+			{showMore ? (
+				<button
+					type="button"
+					className="ref-scmv-action-more"
+					title={t('scm.more')}
+					aria-label={t('scm.more')}
+					aria-haspopup="menu"
+					aria-expanded={menuPos !== null}
+					disabled={running}
+					onClick={openMenu}
+				>
+					<ScmCodicon name="chevronDown" />
+				</button>
+			) : null}
 			{menuPos ? (
 				<ScmContextMenu x={menuPos.x} y={menuPos.y} items={items} onClose={closeMenu} />
 			) : null}

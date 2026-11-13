@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
+import { ScmCodicon, type ScmCodiconName } from './scm/ScmCodicon';
 
 /** 菜单项定义（渲染即菜单；动作由调用方闭包提供） */
 export type ScmMenuItem = {
@@ -12,6 +13,8 @@ export type ScmMenuItem = {
 	disabled?: boolean;
 	/** 勾选态（渲染 ✓ 前缀，视图/排序切换项用） */
 	checked?: boolean;
+	/** 图标（存在时以图标替代勾选列） */
+	icon?: ScmCodiconName;
 	/** 该项之前渲染分隔线（菜单分组） */
 	separatorBefore?: boolean;
 	/** 子菜单（存在时该项作为容器项，hover 展开；仅支持一层） */
@@ -137,10 +140,16 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 	})();
 
 	/** 渲染单条菜单项内容（勾选前缀 + 标签） */
-	const renderItemContent = (label: string, checked?: boolean): ReactNode => (
+	const renderItemContent = (item: ScmMenuItem): ReactNode => (
 		<>
-			<span className="ref-explorer-ctx-check">{checked ? '✓' : ''}</span>
-			<span className="ref-explorer-ctx-item-label">{label}</span>
+			{item.icon ? (
+				<span className="ref-explorer-ctx-item-icon">
+					<ScmCodicon name={item.icon} />
+				</span>
+			) : (
+				<span className="ref-explorer-ctx-check">{item.checked ? '✓' : ''}</span>
+			)}
+			<span className="ref-explorer-ctx-item-label">{item.label}</span>
 		</>
 	);
 
@@ -152,7 +161,7 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 		if (item.disabled) {
 			return (
 				<div className={`${cls} is-disabled`} role="menuitem" aria-disabled>
-					{renderItemContent(item.label, item.checked)}
+					{renderItemContent(item)}
 				</div>
 			);
 		}
@@ -166,7 +175,7 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 					item.onClick?.();
 				}}
 			>
-				{renderItemContent(item.label, item.checked)}
+				{renderItemContent(item)}
 			</button>
 		);
 	};

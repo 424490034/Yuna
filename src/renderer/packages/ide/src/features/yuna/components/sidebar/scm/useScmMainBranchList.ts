@@ -40,6 +40,12 @@ export interface ScmMainBranchListState {
 	renaming: ScmBranchRenaming | null;
 	/** 新建分支草稿 */
 	newDraft: string;
+	/** 新建分支输入聚焦信号（0 = 不聚焦） */
+	newFocusToken: number;
+	/** 展开列表并请求聚焦新建分支输入 */
+	requestNewFocus(): void;
+	/** 清除新建分支聚焦信号 */
+	consumeNewFocus(): void;
 	/** 右键菜单锚点 */
 	menu: ScmBranchMenuAnchor | null;
 	/** 右键菜单项 */
@@ -72,6 +78,8 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 	const [renaming, setRenaming] = useState<ScmBranchRenaming | null>(null);
 	// 新建分支草稿
 	const [newDraft, setNewDraft] = useState('');
+	// 新建分支输入聚焦信号
+	const [newFocusToken, setNewFocusToken] = useState(0);
 	// 分支右键菜单锚点
 	const [menu, setMenu] = useState<ScmBranchMenuAnchor | null>(null);
 
@@ -79,6 +87,14 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 	const toggle = useCallback(() => setOpen((prev) => !prev), []);
 	/** 关闭列表 */
 	const close = useCallback(() => setOpen(false), []);
+
+	/** 展开列表并请求聚焦新建分支输入（不会因已展开而收起） */
+	const requestNewFocus = useCallback(() => {
+		setOpen(true);
+		setNewFocusToken((prev) => prev + 1);
+	}, []);
+	/** 清除新建分支聚焦信号 */
+	const consumeNewFocus = useCallback(() => setNewFocusToken(0), []);
 
 	/** 检出分支并收起列表 */
 	const select = useCallback(
@@ -137,12 +153,14 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 		}
 	}, [newDraft, actions]);
 
-	/** 分支右键菜单项 */
+	/** 分支右键菜单项：检出 → 合并 → 变基 → 重命名 → 删除 */
 	const menuItems = useMemo(
 		(): ScmMenuItem[] => [
 			{ key: 'checkout', label: t('scm.checkout'), onClick: () => onCheckout(menu?.name ?? '') },
 			...(menu && menu.name !== current
 				? [
+						{ key: 'merge', label: t('scm.action.mergeBranch'), onClick: () => void actions.mergeBranch(menu.name) },
+						{ key: 'rebase', label: t('scm.action.rebaseBranch'), onClick: () => void actions.rebaseBranch(menu.name) },
 						{ key: 'rename', label: t('scm.renameBranch'), onClick: () => setRenaming({ old: menu.name, draft: menu.name }) },
 						{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: () => actions.requestDeleteBranch(menu.name, false) },
 					]
@@ -157,6 +175,9 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 		close,
 		renaming,
 		newDraft,
+		newFocusToken,
+		requestNewFocus,
+		consumeNewFocus,
 		menu,
 		menuItems,
 		select,

@@ -21,22 +21,16 @@ export interface ScmRepositoryHeaderProps {
 	collapsed: boolean;
 	/** 切换折叠 */
 	onToggle(): void;
-	/** 刷新仓库状态 */
-	onRefresh(): void;
 	/** 打开更多操作菜单 */
 	onMore(event: ReactMouseEvent): void;
 	/** 检出分支 */
 	onCheckoutBranch(): void;
 	/** 同步上游 */
 	onSync(): void;
-	/** 触发主提交动作 */
-	onCommitPrimary(): void;
 	/** 是否有操作进行中 */
 	busy: boolean;
 	/** 同步是否进行中 */
 	syncRunning?: boolean;
-	/** 提交按钮文案 */
-	commitLabel: string;
 }
 
 /** 拆分上游引用为远端与分支名 */
@@ -78,14 +72,11 @@ export function ScmRepositoryHeader({
 	model,
 	collapsed,
 	onToggle,
-	onRefresh,
 	onMore,
 	onCheckoutBranch,
 	onSync,
-	onCommitPrimary,
 	busy,
 	syncRunning = false,
-	commitLabel,
 }: ScmRepositoryHeaderProps) {
 	const { t } = useI18n();
 	/** 分支展示名（分离头指针回退为短横线） */
@@ -136,34 +127,6 @@ export function ScmRepositoryHeader({
 					}}
 				>
 					{branchLabel}
-				</button>
-				<button
-					type="button"
-					className="ref-scmv-repo-action"
-					title={t('scm.action.refresh')}
-					aria-label={t('scm.action.refresh')}
-					onClick={(event) => {
-						// 行内动作不触发整行折叠
-						event.stopPropagation();
-						onRefresh();
-					}}
-				>
-					<ScmCodicon name="refresh" />
-				</button>
-				<button
-					type="button"
-					className="ref-scmv-repo-commit"
-					title={commitLabel}
-					disabled={busy || model.totalChanges === 0}
-					aria-busy={busy || undefined}
-					onClick={(event) => {
-						// 行内动作不触发整行折叠
-						event.stopPropagation();
-						onCommitPrimary();
-					}}
-				>
-					{busy ? <span className="ref-scmv-spin" aria-hidden="true" /> : null}
-					<span className="ref-scmv-repo-commit-label">{commitLabel}</span>
 				</button>
 				<div className="ref-scmv-sync-area">
 					{showSyncCount ? (

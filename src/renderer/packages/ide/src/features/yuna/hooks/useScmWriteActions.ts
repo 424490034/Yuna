@@ -4,6 +4,9 @@ import { notifyScmError, type GitFailurePayload } from './useScmErrorToast';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
+/** 仓库变更事件名（Graph 视图自动刷新信号） */
+const REPOSITORY_CHANGED_EVENT = 'yuna:scm-repository-changed';
+
 export type UseScmWriteActionsParams = {
 	shell: Shell | undefined;
 	t: TFunction;
@@ -56,6 +59,9 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	// info 用户主动取消标记：中止触发的中止不弹错误提示
 	const abortedRef = useRef(false);
 
+	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
+	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
+
 	/** 统一执行：busy 门 + 失败错误提示 + 成功刷新 */
 	const run = useCallback(
 		async (fn: () => Promise<GitRunResult>): Promise<boolean> => {
@@ -68,22 +74,23 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 				if (!r?.ok) {
 					// info 主动取消导致的中止不报错
 					if (!abortedRef.current) {
-						notifyScmError({ ...r, rootKey: rootKey ?? 'main' });
+						notifyScmError({ ...r, rootKey: rk });
 					}
 					return false;
 				}
 				await refreshGit();
+				// info 写操作成功后广播仓库变更，Graph 视图据此自动刷新
+				if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+					window.dispatchEvent(new CustomEvent(REPOSITORY_CHANGED_EVENT, { detail: { rootKey: rk } }));
+				}
 				return true;
 			} finally {
 				abortedRef.current = false;
 				setBusy(false);
 			}
 		},
-		[shell, busy, refreshGit, rootKey]
+		[shell, busy, refreshGit, rk]
 	);
-
-	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
-	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
 
 	/** 中止当前 rootKey 上运行中的 git 命令（提交进行中「取消」） */
 	const abort = useCallback(async (): Promise<boolean> => {
@@ -340,6 +347,18 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[run, shell, rk]
 	);
 
+	/** 合并指定分支到当前分支 */
+	const mergeBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:merge', { ref: name }, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
+	/** 将当前分支变基到指定分支 */
+	const rebaseBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:rebase', { ref: name }, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
 	/** 推送：先查上游，无上游按当前分支建立上游后推送 */
 	const push = useCallback(
 		async (): Promise<boolean> => {
@@ -463,6 +482,8 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			renameBranch,
 			checkoutBranch,
 			createBranch,
+			mergeBranch,
+			rebaseBranch,
 			stashList,
 			stash,
 			stashPop,
@@ -473,7 +494,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

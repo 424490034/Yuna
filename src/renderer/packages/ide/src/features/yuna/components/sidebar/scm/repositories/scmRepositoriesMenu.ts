@@ -9,6 +9,18 @@ import type { ScmMenuItem } from '../../ScmContextMenu';
 import { readStashIndex } from './artifactGroups';
 import type { ScmArtifactGroupId, ScmArtifactItem, ScmRepositoriesActions } from './types';
 
+/** 引用操作扩展动作（缺失时不渲染对应菜单项） */
+type ScmRefOpsActions = ScmRepositoriesActions & {
+	/** 检出远端引用并建立本地跟踪分支 */
+	onCheckoutRemoteBranch?(rootKey: string, ref: string): void;
+	/** 删除远端分支 */
+	onDeleteRemoteBranch?(rootKey: string, remote: string, branch: string): void;
+	/** 合并分支到当前分支 */
+	onMergeBranch?(rootKey: string, ref: string): void;
+	/** 当前分支变基到指定引用 */
+	onRebaseBranch?(rootKey: string, ref: string): void;
+};
+
 /** 菜单构建上下文 */
 export interface ScmArtifactMenuContext {
 	/** 翻译函数 */
@@ -23,18 +35,19 @@ export interface ScmArtifactMenuContext {
 	actions: ScmRepositoriesActions;
 }
 
-/** 构建分支类分组菜单项 */
-function buildRefMenu(
+/** 构建本地分支菜单项 */
+function buildLocalRefMenu(
 	context: ScmArtifactMenuContext,
 	ref: string,
-	options: { readonly: boolean; current: boolean },
+	current: boolean,
 ): ScmMenuItem[] {
 	const { t, rootKey, item, actions } = context;
+	const refOps = actions as ScmRefOpsActions;
 	const items: ScmMenuItem[] = [
 		{
 			key: 'checkout',
 			label: t('scm.checkout'),
-			disabled: options.current,
+			disabled: current,
 			onClick: () => actions.onCheckout(rootKey, ref),
 		},
 		{
@@ -42,20 +55,99 @@ function buildRefMenu(
 			label: t('scm.createBranchFrom'),
 			onClick: () => actions.onCreateBranchFrom(rootKey, ref),
 		},
-		{
-			key: 'compare',
-			label: t('scm.compareRef'),
-			onClick: () => actions.onCompare(rootKey, ref),
-		},
 	];
-	if (!options.readonly) {
+	// info 合并/变基仅在动作已接线时展示，避免出现空操作菜单项
+	const mergeBranch = refOps.onMergeBranch;
+	if (mergeBranch) {
 		items.push({
+			key: 'mergeBranch',
+			label: t('scm.action.mergeBranch'),
+			disabled: current,
+			onClick: () => mergeBranch(rootKey, ref),
+		});
+	}
+	const rebaseBranch = refOps.onRebaseBranch;
+	if (rebaseBranch) {
+		items.push({
+			key: 'rebaseBranch',
+			label: t('scm.action.rebaseBranch'),
+			disabled: current,
+			onClick: () => rebaseBranch(rootKey, ref),
+		});
+	}
+	items.push(
+		{ key: 'compare', label: t('scm.compareRef'), onClick: () => actions.onCompare(rootKey, ref) },
+		{
 			key: 'deleteBranch',
 			label: t('scm.deleteBranch'),
 			danger: true,
-			disabled: options.current,
+			disabled: current,
 			separatorBefore: true,
 			onClick: () => actions.onDeleteBranch(rootKey, item.label),
+		},
+	);
+	return items;
+}
+
+/** 拆分远端引用（首段为远端名，其余为分支名） */
+function splitRemoteRef(ref: string): { remote: string; branch: string } {
+	const index = ref.indexOf('/');
+	if (index <= 0) {
+		return { remote: '', branch: '' };
+	}
+	return { remote: ref.slice(0, index), branch: ref.slice(index + 1) };
+}
+
+/** 构建远端分支菜单项（跟踪检出、分离检出、创建、合并变基、比较、删除远端） */
+function buildRemoteRefMenu(context: ScmArtifactMenuContext, ref: string): ScmMenuItem[] {
+	const { t, rootKey, actions } = context;
+	const refOps = actions as ScmRefOpsActions;
+	const { remote, branch } = splitRemoteRef(ref);
+	const items: ScmMenuItem[] = [];
+	// info 跟踪检出优先于分离检出，缺失接线时不渲染避免空操作
+	const checkoutRemote = refOps.onCheckoutRemoteBranch;
+	if (checkoutRemote) {
+		items.push({
+			key: 'checkoutRemote',
+			label: t('scm.checkout'),
+			onClick: () => checkoutRemote(rootKey, ref),
+		});
+	}
+	items.push(
+		{ key: 'checkout', label: t('scm.checkoutCommit'), onClick: () => actions.onCheckout(rootKey, ref) },
+		{
+			key: 'createBranchFrom',
+			label: t('scm.createBranchFrom'),
+			onClick: () => actions.onCreateBranchFrom(rootKey, ref),
+		},
+	);
+	// info 合并/变基仅在动作已接线时展示
+	const mergeBranch = refOps.onMergeBranch;
+	if (mergeBranch) {
+		items.push({
+			key: 'mergeBranch',
+			label: t('scm.action.mergeBranch'),
+			onClick: () => mergeBranch(rootKey, ref),
+		});
+	}
+	const rebaseBranch = refOps.onRebaseBranch;
+	if (rebaseBranch) {
+		items.push({
+			key: 'rebaseBranch',
+			label: t('scm.action.rebaseBranch'),
+			onClick: () => rebaseBranch(rootKey, ref),
+		});
+	}
+	items.push({ key: 'compare', label: t('scm.compareRef'), onClick: () => actions.onCompare(rootKey, ref) });
+	// info 删除远端为危险操作，确认由动作侧负责
+	const deleteRemote = refOps.onDeleteRemoteBranch;
+	if (deleteRemote && remote && branch) {
+		items.push({
+			key: 'deleteRemoteBranch',
+			label: t('scm.action.deleteRemoteBranch'),
+			danger: true,
+			separatorBefore: true,
+			onClick: () => deleteRemote(rootKey, remote, branch),
 		});
 	}
 	return items;
@@ -127,9 +219,9 @@ export function buildScmArtifactMenuItems(context: ScmArtifactMenuContext): ScmM
 	const ref = context.item.ref ?? context.item.label;
 	switch (context.groupId) {
 		case 'branches':
-			return buildRefMenu(context, ref, { readonly: false, current: context.item.current === true });
+			return buildLocalRefMenu(context, ref, context.item.current === true);
 		case 'remoteBranches':
-			return buildRefMenu(context, ref, { readonly: true, current: false });
+			return buildRemoteRefMenu(context, ref);
 		case 'tags':
 			return buildTagMenu(context, ref);
 		case 'stashes':

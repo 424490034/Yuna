@@ -100,8 +100,8 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 		rebasePrefilledRef.current = true;
 		composer.setDraft(message);
 	}, [rebaseActive, rebaseCommitMessage, composer]);
-	/** 提交按钮禁用条件 */
-	const commitDisabled = busy || paths.length === 0 || composer.diagnostics.blocked || composer.smartCommitBlocked;
+	/** 提交按钮禁用条件（无暂存但有工作区变更时仍可点击，由提示确认是否全量暂存） */
+	const commitDisabled = busy || paths.length === 0 || composer.diagnostics.blocked;
 	/** 变基中提示消息只读（提交仍可继续） */
 	const validation = useMemo(
 		() =>
@@ -111,7 +111,7 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 		[rebaseActive, t, composer.validation]
 	);
 
-	/** 主提交动作选择：修补为一次性动作，其余记忆并立即执行 */
+	/** 主提交动作选择：修补为一次性动作，其余记忆并经智能提交门禁后执行 */
 	const handleSelectAction = useCallback(
 		(next: ScmCommitPrimaryAction) => {
 			if (next === 'commitAmend') {
@@ -119,7 +119,7 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 				return;
 			}
 			setCommitAction(next);
-			void composer.runAction(next);
+			composer.requestAction(next);
 		},
 		[setCommitAction, composer]
 	);

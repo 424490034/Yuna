@@ -22,8 +22,10 @@ export interface ScmRepoRowHandlers {
 	onOpenMergeEditor(rel: string): void;
 	/** 复制路径 */
 	onCopyPath(rel: string): void;
-	/** 在资源管理器中显示 */
+	/** 在文件资源管理器中显示 */
 	onReveal(rel: string): void;
+	/** 在资源管理器视图中显示（缺省时不提供） */
+	onRevealInExplorer?(rel: string): void;
 	/** 暂存 */
 	onStage(rel: string): void;
 	/** 取消暂存 */
@@ -90,8 +92,10 @@ export interface ScmMainGroupProps {
 	onOpenMergeEditor: (rel: string) => void;
 	/** 复制路径 */
 	copyPath: (rel: string) => void;
-	/** 在资源管理器中显示 */
+	/** 在资源管理器视图中显示 */
 	reveal: (rel: string) => void;
+	/** 在文件资源管理器中显示 */
+	revealInOs: (rel: string) => void;
 	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
 	onOpenFileHead?: (rel: string) => void;
 	/** 视图模式 */
@@ -184,8 +188,10 @@ export interface ReferenceScmGroupProps {
 	onOpenMergeEditor: (rel: string, rootKey: string) => void;
 	/** 复制路径 */
 	copyPath: (rel: string, rootKey: string) => void;
-	/** 在资源管理器中显示 */
+	/** 在资源管理器视图中显示 */
 	reveal: (rel: string, rootKey: string) => void;
+	/** 在文件资源管理器中显示 */
+	revealInOs: (rel: string, rootKey: string) => void;
 	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
 	onOpenFileHead?: (rel: string, rootKey: string) => void;
 	/** 视图模式 */

@@ -255,7 +255,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const scmViewPrefs = useScmViewPrefs();
 	// 空白区域右键菜单锚点（null = 收起）
 	const [viewMenu, setViewMenu] = useState<{ x: number; y: number } | null>(null);
-
+	// 标题 More Actions 菜单锚点（null = 收起）
+	const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
 	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，多根 SCM 语义）；失联 folder 跳过
 	const referenceFolders = useMemo(
 		() => folders.filter((f) => f.kind === 'reference' && f.exists !== false),
@@ -320,6 +321,26 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	]);
 
 	/** 参考组渲染：仓库行（折叠头 + 行内操作）+ 行内提交框 + 三分区分组列表（与主组共用 ScmChangeRow） */
+	/** 在资源管理器视图中定位文件：交由外层左栏切换视图并定位 */
+	const revealScmFileInExplorer = useCallback((rel: string, rootKey: string) => {
+		if (typeof window === 'undefined') {
+			return;
+		}
+		window.dispatchEvent(new CustomEvent('yuna:scm-reveal-in-explorer', { detail: { rel, rootKey } }));
+	}, []);
+
+	/** 在系统文件管理器中定位文件 */
+	const revealScmFileInOs = useCallback(
+		(rel: string, rootKey: string) => {
+			const base = rootKey === MAIN_ROOT_KEY ? workspace : folders.find((folder) => folder.rootKey === rootKey)?.absPath;
+			if (!base || !shell) {
+				return;
+			}
+			void shell.invoke('shell:revealAbsolutePath', `${base}/${rel.replace(/\\/g, '/')}`);
+		},
+		[folders, shell, workspace],
+	);
+
 	const renderReferenceGroup = useCallback(
 		(ref: YunaFolder) => {
 			const paths = referenceChangedPaths[ref.rootKey] ?? [];
@@ -345,12 +366,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							void shell?.invoke('clipboard:writeText', `${folder.absPath}/${rel}`);
 						}
 					}}
-					reveal={(rel, rootKey) => {
-						const folder = folders.find((f) => f.rootKey === rootKey);
-						if (folder) {
-							void shell?.invoke('shell:revealAbsolutePath', `${folder.absPath}/${rel}`);
-						}
-					}}
+					reveal={(rel, rootKey) => revealScmFileInExplorer(rel, rootKey)}
+					revealInOs={(rel, rootKey) => revealScmFileInOs(rel, rootKey)}
 					onOpenFileHead={(rel, rootKey) => onOpenScmFileHead(rel, rootKey)}
 					viewMode={scmViewPrefs.viewMode}
 					sortKey={scmViewPrefs.sortKey}
@@ -360,7 +377,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, activeRel, activeRootKey, hideRepoHeader]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, activeRel, activeRootKey, hideRepoHeader, revealScmFileInExplorer, revealScmFileInOs]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -513,21 +530,27 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 
 	/** 广播标题栏动作事件（分组组件按 rootKey 自行响应） */
 	const dispatchScmTitleAction = useCallback(
-		(name: string) => {
+		(name: string, command?: string) => {
 			if (typeof window === 'undefined') {
 				return;
 			}
-			window.dispatchEvent(new CustomEvent<{ rootKey: string }>(name, { detail: { rootKey: activeGraphRoot.rootKey } }));
+			window.dispatchEvent(
+				new CustomEvent<{ rootKey: string; command?: string }>(name, {
+					detail: { rootKey: activeGraphRoot.rootKey, command },
+				}),
+			);
 		},
 		[activeGraphRoot.rootKey],
 	);
 
 	/** 标题栏网络动作：主项目与参考根分流执行 */
 	const runRepoNetworkAction = useCallback(
-		(kind: 'pull' | 'push' | 'fetch') => {
+		(kind: 'sync' | 'pull' | 'push' | 'fetch') => {
 			const rootKey = activeGraphRoot.rootKey;
 			if (rootKey === MAIN_ROOT_KEY) {
-				if (kind === 'pull') {
+				if (kind === 'sync') {
+					void scmActions.sync();
+				} else if (kind === 'pull') {
 					void scmActions.pull();
 				} else if (kind === 'push') {
 					void scmActions.push();
@@ -536,7 +559,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				}
 				return;
 			}
-			if (kind === 'pull') {
+			if (kind === 'sync') {
+				void referenceGit.sync(rootKey);
+			} else if (kind === 'pull') {
 				void referenceGit.pull(rootKey);
 			} else if (kind === 'push') {
 				void referenceGit.push(rootKey);
@@ -547,23 +572,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		[activeGraphRoot.rootKey, scmActions, referenceGit],
 	);
 
-	/** 标题栏动作菜单回调（分支/储藏/提交/更改定位复用分组现有 UI） */
-	const titleMenuActions = useMemo(
-		() => ({
-			onPull: () => runRepoNetworkAction('pull'),
-			onPush: () => runRepoNetworkAction('push'),
-			onFetch: () => runRepoNetworkAction('fetch'),
-			onCheckout: () => dispatchScmTitleAction('yuna:scm-open-branch'),
-			onCommit: () => dispatchScmTitleAction('yuna:scm-commit'),
-			onOpenChanges: () => dispatchScmTitleAction('yuna:scm-focus-changes'),
-			onOpenBranch: () => dispatchScmTitleAction('yuna:scm-open-branch'),
-			onStash: () => dispatchScmTitleAction('yuna:scm-toggle-stash'),
-			onShowGitOutput: () => expandGitLogPanel(),
-		}),
-		[runRepoNetworkAction, dispatchScmTitleAction],
-	);
-
-	/** 标题按钮与空白区域右键共用的「视图与排序」菜单项 */
+	/** 视图与排序菜单项（标题 More Actions 子菜单与空白区域右键共用） */
 	const viewMenuItems = useMemo(
 		(): ScmMenuItem[] =>
 			buildScmTitleMenuItems({
@@ -579,16 +588,119 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				onSortKey: scmViewPrefs.setSortKey,
 				onToggleAlwaysShowActions: () => scmViewPrefs.setAlwaysShowActions(!scmViewPrefs.alwaysShowActions),
 				onToggleAutoReveal: () => scmViewPrefs.setAutoReveal(!scmViewPrefs.autoReveal),
-				...titleMenuActions,
 			}),
-		[t, graphRepos, scmViewPrefs, titleMenuActions],
+		[t, graphRepos, scmViewPrefs],
 	);
 
-	/** 打开标题「视图与排序」菜单（锚定按钮下方） */
-	const openViewSortMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+	/** More Actions 菜单项：VS Code 标题分组（提交 / 更改 / 拉取推送 / 分支 / 储藏 / 输出） */
+	const moreMenuItems = useMemo<ScmMenuItem[]>(() => {
+		// 提交子菜单：普通/修补/签名/跳过校验/全部/撤销
+		const commitItems: ScmMenuItem[] = [
+			{ key: 'commit', label: t('scm.commit'), onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'commit') },
+			{
+				key: 'amend',
+				label: t('scm.action.commitAmend'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'amend'),
+			},
+			{
+				key: 'signoff',
+				label: t('scm.action.commitSigned'),
+				separatorBefore: true,
+				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'signoff'),
+			},
+			{
+				key: 'noVerify',
+				label: t('scm.action.commitNoVerify'),
+				disabled: !scmViewPrefs.allowNoVerifyCommit,
+				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'noVerify'),
+			},
+			{
+				key: 'commitAll',
+				label: t('scm.action.commitAll'),
+				 separatorBefore: true,
+				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'commitAll'),
+			},
+			{
+				key: 'undo',
+				label: t('scm.undoCommit'),
+				danger: true,
+				separatorBefore: true,
+				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'undo'),
+			},
+		];
+		// 更改子菜单：暂存所有 / 取消暂存所有 / 放弃所有
+		const changeItems: ScmMenuItem[] = [
+			{
+				key: 'stageAll',
+				label: t('scm.action.stageAllChanges'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-stage-all'),
+			},
+			{
+				key: 'unstageAll',
+				label: t('scm.action.unstageAllChanges'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-unstage-all'),
+			},
+			{
+				key: 'discardAll',
+				label: t('scm.action.discardAllChanges'),
+				danger: true,
+				onClick: () => dispatchScmTitleAction('yuna:scm-discard-all'),
+			},
+		];
+		// 拉取推送子菜单
+		const pullPushItems: ScmMenuItem[] = [
+			{ key: 'sync', label: t('scm.action.syncChanges'), onClick: () => runRepoNetworkAction('sync') },
+			{ key: 'pull', label: t('scm.pull'), onClick: () => runRepoNetworkAction('pull') },
+			{ key: 'push', label: t('scm.push'), onClick: () => runRepoNetworkAction('push') },
+			{ key: 'fetch', label: t('scm.fetch'), onClick: () => runRepoNetworkAction('fetch') },
+		];
+		// 分支子菜单：打开分支列表后由分组提供检出/新建
+		const branchItems: ScmMenuItem[] = [
+			{
+				key: 'checkout',
+				label: t('scm.action.checkoutBranch'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-open-branch'),
+			},
+			{
+				key: 'create',
+				label: t('scm.action.createBranch'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-create-branch'),
+			},
+		];
+		// 储藏子菜单
+		const stashItems: ScmMenuItem[] = [
+			{
+				key: 'stash',
+				label: t('scm.action.stashChanges'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-stash'),
+			},
+			{
+				key: 'viewStashes',
+				label: t('scm.stashList'),
+				onClick: () => dispatchScmTitleAction('yuna:scm-toggle-stash'),
+			},
+		];
+		return [
+			{ key: 'viewSort', label: t('scm.action.viewAndSort'), children: viewMenuItems },
+			{ key: 'commitGroup', label: t('scm.menu.commit'), children: commitItems, separatorBefore: true },
+			{ key: 'changesGroup', label: t('scm.menu.changes'), children: changeItems },
+			{ key: 'pullPushGroup', label: t('scm.menu.pullPush'), children: pullPushItems },
+			{ key: 'branchGroup', label: t('scm.menu.branch'), children: branchItems },
+			{ key: 'stashGroup', label: t('scm.menu.stash'), children: stashItems },
+			{
+				key: 'showGitOutput',
+				label: t('scm.menu.showOutput'),
+				separatorBefore: true,
+				onClick: () => expandGitLogPanel(),
+			},
+		];
+	}, [dispatchScmTitleAction, runRepoNetworkAction, scmViewPrefs.allowNoVerifyCommit, t, viewMenuItems]);
+
+	/** 打开标题 More Actions 菜单（锚定按钮下方） */
+	const openMoreMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
 		const rect = event.currentTarget.getBoundingClientRect();
 		event.currentTarget.blur();
-		setViewMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 2 });
+		setMoreMenu({ x: Math.max(8, rect.right - 240), y: rect.bottom + 2 });
 	}, []);
 
 	/** 广播全部仓库/分组折叠请求（分组组件监听 window 事件后自行折叠） */
@@ -607,25 +719,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				</div>
 				{hasShellAndWorkspace ? (
 					<div className="ref-editor-sidebar-section-actions">
-						{/* info 标题动作：折叠全部仓库（分组组件监听 window 事件） */}
+						{/* info 标题动作：提交（VS Code SCM 标题导航按钮） */}
 						<button
 							type="button"
 							className="ref-editor-sidebar-action"
-							aria-label={t('scm.action.collapseAllRepositories')}
-							title={t('scm.action.collapseAllRepositories')}
-							onClick={() => requestCollapseAll(true)}
+							aria-label={t('scm.action.commitChanges')}
+							title={t('scm.action.commitChanges')}
+							onClick={() => dispatchScmTitleAction('yuna:scm-commit', 'commit')}
 						>
-							<ScmCodicon name="collapseAll" />
-						</button>
-						{/* info 标题动作：展开全部仓库 */}
-						<button
-							type="button"
-							className="ref-editor-sidebar-action"
-							aria-label={t('scm.action.expandAllRepositories')}
-							title={t('scm.action.expandAllRepositories')}
-							onClick={() => requestCollapseAll(false)}
-						>
-							<ScmCodicon name="expandAll" />
+							<ScmCodicon name="check" />
 						</button>
 						{/* info 标题动作：刷新主项目与全部参考根状态 */}
 						<button
@@ -641,15 +743,39 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						>
 							<ScmCodicon name="refresh" />
 						</button>
-						{/* info 标题动作：「视图与排序」菜单（复用空白区域右键菜单项） */}
+						{graphRepos.length > 1 ? (
+							<>
+								{/* info 标题动作：折叠全部仓库（分组组件监听 window 事件） */}
+								<button
+									type="button"
+									className="ref-editor-sidebar-action"
+									aria-label={t('scm.action.collapseAllRepositories')}
+									title={t('scm.action.collapseAllRepositories')}
+									onClick={() => requestCollapseAll(true)}
+								>
+									<ScmCodicon name="collapseAll" />
+								</button>
+								{/* info 标题动作：展开全部仓库 */}
+								<button
+									type="button"
+									className="ref-editor-sidebar-action"
+									aria-label={t('scm.action.expandAllRepositories')}
+									title={t('scm.action.expandAllRepositories')}
+									onClick={() => requestCollapseAll(false)}
+								>
+									<ScmCodicon name="expandAll" />
+								</button>
+							</>
+						) : null}
+						{/* info 标题动作：More Actions（VS Code 分组子菜单） */}
 						<button
 							type="button"
 							className="ref-editor-sidebar-action"
-							aria-label={t('scm.action.viewAndSort')}
-							title={t('scm.action.viewAndSort')}
+							aria-label={t('scm.more')}
+							title={t('scm.more')}
 							aria-haspopup="menu"
-							aria-expanded={viewMenu !== null}
-							onClick={openViewSortMenu}
+							aria-expanded={moreMenu !== null}
+							onClick={openMoreMenu}
 						>
 							<ScmCodicon name="ellipsis" />
 						</button>
@@ -735,9 +861,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								copyPath={(rel) => {
 									void shell?.invoke('clipboard:writeText', `${workspace ?? ''}/${rel}`);
 								}}
-								reveal={(rel) => {
-									void shell?.invoke('shell:revealAbsolutePath', `${workspace ?? ''}/${rel}`);
-								}}
+								reveal={(rel) => revealScmFileInExplorer(rel, 'main')}
+								revealInOs={(rel) => revealScmFileInOs(rel, 'main')}
 								onOpenFileHead={onOpenScmFileHead}
 								viewMode={scmViewPrefs.viewMode}
 								sortKey={scmViewPrefs.sortKey}
@@ -795,6 +920,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 			) : null}
 			{/* 空白区域右键菜单（存储库可见性 / 树列表切换 / 排序键） */}
 			{viewMenu ? <ScmContextMenu x={viewMenu.x} y={viewMenu.y} items={viewMenuItems} onClose={() => setViewMenu(null)} /> : null}
+			{moreMenu ? <ScmContextMenu x={moreMenu.x} y={moreMenu.y} items={moreMenuItems} onClose={() => setMoreMenu(null)} /> : null}
 		</>
 );
 });
@@ -1016,6 +1142,25 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	const activateGitView = useCallback(() => {
 		setEditorLeftSidebarView('git');
 	}, [setEditorLeftSidebarView]);
+	// SCM 行「在资源管理器视图中显示」的定位目标
+	const [scmExplorerReveal, setScmExplorerReveal] = useState<ExplorerRevealTarget | null>(null);
+	// 监听 SCM 定位请求：切换到资源管理器并注入定位目标
+	useEffect(() => {
+		const onReveal = (event: Event) => {
+			const detail = (event as CustomEvent<{ rel?: string; rootKey?: string }>).detail;
+			if (!detail?.rel) {
+				return;
+			}
+			setEditorLeftSidebarView('explorer');
+			setScmExplorerReveal({ rel: detail.rel, rootKey: detail.rootKey ?? 'main' });
+		};
+		window.addEventListener('yuna:scm-reveal-in-explorer', onReveal);
+		return () => window.removeEventListener('yuna:scm-reveal-in-explorer', onReveal);
+	}, [setEditorLeftSidebarView]);
+	// 外部定位目标变化后恢复资源管理器默认跟随
+	useEffect(() => {
+		setScmExplorerReveal(null);
+	}, [editorSidebarRevealTarget]);
 
 	// 资源管理器标题「…」菜单弹层锚点（null = 收起）
 	const [explorerHeaderMenu, setExplorerHeaderMenu] = useState<{ x: number; y: number } | null>(null);
@@ -1292,7 +1437,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									<EditorWorkspaceExplorerGate
 										shell={shell!}
 										workspace={workspace!}
-										editorSidebarRevealTarget={editorSidebarRevealTarget}
+										editorSidebarRevealTarget={scmExplorerReveal ?? editorSidebarRevealTarget}
 										workspaceExplorerActions={workspaceExplorerActions}
 										referenceActionDeps={referenceActionDeps}
 										folders={folders}

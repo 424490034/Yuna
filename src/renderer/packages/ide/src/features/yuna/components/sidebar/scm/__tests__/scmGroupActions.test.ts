@@ -20,10 +20,10 @@ describe('丢弃确认文案', () => {
 		});
 	});
 
-	it('已跟踪文件使用丢弃文案', () => {
+	it('已跟踪文件使用放弃文案', () => {
 		expect(buildScmDiscardFileCopy(t, 'src/a.ts', false)).toEqual({
-			body: '确定要丢弃 "src/a.ts" 中的更改吗？',
-			okText: '丢弃文件',
+			body: '确定要放弃 "src/a.ts" 中的更改吗？',
+			okText: '放弃文件',
 		});
 	});
 
@@ -35,10 +35,10 @@ describe('丢弃确认文案', () => {
 		});
 	});
 
-	it('已跟踪全部使用丢弃全部文案', () => {
+	it('已跟踪全部使用放弃所有文案', () => {
 		expect(buildScmDiscardAllCopy(t, 3, false)).toEqual({
-			body: '确定要丢弃全部更改吗？\n\n此操作不可撤销！',
-			okText: '丢弃全部 3 个文件',
+			body: '确定要放弃所有更改吗？\n\n此操作不可撤销！',
+			okText: '放弃所有更改',
 		});
 	});
 });

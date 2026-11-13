@@ -82,5 +82,5 @@ export function scmCommitActionLabel(t: TFunction, action: 'commit' | 'commitPus
 	if (action === 'commitSync') {
 		return t('scm.action.commitAndSync');
 	}
-	return t('scm.action.commitChanges');
+	return t('scm.commit');
 }

@@ -51,7 +51,7 @@ export function buildScmDiscardAllCopy(t: TFunction, count: number, untracked: b
 	}
 	return {
 		body: t('scm.confirm.discardAllTracked'),
-		okText: t('scm.confirm.discardAllButton', { count }),
+		okText: t('scm.confirm.discardAllButton'),
 	};
 }
 
@@ -70,6 +70,8 @@ export interface ScmGroupActionContext {
 	mergeRels: readonly string[];
 	/** 已暂存路径 */
 	stagedRels: readonly string[];
+	/** 未暂存路径 */
+	unstagedRels: readonly string[];
 	/** 未跟踪路径 */
 	untrackedRels: readonly string[];
 	/** 批量暂存 */
@@ -88,7 +90,8 @@ export interface ScmGroupActionContext {
 
 /** 装配四个分组的行内动作 */
 export function buildScmGroupActionMap(ctx: ScmGroupActionContext): Record<ScmGroupId, ScmGroupAction[]> {
-	const { t, busy, mergeRels, stagedRels, untrackedRels } = ctx;
+	const { t, busy, mergeRels, stagedRels, unstagedRels, untrackedRels } = ctx;
+	// 合并分组：仅暂存所有合并更改
 	const merge: ScmGroupAction[] = [
 		{
 			key: 'stageAllMerge',
@@ -98,6 +101,7 @@ export function buildScmGroupActionMap(ctx: ScmGroupActionContext): Record<ScmGr
 			onClick: () => ctx.onStageFiles(mergeRels),
 		},
 	];
+	// 已暂存分组：打开已暂存的更改 + 取消暂存所有更改
 	const index: ScmGroupAction[] = [];
 	if (ctx.onOpenMultiDiff) {
 		index.push({
@@ -115,14 +119,15 @@ export function buildScmGroupActionMap(ctx: ScmGroupActionContext): Record<ScmGr
 		disabled: busy,
 		onClick: ctx.onUnstageAll,
 	});
+	// 更改分组：打开更改 + 放弃所有更改 + 暂存所有更改
 	const workingTree: ScmGroupAction[] = [];
-	if (ctx.onStageAll) {
+	if (ctx.onOpenMultiDiff) {
 		workingTree.push({
-			key: 'stageAll',
-			title: t('scm.action.stageAllChanges'),
-			icon: 'add',
-			disabled: busy,
-			onClick: ctx.onStageAll,
+			key: 'openChanges',
+			title: t('scm.action.openChanges'),
+			icon: 'diff',
+			disabled: unstagedRels.length === 0,
+			onClick: () => ctx.onOpenMultiDiff?.([...unstagedRels]),
 		});
 	}
 	if (ctx.onDiscardAll) {
@@ -135,15 +140,26 @@ export function buildScmGroupActionMap(ctx: ScmGroupActionContext): Record<ScmGr
 			onClick: ctx.onDiscardAll,
 		});
 	}
-	const untracked: ScmGroupAction[] = [
-		{
-			key: 'stageAllUntracked',
-			title: t('scm.action.stageAllUntrackedChanges'),
+	if (ctx.onStageAll) {
+		workingTree.push({
+			key: 'stageAll',
+			title: t('scm.action.stageAllChanges'),
 			icon: 'add',
-			disabled: busy || untrackedRels.length === 0,
-			onClick: () => ctx.onStageFiles(untrackedRels),
-		},
-	];
+			disabled: busy,
+			onClick: ctx.onStageAll,
+		});
+	}
+	// 未跟踪分组：打开更改 + 放弃所有未跟踪更改 + 暂存所有未跟踪更改
+	const untracked: ScmGroupAction[] = [];
+	if (ctx.onOpenMultiDiff) {
+		untracked.push({
+			key: 'openUntrackedChanges',
+			title: t('scm.action.openUntrackedChanges'),
+			icon: 'diff',
+			disabled: untrackedRels.length === 0,
+			onClick: () => ctx.onOpenMultiDiff?.([...untrackedRels]),
+		});
+	}
 	if (ctx.onDiscardAllUntracked) {
 		untracked.push({
 			key: 'discardAllUntracked',
@@ -154,6 +170,13 @@ export function buildScmGroupActionMap(ctx: ScmGroupActionContext): Record<ScmGr
 			onClick: ctx.onDiscardAllUntracked,
 		});
 	}
+	untracked.push({
+		key: 'stageAllUntracked',
+		title: t('scm.action.stageAllUntrackedChanges'),
+		icon: 'add',
+		disabled: busy || untrackedRels.length === 0,
+		onClick: () => ctx.onStageFiles(untrackedRels),
+	});
 	return { merge, index, workingTree, untracked };
 }
 
@@ -173,8 +196,10 @@ export interface ScmRowMenuContext {
 	onCompareWithWorkspace?(): void;
 	/** 复制路径 */
 	onCopyPath(): void;
-	/** 在资源管理器中显示 */
+	/** 在文件资源管理器中显示 */
 	onReveal(): void;
+	/** 在资源管理器视图中显示（缺省时不提供） */
+	onRevealInExplorer?(): void;
 	/** 暂存（缺省时不提供） */
 	onStage?(): void;
 	/** 取消暂存（缺省时不提供） */
@@ -189,8 +214,8 @@ export interface ScmRowMenuContext {
 export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 	const { t, state } = ctx;
 	const items: ScmMenuItem[] = [
-		{ key: 'openFile', label: t('scm.action.openFile'), onClick: ctx.onOpenFile },
 		{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: ctx.onOpenChange },
+		{ key: 'openFile', label: t('scm.action.openFile'), onClick: ctx.onOpenFile },
 	];
 	if (ctx.onOpenFileHead) {
 		items.push({ key: 'openFileHead', label: t('scm.action.openFileHead'), onClick: ctx.onOpenFileHead });
@@ -220,9 +245,27 @@ export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 			onClick: ctx.onCompareWithWorkspace,
 		});
 	}
-	items.push(
-		{ key: 'copyPath', label: t('scm.ctx.copyPath'), separatorBefore: true, onClick: ctx.onCopyPath },
-		{ key: 'reveal', label: t('scm.action.revealInExplorerView'), onClick: ctx.onReveal },
-	);
+	if (ctx.onReveal) {
+		items.push({
+			key: 'revealInOs',
+			label: t('scm.action.revealInOS'),
+			separatorBefore: true,
+			onClick: ctx.onReveal,
+		});
+	}
+	if (ctx.onRevealInExplorer) {
+		items.push({
+			key: 'revealInExplorer',
+			label: t('scm.action.revealInExplorerView'),
+			separatorBefore: !ctx.onReveal,
+			onClick: ctx.onRevealInExplorer,
+		});
+	}
+	items.push({
+		key: 'copyPath',
+		label: t('scm.ctx.copyPath'),
+		separatorBefore: !ctx.onReveal && !ctx.onRevealInExplorer,
+		onClick: ctx.onCopyPath,
+	});
 	return items;
 }

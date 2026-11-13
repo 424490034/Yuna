@@ -38,6 +38,22 @@ export interface ScmCommitComposerParams {
 	runAfter?(action: ScmCommitAction): Promise<unknown> | void;
 }
 
+/** 智能提交提示（无暂存变更时确认是否全量暂存并提交） */
+export interface ScmSmartCommitPromptState {
+	/** 是否展示 */
+	open: boolean;
+	/** 提交执行中 */
+	busy: boolean;
+	/** 是：暂存全部并提交 */
+	onYes(): void;
+	/** 始终：启用智能提交后暂存全部并提交 */
+	onAlways(): void;
+	/** 从不：关闭智能提交提示 */
+	onNever(): void;
+	/** 取消 */
+	onCancel(): void;
+}
+
 /** 提交 composer 结果 */
 export interface ScmCommitComposer {
 	/** 提交信息草稿 */
@@ -50,8 +66,10 @@ export interface ScmCommitComposer {
 	validation: ScmCommitValidation | null;
 	/** 是否允许修补上次提交 */
 	canAmend: boolean;
-	/** 智能提交被禁用且暂存区为空（主提交按钮需置灰） */
+	/** 智能提交被禁用且暂存区为空（提交守卫使用，不再置灰按钮） */
 	smartCommitBlocked: boolean;
+	/** 无暂存变更时的智能提交提示（无提示时为 undefined） */
+	smartCommitPrompt?: ScmSmartCommitPromptState;
 	/** AI 生成请求态 */
 	generating: boolean;
 	/** 生成提交信息 */
@@ -62,6 +80,10 @@ export interface ScmCommitComposer {
 	submitOnce(action: ScmCommitOnceAction): Promise<boolean>;
 	/** 按记忆动作提交并在成功后推送/同步 */
 	runAction(action: ScmCommitAction): Promise<void>;
+	/** 请求提交：无暂存变更时按需弹出智能提交提示 */
+	requestAction(action: ScmCommitAction): void;
+	/** 按记忆动作显式全量暂存提交并执行提交后动作 */
+	runActionAll(action: ScmCommitAction): Promise<void>;
 	/** 浏览上一条历史提交信息 */
 	historyPrevious(): void;
 	/** 浏览下一条历史提交信息 */
@@ -73,9 +95,20 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 	const { shell, rootKey, changeCount, stagedCount, buildMessage, commit, canAmendProbe, runAfter } = params;
 	const { t } = useI18n();
 	// 提交相关视图偏好：署名、提交后动作与智能提交门禁
-	const { alwaysSignOff, postCommitCommand, enableSmartCommit } = useScmViewPrefs();
+	const {
+		alwaysSignOff,
+		postCommitCommand,
+		enableSmartCommit,
+		suggestSmartCommit,
+		setSuggestSmartCommit,
+		setEnableSmartCommit,
+	} = useScmViewPrefs();
 	// 提交信息草稿
 	const [draft, setDraft] = useState('');
+	// 待确认的智能提交动作（null = 无提示）
+	const [smartPromptAction, setSmartPromptAction] = useState<ScmCommitAction | null>(null);
+	// 智能提交提示执行中
+	const [smartPromptBusy, setSmartPromptBusy] = useState(false);
 	// 提交信息历史（↑/↓ 切换最近提交消息）
 	const { browse, reset } = useCommitMessageHistory(shell, rootKey);
 	// 提交诊断（超长行阻断，大仓库警告仅提示）
@@ -210,6 +243,91 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 		[submit, runAfter, postCommitCommand],
 	);
 
+	/** 按记忆动作显式全量暂存提交：提交成功后沿用 runAction 的推送/同步规则 */
+	const runActionAll = useCallback(
+		async (action: ScmCommitAction) => {
+			const ok = await submit({ all: true });
+			if (!ok) {
+				return;
+			}
+			if (action === 'commitPush' || action === 'commitSync') {
+				await runAfter?.(action);
+				return;
+			}
+			if (action === 'commit') {
+				if (postCommitCommand === 'push') {
+					await runAfter?.('commitPush');
+				} else if (postCommitCommand === 'sync') {
+					await runAfter?.('commitSync');
+				}
+			}
+		},
+		[submit, runAfter, postCommitCommand],
+	);
+
+	/** 确认智能提交提示：是/始终全量提交，从不关闭提示，取消直接返回 */
+	const confirmSmartPrompt = useCallback(
+		(kind: 'yes' | 'always' | 'never' | 'cancel') => {
+			const action = smartPromptAction;
+			if (!action) {
+				return;
+			}
+			if (kind === 'cancel') {
+				setSmartPromptAction(null);
+				return;
+			}
+			if (kind === 'never') {
+				setSuggestSmartCommit(false);
+				setSmartPromptAction(null);
+				return;
+			}
+			if (kind === 'always') {
+				setEnableSmartCommit(true);
+			}
+			setSmartPromptBusy(true);
+			void (async () => {
+				try {
+					await runActionAll(action);
+				} finally {
+					setSmartPromptBusy(false);
+					setSmartPromptAction(null);
+				}
+			})();
+		},
+		[smartPromptAction, runActionAll, setSuggestSmartCommit, setEnableSmartCommit],
+	);
+
+	/** 请求提交：无暂存变更时按智能提交设置弹出提示或直接返回 */
+	const requestAction = useCallback(
+		(action: ScmCommitAction) => {
+			if (smartCommitBlocked) {
+				if (!suggestSmartCommit) {
+					return;
+				}
+				setSmartPromptAction(action);
+				return;
+			}
+			void runAction(action);
+		},
+		[smartCommitBlocked, suggestSmartCommit, runAction],
+	);
+
+	/** 智能提交提示状态（仅在待确认时提供） */
+	const smartCommitPrompt = useMemo<ScmSmartCommitPromptState | undefined>(
+		() =>
+			smartPromptAction
+				? {
+						open: true,
+						busy: smartPromptBusy,
+						onYes: () => confirmSmartPrompt('yes'),
+						onAlways: () => confirmSmartPrompt('always'),
+						onNever: () => confirmSmartPrompt('never'),
+						onCancel: () => confirmSmartPrompt('cancel'),
+					}
+				: undefined,
+		[smartPromptAction, smartPromptBusy, confirmSmartPrompt],
+	);
+
 	/** 浏览上一条历史提交信息 */
 	const historyPrevious = useCallback(() => {
 		void browse(1, draft).then((message) => {
@@ -239,14 +357,33 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			validation,
 			canAmend,
 			smartCommitBlocked,
+			smartCommitPrompt,
 			generating,
 			generate,
 			submit,
 			submitOnce,
 			runAction,
+			requestAction,
+			runActionAll,
 			historyPrevious,
 			historyNext,
 		}),
-		[draft, diagnostics, validation, canAmend, smartCommitBlocked, generating, generate, submit, submitOnce, runAction, historyPrevious, historyNext],
+		[
+			draft,
+			diagnostics,
+			validation,
+			canAmend,
+			smartCommitBlocked,
+			smartCommitPrompt,
+			generating,
+			generate,
+			submit,
+			submitOnce,
+			runAction,
+			requestAction,
+			runActionAll,
+			historyPrevious,
+			historyNext,
+		],
 	);
 }

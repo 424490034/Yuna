@@ -5,9 +5,13 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { ConfigProvider } from 'antd';
 import { useI18n } from '../../../../i18n';
 import { EditorThemeModal } from '../../../common/editorThemeModal.styles';
 import type { GraphShell } from '../graph/types';
+
+/** 弹窗按钮配置：关闭双汉字自动插入空格 */
+const MODAL_BUTTON_CONFIG = { autoInsertSpace: false };
 
 /** 比较目标 */
 export interface ScmRefCompareTarget {
@@ -114,32 +118,34 @@ export function ScmRefCompareModal({ shell, target, onClose }: ScmRefCompareModa
 	const lines = useMemo(() => (diff ? diff.split('\n').slice(0, MAX_DIFF_LINES) : []), [diff]);
 
 	return (
-		<EditorThemeModal
-			open={target !== null}
-			title={target ? `${target.base} ↔ ${target.target}` : ''}
-			footer={null}
-			width={920}
-			zIndex={12000}
-			destroyOnHidden
-			onCancel={onClose}
-		>
-			<div className="ref-scmv-compare">
-				{loading ? <div className="ref-scmv-compare-hint">{t('common.loading')}</div> : null}
-				{!loading && error ? <div className="ref-scmv-compare-hint">{error}</div> : null}
-				{!loading && !error && binary ? (
-					<div className="ref-scmv-compare-hint">{t('app.gitBinary')}</div>
-				) : null}
-				{!loading && !error && !binary && lines.length === 0 ? (
-					<div className="ref-scmv-compare-hint">{t('app.gitNoPreview')}</div>
-				) : null}
-				{!loading && !error && !binary
-					? lines.map((line, index) => (
-							<div key={index} className={lineClassName(line)}>
-								{line || '\u00a0'}
-							</div>
-						))
-					: null}
-			</div>
-		</EditorThemeModal>
+		<ConfigProvider button={MODAL_BUTTON_CONFIG}>
+			<EditorThemeModal
+				open={target !== null}
+				title={target ? `${target.base} ↔ ${target.target}` : ''}
+				footer={null}
+				width={920}
+				zIndex={12000}
+				destroyOnHidden
+				onCancel={onClose}
+			>
+				<div className="ref-scmv-compare">
+					{loading ? <div className="ref-scmv-compare-hint">{t('common.loading')}</div> : null}
+					{!loading && error ? <div className="ref-scmv-compare-hint">{error}</div> : null}
+					{!loading && !error && binary ? (
+						<div className="ref-scmv-compare-hint">{t('app.gitBinary')}</div>
+					) : null}
+					{!loading && !error && !binary && lines.length === 0 ? (
+						<div className="ref-scmv-compare-hint">{t('app.gitNoPreview')}</div>
+					) : null}
+					{!loading && !error && !binary
+						? lines.map((line, index) => (
+								<div key={index} className={lineClassName(line)}>
+									{line || '\u00a0'}
+								</div>
+							))
+						: null}
+				</div>
+			</EditorThemeModal>
+		</ConfigProvider>
 	);
 }

@@ -3,7 +3,7 @@ import { useI18n } from '../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
-import { ScmChangesView } from './scm/ScmChangesView';
+import { ScmChangesView, type ScmChangesPrimaryState } from './scm/ScmChangesView';
 import { ScmGroupModals } from './scm/ScmGroupModals';
 import type { ScmMainGroupProps, ScmRepoGroupHandlers, ScmRepoRowHandlers } from './scm/scmGroupTypes';
 import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
@@ -32,12 +32,12 @@ export function ScmMainGroup({
 	branchListCurrent,
 	onCheckoutBranch,
 	actions,
-	onRefresh,
 	onOpenFile,
 	onOpenChange,
 	onOpenMergeEditor,
 	copyPath,
 	reveal,
+	revealInOs,
 	onOpenFileHead,
 	viewMode,
 	sortKey,
@@ -83,7 +83,8 @@ export function ScmMainGroup({
 			onOpenChange,
 			onOpenMergeEditor,
 			onCopyPath: copyPath,
-			onReveal: reveal,
+			onReveal: revealInOs,
+			onRevealInExplorer: reveal,
 			onOpenFileHead,
 			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(rel),
@@ -98,7 +99,7 @@ export function ScmMainGroup({
 				void actions.discardFile(rel, copy, !confirmDiscard);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, onOpenFileHead, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
 	);
 	// 分组级回调
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -168,26 +169,67 @@ export function ScmMainGroup({
 		operation: view.model.operation,
 		rebaseCommitMessage: view.repoState?.rebaseCommitMessage,
 	});
+	// 标题栏提交命令（VS Code More Actions 提交子菜单）
+	type ScmTitleCommitCommand = 'commit' | 'amend' | 'signoff' | 'noVerify' | 'commitAll' | 'undo';
 	// 标题栏动作处理器引用（窗口事件按 rootKey 分发）
 	const titleActionRef = useRef({
 		toggleBranch: branchState.toggle,
+		createBranch: branchState.requestNewFocus,
 		toggleStash: stash.toggle,
-		commit: () => void commit.runAction(commit.commitAction),
 		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+		command: (_command: ScmTitleCommitCommand) => undefined,
+		stageAll: () => undefined,
+		unstageAll: () => undefined,
+		discardAll: () => undefined,
+		stash: () => undefined,
 	});
 	titleActionRef.current = {
 		toggleBranch: branchState.toggle,
+		createBranch: branchState.requestNewFocus,
 		toggleStash: stash.toggle,
-		commit: () => void commit.runAction(commit.commitAction),
 		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
+		command: (command) => {
+			switch (command) {
+				case 'amend':
+					void commit.submit({ amend: true });
+					break;
+				case 'signoff':
+					void commit.submitOnce('commitSignoff');
+					break;
+				case 'noVerify':
+					void commit.submitOnce('commitNoVerify');
+					break;
+				case 'commitAll':
+					void commit.submitOnce('commitAll');
+					break;
+				case 'undo':
+					void actions.undoCommit((message) => commit.setDraft(message));
+					break;
+				default:
+					commit.requestAction(commit.commitAction);
+					break;
+			}
+		},
+		stageAll: () => void actions.stageAll(),
+		unstageAll: () => void actions.unstageAll(),
+		discardAll: () => {
+			const copy = buildScmDiscardAllCopy(t, unstaged.length + untracked.length, false);
+			void actions.discardAll(copy, !confirmDiscard);
+		},
+		stash: () => void actions.stash(),
 	};
-	// 标题栏菜单动作（分支/储藏/提交/更改定位）
+	// 标题栏菜单动作（分支/储藏/提交/更改/批量操作）
 	useEffect(() => {
 		/** 判断事件是否归属主项目 */
 		const isMine = (event: Event) => (event as CustomEvent<{ rootKey?: string }>).detail?.rootKey === 'main';
 		const onOpenBranch = (event: Event) => {
 			if (isMine(event)) {
 				titleActionRef.current.toggleBranch();
+			}
+		};
+		const onCreateBranch = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.createBranch();
 			}
 		};
 		const onToggleStash = (event: Event) => {
@@ -197,7 +239,8 @@ export function ScmMainGroup({
 		};
 		const onCommit = (event: Event) => {
 			if (isMine(event)) {
-				titleActionRef.current.commit();
+				const command = (event as CustomEvent<{ command?: ScmTitleCommitCommand }>).detail?.command ?? 'commit';
+				titleActionRef.current.command(command);
 			}
 		};
 		const onFocusChanges = (event: Event) => {
@@ -205,15 +248,45 @@ export function ScmMainGroup({
 				titleActionRef.current.focusChanges();
 			}
 		};
+		const onStageAll = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.stageAll();
+			}
+		};
+		const onUnstageAll = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.unstageAll();
+			}
+		};
+		const onDiscardAll = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.discardAll();
+			}
+		};
+		const onStash = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.stash();
+			}
+		};
 		window.addEventListener('yuna:scm-open-branch', onOpenBranch);
+		window.addEventListener('yuna:scm-create-branch', onCreateBranch);
 		window.addEventListener('yuna:scm-toggle-stash', onToggleStash);
 		window.addEventListener('yuna:scm-commit', onCommit);
 		window.addEventListener('yuna:scm-focus-changes', onFocusChanges);
+		window.addEventListener('yuna:scm-stage-all', onStageAll);
+		window.addEventListener('yuna:scm-unstage-all', onUnstageAll);
+		window.addEventListener('yuna:scm-discard-all', onDiscardAll);
+		window.addEventListener('yuna:scm-stash', onStash);
 		return () => {
 			window.removeEventListener('yuna:scm-open-branch', onOpenBranch);
+			window.removeEventListener('yuna:scm-create-branch', onCreateBranch);
 			window.removeEventListener('yuna:scm-toggle-stash', onToggleStash);
 			window.removeEventListener('yuna:scm-commit', onCommit);
 			window.removeEventListener('yuna:scm-focus-changes', onFocusChanges);
+			window.removeEventListener('yuna:scm-stage-all', onStageAll);
+			window.removeEventListener('yuna:scm-unstage-all', onUnstageAll);
+			window.removeEventListener('yuna:scm-discard-all', onDiscardAll);
+			window.removeEventListener('yuna:scm-stash', onStash);
 		};
 	}, []);
 
@@ -254,44 +327,110 @@ export function ScmMainGroup({
 		return items;
 	}, [t, stash.open, stash.toggle, actions, commit, view.model.operation]);
 
-	/** 主提交动作区状态（合并/变基进行中切换为继续操作） */
-	const primary = useMemo(() => {
+	/** 主提交动作区状态：按 VS Code 顺序选择继续/提交/发布/同步 */
+	const primary = useMemo<ScmChangesPrimaryState>(() => {
 		const operation = view.model.operation;
-		const continueLabel =
-			operation === 'merge'
-				? t('scm.action.continueMerge')
-				: operation === 'rebase-merge' || operation === 'rebase-apply'
-					? t('scm.action.continueRebase')
-					: null;
-		const base = {
-			action: commit.commitAction,
-			label: commit.commitActionLabel,
-			title: commit.commitActionLabel,
-			disabled: commit.commitDisabled,
-			running: isCommitting,
-			canAmend: commit.canAmend,
-			canSignoff: true,
-			canNoVerify: prefs.allowNoVerifyCommit,
-			canPublish: !(sync?.hasUpstream ?? false),
-			canCommitAll: staged.length + unstaged.length + untracked.length + conflicts.length > 0,
-			onPrimary: () => void commit.runAction(commit.commitAction),
-			onCancel: () => void actions.abort(),
-			onSelect: commit.handleSelectAction,
-			onPublish: () => void actions.push(),
-			onSync: () => void actions.sync(),
-		};
-		if (!continueLabel) {
-			return base;
+		const changeCount = staged.length + unstaged.length + untracked.length + conflicts.length;
+		const hasUpstream = sync?.hasUpstream ?? false;
+		const ahead = sync?.ahead ?? 0;
+		const behind = sync?.behind ?? 0;
+		const hasSyncDelta = ahead > 0 || behind > 0;
+		// 同步文案与提示附带落后/领先计数（落后在前）
+		const syncLabel = `${t('scm.action.syncChanges')}${behind > 0 ? ` ${behind}↓` : ''}${ahead > 0 ? ` ${ahead}↑` : ''}`;
+		// 发布提示附带分支名
+		const publishTitle = branch ? `${t('scm.action.publishBranch')} "${branch}"` : t('scm.action.publishBranch');
+		const isMerge = operation === 'merge';
+		const isRebase = operation === 'rebase-merge' || operation === 'rebase-apply';
+		const continueLabel = isMerge
+			? t('scm.action.continueMerge')
+			: isRebase
+				? t('scm.action.continueRebase')
+				: null;
+		// 进行中的合并/变基优先展示继续操作
+		if (continueLabel) {
+			return {
+				kind: isMerge ? ('continueMerge' as const) : ('continueRebase' as const),
+				label: continueLabel,
+				title: continueLabel,
+				icon: 'check' as const,
+				action: commit.commitAction,
+				disabled: actions.busy || !view.repoState || conflicts.length > 0,
+				commitDisabled: true,
+				running: actions.busy || isCommitting,
+				canAmend: commit.canAmend,
+				onPrimary: () => void actions.continueOperation(),
+				onCancel: () => void actions.abort(),
+				onSelect: commit.handleSelectAction,
+			};
+		}
+		// 有变更时主按钮承载记忆的提交动作
+		if (changeCount > 0) {
+			const icon = commit.commitAction === 'commitPush' ? 'arrowUp' : commit.commitAction === 'commitSync' ? 'sync' : 'check';
+			return {
+				kind: commit.commitAction,
+				label: commit.commitActionLabel,
+				title: commit.commitActionLabel,
+				icon: icon as 'check' | 'arrowUp' | 'sync',
+				action: commit.commitAction,
+				disabled: commit.commitDisabled,
+				commitDisabled: commit.commitDisabled,
+				running: isCommitting,
+				canAmend: commit.canAmend,
+				onPrimary: () => commit.requestAction(commit.commitAction),
+				onCancel: () => void actions.abort(),
+				onSelect: commit.handleSelectAction,
+				smartCommitPrompt: commit.smartCommitPrompt,
+			};
+		}
+		// 无变更：发布分支 → 同步更改 → 禁用提交
+		if (!hasUpstream) {
+			return {
+				kind: 'publish' as const,
+				label: t('scm.action.publishBranch'),
+				title: publishTitle,
+				icon: 'cloudUpload' as const,
+				action: commit.commitAction,
+				disabled: actions.busy,
+				commitDisabled: true,
+				running: actions.busy,
+				canAmend: commit.canAmend,
+				onPrimary: () => void actions.push(),
+				onCancel: () => void actions.abort(),
+				onSelect: commit.handleSelectAction,
+			};
+		}
+		if (hasSyncDelta) {
+			return {
+				kind: 'sync' as const,
+				label: syncLabel,
+				title: syncLabel,
+				icon: 'sync' as const,
+				action: commit.commitAction,
+				disabled: actions.busy,
+				commitDisabled: true,
+				running: actions.busy,
+				canAmend: commit.canAmend,
+				onPrimary: () => void actions.sync(),
+				onCancel: () => void actions.abort(),
+				onSelect: commit.handleSelectAction,
+			};
 		}
 		return {
-			...base,
-			label: continueLabel,
-			title: continueLabel,
-			disabled: actions.busy || !view.repoState,
-			running: actions.busy,
-			onPrimary: () => void actions.continueOperation(),
+			kind: 'commit' as const,
+			label: t('scm.commit'),
+			title: t('scm.commit'),
+			icon: 'check' as const,
+			action: commit.commitAction,
+			disabled: true,
+			commitDisabled: true,
+			running: isCommitting,
+			canAmend: commit.canAmend,
+			onPrimary: () => commit.requestAction(commit.commitAction),
+			onCancel: () => void actions.abort(),
+			onSelect: commit.handleSelectAction,
+			smartCommitPrompt: commit.smartCommitPrompt,
 		};
-	}, [commit, isCommitting, sync, actions, staged, unstaged, untracked, conflicts, prefs.allowNoVerifyCommit, view.model.operation, view.repoState, t]);
+	}, [commit, branch, isCommitting, sync, actions, staged, unstaged, untracked, conflicts, view.model.operation, view.repoState, t]);
 
 	return (
 		<div className={`ref-scm-main-group${alwaysShowActions ? ' ref-scm-show-actions' : ''}`} ref={view.containerRef}>
@@ -299,14 +438,13 @@ export function ScmMainGroup({
 				model={view.model}
 				repoCollapsed={!groupOpen}
 				onToggleRepo={() => setGroupOpen(!groupOpen)}
-				onRefresh={onRefresh}
 				onMoreRepo={(event) => setMoreMenu({ x: event.clientX, y: event.clientY })}
 				onCheckoutBranch={branchState.toggle}
 				onSync={() => void actions.sync()}
 				input={{
 					value: commit.draft,
 					onChange: commit.setDraft,
-					onCommit: () => void commit.runAction(commit.commitAction),
+					onCommit: () => commit.requestAction(commit.commitAction),
 					generating: commit.generating,
 					onGenerate: prefs.showInputActionButton ? () => void commit.generate() : undefined,
 					validation: commit.validation,
@@ -329,11 +467,11 @@ export function ScmMainGroup({
 				onOpenChange={(resource) => (prefs.openDiffOnClick ? onOpenChange(resource.rel) : onOpenFile(resource.rel))}
 				onMiddleClick={view.onMiddleClick}
 				emptyLabel={t('app.gitNoChanges')}
-				onSelectOnce={(action) => void commit.submitOnce(action)}
 				revealRel={revealRel}
 				revealToken={revealToken}
 				showActionButton={prefs.showActionButton}
 				compactFolders={prefs.compactFolders}
+				openDiffOnClick={prefs.openDiffOnClick}
 				hideRepoHeader={hideRepoHeader}
 			/>
 			{branchState.open ? (
@@ -350,6 +488,8 @@ export function ScmMainGroup({
 					onRenameCancel={branchState.cancelRename}
 					onNewDraftChange={branchState.changeNewDraft}
 					onNewSubmit={() => void branchState.submitNewBranch()}
+					focusNewToken={branchState.newFocusToken}
+					onNewFocused={branchState.consumeNewFocus}
 				/>
 			) : null}
 			{stash.open ? (

@@ -5,9 +5,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Input } from 'antd';
+import { ConfigProvider, Input } from 'antd';
 import { useI18n } from '../../../../i18n';
 import { EditorThemeModal } from '../../../common/editorThemeModal.styles';
+
+/** 弹窗按钮配置：关闭双汉字自动插入空格 */
+const MODAL_BUTTON_CONFIG = { autoInsertSpace: false };
 
 /** 名称弹窗属性 */
 export interface ScmNameModalProps {
@@ -67,41 +70,43 @@ export function ScmNameModal({
 	}, [name, message, onSubmit]);
 
 	return (
-		<EditorThemeModal
-			open={open}
-			title={title}
-			okText={okText ?? t('scm.confirmOk')}
-			cancelText={t('common.cancel')}
-			confirmLoading={busy}
-			okButtonProps={{ disabled: name.trim().length === 0 }}
-			zIndex={12000}
-			destroyOnHidden
-			onOk={submit}
-			onCancel={onCancel}
-		>
-			<div className="ref-scmv-modal-field">
-				<Input
-					value={name}
-					placeholder={namePlaceholder}
-					autoFocus
-					onChange={(e) => setName(e.target.value)}
-					onKeyDown={(e) => {
-						if (e.key === 'Enter' && !withMessage) {
-							e.preventDefault();
-							submit();
-						}
-					}}
-				/>
-			</div>
-			{withMessage ? (
+		<ConfigProvider button={MODAL_BUTTON_CONFIG}>
+			<EditorThemeModal
+				open={open}
+				title={title}
+				okText={okText ?? t('scm.confirmOk')}
+				cancelText={t('common.cancel')}
+				confirmLoading={busy}
+				okButtonProps={{ disabled: name.trim().length === 0 }}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={submit}
+				onCancel={onCancel}
+			>
 				<div className="ref-scmv-modal-field">
 					<Input
-						value={message}
-						placeholder={messagePlaceholder}
-						onChange={(e) => setMessage(e.target.value)}
+						value={name}
+						placeholder={namePlaceholder}
+						autoFocus
+						onChange={(e) => setName(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' && !withMessage) {
+								e.preventDefault();
+								submit();
+							}
+						}}
 					/>
 				</div>
-			) : null}
-		</EditorThemeModal>
+				{withMessage ? (
+					<div className="ref-scmv-modal-field">
+						<Input
+							value={message}
+							placeholder={messagePlaceholder}
+							onChange={(e) => setMessage(e.target.value)}
+						/>
+					</div>
+				) : null}
+			</EditorThemeModal>
+		</ConfigProvider>
 	);
 }

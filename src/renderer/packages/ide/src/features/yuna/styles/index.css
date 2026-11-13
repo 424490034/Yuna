@@ -17018,6 +17018,16 @@ body.is-resizing-browser-capture-dock {
   text-align: center;
 }
 
+/* 菜单项图标列：与勾选列同宽，保证标签左边缘一致 */
+.ref-explorer-ctx-item-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--void-fg-2);
+}
+
 /* 菜单标签：超长省略 */
 .ref-explorer-ctx-item-label {
   overflow: hidden;
@@ -38678,18 +38688,19 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	gap: 6px;
 	min-width: 0;
 	padding: 0 8px;
-	border: none;
+	border: 1px solid var(--void-border-soft);
+	border-right: none;
 	border-radius: var(--void-radius-sm) 0 0 var(--void-radius-sm);
-	background: var(--void-accent);
-	color: var(--void-accent-contrast);
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
 	font-size: var(--void-font-size-sm);
-	font-weight: 600;
+	font-weight: 500;
 	font-family: inherit;
 	cursor: pointer;
 }
 
 .ref-scmv-action-btn:hover:not(:disabled) {
-	filter: brightness(1.06);
+	background: var(--void-bg-2);
 }
 
 .ref-scmv-action-btn:disabled {
@@ -38720,18 +38731,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-items: center;
 	justify-content: center;
 	width: 24px;
-	border: none;
-	border-left: 1px solid color-mix(in srgb, var(--void-accent-contrast) 18%, transparent);
+	border: 1px solid var(--void-border-soft);
+	border-left: 1px solid var(--void-border);
 	border-radius: 0 var(--void-radius-sm) var(--void-radius-sm) 0;
-	background: var(--void-accent);
-	color: var(--void-accent-contrast);
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
 	font-size: var(--void-font-size-xs);
 	line-height: 1;
 	cursor: pointer;
 }
 
 .ref-scmv-action-more:hover:not(:disabled) {
-	filter: brightness(1.06);
+	background: var(--void-bg-2);
 }
 
 .ref-scmv-action-more:disabled {
@@ -38759,8 +38770,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-2);
 	font-size: var(--void-font-size-xs);
 	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
 	cursor: pointer;
 }
 
@@ -39005,6 +39014,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-row:focus-within .ref-scmv-row-actions,
 .ref-scmv-row.is-selected .ref-scmv-row-actions,
 .ref-scmv-row-actions.is-always {
+	opacity: 1;
+}
+
+/* info 恒显操作按钮（scm.alwaysShowActions = true，面板级 show-actions 语义） */
+.ref-scm-show-actions .ref-scmv-group-actions,
+.ref-scm-show-actions .ref-scmv-dir-actions,
+.ref-scm-show-actions .ref-scmv-row-actions {
 	opacity: 1;
 }
 

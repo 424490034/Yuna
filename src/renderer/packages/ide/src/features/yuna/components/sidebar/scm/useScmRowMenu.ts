@@ -72,6 +72,7 @@ export function useScmRowMenu(t: TFunction, handlers: ScmRowMenuHandlers): ScmRo
 			onCompareWithWorkspace: onCompareWithWorkspace ? () => onCompareWithWorkspace(rowMenu.rel) : undefined,
 			onCopyPath: () => handlers.onCopyPath(rowMenu.rel),
 			onReveal: () => handlers.onReveal(rowMenu.rel),
+			onRevealInExplorer: handlers.onRevealInExplorer ? () => handlers.onRevealInExplorer?.(rowMenu.rel) : undefined,
 			onStage: stageable ? () => handlers.onStage(rowMenu.rel) : undefined,
 			onUnstage: rowMenu.state === 'index' ? () => handlers.onUnstage(rowMenu.rel) : undefined,
 			onDiscard: stageable ? () => handlers.onDiscard(rowMenu.rel) : undefined,

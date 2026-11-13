@@ -2,8 +2,9 @@
  * ReferenceScmGroup 测试：丢弃与暂存冲突确认文案的路由。
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../../../i18n';
+import type { GitSyncSummary } from '../../../../hooks/useGitIntegration';
 import { ReferenceScmGroup } from '../../ReferenceScmGroup';
 import type { ReferenceScmActions } from '../scmGroupTypes';
 
@@ -80,6 +81,7 @@ function makeActions(): ReferenceScmActions {
 interface RenderOverrides {
 	shell?: NonNullable<Window['yunaShell']>;
 	onOpenFileHead?: (rel: string, rootKey: string) => void;
+	sync?: GitSyncSummary;
 }
 
 /** 渲染参考项目组 */
@@ -104,7 +106,9 @@ function renderGroup(
 				onOpenMergeEditor={jest.fn()}
 				copyPath={jest.fn()}
 				reveal={jest.fn()}
+				revealInOs={jest.fn()}
 				onOpenFileHead={overrides.onOpenFileHead}
+				sync={overrides.sync}
 				viewMode="tree"
 				sortKey="path"
 			/>
@@ -117,7 +121,9 @@ describe('ReferenceScmGroup 确认文案', () => {
 		const actions = makeActions();
 		const { container } = renderGroup(['new.ts'], { 'new.ts': { xy: '??', label: 'U' } }, actions);
 
-		fireEvent.click(container.querySelector('[data-rel="new.ts"] [data-icon="discard"]') as HTMLElement);
+		const row = container.querySelector('[data-rel="new.ts"]') as HTMLElement;
+		fireEvent.contextMenu(row);
+		fireEvent.click(screen.getByRole('menuitem', { name: /放弃更改/ }));
 
 		expect(screen.getByTestId('confirm-modal')).toHaveTextContent('确定要删除未跟踪文件 "new.ts" 吗？');
 		expect(screen.getByTestId('confirm-modal')).toHaveTextContent('可从回收站还原该文件。');
@@ -156,5 +162,43 @@ describe('ReferenceScmGroup 确认文案', () => {
 
 		expect(invoke).toHaveBeenCalledWith('git:diffWorktree', { rel: 'a.ts' }, 'ref1');
 		expect(await screen.findByText('+next')).toBeInTheDocument();
+	});
+});
+
+describe('ReferenceScmGroup 主动作文案', () => {
+	it('同步更改按钮文案与提示包含落后/领先计数', () => {
+		const actions = makeActions();
+		const { container } = renderGroup([], {}, actions, {
+			sync: { hasUpstream: true, ahead: 2, behind: 1, branch: 'main' },
+		});
+		const row = container.querySelector('.ref-scmv-action-row') as HTMLElement;
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(row).toHaveAttribute('data-primary-kind', 'sync');
+		expect(button).toHaveTextContent('同步更改 1↓ 2↑');
+		expect(button).toHaveAttribute('title', '同步更改 1↓ 2↑');
+	});
+
+	it('发布分支按钮文案保持简短，提示包含分支名', () => {
+		const actions = makeActions();
+		const { container } = renderGroup([], {}, actions, {
+			sync: { hasUpstream: false, ahead: 0, behind: 0, branch: 'feat/x' },
+		});
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(button).toHaveTextContent('发布分支');
+		expect(button).toHaveAttribute('title', '发布分支 "feat/x"');
+	});
+
+	it('创建分支事件仅展开该根分支列表', () => {
+		const actions = makeActions();
+		const { container } = renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions);
+
+		expect(container.querySelector('.ref-scm-branch-list')).toBeNull();
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-create-branch', { detail: { rootKey: 'ref1' } }));
+		});
+
+		expect(container.querySelector('.ref-scm-branch-list')).not.toBeNull();
 	});
 });

@@ -2,8 +2,12 @@
  * SCM 仓库组确认弹窗：丢弃确认与危险操作确认。
  */
 
+import { ConfigProvider } from 'antd';
 import { useI18n } from '../../../i18n';
 import { EditorThemeModal } from '../../common/editorThemeModal.styles';
+
+/** 弹窗按钮配置：关闭双汉字自动插入空格 */
+const MODAL_BUTTON_CONFIG = { autoInsertSpace: false };
 
 /** 单个确认弹窗状态 */
 export interface ScmConfirmModalState {
@@ -37,7 +41,7 @@ export interface ScmGroupModalsProps {
 export function ScmGroupModals({ confirm, danger }: ScmGroupModalsProps) {
 	const { t } = useI18n();
 	return (
-		<>
+		<ConfigProvider button={MODAL_BUTTON_CONFIG}>
 			{confirm ? (
 				<EditorThemeModal
 					open={confirm.open}
@@ -70,6 +74,6 @@ export function ScmGroupModals({ confirm, danger }: ScmGroupModalsProps) {
 				<p>{danger.body}</p>
 				{danger.hint ? <p>{danger.hint}</p> : null}
 			</EditorThemeModal>
-		</>
+		</ConfigProvider>
 	);
 }

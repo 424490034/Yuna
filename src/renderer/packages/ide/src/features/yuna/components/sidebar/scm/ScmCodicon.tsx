@@ -14,6 +14,7 @@ export type ScmCodiconName =
 	| 'close'
 	| 'ellipsis'
 	| 'sync'
+	| 'arrowUp'
 	| 'chevronRight'
 	| 'chevronDown'
 	| 'repo'
@@ -49,6 +50,8 @@ const SCM_CODICON_CODES: Record<ScmCodiconName, number> = {
 	ellipsis: 0xea7c,
 	// 同步
 	sync: 0xea77,
+	// 上箭头
+	arrowUp: 0xeaa1,
 	// 右箭头
 	chevronRight: 0xeab6,
 	// 下箭头

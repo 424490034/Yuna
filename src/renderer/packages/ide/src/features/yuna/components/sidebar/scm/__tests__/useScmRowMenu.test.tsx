@@ -50,24 +50,24 @@ describe('useScmRowMenu 行菜单', () => {
 
 		expect(result.current.rowMenu).toMatchObject({ x: 12, y: 34, rel: 'src/a.ts' });
 		expect(items.map((item) => item.key)).toEqual([
-			'openFile',
 			'openChange',
+			'openFile',
 			'stage',
 			'discard',
+			'revealInOs',
 			'copyPath',
-			'reveal',
 		]);
 		expect(items.map((item) => item.label)).toEqual([
+			'打开更改',
 			'打开文件',
-			'打开变更',
 			'暂存更改',
-			'丢弃更改',
+			'放弃更改',
+			'在文件资源管理器中显示',
 			'复制路径',
-			'在资源管理器视图中显示',
 		]);
 		expect(items.find((item) => item.key === 'stage')?.separatorBefore).toBe(true);
 		expect(items.find((item) => item.key === 'discard')?.danger).toBe(true);
-		expect(items.find((item) => item.key === 'copyPath')?.separatorBefore).toBe(true);
+		expect(items.find((item) => item.key === 'copyPath')?.separatorBefore).toBe(false);
 	});
 
 	it('提供可选回调时插入打开 HEAD 与工作区比较', () => {
@@ -78,14 +78,14 @@ describe('useScmRowMenu 行菜单', () => {
 		const { items } = openMenu('workingTree', handlers);
 
 		expect(items.map((item) => item.key)).toEqual([
-			'openFile',
 			'openChange',
+			'openFile',
 			'openFileHead',
 			'stage',
 			'discard',
 			'compareWithWorkspace',
+			'revealInOs',
 			'copyPath',
-			'reveal',
 		]);
 		expect(items.find((item) => item.key === 'openFileHead')?.label).toBe('打开文件（HEAD）');
 		expect(items.find((item) => item.key === 'compareWithWorkspace')?.label).toBe('与工作区比较');
@@ -95,25 +95,25 @@ describe('useScmRowMenu 行菜单', () => {
 	it('已暂存分区仅提供取消暂存', () => {
 		const { items } = openMenu('index', buildHandlers());
 
-		expect(items.map((item) => item.key)).toEqual(['openFile', 'openChange', 'unstage', 'copyPath', 'reveal']);
+		expect(items.map((item) => item.key)).toEqual(['openChange', 'openFile', 'unstage', 'revealInOs', 'copyPath']);
 		expect(items.find((item) => item.key === 'unstage')?.label).toBe('取消暂存更改');
 	});
 
 	it('未跟踪分区提供暂存与丢弃', () => {
 		const { items } = openMenu('untracked', buildHandlers());
 
-		expect(items.map((item) => item.key)).toEqual(['openFile', 'openChange', 'stage', 'discard', 'copyPath', 'reveal']);
+		expect(items.map((item) => item.key)).toEqual(['openChange', 'openFile', 'stage', 'discard', 'revealInOs', 'copyPath']);
 	});
 
 	it('冲突分区提供合并编辑器入口', () => {
 		const { items } = openMenu('merge', buildHandlers());
 
 		expect(items.map((item) => item.key)).toEqual([
-			'openFile',
 			'openChange',
+			'openFile',
 			'openMergeEditor',
+			'revealInOs',
 			'copyPath',
-			'reveal',
 		]);
 	});
 

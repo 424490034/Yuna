@@ -190,3 +190,104 @@ describe('useScmCommitComposer 智能提交门禁', () => {
 		expect(commit).toHaveBeenCalledWith('auto message', undefined);
 	});
 });
+
+describe('useScmCommitComposer 智能提交提示', () => {
+	it('建议智能提交开启时请求提交只弹出提示不直接提交', async () => {
+		const { result, commit, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(true));
+
+		act(() => {
+			result.current.requestAction('commit');
+		});
+
+		expect(result.current.smartCommitPrompt?.open).toBe(true);
+		expect(commit).not.toHaveBeenCalled();
+	});
+
+	it('建议智能提交关闭时请求提交静默返回', () => {
+		const { result, commit, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(false));
+
+		act(() => {
+			result.current.requestAction('commit');
+		});
+
+		expect(result.current.smartCommitPrompt).toBeUndefined();
+		expect(commit).not.toHaveBeenCalled();
+	});
+
+	it('选择「是」按全量暂存提交并执行提交后推送', async () => {
+		const { result, commit, runAfter, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(true));
+		act(() => {
+			result.current.requestAction('commitPush');
+		});
+
+		await act(async () => {
+			result.current.smartCommitPrompt?.onYes();
+			await Promise.resolve();
+		});
+
+		expect(commit).toHaveBeenCalledWith('auto message', { all: true });
+		expect(runAfter).toHaveBeenCalledWith('commitPush');
+		expect(result.current.smartCommitPrompt).toBeUndefined();
+	});
+
+	it('选择「始终」启用智能提交并全量提交', async () => {
+		const { result, commit, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(true));
+		act(() => {
+			result.current.requestAction('commit');
+		});
+
+		await act(async () => {
+			result.current.smartCommitPrompt?.onAlways();
+			await Promise.resolve();
+		});
+
+		expect(prefs.current.enableSmartCommit).toBe(true);
+		expect(commit).toHaveBeenCalledWith('auto message', { all: true });
+	});
+
+	it('选择「从不」关闭建议智能提交且不提交', () => {
+		const { result, commit, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(true));
+		act(() => {
+			result.current.requestAction('commit');
+		});
+
+		act(() => {
+			result.current.smartCommitPrompt?.onNever();
+		});
+
+		expect(prefs.current.suggestSmartCommit).toBe(false);
+		expect(commit).not.toHaveBeenCalled();
+		expect(result.current.smartCommitPrompt).toBeUndefined();
+	});
+
+	it('取消提示后不提交', () => {
+		const { result, commit, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setSuggestSmartCommit(true));
+		act(() => {
+			result.current.requestAction('commit');
+		});
+
+		act(() => {
+			result.current.smartCommitPrompt?.onCancel();
+		});
+
+		expect(commit).not.toHaveBeenCalled();
+		expect(result.current.smartCommitPrompt).toBeUndefined();
+	});
+
+	it('普通提交后动作设置在全量提交时同样生效', async () => {
+		const { result, runAfter, prefs } = renderComposer({ changeCount: 2, stagedCount: 0 });
+		act(() => prefs.current.setPostCommitCommand('sync'));
+
+		await act(async () => {
+			await result.current.runActionAll('commit');
+		});
+
+		expect(runAfter).toHaveBeenCalledWith('commitSync');
+	});
+});

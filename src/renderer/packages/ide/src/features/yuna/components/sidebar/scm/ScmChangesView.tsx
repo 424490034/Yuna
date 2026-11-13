@@ -5,10 +5,13 @@
  */
 
 import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from 'react';
+import { Button, ConfigProvider, Space } from 'antd';
 import { useI18n } from '../../../i18n';
+import { EditorThemeModal } from '../../common/editorThemeModal.styles';
 import { ScmCommitInput, type ScmCommitValidation } from './ScmCommitInput';
 import { ScmRepositoryHeader } from './ScmRepositoryHeader';
-import { ScmActionButtonRow } from './ScmActionButtonRow';
+import { ScmActionButtonRow, type ScmCommitButtonPrimaryKind } from './ScmActionButtonRow';
+import type { ScmCodiconName } from './ScmCodicon';
 import { ScmGroupHeader, type ScmGroupAction } from './ScmGroupHeader';
 import {
 	ScmResourceTree,
@@ -17,7 +20,6 @@ import {
 } from './ScmResourceTree';
 import { ScmResourceRow, type ScmResourceRowLabels } from './ScmResourceRow';
 import type {
-	ScmCommitOnceAction,
 	ScmCommitPrimaryAction,
 	ScmGroup,
 	ScmGroupId,
@@ -44,24 +46,51 @@ export interface ScmChangesInputState {
 	fontSize?: number;
 }
 
+/** 智能提交提示状态（无暂存变更时确认是否全量暂存并提交） */
+export interface ScmSmartCommitPromptState {
+	/** 是否展示 */
+	open: boolean;
+	/** 提交执行中 */
+	busy: boolean;
+	/** 是 */
+	onYes(): void;
+	/** 始终 */
+	onAlways(): void;
+	/** 从不 */
+	onNever(): void;
+	/** 取消 */
+	onCancel(): void;
+}
+
 /** 主提交动作区状态 */
 export interface ScmChangesPrimaryState {
-	action: ScmCommitPrimaryAction;
+	/** 主按钮动作类型 */
+	kind: ScmCommitButtonPrimaryKind;
+	/** 主按钮文案 */
 	label: string;
+	/** 主按钮悬浮标题 */
 	title: string;
+	/** 主按钮图标 */
+	icon: ScmCodiconName;
+	/** 主按钮禁用 */
 	disabled: boolean;
+	/** 提交四项禁用 */
+	commitDisabled: boolean;
+	/** 是否有提交/同步进行中 */
 	running: boolean;
+	/** 当前记忆的提交动作 */
+	action: ScmCommitPrimaryAction;
+	/** 是否允许修补上次提交 */
 	canAmend: boolean;
-	canSignoff?: boolean;
-	canNoVerify?: boolean;
-	canPublish: boolean;
-	canCommitAll?: boolean;
 	onPrimary(): void;
 	onCancel?(): void;
 	onSelect(action: ScmCommitPrimaryAction): void;
-	onPublish?(): void;
-	onSync?(): void;
+	/** 无暂存变更时的智能提交提示（缺省不渲染） */
+	smartCommitPrompt?: ScmSmartCommitPromptState;
 }
+
+/** 弹窗按钮配置：关闭双汉字自动插入空格 */
+const MODAL_BUTTON_CONFIG = { autoInsertSpace: false };
 
 /** 资源行内动作集合 */
 export interface ScmRowActions {
@@ -77,7 +106,6 @@ export interface ScmChangesViewProps {
 	model: ScmRepositoryModel;
 	repoCollapsed: boolean;
 	onToggleRepo(): void;
-	onRefresh(): void;
 	onMoreRepo(event: ReactMouseEvent): void;
 	onCheckoutBranch(): void;
 	onSync(): void;
@@ -95,8 +123,6 @@ export interface ScmChangesViewProps {
 	onOpenChange(resource: ScmResource): void;
 	onMiddleClick(resource: ScmResource): void;
 	emptyLabel: string;
-	/** 一次性提交动作（提交下拉的附加选项） */
-	onSelectOnce?(action: ScmCommitOnceAction): void;
 	/** 自动定位目标行 */
 	revealRel?: string;
 	/** 自动定位信号 */
@@ -105,6 +131,8 @@ export interface ScmChangesViewProps {
 	showActionButton?: boolean;
 	/** 树模式是否压缩单链目录 */
 	compactFolders?: boolean;
+	/** 单击变更行打开差异（true 时行内图标改为打开文件） */
+	openDiffOnClick?: boolean;
 	/** 单仓库时不渲染仓库头行 */
 	hideRepoHeader?: boolean;
 }
@@ -114,7 +142,6 @@ export function ScmChangesView({
 	model,
 	repoCollapsed,
 	onToggleRepo,
-	onRefresh,
 	onMoreRepo,
 	onCheckoutBranch,
 	onSync,
@@ -132,11 +159,11 @@ export function ScmChangesView({
 	onOpenChange,
 	onMiddleClick,
 	emptyLabel,
-	onSelectOnce,
 	revealRel,
 	revealToken,
 	showActionButton = true,
 	compactFolders = true,
+	openDiffOnClick = true,
 	hideRepoHeader = false,
 }: ScmChangesViewProps) {
 	const { t } = useI18n();
@@ -167,18 +194,19 @@ export function ScmChangesView({
 					focused={selection.focusRel === resource.rel}
 					hasSelectionContext
 					labels={rowLabels}
+					showOpenAction
+					openAction={openDiffOnClick ? 'file' : 'diff'}
 					onSelect={(event) => selection.onRowClick(resource.rel, event)}
 					onOpenChange={() => onOpenChange(resource)}
 					onOpenFile={() => actions.onOpenFile?.()}
 					onStage={actions.onStage ? () => actions.onStage?.() : undefined}
 					onUnstage={actions.onUnstage ? () => actions.onUnstage?.() : undefined}
-					onDiscard={actions.onDiscard ? () => actions.onDiscard?.() : undefined}
 					onContextMenu={actions.onContextMenu}
 					onMiddleClick={() => onMiddleClick(resource)}
 				/>
 			);
 		},
-		[rowActions, rowLabels, selection, onOpenChange, onMiddleClick],
+		[rowActions, rowLabels, selection, openDiffOnClick, onOpenChange, onMiddleClick],
 	);
 
 	return (
@@ -188,13 +216,10 @@ export function ScmChangesView({
 				model={model}
 				collapsed={repoCollapsed}
 				onToggle={onToggleRepo}
-				onRefresh={onRefresh}
 				onMore={onMoreRepo}
 				onCheckoutBranch={onCheckoutBranch}
 				onSync={onSync}
-				onCommitPrimary={primary.onPrimary}
 				busy={primary.running}
-				commitLabel={primary.label}
 			/>
 			)}
 			<ScmCommitInput
@@ -216,23 +241,61 @@ export function ScmChangesView({
 			/>
 			{showActionButton ? (
 				<ScmActionButtonRow
-					primary={primary.action}
+					primaryKind={primary.kind}
 					primaryLabel={primary.label}
 					primaryTitle={primary.title}
-					disabled={primary.disabled}
+					primaryIcon={primary.icon}
+					primaryDisabled={primary.disabled}
+					commitDisabled={primary.commitDisabled}
 					running={primary.running}
+					commitAction={primary.action}
 					canAmend={primary.canAmend}
-					canSignoff={primary.canSignoff}
-					canNoVerify={primary.canNoVerify}
-					canPublish={primary.canPublish}
-					canCommitAll={primary.canCommitAll}
 					onPrimary={primary.onPrimary}
 					onCancel={primary.onCancel}
-					onSelect={primary.onSelect}
-					onPublish={primary.onPublish}
-					onSync={primary.onSync}
-					onSelectOnce={onSelectOnce}
+					onCommitAction={primary.onSelect}
 				/>
+			) : null}
+			{primary.smartCommitPrompt ? (
+				<ConfigProvider button={MODAL_BUTTON_CONFIG}>
+					<EditorThemeModal
+						open={primary.smartCommitPrompt.open}
+						title={t('scm.commit')}
+						zIndex={12000}
+						destroyOnHidden
+						onCancel={primary.smartCommitPrompt.onCancel}
+						footer={
+							<Space>
+								<Button
+									disabled={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onCancel}
+								>
+									{t('common.cancel')}
+								</Button>
+								<Button
+									disabled={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onNever}
+								>
+									{t('common.never')}
+								</Button>
+								<Button
+									disabled={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onAlways}
+								>
+									{t('common.always')}
+								</Button>
+								<Button
+									type="primary"
+									loading={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onYes}
+								>
+									{t('common.yes')}
+								</Button>
+							</Space>
+						}
+					>
+						<p>{t('scm.confirm.suggestSmartCommit')}</p>
+					</EditorThemeModal>
+				</ConfigProvider>
 			) : null}
 			{model.groups.length === 0 ? <div className="ref-scmv-empty">{emptyLabel}</div> : null}
 			{model.groups.map((group) => {

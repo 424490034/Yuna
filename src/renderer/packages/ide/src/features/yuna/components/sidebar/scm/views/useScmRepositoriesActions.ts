@@ -14,6 +14,15 @@ import type {
 	UseScmRepositoriesActionsOptions,
 } from './scmRepoActionTypes';
 import { useScmRepoConfirms } from './useScmRepoConfirms';
+import { useScmRemoteRefActions, type ScmRemoteRefExtras } from './useScmRemoteRefActions';
+
+/** 引用操作扩展动作（合并/变基/远端引用） */
+interface ScmRepositoriesActionsExtended extends ScmRepositoriesActions, ScmRemoteRefExtras {
+	/** 合并分支到当前分支 */
+	onMergeBranch(rootKey: string, ref: string): void;
+	/** 当前分支变基到指定引用 */
+	onRebaseBranch(rootKey: string, ref: string): void;
+}
 
 /** Repositories 分节动作 hook */
 export function useScmRepositoriesActions({
@@ -73,6 +82,8 @@ export function useScmRepositoriesActions({
 	);
 
 	const confirms = useScmRepoConfirms({ runAction });
+	// 远端分支动作（跟踪检出 + 删除远端确认）
+	const remote = useScmRemoteRefActions({ byRoot, runAction });
 
 	/** 检出引用：标签/远端分支分离 HEAD，其余走本地分支切换 */
 	const handleCheckout = useCallback(
@@ -112,8 +123,9 @@ export function useScmRepositoriesActions({
 	);
 
 	// 工件动作集合
-	const actions = useMemo<ScmRepositoriesActions>(
+	const actions = useMemo<ScmRepositoriesActionsExtended>(
 		() => ({
+			...remote.remoteActions,
 			onCheckout: handleCheckout,
 			onCreateBranchFrom: (rootKey, ref) => setBranchFrom({ rootKey, ref }),
 			onDeleteBranch: confirms.requestDeleteBranch,
@@ -125,9 +137,12 @@ export function useScmRepositoriesActions({
 			onOpenWorktree: handleOpenWorktree,
 			onDeleteWorktree: confirms.requestDeleteWorktree,
 			onCompare: (rootKey, ref) => setCompareTarget({ base: ref, target: 'HEAD', rootKey }),
+			onMergeBranch: (rootKey, ref) => void runAction(rootKey, 'git:merge', [{ ref }, rootKey]),
+			onRebaseBranch: (rootKey, ref) => void runAction(rootKey, 'git:rebase', [{ ref }, rootKey]),
 		}),
 		[
 			handleCheckout,
+			remote.remoteActions,
 			confirms.requestDeleteBranch,
 			confirms.requestDeleteTag,
 			runAction,
@@ -192,18 +207,19 @@ export function useScmRepositoriesActions({
 		errorByRoot,
 		actions,
 		busy,
-		confirmBusy: confirms.confirmBusy,
-		confirm: confirms.confirm,
+		// info 远端删除确认优先于其他工件确认
+		confirmBusy: remote.remoteConfirmBusy || confirms.confirmBusy,
+		confirm: remote.remoteConfirm ?? confirms.confirm,
 		branchFrom,
 		tagRootKey,
 		compareTarget,
 		cancelBranch: () => setBranchFrom(null),
 		cancelTag: () => setTagRootKey(null),
-		cancelConfirm: confirms.cancelConfirm,
+		cancelConfirm: remote.remoteConfirm ? remote.cancelRemoteConfirm : confirms.cancelConfirm,
 		closeCompare: () => setCompareTarget(null),
 		submitBranch,
 		submitTag,
-		confirmOk: confirms.confirmOk,
+		confirmOk: remote.remoteConfirm ? remote.confirmRemote : confirms.confirmOk,
 		refreshAll,
 		refreshRepo,
 	};
