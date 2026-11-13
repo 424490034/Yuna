@@ -64,4 +64,27 @@ describe('resolveSkillDescription', () => {
     expect(resolved.length).toBeLessThanOrEqual(SKILL_DESCRIPTION_MAX_CHARS);
     expect(resolved.endsWith('…')).toBe(true);
   });
+
+  it('英文长描述按最后一个词边界截断，不截半个词', () => {
+    const description = 'abcdefgh '.repeat(30);
+    const resolved = resolveSkillDescription({ description });
+    expect(resolved.endsWith('…')).toBe(true);
+    const cut = resolved.slice(0, -1);
+    expect(description.startsWith(cut)).toBe(true);
+    expect(description.charAt(cut.length)).toBe(' ');
+  });
+
+  it('无空格 CJK 长描述按预算截断', () => {
+    const description = '技能描述'.repeat(40);
+    const resolved = resolveSkillDescription({ description });
+    expect(resolved.length).toBe(SKILL_DESCRIPTION_MAX_CHARS);
+    expect(resolved.endsWith('…')).toBe(true);
+  });
+
+  it('词边界过早时回退预算截断，避免丢弃过多内容', () => {
+    const description = `short ${'x'.repeat(200)}`;
+    const resolved = resolveSkillDescription({ description });
+    expect(resolved.length).toBe(SKILL_DESCRIPTION_MAX_CHARS);
+    expect(resolved.endsWith('x…')).toBe(true);
+  });
 });

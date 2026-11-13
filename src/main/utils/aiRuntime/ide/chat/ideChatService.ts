@@ -1167,6 +1167,11 @@ import {
   recordSkillSuccessRate,
 } from './skillSelfImproveCore';
 import { listDiskSkillsCompat } from './diskSkillsCompatCore';
+import { listContainedSkillDirs } from './skillDirScanCore';
+import {
+  applyManualSkillPatterns,
+  normalizeManualSkillPatterns,
+} from './skillManualOnlyCore';
 import {
   buildSubagentsToolCatalog,
   matchSubagentByType,
@@ -4237,26 +4242,16 @@ async function scanSkillsFromRoot(
   skillsRoot: string,
 ): Promise<AgentPrepSkill[]> {
   const out: AgentPrepSkill[] = [];
-  let slugs: string[] = [];
-  try {
-    slugs = (await fs.readdir(skillsRoot, { withFileTypes: true }))
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name);
-  } catch {
-    return out;
-  }
-  for (const slug of slugs) {
+  const dirs = await listContainedSkillDirs(skillsRoot);
+  for (const { name: slug, dir: skillDir } of dirs) {
     try {
-      const content = await fs.readFile(
-        path.join(skillsRoot, slug, 'SKILL.md'),
-        'utf-8',
-      );
+      const content = await fs.readFile(path.join(skillDir, 'SKILL.md'), 'utf-8');
       const meta = parseFrontmatterMeta(content);
       out.push({
         slug,
         content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
         // info 目录与 frontmatter 元数据（renderSkillContent 头部与宏替换数据源）
-        skillDir: path.join(skillsRoot, slug),
+        skillDir,
         ...(meta.name ? { name: meta.name } : {}),
         ...(meta.description ? { description: meta.description } : {}),
         // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
@@ -5144,7 +5139,11 @@ async function recollectAssemblySkills(workspaceRoot: string): Promise<AgentPrep
   } catch {
     // info 宿主继承读取失败降级：保留本地清单
   }
-  return skills;
+  // info 设置层 manual-only glob：命中 slug/展示名的技能只保留显式调用能力
+  return applyManualSkillPatterns(
+    skills,
+    normalizeManualSkillPatterns(readAgentSettingsSnapshot().manualSkills),
+  );
 }
 
 async function buildTurnSystemAppend(
@@ -5266,6 +5265,11 @@ async function buildTurnSystemAppend(
         );
       }
     }
+    // info 设置层 manual-only glob：命中项不进模型技能索引（./slug 与 skill:// 仍可显式调用）
+    skills = applyManualSkillPatterns(
+      skills,
+      normalizeManualSkillPatterns(readAgentSettingsSnapshot().manualSkills),
+    );
     // info 整源启停：过滤被禁用来源的技能与命令
     skills = filterByCapabilitySource(skills, capabilityOverrides);
     commands = filterByCapabilitySource(commands, capabilityOverrides);
