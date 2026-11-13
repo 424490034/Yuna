@@ -861,6 +861,7 @@ import { quarantineSubagentOutput } from './outputQuarantineCore';
 import {
   collectEnvironmentSecretEntries,
   collectSecretEntries,
+  mergeSecretEntries,
   redactModelMessages,
   transformModelMessages,
 } from './secretsRedactCore';
@@ -19531,12 +19532,12 @@ export async function runIdeChatTurn(
     }
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
-    // info 运行期脱敏覆盖：当前 provider、全部已配置 provider、环境变量中的凭据
-    const runtimeSecrets = [
-      ...collectSecretEntries([resolution.config.apiKey], 'api-key'),
-      ...collectSecretEntries(collectConfiguredProviderSecrets(), 'provider-secret'),
-      ...collectEnvironmentSecretEntries(),
-    ];
+    // info 运行期脱敏覆盖：当前 provider、全部已配置 provider、环境变量中的凭据与 DSN 内嵌密码
+    const runtimeSecrets = mergeSecretEntries(
+      collectSecretEntries([resolution.config.apiKey], 'api-key'),
+      collectSecretEntries(collectConfiguredProviderSecrets(), 'provider-secret'),
+      collectEnvironmentSecretEntries(),
+    );
     // info 密钥脱敏：默认关闭；开启后出站以稳定占位替换密钥，入站只还原本实例生成的占位
     const secretTransformSetting = resolveSecretTransformSetting(undefined, {
       hideSecrets: readAgentSettingsSnapshot().hideSecrets === true,
@@ -19546,7 +19547,9 @@ export async function runIdeChatTurn(
         ? null
         : createSecretObfuscator({
             mode: secretTransformSetting,
-            secrets: [{ name: 'api-key', value: resolution.config.apiKey ?? '' }],
+            // info 与关闭态同一覆盖范围：当前 provider、全部 provider、环境变量/DSN，另加半截前缀
+            secrets: runtimeSecrets,
+            redactPrefixes: true,
             key: (
               await loadOrCreatePlaceholderKey(path.join(app.getPath('userData'), 'secrets'))
             ).key,

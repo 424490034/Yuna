@@ -4,6 +4,7 @@
 import {
   collectEnvironmentSecretEntries,
   collectSecretEntries,
+  mergeSecretEntries,
   redactModelMessages,
   redactSecrets,
   secretPlaceholder,
@@ -73,6 +74,34 @@ describe('collectSecretEntries', () => {
     } as NodeJS.ProcessEnv);
     expect(malformed).toHaveLength(1);
     expect(malformed[0]?.value).toBe('Malformed%ZZPasswd');
+  });
+});
+
+describe('mergeSecretEntries', () => {
+  it('跨来源按值去重，保留先出现的名称', () => {
+    const merged = mergeSecretEntries(
+      collectSecretEntries(['sk-1234567890abcdef'], 'api-key'),
+      collectSecretEntries(['sk-1234567890abcdef', 'provider-key-123456'], 'provider-secret'),
+      collectEnvironmentSecretEntries({
+        APP_TOKEN: 'env-token-1234567890',
+      } as NodeJS.ProcessEnv),
+    );
+    expect(merged.map((entry) => entry.value).sort()).toEqual([
+      'env-token-1234567890',
+      'provider-key-123456',
+      'sk-1234567890abcdef',
+    ]);
+    expect(merged.find((entry) => entry.value === 'sk-1234567890abcdef')?.name).toBe(
+      'api-key',
+    );
+  });
+
+  it('结果按值长度降序，长值先替换', () => {
+    const merged = mergeSecretEntries(
+      collectSecretEntries(['short-value-1'], 'a'),
+      collectSecretEntries(['much-longer-value-12345'], 'b'),
+    );
+    expect(merged[0]?.value).toBe('much-longer-value-12345');
   });
 });
 

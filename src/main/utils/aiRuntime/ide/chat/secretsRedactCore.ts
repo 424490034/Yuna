@@ -47,6 +47,29 @@ export function collectSecretEntries(
   return entries.sort((a, b) => b.value.length - a.value.length);
 }
 
+/**
+ * 合并多来源密钥条目：按值去重（保留先出现的名称），并按值长度降序排列
+ *
+ * @param lists 各来源条目列表（如当前 provider / 全部 provider / 环境变量）
+ * @returns 合并后的条目
+ */
+export function mergeSecretEntries(
+  ...lists: ReadonlyArray<readonly SecretEntry[]>
+): SecretEntry[] {
+  const seen = new Set<string>();
+  const merged: SecretEntry[] = [];
+  for (const list of lists) {
+    for (const entry of list) {
+      if (seen.has(entry.value)) {
+        continue;
+      }
+      seen.add(entry.value);
+      merged.push(entry);
+    }
+  }
+  return merged.sort((a, b) => b.value.length - a.value.length);
+}
+
 /** 环境变量中按名称识别凭据的模式 */
 const ENV_SECRET_NAME_PATTERN = /(API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/i;
 

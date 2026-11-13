@@ -5,6 +5,7 @@
 // info 每族覆盖：正命中 + 边界不误伤（截断串、相似前缀、相邻标识符）
 
 import { findCredentials, redactCredentials } from '../credentialPatternsCore';
+import { redactCredentialPrefixes } from '../credentialPrefixCore';
 
 /** 提取文本命中的去重形态名列表（按命中起点排序） */
 function hitNames(text: string): string[] {
@@ -102,5 +103,56 @@ describe('四族联合', () => {
       'AIza' + 'e'.repeat(30),
     ].join('\n');
     expect(hitNames(text)).toEqual(['StripeKey', 'SlackToken', 'SendGridKey', 'GoogleAPIKey']);
+  });
+});
+
+describe('半截前缀脱敏', () => {
+  it('未完整/低熵前缀也整体脱敏，绕过长度与熵门限', () => {
+    const text = 'partial sk-abc and gh p_ short';
+    const output = redactCredentialPrefixes(text, '<secret:credential-prefix>');
+    expect(output.text).toBe(
+      'partial <secret:credential-prefix> and gh p_ short',
+    );
+    expect(output.hits).toBe(1);
+  });
+
+  it('覆盖厂商 token 前缀（sk-/gh/glpat/xox/AKIA/AIza/npm_/hf_/whsec_）', () => {
+    const samples = [
+      'sk-proj-abc',
+      'ghp_abc',
+      'github_pat_abc',
+      'glpat-abc',
+      'xoxb-abc',
+      'AKIAabc',
+      'AIzaabc',
+      'npm_abc',
+      'hf_abc',
+      'whsec_abc',
+    ];
+    for (const sample of samples) {
+      const output = redactCredentialPrefixes(`value=${sample}`, '***');
+      expect(output.text).toBe('value=***');
+    }
+  });
+
+  it('Bearer 与 PEM 行内前缀按规则截断', () => {
+    const bearer = redactCredentialPrefixes('Authorization: Bearer abc.def', '***');
+    expect(bearer.text).toBe('Authorization: Bearer ***');
+    const pem = redactCredentialPrefixes(
+      'head\n-----BEGIN PRIVATE KEY-----\nbody\ntail',
+      '***',
+    );
+    expect(pem.text).toBe('head\n***\nbody\ntail');
+  });
+
+  it('左边界防误伤普通标识符', () => {
+    for (const text of ['task-related', 'desk-lamp', 'disk-usage', 'byJ', 'wxoxb-abc']) {
+      expect(redactCredentialPrefixes(text, '***').text).toBe(text);
+    }
+  });
+
+  it('已生成的占位符不被前缀规则误伤（保留还原能力）', () => {
+    const text = '<secret:api-key:abc123> 与 <secret:credential-prefix>';
+    expect(redactCredentialPrefixes(text, '***').text).toBe(text);
   });
 });

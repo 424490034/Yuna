@@ -7,6 +7,10 @@
  * - 入站还原只认本实例生成的占位，用户/工具原文中的伪造占位不会被还原。
  */
 import { createHmac } from 'node:crypto';
+import { redactCredentialPrefixes } from '../credentialPrefixCore';
+
+/** 半截凭证前缀的不可逆占位（不进入还原表） */
+export const CREDENTIAL_PREFIX_PLACEHOLDER = '<secret:credential-prefix>';
 
 /** 脱敏模式 */
 export type SecretTransformMode = 'obfuscate' | 'replace';
@@ -56,6 +60,8 @@ export interface SecretObfuscatorOptions {
   key: string;
   /** 最小脱敏长度（缺省 12） */
   minLength?: number;
+  /** 半截凭证前缀脱敏（默认关；开启后对已知前缀的不完整凭据也脱敏） */
+  redactPrefixes?: boolean;
 }
 
 /** 脱敏器 */
@@ -127,6 +133,10 @@ export function createSecretObfuscator(options: SecretObfuscatorOptions): Secret
         if (output.includes(mapping.value)) {
           output = output.split(mapping.value).join(mapping.replacement);
         }
+      }
+      // info 完整值替换后再扫半截前缀：不完整凭据无已知明文，只做不可逆脱敏
+      if (options.redactPrefixes === true) {
+        output = redactCredentialPrefixes(output, CREDENTIAL_PREFIX_PLACEHOLDER).text;
       }
       return output;
     },
