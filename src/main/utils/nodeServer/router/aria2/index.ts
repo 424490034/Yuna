@@ -89,6 +89,10 @@ import syncTrackers from '../../server/aria2/tracker/sync';
 import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
 import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
 import probeTrackers from '../../server/aria2/tracker/probe';
+import getTrackerList from '../../server/aria2/tracker/getList';
+import retryTrackerSources from '../../server/aria2/tracker/retrySources';
+import refreshTrackers from '../../server/aria2/tracker/refresh';
+import saveTrackerSettings from '../../server/aria2/tracker/saveSettings';
 import getNatStatus from '../../server/aria2/nat/getStatus';
 import refreshNatMapping from '../../server/aria2/nat/refresh';
 import getNatExternalAddress from '../../server/aria2/nat/externalIp';
@@ -586,6 +590,18 @@ export const aria2Router = {
 
   /** 探测 Tracker 健康状态 */
   [NodeIPCServerUrl.Aria2ProbeTrackers]: probeTrackers,
+
+  /** 获取 Tracker 全量列表 */
+  [NodeIPCServerUrl.Aria2GetTrackerList]: getTrackerList,
+
+  /** 重试失败的 Tracker 来源 */
+  [NodeIPCServerUrl.Aria2RetryTrackerSources]: retryTrackerSources,
+
+  /** 刷新 Tracker 健康状态 */
+  [NodeIPCServerUrl.Aria2RefreshTrackers]: refreshTrackers,
+
+  /** 保存 Tracker 配置 */
+  [NodeIPCServerUrl.Aria2SaveTrackerSettings]: saveTrackerSettings,
 
   /** 获取NAT状态 */
   [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,

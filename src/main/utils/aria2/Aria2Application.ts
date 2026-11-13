@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import EventEmitter from 'node:events';
 import { createServer } from 'node:net';
+import { resolve } from 'node:path';
 import ConfigManager, { SystemConfig, UserConfig } from './core/ConfigManager';
 import Context, { ContextType } from './core/Context';
 import Engine from './core/Engine';
@@ -20,12 +21,15 @@ import {
   getSpeedScheduleState,
   type SpeedScheduleConfig,
 } from './utils/speedSchedule';
-import {
-  fetchBtTrackerSourceResults,
-  convertTrackerDataToComma,
-  reduceTrackerString,
-} from './utils/tracker';
+import { getUserDataPath } from './utils';
+import { reduceTrackerString } from './utils/tracker';
 import { PROXY_SCOPES } from './shared/constants';
+import {
+  readTrackerSettings,
+  TrackerService,
+  writeTrackerSettings,
+} from './tracker';
+import type { TrackerProxyConfig } from './tracker';
 import {
   initDownloadNoticeService,
   stopDownloadNoticeService,
@@ -33,11 +37,7 @@ import {
 import { Aria2Monitor } from './monitor/Aria2Monitor';
 import { broadcastToAllWindows } from '../nodeServer/utils/ipcBroadcast';
 import { IpcMainKey } from '../../consts';
-import type {
-  Aria2NatStatus,
-  Aria2TrackerSourceResult,
-  Aria2TrackerSyncState,
-} from './types/monitor';
+import type { Aria2NatStatus, Aria2TrackerSyncState } from './types/monitor';
 
 // 错误类型定义
 type ErrorType = {
@@ -123,6 +123,8 @@ class Aria2ApplicationClass {
   };
   /** Tracker同步进行中的任务 */
   trackerSyncInFlight: Promise<void> | undefined;
+  /** Tracker 全量服务 */
+  trackerService: TrackerService | undefined;
   /** 引擎客户端重试定时器 */
   engineClientRetryTimer: NodeJS.Timeout | undefined;
 
@@ -152,6 +154,9 @@ class Aria2ApplicationClass {
 
     // 步骤2：初始化配置管理 - 加载所有配置数据
     this.initConfigManager();
+
+    // 步骤2.0：初始化 Tracker 全量服务 - 加载持久化状态
+    this.initTrackerService();
 
     // 步骤2.1：监听Tracker自动同步开关
     this.watchTrackerAutoSyncChange();
@@ -415,6 +420,13 @@ class Aria2ApplicationClass {
     if (this.engineClient) {
       Aria2Monitor.start(this.engineClient);
     }
+    // 引擎恢复后重推待应用的 Tracker
+    void this.trackerService?.applyPendingEngine().catch((err: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply pending trackers failed:',
+        (err as { message?: string }).message,
+      );
+    });
     // 引擎就绪后开启全局下载通知监听
     this.startDownloadNoticeService();
     // 引擎就绪后恢复中断的 BT 存储操作
@@ -542,6 +554,59 @@ class Aria2ApplicationClass {
     this.configManager = new ConfigManager();
     // 同步站内/系统通知双通道偏好到监控服务
     this.syncNotificationPreferences();
+  }
+
+  /**
+   * 初始化 Tracker 全量服务
+   * 负责来源同步、健康探测、选择与持久化
+   */
+  initTrackerService() {
+    const configManager = this.configManager;
+    if (!configManager) {
+      return;
+    }
+    this.trackerService = new TrackerService({
+      loadSettings: () => readTrackerSettings(configManager),
+      saveSettings: (settings) => writeTrackerSettings(configManager, settings),
+      getProxy: (): TrackerProxyConfig => {
+        const proxy = configManager.getUserConfig('proxy', {
+          enable: false,
+          server: '',
+          scope: [],
+        }) as { enable?: boolean; server?: string; scope?: string[] };
+        return {
+          enable: Boolean(proxy.enable),
+          server: String(proxy.server ?? ''),
+          scope: Array.isArray(proxy.scope) ? proxy.scope : [],
+        };
+      },
+      getStateFilePath: () =>
+        resolve(getUserDataPath(), './aria2/tracker-state.json'),
+      applyToEngine: async (trackers, blacklist) => {
+        if (!this.engineClient) {
+          throw new Error('Aria2引擎客户端未初始化');
+        }
+        const trackerValue = reduceTrackerString(trackers.join(','));
+        const blacklistValue = blacklist.join(',');
+        await this.engineClient.changeGlobalOption({
+          'bt-tracker': trackerValue,
+          'bt-exclude-tracker': blacklistValue,
+        });
+        configManager.setSystemConfig('bt-tracker', trackerValue);
+        configManager.setSystemConfig('bt-exclude-tracker', blacklistValue);
+        configManager.setUserConfig('last-sync-tracker-time', Date.now());
+      },
+      report: (state) => {
+        this.trackerSyncState = state;
+        Aria2Monitor.reportTrackerSync(state);
+      },
+    });
+    void this.trackerService.init().catch((err: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] init tracker service failed:',
+        (err as { message?: string }).message,
+      );
+    });
   }
 
   /**
@@ -1237,147 +1302,17 @@ class Aria2ApplicationClass {
    * 执行Tracker抓取与配置更新
    */
   private async performTrackerSync(): Promise<void> {
-    if (!this.configManager) {
+    if (!this.trackerService) {
       return;
     }
-
-    const sources = this.configManager.getUserConfig(
-      'tracker-source',
-      [],
-    ) as string[];
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-      bypass: '',
-      scope: [],
-    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
-
-    if (sources.length === 0) {
-      this.updateTrackerSyncState({
-        phase: 'idle',
-        lastAttemptAt: Date.now(),
-        results: [],
-        error: '',
-      });
-      return;
-    }
-
-    this.updateTrackerSyncState({
-      phase: 'fetching',
-      lastAttemptAt: Date.now(),
-      error: '',
-    });
-
-    let fetchProxy = proxy;
-    if (
-      proxy.enable &&
-      proxy.server &&
-      proxy.scope.includes(PROXY_SCOPES.UPDATE_TRACKERS) &&
-      isSocks5ProxyUrl(proxy.server)
-    ) {
-      fetchProxy = {
-        ...proxy,
-        server: await this.resolveProxyUrlForEngine(proxy.server),
-      };
-    }
-
     try {
-      const results = await fetchBtTrackerSourceResults(sources, fetchProxy);
-      const trackerList = results
-        .filter((item) => item.success)
-        .flatMap((item) => item.text.split(/\r?\n/g))
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
-
-      if (trackerList.length === 0) {
-        const error = results.find((item) => item.error)?.error ?? '未获取到Tracker';
-        this.updateTrackerSyncState({
-          phase: 'failed',
-          results: this.toTrackerResults(results),
-          error,
-        });
-        return;
-      }
-
-      this.updateTrackerSyncState({
-        phase: 'applying',
-        results: this.toTrackerResults(results),
-      });
-
-      const trackerStr = convertTrackerDataToComma(trackerList);
-      const reduced = reduceTrackerString(trackerStr);
-
-      this.configManager.setSystemConfig('bt-tracker', reduced);
-      this.configManager.setUserConfig('last-sync-tracker-time', Date.now());
-
-      try {
-        await this.engineClient?.changeGlobalOption({ 'bt-tracker': reduced });
-      } catch (err) {
-        aria2Logger.warn(
-          '[Yuna-Aria2] runtime update bt-tracker failed:',
-          (err as { message?: string }).message,
-        );
-      }
-
-      const failed = results.filter((item) => !item.success);
-      this.updateTrackerSyncState({
-        phase: failed.length > 0 ? 'failed' : 'idle',
-        lastSyncAt: Date.now(),
-        trackerCount: trackerList.length,
-        results: this.toTrackerResults(results),
-        error:
-          failed.length > 0
-            ? `${failed.length} 个来源获取失败：${failed[0].source}`
-            : '',
-      });
+      await this.trackerService.sync('scheduled');
     } catch (err) {
-      this.updateTrackerSyncState({
-        phase: 'failed',
-        error: (err as ErrorType).message,
-      });
+      aria2Logger.warn(
+        '[Yuna-Aria2] tracker sync failed:',
+        (err as ErrorType).message,
+      );
     }
-  }
-
-  /**
-   * 转换逐源结果为可序列化结构
-   * @param results 原始结果
-   * @returns 精简结果
-   */
-  private toTrackerResults(
-    results: Array<{
-      source: string;
-      success: boolean;
-      trackerCount: number;
-      elapsedMs: number;
-      error: string;
-      finishedAt: number;
-    }>,
-  ): Aria2TrackerSourceResult[] {
-    return results.map((item) => ({
-      source: item.source,
-      success: item.success,
-      trackerCount: item.trackerCount,
-      elapsedMs: item.elapsedMs,
-      error: item.error,
-      finishedAt: item.finishedAt,
-    }));
-  }
-
-  /**
-   * 更新Tracker同步状态并广播
-   * @param patch 状态补丁
-   */
-  private updateTrackerSyncState(patch: Partial<Aria2TrackerSyncState>) {
-    const autoSync = Boolean(
-      this.configManager?.getUserConfig('auto-sync-tracker', true),
-    );
-    this.trackerSyncState = {
-      ...this.trackerSyncState,
-      ...patch,
-      autoSync,
-      intervalMs: this.getTrackerIntervalMs(),
-    };
-    Aria2Monitor.reportTrackerSync(this.trackerSyncState);
   }
 
   /**
@@ -1385,6 +1320,9 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   getTrackerSyncState(): Aria2TrackerSyncState {
+    if (this.trackerService) {
+      return this.trackerService.getLegacySyncState();
+    }
     const autoSync = Boolean(
       this.configManager?.getUserConfig('auto-sync-tracker', true),
     );
@@ -1401,25 +1339,16 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   async saveTrackerSources(sources: string[]): Promise<Aria2TrackerSyncState> {
-    if (!this.configManager) {
-      throw new Error('Aria2配置管理器未初始化');
+    if (!this.trackerService) {
+      throw new Error('Tracker 服务未初始化');
     }
-
     const normalized = [...new Set(
       sources.map((item) => item.trim()).filter((item) => item.length > 0),
     )];
     if (normalized.length === 0) {
       throw new Error('Tracker源不能为空');
     }
-
-    this.configManager.setUserConfig('tracker-source', normalized);
-    this.trackerSyncState = {
-      ...this.trackerSyncState,
-      results: this.trackerSyncState.results.filter((item) =>
-        normalized.includes(item.source),
-      ),
-    };
-    await this.syncTrackersAndUpdateConfig(true);
+    await this.trackerService.saveSources(normalized, 'tracker');
     return this.getTrackerSyncState();
   }
 
@@ -1428,7 +1357,7 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   async syncTrackersNow(): Promise<Aria2TrackerSyncState> {
-    await this.syncTrackersAndUpdateConfig(true);
+    await this.trackerService?.sync('manual');
     return this.getTrackerSyncState();
   }
 

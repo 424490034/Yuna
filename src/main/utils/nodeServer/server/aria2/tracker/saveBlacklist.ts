@@ -20,14 +20,18 @@ type SaveTrackerBlacklistProps = LogicFuncProps<
 export default async function saveTrackerBlacklist({
   requestBody,
 }: SaveTrackerBlacklistProps): Promise<GetEffectiveTrackersResponse> {
-  if (!Aria2Application.engineClient) {
-    throw new Error('Aria2引擎客户端未初始化');
-  }
   const trackers = (requestBody.body.trackers ?? [])
     .map((item: string) => item.trim())
     .filter(Boolean);
+  const service = Aria2Application.trackerService;
+  if (service) {
+    const list = await service.saveBlacklist(trackers);
+    return { trackers: list.effective, blacklist: list.blacklist };
+  }
+  if (!Aria2Application.engineClient) {
+    throw new Error('Aria2引擎客户端未初始化');
+  }
   const value = trackers.join(',');
-
   await Aria2Application.engineClient.changeGlobalOption({
     'bt-exclude-tracker': value,
   });
