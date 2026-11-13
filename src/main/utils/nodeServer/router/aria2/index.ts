@@ -108,6 +108,7 @@ import getGeoIpStatus from '../../server/aria2/settings/geoipStatus';
 import updateGeoIpDatabase from '../../server/aria2/settings/geoipUpdate';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
+import { torrentCreatorRouter } from '../../server/aria2/torrent';
 
 /** Aria2 路由处理器 */
 type Aria2Handler<T, R> = (props: LogicFuncProps<T, R>) => Promise<R>;
@@ -660,4 +661,8 @@ export const aria2Router = {
 
   /** 解析种子文件 */
   [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
+
+  // ==================== 创建种子接口 ====================
+
+  ...torrentCreatorRouter,
 };

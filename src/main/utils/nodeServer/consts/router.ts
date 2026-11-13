@@ -483,6 +483,11 @@ export enum NodeIPCServerUrl {
   Aria2UpdateGeoIpDatabase = '/aria2/geoip/update',
   Aria2BatchDeleteFiles = '/aria2/task/batch/delete/files',
   Aria2ParseTorrent = '/aria2/torrent/parse',
+  Aria2PickTorrentSource = '/aria2/torrent/pick-source',
+  Aria2CreateTorrent = '/aria2/torrent/create',
+  Aria2QueryTorrentJob = '/aria2/torrent/query',
+  Aria2CancelTorrentJob = '/aria2/torrent/cancel',
+  Aria2ExportTorrent = '/aria2/torrent/export',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',
