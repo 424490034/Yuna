@@ -451,6 +451,8 @@ import {
 import { isAwaitingUserAnswer } from '../../../aiRuntime/ide/chat/awaitingUserAnswerCore';
 // info 运行期产物 TTL 清理（工具产物/临时目录按保留期淘汰，记忆目录豁免）
 import { selectTtlVictims } from '../../../aiRuntime/ide/chat/ttlCleanupCore';
+// info 临时媒体文档回收（TTL + 容量上限；失败不影响主流程）
+import { cleanupWorkspaceTempDocuments } from '../../../aiRuntime/ide/chat/tools/readMedia/readMediaIntegration';
 // info 线程保留治理（超保留数线程降级为归档引用，原文写入归档文件可回读）
 import {
   planThreadDowngrade,
@@ -1153,6 +1155,31 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
   });
 }
 
+/** 已执行过临时媒体文档回收的工作区根（避免重复遍历） */
+const mediaDocumentCleanedRoots = new Set<string>();
+
+/** 调度工作区临时媒体文档回收（TTL + 容量；失败不影响主流程） */
+function scheduleMediaDocumentCleanup(workspaceRoot: string): void {
+  if (!workspaceRoot || mediaDocumentCleanedRoots.has(workspaceRoot)) {
+    return;
+  }
+  mediaDocumentCleanedRoots.add(workspaceRoot);
+  setImmediate(() => {
+    void (async () => {
+      try {
+        const result = await cleanupWorkspaceTempDocuments(workspaceRoot);
+        if (result.removed.length > 0) {
+          aiLogger.info(
+            `[ideChat] 临时文档清理: root=${workspaceRoot}, removed=${result.removed.length}`,
+          );
+        }
+      } catch {
+        /* 临时文档回收失败不影响会话主流程 */
+      }
+    })();
+  });
+}
+
 /** 线程 JSONL 存储上下文（root + meta；app/线程缺失返回 null） */
 function sessionStoreContext(threadId: string): { root: string; meta: SessionThreadMeta } | null {
   const root = sessionStoreRoot();
@@ -1165,6 +1192,10 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
   }
   // info 运行期产物清理（每工作区首次访问时执行一次：工具产物与临时目录按 TTL 淘汰，记忆目录豁免）
   scheduleWorkspaceTtlCleanup(root);
+  // info 临时媒体文档回收以工作区根为存储位置，单独按工作区去重
+  if (thread.workspaceRoot) {
+    scheduleMediaDocumentCleanup(thread.workspaceRoot);
+  }
   return {
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
