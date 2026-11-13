@@ -15,6 +15,8 @@ export interface SettingDefinition {
   enumValues?: readonly string[];
   // info 凭证标记（读/导出脱敏）
   credential?: boolean;
+  // info 归一化（写入 / 加载 / 解析前统一执行）
+  normalize?: (value: unknown) => unknown;
   // info 写入前校验
   validate?: (value: unknown) => void;
 }

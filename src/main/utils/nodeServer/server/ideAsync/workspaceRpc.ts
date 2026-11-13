@@ -6,6 +6,7 @@ import { existsSync as nodeFsExistsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
 import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
+import { disposeSettingsScopedRuntime } from '../../../aiRuntime/ide/settings/settingsScopedService';
 import { copyIntoYunaAttachments } from './yunaImageAttachmentCore';
 import { copyFileChunked } from '../../../aiRuntime/ide/transfer/blobChunkTransfer';
 import { pushWorkspaceTransferProgress } from '../../../aiRuntime/ide/transfer/transferProgressPush';
@@ -1767,6 +1768,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         const closingRoot = readIdeRootForWindow(yunaWinId);
         if (closingRoot) {
           clearGitContextCacheForRoot(closingRoot);
+          disposeSettingsScopedRuntime(closingRoot);
         }
         registerWindowRoot(yunaWinId, null);
         // info 非 editor 窗口沿用既有全局语义：全局根同步清空（未迁移的全局读者与重启种子依赖）
@@ -1780,6 +1782,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const snapshot = readSnapshot();
       if (snapshot.root) {
         clearGitContextCacheForRoot(snapshot.root);
+        disposeSettingsScopedRuntime(snapshot.root);
       }
       snapshot.root = null;
       writeSnapshot(snapshot);

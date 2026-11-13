@@ -1,6 +1,7 @@
 // info 项目设置文件纯逻辑：JSON 解析隔离、作用域路径归一与稳定序列化
 import * as path from 'node:path';
 
+import { normalizeScopePath } from './settingsScopeMatchCore';
 import type { SettingsPathScope } from './settingsScopeTypes';
 
 // info 项目设置文件解析结果
@@ -29,6 +30,12 @@ export interface SerializeProjectSettingsInput {
   readonly project: Readonly<Record<string, unknown>>;
   // info 路径作用域条目
   readonly scopes: readonly SettingsPathScope[];
+}
+
+// info 带未知顶层键的序列化输入
+export interface SerializeProjectSettingsRootInput extends SerializeProjectSettingsInput {
+  // info 既有顶层键（写回时保留）
+  readonly root?: Readonly<Record<string, unknown>>;
 }
 
 // info 是否为普通对象
@@ -90,15 +97,35 @@ function parseScopes(input: ParseProjectSettingsInput, root: Record<string, unkn
       continue;
     }
     const values = extractValues(entry);
-    const paths = extractPaths(entry).map((value) =>
+    const rawPaths = extractPaths(entry);
+    const paths = rawPaths.map((value) =>
       resolveScopePath({ value, workspaceRoot: input.workspaceRoot, platform: input.platform }),
     );
     if (!values || paths.length === 0) {
       continue;
     }
-    scopes.push({ paths, values });
+    scopes.push({ paths, rawPaths, values });
   }
   return scopes;
+}
+
+// info 作用域路径比较键：按平台归一大小写与分隔符后排序拼接
+export function scopePathsKey(paths: readonly string[], platform: NodeJS.Platform): string {
+  return paths
+    .map((item) => normalizeScopePath(item, platform))
+    .sort()
+    .join('\u0000');
+}
+
+// info 路径作用域条目写回形状：优先保留用户原始路径写法
+export function toDiskPathScope(scope: SettingsPathScope): {
+  paths: string[];
+  values: Record<string, unknown>;
+} {
+  return {
+    paths: [...(scope.rawPaths ?? scope.paths)],
+    values: { ...scope.values },
+  };
 }
 
 // info 解析项目设置文件；坏 JSON 返回空层并告警一次
@@ -118,7 +145,20 @@ export function parseProjectSettingsFile(input: ParseProjectSettingsInput): Pars
   return { project, scopes: parseScopes(input, root) };
 }
 
+// info 序列化项目设置文件（保留统一缩进、未知顶层键与尾换行）
+export function serializeProjectSettingsRoot(input: SerializeProjectSettingsRootInput): string {
+  return `${JSON.stringify(
+    {
+      ...input.root,
+      settings: input.project,
+      pathScopes: input.scopes.map(toDiskPathScope),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 // info 序列化项目设置文件（保留统一缩进与尾换行）
 export function serializeProjectSettings(input: SerializeProjectSettingsInput): string {
-  return `${JSON.stringify({ settings: input.project, pathScopes: input.scopes }, null, 2)}\n`;
+  return serializeProjectSettingsRoot(input);
 }

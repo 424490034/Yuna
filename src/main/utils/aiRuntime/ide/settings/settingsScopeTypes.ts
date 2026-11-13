@@ -8,6 +8,8 @@ export type SettingsValueSource = 'default' | 'user' | 'project' | 'path';
 export interface SettingsPathScope {
   // info 命中前缀列表（加载后统一为绝对路径）
   readonly paths: readonly string[];
+  // info 用户原始路径写法（写回时保留；缺省回落到 paths）
+  readonly rawPaths?: readonly string[];
   // info 设置值映射（点分 id → 原始值）
   readonly values: Readonly<Record<string, unknown>>;
 }
@@ -44,6 +46,8 @@ export interface ResolveScopedSettingInput {
   layers: SettingsFileLayers;
   // info 告警接收器（缺省用进程级去重接收器）
   warn?: SettingsWarnSink;
+  // info 命令值解析器（缺省由作用域值适配器执行）
+  resolveCommand?: (value: string) => Promise<string | undefined>;
 }
 
 // info 告警接收器：同一告警只输出一次

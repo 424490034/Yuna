@@ -2,10 +2,11 @@
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 
-import { createSettingsWarnSink, isValidSettingValue } from './scopedSettingsResolveCore';
+import { createSettingsWarnSink } from './scopedSettingsResolveCore';
 import { createSettingsHotReloadCore, type SettingsHotReload } from './settingsHotReloadCore';
 import { readScopedSettingsLayers, writePathScopedSettingToDisk, writeProjectSettingToDisk } from './settingsScopedBackend';
 import { createScopedSettingsStore, type ScopedSettingsStore, type ScopedSettingsWriteLayer } from './settingsScopedStoreCore';
+import { prepareScopedSettingValue } from './settingsScopedValueAdapter';
 import type { ResolvedScopedSetting, SettingsFileLayers } from './settingsScopeTypes';
 import type { SettingHandle } from './settingsRegistryCore';
 import { persistGlobalSetting, readGlobalSettingsLayer } from './settingsStoreBackend';
@@ -33,6 +34,8 @@ export interface ResolveScopedSettingEffectInput {
   readonly handle: SettingHandle;
   // info 工作区根目录
   readonly workspaceRoot: string;
+  // info 匹配工作目录（缺省取工作区根目录）
+  readonly cwd?: string;
 }
 
 // info 写入请求
@@ -81,7 +84,11 @@ function armWatcher(runtime: ScopedRuntime): void {
 // info 装配单工作区运行态
 function createRuntime(workspaceRoot: string): ScopedRuntime {
   const warnSink = createSettingsWarnSink();
-  const store = createScopedSettingsStore({ platform: process.platform, warn: warnSink });
+  const store = createScopedSettingsStore({
+    platform: process.platform,
+    workspaceRoot,
+    warn: warnSink,
+  });
   const hot = createSettingsHotReloadCore({
     load: () =>
       readScopedSettingsLayers({
@@ -123,7 +130,10 @@ export async function resolveScopedSettingEffect(
   try {
     const runtime = ensureSettingsScopedRuntime(input.workspaceRoot);
     await runtime.ready;
-    return runtime.store.resolve({ handle: input.handle, cwd: runtime.workspaceRoot });
+    return await runtime.store.resolve({
+      handle: input.handle,
+      cwd: input.cwd ?? runtime.workspaceRoot,
+    });
   } catch {
     return { matched: false, value: input.handle.default, provenance: 'default' };
   }
@@ -131,12 +141,17 @@ export async function resolveScopedSettingEffect(
 
 // info 写入指定层：用户层落 electron-store，项目层与路径作用域落项目文件
 export async function writeScopedSetting(input: WriteScopedSettingInput): Promise<void> {
-  if (!isValidSettingValue(input.handle, input.value)) {
+  const prepared = prepareScopedSettingValue(input.handle, input.value);
+  if (!prepared.ok) {
     throw new Error(`设置值非法：${input.handle.id}（类型 ${input.handle.type}）`);
+  }
+  const value = prepared.value;
+  if (input.layer === 'path' && (input.paths?.length ?? 0) === 0) {
+    throw new Error('路径作用域写入必须提供 paths');
   }
   const runtime = ensureSettingsScopedRuntime(input.workspaceRoot);
   if (input.layer === 'user') {
-    persistGlobalSetting(input.handle, input.value);
+    persistGlobalSetting(input.handle, value);
     runtime.store.set({ handle: input.handle, value: input.value, layer: 'user' });
     return;
   }
@@ -144,13 +159,13 @@ export async function writeScopedSetting(input: WriteScopedSettingInput): Promis
     await writeProjectSettingToDisk({
       workspaceRoot: runtime.workspaceRoot,
       handle: input.handle,
-      value: input.value,
+      value,
     });
   } else {
     await writePathScopedSettingToDisk({
       workspaceRoot: runtime.workspaceRoot,
       handle: input.handle,
-      value: input.value,
+      value,
       paths: input.paths ?? [],
     });
   }
@@ -163,11 +178,28 @@ export function getScopedSettingsSnapshot(workspaceRoot: string): SettingsFileLa
   return runtimes.get(path.resolve(workspaceRoot))?.store.getLayers();
 }
 
-// info 释放全部运行态（测试用）
-export function disposeSettingsScopedRuntimesForTests(): void {
+// info 释放单个工作区运行态：关闭 watcher 并丢弃内存快照
+export function disposeSettingsScopedRuntime(workspaceRoot: string): void {
+  const key = path.resolve(workspaceRoot);
+  const runtime = runtimes.get(key);
+  if (!runtime) {
+    return;
+  }
+  runtime.watcher?.close();
+  runtime.hot.dispose();
+  runtimes.delete(key);
+}
+
+// info 释放全部工作区运行态（进程退出）
+export function disposeAllSettingsScopedRuntimes(): void {
   for (const runtime of runtimes.values()) {
     runtime.watcher?.close();
     runtime.hot.dispose();
   }
   runtimes.clear();
+}
+
+// info 释放全部运行态（测试用）
+export function disposeSettingsScopedRuntimesForTests(): void {
+  disposeAllSettingsScopedRuntimes();
 }
