@@ -1,7 +1,7 @@
 /**
  * 存储库工件右键菜单 — 按分组与条目生成菜单项。
  *
- * 标签、储藏与工作树动作沿用现有文案键；缺失项使用通用英文文案回退。
+ * 标签、储藏与工作树动作统一使用本地化文案键。
  */
 
 import type { TFunction } from '../../../../i18n';
@@ -44,7 +44,7 @@ function buildRefMenu(
 		},
 		{
 			key: 'compare',
-			label: 'Compare',
+			label: t('scm.compareRef'),
 			onClick: () => actions.onCompare(rootKey, ref),
 		},
 	];
@@ -71,10 +71,10 @@ function buildTagMenu(context: ScmArtifactMenuContext, ref: string): ScmMenuItem
 			label: t('scm.createBranchFrom'),
 			onClick: () => actions.onCreateBranchFrom(rootKey, ref),
 		},
-		{ key: 'compare', label: 'Compare', onClick: () => actions.onCompare(rootKey, ref) },
+		{ key: 'compare', label: t('scm.compareRef'), onClick: () => actions.onCompare(rootKey, ref) },
 		{
 			key: 'deleteTag',
-			label: 'Delete Tag',
+			label: t('scm.deleteTag'),
 			danger: true,
 			separatorBefore: true,
 			onClick: () => actions.onDeleteTag(rootKey, item.label),
@@ -87,7 +87,7 @@ function buildStashMenu(context: ScmArtifactMenuContext): ScmMenuItem[] {
 	const { t, rootKey, item, actions } = context;
 	const index = readStashIndex(item);
 	return [
-		{ key: 'apply', label: 'Apply Stash', onClick: () => actions.onStashApply(rootKey, index) },
+		{ key: 'apply', label: t('scm.stashApply'), onClick: () => actions.onStashApply(rootKey, index) },
 		{ key: 'pop', label: t('scm.stashPop'), onClick: () => actions.onStashPop(rootKey, index) },
 		{
 			key: 'drop',
@@ -101,20 +101,20 @@ function buildStashMenu(context: ScmArtifactMenuContext): ScmMenuItem[] {
 
 /** 构建工作树分组菜单项 */
 function buildWorktreeMenu(context: ScmArtifactMenuContext): ScmMenuItem[] {
-	const { rootKey, item, actions } = context;
+	const { t, rootKey, item, actions } = context;
 	const items: ScmMenuItem[] = [
 		{
 			key: 'open',
-			label: 'Open Worktree',
+			label: t('scm.openWorktree'),
 			onClick: () => actions.onOpenWorktree(rootKey, item.label),
 		},
 	];
 	if (item.ref) {
-		items.push({ key: 'compare', label: 'Compare', onClick: () => actions.onCompare(rootKey, item.ref ?? '') });
+		items.push({ key: 'compare', label: t('scm.compareRef'), onClick: () => actions.onCompare(rootKey, item.ref ?? '') });
 	}
 	items.push({
 		key: 'delete',
-		label: 'Delete Worktree',
+		label: t('scm.deleteWorktree'),
 		danger: true,
 		separatorBefore: true,
 		onClick: () => actions.onDeleteWorktree(rootKey, item.label),

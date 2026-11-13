@@ -178,7 +178,7 @@ describe('ScmRepositoriesView 条目菜单', () => {
 		const { container } = renderView({ actions: makeActions({ onStashApply }) });
 		fireEvent.click(container.querySelector('.ref-scmv-repos-repo-head') as HTMLElement);
 		fireEvent.contextMenu(findItem(container, 'stashes', 'stash@{0}'));
-		fireEvent.click(screen.getByRole('menuitem', { name: /Apply Stash/ }));
+		fireEvent.click(screen.getByRole('menuitem', { name: /应用储藏/ }));
 
 		expect(onStashApply).toHaveBeenCalledWith('main', 0);
 	});
@@ -190,11 +190,11 @@ describe('ScmRepositoriesView 条目菜单', () => {
 		fireEvent.click(container.querySelector('.ref-scmv-repos-repo-head') as HTMLElement);
 
 		fireEvent.contextMenu(findItem(container, 'tags', 'v1.0.0'));
-		fireEvent.click(screen.getByRole('menuitem', { name: /Delete Tag/ }));
+		fireEvent.click(screen.getByRole('menuitem', { name: /删除标签/ }));
 		expect(onDeleteTag).toHaveBeenCalledWith('main', 'v1.0.0');
 
 		fireEvent.contextMenu(findItem(container, 'worktrees', '/repo/wt'));
-		fireEvent.click(screen.getByRole('menuitem', { name: /Open Worktree/ }));
+		fireEvent.click(screen.getByRole('menuitem', { name: /打开工作树/ }));
 		expect(onOpenWorktree).toHaveBeenCalledWith('main', '/repo/wt');
 	});
 });

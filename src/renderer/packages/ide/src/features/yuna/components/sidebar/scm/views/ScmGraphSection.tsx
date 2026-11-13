@@ -138,9 +138,9 @@ export function ScmGraphSection({
 			<ScmNameModal
 				open={actions.tagTarget !== null}
 				title={t('scm.graph.createTag')}
-				namePlaceholder="Tag name"
+				namePlaceholder={t('scm.tagNamePlaceholder')}
 				withMessage
-				messagePlaceholder="Tag message (optional)"
+				messagePlaceholder={t('scm.tagMessagePlaceholder')}
 				busy={actions.busy}
 				onCancel={actions.cancelTag}
 				onSubmit={actions.submitTag}

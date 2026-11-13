@@ -273,6 +273,7 @@ export function ScmMainGroup({
 			canSignoff: true,
 			canNoVerify: prefs.allowNoVerifyCommit,
 			canPublish: !(sync?.hasUpstream ?? false),
+			canCommitAll: staged.length + unstaged.length + untracked.length + conflicts.length > 0,
 			onPrimary: () => void commit.runAction(commit.commitAction),
 			onCancel: () => void actions.abort(),
 			onSelect: commit.handleSelectAction,
@@ -290,7 +291,7 @@ export function ScmMainGroup({
 			running: actions.busy,
 			onPrimary: () => void actions.continueOperation(),
 		};
-	}, [commit, isCommitting, sync, actions, prefs.allowNoVerifyCommit, view.model.operation, view.repoState, t]);
+	}, [commit, isCommitting, sync, actions, staged, unstaged, untracked, conflicts, prefs.allowNoVerifyCommit, view.model.operation, view.repoState, t]);
 
 	return (
 		<div className={`ref-scm-main-group${alwaysShowActions ? ' ref-scm-show-actions' : ''}`} ref={view.containerRef}>

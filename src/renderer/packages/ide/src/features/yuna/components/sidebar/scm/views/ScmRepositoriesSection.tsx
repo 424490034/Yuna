@@ -95,9 +95,9 @@ export function ScmRepositoriesSection({
 			<ScmNameModal
 				open={data.tagRootKey !== null}
 				title={t('scm.graph.createTag')}
-				namePlaceholder="Tag name"
+				namePlaceholder={t('scm.tagNamePlaceholder')}
 				withMessage
-				messagePlaceholder="Tag message (optional)"
+				messagePlaceholder={t('scm.tagMessagePlaceholder')}
 				busy={data.busy}
 				onCancel={data.cancelTag}
 				onSubmit={data.submitTag}

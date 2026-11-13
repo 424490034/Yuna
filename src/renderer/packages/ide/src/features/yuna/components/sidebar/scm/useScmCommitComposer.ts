@@ -147,6 +147,10 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			if (diagnostics.blocked) {
 				return false;
 			}
+			// 无任何变更时不触发提交（输入框保持可编辑，仅提交动作不可用）
+			if (stagedCount === 0 && changeCount === 0) {
+				return false;
+			}
 			const amend = options?.amend === true;
 			// 智能提交被禁用时拒绝普通提交（显式“提交全部”与修补不受影响）
 			if (smartCommitBlocked && !amend && options?.all !== true) {
@@ -163,7 +167,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			}
 			return ok;
 		},
-		[diagnostics.blocked, smartCommitBlocked, draft, buildMessage, commit, reset, alwaysSignOff],
+		[diagnostics.blocked, smartCommitBlocked, stagedCount, changeCount, draft, buildMessage, commit, reset, alwaysSignOff],
 	);
 
 	/** 一次性提交动作 → 提交选项映射（修补沿用暂存区语义） */

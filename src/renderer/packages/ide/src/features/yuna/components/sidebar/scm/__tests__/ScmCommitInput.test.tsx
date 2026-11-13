@@ -303,17 +303,9 @@ describe('ScmCommitInput', () => {
 		const onHistoryPrevious = jest.fn();
 		const onHistoryNext = jest.fn();
 		const { editor } = renderInput({ onHistoryPrevious, onHistoryNext });
-		const previous = editor.commands.find(
-			(item) => item.keybinding === (fakeMonaco.KeyMod.Alt | fakeMonaco.KeyCode.UpArrow),
-		);
-		const next = editor.commands.find(
-			(item) => item.keybinding === (fakeMonaco.KeyMod.Alt | fakeMonaco.KeyCode.DownArrow),
-		);
-		expect(previous).toBeDefined();
-		expect(next).toBeDefined();
 		act(() => {
-			previous?.handler();
-			next?.handler();
+			editor.fireKeyDown({ keyCode: fakeMonaco.KeyCode.UpArrow, altKey: true });
+			editor.fireKeyDown({ keyCode: fakeMonaco.KeyCode.DownArrow, altKey: true });
 		});
 		expect(onHistoryPrevious).toHaveBeenCalledTimes(1);
 		expect(onHistoryNext).toHaveBeenCalledTimes(1);

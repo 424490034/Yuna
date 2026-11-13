@@ -108,7 +108,6 @@ function severityClass(severity: ScmCommitValidation['severity']): string {
 	return `ref-scmv-validation is-${severity}`;
 }
 
-/** SCM 提交信息输入框 */
 /** 读取主题界面字体：提交框沿用 UI 字体，避免与占位提示字体不一致 */
 function readUiFontFamily(): string {
 	if (typeof document === 'undefined') {
@@ -118,6 +117,7 @@ function readUiFontFamily(): string {
 	return value || 'inherit';
 }
 
+/** SCM 提交信息输入框 */
 export function ScmCommitInput({
 	value,
 	onChange,
@@ -249,6 +249,19 @@ export function ScmCommitInput({
 				}
 				return;
 			}
+			// Alt+上下浏览提交历史（直接处理，避免系统级按键被命令服务吞掉）
+			if (event.altKey && !event.shiftKey && !hasCommandModifier) {
+				if (key === monaco.KeyCode.UpArrow) {
+					event.preventDefault();
+					callbacksRef.current.onHistoryPrevious?.();
+					return;
+				}
+				if (key === monaco.KeyCode.DownArrow) {
+					event.preventDefault();
+					callbacksRef.current.onHistoryNext?.();
+					return;
+				}
+			}
 			if (event.shiftKey || event.altKey || hasCommandModifier) {
 				return;
 			}
@@ -276,18 +289,6 @@ export function ScmCommitInput({
 				return;
 			}
 			callbacksRef.current.onCommit();
-		});
-
-		// 历史浏览快捷键（Alt+上/下）
-		editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.UpArrow, () => {
-			if (!stateRef.current.disabled && !stateRef.current.busy) {
-				callbacksRef.current.onHistoryPrevious?.();
-			}
-		});
-		editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.DownArrow, () => {
-			if (!stateRef.current.disabled && !stateRef.current.busy) {
-				callbacksRef.current.onHistoryNext?.();
-			}
 		});
 
 		// 宽度变化时重新布局（高度由行数决定）

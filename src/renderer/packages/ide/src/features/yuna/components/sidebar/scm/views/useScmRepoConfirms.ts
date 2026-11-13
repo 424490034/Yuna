@@ -45,7 +45,7 @@ export function useScmRepoConfirms({ runAction }: UseScmRepoConfirmsOptions): Sc
 		(rootKey: string, name: string) => {
 			setConfirm({
 				title: t('scm.deleteBranch'),
-				body: name,
+				body: t('scm.deleteBranchConfirmBody', { name }),
 				run: () => runAction(rootKey, 'git:deleteBranch', [name, false, rootKey]).then(() => undefined),
 			});
 		},
@@ -56,12 +56,12 @@ export function useScmRepoConfirms({ runAction }: UseScmRepoConfirmsOptions): Sc
 	const requestDeleteTag = useCallback(
 		(rootKey: string, name: string) => {
 			setConfirm({
-				title: 'Delete Tag',
-				body: name,
+				title: t('scm.deleteTag'),
+				body: t('scm.deleteTagConfirmBody', { name }),
 				run: () => runAction(rootKey, 'git:deleteTag', [{ name }, rootKey]).then(() => undefined),
 			});
 		},
-		[runAction],
+		[t, runAction],
 	);
 
 	/** 请求删除储藏 */
@@ -80,12 +80,12 @@ export function useScmRepoConfirms({ runAction }: UseScmRepoConfirmsOptions): Sc
 	const requestDeleteWorktree = useCallback(
 		(rootKey: string, path: string) => {
 			setConfirm({
-				title: 'Delete Worktree',
-				body: path,
+				title: t('scm.deleteWorktree'),
+				body: t('scm.deleteWorktreeConfirmBody', { path }),
 				run: () => runAction(rootKey, 'git:worktreeRemove', [{ path }, rootKey]).then(() => undefined),
 			});
 		},
-		[runAction],
+		[t, runAction],
 	);
 
 	/** 确认执行 */

@@ -98,11 +98,11 @@ export interface ScmArtifactResponses {
 
 /** 分组展示顺序与标题文案 */
 const GROUP_TITLES: ReadonlyArray<{ id: ScmArtifactGroupId; labelKey: string }> = [
-	{ id: 'branches', labelKey: 'Branches' },
-	{ id: 'remoteBranches', labelKey: 'Remote Branches' },
-	{ id: 'tags', labelKey: 'Tags' },
-	{ id: 'stashes', labelKey: 'Stashes' },
-	{ id: 'worktrees', labelKey: 'Worktrees' },
+	{ id: 'branches', labelKey: 'scm.repos.group.branches' },
+	{ id: 'remoteBranches', labelKey: 'scm.repos.group.remoteBranches' },
+	{ id: 'tags', labelKey: 'scm.repos.group.tags' },
+	{ id: 'stashes', labelKey: 'scm.repos.group.stashes' },
+	{ id: 'worktrees', labelKey: 'scm.repos.group.worktrees' },
 ];
 
 /** 判断失败原因是否为「非 git 仓库」（此类根应静默跳过） */

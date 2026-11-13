@@ -38322,6 +38322,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
+	container-type: inline-size;
 	padding: 4px 8px 8px;
 	color: var(--void-fg-1);
 	font-size: var(--void-font-size-sm);
@@ -38618,6 +38619,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* 窄侧栏下生成按钮收为图标，保证输入框可用宽度 */
+@container (max-width: 300px) {
+	.ref-scmv-input-gen {
+		width: 26px;
+		padding: 0;
+	}
+
+	.ref-scmv-input-gen-label {
+		display: none;
+	}
 }
 
 .ref-scmv-input-spin {
@@ -39830,8 +39843,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-2);
 	font-size: var(--void-font-size-xs);
 	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
 }
 
 .ref-scmv-repos-group-count {

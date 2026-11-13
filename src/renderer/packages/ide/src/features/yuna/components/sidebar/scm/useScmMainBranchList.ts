@@ -144,7 +144,7 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 			...(menu && menu.name !== current
 				? [
 						{ key: 'rename', label: t('scm.renameBranch'), onClick: () => setRenaming({ old: menu.name, draft: menu.name }) },
-						{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: () => actions.deleteBranch(menu.name, false) },
+						{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: () => actions.requestDeleteBranch(menu.name, false) },
 					]
 				: []),
 		],

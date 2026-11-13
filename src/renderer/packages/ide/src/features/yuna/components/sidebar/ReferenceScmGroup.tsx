@@ -368,6 +368,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			canSignoff: true,
 			canNoVerify: prefs.allowNoVerifyCommit,
 			canPublish: false,
+			canCommitAll: paths.length > 0,
 			onPrimary: () => void commit.runAction(commit.commitAction),
 			onCancel: () => void actions.abort(folder.rootKey),
 			onSelect: commit.handleSelectAction,
@@ -385,7 +386,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			running: disabled,
 			onPrimary: () => void runOperation('git:continueOperation'),
 		};
-	}, [commit, isCommitting, actions, folder.rootKey, prefs.allowNoVerifyCommit, busy, localBusy, view.model.operation, view.repoState, runOperation, t]);
+	}, [commit, isCommitting, actions, folder.rootKey, paths, prefs.allowNoVerifyCommit, busy, localBusy, view.model.operation, view.repoState, runOperation, t]);
 
 	/** 非 git 仓库根：仅展示灰态文案 */
 	if (isRepo === false) {

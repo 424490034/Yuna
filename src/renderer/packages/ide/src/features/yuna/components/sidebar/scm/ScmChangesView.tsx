@@ -55,6 +55,7 @@ export interface ScmChangesPrimaryState {
 	canSignoff?: boolean;
 	canNoVerify?: boolean;
 	canPublish: boolean;
+	canCommitAll?: boolean;
 	onPrimary(): void;
 	onCancel?(): void;
 	onSelect(action: ScmCommitPrimaryAction): void;
@@ -201,7 +202,7 @@ export function ScmChangesView({
 				onChange={input.onChange}
 				onCommit={input.onCommit}
 				branch={model.branch}
-				disabled={primary.disabled}
+				disabled={primary.running}
 				busy={primary.running}
 				generating={input.generating}
 				onGenerate={input.onGenerate}
@@ -224,6 +225,7 @@ export function ScmChangesView({
 					canSignoff={primary.canSignoff}
 					canNoVerify={primary.canNoVerify}
 					canPublish={primary.canPublish}
+					canCommitAll={primary.canCommitAll}
 					onPrimary={primary.onPrimary}
 					onCancel={primary.onCancel}
 					onSelect={primary.onSelect}

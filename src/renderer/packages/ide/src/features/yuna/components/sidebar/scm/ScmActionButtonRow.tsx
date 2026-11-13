@@ -30,6 +30,8 @@ export interface ScmActionButtonRowProps {
 	canNoVerify?: boolean;
 	/** 是否允许发布分支 */
 	canPublish: boolean;
+	/** 是否允许提交全部更改（存在任意变更即可） */
+	canCommitAll?: boolean;
 	/** 触发主动作 */
 	onPrimary(): void;
 	/** 取消进行中的提交 */
@@ -55,6 +57,7 @@ export function ScmActionButtonRow({
 	canSignoff = false,
 	canNoVerify = false,
 	canPublish,
+	canCommitAll = true,
 	onPrimary,
 	onCancel,
 	onSelect,
@@ -71,14 +74,14 @@ export function ScmActionButtonRow({
 	/** 打开拆分菜单并记录锚点 */
 	const openMenu = useCallback(
 		(event: ReactMouseEvent<HTMLButtonElement>) => {
-			if (disabledAll) {
+			if (running) {
 				return;
 			}
 			event.stopPropagation();
 			const rect = event.currentTarget.getBoundingClientRect();
 			setMenuPos({ x: rect.left, y: rect.bottom });
 		},
-		[disabledAll],
+		[running],
 	);
 
 	/** 关闭拆分菜单 */
@@ -157,7 +160,7 @@ export function ScmActionButtonRow({
 		list.push({
 			key: 'commitAll',
 			label: t('scm.action.commitAll'),
-			disabled: disabledAll,
+			disabled: running || !canCommitAll,
 			onClick: () => selectOnce('commitAll'),
 		});
 		if (canNoVerify) {
@@ -172,7 +175,7 @@ export function ScmActionButtonRow({
 			list.push({
 				key: 'publish',
 				label: t('scm.action.publishBranch'),
-				disabled: disabledAll,
+				disabled: running,
 				separatorBefore: true,
 				onClick: () => runExtra(onPublish),
 			});
@@ -180,12 +183,12 @@ export function ScmActionButtonRow({
 		list.push({
 			key: 'sync',
 			label: t('scm.action.syncChanges'),
-			disabled: disabledAll,
+			disabled: running,
 			separatorBefore: !canPublish,
 			onClick: () => runExtra(onSync),
 		});
 		return list;
-	}, [canAmend, canNoVerify, canPublish, canSignoff, disabledAll, onPublish, onSync, primary, runExtra, selectAction, selectOnce, t]);
+	}, [canAmend, canNoVerify, canPublish, canSignoff, canCommitAll, disabledAll, running, onPublish, onSync, primary, runExtra, selectAction, selectOnce, t]);
 
 	/** 主按钮点击：运行中取消，否则触发主提交 */
 	const handlePrimary = useCallback(() => {
@@ -222,7 +225,7 @@ export function ScmActionButtonRow({
 				aria-label={t('scm.more')}
 				aria-haspopup="menu"
 				aria-expanded={menuPos !== null}
-				disabled={disabledAll}
+				disabled={running}
 				onClick={openMenu}
 			>
 				<ScmCodicon name="chevronDown" />

@@ -311,6 +311,17 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[run, shell, rk]
 	);
 
+	/** 请求删除分支（先挂起确认，确认后执行） */
+	const requestDeleteBranch = useCallback(
+		(name: string, force: boolean) =>
+			setPendingDanger({
+				title: t('scm.deleteBranch'),
+				body: t('scm.deleteBranchConfirmBody', { name }),
+				run: () => run(() => shell!.invoke('git:deleteBranch', name, force, rk) as Promise<GitRunResult>),
+			}),
+		[t, run, shell, rk]
+	);
+
 	/** 重命名分支 */
 	const renameBranch = useCallback(
 		(oldName: string, newName: string) => run(() => shell!.invoke('git:renameBranch', oldName, newName, rk) as Promise<GitRunResult>),
@@ -448,6 +459,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			commit,
 			commitOptions,
 			deleteBranch,
+			requestDeleteBranch,
 			renameBranch,
 			checkoutBranch,
 			createBranch,
@@ -461,7 +473,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 
