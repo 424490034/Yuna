@@ -29,6 +29,7 @@ import {
   YUNA_PLUGIN_META_FILE,
   type YunaPluginInstallMeta,
 } from './pluginFs';
+import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -269,26 +270,49 @@ interface MaterializePluginSourceParams {
   marketplaceManifestPath: string;
 }
 
-/** 把市场插件源物化为待安装目录（relative 原位；远程源克隆到临时目录） */
+/** 校验目录内是否具备可安装的插件元数据 */
+function assertInstallablePluginDir(dir: string, params: MaterializePluginSourceParams, label: string): void {
+  if (!isRecognizedPluginDirectorySync(dir) && !canSynthesizePluginMetadata(params.entry)) {
+    throw new Error(`${label} is missing plugin metadata: ${dir}`);
+  }
+}
+
+/** 物化远程插件源（克隆到临时目录） */
+async function materializeRemotePluginSource(
+  remote: Extract<ResolvedPluginSource, { kind: 'github' } | { kind: 'git' }>,
+  params: MaterializePluginSourceParams,
+): Promise<{ stageDir: string; cleanup: () => void }> {
+  const tempRoot = makeTempDir('yuna-plugin');
+  const cleanup = (): void => safeRemove(tempRoot);
+  try {
+    const repoDir = path.join(tempRoot, 'repo');
+    if (remote.kind === 'github') {
+      await cloneRepo({ kind: 'github', repo: remote.repo, ref: remote.ref }, repoDir);
+    } else {
+      await cloneRepo({ kind: 'git', url: remote.url, ref: remote.ref }, repoDir);
+    }
+    assertInstallablePluginDir(repoDir, params, `Plugin "${String(params.entry.name ?? '')}"`);
+    return { stageDir: repoDir, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+/** 把市场插件源物化为待安装目录（本地源原位；远程源克隆到临时目录） */
 async function materializePluginSourceToTemp(params: MaterializePluginSourceParams): Promise<{ stageDir: string; cleanup: () => void }> {
   const source = params.entry.source;
-  // info 字符串源 = 相对市场内容根的目录
+  // info 字符串源 = 市场相对目录或 git: 前缀远程源
   if (typeof source === 'string') {
+    // info 市场内容根与 pluginRoot 分开解析：`./` 相对内容根，裸名相对 pluginRoot
+    const contentRoot = pluginContentRootFromManifestPath(params.marketplaceManifestPath);
     const pluginRoot = marketplaceRootFromManifestPath(params.marketplaceManifestPath, params.manifest.metadata?.pluginRoot);
-    if (!pluginRoot) {
-      throw new Error(`Marketplace "${params.marketplaceName}" has an invalid metadata.pluginRoot.`);
+    const resolved = resolvePluginStringSource(source, { contentRoot, pluginRoot });
+    if (resolved.kind === 'directory') {
+      assertInstallablePluginDir(resolved.dir, params, 'Plugin source');
+      return { stageDir: resolved.dir, cleanup: () => undefined };
     }
-    const stageDir = path.resolve(pluginRoot, source);
-    if (!isPathInsideRoot(stageDir, pluginRoot)) {
-      throw new Error(`Plugin "${String(params.entry.name ?? '')}" resolves outside the marketplace root.`);
-    }
-    if (!fs.existsSync(stageDir) || !fs.statSync(stageDir).isDirectory()) {
-      throw new Error(`Plugin source directory not found: ${stageDir}`);
-    }
-    if (!isRecognizedPluginDirectorySync(stageDir) && !canSynthesizePluginMetadata(params.entry)) {
-      throw new Error(`Plugin source is missing plugin metadata: ${stageDir}`);
-    }
-    return { stageDir, cleanup: () => undefined };
+    return materializeRemotePluginSource(resolved, params);
   }
 
   const sourceObj = source && typeof source === 'object' && !Array.isArray(source) ? (source as PluginRemoteSource) : null;
@@ -296,35 +320,33 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
     throw new Error(`Plugin "${String(params.entry.name ?? '')}" has an unsupported source.`);
   }
 
-  const tempRoot = makeTempDir('yuna-plugin');
-  const cleanup = (): void => safeRemove(tempRoot);
-  try {
-    const repoDir = path.join(tempRoot, 'repo');
-    const ref = typeof sourceObj.ref === 'string' && sourceObj.ref.trim() ? sourceObj.ref.trim() : undefined;
-    switch (sourceObj.source) {
-      case 'github': {
-        const repo = typeof sourceObj.repo === 'string' ? sourceObj.repo.trim() : '';
-        if (!repo) {
-          throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid GitHub repo.`);
-        }
-        await cloneRepo({ kind: 'github', repo, ref }, repoDir);
-        break;
+  const ref = typeof sourceObj.ref === 'string' && sourceObj.ref.trim() ? sourceObj.ref.trim() : undefined;
+  switch (sourceObj.source) {
+    case 'github': {
+      const repo = typeof sourceObj.repo === 'string' ? sourceObj.repo.trim() : '';
+      if (!repo) {
+        throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid GitHub repo.`);
       }
-      case 'url':
-      case 'git': {
-        const url = typeof sourceObj.url === 'string' ? sourceObj.url.trim() : '';
-        if (!url) {
-          throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid Git URL.`);
-        }
-        await cloneRepo({ kind: 'git', url, ref }, repoDir);
-        break;
+      return materializeRemotePluginSource({ kind: 'github', repo, ref }, params);
+    }
+    case 'url':
+    case 'git': {
+      const url = typeof sourceObj.url === 'string' ? sourceObj.url.trim() : '';
+      if (!url) {
+        throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid Git URL.`);
       }
-      case 'git-subdir': {
-        const url = typeof sourceObj.url === 'string' ? sourceObj.url.trim() : '';
-        const subdir = typeof sourceObj.path === 'string' ? sourceObj.path.trim() : '';
-        if (!url || !subdir) {
-          throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid git-subdir source.`);
-        }
+      return materializeRemotePluginSource({ kind: 'git', url, ref }, params);
+    }
+    case 'git-subdir': {
+      const url = typeof sourceObj.url === 'string' ? sourceObj.url.trim() : '';
+      const subdir = typeof sourceObj.path === 'string' ? sourceObj.path.trim() : '';
+      if (!url || !subdir) {
+        throw new Error(`Plugin "${String(params.entry.name ?? '')}" is missing a valid git-subdir source.`);
+      }
+      const tempRoot = makeTempDir('yuna-plugin');
+      const cleanup = (): void => safeRemove(tempRoot);
+      try {
+        const repoDir = path.join(tempRoot, 'repo');
         await cloneRepo({ kind: 'git', url, ref }, repoDir);
         const stageDir = path.resolve(repoDir, subdir);
         if (!isPathInsideRoot(stageDir, repoDir)) {
@@ -333,25 +355,18 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
         if (!fs.existsSync(stageDir) || !fs.statSync(stageDir).isDirectory()) {
           throw new Error(`Plugin subdirectory not found: ${stageDir}`);
         }
-        if (!isRecognizedPluginDirectorySync(stageDir) && !canSynthesizePluginMetadata(params.entry)) {
-          throw new Error(`Plugin subdirectory is missing plugin metadata: ${stageDir}`);
-        }
+        assertInstallablePluginDir(stageDir, params, 'Plugin subdirectory');
         return { stageDir, cleanup };
+      } catch (error) {
+        cleanup();
+        throw error;
       }
-      case 'npm':
-      case 'pip':
-        throw new Error(`Plugin source "${String(sourceObj.source)}" is not supported yet.`);
-      default:
-        throw new Error(`Plugin source "${String(sourceObj.source || 'unknown')}" is not supported.`);
     }
-
-    if (!isRecognizedPluginDirectorySync(repoDir) && !canSynthesizePluginMetadata(params.entry)) {
-      throw new Error(`Plugin "${String(params.entry.name ?? '')}" does not contain a recognized plugin manifest.`);
-    }
-    return { stageDir: repoDir, cleanup };
-  } catch (error) {
-    cleanup();
-    throw error;
+    case 'npm':
+    case 'pip':
+      throw new Error(`Plugin source "${String(sourceObj.source)}" is not supported yet.`);
+    default:
+      throw new Error(`Plugin source "${String(sourceObj.source || 'unknown')}" is not supported.`);
   }
 }
 

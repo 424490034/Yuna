@@ -8,6 +8,7 @@ import {
   daemonRuntimeDir,
   daemonRuntimeRoot,
   daemonServiceDir,
+  isDaemonScopeKey,
   resolveScopePaths,
   safeServiceName,
 } from '../scopeCore';
@@ -20,6 +21,15 @@ async function makeTempDir(prefix: string): Promise<string> {
 
 /** 作用域键格式：16 位小写十六进制 */
 const SCOPE_KEY_PATTERN = /^[0-9a-f]{16}$/;
+
+describe('scopeCore 作用域键形态', () => {
+  it('只接受 16 位小写十六进制', () => {
+    expect(isDaemonScopeKey('0123456789abcdef')).toBe(true);
+    expect(isDaemonScopeKey('0123456789ABCDEF')).toBe(false);
+    expect(isDaemonScopeKey('0123456789abcde')).toBe(false);
+    expect(isDaemonScopeKey('global')).toBe(false);
+  });
+});
 
 describe('scopeCore 作用域目录与路径推导', () => {
   it('同一目录不同写法解析出相同的作用域键', async () => {

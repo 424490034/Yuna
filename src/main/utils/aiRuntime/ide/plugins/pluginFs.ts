@@ -11,6 +11,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { writeFileAtomicallySync } from '../../core/atomicFile';
+
 /** 安装元数据文件名 */
 export const YUNA_PLUGIN_META_FILE = '.yuna-plugin.json';
 
@@ -139,12 +141,9 @@ export function readYunaPluginInstallMetaSync(pluginDir: string): YunaPluginInst
   }
 }
 
-/** 原子写 JSON（临时文件 + rename，避免半写状态） */
+/** 原子写 JSON（临时文件 + rename，避免半写状态；Windows 目标被占用时走备份回滚） */
 export function writeJsonAtomic(filePath: string, data: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, filePath);
+  writeFileAtomicallySync(filePath, JSON.stringify(data, null, 2));
 }
 
 /** 读取 JSON 文件（缺失/损坏返回 null；兼容 UTF-8 BOM——Windows 编辑器常见产物） */
