@@ -1,18 +1,15 @@
 /**
- * autoThinkingCore — auto-thinking 难度分类纯核心（洋葱圈 Core 层）
- * ：将用户最近请求交给主模型做一次轻量分类（temperature 0、≤200 token 输出），
- * 按难度映射思考档位——简单问题不浪费推理 token，复杂问题自动升档。
- * LLM 调用由宿主执行，核心只负责提示词构建、响应解析与档位映射（纯函数）。
+ * autoThinkingCore — auto-thinking 难度分类纯核心：宿主执行轻量 LLM 分类，
+ * 核心负责提示词构建、响应解析、档位映射与统一判官候选链执行。
  */
 // info 策略钩子总线：判官拒答（触发候选回退）时发射观测事件（fire-and-forget）
 import { emitObserve } from '../../core/strategy-events/strategyEventBus';
 import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from '../../core/strategy-events/eventTypes';
 // info 统一判官基础设施：缓存 / 冷却 / 熔断 / 执行体（Y5 分类迁移接入）
 import { JudgmentCache, judgmentFingerprint } from '../../core/judgment/judgmentCache';
-import { JudgmentCooldown, JudgmentRunner } from '../../core/judgment/judgmentRunner';
+import { JudgmentCooldown, JudgmentRunner, JudgmentTimeoutCooldown, type JudgmentTimeoutEvent } from '../../core/judgment/judgmentRunner';
 import { JudgmentCircuit } from '../../core/judgment/judgmentCircuit';
 import { preprocessTinyMessage } from '../../core/tinyMessagePreprocess';
-
 /** 难度分类结果 */
 export type AutoThinkingDifficulty = 'low' | 'medium' | 'high';
 
@@ -21,31 +18,16 @@ export type AutoThinkingClassification = AutoThinkingDifficulty | 'refusal';
 
 // info 判官拒绝话术特征（判官未按单档位词输出且命中拒绝语义时判定为拒答，触发候选回退）
 const AUTO_THINKING_REFUSAL_PATTERNS: RegExp[] = [
-  /\bcannot\b/i,
-  /\bcan't\b/i,
-  /\bcannot't\b/i,
-  /\bunable\b/i,
-  /\brefuse\b/i,
-  /\bnot able\b/i,
-  /\bwill not\b/i,
-  /\bwon't\b/i,
-  /\bsorry\b/i,
-  /\bapolog/i,
-  /无法/,
-  /不能/,
-  /难以/,
-  /抱歉/,
-  /拒绝/,
-  /不予/,
+  /\bcannot\b/i, /\bcan't\b/i, /\bcannot't\b/i, /\bunable\b/i, /\brefuse\b/i,
+  /\bnot able\b/i, /\bwill not\b/i, /\bwon't\b/i, /\bsorry\b/i, /\bapolog/i,
+  /无法/, /不能/, /难以/, /抱歉/, /拒绝/, /不予/,
 ];
 
 // info 中文/英文档位答案特征（命中即按档位解析，不进入拒答判定）
 const AUTO_THINKING_LEVEL_HINT_PATTERN = /简单|低|容易|复杂|高|困难|\b(?:low|medium|high)\b/;
 
 /**
- * 识别判官拒答输出：不含任何档位答案特征且命中拒绝话术特征时判定为拒答。
- * 档位答案优先（含档位词的响应即便夹带其他表述也按档位解析，不误判为拒答）；
- * 空响应与非档位非拒绝输出不算拒答（分别由宿主空响应分支与 medium 回退既有路径处理）。
+ * 识别判官拒答输出：不含档位词且命中拒绝话术时判定为拒答（档位词优先，不误判）。
  */
 export function isAutoThinkingRefusal(text: string): boolean {
   if (AUTO_THINKING_LEVEL_HINT_PATTERN.test(text)) {
@@ -164,7 +146,7 @@ export interface AutoThinkingJudgeCandidate {
   run: (prompt: string) => Promise<string>;
 }
 
-/** 统一判官分类执行体依赖（缓存/冷却/熔断实例组） */
+/** 统一判官分类执行体依赖（缓存/冷却/熔断/超时实例组） */
 export interface AutoThinkingJudgeDeps {
   /** 判定结果缓存（提示词指纹 × 候选 → 档位） */
   cache: JudgmentCache<AutoThinkingDifficulty>;
@@ -172,6 +154,12 @@ export interface AutoThinkingJudgeDeps {
   cooldown: JudgmentCooldown;
   /** 连续拒绝熔断（多候选链防反复撞墙） */
   circuit: JudgmentCircuit;
+  /** 候选超时冷却（卡死候选短时跳过；缺省不冷却，测试可注入隔离实例） */
+  timeout?: JudgmentTimeoutCooldown;
+  /** 单次分类调用硬超时（缺省取分类器既有 4s 上限） */
+  attemptTimeoutMs?: number;
+  /** 超时可观测回调（仅真实超时触发一次） */
+  onTimeout?: (event: JudgmentTimeoutEvent) => void;
 }
 
 /** 统一判官分类入参 */
@@ -196,11 +184,24 @@ export interface AutoThinkingJudgeOutcome {
   calls: number;
 }
 
-/** 模块级共享判官依赖（生产路径：跨请求复用缓存/冷却/熔断状态） */
+/** 模块级共享判官依赖（生产路径：跨请求复用缓存/冷却/熔断/超时状态） */
 const sharedAutoThinkingJudgeDeps: AutoThinkingJudgeDeps = {
   cache: new JudgmentCache<AutoThinkingDifficulty>(),
   cooldown: new JudgmentCooldown(),
   circuit: new JudgmentCircuit(),
+  timeout: new JudgmentTimeoutCooldown(),
+  attemptTimeoutMs: AUTO_THINKING_CLASSIFIER_TIMEOUT_MS,
+  // info 观测：候选硬超时（冷却窗口内只打点一次，不刷屏）
+  onTimeout: (event) =>
+    emitObserve(
+      STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+      {
+        phase: 'auto-thinking-classifier', action: 'timeout-cooldown', retryable: false,
+        truncated: false, transport: 'classifier', cont: false,
+        reason: `判官候选超时（${event.timeoutMs}ms），冷却 ${event.cooldownMs}ms`,
+      },
+      {},
+    ),
 };
 
 /**
@@ -217,6 +218,9 @@ export async function classifyAutoThinkingViaJudge(
     cache: deps.cache,
     cooldown: deps.cooldown,
     circuit: deps.circuit,
+    timeoutCooldown: deps.timeout,
+    attemptTimeoutMs: deps.attemptTimeoutMs,
+    onTimeout: deps.onTimeout,
   });
   // info 输入预处理与宿主同口径：小模型噪声清洗后再截断包标签
   const prompt = buildAutoThinkingClassifierPrompt(preprocessTinyMessage(options.lastUserText));
