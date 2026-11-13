@@ -25,6 +25,8 @@ export type DownloadCenterNavKey =
   | 'dashboard'
   | 'downloads'
   | 'createTorrent'
+  | 'legacyImport'
+  | 'plugins'
   | 'trackers'
   | 'settings'
   | 'notifications';

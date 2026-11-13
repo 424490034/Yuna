@@ -106,6 +106,17 @@ import getSettingsDomains from '../../server/aria2/settings/getSettings';
 import saveSettingsDomains from '../../server/aria2/settings/saveSettings';
 import getGeoIpStatus from '../../server/aria2/settings/geoipStatus';
 import updateGeoIpDatabase from '../../server/aria2/settings/geoipUpdate';
+import getSpeedLimitState from '../../server/aria2/speedLimit/getState';
+import setSpeedLimitTurtle from '../../server/aria2/speedLimit/setTurtle';
+import setSpeedLimitProfile from '../../server/aria2/speedLimit/setProfile';
+import estimateSpeedLimitFromPeak from '../../server/aria2/speedLimit/estimateFromPeak';
+import runSpeedLimitTest from '../../server/aria2/speedLimit/runSpeedTest';
+import importSystemProxy from '../../server/aria2/config/importSystemProxy';
+import validateProxy from '../../server/aria2/config/validateProxy';
+import getAppliedProxy from '../../server/aria2/config/getAppliedProxy';
+import { legacyImportRouter } from '../../server/aria2/legacyImport';
+import { completionShutdownRouter } from '../../server/aria2/shutdown';
+import { downloadPluginsRouter } from '../../server/aria2/plugins';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
 import { torrentCreatorRouter } from '../../server/aria2/torrent';
@@ -484,6 +495,30 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2ChangeGlobalOptions]: changeGlobalOptions,
 
+  /** 读取限速状态 */
+  [NodeIPCServerUrl.Aria2SpeedLimitGetState]: getSpeedLimitState,
+
+  /** 设置低速模式 */
+  [NodeIPCServerUrl.Aria2SpeedLimitSetTurtle]: setSpeedLimitTurtle,
+
+  /** 设置限速档位 */
+  [NodeIPCServerUrl.Aria2SpeedLimitSetProfile]: setSpeedLimitProfile,
+
+  /** 从历史峰值估算链路容量 */
+  [NodeIPCServerUrl.Aria2SpeedLimitEstimateFromPeak]: estimateSpeedLimitFromPeak,
+
+  /** 运行限速测速 */
+  [NodeIPCServerUrl.Aria2SpeedLimitRunSpeedTest]: runSpeedLimitTest,
+
+  /** 导入系统代理 */
+  [NodeIPCServerUrl.Aria2ProxyImportSystem]: importSystemProxy,
+
+  /** 校验代理配置 */
+  [NodeIPCServerUrl.Aria2ProxyValidate]: validateProxy,
+
+  /** 读取已应用代理 */
+  [NodeIPCServerUrl.Aria2ProxyGetApplied]: getAppliedProxy,
+
   /**
    * 获取全局统计信息
    * 获取Aria2引擎的全局统计信息
@@ -665,4 +700,16 @@ export const aria2Router = {
   // ==================== 创建种子接口 ====================
 
   ...torrentCreatorRouter,
+
+  // ==================== 旧版任务迁移接口 ====================
+
+  ...legacyImportRouter,
+
+  // ==================== 完成后关机接口 ====================
+
+  ...completionShutdownRouter,
+
+  // ==================== 下载插件接口 ====================
+
+  ...downloadPluginsRouter,
 };
