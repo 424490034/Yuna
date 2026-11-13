@@ -359,4 +359,59 @@ describe('buildGrepRgSearchParams 二进制语义', () => {
       buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'a.bin', glob: '*.md' }).rg.textMode,
     ).toBeUndefined();
   });
+
+  it('无扩展名的显式文件（执行层确认存在）按文本搜索', () => {
+    const { rg, isMultiScope } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      path: 'bin/rustc',
+      explicitFilePaths: ['bin/rustc'],
+    });
+    expect(rg.textMode).toBe(true);
+    expect(rg.pathGlobs).toEqual(['bin/rustc']);
+    expect(isMultiScope).toBe(false);
+  });
+
+  it('多个无扩展名显式文件同样按文本搜索', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      path: 'bin/rustc;bin/cargo',
+      explicitFilePaths: ['bin/rustc', 'bin/cargo'],
+    });
+    expect(rg.textMode).toBe(true);
+    expect(rg.pathGlobs).toEqual(['bin/rustc', 'bin/cargo']);
+  });
+
+  it('未确认存在的无扩展名目录保持目录语义（不启用文本模式）', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      path: 'tools/rustc',
+      explicitFilePaths: [],
+    });
+    expect(rg.textMode).toBeUndefined();
+    expect(rg.pathGlobs).toEqual(['tools/rustc/**']);
+  });
+
+  it('无扩展名显式文件叠加类型/glob 过滤时不放宽为文本模式', () => {
+    expect(
+      buildGrepRgSearchParams({
+        root: '/w',
+        pattern: 'x',
+        path: 'bin/rustc',
+        explicitFilePaths: ['bin/rustc'],
+        type: 'ts',
+      }).rg.textMode,
+    ).toBeUndefined();
+    expect(
+      buildGrepRgSearchParams({
+        root: '/w',
+        pattern: 'x',
+        path: 'bin/rustc',
+        explicitFilePaths: ['bin/rustc'],
+        glob: '*.md',
+      }).rg.textMode,
+    ).toBeUndefined();
+  });
 });

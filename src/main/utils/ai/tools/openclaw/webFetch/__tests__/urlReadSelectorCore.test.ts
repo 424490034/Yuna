@@ -22,6 +22,56 @@ describe('parseUrlReadTarget', () => {
     expect(parseUrlReadTarget('https://example.com:8080/path')?.selector).toEqual({ kind: 'none' });
   });
 
+  it('无路径的裸端口整体保留为端口（http/https）', () => {
+    expect(parseUrlReadTarget('http://localhost:3000')).toEqual({
+      url: 'http://localhost:3000',
+      selector: { kind: 'none' },
+    });
+    expect(parseUrlReadTarget('https://example.com:8080')).toEqual({
+      url: 'https://example.com:8080',
+      selector: { kind: 'none' },
+    });
+  });
+
+  it('带路径的端口仍为端口，路径后的选择器正常解析', () => {
+    expect(parseUrlReadTarget('http://localhost:3000/api')?.selector).toEqual({ kind: 'none' });
+    const parsed = parseUrlReadTarget('https://example.com:8080/p:10-20');
+    expect(parsed?.url).toBe('https://example.com:8080/p');
+    expect(parsed?.selector).toEqual({
+      kind: 'lines',
+      ranges: [{ startLine: 10, endLine: 20 }],
+      raw: false,
+    });
+  });
+
+  it('IPv6 authority 内的冒号不被当作选择器', () => {
+    expect(parseUrlReadTarget('http://[::1]:8080')?.selector).toEqual({ kind: 'none' });
+    const parsed = parseUrlReadTarget('http://[::1]:8080/p:10-20');
+    expect(parsed?.url).toBe('http://[::1]:8080/p');
+    expect(parsed?.selector).toEqual({
+      kind: 'lines',
+      ranges: [{ startLine: 10, endLine: 20 }],
+      raw: false,
+    });
+  });
+
+  it('路径后的裸行号 `:3000` 与真实行范围 `:10-20` 互不冲突', () => {
+    const bare = parseUrlReadTarget('http://localhost/:3000');
+    expect(bare?.url).toBe('http://localhost/');
+    expect(bare?.selector).toEqual({
+      kind: 'lines',
+      ranges: [{ startLine: 3000 }],
+      raw: false,
+    });
+    const ranged = parseUrlReadTarget('http://localhost:3000/p:10-20');
+    expect(ranged?.url).toBe('http://localhost:3000/p');
+    expect(ranged?.selector).toEqual({
+      kind: 'lines',
+      ranges: [{ startLine: 10, endLine: 20 }],
+      raw: false,
+    });
+  });
+
   it('尾斜杠后的裸行号解析为起始行', () => {
     const parsed = parseUrlReadTarget('https://example.com/:80');
     expect(parsed?.url).toBe('https://example.com/');

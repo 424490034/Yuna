@@ -164,6 +164,41 @@ describe('grep 混合目标列表', () => {
     expect(output).toContain('needle local');
   });
 
+  it('无扩展名文件被点名时按文本模式检索', async () => {
+    writeFileSync(path.join(workspaceRoot, 'rustc'), '\u0000needle\n', 'utf8');
+    runRgMock.mockImplementation(
+      async (params, onEvent: RgStreamOnEvent): Promise<RgStreamRunResult> => {
+        // info 无扩展名但真实存在的文件：按文件锚定并启用文本模式，而非退化为目录扫描
+        expect(params.textMode).toBe(true);
+        expect(params.pathGlobs).toContain('rustc');
+        onEvent({
+          type: 'match',
+          match: {
+            filePath: path.join(workspaceRoot, 'rustc'),
+            line: 1,
+            endLine: 1,
+            preview: 'needle',
+            ranges: [{ start: 0, end: 6 }],
+          },
+        });
+        return { stats: createRunStats() };
+      },
+    );
+    // info 原生注册失败：保留自建 grep 执行器
+    const nativeSpy = jest
+      .spyOn(ideNativeTools, 'buildIdeNativeToolEntries')
+      .mockRejectedValueOnce(new Error('native down'));
+    try {
+      const set = (await buildIdeToolSet(workspaceRoot, 'thread-grep-rustc')) as Record<string, unknown>;
+      const grep = set.grep as { execute: (input: unknown) => Promise<string> };
+      const output = await grep.execute({ pattern: 'needle', path: 'rustc' });
+      // info 单文件 scope 不渲染文件头，命中正文可见即证明该文件被检索
+      expect(output).toContain('needle');
+    } finally {
+      nativeSpy.mockRestore();
+    }
+  });
+
   it('原生工具注册失败时自建 grep 也分别检索', async () => {
     writeFileSync(path.join(workspaceRoot, 'notes.txt'), 'needle local\n', 'utf8');
     runRgMock.mockImplementation(

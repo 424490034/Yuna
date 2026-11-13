@@ -141,9 +141,21 @@ function parseSelectorTokens(tokens: readonly string[]): UrlReadSelector | undef
 	return raw ? { kind: 'raw' } : undefined;
 }
 
+/** 计算 authority 结束位置（首个路径/查询/片段起点；缺失则为串尾） */
+function findAuthorityEnd(value: string, start: number): number {
+	for (let index = start; index < value.length; index += 1) {
+		const char = value[index];
+		if (char === '/' || char === '?' || char === '#') {
+			return index;
+		}
+	}
+	return value.length;
+}
+
 /**
  * 解析 URL 及其尾部选择器。
- * 仅对显式带 scheme 的 URL 识别选择器，避免把 `host:port` 误读成行号。
+ * 仅对显式带 scheme 的 URL 识别选择器，且只在 authority 之后（路径/查询起点）
+ * 查找选择器冒号，避免把 `host:port`（含 IPv6）误读成行号。
  */
 export function parseUrlReadTarget(input: string): ParsedUrlReadTarget | null {
 	const rawInput = input.trim();
@@ -154,9 +166,11 @@ export function parseUrlReadTarget(input: string): ParsedUrlReadTarget | null {
 	if (schemeAt < 0) {
 		return { url: rawInput, selector: { kind: 'none' } };
 	}
+	// 冒号仅在 authority 之后才可能是选择器起点：端口/IPv6 冒号全部落在 authority 内
+	const selectorStart = findAuthorityEnd(rawInput, schemeAt + 3);
 	// 从左向右尝试：最靠前的「全部词元都形似选择器」的冒号即选择器起点，
 	// 从而把 `:raw:10-20` / `:10-20:raw` 作为一个整体解析。
-	for (let index = schemeAt + 3; index < rawInput.length; index += 1) {
+	for (let index = selectorStart; index < rawInput.length; index += 1) {
 		if (rawInput[index] !== ':') {
 			continue;
 		}
