@@ -24,8 +24,8 @@ export interface CredentialPattern {
 export interface CredentialPrefixRule {
   /** 前缀正则源 */
   source: string;
-  /** 脱敏方式：到空白 / 到行尾 / Bearer 后 token */
-  mode: 'token' | 'line' | 'bearer-token';
+  /** 脱敏方式：到空白 / Bearer 后长 token */
+  mode: 'token' | 'bearer-token';
 }
 
 /** 左边界（不紧邻标识符字符） */
@@ -73,14 +73,14 @@ export const CREDENTIAL_PREFIX_RULES: readonly CredentialPrefixRule[] = [
   { source: 'AKIA', mode: 'token' },
   { source: 'ASIA', mode: 'token' },
   { source: 'AIza', mode: 'token' },
-  { source: 'npm_', mode: 'token' },
+  // info npm_ 需后接足够长度 base62 主体，避免 npm_install 等普通标识符误伤
+  { source: 'npm_[A-Za-z0-9]{12,}', mode: 'token' },
   { source: 'hf_', mode: 'token' },
   { source: 'whsec_', mode: 'token' },
   { source: 'rk_live_', mode: 'token' },
   { source: 'sk_live_', mode: 'token' },
   { source: 'sk_test_', mode: 'token' },
   { source: 'eyJ', mode: 'token' },
-  { source: '-----BEGIN', mode: 'line' },
   { source: 'Bearer ', mode: 'bearer-token' },
 ];
 
