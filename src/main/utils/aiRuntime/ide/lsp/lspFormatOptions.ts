@@ -6,6 +6,11 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { detectIndentFromContent } from './lspIndentDetection';
+import type { DetectedIndent } from './lspIndentDetection';
+
+export { detectIndentFromContent } from './lspIndentDetection';
+export type { DetectedIndent } from './lspIndentDetection';
 
 /** 格式化参数（LSP FormattingOptions 子集；索引签名便于直接透传协议参数） */
 export interface LspFormattingOptions {
@@ -17,15 +22,29 @@ export interface LspFormattingOptions {
 	[key: string]: string | number | boolean | undefined;
 }
 
+/** 未命中任何缩进信号时的空格缩进宽度 */
+const DEFAULT_SPACE_WIDTH = 2;
+
+/** 制表符文件未给出显示宽度时的回退宽度 */
+const DEFAULT_TAB_WIDTH = 4;
+
 /** 默认格式化参数 */
-const DEFAULT_OPTIONS: LspFormattingOptions = { tabSize: 2, insertSpaces: true };
+const DEFAULT_OPTIONS: LspFormattingOptions = { tabSize: DEFAULT_SPACE_WIDTH, insertSpaces: true };
 
 /** editorconfig 段落匹配结果 */
-interface EditorConfigMatch {
+export interface EditorConfigMatch {
 	/** 缩进风格 */
 	indentStyle?: 'tab' | 'space';
 	/** 缩进宽度 */
 	indentSize?: number;
+}
+
+/** 格式化参数合并入参 */
+export interface MergeFormattingInput {
+	/** 最近的 editorconfig 命中结果 */
+	config: EditorConfigMatch | null;
+	/** 文件内容缩进侦测结果 */
+	detected: DetectedIndent;
 }
 
 /** 正则元字符转义 */
@@ -139,43 +158,29 @@ async function findEditorConfig(absPath: string): Promise<EditorConfigMatch | nu
 	}
 }
 
-/** 从内容探测缩进（首个缩进行；制表符优先判为 tab） */
-export function detectIndentFromContent(content: string): LspFormattingOptions | null {
-	const lines = content.split(/\r?\n/);
-	let spaceWidth = 0;
-	for (const line of lines) {
-		if (!line.trim()) {
-			continue;
-		}
-		const indent = /^[ \t]+/.exec(line)?.[0] ?? '';
-		if (!indent) {
-			continue;
-		}
-		if (indent.includes('\t')) {
-			return { tabSize: 4, insertSpaces: false };
-		}
-		if (spaceWidth === 0) {
-			spaceWidth = indent.length;
-		}
-		// info 取多行缩进的最小公约数，避免首行续行宽度误导整档设置
-		spaceWidth = Math.min(spaceWidth, indent.length);
-	}
-	if (spaceWidth > 0 && spaceWidth <= 16) {
-		return { tabSize: spaceWidth, insertSpaces: true };
-	}
-	return null;
+/**
+ * 合并格式化参数，优先级从高到低：editorconfig > 内容侦测 > 语言无关回退。
+ *
+ * 该规则对所有语言一致：显式配置优先；内容已有缩进时沿用其风格；两者都缺失时
+ * 回退两空格，制表符风格回退显示宽度 4。语言自身的约定由对应服务器默认值处理，
+ * 此处不按扩展名另设宽度，避免与服务器行为冲突。
+ */
+export function mergeFormattingOptions(input: MergeFormattingInput): LspFormattingOptions {
+	const insertSpaces =
+		input.config?.indentStyle === 'tab'
+			? false
+			: input.config?.indentStyle === 'space'
+				? true
+				: input.detected.insertSpaces ?? DEFAULT_OPTIONS.insertSpaces;
+	const tabSize =
+		input.config?.indentSize ??
+		input.detected.tabSize ??
+		(insertSpaces ? DEFAULT_SPACE_WIDTH : DEFAULT_TAB_WIDTH);
+	return { tabSize, insertSpaces };
 }
 
-/** 解析目标文件的格式化参数（editorconfig > 内容缩进 > 默认） */
-export async function resolveFormattingOptions(
-	absPath: string,
-	content?: string
-): Promise<LspFormattingOptions> {
+/** 解析目标文件的格式化参数（editorconfig > 内容缩进 > 回退） */
+export async function resolveFormattingOptions(absPath: string, content = ''): Promise<LspFormattingOptions> {
 	const config = await findEditorConfig(absPath).catch(() => null);
-	const detected = content ? detectIndentFromContent(content) : null;
-	const insertSpaces =
-		config?.indentStyle === 'tab' ? false : config?.indentStyle === 'space' ? true : detected?.insertSpaces ?? true;
-	const tabSize =
-		config?.indentSize ?? (config?.indentStyle === 'tab' ? detected?.tabSize ?? 4 : detected?.tabSize) ?? DEFAULT_OPTIONS.tabSize;
-	return { tabSize, insertSpaces };
+	return mergeFormattingOptions({ config, detected: detectIndentFromContent(content) });
 }
