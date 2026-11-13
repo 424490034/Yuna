@@ -104,6 +104,10 @@ describe('extractLeadingCdCwd', () => {
 		expect(extractLeadingCdCwd('cd src; ls')).toEqual({ cwd: 'src', rest: 'ls' });
 	});
 
+	it('仅切目录无后续命令时返回空命令体（由执行计划决定是否提升）', () => {
+		expect(extractLeadingCdCwd('cd src;')).toEqual({ cwd: 'src', rest: '' });
+	});
+
 	it('拒 case 终结符与后台连接（;; / ;& / ;|）', () => {
 		expect(extractLeadingCdCwd('cd src ;; ls')).toBeNull();
 		expect(extractLeadingCdCwd('cd src ;& ls')).toBeNull();
@@ -170,6 +174,12 @@ describe('resolveEffectiveCommand 有效执行计划', () => {
 		const plan = resolveEffectiveCommand({ command: 'cd nope; ls', workspaceRoot: root });
 		expect(plan.cwd).toBe(path.resolve(root));
 		expect(plan.command).toBe('cd nope; ls');
+	});
+
+	it('仅切目录无后续命令时保留原命令，不产生空命令体', () => {
+		const plan = resolveEffectiveCommand({ command: 'cd src;', workspaceRoot: root });
+		expect(plan.cwd).toBe(path.resolve(root));
+		expect(plan.command).toBe('cd src;');
 	});
 
 	it('显式工作目录不存在时抛错', () => {

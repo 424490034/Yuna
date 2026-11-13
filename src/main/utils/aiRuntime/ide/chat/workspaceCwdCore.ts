@@ -193,9 +193,9 @@ export interface EffectiveCommandPlan {
  * 解析有效执行计划。
  *
  * 规则：显式工作目录参数优先（此时前导 cd 归一化不生效，命令体保持原样）；
- * 未给工作目录时对前导 `cd <路径> &&` / `cd <路径>;` 做兜底归一——仅当目标位于工作区内
- * 且确实是已存在目录时才提取并改写命令体，否则命令原样交还 shell
- * （`;` 目标不存在时保持「失败后继续执行后续命令」的 shell 语义）。
+ * 未给工作目录时对前导 `cd <路径> &&` / `cd <路径>;` 做兜底归一——仅当目标位于工作区内、
+ * 确实是已存在目录且后续还有命令体时才提取并改写，否则命令原样交还 shell
+ * （`;` 目标不存在或仅切目录时保持原命令与 shell 语义）。
  *
  * @param input 输入（命令 / 显式工作目录 / 工作区根）
  * @returns 有效执行计划
@@ -212,7 +212,9 @@ export function resolveEffectiveCommand(input: {
 		};
 	}
 	const leading = extractLeadingCdCwd(input.command);
-	if (leading) {
+	// info 仅切目录且无后续命令（如 `cd x;`）不提升：空命令体会让审批文案拼出 `cd … && `
+	// info 且结构化 cwd 已含相对路径，再执行原命令会二次 cd（相对路径叠加）；交还 shell 保持原语义
+	if (leading && leading.rest.trim().length > 0) {
 		try {
 			const candidate = resolveWorkspaceCwd(leading.cwd, input.workspaceRoot, {
 				requireDirectory: true,

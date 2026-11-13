@@ -19,9 +19,6 @@ export const READ_DEFAULT_LIMIT = 2000;
  */
 export const READ_OUTPUT_MAX_CHARS = 50_000;
 
-/** read_file 单行显示列宽预算（超宽行以 `…` 截断并附列宽标记） */
-export const READ_MAX_LINE_CHARS = 512;
-
 /** glob 匹配返回上限 */
 export const GLOB_MAX_RESULTS = 100;
 
@@ -111,12 +108,6 @@ export function renderReadFileWithLineNumbers(
   charsTruncated: boolean;
   /** 完整展示的末行号（字符闸截断发生在行中时为截断点前一行；正常分页时为窗口末行） */
   lastCompleteLine: number;
-  /** 是否存在按列宽预算截断的显示行（投影尾部会附列宽标记） */
-  columnTruncated: boolean;
-  /** 首个被列宽截断的行号（1 起；无截断时缺省） */
-  columnFirstLine?: number;
-  /** 末个被列宽截断的行号（1 起；无截断时缺省） */
-  columnLastLine?: number;
 } {
   const lines = content.split(/\r?\n/);
   const start = Math.max(0, Math.floor(offset) - 1);
@@ -145,58 +136,14 @@ export function renderReadFileWithLineNumbers(
       lastCompleteLine = start + i + 1;
     }
   }
-  // info 列宽预算：超宽显示行按列宽截断并记录行号区间；
-  // info 投影尾部追加明确标记，写回守卫据此拒绝把截断回显当全文回写
-  const column = truncateReadColumns(text);
   return {
-    text: column.text,
+    text,
     truncated: start + slice.length < lines.length,
     totalLines: lines.length,
     // info 起始行超过文件总行数（非空文件）视为越界
     pastEnd: lines.length > 0 && start >= lines.length,
     charsTruncated,
     lastCompleteLine,
-    columnTruncated: column.truncated,
-    ...(column.firstLine !== undefined ? { columnFirstLine: column.firstLine } : {}),
-    ...(column.lastLine !== undefined ? { columnLastLine: column.lastLine } : {}),
-  };
-}
-
-/** 列宽截断结果（末行号 + 是否截断） */
-interface ReadColumnTruncation {
-  text: string;
-  truncated: boolean;
-  firstLine?: number;
-  lastLine?: number;
-}
-
-/**
- * 按显示列宽预算截断超宽行并追加列宽标记。
- * 标记与读工具输出同形（`[Some lines truncated to N chars]`），写回守卫可识别。
- */
-function truncateReadColumns(text: string): ReadColumnTruncation {
-  const rows = text.split('\n');
-  let firstLine: number | undefined;
-  let lastLine: number | undefined;
-  const capped = rows.map((row) => {
-    if (row.length <= READ_MAX_LINE_CHARS) {
-      return row;
-    }
-    const lineNumber = Number(/^\s*(\d+)\|/.exec(row)?.[1] ?? '');
-    if (Number.isFinite(lineNumber)) {
-      firstLine = firstLine === undefined ? lineNumber : Math.min(firstLine, lineNumber);
-      lastLine = lastLine === undefined ? lineNumber : Math.max(lastLine, lineNumber);
-    }
-    return `${row.slice(0, READ_MAX_LINE_CHARS - 1)}…`;
-  });
-  if (firstLine === undefined) {
-    return { text, truncated: false };
-  }
-  return {
-    text: `${capped.join('\n')}\n[Some lines truncated to ${READ_MAX_LINE_CHARS} chars]`,
-    truncated: true,
-    firstLine,
-    lastLine,
   };
 }
 

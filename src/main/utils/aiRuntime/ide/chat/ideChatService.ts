@@ -10135,7 +10135,7 @@ export async function buildIdeToolSet(
           // info 行尾约定保留：CRLF 文件的纯 LF 新内容写回前恢复 CRLF（BOM 由写编码承载）
           const writeConvention = previousMeta
             ? detectWriteConvention(previousContent, previousMeta.encoding)
-            : { crlf: false, bom: false };
+            : { crlf: false, bom: false, encoding: 'utf8' };
           const writeContent = applyWriteConvention(input.content, writeConvention);
           const writeConventionNote = previousMeta
             ? buildWriteConventionNote(writeConvention)

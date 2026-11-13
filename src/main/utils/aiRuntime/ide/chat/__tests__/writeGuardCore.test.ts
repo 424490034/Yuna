@@ -36,28 +36,6 @@ describe('guardWriteProjection（K1 截断投影守卫）', () => {
   });
 });
 
-describe('guardWriteProjection 列宽截断投影', () => {
-  const columnEcho = 'const longLine = "…";\n[Some lines truncated to 512 chars]';
-  const combinedEcho = 'line1\n\n[Showing lines 1-3 of 900. … Some lines truncated to 512 chars]';
-
-  it('列宽标记结尾时即使内容不短于现文件也拒绝', () => {
-    // info 列宽截断行以 `…` 替代尾部，长度不能证明投影完整，必须无条件拒绝
-    const result = guardWriteProjection(columnEcho, 10);
-    expect(result.blocked).toBe(true);
-    expect(result.reason).toContain('column-cap');
-    expect(result.reason).toContain('Re-read');
-  });
-
-  it('组合通知中的列宽条款同样视为列宽投影', () => {
-    expect(guardWriteProjection(combinedEcho, 5).blocked).toBe(true);
-  });
-
-  it('新建文件与普通内容仍放行', () => {
-    expect(guardWriteProjection(columnEcho, 0).blocked).toBe(false);
-    expect(guardWriteProjection('plain content', 10_000).blocked).toBe(false);
-  });
-});
-
 describe('guardWriteProjection 读截断通知形态', () => {
   it.each([
     'x\n[Showing lines 1-40 of 900]',
@@ -68,7 +46,7 @@ describe('guardWriteProjection 读截断通知形态', () => {
     expect(guardWriteProjection(content, 50_000).blocked).toBe(true);
   });
 
-  it('非列宽截断通知在内容不短于现文件时放行', () => {
+  it('截断通知在内容不短于现文件时放行', () => {
     expect(guardWriteProjection('x\n[Showing lines 1-40 of 900]', 10).blocked).toBe(false);
   });
 });

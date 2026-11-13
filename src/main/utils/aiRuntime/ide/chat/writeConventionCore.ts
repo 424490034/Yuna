@@ -13,6 +13,20 @@ export interface WriteConvention {
   crlf: boolean;
   /** 是否带 BOM（编码为 BOM 变体） */
   bom: boolean;
+  /** 实际解码编码（BOM 回执文案据此生成） */
+  encoding: string;
+}
+
+/** BOM 编码的可读名称（未知编码回退为大写编码名 + BOM） */
+const BOM_ENCODING_LABELS: Record<string, string> = {
+  'utf8-bom': 'UTF-8 BOM',
+  'utf16le-bom': 'UTF-16LE BOM',
+  'utf16be-bom': 'UTF-16BE BOM',
+};
+
+/** 取 BOM 回执文案（按实际编码） */
+function bomEncodingLabel(encoding: string): string {
+  return BOM_ENCODING_LABELS[encoding.toLowerCase()] ?? `${encoding.toUpperCase()} BOM`;
 }
 
 /** 判定文本首个换行是否为 CRLF */
@@ -35,6 +49,7 @@ export function detectWriteConvention(previousText: string, encoding: string): W
   return {
     crlf: hasCrlfLineEnding(previousText),
     bom: isBomEncoding(encoding),
+    encoding,
   };
 }
 
@@ -64,7 +79,7 @@ export function buildWriteConventionNote(convention: WriteConvention): string | 
     kept.push('CRLF line endings');
   }
   if (convention.bom) {
-    kept.push('UTF-8 BOM');
+    kept.push(bomEncodingLabel(convention.encoding));
   }
   return kept.length === 0 ? undefined : `Note: kept the replaced file's ${kept.join(' and ')}.`;
 }
