@@ -834,6 +834,10 @@ import {
   type PromptCacheWarmingPhase,
 } from './cacheWarmerCore';
 import { reviewSummaryDraft } from './summaryQualityCore';
+// info 摘要完成度守卫：长度上限截断（finishReason=length）的摘要/交接产物一律不可用
+import { resolveSummaryText } from './summaryCompletenessCore';
+// info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径
+import { evaluateThresholdCompactionGate } from './thresholdCompactionGateCore';
 // info 压缩守卫纯核：载荷拒绝区分（阻断无效自动续跑）+ 不完整输出恢复次数预算
 import {
   allowIncompleteRecovery,
@@ -852,7 +856,6 @@ import {
 import {
   buildHandoffSideRequest,
   extractHandoffText,
-  hasHandoffContent,
   type HandoffContentBlock,
 } from './handoffPipelineCore';
 // info 小模型输入预处理（剥 ANSI/配对 XML 标签/围栏代码 + 头 2/3 尾 1/3 截断）
@@ -2332,6 +2335,50 @@ function rememberThreadPromptTokens(threadId: string, tokens: number): void {
   }
 }
 
+/**
+ * 每线程最近一次阈值压缩后的残余 token 估算（上轮未降抑制输入）：
+ * 压缩完成时写入，下一次阈值判定前读取；无记录表示尚未压缩或尚未记录。
+ */
+const lastCompactionTokensAfterByThread = new Map<string, number>();
+
+/** lastCompactionTokensAfterByThread 容量上限（FIFO 淘汰最早条目，防线程泄漏增长） */
+const COMPACTION_TOKENS_BY_THREAD_MAX = 1000;
+
+/** 固定上下文死路告警去重集合（每线程每次死路仅提示一次，恢复后清除） */
+const fixedContextDeadEndNotifiedThreads = new Set<string>();
+
+/** 记录线程最近一次压缩后的残余 token（超容量 FIFO 淘汰） */
+function rememberCompactionTokensAfter(threadId: string, tokens: number): void {
+  lastCompactionTokensAfterByThread.delete(threadId);
+  lastCompactionTokensAfterByThread.set(threadId, tokens);
+  while (lastCompactionTokensAfterByThread.size > COMPACTION_TOKENS_BY_THREAD_MAX) {
+    const oldest = lastCompactionTokensAfterByThread.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    lastCompactionTokensAfterByThread.delete(oldest.value);
+  }
+}
+
+/** 读取线程最近一次压缩后的残余 token（无记录返回 undefined） */
+function readCompactionTokensAfter(threadId: string): number | undefined {
+  return lastCompactionTokensAfterByThread.get(threadId);
+}
+
+/** 固定上下文死路首次告警判定（true=本次需要提示并登记去重） */
+function claimFixedContextDeadEndNotice(threadId: string): boolean {
+  if (fixedContextDeadEndNotifiedThreads.has(threadId)) {
+    return false;
+  }
+  fixedContextDeadEndNotifiedThreads.add(threadId);
+  return true;
+}
+
+/** 固定上下文回到恢复带内后清除告警去重登记（下次死路重新提示一次） */
+function clearFixedContextDeadEndNotice(threadId: string): void {
+  fixedContextDeadEndNotifiedThreads.delete(threadId);
+}
+
 // info 会话钉账户持久化存储（threadId→钉住账户落盘；重启后钉住回灌，缓存亲和跨重启保持）
 const ideCredentialPinStore = createPersistedCredentialPinStore();
 
@@ -2579,13 +2626,19 @@ async function generateHistorySummary(
       type: part.type,
       ...(part.type === 'text' ? { text: part.text } : {}),
     }));
-    const text = extractHandoffText(handoffBlocks).trim();
-    if (text && hasHandoffContent(text)) {
+    // info 完成度守卫：长度上限截断的半截摘要不可用，按失败处理并回落摘录兜底
+    const summaryOutcome = resolveSummaryText({
+      finishReason: res.finishReason,
+      text: extractHandoffText(handoffBlocks),
+      label: '历史摘要',
+    });
+    if (summaryOutcome.ok) {
       // info 成功清零熔断计数
       historySummaryConsecutiveFailures = 0;
       historySummaryLastTripAt = 0;
-      return { text, isFallback: false };
+      return { text: summaryOutcome.text, isFallback: false };
     }
+    aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
     historySummaryConsecutiveFailures += 1;
     if (
       historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT
@@ -2660,8 +2713,17 @@ async function extendHistorySummary(
         }),
       { signal },
     );
-    const text = res.text.trim();
-    return text || null;
+    // info 完成度守卫：截断或空产物不推进合并，保留旧摘要与增量原文等待下轮重试
+    const summaryOutcome = resolveSummaryText({
+      finishReason: res.finishReason,
+      text: res.text,
+      label: '增量摘要合并',
+    });
+    if (!summaryOutcome.ok) {
+      aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
+      return null;
+    }
+    return summaryOutcome.text;
   } catch (err) {
     aiLogger.warn(
       `[ide-agent] 增量摘要合并失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -19161,23 +19223,27 @@ export async function runIdeChatTurn(
     aiLogger.debug(`[ide-agent] 顶层工具: ${turnToolNames.join(',')}`);
     // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准，0=本轮无记录）
     let lastCompactionAtMs = 0;
+    // info 阈值压缩预闸阻断标记：固定上下文死路时轮末阻断自动续跑，本轮仍正常发送
+    let compactionAutoContinueHold = false;
     // info 发送前压缩阈值：设置域覆盖命中当前模型时与轮内 step 同源，未命中保持 undefined（零漂移）
     const contextBuildStage = latency?.stage('turn.contextBuild', {
       historyBefore: history.length,
     });
     const tokenizePrefixStage = latency?.stage('turn.tokenize', { where: 'prefix' });
+    // info 固定上下文 token（system prompt + 工具定义）：阈值解析与压缩预闸共用同一估算
+    const fixedContextTokensForCompaction =
+      estimateHistoryTokens([{ role: 'system', content: cacheSystemText }], tokenContext) +
+      estimateHistoryTokens(
+        [{ role: 'system', content: JSON.stringify(sendTools ?? {}) }],
+        tokenContext,
+      );
     const preSendThreshold = resolveModelCompactionThreshold(
       contextWindowTokens,
       maxOutputTokens,
       {
         config: resolveCompactionModelThresholdsRaw(),
         model: { provider: resolution.config.vendorId, id: resolution.config.modelId },
-        immutablePrefixTokens:
-          estimateHistoryTokens([{ role: 'system', content: cacheSystemText }], tokenContext) +
-          estimateHistoryTokens(
-            [{ role: 'system', content: JSON.stringify(sendTools ?? {}) }],
-            tokenContext,
-          ),
+        immutablePrefixTokens: fixedContextTokensForCompaction,
       },
     );
     tokenizePrefixStage?.end();
@@ -19186,7 +19252,55 @@ export async function runIdeChatTurn(
       preSendThreshold.source === 'config'
         ? preSendThreshold.thresholdTokens
         : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
-    const compacted = await compactHistoryForModelSend(
+    // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
+    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
+    // info 压缩前上下文估算：预闸只在本应触发阈值压缩时生效
+    const preCompactTokens = estimateHistoryTokensAnchored(
+      history,
+      nonMessagePrefixTokensForMeter,
+      tokenContext,
+    );
+    // info 阈值压缩统一预闸：固定上下文超恢复带 → 跳过压缩并阻断自动续跑；
+    // info 上轮压缩残余仍不低于阈值 → 仅跳过本轮，避免每轮重复摘要调用
+    // info 上轮压缩残余（无记录时不参与上轮未降判定）
+    const lastCompactionTokensAfter = threadId
+      ? readCompactionTokensAfter(threadId)
+      : undefined;
+    // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩
+    const thresholdCompactionGate = evaluateThresholdCompactionGate({
+      fixedContextTokens: fixedContextTokensForCompaction,
+      thresholdTokens: effectiveThresholdTokens,
+      currentContextTokens: preCompactTokens,
+      ...(lastCompactionTokensAfter !== undefined ? { lastCompactionTokensAfter } : {}),
+    });
+    // info 是否跳过本轮阈值压缩
+    const skipThresholdCompaction = thresholdCompactionGate.action === 'skip';
+    if (skipThresholdCompaction) {
+      if (thresholdCompactionGate.reason === 'fixed-context-dead-end') {
+        compactionAutoContinueHold = true;
+        aiLogger.warn(
+          `[ide-agent] 阈值压缩预闸命中（固定上下文死路）: threadId=${threadId}, prefix=${fixedContextTokensForCompaction}, threshold=${effectiveThresholdTokens}, band=${thresholdCompactionGate.recoveryBandTokens}，跳过本轮压缩并阻断自动续跑`,
+        );
+      } else {
+        aiLogger.warn(
+          `[ide-agent] 阈值压缩预闸命中（上轮未降）: threadId=${threadId}, lastAfter=${lastCompactionTokensAfter}, threshold=${effectiveThresholdTokens}，跳过本轮压缩`,
+        );
+      }
+    } else if (threadId) {
+      // info 恢复带内恢复正常：清除死路告警去重，下次越带重新提示一次
+      clearFixedContextDeadEndNotice(threadId);
+    }
+    const compacted: Awaited<ReturnType<typeof compactHistoryForModelSend>> =
+      skipThresholdCompaction
+        ? {
+            items: history,
+            level: 'none',
+            nonMessagePrefixTokens: fixedContextTokensForCompaction,
+            ...(thresholdCompactionGate.reason === 'fixed-context-dead-end'
+              ? { incompressible: true }
+              : {}),
+          }
+        : await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
       // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
@@ -19263,9 +19377,7 @@ export async function runIdeChatTurn(
         ...(workspaceRoot ? { workspaceRoot } : {}),
       });
     }
-    // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
     const tokenizeHistoryStage = latency?.stage('turn.tokenize', { where: 'history' });
-    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
     const meterUsedTokens = estimateHistoryTokensAnchored(
       compacted.items,
@@ -19283,11 +19395,7 @@ export async function runIdeChatTurn(
       // info usedTokens 与触发判定同刻度：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，
       // info 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
       usedTokens: meterUsedTokens,
-      preCompactTokens: estimateHistoryTokensAnchored(
-        history,
-        nonMessagePrefixTokensForMeter,
-        tokenContext,
-      ),
+      preCompactTokens,
       thresholdTokens: effectiveThresholdTokens,
       windowTokens: contextWindowTokens,
       level: compacted.level,
@@ -19295,6 +19403,10 @@ export async function runIdeChatTurn(
     if (compacted.level !== 'none') {
       // info 记录压缩完成时刻：供轮内触发链的小窗冷却护栏判定
       lastCompactionAtMs = Date.now();
+      // info 记录压缩后残余：下一轮阈值压缩据此判定上轮是否已降下来
+      if (threadId) {
+        rememberCompactionTokensAfter(threadId, meterUsedTokens);
+      }
       aiLogger.info(
         `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${effectiveThresholdTokens} tokens`,
       );
@@ -19302,15 +19414,21 @@ export async function runIdeChatTurn(
     // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
     // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
     if (compacted.incompressible) {
-      aiLogger.warn(
-        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${effectiveThresholdTokens}（system prompt/工具定义主导），跳过自动压缩`,
-      );
-      pushIdeChatEvent(yunaWinId, {
-        type: 'context_budget_exceeded',
-        threadId,
-        modelId: modelId ?? '',
-        kind: 'incompressible-prefix',
-      });
+      // info 告警去重：同一线程连续死路只提示一次，固定上下文回到恢复带后再重新武装
+      const shouldNotifyDeadEnd = threadId
+        ? claimFixedContextDeadEndNotice(threadId)
+        : true;
+      if (shouldNotifyDeadEnd) {
+        aiLogger.warn(
+          `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${effectiveThresholdTokens}（system prompt/工具定义主导），跳过自动压缩`,
+        );
+        pushIdeChatEvent(yunaWinId, {
+          type: 'context_budget_exceeded',
+          threadId,
+          modelId: modelId ?? '',
+          kind: 'incompressible-prefix',
+        });
+      }
     }
     contextBuildStage?.end({
       level: compacted.level,
@@ -19815,6 +19933,8 @@ export async function runIdeChatTurn(
     let midTurnSummarized = false;
     // info 轮内压缩无进展熔断：压缩收益不足时阻止本轮后续 step 重复调用摘要模型
     let midTurnSummaryNoProgress = false;
+    // info 轮内阈值压缩预闸日志去重（每轮最多提示一次）
+    let midTurnCompactionGateLogged = false;
     // info 本步请求 token 估算（prepareStep 写入，onStepFinish 读取做 usage 校准）
     let lastStepPromptEstimate = 0;
     // info 最近完成的 usage 回执（onStepFinish 写入、下一 prepareStep 读；step 1 前无锚回退纯估算）
@@ -20200,11 +20320,51 @@ export async function runIdeChatTurn(
         );
         // info 记录本步请求估算，供 onStepFinish 与 provider usage 回流校准
         lastStepPromptEstimate = stepUsedTokens;
+        // info 轮内阈值压缩统一预闸：固定上下文超恢复带或上轮未降时跳过本轮阈值压缩
+        // info 上轮压缩残余（无记录时不参与上轮未降判定）
+        const lastMidTurnCompactionTokensAfter = readCompactionTokensAfter(threadId);
+        // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩
+        const midTurnCompactionGate = evaluateThresholdCompactionGate({
+          fixedContextTokens: immutablePrefixTokens,
+          thresholdTokens: stepTokenLimit,
+          currentContextTokens: immutablePrefixTokens + stepUsedTokens,
+          ...(lastMidTurnCompactionTokensAfter !== undefined
+            ? { lastCompactionTokensAfter: lastMidTurnCompactionTokensAfter }
+            : {}),
+        });
+        // info 本轮轮内摘要压缩是否放行
+        const midTurnSummaryAllowed = midTurnCompactionGate.action === 'allow';
+        if (!midTurnSummaryAllowed) {
+          if (!midTurnCompactionGateLogged) {
+            midTurnCompactionGateLogged = true;
+            if (midTurnCompactionGate.reason === 'fixed-context-dead-end') {
+              compactionAutoContinueHold = true;
+              if (claimFixedContextDeadEndNotice(threadId)) {
+                aiLogger.warn(
+                  `[ide-agent] 轮内阈值压缩预闸命中（固定上下文死路）: threadId=${threadId}, prefix=${immutablePrefixTokens}, threshold=${stepTokenLimit}, band=${midTurnCompactionGate.recoveryBandTokens}，跳过并阻断自动续跑`,
+                );
+                pushIdeChatEvent(yunaWinId, {
+                  type: 'context_budget_exceeded',
+                  threadId,
+                  modelId: modelId ?? '',
+                  kind: 'incompressible-prefix',
+                });
+              }
+            } else {
+              aiLogger.warn(
+                `[ide-agent] 轮内阈值压缩预闸命中（上轮未降）: threadId=${threadId}, lastAfter=${lastMidTurnCompactionTokensAfter}, threshold=${stepTokenLimit}，跳过本轮压缩`,
+              );
+            }
+          }
+        } else {
+          clearFixedContextDeadEndNotice(threadId);
+        }
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
         // info 每轮只做一次（避免反复摘要同一段）；选段只在 user/assistant 边界切分，工具组随前缀整段摘要
         const midTurnCompactionSystem = renderCompactionSystemText(cacheSystem);
         // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
         if (
+          midTurnSummaryAllowed &&
           !midTurnSummarized &&
           !midTurnSummaryNoProgress &&
           resolveCompactBand(stepUsedTokens, stepTokenLimit, lastStepUsageReceipt?.inputTokens) ===
@@ -20326,6 +20486,8 @@ export async function runIdeChatTurn(
                 context: tokenContext,
               });
               lastStepPromptEstimate = stepUsedTokens;
+              // info 记录压缩后残余（含固定上下文）：下一轮阈值压缩据此判定上轮是否已降下来
+              rememberCompactionTokensAfter(threadId, immutablePrefixTokens + stepUsedTokens);
               // info 收益门槛：压缩后至少释放 5%（且不少于 1 token）才算有效，
               // info 否则本轮不再重复摘要，避免同一份历史反复触发 LLM 压缩
               const gainedTokens = tokensBeforeCompaction - stepUsedTokens;
@@ -20349,15 +20511,17 @@ export async function runIdeChatTurn(
           stepTokenLimit,
           immutablePrefixTokens,
         );
-        const stepTrigger = midTurnCompactionViable
-          ? resolveCompactTrigger({
-              usedTokens: stepUsedTokens,
-              thresholdTokens: stepTokenLimit,
-              midTurnEnabled: true,
-              now: Date.now(),
-              lastActiveAt: turnStartedAt,
-            })
-          : 'none';
+        // info 预闸命中时不再进入激进裁剪档位，仅保留每步轻量预算裁剪
+        const stepTrigger =
+          midTurnCompactionViable && midTurnSummaryAllowed
+            ? resolveCompactTrigger({
+                usedTokens: stepUsedTokens,
+                thresholdTokens: stepTokenLimit,
+                midTurnEnabled: true,
+                now: Date.now(),
+                lastActiveAt: turnStartedAt,
+              })
+            : 'none';
         // info 策略钩子 A5 + compaction_evaluated 观测：阈值判定产出后派发，
         // info 订阅者可否决/强制压缩裁剪；无订阅者与机制层判定逐位一致
         // info 接线 W1/W2 结论：窗口档位快照 + 小窗冷却护栏（压缩刚完成的冷却期内抑制重复触发）
@@ -22817,8 +22981,8 @@ export async function runIdeChatTurn(
       assistantText: turnBuilder.flattenText(),
       // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
-      // info 轮内死路停驻标记：死路状态下不再自动续跑（由调用方阻断）
-      midTurnDeadEnd,
+      // info 轮内死路停驻标记：死路状态或阈值压缩预闸阻断时不再自动续跑（由调用方阻断）
+      midTurnDeadEnd: midTurnDeadEnd || compactionAutoContinueHold,
     };
     onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 
