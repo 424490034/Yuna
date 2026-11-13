@@ -55,7 +55,7 @@ describe('buildWallpaperFeatureEnvelope', () => {
 });
 
 describe('createWallpaperEnvelopeShell', () => {
-  it.each(['chat:send', 'queue:enqueue', 'chat:editResend'])(
+  it.each(['chat:send', 'queue:enqueue', 'chat:editResend', 'chat:continue'])(
     '%s 注入壁纸信封并覆盖调用方同名字段',
     async (channel) => {
       const baseShell = createBaseShell();

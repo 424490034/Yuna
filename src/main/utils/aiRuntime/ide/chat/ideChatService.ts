@@ -15177,6 +15177,10 @@ function buildContinuationNudgeSection(options: {
       'runtime.continuation.todo',
       '待办清单中仍有未完成项。请继续推进直至完成，完成后按需更新待办状态。',
     ),
+    manualContinue: catalogPromptText(
+      'runtime.continuation.manualContinue',
+      '用户要求继续上一轮未完成的工作。请接着已有产出继续推进，不要复述或重做已完成部分；若任务已完成请直接给出最终结论。',
+    ),
   };
   return buildContinuationNudge({
     reason: options.continuationReason ?? 'empty-stop',

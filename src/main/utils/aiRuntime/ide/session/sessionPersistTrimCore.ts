@@ -20,6 +20,8 @@ import {
 } from '../chat/blobRegistryCore';
 import { BlobTtlService } from '../chat/blobTtlCore';
 import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../chat/structuredAssistantCore';
+// info 属性读取容错：抛错 getter 降级为纯 JSON 投影，避免整会话停写
+import { sanitizeSessionEntry } from './sessionEntrySerializeCore';
 
 /** 超长字符串裁剪上限（字符数；落库行体积护栏） */
 export const MAX_PERSIST_CHARS = 500_000;
@@ -57,6 +59,17 @@ function trimNode(value: unknown, key: string | undefined, ctx: TrimContext): un
 	if (value === null || typeof value !== 'object') {
 		return trimString(value, key, ctx);
 	}
+	try {
+		return trimObjectNode(value, key, ctx);
+	} catch {
+		// info 属性读取抛错（抛错 getter 等）：降级纯 JSON 投影后继续裁剪，不中断整会话落盘
+		const safe = sanitizeSessionEntry(value);
+		return safe === undefined ? undefined : trimNode(safe, key, ctx);
+	}
+}
+
+/** 对象节点处理（正常路径；异常由 trimNode 统一降级） */
+function trimObjectNode(value: object, key: string | undefined, ctx: TrimContext): unknown {
 	// info 签名/密文块整体保留：截断会破坏 provider 回放校验（签名失配 400 / 密文不可解）
 	if (isSignedBlock(value)) {
 		return value;
@@ -254,20 +267,27 @@ export function prepareEntriesForPersistence<T>(
 		if (!entry || typeof entry !== 'object') {
 			return entry;
 		}
-		let entryChanged = false;
-		const result: Record<string, unknown> = {};
-		for (const [childKey, childValue] of Object.entries(entry as Record<string, unknown>)) {
-			const newChild = trimNode(childValue, childKey, ctx);
-			if (newChild !== childValue) {
-				entryChanged = true;
+		try {
+			let entryChanged = false;
+			const result: Record<string, unknown> = {};
+			for (const [childKey, childValue] of Object.entries(entry as Record<string, unknown>)) {
+				const newChild = trimNode(childValue, childKey, ctx);
+				if (newChild !== childValue) {
+					entryChanged = true;
+				}
+				result[childKey] = newChild;
 			}
-			result[childKey] = newChild;
-		}
-		if (entryChanged) {
+			if (entryChanged) {
+				changed = true;
+				return result as unknown as T;
+			}
+			return entry;
+		} catch {
+			// info 顶层属性读取抛错：该条降级纯 JSON 投影后继续裁剪，同批其余 entry 不受影响
+			const safe = sanitizeSessionEntry(entry);
 			changed = true;
-			return result as unknown as T;
+			return (safe === undefined ? entry : trimNode(safe, undefined, ctx)) as T;
 		}
-		return entry;
 	});
 	return changed ? next : (entries as T[]);
 }

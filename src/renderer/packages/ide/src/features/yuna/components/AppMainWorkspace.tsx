@@ -1557,7 +1557,7 @@ function AppMainWorkspaceInner() {
     setPlanQuestionRequestId(null);
   }, [setPlanQuestion, setPlanQuestionRequestId]);
 
-  const { sendMessage, abortActiveStream } = useStreamingChatControls({
+  const { sendMessage, abortActiveStream, continueTurn } = useStreamingChatControls({
     shell,
     currentId,
     setCurrentId,
@@ -7561,6 +7561,11 @@ function AppMainWorkspaceInner() {
     [refreshThreads, onSelectThread]
   );
 
+  /** 继续执行：不追加用户消息，让模型接着最近一轮产出继续（未回答 prompt 原样续跑） */
+  const onContinueTurn = useCallback(() => {
+    void continueTurn();
+  }, [continueTurn]);
+
   /** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用内联重发覆盖语义） */
   const onRetryTurn = useCallback(
     (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
@@ -7899,6 +7904,7 @@ function AppMainWorkspaceInner() {
     onStartInlineResend,
     onRetryFailedAssistant,
     onRetryTurn,
+    onContinueTurn,
     onReloadThreadMessages: loadMessages,
     onOpenThread: onOpenForkedThread,
     shell,

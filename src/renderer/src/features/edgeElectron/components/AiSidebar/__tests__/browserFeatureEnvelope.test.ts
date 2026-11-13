@@ -105,6 +105,7 @@ describe('browserFeatureEnvelope', () => {
       featureContext: { mode: 'resident' },
     });
     await envelopeShell.invoke('threads:listLight', { featureType: 'terminal' });
+    await envelopeShell.invoke('chat:continue', { threadId: 't1', streamNonce: 5 });
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'chat:send', {
       threadId: 't1',
@@ -113,6 +114,18 @@ describe('browserFeatureEnvelope', () => {
     });
     // info 非信封通道原样透传
     expect(invoke).toHaveBeenNthCalledWith(2, 'threads:listLight', { featureType: 'terminal' });
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      'chat:continue',
+      expect.objectContaining({
+        threadId: 't1',
+        streamNonce: 5,
+        featureType: 'browser',
+        featureContext: expect.objectContaining({
+          browserTab: expect.objectContaining({ url: 'https://example.com/a' }),
+        }),
+      }),
+    );
   });
 
   it('无标签时信封壳清除调用方残留的 featureContext', async () => {

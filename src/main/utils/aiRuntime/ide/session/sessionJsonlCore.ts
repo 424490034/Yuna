@@ -8,6 +8,8 @@ import {
 } from './sessionWriteGuardCore';
 // info 落库前置处理（WS-AB AB5）：超长裁剪 + 签名块保留 + 图片载荷 blob 外置（门控缺省关闭）
 import { prepareEntriesForPersistence } from './sessionPersistTrimCore';
+// info 落盘序列化容错：抛错 getter 降级投影，单条失败不阻断同批其余 entry
+import { stringifySessionEntry } from './sessionEntrySerializeCore';
 
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
@@ -106,7 +108,14 @@ export async function writeSessionFile(
   entries: readonly object[],
 ): Promise<void> {
   const prepared = prepareEntriesForPersistence(entries, { sessionFile: file });
-  const lines = [encodeHeaderLine(meta), ...prepared.map((entry) => `${JSON.stringify(entry)}\n`)];
+  const lines = [encodeHeaderLine(meta)];
+  for (const entry of prepared) {
+    const line = stringifySessionEntry(entry);
+    // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
+    if (line !== null) {
+      lines.push(`${line}\n`);
+    }
+  }
   await fs.writeFile(file, lines.join(''), 'utf-8');
 }
 
@@ -249,7 +258,15 @@ async function appendEntriesUnlocked(
     }
     handle = await fs.open(file, 'a');
     before = (await handle.stat()).size;
-    const text = entries.length > 0 ? `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n` : '';
+    // info 逐条容错序列化：单条抛错仅跳过该条，避免整批写入失败导致会话停写
+    const lines: string[] = [];
+    for (const entry of entries) {
+      const line = stringifySessionEntry(entry);
+      if (line !== null) {
+        lines.push(line);
+      }
+    }
+    const text = lines.length > 0 ? `${lines.join('\n')}\n` : '';
     if (text.length > 0) {
       await handle.write(text, undefined, 'utf-8');
     }

@@ -91,6 +91,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:steer',
   'chat:pendingInteractions',
   'chat:editResend',
+  'chat:continue',
   // info 用量统计通道：设置面板与桌宠费用 pill 同走 IdeChatRpc，未注册会落 mock 兜底拿不到真实数据
   'usageStats:get',
   'usageStats:range',
@@ -1822,6 +1823,18 @@ const invokeHandler = async (
       const payload = (args[0] ?? {}) as { threadId?: string; text?: unknown };
       appendMockChatMessage(String(payload.threadId ?? ''), payload.text);
       return { ok: true };
+    }
+    case channel === 'chat:continue': {
+      // info 载荷为对象形状 { threadId, streamNonce }：mock 直接回一条继续结果并收尾
+      const payload = (args[0] ?? {}) as { threadId?: string; streamNonce?: number };
+      const reply = '[Mock] 继续执行';
+      emitChatEvent({
+        threadId: String(payload.threadId ?? ''),
+        type: 'done',
+        text: reply,
+        streamNonce: payload.streamNonce,
+      });
+      return { ok: true, resumed: true };
     }
     case channel === 'chat:abort':
       return { ok: true };
