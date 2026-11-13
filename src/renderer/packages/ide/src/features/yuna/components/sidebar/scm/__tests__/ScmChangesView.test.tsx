@@ -197,6 +197,33 @@ describe('ScmChangesView 提交输入与动作行', () => {
 		expect(onYes).toHaveBeenCalledTimes(1);
 		root.remove();
 	});
+	it('无暂存变更提示按钮按 是/始终/从不/取消 排列', async () => {
+		const root = document.createElement('div');
+		root.id = 'root';
+		document.body.appendChild(root);
+		renderView(
+			makeProps({
+				primary: {
+					...makeProps().primary,
+					smartCommitPrompt: {
+						open: true,
+						busy: false,
+						onYes: jest.fn(),
+						onAlways: jest.fn(),
+						onNever: jest.fn(),
+						onCancel: jest.fn(),
+					},
+				},
+			}),
+		);
+
+		const dialog = await screen.findByRole('dialog');
+		const footerButtons = Array.from(dialog.querySelectorAll('.ant-modal-footer button')).map(
+			(button) => button.textContent,
+		);
+		expect(footerButtons).toEqual(['是', '始终', '从不', '取消']);
+		root.remove();
+	});
 	it('运行中主按钮调用取消回调', () => {
 		const onCancel = jest.fn();
 		const props = makeProps({

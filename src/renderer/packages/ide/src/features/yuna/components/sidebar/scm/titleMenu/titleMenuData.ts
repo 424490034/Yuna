@@ -1,0 +1,140 @@
+/**
+ * SCM 标题动作菜单数据：按选择器种类加载本地分支、远端分支、标签、远程与工作树。
+ */
+
+import type { TFunction } from '../../../../i18n';
+import type {
+	ScmBranchListRaw,
+	ScmRemoteBranchListRaw,
+	ScmRemoteListRaw,
+	ScmTagListRaw,
+	ScmTitlePickerKind,
+	ScmTitlePickerOption,
+	ScmWorktreeListRaw,
+} from './titleMenuTypes';
+import { encodeRemoteTagTarget } from './titleMenuUtils';
+
+/** shell 调用入口（仅依赖 invoke，便于测试注入） */
+export interface ScmTitleShell {
+	/** 调用主进程通道 */
+	invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+}
+
+/** 选择器标题映射 */
+const PICKER_TITLE_KEYS: Record<ScmTitlePickerKind, string> = {
+	merge: 'scm.action.mergeBranch',
+	rebase: 'scm.action.rebaseBranch',
+	checkout: 'scm.action.checkoutBranch',
+	deleteBranch: 'scm.deleteBranch',
+	rename: 'scm.renameBranch',
+	deleteRemoteBranch: 'scm.action.deleteRemoteBranch',
+	deleteTag: 'scm.deleteTag',
+	deleteRemoteTag: 'scm.deleteRemoteTag',
+	openWorktree: 'scm.openWorktree',
+	deleteWorktree: 'scm.deleteWorktree',
+	removeRemote: 'scm.removeRemote',
+};
+
+/** 读取本地分支（成功返回列表，失败返回空列表） */
+async function readLocalBranches(shell: ScmTitleShell, rootKey: string): Promise<Array<{ name: string; current: boolean }>> {
+	const raw = (await shell.invoke('git:listBranchesDetailed', rootKey)) as ScmBranchListRaw | null;
+	return (raw?.branches ?? [])
+		.filter((row) => Boolean(row.name))
+		.map((row) => ({ name: row.name ?? '', current: row.current === true }));
+}
+
+/** 读取远端分支（成功返回完整引用名） */
+async function readRemoteBranches(shell: ScmTitleShell, rootKey: string): Promise<Array<{ ref: string; remote: string }>> {
+	const raw = (await shell.invoke('git:listRemoteBranches', rootKey)) as ScmRemoteBranchListRaw | null;
+	return (raw?.branches ?? [])
+		.filter((row) => Boolean(row.name) && String(row.name).includes('/') && !row.name?.includes('->'))
+		.map((row) => ({ ref: row.name ?? '', remote: row.remote ?? (row.name ?? '').split('/')[0] ?? '' }));
+}
+
+/** 读取标签名列表 */
+async function readTags(shell: ScmTitleShell, rootKey: string): Promise<string[]> {
+	const raw = (await shell.invoke('git:listTags', rootKey)) as ScmTagListRaw | null;
+	return (raw?.tags ?? []).map((row) => row.name ?? '').filter(Boolean);
+}
+
+/** 读取远程名列表 */
+async function readRemotes(shell: ScmTitleShell, rootKey: string): Promise<string[]> {
+	const raw = (await shell.invoke('git:listRemotes', rootKey)) as ScmRemoteListRaw | null;
+	return (raw?.remotes ?? []).map((row) => row.name ?? '').filter(Boolean);
+}
+
+/** 读取工作树列表 */
+async function readWorktrees(shell: ScmTitleShell, rootKey: string): Promise<Array<{ path: string; branch: string }>> {
+	const raw = (await shell.invoke('git:worktreeList', rootKey)) as ScmWorktreeListRaw | null;
+	return (raw?.worktrees ?? [])
+		.filter((row) => Boolean(row.path))
+		.map((row) => ({ path: row.path ?? '', branch: row.branch ?? row.head ?? '' }));
+}
+
+/** 本地分支选项（可排除当前分支） */
+function localOptions(rows: Array<{ name: string; current: boolean }>, excludeCurrent: boolean): ScmTitlePickerOption[] {
+	return rows
+		.filter((row) => !excludeCurrent || !row.current)
+		.map((row) => ({ value: row.name, label: row.name, description: row.current ? 'HEAD' : undefined }));
+}
+
+/** 远端分支选项 */
+function remoteOptions(rows: Array<{ ref: string; remote: string }>): ScmTitlePickerOption[] {
+	return rows.map((row) => ({ value: row.ref, label: row.ref, description: row.remote }));
+}
+
+/** 获取选择器弹窗标题 */
+export function getScmTitlePickerTitle(kind: ScmTitlePickerKind, t: TFunction): string {
+	return t(PICKER_TITLE_KEYS[kind]);
+}
+
+/** 按种类加载选择器候选项 */
+export async function loadScmTitlePickerOptions(input: {
+	/** shell 调用入口 */
+	shell: ScmTitleShell;
+	/** 目标仓库根 */
+	rootKey: string;
+	/** 选择器种类 */
+	kind: ScmTitlePickerKind;
+}): Promise<ScmTitlePickerOption[]> {
+	const { shell, rootKey, kind } = input;
+	switch (kind) {
+		case 'merge':
+		case 'rebase':
+			return localOptions(await readLocalBranches(shell, rootKey), true).concat(
+				remoteOptions(await readRemoteBranches(shell, rootKey)),
+			);
+		case 'checkout':
+			return localOptions(await readLocalBranches(shell, rootKey), false).concat(
+				remoteOptions(await readRemoteBranches(shell, rootKey)),
+			);
+		case 'rename':
+		case 'deleteBranch':
+			return localOptions(await readLocalBranches(shell, rootKey), true);
+		case 'deleteRemoteBranch':
+			return remoteOptions(await readRemoteBranches(shell, rootKey));
+		case 'deleteTag':
+			return (await readTags(shell, rootKey)).map((name) => ({ value: name, label: name }));
+		case 'deleteRemoteTag': {
+			const [tags, remotes] = await Promise.all([readTags(shell, rootKey), readRemotes(shell, rootKey)]);
+			return remotes.flatMap((remote) =>
+				tags.map((name) => ({
+					value: encodeRemoteTagTarget(remote, name),
+					label: `${remote}/${name}`,
+					description: name,
+				})),
+			);
+		}
+		case 'openWorktree':
+		case 'deleteWorktree':
+			return (await readWorktrees(shell, rootKey)).map((row) => ({
+				value: row.path,
+				label: row.path,
+				description: row.branch,
+			}));
+		case 'removeRemote':
+			return (await readRemotes(shell, rootKey)).map((name) => ({ value: name, label: name }));
+		default:
+			return [];
+	}
+}

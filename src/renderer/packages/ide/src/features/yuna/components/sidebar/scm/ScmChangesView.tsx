@@ -266,10 +266,17 @@ export function ScmChangesView({
 						footer={
 							<Space>
 								<Button
-									disabled={primary.smartCommitPrompt.busy}
-									onClick={primary.smartCommitPrompt.onCancel}
+									type="primary"
+									loading={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onYes}
 								>
-									{t('common.cancel')}
+									{t('common.yes')}
+								</Button>
+								<Button
+									disabled={primary.smartCommitPrompt.busy}
+									onClick={primary.smartCommitPrompt.onAlways}
+								>
+									{t('common.always')}
 								</Button>
 								<Button
 									disabled={primary.smartCommitPrompt.busy}
@@ -279,16 +286,9 @@ export function ScmChangesView({
 								</Button>
 								<Button
 									disabled={primary.smartCommitPrompt.busy}
-									onClick={primary.smartCommitPrompt.onAlways}
+									onClick={primary.smartCommitPrompt.onCancel}
 								>
-									{t('common.always')}
-								</Button>
-								<Button
-									type="primary"
-									loading={primary.smartCommitPrompt.busy}
-									onClick={primary.smartCommitPrompt.onYes}
-								>
-									{t('common.yes')}
+									{t('common.cancel')}
 								</Button>
 							</Space>
 						}

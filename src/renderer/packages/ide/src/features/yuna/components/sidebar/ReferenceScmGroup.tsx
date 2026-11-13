@@ -8,6 +8,7 @@ import { ScmChangesView, type ScmChangesPrimaryState } from './scm/ScmChangesVie
 import type { ReferenceScmGroupProps, ScmRepoGroupHandlers, ScmRepoRowHandlers } from './scm/scmGroupTypes';
 import { buildSections } from './scm/scmGroupUtils';
 import { ScmGroupModals } from './scm/ScmGroupModals';
+import { ScmStashMessageModal } from './scm/ScmStashMessageModal';
 import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
 import { useScmReferenceCommit } from './scm/useScmReferenceCommit';
 import { useScmReferenceBranchList } from './scm/useScmReferenceBranchList';
@@ -69,6 +70,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const isCommitting = useGitOperationRunning(folder.rootKey)('commit');
 	// 本地写操作进行中（回收站丢弃 / 继续与中止操作）
 	const [localBusy, setLocalBusy] = useState(false);
+	// 储藏消息弹窗开关
+	const [stashOpen, setStashOpen] = useState(false);
 	// 本地危险操作确认态
 	const [localDanger, setLocalDanger] = useState<LocalScmDanger | null>(null);
 	// 组件是否仍挂载（异步写操作完成后避免更新已卸载组件）
@@ -240,6 +243,18 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	// 储藏列表状态
 	const stashList = useCallback(() => actions.stashList(folder.rootKey), [actions, folder.rootKey]);
 	const stash = useScmStashList({ list: stashList });
+
+	/** 提交储藏：携带可选消息，等待写操作结束后关闭弹窗 */
+	const submitStash = useCallback(
+		async (message: string) => {
+			await actions.stash(folder.rootKey, message);
+			setStashOpen(false);
+		},
+		[actions, folder.rootKey]
+	);
+
+	/** 关闭储藏消息弹窗（不执行储藏） */
+	const cancelStash = useCallback(() => setStashOpen(false), []);
 	// 标题栏折叠/展开全部仓库（跨组件事件契约）
 	const setAllCollapsed = view.setAllCollapsed;
 	useEffect(() => {
@@ -269,6 +284,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		toggleBranch: branchState.toggle,
 		createBranch: () => undefined,
 		toggleStash: stash.toggle,
+		stash: (): void => undefined,
 		commit: () => commit.requestAction(commit.commitAction),
 		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
 	});
@@ -281,6 +297,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			}
 		},
 		toggleStash: stash.toggle,
+		stash: () => setStashOpen(true),
 		commit: () => commit.requestAction(commit.commitAction),
 		focusChanges: () => view.containerRef.current?.querySelector<HTMLElement>('.ref-scmv-input')?.focus(),
 	};
@@ -303,6 +320,11 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				titleActionRef.current.toggleStash();
 			}
 		};
+		const onStash = (event: Event) => {
+			if (isMine(event)) {
+				titleActionRef.current.stash();
+			}
+		};
 		const onCommit = (event: Event) => {
 			if (isMine(event)) {
 				titleActionRef.current.commit();
@@ -316,12 +338,14 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		window.addEventListener('yuna:scm-open-branch', onOpenBranch);
 		window.addEventListener('yuna:scm-create-branch', onCreateBranch);
 		window.addEventListener('yuna:scm-toggle-stash', onToggleStash);
+		window.addEventListener('yuna:scm-stash', onStash);
 		window.addEventListener('yuna:scm-commit', onCommit);
 		window.addEventListener('yuna:scm-focus-changes', onFocusChanges);
 		return () => {
 			window.removeEventListener('yuna:scm-open-branch', onOpenBranch);
 			window.removeEventListener('yuna:scm-create-branch', onCreateBranch);
 			window.removeEventListener('yuna:scm-toggle-stash', onToggleStash);
+			window.removeEventListener('yuna:scm-stash', onStash);
 			window.removeEventListener('yuna:scm-commit', onCommit);
 			window.removeEventListener('yuna:scm-focus-changes', onFocusChanges);
 		};
@@ -357,7 +381,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			{ key: 'pull', label: t('scm.pull'), disabled: busy, onClick: () => void actions.pull(folder.rootKey) },
 			{ key: 'push', label: t('scm.push'), disabled: busy, onClick: () => void actions.push(folder.rootKey) },
 			{ key: 'fetch', label: t('scm.fetch'), disabled: busy, onClick: () => void actions.fetch(folder.rootKey) },
-			{ key: 'stash', label: t('scm.stash'), disabled: busy, onClick: () => void actions.stash(folder.rootKey) },
+			{ key: 'stash', label: t('scm.stash'), disabled: busy, onClick: () => setStashOpen(true) },
 			{ key: 'stashList', label: `${t('scm.stashList')}${stash.open ? ' ✓' : ''}`, onClick: stash.toggle },
 			{ key: 'undoCommit', label: t('scm.undoCommit'), danger: true, disabled: busy, onClick: () => actions.undoCommit(folder.rootKey, (msg) => commit.setDraft(msg)) }
 		);
@@ -588,6 +612,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					},
 				}}
 			/>
+			<ScmStashMessageModal open={stashOpen} busy={busy || localBusy} onSubmit={submitStash} onCancel={cancelStash} />
 			<ScmDiffTextModal {...compare.modal} />
 		</div>
 	);

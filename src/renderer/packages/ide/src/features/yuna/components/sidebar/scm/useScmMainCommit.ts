@@ -8,7 +8,7 @@ import type { ScmCommitOptions, ScmWriteActions } from '../../../hooks/useScmWri
 import { useScmCommitAction, type ScmCommitAction } from '../../../hooks/useScmCommitAction';
 import { resolveCommitScope } from '../../../utils/scmCommitScope';
 import type { ScmCommitPrimaryAction, ScmOperationState } from './types';
-import { buildAutoMessage, scmCommitActionLabel } from './scmGroupUtils';
+import { scmCommitActionLabel } from './scmGroupUtils';
 import { useScmCommitComposer } from './useScmCommitComposer';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -61,11 +61,6 @@ export function useScmMainCommit(params: ScmMainCommitParams): ScmMainCommitStat
 		() => resolveCommitScope({ staged, unstaged, untracked, conflicts, amend: false }),
 		[staged, unstaged, untracked, conflicts]
 	);
-	// 空消息自动生成来源（已暂存优先，否则全部变更）
-	const buildMessage = useCallback(
-		() => buildAutoMessage(staged.length > 0 ? staged : [...staged, ...unstaged, ...untracked]),
-		[staged, unstaged, untracked]
-	);
 	// 提交执行：修补只提交暂存区，普通提交按范围自动暂存
 	const commit = useCallback(
 		async (message: string, options: ScmCommitOptions | undefined) => {
@@ -101,7 +96,6 @@ export function useScmMainCommit(params: ScmMainCommitParams): ScmMainCommitStat
 		rootKey: 'main',
 		changeCount: staged.length + unstaged.length + untracked.length,
 		stagedCount: staged.length,
-		buildMessage,
 		commit,
 		canAmendProbe,
 		runAfter,

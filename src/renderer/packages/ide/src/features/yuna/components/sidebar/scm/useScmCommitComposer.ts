@@ -28,8 +28,6 @@ export interface ScmCommitComposerParams {
 	changeCount: number;
 	/** 已暂存文件数（用于智能提交门禁；缺省视为未知） */
 	stagedCount?: number;
-	/** 空消息自动生成 */
-	buildMessage(): string;
 	/** 执行提交（返回是否成功） */
 	commit(message: string, options: ScmCommitOptions | undefined): Promise<boolean>;
 	/** 提交能力探测（缺省视为不可修补） */
@@ -92,7 +90,7 @@ export interface ScmCommitComposer {
 
 /** 提交 composer hook */
 export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommitComposer {
-	const { shell, rootKey, changeCount, stagedCount, buildMessage, commit, canAmendProbe, runAfter } = params;
+	const { shell, rootKey, changeCount, stagedCount, commit, canAmendProbe, runAfter } = params;
 	const { t } = useI18n();
 	// 提交相关视图偏好：署名、提交后动作与智能提交门禁
 	const {
@@ -174,7 +172,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 		}
 	}, [generating, shell, changeCount, rootKey, t]);
 
-	/** 提交：留空自动生成（修补时允许留空沿用原信息）；成功后清空草稿并重置历史 */
+	/** 提交：空消息阻止提交（修补时允许留空沿用原信息）；成功后清空草稿并重置历史 */
 	const submit = useCallback(
 		async (options?: ScmCommitOptions): Promise<boolean> => {
 			if (diagnostics.blocked) {
@@ -185,6 +183,15 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 				return false;
 			}
 			const amend = options?.amend === true;
+			// 草稿为空且非修补时不再自动生成，提示用户补全提交信息
+			if (!amend && !draft.trim()) {
+				notifyScmError({
+					error: 'commit-message-required',
+					message: t('scm.error.commitMessageRequired'),
+					rootKey,
+				});
+				return false;
+			}
 			// 智能提交被禁用时拒绝普通提交（显式“提交全部”与修补不受影响）
 			if (smartCommitBlocked && !amend && options?.all !== true) {
 				return false;
@@ -192,7 +199,8 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			// 未显式指定署名时按设置自动追加 sign-off
 			const effectiveOptions =
 				alwaysSignOff && options?.signoff === undefined ? { ...(options ?? {}), signoff: true } : options;
-			const message = amend && !draft.trim() ? '' : draft.trim() || buildMessage();
+			// 修补提交留空时沿用原提交信息
+			const message = amend && !draft.trim() ? '' : draft.trim();
 			const ok = await commit(message, effectiveOptions);
 			if (ok) {
 				setDraft('');
@@ -200,7 +208,7 @@ export function useScmCommitComposer(params: ScmCommitComposerParams): ScmCommit
 			}
 			return ok;
 		},
-		[diagnostics.blocked, smartCommitBlocked, stagedCount, changeCount, draft, buildMessage, commit, reset, alwaysSignOff],
+		[diagnostics.blocked, smartCommitBlocked, stagedCount, changeCount, draft, commit, reset, alwaysSignOff, t, rootKey],
 	);
 
 	/** 一次性提交动作 → 提交选项映射（修补沿用暂存区语义） */

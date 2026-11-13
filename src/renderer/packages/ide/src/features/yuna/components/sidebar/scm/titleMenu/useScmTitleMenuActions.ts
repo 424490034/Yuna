@@ -1,0 +1,237 @@
+/**
+ * SCM 标题动作菜单入口：统一执行、直接命令与菜单项组装。
+ */
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { TFunction } from '../../../../i18n';
+import type { ScmMenuItem } from '../../ScmContextMenu';
+import { buildScmActionMenuItems, type ScmChangesCommand, type ScmCommitCommand } from './scmActionMenu';
+import type { ScmTitleShell } from './titleMenuData';
+import type { ScmActionResult } from './titleMenuTypes';
+import { useScmTitleMenuDialogs, type ScmTitleMenuDialogsResult } from './useScmTitleMenuDialogs';
+import { useScmTitleMenuPicker, type ScmTitleMenuPickerResult } from './useScmTitleMenuPicker';
+
+/** 网络动作集合 */
+export interface ScmTitleNetworkHandlers {
+	/** 同步更改 */
+	onSync(): void;
+	/** 拉取 */
+	onPull(): void;
+	/** 推送 */
+	onPush(): void;
+	/** 抓取 */
+	onFetch(): void;
+}
+
+/** hook 入参 */
+export interface UseScmTitleMenuActionsParams {
+	/** shell 调用入口 */
+	shell: ScmTitleShell | undefined;
+	/** 翻译函数 */
+	t: TFunction;
+	/** 目标仓库根 */
+	rootKey: string;
+	/** 视图与排序子菜单项 */
+	viewMenuItems: ScmMenuItem[];
+	/** 是否允许跳过校验提交 */
+	allowNoVerifyCommit: boolean;
+	/** 网络动作 */
+	network: ScmTitleNetworkHandlers;
+	/** 提交动作派发 */
+	onCommitCommand(command: ScmCommitCommand): void;
+	/** 更改动作派发 */
+	onChangesCommand(command: ScmChangesCommand): void;
+	/** 显示 Git 输出 */
+	onShowGitOutput(): void;
+	/** 发布分支 */
+	onPublishBranch(): void;
+	/** 打开分支列表（头部检出） */
+	onOpenBranchList(): void;
+	/** 创建分支 */
+	onCreateBranch(): void;
+	/** 储藏更改 */
+	onStashChanges(): void;
+	/** 查看储藏列表 */
+	onViewStashes(): void;
+	/** 刷新仓库状态 */
+	onRefresh(rootKey: string): void;
+	/** 错误提示 */
+	onError(message: string): void;
+	/** 是否展示工作树分组 */
+	showWorktrees?: boolean;
+}
+
+/** hook 返回值 */
+export type ScmTitleMenuActionsResult = ScmTitleMenuDialogsResult &
+	ScmTitleMenuPickerResult & {
+		/** 菜单项 */
+		menuItems: ScmMenuItem[];
+		/** 进行中 */
+		busy: boolean;
+	};
+
+/** SCM 标题动作菜单 hook */
+export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): ScmTitleMenuActionsResult {
+	const {
+		shell,
+		t,
+		rootKey,
+		viewMenuItems,
+		allowNoVerifyCommit,
+		network,
+		onCommitCommand,
+		onChangesCommand,
+		onShowGitOutput,
+		onPublishBranch,
+		onOpenBranchList,
+		onCreateBranch,
+		onStashChanges,
+		onViewStashes,
+		onRefresh,
+		onError,
+		showWorktrees = true,
+	} = params;
+	// 请求进行中
+	const [busy, setBusy] = useState(false);
+	// 进行中互斥标记（避免异步闭包读到过期 busy）
+	const busyRef = useRef(false);
+
+	/** 统一执行：成功刷新与广播，失败提示 */
+	const run = useCallback(
+		async (task: () => Promise<ScmActionResult>): Promise<boolean> => {
+			if (!shell || busyRef.current) {
+				return false;
+			}
+			busyRef.current = true;
+			setBusy(true);
+			try {
+				const result = await task();
+				if (result?.ok !== true) {
+					onError(result?.message || result?.error || t('scm.errAction'));
+					return false;
+				}
+				if (typeof window !== 'undefined') {
+					window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed', { detail: { rootKey } }));
+				}
+				onRefresh(rootKey);
+				return true;
+			} catch (error) {
+				onError(error instanceof Error ? error.message : t('scm.errAction'));
+				return false;
+			} finally {
+				busyRef.current = false;
+				setBusy(false);
+			}
+		},
+		[shell, onError, onRefresh, rootKey, t],
+	);
+
+	// 表单弹窗
+	const dialogs = useScmTitleMenuDialogs({ shell, t, rootKey, run });
+	// 选择器弹窗
+	const picker = useScmTitleMenuPicker({
+		shell,
+		t,
+		rootKey,
+		run,
+		onError,
+		requestConfirm: dialogs.requestConfirm,
+		startRename: dialogs.startRename,
+	});
+	// 打开选择器（菜单项与依赖复用同一引用）
+	const openPicker = picker.openPicker;
+	// 危险确认入队（确认弹窗状态复用同一引用）
+	const requestConfirm = dialogs.requestConfirm;
+
+	/** 应用最新储藏 */
+	const applyLatestStash = useCallback(() => {
+		if (!shell) {
+			return;
+		}
+		void run(() => shell.invoke('git:stashApply', { index: 0 }, rootKey) as Promise<ScmActionResult>);
+	}, [shell, run, rootKey]);
+
+	/** 弹出最新储藏（先确认） */
+	const popLatestStash = useCallback(() => {
+		if (!shell) {
+			return;
+		}
+		requestConfirm(t('scm.stashPopConfirmTitle'), t('scm.stashPopConfirmBody'), () =>
+			run(() => shell.invoke('git:stashPop', 0, rootKey) as Promise<ScmActionResult>),
+		);
+	}, [shell, run, rootKey, requestConfirm, t]);
+
+	/** 推送全部标签 */
+	const pushTags = useCallback(() => {
+		if (!shell) {
+			return;
+		}
+		void run(() => shell.invoke('git:pushTags', {}, rootKey) as Promise<ScmActionResult>);
+	}, [shell, run, rootKey]);
+
+	/** 菜单项 */
+	const menuItems = useMemo(
+		() =>
+			buildScmActionMenuItems({
+				t,
+				viewMenuItems,
+				allowNoVerifyCommit,
+				onCommitCommand,
+				onChangesCommand,
+				showWorktrees,
+				handlers: {
+					onSync: network.onSync,
+					onPull: network.onPull,
+					onPush: network.onPush,
+					onFetch: network.onFetch,
+					onMerge: () => openPicker('merge'),
+					onRebase: () => openPicker('rebase'),
+					onCheckout: onOpenBranchList,
+					onCheckoutBranch: () => openPicker('checkout'),
+					onCreateBranch,
+					onRenameBranch: () => openPicker('rename'),
+					onDeleteBranch: () => openPicker('deleteBranch'),
+					onDeleteRemoteBranch: () => openPicker('deleteRemoteBranch'),
+					onPublishBranch,
+					onAddRemote: dialogs.openAddRemote,
+					onRemoveRemote: () => openPicker('removeRemote'),
+					onCreateTag: dialogs.openCreateTag,
+					onPushTags: pushTags,
+					onDeleteTag: () => openPicker('deleteTag'),
+					onDeleteRemoteTag: () => openPicker('deleteRemoteTag'),
+					onStashChanges,
+					onViewStashes,
+					onApplyLatestStash: applyLatestStash,
+					onPopLatestStash: popLatestStash,
+					onCreateWorktree: dialogs.openCreateWorktree,
+					onOpenWorktree: () => openPicker('openWorktree'),
+					onDeleteWorktree: () => openPicker('deleteWorktree'),
+					onShowGitOutput,
+				},
+			}),
+		[
+			t,
+			viewMenuItems,
+			allowNoVerifyCommit,
+			onCommitCommand,
+			onChangesCommand,
+			showWorktrees,
+			network,
+			openPicker,
+			onOpenBranchList,
+			onCreateBranch,
+			onPublishBranch,
+			dialogs.openAddRemote,
+			dialogs.openCreateTag,
+			dialogs.openCreateWorktree,
+			pushTags,
+			onStashChanges,
+			onViewStashes,
+			applyLatestStash,
+			popLatestStash,
+			onShowGitOutput,
+		],
+	);
+
+	return { ...dialogs, ...picker, menuItems, busy };
+}

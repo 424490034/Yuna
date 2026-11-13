@@ -2,7 +2,7 @@
  * ScmMainGroup 测试：主动作同步计数、发布分支提示与无暂存提交可用性。
  */
 
-import { render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../../../i18n';
 import type { GitPathStatusMap } from '../../../../explorer/types';
 import type { ScmWriteActions } from '../../../../hooks/useScmWriteActions';
@@ -21,6 +21,32 @@ jest.mock('../ScmCommitInput', () => ({
 	ScmCommitInput: (props: { branch: string }) => <textarea data-testid="commit-input" data-branch={props.branch} />,
 }));
 
+// 主题弹窗桩：只保留标题、正文与按钮文案
+jest.mock('../../../common/editorThemeModal.styles', () => {
+	const react = jest.requireActual<typeof import('react')>('react');
+	type ModalProps = {
+		open: boolean;
+		title: string;
+		okText?: string;
+		onOk: () => void;
+		onCancel: () => void;
+		children: React.ReactNode;
+	};
+	return {
+		EditorThemeModal: ({ open, title, okText, onOk, onCancel, children }: ModalProps) =>
+			open
+				? react.createElement(
+						'div',
+						{ 'data-testid': 'confirm-modal' },
+						react.createElement('h3', null, title),
+						children,
+						react.createElement('button', { type: 'button', onClick: onOk }, okText),
+						react.createElement('button', { type: 'button', onClick: onCancel }, '取消'),
+					)
+				: null,
+	};
+});
+
 /** 构造主项目写操作桩 */
 function makeActions(): ScmWriteActions {
 	return {
@@ -30,6 +56,7 @@ function makeActions(): ScmWriteActions {
 		push: jest.fn(async () => true),
 		sync: jest.fn(async () => true),
 		abort: jest.fn(async () => true),
+		stash: jest.fn(async () => true),
 		stashList: jest.fn(async () => null),
 	} as unknown as ScmWriteActions;
 }
@@ -107,5 +134,37 @@ describe('ScmMainGroup 主动作', () => {
 
 		expect(row).toHaveAttribute('data-primary-kind', 'commit');
 		expect(button).not.toBeDisabled();
+	});
+
+	it('标题栏储藏事件打开消息弹窗并按输入消息执行储藏', async () => {
+		const actions = makeActions();
+		renderGroup(makeProps({ actions }));
+
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-stash', { detail: { rootKey: 'main' } }));
+		});
+
+		expect(screen.getByText('储藏更改')).toBeInTheDocument();
+		fireEvent.change(screen.getByPlaceholderText('储藏信息（可选）'), {
+			target: { value: '  wip  ' },
+		});
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '储藏' }));
+		});
+
+		expect(actions.stash).toHaveBeenCalledWith('wip');
+	});
+
+	it('取消储藏消息弹窗不执行储藏', () => {
+		const actions = makeActions();
+		renderGroup(makeProps({ actions }));
+
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-stash', { detail: { rootKey: 'main' } }));
+		});
+		fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+		expect(actions.stash).not.toHaveBeenCalled();
 	});
 });

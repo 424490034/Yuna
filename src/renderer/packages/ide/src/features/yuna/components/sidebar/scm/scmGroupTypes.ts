@@ -138,8 +138,8 @@ export interface ReferenceScmActions {
 	pull: (rootKey: string) => Promise<boolean>;
 	/** 抓取全部远端 */
 	fetch: (rootKey: string) => Promise<boolean>;
-	/** 暂存到储藏 */
-	stash: (rootKey: string) => Promise<boolean>;
+	/** 储藏工作区更改（message 为空串时由 git 生成默认储藏信息） */
+	stash: (rootKey: string, message?: string) => Promise<boolean>;
 	/** stash 列表 */
 	stashList: (rootKey: string) => Promise<{ items?: Array<{ index: number; ref: string; date: string; message: string }> } | null>;
 	/** 弹出指定 stash */

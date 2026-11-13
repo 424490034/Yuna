@@ -403,8 +403,11 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[shell, rk]
 	);
 
-	/** stash/pop/drop（drop 为危险操作：label 供确认文案展示 stash 消息） */
-	const stash = useCallback(() => run(() => shell!.invoke('git:stash', '', rk) as Promise<GitRunResult>), [run, shell, rk]);
+	/** 储藏工作区更改（message 为空串时由 git 生成默认储藏信息） */
+	const stash = useCallback(
+		(message?: string) => run(() => shell!.invoke('git:stash', message ?? '', rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
 	const stashPop = useCallback((index: number) => run(() => shell!.invoke('git:stashPop', index, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const stashDrop = useCallback(
 		(index: number, label?: string) =>

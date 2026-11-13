@@ -8,7 +8,7 @@ import type { ScmCommitOptions } from '../../../hooks/useScmWriteActions';
 import { useScmCommitAction, type ScmCommitAction } from '../../../hooks/useScmCommitAction';
 import type { ScmCommitPrimaryAction, ScmOperationState } from './types';
 import type { ReferenceScmActions } from './scmGroupTypes';
-import { buildRefCommitMessage, scmCommitActionLabel } from './scmGroupUtils';
+import { scmCommitActionLabel } from './scmGroupUtils';
 import { useScmCommitComposer } from './useScmCommitComposer';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -56,8 +56,6 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 	const rebasePrefilledRef = useRef(false);
 	// 提交动作偏好
 	const { action: commitAction, setAction: setCommitAction } = useScmCommitAction();
-	// 空消息自动生成
-	const buildMessage = useCallback(() => buildRefCommitMessage(paths), [paths]);
 	// 提交执行：修补只提交暂存区，普通提交暂存区为空时先全量暂存
 	const commit = useCallback(
 		async (message: string, options: ScmCommitOptions | undefined) => {
@@ -84,7 +82,6 @@ export function useScmReferenceCommit(params: ScmReferenceCommitParams): ScmRefe
 		rootKey,
 		changeCount: paths.length,
 		stagedCount,
-		buildMessage,
 		commit,
 		runAfter,
 	});

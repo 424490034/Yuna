@@ -1,0 +1,66 @@
+/**
+ * SCM 标题动作文案测试：中英文键存在且菜单标签可解析。
+ */
+
+import { createTranslate } from '../../../../../i18n';
+import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../scmActionMenu';
+
+const zh = createTranslate('zh-CN');
+const en = createTranslate('en');
+
+/** 构造全部动作回调 */
+function createHandlers(): ScmActionMenuHandlers {
+	return {
+		onSync: jest.fn(),
+		onPull: jest.fn(),
+		onPush: jest.fn(),
+		onFetch: jest.fn(),
+		onMerge: jest.fn(),
+		onRebase: jest.fn(),
+		onCheckout: jest.fn(),
+		onCheckoutBranch: jest.fn(),
+		onCreateBranch: jest.fn(),
+		onRenameBranch: jest.fn(),
+		onDeleteBranch: jest.fn(),
+		onDeleteRemoteBranch: jest.fn(),
+		onPublishBranch: jest.fn(),
+		onAddRemote: jest.fn(),
+		onRemoveRemote: jest.fn(),
+		onCreateTag: jest.fn(),
+		onPushTags: jest.fn(),
+		onDeleteTag: jest.fn(),
+		onDeleteRemoteTag: jest.fn(),
+		onStashChanges: jest.fn(),
+		onViewStashes: jest.fn(),
+		onApplyLatestStash: jest.fn(),
+		onPopLatestStash: jest.fn(),
+		onCreateWorktree: jest.fn(),
+		onOpenWorktree: jest.fn(),
+		onDeleteWorktree: jest.fn(),
+		onShowGitOutput: jest.fn(),
+	};
+}
+
+describe('SCM 标题动作文案', () => {
+	it('并行提交与储藏输入依赖的键存在', () => {
+		expect(zh('scm.stashMessagePlaceholder')).toBe('储藏信息（可选）');
+		expect(en('scm.stashMessagePlaceholder')).toBe('Stash message (optional)');
+		expect(zh('scm.error.commitMessageRequired')).toBe('请提供提交信息');
+		expect(en('scm.error.commitMessageRequired')).toBe('Please provide a commit message');
+	});
+
+	it('远端、标签与储藏分组标签可解析', () => {
+		const items = buildScmActionMenuItems({
+			t: zh,
+			viewMenuItems: [],
+			allowNoVerifyCommit: true,
+			onCommitCommand: jest.fn(),
+			onChangesCommand: jest.fn(),
+			handlers: createHandlers(),
+		});
+		const groupLabels = items
+			.filter((item) => ['remotesGroup', 'tagsGroup', 'stashGroup', 'worktreesGroup'].includes(item.key))
+			.map((item) => item.label);
+		expect(groupLabels).toEqual(['远程', '储藏', '标签', '工作树']);
+	});
+});

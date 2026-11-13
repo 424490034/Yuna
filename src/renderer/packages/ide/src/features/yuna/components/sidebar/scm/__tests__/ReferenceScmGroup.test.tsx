@@ -202,3 +202,36 @@ describe('ReferenceScmGroup 主动作文案', () => {
 		expect(container.querySelector('.ref-scm-branch-list')).not.toBeNull();
 	});
 });
+
+describe('ReferenceScmGroup 储藏消息', () => {
+	it('更多菜单储藏打开消息弹窗并按输入消息执行储藏', async () => {
+		const actions = makeActions();
+		const { container } = renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions);
+
+		fireEvent.click(container.querySelector('.ref-scmv-repo-more') as HTMLElement);
+		fireEvent.click(screen.getByRole('menuitem', { name: '暂存到储藏' }));
+
+		expect(screen.getByText('储藏更改')).toBeInTheDocument();
+		fireEvent.change(screen.getByPlaceholderText('储藏信息（可选）'), {
+			target: { value: ' wip ref ' },
+		});
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '储藏' }));
+		});
+
+		expect(actions.stash).toHaveBeenCalledWith('ref1', 'wip ref');
+	});
+
+	it('标题栏储藏事件按根标识打开消息弹窗', () => {
+		const actions = makeActions();
+		renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions);
+
+		act(() => {
+			window.dispatchEvent(new CustomEvent('yuna:scm-stash', { detail: { rootKey: 'ref1' } }));
+		});
+
+		expect(screen.getByText('储藏更改')).toBeInTheDocument();
+		expect(actions.stash).not.toHaveBeenCalled();
+	});
+});

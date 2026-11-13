@@ -79,6 +79,21 @@ describe('useScmWriteActions 仓库操作', () => {
 		expect(event.detail).toEqual({ rootKey: 'ref/demo' });
 	});
 
+	it('储藏携带可选消息，缺省时传空串', async () => {
+		const shell = makeShell();
+		const { hook } = renderActions(shell);
+
+		await act(async () => {
+			await hook.result.current.stash('wip 暂存');
+		});
+		await act(async () => {
+			await hook.result.current.stash();
+		});
+
+		expect(shell.invoke).toHaveBeenNthCalledWith(1, 'git:stash', 'wip 暂存', 'main');
+		expect(shell.invoke).toHaveBeenNthCalledWith(2, 'git:stash', '', 'main');
+	});
+
 	it('合并与变基按引用参数调用对应 RPC', async () => {
 		const shell = makeShell();
 		const { hook } = renderActions(shell, 'ref/demo');

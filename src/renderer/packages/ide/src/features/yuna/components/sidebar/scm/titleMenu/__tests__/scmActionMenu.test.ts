@@ -1,0 +1,134 @@
+/**
+ * scmActionMenu 测试：头部动作顺序、分组子菜单顺序与可选分组裁剪。
+ */
+
+import { createTranslate } from '../../../../../i18n';
+import type { ScmMenuItem } from '../../../ScmContextMenu';
+import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../scmActionMenu';
+
+const t = createTranslate('zh-CN');
+
+/** 构造全部动作回调 */
+function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActionMenuHandlers {
+	return {
+		onSync: jest.fn(),
+		onPull: jest.fn(),
+		onPush: jest.fn(),
+		onFetch: jest.fn(),
+		onMerge: jest.fn(),
+		onRebase: jest.fn(),
+		onCheckout: jest.fn(),
+		onCheckoutBranch: jest.fn(),
+		onCreateBranch: jest.fn(),
+		onRenameBranch: jest.fn(),
+		onDeleteBranch: jest.fn(),
+		onDeleteRemoteBranch: jest.fn(),
+		onPublishBranch: jest.fn(),
+		onAddRemote: jest.fn(),
+		onRemoveRemote: jest.fn(),
+		onCreateTag: jest.fn(),
+		onPushTags: jest.fn(),
+		onDeleteTag: jest.fn(),
+		onDeleteRemoteTag: jest.fn(),
+		onStashChanges: jest.fn(),
+		onViewStashes: jest.fn(),
+		onApplyLatestStash: jest.fn(),
+		onPopLatestStash: jest.fn(),
+		onCreateWorktree: jest.fn(),
+		onOpenWorktree: jest.fn(),
+		onDeleteWorktree: jest.fn(),
+		onShowGitOutput: jest.fn(),
+		...overrides,
+	};
+}
+
+/** 构造菜单入参 */
+function createInput(overrides: { handlers?: ScmActionMenuHandlers; showWorktrees?: boolean } = {}) {
+	return {
+		t,
+		viewMenuItems: [{ key: 'viewTree', label: 'tree' }] as ScmMenuItem[],
+		allowNoVerifyCommit: true,
+		onCommitCommand: jest.fn(),
+		onChangesCommand: jest.fn(),
+		handlers: overrides.handlers ?? createHandlers(),
+		showWorktrees: overrides.showWorktrees,
+	};
+}
+
+/** 取 key 列表 */
+function keys(items: ScmMenuItem[]): string[] {
+	return items.map((item) => item.key);
+}
+
+/** 按 key 取子菜单 */
+function childrenOf(items: ScmMenuItem[], key: string): ScmMenuItem[] {
+	return items.find((item) => item.key === key)?.children ?? [];
+}
+
+describe('SCM 标题动作菜单', () => {
+	it('头部按拉取、推送、检出、抓取排序', () => {
+		const items = buildScmActionMenuItems(createInput());
+		expect(keys(items).slice(0, 4)).toEqual(['headerPull', 'headerPush', 'headerCheckout', 'headerFetch']);
+	});
+
+	it('分组顺序与折叠项完整', () => {
+		const items = buildScmActionMenuItems(createInput());
+		expect(keys(items)).toEqual([
+			'headerPull',
+			'headerPush',
+			'headerCheckout',
+			'headerFetch',
+			'viewSort',
+			'commitGroup',
+			'changesGroup',
+			'pullPushGroup',
+			'branchGroup',
+			'remotesGroup',
+			'stashGroup',
+			'tagsGroup',
+			'worktreesGroup',
+			'showGitOutput',
+		]);
+	});
+
+	it('分支子菜单按合并、变基、检出、创建、重命名、删除、删除远程、发布排序', () => {
+		const items = buildScmActionMenuItems(createInput());
+		expect(keys(childrenOf(items, 'branchGroup'))).toEqual([
+			'merge',
+			'rebase',
+			'checkout',
+			'create',
+			'rename',
+			'delete',
+			'deleteRemote',
+			'publish',
+		]);
+	});
+
+	it('远程、标签、储藏与工作树子菜单项完整', () => {
+		const items = buildScmActionMenuItems(createInput());
+		expect(keys(childrenOf(items, 'remotesGroup'))).toEqual(['addRemote', 'removeRemote']);
+		expect(keys(childrenOf(items, 'tagsGroup'))).toEqual(['createTag', 'deleteTag', 'deleteRemoteTag', 'pushTags']);
+		expect(keys(childrenOf(items, 'stashGroup'))).toEqual(['stash', 'viewStashes', 'applyLatest', 'popLatest']);
+		expect(keys(childrenOf(items, 'worktreesGroup'))).toEqual(['createWorktree', 'openWorktree', 'deleteWorktree']);
+	});
+
+	it('头部动作回调触发对应处理函数', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		items[0]?.onClick?.();
+		items[1]?.onClick?.();
+		items[2]?.onClick?.();
+		items[3]?.onClick?.();
+		expect(handlers.onPull).toHaveBeenCalledTimes(1);
+		expect(handlers.onPush).toHaveBeenCalledTimes(1);
+		expect(handlers.onCheckout).toHaveBeenCalledTimes(1);
+		expect(handlers.onFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it('隐藏工作树时省略对应分组', () => {
+		const items = buildScmActionMenuItems(createInput({ showWorktrees: false }));
+		expect(keys(items)).not.toContain('worktreesGroup');
+		expect(keys(items)).toContain('showGitOutput');
+	});
+});

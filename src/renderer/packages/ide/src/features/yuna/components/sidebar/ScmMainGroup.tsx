@@ -5,6 +5,7 @@ import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import { ScmChangesView, type ScmChangesPrimaryState } from './scm/ScmChangesView';
 import { ScmGroupModals } from './scm/ScmGroupModals';
+import { ScmStashMessageModal } from './scm/ScmStashMessageModal';
 import type { ScmMainGroupProps, ScmRepoGroupHandlers, ScmRepoRowHandlers } from './scm/scmGroupTypes';
 import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
 import { useScmMainCommit } from './scm/useScmMainCommit';
@@ -51,6 +52,8 @@ export function ScmMainGroup({
 	const [groupOpen, setGroupOpen] = useState(true);
 	// 更多菜单锚点
 	const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
+	// 储藏消息弹窗开关
+	const [stashOpen, setStashOpen] = useState(false);
 	// 视图偏好（丢弃确认开关由偏好模块按需提供，缺省开启）
 	const prefs = useScmViewPrefs();
 	const alwaysShowActions = prefs.alwaysShowActions;
@@ -157,6 +160,18 @@ export function ScmMainGroup({
 	// 储藏列表状态
 	const stashList = useCallback(() => actions.stashList(), [actions]);
 	const stash = useScmStashList({ list: stashList });
+
+	/** 提交储藏：携带可选消息，等待写操作结束后关闭弹窗 */
+	const submitStash = useCallback(
+		async (message: string) => {
+			await actions.stash(message);
+			setStashOpen(false);
+		},
+		[actions]
+	);
+
+	/** 关闭储藏消息弹窗（不执行储藏） */
+	const cancelStash = useCallback(() => setStashOpen(false), []);
 	// 提交状态（草稿 / 历史 / 诊断 / 动作）
 	const commit = useScmMainCommit({
 		t,
@@ -181,7 +196,7 @@ export function ScmMainGroup({
 		stageAll: () => undefined,
 		unstageAll: () => undefined,
 		discardAll: () => undefined,
-		stash: () => undefined,
+		stash: (): void => undefined,
 	});
 	titleActionRef.current = {
 		toggleBranch: branchState.toggle,
@@ -216,7 +231,7 @@ export function ScmMainGroup({
 			const copy = buildScmDiscardAllCopy(t, unstaged.length + untracked.length, false);
 			void actions.discardAll(copy, !confirmDiscard);
 		},
-		stash: () => void actions.stash(),
+		stash: () => setStashOpen(true),
 	};
 	// 标题栏菜单动作（分支/储藏/提交/更改/批量操作）
 	useEffect(() => {
@@ -320,7 +335,7 @@ export function ScmMainGroup({
 			{ key: 'pull', label: t('scm.pull'), disabled: actions.busy, onClick: () => actions.pull() },
 			{ key: 'push', label: t('scm.push'), disabled: actions.busy, onClick: () => void actions.push() },
 			{ key: 'fetch', label: t('scm.fetch'), disabled: actions.busy, onClick: () => actions.fetch() },
-			{ key: 'stash', label: t('scm.stash'), disabled: actions.busy, onClick: () => void actions.stash() },
+			{ key: 'stash', label: t('scm.stash'), disabled: actions.busy, onClick: () => setStashOpen(true) },
 			{ key: 'stashList', label: `${t('scm.stashList')}${stash.open ? ' ✓' : ''}`, onClick: stash.toggle },
 			{ key: 'undoCommit', label: t('scm.undoCommit'), disabled: actions.busy, danger: true, onClick: () => actions.undoCommit((msg) => commit.setDraft(msg)) }
 		);
@@ -519,6 +534,7 @@ export function ScmMainGroup({
 					onCancel: actions.cancelDanger,
 				}}
 			/>
+			<ScmStashMessageModal open={stashOpen} busy={actions.busy} onSubmit={submitStash} onCancel={cancelStash} />
 			<ScmDiffTextModal {...compare.modal} />
 		</div>
 	);

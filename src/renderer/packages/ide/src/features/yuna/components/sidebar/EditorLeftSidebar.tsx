@@ -48,6 +48,9 @@ import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmCodicon } from './scm/ScmCodicon';
 import { buildScmTitleMenuItems } from './scm/scmTitleMenu';
+import { useScmTitleMenuActions } from './scm/titleMenu/useScmTitleMenuActions';
+import { ScmTitleMenuDialogs } from './scm/titleMenu/ScmTitleMenuDialogs';
+import type { ScmChangesCommand, ScmCommitCommand } from './scm/titleMenu/scmActionMenu';
 import { SearchPanel } from './SearchPanel';
 import { ExtensionsPane } from '../extensions/ExtensionsPane';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
@@ -592,109 +595,81 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		[t, graphRepos, scmViewPrefs],
 	);
 
-	/** More Actions 菜单项：VS Code 标题分组（提交 / 更改 / 拉取推送 / 分支 / 储藏 / 输出） */
-	const moreMenuItems = useMemo<ScmMenuItem[]>(() => {
-		// 提交子菜单：普通/修补/签名/跳过校验/全部/撤销
-		const commitItems: ScmMenuItem[] = [
-			{ key: 'commit', label: t('scm.commit'), onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'commit') },
-			{
-				key: 'amend',
-				label: t('scm.action.commitAmend'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'amend'),
-			},
-			{
-				key: 'signoff',
-				label: t('scm.action.commitSigned'),
-				separatorBefore: true,
-				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'signoff'),
-			},
-			{
-				key: 'noVerify',
-				label: t('scm.action.commitNoVerify'),
-				disabled: !scmViewPrefs.allowNoVerifyCommit,
-				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'noVerify'),
-			},
-			{
-				key: 'commitAll',
-				label: t('scm.action.commitAll'),
-				 separatorBefore: true,
-				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'commitAll'),
-			},
-			{
-				key: 'undo',
-				label: t('scm.undoCommit'),
-				danger: true,
-				separatorBefore: true,
-				onClick: () => dispatchScmTitleAction('yuna:scm-commit', 'undo'),
-			},
-		];
-		// 更改子菜单：暂存所有 / 取消暂存所有 / 放弃所有
-		const changeItems: ScmMenuItem[] = [
-			{
-				key: 'stageAll',
-				label: t('scm.action.stageAllChanges'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-stage-all'),
-			},
-			{
-				key: 'unstageAll',
-				label: t('scm.action.unstageAllChanges'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-unstage-all'),
-			},
-			{
-				key: 'discardAll',
-				label: t('scm.action.discardAllChanges'),
-				danger: true,
-				onClick: () => dispatchScmTitleAction('yuna:scm-discard-all'),
-			},
-		];
-		// 拉取推送子菜单
-		const pullPushItems: ScmMenuItem[] = [
-			{ key: 'sync', label: t('scm.action.syncChanges'), onClick: () => runRepoNetworkAction('sync') },
-			{ key: 'pull', label: t('scm.pull'), onClick: () => runRepoNetworkAction('pull') },
-			{ key: 'push', label: t('scm.push'), onClick: () => runRepoNetworkAction('push') },
-			{ key: 'fetch', label: t('scm.fetch'), onClick: () => runRepoNetworkAction('fetch') },
-		];
-		// 分支子菜单：打开分支列表后由分组提供检出/新建
-		const branchItems: ScmMenuItem[] = [
-			{
-				key: 'checkout',
-				label: t('scm.action.checkoutBranch'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-open-branch'),
-			},
-			{
-				key: 'create',
-				label: t('scm.action.createBranch'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-create-branch'),
-			},
-		];
-		// 储藏子菜单
-		const stashItems: ScmMenuItem[] = [
-			{
-				key: 'stash',
-				label: t('scm.action.stashChanges'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-stash'),
-			},
-			{
-				key: 'viewStashes',
-				label: t('scm.stashList'),
-				onClick: () => dispatchScmTitleAction('yuna:scm-toggle-stash'),
-			},
-		];
-		return [
-			{ key: 'viewSort', label: t('scm.action.viewAndSort'), children: viewMenuItems },
-			{ key: 'commitGroup', label: t('scm.menu.commit'), children: commitItems, separatorBefore: true },
-			{ key: 'changesGroup', label: t('scm.menu.changes'), children: changeItems },
-			{ key: 'pullPushGroup', label: t('scm.menu.pullPush'), children: pullPushItems },
-			{ key: 'branchGroup', label: t('scm.menu.branch'), children: branchItems },
-			{ key: 'stashGroup', label: t('scm.menu.stash'), children: stashItems },
-			{
-				key: 'showGitOutput',
-				label: t('scm.menu.showOutput'),
-				separatorBefore: true,
-				onClick: () => expandGitLogPanel(),
-			},
-		];
-	}, [dispatchScmTitleAction, runRepoNetworkAction, scmViewPrefs.allowNoVerifyCommit, t, viewMenuItems]);
+	// 标题动作网络回调（拉取/推送/抓取/同步共用仓库分流）
+	const titleNetworkHandlers = useMemo(
+		() => ({
+			onSync: () => runRepoNetworkAction('sync'),
+			onPull: () => runRepoNetworkAction('pull'),
+			onPush: () => runRepoNetworkAction('push'),
+			onFetch: () => runRepoNetworkAction('fetch'),
+		}),
+		[runRepoNetworkAction],
+	);
+	// 提交子菜单动作派发
+	const dispatchCommitCommand = useCallback(
+		(command: ScmCommitCommand) => dispatchScmTitleAction('yuna:scm-commit', command),
+		[dispatchScmTitleAction],
+	);
+	// 更改子菜单动作派发
+	const dispatchChangesCommand = useCallback(
+		(command: ScmChangesCommand) => {
+			const eventName =
+				command === 'stageAll'
+					? 'yuna:scm-stage-all'
+					: command === 'unstageAll'
+						? 'yuna:scm-unstage-all'
+						: 'yuna:scm-discard-all';
+			dispatchScmTitleAction(eventName);
+		},
+		[dispatchScmTitleAction],
+	);
+	// 显示 Git 输出
+	const showGitOutput = useCallback(() => expandGitLogPanel(), []);
+	// 发布分支（沿用推送分流）
+	const publishBranch = useCallback(() => runRepoNetworkAction('push'), [runRepoNetworkAction]);
+	// 打开分组分支列表
+	const openBranchList = useCallback(() => dispatchScmTitleAction('yuna:scm-open-branch'), [dispatchScmTitleAction]);
+	// 创建分支
+	const requestCreateBranch = useCallback(
+		() => dispatchScmTitleAction('yuna:scm-create-branch'),
+		[dispatchScmTitleAction],
+	);
+	// 储藏更改
+	const requestStashChanges = useCallback(() => dispatchScmTitleAction('yuna:scm-stash'), [dispatchScmTitleAction]);
+	// 查看储藏列表
+	const requestViewStashes = useCallback(
+		() => dispatchScmTitleAction('yuna:scm-toggle-stash'),
+		[dispatchScmTitleAction],
+	);
+	// 标题动作成功后刷新仓库状态与 Repositories 分节
+	const refreshAfterTitleAction = useCallback(
+		(rootKey: string) => {
+			refreshRepoStatus(rootKey);
+			setRepoRefreshSignal((value) => value + 1);
+		},
+		[refreshRepoStatus],
+	);
+	// 标题动作菜单（头部网络动作与分组子菜单；弹窗由 ScmTitleMenuDialogs 承载）
+	const scmTitleActions = useScmTitleMenuActions({
+		shell,
+		t,
+		rootKey: activeGraphRoot.rootKey,
+		viewMenuItems,
+		allowNoVerifyCommit: scmViewPrefs.allowNoVerifyCommit,
+		network: titleNetworkHandlers,
+		onCommitCommand: dispatchCommitCommand,
+		onChangesCommand: dispatchChangesCommand,
+		onShowGitOutput: showGitOutput,
+		onPublishBranch: publishBranch,
+		onOpenBranchList: openBranchList,
+		onCreateBranch: requestCreateBranch,
+		onStashChanges: requestStashChanges,
+		onViewStashes: requestViewStashes,
+		onRefresh: refreshAfterTitleAction,
+		onError: onGitActionError,
+	});
+	// More Actions 菜单项
+	const moreMenuItems = scmTitleActions.menuItems;
 
 	/** 打开标题 More Actions 菜单（锚定按钮下方） */
 	const openMoreMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -921,8 +896,10 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 			{/* 空白区域右键菜单（存储库可见性 / 树列表切换 / 排序键） */}
 			{viewMenu ? <ScmContextMenu x={viewMenu.x} y={viewMenu.y} items={viewMenuItems} onClose={() => setViewMenu(null)} /> : null}
 			{moreMenu ? <ScmContextMenu x={moreMenu.x} y={moreMenu.y} items={moreMenuItems} onClose={() => setMoreMenu(null)} /> : null}
+			{/* 标题动作弹窗：选择器/重命名/远程/标签/工作树/确认 */}
+			<ScmTitleMenuDialogs actions={scmTitleActions} />
 		</>
-);
+	);
 });
 
 /** 仅订阅 Git Files，使资源管理器装饰与左侧栏其它区（search/git tab）在 fullStatus 时解耦 */
