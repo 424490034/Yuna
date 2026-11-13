@@ -13,9 +13,21 @@ export const LSP_CLIENT_NAME = 'yuna-ide';
 /** 已实现的客户端能力声明 */
 export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 	workspace: {
-		// info 不实现 workspace/configuration 取值，故声明 false 并统一以空值应答
-		configuration: false,
+		// info 已实现 workspace/configuration，按服务器 section 回真实设置
+		configuration: true,
+		// info 单根工作区：不声明 workspaceFolders 变更能力
 		workspaceFolders: false,
+		// info 已实现 workspace/applyEdit：服务器发起的编辑直接落盘
+		applyEdit: true,
+		workspaceEdit: {
+			documentChanges: true,
+			resourceOperations: ['create', 'rename', 'delete'],
+			failureHandling: 'abort',
+		},
+	},
+	window: {
+		// info 已实现 window/workDoneProgress/create 应答
+		workDoneProgress: true,
 	},
 	textDocument: {
 		synchronization: {

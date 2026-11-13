@@ -17,12 +17,12 @@ import type {
 	RequestType,
 } from 'vscode-jsonrpc/node';
 import {
-	ConfigurationRequest, ExitNotification, InitializeRequest, InitializedNotification,
-	PublishDiagnosticsNotification, RegistrationRequest, ShutdownRequest, ShowMessageRequest,
-	UnregistrationRequest, WorkDoneProgressCreateRequest,
+	ExitNotification, InitializeRequest, InitializedNotification, PublishDiagnosticsNotification,
+	ShutdownRequest,
 } from 'vscode-languageserver-protocol';
 import type { InitializeParams, PublishDiagnosticsParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
+import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
 import { LspServerProcess } from './lspServerProcess';
 import type { LspServerSpec } from './lspServerProcess';
 
@@ -87,6 +87,8 @@ export class LspJsonRpcClient {
 	private closed = false;
 	/** 连接建立时注册的订阅句柄（诊断与反向请求应答） */
 	private readonly subscriptions: Disposable[] = [];
+	/** 服务器动态注册能力（注册 id → 方法名） */
+	private readonly dynamicRegistrations = new Map<string, string>();
 	/** 日志器 */
 	private readonly logger = aiLogger;
 
@@ -103,6 +105,11 @@ export class LspJsonRpcClient {
 	/** 服务器能力（未完成握手为 null） */
 	get serverCapabilities(): ServerCapabilities | null {
 		return this.capabilities;
+	}
+
+	/** 当前动态注册的能力方法名（供诊断与测试） */
+	get dynamicCapabilityMethods(): string[] {
+		return [...this.dynamicRegistrations.values()];
 	}
 
 	/** 会话是否仍可用（连接存在且进程在运行） */
@@ -126,7 +133,7 @@ export class LspJsonRpcClient {
 			createProtocolLogger(this.spec.serverId)
 		);
 		this.connection = connection;
-		this.registerReverseHandlers(connection);
+		this.registerReverseHandlers(connection, initParams.rootUri ?? null);
 		this.subscribeDiagnostics(connection);
 		connection.listen();
 		const result = await withTimeout(
@@ -231,16 +238,14 @@ export class LspJsonRpcClient {
 	}
 
 	/** 注册服务器反向请求应答（未应答会导致服务端等待至超时） */
-	private registerReverseHandlers(connection: MessageConnection): void {
-		// info workspace/configuration：按请求项数量回等长空值数组，服务端据自身默认值降级
-		this.subscriptions.push(
-			connection.onRequest(ConfigurationRequest.type, (params) => params.items.map(() => null))
-		);
-		this.subscriptions.push(connection.onRequest(RegistrationRequest.type, () => undefined));
-		this.subscriptions.push(connection.onRequest(UnregistrationRequest.type, () => undefined));
-		this.subscriptions.push(connection.onRequest(WorkDoneProgressCreateRequest.type, () => undefined));
-		// info 服务器请求展示消息时一律不应答动作，避免弹窗打断编辑
-		this.subscriptions.push(connection.onRequest(ShowMessageRequest.type, () => null));
+	private registerReverseHandlers(connection: MessageConnection, rootUri: string | null): void {
+		registerLspReverseHandlers({
+			connection,
+			settings: this.spec.settings,
+			rootUri,
+			subscriptions: this.subscriptions,
+			registrations: this.dynamicRegistrations,
+		});
 	}
 
 	/** 释放全部订阅 */

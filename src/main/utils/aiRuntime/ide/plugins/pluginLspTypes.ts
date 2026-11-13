@@ -18,6 +18,8 @@ export type LspServerConfig = {
   workspaceFolder?: string;
   /** 相对当前工作区根的路径（对 settings.lsp.servers 的 cwd 的兼容字段） */
   cwdRelative?: string;
+  /** workspace/configuration 回包设置（按 section 键） */
+  settings?: Record<string, unknown>;
 };
 
 /** 带来源的 LSP server 配置（四层合并输出形态） */

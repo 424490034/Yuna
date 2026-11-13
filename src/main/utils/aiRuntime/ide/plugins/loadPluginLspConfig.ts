@@ -151,6 +151,11 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
   }
   const workspaceFolder = typeof o.workspaceFolder === 'string' ? o.workspaceFolder : undefined;
   const cwdRelative = typeof o.cwdRelative === 'string' ? o.cwdRelative : undefined;
+  // info settings 仅接受普通对象，数组与其他形态忽略
+  const settings =
+    o.settings && typeof o.settings === 'object' && !Array.isArray(o.settings)
+      ? (o.settings as Record<string, unknown>)
+      : undefined;
   return {
     command,
     args,
@@ -159,6 +164,7 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
     env,
     workspaceFolder,
     cwdRelative,
+    settings,
   };
 }
 

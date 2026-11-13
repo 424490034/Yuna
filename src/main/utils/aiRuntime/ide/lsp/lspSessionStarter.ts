@@ -53,6 +53,7 @@ export function resolveLspServerSpec(
 		args: config.args ?? [],
 		...(cwd ? { cwd } : {}),
 		...(env ? { env } : {}),
+		...(config.settings ? { settings: config.settings } : {}),
 	};
 }
 
