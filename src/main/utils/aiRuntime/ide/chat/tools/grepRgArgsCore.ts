@@ -180,10 +180,20 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
   const literalPaths = new Set(input.literalPaths ?? []);
   const pathItems: string[] = [];
   const selectors: GrepPathSelector[] = [];
+  // info 用户排除项（`!glob` 路径条目与 glob 参数中的 `!token`）
+  const userExclude: string[] = [];
   for (const raw of rawItems) {
     // info 字面优先：条目判定为真实存在的字面路径时不解析 `:N-M` 选择器
     if (literalPaths.has(raw)) {
       pathItems.push(raw);
+      continue;
+    }
+    // info 非字面存在的 `!` 条目是排除 glob，不进路径目标也不进 include
+    if (raw.startsWith('!')) {
+      const excluded = splitPathSelector(raw.slice(1)).path;
+      if (excluded) {
+        userExclude.push(excluded);
+      }
       continue;
     }
     const split = splitPathSelector(raw);
@@ -199,7 +209,10 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     if (item === '.') {
       continue;
     }
-    if (hasGlobChars(item)) {
+    // info 名为 `!name` 的真实文件按字面路径检索（不能被当成排除 glob）
+    if (item.startsWith('!')) {
+      pathGlobs.push(item);
+    } else if (hasGlobChars(item)) {
       include.push(item);
     } else if (looksLikeFile(item)) {
       pathGlobs.push(item);
@@ -215,19 +228,28 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
       include.push(`*${ext}`);
     }
   }
-  // info 附加 glob 过滤（空格/逗号分隔；含花括号的整体保留）
+  // info 附加 glob 过滤（空格/逗号分隔；含花括号的整体保留；`!token` 进排除集）
   for (const token of (input.glob ?? '').split(/\s+/)) {
     const trimmed = token.trim();
-    if (trimmed) {
-      include.push(trimmed);
+    if (!trimmed) {
+      continue;
     }
+    if (trimmed.startsWith('!')) {
+      const excluded = trimmed.slice(1);
+      if (excluded) {
+        userExclude.push(excluded);
+      }
+      continue;
+    }
+    include.push(trimmed);
   }
 
-  // info 生效范围：开关开启继承 IDE 设置；关闭使用 oh-my-pi 宽口径默认范围
+  // info 生效范围：开关开启继承 IDE 设置；关闭使用宽口径默认范围
   const scope = input.searchSettings ? resolveAiRetrievalScope(input.searchSettings) : null;
-  const exclude = scope
+  const baseExclude = scope
     ? scope.exclude
     : mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE);
+  const exclude = mergeExcludePatterns(baseExclude, userExclude);
   const respectGitIgnore = scope ? scope.respectGitIgnore : (input.gitignore ?? true);
   const userMaxFileBytes = toMaxFileSizeBytes(scope?.maxFileSizeMb ?? 0);
   const maxFileSize =

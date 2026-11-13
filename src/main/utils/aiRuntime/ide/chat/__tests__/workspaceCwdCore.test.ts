@@ -97,10 +97,17 @@ describe('extractLeadingCdCwd', () => {
 		expect(extractLeadingCdCwd('cd src&& ls')).toEqual({ cwd: 'src', rest: 'ls' });
 	});
 
-	it('遇 || ; | 放弃提取', () => {
+	it('遇 || | 放弃提取，接受分号连接', () => {
 		expect(extractLeadingCdCwd('cd src || ls')).toBeNull();
-		expect(extractLeadingCdCwd('cd src ; ls')).toBeNull();
 		expect(extractLeadingCdCwd('cd src | ls')).toBeNull();
+		expect(extractLeadingCdCwd('cd src ; ls')).toEqual({ cwd: 'src', rest: 'ls' });
+		expect(extractLeadingCdCwd('cd src; ls')).toEqual({ cwd: 'src', rest: 'ls' });
+	});
+
+	it('拒 case 终结符与后台连接（;; / ;& / ;|）', () => {
+		expect(extractLeadingCdCwd('cd src ;; ls')).toBeNull();
+		expect(extractLeadingCdCwd('cd src ;& ls')).toBeNull();
+		expect(extractLeadingCdCwd('cd src ;| ls')).toBeNull();
 	});
 
 	it('遇多参数放弃提取', () => {
@@ -151,6 +158,18 @@ describe('resolveEffectiveCommand 有效执行计划', () => {
 		const plan = resolveEffectiveCommand({ command: 'cd nope && ls', workspaceRoot: root });
 		expect(plan.cwd).toBe(path.resolve(root));
 		expect(plan.command).toBe('cd nope && ls');
+	});
+
+	it('分号前导 cd 在目标存在时提升为结构化工作目录', () => {
+		const plan = resolveEffectiveCommand({ command: 'cd src; ls', workspaceRoot: root });
+		expect(plan.cwd).toBe(path.join(path.resolve(root), 'src'));
+		expect(plan.command).toBe('ls');
+	});
+
+	it('分号前导 cd 目标不存在时保持命令原样（保留 shell 失败后续跑语义）', () => {
+		const plan = resolveEffectiveCommand({ command: 'cd nope; ls', workspaceRoot: root });
+		expect(plan.cwd).toBe(path.resolve(root));
+		expect(plan.command).toBe('cd nope; ls');
 	});
 
 	it('显式工作目录不存在时抛错', () => {

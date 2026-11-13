@@ -19,6 +19,55 @@ const READ_TRUNCATION_MARKERS: RegExp[] = [
   /\[showing lines \d+-\d+ of \d+; use offset=\d+ to continue\]\s*$/,
 ];
 
+/** 读工具的分页/截断通知（按末尾非空行判定） */
+const READ_TRUNCATION_NOTICE_LINES: RegExp[] = [
+  /^\[Showing (?=[^\]]*\b(?:lines?|bytes)\b)[^\]]*\bof\b[^\]]*\]$/i,
+  /^\[Showing line .*\]$/i,
+  /^\[\d+ more lines? in .* to continue\]$/i,
+  /^\[More lines in .* to continue\]$/i,
+  /^\[[^\]]*\d+ ln elided; re-read needed ranges\]$/i,
+  /^\[Line \d+ .*exceeds .* limit.*\]$/i,
+];
+
+/**
+ * 列宽截断通知：`[Some lines truncated to 512 chars]`，
+ * 或与分页通知组合后的 `[Showing lines 1-4 of 5. … Some lines truncated to 512 chars]`。
+ * 长行被截成 `…` 后长度不再能证明投影完整，写回必须无条件拒绝。
+ */
+const COLUMN_TRUNCATION_NOTICE =
+  /^\[Some lines truncated to -?\d+(?:\.\d+)?(?:e[+-]\d+)? (?:chars|bytes)(?:\. .*)?\]$/u;
+const COLUMN_TRUNCATION_IN_NOTICE =
+  /^\[.*Some lines truncated to -?\d+(?:\.\d+)?(?:e[+-]\d+)? (?:chars|bytes)(?:\. .*)?\]$/u;
+
+/** 取文本末个非空行（去尾部空白，按 CR/LF 回溯，不整串 split） */
+function lastNonBlankLine(content: string): string {
+  const trimmed = content.trimEnd();
+  if (trimmed.length === 0) {
+    return '';
+  }
+  const lf = trimmed.lastIndexOf('\n');
+  const cr = trimmed.lastIndexOf('\r');
+  return trimmed.slice(Math.max(lf, cr) + 1);
+}
+
+/** 判定投影末尾是否为列宽截断通知（含组合通知里的列宽条款） */
+export function isColumnCutProjection(content: string): boolean {
+  const line = lastNonBlankLine(content).trim();
+  return COLUMN_TRUNCATION_NOTICE.test(line) || COLUMN_TRUNCATION_IN_NOTICE.test(line);
+}
+
+/** 判定投影末尾是否为读截断/分页通知（不含列宽通知本身） */
+export function isTruncatedReadProjection(content: string): boolean {
+  const line = lastNonBlankLine(content).trim();
+  if (line.length === 0) {
+    return false;
+  }
+  return (
+    READ_TRUNCATION_MARKERS.some((re) => re.test(line)) ||
+    READ_TRUNCATION_NOTICE_LINES.some((re) => re.test(line))
+  );
+}
+
 /**
  * 截断投影守卫（K1）：
  * 待写内容以 read_file 截断/分页标记结尾、且现文件比待写内容长时，
@@ -30,11 +79,20 @@ export function guardWriteProjection(
   content: string,
   existingLength: number,
 ): WriteGuardResult {
-  if (existingLength <= 0 || existingLength <= content.length) {
+  if (existingLength <= 0) {
     return { blocked: false, reason: null };
   }
-  const endsWithTruncation = READ_TRUNCATION_MARKERS.some((re) => re.test(content));
-  if (!endsWithTruncation) {
+  // info 列宽截断行以 `…` 替代尾部，长度不再能证明投影完整：无条件拒绝
+  if (isColumnCutProjection(content)) {
+    return {
+      blocked: true,
+      reason:
+        `blocked: the content ends with a read column-cap notice (long lines were shown cut), so writing it back ` +
+        `would replace the full lines with truncated echoes. Re-read the cut lines in full and write the complete file, ` +
+        `or use edit_file for targeted changes.`,
+    };
+  }
+  if (existingLength <= content.length || !isTruncatedReadProjection(content)) {
     return { blocked: false, reason: null };
   }
   return {

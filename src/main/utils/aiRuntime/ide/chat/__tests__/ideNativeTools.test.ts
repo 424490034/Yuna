@@ -915,6 +915,43 @@ describe('ideNativeTools `<file>:conflict://N` 误拼前缀归一接线', () => 
   });
 });
 
+describe('ideNativeTools write 读投影回声守卫', () => {
+  it('内容以列宽通知结尾且目标已存在时拒绝回写，不进入 worker', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-projection-'));
+    try {
+      await fs.writeFile(path.join(root, 'a.ts'), 'const full = "real content";', 'utf8');
+      const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+      const { options } = buildOptions({ client: mock, workspaceRoot: root });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.write.execute({
+        path: 'a.ts',
+        content: 'const full = "real con…";\n[Some lines truncated to 512 chars]',
+      });
+      expect(String(output)).toContain('column-cap');
+      expect(String(output)).toContain('Re-read');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('新建文件不触发投影守卫（无可覆盖内容）', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-projection-new-'));
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+      const { options } = buildOptions({ client: mock, workspaceRoot: root });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.write.execute({
+        path: 'new.ts',
+        content: 'x\n[Some lines truncated to 512 chars]',
+      });
+      expect(mock.calls).toHaveLength(1);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('ideNativeTools write/edit 审批键与审批提示数据接线', () => {
   it('write 审批挂起时携带规范文件键作为会话记忆 path（approvalKeyForFilePath 归一）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });

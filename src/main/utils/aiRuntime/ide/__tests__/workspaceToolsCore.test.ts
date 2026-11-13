@@ -82,6 +82,25 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(normal.lastCompleteLine).toBe(3);
   });
 
+  it('renderReadFileWithLineNumbers 超宽行按列宽截断并附明确标记', () => {
+    const longLine = `${'x'.repeat(900)}-tail`;
+    const out = renderReadFileWithLineNumbers(`ok\n${longLine}\nend`, 1, 2000);
+    expect(out.columnTruncated).toBe(true);
+    expect(out.columnFirstLine).toBe(2);
+    expect(out.columnLastLine).toBe(2);
+    expect(out.text).toContain('[Some lines truncated to 512 chars]');
+    expect(out.text).toContain('…');
+    // info 截断后的单行显示宽度受预算约束（含行号前缀与省略号）
+    const cutRow = out.text.split('\n').find((row) => row.includes('…')) ?? '';
+    expect(cutRow.length).toBeLessThanOrEqual(512);
+  });
+
+  it('renderReadFileWithLineNumbers 普通行不追加列宽标记', () => {
+    const out = renderReadFileWithLineNumbers('a\nb\nc', 1, 2000);
+    expect(out.columnTruncated).toBe(false);
+    expect(out.text).not.toContain('Some lines truncated');
+  });
+
   it('matchGlobPattern 支持 ** 与单段 *', () => {
     expect(matchGlobPattern('src/a/b.ts', 'src/**/*.ts')).toBe(true);
     expect(matchGlobPattern('src/b.ts', 'src/**/*.ts')).toBe(true);
