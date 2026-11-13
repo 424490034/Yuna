@@ -24,6 +24,7 @@ interface FindModelEntry {
 interface FindSettings {
 	enabled: 'auto' | 'on' | 'off';
 	judgeModel?: string;
+	hitThreshold?: number;
 }
 
 /** 设置根快照（只取本卡需要的字段） */
@@ -56,6 +57,7 @@ export function FindSettingsCard() {
 	const [root, setRoot] = useState<FindSettingsRoot>({});
 	const [enabled, setEnabled] = useState<FindSettings['enabled']>(DEFAULT_FIND_SETTINGS.enabled);
 	const [judgeModel, setJudgeModel] = useState('');
+	const [hitThreshold, setHitThreshold] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 
@@ -71,6 +73,9 @@ export function FindSettingsCard() {
 			setRoot(next);
 			setEnabled(next.find?.enabled ?? DEFAULT_FIND_SETTINGS.enabled);
 			setJudgeModel(next.find?.judgeModel ?? '');
+			setHitThreshold(
+				typeof next.find?.hitThreshold === 'number' ? String(next.find.hitThreshold) : '',
+			);
 		} catch {
 			// info 读取失败保持默认值，不阻断设置页
 		} finally {
@@ -98,10 +103,17 @@ export function FindSettingsCard() {
 		}
 		setSaving(true);
 		try {
+			// info 阈值留空表示沿用内置 0.2；非法值不写入
+			const thresholdValue = Number(hitThreshold);
+			const validThreshold =
+				hitThreshold.trim() !== '' && Number.isFinite(thresholdValue) && thresholdValue > 0 && thresholdValue <= 1
+					? Math.round(thresholdValue * 100) / 100
+					: undefined;
 			await shell.invoke('settings:set', {
 				find: {
 					enabled,
 					...(judgeModel.trim() ? { judgeModel: judgeModel.trim() } : {}),
+					...(validThreshold !== undefined ? { hitThreshold: validThreshold } : {}),
 				},
 			});
 			message.success(t('settings.builtinTools.findSaved'));
@@ -111,7 +123,7 @@ export function FindSettingsCard() {
 		} finally {
 			setSaving(false);
 		}
-	}, [enabled, judgeModel, reload, shell, t]);
+	}, [enabled, hitThreshold, judgeModel, reload, shell, t]);
 
 	return (
 		<section className="ref-settings-section">
@@ -134,6 +146,23 @@ export function FindSettingsCard() {
 							{ value: 'off', label: t('settings.builtinTools.findOff') },
 						]}
 					/>
+				</div>
+				<div className="ref-settings-field">
+					<span>{t('settings.builtinTools.findHitThreshold')}</span>
+					<input
+						type="number"
+						min={0.01}
+						max={1}
+						step={0.05}
+						className="ref-settings-agent-number"
+						aria-label={t('settings.builtinTools.findHitThreshold')}
+						placeholder="0.20"
+						value={hitThreshold}
+						onChange={(event) => setHitThreshold(event.target.value)}
+					/>
+					<span className="ref-settings-field-hint">
+						{t('settings.builtinTools.findHitThresholdHint')}
+					</span>
 				</div>
 				<div className="ref-settings-field">
 					<span>{t('settings.builtinTools.findJudgeModel')}</span>

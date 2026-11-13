@@ -23,8 +23,8 @@ import { CapabilityNotSupportedError } from './utils/errors';
 import {
   runEngineSearch,
   assertEngineOutcome,
-  DEFAULT_TIMEOUT_MS,
 } from '../../websearch/engine';
+import { resolveSearchTimeoutMs } from '../../websearch/timeoutCore';
 import { fetchUrlContents } from '../../websearch/fetch';
 import type { SearchResultItem } from '../../websearch/providers/types';
 import {
@@ -140,7 +140,8 @@ export class WebSearchService {
       excludedSites: [],
       count: urls.length,
       signal: httpOptions?.signal ?? undefined,
-      timeoutMs: DEFAULT_TIMEOUT_MS,
+      // info 抓取复用检索超时配置（1~300 秒，缺省 60 秒）
+      timeoutMs: resolveSearchTimeoutMs(getExecutionConfig().timeoutSeconds),
     });
 
     if (results.length === 0 && errors.length > 0) {

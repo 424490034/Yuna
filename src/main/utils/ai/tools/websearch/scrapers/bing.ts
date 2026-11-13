@@ -3,6 +3,7 @@
  * 无 Key，GET 搜索结果页并解析 li.b_algo 结果块
  */
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
+import { HTML_QUERY_SYNTAX, formatQuery } from '../format';
 import { wrapProviderFailure } from '../providers/types';
 import { decodeHtmlText, getText } from '../providers/http';
 import {
@@ -129,7 +130,7 @@ export class BingProvider implements SearchProvider {
   // 执行搜索：GET 查询串请求结果页并解析
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
-      const requestUrl = `${BING_SEARCH_URL}?q=${encodeURIComponent(parsed.query)}`;
+      const requestUrl = `${BING_SEARCH_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
       const html = await getText(requestUrl, {
         headers: {
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',

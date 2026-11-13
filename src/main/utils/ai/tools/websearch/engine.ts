@@ -9,9 +9,10 @@ import { ProviderSearchError, wrapProviderFailure } from './providers/types';
 import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider, PROVIDER_IDS } from './providers/registry';
 import { HACKER_NEWS_PROVIDER_ID, isHackerNewsScopedSites } from './providers/hackernewsQuery';
 import { filterExcludedDomains } from './domains';
+import { resolveSearchTimeoutMs } from './timeoutCore';
 
-// 默认硬超时（毫秒）
-export const DEFAULT_TIMEOUT_MS = 15_000;
+// 默认硬超时（毫秒；配置项为 1~300 秒，缺省 60 秒）
+export const DEFAULT_TIMEOUT_MS = resolveSearchTimeoutMs(undefined);
 
 // 默认结果数量
 export const DEFAULT_COUNT = 5;

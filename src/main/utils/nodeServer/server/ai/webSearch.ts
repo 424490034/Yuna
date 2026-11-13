@@ -203,6 +203,7 @@ export async function saveConfigHandler({
     maxResults: 5,
     excludeDomains: [],
     compression: { method: 'none', cutoffLimit: 2000 },
+    ...(config.timeoutSeconds !== undefined ? { timeoutSeconds: config.timeoutSeconds } : {}),
   });
 
   return { data: { ok: true } };

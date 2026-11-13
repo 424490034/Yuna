@@ -169,4 +169,22 @@ describe('WebSearchService 配置解析', () => {
 
     expect(response.results.map((item) => item.url)).toEqual(['https://other.org/c']);
   });
+
+  it('检索超时按执行配置归一化（秒转毫秒）', async () => {
+    mockGetConfig.mockResolvedValue(makeStoreConfig([]));
+    setExecutionConfig({
+      maxResults: 5,
+      excludeDomains: [],
+      compression: { method: 'none', cutoffLimit: 2000 },
+      timeoutSeconds: 45,
+    });
+    const config = await resolveEngineConfig();
+    expect(config.timeoutMs).toBe(45_000);
+  });
+
+  it('执行配置未指定时读取库内超时配置', async () => {
+    mockGetConfig.mockResolvedValue({ ...makeStoreConfig([]), timeoutSeconds: 90 });
+    const config = await resolveEngineConfig();
+    expect(config.timeoutMs).toBe(90_000);
+  });
 });

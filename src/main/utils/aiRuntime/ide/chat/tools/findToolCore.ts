@@ -92,6 +92,8 @@ export interface FindSearchInput {
   searchSettings?: SearchSettings;
   /** 超时覆盖（毫秒；缺省 FIND_TIMEOUT_MS，供定向超时测试） */
   timeoutMs?: number;
+  /** 命中阈值覆盖（0~1；缺省 0.2，来自 find 设置） */
+  threshold?: number;
   /** 取消信号 */
   signal?: AbortSignal;
   /** 判官（存在时走四阶段级联；缺省保持纯词法） */
@@ -344,7 +346,7 @@ function cascadeToOutcome(input: FindSearchInput, cascade: FindCascadeResult): F
     bytesRead: cascade.stats.fileBytes,
     // 级联覆盖度不完整或结果数被 max_results 截断时标记截断
     truncated: cascade.coverage === 'partial' || cascade.totalHits > cascade.hits.length,
-    timedOut: false,
+    timedOut: cascade.timeout !== undefined,
     elapsedMs: cascade.stats.elapsedMs,
     ...(cascade.stats.failures.length > 0 ? { error: cascade.stats.failures[0] } : {}),
   };
@@ -374,8 +376,12 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       extraKeywords: input.extraKeywords ?? [],
       searchSettings: input.searchSettings ?? DEFAULT_SEARCH_SETTINGS,
       maxResults: normalizeFindMaxResults(input.maxResults),
+      ...(input.threshold !== undefined ? { threshold: input.threshold } : {}),
       ...(input.scopePath ? { scopePath: input.scopePath } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.timeoutMs && input.timeoutMs > 0
+        ? { deadline: AbortSignal.timeout(input.timeoutMs) }
+        : {}),
       judge: input.judge,
     });
     if (cascade.coverage !== 'unavailable') {
@@ -400,6 +406,8 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
 export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcome> {
   const startedAt = Date.now();
   const settings = input.searchSettings ?? DEFAULT_SEARCH_SETTINGS;
+  // info 词法回退与级联同口径：阈值优先取调用方配置
+  const threshold = input.threshold ?? FIND_THRESHOLD;
   const keywords = findKeywords(input.query, input.extraKeywords ?? []);
   const baseStats: FindStats = {
     filesScanned: 0,
@@ -413,11 +421,11 @@ export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcom
     return {
       query: input.query,
       keywords,
-      threshold: FIND_THRESHOLD,
+      threshold,
       hits: [],
       stats: { ...baseStats, elapsedMs: Date.now() - startedAt },
       text:
-        `no hits for "${input.query}" (τ ${FIND_THRESHOLD.toFixed(2)}) — ` +
+        `no hits for "${input.query}" (τ ${threshold.toFixed(2)}) — ` +
         'the query yielded no usable keywords; describe the behavior with concrete terms or use grep.',
     };
   }
@@ -507,7 +515,7 @@ export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcom
     for (const entry of pending) {
       const rawScore = candidates.find((candidate) => candidate.rel === entry.rel)?.score ?? 0;
       const score = Math.round((rawScore / fileDivisor) * 100) / 100;
-      if (score < FIND_THRESHOLD) {
+      if (score < threshold) {
         continue;
       }
       // info 区间得分按「本文件最强窗口」归一：这样文件级得分（可能来自文件名命中）
@@ -525,7 +533,7 @@ export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcom
             maxChars: FIND_SNIPPET_CHARS,
           }),
         }))
-        .filter((range) => range.score >= FIND_THRESHOLD)
+        .filter((range) => range.score >= threshold)
         .sort((a, b) => b.score - a.score || a.start - b.start)
         .slice(0, FIND_RANGES_SHOWN);
       if (ranges.length === 0) {
@@ -557,11 +565,11 @@ export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcom
     return {
       query: input.query,
       keywords,
-      threshold: FIND_THRESHOLD,
+      threshold,
       hits: shown,
       stats,
       text: (() => {
-        const report = formatFindReport({ query: input.query, keywords, hits: shown, stats });
+        const report = formatFindReport({ query: input.query, keywords, hits: shown, stats, threshold });
         // info 命中数被显式上限截断：附提示，避免模型误判已看全部
         const truncatedNote =
           hits.length <= maxResults
@@ -591,17 +599,21 @@ export function formatFindReport(args: {
   hits: readonly FindHit[];
   /** 统计 */
   stats: FindStats;
+  /** 命中阈值（缺省 0.2） */
+  threshold?: number;
 }): string {
   const { hits, stats } = args;
+  // info 阈值仅用于展示，未显式传入时沿用内置值
+  const threshold = args.threshold ?? FIND_THRESHOLD;
   const out: string[] = [];
   if (hits.length === 0) {
-    out.push(`no hits for "${args.query}" (τ ${FIND_THRESHOLD.toFixed(2)})`);
+    out.push(`no hits for "${args.query}" (τ ${threshold.toFixed(2)})`);
     out.push(
       'No file carried enough of these keywords. This is not proof of absence: widen the description, add grep_keywords, or use grep.',
     );
   } else {
     out.push(
-      `${hits.length} hit(s) for "${args.query}" (τ ${FIND_THRESHOLD.toFixed(2)}, lexical relevance), strongest first`,
+      `${hits.length} hit(s) for "${args.query}" (τ ${threshold.toFixed(2)}, lexical relevance), strongest first`,
     );
     out.push('');
     for (const hit of hits) {

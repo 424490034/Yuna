@@ -1,3 +1,5 @@
+import { decodeResponseBody } from './webCharsetCore';
+
 export type CacheEntry<T> = {
   value: T;
   expiresAt: number;
@@ -103,6 +105,7 @@ export async function readResponseText(
       : undefined;
 
   const body = (res as unknown as { body?: unknown }).body;
+  const contentType = res.headers.get("content-type");
   if (
     maxBytes &&
     body &&
@@ -111,10 +114,9 @@ export async function readResponseText(
     typeof (body as { getReader: () => unknown }).getReader === "function"
   ) {
     const reader = (body as ReadableStream<Uint8Array>).getReader();
-    const decoder = new TextDecoder();
     let bytesRead = 0;
     let truncated = false;
-    const parts: string[] = [];
+    const chunks: Uint8Array[] = [];
 
     try {
       for (;;) {
@@ -138,7 +140,7 @@ export async function readResponseText(
         }
 
         bytesRead += chunk.byteLength;
-        parts.push(decoder.decode(chunk, { stream: true }));
+        chunks.push(chunk);
 
         if (truncated || bytesRead >= maxBytes) {
           truncated = true;
@@ -146,7 +148,7 @@ export async function readResponseText(
         }
       }
     } catch {
-      // Best-effort: return whatever we decoded so far.
+      // Best-effort: return whatever bytes we have so far.
     } finally {
       if (truncated) {
         try {
@@ -157,13 +159,13 @@ export async function readResponseText(
       }
     }
 
-    parts.push(decoder.decode());
-    return { text: parts.join(""), truncated, bytesRead };
+    const joined = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    return { text: decodeResponseBody(joined, contentType), truncated, bytesRead };
   }
 
   try {
-    const text = await res.text();
-    return { text, truncated: false, bytesRead: text.length };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { text: decodeResponseBody(bytes, contentType), truncated: false, bytesRead: bytes.byteLength };
   } catch {
     return { text: "", truncated: false, bytesRead: 0 };
   }

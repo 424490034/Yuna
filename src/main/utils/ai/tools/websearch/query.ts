@@ -29,6 +29,14 @@ export interface StructuredQuery {
   sites: string[];
   // -site: 排除站点
   excludedSites: string[];
+  // inurl: 路径限定（多值 OR）
+  inUrl?: string[];
+  // -inurl: 路径排除
+  excludedInUrl?: string[];
+  // filetype:/ext: 文件类型限定
+  fileTypes?: string[];
+  // -filetype: 文件类型排除
+  excludedFileTypes?: string[];
   // after: 起始日期（ISO YYYY-MM-DD）
   after?: string;
   // before: 截止日期（ISO YYYY-MM-DD）
@@ -49,8 +57,12 @@ export interface QuerySyntax {
   or?: boolean;
   // 回拼 site:/-site:
   site?: boolean;
+  // 回拼 inurl:/-inurl: 与 filetype:/-filetype:
+  pathOperators?: boolean;
   // 回拼 after:/before: 日期边界
   dateRange?: boolean;
+  // 路径型操作符不可用时降级为关键词（HTML 引擎兜底）
+  demotePathOperators?: boolean;
 }
 
 // 引号字符集合
@@ -60,7 +72,19 @@ const QUOTE_CHARS = new Set(['"', '\u201c', '\u201d']);
 const DIRECTIVE_PATTERN = /^(-?)([a-zA-Z][a-zA-Z-]*):(.*)$/;
 
 // 已识别的操作符名称集合
-const DIRECTIVE_NAMES = new Set(['site', 'domain', 'after', 'since', 'before', 'until', 'lang', 'language']);
+const DIRECTIVE_NAMES = new Set([
+  'site',
+  'domain',
+  'after',
+  'since',
+  'before',
+  'until',
+  'lang',
+  'language',
+  'inurl',
+  'filetype',
+  'ext',
+]);
 
 // 判断字符是否为引号
 function isQuote(ch: string): boolean {
@@ -245,6 +269,27 @@ export function parseSearchQuery(raw: string): StructuredQuery {
         case 'language':
           query.lang = value.toLowerCase();
           break;
+        // 路径域：HTML 引擎可降级为关键词
+        case 'inurl':
+          if (negated) {
+            (query.excludedInUrl ??= []).push(value);
+          } else {
+            (query.inUrl ??= []).push(value);
+          }
+          break;
+        // 文件类型域：去掉前导点，按扩展名存储
+        case 'filetype':
+        case 'ext': {
+          const ext = value.replace(/^\./, '').toLowerCase();
+          if (ext) {
+            if (negated) {
+              (query.excludedFileTypes ??= []).push(ext);
+            } else {
+              (query.fileTypes ??= []).push(ext);
+            }
+          }
+          break;
+        }
         default:
           break;
       }

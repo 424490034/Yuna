@@ -121,4 +121,63 @@ describe('runFindCascade max_results 截断', () => {
       `(showing first 1 hits of ${result.totalHits}; narrow the query or raise max_results)`,
     );
   });
+
+  it('结果阈值可配：验证分低于阈值时不上榜并回显阈值', async () => {
+    const result = await runFindCascade({
+      root,
+      query: 'alphaWidget',
+      extraKeywords: ['alphaWidget'],
+      searchSettings: DEFAULT_SEARCH_SETTINGS,
+      threshold: 0.5,
+      judge: {
+        kind: 'native',
+        label: 'threshold',
+        async judge(request) {
+          // 验证请求 state 带 file；返回低于阈值的分数
+          const score = request.state.file !== undefined ? 0.3 : 0.5;
+          const answers: Record<string, number> = {};
+          for (const key of Object.keys(request.questions)) {
+            answers[key] = score;
+          }
+          return answers;
+        },
+      },
+    });
+    expect(result.hits).toHaveLength(0);
+    expect(result.threshold).toBe(0.5);
+    expect(result.text).toContain('τ 0.50');
+  });
+
+  it('截止时间只结束验证：返回已验证部分并标记 timeout', async () => {
+    const deadlineController = new AbortController();
+    const result = await runFindCascade({
+      root,
+      query: 'alphaWidget',
+      extraKeywords: ['alphaWidget'],
+      searchSettings: DEFAULT_SEARCH_SETTINGS,
+      judge: {
+        kind: 'native',
+        label: 'deadline',
+        async judge(request) {
+          // 验证阶段触发截止时间，模拟验证被墙钟预算切断
+          if (request.state.file !== undefined) {
+            const reason = new Error('deadline');
+            deadlineController.abort(reason);
+            throw reason;
+          }
+          const answers: Record<string, number> = {};
+          for (const key of Object.keys(request.questions)) {
+            answers[key] = 1;
+          }
+          return answers;
+        },
+      },
+      deadline: deadlineController.signal,
+    });
+    expect(result.timeout).toBeDefined();
+    expect(result.timeout?.passages).toBeGreaterThan(0);
+    expect(result.timeout?.verified).toBe(0);
+    expect(result.coverage).toBe('partial');
+    expect(result.text).toContain('timed out');
+  });
 });

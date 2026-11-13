@@ -19,6 +19,8 @@ export interface FindSettings {
 	enabled: FindEnabled;
 	/** 判官模型条目 id（空 = 依次回退 roleModels.judge / 会话模型 / 默认模型） */
 	judgeModel?: string;
+	/** 命中阈值（0~1；缺省沿用级联内置值） */
+	hitThreshold?: number;
 }
 
 /** 默认设置：默认 auto；yuan 无 native judge，因此实际不启用 */
@@ -35,7 +37,7 @@ function readSettingsRoot(): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-/** 归一化 find 设置（非法档位回退 auto，空白判官模型丢弃） */
+/** 归一化 find 设置（非法档位回退 auto，空白判官模型丢弃，非法阈值丢弃） */
 export function normalizeFindSettings(raw: unknown): FindSettings {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
 		return { ...DEFAULT_FIND_SETTINGS };
@@ -49,7 +51,23 @@ export function normalizeFindSettings(raw: unknown): FindSettings {
 		typeof input.judgeModel === 'string' && input.judgeModel.trim()
 			? input.judgeModel.trim()
 			: undefined;
-	return judgeModel ? { enabled, judgeModel } : { enabled };
+	const hitThreshold = normalizeHitThreshold(input.hitThreshold);
+	return {
+		enabled,
+		...(judgeModel ? { judgeModel } : {}),
+		...(hitThreshold !== undefined ? { hitThreshold } : {}),
+	};
+}
+
+/** 归一命中阈值：仅接受有限数值且落在 (0, 1] 区间 */
+function normalizeHitThreshold(value: unknown): number | undefined {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return undefined;
+	}
+	if (value <= 0 || value > 1) {
+		return undefined;
+	}
+	return Math.round(value * 100) / 100;
 }
 
 /** 读取当前 find 设置 */

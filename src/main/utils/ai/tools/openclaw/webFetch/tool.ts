@@ -25,6 +25,11 @@ import {
 import { fetchWithSsrFGuard, SsrFBlockedError } from '../utils/fetchGuard';
 import { wrapExternalContent, wrapWebContent } from '../utils/externalContent';
 import { retryAsync, createCircuitBreaker } from '../../../infra';
+import {
+  parseUrlReadTarget,
+  sliceUrlBody,
+  type UrlReadSelector,
+} from './urlReadSelectorCore';
 
 // Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
 function normalizeSecretInput(value: unknown): string {
@@ -61,7 +66,11 @@ const WEB_FETCH_CIRCUIT_BREAKER = createCircuitBreaker({
 });
 
 export const webFetchSchema = z.object({
-  url: z.string().describe('HTTP or HTTPS URL to fetch.'),
+  url: z
+    .string()
+    .describe(
+      'HTTP or HTTPS URL to fetch. Optional line selectors apply to the fetched body: :raw, :N, :N-M, :N+M, :N,M, :-N, :tail, :tail-N, and combinations like :raw:10-20.',
+    ),
   extractMode: z.enum(EXTRACT_MODES).describe('Extraction mode ("markdown" or "text"). Default: "markdown"').optional(),
   maxChars: z.number().describe('Maximum characters to return (truncates when exceeded).').optional(),
   timeoutSeconds: z.number().describe('Timeout in seconds. Default: 30').optional(),
@@ -152,8 +161,15 @@ export const webFetchTool: AnyAgentTool<WebFetchParams> = {
     const readabilityEnabled =
       typeof readability === 'boolean' ? readability : true;
 
+    // info URL 尾部选择器：先拆出正文目标，再按行范围/原始模式切片
+    const target = parseUrlReadTarget(url);
+    if (!target) {
+      throw new Error('Invalid URL: the URL is empty.');
+    }
+
     const result = await runWebFetch({
-      url,
+      url: target.url,
+      selector: target.selector,
       extractMode,
       maxChars: resolveMaxChars(
         maxChars,
@@ -211,6 +227,7 @@ type FirecrawlRuntimeParams = {
 
 type WebFetchRuntimeParams = FirecrawlRuntimeParams & {
   url: string;
+  selector: UrlReadSelector;
   extractMode: ExtractMode;
   maxChars: number;
   maxResponseBytes: number;
@@ -356,10 +373,13 @@ function buildFirecrawlWebFetchPayload(params: {
   finalUrlFallback: string;
   statusFallback: number;
   extractMode: ExtractMode;
+  selector: UrlReadSelector;
   maxChars: number;
   tookMs: number;
 }): Record<string, unknown> {
-  const wrapped = wrapWebFetchContent(params.firecrawl.text, params.maxChars);
+  // info Firecrawl 返回已抽取正文；行范围选择器在包裹前统一切片
+  const sliced = sliceUrlBody(params.firecrawl.text, params.selector);
+  const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
   const wrappedTitle = params.firecrawl.title
     ? wrapWebFetchField(params.firecrawl.title)
     : undefined;
@@ -556,6 +576,7 @@ async function maybeFetchFirecrawlWebFetchPayload(
     finalUrlFallback: params.finalUrlFallback,
     statusFallback: params.statusFallback,
     extractMode: params.extractMode,
+    selector: params.selector,
     maxChars: params.maxChars,
     tookMs: params.tookMs,
   });
@@ -567,7 +588,7 @@ async function runWebFetch(
   params: WebFetchRuntimeParams,
 ): Promise<Record<string, unknown>> {
   const cacheKey = normalizeCacheKey(
-    `fetch:${params.url}:${params.extractMode}:${params.maxChars}`,
+    `fetch:${params.url}:${params.extractMode}:${params.maxChars}:${JSON.stringify(params.selector)}`,
   );
   const cached = readCache(FETCH_CACHE, cacheKey);
   if (cached) {
@@ -719,7 +740,14 @@ async function runWebFetch(
     let title: string | undefined;
     let extractor = 'raw';
     let text = body;
-    if (contentType.includes('text/markdown')) {
+    // info raw 模式跳过正文抽取，直接对原始响应体切片
+    const rawMode =
+      params.selector.kind === 'raw' ||
+      (params.selector.kind === 'lines' && params.selector.raw) ||
+      (params.selector.kind === 'tail' && params.selector.raw);
+    if (rawMode) {
+      extractor = 'raw';
+    } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';
       if (params.extractMode === 'text') {
@@ -776,6 +804,10 @@ async function runWebFetch(
       }
     }
 
+    // info 行范围/tail 选择器对抽取后的正文切片；none/raw 原样返回
+    const sliced = sliceUrlBody(text, params.selector);
+    text = sliced.text;
+
     const wrapped = wrapWebFetchContent(text, params.maxChars);
     const wrappedTitle = title ? wrapWebFetchField(title) : undefined;
     const wrappedWarning = wrapWebFetchField(responseTruncatedWarning);
@@ -787,6 +819,10 @@ async function runWebFetch(
       title: wrappedTitle,
       extractMode: params.extractMode,
       extractor,
+      ...(params.selector.kind !== 'none' ? { readSelector: params.selector } : {}),
+      ...(params.selector.kind === 'lines' || params.selector.kind === 'tail'
+        ? { selectedLines: sliced.selectedLines }
+        : {}),
       externalContent: {
         untrusted: true,
         source: 'web_fetch',

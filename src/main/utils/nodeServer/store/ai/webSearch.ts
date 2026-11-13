@@ -11,6 +11,8 @@ export interface WebSearchStoreConfig {
   defaultFetchProvider: string;
   /** 各提供商的 API Key 和 Base URL 配置 */
   providers: WebSearchProviderConfig[];
+  /** 检索硬超时（秒；1~300，缺省 60） */
+  timeoutSeconds?: number;
 }
 
 export interface WebSearchProviderConfig {

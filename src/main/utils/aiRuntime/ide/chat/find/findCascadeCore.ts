@@ -107,6 +107,12 @@ export interface FindCascadeHit {
 /** 覆盖度 */
 export type FindCoverage = 'complete' | 'partial' | 'unavailable';
 
+/** 截止时间切断验证时的进度（已验证片段数 / 待验证片段数） */
+export interface FindTimeout {
+	verified: number;
+	passages: number;
+}
+
 /** 级联结果 */
 export interface FindCascadeResult {
 	hits: FindCascadeHit[];
@@ -116,6 +122,8 @@ export interface FindCascadeResult {
 	threshold: number;
 	keywords: string[];
 	stats: FindCascadeStats;
+	/** 截止时间切断验证时存在；命中为已验证部分 */
+	timeout?: FindTimeout;
 	text: string;
 }
 
@@ -127,8 +135,16 @@ export interface FindCascadeOptions {
 	searchSettings: SearchSettings;
 	/** 返回命中文件数上限（缺省不截断） */
 	maxResults?: number;
+	/** 命中阈值（0~1；缺省 0.2） */
+	threshold?: number;
 	scopePath?: string;
+	/** 调用方取消：任意阶段中止都向上抛出 */
 	signal?: AbortSignal;
+	/**
+	 * 单次调用的墙钟预算：仅切断验证阶段并返回已验证命中；
+	 * 更早阶段命中预算时向上抛出。
+	 */
+	deadline?: AbortSignal;
 	judge: FindJudge;
 	onProgress?: (message: string) => void;
 }
@@ -248,6 +264,8 @@ function renderCascadeText(args: {
 	hits: readonly FindCascadeHit[];
 	coverage: FindCoverage;
 	stats: FindCascadeStats;
+	threshold: number;
+	timeout?: FindTimeout;
 	totalHits?: number;
 }): string {
 	const out: string[] = [];
@@ -257,10 +275,15 @@ function renderCascadeText(args: {
 			`find unavailable for "${args.query}"${where}: all judge requests failed, nothing was judged. This is not evidence of absence; use grep.`,
 		);
 	} else if (args.hits.length === 0) {
-		out.push(`no hits for "${args.query}"${where} (τ ${THRESHOLD.toFixed(2)})`);
+		out.push(`no hits for "${args.query}"${where} (τ ${args.threshold.toFixed(2)})`);
 	} else {
 		out.push(
-			`${args.hits.length} hit(s) for "${args.query}"${where} (τ ${THRESHOLD.toFixed(2)}), strongest first`,
+			`${args.hits.length} hit(s) for "${args.query}"${where} (τ ${args.threshold.toFixed(2)}), strongest first`,
+		);
+	}
+	if (args.timeout) {
+		out.push(
+			`partial: timed out with ${args.timeout.verified} of ${args.timeout.passages} passages verified; unverified files may still match. Narrow the query or raise the timeout.`,
 		);
 	}
 	if (args.coverage === 'partial') {
@@ -301,7 +324,9 @@ function renderCascadeText(args: {
 export async function runFindCascade(options: FindCascadeOptions): Promise<FindCascadeResult> {
 	const startedAt = Date.now();
 	const timeout = AbortSignal.timeout(FIND_TIMEOUT_MS);
-	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+	const deadline = options.deadline ?? timeout;
+	const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+	const threshold = options.threshold ?? THRESHOLD;
 	const stats: FindCascadeStats = {
 		listed: 0,
 		requests: 0,
@@ -519,42 +544,51 @@ export async function runFindCascade(options: FindCascadeOptions): Promise<FindC
 	}
 	options.onProgress?.(`verifying ${survivors.length} passages in ${chosen.size} files`);
 	const results = new Map<number, { score: number; heat: FindHeatRange[]; lines: number; bytes: number }>();
-	await dispatch(verifyJobs, options.judge, signal, (job, outcome) => {
-		stats.requests += 1;
-		if (!outcome.ok) {
-			stats.failed += 1;
-			pushFailure(stats, `verification: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`);
-			return;
-		}
-		if (Object.keys(outcome.answers).length === 0) {
-			stats.failed += 1;
-			pushFailure(stats, 'verification: judge returned no parseable answers');
-			return;
-		}
-		let entry = results.get(job.plan);
-		if (!entry) {
-			entry = { score: 0, heat: [], lines: 0, bytes: 0 };
-			results.set(job.plan, entry);
-		}
-		job.passages.forEach((passage, key) => {
-			const score = outcome.answers[passageKey(key)];
-			if (score === undefined) {
-				stats.unanswered += 1;
+	// 截止时间切断验证时保留已验证命中；调用方取消或更早阶段中止仍向上抛出
+	let timeoutInfo: FindTimeout | undefined;
+	try {
+		await dispatch(verifyJobs, options.judge, signal, (job, outcome) => {
+			stats.requests += 1;
+			if (!outcome.ok) {
+				stats.failed += 1;
+				pushFailure(stats, `verification: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`);
 				return;
 			}
-			const text = plainContent(passage);
-			entry.score = Math.max(entry.score, score);
-			entry.heat.push({
-				start: passage.start,
-				end: passage.end,
-				p: score,
-				snippet: firstLineSnippet(passage),
+			if (Object.keys(outcome.answers).length === 0) {
+				stats.failed += 1;
+				pushFailure(stats, 'verification: judge returned no parseable answers');
+				return;
+			}
+			let entry = results.get(job.plan);
+			if (!entry) {
+				entry = { score: 0, heat: [], lines: 0, bytes: 0 };
+				results.set(job.plan, entry);
+			}
+			job.passages.forEach((passage, key) => {
+				const score = outcome.answers[passageKey(key)];
+				if (score === undefined) {
+					stats.unanswered += 1;
+					return;
+				}
+				const text = plainContent(passage);
+				entry.score = Math.max(entry.score, score);
+				entry.heat.push({
+					start: passage.start,
+					end: passage.end,
+					p: score,
+					snippet: firstLineSnippet(passage),
+				});
+				entry.lines += passage.end - passage.start + 1;
+				entry.bytes += Buffer.byteLength(text);
+				stats.windowsJudged += 1;
 			});
-			entry.lines += passage.end - passage.start + 1;
-			entry.bytes += Buffer.byteLength(text);
-			stats.windowsJudged += 1;
 		});
-	});
+	} catch (error) {
+		if (!deadline.aborted || options.signal?.aborted) {
+			throw error;
+		}
+		timeoutInfo = { verified: stats.windowsJudged, passages: survivors.length };
+	}
 
 	const hits: FindCascadeHit[] = [];
 	for (const [planIndex, entry] of results) {
@@ -564,14 +598,14 @@ export async function runFindCascade(options: FindCascadeOptions): Promise<FindC
 		}
 		stats.filesRead += 1;
 		stats.fileBytes += entry.bytes;
-		if (entry.score < THRESHOLD) {
+		if (entry.score < threshold) {
 			continue;
 		}
 		hits.push({
 			rel: plan.entry.rel,
 			nameScore: nameScore.get(plan.entry.rel),
 			contentScore: entry.score,
-			ranges: mergeHeat(entry.heat, THRESHOLD),
+			ranges: mergeHeat(entry.heat, threshold),
 			linesSeen: entry.lines,
 			truncated: plan.truncated || entry.lines < plan.total,
 		});
@@ -587,9 +621,30 @@ export async function runFindCascade(options: FindCascadeOptions): Promise<FindC
 			? hits
 			: hits.slice(0, Math.max(0, Math.floor(options.maxResults)));
 	const coverage: FindCoverage =
-		stats.failed === 0 ? 'complete' : stats.failed === stats.requests ? 'unavailable' : 'partial';
-	const text = renderCascadeText({ query: options.query, hits: shownHits, coverage, stats, totalHits });
-	return { hits: shownHits, totalHits, coverage, threshold: THRESHOLD, keywords, stats, text };
+		stats.failed === 0 && !timeoutInfo
+			? 'complete'
+			: stats.failed === stats.requests && !timeoutInfo
+				? 'unavailable'
+				: 'partial';
+	const text = renderCascadeText({
+		query: options.query,
+		hits: shownHits,
+		coverage,
+		stats,
+		threshold,
+		...(timeoutInfo ? { timeout: timeoutInfo } : {}),
+		totalHits,
+	});
+	return {
+		hits: shownHits,
+		totalHits,
+		coverage,
+		threshold,
+		keywords,
+		stats,
+		...(timeoutInfo ? { timeout: timeoutInfo } : {}),
+		text,
+	};
 }
 
 /** 导出常量供测试/设置展示 */

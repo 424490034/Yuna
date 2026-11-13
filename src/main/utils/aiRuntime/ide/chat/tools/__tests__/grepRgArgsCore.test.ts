@@ -332,3 +332,31 @@ describe('buildGrepRgSearchParams 隐藏文件开关', () => {
     expect(rg.includeHidden).toBe(true);
   });
 });
+
+describe('buildGrepRgSearchParams 二进制语义', () => {
+  it('显式命名文件按文本搜索（textMode=true）', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'assets/logo.png' });
+    expect(rg.textMode).toBe(true);
+  });
+
+  it('多个显式文件同样按文本搜索', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'a.bin;b.dat' });
+    expect(rg.textMode).toBe(true);
+  });
+
+  it('目录或 glob 范围保持跳过二进制（textMode 缺省）', () => {
+    expect(buildGrepRgSearchParams({ root: '/w', pattern: 'x' }).rg.textMode).toBeUndefined();
+    expect(buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src' }).rg.textMode).toBeUndefined();
+    expect(buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src/a.ts;lib' }).rg.textMode).toBeUndefined();
+    expect(buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: '*.bin' }).rg.textMode).toBeUndefined();
+  });
+
+  it('显式文件叠加类型/glob 过滤时不放宽为文本模式', () => {
+    expect(
+      buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'a.bin', type: 'ts' }).rg.textMode,
+    ).toBeUndefined();
+    expect(
+      buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'a.bin', glob: '*.md' }).rg.textMode,
+    ).toBeUndefined();
+  });
+});
