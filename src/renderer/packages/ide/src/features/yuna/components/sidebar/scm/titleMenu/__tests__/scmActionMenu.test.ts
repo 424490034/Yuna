@@ -31,6 +31,8 @@ function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActi
 		onDeleteTag: jest.fn(),
 		onDeleteRemoteTag: jest.fn(),
 		onStashChanges: jest.fn(),
+		onStashIncludeUntracked: jest.fn(),
+		onStashStaged: jest.fn(),
 		onViewStashes: jest.fn(),
 		onApplyLatestStash: jest.fn(),
 		onPopLatestStash: jest.fn(),
@@ -109,8 +111,27 @@ describe('SCM 标题动作菜单', () => {
 		const items = buildScmActionMenuItems(createInput());
 		expect(keys(childrenOf(items, 'remotesGroup'))).toEqual(['addRemote', 'removeRemote']);
 		expect(keys(childrenOf(items, 'tagsGroup'))).toEqual(['createTag', 'deleteTag', 'deleteRemoteTag', 'pushTags']);
-		expect(keys(childrenOf(items, 'stashGroup'))).toEqual(['stash', 'viewStashes', 'applyLatest', 'popLatest']);
+		expect(keys(childrenOf(items, 'stashGroup'))).toEqual([
+			'stash',
+			'stashIncludeUntracked',
+			'stashStaged',
+			'viewStashes',
+			'applyLatest',
+			'popLatest',
+		]);
 		expect(keys(childrenOf(items, 'worktreesGroup'))).toEqual(['createWorktree', 'openWorktree', 'deleteWorktree']);
+	});
+
+	it('储藏子菜单三变体回调分别触发', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		const stashItems = childrenOf(items, 'stashGroup');
+		stashItems[0]?.onClick?.();
+		stashItems[1]?.onClick?.();
+		stashItems[2]?.onClick?.();
+		expect(handlers.onStashChanges).toHaveBeenCalledTimes(1);
+		expect(handlers.onStashIncludeUntracked).toHaveBeenCalledTimes(1);
+		expect(handlers.onStashStaged).toHaveBeenCalledTimes(1);
 	});
 
 	it('头部动作回调触发对应处理函数', () => {

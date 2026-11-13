@@ -95,15 +95,54 @@ describe('useScmMainBranchList 分支菜单', () => {
 		expect(items.find((item) => item.key === 'rebase')?.label).toBe(t('scm.action.rebaseBranch'));
 	});
 
-	it('当前分支只保留检出菜单项', () => {
+	it('当前分支仅保留重命名与删除，删除标记危险且禁用', () => {
+		const { actions, typed } = makeActions();
+		const { hook, t } = renderList('main', typed);
+
+		act(() => {
+			hook.result.current.openMenu('main', makeEvent());
+		});
+		const items = hook.result.current.menuItems;
+
+		expect(items.map((item) => item.key)).toEqual(['rename', 'delete']);
+		expect(items.find((item) => item.key === 'rename')?.label).toBe(t('scm.renameBranch'));
+		expect(items.find((item) => item.key === 'rename')?.disabled).toBeFalsy();
+		expect(items.find((item) => item.key === 'delete')?.label).toBe(t('scm.deleteBranch'));
+		expect(items.find((item) => item.key === 'delete')?.danger).toBe(true);
+		expect(items.find((item) => item.key === 'delete')?.disabled).toBe(true);
+		expect(actions.requestDeleteBranch).not.toHaveBeenCalled();
+	});
+
+	it('当前分支重命名进入内联态', () => {
 		const { typed } = makeActions();
 		const { hook } = renderList('main', typed);
 
 		act(() => {
 			hook.result.current.openMenu('main', makeEvent());
 		});
+		act(() => {
+			hook.result.current.menuItems.find((item) => item.key === 'rename')?.onClick?.();
+		});
 
-		expect(hook.result.current.menuItems.map((item) => item.key)).toEqual(['checkout']);
+		expect(hook.result.current.renaming).toEqual({ old: 'main', draft: 'main' });
+	});
+
+	it('非当前分支检出可用且删除标记危险', () => {
+		const { typed } = makeActions();
+		const { hook, t, onCheckout } = renderList('main', typed);
+
+		act(() => {
+			hook.result.current.openMenu('dev', makeEvent());
+		});
+		const items = hook.result.current.menuItems;
+		act(() => {
+			items.find((item) => item.key === 'checkout')?.onClick?.();
+		});
+
+		expect(items.find((item) => item.key === 'checkout')?.label).toBe(t('scm.checkout'));
+		expect(items.find((item) => item.key === 'delete')?.danger).toBe(true);
+		expect(items.find((item) => item.key === 'delete')?.disabled).toBeFalsy();
+		expect(onCheckout).toHaveBeenCalledWith('dev');
 	});
 });
 

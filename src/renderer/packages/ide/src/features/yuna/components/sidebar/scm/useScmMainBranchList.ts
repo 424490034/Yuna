@@ -153,21 +153,27 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 		}
 	}, [newDraft, actions]);
 
-	/** 分支右键菜单项：检出 → 合并 → 变基 → 重命名 → 删除 */
-	const menuItems = useMemo(
-		(): ScmMenuItem[] => [
-			{ key: 'checkout', label: t('scm.checkout'), onClick: () => onCheckout(menu?.name ?? '') },
-			...(menu && menu.name !== current
-				? [
-						{ key: 'merge', label: t('scm.action.mergeBranch'), onClick: () => void actions.mergeBranch(menu.name) },
-						{ key: 'rebase', label: t('scm.action.rebaseBranch'), onClick: () => void actions.rebaseBranch(menu.name) },
-						{ key: 'rename', label: t('scm.renameBranch'), onClick: () => setRenaming({ old: menu.name, draft: menu.name }) },
-						{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: () => actions.requestDeleteBranch(menu.name, false) },
-					]
-				: []),
-		],
-		[t, menu, current, onCheckout, actions]
-	);
+	/** 分支右键菜单项：当前分支仅重命名与删除，非当前分支按检出、合并、变基、重命名、删除 */
+	const menuItems = useMemo((): ScmMenuItem[] => {
+		if (!menu) {
+			return [];
+		}
+		const target = menu.name;
+		// 当前分支不可检出、合并或变基到自身，保留重命名并禁用删除
+		if (target === current) {
+			return [
+				{ key: 'rename', label: t('scm.renameBranch'), onClick: () => setRenaming({ old: target, draft: target }) },
+				{ key: 'delete', label: t('scm.deleteBranch'), danger: true, disabled: true },
+			];
+		}
+		return [
+			{ key: 'checkout', label: t('scm.checkout'), onClick: () => onCheckout(target) },
+			{ key: 'merge', label: t('scm.action.mergeBranch'), onClick: () => void actions.mergeBranch(target) },
+			{ key: 'rebase', label: t('scm.action.rebaseBranch'), onClick: () => void actions.rebaseBranch(target) },
+			{ key: 'rename', label: t('scm.renameBranch'), onClick: () => setRenaming({ old: target, draft: target }) },
+			{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: () => actions.requestDeleteBranch(target, false) },
+		];
+	}, [t, menu, current, onCheckout, actions]);
 
 	return {
 		open,

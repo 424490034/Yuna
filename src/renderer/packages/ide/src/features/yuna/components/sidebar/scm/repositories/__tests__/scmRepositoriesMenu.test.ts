@@ -101,13 +101,35 @@ describe('scmRepositoriesMenu 本地分支', () => {
 		]);
 	});
 
-	it('当前分支禁用检出、合并、变基与删除', () => {
+	it('当前分支禁用检出、合并、变基与删除，保留创建分支与比较', () => {
 		const actions = { ...makeActions(), onMergeBranch: jest.fn(), onRebaseBranch: jest.fn() };
 		const items = buildScmArtifactMenuItems(makeContext('branches', actions, { current: true }));
 
 		for (const key of ['checkout', 'mergeBranch', 'rebaseBranch', 'deleteBranch']) {
 			expect(items.find((item) => item.key === key)?.disabled).toBe(true);
 		}
+		expect(items.find((item) => item.key === 'createBranchFrom')?.disabled).toBeFalsy();
+		expect(items.find((item) => item.key === 'compare')?.disabled).toBeFalsy();
+		expect(items.find((item) => item.key === 'deleteBranch')?.danger).toBe(true);
+	});
+
+	it('当前分支不渲染未接线的重命名项', () => {
+		const actions = { ...makeActions(), onMergeBranch: jest.fn(), onRebaseBranch: jest.fn() };
+		const items = buildScmArtifactMenuItems(makeContext('branches', actions, { current: true }));
+
+		expect(items.some((item) => item.key === 'renameBranch')).toBe(false);
+	});
+
+	it('非当前分支删除可用、标记危险并回传分支名', () => {
+		const onDeleteBranch = jest.fn();
+		const actions = { ...makeActions({ onDeleteBranch }), onMergeBranch: jest.fn(), onRebaseBranch: jest.fn() };
+		const items = buildScmArtifactMenuItems(makeContext('branches', actions));
+		const item = items.find((entry) => entry.key === 'deleteBranch');
+
+		item?.onClick?.();
+		expect(item?.danger).toBe(true);
+		expect(item?.disabled).toBeFalsy();
+		expect(onDeleteBranch).toHaveBeenCalledWith('main', 'dev');
 	});
 });
 

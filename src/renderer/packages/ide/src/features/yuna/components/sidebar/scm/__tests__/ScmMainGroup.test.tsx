@@ -2,7 +2,7 @@
  * ScmMainGroup 测试：主动作同步计数、发布分支提示与无暂存提交可用性。
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../../i18n';
 import type { GitPathStatusMap } from '../../../../explorer/types';
 import type { ScmWriteActions } from '../../../../hooks/useScmWriteActions';
@@ -89,6 +89,26 @@ function makeProps(overrides: Partial<ScmMainGroupProps> = {}): ScmMainGroupProp
 	};
 }
 
+/** 构造分离头指针仓库状态通道桩 */
+function makeDetachedShell(): NonNullable<Window['yunaShell']> {
+	const invoke = jest.fn(async (channel: string) => {
+		if (channel === 'git:repoState') {
+			return {
+				ok: true,
+				state: 'none',
+				isDetached: true,
+				hasHead: true,
+				upstream: 'origin/main',
+				ahead: 2,
+				behind: 1,
+				rebaseCommitMessage: '',
+			};
+		}
+		return { ok: true };
+	});
+	return { invoke } as unknown as NonNullable<Window['yunaShell']>;
+}
+
 /** 渲染主项目组 */
 function renderGroup(props: ScmMainGroupProps) {
 	return render(
@@ -166,5 +186,50 @@ describe('ScmMainGroup 主动作', () => {
 		fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
 		expect(actions.stash).not.toHaveBeenCalled();
+	});
+});
+
+describe('ScmMainGroup 分离头指针', () => {
+	it('有变更时固定展示可用提交且不展示发布/同步', async () => {
+		const { container } = renderGroup(
+			makeProps({
+				shell: makeDetachedShell(),
+				branch: '',
+				unstaged: ['a.ts'],
+				pathStatus: { 'a.ts': { xy: ' M', label: 'M' } } as GitPathStatusMap,
+				sync: { hasUpstream: true, ahead: 2, behind: 1, branch: 'main' },
+			}),
+		);
+
+		await waitFor(() => {
+			expect(container.querySelector('.ref-scmv-action-row')).toHaveAttribute('data-primary-kind', 'commitDetached');
+		});
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(button).toHaveTextContent('提交');
+		expect(button).not.toBeDisabled();
+		expect(button).not.toHaveTextContent('发布分支');
+		expect(button).not.toHaveTextContent('同步更改');
+		expect(container.querySelector('.ref-scmv-action-more')).toBeNull();
+	});
+
+	it('无变更时提交按钮禁用且不展示发布/同步', async () => {
+		const { container } = renderGroup(
+			makeProps({
+				shell: makeDetachedShell(),
+				branch: '',
+				sync: { hasUpstream: true, ahead: 2, behind: 1, branch: 'main' },
+			}),
+		);
+
+		await waitFor(() => {
+			expect(container.querySelector('.ref-scmv-action-row')).toHaveAttribute('data-primary-kind', 'commitDetached');
+		});
+		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
+
+		expect(button).toHaveTextContent('提交');
+		expect(button).toBeDisabled();
+		expect(button).not.toHaveTextContent('发布分支');
+		expect(button).not.toHaveTextContent('同步更改');
 	});
 });

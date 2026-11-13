@@ -3,6 +3,7 @@
  */
 
 import { useI18n } from '../../../../i18n';
+import { ScmStashMessageModal } from '../ScmStashMessageModal';
 import { ScmNameModal } from '../views/ScmNameModal';
 import { ScmTitleConfirmModal } from './ScmTitleConfirmModal';
 import { ScmTitleInputModal } from './ScmTitleInputModal';
@@ -62,6 +63,13 @@ export function ScmTitleMenuDialogs({ actions }: ScmTitleMenuDialogsProps) {
 				busy={actions.busy}
 				onCancel={actions.closeCreateWorktree}
 				onSubmit={actions.submitCreateWorktree}
+			/>
+			<ScmStashMessageModal
+				open={actions.stashVariant !== null}
+				variant={actions.stashVariant ?? 'changes'}
+				busy={actions.busy}
+				onCancel={actions.closeStash}
+				onSubmit={actions.submitStash}
 			/>
 			<ScmTitleConfirmModal
 				open={actions.confirm !== null}

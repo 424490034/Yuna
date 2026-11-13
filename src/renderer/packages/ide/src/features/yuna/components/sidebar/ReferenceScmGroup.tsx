@@ -426,6 +426,31 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				onSelect: commit.handleSelectAction,
 			};
 		}
+		// 分离头指针 / 标签态：主按钮固定为提交，抑制发布与同步
+		if (view.model.isDetached) {
+			return {
+				kind: 'commitDetached' as const,
+				label: t('scm.commit'),
+				title: t('scm.commit'),
+				icon: 'check' as const,
+				action: commit.commitAction,
+				disabled: commit.commitDisabled,
+				commitDisabled: commit.commitDisabled,
+				running: isCommitting,
+				canAmend: false,
+				// 分离态只做普通提交，不沿用记忆的推送/同步动作
+				onPrimary: () => {
+					if (commit.smartCommitBlocked) {
+						commit.requestAction('commit');
+						return;
+					}
+					void commit.submit();
+				},
+				onCancel: () => void actions.abort(folder.rootKey),
+				onSelect: commit.handleSelectAction,
+				smartCommitPrompt: commit.smartCommitPrompt,
+			};
+		}
 		if (paths.length > 0) {
 			const icon = commit.commitAction === 'commitPush' ? 'arrowUp' : commit.commitAction === 'commitSync' ? 'sync' : 'check';
 			return {
@@ -502,6 +527,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		busy,
 		localBusy,
 		view.model.operation,
+		view.model.isDetached,
 		view.repoState,
 		runOperation,
 		t,

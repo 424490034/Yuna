@@ -378,6 +378,31 @@ export function ScmMainGroup({
 				onSelect: commit.handleSelectAction,
 			};
 		}
+		// 分离头指针 / 标签态：主按钮固定为提交，抑制发布与同步
+		if (view.model.isDetached) {
+			return {
+				kind: 'commitDetached' as const,
+				label: t('scm.commit'),
+				title: t('scm.commit'),
+				icon: 'check' as const,
+				action: commit.commitAction,
+				disabled: commit.commitDisabled,
+				commitDisabled: commit.commitDisabled,
+				running: isCommitting,
+				canAmend: commit.canAmend,
+				// 分离态只做普通提交，不沿用记忆的推送/同步动作
+				onPrimary: () => {
+					if (commit.smartCommitBlocked) {
+						commit.requestAction('commit');
+						return;
+					}
+					void commit.submit();
+				},
+				onCancel: () => void actions.abort(),
+				onSelect: commit.handleSelectAction,
+				smartCommitPrompt: commit.smartCommitPrompt,
+			};
+		}
 		// 有变更时主按钮承载记忆的提交动作
 		if (changeCount > 0) {
 			const icon = commit.commitAction === 'commitPush' ? 'arrowUp' : commit.commitAction === 'commitSync' ? 'sync' : 'check';
@@ -445,7 +470,7 @@ export function ScmMainGroup({
 			onSelect: commit.handleSelectAction,
 			smartCommitPrompt: commit.smartCommitPrompt,
 		};
-	}, [commit, branch, isCommitting, sync, actions, staged, unstaged, untracked, conflicts, view.model.operation, view.repoState, t]);
+	}, [commit, branch, isCommitting, sync, actions, staged, unstaged, untracked, conflicts, view.model.operation, view.model.isDetached, view.repoState, t]);
 
 	return (
 		<div className={`ref-scm-main-group${alwaysShowActions ? ' ref-scm-show-actions' : ''}`} ref={view.containerRef}>

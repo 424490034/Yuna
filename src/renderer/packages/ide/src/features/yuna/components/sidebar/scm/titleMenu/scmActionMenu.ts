@@ -47,6 +47,10 @@ export interface ScmActionMenuHandlers {
 	onDeleteRemoteTag(): void;
 	/** 储藏更改 */
 	onStashChanges(): void;
+	/** 储藏（含未跟踪） */
+	onStashIncludeUntracked(): void;
+	/** 储藏（仅暂存） */
+	onStashStaged(): void;
 	/** 查看储藏列表 */
 	onViewStashes(): void;
 	/** 应用最新储藏 */
@@ -176,6 +180,12 @@ function buildStashItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	const { t, handlers } = input;
 	return [
 		{ key: 'stash', label: t('scm.action.stashChanges'), onClick: handlers.onStashChanges },
+		{
+			key: 'stashIncludeUntracked',
+			label: t('scm.action.stashIncludeUntracked'),
+			onClick: handlers.onStashIncludeUntracked,
+		},
+		{ key: 'stashStaged', label: t('scm.action.stashStaged'), onClick: handlers.onStashStaged },
 		{ key: 'viewStashes', label: t('scm.stashList'), onClick: handlers.onViewStashes },
 		{ key: 'applyLatest', label: t('scm.stashApplyLatest'), onClick: handlers.onApplyLatestStash },
 		{ key: 'popLatest', label: t('scm.stashPopLatest'), onClick: handlers.onPopLatestStash },

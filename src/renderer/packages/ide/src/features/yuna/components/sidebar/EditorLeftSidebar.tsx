@@ -634,8 +634,6 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		() => dispatchScmTitleAction('yuna:scm-create-branch'),
 		[dispatchScmTitleAction],
 	);
-	// 储藏更改
-	const requestStashChanges = useCallback(() => dispatchScmTitleAction('yuna:scm-stash'), [dispatchScmTitleAction]);
 	// 查看储藏列表
 	const requestViewStashes = useCallback(
 		() => dispatchScmTitleAction('yuna:scm-toggle-stash'),
@@ -663,7 +661,6 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		onPublishBranch: publishBranch,
 		onOpenBranchList: openBranchList,
 		onCreateBranch: requestCreateBranch,
-		onStashChanges: requestStashChanges,
 		onViewStashes: requestViewStashes,
 		onRefresh: refreshAfterTitleAction,
 		onError: onGitActionError,

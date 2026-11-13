@@ -10,6 +10,7 @@ import type { ScmTitleShell } from './titleMenuData';
 import type { ScmActionResult } from './titleMenuTypes';
 import { useScmTitleMenuDialogs, type ScmTitleMenuDialogsResult } from './useScmTitleMenuDialogs';
 import { useScmTitleMenuPicker, type ScmTitleMenuPickerResult } from './useScmTitleMenuPicker';
+import { useScmTitleMenuStash, type ScmTitleMenuStashResult } from './useScmTitleMenuStash';
 
 /** 网络动作集合 */
 export interface ScmTitleNetworkHandlers {
@@ -49,8 +50,6 @@ export interface UseScmTitleMenuActionsParams {
 	onOpenBranchList(): void;
 	/** 创建分支 */
 	onCreateBranch(): void;
-	/** 储藏更改 */
-	onStashChanges(): void;
 	/** 查看储藏列表 */
 	onViewStashes(): void;
 	/** 刷新仓库状态 */
@@ -63,7 +62,8 @@ export interface UseScmTitleMenuActionsParams {
 
 /** hook 返回值 */
 export type ScmTitleMenuActionsResult = ScmTitleMenuDialogsResult &
-	ScmTitleMenuPickerResult & {
+	ScmTitleMenuPickerResult &
+	ScmTitleMenuStashResult & {
 		/** 菜单项 */
 		menuItems: ScmMenuItem[];
 		/** 进行中 */
@@ -85,7 +85,6 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 		onPublishBranch,
 		onOpenBranchList,
 		onCreateBranch,
-		onStashChanges,
 		onViewStashes,
 		onRefresh,
 		onError,
@@ -138,6 +137,10 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 		requestConfirm: dialogs.requestConfirm,
 		startRename: dialogs.startRename,
 	});
+	// 储藏弹窗（标题菜单三条储藏变体共用）
+	const stash = useScmTitleMenuStash({ shell, rootKey, run });
+	// 打开储藏弹窗（菜单项与依赖复用同一引用）
+	const openStash = stash.openStash;
 	// 打开选择器（菜单项与依赖复用同一引用）
 	const openPicker = picker.openPicker;
 	// 危险确认入队（确认弹窗状态复用同一引用）
@@ -199,7 +202,9 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 					onPushTags: pushTags,
 					onDeleteTag: () => openPicker('deleteTag'),
 					onDeleteRemoteTag: () => openPicker('deleteRemoteTag'),
-					onStashChanges,
+					onStashChanges: () => openStash('changes'),
+					onStashIncludeUntracked: () => openStash('includeUntracked'),
+					onStashStaged: () => openStash('staged'),
 					onViewStashes,
 					onApplyLatestStash: applyLatestStash,
 					onPopLatestStash: popLatestStash,
@@ -225,7 +230,7 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 			dialogs.openCreateTag,
 			dialogs.openCreateWorktree,
 			pushTags,
-			onStashChanges,
+			openStash,
 			onViewStashes,
 			applyLatestStash,
 			popLatestStash,
@@ -233,5 +238,5 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 		],
 	);
 
-	return { ...dialogs, ...picker, menuItems, busy };
+	return { ...dialogs, ...picker, ...stash, menuItems, busy };
 }

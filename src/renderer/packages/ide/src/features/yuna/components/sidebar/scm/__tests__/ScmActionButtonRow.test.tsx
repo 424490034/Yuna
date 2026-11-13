@@ -35,7 +35,7 @@ function renderRow(props: ScmActionButtonRowProps) {
 }
 
 describe('ScmActionButtonRow 下拉箭头', () => {
-	it.each<ScmActionButtonRowProps['primaryKind']>(['publish', 'sync', 'continueMerge', 'continueRebase'])(
+	it.each<ScmActionButtonRowProps['primaryKind']>(['publish', 'sync', 'continueMerge', 'continueRebase', 'commitDetached'])(
 		'%s 主按钮不渲染下拉箭头',
 		(kind) => {
 			const { container } = renderRow(makeProps({ primaryKind: kind }));

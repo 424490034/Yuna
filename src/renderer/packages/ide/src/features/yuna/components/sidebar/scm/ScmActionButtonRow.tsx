@@ -13,6 +13,7 @@ import type { ScmCommitPrimaryAction } from './types';
 /** 主按钮当前承载的动作 */
 export type ScmCommitButtonPrimaryKind =
 	| 'commit'
+	| 'commitDetached'
 	| 'commitPush'
 	| 'commitSync'
 	| 'sync'
@@ -68,7 +69,7 @@ export function ScmActionButtonRow({
 	const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 	/** 提交四项统一禁用条件 */
 	const commitItemsDisabled = commitDisabled || running;
-	/** 仅提交类主按钮提供二级提交命令，同步/发布/继续操作无下拉 */
+	/** 仅普通分支提交类主按钮提供二级提交命令；分离头指针提交与同步/发布/继续操作无下拉 */
 	const showMore = primaryKind === 'commit' || primaryKind === 'commitPush' || primaryKind === 'commitSync';
 
 	// 主按钮动作类型切换时收起残留菜单

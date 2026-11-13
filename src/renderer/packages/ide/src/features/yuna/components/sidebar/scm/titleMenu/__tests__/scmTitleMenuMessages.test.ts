@@ -31,6 +31,8 @@ function createHandlers(): ScmActionMenuHandlers {
 		onDeleteTag: jest.fn(),
 		onDeleteRemoteTag: jest.fn(),
 		onStashChanges: jest.fn(),
+		onStashIncludeUntracked: jest.fn(),
+		onStashStaged: jest.fn(),
 		onViewStashes: jest.fn(),
 		onApplyLatestStash: jest.fn(),
 		onPopLatestStash: jest.fn(),
@@ -45,6 +47,10 @@ describe('SCM 标题动作文案', () => {
 	it('并行提交与储藏输入依赖的键存在', () => {
 		expect(zh('scm.stashMessagePlaceholder')).toBe('储藏信息（可选）');
 		expect(en('scm.stashMessagePlaceholder')).toBe('Stash message (optional)');
+		expect(zh('scm.action.stashIncludeUntracked')).toBe('储藏（含未跟踪）');
+		expect(en('scm.action.stashIncludeUntracked')).toBe('Stash (Include Untracked)');
+		expect(zh('scm.action.stashStaged')).toBe('储藏（仅暂存）');
+		expect(en('scm.action.stashStaged')).toBe('Stash Staged');
 		expect(zh('scm.error.commitMessageRequired')).toBe('请提供提交信息');
 		expect(en('scm.error.commitMessageRequired')).toBe('Please provide a commit message');
 	});
