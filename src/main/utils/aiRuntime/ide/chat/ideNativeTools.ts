@@ -37,6 +37,7 @@ import {
 } from './ideReadFileCache';
 // info 文件生命周期纯核心：原生 write 的读前置判定与结构化错误文本
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
+import { guardWriteProjection } from './writeGuardCore';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import { detectCriticalShellCommand } from './commandCriticalGuard';
@@ -831,6 +832,27 @@ function buildIdeNativeTool(
         }
       }
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
+      // info 读投影回声守卫（write）：内容以读截断/列宽通知结尾时拒绝回写。
+      // info 列宽投影无论长度一律拒绝；分页投影仅在短于现文件时拒绝（新建文件放行）。
+      if (proxyTool.name === 'write' && abs && typeof params.content === 'string') {
+        try {
+          const targetStat = await fs.stat(abs);
+          if (targetStat.isFile()) {
+            let existingLength = targetStat.size;
+            try {
+              existingLength = (await fs.readFile(abs, 'utf8')).length;
+            } catch {
+              // info 读取失败时退化为字节长度上界（仍可拦截列宽投影与明显更短的投影）
+            }
+            const projectionGuard = guardWriteProjection(params.content, existingLength);
+            if (projectionGuard.blocked) {
+              return projectionGuard.reason;
+            }
+          }
+        } catch {
+          // info 目标不存在/不可 stat：交由 worker 新建文件路径处理
+        }
+      }
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
         // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）

@@ -185,6 +185,11 @@ import {
   guardReadSelectorWrite,
   guardWriteProjection,
 } from './writeGuardCore';
+import {
+  applyWriteConvention,
+  buildWriteConventionNote,
+  detectWriteConvention,
+} from './writeConventionCore';
 import { resolveIdeMcpToolExposure } from '../../mcp/mcpSourcePolicy';
 import {
   createWebSearchToolEntry,
@@ -7111,8 +7116,12 @@ export async function buildIdeToolSet(
             // info 字面优先：条目整体（含 `:N-M`）真实存在时按字面路径，不解析选择器
             const literalPaths: string[] = [];
             for (const entry of splitGrepPathList(resolvedPath)) {
+              // info 字面优先判定：带行范围选择器的条目，以及 `!name` 排除条目，
+              // info 仅当磁盘上确有该字面路径时按字面搜索（否则 `!name` 作为排除 glob 处理）
+              const literalCandidate =
+                entry.startsWith('!') || splitPathSelector(entry).ranges !== undefined;
               if (
-                splitPathSelector(entry).ranges !== undefined &&
+                literalCandidate &&
                 (await defaultGrepPathProbe(path.resolve(root, entry))) === 'exists'
               ) {
                 literalPaths.push(entry);
@@ -10121,9 +10130,8 @@ export async function buildIdeToolSet(
           if (previousBuffer && !isProbablyTextBuffer(previousBuffer)) {
             return `error: ${normalized} appears to be a binary file; refusing to overwrite as text`;
           }
-          const previousContent = previousBuffer
-            ? decodeTextBuffer(previousBuffer).text
-            : '';
+          const previousMeta = previousBuffer ? decodeTextBuffer(previousBuffer) : null;
+          const previousContent = previousMeta?.text ?? '';
           // info 截断投影守卫（K1）：截断读回显当全文回写 → 拒绝并指引重取（防静默丢数据）
           const projectionGuard = guardWriteProjection(
             input.content,
@@ -10141,14 +10149,19 @@ export async function buildIdeToolSet(
             return selectorGuard.reason;
           }
           // info 编码保留：按既有文件编码写回（新文件 utf8；GBK/UTF-16 等不再写坏编码）
-          let writeEncoding: TextEncoding = 'utf8';
-          if (previousBuffer) {
-            writeEncoding = decodeTextBuffer(previousBuffer).encoding;
-          }
+          const writeEncoding: TextEncoding = previousMeta?.encoding ?? 'utf8';
+          // info 行尾约定保留：CRLF 文件的纯 LF 新内容写回前恢复 CRLF（BOM 由写编码承载）
+          const writeConvention = previousMeta
+            ? detectWriteConvention(previousContent, previousMeta.encoding)
+            : { crlf: false, bom: false, encoding: 'utf8' };
+          const writeContent = applyWriteConvention(input.content, writeConvention);
+          const writeConventionNote = previousMeta
+            ? buildWriteConventionNote(writeConvention)
+            : undefined;
           try {
             await fs.mkdir(path.dirname(abs), { recursive: true });
             // info 原子写（临时文件 + rename，防半写损坏）
-            writeTextFileAtomicSync(abs, input.content, writeEncoding);
+            writeTextFileAtomicSync(abs, writeContent, writeEncoding);
           } catch (err) {
             return `error: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -10166,7 +10179,7 @@ export async function buildIdeToolSet(
           }
           // info 写入成功后统计行变更入按日热力图（usageStats 关闭时跳过）
           if (readIdeUsageStatsSetting().enabled) {
-            const delta = computeLineDelta(previousContent, input.content);
+            const delta = computeLineDelta(previousContent, writeContent);
             if (delta.add > 0 || delta.del > 0) {
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
@@ -10177,7 +10190,7 @@ export async function buildIdeToolSet(
           const writeLspNotice = await runLspWriteThroughNotice({
             cwd: rootAbs,
             absPath: abs,
-            content: input.content,
+            content: writeContent,
             threadId,
             sessionKey: resolveCapabilitySessionKey(threadId, interaction),
             kind: 'write',
@@ -10189,20 +10202,22 @@ export async function buildIdeToolSet(
           });
           // info 写后语法回归检查（B1）：JSON 精确/脚本编译器诊断/括号启发式分层，
           // 检出问题以提示性警告附于成功文本（不硬失败），主模型下一步自修复
-          const writeGuard = await guardFileSyntax(normalized, input.content);
+          const writeGuard = await guardFileSyntax(normalized, writeContent);
           const writeGuardNotice = buildSyntaxGuardNotice(normalized, writeGuard);
           // info Created/Updated 区分 + 行数反馈（"Updated/Created X (N lines)"；空内容计 1 行）
           // info 写类触碰登记（touchFileInThread Write/Edit 统一触发；edit_file 同款）：
           // 侧栏文件数徽标对 write 新建文件同样计数
           onFileTouch?.(normalized);
-          const lineCount = input.content.split('\n').length;
+          const lineCount = writeContent.split('\n').length;
           const verb = previousBuffer ? 'updated' : 'created';
           // info hashline：登记写后全文版本并签发内容标签，后续 edit 可直接复用段头
           const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
-          const contentTag = registerEditSnapshot(editStore, normalized, input.content);
+          const contentTag = registerEditSnapshot(editStore, normalized, writeContent);
           resetEditNoop(editStore, normalized);
-          const writeNotices = [writeGuardNotice, writeLspNotice].filter(Boolean).join('\n');
-          return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)\n[${normalized}#${contentTag}]${writeNotices ? `\n${writeNotices}` : ''}`;
+          const writeNotices = [writeGuardNotice, writeLspNotice, writeConventionNote]
+            .filter(Boolean)
+            .join('\n');
+          return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${writeContent.length} chars)\n[${normalized}#${contentTag}]${writeNotices ? `\n${writeNotices}` : ''}`;
         },
       });
       // info 精确编辑工具：字符串替换（老内容必须唯一或 replace_all；走 write_file 同款审批/快照/统计路径）

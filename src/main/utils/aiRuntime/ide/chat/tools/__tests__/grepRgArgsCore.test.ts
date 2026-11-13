@@ -192,6 +192,36 @@ describe('buildGrepRgSearchParams 过滤', () => {
   });
 });
 
+describe('buildGrepRgSearchParams !glob 排除', () => {
+  it('path 条目的 !glob 进入排除集且不进入 include', () => {
+    const { rg, isMultiScope } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: '!*.test.ts' });
+    expect(rg.include).toBeUndefined();
+    expect(rg.exclude).toEqual(expect.arrayContaining(['*.test.ts']));
+    // info 仅排除项时搜索范围回落整根，按多文件口径处理
+    expect(isMultiScope).toBe(true);
+  });
+
+  it('目录目标 + 排除条目同时生效', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src;!vendor' });
+    expect(rg.pathGlobs).toEqual(['src/**']);
+    expect(rg.include).toBeUndefined();
+    expect(rg.exclude).toEqual(expect.arrayContaining(['vendor']));
+  });
+
+  it('glob 参数中的 !token 进入排除集', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', glob: '**/*.ts !**/*.spec.ts' });
+    expect(rg.include).toEqual(['**/*.ts']);
+    expect(rg.exclude).toEqual(expect.arrayContaining(['**/*.spec.ts']));
+  });
+
+  it('字面存在的 !name 文件按字面路径检索而非排除', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: '!note.txt', literalPaths: ['!note.txt'] });
+    expect(rg.pathGlobs).toEqual(['!note.txt']);
+    expect(rg.exclude).not.toEqual(expect.arrayContaining(['!note.txt']));
+    expect(rg.include).toBeUndefined();
+  });
+});
+
 describe('resolveGrepPathForRoot 与 buildGrepRgSearchParams 组合（多根寻址回归护栏）', () => {
   it('参考项目绝对路径解析后不再产生绝对 glob（原假阴性根因）', () => {
     const refRel = resolveGrepPathForRoot('/ref/src/views/system/menu', '/ref');

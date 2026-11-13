@@ -93,6 +93,13 @@ const terminalMock = {
 				sessionObserver?.(`__YUNA_DONE__:0:${token}__\n`);
 			}
 		}
+		// info 工作目录探针回显（前导 cd 命令执行后读回会话目录）
+		if (text.includes('__YUNA_CWD__')) {
+			const token = extractProbeToken(text);
+			if (token) {
+				sessionObserver?.(`__YUNA_CWD__:/w/src:${token}__\n`);
+			}
+		}
 		return true;
 	}),
 	getTerminalBuffer: jest.fn(() => null),
@@ -183,6 +190,21 @@ describe('terminal run 会话内执行', () => {
 		});
 		expect(terminalMock.observeSession).toHaveBeenCalledWith('sess-x', expect.any(Function));
 		expect(terminalMock.writeTerminalLine).toHaveBeenCalled();
+		expect(out).toContain('exit_code=');
+	}, 20_000);
+
+	it('前导 cd 分号命令执行后回写会话工作目录', async () => {
+		const set = (await buildIdeToolSet(
+			'/w',
+			'thread-t3',
+			makeInteraction('thread-t3'),
+		)) as Record<string, unknown>;
+		const out = await getExecute(set, 'terminal').execute({
+			action: 'run',
+			command: 'cd src; echo hi',
+			session_id: 'sess-x',
+		});
+		expect(terminalMock.setTerminalSessionCwd).toHaveBeenCalledWith('sess-x', '/w/src');
 		expect(out).toContain('exit_code=');
 	}, 20_000);
 

@@ -7,6 +7,7 @@
  */
 
 import { isPureCdCommand } from '../chat/persistentShellCdCore';
+import { extractLeadingCdCwd } from '../chat/workspaceCwdCore';
 import { stripAnsiControlSequences } from './ansiStripCore';
 import {
 	buildCwdProbe,
@@ -56,7 +57,7 @@ export type InSessionRunResult = {
 	sessionExited: boolean;
 	/** 命令结束但退出码不可解析（硬错误） */
 	missingExitCode: boolean;
-	/** 读回的工作目录（仅纯 cd 命令读回） */
+	/** 读回的工作目录（纯 cd 或前导 cd 命令读回） */
 	cwd: string | null;
 	/** 工作目录是否已解析出来 */
 	cwdResolved: boolean;
@@ -189,9 +190,11 @@ export async function runInSession(
 				cwdResolved: false,
 			};
 		}
-		// info 纯 cd 命令：追加工作目录探针，读回该会话的真实工作目录
+		// info 纯 cd 或前导 cd（`cd x && …` / `cd x; …`）：追加工作目录探针，
+		// info 读回该会话的真实工作目录（`;` 目标不存在时 shell 不改目录，探针结果同样准确）
 		let cwd: string | null = null;
-		if (isPureCdCommand(command)) {
+		const changesDirectory = isPureCdCommand(command) || extractLeadingCdCwd(command) !== null;
+		if (changesDirectory) {
 			const cwdProbe = buildCwdProbe(adapter.shellFamily, token);
 			if (cwdProbe) {
 				const cwdStart = buffer.length;
