@@ -51,8 +51,12 @@ export interface AuthPool {
   markSuccess(accountId: string, now?: number): void;
   /** 记录失败并进入冷却（指数退避，封顶） */
   markFailure(accountId: string, now?: number): AuthHealthRecord;
-  /** 选择账户（优先会话粘性账户） */
-  select(input: { affinityAccountId?: string; now?: number }): AuthSelection;
+  /** 选择账户（优先会话粘性账户；可排除本轮已尝试账户） */
+  select(input: {
+    affinityAccountId?: string;
+    now?: number;
+    excludeAccountIds?: readonly string[];
+  }): AuthSelection;
   /** 查询账户（按 id 读取池内注册信息；未注册返回 undefined） */
   getAccount(accountId: string): AuthPoolAccount | undefined;
   /** 读取健康记录 */
@@ -121,15 +125,22 @@ export function createAuthPool(): AuthPool {
       return { ...record };
     },
     /** 选择账户 */
-    select(input: { affinityAccountId?: string; now?: number }): AuthSelection {
+    select(input: {
+      affinityAccountId?: string;
+      now?: number;
+      excludeAccountIds?: readonly string[];
+    }): AuthSelection {
       const now = input.now ?? Date.now();
-      const enabled = [...accounts.values()].filter((account) => account.enabled !== false);
+      const excluded = new Set(input.excludeAccountIds ?? []);
+      const enabled = [...accounts.values()].filter(
+        (account) => account.enabled !== false && !excluded.has(account.id),
+      );
       if (enabled.length === 0) {
         return { degraded: false, message: '鉴权池为空或全部禁用' };
       }
 
       // info 会话粘性优先：粘性账户健康时直接命中
-      if (input.affinityAccountId) {
+      if (input.affinityAccountId && !excluded.has(input.affinityAccountId)) {
         const sticky = accounts.get(input.affinityAccountId);
         if (sticky && available(sticky, now)) {
           return {

@@ -232,6 +232,18 @@ describe('鉴权池', () => {
   it('空池返回无账户', () => {
     expect(createAuthPool().select({}).accountId).toBeUndefined();
   });
+
+  it('排除本轮已尝试账户后再选下一跳', () => {
+    const pool = createAuthPool();
+    pool.register({ id: 'a', providerId: 'p' });
+    pool.register({ id: 'b', providerId: 'p' });
+    // info 排除 a 后不应回选 a，即使 a 健康
+    expect(pool.select({ excludeAccountIds: ['a'], now: 2000 }).accountId).toBe('b');
+    // info 粘性账户被排除时同样回退到其余健康账户
+    expect(
+      pool.select({ affinityAccountId: 'a', excludeAccountIds: ['a'], now: 2000 }).accountId,
+    ).toBe('b');
+  });
 });
 
 describe('协议能力矩阵', () => {
