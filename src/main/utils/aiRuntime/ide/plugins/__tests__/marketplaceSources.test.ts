@@ -5,7 +5,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cloneRepo, copyPathReplacing, downloadFile, parseMarketplaceInput } from '../marketplaceSources';
+import {
+  cleanupMarketplaceReplacementResidues,
+  cloneRepo,
+  copyPathReplacing,
+  downloadFile,
+  parseMarketplaceInput,
+} from '../marketplaceSources';
 
 // info mock simple-git（clone 副作用不真实执行）
 const cloneMock = jest.fn().mockResolvedValue(undefined);
@@ -156,5 +162,45 @@ describe('copyPathReplacing 原子切换', () => {
     copyPathReplacing(source, target);
 
     expect(fs.readFileSync(target, 'utf8')).toBe('{"v":2}');
+  });
+});
+
+describe('残留清扫', () => {
+  test('清理超过时限的本模块残留，保留新鲜与无关目录', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-replace-residue-'));
+    const staleStaging = path.join(root, `demo.${process.pid}.1000.staging`);
+    const stalePrevious = path.join(root, `demo.${process.pid}.1000.previous`);
+    const freshStaging = path.join(root, `demo.${process.pid}.${Date.now()}.staging`);
+    const unrelated = path.join(root, 'other.staging');
+    for (const dir of [staleStaging, stalePrevious, freshStaging, unrelated]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(staleStaging, old, old);
+    fs.utimesSync(stalePrevious, old, old);
+
+    cleanupMarketplaceReplacementResidues(root, { minAgeMs: 10 * 60 * 1000 });
+
+    expect(fs.existsSync(staleStaging)).toBe(false);
+    expect(fs.existsSync(stalePrevious)).toBe(false);
+    expect(fs.existsSync(freshStaging)).toBe(true);
+    expect(fs.existsSync(unrelated)).toBe(true);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test('替换前顺带清理同目标的陈年残留', () => {
+    const source = path.join(tmpDir, 'replace-clean-src');
+    const target = path.join(tmpDir, 'replace-clean-target');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'plugin.json'), '{"name":"new"}', 'utf8');
+    const stale = path.join(tmpDir, `replace-clean-target.${process.pid}.1000.staging`);
+    fs.mkdirSync(stale, { recursive: true });
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(stale, old, old);
+
+    copyPathReplacing(source, target);
+
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.readFileSync(path.join(target, 'plugin.json'), 'utf8')).toBe('{"name":"new"}');
   });
 });

@@ -11,6 +11,25 @@ import path from 'node:path';
 
 import { resolvePluginStringSource } from '../pluginSourceResolver';
 
+/** 探测当前环境是否支持创建目录链接（Windows 用 junction 免提权） */
+function canCreateDirectorySymlink(): boolean {
+  const probeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-symlink-probe-'));
+  const probeTarget = path.join(probeRoot, 'target');
+  const probeLink = path.join(probeRoot, 'link');
+  try {
+    fs.mkdirSync(probeTarget);
+    fs.symlinkSync(probeTarget, probeLink, process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fs.rmSync(probeRoot, { recursive: true, force: true });
+  }
+}
+
+// info 链接不可用时明确跳过符号链接用例
+const symlinkIt = canCreateDirectorySymlink() ? it : it.skip;
+
 describe('pluginSourceResolver 字符串源', () => {
   let marketRoot: string;
   let contentRoot: string;
@@ -65,5 +84,13 @@ describe('pluginSourceResolver 字符串源', () => {
 
   it('目录不存在时报错', () => {
     expect(() => resolvePluginStringSource('missing', { contentRoot, pluginRoot })).toThrow(/does not exist/);
+  });
+
+  symlinkIt('pluginRoot 内指向外部的符号链接被拒绝', () => {
+    const outside = path.join(marketRoot, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.symlinkSync(outside, path.join(pluginRoot, 'escape-link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    expect(() => resolvePluginStringSource('escape-link', { contentRoot, pluginRoot })).toThrow(/outside/);
   });
 });

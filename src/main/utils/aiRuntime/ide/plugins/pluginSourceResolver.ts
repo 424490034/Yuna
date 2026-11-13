@@ -80,13 +80,38 @@ function resolveGitPrefixedSource(source: string): ResolvedPluginSource {
 	return { kind: 'git', url: normalized.url, ...(normalized.ref ? { ref: normalized.ref } : {}) };
 }
 
-/** 校验并返回目录源（越出根目录直接拒绝） */
+/** 读取真实路径；目标不存在时返回 null（回退词法校验） */
+function realPathOrNull(targetPath: string): string | null {
+	try {
+		return fs.realpathSync(targetPath);
+	} catch (error) {
+		if (errorCodeOf(error) === 'ENOENT') {
+			return null;
+		}
+		throw error;
+	}
+}
+
+/**
+ * 校验并返回目录源（越出根目录直接拒绝）。
+ *
+ * 先做词法拦截，再用 realpath 校验真实路径，避免 pluginRoot 内指向外部的符号链接逃逸；
+ * 目标尚不存在时回退词法结果，交给调用方报目录缺失。
+ */
 function resolveDirectoryInside(root: string, relativePath: string, source: string): string {
 	const resolved = path.resolve(root, relativePath);
 	if (!isPathInsideRoot(resolved, root)) {
 		throw new Error(`Plugin source "${source}" resolves outside the marketplace root "${root}".`);
 	}
-	return resolved;
+	const realTarget = realPathOrNull(resolved);
+	if (!realTarget) {
+		return resolved;
+	}
+	const realRoot = realPathOrNull(root) ?? path.resolve(root);
+	if (!isPathInsideRoot(realTarget, realRoot)) {
+		throw new Error(`Plugin source "${source}" resolves outside the marketplace root "${root}".`);
+	}
+	return realTarget;
 }
 
 /**
