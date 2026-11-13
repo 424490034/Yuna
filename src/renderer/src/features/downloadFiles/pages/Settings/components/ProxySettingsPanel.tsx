@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   useGetAppliedProxy,
@@ -50,14 +51,14 @@ export const ProxySettingsPanel: React.FC = () => {
       const response = await importSystem({ data: null });
       const result = response.data;
       if (!result?.ok) {
-        message.info(result?.reason || '未检测到可用的系统代理');
+        message.info(result?.reason || t("No usable system proxy detected"));
         return;
       }
       setDraft(result.settings);
       await refetch();
-      message.success('已导入并应用系统代理');
+      message.success(t("Imported and applied the system proxy"));
     } catch (error) {
-      message.error((error as Error).message || '导入系统代理失败');
+      message.error((error as Error).message || t("Failed to import system proxy"));
     }
   }, [importSystem, message, refetch]);
 
@@ -69,12 +70,12 @@ export const ProxySettingsPanel: React.FC = () => {
     try {
       const response = await validate({ data: { settings: draft } });
       if (response.data?.ok) {
-        message.success('代理配置校验通过');
+        message.success(t("Proxy configuration validated"));
       } else {
-        message.error(response.data?.reason || '代理配置校验失败');
+        message.error(response.data?.reason || t("Proxy configuration validation failed"));
       }
     } catch (error) {
-      message.error((error as Error).message || '代理校验失败');
+      message.error((error as Error).message || t("Proxy validation failed"));
     }
   }, [draft, message, validate]);
 
@@ -89,9 +90,9 @@ export const ProxySettingsPanel: React.FC = () => {
         data: { preferences: { user: { proxy: draft } } },
       });
       await refetch();
-      message.success('代理设置已保存');
+      message.success(t("Proxy settings saved"));
     } catch (error) {
-      message.error((error as Error).message || '代理设置保存失败');
+      message.error((error as Error).message || t("Failed to save proxy settings"));
     } finally {
       setSaving(false);
     }
@@ -102,7 +103,7 @@ export const ProxySettingsPanel: React.FC = () => {
       <StatusCard>
         <StatusLine>
           <span>
-            <Spinner $size={14} /> 正在读取代理状态…
+            <Spinner $size={14} /> {t("Loading proxy status...")}
           </span>
         </StatusLine>
       </StatusCard>
@@ -111,7 +112,7 @@ export const ProxySettingsPanel: React.FC = () => {
 
   return (
     <PanelSection>
-      <PanelTitle>代理状态</PanelTitle>
+      <PanelTitle>{t("Proxy status")}</PanelTitle>
       <ProxyStatusCard applied={appliedResult.data} />
       {draft ? (
         <>
@@ -122,21 +123,21 @@ export const ProxySettingsPanel: React.FC = () => {
               loading={importResult.loading}
               onClick={() => void handleImport()}
             >
-              导入系统代理
+              {t("Import system proxy")}
             </DownloaderButton>
             <DownloaderButton
               variant="outline"
               loading={validateResult.loading}
               onClick={() => void handleValidate()}
             >
-              校验代理
+              {t("Validate proxy")}
             </DownloaderButton>
             <DownloaderButton
               variant="primary"
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存代理设置
+              {t("Save proxy settings")}
             </DownloaderButton>
           </Actions>
         </>

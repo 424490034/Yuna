@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useState } from 'react';
 import type { FormInstance } from 'antd';
 import { analyzeDownloadInput } from '../../../../../../../shared/lib/download-source-input';
@@ -72,7 +73,7 @@ export const useLinksSubmit = ({
     const raw = values.urls ?? '';
     const container = interpretContainer(raw);
     if (container?.rejected) {
-      message.error(container.userNotice?.message ?? '无法解析输入');
+      message.error(container.userNotice?.message ?? t("Unable to parse input"));
       return false;
     }
     const interpretedUrls = container?.urls ?? [];
@@ -120,20 +121,20 @@ export const useLinksSubmit = ({
       extraLines.filter((line) => !line.valid).length;
 
     if (skipped > 0) {
-      message.warning(`已跳过 ${skipped} 条队列中已存在的链接`);
+      message.warning(t("Skipped {0} links already in the queue", { "0": skipped }));
     }
     if (plan.requests.length + extraPlan.requests.length === 0) {
       if (skipped === 0) {
         message.error(
           raw.trim() || (values.extraUris ?? '').trim()
-            ? '没有有效的下载链接'
-            : '请至少输入一个下载链接',
+            ? t("No valid download links")
+            : t("Enter at least one download link"),
         );
       }
       return false;
     }
     if (invalidCount > 0) {
-      message.warning(`已跳过 ${invalidCount} 条无效链接，失败行会保留在输入框`);
+      message.warning(t("Skipped {0} invalid links; failed lines remain in the input", { "0": invalidCount }));
     }
 
     setSubmitting(true);
@@ -157,14 +158,14 @@ export const useLinksSubmit = ({
             line: request.line,
             url: request.url,
             ok,
-            error: ok ? '' : '任务创建失败',
+            error: ok ? '' : t("Failed to create task"),
           });
         } catch (error) {
           results.push({
             line: request.line,
             url: request.url,
             ok: false,
-            error: (error as Error).message || '任务创建失败',
+            error: (error as Error).message || t("Failed to create task"),
           });
         }
       }
@@ -201,15 +202,15 @@ export const useLinksSubmit = ({
       const firstError =
         summary.firstError ||
         extraSummary.firstError ||
-        (invalidCount > 0 ? '存在无法提交的链接' : '');
+        (invalidCount > 0 ? t("Some links cannot be submitted") : '');
       if (succeeded > 0 && failed === 0) {
-        message.success(`已添加 ${succeeded} 个任务`);
+        message.success(t("Added {0} tasks", { "0": succeeded }));
       } else if (succeeded > 0) {
         message.warning(
-          `已添加 ${succeeded} 个任务，${failed} 个未成功：${firstError}`,
+          t("Added {0} tasks with {1} failures: {2}", { "0": succeeded, "1": failed, "2": firstError }),
         );
       } else {
-        message.error(firstError || '任务创建失败');
+        message.error(firstError || t("Failed to create task"));
       }
       // 存在失败行或无效行时保持对话框打开，便于逐行修正
       if (succeeded > 0 && failed === 0) {

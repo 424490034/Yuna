@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileInfo } from '../../../../../../../apis/aria2/query';
 import { useChangeTaskOptions } from '../../../../../../../apis/aria2/query';
@@ -169,7 +170,7 @@ export const useFileSelection = ({
   // 保存文件选择
   const handleSave = useCallback(async () => {
     if (selected.length === 0) {
-      message.error('请至少选择一个文件');
+      message.error(t("Select at least one file"));
       return;
     }
     setSaving(true);
@@ -182,9 +183,9 @@ export const useFileSelection = ({
       });
       basisRef.current = [...selected];
       setDirty(false);
-      message.success('文件选择已保存');
+      message.success(t("File selection saved"));
     } catch (err) {
-      message.error((err as Error).message || '保存文件选择失败');
+      message.error((err as Error).message || t("Failed to save file selection"));
     } finally {
       setSaving(false);
     }

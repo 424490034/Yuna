@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { TorrentProgress } from '../../../../../../../main/utils/torrent/types';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -34,13 +35,13 @@ export const JobProgressPanel: React.FC<JobProgressPanelProps> = ({
   return (
     <Section role="status" aria-live="polite">
       <ProgressMeta>
-        <span>正在计算分片哈希</span>
+        <span>{t("Calculating piece hashes")}</span>
         <span>{percent.toFixed(0)}%</span>
       </ProgressMeta>
-      <DownloaderProgress percent={percent} ariaLabel="种子创建进度" />
+      <DownloaderProgress percent={percent} ariaLabel={t("Torrent creation progress")} />
       <ProgressMeta>
         <CurrentFile title={progress.currentFile}>
-          {progress.currentFile || '准备中'}
+          {progress.currentFile || t("Preparing")}
         </CurrentFile>
         <span>
           {formatBytes(progress.processed)} / {formatBytes(progress.total)}
@@ -53,7 +54,7 @@ export const JobProgressPanel: React.FC<JobProgressPanelProps> = ({
           loading={cancelling}
           onClick={onCancel}
         >
-          取消创建
+          {t("Cancel creation")}
         </DownloaderButton>
       </Actions>
     </Section>

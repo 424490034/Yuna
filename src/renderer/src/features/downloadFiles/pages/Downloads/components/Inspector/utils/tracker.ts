@@ -1,14 +1,15 @@
+import { localized, t } from '../../../../../i18n';
 import type { TaskTrackerRowRole } from '../../../../../../../../../main/utils/aria2/tracker/taskTrackerPlan';
 import type { DownloadTaskView } from '../../../types';
 
 /** Tracker 行角色文案 */
-export const TRACKER_ROLE_LABELS: Record<TaskTrackerRowRole, string> = {
-  original: '原始',
-  retained: '保留',
-  added: '待添加',
-  removed: '待移除',
-  excluded: '黑名单',
-};
+export const TRACKER_ROLE_LABELS: Record<TaskTrackerRowRole, string> = localized({
+  original: "Original",
+  retained: "Keep",
+  added: "Pending add",
+  removed: "Pending removal",
+  excluded: "Blocklist",
+});
 
 /** Tracker 草稿解析结果 */
 export interface TrackerDraftResult {
@@ -34,16 +35,16 @@ export const getTrackerReadOnlyReason = (
   isBt: boolean,
 ): string => {
   if (!isBt) {
-    return '仅 BT 任务支持 Tracker 编辑';
+    return t("Tracker editing is only available for BT tasks");
   }
   if (task.status === 'complete') {
-    return '任务已完成，Tracker 只读';
+    return t("The task has completed; trackers are read-only");
   }
   if (task.status === 'error') {
-    return '任务已失败，Tracker 只读，可重试后编辑';
+    return t("The task failed; trackers are read-only and can be edited after retrying");
   }
   if (task.status === 'removed') {
-    return '任务已移除，Tracker 只读';
+    return t("The task was removed; trackers are read-only");
   }
   return '';
 };

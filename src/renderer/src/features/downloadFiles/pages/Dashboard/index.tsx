@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useCallback, useMemo } from 'react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { useDownloadTasks } from '../Downloads/hooks/useDownloadTasks';
@@ -189,7 +190,7 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <PanelShell
-      title="仪表板"
+      title={t("Dashboard")}
       contentPadding="0 16px 0"
       actions={
         <DashboardLayoutMenu

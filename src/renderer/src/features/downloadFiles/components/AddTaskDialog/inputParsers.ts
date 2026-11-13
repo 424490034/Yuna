@@ -1,3 +1,4 @@
+import { localized, t } from '../../i18n';
 import { analyzeDownloadInput } from '../../../../../../shared/lib/download-source-input';
 import {
   infoHashToMagnetUri,
@@ -19,9 +20,9 @@ export type {
 /**
  * 多行 URL 解释器
  */
-export const multilineUrlInterpreter: UrlInputInterpreter = {
+export const multilineUrlInterpreter: UrlInputInterpreter = localized({
   id: 'builtin:multiline-url',
-  name: '多行链接',
+  name: "Multiple links",
   priority: 1000,
   tryInterpret(rawText: string): InterpretResult | null {
     const urls = analyzeDownloadInput(rawText)
@@ -29,14 +30,14 @@ export const multilineUrlInterpreter: UrlInputInterpreter = {
       .map((line) => line.url);
     return urls.length > 0 ? { urls } : null;
   },
-};
+});
 
 /**
  * 磁力链接与裸 infoHash 解释器
  */
-export const magnetLineInterpreter: UrlInputInterpreter = {
+export const magnetLineInterpreter: UrlInputInterpreter = localized({
   id: 'builtin:magnet-line',
-  name: '磁力链接',
+  name: "Magnet link",
   priority: 100,
   tryInterpret(rawText: string): InterpretResult | null {
     const trimmed = rawText.trim();
@@ -47,7 +48,7 @@ export const magnetLineInterpreter: UrlInputInterpreter = {
     if (hashUri) {
       return {
         urls: [hashUri],
-        userNotice: { kind: 'info', message: '已识别 infoHash' },
+        userNotice: { kind: 'info', message: t("infoHash detected") },
       };
     }
     if (!/^magnet:\?/i.test(trimmed)) {
@@ -57,21 +58,21 @@ export const magnetLineInterpreter: UrlInputInterpreter = {
     if (!identity) {
       return {
         rejected: true,
-        userNotice: { kind: 'warn', message: '磁力链接格式无效' },
+        userNotice: { kind: 'warn', message: t("Invalid magnet link format") },
       };
     }
     if (identity.kind === 'v2') {
       return {
         rejected: true,
-        userNotice: { kind: 'warn', message: '暂不支持仅含 v2 的磁力链接' },
+        userNotice: { kind: 'warn', message: t("Magnet links containing only v2 are not supported yet") },
       };
     }
     return {
       urls: [trimmed],
-      userNotice: { kind: 'info', message: '已识别磁力链接' },
+      userNotice: { kind: 'info', message: t("Magnet link detected") },
     };
   },
-};
+});
 
 /** 内置解释器列表 */
 export const builtinInterpreters: UrlInputInterpreter[] = [

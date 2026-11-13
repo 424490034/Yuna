@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 /** 配对状态请求体 */
 export interface PairStatusBody {
   /** 配对会话 ID */
@@ -30,5 +31,5 @@ export const readErrorText = (error: unknown): string => {
       message?: string;
     }
   )?.response;
-  return response?.data?.message || (error as Error)?.message || '操作失败';
+  return response?.data?.message || (error as Error)?.message || t("Operation failed");
 };

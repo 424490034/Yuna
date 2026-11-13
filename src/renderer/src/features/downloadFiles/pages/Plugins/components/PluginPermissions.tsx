@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { DownloadPluginManifest } from '../../../../../../../main/utils/downloadPlugins/types';
 import { CAPABILITY_TEXT, HOOK_TEXT } from '../constants';
@@ -25,7 +26,7 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
   manifest,
 }: PluginPermissionsProps) => (
   <Section>
-    <SectionTitle>能力与钩子</SectionTitle>
+    <SectionTitle>{t("Capabilities and hooks")}</SectionTitle>
     <BadgeRow>
       {manifest.permissions.map((permission) => (
         <Badge key={permission}>{CAPABILITY_TEXT[permission]}</Badge>
@@ -40,12 +41,13 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
     </BadgeRow>
     {manifest.hooks.map((hook) => (
       <SectionHint key={hook}>
-        {hook}：{HOOK_TEXT[hook]}
+        {hook}: {HOOK_TEXT[hook]}
       </SectionHint>
     ))}
     <Notice>
-      v1 仅运行内置可信插件，能力桥只暴露日志、应用信息、多语言、存储、元数据与站内通知；
-      插件无法直接访问文件系统、网络与子进程。
+      {t(
+        'v1 runs only built-in trusted plugins. The capability bridge exposes logging, app info, localization, storage, metadata and in-app notifications only; plugins cannot access the file system, network or child processes directly.',
+      )}
     </Notice>
   </Section>
 );

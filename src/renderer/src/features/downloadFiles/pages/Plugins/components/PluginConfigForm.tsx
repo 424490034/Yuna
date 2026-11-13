@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useState } from 'react';
 import type {
   DownloadPluginConfig,
@@ -75,7 +76,7 @@ export const PluginConfigForm: React.FC<PluginConfigFormProps> = ({
 
   return (
     <Section>
-      <SectionTitle>配置</SectionTitle>
+      <SectionTitle>{t("Configuration")}</SectionTitle>
       {plugin.configFields.map((field) => {
         const value = resolveFieldValue(field, draft);
         return (
@@ -142,7 +143,7 @@ export const PluginConfigForm: React.FC<PluginConfigFormProps> = ({
           disabled={saving}
           onClick={handleReset}
         >
-          重置
+          {t("Reset")}
         </DownloaderButton>
         <DownloaderButton
           variant="primary"
@@ -150,7 +151,7 @@ export const PluginConfigForm: React.FC<PluginConfigFormProps> = ({
           loading={saving}
           onClick={handleSave}
         >
-          保存
+          {t("Save")}
         </DownloaderButton>
       </Actions>
     </Section>

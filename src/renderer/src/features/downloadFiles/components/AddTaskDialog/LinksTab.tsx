@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useCallback, useMemo } from 'react';
 import { Form, Input } from 'antd';
 import { analyzeDownloadInput } from '../../../../../../shared/lib/download-source-input';
@@ -174,12 +175,12 @@ export const LinksTab: React.FC<LinksTabProps> = ({
 
   return (
     <>
-      <Form.Item name="urls" label="链接">
+      <Form.Item name="urls" label={t("Link")}>
         <Input.TextArea
           rows={5}
           disabled={disabled}
           onPaste={handlePaste}
-          placeholder="每行一个链接，支持 URL、磁力链接、cURL 与 JSON"
+          placeholder={t("One link per line; supports URLs, magnet links, cURL and JSON")}
         />
       </Form.Item>
       <UrlDiagnostics
@@ -187,8 +188,8 @@ export const LinksTab: React.FC<LinksTabProps> = ({
         disabled={disabled}
         onCorrect={handleCorrect}
       />
-      <Form.Item name="dir" label="保存到">
-        <DirectoryInput placeholder="选择文件夹…" history={history} />
+      <Form.Item name="dir" label={t("Save to")}>
+        <DirectoryInput placeholder={t("Select folder...")} history={history} />
       </Form.Item>
     </>
   );

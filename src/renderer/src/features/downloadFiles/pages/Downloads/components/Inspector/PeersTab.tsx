@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
@@ -146,22 +147,22 @@ export const PeersTab: React.FC<PeersTabProps> = ({ peers }: PeersTabProps) => {
   return (
     <>
       <Summary>
-        <span>{peers.length} 个节点</span>
+        <span>{peers.length} {t("peers")}</span>
         <span>
           ↑ {formatSpeed(uploadSpeed)} · ↓ {formatSpeed(downloadSpeed)}
         </span>
       </Summary>
       <Table>
         <Header>
-          <span>节点</span>
-          <span>地区</span>
-          <span>客户端</span>
-          <span>状态</span>
-          <span>下载</span>
-          <span>上传</span>
+          <span>{t("Peers")}</span>
+          <span>{t("Region")}</span>
+          <span>{t("Client")}</span>
+          <span>{t("Status")}</span>
+          <span>{t("Download")}</span>
+          <span>{t("Upload")}</span>
         </Header>
         {peers.length === 0 ? (
-          <Empty>暂无连接节点</Empty>
+          <Empty>{t("No connected peers")}</Empty>
         ) : (
           peers.map((peer) => {
             const geo = geoMap.get(peer.ip);

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import type { TorrentOptions } from '../../../../../../main/utils/torrent/types';
 import { PanelShell } from '../../components/Shell/PanelShell';
@@ -93,7 +94,7 @@ export const CreateTorrentPage: React.FC = () => {
 
   return (
     <PanelShell
-      title="创建种子"
+      title={t("Create torrent")}
       contentPadding="0 24px"
       actions={
         <DownloaderButton
@@ -102,7 +103,7 @@ export const CreateTorrentPage: React.FC = () => {
           disabled={workflow.status === 'hashing' || workflow.saving}
           onClick={workflow.reset}
         >
-          重置
+          {t("Reset")}
         </DownloaderButton>
       }
       footer={
@@ -114,7 +115,7 @@ export const CreateTorrentPage: React.FC = () => {
               disabled={!canCreate || privateWithoutTracker}
               onClick={handleCreate}
             >
-              创建种子
+              {t("Create torrent")}
             </DownloaderButton>
           </div>
         ) : undefined
@@ -150,13 +151,13 @@ export const CreateTorrentPage: React.FC = () => {
           />
         ) : null}
         {workflow.status === 'cancelled' ? (
-          <ErrorText role="status">已取消创建，可修改选项后重试。</ErrorText>
+          <ErrorText role="status">{t("Creation cancelled; adjust the options and try again.")}</ErrorText>
         ) : null}
         {workflow.error ? (
           <ErrorText role="alert">{workflow.error}</ErrorText>
         ) : null}
         {privateWithoutTracker ? (
-          <ErrorText role="alert">私有种子至少需要一个 Tracker。</ErrorText>
+          <ErrorText role="alert">{t("A private torrent requires at least one tracker.")}</ErrorText>
         ) : null}
       </ScrollBody>
     </PanelShell>

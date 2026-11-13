@@ -1,3 +1,4 @@
+import { localized } from '../../../../../i18n';
 import type { FileInfo } from '../../../../../../../apis/aria2/query';
 
 /** 文件类型筛选值 */
@@ -14,15 +15,15 @@ export type DownloadFileFilter =
 export const FILE_FILTER_OPTIONS: Array<{
   label: string;
   value: DownloadFileFilter;
-}> = [
-  { label: '全部类型', value: 'all' },
-  { label: '视频', value: 'video' },
-  { label: '音频', value: 'audio' },
-  { label: '图片', value: 'image' },
-  { label: '文档', value: 'document' },
-  { label: '压缩包', value: 'archive' },
-  { label: '其他', value: 'other' },
-];
+}> = localized([
+  { label: "All types", value: 'all' },
+  { label: "Video", value: 'video' },
+  { label: "Audio", value: 'audio' },
+  { label: "Images", value: 'image' },
+  { label: "Documents", value: 'document' },
+  { label: "Archive", value: 'archive' },
+  { label: "Other", value: 'other' },
+]);
 
 /** 扩展名分类 */
 const EXTENSION_GROUPS: Record<

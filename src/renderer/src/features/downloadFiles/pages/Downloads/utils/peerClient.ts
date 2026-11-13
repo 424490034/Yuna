@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 /** Azureus 客户端代码与名称映射 */
 const CLIENT_NAME_MAP: Record<string, string> = {
   TR: 'Transmission',
@@ -43,14 +44,14 @@ const decodePeerId = (peerId: string): string => {
 export const formatPeerClient = (peerId: string): string => {
   const decoded = decodePeerId(peerId ?? '').trim();
   if (!decoded) {
-    return '未知';
+    return t("Unknown");
   }
   // Azureus 风格：-XX1234- 后接随机字节
   const matched = /^-([A-Za-z0-9]{2})[A-Za-z0-9]{4}-/.exec(decoded);
   if (!matched) {
-    return '未知';
+    return t("Unknown");
   }
-  return CLIENT_NAME_MAP[matched[1]] ?? '未知';
+  return CLIENT_NAME_MAP[matched[1]] ?? t("Unknown");
 };
 
 /**
@@ -59,8 +60,8 @@ export const formatPeerClient = (peerId: string): string => {
  * @returns 做种/下载与阻塞状态的简洁描述
  */
 export const formatPeerFlags = (peer: PeerFlagSource): string => {
-  const seeding = peer.seeder === 'true' ? '做种' : '下载';
-  const amChoking = peer.amChoking === 'true' ? '本端阻塞' : '本端未阻塞';
-  const peerChoking = peer.peerChoking === 'true' ? '对端阻塞' : '对端未阻塞';
+  const seeding = peer.seeder === 'true' ? t('Seeding (peer)') : t('Download');
+  const amChoking = peer.amChoking === 'true' ? t("Local side choked") : t("Local side not choked");
+  const peerChoking = peer.peerChoking === 'true' ? t("Remote peer choked") : t("Remote peer not choked");
   return [seeding, amChoking, peerChoking].join(' · ');
 };

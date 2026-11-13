@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
 import { PanelShell } from '../../components/Shell/PanelShell';
@@ -91,7 +92,7 @@ export const SettingsPage: React.FC = () => {
   }, []);
 
   return (
-    <PanelShell title="设置">
+    <PanelShell title={t("Settings")}>
       <Grid>
         {SETTING_CARDS.map((card) => {
           const Icon = card.icon;

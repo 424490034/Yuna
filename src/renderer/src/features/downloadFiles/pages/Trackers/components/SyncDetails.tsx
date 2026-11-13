@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, { useMemo } from 'react';
 import { Info, RefreshCw } from 'lucide-react';
 import { Modal } from 'antd';
@@ -36,36 +37,36 @@ export interface TrackerSyncDetailsProps {
 }
 
 /** Tab 选项 */
-const TAB_ITEMS = [
-  { key: 'sources', label: '来源' },
-  { key: 'candidates', label: '候选' },
-  { key: 'history', label: '历史' },
-];
+const TAB_ITEMS = localized([
+  { key: 'sources', label: "Source" },
+  { key: 'candidates', label: "Candidate" },
+  { key: 'history', label: "History" },
+]);
 
 /** 来源状态文案 */
-const STATE_TEXT: Record<string, string> = {
-  fresh: '正常',
-  cached: '缓存可用',
-  expired: '已过期',
-  failed: '失败',
-  pending: '待抓取',
-};
+const STATE_TEXT: Record<string, string> = localized({
+  fresh: "Normal",
+  cached: "Cache available",
+  expired: "Expired",
+  failed: "Failed",
+  pending: "Pending fetch",
+});
 
 /** 候选原因文案 */
-const REASON_TEXT: Record<string, string> = {
-  selected: '已选中',
-  capacity: '容量限制',
-  blacklisted: '黑名单',
-  unsupported: '协议不支持',
-  cooldown: '冷却中',
-};
+const REASON_TEXT: Record<string, string> = localized({
+  selected: "Selected",
+  capacity: "Capacity limit",
+  blacklisted: "Blocklist",
+  unsupported: "Protocol unsupported",
+  cooldown: "Cooling down",
+});
 
 /** 同步结果文案 */
-const OUTCOME_TEXT: Record<string, string> = {
-  success: '成功',
-  partial: '部分成功',
-  failed: '失败',
-};
+const OUTCOME_TEXT: Record<string, string> = localized({
+  success: "Success",
+  partial: "Partially successful",
+  failed: "Failed",
+});
 
 /**
  * Tracker 同步详情
@@ -105,12 +106,12 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
   );
 
   const summary = !list
-    ? '加载中'
+    ? t("Loading")
     : list.pendingEngineApply
-      ? '引擎待应用'
+      ? t("Engine pending apply")
       : failed.length > 0
-        ? `${failed.length} 个来源需处理`
-        : `最近同步 ${formatTrackerTime(list.lastSyncAt)}`;
+        ? t("{0} sources need attention", { "0": failed.length })
+        : t("Last synced {0}", { "0": formatTrackerTime(list.lastSyncAt) });
 
   return (
     <Inline>
@@ -118,14 +119,14 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
       <DownloaderButton
         size="icon-sm"
         variant="ghost"
-        aria-label="同步详情"
+        aria-label={t("Sync details")}
         onClick={() => setOpen(true)}
       >
         <Info size={14} />
       </DownloaderButton>
       <Modal
         open={open}
-        title="Tracker 同步详情"
+        title={t("Tracker sync details")}
         footer={null}
         width={720}
         className="dl-confirm-modal"
@@ -140,21 +141,21 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
             <>
               <Section>
                 <DetailRow>
-                  <span>最近尝试</span>
+                  <span>{t("Last attempt")}</span>
                   <MutedText>{formatTrackerTime(list?.lastAttemptAt)}</MutedText>
                 </DetailRow>
                 <DetailRow>
-                  <span>下次检查</span>
+                  <span>{t("Next check")}</span>
                   <MutedText>
                     {list?.settings.autoSync
                       ? formatTrackerTime(list?.nextCheckAt)
-                      : '自动同步已关闭'}
+                      : t("Auto-sync is off")}
                   </MutedText>
                 </DetailRow>
                 <DetailRow>
-                  <span>引擎状态</span>
+                  <span>{t("Engine status")}</span>
                   <MutedText>
-                    {list?.pendingEngineApply ? '待应用' : '已应用'}
+                    {list?.pendingEngineApply ? t("Pending apply") : t("Applied")}
                   </MutedText>
                 </DetailRow>
               </Section>
@@ -167,15 +168,16 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
                         source,
                       )
                     : 'pending';
-                  const snapshot = list?.snapshots[
-                    `${kind === 'blacklist' ? 'blacklist' : 'tracker'}:${source.id}`
-                  ];
+                  const snapshot =
+                    list?.snapshots[
+                      `${kind === 'blacklist' ? 'blacklist' : 'tracker'}:${source.id}`
+                    ];
                   return (
                     <DetailRow key={source.id}>
                       <StackTight>
                         <EllipsisText>{source.label}</EllipsisText>
                         <DetailDesc>
-                          {snapshot?.urls.length ?? 0} 条 · {STATE_TEXT[state]}
+                          {snapshot?.urls.length ?? 0} {t("items ·")} {STATE_TEXT[state]}
                           {snapshot?.error ? ` · ${snapshot.error}` : ''}
                         </DetailDesc>
                       </StackTight>
@@ -183,7 +185,7 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
                     </DetailRow>
                   );
                 })}
-                {sources.length === 0 ? <DetailDesc>暂无启用的来源</DetailDesc> : null}
+                {sources.length === 0 ? <DetailDesc>{t("No enabled sources")}</DetailDesc> : null}
               </DetailList>
             </>
           ) : null}
@@ -191,7 +193,7 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
             <>
               <DownloaderInput
                 value={search}
-                placeholder="按 URL 搜索候选"
+                placeholder={t("Search candidates by URL")}
                 onChange={(event) => setSearch(event.target.value)}
               />
               <DetailList>
@@ -201,7 +203,7 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
                     <MutedText>{REASON_TEXT[candidate.reason] ?? candidate.reason}</MutedText>
                   </DetailRow>
                 ))}
-                {candidates.length === 0 ? <DetailDesc>暂无候选</DetailDesc> : null}
+                {candidates.length === 0 ? <DetailDesc>{t("No candidates")}</DetailDesc> : null}
               </DetailList>
             </>
           ) : null}
@@ -211,18 +213,18 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
                 <DetailRow key={run.id}>
                   <StackTight>
                     <span>
-                      {OUTCOME_TEXT[run.outcome] ?? run.outcome} · 新增 {run.added} / 移除{' '}
+                      {OUTCOME_TEXT[run.outcome] ?? run.outcome} {t(" · Added")} {run.added} {t(" / Removed")}{' '}
                       {run.removed}
                     </span>
                     <DetailDesc>
-                      成功 {run.successfulSources} · 失败 {run.failedSources} · 选中{' '}
+                      {t("Success")} {run.successfulSources} {t(" · Failed")} {run.failedSources} {t(" · Selected")}{' '}
                       {run.selected}
                     </DetailDesc>
                   </StackTight>
                   <MutedText>{formatTrackerTime(run.finishedAt)}</MutedText>
                 </DetailRow>
               ))}
-              {(list?.history.length ?? 0) === 0 ? <DetailDesc>暂无历史</DetailDesc> : null}
+              {(list?.history.length ?? 0) === 0 ? <DetailDesc>{t("No history")}</DetailDesc> : null}
             </DetailList>
           ) : null}
           {failed.length > 0 ? (
@@ -233,7 +235,7 @@ export const TrackerSyncDetails: React.FC<TrackerSyncDetailsProps> = ({
               onClick={onRetry}
             >
               <RefreshCw size={14} />
-              重试失败来源
+              {t("Retry failed sources")}
             </DownloaderButton>
           ) : null}
         </Stack>

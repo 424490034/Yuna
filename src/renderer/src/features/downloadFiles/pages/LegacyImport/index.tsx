@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { PanelShell } from '../../components/Shell/PanelShell';
@@ -55,12 +56,12 @@ export const LegacyImportPage: React.FC = () => {
   const disabled = flow.busy !== null || Boolean(runActive);
   return (
     <PanelShell
-      title="旧版任务迁移"
+      title={t("Legacy task migration")}
       footer={
         <>
           <FooterStatus>
-            已选择 {flow.selected.size} 个任务
-            {flow.preview ? `，可导入 ${selectableCount} 个` : ''}
+            {t("Selected")} {flow.selected.size} {t("tasks")}
+            {flow.preview ? t(", {0} importable", { "0": selectableCount }) : ''}
           </FooterStatus>
           <ActionRow>
             <DownloaderButton
@@ -75,7 +76,7 @@ export const LegacyImportPage: React.FC = () => {
               }
               onClick={flow.openConfirm}
             >
-              开始迁移
+              {t("Start migration")}
             </DownloaderButton>
           </ActionRow>
         </>
@@ -106,10 +107,10 @@ export const LegacyImportPage: React.FC = () => {
         {flow.preview ? (
           <Section>
             <SectionTitleRow>
-              <SectionTitle>任务预检</SectionTitle>
+              <SectionTitle>{t("Task preflight")}</SectionTitle>
               <Hint>
                 {flow.preview.sourceName}
-                {flow.preview.running ? ' · 旧版应用仍在运行' : ''}
+                {flow.preview.running ? t(" · Legacy app is still running") : ''}
               </Hint>
             </SectionTitleRow>
             <TaskTable
@@ -122,7 +123,7 @@ export const LegacyImportPage: React.FC = () => {
           </Section>
         ) : (
           <EmptyText>
-            尚未扫描到任务。请选择旧版数据目录后点击“识别并扫描”。
+            {t("No tasks scanned yet. Choose the legacy data directory and click \"Detect and scan\".")}
           </EmptyText>
         )}
         {flow.report ? (

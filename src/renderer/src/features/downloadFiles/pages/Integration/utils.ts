@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import type { BridgeBrowser, PairPhase } from '../../../../../../main/utils/downloadBridge/types';
 
 /**
@@ -20,19 +21,19 @@ export const browserLabel = (browser: BridgeBrowser): string => {
 export const pairPhaseText = (phase: PairPhase): string => {
   switch (phase) {
     case 'pending':
-      return '等待扩展输入配对码';
+      return t("Waiting for the extension to enter the pairing code");
     case 'awaiting-confirmation':
-      return '等待应用确认';
+      return t("Waiting for app confirmation");
     case 'approved':
-      return '已批准';
+      return t("Approved");
     case 'denied':
-      return '已拒绝';
+      return t("Rejected");
     case 'expired':
-      return '已过期';
+      return t("Expired");
     case 'failed':
-      return '已失败';
+      return t("Failed");
     default:
-      return '未知状态';
+      return t("Unknown status");
   }
 };
 

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type {
   DownloadPluginConfig,
@@ -55,12 +56,12 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
       </DetailTitleBlock>
       <Actions>
         <Badge $tone={plugin.enabled ? 'ok' : 'muted'}>
-          {plugin.enabled ? '已启用' : '已停用'}
+          {plugin.enabled ? t("Enabled") : t("Disabled")}
         </Badge>
         <DownloaderSwitch
           checked={plugin.enabled}
           disabled={busy}
-          ariaLabel={`启用 ${plugin.manifest.name}`}
+          ariaLabel={t("Enable {0}", { "0": plugin.manifest.name })}
           onChange={(checked) => onToggle(plugin, checked)}
         />
       </Actions>

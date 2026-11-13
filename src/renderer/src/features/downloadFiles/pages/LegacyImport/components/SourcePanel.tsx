@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { Alert } from '../../../components/ui/Feedback';
@@ -61,7 +62,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
   return (
     <Section>
       <SectionTitleRow>
-        <SectionTitle>选择旧版数据目录</SectionTitle>
+        <SectionTitle>{t("Select legacy data directory")}</SectionTitle>
         <ActionRow>
           <DownloaderButton
             size="sm"
@@ -70,7 +71,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
             disabled={disabled}
             onClick={onDetect}
           >
-            查找默认位置
+            {t("Find default location")}
           </DownloaderButton>
           <DownloaderButton
             size="sm"
@@ -79,17 +80,17 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
             disabled={disabled || !activeSource}
             onClick={onRescan}
           >
-            重新扫描
+            {t("Scan again")}
           </DownloaderButton>
         </ActionRow>
       </SectionTitleRow>
       <Hint>
-        目录需包含 user.json、system.json 与 download.session。仅读取这三个文件及目录内被引用的种子文件，不会读取其他路径。
+        {t("The directory must contain user.json, system.json and download.session. Only these three files and referenced torrent files inside the directory are read; no other paths are accessed.")}
       </Hint>
       <PathRow>
         <PathInput
           value={sourcePath}
-          placeholder="例如：C:\\Users\\you\\AppData\\Roaming\\Motrix"
+          placeholder={t("Example: C:\\\\Users\\\\you\\\\AppData\\\\Roaming\\\\Motrix")}
           disabled={disabled}
           onChange={(event) => onSourcePathChange(event.target.value)}
         />
@@ -100,7 +101,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
           disabled={disabled || !sourcePath.trim()}
           onClick={onAdd}
         >
-          识别并扫描
+          {t("Detect and scan")}
         </DownloaderButton>
       </PathRow>
       {sources.length > 0 ? (
@@ -121,7 +122,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
       ) : null}
       {rejected.map((item) => (
         <Alert key={item.dataPath} $tone="warning">
-          {item.dataPath}：{formatLegacyError(item.errorCode)}
+          {item.dataPath}: {formatLegacyError(item.errorCode)}
         </Alert>
       ))}
     </Section>

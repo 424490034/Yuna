@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React from 'react';
 import type { PairStatusResult } from '../../../../../../../main/utils/downloadBridge/types';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -33,17 +34,17 @@ interface PairingCardProps {
 }
 
 /** 失败原因文案 */
-const REASON_TEXT: Record<string, string> = {
-  'invalid-code': '配对码不正确',
-  'code-expired': '配对码已过期',
-  'too-many-attempts': '配对码错误次数过多，请重新生成',
-  denied: '已拒绝该扩展',
-  timeout: '配对超时，请重新生成配对码',
-  'rate-limited': '请求过于频繁，请稍后重试',
-  'origin-rejected': '扩展来源校验失败',
-  'extension-rejected': '扩展身份校验失败',
-  protocol: '协议异常，请重试',
-};
+const REASON_TEXT: Record<string, string> = localized({
+  'invalid-code': "Incorrect pairing code",
+  'code-expired': "The pairing code expired",
+  'too-many-attempts': "Too many incorrect pairing attempts; generate a new code",
+  denied: "Rejected the extension",
+  timeout: "Pairing timed out; generate a new pairing code",
+  'rate-limited': "Too many requests; please try again later",
+  'origin-rejected': "Extension origin validation failed",
+  'extension-rejected': "Extension identity validation failed",
+  protocol: "Protocol error; please try again",
+});
 
 /**
  * 配对卡片
@@ -66,16 +67,19 @@ export const PairingCard: React.FC<PairingCardProps> = ({
 
   return (
     <Card>
-      <CardTitle>扩展配对</CardTitle>
+      <CardTitle>{t("Extension pairing")}</CardTitle>
       <CardDescription>
-        生成一次性配对码后，在浏览器扩展弹窗中输入。扩展提交后需要在此确认。
+        {t("Generate a one-time pairing code and enter it in the browser extension popup. Confirm here after the extension submits it.")}
       </CardDescription>
 
       {isPending && pair?.formattedCode ? (
         <>
           <PairingCode>{pair.formattedCode}</PairingCode>
           <Hint>
-            配对码将在 {remaining} 秒后失效，最多允许 {pair.attemptsRemaining} 次尝试。
+            {t('The pairing code expires in {0} seconds; at most {1} attempts.', {
+              '0': remaining,
+              '1': pair.attemptsRemaining,
+            })}
           </Hint>
         </>
       ) : null}
@@ -83,29 +87,29 @@ export const PairingCard: React.FC<PairingCardProps> = ({
       {isAwaiting && pair?.request ? (
         <>
           <InfoRow>
-            <Label>浏览器</Label>
+            <Label>{t("Browser")}</Label>
             <Value>{browserLabel(pair.request.browser)}</Value>
           </InfoRow>
           <InfoRow>
-            <Label>扩展 ID</Label>
+            <Label>{t("Extension ID")}</Label>
             <Value>
               <Mono>{pair.request.extensionId}</Mono>
             </Value>
           </InfoRow>
           <InfoRow>
-            <Label>安装标识</Label>
+            <Label>{t("Installation ID")}</Label>
             <Value>
               <Mono>{pair.request.installationId}</Mono>
             </Value>
           </InfoRow>
           <InfoRow>
-            <Label>来源</Label>
+            <Label>{t("Source")}</Label>
             <Value>
               <Mono>{pair.request.origin}</Mono>
             </Value>
           </InfoRow>
           <Hint>
-            该扩展请求接入下载中心。仅在你确认来源可信时批准。
+            {t("This extension requests access to the download center. Approve only if you trust its origin.")}
           </Hint>
         </>
       ) : null}
@@ -113,19 +117,19 @@ export const PairingCard: React.FC<PairingCardProps> = ({
       {isApproved && pair?.client ? (
         <>
           <InfoRow>
-            <Label>状态</Label>
+            <Label>{t("Status")}</Label>
             <Value>
-              <StatusBadge $tone="ok">配对完成</StatusBadge>
+              <StatusBadge $tone="ok">{t("Pairing complete")}</StatusBadge>
             </Value>
           </InfoRow>
           <InfoRow>
-            <Label>扩展 ID</Label>
+            <Label>{t("Extension ID")}</Label>
             <Value>
               <Mono>{pair.client.extensionId}</Mono>
             </Value>
           </InfoRow>
           <InfoRow>
-            <Label>批准时间</Label>
+            <Label>{t("Approved at")}</Label>
             <Value>{formatTime(pair.client.createdAt)}</Value>
           </InfoRow>
         </>
@@ -141,8 +145,8 @@ export const PairingCard: React.FC<PairingCardProps> = ({
       {phase === 'pending' || phase === 'awaiting-confirmation' ? (
         <Hint>
           {phase === 'pending'
-            ? '等待扩展提交配对码。'
-            : `等待确认，剩余 ${remainingSeconds(pair?.expiresAt ?? 0)} 秒。`}
+            ? t("Waiting for the extension to submit the pairing code.")
+            : t("Waiting for confirmation; {0} seconds remaining.", { "0": remainingSeconds(pair?.expiresAt ?? 0) })}
         </Hint>
       ) : null}
 
@@ -154,14 +158,14 @@ export const PairingCard: React.FC<PairingCardProps> = ({
               loading={actionLoading}
               onClick={onApprove}
             >
-              允许
+              {t("Allow")}
             </DownloaderButton>
             <DownloaderButton
               variant="destructive"
               disabled={actionLoading}
               onClick={onDeny}
             >
-              拒绝
+              {t("Reject")}
             </DownloaderButton>
           </>
         ) : (
@@ -170,7 +174,7 @@ export const PairingCard: React.FC<PairingCardProps> = ({
             loading={pairLoading}
             onClick={onStart}
           >
-            {isPending || isAwaiting ? '重新生成配对码' : '生成配对码'}
+            {isPending || isAwaiting ? t("Regenerate pairing code") : t("Generate pairing code")}
           </DownloaderButton>
         )}
       </Actions>

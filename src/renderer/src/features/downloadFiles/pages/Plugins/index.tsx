@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { DownloaderEmpty, Spinner } from '../../components/ui/Feedback';
@@ -62,11 +63,11 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, enabled },
         });
         await refetch();
-        message.success(enabled ? '插件已启用' : '插件已停用');
+        message.success(enabled ? t("Plugin enabled") : t("Plugin disabled"));
       } catch (error) {
         message.error(
           (error as Error).message ||
-            (enabled ? '启用插件失败' : '停用插件失败'),
+            (enabled ? t("Failed to enable plugin") : t("Failed to disable plugin")),
         );
       } finally {
         setBusyId(null);
@@ -88,9 +89,9 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, patch: config },
         });
         await refetch();
-        message.success('配置已保存');
+        message.success(t("Configuration saved"));
       } catch (error) {
-        message.error((error as Error).message || '保存配置失败');
+        message.error((error as Error).message || t("Failed to save configuration"));
       } finally {
         setBusyId(null);
       }
@@ -100,10 +101,10 @@ export const PluginsPage: React.FC = () => {
 
   return (
     <PanelShell
-      title="插件"
+      title={t("Plugins")}
       footer={
         <span>
-          共 {plugins.length} 个插件 · {enabledCount} 个已启用
+          {t("Total")} {plugins.length} {t("plugins ·")} {enabledCount} {t("enabled")}
         </span>
       }
     >
@@ -111,8 +112,8 @@ export const PluginsPage: React.FC = () => {
         <Spinner $size={16} />
       ) : plugins.length === 0 ? (
         <DownloaderEmpty
-          title="暂无插件"
-          description="内置插件加载后会显示在这里"
+          title={t("No plugins")}
+          description={t("Built-in plugins appear here after loading")}
         />
       ) : (
         <PageLayout>

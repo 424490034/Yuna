@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DownloaderInput, DownloaderSelect, DownloaderSwitch } from '../../../components/ui/Form';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -27,11 +28,11 @@ import {
 } from './PanelStyles';
 
 /** 数据源选项 */
-const SOURCE_OPTIONS = [
-  { label: 'IP Location DB（公共 CSV）', value: 'ip-location-db' },
-  { label: 'DB-IP Lite（公共 CSV）', value: 'dbip-lite' },
-  { label: '自定义地址', value: 'custom' },
-];
+const SOURCE_OPTIONS = localized([
+  { label: "IP Location DB (public CSV)", value: 'ip-location-db' },
+  { label: "DB-IP Lite (public CSV)", value: 'dbip-lite' },
+  { label: "Custom address", value: 'custom' },
+]);
 
 /** 格式化体积 */
 const formatBytes = (value: number): string => {
@@ -50,7 +51,7 @@ const formatBytes = (value: number): string => {
 
 /** 格式化时间 */
 const formatTime = (value: number): string =>
-  value ? new Date(value).toLocaleString() : '从未更新';
+  value ? new Date(value).toLocaleString() : t("Never updated");
 
 /**
  * GeoIP 数据库面板
@@ -97,9 +98,9 @@ export const GeoIpPanel: React.FC = () => {
     try {
       await saveDomains({ data: { patch: { geoip: draft } } });
       await Promise.all([refetchDomains(), refetchStatus()]);
-      message.success('GeoIP 设置已保存');
+      message.success(t("GeoIP settings saved"));
     } catch (error) {
-      message.error((error as Error).message || '保存失败');
+      message.error((error as Error).message || t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -110,9 +111,9 @@ export const GeoIpPanel: React.FC = () => {
     try {
       await updateDatabase({ data: null });
       await Promise.all([refetchDomains(), refetchStatus()]);
-      message.success('GeoIP 数据库已更新');
+      message.success(t("GeoIP database updated"));
     } catch (error) {
-      message.error((error as Error).message || '更新失败');
+      message.error((error as Error).message || t("Update failed"));
     }
   }, [message, refetchDomains, refetchStatus, updateDatabase]);
 
@@ -124,43 +125,43 @@ export const GeoIpPanel: React.FC = () => {
       {domainsResult.loading && !draft ? (
         <StatusLine>
           <span>
-            <Spinner $size={14} /> 正在读取 GeoIP 设置…
+            <Spinner $size={14} /> {t("Loading GeoIP settings...")}
           </span>
         </StatusLine>
       ) : null}
 
       <PanelSection>
-        <PanelTitle>本地数据库</PanelTitle>
+        <PanelTitle>{t("Local database")}</PanelTitle>
         <StatusCard>
           <BadgeRow>
             <Badge $tone={status?.loaded ? 'ok' : 'muted'}>
-              {status?.loaded ? '已加载' : '未加载'}
+              {status?.loaded ? t("Loaded") : t("Not loaded")}
             </Badge>
             {status?.fallbackActive ? (
-              <Badge $tone="warn">已回退到旧库</Badge>
+              <Badge $tone="warn">{t("Fell back to the previous database")}</Badge>
             ) : null}
             {status?.hasDatabase ? (
-              <Badge>条目 {status.entryCount}</Badge>
+              <Badge>{t("Entries")} {status.entryCount}</Badge>
             ) : null}
           </BadgeRow>
           <StatusLine>
-            <span>版本</span>
+            <span>{t("Version")}</span>
             <span>{status?.databaseVersion || '—'}</span>
           </StatusLine>
           <StatusLine>
-            <span>体积</span>
+            <span>{t("Size")}</span>
             <span>{formatBytes(status?.sizeBytes ?? 0)}</span>
           </StatusLine>
           <StatusLine>
-            <span>最近更新</span>
+            <span>{t("Last updated")}</span>
             <span>{formatTime(status?.lastUpdatedAt ?? 0)}</span>
           </StatusLine>
           <StatusLine>
-            <span>最近错误</span>
+            <span>{t("Recent error")}</span>
             <span>{status?.lastError || '—'}</span>
           </StatusLine>
           <RowHint>
-            隐私提示：节点位置默认只查本地库，不外发公网 API；仅当显式允许时才会回退到公网查询。
+            {t("Privacy: peer locations are looked up in the local database by default and are never sent to public APIs; public lookups happen only when explicitly allowed.")}
           </RowHint>
         </StatusCard>
         <Actions>
@@ -170,31 +171,31 @@ export const GeoIpPanel: React.FC = () => {
             disabled={busy || !draft}
             onClick={() => void handleUpdate()}
           >
-            {busy ? '更新中…' : '立即更新'}
+            {busy ? t("Updating...") : t("Update now")}
           </DownloaderButton>
         </Actions>
       </PanelSection>
 
       {draft ? (
         <PanelSection>
-          <PanelTitle>设置</PanelTitle>
+          <PanelTitle>{t("Settings")}</PanelTitle>
           <Row>
             <RowText>
-              <RowLabel>启用本地 GeoIP</RowLabel>
-              <RowHint>启用后节点查询优先使用本地数据库</RowHint>
+              <RowLabel>{t("Enable local GeoIP")}</RowLabel>
+              <RowHint>{t("When enabled, peer lookups prefer the local database")}</RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderSwitch
                 checked={draft.enabled}
-                ariaLabel="启用本地 GeoIP"
+                ariaLabel={t("Enable local GeoIP")}
                 onChange={(checked) => setField('enabled', checked)}
               />
             </ControlColumn>
           </Row>
           <Row>
             <RowText>
-              <RowLabel>数据源</RowLabel>
-              <RowHint>内置源为公开 CSV，适合直接解析</RowHint>
+              <RowLabel>{t("Data source")}</RowLabel>
+              <RowHint>{t("Built-in sources are public CSV files suitable for direct parsing")}</RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderSelect
@@ -212,8 +213,8 @@ export const GeoIpPanel: React.FC = () => {
           {draft.source === 'custom' ? (
             <Row>
               <RowText>
-                <RowLabel>自定义地址</RowLabel>
-                <RowHint>支持 HTTP/HTTPS，CSV 或文本格式</RowHint>
+                <RowLabel>{t("Custom address")}</RowLabel>
+                <RowHint>{t("Supports HTTP/HTTPS, CSV or plain text")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderInput
@@ -228,21 +229,21 @@ export const GeoIpPanel: React.FC = () => {
           ) : null}
           <Row>
             <RowText>
-              <RowLabel>自动更新</RowLabel>
-              <RowHint>按间隔检查并更新本地数据库</RowHint>
+              <RowLabel>{t("Auto-update")}</RowLabel>
+              <RowHint>{t("Check and update the local database at intervals")}</RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderSwitch
                 checked={draft.autoUpdate}
-                ariaLabel="自动更新"
+                ariaLabel={t("Auto-update")}
                 onChange={(checked) => setField('autoUpdate', checked)}
               />
             </ControlColumn>
           </Row>
           <Row>
             <RowText>
-              <RowLabel>更新间隔（天）</RowLabel>
-              <RowHint>取值 1 ~ 365</RowHint>
+              <RowLabel>{t("Update interval (days)")}</RowLabel>
+              <RowHint>{t("Range 1 ~ 365")}</RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderInput
@@ -261,15 +262,15 @@ export const GeoIpPanel: React.FC = () => {
           </Row>
           <Row>
             <RowText>
-              <RowLabel>允许公网回退查询</RowLabel>
+              <RowLabel>{t("Allow public fallback queries")}</RowLabel>
               <RowHint>
-                默认关闭；关闭后本地库未命中时不会向公网发送节点 IP
+                {t("Disabled by default; when off, peer IPs are not sent publicly on local database misses")}
               </RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderSwitch
                 checked={draft.allowRemoteLookup}
-                ariaLabel="允许公网回退查询"
+                ariaLabel={t("Allow public fallback queries")}
                 onChange={(checked) => setField('allowRemoteLookup', checked)}
               />
             </ControlColumn>
@@ -280,7 +281,7 @@ export const GeoIpPanel: React.FC = () => {
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存
+              {t("Save")}
             </DownloaderButton>
           </Actions>
         </PanelSection>

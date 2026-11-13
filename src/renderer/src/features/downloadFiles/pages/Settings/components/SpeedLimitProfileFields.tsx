@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type {
   SpeedLimitSettings,
@@ -35,11 +36,11 @@ export const SpeedLimitProfileFields: React.FC<SpeedLimitProfileFieldsProps> = (
   onChange,
 }: SpeedLimitProfileFieldsProps) => (
   <>
-    <PanelTitle>双档限速</PanelTitle>
+    <PanelTitle>{t("Dual speed limits")}</PanelTitle>
     <Row>
       <RowText>
-        <RowLabel>低速模式</RowLabel>
-        <RowHint>关闭、强制开启或按日程/自适应自动切换</RowHint>
+        <RowLabel>{t("Low-speed mode")}</RowLabel>
+        <RowHint>{t("Off, forced on, or automatic by schedule/adaptive mode")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderSelect
@@ -59,16 +60,16 @@ export const SpeedLimitProfileFields: React.FC<SpeedLimitProfileFieldsProps> = (
         <Row>
           <RowText>
             <RowLabel>
-              {profile === 'base' ? '常规下载限速' : '低速下载限速'}
+              {profile === 'base' ? t("Regular download limit") : t("Low-speed download limit")}
             </RowLabel>
-            <RowHint>字节/秒，0 表示不限速</RowHint>
+            <RowHint>{t("bytes/s; 0 means unlimited")}</RowHint>
           </RowText>
           <ControlColumn>
             <DownloaderInput
               type="number"
               min={0}
               aria-label={
-                profile === 'base' ? '常规下载限速' : '低速下载限速'
+                profile === 'base' ? t("Regular download limit") : t("Low-speed download limit")
               }
               value={String(draft[profile].download)}
               onChange={(event) =>
@@ -82,16 +83,16 @@ export const SpeedLimitProfileFields: React.FC<SpeedLimitProfileFieldsProps> = (
         <Row>
           <RowText>
             <RowLabel>
-              {profile === 'base' ? '常规上传限速' : '低速上传限速'}
+              {profile === 'base' ? t("Regular upload limit") : t("Low-speed upload limit")}
             </RowLabel>
-            <RowHint>字节/秒，0 表示继承常规档位</RowHint>
+            <RowHint>{t("bytes/s; 0 inherits the regular profile")}</RowHint>
           </RowText>
           <ControlColumn>
             <DownloaderInput
               type="number"
               min={0}
               aria-label={
-                profile === 'base' ? '常规上传限速' : '低速上传限速'
+                profile === 'base' ? t("Regular upload limit") : t("Low-speed upload limit")
               }
               value={String(draft[profile].upload)}
               onChange={(event) =>

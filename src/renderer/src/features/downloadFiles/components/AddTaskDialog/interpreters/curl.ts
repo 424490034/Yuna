@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { isDownloadInputTooLarge } from '../../../../../../../shared/lib/download-source-input';
 import { MAX_DOWNLOAD_INPUT_LINES } from '../../../../../../../shared/schemas/download-source';
 import type { InterpretResult, UrlInputInterpreter } from './types';
@@ -62,7 +63,7 @@ const HEADER_FLAGS: Readonly<Record<string, string>> = {
  */
 const rejected = (): InterpretResult => ({
   rejected: true,
-  userNotice: { kind: 'warn', message: '无法识别的 cURL 命令' },
+  userNotice: { kind: 'warn', message: t("Unrecognized cURL command") },
 });
 
 /**
@@ -198,7 +199,7 @@ export const curlInterpreter: UrlInputInterpreter = {
       headers: Object.keys(headers).length > 0 ? headers : undefined,
       proxy,
       filename,
-      userNotice: { kind: 'info', message: '已解析 cURL 命令' },
+      userNotice: { kind: 'info', message: t("Parsed cURL command") },
     };
   },
 };

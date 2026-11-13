@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { Modal } from 'antd';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
@@ -35,10 +36,10 @@ export const ConfirmCommitModal: React.FC<ConfirmCommitModalProps> = ({
   return (
     <Modal
       open={open}
-      title="确认迁移旧版任务"
+      title={t("Confirm legacy task migration")}
       width="min(460px, calc(100% - 32px))"
-      okText="开始迁移"
-      cancelText="取消"
+      okText={t("Start migration")}
+      cancelText={t("Cancel")}
       centered
       destroyOnHidden
       className="dl-confirm-modal"
@@ -50,7 +51,7 @@ export const ConfirmCommitModal: React.FC<ConfirmCommitModalProps> = ({
       onOk={onConfirm}
       onCancel={onCancel}
     >
-      将导入 {count} 个任务并生成备份。导入后任务保持暂停，不自动开始，不覆盖现有文件。
+      {t("Will import")} {count} {t("tasks and create a backup. Imported tasks stay paused, do not start automatically and do not overwrite existing files.")}
     </Modal>
   );
 };

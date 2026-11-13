@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { SpeedLimitState } from '../../../../../apis/aria2/speedLimit';
 import { formatSpeed } from '../../Downloads/utils';
@@ -28,13 +29,13 @@ export const SpeedLimitStatusCard: React.FC<SpeedLimitStatusCardProps> = ({
 }: SpeedLimitStatusCardProps) => (
   <StatusCard>
     <StatusLine>
-      <span>当前生效</span>
+      <span>{t("Currently active")}</span>
       <span>
         {state ? REASON_TEXT[state.activeReason] ?? state.activeReason : '—'}
       </span>
     </StatusLine>
     <StatusLine>
-      <span>下载 / 上传</span>
+      <span>{t("Download / Upload")}</span>
       <span>
         {formatSpeed(state?.effective.download ?? 0)} /{' '}
         {formatSpeed(state?.effective.upload ?? 0)}
@@ -42,9 +43,9 @@ export const SpeedLimitStatusCard: React.FC<SpeedLimitStatusCardProps> = ({
     </StatusLine>
     <BadgeRow>
       <Badge $tone={providerCount > 0 ? 'ok' : 'warn'}>
-        测速提供方 {providerCount > 0 ? `${providerCount} 个` : '未配置'}
+        {t("Speed test providers")} {providerCount > 0 ? t("{0} items", { "0": providerCount }) : t("Not configured")}
       </Badge>
-      <Badge $tone="muted">低速模式 {state?.turtle ?? 'off'}</Badge>
+      <Badge $tone="muted">{t("Low-speed mode")} {state?.turtle ?? 'off'}</Badge>
     </BadgeRow>
   </StatusCard>
 );

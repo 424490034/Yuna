@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { FolderSelectInput } from '../../../../components/Form/FolderSelectInput';
@@ -51,7 +52,7 @@ export const DirectoryInput: React.FC<DirectoryInputProps> = ({
   placeholder,
 }: DirectoryInputProps) => {
   const options = [
-    { label: '最近目录', value: '' },
+    { label: t("Recent directories"), value: '' },
     ...history.map((directory) => ({ label: directory, value: directory })),
   ];
 
@@ -69,7 +70,7 @@ export const DirectoryInput: React.FC<DirectoryInputProps> = ({
           <DownloaderSelect
             options={options}
             value=""
-            aria-label="选择最近目录"
+            aria-label={t("Select recent directory")}
             onChange={(event) => {
               if (event.target.value) {
                 onChange?.(event.target.value);

@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useState } from 'react';
 import { RefreshCw, Stethoscope } from 'lucide-react';
 import { useLoadConfig } from '../../../../../../apis/aria2/app';
@@ -51,12 +52,12 @@ export const EngineTile: React.FC<EngineTileProps> = ({
 
   // 引擎状态文案
   const stateText = engine.online
-    ? '运行中'
+    ? t("Running")
     : engine.isRunning
-      ? '连接中'
+      ? t("Connecting")
       : engine.reason
-        ? '异常'
-        : '未运行';
+        ? t("Error")
+        : t("Not running");
   const tone = engine.online
     ? 'ok'
     : engine.isRunning
@@ -73,9 +74,9 @@ export const EngineTile: React.FC<EngineTileProps> = ({
     setRestarting(true);
     try {
       await restartEngine({ data: null });
-      message.success('下载引擎已重启');
+      message.success(t("Download engine restarted"));
     } catch (err) {
-      message.error((err as Error).message || '引擎重启失败');
+      message.error((err as Error).message || t("Failed to restart engine"));
     } finally {
       setRestarting(false);
     }
@@ -84,21 +85,21 @@ export const EngineTile: React.FC<EngineTileProps> = ({
   return (
     <>
       <DashboardTile
-        label="引擎"
+        label={t("Engine")}
         compact={compact}
         action={
           <>
             <Dot $tone={tone} />
             <IconButton
               type="button"
-              aria-label="引擎诊断"
+              aria-label={t("Engine diagnostics")}
               onClick={() => setDiagnosticsOpen(true)}
             >
               <Stethoscope />
             </IconButton>
             <IconButton
               type="button"
-              aria-label="重启下载引擎"
+              aria-label={t("Restart download engine")}
               disabled={restarting}
               aria-busy={restarting}
               onClick={handleRestart}
@@ -110,14 +111,14 @@ export const EngineTile: React.FC<EngineTileProps> = ({
       >
         <Row $compact={compact}>
           <TileMetric $compact={compact}>{stateText}</TileMetric>
-          <TileCaption $compact={compact} title={engine.version || '未知版本'}>
+          <TileCaption $compact={compact} title={engine.version || t("Unknown version")}>
             {shortVersion === '—' ? '—' : `v${shortVersion}`}
           </TileCaption>
         </Row>
         {compact ? (
           <Row $compact>
             <SectionLabel>RPC</SectionLabel>
-            <TileCaption $compact title={`RPC 端口 ${rpcPort || '—'}`}>
+            <TileCaption $compact title={t("RPC port {0}", { "0": rpcPort || '—' })}>
               {rpcPort || '—'}
             </TileCaption>
           </Row>
@@ -130,13 +131,13 @@ export const EngineTile: React.FC<EngineTileProps> = ({
               </MetricValue>
             </Metric>
             <Metric>
-              <SectionLabel>RPC 端口</SectionLabel>
+              <SectionLabel>{t("RPC port")}</SectionLabel>
               <MetricValue title={String(rpcPort || '—')}>
                 {rpcPort || '—'}
               </MetricValue>
             </Metric>
             <Metric>
-              <SectionLabel>监听端口</SectionLabel>
+              <SectionLabel>{t("Listen port")}</SectionLabel>
               <MetricValue title={String(listenPort || '—')}>
                 {listenPort || '—'}
               </MetricValue>
@@ -147,8 +148,8 @@ export const EngineTile: React.FC<EngineTileProps> = ({
           <TileCaption title={engine.reason}>{engine.reason}</TileCaption>
         ) : null}
         {detailed && engine.pid ? (
-          <TileCaption title={`进程 PID ${engine.pid}`}>
-            进程 PID {engine.pid}
+          <TileCaption title={t("Process PID {0}", { "0": engine.pid })}>
+            {t("Process PID")} {engine.pid}
           </TileCaption>
         ) : null}
       </DashboardTile>

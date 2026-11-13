@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TaskStatus } from '../../../../../../../apis/aria2/query';
 import { useChangeTaskTrackers } from '../../../../../../../apis/aria2/query';
@@ -89,7 +90,7 @@ export const useTaskTrackerPreview = ({
         }
         const next = response.data?.plan;
         if (!next) {
-          setPlanError('未获取到 Tracker 计划');
+          setPlanError(t("Failed to get tracker plan"));
           return;
         }
         setPlan(next);
@@ -130,7 +131,7 @@ export const useTaskTrackerPreview = ({
       return readOnlyReason;
     }
     if (plan?.isPrivate) {
-      return '私有种子不会合并全局 Tracker';
+      return t("Private torrents do not merge global trackers");
     }
     return undefined;
   }, [plan?.isPrivate, readOnlyReason]);

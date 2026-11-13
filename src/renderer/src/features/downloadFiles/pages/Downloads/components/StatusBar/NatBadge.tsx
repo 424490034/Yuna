@@ -1,17 +1,18 @@
+import { localized, t } from '../../../../i18n';
 import React from 'react';
 import { Globe } from 'lucide-react';
 import { BadgeBase, StatusDot } from './styles';
 import type { NatBadgeStatus } from './types';
 
 /** NAT 徽标文案 */
-export const NAT_TEXT: Record<NatBadgeStatus, string> = {
-  unknown: 'NAT 未知',
-  disabled: 'NAT 未启用',
-  connecting: 'NAT 连接中',
-  pending: 'NAT 待映射',
-  mapped: 'NAT 已映射',
-  error: 'NAT 异常',
-};
+export const NAT_TEXT: Record<NatBadgeStatus, string> = localized({
+  unknown: "NAT unknown",
+  disabled: "NAT disabled",
+  connecting: "NAT connecting",
+  pending: "NAT pending mapping",
+  mapped: "NAT mapped",
+  error: "NAT error",
+});
 
 /** NAT 徽标色调 */
 const NAT_TONE: Record<
@@ -40,7 +41,7 @@ export interface NatBadgeProps {
 export const NatBadge: React.FC<NatBadgeProps> = ({
   status,
 }: NatBadgeProps) => (
-  <BadgeBase title="NAT 端口映射状态">
+  <BadgeBase title={t("NAT port mapping status")}>
     <StatusDot $tone={NAT_TONE[status]} aria-hidden="true" />
     <Globe aria-hidden="true" />
     <span>{NAT_TEXT[status]}</span>

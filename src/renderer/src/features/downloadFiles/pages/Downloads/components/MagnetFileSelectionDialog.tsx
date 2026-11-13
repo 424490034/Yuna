@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
@@ -213,7 +214,7 @@ export const MagnetFileSelectionDialog: React.FC<
   // 读取可读错误信息
   const resolveError = useCallback((error: unknown): string => {
     const response = (error as RequestErrorShape).response?.data;
-    return response?.message || (error as Error).message || '任务创建失败';
+    return response?.message || (error as Error).message || t("Failed to create task");
   }, []);
 
   // 确认选择
@@ -223,7 +224,7 @@ export const MagnetFileSelectionDialog: React.FC<
         return;
       }
       if (selected.length === 0) {
-        message.error('请至少选择一个文件');
+        message.error(t("Select at least one file"));
         return;
       }
       setSubmitting(true);
@@ -241,7 +242,7 @@ export const MagnetFileSelectionDialog: React.FC<
           },
         });
         const gid = response.data?.[0] ?? '';
-        message.success('已开始下载');
+        message.success(t("Download started"));
         onConfirmed(session.gid);
         if (gid) {
           onClose(session.gid);
@@ -249,7 +250,7 @@ export const MagnetFileSelectionDialog: React.FC<
       } catch (error) {
         const data = (error as RequestErrorShape).response?.data;
         if (data?.code === 'TORRENT_DUPLICATE_CONFLICT') {
-          setConflictMessage(data.message || '种子任务冲突');
+          setConflictMessage(data.message || t("Torrent task conflict"));
         } else {
           message.error(resolveError(error));
         }
@@ -279,7 +280,7 @@ export const MagnetFileSelectionDialog: React.FC<
         disabled={submitting}
         onClick={handleClose}
       >
-        稍后再说
+        {t("Later")}
       </DownloaderButton>
       <DownloaderButton
         size="sm"
@@ -288,7 +289,7 @@ export const MagnetFileSelectionDialog: React.FC<
         disabled={submitting || selected.length === 0}
         onClick={() => void handleConfirm('reuse')}
       >
-        开始下载
+        {t("Start download")}
       </DownloaderButton>
     </Footer>
   );
@@ -296,7 +297,7 @@ export const MagnetFileSelectionDialog: React.FC<
   return (
     <Modal
       open={Boolean(session)}
-      title="选择磁力文件"
+      title={t("Select magnet files")}
       width="min(640px, calc(100% - 32px))"
       centered
       destroyOnHidden
@@ -316,12 +317,12 @@ export const MagnetFileSelectionDialog: React.FC<
         <>
           <Description>
             <TaskName title={session.name}>{session.name}</TaskName>
-            <span>保存目录：{session.saveDir || '—'}</span>
+            <span>{t("Save directory:")}{' '}{session.saveDir || '—'}</span>
             <span>
-              元数据已就绪，请选择需要下载的文件。
+              {t("Metadata is ready; select the files to download.")}
               {remaining > 0
-                ? ` ${remaining} 秒后将按默认设置自动处理。`
-                : ' 即将按默认设置自动处理。'}
+                ? t(" {0} seconds until automatic processing with default settings.", { "0": remaining })
+                : t(" Will be processed automatically with default settings.")}
             </span>
           </Description>
           {conflictMessage ? (
@@ -334,7 +335,7 @@ export const MagnetFileSelectionDialog: React.FC<
                   disabled={submitting}
                   onClick={() => void handleConfirm('create-copy')}
                 >
-                  创建副本
+                  {t("Create copy")}
                 </DownloaderButton>
                 <DownloaderButton
                   size="xs"
@@ -342,7 +343,7 @@ export const MagnetFileSelectionDialog: React.FC<
                   disabled={submitting}
                   onClick={() => void handleConfirm('use-existing')}
                 >
-                  使用现有任务
+                  {t("Use existing task")}
                 </DownloaderButton>
               </ConflictActions>
             </ConflictPanel>
@@ -354,10 +355,10 @@ export const MagnetFileSelectionDialog: React.FC<
               disabled={submitting}
               onClick={toggleAll}
             >
-              {allSelected ? '取消全选' : '全选'}
+              {allSelected ? t("Deselect all") : t("Select all")}
             </DownloaderButton>
             <Summary>
-              已选 {selected.length} / {session.files.length} 个文件 ·{' '}
+              {t("Selected")} {selected.length} / {session.files.length} {t("files ·")}{' '}
               {formatBytes(selectedSize)}
             </Summary>
           </Toolbar>
@@ -367,7 +368,7 @@ export const MagnetFileSelectionDialog: React.FC<
                 <DownloaderCheckbox
                   checked={selected.includes(file.index)}
                   disabled={submitting}
-                  ariaLabel={`选择文件 ${file.path}`}
+                  ariaLabel={t("Select file {0}", { "0": file.path })}
                   onChange={() => toggleFile(file.index)}
                 />
                 <FileName title={file.path}>{file.path}</FileName>

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { IpcMainKey } from '../../../../../consts/ipcRenderer';
 import { useMessage } from '../../../../../hooks/useMessage';
@@ -106,7 +107,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
         }
         return result;
       } catch (err) {
-        const text = (err as Error).message || '操作失败';
+        const text = (err as Error).message || t("Operation failed");
         setError(text);
         message.error(text);
         return undefined;
@@ -125,7 +126,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
         await syncRequest({ data: null });
         await refetch();
       },
-      'Tracker 同步完成',
+      t("Tracker sync completed"),
     );
   }, [refetch, run, syncRequest]);
 
@@ -137,7 +138,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
         await refreshRequest({ data: null });
         await refetch();
       },
-      'Tracker 健康状态已刷新',
+      t("Tracker health refreshed"),
     );
   }, [refetch, refreshRequest, run]);
 
@@ -149,7 +150,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
         await retryRequest({ data: null });
         await refetch();
       },
-      '已重试失败来源',
+      t("Retried failed sources"),
     );
   }, [refetch, retryRequest, run]);
 
@@ -159,7 +160,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
       (await run(
         'probe',
         () => probeRequest({ data: { trackers } }),
-        'Tracker 探测完成',
+        t("Tracker probe completed"),
       ))?.data?.results ?? [],
     [probeRequest, run],
   );
@@ -191,7 +192,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
           await saveSettingsRequest({ data: { settings: patch, sync: syncNow } });
           await refetch();
         },
-        'Tracker 配置已保存',
+        t("Tracker configuration saved"),
       );
     },
     [refetch, run, saveSettingsRequest],
@@ -206,7 +207,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
           await saveBlacklistRequest({ data: { trackers } });
           await refetch();
         },
-        'Tracker 黑名单已保存',
+        t("Tracker blocklist saved"),
       );
     },
     [refetch, run, saveBlacklistRequest],
@@ -215,7 +216,7 @@ export const useTrackerData = (): UseTrackerDataResult => {
   return {
     list: listResult.data,
     loading: listResult.loading,
-    error: error || (listResult.error ? 'Tracker 数据加载失败' : ''),
+    error: error || (listResult.error ? t("Failed to load tracker data") : ''),
     busy,
     sync,
     refresh,

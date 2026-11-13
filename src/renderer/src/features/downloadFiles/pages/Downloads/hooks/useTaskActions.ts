@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useState } from 'react';
 import {
   useBatchPauseTask,
@@ -357,7 +358,7 @@ export const useTaskActions = () => {
         if (result.failedCount > 0) {
           const firstError =
             result.results.find((item) => !item.success)?.error ??
-            '部分任务操作失败';
+            t("Some task operations failed");
           throw new Error(firstError);
         }
         return result;

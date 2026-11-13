@@ -1,3 +1,4 @@
+import { localized } from '../../i18n';
 import type { Layout } from 'react-grid-layout';
 
 /** 仪表盘磁贴标识 */
@@ -27,17 +28,17 @@ export interface DashboardTileSpan {
 }
 
 /** 磁贴标题 */
-export const TILE_LABELS: Record<DashboardTileId, string> = {
-  engine: '引擎',
-  speedLimit: '限速',
-  speedDown: '下载速度',
-  speedUp: '上传速度',
-  active: '活跃任务',
-  transfer: '传输',
-  activity: '活动',
-  tasks: '任务',
+export const TILE_LABELS: Record<DashboardTileId, string> = localized({
+  engine: "Engine",
+  speedLimit: "Speed limit",
+  speedDown: "Download speed",
+  speedUp: "Upload speed",
+  active: "Active tasks",
+  transfer: "Transfer",
+  activity: "Activity",
+  tasks: "Tasks",
   nat: 'NAT',
-};
+});
 
 /** 布局存储键 */
 export const DASHBOARD_LAYOUT_KEY = 'download-center-dashboard-layout';

@@ -1,3 +1,4 @@
+import { localized, t } from '../../i18n';
 import type {
   LegacyItemType,
   LegacyReason,
@@ -5,24 +6,24 @@ import type {
 } from './types';
 
 /** 预检原因文案 */
-export const REASON_LABELS: Record<LegacyReason, string> = {
-  'fresh-download-required': '需重新下载',
-  'verification-required': '需校验已有文件',
-  'metadata-required': '需提供种子元数据',
-  'selection-required': '需选择文件',
-  'request-settings-required': '将沿用请求设置',
-  'mirrors-unsupported': '多镜像与请求设置不兼容',
-  'unsupported-options': '部分选项已忽略',
-  'invalid-record': '记录无效',
-  'unsafe-path': '路径不安全',
-  'already-imported': '已导入',
-  'deleted-import': '导入后被删除',
-  'path-conflict': '目标路径冲突',
-  'changed-source': '来源已变化',
-  'not-selected': '未选择',
-  stopped: '已停止',
-  'commit-failed': '导入失败',
-};
+export const REASON_LABELS: Record<LegacyReason, string> = localized({
+  'fresh-download-required': "Re-download required",
+  'verification-required': "Existing files need verification",
+  'metadata-required': "Torrent metadata required",
+  'selection-required': "File selection required",
+  'request-settings-required': "Request settings will be reused",
+  'mirrors-unsupported': "Multiple mirrors are incompatible with request settings",
+  'unsupported-options': "Some options were ignored",
+  'invalid-record': "Invalid record",
+  'unsafe-path': "Unsafe path",
+  'already-imported': "Imported",
+  'deleted-import': "Deleted after import",
+  'path-conflict': "Target path conflict",
+  'changed-source': "The source changed",
+  'not-selected': "Not selected",
+  stopped: "Stopped",
+  'commit-failed': "Import failed",
+});
 
 /** 阻塞性原因 */
 const BLOCKING_REASONS = new Set<LegacyReason>([
@@ -45,12 +46,12 @@ export const isBlockingReason = (reason: LegacyReason): boolean =>
   BLOCKING_REASONS.has(reason);
 
 /** 任务类型文案 */
-export const TYPE_LABELS: Record<LegacyItemType, string> = {
-  http: 'HTTP 任务',
-  bt: 'BT 任务',
-  magnet: '磁力任务',
-  unknown: '未知任务',
-};
+export const TYPE_LABELS: Record<LegacyItemType, string> = localized({
+  http: "HTTP task",
+  bt: "BT task",
+  magnet: "Magnet task",
+  unknown: "Unknown task",
+});
 
 /** 任务类型顺序 */
 export const TYPE_ORDER: LegacyItemType[] = [
@@ -61,24 +62,24 @@ export const TYPE_ORDER: LegacyItemType[] = [
 ];
 
 /** 运行阶段文案 */
-export const STAGE_LABELS: Record<LegacyRunStage, string> = {
-  'backing-up': '正在备份旧数据',
-  committing: '正在导入任务',
-  completed: '导入完成',
-  cancelled: '已取消',
-  failed: '导入中断',
-};
+export const STAGE_LABELS: Record<LegacyRunStage, string> = localized({
+  'backing-up': "Backing up legacy data",
+  committing: "Importing tasks",
+  completed: "Import completed",
+  cancelled: "Cancelled",
+  failed: "Import interrupted",
+});
 
 /** 结果文案 */
 export const OUTCOME_LABELS: Record<
   'imported' | 'skipped' | 'failed' | 'unprocessed',
   string
-> = {
-  imported: '已导入',
-  skipped: '已跳过',
-  failed: '失败',
-  unprocessed: '未处理',
-};
+> = localized({
+  imported: "Imported",
+  skipped: "Skipped",
+  failed: "Failed",
+  unprocessed: "Unprocessed",
+});
 
 /**
  * 计算导入进度百分比
@@ -90,29 +91,29 @@ export const progressPercent = (processed: number, total: number): number =>
   total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
 
 /** 后端错误码文案 */
-const ERROR_LABELS: Record<string, string> = {
-  'legacyImport.invalidSource': '未找到完整的旧版数据文件',
-  'legacyImport.unsafeSource': '来源包含不安全文件或链接',
-  'legacyImport.changedSource': '来源在扫描期间发生变化',
-  'legacyImport.tooLarge': '旧版数据超过大小限制',
-  'legacyImport.errors.invalidPayload': '请求参数无效',
-  'legacyImport.errors.tooManySources': '来源数量超过限制',
-  'legacyImport.errors.sourceNotAuthorized': '请重新选择来源',
-  'legacyImport.errors.busy': '已有迁移操作正在进行',
-  'legacyImport.errors.expiredPreview': '预检已过期，请重新扫描',
-  'legacyImport.errors.invalidSelection': '选中条目无效',
-  'legacyImport.errors.running': '旧版应用仍在运行，请先关闭',
-  'legacyImport.errors.changedSource': '来源已变化，请重新扫描',
-  'legacyImport.errors.pathConflict': '目标路径存在冲突',
-  'legacyImport.errors.unsafePath': '目标路径不安全',
-  'legacyImport.errors.unsafeBackup': '备份目录不安全',
-  'legacyImport.errors.unknownRun': '未找到迁移记录',
-  'legacyImport.errors.unknownTask': '未找到导入任务',
-  'legacyImport.errors.invalidTask': '任务已失效',
-  'legacyImport.errors.engineUnavailable': '下载引擎未就绪',
-  'legacyImport.errors.metadataMissing': '缺少种子元数据',
-  'legacyImport.errors.failed': '识别失败',
-};
+const ERROR_LABELS: Record<string, string> = localized({
+  'legacyImport.invalidSource': "No complete legacy data files found",
+  'legacyImport.unsafeSource': "The source contains unsafe files or links",
+  'legacyImport.changedSource': "The source changed during scanning",
+  'legacyImport.tooLarge': "Legacy data exceeds the size limit",
+  'legacyImport.errors.invalidPayload': "Invalid request parameters",
+  'legacyImport.errors.tooManySources': "Too many sources",
+  'legacyImport.errors.sourceNotAuthorized': "Please choose the source again",
+  'legacyImport.errors.busy': "A migration is already in progress",
+  'legacyImport.errors.expiredPreview': "The preflight expired; please scan again",
+  'legacyImport.errors.invalidSelection': "Invalid selected entry",
+  'legacyImport.errors.running': "The legacy app is still running; close it first",
+  'legacyImport.errors.changedSource': "The source changed; please scan again",
+  'legacyImport.errors.pathConflict': "The target path conflicts with an existing file",
+  'legacyImport.errors.unsafePath': "The target path is unsafe",
+  'legacyImport.errors.unsafeBackup': "The backup directory is unsafe",
+  'legacyImport.errors.unknownRun': "Migration record not found",
+  'legacyImport.errors.unknownTask': "Import task not found",
+  'legacyImport.errors.invalidTask': "The task is no longer valid",
+  'legacyImport.errors.engineUnavailable': "Download engine not ready",
+  'legacyImport.errors.metadataMissing': "Missing torrent metadata",
+  'legacyImport.errors.failed': "Detection failed",
+});
 
 /**
  * 格式化后端错误文本
@@ -144,5 +145,5 @@ export const readErrorMessage = (error: unknown): string => {
       return record.message;
     }
   }
-  return '操作失败，请重试';
+  return t("Operation failed; please try again");
 };

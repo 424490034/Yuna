@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
@@ -175,10 +176,10 @@ export const TransferTile: React.FC<TransferTileProps> = ({
         hour: '2-digit',
         minute: '2-digit',
       });
-      return `自 ${time} 开始统计`;
+      return t("Statistics since {0}", { "0": time });
     }
     if (snapshot.coverage.coverageGapAt !== null) {
-      return '存在统计缺口';
+      return t("Statistics coverage gap exists");
     }
     return '';
   }, [snapshot]);
@@ -187,16 +188,16 @@ export const TransferTile: React.FC<TransferTileProps> = ({
     if (transfer.state === 'loading') {
       return (
         <StateBlock role="status" aria-live="polite">
-          正在加载传输统计…
+          {t("Loading transfer statistics...")}
         </StateBlock>
       );
     }
     if (transfer.state === 'unavailable') {
       return (
         <StateBlock role="alert">
-          传输统计不可用
+          {t("Transfer statistics unavailable")}
           <RetryButton type="button" onClick={transfer.retry}>
-            重试
+            {t("Retry")}
           </RetryButton>
         </StateBlock>
       );
@@ -213,19 +214,19 @@ export const TransferTile: React.FC<TransferTileProps> = ({
             $active={range === 'today'}
             onClick={() => setRange('today')}
           >
-            今日
+            {t("Today")}
           </RangeButton>
           <RangeButton
             type="button"
             $active={range === 'allTime'}
             onClick={() => setRange('allTime')}
           >
-            全部
+            {t("All")}
           </RangeButton>
         </RangeRow>
         {compact ? (
-          <TileCaption title={`今日下载 ${todayDown} · 累计下载 ${allDown}`}>
-            今日 {todayDown} · 累计 {allDown}
+          <TileCaption title={t("Today {0} · Total {1}", { "0": todayDown, "1": allDown })}>
+            {t("Today")} {todayDown} {t(" · Total")} {allDown}
           </TileCaption>
         ) : (
           <>
@@ -235,17 +236,17 @@ export const TransferTile: React.FC<TransferTileProps> = ({
             </RatioBar>
             <TwoCols $single={narrow}>
               <MetricBlock>
-                <TileCaption>下载</TileCaption>
+                <TileCaption>{t("Download")}</TileCaption>
                 <BigValue title={formatBytes(down)}>{formatBytes(down)}</BigValue>
               </MetricBlock>
               <MetricBlock>
-                <TileCaption>上传</TileCaption>
+                <TileCaption>{t("Upload")}</TileCaption>
                 <BigValue title={formatBytes(up)}>{formatBytes(up)}</BigValue>
               </MetricBlock>
             </TwoCols>
             {detailed ? (
-              <TileCaption title={`今日下载 ${todayDown} · 累计下载 ${allDown}`}>
-                今日 {todayDown} · 累计 {allDown}
+              <TileCaption title={t("Today {0} · Total {1}", { "0": todayDown, "1": allDown })}>
+                {t("Today")} {todayDown} {t(" · Total")} {allDown}
               </TileCaption>
             ) : null}
           </>
@@ -255,9 +256,9 @@ export const TransferTile: React.FC<TransferTileProps> = ({
             {coverageHint ? <span>{coverageHint}</span> : null}
             {transfer.state === 'stale' ? (
               <>
-                <span>数据可能不是最新</span>
+                <span>{t("Data may be out of date")}</span>
                 <RetryButton type="button" onClick={transfer.retry}>
-                  重试
+                  {t("Retry")}
                 </RetryButton>
               </>
             ) : null}
@@ -269,7 +270,7 @@ export const TransferTile: React.FC<TransferTileProps> = ({
 
   return (
     <DashboardTile
-      label={range === 'today' ? '今日传输' : '累计传输'}
+      label={range === 'today' ? t("Today's transfer") : t("Total transfer")}
       compact={compact}
     >
       {renderContent()}

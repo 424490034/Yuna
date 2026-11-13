@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { isDownloadInputTooLarge } from '../../../../../../../shared/lib/download-source-input';
 import { MAX_DOWNLOAD_INPUT_LINES } from '../../../../../../../shared/schemas/download-source';
 import type { InterpretResult, UrlInputInterpreter } from './types';
@@ -5,7 +6,7 @@ import type { InterpretResult, UrlInputInterpreter } from './types';
 /** JSON 容器拒绝结果 */
 const rejected = (): InterpretResult => ({
   rejected: true,
-  userNotice: { kind: 'warn', message: '无法识别的 JSON 链接列表' },
+  userNotice: { kind: 'warn', message: t("Unrecognized JSON link list") },
 });
 
 /**
@@ -40,7 +41,7 @@ export const jsonInterpreter: UrlInputInterpreter = {
     }
     return {
       urls,
-      userNotice: { kind: 'info', message: '已解析 JSON 链接列表' },
+      userNotice: { kind: 'info', message: t("Parsed JSON link list") },
     };
   },
 };

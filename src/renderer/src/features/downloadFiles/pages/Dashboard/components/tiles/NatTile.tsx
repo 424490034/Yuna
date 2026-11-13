@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Globe2, RefreshCw } from 'lucide-react';
 import {
@@ -57,7 +58,7 @@ export const NatTile: React.FC<NatTileProps> = ({
     try {
       await refreshNat({ data: null });
     } catch (err) {
-      message.error((err as Error).message || '刷新端口映射失败');
+      message.error((err as Error).message || t("Failed to refresh port mapping"));
     } finally {
       setRefreshing(false);
     }
@@ -72,9 +73,9 @@ export const NatTile: React.FC<NatTileProps> = ({
         message.error(result.data.error);
         return;
       }
-      message.success(`外网地址：${result.data?.ip}:${result.data?.port}`);
+      message.success(t("External address: {0}:{1}", { "0": result.data?.ip, "1": result.data?.port }));
     } catch (err) {
-      message.error((err as Error).message || '外网地址检测失败');
+      message.error((err as Error).message || t("External address detection failed"));
     } finally {
       setProbingExternal(false);
     }
@@ -88,9 +89,9 @@ export const NatTile: React.FC<NatTileProps> = ({
   const tone = nat?.lastError ? 'bad' : mappedCount > 0 ? 'ok' : 'idle';
   const stateText = nat?.enabled
     ? mappedCount > 0
-      ? '已映射'
-      : '等待映射'
-    : '已关闭';
+      ? t("Mapped")
+      : t("Pending mapping")
+    : t("Closed");
   const external = externalResult.data;
 
   return (
@@ -101,7 +102,7 @@ export const NatTile: React.FC<NatTileProps> = ({
         <>
           <IconButton
             type="button"
-            aria-label="检测外网地址"
+            aria-label={t("Detect external address")}
             disabled={probingExternal}
             aria-busy={probingExternal}
             onClick={() => void handleProbeExternal()}
@@ -110,7 +111,7 @@ export const NatTile: React.FC<NatTileProps> = ({
           </IconButton>
           <IconButton
             type="button"
-            aria-label="刷新端口映射"
+            aria-label={t("Refresh port mapping")}
             disabled={refreshing}
             aria-busy={refreshing}
             onClick={() => void handleRefresh()}
@@ -126,30 +127,30 @@ export const NatTile: React.FC<NatTileProps> = ({
       </Row>
       {compact ? (
         <Row $compact>
-          <TileCaption $compact title={`BT 端口 ${nat?.btPort ?? '—'}`}>
+          <TileCaption $compact title={t("BT port {0}", { "0": nat?.btPort ?? '—' })}>
             BT {nat?.btPort ?? '—'}
           </TileCaption>
-          <TileCaption $compact title={`已映射 ${mappedCount} 个端口`}>
-            映射 {mappedCount}
+          <TileCaption $compact title={t("Mapped {0} ports", { "0": mappedCount })}>
+            {t("Mapping")} {mappedCount}
           </TileCaption>
         </Row>
       ) : (
         <Metrics $columns={narrow ? 1 : 3}>
           <Metric>
-            <SectionLabel>BT 端口</SectionLabel>
+            <SectionLabel>{t("BT port")}</SectionLabel>
             <MetricValue title={String(nat?.btPort ?? '—')}>
               {nat?.btPort ?? '—'}
             </MetricValue>
           </Metric>
           <Metric>
-            <SectionLabel>DHT 端口</SectionLabel>
+            <SectionLabel>{t("DHT port")}</SectionLabel>
             <MetricValue title={String(nat?.dhtPort ?? '—')}>
               {nat?.dhtPort ?? '—'}
             </MetricValue>
           </Metric>
           <Metric>
-            <SectionLabel>映射</SectionLabel>
-            <MetricValue title={`已映射 ${mappedCount} 个端口`}>
+            <SectionLabel>{t("Mapping")}</SectionLabel>
+            <MetricValue title={t("Mapped {0} ports", { "0": mappedCount })}>
               {mappedCount}
             </MetricValue>
           </Metric>
@@ -159,13 +160,13 @@ export const NatTile: React.FC<NatTileProps> = ({
         <TileCaption
           title={
             external.error
-              ? `外网检测失败：${external.error}`
-              : `外网 ${external.ip}:${external.port} · ${external.elapsedMs}ms`
+              ? t("External address detection failed: {0}", { "0": external.error })
+              : t("External {0}:{1} · {2}ms", { "0": external.ip, "1": external.port, "2": external.elapsedMs })
           }
         >
           {external.error
-            ? `外网检测失败：${external.error}`
-            : `外网 ${external.ip}:${external.port} · ${external.elapsedMs}ms`}
+            ? t("External address detection failed: {0}", { "0": external.error })
+            : t("External {0}:{1} · {2}ms", { "0": external.ip, "1": external.port, "2": external.elapsedMs })}
         </TileCaption>
       ) : null}
       {detailed && nat?.lastError ? (
@@ -173,7 +174,7 @@ export const NatTile: React.FC<NatTileProps> = ({
       ) : null}
       {detailed && nat?.lastAttemptAt ? (
         <TileCaption title={new Date(nat.lastAttemptAt).toLocaleString()}>
-          上次检查 {new Date(nat.lastAttemptAt).toLocaleTimeString()}
+          {t("Last checked")} {new Date(nat.lastAttemptAt).toLocaleTimeString()}
         </TileCaption>
       ) : null}
     </DashboardTile>

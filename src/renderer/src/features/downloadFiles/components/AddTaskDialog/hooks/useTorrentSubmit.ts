@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useState } from 'react';
 import type { FormInstance } from 'antd';
 import { useAddTorrentTask } from '../../../../../apis/aria2/task';
@@ -55,14 +56,14 @@ export const useTorrentSubmit = ({
     const values = form.getFieldsValue(true);
     const magnet = values.magnet?.trim() ?? '';
     if (entries.length === 0 && !magnet) {
-      message.error('请选择种子文件或输入磁力链接');
+      message.error(t("Select a torrent file or enter a magnet link"));
       return false;
     }
     const emptySelection = entries.find(
       (entry) => entry.metadata && entry.selected.length === 0,
     );
     if (emptySelection) {
-      message.error(`请为 ${emptySelection.name} 至少选择一个文件`);
+      message.error(t("Select at least one file for {0}", { "0": emptySelection.name }));
       return false;
     }
 
@@ -80,7 +81,7 @@ export const useTorrentSubmit = ({
       return false;
     });
     if (duplicate) {
-      message.warning(`种子 ${duplicate.name} 已在下载队列中，请勿重复添加`);
+      message.warning(t("Torrent {0} is already in the download queue; do not add it again", { "0": duplicate.name }));
       return false;
     }
 
@@ -121,7 +122,7 @@ export const useTorrentSubmit = ({
         return {
           ok: false,
           name: entry.name,
-          error: (error as Error).message || '任务创建失败',
+          error: (error as Error).message || t("Failed to create task"),
         };
       }
     };
@@ -146,29 +147,29 @@ export const useTorrentSubmit = ({
           } else {
             failures.push({
               ok: false,
-              name: '磁力链接',
-              error: '任务创建失败',
+              name: t("Magnet link"),
+              error: t("Failed to create task"),
             });
           }
         } catch (error) {
           failures.push({
             ok: false,
-            name: '磁力链接',
-            error: (error as Error).message || '任务创建失败',
+            name: t("Magnet link"),
+            error: (error as Error).message || t("Failed to create task"),
           });
         }
       }
 
       if (successCount === 0) {
-        message.error(failures[0]?.error || '任务创建失败');
+        message.error(failures[0]?.error || t("Failed to create task"));
         return false;
       }
       if (failures.length > 0) {
         message.warning(
-          `已添加 ${successCount} 个任务，${failures.length} 个失败：${failures[0].name}`,
+          t("Added {0} tasks, {1} failed: {2}", { "0": successCount, "1": failures.length, "2": failures[0].name }),
         );
       } else {
-        message.success(`已添加 ${successCount} 个任务`);
+        message.success(t("Added {0} tasks", { "0": successCount }));
       }
       onSubmitted();
       return true;

@@ -1,3 +1,4 @@
+import { localized, t } from '../../i18n';
 import React, { useMemo, useState } from 'react';
 import { Checkbox } from 'antd';
 import styled from 'styled-components';
@@ -9,14 +10,14 @@ import type { TorrentMetadata } from '../../../../../../main/utils/aria2/utils/t
 type FileKind = 'all' | 'video' | 'audio' | 'image' | 'document' | 'other';
 
 /** 文件类型选项 */
-const FILE_KIND_OPTIONS: Array<{ key: FileKind; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'video', label: '视频' },
-  { key: 'audio', label: '音频' },
-  { key: 'image', label: '图片' },
-  { key: 'document', label: '文档' },
-  { key: 'other', label: '其他' },
-];
+const FILE_KIND_OPTIONS: Array<{ key: FileKind; label: string }> = localized([
+  { key: 'all', label: "All" },
+  { key: 'video', label: "Video" },
+  { key: 'audio', label: "Audio" },
+  { key: 'image', label: "Images" },
+  { key: 'document', label: "Documents" },
+  { key: 'other', label: "Other" },
+]);
 
 /** 扩展名分类 */
 const KIND_EXTENSIONS: Record<Exclude<FileKind, 'all'>, string[]> = {
@@ -215,8 +216,8 @@ export const TorrentFilePanel: React.FC<TorrentFilePanelProps> = ({
       <Summary>
         {showName ? <Name>{metadata.name}</Name> : null}
         <span>
-          {metadata.files.length} 个文件 · {formatBytes(metadata.totalLength)} ·
-          已选 {selected.length}
+          {metadata.files.length} {t("files ·")} {formatBytes(metadata.totalLength)} ·{' '}
+          {t('Selected')} {selected.length}
         </span>
       </Summary>
       <ActionRow>
@@ -231,12 +232,12 @@ export const TorrentFilePanel: React.FC<TorrentFilePanelProps> = ({
           </KindButton>
         ))}
         <TextButton type="button" onClick={handleToggleVisible}>
-          {allVisibleSelected ? '取消当前筛选' : '全选当前筛选'}
+          {allVisibleSelected ? t("Clear current filter") : t("Select all in current filter")}
         </TextButton>
       </ActionRow>
       <FileList>
         {visibleFiles.length === 0 ? (
-          <Empty>当前类型没有文件</Empty>
+          <Empty>{t("No files of this type")}</Empty>
         ) : (
           visibleFiles.map((file) => (
             <FileRow key={file.index}>

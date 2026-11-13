@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
@@ -123,33 +124,33 @@ export const MultiSelectionSummary: React.FC<MultiSelectionSummaryProps> = ({
     <Root>
       <Metrics>
         <Metric>
-          <MetricLabel>任务数量</MetricLabel>
+          <MetricLabel>{t("Task count")}</MetricLabel>
           <MetricValue>{tasks.length}</MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>总大小</MetricLabel>
+          <MetricLabel>{t("Total size")}</MetricLabel>
           <MetricValue>{formatBytes(summary.totalBytes)}</MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>已下载</MetricLabel>
+          <MetricLabel>{t("Downloaded")}</MetricLabel>
           <MetricValue>{formatBytes(summary.completedBytes)}</MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>下载速度</MetricLabel>
+          <MetricLabel>{t("Download speed")}</MetricLabel>
           <MetricValue>{formatSpeed(summary.downloadSpeed)}</MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>上传速度</MetricLabel>
+          <MetricLabel>{t("Upload speed")}</MetricLabel>
           <MetricValue>{formatSpeed(summary.uploadSpeed)}</MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>状态分布</MetricLabel>
+          <MetricLabel>{t("Status distribution")}</MetricLabel>
           <MetricValue>
-            进行中 {summary.active} · 等待 {summary.paused}
+            {t("In progress")} {summary.active} {t(" · Waiting")} {summary.paused}
           </MetricValue>
         </Metric>
         <Metric>
-          <MetricLabel>完成 / 失败</MetricLabel>
+          <MetricLabel>{t("Completed / Failed")}</MetricLabel>
           <MetricValue>
             {summary.completed} / {summary.error}
           </MetricValue>

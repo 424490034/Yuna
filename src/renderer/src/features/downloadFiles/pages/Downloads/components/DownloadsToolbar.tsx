@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import type { MenuProps } from 'antd';
@@ -83,12 +84,12 @@ const TitleButton = styled.button`
 `;
 
 /** 筛选项文案 */
-const FILTER_LABELS: Record<DownloadFilterKey, string> = {
-  all: '全部',
-  active: '进行中',
-  completed: '已完成',
-  error: '错误',
-};
+const FILTER_LABELS: Record<DownloadFilterKey, string> = localized({
+  all: "All",
+  active: "In progress",
+  completed: "Completed",
+  error: "Error",
+});
 
 /**
  * 下载页标题
@@ -203,18 +204,18 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   // 完成后关机菜单文案
   const shutdownLabel = useMemo(() => {
     if (shutdownPending) {
-      return '完成后关机：处理中…';
+      return t("Shutdown after completion: processing...");
     }
-    return shutdownActive ? '取消完成后关机' : '完成后关机';
+    return shutdownActive ? t("Cancel shutdown after completion") : t("Shut down after completion");
   }, [shutdownActive, shutdownPending]);
 
   // 更多菜单
   const moreItems: MenuProps['items'] = useMemo(
     () => [
-      { key: 'pause-all', label: '全部暂停' },
-      { key: 'resume-all', label: '全部继续' },
+      { key: 'pause-all', label: t("Pause all") },
+      { key: 'resume-all', label: t("Resume all") },
       { type: 'divider' },
-      { key: 'purge', label: '清理已完成记录' },
+      { key: 'purge', label: t("Clear completed records") },
       { type: 'divider' },
       {
         key: 'completion-shutdown',
@@ -241,11 +242,11 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
 
   // 类型筛选菜单
   const typeLabels: Record<DownloadTaskType | 'all', string> = {
-    all: '全部类型',
+    all: t("All types"),
     http: 'HTTP',
     ftp: 'FTP',
     bt: 'BT',
-    magnet: '磁力',
+    magnet: t("Magnet"),
     metalink: 'Metalink',
   };
   const typeItems: MenuProps['items'] = (
@@ -259,7 +260,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   const columnItems: MenuProps['items'] = [
     {
       key: 'sort',
-      label: '排序方式',
+      label: t("Sort by"),
       children: columns.map((column) => ({
         key: `sort-${column.id}`,
         label: `${column.label}${sortColumn === column.id ? ' ✓' : ''}`,
@@ -272,7 +273,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
       disabled: column.id === 'name',
     })),
     { type: 'divider' },
-    { key: 'reset', label: '恢复默认列布局' },
+    { key: 'reset', label: t("Restore default column layout") },
   ];
 
   // 列菜单点击
@@ -309,7 +310,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
             return;
           }
           message.success(
-            wasActive ? '已取消完成后关机' : '已启用完成后关机',
+            wasActive ? t("Cancelled shutdown after completion") : t("Enabled shutdown after completion"),
           );
         })();
       }
@@ -323,7 +324,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
         <DownloaderDropdown
           trigger={
             <ToolbarButton
-              label="更多"
+              label={t("More")}
               icon={<MoreHorizontal />}
               disabled={busy || shutdownPending}
             />
@@ -343,13 +344,13 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
         />
         <DownloaderDropdown
           trigger={
-            <ToolbarButton label="列表显示" icon={<Columns3 />} />
+            <ToolbarButton label={t("List display")} icon={<Columns3 />} />
           }
           items={columnItems}
           onSelect={handleColumnSelect}
         />
         <ToolbarButton
-          label={inspectorVisible ? '隐藏详情' : '显示详情'}
+          label={inspectorVisible ? t("Hide details") : t("Show details")}
           icon={<Info />}
           disabled={!inspectorEnabled}
           aria-pressed={inspectorVisible}
@@ -359,7 +360,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
       <ToolbarSearch
         value={search}
         onChange={onChangeSearch}
-        placeholder="搜索下载任务"
+        placeholder={t("Search downloads")}
         icon={<Search />}
       />
     </Toolbar>

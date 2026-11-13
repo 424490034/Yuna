@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { Spinner } from '../../../../../components/ui/Feedback';
@@ -96,12 +97,12 @@ export const TrackerPlanList: React.FC<TrackerPlanListProps> = ({
   if (loading && rows.length === 0) {
     return (
       <Loading>
-        <Spinner $size={14} /> 正在读取 Tracker 计划
+        <Spinner $size={14} /> {t("Loading tracker plan")}
       </Loading>
     );
   }
   if (rows.length === 0) {
-    return <Empty>暂无 Tracker 信息</Empty>;
+    return <Empty>{t("No tracker information")}</Empty>;
   }
   return (
     <List>

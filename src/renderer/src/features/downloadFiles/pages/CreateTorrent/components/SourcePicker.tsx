@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { File, Folder } from 'lucide-react';
 import type { PickTorrentSourceResponse } from '../../../../../../../main/utils/nodeServer/server/aria2/torrent';
@@ -40,7 +41,7 @@ export const SourcePicker: React.FC<SourcePickerProps> = ({
   const Icon = source?.kind === 'directory' ? Folder : File;
   return (
     <Section aria-labelledby="create-torrent-source-title">
-      <SectionTitle id="create-torrent-source-title">来源</SectionTitle>
+      <SectionTitle id="create-torrent-source-title">{t("Source")}</SectionTitle>
       {source ? (
         <SourceCard>
           <SourceIcon aria-hidden="true">
@@ -61,7 +62,7 @@ export const SourcePicker: React.FC<SourcePickerProps> = ({
           onClick={() => onPick('file')}
         >
           <File size={14} />
-          选择文件
+          {t("Select file")}
         </DownloaderButton>
         <DownloaderButton
           variant="outline"
@@ -71,7 +72,7 @@ export const SourcePicker: React.FC<SourcePickerProps> = ({
           onClick={() => onPick('directory')}
         >
           <Folder size={14} />
-          选择目录
+          {t("Select directory")}
         </DownloaderButton>
       </Actions>
     </Section>

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { DownloaderSwitch } from '../../../components/ui/Form';
 import {
@@ -65,17 +66,17 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
       <PanelHeader>
         <HeaderText>
           <HeaderTitle>
-            启用有效 Tracker
+            {t("Enable effective trackers")}
             {busy ? <Spinner $size={12} aria-hidden="true" /> : null}
           </HeaderTitle>
           <HeaderDesc>
-            自动同步来源并筛选健康 Tracker 写入引擎
+            {t("Auto-sync sources, filter healthy trackers and write them to the engine")}
           </HeaderDesc>
         </HeaderText>
         <DownloaderSwitch
           checked={enabled}
           disabled={busy}
-          ariaLabel="启用有效 Tracker"
+          ariaLabel={t("Enable effective trackers")}
           onChange={onToggleEnabled}
         />
       </PanelHeader>
@@ -90,14 +91,14 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
       <List>
         <HeaderRow $columns={COLUMNS}>
           <span>Tracker URL</span>
-          <EndText>延迟</EndText>
-          <EndText>最近探测</EndText>
-          <span>来源</span>
+          <EndText>{t("Latency")}</EndText>
+          <EndText>{t("Last probe")}</EndText>
+          <span>{t("Source")}</span>
         </HeaderRow>
         {rows.length === 0 ? (
           <DownloaderEmpty
-            title={busy ? '正在同步 Tracker' : '暂无有效 Tracker'}
-            description={busy ? '完成后将自动刷新列表' : '请启用来源后执行同步'}
+            title={busy ? t("Syncing trackers") : t("No effective trackers")}
+            description={busy ? t("The list refreshes automatically when finished") : t("Enable a source before syncing")}
           />
         ) : (
           rows.map((row) => (
@@ -120,7 +121,7 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
 
       {list?.pendingEngineApply ? (
         <StatusPill $tone="error" $compact>
-          引擎待应用
+          {t("Engine pending apply")}
         </StatusPill>
       ) : null}
     </Panel>

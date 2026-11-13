@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   LegacyDetectResult,
@@ -135,7 +136,7 @@ export const useLegacyImportFlow = (): LegacyImportFlow => {
         await scanHandle(first.sourceHandle);
       } else {
         setPreview(null);
-        setError('未找到默认旧版数据目录，请手动填写路径');
+        setError(t("Default legacy data directory not found; enter the path manually"));
       }
     } catch (detectError) {
       setError(readErrorMessage(detectError));
@@ -148,7 +149,7 @@ export const useLegacyImportFlow = (): LegacyImportFlow => {
   const addAndScan = useCallback(async () => {
     const trimmed = sourcePath.trim();
     if (!trimmed) {
-      setError('请填写旧版数据目录');
+      setError(t("Enter the legacy data directory"));
       return;
     }
     setBusy('add');

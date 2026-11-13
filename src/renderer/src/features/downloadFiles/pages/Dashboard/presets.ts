@@ -1,3 +1,4 @@
+import { localized } from '../../i18n';
 import {
   DEFAULT_DASHBOARD_LAYOUT,
   TILE_LABELS,
@@ -7,12 +8,12 @@ import {
 } from './constants';
 
 /** 预设标题 */
-export const PRESET_LABELS: Record<DashboardPresetId, string> = {
-  all: '全部显示',
-  taskFocus: '任务优先',
-  speedFocus: '速度优先',
-  compact: '紧凑模式',
-};
+export const PRESET_LABELS: Record<DashboardPresetId, string> = localized({
+  all: "Show all",
+  taskFocus: "Task priority",
+  speedFocus: "Speed priority",
+  compact: "Compact mode",
+});
 
 /**
  * 构建布局项

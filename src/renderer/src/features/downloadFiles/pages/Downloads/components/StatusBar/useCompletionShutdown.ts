@@ -1,3 +1,4 @@
+import { localized, t } from '../../../../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IpcMainKey } from '../../../../../../consts/ipcRenderer';
 import {
@@ -19,12 +20,12 @@ interface MonitorEventPayload {
 const ERROR_TEXT: Record<
   NonNullable<CompletionShutdownState['error']>,
   string
-> = {
-  unavailable: '当前系统不支持自动关机',
-  'prepare-failed': '关机准备失败',
-  timeout: '关机准备超时',
-  failed: '系统拒绝关机请求',
-};
+> = localized({
+  unavailable: "Automatic shutdown is not supported on this system",
+  'prepare-failed': "Shutdown preparation failed",
+  timeout: "Shutdown preparation timed out",
+  failed: "The system refused the shutdown request",
+});
 
 /**
  * 判断是否处于执行中的阶段
@@ -113,27 +114,27 @@ export const useCompletionShutdown = () => {
 
   const description = useMemo(() => {
     if (!desktop) {
-      return '当前环境不支持完成后关机';
+      return t("Shutdown after completion is not supported in this environment");
     }
     if (!state) {
-      return stateResult.loading ? '正在读取完成后关机状态' : '完成后关机状态未知';
+      return stateResult.loading ? t("Loading shutdown-after-completion status") : t("Shutdown-after-completion status unknown");
     }
     if (!state.supported) {
-      return '当前系统不支持自动关机';
+      return t("Automatic shutdown is not supported on this system");
     }
     switch (state.phase) {
       case 'countdown':
-        return `将在 ${seconds ?? 0} 秒后关机，可随时取消`;
+        return t("Shutting down in {0} seconds; you can cancel at any time", { "0": seconds ?? 0 });
       case 'preparing':
-        return '正在保存会话并停止引擎…';
+        return t("Saving session and stopping the engine...");
       case 'requested':
-        return '已请求系统关机';
+        return t("Requested system shutdown");
       case 'failed':
-        return `关机失败：${failureText(state)}`;
+        return t("Shutdown failed: {0}", { "0": failureText(state) });
       case 'waiting':
-        return '等待所有下载任务完成';
+        return t("Wait for all downloads to finish");
       default:
-        return '全部下载完成后自动关机';
+        return t("Shut down after all downloads finish");
     }
   }, [desktop, seconds, state, stateResult.loading]);
 
@@ -152,12 +153,12 @@ export const useCompletionShutdown = () => {
       if (next) {
         setState(next);
         if (next.phase === 'failed') {
-          return `关机失败：${failureText(next)}`;
+          return t("Shutdown failed: {0}", { "0": failureText(next) });
         }
       }
       return null;
     } catch (error) {
-      return (error as Error).message || '完成后关机设置失败';
+      return (error as Error).message || t("Failed to configure shutdown after completion");
     } finally {
       pendingRef.current = false;
       setPending(false);

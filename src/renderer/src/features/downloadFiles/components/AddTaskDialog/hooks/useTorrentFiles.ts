@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useParseTorrent } from '../../../../../apis/aria2/downloader';
@@ -34,7 +35,7 @@ const readFileBase64 = (file: File): Promise<string> =>
       const result = String(reader.result ?? '');
       resolve(result.replace(/^data:[^;]+;base64,/, ''));
     };
-    reader.onerror = () => reject(new Error('读取文件失败'));
+    reader.onerror = () => reject(new Error(t("Failed to read file")));
     reader.readAsDataURL(file);
   });
 
@@ -58,7 +59,7 @@ export const useTorrentFiles = (
           data: { torrent: payload.base64 },
         });
         if (!parsed.data) {
-          throw new Error('种子元数据解析失败');
+          throw new Error(t("Failed to parse torrent metadata"));
         }
         return {
           key: crypto.randomUUID(),
@@ -69,7 +70,7 @@ export const useTorrentFiles = (
         };
       } catch (error) {
         message.error(
-          `${payload.name}：${(error as Error).message || '解析失败'}`,
+          t("{0}: {1}", { "0": payload.name, "1": (error as Error).message || t("Parse failed") }),
         );
         return null;
       }
@@ -84,7 +85,7 @@ export const useTorrentFiles = (
         const base64 = await readFileBase64(file);
         return await buildEntryFromPayload({ name: file.name, base64 });
       } catch (error) {
-        message.error(`${file.name}：${(error as Error).message || '读取失败'}`);
+        message.error(t("{0}: {1}", { "0": file.name, "1": (error as Error).message || t("Read failed") }));
         return null;
       }
     },
@@ -135,7 +136,7 @@ export const useTorrentFiles = (
       );
       event.target.value = '';
       if (files.length === 0) {
-        message.error('请选择 .torrent 文件');
+        message.error(t("Select a .torrent file"));
         return;
       }
       void addFiles(files);

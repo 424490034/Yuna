@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { Lock, RefreshCw } from 'lucide-react';
@@ -94,7 +95,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
       {isPrivate ? (
         <Alert $tone="warning">
           <Lock size={14} />
-          <span>私有种子：仅保留种子自带 Tracker，不合并全局 Tracker。</span>
+          <span>{t("Private torrent: keep only the torrent's own trackers and do not merge global trackers.")}</span>
         </Alert>
       ) : null}
       {readOnlyReason ? (
@@ -106,19 +107,19 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
         <Alert $tone="error">
           <span>{planError}</span>
           <DownloaderButton size="xs" variant="outline" onClick={refreshPlan}>
-            重试
+            {t("Retry")}
           </DownloaderButton>
         </Alert>
       ) : null}
 
       <SummaryBar>
         <SummaryText>
-          共 {rows.length} 个 Tracker · 当前生效{' '}
+          {t("Total")} {rows.length} {t("trackers · active")}{' '}
           {plan?.effective.length ?? 0}
           {hasChanges ? (
             <>
               {' · '}
-              <DriftText>{plan?.driftCount ?? 0} 项待同步</DriftText>
+              <DriftText>{plan?.driftCount ?? 0} {t("items to sync")}</DriftText>
             </>
           ) : null}
         </SummaryText>
@@ -130,7 +131,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
               disabled={!plan || loadingPlan}
               onClick={startEdit}
             >
-              编辑 Tracker
+              {t("Edit trackers")}
             </DownloaderButton>
             <DownloaderButton
               size="xs"
@@ -139,7 +140,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
               title={syncDisabledReason}
               onClick={() => setPreviewOpen(true)}
             >
-              <RefreshCw /> 同步全局
+              <RefreshCw /> {t("Sync global")}
             </DownloaderButton>
           </Actions>
         ) : null}
@@ -151,7 +152,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
               disabled={busy !== null}
               onClick={cancelEdit}
             >
-              取消
+              {t("Cancel")}
             </DownloaderButton>
             <DownloaderButton
               size="xs"
@@ -160,7 +161,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
               disabled={busy !== null}
               onClick={() => void handleSave()}
             >
-              保存
+              {t("Save")}
             </DownloaderButton>
           </Actions>
         ) : null}
@@ -171,11 +172,11 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
           <DownloaderTextarea
             rows={8}
             value={draft}
-            placeholder="每行一个 Tracker URL，留空表示不添加额外 Tracker"
+            placeholder={t("One tracker URL per line; leave empty to add no extra trackers")}
             onChange={(event) => setDraft(event.target.value)}
           />
           <EditHint>
-            种子自带 Tracker 会自动保留；活动任务保存前会暂停，完成后恢复。
+            {t("The torrent's own trackers are kept automatically; active tasks pause before saving and resume afterwards.")}
           </EditHint>
         </>
       ) : (

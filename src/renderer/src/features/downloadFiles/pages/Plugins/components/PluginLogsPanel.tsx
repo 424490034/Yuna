@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { useDownloadPluginLogs } from '../../../../../apis/aria2/plugins';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -35,7 +36,7 @@ export const PluginLogsPanel: React.FC<PluginLogsPanelProps> = ({
 
   return (
     <Section>
-      <SectionTitle>日志</SectionTitle>
+      <SectionTitle>{t("Logs")}</SectionTitle>
       <Actions>
         <DownloaderButton
           variant="outline"
@@ -43,13 +44,13 @@ export const PluginLogsPanel: React.FC<PluginLogsPanelProps> = ({
           loading={result.loading}
           onClick={() => void refetch()}
         >
-          刷新
+          {t("Refresh")}
         </DownloaderButton>
       </Actions>
       {result.loading && logs.length === 0 ? (
         <Spinner $size={14} />
       ) : logs.length === 0 ? (
-        <EmptyText>暂无日志</EmptyText>
+        <EmptyText>{t("No logs")}</EmptyText>
       ) : (
         <LogList>
           {logs.map((log) => (

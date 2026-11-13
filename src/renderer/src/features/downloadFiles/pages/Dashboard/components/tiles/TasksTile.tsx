@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
@@ -106,11 +107,11 @@ export const TasksTile: React.FC<TasksTileProps> = ({
 
   return (
     <DashboardTile
-      label="任务"
+      label={t("Tasks")}
       compact={compact}
       action={
         <ViewAllButton type="button" onClick={handleOpenAll}>
-          查看全部
+          {t("View all")}
         </ViewAllButton>
       }
     >
@@ -130,9 +131,9 @@ export const TasksTile: React.FC<TasksTileProps> = ({
         ))}
         {topTasks.length === 0 ? (
           <>
-            <TileCaption $compact={compact}>暂无活跃任务</TileCaption>
+            <TileCaption $compact={compact}>{t("No active tasks")}</TileCaption>
             <TaskRow type="button" onClick={openAddTask}>
-              <TaskName>新建任务</TaskName>
+              <TaskName>{t("New task")}</TaskName>
               <TileCaption $compact>+</TileCaption>
             </TaskRow>
           </>

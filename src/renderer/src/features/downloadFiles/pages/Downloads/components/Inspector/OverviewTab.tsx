@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import type {
@@ -119,82 +120,82 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     <>
       {task.errorMessage ? (
         <Alert $tone="error">
-          <span>失败原因：{task.errorMessage}</span>
+          <span>{t("Failure reason:")}{' '}{task.errorMessage}</span>
         </Alert>
       ) : null}
       <Grid>
         <InfoCard>
-          <CardTitle>传输</CardTitle>
+          <CardTitle>{t("Transfer")}</CardTitle>
           <Field>
-            <Label>下载速度</Label>
+            <Label>{t("Download speed")}</Label>
             <Value>{formatSpeed(task.downloadSpeed)}</Value>
           </Field>
           <Field>
-            <Label>上传速度</Label>
+            <Label>{t("Upload speed")}</Label>
             <Value>{formatSpeed(task.uploadSpeed)}</Value>
           </Field>
           <Field>
-            <Label>已下载</Label>
+            <Label>{t("Downloaded")}</Label>
             <Value>{formatBytes(task.completedBytes)}</Value>
           </Field>
           <Field>
-            <Label>累计上传</Label>
+            <Label>{t("Total uploaded")}</Label>
             <Value>{formatBytes(Number(status?.uploadLength ?? 0))}</Value>
           </Field>
         </InfoCard>
 
         <InfoCard>
-          <CardTitle>进度</CardTitle>
+          <CardTitle>{t("Progress")}</CardTitle>
           <Field>
-            <Label>状态</Label>
+            <Label>{t("Status")}</Label>
             <Value>
               <StatusPill $tone={task.tone}>{task.statusText}</StatusPill>
             </Value>
           </Field>
           <Field>
-            <Label>下载进度</Label>
+            <Label>{t("Download progress")}</Label>
             <Value>{progress.toFixed(1)}%</Value>
           </Field>
           <Field>
-            <Label>大小</Label>
+            <Label>{t("Size")}</Label>
             <Value>{formatBytes(task.totalBytes)}</Value>
           </Field>
           <Field>
-            <Label>剩余时间</Label>
+            <Label>{t("Time remaining")}</Label>
             <Value>{formatDuration(task.etaSeconds)}</Value>
           </Field>
         </InfoCard>
 
         <InfoCard>
-          <CardTitle>网络</CardTitle>
+          <CardTitle>{t("Network")}</CardTitle>
           <Field>
-            <Label>连接</Label>
+            <Label>{t("Connections")}</Label>
             <Value>{task.connections}</Value>
           </Field>
           {task.isBitTorrent ? (
             <>
               <Field>
-                <Label>做种节点</Label>
+                <Label>{t("Seeders")}</Label>
                 <Value>{status?.numSeeders ?? '—'}</Value>
               </Field>
               <Field>
-                <Label>分享率</Label>
+                <Label>{t("Share ratio")}</Label>
                 <Value>{seeding.ratioText}</Value>
               </Field>
               <Field>
-                <Label>分享率目标</Label>
+                <Label>{t("Share ratio target")}</Label>
                 <Value>{seeding.ratioTargetText}</Value>
               </Field>
               <Field>
-                <Label>做种时长</Label>
+                <Label>{t("Seed time")}</Label>
                 <Value>{seeding.durationText}</Value>
               </Field>
               <Field>
-                <Label>做种时限</Label>
+                <Label>{t("Seed time limit")}</Label>
                 <Value>{seeding.limitText}</Value>
               </Field>
               <Field>
-                <Label>分片</Label>
+                <Label>{t("Pieces")}</Label>
                 <Value>
                   {status?.numPieces
                     ? `${status.numPieces} × ${formatBytes(
@@ -208,9 +209,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         </InfoCard>
 
         <InfoCard>
-          <CardTitle>常规</CardTitle>
+          <CardTitle>{t("Regular")}</CardTitle>
           <Field>
-            <Label>类型</Label>
+            <Label>{t("Type")}</Label>
             <Value>{task.type.toUpperCase()}</Value>
           </Field>
           <Field>
@@ -226,27 +227,27 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </Field>
           ) : null}
           <Field>
-            <Label>保存目录</Label>
+            <Label>{t("Save directory")}</Label>
             <Value title={task.dir}>{task.dir || '—'}</Value>
           </Field>
           <Field>
-            <Label>创建时间</Label>
+            <Label>{t("Created at")}</Label>
             <Value>{formatTaskTime(task.createdAt)}</Value>
           </Field>
           <Field>
-            <Label>完成时间</Label>
+            <Label>{t("Completed at")}</Label>
             <Value>{formatTaskTime(task.finishedAt)}</Value>
           </Field>
         </InfoCard>
       </Grid>
 
       <Timeline>
-        <CardTitle>任务历史</CardTitle>
+        <CardTitle>{t("Task history")}</CardTitle>
         {taskEvents.length === 0 ? (
           <TimelineRow>
             <span>—</span>
             <span>—</span>
-            <span>暂无记录</span>
+            <span>{t("No records")}</span>
           </TimelineRow>
         ) : (
           taskEvents.slice(0, 12).map((event) => (

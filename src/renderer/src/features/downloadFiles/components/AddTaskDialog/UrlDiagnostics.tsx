@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React from 'react';
 import type { DownloadInputLine } from '../../../../../../shared/lib/download-source-input';
 import type { SourceCorrection } from '../../../../../../shared/schemas/download-source';
@@ -54,9 +55,9 @@ export const UrlDiagnostics: React.FC<UrlDiagnosticsProps> = ({
   return (
     <DiagnosticPanel>
       <DiagnosticSummary>
-        <span>可提交 {accepted} 条</span>
-        <span>待修正 {needsCorrection} 条</span>
-        <span>已拒绝 {rejected} 条</span>
+        <span>{t('Ready to submit {0} items', { '0': accepted })}</span>
+        <span>{t('Needs fixing {0} items', { '0': needsCorrection })}</span>
+        <span>{t('Rejected {0} items', { '0': rejected })}</span>
       </DiagnosticSummary>
       {visible.map((line) => {
         const corrections =
@@ -69,7 +70,9 @@ export const UrlDiagnostics: React.FC<UrlDiagnosticsProps> = ({
             : SOURCE_REASON_MESSAGES[line.analysis.diagnostic.reason];
         return (
           <DiagnosticRow key={`${line.line}:${line.raw}`}>
-            <DiagnosticLine>第 {line.line + 1} 行</DiagnosticLine>
+            <DiagnosticLine>
+              {t('Line {0}', { '0': line.line + 1 })}
+            </DiagnosticLine>
             <DiagnosticReason>{reason}</DiagnosticReason>
             {corrections.map((correction) => (
               <DownloaderButton
@@ -92,7 +95,11 @@ export const UrlDiagnostics: React.FC<UrlDiagnosticsProps> = ({
       })}
       {problems.length > visible.length ? (
         <DiagnosticSummary>
-          <span>还有 {problems.length - visible.length} 条问题未展示</span>
+          <span>
+            {t('and {0} more issues not shown', {
+              '0': problems.length - visible.length,
+            })}
+          </span>
         </DiagnosticSummary>
       ) : null}
     </DiagnosticPanel>

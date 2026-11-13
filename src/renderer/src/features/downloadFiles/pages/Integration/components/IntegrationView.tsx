@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { PanelShell } from '../../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -46,25 +47,26 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
 
   return (
     <PanelShell
-      title="扩展集成"
+      title={t("Extension integration")}
       actions={
         <DownloaderButton loading={loading} onClick={onRefresh}>
-          刷新
+          {t("Refresh")}
         </DownloaderButton>
       }
     >
       <PageScroll>
         <Card>
-          <CardTitle>浏览器下载接管</CardTitle>
+          <CardTitle>{t("Browser download capture")}</CardTitle>
           <CardDescription>
-            安装浏览器扩展后，右键链接或浏览器原生下载会转交给下载中心创建任务。
-            扩展只持有本机回环令牌，Cookie 与令牌不会写入日志。
+            {t(
+              'After installing the browser extension, right-click links or native browser downloads are handed to the download center. The extension holds only a local loopback token; cookies and tokens are never written to logs.',
+            )}
           </CardDescription>
           <Steps>
-            <li>加载 resources/download-extension 中的对应浏览器清单。</li>
-            <li>在下方生成配对码，并在扩展弹窗中输入。</li>
-            <li>核对扩展信息后点击“允许”，完成信任。</li>
-            <li>在扩展中按需授权 Cookie 读取，并开启自动接管。</li>
+            <li>{t("Load the matching browser manifest from resources/download-extension.")}</li>
+            <li>{t("Generate a pairing code below and enter it in the extension popup.")}</li>
+            <li>{t("Check the extension details and click \"Allow\" to trust it.")}</li>
+            <li>{t("Grant cookie access in the extension as needed and enable automatic capture.")}</li>
           </Steps>
         </Card>
 

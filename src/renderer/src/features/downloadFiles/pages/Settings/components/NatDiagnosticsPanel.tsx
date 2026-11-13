@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Spinner } from '../../../components/ui/Feedback';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -26,31 +27,31 @@ import {
 } from './PanelStyles';
 
 /** NAT 类型文本 */
-const NAT_TYPE_LABELS: Record<string, string> = {
-  unknown: '未知',
-  open: '公网可达',
-  'full-cone': '完全锥形 NAT',
-  'restricted-cone': '受限锥形 NAT',
-  'port-restricted-cone': '端口受限锥形 NAT',
-  symmetric: '对称型 NAT',
-};
+const NAT_TYPE_LABELS: Record<string, string> = localized({
+  unknown: "Unknown",
+  open: "Publicly reachable",
+  'full-cone': "Full cone NAT",
+  'restricted-cone': "Restricted cone NAT",
+  'port-restricted-cone': "Port-restricted cone NAT",
+  symmetric: "Symmetric NAT",
+});
 
 /** 阶段文本 */
-const PHASE_LABELS: Record<string, string> = {
-  idle: '空闲',
-  scheduled: '已安排',
-  running: '诊断中',
-  succeeded: '成功',
-  failed: '失败',
-  disabled: '已禁用',
-};
+const PHASE_LABELS: Record<string, string> = localized({
+  idle: "Idle",
+  scheduled: "Scheduled",
+  running: "Diagnosing",
+  succeeded: "Success",
+  failed: "Failed",
+  disabled: "Disabled",
+});
 
 /** 可达性文本 */
-const REACHABILITY_LABELS: Record<string, string> = {
-  unknown: '未知',
-  reachable: '可达',
-  unreachable: '不可达',
-};
+const REACHABILITY_LABELS: Record<string, string> = localized({
+  unknown: "Unknown",
+  reachable: "Reachable",
+  unreachable: "Unreachable",
+});
 
 /** 格式化时间 */
 const formatTime = (value: number): string => {
@@ -91,9 +92,9 @@ export const NatDiagnosticsPanel: React.FC = () => {
       if (response.data) {
         setSnapshot(response.data);
       }
-      message.success('NAT 诊断已完成');
+      message.success(t("NAT diagnostics completed"));
     } catch (error) {
-      message.error((error as Error).message || '诊断失败');
+      message.error((error as Error).message || t("Diagnostics failed"));
     }
   }, [message, runDiagnostic]);
 
@@ -113,7 +114,7 @@ export const NatDiagnosticsPanel: React.FC = () => {
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (error) {
-      message.error((error as Error).message || '导出失败');
+      message.error((error as Error).message || t("Export failed"));
     }
   }, [exportDiagnostics, message]);
 
@@ -135,42 +136,42 @@ export const NatDiagnosticsPanel: React.FC = () => {
       {diagnosticsResult.loading && !snapshot ? (
         <StatusLine>
           <span>
-            <Spinner $size={14} /> 正在读取诊断状态…
+            <Spinner $size={14} /> {t("Loading diagnostic status...")}
           </span>
         </StatusLine>
       ) : null}
 
       <PanelSection>
-        <PanelTitle>能力</PanelTitle>
+        <PanelTitle>{t("Capabilities")}</PanelTitle>
         <StatusCard>
           <BadgeRow>
             {badges.map((item) => (
               <Badge key={item.label} $tone={item.supported ? 'ok' : 'warn'}>
-                {item.label} {item.supported ? '可用' : '不可用'}
+                {item.label} {item.supported ? t("Available") : t("Unavailable")}
               </Badge>
             ))}
           </BadgeRow>
-          <RowHint>PCP 当前不可用；诊断以 UPnP/NAT-PMP 能力为准。</RowHint>
+          <RowHint>{t("PCP is currently unavailable; diagnostics rely on UPnP/NAT-PMP capabilities.")}</RowHint>
         </StatusCard>
       </PanelSection>
 
       <PanelSection>
-        <PanelTitle>状态</PanelTitle>
+        <PanelTitle>{t("Status")}</PanelTitle>
         <StatusCard>
           <StatusLine>
-            <span>阶段</span>
+            <span>{t("Stage")}</span>
             <span>{PHASE_LABELS[snapshot?.phase ?? 'idle']}</span>
           </StatusLine>
           <StatusLine>
-            <span>最近运行</span>
+            <span>{t("Last run")}</span>
             <span>{formatTime(snapshot?.lastRunAt ?? 0)}</span>
           </StatusLine>
           <StatusLine>
-            <span>下次计划</span>
+            <span>{t("Next scheduled")}</span>
             <span>{formatTime(snapshot?.nextRunAt ?? 0)}</span>
           </StatusLine>
           <StatusLine>
-            <span>最近错误</span>
+            <span>{t("Recent error")}</span>
             <span>{snapshot?.lastError || '—'}</span>
           </StatusLine>
         </StatusCard>
@@ -179,7 +180,7 @@ export const NatDiagnosticsPanel: React.FC = () => {
       {last ? <DiagnosticDetail diagnostic={last} /> : null}
 
       <PanelSection>
-        <PanelTitle>历史</PanelTitle>
+        <PanelTitle>{t("History")}</PanelTitle>
         <StatusCard>
           {(snapshot?.history ?? []).slice(0, 5).map((item) => (
             <StatusLine key={`${item.runAt}-${item.elapsedMs}`}>
@@ -191,7 +192,7 @@ export const NatDiagnosticsPanel: React.FC = () => {
             </StatusLine>
           ))}
           {(snapshot?.history ?? []).length === 0 ? (
-            <RowHint>暂无诊断历史</RowHint>
+            <RowHint>{t("No diagnostic history")}</RowHint>
           ) : null}
         </StatusCard>
       </PanelSection>
@@ -203,14 +204,14 @@ export const NatDiagnosticsPanel: React.FC = () => {
           disabled={!snapshot?.lastDiagnostic}
           onClick={() => void handleExport()}
         >
-          导出诊断包
+          {t("Export diagnostics bundle")}
         </DownloaderButton>
         <DownloaderButton
           variant="primary"
           loading={running.loading}
           onClick={() => void handleRun()}
         >
-          立即诊断
+          {t("Diagnose now")}
         </DownloaderButton>
       </Actions>
     </PanelBody>
@@ -232,54 +233,54 @@ const DiagnosticDetail: React.FC<DiagnosticDetailProps> = ({
   diagnostic,
 }: DiagnosticDetailProps) => (
   <PanelSection>
-    <PanelTitle>最近结果</PanelTitle>
+    <PanelTitle>{t("Latest result")}</PanelTitle>
     <StatusCard>
       <StatusLine>
-        <span>NAT 类型</span>
+        <span>{t("NAT type")}</span>
         <span>{NAT_TYPE_LABELS[diagnostic.natType] ?? diagnostic.natType}</span>
       </StatusLine>
       <StatusLine>
-        <span>外网地址</span>
+        <span>{t("External address")}</span>
         <span>
           {diagnostic.externalIp
-            ? `${diagnostic.externalIp}:${diagnostic.externalPort}`
+            ? t("{0}:{1}", { "0": diagnostic.externalIp, "1": diagnostic.externalPort })
             : '—'}
         </span>
       </StatusLine>
       <StatusLine>
-        <span>网关</span>
+        <span>{t("Gateway")}</span>
         <span>{diagnostic.gateway || '—'}</span>
       </StatusLine>
       <StatusLine>
-        <span>BT 端口</span>
+        <span>{t("BT port")}</span>
         <span>
           {REACHABILITY_LABELS[diagnostic.portReachability.btListenPort]}
         </span>
       </StatusLine>
       <StatusLine>
-        <span>DHT 端口</span>
+        <span>{t("DHT port")}</span>
         <span>
           {REACHABILITY_LABELS[diagnostic.portReachability.dhtListenPort]}
         </span>
       </StatusLine>
       <StatusLine>
-        <span>健康度</span>
+        <span>{t("Health")}</span>
         <span>{diagnostic.healthScore}</span>
       </StatusLine>
       <StatusLine>
-        <span>STUN 样本</span>
+        <span>{t("STUN samples")}</span>
         <span>{diagnostic.stunSampleCount}</span>
       </StatusLine>
       <Divider />
       {diagnostic.recommendations.map((item) => (
-        <RowHint key={item}>建议：{item}</RowHint>
+        <RowHint key={item}>{t("Suggestions:")}{' '}{item}</RowHint>
       ))}
       {diagnostic.errors.map((item) => (
-        <RowHint key={item}>失败原因：{item}</RowHint>
+        <RowHint key={item}>{t("Failure reason:")}{' '}{item}</RowHint>
       ))}
       {diagnostic.portChecks.map((item) => (
         <RowHint key={item.endpoint}>
-          检查 {item.endpoint}：{REACHABILITY_LABELS[item.reachability]}
+          {t("Check")} {item.endpoint}: {REACHABILITY_LABELS[item.reachability]}
           {item.error ? `（${item.error}）` : ''}
         </RowHint>
       ))}

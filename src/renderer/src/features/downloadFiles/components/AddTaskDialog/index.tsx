@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, {
   useCallback,
   useEffect,
@@ -202,8 +203,8 @@ export const AddTaskDialog: React.FC = () => {
       }
     >
       <Head>
-        <Title>新建任务</Title>
-        <CloseButton type="button" aria-label="关闭" onClick={handleClose}>
+        <Title>{t("New task")}</Title>
+        <CloseButton type="button" aria-label={t("Close")} onClick={handleClose}>
           <X />
         </CloseButton>
       </Head>
@@ -220,8 +221,8 @@ export const AddTaskDialog: React.FC = () => {
         >
           <DownloaderTabs
             items={[
-              { key: 'links', label: '链接' },
-              { key: 'torrent', label: '种子' },
+              { key: 'links', label: t("Link") },
+              { key: 'torrent', label: t("Torrent") },
             ]}
             value={tab}
             onChange={(key) => setTab(key as 'links' | 'torrent')}
@@ -245,7 +246,7 @@ export const AddTaskDialog: React.FC = () => {
             type="button"
             onClick={() => setAdvancedOpen((previous) => !previous)}
           >
-            {advancedOpen ? '收起高级选项' : '高级选项'}
+            {advancedOpen ? t("Hide advanced options") : t("Advanced options")}
           </AdvancedToggle>
           {advancedOpen ? (
             <AdvancedFields torrentMode={tab === 'torrent'} />
@@ -254,12 +255,12 @@ export const AddTaskDialog: React.FC = () => {
         <Footer>
           <Hint>
             {tab === 'links'
-              ? '支持 HTTP / HTTPS / FTP / 磁力链接，每行一个独立任务'
-              : '支持多选种子文件与磁力链接'}
+              ? t("Supports HTTP / HTTPS / FTP / magnet links, one task per line")
+              : t("Supports selecting multiple torrent files and magnet links")}
           </Hint>
           <div>
             <DownloaderButton size="sm" variant="outline" onClick={handleClose}>
-              取消
+              {t("Cancel")}
             </DownloaderButton>
             <DownloaderButton
               size="sm"
@@ -267,7 +268,7 @@ export const AddTaskDialog: React.FC = () => {
               loading={submitting}
               onClick={handleSubmit}
             >
-              下载
+              {t("Download")}
             </DownloaderButton>
           </div>
         </Footer>

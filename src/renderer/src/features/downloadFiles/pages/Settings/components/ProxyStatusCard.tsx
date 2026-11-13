@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { GetAppliedProxyResponse } from '../../../../../apis/aria2/proxy';
 import {
@@ -24,37 +25,37 @@ export const ProxyStatusCard: React.FC<ProxyStatusCardProps> = ({
 }: ProxyStatusCardProps) => (
   <StatusCard>
     <StatusLine>
-      <span>已应用下载代理</span>
+      <span>{t("Download proxy applied")}</span>
       <span>
         {applied?.snapshot
-          ? applied.snapshot.downloadProxy || '直连'
-          : '未知（失败关闭）'}
+          ? applied.snapshot.downloadProxy || t("Direct")
+          : t("Unknown (fail closed)")}
       </span>
     </StatusLine>
     <StatusLine>
-      <span>应用更新代理</span>
-      <span>{applied?.snapshot?.updateAppProxy || '直连'}</span>
+      <span>{t("Apply update proxy")}</span>
+      <span>{applied?.snapshot?.updateAppProxy || t("Direct")}</span>
     </StatusLine>
     <StatusLine>
-      <span>SOCKS5 桥接</span>
+      <span>{t("SOCKS5 bridge")}</span>
       <span>
         {applied?.bridge?.running
           ? `127.0.0.1:${applied.bridge.port}`
-          : '未运行'}
+          : t("Not running")}
       </span>
     </StatusLine>
     <BadgeRow>
       <Badge $tone={applied?.capabilities.download ? 'ok' : 'warn'}>
-        下载 {applied?.capabilities.download ? '可用' : '不可用'}
+        {t("Download")} {applied?.capabilities.download ? t("Available") : t("Unavailable")}
       </Badge>
       <Badge $tone={applied?.capabilities.updateTrackers ? 'ok' : 'warn'}>
-        Tracker {applied?.capabilities.updateTrackers ? '可用' : '不可用'}
+        Tracker {applied?.capabilities.updateTrackers ? t("Available") : t("Unavailable")}
       </Badge>
       <Badge $tone={applied?.capabilities.updateApp ? 'ok' : 'warn'}>
-        应用更新 {applied?.capabilities.updateApp ? '可用' : '不可用'}
+        {t("App update")} {applied?.capabilities.updateApp ? t("Available") : t("Unavailable")}
       </Badge>
       <Badge $tone={applied?.capabilities.plugins ? 'ok' : 'warn'}>
-        插件 {applied?.capabilities.plugins ? '可用' : '不可用'}
+        {t("Plugins")} {applied?.capabilities.plugins ? t("Available") : t("Unavailable")}
       </Badge>
     </BadgeRow>
     {applied?.capabilities.pluginsReason ? (

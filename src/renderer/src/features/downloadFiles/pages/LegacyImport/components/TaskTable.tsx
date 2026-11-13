@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Checkbox } from 'antd';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -82,7 +83,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   }, []);
 
   if (!items.length) {
-    return <EmptyText>没有可迁移的旧版任务</EmptyText>;
+    return <EmptyText>{t("No legacy tasks can be migrated")}</EmptyText>;
   }
 
   return (
@@ -98,7 +99,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             <GroupRow>
               <GroupToggle
                 type="button"
-                aria-label={open ? '收起分组' : '展开分组'}
+                aria-label={open ? t("Collapse group") : t("Expand group")}
                 onClick={() => toggleCollapsed(group.type)}
               >
                 {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -115,7 +116,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
               />
               <GroupName>{TYPE_LABELS[group.type]}</GroupName>
               <MetaText>
-                已选 {selectedCount} / 可导入 {eligible.length} / 共{' '}
+                {t("Selected")} {selectedCount} {t(" / Importable")} {eligible.length} {t(" / Total")}{' '}
                 {group.items.length}
               </MetaText>
             </GroupRow>
@@ -138,24 +139,24 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                         <ItemName title={item.name}>{item.name}</ItemName>
                         <MetaRow>
                           <MetaText title={item.saveDir ?? ''}>
-                            目录：{item.saveDir ?? '—'}
+                            {t("Directory:")}{' '}{item.saveDir ?? '—'}
                           </MetaText>
                           {item.outputPath ? (
                             <MetaText title={item.outputPath}>
-                              输出：{item.outputPath}
+                              {t("Output:")}{' '}{item.outputPath}
                             </MetaText>
                           ) : null}
                           {item.trackers?.length ? (
-                            <MetaText>Tracker：{item.trackers.length}</MetaText>
+                            <MetaText>Tracker: {item.trackers.length}</MetaText>
                           ) : null}
                           {item.selectedFiles?.length ? (
                             <MetaText>
-                              已选文件：{item.selectedFiles.length}
+                              {t("Selected files:")}{' '}{item.selectedFiles.length}
                             </MetaText>
                           ) : null}
                           {item.requestOptions?.length ? (
                             <MetaText>
-                              请求选项：{item.requestOptions.join(', ')}
+                              {t("Request options:")}{' '}{item.requestOptions.join(', ')}
                             </MetaText>
                           ) : null}
                         </MetaRow>

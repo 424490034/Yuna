@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useMemo } from 'react';
 import { LayoutDashboard } from 'lucide-react';
 import type { MenuProps } from 'antd';
@@ -62,7 +63,7 @@ export const DashboardLayoutMenu: React.FC<DashboardLayoutMenuProps> = ({
       .filter((id) => !hidden.includes(id))
       .map((id) => ({
         key: `tile-${id}`,
-        label: `移除 ${TILE_LABELS[id]}`,
+        label: t("Remove {0}", { "0": TILE_LABELS[id] }),
         disabled: !canRemoveTile(hidden, id),
       }));
     const hiddenItems: MenuProps['items'] = (
@@ -71,27 +72,27 @@ export const DashboardLayoutMenu: React.FC<DashboardLayoutMenuProps> = ({
       .filter((id) => hidden.includes(id))
       .map((id) => ({
         key: `tile-${id}`,
-        label: `添加 ${TILE_LABELS[id]}`,
+        label: t("Add {0}", { "0": TILE_LABELS[id] }),
       }));
 
     const result: NonNullable<MenuProps['items']> = [
-      { type: 'group', label: '布局预设', children: presetItems },
+      { type: 'group', label: t("Layout presets"), children: presetItems },
       { type: 'divider' },
-      { key: 'reset', label: '重置布局' },
-      { key: 'undo', label: '撤销上一步布局操作', disabled: !canUndo },
+      { key: 'reset', label: t("Reset layout") },
+      { key: 'undo', label: t("Undo last layout action"), disabled: !canUndo },
       { type: 'divider' },
     ];
     if (visibleItems.length > 0) {
       result.push({
         type: 'group',
-        label: '已显示磁贴',
+        label: t("Tile shown"),
         children: visibleItems,
       });
     }
     if (hiddenItems.length > 0) {
       result.push({
         type: 'group',
-        label: '已隐藏磁贴',
+        label: t("Tile hidden"),
         children: hiddenItems,
       });
     }
@@ -124,7 +125,7 @@ export const DashboardLayoutMenu: React.FC<DashboardLayoutMenuProps> = ({
     <Toolbar>
       <ToolbarGroup>
         <DownloaderDropdown
-          trigger={<ToolbarButton label="布局" icon={<LayoutDashboard />} />}
+          trigger={<ToolbarButton label={t("Layout")} icon={<LayoutDashboard />} />}
           items={items}
           onSelect={handleSelect}
           align="end"

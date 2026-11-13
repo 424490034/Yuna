@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import type { ProxySettings } from '../../../../../apis/aria2/proxy';
@@ -25,12 +26,12 @@ const PROTOCOL_OPTIONS = [
 ];
 
 /** 作用域定义 */
-const SCOPES: Array<{ key: keyof ProxySettings['scopes']; label: string }> = [
-  { key: 'download', label: '下载引擎' },
-  { key: 'updateTrackers', label: 'Tracker 更新' },
-  { key: 'updateApp', label: '应用更新' },
-  { key: 'plugins', label: '插件网络' },
-];
+const SCOPES: Array<{ key: keyof ProxySettings['scopes']; label: string }> = localized([
+  { key: 'download', label: "Download engine" },
+  { key: 'updateTrackers', label: "Tracker updates" },
+  { key: 'updateApp', label: "App update" },
+  { key: 'plugins', label: "Plugin network" },
+]);
 
 /** 作用域行 */
 const ScopeRow = styled.label`
@@ -61,21 +62,21 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
   <>
     <Row>
       <RowText>
-        <RowLabel>启用代理</RowLabel>
-        <RowHint>手动代理优先于系统代理自动检测</RowHint>
+        <RowLabel>{t("Enable proxy")}</RowLabel>
+        <RowHint>{t("Manual proxy takes precedence over system proxy detection")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderSwitch
           checked={draft.enabled}
-          ariaLabel="启用代理"
+          ariaLabel={t("Enable proxy")}
           onChange={(enabled) => onChange({ ...draft, enabled })}
         />
       </ControlColumn>
     </Row>
     <Row>
       <RowText>
-        <RowLabel>代理协议</RowLabel>
-        <RowHint>SOCKS5 会自动转换为本地 HTTP 桥接</RowHint>
+        <RowLabel>{t("Proxy protocol")}</RowLabel>
+        <RowHint>{t("SOCKS5 is automatically bridged through a local HTTP proxy")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderSelect
@@ -92,13 +93,13 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
     </Row>
     <Row>
       <RowText>
-        <RowLabel>主机与端口</RowLabel>
-        <RowHint>不要包含协议前缀或路径</RowHint>
+        <RowLabel>{t("Host and port")}</RowLabel>
+        <RowHint>{t("Do not include a scheme prefix or path")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderInput
           value={draft.host}
-          aria-label="代理主机"
+          aria-label={t("Proxy host")}
           onChange={(event) =>
             onChange({ ...draft, host: event.target.value })
           }
@@ -108,7 +109,7 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
           min={1}
           max={65535}
           value={String(draft.port)}
-          aria-label="代理端口"
+          aria-label={t("Proxy port")}
           onChange={(event) =>
             onChange({
               ...draft,
@@ -120,13 +121,13 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
     </Row>
     <Row>
       <RowText>
-        <RowLabel>认证</RowLabel>
-        <RowHint>留空表示不使用用户名密码</RowHint>
+        <RowLabel>{t("Authentication")}</RowLabel>
+        <RowHint>{t("Leave empty to use no username or password")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderInput
           value={draft.user}
-          aria-label="代理用户名"
+          aria-label={t("Proxy username")}
           onChange={(event) =>
             onChange({ ...draft, user: event.target.value })
           }
@@ -134,7 +135,7 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
         <DownloaderInput
           type="password"
           value={draft.password}
-          aria-label="代理密码"
+          aria-label={t("Proxy password")}
           onChange={(event) =>
             onChange({ ...draft, password: event.target.value })
           }
@@ -143,8 +144,8 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
     </Row>
     <Row>
       <RowText>
-        <RowLabel>作用域</RowLabel>
-        <RowHint>仅启用的作用域会使用该代理</RowHint>
+        <RowLabel>{t("Scopes")}</RowLabel>
+        <RowHint>{t("Only enabled scopes use this proxy")}</RowHint>
       </RowText>
       <ControlColumn>
         {SCOPES.map((scope) => (
@@ -169,13 +170,13 @@ export const ProxySettingsFields: React.FC<ProxySettingsFieldsProps> = ({
     </Row>
     <Row>
       <RowText>
-        <RowLabel>绕过列表</RowLabel>
-        <RowHint>每行一个域名或 CIDR，支持 .example.com</RowHint>
+        <RowLabel>{t("Bypass list")}</RowLabel>
+        <RowHint>{t("One domain or CIDR per line; .example.com is supported")}</RowHint>
       </RowText>
       <ControlColumn>
         <DownloaderTextarea
           value={draft.bypass.join('\n')}
-          aria-label="代理绕过列表"
+          aria-label={t("Proxy bypass list")}
           onChange={(event) =>
             onChange({
               ...draft,

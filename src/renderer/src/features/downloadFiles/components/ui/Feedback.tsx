@@ -1,3 +1,4 @@
+import { localized } from '../../i18n';
 import React from 'react';
 import styled, { css, keyframes } from 'styled-components';
 import { DownloaderTheme } from '../../styles/tokens';
@@ -13,15 +14,15 @@ export type DownloaderTone =
   | 'neutral';
 
 /** 状态文本映射 */
-export const DOWNLOADER_STATUS_TEXT: Record<DownloaderTone, string> = {
-  queued: '排队中',
-  downloading: '下载中',
-  paused: '已暂停',
-  completed: '已完成',
-  error: '错误',
-  seeding: '做种中',
-  neutral: '未知',
-};
+export const DOWNLOADER_STATUS_TEXT: Record<DownloaderTone, string> = localized({
+  queued: "Queued",
+  downloading: "Downloading",
+  paused: "Paused",
+  completed: "Completed",
+  error: "Error",
+  seeding: "Seeding",
+  neutral: "Unknown",
+});
 
 /** 色调样式 */
 const toneStyles: Record<DownloaderTone, ReturnType<typeof css>> = {

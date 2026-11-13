@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
@@ -58,11 +59,11 @@ const Footer = styled.div`
 `;
 
 /** 状态文案 */
-const STATUS_TEXT: Record<TaskActionResultStatus, string> = {
-  success: '成功',
-  skipped: '跳过',
-  failed: '失败',
-};
+const STATUS_TEXT: Record<TaskActionResultStatus, string> = localized({
+  success: "Success",
+  skipped: "Skip",
+  failed: "Failed",
+});
 
 /** 状态色调 */
 const STATUS_TONE: Record<
@@ -130,7 +131,7 @@ export const TaskBatchResultDialog: React.FC<TaskBatchResultDialogProps> = ({
       </ResultList>
       <Footer>
         <DownloaderButton size="sm" variant="outline" onClick={onClose}>
-          关闭
+          {t("Close")}
         </DownloaderButton>
       </Footer>
     </Modal>

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
 import {
@@ -69,39 +70,40 @@ export const RunPanel: React.FC<RunPanelProps> = ({
             loading={busy === 'cancel'}
             onClick={onCancel}
           >
-            取消迁移
+            {t("Cancel migration")}
           </DownloaderButton>
         )}
       </SectionTitleRow>
       <DownloaderProgress
         percent={percent}
         tone={report.stage === 'failed' ? 'error' : 'downloading'}
-        ariaLabel="迁移进度"
+        ariaLabel={t("Migration progress")}
       />
       <ProgressSummary>
         <span>
-          已处理 {report.processed} / {report.total}，已导入 {report.imported}
+          {t("Processed")} {report.processed} / {report.total}{t(", imported")} {report.imported}
         </span>
         <ProgressValue>{percent}%</ProgressValue>
       </ProgressSummary>
       {report.backupCreated ? (
         <Hint>
-          已备份旧版数据{report.backupPath ? `：${report.backupPath}` : ''}
+          {t("Backed up legacy data")}
+          {report.backupPath ? `: ${report.backupPath}` : ''}
         </Hint>
       ) : null}
       <Hint>
-        导入任务默认保持暂停，不会自动开始；确认文件无误后可逐项激活。
+        {t("Imported tasks stay paused and do not start automatically; activate them one by one after checking the files.")}
       </Hint>
       {report.stage === 'failed' ? (
         <Alert $tone="error">
-          迁移中断，未处理条目已标记失败。请重新扫描后重试。
+          {t("Migration interrupted; unprocessed items were marked as failed. Scan again and retry.")}
         </Alert>
       ) : null}
       {report.stage === 'cancelled' ? (
-        <Alert $tone="warning">迁移已取消，未处理条目未导入。</Alert>
+        <Alert $tone="warning">{t("Migration cancelled; unprocessed items were not imported.")}</Alert>
       ) : null}
       {failed.length > 0 ? (
-        <MetaText>失败 {failed.length} 项，其余条目不受影响</MetaText>
+        <MetaText>{t("Failed")} {failed.length} {t("items; the remaining entries are unaffected")}</MetaText>
       ) : null}
       <ResultList>
         {report.items.map((item) => {
@@ -126,8 +128,8 @@ export const RunPanel: React.FC<RunPanelProps> = ({
                 {item.outcome === 'failed' || item.outcome === 'skipped'
                   ? REASON_LABELS[item.reason]
                   : item.activation === 'active'
-                    ? '已激活'
-                    : '暂停'}
+                    ? t("Activated")
+                    : t("Pause")}
               </MetaText>
               {canActivate && taskId ? (
                 <ActionRow>
@@ -138,7 +140,7 @@ export const RunPanel: React.FC<RunPanelProps> = ({
                     disabled={activatingTaskId !== null}
                     onClick={() => onActivate(taskId)}
                   >
-                    激活
+                    {t("Activate")}
                   </DownloaderButton>
                 </ActionRow>
               ) : null}

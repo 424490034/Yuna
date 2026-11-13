@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { TrustedClientInfo } from '../../../../../../../main/utils/downloadBridge/types';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -37,12 +38,12 @@ export const TrustedClientsCard: React.FC<TrustedClientsCardProps> = ({
 }: TrustedClientsCardProps) => {
   return (
     <Card>
-      <CardTitle>可信扩展</CardTitle>
+      <CardTitle>{t("Trusted extensions")}</CardTitle>
       <CardDescription>
-        已配对的扩展拥有独立访问令牌。撤销后令牌立即失效，扩展需要重新配对。
+        {t("Paired extensions have their own access tokens. Revoking one invalidates its token immediately and the extension must pair again.")}
       </CardDescription>
       {clients.length === 0 ? (
-        <EmptyState>暂无已配对的扩展</EmptyState>
+        <EmptyState>{t("No paired extensions")}</EmptyState>
       ) : (
         <ClientList>
           {clients.map((client) => (
@@ -51,14 +52,14 @@ export const TrustedClientsCard: React.FC<TrustedClientsCardProps> = ({
                 <ClientName>
                   {client.extensionId}
                   <StatusBadge $tone={client.connected ? 'ok' : 'muted'}>
-                    {client.connected ? '在线' : '离线'}
+                    {client.connected ? t("Online") : t("Offline")}
                   </StatusBadge>
                 </ClientName>
                 <ClientDetail>
-                  {browserLabel(client.browser)} · 安装 {client.installationId}
+                  {browserLabel(client.browser)} {t(" · Installed")} {client.installationId}
                 </ClientDetail>
                 <ClientDetail>
-                  最近活跃 {formatTime(client.lastSeenAt)} · 配对 {formatTime(client.createdAt)}
+                  {t("Last active")} {formatTime(client.lastSeenAt)} {t(" · Paired")} {formatTime(client.createdAt)}
                 </ClientDetail>
               </ClientMeta>
               <DownloaderButton
@@ -67,7 +68,7 @@ export const TrustedClientsCard: React.FC<TrustedClientsCardProps> = ({
                 loading={revokeLoading}
                 onClick={() => onRevoke(client)}
               >
-                撤销
+                {t("Revoke")}
               </DownloaderButton>
             </ClientRow>
           ))}

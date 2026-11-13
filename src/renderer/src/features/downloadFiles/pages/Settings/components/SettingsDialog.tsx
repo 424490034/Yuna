@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
@@ -270,11 +271,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         await restartEngine({ data: null });
       }
 
-      message.success('设置已保存');
+      message.success(t("Settings saved"));
       await refetchPreferences();
       onClose();
     } catch (err) {
-      message.error((err as Error).message || '保存失败');
+      message.error((err as Error).message || t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -312,7 +313,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       <Body>
         {preferencesResult.loading && !customCard ? (
           <div>
-            <Spinner $size={14} /> 正在读取设置…
+            <Spinner $size={14} /> {t("Loading settings...")}
           </div>
         ) : null}
         {card?.id === 'about' ? (
@@ -350,7 +351,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       </Body>
       <Footer>
         <DownloaderButton size="sm" variant="outline" onClick={onClose}>
-          关闭
+          {t("Close")}
         </DownloaderButton>
         {card?.id !== 'about' && !customCard ? (
           <DownloaderButton
@@ -360,7 +361,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             disabled={!dirty}
             onClick={handleSave}
           >
-            保存
+            {t("Save")}
           </DownloaderButton>
         ) : null}
       </Footer>
@@ -467,22 +468,22 @@ const AboutContent: React.FC<AboutContentProps> = ({
 }: AboutContentProps) => {
   return (
     <Group>
-      <GroupTitle>下载中心</GroupTitle>
+      <GroupTitle>{t("Download Center")}</GroupTitle>
       <AboutRow>
-        <span>应用</span>
-        <span>Yuan Platform · 下载中心</span>
+        <span>{t("Apply")}</span>
+        <span>{t("Yuan Platform · Download Center")}</span>
       </AboutRow>
       <AboutRow>
-        <span>引擎版本</span>
+        <span>{t("Engine version")}</span>
         <span>Aria2 {version}</span>
       </AboutRow>
       <AboutRow>
-        <span>RPC 端口</span>
+        <span>{t("RPC port")}</span>
         <span>{String(engineInfo?.system.rpcListenPort ?? '—')}</span>
       </AboutRow>
       <AboutRow>
-        <span>本地数据</span>
-        <span>活动与通知保留 7 天 / 50MB</span>
+        <span>{t("Local data")}</span>
+        <span>{t("Activity and notifications are kept for 7 days / 50MB")}</span>
       </AboutRow>
     </Group>
   );

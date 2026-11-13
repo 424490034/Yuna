@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRequest } from '../../../../../hooks/useRequest';
 import { useMessage } from '../../../../../hooks/useMessage';
@@ -136,7 +137,7 @@ export const useIntegrationController = () => {
     try {
       const response = await pairStartFetch();
       setPair(response.data.pair);
-      setHint({ text: '配对码已生成，请在扩展弹窗中输入', error: false });
+      setHint({ text: t("Pairing code generated; enter it in the extension popup"), error: false });
       startPolling(response.data.pair.pairId);
       await refresh();
     } catch (error) {
@@ -159,9 +160,9 @@ export const useIntegrationController = () => {
         });
         setPair(response.data.pair);
         if (decision === 'approve') {
-          messageApi.success('已信任该扩展');
+          messageApi.success(t("Trusted the extension"));
         } else {
-          messageApi.info('已拒绝该扩展');
+          messageApi.info(t("Rejected the extension"));
         }
         stopPolling();
         await refresh();
@@ -187,9 +188,9 @@ export const useIntegrationController = () => {
         data: { clientId: revokeTarget.id },
       });
       if (!response.data.ok) {
-        throw new Error('客户端不存在或已撤销');
+        throw new Error(t("The client does not exist or was revoked"));
       }
-      messageApi.success('已撤销该扩展');
+      messageApi.success(t("Revoked the extension"));
       setRevokeTarget(null);
       setPair(null);
       await refresh();

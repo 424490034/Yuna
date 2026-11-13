@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DownloaderInput, DownloaderSelect, DownloaderSwitch, DownloaderTextarea } from '../../../components/ui/Form';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -28,12 +29,12 @@ import {
 } from './PanelStyles';
 
 /** 协议选项 */
-const PROTOCOL_OPTIONS = [
-  { label: '自动（UPnP + NAT-PMP）', value: 'auto' },
+const PROTOCOL_OPTIONS = localized([
+  { label: "Auto (UPnP + NAT-PMP)", value: 'auto' },
   { label: 'UPnP', value: 'upnp' },
   { label: 'NAT-PMP', value: 'natpmp' },
-  { label: 'PCP（当前不可用）', value: 'pcp' },
-];
+  { label: "PCP (currently unavailable)", value: 'pcp' },
+]);
 
 /** 将文本行拆为列表 */
 const splitLines = (value: string): string[] =>
@@ -93,7 +94,7 @@ export const NatSettingsPanel: React.FC = () => {
             { label: 'PCP', supported: capabilities.pcp },
             { label: 'STUN', supported: capabilities.stun },
             {
-              label: '端口可达检查',
+              label: t("Port reachability check"),
               supported: capabilities.portReachability,
             },
           ]
@@ -120,9 +121,9 @@ export const NatSettingsPanel: React.FC = () => {
         },
       });
       await refetchDomains();
-      message.success('NAT 设置已保存');
+      message.success(t("NAT settings saved"));
     } catch (error) {
-      message.error((error as Error).message || '保存失败');
+      message.error((error as Error).message || t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -133,13 +134,13 @@ export const NatSettingsPanel: React.FC = () => {
       {domainsResult.loading && !draft ? (
         <StatusLine>
           <span>
-            <Spinner $size={14} /> 正在读取 NAT 设置…
+            <Spinner $size={14} /> {t("Loading NAT settings...")}
           </span>
         </StatusLine>
       ) : null}
 
       <PanelSection>
-        <PanelTitle>协议能力</PanelTitle>
+        <PanelTitle>{t("Protocol capabilities")}</PanelTitle>
         <StatusCard>
           <BadgeRow>
             {capabilityBadges.map((item) => (
@@ -147,12 +148,12 @@ export const NatSettingsPanel: React.FC = () => {
                 key={item.label}
                 $tone={item.supported ? 'ok' : 'warn'}
               >
-                {item.label} {item.supported ? '可用' : '不可用'}
+                {item.label} {item.supported ? t("Available") : t("Unavailable")}
               </Badge>
             ))}
           </BadgeRow>
           <RowHint>
-            PCP 当前未实现；选择 PCP 时会回退到 UPnP/NAT-PMP。
+            {t("PCP is not implemented; selecting PCP falls back to UPnP/NAT-PMP.")}
           </RowHint>
         </StatusCard>
       </PanelSection>
@@ -160,24 +161,24 @@ export const NatSettingsPanel: React.FC = () => {
       {draft ? (
         <>
           <PanelSection>
-            <PanelTitle>映射</PanelTitle>
+            <PanelTitle>{t("Mapping")}</PanelTitle>
             <Row>
               <RowText>
-                <RowLabel>启用端口映射</RowLabel>
-                <RowHint>向路由器申请 BT/DHT 端口映射</RowHint>
+                <RowLabel>{t("Enable port mapping")}</RowLabel>
+                <RowHint>{t("Request BT/DHT port mappings from the router")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSwitch
                   checked={draft.enabled}
-                  ariaLabel="启用端口映射"
+                  ariaLabel={t("Enable port mapping")}
                   onChange={(checked) => setField('enabled', checked)}
                 />
               </ControlColumn>
             </Row>
             <Row>
               <RowText>
-                <RowLabel>首选协议</RowLabel>
-                <RowHint>自动模式会同时尝试 UPnP 与 NAT-PMP</RowHint>
+                <RowLabel>{t("Preferred protocol")}</RowLabel>
+                <RowHint>{t("Auto mode tries both UPnP and NAT-PMP")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSelect
@@ -194,8 +195,8 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>映射 TTL（秒）</RowLabel>
-                <RowHint>取值 1200 ~ 7200，到期前自动续期</RowHint>
+                <RowLabel>{t("Mapping TTL (seconds)")}</RowLabel>
+                <RowHint>{t("Range 1200 ~ 7200; renews automatically before expiry")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderInput
@@ -211,8 +212,8 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>网关地址</RowLabel>
-                <RowHint>留空自动发现；填写 IPv4 可覆盖默认网关</RowHint>
+                <RowLabel>{t("Gateway address")}</RowLabel>
+                <RowHint>{t("Leave empty for auto-discovery; enter an IPv4 address to override the default gateway")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderInput
@@ -224,13 +225,13 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>网络变化时重映射</RowLabel>
-                <RowHint>本机地址变化后自动刷新端口映射</RowHint>
+                <RowLabel>{t("Remap on network change")}</RowLabel>
+                <RowHint>{t("Refresh port mapping automatically when the local address changes")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSwitch
                   checked={draft.remapOnNetworkChange}
-                  ariaLabel="网络变化时重映射"
+                  ariaLabel={t("Remap on network change")}
                   onChange={(checked) =>
                     setField('remapOnNetworkChange', checked)
                   }
@@ -240,12 +241,12 @@ export const NatSettingsPanel: React.FC = () => {
           </PanelSection>
 
           <PanelSection>
-            <PanelTitle>诊断</PanelTitle>
+            <PanelTitle>{t("Diagnostics")}</PanelTitle>
             <Row>
               <RowText>
-                <RowLabel>STUN 服务</RowLabel>
+                <RowLabel>{t("STUN servers")}</RowLabel>
                 <RowHint>
-                  每行一个 host:port；仅向所选服务器暴露公网地址，隐私优先
+                  {t("One host:port per line; the public address is exposed only to the selected servers for privacy")}
                 </RowHint>
               </RowText>
               <ControlColumn>
@@ -257,13 +258,13 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>NAT 类型检测</RowLabel>
-                <RowHint>通过多个 STUN 样本推断 NAT 类型</RowHint>
+                <RowLabel>{t("NAT type detection")}</RowLabel>
+                <RowHint>{t("Infer NAT type from multiple STUN samples")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSwitch
                   checked={draft.natTypeDetectionEnabled}
-                  ariaLabel="NAT 类型检测"
+                  ariaLabel={t("NAT type detection")}
                   onChange={(checked) =>
                     setField('natTypeDetectionEnabled', checked)
                   }
@@ -272,13 +273,13 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>端口可达检查</RowLabel>
-                <RowHint>通过 HTTPS 端点检查外网端口可达性</RowHint>
+                <RowLabel>{t("Port reachability check")}</RowLabel>
+                <RowHint>{t("Check external port reachability through an HTTPS endpoint")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSwitch
                   checked={draft.portReachabilityCheckEnabled}
-                  ariaLabel="端口可达检查"
+                  ariaLabel={t("Port reachability check")}
                   onChange={(checked) =>
                     setField('portReachabilityCheckEnabled', checked)
                   }
@@ -287,8 +288,8 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>检查端点</RowLabel>
-                <RowHint>每行一个 HTTPS 地址，最多 5 个</RowHint>
+                <RowLabel>{t("Check endpoints")}</RowLabel>
+                <RowHint>{t("One HTTPS address per line, up to 5")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderTextarea
@@ -299,21 +300,21 @@ export const NatSettingsPanel: React.FC = () => {
             </Row>
             <Row>
               <RowText>
-                <RowLabel>自动诊断</RowLabel>
-                <RowHint>按间隔自动运行诊断并记录失败原因</RowHint>
+                <RowLabel>{t("Auto diagnostics")}</RowLabel>
+                <RowHint>{t("Run diagnostics automatically at intervals and record failure reasons")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderSwitch
                   checked={draft.autoDiagnostic}
-                  ariaLabel="自动诊断"
+                  ariaLabel={t("Auto diagnostics")}
                   onChange={(checked) => setField('autoDiagnostic', checked)}
                 />
               </ControlColumn>
             </Row>
             <Row>
               <RowText>
-                <RowLabel>自动诊断间隔（秒）</RowLabel>
-                <RowHint>取值 300 ~ 86400</RowHint>
+                <RowLabel>{t("Auto diagnostics interval (seconds)")}</RowLabel>
+                <RowHint>{t("Range 300 ~ 86400")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderInput
@@ -338,7 +339,7 @@ export const NatSettingsPanel: React.FC = () => {
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存
+              {t("Save")}
             </DownloaderButton>
           </Actions>
         </>

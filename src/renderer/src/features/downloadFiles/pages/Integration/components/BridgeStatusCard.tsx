@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { BridgeHealthInfo } from '../../../../../../../main/utils/downloadBridge/types';
 import {
@@ -28,38 +29,38 @@ export const BridgeStatusCard: React.FC<BridgeStatusCardProps> = ({
   const running = Boolean(health?.running);
   return (
     <Card>
-      <CardTitle>本地桥状态</CardTitle>
+      <CardTitle>{t("Local bridge status")}</CardTitle>
       <CardDescription>
-        扩展只通过本机回环地址与下载中心通信，令牌不会出现在 URL 查询串中。
+        {t("The extension communicates with the download center only over the local loopback address; tokens never appear in URL query strings.")}
       </CardDescription>
       <InfoRow>
-        <Label>运行状态</Label>
+        <Label>{t("Run status")}</Label>
         <Value>
           <StatusBadge $tone={running ? 'ok' : 'error'}>
-            {running ? '运行中' : '未运行'}
+            {running ? t("Running") : t("Not running")}
           </StatusBadge>
         </Value>
       </InfoRow>
       <InfoRow>
-        <Label>HTTP 地址</Label>
+        <Label>{t("HTTP address")}</Label>
         <Value>
           <Mono>{health?.address ?? '-'}</Mono>
         </Value>
       </InfoRow>
       <InfoRow>
-        <Label>WebSocket 地址</Label>
+        <Label>{t("WebSocket address")}</Label>
         <Value>
           <Mono>{health?.wsUrl ?? '-'}</Mono>
         </Value>
       </InfoRow>
       <InfoRow>
-        <Label>可信扩展</Label>
+        <Label>{t("Trusted extensions")}</Label>
         <Value>
-          {health ? `${health.clientCount} 个，${health.connectedCount} 个在线` : '-'}
+          {health ? t("{0} total, {1} online", { "0": health.clientCount, "1": health.connectedCount }) : '-'}
         </Value>
       </InfoRow>
       <InfoRow>
-        <Label>协议版本</Label>
+        <Label>{t("Protocol version")}</Label>
         <Value>v{health?.protocolVersion ?? 1}</Value>
       </InfoRow>
     </Card>
