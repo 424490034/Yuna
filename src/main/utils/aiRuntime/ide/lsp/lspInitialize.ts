@@ -15,8 +15,8 @@ export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 	workspace: {
 		// info 已实现 workspace/configuration，按服务器 section 回真实设置
 		configuration: true,
-		// info 单根工作区：不声明 workspaceFolders 变更能力
-		workspaceFolders: false,
+		// info 已应答 workspace/workspaceFolders，按真实实现声明单根工作区支持
+		workspaceFolders: true,
 		// info 已实现 workspace/applyEdit：服务器发起的编辑直接落盘
 		applyEdit: true,
 		workspaceEdit: {
@@ -26,8 +26,8 @@ export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 		},
 	},
 	window: {
-		// info 已实现 window/workDoneProgress/create 应答
-		workDoneProgress: true,
+		// info 未呈现进度条：不声明工作进度能力，仅保留 create 请求的防御性应答
+		workDoneProgress: false,
 	},
 	textDocument: {
 		synchronization: {

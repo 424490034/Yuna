@@ -112,4 +112,47 @@ describe('applyWorkspaceEditToDisk', () => {
     expect(result.applied).toBe(false);
     expect(result.failureReason).toMatch(/file/);
   });
+
+  // info delete 资源操作移除目标文件
+  it('delete 资源操作删除目标文件', () => {
+    const { dir, filePath, uri } = makeTempFile('gone.ts', 'old\n');
+    try {
+      const result = applyWorkspaceEditToDisk({ documentChanges: [{ kind: 'delete', uri }] });
+      expect(result).toEqual({ applied: true });
+      expect(fs.existsSync(filePath)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 编辑版本与打开缓冲版本不一致时拒绝落盘
+  it('版本冲突拒绝落盘且不修改磁盘', () => {
+    const { dir, filePath, uri } = makeTempFile('conflict.ts', 'alpha\n');
+    try {
+      const result = applyWorkspaceEditToDisk(
+        { documentChanges: [{ textDocument: { uri, version: 2 }, edits: [edit(0, 0, 5, 'beta')] }] },
+        { getOpenDocument: () => ({ version: 3, text: 'alpha-unsaved\n' }) },
+      );
+      expect(result.applied).toBe(false);
+      expect(result.failureReason).toMatch(/版本/);
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe('alpha\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 版本一致时以打开缓冲文本为基线，避免覆盖未保存内容
+  it('版本一致时基于打开缓冲文本落盘', () => {
+    const { dir, filePath, uri } = makeTempFile('buffer.ts', 'alpha\n');
+    try {
+      const result = applyWorkspaceEditToDisk(
+        { documentChanges: [{ textDocument: { uri, version: 5 }, edits: [edit(0, 0, 5, 'beta')] }] },
+        { getOpenDocument: () => ({ version: 5, text: 'alpha-saved\n' }) },
+      );
+      expect(result).toEqual({ applied: true });
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe('beta-saved\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -8,6 +8,7 @@ import {
 } from 'vscode-languageserver-protocol';
 import type { WorkspaceFolder } from 'vscode-languageserver-protocol';
 import { applyWorkspaceEditToDisk } from './lspWorkspaceEditApply';
+import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
 
 /** 动态能力注册条目（宽松读取，仅取 id 与 method） */
 interface RegistrationEntryLike {
@@ -39,6 +40,8 @@ export interface RegisterLspReverseHandlersInput {
 	subscriptions: Disposable[];
 	// info 动态注册能力表（注册 id → 方法名）
 	registrations: Map<string, string>;
+	// info 打开缓冲快照查询（用于 applyEdit 版本比对与未保存内容保护）
+	getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
 }
 
 /** 从服务器配置读取 section 对应设置；缺省返回 null（协议要求的空值） */
@@ -100,16 +103,18 @@ function untrackRegistrations(params: RegistrationParamsLike, registrations: Map
  * 未应答会导致服务端等待至超时（organize imports / rename 等命令静默不落盘）。
  */
 export function registerLspReverseHandlers(input: RegisterLspReverseHandlersInput): void {
-	const { connection, settings, rootUri, subscriptions, registrations } = input;
+	const { connection, settings, rootUri, subscriptions, registrations, getOpenDocument } = input;
 	// info workspace/configuration：按 section 回服务器真实配置，缺失项回 null
 	subscriptions.push(
 		connection.onRequest(ConfigurationRequest.type, (params) =>
 			params.items.map((item) => configurationValue(settings, item.section))
 		)
 	);
-	// info workspace/applyEdit：服务器发起的编辑直接落盘并回执应用结果
+	// info workspace/applyEdit：服务器发起的编辑按打开缓冲版本落盘并回执应用结果
 	subscriptions.push(
-		connection.onRequest(ApplyWorkspaceEditRequest.type, (params) => applyWorkspaceEditToDisk(params.edit))
+		connection.onRequest(ApplyWorkspaceEditRequest.type, (params) =>
+			applyWorkspaceEditToDisk(params.edit, { getOpenDocument })
+		)
 	);
 	// info workspace/workspaceFolders：单根工作区回根目录，无根回 null
 	subscriptions.push(connection.onRequest(WorkspaceFoldersRequest.type, () => workspaceFoldersFromRoot(rootUri)));

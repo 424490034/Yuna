@@ -48,10 +48,11 @@ describe('LSP_CLIENT_CAPABILITIES', () => {
 			resourceOperations: ['create', 'rename', 'delete'],
 			failureHandling: 'abort',
 		});
-		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(false);
+		// info 已应答 workspace/workspaceFolders，按真实实现声明该能力
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(true);
 	});
 
-	it('声明工作进度能力（服务器创建进度令牌时可应答）', () => {
-		expect(LSP_CLIENT_CAPABILITIES.window?.workDoneProgress).toBe(true);
+	it('未呈现进度条时不声明工作进度能力', () => {
+		expect(LSP_CLIENT_CAPABILITIES.window?.workDoneProgress).toBe(false);
 	});
 });

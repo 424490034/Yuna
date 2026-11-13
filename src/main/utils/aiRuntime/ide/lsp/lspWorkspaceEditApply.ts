@@ -12,10 +12,24 @@ export interface ApplyWorkspaceEditResult {
   failureReason?: string;
 }
 
+/** 打开缓冲快照（版本号 + 当前全文） */
+export interface OpenDocumentSnapshot {
+  // info 缓冲当前版本号
+  version: number;
+  // info 缓冲当前全文
+  text: string;
+}
+
+/** 落盘上下文（调用方提供打开缓冲查询，缺失时退回纯磁盘读写） */
+export interface ApplyWorkspaceEditOptions {
+  // info 按 uri 取打开缓冲快照，未打开返回 null
+  getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
+}
+
 /** 单文档变更条目（textDocument + edits） */
 interface TextDocumentChange {
-  // info 目标文档
-  textDocument?: { uri?: string };
+  // info 目标文档（version 为服务器计算编辑时基于的版本）
+  textDocument?: { uri?: string; version?: number };
   // info 文本编辑列表
   edits?: unknown;
 }
@@ -92,14 +106,29 @@ function filePathOf(uri: string | undefined): string {
   return fileURLToPath(uri);
 }
 
-/** 应用文本编辑到单个文件（读改写；文件不存在时由调用方处理） */
-function applyTextEditsToFile(uri: string | undefined, rawEdits: unknown): void {
+/**
+ * 应用文本编辑到单个文件。
+ * 有打开缓冲时以缓冲全文为基线，并比对编辑基准版本，避免覆盖未保存内容。
+ */
+function applyTextEditsToFile(
+  uri: string | undefined,
+  rawEdits: unknown,
+  baseVersion: number | undefined,
+  options: ApplyWorkspaceEditOptions,
+): void {
   const filePath = filePathOf(uri);
   const edits = Array.isArray(rawEdits) ? (rawEdits as TextEdit[]) : [];
   if (edits.length === 0) {
     return;
   }
-  const content = fs.readFileSync(filePath, 'utf-8');
+  const snapshot = uri ? options.getOpenDocument?.(uri) ?? null : null;
+  // info 编辑基准版本与缓冲当前版本不一致时拒绝落盘，交由服务器重新计算
+  if (snapshot && baseVersion !== undefined && baseVersion !== snapshot.version) {
+    throw new Error(
+      `文档版本冲突：${uri ?? ''}（编辑基准 v${baseVersion}，缓冲当前 v${snapshot.version}），未落盘`,
+    );
+  }
+  const content = snapshot ? snapshot.text : fs.readFileSync(filePath, 'utf-8');
   fs.writeFileSync(filePath, applyTextEdits(content, edits), 'utf-8');
 }
 
@@ -129,7 +158,7 @@ function applyResourceChange(change: ResourceChange): void {
 }
 
 /** 应用 documentChanges（文本编辑与资源操作按服务器下发顺序执行） */
-function applyDocumentChanges(changes: readonly unknown[]): void {
+function applyDocumentChanges(changes: readonly unknown[], options: ApplyWorkspaceEditOptions): void {
   for (const change of changes) {
     if (!change || typeof change !== 'object') {
       continue;
@@ -139,14 +168,19 @@ function applyDocumentChanges(changes: readonly unknown[]): void {
       applyResourceChange(entry);
       continue;
     }
-    applyTextEditsToFile(entry.textDocument?.uri, entry.edits);
+    applyTextEditsToFile(
+      entry.textDocument?.uri,
+      entry.edits,
+      entry.textDocument?.version,
+      options,
+    );
   }
 }
 
-/** 应用 changes（uri → 文本编辑数组） */
-function applyChanges(changes: Record<string, TextEdit[]> | undefined): void {
+/** 应用 changes（uri → 文本编辑数组，无版本信息） */
+function applyChanges(changes: Record<string, TextEdit[]> | undefined, options: ApplyWorkspaceEditOptions): void {
   for (const [uri, edits] of Object.entries(changes ?? {})) {
-    applyTextEditsToFile(uri, edits);
+    applyTextEditsToFile(uri, edits, undefined, options);
   }
 }
 
@@ -154,13 +188,16 @@ function applyChanges(changes: Record<string, TextEdit[]> | undefined): void {
  * 把服务器下发的 WorkspaceEdit 应用到磁盘。
  * 任一条目失败即终止并返回 applied=false（与 failureHandling=abort 声明一致）。
  */
-export function applyWorkspaceEditToDisk(edit: WorkspaceEdit | undefined): ApplyWorkspaceEditResult {
+export function applyWorkspaceEditToDisk(
+  edit: WorkspaceEdit | undefined,
+  options: ApplyWorkspaceEditOptions = {},
+): ApplyWorkspaceEditResult {
   if (!edit) {
     return { applied: false, failureReason: '缺少 workspace edit' };
   }
   try {
-    applyDocumentChanges(edit.documentChanges ?? []);
-    applyChanges(edit.changes);
+    applyDocumentChanges(edit.documentChanges ?? [], options);
+    applyChanges(edit.changes, options);
     return { applied: true };
   } catch (error) {
     return {

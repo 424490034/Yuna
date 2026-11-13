@@ -23,6 +23,7 @@ import {
 import type { InitializeParams, PublishDiagnosticsParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
 import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
+import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
 import { LspServerProcess } from './lspServerProcess';
 import type { LspServerSpec } from './lspServerProcess';
 
@@ -38,6 +39,8 @@ export interface LspClientHandlers {
 	onDiagnostics?: (params: PublishDiagnosticsParams) => void;
 	/** 连接层错误（进程异常退出等） */
 	onError?: (error: Error) => void;
+	// info 打开缓冲快照查询（applyEdit 版本比对与未保存内容保护）
+	getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
 }
 
 /** 构造转发到主进程日志器的协议日志器 */
@@ -245,6 +248,7 @@ export class LspJsonRpcClient {
 			rootUri,
 			subscriptions: this.subscriptions,
 			registrations: this.dynamicRegistrations,
+			getOpenDocument: this.handlers.getOpenDocument,
 		});
 	}
 
