@@ -29,6 +29,12 @@ describe('mergeCodeActions', () => {
 		expect(mergeCodeActions([action], [action])).toEqual([action]);
 	});
 
+	it('结构相同但对象键序不同时只保留一次', () => {
+		const base = commandAction('Refactor', 'same', { alpha: 1, beta: { x: 1, y: 2 } });
+		const extra = commandAction('Refactor', 'same', { beta: { y: 2, x: 1 }, alpha: 1 });
+		expect(mergeCodeActions([base], [extra])).toEqual([base]);
+	});
+
 	it('标题相同但载荷不同时保留为不同项', () => {
 		const first = commandAction('Refactor', 'first');
 		const second = commandAction('Refactor', 'second');
@@ -42,7 +48,19 @@ describe('mergeCodeActions', () => {
 });
 
 describe('requestCodeActions', () => {
-	it('未指定 kind 时同时请求默认与 source 类并合并', async () => {
+	it('未指定 kind 时只请求一次默认结果', async () => {
+		const quickFix = commandAction('Quick Fix', 'quickfix');
+		const calls: Array<string[] | undefined> = [];
+		const send = async (params: CodeActionParams): Promise<CodeAction[]> => {
+			calls.push(params.context.only);
+			return [quickFix];
+		};
+		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE });
+		expect(calls).toEqual([undefined]);
+		expect(result).toEqual([quickFix]);
+	});
+
+	it('显式 source 菜单时补取 source 类并合并', async () => {
 		const quickFix = commandAction('Quick Fix', 'quickfix');
 		const organize = commandAction('Organize Imports', 'organize');
 		const calls: Array<string[] | undefined> = [];
@@ -50,7 +68,7 @@ describe('requestCodeActions', () => {
 			calls.push(params.context.only);
 			return params.context.only?.includes('source') ? [organize] : [quickFix];
 		};
-		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE });
+		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE, only: ['source'] });
 		expect(calls).toEqual([undefined, ['source']]);
 		expect(result).toEqual([quickFix, organize]);
 	});
@@ -69,6 +87,38 @@ describe('requestCodeActions', () => {
 		});
 		expect(calls).toEqual([['source.organizeImports']]);
 		expect(result).toEqual([organize]);
+	});
+
+	it('source 补充请求失败时仍返回默认结果', async () => {
+		const quickFix = commandAction('Quick Fix', 'quickfix');
+		const send = async (params: CodeActionParams): Promise<CodeAction[]> => {
+			if (params.context.only) {
+				throw new Error('source rejected');
+			}
+			return [quickFix];
+		};
+		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE, only: ['source'] });
+		expect(result).toEqual([quickFix]);
+	});
+
+	it('默认请求失败时仍返回 source 结果', async () => {
+		const organize = commandAction('Organize Imports', 'organize');
+		const send = async (params: CodeActionParams): Promise<CodeAction[]> => {
+			if (!params.context.only) {
+				throw new Error('default rejected');
+			}
+			return [organize];
+		};
+		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE, only: ['source'] });
+		expect(result).toEqual([organize]);
+	});
+
+	it('两个请求都失败时返回空数组', async () => {
+		const send = async (): Promise<CodeAction[]> => {
+			throw new Error('server down');
+		};
+		const result = await requestCodeActions(send, { uri: 'file:///a.py', range: RANGE, only: ['source'] });
+		expect(result).toEqual([]);
 	});
 
 	it('服务器忽略 only 时合并结果不重复', async () => {

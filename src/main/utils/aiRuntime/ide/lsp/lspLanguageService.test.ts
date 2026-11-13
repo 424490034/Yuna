@@ -141,7 +141,7 @@ describe('LspLanguageService 语义查询', () => {
 		expect((request.params as { context: unknown }).context).toEqual({ includeDeclaration: true });
 	});
 
-	it('codeAction 默认同时请求 source 类并合并结果', async () => {
+	it('codeAction 自动灯泡单请求，显式 source 菜单补取并合并', async () => {
 		const { service, factory } = setup();
 		await service.openDocument(ROOT, PY_FILE, 'a');
 		const session = factory.created[0]!;
@@ -155,14 +155,11 @@ describe('LspLanguageService 语义查询', () => {
 			const only = (params as { context?: { only?: string[] } }).context?.only;
 			return only?.includes('source') ? [organize] : [quickFix];
 		};
-		const result = await service.query({
-			workspaceRoot: ROOT,
-			filePath: PY_FILE,
-			kind: 'codeAction',
-			line: 1,
-			character: 1,
-		});
-		expect(result).toEqual([quickFix, organize]);
+		const base = { workspaceRoot: ROOT, filePath: PY_FILE, kind: 'codeAction' as const, line: 1, character: 1 };
+		await expect(service.query(base)).resolves.toEqual([quickFix]);
+		expect(session.requests.filter((r) => r.method === 'textDocument/codeAction')).toHaveLength(1);
+		session.requests.length = 0;
+		await expect(service.query({ ...base, only: ['source'] })).resolves.toEqual([quickFix, organize]);
 		const requests = session.requests.filter((r) => r.method === 'textDocument/codeAction');
 		expect(requests).toHaveLength(2);
 		expect(requests[0]!.params).toMatchObject({ context: { diagnostics: [] } });
