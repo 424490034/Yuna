@@ -237,6 +237,8 @@ export type AgentPrepCommand = {
   body: string;
   /** template=传统宏展开；prompt=body 作为按需注入说明；缺省 template */
   invocation?: 'template' | 'prompt';
+  /** 侧路问答命令（frontmatter side: true；侧问不写入主会话） */
+  side?: boolean;
   description?: string;
   /** 命令目录绝对路径（prompt 模式目录宏替换） */
   commandDir?: string;
@@ -498,6 +500,40 @@ export function renderCommandBody(body: string, args: string): string {
     .replace(/\$ARGUMENTS/g, args)
     .replace(/\{\{args\}\}/gi, args)
     .replace(/\{\{input\}\}/gi, args);
+}
+
+/** side:true 文件命令解析结果 */
+export interface SideCommandResolution {
+  /** 命中的文件命令 */
+  command: AgentPrepCommand;
+  /** 已按参数展开的侧问正文 */
+  question: string;
+}
+
+/**
+ * 解析 side:true 文件命令：命中命令且 side=true 时把正文展开为侧问问题。
+ * 无命中或命令未声明 side 时返回 null（调用方继续普通轮次）。
+ * @param text 用户原始输入（含 /slash 与参数）
+ * @param commands 已合并的命令清单（设置域/磁盘/插件）
+ * @returns 侧问问题与命令；不适用时 null
+ */
+export function resolveSideCommandQuestion(
+  text: string,
+  commands: AgentPrepCommand[],
+): SideCommandResolution | null {
+  const hit = matchSlashCommand(text, commands);
+  if (!hit || hit.command.side !== true) {
+    return null;
+  }
+  const body = stripFrontmatter(hit.command.body);
+  let rendered = renderCommandBody(body, hit.rest);
+  if (hit.command.commandDir) {
+    rendered = rendered.replace(
+      /\$\{CLAUDE_SKILL_DIR\}/g,
+      hit.command.commandDir.replace(/\\/g, '/'),
+    );
+  }
+  return { command: hit.command, question: rendered.trim() };
 }
 
 /** 魔法关键词合法集合（精确小写独立词；eval kernel 类关键词不适用单代理语义） */

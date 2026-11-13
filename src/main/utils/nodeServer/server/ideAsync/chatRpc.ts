@@ -73,6 +73,7 @@ import {
   isSubAgentRunning,
   readIdeSettingsRootSnapshot,
   readAgentSettingsSnapshot,
+  resolveSideCommandForSend,
   resumeSubagentFromInit,
   runBtwQuestion,
   setThreadSurfaceOrigin,
@@ -7397,6 +7398,40 @@ function interceptReviewCommand(yunaWinId: string, threadId: string, focus: stri
   return { ok: true };
 }
 
+/**
+ * side:true 文件命令接管：展开命令正文后走 /btw 侧路问答（不写入主会话历史）。
+ * @param yunaWinId 发起窗口
+ * @param threadId 会话线程
+ * @param text 用户原始输入
+ * @returns 是否已由侧路问答接管
+ */
+async function tryRunSideFileCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): Promise<boolean> {
+  const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) ?? null;
+  const side = await resolveSideCommandForSend(workspaceRoot, text);
+  if (!side) {
+    return false;
+  }
+  void runBtwQuestion({
+    threadId,
+    modelId: readIdeThreadModelOverride(threadId) || undefined,
+    question: side.question,
+  }).then((result) => {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: result.ok,
+      message: result.ok
+        ? `BTW：${result.answer ?? ''}`
+        : `侧路提问失败：${result.error ?? '未知原因'}`,
+    });
+  });
+  return true;
+}
+
 function startChatSend(
   yunaWinId: string,
   payload: Record<string, unknown>,
@@ -8679,9 +8714,22 @@ async function dispatchChatRpcAction(
     case 'chat:send': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       // info /review 在各模式下统一走主进程审查（含 team 模式），不进入团队编排
-      const reviewCommand = resolveBuiltinSlashCommand(asString(payload.text));
-      if (reviewCommand?.name === 'review') {
+      const builtinCommand = resolveBuiltinSlashCommand(asString(payload.text));
+      if (builtinCommand?.name === 'review') {
         return startChatSend(yunaWinId, payload);
+      }
+      // info side:true 文件命令走侧路问答（内置命令优先；侧问不写入主会话历史）
+      const sideThreadId = asString(payload.threadId);
+      const sideText = asString(payload.text);
+      if (
+        !builtinCommand &&
+        sideThreadId &&
+        sideText.trim() &&
+        readSnapshot().threads.some((thread) => thread.id === sideThreadId)
+      ) {
+        if (await tryRunSideFileCommand(yunaWinId, sideThreadId, sideText)) {
+          return { ok: true };
+        }
       }
       // info mode:'team' 分流到团队编排器（用户消息落库逻辑共用）
       if (asString(payload.mode) === 'team') {
@@ -8711,6 +8759,13 @@ async function dispatchChatRpcAction(
       const snapshot = readSnapshot();
       if (!snapshot.threads.some((t) => t.id === threadId)) {
         return { ok: false, error: 'thread-not-found' };
+      }
+      // info side:true 文件命令不排队：直接走侧路问答（可在主轮进行中执行）
+      const queuedBuiltin = resolveBuiltinSlashCommand(text);
+      if (!queuedBuiltin && !parts && text.trim()) {
+        if (await tryRunSideFileCommand(yunaWinId, threadId, text)) {
+          return { ok: true };
+        }
       }
       const mode = asString(payload.mode);
       const modelId = asString(payload.modelId);
