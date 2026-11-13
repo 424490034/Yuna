@@ -1,9 +1,5 @@
-/**
- * secretsRedactCore — 运行期 secrets 占位脱敏纯核心（洋葱圈 Core 层）
- * ：将 provider 可见内容（发送前的消息正文）中出现的已知密钥值
- * 替换为稳定命名的占位符 `<secret:name>`——同一密钥恒映射同一占位，
- * 会话前缀保持稳定；仅提交期脱敏之外的运行期防线。
- */
+/** secretsRedactCore — 运行期 secrets 占位脱敏纯核心（发送前防线） */
+import { transformToolResultOutput } from './secretsToolOutputCore';
 
 /** 脱敏条目（name 为稳定占位命名，value 为待替换密钥值） */
 export interface SecretEntry {
@@ -26,10 +22,7 @@ export function secretPlaceholder(name: string): string {
   return `<secret:${name}>`;
 }
 
-/**
- * 从配置值收集脱敏条目（去空、trim、去重、长度门槛），
- * 按值长度降序排列（防短前缀值先替换遮蔽长值命中）
- */
+/** 收集脱敏条目：去空、trim、去重、长度门槛，按值长度降序 */
 export function collectSecretEntries(
   values: Array<string | undefined>,
   name = 'api-key',
@@ -47,12 +40,7 @@ export function collectSecretEntries(
   return entries.sort((a, b) => b.value.length - a.value.length);
 }
 
-/**
- * 合并多来源密钥条目：按值去重（保留先出现的名称），并按值长度降序排列
- *
- * @param lists 各来源条目列表（如当前 provider / 全部 provider / 环境变量）
- * @returns 合并后的条目
- */
+/** 合并多来源密钥条目：按值去重（保留先出现名称），按值长度降序 */
 export function mergeSecretEntries(
   ...lists: ReadonlyArray<readonly SecretEntry[]>
 ): SecretEntry[] {
@@ -85,16 +73,7 @@ function tryPercentDecode(value: string): string | null {
   }
 }
 
-/**
- * 收集环境变量中的运行期凭据值
- *
- * 第一遍按变量名称收集；第二遍无论变量名如何，
- * 从连接串形态（scheme://user:password@host）的值中提取内嵌密码，
- * 百分号编码密码解码后双份注册；长度门槛与去重统一由 collectSecretEntries 施加。
- *
- * @param env 环境变量（可注入）
- * @returns 凭据条目
- */
+/** 收集环境变量凭据：按变量名扫描，并提取连接串内嵌密码（原始与解码双份） */
 export function collectEnvironmentSecretEntries(
   env: NodeJS.ProcessEnv = process.env,
 ): SecretEntry[] {
@@ -216,6 +195,19 @@ export function transformModelMessages<T extends RedactableMessage>(
           // info 正文改写使签名失配：移除签名让 provider 侧跳过该思考块，而非整条请求被拒
           stripReasoningSignature(nextPart);
           return nextPart;
+        }
+      }
+      // info 工具结果 output 会回传模型：文本与结构化字段同口径脱敏
+      if (
+        part !== null &&
+        typeof part === 'object' &&
+        (part as { type?: unknown }).type === 'tool-result'
+      ) {
+        const record = part as Record<string, unknown>;
+        const nextOutput = transformToolResultOutput(record.output, transform);
+        if (nextOutput !== record.output) {
+          partChanged = true;
+          return { ...record, output: nextOutput };
         }
       }
       return part;

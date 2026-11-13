@@ -125,7 +125,7 @@ describe('半截前缀脱敏', () => {
       'xoxb-abc',
       'AKIAabc',
       'AIzaabc',
-      'npm_abc',
+      'npm_' + 'a'.repeat(12),
       'hf_abc',
       'whsec_abc',
     ];
@@ -135,14 +135,36 @@ describe('半截前缀脱敏', () => {
     }
   });
 
-  it('Bearer 与 PEM 行内前缀按规则截断', () => {
-    const bearer = redactCredentialPrefixes('Authorization: Bearer abc.def', '***');
-    expect(bearer.text).toBe('Authorization: Bearer ***');
-    const pem = redactCredentialPrefixes(
-      'head\n-----BEGIN PRIVATE KEY-----\nbody\ntail',
+  it('Bearer 长 token 与完整 PEM 块按规则截断', () => {
+    const bearer = redactCredentialPrefixes(
+      `Authorization: Bearer ${'a'.repeat(20)}`,
       '***',
     );
-    expect(pem.text).toBe('head\n***\nbody\ntail');
+    expect(bearer.text).toBe('Authorization: Bearer ***');
+    const pem = redactCredentialPrefixes(
+      'head\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\ntail',
+      '***',
+    );
+    expect(pem.text).toBe('head\n***\ntail');
+  });
+
+  it('PEM 缺尾行时仍脱敏 base64 正文', () => {
+    const truncated = redactCredentialPrefixes(
+      'head\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\ntail',
+      '***',
+    );
+    expect(truncated.text).toBe('head\n***\ntail');
+  });
+
+  it('普通文本中的半截前缀不误伤', () => {
+    for (const text of [
+      'Bearer token in prose',
+      'run npm_install',
+      'use -----BEGIN block',
+      'API key prefix is npm_',
+    ]) {
+      expect(redactCredentialPrefixes(text, '***').text).toBe(text);
+    }
   });
 
   it('左边界防误伤普通标识符', () => {

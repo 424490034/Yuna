@@ -15,20 +15,24 @@ const PREFIX_TOKEN_RE = new RegExp(
   'g',
 );
 
-/** 从行首前缀到行尾的规则（PEM 等整行敏感内容） */
-const PREFIX_LINE_RE = new RegExp(
-  `(?:${CREDENTIAL_PREFIX_RULES.filter((rule) => rule.mode === 'line')
-    .map((rule) => rule.source)
-    .join('|')})[^\\r\\n]*`,
-  'g',
-);
+/** Bearer 后长 token 门槛（与完整 Bearer 形态一致，避免普通词误伤） */
+const BEARER_TOKEN_MIN_LENGTH = 20;
 
-/** Bearer 前缀后的 token 规则 */
+/** Bearer 后 token 规则：仅认足够长度的 token 正文 */
 const PREFIX_BEARER_RE = new RegExp(
   `(?<=\\b(?:${CREDENTIAL_PREFIX_RULES.filter((rule) => rule.mode === 'bearer-token')
     .map((rule) => rule.source)
-    .join('|')}))\\S+`,
+    .join('|')}))[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN_LENGTH},}`,
   'gi',
+);
+
+/** PEM 标签（私钥标准标签与 PGP 私钥块标签） */
+const PEM_LABEL = '(?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)';
+
+/** 完整 PEM 私钥块：完整头 + 至少一行 base64 正文（缺尾行时脱敏到正文末尾） */
+const PREFIX_PEM_BLOCK_RE = new RegExp(
+  `-----BEGIN ${PEM_LABEL}-----[ \\t]*\\r?\\n[A-Za-z0-9+/=]{16,}[^\\r\\n]*(?:\\r?\\n[A-Za-z0-9+/=]{16,}[^\\r\\n]*)*(?:\\r?\\n[ \\t]*-----END ${PEM_LABEL}-----)?`,
+  'g',
 );
 
 /** 本流水线生成的占位形态（可逆/静态/半截），前缀扫描必须跳过 */
@@ -39,10 +43,10 @@ function maskSecretPlaceholders(text: string): string {
   return text.replace(SECRET_PLACEHOLDER_SHAPE_RE, (match) => ' '.repeat(match.length));
 }
 
-/** 收集三条前缀规则命中的区间 */
+/** 收集前缀规则命中的区间 */
 function collectPrefixSpans(text: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
-  for (const regex of [PREFIX_TOKEN_RE, PREFIX_LINE_RE, PREFIX_BEARER_RE]) {
+  for (const regex of [PREFIX_TOKEN_RE, PREFIX_PEM_BLOCK_RE, PREFIX_BEARER_RE]) {
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {

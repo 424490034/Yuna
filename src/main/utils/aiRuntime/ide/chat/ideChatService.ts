@@ -19557,6 +19557,8 @@ export async function runIdeChatTurn(
     if (secretObfuscator) {
       aiLogger.info(`[ide-agent] 密钥脱敏已启用: mode=${secretTransformSetting}`);
     }
+    // info 关闭态语义：关闭仅为不启用动态 obfuscator，静态替换为基线策略
+    // info （redactModelMessages 对已知密钥值做不可逆占位替换，保持既有默认行为）
     const redactedMessages = secretObfuscator
       ? transformModelMessages(messages, (text) => secretObfuscator.transform(text))
       : redactModelMessages(messages, runtimeSecrets);

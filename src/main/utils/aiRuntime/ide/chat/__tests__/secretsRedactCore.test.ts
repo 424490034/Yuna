@@ -169,6 +169,129 @@ describe('redactModelMessages', () => {
   });
 });
 
+describe('redactModelMessages（工具结果结构化输出）', () => {
+  const secrets = collectSecretEntries(['sk-1234567890abcdef']);
+
+  it('tool-result text 输出正文命中替换', () => {
+    const messages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'read_file',
+            output: { type: 'text', value: 'leaked sk-1234567890abcdef' },
+          },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(parts[0]?.output).toEqual({
+      type: 'text',
+      value: `leaked ${secretPlaceholder('api-key')}`,
+    });
+  });
+
+  it('tool-result error-text 输出正文命中替换', () => {
+    const messages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            output: { type: 'error-text', value: 'failed with sk-1234567890abcdef' },
+          },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(parts[0]?.output).toEqual({
+      type: 'error-text',
+      value: `failed with ${secretPlaceholder('api-key')}`,
+    });
+  });
+
+  it('tool-result json 输出递归替换字符串值', () => {
+    const messages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            output: {
+              type: 'json',
+              value: {
+                stdout: 'key=sk-1234567890abcdef',
+                nested: ['clean', { token: 'sk-1234567890abcdef' }],
+                count: 2,
+              },
+            },
+          },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(parts[0]?.output).toEqual({
+      type: 'json',
+      value: {
+        stdout: `key=${secretPlaceholder('api-key')}`,
+        nested: ['clean', { token: secretPlaceholder('api-key') }],
+        count: 2,
+      },
+    });
+  });
+
+  it('tool-result content 输出中的 text 块命中替换', () => {
+    const messages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: 'key=sk-1234567890abcdef' },
+                { type: 'media', data: 'base64', mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(parts[0]?.output).toEqual({
+      type: 'content',
+      value: [
+        { type: 'text', text: `key=${secretPlaceholder('api-key')}` },
+        { type: 'media', data: 'base64', mediaType: 'image/png' },
+      ],
+    });
+  });
+
+  it('tool-result 输出未命中时返回原数组引用', () => {
+    const part = {
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'read_file',
+      output: { type: 'text', value: 'clean output' },
+    };
+    const messages = [{ role: 'tool', content: [part] }];
+    expect(redactModelMessages(messages, secrets)).toBe(messages);
+  });
+});
+
 describe('redactModelMessages（思考签名失配防护）', () => {
   const secrets = collectSecretEntries(['sk-1234567890abcdef']);
 
