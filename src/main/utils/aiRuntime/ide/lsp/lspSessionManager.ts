@@ -20,6 +20,7 @@ import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { routeLspServer } from './lspDocumentRouting';
 import type { RoutedLspServer } from './lspDocumentRouting';
 import { LspDocumentStore } from './lspDocumentStore';
+import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
 
 /** 会话对外能力（真实实现包装 JSON-RPC 客户端，测试注入替身） */
 export interface LspSessionHandle {
@@ -37,8 +38,15 @@ export interface LspSessionHandle {
 export type LspSessionStarter = (
 	serverId: string,
 	config: ScopedLspServerConfig,
-	workspaceRoot: string
+	workspaceRoot: string,
+	context?: LspSessionContext
 ) => Promise<LspSessionHandle>;
+
+/** 会话上下文（随会话注入的打开缓冲查询能力） */
+export interface LspSessionContext {
+	// info 按 uri 取打开缓冲快照，未打开返回 null
+	getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
+}
 
 /** 会话管理器构造参数 */
 export interface LspSessionManagerOptions {
@@ -176,6 +184,13 @@ export class LspSessionManager {
 		return routeLspServer(this.servers, uri);
 	}
 
+	// info 取打开缓冲快照（版本 + 全文），未打开返回 null
+	private getOpenDocumentSnapshot(uri: string): OpenDocumentSnapshot | null {
+		const version = this.documents.getVersion(uri);
+		const text = this.documents.getText(uri);
+		return version === null || text === null ? null : { version, text };
+	}
+
 	/** 确保会话可用：命中运行中会话直接复用，并发启动只执行一次，失败返回 null */
 	private async ensureSession(
 		serverId: string,
@@ -206,7 +221,9 @@ export class LspSessionManager {
 		config: ScopedLspServerConfig
 	): Promise<LspSessionHandle | null> {
 		try {
-			const session = await this.startSession(serverId, config, this.workspaceRoot);
+			const session = await this.startSession(serverId, config, this.workspaceRoot, {
+				getOpenDocument: (uri) => this.getOpenDocumentSnapshot(uri),
+			});
 			if (this.stopped) {
 				await this.stopQuietly(session);
 				return null;

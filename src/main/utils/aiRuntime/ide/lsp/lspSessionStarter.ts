@@ -53,14 +53,16 @@ export function resolveLspServerSpec(
 		args: config.args ?? [],
 		...(cwd ? { cwd } : {}),
 		...(env ? { env } : {}),
+		...(config.settings ? { settings: config.settings } : {}),
 	};
 }
 
 /** 创建真实会话构造器（供 LspSessionManager 注入） */
 export function createLspSessionStarter(options: LspSessionStarterOptions = {}): LspSessionStarter {
-	return async (serverId, config, workspaceRoot): Promise<LspSessionHandle> => {
+	return async (serverId, config, workspaceRoot, context): Promise<LspSessionHandle> => {
 		const client = new LspJsonRpcClient(resolveLspServerSpec(serverId, config, workspaceRoot), {
 			onDiagnostics: (params) => options.onDiagnostics?.(serverId, params),
+			getOpenDocument: context?.getOpenDocument,
 			onError: (error) => aiLogger.error(`[ide-lsp] ${serverId} 连接异常: ${error.message}`),
 		});
 		await client.start(buildInitializeParams({ workspaceRoot }));

@@ -40,8 +40,19 @@ describe('LSP_CLIENT_CAPABILITIES', () => {
 		expect(textDocument?.formatting?.dynamicRegistration).toBe(false);
 	});
 
-	it('不声明未实现的工作区配置能力（统一以空值应答）', () => {
-		expect(LSP_CLIENT_CAPABILITIES.workspace?.configuration).toBe(false);
-		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(false);
+	it('声明已实现的工作区配置与应用编辑能力', () => {
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.configuration).toBe(true);
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.applyEdit).toBe(true);
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceEdit).toEqual({
+			documentChanges: true,
+			resourceOperations: ['create', 'rename', 'delete'],
+			failureHandling: 'abort',
+		});
+		// info 已应答 workspace/workspaceFolders，按真实实现声明该能力
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(true);
+	});
+
+	it('未呈现进度条时不声明工作进度能力', () => {
+		expect(LSP_CLIENT_CAPABILITIES.window?.workDoneProgress).toBe(false);
 	});
 });

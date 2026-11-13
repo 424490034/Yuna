@@ -310,4 +310,11 @@ describe('菜单选中后 DOM 升级放行判定', () => {
 		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('/'))).toBe(true);
 		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('/cr'))).toBe(true);
 	});
+
+	it('MCP 提示命令后的位置参数纳入查询与替换范围', () => {
+		const text = '/mcp:github:review src/app.ts mode=strict';
+		const trigger = getSlashCommandTriggerAtCaret(text, text.length);
+		expect(trigger?.query).toBe('mcp:github:review src/app.ts mode=strict');
+		expect(trigger?.end).toBe(text.length);
+	});
 });

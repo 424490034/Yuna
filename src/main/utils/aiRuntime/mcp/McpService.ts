@@ -2,7 +2,7 @@
 // info 编排 CRUD + 真实 MCP 连接 / 工具发现 / 健康检查
 
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
-import { McpClientRuntime } from './McpClientRuntime';
+import { McpClientRuntime, type McpGetPromptInput } from './McpClientRuntime';
 import { refreshShellEnv } from './transport/index';
 import { BuiltinMcpRegistry } from './builtins/registry';
 import {
@@ -412,11 +412,9 @@ export async function listMcpPrompts(
 
 // info 获取提示模板内容
 export async function getMcpPrompt(
-  serverId: string,
-  name: string,
-  args?: Record<string, string>,
+  input: McpGetPromptInput,
 ): Promise<import('./types').McpPromptContent> {
-  return McpClientRuntime.getPrompt(serverId, name, args);
+  return McpClientRuntime.getPrompt(input);
 }
 
 // info 中止工具调用

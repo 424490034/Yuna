@@ -1037,7 +1037,7 @@ const invokeIdeMcp = async (
       resources: channel === 'mcp:listResources' && Array.isArray(data.resources) ? data.resources : [],
     };
   }
-  // info 提示模板内容：载荷 {serverId, name, args}，回包原样透传
+  // info 提示模板内容：载荷 {serverId, name, args, tokens}，回包原样透传
   if (channel === 'mcp:getPrompt') {
     const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
     const serverId = String(payload.serverId ?? '');
@@ -1049,6 +1049,7 @@ const invokeIdeMcp = async (
       serverId,
       name,
       args: (payload.args ?? {}) as Record<string, string>,
+      tokens: Array.isArray(payload.tokens) ? (payload.tokens as string[]) : [],
     });
     if (!resp) {
       return null;

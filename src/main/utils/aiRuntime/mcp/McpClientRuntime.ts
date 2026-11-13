@@ -51,6 +51,7 @@ import {
   type ToolsCacheConfigInput,
 } from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { resolvePromptArguments } from './promptArgumentsCore';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
 import { IpcMainKey } from '../../../consts';
@@ -96,6 +97,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
+  promptsFetchFailedUntil?: number;
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
   emptyToolsRetryUntil?: number;
   failedToolsRetryUntil?: number;
@@ -113,6 +116,9 @@ const PREWARM_TIMEOUT = 3000;
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
 const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
 
+// info 提示列表拉取失败的负缓存时长（避免每轮 getPrompt 重复拉取）
+const PROMPTS_NEGATIVE_CACHE_TTL_MS = 30 * 1000;
+
 // info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
 
@@ -128,6 +134,18 @@ function normalizeMcpInputSchema(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : EMPTY_OBJECT_SCHEMA;
+}
+
+// info 获取提示模板入参（参数超过 3 个统一对象入参）
+export interface McpGetPromptInput {
+  // info server ID
+  serverId: string;
+  // info 提示模板名
+  name: string;
+  // info 显式具名参数（优先）
+  args?: Record<string, string>;
+  // info 用户键入的位置/具名 token（按模板声明顺序映射）
+  tokens?: readonly string[];
 }
 
 class McpClientRuntimeClass {
@@ -1397,17 +1415,34 @@ class McpClientRuntimeClass {
         })));
         cursor = result.nextCursor;
       } while (cursor);
+      // info 拉取成功回写缓存，后续 getPrompt 直接命中声明参数
+      managed.prompts = all;
+      managed.promptsFetchFailedUntil = 0;
       return all;
     } catch {
+      // info 失败登记短 TTL 负缓存，避免每轮调用重复拉取
+      managed.promptsFetchFailedUntil = Date.now() + PROMPTS_NEGATIVE_CACHE_TTL_MS;
       return [];
     }
   }
 
-  // info 获取提示模板内容
-  async getPrompt(serverId: string, name: string, args?: Record<string, string>): Promise<McpPromptContent> {
-    const managed = this.servers.get(serverId);
-    if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
-    const result = await managed.client.getPrompt({ name, arguments: args });
+  // info 获取提示模板内容（声明参数缺失位置映射所需缓存时按需拉取一次）
+  async getPrompt(input: McpGetPromptInput): Promise<McpPromptContent> {
+    const managed = this.servers.get(input.serverId);
+    if (!managed?.client) throw new Error(`MCP server ${input.serverId} 未连接`);
+    const tokens = input.tokens ?? [];
+    const hasPositional = tokens.some((token) => token.length > 0 && token.indexOf('=') <= 0);
+    let declared = managed.prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    // info 仅在确有位置 token 且缓存无声明时拉取列表，负缓存有效期内跳过重拉
+    if (!declared && hasPositional && (managed.promptsFetchFailedUntil ?? 0) <= Date.now()) {
+      const prompts = await this.listDiscoveredPrompts(input.serverId);
+      declared = prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    }
+    const args = resolvePromptArguments(declared, input.args, tokens);
+    const params = Object.keys(args).length > 0
+      ? { name: input.name, arguments: args }
+      : { name: input.name };
+    const result = await managed.client.getPrompt(params);
     return {
       messages: result.messages?.map((m) => ({
         role: m.role,

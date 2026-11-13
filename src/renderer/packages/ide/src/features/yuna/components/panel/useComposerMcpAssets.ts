@@ -26,8 +26,8 @@ export type ComposerMcpAssetSelection = Extract<
 export interface UseComposerMcpAssetsResult {
   /** 菜单条目（仅补位，不做同名抢占） */
   entries: SlashMenuEntry[];
-  /** 取回选中项文本（失败返回 null） */
-  resolveAsset: (selection: ComposerMcpAssetSelection) => Promise<string | null>;
+  /** 取回选中项文本（失败返回 null）；tokens 为命令名后的位置参数 */
+  resolveAsset: (selection: ComposerMcpAssetSelection, tokens?: readonly string[]) => Promise<string | null>;
 }
 
 /** 宿主 server 形状（宽松读取） */
@@ -150,7 +150,10 @@ export function useComposerMcpAssets(enabled: boolean): UseComposerMcpAssetsResu
 
   /** 取回选中项文本（失败返回 null） */
   const resolveAsset = useCallback(
-    async (selection: ComposerMcpAssetSelection): Promise<string | null> => {
+    async (
+      selection: ComposerMcpAssetSelection,
+      tokens: readonly string[] = [],
+    ): Promise<string | null> => {
       if (!shell) {
         return null;
       }
@@ -159,6 +162,7 @@ export function useComposerMcpAssets(enabled: boolean): UseComposerMcpAssetsResu
           const resp = (await shell.invoke('mcp:getPrompt', {
             serverId: selection.serverId,
             name: selection.promptName,
+            tokens: [...tokens],
           })) as { ok?: boolean; content?: unknown } | undefined;
           if (resp?.ok === false) {
             return null;
