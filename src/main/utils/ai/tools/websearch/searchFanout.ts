@@ -4,14 +4,11 @@
  */
 import {
   DEFAULT_COUNT,
-  DEFAULT_TIMEOUT_MS,
   planCandidateIds,
   type EngineConfig,
   type ProviderFailureRecord,
 } from './engine';
-import { GOOGLE_QUERY_SYNTAX, formatQuery } from './format';
-import { parseSearchQuery, primaryLang, type StructuredQuery } from './query';
-import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './providers/types';
+import type { SearchProvider, SearchResultItem } from './providers/types';
 import { wrapProviderFailure } from './providers/types';
 import { BASE_URL_REQUIRED_IDS, PROVIDER_IDS, loadProvider } from './providers/registry';
 import { filterExcludedDomains } from './domains';
@@ -23,7 +20,8 @@ import {
   type FanoutTask,
   type RankedProviderEntries,
 } from './fanoutCore';
-import { SCRAPER_ENGINE_IDS, formatScraperQuery } from './searchConstraintsCore';
+import { limitCandidatePlan, normalizeFanoutMaxProviders } from './fanoutPolicy';
+import { buildKeywordContext, buildRequest } from './fanoutRequest';
 
 // 单次扇出输出
 export interface SearchFanoutOutcome {
@@ -41,6 +39,8 @@ export interface SearchFanoutInput {
   keywords: readonly string[];
   // 显式指定源（缺省按候选链自动扇出）
   providerId?: string;
+  // 单关键词参与扇出的候选源上限（缺省 3）
+  fanoutMaxProviders?: number;
   // 单源期望结果数
   count?: number;
   // 调用方取消信号
@@ -51,16 +51,6 @@ export interface SearchFanoutInput {
   budget?: Partial<FanoutBudget>;
   // 源加载函数（测试注入用）
   loadProviderImpl?: (id: string) => Promise<SearchProvider>;
-}
-
-// 单个关键词的结构化上下文
-interface KeywordContext {
-  // 原始关键词
-  keyword: string;
-  // 结构化查询
-  parsed: StructuredQuery;
-  // 完整方言回拼查询
-  classicQuery: string;
 }
 
 // 单个任务结果
@@ -81,16 +71,6 @@ interface TaskMeta {
   keyword: string;
 }
 
-// 构造关键词上下文
-function buildKeywordContext(keyword: string): KeywordContext {
-  const parsed = parseSearchQuery(keyword);
-  return {
-    keyword,
-    parsed,
-    classicQuery: formatQuery(parsed, GOOGLE_QUERY_SYNTAX),
-  };
-}
-
 // 判断源是否可用（需要 Key 或实例地址时必须有对应配置）
 function isProviderUsable(provider: SearchProvider, config: EngineConfig): boolean {
   if (provider.requiresKey && !config.keysByProvider[provider.id]) {
@@ -102,45 +82,22 @@ function isProviderUsable(provider: SearchProvider, config: EngineConfig): boole
   return true;
 }
 
-// 构造单源请求
-function buildRequest(input: {
-  context: KeywordContext;
-  provider: SearchProvider;
-  config: EngineConfig;
-  count: number;
-  signal: AbortSignal;
-}): ParsedSearchRequest {
-  const { context, provider, config, count, signal } = input;
-  const query = SCRAPER_ENGINE_IDS.has(provider.id)
-    ? formatScraperQuery(context.keyword, context.parsed)
-    : context.classicQuery;
-  return {
-    query,
-    parsed: context.parsed,
-    sites: context.parsed.sites,
-    excludedSites: context.parsed.excludedSites,
-    after: context.parsed.after,
-    before: context.parsed.before,
-    lang: primaryLang(context.parsed.lang),
-    count,
-    signal,
-    timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    apiKey: config.keysByProvider[provider.id],
-    baseUrl: config.baseUrlByProvider?.[provider.id],
-  };
-}
-
 // 执行多源多查询扇出
 export async function runSearchFanout(input: SearchFanoutInput): Promise<SearchFanoutOutcome> {
   const contexts = input.keywords.map((keyword) => buildKeywordContext(keyword));
   const count = input.count ?? DEFAULT_COUNT;
   const loader = input.loadProviderImpl ?? loadProvider;
+  // 显式源保持原有顺序路径，自动扇出按上限收敛请求量
+  const maxProviders = input.providerId ? undefined : normalizeFanoutMaxProviders(input.fanoutMaxProviders);
   const failures: ProviderFailureRecord[] = [];
 
   // 汇总全部候选源（显式源优先，否则按查询的候选链求并集）
   const candidateIds: string[] = [];
   for (const context of contexts) {
-    const plan = planCandidateIds(input.providerId, input.config, context.parsed.sites);
+    const plan = limitCandidatePlan(
+      planCandidateIds(input.providerId, input.config, context.parsed.sites),
+      maxProviders,
+    );
     for (const id of plan) {
       if (!candidateIds.includes(id)) candidateIds.push(id);
     }
@@ -170,7 +127,10 @@ export async function runSearchFanout(input: SearchFanoutInput): Promise<SearchF
   // 扇出任务列表
   const tasks: Array<FanoutTask<FanoutTaskValue>> = [];
   for (const context of contexts) {
-    const plan = planCandidateIds(input.providerId, input.config, context.parsed.sites);
+    const plan = limitCandidatePlan(
+      planCandidateIds(input.providerId, input.config, context.parsed.sites),
+      maxProviders,
+    );
     for (const id of plan) {
       const provider = providers.get(id);
       if (!provider) continue;
