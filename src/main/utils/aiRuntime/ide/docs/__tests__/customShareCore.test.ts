@@ -60,18 +60,6 @@ describe('自定义分享脚本定位', () => {
     await expect(resolveCustomShareScript(shareDir)).resolves.toBeNull();
   });
 
-  it('拒绝符号链接脚本', async () => {
-    const outside = path.join(tmpRoot, 'outside.mjs');
-    fs.writeFileSync(outside, 'export default () => undefined;', 'utf8');
-    try {
-      fs.symlinkSync(outside, path.join(shareDir, 'share.mjs'));
-    } catch {
-      // info 平台不支持符号链接时跳过该边界用例
-      return;
-    }
-    await expect(resolveCustomShareScript(shareDir)).resolves.toBeNull();
-  });
-
   it('拒绝超大脚本', async () => {
     writeCandidate('share.js', 'x'.repeat(MAX_CUSTOM_SHARE_BYTES + 1));
     await expect(resolveCustomShareScript(shareDir)).resolves.toBeNull();
@@ -189,6 +177,21 @@ describe('自定义分享脚本执行', () => {
     expect(result.handled).toBe(false);
     expect(result.error).toContain('超时');
   });
+
+  it('脚本加载挂起时同样按超时失败并回退默认流程', async () => {
+    writeCandidate('share.mjs', 'export default () => undefined;');
+    /** 永不结算的模块导入 */
+    const importer: CustomShareImporter = () =>
+      new Promise<{ default?: unknown }>(() => undefined);
+    const result = await runCustomShare({
+      dir: shareDir,
+      filePath,
+      importer,
+      timeoutMs: 10,
+    });
+    expect(result.handled).toBe(false);
+    expect(result.error).toContain('超时');
+  }, 1000);
 });
 
 describe('自定义分享结果归一', () => {

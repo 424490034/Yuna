@@ -2,52 +2,36 @@
  * 自定义分享脚本
  *
  * 口径：
- * - 仅从受控目录读取固定候选文件，拒绝符号链接、非普通文件与超大文件；
- * - 脚本通过动态模块导入执行，不拼接 shell 命令，避免命令注入；
+ * - 脚本定位与加载由独立模块负责，执行方只关心调用与超时；
+ * - 模块加载与脚本调用纳入同一次超时竞速，任一步挂起都按时失败；
  * - 加载、执行与超时失败均返回失败结论，由调用方回退默认分享流程。
  */
 
-import { lstat, realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  loadCustomShareScript,
+  type CustomShareImporter,
+  type CustomShareResult,
+} from './customShareLoad';
 
-/** 受控目录名（位于应用数据目录下） */
-export const CUSTOM_SHARE_DIR_NAME = 'yuna-share';
-
-/** 候选脚本名（按优先级） */
-export const CUSTOM_SHARE_CANDIDATES = ['share.mjs', 'share.cjs', 'share.js'] as const;
-
-/** 脚本体积上限（字节） */
-export const MAX_CUSTOM_SHARE_BYTES = 64 * 1024;
+export {
+  CUSTOM_SHARE_CANDIDATES,
+  CUSTOM_SHARE_DIR_NAME,
+  MAX_CUSTOM_SHARE_BYTES,
+  loadCustomShareScript,
+  resolveCustomShareScript,
+} from './customShareLoad';
+export type {
+  CustomShareFn,
+  CustomShareImporter,
+  CustomShareResult,
+  LoadedCustomShare,
+} from './customShareLoad';
 
 /** 默认执行超时（毫秒） */
 export const DEFAULT_CUSTOM_SHARE_TIMEOUT_MS = 15_000;
 
 /** 提示文本上限 */
 const MAX_MESSAGE_CHARS = 2000;
-
-/** 分享脚本返回结构 */
-export interface CustomShareResult {
-  /** 分享地址（可选） */
-  url?: string;
-  /** 附加提示（可选） */
-  message?: string;
-}
-
-/** 分享脚本签名：入参为待分享文件的绝对路径 */
-export type CustomShareFn = (filePath: string) => Promise<CustomShareResult | string | undefined>;
-
-/** 模块导入器（可注入以便测试） */
-export type CustomShareImporter = (url: string) => Promise<{ default?: unknown }>;
-
-/** 加载结论 */
-export interface LoadedCustomShare {
-  /** 脚本绝对路径 */
-  path: string;
-  /** 脚本函数 */
-  fn: CustomShareFn;
-}
 
 /** 执行选项 */
 export interface RunCustomShareOptions {
@@ -69,97 +53,12 @@ export interface CustomShareRunResult extends CustomShareResult {
   error?: string;
 }
 
-/** 基于当前模块解析脚本路径的 CommonJS 加载器 */
-const requireScript = createRequire(__filename);
-
-/** 默认模块导入器：mjs 走原生动态导入，其余按 CommonJS 加载 */
-const defaultImporter: CustomShareImporter = async (url) => {
-  if (url.toLowerCase().endsWith('.mjs')) {
-    return (await import(/* @vite-ignore */ url)) as { default?: unknown };
-  }
-  const loaded: unknown = requireScript(fileURLToPath(url));
-  return { default: loaded };
-};
-
-/** 判断子路径是否位于根目录内部 */
-function isPathInside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
-/** 读取文件状态，不存在或不可访问时返回 null */
-async function statIfExists(targetPath: string) {
-  try {
-    return await lstat(targetPath);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 定位受控目录内的自定义分享脚本
- *
- * @param dir 受控目录
- * @returns 脚本真实路径；不存在或不满足安全边界时返回 null
- */
-export async function resolveCustomShareScript(dir: string): Promise<string | null> {
-  let root: string;
-  try {
-    root = await realpath(path.resolve(dir));
-  } catch {
-    return null;
-  }
-  for (const candidate of CUSTOM_SHARE_CANDIDATES) {
-    const candidatePath = path.join(root, candidate);
-    const info = await statIfExists(candidatePath);
-    if (!info || info.isSymbolicLink() || !info.isFile()) continue;
-    if (info.size > MAX_CUSTOM_SHARE_BYTES) continue;
-    let realPath: string;
-    try {
-      realPath = await realpath(candidatePath);
-    } catch {
-      continue;
-    }
-    if (!isPathInside(root, realPath)) continue;
-    return realPath;
-  }
-  return null;
-}
-
-/**
- * 提取模块默认导出的函数
- *
- * @param module 模块命名空间
- * @returns 可调用函数；无有效导出时返回 null
- */
-function extractDefaultFn(module: { default?: unknown } | undefined): CustomShareFn | null {
-  let candidate: unknown = module?.default;
-  if (candidate && typeof candidate === 'object' && 'default' in candidate) {
-    candidate = (candidate as { default?: unknown }).default;
-  }
-  if (typeof candidate !== 'function') return null;
-  return candidate as CustomShareFn;
-}
-
-/**
- * 加载自定义分享脚本
- *
- * @param options 受控目录与可选导入器
- * @returns 加载结论；无脚本时返回 null
- */
-export async function loadCustomShareScript(options: {
-  dir: string;
-  importer?: CustomShareImporter;
-}): Promise<LoadedCustomShare | null> {
-  const scriptPath = await resolveCustomShareScript(options.dir);
-  if (!scriptPath) return null;
-  const importer = options.importer ?? defaultImporter;
-  const loadedModule = await importer(pathToFileURL(scriptPath).href);
-  const fn = extractDefaultFn(loadedModule);
-  if (!fn) {
-    throw new Error('分享脚本必须默认导出一个函数');
-  }
-  return { path: scriptPath, fn };
+/** 单次调用结论 */
+interface CustomShareInvocation {
+  /** 是否命中脚本 */
+  loaded: boolean;
+  /** 脚本原始返回值 */
+  result?: unknown;
 }
 
 /** 判断字符串是否为可展示的 http(s) 地址 */
@@ -203,7 +102,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     /** 超时定时器 */
     const timer = setTimeout(() => {
-      reject(new Error(`分享脚本执行超时（${timeoutMs}ms）`));
+      reject(new Error(`分享脚本加载或执行超时（${timeoutMs}ms）`));
     }, timeoutMs);
     promise.then(
       (value) => {
@@ -219,6 +118,22 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 /**
+ * 加载并调用自定义分享脚本
+ *
+ * @param options 执行选项
+ * @returns 是否命中和原始返回值；无脚本时 loaded 为 false
+ */
+async function invokeCustomShare(options: RunCustomShareOptions): Promise<CustomShareInvocation> {
+  const loaded = await loadCustomShareScript({
+    dir: options.dir,
+    importer: options.importer,
+  });
+  if (!loaded) return { loaded: false };
+  const result = await loaded.fn(options.filePath);
+  return { loaded: true, result };
+}
+
+/**
  * 执行自定义分享脚本
  *
  * @param options 执行选项
@@ -227,18 +142,11 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 export async function runCustomShare(
   options: RunCustomShareOptions,
 ): Promise<CustomShareRunResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CUSTOM_SHARE_TIMEOUT_MS;
   try {
-    const loaded = await loadCustomShareScript({
-      dir: options.dir,
-      importer: options.importer,
-    });
-    if (!loaded) return { handled: false };
-    const timeoutMs = options.timeoutMs ?? DEFAULT_CUSTOM_SHARE_TIMEOUT_MS;
-    const raw = await withTimeout(
-      Promise.resolve().then(() => loaded.fn(options.filePath)),
-      timeoutMs,
-    );
-    return { handled: true, ...normalizeCustomShareResult(raw) };
+    const invocation = await withTimeout(invokeCustomShare(options), timeoutMs);
+    if (!invocation.loaded) return { handled: false };
+    return { handled: true, ...normalizeCustomShareResult(invocation.result) };
   } catch (error) {
     return {
       handled: false,
