@@ -1069,6 +1069,8 @@ import {
   WAIT_IDLE_NOTICE_RUNG,
   WAIT_LADDER_MS,
   WAIT_LADDER_RESET_MS,
+  WAIT_SETTLE_WINDOW_MS,
+  WaitLedger,
   type WaitDeliveryFacts,
   type WaitIdleStreak,
   type WaitJobView,
@@ -4729,6 +4731,9 @@ const deliveredServiceCompletions = new Set<string>();
 
 /** 各线程的空闲等待阶梯状态（背靠背等待逐级放宽，间隔过久自动复位） */
 const waitIdleStreaksByThread = new Map<string, WaitIdleStreak>();
+
+/** 各线程的等待幂等账本（同一任务结算只上报一次） */
+const waitLedgersByThread = new Map<string, WaitLedger>();
 
 /**
  * 处理守护进程推送的常驻服务完成事件。
@@ -8706,6 +8711,12 @@ export async function buildIdeToolSet(
           mgr.watchJobs(runningIds);
         }
         const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
+        // info 幂等账本按线程累计：同一结算 id 不会在背靠背等待中重复上报
+        let waitLedger = waitLedgersByThread.get(waitThreadKey);
+        if (!waitLedger) {
+          waitLedger = new WaitLedger();
+          waitLedgersByThread.set(waitThreadKey, waitLedger);
+        }
         try {
           const result = await runWaitKernel({
             limitMs,
@@ -8716,17 +8727,21 @@ export async function buildIdeToolSet(
                 const job = mgr.get(target.id);
                 return !job || job.status !== 'running';
               }),
+            settledIds: () =>
+              targets
+                .filter((target) => {
+                  const job = mgr.get(target.id);
+                  return !job || job.status !== 'running';
+                })
+                .map((target) => target.id),
+            settleWindowMs: WAIT_SETTLE_WINDOW_MS,
+            ledger: waitLedger,
             hasMessage: () => steerSignal?.aborted === true,
             ...(interaction?.signal ? { signal: interaction.signal } : {}),
           });
           // info 正常完成才消费结算结果；超时/消息打断保留自动投递
           if (result.outcome === 'completed') {
-            const settledIds = targets
-              .filter((target) => {
-                const job = mgr.get(target.id);
-                return !job || job.status !== 'running';
-              })
-              .map((target) => target.id);
+            const settledIds = result.settledIds ?? [];
             const consumed = selectConsumableWaitJobIds(
               settledIds.map((id) => {
                 const job = mgr.get(id);

@@ -62,10 +62,12 @@ export interface SubAgentRecordProvider {
 	getTask(taskId: string): IdeAgentTaskView | undefined;
 }
 
-/** 写投递可选项（?progress 进度更新标记） */
+/** 写投递可选项（?progress 进度更新标记 / agent://all 广播） */
 export interface IrcSendOptions {
 	/** 进度更新（提示收件方随后还有正式回复） */
 	progress?: boolean;
+	/** 广播腿（不结束直接等待，也不结清直接提问） */
+	broadcast?: boolean;
 }
 
 /** IRC 发送提供方缝（装配侧接线；解耦总线/注册表/鉴权链） */
@@ -774,7 +776,10 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 				};
 			}
 			const targets = provider.broadcastTargets(sender);
-			const receipts = await Promise.all(targets.map((to) => provider.send(sender, to, content, options)));
+			const broadcastOptions: IrcSendOptions = { ...options, broadcast: true };
+			const receipts = await Promise.all(
+				targets.map((to) => provider.send(sender, to, content, broadcastOptions)),
+			);
 			return {
 				content: [{ type: 'text', text: formatBroadcastReceipt(receipts, targets.length) }],
 				isError: targets.length > 0 && receipts.every((receipt) => receipt.outcome === 'failed'),
