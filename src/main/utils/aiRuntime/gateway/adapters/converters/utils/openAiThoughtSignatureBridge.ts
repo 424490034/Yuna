@@ -5,7 +5,7 @@
  * 转换为 AI SDK provider metadata，交给 Google provider 原样重发。
  */
 
-import type { ProviderMetadata } from '@ai-sdk/provider-utils'
+import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 
 import type { ThoughtSignatureReplayMode } from '../../../../compat/thoughtSignatureCompatCore'
 import {
@@ -17,7 +17,7 @@ import {
 export function readMessageSignatureMetadata(
   message: unknown,
   mode: ThoughtSignatureReplayMode
-): ProviderMetadata | undefined {
+): SharedV3ProviderMetadata | undefined {
   if (mode === 'strip') return undefined
   const signature = readGeminiMessageSignature(message)
   return signature ? { google: { thoughtSignature: signature.signature } } : undefined
@@ -27,7 +27,7 @@ export function readMessageSignatureMetadata(
 export function readToolCallSignatureMetadata(
   toolCall: unknown,
   mode: ThoughtSignatureReplayMode
-): ProviderMetadata | undefined {
+): SharedV3ProviderMetadata | undefined {
   if (mode === 'strip') return undefined
   const record =
     toolCall && typeof toolCall === 'object' ? (toolCall as Record<string, unknown>) : undefined

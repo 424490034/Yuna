@@ -503,7 +503,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     expect(compacted.skipReason).toBe('no-messages');
   });
 
-  it('显式 snapcompact 但模型无视觉能力回传 mode-unavailable', async () => {
+  it('显式 snapcompact 且模型无视觉能力时改走文本视图（渲染失败回传 method-failed）', async () => {
     const compacted = await compactHistoryForModelSend(
       manualHistory(),
       summaryConfig,
@@ -520,9 +520,10 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       ['snapcompact'],
     );
     expect(compacted.level).toBe('none');
-    expect(compacted.skipReason).toBe('mode-unavailable');
-  });
+    // info 非视觉模型改走 snapcompact 文本视图，渲染失败时回传 method-failed
+    expect(compacted.skipReason).toBe('method-failed');
 
+  });
   it('focus 指令注入摘要指令并跳过旧摘要复用', async () => {
     const compacted = await compactHistoryForModelSend(
       manualHistory(),

@@ -3540,7 +3540,7 @@ export async function compactHistoryForModelSend(
     remote: true,
     snapcompact: snapcompactAvailable,
   });
-  // info 显式模式无可用方法（如 snapcompact 但模型无视觉）：直接回传原因，不回退到未授权模式
+  // info 显式模式无可用方法：直接回传原因，不回退到未授权模式
   if (plannedMethods.length === 0) {
     return {
       items: history,

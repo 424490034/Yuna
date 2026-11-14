@@ -137,7 +137,7 @@ describe('googleRequestShapingCore', () => {
   });
 
   it('fetch 包装在无轴开启时原样返回底层 fetch', () => {
-    const baseFetch = (async () => ({} as unknown as Response)) as typeof fetch;
+    const baseFetch = (async () => ({} as unknown as Response)) as unknown as typeof fetch;
     const wrapped = createGoogleRequestBodyShapingFetch({
       baseFetch,
       axes: {

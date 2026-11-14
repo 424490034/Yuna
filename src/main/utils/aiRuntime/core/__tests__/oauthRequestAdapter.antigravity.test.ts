@@ -50,7 +50,7 @@ describe('createAntigravityOAuthFetch', () => {
       modelId: 'gemini-3-pro',
       projectId: 'proj-123',
       accessToken: 'token',
-      baseFetch: fakeFetch as typeof fetch,
+      baseFetch: fakeFetch as unknown as typeof fetch,
     });
     const requestUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse';
     // info 消费响应体，触发响应侧执行 id 回填
@@ -97,7 +97,7 @@ describe('createAntigravityOAuthFetch', () => {
       modelId: 'gemini-3-pro',
       projectId: 'proj-123',
       accessToken: 'token',
-      baseFetch: fakeFetch as typeof fetch,
+      baseFetch: fakeFetch as unknown as typeof fetch,
     });
 
     const response = await adapterFetch(
@@ -121,7 +121,7 @@ describe('createAntigravityOAuthFetch', () => {
       modelId: 'gemini-3-pro',
       projectId: 'proj-123',
       accessToken: 'token',
-      baseFetch: fakeFetch as typeof fetch,
+      baseFetch: fakeFetch as unknown as typeof fetch,
     });
 
     await adapterFetch('https://generativelanguage.googleapis.com/v1beta/models');
