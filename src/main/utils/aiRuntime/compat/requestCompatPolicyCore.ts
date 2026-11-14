@@ -76,6 +76,12 @@ export interface WireCompatAxes {
   supportsSamplingParams?: boolean;
   /** Gemini 兼容网关不接受回放的 base64 思考签名（开启后请求侧剥离，缺省保持回放） */
   base64SkipThoughtSignature?: boolean;
+  /** Gemini 请求体不携带采样参数（opt-in，缺省保持既有采样参数） */
+  googleOmitSampling?: boolean;
+  /** Gemini 输出上限固定为模型最大值（opt-in，缺省沿用调用方上限） */
+  googlePinMaxOutputTokens?: boolean;
+  /** Gemini 原生回放：保留 provider 元数据与思考签名（opt-in，缺省不额外保留） */
+  googleNativeReplay?: boolean;
 }
 
 /** 能力位 + 兼容轴的合成视图（兼容轴以可选位挂在能力对象上） */
@@ -187,14 +193,28 @@ const QWEN_TEMPLATE_VENDORS = ['nvidia', 'nim'] as const;
 const CHAT_TEMPLATE_VENDORS = ['vllm', 'sglang', 'ollama', 'lmstudio', 'llamacpp'] as const;
 
 /**
- * 解析 Gemini 协议的思考签名剥离轴：
- * - 仅当端点显式声明 base64SkipThoughtSignature 时开启；
- * - 缺省返回空对象，保持历史回放语义（零漂移）。
+ * 解析 Gemini 协议的三轴与思考签名剥离轴：
+ * - 仅透传端点显式声明为 true 的开关；
+ * - 缺省返回空对象，保持历史回放与请求语义（零漂移）。
  */
-function resolveGoogleThoughtSignatureAxes(compat?: WireCompatAxes): WireCompatAxes {
-  return compat?.base64SkipThoughtSignature === true
-    ? { base64SkipThoughtSignature: true }
-    : {};
+function resolveGoogleWireCompatAxes(compat?: WireCompatAxes): WireCompatAxes {
+  if (!compat) {
+    return {};
+  }
+  const axes: WireCompatAxes = {};
+  if (compat.base64SkipThoughtSignature === true) {
+    axes.base64SkipThoughtSignature = true;
+  }
+  if (compat.googleOmitSampling === true) {
+    axes.googleOmitSampling = true;
+  }
+  if (compat.googlePinMaxOutputTokens === true) {
+    axes.googlePinMaxOutputTokens = true;
+  }
+  if (compat.googleNativeReplay === true) {
+    axes.googleNativeReplay = true;
+  }
+  return axes;
 }
 
 /**
@@ -203,12 +223,12 @@ function resolveGoogleThoughtSignatureAxes(compat?: WireCompatAxes): WireCompatA
  * - cerebras：流式不回传 usage（stream_options 会整体 400）；
  * - openai 官方：支持 developer 角色；
  * - kimi/moonshot：输出上限按模型真实上限放开且必须始终携带；
- * - google-gemini：只解析端点显式声明的思考签名剥离轴。
+ * - google-gemini：只解析端点显式声明的思考签名剥离轴与请求整形三轴。
  */
 export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxes {
   const protocol = normalize(input.apiProtocol);
   if (protocol === 'google-gemini') {
-    return resolveGoogleThoughtSignatureAxes(input.compat);
+    return resolveGoogleWireCompatAxes(input.compat);
   }
   if (protocol !== 'openai-completions') {
     return {};
