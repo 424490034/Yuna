@@ -1,6 +1,8 @@
 # Headless Server / Docker / NAS / Web UI（Phase 2-B）
 
-本阶段目标是在不依赖 Electron 主进程的前提下，提供可运行的下载服务骨架：Express HTTP、健康检查、任务列表/详情/添加/取消、下载目录策略、配置读取，以及无构建依赖的 Web UI。Phase 2-B 补齐任务详情与 BT 文件选择能力。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
+本阶段目标是在不依赖 Electron 主进程的前提下，提供可运行的下载服务骨架：Express HTTP、健康检查、任务列表/详情/添加/取消、下载目录策略、配置读取，以及无构建依赖的 Web UI。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
+
+Phase 2-B 补齐任务详情与 BT 文件选择能力；Phase 2-C 增加全局代理、Tracker 列表与已停止任务历史：设置通过 `aria2.changeGlobalOption` 实时生效，并以原子方式持久化到 JSON 文件，服务启动时自动重新应用。
 
 ## 1. 现有 Electron 耦合点
 
@@ -34,9 +36,13 @@ src/server/
 │   ├── taskMapper.ts            # aria2 原始任务 -> 稳定 DTO
 │   ├── taskQuery.ts             # 分页与状态校验
 │   ├── fileSelection.ts         # BT 文件序号校验与去重
+│   ├── settings.ts              # 代理/Tracker 类型与校验
+│   ├── trackerSync.ts           # 远程 Tracker 列表拉取（10s / 1MB）
 │   └── uriPolicy.ts             # 协议白名单与地址校验
+├── settings/
+│   └── settingsStore.ts         # 设置 JSON 原子读写与权限控制
 ├── middleware/                  # 鉴权、安全头、错误处理、异步包装
-├── routes/                      # health / config / tasks
+├── routes/                      # health / config / stats / settings / history / tasks
 └── web/                         # 无构建依赖 HTML/CSS/JS
 ```
 
@@ -49,6 +55,10 @@ src/server/
 | GET | `/api/health` | 服务与 aria2 可达性 |
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
+| GET | `/api/settings` | 读取代理与 Tracker 设置 |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers? }` |
+| POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` |
+| GET | `/api/history?offset=0&limit=100` | 已停止任务历史，分页参数与任务列表一致 |
 | GET | `/api/tasks?status=all&offset=0&limit=100` | 任务列表，status 支持 `all/active/waiting/stopped` |
 | GET | `/api/tasks/:gid` | 单个任务详情，含 BT 字段 |
 | POST | `/api/tasks` | 添加任务，body：`{ uris, dir?, out?, options? }` |
@@ -117,6 +127,41 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   http://127.0.0.1:17800/api/tasks/0123456789abcdef/select-files
 ```
 
+### 代理、Tracker 与历史记录
+
+`GET /api/settings` 返回 `{ settings: { proxyUrl, trackers } }`。`PUT /api/settings` 支持只提交需要修改的字段：
+
+- `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`、`socks5://`、`socks5h://`。
+- `trackers`：仅允许 `udp://`、`http://`、`https://`，自动去空、去重，最多 1000 条，拒绝控制字符与换行。
+
+服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "bt-tracker": trackers.join(",") }`，aria2 应用成功后才写入设置文件；aria2 不可用时返回 502 且不会持久化。设置文件采用“临时文件 + rename”的原子写入方式，文件不存在时返回 `{ proxyUrl: "", trackers: [] }`，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
+
+`POST /api/trackers/sync` 仅接受 `http/https` 源地址，请求超时 10 秒、响应上限 1MB，按换行或逗号解析后去重校验，再走与 `PUT /api/settings` 相同的应用与持久化流程。网络失败或非 2xx 返回 502，源地址非法、响应超限或没有有效条目返回 400。
+
+`GET /api/history` 基于 aria2 `tellStopped` 返回已停止任务，支持 `offset`/`limit`，默认 `offset=0`、`limit=100`（受 `YUNA_MAX_TASK_QUERY` 限制）。
+
+```bash
+# 读取设置
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/settings
+
+# 设置代理并替换 Tracker
+curl -s -X PUT -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"proxyUrl":"socks5://127.0.0.1:1080","trackers":["udp://tracker.example:6969/announce"]}' \
+  http://127.0.0.1:17800/api/settings
+
+# 从远程列表同步 Tracker
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com/trackers.txt"}' \
+  http://127.0.0.1:17800/api/trackers/sync
+
+# 历史记录分页
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  "http://127.0.0.1:17800/api/history?offset=0&limit=50"
+```
+
 ## 4. 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -132,6 +177,8 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_MAX_TASKS_PER_ADD` | `50` | 单次添加任务上限 |
 | `YUNA_MAX_TASK_QUERY` | `200` | 单次查询上限 |
 | `YUNA_ALLOW_URL_SCHEMES` | `http,https,ftp,magnet` | 允许的下载协议 |
+| `YUNA_DATA_DIR` | `./data` | 数据目录 |
+| `YUNA_SETTINGS_FILE` | `$YUNA_DATA_DIR/server-settings.json` | 代理/Tracker 设置文件路径 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
 
 Web UI 支持全局速度/任务计数、添加任务、单任务与全局暂停/恢复、删除与清理记录；所有操作按钮在请求期间保持禁用并显示处理中状态。
@@ -177,7 +224,7 @@ docker compose up --build
 ## 7. NAS 部署骨架
 
 - 端口：仅暴露 `17800`；aria2 的 `6800` 只在 compose 内部网络使用。
-- 卷：`./downloads` 映射下载目录，`./data/aria2` 保存会话文件。
+- 卷：`./downloads` 映射下载目录，`./data/aria2` 保存 aria2 会话文件，`./data/server` 保存代理/Tracker 设置。
 - 架构：ARM64/x86_64 均可使用 `node:24-bookworm-slim`，aria2 由 Debian 包提供。
 - 反向代理：如需 HTTPS，在 NAS 网关或反向代理中终止 TLS，并把 `17800` 作为上游。
 - 权限：容器内以 root 运行以便写入挂载目录；如 NAS 需要指定 UID/GID，可在 compose 中增加 `user: "1000:1000"` 并调整目录权限。
@@ -186,7 +233,7 @@ docker compose up --build
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 全链路未完全迁移**：Phase 2-B 已支持任务详情中的 BT 字段与 `select-file` 文件选择；磁力元数据预取、BT 输出冲突预留、历史库与插件钩子仍待后续阶段迁移。
-3. **下载完成通知、SQLite 历史、Tracker 同步、代理与 NAT 诊断**仍绑定桌面端，未纳入 Headless。
+3. **下载完成通知、SQLite 历史库与 NAT 诊断**仍绑定桌面端；Headless 历史基于 aria2 `tellStopped`，不落盘，aria2 清理记录后不可恢复。
 4. **多用户/权限模型**未实现：当前为单令牌、单租户。
 5. **TLS**未内置：建议通过反向代理提供 HTTPS，或在后续阶段增加证书配置。
 

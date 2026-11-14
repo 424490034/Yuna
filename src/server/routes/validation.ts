@@ -33,6 +33,19 @@ export const readOptionalString = (
 };
 
 /**
+ * 读取必填非空字符串字段
+ * @param value 原始值
+ * @param field 字段名
+ * @returns 去空后的字符串
+ */
+export const readRequiredString = (value: unknown, field: string): string => {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new HttpError(400, 'INVALID_BODY', `${field} 必须为非空字符串`);
+  }
+  return value.trim();
+};
+
+/**
  * 读取字符串数组字段
  * @param value 原始值
  * @param field 字段名

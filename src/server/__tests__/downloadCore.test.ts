@@ -8,6 +8,8 @@ import fs from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { Aria2RpcClient } from '../core/aria2RpcClient';
 import { Aria2DownloadCore } from '../core/downloadCore';
+import { createDefaultSettings } from '../core/settings';
+import type { ServerSettings, SettingsPersistence } from '../core/settings';
 import type { Aria2TaskRaw } from '../core/taskMapper';
 
 /** 原始任务 */
@@ -80,11 +82,16 @@ const createRpcServer = async () => {
         respond({ result: [rawTask] });
         return;
       }
-      if (
-        payload.method === 'aria2.tellWaiting' ||
-        payload.method === 'aria2.tellStopped'
-      ) {
+      if (payload.method === 'aria2.tellWaiting') {
         respond({ result: [] });
+        return;
+      }
+      if (payload.method === 'aria2.tellStopped') {
+        respond({ result: [rawTask] });
+        return;
+      }
+      if (payload.method === 'aria2.changeGlobalOption') {
+        respond({ result: 'OK' });
         return;
       }
       if (payload.method === 'aria2.addUri') {
@@ -159,9 +166,25 @@ const createRpcServer = async () => {
   return { server, port, calls };
 };
 
+/**
+ * 创建内存设置存储
+ * @param initial 初始设置
+ * @returns 存储与调用记录
+ */
+const createMemoryStore = (initial: ServerSettings = createDefaultSettings()) => {
+  let current: ServerSettings = initial;
+  const read = jest.fn(async () => current);
+  const write = jest.fn(async (next: ServerSettings) => {
+    current = next;
+  });
+  const store: SettingsPersistence = { read, write };
+  return { store, read, write, current: () => current };
+};
+
 describe('aria2 download core', () => {
   let root = '';
   let rpcServer: http.Server | null = null;
+  let rpc: Aria2RpcClient;
   let core: Aria2DownloadCore;
   let calls: RpcCall[] = [];
 
@@ -170,7 +193,7 @@ describe('aria2 download core', () => {
     const fake = await createRpcServer();
     rpcServer = fake.server;
     calls = fake.calls;
-    const rpc = new Aria2RpcClient({
+    rpc = new Aria2RpcClient({
       url: `http://127.0.0.1:${fake.port}/jsonrpc`,
       secret: 'secret',
       timeoutMs: 2000,
@@ -333,5 +356,173 @@ describe('aria2 download core', () => {
       statusCode: 404,
       code: 'TASK_NOT_FOUND',
     });
+  });
+
+  it('未配置存储时读取默认设置', async () => {
+    expect(await core.getSettings()).toEqual({ proxyUrl: '', trackers: [] });
+  });
+
+  it('更新设置时调用 changeGlobalOption 并在成功后持久化', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    const updated = await settingsCore.updateSettings({
+      proxyUrl: 'socks5://127.0.0.1:1080',
+      trackers: [
+        'udp://tracker.example:6969/announce',
+        'udp://tracker.example:6969/announce',
+      ],
+    });
+
+    expect(updated).toEqual({
+      proxyUrl: 'socks5://127.0.0.1:1080',
+      trackers: ['udp://tracker.example:6969/announce'],
+    });
+    const call = calls.find(
+      (item) => item.method === 'aria2.changeGlobalOption',
+    );
+    expect(call?.params).toEqual([
+      'token:secret',
+      {
+        'all-proxy': 'socks5://127.0.0.1:1080',
+        'bt-tracker': 'udp://tracker.example:6969/announce',
+      },
+    ]);
+    expect(memory.write).toHaveBeenCalledWith(updated);
+    expect(await settingsCore.getSettings()).toEqual(updated);
+  });
+
+  it('设置校验失败时返回 400 且不持久化', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    await expect(
+      settingsCore.updateSettings({ proxyUrl: 'ftp://127.0.0.1:21' }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      settingsCore.updateSettings({ trackers: ['ftp://tracker/announce'] }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(memory.write).not.toHaveBeenCalled();
+    expect(calls.some((item) => item.method === 'aria2.changeGlobalOption')).toBe(
+      false,
+    );
+  });
+
+  it('aria2 应用失败时返回 502 且不持久化', async () => {
+    const memory = createMemoryStore();
+    const offlineRpc = new Aria2RpcClient({
+      url: 'http://127.0.0.1:1/jsonrpc',
+      timeoutMs: 500,
+    });
+    const settingsCore = new Aria2DownloadCore({
+      rpc: offlineRpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    await expect(
+      settingsCore.updateSettings({ proxyUrl: 'http://127.0.0.1:7890' }),
+    ).rejects.toMatchObject({ statusCode: 502 });
+    expect(memory.write).not.toHaveBeenCalled();
+  });
+
+  it('从本地 HTTP 源同步 Tracker 并应用', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+    const trackerServer = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/plain');
+      res.end(
+        [
+          'udp://tracker.example:6969/announce',
+          'http://tracker.example/announce,udp://tracker.example:6969/announce',
+        ].join('\n'),
+      );
+    });
+    await new Promise<void>((resolve) => {
+      trackerServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const trackerPort = (trackerServer.address() as AddressInfo).port;
+
+    try {
+      const updated = await settingsCore.syncTrackers(
+        `http://127.0.0.1:${trackerPort}/trackers.txt`,
+      );
+      expect(updated.trackers).toEqual([
+        'udp://tracker.example:6969/announce',
+        'http://tracker.example/announce',
+      ]);
+      expect(memory.write).toHaveBeenCalledWith(updated);
+      const call = calls.find(
+        (item) => item.method === 'aria2.changeGlobalOption',
+      );
+      expect(call?.params[1]).toEqual({
+        'all-proxy': '',
+        'bt-tracker': [
+          'udp://tracker.example:6969/announce',
+          'http://tracker.example/announce',
+        ].join(','),
+      });
+    } finally {
+      await new Promise<void>((resolve) => trackerServer.close(() => resolve()));
+    }
+  });
+
+  it('Tracker 同步拒绝非 http(s) 地址与空列表', async () => {
+    await expect(core.syncTrackers('ftp://tracker.example/list')).rejects.toMatchObject(
+      { statusCode: 400 },
+    );
+
+    const emptyServer = http.createServer((_req, res) => {
+      res.end('   \n  ');
+    });
+    await new Promise<void>((resolve) => {
+      emptyServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const emptyPort = (emptyServer.address() as AddressInfo).port;
+    try {
+      await expect(
+        core.syncTrackers(`http://127.0.0.1:${emptyPort}/empty.txt`),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    } finally {
+      await new Promise<void>((resolve) => emptyServer.close(() => resolve()));
+    }
+  });
+
+  it('Tracker 同步网络失败返回 502', async () => {
+    await expect(
+      core.syncTrackers('http://127.0.0.1:1/trackers.txt'),
+    ).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  it('历史记录使用 tellStopped 并复用分页参数', async () => {
+    const history = await core.listHistory({
+      status: 'all',
+      offset: 2,
+      limit: 5,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].gid).toBe('0123456789abcdef');
+    const call = calls.find((item) => item.method === 'aria2.tellStopped');
+    expect(call?.params).toEqual(['token:secret', 2, 5]);
   });
 });

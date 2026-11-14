@@ -31,6 +31,7 @@ services:
       YUNA_AUTH_TOKEN: ${YUNA_AUTH_TOKEN:?请设置 YUNA_AUTH_TOKEN}
       YUNA_DOWNLOAD_DIR: /downloads
       YUNA_ALLOWED_DIRS: /downloads
+      YUNA_DATA_DIR: /config
       YUNA_ARIA2_RPC_URL: http://aria2:6800/jsonrpc
       YUNA_ARIA2_SECRET: ${ARIA2_SECRET:?请设置 ARIA2_SECRET}
       YUNA_ARIA2_TIMEOUT_MS: '5000'
@@ -41,6 +42,7 @@ services:
       - '17800:17800'
     volumes:
       - ./downloads:/downloads
+      - ./data/server:/config
     restart: unless-stopped
     healthcheck:
       test:

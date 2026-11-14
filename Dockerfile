@@ -25,15 +25,16 @@ COPY deploy/nas/aria2-entrypoint.sh /usr/local/bin/aria2-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/aria2-entrypoint.sh \
     && npm install --no-package-lock --omit=dev --no-fund --no-audit --ignore-scripts express@4.18.2 \
-    && mkdir -p /downloads
+    && mkdir -p /downloads /config
 
 ENV YUNA_SERVER_HOST=0.0.0.0
 ENV YUNA_SERVER_PORT=17800
 ENV YUNA_DOWNLOAD_DIR=/downloads
+ENV YUNA_DATA_DIR=/config
 ENV YUNA_WEB_DIR=/app/web
 
 EXPOSE 17800
-VOLUME ["/downloads"]
+VOLUME ["/downloads", "/config"]
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist-server/index.js"]

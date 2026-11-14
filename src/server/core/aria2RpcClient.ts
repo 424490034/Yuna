@@ -208,6 +208,15 @@ export class Aria2RpcClient {
   }
 
   /**
+   * 修改 aria2 全局选项
+   * @param options 全局选项
+   * @returns 操作结果
+   */
+  changeGlobalOption(options: Record<string, string>): Promise<string> {
+    return this.call<string>('aria2.changeGlobalOption', [options]);
+  }
+
+  /**
    * 获取等待任务
    * @param offset 偏移量
    * @param num 数量

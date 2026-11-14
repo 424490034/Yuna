@@ -1,0 +1,112 @@
+/**
+ * @jest-environment node
+ */
+import { HttpError } from '../core/errors';
+import {
+  createDefaultSettings,
+  mergeSettings,
+  normalizeProxyUrl,
+  normalizeTrackers,
+  parseTrackerText,
+} from '../core/settings';
+
+describe('server settings validation', () => {
+  it('默认设置为空代理与空 Tracker，且每次返回独立数组', () => {
+    const settings = createDefaultSettings();
+    expect(settings).toEqual({ proxyUrl: '', trackers: [] });
+    settings.trackers.push('udp://tracker.example:6969/announce');
+    expect(createDefaultSettings().trackers).toEqual([]);
+  });
+
+  it('接受空代理与受支持协议的代理地址', () => {
+    expect(normalizeProxyUrl('')).toBe('');
+    const proxies = [
+      'http://127.0.0.1:7890',
+      'https://proxy.example:8443',
+      'socks5://127.0.0.1:1080',
+      'socks5h://user:pass@127.0.0.1:1080',
+    ];
+    for (const proxy of proxies) {
+      expect(normalizeProxyUrl(proxy)).toBe(proxy);
+    }
+  });
+
+  it('拒绝非法代理地址', () => {
+    const proxies = [
+      'ftp://127.0.0.1:21',
+      'socks4://127.0.0.1:1080',
+      'not-a-url',
+      'http://',
+      'http://127.0.0.1:7890\n',
+    ];
+    for (const proxy of proxies) {
+      expect(() => normalizeProxyUrl(proxy)).toThrow(HttpError);
+    }
+    expect(() => normalizeProxyUrl(123)).toThrow(HttpError);
+  });
+
+  it('接受并去重受支持协议的 Tracker', () => {
+    expect(
+      normalizeTrackers([
+        'udp://tracker.example:6969/announce',
+        'http://tracker.example/announce',
+        'https://tracker.example/announce',
+        ' udp://tracker.example:6969/announce ',
+        '',
+      ]),
+    ).toEqual([
+      'udp://tracker.example:6969/announce',
+      'http://tracker.example/announce',
+      'https://tracker.example/announce',
+    ]);
+  });
+
+  it('拒绝非法 Tracker 与超量列表', () => {
+    expect(() => normalizeTrackers(['ftp://tracker.example/announce'])).toThrow(
+      HttpError,
+    );
+    expect(() => normalizeTrackers(['udp://tracker.example:6969/announce\n'])).toThrow(
+      HttpError,
+    );
+    expect(() => normalizeTrackers('not-an-array')).toThrow(HttpError);
+    const tooMany = Array.from(
+      { length: 1001 },
+      (_item, index) => `udp://tracker${index}.example:6969/announce`,
+    );
+    expect(() => normalizeTrackers(tooMany)).toThrow(HttpError);
+  });
+
+  it('按换行与逗号解析 Tracker 文本', () => {
+    const text = [
+      'udp://a.example:6969/announce',
+      'http://b.example/announce,https://c.example/announce',
+      '',
+      '  udp://d.example:6969/announce  ',
+    ].join('\r\n');
+    expect(parseTrackerText(text)).toEqual([
+      'udp://a.example:6969/announce',
+      'http://b.example/announce',
+      'https://c.example/announce',
+      'udp://d.example:6969/announce',
+    ]);
+  });
+
+  it('合并部分设置并保留未提交字段', () => {
+    const current = {
+      proxyUrl: '',
+      trackers: ['udp://tracker.example:6969/announce'],
+    };
+    expect(mergeSettings(current, { proxyUrl: 'socks5://127.0.0.1:1080' })).toEqual({
+      proxyUrl: 'socks5://127.0.0.1:1080',
+      trackers: ['udp://tracker.example:6969/announce'],
+    });
+    expect(mergeSettings(current, { trackers: [] })).toEqual({
+      proxyUrl: '',
+      trackers: [],
+    });
+    expect(() => mergeSettings(current, null as never)).toThrow(HttpError);
+    expect(() => mergeSettings(current, { proxyUrl: 'ftp://x' })).toThrow(
+      HttpError,
+    );
+  });
+});

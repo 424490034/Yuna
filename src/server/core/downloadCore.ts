@@ -4,7 +4,15 @@ import { ensureDirectory } from './directoryPolicy';
 import { normalizeFileIndexes } from './fileSelection';
 import { sanitizeOptions } from './optionPolicy';
 import { mapAria2Task } from './taskMapper';
+import { fetchTrackerList } from './trackerSync';
 import { normalizeUris } from './uriPolicy';
+import {
+  copySettings,
+  createDefaultSettings,
+  mergeSettings,
+  type ServerSettings,
+  type SettingsPersistence,
+} from './settings';
 import type {
   AddTaskInput,
   DirectoryPolicy,
@@ -25,6 +33,8 @@ export interface Aria2DownloadCoreOptions {
   allowedSchemes: string[];
   /** 单次最多任务数 */
   maxTasksPerAdd: number;
+  /** 设置持久化，未提供时仅保存在内存 */
+  settingsStore?: SettingsPersistence;
 }
 
 /**
@@ -94,12 +104,17 @@ export class Aria2DownloadCore implements DownloadCore {
   private readonly allowedSchemes: string[];
   /** 单次最多任务数 */
   private readonly maxTasksPerAdd: number;
+  /** 设置持久化 */
+  private readonly settingsStore?: SettingsPersistence;
+  /** 设置缓存 */
+  private cachedSettings: ServerSettings | null = null;
 
   constructor(options: Aria2DownloadCoreOptions) {
     this.rpc = options.rpc;
     this.policy = options.policy;
     this.allowedSchemes = options.allowedSchemes;
     this.maxTasksPerAdd = options.maxTasksPerAdd;
+    this.settingsStore = options.settingsStore;
   }
 
   /**
@@ -372,6 +387,77 @@ export class Aria2DownloadCore implements DownloadCore {
         version: '',
         error: error instanceof Error ? error.message : 'aria2 不可达',
       };
+    }
+  }
+
+  /**
+   * 查询设置
+   * @returns 当前代理与 Tracker 设置
+   */
+  async getSettings(): Promise<ServerSettings> {
+    if (!this.cachedSettings) {
+      this.cachedSettings = this.settingsStore
+        ? await this.settingsStore.read()
+        : createDefaultSettings();
+    }
+    return copySettings(this.cachedSettings);
+  }
+
+  /**
+   * 更新设置：先应用 aria2 全局选项，成功后再持久化
+   * @param input 待更新字段
+   * @returns 更新后的设置
+   */
+  async updateSettings(
+    input: Partial<ServerSettings>,
+  ): Promise<ServerSettings> {
+    const current = await this.getSettings();
+    const next = mergeSettings(current, input);
+
+    try {
+      await this.rpc.changeGlobalOption({
+        'all-proxy': next.proxyUrl,
+        'bt-tracker': next.trackers.join(','),
+      });
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_SETTINGS_FAILED', '应用下载设置失败');
+    }
+
+    this.cachedSettings = copySettings(next);
+    if (this.settingsStore) {
+      try {
+        await this.settingsStore.write(next);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : '写入设置文件失败';
+        throw new HttpError(500, 'SETTINGS_PERSIST_FAILED', message);
+      }
+    }
+
+    return copySettings(next);
+  }
+
+  /**
+   * 从远程地址同步 Tracker 并应用
+   * @param url Tracker 源地址
+   * @returns 更新后的设置
+   */
+  async syncTrackers(url: string): Promise<ServerSettings> {
+    const trackers = await fetchTrackerList(url);
+    return this.updateSettings({ trackers });
+  }
+
+  /**
+   * 查询已停止任务历史
+   * @param query 分页参数
+   * @returns 历史任务列表
+   */
+  async listHistory(query: TaskQuery): Promise<TaskDto[]> {
+    try {
+      const stopped = await this.rpc.tellStopped(query.offset, query.limit);
+      return stopped.map(mapAria2Task);
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
     }
   }
 }

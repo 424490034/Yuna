@@ -3,6 +3,8 @@
  * 该层不依赖 Electron，便于在 Docker/NAS/纯 Node 环境中复用
  */
 
+import type { ServerSettings } from './settings';
+
 /** 任务查询状态 */
 export type TaskQueryStatus = 'all' | 'active' | 'waiting' | 'stopped';
 
@@ -142,6 +144,14 @@ export interface DownloadCore {
   getStats(): Promise<GlobalStats>;
   /** 查询引擎信息 */
   engineInfo(): Promise<EngineInfo>;
+  /** 查询代理与 Tracker 设置 */
+  getSettings(): Promise<ServerSettings>;
+  /** 更新代理与 Tracker 设置 */
+  updateSettings(input: Partial<ServerSettings>): Promise<ServerSettings>;
+  /** 从远程地址同步 Tracker 列表 */
+  syncTrackers(url: string): Promise<ServerSettings>;
+  /** 查询已停止任务历史 */
+  listHistory(query: TaskQuery): Promise<TaskDto[]>;
 }
 
 /** 目录策略 */
@@ -178,6 +188,10 @@ export interface ServerConfig {
   maxTasksPerAdd: number;
   /** 单次查询最大条数 */
   maxTaskQuery: number;
+  /** 数据目录 */
+  dataDir: string;
+  /** 设置文件路径 */
+  settingsFile: string;
   /** Web UI 静态目录 */
   webDir: string;
 }

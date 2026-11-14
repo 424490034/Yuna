@@ -5,6 +5,7 @@ import { Aria2DownloadCore } from './core/downloadCore';
 import { Aria2RpcClient } from './core/aria2RpcClient';
 import { ensureDirectoryExists } from './core/directoryPolicy';
 import { logError, logInfo } from './logger';
+import { createSettingsStore } from './settings/settingsStore';
 
 /**
  * 启动 Headless Server
@@ -18,6 +19,7 @@ const main = async (): Promise<void> => {
     secret: config.aria2Secret,
     timeoutMs: config.aria2TimeoutMs,
   });
+  const settingsStore = createSettingsStore(config.settingsFile);
   const core = new Aria2DownloadCore({
     rpc,
     policy: {
@@ -26,7 +28,19 @@ const main = async (): Promise<void> => {
     },
     allowedSchemes: config.allowedSchemes,
     maxTasksPerAdd: config.maxTasksPerAdd,
+    settingsStore,
   });
+
+  if (await settingsStore.exists()) {
+    try {
+      const saved = await settingsStore.read();
+      await core.updateSettings(saved);
+      logInfo(`settings applied: ${config.settingsFile}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logError(`应用已保存设置失败：${message}`);
+    }
+  }
 
   const app = createApp({ config, core });
   const server = createServer(app);

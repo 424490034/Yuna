@@ -22,6 +22,32 @@ describe('server config', () => {
     expect(config.downloadDir).toBe(path.resolve(cwd, 'downloads'));
     expect(config.allowedDirs).toEqual([config.downloadDir]);
     expect(config.aria2RpcUrl).toBe('http://127.0.0.1:6800/jsonrpc');
+    expect(config.dataDir).toBe(path.resolve(cwd, 'data'));
+    expect(config.settingsFile).toBe(
+      path.resolve(cwd, 'data', 'server-settings.json'),
+    );
+  });
+
+  it('支持数据目录与设置文件环境变量', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_DATA_DIR: 'var/data',
+        YUNA_SETTINGS_FILE: 'config/custom-settings.json',
+      },
+      cwd,
+    });
+    expect(config.dataDir).toBe(path.resolve(cwd, 'var/data'));
+    expect(config.settingsFile).toBe(
+      path.resolve(cwd, 'config/custom-settings.json'),
+    );
+
+    const derived = loadServerConfig({
+      env: { YUNA_DATA_DIR: 'var/data' },
+      cwd,
+    });
+    expect(derived.settingsFile).toBe(
+      path.resolve(cwd, 'var/data', 'server-settings.json'),
+    );
   });
 
   it('非本机绑定缺少令牌时拒绝启动', () => {

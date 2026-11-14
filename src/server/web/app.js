@@ -15,6 +15,14 @@
     tokenForm: document.getElementById('token-form'),
     tokenInput: document.getElementById('token'),
     tokenSubmit: document.getElementById('token-submit'),
+    settingsForm: document.getElementById('settings-form'),
+    proxyUrl: document.getElementById('proxy-url'),
+    trackerSource: document.getElementById('tracker-source'),
+    trackers: document.getElementById('trackers'),
+    saveSettings: document.getElementById('save-settings'),
+    syncTrackers: document.getElementById('sync-trackers'),
+    settingsStatus: document.getElementById('settings-status'),
+    settingsError: document.getElementById('settings-error'),
     addForm: document.getElementById('add-form'),
     addSubmit: document.getElementById('add-submit'),
     uris: document.getElementById('uris'),
@@ -65,6 +73,26 @@
 
   function clearError() {
     ui.clearError(elements.error);
+  }
+
+  function showSettingsError(message) {
+    elements.settingsError.textContent = message;
+    elements.settingsError.hidden = false;
+  }
+
+  function clearSettingsError() {
+    elements.settingsError.textContent = '';
+    elements.settingsError.hidden = true;
+  }
+
+  function showSettingsStatus(message) {
+    elements.settingsStatus.textContent = message;
+    elements.settingsStatus.hidden = false;
+  }
+
+  function clearSettingsStatus() {
+    elements.settingsStatus.textContent = '';
+    elements.settingsStatus.hidden = true;
   }
 
   async function api(path, options) {
@@ -129,6 +157,79 @@
       if (error.status === 401) {
         setStatus('warn', '需要访问令牌');
       }
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      var payload = await api('/api/settings');
+      var settings = payload && payload.settings ? payload.settings : {};
+      elements.proxyUrl.value = settings.proxyUrl || '';
+      elements.trackers.value = Array.isArray(settings.trackers)
+        ? settings.trackers.join('\n')
+        : '';
+      clearSettingsError();
+    } catch (error) {
+      if (error.status === 401) {
+        setStatus('warn', '需要访问令牌');
+      }
+    }
+  }
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    clearSettingsError();
+    clearSettingsStatus();
+    var trackers = elements.trackers.value
+      .split('\n')
+      .map(function (line) {
+        return line.trim();
+      })
+      .filter(function (line) {
+        return line.length > 0;
+      });
+    elements.saveSettings.disabled = true;
+    elements.saveSettings.textContent = '应用中';
+    try {
+      await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          proxyUrl: elements.proxyUrl.value.trim(),
+          trackers: trackers,
+        }),
+      });
+      await loadSettings();
+      showSettingsStatus('网络设置已应用');
+    } catch (error) {
+      showSettingsError(error.message || '应用网络设置失败');
+    } finally {
+      elements.saveSettings.disabled = false;
+      elements.saveSettings.textContent = '保存并应用';
+    }
+  }
+
+  async function syncTrackers() {
+    clearSettingsError();
+    clearSettingsStatus();
+    var url = elements.trackerSource.value.trim();
+    if (!url) {
+      showSettingsError('请填写 Tracker 订阅地址');
+      return;
+    }
+    elements.syncTrackers.disabled = true;
+    elements.syncTrackers.textContent = '同步中';
+    try {
+      await api('/api/trackers/sync', {
+        method: 'POST',
+        body: JSON.stringify({ url: url }),
+      });
+      await loadSettings();
+      showSettingsStatus('Tracker 已同步并应用');
+    } catch (error) {
+      showSettingsError(error.message || '同步 Tracker 失败');
+    } finally {
+      elements.syncTrackers.disabled = false;
+      elements.syncTrackers.textContent = '从订阅同步';
     }
   }
 
@@ -214,7 +315,7 @@
 
   async function refreshAll() {
     await loadHealth();
-    await Promise.all([loadConfig(), loadTasks(), loadStats()]);
+    await Promise.all([loadConfig(), loadSettings(), loadTasks(), loadStats()]);
   }
 
   function schedulePoll() {
@@ -242,6 +343,14 @@
       elements.tokenSubmit.disabled = false;
       elements.tokenSubmit.textContent = '保存并连接';
     }
+  });
+
+  elements.settingsForm.addEventListener('submit', function (event) {
+    saveSettings(event);
+  });
+
+  elements.syncTrackers.addEventListener('click', function () {
+    syncTrackers();
   });
 
   elements.addForm.addEventListener('submit', async function (event) {

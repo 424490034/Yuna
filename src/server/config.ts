@@ -16,6 +16,10 @@ const DEFAULT_MAX_TASKS_PER_ADD = 50;
 const DEFAULT_MAX_TASK_QUERY = 200;
 /** 默认可下载协议 */
 const DEFAULT_SCHEMES = ['http', 'https', 'ftp', 'magnet'];
+/** 默认数据目录 */
+const DEFAULT_DATA_DIR = 'data';
+/** 默认设置文件名 */
+const DEFAULT_SETTINGS_FILE = 'server-settings.json';
 
 /** 配置加载选项 */
 export interface LoadConfigOptions {
@@ -169,6 +173,14 @@ export const loadServerConfig = (
   const schemes = parseList(env.YUNA_ALLOW_URL_SCHEMES).map((scheme) =>
     scheme.toLowerCase(),
   );
+  const dataDir = path.resolve(
+    cwd,
+    (env.YUNA_DATA_DIR || DEFAULT_DATA_DIR).trim() || DEFAULT_DATA_DIR,
+  );
+  const settingsFileRaw = (env.YUNA_SETTINGS_FILE || '').trim();
+  const settingsFile = settingsFileRaw
+    ? path.resolve(cwd, settingsFileRaw)
+    : path.join(dataDir, DEFAULT_SETTINGS_FILE);
 
   return {
     host,
@@ -196,6 +208,8 @@ export const loadServerConfig = (
       DEFAULT_MAX_TASK_QUERY,
       'YUNA_MAX_TASK_QUERY',
     ),
+    dataDir,
+    settingsFile,
     webDir: resolveWebDir(env, cwd),
   };
 };

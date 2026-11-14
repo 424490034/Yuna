@@ -3,6 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../../app';
+import {
+  createDefaultSettings,
+  mergeSettings,
+  type ServerSettings,
+} from '../../core/settings';
 import type {
   AddTaskInput,
   DownloadCore,
@@ -136,6 +141,21 @@ export const createFakeCore = () => {
     version: '1.37.0',
     error: '',
   }));
+  let settingsState: ServerSettings = createDefaultSettings();
+  const getSettings = jest.fn(async () => settingsState);
+  const updateSettings = jest.fn(
+    async (input: Partial<ServerSettings>) => {
+      settingsState = mergeSettings(settingsState, input);
+      return settingsState;
+    },
+  );
+  const syncTrackers = jest.fn(async (_url: string) => {
+    settingsState = mergeSettings(settingsState, {
+      trackers: ['udp://tracker.example:6969/announce'],
+    });
+    return settingsState;
+  });
+  const listHistory = jest.fn(async (_query: TaskQuery) => [task]);
   const core: DownloadCore = {
     listTasks,
     addTasks,
@@ -150,6 +170,10 @@ export const createFakeCore = () => {
     clearStopped,
     getStats,
     engineInfo,
+    getSettings,
+    updateSettings,
+    syncTrackers,
+    listHistory,
   };
   return {
     core,
@@ -166,6 +190,10 @@ export const createFakeCore = () => {
     clearStopped,
     getStats,
     engineInfo,
+    getSettings,
+    updateSettings,
+    syncTrackers,
+    listHistory,
   };
 };
 
@@ -189,6 +217,8 @@ export const startHarness = async (overrides: Partial<ServerConfig> = {}) => {
     allowedSchemes: ['http', 'https', 'magnet'],
     maxTasksPerAdd: 10,
     maxTaskQuery: 50,
+    dataDir: path.join(os.tmpdir(), 'yuna-data'),
+    settingsFile: path.join(os.tmpdir(), 'yuna-data', 'server-settings.json'),
     webDir: path.join(os.tmpdir(), 'yuna-no-web'),
     ...overrides,
   };

@@ -45,6 +45,41 @@
 
       <section class="panel">
         <div class="panel__head">
+          <h2>网络设置</h2>
+          <span class="hint">代理与 BT Tracker 会应用到 aria2 全局选项</span>
+        </div>
+        <form id="settings-form" class="form">
+          <div class="form__row">
+            <div class="field">
+              <label for="proxy-url">代理地址</label>
+              <input id="proxy-url" type="text" placeholder="http://127.0.0.1:7890" />
+            </div>
+            <div class="field">
+              <label for="tracker-source">Tracker 订阅地址</label>
+              <input
+                id="tracker-source"
+                type="text"
+                placeholder="https://example.com/trackers.txt"
+              />
+            </div>
+          </div>
+          <div class="field">
+            <label for="trackers">BT Tracker（每行一个）</label>
+            <textarea id="trackers" rows="4" spellcheck="false"></textarea>
+          </div>
+          <div class="actions">
+            <button id="save-settings" type="submit">保存并应用</button>
+            <button id="sync-trackers" class="button--ghost" type="button">
+              从订阅同步
+            </button>
+          </div>
+        </form>
+        <div id="settings-status" class="hint" hidden></div>
+        <div id="settings-error" class="alert" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
           <h2>访问令牌</h2>
           <span class="hint">本机回环访问可留空</span>
         </div>
