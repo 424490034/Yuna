@@ -130,6 +130,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
   // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
   { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
+  // info 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply 规则）
+  { id: 'agent.subagentExcludeAgentsMd', type: 'boolean', default: true, description: '子代理排除 AGENTS.md' },
   // info xd:// 传输
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },

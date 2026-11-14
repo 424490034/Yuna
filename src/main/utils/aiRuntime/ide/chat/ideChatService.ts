@@ -1233,6 +1233,8 @@ import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
 } from './skillManualOnlyCore';
+// info 子代理上下文规则过滤：按 basename 排除 AGENTS.md（默认），保留 RULES/alwaysApply
+import { filterSubagentContextRules } from './subagentContextRuleCore';
 import {
   buildSubagentsToolCatalog,
   matchSubagentByType,
@@ -4929,6 +4931,14 @@ export function readSubagentCompletionProbeEnabled(): boolean {
  */
 export function readSubagentPerCallModelEnabled(): boolean {
   return readAgentSettingsSnapshot().subagentPerCallModel === true;
+}
+
+/**
+ * 读取子代理排除 AGENTS.md 开关（agent.subagentExcludeAgentsMd）。
+ * 语义：未设置时默认排除；显式 false 时保留 AGENTS.md 继承。
+ */
+export function readSubagentExcludeAgentsMdEnabled(): boolean {
+  return readAgentSettingsSnapshot().subagentExcludeAgentsMd !== false;
 }
 
 /**
@@ -12387,9 +12397,11 @@ export async function buildIdeToolSet(
               ]);
               // info 能力源整源启停同样约束子代理规则继承
               const subSourceOverrides = readCapabilitySourceOverridesFromSettings();
-              const subRules = filterByCapabilitySource(
-                loadedSubRules,
-                subSourceOverrides,
+              // info 子代理默认不继承 AGENTS.md（按 basename 排除），RULES/alwaysApply 规则照常继承；
+              // info 设置项 agent.subagentExcludeAgentsMd=false 时恢复完整继承
+              const subRules = filterSubagentContextRules(
+                filterByCapabilitySource(loadedSubRules, subSourceOverrides),
+                readSubagentExcludeAgentsMdEnabled(),
               );
               const subConfiguredRules = filterByCapabilitySource(
                 loadedSubConfiguredRules.map((rule) => ({
@@ -16046,6 +16058,25 @@ async function buildIdeSystemPrompt(
           '当前处于计划模式：你只能使用只读工具（read/glob/grep/' +
           'list_mcp_resources/read_mcp_resource/web__search/web__fetch）。\n' +
           '严禁创建或修改任何文件（write/edit 不可用），也不要声称你已修改了文件。\n' +
+          '计划即执行规格：计划不是设计文档，而是可被不了解对话的工程师从零执行的规格。' +
+          '决策完整优先于篇幅简洁，执行者不应在阅读计划时再做任何设计决策；' +
+          '出现「视情况/酌情/按需选择」即视为计划未完成。\n' +
+          '事实必须落地：位置、行为、签名、配置等可发现事实必须先用只读工具实际读取，' +
+          '禁止凭记忆或猜测断言；无法确认的内容显式标注「未核实，执行前先确认」。\n' +
+          '计划内容（plan_submit_draft 字段口径）：\n' +
+          '- title/goal：只描述本次请求要达成的结果，不夹带请求之外的重构；\n' +
+          '- implementationSteps：按行为分组的有序步骤，每步写清动词 + 精确目标 + 新行为、' +
+          '要复用的既有函数/工具与路径、新增符号的签名或承载值；改名/改签名/删除列全调用点；' +
+          '新路径说明空值/缺失/冲突/异常处理或为何无需处理；\n' +
+          '- filesToChange：只列承载改动的真实文件（工作区相对路径），行号仅提示，执行前重读；\n' +
+          '- todos：与步骤对应的最小完成单元，初始 pending；\n' +
+          '- risksAndEdgeCases：只写会影响执行选择的真实边界，不写泛泛风险矩阵；\n' +
+          '- openQuestions：确有用户偏好无法自行决定时才留，并给出推荐默认。\n' +
+          '验证与兜底：验证必须端到端可观测（具体输入 → 预期输出或明确手动检查路径）；' +
+          '仅编译/类型检查/现有测试通过不构成新行为验证；关键假设预先给出回落方案' +
+          '（若实际为 X，则改为 Y），避免执行者中途卡住。\n' +
+          '禁止项：不写非目标、备选方案、风险/缓解矩阵、后续工作等决策无关章节；' +
+          '不写 changelog、文档同步、格式化/lint 等收尾清理；禁止引用规划对话。\n' +
           '工作流程：\n' +
           '1. 先用只读工具探索代码，理解现状；\n' +
           '2. 有关键设计决策不确定时，用 ask_plan_question 向用户提问（每个决策只问一次，' +
@@ -16054,12 +16085,8 @@ async function buildIdeSystemPrompt(
           '4. 典型 2-4 轮澄清后，调用 plan_submit_draft 提交结构化计划草稿（恰好一次），' +
           '不要同时用 markdown 输出计划全文；\n' +
           '5. 提交后询问「要调整哪些部分？还是可以开始执行了？」，按反馈迭代，本轮结束。\n' +
-          '计划准则：\n' +
-          '- 只引用经工具确认或用户明确给出的真实文件路径；不确定时写「需要确认具体文件位置」，禁止编造文件名；\n' +
-          '- 优先小步增量方案，避免一步到位的大改；\n' +
-          '- 标注步骤间依赖（如「步骤 3 依赖步骤 1」）；\n' +
-          '- 计划保持简洁但可执行；\n' +
-          '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
+          '计划准则：只引用经工具确认或用户明确给出的真实文件路径；不确定时写「需要确认具体文件位置」，' +
+          '禁止编造文件名；不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
       ),
     );
     // info 设备面可用性按 xdev 开关分支：开启时引导设备发现面；关闸回退时保持顶层直调，

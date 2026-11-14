@@ -320,6 +320,8 @@ export type AgentCustomization = {
 	subagentCompletionProbe?: boolean;
 	/** 子代理按调用模型（开启后 TaskCreate 才声明 model 字段；默认关闭） */
 	subagentPerCallModel?: boolean;
+	/** 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply；显式 false 恢复继承） */
+	subagentExcludeAgentsMd?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
 	/** provider 并发上限（同一 provider 在途请求数；0=不限，未设置=不限，环境变量优先） */
@@ -400,6 +402,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	subagentCompletionProbe: true,
 	// info 子代理按调用模型默认关闭（开启后 TaskCreate 才对外声明 model 字段）
 	subagentPerCallModel: false,
+	// info 子代理默认排除 AGENTS.md（保留 RULES/alwaysApply）
+	subagentExcludeAgentsMd: true,
 	// info workpool 并发上限默认 4
 	workpoolMaxConcurrency: 4,
 	// info provider 并发上限默认 4（0=不限；环境变量优先）

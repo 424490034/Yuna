@@ -4156,6 +4156,8 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.subagentCompletionProbeDesc': '周期性让运行中的子任务自评完成度（0–100%），在子任务面板展示进度；额外产生少量探测调用。',
   'agentSettings.subagentPerCallModelTitle': '子代理按调用模型',
   'agentSettings.subagentPerCallModelDesc': '开启后 TaskCreate 才会对外声明 model 字段，允许为单次子任务指定已配置的模型；未指定、空串或空白仍走代理常规模型路由，未知或不可用的模型在派发前拒绝。',
+  'agentSettings.subagentExcludeAgentsMdTitle': '子代理排除 AGENTS.md',
+  'agentSettings.subagentExcludeAgentsMdDesc': '默认开启：子代理不再继承任意层级的 AGENTS.md，避免项目主规范默认约束子任务；RULES 目录规则与 alwaysApply 规则照常继承。关闭后恢复完整继承。',
   'agentSettings.workpoolConcurrencyLabel': '工作池并发上限',
   'agentSettings.workpoolConcurrencyDesc': 'keep-alive 子代理工作池的 worker 并发数（超出排队的独立工作项）；默认 4。',
   'agentSettings.providerConcurrencyLabel': 'provider 并发上限',

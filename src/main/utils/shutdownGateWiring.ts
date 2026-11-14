@@ -4,16 +4,23 @@
  * 口径：
  * - 未启用钩子或无已注册工作区时不询问，直接进入排水；
  * - 退出前钩子沿用工作区钩子的启用与审批门，异常不阻断退出；
+ * - 钩子否决时弹出交互确认：取消退出（默认）或仍然退出；二次退出/总超时视为跳过钩子；
  * - 排水阶段按 轮次 → 子代理 → 隔离任务 → 终端 串行执行；
  * - 全部阶段使用同一个总超时，超时由主进程强制退出。
  */
 
+import { BrowserWindow, dialog } from 'electron';
 import log from 'electron-log';
 import {
   SHUTDOWN_GATE_DEFAULT_TIMEOUT_MS,
   ShutdownGate,
   type ShutdownDrainStage,
 } from './shutdownGateCore';
+import {
+  buildPreShutdownVetoDialog,
+  resolvePreShutdownVetoDecision,
+  type PreShutdownVetoInfo,
+} from './preShutdownVetoCore';
 
 /** 退出排水总超时（毫秒） */
 export const SHUTDOWN_TOTAL_TIMEOUT_MS = SHUTDOWN_GATE_DEFAULT_TIMEOUT_MS;
@@ -42,7 +49,60 @@ async function collectWorkspaceRoots(): Promise<string[]> {
 }
 
 /**
- * 询问退出前钩子：任一工作区钩子显式拒绝即取消本次退出
+ * 弹出退出前钩子否决确认框，由用户选择取消退出或仍然退出
+ *
+ * @param params 否决信息与中止信号（二次退出或总超时触发）
+ * @returns true=仍然退出；false=取消退出
+ */
+async function confirmPreShutdownVeto(params: {
+  info: PreShutdownVetoInfo;
+  signal: AbortSignal;
+}): Promise<boolean> {
+  // info 询问已被中止（二次退出/总超时）：直接放行退出，跳过剩余钩子
+  if (params.signal.aborted) {
+    return true;
+  }
+  const win =
+    BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  if (!win || win.isDestroyed()) {
+    // info 无可交互窗口时保持取消语义，由调用方按「无窗口」策略收口
+    return false;
+  }
+  const spec = buildPreShutdownVetoDialog(params.info);
+  let onAbort: (() => void) | null = null;
+  const abortPromise = new Promise<'aborted'>((resolve) => {
+    onAbort = (): void => resolve('aborted');
+    params.signal.addEventListener('abort', onAbort, { once: true });
+  });
+  const dialogPromise = dialog.showMessageBox(win, {
+    type: 'warning',
+    title: spec.title,
+    message: spec.message,
+    detail: spec.detail,
+    buttons: spec.buttons,
+    defaultId: spec.defaultId,
+    cancelId: spec.cancelId,
+    noLink: true,
+  });
+  const outcome = await Promise.race([
+    dialogPromise.then((result) => ({
+      kind: 'response' as const,
+      response: result.response,
+    })),
+    abortPromise.then(() => ({ kind: 'aborted' as const })),
+  ]);
+  if (onAbort) {
+    params.signal.removeEventListener('abort', onAbort);
+  }
+  if (outcome.kind === 'aborted') {
+    return true;
+  }
+  // info 仅明确点击「仍然退出」才放行，其余响应一律按取消处理
+  return resolvePreShutdownVetoDecision(outcome.response) === 'force';
+}
+
+/**
+ * 询问退出前钩子：任一工作区钩子显式拒绝即等待用户交互裁决
  *
  * @param signal 中止信号（二次退出或总超时触发）
  * @returns 是否允许退出
@@ -94,11 +154,16 @@ async function askPreShutdownHooks(signal: AbortSignal): Promise<boolean> {
       }
       if (!result.allowed && !signal.aborted) {
         log.info(
-          `[shutdown] 退出前钩子取消退出: ${result.blockedBy ?? 'unknown'} ${
+          `[shutdown] 退出前钩子请求取消退出: ${result.blockedBy ?? 'unknown'} ${
             result.reason ?? ''
           }`.trim(),
         );
-        return false;
+        // info 交互裁决：用户可确认仍然退出，阻断不再静默取消
+        const info: PreShutdownVetoInfo = {
+          ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
+          ...(result.reason ? { reason: result.reason } : {}),
+        };
+        return confirmPreShutdownVeto({ info, signal });
       }
     }
     return true;
