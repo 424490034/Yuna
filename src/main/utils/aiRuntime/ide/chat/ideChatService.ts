@@ -586,6 +586,10 @@ import {
 import { arbitrateCompactionLine } from './nativeCompaction/nativeCompactionArbitration';
 import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapability';
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
+import {
+  resolveEffectiveCompactionTarget,
+  type EffectiveCompactionTarget,
+} from './nativeCompaction/remoteCompactionOverrideCore';
 import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
 import {
   validateRemoteCompactionRequest,
@@ -2918,6 +2922,8 @@ const nativeCompactionReuseCache = createCompactionPreserveStore<{
   summary: string;
   signature?: string;
   usage?: { inputTokens?: number; outputTokens?: number };
+  provider?: string;
+  apiProtocol?: string;
 }>();
 
 /** 稳定前缀轮次复用（线程+模型作用域：指纹一致复用冻结前缀与压缩前缀产物） */
@@ -2937,6 +2943,12 @@ type NativeCompactionOutcome =
       reused: boolean;
       signature?: string;
       usage?: { inputTokens?: number; outputTokens?: number };
+      /** 压缩产物归属 provider（跨 provider 回放判定维度） */
+      provider?: string;
+      /** 压缩产物适配器协议（provider 绑定载荷判定维度） */
+      apiProtocol?: string;
+      /** 压缩产物模型 id（模型切换后禁止回放） */
+      modelId?: string;
     }
   | { ok: false; reason: string }
   | null;
@@ -2958,6 +2970,7 @@ function finalizeNativeCompactionResult(
     status?: number;
   },
   cacheKey: string,
+  origin?: { provider?: string; apiProtocol?: string; modelId?: string },
 ): NativeCompactionOutcome {
   const decision = arbitrateCompactionLine({
     nativeSupported: true,
@@ -2994,6 +3007,9 @@ function finalizeNativeCompactionResult(
     summary: result.summary,
     signature: result.signature,
     ...(result.usage ? { usage: result.usage } : {}),
+    ...(origin?.provider ? { provider: origin.provider } : {}),
+    ...(origin?.apiProtocol ? { apiProtocol: origin.apiProtocol } : {}),
+    ...(origin?.modelId ? { modelId: origin.modelId } : {}),
   };
   nativeCompactionReuseCache.set(cacheKey, payload);
   return { ok: true, ...payload, reused: false };
@@ -3059,16 +3075,44 @@ async function tryNativeCompaction(input: {
     return null;
   }
   const vendorId = input.config.vendorId ?? '';
+  // info 压缩专用覆盖：默认关闭时完全沿用主模型；显式启用后压缩模型/协议独立生效
+  const compactionTarget: EffectiveCompactionTarget = resolveEffectiveCompactionTarget({
+    main: {
+      vendorId,
+      apiProtocol: input.config.apiProtocol ?? '',
+      modelId: input.config.modelId,
+      ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
+    },
+    ...(input.config.remoteCompaction ? { override: input.config.remoteCompaction } : {}),
+  });
+  if (compactionTarget.overridden) {
+    aiLogger.info(
+      `[ide-agent] 压缩专用配置生效: model=${compactionTarget.modelId}, api=${compactionTarget.apiProtocol}` +
+        `${compactionTarget.reason ? `, reason=${compactionTarget.reason}` : ''}`,
+    );
+  }
+  // info 协议被覆盖但端点缺失：不得把压缩请求发往主模型的默认站点，直接回退本地摘要
+  if (compactionTarget.apiOverridden && !input.config.baseUrl?.trim()) {
+    aiLogger.warn('[ide-agent] 压缩专用协议已启用但缺少端点地址，跳过原生压缩');
+    return null;
+  }
   const support = judgeNativeCompaction({
     vendorId,
-    apiProtocol: input.config.apiProtocol ?? '',
-    modelId: input.config.modelId,
+    apiProtocol: compactionTarget.apiProtocol,
+    modelId: compactionTarget.modelId,
     ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
     nativeCompactionEnabled: true,
+    // info 显式压缩配置等价于声明压缩端点：允许非官方端点走该协议对应的原生线路
+    ...(compactionTarget.overridden ? { remoteCompactionEnabled: true } : {}),
   });
   if (!support.supported || support.line === 'none') {
     return null;
   }
+  const compactionOrigin = {
+    provider: vendorId,
+    apiProtocol: compactionTarget.apiProtocol,
+    modelId: compactionTarget.modelId,
+  };
   const baseUrl = resolveNativeCompactionBaseUrl({
     vendorId,
     ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
@@ -3094,6 +3138,9 @@ async function tryNativeCompaction(input: {
   const cacheKey = createHash('sha256')
     .update(
       JSON.stringify({
+        // info 压缩产物与压缩模型/适配器强绑定：跨模型或跨协议不复用签名
+        model: compactionTarget.modelId,
+        api: compactionTarget.apiProtocol,
         system: prefix.system ?? '',
         tools: prefix.tools,
         history: prefix.history,
@@ -3107,7 +3154,7 @@ async function tryNativeCompaction(input: {
   // info 复用门禁（前缀指纹 + 压缩模型 + 工具集修订）
   const reuseGuard: CompactionReuseGuard = {
     cacheKey,
-    modelId: input.config.modelId,
+    modelId: compactionTarget.modelId,
     toolsRevision,
   };
   const reuseHooks = input.reuse;
@@ -3140,7 +3187,7 @@ async function tryNativeCompaction(input: {
     reuseHooks?.emit?.({
       abort: {
         cacheKey,
-        modelId: input.config.modelId,
+        modelId: compactionTarget.modelId,
         toolsRevision,
         at: Date.now(),
       },
@@ -3171,7 +3218,7 @@ async function tryNativeCompaction(input: {
   // info 发送前契约守卫：线路/模型/待压缩项必须齐备，缺失直接回退本地摘要
   const requestLine = support.line === 'responses' ? 'responses' : 'anthropic-messages';
   const requestContract = validateRemoteCompactionRequest({
-    envelope: { line: requestLine, model: input.config.modelId, itemCount: prefix.history.length },
+    envelope: { line: requestLine, model: compactionTarget.modelId, itemCount: prefix.history.length },
     line: requestLine,
   });
   if (!requestContract.ok) {
@@ -3191,7 +3238,7 @@ async function tryNativeCompaction(input: {
       {
         baseUrl,
         apiKey: input.config.apiKey,
-        model: input.config.modelId,
+        model: compactionTarget.modelId,
         input: responsesInput,
         ...(prefix.system || nativeInstructions
           ? {
@@ -3216,13 +3263,13 @@ async function tryNativeCompaction(input: {
       throw new CompactionAbortError();
     }
     return emitPreserveOnNativeSuccess(
-      { outcome: finalizeNativeCompactionResult(result, cacheKey), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
+      { outcome: finalizeNativeCompactionResult(result, cacheKey, compactionOrigin), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
     );
   }
   const request = buildAnthropicCompactionRequest({
     baseUrl,
     apiKey: input.config.apiKey,
-    model: input.config.modelId,
+    model: compactionTarget.modelId,
     ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
     ...(input.headers ? { headers: input.headers } : {}),
     ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
@@ -3260,7 +3307,7 @@ async function tryNativeCompaction(input: {
       const retryRequest = buildAnthropicCompactionRequest({
         baseUrl,
         apiKey: input.config.apiKey,
-        model: input.config.modelId,
+        model: compactionTarget.modelId,
         ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
         ...(input.headers ? { headers: input.headers } : {}),
         ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
@@ -3291,7 +3338,7 @@ async function tryNativeCompaction(input: {
     throw err;
   }
   return emitPreserveOnNativeSuccess(
-    { outcome: finalizeNativeCompactionResult(result, cacheKey), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
+    { outcome: finalizeNativeCompactionResult(result, cacheKey, compactionOrigin), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
   );
 }
 
@@ -3492,6 +3539,12 @@ export async function compactHistoryForModelSend(
   snapcompactPreserveData?: Record<string, unknown>;
   /** 原生压缩签名块 */
   signature?: string;
+  /** 原生压缩产物归属 provider（跨 provider 回放判定维度） */
+  compactionProvider?: string;
+  /** 原生压缩产物适配器协议（provider 绑定载荷判定维度） */
+  compactionApiProtocol?: string;
+  /** 原生压缩产物模型 id（落库回放门禁与卡面档案用） */
+  compactionModelId?: string;
   /** provider 报告用量 */
   usage?: { inputTokens?: number; outputTokens?: number };
   lastSummary?: string;
@@ -3782,6 +3835,9 @@ export async function compactHistoryForModelSend(
       line: 'native',
       method: 'remote',
       ...(nativeOutcome.signature ? { signature: nativeOutcome.signature } : {}),
+      ...(nativeOutcome.provider ? { compactionProvider: nativeOutcome.provider } : {}),
+      ...(nativeOutcome.apiProtocol ? { compactionApiProtocol: nativeOutcome.apiProtocol } : {}),
+      ...(nativeOutcome.modelId ? { compactionModelId: nativeOutcome.modelId } : {}),
       ...(nativeOutcome.usage ? { usage: nativeOutcome.usage } : {}),
     };
   }
@@ -16283,12 +16339,15 @@ export interface IdeChatHistoryItem {
     cacheReadTokens: number;
     cacheWriteTokens: number;
   };
-  /** 原生压缩摘要回放载荷（签名存在且模型一致时作为 compaction 块发送） */
+  /** 原生压缩摘要回放载荷（签名存在且模型/provider 一致时作为 compaction 块发送） */
   compaction?: {
     summary: string;
     signature?: string;
     modelId?: string;
     toolsRevision?: string;
+    line?: 'native' | 'local-summary';
+    provider?: string;
+    apiProtocol?: string;
   };
 }
 
@@ -17388,6 +17447,10 @@ export interface IdeChatTurnOptions {
     modelId?: string;
     /** 工具集修订号（工具变更后原生回放失效判定） */
     toolsRevision?: string;
+    /** 压缩产物归属 provider（跨 provider 回放判定维度） */
+    compactionProvider?: string;
+    /** 压缩产物适配器协议（provider 绑定载荷判定维度） */
+    compactionApiProtocol?: string;
     /** provider 用量 */
     usage?: { inputTokens?: number; outputTokens?: number };
     /** snapcompact 归档保留载荷（持久化到 compactState，跨重启继续累积） */
@@ -20223,8 +20286,14 @@ export async function runIdeChatTurn(
           deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
           line: compacted.line === 'snapcompact' ? 'local-summary' : (compacted.line ?? 'local-summary'),
           ...(compacted.method ? { method: compacted.method } : {}),
-          modelId: resolution.config.modelId,
+          modelId: compacted.compactionModelId ?? resolution.config.modelId,
           ...(compacted.signature ? { signature: compacted.signature } : {}),
+          ...(compacted.compactionProvider
+            ? { compactionProvider: compacted.compactionProvider }
+            : {}),
+          ...(compacted.compactionApiProtocol
+            ? { compactionApiProtocol: compacted.compactionApiProtocol }
+            : {}),
           ...(compacted.usage ? { usage: compacted.usage } : {}),
           ...(compacted.snapcompactPreserveData
             ? { snapcompactPreserveData: compacted.snapcompactPreserveData }
@@ -20379,8 +20448,14 @@ export async function runIdeChatTurn(
             ...(item.compaction.toolsRevision
               ? { toolsRevision: item.compaction.toolsRevision }
               : {}),
+            ...(item.compaction.line ? { line: item.compaction.line } : {}),
+            ...(item.compaction.provider ? { provider: item.compaction.provider } : {}),
+            ...(item.compaction.apiProtocol
+              ? { compactorApiProtocol: item.compaction.apiProtocol }
+              : {}),
             currentModelId: resolution.config.modelId,
             apiProtocol: resolution.config.apiProtocol,
+            currentProvider: resolution.config.vendorId,
           })
         : null;
       if (compactionReplay) {

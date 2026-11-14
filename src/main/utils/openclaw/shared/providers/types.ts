@@ -57,6 +57,16 @@ type ProviderVendorCategory =
   | 'local'
   | 'custom';
 
+/** 压缩专用端点/模型覆盖（opt-in，缺省关闭：压缩沿用主模型与主协议） */
+export interface ProviderRemoteCompactionOverride {
+  /** 是否启用压缩专用配置 */
+  enabled?: boolean;
+  /** 压缩端点协议覆盖 */
+  api?: string;
+  /** 压缩模型覆盖（允许与主模型不同） */
+  model?: string;
+}
+
 export interface ProviderConfig {
   id: string;
   name: string;
@@ -68,6 +78,8 @@ export interface ProviderConfig {
   proxyUrl?: string;
   // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01）
   anthropicApiVersion?: string;
+  // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
+  remoteCompaction?: ProviderRemoteCompactionOverride;
   model?: string;
   fallbackModels?: string[];
   fallbackProviderIds?: string[];
@@ -144,6 +156,8 @@ export interface ProviderAccount {
   proxyUrl?: string;
   // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01）
   anthropicApiVersion?: string;
+  // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
+  remoteCompaction?: ProviderRemoteCompactionOverride;
   model?: string;
   fallbackModels?: string[];
   fallbackAccountIds?: string[];

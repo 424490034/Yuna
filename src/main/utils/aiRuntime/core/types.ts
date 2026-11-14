@@ -155,6 +155,15 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 压缩专用端点/模型覆盖（opt-in，缺省关闭：压缩沿用主模型与主协议）
+  remoteCompaction?: {
+    // info 是否启用压缩专用配置
+    enabled?: boolean;
+    // info 压缩端点协议覆盖
+    api?: string;
+    // info 压缩模型覆盖（允许与主模型不同）
+    model?: string;
+  };
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

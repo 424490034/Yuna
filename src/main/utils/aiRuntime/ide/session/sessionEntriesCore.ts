@@ -79,6 +79,18 @@ export interface CompactionEntry extends EntryBase {
   warning?: string;
   // info 压缩来源：summary=LLM 摘要 / fallback=丢最旧兜底（可缺省）
   method?: 'summary' | 'fallback';
+  // info 压缩线路（native=原生压缩产物；缺省/local-summary=本地摘要）
+  line?: 'native' | 'local-summary';
+  // info 原生压缩签名块（provider 绑定载荷）
+  signature?: string;
+  // info 压缩产物归属 provider（跨 provider 回放判定维度）
+  provider?: string;
+  // info 压缩产物适配器协议（provider 绑定载荷判定维度）
+  apiProtocol?: string;
+  // info 工具集修订号（工具变更后原生回放失效判定）
+  toolsRevision?: string;
+  // info provider 报告用量
+  usage?: { inputTokens?: number; outputTokens?: number };
 }
 
 // info 分支摘要 entry

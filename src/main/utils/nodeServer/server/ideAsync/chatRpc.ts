@@ -320,7 +320,13 @@ import {
 // info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
 import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
-import { inferLeaf, type ModelMentionEntry, type SessionEntry } from '../../../aiRuntime/ide/session/sessionEntriesCore';
+import {
+  buildBranch,
+  inferLeaf,
+  type ModelMentionEntry,
+  type SessionEntry,
+} from '../../../aiRuntime/ide/session/sessionEntriesCore';
+import { planTrailingReexpand } from '../../../aiRuntime/ide/chat/nativeCompaction/remoteCompactionReplayCore';
 // info 模型提及授权伪名形状（落库前校验，防写出读端必丢的非法条目）
 import { MODEL_MENTION_AGENT_RE } from '../../../aiRuntime/core/modelMentionCore';
 // info 结构化内容块类型（持久层唯一定义；消息记录与发送路径共用）
@@ -1392,6 +1398,10 @@ function persistCompactionEntry(input: {
   signature?: string;
   /** 工具集修订号 */
   toolsRevision?: string;
+  /** 压缩产物归属 provider（跨 provider 回放判定维度） */
+  provider?: string;
+  /** 压缩产物适配器协议（provider 绑定载荷判定维度） */
+  apiProtocol?: string;
   /** provider 报告用量 */
   usage?: { inputTokens?: number; outputTokens?: number };
   /** 压缩触发原因（分隔线与节省账目落库用；缺省视为手动命令） */
@@ -1423,6 +1433,8 @@ function persistCompactionEntry(input: {
         ...(input.line ? { line: input.line } : {}),
         ...(input.signature ? { signature: input.signature } : {}),
         ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+        ...(input.provider ? { provider: input.provider } : {}),
+        ...(input.apiProtocol ? { apiProtocol: input.apiProtocol } : {}),
         ...(input.usage ? { usage: input.usage } : {}),
       },
     );
@@ -3647,6 +3659,53 @@ function toTitleDriftSourceMessages(
 }
 
 /**
+ * 尾部压缩跨 provider 不可回放时按原消息重新展开历史。
+ *
+ * 只有 OpenAI Responses 线路的原生压缩产物是 provider 绑定载荷；换到无法回放的
+ * provider/协议时，尾部压缩不得作为折叠边界，需用会话条目重建其原消息。
+ *
+ * @param threadId 线程 id
+ * @param history 当前快照历史消息
+ * @returns 重新展开后的历史；无需展开时原样返回
+ */
+function reexpandUnreplayableTrailingCompaction(
+  threadId: string,
+  history: readonly IdeChatMessage[],
+): IdeChatMessage[] {
+  const last = history[history.length - 1];
+  const compaction = last?.meta?.compaction;
+  // info 仅尾部原生压缩卡参与（含 provider 身份才可判定跨 provider 回放）
+  if (!last || !compaction || compaction.line !== 'native' || !compaction.provider) {
+    return [...history];
+  }
+  const resolution = resolveIdeModelRuntimeConfig(undefined, threadId);
+  if (!resolution.ok || !('config' in resolution)) {
+    return [...history];
+  }
+  const reader = {
+    provider: resolution.config.vendorId,
+    apiProtocol: resolution.config.apiProtocol,
+  };
+  const entries = getCachedSessionEntries(threadId) ?? [];
+  if (entries.length === 0) {
+    return [...history];
+  }
+  // info 按父链重建分支后判断尾部压缩是否可回放
+  const plan = planTrailingReexpand({ entries: buildBranch(entries), reader });
+  if (!plan.reexpanded) {
+    return [...history];
+  }
+  const view = deriveCurrentView(plan.entries);
+  const viewIds = new Set(view.messages.map((message) => message.id));
+  // info 磁盘视图与快照合并：视图全量采纳，快照独有（尚未镜像）消息按 id 去重追加
+  const snapshotOnly = history.filter((message) => !viewIds.has(message.id));
+  aiLogger.info(
+    `[ide-chat] 尾部原生压缩跨 provider 不可回放，按原消息重新展开: thread=${threadId}, dropped=${plan.droppedEntryId ?? ''}, restored=${view.messages.length}`,
+  );
+  return [...(view.messages as unknown as IdeChatMessage[]), ...snapshotOnly];
+}
+
+/**
  * 解析标题漂移判官模型：判官角色优先，其次标题角色，最后回落会话模型。
  * @param threadId 线程 id
  * @param modelId 会话模型条目 id（可选）
@@ -5769,12 +5828,14 @@ function dispatchTurn(
   // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
   const builtinRole = resolveCreatorBuiltinRole(payload);
 
+  // info 尾部跨 provider 不可回放的原生压缩按原消息重新展开（摘要是 provider 绑定不透明载荷时不得作为边界）
+  const reexpandedHistory = reexpandUnreplayableTrailingCompaction(threadId, history);
   // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量；blocks 引用块优先消费）
   const modelContentByMessage = snapshot.modelContentByMessage ?? {};
   // info 本轮模型专用文本（可选）：可见文本仍落库，仅替换末条 user 的模型输入
   const modelText = asString(payload.modelText).trim();
   // info /compact 命令原文只用于展示，不进入模型上下文
-  const modelHistory = history.filter(
+  const modelHistory = reexpandedHistory.filter(
     (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
   );
   // info 末条 user 消息下标（modelText 只作用于本轮发起消息）
@@ -5806,6 +5867,11 @@ function dispatchTurn(
             ...(m.meta.compaction.modelId ? { modelId: m.meta.compaction.modelId } : {}),
             ...(m.meta.compaction.toolsRevision
               ? { toolsRevision: m.meta.compaction.toolsRevision }
+              : {}),
+            ...(m.meta.compaction.line ? { line: m.meta.compaction.line } : {}),
+            ...(m.meta.compaction.provider ? { provider: m.meta.compaction.provider } : {}),
+            ...(m.meta.compaction.apiProtocol
+              ? { apiProtocol: m.meta.compaction.apiProtocol }
               : {}),
           },
         }
@@ -6237,6 +6303,8 @@ function dispatchTurn(
           ...(payload.signature ? { signature: payload.signature } : {}),
           ...(payload.modelId ? { modelId: payload.modelId } : {}),
           ...(payload.toolsRevision ? { toolsRevision: payload.toolsRevision } : {}),
+          ...(payload.compactionProvider ? { provider: payload.compactionProvider } : {}),
+          ...(payload.compactionApiProtocol ? { apiProtocol: payload.compactionApiProtocol } : {}),
           ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         },
         prev,
@@ -6322,6 +6390,8 @@ function dispatchTurn(
         ...(payload.line ? { line: payload.line } : {}),
         ...(payload.signature ? { signature: payload.signature } : {}),
         ...(payload.toolsRevision ? { toolsRevision: payload.toolsRevision } : {}),
+        ...(payload.compactionProvider ? { provider: payload.compactionProvider } : {}),
+        ...(payload.compactionApiProtocol ? { apiProtocol: payload.compactionApiProtocol } : {}),
         ...(payload.usage ? { usage: payload.usage } : {}),
       });
     },
@@ -7452,6 +7522,10 @@ async function runCompactionForThread(
         ...(manualDisplaySummary ? { displaySummary: manualDisplaySummary } : {}),
         ...(persistedLine ? { line: persistedLine } : {}),
         ...(compacted.signature ? { signature: compacted.signature } : {}),
+        ...(compacted.compactionProvider ? { provider: compacted.compactionProvider } : {}),
+        ...(compacted.compactionApiProtocol
+          ? { apiProtocol: compacted.compactionApiProtocol }
+          : {}),
       },
       prevPersisted,
       retainedFrom,
@@ -7534,6 +7608,10 @@ async function runCompactionForThread(
       method: compacted.level === 'summary' ? 'summary' : 'fallback',
       ...(persistedLine ? { line: persistedLine } : {}),
       ...(compacted.signature ? { signature: compacted.signature } : {}),
+      ...(compacted.compactionProvider ? { provider: compacted.compactionProvider } : {}),
+      ...(compacted.compactionApiProtocol
+        ? { apiProtocol: compacted.compactionApiProtocol }
+        : {}),
       ...(compacted.usage ? { usage: compacted.usage } : {}),
     });
     const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
