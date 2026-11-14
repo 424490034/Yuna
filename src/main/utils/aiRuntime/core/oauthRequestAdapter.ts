@@ -10,6 +10,12 @@
  */
 
 import { randomUUID, randomBytes } from 'node:crypto';
+import {
+  buildAntigravityEnvelope,
+  createAntigravityEnvelopeState,
+  type AntigravityEnvelopeState,
+} from './antigravityEnvelopeCore';
+import { adaptAntigravityResponse } from './antigravityResponseCore';
 
 /** claude OAuth 访问令牌特征 */
 export function isClaudeOAuthAccessToken(token: string | undefined | null): boolean {
@@ -104,6 +110,16 @@ export function createClaudeOAuthFetch(
 const ANTIGRAVITY_BASE_URL = 'https://cloudcode-pa.googleapis.com';
 const ANTIGRAVITY_USER_AGENT = 'antigravity/1.21.9 darwin/arm64';
 
+/** 是否 Claude 模型（Antigravity 复用 Anthropic 模型线） */
+function isAntigravityClaudeModel(modelId: string): boolean {
+  return modelId.toLowerCase().includes('claude');
+}
+
+/** 是否 Gemini 模型（非 Gemini 统一走非 Gemini 用量标签） */
+function isAntigravityGeminiModel(modelId: string): boolean {
+  return modelId.toLowerCase().includes('gemini');
+}
+
 /**
  * 从标准 Gemini 请求 URL 解析目标操作（:streamGenerateContent / :generateContent）
  */
@@ -130,6 +146,8 @@ export function createAntigravityOAuthFetch(params: {
   baseFetch?: typeof fetch;
 }): typeof fetch {
   const { modelId, projectId, accessToken, baseFetch = fetch } = params;
+  // info 会话级 identity：跨请求保持 agentId/trajectoryId/sessionId 与 step 单调
+  let envelopeState: AntigravityEnvelopeState = createAntigravityEnvelopeState();
   return (async (
     input: string | URL | globalThis.Request,
     init?: RequestInit,
@@ -148,25 +166,17 @@ export function createAntigravityOAuthFetch(params: {
       const geminiBody = rawBody
         ? (JSON.parse(rawBody) as Record<string, unknown>)
         : {};
-      const request: Record<string, unknown> = {
-        contents: geminiBody.contents ?? [],
-        generationConfig: geminiBody.generationConfig ?? {},
-        sessionId: randomUUID(),
-        // info 工具定义与安全设置透传进 request（后端不支持时静默忽略，不影响鉴权）
-        ...(Array.isArray(geminiBody.tools) ? { tools: geminiBody.tools } : {}),
-        ...(geminiBody.toolConfig ? { toolConfig: geminiBody.toolConfig } : {}),
-        ...(geminiBody.systemInstruction
-          ? { systemInstruction: geminiBody.systemInstruction }
-          : {}),
-      };
-      envelope = {
-        model: modelId,
-        userAgent: 'antigravity',
-        requestType: modelId.includes('image') ? 'image_gen' : 'agent',
-        project: projectId,
-        requestId: `agent-${randomUUID()}`,
-        request,
-      };
+      const result = buildAntigravityEnvelope({
+        body: geminiBody,
+        modelId,
+        projectId,
+        state: envelopeState,
+        isClaudeModel: isAntigravityClaudeModel(modelId),
+        isNonGeminiModel: !isAntigravityGeminiModel(modelId),
+        isImageModel: modelId.includes('image'),
+      });
+      envelopeState = result.state;
+      envelope = result.envelope;
     } catch {
       /* body 解析失败时发空信封（由服务端报错） */
     }
@@ -176,10 +186,15 @@ export function createAntigravityOAuthFetch(params: {
     headers.set('authorization', `Bearer ${accessToken}`);
     headers.set('content-type', 'application/json');
     headers.set('user-agent', ANTIGRAVITY_USER_AGENT);
-    return baseFetch(targetUrl, {
+    const response = await baseFetch(targetUrl, {
       ...init,
       headers,
       body: JSON.stringify(envelope),
+    });
+    // info Cloud Code Assist 在标准 Gemini 分块外多一层 response 包装，此处解包；
+    // info 同时记录本轮响应 id，作为下一轮 labels.last_execution_id
+    return adaptAntigravityResponse(response, (executionId) => {
+      envelopeState = { ...envelopeState, lastExecutionId: executionId };
     });
   }) as unknown as typeof fetch;
 }
