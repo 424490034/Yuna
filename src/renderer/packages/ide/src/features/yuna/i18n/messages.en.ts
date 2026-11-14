@@ -4849,6 +4849,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.translate.desc': 'Model used to translate marketplace skill details and list content',
   'settings.roleModels.plan.label': 'Plan mode',
   'settings.roleModels.plan.desc': 'Switch to this role model when entering Plan mode; restore the session model on exit. Falls back to the session model when unset',
+  'settings.roleModels.implement.label': 'Implementation tier',
+  'settings.roleModels.implement.desc': 'After a turn performs a real file write (direct edit/write or a write-tier device action), switch to this role model on the next turn; keeps the session model when unset',
   'settings.roleModels.formatClean.label': 'Format cleaning',
   'settings.roleModels.formatClean.desc': 'Normalizes document formatting before/after conversion without rewriting content; when unset it inherits the session/global default model, and the conversion switch is disabled only when no global model is available',
   'scm.aiGenerate': 'AI generate commit message',

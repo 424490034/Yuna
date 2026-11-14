@@ -1363,6 +1363,8 @@ export enum NodeIPCServerUrl {
   IdeAsyncJobRpc = '/ide/async-job/rpc',
   // info IDE 目标模式状态 RPC（当前线程 goal 快照）
   IdeGoalStateRpc = '/ide/goal-state/rpc',
+  // info IDE 代理运行时 RPC（账户池配额统计 / worker 池统计）
+  IdeAgentRuntimeRpc = '/ide/agent-runtime/rpc',
   // info IDE 会话包 RPC（导出/导入 .ypack 文件 + 子会话树/生命周期）
   IdeSessionPackRpc = '/ide/session-pack/rpc',
   // info IDE 分享上传 RPC（密封包默认本地，gist 需显式开启）

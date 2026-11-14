@@ -38,6 +38,8 @@ import { createLanguageModel } from '../../core/modelFactory';
 import { resolveProxyFetch } from '../../core/proxyFetch';
 // info provider 级停用断言（选 key 前统一拦截）
 import { assertProviderEnabled, ProviderDisabledError } from '../../core/providerPolicyCore';
+// info 账户池选中账户的凭据解析（同厂商切换；跨厂商不切换）
+import { resolveRuntimeConfigForAccount } from '../../core/resolveAIAssistantRuntimeConfig';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
 // info 流式朗读接线桥（助手回复增量 → start/push/end，默认关闭）
 import {
@@ -534,6 +536,16 @@ import {
 } from './contextEntries/stepLedger';
 // info 轮次前置检查点管线：轮次发送基线就绪后逐步骤核验并落检查点（默认关闭）
 import { parseTurnPrewalkConfig, runTurnPrewalk } from './prewalk/prewalkCore';
+// info 实现即交接：写实现判定 → 下一轮切换实现档（默认关闭，与轮内步骤检查共存）
+import {
+  createPrewalkImplementationTracker,
+  parsePrewalkImplementationConfig,
+} from './prewalk/prewalkImplementationGateCore';
+import {
+  consumePrewalkImplementationHandoff,
+  markPrewalkImplementationHandoff,
+} from './prewalk/prewalkImplementationHandoffStore';
+import { takePrewalkXdevDispatch } from './prewalk/prewalkXdevDispatchStore';
 // info 派生后预算重算：轮内压缩/裁剪改变派生视图后按区段增量重估（不整段重算历史）
 import {
   projectStepEstimateItem,
@@ -1177,6 +1189,17 @@ import {
   toSubAgentTaskView,
   type SubAgentTask,
 } from './subAgentCore';
+// info worker 线程子代理：租约在派发时开启、任务终态释放（默认设置关闭时零开销）
+import {
+  openSubagentWorkerLease,
+  releaseSubagentWorkerTask,
+} from '../subagents/worker/subagentWorkerLifecycle';
+// info 子代理账户池：派发时校验并占用池配额，任务终态释放（未配置池时零变化）
+import {
+  leaseSubagentAccountPool,
+  prepareSubagentAccountPool,
+  releaseSubagentAccountPool,
+} from '../subagents/accountPoolService';
 import {
   capSubAgentHistory,
   wrapToolSetResultBudget,
@@ -1702,7 +1725,13 @@ function formatIdeStreamErrorMessage(evt: {
 }
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
-const subAgentRegistry = createSubAgentRegistry();
+const subAgentRegistry = createSubAgentRegistry({
+  // info 终态收敛：worker 租约随任务完成/停止/线程移除释放，不遗留线程
+  onTaskSettled: (taskId, status) => {
+    releaseSubagentWorkerTask(taskId, status ? `任务终态 ${status}` : '任务被移除');
+    releaseSubagentAccountPool(taskId);
+  },
+});
 
 /** 运行中的子代理执行（退出排水需等待中止后真正收敛） */
 const runningSubAgentExecutions = new Set<Promise<void>>();
@@ -11913,6 +11942,15 @@ export async function buildIdeToolSet(
           if (!spawn.allowed) {
             return `error: ${spawn.explanation}`;
           }
+          // info 子代理账户池：配置错误（未知池/未知账户）直接拒绝派发，不静默放宽
+          const preparedPool = await prepareSubagentAccountPool({
+            subagentName:
+              matchedDef?.name ?? (input.subagentType?.trim() || 'task'),
+            explicitPoolId: matchedDef?.runtime?.accountPool ?? null,
+          });
+          if (preparedPool.status === 'invalid') {
+            return `error: 子代理账户池配置无效: ${preparedPool.error ?? '未知错误'}`;
+          }
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
             [
@@ -11925,6 +11963,41 @@ export async function buildIdeToolSet(
               .join('\n\n'),
             { controller, depth: childDepth },
           );
+          // info worker 线程子代理（默认关闭）：租约在 worker 内复用派生/预算核心计算计划，
+          // info 失败自动回退进程内路径；workerId 仅用于日志与观测归属，不改变执行语义
+          const workerPlan = await openSubagentWorkerLease({
+            taskId: task.id,
+            spawn: {
+              depth: childDepth,
+              maxDepth: childDepth + 1,
+              requested: 1,
+              activeCount: Math.max(
+                0,
+                subAgentRegistry.list(threadId).filter((item) => item.status === 'running').length - 1,
+              ),
+              maxConcurrency: resolveSubagentMaxConcurrency(),
+            },
+            maxSteps: resolveIdeAgentMaxSteps(),
+          });
+          if (workerPlan.status === 'worker' && workerPlan.workerId) {
+            task.workerId = workerPlan.workerId;
+            aiLogger.info(
+              `[subagent-worker] 任务 ${task.id} 由 ${workerPlan.workerId} 承载计划（决策=${workerPlan.decision?.reason ?? 'unknown'}）`,
+            );
+          }
+          // info 账户池配额：占用成功记录归属；排队超时回落主池（不阻断派发）
+          const poolLease = await leaseSubagentAccountPool({
+            taskId: task.id,
+            sessionId: threadId,
+            prepared: preparedPool,
+          });
+          if (poolLease.status === 'leased' && poolLease.poolId && poolLease.accountId) {
+            task.accountPoolId = poolLease.poolId;
+            task.accountPoolAccountId = poolLease.accountId;
+            aiLogger.info(
+              `[account-pool] 任务 ${task.id} 占用池 ${poolLease.poolId} / 账户 ${poolLease.accountId}`,
+            );
+          }
           // info 持久化初始记录：重启冷恢复按此重建未完成轮次
           const taskPrompt = task.prompt;
           const initRoot = defaultSubagentTranscriptRoot();
@@ -12168,6 +12241,38 @@ export async function buildIdeToolSet(
               }
               // info 探测上下文：本轮模型就绪（侧轮复用同一模型；未启用探测时该赋值无副作用）
               probeCtx.config = resolution.config;
+              // info 账户池对账：池选账户与实际解析账户不一致时，按池选账户切换同厂商凭据；
+              // info 跨厂商不切换（避免模型/端点错配），仅告警并以实际解析账户继续
+              if (
+                task.accountPoolId &&
+                task.accountPoolAccountId &&
+                resolution.config.accountId &&
+                resolution.config.accountId !== task.accountPoolAccountId
+              ) {
+                const pooled = await resolveRuntimeConfigForAccount(
+                  task.accountPoolAccountId,
+                ).catch(() => null);
+                if (pooled && pooled.vendorId === resolution.config.vendorId) {
+                  resolution = {
+                    ...resolution,
+                    config: {
+                      ...resolution.config,
+                      providerKey: pooled.providerKey,
+                      accountId: pooled.accountId,
+                      baseUrl: pooled.baseUrl,
+                      apiKey: pooled.apiKey,
+                      ...(pooled.headers ? { headers: pooled.headers } : {}),
+                    },
+                  };
+                  aiLogger.info(
+                    `[account-pool] 任务 ${task.id} 已切换池选账户 ${pooled.accountId}（池 ${task.accountPoolId}）`,
+                  );
+                } else {
+                  aiLogger.warn(
+                    `[account-pool] 任务 ${task.id} 池选账户 ${task.accountPoolAccountId} 不可用于当前模型（跨厂商或不存在的账户），保持实际账户 ${resolution.config.accountId}`,
+                  );
+                }
+              }
               // info 成本闸预算读取（子代理联动）：每轮即时读取，设置改动即时生效
               const subGateBudgets = resolveCostGateBudgets();
               // info 两档均未配置时零开销直通（缺省 bit-identical）
@@ -18981,7 +19086,7 @@ export async function runIdeChatTurn(
     log: (message) => aiLogger.warn(`[ide-agent] ${message}`),
   });
   // info 计划迁移失败且无法回退到原模型时，回落会话模型/默认链路
-  const modelId =
+  const planResolvedModelId =
     planOutcome.modelId ??
     (planOutcome.error !== undefined
       ? options.modelId
@@ -18990,6 +19095,22 @@ export async function runIdeChatTurn(
           agentProfile,
           options.mode === 'plan' ? 'plan' : 'chat',
         ));
+  // info 实现即交接（默认关闭）：上一轮判定为写实现时，本轮切换到实现档；未配置实现档保持会话模型
+  // info 待办始终消费（防关闭后再开启时补触发旧判定），仅开关开启时应用切换
+  const implementHandoff = consumePrewalkImplementationHandoff(threadId);
+  const implementEnabled = parsePrewalkImplementationConfig(
+    readAgentSettingsSnapshot().prewalkImplementation,
+  ).enabled;
+  const implementModelId =
+    implementHandoff.consumed && implementEnabled
+      ? resolveIdeRoleModelId({ roleModels: readIdeRoleModelsSnapshot() }, 'implement')
+      : undefined;
+  if (implementHandoff.consumed) {
+    aiLogger.info(
+      `[ide-agent] prewalk 实现即交接${implementEnabled ? '生效' : '被开关关闭忽略'}: thread=${threadId}, target=${implementModelId ?? '(未配置，保持会话模型)'}`,
+    );
+  }
+  const modelId = implementModelId ?? planResolvedModelId;
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);
@@ -20603,6 +20724,13 @@ export async function runIdeChatTurn(
     // info 轮次前置检查点管线（默认关闭）：开启后逐步骤执行核验并落检查点，失败不阻断主轮；
     // info 挂在真实轮次前置路径：发送基线（账本 + 缓存前消息）就绪后、首个模型请求前执行
     const prewalkConfig = parseTurnPrewalkConfig(readAgentSettingsSnapshot().turnPrewalk);
+    // info 实现即交接判定（默认关闭）：与轮内步骤检查独立，只观察工具结果、不改发送基线
+    const implementationConfig = parsePrewalkImplementationConfig(
+      readAgentSettingsSnapshot().prewalkImplementation,
+    );
+    const implementationTracker = implementationConfig.enabled
+      ? createPrewalkImplementationTracker(implementationConfig)
+      : null;
     if (prewalkConfig.enabled) {
       await runTurnPrewalk({
         config: prewalkConfig,
@@ -21729,6 +21857,12 @@ export async function runIdeChatTurn(
       onStepFinish: (step: {
         usage?: unknown;
         response?: { messages?: readonly ModelMessage[] };
+        toolResults?: ReadonlyArray<{
+          toolCallId?: string;
+          toolName?: string;
+          input?: unknown;
+          output?: unknown;
+        }>;
       }) => {
         // info profiler 子阶段：闭合本步 span（不再记录 unclosed）
         stepSpanState.end?.({ outcome: 'step-finish' });
@@ -21760,6 +21894,31 @@ export async function runIdeChatTurn(
         }
         if (goalRuntimeForTurn) {
           accumulateGoalStepUsage(threadId, step);
+        }
+        // info 实现即交接判定（默认关闭）：仅 write 档位设备与直接 edit/write 文件算实现，
+        // info exec/进程 stdin/代理消息/未触碰文件均不触发；命中后登记下一轮切换实现档
+        if (implementationTracker && step.toolResults && step.toolResults.length > 0) {
+          const observations = step.toolResults.map((result) => ({
+            toolName: result.toolName ?? '',
+            ...(result.toolCallId ? { toolCallId: result.toolCallId } : {}),
+            ...(result.input && typeof result.input === 'object' && !Array.isArray(result.input)
+              ? { input: result.input as Record<string, unknown> }
+              : {}),
+            isError: isToolResultFailure(result.output),
+            ...(result.toolCallId
+              ? (() => {
+                  const meta = takePrewalkXdevDispatch(result.toolCallId);
+                  return meta ? { xdev: meta } : {};
+                })()
+              : {}),
+          }));
+          const verdict = implementationTracker.observe(observations);
+          if (verdict.handoff) {
+            markPrewalkImplementationHandoff(threadId, verdict.reason);
+            aiLogger.info(
+              `[ide-agent] prewalk 实现即交接已登记: thread=${threadId}, reason=${verdict.reason ?? ''}`,
+            );
+          }
         }
         // info 中断恢复：每 step 落盘 partial（结构化 + 文本 + 代次）
         void writeTurnCheckpoint({

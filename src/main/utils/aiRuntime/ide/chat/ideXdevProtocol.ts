@@ -23,6 +23,8 @@ import {
 	type XdevDispatch,
 	type XdevState,
 } from './ideXdevCore';
+// info 实现判定：派发时刻固化档位/只读声明，判定侧按 toolCallId 读取
+import { recordPrewalkXdevDispatch } from './prewalk/prewalkXdevDispatchStore';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -272,6 +274,11 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 			onUpdate: (partial) => toolCall.onUpdate?.(partial),
 			// info toolCall.id 经上下文透传给内层执行（dispatch 无独立 id 入参，经 context 通道携带）
 			context: { ...(toolCall.context ?? {}), toolCallId: toolCall.id, xdevPolicyKey } as Record<string, unknown>,
+		});
+		// info 实现判定元数据：档位与只读声明在派发时刻固化，供「实现即交接」判定消费
+		recordPrewalkXdevDispatch(toolCall.id, {
+			...(xdev.tier ? { tier: xdev.tier } : {}),
+			...(xdev.readOnlyHint !== undefined ? { readOnlyHint: xdev.readOnlyHint } : {}),
 		});
 		// info 结果内容：文本块 + 设备透传的图片块（截图类设备经 xd:// 也能直达模型）
 		const resultContent: Array<{ type: 'text'; text: string } | { type: 'image'; mimeType?: string; data: string }> = [

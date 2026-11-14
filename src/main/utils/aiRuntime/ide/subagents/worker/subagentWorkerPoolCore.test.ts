@@ -1,0 +1,209 @@
+/**
+ * subagentWorkerPoolCore 单测：并发上限、排队补位、空闲回收、崩溃清理、关闭语义。
+ */
+
+import {
+  createSubagentWorkerPool,
+  type SubagentWorkerHandle,
+} from './subagentWorkerPoolCore';
+import {
+  SUBAGENT_WORKER_DEFAULT_IDLE_TIMEOUT_MS,
+  type SubagentWorkerSettings,
+} from './subagentWorkerSettingsCore';
+import { WorkerRpcClosedError } from './workerRpcCore';
+
+/** 可编排的假 worker（模拟真实句柄的退出与调用面） */
+interface FakeWorker extends SubagentWorkerHandle {
+  /** 触发退出（模拟崩溃） */
+  crash(reason: string): void;
+  /** 是否已终止 */
+  readonly terminated: boolean;
+}
+
+/** 创建假 worker */
+function createFakeWorker(id: string): FakeWorker {
+  const exitHandlers = new Set<(reason: string) => void>();
+  let dead = false;
+  let terminated = false;
+  return {
+    id,
+    call<T>(method: string): Promise<T> {
+      if (dead || terminated) {
+        return Promise.reject(new WorkerRpcClosedError('worker 已退出'));
+      }
+      if (method === 'ping') {
+        return Promise.resolve('pong' as T);
+      }
+      return Promise.resolve(method as T);
+    },
+    notify: () => undefined,
+    handle: () => undefined,
+    unhandle: () => undefined,
+    onEvent: () => () => undefined,
+    onExit(handler) {
+      exitHandlers.add(handler);
+      return () => exitHandlers.delete(handler);
+    },
+    crash(reason) {
+      dead = true;
+      for (const handler of [...exitHandlers]) {
+        handler(reason);
+      }
+      exitHandlers.clear();
+    },
+    terminate() {
+      terminated = true;
+      dead = true;
+    },
+    get terminated() {
+      return terminated;
+    },
+  };
+}
+
+/** 设置构造 */
+function settings(overrides?: Partial<SubagentWorkerSettings>): SubagentWorkerSettings {
+  return {
+    enabled: true,
+    maxWorkers: 2,
+    idleTimeoutMs: SUBAGENT_WORKER_DEFAULT_IDLE_TIMEOUT_MS,
+    ...overrides,
+  };
+}
+
+describe('createSubagentWorkerPool', () => {
+  it('并发上限：超过 maxWorkers 的 acquire 排队，释放后补位', async () => {
+    const created: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings(),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        created.push(worker);
+        return worker;
+      },
+    });
+    const first = await pool.acquire();
+    const second = await pool.acquire();
+    expect(pool.stats()).toMatchObject({ workers: 2, busy: 2, queued: 0 });
+    let thirdResolved = false;
+    const thirdPromise = pool.acquire().then((lease) => {
+      thirdResolved = true;
+      return lease;
+    });
+    await Promise.resolve();
+    expect(thirdResolved).toBe(false);
+    expect(pool.stats().queued).toBe(1);
+    first.release();
+    const third = await thirdPromise;
+    expect(third.workerId).toBe(first.workerId);
+    expect(pool.stats()).toMatchObject({ workers: 2, busy: 2, queued: 0 });
+    second.release();
+    third.release();
+    await pool.shutdown();
+  });
+
+  it('创建上限：并发 acquire 不会超建 worker', async () => {
+    let created = 0;
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1 }),
+      createWorker: (id) => {
+        created += 1;
+        return createFakeWorker(id);
+      },
+    });
+    const first = await pool.acquire();
+    const pending = pool.acquire();
+    await Promise.resolve();
+    expect(created).toBe(1);
+    first.release();
+    const second = await pending;
+    expect(created).toBe(1);
+    second.release();
+    await pool.shutdown();
+  });
+
+  it('空闲回收：超过 idleTimeoutMs 后终止并从池中移除', async () => {
+    jest.useFakeTimers();
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ idleTimeoutMs: 1000 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const lease = await pool.acquire();
+    lease.release();
+    expect(pool.stats()).toMatchObject({ workers: 1, idle: 1 });
+    jest.advanceTimersByTime(1000);
+    expect(workers[0].terminated).toBe(true);
+    expect(pool.stats()).toMatchObject({ workers: 0, idle: 0 });
+    await pool.shutdown();
+    jest.useRealTimers();
+  });
+
+  it('崩溃清理：租约调用立即失败、onExit 收到原因、统计崩溃数', async () => {
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings(),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const lease = await pool.acquire();
+    const reasons: string[] = [];
+    lease.onExit((reason) => reasons.push(reason));
+    workers[0].crash('worker 崩溃，code=1');
+    expect(reasons).toEqual(['worker 崩溃，code=1']);
+    await expect(lease.call('ping')).rejects.toBeInstanceOf(WorkerRpcClosedError);
+    expect(pool.stats()).toMatchObject({ workers: 0, crashed: 1 });
+    lease.release();
+    await pool.shutdown();
+  });
+
+  it('关闭时拒绝全部等待者', async () => {
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1 }),
+      createWorker: (id) => createFakeWorker(id),
+    });
+    const lease = await pool.acquire();
+    const queued = pool.acquire();
+    await pool.shutdown('关闭');
+    await expect(queued).rejects.toBeInstanceOf(WorkerRpcClosedError);
+    expect(pool.stats().shutdown).toBe(true);
+    lease.release();
+    await expect(pool.acquire()).rejects.toBeInstanceOf(WorkerRpcClosedError);
+  });
+
+  it('禁用状态下 acquire 直接拒绝（调用方走原路径）', async () => {
+    const pool = createSubagentWorkerPool({
+      settings: settings({ enabled: false }),
+      createWorker: (id) => createFakeWorker(id),
+    });
+    await expect(pool.acquire()).rejects.toBeInstanceOf(WorkerRpcClosedError);
+    expect(pool.stats().enabled).toBe(false);
+    await pool.shutdown();
+  });
+
+  it('创建失败：acquire 收到错误且可重试', async () => {
+    let attempt = 0;
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1 }),
+      createWorker: (id) => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new Error('入口缺失');
+        }
+        return createFakeWorker(id);
+      },
+    });
+    await expect(pool.acquire()).rejects.toThrow('入口缺失');
+    const lease = await pool.acquire();
+    expect(lease.workerId).toContain('subagent-worker');
+    lease.release();
+    await pool.shutdown();
+  });
+});
