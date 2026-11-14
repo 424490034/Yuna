@@ -1,0 +1,82 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { OverviewTab } from '../OverviewTab';
+import type { DownloadTaskView } from '../../../types';
+import type { TaskStatus } from '../../../../../../../apis/aria2/query';
+
+/** 任务视图 */
+const task: DownloadTaskView = {
+  id: 'gid-1',
+  name: 'demo',
+  type: 'bt',
+  status: 'active',
+  tone: 'seeding',
+  statusText: '做种中',
+  totalBytes: 1000,
+  completedBytes: 200,
+  downloadSpeed: 0,
+  uploadSpeed: 20,
+  connections: 2,
+  etaSeconds: 0,
+  dir: 'C:/downloads',
+  createdAt: 0,
+  finishedAt: 0,
+  errorMessage: '',
+  isBitTorrent: true,
+  uris: [],
+  isSeeding: true,
+};
+
+/** 任务状态 */
+const status: TaskStatus = {
+  gid: 'gid-1',
+  status: 'active',
+  totalLength: '1000',
+  completedLength: '200',
+  uploadLength: '500',
+  downloadSpeed: '0',
+  uploadSpeed: '20',
+  connections: '2',
+  dir: 'C:/downloads',
+  files: [],
+  bittorrent: {
+    announceList: [],
+    comment: '',
+    creationDate: 0,
+    mode: 'multi',
+    info: { name: 'demo' },
+  },
+  verifiedLength: '0',
+  verifyIntegrityPending: 'false',
+};
+
+describe('OverviewTab', () => {
+  it('展示做种时长、分享率与做种限制', () => {
+    const now = new Date('2026-01-01T01:00:00.000Z').getTime();
+    jest.spyOn(Date, 'now').mockReturnValue(now);
+    const seedingTask = {
+      ...task,
+      finishedAt: now - 10 * 60 * 1000,
+    };
+
+    render(
+      <OverviewTab
+        task={seedingTask}
+        status={status}
+        options={{ 'seed-time': '2880', 'seed-ratio': '2' }}
+        events={[]}
+      />,
+    );
+
+    expect(screen.getByText('分享率')).toBeInTheDocument();
+    expect(screen.getByText('2.50')).toBeInTheDocument();
+    expect(screen.getByText('分享率目标')).toBeInTheDocument();
+    expect(screen.getByText('2.00')).toBeInTheDocument();
+    expect(screen.getByText('做种时长')).toBeInTheDocument();
+    expect(screen.getByText('00:10:00')).toBeInTheDocument();
+    expect(screen.getByText('做种时限')).toBeInTheDocument();
+    expect(screen.getByText('48 小时')).toBeInTheDocument();
+
+    jest.restoreAllMocks();
+  });
+});

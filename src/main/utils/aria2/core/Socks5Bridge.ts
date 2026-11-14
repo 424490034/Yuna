@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import type {
   IncomingMessage,
@@ -24,6 +25,8 @@ const ADDRESS_IPV4 = 0x01;
 const ADDRESS_DOMAIN = 0x03;
 /** IPv6 地址类型 */
 const ADDRESS_IPV6 = 0x04;
+/** 桥接监听地址 */
+const LOOPBACK_HOST = '127.0.0.1';
 
 /** SOCKS5 代理配置 */
 export interface Socks5ProxyOptions {
@@ -36,6 +39,33 @@ export interface Socks5ProxyOptions {
   /** 密码 */
   password: string;
 }
+
+/** 桥接认证凭据 */
+export interface Socks5BridgeCredentials {
+  /** 用户名 */
+  username: string;
+  /** 密码 */
+  password: string;
+}
+
+/** 桥接状态 */
+export interface Socks5BridgeStatus {
+  /** 是否运行中 */
+  running: boolean;
+  /** 本地端口 */
+  port: number;
+  /** 本地代理地址 */
+  proxyUrl: string;
+  /** 上游地址 */
+  upstream: string;
+  /** 最近错误 */
+  lastError: string;
+  /** 活跃连接数 */
+  connections: number;
+}
+
+/** 状态监听器 */
+export type Socks5BridgeStatusListener = (status: Socks5BridgeStatus) => void;
 
 /** SOCKS5 响应错误文案 */
 const REPLY_MESSAGES: Record<number, string> = {
@@ -325,8 +355,52 @@ export const connectViaSocks5 = (
   });
 
 /**
+ * 解析 Basic 代理认证
+ * @param header 认证头
+ * @returns 凭据
+ */
+const parseProxyAuthorization = (
+  header: string | string[] | undefined,
+): Socks5BridgeCredentials | null => {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value || !value.toLowerCase().startsWith('basic ')) {
+    return null;
+  }
+  try {
+    const decoded = Buffer.from(value.slice(6).trim(), 'base64').toString(
+      'utf8',
+    );
+    const separator = decoded.indexOf(':');
+    if (separator < 0) {
+      return null;
+    }
+    return {
+      username: decoded.slice(0, separator),
+      password: decoded.slice(separator + 1),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 安全比较凭据
+ * @param left 左侧
+ * @param right 右侧
+ * @returns 是否一致
+ */
+const safeEqual = (left: string, right: string): boolean => {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return (
+    leftBuffer.length === rightBuffer.length &&
+    timingSafeEqual(leftBuffer, rightBuffer)
+  );
+};
+
+/**
  * SOCKS5 到 HTTP 的本地桥接
- * 为不支持 SOCKS5 的下载引擎提供本地 HTTP 代理入口
+ * 为不支持 SOCKS5 的下载引擎提供带认证的本地 HTTP 代理入口
  */
 export default class Socks5Bridge {
   /** 本地 HTTP 代理服务 */
@@ -335,8 +409,39 @@ export default class Socks5Bridge {
   private port = 0;
   /** 当前 SOCKS5 配置 */
   private options: Socks5ProxyOptions | undefined;
+  /** 本地认证凭据 */
+  private credentials: Socks5BridgeCredentials | undefined;
   /** 活跃连接 */
   private sockets = new Set<Socket>();
+  /** 最近错误 */
+  private lastError = '';
+  /** 状态监听器 */
+  private statusListener: Socks5BridgeStatusListener | undefined;
+
+  /**
+   * 设置状态监听器
+   * @param listener 监听器
+   */
+  setStatusListener(listener: Socks5BridgeStatusListener | undefined): void {
+    this.statusListener = listener;
+  }
+
+  /**
+   * 读取状态
+   * @returns 桥接状态
+   */
+  getStatus(): Socks5BridgeStatus {
+    return {
+      running: Boolean(this.server),
+      port: this.port,
+      proxyUrl: this.server ? this.getProxyUrl() : '',
+      upstream: this.options
+        ? `${this.options.host}:${this.options.port}`
+        : '',
+      lastError: this.lastError,
+      connections: this.sockets.size,
+    };
+  }
 
   /**
    * 启动本地桥接
@@ -348,19 +453,19 @@ export default class Socks5Bridge {
     if (!options) {
       throw new Error('无效的 SOCKS5 代理地址');
     }
-    if (this.server && this.options) {
-      if (
-        this.options.host === options.host &&
-        this.options.port === options.port &&
-        this.options.username === options.username &&
-        this.options.password === options.password
-      ) {
-        return this.getProxyUrl();
-      }
-      await this.stop();
+    if (this.server) {
+      // 端口保持不变，仅原子切换新连接的上游地址
+      this.options = options;
+      this.lastError = '';
+      this.notifyStatus();
+      return this.getProxyUrl();
     }
 
     this.options = options;
+    this.credentials = {
+      username: randomBytes(24).toString('base64url'),
+      password: randomBytes(24).toString('base64url'),
+    };
     const server = createServer((request, response) => {
       void this.handleRequest(request, response);
     });
@@ -369,7 +474,11 @@ export default class Socks5Bridge {
     });
     server.on('connection', (socket) => {
       this.sockets.add(socket);
-      socket.once('close', () => this.sockets.delete(socket));
+      socket.once('close', () => {
+        this.sockets.delete(socket);
+        this.notifyStatus();
+      });
+      this.notifyStatus();
     });
     server.on('clientError', (_error, socket) => {
       socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -377,7 +486,7 @@ export default class Socks5Bridge {
 
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
+      server.listen(0, LOOPBACK_HOST, () => {
         server.off('error', reject);
         resolve();
       });
@@ -390,6 +499,8 @@ export default class Socks5Bridge {
     }
     this.server = server;
     this.port = address.port;
+    this.lastError = '';
+    this.notifyStatus();
     return this.getProxyUrl();
   }
 
@@ -400,9 +511,12 @@ export default class Socks5Bridge {
     const server = this.server;
     this.server = undefined;
     this.options = undefined;
+    this.credentials = undefined;
     this.port = 0;
+    this.lastError = '';
     this.sockets.forEach((socket) => socket.destroy());
     this.sockets.clear();
+    this.notifyStatus();
     if (!server) {
       return;
     }
@@ -417,7 +531,48 @@ export default class Socks5Bridge {
    * @returns 代理地址
    */
   getProxyUrl(): string {
-    return `http://127.0.0.1:${this.port}`;
+    const credentials = this.credentials;
+    if (!credentials) {
+      return `http://${LOOPBACK_HOST}:${this.port}`;
+    }
+    const username = encodeURIComponent(credentials.username);
+    const password = encodeURIComponent(credentials.password);
+    return `http://${username}:${password}@${LOOPBACK_HOST}:${this.port}`;
+  }
+
+  /**
+   * 判断代理认证是否通过
+   * @param header 认证头
+   * @returns 是否通过
+   */
+  private isAuthorized(header: string | string[] | undefined): boolean {
+    const credentials = this.credentials;
+    if (!credentials) {
+      return false;
+    }
+    const parsed = parseProxyAuthorization(header);
+    return Boolean(
+      parsed &&
+        safeEqual(parsed.username, credentials.username) &&
+        safeEqual(parsed.password, credentials.password),
+    );
+  }
+
+  /**
+   * 记录桥接错误
+   * @param error 错误
+   */
+  private recordError(error: unknown): void {
+    this.lastError =
+      error instanceof Error ? error.message : String(error);
+    this.notifyStatus();
+  }
+
+  /**
+   * 通知状态变化
+   */
+  private notifyStatus(): void {
+    this.statusListener?.(this.getStatus());
   }
 
   /**
@@ -429,6 +584,13 @@ export default class Socks5Bridge {
     request: IncomingMessage,
     response: ServerResponse,
   ) {
+    if (!this.isAuthorized(request.headers['proxy-authorization'])) {
+      response.writeHead(407, {
+        'Proxy-Authenticate': 'Basic realm="yuan-socks5-bridge"',
+      });
+      response.end('Proxy authentication required');
+      return;
+    }
     if (!this.options) {
       response.statusCode = 503;
       response.end('SOCKS5 bridge not ready');
@@ -481,6 +643,7 @@ export default class Socks5Bridge {
         },
       );
       upstream.on('error', (error) => {
+        this.recordError(error);
         if (!response.headersSent) {
           response.statusCode = 502;
           response.end(error.message);
@@ -488,6 +651,7 @@ export default class Socks5Bridge {
       });
       request.pipe(upstream);
     } catch (error) {
+      this.recordError(error);
       if (!response.headersSent) {
         response.statusCode = 502;
         response.end((error as Error).message);
@@ -506,6 +670,12 @@ export default class Socks5Bridge {
     clientSocket: Duplex,
     head: Buffer,
   ) {
+    if (!this.isAuthorized(request.headers['proxy-authorization'])) {
+      clientSocket.end(
+        'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="yuan-socks5-bridge"\r\n\r\n',
+      );
+      return;
+    }
     if (!this.options) {
       clientSocket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
       return;
@@ -526,7 +696,8 @@ export default class Socks5Bridge {
         socket.write(head);
       }
       clientSocket.pipe(socket).pipe(clientSocket);
-    } catch {
+    } catch (error) {
+      this.recordError(error);
       clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
     }
   }

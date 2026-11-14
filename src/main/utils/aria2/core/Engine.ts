@@ -3,11 +3,13 @@ import { spawn } from 'child_process';
 import { existsSync, writeFile, unlink } from 'node:fs';
 import is from 'electron-is';
 
+import { resolve } from 'node:path';
 import {
   getEnginePidPath,
   getAria2BinPath,
   getAria2ConfPath,
   getSessionPath,
+  getUserDataPath,
   transformConfig,
 } from '../utils/index';
 import {
@@ -18,6 +20,22 @@ import { aria2Logger } from '../../logger';
 import { SystemConfig, UserConfig } from './ConfigManager';
 import { ChildProcess } from 'node:child_process';
 import { engineArchMap } from '../configs/engine';
+import {
+  buildEnginePersistenceArgs,
+  DEFAULT_ENGINE_PERSISTENCE_SETTINGS,
+  normalizePersistenceSettings,
+  probeEngineCapabilities,
+  recoverSqliteSessionIdentity,
+  recoverTextSessionIdentity,
+  resolveSqliteDbPath,
+  shouldUseSqlitePersistence,
+  UNSUPPORTED_ENGINE_CAPABILITIES,
+} from '../engine';
+import type {
+  EngineCapabilities,
+  EnginePersistenceSettings,
+  PreparedEngineStartup,
+} from '../engine';
 
 // 获取当前系统平台和架构信息
 const { platform, arch } = process;
@@ -28,6 +46,10 @@ const { platform, arch } = process;
 type OptionsType = {
   systemConfig: SystemConfig; // 系统配置
   userConfig: UserConfig; // 用户配置
+  persistenceSettings?: EnginePersistenceSettings; // 持久化设置
+  startupGuard?: {
+    prepare: (args: readonly string[]) => Promise<PreparedEngineStartup | null>;
+  }; // 启动恢复守卫
 };
 
 /**
@@ -48,6 +70,20 @@ export default class Engine {
   onUnexpectedExit?: () => void;
   /** 是否正在主动停止 */
   private stopping = false;
+  /** 引擎能力报告 */
+  private capabilities: EngineCapabilities = {
+    ...UNSUPPORTED_ENGINE_CAPABILITIES,
+  };
+  /** 持久化设置 */
+  private persistenceSettings: EnginePersistenceSettings;
+  /** 启动恢复守卫 */
+  private startupGuard?: OptionsType['startupGuard'];
+  /** 待执行的启动恢复动作 */
+  private pendingReconcile?: (isStopping: () => boolean) => Promise<void>;
+  /** 最近一次启动错误 */
+  private lastStartError = '';
+  /** 最近的标准错误输出 */
+  private recentStderr = '';
 
   /**
    * 构造函数
@@ -58,6 +94,119 @@ export default class Engine {
 
     this.systemConfig = options.systemConfig;
     this.userConfig = options.userConfig;
+    this.persistenceSettings = normalizePersistenceSettings(
+      options.persistenceSettings ?? DEFAULT_ENGINE_PERSISTENCE_SETTINGS,
+    );
+    this.startupGuard = options.startupGuard;
+  }
+
+  /**
+   * 获取引擎能力
+   * @returns 能力报告
+   */
+  getCapabilities(): EngineCapabilities {
+    return this.capabilities;
+  }
+
+  /**
+   * 获取当前持久化模式
+   * @returns sqlite 或 text
+   */
+  getPersistenceMode(): 'sqlite' | 'text' {
+    return shouldUseSqlitePersistence(
+      this.capabilities,
+      this.persistenceSettings,
+    )
+      ? 'sqlite'
+      : 'text';
+  }
+
+  /**
+   * 获取解析后的 sqlite 数据库路径
+   * @returns 数据库绝对路径
+   */
+  getSqliteDbPath(): string {
+    return resolveSqliteDbPath(
+      this.persistenceSettings,
+      resolve(getUserDataPath(), './aria2'),
+    );
+  }
+
+  /**
+   * 获取最近一次启动错误
+   * @returns 错误文本
+   */
+  getLastStartError(): string {
+    return this.lastStartError;
+  }
+
+  /**
+   * 获取最近标准错误输出
+   * @returns 尾部日志
+   */
+  getRecentStderr(): string {
+    return this.recentStderr;
+  }
+
+  /**
+   * 更新持久化设置
+   * @param settings 新设置
+   */
+  setPersistenceSettings(settings: EnginePersistenceSettings) {
+    this.persistenceSettings = normalizePersistenceSettings(settings);
+  }
+
+  /**
+   * 设置启动恢复守卫
+   * @param guard 守卫
+   */
+  setStartupGuard(guard: OptionsType['startupGuard']) {
+    this.startupGuard = guard;
+  }
+
+  /**
+   * 执行启动恢复动作
+   * @returns 恢复结果
+   */
+  async reconcileStartup(): Promise<void> {
+    const reconcile = this.pendingReconcile;
+    this.pendingReconcile = undefined;
+    if (!reconcile) {
+      return;
+    }
+    await reconcile(() => this.stopping);
+  }
+
+  /**
+   * 恢复会话身份
+   * sqlite3 模式修复任务行 GID，文本模式修复会话条目 GID
+   */
+  private async recoverSessionIdentity(): Promise<void> {
+    try {
+      if (this.getPersistenceMode() === 'sqlite') {
+        const result = await recoverSqliteSessionIdentity(this.getSqliteDbPath());
+        if (result?.changed) {
+          aria2Logger.warn(
+            '[Yuna-Aria2] recovered sqlite session identities:',
+            result,
+          );
+        }
+        return;
+      }
+      const result = await recoverTextSessionIdentity(getSessionPath());
+      if (result?.changed) {
+        aria2Logger.warn(
+          '[Yuna-Aria2] recovered text session identities:',
+          result,
+        );
+      }
+    } catch (error) {
+      // 身份恢复失败不阻断启动，保留原始会话供后续排查
+      aria2Logger.warn(
+        '[Yuna-Aria2] recover session identity failed:',
+        (error as { message?: string }).message,
+      );
+    }
   }
 
   /**
@@ -92,23 +241,82 @@ export default class Engine {
       return;
     }
 
-    // 获取引擎二进制文件路径和启动参数
+    // 获取引擎二进制文件路径
     const binPath = this.getEngineBinPath();
-    const args = this.getStartArgs();
 
     // 启动前清理上次遗留的引擎进程，避免直接覆盖 PID 文件
     await this.cleanupStaleProcess();
 
     this.stopping = false;
+    this.lastStartError = '';
+    this.recentStderr = '';
+
+    // 启动前探测能力，探测失败按文本会话回退
+    this.capabilities = await probeEngineCapabilities(binPath);
+
+    // 在读取会话前修复 GID 身份，避免磁力任务丢失或重复
+    await this.recoverSessionIdentity();
+
+    // 根据能力与持久化设置构建启动参数
+    const baseArgs = this.getStartArgs();
+    let args = baseArgs;
+    this.pendingReconcile = undefined;
+    if (this.startupGuard) {
+      try {
+        const prepared = await this.startupGuard.prepare(baseArgs);
+        if (prepared) {
+          args = prepared.args;
+          this.pendingReconcile = prepared.reconcile;
+        }
+      } catch (error) {
+        // 恢复守卫失败不能阻断引擎启动
+        aria2Logger.warn(
+          '[Yuna-Aria2] prepare startup guard failed:',
+          (error as { message?: string }).message,
+        );
+      }
+    }
 
     // 创建Aria2子进程
-    this.instance = spawn(binPath, args, {
+    const instance = spawn(binPath, args, {
       windowsHide: true, // 避免 Windows 下弹出控制台窗口
-      stdio: is.dev() ? 'pipe' : 'ignore', // 开发环境下管道输出，生产环境忽略
+      stdio: ['ignore', is.dev() ? 'pipe' : 'ignore', 'pipe'], // 仅保留诊断所需输出
+    });
+    this.instance = instance;
+
+    // 持续采集标准错误，供 sqlite3 损坏诊断与恢复使用
+    instance.stderr?.on('data', (data) => {
+      const text = data.toString();
+      this.recentStderr = `${this.recentStderr}${text}`.slice(-16384);
+      if (is.dev()) {
+        aria2Logger.log('[Yuna-Aria2] engine stderr===>', text);
+      }
+    });
+    // 开发环境下监听标准输出
+    if (is.dev()) {
+      instance.stdout?.on('data', (data) => {
+        aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
+      });
+    }
+
+    // 等待进程真正创建，失败时向调用方抛出
+    await new Promise<void>((resolveSpawn, rejectSpawn) => {
+      const onSpawn = () => {
+        instance.removeListener('error', onError);
+        resolveSpawn();
+      };
+      const onError = (error: Error) => {
+        instance.removeListener('spawn', onSpawn);
+        this.lastStartError = error.message;
+        this.instance = null;
+        rejectSpawn(error);
+      };
+      instance.once('spawn', onSpawn);
+      instance.once('error', onError);
     });
 
     // 写入带归属信息的 PID 记录
-    const pid = this.instance.pid;
+    const pid = instance.pid;
     if (pid) {
       this.writePidFile(
         pidPath,
@@ -119,7 +327,10 @@ export default class Engine {
     }
 
     // 监听进程关闭事件，清理PID文件
-    this.instance.once('close', (code, signal) => {
+    instance.once('close', (code, signal) => {
+      if (this.instance === instance) {
+        this.instance = null;
+      }
       try {
         unlink(pidPath, (err) => {
           if (err) {
@@ -142,17 +353,6 @@ export default class Engine {
         this.onUnexpectedExit?.();
       }
     });
-
-    // 开发环境下监听进程输出
-    if (is.dev()) {
-      this.instance.stdout?.on('data', (data) => {
-        aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
-      });
-
-      this.instance.stderr?.on('data', (data) => {
-        aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
-      });
-    }
   }
 
   /**
@@ -230,10 +430,17 @@ export default class Engine {
       '--force-save=true',
     ];
 
-    // 如果会话文件存在，添加输入文件参数以恢复之前的下载任务
-    if (sessionIsExist) {
-      result = [...result, `--input-file=${sessionPath}`];
-    }
+    // 按引擎能力构建持久化参数，不支持 sqlite3 时回退文本会话
+    result = [
+      ...result,
+      ...buildEnginePersistenceArgs({
+        capabilities: this.capabilities,
+        settings: this.persistenceSettings,
+        defaultDir: resolve(getUserDataPath(), './aria2'),
+        sessionPath,
+        sessionExists: sessionIsExist,
+      }),
+    ];
 
     // 复制系统配置作为额外配置
     const extraConfig: Partial<SystemConfig> = {

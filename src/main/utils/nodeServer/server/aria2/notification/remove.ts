@@ -44,5 +44,8 @@ export default async function removeNotification({
   }
   aria2Logger.info('[Aria2-Server] 删除通知:', { id, removed });
 
-  return { removed, unread: store.countUnread() };
+  return {
+    removed,
+    unread: store.countUnread(Aria2Monitor.getHiddenNotificationKinds()),
+  };
 }

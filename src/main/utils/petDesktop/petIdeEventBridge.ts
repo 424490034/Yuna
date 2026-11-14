@@ -1,6 +1,5 @@
 import { BrowserWindow } from 'electron';
 import { aiLogger } from '../logger';
-import { winNotification } from '../ElectronNotification';
 import {
   getIdeRunningTurnSummaries,
   listSubAgentSnapshotViews,
@@ -380,26 +379,23 @@ export function pushUsageReport(): void {
   pushEvent(buildUsageReport());
 }
 
-/** 推送下载通知（应用通知由下载通知开关控制；桌宠通知另受总开关控制） */
+/**
+ * 推送桌宠下载通知
+ * 系统通知由下载通知桥独立投递，此处只负责桌宠气泡与播报
+ * @param payload 下载通知负载
+ */
 export function pushDownloadNotice(
   payload: Omit<PetDownloadNoticePayload, 'type'>,
 ): void {
   try {
     const settings = getPetSettingsStore().getSettings();
-    if (!settings.downloadNotice) {
-      return;
-    }
-    winNotification({
-      title: payload.title,
-      body: payload.body || '下载任务状态已更新',
-    });
-    if (!settings.enabled) {
+    if (!settings.downloadNotice || !settings.enabled) {
       return;
     }
     pushEvent({ type: 'download-notice', ...payload });
   } catch (err) {
     aiLogger.warn(
-      `[petIdeEventBridge] 下载通知推送失败: ${err instanceof Error ? err.message : String(err)}`,
+      `[petIdeEventBridge] 桌宠下载通知推送失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }

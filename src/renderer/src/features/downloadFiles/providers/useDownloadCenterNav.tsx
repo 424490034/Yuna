@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import React, {
   createContext,
   useCallback,
@@ -8,23 +9,125 @@ import React, {
   useState,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { AllReducers } from '../../../reducers';
+import store, { AllReducers } from '../../../reducers';
 import { IpcMainKey } from '../../../consts/ipcRenderer';
 import { Storage } from '../../../utils/storage';
 import { useMessage } from '../../../hooks/useMessage';
 import type { DefIcon } from '../../../reducers/apps';
 import type { DownloadFilterKey } from '../pages/Downloads/types';
+import type {
+  PendingTorrentPrefill,
+  TaskPrefillInput,
+  TorrentPrefillPayload,
+} from '../components/AddTaskDialog/types';
 
 /** 下载中心导航键 */
 export type DownloadCenterNavKey =
   | 'dashboard'
   | 'downloads'
+  | 'createTorrent'
+  | 'legacyImport'
+  | 'plugins'
   | 'trackers'
+  | 'integration'
   | 'settings'
   | 'notifications';
 
 /** 下载筛选键 */
 export type { DownloadFilterKey };
+
+/** 系统入口事件负载 */
+type DownloadCenterIngressPayload =
+  | { kind: 'navigate'; navKey: 'downloads' | 'settings' }
+  | { kind: 'add'; mode: 'links' | 'torrent'; url?: string }
+  | { kind: 'task'; gid: string }
+  | { kind: 'torrent'; file: TorrentPrefillPayload };
+
+/** 入口事件订阅者 */
+type IngressSubscriber = (payload: DownloadCenterIngressPayload) => void;
+
+/** 入口事件订阅者集合 */
+const ingressSubscribers = new Set<IngressSubscriber>();
+/** 下载中心隐藏时暂存的入口事件 */
+const ingressBacklog: DownloadCenterIngressPayload[] = [];
+/** 入口桥是否已绑定 */
+let ingressBridgeBound = false;
+
+/** 显示下载中心窗口 */
+const showDownloadCenter = (): void => {
+  const app = store.getState().apps.downloadFlat;
+  store.dispatch({ type: app.action, payload: 'front' });
+};
+
+/** 分发系统入口事件 */
+const emitDownloadCenterIngress = (
+  payload: DownloadCenterIngressPayload,
+): void => {
+  showDownloadCenter();
+  if (ingressSubscribers.size === 0) {
+    ingressBacklog.push(payload);
+    return;
+  }
+  ingressSubscribers.forEach((subscriber) => subscriber(payload));
+};
+
+/** 通知主进程系统入口队列可以开始消费 */
+const markDownloadCenterIngressReady = (): void => {
+  void window.electron?.ipcRenderer.invokeMessage(
+    IpcMainKey.DownloadCenterIngressReady,
+  );
+};
+
+/** 等待后端就绪后再通知主进程，避免种子解析接口尚未启动 */
+const waitBackendThenMarkIngressReady = (): void => {
+  if (!window.electron?.ipcRenderer) {
+    return;
+  }
+  let unsubscribe: (() => void) | undefined;
+  let marked = false;
+  const handleReady = (): void => {
+    if (marked) {
+      return;
+    }
+    marked = true;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    markDownloadCenterIngressReady();
+  };
+  unsubscribe = window.electron.ipcRenderer.on(
+    IpcMainKey.BackendReady,
+    handleReady,
+  );
+  void window.electron.ipcRenderer
+    .invokeMessage(IpcMainKey.BackendIsReady)
+    .then((ready: unknown) => {
+      if (ready) {
+        handleReady();
+      }
+    })
+    .catch(() => undefined);
+};
+
+/** 绑定主进程入口事件，后端就绪后通知主进程消费 */
+const bindDownloadCenterIngress = (): void => {
+  if (ingressBridgeBound || !window.electron?.ipcRenderer) {
+    return;
+  }
+  ingressBridgeBound = true;
+  window.electron.ipcRenderer.on(
+    IpcMainKey.DownloadCenterIngress,
+    (...args: unknown[]) => {
+      const payload = args[0] as DownloadCenterIngressPayload | undefined;
+      if (payload) {
+        emitDownloadCenterIngress(payload);
+      }
+    },
+  );
+  waitBackendThenMarkIngressReady();
+};
+
+// 模块加载即绑定，保证下载中心隐藏时也能接收并暂存系统入口
+bindDownloadCenterIngress();
 
 /** 导航上下文 */
 interface DownloadCenterNavContextValue {
@@ -44,14 +147,24 @@ interface DownloadCenterNavContextValue {
   wnapp: DefIcon;
   /** 打开新增任务对话框 */
   openAddTask: () => void;
+  /** 打开新增任务对话框并带入重试预填数据 */
+  openAddTaskWithPrefill: (prefill: TaskPrefillInput) => void;
   /** 新增任务对话框是否打开 */
   addTaskOpen: boolean;
   /** 关闭新增任务对话框 */
   closeAddTask: () => void;
+  /** 重试预填数据 */
+  addTaskPrefill: TaskPrefillInput | null;
   /** 外部协议带入的链接 */
   pendingUrl: string | null;
   /** 清空外部协议链接 */
   clearPendingUrl: () => void;
+  /** 系统入口带入的种子预填 */
+  pendingTorrents: PendingTorrentPrefill[];
+  /** 消费已加入种子队列的预填 */
+  consumePendingTorrents: (ids: string[]) => void;
+  /** 新增任务默认标签页 */
+  addTaskTab: 'links' | 'torrent';
   /** 需要聚焦的任务 */
   focusTaskId: string | null;
   /** 设置聚焦任务 */
@@ -85,8 +198,17 @@ export const DownloadCenterNavProvider: React.FC<
   );
   // 新增任务对话框状态
   const [addTaskOpen, setAddTaskOpen] = useState(false);
+  // 重试预填数据
+  const [addTaskPrefill, setAddTaskPrefill] =
+    useState<TaskPrefillInput | null>(null);
   // 外部协议带入的链接
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  // 系统入口带入的种子预填
+  const [pendingTorrents, setPendingTorrents] = useState<
+    PendingTorrentPrefill[]
+  >([]);
+  // 新增任务默认标签页
+  const [addTaskTab, setAddTaskTab] = useState<'links' | 'torrent'>('links');
   // 需要聚焦的任务
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   // 下载窗口状态
@@ -131,18 +253,83 @@ export const DownloadCenterNavProvider: React.FC<
 
   // 打开新增任务
   const openAddTask = useCallback(() => {
+    setAddTaskTab('links');
+    setAddTaskPrefill(null);
+    setAddTaskOpen(true);
+  }, []);
+
+  // 打开新增任务并带入重试预填数据
+  const openAddTaskWithPrefill = useCallback((prefill: TaskPrefillInput) => {
+    setAddTaskTab('links');
+    setAddTaskPrefill(prefill);
     setAddTaskOpen(true);
   }, []);
 
   // 关闭新增任务
   const closeAddTask = useCallback(() => {
     setAddTaskOpen(false);
+    setAddTaskPrefill(null);
+    setPendingTorrents([]);
+    setAddTaskTab('links');
+  }, []);
+
+  // 消费已加入种子队列的预填
+  const consumePendingTorrents = useCallback((ids: string[]) => {
+    const consumed = new Set(ids);
+    setPendingTorrents((previous) =>
+      previous.filter((item) => !consumed.has(item.id)),
+    );
   }, []);
 
   // 清空外部协议链接
   const clearPendingUrl = useCallback(() => {
     setPendingUrl(null);
   }, []);
+
+  // 处理主进程系统入口事件
+  const handleIngress = useCallback(
+    (payload: DownloadCenterIngressPayload) => {
+      switch (payload.kind) {
+        case 'navigate':
+          setNavKey(payload.navKey);
+          break;
+        case 'add':
+          setNavKey('downloads');
+          setAddTaskPrefill(null);
+          setPendingUrl(payload.url ?? null);
+          setAddTaskTab(payload.mode);
+          setAddTaskOpen(true);
+          break;
+        case 'task':
+          setFilter('all');
+          setNavKey('downloads');
+          setFocusTaskId(payload.gid);
+          break;
+        case 'torrent':
+          setNavKey('downloads');
+          setAddTaskPrefill(null);
+          setPendingUrl(null);
+          setAddTaskTab('torrent');
+          setPendingTorrents((previous) => [
+            ...previous,
+            { id: crypto.randomUUID(), ...payload.file },
+          ]);
+          setAddTaskOpen(true);
+          break;
+      }
+    },
+    [],
+  );
+
+  // 订阅系统入口事件并在挂载时消费暂存事件
+  useEffect(() => {
+    ingressSubscribers.add(handleIngress);
+    const backlog = ingressBacklog.splice(0);
+    backlog.forEach(handleIngress);
+    return () => {
+      ingressSubscribers.delete(handleIngress);
+    };
+  }, [handleIngress]);
 
   // 监听外部协议请求
   useEffect(() => {
@@ -167,7 +354,7 @@ export const DownloadCenterNavProvider: React.FC<
             | undefined;
           const text = [notification?.title, notification?.body]
             .filter(Boolean)
-            .join('：');
+            .join(': ');
           if (text) {
             if (notification?.severity === 'error') {
               messageRef.current.error(text);
@@ -182,6 +369,7 @@ export const DownloadCenterNavProvider: React.FC<
         if (payload.kind === 'url' && payload.url) {
           setNavKey('downloads');
           setPendingUrl(payload.url);
+          setAddTaskPrefill(null);
           setAddTaskOpen(true);
           return;
         }
@@ -193,6 +381,7 @@ export const DownloadCenterNavProvider: React.FC<
           payload.command === 'application:new-bt-task'
         ) {
           setNavKey('downloads');
+          setAddTaskPrefill(null);
           setAddTaskOpen(true);
           return;
         }
@@ -221,6 +410,14 @@ export const DownloadCenterNavProvider: React.FC<
         const payload = args[0] as
           | { type?: string; data?: unknown }
           | undefined;
+        if (payload?.type === 'task-focus') {
+          const focus = payload.data as { gid?: string } | undefined;
+          if (focus?.gid) {
+            setNavKey('downloads');
+            setFocusTaskId(focus.gid);
+          }
+          return;
+        }
         if (payload?.type !== 'notification-added') {
           return;
         }
@@ -229,7 +426,7 @@ export const DownloadCenterNavProvider: React.FC<
           | undefined;
         const text = [notification?.title, notification?.body]
           .filter(Boolean)
-          .join('：');
+          .join(': ');
         if (!text) {
           return;
         }
@@ -276,10 +473,15 @@ export const DownloadCenterNavProvider: React.FC<
       toggleCollapsed,
       wnapp,
       openAddTask,
+      openAddTaskWithPrefill,
       addTaskOpen,
       closeAddTask,
+      addTaskPrefill,
       pendingUrl,
       clearPendingUrl,
+      pendingTorrents,
+      consumePendingTorrents,
+      addTaskTab,
       focusTaskId,
       setFocusTaskId,
     }),
@@ -292,10 +494,15 @@ export const DownloadCenterNavProvider: React.FC<
       toggleCollapsed,
       wnapp,
       openAddTask,
+      openAddTaskWithPrefill,
       addTaskOpen,
       closeAddTask,
+      addTaskPrefill,
       pendingUrl,
       clearPendingUrl,
+      pendingTorrents,
+      consumePendingTorrents,
+      addTaskTab,
       focusTaskId,
     ],
   );
@@ -314,7 +521,7 @@ export const DownloadCenterNavProvider: React.FC<
 export const useDownloadCenterNav = () => {
   const context = useContext(DownloadCenterNavContext);
   if (!context) {
-    throw new Error('useDownloadCenterNav 必须在下载中心内部使用');
+    throw new Error(t("useDownloadCenterNav must be used inside the download center"));
   }
   return context;
 };

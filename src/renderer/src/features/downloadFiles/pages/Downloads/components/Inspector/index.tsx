@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
@@ -36,6 +37,8 @@ import { PeersTab } from './PeersTab';
 import { TrackersTab } from './TrackersTab';
 import { ActivityTab } from './ActivityTab';
 import { MultiSelectionSummary } from './MultiSelectionSummary';
+import { MultiSelectionActions } from './MultiSelectionActions';
+import { buildSeedingMetrics } from './utils/seeding';
 
 /** 抽屉根元素 */
 const Root = styled.section<{ $height: number }>`
@@ -163,9 +166,15 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [pendingAction, setPendingAction] =
     useState<DownloadRowAction | null>(null);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
-  const { status, files, peers, options } = useTaskDetail(
+  const { status, files, peers, options, refresh } = useTaskDetail(
     task?.id ?? '',
     visible && Boolean(task),
+  );
+
+  // 做种指标
+  const seeding = useMemo(
+    () => (task ? buildSeedingMetrics(task, status, options) : null),
+    [options, status, task],
   );
 
   // 切换任务时回到概览
@@ -246,19 +255,19 @@ export const Inspector: React.FC<InspectorProps> = ({
       <Root $height={resolvedHeight}>
         <ResizeHandle
           role="separator"
-          aria-label="调整详情高度"
+          aria-label={t("Resize details panel")}
           onMouseDown={handleResizeStart}
         />
         <Head>
           <TitleBlock>
-            <Name>已选择 {selectedTasks.length} 个任务</Name>
-            <PathText>多选汇总</PathText>
+            <Name>{t("Selected")} {selectedTasks.length} {t("tasks")}</Name>
+            <PathText>{t("Selection summary")}</PathText>
           </TitleBlock>
           <HeadRight>
             <DownloaderButton
               size="icon-sm"
               variant="ghost"
-              aria-label="关闭详情"
+              aria-label={t("Close details")}
               onClick={onClose}
             >
               <ChevronDown />
@@ -268,6 +277,9 @@ export const Inspector: React.FC<InspectorProps> = ({
         <Body>
           <MultiSelectionSummary tasks={selectedTasks} />
         </Body>
+        <ActionBar>
+          <MultiSelectionActions tasks={selectedTasks} />
+        </ActionBar>
       </Root>
     );
   }
@@ -277,24 +289,31 @@ export const Inspector: React.FC<InspectorProps> = ({
   }
 
   const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
-  const readOnly =
-    !isBt ||
-    files.length <= 1 ||
-    task.status === 'complete' ||
-    task.status === 'error' ||
-    task.status === 'removed';
+  const isMetalink = task.type === 'metalink';
+  const canSelectFiles = isBt || isMetalink;
+  // 文件选择只读原因
+  const fileReadOnlyReason = !canSelectFiles
+    ? t("File selection is only available for BT / Metalink tasks")
+    : task.status === 'complete'
+      ? t("The task has completed; file selection is read-only")
+      : task.status === 'removed'
+        ? t("The task was removed; file selection is read-only")
+        : files.length <= 1
+          ? t("The file list is not ready or contains only one file")
+          : '';
+  const filesReadOnly = Boolean(fileReadOnlyReason);
 
   const tabs = [
-    { key: 'overview', label: '概览', icon: <Info /> },
-    { key: 'files', label: '文件', icon: <Files /> },
-    { key: 'pieces', label: '分片', icon: <Grid3x3 /> },
+    { key: 'overview', label: t("Overview"), icon: <Info /> },
+    { key: 'files', label: t("Files"), icon: <Files /> },
+    { key: 'pieces', label: t("Pieces"), icon: <Grid3x3 /> },
     ...(isBt
       ? [
-          { key: 'peers', label: '节点', icon: <Users /> },
+          { key: 'peers', label: t("Peers"), icon: <Users /> },
           { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
         ]
       : []),
-    { key: 'activity', label: '活动', icon: <SquareActivity /> },
+    { key: 'activity', label: t("Activity"), icon: <SquareActivity /> },
   ];
 
   // 当前 tab 不可用时回退概览
@@ -304,7 +323,7 @@ export const Inspector: React.FC<InspectorProps> = ({
     <Root $height={resolvedHeight}>
       <ResizeHandle
         role="separator"
-        aria-label="调整详情高度"
+        aria-label={t("Resize details panel")}
         onMouseDown={handleResizeStart}
       />
       <Head>
@@ -319,7 +338,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           <DownloaderButton
             size="icon-sm"
             variant="ghost"
-            aria-label="关闭详情"
+            aria-label={t("Close details")}
             onClick={onClose}
           >
             <ChevronDown />
@@ -332,15 +351,23 @@ export const Inspector: React.FC<InspectorProps> = ({
           <OverviewTab
             task={task}
             status={status}
+            options={options}
             events={activityResult.data?.events ?? []}
           />
         ) : null}
         {activeTab === 'files' ? (
-          <FilesTab gid={task.id} files={files} readOnly={readOnly} />
+          <FilesTab
+            gid={task.id}
+            files={files}
+            readOnly={filesReadOnly}
+            readOnlyReason={fileReadOnlyReason}
+          />
         ) : null}
         {activeTab === 'pieces' ? <PiecesTab status={status} /> : null}
         {activeTab === 'peers' ? <PeersTab peers={peers} /> : null}
-        {activeTab === 'trackers' ? <TrackersTab status={status} /> : null}
+        {activeTab === 'trackers' ? (
+          <TrackersTab task={task} status={status} onRefresh={refresh} />
+        ) : null}
         {activeTab === 'activity' ? (
           <ActivityTab
             gid={task.id}
@@ -357,7 +384,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('pause')}
           >
-            <Pause /> 暂停
+            <Pause /> {t("Pause")}
           </DownloaderButton>
         ) : null}
         {task.status === 'paused' || task.status === 'waiting' ? (
@@ -368,7 +395,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('resume')}
           >
-            <Play /> 继续
+            <Play /> {t("Resume")}
           </DownloaderButton>
         ) : null}
         {task.status === 'error' ? (
@@ -379,7 +406,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('retry')}
           >
-            <RotateCw /> 重试
+            <RotateCw /> {t("Retry")}
           </DownloaderButton>
         ) : null}
         {task.status === 'complete' && isBt ? (
@@ -390,7 +417,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('reseed')}
           >
-            <RefreshCw /> 重新做种
+            <RefreshCw /> {t("Seed again")}
           </DownloaderButton>
         ) : null}
         {task.status === 'complete' ? (
@@ -401,7 +428,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('redownload')}
           >
-            <Download /> 重新下载
+            <Download /> {t("Re-download")}
           </DownloaderButton>
         ) : null}
         {task.isSeeding ? (
@@ -412,7 +439,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             disabled={pendingAction !== null}
             onClick={() => void runAction('stop-seeding')}
           >
-            <CircleStop /> 停止做种
+            <CircleStop /> {t("Stop seeding")}
           </DownloaderButton>
         ) : null}
         <DownloaderButton
@@ -422,10 +449,10 @@ export const Inspector: React.FC<InspectorProps> = ({
           disabled={pendingAction !== null}
           onClick={() => void runAction('open-folder')}
         >
-          <FolderOpen /> 打开文件夹
+          <FolderOpen /> {t("Open folder")}
         </DownloaderButton>
         <DownloaderButton size="xs" variant="outline" onClick={handleCopyLink}>
-          <Copy /> 复制链接
+          <Copy /> {t("Copy link")}
         </DownloaderButton>
         <DownloaderButton
           size="xs"
@@ -434,10 +461,18 @@ export const Inspector: React.FC<InspectorProps> = ({
           disabled={pendingAction !== null}
           onClick={() => void runAction('remove')}
         >
-          <Trash2 /> 移除
+          <Trash2 /> {t("Remove")}
         </DownloaderButton>
+        {isBt && seeding ? (
+          <>
+            <span>{t("Share ratio")} {seeding.ratioText}</span>
+            <span>
+              {t("Seeding")} {seeding.durationText} / {seeding.limitText}
+            </span>
+          </>
+        ) : null}
         <span>
-          {options?.split ? `连接数 ${options.split}` : ''}
+          {options?.split ? t("Connections {0}", { "0": options.split }) : ''}
         </span>
       </ActionBar>
     </Root>

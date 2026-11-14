@@ -1,9 +1,14 @@
+import { t } from '../../../i18n';
 import { useCallback, useState } from 'react';
 import {
   useBatchPauseTask,
+  useBatchReAddTask,
   useBatchRemoveTask,
   useBatchResumeTask,
+  useBatchStopSeeding,
   useForcePauseTask,
+  useMoveTasks,
+  useOpenTaskFile,
   usePauseTask,
   useReAddTask,
   useRemoveTask,
@@ -11,8 +16,24 @@ import {
   useResumeTask,
   useStopSeeding,
 } from '../../../../../apis/aria2/task';
-import { useRemoveTaskResult } from '../../../../../apis/aria2/query';
+import {
+  useCheckTaskFileExists,
+  useGetTaskMagnet,
+  useGetTaskRequestPrefill,
+  useRemoveTaskResult,
+} from '../../../../../apis/aria2/query';
 import { useBatchDeleteFiles } from '../../../../../apis/aria2/downloader';
+import type {
+  BatchReAddTaskResponse,
+  BatchStopSeedingResponse,
+  MoveTasksRequest,
+  MoveTasksResponse,
+} from '../../../../../apis/aria2/task';
+import type {
+  CheckTaskFileExistsResponse,
+  GetTaskMagnetResponse,
+  TaskRequestPrefill,
+} from '../../../../../apis/aria2/query';
 
 /**
  * 下载任务操作
@@ -37,6 +58,14 @@ export const useTaskActions = () => {
   const [, batchPause] = useBatchPauseTask({ gids: [] });
   const [, batchResume] = useBatchResumeTask({ gids: [] });
   const [, batchRemove] = useBatchRemoveTask({ gids: [] });
+  const [, batchReAdd] = useBatchReAddTask({ gids: [], mode: 'retry' });
+  const [, batchStopSeeding] = useBatchStopSeeding({ gids: [] });
+  const [, batchMove] = useMoveTasks({ gids: [], direction: 'up' });
+  // 文件与磁力链接操作
+  const [, checkFileExists] = useCheckTaskFileExists({ gid: '' });
+  const [, getMagnet] = useGetTaskMagnet({ gid: '' });
+  const [, getPrefill] = useGetTaskRequestPrefill({ gid: '' });
+  const [, openFile] = useOpenTaskFile({ gid: '' });
   // 批量删除文件
   const [, batchDelete] = useBatchDeleteFiles();
 
@@ -124,10 +153,10 @@ export const useTaskActions = () => {
 
   // 执行单任务操作并维护处理中状态
   const runSingleAction = useCallback(
-    async (gid: string, action: () => Promise<unknown>) => {
+    async <T,>(gid: string, action: () => Promise<T>): Promise<T> => {
       markPending([gid], true);
       try {
-        await action();
+        return await action();
       } finally {
         markPending([gid], false);
       }
@@ -144,9 +173,9 @@ export const useTaskActions = () => {
 
   // 重新下载完成任务
   const redownloadTask = useCallback(
-    (gid: string) =>
+    (gid: string, overwrite = false) =>
       runSingleAction(gid, () =>
-        reAddTask({ data: { gid, mode: 'redownload' } }),
+        reAddTask({ data: { gid, mode: 'redownload', overwrite } }),
       ),
     [reAddTask, runSingleAction],
   );
@@ -163,6 +192,46 @@ export const useTaskActions = () => {
     (gid: string) =>
       runSingleAction(gid, () => stopSeeding({ data: { gid } })),
     [runSingleAction, stopSeeding],
+  );
+
+  // 重新下载前检查目标文件是否已存在
+  const checkRedownloadTarget = useCallback(
+    (gid: string): Promise<CheckTaskFileExistsResponse> =>
+      runSingleAction(gid, async () => {
+        const response = await checkFileExists({ data: { gid } });
+        return response.data;
+      }),
+    [checkFileExists, runSingleAction],
+  );
+
+  // 打开已完成单文件任务
+  const openTaskFile = useCallback(
+    (gid: string) =>
+      runSingleAction(gid, async () => {
+        const response = await openFile({ data: { gid } });
+        return response.data;
+      }),
+    [openFile, runSingleAction],
+  );
+
+  // 获取任务磁力链接
+  const fetchTaskMagnet = useCallback(
+    (gid: string): Promise<GetTaskMagnetResponse> =>
+      runSingleAction(gid, async () => {
+        const response = await getMagnet({ data: { gid } });
+        return response.data;
+      }),
+    [getMagnet, runSingleAction],
+  );
+
+  // 获取带参数重试的预填数据
+  const fetchTaskPrefill = useCallback(
+    (gid: string): Promise<TaskRequestPrefill> =>
+      runSingleAction(gid, async () => {
+        const response = await getPrefill({ data: { gid } });
+        return response.data;
+      }),
+    [getPrefill, runSingleAction],
   );
 
   // 批量暂停
@@ -204,6 +273,81 @@ export const useTaskActions = () => {
     [batchRemove, markPending],
   );
 
+  // 执行批量重新添加并返回逐项结果
+  const runBatchReAdd = useCallback(
+    async (
+      gids: string[],
+      mode: 'retry' | 'redownload' | 'reseed',
+      overwrite = false,
+    ): Promise<BatchReAddTaskResponse> => {
+      const uniqueGids = [...new Set(gids)];
+      markPending(uniqueGids, true);
+      try {
+        const response = await batchReAdd({
+          data: { gids: uniqueGids, mode, overwrite },
+        });
+        return response.data;
+      } finally {
+        markPending(uniqueGids, false);
+      }
+    },
+    [batchReAdd, markPending],
+  );
+
+  // 批量重试
+  const retryTasks = useCallback(
+    (gids: string[]) => runBatchReAdd(gids, 'retry'),
+    [runBatchReAdd],
+  );
+
+  // 批量重新下载
+  const redownloadTasks = useCallback(
+    (gids: string[], overwrite = false) =>
+      runBatchReAdd(gids, 'redownload', overwrite),
+    [runBatchReAdd],
+  );
+
+  // 批量重新做种
+  const reseedTasks = useCallback(
+    (gids: string[]) => runBatchReAdd(gids, 'reseed'),
+    [runBatchReAdd],
+  );
+
+  // 批量停止做种
+  const stopSeedingTasks = useCallback(
+    async (gids: string[]): Promise<BatchStopSeedingResponse> => {
+      const uniqueGids = [...new Set(gids)];
+      markPending(uniqueGids, true);
+      try {
+        const response = await batchStopSeeding({ data: { gids: uniqueGids } });
+        return response.data;
+      } finally {
+        markPending(uniqueGids, false);
+      }
+    },
+    [batchStopSeeding, markPending],
+  );
+
+  // 执行队列移动并返回逐项结果
+  const moveTasks = useCallback(
+    async (
+      gids: string[],
+      direction: MoveTasksRequest['direction'],
+    ): Promise<MoveTasksResponse> => {
+      const uniqueGids = [...new Set(gids)];
+      markPending(uniqueGids, true);
+      try {
+        const response = await batchMove({
+          data: { gids: uniqueGids, direction },
+        });
+        return response.data;
+      } finally {
+        markPending(uniqueGids, false);
+      }
+    },
+    [batchMove, markPending],
+  );
+
   // 批量删除任务与文件
   const deleteTasks = useCallback(
     async (gids: string[], deleteFiles: boolean) => {
@@ -214,7 +358,7 @@ export const useTaskActions = () => {
         if (result.failedCount > 0) {
           const firstError =
             result.results.find((item) => !item.success)?.error ??
-            '部分任务操作失败';
+            t("Some task operations failed");
           throw new Error(firstError);
         }
         return result;
@@ -236,9 +380,18 @@ export const useTaskActions = () => {
     redownloadTask,
     reseedTask,
     stopSeedingTask,
+    checkRedownloadTarget,
+    openTaskFile,
+    fetchTaskMagnet,
+    fetchTaskPrefill,
     pauseTasks,
     resumeTasks,
     removeTasks,
+    retryTasks,
+    redownloadTasks,
+    reseedTasks,
+    stopSeedingTasks,
+    moveTasks,
     deleteTasks,
   };
 };

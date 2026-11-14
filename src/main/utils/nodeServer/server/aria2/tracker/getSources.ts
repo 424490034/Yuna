@@ -10,7 +10,7 @@ import type { Aria2TrackerSyncState } from '../../../../aria2/types/monitor';
 export interface GetTrackerSourcesResponse {
   /** 当前启用的源 */
   sources: string[];
-  /** 内置源分组 */
+  /** 内置源目录 */
   options: typeof TRACKER_SOURCE_OPTIONS;
   /** 同步状态 */
   state: Aria2TrackerSyncState;
@@ -27,9 +27,12 @@ type GetTrackerSourcesProps = LogicFuncProps<
 export default async function getTrackerSources(
   _props: GetTrackerSourcesProps,
 ): Promise<GetTrackerSourcesResponse> {
-  const configManager = Aria2Application.configManager;
-  const sources = (configManager?.getUserConfig('tracker-source', []) ??
-    []) as string[];
+  const service = Aria2Application.trackerService;
+  const settings = service?.getSettings();
+  const sources =
+    settings?.sources
+      .filter((source) => source.enabled)
+      .map((source) => source.url) ?? [];
 
   aria2Logger.info('[Aria2-Server] 获取Tracker源');
 

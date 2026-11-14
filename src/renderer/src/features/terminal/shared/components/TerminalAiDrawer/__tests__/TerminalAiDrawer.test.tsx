@@ -103,7 +103,7 @@ describe('TerminalAiDrawer', () => {
     );
 
     // info 默认浅色主题透传到抽屉壳
-    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'dark');
+    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'white');
 
     fireEvent.click(screen.getByText('toggle-theme'));
 

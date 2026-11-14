@@ -1,30 +1,53 @@
+import { t } from '../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
+import type { MenuProps } from 'antd';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../components/ui/Button';
+import { DownloaderDropdown } from '../../components/ui/Menu';
 import { Alert, DownloaderEmpty } from '../../components/ui/Feedback';
 import { formatBytes, formatSpeed } from './utils';
 import { filterAndSortTasks } from './utils/filter';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { useDownloadTasks } from './hooks/useDownloadTasks';
+import { useMediaTasks } from './hooks/useMediaTasks';
 import { useDownloadStats } from './hooks/useDownloadStats';
 import { useDownloadViewPreferences } from './hooks/useDownloadViewPreferences';
 import { useDownloadsSelection } from './hooks/useDownloadsSelection';
+import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
 import { DownloadTable } from './components/DownloadTable';
+import { MediaTaskPanel } from './components/MediaTaskPanel';
 import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
+import { StatusBar } from './components/StatusBar';
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { BtStorageDialog } from './components/BtStorageDialog';
+import { MagnetFileSelectionDialog } from './components/MagnetFileSelectionDialog';
+import { TaskBatchResultDialog } from './components/TaskBatchResultDialog';
 import type { BtStorageMode } from './components/BtStorageDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
 import type { DownloadTaskView, DownloadTypeFilter } from './types';
-import {
-  useChangeTaskPosition,
-  useGetTaskFiles,
-} from '../../../../apis/aria2/query';
+import { useGetTaskFiles } from '../../../../apis/aria2/query';
 import { useProjectOpenExplorer } from '../../../../apis/basicsOrder';
+import { buildTaskPrefill } from '../../components/AddTaskDialog/prefill';
+import {
+  buildBatchReAddItems,
+  buildBatchStopSeedingItems,
+  buildMoveResultItems,
+  collectExistingRedownloadPaths,
+  resolveMagnetCopy,
+  resolveRedownloadGuard,
+  summarizeBatchReAdd,
+  summarizeBatchStopSeeding,
+  summarizeMoveResult,
+} from './utils/taskActionFeedback';
+import type {
+  TaskActionFeedback,
+  TaskActionFeedbackTone,
+  TaskActionResultItem,
+} from './utils/taskActionFeedback';
 import {
   usePauseAllTask,
   useResumeAllTask,
@@ -38,9 +61,18 @@ import { DownloaderTheme } from '../../styles/tokens';
 type ConfirmRequest =
   | { kind: 'remove'; task: DownloadTaskView }
   | { kind: 'remove-files'; task: DownloadTaskView }
-  | { kind: 'redownload'; task: DownloadTaskView }
+  | { kind: 'redownload'; task: DownloadTaskView; existingPaths: string[] }
   | { kind: 'batch-remove'; gids: string[] }
-  | { kind: 'batch-remove-files'; gids: string[] };
+  | { kind: 'batch-remove-files'; gids: string[] }
+  | { kind: 'batch-redownload'; gids: string[]; existingPaths: string[] };
+
+/** 批量操作结果 */
+interface BatchResultState {
+  /** 标题 */
+  title: string;
+  /** 逐项结果 */
+  items: TaskActionResultItem[];
+}
 
 /** BT 存储操作请求 */
 interface BtStorageRequest {
@@ -102,9 +134,12 @@ export const DownloadsPage: React.FC = () => {
     focusTaskId,
     setFocusTaskId,
     openAddTask,
+    openAddTaskWithPrefill,
     navigate,
   } = useDownloadCenterNav();
   const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
+  const mediaTasks = useMediaTasks();
+  const magnetSelection = useMagnetMetadataSelection();
   const stats = useDownloadStats();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<DownloadTypeFilter>('all');
@@ -119,6 +154,8 @@ export const DownloadsPage: React.FC = () => {
   // BT 存储操作
   const [btStorageRequest, setBtStorageRequest] =
     useState<BtStorageRequest | null>(null);
+  // 批量操作结果明细
+  const [batchResult, setBatchResult] = useState<BatchResultState | null>(null);
   const {
     preferences,
     visibleColumns,
@@ -149,22 +186,281 @@ export const DownloadsPage: React.FC = () => {
     redownloadTask,
     reseedTask,
     stopSeedingTask,
+    checkRedownloadTarget,
+    openTaskFile,
+    fetchTaskMagnet,
+    fetchTaskPrefill,
     pauseTasks,
     resumeTasks,
+    retryTasks,
+    redownloadTasks,
+    reseedTasks,
+    stopSeedingTasks,
+    moveTasks,
     deleteTasks,
   } = useTaskActions();
   const [, fetchFiles] = useGetTaskFiles({ gid: '' });
-  const [, changePosition] = useChangeTaskPosition({
-    gid: '',
-    pos: 0,
-    how: 'POS_SET',
-  });
   const [, openExplorer] = useProjectOpenExplorer();
   const [, pauseAll] = usePauseAllTask();
   const [, resumeAll] = useResumeAllTask();
   const [, purge] = usePurgeTaskResult(true);
   const message = useMessage();
   const { height, ref } = useResizeDetector();
+
+  // 任务名称映射
+  const taskNameById = useMemo(
+    () => new Map(tasks.map((task) => [task.id, task.name])),
+    [tasks],
+  );
+
+  // 解析任务名称
+  const resolveName = useCallback(
+    (gid: string) => taskNameById.get(gid) ?? gid,
+    [taskNameById],
+  );
+
+  // 按色调展示操作反馈
+  const showFeedback = useCallback(
+    (feedback: TaskActionFeedback) => {
+      const show = (tone: TaskActionFeedbackTone, text: string) => {
+        if (tone === 'success') {
+          message.success(text);
+        } else if (tone === 'warning') {
+          message.warning(text);
+        } else if (tone === 'error') {
+          message.error(text);
+        } else {
+          message.info(text);
+        }
+      };
+      show(feedback.tone, feedback.text);
+    },
+    [message],
+  );
+
+  // 展示批量操作反馈与失败明细
+  const presentActionResult = useCallback(
+    (
+      title: string,
+      items: TaskActionResultItem[],
+      feedback: TaskActionFeedback,
+    ) => {
+      showFeedback(feedback);
+      if (feedback.needsDetail && items.length > 0) {
+        setBatchResult({ title, items });
+      }
+    },
+    [showFeedback],
+  );
+
+  // 执行队列移动
+  const handleMoveRequest = useCallback(
+    async (
+      gids: string[],
+      direction: 'up' | 'down' | 'top' | 'bottom',
+    ) => {
+      if (gids.length === 0) {
+        return;
+      }
+      setBulkBusy(true);
+      try {
+        const response = await moveTasks(gids, direction);
+        const items = buildMoveResultItems(response, resolveName);
+        presentActionResult(
+          gids.length > 1 ? t("Queue move result") : t("Queue move"),
+          items,
+          summarizeMoveResult(response),
+        );
+      } catch (err) {
+        message.error((err as Error).message || t("Queue move failed"));
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [message, moveTasks, presentActionResult, resolveName],
+  );
+
+  // 重新下载前检查目标文件并按需确认覆盖
+  const handleRedownloadRequest = useCallback(
+    async (task: DownloadTaskView) => {
+      try {
+        const target = await checkRedownloadTarget(task.id);
+        const guard = resolveRedownloadGuard(target);
+        if (guard.requiresConfirm) {
+          setConfirmRequest({
+            kind: 'redownload',
+            task,
+            existingPaths: guard.existingPaths,
+          });
+          return;
+        }
+        await redownloadTask(task.id, false);
+        message.success(t("Re-download started"));
+      } catch (err) {
+        message.error((err as Error).message || t("Re-download failed"));
+      }
+    },
+    [checkRedownloadTarget, message, redownloadTask],
+  );
+
+  // 批量重新下载前检查目标文件并按需确认覆盖
+  const handleRedownloadSelected = useCallback(async () => {
+    const gids = [...selectedIds];
+    if (gids.length === 0) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const targets = await Promise.all(
+        gids.map(async (gid) => ({
+          gid,
+          target: await checkRedownloadTarget(gid).catch(() => null),
+        })),
+      );
+      const existingPaths = collectExistingRedownloadPaths(targets);
+      if (existingPaths.length > 0) {
+        setConfirmRequest({ kind: 'batch-redownload', gids, existingPaths });
+        return;
+      }
+      const response = await redownloadTasks(gids, false);
+      const items = buildBatchReAddItems(response, resolveName, t("Re-download"));
+      presentActionResult(
+        t("Batch re-download result"),
+        items,
+        summarizeBatchReAdd(response, t("Re-download")),
+      );
+    } catch (err) {
+      message.error((err as Error).message || t("Re-download failed"));
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [
+    checkRedownloadTarget,
+    message,
+    presentActionResult,
+    redownloadTasks,
+    resolveName,
+    selectedIds,
+  ]);
+
+  // 批量重试或重新做种
+  const handleBatchReAdd = useCallback(
+    async (mode: 'retry' | 'reseed') => {
+      const gids = [...selectedIds];
+      if (gids.length === 0) {
+        return;
+      }
+      const label = mode === 'retry' ? t("Retry") : t("Seed again");
+      setBulkBusy(true);
+      try {
+        const response =
+          mode === 'retry' ? await retryTasks(gids) : await reseedTasks(gids);
+        const items = buildBatchReAddItems(response, resolveName, label);
+        presentActionResult(
+          t("Batch {0} result", { "0": label }),
+          items,
+          summarizeBatchReAdd(response, label),
+        );
+      } catch (err) {
+        message.error((err as Error).message || t("{0} failed", { "0": label }));
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [
+      message,
+      presentActionResult,
+      reseedTasks,
+      resolveName,
+      retryTasks,
+      selectedIds,
+    ],
+  );
+
+  // 批量停止做种
+  const handleBatchStopSeeding = useCallback(async () => {
+    const gids = [...selectedIds];
+    if (gids.length === 0) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const response = await stopSeedingTasks(gids);
+      const items = buildBatchStopSeedingItems(response, resolveName);
+      presentActionResult(
+        t("Batch stop seeding result"),
+        items,
+        summarizeBatchStopSeeding(response),
+      );
+    } catch (err) {
+      message.error((err as Error).message || t("Failed to stop seeding"));
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [
+    message,
+    presentActionResult,
+    resolveName,
+    selectedIds,
+    stopSeedingTasks,
+  ]);
+
+  // 批量操作菜单项
+  const batchActionItems: MenuProps['items'] = useMemo(
+    () => [
+      { key: 'retry', label: t("Retry") },
+      { key: 'redownload', label: t("Re-download") },
+      { key: 'reseed', label: t("Seed again") },
+      { key: 'stop-seeding', label: t("Stop seeding") },
+      { type: 'divider' },
+      { key: 'move-top', label: t("Move to start") },
+      { key: 'move-up', label: t("Move up one") },
+      { key: 'move-down', label: t("Move down one") },
+      { key: 'move-bottom', label: t("Move to end") },
+    ],
+    [],
+  );
+
+  // 批量操作菜单点击
+  const handleBatchAction = useCallback(
+    (key: string) => {
+      switch (key) {
+        case 'retry':
+          void handleBatchReAdd('retry');
+          break;
+        case 'redownload':
+          void handleRedownloadSelected();
+          break;
+        case 'reseed':
+          void handleBatchReAdd('reseed');
+          break;
+        case 'stop-seeding':
+          void handleBatchStopSeeding();
+          break;
+        case 'move-top':
+          void handleMoveRequest([...selectedIds], 'top');
+          break;
+        case 'move-up':
+          void handleMoveRequest([...selectedIds], 'up');
+          break;
+        case 'move-down':
+          void handleMoveRequest([...selectedIds], 'down');
+          break;
+        case 'move-bottom':
+          void handleMoveRequest([...selectedIds], 'bottom');
+          break;
+        default:
+          break;
+      }
+    },
+    [
+      handleBatchReAdd,
+      handleBatchStopSeeding,
+      handleMoveRequest,
+      handleRedownloadSelected,
+      selectedIds,
+    ],
+  );
 
   // 过滤与排序
   const { sorted, counts, typeCounts } = useMemo(
@@ -192,11 +488,11 @@ export const DownloadsPage: React.FC = () => {
     if (error) {
       return (
         <DownloaderEmpty
-          title={offline ? '下载引擎未连接' : '读取任务失败'}
+          title={offline ? t("Download engine not connected") : t("Failed to load task")}
           description={error}
         >
           <DownloaderButton size="xs" variant="outline" onClick={retry}>
-            重试
+            {t("Retry")}
           </DownloaderButton>
         </DownloaderEmpty>
       );
@@ -204,15 +500,15 @@ export const DownloadsPage: React.FC = () => {
     if (search.trim().length > 0) {
       return (
         <DownloaderEmpty
-          title="没有匹配的任务"
-          description={`没有找到包含「${search.trim()}」的任务`}
+          title={t("No matching tasks")}
+          description={t("No tasks found containing \"{0}\"", { "0": search.trim() })}
         >
           <DownloaderButton
             size="xs"
             variant="outline"
             onClick={() => setSearch('')}
           >
-            清除搜索
+            {t("Clear search")}
           </DownloaderButton>
         </DownloaderEmpty>
       );
@@ -220,15 +516,15 @@ export const DownloadsPage: React.FC = () => {
     if (typeFilter !== 'all' && tasks.length > 0) {
       return (
         <DownloaderEmpty
-          title="当前类型无任务"
-          description="切换任务类型查看其他下载任务"
+          title={t("No tasks of this type")}
+          description={t("Switch task type to view other downloads")}
         >
           <DownloaderButton
             size="xs"
             variant="outline"
             onClick={() => setTypeFilter('all')}
           >
-            查看全部类型
+            {t("View all types")}
           </DownloaderButton>
         </DownloaderEmpty>
       );
@@ -236,15 +532,15 @@ export const DownloadsPage: React.FC = () => {
     if (filter !== 'all' && tasks.length > 0) {
       return (
         <DownloaderEmpty
-          title="当前筛选无任务"
-          description="切换筛选条件查看其他下载任务"
+          title={t("No tasks match the current filter")}
+          description={t("Change filters to view other downloads")}
         />
       );
     }
     return (
       <DownloaderEmpty
-        title="暂无下载任务"
-        description="点击侧栏“新建任务”或拖入链接开始下载"
+        title={t("No downloads")}
+        description={t("Click \"New task\" in the sidebar or drop a link to start downloading")}
       />
     );
   }, [error, filter, offline, retry, search, tasks.length, typeFilter]);
@@ -257,7 +553,7 @@ export const DownloadsPage: React.FC = () => {
     const target = tasks.find((task) => task.id === focusTaskId);
     if (!target) {
       setFocusTaskId(null);
-      message.warning('关联任务已移除');
+      message.warning(t("The linked task was removed"));
       return;
     }
     setFilter('all');
@@ -283,16 +579,42 @@ export const DownloadsPage: React.FC = () => {
           case 'retry':
             await retryTask(task.id);
             break;
-          case 'redownload':
-            setConfirmRequest({ kind: 'redownload', task });
+          case 'retry-with-params': {
+            const prefill = await fetchTaskPrefill(task.id);
+            if (!prefill) {
+              throw new Error(t("Failed to get retry parameters"));
+            }
+            openAddTaskWithPrefill(buildTaskPrefill(prefill));
             break;
+          }
+          case 'redownload':
+            await handleRedownloadRequest(task);
+            break;
+          case 'open-file': {
+            const result = await openTaskFile(task.id);
+            if (!result || !result.opened) {
+              message.error(result?.error || t("Failed to open file"));
+            }
+            break;
+          }
+          case 'copy-magnet': {
+            const result = await fetchTaskMagnet(task.id);
+            const copyResult = resolveMagnetCopy(result);
+            if (copyResult.text) {
+              copyText(copyResult.text);
+              message.success(t("Magnet link copied"));
+            } else {
+              message.error(copyResult.error);
+            }
+            break;
+          }
           case 'reseed':
             await reseedTask(task.id);
-            message.success('已重新做种');
+            message.success(t("Seeding restarted"));
             break;
           case 'stop-seeding':
             await stopSeedingTask(task.id);
-            message.success('已停止做种');
+            message.success(t("Stopped seeding"));
             break;
           case 'bt-move':
             setBtStorageRequest({ task, mode: 'move' });
@@ -315,27 +637,19 @@ export const DownloadsPage: React.FC = () => {
             copyText(task.dir);
             break;
           case 'copy-error':
-            copyText(task.errorMessage || '无错误信息');
+            copyText(task.errorMessage || t("No error information"));
             break;
           case 'move-top':
-            await changePosition({
-              data: { gid: task.id, pos: 0, how: 'POS_SET' },
-            });
+            await handleMoveRequest([task.id], 'top');
             break;
           case 'move-up':
-            await changePosition({
-              data: { gid: task.id, pos: -1, how: 'POS_CUR' },
-            });
+            await handleMoveRequest([task.id], 'up');
             break;
           case 'move-down':
-            await changePosition({
-              data: { gid: task.id, pos: 1, how: 'POS_CUR' },
-            });
+            await handleMoveRequest([task.id], 'down');
             break;
           case 'move-bottom':
-            await changePosition({
-              data: { gid: task.id, pos: 0, how: 'POS_END' },
-            });
+            await handleMoveRequest([task.id], 'bottom');
             break;
           case 'remove-files':
             setConfirmRequest({ kind: 'remove-files', task });
@@ -356,14 +670,19 @@ export const DownloadsPage: React.FC = () => {
             break;
         }
       } catch (err) {
-        message.error((err as Error).message || '操作失败');
+        message.error((err as Error).message || t("Operation failed"));
       }
     },
     [
-      changePosition,
       fetchFiles,
+      fetchTaskMagnet,
+      fetchTaskPrefill,
+      handleMoveRequest,
+      handleRedownloadRequest,
       message,
+      openAddTaskWithPrefill,
       openExplorer,
+      openTaskFile,
       pauseTask,
       reseedTask,
       retryTask,
@@ -486,7 +805,7 @@ export const DownloadsPage: React.FC = () => {
     try {
       await pauseAll();
     } catch (err) {
-      message.error((err as Error).message || '暂停失败');
+      message.error((err as Error).message || t("Pause failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -496,7 +815,7 @@ export const DownloadsPage: React.FC = () => {
     try {
       await resumeAll();
     } catch (err) {
-      message.error((err as Error).message || '继续失败');
+      message.error((err as Error).message || t("Resume failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -505,9 +824,9 @@ export const DownloadsPage: React.FC = () => {
     setBulkBusy(true);
     try {
       await purge({ data: null });
-      message.success('已清理完成记录');
+      message.success(t("Cleared completed records"));
     } catch (err) {
-      message.error((err as Error).message || '清理失败');
+      message.error((err as Error).message || t("Cleanup failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -522,7 +841,7 @@ export const DownloadsPage: React.FC = () => {
     try {
       await pauseTasks(selectedIds);
     } catch (err) {
-      message.error((err as Error).message || '暂停失败');
+      message.error((err as Error).message || t("Pause failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -537,7 +856,7 @@ export const DownloadsPage: React.FC = () => {
     try {
       await resumeTasks(selectedIds);
     } catch (err) {
-      message.error((err as Error).message || '继续失败');
+      message.error((err as Error).message || t("Resume failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -550,15 +869,17 @@ export const DownloadsPage: React.FC = () => {
     }
     switch (confirmRequest.kind) {
       case 'remove':
-        return '移除任务';
+        return t("Remove task");
       case 'remove-files':
-        return '移除并删除文件';
+        return t("Remove and delete files");
       case 'redownload':
-        return '重新下载';
+        return t("Re-download");
       case 'batch-remove':
-        return '移除所选任务';
+        return t("Remove selected tasks");
       case 'batch-remove-files':
-        return '移除所选任务并删除文件';
+        return t("Remove selected tasks and delete files");
+      case 'batch-redownload':
+        return t("Batch re-download");
       default:
         return '';
     }
@@ -570,18 +891,23 @@ export const DownloadsPage: React.FC = () => {
       return '';
     }
     if (confirmRequest.kind === 'remove') {
-      return `确定移除「${confirmRequest.task.name}」？已下载文件不会被删除。`;
+      return t("Remove \"{0}\"? Downloaded files will not be deleted.", { "0": confirmRequest.task.name });
     }
     if (confirmRequest.kind === 'remove-files') {
-      return `确定删除「${confirmRequest.task.name}」及其本地文件？文件将按设置移入回收站或永久删除。`;
+      return t("Delete \"{0}\" and its local files? Files will be moved to trash or deleted permanently according to settings.", { "0": confirmRequest.task.name });
     }
     if (confirmRequest.kind === 'redownload') {
-      return `确定重新下载「${confirmRequest.task.name}」？将使用原任务链接重新开始下载。`;
+      const path = confirmRequest.existingPaths[0];
+      return t("The target file already exists{0}. Overwrite and re-download \"{1}\"? Existing files will be replaced.", { "0": path ? `：${path}` : '', "1": confirmRequest.task.name });
+    }
+    if (confirmRequest.kind === 'batch-redownload') {
+      const count = confirmRequest.existingPaths.length;
+      return t("{0} target files in the selected tasks already exist. Overwrite and re-download {1} tasks? Existing files will be replaced.", { "0": count, "1": confirmRequest.gids.length });
     }
     if (confirmRequest.kind === 'batch-remove') {
-      return `确定移除 ${confirmRequest.gids.length} 个任务？已下载文件不会被删除。`;
+      return t("Remove {0} tasks? Downloaded files will not be deleted.", { "0": confirmRequest.gids.length });
     }
-    return `确定删除 ${confirmRequest.gids.length} 个任务及其本地文件？文件将按设置移入回收站或永久删除。`;
+    return t("Delete {0} tasks and their local files? Files will be moved to trash or deleted permanently according to settings.", { "0": confirmRequest.gids.length });
   }, [confirmRequest]);
 
   // 确认操作
@@ -593,25 +919,36 @@ export const DownloadsPage: React.FC = () => {
     try {
       if (confirmRequest.kind === 'remove') {
         await removeTask(confirmRequest.task.id, confirmRequest.task.status);
-        message.success('任务已移除');
+        message.success(t("Task removed"));
       } else if (confirmRequest.kind === 'remove-files') {
         await deleteTasks([confirmRequest.task.id], true);
-        message.success('任务与文件已删除');
+        message.success(t("Task and files deleted"));
       } else if (confirmRequest.kind === 'redownload') {
-        await redownloadTask(confirmRequest.task.id);
-        message.success('已开始重新下载');
+        await redownloadTask(confirmRequest.task.id, true);
+        message.success(t("Re-download started"));
+      } else if (confirmRequest.kind === 'batch-redownload') {
+        const response = await redownloadTasks(
+          confirmRequest.gids,
+          true,
+        );
+        const items = buildBatchReAddItems(response, resolveName, t("Re-download"));
+        presentActionResult(
+          t("Batch re-download result"),
+          items,
+          summarizeBatchReAdd(response, t("Re-download")),
+        );
       } else if (confirmRequest.kind === 'batch-remove') {
         await deleteTasks(confirmRequest.gids, false);
         clearSelection();
-        message.success('任务已移除');
+        message.success(t("Task removed"));
       } else {
         await deleteTasks(confirmRequest.gids, true);
         clearSelection();
-        message.success('任务与文件已删除');
+        message.success(t("Task and files deleted"));
       }
       setConfirmRequest(null);
     } catch (err) {
-      message.error((err as Error).message || '操作失败');
+      message.error((err as Error).message || t("Operation failed"));
     } finally {
       setConfirmLoading(false);
     }
@@ -620,8 +957,11 @@ export const DownloadsPage: React.FC = () => {
     confirmRequest,
     deleteTasks,
     message,
+    presentActionResult,
     redownloadTask,
+    redownloadTasks,
     removeTask,
+    resolveName,
   ]);
 
   // 关闭 BT 存储对话框
@@ -671,8 +1011,8 @@ export const DownloadsPage: React.FC = () => {
             <FooterStats>
               <span>↓ {formatSpeed(stats.downloadSpeed)}</span>
               <span>↑ {formatSpeed(stats.uploadSpeed)}</span>
-              <span>活跃 {stats.activeCount}</span>
-              <span>已选 {selectedIds.length}</span>
+              <span>{t("Active")} {stats.activeCount}</span>
+              <span>{t("Selected")} {selectedIds.length}</span>
             </FooterStats>
             {selectedIds.length > 1 ? (
               <SelectionActions>
@@ -682,7 +1022,7 @@ export const DownloadsPage: React.FC = () => {
                   loading={bulkBusy}
                   onClick={handlePauseSelected}
                 >
-                  暂停
+                  {t("Pause")}
                 </DownloaderButton>
                 <DownloaderButton
                   size="xs"
@@ -690,26 +1030,41 @@ export const DownloadsPage: React.FC = () => {
                   loading={bulkBusy}
                   onClick={handleResumeSelected}
                 >
-                  继续
+                  {t("Resume")}
                 </DownloaderButton>
                 <DownloaderButton
                   size="xs"
                   variant="outline"
                   onClick={handleBatchDelete}
                 >
-                  移除
+                  {t("Remove")}
                 </DownloaderButton>
                 <DownloaderButton
                   size="xs"
                   variant="outline"
                   onClick={handleBatchDeleteFiles}
                 >
-                  删除文件
+                  {t("Delete files")}
                 </DownloaderButton>
+                <DownloaderDropdown
+                  trigger={
+                    <DownloaderButton
+                      size="xs"
+                      variant="outline"
+                      loading={bulkBusy}
+                      disabled={bulkBusy}
+                    >
+                      {t("Batch operations")}
+                    </DownloaderButton>
+                  }
+                  items={batchActionItems}
+                  onSelect={handleBatchAction}
+                  disabled={bulkBusy}
+                />
               </SelectionActions>
             ) : (
               <span>
-                总计 {sorted.length} 个任务 · {formatBytes(
+                {t("Total")} {sorted.length} {t("tasks ·")} {formatBytes(
                   sorted.reduce((sum, task) => sum + task.totalBytes, 0),
                 )}
               </span>
@@ -718,12 +1073,20 @@ export const DownloadsPage: React.FC = () => {
         }
         contentPadding="0 24px 12px"
       >
+        <StatusBar />
+        <MediaTaskPanel
+          tasks={mediaTasks.tasks}
+          pendingIds={mediaTasks.pendingIds}
+          error={mediaTasks.error}
+          onRefresh={() => void mediaTasks.refresh()}
+          onCancel={(id) => void mediaTasks.cancelTask(id)}
+        />
         <TableArea ref={ref}>
           {error && tasks.length > 0 ? (
             <StateBanner $tone="error">
               <span>{error}</span>
               <DownloaderButton size="xs" variant="outline" onClick={retry}>
-                重试
+                {t("Retry")}
               </DownloaderButton>
             </StateBanner>
           ) : null}
@@ -786,6 +1149,17 @@ export const DownloadsPage: React.FC = () => {
           onSuccess={handleBtStorageSuccess}
         />
       ) : null}
+      <TaskBatchResultDialog
+        open={Boolean(batchResult)}
+        title={batchResult?.title ?? ''}
+        items={batchResult?.items ?? []}
+        onClose={() => setBatchResult(null)}
+      />
+      <MagnetFileSelectionDialog
+        session={magnetSelection.session}
+        onClose={magnetSelection.dismiss}
+        onConfirmed={magnetSelection.dismiss}
+      />
     </PageRoot>
   );
 };

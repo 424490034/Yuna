@@ -14,6 +14,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { pipeline } = require('stream');
+const yauzl = require('yauzl');
 
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
@@ -301,48 +303,134 @@ function isUpToDate(binaryPaths, versionPath, expectedVersion) {
 
 function download(url, dest) {
   console.log(`  Downloading: ${url}`);
-  execFileSync('curl', ['-fSL', '--retry', '3', '-o', dest, url], { stdio: 'inherit' });
-}
-
-function extractZip(archivePath, outputDir, pkg) {
-  if (process.platform === 'win32') {
-    const tmpExtract = path.join(outputDir, '__extract_tmp');
-    fs.mkdirSync(tmpExtract, { recursive: true });
-    try {
-      execFileSync(
-        'powershell',
-        ['-NoProfile', '-Command', `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpExtract}' -Force`],
-        { stdio: 'inherit' }
-      );
-      for (const b of pkg.binaries) {
-        const src = pkg.strip ? path.join(tmpExtract, pkg.strip, b) : path.join(tmpExtract, b);
-        const dest = path.join(outputDir, b);
-        const destDir = path.dirname(dest);
-        if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-        fs.copyFileSync(src, dest);
-      }
-    } finally {
-      fs.rmSync(tmpExtract, { recursive: true, force: true });
-    }
-  } else {
-    const globs = pkg.binaries.map((b) => (pkg.strip ? `${pkg.strip}/${b}` : b));
-    execFileSync('unzip', ['-o', '-j', archivePath, ...globs, '-d', outputDir], { stdio: 'inherit' });
+  const tempPath = `${dest}.download`;
+  fs.rmSync(tempPath, { force: true });
+  try {
+    execFileSync('curl', ['-fSL', '--retry', '3', '-o', tempPath, url], { stdio: 'inherit' });
+    fs.renameSync(tempPath, dest);
+  } catch (error) {
+    fs.rmSync(tempPath, { force: true });
+    throw error;
   }
 }
 
-function extractZipTree(archivePath, outputDir, pkg) {
+function ensureArchive(url, archivePath, expectedSha) {
+  if (fs.existsSync(archivePath)) {
+    try {
+      verifyHash(archivePath, expectedSha);
+      console.log(`  Reusing cached archive: ${archivePath}`);
+      return;
+    } catch (error) {
+      console.warn(`  Cached archive invalid, re-downloading: ${error.message}`);
+    }
+  }
+  download(url, archivePath);
+  verifyHash(archivePath, expectedSha);
+}
+
+/**
+ * 使用 JS 解压 zip，避免依赖 PowerShell Expand-Archive 或系统 unzip。
+ * @param {string} archivePath zip 文件路径
+ * @param {string} outputDir 输出目录
+ * @returns {Promise<void>} 解压完成
+ */
+function extractZipArchive(archivePath, outputDir) {
+  return new Promise((resolve, reject) => {
+    yauzl.open(archivePath, { lazyEntries: true }, (openError, zipFile) => {
+      if (openError || !zipFile) {
+        reject(openError || new Error(`Cannot open zip: ${archivePath}`));
+        return;
+      }
+
+      let settled = false;
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        zipFile.close();
+        reject(error);
+      };
+      const readNext = () => {
+        if (!settled) zipFile.readEntry();
+      };
+
+      zipFile.on('error', fail);
+      zipFile.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      });
+      zipFile.on('entry', (entry) => {
+        const entryName = entry.fileName.replace(/\\/g, '/');
+        const normalized = path.posix.normalize(entryName);
+        const outputRoot = path.resolve(outputDir);
+        const targetPath = path.resolve(outputRoot, normalized);
+        const isOutside =
+          normalized === '..' ||
+          normalized.startsWith('../') ||
+          path.posix.isAbsolute(normalized) ||
+          (targetPath !== outputRoot && !targetPath.startsWith(`${outputRoot}${path.sep}`));
+
+        if (isOutside) {
+          fail(new Error(`Zip entry escapes output directory: ${entry.fileName}`));
+          return;
+        }
+
+        const mode = (entry.externalFileAttributes >>> 16) & 0o170000;
+        if (mode === 0o120000) {
+          fail(new Error(`Zip symbolic link is not supported: ${entry.fileName}`));
+          return;
+        }
+
+        if (entryName.endsWith('/')) {
+          fs.mkdirSync(targetPath, { recursive: true });
+          readNext();
+          return;
+        }
+
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        zipFile.openReadStream(entry, (streamError, readStream) => {
+          if (streamError || !readStream) {
+            fail(streamError || new Error(`Cannot read zip entry: ${entry.fileName}`));
+            return;
+          }
+          pipeline(readStream, fs.createWriteStream(targetPath), (pipelineError) => {
+            if (pipelineError) {
+              fail(pipelineError);
+              return;
+            }
+            readNext();
+          });
+        });
+      });
+
+      readNext();
+    });
+  });
+}
+
+async function extractZip(archivePath, outputDir, pkg) {
+  const tmpExtract = path.join(outputDir, '__extract_tmp');
+  fs.rmSync(tmpExtract, { recursive: true, force: true });
+  fs.mkdirSync(tmpExtract, { recursive: true });
+  try {
+    await extractZipArchive(archivePath, tmpExtract);
+    for (const b of pkg.binaries) {
+      const src = pkg.strip ? path.join(tmpExtract, pkg.strip, b) : path.join(tmpExtract, b);
+      const dest = path.join(outputDir, b);
+      const destDir = path.dirname(dest);
+      if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+      fs.copyFileSync(src, dest);
+    }
+  } finally {
+    fs.rmSync(tmpExtract, { recursive: true, force: true });
+  }
+}
+
+async function extractZipTree(archivePath, outputDir, pkg) {
   const destDir = path.join(outputDir, pkg.dir);
   fs.rmSync(destDir, { recursive: true, force: true });
   fs.mkdirSync(destDir, { recursive: true });
-  if (process.platform === 'win32') {
-    execFileSync(
-      'powershell',
-      ['-NoProfile', '-Command', `Expand-Archive -Path '${archivePath}' -DestinationPath '${destDir}' -Force`],
-      { stdio: 'inherit' }
-    );
-  } else {
-    execFileSync('unzip', ['-o', '-q', archivePath, '-d', destDir], { stdio: 'inherit' });
-  }
+  await extractZipArchive(archivePath, destDir);
 }
 
 function extractTarGz(archivePath, outputDir, pkg) {
@@ -362,18 +450,18 @@ function extractTarGz(archivePath, outputDir, pkg) {
   }
 }
 
-function extract(archivePath, archiveType, outputDir, pkg) {
+async function extract(archivePath, archiveType, outputDir, pkg) {
   if (archiveType === 'zip') {
-    extractZip(archivePath, outputDir, pkg);
+    await extractZip(archivePath, outputDir, pkg);
   } else if (archiveType === 'zip-tree') {
-    extractZipTree(archivePath, outputDir, pkg);
+    await extractZipTree(archivePath, outputDir, pkg);
   } else if (archiveType === 'tar.gz') {
     extractTarGz(archivePath, outputDir, pkg);
   }
 }
 
 // ── 下载工具 ─────────────────────────────────────────────────────────────────
-function downloadTool(tool, platformKey, outputDir) {
+async function downloadTool(tool, platformKey, outputDir) {
   const pkg = tool.packages[platformKey];
   if (!pkg) {
     if (tool.enabled && !tool.isWindowsOnly) {
@@ -396,14 +484,24 @@ function downloadTool(tool, platformKey, outputDir) {
   fs.mkdirSync(outputDir, { recursive: true });
 
   if (pkg.archive === 'none') {
-    download(pkg.url, binaryPaths[0]);
-    verifyHash(binaryPaths[0], pkg.sha256);
+    if (fs.existsSync(binaryPaths[0])) {
+      try {
+        verifyHash(binaryPaths[0], pkg.sha256);
+        console.log(`  Reusing cached binary: ${binaryPaths[0]}`);
+      } catch (error) {
+        console.warn(`  Cached binary invalid, re-downloading: ${error.message}`);
+        download(pkg.url, binaryPaths[0]);
+        verifyHash(binaryPaths[0], pkg.sha256);
+      }
+    } else {
+      download(pkg.url, binaryPaths[0]);
+      verifyHash(binaryPaths[0], pkg.sha256);
+    }
   } else {
     const ext = pkg.archive === 'tar.gz' ? 'tar.gz' : 'zip';
     const archivePath = path.join(outputDir, `${tool.name}.${ext}`);
-    download(pkg.url, archivePath);
-    verifyHash(archivePath, pkg.sha256);
-    extract(archivePath, pkg.archive, outputDir, pkg);
+    ensureArchive(pkg.url, archivePath, pkg.sha256);
+    await extract(archivePath, pkg.archive, outputDir, pkg);
     fs.unlinkSync(archivePath);
   }
 
@@ -426,7 +524,7 @@ function downloadTool(tool, platformKey, outputDir) {
  * 任一工具下载失败时聚合记录，全部尝试完成后统一抛出，便于调用方感知失败。
  * 供 CLI 主入口与 before-pack.cjs 自动补齐共用。
  */
-function downloadForPlatform(platform, arch) {
+async function downloadForPlatform(platform, arch) {
   const platformKey = `${platform}-${arch}`;
   const failures = [];
 
@@ -437,7 +535,7 @@ function downloadForPlatform(platform, arch) {
     }
     const outputDir = getToolOutputDir(tool, platformKey);
     try {
-      downloadTool(tool, platformKey, outputDir);
+      await downloadTool(tool, platformKey, outputDir);
     } catch (error) {
       console.error(`[${tool.name}] Download failed: ${error.message}`);
       failures.push(`${tool.name} (${error.message})`);
@@ -450,7 +548,7 @@ function downloadForPlatform(platform, arch) {
 }
 
 // ── 主入口 ────────────────────────────────────────────────────────────────────
-function main() {
+async function main() {
   const platform = process.argv[2] || process.platform;
   const arch = process.argv[3] || process.arch;
   const platformKey = `${platform}-${arch}`;
@@ -458,7 +556,7 @@ function main() {
   console.log(`Downloading binaries for ${platformKey}...`);
 
   try {
-    downloadForPlatform(platform, arch);
+    await downloadForPlatform(platform, arch);
     console.log('All binaries downloaded.');
   } catch (error) {
     console.error(`Download failed: ${error.message}`);
@@ -499,7 +597,7 @@ function verifyBundledBinaries(platform, arch, options = {}) {
   console.log(`Verified all bundled binaries exist for ${platformKey}`);
 }
 
-module.exports = { verifyBundledBinaries, downloadForPlatform, TOOLS };
+module.exports = { verifyBundledBinaries, downloadForPlatform, extractZipArchive, TOOLS };
 
 // Only auto-download when run directly
 if (require.main === module) {

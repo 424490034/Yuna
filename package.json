@@ -77,6 +77,12 @@
     "package:mac": "node scripts/package-timer.mjs --mac",
     "package:linux": "node scripts/package-timer.mjs --linux",
     "package:test": "node scripts/package-timer.mjs --test",
+    "package:flatpak:host": "node scripts/package-flatpak-native-host.mjs",
+    "plugin:keygen": "node scripts/generate-download-plugin-key.mjs",
+    "plugin:sign": "node scripts/sign-download-plugin.mjs",
+    "server:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p src/server/tsconfig.json",
+    "server:build": "pnpm exec tsc -p src/server/tsconfig.build.json",
+    "server:start": "node dist-server/index.js",
     "rebuild": "pnpm exec electron-rebuild -f -o better-sqlite3 && node scripts/copy-native-binding.cjs",
     "rebuild-pty": "echo 'skip node-pty rebuild (using prebuilt binaries)'",
     "gyp-configure": "cd src && node-gyp configure",
@@ -358,6 +364,7 @@
     "pyodide": "0.27.5",
     "qrcode": "^1.5.4",
     "querystring": "^0.2.1",
+    "quickjs-wasi": "3.0.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "semver": "^7.7.4",
@@ -679,12 +686,27 @@
       "**/node_modules/sharp/**/*",
       "**/node_modules/@img/**/*",
       "**/node_modules/lru-cache/**",
+      "**/node_modules/quickjs-wasi/**/*",
       "dist-electron/ext-host-node/**"
     ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
       "package.json"
+    ],
+    "protocols": [
+      {
+        "name": "Yuna Protocol",
+        "schemes": [
+          "yuna"
+        ]
+      },
+      {
+        "name": "Magnet Protocol",
+        "schemes": [
+          "magnet"
+        ]
+      }
     ],
     "mac": {
       "sign": ".erb/scripts/notarize.js",
@@ -701,6 +723,14 @@
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
       "gatekeeperAssess": false,
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "mimeType": "application/x-bittorrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
+      ],
       "extraResources": [
         {
           "from": "resources/bin/darwin-${arch}",
@@ -750,6 +780,13 @@
           "description": "Yuna 组合工作区文件",
           "role": "Editor",
           "icon": "assets/icon.ico"
+        },
+        {
+          "ext": "torrent",
+          "name": "Torrent",
+          "description": "BitTorrent 种子文件",
+          "role": "Viewer",
+          "icon": "assets/icon.ico"
         }
       ],
       "extraResources": [
@@ -780,6 +817,24 @@
         "AppImage"
       ],
       "category": "Development",
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "mimeType": "application/x-bittorrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
+      ],
+      "mimeTypes": [
+        "application/x-bittorrent",
+        "x-scheme-handler/magnet",
+        "x-scheme-handler/yuna"
+      ],
+      "desktop": {
+        "entry": {
+          "MimeType": "application/x-bittorrent;x-scheme-handler/magnet;x-scheme-handler/yuna;"
+        }
+      },
       "extraResources": [
         {
           "from": "resources/bin/linux-${arch}",
@@ -814,6 +869,10 @@
         ]
       },
       {
+        "from": "./resources/download-plugins/",
+        "to": "resources/download-plugins/"
+      },
+      {
         "from": "./resources/builtin-prompts/",
         "to": "resources/builtin-prompts/"
       },
@@ -846,6 +905,22 @@
       {
         "from": "./resources/browser-relay-extension/",
         "to": "browser-relay-extension/"
+      },
+      {
+        "from": "./resources/download-extension/",
+        "to": "download-extension/"
+      },
+      {
+        "from": "./resources/native-host/",
+        "to": "native-host/"
+      },
+      {
+        "from": "./tools/download-cli/",
+        "to": "download-cli/",
+        "filter": [
+          "!**/node_modules/**",
+          "!**/tests/**"
+        ]
       },
       {
         "from": "./build/preinstalled-skills/",

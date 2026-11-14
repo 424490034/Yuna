@@ -10,7 +10,37 @@ export interface PeerGeoInfo {
   countryCode: string;
   /** 错误信息 */
   error: string;
+  /** 数据来源 */
+  origin?: 'local' | 'remote' | 'none';
 }
+
+/** 本地 GeoIP 查询函数 */
+export type LocalGeoResolver = (
+  ip: string,
+) => { countryCode: string; country?: string } | null;
+
+/** 本地 GeoIP 解析器 */
+let localResolver: LocalGeoResolver | null = null;
+/** 是否允许外发公网 API（默认允许，由应用层按设置收紧） */
+let remoteLookupAllowed = true;
+
+/**
+ * 注册本地 GeoIP 解析器
+ * @param resolver 解析器，null 表示移除
+ */
+export const setPeerGeoLocalResolver = (
+  resolver: LocalGeoResolver | null,
+): void => {
+  localResolver = resolver;
+};
+
+/**
+ * 配置是否允许外发公网 API
+ * @param allowed 是否允许
+ */
+export const setPeerGeoRemoteAllowed = (allowed: boolean): void => {
+  remoteLookupAllowed = allowed;
+};
 
 /** 地理服务响应结构 */
 interface GeoResponse {
@@ -61,11 +91,35 @@ export const isPublicPeerIp = (ip: string): boolean => {
 export const lookupPeerGeo = async (ip: string): Promise<PeerGeoInfo> => {
   const value = ip.trim();
   if (!isPublicPeerIp(value)) {
-    return { ip: value, country: '', countryCode: '', error: '非公网地址' };
+    return { ip: value, country: '', countryCode: '', error: '非公网地址', origin: 'none' };
   }
   const cached = geoCache.get(value);
   if (cached) {
     return cached;
+  }
+
+  // 优先使用本地 GeoIP 数据库，避免节点 IP 外发
+  const local = localResolver?.(value);
+  if (local?.countryCode) {
+    const result: PeerGeoInfo = {
+      ip: value,
+      country: local.country ?? local.countryCode,
+      countryCode: local.countryCode,
+      error: '',
+      origin: 'local',
+    };
+    geoCache.set(value, result);
+    return result;
+  }
+
+  if (!remoteLookupAllowed) {
+    return {
+      ip: value,
+      country: '',
+      countryCode: '',
+      error: '本地 GeoIP 未命中，且未启用公网查询',
+      origin: 'none',
+    };
   }
 
   try {
@@ -80,6 +134,7 @@ export const lookupPeerGeo = async (ip: string): Promise<PeerGeoInfo> => {
         country: '',
         countryCode: '',
         error: data.message ?? '查询失败',
+        origin: 'remote',
       };
       geoCache.set(value, result);
       return result;
@@ -89,6 +144,7 @@ export const lookupPeerGeo = async (ip: string): Promise<PeerGeoInfo> => {
       country: data.country ?? '',
       countryCode: data.country_code ?? '',
       error: '',
+      origin: 'remote',
     };
     geoCache.set(value, result);
     return result;
@@ -98,6 +154,7 @@ export const lookupPeerGeo = async (ip: string): Promise<PeerGeoInfo> => {
       country: '',
       countryCode: '',
       error: (error as Error).message,
+      origin: 'remote',
     };
   }
 };

@@ -11,6 +11,10 @@ const userKeys = [
   'enable-upnp', // 启用UPnP端口映射
   'engine-bin-path', // 引擎二进制文件路径
   'engine-max-connection-per-server', // 引擎每服务器最大连接数
+  'engine-sqlite3-persistence', // 引擎 sqlite3 持久化开关
+  'engine-sqlite3-db-path', // 引擎 sqlite3 数据库路径
+  'engine-sqlite3-history-limit', // 引擎 sqlite3 历史记录上限
+  'engine-session-save-interval', // 引擎文本会话保存间隔
   'favorite-directories', // 收藏的目录列表
   'hide-app-menu', // 隐藏应用菜单
   'history-directories', // 历史目录列表
@@ -34,10 +38,14 @@ const userKeys = [
   'speed-schedule-end', // 限速计划结束时间
   'speed-schedule-download-limit', // 限速计划下载限速
   'speed-schedule-upload-limit', // 限速计划上传限速
+  'speed-limit', // 双档限速与自适应设置域
   'task-notification', // 任务通知
   'theme', // 主题设置
   'tracker-source', // Tracker源
-  'tray-speedometer' // 托盘速度计
+  'tray-speedometer', // 托盘速度计
+  'nat', // NAT 设置域
+  'geoip', // GeoIP 设置域
+  'settings' // 设置域版本
 ]
 
 /**

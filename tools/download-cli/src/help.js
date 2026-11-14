@@ -1,0 +1,102 @@
+import { CLI_NAME, CLI_VERSION } from './constants.js';
+
+// 全局帮助文本
+export const HELP_TEXT = `${CLI_NAME} ${CLI_VERSION} - Yuna 下载中心本地 CLI 客户端
+
+用法：
+  ${CLI_NAME} <命令> [参数] [选项]
+
+命令：
+  add <source...>        添加下载任务（URL / magnet / .torrent 文件）
+  list                   列出下载任务
+  status <gid...>        查看任务详情
+  watch --stats          以 NDJSON 流式输出任务统计
+  pause <gid...>         暂停任务
+  resume <gid...>        恢复任务
+  remove <gid...>        移除任务
+  help [命令]            查看帮助
+
+连接选项：
+  --host <host>          服务主机，默认 127.0.0.1（仅允许本机回环地址）
+  --port <port>          服务端口，默认自动发现，回退 14520 / 13114
+  --token <token>        访问 token（不建议，可能进入 shell 历史）
+  --token-stdin          从 stdin 读取 token
+  --config <path>        用户配置，默认 ~/.yuna-download-cli.json
+  --endpoint-file <path> 应用约定 endpoint 文件
+  --timeout <ms>         请求超时，默认 15000
+  --json                 以 JSON 输出
+  -h, --help             查看帮助
+  -v, --version          查看版本
+
+示例：
+  ${CLI_NAME} add https://example.com/file.iso --dir ~/Downloads
+  ${CLI_NAME} add "magnet:?xt=urn:btih:..." --dir ~/Downloads
+  ${CLI_NAME} add ./ubuntu.torrent --dir ~/Downloads
+  ${CLI_NAME} list --status active
+  ${CLI_NAME} watch --stats --interval 500
+  ${CLI_NAME} pause <gid>
+
+运行 ${CLI_NAME} help <命令> 查看命令级帮助。
+`;
+
+// 命令级帮助文本
+export const COMMAND_HELP = {
+  add: `用法：${CLI_NAME} add <source...> [选项]
+
+下载源：
+  URL                    http/https/ftp 链接
+  magnet:?xt=...         磁力链接
+  ./file.torrent         本地种子文件
+
+选项：
+  --dir <path>           下载目录
+  --out <name>           输出文件名，仅 URL，可重复，数量需与 URL 一致
+  --duplicate-policy <reuse|create-copy|use-existing>
+  --json                 以 JSON 输出 GID 列表
+`,
+
+  list: `用法：${CLI_NAME} list [选项]
+
+选项：
+  --status <all|active|waiting|stopped>  状态过滤，默认 all
+  --json                                 输出原始任务数组
+`,
+
+  status: `用法：${CLI_NAME} status <gid...> [选项]
+
+输出任务详情 JSON。支持一次查询多个 GID。
+`,
+
+  watch: `用法：${CLI_NAME} watch --stats [选项]
+
+选项：
+  --stats                必填，输出 NDJSON 统计流
+  --interval <ms>        轮询间隔，默认 1000，最小 100
+  --duration <ms>        运行指定时长后退出
+  --once                 输出一行后退出
+`,
+
+  pause: `用法：${CLI_NAME} pause <gid...>
+
+暂停一个或多个任务。任一任务失败时退出码非 0。
+`,
+
+  resume: `用法：${CLI_NAME} resume <gid...>
+
+恢复一个或多个任务。任一任务失败时退出码非 0。
+`,
+
+  remove: `用法：${CLI_NAME} remove <gid...>
+
+移除一个或多个任务。任一任务失败时退出码非 0。
+`,
+};
+
+// 输出帮助文本
+export function printHelp(write, command) {
+  if (command && COMMAND_HELP[command]) {
+    write(COMMAND_HELP[command]);
+    return;
+  }
+  write(HELP_TEXT);
+}

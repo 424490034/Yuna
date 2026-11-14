@@ -1,31 +1,67 @@
-import { Notification } from 'electron';
+import { existsSync } from 'node:fs';
 import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
+import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
+import { winNotification } from '../../ElectronNotification';
+import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
+import {
+  buildPeriodicNotificationSourceKey,
+  buildTaskNotificationSourceKey,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  getHiddenNotificationKinds as resolveHiddenNotificationKinds,
+  normalizeNotificationPreferences,
+  type Aria2NotificationPreferences,
+} from '../notice/aria2NotificationPolicy';
+import {
+  createAria2SystemNotificationBridge,
+  type Aria2SystemNotificationBridge,
+} from '../notice/aria2SystemNotificationBridge';
 import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
 } from '../storage/Aria2HistoryStore';
 import { getAria2TorrentStore } from '../storage/Aria2TorrentStore';
+import { releaseMissingBtOutputReservations } from '../task/btOutputReservation';
+import {
+  isMagnetMetadataGid,
+  observeMagnetMetadata,
+  resetMagnetMetadataRuntime,
+} from '../task/magnetMetadataRuntime';
+import { shouldSkipForPendingMagnetMetadata } from '../task/metadataTaskFilter';
 import { appendTaskSample } from '../utils/taskSamples';
+import { MonitorEventThrottle } from '../activity/eventThrottle';
+import { TransferStatsAccumulator } from '../activity/transferStats';
+import { publishCompletionShutdownTasks } from '../completionShutdown/taskSnapshot';
 import type {
+  Aria2ActivityAccuracy,
   Aria2ActivityAction,
+  Aria2ActivityKind,
+  Aria2ActivityUpdatedPayload,
   Aria2MonitorEventPayload,
   Aria2MonitorEventType,
   Aria2MonitorTask,
   Aria2NatStatus,
   Aria2NotificationCategory,
+  Aria2PersistedTaskState,
   Aria2TaskSpeedSample,
   Aria2NotificationSeverity,
   Aria2TaskStatus,
   Aria2TrackerSyncState,
+  Aria2TransferStatsUpdatedPayload,
 } from '../types/monitor';
 
 /** 监控轮询间隔（毫秒） */
 const MONITOR_INTERVAL = 2000;
 /** 采样持久化间隔（毫秒） */
-const SAMPLE_FLUSH_INTERVAL = 5000;
+const SAMPLE_FLUSH_INTERVAL = 30 * 1000;
+/** 活动事件广播节流间隔（毫秒） */
+const ACTIVITY_EVENT_THROTTLE_MS = 1000;
+/** 传输统计广播节流间隔（毫秒） */
+const TRANSFER_EVENT_THROTTLE_MS = 5000;
+/** 任务状态基线持久化间隔（毫秒） */
+const TASK_STATE_PERSIST_INTERVAL_MS = 60 * 1000;
 /** 单次任务查询的字段列表 */
 const TASK_KEYS = [
   'gid',
@@ -94,27 +130,137 @@ class Aria2MonitorClass {
   private rpcPort = 0;
   /** 是否正在轮询 */
   private ticking = false;
-  /** 最近一次全局统计时间 */
-  private lastStatTime = 0;
-  /** 待持久化的下载字节 */
-  private pendingDownBytes = 0;
-  /** 待持久化的上传字节 */
-  private pendingUpBytes = 0;
+  /** 传输统计累加器 */
+  private transferAccumulator = new TransferStatsAccumulator();
+  /** 持久化的任务状态基线 */
+  private previousTaskStates = new Map<string, Aria2PersistedTaskState>();
+  /** 最近一次持久化任务状态的时间 */
+  private lastTaskStatePersistAt = 0;
+  /** 是否存在覆盖率缺口 */
+  private coverageGapActive = false;
+  /** 活动事件节流器 */
+  private activityThrottle: MonitorEventThrottle<Aria2ActivityUpdatedPayload> | null =
+    null;
+  /** 传输事件节流器 */
+  private transferThrottle: MonitorEventThrottle<Aria2TransferStatsUpdatedPayload> | null =
+    null;
   /** 引擎版本 */
   private engineVersion = '';
   /** 引擎是否在线 */
   private engineOnline = false;
   /** 最近一次引擎失败原因 */
   private engineReason = '';
-  /** 是否启用任务通知 */
-  private taskNotificationEnabled = true;
+  /** 通知偏好（站内/系统双通道） */
+  private notificationPreferences: Aria2NotificationPreferences = {
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+  };
+  /** 单一系统通知桥 */
+  private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
+  private taskErrorHandler: ((task: Aria2MonitorTask) => void) | null = null;
+  /** 是否已加载完成后关机运行时 */
+  private completionShutdownRuntimeLoading = false;
 
   /**
-   * 设置任务通知开关
+   * 设置任务失败处理器
+   * @param handler 处理器，null 表示移除
+   */
+  setTaskErrorHandler(handler: ((task: Aria2MonitorTask) => void) | null) {
+    this.taskErrorHandler = handler;
+  }
+
+  /**
+   * 设置任务通知总开关（兼容旧调用）
    * @param enabled 是否启用
    */
   setTaskNotificationEnabled(enabled: boolean) {
-    this.taskNotificationEnabled = enabled;
+    this.notificationPreferences = {
+      ...this.notificationPreferences,
+      taskNotification: enabled,
+    };
+  }
+
+  /**
+   * 更新通知偏好
+   * @param preferences 通知偏好
+   */
+  setNotificationPreferences(preferences: Aria2NotificationPreferences) {
+    this.notificationPreferences = normalizeNotificationPreferences(preferences);
+  }
+
+  /**
+   * 获取站内通知需要隐藏的分类
+   * @returns 隐藏分类列表
+   */
+  getHiddenNotificationKinds() {
+    return resolveHiddenNotificationKinds(this.notificationPreferences);
+  }
+
+  /**
+   * 按任务标识读取当前任务视图
+   * @param gid 任务标识
+   * @returns 任务视图
+   */
+  getNotificationTask(gid: string) {
+    const task = this.tasks.find((item) => item.gid === gid);
+    if (!task) {
+      return null;
+    }
+    return {
+      status: task.status,
+      filePath: task.filePath ?? '',
+      dir: task.dir,
+    };
+  }
+
+  /**
+   * 获取单一系统通知桥（懒加载）
+   * @returns 系统通知桥
+   */
+  private getSystemBridge(): Aria2SystemNotificationBridge {
+    if (!this.systemBridge) {
+      this.systemBridge = createAria2SystemNotificationBridge({
+        getPreferences: () => this.notificationPreferences,
+        getTask: (gid) => this.getNotificationTask(gid),
+        showMainWindow: () => {
+          const win = WindowClass.mainWindow;
+          if (!win || win.isDestroyed()) {
+            return;
+          }
+          if (win.isMinimized()) {
+            win.restore();
+          }
+          win.show();
+          win.focus();
+        },
+        navigateToTask: (gid) => {
+          this.emit('task-focus', { gid });
+        },
+        navigateToDownloads: () => {
+          broadcastToAllWindows(null, IpcMainKey.Aria2ProtocolUrl, {
+            kind: 'command',
+            command: 'application:task-list',
+          });
+        },
+        revealTaskInFolder: async (task) => {
+          const candidates = [task.filePath, task.dir].filter(
+            (item): item is string => Boolean(item),
+          );
+          const target = candidates.find((item) => existsSync(item));
+          if (!target) {
+            throw new Error('任务文件不存在');
+          }
+          showItemInFolder(target);
+        },
+        notify: ({ title, body, onClick }) => {
+          winNotification({ title, body, onClick: () => onClick() });
+        },
+        warn: (message, error) => {
+          aria2Logger.warn(message, error);
+        },
+      });
+    }
+    return this.systemBridge;
   }
 
   /**
@@ -130,12 +276,66 @@ class Aria2MonitorClass {
   private taskSamples = new Map<string, Aria2TaskSpeedSample[]>();
 
   /**
+   * 加载完成后关机运行时
+   * 使用动态导入避免应用生命周期模块形成循环依赖
+   */
+  private ensureCompletionShutdownRuntime() {
+    if (this.completionShutdownRuntimeLoading) {
+      return;
+    }
+    this.completionShutdownRuntimeLoading = true;
+    void import('../completionShutdown/runtime')
+      .then((runtime) => runtime.initCompletionShutdownRuntime())
+      .catch((err: unknown) => {
+        aria2Logger.warn(
+          '[Yuna-Aria2] load completion shutdown runtime failed:',
+          (err as Error).message,
+        );
+      });
+  }
+
+  /**
+   * 获取监控基线是否已就绪
+   * @returns 是否已完成首轮基线建立
+   */
+  isBootstrapped() {
+    return this.bootstrapped;
+  }
+
+  /**
    * 启动监控
    * @param client 引擎客户端
    */
   start(client: EngineClient) {
     this.client = client;
-    getAria2HistoryStore();
+    this.ensureCompletionShutdownRuntime();
+    const store = getAria2HistoryStore();
+    if (!this.activityThrottle) {
+      this.activityThrottle = new MonitorEventThrottle(
+        ACTIVITY_EVENT_THROTTLE_MS,
+        (payload) => this.emit('activity-updated', payload),
+      );
+    }
+    if (!this.transferThrottle) {
+      this.transferThrottle = new MonitorEventThrottle(
+        TRANSFER_EVENT_THROTTLE_MS,
+        (payload) => this.emit('transfer-stats-updated', payload),
+      );
+    }
+    try {
+      this.previousTaskStates = new Map(
+        store.queryTaskStates().map((state) => [state.gid, state]),
+      );
+    } catch (err) {
+      this.previousTaskStates.clear();
+      aria2Logger.warn(
+        '[Yuna-Aria2] load task states failed:',
+        (err as Error).message,
+      );
+    }
+    this.transferAccumulator.reset();
+    this.coverageGapActive = false;
+    this.lastTaskStatePersistAt = 0;
     if (this.timer) {
       return;
     }
@@ -170,13 +370,23 @@ class Aria2MonitorClass {
       this.cleanupTimer = undefined;
     }
     this.flushTransferDelta();
+    this.activityThrottle?.flush();
+    this.transferThrottle?.flush();
+    this.activityThrottle?.dispose();
+    this.transferThrottle?.dispose();
+    this.activityThrottle = null;
+    this.transferThrottle = null;
+    this.transferAccumulator.reset();
+    this.previousTaskStates.clear();
+    this.lastTaskStatePersistAt = 0;
+    this.coverageGapActive = false;
     this.client = undefined;
     this.previousTasks.clear();
     this.bootstrapped = false;
     this.bootstrapTicks = 0;
-    this.lastStatTime = 0;
     this.tasks = [];
     this.taskSamples.clear();
+    resetMagnetMetadataRuntime();
     this.emit('task-updated', []);
     this.setEngineOnline(false, '');
   }
@@ -186,6 +396,8 @@ class Aria2MonitorClass {
    */
   dispose() {
     this.stop();
+    this.systemBridge?.dispose();
+    this.systemBridge = null;
     closeAria2HistoryStore();
   }
 
@@ -211,6 +423,29 @@ class Aria2MonitorClass {
     }
     // 内存无数据时回读数据库，保证重启后仍可展示历史曲线
     return getAria2HistoryStore().queryTaskSamples(gid, safeLimit);
+  }
+
+  /**
+   * 获取尚未落库的传输分桶增量
+   * @returns 分桶增量副本
+   */
+  getPendingTransferBuckets() {
+    return this.transferAccumulator.getPending();
+  }
+
+  /**
+   * 获取最近一次有效传输采样时间
+   * @returns 时间戳或 null
+   */
+  getLatestTransferSampleAt() {
+    return this.transferAccumulator.getLatestValidWallMs();
+  }
+
+  /**
+   * 立即落库待提交的传输增量
+   */
+  flushTransferStats() {
+    this.flushTransferDelta();
   }
 
   /**
@@ -333,15 +568,27 @@ class Aria2MonitorClass {
       const rawStopped = (stoppedTasks ?? []) as RawTask[];
       const rawTasks = [...rawActive, ...rawStopped];
       const tasks = rawTasks.map((task) => this.toMonitorTask(task));
-      this.tasks = tasks;
-      this.persistTaskUris(tasks);
-      this.recordTaskSamples(tasks);
-      this.handleTaskChanges(tasks);
+      // 先观测元数据任务就绪状态，再将元数据任务从普通列表与通知中隔离
+      observeMagnetMetadata(tasks);
+      const metadataObserver = { isOwnedGid: isMagnetMetadataGid };
+      const visibleTasks = tasks.filter(
+        (task) => !shouldSkipForPendingMagnetMetadata(task.gid, metadataObserver),
+      );
+      releaseMissingBtOutputReservations(
+        new Set(visibleTasks.map((task) => task.gid)),
+      );
+      this.tasks = visibleTasks;
+      this.persistTaskUris(visibleTasks);
+      this.recordTaskSamples(visibleTasks);
+      this.handleTaskChanges(visibleTasks);
+      publishCompletionShutdownTasks(visibleTasks, this.bootstrapped);
       this.handleStats(globalStat as RawGlobalStat | undefined);
+      this.coverageGapActive = false;
       this.setEngineOnline(true, '');
-      this.emit('task-updated', tasks);
+      this.emit('task-updated', visibleTasks);
     } catch (err) {
       const message = (err as Error).message;
+      this.markCoverageGap();
       this.setEngineOnline(false, message);
       aria2Logger.warn('[Yuna-Aria2] monitor tick failed:', message);
     } finally {
@@ -412,6 +659,7 @@ class Aria2MonitorClass {
           ),
         ),
       ],
+      filePath: firstPath,
       infoHash: task.infoHash,
       createdAt: 0,
     };
@@ -453,19 +701,41 @@ class Aria2MonitorClass {
    */
   private handleTaskChanges(tasks: Aria2MonitorTask[]) {
     const nextTasks = new Map<string, Aria2MonitorTask>();
+    const recovered = this.coverageGapActive;
+    const now = Date.now();
 
     tasks.forEach((task) => {
       if (!task.gid) {
         return;
       }
       nextTasks.set(task.gid, task);
+
+      // 启动首轮对比上次进程落库的状态，识别关闭期间完成的恢复事件
+      const persisted = this.previousTaskStates.get(task.gid);
+      if (!this.bootstrapped && persisted) {
+        if (task.status === 'complete' && persisted.status !== 'complete') {
+          this.recordActivity('complete', task, 'recovered');
+          this.markActivityGapAt(persisted.updatedAt);
+          this.addNotification(
+            'task-complete',
+            'info',
+            `下载完成：${task.name}`,
+            '',
+            task.gid,
+          );
+        }
+      }
+
       if (!this.bootstrapped) {
         return;
       }
 
       const previous = this.previousTasks.get(task.gid);
       if (!previous) {
-        if (task.status !== 'complete' && task.status !== 'removed') {
+        if (task.status === 'complete') {
+          // 同一轮询周期内新增并完成，按恢复精度记录避免伪造精确时间
+          this.recordActivity('complete', task, 'recovered');
+        } else if (task.status !== 'removed') {
           this.recordActivity('add', task);
           this.addNotification(
             'task-add',
@@ -480,7 +750,11 @@ class Aria2MonitorClass {
 
       if (previous.status !== task.status) {
         if (task.status === 'complete') {
-          this.recordActivity('complete', task);
+          this.recordActivity(
+            'complete',
+            task,
+            recovered ? 'recovered' : 'exact',
+          );
           this.addNotification(
             'task-complete',
             'info',
@@ -497,6 +771,14 @@ class Aria2MonitorClass {
             task.errorMessage || `错误码 ${task.errorCode}`,
             task.gid,
           );
+          try {
+            this.taskErrorHandler?.(task);
+          } catch (err) {
+            aria2Logger.warn(
+              '[Yuna-Aria2] task error handler failed:',
+              (err as Error).message,
+            );
+          }
         } else if (task.status === 'removed') {
           this.recordActivity('remove', task);
         }
@@ -510,6 +792,7 @@ class Aria2MonitorClass {
     });
 
     this.previousTasks = nextTasks;
+    this.persistTaskStates(tasks, now);
     if (!this.bootstrapped) {
       this.bootstrapTicks += 1;
       if (this.bootstrapTicks >= 3) {
@@ -519,28 +802,163 @@ class Aria2MonitorClass {
   }
 
   /**
+   * 持久化任务状态基线
+   * @param tasks 任务快照
+   * @param now 当前时间
+   */
+  private persistTaskStates(tasks: Aria2MonitorTask[], now: number) {
+    const states = tasks
+      .filter((task) => Boolean(task.gid))
+      .map((task) => ({
+        gid: task.gid,
+        status: task.status,
+        updatedAt: now,
+      }));
+    const changed = states.some(
+      (state) => this.previousTaskStates.get(state.gid)?.status !== state.status,
+    );
+    const due = now - this.lastTaskStatePersistAt >= TASK_STATE_PERSIST_INTERVAL_MS;
+    this.previousTaskStates = new Map(
+      states.map((state) => [state.gid, state]),
+    );
+    if (!changed && !due) {
+      return;
+    }
+    this.lastTaskStatePersistAt = now;
+    try {
+      getAria2HistoryStore().upsertTaskStates(states);
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] persist task states failed:',
+        (err as Error).message,
+      );
+    }
+  }
+
+  /**
    * 记录任务活动
    * @param action 动作
    * @param task 任务
+   * @param accuracy 事件精度
    */
-  private recordActivity(action: Aria2ActivityAction, task: Aria2MonitorTask) {
+  private recordActivity(
+    action: Aria2ActivityAction,
+    task: Aria2MonitorTask,
+    accuracy: Aria2ActivityAccuracy = 'exact',
+  ) {
     const store = getAria2HistoryStore();
-    store.insertActivity({
-      gid: task.gid,
-      action,
-      status: task.status,
-      name: task.name,
-      detail: task.errorMessage,
-      createTime: Date.now(),
-    });
+    const occurredAt = Date.now();
+    let kind: Aria2ActivityKind | null = null;
     if (action === 'add') {
-      store.addTaskDay('added');
+      kind = 'submitted';
     } else if (action === 'complete') {
-      store.addTaskDay('completed');
-    } else if (action === 'error') {
-      store.addTaskDay('failed');
+      kind = 'download_completed';
     }
-    this.emit('activity-updated', { action, gid: task.gid });
+
+    try {
+      if (kind) {
+        const update = store.recordTaskActivity({
+          gid: task.gid,
+          kind,
+          occurredAt,
+          accuracy,
+        });
+        // 重复事件不重复写入旧表与广播
+        if (!update) {
+          return;
+        }
+        store.insertActivity({
+          gid: task.gid,
+          action,
+          status: task.status,
+          name: task.name,
+          detail: accuracy === 'recovered' ? 'recovered' : '',
+          createTime: occurredAt,
+        });
+        if (action === 'add') {
+          store.addTaskDay('added');
+        } else {
+          store.addTaskDay('completed');
+        }
+        this.activityThrottle?.push({
+          type: 'inserted',
+          generation: update.generation,
+          revision: update.revision,
+          kind: update.kind,
+          occurredAt: update.occurredAt,
+          accuracy: update.accuracy,
+        });
+        return;
+      }
+
+      store.insertActivity({
+        gid: task.gid,
+        action,
+        status: task.status,
+        name: task.name,
+        detail: task.errorMessage,
+        createTime: occurredAt,
+      });
+      if (action === 'error') {
+        store.addTaskDay('failed');
+      }
+    } catch (err) {
+      // 活动写入失败不应中断轮询，仅记录缺口
+      aria2Logger.warn(
+        '[Yuna-Aria2] record activity failed:',
+        (err as Error).message,
+      );
+      this.markActivityGapAt(occurredAt);
+    }
+  }
+
+  /**
+   * 标记活动覆盖率缺口
+   * @param at 缺口时间
+   */
+  private markActivityGapAt(at: number) {
+    try {
+      const update = getAria2HistoryStore().markActivityCoverageGap(at);
+      if (!update) {
+        return;
+      }
+      this.activityThrottle?.push({
+        type: 'coverage_degraded',
+        generation: update.generation,
+        revision: update.revision,
+        coverageGapAt: update.coverageGapAt,
+      });
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] mark activity gap failed:',
+        (err as Error).message,
+      );
+    }
+  }
+
+  /**
+   * 标记活动与传输覆盖率缺口
+   */
+  private markCoverageGap() {
+    if (this.coverageGapActive) {
+      return;
+    }
+    this.coverageGapActive = true;
+    this.transferAccumulator.reset();
+    const now = Date.now();
+    this.markActivityGapAt(now);
+    try {
+      const revision = getAria2HistoryStore().markTransferCoverageGap(now);
+      this.transferThrottle?.push({
+        revision,
+        updatedAt: null,
+      });
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] mark transfer gap failed:',
+        (err as Error).message,
+      );
+    }
   }
 
   /**
@@ -553,15 +971,12 @@ class Aria2MonitorClass {
     const uploadSpeed = Number(stat?.uploadSpeed ?? 0);
     const activeCount = Number(stat?.numActive ?? 0);
 
-    if (this.lastStatTime > 0) {
-      const deltaSeconds = Math.min(
-        15,
-        Math.max(0, (now - this.lastStatTime) / 1000),
-      );
-      this.pendingDownBytes += downloadSpeed * deltaSeconds;
-      this.pendingUpBytes += uploadSpeed * deltaSeconds;
-    }
-    this.lastStatTime = now;
+    this.transferAccumulator.record({
+      wallMs: now,
+      monotonicMs: performance.now(),
+      downloadSpeed,
+      uploadSpeed,
+    });
 
     getAria2HistoryStore().insertSample({
       downloadSpeed,
@@ -579,18 +994,28 @@ class Aria2MonitorClass {
   }
 
   /**
-   * 持久化累积的传输字节
+   * 持久化累积的传输分桶增量
    */
   private flushTransferDelta() {
-    if (this.pendingDownBytes <= 0 && this.pendingUpBytes <= 0) {
+    if (!this.transferAccumulator.hasPending()) {
       return;
     }
-    getAria2HistoryStore().addTransferDelta(
-      Math.round(this.pendingDownBytes),
-      Math.round(this.pendingUpBytes),
-    );
-    this.pendingDownBytes = 0;
-    this.pendingUpBytes = 0;
+    const pending = this.transferAccumulator.getPending();
+    const updatedAt =
+      this.transferAccumulator.getLatestValidWallMs() ?? Date.now();
+    try {
+      const revision = getAria2HistoryStore().checkpointTransfer(
+        pending,
+        updatedAt,
+      );
+      this.transferAccumulator.clearPending();
+      this.transferThrottle?.push({ revision, updatedAt });
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] persist transfer stats failed:',
+        (err as Error).message,
+      );
+    }
   }
 
   /**
@@ -651,6 +1076,33 @@ class Aria2MonitorClass {
   }
 
   /**
+   * 构建通知幂等键
+   * @param category 通知分类
+   * @param gid 任务标识
+   * @param detail 通知详情
+   * @param now 当前时间戳
+   * @returns 幂等键
+   */
+  private buildNotificationSourceKey(
+    category: Aria2NotificationCategory,
+    gid: string,
+    detail: string,
+    now: number,
+  ): string {
+    if (
+      category === 'task-add' ||
+      category === 'task-complete' ||
+      category === 'task-error'
+    ) {
+      return buildTaskNotificationSourceKey(category, gid);
+    }
+    if (category === 'engine' || category === 'tracker') {
+      return buildPeriodicNotificationSourceKey(category, detail, now);
+    }
+    return '';
+  }
+
+  /**
    * 写入通知并广播
    * @param category 分类
    * @param severity 级别
@@ -665,45 +1117,33 @@ class Aria2MonitorClass {
     body: string,
     gid: string,
   ) {
-    // 任务类通知受用户开关控制
-    if (
-      !this.taskNotificationEnabled &&
-      (category === 'task-add' ||
-        category === 'task-complete' ||
-        category === 'task-error')
-    ) {
-      return;
-    }
-
     const store = getAria2HistoryStore();
+    const now = Date.now();
     const record = store.insertNotification({
+      sourceKey: this.buildNotificationSourceKey(
+        category,
+        gid,
+        body || title,
+        now,
+      ),
       category,
       severity,
       title,
       body,
       gid,
-      createTime: Date.now(),
+      createTime: now,
     });
+    // 重复事件不重复写入，也不重复系统弹窗
     if (!record) {
       return;
     }
 
     this.emit('notification-added', record);
-    this.emit('notifications-changed', { unread: store.countUnread() });
-
-    // 任务完成/失败与引擎异常额外发送系统通知
-    if (['task-complete', 'task-error', 'engine'].includes(category)) {
-      try {
-        if (Notification?.isSupported?.()) {
-          new Notification({ title, body }).show();
-        }
-      } catch (err) {
-        aria2Logger.warn(
-          '[Yuna-Aria2] system notification failed:',
-          (err as { message?: string }).message,
-        );
-      }
-    }
+    this.emit('notifications-changed', {
+      unread: store.countUnread(this.getHiddenNotificationKinds()),
+    });
+    // 系统通知统一经单一桥投递
+    this.getSystemBridge().handle(record);
   }
 
   /**
@@ -711,7 +1151,9 @@ class Aria2MonitorClass {
    */
   notifyNotificationsChanged() {
     this.emit('notifications-changed', {
-      unread: getAria2HistoryStore().countUnread(),
+      unread: getAria2HistoryStore().countUnread(
+        this.getHiddenNotificationKinds(),
+      ),
     });
   }
 

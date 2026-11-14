@@ -1,13 +1,17 @@
 import { join, resolve } from 'node:path';
 import {
+  buildMagnetUri,
   buildReAddOptions,
   checkReAddMode,
   collectReAddUris,
+  collectTaskTargetPaths,
+  collectTrackerUrls,
   extractMagnetInfoHash,
   filterReAddUris,
   getRelativeTaskPath,
   isBtTask,
   isReAddUri,
+  isValidInfoHash,
 } from '../btTask';
 
 describe('extractMagnetInfoHash', () => {
@@ -167,10 +171,21 @@ describe('buildReAddOptions', () => {
     expect(result.dir).toBe('D:/downloads');
   });
 
-  it('redownload 强制覆盖并关闭自动重命名', () => {
+  it('redownload 默认不覆盖且关闭自动重命名', () => {
     const result = buildReAddOptions({
       mode: 'redownload',
       originalOptions,
+    });
+
+    expect(result.allowOverwrite).toBeUndefined();
+    expect(result.autoFileRenaming).toBe('false');
+  });
+
+  it('redownload 显式确认后才允许覆盖', () => {
+    const result = buildReAddOptions({
+      mode: 'redownload',
+      originalOptions: { allowOverwrite: 'true' },
+      overwrite: true,
     });
 
     expect(result.allowOverwrite).toBe('true');
@@ -201,5 +216,74 @@ describe('getRelativeTaskPath', () => {
     const file = resolve('downloads', 'other', 'a.bin');
 
     expect(getRelativeTaskPath(file, dir)).toBe('');
+  });
+});
+
+describe('isValidInfoHash', () => {
+  it('接受 40 位十六进制与 32 位 Base32', () => {
+    expect(isValidInfoHash('A'.repeat(40))).toBe(true);
+    expect(isValidInfoHash('A'.repeat(32))).toBe(true);
+  });
+
+  it('拒绝长度或字符不合法的 hash', () => {
+    expect(isValidInfoHash('abc')).toBe(false);
+    expect(isValidInfoHash('Z'.repeat(40))).toBe(false);
+  });
+});
+
+describe('collectTrackerUrls', () => {
+  it('展平 announceList 并去重 tracker', () => {
+    expect(
+      collectTrackerUrls(
+        [['udp://a:1/announce'], ['udp://a:1/announce', 'https://b/announce']],
+        [' https://c/announce '],
+      ),
+    ).toEqual([
+      'udp://a:1/announce',
+      'https://b/announce',
+      'https://c/announce',
+    ]);
+  });
+});
+
+describe('buildMagnetUri', () => {
+  it('基于 info hash 与 tracker 重建磁力链接', () => {
+    const magnet = buildMagnetUri({
+      infoHash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+      name: '演示 文件.mkv',
+      announceList: [['udp://tracker.example:80/announce']],
+      trackers: ['https://tracker.example/announce'],
+    });
+
+    expect(magnet).toBe(
+      `magnet:?xt=urn:btih:ABCDEF0123456789ABCDEF0123456789ABCDEF01&dn=${encodeURIComponent(
+        '演示 文件.mkv',
+      )}&tr=${encodeURIComponent(
+        'udp://tracker.example:80/announce',
+      )}&tr=${encodeURIComponent('https://tracker.example/announce')}`,
+    );
+  });
+
+  it('缺少合法 info hash 时返回 null', () => {
+    expect(buildMagnetUri({ infoHash: '' })).toBeNull();
+    expect(buildMagnetUri({ infoHash: 'not-a-hash' })).toBeNull();
+  });
+});
+
+describe('collectTaskTargetPaths', () => {
+  it('优先返回去重后的文件绝对路径', () => {
+    expect(
+      collectTaskTargetPaths({
+        dir: '/downloads',
+        files: [{ path: '/downloads/a.bin' }, { path: '/downloads/a.bin' }],
+      }),
+    ).toEqual(['/downloads/a.bin']);
+  });
+
+  it('没有文件明细时回退到任务目录', () => {
+    expect(collectTaskTargetPaths({ dir: '/downloads', files: [] })).toEqual([
+      '/downloads',
+    ]);
+    expect(collectTaskTargetPaths({})).toEqual([]);
   });
 });

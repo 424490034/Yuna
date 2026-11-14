@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "keys": [
+    {
+      "keyId": "yuna-official-2026-01",
+      "algorithm": "ed25519",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAZ4A/ZEfz7vu+qJaOvltgjmUQgZOXox7FG46juKnKPIA=\n-----END PUBLIC KEY-----\n"
+    }
+  ]
+}

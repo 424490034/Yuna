@@ -69,3 +69,55 @@ describe('DownloadRow 存储菜单', () => {
     expect(keys).toContain('redownload');
   });
 });
+
+describe('DownloadRow 文件与链接菜单', () => {
+  it('已完成非 BT 任务显示打开文件', () => {
+    const keys = collectKeys(
+      buildMenuItems(
+        createTask({ status: 'complete', isBitTorrent: false, type: 'http' }),
+      ),
+    );
+
+    expect(keys).toContain('open-file');
+  });
+
+  it('已完成 BT 任务不显示打开文件', () => {
+    const keys = collectKeys(
+      buildMenuItems(createTask({ status: 'complete' })),
+    );
+
+    expect(keys).not.toContain('open-file');
+  });
+
+  it('BT 任务显示复制磁力链接', () => {
+    const keys = collectKeys(buildMenuItems(createTask()));
+
+    expect(keys).toContain('copy-magnet');
+  });
+
+  it('非 BT 任务不显示复制磁力链接', () => {
+    const keys = collectKeys(
+      buildMenuItems(createTask({ isBitTorrent: false, type: 'http' })),
+    );
+
+    expect(keys).not.toContain('copy-magnet');
+  });
+
+  it('HTTP 错误任务显示带参数重试', () => {
+    const keys = collectKeys(
+      buildMenuItems(
+        createTask({ status: 'error', isBitTorrent: false, type: 'http' }),
+      ),
+    );
+
+    expect(keys).toContain('retry-with-params');
+  });
+
+  it('BT 错误任务不显示带参数重试', () => {
+    const keys = collectKeys(
+      buildMenuItems(createTask({ status: 'error', isBitTorrent: true })),
+    );
+
+    expect(keys).not.toContain('retry-with-params');
+  });
+});

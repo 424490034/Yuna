@@ -1,0 +1,284 @@
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import type { ServerConfig } from './core/types';
+
+/** 默认监听地址，仅允许本机访问 */
+const DEFAULT_HOST = '127.0.0.1';
+/** 默认监听端口 */
+const DEFAULT_PORT = 17800;
+/** 默认 aria2 RPC 地址 */
+const DEFAULT_RPC_URL = 'http://127.0.0.1:6800/jsonrpc';
+/** 默认 aria2 请求超时 */
+const DEFAULT_TIMEOUT_MS = 5000;
+/** 默认单次添加任务上限 */
+const DEFAULT_MAX_TASKS_PER_ADD = 50;
+/** 默认单次查询上限 */
+const DEFAULT_MAX_TASK_QUERY = 200;
+/** 默认可下载协议 */
+const DEFAULT_SCHEMES = ['http', 'https', 'ftp', 'magnet'];
+/** 默认数据目录 */
+const DEFAULT_DATA_DIR = 'data';
+/** 默认设置文件名 */
+const DEFAULT_SETTINGS_FILE = 'server-settings.json';
+/** 默认历史文件名 */
+const DEFAULT_HISTORY_FILE = 'server-history.json';
+/** 默认历史最大保留条数 */
+const DEFAULT_MAX_HISTORY = 1000;
+/** 默认历史采集间隔 */
+const DEFAULT_HISTORY_POLL_MS = 10000;
+
+/** 配置加载选项 */
+export interface LoadConfigOptions {
+  /** 环境变量集合 */
+  env?: NodeJS.ProcessEnv;
+  /** 工作目录，用于解析相对路径 */
+  cwd?: string;
+}
+
+/**
+ * 判断地址是否为本机回环地址
+ * @param host 监听地址
+ * @returns 是否为回环地址
+ */
+export const isLoopbackHost = (host: string): boolean => {
+  const normalized = host.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (normalized === 'localhost' || normalized === '::1') {
+    return true;
+  }
+  if (normalized === '0.0.0.0' || normalized === '::') {
+    return false;
+  }
+  return /^127\./.test(normalized);
+};
+
+/**
+ * 解析端口号
+ * @param raw 原始环境变量
+ * @returns 合法端口
+ */
+const parsePort = (raw: string | undefined): number => {
+  if (!raw || !raw.trim()) {
+    return DEFAULT_PORT;
+  }
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`YUNA_SERVER_PORT 非法：${raw}`);
+  }
+  return port;
+};
+
+/**
+ * 解析正整数
+ * @param raw 原始环境变量
+ * @param fallback 默认值
+ * @param name 变量名
+ * @returns 正整数
+ */
+const parsePositiveInt = (
+  raw: string | undefined,
+  fallback: number,
+  name: string,
+): number => {
+  if (!raw || !raw.trim()) {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} 非法：${raw}`);
+  }
+  return value;
+};
+
+/**
+ * 解析逗号分隔列表
+ * @param raw 原始环境变量
+ * @returns 去空后的列表
+ */
+const parseList = (raw: string | undefined): string[] => {
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+};
+
+/**
+ * 校验 aria2 RPC 地址
+ * @param raw 原始地址
+ * @returns 合法地址
+ */
+const parseRpcUrl = (raw: string | undefined): string => {
+  const value = (raw || DEFAULT_RPC_URL).trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`YUNA_ARIA2_RPC_URL 非法：${value}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`YUNA_ARIA2_RPC_URL 仅支持 http/https：${value}`);
+  }
+  return parsed.toString();
+};
+
+/**
+ * 解析 Web UI 静态目录
+ * @param env 环境变量
+ * @param cwd 工作目录
+ * @returns 静态目录绝对路径
+ */
+const resolveWebDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
+  const configured = env.YUNA_WEB_DIR?.trim();
+  if (configured) {
+    return path.resolve(cwd, configured);
+  }
+  const candidates = [
+    path.resolve(cwd, 'src/server/web'),
+    path.resolve(__dirname, 'web'),
+    path.resolve(__dirname, '../src/server/web'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) || candidates[0];
+};
+
+/**
+ * 从环境变量加载服务端配置
+ * @param options 加载选项
+ * @returns 归一化后的服务配置
+ */
+export const loadServerConfig = (
+  options: LoadConfigOptions = {},
+): ServerConfig => {
+  const env = options.env ?? process.env;
+  const cwd = options.cwd ?? process.cwd();
+  const host = (env.YUNA_SERVER_HOST || DEFAULT_HOST).trim();
+  if (!host) {
+    throw new Error('YUNA_SERVER_HOST 不能为空');
+  }
+
+  const bindLoopback = isLoopbackHost(host);
+  const authToken = (env.YUNA_AUTH_TOKEN || '').trim();
+  if (!bindLoopback && !authToken) {
+    throw new Error(
+      '非本机绑定必须设置 YUNA_AUTH_TOKEN，拒绝无鉴权暴露下载服务',
+    );
+  }
+
+  const downloadDir = path.resolve(
+    cwd,
+    (env.YUNA_DOWNLOAD_DIR || 'downloads').trim(),
+  );
+  const configuredDirs = parseList(env.YUNA_ALLOWED_DIRS).map((dir) =>
+    path.resolve(cwd, dir),
+  );
+  const allowedDirs = configuredDirs.length > 0 ? configuredDirs : [downloadDir];
+  const schemes = parseList(env.YUNA_ALLOW_URL_SCHEMES).map((scheme) =>
+    scheme.toLowerCase(),
+  );
+  const dataDir = path.resolve(
+    cwd,
+    (env.YUNA_DATA_DIR || DEFAULT_DATA_DIR).trim() || DEFAULT_DATA_DIR,
+  );
+  const settingsFileRaw = (env.YUNA_SETTINGS_FILE || '').trim();
+  const settingsFile = settingsFileRaw
+    ? path.resolve(cwd, settingsFileRaw)
+    : path.join(dataDir, DEFAULT_SETTINGS_FILE);
+  const historyFileRaw = (env.YUNA_HISTORY_FILE || '').trim();
+  const historyFile = historyFileRaw
+    ? path.resolve(cwd, historyFileRaw)
+    : path.join(dataDir, DEFAULT_HISTORY_FILE);
+
+  return {
+    host,
+    port: parsePort(env.YUNA_SERVER_PORT),
+    authToken,
+    bindLoopback,
+    downloadDir,
+    allowedDirs,
+    aria2RpcUrl: parseRpcUrl(env.YUNA_ARIA2_RPC_URL),
+    aria2Secret: (env.YUNA_ARIA2_SECRET || '').trim(),
+    aria2TimeoutMs: parsePositiveInt(
+      env.YUNA_ARIA2_TIMEOUT_MS,
+      DEFAULT_TIMEOUT_MS,
+      'YUNA_ARIA2_TIMEOUT_MS',
+    ),
+    allowedSchemes:
+      schemes.length > 0 ? Array.from(new Set(schemes)) : DEFAULT_SCHEMES,
+    maxTasksPerAdd: parsePositiveInt(
+      env.YUNA_MAX_TASKS_PER_ADD,
+      DEFAULT_MAX_TASKS_PER_ADD,
+      'YUNA_MAX_TASKS_PER_ADD',
+    ),
+    maxTaskQuery: parsePositiveInt(
+      env.YUNA_MAX_TASK_QUERY,
+      DEFAULT_MAX_TASK_QUERY,
+      'YUNA_MAX_TASK_QUERY',
+    ),
+    dataDir,
+    settingsFile,
+    historyFile,
+    maxHistory: parsePositiveInt(
+      env.YUNA_MAX_HISTORY,
+      DEFAULT_MAX_HISTORY,
+      'YUNA_MAX_HISTORY',
+    ),
+    historyPollMs: parsePositiveInt(
+      env.YUNA_HISTORY_POLL_MS,
+      DEFAULT_HISTORY_POLL_MS,
+      'YUNA_HISTORY_POLL_MS',
+    ),
+    webDir: resolveWebDir(env, cwd),
+  };
+};
+
+/**
+ * 脱敏 RPC 地址中的用户信息
+ * @param raw 原始地址
+ * @returns 可公开地址
+ */
+const redactRpcUrl = (raw: string): string => {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) {
+      parsed.username = '***';
+      parsed.password = '***';
+    }
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+};
+
+/**
+ * 生成可公开的配置快照
+ * @param config 服务配置
+ * @returns 不含密钥的配置
+ */
+export const toPublicConfig = (config: ServerConfig): Record<string, unknown> => {
+  return {
+    server: {
+      host: config.host,
+      port: config.port,
+      bindLoopback: config.bindLoopback,
+      authRequired: config.authToken.length > 0,
+    },
+    download: {
+      defaultDir: config.downloadDir,
+      allowedDirs: config.allowedDirs,
+    },
+    aria2: {
+      rpcUrl: redactRpcUrl(config.aria2RpcUrl),
+      secretConfigured: config.aria2Secret.length > 0,
+      timeoutMs: config.aria2TimeoutMs,
+    },
+    limits: {
+      maxTasksPerAdd: config.maxTasksPerAdd,
+      maxTaskQuery: config.maxTaskQuery,
+      allowedSchemes: config.allowedSchemes,
+    },
+  };
+};

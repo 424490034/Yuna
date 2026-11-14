@@ -39,10 +39,11 @@ export default async function markNotificationRead({
     throw new Error('通知标识无效');
   }
   const store = getAria2HistoryStore();
+  const hiddenKinds = Aria2Monitor.getHiddenNotificationKinds();
   let changed = false;
 
   if (all) {
-    changed = store.markAllRead();
+    changed = store.markAllRead(hiddenKinds);
   } else if (typeof id === 'number') {
     changed = store.markRead(id);
   }
@@ -52,5 +53,5 @@ export default async function markNotificationRead({
   }
   aria2Logger.info('[Aria2-Server] 标记通知已读:', { id, all, changed });
 
-  return { changed, unread: store.countUnread() };
+  return { changed, unread: store.countUnread(hiddenKinds) };
 }

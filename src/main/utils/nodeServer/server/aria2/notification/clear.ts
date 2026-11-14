@@ -27,7 +27,9 @@ type ClearNotificationsProps = LogicFuncProps<
 export default async function clearNotifications(
   _props: ClearNotificationsProps,
 ): Promise<ClearNotificationsResponse> {
-  getAria2HistoryStore().clearNotifications();
+  getAria2HistoryStore().clearNotifications(
+    Aria2Monitor.getHiddenNotificationKinds(),
+  );
   Aria2Monitor.notifyNotificationsChanged();
   aria2Logger.info('[Aria2-Server] 清空通知');
 

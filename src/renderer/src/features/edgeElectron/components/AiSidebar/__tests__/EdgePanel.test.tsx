@@ -207,7 +207,7 @@ describe('EdgePanel', () => {
     expect(panel).toHaveAttribute('data-failed', '0');
   });
 
-  it('侧栏壳固定深色主题，不随主应用主题切换', () => {
+  it('侧栏壳跟随应用主题切换', () => {
     // info 渲染可切换主题的侧栏宿主
     const { container } = render(
       <UserThemeProvider>
@@ -216,11 +216,11 @@ describe('EdgePanel', () => {
     );
     // info 侧栏壳根容器
     const frame = container.querySelector('[data-shell-theme]');
-    expect(frame).toHaveAttribute('data-shell-theme', 'dark');
+    expect(frame).toHaveAttribute('data-shell-theme', 'white');
 
     fireEvent.click(screen.getByText('toggle-theme'));
 
-    // info 主应用切到深色后抽屉仍保持深色（固定与 IDE 编辑器抽屉一致）
+    // info 主应用切到深色后抽屉同步为深色
     expect(container.querySelector('[data-shell-theme]')).toHaveAttribute(
       'data-shell-theme',
       'dark',

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yuna 下载接管</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup-header">
+        <div>
+          <h1>Yuna 下载接管</h1>
+          <p class="subtitle">把浏览器下载交给下载中心</p>
+        </div>
+        <span id="status-dot" class="status-dot"></span>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <span class="label">连接状态</span>
+          <span id="status-text" class="value">未配对</span>
+        </div>
+        <div class="row">
+          <span class="label">本地桥</span>
+          <span id="bridge-address" class="value mono">-</span>
+        </div>
+        <div class="row">
+          <span class="label">扩展 ID</span>
+          <span id="extension-id" class="value mono">-</span>
+        </div>
+        <div class="row">
+          <span class="label">原生通道</span>
+          <span id="native-status" class="value">未检测</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>配对</h2>
+        <p class="hint">
+          在下载中心「扩展集成」中生成配对码，并在此输入。配对需要在应用侧确认。
+        </p>
+        <label class="field">
+          <span>本地桥端口</span>
+          <input id="port-input" type="number" min="1" max="65535" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>配对码</span>
+          <input
+            id="code-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="XXXX-XXXX"
+            maxlength="12"
+          />
+        </label>
+        <button id="pair-button" type="button" class="primary">配对</button>
+      </section>
+
+      <section class="card">
+        <h2>接管选项</h2>
+        <label class="toggle">
+          <input id="auto-intercept" type="checkbox" />
+          <span>自动接管新下载</span>
+        </label>
+        <label class="toggle">
+          <input id="media-auto-detect" type="checkbox" />
+          <span>自动识别 HLS / DASH 媒体流</span>
+        </label>
+        <label class="toggle">
+          <input id="prefer-native" type="checkbox" />
+          <span>优先使用原生消息通道</span>
+        </label>
+        <label class="toggle">
+          <input id="allow-private" type="checkbox" />
+          <span>允许私网与回环地址（应用侧也需开启，不推荐）</span>
+        </label>
+        <button id="permission-button" type="button" class="secondary">
+          授权站点访问
+        </button>
+        <p class="hint">
+          读取 Cookie 与识别媒体流需要可选站点权限；不授权时仍可提交下载，但不携带 Cookie。
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <span class="label">最近错误</span>
+          <span id="last-error" class="value error">无</span>
+        </div>
+        <button id="forget-button" type="button" class="danger">
+          忘记本机配对
+        </button>
+      </section>
+
+      <p id="message" class="message"></p>
+    </main>
+    <script src="../shared/constants.js"></script>
+    <script src="../shared/url-policy.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

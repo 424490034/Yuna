@@ -1,0 +1,322 @@
+import styled from 'styled-components';
+import { DownloaderTheme } from '../../styles/tokens';
+
+/** 对话框头部 */
+export const Head = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--dl-border);
+`;
+
+/** 标题 */
+export const Title = styled.div`
+  font-size: ${DownloaderTheme.fontSize.form};
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+`;
+
+/** 关闭按钮 */
+export const CloseButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-muted-foreground);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--dl-accent);
+    color: var(--dl-foreground);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  & > svg {
+    width: 14px;
+    height: 14px;
+  }
+`;
+
+/** 对话框主体 */
+export const Body = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 420px;
+  padding: 16px;
+  overflow: auto;
+`;
+
+/** 底部 */
+export const Footer = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--dl-border);
+`;
+
+/** 底部按钮组 */
+export const FooterActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 提示 */
+export const Hint = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 高级开关 */
+export const AdvancedToggle = styled.button`
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--dl-muted-foreground);
+  font-size: ${DownloaderTheme.fontSize.small};
+  cursor: pointer;
+
+  &:hover {
+    color: var(--dl-foreground);
+  }
+`;
+
+/** 文件选择区 */
+export const FilePicker = styled.label`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 150px;
+  border: 2px dashed var(--dl-border);
+  border-radius: 8px;
+  color: var(--dl-muted-foreground);
+  font-size: ${DownloaderTheme.fontSize.body};
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--dl-focus-ring);
+  }
+
+  & > svg {
+    width: 24px;
+    height: 24px;
+  }
+`;
+
+/** 隐藏输入 */
+export const HiddenInput = styled.input`
+  display: none;
+`;
+
+/** 种子列表 */
+export const TorrentList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+/** 种子条目 */
+export const TorrentEntryCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+/** 种子条目头部 */
+export const TorrentEntryHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`;
+
+/** 种子文件名 */
+export const TorrentEntryName = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+`;
+
+/** 移除种子按钮 */
+export const RemoveTorrentButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-destructive);
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--dl-destructive) 10%, transparent);
+  }
+
+  & > svg {
+    width: 14px;
+    height: 14px;
+  }
+`;
+
+/** 表单字段 */
+export const Field = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`;
+
+/** 字段标签 */
+export const FieldLabel = styled.span`
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 诊断容器 */
+export const DiagnosticPanel = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-muted) 40%, transparent);
+`;
+
+/** 统计行 */
+export const DiagnosticSummary = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 单条诊断 */
+export const DiagnosticRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 诊断行号 */
+export const DiagnosticLine = styled.span`
+  flex-shrink: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+  color: var(--dl-destructive);
+`;
+
+/** 诊断原因 */
+export const DiagnosticReason = styled.span`
+  flex: 1;
+  min-width: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-foreground);
+`;
+
+/** 剪贴板自动填充开关行 */
+export const ClipboardRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-muted) 45%, transparent);
+`;
+
+/** 剪贴板自动填充标签 */
+export const ClipboardLabel = styled.label`
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+  cursor: pointer;
+`;
+
+/** 提交错误提示 */
+export const SubmissionError = styled.div`
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--dl-destructive) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-destructive) 8%, transparent);
+  color: var(--dl-destructive);
+  font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
+  white-space: pre-wrap;
+`;
+
+/** 冲突对话框正文 */
+export const ConflictBody = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+/** 冲突序号 */
+export const ConflictPosition = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 冲突原因 */
+export const ConflictReason = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.body};
+  line-height: 1.6;
+  color: var(--dl-foreground);
+`;
+
+/** 冲突任务信息 */
+export const ConflictMeta = styled.span`
+  font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+  word-break: break-all;
+`;
+
+/** 冲突操作区 */
+export const ConflictActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+`;
+
+/** 对话框说明文本 */
+export const DialogText = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.body};
+  line-height: 1.6;
+  color: var(--dl-foreground);
+`;
+
+/** 修正预览 */
+export const DiagnosticPreview = styled.code`
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: ${DownloaderTheme.fontSize.micro};
+  color: var(--dl-muted-foreground);
+`;

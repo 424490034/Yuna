@@ -300,6 +300,10 @@ export enum IpcMainKey {
   Aria2MonitorEvent = 'aria2-monitor-event',
   /** 外部下载协议请求 */
   Aria2ProtocolUrl = 'aria2-protocol-url',
+  /** 下载中心系统入口事件（主进程 -> 渲染进程） */
+  DownloadCenterIngress = 'download-center-ingress',
+  /** 下载中心系统入口消费就绪（渲染进程 -> 主进程） */
+  DownloadCenterIngressReady = 'download-center-ingress-ready',
 }
 
 export enum StoreStorageKey {

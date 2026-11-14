@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import {
@@ -40,7 +41,10 @@ export type DownloadRowAction =
   | 'pause'
   | 'resume'
   | 'retry'
+  | 'retry-with-params'
   | 'remove'
+  | 'open-file'
+  | 'copy-magnet'
   | 'open-folder'
   | 'copy-link'
   | 'copy-path'
@@ -186,29 +190,33 @@ export const buildMenuItems = (
   const items: MenuProps['items'] = [];
 
   if (task.status === 'active') {
-    items.push({ key: 'pause', label: '暂停' });
+    items.push({ key: 'pause', label: t("Pause") });
   }
   if (task.status === 'paused' || task.status === 'waiting') {
-    items.push({ key: 'resume', label: '继续' });
+    items.push({ key: 'resume', label: t("Resume") });
   }
   if (task.status === 'error') {
-    items.push({ key: 'retry', label: '重试' });
+    items.push({ key: 'retry', label: t("Retry") });
+    // HTTP 类错误任务支持带原请求参数重试
+    if (task.type === 'http' || task.type === 'ftp') {
+      items.push({ key: 'retry-with-params', label: t("Retry with parameters") });
+    }
   }
   if (task.status === 'complete' && task.isBitTorrent) {
-    items.push({ key: 'reseed', label: '重新做种' });
+    items.push({ key: 'reseed', label: t("Seed again") });
   }
   if (task.status === 'complete') {
-    items.push({ key: 'redownload', label: '重新下载' });
+    items.push({ key: 'redownload', label: t("Re-download") });
   }
   if (task.isSeeding) {
-    items.push({ key: 'stop-seeding', label: '停止做种' });
+    items.push({ key: 'stop-seeding', label: t("Stop seeding") });
   }
   if (task.status === 'waiting' || task.status === 'paused') {
     items.push(
-      { key: 'move-top', label: '移到队首' },
-      { key: 'move-up', label: '上移一位' },
-      { key: 'move-down', label: '下移一位' },
-      { key: 'move-bottom', label: '移到队尾' },
+      { key: 'move-top', label: t("Move to start") },
+      { key: 'move-up', label: t("Move up one") },
+      { key: 'move-down', label: t("Move down one") },
+      { key: 'move-bottom', label: t("Move to end") },
       { type: 'divider' },
     );
   }
@@ -224,23 +232,33 @@ export const buildMenuItems = (
       items.push({ type: 'divider' });
     }
     items.push(
-      { key: 'bt-move', label: '移动存储位置' },
-      { key: 'bt-locate', label: '定位文件' },
-      { key: 'bt-recheck', label: '重新校验' },
+      { key: 'bt-move', label: t("Move storage location") },
+      { key: 'bt-locate', label: t("Locate file") },
+      { key: 'bt-recheck', label: t("Verify again") },
       { type: 'divider' },
     );
   }
+  // 已完成单文件任务可直接用系统默认程序打开
+  if (
+    task.status === 'complete' &&
+    (task.type === 'http' || task.type === 'ftp')
+  ) {
+    items.push({ key: 'open-file', label: t("Open file") });
+  }
   items.push(
-    { key: 'open-folder', label: '打开文件夹' },
-    { key: 'copy-link', label: '复制链接' },
-    { key: 'copy-path', label: '复制文件路径' },
-    ...(task.errorMessage
-      ? [{ key: 'copy-error', label: '复制错误信息' }]
+    { key: 'open-folder', label: t("Open folder") },
+    { key: 'copy-link', label: t("Copy link") },
+    ...(task.isBitTorrent
+      ? [{ key: 'copy-magnet', label: t("Copy magnet link") }]
       : []),
-    { key: 'details', label: '查看详情' },
+    { key: 'copy-path', label: t("Copy file path") },
+    ...(task.errorMessage
+      ? [{ key: 'copy-error', label: t("Copy error message") }]
+      : []),
+    { key: 'details', label: t("View details") },
     { type: 'divider' },
-    { key: 'remove', label: '移除任务', danger: true },
-    { key: 'remove-files', label: '移除并删除文件', danger: true },
+    { key: 'remove', label: t("Remove task"), danger: true },
+    { key: 'remove-files', label: t("Remove and delete files"), danger: true },
   );
 
   return items;
@@ -296,7 +314,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           <CheckCell onClick={handleToggle}>
             <DownloaderCheckbox
               checked={selected}
-              ariaLabel={`选择任务 ${task.name}`}
+              ariaLabel={t("Select task {0}", { "0": task.name })}
               onChange={() => undefined}
             />
           </CheckCell>

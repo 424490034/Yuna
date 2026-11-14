@@ -19,8 +19,29 @@ export interface DownloadNoticeInitOptions
 /** 当前运行中的通知服务 */
 let activeService: DownloadNoticeService | null = null;
 
+/** 经应用通知窗发送操作类通知（按需加载，避免主流程静态依赖通知窗模块） */
+const emitOperationToApp = (payload: ReturnType<typeof buildOperationPayload>) => {
+  if (payload.kind !== 'operation') {
+    return;
+  }
+  void import('../../ElectronNotification')
+    .then((module) => {
+      module.winNotification({
+        title: payload.title,
+        body: payload.body || '下载任务状态已更新',
+      });
+    })
+    .catch((error: unknown) => {
+      aria2Logger.warn(
+        '[Aria2-Notice] 应用通知发送失败:',
+        error instanceof Error ? error.message : String(error),
+      );
+    });
+};
+
 /** 经桌宠事件通道发送通知（按需加载，避免主流程静态依赖桌宠模块） */
 const emitToPet: EmitDownloadNotice = (payload) => {
+  emitOperationToApp(payload);
   void import('../../petDesktop/petIdeEventBridge')
     .then((module) => {
       module.pushDownloadNotice(payload);

@@ -1,175 +1,200 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { t } from '../../../../i18n';
+import React from 'react';
 import styled from 'styled-components';
+import { Lock, RefreshCw } from 'lucide-react';
 import type { TaskStatus } from '../../../../../../apis/aria2/query';
-import { useChangeTaskTrackers } from '../../../../../../apis/aria2/query';
-import { useMessage } from '../../../../../../hooks/useMessage';
 import { DownloaderButton } from '../../../../components/ui/Button';
 import { DownloaderTextarea } from '../../../../components/ui/Form';
+import { Alert } from '../../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../../styles/tokens';
+import type { DownloadTaskView } from '../../types';
+import { useTaskTrackerPlan } from './hooks/useTaskTrackerPlan';
+import { TrackerPlanList } from './components/TrackerPlanList';
+import { TrackerPreviewModal } from './components/TrackerPreviewModal';
 
-/** 列表 */
-const List = styled.div`
+/** 摘要栏 */
+const SummaryBar = styled.div`
   display: flex;
-  flex-direction: column;
-  max-height: 240px;
-  overflow: auto;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-`;
-
-/** 行 */
-const Row = styled.div`
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 40%, transparent);
-  font-size: ${DownloaderTheme.fontSize.small};
-
-  &:last-child {
-    border-bottom: none;
-  }
-`;
-
-/** 层级 */
-const Tier = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
 `;
 
-/** 地址 */
-const Url = styled.span`
+/** 摘要文本 */
+const SummaryText = styled.span`
   min-width: 0;
-  overflow-wrap: anywhere;
 `;
 
-/** 空态 */
-const Empty = styled.div`
-  padding: 12px;
-  text-align: center;
-  font-size: ${DownloaderTheme.fontSize.body};
-  color: var(--dl-muted-foreground);
+/** 漂移高亮 */
+const DriftText = styled.span`
+  color: var(--dl-foreground);
 `;
 
-/** 操作栏 */
+/** 操作组 */
 const Actions = styled.div`
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
+  align-items: center;
+  gap: 6px;
+`;
+
+/** 编辑提示 */
+const EditHint = styled.div`
+  margin-top: 6px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
 `;
 
 /** Tracker 页属性 */
 export interface TrackersTabProps {
+  /** 任务视图 */
+  task: DownloadTaskView;
   /** 任务状态 */
   status?: TaskStatus;
+  /** 刷新任务详情 */
+  onRefresh: () => Promise<void>;
 }
 
 /**
  * 任务 Tracker 页
- * 支持查看与编辑每任务 Tracker
+ * 合并展示原始、全局与黑名单 Tracker，支持预览同步与编辑
  * @param props Tracker 页属性
  * @returns Tracker 页元素
  */
 export const TrackersTab: React.FC<TrackersTabProps> = ({
+  task,
   status,
+  onRefresh,
 }: TrackersTabProps) => {
-  const message = useMessage();
-  const [, changeTrackers] = useChangeTaskTrackers();
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [text, setText] = useState('');
-
-  // 展开 Tier 列表
-  const trackers = useMemo(() => {
-    const announceList = status?.bittorrent?.announceList ?? [];
-    return announceList.flatMap((tier, tierIndex) =>
-      tier.map((url) => ({ url, tierIndex })),
-    );
-  }, [status?.bittorrent?.announceList]);
-
-  // 非编辑状态同步文本
-  useEffect(() => {
-    if (!editing) {
-      setText(trackers.map((tracker) => tracker.url).join('\n'));
-    }
-  }, [editing, trackers]);
-
-  // 保存 Tracker
-  const handleSave = useCallback(async () => {
-    if (!status?.gid) {
-      return;
-    }
-    const list = text
-      .split(/\r?\n/g)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    setSaving(true);
-    try {
-      await changeTrackers({ data: { gid: status.gid, trackers: list } });
-      message.success('Tracker 已保存');
-      setEditing(false);
-    } catch (err) {
-      message.error((err as Error).message || '保存 Tracker 失败');
-    } finally {
-      setSaving(false);
-    }
-  }, [changeTrackers, message, status?.gid, text]);
-
-  if (editing) {
-    return (
-      <>
-        <DownloaderTextarea
-          rows={8}
-          value={text}
-          placeholder="每行一个 Tracker URL"
-          onChange={(event) => setText(event.target.value)}
-        />
-        <Actions>
-          <DownloaderButton
-            size="xs"
-            variant="outline"
-            onClick={() => setEditing(false)}
-          >
-            取消
-          </DownloaderButton>
-          <DownloaderButton
-            size="xs"
-            variant="primary"
-            loading={saving}
-            onClick={handleSave}
-          >
-            保存
-          </DownloaderButton>
-        </Actions>
-      </>
-    );
-  }
+  const {
+    plan,
+    planError,
+    loadingPlan,
+    rows,
+    editable,
+    readOnlyReason,
+    hasChanges,
+    isPrivate,
+    mode,
+    draft,
+    setDraft,
+    previewOpen,
+    setPreviewOpen,
+    busy,
+    syncDisabledReason,
+    startEdit,
+    cancelEdit,
+    handleSave,
+    handleApply,
+    refreshPlan,
+  } = useTaskTrackerPlan({ task, status, onRefresh });
 
   return (
     <>
-      {trackers.length === 0 ? (
-        <Empty>暂无 Tracker 信息</Empty>
-      ) : (
-        <List>
-          {trackers.map((tracker) => (
-            <Row key={`${tracker.tierIndex}-${tracker.url}`}>
-              <Tier>Tier {tracker.tierIndex + 1}</Tier>
-              <Url>{tracker.url}</Url>
-            </Row>
-          ))}
-        </List>
-      )}
-      {status?.gid ? (
-        <Actions>
-          <DownloaderButton
-            size="xs"
-            variant="outline"
-            onClick={() => setEditing(true)}
-          >
-            编辑 Tracker
-          </DownloaderButton>
-        </Actions>
+      {isPrivate ? (
+        <Alert $tone="warning">
+          <Lock size={14} />
+          <span>{t("Private torrent: keep only the torrent's own trackers and do not merge global trackers.")}</span>
+        </Alert>
       ) : null}
+      {readOnlyReason ? (
+        <Alert $tone="info">
+          <span>{readOnlyReason}</span>
+        </Alert>
+      ) : null}
+      {planError ? (
+        <Alert $tone="error">
+          <span>{planError}</span>
+          <DownloaderButton size="xs" variant="outline" onClick={refreshPlan}>
+            {t("Retry")}
+          </DownloaderButton>
+        </Alert>
+      ) : null}
+
+      <SummaryBar>
+        <SummaryText>
+          {t("Total")} {rows.length} {t("trackers · active")}{' '}
+          {plan?.effective.length ?? 0}
+          {hasChanges ? (
+            <>
+              {' · '}
+              <DriftText>{plan?.driftCount ?? 0} {t("items to sync")}</DriftText>
+            </>
+          ) : null}
+        </SummaryText>
+        {editable && mode === 'read' ? (
+          <Actions>
+            <DownloaderButton
+              size="xs"
+              variant="outline"
+              disabled={!plan || loadingPlan}
+              onClick={startEdit}
+            >
+              {t("Edit trackers")}
+            </DownloaderButton>
+            <DownloaderButton
+              size="xs"
+              variant={hasChanges ? 'primary' : 'outline'}
+              disabled={!plan || loadingPlan || Boolean(syncDisabledReason)}
+              title={syncDisabledReason}
+              onClick={() => setPreviewOpen(true)}
+            >
+              <RefreshCw /> {t("Sync global")}
+            </DownloaderButton>
+          </Actions>
+        ) : null}
+        {editable && mode === 'edit' ? (
+          <Actions>
+            <DownloaderButton
+              size="xs"
+              variant="outline"
+              disabled={busy !== null}
+              onClick={cancelEdit}
+            >
+              {t("Cancel")}
+            </DownloaderButton>
+            <DownloaderButton
+              size="xs"
+              variant="primary"
+              loading={busy === 'save'}
+              disabled={busy !== null}
+              onClick={() => void handleSave()}
+            >
+              {t("Save")}
+            </DownloaderButton>
+          </Actions>
+        ) : null}
+      </SummaryBar>
+
+      {mode === 'edit' ? (
+        <>
+          <DownloaderTextarea
+            rows={8}
+            value={draft}
+            placeholder={t("One tracker URL per line; leave empty to add no extra trackers")}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <EditHint>
+            {t("The torrent's own trackers are kept automatically; active tasks pause before saving and resume afterwards.")}
+          </EditHint>
+        </>
+      ) : (
+        <TrackerPlanList rows={rows} loading={loadingPlan} />
+      )}
+
+      <TrackerPreviewModal
+        open={previewOpen}
+        plan={plan}
+        applying={busy === 'apply'}
+        canApply={hasChanges && busy === null}
+        onApply={() => void handleApply()}
+        onClose={() => {
+          if (busy === null) {
+            setPreviewOpen(false);
+          }
+        }}
+      />
     </>
   );
 };

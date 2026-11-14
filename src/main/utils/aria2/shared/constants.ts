@@ -245,6 +245,7 @@ export const PROXY_SCOPES = {
   DOWNLOAD: 'download', // 下载代理
   UPDATE_APP: 'update-app', // 应用更新代理
   UPDATE_TRACKERS: 'update-trackers', // Tracker更新代理
+  PLUGINS: 'plugins', // 插件网络代理
 };
 
 /** 代理作用域选项数组 */
@@ -252,6 +253,7 @@ export const PROXY_SCOPE_OPTIONS = [
   PROXY_SCOPES.DOWNLOAD,
   PROXY_SCOPES.UPDATE_APP,
   PROXY_SCOPES.UPDATE_TRACKERS,
+  PROXY_SCOPES.PLUGINS,
 ];
 
 // ============ 文件选择配置 ============

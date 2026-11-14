@@ -76,6 +76,13 @@ const readLayout = (): DashboardLayoutItem[] => {
 export const useDashboardLayout = () => {
   const [layout, setLayout] = useState<DashboardLayoutItem[]>(readLayout);
 
+  // 替换并持久化布局
+  const replaceLayout = useCallback((next: DashboardLayoutItem[]) => {
+    const cloned = next.map((item) => ({ ...item }));
+    setLayout(cloned);
+    Storage.set(DASHBOARD_LAYOUT_KEY, cloned);
+  }, []);
+
   // 保存拖拽与缩放后的布局
   const handleLayoutChange = useCallback((next: Layout[]) => {
     setLayout((previous) => {
@@ -104,5 +111,5 @@ export const useDashboardLayout = () => {
     });
   }, []);
 
-  return { layout, handleLayoutChange };
+  return { layout, handleLayoutChange, replaceLayout };
 };

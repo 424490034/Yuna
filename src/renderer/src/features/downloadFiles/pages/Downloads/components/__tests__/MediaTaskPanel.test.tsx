@@ -1,0 +1,96 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { setCurrentLocale } from '../../../../i18n';
+import type { MediaDownloadTask } from '../../../../../../apis/aria2/media';
+import { MediaTaskPanel } from '../MediaTaskPanel';
+
+beforeAll(() => {
+  setCurrentLocale('zh-CN');
+});
+
+/** 创建媒体任务 */
+const createTask = (
+  overrides: Partial<MediaDownloadTask> = {},
+): MediaDownloadTask => ({
+  id: 'media-1',
+  url: 'https://cdn.example.com/master.m3u8',
+  kind: 'hls',
+  outputPath: 'C:/downloads/video.mp4',
+  filename: 'video.mp4',
+  status: 'downloading',
+  downloadedBytes: 2048,
+  speed: '1.5x',
+  progress: '60000000',
+  progressPercent: 40,
+  durationMs: 60000,
+  processedMs: 24000,
+  error: '',
+  sourcePage: 'https://example.com/watch',
+  createdAt: 1,
+  finishedAt: 0,
+  ...overrides,
+});
+
+describe('MediaTaskPanel', () => {
+  it('无任务时不渲染空卡片', () => {
+    const { container } = render(
+      <MediaTaskPanel tasks={[]} pendingIds={[]} onCancel={jest.fn()} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('展示文件名、状态、进度、速度与取消按钮', () => {
+    const onCancel = jest.fn();
+    render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByText('媒体下载')).toBeInTheDocument();
+    expect(screen.getByText('video.mp4')).toBeInTheDocument();
+    expect(screen.getByText('HLS')).toBeInTheDocument();
+    expect(screen.getByText('下载中')).toBeInTheDocument();
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    expect(screen.getByText(/1\.5x/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('取消'));
+    expect(onCancel).toHaveBeenCalledWith('media-1');
+  });
+
+  it('完成与失败任务展示输出文件或错误且不可取消', () => {
+    render(
+      <MediaTaskPanel
+        tasks={[
+          createTask({ id: 'done', status: 'completed', progressPercent: 100 }),
+          createTask({
+            id: 'failed',
+            filename: 'broken.mp4',
+            status: 'failed',
+            error: 'FFmpeg 退出码 1',
+          }),
+        ]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('已完成')).toBeInTheDocument();
+    expect(screen.getByText(/输出文件/)).toBeInTheDocument();
+    expect(screen.getByText('已失败')).toBeInTheDocument();
+    expect(screen.getByText('FFmpeg 退出码 1')).toBeInTheDocument();
+    expect(screen.queryByText('取消')).not.toBeInTheDocument();
+  });
+
+  it('取消中的任务显示 loading', () => {
+    render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={['media-1']}
+        onCancel={jest.fn()}
+      />,
+    );
+    const button = screen.getByRole('button', { name: '取消' });
+    expect(button).toBeDisabled();
+  });
+});

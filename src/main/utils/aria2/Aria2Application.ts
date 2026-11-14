@@ -1,31 +1,80 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import EventEmitter from 'node:events';
 import { createServer } from 'node:net';
+import { resolve } from 'node:path';
 import ConfigManager, { SystemConfig, UserConfig } from './core/ConfigManager';
 import Context, { ContextType } from './core/Context';
 import Engine from './core/Engine';
-import { dialog } from 'electron';
+import { dialog, session } from 'electron';
 import { aria2Logger, debugLogger } from '../logger';
 import EngineClient, {
   Aria2AppConfig,
   SavePreferenceConfig,
 } from './core/EngineClient';
 import UPnPManager from './configs/UPnPManager';
+import { Aria2SettingsService } from './settings';
+import type { Aria2SettingsPatch } from './settings';
+import type {
+  Aria2SettingsDomains,
+  GeoIpSettings,
+  GeoIpStatus,
+  NatCapabilities,
+  NatDiagnosticsBundle,
+  NatDiagnosticsSnapshot,
+  NatSettings,
+} from './settings/types';
+import { GeoIpManager } from './geoip';
+import { NatDiagnosticsService } from './natDiagnostics';
+import {
+  setPeerGeoLocalResolver,
+  setPeerGeoRemoteAllowed,
+} from './utils/peerGeo';
 import { isEmpty } from 'lodash';
 import EnergyManager from './core/EnergyManager';
 import ProtocolManager from './core/ProtocolManager';
 import SystemProxyDetector from './core/SystemProxyDetector';
 import Socks5Bridge, { isSocks5ProxyUrl } from './core/Socks5Bridge';
 import {
-  getSpeedScheduleState,
-  type SpeedScheduleConfig,
-} from './utils/speedSchedule';
+  SpeedLimitController,
+  applySpeedLimitPatch,
+  buildPeakEstimatePatch,
+  computePeakFromSamples,
+  normalizeSpeedLimitSettings,
+  runSpeedTest,
+  type SpeedLimitHistoryPeak,
+  type SpeedLimitSettings,
+  type SpeedLimitSettingsPatch,
+  type SpeedLimitState,
+  type SpeedTestResult,
+  type TurtleState,
+} from './speedLimit';
 import {
-  fetchBtTrackerSourceResults,
-  convertTrackerDataToComma,
-  reduceTrackerString,
-} from './utils/tracker';
+  AppliedProxyPolicy,
+  ProxyApplier,
+  ProxyBridgeManager,
+  importSystemProxy as detectSystemProxy,
+  migrateLegacyProxySettings,
+  needsProxyMigration,
+  normalizeProxySettings,
+  validateProxyEndpoint,
+  validateProxySettings,
+  type AppliedProxySnapshot,
+  type ElectronProxyConfig,
+  type ProxyApplyReport,
+  type ProxyCapabilities,
+  type ProxySettings,
+  type ProxyValidationResult,
+  type SystemProxyResult,
+} from './proxy';
+import { getUserDataPath } from './utils';
+import { reduceTrackerString } from './utils/tracker';
 import { PROXY_SCOPES } from './shared/constants';
+import {
+  readTrackerSettings,
+  TrackerService,
+  writeTrackerSettings,
+} from './tracker';
+import type { TrackerProxyConfig } from './tracker';
 import {
   initDownloadNoticeService,
   stopDownloadNoticeService,
@@ -34,10 +83,23 @@ import { Aria2Monitor } from './monitor/Aria2Monitor';
 import { broadcastToAllWindows } from '../nodeServer/utils/ipcBroadcast';
 import { IpcMainKey } from '../../consts';
 import type {
+  Aria2MonitorTask,
   Aria2NatStatus,
-  Aria2TrackerSourceResult,
   Aria2TrackerSyncState,
 } from './types/monitor';
+import {
+  CompletedTaskStartupGuard,
+  DnsFallbackController,
+  EngineSupervisor,
+  isSqliteCorruptionDiagnostic,
+  quarantineSqliteDatabase,
+  readEnginePersistenceSettings,
+} from './engine';
+import type {
+  EngineLifecycleState,
+  EnginePersistenceSettings,
+} from './engine';
+import { getAria2HistoryStore } from './storage/Aria2HistoryStore';
 
 // 错误类型定义
 type ErrorType = {
@@ -82,34 +144,48 @@ class Aria2ApplicationClass {
   engineClient: EngineClient | undefined;
   /** UPnP端口映射管理器 */
   upnp: UPnPManager | undefined;
+  /** 设置域服务 */
+  settingsService: Aria2SettingsService | undefined;
+  /** 本地 GeoIP 管理器 */
+  geoIpManager: GeoIpManager | undefined;
+  /** NAT 诊断服务 */
+  natDiagnostics: NatDiagnosticsService | undefined;
   /** 电源管理器，防止系统休眠 */
   energyManager: EnergyManager | undefined;
   /** 协议管理器，处理自定义协议 */
   protocolManager: ProtocolManager | undefined;
   /** Tracker自动同步定时器 */
   trackerSyncTimer: NodeJS.Timeout | undefined;
-  /** 限速计划定时器 */
-  speedScheduleTimer: NodeJS.Timeout | undefined;
-  /** 限速计划当前是否生效 */
-  speedScheduleActive = false;
-  /** 限速计划生效前的限速基线 */
-  speedScheduleBaseline:
-    | { download: number; upload: number }
-    | undefined;
-  /** 上一次应用的限速计划签名 */
-  speedScheduleApplied = '';
+  /** 限速控制器 */
+  speedLimitController: SpeedLimitController | undefined;
+  /** 限速状态事件 */
+  speedLimitEvents = new EventEmitter();
   /** 系统代理检测器 */
   proxyDetector: SystemProxyDetector | undefined;
-  /** SOCKS5 本地代理桥接 */
+  /** 代理桥接管理器 */
+  proxyBridge: ProxyBridgeManager | undefined;
+  /** 代理应用器 */
+  proxyApplier: ProxyApplier | undefined;
+  /** 已应用代理策略 */
+  appliedProxyPolicy = new AppliedProxyPolicy();
+  /** 当前实际生效的代理设置 */
+  activeProxySettings: ProxySettings | undefined;
+  /** Tracker 抓取代理地址 */
+  resolvedFetchProxyUrl = '';
+  /** 代理应用进行中 */
+  applyingProxySettings = false;
+  /** 旧版 all-proxy 的 SOCKS5 桥接 */
   socksBridge: Socks5Bridge | undefined;
   /** 系统代理监控定时器 */
   proxyMonitorTimer: NodeJS.Timeout | undefined;
   /** RPC客户端是否可用 */
   engineClientReady = false;
-  /** 引擎异常退出后的重启次数 */
-  engineRestartAttempts = 0;
-  /** 引擎异常重启定时器 */
-  engineRestartTimer: NodeJS.Timeout | undefined;
+  /** 引擎崩溃监督 */
+  engineSupervisor: EngineSupervisor | undefined;
+  /** DNS 回退控制器 */
+  dnsFallbackController: DnsFallbackController | undefined;
+  /** sqlite3 损坏回退是否已尝试 */
+  sqliteFallbackAttempted = false;
   /** Tracker同步状态 */
   trackerSyncState: Aria2TrackerSyncState = {
     phase: 'idle',
@@ -123,10 +199,26 @@ class Aria2ApplicationClass {
   };
   /** Tracker同步进行中的任务 */
   trackerSyncInFlight: Promise<void> | undefined;
+  /** Tracker 全量服务 */
+  trackerService: TrackerService | undefined;
   /** 引擎客户端重试定时器 */
   engineClientRetryTimer: NodeJS.Timeout | undefined;
 
-  constructor() {}
+  constructor() {
+    // 崩溃监督仅负责调度，实际重启动作由应用生命周期方法执行
+    this.engineSupervisor = new EngineSupervisor({
+      restart: () => this.restartEngineAfterCrash(),
+      onStateChange: (state: EngineLifecycleState) => {
+        aria2Logger.info('[Yuna-Aria2] engine lifecycle:', state);
+      },
+      onExhausted: (attempts: number) => {
+        aria2Logger.error(
+          '[Yuna-Aria2] engine restart attempts exhausted:',
+          attempts,
+        );
+      },
+    });
+  }
 
   /**
    * 初始化Aria2应用程序 - 主入口方法
@@ -153,40 +245,47 @@ class Aria2ApplicationClass {
     // 步骤2：初始化配置管理 - 加载所有配置数据
     this.initConfigManager();
 
+    // 步骤2.0：初始化 DNS 回退与监控错误接线
+    this.initDnsFallback();
+
+    // 步骤2.0.1：初始化设置域、GeoIP 与 NAT 诊断
+    this.initSettingsService();
+    this.initGeoIpManager();
+    this.initNatDiagnostics();
+
+    // 步骤2.0：初始化 Tracker 全量服务 - 加载持久化状态
+    this.initTrackerService();
+
     // 步骤2.1：监听Tracker自动同步开关
     this.watchTrackerAutoSyncChange();
 
-    // 步骤2.2：启动限速计划
-    this.watchSpeedScheduleChange();
-    this.startSpeedSchedule();
+    // 步骤2.2：初始化限速控制器并启动 60 秒检查
+    this.initSpeedLimitController();
 
-    // 步骤2.5：在引擎启动前同步Tracker，确保bt-tracker参数生效
-    await this.syncTrackersAndUpdateConfig();
+    // 步骤2.3：初始化代理控制器，并在引擎启动前解析下载代理
+    this.initProxyController();
+    await this.applyProxyBeforeEngine();
 
-    // 步骤2.6：在引擎启动前自动检测系统代理，确保all-proxy参数生效
-    await this.autoDetectAndApplyProxy();
-
-    // 步骤2.6.1：手动代理包含 SOCKS5 时启动本地 HTTP 桥接
-    await this.applyManualProxyBridge();
-
-    // 步骤2.7：监听代理相关配置变更，实现即时响应
+    // 步骤2.4：监听代理相关配置变更，实现即时响应
     this.watchProxyConfigChange();
+
+    // 步骤2.5：在引擎启动前同步Tracker，确保bt-tracker参数与代理生效
+    await this.syncTrackersAndUpdateConfig();
 
     // 步骤3：初始化网络服务 - 设置UPnP端口映射
     this.initUPnPManager();
 
-    // 步骤4：启动核心引擎 - 启动Aria2下载进程
-    void this.startEngine();
-
-    // 步骤5：建立RPC连接 - 等待引擎RPC就绪
-    void this.initEngineClientWhenReady().then((ready) => {
-      if (!ready) {
-        this.scheduleEngineClientRetry(1);
-        return;
-      }
-      // 引擎客户端建立后，启动监控、Tracker 同步、代理监控与下载通知
-      this.onEngineClientReady();
-    });
+    // 步骤4：启动核心引擎并在进程创建后建立RPC连接
+    void this.startEngine()
+      .then(() => this.initEngineClientWhenReady())
+      .then((ready) => {
+        if (!ready) {
+          void this.recoverEngineReadyFailure();
+          return;
+        }
+        // 引擎客户端建立后，启动监控、Tracker 同步、代理监控与下载通知
+        void this.onEngineClientReady();
+      });
 
     // 步骤6：启动电源管理 - 防止系统休眠
     this.initEnergyManager();
@@ -256,8 +355,10 @@ class Aria2ApplicationClass {
             newValue,
             oldValue,
           );
-          // 检查是否启用了UPnP
-          const enable = this.configManager?.getUserConfig('enable-upnp');
+          // 检查是否启用了端口映射
+          const enable =
+            this.settingsService?.getNat().enabled ??
+            this.configManager?.getUserConfig('enable-upnp');
           if (!enable) {
             return;
           }
@@ -339,6 +440,11 @@ class Aria2ApplicationClass {
    * 为BT端口和DHT端口创建UPnP映射，使外部网络可以访问
    */
   async startUPnPMapping() {
+    // 应用最新 NAT 设置，确保 TTL/网关/协议偏好生效
+    const natSettings = this.settingsService?.getNat();
+    if (natSettings) {
+      this.applyNatSettings(natSettings);
+    }
     // 获取需要映射的端口
     const btPort = Number(this.configManager?.getSystemConfig('listen-port'));
     const dhtPort = Number(
@@ -364,8 +470,17 @@ class Aria2ApplicationClass {
    * 创建UPnP管理器实例，设置监听器，并根据配置启动端口映射
    */
   initUPnPManager() {
-    // 创建UPnP管理器实例
-    this.upnp = new UPnPManager();
+    // 读取 NAT 域设置并应用 TTL、网关与协议偏好
+    const natSettings = this.settingsService?.getNat();
+    this.upnp = new UPnPManager(
+      natSettings
+        ? {
+            ttl: natSettings.mappingTtl,
+            gateway: natSettings.gateway,
+            preferredProtocol: natSettings.preferredProtocol,
+          }
+        : undefined,
+    );
 
     // 设置UPnP启用状态变更监听
     this.watchUPnPEnabledChange();
@@ -374,12 +489,21 @@ class Aria2ApplicationClass {
     this.watchUPnPPortsChange();
 
     // 如果用户启用了UPnP，则立即开始端口映射
-    const enabled = this.configManager?.getUserConfig('enable-upnp');
+    const enabled = natSettings?.enabled;
     if (!enabled) {
       return;
     }
 
     this.startUPnPMapping();
+  }
+
+  /**
+   * 重建 NAT 端口映射
+   * 供诊断与网络变化重映射复用
+   */
+  async remapNatPorts(): Promise<void> {
+    this.applyNatSettings(this.getNatSettings());
+    await this.refreshNatMapping();
   }
 
   /**
@@ -406,15 +530,32 @@ class Aria2ApplicationClass {
   /**
    * 引擎客户端就绪后的启动动作
    */
-  onEngineClientReady() {
-    this.engineRestartAttempts = 0;
+  async onEngineClientReady(): Promise<void> {
+    // 启动恢复必须早于监控首轮快照，避免已完成任务被重复恢复
+    try {
+      await this.engine?.reconcileStartup();
+    } catch (error) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] reconcile engine startup failed:',
+        (error as { message?: string }).message,
+      );
+    }
+    this.engineSupervisor?.markReady();
     this.startTrackerAutoSync();
     this.startProxyMonitor();
-    void this.applySpeedSchedule();
+    void this.speedLimitController?.onEngineReady();
+    void this.applyProxyOnEngineReady();
     Aria2Monitor.setRpcPort(this.getPort() ?? 0);
     if (this.engineClient) {
       Aria2Monitor.start(this.engineClient);
     }
+    // 引擎恢复后重推待应用的 Tracker
+    void this.trackerService?.applyPendingEngine().catch((err: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply pending trackers failed:',
+        (err as { message?: string }).message,
+      );
+    });
     // 引擎就绪后开启全局下载通知监听
     this.startDownloadNoticeService();
     // 引擎就绪后恢复中断的 BT 存储操作
@@ -442,14 +583,18 @@ class Aria2ApplicationClass {
    * @param attempt 当前重试次数
    */
   scheduleEngineClientRetry(attempt: number) {
-    if (attempt > 3 || this.engineClientRetryTimer) {
+    if (attempt > 3) {
+      this.engineSupervisor?.markFailed();
+      return;
+    }
+    if (this.engineClientRetryTimer) {
       return;
     }
     this.engineClientRetryTimer = setTimeout(() => {
       this.engineClientRetryTimer = undefined;
       void this.initEngineClientWhenReady().then((ready) => {
         if (ready) {
-          this.onEngineClientReady();
+          void this.onEngineClientReady();
           return;
         }
         this.scheduleEngineClientRetry(attempt + 1);
@@ -540,10 +685,368 @@ class Aria2ApplicationClass {
   initConfigManager() {
     this.configListeners = {};
     this.configManager = new ConfigManager();
-    // 同步任务通知开关到监控服务
-    Aria2Monitor.setTaskNotificationEnabled(
-      Boolean(this.configManager.getUserConfig('task-notification', true)),
+    // 同步站内/系统通知双通道偏好到监控服务
+    this.syncNotificationPreferences();
+  }
+
+  /**
+   * 初始化设置域服务
+   * 负责 NAT/GeoIP 设置的读取、校验、迁移与旧版键同步
+   */
+  initSettingsService() {
+    if (!this.configManager) {
+      return;
+    }
+    const configManager = this.configManager;
+    this.settingsService = new Aria2SettingsService({
+      getUserConfig: (key, defaultValue) =>
+        configManager.getUserConfig(key, defaultValue),
+      setUserConfig: (key, value) => configManager.setUserConfig(key, value),
+    });
+  }
+
+  /**
+   * 初始化本地 GeoIP 管理器
+   * 启动时加载本地库，并把本地解析器接入节点查询
+   */
+  initGeoIpManager() {
+    const settingsService = this.settingsService;
+    if (!settingsService) {
+      return;
+    }
+    const manager = new GeoIpManager({
+      dbPath: resolve(getUserDataPath(), './aria2/geoip/geoip-db.json'),
+      getSettings: () => settingsService.getGeoIp(),
+      updateSettings: (patch) => settingsService.save({ geoip: patch }),
+    });
+    this.geoIpManager = manager;
+    setPeerGeoLocalResolver((ip) => {
+      const result = manager.lookup(ip);
+      return result.origin === 'local'
+        ? { countryCode: result.countryCode, country: result.countryCode }
+        : null;
+    });
+    setPeerGeoRemoteAllowed(settingsService.getGeoIp().allowRemoteLookup);
+    void manager.start().catch((error: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] init GeoIP manager failed:',
+        (error as { message?: string }).message,
+      );
+    });
+  }
+
+  /**
+   * 初始化 NAT 诊断服务
+   * 自动诊断、网络变化重映射与失败原因均由该服务维护
+   */
+  initNatDiagnostics() {
+    const settingsService = this.settingsService;
+    if (!settingsService) {
+      return;
+    }
+    this.natDiagnostics = new NatDiagnosticsService({
+      getSettings: () => settingsService.getNat(),
+      getEngine: () => ({
+        btPort: Number(this.configManager?.getSystemConfig('listen-port') ?? 0),
+        dhtPort: Number(
+          this.configManager?.getSystemConfig('dht-listen-port') ?? 0,
+        ),
+        engineRunning: this.isRunning(),
+      }),
+      getMappingStatus: () =>
+        this.upnp?.getStatus() ?? {
+          clientActive: false,
+          mappings: {},
+          lastError: '',
+          lastAttemptAt: 0,
+        },
+      remap: () => this.remapNatPorts(),
+      onChanged: () => {
+        Aria2Monitor.reportNatChanged(this.getNatStatus());
+      },
+    });
+    this.natDiagnostics.start();
+    this.watchSettingsDomainsChange();
+  }
+
+  /**
+   * 监听 NAT/GeoIP 设置域变化
+   * 设置变更后即时应用映射参数、诊断调度与本地库状态
+   */
+  watchSettingsDomainsChange() {
+    const settingsService = this.settingsService;
+    if (!settingsService || !this.configManager) {
+      return;
+    }
+    let previousNat = settingsService.getNat();
+    let previousGeoIp = settingsService.getGeoIp();
+
+    const userConfig = this.configManager.userConfig as unknown as {
+      onDidChange: (
+        key: string,
+        callback: () => void,
+      ) => () => EventEmitter;
+    };
+    this.configListeners.nat = userConfig.onDidChange('nat', () => {
+      const next = settingsService.getNat();
+      this.applyNatSettings(next);
+      if (previousNat.enabled !== next.enabled) {
+        if (next.enabled) {
+          void this.startUPnPMapping();
+        } else {
+          void this.stopUPnPMapping().then(() => this.upnp?.closeClient());
+        }
+      }
+      previousNat = next;
+      this.natDiagnostics?.refresh();
+    });
+    this.configListeners.geoip = userConfig.onDidChange('geoip', () => {
+      const next = settingsService.getGeoIp();
+      setPeerGeoRemoteAllowed(next.allowRemoteLookup);
+      void this.geoIpManager?.onSettingsChanged(previousGeoIp, next);
+      previousGeoIp = next;
+    });
+  }
+
+  /**
+   * 把 NAT 设置应用到 UPnP 管理器
+   * @param settings NAT 设置
+   */
+  applyNatSettings(settings: NatSettings) {
+    this.upnp?.applySettings({
+      ttl: settings.mappingTtl,
+      gateway: settings.gateway,
+      preferredProtocol: settings.preferredProtocol,
+    });
+  }
+
+  /**
+   * 读取设置域快照
+   * @returns 设置域快照
+   */
+  getSettingsDomains(): Aria2SettingsDomains {
+    if (!this.settingsService) {
+      throw new Error('设置域服务未初始化');
+    }
+    return this.settingsService.get();
+  }
+
+  /**
+   * 保存设置域补丁
+   * @param patch 设置补丁
+   * @returns 最新快照
+   */
+  saveSettingsDomains(patch: Aria2SettingsPatch): Aria2SettingsDomains {
+    if (!this.settingsService) {
+      throw new Error('设置域服务未初始化');
+    }
+    const previousNat = this.settingsService.getNat();
+    const previousGeoIp = this.settingsService.getGeoIp();
+    const result = this.settingsService.save(patch);
+    if (!result.ok) {
+      throw new Error(
+        result.issues.map((issue) => issue.message).join('；') ||
+          '设置校验失败',
+      );
+    }
+    if (patch.nat) {
+      this.applyNatSettings(result.snapshot.nat);
+      if (previousNat.enabled !== result.snapshot.nat.enabled) {
+        if (result.snapshot.nat.enabled) {
+          void this.startUPnPMapping();
+        } else {
+          void this.stopUPnPMapping().then(() => this.upnp?.closeClient());
+        }
+      }
+      this.natDiagnostics?.refresh();
+    }
+    if (patch.geoip) {
+      setPeerGeoRemoteAllowed(result.snapshot.geoip.allowRemoteLookup);
+      void this.geoIpManager?.onSettingsChanged(
+        previousGeoIp,
+        result.snapshot.geoip,
+      );
+    }
+    return result.snapshot;
+  }
+
+  /**
+   * 读取 NAT 设置
+   * @returns NAT 设置
+   */
+  getNatSettings(): NatSettings {
+    return this.getSettingsDomains().nat;
+  }
+
+  /**
+   * 读取 GeoIP 设置
+   * @returns GeoIP 设置
+   */
+  getGeoIpSettings(): GeoIpSettings {
+    return this.getSettingsDomains().geoip;
+  }
+
+  /**
+   * 获取 NAT 能力标记
+   * @returns NAT 能力
+   */
+  getNatCapabilities(): NatCapabilities {
+    return (
+      this.natDiagnostics?.getCapabilities() ?? {
+        upnp: true,
+        natpmp: true,
+        pcp: false,
+        stun: true,
+        portReachability: true,
+        gatewayOverride: true,
+        mappingTtl: true,
+        mappingTtlRange: { min: 1200, max: 7200 },
+      }
     );
+  }
+
+  /**
+   * 执行 NAT 诊断
+   * @returns 诊断快照
+   */
+  async runNatDiagnostic(): Promise<NatDiagnosticsSnapshot> {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.runDiagnostic();
+  }
+
+  /**
+   * 读取 NAT 诊断快照
+   * @returns 诊断快照
+   */
+  getNatDiagnostics(): NatDiagnosticsSnapshot {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.getSnapshot();
+  }
+
+  /**
+   * 导出 NAT 诊断包
+   * @returns 导出内容
+   */
+  exportNatDiagnostics(): NatDiagnosticsBundle {
+    if (!this.natDiagnostics) {
+      throw new Error('NAT 诊断服务未初始化');
+    }
+    return this.natDiagnostics.exportBundle();
+  }
+
+  /**
+   * 启用或禁用 NAT 端口映射
+   * @param enabled 是否启用
+   * @returns 最新设置快照
+   */
+  async setNatEnabled(enabled: boolean): Promise<Aria2SettingsDomains> {
+    const snapshot = this.saveSettingsDomains({ nat: { enabled } });
+    return snapshot;
+  }
+
+  /**
+   * 读取 GeoIP 状态
+   * @returns GeoIP 状态
+   */
+  getGeoIpStatus(): GeoIpStatus {
+    if (!this.geoIpManager) {
+      throw new Error('GeoIP 管理器未初始化');
+    }
+    return this.geoIpManager.getStatus();
+  }
+
+  /**
+   * 手动更新 GeoIP 数据库
+   * @returns 最新状态
+   */
+  async updateGeoIpDatabase(): Promise<GeoIpStatus> {
+    if (!this.geoIpManager) {
+      throw new Error('GeoIP 管理器未初始化');
+    }
+    return this.geoIpManager.triggerUpdate();
+  }
+
+  /**
+   * 初始化 Tracker 全量服务
+   * 负责来源同步、健康探测、选择与持久化
+   */
+  initTrackerService() {
+    const configManager = this.configManager;
+    if (!configManager) {
+      return;
+    }
+    this.trackerService = new TrackerService({
+      loadSettings: () => readTrackerSettings(configManager),
+      saveSettings: (settings) => writeTrackerSettings(configManager, settings),
+      getProxy: (): TrackerProxyConfig => {
+        const proxy = this.getProxySettings();
+        return {
+          enable: Boolean(this.resolvedFetchProxyUrl),
+          server: this.resolvedFetchProxyUrl,
+          scope: proxy.scopes.updateTrackers
+            ? [PROXY_SCOPES.UPDATE_TRACKERS]
+            : [],
+          bypass: proxy.bypass,
+        };
+      },
+      getStateFilePath: () =>
+        resolve(getUserDataPath(), './aria2/tracker-state.json'),
+      applyToEngine: async (trackers, blacklist) => {
+        if (!this.engineClient) {
+          throw new Error('Aria2引擎客户端未初始化');
+        }
+        const trackerValue = reduceTrackerString(trackers.join(','));
+        const blacklistValue = blacklist.join(',');
+        await this.engineClient.changeGlobalOption({
+          'bt-tracker': trackerValue,
+          'bt-exclude-tracker': blacklistValue,
+        });
+        configManager.setSystemConfig('bt-tracker', trackerValue);
+        configManager.setSystemConfig('bt-exclude-tracker', blacklistValue);
+        configManager.setUserConfig('last-sync-tracker-time', Date.now());
+      },
+      report: (state) => {
+        this.trackerSyncState = state;
+        Aria2Monitor.reportTrackerSync(state);
+      },
+    });
+    void this.trackerService.init().catch((err: unknown) => {
+      aria2Logger.warn(
+        '[Yuna-Aria2] init tracker service failed:',
+        (err as { message?: string }).message,
+      );
+    });
+  }
+
+  /**
+   * 同步通知偏好到监控服务
+   */
+  private syncNotificationPreferences() {
+    const configManager = this.configManager;
+    if (!configManager) {
+      return;
+    }
+    Aria2Monitor.setNotificationPreferences({
+      taskNotification: Boolean(
+        configManager.getUserConfig('task-notification', true),
+      ),
+      notifyInAppOnComplete: Boolean(
+        configManager.getUserConfig('notify-in-app-on-complete', true),
+      ),
+      notifyInAppOnError: Boolean(
+        configManager.getUserConfig('notify-in-app-on-error', true),
+      ),
+      notifyOnComplete: Boolean(
+        configManager.getUserConfig('notify-on-complete', true),
+      ),
+      notifyOnError: Boolean(
+        configManager.getUserConfig('notify-on-error', true),
+      ),
+    });
   }
 
   /**
@@ -604,15 +1107,18 @@ class Aria2ApplicationClass {
       return;
     }
     try {
-      // 使用系统配置和用户配置创建引擎实例
+      // 使用系统配置、用户配置与持久化设置创建引擎实例
       this.engine = new Engine({
         systemConfig: this.configManager.getSystemConfig() as SystemConfig,
         userConfig: this.configManager.getUserConfig() as UserConfig,
+        persistenceSettings: this.getEnginePersistenceSettings(),
+        startupGuard: this.createStartupGuard(),
       });
       // 异常退出时自动尝试恢复
       this.engine.onUnexpectedExit = () => {
         this.handleEngineCrash();
       };
+      this.engineSupervisor?.markStarting();
       // 清理上次异常退出遗留的引擎进程，避免其继续占用端口与资源
       await this.engine.cleanupStaleProcess();
       // 先处理 RPC 端口占用，避免连到其他实例
@@ -620,6 +1126,7 @@ class Aria2ApplicationClass {
       // 启动引擎进程
       await this.engine.start();
     } catch (err) {
+      this.engineSupervisor?.markFailed();
       // 启动失败时显示错误对话框
       const { message } = err as ErrorType;
       dialog
@@ -639,30 +1146,203 @@ class Aria2ApplicationClass {
 
   /**
    * 处理引擎异常退出
-   * 使用指数退避自动重启，避免持续失败时不断重启
+   * 由崩溃监督执行指数退避、最大重启次数与崩溃循环保护
    */
   handleEngineCrash() {
-    if (this.engineRestartTimer) {
-      return;
+    this.engineSupervisor?.handleUnexpectedExit();
+  }
+
+  /**
+   * 崩溃监督触发的实际重启
+   * @returns 是否恢复就绪
+   */
+  private async restartEngineAfterCrash(): Promise<boolean> {
+    await this.startEngine();
+    const ready = await this.initEngineClientWhenReady();
+    if (ready) {
+      await this.onEngineClientReady();
+      return true;
     }
-    this.engineRestartAttempts += 1;
-    const delay = Math.min(30000, 2000 * this.engineRestartAttempts);
-    aria2Logger.warn('[Yuna-Aria2] schedule engine restart:', {
-      attempt: this.engineRestartAttempts,
-      delay,
+    // sqlite3 损坏时隔离数据库并以文本会话重试一次
+    if (await this.trySqliteFallback()) {
+      await this.stopEngine();
+      await this.startEngine();
+      const retried = await this.initEngineClientWhenReady();
+      if (retried) {
+        await this.onEngineClientReady();
+      }
+      return retried;
+    }
+    // 由崩溃监督继续按退避策略重试，避免与客户端重试重复拉起引擎
+    return false;
+  }
+
+  /**
+   * 读取引擎持久化设置
+   * @returns 持久化设置
+   */
+  getEnginePersistenceSettings(): EnginePersistenceSettings {
+    return readEnginePersistenceSettings((key, defaultValue) =>
+      this.configManager?.getUserConfig(key, defaultValue),
+    );
+  }
+
+  /**
+   * 创建已完成任务启动守卫
+   * @returns 启动守卫
+   */
+  private createStartupGuard(): CompletedTaskStartupGuard {
+    return new CompletedTaskStartupGuard({
+      completedGids: () => {
+        try {
+          return new Set(
+            getAria2HistoryStore()
+              .queryTaskStates()
+              .filter((state) => state.status === 'complete')
+              .map((state) => state.gid),
+          );
+        } catch (error) {
+          aria2Logger.warn(
+            '[Yuna-Aria2] read completed task states failed:',
+            (error as { message?: string }).message,
+          );
+          return new Set<string>();
+        }
+      },
+      resumeOnStartup: () =>
+        Boolean(
+          this.configManager?.getUserConfig(
+            'resume-all-when-app-launched',
+            false,
+          ),
+        ),
+      rpc: {
+        tellStatus: async (gid) => {
+          const task = (await this.engineClient?.fetchTaskItem({
+            gid,
+            keys: ['status'],
+          })) as { status?: string } | undefined;
+          return task?.status ?? null;
+        },
+        forceRemove: async (gid) => {
+          await this.engineClient?.forceRemoveTask({ gid });
+        },
+        unpause: async (gid) => {
+          await this.engineClient?.resumeTask({ gid });
+        },
+        changeGlobalOption: async (options) => {
+          await this.engineClient?.changeGlobalOption(options);
+        },
+      },
+      removeResult: async (gid) => {
+        await this.engineClient?.removeTaskResult(gid);
+      },
     });
-    this.engineRestartTimer = setTimeout(() => {
-      this.engineRestartTimer = undefined;
-      void this.startEngine().then(() =>
-        this.initEngineClientWhenReady().then((ready) => {
-          if (ready) {
-            this.onEngineClientReady();
-          } else {
-            this.scheduleEngineClientRetry(1);
-          }
-        }),
+  }
+
+  /**
+   * 初始化 DNS 回退
+   * 监控任务失败后由引擎侧判断是否切换系统解析器
+   */
+  private initDnsFallback() {
+    this.dnsFallbackController = new DnsFallbackController({
+      getAsyncDns: () => {
+        const value = this.configManager?.getSystemConfig('async-dns');
+        return value === undefined ? true : Boolean(value);
+      },
+      applyAsyncDns: async (enabled) => {
+        await this.engineClient?.changeGlobalOption({
+          'async-dns': String(enabled),
+        });
+        this.configManager?.setSystemConfig('async-dns', enabled);
+      },
+      recordEvent: (input) => {
+        const record = getAria2HistoryStore().insertNotification({
+          sourceKey: input.sourceKey,
+          category: 'engine',
+          severity: 'info',
+          title: input.title,
+          body: input.body,
+          gid: input.gid,
+          createTime: Date.now(),
+        });
+        // 仅刷新站内通知事件，不直接触发系统通知
+        if (record) {
+          Aria2Monitor.notifyNotificationsChanged();
+        }
+      },
+      log: {
+        info: (message, detail) =>
+          aria2Logger.info(`[Yuna-Aria2] ${message}`, detail),
+        warn: (message, detail) =>
+          aria2Logger.warn(`[Yuna-Aria2] ${message}`, detail),
+      },
+    });
+    Aria2Monitor.setTaskErrorHandler((task: Aria2MonitorTask) => {
+      void this.dnsFallbackController?.handleTaskError({
+        gid: task.gid,
+        name: task.name,
+        errorMessage: task.errorMessage,
+      });
+    });
+  }
+
+  /**
+   * 处理引擎就绪失败
+   * sqlite3 损坏时隔离数据库并重试，否则按既有策略重试 RPC
+   */
+  private async recoverEngineReadyFailure(): Promise<void> {
+    if (await this.trySqliteFallback()) {
+      await this.stopEngine();
+      await this.startEngine();
+      const ready = await this.initEngineClientWhenReady();
+      if (ready) {
+        await this.onEngineClientReady();
+        return;
+      }
+    }
+    this.scheduleEngineClientRetry(1);
+  }
+
+  /**
+   * 尝试隔离损坏的 sqlite3 数据库并回退文本会话
+   * @returns 是否已执行回退
+   */
+  private async trySqliteFallback(): Promise<boolean> {
+    if (this.sqliteFallbackAttempted || !this.engine || !this.configManager) {
+      return false;
+    }
+    const capabilities = this.engine.getCapabilities();
+    const settings = this.getEnginePersistenceSettings();
+    if (!capabilities.hasSqlitePersistence || !settings.sqlite3Persistence) {
+      return false;
+    }
+    const diagnostic = `${this.engine.getLastStartError()}\n${this.engine.getRecentStderr()}`;
+    if (!isSqliteCorruptionDiagnostic(diagnostic)) {
+      return false;
+    }
+
+    this.sqliteFallbackAttempted = true;
+    try {
+      const result = await quarantineSqliteDatabase(
+        this.engine.getSqliteDbPath(),
       );
-    }, delay);
+      aria2Logger.warn(
+        '[Yuna-Aria2] corrupt sqlite database quarantined, fallback to text session:',
+        result,
+      );
+    } catch (error) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] quarantine sqlite database failed:',
+        (error as { message?: string }).message,
+      );
+    }
+    this.configManager.setUserConfig('engine-sqlite3-persistence', false);
+    this.engine.setPersistenceSettings({
+      ...settings,
+      sqlite3Persistence: false,
+    });
+    return true;
   }
 
   /**
@@ -673,10 +1353,8 @@ class Aria2ApplicationClass {
     aria2Logger.info('[Yuna-Aria2] stopEngine===>');
     // 先停止监控，避免将主动停止误报为异常通知
     Aria2Monitor.stop();
-    if (this.engineRestartTimer) {
-      clearTimeout(this.engineRestartTimer);
-      this.engineRestartTimer = undefined;
-    }
+    // 停止崩溃监督，防止主动关闭后再次自动重启
+    this.engineSupervisor?.markStopped();
     this.clearEngineClientRetry();
     const currentProcess = this.engine?.instance;
     const waitForClose = currentProcess
@@ -722,7 +1400,9 @@ class Aria2ApplicationClass {
    * 如果启用了UPnP，先停止端口映射，然后关闭UPnP客户端
    */
   async shutdownUPnPManager() {
-    const enable = this.configManager?.getUserConfig('enable-upnp');
+    const enable =
+      this.settingsService?.getNat().enabled ??
+      this.configManager?.getUserConfig('enable-upnp');
     if (enable) {
       // 停止所有端口映射
       await this.stopUPnPMapping();
@@ -754,8 +1434,14 @@ class Aria2ApplicationClass {
    * 使用Promise.allSettled确保所有停止操作都能完成，即使某些操作失败
    */
   async stopAllSettled() {
-    this.stopSpeedSchedule();
-    await Promise.allSettled([...this.stop(), this.stopSocksBridge()]);
+    this.stopSpeedLimit();
+    this.natDiagnostics?.stop();
+    this.geoIpManager?.stop();
+    await Promise.allSettled([
+      ...this.stop(),
+      this.stopSocksBridge(),
+      this.proxyBridge?.close() ?? Promise.resolve(),
+    ]);
   }
 
   /**
@@ -816,6 +1502,7 @@ class Aria2ApplicationClass {
    * 先停止当前引擎，然后重新启动
    */
   async restartEngine(): Promise<void> {
+    this.engineSupervisor?.reset();
     await this.stopEngine();
     // 等待一段时间确保引擎完全停止
     await this.wait(1000);
@@ -823,7 +1510,7 @@ class Aria2ApplicationClass {
     const ready = await this.initEngineClientWhenReady();
     if (ready) {
       // 引擎重启后恢复监控、Tracker 同步、代理监控与下载通知
-      this.onEngineClientReady();
+      await this.onEngineClientReady();
     } else {
       this.scheduleEngineClientRetry(1);
     }
@@ -835,6 +1522,7 @@ class Aria2ApplicationClass {
    */
   forceShutdownEngine(): void {
     this.engine?.stop();
+    this.engineSupervisor?.markStopped();
   }
 
   // ==================== 以下为与渲染进程通信的接口方法 ====================
@@ -915,189 +1603,212 @@ class Aria2ApplicationClass {
         keys: Object.keys(user),
       });
       this.configManager?.setUserConfig(user);
-      if (typeof user['task-notification'] === 'boolean') {
-        Aria2Monitor.setTaskNotificationEnabled(user['task-notification']);
+      const proxyPatch = (user as Record<string, unknown>).proxy;
+      if (proxyPatch) {
+        await this.applyProxySettings(
+          normalizeProxySettings(proxyPatch),
+          false,
+        );
       }
+      this.settingsService?.syncLegacyKeys(
+        user as Record<string, unknown>,
+      );
+      this.syncNotificationPreferences();
     }
   }
 
   /**
-   * 读取限速计划配置
-   * @returns 限速计划配置
+   * 读取限速设置
+   * @returns 限速设置
    */
-  getSpeedScheduleConfig(): SpeedScheduleConfig {
-    return {
-      enable: Boolean(
-        this.configManager?.getUserConfig('speed-schedule-enable', false),
-      ),
-      start: String(
-        this.configManager?.getUserConfig('speed-schedule-start', '00:00'),
-      ),
-      end: String(
-        this.configManager?.getUserConfig('speed-schedule-end', '07:00'),
-      ),
-      downloadLimit: Number(
-        this.configManager?.getUserConfig(
-          'speed-schedule-download-limit',
-          0,
-        ) ?? 0,
-      ),
-      uploadLimit: Number(
-        this.configManager?.getUserConfig(
-          'speed-schedule-upload-limit',
-          0,
-        ) ?? 0,
-      ),
-    };
+  getSpeedLimitSettings(): SpeedLimitSettings {
+    return normalizeSpeedLimitSettings(
+      this.configManager?.getUserConfig('speed-limit') ?? {},
+    );
   }
 
   /**
-   * 启动限速计划定时检查
+   * 初始化限速控制器
    */
-  startSpeedSchedule() {
-    if (this.speedScheduleTimer) {
-      clearInterval(this.speedScheduleTimer);
-    }
-    this.speedScheduleTimer = setInterval(() => {
-      void this.applySpeedSchedule();
-    }, 20000);
-    void this.applySpeedSchedule();
-  }
-
-  /**
-   * 停止限速计划定时检查
-   */
-  stopSpeedSchedule() {
-    if (this.speedScheduleTimer) {
-      clearInterval(this.speedScheduleTimer);
-      this.speedScheduleTimer = undefined;
-    }
-  }
-
-  /**
-   * 监听限速计划配置变化
-   */
-  watchSpeedScheduleChange() {
+  initSpeedLimitController(): void {
     if (!this.configManager) {
       return;
     }
-    const keys = [
-      'speed-schedule-enable',
-      'speed-schedule-start',
-      'speed-schedule-end',
-      'speed-schedule-download-limit',
-      'speed-schedule-upload-limit',
-    ];
+    this.speedLimitController = new SpeedLimitController({
+      getSettings: () => this.getSpeedLimitSettings(),
+      saveSettings: (patch) => {
+        const next = applySpeedLimitPatch(
+          this.getSpeedLimitSettings(),
+          patch,
+        );
+        this.configManager?.setUserConfig('speed-limit', next);
+        return next;
+      },
+      applyLimits: (limits) => this.applySpeedLimitLimits(limits),
+      isEngineReady: () => this.engineClientReady && Boolean(this.engineClient),
+      emit: (state) => {
+        this.speedLimitEvents.emit('change', state);
+      },
+      isVideoAppRunning: () => false,
+    });
     const userConfig = this.configManager.userConfig as unknown as {
       onDidChange: (
         key: string,
         callback: () => void,
       ) => () => EventEmitter;
     };
-    keys.forEach((key) => {
-      this.configListeners[key] = userConfig.onDidChange(key, () => {
-        void this.applySpeedSchedule();
-      });
-    });
+    this.configListeners['speed-limit'] = userConfig.onDidChange(
+      'speed-limit',
+      () => {
+        void this.speedLimitController?.recompute();
+      },
+    );
+    this.speedLimitController.start();
   }
 
   /**
    * 应用全局限速
-   * @param download 下载限速（字节/秒）
-   * @param upload 上传限速（字节/秒）
-   * @returns 是否应用成功
+   * @param limits 限速档位
    */
-  private async applySpeedLimits(
-    download: number,
-    upload: number,
-  ): Promise<boolean> {
-    if (!this.engineClient) {
-      return false;
-    }
-    const limits = {
-      'max-overall-download-limit': String(Math.max(0, download)),
-      'max-overall-upload-limit': String(Math.max(0, upload)),
+  private async applySpeedLimitLimits(
+    limits: { download: number; upload: number },
+  ): Promise<void> {
+    const download = Math.max(0, Math.floor(limits.download));
+    const upload = Math.max(0, Math.floor(limits.upload));
+    const options = {
+      'max-overall-download-limit': String(download),
+      'max-overall-upload-limit': String(upload),
     };
-    try {
-      await this.engineClient.changeGlobalOption(limits);
-      this.configManager?.setSystemConfig({
-        'max-overall-download-limit': Math.max(0, download),
-        'max-overall-upload-limit': Math.max(0, upload),
-      });
-      return true;
-    } catch (err) {
-      aria2Logger.warn(
-        '[Yuna-Aria2] apply speed schedule failed:',
-        (err as { message?: string }).message,
-      );
-      return false;
+    if (!this.engineClient) {
+      throw new Error('Aria2引擎客户端未初始化');
     }
+    await this.engineClient.changeGlobalOption(options);
+    this.configManager?.setSystemConfig({
+      'max-overall-download-limit': download,
+      'max-overall-upload-limit': upload,
+    });
   }
 
   /**
-   * 根据当前时间应用限速计划
-   * 进入时段时保存原限速并应用计划限速，离开时段时恢复原限速
+   * 读取限速状态
+   * @returns 限速状态
    */
-  async applySpeedSchedule(): Promise<void> {
-    if (!this.configManager) {
-      return;
+  getSpeedLimitState(): SpeedLimitState {
+    if (this.speedLimitController) {
+      return this.speedLimitController.getState();
     }
-    const state = getSpeedScheduleState(this.getSpeedScheduleConfig());
+    return {
+      turtle: 'off',
+      effective: { download: 0, upload: 0 },
+      activeReason: 'none',
+      scheduleActive: false,
+      settings: this.getSpeedLimitSettings(),
+      updatedAt: Date.now(),
+    };
+  }
 
-    if (!state.enabled || !state.active) {
-      if (!this.speedScheduleActive) {
-        return;
-      }
-      const baseline = this.speedScheduleBaseline ?? {
-        download: 0,
-        upload: 0,
+  /**
+   * 设置低速模式
+   * @param turtle 低速模式
+   * @returns 最新状态
+   */
+  async setSpeedLimitTurtle(turtle: TurtleState): Promise<SpeedLimitState> {
+    if (!this.speedLimitController) {
+      throw new Error('限速控制器未初始化');
+    }
+    return this.speedLimitController.setTurtle(turtle);
+  }
+
+  /**
+   * 设置限速档位
+   * @param patch 限速补丁
+   * @returns 最新状态
+   */
+  async setSpeedLimitProfile(
+    patch: SpeedLimitSettingsPatch,
+  ): Promise<SpeedLimitState> {
+    if (!this.speedLimitController) {
+      throw new Error('限速控制器未初始化');
+    }
+    return this.speedLimitController.setProfile(patch);
+  }
+
+  /**
+   * 从历史峰值估算链路容量
+   * @param request 请求
+   * @returns 估算结果
+   */
+  async estimateSpeedLimitFromPeak(request: {
+    download?: number;
+    upload?: number;
+    headroomPercent?: number;
+  }): Promise<{
+    ok: boolean;
+    reason: string;
+    peak: SpeedLimitHistoryPeak;
+    state: SpeedLimitState;
+  }> {
+    if (!this.speedLimitController) {
+      throw new Error('限速控制器未初始化');
+    }
+    const settings = this.getSpeedLimitSettings();
+    const hasInput =
+      Number.isFinite(request.download) || Number.isFinite(request.upload);
+    const peak = hasInput
+      ? {
+          download: Math.max(0, Number(request.download) || 0),
+          upload: Math.max(0, Number(request.upload) || 0),
+          sampleCount: 1,
+        }
+      : computePeakFromSamples(
+          getAria2HistoryStore().querySamples(Date.now() - 7 * 86_400_000, 5000),
+        );
+    if (peak.sampleCount === 0 || (peak.download === 0 && peak.upload === 0)) {
+      return {
+        ok: false,
+        reason: '没有可用的历史速度采样',
+        peak,
+        state: this.speedLimitController.getState(),
       };
-      const restored = await this.applySpeedLimits(
-        baseline.download,
-        baseline.upload,
-      );
-      if (restored) {
-        this.speedScheduleActive = false;
-        this.speedScheduleApplied = '';
-        this.speedScheduleBaseline = undefined;
-      }
-      return;
     }
-
-    const signature = `${state.downloadLimit}:${state.uploadLimit}`;
-    if (this.speedScheduleActive && signature === this.speedScheduleApplied) {
-      return;
-    }
-
-    if (!this.speedScheduleActive) {
-      const currentDown = Number(
-        this.configManager.getSystemConfig('max-overall-download-limit') ?? 0,
-      );
-      const currentUp = Number(
-        this.configManager.getSystemConfig('max-overall-upload-limit') ?? 0,
-      );
-      this.speedScheduleBaseline = {
-        download:
-          currentDown === state.downloadLimit &&
-          currentUp === state.uploadLimit
-            ? 0
-            : currentDown,
-        upload:
-          currentDown === state.downloadLimit &&
-          currentUp === state.uploadLimit
-            ? 0
-            : currentUp,
-      };
-    }
-
-    const applied = await this.applySpeedLimits(
-      state.downloadLimit,
-      state.uploadLimit,
+    const state = await this.speedLimitController.setProfile(
+      buildPeakEstimatePatch(
+        peak,
+        request.headroomPercent ??
+          settings.auto.adaptive.headroomPercent,
+      ),
     );
-    if (applied) {
-      this.speedScheduleActive = true;
-      this.speedScheduleApplied = signature;
+    return { ok: true, reason: '', peak, state };
+  }
+
+  /**
+   * 运行测速
+   * @returns 测速结果
+   */
+  async runSpeedLimitTest(): Promise<SpeedTestResult> {
+    const settings = this.getSpeedLimitSettings();
+    const result = await runSpeedTest(settings.auto.adaptive.speedTest);
+    if (result.ok && this.speedLimitController) {
+      await this.speedLimitController.setProfile(
+        buildPeakEstimatePatch(
+          {
+            download: result.download,
+            upload: result.upload,
+            sampleCount: 1,
+          },
+          settings.auto.adaptive.headroomPercent,
+        ),
+      );
     }
+    return result;
+  }
+
+  /**
+   * 停止限速控制器
+   */
+  stopSpeedLimit(): void {
+    this.speedLimitController?.stop();
+    this.speedLimitController = undefined;
   }
 
   /**
@@ -1214,147 +1925,17 @@ class Aria2ApplicationClass {
    * 执行Tracker抓取与配置更新
    */
   private async performTrackerSync(): Promise<void> {
-    if (!this.configManager) {
+    if (!this.trackerService) {
       return;
     }
-
-    const sources = this.configManager.getUserConfig(
-      'tracker-source',
-      [],
-    ) as string[];
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-      bypass: '',
-      scope: [],
-    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
-
-    if (sources.length === 0) {
-      this.updateTrackerSyncState({
-        phase: 'idle',
-        lastAttemptAt: Date.now(),
-        results: [],
-        error: '',
-      });
-      return;
-    }
-
-    this.updateTrackerSyncState({
-      phase: 'fetching',
-      lastAttemptAt: Date.now(),
-      error: '',
-    });
-
-    let fetchProxy = proxy;
-    if (
-      proxy.enable &&
-      proxy.server &&
-      proxy.scope.includes(PROXY_SCOPES.UPDATE_TRACKERS) &&
-      isSocks5ProxyUrl(proxy.server)
-    ) {
-      fetchProxy = {
-        ...proxy,
-        server: await this.resolveProxyUrlForEngine(proxy.server),
-      };
-    }
-
     try {
-      const results = await fetchBtTrackerSourceResults(sources, fetchProxy);
-      const trackerList = results
-        .filter((item) => item.success)
-        .flatMap((item) => item.text.split(/\r?\n/g))
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
-
-      if (trackerList.length === 0) {
-        const error = results.find((item) => item.error)?.error ?? '未获取到Tracker';
-        this.updateTrackerSyncState({
-          phase: 'failed',
-          results: this.toTrackerResults(results),
-          error,
-        });
-        return;
-      }
-
-      this.updateTrackerSyncState({
-        phase: 'applying',
-        results: this.toTrackerResults(results),
-      });
-
-      const trackerStr = convertTrackerDataToComma(trackerList);
-      const reduced = reduceTrackerString(trackerStr);
-
-      this.configManager.setSystemConfig('bt-tracker', reduced);
-      this.configManager.setUserConfig('last-sync-tracker-time', Date.now());
-
-      try {
-        await this.engineClient?.changeGlobalOption({ 'bt-tracker': reduced });
-      } catch (err) {
-        aria2Logger.warn(
-          '[Yuna-Aria2] runtime update bt-tracker failed:',
-          (err as { message?: string }).message,
-        );
-      }
-
-      const failed = results.filter((item) => !item.success);
-      this.updateTrackerSyncState({
-        phase: failed.length > 0 ? 'failed' : 'idle',
-        lastSyncAt: Date.now(),
-        trackerCount: trackerList.length,
-        results: this.toTrackerResults(results),
-        error:
-          failed.length > 0
-            ? `${failed.length} 个来源获取失败：${failed[0].source}`
-            : '',
-      });
+      await this.trackerService.sync('scheduled');
     } catch (err) {
-      this.updateTrackerSyncState({
-        phase: 'failed',
-        error: (err as ErrorType).message,
-      });
+      aria2Logger.warn(
+        '[Yuna-Aria2] tracker sync failed:',
+        (err as ErrorType).message,
+      );
     }
-  }
-
-  /**
-   * 转换逐源结果为可序列化结构
-   * @param results 原始结果
-   * @returns 精简结果
-   */
-  private toTrackerResults(
-    results: Array<{
-      source: string;
-      success: boolean;
-      trackerCount: number;
-      elapsedMs: number;
-      error: string;
-      finishedAt: number;
-    }>,
-  ): Aria2TrackerSourceResult[] {
-    return results.map((item) => ({
-      source: item.source,
-      success: item.success,
-      trackerCount: item.trackerCount,
-      elapsedMs: item.elapsedMs,
-      error: item.error,
-      finishedAt: item.finishedAt,
-    }));
-  }
-
-  /**
-   * 更新Tracker同步状态并广播
-   * @param patch 状态补丁
-   */
-  private updateTrackerSyncState(patch: Partial<Aria2TrackerSyncState>) {
-    const autoSync = Boolean(
-      this.configManager?.getUserConfig('auto-sync-tracker', true),
-    );
-    this.trackerSyncState = {
-      ...this.trackerSyncState,
-      ...patch,
-      autoSync,
-      intervalMs: this.getTrackerIntervalMs(),
-    };
-    Aria2Monitor.reportTrackerSync(this.trackerSyncState);
   }
 
   /**
@@ -1362,6 +1943,9 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   getTrackerSyncState(): Aria2TrackerSyncState {
+    if (this.trackerService) {
+      return this.trackerService.getLegacySyncState();
+    }
     const autoSync = Boolean(
       this.configManager?.getUserConfig('auto-sync-tracker', true),
     );
@@ -1378,25 +1962,16 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   async saveTrackerSources(sources: string[]): Promise<Aria2TrackerSyncState> {
-    if (!this.configManager) {
-      throw new Error('Aria2配置管理器未初始化');
+    if (!this.trackerService) {
+      throw new Error('Tracker 服务未初始化');
     }
-
     const normalized = [...new Set(
       sources.map((item) => item.trim()).filter((item) => item.length > 0),
     )];
     if (normalized.length === 0) {
       throw new Error('Tracker源不能为空');
     }
-
-    this.configManager.setUserConfig('tracker-source', normalized);
-    this.trackerSyncState = {
-      ...this.trackerSyncState,
-      results: this.trackerSyncState.results.filter((item) =>
-        normalized.includes(item.source),
-      ),
-    };
-    await this.syncTrackersAndUpdateConfig(true);
+    await this.trackerService.saveSources(normalized, 'tracker');
     return this.getTrackerSyncState();
   }
 
@@ -1405,7 +1980,7 @@ class Aria2ApplicationClass {
    * @returns 同步状态
    */
   async syncTrackersNow(): Promise<Aria2TrackerSyncState> {
-    await this.syncTrackersAndUpdateConfig(true);
+    await this.trackerService?.sync('manual');
     return this.getTrackerSyncState();
   }
 
@@ -1415,7 +1990,8 @@ class Aria2ApplicationClass {
    */
   getNatStatus(): Aria2NatStatus {
     const enabled = Boolean(
-      this.configManager?.getUserConfig('enable-upnp', true),
+      this.settingsService?.getNat().enabled ??
+        this.configManager?.getUserConfig('enable-upnp', true),
     );
     const btPort = Number(this.configManager?.getSystemConfig('listen-port') ?? 0);
     const dhtPort = Number(
@@ -1426,6 +2002,9 @@ class Aria2ApplicationClass {
       mappings: {},
       lastError: '',
       lastAttemptAt: 0,
+      preferredProtocol: 'auto',
+      mappingTtl: 1200,
+      gateway: '',
     };
 
     return {
@@ -1440,6 +2019,9 @@ class Aria2ApplicationClass {
       })),
       lastError: upnpStatus.lastError,
       lastAttemptAt: upnpStatus.lastAttemptAt,
+      preferredProtocol: upnpStatus.preferredProtocol,
+      mappingTtl: upnpStatus.mappingTtl,
+      gateway: upnpStatus.gateway,
     };
   }
 
@@ -1455,95 +2037,142 @@ class Aria2ApplicationClass {
     return status;
   }
 
-  // ==================== 系统代理自动检测与监控 ====================
+  // ==================== 代理作用域与桥接管理 ====================
 
   /**
-   * 监听代理相关配置变更事件
-   * 当用户修改auto-detect-proxy或proxy配置时即时响应：
-   * - 启用/禁用自动检测时，立即启动/停止代理监控
-   * - 启用/禁用手动代理时，立即切换代理来源并更新引擎
-   * 遵循项目已有的UPnP配置监听模式
+   * 初始化代理控制器
    */
-  watchProxyConfigChange() {
+  initProxyController(): void {
+    this.proxyDetector = new SystemProxyDetector();
+    this.proxyBridge = new ProxyBridgeManager();
+    this.proxyApplier = new ProxyApplier({
+      applyDownloadProxy: (options) => this.applyDownloadProxy(options),
+      invalidateTrackerProxy: () => undefined,
+      bridge: this.proxyBridge,
+      applyUpdateAppProxy: (config) => this.applyElectronProxy(config),
+    });
+    this.appliedProxyPolicy = new AppliedProxyPolicy();
+  }
+
+  /**
+   * 读取代理设置
+   * @returns 代理设置
+   */
+  getProxySettings(): ProxySettings {
+    const raw = this.configManager?.getUserConfig('proxy');
+    return needsProxyMigration(raw)
+      ? migrateLegacyProxySettings(
+          raw && typeof raw === 'object'
+            ? (raw as Record<string, unknown>)
+            : {},
+        )
+      : normalizeProxySettings(raw);
+  }
+
+  /**
+   * 引擎启动前应用代理
+   */
+  async applyProxyBeforeEngine(): Promise<void> {
     if (!this.configManager) {
       return;
     }
-
-    const { userConfig } = this.configManager;
-
-    // 监听 auto-detect-proxy 开关变更
-    const autoDetectKey = 'auto-detect-proxy';
-    this.configListeners[autoDetectKey] = (userConfig as any).onDidChange(
-      autoDetectKey,
-      async (newValue: boolean | undefined) => {
-        aria2Logger.info(
-          '[Yuna-Aria2] detected auto-detect-proxy change:',
-          newValue,
-        );
-        if (newValue) {
-          // 用户开启了自动检测，立即执行一次检测并启动监控
-          await this.autoDetectAndApplyProxy();
-          this.startProxyMonitor();
-        } else {
-          // 用户关闭了自动检测，停止监控并清除自动检测到的代理
-          this.stopProxyMonitor();
-          this.configManager?.setSystemConfig('all-proxy', '');
-          try {
-            await this.engineClient?.changeGlobalOption({ 'all-proxy': '' });
-          } catch (err) {
-            aria2Logger.warn(
-              '[Yuna-Aria2] clear auto-detected proxy failed:',
-              (err as { message?: string }).message,
-            );
-          }
-        }
-      },
+    const settings = this.getProxySettings();
+    if (settings.enabled) {
+      await this.applyProxySettings(settings, false);
+      return;
+    }
+    const autoDetect = Boolean(
+      this.configManager.getUserConfig('auto-detect-proxy', true),
     );
+    if (autoDetect) {
+      await this.autoDetectAndApplyProxy();
+      return;
+    }
+    await this.applyProxySettings(
+      normalizeProxySettings({ ...settings, enabled: false }),
+      false,
+    );
+  }
 
-    // 监听 proxy.enable 变更（手动代理开关）
-    const proxyEnableKey = 'proxy';
-    this.configListeners[proxyEnableKey] = (userConfig as any).onDidChange(
-      proxyEnableKey,
-      async (newValue: unknown) => {
-        const proxyConfig = newValue as {
-          enable?: boolean;
-          server?: string;
-        } | undefined;
-        aria2Logger.info(
-          '[Yuna-Aria2] detected proxy config change:',
-          proxyConfig,
-        );
-        if (proxyConfig?.enable && proxyConfig?.server) {
-          // 用户启用了手动代理，停止自动检测监控并应用 SOCKS5 桥接
-          this.stopProxyMonitor();
-          await this.applyManualProxyBridge();
-        } else if (
-          !proxyConfig?.enable &&
-          this.configManager?.getUserConfig('auto-detect-proxy', true)
-        ) {
-          // 用户关闭了手动代理且自动检测开启，恢复自动检测监控
-          await this.autoDetectAndApplyProxy();
-          this.startProxyMonitor();
-        } else if (!proxyConfig?.enable) {
-          // 自动检测关闭时清除手动代理残留
-          await this.stopSocksBridge();
-          this.configManager?.setSystemConfig('all-proxy', '');
-          try {
-            await this.engineClient?.changeGlobalOption({ 'all-proxy': '' });
-          } catch (err) {
-            aria2Logger.warn(
-              '[Yuna-Aria2] clear manual proxy failed:',
-              (err as { message?: string }).message,
-            );
-          }
+  /**
+   * 引擎就绪后重新应用代理
+   */
+  async applyProxyOnEngineReady(): Promise<void> {
+    if (!this.proxyApplier) {
+      return;
+    }
+    const settings = this.activeProxySettings ?? this.getProxySettings();
+    try {
+      const report = await this.proxyApplier.applyAll(settings);
+      const snapshot = this.buildProxySnapshot(report);
+      if (!snapshot) {
+        this.appliedProxyPolicy.markUnavailable();
+        return;
+      }
+      this.activeProxySettings = settings;
+      this.resolvedFetchProxyUrl = report.updateTrackersProxy ?? '';
+      this.appliedProxyPolicy.commit(snapshot);
+    } catch (error) {
+      this.appliedProxyPolicy.markUnavailable();
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply proxy on engine ready failed:',
+        (error as { message?: string }).message,
+      );
+    }
+  }
+
+  /**
+   * 监听代理相关配置变更
+   */
+  watchProxyConfigChange(): void {
+    if (!this.configManager) {
+      return;
+    }
+    const { userConfig } = this.configManager;
+    const config = userConfig as unknown as {
+      onDidChange: (
+        key: string,
+        callback: (value: unknown) => void,
+      ) => () => EventEmitter;
+    };
+    this.configListeners['proxy'] = config.onDidChange('proxy', (value) => {
+      if (this.applyingProxySettings) {
+        return;
+      }
+      const next = normalizeProxySettings(value);
+      if (
+        this.activeProxySettings &&
+        JSON.stringify(next) === JSON.stringify(this.activeProxySettings)
+      ) {
+        return;
+      }
+      void this.applyProxySettings(next, false);
+    });
+    this.configListeners['auto-detect-proxy'] = config.onDidChange(
+      'auto-detect-proxy',
+      (value) => {
+        if (value) {
+          void this.autoDetectAndApplyProxy().then(() =>
+            this.startProxyMonitor(),
+          );
+          return;
+        }
+        this.stopProxyMonitor();
+        if (!this.getProxySettings().enabled) {
+          void this.applyProxySettings(
+            normalizeProxySettings({
+              ...this.getProxySettings(),
+              enabled: false,
+            }),
+            false,
+          );
         }
       },
     );
   }
 
   /**
-   * 将代理地址转换为引擎可用地址
-   * SOCKS5 地址自动启动本地 HTTP 桥接，其余地址原样返回
+   * 将代理地址转换为旧版引擎可用地址
    * @param proxyUrl 代理地址
    * @returns 引擎可用的代理地址
    */
@@ -1564,7 +2193,7 @@ class Aria2ApplicationClass {
   }
 
   /**
-   * 停止 SOCKS5 本地桥接
+   * 停止旧版 SOCKS5 桥接
    */
   async stopSocksBridge(): Promise<void> {
     const bridge = this.socksBridge;
@@ -1573,147 +2202,353 @@ class Aria2ApplicationClass {
   }
 
   /**
-   * 应用手动代理配置
-   * 包含 SOCKS5 时将其转换为本地 HTTP 代理地址，并在运行时同步引擎
+   * 应用代理设置
+   * @param input 代理设置
+   * @param persist 是否持久化
+   * @returns 应用结果
    */
-  async applyManualProxyBridge(): Promise<void> {
-    if (!this.configManager) {
-      return;
+  async applyProxySettings(
+    input: ProxySettings,
+    persist = true,
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    snapshot: AppliedProxySnapshot | null;
+  }> {
+    if (!this.proxyApplier) {
+      return { ok: false, reason: '代理控制器未初始化', snapshot: null };
     }
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-      bypass: '',
-      scope: [],
-    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
-
-    if (
-      !proxy.enable ||
-      !proxy.server ||
-      !proxy.scope.includes(PROXY_SCOPES.DOWNLOAD)
-    ) {
-      return;
+    this.applyingProxySettings = true;
+    const next = normalizeProxySettings(input);
+    const previous = this.getProxySettings();
+    const validation = validateProxySettings(next);
+    if (!validation.ok) {
+      this.applyingProxySettings = false;
+      this.appliedProxyPolicy.markUnavailable();
+      return {
+        ok: false,
+        reason: validation.reason,
+        snapshot: null,
+      };
     }
-
-    const effective = await this.resolveProxyUrlForEngine(proxy.server);
-    this.configManager.setSystemConfig('all-proxy', effective);
-    this.configManager.setSystemConfig('no-proxy', proxy.bypass);
-
+    if (persist) {
+      this.configManager?.setUserConfig('proxy', next);
+    }
     try {
-      await this.engineClient?.changeGlobalOption({
-        'all-proxy': effective,
-        'no-proxy': proxy.bypass,
-      });
-    } catch (err) {
+      const report = await this.proxyApplier.applyAll(next);
+      const snapshot = this.buildProxySnapshot(report);
+      if (!snapshot) {
+        this.appliedProxyPolicy.markUnavailable();
+        return {
+          ok: false,
+          reason: '下载代理不可用，已关闭代理路由',
+          snapshot: null,
+        };
+      }
+      this.activeProxySettings = next;
+      this.resolvedFetchProxyUrl = report.updateTrackersProxy ?? '';
+      this.appliedProxyPolicy.commit(snapshot);
+      return {
+        ok: true,
+        reason: '',
+        snapshot: this.appliedProxyPolicy.snapshot(),
+      };
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message : String(error);
+      await this.rollbackProxySettings(previous);
+      return {
+        ok: false,
+        reason: `代理应用失败：${reason}`,
+        snapshot: this.appliedProxyPolicy.snapshot(),
+      };
+    } finally {
+      this.applyingProxySettings = false;
+    }
+  }
+
+  /**
+   * 回退代理设置
+   * @param previous 旧设置
+   */
+  private async rollbackProxySettings(previous: ProxySettings): Promise<void> {
+    if (!this.proxyApplier || !validateProxySettings(previous).ok) {
+      this.appliedProxyPolicy.markUnavailable();
+      return;
+    }
+    try {
+      const report = await this.proxyApplier.applyAll(previous);
+      const snapshot = this.buildProxySnapshot(report);
+      if (!snapshot) {
+        this.appliedProxyPolicy.markUnavailable();
+        return;
+      }
+      this.activeProxySettings = previous;
+      this.resolvedFetchProxyUrl = report.updateTrackersProxy ?? '';
+      this.appliedProxyPolicy.commit(snapshot);
+      aria2Logger.warn('[Yuna-Aria2] proxy rolled back to previous settings');
+    } catch (error) {
+      this.appliedProxyPolicy.markUnavailable();
       aria2Logger.warn(
-        '[Yuna-Aria2] apply manual proxy bridge failed:',
-        (err as { message?: string }).message,
+        '[Yuna-Aria2] proxy rollback failed:',
+        (error as { message?: string }).message,
       );
     }
   }
 
   /**
-   * 自动检测系统代理并应用到Aria2配置
-   * 仅在用户未手动配置代理且开启了自动检测时生效
-   * 检测结果直接写入系统配置的all-proxy字段，引擎启动时会读取该配置
+   * 构建代理快照
+   * @param report 应用报告
+   * @returns 快照
+   */
+  private buildProxySnapshot(
+    report: ProxyApplyReport,
+  ): AppliedProxySnapshot | null {
+    if (report.result.downloadProxy === 'unavailable') {
+      return null;
+    }
+    const applied =
+      report.result.downloadProxy === 'applied'
+        ? report.result.appliedProxy
+        : null;
+    return {
+      downloadProxy: applied?.allProxy ?? '',
+      downloadNoProxy: applied?.noProxy ?? '',
+      updateAppProxy: report.updateAppProxy,
+      updateTrackersProxy: report.updateTrackersProxy,
+      appliedAt: Date.now(),
+      generation: 0,
+    };
+  }
+
+  /**
+   * 应用下载代理
+   * @param options 代理选项
+   * @returns 是否成功
+   */
+  private async applyDownloadProxy(
+    options: { allProxy: string; noProxy: string } | null,
+  ): Promise<boolean> {
+    const allProxy = options?.allProxy ?? '';
+    const noProxy = options?.noProxy ?? '';
+    let proxyUser = '';
+    let proxyPassword = '';
+    let proxyUrl = allProxy;
+    if (allProxy) {
+      try {
+        const parsed = new URL(allProxy);
+        proxyUser = decodeURIComponent(parsed.username);
+        proxyPassword = decodeURIComponent(parsed.password);
+        parsed.username = '';
+        parsed.password = '';
+        proxyUrl = parsed.toString().replace(/\/$/, '');
+      } catch {
+        proxyUrl = allProxy;
+      }
+    }
+    this.configManager?.setSystemConfig('all-proxy', proxyUrl);
+    this.configManager?.setSystemConfig('no-proxy', noProxy);
+    this.configManager?.setSystemConfig('all-proxy-user', proxyUser);
+    this.configManager?.setSystemConfig('all-proxy-passwd', proxyPassword);
+    if (!this.engineClient) {
+      return true;
+    }
+    try {
+      await this.engineClient.changeGlobalOption({
+        'all-proxy': proxyUrl,
+        'no-proxy': noProxy,
+        'all-proxy-user': proxyUser,
+        'all-proxy-passwd': proxyPassword,
+      });
+      return true;
+    } catch (error) {
+      aria2Logger.warn(
+        '[Yuna-Aria2] apply download proxy failed:',
+        (error as { message?: string }).message,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * 应用 Electron 会话代理
+   * @param config 代理配置
+   */
+  private async applyElectronProxy(
+    config: ElectronProxyConfig | null,
+  ): Promise<void> {
+    await session.defaultSession.setProxy(
+      config
+        ? {
+            mode: 'fixed_servers',
+            proxyRules: config.proxyRules,
+            proxyBypassRules: config.proxyBypassRules,
+          }
+        : { mode: 'direct' },
+    );
+  }
+
+  /**
+   * 导入系统代理并应用
+   * @returns 导入结果
+   */
+  async importSystemProxyFromOS(): Promise<{
+    ok: boolean;
+    reason: string;
+    settings: ProxySettings;
+    snapshot: AppliedProxySnapshot | null;
+  }> {
+    if (!this.proxyDetector) {
+      this.proxyDetector = new SystemProxyDetector();
+    }
+    const detected = await detectSystemProxy(this.proxyDetector);
+    const current = this.getProxySettings();
+    if (!detected) {
+      return {
+        ok: false,
+        reason: '未检测到可用的系统代理',
+        settings: current,
+        snapshot: this.appliedProxyPolicy.snapshot(),
+      };
+    }
+    const next = this.buildProxySettingsFromSystem(detected, current);
+    const outcome = await this.applyProxySettings(next, true);
+    return { ...outcome, settings: next };
+  }
+
+  /**
+   * 校验代理
+   * @param input 代理设置
+   * @returns 校验结果
+   */
+  async validateProxy(
+    input?: ProxySettings,
+  ): Promise<ProxyValidationResult> {
+    return validateProxyEndpoint(input ?? this.getProxySettings());
+  }
+
+  /**
+   * 读取已应用代理
+   * @returns 已应用代理信息
+   */
+  getAppliedProxy(): {
+    settings: ProxySettings;
+    active: ProxySettings | null;
+    snapshot: AppliedProxySnapshot | null;
+    capabilities: ProxyCapabilities;
+    bridge: ReturnType<ProxyBridgeManager['getStatus']> | null;
+  } {
+    return {
+      settings: this.getProxySettings(),
+      active: this.activeProxySettings ?? null,
+      snapshot: this.appliedProxyPolicy.snapshot(),
+      capabilities: {
+        download: true,
+        updateApp: true,
+        updateTrackers: true,
+        plugins: false,
+        pluginsReason: '当前宿主未提供插件网络代理接入点',
+      },
+      bridge: this.proxyBridge?.getStatus() ?? null,
+    };
+  }
+
+  /**
+   * 由系统代理构建设置
+   * @param detected 系统代理
+   * @param current 当前设置
+   * @returns 代理设置
+   */
+  private buildProxySettingsFromSystem(
+    detected: SystemProxyResult,
+    current: ProxySettings,
+  ): ProxySettings {
+    const hasScopes =
+      current.scopes.download ||
+      current.scopes.updateApp ||
+      current.scopes.updateTrackers ||
+      current.scopes.plugins;
+    return normalizeProxySettings({
+      ...current,
+      enabled: true,
+      protocol: detected.protocol,
+      host: detected.host,
+      port: detected.port,
+      user: detected.user ?? '',
+      password: detected.password ?? '',
+      bypass: detected.bypass ?? current.bypass,
+      scopes: hasScopes
+        ? current.scopes
+        : {
+            ...current.scopes,
+            download: true,
+            updateTrackers: true,
+          },
+    });
+  }
+
+  /**
+   * 自动检测系统代理并应用
    */
   async autoDetectAndApplyProxy(): Promise<void> {
     if (!this.configManager) {
       return;
     }
-
-    // 读取用户代理配置，判断是否手动启用了代理
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-      bypass: '',
-      scope: [],
-    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
-
-    // 如果用户已手动配置代理、设置了服务器地址且scope包含下载，则跳过自动检测
-    // 此条件与ConfigManager.fixSystemConfig()中的代理判断保持一致
-    if (
-      proxy.enable &&
-      proxy.server &&
-      proxy.scope.includes(PROXY_SCOPES.DOWNLOAD)
-    ) {
+    if (this.getProxySettings().enabled) {
       aria2Logger.info(
-        '[Yuna-Aria2] user manual proxy is enabled, skip auto-detect',
+        '[Yuna-Aria2] user proxy is enabled, skip auto-detect',
       );
       return;
     }
-
-    // 检查是否开启了自动检测系统代理
-    const autoDetect = this.configManager.getUserConfig(
-      'auto-detect-proxy',
-      true,
-    ) as boolean;
+    const autoDetect = Boolean(
+      this.configManager.getUserConfig('auto-detect-proxy', true),
+    );
     if (!autoDetect) {
       return;
     }
-
-    // 初始化代理检测器并执行检测
     if (!this.proxyDetector) {
       this.proxyDetector = new SystemProxyDetector();
     }
-
-    const proxyInfo = await this.proxyDetector.detect();
-    if (!proxyInfo) {
-      aria2Logger.info(
-        '[Yuna-Aria2] no system proxy detected, clear all-proxy',
+    const detected = await detectSystemProxy(this.proxyDetector);
+    if (!detected) {
+      await this.applyProxySettings(
+        normalizeProxySettings({
+          ...this.getProxySettings(),
+          enabled: false,
+        }),
+        false,
       );
-      await this.stopSocksBridge();
-      this.configManager.setSystemConfig('all-proxy', '');
       return;
     }
-
-    aria2Logger.info(
-      '[Yuna-Aria2] auto-detected system proxy:',
-      proxyInfo.proxyUrl,
+    const next = this.buildProxySettingsFromSystem(
+      detected,
+      this.getProxySettings(),
     );
-    const effective = await this.resolveProxyUrlForEngine(proxyInfo.proxyUrl);
-    this.configManager.setSystemConfig('all-proxy', effective);
+    await this.applyProxySettings(next, false);
   }
 
   /**
    * 启动系统代理动态监控
-   * 定期检测系统代理变化，当代理发生变化时自动更新Aria2引擎配置
-   * 仅在用户未手动配置代理且开启了自动检测时运行
    */
   startProxyMonitor(): void {
     if (!this.configManager) {
       return;
     }
-
-    // 如果用户手动配置了代理，不需要监控
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-    }) as { enable: boolean; server: string };
-    if (proxy.enable && proxy.server) {
+    if (this.getProxySettings().enabled) {
       return;
     }
-
-    // 如果未开启自动检测，不需要监控
-    const autoDetect = this.configManager.getUserConfig(
-      'auto-detect-proxy',
-      true,
-    ) as boolean;
+    const autoDetect = Boolean(
+      this.configManager.getUserConfig('auto-detect-proxy', true),
+    );
     if (!autoDetect) {
       return;
     }
-
-    // 初始化代理检测器
     if (!this.proxyDetector) {
       this.proxyDetector = new SystemProxyDetector();
     }
-
-    // 避免重复启动
     if (this.proxyMonitorTimer) {
       clearInterval(this.proxyMonitorTimer);
     }
-
-    const interval = this.proxyDetector.getCheckInterval();
     this.proxyMonitorTimer = setInterval(() => {
       this.checkAndUpdateProxy().catch((err: unknown) => {
         aria2Logger.warn(
@@ -1721,14 +2556,12 @@ class Aria2ApplicationClass {
           (err as { message?: string }).message,
         );
       });
-    }, interval);
-
+    }, this.proxyDetector.getCheckInterval());
     aria2Logger.info('[Yuna-Aria2] system proxy monitor started');
   }
 
   /**
    * 停止系统代理动态监控
-   * 清除定时器并释放资源
    */
   stopProxyMonitor(): void {
     if (this.proxyMonitorTimer) {
@@ -1762,52 +2595,26 @@ class Aria2ApplicationClass {
     if (!this.proxyDetector || !this.configManager) {
       return;
     }
-
-    // 再次检查用户是否切换到了手动代理模式
-    const proxy = this.configManager.getUserConfig('proxy', {
-      enable: false,
-      server: '',
-    }) as { enable: boolean; server: string };
-    if (proxy.enable && proxy.server) {
+    if (this.getProxySettings().enabled) {
       this.stopProxyMonitor();
       return;
     }
-
-    const proxyInfo = await this.proxyDetector.detect();
-    const currentProxyUrl = proxyInfo?.proxyUrl || null;
-
-    // 检查代理是否发生变化
-    if (!this.proxyDetector.hasProxyChanged(currentProxyUrl)) {
+    const detected = await detectSystemProxy(this.proxyDetector);
+    const current = this.getProxySettings();
+    const next = detected
+      ? this.buildProxySettingsFromSystem(detected, current)
+      : normalizeProxySettings({ ...current, enabled: false });
+    if (
+      this.activeProxySettings &&
+      JSON.stringify(next) === JSON.stringify(this.activeProxySettings)
+    ) {
       return;
     }
-
     aria2Logger.info(
       '[Yuna-Aria2] system proxy changed:',
-      this.proxyDetector.getLastProxyUrl(),
-      '→',
-      currentProxyUrl,
+      detected ? `${detected.host}:${detected.port}` : 'direct',
     );
-
-    // 更新系统配置，SOCKS5 地址转换为本地 HTTP 桥接
-    const newProxyUrl = currentProxyUrl || '';
-    const effectiveProxyUrl = await this.resolveProxyUrlForEngine(newProxyUrl);
-    this.configManager.setSystemConfig('all-proxy', effectiveProxyUrl);
-
-    // 通过RPC动态更新Aria2引擎的全局代理选项
-    try {
-      await this.engineClient?.changeGlobalOption({
-        'all-proxy': effectiveProxyUrl,
-      });
-      aria2Logger.info(
-        '[Yuna-Aria2] aria2 engine proxy updated to:',
-        effectiveProxyUrl || '(no proxy)',
-      );
-    } catch (err) {
-      aria2Logger.warn(
-        '[Yuna-Aria2] failed to update engine proxy:',
-        (err as { message?: string }).message,
-      );
-    }
+    await this.applyProxySettings(next, false);
   }
 }
 

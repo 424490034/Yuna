@@ -1,14 +1,62 @@
 import NatAPI from '@motrix/nat-api';
 import { aria2Logger } from '../../logger';
+import type { NatCapabilities, NatPreferredProtocol } from '../settings/types';
 
 type NatClientError = {
   message: string;
 };
 
+/** nat-api 映射参数 */
+type NatMapOptions = {
+  /** 公网端口 */
+  publicPort: number;
+  /** 内网端口 */
+  privatePort?: number;
+  /** 映射 TTL（秒） */
+  ttl?: number;
+  /** 协议，空表示同时映射 TCP/UDP */
+  protocol?: 'UDP' | 'TCP' | null;
+  /** 映射描述 */
+  description?: string;
+};
+
 type NatClient = {
-  map: (port: number, callback: (err?: NatClientError) => void) => void;
+  map: (
+    portOrOptions: number | NatMapOptions,
+    callback: (err?: NatClientError) => void,
+  ) => void;
   unmap: (port: number, callback: (err?: NatClientError) => void) => void;
-  destroy: (callback: () => void) => void;
+  externalIp?: (callback: (err?: NatClientError, ip?: string) => void) => void;
+  destroy: (callback?: () => void) => void;
+};
+
+/** NAT 能力标记：PCP 当前不可用，需明确展示 */
+export const NAT_CAPABILITIES: NatCapabilities = {
+  upnp: true,
+  natpmp: true,
+  pcp: false,
+  stun: true,
+  portReachability: true,
+  gatewayOverride: true,
+  mappingTtl: true,
+  mappingTtlRange: { min: 1200, max: 7200 },
+};
+
+/** 管理器配置 */
+export interface UPnPManagerOptions {
+  /** 映射 TTL（秒） */
+  ttl: number;
+  /** 手动网关，空字符串表示自动发现 */
+  gateway: string;
+  /** 首选协议 */
+  preferredProtocol: NatPreferredProtocol;
+}
+
+/** 默认管理器配置 */
+const DEFAULT_OPTIONS: UPnPManagerOptions = {
+  ttl: 1200,
+  gateway: '',
+  preferredProtocol: 'auto',
 };
 
 /** UPnP客户端实例 */
@@ -21,26 +69,62 @@ let lastError = '';
 let lastAttemptAt = 0;
 
 /**
- * UPnP端口映射管理器
- * 负责管理路由器的UPnP端口映射，用于NAT穿透
- * 允许外部网络访问内网的Aria2服务端口
+ * 解析实际使用的协议配置
+ * PCP 尚未实现，回退到自动探测并记录能力缺口
+ */
+const resolveProtocol = (
+  preferredProtocol: NatPreferredProtocol,
+): { enablePMP: boolean; note: string } => {
+  switch (preferredProtocol) {
+    case 'upnp':
+      return { enablePMP: false, note: '' };
+    case 'natpmp':
+      return { enablePMP: true, note: '' };
+    case 'pcp':
+      return { enablePMP: true, note: '当前版本不支持 PCP，已回退到 UPnP/NAT-PMP' };
+    default:
+      return { enablePMP: true, note: '' };
+  }
+};
+
+/**
+ * UPnP/NAT-PMP 端口映射管理器
+ * 负责管理路由器的端口映射，用于 NAT 穿透
  */
 export default class UPnPManager {
   /** 管理器配置选项 */
-  options: Record<string, unknown>;
+  options: UPnPManagerOptions;
+
+  /** 当前已应用的配置签名 */
+  private appliedSignature = '';
 
   /**
    * 构造函数
    * @param options 配置选项
    */
-  constructor(options = {}) {
-    this.options = {
-      ...options,
-    };
+  constructor(options: Partial<UPnPManagerOptions> = {}) {
+    this.options = { ...DEFAULT_OPTIONS, ...options };
   }
 
   /**
-   * 初始化UPnP客户端
+   * 应用设置并重建客户端
+   * 配置变化时销毁旧客户端，确保 TTL/网关/协议立即生效
+   */
+  applySettings(options: Partial<UPnPManagerOptions>): void {
+    const next = { ...this.options, ...options };
+    const signature = `${next.ttl}|${next.gateway}|${next.preferredProtocol}`;
+    this.options = next;
+    if (signature === this.appliedSignature) {
+      return;
+    }
+    this.appliedSignature = signature;
+    if (client) {
+      this.closeClient();
+    }
+  }
+
+  /**
+   * 初始化客户端
    * 如果客户端已存在则跳过初始化
    */
   init() {
@@ -48,18 +132,27 @@ export default class UPnPManager {
       return;
     }
 
-    // 创建NAT API客户端，启用自动更新
+    const { enablePMP, note } = resolveProtocol(this.options.preferredProtocol);
+    if (note) {
+      lastError = note;
+      aria2Logger.warn(`[Yuna-Aria2] ${note}`);
+    }
+    // 创建NAT客户端，启用自动更新并按设置传入 TTL/网关/协议
     client = new NatAPI({
       autoUpdate: true,
+      ttl: this.options.ttl,
+      gateway: this.options.gateway || null,
+      enablePMP,
     }) as NatClient;
   }
 
   /**
    * 映射端口到外网
    * @param port 要映射的端口号
+   * @param ttl 可选 TTL，缺省使用管理器配置
    * @returns Promise，映射成功时resolve，失败时reject
    */
-  map(port: number) {
+  map(port: number, ttl = this.options.ttl) {
     this.init();
     lastAttemptAt = Date.now();
 
@@ -71,26 +164,34 @@ export default class UPnPManager {
       }
 
       try {
-        // 执行端口映射
-        client?.map(port, (err) => {
-          if (err) {
-            lastError = err.message;
-            aria2Logger.warn(
-              `[Yuna-Aria2] UPnPManager map ${port} failed, error: `,
-              err.message,
-            );
-            reject(err.message);
-            return;
-          }
+        // 执行端口映射，同时映射 TCP/UDP
+        client?.map(
+          {
+            publicPort: port,
+            privatePort: port,
+            ttl,
+            description: 'Yuna Download',
+          },
+          (err) => {
+            if (err) {
+              lastError = err.message;
+              aria2Logger.warn(
+                `[Yuna-Aria2] UPnPManager map ${port} failed, error: `,
+                err.message,
+              );
+              reject(err.message);
+              return;
+            }
 
-          // 记录映射状态
-          lastError = '';
-          mappingStatus[port] = true;
-          aria2Logger.info(
-            `[Yuna-Aria2] UPnPManager port ${port} mapping succeeded`,
-          );
-          resolve(undefined);
-        });
+            // 记录映射状态
+            lastError = '';
+            mappingStatus[port] = true;
+            aria2Logger.info(
+              `[Yuna-Aria2] UPnPManager port ${port} mapping succeeded`,
+            );
+            resolve(undefined);
+          },
+        );
       } catch (err) {
         reject((err as Error).message);
       }
@@ -146,7 +247,7 @@ export default class UPnPManager {
 
   /**
    * 获取端口映射状态
-   * @returns 客户端状态、端口映射与最近错误
+   * @returns 客户端状态、端口映射、最近错误与生效配置
    */
   getStatus() {
     return {
@@ -154,6 +255,9 @@ export default class UPnPManager {
       mappings: { ...mappingStatus },
       lastError,
       lastAttemptAt,
+      preferredProtocol: this.options.preferredProtocol,
+      mappingTtl: this.options.ttl,
+      gateway: this.options.gateway,
     };
   }
 
@@ -166,14 +270,16 @@ export default class UPnPManager {
       return;
     }
 
+    const current = client;
+    // 立即释放引用，避免重建客户端时复用旧配置
+    client = null;
+    Object.keys(mappingStatus).forEach((key) => {
+      delete mappingStatus[Number(key)];
+    });
+
     try {
       // 销毁客户端实例
-      client.destroy(() => {
-        client = null;
-        Object.keys(mappingStatus).forEach((key) => {
-          delete mappingStatus[Number(key)];
-        });
-      });
+      current.destroy(() => undefined);
     } catch (err) {
       aria2Logger.warn('[Yuna-Aria2] close UPnP client fail', err);
     }

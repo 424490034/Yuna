@@ -44,6 +44,18 @@ import type {
 } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskTrackers';
 import type { ChangeTaskOptionsRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskOptions';
 import type { RemoveTaskResultRequest } from '../../../../main/utils/nodeServer/server/aria2/query/removeTaskResult';
+import type {
+  CheckTaskFileExistsRequest,
+  CheckTaskFileExistsResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/checkTaskFileExists';
+import type {
+  GetTaskMagnetRequest,
+  GetTaskMagnetResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/query/getTaskMagnet';
+import type {
+  GetTaskRequestPrefillRequest,
+  TaskRequestPrefill,
+} from '../../../../main/utils/nodeServer/server/aria2/query/getTaskRequestPrefill';
 
 // 导出类型定义供外部使用
 export type {
@@ -56,6 +68,12 @@ export type {
   ServerInfo,
   LookupPeerGeoRequest,
   LookupPeerGeoResponse,
+  CheckTaskFileExistsRequest,
+  CheckTaskFileExistsResponse,
+  GetTaskMagnetRequest,
+  GetTaskMagnetResponse,
+  GetTaskRequestPrefillRequest,
+  TaskRequestPrefill,
 };
 
 // 获取任务状态
@@ -230,6 +248,49 @@ export const useRemoveTaskResult = (initConfig: RemoveTaskResultRequest) =>
   useRequest<string, RemoveTaskResultRequest>(
     {
       url: NodeIPCServerUrl.Aria2RemoveTaskResult,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 检查任务目标文件是否存在及大小
+export const useCheckTaskFileExists = (
+  initConfig: CheckTaskFileExistsRequest,
+) =>
+  useRequest<CheckTaskFileExistsResponse, CheckTaskFileExistsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2CheckTaskFileExists,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 获取任务磁力链接
+export const useGetTaskMagnet = (initConfig: GetTaskMagnetRequest) =>
+  useRequest<GetTaskMagnetResponse, GetTaskMagnetRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2GetTaskMagnet,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 获取任务重试预填数据
+export const useGetTaskRequestPrefill = (
+  initConfig: GetTaskRequestPrefillRequest,
+) =>
+  useRequest<TaskRequestPrefill, GetTaskRequestPrefillRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2GetTaskRequestPrefill,
       method: 'post',
       data: initConfig,
     },

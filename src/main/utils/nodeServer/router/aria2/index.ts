@@ -1,5 +1,16 @@
 import { NodeIPCServerUrl } from '../../consts/router';
 import type { LogicFuncProps } from '../index';
+import {
+  downloadBridgeClientsList,
+  downloadBridgeClientsRevoke,
+  downloadBridgeHealth,
+  downloadBridgeNativeHostInstall,
+  downloadBridgeNativeHostStatus,
+  downloadBridgeNativeHostUninstall,
+  downloadBridgePairStart,
+  downloadBridgePairStatus,
+  downloadBridgeSubmit,
+} from '../../../downloadBridge/handlers';
 import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
 import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
@@ -29,6 +40,10 @@ import resumeAllTask from '../../server/aria2/task/resumeAllTask';
 import forcePauseAllTask from '../../server/aria2/task/forcePauseAllTask';
 import reAddTask from '../../server/aria2/task/reAddTask';
 import stopSeeding from '../../server/aria2/task/stopSeeding';
+import batchReAddTask from '../../server/aria2/task/batchReAddTask';
+import batchStopSeeding from '../../server/aria2/task/batchStopSeeding';
+import openTaskFile from '../../server/aria2/task/openTaskFile';
+import moveTasks from '../../server/aria2/task/moveTasks';
 import changeBtStorage from '../../server/aria2/task/changeBtStorage';
 import getBtStorageOperation from '../../server/aria2/task/getBtStorageOperation';
 import cancelBtStorageOperation from '../../server/aria2/task/cancelBtStorageOperation';
@@ -50,6 +65,9 @@ import changeTaskTrackers from '../../server/aria2/query/changeTaskTrackers';
 import changeTaskOptions from '../../server/aria2/query/changeTaskOptions';
 import purgeTaskResult from '../../server/aria2/query/purgeTaskResult';
 import removeTaskResult from '../../server/aria2/query/removeTaskResult';
+import checkTaskFileExists from '../../server/aria2/query/checkTaskFileExists';
+import getTaskMagnet from '../../server/aria2/query/getTaskMagnet';
+import getTaskRequestPrefill from '../../server/aria2/query/getTaskRequestPrefill';
 
 // 导入配置管理服务
 import getGlobalOptions from '../../server/aria2/config/getGlobalOptions';
@@ -82,11 +100,38 @@ import syncTrackers from '../../server/aria2/tracker/sync';
 import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
 import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
 import probeTrackers from '../../server/aria2/tracker/probe';
+import getTrackerList from '../../server/aria2/tracker/getList';
+import retryTrackerSources from '../../server/aria2/tracker/retrySources';
+import refreshTrackers from '../../server/aria2/tracker/refresh';
+import saveTrackerSettings from '../../server/aria2/tracker/saveSettings';
 import getNatStatus from '../../server/aria2/nat/getStatus';
 import refreshNatMapping from '../../server/aria2/nat/refresh';
 import getNatExternalAddress from '../../server/aria2/nat/externalIp';
+import getNatCapabilities from '../../server/aria2/nat/getCapabilities';
+import runNatDiagnostic from '../../server/aria2/nat/runDiagnostic';
+import getNatDiagnostics from '../../server/aria2/nat/getDiagnostics';
+import exportNatDiagnostics from '../../server/aria2/nat/exportBundle';
+import enableNat from '../../server/aria2/nat/enable';
+import disableNat from '../../server/aria2/nat/disable';
+import getSettingsDomains from '../../server/aria2/settings/getSettings';
+import saveSettingsDomains from '../../server/aria2/settings/saveSettings';
+import getGeoIpStatus from '../../server/aria2/settings/geoipStatus';
+import updateGeoIpDatabase from '../../server/aria2/settings/geoipUpdate';
+import getSpeedLimitState from '../../server/aria2/speedLimit/getState';
+import setSpeedLimitTurtle from '../../server/aria2/speedLimit/setTurtle';
+import setSpeedLimitProfile from '../../server/aria2/speedLimit/setProfile';
+import estimateSpeedLimitFromPeak from '../../server/aria2/speedLimit/estimateFromPeak';
+import runSpeedLimitTest from '../../server/aria2/speedLimit/runSpeedTest';
+import importSystemProxy from '../../server/aria2/config/importSystemProxy';
+import validateProxy from '../../server/aria2/config/validateProxy';
+import getAppliedProxy from '../../server/aria2/config/getAppliedProxy';
+import { legacyImportRouter } from '../../server/aria2/legacyImport';
+import { completionShutdownRouter } from '../../server/aria2/shutdown';
+import { downloadPluginsRouter } from '../../server/aria2/plugins';
+import { mediaDownloadRouter } from '../../server/aria2/media';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
+import { torrentCreatorRouter } from '../../server/aria2/torrent';
 
 /** Aria2 路由处理器 */
 type Aria2Handler<T, R> = (props: LogicFuncProps<T, R>) => Promise<R>;
@@ -409,6 +454,33 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2StopSeeding]: withDownloadNotice('pause', stopSeeding),
 
+  /** 批量重新添加任务（retry/redownload/reseed） */
+  [NodeIPCServerUrl.Aria2BatchReAddTask]: withDownloadNotice(
+    'add',
+    batchReAddTask,
+  ),
+
+  /** 批量停止做种 */
+  [NodeIPCServerUrl.Aria2BatchStopSeeding]: withDownloadNotice(
+    'pause',
+    batchStopSeeding,
+  ),
+
+  /** 批量移动等待队列任务 */
+  [NodeIPCServerUrl.Aria2MoveTasks]: moveTasks,
+
+  /** 打开已完成单文件任务 */
+  [NodeIPCServerUrl.Aria2OpenTaskFile]: openTaskFile,
+
+  /** 检查任务目标文件是否存在及大小 */
+  [NodeIPCServerUrl.Aria2CheckTaskFileExists]: checkTaskFileExists,
+
+  /** 获取任务磁力链接 */
+  [NodeIPCServerUrl.Aria2GetTaskMagnet]: getTaskMagnet,
+
+  /** 获取任务重试预填数据 */
+  [NodeIPCServerUrl.Aria2GetTaskRequestPrefill]: getTaskRequestPrefill,
+
   /**
    * 变更 BT 存储
    * 支持重新校验、重新定位和搬移文件
@@ -434,6 +506,30 @@ export const aria2Router = {
    * 更改Aria2引擎的全局配置选项
    */
   [NodeIPCServerUrl.Aria2ChangeGlobalOptions]: changeGlobalOptions,
+
+  /** 读取限速状态 */
+  [NodeIPCServerUrl.Aria2SpeedLimitGetState]: getSpeedLimitState,
+
+  /** 设置低速模式 */
+  [NodeIPCServerUrl.Aria2SpeedLimitSetTurtle]: setSpeedLimitTurtle,
+
+  /** 设置限速档位 */
+  [NodeIPCServerUrl.Aria2SpeedLimitSetProfile]: setSpeedLimitProfile,
+
+  /** 从历史峰值估算链路容量 */
+  [NodeIPCServerUrl.Aria2SpeedLimitEstimateFromPeak]: estimateSpeedLimitFromPeak,
+
+  /** 运行限速测速 */
+  [NodeIPCServerUrl.Aria2SpeedLimitRunSpeedTest]: runSpeedLimitTest,
+
+  /** 导入系统代理 */
+  [NodeIPCServerUrl.Aria2ProxyImportSystem]: importSystemProxy,
+
+  /** 校验代理配置 */
+  [NodeIPCServerUrl.Aria2ProxyValidate]: validateProxy,
+
+  /** 读取已应用代理 */
+  [NodeIPCServerUrl.Aria2ProxyGetApplied]: getAppliedProxy,
 
   /**
    * 获取全局统计信息
@@ -553,6 +649,18 @@ export const aria2Router = {
   /** 探测 Tracker 健康状态 */
   [NodeIPCServerUrl.Aria2ProbeTrackers]: probeTrackers,
 
+  /** 获取 Tracker 全量列表 */
+  [NodeIPCServerUrl.Aria2GetTrackerList]: getTrackerList,
+
+  /** 重试失败的 Tracker 来源 */
+  [NodeIPCServerUrl.Aria2RetryTrackerSources]: retryTrackerSources,
+
+  /** 刷新 Tracker 健康状态 */
+  [NodeIPCServerUrl.Aria2RefreshTrackers]: refreshTrackers,
+
+  /** 保存 Tracker 配置 */
+  [NodeIPCServerUrl.Aria2SaveTrackerSettings]: saveTrackerSettings,
+
   /** 获取NAT状态 */
   [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,
 
@@ -562,6 +670,36 @@ export const aria2Router = {
   /** 检测 NAT 外网地址 */
   [NodeIPCServerUrl.Aria2GetNatExternalAddress]: getNatExternalAddress,
 
+  /** 读取 NAT 能力标记 */
+  [NodeIPCServerUrl.Aria2GetNatCapabilities]: getNatCapabilities,
+
+  /** 执行 NAT 诊断 */
+  [NodeIPCServerUrl.Aria2RunNatDiagnostic]: runNatDiagnostic,
+
+  /** 读取 NAT 诊断状态 */
+  [NodeIPCServerUrl.Aria2GetNatDiagnostics]: getNatDiagnostics,
+
+  /** 导出 NAT 诊断包 */
+  [NodeIPCServerUrl.Aria2ExportNatDiagnostics]: exportNatDiagnostics,
+
+  /** 启用 NAT 端口映射 */
+  [NodeIPCServerUrl.Aria2EnableNat]: enableNat,
+
+  /** 禁用 NAT 端口映射 */
+  [NodeIPCServerUrl.Aria2DisableNat]: disableNat,
+
+  /** 读取 NAT/GeoIP 设置域 */
+  [NodeIPCServerUrl.Aria2GetSettingsDomains]: getSettingsDomains,
+
+  /** 保存 NAT/GeoIP 设置域 */
+  [NodeIPCServerUrl.Aria2SaveSettingsDomains]: saveSettingsDomains,
+
+  /** 读取 GeoIP 状态 */
+  [NodeIPCServerUrl.Aria2GetGeoIpStatus]: getGeoIpStatus,
+
+  /** 手动更新 GeoIP 数据库 */
+  [NodeIPCServerUrl.Aria2UpdateGeoIpDatabase]: updateGeoIpDatabase,
+
   /** 批量删除任务与文件 */
   [NodeIPCServerUrl.Aria2BatchDeleteFiles]: withDownloadNotice(
     'remove',
@@ -570,4 +708,53 @@ export const aria2Router = {
 
   /** 解析种子文件 */
   [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
+
+  // ==================== 浏览器下载接管桥接口 ====================
+
+  /** 创建一次性配对码 */
+  [NodeIPCServerUrl.DownloadBridgePairStart]: downloadBridgePairStart,
+
+  /** 查询配对状态或批准/拒绝 */
+  [NodeIPCServerUrl.DownloadBridgePairStatus]: downloadBridgePairStatus,
+
+  /** 查询可信扩展列表 */
+  [NodeIPCServerUrl.DownloadBridgeClientsList]: downloadBridgeClientsList,
+
+  /** 撤销可信扩展 */
+  [NodeIPCServerUrl.DownloadBridgeClientsRevoke]: downloadBridgeClientsRevoke,
+
+  /** 本地受信入口提交下载 */
+  [NodeIPCServerUrl.DownloadBridgeDownloadSubmit]: downloadBridgeSubmit,
+
+  /** 查询桥接健康状态 */
+  [NodeIPCServerUrl.DownloadBridgeHealth]: downloadBridgeHealth,
+
+  /** 查询原生消息主机状态 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostStatus]: downloadBridgeNativeHostStatus,
+
+  /** 安装原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostInstall]: downloadBridgeNativeHostInstall,
+
+  /** 卸载原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostUninstall]: downloadBridgeNativeHostUninstall,
+
+  // ==================== 创建种子接口 ====================
+
+  ...torrentCreatorRouter,
+
+  // ==================== 媒体下载接口 ====================
+
+  ...mediaDownloadRouter,
+
+  // ==================== 旧版任务迁移接口 ====================
+
+  ...legacyImportRouter,
+
+  // ==================== 完成后关机接口 ====================
+
+  ...completionShutdownRouter,
+
+  // ==================== 下载插件接口 ====================
+
+  ...downloadPluginsRouter,
 };

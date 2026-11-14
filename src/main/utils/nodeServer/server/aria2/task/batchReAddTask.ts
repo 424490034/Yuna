@@ -1,0 +1,99 @@
+import { LogicFuncProps } from '../../../router';
+import { aria2Logger } from '../../../../logger';
+import type { ReAddMode } from '../../../../aria2/utils/btTask';
+import type { ReAddTaskResponse } from './reAddTask';
+import { reAddTaskCore } from './reAddTask';
+
+/**
+ * 批量重新添加任务请求
+ */
+export interface BatchReAddTaskRequest {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 重加模式 */
+  mode: ReAddMode;
+  /** 是否显式允许覆盖已有文件 */
+  overwrite?: boolean;
+}
+
+/** 单个任务重加结果 */
+export interface BatchReAddTaskItemResult {
+  /** 原任务 GID */
+  gid: string;
+  /** 是否成功 */
+  success: boolean;
+  /** 新任务 GID */
+  newGid?: string;
+  /** 新任务来源 */
+  source?: ReAddTaskResponse['source'];
+  /** 失败原因 */
+  error?: string;
+}
+
+/**
+ * 批量重新添加任务响应
+ */
+export interface BatchReAddTaskResponse {
+  /** 逐项结果 */
+  results: BatchReAddTaskItemResult[];
+  /** 总数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+}
+
+type BatchReAddTaskProps = LogicFuncProps<
+  BatchReAddTaskRequest,
+  BatchReAddTaskResponse
+>;
+
+/**
+ * 批量重新添加任务
+ * 逐项执行 retry/redownload/reseed，单项失败不影响其他任务
+ */
+export default async function batchReAddTask({
+  requestBody,
+}: BatchReAddTaskProps): Promise<BatchReAddTaskResponse> {
+  const { gids, mode, overwrite } = requestBody.body;
+  if (!gids || gids.length === 0) {
+    throw new Error('任务 GID 列表不能为空');
+  }
+  if (!['retry', 'redownload', 'reseed'].includes(mode)) {
+    throw new Error('不支持的任务重加模式');
+  }
+
+  aria2Logger.info('[Aria2-Server] 批量重新添加任务:', {
+    count: gids.length,
+    mode,
+  });
+
+  const results: BatchReAddTaskItemResult[] = [];
+  // 串行执行，避免同时重建大量任务压垮引擎
+  for (const gid of gids) {
+    try {
+      const result = await reAddTaskCore({ gid, mode, overwrite });
+      results.push({
+        gid,
+        success: true,
+        newGid: result.gid,
+        source: result.source,
+      });
+    } catch (err) {
+      results.push({
+        gid,
+        success: false,
+        error: (err as Error).message,
+      });
+    }
+  }
+
+  const successCount = results.filter((item) => item.success).length;
+  return {
+    results,
+    totalCount: results.length,
+    successCount,
+    failedCount: results.length - successCount,
+  };
+}

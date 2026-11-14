@@ -20,12 +20,33 @@ import {
   NGOSANG_TRACKERS_BEST_URL_CDN,
   XIU2_TRACKERS_BEST_URL_CDN,
   XIU2_TRACKERS_HTTP_URL_CDN,
-  PROXY_SCOPES,
-  PROXY_SCOPE_OPTIONS,
 } from '../shared/constants';
 import { CHROME_UA } from '../configs/ua';
+import { normalizePersistenceSettings } from '../engine/persistence';
 import { separateConfig } from '../utils';
 import { reduceTrackerString } from '../utils/tracker';
+import {
+  DEFAULT_SPEED_LIMIT_SETTINGS,
+  migrateLegacySpeedLimitSettings,
+  normalizeSpeedLimitSettings,
+  type SpeedLimitSettings,
+} from '../speedLimit';
+import {
+  DEFAULT_PROXY_SETTINGS,
+  migrateLegacyProxySettings,
+  normalizeProxySettings,
+  needsProxyMigration,
+  type ProxySettings,
+} from '../proxy';
+import {
+  Aria2SettingsService,
+  DEFAULT_GEOIP_SETTINGS,
+  DEFAULT_NAT_SETTINGS,
+  CURRENT_ARIA2_SETTINGS_VERSION,
+  type Aria2SettingsMeta,
+  type GeoIpSettings,
+  type NatSettings,
+} from '../settings';
 
 /**
  * 生成RPC访问密钥
@@ -45,6 +66,8 @@ export type SystemConfig = {
   'allow-overwrite': boolean;
   /** 自动文件重命名，避免文件名冲突 */
   'auto-file-renaming': boolean;
+  /** 是否启用异步DNS解析 */
+  'async-dns': boolean;
   /** BT排除的tracker列表 */
   'bt-exclude-tracker': string;
   /** 强制BT加密 */
@@ -138,6 +161,14 @@ export type UserConfig = {
   'enable-upnp': boolean;
   /** 引擎每个服务器的最大连接数 */
   'engine-max-connection-per-server': number;
+  /** 引擎是否启用 sqlite3 持久化 */
+  'engine-sqlite3-persistence': boolean;
+  /** 引擎 sqlite3 数据库路径 */
+  'engine-sqlite3-db-path': string;
+  /** 引擎 sqlite3 历史记录上限 */
+  'engine-sqlite3-history-limit': number;
+  /** 引擎文本会话保存间隔（秒） */
+  'engine-session-save-interval': number;
   /** 删除任务文件的方式 */
   'file-deletion-mode': 'trash' | 'permanent';
   /** 收藏的目录列表 */
@@ -169,16 +200,9 @@ export type UserConfig = {
   /** 支持的协议配置 */
   protocols: { magnet: boolean; thunder: boolean };
   /** 代理配置 */
-  proxy: {
-    /** 是否启用代理 */
-    enable: boolean;
-    /** 代理服务器地址 */
-    server: string;
-    /** 代理绕过地址列表 */
-    bypass: string;
-    /** 代理作用域 */
-    scope: string[];
-  };
+  proxy: ProxySettings;
+  /** 双档限速与自适应设置域 */
+  'speed-limit': SpeedLimitSettings;
   /** 应用启动时恢复所有任务 */
   'resume-all-when-app-launched': boolean;
   /** 运行模式 */
@@ -187,6 +211,14 @@ export type UserConfig = {
   'show-progress-bar': boolean;
   /** 任务通知 */
   'task-notification': boolean;
+  /** 站内完成通知 */
+  'notify-in-app-on-complete': boolean;
+  /** 站内失败通知 */
+  'notify-in-app-on-error': boolean;
+  /** 系统完成通知 */
+  'notify-on-complete': boolean;
+  /** 系统失败通知 */
+  'notify-on-error': boolean;
   /** 通知徽标样式 */
   'notification-badge-style': 'count' | 'dot' | 'hidden';
   /** 应用主题 */
@@ -201,6 +233,12 @@ export type UserConfig = {
   'update-channel': string;
   /** 窗口状态信息 */
   'window-state': Record<string, unknown>;
+  /** 设置域版本元数据 */
+  settings: Aria2SettingsMeta;
+  /** NAT 设置域 */
+  nat: NatSettings;
+  /** GeoIP 设置域 */
+  geoip: GeoIpSettings;
 };
 
 /**
@@ -248,6 +286,7 @@ export default class ConfigManager {
         'all-proxy': EMPTY_STRING, // 全局代理
         'allow-overwrite': false, // 不允许覆盖文件
         'auto-file-renaming': true, // 自动重命名文件
+        'async-dns': true, // 默认使用异步DNS，失败时回退系统解析
         'bt-exclude-tracker': EMPTY_STRING, // BT排除tracker
         'bt-force-encryption': false, // 不强制BT加密
         'bt-load-saved-metadata': true, // 加载保存的元数据
@@ -306,6 +345,10 @@ export default class ConfigManager {
       'speed-schedule-upload-limit': 0, // 计划上传限速(0=不限速)
       'enable-upnp': true, // 启用UPnP端口映射
       'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
+      'engine-sqlite3-persistence': true, // 支持时默认启用 sqlite3 持久化
+      'engine-sqlite3-db-path': EMPTY_STRING, // sqlite3 数据库路径，空表示默认路径
+      'engine-sqlite3-history-limit': -1, // sqlite3 历史记录上限，-1 表示不限制
+      'engine-session-save-interval': 15, // 文本会话保存间隔（秒）
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
       'favorite-directories': [], // 收藏目录列表
       'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
@@ -322,15 +365,20 @@ export default class ConfigManager {
       'peer-geo-enable': false, // 默认不查询节点地理位置
       protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
       proxy: {
-        enable: false, // 不启用代理
-        server: EMPTY_STRING, // 代理服务器地址
-        bypass: EMPTY_STRING, // 代理绕过地址列表
-        scope: PROXY_SCOPE_OPTIONS, // 代理作用域
-      },
+        ...DEFAULT_PROXY_SETTINGS,
+        scopes: { ...DEFAULT_PROXY_SETTINGS.scopes },
+      }, // 代理设置域
+      'speed-limit': normalizeSpeedLimitSettings(
+        DEFAULT_SPEED_LIMIT_SETTINGS,
+      ), // 双档限速设置域
       'resume-all-when-app-launched': false, // 启动时不恢复所有任务
       'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
       'show-progress-bar': true, // 显示进度条
       'task-notification': true, // 启用任务通知
+      'notify-in-app-on-complete': true, // 站内完成通知
+      'notify-in-app-on-error': true, // 站内失败通知
+      'notify-on-complete': true, // 系统完成通知
+      'notify-on-error': true, // 系统失败通知
       'notification-badge-style': 'count', // 通知徽标显示计数
       theme: APP_THEME.AUTO, // 自动主题
       'tracker-source': [
@@ -343,6 +391,9 @@ export default class ConfigManager {
       'tray-speedometer': is.macOS(), // 托盘速度计(macOS默认开启)
       'update-channel': 'latest', // 最新更新通道
       'window-state': {}, // 窗口状态信息
+      settings: { version: CURRENT_ARIA2_SETTINGS_VERSION }, // 设置域版本
+      nat: { ...DEFAULT_NAT_SETTINGS, stunServers: [...DEFAULT_NAT_SETTINGS.stunServers] }, // NAT 设置域
+      geoip: { ...DEFAULT_GEOIP_SETTINGS }, // GeoIP 设置域
       /* eslint-enable quote-props */
     };
     this.userConfigDefaults = defaults;
@@ -388,18 +439,9 @@ export default class ConfigManager {
       this.setSystemConfig('rpc-secret', createRpcSecret());
     }
 
-    // 应用用户代理配置到系统配置
-    const proxy = this.getUserConfig('proxy', { enable: false }) as {
-      enable: boolean;
-      server: string;
-      bypass: string;
-      scope: string[];
-    };
-    const { enable, server, bypass, scope = [] } = proxy;
-    if (enable && server && scope.includes(PROXY_SCOPES.DOWNLOAD)) {
-      this.setSystemConfig('all-proxy', server);
-      this.setSystemConfig('no-proxy', bypass);
-    }
+    // 代理由 Aria2Application 在引擎启动前统一解析，这里清除历史残留
+    this.setSystemConfig('all-proxy', EMPTY_STRING);
+    this.setSystemConfig('no-proxy', EMPTY_STRING);
 
     // 修复Windows下spawn ENAMETOOLONG错误
     // 通过减少tracker字符串长度来避免命令行参数过长
@@ -446,6 +488,59 @@ export default class ConfigManager {
       this.setUserConfig('notification-badge-style', 'count');
     }
 
+    // 修复引擎持久化设置，保证启动参数构建不会收到非法值
+    const persistence = normalizePersistenceSettings({
+      sqlite3Persistence: this.getUserConfig(
+        'engine-sqlite3-persistence',
+        true,
+      ) as boolean,
+      sqlite3DbPath: this.getUserConfig(
+        'engine-sqlite3-db-path',
+        EMPTY_STRING,
+      ) as string,
+      sqlite3HistoryLimit: this.getUserConfig(
+        'engine-sqlite3-history-limit',
+        -1,
+      ) as number,
+      sessionSaveInterval: this.getUserConfig(
+        'engine-session-save-interval',
+        15,
+      ) as number,
+    });
+    if (
+      persistence.sqlite3Persistence !==
+      this.getUserConfig('engine-sqlite3-persistence', true)
+    ) {
+      this.setUserConfig(
+        'engine-sqlite3-persistence',
+        persistence.sqlite3Persistence,
+      );
+    }
+    if (
+      persistence.sqlite3DbPath !==
+      this.getUserConfig('engine-sqlite3-db-path', EMPTY_STRING)
+    ) {
+      this.setUserConfig('engine-sqlite3-db-path', persistence.sqlite3DbPath);
+    }
+    if (
+      persistence.sqlite3HistoryLimit !==
+      this.getUserConfig('engine-sqlite3-history-limit', -1)
+    ) {
+      this.setUserConfig(
+        'engine-sqlite3-history-limit',
+        persistence.sqlite3HistoryLimit,
+      );
+    }
+    if (
+      persistence.sessionSaveInterval !==
+      this.getUserConfig('engine-session-save-interval', 15)
+    ) {
+      this.setUserConfig(
+        'engine-session-save-interval',
+        persistence.sessionSaveInterval,
+      );
+    }
+
     // 修复非法 Tracker 同步间隔
     const trackerHours = Number(
       this.getUserConfig('tracker-sync-interval-hours', 12),
@@ -475,6 +570,68 @@ export default class ConfigManager {
     );
     if (!Number.isFinite(scheduleUp) || scheduleUp < 0) {
       this.setUserConfig('speed-schedule-upload-limit', 0);
+    }
+
+    this.fixSpeedLimitConfig();
+    this.fixProxyConfig();
+
+    // 迁移设置域并同步旧版扁平键，确保历史配置平滑升级
+    new Aria2SettingsService({
+      getUserConfig: (key, defaultValue) =>
+        this.getUserConfig(key, defaultValue),
+      setUserConfig: (key, value) => this.setUserConfig(key, value),
+    }).ensureMigrated();
+  }
+
+  /**
+   * 修复限速设置域
+   * 首次升级时从旧版限速计划键迁移
+   */
+  private fixSpeedLimitConfig(): void {
+    const current = this.getUserConfig('speed-limit');
+    const normalized = normalizeSpeedLimitSettings(current);
+    const legacyEnabled = Boolean(
+      this.getUserConfig('speed-schedule-enable', false),
+    );
+    const shouldMigrate =
+      legacyEnabled &&
+      normalized.turtle === 'off' &&
+      !normalized.auto.schedule.enabled;
+    const next = shouldMigrate
+      ? migrateLegacySpeedLimitSettings({
+          enable: legacyEnabled,
+          start: this.getUserConfig('speed-schedule-start', '00:00'),
+          end: this.getUserConfig('speed-schedule-end', '07:00'),
+          downloadLimit: this.getUserConfig(
+            'speed-schedule-download-limit',
+            0,
+          ),
+          uploadLimit: this.getUserConfig(
+            'speed-schedule-upload-limit',
+            0,
+          ),
+        })
+      : normalized;
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      this.setUserConfig('speed-limit', next);
+    }
+  }
+
+  /**
+   * 修复代理设置域
+   * 旧版扁平代理配置自动迁移为作用域模型
+   */
+  private fixProxyConfig(): void {
+    const current = this.getUserConfig('proxy');
+    const next = needsProxyMigration(current)
+      ? migrateLegacyProxySettings(
+          current && typeof current === 'object'
+            ? (current as Record<string, unknown>)
+            : {},
+        )
+      : normalizeProxySettings(current);
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      this.setUserConfig('proxy', next);
     }
   }
 

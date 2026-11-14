@@ -1,3 +1,4 @@
+import { localized } from '../../i18n';
 import type { Layout } from 'react-grid-layout';
 
 /** 仪表盘磁贴标识 */
@@ -12,28 +13,44 @@ export type DashboardTileId =
   | 'tasks'
   | 'nat';
 
-/** 磁贴标题 */
-export const TILE_LABELS: Record<DashboardTileId, string> = {
-  engine: '引擎',
-  speedLimit: '限速',
-  speedDown: '下载速度',
-  speedUp: '上传速度',
-  active: '活跃任务',
-  transfer: '传输',
-  activity: '活动',
-  tasks: '任务',
-  nat: 'NAT',
-};
+/** 布局预设标识 */
+export type DashboardPresetId = 'all' | 'taskFocus' | 'speedFocus' | 'compact';
 
-/** 布局预设 */
-export const PRESETS: Record<string, DashboardTileId[]> = {
-  all: Object.keys(TILE_LABELS) as DashboardTileId[],
-  taskFocus: ['engine', 'speedLimit', 'active', 'tasks', 'nat'],
-  speedFocus: ['speedLimit', 'speedDown', 'speedUp', 'active', 'transfer'],
-};
+/** 磁贴内容层级 */
+export type DashboardTileContentLevel = 'compact' | 'summary' | 'detailed';
+
+/** 磁贴占位尺寸 */
+export interface DashboardTileSpan {
+  /** 宽度（列） */
+  w: number;
+  /** 高度（行） */
+  h: number;
+}
+
+/** 磁贴标题 */
+export const TILE_LABELS: Record<DashboardTileId, string> = localized({
+  engine: "Engine",
+  speedLimit: "Speed limit",
+  speedDown: "Download speed",
+  speedUp: "Upload speed",
+  active: "Active tasks",
+  transfer: "Transfer",
+  activity: "Activity",
+  tasks: "Tasks",
+  nat: 'NAT',
+});
 
 /** 布局存储键 */
 export const DASHBOARD_LAYOUT_KEY = 'download-center-dashboard-layout';
+
+/** 隐藏磁贴存储键 */
+export const DASHBOARD_HIDDEN_KEY = 'download-center-dashboard-hidden';
+
+/** 限速兜底值，仅在配置未提供有效限速时使用 */
+export const DEFAULT_SPEED_LIMIT_BYTES = 1024 * 1024;
+
+/** 网格列数 */
+export const DASHBOARD_COLUMNS = 4;
 
 /** 仪表盘布局项 */
 export type DashboardLayoutItem = Omit<Layout, 'i'> & {
@@ -58,15 +75,80 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayoutItem[] = [
   { i: 'nat', x: 3, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
 ];
 
+/** 默认磁贴占位 */
+export const DEFAULT_TILE_SPAN: DashboardTileSpan = { w: 1, h: 1 };
+
 /**
  * 判断是否为合法磁贴标识
  * @param value 待判断值
  * @returns 是否合法
  */
-export const isDashboardTileId = (
-  value: string,
-): value is DashboardTileId =>
+export const isDashboardTileId = (value: string): value is DashboardTileId =>
   Object.prototype.hasOwnProperty.call(TILE_LABELS, value);
+
+/**
+ * 计算磁贴内容层级
+ * @param span 磁贴占位
+ * @returns 内容层级
+ */
+export const getTileContentLevel = (
+  span: DashboardTileSpan,
+): DashboardTileContentLevel => {
+  if (span.w <= 1 && span.h <= 1) {
+    return 'compact';
+  }
+  if (span.h >= 2 || span.w >= 3) {
+    return 'detailed';
+  }
+  return 'summary';
+};
+
+/**
+ * 判断是否为窄磁贴
+ * @param span 磁贴占位
+ * @returns 是否窄磁贴
+ */
+export const isNarrowTile = (span: DashboardTileSpan): boolean => span.w <= 1;
+
+/**
+ * 获取可见磁贴
+ * @param hidden 隐藏磁贴
+ * @returns 可见磁贴
+ */
+export const getVisibleTileIds = (
+  hidden: DashboardTileId[],
+): DashboardTileId[] => {
+  const hiddenSet = new Set(hidden);
+  return (Object.keys(TILE_LABELS) as DashboardTileId[]).filter(
+    (id) => !hiddenSet.has(id),
+  );
+};
+
+/**
+ * 判断磁贴是否可添加
+ * @param hidden 隐藏磁贴
+ * @param id 磁贴标识
+ * @returns 是否可添加
+ */
+export const canAddTile = (
+  hidden: DashboardTileId[],
+  id: DashboardTileId,
+): boolean => isDashboardTileId(id) && hidden.includes(id);
+
+/**
+ * 判断磁贴是否可移除
+ * 至少保留一个可见磁贴，避免仪表盘空白
+ * @param hidden 隐藏磁贴
+ * @param id 磁贴标识
+ * @returns 是否可移除
+ */
+export const canRemoveTile = (
+  hidden: DashboardTileId[],
+  id: DashboardTileId,
+): boolean =>
+  isDashboardTileId(id) &&
+  !hidden.includes(id) &&
+  getVisibleTileIds(hidden).length > 1;
 
 /**
  * 检查网格区域是否空闲
@@ -135,16 +217,15 @@ export const packDashboardLayout = (
     .filter((item) => visibleSet.has(item.i))
     .sort((left, right) => left.y - right.y || left.x - right.x);
   const occupied: boolean[][] = [];
-  const columns = 4;
 
   return items.map((item) => {
-    const width = Math.min(item.w, columns);
+    const width = Math.min(item.w, DASHBOARD_COLUMNS);
     let y = 0;
     let x = 0;
     let placed = false;
 
     while (!placed) {
-      for (x = 0; x <= columns - width; x += 1) {
+      for (x = 0; x <= DASHBOARD_COLUMNS - width; x += 1) {
         if (canPlace(occupied, x, y, width, item.h)) {
           placed = true;
           break;

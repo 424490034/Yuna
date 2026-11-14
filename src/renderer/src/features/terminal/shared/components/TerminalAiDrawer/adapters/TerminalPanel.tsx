@@ -17,7 +17,7 @@ import { useYunaFeatureWorkspace } from '../../../../../ai/yunaPanel/useYunaFeat
 import type { YunaFeatureWorkspaceKind } from '../../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 import { useContextProject } from '../../../../../ai/yunaPanel/useContextProject';
 import type { Theme } from '../../../../../../consts/theme';
-import { AI_DRAWER_THEME } from '../../../../../../styles/aiShellTheme';
+import { useAiDrawerTheme } from '../../../../../../styles/aiShellTheme';
 import { useYunaModelVision } from '../../../../../ai/yunaPanel/modelBridge';
 import { EmbeddedEmptyLogo } from '../../../../../ai/components/EmbeddedEmptyLogo';
 
@@ -146,7 +146,7 @@ const TerminalPanelBody: React.FC<
 // info 终端面板：作用域 + I18n + 主体
 export const TerminalPanel: React.FC<TerminalPanelProps> = (props) => {
   // info 主应用当前主题
-  const theme = AI_DRAWER_THEME;
+  const theme = useAiDrawerTheme();
 
   return (
     <PanelFrame aria-hidden={!props.visible}>

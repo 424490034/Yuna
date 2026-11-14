@@ -1,0 +1,174 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { PluginsPage } from '../index';
+
+/** 刷新列表 mock */
+const mockRefetch = jest.fn().mockResolvedValue(undefined);
+/** 启用停用 mock */
+const mockToggle = jest.fn().mockResolvedValue({ data: {} });
+/** 保存配置 mock */
+const mockUpdateConfig = jest.fn().mockResolvedValue({ data: {} });
+/** 日志刷新 mock */
+const mockRefetchLogs = jest.fn().mockResolvedValue(undefined);
+/** 安装插件 mock */
+const mockInstall = jest.fn().mockResolvedValue({ data: {} });
+/** 更新插件 mock */
+const mockUpdatePlugin = jest.fn().mockResolvedValue({ data: {} });
+/** 卸载插件 mock */
+const mockUninstall = jest.fn().mockResolvedValue({ data: {} });
+/** 诊断刷新 mock */
+const mockRefetchDiagnostics = jest.fn().mockResolvedValue(undefined);
+/** 市场刷新 mock */
+const mockRefetchMarket = jest.fn().mockResolvedValue(undefined);
+
+jest.mock('../../../../../apis/aria2/plugins', () => ({
+  useDownloadPluginsList: () => [
+    {
+      loading: false,
+      data: {
+        plugins: [
+          {
+            manifest: {
+              id: 'builtin.filename-template',
+              name: '文件名模板',
+              version: '1.0.0',
+              description: '按模板生成文件名',
+              author: 'Yuna',
+              builtin: true,
+              hooks: ['beforeCreate'],
+              permissions: ['log', 'i18n'],
+              config: [
+                {
+                  key: 'template',
+                  label: '文件名模板',
+                  description: '模板说明',
+                  type: 'string',
+                  defaultValue: '{name}',
+                },
+              ],
+            },
+            enabled: true,
+            config: { template: '{name}' },
+            configFields: [
+              {
+                key: 'template',
+                label: '文件名模板',
+                description: '模板说明',
+                type: 'string',
+                defaultValue: '{name}',
+              },
+            ],
+            logs: [],
+          },
+        ],
+      },
+    },
+    mockRefetch,
+  ],
+  useDownloadPluginMarketplace: () => [
+    { loading: false, data: { items: [], warnings: [] } },
+    mockRefetchMarket,
+  ],
+  useToggleDownloadPlugin: () => [{}, mockToggle],
+  useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
+  useInstallDownloadPlugin: () => [{}, mockInstall],
+  useUpdateDownloadPlugin: () => [{}, mockUpdatePlugin],
+  useUninstallDownloadPlugin: () => [{}, mockUninstall],
+  useDownloadPluginDiagnostics: () => [
+    {
+      loading: false,
+      data: {
+        generatedAt: 1700000000000,
+        packagesRoot: 'C:/data/download-plugins/packages',
+        totals: { installed: 1, enabled: 1, loadErrors: 0 },
+        plugins: [
+          {
+            id: 'builtin.filename-template',
+            name: '文件名模板',
+            version: '1.0.0',
+            builtin: true,
+            enabled: true,
+            sourceType: 'builtin',
+            manifestErrors: [],
+            contributions: [],
+            ruleCount: 0,
+            recentLogs: [],
+          },
+        ],
+        nodes: [],
+        edges: [],
+      },
+    },
+    mockRefetchDiagnostics,
+  ],
+  useDownloadPluginLogs: () => [
+    {
+      loading: false,
+      data: {
+        logs: [
+          { id: 1, time: 1700000000000, level: 'info', message: '模板已加载' },
+        ],
+      },
+    },
+    mockRefetchLogs,
+  ],
+}));
+
+jest.mock('../../../../../hooks/useMessage', () => ({
+  useMessage: () => ({
+    success: jest.fn(),
+    error: jest.fn(),
+  }),
+}));
+
+describe('PluginsPage', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('展示插件详情、权限说明与日志', async () => {
+    render(<PluginsPage />);
+    expect((await screen.findAllByText('文件名模板')).length).toBeGreaterThan(0);
+    expect(screen.getByText('能力与钩子')).toBeInTheDocument();
+    expect(screen.getByText('模板已加载')).toBeInTheDocument();
+  });
+
+  it('切换启用状态并调用接口', async () => {
+    render(<PluginsPage />);
+    const switches = await screen.findAllByRole('switch', {
+      name: '启用 文件名模板',
+    });
+    fireEvent.click(switches[0]);
+    await waitFor(() => {
+      expect(mockToggle).toHaveBeenCalledWith({
+        data: { id: 'builtin.filename-template', enabled: false },
+      });
+    });
+  });
+
+  it('保存配置并调用接口', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(mockUpdateConfig).toHaveBeenCalledWith({
+        data: {
+          id: 'builtin.filename-template',
+          patch: { template: '{name}' },
+        },
+      });
+    });
+  });
+
+  it('输入路径安装外部插件', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '安装插件' }));
+    const input = await screen.findByPlaceholderText('插件目录或 .zip 路径');
+    fireEvent.change(input, { target: { value: 'C:/plugins/demo' } });
+    fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
+    await waitFor(() => {
+      expect(mockInstall).toHaveBeenCalledWith({
+        data: { sourcePath: 'C:/plugins/demo' },
+      });
+    });
+  });
+});

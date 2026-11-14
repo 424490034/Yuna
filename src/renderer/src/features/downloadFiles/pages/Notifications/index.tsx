@@ -1,10 +1,18 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from '../../i18n';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import styled from 'styled-components';
 import {
   CheckCheck,
   CircleAlert,
   CircleCheck,
   Info,
+  ListFilter,
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
@@ -19,10 +27,22 @@ import {
   useQueryNotifications,
   useRemoveNotification,
 } from '../../../../apis/aria2/downloader';
+import {
+  useGetActiveTaskList,
+  useGetStoppedTaskList,
+  useGetWaitingTaskList,
+} from '../../../../apis/aria2/query';
+import { useGetEngineStatus } from '../../../../apis/aria2/config';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { useMessage } from '../../../../hooks/useMessage';
 import type { Aria2NotificationRecord } from '../../../../../../main/utils/aria2/types/monitor';
+
+/** 任务存在性快照字段 */
+const TASK_SNAPSHOT_KEYS = ['gid', 'status'];
+
+/** 相对时间刷新间隔（毫秒） */
+const RELATIVE_TIME_INTERVAL = 60 * 1000;
 
 /** 列表 */
 const List = styled.div`
@@ -119,12 +139,27 @@ const Body = styled.span`
   overflow-wrap: anywhere;
 `;
 
+/** 元信息 */
+const Meta = styled.span`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+`;
+
 /** 时间 */
 const Time = styled.time`
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+`;
+
+/** 任务缺失提示 */
+const Missing = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-destructive);
+  white-space: nowrap;
 `;
 
 /** 删除按钮 */
@@ -212,16 +247,16 @@ const NotificationIcon: React.FC<NotificationIconProps> = ({
  * @param time 时间戳
  * @returns 相对时间文本
  */
-const relativeTime = (time: number) => {
-  const diff = Date.now() - time;
+const relativeTime = (time: number, now: number) => {
+  const diff = now - time;
   if (diff < 60 * 1000) {
-    return '刚刚';
+    return t("Just now");
   }
   if (diff < 60 * 60 * 1000) {
-    return `${Math.floor(diff / 60000)} 分钟前`;
+    return t("{0} minutes ago", { "0": Math.floor(diff / 60000) });
   }
   if (diff < 24 * 60 * 60 * 1000) {
-    return `${Math.floor(diff / 3600000)} 小时前`;
+    return t("{0} hours ago", { "0": Math.floor(diff / 3600000) });
   }
   return new Date(time).toLocaleDateString();
 };
@@ -233,18 +268,51 @@ const relativeTime = (time: number) => {
 export const NotificationsPage: React.FC = () => {
   const { navigate, setFocusTaskId } = useDownloadCenterNav();
   const message = useMessage();
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const [missingTaskIds, setMissingTaskIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [notificationsResult, refetchNotifications] = useQueryNotifications({
     limit: 100,
+    onlyUnread: false,
   });
   const [, markRead] = useMarkNotificationRead();
   const [, markAllRead] = useMarkAllNotificationsRead();
   const [, removeNotification] = useRemoveNotification();
   const [, clearNotifications] = useClearNotifications();
-  const [busy, setBusy] = useState(false);
+  const [engineStatusResult] = useGetEngineStatus();
+  const [activeResult] = useGetActiveTaskList({ keys: TASK_SNAPSHOT_KEYS });
+  const [waitingResult] = useGetWaitingTaskList({ keys: TASK_SNAPSHOT_KEYS });
+  const [stoppedResult] = useGetStoppedTaskList({ keys: TASK_SNAPSHOT_KEYS });
+
+  // 仅未读状态镜像，供异步刷新读取最新值
+  const onlyUnreadRef = useRef(onlyUnread);
+  onlyUnreadRef.current = onlyUnread;
+
+  // 按当前筛选重新拉取通知
+  const reload = useCallback(
+    (nextOnlyUnread = onlyUnreadRef.current) =>
+      refetchNotifications({
+        data: { limit: 100, onlyUnread: nextOnlyUnread },
+      }),
+    [refetchNotifications],
+  );
 
   // 用 ref 保存刷新函数
-  const refetchRef = useRef(refetchNotifications);
-  refetchRef.current = refetchNotifications;
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  // 分钟级刷新相对时间
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, RELATIVE_TIME_INTERVAL);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // 订阅通知变更
   useEffect(() => {
@@ -252,8 +320,11 @@ export const NotificationsPage: React.FC = () => {
       IpcMainKey.Aria2MonitorEvent,
       (...args: unknown[]) => {
         const payload = args[0] as { type?: string } | undefined;
-        if (payload?.type === 'notification-added' || payload?.type === 'notifications-changed') {
-          void refetchRef.current();
+        if (
+          payload?.type === 'notification-added' ||
+          payload?.type === 'notifications-changed'
+        ) {
+          void reloadRef.current();
         }
       },
     );
@@ -264,33 +335,65 @@ export const NotificationsPage: React.FC = () => {
 
   const items = notificationsResult.data?.list ?? [];
   const unread = notificationsResult.data?.unread ?? 0;
+  const taskSnapshotReady =
+    Boolean(engineStatusResult.data?.rpcReady) &&
+    (activeResult.data !== undefined ||
+      waitingResult.data !== undefined ||
+      stoppedResult.data !== undefined);
+  const availableTaskIds = useMemo(() => {
+    const ids = new Set<string>();
+    [activeResult.data, waitingResult.data, stoppedResult.data].forEach(
+      (tasks) => {
+        (tasks ?? []).forEach((task) => {
+          if (task.status !== 'removed') {
+            ids.add(task.gid);
+          }
+        });
+      },
+    );
+    return ids;
+  }, [activeResult.data, waitingResult.data, stoppedResult.data]);
+
+  // 判断任务是否已缺失
+  const isTaskMissing = useCallback(
+    (item: Aria2NotificationRecord): boolean => {
+      if (!item.gid) {
+        return false;
+      }
+      if (missingTaskIds.has(item.gid)) {
+        return true;
+      }
+      return taskSnapshotReady && !availableTaskIds.has(item.gid);
+    },
+    [availableTaskIds, missingTaskIds, taskSnapshotReady],
+  );
 
   // 全部已读
   const handleMarkAll = useCallback(async () => {
     setBusy(true);
     try {
       await markAllRead({ data: { all: true } });
-      await refetchNotifications();
+      await reload();
     } catch (err) {
-      message.error((err as Error).message || '全部已读失败');
+      message.error((err as Error).message || t("Failed to mark all as read"));
     } finally {
       setBusy(false);
     }
-  }, [markAllRead, message, refetchNotifications]);
+  }, [markAllRead, message, reload]);
 
   // 清空
   const handleClear = useCallback(async () => {
     setBusy(true);
     try {
       await clearNotifications({ data: null });
-      await refetchNotifications();
-      message.success('通知已清空');
+      await reload();
+      message.success(t("Notifications cleared"));
     } catch (err) {
-      message.error((err as Error).message || '清空通知失败');
+      message.error((err as Error).message || t("Failed to clear notifications"));
     } finally {
       setBusy(false);
     }
-  }, [clearNotifications, message, refetchNotifications]);
+  }, [clearNotifications, message, reload]);
 
   // 删除单条
   const handleRemove = useCallback(
@@ -298,50 +401,97 @@ export const NotificationsPage: React.FC = () => {
       setBusy(true);
       try {
         await removeNotification({ data: { id: item.id } });
-        await refetchNotifications();
+        await reload();
       } catch (err) {
-        message.error((err as Error).message || '删除通知失败');
+        message.error((err as Error).message || t("Failed to delete notification"));
       } finally {
         setBusy(false);
       }
     },
-    [message, refetchNotifications, removeNotification],
+    [message, reload, removeNotification],
   );
 
-  // 打开通知
+  // 切换仅未读
+  const handleToggleUnread = useCallback(async () => {
+    if (busy) {
+      return;
+    }
+    const next = !onlyUnreadRef.current;
+    setBusy(true);
+    try {
+      onlyUnreadRef.current = next;
+      setOnlyUnread(next);
+      await reload(next);
+    } catch (err) {
+      message.error((err as Error).message || t("Failed to filter notifications"));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, message, reload]);
+
+  // 打开通知（带重复点击与任务缺失保护）
   const handleOpen = useCallback(
     async (item: Aria2NotificationRecord) => {
+      if (busy) {
+        return;
+      }
+      setBusy(true);
       try {
         if (!item.isRead) {
           await markRead({ data: { id: item.id } });
         }
-        if (item.gid) {
-          setFocusTaskId(item.gid);
-          navigate('downloads');
-        } else {
-          await refetchNotifications();
+        if (!item.gid) {
+          await reload();
+          return;
         }
+        if (isTaskMissing(item)) {
+          setMissingTaskIds((prev) => {
+            const next = new Set(prev);
+            next.add(item.gid ?? '');
+            return next;
+          });
+          message.warning(t("The task was removed and cannot be located"));
+          return;
+        }
+        setFocusTaskId(item.gid);
+        navigate('downloads');
       } catch (err) {
-        message.error((err as Error).message || '打开通知失败');
+        message.error((err as Error).message || t("Failed to open notification"));
+      } finally {
+        setBusy(false);
       }
     },
-    [markRead, message, navigate, refetchNotifications, setFocusTaskId],
+    [
+      busy,
+      isTaskMissing,
+      markRead,
+      message,
+      navigate,
+      reload,
+      setFocusTaskId,
+    ],
   );
 
   return (
     <PanelShell
-      title="通知中心"
+      title={t("Notification center")}
       actions={
         <Toolbar>
           <ToolbarGroup>
             <ToolbarButton
-              label="全部已读"
+              label={onlyUnread ? t("Show all") : t("Unread only")}
+              icon={<ListFilter />}
+              disabled={busy}
+              onClick={handleToggleUnread}
+            />
+            <ToolbarButton
+              label={t("Mark all read")}
               icon={<CheckCheck />}
               disabled={unread === 0 || busy}
               onClick={handleMarkAll}
             />
             <ToolbarButton
-              label="清空通知"
+              label={t("Clear notifications")}
               icon={<Trash2 />}
               disabled={items.length === 0 || busy}
               onClick={handleClear}
@@ -351,8 +501,8 @@ export const NotificationsPage: React.FC = () => {
       }
       footer={
         <Footer>
-          <span>{unread} 条未读</span>
-          <span>共 {items.length} 条通知</span>
+          <span>{unread} {t("unread")}</span>
+          <span>{t("Total")} {items.length} {t("notifications")}</span>
         </Footer>
       }
     >
@@ -360,8 +510,8 @@ export const NotificationsPage: React.FC = () => {
         <Spinner $size={16} />
       ) : items.length === 0 ? (
         <DownloaderEmpty
-          title="暂无通知"
-          description="任务完成、失败与引擎事件会显示在这里"
+          title={t("No notifications")}
+          description={t("Completed, failed and engine events appear here")}
         />
       ) : (
         <List>
@@ -373,18 +523,25 @@ export const NotificationsPage: React.FC = () => {
                 <Title
                   type="button"
                   $unread={!item.isRead}
+                  disabled={busy}
                   onClick={() => handleOpen(item)}
                 >
                   {item.title}
                 </Title>
                 {item.body ? <Body>{item.body}</Body> : null}
               </Content>
-              <Time dateTime={new Date(item.createTime).toISOString()}>
-                {relativeTime(item.createTime)}
-              </Time>
+              <Meta>
+                <Time dateTime={new Date(item.createTime).toISOString()}>
+                  {relativeTime(item.createTime, now)}
+                </Time>
+                {isTaskMissing(item) ? (
+                  <Missing>{t("Task removed")}</Missing>
+                ) : null}
+              </Meta>
               <RemoveButton
                 type="button"
-                aria-label="删除通知"
+                aria-label={t("Delete notification")}
+                disabled={busy}
                 onClick={() => handleRemove(item)}
               >
                 <Trash2 />

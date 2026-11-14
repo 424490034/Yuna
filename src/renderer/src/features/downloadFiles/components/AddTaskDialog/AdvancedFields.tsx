@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React from 'react';
 import { Form, Input, InputNumber } from 'antd';
 import styled from 'styled-components';
@@ -38,26 +39,26 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
     <Advanced>
       {torrentMode ? (
         <>
-          <Label>下载限速</Label>
+          <Label>{t("Download limit")}</Label>
           <Form.Item name="maxDownloadLimit" noStyle>
-            <InputNumber min={0} placeholder="字节/秒，0 表示不限速" />
+            <InputNumber min={0} placeholder={t("bytes/s; 0 means unlimited")} />
           </Form.Item>
-          <Label>上传限速</Label>
+          <Label>{t("Upload limit")}</Label>
           <Form.Item name="maxUploadLimit" noStyle>
-            <InputNumber min={0} placeholder="字节/秒，0 表示不限速" />
+            <InputNumber min={0} placeholder={t("bytes/s; 0 means unlimited")} />
           </Form.Item>
-          <Label>分享率</Label>
+          <Label>{t("Share ratio")}</Label>
           <Form.Item name="seedRatio" noStyle>
             <InputNumber min={0} step={0.1} />
           </Form.Item>
         </>
       ) : (
         <>
-          <Label>文件名</Label>
+          <Label>{t("File name")}</Label>
           <Form.Item name="filename" noStyle>
-            <Input placeholder="自动" />
+            <Input placeholder={t("Auto")} />
           </Form.Item>
-          <Label>连接数</Label>
+          <Label>{t("Connections")}</Label>
           <Form.Item name="split" noStyle>
             <InputNumber min={1} max={128} />
           </Form.Item>
@@ -65,14 +66,14 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
           <Form.Item name="userAgent" noStyle>
             <Input.TextArea
               rows={2}
-              placeholder="留空使用全局 User-Agent"
+              placeholder={t("Leave empty to use the global User-Agent")}
             />
           </Form.Item>
           <Label>Referer</Label>
           <Form.Item name="referer" noStyle>
             <Input placeholder="https://example.com" />
           </Form.Item>
-          <Label>代理</Label>
+          <Label>{t("Proxy")}</Label>
           <Form.Item name="allProxy" noStyle>
             <Input placeholder="[http://][USER:PASSWORD@]HOST[:PORT]" />
           </Form.Item>
@@ -82,20 +83,20 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
           </Form.Item>
           <Label>Authorization</Label>
           <Form.Item name="authorization" noStyle>
-            <Input placeholder="Bearer … 或 Basic …" />
+            <Input placeholder={t("Bearer ... or Basic ...")} />
           </Form.Item>
-          <Label>自定义 Header</Label>
+          <Label>{t("Custom header")}</Label>
           <Form.Item name="headers" noStyle>
             <Input.TextArea
               rows={3}
-              placeholder="每行一个，例如：X-Token: value"
+              placeholder={t("One per line, e.g. X-Token: value")}
             />
           </Form.Item>
         </>
       )}
-      <Label>附加链接</Label>
+      <Label>{t("Additional links")}</Label>
       <Form.Item name="extraUris" noStyle>
-        <Input.TextArea rows={2} placeholder="每行一个附加链接" />
+        <Input.TextArea rows={2} placeholder={t("One additional link per line")} />
       </Form.Item>
     </Advanced>
   );

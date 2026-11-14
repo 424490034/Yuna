@@ -1,0 +1,657 @@
+/**
+ * @jest-environment node
+ */
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { Aria2RpcClient } from '../core/aria2RpcClient';
+import { Aria2DownloadCore } from '../core/downloadCore';
+import { createDefaultSettings } from '../core/settings';
+import type { ServerSettings, SettingsPersistence } from '../core/settings';
+import type { HistoryPersistence, HistoryRecord } from '../core/history';
+import { mapAria2Task, type Aria2TaskRaw } from '../core/taskMapper';
+
+/** 原始任务 */
+const rawTask: Aria2TaskRaw = {
+  gid: '0123456789abcdef',
+  status: 'active',
+  totalLength: '100',
+  completedLength: '50',
+  downloadSpeed: '10',
+  connections: '2',
+  dir: '/downloads',
+  files: [{ index: '1', path: '/downloads/a.zip', selected: 'true' }],
+};
+
+/** BT 原始任务 */
+const btTask: Aria2TaskRaw = {
+  gid: '1111111111111111',
+  status: 'active',
+  totalLength: '2000',
+  completedLength: '500',
+  downloadSpeed: '128',
+  connections: '12',
+  dir: '/downloads',
+  infoHash: 'abcdef1234567890abcdef1234567890abcdef12',
+  bittorrent: { info: { name: 'ubuntu.iso' } },
+  numSeeders: '7',
+  seeder: 'true',
+  verifiedLength: '256',
+  verifyIntegrityPending: 'false',
+  files: [{ index: '1', path: '/downloads/ubuntu.iso', selected: 'true' }],
+};
+
+/** RPC 调用记录 */
+interface RpcCall {
+  /** 方法名 */
+  method: string;
+  /** 参数 */
+  params: unknown[];
+}
+
+/**
+ * 创建假 aria2 RPC 服务
+ * @returns 服务、端口与调用记录
+ */
+const createRpcServer = async () => {
+  const calls: RpcCall[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      const payload = JSON.parse(raw) as {
+        id: string;
+        method: string;
+        params: unknown[];
+      };
+      calls.push({ method: payload.method, params: payload.params });
+      const respond = (body: Record<string, unknown>): void => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: payload.id, ...body }));
+      };
+
+      if (payload.method === 'aria2.getVersion') {
+        respond({ result: { version: '1.37.0' } });
+        return;
+      }
+      if (payload.method === 'aria2.tellActive') {
+        respond({ result: [rawTask] });
+        return;
+      }
+      if (payload.method === 'aria2.tellWaiting') {
+        respond({ result: [] });
+        return;
+      }
+      if (payload.method === 'aria2.tellStopped') {
+        respond({ result: [rawTask] });
+        return;
+      }
+      if (payload.method === 'aria2.changeGlobalOption') {
+        respond({ result: 'OK' });
+        return;
+      }
+      if (payload.method === 'aria2.addUri') {
+        respond({ result: 'fedcba9876543210' });
+        return;
+      }
+      if (payload.method === 'aria2.tellStatus') {
+        const gid = payload.params[1];
+        if (gid === '0000000000000000') {
+          respond({ error: { code: 1, message: 'GID is not found' } });
+          return;
+        }
+        respond({ result: btTask });
+        return;
+      }
+      if (payload.method === 'aria2.changeOption') {
+        const gid = payload.params[1];
+        if (gid === '0000000000000000') {
+          respond({ error: { code: 1, message: 'GID is not found' } });
+          return;
+        }
+        respond({ result: 'OK' });
+        return;
+      }
+      if (
+        payload.method === 'aria2.forceRemove' ||
+        payload.method === 'aria2.remove' ||
+        payload.method === 'aria2.forcePause' ||
+        payload.method === 'aria2.unpause'
+      ) {
+        const gid = payload.params[1];
+        if (gid === '0000000000000000') {
+          respond({ error: { code: 1, message: 'GID is not found' } });
+          return;
+        }
+        respond({ result: gid });
+        return;
+      }
+      if (payload.method === 'aria2.removeDownloadResult') {
+        respond({ result: 'OK' });
+        return;
+      }
+      if (
+        payload.method === 'aria2.pauseAll' ||
+        payload.method === 'aria2.unpauseAll' ||
+        payload.method === 'aria2.purgeDownloadResult'
+      ) {
+        respond({ result: 'OK' });
+        return;
+      }
+      if (payload.method === 'aria2.getGlobalStat') {
+        respond({
+          result: {
+            downloadSpeed: '1024',
+            uploadSpeed: '32',
+            numActive: '2',
+            numWaiting: '3',
+            numStopped: '4',
+            numStoppedTotal: '5',
+          },
+        });
+        return;
+      }
+      respond({ error: { code: 1, message: 'unknown method' } });
+    });
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const port = (server.address() as AddressInfo).port;
+  return { server, port, calls };
+};
+
+/**
+ * 创建内存设置存储
+ * @param initial 初始设置
+ * @returns 存储与调用记录
+ */
+const createMemoryStore = (initial: ServerSettings = createDefaultSettings()) => {
+  let current: ServerSettings = initial;
+  const read = jest.fn(async () => current);
+  const write = jest.fn(async (next: ServerSettings) => {
+    current = next;
+  });
+  const store: SettingsPersistence = { read, write };
+  return { store, read, write, current: () => current };
+};
+
+/**
+ * 创建内存历史存储
+ * @param initial 初始历史
+ * @returns 存储与调用记录
+ */
+const createMemoryHistory = (initial: HistoryRecord[] = []) => {
+  let current = initial;
+  const read = jest.fn(async () => current);
+  const write = jest.fn(async (next: HistoryRecord[]) => {
+    current = next;
+  });
+  const remove = jest.fn(async (gid: string) => {
+    current = current.filter((record) => record.task.gid !== gid);
+  });
+  const clear = jest.fn(async () => {
+    current = [];
+  });
+  const store: HistoryPersistence = { read, write, remove, clear };
+  return { store, read, write, remove, clear, current: () => current };
+};
+
+describe('aria2 download core', () => {
+  let root = '';
+  let rpcServer: http.Server | null = null;
+  let rpc: Aria2RpcClient;
+  let core: Aria2DownloadCore;
+  let calls: RpcCall[] = [];
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-core-'));
+    const fake = await createRpcServer();
+    rpcServer = fake.server;
+    calls = fake.calls;
+    rpc = new Aria2RpcClient({
+      url: `http://127.0.0.1:${fake.port}/jsonrpc`,
+      secret: 'secret',
+      timeoutMs: 2000,
+    });
+    core = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+    });
+  });
+
+  afterEach(async () => {
+    if (rpcServer) {
+      await new Promise<void>((resolve) => rpcServer?.close(() => resolve()));
+      rpcServer = null;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('通过 JSON-RPC 查询任务并携带密钥', async () => {
+    const tasks = await core.listTasks({
+      status: 'all',
+      offset: 0,
+      limit: 10,
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].name).toBe('a.zip');
+    expect(calls[0].params[0]).toBe('token:secret');
+  });
+
+  it('添加任务时创建目录并追加 dir 选项', async () => {
+    const target = path.join(root, 'nested');
+    const gids = await core.addTasks({
+      uris: ['https://example.com/a.zip'],
+      dir: target,
+      options: { 'max-tries': '3' },
+    });
+    expect(gids).toEqual(['fedcba9876543210']);
+    const call = calls.find((item) => item.method === 'aria2.addUri');
+    expect(call?.params[0]).toBe('token:secret');
+    expect(call?.params[1]).toEqual(['https://example.com/a.zip']);
+    expect(call?.params[2]).toEqual({
+      'max-tries': '3',
+      dir: await fs.realpath(target),
+    });
+  });
+
+  it('取消活动任务与清理已停止任务', async () => {
+    await core.cancelTask('0123456789abcdef');
+    expect(
+      calls.some((item) => item.method === 'aria2.forceRemove'),
+    ).toBe(true);
+
+    await core.cancelTask('0000000000000000');
+    expect(
+      calls.some((item) => item.method === 'aria2.removeDownloadResult'),
+    ).toBe(true);
+  });
+
+  it('暂停、恢复并删除任务', async () => {
+    await core.pauseTask('0123456789abcdef');
+    await core.resumeTask('0123456789abcdef');
+    await core.removeTask('0123456789abcdef');
+
+    expect(
+      calls.some((item) => item.method === 'aria2.forcePause'),
+    ).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.unpause')).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.remove')).toBe(true);
+  });
+
+  it('删除已停止任务时清理下载记录', async () => {
+    await core.removeTask('0000000000000000');
+    expect(
+      calls.some((item) => item.method === 'aria2.removeDownloadResult'),
+    ).toBe(true);
+  });
+
+  it('全局暂停、恢复并清理已停止记录', async () => {
+    await core.pauseAll();
+    await core.resumeAll();
+    await core.clearStopped();
+
+    expect(calls.some((item) => item.method === 'aria2.pauseAll')).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.unpauseAll')).toBe(
+      true,
+    );
+    expect(
+      calls.some((item) => item.method === 'aria2.purgeDownloadResult'),
+    ).toBe(true);
+  });
+
+  it('查询全局统计并转换为数字', async () => {
+    const stats = await core.getStats();
+    expect(stats).toEqual({
+      downloadSpeed: 1024,
+      uploadSpeed: 32,
+      numActive: 2,
+      numWaiting: 3,
+      numStopped: 4,
+      numStoppedTotal: 5,
+    });
+  });
+
+  it('引擎信息在 RPC 可用时返回版本', async () => {
+    const info = await core.engineInfo();
+    expect(info.reachable).toBe(true);
+    expect(info.version).toBe('1.37.0');
+  });
+
+  it('查询任务详情并映射 BT 字段', async () => {
+    const detail = await core.getTask('1111111111111111');
+    expect(detail.name).toBe('ubuntu.iso');
+    expect(detail.isBt).toBe(true);
+    expect(detail.infoHash).toBe(
+      'abcdef1234567890abcdef1234567890abcdef12',
+    );
+    expect(detail.bittorrentName).toBe('ubuntu.iso');
+    expect(detail.numSeeders).toBe(7);
+    expect(detail.seeder).toBe(true);
+    expect(detail.verifiedLength).toBe(256);
+    expect(detail.verifyIntegrityPending).toBe(false);
+    const call = calls.find((item) => item.method === 'aria2.tellStatus');
+    expect(call?.params[0]).toBe('token:secret');
+    expect(call?.params[1]).toBe('1111111111111111');
+  });
+
+  it('查询不存在的任务详情返回 404', async () => {
+    await expect(core.getTask('0000000000000000')).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'TASK_NOT_FOUND',
+    });
+  });
+
+  it('设置任务文件时去重并传入 select-file', async () => {
+    await core.setTaskFiles('0123456789abcdef', [3, 1, 3]);
+    const call = calls.find((item) => item.method === 'aria2.changeOption');
+    expect(call?.params[0]).toBe('token:secret');
+    expect(call?.params[1]).toBe('0123456789abcdef');
+    expect(call?.params[2]).toEqual({ 'select-file': '3,1' });
+  });
+
+  it('设置任务文件时拒绝非法索引', async () => {
+    await expect(
+      core.setTaskFiles('0123456789abcdef', []),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      core.setTaskFiles('0123456789abcdef', [0]),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      core.setTaskFiles('0123456789abcdef', [1.5]),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('为不存在的任务设置文件返回 404', async () => {
+    await expect(
+      core.setTaskFiles('0000000000000000', [1]),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'TASK_NOT_FOUND',
+    });
+  });
+
+  it('未配置存储时读取默认设置', async () => {
+    expect(await core.getSettings()).toEqual({ proxyUrl: '', trackers: [] });
+  });
+
+  it('更新设置时调用 changeGlobalOption 并在成功后持久化', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    const updated = await settingsCore.updateSettings({
+      proxyUrl: 'socks5://127.0.0.1:1080',
+      trackers: [
+        'udp://tracker.example:6969/announce',
+        'udp://tracker.example:6969/announce',
+      ],
+    });
+
+    expect(updated).toEqual({
+      proxyUrl: 'socks5://127.0.0.1:1080',
+      trackers: ['udp://tracker.example:6969/announce'],
+    });
+    const call = calls.find(
+      (item) => item.method === 'aria2.changeGlobalOption',
+    );
+    expect(call?.params).toEqual([
+      'token:secret',
+      {
+        'all-proxy': 'socks5://127.0.0.1:1080',
+        'bt-tracker': 'udp://tracker.example:6969/announce',
+      },
+    ]);
+    expect(memory.write).toHaveBeenCalledWith(updated);
+    expect(await settingsCore.getSettings()).toEqual(updated);
+  });
+
+  it('设置校验失败时返回 400 且不持久化', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    await expect(
+      settingsCore.updateSettings({ proxyUrl: 'ftp://127.0.0.1:21' }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      settingsCore.updateSettings({ trackers: ['ftp://tracker/announce'] }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(memory.write).not.toHaveBeenCalled();
+    expect(calls.some((item) => item.method === 'aria2.changeGlobalOption')).toBe(
+      false,
+    );
+  });
+
+  it('aria2 应用失败时返回 502 且不持久化', async () => {
+    const memory = createMemoryStore();
+    const offlineRpc = new Aria2RpcClient({
+      url: 'http://127.0.0.1:1/jsonrpc',
+      timeoutMs: 500,
+    });
+    const settingsCore = new Aria2DownloadCore({
+      rpc: offlineRpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    await expect(
+      settingsCore.updateSettings({ proxyUrl: 'http://127.0.0.1:7890' }),
+    ).rejects.toMatchObject({ statusCode: 502 });
+    expect(memory.write).not.toHaveBeenCalled();
+  });
+
+  it('从本地 HTTP 源同步 Tracker 并应用', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+    const trackerServer = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/plain');
+      res.end(
+        [
+          'udp://tracker.example:6969/announce',
+          'http://tracker.example/announce,udp://tracker.example:6969/announce',
+        ].join('\n'),
+      );
+    });
+    await new Promise<void>((resolve) => {
+      trackerServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const trackerPort = (trackerServer.address() as AddressInfo).port;
+
+    try {
+      const updated = await settingsCore.syncTrackers(
+        `http://127.0.0.1:${trackerPort}/trackers.txt`,
+      );
+      expect(updated.trackers).toEqual([
+        'udp://tracker.example:6969/announce',
+        'http://tracker.example/announce',
+      ]);
+      expect(memory.write).toHaveBeenCalledWith(updated);
+      const call = calls.find(
+        (item) => item.method === 'aria2.changeGlobalOption',
+      );
+      expect(call?.params[1]).toEqual({
+        'all-proxy': '',
+        'bt-tracker': [
+          'udp://tracker.example:6969/announce',
+          'http://tracker.example/announce',
+        ].join(','),
+      });
+    } finally {
+      await new Promise<void>((resolve) => trackerServer.close(() => resolve()));
+    }
+  });
+
+  it('Tracker 同步拒绝非 http(s) 地址与空列表', async () => {
+    await expect(core.syncTrackers('ftp://tracker.example/list')).rejects.toMatchObject(
+      { statusCode: 400 },
+    );
+
+    const emptyServer = http.createServer((_req, res) => {
+      res.end('   \n  ');
+    });
+    await new Promise<void>((resolve) => {
+      emptyServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const emptyPort = (emptyServer.address() as AddressInfo).port;
+    try {
+      await expect(
+        core.syncTrackers(`http://127.0.0.1:${emptyPort}/empty.txt`),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    } finally {
+      await new Promise<void>((resolve) => emptyServer.close(() => resolve()));
+    }
+  });
+
+  it('Tracker 同步网络失败返回 502', async () => {
+    await expect(
+      core.syncTrackers('http://127.0.0.1:1/trackers.txt'),
+    ).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  it('历史记录使用 tellStopped 并复用分页参数', async () => {
+    const history = await core.listHistory({
+      status: 'all',
+      offset: 2,
+      limit: 5,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].gid).toBe('0123456789abcdef');
+    const call = calls.find((item) => item.method === 'aria2.tellStopped');
+    expect(call?.params).toEqual(['token:secret', 2, 5]);
+  });
+
+  it('配置历史存储后采集并持久化已停止任务', async () => {
+    const memory = createMemoryHistory();
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.captureHistory();
+    expect(memory.write).toHaveBeenCalled();
+    expect(memory.current()).toHaveLength(1);
+    expect(memory.current()[0].task.gid).toBe('0123456789abcdef');
+    const call = calls.find((item) => item.method === 'aria2.tellStopped');
+    expect(call?.params).toEqual(['token:secret', 0, 10]);
+  });
+
+  it('历史存储更新同 GID 快照并保留首次采集时间', async () => {
+    const initial: HistoryRecord[] = [
+      {
+        task: { ...mapAria2Task(rawTask), name: 'old.zip' },
+        recordedAt: 1,
+      },
+    ];
+    const memory = createMemoryHistory(initial);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    const history = await historyCore.listHistory({
+      status: 'all',
+      offset: 0,
+      limit: 10,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].name).toBe('a.zip');
+    expect(memory.current()[0].recordedAt).toBe(1);
+  });
+
+  it('aria2 不可用时历史接口回退到持久化记录', async () => {
+    const initial: HistoryRecord[] = [
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ];
+    const memory = createMemoryHistory(initial);
+    const offlineRpc = new Aria2RpcClient({
+      url: 'http://127.0.0.1:1/jsonrpc',
+      timeoutMs: 500,
+    });
+    const historyCore = new Aria2DownloadCore({
+      rpc: offlineRpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    const history = await historyCore.listHistory({
+      status: 'all',
+      offset: 0,
+      limit: 10,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].gid).toBe('0123456789abcdef');
+  });
+
+  it('清理已停止任务时同步清空历史', async () => {
+    const memory = createMemoryHistory([
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ]);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.clearStopped();
+    expect(memory.clear).toHaveBeenCalled();
+  });
+
+  it('删除已停止任务时同步删除历史', async () => {
+    const memory = createMemoryHistory([
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ]);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.removeTask('0000000000000000');
+    expect(memory.remove).toHaveBeenCalledWith('0000000000000000');
+  });
+});
