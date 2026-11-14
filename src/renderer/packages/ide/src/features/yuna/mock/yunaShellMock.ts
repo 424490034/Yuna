@@ -562,6 +562,7 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:pullFrom',
   'git:merge',
   'git:rebase',
+  'git:mergeBaseRef',
   'git:mergeAbort',
   'git:rebaseAbort',
   'git:cherryPickAbort',

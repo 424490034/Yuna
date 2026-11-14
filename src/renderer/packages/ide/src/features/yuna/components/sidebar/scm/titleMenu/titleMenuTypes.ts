@@ -20,6 +20,8 @@ export interface ScmTitlePickerOption {
 	label: string;
 	/** 次要说明（上游、远端或时间） */
 	description?: string;
+	/** 提交哈希（branchFrom 等需要以哈希为起点的候选携带） */
+	hash?: string;
 }
 
 /** 选择器种类（决定候选数据源与后续动作） */
@@ -27,6 +29,10 @@ export type ScmTitlePickerKind =
 	| 'merge'
 	| 'rebase'
 	| 'checkout'
+	// 检出（分离 HEAD）：候选同 checkout，提交时按提交哈希分离检出
+	| 'checkoutDetached'
+	// 从…创建分支：候选为本地分支+远端分支+标签，提交值为起点提交哈希
+	| 'branchFrom'
 	| 'rename'
 	| 'deleteBranch'
 	| 'deleteRemoteBranch'
@@ -109,7 +115,7 @@ export interface ScmBranchListRaw {
 	/** 失败原因 */
 	error?: string;
 	/** 本地分支 */
-	branches?: Array<{ name?: string; current?: boolean }>;
+	branches?: Array<{ name?: string; current?: boolean; hash?: string }>;
 }
 
 /** 远端分支读取结果 */
@@ -119,7 +125,7 @@ export interface ScmRemoteBranchListRaw {
 	/** 失败原因 */
 	error?: string;
 	/** 远端分支（名称形如 origin/feature） */
-	branches?: Array<{ name?: string; remote?: string }>;
+	branches?: Array<{ name?: string; remote?: string; hash?: string }>;
 }
 
 /** 标签读取结果 */
@@ -129,7 +135,7 @@ export interface ScmTagListRaw {
 	/** 失败原因 */
 	error?: string;
 	/** 标签列表 */
-	tags?: Array<{ name?: string }>;
+	tags?: Array<{ name?: string; hash?: string }>;
 }
 
 /** 远程读取结果 */

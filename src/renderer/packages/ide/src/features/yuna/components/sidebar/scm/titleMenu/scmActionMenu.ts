@@ -35,8 +35,12 @@ export interface ScmActionMenuHandlers {
 	onCheckout(): void;
 	/** 检出分支（分支子菜单选择器） */
 	onCheckoutBranch(): void;
+	/** 检出（分离 HEAD） */
+	onCheckoutDetached(): void;
 	/** 创建分支 */
 	onCreateBranch(): void;
+	/** 从…创建分支 */
+	onCreateBranchFrom(): void;
 	/** 重命名分支 */
 	onRenameBranch(): void;
 	/** 删除本地分支 */
@@ -69,6 +73,8 @@ export interface ScmActionMenuHandlers {
 	onApplyLatestStash(): void;
 	/** 弹出最新储藏 */
 	onPopLatestStash(): void;
+	/** 清空所有储藏 */
+	onClearAllStashes(): void;
 	/** 创建工作树 */
 	onCreateWorktree(): void;
 	/** 打开工作树 */
@@ -174,14 +180,24 @@ function buildChangeItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	];
 }
 
-/** 构建分支子菜单项（合并、变基、检出、创建、重命名、删除、删除远程、发布） */
+/** 构建分支子菜单项（合并、变基、检出、分离检出、创建、从起点创建、重命名、删除、删除远程、发布） */
 function buildBranchItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	const { t, handlers } = input;
 	return [
 		{ key: 'merge', label: t('scm.action.mergeBranch'), onClick: handlers.onMerge },
 		{ key: 'rebase', label: t('scm.action.rebaseBranch'), onClick: handlers.onRebase },
 		{ key: 'checkout', label: t('scm.action.checkoutBranch'), onClick: handlers.onCheckoutBranch },
+		{
+			key: 'checkoutDetached',
+			label: t('scm.action.checkoutDetached'),
+			onClick: handlers.onCheckoutDetached,
+		},
 		{ key: 'create', label: t('scm.action.createBranch'), onClick: handlers.onCreateBranch },
+		{
+			key: 'createFrom',
+			label: t('scm.action.createBranchFrom'),
+			onClick: handlers.onCreateBranchFrom,
+		},
 		{ key: 'rename', label: t('scm.renameBranch'), onClick: handlers.onRenameBranch },
 		{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: handlers.onDeleteBranch },
 		{
@@ -213,6 +229,12 @@ function buildStashItems(input: ScmActionMenuInput): ScmMenuItem[] {
 		{ key: 'viewStashes', label: t('scm.stashList'), onClick: handlers.onViewStashes },
 		{ key: 'applyLatest', label: t('scm.stashApplyLatest'), onClick: handlers.onApplyLatestStash },
 		{ key: 'popLatest', label: t('scm.stashPopLatest'), onClick: handlers.onPopLatestStash },
+		{
+			key: 'clearAll',
+			label: t('scm.stashDropAll'),
+			danger: true,
+			onClick: handlers.onClearAllStashes,
+		},
 	];
 }
 

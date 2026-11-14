@@ -38,6 +38,8 @@ export interface UseScmTitleMenuPickerParams {
 	requestConfirm(title: string, body: string, task: () => Promise<boolean>): void;
 	/** 进入分支重命名 */
 	startRename(name: string): void;
+	/** 进入从起点创建分支命名（携带起点提交哈希） */
+	startBranchName(startPoint: string): void;
 	/** 参考根清单（关闭存储库类选择器数据源） */
 	referenceRoots?: ScmTitleReferenceRootOption[];
 }
@@ -62,7 +64,7 @@ export interface ScmTitleMenuPickerResult {
 
 /** 选择器 hook */
 export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmTitleMenuPickerResult {
-	const { shell, t, rootKey, run, onError, requestConfirm, startRename, referenceRoots } = params;
+	const { shell, t, rootKey, run, onError, requestConfirm, startRename, startBranchName, referenceRoots } = params;
 	// 选择器状态
 	const [picker, setPicker] = useState<ScmTitlePickerState | null>(null);
 	// 候选加载中
@@ -71,6 +73,8 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 	const pickerSeqRef = useRef(0);
 	// 推送第二步挂起的远端名（第一步选定后暂存）
 	const pendingPushRemoteRef = useRef('');
+	// 从…创建分支挂起的起点提交哈希（第一步选定后暂存）
+	const pendingBranchFromRef = useRef('');
 	// 同步（变基）挂起标志：拉取（变基）成功后接续推送
 	const syncAfterPullRef = useRef(false);
 	// 强制推送挂起的远端名（pushToForce 第一步选定后暂存）
@@ -115,11 +119,12 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 		[shell, rootKey, t, referenceRoots],
 	);
 
-	/** 关闭选择器并作废未完成的候选加载（同时清空挂起远端与变基接续标志） */
+	/** 关闭选择器并作废未完成的候选加载（同时清空挂起远端、建分支起点与变基接续标志） */
 	const cancelPicker = useCallback(() => {
 		pickerSeqRef.current += 1;
 		pendingPushRemoteRef.current = '';
 		pendingForceRemoteRef.current = '';
+		pendingBranchFromRef.current = '';
 		syncAfterPullRef.current = false;
 		setPicker(null);
 		setPickerLoading(false);
@@ -149,9 +154,18 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 							) as Promise<ScmActionResult>,
 					);
 					return;
-				case 'checkout':
-					void run(() => shell.invoke('git:checkoutBranch', value, rootKey) as Promise<ScmActionResult>);
-					return;
+			case 'checkout':
+				void run(() => shell.invoke('git:checkoutBranch', value, rootKey) as Promise<ScmActionResult>);
+				return;
+			// 检出（分离 HEAD）：选定引用直接按其提交哈希分离检出，不弹确认
+			case 'checkoutDetached':
+				void run(() => shell.invoke('git:checkoutCommit', value, rootKey) as Promise<ScmActionResult>);
+				return;
+			// 从…创建分支第一步：暂存起点提交哈希并进入分支命名
+			case 'branchFrom':
+				pendingBranchFromRef.current = value;
+				startBranchName(value);
+				return;
 				case 'rename':
 					startRename(value);
 					return;
@@ -367,7 +381,7 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 				return;
 			}
 		},
-		[picker, shell, rootKey, run, requestConfirm, startRename, onError, t, openPicker, dispatchCloseRepositories, referenceRoots],
+		[picker, shell, rootKey, run, requestConfirm, startRename, startBranchName, onError, t, openPicker, dispatchCloseRepositories, referenceRoots],
 	);
 
 	/** 打开拉取（变基）选择器，并可标记成功后接续推送（同步（变基）） */

@@ -144,6 +144,8 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 		onError,
 		requestConfirm: dialogs.requestConfirm,
 		startRename: dialogs.startRename,
+		// 从起点创建分支命名入口（选择器选定起点后进入命名弹窗）
+		startBranchName: dialogs.startBranchName,
 		referenceRoots: refs,
 	});
 	// 储藏弹窗（标题菜单三条储藏变体共用）
@@ -178,6 +180,30 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 			run(() => shell.invoke('git:stashPop', 0, rootKey) as Promise<ScmActionResult>),
 		);
 	}, [shell, run, rootKey, requestConfirm, t]);
+
+	/** 清空所有储藏：为 0 时直接提示，否则确认后清空 */
+	const clearAllStashes = useCallback(() => {
+		if (!shell) {
+			return;
+		}
+		void (async () => {
+			try {
+				const raw = (await shell.invoke('git:stashList', rootKey)) as { items?: unknown[] } | null;
+				const count = raw?.items?.length ?? 0;
+				if (count === 0) {
+					onError(t('scm.stashDropAllEmpty'));
+					return;
+				}
+				requestConfirm(
+					t('scm.stashDropAllConfirmTitle'),
+					t('scm.stashDropAllConfirmBody', { count }),
+					() => run(() => shell.invoke('git:stashDropAll', rootKey) as Promise<ScmActionResult>),
+				);
+			} catch {
+				onError(t('scm.errAction'));
+			}
+		})();
+	}, [shell, rootKey, onError, t, requestConfirm, run]);
 
 	/** 推送全部标签 */
 	const pushTags = useCallback(() => {
@@ -226,7 +252,11 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 					onRebase: () => openPicker('rebase'),
 					onCheckout: onOpenBranchList,
 					onCheckoutBranch: () => openPicker('checkout'),
+					// 检出（分离 HEAD）：选定引用按提交哈希分离检出
+					onCheckoutDetached: () => openPicker('checkoutDetached'),
 					onCreateBranch,
+					// 从…创建分支：先选起点引用再命名建分支
+					onCreateBranchFrom: () => openPicker('branchFrom'),
 					onRenameBranch: () => openPicker('rename'),
 					onDeleteBranch: () => openPicker('deleteBranch'),
 					onDeleteRemoteBranch: () => openPicker('deleteRemoteBranch'),
@@ -243,6 +273,8 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 					onViewStashes,
 					onApplyLatestStash: applyLatestStash,
 					onPopLatestStash: popLatestStash,
+					// 清空所有储藏：确认后 git stash clear
+					onClearAllStashes: clearAllStashes,
 					onCreateWorktree: dialogs.openCreateWorktree,
 					onOpenWorktree: () => openPicker('openWorktree'),
 					onDeleteWorktree: () => openPicker('deleteWorktree'),
@@ -265,6 +297,7 @@ export function useScmTitleMenuActions(params: UseScmTitleMenuActionsParams): Sc
 			openForcePicker,
 			onOpenBranchList,
 			onCreateBranch,
+			clearAllStashes,
 			onPublishBranch,
 			dialogs.openAddRemote,
 			dialogs.openCreateTag,

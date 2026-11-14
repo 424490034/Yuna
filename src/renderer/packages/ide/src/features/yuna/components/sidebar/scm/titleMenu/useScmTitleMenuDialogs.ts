@@ -28,6 +28,8 @@ export interface UseScmTitleMenuDialogsParams {
 export interface ScmTitleMenuDialogsResult {
 	/** 重命名分支目标 */
 	renameTarget: string | null;
+	/** 从起点创建分支的起点提交哈希（null 表示弹窗关闭） */
+	branchFromPoint: string | null;
 	/** 新增远程弹窗 */
 	addRemoteOpen: boolean;
 	/** 创建标签弹窗 */
@@ -46,10 +48,16 @@ export interface ScmTitleMenuDialogsResult {
 	openCreateWorktree(): void;
 	/** 进入分支重命名 */
 	startRename(name: string): void;
+	/** 进入从起点创建分支命名 */
+	startBranchName(startPoint: string): void;
 	/** 关闭重命名弹窗 */
 	cancelRename(): void;
 	/** 提交重命名 */
 	submitRename(name: string): void;
+	/** 关闭从起点创建分支弹窗 */
+	cancelBranchName(): void;
+	/** 提交从起点创建分支 */
+	submitBranchName(name: string): void;
 	/** 关闭新增远程弹窗 */
 	closeAddRemote(): void;
 	/** 提交新增远程 */
@@ -73,6 +81,8 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 	const { shell, rootKey, run } = params;
 	// 重命名分支目标
 	const [renameTarget, setRenameTarget] = useState<string | null>(null);
+	// 从起点创建分支的起点提交哈希
+	const [branchFromPoint, setBranchFromPoint] = useState<string | null>(null);
 	// 新增远程弹窗
 	const [addRemoteOpen, setAddRemoteOpen] = useState(false);
 	// 创建标签弹窗
@@ -102,6 +112,23 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 			}
 		},
 		[shell, renameTarget, run, rootKey],
+	);
+
+	/** 提交从起点创建分支：携带暂存的起点哈希建分支 */
+	const submitBranchName = useCallback(
+		async (name: string) => {
+			const startPoint = branchFromPoint;
+			if (!shell || !startPoint || !name.trim()) {
+				return;
+			}
+			const ok = await run(
+				() => shell.invoke('git:createBranch', name.trim(), rootKey, startPoint) as Promise<ScmActionResult>,
+			);
+			if (ok) {
+				setBranchFromPoint(null);
+			}
+		},
+		[shell, branchFromPoint, run, rootKey],
 	);
 
 	/** 提交新增远程 */
@@ -186,6 +213,8 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 
 	/** 关闭重命名弹窗 */
 	const cancelRename = useCallback(() => setRenameTarget(null), []);
+	/** 关闭从起点创建分支弹窗 */
+	const cancelBranchName = useCallback(() => setBranchFromPoint(null), []);
 	/** 关闭新增远程弹窗 */
 	const closeAddRemote = useCallback(() => setAddRemoteOpen(false), []);
 	/** 打开创建标签弹窗 */
@@ -200,6 +229,8 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 	const openCreateWorktree = useCallback(() => setCreateWorktreeOpen(true), []);
 	/** 设置重命名目标 */
 	const startRename = useCallback((name: string) => setRenameTarget(name), []);
+	/** 设置从起点创建分支的起点哈希 */
+	const startBranchName = useCallback((startPoint: string) => setBranchFromPoint(startPoint), []);
 	/** 关闭确认弹窗 */
 	const cancelConfirm = useCallback(() => setConfirm(null), []);
 
@@ -209,10 +240,12 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 		openCreateTag,
 		openCreateWorktree,
 		startRename,
+		startBranchName,
 	};
 
 	return {
 		renameTarget,
+		branchFromPoint,
 		addRemoteOpen,
 		createTagOpen,
 		createWorktreeOpen,
@@ -220,6 +253,8 @@ export function useScmTitleMenuDialogs(params: UseScmTitleMenuDialogsParams): Sc
 		requestConfirm,
 		cancelRename,
 		submitRename,
+		cancelBranchName,
+		submitBranchName,
 		closeAddRemote,
 		submitAddRemote,
 		closeCreateTag,

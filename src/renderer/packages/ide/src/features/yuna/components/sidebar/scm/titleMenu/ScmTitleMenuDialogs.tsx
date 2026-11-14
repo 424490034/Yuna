@@ -42,6 +42,15 @@ export function ScmTitleMenuDialogs({ actions }: ScmTitleMenuDialogsProps) {
 				onCancel={actions.cancelRename}
 				onSubmit={actions.submitRename}
 			/>
+			<ScmTitleInputModal
+				open={actions.branchFromPoint !== null}
+				title={t('scm.action.createBranchFrom')}
+				placeholder={t('scm.newBranchPlaceholder')}
+				initialValue=""
+				busy={actions.busy}
+				onCancel={actions.cancelBranchName}
+				onSubmit={actions.submitBranchName}
+			/>
 			<ScmTitleRemoteModal
 				open={actions.addRemoteOpen}
 				busy={actions.busy}
