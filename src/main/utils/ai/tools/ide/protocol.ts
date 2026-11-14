@@ -112,6 +112,10 @@ export interface IdeSnapcompactResult {
   preserveData: Record<string, unknown>;
   /** 重建后的有序内容块（旧文本 + 图片中段 + 新文本） */
   blocks: IdeSnapcompactBlock[];
+  /** 无图像输入读取方的文本视图内容块（帧以归档文本替代） */
+  textBlocks: IdeSnapcompactBlock[];
+  /** 无图像输入读取方的视图摘要（模板重渲染；缺省表示未生成文本视图） */
+  textSummary?: string;
   /** 估算图片 token 总量（用于上下文预算） */
   estimatedImageTokens: number;
 }

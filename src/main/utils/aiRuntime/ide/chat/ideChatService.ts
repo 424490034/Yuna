@@ -771,6 +771,8 @@ import {
   type SummaryCache,
   type TokenEstimateContext,
 } from './chatContextCore';
+// info snapcompact 按读取方能力选择图像线 / 文本线视图
+import { selectSnapcompactReaderView } from './snapcompactReaderViewCore';
 import { resolveAgentMaxStepsFromRaw } from './agentSettingsResolveCore';
 import {
   createStreamTimeoutManager,
@@ -3192,6 +3194,10 @@ interface SnapcompactThreadState {
   summary: string;
   /** 有序内容块（旧文本 + 图片中段 + 新文本） */
   blocks: IdeSnapcompactBlock[];
+  /** 非视觉读取方的文本线内容块（帧以归档文本替代） */
+  textBlocks: IdeSnapcompactBlock[];
+  /** 非视觉读取方的文本线摘要（模板重渲染） */
+  textSummary?: string;
   /** 图片 token 估算 */
   estimatedImageTokens: number;
   /** 归档保留载荷（下次压缩继续累积） */
@@ -3261,6 +3267,8 @@ async function attachSnapcompactArchiveToHistory(input: {
   history: IdeChatHistoryItem[];
   /** 归档内容块（文本边缘 + 图片中段） */
   blocks: IdeSnapcompactBlock[];
+  /** 读取方视角摘要（缺省沿用摘要消息原文） */
+  summary?: string;
   /** 线程 id（用于文件命名与清理） */
   threadId: string;
   /** 工作区根（缺省时不落盘图片） */
@@ -3277,7 +3285,7 @@ async function attachSnapcompactArchiveToHistory(input: {
     (block): block is { type: 'image'; data: string; mimeType: string } =>
       block.type === 'image',
   );
-  const mergedText = [summaryItem.content, ...textBlocks]
+  const mergedText = [input.summary ?? summaryItem.content, ...textBlocks]
     .filter((text) => text.trim().length > 0)
     .join('\n\n');
   const refs: MessageContentBlock[] = [];
@@ -3367,6 +3375,10 @@ export async function compactHistoryForModelSend(
   method?: CompactionDividerMethod;
   /** snapcompact 归档内容块（发送前注入） */
   snapcompactBlocks?: IdeSnapcompactBlock[];
+  /** snapcompact 非视觉读取方文本线内容块 */
+  snapcompactTextBlocks?: IdeSnapcompactBlock[];
+  /** snapcompact 非视觉读取方文本线摘要（模板重渲染） */
+  snapcompactTextSummary?: string;
   /** snapcompact 图片 token 估算 */
   snapcompactEstimatedImageTokens?: number;
   /** snapcompact 归档保留载荷（下次压缩继续累积） */
@@ -3428,6 +3440,7 @@ export async function compactHistoryForModelSend(
     snapcompactStateByThread.set(threadId, {
       summary: restoredSnapcompact.summary,
       blocks: [],
+      textBlocks: [],
       estimatedImageTokens: restoredSnapcompact.estimatedImageTokens,
       preserveData: restoredSnapcompact.preserveData,
     });
@@ -3459,13 +3472,12 @@ export async function compactHistoryForModelSend(
       skipReason: 'no-manual-method',
     };
   }
-  // info snapcompact 仅在读取模型支持图片输入时启用（优先取主模型能力）
+  // info snapcompact 按读取方视图启用：视觉模型走图像线，非视觉模型走文本线（归档对两者均可用）
   const snapReaderModelId =
     prefixContext?.readerModelId ?? readerModelId ?? config.modelId;
-  const snapcompactAvailable =
-    prefixContext?.supportsVision ??
-    (config.capabilities?.supportsVision === true ||
-      /glm-5\.3(?:$|[-_/])/i.test(snapReaderModelId));
+  const snapReaderSupportsVision =
+    prefixContext?.supportsVision ?? config.capabilities?.supportsVision === true;
+  const snapcompactAvailable = true;
   const plannedMethods = planIdeCompactionMethods(manualMethodOrder, {
     remote: true,
     snapcompact: snapcompactAvailable,
@@ -3700,11 +3712,18 @@ export async function compactHistoryForModelSend(
                 : {}),
             },
           });
+          // info 读取方视图：视觉模型用图像线（帧 + 规范摘要），非视觉模型用文本线（文本块 + 文本摘要）
+          const snapSendSummary = snapReaderSupportsVision
+            ? snap.summary
+            : (snap.textSummary ?? snap.summary);
+          const snapImageTokens = snapReaderSupportsVision
+            ? snap.estimatedImageTokens
+            : 0;
           const snapSend = compactHistoryForSend(history, {
             tokenLimit,
             recentKeep,
             toolResultBudgetTokens,
-            summaryText: snap.summary,
+            summaryText: snapSendSummary,
             force,
           });
           const fits =
@@ -3713,17 +3732,19 @@ export async function compactHistoryForModelSend(
               nonMessagePrefixTokens,
               tokenContext,
             ) +
-              snap.estimatedImageTokens <=
+              snapImageTokens <=
             tokenLimit;
           if (snapSend.level === 'summary' && fits) {
             snapcompactStateByThread.set(threadId, {
               summary: snap.summary,
               blocks: snap.blocks,
+              textBlocks: snap.textBlocks,
+              ...(snap.textSummary ? { textSummary: snap.textSummary } : {}),
               estimatedImageTokens: snap.estimatedImageTokens,
               preserveData: snap.preserveData,
             });
             aiLogger.info(
-              `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+              `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}, readerVision=${snapReaderSupportsVision}`,
             );
             return {
               ...snapSend,
@@ -3732,6 +3753,10 @@ export async function compactHistoryForModelSend(
               method: 'snapcompact',
               lastSummary: snap.summary,
               snapcompactBlocks: snap.blocks,
+              snapcompactTextBlocks: snap.textBlocks,
+              ...(snap.textSummary
+                ? { snapcompactTextSummary: snap.textSummary }
+                : {}),
               snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
               snapcompactPreserveData: snap.preserveData,
               ...(snapSend.summarizedUpTo !== undefined
@@ -19831,21 +19856,42 @@ export async function runIdeChatTurn(
         );
       }
     }
-    // info snapcompact：把归档帧落盘并挂到摘要消息，后续由附件链路注入多模态内容
+    // info snapcompact：按读取方能力选择图像线 / 文本线，再落盘帧并挂到摘要消息
     const activeSnapcompact = compacted.snapcompactBlocks
-      ? { summary: compacted.lastSummary ?? '', blocks: compacted.snapcompactBlocks }
+      ? {
+          summary: compacted.lastSummary ?? '',
+          blocks: compacted.snapcompactBlocks,
+          textBlocks: compacted.snapcompactTextBlocks ?? [],
+          ...(compacted.snapcompactTextSummary
+            ? { textSummary: compacted.snapcompactTextSummary }
+            : {}),
+        }
       : threadId
         ? snapcompactStateByThread.get(threadId)
         : undefined;
+    const readerSnapcompactView = activeSnapcompact
+      ? selectSnapcompactReaderView({
+          supportsVision: resolution.config.capabilities?.supportsVision === true,
+          blocks: activeSnapcompact.blocks,
+          textBlocks: activeSnapcompact.textBlocks,
+          ...(activeSnapcompact.textSummary
+            ? { textSummary: activeSnapcompact.textSummary }
+            : {}),
+        })
+      : undefined;
     if (
       activeSnapcompact &&
-      activeSnapcompact.blocks.length > 0 &&
+      readerSnapcompactView &&
+      (readerSnapcompactView.blocks.length > 0 || readerSnapcompactView.summary) &&
       (compacted.lastSummary ?? options.compactState?.lastSummary) ===
         activeSnapcompact.summary
     ) {
       await attachSnapcompactArchiveToHistory({
         history: compactedHistory,
-        blocks: activeSnapcompact.blocks,
+        blocks: readerSnapcompactView.blocks,
+        ...(readerSnapcompactView.summary
+          ? { summary: readerSnapcompactView.summary }
+          : {}),
         threadId,
         ...(workspaceRoot ? { workspaceRoot } : {}),
       });

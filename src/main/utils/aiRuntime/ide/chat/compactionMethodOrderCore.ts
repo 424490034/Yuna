@@ -65,12 +65,12 @@ export function resolveIdeCompactionMethodOrder(value: unknown): IdeCompactionMe
 export interface IdeCompactionMethodAvailability {
   /** provider 原生压缩是否可用 */
   remote: boolean;
-  /** 当前模型是否支持图片输入且归档渲染可用 */
+  /** 归档渲染是否可用（读取方视图自适应图像线 / 文本线） */
   snapcompact: boolean;
 }
 
 /**
- * 按顺序过滤不可用方法：remote 需要 provider 能力，snapcompact 需要视觉能力。
+ * 按顺序过滤不可用方法：remote 需要 provider 能力，snapcompact 需要归档渲染可用。
  * handoff/shake/soft 始终保留，由调用方按顺序执行。
  */
 export function planIdeCompactionMethods(
