@@ -1369,6 +1369,12 @@ export enum NodeIPCServerUrl {
   IdeShareUploadRpc = '/ide/share-upload/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
+  // info IDE 安全扫描 SARIF 导入 RPC（多文件解析并写入项目隔离扫描库）
+  IdeSecurityScanImport = '/ide/security-scan/import',
+  // info IDE 安全扫描跨扫比较 RPC（最近两次或指定两次扫描差异）
+  IdeSecurityScanCompare = '/ide/security-scan/compare',
+  // info IDE 安全扫描保留列举 RPC（扫描元数据与统计）
+  IdeSecurityScanList = '/ide/security-scan/list',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
   IdePluginRpc = '/ide/plugin/rpc',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）
