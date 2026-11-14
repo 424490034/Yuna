@@ -22,8 +22,8 @@ export type { AdvisorReviewOptions } from './advisorModelCall';
  * 失败（网络/模型异常）返回空数组，绝不抛出（调用方为 fire-and-forget）。
  */
 export async function runAdvisorReview(options: AdvisorReviewOptions): Promise<AdvisorNote[]> {
-  // 线程级守卫基（隔离舱/挂起/切分/发射共用的键）
-  const basis = options.threadId || 'advisor-anonymous';
+  // 线程级守卫基（隔离舱/挂起/切分/发射共用的键；无线程时回退作用域键防跨工作区串扰）
+  const basis = options.threadId || options.scopeKey || 'advisor-anonymous';
   // 审阅起始时间（驱逐观测耗时用）
   const startedAt = Date.now();
   try {

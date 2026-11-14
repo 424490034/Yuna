@@ -14,7 +14,10 @@ import { generateText } from 'ai';
 
 import { createLanguageModel } from '../../core/modelFactory';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
-import { matchAdvisorRosterEntry } from '../advisors/advisorRosterCore';
+import {
+  matchAdvisorRosterEntry,
+  resolveRosterAdvisorEntries,
+} from '../advisors/advisorRosterCore';
 import { loadAdvisorRoster } from '../advisors/advisorRosterLoader';
 import {
   chunkReviewFiles,
@@ -219,7 +222,12 @@ async function reviewGroup(input: {
  */
 export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promise<CodeReviewOutcome> {
   const roster = await loadAdvisorRoster(request.workspaceRoot);
-  const entry = matchAdvisorRosterEntry(roster, 'reviewer') ?? roster.advisors[0] ?? null;
+  // info 作用域上下文：代码审查以工作区 + 会话为界，任务级条目在无任务上下文时不生效
+  const scopeContext = { workspaceRoot: request.workspaceRoot, threadId: request.threadId };
+  const entry =
+    matchAdvisorRosterEntry(roster, 'reviewer', scopeContext) ??
+    resolveRosterAdvisorEntries(roster, scopeContext)[0] ??
+    null;
   const modelConfig = request.resolveModelConfig(entry?.model ?? '');
   if (!modelConfig) {
     return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-model-missing' };

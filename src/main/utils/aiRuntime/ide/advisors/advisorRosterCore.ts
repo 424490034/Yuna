@@ -8,6 +8,13 @@
 import { parse as parseYaml } from 'yaml';
 
 import { normalizeReviewMode, type ReviewMode } from '../chat/reviewPolicyCore';
+import {
+  parseAdvisorScopeDeclaration,
+  resolveScopedAdvisorEntries,
+  resolveScopedAdvisorEntry,
+  type AdvisorScopeContext,
+  type AdvisorScopeLevel,
+} from './advisorScopeCore';
 
 /** 名册声明的自动升级阈值（null=未声明，沿用设置默认） */
 export interface AdvisorRosterAutoUpgrade {
@@ -52,6 +59,10 @@ export interface AdvisorRosterEntry {
   reviewInterval: number | null;
   /** 追加到系统提示的审查指令 */
   instructions: string;
+  /** 条目作用域层级；缺省表示未声明（全局回退） */
+  scope?: AdvisorScopeLevel;
+  /** 条目作用域键集合（工作区路径 / 会话 id / 任务 id） */
+  scopeKeys?: string[];
 }
 
 /** 名册解析结论 */
@@ -99,7 +110,7 @@ function normalizeRosterEntry(raw: unknown, index: number, warnings: string[]): 
     warnings.push(`第 ${index + 1} 项缺少 name，已丢弃`);
     return null;
   }
-  return {
+  const entry: AdvisorRosterEntry = {
     name,
     model: typeof rec.model === 'string' ? rec.model.trim() : '',
     tools: normalizeAdvisorTools(rec.tools),
@@ -107,6 +118,23 @@ function normalizeRosterEntry(raw: unknown, index: number, warnings: string[]): 
     reviewInterval: normalizeRosterInterval(rec.reviewInterval),
     instructions: typeof rec.instructions === 'string' ? rec.instructions.trim() : '',
   };
+  // info 作用域为可选字段：未声明时不写入，保持既有条目字段形状
+  const scope = parseAdvisorScopeDeclaration(rec.scope, rec.scopeKeys);
+  if (scope) {
+    entry.scope = scope.level;
+    entry.scopeKeys = scope.keys;
+  }
+  return entry;
+}
+
+/**
+ * 名册条目身份键：名称 + 作用域。
+ * 同名但作用域不同的条目并存，交给作用域优先级收敛；同作用域同名后者覆盖。
+ */
+export function advisorRosterEntryKey(entry: AdvisorRosterEntry): string {
+  const level = entry.scope && entry.scope !== 'global' ? entry.scope : 'global';
+  const keys = level === 'global' ? [] : (entry.scopeKeys ?? []);
+  return [entry.name.trim().toLowerCase(), level, ...keys].join('::');
 }
 
 /** 解析名册策略声明（缺失字段保持 null/空串） */
@@ -158,24 +186,48 @@ export function parseAdvisorRoster(text: string): AdvisorRoster {
   if (rec.advisors !== undefined && !Array.isArray(rec.advisors)) {
     warnings.push('advisors 必须为数组，已忽略');
   }
-  const byName = new Map<string, AdvisorRosterEntry>();
+  const byIdentity = new Map<string, AdvisorRosterEntry>();
   rawAdvisors.forEach((item, index) => {
     const entry = normalizeRosterEntry(item, index, warnings);
     if (entry) {
-      byName.set(entry.name.toLowerCase(), entry);
+      byIdentity.set(advisorRosterEntryKey(entry), entry);
     }
   });
-  return { instructions, advisors: [...byName.values()], warnings, policy: parseRosterPolicy(rec) };
+  return { instructions, advisors: [...byIdentity.values()], warnings, policy: parseRosterPolicy(rec) };
 }
 
-/** 按名称匹配审查员条目（大小写与空白归一；未命中返回 null） */
+/**
+ * 按名称匹配审查员条目（大小写与空白归一；未命中返回 null）。
+ * 传入作用域上下文时按作用域优先级收敛同名条目。
+ */
 export function matchAdvisorRosterEntry(
   roster: AdvisorRoster,
   name: string,
+  context?: AdvisorScopeContext,
 ): AdvisorRosterEntry | null {
   const normalized = (name ?? '').trim().toLowerCase();
   if (!normalized) {
     return null;
   }
+  if (context) {
+    return resolveScopedAdvisorEntry(roster.advisors, normalized, context);
+  }
   return roster.advisors.find((entry) => entry.name.toLowerCase() === normalized) ?? null;
+}
+
+/** 解析当前上下文生效的审查员条目（按作用域优先级；未命中返回 null） */
+export function resolveRosterAdvisorEntry(
+  roster: AdvisorRoster,
+  name: string,
+  context: AdvisorScopeContext,
+): AdvisorRosterEntry | null {
+  return resolveScopedAdvisorEntry(roster.advisors, name, context);
+}
+
+/** 解析当前上下文全部生效的审查员条目（过滤不适用项、同名按优先级收敛） */
+export function resolveRosterAdvisorEntries(
+  roster: AdvisorRoster,
+  context: AdvisorScopeContext,
+): AdvisorRosterEntry[] {
+  return resolveScopedAdvisorEntries(roster.advisors, context);
 }

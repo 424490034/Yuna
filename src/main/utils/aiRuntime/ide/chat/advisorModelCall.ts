@@ -52,6 +52,8 @@ export interface AdvisorReviewOptions {
   timeoutMs?: number;
   /** 线程 id，用于暂停门控与守卫键 */
   threadId?: string;
+  /** 作用域守卫键（threadId 缺省时用于隔离工作区/会话/任务，防跨工作区状态串扰） */
+  scopeKey?: string;
   /** 外部取消信号 */
   signal?: AbortSignal;
   /** 限流等待重试次数上限（默认 2） */

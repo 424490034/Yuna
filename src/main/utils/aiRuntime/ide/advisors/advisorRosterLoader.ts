@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { EMPTY_ROSTER_POLICY, parseAdvisorRoster, type AdvisorRoster } from './advisorRosterCore';
+import { EMPTY_ROSTER_POLICY, advisorRosterEntryKey, parseAdvisorRoster, type AdvisorRoster } from './advisorRosterCore';
 
 /** 名册文件名候选（yml 优先，yaml 兼容） */
 const ROSTER_FILE_NAMES = ['advisor.yml', 'advisor.yaml'];
@@ -26,15 +26,15 @@ async function readIfExists(filePath: string): Promise<string> {
   }
 }
 
-/** 合并名册：同名条目后者覆盖，全局指令拼接，告警累计 */
+/** 合并名册：同身份（名称 + 作用域）后者覆盖，全局指令拼接，告警累计 */
 export function mergeAdvisorRosters(base: AdvisorRoster, next: AdvisorRoster): AdvisorRoster {
-  const byName = new Map(base.advisors.map((entry) => [entry.name.toLowerCase(), entry]));
+  const byIdentity = new Map(base.advisors.map((entry) => [advisorRosterEntryKey(entry), entry]));
   for (const entry of next.advisors) {
-    byName.set(entry.name.toLowerCase(), entry);
+    byIdentity.set(advisorRosterEntryKey(entry), entry);
   }
   return {
     instructions: [base.instructions, next.instructions].filter((item) => item.trim().length > 0).join('\n\n'),
-    advisors: [...byName.values()],
+    advisors: [...byIdentity.values()],
     warnings: [...base.warnings, ...next.warnings],
     policy: {
       enabled: next.policy.enabled ?? base.policy.enabled,
