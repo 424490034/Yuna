@@ -69,6 +69,10 @@ export function applySubSessionLifecycle(
   }
   const childPolicy = input.childPolicy ?? 'cascade';
   const targetStatus = action === 'delete' ? 'deleted' : 'archived';
+  // info 目标已是删除终态时归档不生效，避免把删除结果复活
+  if (targetStatus === 'archived' && parent.status === 'deleted') {
+    return { tree, affectedThreadIds: [] };
+  }
   const records = new Map<string, SubSessionRecord>();
   for (const node of Object.values(tree.nodes)) {
     records.set(node.threadId, toRecord(node));

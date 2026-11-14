@@ -2,34 +2,33 @@
  * 会话包密封与导入
  *
  * 口径：
- * - 密封包为三段文本：版本头、base64url 载荷、sha256 校验；
- * - 导入按「空包 → 版本头 → 分段 → 校验格式 → 编码 → 体积 → 校验和 → 载荷」顺序校验；
+ * - 密封包为三段文本：版本头、base64url 载荷、sha256 校验，分段数必须精确；
+ * - 密封前先做必填字段与路径安全校验；
+ * - 导入按「空包 → 版本头 → 分段 → 格式 → 编码 → 体积 → 校验和 → 载荷」顺序校验；
  * - 引用附件不可用时只告警，不阻断导入。
  */
 
 import { createHash } from 'node:crypto';
 
 import {
+  SESSION_PACK_MAGIC,
+  SESSION_PACK_SCHEMA_VERSION,
+  SESSION_PACK_VERSION,
+} from './sessionPackConstants';
+import {
+  assertSessionPackPayload,
+  normalizeSessionPackAttachment,
+} from './sessionPackValidateCore';
+import {
   SessionPackError,
   type SessionPackAttachment,
-  type SessionPackAttachmentInput,
   type SessionPackOpenOptions,
   type SessionPackOpenResult,
   type SessionPackPayload,
   type SessionPackSealOptions,
   type SessionPackSealResult,
-  type SessionPackSession,
   type SessionPackWarning,
 } from './sessionPackTypes';
-
-/** 包格式标识 */
-export const SESSION_PACK_MAGIC = 'yuna-session-pack';
-
-/** 包格式版本 */
-export const SESSION_PACK_VERSION = 1;
-
-/** 载荷结构版本 */
-export const SESSION_PACK_SCHEMA_VERSION = 1;
 
 /** 默认载荷上限（8 MiB） */
 const DEFAULT_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
@@ -43,106 +42,8 @@ const CHECKSUM_RE = /^sha256:([0-9a-f]{64})$/;
 /** 载荷编码匹配 */
 const PAYLOAD_RE = /^[A-Za-z0-9_-]+$/;
 
-/** 判断是否普通对象 */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** 校验非空字符串 */
-function requireText(value: unknown, message: string): string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new SessionPackError('INVALID_PAYLOAD', message);
-  }
-  return value;
-}
-
-/** 校验会话摘要 */
-function assertSession(value: unknown): asserts value is SessionPackSession {
-  if (!isRecord(value)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：会话摘要');
-  }
-  requireText(value.threadId, '载荷结构缺失：会话 id');
-  if (typeof value.title !== 'string') {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：会话标题');
-  }
-  if (typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：会话创建时间');
-  }
-}
-
-/** 归一附件模式并校验必填字段 */
-export function normalizeSessionPackAttachment(
-  input: SessionPackAttachmentInput,
-): SessionPackAttachment {
-  const id = requireText(input.id, '附件缺少 id');
-  const name = requireText(input.name, '附件缺少名称');
-  const mode = input.mode ?? 'reference';
-  if (mode === 'reference') {
-    if (typeof input.ref !== 'string' || input.ref.trim().length === 0) {
-      throw new SessionPackError(
-        'ATTACHMENT_REFERENCE_MISSING',
-        `引用附件缺少引用地址：${name}（${id}）`,
-      );
-    }
-    return { ...input, id, name, mode };
-  }
-  if (typeof input.dataBase64 !== 'string' || input.dataBase64.length === 0) {
-    throw new SessionPackError(
-      'ATTACHMENT_DATA_MISSING',
-      `内联附件缺少内容：${name}（${id}）`,
-    );
-  }
-  const bytes = Buffer.from(input.dataBase64, 'base64');
-  if (input.sha256 && createHash('sha256').update(bytes).digest('hex') !== input.sha256) {
-    throw new SessionPackError(
-      'ATTACHMENT_DIGEST_MISMATCH',
-      `内联附件摘要不匹配：${name}（${id}）`,
-    );
-  }
-  return { ...input, id, name, mode };
-}
-
-/** 校验附件结构 */
-function assertAttachment(value: unknown): asserts value is SessionPackAttachment {
-  if (!isRecord(value)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：附件条目');
-  }
-  if (value.mode !== 'reference' && value.mode !== 'inline') {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：附件模式');
-  }
-  normalizeSessionPackAttachment(value as unknown as SessionPackAttachmentInput);
-}
-
-/** 校验载荷结构 */
-function assertPayload(value: unknown): asserts value is SessionPackPayload {
-  if (!isRecord(value)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失');
-  }
-  if (value.schema !== SESSION_PACK_MAGIC) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：schema 不符');
-  }
-  if (value.schemaVersion !== SESSION_PACK_SCHEMA_VERSION) {
-    throw new SessionPackError(
-      'INVALID_PAYLOAD',
-      `载荷版本不兼容：${String(value.schemaVersion)}（支持 ${SESSION_PACK_SCHEMA_VERSION}）`,
-    );
-  }
-  assertSession(value.session);
-  if (!Array.isArray(value.entries)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：会话条目');
-  }
-  for (const entry of value.entries) {
-    if (!isRecord(entry)) {
-      throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：会话条目');
-    }
-  }
-  if (!Array.isArray(value.attachments)) {
-    throw new SessionPackError('INVALID_PAYLOAD', '载荷结构缺失：附件列表');
-  }
-  for (const attachment of value.attachments) {
-    assertAttachment(attachment);
-  }
-}
+/** 规范分段总数 */
+const SEGMENT_COUNT = 3;
 
 /** 规范化文本：去 BOM、CRLF 转 LF、去首尾空白 */
 function normalizePackageText(text: string): string {
@@ -155,6 +56,8 @@ export function sealSessionPack(
   options: SessionPackSealOptions = {},
 ): SessionPackSealResult {
   const maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+  // info 密封前完成必填字段与路径安全校验
+  assertSessionPackPayload(payload);
   const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
   if (bytes.byteLength > maxPayloadBytes) {
     throw new SessionPackError(
@@ -182,8 +85,9 @@ export function openSessionPack(
   if (!header || header[1] !== SESSION_PACK_MAGIC) {
     throw new SessionPackError('MALFORMED_HEADER', '会话包版本头损坏');
   }
-  if (lines.length < 3) {
-    throw new SessionPackError('MALFORMED_PACKAGE', '会话包缺少载荷或校验段');
+  // info 分段数必须精确为三段，多余分段视为损坏
+  if (lines.length !== SEGMENT_COUNT) {
+    throw new SessionPackError('MALFORMED_PACKAGE', '会话包分段数量不符');
   }
   const version = Number(header[2]);
   if (version !== SESSION_PACK_VERSION) {
@@ -220,7 +124,7 @@ export function openSessionPack(
   } catch {
     throw new SessionPackError('INVALID_PAYLOAD', '载荷不是合法 JSON');
   }
-  assertPayload(parsed);
+  assertSessionPackPayload(parsed);
 
   const warnings: SessionPackWarning[] = [];
   if (options.isAttachmentAvailable) {
@@ -243,3 +147,13 @@ export function openSessionPack(
     warnings,
   };
 }
+
+export {
+  normalizeSessionPackAttachment,
+  SESSION_PACK_MAGIC,
+  SESSION_PACK_SCHEMA_VERSION,
+  SESSION_PACK_VERSION,
+};
+
+/** 重新导出附件类型，保持既有调用方类型可用 */
+export type { SessionPackAttachment };

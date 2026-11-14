@@ -3,8 +3,11 @@
  *
  * 口径：
  * - 会话包只承载可迁移的会话结构，附件默认以引用方式记录；
- * - 引用附件不写入包内，缺失时由导入方给出可读告警。
+ * - 引用附件不写入包内，缺失时由导入方给出可读告警；
+ * - 条目使用真实会话 entry 类型，路径字段统一按相对路径校验。
  */
+
+import type { SessionEntry } from './sessionEntriesCore';
 
 /** 包格式固定标识 */
 export type SessionPackSchema = 'yuna-session-pack';
@@ -62,8 +65,8 @@ export interface SessionPackPayload {
   schemaVersion: number;
   /** 会话摘要 */
   session: SessionPackSession;
-  /** 会话条目（保持原始结构） */
-  entries: ReadonlyArray<Record<string, unknown>>;
+  /** 会话条目（真实 entry 结构） */
+  entries: ReadonlyArray<SessionEntry>;
   /** 附件描述列表 */
   attachments: ReadonlyArray<SessionPackAttachment>;
 }
@@ -73,7 +76,7 @@ export interface CreateSessionPackInput {
   /** 会话摘要 */
   session: SessionPackSession;
   /** 会话条目 */
-  entries: ReadonlyArray<Record<string, unknown>>;
+  entries: ReadonlyArray<SessionEntry>;
   /** 附件描述 */
   attachments?: ReadonlyArray<SessionPackAttachmentInput>;
   /** 最大载荷字节数 */
@@ -143,7 +146,8 @@ export type SessionPackErrorCode =
   | 'INVALID_PAYLOAD'
   | 'ATTACHMENT_REFERENCE_MISSING'
   | 'ATTACHMENT_DATA_MISSING'
-  | 'ATTACHMENT_DIGEST_MISMATCH';
+  | 'ATTACHMENT_DIGEST_MISMATCH'
+  | 'UNSAFE_PATH';
 
 /** 会话包错误 */
 export class SessionPackError extends Error {
