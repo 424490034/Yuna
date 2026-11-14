@@ -6,6 +6,7 @@
  * - 业务处理位于会话包 RPC 核心，本文件只负责装配与导出。
  */
 
+import os from 'node:os';
 import path from 'node:path';
 
 import { app } from 'electron';
@@ -33,6 +34,9 @@ function createDefaultDeps(): SessionPackRpcDeps {
       sessionRoot: path.join(userData, 'yuna-sessions'),
     }),
     packsDirectory: path.join(userData, 'yuna-packs'),
+    sessionRoot: path.join(userData, 'yuna-sessions'),
+    foreignClaudeRoot: path.join(os.homedir(), '.claude'),
+    foreignCodexRoot: path.join(os.homedir(), '.codex'),
   };
 }
 

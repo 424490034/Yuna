@@ -1365,6 +1365,8 @@ export enum NodeIPCServerUrl {
   IdeGoalStateRpc = '/ide/goal-state/rpc',
   // info IDE 会话包 RPC（导出/导入 .ypack 文件 + 子会话树/生命周期）
   IdeSessionPackRpc = '/ide/session-pack/rpc',
+  // info IDE 分享上传 RPC（密封包默认本地，gist 需显式开启）
+  IdeShareUploadRpc = '/ide/share-upload/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
