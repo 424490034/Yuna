@@ -42,6 +42,18 @@ import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
 import type { ModelCapabilities } from './types';
+// info WebSocket 传输（opt-in）：连接池、首帧预取与「未产出才回退」语义
+import {
+  consumeResponsesWebSocketTurn,
+  isStaleResponsesFrame,
+  openResponsesWebSocketTurn,
+} from './responsesWebSocketChannelCore';
+import { getResponsesWebSocketPool } from './responsesWebSocketPoolCore';
+import {
+  buildResponsesWebSocketPoolOptions,
+  resolveResponsesWebSocketConfig,
+} from './responsesWebSocketSettingsCore';
+import { ResponsesWebSocketTransportError } from './responsesWebSocketTransportCore';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -70,6 +82,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   proxyNoProxy?: string[];
   // info 出站凭证脱敏开关（缺省关闭）
   credentialRedaction?: boolean;
+  // info 会话标识（WebSocket 连接池与链式续接的会话维度；缺省不启用连接复用）
+  sessionAffinityId?: string;
 }
 
 interface ResponsesUsage {
@@ -382,6 +396,36 @@ export function createOpenAIResponsesLanguageModel(
   // info 官方端点复用标志（思考泄漏投影门控：官方结构化 thinking 不泄漏不包投影）
   const chainLikeOfficialEndpointRef = { current: chainEnabled };
 
+  // info 应用链式续接（HTTP 与 WebSocket 同源）：历史只增时仅发增量 input + previous_response_id
+  const applyChainToPayload = (body: Record<string, unknown>): Record<string, unknown> => {
+    const rawInput = body.input;
+    if (!chainEnabled || !Array.isArray(rawInput)) {
+      return body;
+    }
+    chainInputCountRef.current = rawInput.length;
+    const chained = buildChainedResponsesInput(rawInput, activeChainState());
+    if (chained.previousResponseId) {
+      aiLogger.info(
+        `[ResponsesModel/${config.provider}] 链式续接: prev=${chained.previousResponseId}, 增量=${chained.input.length}/${rawInput.length}`,
+      );
+      return { ...body, input: chained.input, previous_response_id: chained.previousResponseId };
+    }
+    return { ...body, input: chained.input };
+  };
+
+  // info WebSocket 请求体：沿用同一推理力度降级记忆与链式续接，再转为 response.create 帧
+  const buildWebSocketPayload = (body: Record<string, unknown>): Record<string, unknown> => {
+    const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
+    const payload = applyChainToPayload(
+      remembered ? buildReasoningEffortRetryBody(body, remembered) : body,
+    );
+    const wire: Record<string, unknown> = { ...payload, type: 'response.create' };
+    delete wire.stream;
+    delete wire.stream_options;
+    delete wire.background;
+    return wire;
+  };
+
   // info 带推理力度降级 + 链式续接的请求执行：
   // info ① 上游 400 拒绝 reasoning_effort（值/参数/拼写变体）时按降级档重试一次并记忆；
   // info ② 链可续（历史只增）时仅发增量 input + previous_response_id，省重复上传；
@@ -410,18 +454,7 @@ export function createOpenAIResponsesLanguageModel(
     let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
     // info 链式续接（门控通过才执行）：input 为数组且链可续时截去已上报前缀
     const rawInput = payload.input;
-    if (chainEnabled && Array.isArray(rawInput)) {
-      chainInputCountRef.current = rawInput.length;
-      const chained = buildChainedResponsesInput(rawInput, activeChainState());
-      if (chained.previousResponseId) {
-        payload = { ...payload, input: chained.input, previous_response_id: chained.previousResponseId };
-        aiLogger.info(
-          `[ResponsesModel/${config.provider}] 链式续接: prev=${chained.previousResponseId}, 增量=${chained.input.length}/${rawInput.length}`,
-        );
-      } else {
-        payload = { ...payload, input: chained.input };
-      }
-    }
+    payload = applyChainToPayload(payload);
     let response = await post(payload);
 
     if (response.ok) {
@@ -495,6 +528,40 @@ export function createOpenAIResponsesLanguageModel(
     }
   };
 
+  // info 流断恢复：按响应 id 轮询非流结果（completed 才注入恢复事件；失败原样抛出）
+  const recoverPolledResponse = async (polledId: string): Promise<LanguageModelV3StreamPart[]> => {
+    const pollResponse = await fetchFn(`${cleanBaseUrl}/responses/${polledId}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        ...(config.headers ?? {}),
+      },
+    });
+    if (!pollResponse.ok) {
+      throw new Error(`轮询响应失败: status=${pollResponse.status}`);
+    }
+    const polledBody = (await pollResponse.json()) as PolledResponsesResult;
+    const parsed = parsePolledResponse(polledBody);
+    if (!parsed) {
+      throw new Error(`轮询结果不可恢复: status=${polledBody.status ?? '<unknown>'}`);
+    }
+    const parts: LanguageModelV3StreamPart[] = [];
+    if (parsed.text) {
+      parts.push({ type: 'text-start', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+      parts.push({
+        type: 'text-delta',
+        id: 'recovered',
+        delta: parsed.text,
+      } as unknown as LanguageModelV3StreamPart);
+      parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+    }
+    parts.push({
+      type: 'finish',
+      finishReason: { unified: 'stop', raw: parsed.finishReason },
+    } as unknown as LanguageModelV3StreamPart);
+    return parts;
+  };
+
   return {
     specificationVersion: 'v3',
     provider: config.provider,
@@ -561,6 +628,61 @@ export function createOpenAIResponsesLanguageModel(
         );
       }
 
+      // info WebSocket 传输（opt-in）：优先 wss；建连/首帧失败时回退同请求 HTTP+SSE
+      const wsConfig = resolveResponsesWebSocketConfig();
+      if (wsConfig.enabled) {
+        const attempt = await openResponsesWebSocketTurn({
+          url: responsesUrl,
+          modelId: config.modelId,
+          sessionId: config.sessionAffinityId,
+          headers: buildRequestHeaders(config, true),
+          payload: buildWebSocketPayload(body),
+          pool: getResponsesWebSocketPool(buildResponsesWebSocketPoolOptions(wsConfig)),
+          signal: options.abortSignal,
+        });
+        if (attempt.kind === 'unavailable' && attempt.aborted) {
+          throw new ResponsesWebSocketTransportError('aborted', 'first-event', '响应流已被取消');
+        }
+        if (attempt.kind === 'open') {
+          const wsStream = consumeResponsesWebSocketTurn({
+            turn: attempt.turn,
+            signal: options.abortSignal,
+            fallback: () =>
+              postResponsesWithEffortFallback(
+                body,
+                true,
+                options.abortSignal,
+                `ResponsesModel/${config.provider}`,
+              ),
+            buildHttpError: (fallbackResponse, errorBody) =>
+              buildModelHttpError('ResponsesModel', config, 'doStream', fallbackResponse, errorBody),
+            // info WS 内链失效同样登记 stale 计数，达上限后下次强制全量重放
+            onTerminalFrame: (frame) => {
+              if (frame.type === 'response.failed' && isStaleResponsesFrame(frame)) {
+                registerChainStaleFailure(activeChainState());
+              }
+            },
+          });
+          // info 与 SSE 路径同源：思考泄漏投影 + 响应 id 捕获 + 流断轮询恢复
+          const healedWsStream = chainLikeOfficialEndpointRef.current
+            ? wsStream
+            : projectLeakedThinking(wsStream);
+          const wsStreamWithChain = captureResponseIdForChain(
+            healedWsStream,
+            (id) => recordChainSuccess(id),
+            recoverPolledResponse,
+          );
+          return {
+            stream: asyncIterableToStream(wsStreamWithChain),
+            request: { body },
+            response: { headers: {} },
+          };
+        }
+        aiLogger.info(
+          `[ResponsesModel/${config.provider}] WebSocket 不可用（${attempt.reason}），回退 HTTP+SSE`,
+        );
+      }
+
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）+ 推理力度降级
       const response = await postResponsesWithEffortFallback(
         body,
@@ -593,38 +715,7 @@ export function createOpenAIResponsesLanguageModel(
         healedStream,
         (id) => recordChainSuccess(id),
         // info 流断恢复：按响应 id 轮询非流结果（completed 才注入恢复事件）
-        async (polledId) => {
-          const pollResponse = await fetchFn(`${cleanBaseUrl}/responses/${polledId}`, {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${config.apiKey}`,
-              ...(config.headers ?? {}),
-            },
-          });
-          if (!pollResponse.ok) {
-            throw new Error(`轮询响应失败: status=${pollResponse.status}`);
-          }
-          const body = (await pollResponse.json()) as PolledResponsesResult;
-          const parsed = parsePolledResponse(body);
-          if (!parsed) {
-            throw new Error(`轮询结果不可恢复: status=${body.status ?? '<unknown>'}`);
-          }
-          const parts: LanguageModelV3StreamPart[] = [];
-          if (parsed.text) {
-            parts.push({ type: 'text-start', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
-            parts.push({
-              type: 'text-delta',
-              id: 'recovered',
-              delta: parsed.text,
-            } as unknown as LanguageModelV3StreamPart);
-            parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
-          }
-          parts.push({
-            type: 'finish',
-            finishReason: { unified: 'stop', raw: parsed.finishReason },
-          } as unknown as LanguageModelV3StreamPart);
-          return parts;
-        },
+        recoverPolledResponse,
       );
 
       return {

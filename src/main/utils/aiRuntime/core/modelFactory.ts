@@ -19,6 +19,10 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+// info Anthropic message-threads（opt-in）：SDK 外接管线程状态与失效重建
+import { withAnthropicMessageThreads } from '../ide/chat/anthropicThreads/anthropicThreadFetchCore';
+import { createAnthropicThreadChainStore } from '../ide/chat/anthropicThreads/anthropicThreadStoreCore';
+import { resolveAnthropicMessageThreadsConfig } from '../ide/chat/anthropicThreads/anthropicThreadSettingsCore';
 // info openai-responses 端点规范化 + opencode Go 网关会话头（纯函数，便于单测）
 import {
   buildOpencodeSessionHeaders,
@@ -245,6 +249,14 @@ export function createLanguageModel(
             label: 'AnthropicSDK',
           },
         );
+      // info Anthropic message-threads（opt-in，缺省关闭）：在 fetch 边界改写线上请求，
+      // info 关闭或无会话键时返回原 fetch（请求体零改变）
+      const anthropicFetch = withAnthropicMessageThreads({
+        baseFetch: anthropicSdkFetch as unknown as typeof fetch,
+        threadKey: config.sessionAffinityId,
+        store: createAnthropicThreadChainStore(),
+        config: resolveAnthropicMessageThreadsConfig(),
+      });
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
@@ -256,7 +268,7 @@ export function createLanguageModel(
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: anthropicSdkFetch as unknown as typeof fetch,
+        fetch: anthropicFetch,
       });
       // info 官方端点后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
       void prewarmConnectionInBackground({
@@ -358,6 +370,8 @@ export function createLanguageModel(
         traceContext,
         proxyUrl: config.proxyUrl,
         proxyNoProxy: config.proxyNoProxy,
+        // info WebSocket 连接池按会话维度隔离；缺省不启用连接复用
+        sessionAffinityId: config.sessionAffinityId,
       });
     }
 

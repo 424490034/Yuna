@@ -48,6 +48,36 @@ function normalizeIdleMaintenance(value: unknown): unknown {
   return isPlainRecord(value) ? resolveIdleMaintenanceConfig(value) : value;
 }
 
+// info Responses WebSocket 设置归一（缺省关闭；超时与重连次数钳制到保守区间）
+function normalizeResponsesWebSocket(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  return {
+    enabled: value.enabled === true,
+    idleTimeoutMs:
+      typeof value.idleTimeoutMs === 'number' && Number.isFinite(value.idleTimeoutMs)
+        ? Math.min(300000, Math.max(5000, Math.floor(value.idleTimeoutMs)))
+        : 30000,
+    fallbackEnabled: value.fallbackEnabled !== false,
+    maxReconnect:
+      typeof value.maxReconnect === 'number' && Number.isFinite(value.maxReconnect)
+        ? Math.min(5, Math.max(0, Math.floor(value.maxReconnect)))
+        : 2,
+  };
+}
+
+// info Anthropic message-threads 设置归一（缺省关闭；失效重建缺省开启）
+function normalizeAnthropicMessageThreads(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  return {
+    enabled: value.enabled === true,
+    rebuildOnInvalid: value.rebuildOnInvalid !== false,
+  };
+}
+
 // info 单条流规则形状判定（名称非空且模式为字符串或数组）
 function isStreamRuleRecord(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value) || typeof value.name !== 'string' || !value.name.trim()) {
@@ -164,6 +194,22 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, ttlHours: 168 },
     description: 'blob 外置开关与引用保留窗口',
+  },
+  // info Responses WebSocket 传输（缺省关闭；关闭时保持 HTTP+SSE 既有链路）
+  {
+    id: 'agent.responsesWebSocket',
+    type: 'record',
+    default: { enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 },
+    description: 'Responses WebSocket 传输（开关/空闲超时/失败回退/最大重连）',
+    normalize: normalizeResponsesWebSocket,
+  },
+  // info Anthropic message-threads（缺省关闭；关闭时请求体零改变）
+  {
+    id: 'agent.anthropicMessageThreads',
+    type: 'record',
+    default: { enabled: false, rebuildOnInvalid: true },
+    description: 'Anthropic message-threads（开关/失效重建）',
+    normalize: normalizeAnthropicMessageThreads,
   },
   // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
   {
