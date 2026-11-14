@@ -112,6 +112,10 @@ export const createFakeCore = () => {
   const addTasks = jest.fn(async (_input: AddTaskInput) => [
     '0123456789abcdef',
   ]);
+  const getTask = jest.fn(async (_gid: string) => task);
+  const setTaskFiles = jest.fn(
+    async (_gid: string, _indexes: number[]) => undefined,
+  );
   const cancelTask = jest.fn(async (_gid: string) => undefined);
   const pauseTask = jest.fn(async (_gid: string) => undefined);
   const resumeTask = jest.fn(async (_gid: string) => undefined);
@@ -135,6 +139,8 @@ export const createFakeCore = () => {
   const core: DownloadCore = {
     listTasks,
     addTasks,
+    getTask,
+    setTaskFiles,
     cancelTask,
     pauseTask,
     resumeTask,
@@ -149,6 +155,8 @@ export const createFakeCore = () => {
     core,
     listTasks,
     addTasks,
+    getTask,
+    setTaskFiles,
     cancelTask,
     pauseTask,
     resumeTask,

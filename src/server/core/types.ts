@@ -68,6 +68,18 @@ export interface TaskDto {
   connections: number;
   /** 是否为 BT 任务 */
   isBt: boolean;
+  /** BT 信息哈希 */
+  infoHash?: string;
+  /** BT 种子名称 */
+  bittorrentName?: string;
+  /** BT 种子数 */
+  numSeeders?: number;
+  /** 当前任务是否为做种者 */
+  seeder?: boolean;
+  /** 已校验长度（字节） */
+  verifiedLength?: number;
+  /** 是否正在等待完整性校验 */
+  verifyIntegrityPending?: boolean;
   /** 错误码 */
   errorCode: string;
   /** 错误信息 */
@@ -106,6 +118,10 @@ export interface EngineInfo {
 export interface DownloadCore {
   /** 查询任务列表 */
   listTasks(query: TaskQuery): Promise<TaskDto[]>;
+  /** 查询单个任务详情 */
+  getTask(gid: string): Promise<TaskDto>;
+  /** 设置 BT 任务选中的文件 */
+  setTaskFiles(gid: string, indexes: number[]): Promise<void>;
   /** 添加任务并返回 GID 列表 */
   addTasks(input: AddTaskInput): Promise<string[]>;
   /** 取消任务 */

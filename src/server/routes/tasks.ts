@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { HttpError } from '../core/errors';
+import { normalizeFileIndexes } from '../core/fileSelection';
 import { normalizeTaskQuery, type TaskQueryInput } from '../core/taskQuery';
 import { asyncHandler } from '../middleware/asyncHandler';
 import type { RouteDeps } from './deps';
 import {
   readBodyObject,
   readGid,
+  readNumberArray,
   readOptions,
   readOptionalString,
   readStringArray,
@@ -28,6 +30,15 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
       );
       const tasks = await deps.core.listTasks(query);
       res.status(200).json({ tasks, query });
+    }),
+  );
+
+  router.get(
+    '/tasks/:gid',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      const task = await deps.core.getTask(gid);
+      res.status(200).json({ task });
     }),
   );
 
@@ -70,6 +81,19 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     asyncHandler(async (_req, res) => {
       await deps.core.clearStopped();
       res.status(200).json({ cleared: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/:gid/select-files',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      const body = readBodyObject(req.body);
+      const selected = normalizeFileIndexes(
+        readNumberArray(body.indexes, 'indexes'),
+      );
+      await deps.core.setTaskFiles(gid, selected);
+      res.status(200).json({ gid, selected });
     }),
   );
 

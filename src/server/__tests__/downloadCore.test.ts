@@ -22,6 +22,24 @@ const rawTask: Aria2TaskRaw = {
   files: [{ index: '1', path: '/downloads/a.zip', selected: 'true' }],
 };
 
+/** BT 原始任务 */
+const btTask: Aria2TaskRaw = {
+  gid: '1111111111111111',
+  status: 'active',
+  totalLength: '2000',
+  completedLength: '500',
+  downloadSpeed: '128',
+  connections: '12',
+  dir: '/downloads',
+  infoHash: 'abcdef1234567890abcdef1234567890abcdef12',
+  bittorrent: { info: { name: 'ubuntu.iso' } },
+  numSeeders: '7',
+  seeder: 'true',
+  verifiedLength: '256',
+  verifyIntegrityPending: 'false',
+  files: [{ index: '1', path: '/downloads/ubuntu.iso', selected: 'true' }],
+};
+
 /** RPC 调用记录 */
 interface RpcCall {
   /** 方法名 */
@@ -71,6 +89,24 @@ const createRpcServer = async () => {
       }
       if (payload.method === 'aria2.addUri') {
         respond({ result: 'fedcba9876543210' });
+        return;
+      }
+      if (payload.method === 'aria2.tellStatus') {
+        const gid = payload.params[1];
+        if (gid === '0000000000000000') {
+          respond({ error: { code: 1, message: 'GID is not found' } });
+          return;
+        }
+        respond({ result: btTask });
+        return;
+      }
+      if (payload.method === 'aria2.changeOption') {
+        const gid = payload.params[1];
+        if (gid === '0000000000000000') {
+          respond({ error: { code: 1, message: 'GID is not found' } });
+          return;
+        }
+        respond({ result: 'OK' });
         return;
       }
       if (
@@ -244,5 +280,58 @@ describe('aria2 download core', () => {
     const info = await core.engineInfo();
     expect(info.reachable).toBe(true);
     expect(info.version).toBe('1.37.0');
+  });
+
+  it('查询任务详情并映射 BT 字段', async () => {
+    const detail = await core.getTask('1111111111111111');
+    expect(detail.name).toBe('ubuntu.iso');
+    expect(detail.isBt).toBe(true);
+    expect(detail.infoHash).toBe(
+      'abcdef1234567890abcdef1234567890abcdef12',
+    );
+    expect(detail.bittorrentName).toBe('ubuntu.iso');
+    expect(detail.numSeeders).toBe(7);
+    expect(detail.seeder).toBe(true);
+    expect(detail.verifiedLength).toBe(256);
+    expect(detail.verifyIntegrityPending).toBe(false);
+    const call = calls.find((item) => item.method === 'aria2.tellStatus');
+    expect(call?.params[0]).toBe('token:secret');
+    expect(call?.params[1]).toBe('1111111111111111');
+  });
+
+  it('查询不存在的任务详情返回 404', async () => {
+    await expect(core.getTask('0000000000000000')).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'TASK_NOT_FOUND',
+    });
+  });
+
+  it('设置任务文件时去重并传入 select-file', async () => {
+    await core.setTaskFiles('0123456789abcdef', [3, 1, 3]);
+    const call = calls.find((item) => item.method === 'aria2.changeOption');
+    expect(call?.params[0]).toBe('token:secret');
+    expect(call?.params[1]).toBe('0123456789abcdef');
+    expect(call?.params[2]).toEqual({ 'select-file': '3,1' });
+  });
+
+  it('设置任务文件时拒绝非法索引', async () => {
+    await expect(
+      core.setTaskFiles('0123456789abcdef', []),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      core.setTaskFiles('0123456789abcdef', [0]),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      core.setTaskFiles('0123456789abcdef', [1.5]),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('为不存在的任务设置文件返回 404', async () => {
+    await expect(
+      core.setTaskFiles('0000000000000000', [1]),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'TASK_NOT_FOUND',
+    });
   });
 });

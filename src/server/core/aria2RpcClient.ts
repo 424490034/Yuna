@@ -182,6 +182,32 @@ export class Aria2RpcClient {
   }
 
   /**
+   * 获取单个任务详情
+   * @param gid 任务 ID
+   * @param keys 字段过滤
+   * @returns 原始任务
+   */
+  tellStatus(gid: string, keys?: string[]): Promise<Aria2TaskRaw> {
+    return this.call<Aria2TaskRaw>(
+      'aria2.tellStatus',
+      keys ? [gid, keys] : [gid],
+    );
+  }
+
+  /**
+   * 修改任务选项
+   * @param gid 任务 ID
+   * @param options aria2 选项
+   * @returns 操作结果
+   */
+  changeOption(
+    gid: string,
+    options: Record<string, string>,
+  ): Promise<string> {
+    return this.call<string>('aria2.changeOption', [gid, options]);
+  }
+
+  /**
    * 获取等待任务
    * @param offset 偏移量
    * @param num 数量

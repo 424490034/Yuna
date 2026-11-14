@@ -54,6 +54,27 @@ export const readStringArray = (value: unknown, field: string): string[] => {
 };
 
 /**
+ * 读取数字数组字段
+ * @param value 原始值
+ * @param field 字段名
+ * @returns 数字数组
+ */
+export const readNumberArray = (value: unknown, field: string): number[] => {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new HttpError(400, 'INVALID_BODY', `${field} 必须为数组`);
+  }
+  return value.map((item) => {
+    if (typeof item !== 'number' || !Number.isFinite(item)) {
+      throw new HttpError(400, 'INVALID_BODY', `${field} 的元素必须为数字`);
+    }
+    return item;
+  });
+};
+
+/**
  * 读取附加选项对象
  * @param value 原始值
  * @returns 选项对象

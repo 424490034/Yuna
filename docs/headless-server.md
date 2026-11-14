@@ -1,6 +1,6 @@
-# Headless Server / Docker / NAS / Web UI（Phase 2-A）
+# Headless Server / Docker / NAS / Web UI（Phase 2-B）
 
-本阶段目标是在不依赖 Electron 主进程的前提下，提供最小可运行的下载服务骨架：Express HTTP、健康检查、任务列表/添加/取消、下载目录策略、配置读取，以及无构建依赖的 Web UI。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
+本阶段目标是在不依赖 Electron 主进程的前提下，提供可运行的下载服务骨架：Express HTTP、健康检查、任务列表/详情/添加/取消、下载目录策略、配置读取，以及无构建依赖的 Web UI。Phase 2-B 补齐任务详情与 BT 文件选择能力。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
 
 ## 1. 现有 Electron 耦合点
 
@@ -33,6 +33,7 @@ src/server/
 │   ├── optionPolicy.ts          # aria2 选项安全过滤
 │   ├── taskMapper.ts            # aria2 原始任务 -> 稳定 DTO
 │   ├── taskQuery.ts             # 分页与状态校验
+│   ├── fileSelection.ts         # BT 文件序号校验与去重
 │   └── uriPolicy.ts             # 协议白名单与地址校验
 ├── middleware/                  # 鉴权、安全头、错误处理、异步包装
 ├── routes/                      # health / config / tasks
@@ -49,10 +50,12 @@ src/server/
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
 | GET | `/api/tasks?status=all&offset=0&limit=100` | 任务列表，status 支持 `all/active/waiting/stopped` |
+| GET | `/api/tasks/:gid` | 单个任务详情，含 BT 字段 |
 | POST | `/api/tasks` | 添加任务，body：`{ uris, dir?, out?, options? }` |
 | POST | `/api/tasks/pause-all` | 暂停全部活动与等待任务 |
 | POST | `/api/tasks/resume-all` | 恢复全部已暂停任务 |
 | POST | `/api/tasks/clear-stopped` | 清理全部已停止任务记录 |
+| POST | `/api/tasks/:gid/select-files` | 选择 BT 任务要下载的文件，body：`{ indexes: number[] }` |
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
 | POST | `/api/tasks/:gid/pause` | 暂停活动或等待任务 |
 | POST | `/api/tasks/:gid/resume` | 恢复已暂停任务 |
@@ -85,6 +88,33 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"uris":["https://example.com/file.zip"]}' \
   http://127.0.0.1:17800/api/tasks
+```
+
+### BT 任务详情与文件选择
+
+`GET /api/tasks/:gid` 返回 `{ task }`，其中 BT 任务会额外携带以下可选字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `infoHash` | `string` | BT 信息哈希 |
+| `bittorrentName` | `string` | 种子名称，对应 aria2 `bittorrent.info.name` |
+| `numSeeders` | `number` | 种子数 |
+| `seeder` | `boolean` | 当前任务是否为做种者 |
+| `verifiedLength` | `number` | 已校验长度（字节） |
+| `verifyIntegrityPending` | `boolean` | 是否正在等待完整性校验 |
+
+`POST /api/tasks/:gid/select-files` 用于 BT/Magnet 任务选择要下载的文件。`indexes` 为 aria2 文件序号（从 1 开始），服务端会校验为正整数、去重后通过 `aria2.changeOption` 的 `select-file` 下发，单次最多 10000 项；空数组、0、负数、非整数均返回 400，任务不存在返回 404。
+
+```bash
+# 查询任务详情
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  "http://127.0.0.1:17800/api/tasks/0123456789abcdef"
+
+# 仅下载第 1、3 个文件
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"indexes":[1,3]}' \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/select-files
 ```
 
 ## 4. 环境变量
@@ -155,7 +185,7 @@ docker compose up --build
 ## 8. 已知阻塞与下一阶段
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
-2. **BT/Magnet 元数据链路未迁移**：现有实现包含磁力元数据预取、BT 输出冲突预留、历史库与插件钩子；本轮只保证 aria2 原生 addUri 可用。
+2. **BT/Magnet 全链路未完全迁移**：Phase 2-B 已支持任务详情中的 BT 字段与 `select-file` 文件选择；磁力元数据预取、BT 输出冲突预留、历史库与插件钩子仍待后续阶段迁移。
 3. **下载完成通知、SQLite 历史、Tracker 同步、代理与 NAT 诊断**仍绑定桌面端，未纳入 Headless。
 4. **多用户/权限模型**未实现：当前为单令牌、单租户。
 5. **TLS**未内置：建议通过反向代理提供 HTTPS，或在后续阶段增加证书配置。

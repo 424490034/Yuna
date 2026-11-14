@@ -47,6 +47,14 @@ export interface Aria2TaskRaw {
   };
   /** 信息哈希 */
   infoHash?: string;
+  /** BT 种子数 */
+  numSeeders?: string;
+  /** 是否为做种者 */
+  seeder?: string;
+  /** 已校验长度 */
+  verifiedLength?: string;
+  /** 是否等待完整性校验 */
+  verifyIntegrityPending?: string;
   /** 错误码 */
   errorCode?: string;
   /** 错误信息 */
@@ -161,6 +169,57 @@ const resolveProgress = (
 };
 
 /**
+ * 映射 BT 可选字段，仅在原始数据存在时输出
+ * @param task aria2 原始任务
+ * @returns BT 可选字段
+ */
+const mapBtFields = (
+  task: Aria2TaskRaw,
+): Pick<
+  TaskDto,
+  | 'infoHash'
+  | 'bittorrentName'
+  | 'numSeeders'
+  | 'seeder'
+  | 'verifiedLength'
+  | 'verifyIntegrityPending'
+> => {
+  const fields: Pick<
+    TaskDto,
+    | 'infoHash'
+    | 'bittorrentName'
+    | 'numSeeders'
+    | 'seeder'
+    | 'verifiedLength'
+    | 'verifyIntegrityPending'
+  > = {};
+
+  if (task.infoHash) {
+    fields.infoHash = task.infoHash;
+  }
+
+  const btName = task.bittorrent?.info?.name;
+  if (btName) {
+    fields.bittorrentName = btName;
+  }
+
+  if (task.numSeeders !== undefined) {
+    fields.numSeeders = toNumber(task.numSeeders);
+  }
+  if (task.seeder !== undefined) {
+    fields.seeder = task.seeder === 'true';
+  }
+  if (task.verifiedLength !== undefined) {
+    fields.verifiedLength = toNumber(task.verifiedLength);
+  }
+  if (task.verifyIntegrityPending !== undefined) {
+    fields.verifyIntegrityPending = task.verifyIntegrityPending === 'true';
+  }
+
+  return fields;
+};
+
+/**
  * 将 aria2 原始任务映射为稳定 DTO
  * @param task 原始任务
  * @returns 任务 DTO
@@ -180,6 +239,7 @@ export const mapAria2Task = (task: Aria2TaskRaw): TaskDto => {
     progress: resolveProgress(completedLength, totalLength),
     connections: toNumber(task.connections),
     isBt: Boolean(task.bittorrent) || Boolean(task.infoHash),
+    ...mapBtFields(task),
     errorCode: task.errorCode || '',
     errorMessage: task.errorMessage || '',
     files: Array.isArray(task.files) ? task.files.map(mapFile) : [],

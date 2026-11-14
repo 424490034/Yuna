@@ -1,6 +1,7 @@
 import { HttpError } from './errors';
 import { Aria2RpcClient, Aria2RpcError } from './aria2RpcClient';
 import { ensureDirectory } from './directoryPolicy';
+import { normalizeFileIndexes } from './fileSelection';
 import { sanitizeOptions } from './optionPolicy';
 import { mapAria2Task } from './taskMapper';
 import { normalizeUris } from './uriPolicy';
@@ -137,6 +138,42 @@ export class Aria2DownloadCore implements DownloadCore {
       return Array.from(deduped.values());
     } catch (error) {
       throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
+    }
+  }
+
+  /**
+   * 查询单个任务详情
+   * @param gid 任务 ID
+   * @returns 任务 DTO
+   */
+  async getTask(gid: string): Promise<TaskDto> {
+    try {
+      const raw = await this.rpc.tellStatus(gid);
+      return mapAria2Task(raw);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_TASK_STATUS_FAILED', '查询任务详情失败');
+    }
+  }
+
+  /**
+   * 设置 BT 任务选中的文件
+   * @param gid 任务 ID
+   * @param indexes 文件序号列表（1-based）
+   */
+  async setTaskFiles(gid: string, indexes: number[]): Promise<void> {
+    const normalized = normalizeFileIndexes(indexes);
+    try {
+      await this.rpc.changeOption(gid, {
+        'select-file': normalized.join(','),
+      });
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_SELECT_FILES_FAILED', '设置任务文件失败');
     }
   }
 

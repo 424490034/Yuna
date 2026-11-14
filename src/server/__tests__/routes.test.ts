@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import type http from 'node:http';
+import { HttpError } from '../core/errors';
 import type { ServerConfig, TaskDto } from '../core/types';
 import {
   authHeaders,
@@ -144,6 +145,97 @@ describe('headless server routes', () => {
     expect(response.status).toBe(200);
     expect(response.body?.cancelled).toBe(true);
     expect(fake.cancelTask).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('返回单个任务详情', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/tasks/0123456789abcdef', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(200);
+    const detail = response.body?.task as TaskDto;
+    expect(detail.gid).toBe('0123456789abcdef');
+    expect(detail.name).toBe('file.zip');
+    expect(fake.getTask).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('任务详情存在时将 404 错误映射到响应', async () => {
+    const fake = await start();
+    fake.getTask.mockRejectedValueOnce(
+      new HttpError(404, 'TASK_NOT_FOUND', '任务不存在'),
+    );
+    const response = await request(port, '/api/tasks/0123456789abcdef', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(404);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('TASK_NOT_FOUND');
+  });
+
+  it('查询详情时拒绝非法 GID', async () => {
+    await start();
+    const response = await request(port, '/api/tasks/not-a-gid', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(400);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_GID');
+  });
+
+  it('为任务选择文件并去重后透传', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/select-files',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { indexes: [3, 1, 3] },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(response.body?.gid).toBe('0123456789abcdef');
+    expect(response.body?.selected).toEqual([3, 1]);
+    expect(fake.setTaskFiles).toHaveBeenCalledWith('0123456789abcdef', [3, 1]);
+  });
+
+  it('选择文件时拒绝非法索引', async () => {
+    await start();
+    const cases: unknown[] = [[], [0], [-1], [1.5], ['1'], null];
+    for (const indexes of cases) {
+      const response = await request(
+        port,
+        '/api/tasks/0123456789abcdef/select-files',
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: { indexes },
+        },
+      );
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it('选择文件时将 404 错误映射到响应', async () => {
+    const fake = await start();
+    fake.setTaskFiles.mockRejectedValueOnce(
+      new HttpError(404, 'TASK_NOT_FOUND', '任务不存在'),
+    );
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/select-files',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { indexes: [1] },
+      },
+    );
+    expect(response.status).toBe(404);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('TASK_NOT_FOUND');
   });
 
   it('暂停、恢复和删除任务', async () => {
