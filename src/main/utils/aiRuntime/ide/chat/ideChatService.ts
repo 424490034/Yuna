@@ -575,11 +575,16 @@ import { beginCheckpoint, getActiveCheckpoint } from './checkpointStateStore';
 import {
   buildAnthropicCompactionRequest,
   executeAnthropicCompaction,
+  type CompactionFailureKind,
 } from './nativeCompaction/anthropicCompactionClientCore';
 import { arbitrateCompactionLine } from './nativeCompaction/nativeCompactionArbitration';
 import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapability';
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
 import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
+import {
+  validateRemoteCompactionRequest,
+  validateRemoteCompactionResponse,
+} from './nativeCompaction/remoteCompactionContractCore';
 import { buildCompactionReplayMessage } from './compactionReplayCore';
 import { CompactionAbortError, isCompactionAbort } from './compactionAbortCore';
 import { nextSpawnDepth } from './spawnDepthCore';
@@ -2928,27 +2933,40 @@ function finalizeNativeCompactionResult(
     signature?: string;
     usage?: { inputTokens?: number; outputTokens?: number };
     failure?: string;
+    status?: number;
   },
   cacheKey: string,
 ): NativeCompactionOutcome {
   const decision = arbitrateCompactionLine({
     nativeSupported: true,
-    nativeResult: result as unknown as Parameters<
-      typeof arbitrateCompactionLine
-    >[0]['nativeResult'],
+    nativeResult: {
+      ok: result.ok,
+      ...(result.failure ? { failure: result.failure as CompactionFailureKind } : {}),
+      ...(typeof result.status === 'number' ? { status: result.status } : {}),
+    },
   });
   aiLogger.info(
-    `[ide-agent] 压缩线路: line=${decision.line} fallback=${decision.fallback}${decision.reason ? ` reason=${decision.reason}` : ''}`,
+    `[ide-agent] 压缩线路: line=${decision.line} fallback=${decision.fallback} retryable=${decision.retryable}${decision.reason ? ` reason=${decision.reason}` : ''}`,
   );
-  // info 原生线路必须带可回放签名/加密块；缺失则按失败回退本地摘要，避免产生不可回放的压缩
-  if (!(decision.line === 'native' && result.ok && result.summary && result.signature)) {
+  // info 响应信封契约校验：成功响应必须带摘要与可回放签名
+  const contract = result.ok
+    ? validateRemoteCompactionResponse({
+        envelope: {
+          ok: result.ok,
+          ...(result.summary ? { summary: result.summary } : {}),
+          ...(result.signature ? { signature: result.signature } : {}),
+        },
+        requireSignature: true,
+      })
+    : undefined;
+  if (!(decision.line === 'native' && contract?.ok)) {
     return {
       ok: false,
-      reason:
-        decision.line === 'native' && result.ok && result.summary
-          ? 'missing-signature'
-          : (decision.reason ?? result.failure ?? 'native-failed'),
+      reason: contract?.reason ?? decision.reason ?? result.failure ?? 'native-failed',
     };
+  }
+  if (!result.summary || !result.signature) {
+    return { ok: false, reason: 'contract-missing' };
   }
   const payload = {
     summary: result.summary,
@@ -3128,6 +3146,15 @@ async function tryNativeCompaction(input: {
   const proxyFetch = input.config.proxyUrl
     ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
     : undefined;
+  // info 发送前契约守卫：线路/模型/待压缩项必须齐备，缺失直接回退本地摘要
+  const requestLine = support.line === 'responses' ? 'responses' : 'anthropic-messages';
+  const requestContract = validateRemoteCompactionRequest({
+    envelope: { line: requestLine, model: input.config.modelId, itemCount: prefix.history.length },
+    line: requestLine,
+  });
+  if (!requestContract.ok) {
+    return { ok: false, reason: requestContract.reason ?? 'contract-missing' };
+  }
   if (support.line === 'responses') {
     const responsesInput = prefix.history.map((item) => ({
       role: item.role === 'assistant' ? 'assistant' : 'user',
