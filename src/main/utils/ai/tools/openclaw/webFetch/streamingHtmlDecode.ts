@@ -44,7 +44,7 @@ export async function readNext(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   deadlineAt: number,
   now: () => number,
-): Promise<ReadableStreamReadResult<Uint8Array> | 'timeout'> {
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>> | 'timeout'> {
   // 剩余可用时间
   const remaining = deadlineAt - now();
   if (remaining <= 0) {
