@@ -4265,6 +4265,8 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.subagentCompletionProbeDesc': 'Periodically asks a running subtask to self-estimate completion (0–100%) and shows progress in the subtask panel; costs a few extra probe calls.',
   'agentSettings.subagentPerCallModelTitle': 'Per-call subagent model',
   'agentSettings.subagentPerCallModelDesc': 'When enabled, TaskCreate advertises a model field so a single subagent task can pin a configured model. Omitted, empty, or whitespace-only values keep the agent normal routing; unknown or unavailable models are rejected before dispatch.',
+  'agentSettings.subagentExcludeAgentsMdTitle': 'Exclude AGENTS.md from subagents',
+  'agentSettings.subagentExcludeAgentsMdDesc': 'Enabled by default: subagents no longer inherit AGENTS.md at any level, so the project-wide instructions do not constrain subtasks by default; RULES files and alwaysApply rules still apply. Disable to restore full inheritance.',
   'agentSettings.workpoolConcurrencyLabel': 'Work pool concurrency',
   'agentSettings.workpoolConcurrencyDesc': 'Number of keep-alive sub-agent workers in a work pool (excess independent items queue); default 4.',
   'agentSettings.providerConcurrencyLabel': 'Provider concurrency',

@@ -247,6 +247,7 @@ export function useSettingsPersistence(
 				hideSecrets: agentCustomization.hideSecrets,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				subagentPerCallModel: agentCustomization.subagentPerCallModel,
+				subagentExcludeAgentsMd: agentCustomization.subagentExcludeAgentsMd,
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,

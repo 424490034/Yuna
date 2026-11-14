@@ -656,6 +656,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
+				{/* info 子代理排除 AGENTS.md：默认排除，RULES/alwaysApply 规则照常继承 */}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentExcludeAgentsMdTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentExcludeAgentsMdDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.subagentExcludeAgentsMd !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.subagentExcludeAgentsMd !== false}
+						onClick={() =>
+							patch({
+								subagentExcludeAgentsMd: v.subagentExcludeAgentsMd === false,
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 			</div>
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
