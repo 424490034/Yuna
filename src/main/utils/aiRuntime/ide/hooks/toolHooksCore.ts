@@ -11,6 +11,7 @@ import { runHooks, type HookDefinition } from '../../core/hookContractCore';
 import { selectHooksForTool, type HookConfigEntry, type HooksConfig } from './hooksConfigCore';
 import type { HookExecutor } from './hooksRunCore';
 import { buildHookDefinitions } from './hooksService';
+import { discardHookContext } from './hookContextCore';
 
 /** 工具执行函数签名 */
 export type ToolExecute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -159,6 +160,7 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (pre.errors.length > 0) {
           params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
         }
+        discardHookContext(params.log, 'pre-tool', pre.additionalContext, { toolName });
         if (!pre.allowed) {
           throw new Error(
             `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
@@ -174,6 +176,7 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (post.errors.length > 0) {
           params.log?.('post-tool hook errors', { toolName, errors: post.errors });
         }
+        discardHookContext(params.log, 'post-tool', post.additionalContext, { toolName });
         // info 后置钩子显式替换结果时以替换内容为准，否则保留工具原始结果
         const finalResult = post.content === undefined ? outcome : post.content;
         return appendHookNotes(finalResult, post.notes);
@@ -211,6 +214,9 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
       if (result.errors.length > 0) {
         params.log?.('session-end hook errors', { errors: result.errors });
       }
+      discardHookContext(params.log, 'session-end', result.additionalContext, {
+        sessionId: params.sessionId,
+      });
       const notes = result.results
         .map((entry) => entry.result?.note)
         .filter((note): note is string => typeof note === 'string' && note.length > 0);

@@ -8,16 +8,13 @@
  * - 消费者按四态选择「使用能力 / 跳过 / 触发探测 / 保守回退」。
  */
 
-/** 能力可用性四态 */
-export const CAPABILITY_AVAILABILITY_STATES = [
-  'available',
-  'unavailable',
-  'unprobed',
-  'probe_failed',
-] as const;
+import {
+  CAPABILITY_AVAILABILITY_STATES,
+  type CapabilityAvailabilityState,
+} from '../../../../shared/ide/capabilitySources';
 
-/** 能力可用性状态 */
-export type CapabilityAvailabilityState = (typeof CAPABILITY_AVAILABILITY_STATES)[number];
+export { CAPABILITY_AVAILABILITY_STATES };
+export type { CapabilityAvailabilityState };
 
 /** 能力探测结果 */
 export interface CapabilityProbeResult {

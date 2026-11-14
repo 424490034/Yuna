@@ -155,4 +155,33 @@ describe('createToolHookRuntime', () => {
     expect(calls).toEqual(['end']);
     expect(result.notes).toEqual(['bye']);
   });
+
+  it('附加上下文不注入工具结果，记录丢弃原因', async () => {
+    const logs: Array<{ message: string; data?: Record<string, unknown> }> = [];
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { kind: string };
+      return payload.kind === 'pre-tool'
+        ? outcome({ stdout: '{"additionalContext":"额外规则"}' })
+        : outcome({ stdout: '{"additionalContext":"额外规则","note":"post ok"}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([
+        { kind: 'pre-tool', command: 'pre', matcher: 'write_file' },
+        { kind: 'post-tool', command: 'post', matcher: 'write_file' },
+      ]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+      log: (message, data) => logs.push({ message, data }),
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toBe('written\n\n[hook] post ok');
+    const discarded = logs.filter((item) => item.message === 'hook additional context discarded');
+    expect(discarded.map((item) => item.data?.phase)).toEqual(['pre-tool', 'post-tool']);
+    expect(discarded[0].data?.additionalContext).toEqual(['额外规则']);
+  });
 });

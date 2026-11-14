@@ -32,6 +32,8 @@ import {
 import { runHookEntry, type HookExecutor, type HookExecutionPayload } from './hooksRunCore';
 import { createChildProcessHookExecutor } from './hooksRunner';
 import { readHooksApprovalState, writeHooksApprovalState } from './hooksStateStore';
+import { discardHookContext } from './hookContextCore';
+import { aiLogger } from '../../../logger';
 
 /** 插件钩子条目提供器（由插件管理器注册） */
 export type PluginHookEntriesProvider = (
@@ -340,6 +342,12 @@ export async function runSessionEndHooks(params: {
     return { errors: [], notes: [] };
   }
   const result = await runHooks('session-end', hooks, { sessionId: params.sessionId });
+  discardHookContext(
+    (message, data) => aiLogger.warn(`[ide-hooks] ${message}`, data),
+    'session-end',
+    result.additionalContext,
+    { sessionId: params.sessionId },
+  );
   const notes = result.results
     .map((entry) => entry.result?.note)
     .filter((note): note is string => typeof note === 'string' && note.length > 0);
@@ -384,6 +392,12 @@ export async function runPreShutdownHooks(params: {
     ...(params.signal ? { signal: params.signal } : {}),
   });
   const result = await runHooks('pre-shutdown', hooks, { sessionId: params.sessionId });
+  discardHookContext(
+    (message, data) => aiLogger.warn(`[ide-hooks] ${message}`, data),
+    'pre-shutdown',
+    result.additionalContext,
+    { sessionId: params.sessionId },
+  );
   return {
     allowed: result.allowed,
     ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),

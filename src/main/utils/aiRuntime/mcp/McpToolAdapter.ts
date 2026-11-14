@@ -7,6 +7,7 @@ import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
 import { isCapabilitySourceEnabledNow } from '../ide/ecosystem/capabilitySourcesService';
+import { decideMcpCapabilityConsumption } from './mcpCapabilityProbeCore';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
 import { mcpResultToTextSummary } from './mcpResultSummaryCore';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
@@ -269,11 +270,17 @@ export async function syncMcpToolsToRegistry(
 
   const orderedServers = [...targetServers].sort((a, b) => a.name.localeCompare(b.name));
   for (const server of orderedServers) {
-    // info 检查 runtime 状态：只有 connected 才视为 listTools 成功
+    // info 按能力四态消费：仅可用时 reconcile；未探测与探测失败均保留旧工具，避免误删
     const runtimeInfo = McpClientRuntime.getRuntimeInfo(server.id);
-    if (runtimeInfo.status !== 'connected') {
+    const consumption = decideMcpCapabilityConsumption({
+      // targetServers 已按来源启用过滤，这里只按运行时状态决策
+      enabled: true,
+      status: runtimeInfo.status,
+      error: runtimeInfo.error,
+    });
+    if (consumption.decision !== 'register') {
       aiLogger.warn(
-        `[McpToolAdapter] server "${server.name}" runtime 状态为 ${runtimeInfo.status}，跳过 reconcile 保留旧工具`,
+        `[McpToolAdapter] server "${server.name}" 能力状态为 ${consumption.plan.state}，跳过 reconcile 保留旧工具`,
       );
       continue;
     }
