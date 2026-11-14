@@ -16,6 +16,11 @@ import { findRestrictedFolderReason } from './restrictedFolderCore';
 import { resolveEffectiveWorkingCwd } from './restrictedFolderArgsCore';
 // info 审批目标键派生：受限目录升级判定的按键比对口径（symlink 穿越 + 大小写折叠）
 import { approvalKeyForFilePath, restrictedFolderReason } from '../../core/tools/approvalTargets';
+// info shell 分段分析：复合命令逐段识别高危，单段复用低风险白名单
+import {
+  analyzeShellCommand,
+  isSafeShellSegmentForAutoApprove,
+} from './shellSegmentCore';
 
 // info 权限规则引擎门面：规则形状、名称/内容匹配与三级优先级解析
 export type {
@@ -44,15 +49,16 @@ export {
   resolveCapabilityToolGateDecision,
 } from './capabilityGateCore';
 
-/** 低风险 shell 白名单：设置允许时跳过确认 */
+/**
+ * 低风险 shell 白名单：设置允许时跳过确认。
+ * 复合命令与高危模式一律不自动放行（保持既有边界，不因分段而放宽）。
+ */
 export function isSafeShellCommandForAutoApprove(cmd: string): boolean {
-  const c = cmd.trim();
-  if (!c) return false;
-  if (/^git\s+(status|diff|log|branch|show|remote\s+-v)\b/i.test(c)) return true;
-  if (/^(npm|pnpm|yarn|bun)\s+(test|run\s+test|run\s+lint|run\s+build|version)\b/i.test(c))
-    return true;
-  if (/^(npx|pnpm\s+dlx)\s+eslint\b/i.test(c)) return true;
-  return false;
+  const command = cmd.trim();
+  if (!command) return false;
+  const analysis = analyzeShellCommand(command);
+  if (analysis.compound || analysis.critical) return false;
+  return isSafeShellSegmentForAutoApprove(command);
 }
 
 /**

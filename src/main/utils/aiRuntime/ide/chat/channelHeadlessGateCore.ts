@@ -13,6 +13,8 @@ import {
   resolveToolPermissionFromRules,
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
+import { resolveShellPermissionFromRules } from './shellPermissionRuleCore';
+import { isShellExecutionToolName } from './shellSegmentCore';
 
 /** 渠道权限策略（strict/readonly_auto/permissive 三档） */
 export type ChannelPermissionPolicy = 'strict' | 'readonly_auto' | 'permissive';
@@ -41,17 +43,6 @@ export function resolveChannelHeadlessPolicy(raw: unknown): ChannelPermissionPol
   }
   return 'readonly_auto';
 }
-
-/** shell 类工具名：IDE 主工具 + 系统注册表执行命令/开终端面 */
-const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'run_command',
-  'terminal',
-  'Bash',
-  'executeCommand',
-  'openCmd',
-  'openPowerShell',
-  'openProjectTerminal',
-]);
 
 /** 写类工具名：文件与路径变更面 */
 const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -108,11 +99,17 @@ export function resolveChannelHeadlessDecision(args: {
 
   // info 生效规则：优先实时读取器（桌面端新增规则后当轮即生效），失败回落轮次快照
   const effectiveRules = resolveEffectiveToolPermissionRules(safety);
+  // info shell 复合命令按段聚合裁决；其余工具沿用整条规则匹配
+  const isShellTool = isShellExecutionToolName(toolName);
 
   // info 1. 权限规则引擎：deny 优先；无 UI 场景 ask 视为 deny（avoidPermissionPrompts）
-  const permission = resolveToolPermissionFromRules(call, effectiveRules, {
-    avoidPermissionPrompts: true,
-  });
+  const permission = isShellTool
+    ? resolveShellPermissionFromRules(call, effectiveRules, {
+        avoidPermissionPrompts: true,
+      })
+    : resolveToolPermissionFromRules(call, effectiveRules, {
+        avoidPermissionPrompts: true,
+      });
   if (permission === 'deny') {
     return { proceed: false, rejectionMessage: '工具调用被当前权限规则拒绝。' };
   }
@@ -124,7 +121,7 @@ export function resolveChannelHeadlessDecision(args: {
 
   // info 3. shell 分支：三档策略 + 安全白名单；
   // info allow 规则在 ask_every_time 档仍拒绝（无 UI 无法确认）
-  if (SHELL_TOOL_NAMES.has(toolName)) {
+  if (isShellExecutionToolName(toolName)) {
     const mode = safety.shellPermissionMode;
     const command = String(input?.command ?? '').trim();
     if (permission === 'allow') {
