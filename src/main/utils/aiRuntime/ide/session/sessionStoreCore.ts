@@ -450,6 +450,11 @@ export function getCachedSessionEntries(threadId: string): readonly SessionEntry
   return sessionEntriesCache.get(threadId);
 }
 
+// info 丢弃线程 entries 内存缓存（空闲维护轻量清理；下次读取按需从 JSONL 重建，不触碰落盘写链）
+export function pruneCachedSessionEntries(threadId: string): boolean {
+  return sessionEntriesCache.delete(threadId);
+}
+
 // info 追加压缩 entry（非破坏：不裁剪历史；parentId 缺省指向当前末条 entry）
 export async function appendCompactionEntry(input: {
   // info 会话存储根
@@ -661,6 +666,56 @@ export async function appendContextNotesEntry(input: {
     }
     cacheThreadSessionEntries(input.threadId, [...entries, entry]);
     return { id: entry.id, parentId, segmentId, ok: result.ok };
+  }
+  return fallback;
+}
+
+/**
+ * 追加通用 custom 条目（调用方把类型标识写入 data.type）
+ * @param input 存储根、线程元数据、线程 id、载荷、显式父条目 id
+ * @returns 新条目 id、父条目 id 与写入结果
+ */
+export async function appendCustomEntry(input: {
+  /** 会话存储根 */
+  root: string;
+  /** 线程元数据 */
+  meta: SessionThreadMeta;
+  /** 线程 id */
+  threadId: string;
+  /** 条目载荷 */
+  data: unknown;
+  /** 显式父条目 id（缺省取当前末条） */
+  parentId?: string | null;
+  /** 时间戳注入（测试用） */
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  let fallback: { id: string; parentId: string | null; ok: boolean } = {
+    id: '',
+    parentId: null,
+    ok: false,
+  };
+  // info 追加冲突时重读一次，按最新末条重定父节点
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, snapshot } = await readEntriesWithSize(file);
+    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const entry: CustomEntry = {
+      id: makeEntryId('cst'),
+      parentId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'custom',
+      data: input.data,
+    };
+    fallback = { id: entry.id, parentId, ok: false };
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（custom）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
+    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    return { id: entry.id, parentId, ok: result.ok };
   }
   return fallback;
 }

@@ -2,6 +2,7 @@
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
 import { isModelDelegationTier } from '../prompts/modelPromptCore';
+import { resolveIdleMaintenanceConfig } from '../session/sessionIdleMaintenanceCore';
 
 // info 判断写入值是否为普通对象
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +41,11 @@ function normalizeNonNegativeInt(value: unknown): unknown {
 // info 正整数钳制（至少为 1；非数字原样返回）
 function normalizePositiveInt(value: unknown): unknown {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : value;
+}
+
+// info 空闲维护配置归一（阈值越界钳制；非对象原样返回交给类型校验）
+function normalizeIdleMaintenance(value: unknown): unknown {
+  return isPlainRecord(value) ? resolveIdleMaintenanceConfig(value) : value;
 }
 
 // info 核心设置声明（id / type / default / description）
@@ -142,6 +148,14 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, minToolCalls: 5 },
     description: '停轮自动学习（记忆经验 + 受管技能）',
+  },
+  // info 会话空闲维护（缺省 5 分钟；只做内存索引轻量清理，不触碰落盘写链）
+  {
+    id: 'agent.idleMaintenance',
+    type: 'record',
+    default: { enabled: true, idleMs: 5 * 60_000 },
+    description: '会话空闲维护阈值（enabled/idleMs）',
+    normalize: normalizeIdleMaintenance,
   },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },

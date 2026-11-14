@@ -272,6 +272,7 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendContextNotesEntry,
+  appendCustomEntry,
   appendMessageEntry,
   appendNewContextBoundary,
   appendRewindRemounts,
@@ -285,6 +286,21 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 日期/工作目录 journal：仅变化时注入，恢复后沿用历史记录
+import {
+  DATE_CWD_JOURNAL_CUSTOM_TYPE,
+  type DateCwdJournalEntry,
+} from '../../../aiRuntime/ide/session/dateCwdJournalCore';
+import {
+  resolveThreadDateCwdJournal,
+  resetDateCwdJournalState,
+} from '../../../aiRuntime/ide/session/dateCwdJournalHost';
+// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链）
+import {
+  disposeSessionIdleMaintenance,
+  noteSessionIdleActivity,
+  noteSessionIdleSettled,
+} from '../../../aiRuntime/ide/session/sessionIdleMaintenanceHost';
 // info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
 import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
@@ -1240,6 +1256,9 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
 
 /** 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默） */
 function removeThreadSessionFiles(threadId: string): void {
+  // info 线程删除联动：清空日期/工作目录 journal 与空闲维护调度器
+  resetDateCwdJournalState(threadId);
+  disposeSessionIdleMaintenance(threadId);
   const ctx = sessionStoreContext(threadId);
   if (!ctx) return;
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
@@ -1258,6 +1277,58 @@ function appendSessionEntry(threadId: string): void {
   void enqueueJsonlWrite(threadId, () =>
     syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages }),
   );
+}
+
+/** 落盘一条日期/工作目录 journal 记录（追加式；失败静默不影响轮次） */
+function persistDateCwdJournalEntry(threadId: string, entry: DateCwdJournalEntry): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, () =>
+    appendCustomEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      data: {
+        type: DATE_CWD_JOURNAL_CUSTOM_TYPE,
+        version: 1,
+        at: entry.at,
+        date: entry.date,
+        cwd: entry.cwd,
+        changes: entry.changes,
+      },
+    }),
+  );
+}
+
+/**
+ * 解析本轮日期/工作目录提醒
+ * 仅在日期跨天或工作目录变化时返回提醒；只读进程内 entries 缓存，不阻塞轮次。
+ */
+function resolveTurnDateCwdReminder(
+  threadId: string,
+  cwd: string | undefined,
+): string | null {
+  if (!cwd) {
+    return null;
+  }
+  try {
+    const entries = getCachedSessionEntries(threadId) ?? [];
+    const result = resolveThreadDateCwdJournal({
+      threadId,
+      cwd,
+      now: Date.now(),
+      entries,
+    });
+    if (result.appended) {
+      persistDateCwdJournalEntry(threadId, result.appended);
+    }
+    return result.reminder;
+  } catch {
+    // info journal 异常不阻断轮次：本轮不注入日期/工作目录提醒
+    return null;
+  }
 }
 
 /** 预算裁剪落盘：镜像裁剪前原文后追加 budget_trim entry（重启按记录恢复占位） */
@@ -5569,7 +5640,12 @@ function dispatchTurn(
     return !!parsed && parsed.parts.length > 0;
   };
 
-  void runIdeChatTurn({
+  // info 会话出现新活动：取消该线程待执行的空闲维护
+  noteSessionIdleActivity(threadId);
+  // info 日期/工作目录 journal：仅变化时注入（恢复后沿用历史记录，不重放当天）
+  const dateCwdReminder = resolveTurnDateCwdReminder(threadId, workspaceRoot);
+
+  void Promise.resolve(runIdeChatTurn({
     yunaWinId,
     threadId,
     ...(latencyCollector ? { latencyCollector } : {}),
@@ -5615,6 +5691,8 @@ function dispatchTurn(
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
+    // info 日期/工作目录提醒（journal 变化时才有；null 表示本轮不注入）
+    dateCwdReminder,
     // info 多根参考根：参考项目只读可寻址；可写根按 referencesEditable 门禁过滤
     referenceRoots,
     writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
@@ -6090,6 +6168,14 @@ function dispatchTurn(
       thread.fileStates = { ...(thread.fileStates ?? {}), [relPath]: Date.now() };
       writeSnapshot(next);
     },
+  })).finally(() => {
+    // info 轮次结束进入静默：按配置阈值排程该线程的空闲维护
+    noteSessionIdleSettled(threadId, {
+      config: readAgentSettingsSnapshot().idleMaintenance,
+      // info 轮次运行或 JSONL 写入在途时跳过维护，避免与压缩/落盘争用
+      isBusy: () =>
+        isIdeChatRunning(threadId) || (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+    });
   });
 
   return { ok: true };

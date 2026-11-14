@@ -91,6 +91,12 @@ import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
 import { getCachedSessionEntries, sessionFilePath } from '../session/sessionStoreCore';
+// info 日期/工作目录提醒渲染（journal 化：仅变化时注入）
+import {
+  formatLocalCalendarDate,
+  normalizeJournalCwd,
+  renderDateCwdReminderText,
+} from '../session/dateCwdJournalCore';
 // info 会话分支模型提及既有授权回放（model_mention 条目 → ModelMention）
 import { readModelMentions } from '../session/sessionEntriesCore';
 import {
@@ -5503,10 +5509,6 @@ async function buildTurnSystemAppend(
         turnContextBlocks.push(dirBlock);
       }
     }
-    // info 日期/工作目录提醒块（跨时区/长会话防日期漂移；每轮注入保持实时）
-    turnContextBlocks.push(
-      `<system-reminder>\nToday: ${new Date().toISOString().slice(0, 10)}; current working directory: '${workspaceRoot}'. Do not repeat this information in your reply.\n</system-reminder>`,
-    );
     // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 IDE 语义一致）
     const magicNotice = renderMagicKeywordNotice(detectMagicKeywords(userText));
     if (magicNotice) {
@@ -17008,6 +17010,11 @@ export interface IdeChatTurnOptions {
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
   workspaceRoot?: string;
+  /**
+   * 本轮日期/工作目录提醒（由聊天宿主按 journal 变化产出）
+   * null=本轮无变化不注入；undefined=未接线，回退旧的每轮现算注入
+   */
+  dateCwdReminder?: string | null;
   /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展 + 工具提示呈现；多根 folder 语义） */
   referenceRoots?: string[];
   /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁由调用方过滤后传入；写工具白名单扩展） */
@@ -19073,6 +19080,20 @@ export async function runIdeChatTurn(
           addedModelMentions: [],
         };
     turnUsedSkillSlug = prep.usedSkillSlug;
+    // info 日期/工作目录提醒（journal 化）：仅在日期跨天/工作目录变化时由宿主产出；
+    // info 归入轮次易变块（末条 user 尾部），不进入 system 缓存前缀。未接线调用方回退旧的每轮现算行为
+    if (options.dateCwdReminder === undefined) {
+      if (workspaceRoot) {
+        prep.turnContextBlocks.push(
+          renderDateCwdReminderText({
+            date: formatLocalCalendarDate(Date.now()),
+            cwd: normalizeJournalCwd(workspaceRoot),
+          }),
+        );
+      }
+    } else if (options.dateCwdReminder) {
+      prep.turnContextBlocks.push(options.dateCwdReminder);
+    }
     // info 终端特性域：特性判定 + 会话模式门控（只读模式不注入终端提示词与工具）
     const terminalDomain = resolveTerminalDomainTurn({
       ...(options.featureType ? { featureType: options.featureType } : {}),
