@@ -23,7 +23,7 @@ interface ResponsesUsage {
   };
 }
 
-interface ResponsesSseEvent {
+export interface ResponsesSseEvent {
   type?: string;
   delta?: string;
   arguments?: string;
@@ -78,7 +78,7 @@ interface ResponsesToolCallState {
   completed: boolean;
 }
 
-interface ResponsesStreamState {
+export interface ResponsesStreamState {
   textId: string;
   textStarted: boolean;
   textEnded: boolean;
@@ -508,6 +508,39 @@ export function* handleResponsesEvent(
   }
 }
 
+/**
+ * 流收尾：补齐未关闭的文本/思考块、落定在途工具调用，并产出 finish。
+ * SSE 解析与 WebSocket 帧解码共用，保证两条传输的事件归一完全一致。
+ */
+export function* finalizeResponsesStream(
+  state: ResponsesStreamState,
+): Iterable<LanguageModelV3StreamPart> {
+  if (state.textStarted && !state.textEnded) {
+    yield {
+      type: 'text-end',
+      id: state.textId,
+    };
+  }
+
+  if (state.reasoningStarted) {
+    yield {
+      type: 'reasoning-end',
+      id: state.reasoningId,
+    };
+    state.reasoningStarted = false;
+  }
+
+  for (const toolCall of state.toolCalls.values()) {
+    yield* finishToolCall(toolCall);
+  }
+
+  yield {
+    type: 'finish',
+    usage: state.usage,
+    finishReason: state.finishReason,
+  };
+}
+
 // info 解析 OpenAI Responses API SSE 流
 export async function* parseResponsesSseStream(
   response: Response,
@@ -627,29 +660,6 @@ export async function* parseResponsesSseStream(
     reader.releaseLock();
   }
 
-  if (state.textStarted && !state.textEnded) {
-    yield {
-      type: 'text-end',
-      id: state.textId,
-    };
-  }
-
-  // info flush 未闭合的 reasoning（流异常中断时兜底）
-  if (state.reasoningStarted) {
-    yield {
-      type: 'reasoning-end',
-      id: state.reasoningId,
-    };
-    state.reasoningStarted = false;
-  }
-
-  for (const toolCall of state.toolCalls.values()) {
-    yield* finishToolCall(toolCall);
-  }
-
-  yield {
-    type: 'finish',
-    usage: state.usage,
-    finishReason: state.finishReason,
-  };
+  // info 收尾（未闭合块兜底 + finish）走共享实现，WebSocket 通道同源
+  yield* finalizeResponsesStream(state);
 }
