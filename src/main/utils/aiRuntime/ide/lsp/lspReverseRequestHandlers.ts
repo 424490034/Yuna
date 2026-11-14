@@ -9,13 +9,16 @@ import {
 import type { WorkspaceFolder } from 'vscode-languageserver-protocol';
 import { applyWorkspaceEditToDisk } from './lspWorkspaceEditApply';
 import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
+import type { LspCapabilityRegistration } from './lspSessionTypes';
 
-/** 动态能力注册条目（宽松读取，仅取 id 与 method） */
+/** 动态能力注册条目（宽松读取，仅取 id / method / 选项） */
 interface RegistrationEntryLike {
 	// info 注册 id
 	id?: unknown;
 	// info 注册方法
 	method?: unknown;
+	// info 注册选项
+	registerOptions?: unknown;
 }
 
 /** 动态能力注册参数 */
@@ -42,6 +45,18 @@ export interface RegisterLspReverseHandlersInput {
 	registrations: Map<string, string>;
 	// info 打开缓冲快照查询（用于 applyEdit 版本比对与未保存内容保护）
 	getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
+	// info 动态注册回调（供文件监听等能力消费）
+	onRegistration?: (registration: LspCapabilityRegistration) => void;
+	// info 动态注销回调
+	onUnregistration?: (registration: LspCapabilityRegistration) => void;
+}
+
+/** 把注册条目换算为共享形态 */
+function toRegistration(entry: RegistrationEntryLike): LspCapabilityRegistration | null {
+	if (typeof entry.id !== 'string' || typeof entry.method !== 'string') {
+		return null;
+	}
+	return { id: entry.id, method: entry.method, options: entry.registerOptions };
 }
 
 /** 从服务器配置读取 section 对应设置；缺省返回 null（协议要求的空值） */
@@ -80,21 +95,34 @@ const REVERSE_ACK_METHODS: readonly string[] = [
 ];
 
 /** 登记服务器动态注册能力 */
-function trackRegistrations(params: RegistrationParamsLike, registrations: Map<string, string>): void {
-	for (const registration of params.registrations ?? []) {
-		if (typeof registration.id === 'string' && typeof registration.method === 'string') {
-			registrations.set(registration.id, registration.method);
+function trackRegistrations(
+	params: RegistrationParamsLike,
+	registrations: Map<string, string>,
+	onRegistration?: (registration: LspCapabilityRegistration) => void
+): void {
+	for (const entry of params.registrations ?? []) {
+		const registration = toRegistration(entry);
+		if (!registration) {
+			continue;
 		}
+		registrations.set(registration.id, registration.method);
+		onRegistration?.(registration);
 	}
 }
 
 /** 移除服务器注销的能力 */
-function untrackRegistrations(params: RegistrationParamsLike, registrations: Map<string, string>): void {
+function untrackRegistrations(
+	params: RegistrationParamsLike,
+	registrations: Map<string, string>,
+	onUnregistration?: (registration: LspCapabilityRegistration) => void
+): void {
 	const entries = params.unregisterations ?? params.unregistrations ?? [];
-	for (const registration of entries) {
-		if (typeof registration.id === 'string') {
-			registrations.delete(registration.id);
+	for (const entry of entries) {
+		if (typeof entry.id !== 'string') {
+			continue;
 		}
+		registrations.delete(entry.id);
+		onUnregistration?.({ id: entry.id, method: String(entry.method ?? ''), options: entry.registerOptions });
 	}
 }
 
@@ -104,6 +132,7 @@ function untrackRegistrations(params: RegistrationParamsLike, registrations: Map
  */
 export function registerLspReverseHandlers(input: RegisterLspReverseHandlersInput): void {
 	const { connection, settings, rootUri, subscriptions, registrations, getOpenDocument } = input;
+	const { onRegistration, onUnregistration } = input;
 	// info workspace/configuration：按 section 回服务器真实配置，缺失项回 null
 	subscriptions.push(
 		connection.onRequest(ConfigurationRequest.type, (params) =>
@@ -121,12 +150,12 @@ export function registerLspReverseHandlers(input: RegisterLspReverseHandlersInpu
 	// info 动态注册/注销能力：登记后立即回执，部分服务器未收到成功回执会阻塞语义请求
 	subscriptions.push(
 		connection.onRequest(RegistrationRequest.type, (params) => {
-			trackRegistrations(params as RegistrationParamsLike, registrations);
+			trackRegistrations(params as RegistrationParamsLike, registrations, onRegistration);
 		})
 	);
 	subscriptions.push(
 		connection.onRequest(UnregistrationRequest.type, (params) => {
-			untrackRegistrations(params as RegistrationParamsLike, registrations);
+			untrackRegistrations(params as RegistrationParamsLike, registrations, onUnregistration);
 		})
 	);
 	subscriptions.push(connection.onRequest(WorkDoneProgressCreateRequest.type, () => undefined));

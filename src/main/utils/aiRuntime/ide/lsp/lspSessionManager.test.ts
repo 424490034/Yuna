@@ -17,6 +17,8 @@ class FakeSession implements LspSessionHandle {
 	readonly requests: Array<{ method: string; params: unknown }> = [];
 	/** 请求固定返回值 */
 	response: unknown = null;
+	/** 已收到的外部文件变更 */
+	readonly watchedChanges: unknown[][] = [];
 
 	/** 会话是否仍可用 */
 	isRunning(): boolean {
@@ -37,6 +39,11 @@ class FakeSession implements LspSessionHandle {
 	/** 关闭会话 */
 	async stop(): Promise<void> {
 		this.running = false;
+	}
+
+	/** 记录外部文件变更 */
+	async notifyWatchedFiles(changes: unknown[]): Promise<void> {
+		this.watchedChanges.push(changes);
 	}
 }
 
@@ -254,6 +261,32 @@ describe('LspSessionManager 请求与整体停止', () => {
 		session.response = 'ok';
 		await expect(promise).resolves.toBe('ok');
 		expect(session.requests).toEqual([{ method: 'fake/req', params: { n: 1 } }]);
+	});
+
+	it('主服务器与 linter 同时归属时文档同步投递双方，查询只发主服务器', async () => {
+		const servers = {
+			py: mkServer('builtin', { '.py': 'python' }),
+			lint: { ...mkServer('dynamic', { '.py': 'python' }), isLinter: true },
+		};
+		const { manager, factory } = setup(servers);
+		await manager.openDocument(PY_URI, 'a');
+		expect(factory.calls.map((call) => call.serverId)).toEqual(['py', 'lint']);
+		expect(factory.created.every((session) => session.notifications[0]?.method === 'textDocument/didOpen')).toBe(true);
+		const type = { method: 'fake/req' } as unknown as RequestType<unknown, string, never>;
+		await manager.requestForDocument(PY_URI, type, {});
+		expect(factory.created[0]!.requests).toHaveLength(1);
+		expect(factory.created[1]!.requests).toHaveLength(0);
+		await manager.changeDocument(PY_URI, 'b');
+		expect(factory.created[1]!.notifications.at(-1)?.method).toBe('textDocument/didChange');
+	});
+
+	it('外部文件变更投递到指定服务器会话', async () => {
+		const servers = { py: mkServer('builtin', { '.py': 'python' }) };
+		const { manager, factory } = setup(servers);
+		await manager.openDocument(PY_URI, 'a');
+		const changes = [{ uri: PY_URI, type: 2 as const }];
+		await expect(manager.notifyWatchedFiles('py', changes)).resolves.toBe(true);
+		expect(factory.created[0]!.watchedChanges).toEqual([changes]);
 	});
 
 	it('stopAll 关闭全部会话并清空文档状态，之后可再次开启', async () => {

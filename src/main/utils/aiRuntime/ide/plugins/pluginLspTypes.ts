@@ -20,6 +20,8 @@ export type LspServerConfig = {
   cwdRelative?: string;
   /** workspace/configuration 回包设置（按 section 键） */
   settings?: Record<string, unknown>;
+  /** 是否为仅诊断用途的 linter（语义查询仍由主服务器承接） */
+  isLinter?: boolean;
 };
 
 /** 带来源的 LSP server 配置（四层合并输出形态） */

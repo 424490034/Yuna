@@ -39,6 +39,8 @@ export interface RoutedLspServer {
 	config: ScopedLspServerConfig;
 	/** server 侧理解的语言 id（用于 initialize 与日志，不作为编辑器语言来源） */
 	languageId: string;
+	/** 是否仅承担诊断（语义查询仍由主服务器承接） */
+	isLinter: boolean;
 }
 
 /** 收集声明了指定扩展名的 server 标识，按优先级降序、同层 id 升序返回 */
@@ -56,20 +58,34 @@ export function listLspServerIdsForExtension(
 		});
 }
 
-/** 选取处理该文件的 server；无匹配返回 null */
+/** 按扩展名列出该文件的全部归属 server（主服务器在前，linter 在后） */
+export function routeLspServers(
+	servers: Record<string, ScopedLspServerConfig>,
+	filePath: string
+): RoutedLspServer[] {
+	const ext = lspExtensionOfPath(filePath);
+	if (!ext) {
+		return [];
+	}
+	const routes = listLspServerIdsForExtension(servers, ext).map((serverId) => {
+		const config = servers[serverId]!;
+		const declared = Object.keys(config.extensionToLanguage).find((k) => normalizeLspExtension(k) === ext)!;
+		return {
+			serverId,
+			config,
+			languageId: config.extensionToLanguage[declared]!,
+			isLinter: config.isLinter === true,
+		};
+	});
+	// info 主服务器优先：无普通服务器时首个 linter 顶替主位，保证诊断之外仍有承接者
+	const primary = routes.find((route) => !route.isLinter) ?? routes[0];
+	return primary ? [primary, ...routes.filter((route) => route !== primary)] : [];
+}
+
+/** 选取处理该文件的主 server；无匹配返回 null */
 export function routeLspServer(
 	servers: Record<string, ScopedLspServerConfig>,
 	filePath: string
 ): RoutedLspServer | null {
-	const ext = lspExtensionOfPath(filePath);
-	if (!ext) {
-		return null;
-	}
-	const [serverId] = listLspServerIdsForExtension(servers, ext);
-	if (!serverId) {
-		return null;
-	}
-	const config = servers[serverId]!;
-	const declared = Object.keys(config.extensionToLanguage).find((k) => normalizeLspExtension(k) === ext)!;
-	return { serverId, config, languageId: config.extensionToLanguage[declared]! };
+	return routeLspServers(servers, filePath)[0] ?? null;
 }

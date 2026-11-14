@@ -43,6 +43,11 @@ class FakeService {
 		return this.diagnostics;
 	}
 
+	/** 拉取诊断（替身直接回缓存） */
+	async pullDiagnostics(): Promise<{ diagnostics: unknown[]; unreported: string[] }> {
+		return { diagnostics: this.diagnostics, unreported: [] };
+	}
+
 	/** 执行查询 */
 	async query(input: LspQueryInput): Promise<unknown> {
 		this.queries.push(input);
