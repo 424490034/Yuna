@@ -35,6 +35,12 @@ describe('runtimeObservabilityHost', () => {
     runtimeEvents.clear();
   });
 
+  afterEach(() => {
+    delete process.env[RUNTIME_DEBUG_DIR_ENV];
+    delete process.env.YUNA_RUNTIME_DEBUG_MAX_BYTES;
+    delete process.env.YUNA_RUNTIME_DEBUG_MAX_FILES;
+  });
+
   it('发布事件可由订阅者收到', () => {
     const listener = jest.fn();
     runtimeEvents.on('chat.turn.start', listener);
@@ -190,7 +196,37 @@ describe('runtimeObservabilityHost', () => {
     expect(raw).toContain('thread=t1');
     expect(raw).not.toContain('sk-ant-api03');
     await rm(dir, { recursive: true, force: true });
-    delete process.env[RUNTIME_DEBUG_DIR_ENV];
+  });
+
+  it('最近一次轮次错误进入调试包且已脱敏', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'runtime-debug-error-'));
+    process.env[RUNTIME_DEBUG_DIR_ENV] = dir;
+    recordTurnUsage({
+      modelId: 'm1',
+      threadId: 'err-t1',
+      usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0 },
+      error: new Error('boom postgres://user:s3cret@db.example.com/app'),
+    });
+    const file = await writeRuntimeDebugBundle({ threadId: 'err-t1', modelId: 'm1' });
+    const raw = await readFile(file as string, 'utf8');
+    expect(raw).toContain('errorMessage');
+    expect(raw).not.toContain('s3cret');
+    expect(raw).not.toContain('postgres://');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('调试包按字节上限裁剪后落盘', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'runtime-debug-cap-'));
+    process.env[RUNTIME_DEBUG_DIR_ENV] = dir;
+    process.env.YUNA_RUNTIME_DEBUG_MAX_BYTES = '1024';
+    for (let index = 0; index < 60; index += 1) {
+      emitRuntimeEvent('bulk.event', { index, text: 'x'.repeat(200) });
+    }
+    const file = await writeRuntimeDebugBundle({ threadId: 'cap-t1', modelId: 'm1' });
+    const raw = await readFile(file as string, 'utf8');
+    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(1024);
+    expect(raw).toContain('truncation');
+    await rm(dir, { recursive: true, force: true });
   });
 
   it('活动尾流可增量查询并保留最近行窗口', async () => {

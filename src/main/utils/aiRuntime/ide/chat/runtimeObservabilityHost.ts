@@ -9,10 +9,9 @@
 
 import { createEventBus, type EventBus } from '../../core/eventBusCore';
 import { createProfiler, type ProfileAggregate, type ProfileSpan, type Profiler } from '../../core/profilerCore';
-import {
-  buildDebugBundle,
-  serializeDebugBundle,
-} from '../../core/debugBundleCore';
+import { buildDebugBundle, type DebugBundle } from '../../core/debugBundleCore';
+import { buildDegradedDebugBundle } from '../../core/debugBundleStoreCore';
+import { writeDebugBundleToDir } from '../../core/debugBundleFileStore';
 import {
   attributeCosts,
   type CostAttributionResult,
@@ -25,56 +24,26 @@ import {
   IncrementalJsonlTail,
   type TailReadResult,
 } from '../../observability/activityTail';
-import { mkdir, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { aiLogger } from '../../../logger';
+import {
+  clearTurnError,
+  readLastTurnError,
+  readLastTurnSummary,
+  rememberTurnEnd,
+  rememberTurnError,
+  type RuntimeTurnEndPayload,
+} from '../../core/runtimeTurnSummaryStore';
+
+export { readLastTurnSummary } from '../../core/runtimeTurnSummaryStore';
+export type { RuntimeTurnSummary } from '../../core/runtimeTurnSummaryStore';
 
 /** 事件总线实例 */
 export const runtimeEvents: EventBus = createEventBus({ recentLimit: 300 });
 
-/** 每会话最近一轮摘要（订阅者维护，供诊断与调试包读取） */
-const lastTurnByThread = new Map<
-  string,
-  {
-    at: number;
-    durationMs: number;
-    inputTokens: number;
-    outputTokens: number;
-    cost: number;
-  }
->();
-
 // info 内置订阅者：标记 chat.turn.end 为已处理，并保留最近一轮摘要
-runtimeEvents.on<{
-  threadId?: string;
-  durationMs?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-  cost?: number;
-}>('chat.turn.end', (payload) => {
-  const threadId = payload?.threadId;
-  if (!threadId) {
-    return;
-  }
-  lastTurnByThread.set(threadId, {
-    at: Date.now(),
-    durationMs: payload.durationMs ?? 0,
-    inputTokens: payload.inputTokens ?? 0,
-    outputTokens: payload.outputTokens ?? 0,
-    cost: payload.cost ?? 0,
-  });
+runtimeEvents.on<RuntimeTurnEndPayload>('chat.turn.end', (payload) => {
+  rememberTurnEnd(payload);
 });
-
-/** 读取会话最近一轮摘要 */
-export function readLastTurnSummary(threadId: string): {
-  at: number;
-  durationMs: number;
-  inputTokens: number;
-  outputTokens: number;
-  cost: number;
-} | undefined {
-  return lastTurnByThread.get(threadId);
-}
 
 /** 剖析器实例 */
 export const runtimeProfiler: Profiler = createProfiler({ limit: 500 });
@@ -119,6 +88,9 @@ export interface TurnUsageInput {
 /** 记录一轮用量并发布事件，返回成本归因结论 */
 export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
   const errorFields = buildUsageErrorFields(input.error);
+  // info 失败轮次记录错误摘要供调试包使用；成功轮次清空陈旧错误
+  if (errorFields?.errorMessage) rememberTurnError(input.threadId, errorFields.errorMessage);
+  else if (input.error === undefined) clearTurnError(input.threadId);
   const sample: CostUsageSample = {
     modelId: input.modelId,
     threadId: input.threadId,
@@ -204,6 +176,8 @@ export interface RuntimeDebugBundleInput {
   modelId: string;
   /** 本轮用量与归因（可选） */
   usage?: unknown;
+  /** 显式错误列表（可选；自动并入最近一次轮次错误） */
+  errors?: readonly unknown[];
   /** 备注（可选） */
   notes?: readonly string[];
   /** 落盘目录覆盖（命令入口显式指定时优先于环境变量） */
@@ -216,10 +190,10 @@ export function isRuntimeDebugEnabled(): boolean {
 }
 
 /**
- * 落盘运行时调试包（事件 + 剖析 + 用量，敏感键自动掩码）
+ * 落盘运行时调试包（事件 + 剖析 + 用量 + 错误，敏感内容自动脱敏）
  *
  * @param input 调试包输入
- * @returns 落盘路径；未启用时返回 null
+ * @returns 落盘路径；未启用或完全失败时返回 null
  */
 export async function writeRuntimeDebugBundle(
   input: RuntimeDebugBundleInput,
@@ -229,6 +203,7 @@ export async function writeRuntimeDebugBundle(
     return null;
   }
   const summary = readLastTurnSummary(input.threadId);
+  const lastError = readLastTurnError(input.threadId);
   const summaryNotes = summary
     ? [
         `lastTurn.durationMs=${summary.durationMs}`,
@@ -237,22 +212,26 @@ export async function writeRuntimeDebugBundle(
         `lastTurn.cost=${summary.cost}`,
       ]
     : [];
-  const bundle = buildDebugBundle({
-    versions: {
-      app: process.env.npm_package_version ?? 'unknown',
-      node: process.version,
-    },
-    environment: {
-      platform: process.platform,
-      arch: process.arch,
-    },
-    events: readRecentRuntimeEvents(),
-    spans: readRuntimeProfileAggregate(),
-    usage: input.usage,
-    notes: [`thread=${input.threadId}`, `model=${input.modelId}`, ...summaryNotes, ...(input.notes ?? [])],
-  });
-  await mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${input.threadId}-${Date.now()}.json`);
-  await writeFile(file, serializeDebugBundle(bundle), 'utf8');
-  return file;
+  let bundle: DebugBundle;
+  try {
+    bundle = buildDebugBundle({
+      versions: { app: process.env.npm_package_version ?? 'unknown', node: process.version },
+      environment: { platform: process.platform, arch: process.arch },
+      events: readRecentRuntimeEvents(),
+      spans: readRuntimeProfileAggregate(),
+      usage: input.usage,
+      errors: [...(input.errors ?? []), ...(lastError ? [lastError] : [])],
+      notes: [`thread=${input.threadId}`, `model=${input.modelId}`, ...summaryNotes, ...(input.notes ?? [])],
+    });
+  } catch {
+    // info 组装失败时降级为最小包，仍走统一脱敏
+    bundle = buildDegradedDebugBundle({ reason: 'assemble-failed' });
+  }
+  const result = await writeDebugBundleToDir({ dir, threadId: input.threadId, bundle });
+  if (result.degraded) {
+    aiLogger.warn(
+      `[runtime-observability] 调试包降级落盘: thread=${input.threadId} path=${result.path ?? 'none'}`,
+    );
+  }
+  return result.path;
 }
