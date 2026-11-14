@@ -12,6 +12,7 @@ import ideGitRpc from '../../server/ideAsync/gitRpc'
 import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
 import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
+import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
@@ -50,6 +51,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
   [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
+  // info 会话包导出/导入与子会话树/生命周期
+  [NodeIPCServerUrl.IdeSessionPackRpc]: ideSessionPackRpc,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,

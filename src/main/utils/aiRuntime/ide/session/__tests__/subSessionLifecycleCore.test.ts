@@ -104,4 +104,43 @@ describe('subSessionLifecycleCore 归档策略', () => {
     expect(result.tree.nodes.child.status).toBe('active');
     expect(result.tree.nodes.grand.parentThreadId).toBe('child');
   });
+
+  it('目标已删除时归档保持终态且不产生副作用', () => {
+    const tree = buildTree();
+    const deleted = applySubSessionLifecycle({
+      tree,
+      parentThreadId: 'parent',
+      action: 'delete',
+    });
+    const archived = applySubSessionLifecycle({
+      tree: deleted.tree,
+      parentThreadId: 'parent',
+      action: 'archive',
+    });
+
+    expect(archived.tree.nodes.parent.status).toBe('deleted');
+    expect(archived.tree.nodes.child.status).toBe('deleted');
+    expect(archived.tree.nodes.grand.status).toBe('deleted');
+    expect(archived.affectedThreadIds).toEqual([]);
+  });
+
+  it('目标已删除时归档亦不复活子孙', () => {
+    const tree = buildTree();
+    const deleted = applySubSessionLifecycle({
+      tree,
+      parentThreadId: 'parent',
+      action: 'delete',
+      childPolicy: 'reparent',
+    });
+    const archived = applySubSessionLifecycle({
+      tree: deleted.tree,
+      parentThreadId: 'parent',
+      action: 'archive',
+      childPolicy: 'cascade',
+    });
+
+    expect(archived.tree.nodes.parent.status).toBe('deleted');
+    expect(archived.tree.nodes.child.status).toBe('active');
+    expect(archived.affectedThreadIds).toEqual([]);
+  });
 });
