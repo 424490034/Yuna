@@ -49,6 +49,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	reveal,
 	revealInOs,
 	onOpenFileHead,
+	onOpenFileHistory,
 	viewMode,
 	sortKey,
 	onOpenMultiDiff,
@@ -193,6 +194,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onReveal: (rel) => revealInOs(rel, folder.rootKey),
 			onRevealInExplorer: (rel) => reveal(rel, folder.rootKey),
 			onOpenFileHead: onOpenFileHead ? (rel) => onOpenFileHead(rel, folder.rootKey) : undefined,
+			onOpenFileHistory: onOpenFileHistory ? (rel) => onOpenFileHistory(rel, folder.rootKey) : undefined,
 			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(folder.rootKey, rel),
 			onUnstage: (rel) => void actions.unstage(folder.rootKey, rel),
@@ -213,7 +215,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				confirm.requestDiscard(rel, untracked);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, runLocal, t]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, onOpenFileHistory, compare.openCompare, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, runLocal, t]
 	);
 	// 分组级回调（丢弃全部能力缺失，省略）
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(

@@ -199,4 +199,32 @@ describe('useScmRowMenu 行菜单', () => {
 
 		expect(handlers.onAddToGitignore).toHaveBeenCalledWith(['a.ts', 'b.ts', 'c.ts']);
 	});
+
+	it('提供回调时渲染查看文件历史并转发目标路径', () => {
+		const handlers = buildHandlers({ onOpenFileHistory: jest.fn() });
+		const { items } = openMenu('workingTree', handlers);
+
+		expect(items.map((item) => item.key)).toEqual([
+			'openChange',
+			'openFile',
+			'openFileHistory',
+			'stage',
+			'discard',
+			'revealInOs',
+			'copyPath',
+		]);
+		expect(items.find((item) => item.key === 'openFileHistory')?.label).toBe('查看文件历史');
+
+		act(() => {
+			items.find((item) => item.key === 'openFileHistory')?.onClick?.();
+		});
+
+		expect(handlers.onOpenFileHistory).toHaveBeenCalledWith('src/a.ts');
+	});
+
+	it('缺省回调时不渲染查看文件历史项', () => {
+		const { items } = openMenu('workingTree', buildHandlers());
+
+		expect(items.find((item) => item.key === 'openFileHistory')).toBeUndefined();
+	});
 });

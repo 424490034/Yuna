@@ -45,6 +45,7 @@ import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
 import { ScmGraphSection } from './scm/views/ScmGraphSection';
 import { ScmRepositoriesSection } from './scm/views/ScmRepositoriesSection';
+import { ScmTimelineSection } from './scm/timeline/ScmTimelineSection';
 import { ScmProgressBar } from './ScmProgressBar';
 import { GitOutputPanel } from './GitOutputPanel';
 import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
@@ -333,6 +334,13 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		window.dispatchEvent(new CustomEvent('yuna:scm-reveal-in-explorer', { detail: { rel, rootKey } }));
 	}, []);
 
+	// 文件历史分节目标（null = 分节关闭；打开时 SCM 面板内展开 Timeline 分节）
+	const [timelineTarget, setTimelineTarget] = useState<{ rootKey: string; rel: string } | null>(null);
+	/** 打开文件历史分节（行右键菜单入口；重复打开同一文件由分节 key 重建保证重拉） */
+	const handleOpenFileHistory = useCallback((rel: string, rootKey: string) => {
+		setTimelineTarget({ rootKey, rel });
+	}, []);
+
 	/** 在系统文件管理器中定位文件 */
 	const revealScmFileInOs = useCallback(
 		(rel: string, rootKey: string) => {
@@ -373,6 +381,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					reveal={(rel, rootKey) => revealScmFileInExplorer(rel, rootKey)}
 					revealInOs={(rel, rootKey) => revealScmFileInOs(rel, rootKey)}
 					onOpenFileHead={(rel, rootKey) => onOpenScmFileHead(rel, rootKey)}
+					onOpenFileHistory={handleOpenFileHistory}
 					viewMode={scmViewPrefs.viewMode}
 					sortKey={scmViewPrefs.sortKey}
 					onOpenMultiDiff={(rels, rootKey) => onOpenScmMultiDiff(rels, rootKey)}
@@ -381,7 +390,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, activeRel, activeRootKey, hideRepoHeader, revealScmFileInExplorer, revealScmFileInOs]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, handleOpenFileHistory, activeRel, activeRootKey, hideRepoHeader, revealScmFileInExplorer, revealScmFileInOs]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -843,6 +852,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								reveal={(rel) => revealScmFileInExplorer(rel, 'main')}
 								revealInOs={(rel) => revealScmFileInOs(rel, 'main')}
 								onOpenFileHead={onOpenScmFileHead}
+								onOpenFileHistory={handleOpenFileHistory}
 								viewMode={scmViewPrefs.viewMode}
 								sortKey={scmViewPrefs.sortKey}
 								onOpenMultiDiff={(rels) => onOpenScmMultiDiff(rels, 'main')}
@@ -876,6 +886,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						onOpenCommitDiff={
 							onOpenScmCommitDiff ? (hash, rootKey) => onOpenScmCommitDiff(hash, rootKey) : undefined
 						}
+					/>
+					{/* info 文件历史分节：行右键「查看文件历史」打开，随变更列表滚动 */}
+					<ScmTimelineSection
+						shell={shell}
+						target={timelineTarget}
+						onOpenCommitDiff={
+							onOpenScmCommitDiff ? (hash, rootKey) => onOpenScmCommitDiff(hash, rootKey) : undefined
+						}
+						onActionError={onGitActionError}
 					/>
 					<ScmRepositoriesSection
 						shell={shell}

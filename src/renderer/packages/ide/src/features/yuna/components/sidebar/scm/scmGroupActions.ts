@@ -212,6 +212,8 @@ export interface ScmRowMenuContext {
 	selectedRels?: readonly string[];
 	/** 打开合并编辑器（缺省时不提供） */
 	onOpenMergeEditor?(): void;
+	/** 查看文件历史（缺省时不提供） */
+	onOpenFileHistory?(): void;
 }
 
 /**
@@ -224,6 +226,9 @@ export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 		{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: ctx.onOpenChange },
 		{ key: 'openFile', label: t('scm.action.openFile'), onClick: ctx.onOpenFile },
 	];
+	if (ctx.onOpenFileHistory) {
+		items.push({ key: 'openFileHistory', label: t('scm.action.openFileHistory'), onClick: ctx.onOpenFileHistory });
+	}
 	if (ctx.onOpenFileHead) {
 		items.push({ key: 'openFileHead', label: t('scm.action.openFileHead'), onClick: ctx.onOpenFileHead });
 	}

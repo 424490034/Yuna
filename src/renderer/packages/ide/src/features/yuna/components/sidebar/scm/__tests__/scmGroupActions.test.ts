@@ -6,6 +6,7 @@ import { createTranslate } from '../../../../i18n';
 import {
 	buildScmDiscardAllCopy,
 	buildScmDiscardFileCopy,
+	buildScmRowMenuItems,
 	buildScmStageConflictsCopy,
 } from '../scmGroupActions';
 
@@ -49,5 +50,50 @@ describe('暂存冲突确认文案', () => {
 			title: '暂存全部合并冲突',
 			body: '确定要暂存 2 个存在合并冲突的文件吗？',
 		});
+	});
+});
+
+describe('行菜单查看文件历史', () => {
+	it('提供回调时在打开文件之后插入查看文件历史', () => {
+		const items = buildScmRowMenuItems({
+			t,
+			state: 'workingTree',
+			onOpenFile: jest.fn(),
+			onOpenChange: jest.fn(),
+			onCopyPath: jest.fn(),
+			onReveal: jest.fn(),
+			onStage: jest.fn(),
+			onUnstage: jest.fn(),
+			onDiscard: jest.fn(),
+			onOpenFileHistory: jest.fn(),
+		});
+
+		expect(items.map((item) => item.key)).toEqual([
+			'openChange',
+			'openFile',
+			'openFileHistory',
+			'stage',
+			'unstage',
+			'discard',
+			'revealInOs',
+			'copyPath',
+		]);
+		expect(items.find((item) => item.key === 'openFileHistory')?.label).toBe('查看文件历史');
+	});
+
+	it('缺省回调时不渲染查看文件历史项', () => {
+		const items = buildScmRowMenuItems({
+			t,
+			state: 'workingTree',
+			onOpenFile: jest.fn(),
+			onOpenChange: jest.fn(),
+			onCopyPath: jest.fn(),
+			onReveal: jest.fn(),
+			onStage: jest.fn(),
+			onUnstage: jest.fn(),
+			onDiscard: jest.fn(),
+		});
+
+		expect(items.find((item) => item.key === 'openFileHistory')).toBeUndefined();
 	});
 });

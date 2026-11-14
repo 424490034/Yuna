@@ -29,6 +29,8 @@ export interface ScmRowMenuHandlers extends ScmRepoRowHandlers {
 	onCompareWithWorkspace?(rel: string): void;
 	/** 添加到 .gitignore（仅未跟踪分区渲染；rels 为目标路径集合） */
 	onAddToGitignore?(rels: readonly string[]): void;
+	/** 查看文件历史 */
+	onOpenFileHistory?(rel: string): void;
 }
 
 /** 行右键菜单 hook 可选上下文 */
@@ -79,11 +81,13 @@ export function useScmRowMenu(t: TFunction, handlers: ScmRowMenuHandlers, option
 		const onOpenFileHead = handlers.onOpenFileHead;
 		const onCompareWithWorkspace = handlers.onCompareWithWorkspace;
 		const onAddToGitignore = handlers.onAddToGitignore;
+		const onOpenFileHistory = handlers.onOpenFileHistory;
 		return buildScmRowMenuItems({
 			t,
 			state: rowMenu.state,
 			onOpenFile: () => handlers.onOpenFile(rowMenu.rel),
 			onOpenChange: () => handlers.onOpenChange(rowMenu.rel),
+			onOpenFileHistory: onOpenFileHistory ? () => onOpenFileHistory(rowMenu.rel) : undefined,
 			onOpenFileHead: onOpenFileHead ? () => onOpenFileHead(rowMenu.rel) : undefined,
 			onCompareWithWorkspace: onCompareWithWorkspace ? () => onCompareWithWorkspace(rowMenu.rel) : undefined,
 			onCopyPath: () => handlers.onCopyPath(rowMenu.rel),

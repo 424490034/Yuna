@@ -41,6 +41,7 @@ export function ScmMainGroup({
 	reveal,
 	revealInOs,
 	onOpenFileHead,
+	onOpenFileHistory,
 	viewMode,
 	sortKey,
 	onOpenMultiDiff,
@@ -90,6 +91,8 @@ export function ScmMainGroup({
 			onReveal: revealInOs,
 			onRevealInExplorer: reveal,
 			onOpenFileHead,
+			// info 主项目根固定 main：行回调单参透传，props 双参保持与参考组一致的接线形态
+			onOpenFileHistory: onOpenFileHistory ? (rel) => onOpenFileHistory(rel, 'main') : undefined,
 			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(rel),
 			onUnstage: (rel) => void actions.unstage(rel),
@@ -105,7 +108,7 @@ export function ScmMainGroup({
 				void actions.discardFile(rel, copy, !confirmDiscard);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, onOpenFileHistory, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
 	);
 	// 分组级回调
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(

@@ -242,6 +242,12 @@ export const scmMessagesZhCN: Record<string, string> = {
   'scm.mergeResultTitle': '结果',
   'scm.closeRepositoryConfirmBody': '确定要关闭存储库 "{{name}}" 吗？\n\n参考项目仍会保留在工作区，可随时重新添加。',
   'scm.closeOtherConfirmBody': '保留 "{{name}}"，关闭其余 {{count}} 个存储库？\n\n被关闭的参考项目仍会保留在工作区，可随时重新添加。',
+  'scm.action.openFileHistory': '查看文件历史',
+  'scm.title.fileHistory': '文件历史',
+  'scm.timeline.openCommitDiff': '打开提交差异',
+  'scm.timeline.compareWithHead': '与当前版本比较',
+  'scm.timeline.empty': '该文件没有提交历史',
+  'scm.timeline.reachedEnd': '已到达历史起点',
 };
 
 /** English SCM copy */
@@ -482,4 +488,10 @@ export const scmMessagesEn: Record<string, string> = {
   'scm.mergeResultTitle': 'Result',
   'scm.closeRepositoryConfirmBody': 'Are you sure you want to close repository "{{name}}"? It remains in the reference list and can be reopened.',
   'scm.closeOtherConfirmBody': 'Keep "{{name}}" open and close the other {{count}} repositories?',
+  'scm.action.openFileHistory': 'View File History',
+  'scm.title.fileHistory': 'File History',
+  'scm.timeline.openCommitDiff': 'Open Commit Diff',
+  'scm.timeline.compareWithHead': 'Compare with Current',
+  'scm.timeline.empty': 'No commit history for this file',
+  'scm.timeline.reachedEnd': 'Reached the beginning of history',
 };
