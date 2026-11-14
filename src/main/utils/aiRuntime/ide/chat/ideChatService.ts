@@ -310,6 +310,13 @@ import {
 } from './advisorNotes';
 import { resetAdvisorDelta } from './advisorDeltaSplitCore';
 import { runAdvisorReview } from './advisorRunner';
+// info advisor 工具执行作用域：名册工具名收敛 + 独立中止信号 + 批次上下文
+import {
+  pickAdvisorTools,
+  resolveAdvisorToolNames,
+  scopeAdvisorTools,
+  type AdvisorToolLike,
+} from './advisorToolScopeCore';
 import {
   beginReview,
   createReviewState,
@@ -23776,13 +23783,12 @@ export async function runIdeChatTurn(
           entryInstructions: reviewEntry?.instructions ?? '',
           contextBlock,
         });
-        const advisorToolNames = reviewEntry?.tools.length
-          ? reviewEntry.tools
-          : ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
-        const advisorTools = Object.fromEntries(
-          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
-        ) as ToolSet;
-        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
+        // info advisor 工具名按名册收敛（未声明回落只读白名单，大小写不敏感且只保留实际工具）
+        const advisorToolNames = resolveAdvisorToolNames(
+          Object.keys(tools),
+          reviewEntry?.tools ?? [],
+          ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'],
+        );
         const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
         // info 登记在途审查：已有未结束的旧审查先中止并换代，旧结果不得再投递
         const reviewController = new AbortController();
@@ -23798,6 +23804,15 @@ export async function runIdeChatTurn(
         const reviewEpoch = reviewStateAfterBegin.epoch;
         // info 审查信号与轮次中止合并：用户中止或续跑取代均可终止本次审查
         const reviewSignal = AbortSignal.any([controller.signal, reviewController.signal]);
+        // info advisor 工具执行作用域：只执行名册工具，独立中止信号 + 本轮批次上下文
+        const advisorTools = scopeAdvisorTools(
+          pickAdvisorTools(
+            tools as unknown as Record<string, AdvisorToolLike>,
+            advisorToolNames,
+          ),
+          { batchId: advisorAgentId, toolNames: advisorToolNames, signal: reviewSignal },
+        ) as unknown as ToolSet;
+        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         AgentRegistryCore.global().register({
           id: advisorAgentId,
           displayName: advisorAgentId,
