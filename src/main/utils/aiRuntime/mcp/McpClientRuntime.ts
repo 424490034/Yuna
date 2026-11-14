@@ -26,6 +26,7 @@ import {
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
+import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
 import {
   buildMcpReplayBlockedMessage,
   classifyMcpReplayRisk,
@@ -151,6 +152,8 @@ export interface McpGetPromptInput {
 
 class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
+  // info MCP OAuth 共享刷新协调器（同一 server 并发 401 只刷新一次，取消可观察）
+  private oauthRefreshCoordinator = new McpOAuthRefreshCoordinator();
   // info 防止并发重复连接
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
   // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
@@ -729,7 +732,8 @@ class McpClientRuntimeClass {
   // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
   // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
   // info 无需用户交互。失败返回 false（调用方上抛原错误），不影响主流程
-  private async reconnectForAuthRefresh(serverId: string): Promise<boolean> {
+  private async reconnectForAuthRefresh(serverId: string, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
     try {
       // info 401 先在原地用 refresh_token 刷新并持久化，再重连使 transport 拿到新 token
       const managed = this.servers.get(serverId);
@@ -737,9 +741,21 @@ class McpClientRuntimeClass {
       if (config && config.baseUrl) {
         const provider = await this.loadPersistentAuthProvider(config);
         if (provider) {
+          const baseUrl = config.baseUrl;
           try {
-            const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
-            const result = await auth(provider, { serverUrl: new URL(config.baseUrl) });
+            // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
+            const result = await this.oauthRefreshCoordinator.run({
+              key: baseUrl,
+              signal,
+              task: async (refreshSignal) => {
+                const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
+                return auth(provider, {
+                  serverUrl: new URL(baseUrl),
+                  fetchFn: (input, init) =>
+                    fetch(input, { ...init, signal: refreshSignal }),
+                });
+              },
+            });
             aiLogger.info(
               `[McpRuntime] ${config.name} OAuth 原地刷新结果: ${result}`,
             );
@@ -750,6 +766,8 @@ class McpClientRuntimeClass {
           }
         }
       }
+      // info 调用方已取消（工具超时/中止）时不再重建连接
+      if (signal?.aborted) return false;
       await this.disconnect(serverId);
       const info = await this.connect(serverId);
       return info.status === 'connected';
@@ -1185,7 +1203,7 @@ class McpClientRuntimeClass {
             timestamp: Date.now(), level: 'warn',
             message: `工具调用遇 401，尝试凭据刷新后重试: ${toolName}`,
           });
-          const reconnected = await this.reconnectForAuthRefresh(serverId);
+          const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
           if (reconnected) {
             const retryManaged = this.servers.get(serverId);
             if (retryManaged?.client && retryManaged.status === 'connected') {
@@ -1209,7 +1227,7 @@ class McpClientRuntimeClass {
       const challenge = getMcpAuthChallenge(result);
       if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
-        const reconnected = await this.reconnectForAuthRefresh(serverId);
+        const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
         const retryManaged = this.servers.get(serverId);
         if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
           result = await retryManaged.client.callTool(
