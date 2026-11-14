@@ -15,6 +15,10 @@ import {
 	type CapabilitySourceOverrides,
 } from '../../../../../shared/ide/capabilitySources';
 import {
+	normalizeSkillProviderOverrides,
+	type SkillProviderOverrides,
+} from '../../../../../shared/ide/skillProviders';
+import {
 	resolveCapabilityAvailability,
 	type CapabilityAvailabilityState,
 	type CapabilityProbeResult,
@@ -108,18 +112,33 @@ function buildScanProbes(
 	return probes;
 }
 
-/** 采集真实能力源快照 */
+/**
+ * 采集真实能力源快照
+ * @param workspaceRoot 工作区根
+ * @param rawOverrides 能力源启停覆盖（原始值）
+ * @param rawProviderOverrides 技能 provider 启停覆盖（原始值）
+ */
 export async function collectCapabilitySources(
 	workspaceRoot: string | null,
 	rawOverrides: unknown,
+	rawProviderOverrides?: unknown,
 ): Promise<CapabilitySourceSnapshot> {
 	const ruleErrors: string[] = [];
 	const ecosystemErrors: string[] = [];
 	const hookErrors: string[] = [];
 	const mcpErrors: string[] = [];
+	const providerOverrides = normalizeSkillProviderOverrides(
+		rawProviderOverrides ?? readSkillProviderOverridesFromSettings(),
+	);
+	const capabilityOverrides = normalizeCapabilitySourceOverrides(rawOverrides);
 	const [rules, ecosystemEntries, hooks, mcp] = await Promise.all([
 		collectRuleSources(workspaceRoot, ruleErrors),
-		collectEcosystemSources(workspaceRoot, ecosystemErrors),
+		collectEcosystemSources({
+			workspaceRoot,
+			errors: ecosystemErrors,
+			providerOverrides,
+			capabilityOverrides,
+		}),
 		collectHookSources(workspaceRoot, hookErrors),
 		collectMcpSources(mcpErrors),
 	]);
@@ -160,4 +179,18 @@ export function isCapabilitySourceEnabledNow(
 		readCapabilitySourceOverridesFromSettings(),
 		source,
 	);
+}
+
+/** 从设置存储读取技能 provider 启停覆盖（非法值归一丢弃） */
+export function readSkillProviderOverridesFromSettings(): SkillProviderOverrides {
+	try {
+		const snapshot = getIdeYunaSettingsStore().get(
+			StoreStorageKey.IdeYunaSettingsStore,
+		) as { agent?: { skillProviderOverrides?: unknown } } | undefined;
+		return normalizeSkillProviderOverrides(
+			snapshot?.agent?.skillProviderOverrides,
+		);
+	} catch {
+		return {};
+	}
 }

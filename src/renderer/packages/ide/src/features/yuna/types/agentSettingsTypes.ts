@@ -364,6 +364,8 @@ export type AgentCustomization = {
 	inheritedSkillOverrides?: Record<string, boolean>;
 	/** 能力源整源启停覆盖（key=user/workspace/plugin/legacy；false=禁用，缺省启用） */
 	capabilitySourceOverrides?: Record<string, boolean>;
+	/** 技能 provider 细粒度启停覆盖（key=workspace/user/claude/cursor/opencode/plugin/builtin；缺省启用） */
+	skillProviderOverrides?: Record<string, boolean>;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({

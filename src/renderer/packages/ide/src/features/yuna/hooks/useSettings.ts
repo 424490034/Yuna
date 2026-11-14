@@ -462,6 +462,7 @@ export function useSettings(
 					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
 					inheritedSkillOverrides: next.inheritedSkillOverrides,
 					capabilitySourceOverrides: next.capabilitySourceOverrides,
+					skillProviderOverrides: next.skillProviderOverrides,
 					costGate: next.costGate,
 					blob: next.blob,
 					stableKnowledge: next.stableKnowledge,
