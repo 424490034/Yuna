@@ -23850,13 +23850,6 @@ export async function runIdeChatTurn(
           threadId,
           agentId: advisorAgentId,
         });
-        const advisorTools = bindToolSetConversationScope(
-          Object.fromEntries(
-            Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
-          ) as ToolSet,
-          advisorToolScopeKey,
-        );
-        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         // info 登记在途审查：已有未结束的旧审查先中止并换代，旧结果不得再投递
         const reviewController = new AbortController();
         const reviewStateBeforeBegin = getReviewState(threadId);
@@ -23871,14 +23864,17 @@ export async function runIdeChatTurn(
         const reviewEpoch = reviewStateAfterBegin.epoch;
         // info 审查信号与轮次中止合并：用户中止或续跑取代均可终止本次审查
         const reviewSignal = AbortSignal.any([controller.signal, reviewController.signal]);
-        // info advisor 工具执行作用域：只执行名册工具，独立中止信号 + 本轮批次上下文
-        const advisorTools = scopeAdvisorTools(
-          pickAdvisorTools(
-            tools as unknown as Record<string, AdvisorToolLike>,
-            advisorToolNames,
-          ),
-          { batchId: advisorAgentId, toolNames: advisorToolNames, signal: reviewSignal },
-        ) as unknown as ToolSet;
+        // info advisor 工具执行作用域：名册工具 + 独立中止/批次上下文，并绑定本次审阅的工具会话作用域
+        const advisorTools = bindToolSetConversationScope(
+          scopeAdvisorTools(
+            pickAdvisorTools(
+              tools as unknown as Record<string, AdvisorToolLike>,
+              advisorToolNames,
+            ),
+            { batchId: advisorAgentId, toolNames: advisorToolNames, signal: reviewSignal },
+          ) as unknown as ToolSet,
+          advisorToolScopeKey,
+        );
         const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         AgentRegistryCore.global().register({
           id: advisorAgentId,
