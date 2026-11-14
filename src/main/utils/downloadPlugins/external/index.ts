@@ -18,6 +18,12 @@ export type {
   PackageIntegrityStatus,
 } from './packageIntegrity';
 export type {
+  PackageSignatureResult,
+  PackageSignatureStatus,
+  PluginSignatureFile,
+  TrustedPluginKey,
+} from './signature';
+export type {
   DownloadPluginDiagnostics,
   DownloadPluginDiagnosticsItem,
   DownloadPluginGraphEdge,

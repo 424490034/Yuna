@@ -78,6 +78,8 @@
     "package:linux": "node scripts/package-timer.mjs --linux",
     "package:test": "node scripts/package-timer.mjs --test",
     "package:flatpak:host": "node scripts/package-flatpak-native-host.mjs",
+    "plugin:keygen": "node scripts/generate-download-plugin-key.mjs",
+    "plugin:sign": "node scripts/sign-download-plugin.mjs",
     "server:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p src/server/tsconfig.json",
     "server:build": "pnpm exec tsc -p src/server/tsconfig.build.json",
     "server:start": "node dist-server/index.js",
@@ -865,6 +867,10 @@
           "!video.exe",
           "!ffprobe.exe"
         ]
+      },
+      {
+        "from": "./resources/download-plugins/",
+        "to": "resources/download-plugins/"
       },
       {
         "from": "./resources/builtin-prompts/",

@@ -75,6 +75,18 @@ const normalizeRecord = (
       typeof value.sourcePath === 'string' ? value.sourcePath : '',
     packageDir: value.packageDir,
     digest: value.digest,
+    signatureStatus:
+      value.signatureStatus === 'verified' ||
+      value.signatureStatus === 'missing' ||
+      value.signatureStatus === 'invalid' ||
+      value.signatureStatus === 'untrusted' ||
+      value.signatureStatus === 'error'
+        ? value.signatureStatus
+        : undefined,
+    signatureKeyId:
+      typeof value.signatureKeyId === 'string'
+        ? value.signatureKeyId
+        : undefined,
     installedAt:
       typeof value.installedAt === 'number' ? value.installedAt : Date.now(),
     updatedAt:

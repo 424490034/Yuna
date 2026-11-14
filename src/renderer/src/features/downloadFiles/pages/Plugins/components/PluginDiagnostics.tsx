@@ -53,6 +53,21 @@ export const PluginDiagnostics: React.FC<PluginDiagnosticsProps> = ({
   /** 最近日志 */
   const logs = useMemo(() => item?.recentLogs.slice(-5) ?? [], [item]);
 
+  /** 签名状态文本 */
+  const signatureText = useMemo(() => {
+    if (!item?.signature) {
+      return '—';
+    }
+    const labels = {
+      verified: t('Verified'),
+      missing: t('Unsigned'),
+      invalid: t('Invalid'),
+      untrusted: t('Untrusted'),
+      error: t('Invalid'),
+    };
+    return labels[item.signature];
+  }, [item]);
+
   /** 调用关系文本 */
   const graph = useMemo(() => {
     if (!item) {
@@ -96,6 +111,19 @@ export const PluginDiagnostics: React.FC<PluginDiagnosticsProps> = ({
               {item.enabled ? t('Enabled') : t('Disabled')}
             </Badge>
             <Badge>{item.sourceType}</Badge>
+            {!item.builtin ? (
+              <Badge
+                $tone={
+                  item.signature === 'verified'
+                    ? 'ok'
+                    : item.signature === 'missing'
+                      ? 'muted'
+                      : 'warn'
+                }
+              >
+                {t('Signature')}: {signatureText}
+              </Badge>
+            ) : null}
             <Badge>
               {t('Rules')}: {item.ruleCount}
             </Badge>
@@ -111,6 +139,16 @@ export const PluginDiagnostics: React.FC<PluginDiagnosticsProps> = ({
             <DiagnosticValue>
               <Mono>{item.digest ?? '—'}</Mono>
             </DiagnosticValue>
+            {!item.builtin ? (
+              <>
+                <DiagnosticLabel>{t('Signature status')}</DiagnosticLabel>
+                <DiagnosticValue>{signatureText}</DiagnosticValue>
+                <DiagnosticLabel>{t('Signature key')}</DiagnosticLabel>
+                <DiagnosticValue>
+                  <Mono>{item.signatureKeyId ?? '—'}</Mono>
+                </DiagnosticValue>
+              </>
+            ) : null}
             <DiagnosticLabel>{t('Installed at')}</DiagnosticLabel>
             <DiagnosticValue>
               {item.installedAt ? formatLogTime(item.installedAt) : '—'}

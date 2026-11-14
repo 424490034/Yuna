@@ -4,6 +4,7 @@ import {
   computePackageDigest,
   computePackageDigestSync,
 } from './packageDigest';
+import { PLUGIN_SIGNATURE_FILE } from './signature';
 
 /** 包完整性状态 */
 export type PackageIntegrityStatus = 'ok' | 'mismatch' | 'missing' | 'error';
@@ -69,7 +70,9 @@ export const verifyPackageIntegrity = async (
     };
   }
   try {
-    const actualDigest = await computePackageDigest(packageDir);
+    const actualDigest = await computePackageDigest(packageDir, {
+      exclude: [PLUGIN_SIGNATURE_FILE],
+    });
     return buildResult(actualDigest, expectedDigest);
   } catch (error) {
     return {
@@ -106,7 +109,9 @@ export const verifyPackageIntegritySync = (
     };
   }
   try {
-    const actualDigest = computePackageDigestSync(packageDir);
+    const actualDigest = computePackageDigestSync(packageDir, {
+      exclude: [PLUGIN_SIGNATURE_FILE],
+    });
     return buildResult(actualDigest, expectedDigest);
   } catch (error) {
     return {

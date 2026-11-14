@@ -4,6 +4,11 @@ import path from 'node:path';
 import { parseExternalManifest } from './manifestValidator';
 import { computePackageDigest } from './packageDigest';
 import {
+  PLUGIN_SIGNATURE_FILE,
+  verifyPluginSignature,
+  type TrustedPluginKey,
+} from './signature';
+import {
   MAX_ENTRY_COUNT,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
@@ -161,15 +166,26 @@ export const readInstalledManifest = async (
   return manifest;
 };
 
+/** 插件签名校验选项 */
+export interface PluginPackageSignatureOptions {
+  /** 是否必须提供有效签名 */
+  required?: boolean;
+  /** 可信公钥 */
+  trustedKeys?: TrustedPluginKey[];
+}
+
 /** 读取并解包外部插件 */
 export const readPluginPackage = async ({
   sourcePath,
   stagingRoot,
+  signature,
 }: {
   /** 来源路径 */
   sourcePath: string;
   /** 暂存根目录 */
   stagingRoot: string;
+  /** 签名校验选项 */
+  signature?: PluginPackageSignatureOptions;
 }): Promise<DownloadPluginPackage> => {
   await assertExists(sourcePath);
   await assertNotSymbolicLink(sourcePath);
@@ -201,13 +217,36 @@ export const readPluginPackage = async ({
     const manifest = parseExternalManifest(rawManifest);
     await resolveScriptEntry(root, manifest);
     assertExternalManifestComplete(manifest);
-    const digest = await computePackageDigest(stagingDir);
+    const digest = await computePackageDigest(stagingDir, {
+      exclude: [PLUGIN_SIGNATURE_FILE],
+    });
+    const signatureResult = await verifyPluginSignature({
+      packageDir: stagingDir,
+      manifest,
+      digest,
+      trustedKeys: signature?.trustedKeys ?? [],
+    });
+    if (signatureResult.status === 'missing') {
+      if (signature?.required) {
+        throw new Error('插件包缺少签名文件 plugin.sig');
+      }
+    } else if (signatureResult.status === 'untrusted') {
+      throw new Error(
+        `插件签名密钥不受信任：${signatureResult.keyId ?? 'unknown'}`,
+      );
+    } else if (signatureResult.status !== 'verified') {
+      throw new Error(
+        `插件签名校验失败：${signatureResult.error ?? signatureResult.status}`,
+      );
+    }
     return {
       manifest,
       sourceType,
       sourcePath,
       stagingDir,
       digest,
+      signatureStatus: signatureResult.status,
+      signatureKeyId: signatureResult.keyId,
       fileCount: stats.fileCount,
       totalBytes: stats.totalBytes,
     };

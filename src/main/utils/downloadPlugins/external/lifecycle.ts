@@ -16,6 +16,7 @@ import {
   resolveTargetDir,
 } from './paths';
 import type { ExternalPluginRecordStore } from './recordStore';
+import type { TrustedPluginKey } from './signature';
 
 /** 外部插件生命周期上下文 */
 export interface ExternalPluginLifecycleContext {
@@ -31,6 +32,10 @@ export interface ExternalPluginLifecycleContext {
   now: () => number;
   /** 通知投递 */
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
+  /** 是否允许未签名插件 */
+  allowUnsigned?: boolean;
+  /** 可信公钥 */
+  trustedKeys?: TrustedPluginKey[];
 }
 
 /** 安装外部插件 */
@@ -39,7 +44,14 @@ export const installExternalPlugin = async (
   sourcePath: string,
 ): Promise<DownloadPluginInstallResult> => {
   const { registry, store, stagingRoot, now, notify } = context;
-  const pkg = await readPluginPackage({ sourcePath, stagingRoot });
+  const pkg = await readPluginPackage({
+    sourcePath,
+    stagingRoot,
+    signature: {
+      required: !context.allowUnsigned,
+      trustedKeys: context.trustedKeys ?? [],
+    },
+  });
   try {
     const { manifest } = pkg;
     if (registry.has(manifest.id)) {
@@ -70,6 +82,8 @@ export const installExternalPlugin = async (
       sourcePath: pkg.sourcePath,
       packageDir: targetDir,
       digest: pkg.digest,
+      signatureStatus: pkg.signatureStatus,
+      signatureKeyId: pkg.signatureKeyId,
       installedAt: timestamp,
       updatedAt: timestamp,
     };
@@ -120,7 +134,14 @@ export const updateExternalPlugin = async (
   if (registry.getManifest(id)?.builtin) {
     throw new Error(`内置插件不能更新：${id}`);
   }
-  const pkg = await readPluginPackage({ sourcePath, stagingRoot });
+  const pkg = await readPluginPackage({
+    sourcePath,
+    stagingRoot,
+    signature: {
+      required: !context.allowUnsigned,
+      trustedKeys: context.trustedKeys ?? [],
+    },
+  });
   try {
     if (pkg.manifest.id !== id) {
       throw new Error(`更新包标识不匹配：${pkg.manifest.id} ≠ ${id}`);
@@ -148,6 +169,8 @@ export const updateExternalPlugin = async (
       sourcePath: pkg.sourcePath,
       packageDir: targetDir,
       digest: pkg.digest,
+      signatureStatus: pkg.signatureStatus,
+      signatureKeyId: pkg.signatureKeyId,
       updatedAt: now(),
       lastError: undefined,
     };

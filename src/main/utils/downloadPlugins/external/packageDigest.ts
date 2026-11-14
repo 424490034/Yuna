@@ -3,8 +3,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
+/** 包摘要选项 */
+export interface PackageDigestOptions {
+  /** 不参与摘要的相对路径 */
+  exclude?: readonly string[];
+}
+
 /** 递归列出包内文件 */
-const listFiles = (root: string): string[] => {
+const listFiles = (root: string, exclude: ReadonlySet<string>): string[] => {
   const result: string[] = [];
   /** 递归遍历 */
   const walk = (current: string, relative: string): void => {
@@ -19,7 +25,10 @@ const listFiles = (root: string): string[] => {
         return;
       }
       if (entry.isFile()) {
-        result.push(childRelative);
+        const normalized = childRelative.replace(/\\/g, '/');
+        if (!exclude.has(normalized)) {
+          result.push(childRelative);
+        }
       }
     });
   };
@@ -39,13 +48,25 @@ const updateFileHash = (
 };
 
 /**
+ * 归一化摘要排除路径
+ * @param options 摘要选项
+ * @returns 排除集合
+ */
+const resolveExclude = (options?: PackageDigestOptions): Set<string> =>
+  new Set((options?.exclude ?? []).map((item) => item.replace(/\\/g, '/')));
+
+/**
  * 计算包摘要
  * @param root 包根目录
+ * @param options 摘要选项
  * @returns SHA-256 摘要
  */
-export const computePackageDigest = async (root: string): Promise<string> => {
+export const computePackageDigest = async (
+  root: string,
+  options?: PackageDigestOptions,
+): Promise<string> => {
   const hash = createHash('sha256');
-  for (const relative of listFiles(root)) {
+  for (const relative of listFiles(root, resolveExclude(options))) {
     const content = await fsp.readFile(path.join(root, relative));
     updateFileHash(hash, relative, content);
   }
@@ -55,11 +76,15 @@ export const computePackageDigest = async (root: string): Promise<string> => {
 /**
  * 同步计算包摘要
  * @param root 包根目录
+ * @param options 摘要选项
  * @returns SHA-256 摘要
  */
-export const computePackageDigestSync = (root: string): string => {
+export const computePackageDigestSync = (
+  root: string,
+  options?: PackageDigestOptions,
+): string => {
   const hash = createHash('sha256');
-  for (const relative of listFiles(root)) {
+  for (const relative of listFiles(root, resolveExclude(options))) {
     const content = readFileSync(path.join(root, relative));
     updateFileHash(hash, relative, content);
   }

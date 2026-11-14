@@ -14,6 +14,11 @@ import {
 } from './packageIntegrity';
 import { describeRule } from './ruleValidator';
 import type { ExternalPluginRecordStore } from './recordStore';
+import {
+  verifyPluginSignatureSync,
+  type PackageSignatureResult,
+  type TrustedPluginKey,
+} from './signature';
 
 /** 复核外部插件包完整性 */
 const resolveIntegrity = (
@@ -34,6 +39,30 @@ const resolveIntegrity = (
   }
 };
 
+/** 复核外部插件签名 */
+const resolveSignature = (
+  record: DownloadPluginInstallRecord | undefined,
+  manifest: DownloadPluginDefinition['manifest'] | undefined,
+  trustedKeys: TrustedPluginKey[],
+): PackageSignatureResult | undefined => {
+  if (!record || manifest?.builtin) {
+    return undefined;
+  }
+  try {
+    return verifyPluginSignatureSync({
+      packageDir: record.packageDir,
+      manifest: manifest ?? { id: record.id, version: record.version },
+      digest: record.digest,
+      trustedKeys,
+    });
+  } catch (error) {
+    return {
+      status: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
 /** 构造诊断条目 */
 const buildDiagnosticsItem = ({
   registry,
@@ -41,12 +70,14 @@ const buildDiagnosticsItem = ({
   enabled,
   record,
   loadError,
+  trustedKeys,
 }: {
   registry: DownloadPluginRegistry;
   definition?: DownloadPluginDefinition;
   enabled: boolean;
   record?: DownloadPluginInstallRecord;
   loadError?: string;
+  trustedKeys: TrustedPluginKey[];
 }): DownloadPluginDiagnosticsItem => {
   const manifest = definition?.manifest;
   const id = manifest?.id ?? record?.id ?? '';
@@ -62,6 +93,7 @@ const buildDiagnosticsItem = ({
     })),
   }));
   const integrity = resolveIntegrity(record, manifest?.builtin);
+  const signature = resolveSignature(record, manifest, trustedKeys);
   return {
     id,
     name: manifest?.name ?? record?.id ?? id,
@@ -74,6 +106,8 @@ const buildDiagnosticsItem = ({
     digest: record?.digest,
     integrity: integrity?.status,
     actualDigest: integrity?.actualDigest,
+    signature: signature?.status,
+    signatureKeyId: signature?.keyId,
     installedAt: record?.installedAt,
     updatedAt: record?.updatedAt,
     manifestErrors: loadError ? [loadError] : [],
@@ -123,6 +157,7 @@ export const buildExternalDiagnostics = ({
   store,
   packageRoot,
   now,
+  trustedKeys = [],
 }: {
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
@@ -132,6 +167,8 @@ export const buildExternalDiagnostics = ({
   packageRoot: string;
   /** 时间源 */
   now: () => number;
+  /** 可信公钥 */
+  trustedKeys?: TrustedPluginKey[];
 }): DownloadPluginDiagnostics => {
   const state = store.load();
   const items: DownloadPluginDiagnosticsItem[] = registry
@@ -142,6 +179,7 @@ export const buildExternalDiagnostics = ({
         definition: registry.getDefinition(descriptor.manifest.id),
         enabled: descriptor.enabled,
         record: state.plugins[descriptor.manifest.id],
+        trustedKeys,
       }),
     );
   const registered = new Set(items.map((item) => item.id));
@@ -155,6 +193,7 @@ export const buildExternalDiagnostics = ({
         enabled: false,
         record,
         loadError: record.lastError ?? '插件未注册',
+        trustedKeys,
       }),
     );
   });

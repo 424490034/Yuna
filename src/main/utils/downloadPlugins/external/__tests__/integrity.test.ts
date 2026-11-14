@@ -76,6 +76,7 @@ describe('external plugin package integrity', () => {
     const manager = createExternalPluginManager({
       registry: createRegistry(),
       baseDir,
+      allowUnsigned: true,
     });
     await manager.install(goodSource);
     await manager.install(tamperedSource);
@@ -89,7 +90,11 @@ describe('external plugin package integrity', () => {
     await fsp.appendFile(path.join(tamperedDir, 'plugin.json'), '\n', 'utf8');
 
     const registry = createRegistry();
-    const nextManager = createExternalPluginManager({ registry, baseDir });
+    const nextManager = createExternalPluginManager({
+      registry,
+      baseDir,
+      allowUnsigned: true,
+    });
     const sync = await nextManager.sync();
 
     expect(sync.loaded).toEqual(['example.good']);
@@ -129,6 +134,7 @@ describe('external plugin package integrity', () => {
     const manager = createExternalPluginManager({
       registry: createRegistry(),
       baseDir,
+      allowUnsigned: true,
     });
     await manager.install(source);
     await fsp.rm(path.join(baseDir, 'packages', 'example.missing', '1.0.0'), {
@@ -137,7 +143,11 @@ describe('external plugin package integrity', () => {
     });
 
     const registry = createRegistry();
-    const nextManager = createExternalPluginManager({ registry, baseDir });
+    const nextManager = createExternalPluginManager({
+      registry,
+      baseDir,
+      allowUnsigned: true,
+    });
     const sync = await nextManager.sync();
     expect(sync.failed[0]?.error).toContain('插件包完整性校验失败');
     expect(registry.has('example.missing')).toBe(false);

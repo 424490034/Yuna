@@ -39,7 +39,11 @@ describe('external script plugin manager', () => {
       store: createMemoryDownloadPluginStore(),
       definitions: [],
     });
-    const manager = createExternalPluginManager({ registry, baseDir });
+    const manager = createExternalPluginManager({
+      registry,
+      baseDir,
+      allowUnsigned: true,
+    });
 
     const result = await manager.install(source);
 

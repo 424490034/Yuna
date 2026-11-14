@@ -19,6 +19,10 @@ import {
   resolveStagingRoot,
 } from './recordStore';
 import type { ExternalPluginRecordStore } from './recordStore';
+import {
+  loadTrustedPluginKeys,
+  type TrustedPluginKey,
+} from './signature';
 import { syncInstalledPlugins } from './sync';
 
 /** 外部插件管理器参数 */
@@ -33,6 +37,10 @@ export interface ExternalPluginManagerOptions {
   now?: () => number;
   /** 通知投递 */
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
+  /** 是否允许未签名插件（仅测试或迁移场景） */
+  allowUnsigned?: boolean;
+  /** 可信公钥 */
+  trustedKeys?: TrustedPluginKey[];
 }
 
 /** 外部插件管理器 */
@@ -56,6 +64,8 @@ export const createExternalPluginManager = ({
   store = createExternalPluginRecordStore(baseDir),
   now = () => Date.now(),
   notify,
+  allowUnsigned = false,
+  trustedKeys = loadTrustedPluginKeys(),
 }: ExternalPluginManagerOptions): ExternalPluginManager => {
   const packageRoot = resolvePackageRoot(baseDir);
   const stagingRoot = resolveStagingRoot(baseDir);
@@ -66,11 +76,19 @@ export const createExternalPluginManager = ({
     stagingRoot,
     now,
     notify,
+    allowUnsigned,
+    trustedKeys,
   };
 
   return {
     sync(): Promise<DownloadPluginSyncResult> {
-      return syncInstalledPlugins({ registry, store, packageRoot, notify });
+      return syncInstalledPlugins({
+        registry,
+        store,
+        packageRoot,
+        notify,
+        trustedKeys,
+      });
     },
     install(sourcePath: string): Promise<DownloadPluginInstallResult> {
       return installExternalPlugin(context, sourcePath);
@@ -90,6 +108,7 @@ export const createExternalPluginManager = ({
         store,
         packageRoot,
         now,
+        trustedKeys,
       });
     },
   };

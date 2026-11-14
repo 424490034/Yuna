@@ -5,6 +5,8 @@ dist-server
 # Headless Server runtime data
 /downloads/
 /data/
+# Download plugin signing keys
+private-key.pem
 # Runtime data
 pids
 *.pid

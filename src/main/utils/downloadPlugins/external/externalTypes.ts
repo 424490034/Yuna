@@ -5,6 +5,7 @@ import type {
   DownloadPluginManifest,
 } from '../types';
 import type { PackageIntegrityStatus } from './packageIntegrity';
+import type { PackageSignatureStatus } from './signature';
 
 /** 外部插件安装来源 */
 export type DownloadPluginSourceType =
@@ -27,6 +28,10 @@ export interface DownloadPluginInstallRecord {
   packageDir: string;
   /** 包摘要 */
   digest: string;
+  /** 签名校验状态 */
+  signatureStatus?: PackageSignatureStatus;
+  /** 签名密钥标识 */
+  signatureKeyId?: string;
   /** 安装时间 */
   installedAt: number;
   /** 更新时间 */
@@ -55,6 +60,10 @@ export interface DownloadPluginPackage {
   stagingDir: string;
   /** 包摘要 */
   digest: string;
+  /** 签名校验状态 */
+  signatureStatus: PackageSignatureStatus;
+  /** 签名密钥标识 */
+  signatureKeyId?: string;
   /** 文件数量 */
   fileCount: number;
   /** 文件总字节数 */
@@ -101,6 +110,10 @@ export interface DownloadPluginDiagnosticsItem {
   integrity?: PackageIntegrityStatus;
   /** 复核得到的实际摘要 */
   actualDigest?: string;
+  /** 签名校验状态 */
+  signature?: PackageSignatureStatus;
+  /** 签名密钥标识 */
+  signatureKeyId?: string;
   /** 安装时间 */
   installedAt?: number;
   /** 更新时间 */

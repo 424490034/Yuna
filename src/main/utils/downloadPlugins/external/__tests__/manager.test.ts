@@ -87,6 +87,7 @@ describe('external plugin manager', () => {
     const manager = createExternalPluginManager({
       registry,
       baseDir,
+      allowUnsigned: true,
       now: () => 1700000000000,
     });
 
@@ -99,6 +100,7 @@ describe('external plugin manager', () => {
     const nextManager = createExternalPluginManager({
       registry: nextRegistry,
       baseDir,
+      allowUnsigned: true,
     });
     const sync = await nextManager.sync();
     expect(sync.loaded).toEqual(['example.manager']);
@@ -122,7 +124,11 @@ describe('external plugin manager', () => {
     const root = await createTempDir();
     const baseDir = path.join(root, 'data');
     const registry = createRegistry();
-    const manager = createExternalPluginManager({ registry, baseDir });
+    const manager = createExternalPluginManager({
+      registry,
+      baseDir,
+      allowUnsigned: true,
+    });
     const source = await writePlugin({
       root,
       id: 'example.version',
@@ -152,6 +158,7 @@ describe('external plugin manager', () => {
       registry,
       baseDir,
       store,
+      allowUnsigned: true,
     });
     const first = await writePlugin({
       root,
@@ -182,7 +189,11 @@ describe('external plugin manager', () => {
     const root = await createTempDir();
     const baseDir = path.join(root, 'data');
     const registry = createRegistry();
-    const manager = createExternalPluginManager({ registry, baseDir });
+    const manager = createExternalPluginManager({
+      registry,
+      baseDir,
+      allowUnsigned: true,
+    });
     const first = await writePlugin({
       root,
       id: 'example.upgrade',
@@ -230,6 +241,7 @@ describe('external plugin manager', () => {
     const manager = createExternalPluginManager({
       registry,
       baseDir: path.join(root, 'data'),
+      allowUnsigned: true,
     });
     expect(() => manager.uninstall('builtin.guard')).toThrow('未安装');
     await fsp.rm(root, { recursive: true, force: true });
