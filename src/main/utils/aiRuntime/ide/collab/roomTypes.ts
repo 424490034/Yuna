@@ -1,0 +1,108 @@
+/**
+ * 房间与参与者记录/视图类型。
+ */
+import type { CollabOpLog } from './opLogCore';
+import type { CollabFrameQueue } from './queueCore';
+import type { CollabRelayClient, CollabRelayStatus } from './relayClientCore';
+import type { CollabEntry, CollabShareScope } from './types';
+import type { CollabRoomSecrets } from './cryptoCore';
+
+/** guest 记录 */
+export interface CollabGuestRecord {
+  /** guest 标识 */
+  guestId: string;
+  /** 显示名 */
+  displayName: string;
+  /** 是否只读 */
+  readOnly: boolean;
+  /** 加入时间 */
+  joinedAt: number;
+  /** 最近心跳时间 */
+  lastSeenAt: number;
+  /** guest 已复制条目 */
+  entries: CollabEntry[];
+  /** guest 已收到最大序号 */
+  lastSeq: number;
+  /** guest 已复制条目 id */
+  entryIds: Set<string>;
+  /** 待发送帧队列 */
+  queue: CollabFrameQueue;
+  /** 是否必须重新收快照 */
+  resyncRequired: boolean;
+}
+
+/** 房间记录 */
+export interface CollabRoomRecord {
+  /** 房间标识 */
+  roomId: string;
+  /** host 标识 */
+  hostId: string;
+  /** 被共享会话 */
+  sessionId: string;
+  /** 共享范围 */
+  scope: CollabShareScope;
+  /** 是否只读 */
+  readOnly: boolean;
+  /** 创建时间 */
+  createdAt: number;
+  /** 最近更新时间 */
+  updatedAt: number;
+  /** host 最近心跳 */
+  lastHostSeenAt: number;
+  /** 口令材料（无口令时为空） */
+  secrets?: CollabRoomSecrets;
+  /** 增量日志 */
+  log: CollabOpLog;
+  /** 快照整体摘要 */
+  snapshotDigest: string;
+  /** host 当前条目 */
+  entries: CollabEntry[];
+  /** host 当前条目 id 集合（增量 diff 用） */
+  entryIds: Set<string>;
+  /** guest 表 */
+  guests: Map<string, CollabGuestRecord>;
+  /** 可选 relay 客户端 */
+  relay?: CollabRelayClient;
+}
+
+/** 房间公共视图（不含口令与密钥） */
+export interface CollabRoomView {
+  /** 房间标识 */
+  roomId: string;
+  /** host 标识 */
+  hostId: string;
+  /** 会话标识 */
+  sessionId: string;
+  /** 共享范围 */
+  scope: CollabShareScope;
+  /** 是否只读 */
+  readOnly: boolean;
+  /** 参与者数量（含 host） */
+  participants: number;
+  /** 条目数量 */
+  entryCount: number;
+  /** 快照摘要 */
+  snapshotDigest: string;
+  /** 日志起点序号 */
+  baseSeq: number;
+  /** 最新序号 */
+  nextSeq: number;
+  /** 是否启用 relay */
+  relayEnabled: boolean;
+  /** relay 状态 */
+  relayStatus: CollabRelayStatus;
+}
+
+/** guest 公共视图 */
+export interface CollabGuestView {
+  /** guest 标识 */
+  guestId: string;
+  /** 显示名 */
+  displayName: string;
+  /** 是否只读 */
+  readOnly: boolean;
+  /** 已收到条目数 */
+  entryCount: number;
+  /** 已收到最大序号 */
+  lastSeq: number;
+}

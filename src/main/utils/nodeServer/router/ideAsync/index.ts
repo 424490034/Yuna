@@ -17,6 +17,8 @@ import ideAgentRuntimeRpc from '../../server/ideAsync/agentRuntimeRpc'
 import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
 import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
 import ideBlobBrokerRpc from '../../server/ideAsync/blobBrokerRpc'
+import ideCollabRpc from '../../server/ideAsync/collabRpc'
+import collabEventsHandler from '../../server/ideAsync/collabEvents'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import {
   handleSecurityScanImport,
@@ -73,6 +75,9 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeShareUploadRpc]: ideShareUploadRpc,
   // info 图像外链托管统计查询与缓存清理
   [NodeIPCServerUrl.IdeBlobBrokerRpc]: ideBlobBrokerRpc,
+  // info 协作会话共享（本地房间 RPC + guest SSE 事件流）
+  [NodeIPCServerUrl.IdeCollabRpc]: ideCollabRpc,
+  [NodeIPCServerUrl.IdeCollabEvents]: collabEventsHandler,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdeSecurityScanImport]: handleSecurityScanImport,
   [NodeIPCServerUrl.IdeSecurityScanCompare]: handleSecurityScanCompare,

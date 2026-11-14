@@ -1,0 +1,214 @@
+/**
+ * 协作会话共享协议的基础类型与边界常量。
+ * 协议只在主进程内使用，帧允许序列化后经本地 IPC 或可选中继传输。
+ */
+
+/** 协议版本号，双方版本不一致时拒绝握手 */
+export const COLLAB_PROTOCOL_VERSION = 1;
+
+/** 单帧最大字节数（UTF-8） */
+export const COLLAB_MAX_FRAME_BYTES = 1024 * 1024;
+
+/** 单个会话标识最大字符数 */
+export const COLLAB_MAX_SESSION_ID_CHARS = 128;
+
+/** 房间标识最大字符数 */
+export const COLLAB_MAX_ROOM_ID_CHARS = 64;
+
+/** 显示名最大字符数 */
+export const COLLAB_MAX_DISPLAY_NAME_CHARS = 64;
+
+/** 单块快照最多携带的条目数 */
+export const COLLAB_MAX_CHUNK_ENTRIES = 500;
+
+/** 普通文本字段最大字符数 */
+export const COLLAB_MAX_TEXT_CHARS = 64 * 1024;
+
+/** 摘要字符串长度（sha256 十六进制） */
+export const COLLAB_DIGEST_CHARS = 64;
+
+/** 协作角色 */
+export type CollabRole = 'host' | 'guest';
+
+/** 共享范围：仅当前会话或整房默认范围（范围变更仅 host 可执行） */
+export type CollabShareScope = 'session' | 'room';
+
+/** 协作 JSON 对象（会话条目允许任意可序列化结构） */
+export type CollabEntry = Record<string, unknown>;
+
+/** 增量操作类型 */
+export type CollabOpKind = 'entry-append' | 'scope-update';
+
+/** 主机推送给 guest 的增量操作 */
+export interface CollabOp {
+  /** 全局单调递增序号 */
+  seq: number;
+  /** 操作类型 */
+  kind: CollabOpKind;
+  /** 条目 id（entry-append 必填） */
+  entryId?: string;
+  /** 会话条目（entry-append 必填） */
+  entry?: CollabEntry;
+  /** 共享范围（scope-update 必填） */
+  scope?: CollabShareScope;
+}
+
+/** 帧公共字段 */
+export interface CollabFrameBase {
+  /** 协议版本 */
+  v: number;
+  /** 会话标识 */
+  sessionId: string;
+  /** 帧序号（快照块使用块序号，其余使用操作序号） */
+  seq: number;
+}
+
+/** 主机到 guest 的帧 */
+export type CollabHostFrame =
+  | (CollabFrameBase & {
+      /** 欢迎帧 */
+      t: 'welcome';
+      /** 房间标识 */
+      roomId: string;
+      /** 快照条目总数 */
+      entryCount: number;
+      /** 快照整体摘要 */
+      snapshotDigest: string;
+      /** 是否只读 */
+      readOnly: boolean;
+      /** 显示名 */
+      displayName: string;
+      /** 当前日志起点序号 */
+      baseSeq: number;
+    })
+  | (CollabFrameBase & {
+      /** 快照分块 */
+      t: 'snapshot-chunk';
+      /** 块序号（从 0 开始） */
+      chunkIndex: number;
+      /** 块总数 */
+      chunkCount: number;
+      /** 块内条目 */
+      entries: CollabEntry[];
+      /** 块摘要 */
+      digest: string;
+      /** 是否最后一块 */
+      final: boolean;
+    })
+  | (CollabFrameBase & {
+      /** 增量操作 */
+      t: 'op';
+      /** 操作内容 */
+      op: CollabOp;
+    })
+  | (CollabFrameBase & {
+      /** 房间状态 */
+      t: 'state';
+      /** 参与者数量 */
+      participants: number;
+      /** 共享范围 */
+      scope: CollabShareScope;
+    })
+  | (CollabFrameBase & {
+      /** 结束帧 */
+      t: 'bye';
+      /** 结束原因 */
+      reason: string;
+    })
+  | (CollabFrameBase & {
+      /** 错误帧 */
+      t: 'error';
+      /** 错误码 */
+      code: string;
+      /** 错误描述 */
+      message: string;
+      /** 是否要求重新同步 */
+      resync?: boolean;
+    });
+
+/** guest 到主机的帧 */
+export type CollabGuestFrame =
+  | (CollabFrameBase & {
+      /** 握手帧 */
+      t: 'hello';
+      /** 房间标识 */
+      roomId: string;
+      /** 显示名 */
+      displayName: string;
+    })
+  | (CollabFrameBase & {
+      /** 离开帧 */
+      t: 'leave';
+    })
+  | (CollabFrameBase & {
+      /** 重同步请求 */
+      t: 'resync';
+      /** guest 已收到的最大序号 */
+      fromSeq: number;
+    })
+  | (CollabFrameBase & {
+      /** 心跳帧 */
+      t: 'ping';
+    })
+  | (CollabFrameBase & {
+      /** 停止共享请求（仅 host 可执行） */
+      t: 'stop-share';
+      /** 房间标识 */
+      roomId: string;
+    });
+
+/** 任意方向的协作帧 */
+export type CollabFrame = CollabHostFrame | CollabGuestFrame;
+
+/** 协作错误码 */
+export type CollabErrorCode =
+  | 'invalid-frame'
+  | 'unsupported-version'
+  | 'frame-too-large'
+  | 'invalid-field'
+  | 'not-found'
+  | 'forbidden'
+  | 'invalid-passphrase'
+  | 'session-unavailable'
+  | 'queue-overflow'
+  | 'relay-invalid'
+  | 'resync-required';
+
+/** 统一结果类型 */
+export type CollabResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; code: CollabErrorCode; message: string };
+
+/** 生成成功结果 */
+export function collabOk<T>(value: T): CollabResult<T> {
+  return { ok: true, value };
+}
+
+/** 生成失败结果 */
+export function collabFail<T>(code: CollabErrorCode, message: string): CollabResult<T> {
+  return { ok: false, code, message };
+}
+
+/** 快照块结构 */
+export interface CollabSnapshotChunk {
+  /** 块序号 */
+  chunkIndex: number;
+  /** 块总数 */
+  chunkCount: number;
+  /** 块内条目 */
+  entries: CollabEntry[];
+  /** 块摘要 */
+  digest: string;
+  /** 是否最后一块 */
+  final: boolean;
+}
+
+/** 入队帧载荷 */
+export interface CollabQueuedFrame {
+  /** 待发送帧 */
+  frame: CollabFrame;
+  /** 估算字节数 */
+  bytes: number;
+  /** 帧种类 */
+  kind: 'snapshot' | 'op' | 'state';
+}

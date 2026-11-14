@@ -1371,6 +1371,10 @@ export enum NodeIPCServerUrl {
   IdeShareUploadRpc = '/ide/share-upload/rpc',
   // info IDE 图像外链托管 RPC（统计查询/缓存清理）
   IdeBlobBrokerRpc = '/ide/blob-broker/rpc',
+  // info IDE 协作会话 RPC（创建/加入/离开/状态/轮询）
+  IdeCollabRpc = '/ide/collab/rpc',
+  // info IDE 协作 guest 事件流（SSE，长连接推送增量帧）
+  IdeCollabEvents = '/ide/collab/events',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 安全扫描 SARIF 导入 RPC（多文件解析并写入项目隔离扫描库）

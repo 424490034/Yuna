@@ -578,6 +578,7 @@ export const SettingsPage = memo(function SettingsPage({
 									onChangeBotIntegrations={onChangeBotIntegrations}
 									modelEntries={modelEntries}
 									modelProviders={modelProviders}
+									threadId={threadId ?? undefined}
 								/>
 							) : null}
 
