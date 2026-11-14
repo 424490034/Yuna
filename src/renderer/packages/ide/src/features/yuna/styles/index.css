@@ -38848,3 +38848,62 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-settings-field-hint--error {
 	color: var(--void-danger, var(--void-fg-1));
 }
+
+/* 协作会话共享卡片：复用 agent card 视觉，仅补充网格/状态行间距 */
+.ref-settings-collab-card {
+	margin-bottom: 16px;
+}
+
+.ref-settings-collab-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.ref-settings-collab-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.ref-settings-collab-status {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin-top: 12px;
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
+.ref-settings-collab-status strong {
+	font-weight: 600;
+	color: var(--void-fg-0);
+	word-break: break-all;
+}
+
+.ref-settings-collab-badge {
+	padding: 2px 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-2);
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
+.ref-settings-collab-divider {
+	margin: 16px 0;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-settings-collab-error {
+	margin: 8px 0 0;
+	font-size: 12px;
+	color: var(--void-status-danger-text);
+}
+
+.ref-settings-collab-notice {
+	margin: 8px 0 0;
+}

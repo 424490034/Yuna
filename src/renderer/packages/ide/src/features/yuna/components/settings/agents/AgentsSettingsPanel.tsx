@@ -10,6 +10,7 @@ import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
+import { SettingsCollabShareCard } from '../SettingsCollabShareCard';
 
 const SettingsAgentBehaviorPanel = lazy(() =>
 	import('../SettingsAgentBehaviorPanel').then((m) => ({ default: m.SettingsAgentBehaviorPanel })),
@@ -47,6 +48,8 @@ export interface AgentsSettingsPanelProps {
 	modelEntries: UserModelEntry[];
 	/** 提供商列表 */
 	modelProviders: UserLlmProvider[];
+	/** 当前线程标识（协作共享目标） */
+	threadId?: string;
 }
 
 /**
@@ -104,12 +107,15 @@ export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 			<SettingsTabBody hidden={tab !== 'team'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					{visited.has('team') ? (
-						<SettingsTeamPanel
-							value={props.teamSettings}
-							onChange={props.onChangeTeamSettings}
-							modelEntries={props.modelEntries}
-							modelProviders={props.modelProviders}
-						/>
+						<>
+							<SettingsCollabShareCard threadId={props.threadId} />
+							<SettingsTeamPanel
+								value={props.teamSettings}
+								onChange={props.onChangeTeamSettings}
+								modelEntries={props.modelEntries}
+								modelProviders={props.modelProviders}
+							/>
+						</>
 					) : null}
 				</Suspense>
 			</SettingsTabBody>
