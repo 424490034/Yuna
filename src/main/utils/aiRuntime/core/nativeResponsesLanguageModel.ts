@@ -41,6 +41,8 @@ import {
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
+// info provider 原生文件占位 URL → Responses input_image.file_id 改写（无占位时零改动直通）
+import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
 import type { ModelCapabilities } from './types';
 // info WebSocket 传输（opt-in）：连接池、首帧预取与「未产出才回退」语义
 import {
@@ -367,20 +369,22 @@ export function createOpenAIResponsesLanguageModel(
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
-  const fetchFn: FetchFunction = resolveFetchFn(
-    config.traceContext,
-    config.proxyUrl,
-    config.proxyNoProxy,
-    config.provider,
-    config.apiKeys,
-    {
-      onAccountSwitch: handleAccountSwitch,
-      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
-      ...(config.rotationReclaimPrimaryKey === true
-        ? { reclaimPrimaryKey: true }
-        : {}),
-    },
-  );
+  const fetchFn: FetchFunction = createProviderFileReferenceFetch(
+    resolveFetchFn(
+      config.traceContext,
+      config.proxyUrl,
+      config.proxyNoProxy,
+      config.provider,
+      config.apiKeys,
+      {
+        onAccountSwitch: handleAccountSwitch,
+        // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+        ...(config.rotationReclaimPrimaryKey === true
+          ? { reclaimPrimaryKey: true }
+          : {}),
+      },
+    ),
+  ) as FetchFunction;
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
   const effortFallbackState = createReasoningEffortFallbackState();

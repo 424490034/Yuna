@@ -222,6 +222,25 @@ export type AgentBlobSettings = {
 	ttlHours?: number;
 };
 
+/** 图像外链托管上传器标识（与主进程 blobBroker/types 同构） */
+export type AgentBlobBrokerUploaderId = 'provider-files' | 'self-hosted' | 'anonymous';
+
+/** 图像外链托管设置（与主进程 blobBroker/settings 同构） */
+export type AgentBlobBrokerSettings = {
+	/** 总开关（缺省关闭） */
+	enabled?: boolean;
+	/** 上传器优先级（按顺序尝试） */
+	priority?: AgentBlobBrokerUploaderId[];
+	/** provider 原生 files 上传开关 */
+	providerFiles?: { openai?: boolean; anthropic?: boolean };
+	/** 自托管 HTTP 上传器设置 */
+	selfHosted?: { endpoint?: string; token?: string; fieldName?: string };
+	/** 缓存容量上限（字节；0=不限） */
+	cacheCapacityBytes?: number;
+	/** 缓存保留窗口（小时；0=不过期） */
+	ttlHours?: number;
+};
+
 /** 按模型压缩阈值覆盖单条目（与主进程 modelCompactionThresholdCore 条目同构） */
 export type AgentCompactionModelThresholdEntry = {
 	/** 模型匹配键：模型 id 或 provider/id 精确值，或 `*` 结尾前缀（精确优先、最长前缀胜出） */
@@ -343,6 +362,8 @@ export type AgentCustomization = {
 	costGate?: AgentCostGateSettings;
 	/** blob 附件外置（内容寻址落盘；缺省关闭行为与既有链路一致） */
 	blob?: AgentBlobSettings;
+	/** 图像外链托管（缺省关闭；开启后出站图片优先改写为远端引用） */
+	blobBroker?: AgentBlobBrokerSettings;
 	/** 稳定知识块冻结注入（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作） */
 	stableKnowledge?: boolean;
 	/** 受限目录列表（命中即无论审批档位强制审批；空数组零行为变化） */
@@ -424,6 +445,15 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	// info 每模型提示配置默认空映射：缺省零覆盖，默认提示与全局档位不变
 	modelPromptTemplates: {},
 	modelDelegationTiers: {},
+	// info 图像外链托管默认关闭；开启后按优先级尝试上传器，失败回落 base64
+	blobBroker: {
+		enabled: false,
+		priority: ['provider-files', 'self-hosted', 'anonymous'],
+		providerFiles: { openai: true, anthropic: true },
+		selfHosted: { endpoint: '', token: '', fieldName: 'file' },
+		cacheCapacityBytes: 268435456,
+		ttlHours: 168,
+	},
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

@@ -16,6 +16,7 @@ import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
 import ideAgentRuntimeRpc from '../../server/ideAsync/agentRuntimeRpc'
 import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
 import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
+import ideBlobBrokerRpc from '../../server/ideAsync/blobBrokerRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import {
   handleSecurityScanImport,
@@ -70,6 +71,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeSessionPackRpc]: ideSessionPackRpc,
   // info 分享密封包上传与 gist 令牌管理
   [NodeIPCServerUrl.IdeShareUploadRpc]: ideShareUploadRpc,
+  // info 图像外链托管统计查询与缓存清理
+  [NodeIPCServerUrl.IdeBlobBrokerRpc]: ideBlobBrokerRpc,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdeSecurityScanImport]: handleSecurityScanImport,
   [NodeIPCServerUrl.IdeSecurityScanCompare]: handleSecurityScanCompare,

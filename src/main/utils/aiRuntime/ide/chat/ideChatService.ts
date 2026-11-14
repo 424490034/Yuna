@@ -193,6 +193,9 @@ import {
   resolveBlobExternalizationConfig,
 } from './blobRegistryCore';
 import { resolveBlobRefsInMessages } from './blobFetchCore';
+// info 图像外链托管：出站图片优先改写为远端引用（失败回落 base64）
+import { getBlobBrokerService } from './blobBroker/service';
+import { resolveBlobBrokerSettings } from './blobBroker/settings';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
 import {
@@ -21219,6 +21222,26 @@ export async function runIdeChatTurn(
       blobSendRegistry
         ? resolveBlobRefsInMessages(messages, { registry: blobSendRegistry })
         : messages;
+    // info 图像外链托管（默认关闭）：开启后出站图片按优先级改写为 URL/provider 文件引用，
+    // info 关闭时不创建服务、不改写任何消息；改写失败由服务内部回退 base64
+    const blobBrokerService = resolveBlobBrokerSettings().enabled
+      ? getBlobBrokerService()
+      : null;
+    const blobBrokerProvider = {
+      apiProtocol: resolution.config.apiProtocol,
+      vendorId: resolution.config.vendorId,
+      baseUrl: resolution.config.baseUrl,
+      apiKey: resolution.config.apiKey,
+      ...(resolution.config.oauthAuth?.provider === 'claude'
+        ? { oauthAccessToken: resolution.config.oauthAuth.accessToken }
+        : {}),
+    };
+    const decorateOutgoingImages = async (
+      messages: ModelMessage[],
+    ): Promise<ModelMessage[]> =>
+      blobBrokerService
+        ? blobBrokerService.decorateMessages(messages, blobBrokerProvider)
+        : messages;
     // info 最近一次真实出站消息（含本步尾部注入/裁剪/断点）：预热重放基线，
     // info 修复多步轮次「预热只刷新轮首条目、最有价值的轮尾条目从未续热」问题
     let lastStepRequestMessages: ModelMessage[] | null = null;
@@ -21290,6 +21313,16 @@ export async function runIdeChatTurn(
           // info 记录最近一次真实出站消息（预热重放基线）
           lastStepRequestMessages = finalized;
           return finalized;
+        };
+        // info 出站图片外链改写（async，仅开关开启时实际生效）：改写后的消息才是真实出站字节
+        const finalizeStepMessagesForSend = async (
+          legacyMessages: ModelMessage[],
+        ): Promise<ModelMessage[]> => {
+          const decorated = await decorateOutgoingImages(
+            finalizeStepMessages(legacyMessages),
+          );
+          lastStepRequestMessages = decorated;
+          return decorated;
         };
         // info 死路停驻后不再发送：未裁剪视图必然超窗，继续请求只会反复 400 并浪费 token
         if (midTurnDeadEnd) {
@@ -21732,9 +21765,9 @@ export async function runIdeChatTurn(
         if (!trimmed) {
           // info 无需裁剪但有 steer 注入：仍需返回覆盖消息（否则注入不生效）
           if (sendPathMode === 'entry') {
-            return { messages: finalizeStepMessages(withSteer) };
+            return { messages: await finalizeStepMessagesForSend(withSteer) };
           }
-          const notTrimmed = finalizeStepMessages(withSteer);
+          const notTrimmed = await finalizeStepMessagesForSend(withSteer);
           return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         // info 条目账本：追加裁剪记录（记录目标 / 释放量 / 被改动的条目）
@@ -21750,7 +21783,7 @@ export async function runIdeChatTurn(
             `[ide-agent] 轮内裁剪条目定位失败（死路停驻）: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
           );
           midTurnDeadEnd = true;
-          return { messages: finalizeStepMessages(trimmed.messages) };
+          return { messages: await finalizeStepMessagesForSend(trimmed.messages) };
         }
         contextEntries = recordTrimIntoLedger(contextEntries, {
           targetTokens: stepTokenLimit,
@@ -21805,7 +21838,7 @@ export async function runIdeChatTurn(
               `[ide-agent] 轮内压缩死路降级成功: threadId=${threadId}, stepTrimmed=${forced.trimmedResultCount}, freed=${forced.freedTokens} tokens`,
             );
             return {
-              messages: finalizeStepMessages(forced.messages),
+              messages: await finalizeStepMessagesForSend(forced.messages),
             };
           }
           // info 死路停驻：不中止本轮，继续沿用已裁剪内容推进（不携带未经裁剪的超限上下文）；
@@ -21836,7 +21869,7 @@ export async function runIdeChatTurn(
           `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
         );
         return {
-          messages: finalizeStepMessages(trimmed.messages),
+          messages: await finalizeStepMessagesForSend(trimmed.messages),
         };
       },
       abortSignal: controller.signal,

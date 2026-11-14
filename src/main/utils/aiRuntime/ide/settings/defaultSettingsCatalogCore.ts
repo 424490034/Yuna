@@ -211,6 +211,20 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     description: 'Anthropic message-threads（开关/失效重建）',
     normalize: normalizeAnthropicMessageThreads,
   },
+  // info 图像外链托管（缺省关闭；关闭时出站图片仍按 base64 内联）
+  {
+    id: 'agent.blobBroker',
+    type: 'record',
+    default: {
+      enabled: false,
+      priority: ['provider-files', 'self-hosted', 'anonymous'],
+      providerFiles: { openai: true, anthropic: true },
+      selfHosted: { endpoint: '', token: '', fieldName: 'file' },
+      cacheCapacityBytes: 268435456,
+      ttlHours: 168,
+    },
+    description: '图像外链托管（上传器优先级、自托管端点、缓存容量与 TTL）',
+  },
   // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
   {
     id: 'agent.compactionModelThresholds',

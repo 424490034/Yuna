@@ -1,0 +1,160 @@
+/**
+ * blobBroker/uploaders-self-hosted — 自托管 HTTP 上传器。
+ *
+ * 职责：向用户配置的端点 POST multipart 图片，返回响应中的公网 URL；
+ * 端点仅允许 http/https，令牌只以 Authorization: Bearer 发送，不写日志。
+ */
+
+import type { BlobBrokerSelfHostedSettings, UrlUploadInput, UrlUploadResult, UrlUploader } from './types';
+import { withTimeoutSignal } from './timeout';
+
+/** 缺省上传超时（毫秒） */
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** 判断普通对象 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 校验并归一化端点（非法返回 null） */
+function normalizeEndpoint(endpoint: string): string | null {
+	try {
+		const url = new URL(endpoint);
+		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+			return null;
+		}
+		if (url.username || url.password) {
+			return null;
+		}
+		return url.toString();
+	} catch {
+		return null;
+	}
+}
+
+/** 校验返回的 URL（仅 http/https） */
+function normalizeResultUrl(value: string): string | null {
+	const trimmed = value.trim();
+	try {
+		const url = new URL(trimmed);
+		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+			return null;
+		}
+		if (url.username || url.password) {
+			return null;
+		}
+		return url.toString();
+	} catch {
+		return null;
+	}
+}
+
+/** 从 JSON 载荷提取 URL（支持 url / link / data.url / file.url） */
+function urlFromPayload(payload: unknown): string | null {
+	if (typeof payload === 'string') {
+		return normalizeResultUrl(payload);
+	}
+	if (!isRecord(payload)) {
+		return null;
+	}
+	for (const key of ['url', 'link', 'href'] as const) {
+		const value = payload[key];
+		if (typeof value === 'string') {
+			const url = normalizeResultUrl(value);
+			if (url) {
+				return url;
+			}
+		}
+	}
+	for (const key of ['data', 'file', 'result'] as const) {
+		const nested = urlFromPayload(payload[key]);
+		if (nested) {
+			return nested;
+		}
+	}
+	return null;
+}
+
+/** 解析响应体为 URL（先按 JSON，失败按纯文本） */
+function parseResponseUrl(text: string): string | null {
+	const trimmed = text.trim();
+	if (!trimmed) {
+		return null;
+	}
+	try {
+		const parsed = JSON.parse(trimmed) as unknown;
+		const fromJson = urlFromPayload(parsed);
+		if (fromJson) {
+			return fromJson;
+		}
+	} catch {
+		/* 非 JSON 响应按纯文本处理 */
+	}
+	return normalizeResultUrl(trimmed);
+}
+
+/** 自托管上传器选项 */
+export interface SelfHostedUploaderOptions {
+	/** 请求实现 */
+	fetchImpl?: typeof globalThis.fetch;
+	/** 单次上传超时（毫秒） */
+	timeoutMs?: number;
+}
+
+/** 创建自托管 HTTP 上传器 */
+export function createSelfHostedUploader(
+	settings: BlobBrokerSelfHostedSettings,
+	options?: SelfHostedUploaderOptions,
+): UrlUploader | null {
+	const endpoint = normalizeEndpoint(settings.endpoint);
+	if (!endpoint) {
+		return null;
+	}
+	const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+	const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const fieldName = settings.fieldName.trim() || 'file';
+	const token = settings.token.trim();
+
+	return {
+		async upload(input: UrlUploadInput): Promise<UrlUploadResult | null> {
+			const form = new FormData();
+			form.append(
+				fieldName,
+				new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }),
+				input.filename,
+			);
+			let response: Response;
+			try {
+				response = await withTimeoutSignal(timeoutMs, (signal) =>
+					fetchImpl(endpoint, {
+						method: 'POST',
+						...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+						body: form,
+						signal,
+					}),
+				);
+			} catch {
+				return null;
+			}
+			if (!response.ok) {
+				try {
+					await response.body?.cancel();
+				} catch {
+					/* 状态码已足够 */
+				}
+				return null;
+			}
+			let text: string;
+			try {
+				text = await response.text();
+			} catch {
+				return null;
+			}
+			const url = parseResponseUrl(text);
+			if (!url) {
+				return null;
+			}
+			return { url, bytes: input.bytes.length };
+		},
+	};
+}

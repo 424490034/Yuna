@@ -1,0 +1,65 @@
+/** blobBroker.ts — 图像外链托管统计/清理 RPC hook（nodeServer POST 通道）。 */
+
+import { useRequest } from '../../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../../../consts/request';
+
+/** 单一来源统计 */
+export interface BlobBrokerSourceStatsPayload {
+	uploads: number;
+	hits: number;
+	inlineBytes: number;
+	referenceBytes: number;
+	savedBytes: number;
+}
+
+/** 统计快照 */
+export interface BlobBrokerStatsPayload {
+	entries: number;
+	hits: number;
+	uploads: number;
+	failures: number;
+	inlineBytes: number;
+	referenceBytes: number;
+	remoteBytes: number;
+	savedBytes: number;
+	failuresByReason: Record<string, number>;
+	bySource: Record<string, BlobBrokerSourceStatsPayload>;
+	updatedAt: number;
+}
+
+/** 配置摘要（不含令牌） */
+export interface BlobBrokerConfigPayload {
+	enabled: boolean;
+	priority: string[];
+	providerFiles: { openai: boolean; anthropic: boolean };
+	selfHostedEndpoint: string;
+	selfHostedFieldName: string;
+	cacheCapacityBytes: number;
+	ttlHours: number;
+}
+
+/** RPC 请求体 */
+export interface BlobBrokerRpcBody {
+	/** 动作 */
+	action?: 'stats' | 'clear';
+}
+
+/** RPC 响应体 */
+export interface BlobBrokerRpcResponse {
+	ok: boolean;
+	error?: string;
+	cleared?: number;
+	stats?: BlobBrokerStatsPayload;
+	config?: BlobBrokerConfigPayload;
+}
+
+/** 统计/清理 RPC hook */
+export const useBlobBrokerRpc = () =>
+	useRequest<BlobBrokerRpcResponse, BlobBrokerRpcBody>(
+		{
+			url: NodeIPCServerUrl.IdeBlobBrokerRpc,
+			method: 'post',
+			data: { action: 'stats' },
+		},
+		{ manual: true },
+	);
