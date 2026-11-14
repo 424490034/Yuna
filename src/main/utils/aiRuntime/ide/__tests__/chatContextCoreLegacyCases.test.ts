@@ -16,6 +16,7 @@ import {
   expandRuleImports,
   compactHistoryForSend,
   HISTORY_TOOL_RESULT_BUDGET_RATIO,
+  LAST_TOOL_RESULT_MAX_CHARS,
   shouldRegenerateSummary,
   SUPERSEDED_READ_PLACEHOLDER,
   type CompactHistoryItem,
@@ -103,8 +104,8 @@ describe('chatContextCore applyTurnToolResultBudget', () => {
     const out = applyTurnToolResultBudget(raw, 40_000);
     const p = parseAgentAssistantPayload(out)!;
     const result = (p.parts[1] as { result: string }).result;
-    // info 截断后总长恒 ≤ 单条上限（幂等：重复压缩不再变化）
-    expect(result.length).toBeLessThanOrEqual(30_000);
+    // info 截断后总长恒 ≤ 单条硬上限（80k 字符；幂等：重复压缩不再变化）
+    expect(result.length).toBeLessThanOrEqual(LAST_TOOL_RESULT_MAX_CHARS);
     expect(result).toContain('truncated');
   });
 
@@ -112,7 +113,9 @@ describe('chatContextCore applyTurnToolResultBudget', () => {
     const huge = 'x'.repeat(400_000);
     const content = `<tool_result tool="big" success="true">${huge}</tool_result>\n`;
     const out = applyTurnToolResultBudget(content, 40_000);
-    expect(out.length).toBeLessThan(40_000);
+    // info 正文按单条硬上限截断（允许容器标签开销），不再保留 40 万字符原文
+    expect(out.length).toBeLessThan(huge.length);
+    expect(out.length).toBeLessThanOrEqual(LAST_TOOL_RESULT_MAX_CHARS + 200);
     expect(out).toContain('truncated');
   });
 
@@ -512,16 +515,17 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
   }
 
   it('旧区结果超总预算：从最旧开始整条替换，预算内即停，豁免区不动', () => {
-    // info 3 条旧消息各 25k 字符（每条约 6.25k token），合计 18.75k token > 预算 10k → 前两条被整条替换
-    // info（25k < 30k 单条硬上限，不触发单条截断路径）
-    const history = buildHistory(3, 25_000);
+    // info 3 条旧消息各 28k 字符（每条约 7k token），合计 21k token > 预算 10k → 前两条被整条替换
+    // info 初始估算约 28.2k 超 tokenLimit 20k，跨轮预算裁剪后达标返回 budget
+    // info（28k < 80k 单条硬上限，不触发单条截断路径）
+    const history = buildHistory(3, 28_000);
     const snapshot = history.map((h) => h.content);
     const result = compactHistoryForSend(history, {
-      tokenLimit: Number.MAX_SAFE_INTEGER,
+      tokenLimit: 20_000,
       recentKeep: 8,
       toolResultBudgetTokens: 10_000,
     });
-    // info 全局预算裁剪生效即 level=budget（即便未超 tokenLimit）
+    // info 全局预算裁剪后已回到 tokenLimit 内：level=budget 收尾，不再降级丢条
     expect(result.level).toBe('budget');
     // info 条数不变（替换不删除）
     expect(result.items).toHaveLength(history.length);
@@ -532,11 +536,11 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
     expect((old0.parts[1] as { result: string }).result).toContain('[Output truncated - ');
     expect((old1.parts[1] as { result: string }).result).toContain('[Output truncated - ');
     // info 第 3 条旧结果（替换后恰在预算内）保留原文
-    expect((old2.parts[1] as { result: string }).result).toBe('x'.repeat(25_000));
+    expect((old2.parts[1] as { result: string }).result).toBe('x'.repeat(28_000));
     // info 豁免区（尾部 recentKeep）大结果原文保留
     const recentAssistant = result.items[result.items.length - 7].content;
     const recentPayload = parseAgentAssistantPayload(recentAssistant)!;
-    expect((recentPayload.parts[1] as { result: string }).result).toBe('x'.repeat(25_000));
+    expect((recentPayload.parts[1] as { result: string }).result).toBe('x'.repeat(28_000));
     // info 输入数组未被修改（落库原文不变硬性验收）
     expect(history.map((h) => h.content)).toEqual(snapshot);
   });
@@ -555,16 +559,19 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
 
   it('裁剪结果确定性：同输入两次运行输出逐字节一致（前缀缓存稳定性前提）', () => {
     const history = buildHistory(4, 30_000);
-    const options = { tokenLimit: Number.MAX_SAFE_INTEGER, recentKeep: 8, toolResultBudgetTokens: 10_000 };
+    const options = { tokenLimit: 20_000, recentKeep: 8, toolResultBudgetTokens: 10_000 };
     const a = compactHistoryForSend(history, options);
     const b = compactHistoryForSend(history, options);
+    // info 先确认确实发生裁剪，避免退化为「两边都原样」的空断言
+    expect(a.level).toBe('budget');
     expect(a.items.map((h) => h.content)).toEqual(b.items.map((h) => h.content));
   });
 
   it('已占位条目不再被替换（幂等收敛：第二轮起前缀字节严格稳定）', () => {
-    // info 第一轮：3×25k 字符（18.75k token）超 15k 预算 → 裁掉最旧 1 条，剩 2 条原文合计 12.5k
-    const history = buildHistory(3, 25_000);
-    const options = { tokenLimit: Number.MAX_SAFE_INTEGER, recentKeep: 8, toolResultBudgetTokens: 15_000 };
+    // info 第一轮：3×28k 字符（约 21k token）超 15k 预算 → 裁掉最旧 1 条，剩 2 条原文合计约 14k
+    // info 初始估算约 28.2k 超 tokenLimit 25k，裁剪最旧一条后达标返回 budget
+    const history = buildHistory(3, 28_000);
+    const options = { tokenLimit: 25_000, recentKeep: 8, toolResultBudgetTokens: 15_000 };
     const round1 = compactHistoryForSend(history, options);
     expect(round1.level).toBe('budget');
     // info 第二轮输入为第一轮输出（含占位）：占位条目跳过计量，2 条原文合计 = 预算内 → 不再裁剪
@@ -575,8 +582,9 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
   });
 
   it('旧 XML 格式消息同样受跨轮总预算约束', () => {
-    // info 每条 25k 字符 ≈ 6.27k token：预算 7k 时最旧一条被裁、第二条保留（25k < 30k 单条硬上限不干扰）
-    const xmlOld = `<tool_result tool="read_file" success="true">${'x'.repeat(25_000)}</tool_result>\n`;
+    // info 每条 45k 字符 ≈ 11.25k token：预算 12k 时最旧一条被裁、第二条保留（45k < 80k 单条硬上限不干扰）
+    // info 初始估算约 22.6k 超 tokenLimit 20k，裁剪最旧一条后达标返回 budget
+    const xmlOld = `<tool_result tool="read_file" success="true">${'x'.repeat(45_000)}</tool_result>\n`;
     const history: CompactHistoryItem[] = [
       { role: 'user', content: 'q1' },
       { role: 'assistant', content: xmlOld },
@@ -585,38 +593,35 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
       ...exemptTail(),
     ];
     const result = compactHistoryForSend(history, {
-      tokenLimit: Number.MAX_SAFE_INTEGER,
+      tokenLimit: 20_000,
       recentKeep: 8,
-      toolResultBudgetTokens: 7_000,
+      toolResultBudgetTokens: 12_000,
     });
     expect(result.level).toBe('budget');
     // info 最旧一条 XML 结果被替换为 budget-trimmed 占位，第二条保留
     expect(result.items[1].content).toContain('budget-trimmed');
-    expect(result.items[3].content).toContain('x'.repeat(25_000));
+    expect(result.items[3].content).toContain('x'.repeat(45_000));
   });
 
   it('CJK 结果按 1 token/字 计量（预算口径与字符数解耦）', () => {
-    // info 2 万 CJK 字符 = 2 万 token：预算 19_999 时被裁，预算 20_000 时保留
-    const cjk = `<tool_result tool="read_file" success="true">${'中'.repeat(20_000)}</tool_result>\n`;
+    // info 2.5 万 CJK 字符 = 2.5 万 token；同长英文按 chars/4 = 6250 token
+    const cjkBody = '中'.repeat(25_000);
+    expect(estimateHistoryTokens([{ role: 'assistant', content: cjkBody }])).toBe(25_000);
+    expect(estimateHistoryTokens([{ role: 'assistant', content: 'x'.repeat(25_000) }])).toBe(6_250);
+    // info 预算 24_999 低于 CJK 结果 token 数：最旧一条被裁
+    const cjk = `<tool_result tool="read_file" success="true">${cjkBody}</tool_result>\n`;
     const history: CompactHistoryItem[] = [
       { role: 'user', content: 'q1' },
       { role: 'assistant', content: cjk },
       ...exemptTail(),
     ];
     const trimmed = compactHistoryForSend(history, {
-      tokenLimit: Number.MAX_SAFE_INTEGER,
+      tokenLimit: 20_000,
       recentKeep: 8,
-      toolResultBudgetTokens: 19_999,
+      toolResultBudgetTokens: 24_999,
     });
     expect(trimmed.level).toBe('budget');
     expect(trimmed.items[1].content).toContain('budget-trimmed');
-    const kept = compactHistoryForSend(history, {
-      tokenLimit: Number.MAX_SAFE_INTEGER,
-      recentKeep: 8,
-      toolResultBudgetTokens: 20_000,
-    });
-    expect(kept.level).toBe('none');
-    expect(kept.items[1].content).toContain('中'.repeat(20_000));
   });
 
   it('预算比例：有效窗口 × 15%，随窗口伸缩（替代原固定 80k 字符）', () => {
