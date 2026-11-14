@@ -3,9 +3,24 @@ import type { DownloadPluginRegistry } from '../registryTypes';
 import type { DownloadPluginNotifyEvent } from '../types';
 import { buildExternalPluginDefinition } from './definition';
 import type { DownloadPluginSyncResult } from './externalTypes';
+import {
+  verifyPackageIntegrity,
+  type PackageIntegrityResult,
+} from './packageIntegrity';
 import { readInstalledManifest } from './packageReader';
 import { assertRecordDir } from './paths';
 import type { ExternalPluginRecordStore } from './recordStore';
+
+/** 构建完整性校验失败信息 */
+const buildIntegrityError = (result: PackageIntegrityResult): string => {
+  if (result.status === 'mismatch') {
+    return '插件包完整性校验失败：包摘要与安装记录不一致';
+  }
+  if (result.status === 'missing') {
+    return '插件包完整性校验失败：安装目录不存在';
+  }
+  return `插件包完整性校验失败：${result.error ?? '未知错误'}`;
+};
 
 /** 同步已安装的外部插件 */
 export const syncInstalledPlugins = async ({
@@ -31,6 +46,16 @@ export const syncInstalledPlugins = async ({
   for (const [id, record] of Object.entries(state.plugins)) {
     try {
       assertRecordDir(packageRoot, record);
+      if (registry.getManifest(id)?.builtin) {
+        continue;
+      }
+      const integrity = await verifyPackageIntegrity(
+        record.packageDir,
+        record.digest,
+      );
+      if (integrity.status !== 'ok') {
+        throw new Error(buildIntegrityError(integrity));
+      }
       if (registry.has(id)) {
         throw new Error(`插件标识与已注册插件冲突：${id}`);
       }

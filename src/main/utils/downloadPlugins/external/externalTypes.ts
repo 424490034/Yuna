@@ -4,6 +4,7 @@ import type {
   DownloadPluginLogEntry,
   DownloadPluginManifest,
 } from '../types';
+import type { PackageIntegrityStatus } from './packageIntegrity';
 
 /** 外部插件安装来源 */
 export type DownloadPluginSourceType =
@@ -96,6 +97,10 @@ export interface DownloadPluginDiagnosticsItem {
   sourcePath?: string;
   /** 包摘要 */
   digest?: string;
+  /** 包内容完整性状态 */
+  integrity?: PackageIntegrityStatus;
+  /** 复核得到的实际摘要 */
+  actualDigest?: string;
   /** 安装时间 */
   installedAt?: number;
   /** 更新时间 */

@@ -14,6 +14,10 @@ export {
   resolveStagingRoot,
 } from './recordStore';
 export type {
+  PackageIntegrityResult,
+  PackageIntegrityStatus,
+} from './packageIntegrity';
+export type {
   DownloadPluginDiagnostics,
   DownloadPluginDiagnosticsItem,
   DownloadPluginGraphEdge,

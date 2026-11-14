@@ -8,8 +8,31 @@ import type {
   DownloadPluginHookContribution,
   DownloadPluginInstallRecord,
 } from './externalTypes';
+import {
+  verifyPackageIntegritySync,
+  type PackageIntegrityResult,
+} from './packageIntegrity';
 import { describeRule } from './ruleValidator';
 import type { ExternalPluginRecordStore } from './recordStore';
+
+/** 复核外部插件包完整性 */
+const resolveIntegrity = (
+  record?: DownloadPluginInstallRecord,
+  builtin?: boolean,
+): PackageIntegrityResult | undefined => {
+  if (!record || builtin) {
+    return undefined;
+  }
+  try {
+    return verifyPackageIntegritySync(record.packageDir, record.digest);
+  } catch (error) {
+    return {
+      status: 'error',
+      expectedDigest: record.digest,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
 
 /** 构造诊断条目 */
 const buildDiagnosticsItem = ({
@@ -38,6 +61,7 @@ const buildDiagnosticsItem = ({
       summary: describeRule(rule),
     })),
   }));
+  const integrity = resolveIntegrity(record, manifest?.builtin);
   return {
     id,
     name: manifest?.name ?? record?.id ?? id,
@@ -48,6 +72,8 @@ const buildDiagnosticsItem = ({
       record?.sourceType ?? (manifest?.builtin ? 'builtin' : 'directory'),
     sourcePath: record?.sourcePath,
     digest: record?.digest,
+    integrity: integrity?.status,
+    actualDigest: integrity?.actualDigest,
     installedAt: record?.installedAt,
     updatedAt: record?.updatedAt,
     manifestErrors: loadError ? [loadError] : [],

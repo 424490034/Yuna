@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -27,6 +27,17 @@ const listFiles = (root: string): string[] => {
   return result.sort();
 };
 
+/** 将单个文件内容并入包摘要 */
+const updateFileHash = (
+  hash: ReturnType<typeof createHash>,
+  relative: string,
+  content: Buffer,
+): void => {
+  hash.update(relative.replace(/\\/g, '/'));
+  hash.update('\0');
+  hash.update(createHash('sha256').update(content).digest());
+};
+
 /**
  * 计算包摘要
  * @param root 包根目录
@@ -36,9 +47,21 @@ export const computePackageDigest = async (root: string): Promise<string> => {
   const hash = createHash('sha256');
   for (const relative of listFiles(root)) {
     const content = await fsp.readFile(path.join(root, relative));
-    hash.update(relative.replace(/\\/g, '/'));
-    hash.update('\0');
-    hash.update(createHash('sha256').update(content).digest());
+    updateFileHash(hash, relative, content);
+  }
+  return hash.digest('hex');
+};
+
+/**
+ * 同步计算包摘要
+ * @param root 包根目录
+ * @returns SHA-256 摘要
+ */
+export const computePackageDigestSync = (root: string): string => {
+  const hash = createHash('sha256');
+  for (const relative of listFiles(root)) {
+    const content = readFileSync(path.join(root, relative));
+    updateFileHash(hash, relative, content);
   }
   return hash.digest('hex');
 };
