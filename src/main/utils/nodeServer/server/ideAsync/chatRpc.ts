@@ -138,7 +138,17 @@ import {
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
 import { resolveTurnRoute, type TeamUpgradeThresholds } from '../../../aiRuntime/ide/chat/turnRouteCore';
 import { loadAdvisorRoster } from '../../../aiRuntime/ide/advisors/advisorRosterLoader';
-import { runWorkspaceCodeReview } from '../../../aiRuntime/ide/review/codeReviewService';
+import {
+  runWorkspaceCodeReview,
+  type CodeReviewOutcome,
+  type ReviewPrDiffContext,
+} from '../../../aiRuntime/ide/review/codeReviewService';
+import {
+  preparePrCheckout,
+  resolveExternalCheckout,
+  type PreparedReviewCheckout,
+} from '../../../aiRuntime/ide/review/reviewCheckoutService';
+import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTargetCore';
 import { formatReviewReport } from '../../../aiRuntime/ide/review/reviewResultCore';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
@@ -7819,64 +7829,95 @@ async function shouldAutoUpgradeToTeam(
   return decision.route === 'team';
 }
 
+/** 把一次审查结论回写为会话消息 */
+function reportReviewOutcome(yunaWinId: string, threadId: string, outcome: CodeReviewOutcome): void {
+  if (!outcome.ok) {
+    const message =
+      outcome.error === 'review-shards-failed'
+        ? '审查模型调用失败，未得到可靠结论。'
+        : outcome.error === 'review-model-missing'
+          ? '未配置可用的审查模型（请在角色模型或 .yuna/advisor.yml 中配置）。'
+          : outcome.error === 'review-diff-failed'
+            ? '无法读取审查目标改动（git 执行失败）。'
+            : `审查未执行：${outcome.error ?? 'unknown'}`;
+    appendCompactCommandResult(yunaWinId, threadId, message);
+    return;
+  }
+  if (outcome.snapshot.files.length === 0) {
+    appendCompactCommandResult(yunaWinId, threadId, '审查目标没有可审查的改动。');
+    return;
+  }
+  appendCompactCommandResult(
+    yunaWinId,
+    threadId,
+    formatReviewReport(outcome.result, {
+      fileCount: outcome.snapshot.files.length,
+      totalAdded: outcome.snapshot.totalAdded,
+      totalRemoved: outcome.snapshot.totalRemoved,
+      excludedCount: outcome.snapshot.excluded.length,
+      failedGroups: outcome.failedGroups,
+    }),
+  );
+}
+
 /**
- * /review 命令：主进程采集 diff 并并行审查，结果作为助手消息返回；
- * 修复由用户确认后通过普通轮次执行。
+ * /review 命令：主进程解析审查目标（工作区 / 外部 checkout / PR），
+ * 只读采集 diff 并并行审查，结果作为助手消息返回；修复由用户确认后通过普通轮次执行。
  */
-function interceptReviewCommand(yunaWinId: string, threadId: string, focus: string): IdeChatRpcResp {
+function interceptReviewCommand(yunaWinId: string, threadId: string, args: string[]): IdeChatRpcResp {
   // info 审查耗时较长且会推送 done：忙碌中拒绝，避免打断进行中的轮次
   if (isThreadBusyIncludingAcp(threadId)) {
     return { ok: false, error: 'chat-in-flight' };
   }
+  const target = parseReviewTargetArgs(args);
   const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) ?? '';
-  appendReviewCommandUserMessage(threadId, focus ? `/review ${focus}` : '/review');
+  const commandText = target.pr ? `/review ${target.pr.raw}` : target.focus ? `/review ${target.focus}` : '/review';
+  appendReviewCommandUserMessage(threadId, commandText);
   if (!workspaceRoot) {
     appendCompactCommandResult(yunaWinId, threadId, '当前会话没有工作区，无法审查。');
     return { ok: true };
   }
   const fallbackModelId = readIdeThreadModelOverride(threadId) || '';
-  void runWorkspaceCodeReview({
-    workspaceRoot,
-    threadId,
-    focus,
-    resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
-  })
-    .then((outcome) => {
-      if (!outcome.ok) {
-        const message =
-          outcome.error === 'review-shards-failed'
-            ? '审查模型调用失败，未得到可靠结论。'
-            : outcome.error === 'review-model-missing'
-              ? '未配置可用的审查模型（请在角色模型或 .yuna/advisor.yml 中配置）。'
-              : outcome.error === 'review-diff-failed'
-                ? '无法读取工作区改动（git 执行失败）。'
-                : `审查未执行：${outcome.error ?? 'unknown'}`;
-        appendCompactCommandResult(yunaWinId, threadId, message);
-        return;
+  void (async () => {
+    let prepared: PreparedReviewCheckout | null = null;
+    try {
+      let reviewRoot = workspaceRoot;
+      let repositoryInstruction: string | undefined;
+      let prContext: ReviewPrDiffContext | undefined;
+      if (target.pr) {
+        prepared = await preparePrCheckout({ ref: target.pr });
+        reviewRoot = prepared.root;
+        repositoryInstruction = prepared.repositoryInstruction;
+        if (prepared.baseSha) {
+          prContext = { repo: target.pr.repo, number: target.pr.number, baseSha: prepared.baseSha };
+        }
+      } else if (target.checkoutDir) {
+        prepared = await resolveExternalCheckout({ dir: target.checkoutDir, sessionCwd: workspaceRoot });
+        reviewRoot = prepared.root;
+        repositoryInstruction = prepared.repositoryInstruction;
       }
-      if (outcome.snapshot.files.length === 0) {
-        appendCompactCommandResult(yunaWinId, threadId, '当前工作区没有可审查的改动。');
-        return;
-      }
-      appendCompactCommandResult(
-        yunaWinId,
+      const outcome = await runWorkspaceCodeReview({
+        workspaceRoot,
         threadId,
-        formatReviewReport(outcome.result, {
-          fileCount: outcome.snapshot.files.length,
-          totalAdded: outcome.snapshot.totalAdded,
-          totalRemoved: outcome.snapshot.totalRemoved,
-          excludedCount: outcome.snapshot.excluded.length,
-          failedGroups: outcome.failedGroups,
-        }),
-      );
-    })
-    .catch((error) => {
+        focus: target.focus,
+        reviewRoot,
+        ...(prContext ? { pr: prContext } : {}),
+        ...(repositoryInstruction ? { repositoryInstruction } : {}),
+        resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
+      });
+      reportReviewOutcome(yunaWinId, threadId, outcome);
+    } catch (error) {
       appendCompactCommandResult(
         yunaWinId,
         threadId,
         `审查失败：${error instanceof Error ? error.message : String(error)}`,
       );
-    });
+    } finally {
+      if (prepared) {
+        await prepared.dispose();
+      }
+    }
+  })();
   return { ok: true };
 }
 
@@ -7958,7 +7999,7 @@ function startChatSendCore(
   const builtinCommand = resolveBuiltinSlashCommand(text);
   // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
   if (builtinCommand?.name === 'review') {
-    return interceptReviewCommand(yunaWinId, threadId, builtinCommand.args.join(' ').trim());
+    return interceptReviewCommand(yunaWinId, threadId, builtinCommand.args);
   }
   if (builtinCommand?.name === 'compact') {
     return interceptCompactCommand(
