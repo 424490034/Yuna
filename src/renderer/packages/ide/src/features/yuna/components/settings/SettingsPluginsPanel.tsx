@@ -4,6 +4,7 @@ import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -92,6 +93,14 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	// 危险操作确认弹窗（替代阻塞式 window.confirm）：onConfirm 为用户确认后执行的动作
 	const [pendingConfirm, setPendingConfirm] = useState<{ title: string; content: string; onConfirm: () => boolean | Promise<boolean> | void | Promise<void> } | null>(null);
 	const [confirmBusy, setConfirmBusy] = useState(false);
+	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
+	const [upgradePreview, setUpgradePreview] = useState<{
+		pluginName: string;
+		marketplaceName: string;
+		scope: PluginInstallScope;
+		rows: PluginUpgradePreviewRow[];
+	} | null>(null);
+	const [upgradeBusy, setUpgradeBusy] = useState(false);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -411,6 +420,63 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		},
 		[installScope, invokePluginAction, t]
 	);
+
+	const handlePreviewUpgrade = useCallback(
+		async (marketplaceName: string, pluginName: string, scope: PluginInstallScope) => {
+			if (!shell || !marketplaceName) {
+				return;
+			}
+			setBusyKey(`upgrade-preview:${marketplaceName}:${pluginName}:${scope}`);
+			try {
+				const result = (await shell.invoke('plugins:previewUpgrade', {
+					marketplaceName,
+					pluginName,
+					scope,
+				})) as { ok?: boolean; error?: string; rows?: PluginUpgradePreviewRow[] };
+				if (!result?.ok) {
+					setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				setUpgradePreview({
+					pluginName,
+					marketplaceName,
+					scope,
+					rows: Array.isArray(result.rows) ? result.rows : [],
+				});
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+			} finally {
+				setBusyKey(null);
+			}
+		},
+		[setToastText, shell, t]
+	);
+
+	const handleConfirmUpgrade = useCallback(async () => {
+		const pending = upgradePreview;
+		if (!shell || !pending) {
+			return;
+		}
+		setUpgradeBusy(true);
+		try {
+			const result = (await shell.invoke('plugins:upgrade', {
+				marketplaceName: pending.marketplaceName,
+				pluginName: pending.pluginName,
+				scope: pending.scope,
+			})) as { ok?: boolean; error?: string };
+			if (!result?.ok) {
+				setToastText('error', result?.error || t('settings.plugins.operationFailed'));
+				return;
+			}
+			setUpgradePreview(null);
+			setToastText('success', t('settings.plugins.upgradeDone'));
+			await loadState();
+		} catch (error) {
+			setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+		} finally {
+			setUpgradeBusy(false);
+		}
+	}, [loadState, setToastText, shell, t, upgradePreview]);
 
 	const handleToggleEnabled = useCallback(
 		async (installDir: string, enabled: boolean) => {
@@ -866,6 +932,26 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 									>
 										<span>{plugin.enabled ? t('settings.plugins.disable') : t('settings.plugins.enable')}</span>
 									</button>
+									{plugin.marketplaceName ? (
+										<button
+											type="button"
+											className="ref-settings-plugins-marketplace-action-btn"
+											onClick={() =>
+												void handlePreviewUpgrade(
+													plugin.marketplaceName ?? '',
+													plugin.pluginName,
+													plugin.scope
+												)
+											}
+											disabled={
+												busyKey === `upgrade-preview:${plugin.marketplaceName}:${plugin.pluginName}:${plugin.scope}`
+											}
+											title={t('settings.plugins.upgrade')}
+										>
+											<IconRefresh />
+											<span>{t('settings.plugins.upgrade')}</span>
+										</button>
+									) : null}
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"
@@ -897,6 +983,19 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					{toast.text}
 				</div>
 			) : null}
+
+			<PluginUpgradePreviewModal
+				open={upgradePreview != null}
+				pluginName={upgradePreview?.pluginName ?? ''}
+				rows={upgradePreview?.rows ?? []}
+				busy={upgradeBusy}
+				onConfirm={() => void handleConfirmUpgrade()}
+				onCancel={() => {
+					if (!upgradeBusy) {
+						setUpgradePreview(null);
+					}
+				}}
+			/>
 
 			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}
 			<EditorThemeModal

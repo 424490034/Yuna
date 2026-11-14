@@ -78,6 +78,8 @@ export interface MemoryBackendSaveInput {
   source?: string;
   // info 重要度
   importance?: number;
+  // info 写入作用域（缺省当前项目；global 需显式开关放行）
+  scope?: 'project' | 'global';
 }
 
 // info 保存结果

@@ -582,6 +582,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:refreshMarketplace',
   'plugins:removeMarketplace',
   'plugins:install',
+  'plugins:previewUpgrade',
+  'plugins:upgrade',
   'plugins:setEnabled',
   'plugins:uninstall',
   'plugins:pickUserDirectory',

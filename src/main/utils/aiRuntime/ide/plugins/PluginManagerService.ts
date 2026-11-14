@@ -27,8 +27,20 @@ import {
   type PluginMcpOverride,
   type PluginRuntimeState,
 } from './pluginRuntimeService';
-import { configurePluginInstallProviders, installMarketplacePlugin, pluginViewFromEntry } from './pluginInstall';
+import {
+  configurePluginInstallProviders,
+  installMarketplacePlugin,
+  loadMarketplaceManifestFile,
+  pluginViewFromEntry,
+} from './pluginInstall';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
+import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
+import {
+  buildUpgradePreviewRows,
+  resolveUpgradeScopes,
+  type InstalledPluginRef,
+  type UpgradePreviewRow,
+} from './pluginUpgradeCore';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
@@ -122,6 +134,8 @@ interface PluginStoreSnapshot {
   marketplaces: LegacyMarketplaceRecord[];
   /** 用户插件根目录（空串 = 使用默认） */
   userPluginsRoot: string;
+  /** 项目插件根索引（卸载前汇总各项目 registry 的引用保护数据源） */
+  projectRoots: string[];
 }
 
 /** 默认用户插件根（userData/yuna-plugins） */
@@ -139,6 +153,9 @@ function readSnapshot(): PluginStoreSnapshot {
     installed: Array.isArray(raw?.installed) ? raw.installed : [],
     marketplaces: Array.isArray(raw?.marketplaces) ? raw.marketplaces : [],
     userPluginsRoot: typeof raw?.userPluginsRoot === 'string' ? raw.userPluginsRoot : '',
+    projectRoots: Array.isArray(raw?.projectRoots)
+      ? raw.projectRoots.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      : [],
   };
 }
 
@@ -179,6 +196,59 @@ export function getUserPluginsRoot(): string {
 /** 用户插件根是否被自定义 */
 export function isUserPluginsRootCustomized(): boolean {
   return readSnapshot().userPluginsRoot !== '';
+}
+
+/** 读取项目插件根索引（绝对路径；空白条目已过滤） */
+export function readIndexedProjectPluginRoots(): string[] {
+  return readSnapshot().projectRoots.map((root) => path.resolve(root));
+}
+
+/**
+ * 登记项目插件根（幂等）。
+ * 卸载前汇总各项目 registry 时以该索引为数据源。
+ * @param root 项目插件根（工作区 .yuna/plugins）
+ */
+export function registerProjectPluginRoot(root: string): void {
+  const resolved = path.resolve(root);
+  const snapshot = readSnapshot();
+  if (snapshot.projectRoots.some((item) => path.resolve(item) === resolved)) {
+    return;
+  }
+  snapshot.projectRoots = [...snapshot.projectRoots, resolved];
+  writeSnapshot(snapshot);
+}
+
+/** registry 扫描结果（missing 表示根目录已不存在，可安全剔除索引） */
+interface RegistryScanResult {
+  /** 引用快照 */
+  snapshot: PluginRegistrySnapshot;
+  /** 根目录是否已不存在 */
+  missing: boolean;
+}
+
+/**
+ * 扫描单个 registry 根（排除待删目录；不可读标记保留）。
+ * @param root registry 根
+ * @param excludeDir 本次待删目录
+ * @returns 扫描结果
+ */
+async function scanRegistryRoot(root: string, excludeDir: string): Promise<RegistryScanResult> {
+  const resolvedRoot = path.resolve(root);
+  const resolvedExclude = path.resolve(excludeDir);
+  try {
+    const entries = await fs.readdir(resolvedRoot, { withFileTypes: true });
+    const dirs = entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(resolvedRoot, entry.name))
+      .filter((dir) => path.resolve(dir) !== resolvedExclude);
+    return { snapshot: { root: resolvedRoot, dirs, unreadable: false }, missing: false };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      return { snapshot: { root: resolvedRoot, dirs: [], unreadable: false }, missing: true };
+    }
+    return { snapshot: { root: resolvedRoot, dirs: [], unreadable: true }, missing: false };
+  }
 }
 
 /**
@@ -320,6 +390,8 @@ export async function scanInstalledPlugins(yunaWinId?: string): Promise<Installe
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
   if (projectRoot) {
     roots.push({ root: projectRoot, scope: 'project' });
+    // info 扫描即登记项目根：跨项目引用保护依赖这份索引
+    registerProjectPluginRoot(projectRoot);
   }
   // info 启动扫描时顺带回收上次中断遗留的替换残留
   for (const item of roots) {
@@ -454,6 +526,10 @@ export async function installPluginFromDirectory(
   } catch {
     // info 元数据写入失败不阻断安装（记录仅影响来源展示）
   }
+  // info 项目域安装登记项目根索引（跨项目引用保护数据源）
+  if (scope === 'project') {
+    registerProjectPluginRoot(targetRoot);
+  }
   bumpPluginDiscoveryVersion();
   return { ok: true };
 }
@@ -488,15 +564,162 @@ export async function setPluginEnabled(
   }
 }
 
-/** 卸载插件（删除目录 + 清除记录 + 缓存失效） */
-export async function uninstallPlugin(installDir: string): Promise<{ ok: boolean; error?: string }> {
+/** 升级目录版本解析结果 */
+type CatalogVersionResolution = { ok: true; version: string | null } | { ok: false; error: string };
+
+/**
+ * 解析市场目录中插件当前发布的版本。
+ * 本地源未声明版本时按安装落位规则回落 0.0.0；远程源未声明版本时未知（null）。
+ * @param params 市场名与插件名
+ * @returns 版本解析结果
+ */
+function readMarketplaceCatalogVersion(params: {
+  marketplaceName: string;
+  pluginName: string;
+}): CatalogVersionResolution {
+  const entry = loadKnownMarketplaces()[params.marketplaceName];
+  if (!entry) {
+    return { ok: false, error: 'marketplace-not-found' };
+  }
+  const loaded = loadMarketplaceManifestFile(entry.manifestPath);
+  if (!loaded) {
+    return { ok: false, error: 'marketplace-manifest-unreadable' };
+  }
+  const item = loaded.plugins.find(
+    (plugin) => typeof plugin?.name === 'string' && String(plugin.name).trim() === params.pluginName,
+  );
+  if (!item) {
+    return { ok: false, error: 'plugin-not-in-marketplace' };
+  }
+  const declared = typeof item.version === 'string' && item.version.trim() ? item.version.trim() : null;
+  if (declared) {
+    return { ok: true, version: declared };
+  }
+  const isLocalSource = entry.source.kind === 'directory' || entry.source.kind === 'file';
+  return { ok: true, version: isLocalSource ? '0.0.0' : null };
+}
+
+/** 已安装引用筛选（按市场名 + 插件名） */
+function installedRefsForPlugin(
+  installed: InstalledPluginRecord[],
+  params: { marketplaceName: string; pluginName: string },
+): InstalledPluginRef[] {
+  return installed
+    .filter((item) => item.marketplaceName === params.marketplaceName && item.pluginName === params.pluginName)
+    .map((item) => ({ scope: item.scope, version: item.version }));
+}
+
+/**
+ * 升级预览（不落盘）：与真实升级共用作用域解析与版本变更分类。
+ * @param params 市场名 / 插件名 / 指定域 / 是否跨域
+ * @returns 预览行或错误码
+ */
+export async function previewPluginUpgrade(params: {
+  marketplaceName: string;
+  pluginName: string;
+  scope?: 'user' | 'project';
+  across?: boolean;
+  yunaWinId?: string;
+}): Promise<{ ok: true; rows: UpgradePreviewRow[] } | { ok: false; error: string }> {
+  const catalog = readMarketplaceCatalogVersion(params);
+  if (!catalog.ok) {
+    return catalog;
+  }
+  const installed = await scanInstalledPlugins(params.yunaWinId);
+  return buildUpgradePreviewRows({
+    installs: installedRefsForPlugin(installed, params),
+    catalogVersion: catalog.version,
+    ...(params.scope ? { scope: params.scope } : {}),
+    across: params.across === true,
+  });
+}
+
+/**
+ * 真实升级（按市场目录最新版本重装覆盖；跨域时逐域升级）。
+ * @param params 市场名 / 插件名 / 指定域 / 是否跨域 / 工作区根
+ * @returns 升级结果（最后落位目录）
+ */
+export async function upgradeMarketplacePlugin(params: {
+  marketplaceName: string;
+  pluginName: string;
+  scope?: 'user' | 'project';
+  across?: boolean;
+  workspaceRoot: string | null;
+  yunaWinId?: string;
+}): Promise<{ ok: boolean; error?: string; installDir?: string }> {
+  const installed = await scanInstalledPlugins(params.yunaWinId);
+  const resolved = resolveUpgradeScopes({
+    installs: installedRefsForPlugin(installed, params),
+    ...(params.scope ? { scope: params.scope } : {}),
+    across: params.across === true,
+  });
+  if (!resolved.ok) {
+    return { ok: false, error: resolved.error };
+  }
+  let installDir: string | undefined;
+  for (const scope of resolved.scopes) {
+    const result = await installFromMarketplace({
+      marketplaceName: params.marketplaceName,
+      pluginName: params.pluginName,
+      scope,
+      workspaceRoot: params.workspaceRoot,
+    });
+    if (!result.ok) {
+      return result;
+    }
+    installDir = result.installDir;
+  }
+  return { ok: true, ...(installDir ? { installDir } : {}) };
+}
+
+/**
+ * 卸载插件（删除目录 + 清除记录 + 缓存失效）。
+ * 删除前汇总用户/各项目 registry：仍被引用或 registry 不可读时保留目录，仅清本域记录。
+ * @param installDir 待卸载安装目录
+ * @returns 卸载结果（kept 表示因引用保护未物理删除）
+ */
+export async function uninstallPlugin(installDir: string): Promise<{
+  ok: boolean;
+  error?: string;
+  kept?: boolean;
+  reason?: 'referenced-by-other-registry' | 'registry-unreadable';
+}> {
+  const resolved = path.resolve(installDir);
+  const snapshot = readSnapshot();
+  // info 汇总 registry：用户根 + 索引项目根 + 当前窗口项目根（去重）
+  const projectRoots = new Set(snapshot.projectRoots.map((root) => path.resolve(root)));
+  const currentProjectRoot = await getProjectPluginsRoot();
+  if (currentProjectRoot) {
+    projectRoots.add(path.resolve(currentProjectRoot));
+  }
+  const indexedRoots = [...projectRoots];
+  const scans: RegistryScanResult[] = [await scanRegistryRoot(getUserPluginsRoot(), resolved)];
+  for (const root of indexedRoots) {
+    scans.push(await scanRegistryRoot(root, resolved));
+  }
+  const decision = resolveUninstallDeletion({
+    installDir: resolved,
+    snapshots: scans.map((scan) => scan.snapshot),
+  });
+  // info 已消失的项目根剔除索引；保留仍可读的根
+  const liveRoots = indexedRoots.filter((_root, index) => !scans[index + 1].missing);
+  const indexChanged =
+    liveRoots.length !== snapshot.projectRoots.length ||
+    snapshot.projectRoots.some((root, index) => path.resolve(root) !== liveRoots[index]);
+  if (indexChanged) {
+    snapshot.projectRoots = liveRoots;
+  }
+  snapshot.installed = snapshot.installed.filter((record) => path.resolve(record.installDir) !== resolved);
+  if (!decision.delete) {
+    writeSnapshot(snapshot);
+    bumpPluginDiscoveryVersion();
+    return { ok: true, kept: true, ...(decision.reason ? { reason: decision.reason } : {}) };
+  }
   try {
-    await fs.rm(installDir, { recursive: true, force: true });
+    await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  const snapshot = readSnapshot();
-  snapshot.installed = snapshot.installed.filter((r) => r.installDir !== installDir);
   writeSnapshot(snapshot);
   bumpPluginDiscoveryVersion();
   return { ok: true };
@@ -533,6 +756,10 @@ export async function installFromMarketplace(params: {
       scope: params.scope,
       workspaceRoot: params.workspaceRoot,
     });
+    // info 项目域安装登记项目根索引（跨项目引用保护数据源）
+    if (params.scope === 'project') {
+      registerProjectPluginRoot(path.dirname(r.installDir));
+    }
     return { ok: true, installDir: r.installDir };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

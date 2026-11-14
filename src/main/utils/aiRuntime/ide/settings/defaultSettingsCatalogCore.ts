@@ -208,6 +208,16 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
+  // info mnemopi bank 作用域（缺省 per-project；非 per-project 才存在跨项目共享库）
+  {
+    id: 'memory.mnemopiScoping',
+    type: 'enum',
+    default: 'per-project',
+    enumValues: ['per-project', 'global', 'per-project-tagged'],
+    description: '记忆 bank 作用域',
+  },
+  // info 全局记忆写入开关（缺省关闭；显式打开后写入才允许 scope: global）
+  { id: 'memory.globalScope', type: 'boolean', default: false, description: '全局记忆写入开关' },
   // info 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能）
   {
     id: 'agent.autolearn',

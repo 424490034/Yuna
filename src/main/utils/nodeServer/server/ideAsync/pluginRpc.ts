@@ -3,7 +3,7 @@
  *
  * 通道与渲染层 SettingsPluginsPanel 消费契约一致：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
- * install/setEnabled/uninstall/pickUserDirectory/setUserDirectory
+ * install/previewUpgrade/upgrade/setEnabled/uninstall/pickUserDirectory/setUserDirectory
  * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）
  */
 import { dialog } from 'electron';
@@ -19,6 +19,7 @@ import {
   getUserPluginsRoot,
   installFromMarketplace,
   installPluginFromDirectory,
+  previewPluginUpgrade,
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
@@ -26,6 +27,7 @@ import {
   setPluginMcpOverride,
   setUserPluginsRoot,
   uninstallPlugin,
+  upgradeMarketplacePlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
@@ -213,6 +215,54 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 升级预览（dry-run：作用域解析 + 版本变更分类，不落盘）
+    case 'plugins:previewUpgrade': {
+      const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
+      const pluginName = String(payloadField(payload, 'pluginName') ?? '');
+      const scope = payloadField(payload, 'scope') === 'project' ? 'project' : payloadField(payload, 'scope') === 'user' ? 'user' : undefined;
+      if (!marketplaceName || !pluginName) {
+        return { ok: false, error: 'invalid-upgrade-payload' };
+      }
+      const preview = await previewPluginUpgrade({
+        marketplaceName,
+        pluginName,
+        ...(scope ? { scope } : {}),
+        across: payloadField(payload, 'across') === true,
+        yunaWinId,
+      });
+      if (!preview.ok) {
+        return { ok: false, error: preview.error };
+      }
+      return { ok: true, rows: preview.rows };
+    }
+
+    // info 真实升级（按市场目录最新版本重装覆盖，跨域时逐域升级）
+    case 'plugins:upgrade': {
+      const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
+      const pluginName = String(payloadField(payload, 'pluginName') ?? '');
+      const scope = payloadField(payload, 'scope') === 'project' ? 'project' : payloadField(payload, 'scope') === 'user' ? 'user' : undefined;
+      if (!marketplaceName || !pluginName) {
+        return { ok: false, error: 'invalid-upgrade-payload' };
+      }
+      // info project 域需要工作区
+      if (scope === 'project' && !(await getProjectPluginsRoot(yunaWinId))) {
+        return { ok: false, error: 'project-scope-requires-workspace' };
+      }
+      const result = await upgradeMarketplacePlugin({
+        marketplaceName,
+        pluginName,
+        ...(scope ? { scope } : {}),
+        across: payloadField(payload, 'across') === true,
+        workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+        yunaWinId,
+      });
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, installDir: result.installDir };
     }
 
     // info 启停插件（存储偏好 + 安装元数据双写，运行态缓存失效）
