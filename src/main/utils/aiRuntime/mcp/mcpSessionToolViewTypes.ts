@@ -2,7 +2,7 @@
  * mcpSessionToolViewTypes — MCP 会话级工具视图的类型与键工具
  *
  * 口径：每个会话持有自己的工具可见集合；连接时已存在的工具对所有会话可见；
- * 服务器在一次调用进行中新增的工具只授予完成该调用的会话；
+ * 调用进行中新增的工具只授予该调用窗口的归属会话；
  * 无调用在飞时的工具增减与服务器整体增删按策略刷新并记录来源。
  */
 
@@ -16,6 +16,8 @@ export type McpToolViewChangeSource =
   | 'server-removed'
   /** 本会话调用返回后授予的工具增量 */
   | 'session-call'
+  /** 调用租约超时后清理并释放的工具增量 */
+  | 'call-timeout'
   /** 服务器自行宣告的工具增减（无调用在飞） */
   | 'server-announce';
 
@@ -85,17 +87,23 @@ export interface McpSessionToolViewOptions {
   readonly now?: () => number;
   /** 变更记录保留上限 */
   readonly maxChangeRecords?: number;
+  /** 会话视图保留上限（超出后淘汰最久未使用项） */
+  readonly maxSessions?: number;
+  /** 调用租约时长；超过后清理在飞标记并释放新增工具 */
+  readonly callLeaseMs?: number;
 }
 
 /** 会话级工具视图存储 */
 export interface McpSessionToolViewStore {
   /** 开启会话视图；已存在时保留原视图（恢复会话语义） */
   openSession(input: McpOpenSessionInput): void;
+  /** 关闭会话视图并释放其作用域授予 */
+  closeSession(sessionKey: string): void;
   /** 同步服务器目录：结构增删刷新全部会话，工具增减按调用归属分类 */
   syncCatalog(catalog: readonly McpServerToolCatalogEntry[]): McpToolViewChangeRecord[];
   /** 标记会话对某服务器的调用开始 */
   beginCall(input: McpToolCallBeginInput): void;
-  /** 标记调用结束；把该服务器在调用窗口内新增的工具授予本会话 */
+  /** 标记调用结束；把该调用窗口内新增的工具授予本会话 */
   endCall(input: McpToolCallEndInput): McpToolViewChangeRecord | null;
   /** 读取会话当前可见工具（已按服务器名、工具名稳定排序） */
   getVisibleTools(sessionId: string): McpVisibleToolRef[];
@@ -105,6 +113,12 @@ export interface McpSessionToolViewStore {
 
 /** 默认变更记录保留上限 */
 export const DEFAULT_MCP_VIEW_CHANGE_LIMIT = 200;
+
+/** 默认会话视图保留上限 */
+export const DEFAULT_MCP_VIEW_SESSION_LIMIT = 256;
+
+/** 默认调用租约时长（5 分钟） */
+export const DEFAULT_MCP_VIEW_CALL_LEASE_MS = 5 * 60_000;
 
 /** 全局刷新记录使用的会话键 */
 export const GLOBAL_MCP_VIEW_SESSION = '*';

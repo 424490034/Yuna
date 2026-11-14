@@ -6722,6 +6722,21 @@ function resolveMcpToolViewScope(
   return { viewKey, seedKey: resolveMcpSessionViewKey({ threadId }) };
 }
 
+/**
+ * 释放线程及其全部子代理的 MCP 工具视图
+ * @param threadId 线程 id
+ */
+function closeMcpToolViewSessionsForThread(threadId: string): void {
+  // info 主会话视图
+  mcpSessionToolViewStore.closeSession(resolveMcpSessionViewKey({ threadId }));
+  // info 子代理视图按任务 id 释放，需在注册表移除前读取
+  for (const task of subAgentRegistry.snapshot()[threadId] ?? []) {
+    mcpSessionToolViewStore.closeSession(
+      resolveMcpSessionViewKey({ threadId, agentId: task.id }),
+    );
+  }
+}
+
 export async function buildIdeToolSet(
   workspaceRoot?: string,
   threadId?: string,
@@ -18025,6 +18040,8 @@ export async function waitForSubAgentTasksIdle(
 
 /** 移除某线程全部子代理任务条目（线程删除联动；防止残留任务被重新持久化复活） */
 export function removeSubAgentTasksForThread(threadId: string): void {
+  // info 线程删除时释放该线程与全部子代理的 MCP 工具视图
+  closeMcpToolViewSessionsForThread(threadId);
   subAgentRegistry.removeThread(threadId);
   // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
   clearAdvisorNotes(threadId);

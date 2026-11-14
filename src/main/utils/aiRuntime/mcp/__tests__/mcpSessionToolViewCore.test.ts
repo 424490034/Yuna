@@ -154,3 +154,170 @@ describe('会话级工具视图', () => {
     expect(store.getChangeRecords().length).toBe(2);
   });
 });
+
+describe('调用窗口重叠隔离', () => {
+  it('重叠窗口内先结束的无关调用不获得他人懒加载工具', () => {
+    const store = createMcpSessionToolViewStore();
+    store.openSession({ sessionId: MAIN });
+    store.openSession({ sessionId: PEER });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.beginCall({ sessionId: PEER, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+
+    const peerRecord = store.endCall({
+      sessionId: PEER,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    expect(peerRecord).toBeNull();
+    expect(toNames(store.getVisibleTools(PEER))).toEqual(['alpha:load']);
+
+    const mainRecord = store.endCall({
+      sessionId: MAIN,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    expect(mainRecord?.added).toEqual(['loaded']);
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load', 'alpha:loaded']);
+    expect(toNames(store.getVisibleTools(PEER))).toEqual(['alpha:load']);
+  });
+
+  it('重叠窗口内先结束的发起调用获得工具，后结束的调用不重复获得', () => {
+    const store = createMcpSessionToolViewStore();
+    store.openSession({ sessionId: MAIN });
+    store.openSession({ sessionId: PEER });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.beginCall({ sessionId: PEER, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+
+    const mainRecord = store.endCall({
+      sessionId: MAIN,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    expect(mainRecord?.added).toEqual(['loaded']);
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load', 'alpha:loaded']);
+
+    const peerRecord = store.endCall({
+      sessionId: PEER,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    expect(peerRecord).toBeNull();
+    expect(toNames(store.getVisibleTools(PEER))).toEqual(['alpha:load']);
+  });
+
+  it('同会话并发调用只产生一条新增记录', () => {
+    const store = createMcpSessionToolViewStore();
+    store.openSession({ sessionId: MAIN });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+
+    const first = store.endCall({
+      sessionId: MAIN,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    const second = store.endCall({
+      sessionId: MAIN,
+      serverName: 'alpha',
+      toolNames: ['load', 'loaded'],
+    });
+    expect(first?.added).toEqual(['loaded']);
+    expect(second).toBeNull();
+    const sessionRecords = store
+      .getChangeRecords()
+      .filter((item) => item.source === 'session-call');
+    expect(sessionRecords.length).toBe(1);
+  });
+});
+
+describe('视图状态容量与释放', () => {
+  it('会话数量超过上限时淘汰最久未使用的视图', () => {
+    const store = createMcpSessionToolViewStore({ maxSessions: 2 });
+    store.openSession({ sessionId: MAIN });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+    store.endCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load', 'loaded'] });
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load', 'alpha:loaded']);
+
+    store.openSession({ sessionId: PEER });
+    store.openSession({ sessionId: SUB });
+    // info MAIN 视图被淘汰，作用域授予一并释放
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load']);
+    store.openSession({ sessionId: MAIN });
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load']);
+  });
+
+  it('closeSession 释放指定会话视图且不影响其他会话', () => {
+    const store = createMcpSessionToolViewStore();
+    store.openSession({ sessionId: MAIN });
+    store.openSession({ sessionId: PEER });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+    store.endCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load', 'loaded'] });
+    store.beginCall({ sessionId: PEER, serverName: 'alpha', toolNames: ['load', 'loaded'] });
+    store.endCall({ sessionId: PEER, serverName: 'alpha', toolNames: ['load', 'loaded'] });
+    expect(toNames(store.getVisibleTools(MAIN))).toContain('alpha:loaded');
+    expect(toNames(store.getVisibleTools(PEER))).toContain('alpha:loaded');
+
+    store.closeSession(MAIN);
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual(['alpha:load']);
+    expect(toNames(store.getVisibleTools(PEER))).toContain('alpha:loaded');
+  });
+});
+
+describe('调用租约兜底', () => {
+  it('调用超时后清理在飞标记并释放新增工具', () => {
+    let clock = 0;
+    const store = createMcpSessionToolViewStore({
+      now: () => clock,
+      callLeaseMs: 100,
+    });
+    store.openSession({ sessionId: MAIN });
+    store.openSession({ sessionId: PEER });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+    store.syncCatalog(makeCatalog({ alpha: ['load', 'loaded'] }));
+    expect(toNames(store.getVisibleTools(PEER))).toEqual(['alpha:load']);
+
+    clock = 200;
+    expect(toNames(store.getVisibleTools(PEER))).toEqual(['alpha:load', 'alpha:loaded']);
+    expect(
+      store
+        .getChangeRecords()
+        .some((item) => item.source === 'call-timeout' && item.added.includes('loaded')),
+    ).toBe(true);
+  });
+});
+
+describe('服务器删除与调用结束', () => {
+  it('调用期间被删除的服务器不会在结束调用时复活', () => {
+    const store = createMcpSessionToolViewStore();
+    store.openSession({ sessionId: MAIN });
+    store.syncCatalog(makeCatalog({ alpha: ['load'] }));
+    store.beginCall({ sessionId: MAIN, serverName: 'alpha', toolNames: ['load'] });
+
+    store.syncCatalog([]);
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual([]);
+
+    const record = store.endCall({
+      sessionId: MAIN,
+      serverName: 'alpha',
+      toolNames: ['load'],
+    });
+    expect(record).toBeNull();
+    expect(toNames(store.getVisibleTools(MAIN))).toEqual([]);
+  });
+});
