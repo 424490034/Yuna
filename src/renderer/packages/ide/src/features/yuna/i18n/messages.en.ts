@@ -3992,6 +3992,8 @@ export const messagesEn: Record<string, string> = {
   'agent.compaction.badgeTrimmed': 'Trimmed {{count}} tool result bodies in model context (originals kept)',
   'agent.compaction.expand': 'View summary',
   'agent.compaction.collapse': 'Hide summary',
+  'agent.compaction.displaySummaryLabel': 'Summary preview',
+  'agent.compaction.displaySummary': 'Summary preview: {{text}}',
   'agent.compaction.superseded': '(Summary elided after a newer compaction)',
   'agent.compactionDivider.ariaLabel': 'Compaction divider',
   'agent.compactionDivider.method.soft': 'Soft compaction',

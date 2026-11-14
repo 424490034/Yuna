@@ -4772,6 +4772,36 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   white-space: nowrap;
 }
 
+/* 折叠态显示用短摘要：单行预览，不抢锚线标题与徽标的层级 */
+.ref-msg-compaction-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 4px 0;
+  padding: 0 0 2px;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* 短摘要标签：弱于摘要正文，保持与既有描述文案一致 */
+.ref-msg-compaction-summary-label {
+  flex: none;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 短摘要正文：单行省略，展开态由完整摘要正文替代 */
+.ref-msg-compaction-summary-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 展开态摘要正文：与卡片体系一致的弱化正文块 */
 .ref-msg-compaction-body {
   margin: 4px 0 0;

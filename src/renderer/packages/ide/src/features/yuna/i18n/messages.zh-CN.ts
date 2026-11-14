@@ -3915,6 +3915,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.compaction.badgeTrimmed': '已移出模型上下文 {{count}} 个工具结果正文（原文保留）',
   'agent.compaction.expand': '查看摘要',
   'agent.compaction.collapse': '收起摘要',
+  'agent.compaction.displaySummaryLabel': '摘要预览',
+  'agent.compaction.displaySummary': '摘要预览：{{text}}',
   'agent.compaction.superseded': '（该次压缩摘要已被后续压缩取代）',
   'agent.compactionDivider.ariaLabel': '压缩分隔线',
   'agent.compactionDivider.method.soft': '软压缩',

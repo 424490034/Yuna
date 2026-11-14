@@ -59,6 +59,8 @@ export interface CompactionNoticeMeta {
   freedTokens?: number;
   /** 压缩发生时间戳（毫秒） */
   at: number;
+  /** 显示用短摘要（折叠态预览；不参与压缩生成与历史改写） */
+  displaySummary?: string;
   /** 压缩线路（原生压缩时携带签名，供跨轮回放） */
   line?: 'native' | 'local-summary';
   /** 原生压缩签名块 */
