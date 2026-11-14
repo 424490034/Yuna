@@ -155,6 +155,13 @@ function resolveFromInline(raw: string, source: 'inline' | 'env-inline'): Resolv
   return value;
 }
 
+// info 将服务器 extraCa 字符串归一化为显式输入：含 PEM 头视为内联，否则视为文件路径
+export function normalizeMcpExtraCaInput(raw?: string): McpExtraCaInput | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  return value.includes('-----BEGIN') ? { pem: value } : { filePath: value };
+}
+
 // info 解析自定义 CA：显式入参优先，其次读取环境变量；未配置返回 undefined
 export function resolveMcpExtraCa(input?: McpExtraCaInput): ResolvedMcpExtraCa | undefined {
   if (input?.pem !== undefined) {

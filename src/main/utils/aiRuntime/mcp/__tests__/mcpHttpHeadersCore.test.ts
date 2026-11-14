@@ -79,7 +79,7 @@ describe('mergeMcpHeaders 优先级', () => {
   });
 });
 
-// info 凭据头互斥：同一请求只保留最高优先级的单个凭据头
+// info 凭据头互斥：同一目标域只保留最高优先级的单个凭据头，代理域独立保留
 describe('mergeMcpHeaders 凭据互斥', () => {
   it('认证级凭据覆盖并丢弃静态级的不同凭据头', () => {
     const result = mergeMcpHeaders({
@@ -89,6 +89,42 @@ describe('mergeMcpHeaders 凭据互斥', () => {
     expect(result.headers['X-API-Key']).toBe('auth-key');
     expect(result.headers.Authorization).toBeUndefined();
     expect(result.droppedCredentialHeaders).toEqual(['Authorization']);
+  });
+
+  it('代理凭据与目标域凭据独立保留，仅同一目标域内互斥', () => {
+    const result = mergeMcpHeaders({
+      authHeaders: {
+        Authorization: 'Bearer auth',
+        'Proxy-Authorization': 'Basic proxy',
+        'X-Api-Key': 'key-1',
+      },
+    });
+    expect(result.headers.Authorization).toBe('Bearer auth');
+    expect(result.headers['Proxy-Authorization']).toBe('Basic proxy');
+    expect(result.headers['X-Api-Key']).toBeUndefined();
+    expect(result.droppedCredentialHeaders).toEqual(['X-Api-Key']);
+  });
+
+  it('请求级目标域凭据不淘汰独立的代理凭据', () => {
+    const result = mergeMcpHeaders({
+      staticHeaders: { 'Proxy-Authorization': 'Basic proxy' },
+      requestHeaders: { Authorization: 'Bearer request', 'X-Api-Key': 'request-key' },
+    });
+    expect(result.headers.Authorization).toBe('Bearer request');
+    expect(result.headers['Proxy-Authorization']).toBe('Basic proxy');
+    expect(result.headers['X-Api-Key']).toBeUndefined();
+    expect(result.droppedCredentialHeaders).toEqual(['X-Api-Key']);
+  });
+
+  it('代理域凭据不参与目标域优先级比较', () => {
+    const result = mergeMcpHeaders({
+      staticHeaders: { 'Proxy-Authorization': 'Basic static-proxy' },
+      authHeaders: { 'Proxy-Authorization': 'Basic auth-proxy' },
+      requestHeaders: { Authorization: 'Bearer request' },
+    });
+    expect(result.headers['Proxy-Authorization']).toBe('Basic auth-proxy');
+    expect(result.headers.Authorization).toBe('Bearer request');
+    expect(result.droppedCredentialHeaders).toEqual([]);
   });
 
   it('请求级凭据覆盖并丢弃认证级与静态级凭据头', () => {

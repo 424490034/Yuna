@@ -1,18 +1,33 @@
 // info MCP HTTP 请求头合并策略
 // info 来源优先级：请求级 > 认证级 > 静态级，头名大小写不敏感
-// info 凭据头互斥：同一请求只保留一个凭据头，避免同时发送多种凭据
+// info 凭据头互斥按域隔离：同一目标域只保留一个凭据头，代理域凭据独立保留
 
-// info 凭据头名称，按固定优先级排列
+// info 凭据头名称，按目标域优先级排列
 const CREDENTIAL_HEADER_ORDER = [
   'authorization',
-  'proxy-authorization',
   'x-api-key',
   'api-key',
   'x-auth-token',
+  'proxy-authorization',
 ] as const;
 
 // info 凭据头查询集合
 const CREDENTIAL_HEADER_NAMES = new Set<string>(CREDENTIAL_HEADER_ORDER);
+
+// info 凭据域：目标域凭据竞争同一请求，代理域凭据互不淘汰
+type CredentialDomain = 'target' | 'proxy';
+
+// info 凭据头所属域
+const CREDENTIAL_DOMAINS: Record<string, CredentialDomain> = {
+  authorization: 'target',
+  'x-api-key': 'target',
+  'api-key': 'target',
+  'x-auth-token': 'target',
+  'proxy-authorization': 'proxy',
+};
+
+// info 凭据域处理顺序，保证丢弃列表稳定
+const CREDENTIAL_DOMAIN_ORDER: CredentialDomain[] = ['target', 'proxy'];
 
 // info 来源优先级数值（越大越优先）
 const SOURCE_RANK = {
@@ -83,6 +98,11 @@ function mergePlainHeaders(entries: NormalizedHeader[]): Map<string, NormalizedH
   return merged;
 }
 
+// info 取凭据头所属域，未登记按目标域处理
+function credentialDomain(lowered: string): CredentialDomain {
+  return CREDENTIAL_DOMAINS[lowered] ?? 'target';
+}
+
 // info 取凭据头在固定顺序中的位置，未登记返回最大值
 function credentialOrder(lowered: string): number {
   const index = CREDENTIAL_HEADER_ORDER.indexOf(lowered as (typeof CREDENTIAL_HEADER_ORDER)[number]);
@@ -107,7 +127,7 @@ export function mergeMcpHeaders(sources: McpHeaderSources): McpMergedHeaderResul
 
   const merged = mergePlainHeaders(entries);
 
-  // info 同名凭据头先按来源择优，再在多个凭据头名之间选出唯一胜者
+  // info 同名凭据头先按来源择优，作为各域互斥的候选
   const credentialByName = new Map<string, NormalizedHeader>();
   for (const entry of entries) {
     if (!isCredentialHeaderName(entry.name)) continue;
@@ -116,14 +136,29 @@ export function mergeMcpHeaders(sources: McpHeaderSources): McpMergedHeaderResul
       credentialByName.set(entry.lowered, entry);
     }
   }
-  const credentials = [...credentialByName.values()].sort(compareCredential);
-  const winner = credentials[0];
-  const droppedCredentialHeaders = credentials
-    .slice(1)
-    .map((entry) => entry.name);
+
+  // info 按域分组：仅同一域内的不同凭据头互相淘汰
+  const credentialsByDomain = new Map<CredentialDomain, NormalizedHeader[]>();
+  for (const entry of credentialByName.values()) {
+    const domain = credentialDomain(entry.lowered);
+    const group = credentialsByDomain.get(domain) ?? [];
+    group.push(entry);
+    credentialsByDomain.set(domain, group);
+  }
+
+  // info 每个域保留最高优先级凭据，其余记入丢弃列表
+  const winners: NormalizedHeader[] = [];
+  const droppedCredentialHeaders: string[] = [];
+  for (const domain of CREDENTIAL_DOMAIN_ORDER) {
+    const group = credentialsByDomain.get(domain);
+    if (!group || group.length === 0) continue;
+    group.sort(compareCredential);
+    winners.push(group[0]);
+    for (const entry of group.slice(1)) droppedCredentialHeaders.push(entry.name);
+  }
 
   const headers: Record<string, string> = {};
-  for (const entry of [...merged.values(), ...(winner ? [winner] : [])]) {
+  for (const entry of [...merged.values(), ...winners]) {
     headers[entry.name] = entry.value;
   }
 

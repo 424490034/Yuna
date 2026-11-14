@@ -69,6 +69,41 @@ describe('createMcpFetch 请求头策略', () => {
     expect(headers.Authorization).toBe('Bearer request');
     expect(headers['X-API-Key']).toBeUndefined();
   });
+
+  it('代理凭据与目标域凭据同请求保留', async () => {
+    const { fetchImpl, calls } = makeRecordingFetch();
+    const mcpFetch = createMcpFetch({
+      authHeaders: {
+        Authorization: 'Bearer auth',
+        'Proxy-Authorization': 'Basic proxy',
+        'X-Api-Key': 'key-1',
+      },
+      fetchImpl,
+    });
+
+    await mcpFetch('http://localhost/mcp', { method: 'POST' });
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer auth');
+    expect(headers['Proxy-Authorization']).toBe('Basic proxy');
+    expect(headers['X-Api-Key']).toBeUndefined();
+  });
+
+  it('丢弃凭据头时通过回调上报头名且不携带值', async () => {
+    const { fetchImpl } = makeRecordingFetch();
+    const reported: string[][] = [];
+    const mcpFetch = createMcpFetch({
+      authHeaders: { Authorization: 'Bearer super-secret', 'X-Api-Key': 'secret-key' },
+      fetchImpl,
+      onDroppedCredentialHeaders: (names) => reported.push(names),
+    });
+
+    await mcpFetch('http://localhost/mcp', { method: 'POST' });
+    await mcpFetch('http://localhost/mcp', { method: 'POST' });
+
+    expect(reported).toEqual([['X-Api-Key']]);
+    expect(JSON.stringify(reported)).not.toContain('secret');
+  });
 });
 
 // info TLS 证书失败必须给出可读错误且不吞掉
@@ -130,12 +165,28 @@ describe('createMcpCaDispatcher', () => {
     expect(createMcpCaDispatcher([])).toBeUndefined();
   });
 
-  it('有自定义 CA 时创建并复用 Agent 分发器', async () => {
+  it('有自定义 CA 时创建并复用 Agent 分发器', () => {
     const ca = ['-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----'];
     const dispatcher = createMcpCaDispatcher(ca);
     expect(dispatcher).toBeInstanceOf(Agent);
     expect(createMcpCaDispatcher(ca)).toBe(dispatcher);
     __resetMcpCaDispatcherCache();
-    await (dispatcher as Agent).close();
+  });
+
+  it('缓存超过上限时淘汰最旧分发器并关闭', () => {
+    const first = createMcpCaDispatcher(['chain-0']) as Agent;
+    const closeSpy = jest.spyOn(first, 'close').mockResolvedValue();
+    for (let i = 1; i < 5; i++) {
+      createMcpCaDispatcher([`chain-${i}`]);
+    }
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(createMcpCaDispatcher(['chain-0'])).not.toBe(first);
+  });
+
+  it('重置缓存时关闭所有分发器', () => {
+    const dispatcher = createMcpCaDispatcher(['reset-ca']) as Agent;
+    const closeSpy = jest.spyOn(dispatcher, 'close').mockResolvedValue();
+    __resetMcpCaDispatcherCache();
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 });
