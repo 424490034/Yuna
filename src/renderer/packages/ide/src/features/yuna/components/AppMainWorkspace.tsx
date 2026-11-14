@@ -146,7 +146,6 @@ import {
   segmentsToWireText,
   segmentsTrimmedEmpty,
   userMessageToSegments,
-  type ComposerLineRange,
   type ComposerSegment,
 } from '../utils/composerSegments';
 import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
@@ -240,12 +239,6 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { saveTabs } from '../explorer/utils/saveTabs';
-import { reorderIndexForDrop, pickSavableTabs, type OpenEditorsGroup } from '../explorer/openEditorsCore';
-import type { OpenEditorsExternalDropPayload } from '../explorer/openEditorsDrag';
-import { clearCompareSelection, useCompareSelection } from '../explorer/compareSelection';
-import type { EditorPartLayout } from './editor/grid/applyLayout';
-import { setExplorerQuickCommands, type ExplorerQuickCommand } from './common/explorerQuickCommands';
 import {
   EXTERNAL_ROOT_KEY,
   GIT_ERROR_ROOT_KEY,
@@ -334,11 +327,18 @@ import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
 import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
-import { useWorkspaceExplorerActions, buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
-import type { ExplorerClipboardState, ExplorerFindScope, WorkspaceExplorerHandle } from '../explorer/types';
-import { resolveExplorerRevealTarget, type ExplorerRevealTarget } from '../explorer/explorerRevealTarget';
-import { isReadonlyByGlobs } from '../explorer/explorerReadonly';
+import { useExplorerSidebarState } from '../hooks/useExplorerSidebarState';
+import { useExplorerFileOpenWiring } from '../hooks/useExplorerFileOpenWiring';
+import { useExplorerReferenceWiring } from '../hooks/useExplorerReferenceWiring';
+import { useExplorerActionsWiring } from '../hooks/useExplorerActionsWiring';
+import { useExplorerReadonlyGlobs } from '../hooks/useExplorerReadonlyGlobs';
+import { useExplorerSearchWiring } from '../hooks/useExplorerSearchWiring';
+import { useOpenEditorsSaveWiring } from '../hooks/useOpenEditorsSaveWiring';
+import { useOpenEditorsWiring } from '../hooks/useOpenEditorsWiring';
+import { useExplorerCommandsWiring } from '../hooks/useExplorerCommandsWiring';
+import { useEditorDropExplorerWiring } from '../hooks/useEditorDropExplorerWiring';
+import { useEditorSidebarProps } from '../hooks/useEditorSidebarProps';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -687,10 +687,7 @@ function AppMainWorkspaceInner() {
     refreshFolders,
     /** 主动刷新最近列表与参考项目记忆（agent 侧栏刷新按钮数据源之一） */
     refreshWorkspaceRecents,
-    addReferenceFolder,
-    removeReferenceFolder,
     reorderReferences,
-    referenceActionBusy,
     workspaceFileListRef,
     ensureWorkspaceFileListLoaded,
     searchFiles,
@@ -733,8 +730,7 @@ function AppMainWorkspaceInner() {
     });
   }, [shell, workspace]);
 
-  const { refreshGit, bumpTreeEpoch, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus } =
-    useAppShellGitActions();
+  const { refreshGit, bumpTreeEpoch, setGitBranchPickerOpen } = useAppShellGitActions();
   const { gitStatusOk } = useAppShellGitMeta();
   const { gitChangedPaths, diffPreviews, gitPathStatus, referencePathStatus } =
     useAppShellGitFiles();
@@ -1757,23 +1753,6 @@ function AppMainWorkspaceInner() {
   /** 编辑器左侧栏当前视图 */
   const [editorLeftSidebarView, setEditorLeftSidebarView] =
     useState<EditorLeftSidebarView>('explorer');
-  /** 资源管理器折叠状态 */
-  const [editorExplorerCollapsed, setEditorExplorerCollapsed] = useState(false);
-  const editorExplorerScrollRef = useRef<HTMLDivElement>(null);
-  /** 滚动资源管理器列表到顶部 */
-  const scrollEditorExplorerToTop = useCallback(() => {
-    const node = editorExplorerScrollRef.current;
-    if (!node) {
-      return;
-    }
-    node.scrollTop = 0;
-  }, []);
-  /** 切换资源管理器折叠并回到顶部 */
-  const toggleEditorExplorerCollapsed = useCallback(() => {
-    scrollEditorExplorerToTop();
-    setEditorExplorerCollapsed((prev) => !prev);
-    window.requestAnimationFrame(scrollEditorExplorerToTop);
-  }, [scrollEditorExplorerToTop]);
   /** Agent 侧栏工作区排序 */
   const [agentWorkspaceOrder, setAgentWorkspaceOrder] = useState<string[]>([]);
   /** UI 缩放倍率 */
@@ -2535,39 +2514,30 @@ function AppMainWorkspaceInner() {
 
   /** 是否已有会话内容（消息或等待回复） */
   const hasConversation = messages.length > 0 || awaitingReply;
-  // info 资源管理器剪贴板状态（主树与参考树共享；粘贴仅同根启用）
-  const [explorerClipboard, setExplorerClipboard] = useState<ExplorerClipboardState>(null);
-  // info Find in Folder 搜索范围（rootKey + 目录相对路径；null 表示全工作区）
-  const [explorerFindScope, setExplorerFindScope] = useState<ExplorerFindScope>(null);
   /** 编辑器侧栏当前选中文件相对路径 */
   const editorSidebarSelectedRel = filePath.trim().replace(/\\/g, '/');
   // info 激活 tab 归属根键（主根/参考根）：驱动资源管理器 reveal 定位下发到对应树
   const editorSidebarSelectedRootKey =
     openTabs.find((tab) => tab.filePath.trim() === filePath.trim())?.rootKey ?? MAIN_ROOT_KEY;
-  /** 编辑器激活文件在资源管理器的联动定位目标（autoReveal 开 + 命中已知可达根才有值） */
-  const editorSidebarRevealTarget = useMemo(
-    () =>
-      resolveExplorerRevealTarget({
-        autoReveal: editorSettings?.explorerAutoReveal ?? 'on',
-        autoRevealExclude: editorSettings?.explorerAutoRevealExclude,
-        // info 以活动组活动 tab 为源：同 rel 跨根时 rootKey/rel 取自同一 tab，避免错根
-        activeTab: openTabs.find((tab) => tab.id === activeTabId),
-        folders,
-      }),
-    [editorSettings?.explorerAutoReveal, editorSettings?.explorerAutoRevealExclude, openTabs, activeTabId, folders],
-  );
-  // info 命令触发的强制定位请求（autoReveal 关闭时也能在资源管理器中显示活动文件；短时消费后清除）
-  const [explorerRevealRequest, setExplorerRevealRequest] = useState<ExplorerRevealTarget | null>(null);
-  /** 下发给侧栏的定位目标：强制请求优先于自动联动 */
-  const effectiveExplorerRevealTarget = explorerRevealRequest ?? editorSidebarRevealTarget;
-  // info 强制定位请求消费后自动清除，避免长期覆盖自动联动目标
-  useEffect(() => {
-    if (!explorerRevealRequest) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => setExplorerRevealRequest(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [explorerRevealRequest]);
+  /** 资源管理器侧栏局部状态（折叠/滚动/剪贴板/查找范围/定位目标） */
+  const {
+    editorExplorerCollapsed,
+    toggleEditorExplorerCollapsed,
+    editorExplorerScrollRef,
+    effectiveExplorerRevealTarget,
+    setExplorerRevealRequest,
+    explorerClipboard,
+    setExplorerClipboard,
+    explorerFindScope,
+    setExplorerFindScope,
+  } = useExplorerSidebarState({
+    layoutMode,
+    workspace,
+    editorSettings,
+    openTabs,
+    activeTabId,
+    folders,
+  });
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
     () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
@@ -3048,20 +3018,6 @@ function AppMainWorkspaceInner() {
   const onSearchSeedConsumed = useCallback(() => {
     setSidebarSearchDraft('');
   }, []);
-
-  // useLayoutEffect：与上方 agentWorkspaceOrder 同理，避免额外 paint 帧。
-  useLayoutEffect(() => {
-    setEditorExplorerCollapsed(false);
-  }, [workspace]);
-
-  /** 资源管理器折叠切换或工作区变化时回到列表顶部（视图切换由保活插槽保留滚动位置） */
-  useEffect(() => {
-    if (layoutMode !== 'editor' || editorExplorerCollapsed) {
-      return;
-    }
-    const id = window.requestAnimationFrame(scrollEditorExplorerToTop);
-    return () => window.cancelAnimationFrame(id);
-  }, [layoutMode, editorExplorerCollapsed, workspace, scrollEditorExplorerToTop]);
 
   /**
    * fileChanges 状态恢复：从 localStorage 读取已保留/撤销记录并同批写入 state。
@@ -4694,13 +4650,10 @@ function AppMainWorkspaceInner() {
     [openTabs, modelUriForTab],
   );
 
-  /** 保存链只读 glob 配置（files.readonlyInclude / files.readonlyExclude，随写盘请求下发主进程门禁） */
-  const saveReadonlyGlobs = useMemo(
-    () => ({
-      include: editorSettings?.filesReadonlyInclude ?? [],
-      exclude: editorSettings?.filesReadonlyExclude ?? [],
-    }),
-    [editorSettings?.filesReadonlyInclude, editorSettings?.filesReadonlyExclude],
+  /** 保存链只读 glob 配置（随写盘请求下发主进程门禁） */
+  const saveReadonlyGlobs = useExplorerReadonlyGlobs(
+    editorSettings?.filesReadonlyInclude,
+    editorSettings?.filesReadonlyExclude,
   );
 
   const {
@@ -4778,18 +4731,17 @@ function AppMainWorkspaceInner() {
     openGroupLeafOrder: () => editorGridLayout.getAllLeafIds(),
   });
 
-  // info 批量保存防重入 ref（「保存全部」与 Ctrl+S 共用同一写入通道，互斥防并发写盘）
-  const saveAllInProgressRef = useRef(false);
-  // 批量保存进行中状态（Open Editors「保存全部」按钮 loading）
-  const [saveAllInProgress, setSaveAllInProgress] = useState(false);
-  /** 正在保存的 Open Editors 分组 id（组头保存按钮 loading） */
-  const [savingOpenEditorGroupId, setSavingOpenEditorGroupId] = useState<string | null>(null);
-  /** 组保存防重入标记 */
-  const savingOpenEditorGroupRef = useRef(false);
-  /** 正在关闭的 Open Editors 分组 id（组头关闭按钮 loading） */
-  const [closingOpenEditorGroupId, setClosingOpenEditorGroupId] = useState<string | null>(null);
-  /** 组关闭防重入标记 */
-  const closingOpenEditorGroupRef = useRef(false);
+  /** Open Editors「保存全部」接线 */
+  const { saveAllInProgress, onSaveAllOpenEditors } = useOpenEditorsSaveWiring({
+    shell,
+    resolveGroupModel,
+    editorValue,
+    markTabSavedVersion,
+    refreshGit,
+    setOpenTabs,
+    setSaveToastKey,
+    setSaveToastVisible,
+  });
 
   /** 工作区切换/关闭时清理旧工作区编辑器状态（旧布局已由落盘 effect 在清理前保存） */
   const resetEditorWorkspaceState = useCallback(() => {
@@ -5271,180 +5223,31 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  /** 资源管理器/快捷面板打开文件（按布局分流；参考项目结果带 `rootKey::rel` 前缀，解析后路由） */
-  const onExplorerOpenFile = useCallback(
-    async (
-      rawRel: string,
-      revealLine?: number,
-      revealEndLine?: number,
-      options?: AgentConversationFileOpenOptions,
-    ) => {
-      const sepIndex = rawRel.indexOf('::');
-      if (sepIndex > 0) {
-        // info 参考项目文件（搜索聚合结果）：剥离前缀后按 rootKey 打开
-        const rootKey = rawRel.slice(0, sepIndex);
-        const rel = rawRel.slice(sepIndex + 2);
-        await openFileInTab(rel, revealLine, revealEndLine, {
-          ...options,
-          rootKey,
-        });
-        return;
-      }
-      if (layoutMode === 'agent') {
-        await openAgentSidebarFilePreview(
-          rawRel,
-          revealLine,
-          revealEndLine,
-          options,
-        );
-        return;
-      }
-      await openFileInTab(rawRel, revealLine, revealEndLine, options);
-    },
-    [layoutMode, openAgentSidebarFilePreview, openFileInTab],
-  );
+  /** 资源管理器文件打开接线（布局分流 + 参考根前缀解析 + 展示名映射） */
+  const {
+    onExplorerOpenFile,
+    onExplorerReferenceOpenFile,
+    composerExplorerOpenRel,
+    onAtMentionFileChipPreview,
+    rootNameOf,
+    referenceNames,
+  } = useExplorerFileOpenWiring({
+    layoutMode,
+    openFileInTab,
+    openAgentSidebarFilePreview,
+    workspaceBasename,
+    folders,
+  });
 
-  /** 打开参考项目内文件（编辑器 tab 携带 rootKey；agent 布局下走侧栏预览主项目语义不适用，直接开 tab） */
-  const onExplorerReferenceOpenFile = useCallback(
-    (rel: string, rootKey: string, opts?: { pinned?: boolean }) => {
-      void openFileInTab(rel, undefined, undefined, { rootKey, forcePinned: opts?.pinned === true });
-    },
-    [openFileInTab],
-  );
-
-  /** 添加参考项目错误码 → 提示文案映射 */
-  const mapReferenceError = useCallback(
-    (code?: string): string => {
-      switch (code) {
-        case 'already-referenced':
-          return t('app.referenceErrAlready');
-        case 'nested-with-main':
-        case 'nested-with-reference':
-        case 'same-as-main':
-          return t('app.referenceErrNested');
-        case 'not-a-directory':
-          return t('app.referenceErrNotDir');
-        case 'path-not-found':
-          return t('app.referenceErrNotFound');
-        case 'invalid-path':
-          return t('app.referenceErrInvalidPath');
-        default:
-          return code ?? t('app.referenceErrUnknown');
-      }
-    },
-    [t],
-  );
-
-  /** 添加参考项目入口（toast 统一反馈；供侧栏拖拽与"+"按钮调用） */
-  const onAddReferenceFolder = useCallback(
-    async (absPath: string): Promise<boolean> => {
-      const r = await addReferenceFolder(absPath);
-      if (r.ok) {
-        const name =
-          absPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ??
-          absPath;
-        showTransientToast(true, t('app.referenceAddSuccess', { name }));
-        // info 添加成功后拉取该根的只读 git 徽标
-        const key = absPath
-          .replace(/\\/g, '/')
-          .replace(/\/+$/, '')
-          .toLowerCase();
-        void refreshReferenceStatus(key);
-        return true;
-      }
-      showTransientToast(
-        false,
-        t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }),
-      );
-      return false;
-    },
-    [
-      addReferenceFolder,
-      mapReferenceError,
-      showTransientToast,
-      t,
-      refreshReferenceStatus,
-    ],
-  );
-
-  /** 移除参考项目入口（toast 统一反馈） */
-  const onRemoveReferenceFolder = useCallback(
-    async (rootKey: string): Promise<boolean> => {
-      const r = await removeReferenceFolder(rootKey);
-      if (r.ok) {
-        showTransientToast(true, t('app.referenceRemoveSuccess'));
-        clearReferenceStatus(rootKey);
-      } else {
-        showTransientToast(
-          false,
-          t('app.referenceRemoveFailed', { reason: mapReferenceError(r.error) }),
-        );
-      }
-      return r.ok;
-    },
-    [
-      removeReferenceFolder,
-      mapReferenceError,
-      showTransientToast,
-      t,
-      clearReferenceStatus,
-    ],
-  );
-
-  /** agent 侧栏：为指定工作区（主项目）绑定参考项目（弹目录选择框 → addReference mainPath） */
-  const onBindReferenceForWorkspace = useCallback(
-    async (mainPath: string): Promise<void> => {
-      if (!shell) {
-        return;
-      }
-      // info 绑定参考项目仅需路径：用纯选择语义 pickDirectory，避免 pickFolder 的挂载副作用把所选目录顶成主项目
-      const picked = (await shell.invoke('workspace:pickDirectory')) as {
-        ok?: boolean;
-        canceled?: boolean;
-        path?: string;
-      };
-      if (!picked.ok || !picked.path) {
-        return;
-      }
-      const r = await addReferenceFolder(picked.path, mainPath);
-      if (r.ok) {
-        const name =
-          picked.path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ??
-          picked.path;
-        showTransientToast(true, t('app.referenceAddSuccess', { name }));
-      } else {
-        showTransientToast(
-          false,
-          t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }),
-        );
-      }
-    },
-    [shell, addReferenceFolder, mapReferenceError, showTransientToast, t],
-  );
-
-  /** agent 侧栏：移除当前工作区的参考项目（toast 统一反馈） */
-  const onRemoveReferenceForWorkspace = useCallback(
-    (rootKey: string): void => {
-      void onRemoveReferenceFolder(rootKey);
-    },
-    [onRemoveReferenceFolder],
-  );
-
-  /** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
-  const onAtMentionFileChipPreview = useCallback(
-    (relPath: string, lineRange?: ComposerLineRange) => {
-      void onExplorerOpenFile(relPath, lineRange?.startLine, lineRange?.endLine);
-    },
-    [onExplorerOpenFile],
-  );
-
-  /** composer @ 菜单打开文件回调 */
-  const composerExplorerOpenRel = useCallback(
-    (rel: string, lineRange?: ComposerLineRange) => {
-      void onExplorerOpenFile(rel, lineRange?.startLine, lineRange?.endLine);
-    },
-    [onExplorerOpenFile],
-  );
+  /** 参考项目增删/绑定接线 */
+  const {
+    referenceActionBusy,
+    onAddReferenceFolder,
+    onRemoveReferenceFolder,
+    onBindReferenceForWorkspace,
+    onRemoveReferenceForWorkspace,
+    refreshReferenceStatus,
+  } = useExplorerReferenceWiring({ shell, t, showTransientToast });
 
   // ---- 跨位置跳转导航历史（Alt+←/→ 数据源；跳转前入栈 + 消费回退/前进） ----
   /** 导航栈（权威值 ref，渲染无需响应） */
@@ -5846,125 +5649,26 @@ function AppMainWorkspaceInner() {
     };
   }, [flashComposerInfo, shell, t]);
 
-  const workspaceExplorerActions = useWorkspaceExplorerActions({
-    shell,
-    workspace,
-    t,
-    flashComposerAttachErr,
-    flashComposerInfo,
-    folders,
-    openFileInTab,
-    setOpenTabs,
-    activeTabId,
-    setActiveTabId,
-    filePath,
-    setFilePath,
-    setEditorValue,
-    setEditorInlineDiffByPath,
-    appendEditorTerminal,
-    setEditorTerminalVisible,
-    setLayoutMode,
-    setComposerSegments,
-    composerRichBottomRef,
-    composerRichHeroRef,
-    refreshThreads,
-    loadMessages,
-    setCurrentId,
-    setLastTurnUsage,
-    setAwaitingReply,
-    setStreamingThreadId,
-    setStreaming,
-    setStreamingThinking,
-    clearStreamingToolPreviewNow,
-    resetLiveAgentBlocks,
-    streamStartedAtRef,
-    firstTokenAtRef,
-    setParsedPlan,
-    setPlanFilePath,
-    setPlanFileRelPath,
-    setInlineResendSegments,
-    setResendFromUserIndex,
-    refreshGit,
-    // info 重名增量命名策略随设置实时生效（粘贴/导入链路消费）
+  /** 资源管理器动作集接线（主树动作集 + 参考树工厂依赖 + 按 tab 取动作集） */
+  const {
+    workspaceExplorerActions,
+    referenceActionDeps,
+    actionsForActiveTab,
+  } = useExplorerActionsWiring({
+    shell, workspace, t, flashComposerAttachErr, flashComposerInfo, folders,
+    openFileInTab, setOpenTabs, activeTabId, setActiveTabId, filePath, setFilePath,
+    setEditorValue, setEditorInlineDiffByPath, appendEditorTerminal, setEditorTerminalVisible,
+    setLayoutMode, setComposerSegments, composerRichBottomRef, composerRichHeroRef,
+    refreshThreads, loadMessages, setCurrentId, setLastTurnUsage, setAwaitingReply,
+    setStreamingThreadId, setStreaming, setStreamingThinking, clearStreamingToolPreviewNow,
+    resetLiveAgentBlocks, streamStartedAtRef, firstTokenAtRef, setParsedPlan, setPlanFilePath,
+    setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
     incrementalNaming: editorSettings?.explorerIncrementalNaming,
-    // info 复制路径分隔符按设置实时生效（auto 跟随平台）
     copyPathSeparator: editorSettings?.explorerCopyPathSeparator,
     copyRelativePathSeparator: editorSettings?.explorerCopyRelativePathSeparator,
-    // info 只读 glob 写入门禁（files.readonlyInclude / files.readonlyExclude）
     readonlyInclude: editorSettings?.filesReadonlyInclude,
     readonlyExclude: editorSettings?.filesReadonlyExclude,
   });
-
-  /** 参考树动作集工厂依赖包（EditorLeftSidebar 参考项渲染处按 rootKey 调纯工厂构造，操作项与主树一致） */
-  const referenceActionDeps = useMemo<WorkspaceExplorerActionDeps>(
-    () => ({
-      shell: shell as NonNullable<Window['yunaShell']>,
-      workspace,
-      t,
-      flashComposerAttachErr,
-      flashComposerInfo,
-      folders,
-      openFileInTab,
-      setOpenTabs,
-      activeTabId,
-      setActiveTabId,
-      filePath,
-      setFilePath,
-      setEditorValue,
-      setEditorInlineDiffByPath,
-      appendEditorTerminal,
-      setEditorTerminalVisible,
-      setLayoutMode,
-      setComposerSegments,
-      composerRichBottomRef,
-      composerRichHeroRef,
-      refreshThreads,
-      loadMessages,
-      setCurrentId,
-      setLastTurnUsage,
-      setAwaitingReply,
-      setStreamingThreadId,
-      setStreaming,
-      setStreamingThinking,
-      clearStreamingToolPreviewNow,
-      resetLiveAgentBlocks,
-      streamStartedAtRef,
-      firstTokenAtRef,
-      setParsedPlan,
-      setPlanFilePath,
-      setPlanFileRelPath,
-      setInlineResendSegments,
-      setResendFromUserIndex,
-      refreshGit,
-      // info 参考树与主树共用同一增量命名策略
-      incrementalNaming: editorSettings?.explorerIncrementalNaming,
-      // info 参考树复制路径分隔符与主树同一设置
-      copyPathSeparator: editorSettings?.explorerCopyPathSeparator,
-      copyRelativePathSeparator: editorSettings?.explorerCopyRelativePathSeparator,
-      // info 参考树只读 glob 门禁与主树同一设置
-      readonlyInclude: editorSettings?.filesReadonlyInclude,
-      readonlyExclude: editorSettings?.filesReadonlyExclude,
-    }),
-    [
-      shell, workspace, t, flashComposerAttachErr, flashComposerInfo, folders, openFileInTab, setOpenTabs, activeTabId,
-      setActiveTabId, filePath, setFilePath, setEditorValue, setEditorInlineDiffByPath,
-      appendEditorTerminal, setEditorTerminalVisible, setLayoutMode, setComposerSegments,
-      composerRichBottomRef, composerRichHeroRef, refreshThreads, loadMessages, setCurrentId,
-      setLastTurnUsage, setAwaitingReply, setStreamingThreadId, setStreaming, setStreamingThinking,
-      clearStreamingToolPreviewNow, resetLiveAgentBlocks, setParsedPlan, setPlanFilePath,
-      setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
-      // info 增量命名策略透传给参考树动作集（与主树同一策略）
-      editorSettings?.explorerIncrementalNaming,
-      // info 复制路径分隔符设置透传给参考树动作集
-      editorSettings?.explorerCopyPathSeparator,
-      editorSettings?.explorerCopyRelativePathSeparator,
-      // info 只读 glob 设置透传给参考树动作集
-      editorSettings?.filesReadonlyInclude,
-      editorSettings?.filesReadonlyExclude,
-      // info 两个计时 ref 在 useMemo 内被读取：ref 身份稳定，补入依赖不改变 memo 缓存行为
-      streamStartedAtRef, firstTokenAtRef,
-    ],
-  );
 
   /**
    * 打开 tab 磁盘对账（VS Code 同款外部变更处理）：
@@ -6269,174 +5973,25 @@ function AppMainWorkspaceInner() {
     [shell, setEditorInlineDiffByPath, openFileInTab],
   );
 
-  /** 搜索替换：激活编辑器缓冲替换（激活 tab 命中目标文件时改内存并标 dirty；未命中返回 handled:false） */
-  const replaceInActiveBuffer = useCallback(
-    async (
-      rootKey: string,
-      rel: string,
-      fn: (text: string) => { text: string; count: number },
-    ): Promise<{ handled: boolean; count: number }> => {
-      const activeTab = openTabs.find((tab) => tab.id === activeTabId);
-      if (!activeTab || activeTab.loadError === true) {
-        return { handled: false, count: 0 };
-      }
-      const tabRel = activeTab.filePath.trim().replace(/\\/g, '/');
-      const tabRoot = activeTab.rootKey ?? MAIN_ROOT_KEY;
-      if (tabRel !== rel.trim().replace(/\\/g, '/') || tabRoot !== rootKey) {
-        return { handled: false, count: 0 };
-      }
-      // info 内容真相源：分组布局读共享模型缓冲，单值缓冲仅无模型回退
-      const sourceBuffer = resolveGroupModel(activeTab.id)?.getValue() ?? editorValue;
-      const applied = fn(sourceBuffer);
-      if (applied.count === 0) {
-        return { handled: true, count: 0 };
-      }
-      setEditorValue(applied.text);
-      const fp = activeTab.filePath.trim();
-      // info 替换结果写回共享模型：分组面板显示与保存链路都消费模型内容（setValue 经 onChange 自动置脏）
-      const targetModel = resolveGroupModel(activeTab.id);
-      if (targetModel) {
-        targetModel.setValue(applied.text);
-      }
-      // info 置脏登记：有模型时模型即缓冲无需草稿，无模型回退草稿（切页恢复，保存链路落盘）
-      setOpenTabs((prev) =>
-        prev.map((tab) =>
-          tab.filePath === fp ? (targetModel ? { ...tab, dirty: true } : { ...tab, dirty: true, draft: applied.text }) : tab,
-        ),
-      );
-      return { handled: true, count: applied.count };
-    },
-    [openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs, resolveGroupModel],
-  );
-
-  /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位）；选中区间随列透传 */
-  const onOpenMatchAtLine = useCallback(
-    (
-      rel: string,
-      rootKey: string,
-      line: number,
-      selection?: { startColumn: number; endColumn: number },
-    ) => {
-      // info 搜索跳转属跨位置导航：跳转前把当前位置入栈（Alt+← 可回跳）
-      pushCurrentPositionToNavHistory();
-      const locateOpts = selection
-        ? { revealColumn: selection.startColumn, revealEndColumn: selection.endColumn }
-        : undefined;
-      if (rootKey === MAIN_ROOT_KEY) {
-        void openFileInTab(rel, line, undefined, locateOpts);
-        return;
-      }
-      void openFileInTab(rel, line, undefined, { rootKey, ...(locateOpts ?? {}) });
-    },
-    [openFileInTab, pushCurrentPositionToNavHistory],
-  );
-
-  /**
-   * 搜索结果多光标：把某文件内全部命中的区间一次性放到编辑器光标处。
-   * 文件未打开时先打开并等待 model 就绪，再设置多光标（编辑器就绪态由 openFileInTab 收敛）。
-   */
-  const onAddCursorsAtMatches = useCallback(
-    async (
-      rel: string,
-      rootKey: string,
-      matches: Array<{ line: number; startColumn: number; endColumn: number }>,
-    ) => {
-      if (matches.length === 0) {
-        return;
-      }
-      const target = rootKey === MAIN_ROOT_KEY ? rel : `${rootKey}::${rel}`;
-      // info 走既有打开链路（含参考项目前缀路由）；打开是异步的，需等 model 切到目标文件
-      void onExplorerOpenFile(target);
-      const ed = monacoEditorRef.current;
-      if (!ed) {
-        return;
-      }
-      const relPath = rel.replace(/\\/g, '/');
-      /* info 轮询等待目标文件 model 就绪（最多约 2s）；打开链路异步，直接读 model 会拿到上一个文件 */
-      let model: MonacoEditorNS.ITextModel | null = null;
-      for (let frames = 0; frames < 120; frames++) {
-        const cur = ed.getModel();
-        if (cur && cur.uri.path.replace(/\\/g, '/').endsWith(relPath)) {
-          model = cur;
-          break;
-        }
-        if (frames === 0 && cur && cur.uri.path.replace(/\\/g, '/').endsWith(relPath.split('/').pop() ?? '')) {
-          // info 路径后缀匹配（编辑器按绝对路径挂载，结尾一致即可视为同一文件）
-          model = cur;
-          break;
-        }
-        await new Promise<void>((r) => {
-          window.requestAnimationFrame(() => r());
-        });
-      }
-      if (!model) {
-        return;
-      }
-      try {
-        const lineCount = model.getLineCount();
-        // info 去重并按行列排序（编辑器多光标要求 Selection 列表非重叠且有序）
-        const seen = new Set<string>();
-        const selections = matches
-          .map((m) => {
-            const lineNumber = Math.max(1, Math.min(Math.floor(m.line), lineCount));
-            const startColumn = Math.max(1, Math.min(Math.floor(m.startColumn), model.getLineMaxColumn(lineNumber)));
-            const endColumn = Math.max(startColumn, Math.min(Math.floor(m.endColumn), model.getLineMaxColumn(lineNumber)));
-            return { lineNumber, startColumn, endColumn };
-          })
-          .filter((s) => {
-            const key = `${s.lineNumber}:${s.startColumn}:${s.endColumn}`;
-            if (seen.has(key)) {
-              return false;
-            }
-            seen.add(key);
-            return true;
-          })
-          .sort((a, b) => a.lineNumber - b.lineNumber || a.startColumn - b.startColumn);
-        if (selections.length === 0) {
-          return;
-        }
-        // info 末位 Selection 为主光标（编辑器 focus 落在主光标）
-        const primary = selections[selections.length - 1]!;
-        // info ISelection 需同时给出选区起止与光标位置（position* 即光标落点）
-        ed.setSelections(
-          selections.map((s) => ({
-            selectionStartLineNumber: s.lineNumber,
-            selectionStartColumn: s.startColumn,
-            endLineNumber: s.lineNumber,
-            endColumn: s.endColumn,
-            positionLineNumber: s.lineNumber,
-            positionColumn: s.endColumn,
-          })),
-        );
-        ed.revealRangeInCenterIfOutsideViewport({
-          startLineNumber: primary.lineNumber,
-          startColumn: primary.startColumn,
-          endLineNumber: primary.lineNumber,
-          endColumn: primary.endColumn,
-        });
-        ed.focus();
-      } catch {
-        /* 编辑器就绪态异常时静默放弃，不打断搜索流程 */
-      }
-    },
-    [monacoEditorRef, onExplorerOpenFile],
-  );
-
-  /** 全文替换成功后收尾：刷新 git 状态（watcher 会同步树与 SCM） */
-  const onAfterContentReplace = useCallback(() => {
-    void refreshGit();
-  }, [refreshGit]);
-
-  /** 多根展示名（rootKey → basename；主项目取工作区 basename） */
-  const rootNameOf = useCallback(
-    (rootKey: string) => {
-      if (rootKey === MAIN_ROOT_KEY) {
-        return workspaceBasename;
-      }
-      return folders.find((f) => f.rootKey === rootKey)?.name ?? rootKey;
-    },
-    [workspaceBasename, folders],
-  );
+  /** 侧栏搜索面板接线（缓冲替换/匹配行打开/多光标/替换后刷新） */
+  const {
+    replaceInActiveBuffer,
+    onOpenMatchAtLine,
+    onAddCursorsAtMatches,
+    onAfterContentReplace,
+  } = useExplorerSearchWiring({
+    openTabs,
+    activeTabId,
+    editorValue,
+    setEditorValue,
+    setOpenTabs,
+    resolveGroupModel,
+    openFileInTab,
+    pushCurrentPositionToNavHistory,
+    monacoEditorRef,
+    onExplorerOpenFile,
+    refreshGit,
+  });
 
   // info 多根工作区新建终端的文件夹选择弹窗（多根时让用户选择 cwd 所在文件夹）
   /** 弹窗可见性（appendEditorTerminalSmart 判定多根且未指定 cwd 时打开） */
@@ -8675,10 +8230,7 @@ function AppMainWorkspaceInner() {
           if (!targetTab?.filePath || targetTab.virtualContent || targetTab.rootKey === EXTERNAL_ROOT_KEY) {
             break;
           }
-          const tabActions =
-            targetTab.rootKey && targetTab.rootKey !== MAIN_ROOT_KEY
-              ? buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: targetTab.rootKey })
-              : workspaceExplorerActions;
+          const tabActions = actionsForActiveTab(targetTab);
           if (!tabActions) {
             break;
           }
@@ -8699,7 +8251,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, workspaceExplorerActions, referenceActionDeps],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, actionsForActiveTab],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
@@ -9096,43 +8648,12 @@ function AppMainWorkspaceInner() {
     [shell, openWorkspacePathForSurface, editorGroupsApi, openFileInTab, openFileFromAbsPath]
   );
 
-  /**
-   * 资源管理器树拖出编辑器区投放（uri-list 承载工作区内文件绝对路径）：
-   * 归属换算与外部文件投放共用同一打开通道——根内文件按普通/参考 tab 打开，
-   * 根外路径（树拖出不产生，兜底防御）按 ext 轨直读打开；边缘命中先建同向组承载
-   */
-  const handleEditorDropExplorerDragOut = useCallback(
-    (targetGroupId: string, zone: 'left' | 'right' | 'up' | 'down' | 'center', absPaths: string[]) => {
-      if (absPaths.length === 0) {
-        return;
-      }
-      // info 落点拆分：边缘命中先建同向组并激活（组焦点跟随新组）
-      let openTargetId = targetGroupId;
-      if (zone !== 'center') {
-        openTargetId = editorGroupsApi.addGroup(targetGroupId, zone, {});
-      }
-      if (openTargetId !== editorGroupsApi.activeGroupId) {
-        editorGroupsApi.activateGroup(openTargetId);
-      }
-      for (const abs of absPaths) {
-        // info 归属优先：工作区内/参考根内文件按普通 tab 打开（同文件双 tab 会共用同一 Monaco 模型）
-        if (openFileFromAbsPath(abs, openTargetId)) {
-          continue;
-        }
-        void openFileInTab(abs, undefined, undefined, {
-          rootKey: EXTERNAL_ROOT_KEY,
-          targetGroupId: openTargetId,
-        });
-      }
-    },
-    [editorGroupsApi, openFileInTab, openFileFromAbsPath]
-  );
-
-  /** Open Editors 行拖出到编辑器区：复用树拖出通道，落点为组内中心 */
-  const handleEditorDropOpenEditorsDragOut = useCallback(
-    (uris: string[], groupId: string) => handleEditorDropExplorerDragOut(groupId, 'center', uris),
-    [handleEditorDropExplorerDragOut],
-  );
+  /** 编辑器区接收资源管理器/Open Editors 拖出投放接线 */
+  const { handleEditorDropExplorerDragOut, handleEditorDropOpenEditorsDragOut } = useEditorDropExplorerWiring({
+    editorGroupsApi,
+    openFileInTab,
+    openFileFromAbsPath,
+  });
 
   /** 引导页（无工作区）拖入：同一投放链路，落点为当前活动组（空窗口拖入即打开编辑器） */
   const handleWelcomeExternalFilesDrop = useCallback(
@@ -9445,491 +8966,81 @@ function AppMainWorkspaceInner() {
     revertedChangeKeys,
   });
 
-  /** 参考项目名映射（rootKey → 展示名；快速打开参考条目 description 前缀用） */
-  const referenceNames = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const f of folders) {
-      if (f.kind === 'reference') {
-        map[f.rootKey] = f.name;
-      }
-    }
-    return map;
-  }, [folders]);
+  /** Open Editors 接线（分组映射 + 行/组级动作） */
+  const {
+    onActivateOpenEditor,
+    onCloseOpenEditor,
+    onCloseAllOpenEditors,
+    onReorderOpenEditors,
+    openEditorGroups,
+    onSaveOpenEditorGroup,
+    savingOpenEditorGroupId,
+    onCloseOpenEditorGroup,
+    closingOpenEditorGroupId,
+    onUnpinOpenEditor,
+    onDropOpenEditorsExternal,
+  } = useOpenEditorsWiring({
+    editorGroupsApi,
+    openTabs,
+    t,
+    onSelectTabInGroup,
+    onCloseTabInGroup,
+    closeTabsInGroupViaCloseChain,
+    onSaveAllOpenEditors,
+    handleEditorDropExplorerDragOut,
+  });
 
-
-  /** Open Editors：按标签定位所属分组后激活（组感知切换） */
-  const onActivateOpenEditor = useCallback(
-    (tabId: string) => {
-      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
-      if (group) {
-        onSelectTabInGroup(group.id, tabId);
-      }
-    },
-    [editorGroupsApi.groups, onSelectTabInGroup],
-  );
-
-  /** Open Editors：按标签定位所属分组后关闭（走关闭链保持池同步） */
-  const onCloseOpenEditor = useCallback(
-    (tabId: string) => {
-      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
-      if (group) {
-        onCloseTabInGroup(group.id, tabId);
-      }
-    },
-    [editorGroupsApi.groups, onCloseTabInGroup],
-  );
-
-  /** Open Editors 关闭全部：逐 tab 走既有关闭链（dirty 项由关闭链弹确认） */
-  const onCloseAllOpenEditors = useCallback(
-    (tabIds: readonly string[]) => {
-      for (const tabId of tabIds) {
-        onCloseOpenEditor(tabId);
-      }
-    },
-    [onCloseOpenEditor],
-  );
-
-  /** Open Editors 保存全部：批量落盘待保存集合（独立防重入标志，避免并发写盘） */
-  const onSaveAllOpenEditors = useCallback(
-    async (tabs: readonly EditorTab[]) => {
-      if (!shell || saveAllInProgressRef.current) {
-        return;
-      }
-      saveAllInProgressRef.current = true;
-      setSaveAllInProgress(true);
-      try {
-        // info 内容真相源：分组布局读共享模型缓冲，回退 tab 草稿 / 单值缓冲（与单 tab 保存一致）
-        await saveTabs(
-          shell,
-          tabs,
-          (tab) => resolveGroupModel(tab.id)?.getValue() ?? tab.draft ?? editorValue,
-          { onTabSaved: markTabSavedVersion, refreshGit },
-        );
-        // info 全部写盘完成后统一清脏标与草稿（写盘失败项由 saveTabs 保持脏态语义，这里按保存集合同步清）
-        setOpenTabs((prev) =>
-          prev.map((tab) => (tabs.some((x) => x.id === tab.id) ? { ...tab, dirty: false, draft: undefined } : tab)),
-        );
-        setSaveToastKey((k) => k + 1);
-        setSaveToastVisible(true);
-        setTimeout(() => setSaveToastVisible(false), 1900);
-      } finally {
-        saveAllInProgressRef.current = false;
-        setSaveAllInProgress(false);
-      }
-    },
-    [shell, resolveGroupModel, editorValue, markTabSavedVersion, refreshGit, setOpenTabs, setSaveToastKey, setSaveToastVisible],
-  );
-
-  /** Open Editors 行拖拽组内重排：按标签反查所属分组后调用组内重排 */
-  const onReorderOpenEditors = useCallback(
-    (fromTabId: string, toTabId: string, position: 'before' | 'after') => {
-      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(toTabId));
-      if (!group) {
-        return;
-      }
-      const toIndex = reorderIndexForDrop(group.tabIds, fromTabId, toTabId, position);
-      if (toIndex != null) {
-        editorGroupsApi.reorderTabInGroup(group.id, fromTabId, toIndex);
-      }
-    },
-    [editorGroupsApi],
-  );
-
-
-  /** 资源管理器树命令句柄（标题按钮与命令面板共用；由侧栏挂载） */
-  const explorerTreeRef = useRef<WorkspaceExplorerHandle>(null);
-  /** 比较基线（「与选中项比较」命令可用性数据源） */
-  const compareSelection = useCompareSelection();
-
-  /** 多分组数据（仅多组时启用分组视图；单组保持平铺） */
-  const openEditorGroups = useMemo<readonly OpenEditorsGroup[] | undefined>(() => {
-    const groups = editorGroupsApi.groups;
-    if (groups.length <= 1) {
-      return undefined;
-    }
-    return groups.map((group, index) => ({
-      groupId: group.id,
-      label: t('explorer.openEditorsGroupLabel', { n: String(index + 1) }),
-      tabIds: group.tabIds,
-    }));
-  }, [editorGroupsApi.groups, t]);
-
-  /** 保存分组：组内待保存标签逐个落盘（复用保存全部通道；保存期间组头按钮 loading） */
-  const onSaveOpenEditorGroup = useCallback(
-    (groupId: string) => {
-      if (savingOpenEditorGroupRef.current) {
-        return;
-      }
-      const group = editorGroupsApi.getGroup(groupId);
-      if (!group) {
-        return;
-      }
-      const savable = pickSavableTabs(openTabs.filter((tab) => group.tabIds.includes(tab.id)));
-      if (savable.length === 0) {
-        return;
-      }
-      savingOpenEditorGroupRef.current = true;
-      setSavingOpenEditorGroupId(groupId);
-      void onSaveAllOpenEditors(savable).finally(() => {
-        savingOpenEditorGroupRef.current = false;
-        setSavingOpenEditorGroupId(null);
-      });
-    },
-    [editorGroupsApi, openTabs, onSaveAllOpenEditors],
-  );
-
-  /** 关闭分组：组内标签逐个走关闭链（脏项由关闭链弹确认；关闭期间组头按钮 loading 并防重入） */
-  const onCloseOpenEditorGroup = useCallback(
-    (groupId: string) => {
-      if (closingOpenEditorGroupRef.current) {
-        return;
-      }
-      const group = editorGroupsApi.getGroup(groupId);
-      if (!group) {
-        return;
-      }
-      closingOpenEditorGroupRef.current = true;
-      setClosingOpenEditorGroupId(groupId);
-      void Promise.resolve()
-        .then(() => closeTabsInGroupViaCloseChain(groupId, group.tabIds))
-        .finally(() => {
-          closingOpenEditorGroupRef.current = false;
-          setClosingOpenEditorGroupId(null);
-        });
-    },
-    [editorGroupsApi, closeTabsInGroupViaCloseChain],
-  );
-
-  /** 固定预览标签（清除预览态，后续打开不再替换该标签） */
-  const onUnpinOpenEditor = useCallback(
-    (tabId: string) => {
-      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
-      if (group) {
-        editorGroupsApi.keepEditor(group.id, tabId);
-      }
-    },
-    [editorGroupsApi],
-  );
-
-  /** 外部文件拖入 Open Editors：落点为组中心（缺省活动组） */
-  const onDropOpenEditorsExternal = useCallback(
-    (payload: OpenEditorsExternalDropPayload) => {
-      if (!payload.uris || payload.uris.length === 0) {
-        return;
-      }
-      handleEditorDropExplorerDragOut(payload.groupId ?? editorGroupsApi.activeGroupId, 'center', payload.uris);
-    },
-    [handleEditorDropExplorerDragOut, editorGroupsApi],
-  );
-
-  /**
-   * 资源管理器导入目标只读判定（系统剪贴板导入门禁）：
-   * 参考根不可编辑时整体只读；其余按 files.readonlyInclude/readonlyExclude 判定。
-   */
-  const isExplorerReadonlyRel = useCallback(
-    (rootKey: string, rel: string) => {
-      if (rootKey !== MAIN_ROOT_KEY && mergedAgentCustomization.referencesEditable === false) {
-        return true;
-      }
-      if (rel === '') {
-        return false;
-      }
-      return isReadonlyByGlobs(rel, true, {
-        include: editorSettings?.filesReadonlyInclude ?? [],
-        exclude: editorSettings?.filesReadonlyExclude ?? [],
-      });
-    },
-    [mergedAgentCustomization.referencesEditable, editorSettings?.filesReadonlyInclude, editorSettings?.filesReadonlyExclude],
-  );
-
-  /** 删除确认「不再询问」：写回关闭 explorer.confirmDelete */
-  const onDontAskExplorerDelete = useCallback(() => {
-    onChangeEditorSettings({ ...editorSettings, explorerConfirmDelete: false });
-  }, [onChangeEditorSettings, editorSettings]);
-
-  /** Enter 打开文件后聚焦活动组编辑器（无组实例时回退全局编辑器引用） */
-  const focusEditorAfterOpen = useCallback(() => {
-    const editor = groupMonacoEditorsRef.current.get(editorGroupsApi.activeGroupId) ?? monacoEditorRef.current;
-    editor?.focus();
-  }, [editorGroupsApi, monacoEditorRef]);
-
-  /** 切换编辑器组布局：多组归并为单组，单组扩为双列（复用预设布局应用通道） */
-  const onToggleEditorGroupLayout = useCallback(() => {
-    const single: EditorPartLayout = { orientation: 'horizontal', groups: [{}] };
-    const twoColumns: EditorPartLayout = { orientation: 'horizontal', groups: [{}, {}] };
-    editorGroupsApi.applyGridLayout(editorGroupsApi.groups.length > 1 ? single : twoColumns);
-  }, [editorGroupsApi]);
-
-  /** 按活动标签归属根取动作集（参考根现场构造；主根共用已建动作集） */
-  const actionsForActiveTab = useCallback(
-    (tab: EditorTab | undefined) => {
-      if (!tab) {
-        return null;
-      }
-      return tab.rootKey && tab.rootKey !== MAIN_ROOT_KEY
-        ? buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: tab.rootKey })
-        : workspaceExplorerActions;
-    },
-    [referenceActionDeps, workspaceExplorerActions],
-  );
-
-  /** 命令面板资源管理器命令（无工作区时为空清单=整体隐藏） */
-  const explorerQuickCommands = useMemo<readonly ExplorerQuickCommand[]>(() => {
-    if (!workspace) {
-      return [];
-    }
-    const activeTab = openTabs.find((tab) => tab.id === activeTabId);
-    const activeRel = activeTab?.filePath?.trim().replace(/\\/g, '/') ?? '';
-    const activeRootKey = activeTab?.rootKey ?? MAIN_ROOT_KEY;
-    const activeActions = actionsForActiveTab(activeTab);
-    // info 显示活动文件：不受 autoReveal 设置限制（命令即显式请求）
-    const revealTarget = resolveExplorerRevealTarget({
-      autoReveal: 'on',
-      autoRevealExclude: editorSettings?.explorerAutoRevealExclude,
-      activeTab,
-      folders,
-    });
-    // info 比较命令仅在存在同根异文件基线时可用
-    const compareReady =
-      compareSelection != null &&
-      activeRel !== '' &&
-      compareSelection.rootKey === activeRootKey &&
-      compareSelection.relPath !== activeRel;
-    const canCopy = activeRel !== '' && activeActions != null && activeTab?.virtualContent == null;
-    return [
-      {
-        id: 'explorer.newFile',
-        label: t('explorer.command.newFile'),
-        enabled: true,
-        run: () => explorerTreeRef.current?.beginCreate('file'),
-      },
-      {
-        id: 'explorer.newFolder',
-        label: t('explorer.command.newFolder'),
-        enabled: true,
-        run: () => explorerTreeRef.current?.beginCreate('dir'),
-      },
-      {
-        id: 'explorer.refresh',
-        label: t('explorer.command.refresh'),
-        enabled: true,
-        run: () => {
-          void refreshGit();
-          explorerTreeRef.current?.refresh();
-        },
-      },
-      {
-        id: 'explorer.collapseAll',
-        label: t('explorer.command.collapseAll'),
-        enabled: true,
-        run: () => explorerTreeRef.current?.collapseAll(),
-      },
-      {
-        id: 'explorer.revealActiveFile',
-        label: t('explorer.command.revealActiveFile'),
-        enabled: revealTarget != null,
-        run: () => {
-          if (!revealTarget) {
-            return;
-          }
-          setLayoutMode('editor');
-          setLeftSidebarOpen(true);
-          setEditorLeftSidebarView('explorer');
-          setExplorerRevealRequest(revealTarget);
-        },
-      },
-      {
-        id: 'explorer.copyActivePath',
-        label: t('explorer.command.copyActivePath'),
-        enabled: canCopy,
-        run: () => {
-          if (canCopy) {
-            activeActions?.copyAbsolutePath(activeRel);
-          }
-        },
-      },
-      {
-        id: 'explorer.copyActiveRelativePath',
-        label: t('explorer.command.copyActiveRelativePath'),
-        enabled: canCopy,
-        run: () => {
-          if (canCopy) {
-            activeActions?.copyRelativePath(activeRel);
-          }
-        },
-      },
-      {
-        id: 'explorer.compareWithSelected',
-        label: t('explorer.command.compareWithSelected'),
-        enabled: compareReady,
-        run: () => {
-          if (!compareReady || !compareSelection) {
-            return;
-          }
-          void activeActions?.compareFiles(
-            { relPath: compareSelection.relPath, rootKey: compareSelection.rootKey },
-            { relPath: activeRel, rootKey: activeRootKey },
-          );
-          clearCompareSelection();
-        },
-      },
-    ];
-  }, [
+  /** 资源管理器树句柄、命令注册与树策略回调接线 */
+  const {
+    explorerTreeRef,
+    focusEditor: focusEditorAfterOpen,
+    onToggleEditorGroupLayout,
+    onDontAskExplorerDelete,
+    isReadonlyRel: isExplorerReadonlyRel,
+  } = useExplorerCommandsWiring({
     workspace,
     openTabs,
     activeTabId,
-    actionsForActiveTab,
-    editorSettings?.explorerAutoRevealExclude,
     folders,
-    compareSelection,
+    explorerAutoRevealExclude: editorSettings?.explorerAutoRevealExclude,
     t,
+    actionsForActiveTab,
     refreshGit,
     setLayoutMode,
     setLeftSidebarOpen,
     setEditorLeftSidebarView,
-  ]);
+    setExplorerRevealRequest,
+    editorGroupsApi,
+    groupMonacoEditorsRef,
+    monacoEditorRef,
+    editorSettings,
+    onChangeEditorSettings,
+    referencesEditable: mergedAgentCustomization.referencesEditable,
+  });
 
-  // info 命令清单写入外部 store（命令面板订阅；卸载时清空）
-  useEffect(() => {
-    setExplorerQuickCommands(explorerQuickCommands);
-    return () => setExplorerQuickCommands([]);
-  }, [explorerQuickCommands]);
-
-  const editorLeftSidebarProps = useMemo(
-    () => ({
-      shell,
-      workspace,
-      ipcOk,
-      editorLeftSidebarView,
-      setEditorLeftSidebarView,
-      editorExplorerCollapsed,
-      toggleEditorExplorerCollapsed,
-      editorSidebarRevealTarget: effectiveExplorerRevealTarget,
-      editorExplorerScrollRef,
-      workspaceExplorerActions,
-      referenceActionDeps,
-      explorerClipboard,
-      setExplorerClipboard,
-      explorerFindScope,
-      setExplorerFindScope,
-      searchSeedQuery,
-      onSearchSeedConsumed,
-      openTabs,
-      replaceInActiveBuffer,
-      onOpenMatchAtLine,
-      onAfterContentReplace,
-      onAddCursorsAtMatches,
-      // info 轻提示通道适配：搜索面板仅需 (msg) 入参（成功态提示 ok=true）
-      notifySearch: (msg: string) => showTransientToast(true, msg),
-      rootNameOf,
-      fileMenuNewFile,
-      revealWorkspaceInOs,
-      onExplorerOpenFile,
-      setWorkspacePickerOpen,
-      openSettingsPage,
-      folders,
-      referenceActionBusy,
-      onAddReferenceFolder,
-      onRemoveReferenceFolder,
-      onReorderReferenceFolders: reorderReferences,
-      onExplorerReferenceOpenFile,
-      referencePathStatus,
-      onRefreshReferenceStatus: refreshReferenceStatus,
-      // info 参考根只读锁跟随 agent 设置（referencesEditable 默认 true=可编辑）
-      referenceRootsEditable: mergedAgentCustomization.referencesEditable,
-      // info 资源管理器错误提示（粘贴部分失败汇总）复用全局 toast 通道
-      notifyError: (msg: string) => showTransientToast(false, msg),
-      // info Git 面板桥接 props（与 agent 右栏共用同一份 scmPaneBridge，Git 回调/数据均在桥内）
-      gitPaneProps: scmPaneBridge,
-      editorSettings,
-      activeTabId,
-      onActivateOpenEditor,
-      onCloseOpenEditor,
-      onCloseAllOpenEditors,
-      onSaveAllOpenEditors,
-      savingOpenEditors: saveAllInProgress || saveInProgress,
-      onReorderOpenEditors,
-      // info 分组视图与组级动作（多组时 Open Editors 按组渲染）
-      openEditorGroups,
-      onSaveOpenEditorGroup,
-      savingGroupId: savingOpenEditorGroupId,
-      closingGroupId: closingOpenEditorGroupId,
-      onCloseOpenEditorGroup,
-      onUnpinOpenEditor,
-      onDropOpenEditorsExternal,
-      // info 系统剪贴板导入目标只读门禁（参考根不可编辑 + 只读 glob）
-      isReadonlyRel: isExplorerReadonlyRel,
-      // info 标题区命令：新建未命名文件与组布局切换
-      onNewUntitledFile: fileMenuNewFile,
-      onToggleEditorGroupLayout,
-      // info 资源管理器树句柄与行策略回调
-      explorerTreeRef,
-      onDontAskExplorerDelete,
-      focusEditor: focusEditorAfterOpen,
-    }),
-    [
-      shell,
-      workspace,
-      ipcOk,
-      editorLeftSidebarView,
-      setEditorLeftSidebarView,
-      editorExplorerCollapsed,
-      toggleEditorExplorerCollapsed,
-      effectiveExplorerRevealTarget,
-      editorExplorerScrollRef,
-      workspaceExplorerActions,
-      referenceActionDeps,
-      explorerClipboard,
-      setExplorerClipboard,
-      explorerFindScope,
-      setExplorerFindScope,
-      searchSeedQuery,
-      onSearchSeedConsumed,
-      openTabs,
-      replaceInActiveBuffer,
-      onOpenMatchAtLine,
-      onAfterContentReplace,
-      onAddCursorsAtMatches,
-      showTransientToast,
-      rootNameOf,
-      fileMenuNewFile,
-      revealWorkspaceInOs,
-      onExplorerOpenFile,
-      setWorkspacePickerOpen,
-      openSettingsPage,
-      folders,
-      referenceActionBusy,
-      onAddReferenceFolder,
-      onRemoveReferenceFolder,
-      reorderReferences,
-      onExplorerReferenceOpenFile,
-      referencePathStatus,
-      refreshReferenceStatus,
-      mergedAgentCustomization.referencesEditable,
-      scmPaneBridge,
-      editorSettings,
-      activeTabId,
-      onActivateOpenEditor,
-      onCloseOpenEditor,
-      onCloseAllOpenEditors,
-      onSaveAllOpenEditors,
-      saveInProgress,
-      saveAllInProgress,
-      onReorderOpenEditors,
-      openEditorGroups,
-      onSaveOpenEditorGroup,
-      savingOpenEditorGroupId,
-      closingOpenEditorGroupId,
-      onCloseOpenEditorGroup,
-      onUnpinOpenEditor,
-      onDropOpenEditorsExternal,
-      isExplorerReadonlyRel,
-      onToggleEditorGroupLayout,
-      explorerTreeRef,
-      onDontAskExplorerDelete,
-      focusEditorAfterOpen,
-    ],
-  );
+  /** 编辑器左侧栏 props 组装 */
+  const editorLeftSidebarProps = useEditorSidebarProps({
+    shell, workspace, ipcOk, editorLeftSidebarView, setEditorLeftSidebarView,
+    editorExplorerCollapsed, toggleEditorExplorerCollapsed,
+    editorSidebarRevealTarget: effectiveExplorerRevealTarget, editorExplorerScrollRef,
+    workspaceExplorerActions, referenceActionDeps,
+    explorerClipboard, setExplorerClipboard, explorerFindScope, setExplorerFindScope,
+    searchSeedQuery, onSearchSeedConsumed,
+    openTabs, replaceInActiveBuffer, onOpenMatchAtLine, onAfterContentReplace, onAddCursorsAtMatches,
+    showTransientToast, rootNameOf, fileMenuNewFile, revealWorkspaceInOs,
+    onExplorerOpenFile, setWorkspacePickerOpen, openSettingsPage, folders,
+    referenceActionBusy, onAddReferenceFolder, onRemoveReferenceFolder, reorderReferences,
+    onExplorerReferenceOpenFile, referencePathStatus, refreshReferenceStatus,
+    referencesEditable: mergedAgentCustomization.referencesEditable, gitPaneProps: scmPaneBridge,
+    editorSettings, activeTabId,
+    onActivateOpenEditor, onCloseOpenEditor, onCloseAllOpenEditors, onSaveAllOpenEditors,
+    savingOpenEditors: saveAllInProgress || saveInProgress, onReorderOpenEditors,
+    openEditorGroups, onSaveOpenEditorGroup,
+    savingGroupId: savingOpenEditorGroupId, closingGroupId: closingOpenEditorGroupId,
+    onCloseOpenEditorGroup, onUnpinOpenEditor, onDropOpenEditorsExternal,
+    isReadonlyRel: isExplorerReadonlyRel, onToggleEditorGroupLayout,
+    explorerTreeRef, onDontAskExplorerDelete, focusEditor: focusEditorAfterOpen,
+  });
 
   /** 中心主区（agent 会话列 or 编辑器面板） */
   const shellWorkspaceCenterMain = useMemo(() => {

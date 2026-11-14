@@ -1,4 +1,4 @@
-# 资源管理器（Explorer）功能对照结论与技术债
+﻿# 资源管理器（Explorer）功能对照结论与技术债
 
 > 对照基线：开源编辑器资源管理器源码（2026-11-13 第三轮审计）。
 > 实现基线：分支 `ai/xuli/feat-ide-explorer-vscode-parity-2`。
@@ -75,8 +75,9 @@
 | TD-024 | 2026-11-13 | foldersNestsFiles 依赖 fileNesting.enabled | 排序 | P3 | ✅ 已关闭 |
 | TD-025 | 2026-11-13 | GAP-1：reveal 不展开折叠嵌套父 | 树定位 | P2 | ✅ 已关闭 |
 | TD-026 | 2026-11-13 | GAP-2：Open Editors 关闭组无 loading | Open Editors | P3 | ✅ 已关闭 |
-| TD-029 | 2026-11-13 | `EditorLeftSidebar.tsx`（约 1700 行）与 `AppMainWorkspace.tsx`（约 10700 行）仍远超 250 行，仅完成 explorer 相关逻辑外提 | 侧栏/工作区总装 | P1 | 📋 待处理（拆分涉及全量工作区装配，建议独立变更） |
-| TD-030 | 2026-11-13 | `workspaceSnapshot.ts` 409 行、`workspaceWindowRoots.ts` 346 行仍超限 | 主进程工作区 | P3 | 📋 待处理 |
+| TD-029 | 2026-11-13 | 侧栏与工作区总装超长 | 侧栏/工作区总装 | P1 | ✅ 部分关闭（侧栏 1759→178 行，拆 19 文件；AppMainWorkspace 外提 explorer 域 −860 行，剩余非 explorer 域见 TD-032） |
+| TD-030 | 2026-11-13 | `workspaceSnapshot.ts` 409 行、`workspaceWindowRoots.ts` 346 行超限 | 主进程工作区 | P3 | ✅ 已关闭（两文件拆为 3+3 模块，薄入口 re-export，最大 163 行） |
+| TD-032 | 2026-11-13 | `AppMainWorkspace.tsx` 剩余约 9600 行（聊天流式、终端、浏览器、搜索种子、工作区管理等非 explorer 域装配） | 工作区总装 | P2 | 📋 待处理（建议按域拆分为独立变更，非资源管理器范围） |
 
 ### 2.2 测试薄弱点
 
@@ -84,7 +85,7 @@
 | ---- | ---- | ---- | ------ | ---- |
 | TD-027 | 2026-11-13 | 测试盲区：Open Editors 头部/组头、useOpenEditorsDrag、剪贴板 hooks、根行剪贴板、light 撤销档、根重排 settled、命令面板门控、侧栏空白拖入 | P2 | ✅ 大部分关闭（新增 Header/GroupHeader/useOpenEditorsDrag/clipboard hooks/根行 Ctrl+C·X/light 档/确认链路用例）；命令面板门控、侧栏空白拖入仍缺（转入 TD-031） |
 | TD-028 | 2026-11-13 | 折叠嵌套 reveal、覆盖导入回滚、autoOpenDroppedFile 端到端 | P3 | ✅ 已关闭（reveal 折叠嵌套、导入 settled/autoOpen 用例已补；主进程回滚已有） |
-| TD-031 | 2026-11-13 | 命令面板 8 条命令启用门控无测试；侧栏空白拖入追加参考根无测试 | 命令面板/侧栏 | P3 | 📋 待处理 |
+| TD-031 | 2026-11-13 | 命令面板门控与侧栏空白拖入无测试 | 命令面板/侧栏 | P3 | ✅ 已关闭（门控矩阵 14 例 + 侧栏纯函数 7 例 + 五分区冒烟） |
 
 ### 2.3 处理记录
 
@@ -96,13 +97,14 @@
 | TD-016/017/019/020/021/022 | 2026-11-13 | 主进程只读门禁、确认收口、拖拽细节 | 资源管理器对等收尾 |
 | TD-018/023/024/025/026 | 2026-11-13 | 持久化迁移、文档化、排序解耦、两个功能缺口 | 资源管理器对等收尾 |
 | TD-027/028 | 2026-11-13 | 测试补齐（部分转 TD-031） | 资源管理器对等收尾 |
+| TD-029/030/031 | 2026-11-13 | 侧栏拆分、主进程超长文件拆分、命令门控与侧栏拖入测试 | 资源管理器对等收尾 |
 
 ## 三、本轮处理结果
 
-- 交付波次：缺口修复 → P1 结构拆分 → P2/P3 并行收尾 → 工具归并清扫。
-- 关键指标：`ExplorerTree` 1941→680；`useExplorerModel` 832→219；`useExplorerDragDrop` 744→213；`useExplorerMutations` 554→43；`EditorSettingsPanel` 1308→499；`workspaceRpc` 3389→27 文件（≤225）。
-- 验证：渲染层 210 套件 / 1761 用例、主进程 101 套件 / 1102 用例、typecheck 0 错、eslint 0 error、rules:check PASS。
-- 剩余：TD-015（设计约束）、TD-029/030（超大装配文件拆分，建议独立变更）、TD-031（两项测试盲区）。
+- 交付波次：缺口修复 → P1 结构拆分 → P2/P3 并行收尾 → 工具归并清扫 → 侧栏/主进程拆分与测试补齐。
+- 关键指标：`ExplorerTree` 1941→680；`useExplorerModel` 832→219；`useExplorerDragDrop` 744→213；`useExplorerMutations` 554→43；`EditorSettingsPanel` 1308→499；`workspaceRpc` 3389→27 文件（≤225）；`EditorLeftSidebar` 1759→178（拆 19 文件）；`workspaceSnapshot`/`workspaceWindowRoots` 拆为 3+3 模块（最大 163）。
+- 验证：渲染层 220 套件 / 1818 用例、主进程 103 套件 / 1115 用例、typecheck 0 错、eslint 0 error、rules:check PASS。
+- 剩余：TD-015（设计约束）、TD-032（AppMainWorkspace 非 explorer 域拆分，建议独立变更）。
 
 ## 四、生命周期说明
 
@@ -114,3 +116,4 @@
 
 - 技术债不阻塞当前子任务验收通过；
 - 变更回顾时统计技术债总量与处理率。
+
