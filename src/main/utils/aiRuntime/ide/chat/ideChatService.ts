@@ -231,8 +231,14 @@ import {
   setOutReplyInjector,
 } from './ideUrlDispatch';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
+import { createMcpSessionToolViewStore } from '../../mcp/mcpSessionToolViewCore';
+import {
+  resolveMcpSessionViewKey,
+  type McpServerToolCatalogEntry,
+  type McpToolViewChangeRecord,
+} from '../../mcp/mcpSessionToolViewTypes';
 import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
-import type { McpServerConfig } from '../../mcp/types';
+import type { McpServerConfig, McpTool } from '../../mcp/types';
 import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 import {
   MAX_MCP_RESULT_SUMMARY_LENGTH,
@@ -6648,6 +6654,61 @@ export function getThreadSurfaceOrigin(
  */
 function resolveSessionTopToolNames(threadId?: string): Iterable<string> | undefined {
   return threadId ? sessionTopToolNames.get(threadId) : undefined;
+}
+
+// info 会话级 MCP 工具视图（进程级）：按线程/子代理键隔离懒加载与连接增量
+const mcpSessionToolViewStore = createMcpSessionToolViewStore();
+
+/**
+ * 构造 MCP 服务器工具目录（保留零工具服务器，供结构增删判定）
+ * @param servers 本轮解析出的服务器
+ * @param tools 本轮解析出的工具
+ * @returns 按服务器分组的工具目录
+ */
+function buildMcpToolCatalog(
+  servers: readonly McpServerConfig[],
+  tools: readonly McpTool[],
+): McpServerToolCatalogEntry[] {
+  const nameById = new Map(servers.map((server) => [server.id, server.name]));
+  const byServer = new Map<string, string[]>();
+  for (const server of servers) byServer.set(server.name, []);
+  for (const tool of tools) {
+    // info 工具归属名优先取 serverName，缺失时按 serverId 回退，避免目录出现空键
+    const serverName = tool.serverName || nameById.get(tool.serverId) || '';
+    const list = byServer.get(serverName);
+    if (list) list.push(tool.name);
+    else byServer.set(serverName, [tool.name]);
+  }
+  return [...byServer.entries()].map(([serverName, toolNames]) => ({ serverName, toolNames }));
+}
+
+/**
+ * 记录 MCP 工具视图变更（服务器增删与全局工具增减落日志）
+ * @param changes 同步目录产生的变更记录
+ */
+function logMcpToolViewChanges(changes: readonly McpToolViewChangeRecord[]): void {
+  for (const change of changes) {
+    aiLogger.info(
+      `[ide-agent] MCP 工具视图变更：来源=${change.source} server=${change.serverName} ` +
+        `会话=${change.sessionId} 新增=${change.added.length} 移除=${change.removed.length}`,
+    );
+  }
+}
+
+/**
+ * 解析当前装配的 MCP 工具视图作用域
+ * @param threadId 会话线程 id（缺省时不启用会话隔离）
+ * @param interaction 交互上下文（子代理携带 agentId）
+ * @returns 视图键与派生来源键；无线程时返回 null
+ */
+function resolveMcpToolViewScope(
+  threadId?: string,
+  interaction?: IdeInteractionContext,
+): { readonly viewKey: string; readonly seedKey?: string } | null {
+  if (!threadId) return null;
+  const viewKey = resolveMcpSessionViewKey({ threadId, agentId: interaction?.agentId });
+  if (!interaction?.agentId) return { viewKey };
+  return { viewKey, seedKey: resolveMcpSessionViewKey({ threadId }) };
 }
 
 export async function buildIdeToolSet(
@@ -14274,7 +14335,31 @@ export async function buildIdeToolSet(
       },
     );
     const serverById = new Map(servers.map((s) => [s.id, s]));
-    for (const mcpTool of tools) {
+    // info 会话级工具视图：先同步服务器目录，再按本会话可见集合裁剪；
+    // info 子代理懒加载与其它会话连接产生的增量只归属触发方，主会话工具清单与 system 前缀保持稳定
+    const viewScope = resolveMcpToolViewScope(threadId, interaction);
+    let visibleMcpTools = tools;
+    if (viewScope) {
+      mcpSessionToolViewStore.openSession({
+        sessionId: viewScope.viewKey,
+        seedSessionId: viewScope.seedKey,
+      });
+      logMcpToolViewChanges(
+        mcpSessionToolViewStore.syncCatalog(buildMcpToolCatalog(servers, tools)),
+      );
+      const visibleKeys = new Set(
+        mcpSessionToolViewStore
+          .getVisibleTools(viewScope.viewKey)
+          .map((ref) => `${ref.serverName}\u0000${ref.toolName}`),
+      );
+      // info 工具归属名与目录同源：serverName 缺失时按 serverId 回退
+      const resolveToolServerName = (tool: McpTool): string =>
+        tool.serverName || serverById.get(tool.serverId)?.name || '';
+      visibleMcpTools = tools.filter((tool) =>
+        visibleKeys.has(`${resolveToolServerName(tool)}\u0000${tool.name}`),
+      );
+    }
+    for (const mcpTool of visibleMcpTools) {
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
       // info 曝光决策：设置页启用的 server 工具即用户显式授权 → 注入并直接放行；
@@ -14329,6 +14414,24 @@ export async function buildIdeToolSet(
                   return gateError;
                 }
               }
+              // info 会话级视图：登记调用归属，调用返回后把调用窗口内新增工具授予本会话
+              const viewSessionId = viewScope?.viewKey;
+              // info 读取服务器当前工具名：运行时不可用时回退到本轮快照
+              const readServerToolNames = (): string[] => {
+                if (typeof McpClientRuntime.getTools !== 'function') {
+                  return tools
+                    .filter((item) => item.serverId === server.id)
+                    .map((item) => item.name);
+                }
+                return McpClientRuntime.getTools(server.id).map((item) => item.name);
+              };
+              if (viewSessionId) {
+                mcpSessionToolViewStore.beginCall({
+                  sessionId: viewSessionId,
+                  serverName: server.name,
+                  toolNames: readServerToolNames(),
+                });
+              }
               // info 取消传播（execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
               // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
               const callId = `ide-${server.id}-${mcpTool.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -14360,6 +14463,18 @@ export async function buildIdeToolSet(
                   'abort',
                   onSessionAbort,
                 );
+                if (viewSessionId) {
+                  const change = mcpSessionToolViewStore.endCall({
+                    sessionId: viewSessionId,
+                    serverName: server.name,
+                    toolNames: readServerToolNames(),
+                  });
+                  if (change) {
+                    aiLogger.info(
+                      `[ide-agent] MCP 调用返回后工具视图增量：server=${server.name} 会话=${viewSessionId} 新增=${change.added.length} 移除=${change.removed.length}`,
+                    );
+                  }
+                }
               }
             },
           });
@@ -14377,7 +14492,7 @@ export async function buildIdeToolSet(
     }
     // info 注入结果留痕（修复「配了却用不到」零可观测：此前非授权 server 的工具被静默丢弃，排障无从下手）
     aiLogger.info(
-      `[ide-agent] MCP 工具注入：候选 ${tools.length} 个 → 注入 ${registeredMcpMeta.length} 个（其中需审批 ${approvalGatedCount} 个），活跃 server ${servers.length} 个`,
+      `[ide-agent] MCP 工具注入：候选 ${tools.length} 个（本会话可见 ${visibleMcpTools.length} 个）→ 注入 ${registeredMcpMeta.length} 个（其中需审批 ${approvalGatedCount} 个），活跃 server ${servers.length} 个`,
     );
     // info 零工具 server 的分级诊断由 resolveAssistantMcpTools 按状态迁移上报
     // info（休眠/连接中=info、已连接却空=warn，同档位只报一次），此处不再逐轮重复告警
