@@ -48,6 +48,7 @@ describe('AA4 受限目录设置域接线（readIdeInteractionSettings 读取链
     // info 调用级工作目录进入闸门：不再固定按会话工作区判定
     expect(block).toContain('args.cwd');
     expect(block).toContain('shouldGateShellCommand(safety, shellCommand, callCwd)');
-    expect(block).toContain('shouldGateWriteTool(interaction.safety, targetPath, callCwd)');
+    // info 写类多目标聚合：move/copy 的源与目标逐个过闸，任一命中即询问
+    expect(block).toContain('shouldGateWriteTool(safety, target, callCwd)');
   });
 });

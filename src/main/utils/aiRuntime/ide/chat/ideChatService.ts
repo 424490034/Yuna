@@ -1521,6 +1521,21 @@ import {
   type AgentToolPermissionRule,
   type ToolGateDecision,
 } from './agentApprovalCore';
+// info shell 分段裁决：复合命令按段聚合 deny/ask/allow，高危段强制审批
+import {
+  analyzeShellCommand,
+  isShellExecutionToolName,
+  type ShellCommandAnalysis,
+} from './shellSegmentCore';
+import {
+  hasShellAskRule,
+  resolveShellPermissionFromRules,
+} from './shellPermissionRuleCore';
+// info 供应商族服务等级：设置解析 → providerOptions 组装与合并
+import {
+  buildServiceTierProviderOptions,
+  mergeProviderOptions,
+} from '../../core/serviceTierSettingsCore';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
 
@@ -5859,26 +5874,42 @@ export function resolveToolGateDecision(
   };
   // info 生效规则：优先实时读取器（审批卡「始终允许」写入后当轮即生效），失败回落轮次快照
   const effectiveRules = resolveEffectiveToolPermissionRules(safety);
+  // info shell 命令分段分析：复合命令按段识别高危与需审批范围（含历史别名）
+  const isShellTool = isShellExecutionToolName(toolName);
+  const shellAnalysis: ShellCommandAnalysis | undefined =
+    isShellTool && typeof args.command === 'string'
+      ? analyzeShellCommand(args.command)
+      : undefined;
   // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
   // info allow 在 ask_every_time 档不直接放行（allow 压不过全局每次询问）
-  const perm = resolveToolPermissionFromRules(call, effectiveRules, {
-    avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
-  });
+  // info shell 复合命令按段聚合，避免整条 allow 规则骑在危险段上
+  const perm = isShellTool
+    ? resolveShellPermissionFromRules(call, effectiveRules, {
+        avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+      })
+    : resolveToolPermissionFromRules(call, effectiveRules, {
+        avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+      });
   if (perm === 'deny') {
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
+  }
+  // info 高危段强制审批：deny 已先行拒绝；always 档保持既有全放行语义
+  if (shellAnalysis?.critical && safety.shellPermissionMode !== 'always') {
+    return { action: 'ask', reason: '命令包含高危操作，需要确认。' };
   }
   if (perm === 'allow') {
     // info allow 规则命中即放行（toolApprovalGate 94 行无条件放行）；
     // info ask_every_time 压制仅保留在 shell/terminal（定义域为 Bash 执行策略），写类工具不拦
-    if (
-      (toolName !== 'run_command' && toolName !== 'terminal') ||
-      safety.shellPermissionMode !== 'ask_every_time'
-    ) {
+    if (!isShellTool || safety.shellPermissionMode !== 'ask_every_time') {
       return { action: 'pass' };
     }
   }
   // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批（修正 ask 经 delegate 被静默忽略）
-  if (hasMatchingAskRule(call, effectiveRules)) {
+  // info shell 复合命令的段级 ask 同样强制审批，避免被整条匹配漏掉
+  const askMatched = isShellTool
+    ? hasShellAskRule(call, effectiveRules)
+    : hasMatchingAskRule(call, effectiveRules);
+  if (askMatched) {
     return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
   }
   // info 调试工具：只读动作免审批，执行类动作默认要求审批（显式 allow 规则已在上面放行）
@@ -5894,18 +5925,14 @@ export function resolveToolGateDecision(
   // info 调用级工作目录（工具自报 args.cwd）：受限目录按真实执行目录判定，而非固定会话工作区
   const callCwd = typeof args.cwd === 'string' ? args.cwd : undefined;
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
-  if (toolName === 'run_command' && shellCommand !== undefined) {
+  // info shell 执行族（含历史别名）：命令正文统一走三档策略，避免别名绕过
+  if (isShellTool && shellCommand !== undefined) {
     return shouldGateShellCommand(safety, shellCommand, callCwd)
       ? { action: 'ask', reason: '用户未批准此次命令执行。' }
       : { action: 'pass' };
   }
   if (toolName === 'terminal') {
     // info terminal 写入/run/exec 视同 shell 命令走三档；open 会话创建在规则未放行时恒确认
-    if (shellCommand !== undefined) {
-      return shouldGateShellCommand(safety, shellCommand, callCwd)
-        ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
-        : { action: 'pass' };
-    }
     // info 会话创建（open）：always 档不弹卡（与命令三档一致），其余档恒确认
     if (safety.shellPermissionMode === 'always') {
       return { action: 'pass' };
@@ -5920,18 +5947,18 @@ export function resolveToolGateDecision(
     toolName === 'copy_path' ||
     toolName === 'create_directory'
   ) {
-    // info 写类目标路径抽取：单路径工具取 path；move/copy 优先取目标 to，回落源 from
-    const targetPath =
-      typeof args.path === 'string'
-        ? args.path
-        : typeof args.to === 'string'
-          ? args.to
-          : typeof args.from === 'string'
-            ? args.from
-            : undefined;
+    // info 写类目标路径抽取：单路径取 path；move/copy 同时覆盖源 from 与目标 to，
+    // info 任一目标命中受限目录或写确认开关即整次操作需审批（不让源侧绕过）
+    const targetPaths = [args.path, args.to, args.from].filter(
+      (target): target is string => typeof target === 'string' && target.trim() !== '',
+    );
     // info 写类闸门纳入三档（与 run_command 一致）：always 不审阅 / ask_every_time 恒审 / rules 按开关
     // info 携带目标路径与调用工作目录供受限目录守卫升级判定（args.cwd 与路径同判）
-    return shouldGateWriteTool(interaction.safety, targetPath, callCwd)
+    const writeGated =
+      targetPaths.length === 0
+        ? shouldGateWriteTool(safety, undefined, callCwd)
+        : targetPaths.some((target) => shouldGateWriteTool(safety, target, callCwd));
+    return writeGated
       ? { action: 'ask', reason: '用户未批准此次文件变更。' }
       : { action: 'pass' };
   }
@@ -20369,6 +20396,21 @@ export async function runIdeChatTurn(
       resolution.maxOutputTokens,
       thinkingWindowInfo,
     );
+    // info 服务等级：读取 agent.serviceTier，按协议族解析（降级仅记录，不改变默认请求）
+    const serviceTierApply = buildServiceTierProviderOptions({
+      apiProtocol: resolution.config.apiProtocol,
+      rawSettings: readAgentSettingsSnapshot().serviceTier,
+    });
+    if (serviceTierApply.degraded) {
+      aiLogger.info(
+        `[ide-agent] service tier 降级: family=${serviceTierApply.family ?? 'unknown'}, reason=${serviceTierApply.omittedReason ?? 'unknown'}`,
+      );
+    }
+    // info 合并 thinking 与服务等级 providerOptions（同名供应商组浅合并）
+    const mergedProviderOptions = mergeProviderOptions(
+      thinkingProviderOptions,
+      serviceTierApply.providerOptions,
+    );
     // info 开启思考时温度强制 1、输出上限抬到 budget 之上（官方 API 校验 budget_tokens < max_tokens）
     const anthropicThinkingConstraints =
       effectiveThinkingLevel !== 'off' && isAnthropicProtocol
@@ -21272,8 +21314,8 @@ export async function runIdeChatTurn(
         (isReasoningModelFixedTemperature(resolution.config.modelId)
           ? 1
           : temperatureForIdeComposerMode(parseIdeComposerMode(options.mode))),
-      ...(thinkingProviderOptions
-        ? { providerOptions: thinkingProviderOptions }
+      ...(mergedProviderOptions
+        ? { providerOptions: mergedProviderOptions }
         : {}),
       // info 输出上限：思考约束由 resolveIdeSendMaxOutputTokens 内部优先返回，其余为窗口拟合结果
       ...(sendMaxOutputTokens ? { maxOutputTokens: sendMaxOutputTokens } : {}),
