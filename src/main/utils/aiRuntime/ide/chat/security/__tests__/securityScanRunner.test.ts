@@ -87,6 +87,16 @@ const SCOPED_OUTPUT = JSON.stringify({
 	],
 });
 
+/**
+ * 清理临时扫描根目录。
+ * 后台扫描收尾可能仍在写文件，Windows 递归删除会偶发 ENOTEMPTY/EPERM，
+ * 使用有界重试（线性退避）等待写入结束后再删。
+ * @param dir 待清理目录
+ */
+async function removeTempDir(dir: string): Promise<void> {
+	await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 /** 轮询等待条件成立 */
 async function waitFor<T>(
 	read: () => Promise<T | null>,
@@ -124,7 +134,7 @@ describe('securityScanRunner', () => {
 	});
 
 	afterEach(async () => {
-		await fs.rm(storeRoot, { recursive: true, force: true });
+		await removeTempDir(storeRoot);
 	});
 
 	it('preflight 返回目标范围、已有扫描与可用规则', async () => {
