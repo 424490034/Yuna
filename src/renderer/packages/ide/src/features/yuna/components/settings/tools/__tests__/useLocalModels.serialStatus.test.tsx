@@ -33,8 +33,23 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelCancel: () => [{}, jest.fn()],
   useLocalModelRemove: () => [{}, jest.fn()],
   useLocalModelReset: () => [{}, jest.fn()],
+  useLocalModelImport: () => [{}, jest.fn()],
+  useLocalModelClearExternal: () => [{}, jest.fn()],
   useLocalModelSettingsGet: () => [{}, jest.fn().mockResolvedValue({ data: { hfMirror: '' } })],
   useLocalModelSettingsSave: () => [{}, jest.fn()],
+}));
+
+// info 目录选择替身（外部登记入口不触发原生对话框）
+jest.mock('../../../../apis/filee', () => ({
+  useYunaWindowPick: () => [{}, jest.fn()],
+}));
+
+// info GPT-SoVITS 安装状态替身（避免测试访问后端）
+jest.mock('../gptsovits/useGptSovitsInstalled', () => ({
+  useGptSovitsInstalled: () => ({
+    installed: true,
+    refresh: jest.fn(),
+  }),
 }));
 
 describe('useLocalModels 状态查询串行化', () => {
@@ -82,5 +97,10 @@ describe('useLocalModels 状态查询串行化', () => {
     });
     expect(cancelled).toBe(0);
     expect(mockStatus).toHaveBeenCalledTimes(4);
+    // info 当前模型类别契约为 embedding/ocr/stt/tts 四类，Kokoro 归属 tts 的模型标识
+    expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'embedding' } });
+    expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'ocr' } });
+    expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'stt', tier: 'base' } });
+    expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'mms-en' } });
   });
 });
