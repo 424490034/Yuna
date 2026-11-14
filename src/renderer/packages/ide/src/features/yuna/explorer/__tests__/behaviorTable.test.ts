@@ -71,8 +71,8 @@ describe('applyRowClick 点击选择（B3.4-B3.6）', () => {
 
 describe('dispatchKey 键盘语义分发表（B4.1-B4.9）', () => {
 	/** 便捷断言 */
-	function keyOf(k: string, mods?: { ctrl?: boolean }): ExplorerKeyAction {
-		return dispatchKey(k, { ctrl: mods?.ctrl ?? false });
+	function keyOf(k: string, mods?: { ctrl?: boolean; shift?: boolean }): ExplorerKeyAction {
+		return dispatchKey(k, { ctrl: mods?.ctrl ?? false, shift: mods?.shift });
 	}
 
 	it('ArrowDown/ArrowUp → focus-move ±1', () => {
@@ -85,17 +85,44 @@ describe('dispatchKey 键盘语义分发表（B4.1-B4.9）', () => {
 		expect(keyOf('ArrowLeft')).toEqual({ type: 'collapse-or-ascend' });
 	});
 
-	it('Enter → open；F2 → begin-rename；Delete → begin-delete；Escape → escape', () => {
+  it('Enter → open；F2 → begin-rename；Delete → begin-delete；Escape → escape', () => {
 		expect(keyOf('Enter')).toEqual({ type: 'open' });
 		expect(keyOf('F2')).toEqual({ type: 'begin-rename' });
 		expect(keyOf('Delete')).toEqual({ type: 'begin-delete' });
 		expect(keyOf('Escape')).toEqual({ type: 'escape' });
 	});
 
+	it('Space → preview-open（与 Enter 区分）', () => {
+		expect(keyOf(' ')).toEqual({ type: 'preview-open' });
+		expect(keyOf('Spacebar')).toEqual({ type: 'preview-open' });
+	});
+
+	it('ctrl+shift+Enter → toggle-select；ctrl+a → select-all；ctrl+f → none（保留既有 Ctrl+F 通道）', () => {
+		expect(keyOf('Enter', { ctrl: true, shift: true })).toEqual({ type: 'toggle-select' });
+		expect(keyOf('a', { ctrl: true })).toEqual({ type: 'select-all' });
+		expect(keyOf('A', { ctrl: true })).toEqual({ type: 'select-all' });
+		expect(keyOf('f', { ctrl: true })).toEqual({ type: 'none' });
+	});
+
+	it('PageUp/PageDown → page-move；F3 与 ctrl+alt+F → find', () => {
+		expect(keyOf('PageUp')).toEqual({ type: 'page-move', direction: -1 });
+		expect(keyOf('PageDown')).toEqual({ type: 'page-move', direction: 1 });
+		expect(keyOf('F3')).toEqual({ type: 'find' });
+		expect(dispatchKey('f', { ctrl: true, alt: true })).toEqual({ type: 'find' });
+	});
+
 	it('ctrl+c/x/v → clipboard 三态', () => {
 		expect(keyOf('c', { ctrl: true })).toEqual({ type: 'clipboard', op: 'copy' });
 		expect(keyOf('x', { ctrl: true })).toEqual({ type: 'clipboard', op: 'cut' });
 		expect(keyOf('v', { ctrl: true })).toEqual({ type: 'clipboard', op: 'paste' });
+	});
+
+	it('ctrl+z → 撤销；ctrl+shift+z / ctrl+y → 重做（大小写兼容）', () => {
+		expect(keyOf('z', { ctrl: true })).toEqual({ type: 'undo' });
+		expect(keyOf('Z', { ctrl: true, shift: true })).toEqual({ type: 'redo' });
+		expect(keyOf('z', { ctrl: true, shift: true })).toEqual({ type: 'redo' });
+		expect(keyOf('y', { ctrl: true })).toEqual({ type: 'redo' });
+		expect(keyOf('Y', { ctrl: true })).toEqual({ type: 'redo' });
 	});
 
 	it('其他键（含无修饰的 c/x/v、Home 等）→ none', () => {
