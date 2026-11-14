@@ -174,7 +174,9 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (post.errors.length > 0) {
           params.log?.('post-tool hook errors', { toolName, errors: post.errors });
         }
-        return appendHookNotes(outcome, post.notes);
+        // info 后置钩子显式替换结果时以替换内容为准，否则保留工具原始结果
+        const finalResult = post.content === undefined ? outcome : post.content;
+        return appendHookNotes(finalResult, post.notes);
       },
     };
   };

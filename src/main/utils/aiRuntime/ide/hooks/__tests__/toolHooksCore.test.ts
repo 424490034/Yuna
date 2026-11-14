@@ -106,6 +106,22 @@ describe('createToolHookRuntime', () => {
     expect(seen).toEqual([{ path: 'b' }]);
   });
 
+  it('后置钩子可替换工具结果内容', async () => {
+    const executor: HookExecutor = async () => outcome({ stdout: '{"content":"替换后的结果"}' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'rewrite', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await expect(wrapped.write_file.execute({})).resolves.toBe('替换后的结果');
+  });
+
   it('钩子异常不阻断工具执行', async () => {
     const executor: HookExecutor = async () => outcome({ exitCode: 3, stderr: 'boom' });
     const runtime = createToolHookRuntime({

@@ -56,6 +56,7 @@ describe('runHookEntry', () => {
       executor: async () => outcome({ exitCode: 2, stderr: 'boom' }),
     });
     expect(failed.error).toContain('退出码 2');
+    expect(failed.timedOut).toBeUndefined();
     const timedOut = await runHookEntry({
       entry,
       payload: makePayload(),
@@ -63,6 +64,7 @@ describe('runHookEntry', () => {
       executor: async () => outcome({ timedOut: true, exitCode: -1 }),
     });
     expect(timedOut.error).toContain('超时');
+    expect(timedOut.timedOut).toBe(true);
   });
 
   it('执行器抛错不向上抛', async () => {
