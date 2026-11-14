@@ -69,6 +69,29 @@ describe('nestSiblings', () => {
 		expect(entries[0].nested.map((n) => n.name)).toEqual(['a.js']);
 		expect(entries[1].nested).toEqual([]);
 	});
+
+	it('${dirname} 展开为父文件所在目录名', () => {
+		const patterns = { '*.ts': '${dirname}.gen.ts' };
+		const entries = nestSiblings([file('src/a.ts'), file('src/src.gen.ts'), file('src/b.ts')], patterns);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts', 'b.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['src.gen.ts']);
+	});
+
+	it('链式嵌套归并到最上层祖先（a.ts → a.js → a.min.js）', () => {
+		const entries = nestSiblings(
+			[file('a.ts'), file('a.js'), file('a.min.js')],
+			DEFAULT_FILE_NESTING_PATTERNS,
+		);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['a.js', 'a.min.js']);
+	});
+
+	it('链式嵌套成环时丢弃成环边（防环）', () => {
+		const patterns = { 'a.ts': 'b.ts', 'b.ts': 'a.ts' };
+		const entries = nestSiblings([file('a.ts'), file('b.ts')], patterns);
+		expect(entries.map((e) => e.node.name)).toEqual(['a.ts']);
+		expect(entries[0].nested.map((n) => n.name)).toEqual(['b.ts']);
+	});
 });
 
 describe('文件嵌套规则文本编解码', () => {

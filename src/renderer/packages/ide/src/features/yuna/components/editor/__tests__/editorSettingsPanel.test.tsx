@@ -92,6 +92,17 @@ describe('EditorSettingsPanel — 脏枚举值', () => {
 	});
 });
 
+describe('EditorSettingsPanel — 增量命名', () => {
+	it('资源管理器分组渲染增量命名下拉，默认 simple 且可切换到 smart', () => {
+		const { onChange } = renderPanel();
+		const trigger = screen.getByLabelText('重名增量命名');
+		expect(trigger).toHaveTextContent('简单（副本）');
+		fireEvent.click(trigger);
+		fireEvent.click(screen.getByRole('option', { name: '智能递增' }));
+		expect(onChange.mock.calls[0][0].explorerIncrementalNaming).toBe('smart');
+	});
+});
+
 describe('EditorSettingsPanel — 粘性滚动', () => {
 	it('显示区卡片渲染粘性滚动开关，点击翻转并回传变更', () => {
 		const { onChange } = renderPanel();

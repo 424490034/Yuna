@@ -31,8 +31,8 @@ type RootWatchContext = {
   owners: Set<string>;
 };
 
-/** 事件防抖窗口（聚合连发事件；与 VS Code explorer 500ms 去抖节奏一致取略低值） */
-const DEBOUNCE_MS = 400;
+/** 事件防抖窗口（聚合连发事件；与编辑器资源管理器 500ms 去抖节奏一致） */
+const DEBOUNCE_MS = 500;
 
 /** 按根绝对路径索引的监听集合 */
 const watchersByAbs = new Map<string, RootWatchContext>();

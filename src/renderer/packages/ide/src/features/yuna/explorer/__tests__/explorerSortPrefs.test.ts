@@ -7,10 +7,15 @@ import { renderHook, act } from '@testing-library/react';
 import { readLocal, writeLocal } from '../../utils/localStore';
 import {
   EXPLORER_SORT_ORDER_LS_KEY,
+  EXPLORER_SORT_LEXICOGRAPHIC_LS_KEY,
   normalizeExplorerSortOrder,
+  normalizeExplorerSortLexicographic,
   readExplorerSortOrder,
+  readExplorerSortLexicographic,
   writeExplorerSortOrder,
+  writeExplorerSortLexicographic,
   useExplorerSortPrefs,
+  useExplorerSortLexicographic,
 } from '../explorerSortPrefs';
 
 jest.mock('../../utils/localStore', () => ({
@@ -28,6 +33,7 @@ describe('normalizeExplorerSortOrder', () => {
     expect(normalizeExplorerSortOrder('filesFirst')).toBe('filesFirst');
     expect(normalizeExplorerSortOrder('type')).toBe('type');
     expect(normalizeExplorerSortOrder('modified')).toBe('modified');
+    expect(normalizeExplorerSortOrder('foldersNestsFiles')).toBe('foldersNestsFiles');
   });
 
   it('缺失或非法值回落 default', () => {
@@ -83,5 +89,47 @@ describe('useExplorerSortPrefs', () => {
       a.result.current.setSortOrder('modified');
     });
     expect(b.result.current.sortOrder).toBe('modified');
+  });
+});
+
+describe('normalizeExplorerSortLexicographic', () => {
+  it('四种合法字典序原样返回', () => {
+    expect(normalizeExplorerSortLexicographic('default')).toBe('default');
+    expect(normalizeExplorerSortLexicographic('upper')).toBe('upper');
+    expect(normalizeExplorerSortLexicographic('lower')).toBe('lower');
+    expect(normalizeExplorerSortLexicographic('unicode')).toBe('unicode');
+  });
+
+  it('缺失或非法值回落 default', () => {
+    expect(normalizeExplorerSortLexicographic(undefined)).toBe('default');
+    expect(normalizeExplorerSortLexicographic('nonsense')).toBe('default');
+  });
+});
+
+describe('readExplorerSortLexicographic / writeExplorerSortLexicographic', () => {
+  it('读取与写入使用独立的持久化键', () => {
+    readLocalMock.mockReturnValue('upper');
+    expect(readExplorerSortLexicographic()).toBe('upper');
+    expect(readLocalMock).toHaveBeenCalledWith(EXPLORER_SORT_LEXICOGRAPHIC_LS_KEY);
+    writeExplorerSortLexicographic('unicode');
+    expect(writeLocalMock).toHaveBeenCalledWith(EXPLORER_SORT_LEXICOGRAPHIC_LS_KEY, 'unicode');
+  });
+
+  it('读取非法值回落 default', () => {
+    readLocalMock.mockReturnValue('nonsense');
+    expect(readExplorerSortLexicographic()).toBe('default');
+  });
+});
+
+describe('useExplorerSortLexicographic', () => {
+  it('默认 default，setter 写入持久化且多实例同步', () => {
+    const a = renderHook(() => useExplorerSortLexicographic());
+    const b = renderHook(() => useExplorerSortLexicographic());
+    expect(a.result.current.lexicographic).toBe('default');
+    act(() => {
+      a.result.current.setLexicographic('lower');
+    });
+    expect(b.result.current.lexicographic).toBe('lower');
+    expect(writeLocalMock).toHaveBeenLastCalledWith(EXPLORER_SORT_LEXICOGRAPHIC_LS_KEY, 'lower');
   });
 });
