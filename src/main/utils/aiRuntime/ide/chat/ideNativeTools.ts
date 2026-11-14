@@ -26,7 +26,7 @@ import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import {
-	clearThreadNativeReadResults,
+	clearToolConversationScopeReadResults,
 	getCachedNativeReadResult,
 	hasSeenCurrentVersion,
 	invalidateCachedFileText,
@@ -35,10 +35,11 @@ import {
 	recordNativeReadInFlightHit,
 	setCachedNativeReadResult,
 } from './ideReadFileCache';
-// info 文件生命周期纯核心：原生 write 的读前置判定与结构化错误文本
+// info 文件生命周期内存层：原生 write 的读前判断与结构化错误文本
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
 import { guardWriteProjection } from './writeGuardCore';
-import { ReadLoopTracker } from './readLoopGuardCore';
+import { getReadLoopTrackerForScope } from './readLoopGuardCore';
+import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
@@ -101,20 +102,12 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
 
-/** 线程级 read 重读环路 tracker（跨轮存活，防同文件连环重读） */
-const readLoopTrackersByThread = new Map<string, ReadLoopTracker>();
-
-/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，缓存语义） */
+/** 原生 read 中途去重表（并发相同读共享同一份 worker 执行，防竞争风暴） */
 const nativeReadInFlight = new Map<string, Promise<string>>();
 
-/** 取线程的 read 环路 tracker（懒创建） */
-function getReadLoopTracker(threadId: string): ReadLoopTracker {
-	let tracker = readLoopTrackersByThread.get(threadId);
-	if (!tracker) {
-		tracker = new ReadLoopTracker();
-		readLoopTrackersByThread.set(threadId, tracker);
-	}
-	return tracker;
+/** 取当前工具会话作用域的 read 环路 tracker（主轮/子代理/advisor 各自独立计数） */
+function getReadLoopTracker(threadId: string | undefined) {
+	return getReadLoopTrackerForScope(currentToolStateScopeKey(threadId));
 }
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
@@ -1161,7 +1154,7 @@ function buildIdeNativeTool(
       // info 与执行前失效链路（invalidateForgeCacheForBashCommand）互不替代
       if (!resultShaped?.isError && proxyTool.name === 'bash') {
         // info bash 可能修改任意文件：清空本线程原生 read 结果缓存
-        clearThreadNativeReadResults(options.threadId ?? '');
+        clearToolConversationScopeReadResults(currentToolStateScopeKey(options.threadId));
         void invalidateForgeCacheForBashResult(
           String(params.command ?? ''),
           options.workspaceRoot,

@@ -1,8 +1,13 @@
 // info ideReadFileCache — 已读文件版本登记 + 正文读取缓存 + 原生 read 结果缓存
 // info 指纹为 mtime+size，读写工具成功后统一登记，猜测执行提交时补登记
 // info 正文缓存按字节预算 LRU 淘汰，同一指纹并发读取共享同一底层读（在途去重）
+// info 已读登记与原生读结果按工具会话作用域隔离：主轮/子代理/advisor 互不影响
 
 import { readTextFileWithMetadata } from '../../core/textEncoding';
+import {
+  currentToolStateScopeKey,
+  isToolConversationScopeUnderThread,
+} from './toolConversationScopeCore';
 
 /** 已读文件指纹上限（小条目指纹，远小于正文缓存，可覆盖长会话） */
 const SEEN_MAX_ENTRIES = 512;
@@ -80,8 +85,10 @@ interface CachedFileText extends SeenFingerprint {
 
 /** 原生 read 结果缓存条目 */
 interface CachedNativeRead extends SeenFingerprint {
-  /** 线程隔离键 */
+  /** 线程 id（线程整体回收用） */
   threadId: string;
+  /** 工具会话作用域键（主轮/子代理/advisor 读结果互不共享） */
+  scopeKey: string;
   /** 绝对路径 */
   abs: string;
   /** 原始 path 选择器（含 :N-M / raw 等） */
@@ -92,8 +99,13 @@ interface CachedNativeRead extends SeenFingerprint {
   bytes: number;
 }
 
-/** seen 登记表：模型经 read 读过、或写工具写成功的文件版本指纹 */
+/** seen 登记表：作用域 + 路径 → 模型经 read 读过、或写工具写成功的文件版本指纹 */
 const seenFingerprintByAbs = new Map<string, SeenFingerprint>();
+
+/** seen 登记键（作用域 + 绝对路径） */
+function seenKey(abs: string): string {
+  return `${currentToolStateScopeKey()}\u0000${abs}`;
+}
 
 /** 正文缓存表（Map 插入序即 LRU 序，命中即重插尾部） */
 const cacheByAbsPath = new Map<string, CachedFileText>();
@@ -138,8 +150,9 @@ function evictNativeCacheToBudget(): void {
  * @param stat 该版本的 stat 指纹
  */
 export function markFileSeen(abs: string, stat: SeenFingerprint): void {
-  seenFingerprintByAbs.delete(abs);
-  seenFingerprintByAbs.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size });
+  const key = seenKey(abs);
+  seenFingerprintByAbs.delete(key);
+  seenFingerprintByAbs.set(key, { mtimeMs: stat.mtimeMs, size: stat.size });
   while (seenFingerprintByAbs.size > SEEN_MAX_ENTRIES) {
     const oldest = seenFingerprintByAbs.keys().next().value;
     if (oldest === undefined) {
@@ -151,12 +164,12 @@ export function markFileSeen(abs: string, stat: SeenFingerprint): void {
 
 /** 校验模型是否读过该文件（只比较版本指纹） */
 export function hasSeenFile(abs: string): boolean {
-  return seenFingerprintByAbs.has(abs);
+  return seenFingerprintByAbs.has(seenKey(abs));
 }
 
 /** 校验模型是否读过该文件的当前版本 */
 export function hasSeenCurrentVersion(abs: string, stat: SeenFingerprint): boolean {
-  const seen = seenFingerprintByAbs.get(abs);
+  const seen = seenFingerprintByAbs.get(seenKey(abs));
   return seen !== undefined && seen.mtimeMs === stat.mtimeMs && seen.size === stat.size;
 }
 
@@ -205,14 +218,14 @@ export function readFileTextWithFingerprintCache(
   return promise;
 }
 
-/** 原生 read 结果缓存键（线程 + 绝对路径 + 选择器 + 版本） */
+/** 原生 read 结果缓存键（工具会话作用域 + 线程 + 绝对路径 + 选择器 + 版本） */
 export function nativeReadResultKey(
   threadId: string,
   abs: string,
   selector: string,
   stat: SeenFingerprint,
 ): string {
-  return `${threadId}\u0000${abs}\u0000${selector}\u0000${stat.mtimeMs}\u0000${stat.size}`;
+  return `${currentToolStateScopeKey(threadId)}\u0000${threadId}\u0000${abs}\u0000${selector}\u0000${stat.mtimeMs}\u0000${stat.size}`;
 }
 
 /** 记录一次在途去重命中（并发重复读共享同一执行，统计口径与缓存命中同列） */
@@ -243,9 +256,11 @@ export function setCachedNativeReadResult(
   text: string,
 ): void {
   nativeReadCache.delete(key);
+  // info 作用域取写入时刻环境作用域：与调用方缓存键同源，切分回读一致
   const bytes = Math.max(1, Buffer.byteLength(text, 'utf8'));
   nativeReadCache.set(key, {
     threadId,
+    scopeKey: currentToolStateScopeKey(threadId),
     abs,
     selector,
     mtimeMs: stat.mtimeMs,
@@ -257,7 +272,7 @@ export function setCachedNativeReadResult(
   evictNativeCacheToBudget();
 }
 
-/** 清空指定线程的原生 read 结果缓存（每轮开始调用，避免跨轮复用陈旧会话状态） */
+/** 清空指定线程下全部作用域的原生 read 结果缓存（线程删除联动） */
 export function clearThreadNativeReadResults(threadId: string): void {
   for (const [key, entry] of nativeReadCache) {
     if (entry.threadId !== threadId) {
@@ -266,6 +281,39 @@ export function clearThreadNativeReadResults(threadId: string): void {
     nativeReadCache.delete(key);
     nativeReadBytes -= entry.bytes;
   }
+}
+
+/** 清空单个工具会话作用域的原生 read 结果缓存（每轮开始/advisor 结束调用） */
+export function clearToolConversationScopeReadResults(scopeKey: string): void {
+  for (const [key, entry] of nativeReadCache) {
+    if (entry.scopeKey !== scopeKey) {
+      continue;
+    }
+    nativeReadCache.delete(key);
+    nativeReadBytes -= entry.bytes;
+  }
+}
+
+/** 回收单个工具会话作用域的已读版本登记与原生读结果（作用域销毁联动） */
+export function clearToolConversationScopeState(scopeKey: string): void {
+  const prefix = `${scopeKey}\u0000`;
+  for (const key of [...seenFingerprintByAbs.keys()]) {
+    if (key.startsWith(prefix)) {
+      seenFingerprintByAbs.delete(key);
+    }
+  }
+  clearToolConversationScopeReadResults(scopeKey);
+}
+
+/** 回收线程下全部作用域的已读登记与原生读结果（线程删除联动） */
+export function clearThreadToolConversationState(threadId: string): void {
+  for (const key of [...seenFingerprintByAbs.keys()]) {
+    const scopeKey = key.slice(0, key.indexOf('\u0000'));
+    if (isToolConversationScopeUnderThread(scopeKey, threadId)) {
+      seenFingerprintByAbs.delete(key);
+    }
+  }
+  clearThreadNativeReadResults(threadId);
 }
 
 /** 失效指定路径的原生 read 结果缓存（写/编辑成功后调用） */

@@ -89,6 +89,10 @@ import path from 'node:path';
 import { buildIdeToolSet } from '../ideChatService';
 import { hasSeenCurrentVersion } from '../ideReadFileCache';
 import {
+  resolveToolConversationScopeKey,
+  runInToolConversationScope,
+} from '../toolConversationScopeCore';
+import {
   clearActiveSpeculativeCoordinators,
   clearSpeculativeReadSetups,
   openSpeculativeReadSession,
@@ -138,7 +142,11 @@ describe('推测读端到端接线', () => {
     ).toBe(true);
     const abs = path.resolve(root, 'hello.ts');
     const stat = await fs.stat(abs);
-    expect(hasSeenCurrentVersion(abs, stat)).toBe(true);
+    // info 已读登记按工具会话作用域隔离：主轮作用域内校验（与工具执行期同源）
+    const mainScopeKey = resolveToolConversationScopeKey({ threadId: 'thread-int' });
+    expect(
+      await runInToolConversationScope(mainScopeKey, async () => hasSeenCurrentVersion(abs, stat)),
+    ).toBe(true);
     session?.close('test done');
   });
 

@@ -6,6 +6,8 @@
  * 防弱模型对同一文件反复全量重读烧 token（缓存省 IO 但不破环，本层破环）
  */
 
+import { isToolConversationScopeUnderThread } from './toolConversationScopeCore';
+
 /** 连续相同输出次数阈值（达到即注入指引） */
 export const READ_LOOP_THRESHOLD = 3;
 
@@ -28,6 +30,46 @@ export function fnv1aHash(text: string): number {
 interface LoopCursor {
 	lastHash: number;
 	consecutive: number;
+}
+
+/** 作用域 tracker 条目上限（长进程内按作用域有界，淘汰最旧作用域） */
+export const READ_LOOP_SCOPE_MAX_ENTRIES = 64;
+
+/** 作用域 tracker 注册表（主轮/子代理/advisor 各自独立计数） */
+const trackersByScope = new Map<string, ReadLoopTracker>();
+
+/** 取作用域对应的重读环路 tracker（不存在则创建，超上限淘汰最旧作用域） */
+export function getReadLoopTrackerForScope(scopeKey: string): ReadLoopTracker {
+	const existing = trackersByScope.get(scopeKey);
+	if (existing) {
+		trackersByScope.delete(scopeKey);
+		trackersByScope.set(scopeKey, existing);
+		return existing;
+	}
+	const created = new ReadLoopTracker();
+	trackersByScope.set(scopeKey, created);
+	while (trackersByScope.size > READ_LOOP_SCOPE_MAX_ENTRIES) {
+		const oldest = trackersByScope.keys().next().value;
+		if (oldest === undefined) {
+			break;
+		}
+		trackersByScope.delete(oldest);
+	}
+	return created;
+}
+
+/** 回收单个作用域的 tracker（advisor 审阅结束/作用域销毁联动） */
+export function disposeReadLoopTrackerScope(scopeKey: string): void {
+	trackersByScope.delete(scopeKey);
+}
+
+/** 回收线程下全部作用域的 tracker（线程删除联动；含遗留线程键） */
+export function disposeReadLoopTrackerThread(threadId: string): void {
+	for (const key of [...trackersByScope.keys()]) {
+		if (key === threadId || isToolConversationScopeUnderThread(key, threadId)) {
+			trackersByScope.delete(key);
+		}
+	}
 }
 
 /**

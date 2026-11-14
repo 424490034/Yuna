@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { getConflictHistory } from './ideConflictHistoryCore';
 import type { ConflictEntry } from './ideConflictHistoryCore';
+import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import {
   BASE_PREFIX,
   OURS_PREFIX,
@@ -255,7 +256,7 @@ function conflictFooterCacheKey(
   version?: { mtimeMs: number; size: number },
 ): string | null {
   return version
-    ? `${threadId}\u0000${absolutePath}\u0000${version.mtimeMs}\u0000${version.size}`
+    ? `${currentToolStateScopeKey(threadId)}\u0000${threadId}\u0000${absolutePath}\u0000${version.mtimeMs}\u0000${version.size}`
     : null;
 }
 
