@@ -33,6 +33,10 @@ export interface TtsrStreamPushInput {
   delta: string;
   /** 是否流结束（结束会冲刷滞留尾部） */
   final?: boolean;
+  /** 中断纠偏当前尝试次数（缺省 1） */
+  correctionAttempt?: number;
+  /** 中断纠偏次数上限（缺省内置上限） */
+  correctionMaxAttempts?: number;
 }
 
 /** 状态机选项 */
@@ -116,7 +120,13 @@ export class TtsrStreamRuleEngine {
         break;
       }
     }
-    return this.#emitDecision({ state, push: input, matches, notices });
+    return this.#emitDecision({
+      state,
+      push: input,
+      matches,
+      notices,
+      holdbackChars: this.#resolveHoldback(input.source),
+    });
   }
 
   /** 清空单条流状态 */
@@ -138,6 +148,17 @@ export class TtsrStreamRuleEngine {
     const created = createStreamRuntime(streamKey);
     this.#streams.set(streamKey, created);
     return created;
+  }
+
+  /** 计算来源级滞留窗口（覆盖该来源所有启用规则的最长模式跨度） */
+  #resolveHoldback(source: TtsrStreamSource): number {
+    let holdback = this.#holdbackChars;
+    for (const rule of this.#rules) {
+      if (rule.scopes.has(source)) {
+        holdback = Math.max(holdback, rule.maxPatternChars - 1);
+      }
+    }
+    return holdback;
   }
 
   /** 取或创建规则运行状态 */
@@ -177,6 +198,7 @@ export class TtsrStreamRuleEngine {
     push: TtsrStreamPushInput;
     matches: TtsrStreamMatch[];
     notices: TtsrStreamNotice[];
+    holdbackChars: number;
   }): TtsrStreamDecision {
     const { state, push, matches, notices } = input;
     if (state.interrupted) {
@@ -199,14 +221,14 @@ export class TtsrStreamRuleEngine {
         interrupt: true,
         interruptCorrection: buildTtsrCorrectionInstruction({
           notices: interruptNotices,
-          attempt: 1,
-          maxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
+          attempt: push.correctionAttempt ?? 1,
+          maxAttempts: push.correctionMaxAttempts ?? TTSR_STREAM_MAX_CORRECTIONS,
         }),
       };
     }
     const flushTo = push.final
       ? state.buffer.length
-      : Math.max(state.emitted, state.buffer.length - this.#holdbackChars);
+      : Math.max(state.emitted, state.buffer.length - input.holdbackChars);
     const text = state.buffer.slice(state.emitted, flushTo);
     state.emitted = flushTo;
     if (push.final) {

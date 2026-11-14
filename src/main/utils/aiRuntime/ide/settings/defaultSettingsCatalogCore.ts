@@ -48,6 +48,61 @@ function normalizeIdleMaintenance(value: unknown): unknown {
   return isPlainRecord(value) ? resolveIdleMaintenanceConfig(value) : value;
 }
 
+// info 单条流规则形状判定（名称非空且模式为字符串或数组）
+function isStreamRuleRecord(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value) || typeof value.name !== 'string' || !value.name.trim()) {
+    return false;
+  }
+  return typeof value.pattern === 'string'
+    ? value.pattern.trim().length > 0
+    : Array.isArray(value.pattern);
+}
+
+// info 流中规则设置校验（形状与关键字段类型）
+function validateStreamRules(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.streamRules 必须为对象');
+  }
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean') {
+    throw new Error('agent.streamRules.enabled 必须为布尔值');
+  }
+  if (value.rules !== undefined && !Array.isArray(value.rules)) {
+    throw new Error('agent.streamRules.rules 必须为数组');
+  }
+  if (value.allowRules !== undefined && !Array.isArray(value.allowRules)) {
+    throw new Error('agent.streamRules.allowRules 必须为数组');
+  }
+  if (Array.isArray(value.rules)) {
+    for (const rule of value.rules) {
+      if (!isStreamRuleRecord(rule)) {
+        throw new Error('agent.streamRules.rules 条目缺少名称或模式');
+      }
+    }
+  }
+}
+
+// info 流中规则设置归一化（缺省关闭、仅保留形状合法规则、钳制缓冲参数）
+function normalizeStreamRules(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  const rules = Array.isArray(value.rules) ? value.rules.filter(isStreamRuleRecord) : [];
+  const allowRules = Array.isArray(value.allowRules)
+    ? value.allowRules.filter((item): item is string => typeof item === 'string')
+    : undefined;
+  return {
+    enabled: value.enabled === true,
+    rules,
+    ...(allowRules ? { allowRules } : {}),
+    ...(typeof value.holdbackChars === 'number'
+      ? { holdbackChars: Math.max(0, Math.floor(value.holdbackChars)) }
+      : {}),
+    ...(typeof value.maxBufferChars === 'number'
+      ? { maxBufferChars: Math.max(1, Math.floor(value.maxBufferChars)) }
+      : {}),
+  };
+}
+
 // info 核心设置声明（id / type / default / description）
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
@@ -137,6 +192,15 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'boolean',
     default: false,
     description: '稳定知识块冻结注入开关',
+  },
+  // info 流中规则（缺省关闭；开启后在流式正文中匹配并纠偏）
+  {
+    id: 'agent.streamRules',
+    type: 'record',
+    default: { enabled: false, rules: [] },
+    description: '流中规则（默认关闭）',
+    validate: validateStreamRules,
+    normalize: normalizeStreamRules,
   },
   // info 受限目录审批升级（空数组不改变现状；命中即无论档位强制审批）
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },

@@ -73,9 +73,8 @@ export function scanTtsrRule(input: RuleScanInput): RuleScanResult {
   const matches: TtsrStreamMatch[] = [];
   const notices: TtsrStreamNotice[] = [];
   const limit = repeatLimit(rule.repeat);
-  const searchFrom = Math.max(0, runtime.lastEnd - rule.maxPatternChars);
   for (const regex of runtime.regexes) {
-    regex.lastIndex = searchFrom;
+    regex.lastIndex = Math.max(0, runtime.lastEnd - rule.maxPatternChars);
     while (!state.interrupted) {
       const found = regex.exec(state.buffer);
       if (!found) {
@@ -127,12 +126,18 @@ export function scanTtsrRule(input: RuleScanInput): RuleScanResult {
         const replacement = rule.replacement ?? '';
         state.buffer = `${state.buffer.slice(0, start)}${replacement}${state.buffer.slice(end)}`;
         match.applied = true;
-        runtime.lastEnd = start + replacement.length;
+        // info 续扫起点跳过替换文本，避免替换结果被同一规则再次命中
+        const nextIndex = start + replacement.length;
+        runtime.lastEnd = nextIndex;
         runtime.fires += 1;
         matches.push(match);
         notices.push(noticeOf(rule, match));
         emitMatch(input, match);
-        break;
+        regex.lastIndex = nextIndex;
+        if (runtime.fires >= limit) {
+          break;
+        }
+        continue;
       }
       runtime.lastEnd = end;
       runtime.fires += 1;
