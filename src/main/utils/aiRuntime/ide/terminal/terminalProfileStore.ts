@@ -6,9 +6,14 @@
  * 用户配置的 profile，含 SSH 参数构建与存储密码自动填充）。
  */
 
+import os from 'node:os';
+
 import type { BuiltinTerminalProfileDescriptor } from './terminalBuiltinProfiles';
 import { listBuiltinTerminalProfiles } from './terminalBuiltinProfiles';
 import { getTerminalProfilePassword, hasTerminalProfilePassword } from './terminalProfileSecrets';
+import { resolveSshHostConfig, type SshConfigDirectives } from '../ssh/sshConfigCore';
+import { loadSshConfig } from '../ssh/sshConfigLoaderCore';
+import { buildSshControlArgs, ensureSshControlDir, hasSshControlIntent } from '../ssh/sshControlMasterCore';
 
 /** 用户/内置 profile 的结构化形状（渲染层 TerminalProfile 同构子集） */
 type TerminalProfileRecord = BuiltinTerminalProfileDescriptor;
@@ -249,6 +254,38 @@ function quotePosixShellArg(value: string): string {
 	return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
+/** 读取目标主机在用户 ssh_config 中的有效指令（读取失败按空配置处理） */
+function resolveSshConfigForHost(host: string): SshConfigDirectives | undefined {
+  const target = host.trim();
+  if (!target) return undefined;
+  try {
+    return resolveSshHostConfig(loadSshConfig({ home: os.homedir() }), target);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 追加连接复用参数：仅当 ssh_config 表达了复用意图时生效，
+ * 未声明意图或冲突/降级场景保持原有命令行不变。
+ * @param profile 终端 profile
+ * @returns 追加参数
+ */
+function buildSshControlArgsForProfile(profile: TerminalProfileRecord): string[] {
+  const config = resolveSshConfigForHost(profile.sshHost);
+  if (!hasSshControlIntent(config)) return [];
+  const plan = buildSshControlArgs({
+    home: os.homedir(),
+    config,
+    extraArgs: parseArgsString(profile.sshExtraArgs),
+    hasPortForwarding: profile.sshForwardedPorts.some((forward) => forward.port > 0),
+  });
+  if (plan.mode !== 'omp' || !plan.controlDir) return plan.args;
+  // info 自建控制目录创建失败时回退到无复用连接，避免 ssh 因路径缺失直接失败
+  if (!ensureSshControlDir(plan.controlDir)) return [];
+  return plan.args;
+}
+
 /** 构建 SSH 连接参数（与渲染层 buildSshConnectionArgs 同源） */
 function buildSshConnectionArgs(
 	profile: TerminalProfileRecord,
@@ -257,6 +294,7 @@ function buildSshConnectionArgs(
 		includeForwarding: boolean;
 		includeRemoteCommand: boolean;
 		portFlag: '-p' | '-P';
+		includeControlMaster?: boolean;
 	},
 ): string[] {
 	const args: string[] = options.allocateTty ? ['-tt'] : [];
@@ -300,6 +338,9 @@ function buildSshConnectionArgs(
 	if (options.includeForwarding) {
 		appendSshForwardingArgs(args, profile.sshForwardedPorts);
 	}
+	if (options.includeControlMaster) {
+		args.push(...buildSshControlArgsForProfile(profile));
+	}
 
 	for (const identity of collectIdentityFiles(profile)) {
 		args.push('-i', identity);
@@ -339,6 +380,7 @@ function buildSshExecArgs(profile: TerminalProfileRecord, command: string): stri
 			includeForwarding: true,
 			includeRemoteCommand: false,
 			portFlag: '-p',
+			includeControlMaster: true,
 		});
 	}
 	return [
@@ -347,6 +389,7 @@ function buildSshExecArgs(profile: TerminalProfileRecord, command: string): stri
 			includeForwarding: true,
 			includeRemoteCommand: false,
 			portFlag: '-p',
+			includeControlMaster: true,
 		}),
 		`sh -lc ${quotePosixShellArg(remoteCommand)}`,
 	];
