@@ -26,4 +26,14 @@ describe('sanitizeLogValue', () => {
     expect(cleaned.message).toBe('调用失败 ***');
     expect(cleaned.stack ?? '').not.toContain('sk-abcdefghijklmnopqrstuvwxyz0123');
   });
+
+  it('数据库 DSN 与错误堆栈中的凭据被清洗', () => {
+    const dsn = 'postgres://user:s3cret@db.example.com/app';
+    expect(sanitizeLogValue(`connect ${dsn}`)).toBe('connect ***');
+    const error = new Error(`connect ${dsn}`);
+    error.stack = `Error: connect ${dsn}`;
+    const cleaned = sanitizeLogValue(error) as Error;
+    expect(cleaned.message).toBe('connect ***');
+    expect(cleaned.stack ?? '').not.toContain('s3cret');
+  });
 });

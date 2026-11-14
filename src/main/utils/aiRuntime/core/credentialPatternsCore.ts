@@ -34,6 +34,31 @@ const B = '(?<![A-Za-z0-9_-])';
 /** 右边界 */
 const E = '(?![A-Za-z0-9_-])';
 
+/** 数据库 DSN 协议族（仅识别带内嵌密码的连接串） */
+const DSN_SCHEMES =
+  'postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql|sqlserver|oracle|clickhouse|cassandra|neo4j|elasticsearch';
+
+/** 数据库 DSN 字面前缀（任一命中才扫描） */
+const DSN_LITERAL_PREFIXES = [
+  'postgres://',
+  'postgresql://',
+  'mysql://',
+  'mariadb://',
+  'mongodb://',
+  'mongodb+srv://',
+  'redis://',
+  'rediss://',
+  'amqp://',
+  'amqps://',
+  'mssql://',
+  'sqlserver://',
+  'oracle://',
+  'clickhouse://',
+  'cassandra://',
+  'neo4j://',
+  'elasticsearch://',
+];
+
 /** 凭据形态清单 */
 export const CREDENTIAL_PATTERNS: readonly CredentialPattern[] = [
   {
@@ -59,6 +84,13 @@ export const CREDENTIAL_PATTERNS: readonly CredentialPattern[] = [
     source: '-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----',
     literalPrefixes: ['-----BEGIN'],
   },
+  { name: 'DatabaseDsn', source: `${B}(?:${DSN_SCHEMES}):\\/\\/[^\\s:@/]+:[^\\s@/]+@[^\\s"'<>]+`, literalPrefixes: DSN_LITERAL_PREFIXES },
+  { name: 'AzureStorageKey', source: `${B}AccountKey=[A-Za-z0-9+/]{40,}={0,2}${E}`, literalPrefixes: ['AccountKey='] },
+  { name: 'AliyunAccessKey', source: `${B}LTAI[A-Za-z0-9]{16,}${E}`, literalPrefixes: ['LTAI'] },
+  { name: 'TencentCloudSecretId', source: `${B}AKID[A-Za-z0-9]{32}${E}`, literalPrefixes: ['AKID'] },
+  { name: 'DigitalOceanToken', source: `${B}dop_v1_[a-f0-9]{64}${E}`, literalPrefixes: ['dop_v1_'] },
+  { name: 'SupabaseToken', source: `${B}sbp_[a-f0-9]{40}${E}`, literalPrefixes: ['sbp_'] },
+  { name: 'GoogleOAuthSecret', source: `${B}GOCSPX-[A-Za-z0-9_-]{20,}${E}`, literalPrefixes: ['GOCSPX-'] },
 ];
 
 /** 流式前缀规则 */
