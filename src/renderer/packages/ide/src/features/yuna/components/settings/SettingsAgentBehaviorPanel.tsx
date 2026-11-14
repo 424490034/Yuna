@@ -15,6 +15,7 @@ import {
 import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
 import { SettingsCostGateCard } from './SettingsCostGateCard';
 import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
+import { SettingsBlobBrokerCard } from './SettingsBlobBrokerCard';
 import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
 import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
 import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
@@ -787,6 +788,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			{/* 四期第八轮扩展设置：成本闸预算（X5）/ blob 外置（AB7）/ 稳定知识块（AF5）/ 受限目录（AA4） */}
 			<SettingsCostGateCard value={v} onChange={patch} />
 			<SettingsBlobExternalizationCard value={v} onChange={patch} />
+			<SettingsBlobBrokerCard value={v} onChange={patch} />
 			<SettingsStableKnowledgeCard value={v} onChange={patch} />
 			<SettingsRestrictedFoldersCard value={v} onChange={patch} />
 

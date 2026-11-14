@@ -48,6 +48,7 @@ import {
 	type AgentSubagent,
 	type AgentCostGateSettings,
 	type AgentBlobSettings,
+	type AgentBlobBrokerSettings,
 	type AgentCompactionModelThresholdEntry,
 	type AgentCompactionModelThresholdsSettings,
 } from '../types/agentSettingsTypes';
@@ -111,6 +112,64 @@ function sanitizeBlob(raw: unknown): AgentBlobSettings | undefined {
 		enabled: section.enabled === true,
 		ttlHours:
 			typeof section.ttlHours === 'number' && Number.isFinite(section.ttlHours) && section.ttlHours > 0
+				? Math.floor(section.ttlHours)
+				: 168,
+	};
+}
+
+/** 图像外链托管分区宽松归一（非法形状回落关闭 + 缺省优先级，与主进程同语义） */
+function sanitizeBlobBroker(raw: unknown): AgentBlobBrokerSettings | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	const section = raw as {
+		enabled?: unknown;
+		priority?: unknown;
+		providerFiles?: unknown;
+		selfHosted?: unknown;
+		cacheCapacityBytes?: unknown;
+		ttlHours?: unknown;
+	};
+	const allowed = new Set(['provider-files', 'self-hosted', 'anonymous']);
+	const priority = Array.isArray(section.priority)
+		? section.priority.filter(
+				(item): item is 'provider-files' | 'self-hosted' | 'anonymous' =>
+					typeof item === 'string' && allowed.has(item),
+			)
+		: [];
+	const files =
+		section.providerFiles && typeof section.providerFiles === 'object'
+			? (section.providerFiles as { openai?: unknown; anthropic?: unknown })
+			: {};
+	const hosted =
+		section.selfHosted && typeof section.selfHosted === 'object'
+			? (section.selfHosted as { endpoint?: unknown; token?: unknown; fieldName?: unknown })
+			: {};
+	return {
+		enabled: section.enabled === true,
+		priority: priority.length > 0 ? [...new Set(priority)] : ['provider-files', 'self-hosted', 'anonymous'],
+		providerFiles: {
+			openai: files.openai !== false,
+			anthropic: files.anthropic !== false,
+		},
+		selfHosted: {
+			endpoint: typeof hosted.endpoint === 'string' ? hosted.endpoint : '',
+			token: typeof hosted.token === 'string' ? hosted.token : '',
+			fieldName:
+				typeof hosted.fieldName === 'string' && hosted.fieldName.trim().length > 0
+					? hosted.fieldName.trim()
+					: 'file',
+		},
+		cacheCapacityBytes:
+			typeof section.cacheCapacityBytes === 'number' &&
+			Number.isFinite(section.cacheCapacityBytes) &&
+			section.cacheCapacityBytes >= 0
+				? Math.floor(section.cacheCapacityBytes)
+				: 268435456,
+		ttlHours:
+			typeof section.ttlHours === 'number' &&
+			Number.isFinite(section.ttlHours) &&
+			section.ttlHours >= 0
 				? Math.floor(section.ttlHours)
 				: 168,
 	};
@@ -465,6 +524,7 @@ export function useSettings(
 					skillProviderOverrides: next.skillProviderOverrides,
 					costGate: next.costGate,
 					blob: next.blob,
+					blobBroker: next.blobBroker,
 					stableKnowledge: next.stableKnowledge,
 					restrictedFolders: next.restrictedFolders ?? [],
 					compactionModelThresholds: next.compactionModelThresholds,
@@ -930,6 +990,7 @@ export function useSettings(
 			// info 四期第八轮扩展域回填（宽松归一：非法形状回落缺省）
 			costGate: sanitizeCostGate(ag?.costGate),
 			blob: sanitizeBlob(ag?.blob),
+			blobBroker: sanitizeBlobBroker(ag?.blobBroker),
 			stableKnowledge: ag?.stableKnowledge === true,
 			restrictedFolders: Array.isArray(ag?.restrictedFolders)
 				? ag.restrictedFolders.filter((p): p is string => typeof p === 'string' && p.trim() !== '')

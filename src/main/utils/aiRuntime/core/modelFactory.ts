@@ -43,6 +43,8 @@ import {
 } from './oauthRequestAdapter';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info provider 原生文件占位 URL → Anthropic file_id 请求体改写（无占位时零改动直通）
+import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
 // info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
 import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 // info Anthropic 接口版本覆盖（opt-in；未配置零注入保持 SDK 内置缺省）
@@ -217,34 +219,35 @@ export function createLanguageModel(
       );
       // info 传输层 fetch：OAuth 场景请求形态改写在内层（压缩层置于其外，
       // info 保证改写器看到未压缩字节）；调试 dump 场景不压缩（dump 需见原始 body）
-      const anthropicSdkFetch =
-        debugFetch ??
-        wrapFetchForRequestCompression(
-          oauthToken
-            ? createClaudeOAuthFetch(
-                createSdkRetryFetch(
-                  'AnthropicSDK-OAuth',
-                  config.proxyUrl,
-                  config.proxyNoProxy,
-                  vendorId || 'anthropic',
-                  apiKeys,
-                  config.rotationReclaimPrimaryKey === true,
-                ),
-              )
-            : createSdkRetryFetch(
-                'AnthropicSDK',
-                config.proxyUrl,
-                config.proxyNoProxy,
-                vendorId || 'anthropic',
-                apiKeys,
-                config.rotationReclaimPrimaryKey === true,
-              ),
-          {
-            vendorId: vendorId || 'anthropic',
-            capabilities: config.capabilities,
-            label: 'AnthropicSDK',
-          },
-        );
+      // info 内层重试/fetch 先做 provider 文件占位 URL 改写，再交给压缩层（压缩作用于改写后的请求体）
+      const anthropicRetryFetch = oauthToken
+        ? createClaudeOAuthFetch(
+            createSdkRetryFetch(
+              'AnthropicSDK-OAuth',
+              config.proxyUrl,
+              config.proxyNoProxy,
+              vendorId || 'anthropic',
+              apiKeys,
+              config.rotationReclaimPrimaryKey === true,
+            ),
+          )
+        : createSdkRetryFetch(
+            'AnthropicSDK',
+            config.proxyUrl,
+            config.proxyNoProxy,
+            vendorId || 'anthropic',
+            apiKeys,
+            config.rotationReclaimPrimaryKey === true,
+          );
+      const anthropicSdkFetch = debugFetch
+        ? createProviderFileReferenceFetch(debugFetch)
+        : createProviderFileReferenceFetch(
+            wrapFetchForRequestCompression(anthropicRetryFetch, {
+              vendorId: vendorId || 'anthropic',
+              capabilities: config.capabilities,
+              label: 'AnthropicSDK',
+            }),
+          );
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,

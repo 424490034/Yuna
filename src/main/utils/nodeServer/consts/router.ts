@@ -1367,6 +1367,8 @@ export enum NodeIPCServerUrl {
   IdeSessionPackRpc = '/ide/session-pack/rpc',
   // info IDE 分享上传 RPC（密封包默认本地，gist 需显式开启）
   IdeShareUploadRpc = '/ide/share-upload/rpc',
+  // info IDE 图像外链托管 RPC（统计查询/缓存清理）
+  IdeBlobBrokerRpc = '/ide/blob-broker/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 安全扫描 SARIF 导入 RPC（多文件解析并写入项目隔离扫描库）

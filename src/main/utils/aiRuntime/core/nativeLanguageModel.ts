@@ -55,6 +55,8 @@ import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info provider 原生文件占位 URL → 请求体原生 file_id 改写（无占位时零改动直通）
+import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
 // info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
 import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 
@@ -613,11 +615,14 @@ export function createNativeLanguageModel(
 
   // info 请求体压缩包装：仅对声明压缩能力且命中 provider 自身端点的大请求体生效，
   // info 未声明时透传零变化；代理/host 拒绝压缩体时自动未压缩重发并锁存记忆
-  const compressionFetch = wrapFetchForRequestCompression(fetchFn, {
-    vendorId: config.provider,
-    capabilities: config.capabilities,
-    label: `NativeModel/${config.provider}`,
-  }) as unknown as FetchFunction;
+  // info provider 文件占位 URL 在压缩前改写（压缩层在内层，改写层看到未压缩 JSON）
+  const compressionFetch = createProviderFileReferenceFetch(
+    wrapFetchForRequestCompression(fetchFn, {
+      vendorId: config.provider,
+      capabilities: config.capabilities,
+      label: `NativeModel/${config.provider}`,
+    }) as unknown as FetchFunction,
+  ) as FetchFunction;
 
   // info 模型就绪后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
   void prewarmConnectionInBackground({
