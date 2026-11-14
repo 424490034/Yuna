@@ -75,6 +75,10 @@ export interface ScmActionMenuHandlers {
 	onOpenWorktree(): void;
 	/** 删除工作树 */
 	onDeleteWorktree(): void;
+	/** 关闭存储库（选择器入口） */
+	onCloseRepository(): void;
+	/** 关闭其他存储库（选择器入口） */
+	onCloseOtherRepositories(): void;
 	/** 显示 Git 输出 */
 	onShowGitOutput(): void;
 }
@@ -101,6 +105,8 @@ export interface ScmActionMenuInput {
 	handlers: ScmActionMenuHandlers;
 	/** 是否展示工作树分组（后端通道缺失时隐藏） */
 	showWorktrees?: boolean;
+	/** 参考根数量（存储库分组禁用态判定；缺省 0 全禁用） */
+	referenceRootCount?: number;
 }
 
 /** 构建头部克隆动作项 */
@@ -246,6 +252,25 @@ function buildWorktreeItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	];
 }
 
+/** 构建存储库子菜单项（关闭存储库/关闭其他存储库选择器入口） */
+function buildRepositoryItems(input: ScmActionMenuInput): ScmMenuItem[] {
+	const { t, handlers, referenceRootCount = 0 } = input;
+	return [
+		{
+			key: 'closeRepository',
+			label: t('scm.action.closeRepository'),
+			disabled: referenceRootCount < 1,
+			onClick: handlers.onCloseRepository,
+		},
+		{
+			key: 'closeOtherRepositories',
+			label: t('scm.action.closeOtherRepositories'),
+			disabled: referenceRootCount < 2,
+			onClick: handlers.onCloseOtherRepositories,
+		},
+	];
+}
+
 /** 构建完整标题动作菜单 */
 export function buildScmActionMenuItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	const { t, handlers, viewMenuItems, showWorktrees = true } = input;
@@ -287,6 +312,8 @@ export function buildScmActionMenuItems(input: ScmActionMenuInput): ScmMenuItem[
 	if (showWorktrees) {
 		items.push({ key: 'worktreesGroup', label: t('scm.menu.worktrees'), children: buildWorktreeItems(input) });
 	}
+	// 存储库分组：关闭存储库/关闭其他存储库（工作树分组之后、显示 Git 输出之前）
+	items.push({ key: 'repositoriesGroup', label: t('scm.title.repositories'), children: buildRepositoryItems(input) });
 	items.push({
 		key: 'showGitOutput',
 		label: t('scm.menu.showOutput'),

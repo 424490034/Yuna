@@ -45,6 +45,8 @@ function createHandlers(): ScmActionMenuHandlers {
 		onCreateWorktree: jest.fn(),
 		onOpenWorktree: jest.fn(),
 		onDeleteWorktree: jest.fn(),
+		onCloseRepository: jest.fn(),
+		onCloseOtherRepositories: jest.fn(),
 		onShowGitOutput: jest.fn(),
 	};
 }

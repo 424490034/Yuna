@@ -32,6 +32,8 @@ export interface ScmRepoRowHandlers {
 	onUnstage(rel: string): void;
 	/** 丢弃 */
 	onDiscard(rel: string): void;
+	/** 添加到 .gitignore（未跟踪分区右键；缺省时不渲染菜单项） */
+	onAddToGitignore?(rels: readonly string[]): void;
 	/** 打开文件（HEAD 版本；缺省时不提供） */
 	onOpenFileHead?(rel: string): void;
 	/** 与工作区比较（缺省时不提供） */

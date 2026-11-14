@@ -165,6 +165,9 @@ export const scmMessagesZhCN: Record<string, string> = {
   'scm.deleteTagConfirmBody': '确定要删除标签 "{{name}}" 吗？',
   'scm.deleteWorktreeConfirmBody': '确定要删除工作树 "{{path}}" 吗？',
   'scm.stashApply': '应用储藏',
+  'scm.stashView': '查看',
+  'scm.stashViewEmpty': '该储藏没有差异内容',
+  'scm.stashViewTitle': '储藏 #{{index}}: {{message}}',
   'scm.openWorktree': '打开工作树',
   'scm.deleteWorktree': '删除工作树',
   'settings.scm.title': '源代码管理',
@@ -230,6 +233,8 @@ export const scmMessagesZhCN: Record<string, string> = {
   'scm.mergeAcceptBoth': '两者都接受',
   'scm.mergeResetResult': '重置结果',
   'scm.mergeResultTitle': '结果',
+  'scm.closeRepositoryConfirmBody': '确定要关闭存储库 "{{name}}" 吗？\n\n参考项目仍会保留在工作区，可随时重新添加。',
+  'scm.closeOtherConfirmBody': '保留 "{{name}}"，关闭其余 {{count}} 个存储库？\n\n被关闭的参考项目仍会保留在工作区，可随时重新添加。',
 };
 
 /** English SCM copy */
@@ -393,6 +398,9 @@ export const scmMessagesEn: Record<string, string> = {
   'scm.deleteTagConfirmBody': 'Delete tag "{{name}}"?',
   'scm.deleteWorktreeConfirmBody': 'Delete worktree "{{path}}"?',
   'scm.stashApply': 'Apply Stash',
+  'scm.stashView': 'View',
+  'scm.stashViewEmpty': 'This stash has no diff content',
+  'scm.stashViewTitle': 'Stash #{{index}}: {{message}}',
   'scm.openWorktree': 'Open Worktree',
   'scm.deleteWorktree': 'Delete Worktree',
   'settings.scm.title': 'Source Control',
@@ -458,4 +466,6 @@ export const scmMessagesEn: Record<string, string> = {
   'scm.mergeAcceptBoth': 'Accept Both',
   'scm.mergeResetResult': 'Reset Result',
   'scm.mergeResultTitle': 'Result',
+  'scm.closeRepositoryConfirmBody': 'Are you sure you want to close repository "{{name}}"? It remains in the reference list and can be reopened.',
+  'scm.closeOtherConfirmBody': 'Keep "{{name}}" open and close the other {{count}} repositories?',
 };

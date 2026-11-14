@@ -5404,6 +5404,28 @@ function AppMainWorkspaceInner() {
     [onRemoveReferenceFolder],
   );
 
+  /** 订阅 SCM 关闭存储库广播：逐个关闭参考根（无效/已关闭的根由 removeReferenceFolder 静默返回失败并跳过） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ rootKeys?: unknown }>).detail;
+      const rootKeys = Array.isArray(detail?.rootKeys)
+        ? detail.rootKeys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+        : [];
+      if (rootKeys.length === 0) {
+        return;
+      }
+      void (async () => {
+        for (const rootKey of rootKeys) {
+          await onRemoveReferenceFolder(rootKey);
+        }
+      })();
+    };
+    window.addEventListener('yuna:scm-close-repository', handler);
+    return () => {
+      window.removeEventListener('yuna:scm-close-repository', handler);
+    };
+  }, [onRemoveReferenceFolder]);
+
   /** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
   const onAtMentionFileChipPreview = useCallback(
     (relPath: string, lineRange?: ComposerLineRange) => {

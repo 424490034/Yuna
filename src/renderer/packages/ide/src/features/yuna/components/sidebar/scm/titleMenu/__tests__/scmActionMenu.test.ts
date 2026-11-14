@@ -45,13 +45,17 @@ function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActi
 		onCreateWorktree: jest.fn(),
 		onOpenWorktree: jest.fn(),
 		onDeleteWorktree: jest.fn(),
+		onCloseRepository: jest.fn(),
+		onCloseOtherRepositories: jest.fn(),
 		onShowGitOutput: jest.fn(),
 		...overrides,
 	};
 }
 
 /** 构造菜单入参 */
-function createInput(overrides: { handlers?: ScmActionMenuHandlers; showWorktrees?: boolean } = {}) {
+function createInput(
+	overrides: { handlers?: ScmActionMenuHandlers; showWorktrees?: boolean; referenceRootCount?: number } = {},
+) {
 	return {
 		t,
 		viewMenuItems: [{ key: 'viewTree', label: 'tree' }] as ScmMenuItem[],
@@ -60,6 +64,7 @@ function createInput(overrides: { handlers?: ScmActionMenuHandlers; showWorktree
 		onChangesCommand: jest.fn(),
 		handlers: overrides.handlers ?? createHandlers(),
 		showWorktrees: overrides.showWorktrees,
+		referenceRootCount: overrides.referenceRootCount,
 	};
 }
 
@@ -111,6 +116,7 @@ describe('SCM 标题动作菜单', () => {
 			'stashGroup',
 			'tagsGroup',
 			'worktreesGroup',
+			'repositoriesGroup',
 			'showGitOutput',
 		]);
 	});
@@ -206,5 +212,36 @@ describe('SCM 标题动作菜单', () => {
 		const items = buildScmActionMenuItems(createInput({ showWorktrees: false }));
 		expect(keys(items)).not.toContain('worktreesGroup');
 		expect(keys(items)).toContain('showGitOutput');
+	});
+
+	it('存储库分组位于工作树分组之后且含关闭存储库两项', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers, referenceRootCount: 3 }));
+		const groupKeys = keys(items);
+		expect(groupKeys.indexOf('repositoriesGroup')).toBeGreaterThan(groupKeys.indexOf('worktreesGroup'));
+		expect(groupKeys.indexOf('repositoriesGroup')).toBeLessThan(groupKeys.indexOf('showGitOutput'));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(keys(repoItems)).toEqual(['closeRepository', 'closeOtherRepositories']);
+		expect(repoItems.every((item) => !item.disabled)).toBe(true);
+		// 文案走既有 i18n 键
+		expect(repoItems[0]?.label).toBe('关闭存储库');
+		expect(repoItems[1]?.label).toBe('关闭其他存储库');
+		// 回调绑定
+		repoItems[0]?.onClick?.();
+		repoItems[1]?.onClick?.();
+		expect(handlers.onCloseRepository).toHaveBeenCalledTimes(1);
+		expect(handlers.onCloseOtherRepositories).toHaveBeenCalledTimes(1);
+	});
+
+	it('无参考根时关闭存储库两项禁用', () => {
+		const items = buildScmActionMenuItems(createInput({ referenceRootCount: 0 }));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(repoItems.map((item) => item.disabled)).toEqual([true, true]);
+	});
+
+	it('仅一个参考根时仅关闭其他存储库禁用', () => {
+		const items = buildScmActionMenuItems(createInput({ referenceRootCount: 1 }));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(repoItems.map((item) => item.disabled)).toEqual([false, true]);
 	});
 });

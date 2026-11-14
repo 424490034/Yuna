@@ -206,11 +206,18 @@ export interface ScmRowMenuContext {
 	onUnstage?(): void;
 	/** 丢弃（缺省时不提供） */
 	onDiscard?(): void;
+	/** 添加到 .gitignore（仅未跟踪分区提供；承载选中 rels 集合） */
+	onAddToGitignore?(rels: readonly string[]): void;
+	/** 目标行所在分区选中集合（多选时非空；缺省按单行处理） */
+	selectedRels?: readonly string[];
 	/** 打开合并编辑器（缺省时不提供） */
 	onOpenMergeEditor?(): void;
 }
 
-/** 按源码管理视图顺序装配行右键菜单 */
+/**
+ * 按源码管理视图顺序装配行右键菜单。
+ * onAddToGitignore 走 rels 入参：单行时由 useScmRowMenu 填充目标行，多选时由视图模型传入分区选中集合。
+ */
 export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 	const { t, state } = ctx;
 	const items: ScmMenuItem[] = [
@@ -236,6 +243,17 @@ export function buildScmRowMenuItems(ctx: ScmRowMenuContext): ScmMenuItem[] {
 	if (changeItems.length > 0) {
 		changeItems[0]!.separatorBefore = true;
 		items.push(...changeItems);
+	}
+	// info 未跟踪分区专属：多选时携带全部分区选中集合，单行只传目标行自身
+	if (state === 'untracked' && ctx.onAddToGitignore) {
+		const multiSelected = ctx.selectedRels && ctx.selectedRels.length > 1;
+		const ignoreRels = multiSelected ? [...ctx.selectedRels!] : [];
+		items.push({
+			key: 'addToGitignore',
+			label: t('scm.action.addToGitignore'),
+			separatorBefore: true,
+			onClick: () => ctx.onAddToGitignore?.(ignoreRels),
+		});
 	}
 	if (ctx.onCompareWithWorkspace) {
 		items.push({

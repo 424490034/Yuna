@@ -18,6 +18,7 @@ import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmRefBranchList } from './scm/ScmRefBranchList';
 import { ScmStashList } from './scm/ScmStashList';
+import { useScmStashView } from './scm/hooks/useScmStashView';
 import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
 import { useScmCompareWithWorkspace } from './scm/compare/useScmCompareWithWorkspace';
 
@@ -96,6 +97,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	});
 	// 工作区比较弹窗（单文件只读差异，按该根通道取数）
 	const compare = useScmCompareWithWorkspace({ shell, rootKey: folder.rootKey, t });
+	// 储藏内容查看（只读差异弹窗，按该根通道取数）
+	const stashView = useScmStashView({ shell, rootKey: folder.rootKey, t });
 
 	/** 本地写操作执行：busy 门 + 失败提示 + 通知父层刷新该根状态 */
 	const runLocal = useCallback(
@@ -193,6 +196,9 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(folder.rootKey, rel),
 			onUnstage: (rel) => void actions.unstage(folder.rootKey, rel),
+			// info 未跟踪文件写入该根 .gitignore（沿用 runLocal 收口：busy 门 + toast + 根刷新广播）
+			onAddToGitignore: (rels) =>
+				void runLocal(() => shell!.invoke('git:addToGitignore', { rels: [...rels] }, folder.rootKey) as Promise<{ ok?: boolean }>),
 			onDiscard: (rel) => {
 				const untracked = sections.untrackedRels.some((item) => normalizeScmRel(item) === normalizeScmRel(rel));
 				// 未跟踪文件优先走回收站删除通道
@@ -207,7 +213,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				confirm.requestDiscard(rel, untracked);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, t]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, actions, folder.rootKey, sections, confirmDiscard, confirm, shell, requestDiscardUntracked, runLocal, t]
 	);
 	// 分组级回调（丢弃全部能力缺失，省略）
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -603,6 +609,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			{stash.open ? (
 				<ScmStashList
 					items={stash.items}
+					viewingIndex={stashView.loading ? stashView.target?.index ?? null : null}
+					onView={(index, message) => stashView.openStash({ index, message })}
 					onPop={(index) => void actions.stashPop(folder.rootKey, index)}
 					onDrop={(index, message) => actions.stashDrop(folder.rootKey, index, message)}
 				/>
@@ -640,6 +648,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			/>
 			<ScmStashMessageModal open={stashOpen} busy={busy || localBusy} onSubmit={submitStash} onCancel={cancelStash} />
 			<ScmDiffTextModal {...compare.modal} />
+			<ScmDiffTextModal {...stashView.modal} />
 		</div>
 	);
 });

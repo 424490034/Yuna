@@ -71,6 +71,12 @@ function pullPushItem(items: ScmMenuItem[], key: string): ScmMenuItem {
 	return (group?.children ?? []).find((item) => item.key === key) as ScmMenuItem;
 }
 
+/** 取存储库子菜单项 */
+function repositoriesItem(items: ScmMenuItem[], key: string): ScmMenuItem {
+	const group = items.find((item) => item.key === 'repositoriesGroup');
+	return (group?.children ?? []).find((item) => item.key === key) as ScmMenuItem;
+}
+
 describe('SCM 标题拉取推送选择器', () => {
 	it('从远端拉取加载远端分支并按拆分引用提交', async () => {
 		const { shell, invoke } = makeShell(['origin/feature/x'], []);
@@ -243,5 +249,109 @@ describe('SCM 标题拉取推送选择器', () => {
 			{ remote: 'origin', branch: 'master', forceWithLease: true },
 			'main',
 		));
+	});
+
+	it('关闭存储库确认后广播待关闭参考根', async () => {
+		const { shell } = makeShell([], []);
+		const onRefresh = jest.fn();
+		const onError = jest.fn();
+		const hook = renderHook(() =>
+			useScmTitleMenuActions({
+				shell,
+				t,
+				rootKey: 'main',
+				viewMenuItems: [],
+				allowNoVerifyCommit: true,
+				network: { onSync: jest.fn(), onPull: jest.fn(), onPush: jest.fn(), onFetch: jest.fn() },
+				onCommitCommand: jest.fn(),
+				onChangesCommand: jest.fn(),
+				onShowGitOutput: jest.fn(),
+				onPublishBranch: jest.fn(),
+				onOpenBranchList: jest.fn(),
+				onCreateBranch: jest.fn(),
+				onViewStashes: jest.fn(),
+				onRefresh,
+				onError,
+				referenceRoots: [
+					{ rootKey: 'ref1', name: 'lib-a' },
+					{ rootKey: 'ref2', name: 'lib-b' },
+				],
+			}),
+		);
+		// 监听关闭广播
+		const listener = jest.fn();
+		window.addEventListener('yuna:scm-close-repository', listener);
+
+		act(() => {
+			repositoriesItem(hook.result.current.menuItems, 'closeRepository').onClick?.();
+		});
+		// 选择器候选来自参考根清单
+		await waitFor(() => expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['ref1', 'ref2']));
+
+		await act(async () => {
+			hook.result.current.submitPicker('ref2');
+		});
+		// 确认文案携带目标名
+		await waitFor(() => expect(hook.result.current.confirm?.body).toContain('lib-b'));
+		await act(async () => {
+			await hook.result.current.confirm?.run();
+		});
+
+		expect(listener).toHaveBeenCalledTimes(1);
+		const detail = (listener.mock.calls[0]?.[0] as CustomEvent<{ rootKeys: string[] }>).detail;
+		expect(detail.rootKeys).toEqual(['ref2']);
+		window.removeEventListener('yuna:scm-close-repository', listener);
+	});
+
+	it('关闭其他存储库确认后广播其余参考根', async () => {
+		const { shell } = makeShell([], []);
+		const onRefresh = jest.fn();
+		const onError = jest.fn();
+		const hook = renderHook(() =>
+			useScmTitleMenuActions({
+				shell,
+				t,
+				rootKey: 'main',
+				viewMenuItems: [],
+				allowNoVerifyCommit: true,
+				network: { onSync: jest.fn(), onPull: jest.fn(), onPush: jest.fn(), onFetch: jest.fn() },
+				onCommitCommand: jest.fn(),
+				onChangesCommand: jest.fn(),
+				onShowGitOutput: jest.fn(),
+				onPublishBranch: jest.fn(),
+				onOpenBranchList: jest.fn(),
+				onCreateBranch: jest.fn(),
+				onViewStashes: jest.fn(),
+				onRefresh,
+				onError,
+				referenceRoots: [
+					{ rootKey: 'ref1', name: 'lib-a' },
+					{ rootKey: 'ref2', name: 'lib-b' },
+					{ rootKey: 'ref3', name: 'lib-c' },
+				],
+			}),
+		);
+		// 监听关闭广播
+		const listener = jest.fn();
+		window.addEventListener('yuna:scm-close-repository', listener);
+
+		act(() => {
+			repositoriesItem(hook.result.current.menuItems, 'closeOtherRepositories').onClick?.();
+		});
+		await waitFor(() => expect(hook.result.current.picker?.options.map((option) => option.value)).toEqual(['ref1', 'ref2', 'ref3']));
+
+		await act(async () => {
+			hook.result.current.submitPicker('ref1');
+		});
+		// 确认文案携带保留名与待关闭数量
+		await waitFor(() => expect(hook.result.current.confirm?.body).toContain('lib-a'));
+		await act(async () => {
+			await hook.result.current.confirm?.run();
+		});
+
+		expect(listener).toHaveBeenCalledTimes(1);
+		const detail = (listener.mock.calls[0]?.[0] as CustomEvent<{ rootKeys: string[] }>).detail;
+		expect(detail.rootKeys).toEqual(['ref2', 'ref3']);
+		window.removeEventListener('yuna:scm-close-repository', listener);
 	});
 });

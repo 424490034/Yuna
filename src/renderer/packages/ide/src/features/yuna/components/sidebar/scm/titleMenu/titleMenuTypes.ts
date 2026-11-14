@@ -44,7 +44,11 @@ export type ScmTitlePickerKind =
 	// 强制推送第一步：选择远端（第二步走 pushToBranchForce）
 	| 'pushToForce'
 	// 强制推送第二步：选择分支后按 --force-with-lease 推送
-	| 'pushToBranchForce';
+	| 'pushToBranchForce'
+	// 关闭存储库：候选为工作区参考根（主根不可关闭）
+	| 'closeRepository'
+	// 关闭其他存储库：候选为工作区参考根，选定一个保留并关闭其余
+	| 'closeOtherRepositories';
 
 /** 选择器弹窗状态 */
 export interface ScmTitlePickerState {
@@ -146,4 +150,12 @@ export interface ScmWorktreeListRaw {
 	error?: string;
 	/** 工作树列表 */
 	worktrees?: Array<{ path?: string; branch?: string; head?: string }>;
+}
+
+/** 参考根候选项（关闭存储库选择器数据源） */
+export interface ScmTitleReferenceRootOption {
+	/** 参考根键 */
+	rootKey: string;
+	/** 展示名 */
+	name: string;
 }

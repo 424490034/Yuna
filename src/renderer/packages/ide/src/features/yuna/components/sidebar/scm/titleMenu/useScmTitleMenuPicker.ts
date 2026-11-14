@@ -5,8 +5,22 @@
 import { useCallback, useRef, useState } from 'react';
 import type { TFunction } from '../../../../i18n';
 import { getScmTitlePickerTitle, loadScmTitlePickerOptions, type ScmTitleShell } from './titleMenuData';
-import type { ScmActionResult, ScmTitlePickerKind, ScmTitlePickerState } from './titleMenuTypes';
+import type {
+	ScmActionResult,
+	ScmTitlePickerKind,
+	ScmTitlePickerState,
+	ScmTitleReferenceRootOption,
+} from './titleMenuTypes';
 import { decodeRemoteTagTarget, splitRemoteRef } from './titleMenuUtils';
+
+/** 关闭存储库广播事件名（AppMainWorkspace 消费后逐个关闭参考根） */
+export const SCM_CLOSE_REPOSITORY_EVENT = 'yuna:scm-close-repository';
+
+/** 关闭存储库广播 detail 结构 */
+export interface ScmCloseRepositoryDetail {
+	/** 待关闭的参考根键列表 */
+	rootKeys: string[];
+}
 
 /** 选择器 hook 入参 */
 export interface UseScmTitleMenuPickerParams {
@@ -24,6 +38,8 @@ export interface UseScmTitleMenuPickerParams {
 	requestConfirm(title: string, body: string, task: () => Promise<boolean>): void;
 	/** 进入分支重命名 */
 	startRename(name: string): void;
+	/** 参考根清单（关闭存储库类选择器数据源） */
+	referenceRoots?: ScmTitleReferenceRootOption[];
 }
 
 /** 选择器 hook 返回值 */
@@ -46,7 +62,7 @@ export interface ScmTitleMenuPickerResult {
 
 /** 选择器 hook */
 export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmTitleMenuPickerResult {
-	const { shell, t, rootKey, run, onError, requestConfirm, startRename } = params;
+	const { shell, t, rootKey, run, onError, requestConfirm, startRename, referenceRoots } = params;
 	// 选择器状态
 	const [picker, setPicker] = useState<ScmTitlePickerState | null>(null);
 	// 候选加载中
@@ -59,6 +75,14 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 	const syncAfterPullRef = useRef(false);
 	// 强制推送挂起的远端名（pushToForce 第一步选定后暂存）
 	const pendingForceRemoteRef = useRef('');
+
+	/** 广播关闭参考根请求（AppMainWorkspace 消费后逐个调用 removeReferenceFolder） */
+	const dispatchCloseRepositories = useCallback((rootKeys: string[]) => {
+		if (typeof window === 'undefined' || rootKeys.length === 0) {
+			return;
+		}
+		window.dispatchEvent(new CustomEvent<ScmCloseRepositoryDetail>(SCM_CLOSE_REPOSITORY_EVENT, { detail: { rootKeys } }));
+	}, []);
 
 	/** 打开选择器并按种类加载候选 */
 	const openPicker = useCallback(
@@ -73,7 +97,7 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 			setPickerLoading(true);
 			void (async () => {
 				try {
-					const options = await loadScmTitlePickerOptions({ shell, rootKey, kind });
+					const options = await loadScmTitlePickerOptions({ shell, rootKey, kind, referenceRoots });
 					if (pickerSeqRef.current === seq) {
 						setPicker({ kind, title, options });
 					}
@@ -88,7 +112,7 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 				}
 			})();
 		},
-		[shell, rootKey, t],
+		[shell, rootKey, t, referenceRoots],
 	);
 
 	/** 关闭选择器并作废未完成的候选加载（同时清空挂起远端与变基接续标志） */
@@ -302,11 +326,48 @@ export function useScmTitleMenuPicker(params: UseScmTitleMenuPickerParams): ScmT
 					);
 					return;
 				}
+				// 关闭存储库：确认后广播关闭所选参考根
+				case 'closeRepository': {
+					const target = referenceRoots?.find((root) => root.rootKey === value);
+					// 根键不在参考根清单（异常路径或已关闭）时静默忽略
+					if (!target) {
+						return;
+					}
+					requestConfirm(
+						t('scm.action.closeRepository'),
+						t('scm.closeRepositoryConfirmBody', { name: target.name }),
+						() => {
+							dispatchCloseRepositories([value]);
+							return Promise.resolve(true);
+						},
+					);
+					return;
+				}
+				// 关闭其他存储库：选定保留根，确认后广播关闭其余全部
+				case 'closeOtherRepositories': {
+					const roots = referenceRoots ?? [];
+					// 仅一个参考根（或清单异常为空）时没有"其余"可关，静默忽略
+					const others = roots.filter((root) => root.rootKey !== value);
+					if (roots.length === 0 || others.length === 0) {
+						return;
+					}
+					// 保留根展示名（异常路径下回退根键）
+					const keepName = roots.find((root) => root.rootKey === value)?.name ?? value;
+					requestConfirm(
+						t('scm.action.closeOtherRepositories'),
+						t('scm.closeOtherConfirmBody', { name: keepName, count: others.length }),
+						() => {
+							dispatchCloseRepositories(others.map((root) => root.rootKey));
+							return Promise.resolve(true);
+						},
+					);
+					return;
+				}
 				default:
 				return;
 			}
 		},
-		[picker, shell, rootKey, run, requestConfirm, startRename, onError, t, openPicker],
+		[picker, shell, rootKey, run, requestConfirm, startRename, onError, t, openPicker, dispatchCloseRepositories, referenceRoots],
 	);
 
 	/** 打开拉取（变基）选择器，并可标记成功后接续推送（同步（变基）） */

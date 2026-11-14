@@ -43,6 +43,16 @@ function openMenu(state: ScmResourceState, handlers: ScmRowMenuHandlers) {
 	return { ...view, items: view.result.current.rowMenuItems };
 }
 
+/** 打开菜单并携带分区选中集合快照 */
+function openMenuWithSelection(state: ScmResourceState, handlers: ScmRowMenuHandlers, selection: string[]) {
+	const view = renderHook(() =>
+		useScmRowMenu(t, handlers, { resolveSelection: () => selection })
+	);
+	const resource: ScmResource = { rel: 'src/a.ts', xy: '??', label: 'U', state };
+	act(() => view.result.current.openRowMenu(resource, makeEvent()));
+	return { ...view, items: view.result.current.rowMenuItems };
+}
+
 describe('useScmRowMenu 行菜单', () => {
 	it('工作区变更按 VS Code 顺序展示菜单项', () => {
 		const handlers = buildHandlers();
@@ -142,5 +152,51 @@ describe('useScmRowMenu 行菜单', () => {
 
 		expect(handlers.onOpenFileHead).toHaveBeenCalledWith('src/a.ts');
 		expect(handlers.onCompareWithWorkspace).toHaveBeenCalledWith('src/a.ts');
+	});
+
+	it('未跟踪分区提供添加到 .gitignore 项且位于丢弃之后', () => {
+		const handlers = buildHandlers({ onAddToGitignore: jest.fn() });
+		const { items } = openMenu('untracked', handlers);
+
+		expect(items.map((item) => item.key)).toEqual([
+			'openChange',
+			'openFile',
+			'stage',
+			'discard',
+			'addToGitignore',
+			'revealInOs',
+			'copyPath',
+		]);
+		expect(items.find((item) => item.key === 'addToGitignore')?.label).toBe('添加到 .gitignore');
+		expect(items.find((item) => item.key === 'addToGitignore')?.separatorBefore).toBe(true);
+	});
+
+	it('其他分区不渲染添加到 .gitignore 项', () => {
+		const handlers = buildHandlers({ onAddToGitignore: jest.fn() });
+		const { items } = openMenu('workingTree', handlers);
+
+		expect(items.find((item) => item.key === 'addToGitignore')).toBeUndefined();
+	});
+
+	it('添加到 .gitignore 单行转发目标行路径', () => {
+		const handlers = buildHandlers({ onAddToGitignore: jest.fn() });
+		const { items } = openMenu('untracked', handlers);
+
+		act(() => {
+			items.find((item) => item.key === 'addToGitignore')?.onClick?.();
+		});
+
+		expect(handlers.onAddToGitignore).toHaveBeenCalledWith(['src/a.ts']);
+	});
+
+	it('多选右键转发分区选中集合', () => {
+		const handlers = buildHandlers({ onAddToGitignore: jest.fn() });
+		const { items } = openMenuWithSelection('untracked', handlers, ['a.ts', 'b.ts', 'c.ts']);
+
+		act(() => {
+			items.find((item) => item.key === 'addToGitignore')?.onClick?.();
+		});
+
+		expect(handlers.onAddToGitignore).toHaveBeenCalledWith(['a.ts', 'b.ts', 'c.ts']);
 	});
 });

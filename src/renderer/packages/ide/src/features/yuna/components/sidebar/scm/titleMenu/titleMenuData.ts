@@ -43,6 +43,10 @@ const PICKER_TITLE_KEYS: Record<ScmTitlePickerKind, string> = {
 	pushToBranch: 'scm.action.pushToBranch',
 	// 强制推送第二步标题：选择待强制覆盖的分支
 	pushToBranchForce: 'scm.action.pushToBranch',
+	// 关闭存储库标题：选择待关闭的参考根
+	closeRepository: 'scm.action.closeRepository',
+	// 关闭其他存储库标题：选择保留的参考根
+	closeOtherRepositories: 'scm.action.closeOtherRepositories',
 };
 
 /** 读取本地分支（成功返回列表，失败返回空列表） */
@@ -106,8 +110,10 @@ export async function loadScmTitlePickerOptions(input: {
 	rootKey: string;
 	/** 选择器种类 */
 	kind: ScmTitlePickerKind;
+	/** 参考根清单（关闭存储库类选择器数据源；缺省为空） */
+	referenceRoots?: Array<{ rootKey: string; name: string }>;
 }): Promise<ScmTitlePickerOption[]> {
-	const { shell, rootKey, kind } = input;
+	const { shell, rootKey, kind, referenceRoots = [] } = input;
 	switch (kind) {
 		case 'merge':
 		case 'rebase':
@@ -154,6 +160,10 @@ export async function loadScmTitlePickerOptions(input: {
 		case 'pushToBranch':
 		case 'pushToBranchForce':
 			return localOptions(await readLocalBranches(shell, rootKey), false);
+		// 关闭存储库类：候选来自工作区参考根清单（同步数据，不走 git 通道）
+		case 'closeRepository':
+		case 'closeOtherRepositories':
+			return referenceRoots.map((root) => ({ value: root.rootKey, label: root.name }));
 		default:
 			return [];
 	}

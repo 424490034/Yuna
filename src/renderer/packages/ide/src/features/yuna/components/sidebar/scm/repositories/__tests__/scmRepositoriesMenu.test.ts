@@ -18,6 +18,8 @@ type RefOpsActions = Partial<ScmRepositoriesActions> & {
 	onMergeBranch?(rootKey: string, ref: string): void;
 	/** 当前分支变基到指定引用 */
 	onRebaseBranch?(rootKey: string, ref: string): void;
+	/** 查看储藏差异内容 */
+	onStashView?(rootKey: string, index: number, message: string): void;
 };
 /** 构造动作桩 */
 function makeActions(overrides: RefOpsActions = {}) {
@@ -247,5 +249,48 @@ describe('scmRepositoriesMenu 远端分支', () => {
 		);
 
 		expect(items.map((item) => item.key)).toEqual(['checkout', 'createBranchFrom', 'compare']);
+	});
+});
+
+describe('scmRepositoriesMenu 储藏', () => {
+	/** 构造储藏条目上下文 */
+	function makeStashContext(actions: ScmRepositoriesActions): ScmArtifactMenuContext {
+		return makeContext('stashes', actions, { ref: 'stash@{2}', label: 'stash@{2}', message: 'WIP on main' });
+	}
+
+	it('接线查看动作时按查看、应用、弹出、删除排序', () => {
+		const actions = makeActions({ onStashView: jest.fn() });
+		const items = buildScmArtifactMenuItems(makeStashContext(actions));
+
+		expect(items.map((item) => item.key)).toEqual(['stashView', 'apply', 'pop', 'drop']);
+		expect(items.find((item) => item.key === 'stashView')?.label).toBe(t('scm.stashView'));
+		expect(items.find((item) => item.key === 'drop')?.danger).toBe(true);
+	});
+
+	it('查看动作回传根标识、储藏序号与消息', () => {
+		const onStashView = jest.fn();
+		const actions = makeActions({ onStashView });
+		const items = buildScmArtifactMenuItems(makeStashContext(actions));
+
+		items.find((item) => item.key === 'stashView')?.onClick?.();
+		expect(onStashView).toHaveBeenCalledWith('main', 2, 'WIP on main');
+	});
+
+	it('缺少查看动作时不渲染查看项且顺序不变', () => {
+		const actions = makeActions();
+		const items = buildScmArtifactMenuItems(makeStashContext(actions));
+
+		expect(items.map((item) => item.key)).toEqual(['apply', 'pop', 'drop']);
+	});
+
+	it('储藏消息缺失时回退为条目文案', () => {
+		const onStashView = jest.fn();
+		const actions = makeActions({ onStashView });
+		const items = buildScmArtifactMenuItems(
+			makeContext('stashes', actions, { ref: 'stash@{1}', label: 'stash@{1}' }),
+		);
+
+		items.find((item) => item.key === 'stashView')?.onClick?.();
+		expect(onStashView).toHaveBeenCalledWith('main', 1, 'stash@{1}');
 	});
 });

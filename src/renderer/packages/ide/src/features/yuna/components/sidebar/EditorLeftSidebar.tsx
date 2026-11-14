@@ -648,6 +648,11 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		},
 		[refreshRepoStatus],
 	);
+	// 关闭存储库类选择器候选（参考根清单；主根不可关闭，不进候选）
+	const referenceRootOptions = useMemo(
+		() => referenceFolders.map((folder) => ({ rootKey: folder.rootKey, name: folder.name })),
+		[referenceFolders],
+	);
 	// 标题动作菜单（头部网络动作与分组子菜单；弹窗由 ScmTitleMenuDialogs 承载）
 	const scmTitleActions = useScmTitleMenuActions({
 		shell,
@@ -665,6 +670,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		onViewStashes: requestViewStashes,
 		onRefresh: refreshAfterTitleAction,
 		onError: onGitActionError,
+		referenceRoots: referenceRootOptions,
 	});
 	// More Actions 菜单项
 	const moreMenuItems = scmTitleActions.menuItems;
