@@ -1,0 +1,39 @@
+/**
+ * 源代码管理设置区布局：卡片纵向排列与数字输入框尺寸。
+ * 颜色、边框与圆角统一取 --void-* 主题令牌，明暗主题共用。
+ */
+
+.ref-scm-settings-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-scm-settings-cards > .ref-settings-agent-card {
+  margin: 0;
+}
+
+.ref-scm-settings-number.ant-input-number {
+  width: 96px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+}
+
+.ref-scm-settings-number .ant-input-number-input {
+  background: transparent;
+  color: var(--void-fg-0);
+  font-family: inherit;
+}
+
+.ref-scm-settings-number.ant-input-number:hover,
+.ref-scm-settings-number.ant-input-number-focused {
+  border-color: var(--void-border);
+}
+
+.ref-scm-settings-reset {
+  margin-top: 12px;
+  align-self: flex-start;
+}

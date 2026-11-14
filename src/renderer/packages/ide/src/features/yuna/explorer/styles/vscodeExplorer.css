@@ -384,3 +384,29 @@
 .yuna-explorer-filter-input:focus {
 	border-color: var(--void-ring, #007fd4);
 }
+
+/* ===== 12. 编辑态淡化（inline 编辑进行中：其他行与 twistie 弱化，编辑行高亮） ===== */
+.yuna-explorer.yuna-explorer-editing .monaco-list-row,
+.yuna-explorer.yuna-explorer-editing .monaco-tl-twistie {
+	opacity: 0.3;
+}
+
+.yuna-explorer.yuna-explorer-editing .yuna-row-edited,
+.yuna-explorer.yuna-explorer-editing .yuna-row-edited .monaco-tl-twistie {
+	opacity: 1;
+}
+
+.yuna-explorer .yuna-row-edited {
+	background-color: var(--vscode-list-activeSelectionBackground);
+}
+
+/* ===== 13. 删除确认弹窗（回收站恢复说明 / 不再询问复选框） ===== */
+.yuna-explorer-delete-detail {
+	margin: 0 0 8px;
+	color: var(--void-fg-3);
+	font-size: 12px;
+}
+
+.yuna-explorer-delete-check {
+	margin-top: 4px;
+}

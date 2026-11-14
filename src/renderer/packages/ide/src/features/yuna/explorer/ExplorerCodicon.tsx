@@ -41,6 +41,10 @@ export const CodiconCode = {
 	chevronRight: 0xeab6,
 	/** collapse-all */
 	collapseAll: 0xeac5,
+	/** close-all（关闭全部） */
+	closeAll: 0xeac1,
+	/** save-all（保存全部） */
+	saveAll: 0xeb49,
 	/** refresh */
 	refresh: 0xeb37,
 	/** sort-precedence（排序切换） */

@@ -8,6 +8,8 @@
  * - Git 错误虚拟文档（只读，不落盘）：`tab:git-error:<时间戳>`
  */
 
+import { baseNameOf, normalizeRel } from '../explorer/pathUtils';
+
 /** 主项目固定 rootKey（与主进程 workspaceFolders 语义一致） */
 export const MAIN_ROOT_KEY = 'main';
 
@@ -48,11 +50,6 @@ const EXTERNAL_FILE_ID_PREFIX = 'tab:ext:';
 
 /** Git 错误虚拟文档 tab id 前缀 */
 const GIT_ERROR_FILE_ID_PREFIX = `tab:${GIT_ERROR_ROOT_KEY}:`;
-
-/** 统一相对路径为正斜杠 */
-function normalizeRel(rel: string): string {
-  return rel.replace(/\\/g, '/');
-}
 
 /**
  * 生成文件 tab 标识：主项目 `tab:<rel>`；参考项目 `tab:ref:<rootKey>:<rel>`。
@@ -151,7 +148,7 @@ export function displayNameFor(folders: YunaFolder[], rootKey: string, rel: stri
   }
   // info 外部文件标签只展示文件名：绝对路径过长，目录信息由 tab tooltip 承载
   if (rootKey === EXTERNAL_ROOT_KEY) {
-    return normRel.split('/').filter(Boolean).pop() ?? normRel;
+    return baseNameOf(normRel);
   }
   // info Git 错误虚拟文档无消歧前缀：一次失败只对应一个文档
   if (rootKey === GIT_ERROR_ROOT_KEY) {

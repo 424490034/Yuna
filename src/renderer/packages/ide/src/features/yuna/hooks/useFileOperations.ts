@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { Modal } from 'antd';
+import { Modal, message } from 'antd';
 import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
 import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
 import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
@@ -33,6 +33,7 @@ import {
 import { loadTerminalSettings } from '../components/editor/terminalShared/terminalSettings';
 import { normalizePendingReveal } from '../utils/pendingReveal';
 import { isMediaPreviewActive, isMediaPreviewPath } from '../utils/mediaPreview';
+import { saveFileCore } from '../explorer/utils/saveFileCore';
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -116,6 +117,8 @@ export type UseFileOperationsParams = {
 	) => void;
 	/** tab 终关资源释放：清内容缓存与保存基线、延迟销毁共享模型（全部组关闭后调用） */
 	onTabClosed?: (tabId: string) => void;
+	/** 只读 glob 配置（files.readonlyInclude / files.readonlyExclude；随保存请求下发主进程门禁） */
+	readonlyGlobs?: { include: string[]; exclude: string[] };
 	/** 预览态开关（workbench.editor.enablePreview，默认 true；缺省视为关闭以保旧语义） */
 	enablePreview?: boolean;
 	/** 组叶视觉顺序（锁定组打开回落按此序取第一个未锁定组；缺省用组数组序） */
@@ -163,6 +166,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		onTabSaved,
 		writeGroupModel,
 		onTabClosed,
+		readonlyGlobs,
 		enablePreview = false,
 		openGroupLeafOrder,
 	} = p;
@@ -574,24 +578,27 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					return;
 				}
 			}
-			const r = (await shell.invoke('fs:writeFile', filePath.trim(), contentToWrite, '', {
+			/** 共享写盘核心结果（写盘 + 保存版本登记 + 磁盘基线更新） */
+			const saveResult = await saveFileCore({
+				shell,
+				filePath: filePath.trim(),
+				content: contentToWrite,
 				rootKey: activeRootKey,
-			})) as {
-				ok?: boolean;
-				error?: string;
-			};
+				readonlyGlobs,
+				baselineKey: activeTabId ?? undefined,
+				onSaved: activeTabId ? () => onTabSaved?.(activeTabId) : undefined,
+				onWriteError: (error) =>
+					voidShellDebugLog('editor-save-write-failed', { filePath: filePath.trim(), error }),
+			});
 			// info 写盘失败保持 dirty 状态，不弹保存成功提示，避免假成功误导
-			if (r?.ok === false) {
-				// eslint-disable-next-line no-console
-				console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
+			if (!saveResult.ok) {
+				// 只读目标命中主进程 glob 门禁：给出可见提示（其余失败维持静默调试日志）
+				if (saveResult.error === 'path-readonly') {
+					message.error(t('explorer.errTargetReadonly'));
+				}
 				return;
 			}
-			// info 写盘成功：登记保存版本号（脏标记回存基线），并清 dirty 与 draft
-			if (activeTabId) {
-				onTabSaved?.(activeTabId);
-				// info 保存后的磁盘内容成为新的对账基线
-				setEditorDiskBaseline(activeTabId, contentToWrite);
-			}
+			// info 写盘成功：清 dirty 与 draft（保存版本登记与基线由共享核心完成）
 			setOpenTabs((prev) =>
 				prev.map((tab) => (tab.id === activeTabId ? { ...tab, dirty: false, draft: undefined } : tab))
 			);
@@ -632,6 +639,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setEditorInlineDiffState,
 		confirmStaleOverwrite,
 		folders,
+		readonlyGlobs,
+		t,
 	]);
 
 	const openFileInTab = useCallback(
@@ -1058,19 +1067,26 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		try {
 			// info 内容真相源：分组布局读共享模型缓冲，无模型回退 legacy draft
 			const contentToSave = resolveGroupModel?.(tabId)?.getValue() ?? tab.draft ?? '';
-			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave, '', {
+			/** 共享写盘核心结果（写盘 + 保存版本登记 + 磁盘基线更新） */
+			const saveResult = await saveFileCore({
+				shell,
+				filePath: targetPath,
+				content: contentToSave,
 				rootKey: tab.rootKey,
-			})) as {
-				ok?: boolean;
-				error?: string;
-			};
-			if (r?.ok === false) {
-				// eslint-disable-next-line no-console
-				console.error('[ide] 保存并关闭写盘失败:', r.error ?? 'unknown');
+				readonlyGlobs,
+				baselineKey: tabId,
+				onSaved: () => onTabSaved?.(tabId),
+				onWriteError: (error) =>
+					voidShellDebugLog('editor-save-and-close-write-failed', { filePath: targetPath, error }),
+			});
+			if (!saveResult.ok) {
+				// 只读目标命中主进程 glob 门禁：给出可见提示（其余失败维持静默调试日志）
+				if (saveResult.error === 'path-readonly') {
+					message.error(t('explorer.errTargetReadonly'));
+				}
 				return;
 			}
-			// info 落盘成功后登记保存版本号，并清 dirty 与 draft，与 onSaveFile 语义一致
-			onTabSaved?.(tabId);
+			// info 落盘成功后清 dirty 与 draft（保存版本登记与基线由共享核心完成）
 			setOpenTabs((prev) =>
 				prev.map((t2) => (t2.id === tabId ? { ...t2, dirty: false, draft: undefined } : t2))
 			);
@@ -1101,6 +1117,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		refreshGit,
 		resolveGroupModel,
 		onTabSaved,
+		readonlyGlobs,
+		t,
 	]);
 
 	const onSelectTab = useCallback(

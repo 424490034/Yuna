@@ -5,13 +5,18 @@ import type { EditorTab } from '../components/editor/EditorTabBar';
 import { readStoredWorkspaceLauncher } from '../components/shell/workspaceLaunchers';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { EditorInlineDiffState } from './useEditorTabs';
+import { createExplorerCompareAction } from './explorerCompareAction';
 import { createExplorerMutations } from './useExplorerMutations';
 import type { TFunction } from '../i18n';
 import type { TurnTokenUsage } from '../types/ipcTypes';
 import type { ParsedPlan } from '../utils/planParser';
 import type { WorkspaceExplorerActions } from '../explorer/types';
+import { applyCopyPathSeparator, type CopyPathSeparatorMode } from '../explorer/copyPathSeparator';
+import type { ExplorerReadonlyGlobs } from '../explorer/explorerReadonly';
+import type { ExplorerActionsWithDeleteDetails } from '../explorer/deleteDetails';
 import type { AgentConversationFileOpenOptions } from './useFileOperations';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
+import type { IncrementalNamingMode } from '../../../../../../../shared/ide/incrementalNaming';
 
 /** 动作集工厂依赖（主树与参考树共用；setter 引用稳定） */
 export type WorkspaceExplorerActionDeps = {
@@ -66,6 +71,21 @@ export type WorkspaceExplorerActionDeps = {
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
 
 	refreshGit: () => void | Promise<unknown>;
+
+	/** 重名增量命名策略（explorer.incrementalNaming：simple/smart/disabled；缺省 simple） */
+	incrementalNaming?: IncrementalNamingMode;
+
+	/** 复制绝对路径分隔符（explorer.copyPathSeparator；缺省 auto） */
+	copyPathSeparator?: CopyPathSeparatorMode;
+
+	/** 复制相对路径分隔符（explorer.copyRelativePathSeparator；缺省 auto） */
+	copyRelativePathSeparator?: CopyPathSeparatorMode;
+
+	/** 只读命中 glob（files.readonlyInclude；空/缺省不启用只读门禁） */
+	readonlyInclude?: readonly string[];
+
+	/** 只读豁免 glob（files.readonlyExclude） */
+	readonlyExclude?: readonly string[];
 };
 
 /**
@@ -81,6 +101,11 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		return null;
 	}
 	const effectiveRootKey = rootKey && rootKey !== MAIN_ROOT_KEY ? rootKey : MAIN_ROOT_KEY;
+	/** 只读 glob 门禁配置（include 为空表示不启用） */
+	const readonlyGlobs: ExplorerReadonlyGlobs | undefined =
+		deps.readonlyInclude && deps.readonlyInclude.length > 0
+			? { include: deps.readonlyInclude, exclude: deps.readonlyExclude ?? [] }
+			: undefined;
 	const mutations = createExplorerMutations({
 		shell,
 		t,
@@ -97,6 +122,8 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		setEditorValue: deps.setEditorValue,
 		setEditorInlineDiffByPath: deps.setEditorInlineDiffByPath,
 		refreshGit: deps.refreshGit,
+		incrementalNaming: deps.incrementalNaming,
+		...(readonlyGlobs ? { readonlyGlobs } : {}),
 	});
 	/** 相对路径 → 本根绝对路径（复制路径/外部编辑器用） */
 	const joinAbs = (rel: string) => mutations.joinAbs(rel);
@@ -110,7 +137,8 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			}
 		});
 	};
-	return {
+	/** 基础动作集（公开签名） */
+	const actions: WorkspaceExplorerActions = {
 		openToSide: (rel) => void deps.openFileInTab(rel, undefined, undefined, { background: true }),
 		openInBrowser: async (rel) => {
 			const r = (await shell.invoke('shell:openInBrowser', rel)) as { ok?: boolean; error?: string };
@@ -149,13 +177,17 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			}
 		},
 		copyAbsolutePath: async (rel) => {
-			const r = (await shell.invoke('clipboard:writeText', joinAbs(rel))) as { ok?: boolean; error?: string };
+			// info 分隔符按设置换算（auto 跟随平台；强制值原样替换）
+			const absPath = applyCopyPathSeparator(joinAbs(rel), deps.copyPathSeparator ?? 'auto');
+			const r = (await shell.invoke('clipboard:writeText', absPath)) as { ok?: boolean; error?: string };
 			if (!r?.ok) {
 				flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
 			}
 		},
 		copyRelativePath: async (rel) => {
-			const r = (await shell.invoke('clipboard:writeText', normPath(rel))) as {
+			// info 相对路径先归一再按设置换算分隔符（auto 在 Windows 下输出反斜杠）
+			const relativePath = applyCopyPathSeparator(normPath(rel), deps.copyRelativePathSeparator ?? 'auto');
+			const r = (await shell.invoke('clipboard:writeText', relativePath)) as {
 				ok?: boolean;
 				error?: string;
 			};
@@ -163,6 +195,12 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 				flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
 			}
 		},
+		// 比较两文件（A=暂存基线左侧 original，B=当前文件右侧 modified）：走内联 DiffEditor 只读对比通道
+		compareFiles: createExplorerCompareAction({
+			shell,
+			setEditorInlineDiffByPath: deps.setEditorInlineDiffByPath,
+			openFileInTab: deps.openFileInTab,
+		}),
 		createEntry: mutations.createEntry,
 		importEntries: mutations.importEntries,
 		moveEntries: mutations.moveEntries,
@@ -218,6 +256,13 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			focusComposer();
 		},
 	};
+	// info 追加逐项删除结果能力（公开签名保持布尔兼容，删除流程按可选字段探测）
+	const withDeleteDetails: ExplorerActionsWithDeleteDetails = {
+		...actions,
+		trashEntriesDetailed: mutations.trashEntriesDetailed,
+		deletePermanentDetailed: mutations.deletePermanentDetailed,
+	};
+	return withDeleteDetails;
 }
 
 /** useWorkspaceExplorerActions 参数（与工厂依赖一致；workspace/shell 允许 null 供渐进挂载） */
@@ -277,6 +322,11 @@ export function useWorkspaceExplorerActions(
 			deps.setInlineResendSegments,
 			deps.setResendFromUserIndex,
 			deps.refreshGit,
+			deps.incrementalNaming,
+			deps.copyPathSeparator,
+			deps.copyRelativePathSeparator,
+			deps.readonlyInclude,
+			deps.readonlyExclude,
 		]
 	);
 }

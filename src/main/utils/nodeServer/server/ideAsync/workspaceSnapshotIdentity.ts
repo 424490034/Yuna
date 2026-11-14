@@ -1,0 +1,184 @@
+/**
+ * workspaceSnapshotIdentity — 工作区身份键解析、参考项目记忆读取与 folder 物化。
+ *
+ * 身份即目录：绑定子项目升级 untitled，保存转 file，重开目录回 folder；
+ * 参考记忆按键隔离，folder 态以仓库内清单文件为权威（跨实例一致），存量裸键兼容回退。
+ */
+
+import path from 'node:path';
+import { buildFolder, type YunaFolder } from '../../types/ide/workspaceFolders';
+import { resolveWorkspaceRefs } from './workspaceRefsFile';
+import {
+  folderIdentityOf,
+  IDENTITY_FILE,
+  IDENTITY_FOLDER,
+  IDENTITY_UNTITLED,
+  readWorkspaceSnapshotV2,
+  workspaceFileIdentityOf,
+  type IdeWorkspaceSnapshotV2,
+} from './workspaceSnapshotStore';
+
+/**
+ * 读取当前工作区身份键（显式 identity 优先；缺省按 untitled/root 推导）：
+ * 身份即目录——绑定子项目升级 untitled，保存转 file，重开目录回 folder。
+ */
+export function readIdeWorkspaceIdentity(): string | null {
+  const snapshot = readWorkspaceSnapshotV2();
+  if (!snapshot.root) {
+    return null;
+  }
+  return snapshot.identity ?? folderIdentityOf(snapshot.root);
+}
+
+/**
+ * 存量 refsByProject 键迁移：旧 normRootKey 裸键 → folder: 前缀键（幂等；带前缀的键原样保留）。
+ * 在读取侧按需调用；不主动写回（写入时由各动作随快照一并落盘）。
+ */
+export function migrateLegacyRefsKeys(snapshot: IdeWorkspaceSnapshotV2): IdeWorkspaceSnapshotV2 {
+  const out: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(snapshot.refsByProject)) {
+    if (
+      key.startsWith(IDENTITY_FOLDER) ||
+      key.startsWith(IDENTITY_UNTITLED) ||
+      key.startsWith(IDENTITY_FILE)
+    ) {
+      out[key] = value;
+    } else {
+      out[`${IDENTITY_FOLDER}${key}`] = value;
+    }
+  }
+  return { ...snapshot, refsByProject: out };
+}
+
+/** 读取当前身份键下的参考项目记忆（自动兼容存量裸键） */
+export function readRefsForIdentity(snapshot: IdeWorkspaceSnapshotV2, identity: string): string[] {
+  if (snapshot.refsByProject[identity]) {
+    return snapshot.refsByProject[identity];
+  }
+  // info 存量兼容：folder 身份回退查裸键（旧 normRootKey 键）
+  if (identity.startsWith(IDENTITY_FOLDER)) {
+    return snapshot.refsByProject[identity.slice(IDENTITY_FOLDER.length)] ?? [];
+  }
+  return [];
+}
+
+/**
+ * 从 folder 身份键提取主项目根目录（非 folder 身份返回 null）。
+ * 参考项目清单文件锚定目录身份：仓库内文件随工作区走，untitled/file 态另有载体文件回写机制。
+ */
+export function mainRootOfIdentity(identity: string): string | null {
+  if (!identity.startsWith(IDENTITY_FOLDER)) {
+    return null;
+  }
+  const raw = identity.slice(IDENTITY_FOLDER.length);
+  return raw ? raw : null;
+}
+
+/**
+ * 读取当前身份键下的参考项目记忆（清单文件优先）：
+ * folder 目录身份时仓库内 .yuna/references.json 为权威（跨实例一致），
+ * 文件缺失回退 store 记忆（存量兼容）；untitled/file 身份另有载体文件，恒走 store。
+ */
+export function readRefsForIdentityWithFile(
+  snapshot: IdeWorkspaceSnapshotV2,
+  identity: string,
+): string[] {
+  const storeRefs = readRefsForIdentity(snapshot, identity);
+  const mainRoot = mainRootOfIdentity(identity);
+  if (!mainRoot) {
+    return storeRefs;
+  }
+  return resolveWorkspaceRefs(mainRoot, storeRefs);
+}
+
+/** 判断字符串是否为工作区身份键（三形态前缀之一） */
+export function isWorkspaceIdentityKey(value: string): boolean {
+  return (
+    value.startsWith(IDENTITY_FOLDER) ||
+    value.startsWith(IDENTITY_UNTITLED) ||
+    value.startsWith(IDENTITY_FILE)
+  );
+}
+
+/**
+ * 绑定值 → 身份键（threads[].workspaceRoot 既可能是身份键，也可能是存量裸路径）：
+ * 身份键原样返回；裸路径归一为 folder: 键（与 addReference / 线程创建写入同源）；
+ * 空值/非字符串/纯空白返回 null。
+ */
+export function normalizeIdentityKey(bound: string | null | undefined): string | null {
+  if (typeof bound !== 'string') {
+    return null;
+  }
+  const value = bound.trim();
+  if (!value) {
+    return null;
+  }
+  return isWorkspaceIdentityKey(value) ? value : folderIdentityOf(value);
+}
+
+/**
+ * 工作区身份解析优先级：线程绑定 → 调用窗口 → 全局快照。
+ * 参考项目根与工具只读白名单必须与调用方（线程归属）同源：
+ * editor 独立窗口下窗口身份 ≠ 全局身份，用全局身份取 refs 会得到空清单，
+ * 模型因此读不到用户已添加的参考项目（表现为「模型说无法读取参考项目文件」）。
+ */
+export function resolveWorkspaceIdentityPreference(opts: {
+  /** 线程绑定值（快照 threads[].workspaceRoot；身份键或存量裸路径） */
+  bound?: string | null;
+  /** 调用窗口身份键（readIdeIdentityForWindow 产物） */
+  windowIdentity?: string | null;
+  /** 全局快照身份键（readIdeWorkspaceIdentity 产物） */
+  globalIdentity?: string | null;
+}): string | null {
+  return (
+    normalizeIdentityKey(opts.bound) ??
+    normalizeIdentityKey(opts.windowIdentity) ??
+    normalizeIdentityKey(opts.globalIdentity)
+  );
+}
+
+/**
+ * 物化当前快照的 folder 列表：主项目在前（rootKey='main'），其后为当前主项目记忆中的参考项目。
+ * 纯数据组装，不做磁盘存在性校验（校验由 RPC 动作层负责）。
+ */
+export function buildCurrentFolders(snapshot: IdeWorkspaceSnapshotV2): YunaFolder[] {
+  if (!snapshot.root) {
+    return [];
+  }
+  const main = buildFolder('main', snapshot.root);
+  // info 参考记忆按当前身份键取（untitled/file 态与 folder 态天然隔离）；folder 态清单文件优先，存量裸键兼容回退
+  const identity = readIdeWorkspaceIdentityOf(snapshot);
+  const refPaths = readRefsForIdentityWithFile(snapshot, identity);
+  const refs = refPaths.map((p) => buildFolder('reference', p));
+  return [main, ...refs];
+}
+
+/** 由给定快照取身份键（显式 identity 优先；root 为空返回空串，调用方需自行兜底） */
+function readIdeWorkspaceIdentityOf(snapshot: IdeWorkspaceSnapshotV2): string {
+  if (snapshot.identity) {
+    return snapshot.identity;
+  }
+  if (snapshot.untitledConfigPath) {
+    return workspaceFileIdentityOf(snapshot.untitledConfigPath);
+  }
+  return folderIdentityOf(snapshot.root ?? '');
+}
+
+/**
+ * 解析终端 cwd（语义与原 terminalRpc 内联逻辑逐字节一致）：
+ * - 绝对路径直通（含参考项目根目录——终端持有 OS 级全盘权限，无需拼接主根）
+ * - 相对路径拼接主项目根；未挂载时保持原值
+ * - 空值缺省主项目根；未挂载返回 null（调用方保持 payload.cwd 不设置）
+ */
+export function resolveTerminalCwd(rawCwd: string): string | null {
+  const snapshot = readWorkspaceSnapshotV2();
+  const wsRoot = snapshot.root;
+  const trimmed = rawCwd.trim();
+  if (trimmed) {
+    if (path.isAbsolute(trimmed)) {
+      return trimmed;
+    }
+    return wsRoot ? path.join(wsRoot, trimmed) : trimmed;
+  }
+  return wsRoot ?? null;
+}

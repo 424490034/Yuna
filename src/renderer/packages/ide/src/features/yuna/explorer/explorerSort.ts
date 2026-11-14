@@ -2,32 +2,46 @@
  * explorerSort — 同级排序与 watch 重拉 diff 合并（纯函数，模型不变式由 explorerModel 维护）。
  */
 
-import { compareFileExtensionsDefault, compareFileNamesDefault } from './fileComparers';
+import { compareFileExtensions, compareFileNames, type ExplorerSortLexicographic } from './fileComparers';
 import type { DirListData } from './types';
 import type { ExplorerModel, ExplorerNode } from './explorerModel';
 
-/** 排序模式（资源管理器同级排序；本期 UI 不提供切换入口） */
-export type ExplorerSortOrder = 'default' | 'mixed' | 'filesFirst' | 'type' | 'modified';
+/** 排序模式（资源管理器同级排序；foldersNestsFiles=有嵌套子项的文件夹优先） */
+export type ExplorerSortOrder = 'default' | 'mixed' | 'filesFirst' | 'type' | 'modified' | 'foldersNestsFiles';
+
+/** 目录是否含有嵌套子项的判定器（foldersNestsFiles 模式用，入参为节点 rel） */
+export type HasNestsOf = (rel: string) => boolean;
 
 /**
  * 同级排序：default=文件夹优先+文件名比较器（数字感知）；mixed=纯文件名序；
- * filesFirst=文件优先；type=文件夹优先+扩展名序；modified=文件夹优先+mtime 新在前。
+ * filesFirst=文件优先；type=文件夹优先+扩展名序；modified=文件夹优先+mtime 新在前；
+ * foldersNestsFiles=文件夹优先且有嵌套子项的文件夹再优先。
  * @param children 待排序同级节点（不修改原数组）
  * @param order 排序模式
  * @param byModified modified 模式的 mtime 获取器（缺省读节点 mtimeMs）
  * @param reverse 是否反转排序方向（explorer.sortOrderReverse）
+ * @param hasNestsOf 目录是否含嵌套子项的判定器（foldersNestsFiles 用）
+ * @param lexicographic 字典序选项（缺省 default）
  */
 export function sortSiblings(
 	children: ExplorerNode[],
 	order: ExplorerSortOrder,
 	byModified?: (n: ExplorerNode) => number,
 	reverse = false,
+	hasNestsOf?: HasNestsOf,
+	lexicographic: ExplorerSortLexicographic = 'default',
 ): ExplorerNode[] {
 	const sorted = [...children];
+	/** 文件名比较（按当前字典序模式） */
+	const names = (a: ExplorerNode, b: ExplorerNode): number => compareFileNames(a.name, b.name, lexicographic);
+	/** 扩展名比较（按当前字典序模式） */
+	const types = (a: ExplorerNode, b: ExplorerNode): number => compareFileExtensions(a.name, b.name, lexicographic);
+	/** 目录嵌套标记（无判定器时一律 false） */
+	const nested = (node: ExplorerNode): boolean => (hasNestsOf ? hasNestsOf(node.rel) : false);
 	switch (order) {
 		case 'mixed':
 			// 不按目录分组，纯文件名序
-			sorted.sort((a, b) => compareFileNamesDefault(a.name, b.name));
+			sorted.sort(names);
 			break;
 		case 'filesFirst':
 			// 文件优先，其余按文件名序
@@ -38,7 +52,7 @@ export function sortSiblings(
 				if (b.kind === 'dir' && a.kind !== 'dir') {
 					return -1;
 				}
-				return compareFileNamesDefault(a.name, b.name);
+				return names(a, b);
 			});
 			break;
 		case 'type':
@@ -51,9 +65,9 @@ export function sortSiblings(
 					return 1;
 				}
 				if (a.kind === 'dir' && b.kind === 'dir') {
-					return compareFileNamesDefault(a.name, b.name);
+					return names(a, b);
 				}
-				return compareFileExtensionsDefault(a.name, b.name);
+				return types(a, b);
 			});
 			break;
 		case 'modified':
@@ -70,7 +84,26 @@ export function sortSiblings(
 				if (ma !== mb) {
 					return ma < mb ? 1 : -1;
 				}
-				return compareFileNamesDefault(a.name, b.name);
+				return names(a, b);
+			});
+			break;
+		case 'foldersNestsFiles':
+			// 文件夹优先；有嵌套子项的文件夹再优先；同类内按名
+			sorted.sort((a, b) => {
+				if (a.kind === 'dir' && b.kind !== 'dir') {
+					return -1;
+				}
+				if (b.kind === 'dir' && a.kind !== 'dir') {
+					return 1;
+				}
+				if (a.kind === 'dir' && b.kind === 'dir') {
+					const na = nested(a);
+					const nb = nested(b);
+					if (na !== nb) {
+						return na ? -1 : 1;
+					}
+				}
+				return names(a, b);
 			});
 			break;
 		default:
@@ -82,7 +115,7 @@ export function sortSiblings(
 				if (b.kind === 'dir' && a.kind !== 'dir') {
 					return 1;
 				}
-				return compareFileNamesDefault(a.name, b.name);
+				return names(a, b);
 			});
 	}
 	if (reverse) {

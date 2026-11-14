@@ -95,7 +95,7 @@ describe('文件事件定向广播', () => {
     syncWorkspaceWatchers([entry('D:/proj')], 'win-a');
     syncWorkspaceWatchers([entry('D:/proj')], 'win-b');
     fakeWatchers[0].emit('src/index.ts');
-    jest.advanceTimersByTime(400);
+    jest.advanceTimersByTime(500);
     expect(mockBroadcast).toHaveBeenCalledWith(
       'yuna-shell:workspaceFsChanged',
       { rootKey: 'main' },
@@ -107,7 +107,7 @@ describe('文件事件定向广播', () => {
     jest.useFakeTimers();
     syncWorkspaceWatchers([entry('D:/proj')], 'win-a');
     fakeWatchers[0].emit('node_modules/pkg/index.js');
-    jest.advanceTimersByTime(400);
+    jest.advanceTimersByTime(500);
     expect(mockBroadcast).not.toHaveBeenCalled();
   });
 });

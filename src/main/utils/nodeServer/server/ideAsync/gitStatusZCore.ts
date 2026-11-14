@@ -4,7 +4,7 @@
  * -z 为 porcelain v1 短格式 + NUL 分隔：
  * - 每条记录 `XY <path>`：索引 0/1 为 XY 状态，索引 2 为空格，路径从索引 3 起
  * - 重命名/复制占两段且新路径在前：`R  <new>\0<old>\0`，两段合并为一条
- * - 目录结尾带 `/` 的记录为嵌套仓库（submodule），不作为文件条目
+ * - 目录结尾带 `/` 的记录为嵌套仓库（submodule），剥离结尾 `/` 后作为条目保留
  *
  * 产出分区：staged（index 相对 HEAD）/ unstaged（工作区相对 index）/
  * conflict / untracked（-uall 保证未跟踪文件逐条枚举，不再折叠为目录条目）。
@@ -31,6 +31,34 @@ export interface GitStatusZEntry {
   untracked: boolean;
   /** 重命名原路径（仅重命名条目携带） */
   renamedFrom?: string;
+  /** 是否为嵌套仓库/子模块记录（原始路径以 `/` 结尾） */
+  isSubmodule?: boolean;
+}
+
+/** status 查询选项（与渲染层设置项一致；缺省保持既有行为） */
+export interface GitStatusQueryOptions {
+  /** 未跟踪文件展示方式：隐藏传 -uno，mixed/separate 传 -uall */
+  untrackedChanges?: 'mixed' | 'separate' | 'hidden';
+  /** 是否忽略子模块变更 */
+  ignoreSubmodules?: boolean;
+  /** 忽略子模块模式（ignoreSubmodules 为真时生效；缺省 all） */
+  ignoreSubmodulesMode?: 'none' | 'untracked' | 'dirty' | 'all';
+  /** 条目数量上限（> 0 时生效，超出截断） */
+  statusLimit?: number;
+  /** 重命名相似度阈值（> 0 时传 --find-renames） */
+  similarityThreshold?: number;
+  /** 是否启用重命名检测（false 时传 --no-renames） */
+  renamed?: boolean;
+}
+
+/** 截断结果：保留条目与丢弃数量 */
+export interface GitStatusLimitResult {
+  /** 截断后的解析结果 */
+  result: GitStatusZResult;
+  /** 是否发生截断 */
+  truncated: boolean;
+  /** 被丢弃的条目数量 */
+  truncatedCount: number;
 }
 
 /** 解析结果：分区列表 + 平面映射（renderer 消费 stagedRels/unstagedRels/conflictRels/changedPaths/pathStatus/lines） */
@@ -67,6 +95,116 @@ function pushFirstSeen(
   result.changedPaths.push(rel);
   result.pathStatus[rel] = { xy, label };
   result.lines.push(`${xy} ${rel}`);
+}
+
+/** 将未知值收窄为合法未跟踪展示方式 */
+function asUntrackedChanges(
+  value: unknown,
+): GitStatusQueryOptions['untrackedChanges'] {
+  return value === 'mixed' || value === 'separate' || value === 'hidden' ? value : undefined;
+}
+
+/** 将未知值收窄为合法子模块忽略模式 */
+function asIgnoreSubmodulesMode(
+  value: unknown,
+): GitStatusQueryOptions['ignoreSubmodulesMode'] {
+  return value === 'none' || value === 'untracked' || value === 'dirty' || value === 'all'
+    ? value
+    : undefined;
+}
+
+/** 将未知值收窄为正整数（非法或非正返回 undefined） */
+function asPositiveInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  const n = Math.floor(value);
+  return n > 0 ? n : undefined;
+}
+
+/** 规范化 status 查询选项：非对象回退空选项，非法字段逐项丢弃 */
+export function normalizeGitStatusOptions(value: unknown): GitStatusQueryOptions {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  const raw = value as Record<string, unknown>;
+  const options: GitStatusQueryOptions = {};
+  const untrackedChanges = asUntrackedChanges(raw.untrackedChanges);
+  if (untrackedChanges) {
+    options.untrackedChanges = untrackedChanges;
+  }
+  if (raw.ignoreSubmodules === true) {
+    options.ignoreSubmodules = true;
+  }
+  const ignoreSubmodulesMode = asIgnoreSubmodulesMode(raw.ignoreSubmodulesMode);
+  if (ignoreSubmodulesMode) {
+    options.ignoreSubmodulesMode = ignoreSubmodulesMode;
+  }
+  const statusLimit = asPositiveInt(raw.statusLimit);
+  if (statusLimit !== undefined) {
+    options.statusLimit = statusLimit;
+  }
+  const similarityThreshold = asPositiveInt(raw.similarityThreshold);
+  if (similarityThreshold !== undefined) {
+    options.similarityThreshold = similarityThreshold;
+  }
+  if (typeof raw.renamed === 'boolean') {
+    options.renamed = raw.renamed;
+  }
+  return options;
+}
+
+/**
+ * 组装 `git status` 参数：缺省保持 `status -z -uall`。
+ * hidden → -uno；mixed/separate → -uall；忽略子模块与重命名按选项追加。
+ */
+export function buildGitStatusArgs(options: GitStatusQueryOptions = {}): string[] {
+  const args = ['status', '-z'];
+  args.push(options.untrackedChanges === 'hidden' ? '-uno' : '-uall');
+  if (options.ignoreSubmodules) {
+    args.push(`--ignore-submodules=${options.ignoreSubmodulesMode ?? 'all'}`);
+  }
+  // info --no-renames 优先于相似度阈值：显式关闭检测时不再追加 --find-renames
+  if (options.renamed === false) {
+    args.push('--no-renames');
+  } else if (options.similarityThreshold !== undefined && options.similarityThreshold > 0) {
+    args.push(`--find-renames=${options.similarityThreshold}%`);
+  } else if (options.renamed === true) {
+    args.push('--find-renames');
+  }
+  return args;
+}
+
+/** 按条目上限截断解析结果：各分区、changedPaths、pathStatus 与 lines 同步收敛 */
+export function applyGitStatusLimit(
+  result: GitStatusZResult,
+  limit: number,
+): GitStatusLimitResult {
+  const max = asPositiveInt(limit);
+  if (max === undefined || result.entries.length <= max) {
+    return { result, truncated: false, truncatedCount: 0 };
+  }
+  const entries = result.entries.slice(0, max);
+  const kept = new Set(entries.map((entry) => entry.rel));
+  const pathStatus: Record<string, { xy: string; label: string }> = {};
+  for (const entry of entries) {
+    pathStatus[entry.rel] = { xy: entry.xy, label: entry.label };
+  }
+  const keptOnly = (rels: string[]): string[] => rels.filter((rel) => kept.has(rel));
+  return {
+    result: {
+      entries,
+      stagedRels: keptOnly(result.stagedRels),
+      unstagedRels: keptOnly(result.unstagedRels),
+      untrackedRels: keptOnly(result.untrackedRels),
+      conflictRels: keptOnly(result.conflictRels),
+      changedPaths: keptOnly(result.changedPaths),
+      pathStatus,
+      lines: entries.map((entry) => `${entry.xy} ${entry.rel}`),
+    },
+    truncated: true,
+    truncatedCount: result.entries.length - max,
+  };
 }
 
 /**
@@ -107,13 +245,37 @@ export function parseGitStatusZ(
       }
       i += 1;
     }
-    // 目录结尾带 / 的记录为嵌套仓库（submodule），不作为文件条目
-    if (path.endsWith('/')) {
+    // 目录结尾带 / 的记录为嵌套仓库（submodule）：剥离结尾 / 后作为条目保留
+    const isSubmodule = path.endsWith('/');
+    const cleanPath = isSubmodule ? path.slice(0, -1) : path;
+    // 仓库相对路径 → 工作区相对路径（越界跳过）
+    const rel = repoRelToWsRel(cleanPath, root, topLevel);
+    if (!rel) {
       continue;
     }
-    // 仓库相对路径 → 工作区相对路径（越界跳过）
-    const rel = repoRelToWsRel(path, root, topLevel);
-    if (!rel) {
+    // 子模块条目统一按 XY 进 staged/unstaged，避免目录记录被静默丢弃
+    if (isSubmodule) {
+      const staged = xy[0] !== ' ';
+      const untracked = xy === '??';
+      const unstaged = xy[1] !== ' ' || untracked;
+      const label = statusLabelFromXy(xy);
+      result.entries.push({
+        rel,
+        xy,
+        label,
+        staged,
+        unstaged,
+        untracked,
+        ...(renamedFrom ? { renamedFrom } : {}),
+        isSubmodule: true,
+      });
+      if (staged) {
+        result.stagedRels.push(rel);
+      }
+      if (unstaged) {
+        result.unstagedRels.push(rel);
+      }
+      pushFirstSeen(result, seen, rel, xy, label);
       continue;
     }
     // 冲突：仅入 conflictRels，不参与 staged/unstaged

@@ -1,0 +1,15 @@
+/* 快速差异 gutter 标记：新增 / 修改 / 删除（颜色取主题令牌） */
+.ref-quick-diff-gutter--added {
+	box-shadow: inset 2px 0 0 var(--void-git-added);
+	background: color-mix(in srgb, var(--void-git-added) 10%, transparent);
+}
+
+.ref-quick-diff-gutter--modified {
+	box-shadow: inset 2px 0 0 var(--void-git-modified);
+	background: color-mix(in srgb, var(--void-git-modified) 10%, transparent);
+}
+
+.ref-quick-diff-gutter--deleted {
+	box-shadow: inset 2px 0 0 var(--void-git-deleted);
+	background: color-mix(in srgb, var(--void-git-deleted) 10%, transparent);
+}

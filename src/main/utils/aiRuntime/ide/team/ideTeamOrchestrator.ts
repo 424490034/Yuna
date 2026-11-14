@@ -134,6 +134,10 @@ export interface IdeTeamSettings {
 export interface IdeTeamSessionRecord {
   /** 关联聊天线程 id */
   threadId: string;
+  /** 本轮用户消息 id（历史时间线按轮次锚定混排） */
+  userMessageId?: string;
+  /** 本轮 assistant 终态消息 id（历史时间线锚定与去重） */
+  assistantMessageId?: string;
   /** 当前阶段 */
   phase: TeamPhase;
   /** 任务列表 */
@@ -257,19 +261,50 @@ const teamStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-team',
 });
 
-/** 存储快照形状 */
+/** 存储快照形状（每线程按轮次保存，兼容旧版单条记录） */
 interface TeamStoreSnapshot {
-  sessions: Record<string, IdeTeamSessionRecord>;
+  sessions: Record<string, IdeTeamSessionRecord[]>;
 }
 
-/** 读取快照（缺省兜底） */
+/** 归一化线程记录：旧版单条对象迁移为单元素数组，脏数据丢弃 */
+function normalizeThreadRecords(value: unknown): IdeTeamSessionRecord[] {
+  const list = Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [];
+  return list.filter(
+    (item): item is IdeTeamSessionRecord =>
+      Boolean(item) && typeof item === 'object' && typeof (item as IdeTeamSessionRecord).threadId === 'string',
+  );
+}
+
+/** 本轮记录定位键：优先用户消息 id，其次 assistant 消息 id，最后回退最近一轮 */
+function findRecordIndex(records: IdeTeamSessionRecord[], record: IdeTeamSessionRecord): number {
+  if (record.userMessageId) {
+    const index = records.findIndex((item) => item.userMessageId === record.userMessageId);
+    if (index >= 0) {
+      return index;
+    }
+  }
+  if (record.assistantMessageId) {
+    const index = records.findIndex((item) => item.assistantMessageId === record.assistantMessageId);
+    if (index >= 0) {
+      return index;
+    }
+  }
+  return records.length - 1;
+}
+
+/** 读取快照（缺省兜底 + 旧数据迁移） */
 function readTeamSnapshot(): TeamStoreSnapshot {
   const raw = teamStore.get(StoreStorageKey.IdeYunaTeamStore) as
-    | Partial<TeamStoreSnapshot>
+    | { sessions?: Record<string, unknown> }
     | undefined;
-  return {
-    sessions: raw?.sessions && typeof raw.sessions === 'object' ? raw.sessions : {},
-  };
+  const sessions: Record<string, IdeTeamSessionRecord[]> = {};
+  for (const [threadId, value] of Object.entries(raw?.sessions ?? {})) {
+    const records = normalizeThreadRecords(value);
+    if (records.length > 0) {
+      sessions[threadId] = records;
+    }
+  }
+  return { sessions };
 }
 
 /** 写入快照 */
@@ -280,11 +315,42 @@ function writeTeamSnapshot(snapshot: TeamStoreSnapshot): void {
   );
 }
 
-/** 持久化会话记录（刷新 updatedAt） */
+/** 持久化会话记录（同一轮更新，新轮追加；刷新 updatedAt） */
 function persistRecord(record: IdeTeamSessionRecord): void {
   const snapshot = readTeamSnapshot();
   record.updatedAt = Date.now();
-  snapshot.sessions[record.threadId] = record;
+  const records = snapshot.sessions[record.threadId] ?? [];
+  const index = findRecordIndex(records, record);
+  if (index >= 0) {
+    records[index] = record;
+  } else {
+    records.push(record);
+  }
+  snapshot.sessions[record.threadId] = records;
+  writeTeamSnapshot(snapshot);
+}
+
+/** 回填本轮 assistant 终态消息 id（历史时间线锚定用） */
+export function markTeamTurnAssistantMessage(
+  threadId: string,
+  userMessageId: string | undefined,
+  assistantMessageId: string,
+): void {
+  if (!threadId || !assistantMessageId) {
+    return;
+  }
+  const snapshot = readTeamSnapshot();
+  const records = snapshot.sessions[threadId] ?? [];
+  const matched = userMessageId
+    ? records.filter((item) => item.userMessageId === userMessageId)
+    : [];
+  const pool = matched.length > 0 ? matched : records;
+  const record = pool[pool.length - 1];
+  if (!record || record.assistantMessageId === assistantMessageId) {
+    return;
+  }
+  record.assistantMessageId = assistantMessageId;
+  record.updatedAt = Date.now();
   writeTeamSnapshot(snapshot);
 }
 
@@ -3382,6 +3448,8 @@ export function startTeamTurn(input: {
   threadHistoryText?: string;
   /** 用户本轮选中的知识库 id（注入专家/规划 packet，供 kb__search 直接寻址） */
   knowledgeBaseIds?: number[];
+  /** 本轮用户消息 id（历史时间线按轮次锚定） */
+  userMessageId?: string;
   /** 轮次收尾回调（assistant 消息落库 + done 事件） */
   onFinish: (finalText: string) => void;
 }): { ok: boolean; error?: string } {
@@ -3426,6 +3494,7 @@ export function startTeamTurn(input: {
   const controller = new AbortController();
   const record: IdeTeamSessionRecord = {
     threadId: input.threadId,
+    ...(input.userMessageId ? { userMessageId: input.userMessageId } : {}),
     phase: 'researching',
     tasks: [],
     originalUserRequest: input.text,
@@ -3614,6 +3683,12 @@ interface TeamSnapshotView {
   preflightSummary?: string;
   /** 时间线落库条目（记录有值才下发；渲染层恢复时间线用） */
   timelineEntries?: TeamTimelineRecordEntry[];
+  /** 原始用户请求（历史轮次锚点回退用） */
+  originalUserRequest?: string;
+  /** 本轮用户消息 id（历史时间线锚定） */
+  userMessageId?: string;
+  /** 本轮 assistant 终态消息 id（历史时间线锚定） */
+  assistantMessageId?: string;
 }
 
 /**
@@ -3638,19 +3713,11 @@ function toSnapshotTaskView(task: TeamCoreTask): TeamSnapshotTaskView {
 }
 
 /**
- * 读取线程的团队会话快照（threads:messages 恢复链路用）
- * @param threadId 关联聊天线程 id
- * @returns 无持久化记录返回 null；有则映射为渲染层 TeamSessionSnapshot 形状
- * （运行中会话照常返回，渲染层有 in-flight 守卫）
+ * 记录映射为渲染层快照形状（含轮次锚点）
+ * @param record 持久化团队会话记录
+ * @returns 渲染层 TeamSessionSnapshot 形状
  */
-export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unknown> | null {
-  if (!threadId) {
-    return null;
-  }
-  const record = readTeamSnapshot().sessions[threadId];
-  if (!record) {
-    return null;
-  }
+function toTeamSessionSnapshotView(record: IdeTeamSessionRecord): Record<string, unknown> {
   const view: TeamSnapshotView = {
     phase: record.phase,
     tasks: (Array.isArray(record.tasks) ? record.tasks : []).map(toSnapshotTaskView),
@@ -3671,6 +3738,9 @@ export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unkn
     ...(typeof record.preflightSummary === 'string' && record.preflightSummary
       ? { preflightSummary: record.preflightSummary }
       : {}),
+    ...(record.originalUserRequest ? { originalUserRequest: record.originalUserRequest } : {}),
+    ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
+    ...(record.assistantMessageId ? { assistantMessageId: record.assistantMessageId } : {}),
     // info 时间线条目下发（恢复后渲染层重建 plan 提案/修订/任务卡；空记录走渲染层 fallback）
     ...(Array.isArray(record.timeline) && record.timeline.length > 0
       ? { timelineEntries: record.timeline }
@@ -3680,18 +3750,53 @@ export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unkn
 }
 
 /**
+ * 读取线程的团队会话快照（threads:messages 恢复链路用）
+ * @param threadId 关联聊天线程 id
+ * @returns 无持久化记录返回 null；有则取最近一轮映射为渲染层 TeamSessionSnapshot 形状
+ * （运行中会话照常返回，渲染层有 in-flight 守卫）
+ */
+export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unknown> | null {
+  if (!threadId) {
+    return null;
+  }
+  const records = readTeamSnapshot().sessions[threadId];
+  if (!records || records.length === 0) {
+    return null;
+  }
+  const sorted = [...records].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  return toTeamSessionSnapshotView(sorted[sorted.length - 1]!);
+}
+
+/**
+ * 读取线程全部团队轮次快照（历史时间线混排数据源）
+ * @param threadId 关联聊天线程 id
+ * @returns 按开始时间升序的轮次快照数组（无记录返回空数组）
+ */
+export function getIdeTeamTurnSnapshots(threadId: string): Record<string, unknown>[] {
+  if (!threadId) {
+    return [];
+  }
+  const records = readTeamSnapshot().sessions[threadId] ?? [];
+  return [...records]
+    .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+    .map(toTeamSessionSnapshotView);
+}
+
+/**
  * boot 期 reconcile：持久化中非 cancelled 的团队会话标记为 cancelled
  * （主进程重启后运行态已丢失，渲染层面板不得悬挂）
  */
 export function reconcileTeamSessionsOnBoot(): void {
   const snapshot = readTeamSnapshot();
   let changed = false;
-  for (const record of Object.values(snapshot.sessions)) {
-    if (record.phase !== 'cancelled') {
-      record.phase = 'cancelled';
-      record.pendingProposalId = null;
-      record.updatedAt = Date.now();
-      changed = true;
+  for (const records of Object.values(snapshot.sessions)) {
+    for (const record of records) {
+      if (record.phase !== 'cancelled') {
+        record.phase = 'cancelled';
+        record.pendingProposalId = null;
+        record.updatedAt = Date.now();
+        changed = true;
+      }
     }
   }
   if (changed) {

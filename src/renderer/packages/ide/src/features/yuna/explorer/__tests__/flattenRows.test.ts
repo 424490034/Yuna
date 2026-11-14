@@ -149,4 +149,71 @@ describe('flattenRows 排序联动', () => {
 		const rows: ExplorerRow[] = flattenRows(model, { expanded: new Set([expKey('rk', '')]), order: 'default' });
 		expect(rows.map((r) => r.node.name)).toEqual(['proj', 'adir', 'z.ts']);
 	});
+
+	it('foldersNestsFiles：含嵌套子项的目录优先', () => {
+		const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
+		model.loadDir('rk', '', dirData([
+			{ name: 'alpha', isDirectory: true, rel: 'alpha' },
+			{ name: 'Zeta', isDirectory: true, rel: 'Zeta' },
+		]));
+		const rows = flattenRows(model, {
+			expanded: new Set([expKey('rk', '')]),
+			order: 'foldersNestsFiles',
+			hasNestsOf: (rel) => rel === 'Zeta',
+		});
+		expect(rows.map((r) => r.node.name)).toEqual(['proj', 'Zeta', 'alpha']);
+	});
+
+	it('lexicographic=upper：大写文件优先', () => {
+		const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
+		model.loadDir('rk', '', dirData([
+			{ name: 'b.ts', isDirectory: false, rel: 'b.ts' },
+			{ name: 'A.ts', isDirectory: false, rel: 'A.ts' },
+		]));
+		const rows = flattenRows(model, {
+			expanded: new Set([expKey('rk', '')]),
+			order: 'default',
+			lexicographic: 'upper',
+		});
+		expect(rows.map((r) => r.node.name)).toEqual(['proj', 'A.ts', 'b.ts']);
+	});
+});
+
+describe('flattenRows 过滤平铺（bypassNesting）', () => {
+	/** 构建根下 a.ts/a.js/b.ts 的模型 */
+	function createNestModel(): ExplorerModel {
+		const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
+		model.loadDir('rk', '', dirData([
+			{ name: 'a.ts', isDirectory: false, rel: 'a.ts' },
+			{ name: 'a.js', isDirectory: false, rel: 'a.js' },
+			{ name: 'b.ts', isDirectory: false, rel: 'b.ts' },
+		]));
+		return model;
+	}
+
+	const nesting = { enabled: true, expand: true, patterns: { '*.ts': '${capture}.js' } };
+
+	it('默认套用文件嵌套：父文件行记录嵌套数，子文件更深一层', () => {
+		const rows = flattenRows(createNestModel(), {
+			expanded: new Set([expKey('rk', '')]),
+			order: 'default',
+			fileNesting: nesting,
+		});
+		const parentRow = rows.find((r) => r.node.name === 'a.ts') as ExplorerRow;
+		const nestedRow = rows.find((r) => r.node.name === 'a.js') as ExplorerRow;
+		expect(parentRow.nestedCount).toBe(1);
+		expect(nestedRow.depth).toBe(2);
+	});
+
+	it('bypassNesting=true：不套嵌套，所有文件平铺同层', () => {
+		const rows = flattenRows(createNestModel(), {
+			expanded: new Set([expKey('rk', '')]),
+			order: 'default',
+			fileNesting: nesting,
+			bypassNesting: true,
+		});
+		expect(rows.map((r) => r.node.name)).toEqual(['proj', 'a.js', 'a.ts', 'b.ts']);
+		expect(rows.every((r) => r.nestedCount === 0)).toBe(true);
+		expect(rows.slice(1).every((r) => r.depth === 1)).toBe(true);
+	});
 });

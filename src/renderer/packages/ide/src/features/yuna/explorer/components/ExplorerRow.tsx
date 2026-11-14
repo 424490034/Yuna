@@ -5,15 +5,22 @@
  * 结构与状态样式全部由 styles/vscodeExplorer.css 提供；本文件仅装配 DOM 与动态色。
  */
 
-import { memo, type CSSProperties, type DragEventHandler } from 'react';
+import { Fragment, memo, type CSSProperties, type DragEventHandler } from 'react';
 import styled from 'styled-components';
 import { ExplorerFileIcon } from '../fileIcons';
-import type { ExplorerRow } from '../flattenRows';
+import { ExplorerMissingBadge, ExplorerReadOnlyBadge, ExplorerRowLoading, ExplorerSymlinkBadge } from './ExplorerRowBadges';
+import { buildExpandedKey, type ExplorerRow } from '../flattenRows';
 
-/** 缩进步进（workbench.tree.indent 默认 8） */
-const INDENT_STEP = 8;
+/** git 状态字母 → i18n 状态名查表入参（tooltip 用；键随语言包注入） */
+export type GitStatusLabelOf = (label: string) => string;
+
+/** 默认缩进步进（workbench.tree.indent 默认 8） */
+const DEFAULT_INDENT_STEP = 8;
 /** 基础缩进（TreeRenderer.DefaultIndent = 8） */
 const DEFAULT_INDENT = 8;
+
+/** 缩进参考线模式（workbench.tree.renderIndentGuides 取值） */
+export type ExplorerIndentGuidesMode = 'always' | 'onHover' | 'none';
 
 /** 命中高亮区间（半开区间 [start, end)，坐标为行显示名原始字符位） */
 export type RowMatchRange = { start: number; end: number };
@@ -38,14 +45,10 @@ function gitStatusColor(label: string): string {
 	}
 }
 
-/** 压缩链前段名称（弱化前景） */
-const TrailName = styled.span`
-	color: var(--void-fg-3);
-`;
-
-/** 末段名称（git 状态着色时注入状态色，否则继承行前景） */
-const StatusName = styled.span<{ color: string }>`
-	color: ${(p) => p.color};
+/** 压缩链段名称（前段弱化前景；激活段加下划线高亮） */
+const SegmentName = styled.span<{ $color: string; $active?: boolean }>`
+	color: ${(p) => p.$color};
+	border-bottom: ${(p) => (p.$active ? '1px solid var(--void-accent)' : 'none')};
 `;
 
 /** 命中区间内文本（过滤高亮前景） */
@@ -107,8 +110,16 @@ export type ExplorerRowProps = {
 	gitLabel: string;
 	/** git 状态徽标字母（忽略态不显示徽标，仅置灰） */
 	gitBadge?: string;
+	/** git 状态字母 → 本地化名称（徽标/气泡 title） */
+	gitStatusName?: GitStatusLabelOf;
 	/** 目录子项装饰气泡（颜色向父目录聚合时显示） */
 	showBubble?: boolean;
+	/** 目录气泡标题（聚合状态本地化名；空串不设 title） */
+	bubbleTitle?: string;
+	/** git 名称着色开关（false 时文件/目录名不做状态着色） */
+	gitColorsEnabled: boolean;
+	/** git 徽标开关（false 时隐藏字母徽标与气泡） */
+	gitBadgesEnabled: boolean;
 	/** 文件行是否可展开（文件嵌套） */
 	expandable?: boolean;
 	/** 目录列表截断提示（截断标记行专用） */
@@ -125,10 +136,30 @@ export type ExplorerRowProps = {
 	missing?: boolean;
 	/** 失联根行名称后缀（如「（未找到）」） */
 	missingSuffix?: string;
+	/** 失联根徽标提示（本地化「无法解析工作区文件夹」） */
+	missingTitle?: string;
 	/** 过滤命中区间（组合显示名坐标；压缩行含前段；无命中省略） */
 	matchRanges?: RowMatchRange[];
 	/** 目录后代命中计数（>0 时行右侧渲染角标） */
 	matchCount?: number;
+	/** 软链接徽标提示（本地化；空串不设 title） */
+	symlinkTitle?: string;
+	/** 只读锁标记（参考根行） */
+	readOnly?: boolean;
+	/** 只读锁提示（本地化） */
+	readOnlyTitle?: string;
+	/** 目录展开加载中（行内 spinner） */
+	loading?: boolean;
+	/** 加载中提示（本地化） */
+	loadingTitle?: string;
+	/** 压缩链条激活段索引（仅多段行） */
+	activeSegmentIndex?: number;
+	/** 缩进步长（workbench.tree.indent；缺省 8） */
+	indentStep?: number;
+	/** 缩进参考线模式（none 时不渲染参考线） */
+	indentGuides?: ExplorerIndentGuidesMode;
+	/** 压缩链段无障碍文案中的「压缩」词（本地化；空串时仅段名与路径） */
+	compressedLabel?: string;
 	/** 虚拟行定位（react-virtual 注入） */
 	style: CSSProperties;
 	/** 是否可拖拽 */
@@ -155,16 +186,30 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 	const trailPrefix = trail.length > 1 ? `${trail.slice(0, -1).map((n) => n.name).join('/')}/` : '';
 	/** 目录行判定 */
 	const isDir = row.node.kind === 'dir';
+	/** 软链接判定（压缩链任一段为链接即标识） */
+	const isSymlink = row.trail.some((n) => n.symlink === true);
 	/** 可展开判定（目录或含嵌套子项的文件行） */
 	const expandable = p.expandable ?? isDir;
+	/** 缩进步长（设置注入；缺省 8） */
+	const indentStep = p.indentStep ?? DEFAULT_INDENT_STEP;
 	/** twistie 左内边距（VS Code indentSize = defaultIndent + depth*indent） */
-	const indentSize = DEFAULT_INDENT + row.depth * INDENT_STEP;
+	const indentSize = DEFAULT_INDENT + row.depth * indentStep;
 	/** 引导线容器宽度（VS Code indentSize + indent - 16） */
-	const guideWidth = row.depth * INDENT_STEP;
+	const guideWidth = row.depth * indentStep;
+	/** 是否渲染缩进参考线（none 模式整列不渲染） */
+	const showGuides = (p.indentGuides ?? 'onHover') !== 'none';
 	/** 截断提示行：仅渲染弱化文案，不参与图标/状态 */
 	if (p.truncationHint) {
 		return (
-			<div className="monaco-list-row" data-key={row.key} style={p.style} role="treeitem" aria-selected={false}>
+			<div
+				className="monaco-list-row"
+				data-key={row.key}
+				style={p.style}
+				role="treeitem"
+				aria-label={p.truncationHint}
+				aria-level={row.depth + 1}
+				aria-selected={false}
+			>
 				<div className="monaco-tl-row">
 					<div className="monaco-tl-indent" style={{ width: guideWidth }} />
 					<div className="monaco-tl-twistie" style={{ paddingLeft: indentSize }} />
@@ -175,8 +220,8 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 			</div>
 		);
 	}
-	/** 末段名称着色（git 状态色，无状态走默认前景） */
-	const nameColor = p.gitLabel ? gitStatusColor(p.gitLabel) : '';
+	/** 末段名称着色（git 状态色，无状态或着色开关关闭走默认前景） */
+	const nameColor = p.gitColorsEnabled && p.gitLabel ? gitStatusColor(p.gitLabel) : '';
 
 	// 行类名（选中/焦点/拖放目标/截断标记）
 	const rowClasses = ['monaco-list-row'];
@@ -226,7 +271,7 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 		}
 	}
 
-	/** 名称内容（按优先级：命中切分 > 失联根 > git 着色 > 默认；压缩行前段弱化色在命中态让位高亮切分） */
+	/** 名称内容（按优先级：命中切分 > 失联根 > 压缩链分段 > git 着色 > 默认） */
 	const renderName = () => {
 		if (hasMatch) {
 			return labelParts.map((part, i) => (part.hit ? <MatchSpan key={i}>{part.text}</MatchSpan> : <span key={i}>{part.text}</span>));
@@ -239,19 +284,41 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 				</>
 			);
 		}
-		return (
-			<>
-				{trailPrefix ? <TrailName>{trailPrefix}</TrailName> : null}
-				{nameColor ? <StatusName color={nameColor}>{tailName}</StatusName> : <span>{tailName}</span>}
-			</>
-		);
+		if (trail.length > 1) {
+			return trail.map((segment, i) => {
+				/** 末段判定（git 状态色只作用于末段） */
+				const isTail = i === trail.length - 1;
+				/** 激活段（分段键盘焦点） */
+				const isActive = p.activeSegmentIndex === i;
+				return (
+					<Fragment key={buildExpandedKey(segment.rootKey, segment.rel)}>
+						{i > 0 ? <span>/</span> : null}
+						<SegmentName
+							$color={isTail ? nameColor || 'inherit' : 'var(--void-fg-3)'}
+							$active={isActive}
+							data-segment-index={i}
+							data-segment-active={isActive ? 'true' : undefined}
+							aria-label={`${segment.name}${p.compressedLabel ? `, ${p.compressedLabel}, ` : ', '}${segment.rel}`}
+						>
+							{segment.name}
+						</SegmentName>
+					</Fragment>
+				);
+			});
+		}
+		return nameColor ? <SegmentName $color={nameColor}>{tailName}</SegmentName> : <span>{tailName}</span>;
 	};
+
+	/** 无障碍行名（压缩行取完整链名，否则末段名） */
+	const rowLabel = trail.length > 1 ? trail.map((n) => n.name).join('/') : tailName;
 
 	return (
 		<div
 			className={rowClasses.join(' ')}
 			data-key={row.key}
 			role="treeitem"
+			aria-label={rowLabel}
+			aria-level={row.depth + 1}
 			aria-selected={p.selected}
 			aria-expanded={expandable ? p.expanded : undefined}
 			style={p.style}
@@ -264,13 +331,16 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 		>
 			<div className="monaco-tl-row">
 				<div className="monaco-tl-indent" style={{ width: guideWidth }}>
-					{Array.from({ length: row.depth }, (_, i) => (
-						<div key={i} className={i < p.activeDepth ? 'indent-guide active' : 'indent-guide'} style={{ width: INDENT_STEP }} />
-					))}
+					{showGuides
+						? Array.from({ length: row.depth }, (_, i) => (
+								<div key={i} className={i < p.activeDepth ? 'indent-guide active' : 'indent-guide'} style={{ width: indentStep }} />
+						  ))
+						: null}
 				</div>
 				<div className={twistieClasses.join(' ')} style={{ paddingLeft: indentSize }} />
 				<div className="monaco-tl-contents">
 					<div className={p.cut ? 'explorer-item monaco-icon-label cut' : 'explorer-item monaco-icon-label'}>
+						{p.loading ? <ExplorerRowLoading title={p.loadingTitle} /> : null}
 						<span className="explorer-file-icon">
 							<ExplorerFileIcon fileName={tailName} isDirectory={isDir} expanded={p.expanded} />
 						</span>
@@ -281,8 +351,17 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 								</span>
 							</span>
 						</span>
-						{p.gitBadge ? <StatusBadge color={gitStatusColor(p.gitBadge)}>{p.gitBadge}</StatusBadge> : null}
-						{isDir && p.showBubble && nameColor ? <BubbleDot color={nameColor} /> : null}
+						{isSymlink ? <ExplorerSymlinkBadge title={p.symlinkTitle} /> : null}
+						{isMissingRow ? <ExplorerMissingBadge title={p.missingTitle} /> : null}
+						{p.readOnly ? <ExplorerReadOnlyBadge title={p.readOnlyTitle} /> : null}
+					{p.gitBadgesEnabled && p.gitBadge ? (
+						<StatusBadge color={gitStatusColor(p.gitBadge)} title={p.gitStatusName?.(p.gitBadge)}>
+							{p.gitBadge}
+						</StatusBadge>
+					) : null}
+					{isDir && p.gitBadgesEnabled && p.showBubble && nameColor ? (
+						<BubbleDot color={nameColor} title={p.bubbleTitle || undefined} />
+					) : null}
 						{isDir && (p.matchCount ?? 0) > 0 ? <MatchBadge>{p.matchCount}</MatchBadge> : null}
 					</div>
 				</div>

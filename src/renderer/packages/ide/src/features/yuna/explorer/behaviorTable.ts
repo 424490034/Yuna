@@ -70,25 +70,43 @@ export type ExplorerKeyAction =
 	| { type: 'expand-or-descend' }
 	| { type: 'collapse-or-ascend' }
 	| { type: 'open' }
+	| { type: 'preview-open' }
+	| { type: 'toggle-select' }
+	| { type: 'select-all' }
+	| { type: 'page-move'; direction: -1 | 1 }
 	| { type: 'begin-rename' }
 	| { type: 'begin-delete' }
 	| { type: 'escape' }
+	| { type: 'find' }
 	| { type: 'clipboard'; op: 'copy' | 'cut' | 'paste' }
+	| { type: 'undo' }
+	| { type: 'redo' }
 	| { type: 'none' };
 
 /** 键盘事件输入（key + 修饰键） */
-export type KeyEventInput = { key: string; ctrl: boolean; shift?: boolean };
+export type KeyEventInput = { key: string; ctrl: boolean; shift?: boolean; alt?: boolean };
 
 /**
  * 键盘语义分发表（B4.1-B4.9）：↑↓ 焦点移动、→ 展开/下钻、← 折叠/上移、
- * Enter 打开、F2 重命名、Delete 删除、Escape 取消、ctrl+C/X/V 剪贴板；其余 none。
+ * Enter 打开、Space 预览打开、F2 重命名、Delete 删除、Escape 取消、ctrl+A 全选、
+ * ctrl+shift+Enter 切换多选、PageUp/PageDown 翻页、F3 与 ctrl+alt+F 查找、
+ * ctrl+C/X/V 剪贴板、ctrl+Z 撤销、ctrl+shift+Z / ctrl+Y 重做；其余 none。
  * @param key 键名（KeyboardEvent.key）
  * @param mods 修饰键状态
  */
-export function dispatchKey(key: string, mods: { ctrl: boolean }): ExplorerKeyAction {
+export function dispatchKey(key: string, mods: { ctrl: boolean; shift?: boolean; alt?: boolean }): ExplorerKeyAction {
 	if (mods.ctrl) {
-		// ctrl 组合：剪贴板三键（大小写兼容 CapsLock 场景）
+		// ctrl 组合：全选 / 切换多选 / 查找 / 剪贴板三键 / 撤销重做（大小写兼容 CapsLock 场景）
 		const lower = key.toLowerCase();
+		if (key === 'Enter') {
+			return mods.shift ? { type: 'toggle-select' } : { type: 'none' };
+		}
+		if (lower === 'a') {
+			return { type: 'select-all' };
+		}
+		if (lower === 'f' && mods.alt) {
+			return { type: 'find' };
+		}
 		if (lower === 'c') {
 			return { type: 'clipboard', op: 'copy' };
 		}
@@ -97,6 +115,12 @@ export function dispatchKey(key: string, mods: { ctrl: boolean }): ExplorerKeyAc
 		}
 		if (lower === 'v') {
 			return { type: 'clipboard', op: 'paste' };
+		}
+		if (lower === 'z') {
+			return mods.shift ? { type: 'redo' } : { type: 'undo' };
+		}
+		if (lower === 'y') {
+			return { type: 'redo' };
 		}
 		return { type: 'none' };
 	}
@@ -113,13 +137,19 @@ export function dispatchKey(key: string, mods: { ctrl: boolean }): ExplorerKeyAc
 			return { type: 'focus-first' };
 		case 'End':
 			return { type: 'focus-last' };
+		case 'PageUp':
+			return { type: 'page-move', direction: -1 };
+		case 'PageDown':
+			return { type: 'page-move', direction: 1 };
 		case ' ':
 		case 'Spacebar':
-			return { type: 'open' };
+			return { type: 'preview-open' };
 		case 'Enter':
 			return { type: 'open' };
 		case 'F2':
 			return { type: 'begin-rename' };
+		case 'F3':
+			return { type: 'find' };
 		case 'Delete':
 			return { type: 'begin-delete' };
 		case 'Escape':
@@ -127,6 +157,41 @@ export function dispatchKey(key: string, mods: { ctrl: boolean }): ExplorerKeyAc
 		default:
 			return { type: 'none' };
 	}
+}
+
+/** 压缩链分段导航动作（←/→ 与 Home/End 在链段间移动） */
+export type SegmentNavAction = 'expand-or-descend' | 'collapse-or-ascend' | 'focus-first' | 'focus-last';
+
+/** 压缩链分段导航结果：命中段索引或退化为原有树行为 */
+export type SegmentNavResult = { kind: 'segment'; index: number } | { kind: 'fallback' };
+
+/**
+ * 压缩链分段导航：链上 ←/→ 优先在路径段间移动，到达边界后退化为展开/折叠；
+ * Home/End 直接定位首/末段。非压缩行（trailLength<=1）恒退化。
+ * @param args 动作 + 链段数 + 当前段索引
+ */
+export function resolveSegmentNav(args: {
+	action: SegmentNavAction;
+	trailLength: number;
+	activeIndex: number | null;
+}): SegmentNavResult {
+	/** 末段索引 */
+	const last = args.trailLength - 1;
+	if (args.trailLength <= 1) {
+		return { kind: 'fallback' };
+	}
+	if (args.action === 'focus-first') {
+		return { kind: 'segment', index: 0 };
+	}
+	if (args.action === 'focus-last') {
+		return { kind: 'segment', index: last };
+	}
+	/** 当前段（未激活时从末段起步；越界夹到末段） */
+	const current = args.activeIndex !== null && args.activeIndex >= 0 && args.activeIndex <= last ? args.activeIndex : last;
+	if (args.action === 'expand-or-descend') {
+		return current < last ? { kind: 'segment', index: current + 1 } : { kind: 'fallback' };
+	}
+	return current > 0 ? { kind: 'segment', index: current - 1 } : { kind: 'fallback' };
 }
 
 /** type-ahead 匹配器（800ms 无输入重置的防抖节奏） */

@@ -46,6 +46,7 @@ describe('restoreTeamSession workflow 重建', () => {
         reviewSummary: '评审通过',
         reviewVerdict: 'approved',
         finalSummary: '【最终交付】完成',
+        originalUserRequest: '实现登录页',
       });
     });
 
@@ -69,6 +70,8 @@ describe('restoreTeamSession workflow 重建', () => {
     expect(w2.roleKind).toBe('reviewer');
     expect(session.reviewerTaskId).toBe('rev1-t2');
     expect(session.reviewVerdict).toBe('approved');
+    // info 原始请求随快照恢复：team 模式下用于判定最新持久化轮是否由实时会话承载
+    expect(session.originalUserRequest).toBe('实现登录页');
   });
 
   it('快照无 transcript（旧格式）时恢复不崩溃，workflow 为空但 result 兜底展示', () => {

@@ -530,6 +530,63 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:mergeInfo',
   // info 提交中止（进行中提交的「取消」）与上游差异提交（待拉取/待推送分组）
   'git:abortCommand',
+  // info 仓库状态与继续/中止操作（合并、变基、拣选、还原进行中态）
+  'git:repoState',
+  'git:continueOperation',
+  'git:abortOperation',
+  // info 冲突阶段读取/标记已解决与初始化仓库
+  'git:mergeStages',
+  'git:markResolved',
+  'git:initializeRepository',
+  // info 克隆仓库（面向尚无仓库的目标目录，独立于上下文仓库探测）
+  'git:clone',
+  // info 标签与远端管理
+  'git:listTags',
+  'git:createTag',
+  'git:deleteTag',
+  'git:pushTags',
+  'git:deleteRemoteTag',
+  'git:listRemotes',
+  'git:addRemote',
+  'git:removeRemote',
+  'git:setRemoteUrl',
+  'git:fetchRemote',
+  'git:pruneRemotes',
+  // info 分支与网络操作
+  'git:listBranchesDetailed',
+  'git:listRemoteBranches',
+  'git:deleteRemoteBranch',
+  'git:setBranchUpstream',
+  'git:publishBranch',
+  'git:pushTo',
+  'git:pullFrom',
+  'git:merge',
+  'git:rebase',
+  'git:mergeAbort',
+  'git:rebaseAbort',
+  'git:cherryPickAbort',
+  'git:revertAbort',
+  // info 分区差异、储藏变体与未跟踪文件回收站删除
+  'git:diffStaged',
+  'git:diffWorktree',
+  'git:diffRefs',
+  'git:showIndexFile',
+  'git:stashApply',
+  'git:stashIncludeUntracked',
+  'git:stashStaged',
+  'git:stashDropAll',
+  'git:stashShow',
+  'git:discardUntracked',
+  // info 工作树、子模块、文件历史与 reflog
+  'git:worktreeList',
+  'git:worktreeAdd',
+  'git:worktreeRemove',
+  'git:submoduleList',
+  'git:submoduleInit',
+  'git:submoduleUpdate',
+  'git:submoduleSync',
+  'git:fileHistory',
+  'git:reflog',
 ]);
 
 /** IDE Git RPC（状态/diff/分支/提交/推送；平台环境） */

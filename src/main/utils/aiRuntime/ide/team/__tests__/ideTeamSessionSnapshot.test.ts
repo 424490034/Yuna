@@ -48,7 +48,11 @@ jest.mock('ai', () => ({
 }));
 
 import { StoreStorageKey } from '../../../../../consts';
-import { getIdeTeamSessionSnapshot } from '../ideTeamOrchestrator';
+import {
+  getIdeTeamSessionSnapshot,
+  getIdeTeamTurnSnapshots,
+  markTeamTurnAssistantMessage,
+} from '../ideTeamOrchestrator';
 
 /** 注入一条完整团队会话记录（含 expertAssignmentKey/acceptanceCriteria/result 全字段任务） */
 function seedRecord(threadId: string, record: Record<string, unknown>): void {
@@ -231,5 +235,62 @@ describe('getIdeTeamSessionSnapshot', () => {
     expect(snapshot).not.toBeNull();
     expect(snapshot?.leaderMessage).toBe('');
     expect(snapshot?.reviewSummary).toBe('');
+  });
+
+  it('多轮记录按开始时间升序下发，最近一轮作为恢复会话', () => {
+    mockStoreData.set(StoreStorageKey.IdeYunaTeamStore, {
+      sessions: {
+        'thread-multi': [
+          {
+            threadId: 'thread-multi',
+            userMessageId: 'u2',
+            assistantMessageId: 'a2',
+            phase: 'delivering',
+            tasks: [],
+            planSummary: '第二轮',
+            leaderMessage: '第二轮叙事',
+            finalSummary: '第二轮交付',
+            startedAt: 200,
+            updatedAt: 300,
+          },
+          {
+            threadId: 'thread-multi',
+            userMessageId: 'u1',
+            phase: 'delivering',
+            tasks: [],
+            planSummary: '第一轮',
+            leaderMessage: '第一轮叙事',
+            finalSummary: '第一轮交付',
+            startedAt: 100,
+            updatedAt: 150,
+          },
+        ],
+      },
+    });
+
+    const turns = getIdeTeamTurnSnapshots('thread-multi');
+    expect(turns).toHaveLength(2);
+    expect(turns[0]?.userMessageId).toBe('u1');
+    expect(turns[1]?.userMessageId).toBe('u2');
+    expect(turns[1]?.assistantMessageId).toBe('a2');
+    const latest = getIdeTeamSessionSnapshot('thread-multi');
+    expect(latest?.finalSummary).toBe('第二轮交付');
+  });
+
+  it('markTeamTurnAssistantMessage 按用户消息锚点回填终态消息 id', () => {
+    mockStoreData.set(StoreStorageKey.IdeYunaTeamStore, {
+      sessions: {
+        'thread-anchor': [
+          { threadId: 'thread-anchor', userMessageId: 'u1', startedAt: 1 },
+          { threadId: 'thread-anchor', userMessageId: 'u2', startedAt: 2 },
+        ],
+      },
+    });
+
+    markTeamTurnAssistantMessage('thread-anchor', 'u1', 'a1');
+
+    const turns = getIdeTeamTurnSnapshots('thread-anchor');
+    expect(turns[0]?.assistantMessageId).toBe('a1');
+    expect('assistantMessageId' in (turns[1] ?? {})).toBe(false);
   });
 });
