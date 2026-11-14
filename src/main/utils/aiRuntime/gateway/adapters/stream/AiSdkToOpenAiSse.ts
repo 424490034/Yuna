@@ -22,6 +22,9 @@ import type { OpenAI } from '../types/openai-types'
 import type { FinishReason, UIMessageChunk } from 'ai'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
+import type { ThoughtSignatureReplayMode } from '../../../compat/thoughtSignatureCompatCore'
+import { resolveThoughtSignatureReplayMode } from '../../../compat/thoughtSignatureCompatCore'
+import { buildGeminiExtraContentSignature } from '../../../core/thinkingSignatureReplayCore'
 import { BaseStreamAdapter } from './BaseStreamAdapter'
 
 /**
@@ -33,11 +36,20 @@ type ChatCompletion = OpenAI.Chat.Completions.ChatCompletion
 /**
  * Extended delta type with reasoning_content support (DeepSeek-style)
  */
+/** 工具调用增量（扩展 extra_content：OpenAI 兼容 Gemini 的签名回放载体） */
+interface OpenAiToolCallDelta {
+  index: number
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+  extra_content?: Record<string, unknown>
+}
+
 interface OpenAiCompatibleDelta {
   role?: 'assistant'
   content?: string | null
   reasoning_content?: string | null
-  tool_calls?: ChatCompletionChunkBase['choices'][0]['delta']['tool_calls']
+  tool_calls?: OpenAiToolCallDelta[]
 }
 
 /**
@@ -84,6 +96,7 @@ interface ToolCallState {
   id: string
   name: string
   arguments: string
+  extraContent?: Record<string, unknown>
 }
 
 /**
@@ -101,10 +114,13 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   private currentToolCallIndex = 0
   private finishReason: OpenAiFinishReason = null
   private reasoningContent = ''
+  /** 思考签名回放形态（strip 时不再外发签名） */
+  private readonly signatureReplayMode: ThoughtSignatureReplayMode
 
   constructor(options: StreamAdapterOptions) {
     super(options)
     this.createdTimestamp = Math.floor(Date.now() / 1000)
+    this.signatureReplayMode = resolveThoughtSignatureReplayMode(options.capabilities)
   }
 
   /**
@@ -161,7 +177,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          extraContent: this.buildExtraContent(chunk.providerMetadata)
         })
         break
 
@@ -235,8 +252,29 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     this.emit(chunk)
   }
 
-  private handleToolCall(params: { toolCallId: string; toolName: string; args: unknown }): void {
-    const { toolCallId, toolName, args } = params
+  /** 从 provider metadata 提取 Gemini 思考签名并包装成 extra_content */
+  private buildExtraContent(
+    metadata: Record<string, unknown> | undefined
+  ): Record<string, unknown> | undefined {
+    if (this.signatureReplayMode === 'strip' || !metadata) return undefined
+    for (const namespace of ['google', 'vertex'] as const) {
+      const bucket = metadata[namespace]
+      if (!bucket || typeof bucket !== 'object') continue
+      const signature = (bucket as Record<string, unknown>).thoughtSignature
+      if (typeof signature === 'string' && signature.length > 0) {
+        return buildGeminiExtraContentSignature(namespace, signature)
+      }
+    }
+    return undefined
+  }
+
+  private handleToolCall(params: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+    extraContent?: Record<string, unknown>
+  }): void {
+    const { toolCallId, toolName, args, extraContent } = params
 
     if (this.toolCalls.has(toolCallId)) {
       return
@@ -250,7 +288,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       index,
       id: toolCallId,
       name: toolName,
-      arguments: argsString
+      arguments: argsString,
+      ...(extraContent ? { extraContent } : {})
     })
 
     // Emit tool call chunk
@@ -263,7 +302,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
           function: {
             name: toolName,
             arguments: argsString
-          }
+          },
+          ...(extraContent ? { extra_content: extraContent } : {})
         }
       ]
     })
@@ -351,7 +391,9 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       function: {
         name: tc.name,
         arguments: tc.arguments
-      }
+      },
+      // info 非流式响应同样携带签名载体，便于客户端持久化后回放
+      ...(tc.extraContent ? { extra_content: tc.extraContent } : {})
     }))
 
     const message: OpenAiCompatibleMessage = {

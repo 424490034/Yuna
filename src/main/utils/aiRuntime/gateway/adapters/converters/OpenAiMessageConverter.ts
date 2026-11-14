@@ -9,10 +9,16 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { OpenAIResources, OpenAIChatCompletions } from '../types/openai-types'
 import type { Provider } from '../types'
 import { parseDataUrl } from '../utils/dataUrl'
-import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet, UIMessage } from 'ai'
+import type { FileUIPart, TextUIPart, ToolSet, UIMessage } from 'ai'
 import { tool, zodSchema } from 'ai'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import { convertOpenAiAssistantMessage } from './utils/openAiAssistantMessage'
+import type {
+  ThoughtSignatureReplayCapabilities,
+  ThoughtSignatureReplayMode
+} from '../../../compat/thoughtSignatureCompatCore'
+import { resolveThoughtSignatureReplayMode } from '../../../compat/thoughtSignatureCompatCore'
 import { type JsonSchemaLike, jsonSchemaToZod } from './jsonSchemaToZod'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
 
@@ -35,8 +41,18 @@ export interface ExtendedChatCompletionCreateParams extends OpenAIChatCompletion
 /**
  * Extended assistant message with reasoning_content support (DeepSeek-style)
  */
-interface ExtendedAssistantMessage extends OpenAIResources.ChatCompletionAssistantMessageParam {
+export interface ExtendedAssistantMessage extends OpenAIResources.ChatCompletionAssistantMessageParam {
   reasoning_content?: string | null
+  /** Gemini 兼容端点的消息级思考签名别名 */
+  thinking_signature?: string | null
+  thought_signature?: string | null
+  reasoning_signature?: string | null
+}
+
+/** OpenAI 消息转换器选项 */
+export interface OpenAiMessageConverterOptions {
+  /** 思考签名回放能力位（关闭时剥离历史签名） */
+  capabilities?: ThoughtSignatureReplayCapabilities
 }
 
 /**
@@ -46,8 +62,15 @@ interface ExtendedAssistantMessage extends OpenAIResources.ChatCompletionAssista
  * Supports standard OpenAI messages plus extended features:
  * - reasoning_content (DeepSeek-style thinking)
  * - reasoning_effort parameter
+ * - Gemini extra_content / 消息级思考签名回放
  */
 export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCompletionCreateParams> {
+  /** 思考签名回放形态（strip 时剥离历史签名） */
+  private readonly signatureReplayMode: ThoughtSignatureReplayMode
+
+  constructor(options: OpenAiMessageConverterOptions = {}) {
+    this.signatureReplayMode = resolveThoughtSignatureReplayMode(options.capabilities)
+  }
   /**
    * Convert OpenAI ChatCompletionCreateParams to AI SDK `UIMessage[]`.
    *
@@ -155,42 +178,12 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     msg: ExtendedAssistantMessage,
     toolResultOutputs: Map<string, string>
   ): UIMessage | null {
-    const parts: UIMessage['parts'] = []
-
-    // reasoning_content (DeepSeek-style thinking)
-    if (msg.reasoning_content) {
-      const p: ReasoningUIPart = { type: 'reasoning', text: msg.reasoning_content }
-      parts.push(p)
-    }
-
-    if (msg.content) {
-      if (typeof msg.content === 'string') {
-        parts.push({ type: 'text', text: msg.content })
-      } else if (Array.isArray(msg.content)) {
-        for (const part of msg.content) {
-          if (part.type === 'text' && part.text) parts.push({ type: 'text', text: part.text })
-        }
-      }
-    }
-
-    for (const toolCall of msg.tool_calls ?? []) {
-      if (toolCall.type !== 'function') continue
-      let input: unknown
-      try {
-        input = JSON.parse(toolCall.function.arguments)
-      } catch {
-        input = { raw: toolCall.function.arguments }
-      }
-      const hasResult = toolResultOutputs.has(toolCall.id)
-      const base = { type: 'dynamic-tool' as const, toolName: toolCall.function.name, toolCallId: toolCall.id }
-      const part: DynamicToolUIPart = hasResult
-        ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }
-        : { ...base, state: 'input-available', input }
-      parts.push(part)
-    }
-
-    if (parts.length > 0) return { id: nextUIMessageId(), role: 'assistant', parts }
-    return null
+    return convertOpenAiAssistantMessage({
+      msg,
+      toolResultOutputs,
+      signatureReplayMode: this.signatureReplayMode,
+      messageId: nextUIMessageId()
+    })
   }
 
   /**
