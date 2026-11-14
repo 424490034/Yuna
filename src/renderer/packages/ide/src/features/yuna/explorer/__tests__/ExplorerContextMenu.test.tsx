@@ -8,6 +8,7 @@ import { I18nProvider } from '../../i18n/I18nContext';
 import { ExplorerContextMenu, type ExplorerContextMenuProps, type ExplorerMenuRunner } from '../ExplorerContextMenu';
 import { setCompareSelection, clearCompareSelection, type ExplorerCompareSelection } from '../compareSelection';
 import type { ExplorerRow } from '../flattenRows';
+import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
 
 /** 测试内注入比较基线（直接写模块级 store；act 包裹避免订阅更新告警） */
 function applyCompareSelection(sel: ExplorerCompareSelection): void {
@@ -264,5 +265,35 @@ describe('ExplorerContextMenu 比较分组（暂存基线注入）', () => {
 		} finally {
 			resetCompareSelection();
 		}
+	});
+});
+
+describe('主根与参考根的移除入口', () => {
+	/** 构造根行（rel 为空表示根节点） */
+	function makeRootRow(rootKey: string): ExplorerRow {
+		return {
+			key: `${rootKey}:`,
+			node: { rel: '', name: 'my-project', kind: 'dir', rootKey, parent: null, children: [], loaded: true, ignored: false, mtimeMs: 0 },
+			depth: 0,
+			trail: [],
+			isTruncationMarker: false,
+			nestedCount: 0,
+		};
+	}
+
+	it('参考根根行展示「移除参考项目」并回调 rootKey', () => {
+		const onRemoveRoot = jest.fn();
+		const props = makeProps({ menu: { x: 10, y: 10, row: makeRootRow('ref-root') }, onRemoveRoot });
+		renderMenu(props);
+		const item = screen.getByText('移除参考项目');
+		fireEvent.mouseDown(item);
+		expect(onRemoveRoot).toHaveBeenCalledWith('ref-root');
+	});
+
+	it('主根根行不展示「移除参考项目」', () => {
+		const onRemoveRoot = jest.fn();
+		const props = makeProps({ menu: { x: 10, y: 10, row: makeRootRow(MAIN_ROOT_KEY) }, onRemoveRoot });
+		renderMenu(props);
+		expect(screen.queryByText('移除参考项目')).toBeNull();
 	});
 });

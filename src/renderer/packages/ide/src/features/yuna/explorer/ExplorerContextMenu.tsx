@@ -12,6 +12,7 @@ import { resolveCompareAvailability, useCompareSelection, type ExplorerCompareSe
 import { MenuBox, MenuItemButton, ItemLabel, ItemKey, MenuSeparator } from './contextMenuStyles';
 import { buildContextMenuGroups, type MenuItemDef, type OpenWithGroup, type CompareGroup, type ContextMenuGroupsInput } from './contextMenuItems';
 import { extNameOf } from './pathUtils';
+import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
 
 /** 菜单锚点状态（row=null 表示树空白区=根级菜单） */
 export type ExplorerMenuState = { x: number; y: number; row: ExplorerRow | null };
@@ -234,7 +235,11 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 				},
 			},
 			// 参考项目根行「移除参考项目」：仅根行且有回调时置尾展示
-			removeRoot: row !== null && row.node.rel === '' && onRemoveRoot ? { run: () => onRemoveRoot(row.node.rootKey) } : null,
+			// info 移除参考项目仅对参考根开放（主根恒在，不提供移除入口）
+		removeRoot:
+			row !== null && row.node.rel === '' && row.node.rootKey !== MAIN_ROOT_KEY && onRemoveRoot
+				? { run: () => onRemoveRoot(row.node.rootKey) }
+				: null,
 		}),
 		// 依赖逐项列全（openWithGroup/compareGroup 每渲染重建，进依赖保证动作新鲜）
 		[isFile, isDir, row, canBrowser, canPaste, openWithGroup, compareGroup, altHeld, runner, onAddToChat, onRemoveRoot, t],
