@@ -3,6 +3,17 @@
  * 渲染层与主进程共用同一套分组与启用判定，避免展示与注入口径漂移。
  */
 
+/** 能力可用性四态：可用 / 不可用 / 未探测 / 探测失败 */
+export const CAPABILITY_AVAILABILITY_STATES = [
+	'available',
+	'unavailable',
+	'unprobed',
+	'probe_failed',
+] as const;
+
+/** 能力可用性状态 */
+export type CapabilityAvailabilityState = (typeof CAPABILITY_AVAILABILITY_STATES)[number];
+
 /** 能力来源标识 */
 export const CAPABILITY_SOURCE_IDS = ['user', 'workspace', 'plugin', 'legacy'] as const;
 

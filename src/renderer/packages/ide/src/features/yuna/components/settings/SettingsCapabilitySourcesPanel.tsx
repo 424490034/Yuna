@@ -9,6 +9,7 @@ import {
 	CAPABILITY_SOURCE_IDS,
 	isCapabilitySourceEnabled,
 	normalizeCapabilitySourceOverrides,
+	type CapabilityAvailabilityState,
 	type CapabilityKind,
 	type CapabilitySourceGroup,
 } from '../../../../../../../../shared/ide/capabilitySources';
@@ -87,6 +88,12 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 		[data],
 	);
 
+	/** 各来源可用性四态（旧快照缺失时按启停兜底推断） */
+	const availability = useMemo(
+		() => data?.capabilitySources?.availability,
+		[data],
+	);
+
 	/** 切换来源启停 */
 	const toggleSource = useCallback(
 		(source: CapabilitySourceGroup['source'], enabled: boolean) => {
@@ -128,6 +135,8 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 						const group = groups.find((item) => item.source === sourceId);
 						const enabled = isCapabilitySourceEnabled(overrides, sourceId);
 						const entries = group?.entries ?? [];
+						const state: CapabilityAvailabilityState =
+							availability?.[sourceId] ?? (enabled ? 'unprobed' : 'unavailable');
 						return (
 							<div key={sourceId} className="ref-settings-agent-card ref-capability-source-card">
 								<div className="ref-capability-source-head">
@@ -137,6 +146,15 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 										</span>
 										<span className="ref-settings-field-hint">
 											{t('settings.capabilities.count', { count: entries.length })}
+										</span>
+										<span
+											className={
+												state === 'probe_failed'
+													? 'ref-settings-field-hint ref-settings-field-hint--error'
+													: 'ref-settings-field-hint'
+											}
+										>
+											{t(`settings.capabilities.state.${state}`)}
 										</span>
 									</div>
 									<Switch
@@ -150,7 +168,22 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 										{t('settings.capabilities.sourceDisabled')}
 									</p>
 								)}
-								{enabled && entries.length === 0 ? (
+								{enabled && state === 'unavailable' ? (
+									<p className="ref-settings-field-hint">
+										{t('settings.capabilities.state.unavailableHint')}
+									</p>
+								) : null}
+								{enabled && state === 'unprobed' ? (
+									<p className="ref-settings-field-hint">
+										{t('settings.capabilities.state.unprobedHint')}
+									</p>
+								) : null}
+								{enabled && state === 'probe_failed' ? (
+									<p className="ref-settings-field-hint ref-settings-field-hint--error">
+										{t('settings.capabilities.state.probeFailedHint')}
+									</p>
+								) : null}
+								{enabled && state === 'available' && entries.length === 0 ? (
 									<p className="ref-settings-field-hint">
 										{t('settings.capabilities.empty')}
 									</p>

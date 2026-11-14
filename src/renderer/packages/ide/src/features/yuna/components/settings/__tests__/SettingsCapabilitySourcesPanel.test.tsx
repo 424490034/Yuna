@@ -15,6 +15,12 @@ jest.mock('../../../apis/ecosystem', () => ({
 			capabilitySources: {
 				generatedAt: 1,
 				errors: [],
+				availability: {
+					user: 'probe_failed',
+					workspace: 'available',
+					plugin: 'unprobed',
+					legacy: 'available',
+				},
 				groups: [
 					{ source: 'user', enabled: true, entries: [], counts: {} },
 					{
@@ -64,6 +70,21 @@ describe('SettingsCapabilitySourcesPanel', () => {
 				capabilitySourceOverrides: expect.objectContaining({ user: false }),
 			}),
 		);
+	});
+
+	it('按四态展示来源状态：探测失败与未探测可区分', () => {
+		render(
+			<I18nProvider>
+				<SettingsCapabilitySourcesPanel
+					value={defaultAgentCustomization()}
+					onChange={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		expect(screen.getByText('探测失败')).toBeTruthy();
+		expect(screen.getByText('未探测')).toBeTruthy();
+		expect(screen.getByText('该来源探测失败，已按保守策略回退。')).toBeTruthy();
+		expect(screen.getByText('该来源尚未探测，首次使用时才会扫描。')).toBeTruthy();
 	});
 
 	it('能力源标题只渲染一次', () => {

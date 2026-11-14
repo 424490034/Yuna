@@ -2,7 +2,9 @@
  * 生态能力契约（与主进程 `/ide/ecosystem/rpc` 响应一致）。
  */
 import type {
+	CapabilityAvailabilityState,
 	CapabilitySourceGroup,
+	CapabilitySourceId,
 } from '../../../../../../../shared/ide/capabilitySources';
 
 /** 条目类型 */
@@ -109,6 +111,8 @@ export interface EcosystemCapabilitySourcesSnapshot {
 	groups: CapabilitySourceGroup[];
 	/** 扫描错误 */
 	errors: string[];
+	/** 各来源可用性四态 */
+	availability: Record<CapabilitySourceId, CapabilityAvailabilityState>;
 }
 
 /** RPC 响应 */
