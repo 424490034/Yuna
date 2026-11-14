@@ -267,4 +267,17 @@ describe('AcpStreamAdapter lifecycle 路由（T21）', () => {
     expect(applied!.lastSeq).toBe(5);
     expect(applied!.draft).toEqual(draft);
   });
+
+  it('turn_stalled 写入提示态，后续活动/终结清空', () => {
+    let draft = createEmptyAcpChatDraft();
+    draft = apply(draft, makeLifecycle(1, { kind: 'turn_stalled', phase: 'warning', idleMs: 120_000 }))!.draft;
+    expect(draft.stall).toEqual({ phase: 'warning', idleMs: 120_000 });
+    // info 任何真实更新视为恢复
+    draft = apply(draft, makeUpdate(2, { kind: 'message_delta', text: 'back' }))!.draft;
+    expect(draft.stall).toBeNull();
+    // info 回合终结同样清空
+    draft = apply(draft, makeLifecycle(3, { kind: 'turn_stalled', phase: 'aborting', idleMs: 300_000 }))!.draft;
+    draft = apply(draft, makeLifecycle(4, { kind: 'turn_finished', error: 'timeout' }))!.draft;
+    expect(draft.stall).toBeNull();
+  });
 });

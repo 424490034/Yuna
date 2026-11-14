@@ -42,7 +42,7 @@ export function buildPeakContext(settings: PetSettings): PeakPricingContext {
   };
 }
 
-/** 事件费用三桶 + 总额（全局币种） */
+/** 事件费用四桶 + 总额（全局币种） */
 export interface EventCost {
   /** 输入（缓存未命中）费用 */
   input: number;
@@ -54,6 +54,8 @@ export interface EventCost {
   cacheWrite: number;
   /** 合计 */
   total: number;
+  /** 缓存节省（相对全量未缓存输入的差额；可能为 0） */
+  saved?: number;
 }
 
 /** 旧名兼容（元口径时代的导出名） */
@@ -281,7 +283,11 @@ const computePricedCost = (
   const output = (sum(event.output) / M) * unit.output;
   const cacheRead = (sum(event.cacheRead) / M) * unit.cacheRead;
   const cacheWrite = (sum(event.cacheWrite) / M) * unit.cacheWrite;
-  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+  // info 缓存节省 = 全量 prompt 按输入价 − 实际 prompt 四桶价；用于解释命中/未命中费用对比
+  const promptTotal = uncachedInput + sum(event.cacheRead) + sum(event.cacheWrite);
+  const noCachePromptCost = (promptTotal / M) * unit.input;
+  const saved = Math.max(0, noCachePromptCost - (input + cacheRead + cacheWrite));
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, saved };
 };
 
 /** 内置目录口径四桶费用（USD；未登记返回 null） */
@@ -298,10 +304,14 @@ const computeCatalogCostBuckets = (event: IdeUsageEvent): EventCost | null => {
   const output = (sum(event.output) / M) * card.outputPerMillion;
   const cacheRead = (sum(event.cacheRead) / M) * cacheReadRate;
   const cacheWrite = (sum(event.cacheWrite) / M) * cacheWriteRate;
-  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+  // info 缓存节省 = 全量 prompt 按输入价 − 实际 prompt 四桶价；用于解释命中/未命中费用对比
+  const promptTotal = uncachedInput + sum(event.cacheRead) + sum(event.cacheWrite);
+  const noCachePromptCost = (promptTotal / M) * card.inputPerMillion;
+  const saved = Math.max(0, noCachePromptCost - (input + cacheRead + cacheWrite));
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, saved };
 };
 
-/** 单事件费用三桶计算（设置价目优先 → 内置目录 USD 回落 → 0；统一换算到全局币种） */
+/** 单事件费用四桶计算（设置价目优先 → 内置目录 USD 回落 → 0；统一换算到全局币种） */
 export function computeEventCost(
   event: IdeUsageEvent,
   pricing: PetModelPrice[],
@@ -311,7 +321,7 @@ export function computeEventCost(
   const sourceCurrency: PriceCurrency = price?.currency ?? 'USD';
   const raw = price ? computePricedCost(event, price, ctx) : computeCatalogCostBuckets(event);
   if (!raw) {
-    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, saved: 0 };
   }
   const targetCurrency = ctx?.currency ?? sourceCurrency;
   const usdToCny = ctx?.usdToCny ?? 0;
@@ -319,19 +329,21 @@ export function computeEventCost(
   const output = convertPriceAmount(raw.output, sourceCurrency, targetCurrency, usdToCny);
   const cacheRead = convertPriceAmount(raw.cacheRead, sourceCurrency, targetCurrency, usdToCny);
   const cacheWrite = convertPriceAmount(raw.cacheWrite, sourceCurrency, targetCurrency, usdToCny);
-  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+  const saved = convertPriceAmount(raw.saved ?? 0, sourceCurrency, targetCurrency, usdToCny);
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, saved };
 }
 
 /** 旧名兼容：历史调用方按元口径命名，行为已改为全局币种 */
 export const computeEventCostCny = computeEventCost;
 
-/** 费用三桶累加 */
+/** 费用四桶累加 */
 const addCost = (a: EventCost, b: EventCost): EventCost => ({
   input: a.input + b.input,
   output: a.output + b.output,
   cacheRead: a.cacheRead + b.cacheRead,
   cacheWrite: a.cacheWrite + b.cacheWrite,
   total: a.total + b.total,
+  saved: (a.saved ?? 0) + (b.saved ?? 0),
 });
 
 /** 按会话聚合用量与费用（fromMs 含头 / toMs 不含尾；ctx 缺省按全空闲价） */
@@ -357,13 +369,14 @@ export function aggregateThreadUsage(
     cacheRead: 0,
     cacheWrite: 0,
     total: 0,
+    saved: 0,
   };
   for (const e of events) {
     if (e.threadId !== threadId || e.at < fromMs || e.at >= toMs) {
       continue;
     }
     const cost = computeEventCostCny(e, pricing, ctx);
-    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    // info 输入桶按未缓存输入统计（与费用四桶同口径）
     empty.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     empty.outputTokens += sum(e.output);
     empty.cacheReadTokens += sum(e.cacheRead);
@@ -372,6 +385,44 @@ export function aggregateThreadUsage(
     Object.assign(empty, addCost(empty, cost));
   }
   return empty;
+}
+
+/**
+ * 聚合最近一轮（turn / turn-error）费用
+ * 预热与子代理事件不计入「本轮」：它们不属于用户可见的当前轮次统计。
+ * @param events 用量事件
+ * @param threadId 会话线程 id
+ * @param fromMs 范围起点（含）
+ * @param toMs 范围终点（不含）
+ * @param pricing 设置价目
+ * @param ctx 峰谷/币种上下文
+ * @returns 最近一轮汇总；无轮次事件返回 null
+ */
+export function aggregateLastTurnUsage(
+  events: IdeUsageEvent[],
+  threadId: string,
+  fromMs: number,
+  toMs: number,
+  pricing: PetModelPrice[],
+  ctx?: PeakPricingContext,
+): ThreadUsageSummary | null {
+  let latest: IdeUsageEvent | null = null;
+  for (const event of events) {
+    if (event.threadId !== threadId || event.at < fromMs || event.at >= toMs) {
+      continue;
+    }
+    const purpose = event.purpose ?? 'turn';
+    if (purpose !== 'turn' && purpose !== 'turn-error') {
+      continue;
+    }
+    if (!latest || event.at >= latest.at) {
+      latest = event;
+    }
+  }
+  if (!latest) {
+    return null;
+  }
+  return aggregateThreadUsage([latest], threadId, latest.at, latest.at + 1, pricing, ctx);
 }
 
 /** 按北京小时聚合（fromMs..toMs 窗口内事件；ctx 缺省按全空闲价） */
@@ -415,7 +466,7 @@ export function aggregateUsageByHour(
         bucket.peak = 1;
       }
     }
-    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    // info 输入桶按未缓存输入统计（与费用四桶同口径）
     bucket.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     bucket.outputTokens += sum(e.output);
     bucket.cacheReadTokens += sum(e.cacheRead);
@@ -459,7 +510,7 @@ export function aggregateUsageByDay(
       };
       map.set(key, bucket);
     }
-    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    // info 输入桶按未缓存输入统计（与费用四桶同口径）
     bucket.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     bucket.outputTokens += sum(e.output);
     bucket.cacheReadTokens += sum(e.cacheRead);

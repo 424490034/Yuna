@@ -377,7 +377,9 @@ export enum NodeIPCServerUrl {
   Aria2InitApp = '/aria2/app/init',
   Aria2QuitApp = '/aria2/app/quit',
   Aria2LoadConfig = '/aria2/app/load/config',
+  Aria2LoadPreferences = '/aria2/app/load/preferences',
   Aria2SavePreference = '/aria2/app/save/preference',
+  Aria2SaveRestartPreference = '/aria2/app/save/restart-preference',
 
   // 任务管理接口 - 添加任务
   Aria2AddUriTask = '/aria2/task/add/uri',
@@ -407,12 +409,19 @@ export enum NodeIPCServerUrl {
   Aria2GetTaskUris = '/aria2/task/uris',
   Aria2GetTaskOptions = '/aria2/task/options',
   Aria2GetTaskPeers = '/aria2/task/peers',
+  Aria2LookupPeerGeo = '/aria2/peer/geo',
   Aria2GetTaskServers = '/aria2/task/servers',
   Aria2ChangeTaskPosition = '/aria2/task/position/change',
   Aria2ChangeTaskUri = '/aria2/task/uri/change',
+  Aria2ChangeTaskTrackers = '/aria2/task/trackers/change',
   Aria2ChangeTaskOptions = '/aria2/task/options/change',
   Aria2PurgeTaskResult = '/aria2/task/result/purge',
   Aria2RemoveTaskResult = '/aria2/task/result/remove',
+  Aria2ReAddTask = '/aria2/task/readd',
+  Aria2StopSeeding = '/aria2/task/seed/stop',
+  Aria2ChangeBtStorage = '/aria2/task/storage/change',
+  Aria2GetBtStorageOperation = '/aria2/task/storage/operation',
+  Aria2CancelBtStorageOperation = '/aria2/task/storage/cancel',
 
   // 配置管理接口
   Aria2GetGlobalOptions = '/aria2/config/global/options',
@@ -430,6 +439,29 @@ export enum NodeIPCServerUrl {
   Aria2StartEngine = '/aria2/engine/start',
   Aria2StopEngine = '/aria2/engine/stop',
   Aria2RestartEngine = '/aria2/engine/restart',
+
+  // 下载中心监控接口
+  Aria2QueryActivity = '/aria2/activity/query',
+  Aria2QueryTaskActivity = '/aria2/activity/task',
+  Aria2ClearActivity = '/aria2/activity/clear',
+  Aria2QueryTransferStats = '/aria2/stats/transfer',
+  Aria2QueryNotifications = '/aria2/notification/list',
+  Aria2MarkNotificationRead = '/aria2/notification/read',
+  Aria2MarkAllNotificationsRead = '/aria2/notification/read/all',
+  Aria2RemoveNotification = '/aria2/notification/remove',
+  Aria2ClearNotifications = '/aria2/notification/clear',
+  Aria2GetTrackerSources = '/aria2/tracker/sources',
+  Aria2SaveTrackerSources = '/aria2/tracker/sources/save',
+  Aria2GetTrackerState = '/aria2/tracker/state',
+  Aria2SyncTrackers = '/aria2/tracker/sync',
+  Aria2GetEffectiveTrackers = '/aria2/tracker/effective',
+  Aria2SaveTrackerBlacklist = '/aria2/tracker/blacklist/save',
+  Aria2ProbeTrackers = '/aria2/tracker/probe',
+  Aria2GetNatStatus = '/aria2/nat/status',
+  Aria2RefreshNatMapping = '/aria2/nat/refresh',
+  Aria2GetNatExternalAddress = '/aria2/nat/external-address',
+  Aria2BatchDeleteFiles = '/aria2/task/batch/delete/files',
+  Aria2ParseTorrent = '/aria2/torrent/parse',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',
@@ -887,6 +919,9 @@ export enum NodeIPCServerUrl {
   McpGetDescription = '/mcp/get-description',
   McpUploadPackage = '/mcp/upload-package',
   McpReorderServers = '/mcp/reorder-servers',
+  // info 远程 server 授权治理（重新授权 / 取消授权）
+  McpReauthorize = '/mcp/reauthorize',
+  McpUnauthorize = '/mcp/unauthorize',
   // info MCP 连接状态 SSE 事件流（首帧全量快照 + 后续增量推送）
   McpStatusEvents = '/mcp/status/events',
 
@@ -1276,6 +1311,10 @@ export enum NodeIPCServerUrl {
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 常驻服务 RPC（列举/状态/日志/停止/重启）
   IdeServiceRpc = '/ide/service/rpc',
+  // info IDE 后台任务 RPC（快照列举/取消）
+  IdeAsyncJobRpc = '/ide/async-job/rpc',
+  // info IDE 目标模式状态 RPC（当前线程 goal 快照）
+  IdeGoalStateRpc = '/ide/goal-state/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）

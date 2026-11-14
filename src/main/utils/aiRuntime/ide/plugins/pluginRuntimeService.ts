@@ -30,6 +30,13 @@ import {
   type PluginMcpServerItem,
   type PluginSkillItem,
 } from './pluginContribution';
+import {
+  parsePluginExtendedContributions,
+  type PluginHookItem,
+  type PluginSettingItem,
+  type PluginToolItem,
+} from './pluginContributionExtended';
+import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
@@ -41,6 +48,7 @@ import {
   resolvePluginManifestPathSync,
 } from './pluginFs';
 import type { McpServerConfig } from '../../mcp/types';
+import { aiLogger } from '../../../logger';
 
 /** 插件 MCP override（按 server id 覆盖启停/自启） */
 export interface PluginMcpOverride {
@@ -63,6 +71,12 @@ export interface PluginRuntimeState {
   commands: PluginCommandItem[];
   /** 全部 MCP server 贡献（override 已应用） */
   mcpServers: PluginMcpServerItem[];
+  /** 全部工具贡献 */
+  tools: PluginToolItem[];
+  /** 全部钩子贡献 */
+  hooks: PluginHookItem[];
+  /** 全部设置贡献 */
+  settings: PluginSettingItem[];
 }
 
 /** claude/codex 生态插件清单（宽松解析） */
@@ -216,6 +230,12 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
         contributionKey,
       }),
     ];
+    // info 扩展贡献解析：工具/钩子/设置逐条隔离，非法声明只跳过自身并记录错误
+    const extended = parsePluginExtendedContributions({
+      contribution: parsed.contribution,
+      pluginKey: parsed.pluginId,
+      origin: scope,
+    });
     return {
       pluginId: contributionKey,
       pluginName: parsed.name,
@@ -224,6 +244,10 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
       skills,
       commands,
       mcpServers: [],
+      tools: extended.tools,
+      hooks: extended.hooks,
+      settings: extended.settings,
+      contributionErrors: extended.errors,
     };
   }
 
@@ -303,6 +327,10 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     skills: mergeSkillsBySlug([...claudeSkills, ...codexSkills], agentSkills),
     commands,
     mcpServers,
+    tools: [],
+    hooks: [],
+    settings: [],
+    contributionErrors: [],
   };
 }
 
@@ -346,6 +374,9 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
     skills: [...pluginSkillsUser, ...pluginSkillsProject],
     commands: [...pluginCommandsProject, ...pluginCommandsUser],
     mcpServers: pluginMcpServers,
+    tools: plugins.flatMap((plugin) => plugin.tools ?? []),
+    hooks: plugins.flatMap((plugin) => plugin.hooks ?? []),
+    settings: plugins.flatMap((plugin) => plugin.settings ?? []),
   };
 }
 
@@ -392,6 +423,19 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     ...baseState,
     mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
   };
+  // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
+  try {
+    const registration = registerPluginSettingDefinitions(state.settings);
+    if (registration.errors.length > 0) {
+      aiLogger.warn(
+        `[ide-plugin] 插件设置注册部分失败: ${registration.errors.join('；')}`,
+      );
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-plugin] 插件设置注册失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   runtimeCache = { key: cacheKey, state };
   return state;
 }

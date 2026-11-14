@@ -52,13 +52,51 @@ const EDIT_RESULT_DIFF_FENCE_LANG = 'yuna-edit-diff';
  * 围栏仅供渲染层展示修改卡，模型上下文无收益（与模型刚提交的 input 高度冗余），
  * 回放发 LLM 前剥除；无围栏或剥离后为空时按原文处理。
  */
-function stripEditResultDiffFence(text: string): string {
+export function stripEditResultDiffFence(text: string): string {
   const openMarker = `\n\`\`\`${EDIT_RESULT_DIFF_FENCE_LANG}\n`;
   const openIdx = text.indexOf(openMarker);
   if (openIdx < 0) {
     return text;
   }
   return text.slice(0, openIdx).trimEnd();
+}
+
+/**
+ * 出站消息剥离 edit diff 展示围栏（live 与 replay 同字节，护前缀缓存）。
+ * 工具结果正文在落库时保留围栏供渲染层展示修改卡；发给模型前统一剥离，
+ * 与 chatHistoryReplayCore 回放路径（toolResultOutput）保持完全一致。
+ * @param messages 出站 ModelMessage 数组
+ * @returns 剥离围栏后的新数组（无命中零拷贝直通）
+ */
+export function stripEditDiffFenceFromModelMessages(messages: ModelMessage[]): ModelMessage[] {
+  let arrayChanged = false;
+  const next = messages.map((message) => {
+    if (message.role !== 'tool' || !Array.isArray(message.content)) {
+      return message;
+    }
+    let contentChanged = false;
+    const content = message.content.map((part) => {
+      if (part.type !== 'tool-result') {
+        return part;
+      }
+      const output = part.output as { type?: string; value?: unknown } | undefined;
+      if (output?.type !== 'text' || typeof output.value !== 'string') {
+        return part;
+      }
+      const stripped = stripEditResultDiffFence(output.value);
+      if (stripped === output.value) {
+        return part;
+      }
+      contentChanged = true;
+      return { ...part, output: { ...output, value: stripped } };
+    });
+    if (!contentChanged) {
+      return message;
+    }
+    arrayChanged = true;
+    return { ...message, content } as ModelMessage;
+  });
+  return arrayChanged ? next : messages;
 }
 
 /** 工具块 → 标准ToolResultOutput（中断/失败合成 error-text；结构化多模态走 content；其余回放文本值） */

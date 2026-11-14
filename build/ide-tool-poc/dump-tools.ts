@@ -17,7 +17,7 @@ const session = {
   settings: Settings.isolated(),
 };
 
-const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit', 'think', 'hub', 'github', 'checkpoint', 'rewind', 'debug', 'lsp'];
+const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit', 'think', 'hub', 'github', 'checkpoint', 'rewind', 'debug', 'lsp', 'eval'];
 const out: Record<string, unknown> = {};
 
 const failed: string[] = [];

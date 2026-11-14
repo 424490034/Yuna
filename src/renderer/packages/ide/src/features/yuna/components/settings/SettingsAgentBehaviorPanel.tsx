@@ -202,6 +202,21 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 				</div>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.hideSecretsTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.hideSecretsDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.hideSecrets === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.hideSecrets === true}
+						onClick={() => patch({ hideSecrets: v.hideSecrets !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.referencesEditableTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.referencesEditableDesc')}</p>
 					</div>
@@ -486,6 +501,22 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 							{ value: 'idle', label: t('agentSettings.cacheWarmingModeIdle') },
 							{ value: 'streaming', label: t('agentSettings.cacheWarmingModeStreaming') },
 							{ value: 'off', label: t('agentSettings.cacheWarmingModeOff') },
+						]}
+					/>
+				</label>
+				{/* info 提示词缓存 TTL 档位：short=5m（默认）/ long=1h（需端点支持 extended-cache-ttl） */}
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
+					<span>{t('agentSettings.promptCacheTtlLabel')}</span>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
+						{t('agentSettings.promptCacheTtlDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.promptCacheTtlLabel')}
+						value={v.promptCacheTtl ?? 'short'}
+						onChange={(next) => patch({ promptCacheTtl: next === 'long' ? 'long' : 'short' })}
+						options={[
+							{ value: 'short', label: t('agentSettings.promptCacheTtlShort') },
+							{ value: 'long', label: t('agentSettings.promptCacheTtlLong') },
 						]}
 					/>
 				</label>

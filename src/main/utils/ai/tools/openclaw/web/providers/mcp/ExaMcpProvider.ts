@@ -1,65 +1,110 @@
 import { BaseWebSearchProvider } from '../base/BaseProvider';
-import type { 
-  WebSearchProvider, 
-  WebSearchResponse, 
-  WebSearchResult, 
-  WebSearchExecutionConfig, 
+import type {
+  WebSearchProvider,
+  WebSearchResponse,
+  WebSearchResult,
+  WebSearchExecutionConfig,
   WebSearchCapability,
-  WebSearchCheckProviderResponse 
+  WebSearchCheckProviderResponse,
 } from '../../../../_shared/webSearchTypes';
+import { exaMcpContents, exaMcpSearch } from '../exaBridge';
 
-/** Exa MCP Provider - 通过 MCP 协议调用 Exa 搜索 */
+/** Exa MCP Provider - 通过官方远程 MCP 端点调用搜索与内容抓取 */
 export class ExaMcpProvider extends BaseWebSearchProvider {
   constructor(provider: WebSearchProvider) {
     super(provider);
   }
 
-  /** 搜索关键词（通过 MCP 协议） */
-  async searchKeywords(input: string, config: WebSearchExecutionConfig, httpOptions?: RequestInit): Promise<WebSearchResponse> {
+  /** 读取 MCP 端点（能力 apiHost 可覆盖默认端点） */
+  private mcpEndpoint(): string {
+    const cap = this.providerConfig.capabilities.find(
+      (item) => item.feature === 'searchKeywords',
+    );
+    return cap?.apiHost?.trim() || '';
+  }
+
+  /** 搜索关键词（MCP tools/call） */
+  async searchKeywords(
+    input: string,
+    config: WebSearchExecutionConfig,
+    httpOptions?: RequestInit,
+  ): Promise<WebSearchResponse> {
     this.log('info', `ExaMCP searchKeywords: query="${input}"`);
-
-    // MCP 协议调用（占位，待实现 MCP 传输层）
-    // 当前回退到直接 HTTP 调用
-    const apiUrl = this.resolveApiUrl('searchKeywords', '/search');
-    const apiKey = this.resolveApiKey(true);
-
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey
-      },
-      body: JSON.stringify({
-        query: input,
-        numResults: config.maxResults,
-        type: 'auto',
-        contents: { text: true }
-      }),
-      signal: httpOptions?.signal
+    const results = await exaMcpSearch({
+      apiKey: this.resolveApiKey(true),
+      mcpUrl: this.mcpEndpoint() || undefined,
+      query: input,
+      count: config.maxResults,
+      signal: httpOptions?.signal ?? undefined,
     });
-
-    if (!response.ok) {
-      throw new Error(`ExaMCP error: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json() as { results?: Array<{ title: string; url: string; text: string }> };
-    const results: WebSearchResult[] = (data.results || []).map((item) => ({
-      title: item.title,
-      url: item.url,
-      content: item.text || '',
-      sourceInput: input
-    }));
-
     return {
       providerId: this.providerConfig.id,
       capability: 'searchKeywords',
       inputs: [input],
-      results
+      results: results.map(toWebResult),
     };
   }
 
-  /** 验证连接 */
-  async checkProvider(_capability: WebSearchCapability): Promise<WebSearchCheckProviderResponse> {
-    return { valid: true, error: 'MCP 协议 Provider 暂不支持连接验证' };
+  /** 抓取 URL 内容（MCP 逐链接调用） */
+  async fetchUrls(
+    input: string,
+    _config: WebSearchExecutionConfig,
+    httpOptions?: RequestInit,
+  ): Promise<WebSearchResponse> {
+    const apiKey = this.resolveApiKey(true);
+    const urls = input
+      .split(/[\s,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const results: WebSearchResult[] = [];
+    for (const url of urls) {
+      const items = await exaMcpContents({
+        apiKey,
+        mcpUrl: this.mcpEndpoint() || undefined,
+        url,
+        signal: httpOptions?.signal ?? undefined,
+      });
+      results.push(...items.map(toWebResult));
+    }
+    return {
+      providerId: this.providerConfig.id,
+      capability: 'fetchUrls',
+      inputs: urls,
+      results,
+    };
   }
+
+  /** 验证连接（发起一次最小 MCP 搜索） */
+  async checkProvider(_capability: WebSearchCapability): Promise<WebSearchCheckProviderResponse> {
+    try {
+      const apiKey = this.resolveApiKey(true);
+      await exaMcpSearch({
+        apiKey,
+        mcpUrl: this.mcpEndpoint() || undefined,
+        query: 'test',
+        count: 1,
+      });
+      return { valid: true };
+    } catch (error) {
+      return {
+        valid: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+}
+
+/** 桥接结果转统一搜索结果 */
+function toWebResult(item: {
+  title: string;
+  url: string;
+  content: string;
+  sourceInput: string;
+}): WebSearchResult {
+  return {
+    title: item.title,
+    url: item.url,
+    content: item.content,
+    sourceInput: item.sourceInput,
+  };
 }

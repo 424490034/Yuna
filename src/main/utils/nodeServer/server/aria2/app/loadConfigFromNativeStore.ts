@@ -32,6 +32,21 @@ export default async function loadConfigFromNativeStore(_props: LoadConfigProps)
 
   const config = await Aria2Application.engineClient.getGlobalOption();
 
+  // 凭据类字段不返回渲染进程
+  [
+    'rpcSecret',
+    'allProxyPasswd',
+    'httpProxyPasswd',
+    'httpsProxyPasswd',
+    'ftpProxyPasswd',
+    'httpPasswd',
+    'ftpPasswd',
+    'header',
+    'saveCookies',
+  ].forEach((key) => {
+    delete config[key];
+  });
+
   aria2Logger.info('[Aria2-Server] Aria2配置加载成功');
 
   return config;

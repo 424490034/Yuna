@@ -1,0 +1,83 @@
+/** asyncJobSnapshotCore 测试：快照映射与小组件输入派生。 */
+
+import {
+  buildIdeAsyncJobSnapshot,
+  buildIdeAsyncJobSnapshots,
+} from '../asyncJobSnapshotCore';
+import type { IdeAsyncJob, IdeJobPipeStreams } from '../asyncJobManagerCore';
+
+/** 构造带管道输出的假任务 */
+function makeJob(patch: Partial<IdeAsyncJob> = {}): IdeAsyncJob {
+  return {
+    id: 'job-test-1',
+    threadId: 'thread-1',
+    type: 'bash',
+    status: 'running',
+    startTime: 1000,
+    endTime: undefined,
+    label: 'pnpm test',
+    intent: '运行测试',
+    abortController: new AbortController(),
+    delivered: false,
+    ...patch,
+  };
+}
+
+/** 假管道：单流返回给定字节 */
+function makeStreams(text: string, total = text.length, start = 0): IdeJobPipeStreams {
+  return {
+    list: () => [{ id: 0, open: true, total, producer: 'stdout', consumer: 'job' }],
+    read: () => ({ data: Buffer.from(text), start }),
+    closeAll: () => undefined,
+  };
+}
+
+describe('buildIdeAsyncJobSnapshot', () => {
+  it('运行中任务映射管道输出并派生 text/stat/meter', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      makeJob({ streams: makeStreams('hello', 5, 2), deadlineAt: 6000 }),
+      3000,
+    );
+    expect(snapshot).toMatchObject({
+      id: 'job-test-1',
+      status: 'running',
+      label: 'pnpm test',
+      intent: '运行测试',
+      truncated: true,
+    });
+    expect(snapshot.progressText).toContain('运行中');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    expect(text?.text).toContain('hello');
+    const stat = snapshot.widgetInputs.find((item) => item.kind === 'stat');
+    expect(stat?.value).toBe(5);
+    const meter = snapshot.widgetInputs.find((item) => item.kind === 'meter');
+    expect(meter).toMatchObject({ value: 2000, max: 5000 });
+  });
+
+  it('结算任务使用结果文本并截断超长输出', () => {
+    const snapshot = buildIdeAsyncJobSnapshot(
+      makeJob({
+        status: 'completed',
+        endTime: 7000,
+        resultText: 'x'.repeat(5000),
+      }),
+      8000,
+    );
+    expect(snapshot.endTime).toBe(7000);
+    expect(snapshot.truncated).toBe(true);
+    expect(snapshot.progressText).toContain('已完成');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    expect(text?.text?.length).toBe(4000);
+  });
+
+  it('失败任务展示错误文本，批量构建保持顺序', () => {
+    const failed = buildIdeAsyncJobSnapshot(
+      makeJob({ id: 'job-2', status: 'failed', endTime: 5000, errorText: 'exit 1' }),
+      6000,
+    );
+    expect(failed.progressText).toContain('失败');
+    expect(failed.widgetInputs[0]?.text).toContain('exit 1');
+    const list = buildIdeAsyncJobSnapshots([makeJob({ id: 'a' }), makeJob({ id: 'b' })], 2000);
+    expect(list.map((item) => item.id)).toEqual(['a', 'b']);
+  });
+});

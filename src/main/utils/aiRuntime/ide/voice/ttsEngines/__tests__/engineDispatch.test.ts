@@ -1,19 +1,26 @@
 /**
- * TTS 引擎调度单测（引擎选择、回退链、中断清理）
+ * TTS 引擎调度单测（入口 profile 选引擎、回退链、中断清理）
  * @jest-environment node
  */
 
-import { createTtsDispatcher } from '../engineDispatch';
+import { createTtsDispatcher, type TtsDispatcherDeps } from '../engineDispatch';
 import { TtsEngineError, type TtsEngine } from '../types';
-import type { VoiceTtsSettings } from '../../../../../../../shared/ide/voiceTtsSettings';
+import type {
+  TtsEntryId,
+  TtsVoiceParams,
+  VoiceTtsEngine,
+} from '../../../../../../../shared/ide/voiceTtsSettings';
 
-/** 构造设置快照 */
-function makeSettings(ttsEngine: VoiceTtsSettings['ttsEngine']): VoiceTtsSettings {
+/** 构造入口 profile */
+function makeProfile(engine: VoiceTtsEngine): TtsVoiceParams {
   return {
-    ttsEngine,
+    engine,
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
     localTtsModel: 'mms-en',
     localTtsVoice: '',
+    systemVoice: '',
+    rate: null,
+    volume: 100,
   };
 }
 
@@ -22,17 +29,30 @@ function makeEngine(speak: TtsEngine['speak'], stop: () => void = () => undefine
   return { speak, stop };
 }
 
+/** 构造调度器（默认全局系统引擎） */
+function makeDispatcher(
+  resolveProfile: (entry?: TtsEntryId) => TtsVoiceParams,
+  overrides: Partial<TtsDispatcherDeps> = {},
+) {
+  return createTtsDispatcher({
+    resolveProfile,
+    system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+    loadEngine: jest.fn(),
+    ...overrides,
+  });
+}
+
 describe('TTS 引擎调度', () => {
   it('系统引擎直接执行，不加载在线/本地引擎', async () => {
     const systemSpeak = jest.fn().mockResolvedValue(undefined);
     const loadEngine = jest.fn();
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('system'),
+      resolveProfile: () => makeProfile('system'),
       system: makeEngine(systemSpeak),
       loadEngine,
     });
 
-    await dispatcher.run('你好', { voice: '系统音色' });
+    await dispatcher.run('你好');
 
     expect(systemSpeak).toHaveBeenCalledTimes(1);
     expect(loadEngine).not.toHaveBeenCalled();
@@ -43,7 +63,7 @@ describe('TTS 引擎调度', () => {
     const systemSpeak = jest.fn().mockResolvedValue(undefined);
     const warn = jest.fn();
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('edge'),
+      resolveProfile: () => makeProfile('edge'),
       system: makeEngine(systemSpeak),
       loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
       warn,
@@ -60,7 +80,7 @@ describe('TTS 引擎调度', () => {
     const systemSpeak = jest.fn().mockResolvedValue(undefined);
     const warn = jest.fn();
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('local'),
+      resolveProfile: () => makeProfile('local'),
       system: makeEngine(systemSpeak),
       loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
       warn,
@@ -72,32 +92,42 @@ describe('TTS 引擎调度', () => {
     expect(systemSpeak).toHaveBeenCalledTimes(1);
   });
 
-  it('系统引擎不受禁止回退开关影响，仍正常朗读', async () => {
-    const systemSpeak = jest.fn().mockResolvedValue(undefined);
+  it('按入口解析 profile 选择引擎，并把 entry 透传给解析器', async () => {
+    const resolveProfile = jest.fn((entry?: TtsEntryId) =>
+      makeProfile(entry === 'pet' ? 'edge' : 'system'),
+    );
+    const edgeSpeak = jest.fn().mockResolvedValue(undefined);
+    const loadEngine = jest.fn().mockResolvedValue(makeEngine(edgeSpeak));
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('system'),
-      system: makeEngine(systemSpeak),
+      resolveProfile,
+      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+      loadEngine,
+    });
+
+    await dispatcher.run('桌宠播报', { entry: 'pet' });
+
+    expect(resolveProfile).toHaveBeenCalledWith('pet');
+    expect(loadEngine).toHaveBeenCalledWith('edge');
+    expect(edgeSpeak).toHaveBeenCalledTimes(1);
+  });
+
+  it('引擎上下文携带解析后的 profile 与传输参数', async () => {
+    const speak = jest.fn().mockResolvedValue(undefined);
+    const dispatcher = createTtsDispatcher({
+      resolveProfile: () => makeProfile('system'),
+      system: makeEngine(speak),
       loadEngine: jest.fn(),
     });
 
-    await dispatcher.run('系统朗读', { allowSystemFallback: false });
+    await dispatcher.run('等待完成', { entry: 'readAloud', awaitCompletion: true });
 
-    expect(systemSpeak).toHaveBeenCalledTimes(1);
-  });
-
-  it('禁止系统回退时远端失败直接抛原始错误', async () => {
-    const error = new TtsEngineError('EDGE_TTS_FAILED', '网络不可达');
-    const systemSpeak = jest.fn().mockResolvedValue(undefined);
-    const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('edge'),
-      system: makeEngine(systemSpeak),
-      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
-    });
-
-    await expect(
-      dispatcher.run('在线朗读', { allowSystemFallback: false }),
-    ).rejects.toBe(error);
-    expect(systemSpeak).not.toHaveBeenCalled();
+    expect(speak).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: '等待完成',
+        profile: expect.objectContaining({ engine: 'system', volume: 100 }),
+        options: { entry: 'readAloud', awaitCompletion: true },
+      }),
+    );
   });
 
   it('主动中断不回退系统语音', async () => {
@@ -105,7 +135,7 @@ describe('TTS 引擎调度', () => {
     const systemSpeak = jest.fn().mockResolvedValue(undefined);
     const warn = jest.fn();
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('edge'),
+      resolveProfile: () => makeProfile('edge'),
       system: makeEngine(systemSpeak),
       loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(abort))),
       warn,
@@ -121,9 +151,11 @@ describe('TTS 引擎调度', () => {
     const edgeStop = jest.fn();
     const systemStop = jest.fn();
     const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('edge'),
+      resolveProfile: () => makeProfile('edge'),
       system: makeEngine(jest.fn().mockResolvedValue(undefined), systemStop),
-      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockResolvedValue(undefined), edgeStop)),
+      loadEngine: jest
+        .fn()
+        .mockResolvedValue(makeEngine(jest.fn().mockResolvedValue(undefined), edgeStop)),
     });
 
     await dispatcher.run('先加载引擎');
@@ -136,16 +168,42 @@ describe('TTS 引擎调度', () => {
   it('引擎对象按标识缓存，不重复加载', async () => {
     const speak = jest.fn().mockResolvedValue(undefined);
     const loadEngine = jest.fn().mockResolvedValue(makeEngine(speak));
-    const dispatcher = createTtsDispatcher({
-      resolveSettings: () => makeSettings('edge'),
-      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
-      loadEngine,
-    });
+    const dispatcher = makeDispatcher(() => makeProfile('edge'), { loadEngine });
 
     await dispatcher.run('第一段');
     await dispatcher.run('第二段');
 
     expect(loadEngine).toHaveBeenCalledTimes(1);
     expect(speak).toHaveBeenCalledTimes(2);
+  });
+
+  it('回退系统语音时经 onFallback 透出引擎与原因', async () => {
+    const error = new TtsEngineError('EDGE_TTS_FAILED', '网络不可达');
+    const onFallback = jest.fn();
+    const dispatcher = createTtsDispatcher({
+      resolveProfile: () => makeProfile('edge'),
+      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
+      onFallback,
+    });
+
+    await dispatcher.run('在线朗读');
+
+    expect(onFallback).toHaveBeenCalledWith({ engine: 'edge', reason: error });
+  });
+
+  it('主动中断不触发 onFallback', async () => {
+    const abort = new TtsEngineError('TTS_ABORTED', '已中断');
+    const onFallback = jest.fn();
+    const dispatcher = createTtsDispatcher({
+      resolveProfile: () => makeProfile('edge'),
+      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(abort))),
+      onFallback,
+    });
+
+    await dispatcher.run('主动中断');
+
+    expect(onFallback).not.toHaveBeenCalled();
   });
 });

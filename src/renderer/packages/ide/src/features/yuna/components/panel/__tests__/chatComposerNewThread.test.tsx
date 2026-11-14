@@ -12,6 +12,18 @@ jest.mock('../../common/fileTypeIcons', () => ({
   isRasterImageRelPath: () => false,
 }));
 
+// info 输入区内的 Git 分支行依赖壳上下文：本组用例只验证输入区行为，给定最小桩
+jest.mock('../../shell/appShellContexts', () => ({
+  useAppShellChromeCore: () => ({ shell: undefined, t: (key: string) => key }),
+  useAppShellGitMeta: () => ({
+    gitBranch: '',
+    gitLines: [],
+    gitStatusOk: false,
+    gitBranchPickerOpen: false,
+  }),
+  useAppShellGitActions: () => ({ setGitBranchPickerOpen: () => undefined }),
+  useAppShellSettings: () => ({ agentCustomization: {}, setAgentCustomization: () => undefined }),
+}));
 // info 构造最小输入区属性
 function buildProps(newThreadPending: boolean, onNewThread: () => void) {
   const divRef = () => createRef<HTMLDivElement>();

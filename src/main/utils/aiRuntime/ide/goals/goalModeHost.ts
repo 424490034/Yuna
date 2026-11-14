@@ -49,7 +49,9 @@ let hiddenMessageSender: ((threadId: string, message: {
 }) => Promise<void>) | null = null;
 
 /** goal_updated 事件推送注入实现（chatRpc configure；未注入为 no-op） */
-let eventEmitter: ((threadId: string, goal: Goal | null) => void) | null = null;
+let eventEmitter:
+  | ((threadId: string, goal: Goal | null, state: GoalModeState | undefined) => void)
+  | null = null;
 
 /** 时钟（测试注入） */
 let clock: (() => number) | null = null;
@@ -91,7 +93,7 @@ function makeHostFor(mount: ThreadMount): GoalModeHost {
     getCurrentUsage: () => ({ ...(threadUsage.get(mount.threadId) ?? ZERO_USAGE) }),
     emit: (event) => {
       if (event.type === 'goal_updated') {
-        eventEmitter?.(mount.threadId, event.goal);
+        eventEmitter?.(mount.threadId, event.goal, event.state);
       }
     },
     persist: (_mode, state) => {

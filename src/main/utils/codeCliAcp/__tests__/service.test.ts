@@ -310,4 +310,100 @@ describe('CodeCliAcpService', () => {
     await service.prompt('t1', [{ type: 'text', text: 'hi' }]);
     expect(seen).toContain('D:\\ide-ws');
   });
+
+  // info 回合中进程退出：必须收敛 turnActive + 推送 turn_finished（否则后续消息静默入队）
+  it('回合中进程退出收敛 turnActive 并推送 turn_finished', async () => {
+    const onTurnFinished = jest.fn();
+    const { service, factory, events } = makeService(2, { onTurnFinished });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    events.length = 0;
+    conn?.sendPrompt.mockImplementationOnce(() => new Promise<{ stopReason: string }>(() => undefined));
+    void service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(service.getSnapshot('t1')?.turnActive).toBe(true);
+    conn?.onExit?.(1);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(service.getSnapshot('t1')?.turnActive).toBe(false);
+    expect(events.some((e) => e.lifecycle?.kind === 'turn_finished')).toBe(true);
+    expect(onTurnFinished).toHaveBeenCalled();
+    await service.dispose();
+  });
+
+  // info restart 必须复位遗留 turnActive：重启后发送不得静默入队
+  it('restart 复位遗留 turnActive 且新消息直发', async () => {
+    const { service, factory } = makeService(2);
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const firstConn = factory.conns['t1'];
+    firstConn?.sendPrompt.mockImplementationOnce(() => new Promise<{ stopReason: string }>(() => undefined));
+    void service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(service.getSnapshot('t1')?.turnActive).toBe(true);
+    await service.restart('t1');
+    expect(service.getSnapshot('t1')?.turnActive).toBe(false);
+    const nextConn = factory.conns['t1'];
+    await service.prompt('t1', [{ type: 'text', text: 'after-restart' }]);
+    expect(nextConn?.sendPrompt).toHaveBeenCalled();
+    expect(service.getQueue('t1')).toHaveLength(0);
+    await service.dispose();
+  });
+
+  // info 回合无响应看门狗：告警 → 自动中止 → 宽限后强制收敛
+  it('回合无响应时告警并自动中止', async () => {
+    const { service, factory, events } = makeService(2, {
+      turnStallWarnMs: 10,
+      turnIdleTimeoutMs: 20,
+      turnKillGraceMs: 10,
+    });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    events.length = 0;
+    conn?.sendPrompt.mockImplementationOnce(() => new Promise<{ stopReason: string }>(() => undefined));
+    void service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 35));
+    const stalled = events.filter((e) => e.lifecycle?.kind === 'turn_stalled');
+    expect(stalled.some((e) => e.lifecycle && 'phase' in e.lifecycle && e.lifecycle.phase === 'warning')).toBe(true);
+    expect(stalled.some((e) => e.lifecycle && 'phase' in e.lifecycle && e.lifecycle.phase === 'aborting')).toBe(true);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(service.getSnapshot('t1')?.turnActive).toBe(false);
+    expect(conn?.cancel).toHaveBeenCalled();
+    expect(conn?.kill).toHaveBeenCalled();
+    await service.dispose();
+  });
+
+  // info stop 在 cancel 无响应时兜底 kill + 强制收敛（不强依赖 exit 事件）
+  it('stop 无响应时兜底 kill 并强制收敛回合', async () => {
+    const { service, factory } = makeService(2, { turnStopKillDelayMs: 10 });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    conn?.sendPrompt.mockImplementationOnce(() => new Promise<{ stopReason: string }>(() => undefined));
+    void service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    service.stopTurn('t1');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(conn?.cancel).toHaveBeenCalled();
+    expect(conn?.kill).toHaveBeenCalled();
+    expect(service.getSnapshot('t1')?.turnActive).toBe(false);
+    await service.dispose();
+  });
+
+  // info 队列编辑/删除/清空必须广播 queue_sync（否则渲染层队列栏停滞）
+  it('队列管理操作广播 queue_sync', async () => {
+    const { service, factory, events } = makeService(2);
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    conn?.sendPrompt.mockImplementationOnce(() => new Promise<{ stopReason: string }>(() => undefined));
+    void service.prompt('t1', [{ type: 'text', text: 'running' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    void service.prompt('t1', [{ type: 'text', text: 'queued' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    events.length = 0;
+    const id = service.getQueue('t1')[0]?.id ?? '';
+    service.queueEdit('t1', id, 'edited');
+    service.queueRemove('t1', id);
+    service.queueClear('t1');
+    const syncs = events.filter((e) => e.lifecycle?.kind === 'queue_sync');
+    expect(syncs.length).toBeGreaterThanOrEqual(3);
+    await service.dispose();
+  });
 });

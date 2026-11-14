@@ -13,11 +13,14 @@ import { LspLanguageService } from '../../../aiRuntime/ide/lsp/lspLanguageServic
 import { resolveInRoot } from './workspacePath';
 import type { LspQueryKind } from '../../../aiRuntime/ide/lsp/lspLanguageService';
 import {
+	toMonacoCodeActions,
 	toMonacoCompletionList,
 	toMonacoDiagnostics,
+	toMonacoDocumentSymbols,
 	toMonacoHoverMarkdown,
 	toMonacoLocations,
 	toMonacoTextEdits,
+	toMonacoWorkspaceEdit,
 } from '../../../aiRuntime/ide/lsp/lspResultMapping';
 import type { CompletionItem, CompletionList, Diagnostic, Hover, Location, LocationLink, TextEdit } from 'vscode-languageserver-protocol';
 
@@ -47,10 +50,31 @@ export interface GenericLspPayload {
 	text?: unknown;
 	/** 归属根标识（多根工作区） */
 	rootKey?: unknown;
+	/** 新名称（rename 使用） */
+	newName?: unknown;
+	/** 选中区间结束行（1 起始；codeAction 使用） */
+	endLine?: unknown;
+	/** 选中区间结束列（1 起始；codeAction 使用） */
+	endCharacter?: unknown;
+	/** 服务器命令名（executeCommand 使用） */
+	command?: unknown;
+	/** 服务器命令参数（executeCommand 使用） */
+	arguments?: unknown;
 }
 
 /** 通用 LSP 查询动作集合 */
-const QUERY_OPS: readonly LspQueryKind[] = ['completion', 'hover', 'definition', 'references', 'formatting'];
+const QUERY_OPS: readonly LspQueryKind[] = [
+	'completion',
+	'hover',
+	'definition',
+	'typeDefinition',
+	'implementation',
+	'references',
+	'rename',
+	'codeAction',
+	'formatting',
+	'documentSymbol',
+];
 
 /** 进程级单例（惰性创建：避免模块加载期触碰 electron 依赖） */
 let serviceSingleton: LspLanguageService | null = null;
@@ -116,6 +140,15 @@ export async function runGenericLspAction(
 		}
 		case 'diagnostics':
 			return { ok: true, diagnostics: toMonacoDiagnostics(service.getDiagnostics(filePath)) };
+		case 'executeCommand': {
+			const command = String(payload.command ?? '');
+			if (!command) {
+				return { ok: false, error: 'invalid-command' };
+			}
+			const args = Array.isArray(payload.arguments) ? payload.arguments : [];
+			const result = await service.executeCommand(absRoot, filePath, command, args);
+			return { ok: true, result };
+		}
 		default:
 			break;
 	}
@@ -129,6 +162,10 @@ export async function runGenericLspAction(
 		kind,
 		line: positiveInt(payload.line),
 		character: positiveInt(payload.character),
+		...(typeof payload.newName === 'string' ? { newName: payload.newName } : {}),
+		...(payload.endLine !== undefined ? { endLine: positiveInt(payload.endLine) } : {}),
+		...(payload.endCharacter !== undefined ? { endCharacter: positiveInt(payload.endCharacter) } : {}),
+		...(typeof payload.text === 'string' ? { content: payload.text } : {}),
 	});
 	return { ok: true, ...toQueryPayload(kind, result) };
 }
@@ -142,10 +179,18 @@ function toQueryPayload(kind: LspQueryKind, result: unknown): Record<string, unk
 		case 'hover':
 			return { contents: toMonacoHoverMarkdown(result as Hover | null) };
 		case 'definition':
+		case 'typeDefinition':
+		case 'implementation':
 		case 'references':
 			return { locations: toMonacoLocations(result as Location | Location[] | LocationLink[] | null) };
+		case 'rename':
+			return { edit: toMonacoWorkspaceEdit(result) };
+		case 'codeAction':
+			return { actions: toMonacoCodeActions(result) };
 		case 'formatting':
 			return { edits: toMonacoTextEdits(result as TextEdit[] | null) };
+		case 'documentSymbol':
+			return { symbols: toMonacoDocumentSymbols(result) };
 		default:
 			return {};
 	}

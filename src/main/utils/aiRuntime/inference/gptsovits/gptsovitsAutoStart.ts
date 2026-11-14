@@ -1,7 +1,8 @@
 // info GPT-SoVITS 启动后延迟拉起
-// info 仅在已安装引擎且当前朗读模型选择 GPT-SoVITS 时执行，避免无谓占用显存
+// info 仅在已安装引擎且任一 TTS 入口（含定制化配置）使用 GPT-SoVITS 时执行，避免无谓占用显存
 
-import { resolveVoiceTtsSettings } from '../../ide/voice/voiceSettingsCore'
+import { resolveTtsProfileForEntry } from '../../ide/voice/voiceSettingsCore'
+import { TTS_ENTRY_IDS } from '../../../../../shared/ide/voiceTtsSettings'
 import { getGptSovitsSettings } from './gptsovitsSettings'
 import { isGptSovitsEngineReady } from './gptsovitsService'
 import { ensureGptSovitsServer } from './gptsovitsServer'
@@ -24,8 +25,12 @@ export function scheduleGptSovitsAutoStart(delayMs = DEFAULT_DELAY_MS): void {
       try {
         const settings = getGptSovitsSettings()
         if (!settings.autoStart) return
-        const voice = resolveVoiceTtsSettings()
-        if (voice.ttsEngine !== 'local' || voice.localTtsModel !== 'gptsovits') return
+        // info 任一入口解析后使用 GPT-SoVITS 即视为需要拉起
+        const needsGptSovits = TTS_ENTRY_IDS.some((entry) => {
+          const profile = resolveTtsProfileForEntry(entry)
+          return profile.engine === 'local' && profile.localTtsModel === 'gptsovits'
+        })
+        if (!needsGptSovits) return
         if (!(await isGptSovitsEngineReady())) return
         await ensureGptSovitsServer()
       } catch {

@@ -61,4 +61,9 @@ describe('resolveWorkerLspOverrides', () => {
     expect(parsed.enabled).toBe(false);
     expect(parsed['lsp.enabled']).toBeUndefined();
   });
+
+  it('用户数据目录按参数透传为 worker env', () => {
+    const env = buildWorkerEnv(undefined, 'D:/user-data');
+    expect(env.YUNA_USER_DATA_DIR).toBe('D:/user-data');
+  });
 });

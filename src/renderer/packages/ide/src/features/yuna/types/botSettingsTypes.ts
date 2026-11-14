@@ -1,5 +1,4 @@
 import type { AgentSkill } from '../types/agentSettingsTypes';
-import type { LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
@@ -70,12 +69,8 @@ export type OneBotBridgeConfig = {
 	approvalRelayEnabled?: boolean;
 	/** 是否开启语音转文字入站（缺省 false） */
 	voiceInputEnabled?: boolean;
-	/** 是否开启语音回复（本地 TTS，缺省 false） */
+	/** 是否开启语音回复（缺省 false；引擎/音色/语速/音量跟随 TTS 设置） */
 	voiceOutputEnabled?: boolean;
-	/** 本地 TTS 模型（缺省 MMS English） */
-	voiceModel?: LocalTtsModelId;
-	/** TTS 音色名称（模型支持时生效） */
-	voiceName?: string;
 	/** 参与语音合成的文本长度上限（缺省 200） */
 	voiceMaxChars?: number;
 	/** 是否开启历史归档（缺省 true） */

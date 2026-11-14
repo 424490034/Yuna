@@ -10,6 +10,7 @@ import type { ExplorerSortOrder } from './explorerSort';
 import { useExplorerInlineEdit } from './useExplorerInlineEdit';
 import type { ExplorerSelectionState } from './behaviorTable';
 import type { DirListData, ExplorerInlineEdit } from './types';
+import { DEFAULT_AUTO_REVEAL_EXCLUDE, isPathOrAncestorExcluded } from '../../../../../../../shared/ide/explorerGlob';
 
 /** hook 参数（shell 可缺省：IDE 窗口初始化早期 yunaShell 尚未注入） */
 export type UseExplorerModelParams = {
@@ -21,12 +22,24 @@ export type UseExplorerModelParams = {
 	fsEpoch: number;
 	/** 编辑器激活文件 reveal（VS Code 语义：传入时逐级加载定位并选中） */
 	revealTarget: { rootKey: string; rel: string } | null;
+	/** 自动定位排除规则（explorer.autoRevealExclude；缺省用默认值） */
+	autoRevealExclude?: readonly string[];
 	/** 新建提交回调（动作桥注入；缺省拒绝提交保持编辑态。rootKey=目标根键，多根树必传） */
 	onCommitNew?: (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
 	/** 重命名提交回调（动作桥注入；缺省拒绝提交保持编辑态。rootKey=条目所属根键） */
 	onCommitRename?: (rootKey: string, rel: string, isDir: boolean, nextName: string) => Promise<boolean>;
 	/** 同级排序模式（持久化偏好注入；缺省 default=文件夹在前按名） */
 	sortOrder?: ExplorerSortOrder;
+	/** 同级排序反转（explorer.sortOrderReverse） */
+	sortReverse?: boolean;
+	/** 压缩单链目录（explorer.compactFolders） */
+	compactFolders?: boolean;
+	/** 文件嵌套配置（explorer.fileNesting） */
+	fileNesting?: { enabled: boolean; expand: boolean; patterns: Record<string, string> };
+	/** 自定义隐藏 glob（files.exclude） */
+	filesExcludePatterns?: string[];
+	/** 打开文件相对路径（按根；files.exclude 豁免用） */
+	visibleRelsByRoot?: Record<string, string[]>;
 };
 
 /** hook 产出（ExplorerTree 消费契约） */
@@ -49,10 +62,14 @@ export type UseExplorerModelResult = {
 	ensureDirLoaded: (rootKey: string, rel: string) => Promise<void>;
 	/** 展开目录（幂等：已展开不变；未加载触发懒加载）——新建时定位目标目录用 */
 	expandDir: (rootKey: string, rel: string) => void;
+	/** 切换任意展开键（文件嵌套行折叠用） */
+	toggleExpandedKey: (key: string) => void;
 	/** 内联编辑状态机（新建/重命名共用） */
 	inlineEdit: ReturnType<typeof useExplorerInlineEdit>;
 	/** 目录列表是否被截断（渲染截断标记行） */
 	isTruncated: (rootKey: string, rel: string) => boolean;
+	/** 截断目录的实际条目总数 */
+	truncatedTotal: (rootKey: string, rel: string) => number;
 };
 
 /** 默认提交回调（未注入动作桥时拒绝提交） */
@@ -65,16 +82,7 @@ async function rejectCommitRename(): Promise<boolean> {
 	return false;
 }
 
-/** autoRevealExclude（plan 约定 node_modules 与 .git 任意中间段命中）：段位于非末位即排除 */
-function isRevealExcluded(rel: string): boolean {
-	const segs = rel.split('/').filter(Boolean);
-	for (let i = 0; i < segs.length - 1; i++) {
-		if (segs[i] === 'node_modules' || segs[i] === '.git') {
-			return true;
-		}
-	}
-	return false;
-}
+/** autoRevealExclude 规则由 explorerRevealTarget 统一计算，此处不再做硬编码段名判断 */
 
 /** fs:listDir 返回形状守卫（mock 无 ok 字段；真实协议 ok:false 视为失败） */
 function isDirListData(v: unknown): v is DirListData {
@@ -112,6 +120,12 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	const [selection, setSelection] = useState<ExplorerSelectionState>({ focusKey: null, selected: new Set(), anchorKey: null });
 	/** fsEpoch 上次消费值（变化检测基准） */
 	const lastEpochRef = useRef(p.fsEpoch);
+	/** 排序模式上次消费值（切换到 modified 时补拉 mtime） */
+	const lastSortOrderRef = useRef(p.sortOrder);
+	/** files.exclude 上次消费签名（变化时重拉已加载目录） */
+	const lastExcludeSigRef = useRef(JSON.stringify(p.filesExcludePatterns ?? []));
+	/** 打开文件集合上次消费签名（files.exclude 豁免变化时重拉） */
+	const lastVisibleSigRef = useRef(JSON.stringify(p.visibleRelsByRoot ?? {}));
 	/** 根清单内容签名（上次消费值；仅内容变化时应用默认展开） */
 	const rootsSigRef = useRef<string | null>(null);
 	/** 同级既有名集合解析（B5.5 冲突校验：新建取目标父目录子名，重命名取其父目录子名；均按条目所属根） */
@@ -143,7 +157,13 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 				return;
 			}
 			try {
-				const data = await shell.invoke('fs:listDir', rel, { rootKey });
+				const data = await shell.invoke('fs:listDir', rel, {
+					rootKey,
+					// info 仅 modified 排序需要逐条 mtime，其余排序不读元数据
+					metadata: paramsRef.current.sortOrder === 'modified',
+					excludePatterns: paramsRef.current.filesExcludePatterns ?? [],
+					visibleRels: paramsRef.current.visibleRelsByRoot?.[rootKey] ?? [],
+				});
 				if (isDirListData(data)) {
 					modelRef.current?.loadDir(rootKey, rel, {
 						entries: data.entries,
@@ -314,7 +334,11 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 
 	// reveal 定位：逐级懒加载祖先链 → 祖先入 expanded → 目标行选中（VS Code revealAndSelect 语义）
 	useEffect(() => {
-		if (!revealTarget || !revealTarget.rel || isRevealExcluded(revealTarget.rel)) {
+		if (!revealTarget || !revealTarget.rel) {
+			return;
+		}
+		const revealExclude = paramsRef.current.autoRevealExclude ?? DEFAULT_AUTO_REVEAL_EXCLUDE;
+		if (isPathOrAncestorExcluded(revealTarget.rel, revealExclude)) {
 			return;
 		}
 		/** 竞态标记 */
@@ -409,6 +433,22 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		[applyExpanded, ensureDirLoaded],
 	);
 
+	/** 切换任意展开键（文件嵌套折叠/展开；无 IO 语义） */
+	const toggleExpandedKey = useCallback(
+		(key: string) => {
+			applyExpanded((prev) => {
+				const next = new Set(prev);
+				if (next.has(key)) {
+					next.delete(key);
+				} else {
+					next.add(key);
+				}
+				return next;
+			});
+		},
+		[applyExpanded],
+	);
+
 	/** 手动刷新：重拉全部已加载目录 */
 	const refresh = useCallback(() => {
 		void (async () => {
@@ -422,20 +462,82 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		})();
 	}, [fetchDir]);
 
+	// 排序模式切换：切到 modified 时补拉已加载目录的 mtime 元数据（其余模式不读元数据）
+	useEffect(() => {
+		if (lastSortOrderRef.current === p.sortOrder) {
+			return;
+		}
+		lastSortOrderRef.current = p.sortOrder;
+		if (p.sortOrder === 'modified') {
+			refresh();
+		}
+	}, [p.sortOrder, refresh]);
+
+	// files.exclude 变化：重拉已加载目录（隐藏项立即生效）
+	useEffect(() => {
+		const sig = JSON.stringify(p.filesExcludePatterns ?? []);
+		if (sig === lastExcludeSigRef.current) {
+			return;
+		}
+		lastExcludeSigRef.current = sig;
+		refresh();
+	}, [p.filesExcludePatterns, refresh]);
+
+	// 打开文件集合变化：重拉已加载目录（豁免项出现/消失立即生效）
+	useEffect(() => {
+		const sig = JSON.stringify(p.visibleRelsByRoot ?? {});
+		if (sig === lastVisibleSigRef.current) {
+			return;
+		}
+		lastVisibleSigRef.current = sig;
+		refresh();
+	}, [p.visibleRelsByRoot, refresh]);
+
 	/** 可见行（version 作为模型可变结构的重算信号；排序模式参与派生） */
 	const model = modelRef.current;
 	/** 生效排序模式（未注入回退 default） */
 	const sortOrder: ExplorerSortOrder = p.sortOrder ?? 'default';
+	/** 生效反转与嵌套配置（缺省关闭） */
+	const sortReverse = p.sortReverse === true;
+	const compactFolders = p.compactFolders !== false;
+	const fileNesting = p.fileNesting;
 	const rows = useMemo(() => {
 		void version;
-		return model ? flattenRows(model, { expanded, order: sortOrder }) : [];
-	}, [model, expanded, version, sortOrder]);
+		return model
+			? flattenRows(model, {
+					expanded,
+					order: sortOrder,
+					sortReverse,
+					compactFolders,
+					fileNesting,
+			  })
+			: [];
+	}, [model, expanded, version, sortOrder, sortReverse, compactFolders, fileNesting]);
 
 	/** 目录截断查询（透传模型） */
 	const isTruncated = useCallback(
 		(rootKey: string, rel: string) => modelRef.current?.isTruncated(rootKey, rel) ?? false,
 		[],
 	);
+	/** 截断目录总数查询（透传模型） */
+	const truncatedTotal = useCallback(
+		(rootKey: string, rel: string) => modelRef.current?.truncatedTotal(rootKey, rel) ?? 0,
+		[],
+	);
 
-	return { rows, expanded, toggleDir, collapseAll, selection, setSelection, refresh, ensureDirLoaded, expandDir, inlineEdit, isTruncated };
+	return {
+		rows,
+		expanded,
+		toggleDir,
+		collapseAll,
+		selection,
+		setSelection,
+		refresh,
+		ensureDirLoaded,
+		expandDir,
+		toggleExpandedKey,
+		inlineEdit,
+		isTruncated,
+		truncatedTotal,
+	};
 }

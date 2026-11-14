@@ -13,6 +13,8 @@ import {
   type FileProcessor,
   type FileProcessingResult,
 } from './FileProcessor';
+import { convertDocumentByPath } from './documentConvert';
+import { isSupportedDocument } from './documentConvertCore';
 
 // info 文件处理编排服务
 export class FileProcessingService {
@@ -66,6 +68,18 @@ export class FileProcessingService {
     const processor = this.getProcessor(filePath);
     if (!processor) {
       aiLogger.warn(`[FileProcessingService] 未找到文件处理器: ${filePath}`);
+      // info 统一文档转换入口兜底（pptx/epub 等无专用处理器的受支持格式）
+      if (isSupportedDocument(filePath)) {
+        const converted = await convertDocumentByPath(filePath);
+        if (converted.ok) {
+          return {
+            text: converted.markdown,
+            success: true,
+            metadata: { format: converted.format, converter: 'documentConvert' },
+          };
+        }
+        return { text: '', success: false, error: converted.error };
+      }
       // info 回退到纯文本读取
       try {
         const fs = await import('fs');

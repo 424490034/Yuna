@@ -27,6 +27,16 @@ export async function syncMcpServersToOpenClaw(): Promise<void> {
   await syncFn();
 }
 
+// info 启动时发现工作区 MCP 配置（无工作区或读取失败时静默跳过）
+export async function discoverWorkspaceMcpServers(): Promise<void> {
+  const [{ syncWorkspaceDiscoveredMcpServers }, { readIdeWorkspaceRoot }] = await Promise.all([
+    import('../../aiRuntime/mcp/workspaceDiscovery'),
+    import('../server/ideAsync/workspaceSnapshot'),
+  ]);
+  await syncWorkspaceDiscoveredMcpServers(readIdeWorkspaceRoot(), { force: true });
+  console.log('[McpDiscovery] 工作区 MCP 配置发现完成');
+}
+
 // info 根据继承开关同步内置 skills 到 SkillStore
 export async function syncBundledSkills(): Promise<void> {
   const { SkillManagerStore } = await import('../store/ai/skillManager');

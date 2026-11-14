@@ -31,7 +31,6 @@ import {
   normalizeLocalSttTier,
   type LocalSttTier,
 } from '../../../../../../../shared/ide/voiceSttSettings';
-import { normalizeLocalTtsModel } from '../../../../../../../shared/ide/voiceTtsSettings';
 import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
 
 // info 读取正整数，非法回落默认值
@@ -125,11 +124,6 @@ export function parseOneBotConfig(config: {
       source.voiceSttTier === 'base' ||
       source.voiceSttTier === 'small',
     voiceOutputEnabled: source.voiceOutputEnabled === true,
-    // info 非法/缺失模型回退默认本地模型
-    voiceModel: normalizeLocalTtsModel(source.voiceModel),
-    ...(typeof source.voiceName === 'string' && source.voiceName.trim()
-      ? { voiceName: source.voiceName.trim() }
-      : {}),
     voiceMaxChars,
     historyArchiveEnabled: source.historyArchiveEnabled !== false,
     historySearchEnabled: source.historySearchEnabled === true,

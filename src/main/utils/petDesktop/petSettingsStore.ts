@@ -18,7 +18,12 @@ import {
 /** 桌宠设置存储 schema */
 interface PetSettingsStoreSchema {
   settings: PetSettings;
+  /** 一次性迁移标记（key 存在即已执行） */
+  migrations?: Record<string, boolean>;
 }
+
+/** 存量播报音源优先级迁移标记 key（cue → tts 一次性同步） */
+const MIGRATION_VOICE_PRIORITY_TTS = 'voiceAnnounceSourcePriorityTts';
 
 /** 默认设置 */
 const DEFAULT_SETTINGS: PetSettings = {
@@ -28,8 +33,7 @@ const DEFAULT_SETTINGS: PetSettings = {
   soundVolume: 60,
   soundDataUrl: '',
   voiceAnnounceEnabled: true,
-  voiceAnnounceVolume: 80,
-  voiceAnnounceSourcePriority: 'cue',
+  voiceAnnounceSourcePriority: 'tts',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,
@@ -40,6 +44,7 @@ const DEFAULT_SETTINGS: PetSettings = {
   workOutputBubble: true,
   subagentBubble: true,
   bubbleNotice: true,
+  downloadNotice: false,
   pomodoroEnabled: true,
   pomodoroMinutes: 25,
   nightCareEnabled: true,
@@ -120,11 +125,11 @@ const normalizeSkin = (raw: unknown): PetSettings['skin'] => {
   return raw === 'orb' ? 'orb' : 'whale';
 };
 
-/** 归一化播报音源优先级（非法回退预录优先） */
+/** 归一化播报音源优先级 */
 const normalizeVoiceAnnounceSourcePriority = (
   raw: unknown,
 ): PetSettings['voiceAnnounceSourcePriority'] => {
-  return raw === 'tts' ? 'tts' : 'cue';
+  return raw === 'cue' ? 'cue' : 'tts';
 };
 
 /** 归一化价目条目（非法字段剔除；非法条目跳过） */
@@ -208,6 +213,25 @@ class PetSettingsStore {
       name: 'pet-settings',
       defaults: { settings: DEFAULT_SETTINGS },
     });
+    this.runMigrations();
+  }
+
+  /** 一次性迁移：存量预录优先设置同步为 TTS 优先（用户升级前显式选择过 tts 则跳过） */
+  private runMigrations(): void {
+    const migrations = this.store.get('migrations');
+    if (migrations?.[MIGRATION_VOICE_PRIORITY_TTS]) {
+      return;
+    }
+    const raw = this.store.get('settings') as PetSettings | undefined;
+    if (raw?.voiceAnnounceSourcePriority !== 'tts') {
+      const merged = this.getSettings();
+      merged.voiceAnnounceSourcePriority = 'tts';
+      this.store.set('settings', merged);
+    }
+    this.store.set('migrations', {
+      ...(migrations ?? {}),
+      [MIGRATION_VOICE_PRIORITY_TTS]: true,
+    });
   }
 
   /** 获取单例 */
@@ -229,7 +253,6 @@ class PetSettingsStore {
       soundVolume: clampInt(raw?.soundVolume, 0, 100, d.soundVolume),
       soundDataUrl: typeof raw?.soundDataUrl === 'string' ? raw.soundDataUrl : '',
       voiceAnnounceEnabled: raw?.voiceAnnounceEnabled !== false,
-      voiceAnnounceVolume: clampInt(raw?.voiceAnnounceVolume, 0, 100, d.voiceAnnounceVolume),
       voiceAnnounceSourcePriority: normalizeVoiceAnnounceSourcePriority(
         raw?.voiceAnnounceSourcePriority,
       ),
@@ -243,6 +266,7 @@ class PetSettingsStore {
       workOutputBubble: raw?.workOutputBubble !== false,
       subagentBubble: raw?.subagentBubble !== false,
       bubbleNotice: raw?.bubbleNotice !== false,
+      downloadNotice: raw?.downloadNotice === true,
       pomodoroEnabled: raw?.pomodoroEnabled !== false,
       pomodoroMinutes: clampInt(raw?.pomodoroMinutes, 1, 120, d.pomodoroMinutes),
       nightCareEnabled: raw?.nightCareEnabled !== false,
@@ -280,12 +304,6 @@ class PetSettingsStore {
       soundVolume: clampInt(patch.soundVolume ?? current.soundVolume, 0, 100, current.soundVolume),
       soundDataUrl: typeof patch.soundDataUrl === 'string' ? patch.soundDataUrl : current.soundDataUrl,
       voiceAnnounceEnabled: patch.voiceAnnounceEnabled ?? current.voiceAnnounceEnabled,
-      voiceAnnounceVolume: clampInt(
-        patch.voiceAnnounceVolume ?? current.voiceAnnounceVolume,
-        0,
-        100,
-        current.voiceAnnounceVolume,
-      ),
       voiceAnnounceSourcePriority:
         patch.voiceAnnounceSourcePriority === 'cue' || patch.voiceAnnounceSourcePriority === 'tts'
           ? patch.voiceAnnounceSourcePriority
@@ -300,6 +318,7 @@ class PetSettingsStore {
       workOutputBubble: patch.workOutputBubble ?? current.workOutputBubble,
       subagentBubble: patch.subagentBubble ?? current.subagentBubble,
       bubbleNotice: patch.bubbleNotice ?? current.bubbleNotice,
+      downloadNotice: patch.downloadNotice ?? current.downloadNotice,
       pomodoroEnabled: patch.pomodoroEnabled ?? current.pomodoroEnabled,
       pomodoroMinutes: clampInt(patch.pomodoroMinutes ?? current.pomodoroMinutes, 1, 120, current.pomodoroMinutes),
       nightCareEnabled: patch.nightCareEnabled ?? current.nightCareEnabled,

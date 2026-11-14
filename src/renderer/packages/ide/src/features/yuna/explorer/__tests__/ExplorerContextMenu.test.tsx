@@ -12,10 +12,21 @@ import type { ExplorerRow } from '../flattenRows';
 function makeRow(rel: string, kind: 'file' | 'dir'): ExplorerRow {
 	return {
 		key: `rk:${rel}`,
-		node: { rel, name: rel.split('/').pop() ?? rel, kind, rootKey: 'rk', parent: null, children: kind === 'dir' ? [] : null, loaded: kind === 'dir' },
+		node: {
+			rel,
+			name: rel.split('/').pop() ?? rel,
+			kind,
+			rootKey: 'rk',
+			parent: null,
+			children: kind === 'dir' ? [] : null,
+			loaded: kind === 'dir',
+			ignored: false,
+			mtimeMs: 0,
+		},
 		depth: 1,
 		trail: [],
 		isTruncationMarker: false,
+		nestedCount: 0,
 	};
 }
 
@@ -110,10 +121,11 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 		// info 根行 rel=''：应映射为 '.' 并携带根显示名，避免下游生成空 tag
 		const rootRow: ExplorerRow = {
 			key: 'rk:',
-			node: { rel: '', name: 'my-project', kind: 'dir', rootKey: 'rk', parent: null, children: [], loaded: true },
+			node: { rel: '', name: 'my-project', kind: 'dir', rootKey: 'rk', parent: null, children: [], loaded: true, ignored: false, mtimeMs: 0 },
 			depth: 0,
 			trail: [],
 			isTruncationMarker: false,
+			nestedCount: 0,
 		};
 		const props = makeProps({ menu: { x: 10, y: 10, row: rootRow } });
 		renderMenu(props);

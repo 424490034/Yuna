@@ -18,6 +18,15 @@ import {
 import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import {
+  readMarkdownFrontmatterMeta,
+  stripMarkdownFrontmatter,
+} from '../../../aiRuntime/ide/chat/markdownFrontmatterCore';
+import {
+  DISK_COMMAND_DIRS,
+  mergeDiscoveredCommands,
+  scanCommandDirectories,
+} from '../../../aiRuntime/ide/chat/commandDiscoveryCore';
+import {
   getYunaWindowById,
   getYunaWindowSurfaceById,
   focusYunaWindowById,
@@ -102,11 +111,14 @@ import {
 import {
   DIR_LIST_MAX_ENTRIES,
   EDITOR_READ_MAX_BYTES,
+  EXPLORER_EXCLUDED_NAMES,
   IGNORED_DIR_NAMES,
   isLikelyBinaryBuffer,
+  reorderReferencePaths,
   truncateWithTotal,
   validateEntryName,
 } from './workspaceGuardCore';
+import { collectIgnoredNames } from './explorerIgnored';
 import { syncWorkspaceWatchers } from './workspaceFsWatcher';
 import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import {
@@ -126,6 +138,7 @@ import {
   probeImageMetaFromPath,
   type ComposerImageMetaDto,
 } from './imageMetaUtil';
+import { isPathExcludedByGlobs } from '../../../../../shared/ide/explorerGlob';
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
 const MAX_LIST_FILES = 5000;
@@ -178,26 +191,14 @@ type PromptTemplateEntry = {
   origin: 'project' | 'user';
 };
 
-/** 解析 md frontmatter 中的 name/description 简单键值（与技能扫描同语义） */
+/** 解析 md frontmatter 中的 name/description（统一 YAML 口径） */
 function parsePromptFrontmatter(content: string): { name?: string; description?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) {
-    return {};
-  }
-  const out: { name?: string; description?: string } = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
+  return readMarkdownFrontmatterMeta(content);
 }
 
 /** 剥离 markdown frontmatter 段（--- 包围） */
 function stripPromptFrontmatter(content: string): string {
-  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(content);
-  return m ? content.slice(m[0].length) : content;
+  return stripMarkdownFrontmatter(content);
 }
 
 /** 扫描单个提示词模板目录（*.md 一级文件；目录缺失/读失败静默跳过） */
@@ -245,9 +246,6 @@ async function listPromptTemplates(root: string | null): Promise<PromptTemplateE
   return [...projectPrompts, ...userPrompts.filter((p) => !seen.has(p.name))];
 }
 
-/** 磁盘命令固定目录（相对工作区根/用户主目录） */
-const DISK_COMMANDS_DIR = '.yuna/commands';
-
 /** 磁盘命令条目（渲染层 slash 菜单数据源；与 agent 预处理 AgentPrepCommand 同形状） */
 type DiskCommandEntry = {
   name: string;
@@ -257,76 +255,28 @@ type DiskCommandEntry = {
   description?: string;
 };
 
-/** 解析命令 md frontmatter（name/description/invocation 简单键值） */
-function parseCommandMeta(content: string): {
-  name?: string;
-  description?: string;
-  invocation?: string;
-} {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  const out: { name?: string; description?: string; invocation?: string } = {};
-  if (!match) {
-    return out;
-  }
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
-        .trim()
-        .replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
-}
+/** 磁盘命令扫描依赖（fs 适配为最小只读形状） */
+const commandScanDeps = {
+  readdir: async (dirAbs: string): Promise<Array<{ name: string; isFile: boolean }>> => {
+    const entries = await fs.readdir(dirAbs, { withFileTypes: true });
+    return entries.map((ent) => ({ name: ent.name, isFile: ent.isFile() }));
+  },
+  readFile: (fileAbs: string): Promise<string> => fs.readFile(fileAbs, 'utf-8'),
+};
 
-/** 扫描单个磁盘命令目录（*.md 一级文件；文件名去 .md 即 slash 名，正文即命令模板） */
-async function scanCommandRoot(
-  commandsRootAbs: string,
-): Promise<DiskCommandEntry[]> {
-  const out: DiskCommandEntry[] = [];
-  let entries: import('fs').Dirent[];
-  try {
-    entries = await fs.readdir(commandsRootAbs, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const ent of entries) {
-    if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
-      continue;
-    }
-    try {
-      const raw = await fs.readFile(path.join(commandsRootAbs, ent.name), 'utf-8');
-      const meta = parseCommandMeta(raw);
-      const slash = ent.name.replace(/\.md$/i, '');
-      const body = stripPromptFrontmatter(raw).trim();
-      if (!slash || !body) {
-        continue;
-      }
-      out.push({
-        name: meta.name || slash,
-        slash,
-        body,
-        ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
-        ...(meta.description ? { description: meta.description } : {}),
-      });
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
-
-/** 扫描工作区与用户级磁盘命令（.yuna/commands/*.md；同名时项目级优先） */
+/** 扫描工作区与用户级磁盘命令（.yuna / .claude / .opencode 的 commands 目录；同名时项目级优先） */
 async function listDiskCommands(root: string | null): Promise<DiskCommandEntry[]> {
   const [projectCommands, userCommands] = await Promise.all([
-    root ? scanCommandRoot(path.join(root, DISK_COMMANDS_DIR)) : Promise.resolve([]),
-    scanCommandRoot(path.join(os.homedir(), DISK_COMMANDS_DIR)),
+    scanCommandDirectories({
+      dirsAbs: root ? DISK_COMMAND_DIRS.map((dir) => path.join(root, dir)) : [],
+      deps: commandScanDeps,
+    }),
+    scanCommandDirectories({
+      dirsAbs: DISK_COMMAND_DIRS.map((dir) => path.join(os.homedir(), dir)),
+      deps: commandScanDeps,
+    }),
   ]);
-  const seen = new Set(projectCommands.map((c) => c.slash.toLowerCase()));
-  return [
-    ...projectCommands,
-    ...userCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
-  ];
+  return mergeDiscoveredCommands({ project: projectCommands, user: userCommands, takenSlash: new Set() });
 }
 
 /** 读取快照（V2 语义：含 refsByProject 与 untitledConfigPath，V1 脏数据自动兜底） */
@@ -834,20 +784,9 @@ function resolveAvailableEntryName(dirAbs: string, name: string): string | null 
 
 /** 外部工具启动核心（编辑器 CLI 候选/命令检测/分离进程启动/外部终端）已抽离 externalToolLaunchCore */
 
-/** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
+/** 解析 SKILL.md frontmatter 中的 name/description（统一 YAML 口径） */
 function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) {
-    return {};
-  }
-  const out: { name?: string; description?: string } = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
-    if (m) {
-      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return out;
+  return readMarkdownFrontmatterMeta(content);
 }
 
 /** 扫描单个技能根目录（baseDirAbs = 技能根绝对路径；origin = 归属标记） */
@@ -876,7 +815,7 @@ async function scanSkillRoot(
         slug,
         name: meta.name ?? slug,
         description: meta.description ?? '',
-        content,
+        content: stripMarkdownFrontmatter(content),
         enabled: true,
         origin,
         skillSourceRelPath: skillMdRel,
@@ -1409,6 +1348,54 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         });
       }
       // info 参考项目移除后广播：其它窗口（如 editor 窗口）据此刷新资源管理器根清单
+      broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
+      return { ok: true };
+    }
+
+    // info 参考项目排序（多根资源管理器拖拽重排；仅参考项目可重排，主项目恒置首）
+    case 'workspace:reorderReferences': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const orderRaw = argAt(args, 0);
+      if (!Array.isArray(orderRaw)) {
+        return { ok: false, error: 'invalid-order' };
+      }
+      const orderedKeys = orderRaw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const mainKey = readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(root);
+      const existing = readRefsForIdentityWithFile(snapshot, mainKey);
+      const reordered = reorderReferencePaths(existing, orderedKeys);
+      if (!reordered.ok) {
+        return { ok: false, error: reordered.error };
+      }
+      const next = reordered.refs;
+      if (reordered.unchanged) {
+        return { ok: true };
+      }
+      snapshot.refsByProject = { ...snapshot.refsByProject, [mainKey]: next };
+      await syncWorkspaceRefsFile(mainKey, next);
+      writeSnapshot(snapshot);
+      // info 载体文件回写：保持文件顺序与内存记忆一致
+      const carrierConfigPath = resolveWorkspaceCarrierPath({
+        windowConfigPath: winRootEntry?.configPath,
+        windowRegistered: Boolean(winRootEntry),
+        globalUntitledPath: snapshot.untitledConfigPath,
+        yunaWinId,
+      });
+      const carrierParsed = carrierConfigPath
+        ? await readRewritableCarrier(carrierConfigPath, root, existing)
+        : null;
+      if (carrierConfigPath && carrierParsed) {
+        await rewriteWorkspaceCarrier({
+          carrierPath: carrierConfigPath,
+          parsed: carrierParsed,
+          mainRoot: root,
+          refPaths: next,
+        });
+      }
       broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
       return { ok: true };
     }
@@ -1971,17 +1958,37 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     // info 目录条目（文件树按需加载；目录优先按名排序；可选 rootKey 指向参考项目）
     case 'fs:listDir': {
       const rel = asString(argAt(args, 0));
+      const listOptions = asRecord(argAt(args, 1));
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const target = resolveChannelTarget(folders, rootKeyFromOptions(argAt(args, 1)), rel);
+      const listRootKey = rootKeyFromOptions(argAt(args, 1));
+      const target = resolveChannelTarget(folders, listRootKey, rel);
       if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
         const dirents = await fs.readdir(target.abs, { withFileTypes: true });
-        // info 忽略 node_modules/.git 等重目录名，防文件树全量渲染卡顿
-        const filtered = dirents.filter((ent) => !IGNORED_DIR_NAMES.has(ent.name));
+        // info 用户 files.exclude 模式 + 打开文件祖先豁免（explorer.autoReveal 同源可见性）
+        const excludePatterns = Array.isArray(listOptions.excludePatterns)
+          ? listOptions.excludePatterns.filter((p): p is string => typeof p === 'string')
+          : [];
+        const visibleRels = Array.isArray(listOptions.visibleRels)
+          ? listOptions.visibleRels.filter((p): p is string => typeof p === 'string')
+          : [];
+        // info 仅应用 files.exclude 默认语义（.git/.svn/.hg/.DS_Store/Thumbs.db）；
+        // info node_modules/dist/.yuna 等照常展示，保持与编辑器资源管理器一致
+        const filtered = dirents.filter((ent) => {
+          if (EXPLORER_EXCLUDED_NAMES.has(ent.name)) {
+            return false;
+          }
+          const entryRel = rel ? `${rel}/${ent.name}` : ent.name;
+          if (excludePatterns.length > 0 && isPathExcludedByGlobs(entryRel, ent.isDirectory(), excludePatterns)) {
+            // info 已打开文件及其祖先目录不被 files.exclude 隐藏
+            return visibleRels.some((v) => v === entryRel || v.startsWith(`${entryRel}/`));
+          }
+          return true;
+        });
         const entries = filtered
           .map((ent) => ({
             name: ent.name,
@@ -1997,7 +2004,38 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           );
         // info 单目录条目超限截断（先排序后截取；返回 truncated/total 供前端显示占位行，向后兼容）
         const cut = truncateWithTotal(entries, DIR_LIST_MAX_ENTRIES);
-        return { ok: true, entries: cut.items, truncated: cut.truncated, total: cut.total };
+        // info .gitignore 命中项只做标记不过滤（ignored=true 由前端置灰）
+        const ignored = await collectIgnoredNames(
+          target.abs,
+          cut.items.map((entry) => entry.name),
+          listRootKey ?? 'main',
+        );
+        // info 排序需要修改时间时才逐个 stat（默认排序不读元数据）
+        const withMetadata = listOptions.metadata === true;
+        const withFlags = await Promise.all(
+          cut.items.map(async (entry) => {
+            const item: {
+              name: string;
+              isDirectory: boolean;
+              rel: string;
+              ignored: boolean;
+              mtimeMs?: number;
+            } = {
+              ...entry,
+              ignored: ignored.has(entry.name),
+            };
+            if (withMetadata) {
+              try {
+                const st = await fs.stat(`${target.abs}${path.sep}${entry.name}`);
+                item.mtimeMs = st.mtimeMs;
+              } catch {
+                item.mtimeMs = 0;
+              }
+            }
+            return item;
+          }),
+        );
+        return { ok: true, entries: withFlags, truncated: cut.truncated, total: cut.total };
       } catch {
         return { ok: false, error: 'readdir-failed' };
       }

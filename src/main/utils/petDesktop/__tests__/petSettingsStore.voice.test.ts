@@ -27,43 +27,42 @@ const loadStore = async () => {
 };
 
 describe('petSettingsStore 语音播报字段', () => {
-  test('默认开启播报且音量为 80', async () => {
+  test('默认开启播报，音量不再由桌宠设置维护', async () => {
     const settings = (await loadStore()).getSettings();
     expect(settings.voiceAnnounceEnabled).toBe(true);
-    expect(settings.voiceAnnounceVolume).toBe(80);
+    expect('voiceAnnounceVolume' in settings).toBe(false);
   });
 
-  test('更新播报开关并夹取音量到 0-100', async () => {
+  test('更新播报开关并持久化', async () => {
     const store = await loadStore();
-    const updated = store.updateSettings({
-      voiceAnnounceEnabled: false,
-      voiceAnnounceVolume: 150,
-    });
+    const updated = store.updateSettings({ voiceAnnounceEnabled: false });
     expect(updated.voiceAnnounceEnabled).toBe(false);
-    expect(updated.voiceAnnounceVolume).toBe(100);
-    // info 持久化后再读取仍保持夹取结果
+    // info 持久化后再读取仍保持更新结果
     const reloaded = store.getSettings();
     expect(reloaded.voiceAnnounceEnabled).toBe(false);
-    expect(reloaded.voiceAnnounceVolume).toBe(100);
   });
 
-  test('负音量夹取为 0', async () => {
+  test('播报音源优先级默认 TTS 优先，非法更新保持原值', async () => {
     const store = await loadStore();
-    const updated = store.updateSettings({ voiceAnnounceVolume: -20 });
-    expect(updated.voiceAnnounceVolume).toBe(0);
-  });
-
-  test('播报音源优先级默认预录，非法更新保持原值', async () => {
-    const store = await loadStore();
-    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('cue');
+    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('tts');
     expect(
       store.updateSettings({ voiceAnnounceSourcePriority: 'invalid' as never })
         .voiceAnnounceSourcePriority,
-    ).toBe('cue');
-    expect(
-      store.updateSettings({ voiceAnnounceSourcePriority: 'tts' })
-        .voiceAnnounceSourcePriority,
     ).toBe('tts');
-    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('tts');
+    expect(
+      store.updateSettings({ voiceAnnounceSourcePriority: 'cue' })
+        .voiceAnnounceSourcePriority,
+    ).toBe('cue');
+    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('cue');
+  });
+
+  test('存量 cue 设置启动时一次性同步为 tts', async () => {
+    const store = await loadStore();
+    // info 先落一份存量 cue 配置（模拟升级前的用户数据）
+    store.updateSettings({ voiceAnnounceSourcePriority: 'cue' });
+    expect(store.getSettings().voiceAnnounceSourcePriority).toBe('cue');
+    // info 再次加载模块（模拟应用重启）：存量 cue 一次性迁移为 tts
+    const reloaded = await loadStore();
+    expect(reloaded.getSettings().voiceAnnounceSourcePriority).toBe('tts');
   });
 });

@@ -1,6 +1,7 @@
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { AgentSessionSnapshot, AgentUserInputRequest } from '../types/agentSessionTypes';
 import type { IdeChatQueueItem } from '../types/queueTypes';
+import type { GoalModeStateView, GoalView } from '../types/goalTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -283,6 +284,13 @@ type ChatStreamPayloadCore =
 			message: string;
 	  }
 	| {
+			type: 'voice_fallback_notice';
+			/** 回退前配置的引擎标识（edge/local） */
+			engine: string;
+			/** 回退原因可读文案 */
+			reason: string;
+	  }
+	| {
 			type: 'agent_pause_state';
 			/** 关联线程（进程级事件缺省为空） */
 			threadId?: string;
@@ -377,6 +385,14 @@ type ChatStreamPayloadCore =
 			status?: 'completed' | 'failed' | 'cancelled';
 			/** job_settled 附带的任务标签 */
 			label?: string;
+	  }
+	| {
+			threadId: string;
+			type: 'goal_updated';
+			/** 目标档案（null=目标已清除） */
+			goal: GoalView | null;
+			/** 目标模式完整状态（null=无目标） */
+			state: GoalModeStateView | null;
 	  }
 	| {
 			threadId: string;

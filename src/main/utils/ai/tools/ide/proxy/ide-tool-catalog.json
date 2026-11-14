@@ -164,6 +164,44 @@
       "additionalProperties": false
     }
   },
+  "eval": {
+    "name": "eval",
+    "description": "One cell per call; top-level state persists, including across compaction. Subagents have separate kernels.\n\nPython: plain Python subprocess, not IPython (no `get_ipython()`, `obj?`, or `%matplotlib`). Magics like `%pip`, `%load`, `%time` and `!cmd` are rewritten to Python. Top-level `await` works; `asyncio.run(…)` fails.\nJS: Bun (`Bun.file`, `Bun.write`, `Bun.$`); top-level `await`/`return` work.\nOn error, retry only the failed step; earlier steps may have taken effect.\nCell deadline: nonzero `timeout` values clamp to 1–3600 seconds; `0` disables the deadline. A changed supplied deadline is disclosed before execution.\nPrinting an image or figure attaches it.\n\n<prelude>\nPython helpers take kwargs; JS helpers take positional args or ONE trailing options object.\n```\nprint(value, ...)  log(message)  phase(title)  env(key?, value?) — sync\nread(path, offset?, limit?)  write(path, content); JS: await read(path, offset?, limit?)  await write(path, content) — Python: sync; JS: async\noutput(*ids, format?, query?, offset?, limit?); JS: await output(...ids, { format?, query?, offset?, limit? }) — Python: sync; JS: async\nwait(handles, timeout?=None, raise_errors?=True); JS: await wait(handles, { timeout?, raiseErrors? }) — Python: sync; JS: async; agent/completion barrier, ordered results; `raise_errors=False` / `raiseErrors: false` retains failures.\nawait tool.<name>(args) — async; session tool; `args` is its parameter object\nsh(command, cwd?, timeout?); JS: await sh(command, { cwd?, timeout? }) or await sh`cmd ${arg}` — Python: sync; JS: async; embedded bash engine, runs to completion (never backgrounded); returns stdout+stderr; non-zero exit raises ShellError (`.exit_code`/`.exitCode`, `.output`); JS interpolations are shell-quoted; starts in the session cwd unless `cwd` is given\n```\n</prelude>\n\n<namespaces>\nMore globals; `read` the linked docs before first use:\n- `judge`, `judge_batch`, `completion`: classification, bulk judgment, model calls → `xd://eval/judge`\n- `%load`, `%pip`, `%bun add`, `budget`, `@tool`/`tool(fn)`: setup, installs, utilities → `xd://eval/helpers`\n- `agent`, `workpool`: background subagents, DAG waves → `xd://eval/agents`\n</namespaces>\n\n<critical>\nNEVER repeat successful setup. Kernel-loss notice means reload setup.\n</critical>",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "enum": [
+            "py",
+            "js"
+          ],
+          "type": "string",
+          "description": "\"py\": Python with IPython-style magics (not IPython); \"js\": Bun"
+        },
+        "code": {
+          "type": "string",
+          "description": "Code or standalone % command; top-level await works."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short transcript label."
+        },
+        "timeout": {
+          "type": "number",
+          "description": "Cell deadline in seconds; nonzero values clamp to 1–3600; 0 disables it."
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Wipe only this kernel."
+        }
+      },
+      "required": [
+        "language",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
   "ast_grep": {
     "name": "ast_grep",
     "description": "Structural code search via ast-grep. Use when syntax shape matters more than text (calls, declarations, language constructs).\n\n<instruction>\n- Narrow each call to one language. `pat` is ONE AST pattern; separate calls for unrelated patterns.\n- Set `lang` when extension inference is ambiguous (for example, `cpp` for `.h`); `.cu` and `.cuh` infer as C++.\n- `$NAME` captures one node; `$_` matches without binding; `$$$NAME` zero-or-more; `$$$` zero-or-more unbound.\n  - Use `$$$NAME`, NOT `$$NAME` (invalid). Names UPPERCASE, whole node — `prefix$VAR` fails.\n- Same metavariable twice → MUST match identical code (`$A == $A` matches `x == x`, not `x == y`).\n- Patterns MUST parse as single AST node. Non-standalone → wrap: `class $_ { … }`.\n- C++ expression-statement calls need trailing `;`: `ns::doThing($ARG);`, `$CALLEE($ARG);`.\n- TS: tolerate annotations — `async function $NAME($$$ARGS): $_ { $$$BODY }`.\n- Declaration forms are distinct — `function foo`, method `foo()`, `const foo = () => {}`; search the right form before concluding absence.\n- Loosest existence check: `pat: \"executeBash\"` with narrow `path`.\n</instruction>\n\n<critical>\n- AVOID repo-root scans — narrow `path` first.\n- Parse issues = query failure, not absence: fix pattern or tighten `path` before concluding \"no matches\".\n- Broad cross-subsystem exploration → Task tool + scout subagent first.\n</critical>",

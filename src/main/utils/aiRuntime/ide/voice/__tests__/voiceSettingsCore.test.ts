@@ -10,6 +10,7 @@ import {
   normalizeVoiceSttSettings,
   normalizeVoiceTtsSettings,
   resolveTtsEngine,
+  resolveTtsProfileForEntry,
   resolveVoiceSttLanguageCode,
   resolveVoiceSttSettings,
   resolveVoiceTtsSettings,
@@ -67,7 +68,7 @@ describe('voiceSettingsCore 语音转写设置', () => {
 });
 
 describe('voiceSettingsCore 语音合成设置', () => {
-  it('无设置时返回默认值（系统/晓晓/MMS/空音色）', () => {
+  it('无设置时返回默认值（系统/晓晓/MMS/空音色/100 音量）', () => {
     expect(normalizeVoiceTtsSettings(undefined)).toEqual(DEFAULT_VOICE_TTS_SETTINGS);
     expect(resolveVoiceTtsSettings({ settingsRoot: {} })).toEqual(DEFAULT_VOICE_TTS_SETTINGS);
     expect(DEFAULT_VOICE_TTS_SETTINGS).toEqual({
@@ -75,6 +76,10 @@ describe('voiceSettingsCore 语音合成设置', () => {
       edgeVoice: DEFAULT_EDGE_VOICE,
       localTtsModel: 'mms-en',
       localTtsVoice: '',
+      systemVoice: '',
+      rate: null,
+      volume: 100,
+      overrides: {},
     });
   });
 
@@ -87,6 +92,9 @@ describe('voiceSettingsCore 语音合成设置', () => {
             edgeVoice: 'en-US-AriaNeural',
             localTtsModel: 'mms-en',
             localTtsVoice: '  am_female  ',
+            systemVoice: ' Microsoft Huihui ',
+            ttsRate: 3,
+            ttsVolume: 60,
           },
         },
       }),
@@ -95,6 +103,10 @@ describe('voiceSettingsCore 语音合成设置', () => {
       edgeVoice: 'en-US-AriaNeural',
       localTtsModel: 'mms-en',
       localTtsVoice: 'am_female',
+      systemVoice: 'Microsoft Huihui',
+      rate: 3,
+      volume: 60,
+      overrides: {},
     });
   });
 
@@ -105,6 +117,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
         edgeVoice: '   ',
         localTtsModel: 'large',
         localTtsVoice: 42,
+        ttsRate: 'fast',
+        ttsVolume: 'loud',
       }),
     ).toEqual(DEFAULT_VOICE_TTS_SETTINGS);
   });
@@ -114,6 +128,37 @@ describe('voiceSettingsCore 语音合成设置', () => {
     expect(resolveVoiceTtsSettings({ settingsRoot: { voice: [] } })).toEqual(
       DEFAULT_VOICE_TTS_SETTINGS,
     );
+  });
+
+  it('旧 tts 域作为系统音色/语速兜底', () => {
+    expect(
+      resolveVoiceTtsSettings({
+        settingsRoot: { voice: {}, tts: { voice: 'Microsoft Huihui', rate: -2 } },
+      }),
+    ).toMatchObject({ systemVoice: 'Microsoft Huihui', rate: -2 });
+  });
+
+  it('入口覆盖优先于全局', () => {
+    expect(
+      resolveTtsProfileForEntry('pet', {
+        settingsRoot: {
+          voice: {
+            ttsEngine: 'edge',
+            ttsVolume: 70,
+            ttsOverrides: { pet: { engine: 'local', volume: 30 } },
+          },
+        },
+      }),
+    ).toMatchObject({ engine: 'local', volume: 30, edgeVoice: DEFAULT_EDGE_VOICE });
+  });
+
+  it('系统音色/语速未设置时回退环境变量', () => {
+    expect(
+      resolveTtsProfileForEntry(undefined, {
+        settingsRoot: { voice: { ttsEngine: 'system' } },
+        env: { YUAN_TTS_VOICE: 'Env Voice', YUAN_TTS_RATE: '4' },
+      }),
+    ).toMatchObject({ systemVoice: 'Env Voice', rate: 4 });
   });
 
   it('resolveTtsEngine 读取当前引擎', () => {

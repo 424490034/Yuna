@@ -79,4 +79,17 @@ describe('obfuscatorCore', () => {
       resolveSecretTransformSetting({ [SECRET_TRANSFORM_ENV]: 'weird' } as NodeJS.ProcessEnv),
     ).toBe('off');
   });
+
+  it('设置域隐藏密钥开关：开启即启用占位脱敏，环境变量优先', () => {
+    const emptyEnv = {} as NodeJS.ProcessEnv;
+    expect(resolveSecretTransformSetting(emptyEnv, { hideSecrets: false })).toBe('off');
+    expect(resolveSecretTransformSetting(emptyEnv, { hideSecrets: true })).toBe('obfuscate');
+    expect(resolveSecretTransformSetting(emptyEnv)).toBe('off');
+    expect(
+      resolveSecretTransformSetting(
+        { [SECRET_TRANSFORM_ENV]: 'replace' } as NodeJS.ProcessEnv,
+        { hideSecrets: true },
+      ),
+    ).toBe('replace');
+  });
 });

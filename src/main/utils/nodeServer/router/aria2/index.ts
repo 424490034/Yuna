@@ -1,10 +1,15 @@
 import { NodeIPCServerUrl } from '../../consts/router';
+import type { LogicFuncProps } from '../index';
+import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
+import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
 // 导入应用管理服务
 import initAria2App from '../../server/aria2/app/initAria2App';
 import quitAria2App from '../../server/aria2/app/quitAria2App';
 import loadConfigFromNativeStore from '../../server/aria2/app/loadConfigFromNativeStore';
+import loadPreferences from '../../server/aria2/app/loadPreferences';
 import savePreference from '../../server/aria2/app/savePreference';
+import saveRestartPreference from '../../server/aria2/app/saveRestartPreference';
 
 // 导入任务管理服务
 import addUriTask from '../../server/aria2/task/addUriTask';
@@ -22,6 +27,11 @@ import batchRemoveTask from '../../server/aria2/task/batchRemoveTask';
 import pauseAllTask from '../../server/aria2/task/pauseAllTask';
 import resumeAllTask from '../../server/aria2/task/resumeAllTask';
 import forcePauseAllTask from '../../server/aria2/task/forcePauseAllTask';
+import reAddTask from '../../server/aria2/task/reAddTask';
+import stopSeeding from '../../server/aria2/task/stopSeeding';
+import changeBtStorage from '../../server/aria2/task/changeBtStorage';
+import getBtStorageOperation from '../../server/aria2/task/getBtStorageOperation';
+import cancelBtStorageOperation from '../../server/aria2/task/cancelBtStorageOperation';
 
 // 导入任务查询服务
 import getTaskStatus from '../../server/aria2/query/getTaskStatus';
@@ -32,9 +42,11 @@ import getTaskFiles from '../../server/aria2/query/getTaskFiles';
 import getTaskUris from '../../server/aria2/query/getTaskUris';
 import getTaskOptions from '../../server/aria2/query/getTaskOptions';
 import getTaskPeers from '../../server/aria2/query/getTaskPeers';
+import lookupPeerGeo from '../../server/aria2/query/lookupPeerGeo';
 import getTaskServers from '../../server/aria2/query/getTaskServers';
 import changeTaskPosition from '../../server/aria2/query/changeTaskPosition';
 import changeTaskUri from '../../server/aria2/query/changeTaskUri';
+import changeTaskTrackers from '../../server/aria2/query/changeTaskTrackers';
 import changeTaskOptions from '../../server/aria2/query/changeTaskOptions';
 import purgeTaskResult from '../../server/aria2/query/purgeTaskResult';
 import removeTaskResult from '../../server/aria2/query/removeTaskResult';
@@ -53,6 +65,116 @@ import getEngineStatus from '../../server/aria2/config/getEngineStatus';
 import startEngine from '../../server/aria2/config/startEngine';
 import stopEngine from '../../server/aria2/config/stopEngine';
 import restartEngine from '../../server/aria2/config/restartEngine';
+
+// 下载中心监控接口
+import queryActivity from '../../server/aria2/activity/query';
+import queryTaskActivity from '../../server/aria2/activity/task';
+import clearActivity from '../../server/aria2/activity/clear';
+import queryTransferStats from '../../server/aria2/activity/transfer';
+import queryNotifications from '../../server/aria2/notification/list';
+import markNotificationRead from '../../server/aria2/notification/read';
+import removeNotification from '../../server/aria2/notification/remove';
+import clearNotifications from '../../server/aria2/notification/clear';
+import getTrackerSources from '../../server/aria2/tracker/getSources';
+import saveTrackerSources from '../../server/aria2/tracker/saveSources';
+import getTrackerState from '../../server/aria2/tracker/getState';
+import syncTrackers from '../../server/aria2/tracker/sync';
+import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
+import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
+import probeTrackers from '../../server/aria2/tracker/probe';
+import getNatStatus from '../../server/aria2/nat/getStatus';
+import refreshNatMapping from '../../server/aria2/nat/refresh';
+import getNatExternalAddress from '../../server/aria2/nat/externalIp';
+import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
+import parseTorrent from '../../server/aria2/task/parseTorrent';
+
+/** Aria2 路由处理器 */
+type Aria2Handler<T, R> = (props: LogicFuncProps<T, R>) => Promise<R>;
+
+/** 操作结果摘要 */
+interface OperationResultSummary {
+  /** 是否全部成功 */
+  ok: boolean;
+  /** 成功数（全部操作为空） */
+  count?: number;
+  /** 失败数 */
+  failedCount?: number;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 读取请求影响的任务数 */
+const countFromRequestBody = (body: unknown): number | undefined => {
+  if (!body || typeof body !== 'object') {
+    return undefined;
+  }
+  const record = body as Record<string, unknown>;
+  if (Array.isArray(record.gids)) {
+    return record.gids.length;
+  }
+  return typeof record.gid === 'string' ? 1 : undefined;
+};
+
+/** 读取操作结果摘要 */
+const summarizeResult = (result: unknown): OperationResultSummary => {
+  if (Array.isArray(result)) {
+    return { ok: true, count: result.length };
+  }
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    if (
+      typeof record.successCount === 'number' &&
+      typeof record.failedCount === 'number'
+    ) {
+      const failures = Array.isArray(record.results)
+        ? record.results.filter(
+            (item) =>
+              item &&
+              typeof item === 'object' &&
+              (item as Record<string, unknown>).success === false,
+          )
+        : [];
+      const firstError = failures.find((item) =>
+        typeof (item as Record<string, unknown>).error === 'string',
+      );
+      return {
+        ok: record.failedCount === 0,
+        count: record.successCount,
+        failedCount: record.failedCount,
+        error:
+          firstError &&
+          typeof (firstError as Record<string, unknown>).error === 'string'
+            ? String((firstError as Record<string, unknown>).error)
+            : undefined,
+      };
+    }
+  }
+  return { ok: true, count: 1 };
+};
+
+/** 包装下载操作：成功/失败后上报桌宠通知 */
+const withDownloadNotice = <T, R>(
+  action: DownloadOperationAction,
+  handler: Aria2Handler<T, R>,
+  allTasks = false,
+): Aria2Handler<T, R> => async (props) => {
+  try {
+    const result = await handler(props);
+    const summary = allTasks
+      ? { ok: true, count: undefined }
+      : summarizeResult(result);
+    notifyDownloadOperation({ action, ...summary });
+    return result;
+  } catch (error) {
+    notifyDownloadOperation({
+      action,
+      ok: false,
+      count: allTasks ? undefined : countFromRequestBody(props.requestBody.body),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+};
 
 /**
  * Aria2下载管理路由配置
@@ -79,11 +201,17 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2LoadConfig]: loadConfigFromNativeStore,
 
+  /** 读取系统与用户偏好 */
+  [NodeIPCServerUrl.Aria2LoadPreferences]: loadPreferences,
+
   /**
    * 保存偏好设置
    * 保存用户的Aria2偏好配置
    */
   [NodeIPCServerUrl.Aria2SavePreference]: savePreference,
+
+  /** 保存需要重启引擎的配置 */
+  [NodeIPCServerUrl.Aria2SaveRestartPreference]: saveRestartPreference,
 
   // ==================== 任务管理接口 ====================
 
@@ -91,91 +219,91 @@ export const aria2Router = {
    * 添加URI下载任务
    * 支持HTTP/HTTPS、FTP、磁力链接等
    */
-  [NodeIPCServerUrl.Aria2AddUriTask]: addUriTask,
+  [NodeIPCServerUrl.Aria2AddUriTask]: withDownloadNotice('add', addUriTask),
 
   /**
    * 添加种子下载任务
    * 支持BT种子文件下载
    */
-  [NodeIPCServerUrl.Aria2AddTorrentTask]: addTorrentTask,
+  [NodeIPCServerUrl.Aria2AddTorrentTask]: withDownloadNotice('add', addTorrentTask),
 
   /**
    * 添加Metalink下载任务
    * 支持Metalink元数据文件下载
    */
-  [NodeIPCServerUrl.Aria2AddMetalinkTask]: addMetalinkTask,
+  [NodeIPCServerUrl.Aria2AddMetalinkTask]: withDownloadNotice('add', addMetalinkTask),
 
   /**
    * 暂停任务
    * 暂停指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2PauseTask]: pauseTask,
+  [NodeIPCServerUrl.Aria2PauseTask]: withDownloadNotice('pause', pauseTask),
 
   /**
    * 恢复任务
    * 恢复指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ResumeTask]: resumeTask,
+  [NodeIPCServerUrl.Aria2ResumeTask]: withDownloadNotice('resume', resumeTask),
 
   /**
    * 重新下载任务
    * 重新下载失败的任务
    */
-  [NodeIPCServerUrl.Aria2RestartTask]: restartTask,
+  [NodeIPCServerUrl.Aria2RestartTask]: withDownloadNotice('restart', restartTask),
 
   /**
    * 移除任务
    * 移除指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2RemoveTask]: removeTask,
+  [NodeIPCServerUrl.Aria2RemoveTask]: withDownloadNotice('remove', removeTask),
 
   /**
    * 强制暂停任务
    * 强制暂停指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForcePauseTask]: forcePauseTask,
+  [NodeIPCServerUrl.Aria2ForcePauseTask]: withDownloadNotice('pause', forcePauseTask),
 
   /**
    * 强制移除任务
    * 强制移除指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForceRemoveTask]: forceRemoveTask,
+  [NodeIPCServerUrl.Aria2ForceRemoveTask]: withDownloadNotice('remove', forceRemoveTask),
 
   /**
    * 批量暂停任务
    * 批量暂停多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchPauseTask]: batchPauseTask,
+  [NodeIPCServerUrl.Aria2BatchPauseTask]: withDownloadNotice('pause', batchPauseTask),
 
   /**
    * 批量恢复任务
    * 批量恢复多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchResumeTask]: batchResumeTask,
+  [NodeIPCServerUrl.Aria2BatchResumeTask]: withDownloadNotice('resume', batchResumeTask),
 
   /**
    * 批量移除任务
    * 批量移除多个指定GID的下载任务
    */
-  [NodeIPCServerUrl.Aria2BatchRemoveTask]: batchRemoveTask,
+  [NodeIPCServerUrl.Aria2BatchRemoveTask]: withDownloadNotice('remove', batchRemoveTask),
 
   /**
    * 暂停所有任务
    * 暂停所有正在进行的下载任务
    */
-  [NodeIPCServerUrl.Aria2PauseAllTask]: pauseAllTask,
+  [NodeIPCServerUrl.Aria2PauseAllTask]: withDownloadNotice('pause', pauseAllTask, true),
 
   /**
    * 恢复所有任务
    * 恢复所有暂停的下载任务
    */
-  [NodeIPCServerUrl.Aria2ResumeAllTask]: resumeAllTask,
+  [NodeIPCServerUrl.Aria2ResumeAllTask]: withDownloadNotice('resume', resumeAllTask, true),
 
   /**
    * 强制暂停所有任务
    * 强制暂停所有正在进行的下载任务
    */
-  [NodeIPCServerUrl.Aria2ForcePauseAllTask]: forcePauseAllTask,
+  [NodeIPCServerUrl.Aria2ForcePauseAllTask]: withDownloadNotice('pause', forcePauseAllTask, true),
 
   // ==================== 任务查询接口 ====================
 
@@ -227,6 +355,9 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2GetTaskPeers]: getTaskPeers,
 
+  /** 查询节点地理位置 */
+  [NodeIPCServerUrl.Aria2LookupPeerGeo]: lookupPeerGeo,
+
   /**
    * 获取任务服务器列表
    * 获取指定GID任务的服务器列表信息
@@ -245,6 +376,9 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2ChangeTaskUri]: changeTaskUri,
 
+  /** 修改任务 Tracker */
+  [NodeIPCServerUrl.Aria2ChangeTaskTrackers]: changeTaskTrackers,
+
   /**
    * 更改任务选项
    * 更改指定GID任务的配置选项
@@ -262,6 +396,30 @@ export const aria2Router = {
    * 移除指定GID任务的结果记录
    */
   [NodeIPCServerUrl.Aria2RemoveTaskResult]: removeTaskResult,
+
+  /**
+   * 重新添加任务
+   * 按重试、重新下载或重新做种模式重建任务
+   */
+  [NodeIPCServerUrl.Aria2ReAddTask]: withDownloadNotice('add', reAddTask),
+
+  /**
+   * 停止做种
+   * 强制暂停活动中的做种任务
+   */
+  [NodeIPCServerUrl.Aria2StopSeeding]: withDownloadNotice('pause', stopSeeding),
+
+  /**
+   * 变更 BT 存储
+   * 支持重新校验、重新定位和搬移文件
+   */
+  [NodeIPCServerUrl.Aria2ChangeBtStorage]: changeBtStorage,
+
+  /** 查询 BT 存储操作进度 */
+  [NodeIPCServerUrl.Aria2GetBtStorageOperation]: getBtStorageOperation,
+
+  /** 取消 BT 存储操作 */
+  [NodeIPCServerUrl.Aria2CancelBtStorageOperation]: cancelBtStorageOperation,
 
   // ==================== 配置管理接口 ====================
 
@@ -344,4 +502,72 @@ export const aria2Router = {
    * 重启Aria2引擎进程
    */
   [NodeIPCServerUrl.Aria2RestartEngine]: restartEngine,
+
+  // ==================== 下载中心监控接口 ====================
+
+  /** 查询下载活动数据 */
+  [NodeIPCServerUrl.Aria2QueryActivity]: queryActivity,
+
+  /** 查询单任务速度采样 */
+  [NodeIPCServerUrl.Aria2QueryTaskActivity]: queryTaskActivity,
+
+  /** 清空下载活动数据 */
+  [NodeIPCServerUrl.Aria2ClearActivity]: clearActivity,
+
+  /** 查询传输统计 */
+  [NodeIPCServerUrl.Aria2QueryTransferStats]: queryTransferStats,
+
+  /** 查询通知列表 */
+  [NodeIPCServerUrl.Aria2QueryNotifications]: queryNotifications,
+
+  /** 标记通知已读 */
+  [NodeIPCServerUrl.Aria2MarkNotificationRead]: markNotificationRead,
+
+  /** 标记全部通知已读 */
+  [NodeIPCServerUrl.Aria2MarkAllNotificationsRead]: markNotificationRead,
+
+  /** 删除通知 */
+  [NodeIPCServerUrl.Aria2RemoveNotification]: removeNotification,
+
+  /** 清空通知 */
+  [NodeIPCServerUrl.Aria2ClearNotifications]: clearNotifications,
+
+  /** 获取Tracker源 */
+  [NodeIPCServerUrl.Aria2GetTrackerSources]: getTrackerSources,
+
+  /** 保存Tracker源 */
+  [NodeIPCServerUrl.Aria2SaveTrackerSources]: saveTrackerSources,
+
+  /** 获取Tracker状态 */
+  [NodeIPCServerUrl.Aria2GetTrackerState]: getTrackerState,
+
+  /** 立即同步Tracker */
+  [NodeIPCServerUrl.Aria2SyncTrackers]: syncTrackers,
+
+  /** 获取有效 Tracker 与黑名单 */
+  [NodeIPCServerUrl.Aria2GetEffectiveTrackers]: getEffectiveTrackers,
+
+  /** 保存 Tracker 黑名单 */
+  [NodeIPCServerUrl.Aria2SaveTrackerBlacklist]: saveTrackerBlacklist,
+
+  /** 探测 Tracker 健康状态 */
+  [NodeIPCServerUrl.Aria2ProbeTrackers]: probeTrackers,
+
+  /** 获取NAT状态 */
+  [NodeIPCServerUrl.Aria2GetNatStatus]: getNatStatus,
+
+  /** 刷新NAT映射 */
+  [NodeIPCServerUrl.Aria2RefreshNatMapping]: refreshNatMapping,
+
+  /** 检测 NAT 外网地址 */
+  [NodeIPCServerUrl.Aria2GetNatExternalAddress]: getNatExternalAddress,
+
+  /** 批量删除任务与文件 */
+  [NodeIPCServerUrl.Aria2BatchDeleteFiles]: withDownloadNotice(
+    'remove',
+    batchDeleteFiles,
+  ),
+
+  /** 解析种子文件 */
+  [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
 };

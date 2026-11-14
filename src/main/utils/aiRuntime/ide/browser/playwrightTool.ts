@@ -22,6 +22,15 @@ import {
   humanScroll,
   humanType,
 } from "./humanizedActions";
+import {
+  buildBrowserClickScript,
+  buildBrowserInputScript,
+} from "../../../../../shared/browser/browserPageOpsScript";
+import {
+  executeInBrowserFrame,
+  listBrowserFrames,
+  resolveBrowserMainFrame,
+} from "./browserFrameTree";
 
 /** Playwright 工具调用载荷 */
 export type PlaywrightToolCall = {
@@ -60,6 +69,7 @@ export const PLAYWRIGHT_TOOL_ACTIONS = [
   "assert",
   "drag",
   "dialog",
+  "frame_list",
 ] as const;
 
 /** 元素定位选项（多选一；均缺省时视为无效定位） */
@@ -447,7 +457,47 @@ export async function executePlaywrightTool(
           title: await page.title().catch(() => ""),
         });
       }
+      case "frame_list": {
+        const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+        if (!mainFrame) {
+          return errorResult(
+            call,
+            "frame-list-unavailable: the page webContents is no longer available",
+          );
+        }
+        const frames = listBrowserFrames(mainFrame);
+        return jsonResult(call, {
+          ok: true,
+          mainFrameId: String(mainFrame.frameTreeNodeId),
+          total: frames.length,
+          frames,
+        });
+      }
       case "click": {
+        // info frame 级点击：指定 frame_id 时在目标帧内执行，不做主帧静默回退
+        const frameId = readStringArg(call.arguments, "frame_id", "frameId");
+        if (frameId) {
+          const selector = readStringArg(call.arguments, "selector");
+          if (!selector) {
+            return errorResult(
+              call,
+              "selector is required when frame_id is set (frame ops do not support role/text locators)",
+            );
+          }
+          const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+          if (!mainFrame) {
+            return errorResult(
+              call,
+              "frame-click-failed: the page webContents is no longer available",
+            );
+          }
+          const raw = await executeInBrowserFrame(
+            mainFrame,
+            frameId,
+            buildBrowserClickScript({ selector }),
+          );
+          return jsonResult(call, { ok: true, frameId, result: raw });
+        }
         const opts = buildLocatorOpts(call.arguments);
         const loc = pickLocator(page, opts);
         const target = describeLocatorTarget(opts);
@@ -472,6 +522,34 @@ export async function executePlaywrightTool(
         return jsonResult(call, { ok: true, target, point });
       }
       case "fill": {
+        // info frame 级填值：指定 frame_id 时在目标帧内执行，不做主帧静默回退
+        const frameId = readStringArg(call.arguments, "frame_id", "frameId");
+        if (frameId) {
+          const selector = readStringArg(call.arguments, "selector");
+          if (!selector) {
+            return errorResult(
+              call,
+              "selector is required when frame_id is set (frame ops do not support role/text locators)",
+            );
+          }
+          const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+          if (!mainFrame) {
+            return errorResult(
+              call,
+              "frame-input-failed: the page webContents is no longer available",
+            );
+          }
+          const raw = await executeInBrowserFrame(
+            mainFrame,
+            frameId,
+            buildBrowserInputScript({
+              selector,
+              text: readStringArg(call.arguments, "text", "value") ?? "",
+              pressEnter: readBoolArg(call.arguments, "press_enter", "pressEnter") === true,
+            }),
+          );
+          return jsonResult(call, { ok: true, frameId, result: raw });
+        }
         const opts = buildLocatorOpts(call.arguments);
         const loc = pickLocator(page, opts);
         const text = readStringArg(call.arguments, "text", "value") ?? "";

@@ -329,12 +329,12 @@ export async function openServe(mainWindow: BrowserWindow) {
     safeRun,
     initMcpUserService,
     syncMcpServersToOpenClaw: syncMcpFn,
-    syncBundledSkills,
-    initChannelAdapter,
+    syncBundledSkills,    initChannelAdapter,
     initScheduler,
     initApiGateway,
     warmOpenClawAccountCache,
     runYunaProviderMigration,
+    discoverWorkspaceMcpServers,
   } = await import('./utils/backgroundInit');
 
   Promise.allSettled([
@@ -346,6 +346,7 @@ export async function openServe(mainWindow: BrowserWindow) {
     safeRun(initApiGateway, '[GatewayInit]'),
     safeRun(warmOpenClawAccountCache, '[OpenClawCacheWarm]'),
     safeRun(runYunaProviderMigration, '[YunaMigration]'),
+    safeRun(discoverWorkspaceMcpServers, '[McpDiscovery]'),
   ]);
 
   return () => {

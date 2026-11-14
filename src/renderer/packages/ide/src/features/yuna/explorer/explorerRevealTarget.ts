@@ -8,6 +8,7 @@
 
 import type { YunaFolder } from '../utils/workspaceFolders';
 import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
+import { DEFAULT_AUTO_REVEAL_EXCLUDE, isPathOrAncestorExcluded } from '../../../../../../../shared/ide/explorerGlob';
 
 /** 活动编辑器 tab 的最小形状（只需归属根与相对路径） */
 export type ActiveEditorTabLike = {
@@ -26,15 +27,17 @@ export type ExplorerRevealTarget = { rootKey: string; rel: string };
  * @returns 命中已知可达根时返回 {rootKey, rel}，否则 null
  */
 export function resolveExplorerRevealTarget(p: {
-	/** 资源管理器自动定位开关（explorer.autoReveal，默认开） */
-	autoReveal: boolean;
+	/** 资源管理器自动定位开关（explorer.autoReveal；兼容历史布尔值） */
+	autoReveal: boolean | 'off' | 'on' | 'focusNoScroll';
+	/** 自动定位排除（explorer.autoRevealExclude；缺省用默认值） */
+	autoRevealExclude?: readonly string[];
 	/** 激活编辑器 tab（无激活 tab 传 null/undefined） */
 	activeTab: ActiveEditorTabLike | null | undefined;
 	/** 当前工作区 folder 清单（主根 + 参考根；未就绪时为空数组） */
 	folders: readonly YunaFolder[];
 }): ExplorerRevealTarget | null {
-	// info 开关关闭不联动
-	if (!p.autoReveal) {
+	// info 开关关闭不联动（三态模式 off 与历史 false 同义）
+	if (p.autoReveal === false || p.autoReveal === 'off') {
 		return null;
 	}
 	// info 无激活 tab 不联动
@@ -51,6 +54,11 @@ export function resolveExplorerRevealTarget(p: {
 	// info 未命中已知可达根（ext 外部文件 / git-error 虚拟文档 / 失联根 / folders 未就绪）不联动
 	const folder = p.folders.find((f) => f.rootKey === rootKey);
 	if (!folder || folder.exists === false) {
+		return null;
+	}
+	// info 排除规则（自身或祖先命中则不联动；缺省 node_modules/bower_components）
+	const exclude = p.autoRevealExclude ?? DEFAULT_AUTO_REVEAL_EXCLUDE;
+	if (isPathOrAncestorExcluded(rel, exclude)) {
 		return null;
 	}
 	return { rootKey, rel };

@@ -6,7 +6,19 @@
 /** 单目录列出条目上限（超过则截断，前端尾部显示占位提示行） */
 export const DIR_LIST_MAX_ENTRIES = 500;
 
-/** 文件树扫描/文件监听忽略的目录名（构建产物/依赖/隐私目录） */
+/**
+ * 资源管理器默认隐藏的条目名（files.exclude 默认语义）：
+ * 仅隐藏仓库/系统元数据，构建产物与依赖目录（node_modules/dist/.yuna 等）照常展示。
+ */
+export const EXPLORER_EXCLUDED_NAMES: ReadonlySet<string> = new Set([
+  '.git',
+  '.svn',
+  '.hg',
+  '.DS_Store',
+  'Thumbs.db',
+]);
+
+/** 内容搜索/文件索引与文件监听忽略的目录名（构建产物/依赖/隐私目录；资源管理器展示不受此集合限制） */
 export const IGNORED_DIR_NAMES: ReadonlySet<string> = new Set([
   'node_modules',
   '.git',
@@ -62,6 +74,38 @@ export function truncateWithTotal<T>(
     truncated: total > limit,
     total,
   };
+}
+
+/**
+ * 参考项目重排：请求顺序必须是既有参考集合的一个排列。
+ * @param existing 既有参考绝对路径（现有顺序）
+ * @param orderedKeys 请求顺序（绝对路径）
+ */
+export function reorderReferencePaths(
+  existing: readonly string[],
+  orderedKeys: readonly string[],
+):
+  | { ok: true; refs: string[]; unchanged: boolean }
+  | { ok: false; error: 'order-mismatch' } {
+  /** 归一化路径键（与工作区根键归一一致） */
+  const norm = (p: string): string => p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  if (existing.length !== orderedKeys.length) {
+    return { ok: false, error: 'order-mismatch' };
+  }
+  const byKey = new Map(existing.map((p) => [norm(p), p]));
+  const seen = new Set<string>();
+  const refs: string[] = [];
+  for (const key of orderedKeys) {
+    const normalized = norm(key);
+    const abs = byKey.get(normalized);
+    if (!abs || seen.has(normalized)) {
+      return { ok: false, error: 'order-mismatch' };
+    }
+    seen.add(normalized);
+    refs.push(abs);
+  }
+  const unchanged = refs.every((p, i) => norm(p) === norm(existing[i]));
+  return { ok: true, refs, unchanged };
 }
 
 /**

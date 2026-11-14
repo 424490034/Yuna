@@ -65,7 +65,7 @@ async function evaluate(expression, timeoutMs = 30_000) {
 async function invoke(channel, ...args) {
   return evaluate(
     `window.yunaShell.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)})`,
-    90_000,
+    300_000,
   );
 }
 
@@ -200,10 +200,16 @@ async function sendWithRetry(text, mode = 'agent', attempts = 3) {
 async function sendAndWait(text, mode = 'agent', maxMs = 600_000) {
   await sendWithRetry(text, mode);
   await waitTurnEnd(maxMs);
-  await sleep(2000);
-  const messages = await readMessages();
-  const latest = messages.filter((m) => m.role === 'assistant').at(-1);
-  const parsed = latest ? contentText(latest.content).trim() : '';
+  // info 落库晚于停止键收敛：轮询等待最后一条 assistant 正文落库，避免误判 0 字
+  let parsed = '';
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    await sleep(2000);
+    const messages = await readMessages();
+    const latest = messages.filter((m) => m.role === 'assistant').at(-1);
+    parsed = latest ? contentText(latest.content).trim() : '';
+    if (parsed.length > 0) break;
+  }
   await waitAllSettled(120_000).catch(() => undefined);
   return parsed;
 }

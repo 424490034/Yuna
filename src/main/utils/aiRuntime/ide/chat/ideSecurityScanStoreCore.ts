@@ -5,6 +5,7 @@
  * - index.json — 扫描元数据 manifest（id → SecurityScanMeta；写入经 O_EXCL 独占锁串行）
  * - findings/<id>.json — 单次扫描的发现明细数组
  * - reports/<id>.md — 扫描器产出的报告（可选；缺失时 security:// 回落实时合成）
+ * - sarif/<id>.json — 扫描结果 SARIF 导出（可选；security://sarif 数据源）
  * 写入点：提交预检 SARIF 落盘后程序化登记（gitRpc 产物导入）；
  * 读取方：security:// handler（磁盘旧 SARIF 产物仍兼容枚举，不覆盖）。
  * 隔离口径：projectKey 派生自 repositoryRoot 规范化哈希，不同项目互不可见。
@@ -101,11 +102,13 @@ export interface SecurityScanRegistration {
 	provenance?: Record<string, unknown>;
 	/** 扫描器产出的报告（持久化后 security:// 优先读取；重登记缺省清除） */
 	report?: string;
+	/** SARIF 导出文档（持久化后 security://sarif 读取；重登记缺省清除） */
+	sarif?: unknown;
 	/** 发现明细 */
 	findings: SecurityScanFinding[];
 }
 
-/** 读取包（元数据 + 发现明细 + 可选报告） */
+/** 读取包（元数据 + 发现明细 + 可选报告/SARIF） */
 export interface SecurityScanBundle {
 	/** 元数据 */
 	meta: SecurityScanMeta;
@@ -113,6 +116,8 @@ export interface SecurityScanBundle {
 	findings: SecurityScanFinding[];
 	/** 持久化报告（扫描器产出时存在） */
 	report?: string;
+	/** 持久化 SARIF 导出（写入时存在） */
+	sarif?: unknown;
 }
 
 /** index.json 文档形状 */
@@ -363,6 +368,13 @@ export async function registerSecurityScan(
 		// info 目录不存在时 rm force 静默，无需预建
 		await fs.rm(reportPath, { force: true }).catch(() => undefined);
 	}
+	// info SARIF 持久化：带 sarif 写入；缺省清除旧导出（覆盖登记语义）
+	const sarifPath = path.join(base, 'sarif', `${encodeURIComponent(id)}.json`);
+	if (registration.sarif !== undefined) {
+		await writeSecurityFileAtomic(sarifPath, `${JSON.stringify(registration.sarif, null, 2)}\n`);
+	} else {
+		await fs.rm(sarifPath, { force: true }).catch(() => undefined);
+	}
 	// info index 读改写事务经 O_EXCL 独占锁串行（并发登记不丢条目）
 	await withSecurityScanFileLock(path.join(base, 'index.json'), async () => {
 		const index = await readIndex(base);
@@ -407,5 +419,16 @@ export async function getSecurityScanBundle(id: string, root?: string): Promise<
 	} catch {
 		// info 报告缺失可选缺省（security:// 回落实时合成）
 	}
-	return report !== undefined ? { meta, findings, report } : { meta, findings };
+	let sarif: unknown;
+	try {
+		sarif = JSON.parse(await fs.readFile(path.join(base, 'sarif', `${encodeURIComponent(id)}.json`), 'utf8')) as unknown;
+	} catch {
+		// info SARIF 缺失可选缺省（security://sarif 返回无导出提示）
+	}
+	return {
+		meta,
+		findings,
+		...(report !== undefined ? { report } : {}),
+		...(sarif !== undefined ? { sarif } : {}),
+	};
 }

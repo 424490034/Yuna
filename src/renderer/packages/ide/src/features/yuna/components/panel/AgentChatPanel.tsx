@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
+import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
@@ -34,6 +35,7 @@ import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
 import { ServiceListMount } from '../services/ServiceListPanel';
 // info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
 import { AgentChatAcpStream } from './AgentChatAcpStream';
+import { AgentChatAcpStallBanner } from './AgentChatAcpStallBanner';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
@@ -120,7 +122,7 @@ import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
 import type {
 	AgentLifecycleStatus,
 	AgentUserInputRequest,
@@ -128,6 +130,10 @@ import type {
 } from '../../types/agentSessionTypes';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
+import {
+	buildTeamSessionFromSnapshot,
+	buildTeamTurnAnchors,
+} from '../../utils/teamTurnHistory';
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
@@ -297,6 +303,8 @@ export type AgentChatPanelProps = {
 	scheduleMessagesScrollToBottom: () => void;
 	agentPlanSummaryCard: ReactNode;
 	teamSession: TeamSessionState | null;
+	/** 该线程全部团队轮次快照（历史时间线按轮次锚定混排） */
+	teamTurns?: TeamSessionSnapshot[];
 	onSelectTeamExpert: (taskId: string) => void;
 	agentSession: AgentSessionState | null;
 	onSelectAgentSession: (agentId: string | null) => void;
@@ -503,6 +511,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	scheduleMessagesScrollToBottom,
 	agentPlanSummaryCard,
 	teamSession,
+	teamTurns = [],
 	onSelectTeamExpert,
 	agentSession,
 	onSelectAgentSession,
@@ -635,6 +644,37 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: null,
 		[teamSession, composerMode, hasConversation, displayMessages]
 	);
+	// info 历史团队轮次锚点：team 模式下最新一轮由实时/恢复会话渲染，避免重复
+	const teamTurnAnchors = useMemo(() => {
+		const lastTurn = teamTurns[teamTurns.length - 1];
+		const sessionHasContent =
+			teamSession != null &&
+			(teamSession.tasks.length > 0 ||
+				teamSession.timelineEntries.length > 0 ||
+				teamSession.planRevisions.length > 0 ||
+				teamSession.planProposal != null ||
+				Boolean(teamSession.leaderMessage.trim()) ||
+				Boolean(teamSession.finalSummary.trim()));
+		// info 新团队轮刚发起时会话为空且原始请求不同：最新持久化轮仍交给历史渲染，不能被跳过
+		const matchesCurrentRequest =
+			Boolean(lastTurn?.originalUserRequest) &&
+			lastTurn?.originalUserRequest === teamSession?.originalUserRequest;
+		const skipLast =
+			composerMode === 'team' &&
+			teamSession != null &&
+			lastTurn != null &&
+			(!lastTurn.assistantMessageId ||
+				(sessionHasContent && (matchesCurrentRequest || !lastTurn.originalUserRequest)));
+		return buildTeamTurnAnchors(teamTurns, displayMessages, { skipLast });
+	}, [teamTurns, displayMessages, composerMode, teamSession]);
+	// info 历史轮次会话视图缓存（快照引用不变则复用）
+	const teamTurnSessions = useMemo(() => {
+		const map = new WeakMap<TeamSessionSnapshot, TeamSessionState>();
+		for (const turn of teamTurns) {
+			map.set(turn, buildTeamSessionFromSnapshot(turn));
+		}
+		return map;
+	}, [teamTurns]);
 	const shouldRenderCurrentTeamLeaderRow = useMemo(() => {
 		if (!teamSession || composerMode !== 'team' || !hasConversation) {
 			return false;
@@ -862,7 +902,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	});
 
 	const isEditorRail = layout === 'editor-rail';
-	// info 审阅改动会话级显隐：默认隐藏；切换会话重置为隐藏（新会话不展示）
+	// info 底部「审阅改动」汇总卡显隐：默认隐藏；仅控制该汇总卡，不影响按轮改动条与消息内操作内容
 	const [reviewChangesVisible, setReviewChangesVisible] = useState(false);
 	// 展开的折叠条轮 id 集合（受控展开；↗ 入口与 ⌄ 切换复用同一状态）
 	const [expandedTurnIds, setExpandedTurnIds] = useState<Set<string>>(new Set());
@@ -2189,14 +2229,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								allowAgentFileActions={
 									composerMode === 'agent' && !awaitingReply && i === lastAssistantMessageIndex
 								}
-								hideFileEditCards={!reviewChangesVisible}
 								skipPlanTodo
 								renderMode={chatRenderMode}
 								typewriter={isLast && awaitingReply}
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+						{canSpeak || i === reviewBarAnchorIndex ? (
 							<div className="ref-msg-actions-row">
 								{canSpeak ? (
 									<AssistantSpeakButton
@@ -2205,7 +2244,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
 									/>
 								) : null}
-								{barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+								{i === reviewBarAnchorIndex ? (
 									<ReviewChangesButton
 										visible={reviewChangesVisible}
 										onToggle={handleToggleReviewChanges}
@@ -2248,11 +2287,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							// info 系统通知触发的回复（后台任务投递轮的收尾确认）：标注来源，避免被误读为用户提问的回答
 							<div className="ref-msg-system-event-tag">{t('agent.asyncJob.systemNotice')}</div>
 						) : null}
-						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
-						{/* info 受会话级「审阅改动」开关统一控制；同一轮已有按轮改动折叠条时不再重复渲染旧版待审条 */}
-						{i === reviewBarAnchorIndex &&
-						reviewChangesVisible &&
-						!barAnchorByAssistantIndex.has(i) ? (
+						{/* info 待审补丁汇总卡：跟随最近一轮 assistant 回复底部，与会话级「审阅改动」开关联动 */}
+						{i === reviewBarAnchorIndex && reviewChangesVisible ? (
 							<ChangeReviewBar
 								patches={pendingAgentPatches}
 								expanded={reviewBarExpanded}
@@ -2438,6 +2474,54 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		};
 	};
 
+	/**
+	 * 构建历史团队轮次行（只读：不渲染审批操作，任务卡可打开专家详情）
+	 * @param turn 团队轮次快照
+	 * @param turnOwnerUserIndex 该轮用户消息下标
+	 * @returns 时间线渲染行
+	 */
+	const buildHistoricalTeamTurnRows = (
+		turn: TeamSessionSnapshot,
+		turnOwnerUserIndex: number | null
+	): ChatRenderRow[] => {
+		const session = teamTurnSessions.get(turn) ?? buildTeamSessionFromSnapshot(turn);
+		const timeline = buildTeamConversationTimeline(session, []);
+		const rows: ChatRenderRow[] = [];
+		for (const entry of timeline.entries) {
+			if (entry.kind === 'leader_message') {
+				rows.push(buildHistoricalTeamLeaderRow(turnOwnerUserIndex, entry.content, `history-${entry.id}`));
+				continue;
+			}
+			if (entry.kind === 'task_card') {
+				rows.push(buildTeamTaskRow(turnOwnerUserIndex, entry.item, null));
+				continue;
+			}
+			if (entry.kind === 'plan_revision') {
+				const rowId = `row-${conversationRenderKey}-history-${entry.id}`;
+				rows.push({
+					key: rowId,
+					rowId,
+					messageIndex: null,
+					turnOwnerUserIndex,
+					isTurnStart: false,
+					stickyUserIndex: null,
+					className: 'ref-msg-row-measure ref-msg-row-measure--team-plan',
+					dataContentBottom: true,
+					content: (
+						<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
+							<TeamPlanRevisionCard
+								revision={entry.revision}
+								onHeightMayChange={notifyTeamCardLayoutChange}
+							/>
+						</div>
+					),
+				});
+			}
+			// info 历史 plan_proposal 不重建审批卡：提案内容未随轮次持久化，避免误导性只读/可操作卡
+		}
+		return rows;
+	};
+
 	const buildFlatMessageRows = (): ChatRenderRow[] => {
 		const t0 = isDevEnv ? performance.now() : 0;
 		const rows: ChatRenderRow[] = [];
@@ -2454,6 +2538,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			const m = displayMessages[i]!;
 			// assistant 之前如有 preflight 内容，先插入一条独立 preflight row（贴在前一条 user 下方）
 			if (m.role === 'assistant') {
+				// info 历史团队轮次按 assistant 消息锚点前置（旧记录缺用户消息锚点时使用）
+				const beforeTurn = m.id ? teamTurnAnchors.beforeAssistantMessageId.get(m.id) : undefined;
+				if (beforeTurn) {
+					rows.push(...buildHistoricalTeamTurnRows(beforeTurn, turnOwnerUserIndex));
+				}
 				const preflightRow = buildPreflightRowForAssistant(i, turnOwnerUserIndex);
 				if (preflightRow) rows.push(preflightRow);
 				// info 锚定卡片行：挂到创建这批子任务的 assistant 消息前（key 带消息下标保证唯一）
@@ -2466,13 +2555,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 				}
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
-				// info 按轮审阅改动折叠条：仅在会话级开关开启时挂载，并排除流式进行中末条
+				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				if (
-					barTurn &&
-					reviewChangesVisible &&
-					!(awaitingReply && i === displayMessages.length - 1)
-				) {
+				if (barTurn && !(awaitingReply && i === displayMessages.length - 1)) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;
@@ -2482,6 +2567,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				turnOwnerUserIndex = i;
 			}
 			rows.push(buildMessageRow(i, turnOwnerUserIndex));
+			// info 历史团队轮次紧跟对应用户消息渲染（跨 composerMode 保留完整时间线）
+			if (m.role === 'user' && m.id) {
+				const turn = teamTurnAnchors.afterUserMessageId.get(m.id);
+				if (turn) {
+					rows.push(...buildHistoricalTeamTurnRows(turn, i));
+				}
+			}
 			if (
 				subAgentTaskCardsByAnchor?.latest &&
 				lastAssistantInLatestTurnIndex === -1 &&
@@ -2489,6 +2581,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			) {
 				rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 			}
+		}
+		// info 无锚点历史团队轮次回退追加到历史末尾（旧记录兼容）
+		for (const turn of teamTurnAnchors.trailing) {
+			rows.push(...buildHistoricalTeamTurnRows(turn, latestUserMessageIndex));
 		}
 		if (isDevEnv) {
 			const elapsed = performance.now() - t0;
@@ -2561,7 +2657,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							liveThoughtMeta={liveThoughtMeta}
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
-							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 							typewriter={isWorking}
 						/>
@@ -2598,7 +2693,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							hidePendingActivityTextCluster
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
-							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 						/>
 					</div>
@@ -2619,7 +2713,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			description: string;
 			acceptanceCriteria?: string[];
 			status: 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
-		}
+		},
+		activeTaskId: string | null = teamSession?.selectedTaskId ?? null
 	): ChatRenderRow => {
 		const criteria = sanitizeTeamCriteria(item.acceptanceCriteria);
 		const rowId = `row-${conversationRenderKey}-team-item-${item.id}`;
@@ -2636,7 +2731,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-item">
 					<button
 						type="button"
-						className={`ref-team-timeline-item ${teamSession?.selectedTaskId === item.id ? 'is-active' : ''}`}
+						className={`ref-team-timeline-item ${activeTaskId === item.id ? 'is-active' : ''}`}
 						onClick={() => onSelectTeamExpert(item.id)}
 					>
 						<TeamRoleAvatar
@@ -2951,6 +3046,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{renderTurnContainers()}
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
 				<AgentChatAcpStream />
+				{/* info 编码 CLI ACP 回合卡死提示条（无提示不渲染；提供强制停止逃生入口） */}
+				<AgentChatAcpStallBanner />
 				{/* info 编码 CLI ACP 权限内联卡（T25：挂起权限四选项应答，订阅 acpStreamStore，无挂起不渲染） */}
 				<AgentChatAcpPermissionCard />
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
@@ -3240,6 +3337,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				</div>
 			) : null}
 			{!isEditorRail ? agentPlanSummaryCard : null}
+			{/* info 目标状态条：无 goal 时不占位 */}
+			<GoalStatusBar threadId={messagesThreadId ?? undefined} />
 			{/* info 编码 CLI ACP 连接状态卡（对话框上方浮动：connecting/dormant/error 展示，active 不渲染；不依赖会话存在） */}
 			<AgentChatAcpStatusCard />
 			{hasConversation && renderedBottomTodos.length > 0 ? (

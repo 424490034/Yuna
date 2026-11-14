@@ -124,4 +124,33 @@ describe('resolveExplorerRevealTarget', () => {
 			}),
 		).toBeNull();
 	});
+
+	it('autoRevealExclude 命中自身或祖先目录时不联动', () => {
+		expect(
+			resolveExplorerRevealTarget({
+				autoReveal: true,
+				autoRevealExclude: ['**/node_modules'],
+				activeTab: { rootKey: 'main', filePath: 'node_modules/pkg/index.js' },
+				folders: [mainFolder()],
+			}),
+		).toBeNull();
+		expect(
+			resolveExplorerRevealTarget({
+				autoReveal: 'focusNoScroll',
+				autoRevealExclude: ['**/node_modules'],
+				activeTab: { rootKey: 'main', filePath: 'src/app.ts' },
+				folders: [mainFolder()],
+			}),
+		).toEqual({ rootKey: 'main', rel: 'src/app.ts' });
+	});
+
+	it("autoReveal='off' 与 false 同义不联动", () => {
+		expect(
+			resolveExplorerRevealTarget({
+				autoReveal: 'off',
+				activeTab: { rootKey: 'main', filePath: 'a.ts' },
+				folders: [mainFolder()],
+			}),
+		).toBeNull();
+	});
 });

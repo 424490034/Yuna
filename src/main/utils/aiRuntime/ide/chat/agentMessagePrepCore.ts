@@ -18,6 +18,7 @@ import {
 } from '../../core/modelMentionCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
+import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -40,6 +41,8 @@ export type AgentPrepSkill = {
   skillDir?: string;
   /** 隐藏技能：不进模型技能索引，但仍可经 skill:// 寻址（显式调用可达） */
   hide?: boolean;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 磁盘规则条目 */
@@ -57,6 +60,8 @@ export type AgentPrepRule = {
   globPatterns?: string[];
   /** frontmatter description（规则清单展示用） */
   description?: string;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
@@ -235,6 +240,8 @@ export type AgentPrepCommand = {
   description?: string;
   /** 命令目录绝对路径（prompt 模式目录宏替换） */
   commandDir?: string;
+  /** 能力源（用于整源启停过滤；缺省视为始终注入） */
+  source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
 
 /** 剥离 markdown frontmatter（--- 包围段） */
@@ -297,34 +304,20 @@ export function parseRuleFrontmatter(content: string): {
   };
 }
 
-/** 解析 frontmatter 简单键值（name/title/description/hide；供技能块头部展示与索引过滤） */
+/** 解析 frontmatter 键值（name/title/description/hide；块标量统一展开） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
   description?: string;
   hide?: boolean;
 } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!m) {
-    return {};
-  }
-  const meta: { name?: string; description?: string; hide?: boolean } = {};
-  for (const line of m[1].split('\n')) {
-    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (!kv) {
-      continue;
-    }
-    const value = kv[2].replace(/^["']|["']$/g, '').trim();
-    if (kv[1] === 'name' || kv[1] === 'title') {
-      meta.name ??= value;
-    }
-    if (kv[1] === 'description') {
-      meta.description ??= value;
-    }
-    if (kv[1] === 'hide' || kv[1] === 'disable-model-invocation') {
-      meta.hide ??= value === 'true';
-    }
-  }
-  return meta;
+  const { meta } = parseMarkdownFrontmatter(content);
+  const name = meta.name ?? meta.title;
+  const hide = meta.hide === 'true' || meta['disable-model-invocation'] === 'true';
+  return {
+    ...(name ? { name } : {}),
+    ...(meta.description ? { description: meta.description } : {}),
+    ...(hide ? { hide: true } : {}),
+  };
 }
 
 /** 设置域规则条目（与渲染端 AgentRule 契约一致的宽松形状） */
@@ -953,16 +946,15 @@ export function prepareAgentUserTurn(args: {
   return {
     skillSystemBlock,
     slashSystemBlock,
-    // info 技能索引：未显式触发轮渲染索引块（显式触发轮互斥不注入）
-    skillsIndexBlock: skillHit
-      ? null
-      : renderSkillsIndexBlock(skills, {
-          descriptionCap: 80,
-          budgetBytes: 3 * 1024,
-          maxItems: 80,
-        }),
-    // info 技能索引根：非显式触发轮收集全部技能目录（供模型按需读取 SKILL.md 全文）
-    skillIndexRoots: skillHit ? [] : collectPrepReadableRoots(skills.map((s) => s.skillDir)),
+    // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
+    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化
+    skillsIndexBlock: renderSkillsIndexBlock(skills, {
+      descriptionCap: 80,
+      budgetBytes: 3 * 1024,
+      maxItems: 80,
+    }),
+    // info 技能索引根：始终收集全部技能目录（供模型按需读取 SKILL.md 全文）
+    skillIndexRoots: collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,

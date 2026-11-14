@@ -3,22 +3,17 @@
  *
  * 口径：
  * - 引擎只负责「一段文本 -> 播放完成」；
+ * - 音色 / 语速 / 音量统一由调度层按入口解析后注入，引擎不再自行读取设置；
  * - 中断统一抛 TTS_ABORTED，调度层据此跳过回退；
  * - 其余失败由调度层记录 warn 并回退系统语音。
  */
 
-import type { VoiceTtsSettings } from '../../../../../../shared/ide/voiceTtsSettings';
+import type { TtsEntryId, TtsVoiceParams } from '../../../../../../shared/ide/voiceTtsSettings';
 
-/** 单段朗读参数（音色 / 语速 / 音量 / 回退 / 等待完成） */
+/** 单段朗读调用参数（仅传输语义；语音参数由入口 profile 决定） */
 export interface TtsSpeakOptions {
-  /** 音色名（平台或引擎相关；空值用默认） */
-  voice?: string;
-  /** 语速（-10 ~ 10，0 为默认） */
-  rate?: number;
-  /** 播放音量（0-100；缺省按引擎默认） */
-  volume?: number;
-  /** 远端引擎失败时是否回退系统语音（默认 true） */
-  allowSystemFallback?: boolean;
+  /** 调用入口（决定使用哪份定制化配置） */
+  entry?: TtsEntryId;
   /** 等待本段播放完成，并把失败抛给调用方 */
   awaitCompletion?: boolean;
 }
@@ -27,10 +22,10 @@ export interface TtsSpeakOptions {
 export interface TtsSpeakContext {
   /** 待朗读文本 */
   text: string;
-  /** 显式参数（优先于设置） */
+  /** 已解析的 TTS 播放参数（引擎/音色/语速/音量） */
+  profile: TtsVoiceParams;
+  /** 调用参数（传输语义） */
   options?: TtsSpeakOptions;
-  /** 语音合成设置快照 */
-  settings: VoiceTtsSettings;
 }
 
 /** 语音合成引擎 */
@@ -47,7 +42,8 @@ export type TtsEngineErrorCode =
   | 'EDGE_TTS_FAILED'
   | 'EDGE_TTS_TIMEOUT'
   | 'LOCAL_TTS_NOT_READY'
-  | 'LOCAL_TTS_FAILED';
+  | 'LOCAL_TTS_FAILED'
+  | 'TTS_FILE_UNSUPPORTED';
 
 /** 语音合成错误（携带可分类错误码） */
 export class TtsEngineError extends Error {

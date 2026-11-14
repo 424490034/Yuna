@@ -7,9 +7,10 @@ import type { ChangeEvent } from 'react';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import { useI18n } from '../../../i18n';
 import { PetVoiceAnnounceSwitches } from './PetVoiceAnnounceSwitches';
-import { PetVoiceModelActions } from './PetVoiceModelActions';
 import {
-	GroupTitle,
+	PetBlock,
+	PetBlockTitle,
+	PetBlockDesc,
 	ToggleRow,
 	ToggleTextCol,
 	ToggleLabel,
@@ -77,15 +78,6 @@ export function GeneralPetSoundFields({
 		);
 	}, [settings.voiceAnnounceEnabled, persistField]);
 
-	/** 语音播报音量变更（独立于提示音） */
-	const handleVoiceAnnounceVolumeChange = useCallback(
-		(event: ChangeEvent<HTMLInputElement>) => {
-			const volume = Math.min(100, Math.max(0, Math.round(Number(event.target.value))));
-			persistField({ voiceAnnounceVolume: volume }, 'voiceAnnounceVolume');
-		},
-		[persistField],
-	);
-
 	/** 触发音频文件选择 */
 	const handlePickSound = useCallback(() => {
 		setSoundError('');
@@ -141,24 +133,26 @@ export function GeneralPetSoundFields({
 
 	return (
 		<>
-			<GroupTitle>{t('settings.general.petSoundGroup')}</GroupTitle>
-			<ToggleRow>
-				<ToggleTextCol>
-					<ToggleLabel>{t('settings.general.petSoundToggle')}</ToggleLabel>
-					<FieldHint>{t('settings.general.petSoundToggleHint')}</FieldHint>
-				</ToggleTextCol>
-				<button
-					type="button"
-					className={`ref-settings-toggle ${settings.soundEnabled ? 'is-on' : ''}`}
-					role="switch"
-					aria-checked={settings.soundEnabled}
-					aria-label={t('settings.general.petSoundToggle')}
-					disabled={saving}
-					onClick={handleSoundToggle}
-				>
-					<span className="ref-settings-toggle-knob" />
-				</button>
-			</ToggleRow>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petSoundGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petSoundGroupDesc')}</PetBlockDesc>
+				<ToggleRow>
+					<ToggleTextCol>
+						<ToggleLabel>{t('settings.general.petSoundToggle')}</ToggleLabel>
+						<FieldHint>{t('settings.general.petSoundToggleHint')}</FieldHint>
+					</ToggleTextCol>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${settings.soundEnabled ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={settings.soundEnabled}
+						aria-label={t('settings.general.petSoundToggle')}
+						disabled={saving}
+						onClick={handleSoundToggle}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</ToggleRow>
 			{settings.soundEnabled ? (
 				<>
 					<SliderRow>
@@ -195,8 +189,11 @@ export function GeneralPetSoundFields({
 					{soundError ? <FieldHint>{soundError}</FieldHint> : null}
 				</>
 			) : null}
+			</PetBlock>
 
-			<GroupTitle>{t('settings.general.petVoiceAnnounceGroup')}</GroupTitle>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petVoiceAnnounceGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petVoiceAnnounceGroupDesc')}</PetBlockDesc>
 			<ToggleRow>
 				<ToggleTextCol>
 					<ToggleLabel>{t('settings.general.petVoiceAnnounceToggle')}</ToggleLabel>
@@ -216,20 +213,6 @@ export function GeneralPetSoundFields({
 			</ToggleRow>
 			{settings.voiceAnnounceEnabled ? (
 				<>
-					<SliderRow>
-						<ToggleLabel>{t('settings.general.petVoiceAnnounceVolume')}</ToggleLabel>
-						<VolumeSlider
-							type="range"
-							min={0}
-							max={100}
-							step={1}
-							value={settings.voiceAnnounceVolume}
-							aria-label={t('settings.general.petVoiceAnnounceVolume')}
-							disabled={saving}
-							onChange={handleVoiceAnnounceVolumeChange}
-						/>
-						<SliderValue>{settings.voiceAnnounceVolume}</SliderValue>
-					</SliderRow>
 					<FieldRow>
 						<ToggleLabel>{t('settings.general.petVoicePriority')}</ToggleLabel>
 						<PriorityRow>
@@ -268,14 +251,14 @@ export function GeneralPetSoundFields({
 								: t('settings.general.petVoicePriorityCueHint')}
 						</FieldHint>
 					</FieldRow>
-					<PetVoiceAnnounceSwitches
-						settings={settings}
-						saving={saving}
-						persistField={persistField}
-					/>
-					<PetVoiceModelActions enabled={settings.voiceAnnounceEnabled} />
-				</>
+				<PetVoiceAnnounceSwitches
+					settings={settings}
+					saving={saving}
+					persistField={persistField}
+				/>
+			</>
 			) : null}
+			</PetBlock>
 		</>
 	);
 }

@@ -9,10 +9,21 @@ import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaPr
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
-import { readIdeIdentityForWindow } from './workspaceWindowRoots';
+import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** 设置写入后重新发现工作区 MCP 配置（失败不阻断保存主流程） */
+const triggerWorkspaceMcpDiscovery = (winId: string): void => {
+  void import('../../../aiRuntime/mcp/workspaceDiscovery')
+    .then(({ syncWorkspaceDiscoveredMcpServers }) =>
+      syncWorkspaceDiscoveredMcpServers(readIdeRootForWindow(winId), { force: true }),
+    )
+    .catch(() => {
+      // info 发现失败保持静默
+    });
+};
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
@@ -282,6 +293,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         ...layer,
         [identity]: mergeSettings(current, body.settings as Record<string, unknown>),
       });
+      triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
       return { ok: true };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
@@ -317,11 +329,20 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         broadcastYunaSettingsChanged(domain);
       }
     }
+    // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
+    if (Object.prototype.hasOwnProperty.call(body.settings, 'voice')) {
+      void import('../../../petDesktop/petIdeEventBridge')
+        .then(({ pushPetVoiceSettingsChanged }) => {
+          pushPetVoiceSettingsChanged();
+        })
+        .catch(() => undefined);
+    }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
     const ui = (body.settings as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }
+    triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
     return { ok: true };
   }
   return { ok: false, error: 'invalid-action' };

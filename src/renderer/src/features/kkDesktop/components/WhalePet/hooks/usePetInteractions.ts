@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
 import { useSleepSystem } from './useSleepSystem';
@@ -6,9 +6,16 @@ import { usePetInteraction } from './usePetInteraction';
 import { ANIMATION_GROUPS } from '../consts/animations';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
+import { createThrottledCallback } from '../utils/throttle';
 
 /** 喂食冷却（毫秒） */
 const FEED_COOLDOWN_MS = 30 * 1000;
+
+/** 交互语音节流窗口（毫秒；快速连点不重复出声） */
+const INTERACTION_SPEECH_INTERVAL_MS = 1500;
+
+/** 工作中被打扰的回应文案 */
+const WORK_DISTURBED_TEXT = '哎呀，别打扰我干活啦…';
 
 /** 交互依赖的动画能力切片 */
 type AnimationSlice = {
@@ -54,6 +61,8 @@ export type PetInteractionsOptions = {
   onWindowDragMove?: (delta: { x: number; y: number }) => void;
   /** 拖动窗口结束 */
   onWindowDragEnd?: () => void;
+  /** 交互语音播报（气泡原文；播报门禁由上层统一处理） */
+  speakInteraction?: (text: string) => void;
 };
 
 /** 桌宠指针/睡眠交互（单击、双击喂食、拖动、睡眠唤醒） */
@@ -62,11 +71,24 @@ export const usePetInteractions = ({
   onWindowDragStart,
   onWindowDragMove,
   onWindowDragEnd,
+  speakInteraction,
 }: PetInteractionsOptions): PetInteractionBinder => {
   /** 上一次喂食时间 */
   const lastFeedRef = useRef(0);
   /** 睡眠交互标记引用（onSleep 闭包内调用，避免 hook 依赖抖动） */
   const markInteractionRef = useRef<() => void>(() => undefined);
+  /** 交互语音回调引用（避免节流函数重建） */
+  const speakInteractionRef = useRef(speakInteraction);
+  speakInteractionRef.current = speakInteraction;
+  /** 节流后的交互语音（1.5s 内连点只播一次） */
+  const speakThrottled = useMemo(
+    () =>
+      createThrottledCallback(
+        (text: string) => speakInteractionRef.current?.(text),
+        INTERACTION_SPEECH_INTERVAL_MS,
+      ),
+    [],
+  );
 
   /** 睡眠系统（onSleep 闭包经引用调用） */
   const { markInteraction } = useSleepSystem({
@@ -98,14 +120,17 @@ export const usePetInteractions = ({
     ) {
       animation.phaseRef.current = 'wake';
       animation.clearIdleTimer();
-      animation.showMessage(pickPhrase(PET_PHRASES.wake));
+      /** 唤醒回应文案（气泡与语音同源） */
+      const wakeText = pickPhrase(PET_PHRASES.wake);
+      animation.showMessage(wakeText);
+      speakThrottled(wakeText);
       animation.stageRef.current?.play(ANIMATION_GROUPS.sleepWake, {
         onEnded: () => animation.playIdleCycle(),
       });
       return true;
     }
     return false;
-  }, [animation]);
+  }, [animation, speakThrottled]);
 
   /** 单击回应（工作中转为"被打扰"） */
   const handleSingleClick = useCallback(() => {
@@ -113,15 +138,19 @@ export const usePetInteractions = ({
       return;
     }
     if (animation.isWorkingRef.current) {
-      animation.showMessage('哎呀，别打扰我干活啦…');
+      animation.showMessage(WORK_DISTURBED_TEXT);
+      speakThrottled(WORK_DISTURBED_TEXT);
       animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
       return;
     }
+    /** 单击回应文案（气泡与语音同源） */
+    const clickText = pickPhrase(PET_PHRASES.click);
+    speakThrottled(clickText);
     animation.playSpecial(
       pickRandomAvoidRepeat(ANIMATION_GROUPS.clickPool, null),
-      pickPhrase(PET_PHRASES.click),
+      clickText,
     );
-  }, [animation, handleInteraction]);
+  }, [animation, handleInteraction, speakThrottled]);
 
   /** 喂食（双击与菜单共用；菜单显式喂食跳过冷却，双击保留 30s 冷却防连点） */
   const feed = useCallback(
@@ -140,12 +169,15 @@ export const usePetInteractions = ({
         return;
       }
       lastFeedRef.current = now;
+      /** 喂食回应文案（气泡与语音同源） */
+      const feedText = pickPhrase(PET_PHRASES.feed);
+      speakThrottled(feedText);
       animation.playSpecial(
         pickRandomAvoidRepeat(ANIMATION_GROUPS.feedPool, null),
-        pickPhrase(PET_PHRASES.feed),
+        feedText,
       );
     },
-    [animation, handleInteraction, handleSingleClick],
+    [animation, handleInteraction, handleSingleClick, speakThrottled],
   );
 
   /** 双击喂食（冷却期内退化为单击回应） */

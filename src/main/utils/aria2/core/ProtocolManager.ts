@@ -109,11 +109,8 @@ export default class ProtocolManager extends EventEmitter {
       return;
     }
 
-    // 发送新建任务命令到所有窗口
-    // global.application.sendCommandToAll('application:new-task', {
-    //   type: ADD_TASK_TYPE.URI,
-    //   uri: url,
-    // });
+    // 通知应用打开新建任务并填入外部链接
+    this.emit('new-task', url);
   }
 
   /**
@@ -132,7 +129,7 @@ export default class ProtocolManager extends EventEmitter {
       return;
     }
 
-    // 发送命令到所有窗口
-    // global.application.sendCommandToAll(command);
+    // 通知应用处理自定义协议命令
+    this.emit('command', command);
   }
 }

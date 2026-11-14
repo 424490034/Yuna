@@ -264,8 +264,16 @@ export interface ThreadCacheMetrics {
   cacheReadTokens: number;
   /** 缓存写入 token */
   cacheWriteTokens: number;
-  /** 命中率（%）= cacheReadTokens / inputTokens；无输入 null */
+  /** 主会话命中率（%）= cacheReadTokens / inputTokens；无输入 null */
   hitRate: number | null;
+  /** 子代理轮次请求数（单列，不计入主会话命中率） */
+  subagentTurns: number;
+  /** 子代理输入总量 */
+  subagentInputTokens: number;
+  /** 子代理缓存读取 token */
+  subagentCacheReadTokens: number;
+  /** 子代理命中率（%）；无输入 null */
+  subagentHitRate: number | null;
   /** 预热请求数 */
   warmRequests: number;
   /** 预热命中缓存读取 token */
@@ -275,7 +283,7 @@ export interface ThreadCacheMetrics {
 /**
  * 逐会话缓存效果聚合（纯函数；按 threadId 过滤 turn/warm 事件；用于核对 90-95% 命中率目标）。
  * turn-error（失败/中止轮）不计入：失败遥测的 partial 用量非完整轮次样本，混入会污染命中率口径；
- * subagent（子代理轮）计入：按父线程归集的完整轮次样本，缓存效果随会话口径聚合。
+ * subagent（子代理轮）单列：子代理 system/历史与主轮不同，混入会系统性拉低主会话命中率。
  * @param events 用量事件
  * @param threadId 线程 id
  * @returns 缓存指标
@@ -288,6 +296,9 @@ export function aggregateThreadCacheMetrics(
   let inputTokens = 0;
   let cacheReadTokens = 0;
   let cacheWriteTokens = 0;
+  let subagentTurns = 0;
+  let subagentInputTokens = 0;
+  let subagentCacheReadTokens = 0;
   let warmRequests = 0;
   let warmCacheReadTokens = 0;
   for (const event of events) {
@@ -305,6 +316,13 @@ export function aggregateThreadCacheMetrics(
     if (event.purpose === 'turn-error') {
       continue;
     }
+    // info 子代理轮单列统计（不污染主会话命中率）
+    if (event.purpose === 'subagent') {
+      subagentTurns += 1;
+      subagentInputTokens += event.input ?? 0;
+      subagentCacheReadTokens += event.cacheRead ?? 0;
+      continue;
+    }
     turns += 1;
     inputTokens += event.input ?? 0;
     cacheReadTokens += event.cacheRead ?? 0;
@@ -316,6 +334,13 @@ export function aggregateThreadCacheMetrics(
     cacheReadTokens,
     cacheWriteTokens,
     hitRate: inputTokens > 0 ? Math.round((cacheReadTokens / inputTokens) * 10000) / 100 : null,
+    subagentTurns,
+    subagentInputTokens,
+    subagentCacheReadTokens,
+    subagentHitRate:
+      subagentInputTokens > 0
+        ? Math.round((subagentCacheReadTokens / subagentInputTokens) * 10000) / 100
+        : null,
     warmRequests,
     warmCacheReadTokens,
   };

@@ -7,6 +7,7 @@ import {
   getAcpVisibleUsage,
   getOrCreateAcpStreamEntry,
   readAcpStreamEntry,
+  restoreAcpStreamSnapshot,
   setAcpVisibleThreadId,
   subscribeAcpStream,
 } from '../acpStreamStore';
@@ -68,5 +69,32 @@ describe('acpStreamStore（T22）', () => {
     unsub();
     expect(readAcpStreamEntry('t1')).toBeNull();
     expect(notified).toBe(1);
+  });
+
+  it('restore 快照恢复 turnActive（重载后仍可停止）', () => {
+    const entry = getOrCreateAcpStreamEntry('t1', 0);
+    restoreAcpStreamSnapshot('t1', {
+      state: 'active',
+      gen: 1,
+      turnActive: true,
+      lastEventAt: Date.now() - 1_000,
+      queue: [],
+      pendingPermissions: [],
+    });
+    expect(entry.turnActive).toBe(true);
+    expect(entry.boundGen).toBe(1);
+  });
+
+  it('restore 快照久无活动时合成卡死提示', () => {
+    const entry = getOrCreateAcpStreamEntry('t1', 0);
+    restoreAcpStreamSnapshot('t1', {
+      state: 'active',
+      gen: 0,
+      turnActive: true,
+      lastEventAt: Date.now() - 200_000,
+      queue: [],
+      pendingPermissions: [],
+    });
+    expect(entry.draft.stall).toEqual({ phase: 'warning', idleMs: expect.any(Number) });
   });
 });

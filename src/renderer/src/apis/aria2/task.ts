@@ -17,6 +17,35 @@ import type {
 import type { BatchResumeTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchResumeTask';
 import type { BatchRemoveTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchRemoveTask';
 import { RestartTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/restartTask';
+import type {
+  ReAddTaskRequest,
+  ReAddTaskResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/reAddTask';
+import type {
+  StopSeedingRequest,
+  StopSeedingResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/task/stopSeeding';
+import type {
+  StartBtStorageRequest,
+  StartBtStorageResponse,
+  GetBtStorageOperationRequest,
+  GetBtStorageOperationResponse,
+  CancelBtStorageOperationRequest,
+  CancelBtStorageOperationResponse,
+} from '../../../../main/utils/aria2/types/btStorage';
+
+export type {
+  ReAddTaskRequest,
+  ReAddTaskResponse,
+  StopSeedingRequest,
+  StopSeedingResponse,
+  StartBtStorageRequest,
+  StartBtStorageResponse,
+  GetBtStorageOperationRequest,
+  GetBtStorageOperationResponse,
+  CancelBtStorageOperationRequest,
+  CancelBtStorageOperationResponse,
+};
 
 // 添加URI任务
 export const useAddUriTask = (initConfig: AddUriTaskRequest) =>
@@ -202,6 +231,67 @@ export const useForcePauseAllTask = () =>
   useRequest<string, null>(
     {
       url: NodeIPCServerUrl.Aria2ForcePauseAllTask,
+      method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 重新添加任务
+export const useReAddTask = (initConfig: ReAddTaskRequest) =>
+  useRequest<ReAddTaskResponse, ReAddTaskRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ReAddTask,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 停止做种
+export const useStopSeeding = () =>
+  useRequest<StopSeedingResponse, StopSeedingRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2StopSeeding,
+      method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 开始 BT 存储操作
+export const useStartBtStorage = () =>
+  useRequest<StartBtStorageResponse, StartBtStorageRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2ChangeBtStorage,
+      method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 查询 BT 存储操作
+export const useGetBtStorageOperation = () =>
+  useRequest<GetBtStorageOperationResponse, GetBtStorageOperationRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2GetBtStorageOperation,
+      method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 取消 BT 存储操作
+export const useCancelBtStorageOperation = () =>
+  useRequest<CancelBtStorageOperationResponse, CancelBtStorageOperationRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2CancelBtStorageOperation,
       method: 'post',
     },
     {

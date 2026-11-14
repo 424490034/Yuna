@@ -32,7 +32,66 @@ export type ExplorerFilterResult = {
 export type ExplorerFilterOptions = {
   /** 过滤模式（缺省 filter） */
   mode?: ExplorerFilterMode;
+  /** 匹配类型（缺省 contiguous=大小写不敏感子串；fuzzy=按序子序列） */
+  matchType?: 'contiguous' | 'fuzzy';
 };
+
+/**
+ * 模糊匹配区间：查询字符按序出现在名称中即命中，连续命中合并为一段。
+ * @param name 名称
+ * @param query 查询
+ */
+export function fuzzyMatchRanges(name: string, query: string): ExplorerFilterRange[] {
+  if (!name || !query) {
+    return [];
+  }
+  /** 小写坐标扫描 */
+  const lower = name.toLowerCase();
+  const needle = query.toLowerCase().replace(/\s+/g, '');
+  if (!needle) {
+    return [];
+  }
+  const ranges: ExplorerFilterRange[] = [];
+  /** 当前连续命中段起点 */
+  let runStart = -1;
+  /** 名称扫描游标 */
+  let cursor = 0;
+  for (const ch of needle) {
+    const found = lower.indexOf(ch, cursor);
+    if (found < 0) {
+      return [];
+    }
+    if (runStart < 0) {
+      runStart = found;
+    } else if (found !== cursor) {
+      ranges.push({ start: runStart, end: cursor });
+      runStart = found;
+    }
+    cursor = found + 1;
+  }
+  if (runStart >= 0) {
+    ranges.push({ start: runStart, end: cursor });
+  }
+  return ranges;
+}
+
+/**
+ * 行命中区间（按匹配类型分派；压缩行为组合显示名坐标）。
+ * @param row 可见行
+ * @param query 过滤查询（trim 后）
+ * @param matchType 匹配类型
+ */
+export function rowMatchRanges(
+  row: ExplorerRow,
+  query: string,
+  matchType: 'contiguous' | 'fuzzy' = 'contiguous',
+): ExplorerFilterRange[] {
+  if (row.isTruncationMarker) {
+    return [];
+  }
+  const label = rowDisplayLabel(row);
+  return matchType === 'fuzzy' ? fuzzyMatchRanges(label, query) : matchRangesInSegment(label, query);
+}
 
 /** 单段名称命中区间（大小写不敏感子串，全部不重叠命中） */
 export function matchRangesInSegment(name: string, query: string): ExplorerFilterRange[] {
@@ -106,6 +165,8 @@ export function filterTreeRows(rows: ExplorerRow[], query: string, opts?: Explor
   }
   /** 高亮模式跳过行剔除与截断 */
   const highlightOnly = opts?.mode === 'highlight';
+  /** 匹配类型（缺省子串） */
+  const matchType = opts?.matchType ?? 'contiguous';
   /** 行 key → 命中区间（组合显示名坐标） */
   const highlightByKey = new Map<string, ExplorerFilterRange[]>();
   /** 目录行 key → 后代命中文件行数 */
@@ -151,7 +212,7 @@ export function filterTreeRows(rows: ExplorerRow[], query: string, opts?: Explor
       // 标记行 kept 在后向遍历后统一回填（此刻其目录行可能尚未结算）
       continue;
     }
-    const ranges = matchRangesInSegment(rowDisplayLabel(row), q);
+    const ranges = rowMatchRanges(row, q, matchType);
     selfHit[i] = ranges.length > 0;
     if (selfHit[i]) {
       highlightByKey.set(row.key, ranges);

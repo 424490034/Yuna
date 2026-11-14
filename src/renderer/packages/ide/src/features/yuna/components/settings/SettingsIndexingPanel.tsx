@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
-import type { AgentCustomization, AgentMemoryExtractionSettings } from '../../types/agentSettingsTypes';
+import type {
+	AgentAutolearnSettings,
+	AgentCustomization,
+	AgentMemoryExtractionSettings,
+} from '../../types/agentSettingsTypes';
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 
 type MemoryStats = {
@@ -256,6 +260,58 @@ export function SettingsIndexingPanel({
 									memoryExtraction: {
 										...(av.memoryExtraction ?? {}),
 										minToolCallsBetween: Math.min(50, Math.max(0, n)),
+									},
+								});
+							}}
+						/>
+					</label>
+				</div>
+			</div>
+
+			<h2 className="ref-settings-subhead ref-settings-b1b-section-gap">
+				{t('agentBehavior.autolearnTitle')}
+			</h2>
+			<p className="ref-settings-proxy-hint">{t('agentBehavior.autolearnDesc')}</p>
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-row">
+					<div>
+						<div className="ref-settings-agent-card-title">
+							{t('agentBehavior.autolearnEnabled')}
+						</div>
+						<p className="ref-settings-agent-card-desc">
+							{t('agentBehavior.autolearnEnabledDesc')}
+						</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${av.autolearn?.enabled === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={av.autolearn?.enabled === true}
+						onClick={() => {
+							const cur: AgentAutolearnSettings = { ...(av.autolearn ?? {}) };
+							patchAgent({ autolearn: { ...cur, enabled: cur.enabled !== true } });
+						}}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row ref-settings-b1b-row-wrap">
+					<label className="ref-settings-field ref-settings-field--compact">
+						<span>{t('agentBehavior.autolearnMinTools')}</span>
+						<input
+							type="number"
+							min={0}
+							max={50}
+							className="ref-settings-agent-number"
+							disabled={av.autolearn?.enabled !== true}
+							value={av.autolearn?.minToolCalls ?? 5}
+							onChange={(e) => {
+								const n = parseInt(e.target.value, 10);
+								if (!Number.isFinite(n)) return;
+								patchAgent({
+									autolearn: {
+										...(av.autolearn ?? {}),
+										minToolCalls: Math.min(50, Math.max(0, n)),
 									},
 								});
 							}}

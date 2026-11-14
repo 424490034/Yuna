@@ -47,6 +47,20 @@ describe('aggregateThreadCacheMetrics', () => {
     expect(metrics.cacheReadTokens).toBe(800);
   });
 
+  it('subagent 事件单列统计，不拉低主会话命中率', () => {
+    const events: IdeUsageEvent[] = [
+      { at: 1, modelId: 'm', threadId: 'a', input: 1000, cacheRead: 950 },
+      { at: 2, modelId: 'm', threadId: 'a', purpose: 'subagent', input: 1000, cacheRead: 100 },
+    ];
+    const metrics = aggregateThreadCacheMetrics(events, 'a');
+    expect(metrics.turns).toBe(1);
+    expect(metrics.hitRate).toBe(95);
+    expect(metrics.subagentTurns).toBe(1);
+    expect(metrics.subagentInputTokens).toBe(1000);
+    expect(metrics.subagentCacheReadTokens).toBe(100);
+    expect(metrics.subagentHitRate).toBe(10);
+  });
+
   it('无匹配线程返回空指标', () => {
     const metrics = aggregateThreadCacheMetrics([{ at: 1, modelId: 'm', threadId: 'a', input: 10 }], 'z');
     expect(metrics.turns).toBe(0);

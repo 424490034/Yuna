@@ -101,15 +101,18 @@ describe('Edge 引擎播放', () => {
 
     await engine.speak({
       text: '  你好  ',
-      settings: {
-        ttsEngine: 'edge',
+      profile: {
+        engine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
         localTtsModel: 'mms-en',
         localTtsVoice: '',
+        systemVoice: '',
+        rate: null,
+        volume: 100,
       },
     });
 
-    expect(synthesize).toHaveBeenCalledWith('你好', 'zh-CN-XiaoxiaoNeural');
+    expect(synthesize).toHaveBeenCalledWith('你好', 'zh-CN-XiaoxiaoNeural', null);
     const [mp3Path, wavPath] = convert.mock.calls[0] as [string, string];
     expect(mp3Path.endsWith('.mp3')).toBe(true);
     expect(wavPath.endsWith('.wav')).toBe(true);
@@ -129,13 +132,15 @@ describe('Edge 引擎播放', () => {
 
     await engine.speak({
       text: '你好',
-      settings: {
-        ttsEngine: 'edge',
+      profile: {
+        engine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
         localTtsModel: 'mms-en',
         localTtsVoice: '',
+        systemVoice: '',
+        rate: 2,
+        volume: 60,
       },
-      options: { volume: 60 },
     });
 
     expect(convert).toHaveBeenCalledWith(
@@ -163,11 +168,14 @@ describe('Edge 引擎播放', () => {
 
     const pending = engine.speak({
       text: '正在合成',
-      settings: {
-        ttsEngine: 'edge',
+      profile: {
+        engine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
         localTtsModel: 'mms-en',
         localTtsVoice: '',
+        systemVoice: '',
+        rate: null,
+        volume: 100,
       },
     });
     await Promise.resolve();

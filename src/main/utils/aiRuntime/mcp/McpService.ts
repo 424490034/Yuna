@@ -21,6 +21,11 @@ import type {
   McpListResponse,
   McpServerRuntimeInfo,
 } from './types';
+import {
+  runMcpReauthorize,
+  runMcpUnauthorize,
+  type McpAuthOperationResult,
+} from './mcpAuthGovernanceCore';
 import { aiLogger } from '../../logger';
 
 // info 获取所有 server（配置 + 运行时状态）
@@ -315,6 +320,65 @@ export function getMcpRuntimeInfo(
   serverId: string,
 ): McpServerRuntimeInfo {
   return McpClientRuntime.getRuntimeInfo(serverId);
+}
+
+// info 解析 server 配置（IDE 临时注册优先，其次持久化配置）
+async function resolveServerConfig(serverId: string): Promise<McpServerConfig | null> {
+  return (
+    McpClientRuntime.getEphemeralConfig(serverId) ??
+    (await McpServerStore.getById(serverId))
+  );
+}
+
+// info 清空 server 已存储的 OAuth 凭据（按 baseUrl 哈希定位存储键）
+async function clearMcpOAuthCredentials(config: McpServerConfig): Promise<void> {
+  const { ElectronOAuthStorage } = await import('./oauth/storage');
+  const { createHash } = await import('node:crypto');
+  const serverUrlHash = config.baseUrl
+    ? createHash('md5').update(config.baseUrl).digest('hex')
+    : config.id;
+  await new ElectronOAuthStorage(serverUrlHash).clear();
+}
+
+// info 重新授权：清空旧凭据 → 断开 → 重连（401 时由授权流程拉起浏览器）
+export async function reauthorizeMcpServer(
+  serverId: string,
+): Promise<McpAuthOperationResult> {
+  const config = await resolveServerConfig(serverId);
+  if (!config) {
+    return { ok: false, status: 'error', error: '配置不存在' };
+  }
+  if (config.transport !== 'sse' && config.transport !== 'streamableHttp') {
+    return { ok: false, status: 'error', error: '仅远程 server 支持 OAuth 授权' };
+  }
+  return runMcpReauthorize({
+    clearCredentials: () => clearMcpOAuthCredentials(config),
+    disconnect: async () => {
+      await unregisterMcpTools(serverId);
+      await McpClientRuntime.disconnect(serverId);
+    },
+    connect: async () => {
+      const info = await connectMcpServer(serverId);
+      return { status: info.status, error: info.error };
+    },
+  });
+}
+
+// info 取消授权：清空凭据并断开连接（不保留可用 token）
+export async function unauthorizeMcpServer(
+  serverId: string,
+): Promise<McpAuthOperationResult> {
+  const config = await resolveServerConfig(serverId);
+  if (!config) {
+    return { ok: false, status: 'error', error: '配置不存在' };
+  }
+  return runMcpUnauthorize({
+    clearCredentials: () => clearMcpOAuthCredentials(config),
+    disconnect: async () => {
+      await unregisterMcpTools(serverId);
+      await McpClientRuntime.disconnect(serverId);
+    },
+  });
 }
 
 // info 列出工具(从运行时缓存读,无实时请求)

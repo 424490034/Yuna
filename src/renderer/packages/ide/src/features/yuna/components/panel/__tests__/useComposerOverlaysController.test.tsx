@@ -31,6 +31,8 @@ jest.mock('../../../hooks/useWebSearchAvailability', () => ({
 jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellSettings: jest.fn(),
 	useAppShellWorkspace: jest.fn(),
+	// info MCP 资源 hook 依赖壳通道；装配测试给定空壳（不发起真实请求）
+	useAppShellChromeCore: () => ({ shell: null }),
 }));
 // info 文件图标模块依赖 react-dom/server（常驻 MessagePort），与控制器装配无关
 jest.mock('../../common/fileTypeIcons', () => ({

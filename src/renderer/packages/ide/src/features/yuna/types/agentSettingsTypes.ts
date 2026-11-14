@@ -94,6 +94,14 @@ export type AgentMemoryExtractionSettings = {
 	minToolCallsBetween?: number;
 };
 
+/** 停轮自动学习设置（缺省关闭） */
+export type AgentAutolearnSettings = {
+	/** 总开关 */
+	enabled?: boolean;
+	/** 生成受管技能的最低工具调用数 */
+	minToolCalls?: number;
+};
+
 export type TeamRoleType = 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
 export type TeamSource = 'builtin' | 'custom';
 export type TeamPresetId = 'engineering' | 'planning' | 'design';
@@ -153,6 +161,8 @@ export type RoleModelSettings = {
 	translate?: string;
 	/** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
 	formatClean?: string;
+	/** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
+	plan?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
@@ -166,6 +176,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'vision',
 	'translate',
 	'formatClean',
+	'plan',
 ];
 
 /**
@@ -279,6 +290,12 @@ export type AgentCustomization = {
 	 * - idle：轮结束后继续空闲期续热（缺省）
 	 */
 	cacheWarmingMode?: 'off' | 'streaming' | 'idle';
+	/**
+	 * 提示词缓存 TTL 档位（未设置默认 short）：
+	 * - short：5 分钟（默认，所有端点可用）
+	 * - long：1 小时（需端点支持 extended-cache-ttl，不支持时自动回退 short）
+	 */
+	promptCacheTtl?: 'short' | 'long';
 	/** 单轮硬超时（ms） */
 	roundHardTimeoutMs?: number;
 	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */
@@ -304,6 +321,8 @@ export type AgentCustomization = {
 	providerMaxConcurrency?: number;
 	/** 工作区钩子开关（`.yuna/hooks.json`，默认关闭；首次执行需会话内审批） */
 	hooksEnabled?: boolean;
+	/** 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位） */
+	hideSecrets?: boolean;
 	/** 重启后后台子代理复活策略（discard=丢弃并回执；resume=按转录冷恢复） */
 	backgroundTaskRevive?: 'resume' | 'discard';
 	/** 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换到的模型条目 id；空=关闭 */
@@ -328,10 +347,14 @@ export type AgentCustomization = {
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
+	/** 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能） */
+	autolearn?: AgentAutolearnSettings;
 	/** 磁盘扫描 skill（工作区 + 全局）的启用/禁用覆盖（key 为 slug） */
 	diskSkillEnabledOverrides?: Record<string, boolean>;
 	/** 只读继承自宿主平台的 skills 的 IDE 级启用/禁用覆盖（key 为 slug；未设置时跟随平台全局状态） */
 	inheritedSkillOverrides?: Record<string, boolean>;
+	/** 能力源整源启停覆盖（key=user/workspace/plugin/legacy；false=禁用，缺省启用） */
+	capabilitySourceOverrides?: Record<string, boolean>;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({
@@ -372,6 +395,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	providerMaxConcurrency: 4,
 	// info 工作区钩子默认关闭（开启后首次执行需会话内审批）
 	hooksEnabled: false,
+	// info 隐藏密钥默认关闭（开启后出站请求以占位替换密钥）
+	hideSecrets: false,
 	// info 重启后台任务默认丢弃（不隐式调用模型）；可在「智能体行为」改为 resume
 	backgroundTaskRevive: 'discard',
 	// info 压缩展示默认全开（分隔线 + 节省徽标），用户可在「智能体行为」关闭

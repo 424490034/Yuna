@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSpeakVoice, useStopVoice } from '../apis/voice';
-import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
+import { buildAssistantSpeakText } from '../utils/assistantSpeakText';
 import { splitSpeechSegments, toSpeechText } from '../utils/speechText';
 
 /** 单条消息的朗读状态 */
@@ -59,8 +59,8 @@ export function useSpeechPlayback(resetKey: string | null): SpeechPlaybackContro
       if (activeKey !== null) {
         await stop();
       }
-      // info 先还原结构化消息的可读正文，再逐段切分，避免把协议包络读出来
-      const readable = extractAssistantTextForDisplay(text);
+      // info 只提取外显正文（跳过分析壳内过程叙述与思考块），再逐段切分，避免把协议包络读出来
+      const readable = buildAssistantSpeakText(text);
       const spoken = splitSpeechSegments(toSpeechText(readable)).join('\n');
       if (!spoken) {
         return;

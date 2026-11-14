@@ -6,7 +6,14 @@
 
 import styled from 'styled-components';
 
-/** 区块容器 */
+/** 区块容器（无卡片边框，分区卡片由 PetBlock 提供） */
+export const SettingsSection = styled.section`
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+`;
+
+/** 兼容别名：既有引用（计价面板等）沿用带边框卡片 */
 export const Section = styled.section`
 	display: flex;
 	flex-direction: column;
@@ -15,6 +22,34 @@ export const Section = styled.section`
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-lg, 12px);
 	background: var(--void-bg-1);
+`;
+
+/** 功能分区卡片（外部调用风格：独立标题 + 描述 + 卡片内容） */
+export const PetBlock = styled.section`
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 14px 16px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg, 12px);
+	background: var(--void-bg-1);
+`;
+
+/** 功能分区标题 */
+export const PetBlockTitle = styled.h3`
+	margin: 0;
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.45;
+`;
+
+/** 功能分区描述 */
+export const PetBlockDesc = styled.p`
+	margin: 0;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	line-height: 1.45;
 `;
 
 /** 区块标题 */

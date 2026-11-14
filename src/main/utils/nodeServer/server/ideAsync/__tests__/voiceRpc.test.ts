@@ -45,7 +45,7 @@ describe('朗读接口 · speak', () => {
 
     expect(result).toEqual({ ok: true });
     expect(speakMock).toHaveBeenCalledTimes(1);
-    expect(speakMock).toHaveBeenCalledWith('你好，世界', 0);
+    expect(speakMock).toHaveBeenCalledWith('你好，世界', 0, { entry: 'readAloud' });
   });
 
   it('入队异常时返回失败原因', async () => {
@@ -85,23 +85,29 @@ describe('朗读接口 · speak', () => {
     expect(order).toEqual(['第一段', '第二段']);
   });
 
-  it('新参数透传给朗读宿主', async () => {
+  it('入口与等待语义透传给朗读宿主', async () => {
     speakMock.mockResolvedValue(undefined);
 
     await ideVoiceSpeak(
       buildProps({
         text: '你好',
-        volume: 35,
-        allowSystemFallback: false,
+        entry: 'pet',
         awaitCompletion: true,
       }),
     );
 
     expect(speakMock).toHaveBeenCalledWith('你好', 0, {
-      volume: 35,
-      allowSystemFallback: false,
+      entry: 'pet',
       awaitCompletion: true,
     });
+  });
+
+  it('非法入口回落缺省朗读入口', async () => {
+    speakMock.mockResolvedValue(undefined);
+
+    await ideVoiceSpeak(buildProps({ text: '你好', entry: 'unknown' }));
+
+    expect(speakMock).toHaveBeenCalledWith('你好', 0, { entry: 'readAloud' });
   });
 });
 

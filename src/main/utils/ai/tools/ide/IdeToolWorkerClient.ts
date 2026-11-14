@@ -5,6 +5,8 @@ import { spawn, type SpawnOptions } from 'node:child_process';
 import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
+import { app } from 'electron';
+
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
@@ -20,6 +22,7 @@ import {
   encodeOmpFrame,
   isWorkerToMainFrame,
   IdeToolJsonlParser,
+  type IdeAsyncResultFrame,
   type IdeLspEventFrame,
   type IdeLspManageOp,
   type IdeSnapcompactFrame,
@@ -95,6 +98,8 @@ export class IdeToolWorkerClient {
   private readonly options: IdeToolWorkerClientOptions;
   /** 内核 LSP 事件监听器（lsp-event 帧广播；返回退订函数） */
   private readonly lspEventListeners = new Set<(frame: IdeLspEventFrame) => void>();
+  /** 后台作业结果监听器（async-result 帧广播；返回退订函数） */
+  private readonly asyncResultListeners = new Set<(frame: IdeAsyncResultFrame) => void>();
 
   constructor(options: IdeToolWorkerClientOptions = {}) {
     this.options = options;
@@ -266,6 +271,14 @@ export class IdeToolWorkerClient {
     };
   }
 
+  /** 订阅后台作业结果（async-result 帧广播）；返回退订函数 */
+  onAsyncResult(listener: (frame: IdeAsyncResultFrame) => void): () => void {
+    this.asyncResultListeners.add(listener);
+    return () => {
+      this.asyncResultListeners.delete(listener);
+    };
+  }
+
   /** 停止 worker（进行中请求经 exit 收口拒绝） */
   shutdown(): void {
     this.child?.kill();
@@ -280,7 +293,7 @@ export class IdeToolWorkerClient {
     const child = (this.options.spawnImpl ?? defaultSpawnImpl)(bunPath, ['--no-env-file', entry], {
       cwd: dirname(entry),
       // info 内核 LSP 会话设置随启动注入（overrides JSON；缺省不注入保持上游默认值）
-      env: buildWorkerEnv(this.options.lspOverrides),
+      env: buildWorkerEnv(this.options.lspOverrides, this.options.userDataDir),
       windowsHide: true,
     });
     this.child = child;
@@ -361,6 +374,16 @@ export class IdeToolWorkerClient {
             listener(frame);
           } catch (error) {
             this.log('warn', `LSP 事件监听器异常: ${String(error)}`);
+          }
+        }
+        break;
+      case 'async-result':
+        // info 后台作业结果帧不关联请求，广播给全部监听器（监听器异常不阻断分发）
+        for (const listener of [...this.asyncResultListeners]) {
+          try {
+            listener(frame);
+          } catch (error) {
+            this.log('warn', `后台作业结果监听器异常: ${String(error)}`);
           }
         }
         break;
@@ -486,7 +509,14 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
     } catch {
       lspOverrides = undefined;
     }
-    singleton = new IdeToolWorkerClient({ lspOverrides });
+    // info 用户数据目录读取失败时不注入，worker 侧回落临时目录
+    let userDataDir: string | undefined;
+    try {
+      userDataDir = app.getPath('userData');
+    } catch {
+      userDataDir = undefined;
+    }
+    singleton = new IdeToolWorkerClient({ lspOverrides, userDataDir });
   }
   return singleton;
 }

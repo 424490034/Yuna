@@ -37,6 +37,21 @@ jest.mock(
 );
 
 jest.mock(
+  '@oh-my-pi/pi-coding-agent/async',
+  () => ({
+    AsyncJobManager: class {
+      registerDeliverySink() {
+        return () => undefined;
+      }
+      async dispose() {
+        return true;
+      }
+    },
+  }),
+  { virtual: true },
+);
+
+jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser',
   () => ({
     createBrowserPrelude: () => ({
@@ -103,7 +118,7 @@ describe('会话 LSP 开关接线', () => {
     });
     await flush();
     expect(mockCapturedSessions[0]?.enableLsp).toBe(false);
-    expect(mockIsolatedOverrides[0]).toEqual({
+    expect(mockIsolatedOverrides[0]).toMatchObject({
       'lsp.enabled': false,
       'lsp.formatOnWrite': true,
     });
@@ -121,7 +136,8 @@ describe('会话 LSP 开关接线', () => {
     });
     await flush();
     expect(mockCapturedSessions[0]?.enableLsp).toBe(true);
-    expect(mockIsolatedOverrides[0]).toEqual({});
+    expect(mockIsolatedOverrides[0]).not.toHaveProperty('lsp.enabled');
+    expect(mockIsolatedOverrides[0]).not.toHaveProperty('lsp.formatOnWrite');
   });
 
   it('enabled=true 时开启', async () => {

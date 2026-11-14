@@ -30,6 +30,12 @@ export interface YunaPluginManifest {
       slash?: string;
       body?: string;
     }>;
+    /** 工具声明（JSON Schema + 脚本/MCP 执行入口） */
+    tools?: unknown[];
+    /** 钩子声明（映射 hooksService 事件） */
+    hooks?: unknown[];
+    /** 设置声明（映射设置注册表条目） */
+    settings?: unknown[];
   };
 }
 
@@ -49,6 +55,8 @@ export interface ParsedPluginManifest {
   skillsDir: string;
   /** 规范化命令列表 */
   commands: Array<{ id: string; name: string; description: string; slash: string; body: string }>;
+  /** 原始贡献声明（供扩展贡献解析：工具/钩子/设置） */
+  contribution?: Record<string, unknown>;
 }
 
 /** 命令 slash 缺省转换（name → /name） */
@@ -98,6 +106,11 @@ export function parsePluginManifest(dirName: string, raw: string): ParsedPluginM
       });
     }
   }
+  // info 原始贡献声明透传给扩展解析器（工具/钩子/设置）
+  const contributionRaw =
+    manifest.contribution && typeof manifest.contribution === 'object' && !Array.isArray(manifest.contribution)
+      ? (manifest.contribution as Record<string, unknown>)
+      : undefined;
   return {
     ok: true,
     pluginId: typeof manifest.id === 'string' && manifest.id.trim() ? manifest.id.trim() : dirName,
@@ -109,6 +122,7 @@ export function parsePluginManifest(dirName: string, raw: string): ParsedPluginM
         ? manifest.contribution.skillsDir.trim()
         : 'skills',
     commands,
+    ...(contributionRaw ? { contribution: contributionRaw } : {}),
   };
 }
 

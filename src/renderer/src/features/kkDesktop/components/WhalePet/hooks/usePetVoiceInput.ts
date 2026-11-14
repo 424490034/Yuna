@@ -44,6 +44,8 @@ export type PetVoiceInputState = {
   transcript: string;
   /** 清空转写文本 */
   clearTranscript: () => void;
+  /** 重新拉取语音能力自检（TTS 设置变更时刷新音量/引擎） */
+  refreshVoiceStatus: () => void;
 };
 
 /**
@@ -218,6 +220,11 @@ export const usePetVoiceInput = (): PetVoiceInputState => {
     setTranscript('');
   }, []);
 
+  /** 重新拉取语音能力自检（吞掉失败，保留上次结果） */
+  const refreshVoiceStatus = useCallback(() => {
+    void voiceFetchRef.current().catch(() => undefined);
+  }, []);
+
   return {
     voiceStatus: voiceStatus ?? null,
     sttAvailable: voiceStatus?.stt.ok ?? false,
@@ -229,5 +236,6 @@ export const usePetVoiceInput = (): PetVoiceInputState => {
     toggleRecording,
     transcript,
     clearTranscript,
+    refreshVoiceStatus,
   };
 };

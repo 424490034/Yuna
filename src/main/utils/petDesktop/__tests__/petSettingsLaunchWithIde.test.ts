@@ -54,3 +54,22 @@ describe('petSettingsStore 联动启动字段', () => {
     expect(store.getSettings().launchWithIde).toBe(false);
   });
 });
+
+describe('petSettingsStore 下载通知字段', () => {
+  test('默认关闭', async () => {
+    const settings = (await loadStore()).getSettings();
+    expect(settings.downloadNotice).toBe(false);
+  });
+
+  test('update 合并下载通知为开启', async () => {
+    const store = await loadStore();
+    store.updateSettings({ downloadNotice: true });
+    expect(store.getSettings().downloadNotice).toBe(true);
+  });
+
+  test('归一化非法值为关闭', async () => {
+    const store = await loadStore();
+    store.updateSettings({ downloadNotice: 'yes' as unknown as boolean });
+    expect(store.getSettings().downloadNotice).toBe(false);
+  });
+});

@@ -18,6 +18,10 @@ export type ExplorerNode = {
 	/** 子节点列表；null = 未加载 */
 	children: ExplorerNode[] | null;
 	loaded: boolean;
+	/** 命中 .gitignore（仅展示置灰，不从树中移除） */
+	ignored: boolean;
+	/** 修改时间（排序 modified 用；未请求元数据时为 0） */
+	mtimeMs: number;
 };
 
 /** 根清单项（rootKey 唯一标识根，label 为显示名） */
@@ -34,6 +38,8 @@ export type ExplorerModel = {
 	/** watch 重拉清单（全部已加载目录，含根 rel=''） */
 	getLoadedDirs: () => { rootKey: string; rel: string }[];
 	isTruncated: (rootKey: string, rel: string) => boolean;
+	/** 截断目录的实际条目总数（未截断返回 0） */
+	truncatedTotal: (rootKey: string, rel: string) => number;
 };
 
 /** 路径分隔符（统一 '/'，与 DirEntry.rel 产出一致） */
@@ -49,7 +55,7 @@ function pathSegments(rel: string): string[] {
 
 /** 创建目录节点 */
 function createDirNode(rootKey: string, rel: string, name: string, parent: ExplorerNode | null): ExplorerNode {
-	return { rel, name, kind: 'dir', rootKey, parent, children: null, loaded: false };
+	return { rel, name, kind: 'dir', rootKey, parent, children: null, loaded: false, ignored: false, mtimeMs: 0 };
 }
 
 /** 由 DirEntry 创建子节点（目录未加载、文件视为终态已加载） */
@@ -62,6 +68,8 @@ function createChildNode(rootKey: string, parentRel: string, entry: DirEntry, pa
 		parent,
 		children: null,
 		loaded: !entry.isDirectory,
+		ignored: entry.ignored === true,
+		mtimeMs: entry.mtimeMs ?? 0,
 	};
 }
 
@@ -79,6 +87,8 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 	const rootMap = new Map<string, ExplorerNode>();
 	/** 目录截断标记集合 */
 	const truncatedDirs = new Set<string>();
+	/** 截断目录的实际条目总数（与截断标记同步维护） */
+	const truncatedTotals = new Map<string, number>();
 
 	/** 建立根节点并登记（保留已有状态由 setRoots 控制，此处为纯新建） */
 	function ensureRoot(spec: ExplorerRootSpec): ExplorerNode {
@@ -131,14 +141,21 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 					rootMap.delete(key);
 				}
 			}
+			// info 按新清单顺序重建插入位：Map 迭代序=插入序，仅改 name 不会跟随根拖拽重排
+			const rebuilt = new Map();
 			for (const spec of nextRoots) {
 				const existing = rootMap.get(spec.rootKey);
 				if (existing) {
-					// 同根更新显示名
 					existing.name = spec.label;
+					rebuilt.set(spec.rootKey, existing);
 				} else {
-					ensureRoot(spec);
+					const node = createDirNode(spec.rootKey, '', spec.label, null);
+					rebuilt.set(spec.rootKey, node);
 				}
+			}
+			rootMap.clear();
+			for (const [key, node] of rebuilt) {
+				rootMap.set(key, node);
 			}
 		},
 
@@ -169,6 +186,8 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 				const prev = prevChildren.find((c) => c.name === entry.name && c.kind === (entry.isDirectory ? 'dir' : 'file'));
 				if (prev) {
 					prev.rel = entry.rel;
+					prev.ignored = entry.ignored === true;
+					prev.mtimeMs = entry.mtimeMs ?? 0;
 					nextChildren.push(prev);
 				} else {
 					nextChildren.push(createChildNode(rootKey, rel, entry, dirNode));
@@ -180,12 +199,18 @@ export function createExplorerModel(roots: ExplorerRootSpec[]): ExplorerModel {
 			const key = truncKey(rootKey, rel);
 			if (data.truncated) {
 				truncatedDirs.add(key);
+				truncatedTotals.set(key, data.total);
 			} else {
 				truncatedDirs.delete(key);
+				truncatedTotals.delete(key);
 			}
 		},
 
 		isLoaded: (node) => node.loaded,
+
+		truncatedTotal(rootKey, rel) {
+			return truncatedTotals.get(truncKey(rootKey, rel)) ?? 0;
+		},
 
 		getLoadedDirs() {
 			/** 收集结果 */

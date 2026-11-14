@@ -21,14 +21,19 @@ export const SECRET_TRANSFORM_ENV = 'YUAN_SECRET_TRANSFORM';
  * 解析脱敏开关
  *
  * @param env 环境变量（缺省取进程环境）
+ * @param options 设置域开关（hideSecrets 为真时按 obfuscate 生效）
  * @returns 开关（非法值按关闭处理）
  */
 export function resolveSecretTransformSetting(
   env: NodeJS.ProcessEnv = process.env,
+  options?: { hideSecrets?: boolean },
 ): SecretTransformSetting {
   const raw = (env[SECRET_TRANSFORM_ENV] ?? '').trim().toLowerCase();
   if (raw === 'obfuscate' || raw === 'replace') {
     return raw;
+  }
+  if (options?.hideSecrets === true) {
+    return 'obfuscate';
   }
   return 'off';
 }

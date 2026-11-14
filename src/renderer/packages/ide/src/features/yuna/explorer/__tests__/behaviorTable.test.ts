@@ -17,8 +17,10 @@ function rows(keys: string[]): ExplorerRow[] {
 			parent: null,
 			children: null,
 			loaded: false,
+			ignored: false,
+			mtimeMs: 0,
 		};
-		return { key, node, depth: 0, trail: [node], isTruncationMarker: false };
+		return { key, node, depth: 0, trail: [node], isTruncationMarker: false, nestedCount: 0 };
 	});
 }
 
@@ -98,7 +100,8 @@ describe('dispatchKey 键盘语义分发表（B4.1-B4.9）', () => {
 
 	it('其他键（含无修饰的 c/x/v、Home 等）→ none', () => {
 		expect(keyOf('c')).toEqual({ type: 'none' });
-		expect(keyOf('Home')).toEqual({ type: 'none' });
+		expect(keyOf('Home')).toEqual({ type: 'focus-first' });
+		expect(keyOf('End')).toEqual({ type: 'focus-last' });
 		expect(keyOf('F2', { ctrl: true })).toEqual({ type: 'none' });
 	});
 });

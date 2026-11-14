@@ -85,6 +85,12 @@ export type TeamTimelineEntry =
 
 export type TeamSessionSnapshot = {
 	phase: TeamSessionPhase;
+	/** 原始用户请求（历史团队轮次无消息锚点时的回退定位） */
+	originalUserRequest?: string;
+	/** 本轮用户消息 id（历史时间线锚定） */
+	userMessageId?: string;
+	/** 本轮 assistant 终态消息 id（历史时间线锚定） */
+	assistantMessageId?: string;
 	tasks: Array<{
 		id: string;
 		expertId: string;
@@ -160,6 +166,8 @@ export type TeamSessionState = {
 	pendingQuestionRequestId: string | null;
 	pendingUserInput: AgentUserInputRequest | null;
 	selectedTaskId: string | null;
+	/** 用户主动关闭中央专家面板后抑制新任务自动选中（新团队会话开始时重置） */
+	autoSelectSuppressed?: boolean;
 	reviewerTaskId: string | null;
 	roleWorkflowByTaskId: Record<string, TeamRoleWorkflowState>;
 	timelineEntries: TeamTimelineEntry[];
@@ -185,6 +193,7 @@ function emptySession(): TeamSessionState {
 		pendingQuestionRequestId: null,
 		pendingUserInput: null,
 		selectedTaskId: null,
+		autoSelectSuppressed: false,
 		reviewerTaskId: null,
 		roleWorkflowByTaskId: {},
 		timelineEntries: [],
@@ -194,6 +203,8 @@ function emptySession(): TeamSessionState {
 
 const MAX_TASK_LOGS = 50;
 const FLUSH_INTERVAL_MS = 250;
+/** 稳定空数组：避免无团队轮次时每次渲染产生新引用 */
+const EMPTY_TEAM_TURNS: TeamSessionSnapshot[] = [];
 
 function normalizeTeamSummary(raw: string, fallback = ''): string {
 	return extractAssistantTextForDisplay(raw, fallback);
@@ -361,7 +372,7 @@ function mutateRoleWorkflowPayload(
 	const workflow = isLead
 		? ensureLeaderWorkflow(session, scope)
 		: ensureRoleWorkflow(session.roleWorkflowByTaskId, scope);
-	if (!isLead && !session.selectedTaskId) {
+	if (!isLead && !session.selectedTaskId && !session.autoSelectSuppressed) {
 		session.selectedTaskId = scope.teamTaskId;
 	}
 	if (scope.teamRoleKind === 'reviewer') {
@@ -619,6 +630,10 @@ function snapshotSession(session: TeamSessionState): TeamSessionState {
 export function useTeamSession() {
 	const i18n = useI18nOptional();
 	const [sessionsByThread, setSessionsByThread] = useState<Record<string, TeamSessionState>>({});
+	/** 每线程已完成的团队轮次快照（历史时间线混排数据源） */
+	const [teamTurnsByThread, setTeamTurnsByThread] = useState<
+		Record<string, TeamSessionSnapshot[]>
+	>({});
 
 	const sessionsRef = useRef<Record<string, TeamSessionState>>({});
 	const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -673,7 +688,8 @@ export function useTeamSession() {
 
 	const applyTeamPayload = useCallback(
 		(payload: ChatStreamPayload) => {
-			if (!payload.threadId) {
+			// info 语音回退通知等全局载荷不带 threadId：非团队会话载荷直接忽略
+			if (!('threadId' in payload) || !payload.threadId) {
 				return;
 			}
 			const threadId = payload.threadId;
@@ -718,13 +734,13 @@ export function useTeamSession() {
 					};
 					session.tasks = upsertTask(session.tasks, created);
 					ensureTaskTimelineEntry(session, created.id);
-					if (!session.selectedTaskId) {
+					if (!session.selectedTaskId && !session.autoSelectSuppressed) {
 						session.selectedTaskId = created.id;
 					}
 					break;
 				}
 				case 'team_expert_started': {
-					if (!session.selectedTaskId) {
+					if (!session.selectedTaskId && !session.autoSelectSuppressed) {
 						session.selectedTaskId = payload.taskId;
 					}
 					const task = session.tasks.find((candidate) => candidate.id === payload.taskId);
@@ -867,7 +883,10 @@ export function useTeamSession() {
 						};
 					});
 					session.tasks = [...settledTasks, ...revisedTasks];
-					if (!session.selectedTaskId || !session.tasks.some((task) => task.id === session.selectedTaskId)) {
+					if (
+						!session.autoSelectSuppressed &&
+						(!session.selectedTaskId || !session.tasks.some((task) => task.id === session.selectedTaskId))
+					) {
 						session.selectedTaskId = revisedTasks[0]?.id ?? settledTasks[0]?.id ?? null;
 					}
 					break;
@@ -916,6 +935,39 @@ export function useTeamSession() {
 			};
 		});
 	}, []);
+
+	/** 关闭中央专家面板：清空选中并抑制后续新任务自动弹出 */
+	const dismissTeamTaskPanel = useCallback((threadId: string) => {
+		const session = sessionsRef.current[threadId];
+		if (session) {
+			session.selectedTaskId = null;
+			session.autoSelectSuppressed = true;
+			session.updatedAt = Date.now();
+		}
+		setSessionsByThread((prev) => {
+			const current = prev[threadId] ?? emptySession();
+			return {
+				...prev,
+				[threadId]: {
+					...current,
+					selectedTaskId: null,
+					autoSelectSuppressed: true,
+					updatedAt: Date.now(),
+				},
+			};
+		});
+	}, []);
+
+	/** 写入线程全部团队轮次快照（消息加载后调用） */
+	const restoreTeamTurns = useCallback(
+		(threadId: string, turns: TeamSessionSnapshot[] | null | undefined) => {
+			if (!threadId || !Array.isArray(turns)) {
+				return;
+			}
+			setTeamTurnsByThread((prev) => ({ ...prev, [threadId]: turns }));
+		},
+		[]
+	);
 
 	const abortTeamSession = useCallback(
 		(threadId: string) => {
@@ -1033,6 +1085,14 @@ export function useTeamSession() {
 			delete next[threadId];
 			return next;
 		});
+		setTeamTurnsByThread((prev) => {
+			if (!prev[threadId]) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[threadId];
+			return next;
+		});
 	}, []);
 
 	const getTeamSession = useCallback(
@@ -1043,6 +1103,17 @@ export function useTeamSession() {
 			return sessionsByThread[threadId] ?? null;
 		},
 		[sessionsByThread]
+	);
+
+	/** 读取线程全部团队轮次快照（无记录返回稳定空数组） */
+	const getTeamTurns = useCallback(
+		(threadId: string | null): TeamSessionSnapshot[] => {
+			if (!threadId) {
+				return EMPTY_TEAM_TURNS;
+			}
+			return teamTurnsByThread[threadId] ?? EMPTY_TEAM_TURNS;
+		},
+		[teamTurnsByThread]
 	);
 
 	const restoreTeamSession = useCallback(
@@ -1133,7 +1204,7 @@ export function useTeamSession() {
 						logs: restoredResult ? [restoredResult] : [],
 					};
 				}),
-				originalUserRequest: '',
+				originalUserRequest: snapshot.originalUserRequest ?? '',
 				leaderMessage: snapshot.leaderMessage,
 				leaderWorkflow: null,
 				planSummary: snapshot.planSummary,
@@ -1149,6 +1220,7 @@ export function useTeamSession() {
 				// info 恢复不自动选中任务：历史线程打开时中央区应保持代码文件（对话在右侧聊天面板），
 				// 避免编辑器布局被团队工作流劫持；活动运行中由 payload 回填选中态，点击任务卡可显式选中
 				selectedTaskId: null,
+				autoSelectSuppressed: false,
 				reviewerTaskId,
 				roleWorkflowByTaskId,
 				timelineEntries: (() => {
@@ -1224,12 +1296,15 @@ export function useTeamSession() {
 			applyTeamPayload,
 			startTeamSession,
 			setSelectedTask,
+			dismissTeamTaskPanel,
 			clearTeamSession,
 			clearPendingQuestion,
 			clearPendingUserInput,
 			abortTeamSession,
 			getTeamSession,
+			getTeamTurns,
 			restoreTeamSession,
+			restoreTeamTurns,
 			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		}),
@@ -1238,12 +1313,15 @@ export function useTeamSession() {
 			applyTeamPayload,
 			startTeamSession,
 			setSelectedTask,
+			dismissTeamTaskPanel,
 			clearTeamSession,
 			clearPendingQuestion,
 			clearPendingUserInput,
 			abortTeamSession,
 			getTeamSession,
+			getTeamTurns,
 			restoreTeamSession,
+			restoreTeamTurns,
 			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		]

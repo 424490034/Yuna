@@ -28,6 +28,35 @@ import { runHookEntry, type HookExecutor, type HookExecutionPayload } from './ho
 import { createChildProcessHookExecutor } from './hooksRunner';
 import { readHooksApprovalState, writeHooksApprovalState } from './hooksStateStore';
 
+/** 插件钩子条目提供器（由插件管理器注册） */
+export type PluginHookEntriesProvider = (
+  workspaceRoot: string | null,
+) => Promise<HookConfigEntry[]>;
+
+/** 模块级插件钩子提供器（未注册时为空） */
+let pluginHookEntriesProvider: PluginHookEntriesProvider | null = null;
+
+/** 注册插件钩子条目提供器（插件管理器初始化时调用） */
+export function configurePluginHookEntriesProvider(
+  provider: PluginHookEntriesProvider | null,
+): void {
+  pluginHookEntriesProvider = provider;
+}
+
+/** 读取插件钩子条目（提供器异常降级为空，不影响工作区钩子） */
+async function loadPluginHookEntries(
+  workspaceRoot: string | null,
+): Promise<HookConfigEntry[]> {
+  if (!pluginHookEntriesProvider) {
+    return [];
+  }
+  try {
+    return await pluginHookEntriesProvider(workspaceRoot);
+  } catch {
+    return [];
+  }
+}
+
 /** 工作区钩子配置相对路径 */
 export const WORKSPACE_HOOKS_DIR = '.yuna';
 /** 工作区钩子配置文件名 */
@@ -94,6 +123,16 @@ export async function readWorkspaceHooksConfig(
   workspaceRoot: string | null,
 ): Promise<WorkspaceHooksConfigResult> {
   const configPath = resolveWorkspaceHooksConfigPath(workspaceRoot);
+  // info 插件钩子贡献并入工作区配置（Provider 未注册时为空，行为不变）
+  const pluginEntries = await loadPluginHookEntries(workspaceRoot);
+  /** 合并插件钩子并重算指纹（插件条目变化同样触发重新审批） */
+  const mergeWithPlugins = (config: HooksConfig): { config: HooksConfig; configHash: string } => {
+    if (pluginEntries.length === 0) {
+      return { config, configHash: hooksConfigHash(config) };
+    }
+    const merged: HooksConfig = { version: 1, hooks: [...config.hooks, ...pluginEntries] };
+    return { config: merged, configHash: hooksConfigHash(merged) };
+  };
   if (!configPath) {
     return { configPath: null, exists: false, config: { version: 1, hooks: [] }, configHash: '', errors: [] };
   }
@@ -101,25 +140,20 @@ export async function readWorkspaceHooksConfig(
   try {
     raw = await fs.readFile(configPath, 'utf8');
   } catch {
-    const config: HooksConfig = { version: 1, hooks: [] };
-    return { configPath, exists: false, config, configHash: hooksConfigHash(config), errors: [] };
+    const merged = mergeWithPlugins({ version: 1, hooks: [] });
+    return { configPath, exists: false, ...merged, errors: [] };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as unknown;
   } catch (error) {
-    const config: HooksConfig = { version: 1, hooks: [] };
+    const merged = mergeWithPlugins({ version: 1, hooks: [] });
     const message = error instanceof Error ? error.message : String(error);
-    return { configPath, exists: true, config, configHash: hooksConfigHash(config), errors: [`JSON 解析失败：${message}`] };
+    return { configPath, exists: true, ...merged, errors: [`JSON 解析失败：${message}`] };
   }
   const result = parseHooksConfig(parsed);
-  return {
-    configPath,
-    exists: true,
-    config: result.config,
-    configHash: hooksConfigHash(result.config),
-    errors: result.errors,
-  };
+  const merged = mergeWithPlugins(result.config);
+  return { configPath, exists: true, ...merged, errors: result.errors };
 }
 
 /**

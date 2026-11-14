@@ -10,6 +10,10 @@ import {
   getSessionPath,
   transformConfig,
 } from '../utils/index';
+import {
+  buildOwnershipRecord,
+  cleanupStaleEngineProcessFile,
+} from '../utils/engineProcess';
 import { aria2Logger } from '../../logger';
 import { SystemConfig, UserConfig } from './ConfigManager';
 import { ChildProcess } from 'node:child_process';
@@ -40,6 +44,10 @@ export default class Engine {
   systemConfig: SystemConfig;
   /** 用户配置 */
   userConfig: UserConfig;
+  /** 非主动停止时的退出回调 */
+  onUnexpectedExit?: () => void;
+  /** 是否正在主动停止 */
+  private stopping = false;
 
   /**
    * 构造函数
@@ -53,10 +61,28 @@ export default class Engine {
   }
 
   /**
+   * 清理上次遗留的引擎进程
+   * 在端口检查前调用，避免旧进程继续占用配置端口
+   */
+  async cleanupStaleProcess(): Promise<void> {
+    const pidPath = getEnginePidPath();
+    if (!existsSync(pidPath)) {
+      return;
+    }
+    await cleanupStaleEngineProcessFile({
+      pidPath,
+      expected: {
+        binaryPath: this.getEngineBinPath(),
+        args: this.getStartArgs(),
+      },
+    });
+  }
+
+  /**
    * 启动Aria2引擎
    * 创建子进程启动Aria2，设置进程监听和日志记录
    */
-  start() {
+  async start(): Promise<void> {
     // 获取进程ID文件路径
     const pidPath = getEnginePidPath();
     aria2Logger.info('[Yuna-Aria2] Engie pid path:', pidPath);
@@ -70,20 +96,30 @@ export default class Engine {
     const binPath = this.getEngineBinPath();
     const args = this.getStartArgs();
 
+    // 启动前清理上次遗留的引擎进程，避免直接覆盖 PID 文件
+    await this.cleanupStaleProcess();
+
+    this.stopping = false;
+
     // 创建Aria2子进程
     this.instance = spawn(binPath, args, {
-      windowsHide: false, // Windows下不隐藏窗口
+      windowsHide: true, // 避免 Windows 下弹出控制台窗口
       stdio: is.dev() ? 'pipe' : 'ignore', // 开发环境下管道输出，生产环境忽略
     });
 
-    // 写入进程ID到文件
-    const pid = this.instance.pid?.toString();
+    // 写入带归属信息的 PID 记录
+    const pid = this.instance.pid;
     if (pid) {
-      this.writePidFile(pidPath, pid);
+      this.writePidFile(
+        pidPath,
+        JSON.stringify(
+          buildOwnershipRecord({ pid, binaryPath: binPath, args }),
+        ),
+      );
     }
 
     // 监听进程关闭事件，清理PID文件
-    this.instance.once('close', () => {
+    this.instance.once('close', (code, signal) => {
       try {
         unlink(pidPath, (err) => {
           if (err) {
@@ -97,20 +133,24 @@ export default class Engine {
           `[Yuna-Aria2] Unlink engine process pid file failed: ${err}`,
         );
       }
+      // 非主动停止时通知上层恢复
+      if (!this.stopping) {
+        aria2Logger.warn('[Yuna-Aria2] engine exited unexpectedly:', {
+          code,
+          signal,
+        });
+        this.onUnexpectedExit?.();
+      }
     });
 
     // 开发环境下监听进程输出
     if (is.dev()) {
       this.instance.stdout?.on('data', (data) => {
-        if (is.production()) {
-          aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
-        }
+        aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
       });
 
       this.instance.stderr?.on('data', (data) => {
-        if (is.production()) {
-          aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
-        }
+        aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
       });
     }
   }
@@ -121,6 +161,7 @@ export default class Engine {
    */
   stop() {
     aria2Logger.info('[Yuna-Aria2] engine.stop.instance');
+    this.stopping = true;
     if (this.instance) {
       this.instance.kill(); // 终止子进程
       this.instance = null; // 清理实例引用
@@ -128,12 +169,12 @@ export default class Engine {
   }
 
   /**
-   * 写入进程ID到文件
+   * 写入进程归属记录
    * @param pidPath PID文件路径
-   * @param pid 进程ID
+   * @param content 归属记录内容
    */
-  writePidFile(pidPath: string, pid: string) {
-    writeFile(pidPath, pid, (err) => {
+  writePidFile(pidPath: string, content: string) {
+    writeFile(pidPath, content, (err) => {
       if (err) {
         aria2Logger.error(
           `[Yuna-Aria2] Write engine process pid failed: ${err}`,
@@ -180,8 +221,14 @@ export default class Engine {
     const sessionPath = getSessionPath();
     const sessionIsExist = existsSync(sessionPath);
 
-    // 基础启动参数：配置文件和会话保存路径
-    let result = [`--conf-path=${confPath}`, `--save-session=${sessionPath}`];
+    // 基础启动参数：配置、会话与进程生命周期
+    let result = [
+      `--conf-path=${confPath}`,
+      `--save-session=${sessionPath}`,
+      `--stop-with-process=${process.pid}`,
+      '--rpc-max-request-size=50M',
+      '--force-save=true',
+    ];
 
     // 如果会话文件存在，添加输入文件参数以恢复之前的下载任务
     if (sessionIsExist) {
@@ -227,8 +274,8 @@ export default class Engine {
    * 重启Aria2引擎
    * 先停止当前引擎，然后重新启动
    */
-  restart() {
+  async restart(): Promise<void> {
     this.stop();
-    this.start();
+    await this.start();
   }
 }

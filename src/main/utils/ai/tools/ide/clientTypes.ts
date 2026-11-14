@@ -56,6 +56,8 @@ export interface IdeToolWorkerClientOptions {
   onLog?: (level: 'debug' | 'info' | 'warn' | 'error', message: string) => void;
   /** 内核 LSP 会话设置 overrides（启动时经 env 注入 worker；缺省保持上游默认值） */
   lspOverrides?: Readonly<Record<string, unknown>>;
+  /** 用户数据目录（relay 扩展自更新等持久化路径；缺省不注入） */
+  userDataDir?: string;
 }
 
 /** 单次工具调用入参 */
@@ -93,10 +95,15 @@ export const IDE_TOOL_WORKER_ENV_KEYS = [
   'HOME',
   /** 内核 LSP 会话设置（JSON 扁平形状，worker 启动时解析注入） */
   'YUNA_LSP_OVERRIDES',
+  /** 用户数据目录（relay 扩展自更新等持久化路径） */
+  'YUNA_USER_DATA_DIR',
 ] as const;
 
 /** 构造 worker 子进程最小 env（仅 OS 基础变量 + 内核 LSP overrides，存在才透传） */
-export function buildWorkerEnv(lspOverrides?: Readonly<Record<string, unknown>>): NodeJS.ProcessEnv {
+export function buildWorkerEnv(
+  lspOverrides?: Readonly<Record<string, unknown>>,
+  userDataDir?: string,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of IDE_TOOL_WORKER_ENV_KEYS) {
     const value = process.env[key];
@@ -104,6 +111,10 @@ export function buildWorkerEnv(lspOverrides?: Readonly<Record<string, unknown>>)
   }
   if (lspOverrides) {
     env.YUNA_LSP_OVERRIDES = JSON.stringify(lspOverrides);
+  }
+  // info 用户数据目录由主进程显式透传：worker 内无法调用 electron app.getPath
+  if (userDataDir) {
+    env.YUNA_USER_DATA_DIR = userDataDir;
   }
   return env;
 }

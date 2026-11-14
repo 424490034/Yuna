@@ -2,7 +2,6 @@
 // info OneBot 桥接配置类型与默认值常量
 
 import type { LocalSttTier } from '../../../../../../shared/ide/voiceSttSettings';
-import type { LocalTtsModelId } from '../../../../../../shared/ide/localVoiceModels';
 
 // info 安静时段区间（HH:mm，支持跨天）
 export interface OneBotQuietHoursRange {
@@ -100,12 +99,8 @@ export interface OneBotConfig {
   voiceSttTier: LocalSttTier;
   // info 是否显式配置了 voiceSttTier（false 时跟随全局当前档位）
   voiceSttTierExplicit: boolean;
-  // info 是否开启语音回复（默认关闭）
+  // info 是否开启语音回复（默认关闭；引擎/音色/语速/音量跟随 TTS 设置）
   voiceOutputEnabled?: boolean;
-  // info 本地 TTS 模型（默认 MMS English）
-  voiceModel?: LocalTtsModelId;
-  // info 音色（仅支持音色的模型生效）
-  voiceName?: string;
   // info 参与语音合成的文本长度上限（默认 200，超长只发文本）
   voiceMaxChars?: number;
   // info 是否开启历史归档（默认开启）

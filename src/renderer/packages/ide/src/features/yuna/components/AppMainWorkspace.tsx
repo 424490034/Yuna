@@ -172,6 +172,7 @@ import { useComposerUrlCompletion } from '../hooks/useComposerUrlCompletion';
 import { useUrlCompletionSchemes } from '../apis/urlCompletion';
 import { extractInternalUrlContext } from '../utils/composerUrlToken';
 import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
+import { skillMenuDescription } from '../utils/composerSkillInvocations';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -375,7 +376,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
@@ -682,6 +683,7 @@ function AppMainWorkspaceInner() {
     refreshWorkspaceRecents,
     addReferenceFolder,
     removeReferenceFolder,
+    reorderReferences,
     referenceActionBusy,
     workspaceFileListRef,
     ensureWorkspaceFileListLoaded,
@@ -1067,7 +1069,10 @@ function AppMainWorkspaceInner() {
     clearPendingUserInput: clearTeamPendingUserInput,
     abortTeamSession,
     startTeamSession,
+    dismissTeamTaskPanel,
+    getTeamTurns,
     restoreTeamSession,
+    restoreTeamTurns,
     syncTeamSessionIfDrifted,
     markTeamPlanProposalDecided,
   } = useTeamSession();
@@ -2540,12 +2545,13 @@ function AppMainWorkspaceInner() {
   const editorSidebarRevealTarget = useMemo(
     () =>
       resolveExplorerRevealTarget({
-        autoReveal: editorSettings?.explorerAutoReveal ?? true,
+        autoReveal: editorSettings?.explorerAutoReveal ?? 'on',
+        autoRevealExclude: editorSettings?.explorerAutoRevealExclude,
         // info 以活动组活动 tab 为源：同 rel 跨根时 rootKey/rel 取自同一 tab，避免错根
         activeTab: openTabs.find((tab) => tab.id === activeTabId),
         folders,
       }),
-    [editorSettings?.explorerAutoReveal, openTabs, activeTabId, folders],
+    [editorSettings?.explorerAutoReveal, editorSettings?.explorerAutoRevealExclude, openTabs, activeTabId, folders],
   );
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
@@ -3136,7 +3142,12 @@ function AppMainWorkspaceInner() {
     (
       msgs: ChatMessage[],
       threadId: string,
-      extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown },
+      extra?: {
+        teamSession?: unknown;
+        teamTurns?: unknown;
+        agentSession?: unknown;
+        codeCliAcpBinding?: unknown;
+      },
     ) => {
       // info T20：恢复本线程 ACP 绑定（发送分流数据源；无绑定时清除残留防止误分流）
       if (extra?.codeCliAcpBinding && typeof extra.codeCliAcpBinding === 'object') {
@@ -3161,6 +3172,13 @@ function AppMainWorkspaceInner() {
         restoreTeamSession(
           threadId,
           extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot,
+        );
+      }
+      // info 全部团队轮次快照：历史时间线按轮次锚定混排（跨 composerMode 保留）
+      if (Array.isArray(extra?.teamTurns)) {
+        restoreTeamTurns(
+          threadId,
+          extra.teamTurns as import('../hooks/useTeamSession').TeamSessionSnapshot[],
         );
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
@@ -3191,6 +3209,7 @@ function AppMainWorkspaceInner() {
     [
       restoreFileChangesState,
       restoreTeamSession,
+      restoreTeamTurns,
       restoreAgentSession,
       refreshRevertableSnapshots,
       setRevertNotice,
@@ -3235,9 +3254,14 @@ function AppMainWorkspaceInner() {
       void axiosInstance
         .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: currentId })
         .then((res) => {
-          const snap = (res.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+          const snap = (res.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; turnStartedAt?: number; turnIdleTimeoutMs?: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
           if (snap) {
             restoreAcpStreamSnapshot(currentId, snap);
+            // info 服务端仍在回合中：恢复窗口等待态与停止键（重载/切线程后仍可中止）
+            if (snap.turnActive) {
+              setAwaitingReply(true);
+              setStreamingThreadId(currentId);
+            }
           }
         })
         .catch(() => {
@@ -3251,7 +3275,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace, setAwaitingReply, setStreamingThreadId]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -3884,7 +3908,7 @@ function AppMainWorkspaceInner() {
         void axiosInstance
           .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: targetThreadId })
           .then((snapRes) => {
-            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; turnStartedAt?: number; turnIdleTimeoutMs?: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
             if (snap) {
               restoreAcpStreamSnapshot(targetThreadId, snap);
             }
@@ -5558,6 +5582,11 @@ function AppMainWorkspaceInner() {
     () => getTeamSession(currentId),
     [getTeamSession, currentId],
   );
+  /** 当前会话全部团队轮次快照（历史时间线混排） */
+  const teamTurns = useMemo(
+    () => getTeamTurns(currentId),
+    [getTeamTurns, currentId],
+  );
   /** 当前会话的 Agent 会话状态 */
   const agentSession = useMemo(
     () => getAgentSession(currentId),
@@ -6816,8 +6845,10 @@ function AppMainWorkspaceInner() {
           id: skill.id,
           name: skill.name,
           slug: skill.slug.trim(),
-          description:
-            skill.description.trim() || skill.content.trim().slice(0, 140),
+          description: skillMenuDescription({
+            description: skill.description,
+            content: skill.content,
+          }),
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [mergedAgentCustomization.skills],
@@ -7211,6 +7242,7 @@ function AppMainWorkspaceInner() {
       shell,
       currentId,
       layoutMode,
+      composerMode,
       setSelectedTask,
       markTeamPlanProposalDecided,
       syncTeamSessionSnapshot,
@@ -7968,6 +8000,7 @@ function AppMainWorkspaceInner() {
     scheduleMessagesScrollToBottom,
     agentPlanSummaryCard,
     teamSession,
+    teamTurns,
     agentSession,
     onSelectAgentSession,
     onSelectTeamExpert: onSelectTeamTask,
@@ -8136,6 +8169,13 @@ function AppMainWorkspaceInner() {
   });
 
   // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
+  // 关闭中央专家面板：清空选中并抑制后续自动弹出，恢复编辑区操作
+  const handleCloseTeamWorkflowPanel = useCallback(() => {
+    if (currentId) {
+      dismissTeamTaskPanel(currentId);
+    }
+  }, [currentId, dismissTeamTaskPanel]);
+
   const editorSingletonOverlay = useMemo(() => {
     if (showEditorTeamWorkflowInCenter) {
       return (
@@ -8145,6 +8185,7 @@ function AppMainWorkspaceInner() {
             session={teamSession}
             selectedTaskId={teamSession?.selectedTaskId ?? null}
             onSelectTask={onSelectTeamTask}
+            onClose={handleCloseTeamWorkflowPanel}
             layout="editor-center"
             workspaceRoot={workspace}
             onOpenAgentFile={onAgentConversationOpenFile}
@@ -8220,6 +8261,7 @@ function AppMainWorkspaceInner() {
     t,
     teamSession,
     onSelectTeamTask,
+    handleCloseTeamWorkflowPanel,
     workspace,
     onAgentConversationOpenFile,
     revertedFiles,
@@ -8735,10 +8777,6 @@ function AppMainWorkspaceInner() {
     const tab = tabId ? openTabs.find((tb) => tb.id === tabId) : null;
     const fp = tab?.filePath?.trim() ?? '';
     if (!fp || !tab) {
-      return undefined;
-    }
-    // 仅 TS/JS 文件（documentSymbol 通道仅覆盖 TS 语言服务）
-    if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(fp)) {
       return undefined;
     }
     const rootKey = tab.rootKey ?? '';
@@ -9374,6 +9412,29 @@ function AppMainWorkspaceInner() {
   }, [folders]);
 
 
+  /** Open Editors：按标签定位所属分组后激活（组感知切换） */
+  const onActivateOpenEditor = useCallback(
+    (tabId: string) => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
+      if (group) {
+        onSelectTabInGroup(group.id, tabId);
+      }
+    },
+    [editorGroupsApi.groups, onSelectTabInGroup],
+  );
+
+  /** Open Editors：按标签定位所属分组后关闭（走关闭链保持池同步） */
+  const onCloseOpenEditor = useCallback(
+    (tabId: string) => {
+      const group = editorGroupsApi.groups.find((g) => g.tabIds.includes(tabId));
+      if (group) {
+        onCloseTabInGroup(group.id, tabId);
+      }
+    },
+    [editorGroupsApi.groups, onCloseTabInGroup],
+  );
+
+
   const editorLeftSidebarProps = useMemo(
     () => ({
       shell,
@@ -9410,11 +9471,16 @@ function AppMainWorkspaceInner() {
       referenceActionBusy,
       onAddReferenceFolder,
       onRemoveReferenceFolder,
+      onReorderReferenceFolders: reorderReferences,
       onExplorerReferenceOpenFile,
       referencePathStatus,
       onRefreshReferenceStatus: refreshReferenceStatus,
       // info Git 面板桥接 props（与 agent 右栏共用同一份 scmPaneBridge，Git 回调/数据均在桥内）
       gitPaneProps: scmPaneBridge,
+      editorSettings,
+      activeTabId,
+      onActivateOpenEditor,
+      onCloseOpenEditor,
     }),
     [
       shell,
@@ -9450,10 +9516,15 @@ function AppMainWorkspaceInner() {
       referenceActionBusy,
       onAddReferenceFolder,
       onRemoveReferenceFolder,
+      reorderReferences,
       onExplorerReferenceOpenFile,
       referencePathStatus,
       refreshReferenceStatus,
       scmPaneBridge,
+      editorSettings,
+      activeTabId,
+      onActivateOpenEditor,
+      onCloseOpenEditor,
     ],
   );
 

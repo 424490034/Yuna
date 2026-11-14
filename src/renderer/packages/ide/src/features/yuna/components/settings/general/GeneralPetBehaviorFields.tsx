@@ -7,7 +7,9 @@ import type { ChangeEvent } from 'react';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import { useI18n } from '../../../i18n';
 import {
-	GroupTitle,
+	PetBlock,
+	PetBlockTitle,
+	PetBlockDesc,
 	ToggleRow,
 	ToggleTextCol,
 	ToggleLabel,
@@ -100,12 +102,23 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 
 	return (
 		<>
-			<GroupTitle>{t('settings.general.petBubbleGroup')}</GroupTitle>
-			{renderToggle('workOutputBubble', 'settings.general.petWorkOutputBubble', 'settings.general.petWorkOutputBubbleHint')}
-			{renderToggle('subagentBubble', 'settings.general.petSubagentBubble', 'settings.general.petSubagentBubbleHint')}
-			{renderToggle('bubbleNotice', 'settings.general.petBubbleNotice', 'settings.general.petBubbleNoticeHint')}
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petBubbleGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petBubbleGroupDesc')}</PetBlockDesc>
+				{renderToggle('workOutputBubble', 'settings.general.petWorkOutputBubble', 'settings.general.petWorkOutputBubbleHint')}
+				{renderToggle('subagentBubble', 'settings.general.petSubagentBubble', 'settings.general.petSubagentBubbleHint')}
+				{renderToggle('bubbleNotice', 'settings.general.petBubbleNotice', 'settings.general.petBubbleNoticeHint')}
+			</PetBlock>
 
-			<GroupTitle>{t('settings.general.petReminderGroup')}</GroupTitle>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petDownloadNoticeGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petDownloadNoticeGroupDesc')}</PetBlockDesc>
+				{renderToggle('downloadNotice', 'settings.general.petDownloadNotice', 'settings.general.petDownloadNoticeHint')}
+			</PetBlock>
+
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petReminderGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petReminderGroupDesc')}</PetBlockDesc>
 			<ToggleRow>
 				<ToggleTextCol>
 					<ToggleLabel>{t('settings.general.petPomodoro')}</ToggleLabel>
@@ -165,8 +178,11 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 				</ActionsRow>
 			</ToggleRow>
 			{renderToggle('theaterEnabled', 'settings.general.petTheater', 'settings.general.petTheaterHint')}
+			</PetBlock>
 
-			<GroupTitle>{t('settings.general.petAppearanceGroup')}</GroupTitle>
+			<PetBlock>
+				<PetBlockTitle>{t('settings.general.petAppearanceGroup')}</PetBlockTitle>
+				<PetBlockDesc>{t('settings.general.petAppearanceGroupDesc')}</PetBlockDesc>
 			<SliderRow>
 				<ToggleLabel>{t('settings.general.petSize')}</ToggleLabel>
 				<NumberInput
@@ -181,9 +197,9 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 				/>
 			</SliderRow>
 
-			<GroupTitle>{t('settings.general.petBehaviorGroup')}</GroupTitle>
 			{renderToggle('clickToIde', 'settings.general.petClickToIde', 'settings.general.petClickToIdeHint')}
 			{renderToggle('launchWithIde', 'settings.general.petLaunchWithIde', 'settings.general.petLaunchWithIdeHint')}
+			</PetBlock>
 		</>
 	);
 }

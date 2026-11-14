@@ -680,6 +680,24 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 								<th>{t('settings.usage.cacheTurns')}</th>
 								<td className="ref-settings-usage-mono">{cacheMetrics.turns.toLocaleString()}</td>
 							</tr>
+							{cacheMetrics.subagentTurns > 0 ? (
+								<>
+									<tr>
+										<th>{t('settings.usage.cacheSubagentHitRate')}</th>
+										<td className="ref-settings-usage-mono">
+											{cacheMetrics.subagentHitRate == null
+												? '—'
+												: `${cacheMetrics.subagentHitRate.toFixed(1)}%`}
+										</td>
+									</tr>
+									<tr>
+										<th>{t('settings.usage.cacheSubagentTurns')}</th>
+										<td className="ref-settings-usage-mono">
+											{cacheMetrics.subagentTurns.toLocaleString()}
+										</td>
+									</tr>
+								</>
+							) : null}
 						</tbody>
 					</table>
 				</section>

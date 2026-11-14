@@ -16,6 +16,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.shouldAvoidPermissionPrompts', type: 'boolean', default: false, description: '避免权限提示' },
   // info 工作区钩子（默认关闭；首次执行需会话内审批）
   { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
+  // info 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位）
+  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥' },
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
@@ -78,6 +80,13 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
+  // info 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能）
+  {
+    id: 'agent.autolearn',
+    type: 'record',
+    default: { enabled: false, minToolCalls: 5 },
+    description: '停轮自动学习（记忆经验 + 受管技能）',
+  },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
   // info 工具能力（浏览器引擎 + 电脑操作开关）

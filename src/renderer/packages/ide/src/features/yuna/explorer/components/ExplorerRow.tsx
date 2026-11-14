@@ -66,6 +66,34 @@ const MatchBadge = styled.span`
 	color: var(--void-fg-1);
 `;
 
+/** git 状态字母徽标（文件行右侧彩色字母，不含忽略态） */
+const StatusBadge = styled.span<{ color: string }>`
+	flex-shrink: 0;
+	margin-left: 6px;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	color: ${(p) => p.color};
+`;
+
+/** 目录子项装饰气泡（颜色向父目录聚合时的弱化圆点） */
+const BubbleDot = styled.span<{ color: string }>`
+	flex-shrink: 0;
+	width: 6px;
+	height: 6px;
+	margin-left: 6px;
+	border-radius: 50%;
+	background: ${(p) => p.color};
+	opacity: 0.75;
+`;
+
+/** 截断提示行文本 */
+const TruncationHint = styled.span`
+	padding-left: 8px;
+	font-size: 12px;
+	color: var(--void-fg-3);
+`;
+
 /** 组件 props：行数据 + 渲染所需外部状态（选择/焦点/git/拖放由树层接线） */
 export type ExplorerRowProps = {
 	row: ExplorerRow;
@@ -77,12 +105,22 @@ export type ExplorerRowProps = {
 	expanded: boolean;
 	/** git 状态字母（无状态空串） */
 	gitLabel: string;
+	/** git 状态徽标字母（忽略态不显示徽标，仅置灰） */
+	gitBadge?: string;
+	/** 目录子项装饰气泡（颜色向父目录聚合时显示） */
+	showBubble?: boolean;
+	/** 文件行是否可展开（文件嵌套） */
+	expandable?: boolean;
+	/** 目录列表截断提示（截断标记行专用） */
+	truncationHint?: string;
 	/** 剪切态（.cut 透明度弱化） */
 	cut: boolean;
 	/** 焦点行祖先链层数（引导线 active 覆盖） */
 	activeDepth: number;
 	/** drop 目标行（.drop-target） */
 	dropTarget: boolean;
+	/** 根重排插入线位置（.drop-before/.drop-after） */
+	dropPosition?: 'before' | 'after';
 	/** 失联根行（灰态展示，不发起交互） */
 	missing?: boolean;
 	/** 失联根行名称后缀（如「（未找到）」） */
@@ -117,12 +155,28 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 	const trailPrefix = trail.length > 1 ? `${trail.slice(0, -1).map((n) => n.name).join('/')}/` : '';
 	/** 目录行判定 */
 	const isDir = row.node.kind === 'dir';
-	/** 末段名称着色（git 状态色，无状态走默认前景） */
-	const nameColor = p.gitLabel ? gitStatusColor(p.gitLabel) : '';
+	/** 可展开判定（目录或含嵌套子项的文件行） */
+	const expandable = p.expandable ?? isDir;
 	/** twistie 左内边距（VS Code indentSize = defaultIndent + depth*indent） */
 	const indentSize = DEFAULT_INDENT + row.depth * INDENT_STEP;
 	/** 引导线容器宽度（VS Code indentSize + indent - 16） */
 	const guideWidth = row.depth * INDENT_STEP;
+	/** 截断提示行：仅渲染弱化文案，不参与图标/状态 */
+	if (p.truncationHint) {
+		return (
+			<div className="monaco-list-row" data-key={row.key} style={p.style} role="treeitem" aria-selected={false}>
+				<div className="monaco-tl-row">
+					<div className="monaco-tl-indent" style={{ width: guideWidth }} />
+					<div className="monaco-tl-twistie" style={{ paddingLeft: indentSize }} />
+					<div className="monaco-tl-contents">
+						<TruncationHint>{p.truncationHint}</TruncationHint>
+					</div>
+				</div>
+			</div>
+		);
+	}
+	/** 末段名称着色（git 状态色，无状态走默认前景） */
+	const nameColor = p.gitLabel ? gitStatusColor(p.gitLabel) : '';
 
 	// 行类名（选中/焦点/拖放目标/截断标记）
 	const rowClasses = ['monaco-list-row'];
@@ -135,9 +189,14 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 	if (p.dropTarget) {
 		rowClasses.push('drop-target');
 	}
+	if (p.dropPosition === 'before') {
+		rowClasses.push('drop-before');
+	} else if (p.dropPosition === 'after') {
+		rowClasses.push('drop-after');
+	}
 	// twistie 类名（可折叠 + 折叠态）
 	const twistieClasses = ['monaco-tl-twistie'];
-	if (isDir) {
+	if (expandable) {
 		twistieClasses.push('collapsible');
 		if (!p.expanded) {
 			twistieClasses.push('collapsed');
@@ -194,7 +253,7 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 			data-key={row.key}
 			role="treeitem"
 			aria-selected={p.selected}
-			aria-expanded={isDir ? p.expanded : undefined}
+			aria-expanded={expandable ? p.expanded : undefined}
 			style={p.style}
 			draggable={p.draggable}
 			onDragStart={p.onDragStart}
@@ -222,6 +281,8 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 								</span>
 							</span>
 						</span>
+						{p.gitBadge ? <StatusBadge color={gitStatusColor(p.gitBadge)}>{p.gitBadge}</StatusBadge> : null}
+						{isDir && p.showBubble && nameColor ? <BubbleDot color={nameColor} /> : null}
 						{isDir && (p.matchCount ?? 0) > 0 ? <MatchBadge>{p.matchCount}</MatchBadge> : null}
 					</div>
 				</div>

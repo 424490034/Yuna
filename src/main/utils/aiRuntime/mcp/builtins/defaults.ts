@@ -208,8 +208,9 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     name: 'feed-scroll',
     displayName: '内容聚合',
     description:
-      '内容聚合工具族（核心 vendor 自 dsh-feed-scroll，MIT；裁剪版）：feed_scroll 多源内容拉取（B站/知乎/掘金/HN 等 11 源，兴趣加权去重）、' +
-      'feed_read 正文/热评/字幕/关键帧读取、grab_image 图片直链落盘（Referer+转码）、feed_history 浏览历史与兴趣画像',
+      '内容聚合工具族（核心 vendor 自 dsh-feed-scroll，MIT）：feed_scroll 多源内容拉取（B站/知乎/掘金/HN 等 11 源，兴趣加权去重）、' +
+      'feed_read 正文/热评/字幕/关键帧读取、grab_image 图片直链落盘（Referer+转码）、feed_history 浏览历史与兴趣画像、' +
+      'feed_share 分享准备（封面落盘+记账）、feed_watch 定时刷（接入 Gateway cron）',
     transport: 'inMemory',
     // info 外部 HTTP 拉取能力按需开启：feed_history 本地读自动批准，其余外网请求需审批
     autoStart: false,

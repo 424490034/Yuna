@@ -125,8 +125,9 @@ export const BUILTIN_TOOL_CARDS: BuiltinToolCard[] = [
     name: 'feed-scroll',
     displayName: '内容聚合',
     description:
-      '内容聚合工具族（裁剪版）：feed_scroll 多源内容拉取（B站/知乎/掘金/HN 等 11 源，兴趣加权去重）、' +
-      'feed_read 正文/热评/字幕/关键帧读取、grab_image 图片直链落盘（Referer+转码）、feed_history 浏览历史与兴趣画像',
+      '内容聚合工具族：feed_scroll 多源内容拉取（B站/知乎/掘金/HN 等 11 源，兴趣加权去重）、' +
+      'feed_read 正文/热评/字幕/关键帧读取、grab_image 图片直链落盘（Referer+转码）、feed_history 浏览历史与兴趣画像、' +
+      'feed_share 分享准备（封面落盘+记账）、feed_watch 定时刷（接入 Gateway cron）',
     autoStart: false,
     configFields: [],
     // info 外部 HTTP 拉取能力按需启用后才挂载到会话

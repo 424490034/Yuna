@@ -65,6 +65,8 @@ export function applyRowClick(
 /** 键盘语义动作（组件层映射到处理器） */
 export type ExplorerKeyAction =
 	| { type: 'focus-move'; delta: number }
+	| { type: 'focus-first' }
+	| { type: 'focus-last' }
 	| { type: 'expand-or-descend' }
 	| { type: 'collapse-or-ascend' }
 	| { type: 'open' }
@@ -107,6 +109,13 @@ export function dispatchKey(key: string, mods: { ctrl: boolean }): ExplorerKeyAc
 			return { type: 'expand-or-descend' };
 		case 'ArrowLeft':
 			return { type: 'collapse-or-ascend' };
+		case 'Home':
+			return { type: 'focus-first' };
+		case 'End':
+			return { type: 'focus-last' };
+		case ' ':
+		case 'Spacebar':
+			return { type: 'open' };
 		case 'Enter':
 			return { type: 'open' };
 		case 'F2':

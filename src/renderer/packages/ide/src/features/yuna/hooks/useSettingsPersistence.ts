@@ -238,14 +238,18 @@ export function useSettingsPersistence(
 				maxToolRounds: agentCustomization.maxToolRounds,
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				cacheWarmingMode: agentCustomization.cacheWarmingMode,
+				// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
+				promptCacheTtl: agentCustomization.promptCacheTtl,
 				toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,
+				hideSecrets: agentCustomization.hideSecrets,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				subagentPerCallModel: agentCustomization.subagentPerCallModel,
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
+				capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
 				retryFallbackModel: agentCustomization.retryFallbackModel,
 				retryFallbackOn: agentCustomization.retryFallbackOn,
 				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录

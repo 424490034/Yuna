@@ -25,12 +25,14 @@ function makeNode(rel: string, kind: 'file' | 'dir', parent: ExplorerNode | null
 		parent,
 		children: kind === 'dir' ? [] : null,
 		loaded: kind === 'dir',
+		ignored: false,
+		mtimeMs: 0,
 	};
 }
 
 /** 构造可见行（无压缩链；键与 model 规则一致 rootKey:rel） */
 function makeRow(node: ExplorerNode, depth: number): ExplorerRow {
-	return { key: `rk:${node.rel}`, node, depth, trail: [node], isTruncationMarker: false };
+	return { key: `rk:${node.rel}`, node, depth, trail: [node], isTruncationMarker: false, nestedCount: 0 };
 }
 
 const rootNode = makeNode('', 'dir', null);
@@ -235,7 +237,7 @@ describe('useExplorerDragDrop', () => {
 		act(() => {
 			result.current.onRowDragStart(makeDragEvent(dt), rows[3]);
 		});
-		expect(dt.effectAllowed).toBe('move');
+		expect(dt.effectAllowed).toBe('copyMove');
 		expect(JSON.parse(dt.getData(EXPLORER_DRAG_MIME))).toEqual({
 			rootKey: 'rk',
 			items: [
