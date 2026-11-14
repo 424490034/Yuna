@@ -4,6 +4,7 @@ import { BRIDGE_DIRECTORY_NAME, CLIENTS_STORE_FILENAME } from './constants';
 import { DownloadBridgeServer } from './bridgeServer';
 import { createAria2Submitter } from './downloadSubmit';
 import { PairingService } from './pairingService';
+import { disposeSharedMediaDownloader } from './mediaDownload';
 import { TrustedClientStore } from './tokenStore';
 import type { BridgeHealthInfo } from './types';
 
@@ -68,6 +69,7 @@ export const startDownloadBridge = async (): Promise<void> => {
 export const stopDownloadBridge = async (): Promise<void> => {
   const current = runtime;
   runtime = null;
+  disposeSharedMediaDownloader();
   if (!current) {
     return;
   }

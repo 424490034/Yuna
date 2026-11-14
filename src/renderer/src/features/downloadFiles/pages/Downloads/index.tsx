@@ -11,12 +11,14 @@ import { formatBytes, formatSpeed } from './utils';
 import { filterAndSortTasks } from './utils/filter';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { useDownloadTasks } from './hooks/useDownloadTasks';
+import { useMediaTasks } from './hooks/useMediaTasks';
 import { useDownloadStats } from './hooks/useDownloadStats';
 import { useDownloadViewPreferences } from './hooks/useDownloadViewPreferences';
 import { useDownloadsSelection } from './hooks/useDownloadsSelection';
 import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
 import { DownloadTable } from './components/DownloadTable';
+import { MediaTaskPanel } from './components/MediaTaskPanel';
 import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
 import { StatusBar } from './components/StatusBar';
 import { Inspector } from './components/Inspector';
@@ -136,6 +138,7 @@ export const DownloadsPage: React.FC = () => {
     navigate,
   } = useDownloadCenterNav();
   const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
+  const mediaTasks = useMediaTasks();
   const magnetSelection = useMagnetMetadataSelection();
   const stats = useDownloadStats();
   const [search, setSearch] = useState('');
@@ -1071,6 +1074,13 @@ export const DownloadsPage: React.FC = () => {
         contentPadding="0 24px 12px"
       >
         <StatusBar />
+        <MediaTaskPanel
+          tasks={mediaTasks.tasks}
+          pendingIds={mediaTasks.pendingIds}
+          error={mediaTasks.error}
+          onRefresh={() => void mediaTasks.refresh()}
+          onCancel={(id) => void mediaTasks.cancelTask(id)}
+        />
         <TableArea ref={ref}>
           {error && tasks.length > 0 ? (
             <StateBanner $tone="error">

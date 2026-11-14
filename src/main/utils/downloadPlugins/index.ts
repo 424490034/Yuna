@@ -1,6 +1,7 @@
 import { aria2Logger } from '../logger';
 import { subscribeDownloadPluginTasks } from './monitorBridge';
 import { broadcastDownloadPluginNotification } from './notifyBridge';
+import { addDownloadPluginNotificationListener } from './notifyHub';
 import {
   disposeDownloadPluginRegistry,
   getDownloadPluginRegistry,
@@ -18,6 +19,9 @@ let runtime: DownloadPluginRuntime | null = null;
 
 /** 取消监控订阅 */
 let unsubscribe: (() => void) | null = null;
+
+/** 取消通知监听 */
+let unsubscribeNotify: (() => void) | null = null;
 
 export {
   getDownloadPluginRegistry,
@@ -46,6 +50,9 @@ export const getDownloadPluginRuntime = (): DownloadPluginRuntime => {
         );
       }
     });
+    unsubscribeNotify = addDownloadPluginNotificationListener(
+      broadcastDownloadPluginNotification,
+    );
   }
   return runtime;
 };
@@ -77,11 +84,33 @@ export const applyBeforeCreatePluginHooks = async (
 };
 
 /**
+ * 执行下载插件命令
+ * @param pluginId 插件标识
+ * @param commandId 命令标识
+ * @param payload 命令载荷
+ * @returns 命令结果
+ */
+export const executeDownloadPluginCommand = async (
+  pluginId: string,
+  commandId: string,
+  payload: unknown,
+): Promise<unknown> => {
+  await getDownloadPluginRegistryAsync();
+  return getDownloadPluginRuntime().executeCommand(
+    pluginId,
+    commandId,
+    payload,
+  );
+};
+
+/**
  * 释放插件运行时（测试辅助）
  */
 export const disposeDownloadPluginRuntime = (): void => {
   unsubscribe?.();
   unsubscribe = null;
+  unsubscribeNotify?.();
+  unsubscribeNotify = null;
   runtime?.dispose();
   runtime = null;
   disposeDownloadPluginRegistry();

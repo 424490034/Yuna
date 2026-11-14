@@ -23,6 +23,10 @@ export type BridgeFailureReason =
   | 'store-error'
   | 'media-protected'
   | 'media-unsupported'
+  | 'media-limit'
+  | 'media-invalid-request'
+  | 'media-network'
+  | 'media-parse'
   | 'native-host-unavailable'
   | 'protocol';
 

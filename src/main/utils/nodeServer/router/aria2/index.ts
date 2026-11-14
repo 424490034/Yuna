@@ -128,6 +128,7 @@ import getAppliedProxy from '../../server/aria2/config/getAppliedProxy';
 import { legacyImportRouter } from '../../server/aria2/legacyImport';
 import { completionShutdownRouter } from '../../server/aria2/shutdown';
 import { downloadPluginsRouter } from '../../server/aria2/plugins';
+import { mediaDownloadRouter } from '../../server/aria2/media';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
 import { torrentCreatorRouter } from '../../server/aria2/torrent';
@@ -740,6 +741,10 @@ export const aria2Router = {
   // ==================== 创建种子接口 ====================
 
   ...torrentCreatorRouter,
+
+  // ==================== 媒体下载接口 ====================
+
+  ...mediaDownloadRouter,
 
   // ==================== 旧版任务迁移接口 ====================
 

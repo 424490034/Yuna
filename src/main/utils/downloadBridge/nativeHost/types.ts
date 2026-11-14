@@ -1,6 +1,9 @@
 /** 原生消息主机支持的浏览器 */
 export type NativeHostBrowser = 'chrome' | 'edge' | 'firefox';
 
+/** 原生消息主机启动器类型 */
+export type NativeHostLauncherKind = 'cmd' | 'exe' | 'sh';
+
 /** 浏览器扩展标识映射 */
 export type NativeHostExtensionIds = Record<NativeHostBrowser, string[]>;
 
@@ -40,9 +43,9 @@ export interface NativeHostConfig {
 export interface NativeHostBrowserStatus {
   /** 浏览器类型 */
   browser: NativeHostBrowser;
-  /** 注册表是否已登记 */
+  /** 是否已登记 */
   registered: boolean;
-  /** 注册表登记的清单路径 */
+  /** 登记的清单路径 */
   registeredPath: string | null;
   /** 当前生成的清单路径 */
   manifestPath: string;
@@ -66,6 +69,10 @@ export interface NativeHostStatus {
   installDirectory: string;
   /** 启动器路径 */
   launcherPath: string;
+  /** 启动器类型 */
+  launcherKind: NativeHostLauncherKind;
+  /** 启动器是否可执行 */
+  launcherExecutable: boolean;
   /** 主机脚本路径 */
   scriptPath: string;
   /** 主机脚本是否存在 */
@@ -74,6 +81,8 @@ export interface NativeHostStatus {
   browsers: NativeHostBrowserStatus[];
   /** 已配置的扩展标识 */
   extensionIds: NativeHostExtensionIds;
+  /** 兼容性提示 */
+  warnings: string[];
 }
 
 /** 安装结果 */
@@ -82,8 +91,12 @@ export interface NativeHostInstallResult {
   ok: boolean;
   /** 已安装的浏览器 */
   installed: NativeHostBrowser[];
+  /** 启动器类型 */
+  launcherKind?: NativeHostLauncherKind;
   /** 失败原因 */
   reason?: string;
+  /** 兼容性提示 */
+  warnings?: string[];
 }
 
 /** 卸载结果 */
@@ -92,4 +105,24 @@ export interface NativeHostUninstallResult {
   ok: boolean;
   /** 已卸载的浏览器 */
   removed: NativeHostBrowser[];
+  /** 是否清理安装目录 */
+  cleaned: boolean;
+}
+
+/** 注册表适配器 */
+export interface NativeHostRegistryAdapter {
+  /** 读取登记的清单路径 */
+  read: (browser: NativeHostBrowser) => Promise<string | null>;
+  /** 写入登记清单路径 */
+  write: (browser: NativeHostBrowser, manifestPath: string) => Promise<boolean>;
+  /** 删除登记 */
+  delete: (browser: NativeHostBrowser) => Promise<boolean>;
+}
+
+/** 启动器权限适配器 */
+export interface NativeHostPermissionAdapter {
+  /** 设置文件权限 */
+  chmod: (target: string, mode: number) => Promise<void>;
+  /** 读取文件权限位 */
+  mode: (target: string) => number | null;
 }

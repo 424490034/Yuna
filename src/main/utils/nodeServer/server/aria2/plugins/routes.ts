@@ -16,6 +16,8 @@ export const DOWNLOAD_PLUGIN_ROUTES = {
   uninstall: '/aria2/plugins/uninstall',
   /** 查询插件诊断 */
   diagnostics: '/aria2/plugins/diagnostics',
+  /** 执行插件命令 */
+  command: '/aria2/plugins/command',
 } as const;
 
 /** 下载插件路由键 */

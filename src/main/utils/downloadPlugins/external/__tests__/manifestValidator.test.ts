@@ -75,6 +75,59 @@ describe('external plugin manifest validator', () => {
     ).toThrow('模板变量');
   });
 
+  it('解析脚本插件清单并允许扩展钩子与能力', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        hooks: ['beforeFinalize', 'afterComplete', 'onError'],
+        permissions: ['log', 'storage', 'metadata', 'notify', 'http'],
+        main: 'main.js',
+        rules: undefined,
+      }),
+    );
+    expect(manifest.main).toBe('main.js');
+    expect(manifest.rules).toEqual([]);
+    expect(manifest.hooks).toEqual(['beforeFinalize', 'afterComplete', 'onError']);
+  });
+
+  it('解析插件命令并拒绝重复标识', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        main: 'main.js',
+        rules: undefined,
+        commands: [
+          { id: 'refresh', title: '刷新', description: '重新加载规则' },
+        ],
+      }),
+    );
+    expect(manifest.commands).toEqual([
+      { id: 'refresh', title: '刷新', description: '重新加载规则' },
+    ]);
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          main: 'main.js',
+          rules: undefined,
+          commands: [
+            { id: 'refresh', title: '刷新' },
+            { id: 'refresh', title: '重复' },
+          ],
+        }),
+      ),
+    ).toThrow('命令标识重复');
+  });
+
+  it('拒绝非法脚本入口', () => {
+    expect(() =>
+      parseExternalManifest(createManifest({ main: '../evil.js' })),
+    ).toThrow('路径穿越');
+    expect(() =>
+      parseExternalManifest(createManifest({ main: 'main.mjs' })),
+    ).toThrow('.js');
+    expect(() =>
+      parseExternalManifest(createManifest({ main: '/abs/main.js' })),
+    ).toThrow('绝对路径');
+  });
+
   it('拒绝超出规则数量上限', () => {
     const rules = Array.from({ length: 33 }, (_item, index) => ({
       id: `rule-${index}`,

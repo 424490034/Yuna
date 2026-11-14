@@ -4,6 +4,10 @@ export {
   type ExternalPluginManagerOptions,
 } from './manager';
 export {
+  buildExternalPluginDefinition,
+  type ExternalDefinitionOptions,
+} from './definition';
+export {
   createExternalPluginRecordStore,
   resolveExternalPluginBaseDir,
   resolvePackageRoot,

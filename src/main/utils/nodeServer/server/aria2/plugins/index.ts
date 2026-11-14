@@ -1,3 +1,4 @@
+import executeDownloadPluginCommand from './command';
 import getDownloadPluginDiagnostics from './diagnostics';
 import getDownloadPluginLogs from './logs';
 import installDownloadPlugin from './install';
@@ -21,6 +22,7 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.update]: updateDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.uninstall]: uninstallDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.diagnostics]: getDownloadPluginDiagnostics,
+  [DOWNLOAD_PLUGIN_ROUTES.command]: executeDownloadPluginCommand,
 };
 
 export {
@@ -28,6 +30,10 @@ export {
   DOWNLOAD_PLUGIN_ROUTE_PATHS,
 } from './routes';
 export type { DownloadPluginRouteKey } from './routes';
+export type {
+  ExecuteDownloadPluginCommandRequest,
+  ExecuteDownloadPluginCommandResponse,
+} from './command';
 export type {
   UpdateDownloadPluginConfigRequest,
   UpdateDownloadPluginConfigResponse,

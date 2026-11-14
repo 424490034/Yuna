@@ -1,7 +1,9 @@
 import semver from 'semver';
 import { assertValidManifest } from '../manifest';
 import type { DownloadPluginManifest } from '../types';
+import { parseCommands } from './commandValidator';
 import { parseRules } from './ruleValidator';
+import { assertScriptEntryName } from './scriptEntry';
 
 export { assertSafeRegex, describeRule } from './ruleValidator';
 
@@ -19,13 +21,28 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'permissions',
   'config',
   'rules',
+  'main',
+  'commands',
 ]);
 
 /** 外部插件允许钩子 */
-const ALLOWED_HOOKS: ReadonlySet<string> = new Set(['beforeCreate']);
+const ALLOWED_HOOKS: ReadonlySet<string> = new Set([
+  'beforeCreate',
+  'beforeFinalize',
+  'afterComplete',
+  'onError',
+]);
 
 /** 外部插件允许能力 */
-const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set(['log', 'i18n']);
+const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
+  'log',
+  'app',
+  'i18n',
+  'storage',
+  'metadata',
+  'notify',
+  'http',
+]);
 
 /** 外部插件标识格式 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/;
@@ -184,8 +201,11 @@ export const parseExternalManifest = (
     }
     permissionSet.add(permission);
   });
-  const rules = parseRules(value.rules);
-  if (hookSet.has('beforeCreate') !== true) {
+  const main =
+    value.main === undefined ? undefined : assertScriptEntryName(value.main);
+  const rules = value.rules === undefined ? [] : parseRules(value.rules);
+  const commands = parseCommands(value.commands);
+  if (!main && rules.length > 0 && !hookSet.has('beforeCreate')) {
     throw new Error('声明式规则必须声明 beforeCreate 钩子');
   }
   const manifest: DownloadPluginManifest = {
@@ -196,12 +216,16 @@ export const parseExternalManifest = (
     author: readOptionalString(value.author, 'author', 80),
     builtin: false,
     enabled: value.enabled !== false,
-    hooks: ['beforeCreate'],
+    hooks: [...hookSet] as DownloadPluginManifest['hooks'],
     permissions: [...permissionSet] as DownloadPluginManifest['permissions'],
     config: parseConfig(value.config),
     apiVersion: 2,
     rules,
+    commands,
   };
+  if (main) {
+    manifest.main = main;
+  }
   assertValidManifest(manifest);
   return manifest;
 };

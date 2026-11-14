@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { Aria2Application } from '../aria2/Aria2Application';
 import { getAria2HistoryStore } from '../aria2/storage/Aria2HistoryStore';
+import { getSharedMediaDownloader } from './mediaDownload';
 
 /** 构建结果 */
 export interface BuiltDownloadRequest {
@@ -155,6 +156,39 @@ export const buildAria2Request = async (
 };
 
 /**
+ * 读取字符串选项
+ * @param value 选项值
+ * @returns 字符串或 undefined
+ */
+const readOptionString = (
+  value: string | string[] | undefined,
+): string | undefined => (typeof value === 'string' ? value : undefined);
+
+/**
+ * 将 aria2 请求头行转为对象
+ * @param value 请求头行
+ * @returns 请求头对象
+ */
+const parseHeaderLines = (
+  value: string | string[] | undefined,
+): Record<string, string> | undefined => {
+  const lines = Array.isArray(value) ? value : value ? [value] : [];
+  const result: Record<string, string> = {};
+  for (const line of lines) {
+    const separator = line.indexOf(':');
+    if (separator <= 0) {
+      continue;
+    }
+    const name = line.slice(0, separator).trim();
+    const headerValue = line.slice(separator + 1).trim();
+    if (name && headerValue) {
+      result[name] = headerValue;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+};
+
+/**
  * 创建基于 aria2 的下载提交器
  * @param deps 依赖
  * @returns 提交器
@@ -168,6 +202,7 @@ export const createAria2Submitter = (
       const configured = Aria2Application.configManager?.getSystemConfig('dir');
       return typeof configured === 'string' ? configured : undefined;
     });
+  const mediaDownloader = getSharedMediaDownloader();
 
   return {
     async submit(payload: DownloadSubmitRequest): Promise<DownloadSubmitResult> {
@@ -175,6 +210,22 @@ export const createAria2Submitter = (
         getDefaultDir,
         resolveHost: deps.resolveHost,
       });
+      if (built.media) {
+        const dir = readOptionString(built.options.dir) ?? getDefaultDir();
+        if (!dir) {
+          throw new BridgeError('protocol', '缺少媒体下载目录', 400);
+        }
+        const task = await mediaDownloader.start({
+          url: built.url,
+          dir,
+          filename: built.outs?.[0],
+          referrer: readOptionString(built.options.referer),
+          userAgent: readOptionString(built.options['user-agent']),
+          headers: parseHeaderLines(built.options.header),
+          media: built.media,
+        });
+        return { taskId: task.id, duplicate: false };
+      }
       const engine = Aria2Application.engineClient;
       if (!engine) {
         throw new BridgeError('engine-unavailable', '下载引擎尚未初始化', 503);

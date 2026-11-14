@@ -1,0 +1,10 @@
+*
+!src
+src/*
+!src/server
+!src/server/**
+!deploy
+deploy/*
+!deploy/nas
+deploy/nas/*
+!deploy/nas/aria2-entrypoint.sh

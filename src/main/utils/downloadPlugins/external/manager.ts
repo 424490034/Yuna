@@ -1,4 +1,5 @@
 import type { DownloadPluginRegistry } from '../registryTypes';
+import type { DownloadPluginNotifyEvent } from '../types';
 import { buildExternalDiagnostics } from './diagnostics';
 import type {
   DownloadPluginDiagnostics,
@@ -30,6 +31,8 @@ export interface ExternalPluginManagerOptions {
   store?: ExternalPluginRecordStore;
   /** 时间源 */
   now?: () => number;
+  /** 通知投递 */
+  notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
 }
 
 /** 外部插件管理器 */
@@ -52,6 +55,7 @@ export const createExternalPluginManager = ({
   baseDir = resolveExternalPluginBaseDir(),
   store = createExternalPluginRecordStore(baseDir),
   now = () => Date.now(),
+  notify,
 }: ExternalPluginManagerOptions): ExternalPluginManager => {
   const packageRoot = resolvePackageRoot(baseDir);
   const stagingRoot = resolveStagingRoot(baseDir);
@@ -61,11 +65,12 @@ export const createExternalPluginManager = ({
     packageRoot,
     stagingRoot,
     now,
+    notify,
   };
 
   return {
     sync(): Promise<DownloadPluginSyncResult> {
-      return syncInstalledPlugins({ registry, store, packageRoot });
+      return syncInstalledPlugins({ registry, store, packageRoot, notify });
     },
     install(sourcePath: string): Promise<DownloadPluginInstallResult> {
       return installExternalPlugin(context, sourcePath);

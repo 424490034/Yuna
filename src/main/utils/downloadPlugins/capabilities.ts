@@ -70,13 +70,26 @@ const formatMessage = (
   });
 
 /**
+ * 解析插件国际化文案
+ * @param key 文案键
+ * @param params 文案参数
+ * @returns 解析后的文案
+ */
+export const translatePluginMessage = (
+  key: string,
+  params?: Record<string, string | number>,
+): string => {
+  const template = MESSAGES[key] ?? key;
+  return formatMessage(template, params);
+};
+
+/**
  * 创建国际化能力
  * @returns 国际化能力
  */
 const createI18n = () => ({
   t(key: string, params?: Record<string, string | number>): string {
-    const template = MESSAGES[key] ?? key;
-    return formatMessage(template, params);
+    return translatePluginMessage(key, params);
   },
 });
 

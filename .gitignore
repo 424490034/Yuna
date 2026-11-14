@@ -1,6 +1,10 @@
 # Logs
 *.log
 dist
+dist-server
+# Headless Server runtime data
+/downloads/
+/data/
 # Runtime data
 pids
 *.pid

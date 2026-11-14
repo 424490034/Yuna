@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parseExternalManifest } from './manifestValidator';
+import { computePackageDigest } from './packageDigest';
 import {
   MAX_ENTRY_COUNT,
   MAX_FILE_BYTES,
@@ -10,6 +10,10 @@ import {
   MAX_TOTAL_BYTES,
   resolveInside,
 } from './security';
+import {
+  assertExternalManifestComplete,
+  resolveScriptEntry,
+} from './scriptEntry';
 import { extractZip } from './zipExtractor';
 import type { DownloadPluginPackage } from './externalTypes';
 
@@ -145,49 +149,16 @@ const readManifest = async (root: string): Promise<unknown> => {
   }
 };
 
-/** 递归列出包内文件 */
-const listFiles = (root: string): string[] => {
-  const result: string[] = [];
-  /** 递归遍历 */
-  const walk = (current: string, relative: string): void => {
-    const entries = readdirSync(current, { withFileTypes: true });
-    entries.forEach((entry) => {
-      const childSource = path.join(current, entry.name);
-      const childRelative = relative
-        ? `${relative}/${entry.name}`
-        : entry.name;
-      if (entry.isDirectory()) {
-        walk(childSource, childRelative);
-        return;
-      }
-      if (entry.isFile()) {
-        result.push(childRelative);
-      }
-    });
-  };
-  walk(root, '');
-  return result.sort();
-};
-
-/** 计算包摘要 */
-const computeDigest = async (root: string): Promise<string> => {
-  const hash = createHash('sha256');
-  for (const relative of listFiles(root)) {
-    const content = await fsp.readFile(path.join(root, relative));
-    hash.update(relative.replace(/\\/g, '/'));
-    hash.update('\0');
-    hash.update(createHash('sha256').update(content).digest());
-  }
-  return hash.digest('hex');
-};
-
 /** 读取已安装插件清单 */
 export const readInstalledManifest = async (
   packageDir: string,
 ): Promise<DownloadPluginPackage['manifest']> => {
-  await locateManifestRoot(packageDir);
-  const raw = await readManifest(packageDir);
-  return parseExternalManifest(raw);
+  const root = await locateManifestRoot(packageDir);
+  const raw = await readManifest(root);
+  const manifest = parseExternalManifest(raw);
+  await resolveScriptEntry(root, manifest);
+  assertExternalManifestComplete(manifest);
+  return manifest;
 };
 
 /** 读取并解包外部插件 */
@@ -203,13 +174,15 @@ export const readPluginPackage = async ({
   await assertExists(sourcePath);
   await assertNotSymbolicLink(sourcePath);
   const stat = await fsp.stat(sourcePath);
-  const isZip = path.extname(sourcePath).toLowerCase() === '.zip';
-  if (!stat.isDirectory() && !isZip) {
-    throw new Error('插件来源必须是目录或 .zip 压缩包');
+  const extension = path.extname(sourcePath).toLowerCase();
+  const archiveType: 'zip' | 'moext' | null =
+    extension === '.zip' ? 'zip' : extension === '.moext' ? 'moext' : null;
+  if (!stat.isDirectory() && !archiveType) {
+    throw new Error('插件来源必须是目录、.zip 或 .moext 压缩包');
   }
-  const sourceType: 'directory' | 'zip' = stat.isDirectory()
+  const sourceType: 'directory' | 'zip' | 'moext' = stat.isDirectory()
     ? 'directory'
-    : 'zip';
+    : (archiveType as 'zip' | 'moext');
 
   mkdirSync(stagingRoot, { recursive: true });
   const stagingDir = path.join(
@@ -223,10 +196,12 @@ export const readPluginPackage = async ({
       ? await copyDirectory(sourcePath, stagingDir)
       : await extractZip(sourcePath, stagingDir);
     await collapseSingleRoot(stagingDir);
-    await locateManifestRoot(stagingDir);
-    const rawManifest = await readManifest(stagingDir);
+    const root = await locateManifestRoot(stagingDir);
+    const rawManifest = await readManifest(root);
     const manifest = parseExternalManifest(rawManifest);
-    const digest = await computeDigest(stagingDir);
+    await resolveScriptEntry(root, manifest);
+    assertExternalManifestComplete(manifest);
+    const digest = await computePackageDigest(stagingDir);
     return {
       manifest,
       sourceType,

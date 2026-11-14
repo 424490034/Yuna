@@ -2,7 +2,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import semver from 'semver';
 import type { DownloadPluginRegistry } from '../registryTypes';
-import { buildDeclarativeDefinition } from './declarative';
+import type { DownloadPluginNotifyEvent } from '../types';
+import { buildExternalPluginDefinition } from './definition';
 import type {
   DownloadPluginInstallRecord,
   DownloadPluginInstallResult,
@@ -28,6 +29,8 @@ export interface ExternalPluginLifecycleContext {
   stagingRoot: string;
   /** 时间源 */
   now: () => number;
+  /** 通知投递 */
+  notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
 }
 
 /** 安装外部插件 */
@@ -35,7 +38,7 @@ export const installExternalPlugin = async (
   context: ExternalPluginLifecycleContext,
   sourcePath: string,
 ): Promise<DownloadPluginInstallResult> => {
-  const { registry, store, stagingRoot, now } = context;
+  const { registry, store, stagingRoot, now, notify } = context;
   const pkg = await readPluginPackage({ sourcePath, stagingRoot });
   try {
     const { manifest } = pkg;
@@ -76,7 +79,14 @@ export const installExternalPlugin = async (
     };
     try {
       store.save(nextState);
-      registry.register(buildDeclarativeDefinition(manifest));
+      registry.register(
+        buildExternalPluginDefinition(manifest, {
+          registry,
+          packageDir: targetDir,
+          now,
+          notify,
+        }),
+      );
     } catch (error) {
       await fsp.rm(targetDir, { recursive: true, force: true });
       store.save(state);
@@ -100,7 +110,7 @@ export const updateExternalPlugin = async (
   id: string,
   sourcePath: string,
 ): Promise<DownloadPluginInstallResult> => {
-  const { registry, store, stagingRoot, now } = context;
+  const { registry, store, stagingRoot, now, notify } = context;
   const state = store.load();
   const previous = state.plugins[id];
   if (!previous) {
@@ -149,7 +159,14 @@ export const updateExternalPlugin = async (
     try {
       store.save(nextState);
       registry.unregister(id);
-      registry.register(buildDeclarativeDefinition(pkg.manifest));
+      registry.register(
+        buildExternalPluginDefinition(pkg.manifest, {
+          registry,
+          packageDir: targetDir,
+          now,
+          notify,
+        }),
+      );
     } catch (error) {
       await fsp.rm(targetDir, { recursive: true, force: true });
       store.save(state);

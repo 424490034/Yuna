@@ -175,7 +175,7 @@ export const PluginPackageActions: React.FC<PluginPackageActionsProps> = ({
             <>
               <Notice>
                 {t(
-                  'External plugins are declarative: the package only contains plugin.json rules and never runs third-party JavaScript.',
+                  'External plugins can contain declarative rules or QuickJS sandbox scripts. Scripts run without Node.js, file system, network or child process access unless a declared capability is granted.',
                 )}
               </Notice>
               <PathRow>

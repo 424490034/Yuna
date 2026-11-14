@@ -20,6 +20,7 @@ const TwoCols = styled.div<{ $columns?: number; $summary?: boolean }>`
   );
   gap: 10px;
   min-width: 0;
+  flex-shrink: 0;
   margin-top: ${(props) => (props.$summary ? '4px' : '8px')};
 `;
 
@@ -36,6 +37,7 @@ const MetricBlock = styled.div`
 const BigValue = styled.span`
   font-size: ${DownloaderTheme.fontSize.title};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -105,7 +107,8 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
   return (
     <DashboardTile label={t("Active tasks")} compact={compact}>
       <TileMetric
-        $compact={compact || summary}
+        $compact={compact}
+        $summary={summary}
         title={t("Active tasks {0}", { "0": total })}
       >
         {total}

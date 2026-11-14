@@ -46,7 +46,7 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
     ))}
     <Notice>
       {t(
-        'Built-in plugins use trusted host code. External plugins are declarative packages: they contribute URL rewrite and filename template rules only and never execute third-party JavaScript, file system, network or child process APIs.',
+        'Built-in plugins use trusted host code. External plugins can be declarative rule packages or QuickJS sandbox scripts. Scripts cannot access Node.js, the file system, the network or child processes unless a declared host capability is granted.',
       )}
     </Notice>
   </Section>

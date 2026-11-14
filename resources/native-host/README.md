@@ -31,4 +31,9 @@ Firefox 需要在清单中登记扩展 ID（默认 `download-bridge@yuna.local`�
 
 ## 平台
 
-当前仅实现并注册 Windows 用户级原生消息主机；其他平台会返回不支持状态，扩展自动回退到本机回环桥。
+- Windows：写入当前用户注册表（HKCU），优先使用 `yuna-native-host.exe`；缺失时回退 `yuna-native-host.cmd` 并提示 Chromium 兼容性风险。
+- macOS：清单写入 `~/Library/Application Support/<浏览器>/.../NativeMessagingHosts`，启动器为 `yuna-native-host.sh`（权限 0755）。
+- Linux：Chrome/Edge 写入 `$XDG_CONFIG_HOME`（默认 `~/.config`），Firefox 写入 `~/.mozilla/native-messaging-hosts`，启动器为 `yuna-native-host.sh`（权限 0755）。
+- 其他平台会返回不支持状态，扩展自动回退到本机回环桥。
+
+`install.ps1` / `uninstall.ps1` 仅用于 Windows 注册表；macOS/Linux 由应用安装流程直接写入清单目录。

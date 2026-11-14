@@ -10,6 +10,7 @@ import type {
 /** 允许的钩子集合 */
 const ALLOWED_HOOKS: ReadonlySet<DownloadPluginHookName> = new Set([
   'beforeCreate',
+  'beforeFinalize',
   'afterComplete',
   'onError',
 ]);
@@ -22,6 +23,7 @@ const ALLOWED_CAPABILITIES: ReadonlySet<DownloadPluginCapabilityName> = new Set(
   'storage',
   'metadata',
   'notify',
+  'http',
 ]);
 
 /** 插件标识格式 */

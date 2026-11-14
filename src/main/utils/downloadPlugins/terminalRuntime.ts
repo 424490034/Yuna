@@ -70,6 +70,48 @@ export const createDownloadPluginTerminalRuntime = ({
   };
 
   /**
+   * 执行完成前钩子
+   * @param task 任务快照
+   * @param context 终止态上下文
+   * @returns 应用完成前效果后的上下文
+   */
+  const runBeforeFinalize = async (
+    task: DownloadPluginTaskSnapshot,
+    context: TerminalHookContext,
+  ): Promise<TerminalHookContext> => {
+    let next = context;
+    for (const definition of registry.getEnabled('beforeFinalize')) {
+      const handler = definition.beforeFinalize;
+      if (!handler) {
+        continue;
+      }
+      try {
+        const api = buildApi(definition.manifest, task.gid, false);
+        const effects = await runWithTimeout(
+          () => handler(next, api),
+          timeoutMs,
+        );
+        const filePath = effects?.filePath;
+        if (
+          typeof filePath === 'string' &&
+          filePath.trim() &&
+          filePath.length <= 32 * 1024 &&
+          !filePath.includes('\0')
+        ) {
+          next = { ...next, filePath };
+        }
+      } catch (error) {
+        registry.appendLog(
+          definition.manifest.id,
+          'error',
+          `beforeFinalize 钩子失败：${toErrorMessage(error)}`,
+        );
+      }
+    }
+    return next;
+  };
+
+  /**
    * 分发终止态任务
    * @param task 任务快照
    * @param hook 钩子名称
@@ -83,7 +125,7 @@ export const createDownloadPluginTerminalRuntime = ({
     }
     inFlight.add(task.gid);
     try {
-      const context: TerminalHookContext = {
+      let context: TerminalHookContext = {
         task,
         filePath: task.filePath || task.dir,
         error:
@@ -94,6 +136,9 @@ export const createDownloadPluginTerminalRuntime = ({
               }
             : undefined,
       };
+      if (hook === 'afterComplete') {
+        context = await runBeforeFinalize(task, context);
+      }
       for (const definition of registry.getEnabled(hook)) {
         try {
           await runTerminalPlugin(definition, hook, context);

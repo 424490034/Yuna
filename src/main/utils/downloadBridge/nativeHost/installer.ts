@@ -10,7 +10,9 @@ import {
   NATIVE_HOST_BROWSERS,
   NATIVE_HOST_CONFIG_FILENAME,
   NATIVE_HOST_CORE_FILENAME,
-  NATIVE_HOST_LAUNCHER_FILENAME,
+  NATIVE_HOST_LAUNCHER_CONFIG_FILENAME,
+  NATIVE_HOST_LAUNCHER_FILENAMES,
+  NATIVE_HOST_WINDOWS_CMD_WARNING,
 } from './constants';
 import {
   buildAllowedOrigins,
@@ -19,12 +21,17 @@ import {
 } from './manifest';
 import {
   buildNativeHostLauncher,
+  buildNativeHostLauncherConfig,
+  buildNativeHostShellLauncher,
+  isNativeHostPlatformSupported,
   NATIVE_HOST_BRIDGE_PORTS,
+  resolveBundledNativeHostLauncherCandidates,
   resolveInstalledNativeHostScriptPath,
+  resolveNativeHostExeLauncherPath,
   resolveNativeHostInstallDirectory,
-  resolveNativeHostLauncherPath,
   resolveNativeHostManifestPath,
   resolveNativeHostNodeRuntime,
+  resolveNativeHostPlatform,
   resolveNativeHostResourceDirectory,
   resolveNativeHostScriptPath,
   resolveNativeHostTemplatePath,
@@ -39,6 +46,7 @@ import type {
   NativeHostConfig,
   NativeHostExtensionIds,
   NativeHostInstallResult,
+  NativeHostLauncherKind,
   NativeHostUninstallResult,
 } from './types';
 
@@ -84,6 +92,111 @@ const writeTextFile = async (filePath: string, content: string): Promise<void> =
 };
 
 /**
+ * 读取路径存在检查
+ * @param options 路径参数
+ * @returns 存在检查函数
+ */
+const resolveExists = (
+  options: NativeHostPathOptions,
+): ((target: string) => boolean) => options.exists ?? fileExists;
+
+/**
+ * 解析安装时的启动器类型
+ * Windows 优先使用可执行包装器，缺失时才回退到命令脚本
+ * @param options 路径参数
+ * @returns 启动器类型
+ */
+const resolveInstallLauncherKind = (
+  options: NativeHostPathOptions,
+): NativeHostLauncherKind => {
+  if (resolveNativeHostPlatform(options) !== 'win32') {
+    return 'sh';
+  }
+  const exists = resolveExists(options);
+  if (exists(resolveNativeHostExeLauncherPath(options))) {
+    return 'exe';
+  }
+  return resolveBundledNativeHostLauncherCandidates(options).some(exists)
+    ? 'exe'
+    : 'cmd';
+};
+
+/**
+ * 准备 Windows 可执行启动器
+ * @param options 路径参数
+ * @param runtime Node 运行环境
+ * @param installDirectory 安装目录
+ * @returns 启动器路径
+ */
+const prepareWindowsExeLauncher = async (
+  options: NativeHostPathOptions,
+  runtime: ReturnType<typeof resolveNativeHostNodeRuntime>,
+  installDirectory: string,
+): Promise<string> => {
+  const installedPath = resolveNativeHostExeLauncherPath(options);
+  const exists = resolveExists(options);
+  if (!exists(installedPath)) {
+    const candidate = resolveBundledNativeHostLauncherCandidates(options).find(
+      exists,
+    );
+    if (!candidate) {
+      throw new Error('缺少 Windows 可执行启动器');
+    }
+    await fsp.mkdir(installDirectory, { recursive: true });
+    await fsp.copyFile(candidate, installedPath);
+  }
+  await writeTextFile(
+    path.join(installDirectory, NATIVE_HOST_LAUNCHER_CONFIG_FILENAME),
+    buildNativeHostLauncherConfig(runtime),
+  );
+  return installedPath;
+};
+
+/**
+ * 写入原生主机启动器
+ * @param params 写入参数
+ * @returns 启动器路径
+ */
+const writeLauncher = async ({
+  kind,
+  runtime,
+  scriptPath,
+  installDirectory,
+  options,
+}: {
+  /** 启动器类型 */
+  kind: NativeHostLauncherKind;
+  /** Node 运行环境 */
+  runtime: ReturnType<typeof resolveNativeHostNodeRuntime>;
+  /** 主机脚本路径 */
+  scriptPath: string;
+  /** 安装目录 */
+  installDirectory: string;
+  /** 路径参数 */
+  options: NativeHostPathOptions;
+}): Promise<string> => {
+  if (kind === 'exe') {
+    return prepareWindowsExeLauncher(options, runtime, installDirectory);
+  }
+  const launcherPath = path.join(
+    installDirectory,
+    NATIVE_HOST_LAUNCHER_FILENAMES[kind],
+  );
+  const content =
+    kind === 'sh'
+      ? buildNativeHostShellLauncher(runtime, scriptPath)
+      : buildNativeHostLauncher(runtime, scriptPath);
+  await writeTextFile(launcherPath, content);
+  if (kind === 'sh') {
+    const chmod =
+      options.permissions?.chmod ??
+      ((target: string, mode: number) => fsp.chmod(target, mode));
+    await chmod(launcherPath, 0o755);
+  }
+  return launcherPath;
+};
+
+/**
  * 安装原生消息主机
  * @param input 安装参数
  * @param options 路径参数
@@ -93,7 +206,8 @@ export const installNativeHost = async (
   input: NativeHostInstallInput,
   options: NativeHostPathOptions = {},
 ): Promise<NativeHostInstallResult> => {
-  if (process.platform !== 'win32') {
+  const platform = resolveNativeHostPlatform(options);
+  if (!isNativeHostPlatformSupported(platform)) {
     return { ok: false, installed: [], reason: 'unsupported-platform' };
   }
   const ids = normalizeNativeHostIds(input.extensionIds);
@@ -117,14 +231,20 @@ export const installNativeHost = async (
     path.join(installDirectory, NATIVE_HOST_CORE_FILENAME),
   );
   const runtime = resolveNativeHostNodeRuntime(options);
-  await writeTextFile(
-    path.join(installDirectory, NATIVE_HOST_LAUNCHER_FILENAME),
-    buildNativeHostLauncher(runtime, installedScript),
-  );
+  const launcherKind = resolveInstallLauncherKind(options);
+  const launcherPath = await writeLauncher({
+    kind: launcherKind,
+    runtime,
+    scriptPath: installedScript,
+    installDirectory,
+    options,
+  });
   await writeTextFile(
     path.join(installDirectory, NATIVE_HOST_CONFIG_FILENAME),
     `${JSON.stringify(buildConfig(ids), null, 2)}\n`,
   );
+  const writeRegistry =
+    options.registry?.write ?? writeNativeHostRegistryPath;
   const installed: NativeHostBrowser[] = [];
   for (const browser of selected) {
     if (ids[browser].length === 0) {
@@ -134,21 +254,31 @@ export const installNativeHost = async (
     const manifest = buildNativeHostManifest(
       {
         browser,
-        launcherPath: resolveNativeHostLauncherPath(options),
+        launcherPath,
         extensionIds: ids[browser],
       },
       templatePath,
     );
     const manifestPath = resolveNativeHostManifestPath(browser, options);
     await writeTextFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    if (await writeNativeHostRegistryPath(browser, manifestPath)) {
-      installed.push(browser);
+    if (platform === 'win32') {
+      if (await writeRegistry(browser, manifestPath)) {
+        installed.push(browser);
+      }
+      continue;
     }
+    installed.push(browser);
   }
+  const warnings =
+    platform === 'win32' && launcherKind === 'cmd'
+      ? [NATIVE_HOST_WINDOWS_CMD_WARNING]
+      : [];
   return {
     ok: installed.length > 0,
     installed,
+    launcherKind,
     reason: installed.length > 0 ? undefined : 'registry-write-failed',
+    warnings,
   };
 };
 
@@ -162,10 +292,14 @@ export const uninstallNativeHost = async (
   browsers: NativeHostBrowser[],
   options: NativeHostPathOptions = {},
 ): Promise<NativeHostUninstallResult> => {
+  const platform = resolveNativeHostPlatform(options);
+  const deleteRegistry =
+    options.registry?.delete ?? deleteNativeHostRegistryPath;
   const removed: NativeHostBrowser[] = [];
   for (const browser of browsers) {
-    const deleted = await deleteNativeHostRegistryPath(browser);
     const manifestPath = resolveNativeHostManifestPath(browser, options);
+    const deleted =
+      platform === 'win32' ? await deleteRegistry(browser) : true;
     if (fileExists(manifestPath)) {
       await fsp.rm(manifestPath, { force: true });
     }
@@ -173,5 +307,16 @@ export const uninstallNativeHost = async (
       removed.push(browser);
     }
   }
-  return { ok: true, removed };
+  const hasRemainingManifest = NATIVE_HOST_BROWSERS.some((browser) =>
+    fileExists(resolveNativeHostManifestPath(browser, options)),
+  );
+  let cleaned = false;
+  if (!hasRemainingManifest) {
+    const installDirectory = resolveNativeHostInstallDirectory(options);
+    if (fileExists(installDirectory)) {
+      await fsp.rm(installDirectory, { recursive: true, force: true });
+      cleaned = true;
+    }
+  }
+  return { ok: true, removed, cleaned };
 };

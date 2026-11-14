@@ -1,0 +1,106 @@
+/** 沙箱预置脚本：构建受控全局 yuna，并暴露钩子执行入口 */
+export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
+(function () {
+  'use strict';
+  var rawCall = globalThis.__yunaHostCall;
+  try { delete globalThis.__yunaHostCall; } catch (error) { /* 忽略不可删除场景 */ }
+  // 移除动态代码入口：EVAL intrinsic 与脚本求值共用开关，只能在此处禁用
+  try {
+    globalThis.eval = undefined;
+    globalThis.Function = undefined;
+    var denied = { value: undefined, writable: false, configurable: false };
+    Object.defineProperty(Object.getPrototypeOf(function () {}), 'constructor', denied);
+    Object.defineProperty(Object.getPrototypeOf(async function () {}), 'constructor', denied);
+    Object.defineProperty(Object.getPrototypeOf(function* () {}), 'constructor', denied);
+  } catch (error) { /* 尽力禁用动态代码入口 */ }
+  var hooks = Object.create(null);
+  var commands = Object.create(null);
+  function call(operation, payload) {
+    var text = rawCall(operation, JSON.stringify(payload === undefined ? {} : payload));
+    if (!text) { return undefined; }
+    return JSON.parse(text);
+  }
+  var config = call('config', {}) || {};
+  var log = Object.freeze({
+    info: function (message) { call('log', { level: 'info', message: String(message) }); },
+    warn: function (message) { call('log', { level: 'warn', message: String(message) }); },
+    error: function (message) { call('log', { level: 'error', message: String(message) }); }
+  });
+  var i18n = Object.freeze({
+    t: function (key, params) { return call('i18n', { key: String(key), params: params || {} }); }
+  });
+  var storage = Object.freeze({
+    get: function (key) { return call('storage.get', { key: String(key) }); },
+    set: function (key, value) { call('storage.set', { key: String(key), value: String(value) }); },
+    delete: function (key) { call('storage.delete', { key: String(key) }); },
+    getAll: function () { return call('storage.getAll', {}); }
+  });
+  var metadata = Object.freeze({
+    get: function (key) { return call('metadata.get', { key: String(key) }); },
+    has: function (key) { return call('metadata.has', { key: String(key) }); },
+    getAll: function () { return call('metadata.getAll', {}); },
+    set: function (key, value) { call('metadata.set', { key: String(key), value: String(value) }); },
+    delete: function (key) { call('metadata.delete', { key: String(key) }); }
+  });
+  function notify(event) {
+    call('notify', { event: event || {} });
+  }
+  var http = Object.freeze({
+    request: function (options) { return call('http', options || {}); }
+  });
+  function registerHook(name, handler) {
+    if (typeof handler !== 'function') {
+      throw new Error('插件钩子必须是函数：' + String(name));
+    }
+    hooks[String(name)] = handler;
+  }
+  function registerCommand(id, handler) {
+    if (typeof handler !== 'function') {
+      throw new Error('插件命令必须是函数：' + String(id));
+    }
+    commands[String(id)] = handler;
+  }
+  var yuna = {
+    version: '1',
+    config: Object.freeze(config),
+    log: log,
+    i18n: i18n,
+    storage: storage,
+    metadata: metadata,
+    http: http,
+    notify: notify,
+    hooks: hooks,
+    commands: Object.freeze({ register: registerCommand }),
+    registerHook: registerHook,
+    on: registerHook
+  };
+  Object.defineProperty(yuna, 'app', {
+    enumerable: true,
+    get: function () { return call('app', {}); }
+  });
+  Object.freeze(yuna);
+  globalThis.yuna = yuna;
+  globalThis.__yunaRun = function (hookName, contextJson) {
+    var handler = hooks[hookName];
+    if (typeof handler !== 'function') { return null; }
+    var result = handler(JSON.parse(contextJson));
+    if (result && typeof result.then === 'function') {
+      return result.then(function (value) {
+        return JSON.stringify(value === undefined ? null : value);
+      });
+    }
+    return JSON.stringify(result === undefined ? null : result);
+  };
+  globalThis.__yunaRunCommand = function (commandId, payloadJson) {
+    var handler = commands[commandId];
+    if (typeof handler !== 'function') { return null; }
+    var result = handler(JSON.parse(payloadJson));
+    if (result && typeof result.then === 'function') {
+      return result.then(function (value) {
+        return JSON.stringify(value === undefined ? null : value);
+      });
+    }
+    return JSON.stringify(result === undefined ? null : result);
+  };
+})();
+`;

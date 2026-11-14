@@ -9,7 +9,7 @@ import type { DownloadPluginDescriptor } from '../../../../downloadPlugins/types
 
 /** 安装外部插件请求 */
 export interface InstallDownloadPluginRequest {
-  /** 插件来源目录或 zip 路径 */
+  /** 插件来源目录、zip 或 moext 路径 */
   sourcePath: string;
 }
 

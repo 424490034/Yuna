@@ -137,6 +137,9 @@ export const NativeHostCard: React.FC<NativeHostCardProps> = (
           {t('Uninstall host')}
         </DownloaderButton>
       </Actions>
+      {status?.warnings.length ? (
+        <Hint $error>{status.warnings.join(' ')}</Hint>
+      ) : null}
       {message ? <Hint $error={message.error}>{message.text}</Hint> : null}
     </Card>
   );

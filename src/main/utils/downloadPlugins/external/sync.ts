@@ -1,6 +1,7 @@
 import { aria2Logger } from '../../logger';
 import type { DownloadPluginRegistry } from '../registryTypes';
-import { buildDeclarativeDefinition } from './declarative';
+import type { DownloadPluginNotifyEvent } from '../types';
+import { buildExternalPluginDefinition } from './definition';
 import type { DownloadPluginSyncResult } from './externalTypes';
 import { readInstalledManifest } from './packageReader';
 import { assertRecordDir } from './paths';
@@ -11,6 +12,7 @@ export const syncInstalledPlugins = async ({
   registry,
   store,
   packageRoot,
+  notify,
 }: {
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
@@ -18,6 +20,8 @@ export const syncInstalledPlugins = async ({
   store: ExternalPluginRecordStore;
   /** 插件包根目录 */
   packageRoot: string;
+  /** 通知投递 */
+  notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
 }): Promise<DownloadPluginSyncResult> => {
   const state = store.load();
   const loaded: string[] = [];
@@ -34,7 +38,13 @@ export const syncInstalledPlugins = async ({
       if (manifest.id !== id) {
         throw new Error(`安装记录与插件清单标识不一致：${id}`);
       }
-      registry.register(buildDeclarativeDefinition(manifest));
+      registry.register(
+        buildExternalPluginDefinition(manifest, {
+          registry,
+          packageDir: record.packageDir,
+          notify,
+        }),
+      );
       if (record.lastError !== undefined) {
         record.lastError = undefined;
         changed = true;

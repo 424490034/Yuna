@@ -1,6 +1,7 @@
 import { aria2Logger } from '../logger';
 import { BUILTIN_DOWNLOAD_PLUGINS } from './builtin';
 import { createExternalPluginManager } from './external';
+import { emitDownloadPluginNotification } from './notifyHub';
 import { createDownloadPluginRegistry } from './registry';
 import type { DownloadPluginRegistry } from './registry';
 import { createDownloadPluginStore } from './store';
@@ -34,7 +35,10 @@ const ensureExternalPluginsLoaded = (
   currentRegistry: DownloadPluginRegistry,
 ): Promise<void> => {
   if (!externalLoad) {
-    externalLoad = createExternalPluginManager({ registry: currentRegistry })
+    externalLoad = createExternalPluginManager({
+      registry: currentRegistry,
+      notify: emitDownloadPluginNotification,
+    })
       .sync()
       .then((result) => {
         result.failed.forEach((item) => {

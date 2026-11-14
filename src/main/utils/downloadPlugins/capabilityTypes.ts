@@ -85,6 +85,40 @@ export interface DownloadPluginNotifyApi {
   notify(event: DownloadPluginNotifyEvent): void;
 }
 
+/** 受控 HTTP 请求 */
+export interface DownloadPluginHttpRequest {
+  /** 请求地址 */
+  url: string;
+  /** 请求方法 */
+  method?: 'GET' | 'HEAD' | 'POST';
+  /** 请求头 */
+  headers?: Record<string, string>;
+  /** 请求体 */
+  body?: string;
+  /** 请求超时（毫秒） */
+  timeoutMs?: number;
+}
+
+/** 受控 HTTP 响应 */
+export interface DownloadPluginHttpResponse {
+  /** 响应状态码 */
+  status: number;
+  /** 响应头 */
+  headers: Record<string, string>;
+  /** 响应文本 */
+  body: string;
+  /** 响应是否被截断 */
+  truncated: boolean;
+}
+
+/** 插件受控 HTTP 接口 */
+export interface DownloadPluginHttpApi {
+  /** 发起请求 */
+  request(
+    request: DownloadPluginHttpRequest,
+  ): Promise<DownloadPluginHttpResponse>;
+}
+
 /** 插件能力集合 */
 export interface DownloadPluginCapabilities {
   /** 日志能力 */
@@ -99,6 +133,8 @@ export interface DownloadPluginCapabilities {
   metadata?: DownloadPluginMetadataApi;
   /** 通知能力 */
   notify?: DownloadPluginNotifyApi;
+  /** 受控 HTTP 能力 */
+  http?: DownloadPluginHttpApi;
 }
 
 /** 插件运行时接口 */

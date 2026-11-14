@@ -61,7 +61,12 @@ const normalizeRecord = (
   ) {
     return null;
   }
-  const sourceType = value.sourceType === 'zip' ? 'zip' : 'directory';
+  const sourceType =
+    value.sourceType === 'zip'
+      ? 'zip'
+      : value.sourceType === 'moext'
+        ? 'moext'
+        : 'directory';
   return {
     id: value.id,
     version: value.version,

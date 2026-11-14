@@ -121,16 +121,38 @@ export type TerminalPluginHook = (
   api: DownloadPluginApi,
 ) => void | Promise<void>;
 
+/** 完成前钩子效果 */
+export interface BeforeFinalizePluginEffects {
+  /** 变更后的任务文件路径 */
+  filePath?: string;
+}
+
+/** 完成前钩子函数 */
+export type BeforeFinalizePluginHook = (
+  context: TerminalHookContext,
+  api: DownloadPluginApi,
+) => BeforeFinalizePluginEffects | void | Promise<BeforeFinalizePluginEffects | void>;
+
+/** 插件命令处理器 */
+export type DownloadPluginCommandHandler = (
+  payload: unknown,
+  api: DownloadPluginApi,
+) => unknown | Promise<unknown>;
+
 /** 下载插件定义 */
 export interface DownloadPluginDefinition {
   /** 插件清单 */
   manifest: DownloadPluginManifest;
   /** 创建任务前钩子 */
   beforeCreate?: BeforeCreatePluginHook;
+  /** 任务完成前钩子 */
+  beforeFinalize?: BeforeFinalizePluginHook;
   /** 任务完成钩子 */
   afterComplete?: TerminalPluginHook;
   /** 任务失败钩子 */
   onError?: TerminalPluginHook;
+  /** 命令处理器 */
+  commands?: Record<string, DownloadPluginCommandHandler>;
 }
 
 /** 插件描述信息 */

@@ -6,7 +6,11 @@ import type {
 } from '../types';
 
 /** 外部插件安装来源 */
-export type DownloadPluginSourceType = 'builtin' | 'directory' | 'zip';
+export type DownloadPluginSourceType =
+  | 'builtin'
+  | 'directory'
+  | 'zip'
+  | 'moext';
 
 /** 外部插件安装记录 */
 export interface DownloadPluginInstallRecord {
@@ -15,7 +19,7 @@ export interface DownloadPluginInstallRecord {
   /** 插件版本 */
   version: string;
   /** 来源类型 */
-  sourceType: 'directory' | 'zip';
+  sourceType: 'directory' | 'zip' | 'moext';
   /** 原始来源路径 */
   sourcePath: string;
   /** 安装目录 */
@@ -43,7 +47,7 @@ export interface DownloadPluginPackage {
   /** 插件清单 */
   manifest: DownloadPluginManifest;
   /** 来源类型 */
-  sourceType: 'directory' | 'zip';
+  sourceType: 'directory' | 'zip' | 'moext';
   /** 原始来源路径 */
   sourcePath: string;
   /** 暂存目录 */

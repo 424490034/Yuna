@@ -77,6 +77,10 @@
     "package:mac": "node scripts/package-timer.mjs --mac",
     "package:linux": "node scripts/package-timer.mjs --linux",
     "package:test": "node scripts/package-timer.mjs --test",
+    "package:flatpak:host": "node scripts/package-flatpak-native-host.mjs",
+    "server:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p src/server/tsconfig.json",
+    "server:build": "pnpm exec tsc -p src/server/tsconfig.build.json",
+    "server:start": "node dist-server/index.js",
     "rebuild": "pnpm exec electron-rebuild -f -o better-sqlite3 && node scripts/copy-native-binding.cjs",
     "rebuild-pty": "echo 'skip node-pty rebuild (using prebuilt binaries)'",
     "gyp-configure": "cd src && node-gyp configure",
@@ -358,6 +362,7 @@
     "pyodide": "0.27.5",
     "qrcode": "^1.5.4",
     "querystring": "^0.2.1",
+    "quickjs-wasi": "3.0.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "semver": "^7.7.4",
@@ -679,6 +684,7 @@
       "**/node_modules/sharp/**/*",
       "**/node_modules/@img/**/*",
       "**/node_modules/lru-cache/**",
+      "**/node_modules/quickjs-wasi/**/*",
       "dist-electron/ext-host-node/**"
     ],
     "files": [

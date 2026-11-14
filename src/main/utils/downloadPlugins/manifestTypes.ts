@@ -1,6 +1,7 @@
 /** 下载插件钩子名称 */
 export type DownloadPluginHookName =
   | 'beforeCreate'
+  | 'beforeFinalize'
   | 'afterComplete'
   | 'onError';
 
@@ -11,7 +12,8 @@ export type DownloadPluginCapabilityName =
   | 'i18n'
   | 'storage'
   | 'metadata'
-  | 'notify';
+  | 'notify'
+  | 'http';
 
 /** 下载插件配置字段类型 */
 export type DownloadPluginConfigFieldType =
@@ -100,6 +102,16 @@ export interface DownloadPluginConfigField {
   placeholder?: string;
 }
 
+/** 下载插件命令 */
+export interface DownloadPluginCommand {
+  /** 命令标识 */
+  id: string;
+  /** 命令标题 */
+  title: string;
+  /** 命令说明 */
+  description?: string;
+}
+
 /** 下载插件清单 */
 export interface DownloadPluginManifest {
   /** 插件唯一标识 */
@@ -126,4 +138,8 @@ export interface DownloadPluginManifest {
   apiVersion?: number;
   /** 声明式规则 */
   rules?: DownloadPluginDeclarativeRule[];
+  /** 脚本入口相对路径 */
+  main?: string;
+  /** 插件命令 */
+  commands?: DownloadPluginCommand[];
 }

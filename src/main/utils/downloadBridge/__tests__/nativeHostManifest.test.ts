@@ -1,16 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertNativeHostSafePath,
   buildAllowedOrigins,
   buildNativeHostLauncher,
+  buildNativeHostLauncherConfig,
+  buildNativeHostShellLauncher,
   buildRegistryAddArgs,
   buildRegistryDeleteArgs,
   buildRegistryQueryArgs,
+  hasExecutableBits,
+  isNativeHostAbsolutePath,
+  isNativeHostPlatformSupported,
   normalizeExtensionIds,
   normalizeNativeHostIds,
   readManifestExtensionIds,
   renderNativeHostManifest,
+  resolveBundledNativeHostLauncherCandidates,
+  resolveNativeHostExeLauncherPath,
   resolveNativeHostInstallDirectory,
+  resolveNativeHostLauncherKind,
+  resolveNativeHostLauncherPath,
   resolveNativeHostManifestPath,
   resolveNativeHostNodeRuntime,
   resolveNativeHostResourceDirectory,
@@ -165,5 +175,182 @@ describe('原生消息主机路径与注册表', () => {
       'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.yuna.download_host',
     );
     expect(buildRegistryDeleteArgs('firefox')).toContain('/f');
+  });
+
+  it('按平台生成清单目录', () => {
+    const darwin = {
+      platform: 'darwin' as const,
+      homeDir: '/Users/me',
+    };
+    expect(resolveNativeHostManifestPath('chrome', darwin)).toBe(
+      '/Users/me/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.yuna.download_host.chrome.json',
+    );
+    expect(resolveNativeHostManifestPath('firefox', darwin)).toBe(
+      '/Users/me/Library/Application Support/Mozilla/NativeMessagingHosts/com.yuna.download_host.firefox.json',
+    );
+
+    const linux = {
+      platform: 'linux' as const,
+      homeDir: '/home/me',
+      env: { XDG_CONFIG_HOME: '/home/me/.config-custom' },
+    };
+    expect(resolveNativeHostManifestPath('chrome', linux)).toBe(
+      '/home/me/.config-custom/google-chrome/NativeMessagingHosts/com.yuna.download_host.chrome.json',
+    );
+    expect(
+      resolveNativeHostManifestPath('firefox', {
+        platform: 'linux',
+        homeDir: '/home/me',
+        env: {},
+      }),
+    ).toBe(
+      '/home/me/.mozilla/native-messaging-hosts/com.yuna.download_host.firefox.json',
+    );
+  });
+
+  it('支持三平台并生成 POSIX 启动器', () => {
+    expect(isNativeHostPlatformSupported('win32')).toBe(true);
+    expect(isNativeHostPlatformSupported('darwin')).toBe(true);
+    expect(isNativeHostPlatformSupported('linux')).toBe(true);
+    expect(isNativeHostPlatformSupported('freebsd')).toBe(false);
+
+    const shell = buildNativeHostShellLauncher(
+      { nodePath: '/usr/bin/node', useElectronRunAsNode: true },
+      '/opt/yuna/host.mjs',
+    );
+    expect(shell).toContain('#!/bin/sh');
+    expect(shell).toContain('ELECTRON_RUN_AS_NODE=1');
+    expect(shell).toContain('exec "/usr/bin/node" "/opt/yuna/host.mjs" "$@"');
+    expect(hasExecutableBits(0o755)).toBe(true);
+    expect(hasExecutableBits(0o644)).toBe(false);
+  });
+});
+
+describe('原生消息主机路径参数注入', () => {
+  it('按注入的 userDataDir 解析安装目录与 POSIX 启动器', () => {
+    const userDataDir = 'C:\\Users\\me\\AppData\\Roaming\\Yuna';
+    expect(resolveNativeHostInstallDirectory({ userDataDir })).toBe(
+      path.join(userDataDir, 'download-bridge', 'native-host'),
+    );
+    expect(resolveNativeHostLauncherKind({ platform: 'linux', userDataDir })).toBe(
+      'sh',
+    );
+    expect(resolveNativeHostLauncherPath({ platform: 'linux', userDataDir })).toBe(
+      path.join(
+        userDataDir,
+        'download-bridge',
+        'native-host',
+        'yuna-native-host.sh',
+      ),
+    );
+  });
+
+  it('Windows 优先选择可执行启动器，缺失时回退命令脚本', () => {
+    const userDataDir = 'C:\\Users\\me\\AppData\\Roaming\\Yuna';
+    expect(
+      resolveNativeHostLauncherKind({
+        platform: 'win32',
+        userDataDir,
+        exists: () => true,
+      }),
+    ).toBe('exe');
+    expect(
+      resolveNativeHostLauncherKind({
+        platform: 'win32',
+        userDataDir,
+        exists: (target) => target.endsWith('.exe'),
+      }),
+    ).toBe('exe');
+    expect(
+      resolveNativeHostLauncherKind({
+        platform: 'win32',
+        userDataDir,
+        exists: () => false,
+      }),
+    ).toBe('cmd');
+    expect(resolveNativeHostExeLauncherPath({ userDataDir })).toBe(
+      path.join(
+        userDataDir,
+        'download-bridge',
+        'native-host',
+        'yuna-native-host.exe',
+      ),
+    );
+  });
+
+  it('按目标平台解析 Node 运行时与内置启动器候选', () => {
+    expect(
+      resolveNativeHostNodeRuntime({
+        platform: 'linux',
+        resourcesPath: '/opt/yuna/resources',
+        exists: (target) => target.endsWith('node'),
+      }),
+    ).toEqual({
+      nodePath: path.join('/opt/yuna/resources', 'bin', 'node'),
+      useElectronRunAsNode: false,
+    });
+    expect(
+      resolveNativeHostNodeRuntime({
+        platform: 'darwin',
+        arch: 'arm64',
+        repoRoot: '/repo',
+        resourcesPath: '/missing-root',
+        exists: (target) =>
+          target.includes('darwin-arm64') && target.endsWith('node'),
+      }),
+    ).toEqual({
+      nodePath: path.join(
+        '/repo',
+        'resources',
+        'bin',
+        'darwin-arm64',
+        'node',
+      ),
+      useElectronRunAsNode: false,
+    });
+    expect(
+      resolveBundledNativeHostLauncherCandidates({
+        platform: 'win32',
+        arch: 'x64',
+        isPackaged: true,
+        resourcesPath: 'C:\\app\\resources',
+      }),
+    ).toEqual([
+      path.join(
+        'C:\\app\\resources',
+        'native-host',
+        'bin',
+        'win32-x64',
+        'yuna-native-host.exe',
+      ),
+      path.join('C:\\app\\resources', 'native-host', 'yuna-native-host.exe'),
+    ]);
+    expect(
+      resolveBundledNativeHostLauncherCandidates({
+        platform: 'linux',
+        homeDir: '/home/me',
+      }),
+    ).toEqual([]);
+  });
+
+  it('生成 Windows 可执行启动器配置', () => {
+    expect(
+      buildNativeHostLauncherConfig({
+        nodePath: 'C:\\app\\yuna.exe',
+        useElectronRunAsNode: true,
+      }),
+    ).toBe('node=C:\\app\\yuna.exe\nrunAsNode=1\n');
+  });
+
+  it('按目标平台校验绝对路径并拒绝父目录跳转', () => {
+    expect(isNativeHostAbsolutePath('/home/me', 'linux')).toBe(true);
+    expect(isNativeHostAbsolutePath('home/me', 'linux')).toBe(false);
+    expect(isNativeHostAbsolutePath('C:\\Users\\me', 'win32')).toBe(true);
+    expect(() =>
+      assertNativeHostSafePath('/home/../root', '用户主目录', 'linux'),
+    ).toThrow('不允许包含父目录跳转');
+    expect(() =>
+      assertNativeHostSafePath('relative', '用户主目录', 'darwin'),
+    ).toThrow('必须是绝对路径');
   });
 });

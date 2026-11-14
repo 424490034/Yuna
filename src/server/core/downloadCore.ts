@@ -1,0 +1,222 @@
+import { HttpError } from './errors';
+import { Aria2RpcClient, Aria2RpcError } from './aria2RpcClient';
+import { ensureDirectory } from './directoryPolicy';
+import { sanitizeOptions } from './optionPolicy';
+import { mapAria2Task } from './taskMapper';
+import { normalizeUris } from './uriPolicy';
+import type {
+  AddTaskInput,
+  DirectoryPolicy,
+  DownloadCore,
+  EngineInfo,
+  TaskDto,
+  TaskQuery,
+} from './types';
+
+/** 下载核心配置 */
+export interface Aria2DownloadCoreOptions {
+  /** aria2 RPC 客户端 */
+  rpc: Aria2RpcClient;
+  /** 目录策略 */
+  policy: DirectoryPolicy;
+  /** 允许的协议 */
+  allowedSchemes: string[];
+  /** 单次最多任务数 */
+  maxTasksPerAdd: number;
+}
+
+/**
+ * 判断错误是否为任务不存在
+ * @param error 原始异常
+ * @returns 是否不存在
+ */
+const isTaskNotFound = (error: unknown): boolean => {
+  if (!(error instanceof Aria2RpcError)) {
+    return false;
+  }
+  return /not found|not exist|不存在/i.test(error.message);
+};
+
+/**
+ * 将 RPC 异常转换为对外错误
+ * @param error 原始异常
+ * @param fallbackCode 兜底错误码
+ * @param fallbackMessage 兜底消息
+ * @returns 业务错误
+ */
+const toCoreError = (
+  error: unknown,
+  fallbackCode: string,
+  fallbackMessage: string,
+): HttpError => {
+  if (error instanceof HttpError) {
+    return error;
+  }
+  const message = error instanceof Error ? error.message : fallbackMessage;
+  return new HttpError(502, fallbackCode, message || fallbackMessage);
+};
+
+/**
+ * 校验输出文件名
+ * @param raw 原始文件名
+ * @returns 安全文件名
+ */
+const normalizeOut = (raw: string | undefined): string => {
+  const value = (raw || '').trim();
+  if (!value) {
+    return '';
+  }
+  if (value.length > 255 || /[\\/]/.test(value) || value.includes('..')) {
+    throw new HttpError(400, 'INVALID_OUT', `输出文件名非法：${value}`);
+  }
+  return value;
+};
+
+/** 基于 aria2 JSON-RPC 的下载核心实现 */
+export class Aria2DownloadCore implements DownloadCore {
+  /** RPC 客户端 */
+  private readonly rpc: Aria2RpcClient;
+  /** 目录策略 */
+  private readonly policy: DirectoryPolicy;
+  /** 允许的协议 */
+  private readonly allowedSchemes: string[];
+  /** 单次最多任务数 */
+  private readonly maxTasksPerAdd: number;
+
+  constructor(options: Aria2DownloadCoreOptions) {
+    this.rpc = options.rpc;
+    this.policy = options.policy;
+    this.allowedSchemes = options.allowedSchemes;
+    this.maxTasksPerAdd = options.maxTasksPerAdd;
+  }
+
+  /**
+   * 查询任务列表
+   * @param query 查询参数
+   * @returns 任务 DTO 列表
+   */
+  async listTasks(query: TaskQuery): Promise<TaskDto[]> {
+    try {
+      if (query.status === 'active') {
+        const active = await this.rpc.tellActive();
+        return active.map(mapAria2Task);
+      }
+      if (query.status === 'waiting') {
+        const waiting = await this.rpc.tellWaiting(query.offset, query.limit);
+        return waiting.map(mapAria2Task);
+      }
+      if (query.status === 'stopped') {
+        const stopped = await this.rpc.tellStopped(query.offset, query.limit);
+        return stopped.map(mapAria2Task);
+      }
+
+      const [active, waiting, stopped] = await Promise.all([
+        this.rpc.tellActive(),
+        this.rpc.tellWaiting(query.offset, query.limit),
+        this.rpc.tellStopped(query.offset, query.limit),
+      ]);
+      const tasks = [...active, ...waiting, ...stopped];
+      const deduped = new Map<string, TaskDto>();
+      for (const task of tasks) {
+        const dto = mapAria2Task(task);
+        if (dto.gid && !deduped.has(dto.gid)) {
+          deduped.set(dto.gid, dto);
+        }
+      }
+      return Array.from(deduped.values());
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
+    }
+  }
+
+  /**
+   * 添加任务
+   * @param input 添加参数
+   * @returns GID 列表
+   */
+  async addTasks(input: AddTaskInput): Promise<string[]> {
+    const uris = normalizeUris(input.uris, {
+      allowedSchemes: this.allowedSchemes,
+      maxTasks: this.maxTasksPerAdd,
+    });
+    const out = normalizeOut(input.out);
+    if (out && uris.length > 1) {
+      throw new HttpError(
+        400,
+        'OUT_REQUIRES_SINGLE_URI',
+        '指定输出文件名时只能添加一个任务',
+      );
+    }
+
+    const options = sanitizeOptions(input.options);
+    const dir = await ensureDirectory(this.policy, input.dir);
+    const engineOptions: Record<string, string> = { ...options, dir };
+    if (out) {
+      engineOptions.out = out;
+    }
+
+    const gids: string[] = [];
+    for (let index = 0; index < uris.length; index += 1) {
+      try {
+        const gid = await this.rpc.addUri([uris[index]], engineOptions);
+        if (!gid) {
+          throw new Aria2RpcError('aria2 未返回 GID');
+        }
+        gids.push(gid);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '添加任务失败';
+        throw new HttpError(
+          502,
+          'ARIA2_ADD_FAILED',
+          `第 ${index + 1} 个任务添加失败：${message}`,
+        );
+      }
+    }
+    return gids;
+  }
+
+  /**
+   * 取消任务
+   * @param gid 任务 ID
+   */
+  async cancelTask(gid: string): Promise<void> {
+    try {
+      await this.rpc.forceRemove(gid);
+      return;
+    } catch (error) {
+      if (!isTaskNotFound(error)) {
+        throw toCoreError(error, 'ARIA2_CANCEL_FAILED', '取消任务失败');
+      }
+    }
+
+    try {
+      await this.rpc.removeDownloadResult(gid);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_CANCEL_FAILED', '删除任务记录失败');
+    }
+  }
+
+  /**
+   * 查询引擎信息
+   * @returns 引擎信息
+   */
+  async engineInfo(): Promise<EngineInfo> {
+    try {
+      const version = await this.rpc.getVersion();
+      return {
+        reachable: true,
+        version: version.version || 'unknown',
+        error: '',
+      };
+    } catch (error) {
+      return {
+        reachable: false,
+        version: '',
+        error: error instanceof Error ? error.message : 'aria2 不可达',
+      };
+    }
+  }
+}

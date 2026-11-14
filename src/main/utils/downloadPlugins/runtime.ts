@@ -1,5 +1,6 @@
 import { createPluginCapabilities } from './capabilities';
 import type { DownloadPluginCapabilityHost } from './capabilities';
+import { createDownloadPluginCommandRuntime } from './commandRuntime';
 import { mergeBeforeCreateEffects } from './effectPolicy';
 import { runWithTimeout, toErrorMessage } from './hookRunner';
 import type { DownloadPluginRegistry } from './registryTypes';
@@ -39,6 +40,12 @@ export interface DownloadPluginRuntime {
   ): Promise<BeforeCreatePluginResult>;
   /** 处理任务快照 */
   handleTasks(tasks: DownloadPluginTaskSnapshot[]): void;
+  /** 执行插件命令 */
+  executeCommand(
+    pluginId: string,
+    commandId: string,
+    payload: unknown,
+  ): Promise<unknown>;
   /** 写入持久化状态 */
   flush(): void;
   /** 释放资源 */
@@ -180,13 +187,17 @@ export const createDownloadPluginRuntime = ({
       metadataStore.delete(metadataKey(definition.manifest.id, scopeId));
     }
   };
-
   const terminal = createDownloadPluginTerminalRuntime({
     registry,
     timeoutMs,
     buildApi,
   });
-
+  const commands = createDownloadPluginCommandRuntime({
+    registry,
+    timeoutMs,
+    buildApi,
+    now,
+  });
   return {
     async applyBeforeCreate(
       request: BeforeCreatePluginRequest,
@@ -219,6 +230,13 @@ export const createDownloadPluginRuntime = ({
 
     handleTasks(tasks: DownloadPluginTaskSnapshot[]): void {
       terminal.handleTasks(tasks);
+    },
+    executeCommand(
+      pluginId: string,
+      commandId: string,
+      payload: unknown,
+    ): Promise<unknown> {
+      return commands.executeCommand(pluginId, commandId, payload);
     },
 
     flush(): void {

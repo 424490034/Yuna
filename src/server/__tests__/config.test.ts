@@ -1,0 +1,103 @@
+/**
+ * @jest-environment node
+ */
+import os from 'node:os';
+import path from 'node:path';
+import {
+  isLoopbackHost,
+  loadServerConfig,
+  toPublicConfig,
+} from '../config';
+
+/** 测试用工作目录 */
+const cwd = path.join(os.tmpdir(), 'yuna-headless-config');
+
+describe('server config', () => {
+  it('默认为本机回环绑定且允许免密', () => {
+    const config = loadServerConfig({ env: {}, cwd });
+    expect(config.host).toBe('127.0.0.1');
+    expect(config.port).toBe(17800);
+    expect(config.bindLoopback).toBe(true);
+    expect(config.authToken).toBe('');
+    expect(config.downloadDir).toBe(path.resolve(cwd, 'downloads'));
+    expect(config.allowedDirs).toEqual([config.downloadDir]);
+    expect(config.aria2RpcUrl).toBe('http://127.0.0.1:6800/jsonrpc');
+  });
+
+  it('非本机绑定缺少令牌时拒绝启动', () => {
+    expect(() =>
+      loadServerConfig({
+        env: { YUNA_SERVER_HOST: '0.0.0.0' },
+        cwd,
+      }),
+    ).toThrow('YUNA_AUTH_TOKEN');
+  });
+
+  it('非本机绑定提供令牌后可用', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_SERVER_HOST: '0.0.0.0',
+        YUNA_AUTH_TOKEN: 'a-very-strong-token',
+        YUNA_ALLOWED_DIRS: 'downloads, media ',
+        YUNA_ALLOW_URL_SCHEMES: 'HTTP, magnet',
+      },
+      cwd,
+    });
+    expect(config.bindLoopback).toBe(false);
+    expect(config.allowedDirs).toEqual([
+      path.resolve(cwd, 'downloads'),
+      path.resolve(cwd, 'media'),
+    ]);
+    expect(config.allowedSchemes).toEqual(['http', 'magnet']);
+  });
+
+  it('拒绝非法端口与 RPC 协议', () => {
+    expect(() =>
+      loadServerConfig({ env: { YUNA_SERVER_PORT: '0' }, cwd }),
+    ).toThrow('YUNA_SERVER_PORT');
+    expect(() =>
+      loadServerConfig({
+        env: { YUNA_ARIA2_RPC_URL: 'file:///tmp/aria2' },
+        cwd,
+      }),
+    ).toThrow('YUNA_ARIA2_RPC_URL');
+  });
+
+  it('公开配置不包含令牌与 RPC 密钥', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_AUTH_TOKEN: 'secret-token',
+        YUNA_ARIA2_SECRET: 'rpc-secret',
+      },
+      cwd,
+    });
+    const publicConfig = toPublicConfig(config);
+    const serialized = JSON.stringify(publicConfig);
+    expect(serialized).not.toContain('secret-token');
+    expect(serialized).not.toContain('rpc-secret');
+    expect(
+      (publicConfig as { aria2: { secretConfigured: boolean } }).aria2
+        .secretConfigured,
+    ).toBe(true);
+  });
+
+  it('公开配置脱敏 RPC 地址中的用户信息', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_ARIA2_RPC_URL: 'http://user:pass@127.0.0.1:6800/jsonrpc',
+      },
+      cwd,
+    });
+    const serialized = JSON.stringify(toPublicConfig(config));
+    expect(serialized).not.toContain('user:pass');
+  });
+
+  it('正确识别回环地址', () => {
+    expect(isLoopbackHost('127.0.0.1')).toBe(true);
+    expect(isLoopbackHost('127.8.8.8')).toBe(true);
+    expect(isLoopbackHost('localhost')).toBe(true);
+    expect(isLoopbackHost('::1')).toBe(true);
+    expect(isLoopbackHost('0.0.0.0')).toBe(false);
+    expect(isLoopbackHost('192.168.1.10')).toBe(false);
+  });
+});
