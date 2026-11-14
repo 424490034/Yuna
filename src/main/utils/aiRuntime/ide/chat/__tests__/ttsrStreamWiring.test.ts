@@ -55,6 +55,20 @@ describe('流中规则 · 接线', () => {
     expect(block).toContain('...stepTtsrNotices');
   });
 
+  it('五条流链路统一投喂规则状态机并在轮末冲刷', () => {
+    const pushCount = chatServiceSource.match(/pushTtsrText\(evt\.content\)/g)?.length ?? 0;
+    expect(pushCount).toBeGreaterThanOrEqual(5);
+    const flushCount = chatServiceSource.match(/flushTtsrText\(\)/g)?.length ?? 0;
+    expect(flushCount).toBeGreaterThanOrEqual(5);
+  });
+
+  it('中断纠偏直接消费规则引擎返回的指令', () => {
+    expect(chatServiceSource).toContain('decision.interruptCorrection');
+    expect(chatServiceSource).not.toContain(
+      'pendingTtsrCorrection = buildTtsrCorrectionInstruction',
+    );
+  });
+
   it('命中观测事件与遥测日志可追踪误触发', () => {
     expect(chatServiceSource).toContain("type: 'ttsr_rule_triggered'");
     expect(chatServiceSource).toContain("`[ide-ttsr] ${event.kind}");

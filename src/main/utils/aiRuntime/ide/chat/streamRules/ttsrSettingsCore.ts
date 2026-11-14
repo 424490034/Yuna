@@ -36,7 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 判断是否合法来源 */
 function isSource(value: unknown): value is TtsrStreamSource {
-  return value === 'text' || value === 'thinking' || value === 'tool';
+  return value === 'text';
 }
 
 /** 判断是否合法动作 */

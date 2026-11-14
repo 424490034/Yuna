@@ -79,6 +79,19 @@ describe('流规则设置 · 快照解析', () => {
     expect(result.warning).toContain('规则');
   });
 
+  it('非正文作用域字段被丢弃（不保留无效来源）', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: {
+        streamRules: {
+          enabled: true,
+          rules: [{ name: 'legacy', pattern: 'DANGER', scope: 'thinking' }],
+        },
+      },
+      env: {},
+    });
+    expect(result.config.rules?.[0].scope).toBeUndefined();
+  });
+
   it('缓冲参数越界时归一', () => {
     const result = resolveTtsrStreamRuleConfig({
       snapshot: {

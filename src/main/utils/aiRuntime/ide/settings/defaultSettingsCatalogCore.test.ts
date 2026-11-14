@@ -87,6 +87,24 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.modelDelegationTiers')?.default).toEqual({});
   });
 
+  it('流中规则设置默认关闭并注册归一化与校验', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.streamRules');
+    expect(setting?.type).toBe('record');
+    expect(setting?.default).toEqual({ enabled: false, rules: [] });
+    expect(setting?.definition.normalize?.({ enabled: true, holdbackChars: -5, rules: [] })).toMatchObject({
+      enabled: true,
+    });
+    expect(() => setting?.definition.validate?.({ enabled: 'yes' })).toThrow();
+    expect(() => setting?.definition.validate?.({ rules: 'x' })).toThrow();
+    expect(() =>
+      setting?.definition.validate?.({ rules: [{ name: '', pattern: 'X' }] }),
+    ).toThrow();
+    expect(setting?.definition.normalize?.({ rules: [{ name: '', pattern: 'X' }] })).toMatchObject({
+      rules: [],
+    });
+  });
+
   it('每模型提示配置写入前校验形状与档位取值', () => {
     registerCoreSettings();
     const templates = lookupSetting('agent.modelPromptTemplates');

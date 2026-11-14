@@ -5,8 +5,8 @@
  * 中断续跑或文本替换；全局默认关闭，开启后可再用白名单收窄。
  */
 
-/** 规则匹配的流来源 */
-export type TtsrStreamSource = 'text' | 'thinking' | 'tool';
+/** 规则匹配的流来源（当前仅正文增量有生产投喂点） */
+export type TtsrStreamSource = 'text';
 
 /** 纠偏动作：warn=注入纠正提示，interrupt=中断当前流并续跑，replace=替换命中文本 */
 export type TtsrStreamAction = 'warn' | 'interrupt' | 'replace';

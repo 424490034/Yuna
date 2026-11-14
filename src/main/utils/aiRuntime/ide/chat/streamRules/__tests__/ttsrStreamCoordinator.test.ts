@@ -51,6 +51,45 @@ describe('流规则 · 重复触发抑制', () => {
   });
 });
 
+describe('流规则 · 长模式滞留窗口', () => {
+  it('超过默认滞留长度的 pattern 仍可替换生效', () => {
+    const longPattern = 'a'.repeat(100);
+    const coordinator = makeCoordinator({
+      rules: [
+        { name: 'long', pattern: longPattern, action: 'replace', replacement: 'SAFE' },
+      ],
+    });
+    const result = feed(coordinator, [
+      { delta: `${'x'.repeat(30)}${longPattern.slice(0, 90)}` },
+      { delta: `${longPattern.slice(90)}${'y'.repeat(5)}`, final: true },
+    ]);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].applied).toBe(true);
+    expect(result.text).toBe(`${'x'.repeat(30)}SAFE${'y'.repeat(5)}`);
+  });
+});
+
+describe('流规则 · 单块多次替换', () => {
+  it('同一块内重复命中按 always 全部替换', () => {
+    const coordinator = makeCoordinator({
+      rules: [{ name: 'dash', pattern: 'X', action: 'replace', replacement: '_', repeat: 'always' }],
+    });
+    const result = feed(coordinator, [{ delta: 'XXXXX', final: true }]);
+    expect(result.matches).toHaveLength(5);
+    expect(result.text).toBe('_____');
+    expect(coordinator.getStats().replacements).toBe(5);
+  });
+
+  it('替换文本不会被同一规则再次命中', () => {
+    const coordinator = makeCoordinator({
+      rules: [{ name: 'loop', pattern: 'X', action: 'replace', replacement: 'XX', repeat: 'always' }],
+    });
+    const result = feed(coordinator, [{ delta: 'X', final: true }]);
+    expect(result.matches).toHaveLength(1);
+    expect(result.text).toBe('XX');
+  });
+});
+
 describe('流规则 · 并发流隔离', () => {
   it('不同流的缓冲与抑制状态互不影响', () => {
     const coordinator = makeCoordinator();

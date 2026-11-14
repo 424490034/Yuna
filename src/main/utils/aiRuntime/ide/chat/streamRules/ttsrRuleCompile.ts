@@ -14,7 +14,7 @@ import type {
 } from './ttsrRuleTypes';
 
 /** 合法来源集合 */
-const VALID_SOURCES: ReadonlySet<string> = new Set(['text', 'thinking', 'tool']);
+const VALID_SOURCES: ReadonlySet<string> = new Set(['text']);
 
 /** 合法动作集合 */
 const VALID_ACTIONS: ReadonlySet<string> = new Set(['warn', 'interrupt', 'replace']);

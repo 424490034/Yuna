@@ -1365,7 +1365,6 @@ import {
 } from './chatContinuationCore';
 // info 流中规则引擎：增量匹配后注入纠正提示 / 中断续跑 / 文本替换（缺省关闭）
 import {
-  buildTtsrCorrectionInstruction,
   createTtsrStreamCoordinator,
   TTSR_STREAM_MAX_CORRECTIONS,
   type TtsrStreamCoordinator,
@@ -20411,6 +20410,8 @@ export async function runIdeChatTurn(
         streamKey: 'assistant',
         source: 'text',
         delta: content,
+        correctionAttempt: ttsrCorrectionRound + 1,
+        correctionMaxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
         ...(final ? { final: true } : {}),
       });
       // info 适配层已把原始增量写入累加器：这里改成规则处理后的文本，保持落库与下发一致
@@ -20424,13 +20425,10 @@ export async function runIdeChatTurn(
       if (!decision.interrupt) {
         return { text: decision.text, interrupt: false };
       }
-      if (ttsrCorrectionRound < TTSR_STREAM_MAX_CORRECTIONS) {
+      if (ttsrCorrectionRound < TTSR_STREAM_MAX_CORRECTIONS && decision.interruptCorrection) {
         ttsrCorrectionRound += 1;
-        pendingTtsrCorrection = buildTtsrCorrectionInstruction({
-          notices: decision.notices.filter((notice) => notice.action === 'interrupt'),
-          attempt: ttsrCorrectionRound,
-          maxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
-        });
+        // info 直接消费规则引擎返回的续跑指令，避免宿主重复拼装
+        pendingTtsrCorrection = decision.interruptCorrection;
       } else {
         aiLogger.warn(
           `[ide-ttsr] 中断纠偏超帽: threadId=${threadId}, attempts=${ttsrCorrectionRound}`,
@@ -22143,13 +22141,20 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'text-delta') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
-          turnBuilder.appendText(evt.content);
+          // info 流中规则：恢复轮正文增量同样过规则状态机
+          const ttsrText = pushTtsrText(evt.content);
+          if (ttsrText.text) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'delta',
+              threadId,
+              text: ttsrText.text,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+            turnBuilder.appendText(ttsrText.text);
+          }
+          if (ttsrText.interrupt) {
+            break;
+          }
           continue;
         }
         if (evt.type === 'think') {
@@ -22260,6 +22265,8 @@ export async function runIdeChatTurn(
           return;
         }
       }
+      // info 流中规则：恢复轮结束冲刷滞留尾部
+      flushTtsrText();
     }
 
     // info transient 断流文本续写 + 畸形工具调用纠正续跑：历史 + 本步产出(assistant) + 对应指令(user) 重建流续跑；
@@ -22621,13 +22628,20 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'text-delta') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
-          turnBuilder.appendText(evt.content);
+          // info 流中规则：截断续写轮正文增量同样过规则状态机
+          const ttsrText = pushTtsrText(evt.content);
+          if (ttsrText.text) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'delta',
+              threadId,
+              text: ttsrText.text,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+            turnBuilder.appendText(ttsrText.text);
+          }
+          if (ttsrText.interrupt) {
+            break;
+          }
           continue;
         }
         if (evt.type === 'think') {
@@ -22669,6 +22683,8 @@ export async function runIdeChatTurn(
           return;
         }
       }
+      // info 流中规则：截断续写轮结束冲刷滞留尾部
+      flushTtsrText();
       // info 记录本轮续写产出，供下一轮 max_tokens 续写判据与无产出恢复预算使用
       lastRoundHadVisibleText = textAcc.text.length > textLengthBeforeRound;
       lastRoundHadToolCalls = roundHadToolCalls;
@@ -22779,13 +22795,20 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'text-delta') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
-          turnBuilder.appendText(evt.content);
+          // info 流中规则：停止边界折入轮正文增量同样过规则状态机
+          const ttsrText = pushTtsrText(evt.content);
+          if (ttsrText.text) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'delta',
+              threadId,
+              text: ttsrText.text,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+            turnBuilder.appendText(ttsrText.text);
+          }
+          if (ttsrText.interrupt) {
+            break;
+          }
           continue;
         }
         if (evt.type === 'think') {
@@ -22828,6 +22851,8 @@ export async function runIdeChatTurn(
           return;
         }
       }
+      // info 流中规则：停止边界折入轮结束冲刷滞留尾部
+      flushTtsrText();
     }
 
     // info 流结束：stall 观测数据落日志（chunk 间隔 >30s 的次数与累计时长，流假死排障用）

@@ -63,7 +63,8 @@ describe('流规则 · 替换纠偏', () => {
         rules: [
           {
             name: 'late-replace',
-            pattern: 'DANGER',
+            // info 通配跨度超过模式长度估算，完成时起点已落在下发区域
+            pattern: 'A.*B',
             action: 'replace',
             replacement: 'SAFE',
           },
@@ -72,8 +73,8 @@ describe('流规则 · 替换纠偏', () => {
       (event) => events.push(event),
     );
     const result = feed(coordinator, [
-      { delta: 'xxDAN' },
-      { delta: 'GERyy', final: true },
+      { delta: `A${'x'.repeat(100)}` },
+      { delta: 'B', final: true },
     ]);
     expect(result.matches).toHaveLength(1);
     expect(result.matches[0].applied).toBe(false);
@@ -105,16 +106,12 @@ describe('流规则 · 白名单与作用域', () => {
     expect(result.matches).toEqual([]);
   });
 
-  it('作用域限定在思考流时文本流不触发', () => {
+  it('仅正文来源参与匹配', () => {
     const coordinator = makeCoordinator({
-      rules: [{ name: 'thinking-only', pattern: 'DANGER', scope: 'thinking' }],
+      rules: [{ name: 'text-only', pattern: 'DANGER' }],
     });
-    const textResult = feed(coordinator, [{ key: 'text', delta: 'DANGER' }]);
-    const thinkingResult = feed(coordinator, [
-      { key: 'think', source: 'thinking', delta: 'DANGER', final: true },
-    ]);
-    expect(textResult.matches).toEqual([]);
-    expect(thinkingResult.matches).toHaveLength(1);
+    const result = feed(coordinator, [{ key: 'text', delta: 'DANGER', final: true }]);
+    expect(result.matches).toHaveLength(1);
   });
 });
 
@@ -162,5 +159,27 @@ describe('流规则 · 中断与纠正提示', () => {
     });
     expect(instruction).toContain('请停止并改用安全表述');
     expect(instruction).toContain(`1/${TTSR_STREAM_MAX_CORRECTIONS}`);
+  });
+
+  it('中断指令按投喂时尝试次数生成（宿主直接消费）', () => {
+    const coordinator = makeCoordinator({
+      rules: [
+        {
+          name: 'stop',
+          pattern: 'STOP',
+          action: 'interrupt',
+          correction: '请立即停止',
+        },
+      ],
+    });
+    const decision = coordinator.push({
+      streamKey: 's',
+      source: 'text',
+      delta: 'STOP',
+      correctionAttempt: 2,
+      correctionMaxAttempts: 3,
+    });
+    expect(decision.interrupt).toBe(true);
+    expect(decision.interruptCorrection).toContain('2/3');
   });
 });
