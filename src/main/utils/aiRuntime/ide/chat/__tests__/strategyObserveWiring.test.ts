@@ -35,8 +35,8 @@ describe('策略钩子总线接线（imports）', () => {
   });
 
   it('观测发射不落入流式内环（主流 text-delta 增量分支零 emitObserve）', () => {
-    // info 主循环 text-delta 为无块 case（子代理循环为 `case 'text-delta': {` 带块），据此精确定位
-    const deltaStart = indexOfOrThrow("case 'text-delta':\n");
+    // info 主循环 text-delta 带流规则处理注释，子代理循环无该注释，据此精确定位
+    const deltaStart = indexOfOrThrow("case 'text-delta': {\n          // info 流中规则");
     const thinkStart = chatServiceSource.indexOf("case 'think':", deltaStart);
     expect(thinkStart).toBeGreaterThan(deltaStart);
     const deltaBlock = chatServiceSource.slice(deltaStart, thinkStart);
