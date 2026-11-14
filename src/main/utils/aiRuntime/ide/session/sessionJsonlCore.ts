@@ -27,6 +27,8 @@ export interface SessionHeaderMeta {
   title: string;
   // info 创建时间
   createdAt: number;
+  // info 续写来源线程 id（本文件续写该会话时为非空；普通会话缺省）
+  continuationOf?: string;
 }
 
 // info 解析后的 header（含定宽原文与去尾空白标题）
@@ -75,6 +77,8 @@ export function encodeHeaderLine(meta: SessionHeaderMeta): string {
     workspaceKey: meta.workspaceKey,
     createdAt: meta.createdAt,
     title: padTitle(meta.title),
+    // info 续写关联仅在显式续写时写入，普通会话 header 保持既有字节形状
+    ...(meta.continuationOf ? { continuationOf: meta.continuationOf } : {}),
   };
   return `${JSON.stringify(payload)}\n`;
 }
@@ -87,10 +91,15 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
     workspaceKey?: unknown;
     createdAt?: unknown;
     title?: unknown;
+    continuationOf?: unknown;
   };
   const rawTitle = typeof parsed.title === 'string' ? parsed.title : '';
   const version =
     typeof parsed.v === 'number' && Number.isInteger(parsed.v) && parsed.v >= 0 ? parsed.v : 0;
+  const continuationOf =
+    typeof parsed.continuationOf === 'string' && parsed.continuationOf.length > 0
+      ? parsed.continuationOf
+      : undefined;
   return {
     version,
     threadId: typeof parsed.threadId === 'string' ? parsed.threadId : '',
@@ -98,6 +107,7 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
     createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
     title: rawTitle.replace(/\s+$/, ''),
     rawTitle,
+    ...(continuationOf ? { continuationOf } : {}),
   };
 }
 

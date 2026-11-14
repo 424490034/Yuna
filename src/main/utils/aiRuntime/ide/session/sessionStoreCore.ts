@@ -31,6 +31,7 @@ import {
   type SessionFileSnapshot,
 } from './sessionJsonlCore';
 import { loadValidatedSessionEntries } from './sessionMigrationCore';
+import { resolveContinuationForThread } from './sessionContinuationStore';
 import { aiLogger } from '../../../logger';
 
 // info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
@@ -95,8 +96,11 @@ export function sanitizeSegment(value: string): string {
   return cleaned || '_';
 }
 
-// info 会话文件路径（<root>/<workspaceKey>/<threadId>.jsonl）
-export function sessionFilePath(input: {
+// info 续写副本路由表（源会话文件 → 最新续写副本；进程内解析一次后读写同源）
+const continuationFileByBase = new Map<string, string>();
+
+// info 会话基础文件路径（<root>/<workspaceKey>/<threadId>.jsonl，不含续写路由）
+export function baseSessionFilePath(input: {
   // info 会话存储根
   root: string;
   // info 工作区键
@@ -105,6 +109,32 @@ export function sessionFilePath(input: {
   threadId: string;
 }): string {
   return path.join(input.root, sanitizeSegment(input.workspaceKey), `${sanitizeSegment(input.threadId)}.jsonl`);
+}
+
+// info 会话文件路径（基础路径命中续写路由时返回最新副本，保证读写落到同一文件）
+export function sessionFilePath(input: {
+  // info 会话存储根
+  root: string;
+  // info 工作区键
+  workspaceKey: string;
+  // info 线程 id
+  threadId: string;
+}): string {
+  const base = baseSessionFilePath(input);
+  return continuationFileByBase.get(base) ?? base;
+}
+
+// info 登记续写副本路由（装载解析后调用；同一基础路径只登记一次）
+export function registerSessionContinuation(baseFile: string, continuationFile: string): void {
+  if (path.resolve(baseFile) === path.resolve(continuationFile)) {
+    return;
+  }
+  continuationFileByBase.set(baseFile, continuationFile);
+}
+
+// info 查询续写副本路由（诊断与测试用）
+export function readSessionContinuationTarget(baseFile: string): string | undefined {
+  return continuationFileByBase.get(baseFile);
 }
 
 // info 单一映射：存储消息 → 存储消息 entry（迁移补链与镜像追加共用，字段映射只维护这一处）
@@ -362,7 +392,31 @@ export async function loadSession(input: {
   // info 时间基准注入（测试用）
   now?: () => number;
 }): Promise<SessionLoadResult> {
-  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  const baseFile = baseSessionFilePath({
+    root: input.root,
+    workspaceKey: input.meta.workspaceKey,
+    threadId: input.threadId,
+  });
+  // info 续写链解析：源线程被移动到新文件后，装载与后续写入都跟随最新副本
+  let file = sessionFilePath({
+    root: input.root,
+    workspaceKey: input.meta.workspaceKey,
+    threadId: input.threadId,
+  });
+  if (path.resolve(file) === path.resolve(baseFile)) {
+    const continuation = await resolveContinuationForThread({
+      directory: path.dirname(baseFile),
+      baseFile,
+      threadId: input.threadId,
+    });
+    if (continuation) {
+      registerSessionContinuation(baseFile, continuation.file);
+      file = continuation.file;
+      aiLogger.info(
+        `[ide-agent] 会话续写链跟随: thread=${input.threadId}, copies=${continuation.chain.length}`,
+      );
+    }
+  }
   try {
     const read = await readEntries(file);
     // info 装载管线：先版本迁移再载荷校验（旧版会话随后回写当前版本 header）
@@ -481,6 +535,10 @@ export async function appendCompactionEntry(input: {
   signature?: string;
   // info 压缩时工具集修订号（可缺省）
   toolsRevision?: string;
+  // info 压缩产物归属 provider（可缺省；跨 provider 回放判定维度）
+  provider?: string;
+  // info 压缩产物适配器协议（可缺省；provider 绑定载荷判定维度）
+  apiProtocol?: string;
   // info provider 报告用量（可缺省）
   usage?: { inputTokens?: number; outputTokens?: number };
   // info 显式父 entry id（缺省取当前末条）
@@ -512,6 +570,8 @@ export async function appendCompactionEntry(input: {
       ...(input.line ? { line: input.line } : {}),
       ...(input.signature ? { signature: input.signature } : {}),
       ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+      ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.apiProtocol ? { apiProtocol: input.apiProtocol } : {}),
       ...(input.usage ? { usage: input.usage } : {}),
     };
     fallback = { id: entry.id, parentId, ok: false };
