@@ -2,18 +2,11 @@
 import { createLocalBackend } from './localBackend';
 import { createMnemopiBackend } from './mnemopiBackend';
 import { createOffBackend } from './offBackend';
-import type { MemoryBackend, MemoryBackendId } from './memoryBackendTypes';
+import { readMemoryBackendId, readMnemopiScoping } from './memoryGlobalScopeCore';
+import type { MemoryBackend } from './memoryBackendTypes';
 
-// info 读取设置中的后端 id（兼容 flat key 与 memory 嵌套；未知回落 off）
-export function readMemoryBackendId(settings: Record<string, unknown> | undefined): MemoryBackendId {
-  const flat = settings?.['memory.backend'];
-  const nested = (settings?.memory as { backend?: unknown } | undefined)?.backend;
-  const raw = typeof flat === 'string' ? flat : typeof nested === 'string' ? nested : '';
-  if (raw === 'local' || raw === 'mnemopi' || raw === 'off') {
-    return raw;
-  }
-  return 'off';
-}
+// info 后端 id 解析同时从本模块导出（既有调用方契约不变）
+export { readMemoryBackendId };
 
 // info 解析记忆后端（互斥；每次仅返回一个实现）
 export function resolveMemoryBackend(settings: Record<string, unknown> | undefined): MemoryBackend {
@@ -21,7 +14,8 @@ export function resolveMemoryBackend(settings: Record<string, unknown> | undefin
     case 'local':
       return createLocalBackend();
     case 'mnemopi':
-      return createMnemopiBackend();
+      // info bank 作用域随设置解析（global / per-project / per-project-tagged）
+      return createMnemopiBackend({ bankScoping: readMnemopiScoping(settings) });
     default:
       return createOffBackend();
   }
