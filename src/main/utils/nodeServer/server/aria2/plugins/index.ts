@@ -3,6 +3,7 @@ import getDownloadPluginDiagnostics from './diagnostics';
 import getDownloadPluginLogs from './logs';
 import installDownloadPlugin from './install';
 import listDownloadPlugins from './list';
+import listDownloadPluginMarketplace from './marketplace';
 import { DOWNLOAD_PLUGIN_ROUTES } from './routes';
 import toggleDownloadPlugin from './toggle';
 import uninstallDownloadPlugin from './uninstall';
@@ -23,6 +24,7 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.uninstall]: uninstallDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.diagnostics]: getDownloadPluginDiagnostics,
   [DOWNLOAD_PLUGIN_ROUTES.command]: executeDownloadPluginCommand,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplace]: listDownloadPluginMarketplace,
 };
 
 export {
@@ -47,6 +49,11 @@ export type {
   InstallDownloadPluginResponse,
 } from './install';
 export type { ListDownloadPluginsResponse } from './list';
+export type {
+  ListDownloadPluginMarketplaceResponse,
+  DownloadPluginMarketplaceItem,
+  DownloadPluginMarketplaceWarning,
+} from './marketplace';
 export type {
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,

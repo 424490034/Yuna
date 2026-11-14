@@ -460,6 +460,7 @@ export enum NodeIPCServerUrl {
   Aria2DownloadPluginUninstall = '/aria2/plugins/uninstall',
   Aria2DownloadPluginDiagnostics = '/aria2/plugins/diagnostics',
   Aria2DownloadPluginCommand = '/aria2/plugins/command',
+  Aria2DownloadPluginMarketplace = '/aria2/plugins/marketplace',
   Aria2MediaDownloads = '/aria2/media/downloads',
   Aria2MediaDownloadCancel = '/aria2/media/cancel',
   Aria2GetGlobalStats = '/aria2/stats/global',

@@ -16,6 +16,9 @@ import type {
   ListDownloadPluginsResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/list';
 import type {
+  ListDownloadPluginMarketplaceResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/marketplace';
+import type {
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/logs';
@@ -40,6 +43,7 @@ export type {
   InstallDownloadPluginRequest,
   InstallDownloadPluginResponse,
   ListDownloadPluginsResponse,
+  ListDownloadPluginMarketplaceResponse,
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,
   ToggleDownloadPluginRequest,
@@ -54,6 +58,14 @@ export type {
 export const useDownloadPluginsList = () =>
   useRequest<ListDownloadPluginsResponse, null>({
     url: DOWNLOAD_PLUGIN_ROUTES.list,
+    method: 'post',
+    data: null,
+  });
+
+/** 查询官方插件市场 */
+export const useDownloadPluginMarketplace = () =>
+  useRequest<ListDownloadPluginMarketplaceResponse, null>({
+    url: DOWNLOAD_PLUGIN_ROUTES.marketplace,
     method: 'post',
     data: null,
   });

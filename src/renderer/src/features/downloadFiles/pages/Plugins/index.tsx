@@ -5,6 +5,7 @@ import { DownloaderEmpty, Spinner } from '../../components/ui/Feedback';
 import { useMessage } from '../../../../hooks/useMessage';
 import {
   useDownloadPluginDiagnostics,
+  useDownloadPluginMarketplace,
   useDownloadPluginsList,
   useInstallDownloadPlugin,
   useToggleDownloadPlugin,
@@ -16,8 +17,10 @@ import type {
   DownloadPluginConfig,
   DownloadPluginDescriptor,
 } from '../../../../../../main/utils/downloadPlugins/types';
+import type { DownloadPluginMarketplaceItem } from '../../../../../../main/utils/downloadPlugins/marketplaceTypes';
 import { PluginDetail } from './components/PluginDetail';
 import { PluginList } from './components/PluginList';
+import { PluginMarketplace } from './components/PluginMarketplace';
 import { PluginPackageActions } from './components/PluginPackageActions';
 import { PageLayout, PageToolbar } from './styles';
 
@@ -27,6 +30,7 @@ import { PageLayout, PageToolbar } from './styles';
  */
 export const PluginsPage: React.FC = () => {
   const [listResult, refetch] = useDownloadPluginsList();
+  const [marketResult, refetchMarket] = useDownloadPluginMarketplace();
   const [diagnosticsResult, refetchDiagnostics] =
     useDownloadPluginDiagnostics();
   const [, togglePlugin] = useToggleDownloadPlugin();
@@ -38,9 +42,21 @@ export const PluginsPage: React.FC = () => {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
+  const [marketBusyId, setMarketBusyId] = useState<string | null>(null);
   const plugins = useMemo(
     () => listResult.data?.plugins ?? [],
     [listResult.data],
+  );
+  const marketplaceItems = useMemo(
+    () => marketResult.data?.items ?? [],
+    [marketResult.data],
+  );
+  const marketplaceWarnings = useMemo(
+    () =>
+      (marketResult.data?.warnings ?? []).map(
+        (warning) => `${warning.packagePath}: ${warning.message}`,
+      ),
+    [marketResult.data],
   );
   const active = useMemo(
     () =>
@@ -132,7 +148,7 @@ export const PluginsPage: React.FC = () => {
       setPackageBusy(true);
       try {
         await installPlugin({ data: { sourcePath } });
-        await Promise.all([refetch(), refetchDiagnostics()]);
+        await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin installed'));
       } catch (error) {
         message.error(
@@ -143,7 +159,7 @@ export const PluginsPage: React.FC = () => {
         setPackageBusy(false);
       }
     },
-    [installPlugin, message, refetch, refetchDiagnostics],
+    [installPlugin, message, refetch, refetchDiagnostics, refetchMarket],
   );
 
   /** 更新外部插件 */
@@ -156,7 +172,7 @@ export const PluginsPage: React.FC = () => {
       setPackageBusy(true);
       try {
         await updatePlugin({ data: { id, sourcePath } });
-        await Promise.all([refetch(), refetchDiagnostics()]);
+        await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin updated'));
       } catch (error) {
         message.error(
@@ -167,7 +183,7 @@ export const PluginsPage: React.FC = () => {
         setPackageBusy(false);
       }
     },
-    [message, refetch, refetchDiagnostics, updatePlugin],
+    [message, refetch, refetchDiagnostics, refetchMarket, updatePlugin],
   );
 
   /** 卸载外部插件 */
@@ -176,7 +192,7 @@ export const PluginsPage: React.FC = () => {
       setPackageBusy(true);
       try {
         await uninstallPlugin({ data: { id } });
-        await Promise.all([refetch(), refetchDiagnostics()]);
+        await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin uninstalled'));
       } catch (error) {
         message.error(
@@ -187,7 +203,39 @@ export const PluginsPage: React.FC = () => {
         setPackageBusy(false);
       }
     },
-    [message, refetch, refetchDiagnostics, uninstallPlugin],
+    [message, refetch, refetchDiagnostics, refetchMarket, uninstallPlugin],
+  );
+
+  /** 从官方市场安装插件 */
+  const handleMarketInstall = useCallback(
+    async (item: DownloadPluginMarketplaceItem) => {
+      setMarketBusyId(item.id);
+      try {
+        await handleInstall(item.packagePath);
+        await refetchMarket();
+      } catch {
+        // 失败提示由安装入口统一处理
+      } finally {
+        setMarketBusyId(null);
+      }
+    },
+    [handleInstall, refetchMarket],
+  );
+
+  /** 从官方市场更新插件 */
+  const handleMarketUpdate = useCallback(
+    async (item: DownloadPluginMarketplaceItem) => {
+      setMarketBusyId(item.id);
+      try {
+        await handleUpdate(item.id, item.packagePath);
+        await refetchMarket();
+      } catch {
+        // 失败提示由更新入口统一处理
+      } finally {
+        setMarketBusyId(null);
+      }
+    },
+    [handleUpdate, refetchMarket],
   );
 
   return (
@@ -199,6 +247,14 @@ export const PluginsPage: React.FC = () => {
         </span>
       }
     >
+      <PluginMarketplace
+        items={marketplaceItems}
+        warnings={marketplaceWarnings}
+        loading={marketResult.loading}
+        busyId={marketBusyId}
+        onInstall={(item) => void handleMarketInstall(item)}
+        onUpdate={(item) => void handleMarketUpdate(item)}
+      />
       <PageToolbar>
         <PluginPackageActions
           plugin={active}

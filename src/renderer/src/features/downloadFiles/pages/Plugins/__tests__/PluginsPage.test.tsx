@@ -18,6 +18,8 @@ const mockUpdatePlugin = jest.fn().mockResolvedValue({ data: {} });
 const mockUninstall = jest.fn().mockResolvedValue({ data: {} });
 /** 诊断刷新 mock */
 const mockRefetchDiagnostics = jest.fn().mockResolvedValue(undefined);
+/** 市场刷新 mock */
+const mockRefetchMarket = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('../../../../../apis/aria2/plugins', () => ({
   useDownloadPluginsList: () => [
@@ -62,6 +64,10 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
       },
     },
     mockRefetch,
+  ],
+  useDownloadPluginMarketplace: () => [
+    { loading: false, data: { items: [], warnings: [] } },
+    mockRefetchMarket,
   ],
   useToggleDownloadPlugin: () => [{}, mockToggle],
   useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
