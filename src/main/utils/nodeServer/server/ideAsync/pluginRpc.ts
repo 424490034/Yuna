@@ -30,6 +30,7 @@ import {
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { getGenericLspService } from './lspRpcCore';
 
 export type IdePluginRpcReq = {
   action?: string;
@@ -69,6 +70,8 @@ const PLUGINS_CHANGED_CHANNEL = 'yuna-shell:pluginsChanged';
 
 function broadcastPluginsChanged(): void {
   broadcastToYunaWindows(PLUGINS_CHANGED_CHANNEL);
+  // info 插件/设置变更可能改变 LSP 配置：后台热重载，失败回退旧配置且不阻塞 RPC
+  void getGenericLspService().reload().catch(() => undefined);
 }
 
 /** 添加市场（五种源统一入口：directory/file/url/github/git） */

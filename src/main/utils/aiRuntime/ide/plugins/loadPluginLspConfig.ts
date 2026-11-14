@@ -165,6 +165,7 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
     workspaceFolder,
     cwdRelative,
     settings,
+    ...(o.isLinter === true ? { isLinter: true } : {}),
   };
 }
 
@@ -326,6 +327,7 @@ export type LegacySettingsLspServer = {
   extensions?: string[];
   extensionToLanguage?: Record<string, string>;
   cwd?: string;
+  isLinter?: boolean;
 };
 
 /** 将 settings.lsp.servers 转为与插件同形的 scoped 配置（迁移/兼容层） */
@@ -355,6 +357,7 @@ export function scopedServersFromSettingsLsp(servers: LegacySettingsLspServer[] 
       cwdRelative: typeof srv.cwd === 'string' ? srv.cwd.trim() : undefined,
       scope: 'settings',
       source: 'settings.json',
+      ...(srv.isLinter === true ? { isLinter: true } : {}),
     };
   }
   return out;

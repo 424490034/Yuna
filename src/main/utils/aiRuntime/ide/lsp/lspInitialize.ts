@@ -24,6 +24,8 @@ export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 			resourceOperations: ['create', 'rename', 'delete'],
 			failureHandling: 'abort',
 		},
+		// info 已实现客户端代管 watcher：服务器可动态注册 workspace/didChangeWatchedFiles
+		didChangeWatchedFiles: { dynamicRegistration: true },
 	},
 	window: {
 		// info 未呈现进度条：不声明工作进度能力，仅保留 create 请求的防御性应答
@@ -39,6 +41,11 @@ export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 		publishDiagnostics: {
 			relatedInformation: true,
 			versionSupport: false,
+		},
+		// info 支持拉取诊断（textDocument/diagnostic）；服务器按 diagnosticProvider 决定是否应答
+		diagnostic: {
+			dynamicRegistration: false,
+			relatedDocumentSupport: false,
 		},
 		completion: {
 			dynamicRegistration: false,

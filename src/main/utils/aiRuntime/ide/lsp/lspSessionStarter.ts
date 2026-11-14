@@ -71,6 +71,10 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 			request: (type, params, timeoutMs) => client.request(type, params, timeoutMs),
 			notify: (type, params) => client.notify(type, params),
 			stop: () => client.stop(),
+			supportsPullDiagnostics: () => client.supportsDocumentDiagnostics,
+			onRegistration: (listener) => client.onRegistration(listener),
+			onUnregistration: (listener) => client.onUnregistration(listener),
+			notifyWatchedFiles: (changes) => client.notifyWatchedFiles(changes),
 		};
 	};
 }

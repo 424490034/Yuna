@@ -149,8 +149,15 @@ export async function runGenericLspAction(
 			const handled = await service.closeDocument(absRoot, filePath);
 			return { ok: true, handled };
 		}
-		case 'diagnostics':
-			return { ok: true, diagnostics: toMonacoDiagnostics(service.getDiagnostics(filePath)) };
+		case 'diagnostics': {
+			// info 拉取诊断合并推送缓存；未报告服务器回传 unreported，避免把失败当干净
+			const result = await service.pullDiagnostics(absRoot, filePath);
+			return {
+				ok: true,
+				diagnostics: toMonacoDiagnostics(result.diagnostics),
+				...(result.unreported.length > 0 ? { unreported: result.unreported } : {}),
+			};
+		}
 		case 'executeCommand': {
 			const command = String(payload.command ?? '');
 			if (!command) {

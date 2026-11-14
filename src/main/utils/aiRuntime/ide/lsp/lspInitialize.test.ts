@@ -50,6 +50,15 @@ describe('LSP_CLIENT_CAPABILITIES', () => {
 		});
 		// info 已应答 workspace/workspaceFolders，按真实实现声明该能力
 		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(true);
+		// info 已实现客户端代管 watcher，允许服务器动态注册文件监听
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.didChangeWatchedFiles).toEqual({ dynamicRegistration: true });
+	});
+
+	it('声明拉取诊断能力', () => {
+		expect(LSP_CLIENT_CAPABILITIES.textDocument?.diagnostic).toEqual({
+			dynamicRegistration: false,
+			relatedDocumentSupport: false,
+		});
 	});
 
 	it('未呈现进度条时不声明工作进度能力', () => {

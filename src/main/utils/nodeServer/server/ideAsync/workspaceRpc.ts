@@ -3007,8 +3007,14 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         if (!filePath) {
           return { ok: false, error: 'path-outside-workspace' };
         }
-        const diagnostics = toLegacyDiagnostics(genericService.getDiagnostics(filePath));
-        return { ok: true, diagnostics, rootKey: lspRoot.rootKey };
+        const pulled = await genericService.pullDiagnostics(lspRoot.absPath, filePath);
+        const diagnostics = toLegacyDiagnostics(pulled.diagnostics);
+        return {
+          ok: true,
+          diagnostics,
+          rootKey: lspRoot.rootKey,
+          ...(pulled.unreported.length > 0 ? { unreported: pulled.unreported } : {}),
+        };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
