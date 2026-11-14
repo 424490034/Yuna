@@ -16,6 +16,12 @@ class FakeService {
 	queryResult: unknown = null;
 	/** 诊断固定返回 */
 	diagnostics: unknown[] = [];
+	/** 未报告服务器 */
+	unreported: string[] = [];
+	/** 未变化服务器 */
+	unchanged: string[] = [];
+	/** 失败服务器 */
+	failed: string[] = [];
 
 	/** 记录并返回是否被接管 */
 	private record(op: string, absRoot: string, filePath: string): boolean {
@@ -44,8 +50,18 @@ class FakeService {
 	}
 
 	/** 拉取诊断（替身直接回缓存） */
-	async pullDiagnostics(): Promise<{ diagnostics: unknown[]; unreported: string[] }> {
-		return { diagnostics: this.diagnostics, unreported: [] };
+	async pullDiagnostics(): Promise<{
+		diagnostics: unknown[];
+		unreported: string[];
+		unchanged: string[];
+		failed: string[];
+	}> {
+		return {
+			diagnostics: this.diagnostics,
+			unreported: this.unreported,
+			unchanged: this.unchanged,
+			failed: this.failed,
+		};
 	}
 
 	/** 执行查询 */
@@ -202,5 +218,14 @@ describe('runGenericLspAction 诊断', () => {
 		const service = new FakeService();
 		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
 		expect(resp).toEqual({ ok: true, diagnostics: [] });
+	});
+
+	it('透传未报告、未变化与失败清单', async () => {
+		const service = new FakeService();
+		service.unreported = ['a'];
+		service.unchanged = ['b'];
+		service.failed = ['c'];
+		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
+		expect(resp).toMatchObject({ ok: true, unreported: ['a'], unchanged: ['b'], failed: ['c'] });
 	});
 });

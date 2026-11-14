@@ -67,6 +67,26 @@ describe('compileWatchPatterns', () => {
 	});
 });
 
+describe('内建忽略目录', () => {
+	it('依赖、版本库与构建产物目录不被匹配，即使服务器显式声明', () => {
+		const patterns = compileWatchPatterns({ watchers: [{ globPattern: '**/*' }] }, [ROOT]);
+		expect(matchesWatchPattern(patterns[0]!, underWs('node_modules/pkg/a.ts'))).toBe(false);
+		expect(matchesWatchPattern(patterns[0]!, underWs('.git/objects/pack/a.idx'))).toBe(false);
+		expect(matchesWatchPattern(patterns[0]!, underWs('.yuna/cache.bin'))).toBe(false);
+		expect(matchesWatchPattern(patterns[0]!, underWs('dist/app.js'))).toBe(false);
+		expect(matchesWatchPattern(patterns[0]!, underWs('src/a.ts'))).toBe(true);
+	});
+
+	it('忽略目录可配置扩展，事件构建同样过滤', () => {
+		const patterns = compileWatchPatterns({ watchers: [{ globPattern: '**/*.ts' }] }, [ROOT], ['generated']);
+		const events = buildWatchedFileEvents(patterns, [
+			{ filePath: underWs('generated/a.ts'), type: 2 },
+			{ filePath: underWs('src/a.ts'), type: 2 },
+		]);
+		expect(events.map((event) => event.uri)).toEqual([pathToFileURL(underWs('src/a.ts')).toString()]);
+	});
+});
+
 describe('事件映射', () => {
 	it('rename 按磁盘现状判定创建或删除，change 恒为变更', () => {
 		expect(mapFsEventType('rename', true)).toBe(1);

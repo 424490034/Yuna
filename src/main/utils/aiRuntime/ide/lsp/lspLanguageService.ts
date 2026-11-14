@@ -160,11 +160,11 @@ export class LspLanguageService {
 		});
 	}
 
-	/** 拉取诊断并与推送缓存合并去重；拉取失败的服务器记为未报告 */
+	/** 拉取诊断并与推送缓存合并去重；未报告、未变化与失败分别回传 */
 	async pullDiagnostics(
 		workspaceRoot: string,
 		filePath: string
-	): Promise<{ diagnostics: Diagnostic[]; unreported: string[] }> {
+	): Promise<{ diagnostics: Diagnostic[]; unreported: string[]; unchanged: string[]; failed: string[] }> {
 		const manager = await this.managerFor(workspaceRoot);
 		const uri = fileUriOf(filePath);
 		const outcomes = await manager.requestEachForDocument(uri, {
@@ -173,12 +173,13 @@ export class LspLanguageService {
 			filter: (session) => session.supportsPullDiagnostics?.() === true,
 		});
 		const collected = collectPullOutcomes(
-			outcomes.map((outcome) => ({ serverId: outcome.serverId, report: outcome.result, error: outcome.error }))
+			outcomes.map(({ serverId, result, error, startupFailed }) => ({ serverId, report: result, error, startupFailed }))
 		);
 		for (const [serverId, diagnostics] of collected.pulled) {
 			this.diagnostics.ingestPull(serverId, filePath, diagnostics);
 		}
-		return { diagnostics: this.diagnostics.get(filePath), unreported: collected.unreported };
+		const { unreported, unchanged, failed } = collected;
+		return { diagnostics: this.diagnostics.get(filePath), unreported, unchanged, failed };
 	}
 
 	/** 取某文件最近的合并诊断（无缓存返回空数组） */

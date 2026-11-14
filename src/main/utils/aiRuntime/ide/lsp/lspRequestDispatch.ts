@@ -29,6 +29,8 @@ export interface LspSessionRequestOutcome {
 	result?: unknown;
 	/** 失败原因 */
 	error?: unknown;
+	/** 会话未能启动（未发出请求，上层应计入未报告而非干净） */
+	startupFailed?: boolean;
 }
 
 /** 向主路由发送请求；无路由或会话不可用时返回 null */
@@ -58,7 +60,11 @@ export async function requestEachForDocument<P>(input: {
 	await Promise.all(
 		routes.map(async (route) => {
 			const session = await pool.ensureSession(route.serverId, route.config);
-			if (!session || (options.filter && !options.filter(session))) {
+			if (!session) {
+				outcomes.push({ serverId: route.serverId, startupFailed: true });
+				return;
+			}
+			if (options.filter && !options.filter(session)) {
 				return;
 			}
 			try {

@@ -19,9 +19,10 @@ export interface LspDiagnosticSource {
 export type LspPullReportResult =
 	| { status: 'full'; diagnostics: Diagnostic[] }
 	| { status: 'unchanged' }
+	| { status: 'missing' }
 	| { status: 'declined' };
 
-/** 单服务器拉取结果（失败与无报告分开，避免把失败当干净） */
+/** 单服务器拉取结果（失败、未报告与未变化分开，避免把失败当干净） */
 export interface LspPullOutcome {
 	/** server 标识 */
 	serverId: string;
@@ -29,14 +30,34 @@ export interface LspPullOutcome {
 	report?: unknown;
 	/** 请求失败原因 */
 	error?: unknown;
+	/** 会话未能启动（未发出请求，计入未报告） */
+	startupFailed?: boolean;
+}
+
+/** 拉取结果分类汇总 */
+export interface LspPullCollection {
+	/** 成功报告来源 */
+	sources: LspDiagnosticSource[];
+	/** 成功报告按服务器缓存 */
+	pulled: Map<string, Diagnostic[]>;
+	/** 未给出报告（缺失响应或会话未启动） */
+	unreported: string[];
+	/** 报告未变化（沿用上次结果） */
+	unchanged: string[];
+	/** 请求失败或报告无效 */
+	failed: string[];
 }
 
 /** 合并后的拉取结果 */
 export interface LspMergedPullResult {
 	/** 去重后的诊断 */
 	diagnostics: Diagnostic[];
-	/** 未给出可用报告的服务器（不代表文件干净） */
+	/** 未给出报告的服务器（不代表文件干净） */
 	unreported: string[];
+	/** 报告未变化的服务器 */
+	unchanged: string[];
+	/** 请求失败或报告无效的服务器 */
+	failed: string[];
 }
 
 /** 诊断去重键（范围 + 级别 + 代码 + 来源 + 文本） */
@@ -75,7 +96,7 @@ export function mergeDiagnosticSources(sources: readonly LspDiagnosticSource[]):
 /** 解析服务器返回的 DocumentDiagnosticReport */
 export function parsePullReport(report: unknown): LspPullReportResult {
 	if (report === null || report === undefined) {
-		return { status: 'declined' };
+		return { status: 'missing' };
 	}
 	if (typeof report !== 'object' || !('kind' in report)) {
 		return { status: 'declined' };
@@ -91,29 +112,43 @@ export function parsePullReport(report: unknown): LspPullReportResult {
 	return Array.isArray(items) ? { status: 'full', diagnostics: items as Diagnostic[] } : { status: 'declined' };
 }
 
-/** 汇总拉取结果：成功报告进入来源，失败或无报告记为未报告 */
-export function collectPullOutcomes(outcomes: readonly LspPullOutcome[]): {
-	sources: LspDiagnosticSource[];
-	pulled: Map<string, Diagnostic[]>;
-	unreported: string[];
-} {
+/** 汇总拉取结果：成功、未变化、未报告与失败分别归类 */
+export function collectPullOutcomes(outcomes: readonly LspPullOutcome[]): LspPullCollection {
 	const sources: LspDiagnosticSource[] = [];
 	const pulled = new Map<string, Diagnostic[]>();
 	const unreported: string[] = [];
+	const unchanged: string[] = [];
+	const failed: string[] = [];
 	for (const outcome of outcomes) {
-		const parsed = outcome.error === undefined ? parsePullReport(outcome.report) : null;
-		if (!parsed || parsed.status !== 'full') {
+		if (outcome.startupFailed) {
 			unreported.push(outcome.serverId);
+			continue;
+		}
+		if (outcome.error !== undefined) {
+			failed.push(outcome.serverId);
+			continue;
+		}
+		const parsed = parsePullReport(outcome.report);
+		if (parsed.status === 'unchanged') {
+			unchanged.push(outcome.serverId);
+			continue;
+		}
+		if (parsed.status === 'missing') {
+			unreported.push(outcome.serverId);
+			continue;
+		}
+		if (parsed.status === 'declined') {
+			failed.push(outcome.serverId);
 			continue;
 		}
 		sources.push({ serverId: outcome.serverId, diagnostics: parsed.diagnostics });
 		pulled.set(outcome.serverId, parsed.diagnostics);
 	}
-	return { sources, pulled, unreported };
+	return { sources, pulled, unreported, unchanged, failed };
 }
 
 /** 合并拉取结果（供测试与服务层共用） */
 export function mergePullOutcomes(outcomes: readonly LspPullOutcome[]): LspMergedPullResult {
-	const { sources, unreported } = collectPullOutcomes(outcomes);
-	return { diagnostics: mergeDiagnosticSources(sources), unreported };
+	const { sources, unreported, unchanged, failed } = collectPullOutcomes(outcomes);
+	return { diagnostics: mergeDiagnosticSources(sources), unreported, unchanged, failed };
 }

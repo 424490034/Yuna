@@ -38,6 +38,11 @@ class FakeSession implements LspSessionHandle {
 		this.notifications.push({ method: type.method, params });
 	}
 
+	/** 支持拉取诊断 */
+	supportsPullDiagnostics(): boolean {
+		return true;
+	}
+
 	/** 关闭会话 */
 	async stop(): Promise<void> {
 		this.running = false;
@@ -303,6 +308,17 @@ describe('LspLanguageService 隔离与诊断', () => {
 		await service.reload({ force: true });
 		expect(factory.created[0]!.isRunning()).toBe(true);
 		expect(factory.calls).toBe(1);
+	});
+
+	it('会话启动失败计入未报告，避免被判定为干净', async () => {
+		const { service, factory } = setup();
+		factory.failServerIds.add('py');
+		await expect(service.pullDiagnostics(ROOT, PY_FILE)).resolves.toEqual({
+			diagnostics: [],
+			unreported: ['py'],
+			unchanged: [],
+			failed: [],
+		});
 	});
 
 	it('stopAll 停止全部会话并清空诊断', async () => {

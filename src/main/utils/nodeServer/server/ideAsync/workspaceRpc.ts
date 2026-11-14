@@ -3014,6 +3014,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           diagnostics,
           rootKey: lspRoot.rootKey,
           ...(pulled.unreported.length > 0 ? { unreported: pulled.unreported } : {}),
+          ...(pulled.unchanged.length > 0 ? { unchanged: pulled.unchanged } : {}),
+          ...(pulled.failed.length > 0 ? { failed: pulled.failed } : {}),
         };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
