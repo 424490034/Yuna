@@ -3,6 +3,7 @@
  */
 // info 钩子稳定结果契约测试：ok/block/override/error/timeout 与执行顺序、短路、注入语义
 import {
+  classifyHookResult,
   DEFAULT_HOOK_TIMEOUT_MS,
   runHooks,
   type HookDefinition,
@@ -61,6 +62,35 @@ describe('钩子稳定结果契约', () => {
     const result = await runHooks('post-tool', [replace], { result: '原始结果' });
     expect(result.status).toBe('override');
     expect(result.content).toBe('替换后的结果');
+  });
+
+  it('显式 ok：即使携带 input/content 也不升级为替换', async () => {
+    const pre = hook('declared-ok', 'pre-tool', () => ({
+      status: 'ok',
+      input: { path: '被忽略' },
+    }));
+    const preResult = await runHooks('pre-tool', [pre], { input: { path: 'a' } });
+    expect(preResult.status).toBe('ok');
+    expect(preResult.input).toEqual({ path: 'a' });
+    expect(preResult.outcomes[0].status).toBe('ok');
+
+    const post = hook('declared-ok', 'post-tool', () => ({
+      status: 'ok',
+      content: '被忽略',
+    }));
+    const postResult = await runHooks('post-tool', [post], { result: '原始结果' });
+    expect(postResult.status).toBe('ok');
+    expect(postResult.content).toBe('原始结果');
+    expect(postResult.outcomes[0].status).toBe('ok');
+  });
+
+  it('显式 override 与字段推导分别维持替换语义', async () => {
+    expect(classifyHookResult({ status: 'ok', input: { path: 'b' } })).toBe('ok');
+    expect(classifyHookResult({ status: 'ok', content: 'x' })).toBe('ok');
+    expect(classifyHookResult({ status: 'override', input: { path: 'b' } })).toBe('override');
+    expect(classifyHookResult({ input: { path: 'b' } })).toBe('override');
+    expect(classifyHookResult({ content: 'x' })).toBe('override');
+    expect(classifyHookResult({ status: 'block' })).toBe('block');
   });
 
   it('注入：附加上下文按注册顺序去重累积', async () => {

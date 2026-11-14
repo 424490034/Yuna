@@ -130,13 +130,21 @@ export interface HookRunResult {
   notes: string[];
 }
 
-/** 按字段推导处理器结论 */
+/**
+ * 归类处理器结论
+ *
+ * 显式声明优先：status='ok' 时携带的 input/content 不生效，避免被误判为替换；
+ * 仅缺省 status 时才按替换字段推导 override。阻断语义始终优先，保证拒绝不被替换字段绕过。
+ */
 export function classifyHookResult(result: HookResult): HookVerdict {
   if (result.status === 'block' || result.block === true || result.allow === false) {
     return 'block';
   }
   if (result.status === 'override') {
     return 'override';
+  }
+  if (result.status === 'ok') {
+    return 'ok';
   }
   if (
     result.input !== undefined ||
