@@ -4,6 +4,7 @@
  * 服务器注册 workspace/didChangeWatchedFiles 时交给转发器建立 watcher；
  * 注销或会话重载时解绑，避免旧注册残留。
  */
+import { aiLogger } from '../../../logger';
 import type { LspSessionManager } from './lspSessionManager';
 import { LspWatchedFilesForwarder } from './lspWatchedFilesForwarder';
 import { WATCHED_FILES_METHOD } from './lspWatchedFiles';
@@ -22,6 +23,13 @@ export function bindWatchedFiles(manager: LspSessionManager, workspaceRoot: stri
 		roots: () => [workspaceRoot],
 		send: (serverId, changes) => {
 			void manager.notifyWatchedFiles(serverId, changes);
+		},
+		log: (message, error) => {
+			if (error === undefined) {
+				aiLogger.debug(message);
+				return;
+			}
+			aiLogger.warn(`${message}: ${String(error)}`);
 		},
 	});
 	const disposers = [

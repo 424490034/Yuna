@@ -51,30 +51,37 @@ describe('parsePullReport', () => {
 		expect(parsed).toEqual({ status: 'full', diagnostics: [diag('m')] });
 	});
 
-	it('unchanged 与缺报告分别标记', () => {
+	it('unchanged、缺报告与无效报告分别标记', () => {
 		expect(parsePullReport({ kind: 'unchanged', resultId: '1' })).toEqual({ status: 'unchanged' });
-		expect(parsePullReport(null)).toEqual({ status: 'declined' });
+		expect(parsePullReport(null)).toEqual({ status: 'missing' });
 		expect(parsePullReport({ kind: 'full' })).toEqual({ status: 'declined' });
 	});
 });
 
 describe('collectPullOutcomes / mergePullOutcomes', () => {
-	it('成功报告进来源，失败与无报告记为未报告', () => {
+	it('成功、未变化、未报告与失败分开标记，启动失败计入未报告', () => {
 		const collected = collectPullOutcomes([
 			{ serverId: 'a', report: { kind: 'full', items: [diag('m')] } },
 			{ serverId: 'b', report: { kind: 'unchanged' } },
-			{ serverId: 'c', error: new Error('boom') },
+			{ serverId: 'c', report: null },
+			{ serverId: 'd', report: { kind: 'full' } },
+			{ serverId: 'e', error: new Error('boom') },
+			{ serverId: 'f', startupFailed: true },
 		]);
 		expect(collected.pulled.get('a')).toEqual([diag('m')]);
-		expect(collected.unreported).toEqual(['b', 'c']);
+		expect(collected.unchanged).toEqual(['b']);
+		expect(collected.unreported).toEqual(['c', 'f']);
+		expect(collected.failed).toEqual(['d', 'e']);
 	});
 
-	it('合并结果去重并保留未报告清单', () => {
+	it('合并结果去重并保留未报告、未变化与失败清单', () => {
 		expect(
 			mergePullOutcomes([
 				{ serverId: 'a', report: { kind: 'full', items: [diag('m')] } },
 				{ serverId: 'b', report: { kind: 'full', items: [diag('m')] } },
+				{ serverId: 'c', report: { kind: 'unchanged' } },
+				{ serverId: 'd', error: new Error('boom') },
 			])
-		).toEqual({ diagnostics: [diag('m')], unreported: [] });
+		).toEqual({ diagnostics: [diag('m')], unreported: [], unchanged: ['c'], failed: ['d'] });
 	});
 });

@@ -280,6 +280,16 @@ describe('LspSessionManager 请求与整体停止', () => {
 		expect(factory.created[1]!.notifications.at(-1)?.method).toBe('textDocument/didChange');
 	});
 
+	it('会话启动失败回传 startupFailed 供上层计入未报告', async () => {
+		const servers = { py: mkServer('builtin', { '.py': 'python' }) };
+		const { manager, factory } = setup(servers);
+		factory.failTimes = 1;
+		const type = { method: 'fake/req' } as unknown as RequestType<unknown, unknown, never>;
+		await expect(manager.requestEachForDocument(PY_URI, { type, params: {} })).resolves.toEqual([
+			{ serverId: 'py', startupFailed: true },
+		]);
+	});
+
 	it('外部文件变更投递到指定服务器会话', async () => {
 		const servers = { py: mkServer('builtin', { '.py': 'python' }) };
 		const { manager, factory } = setup(servers);
