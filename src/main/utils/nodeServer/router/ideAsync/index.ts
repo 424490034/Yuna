@@ -27,7 +27,12 @@ import ideMediaFile from '../../server/ideAsync/mediaFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
 import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
-import ideVoiceSpeak, { ideVoiceStop } from '../../server/ideAsync/voiceRpc'
+import ideVoiceSpeak, {
+  ideVoiceStop,
+  ideVoiceStreamEnd,
+  ideVoiceStreamPush,
+  ideVoiceStreamStart,
+} from '../../server/ideAsync/voiceRpc'
 import {
   handleDapSessionList,
   handleDapStack,
@@ -71,6 +76,9 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
+  [NodeIPCServerUrl.IdeVoiceStreamStart]: ideVoiceStreamStart,
+  [NodeIPCServerUrl.IdeVoiceStreamPush]: ideVoiceStreamPush,
+  [NodeIPCServerUrl.IdeVoiceStreamEnd]: ideVoiceStreamEnd,
   // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）
   [NodeIPCServerUrl.IdeDapSessionList]: handleDapSessionList,
   [NodeIPCServerUrl.IdeDapStack]: handleDapStack,

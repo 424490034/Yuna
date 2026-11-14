@@ -1393,6 +1393,10 @@ export enum NodeIPCServerUrl {
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）
   IdeVoiceStop = '/ide/voice/stop',
+  // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
+  IdeVoiceStreamStart = '/ide/voice/stream/start',
+  IdeVoiceStreamPush = '/ide/voice/stream/push',
+  IdeVoiceStreamEnd = '/ide/voice/stream/end',
   // info IDE 调试会话查询（DAP 会话列表 + 活跃会话）
   IdeDapSessionList = '/ide/dap/session-list',
   // info IDE 调试栈查询（会话/线程 → stackTrace 结构化）
