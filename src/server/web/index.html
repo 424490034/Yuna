@@ -20,6 +20,29 @@
         </div>
       </header>
 
+      <section class="stats" aria-label="下载统计">
+        <div class="stat">
+          <span class="stat__label">下载速度</span>
+          <strong id="stat-download" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">上传速度</span>
+          <strong id="stat-upload" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">活动中</span>
+          <strong id="stat-active" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">等待中</span>
+          <strong id="stat-waiting" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">已停止</span>
+          <strong id="stat-stopped" class="stat__value">--</strong>
+        </div>
+      </section>
+
       <section class="panel">
         <div class="panel__head">
           <h2>访问令牌</h2>
@@ -72,7 +95,20 @@
       <section class="panel">
         <div class="panel__head">
           <h2>任务列表</h2>
-          <button id="refresh" class="button--ghost" type="button">刷新</button>
+          <div class="actions">
+            <button id="pause-all" class="button--ghost button--sm" type="button">
+              全部暂停
+            </button>
+            <button id="resume-all" class="button--ghost button--sm" type="button">
+              全部恢复
+            </button>
+            <button id="clear-stopped" class="button--ghost button--sm" type="button">
+              清理已停止
+            </button>
+            <button id="refresh" class="button--ghost button--sm" type="button">
+              刷新
+            </button>
+          </div>
         </div>
         <div id="empty" class="empty" hidden>暂无任务</div>
         <div class="table-wrap">

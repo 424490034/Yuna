@@ -18,6 +18,22 @@ export interface Aria2Version {
   enabledFeatures?: string[];
 }
 
+/** aria2 全局统计原始结构 */
+export interface Aria2GlobalStatRaw {
+  /** 下载速度 */
+  downloadSpeed?: string;
+  /** 上传速度 */
+  uploadSpeed?: string;
+  /** 活动任务数 */
+  numActive?: string;
+  /** 等待任务数 */
+  numWaiting?: string;
+  /** 已停止任务数 */
+  numStopped?: string;
+  /** 已停止任务总数 */
+  numStoppedTotal?: string;
+}
+
 /** JSON-RPC 响应结构 */
 interface JsonRpcResponse<T> {
   /** 协议版本 */
@@ -209,6 +225,65 @@ export class Aria2RpcClient {
    */
   addUri(uris: string[], options: Record<string, string>): Promise<string> {
     return this.call<string>('aria2.addUri', [uris, options]);
+  }
+
+  /**
+   * 获取全局统计
+   * @returns 原始统计
+   */
+  getGlobalStat(): Promise<Aria2GlobalStatRaw> {
+    return this.call<Aria2GlobalStatRaw>('aria2.getGlobalStat');
+  }
+
+  /**
+   * 暂停全部任务
+   * @returns 操作结果
+   */
+  pauseAll(): Promise<string> {
+    return this.call<string>('aria2.pauseAll');
+  }
+
+  /**
+   * 恢复全部任务
+   * @returns 操作结果
+   */
+  unpauseAll(): Promise<string> {
+    return this.call<string>('aria2.unpauseAll');
+  }
+
+  /**
+   * 清理全部已停止任务记录
+   * @returns 操作结果
+   */
+  purgeDownloadResult(): Promise<string> {
+    return this.call<string>('aria2.purgeDownloadResult');
+  }
+
+  /**
+   * 强制暂停任务
+   * @param gid 任务 ID
+   * @returns 被暂停的 GID
+   */
+  forcePause(gid: string): Promise<string> {
+    return this.call<string>('aria2.forcePause', [gid]);
+  }
+
+  /**
+   * 恢复暂停任务
+   * @param gid 任务 ID
+   * @returns 被恢复的 GID
+   */
+  unpause(gid: string): Promise<string> {
+    return this.call<string>('aria2.unpause', [gid]);
+  }
+
+  /**
+   * 移除活动或等待任务
+   * @param gid 任务 ID
+   * @returns 被移除的 GID
+   */
+  remove(gid: string): Promise<string> {
+    return this.call<string>('aria2.remove', [gid]);
   }
 
   /**

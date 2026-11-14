@@ -76,6 +76,22 @@ export interface TaskDto {
   files: TaskFileDto[];
 }
 
+/** 全局下载统计 */
+export interface GlobalStats {
+  /** 当前下载速度（字节/秒） */
+  downloadSpeed: number;
+  /** 当前上传速度（字节/秒） */
+  uploadSpeed: number;
+  /** 活动任务数 */
+  numActive: number;
+  /** 等待任务数 */
+  numWaiting: number;
+  /** 已停止任务数 */
+  numStopped: number;
+  /** 已停止任务总数 */
+  numStoppedTotal: number;
+}
+
 /** 引擎状态 */
 export interface EngineInfo {
   /** RPC 是否可达 */
@@ -94,6 +110,20 @@ export interface DownloadCore {
   addTasks(input: AddTaskInput): Promise<string[]>;
   /** 取消任务 */
   cancelTask(gid: string): Promise<void>;
+  /** 暂停任务 */
+  pauseTask(gid: string): Promise<void>;
+  /** 恢复任务 */
+  resumeTask(gid: string): Promise<void>;
+  /** 删除任务或清理已完成记录 */
+  removeTask(gid: string): Promise<void>;
+  /** 暂停全部任务 */
+  pauseAll(): Promise<void>;
+  /** 恢复全部任务 */
+  resumeAll(): Promise<void>;
+  /** 清理全部已停止记录 */
+  clearStopped(): Promise<void>;
+  /** 查询全局统计 */
+  getStats(): Promise<GlobalStats>;
   /** 查询引擎信息 */
   engineInfo(): Promise<EngineInfo>;
 }

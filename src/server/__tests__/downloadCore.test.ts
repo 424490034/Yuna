@@ -73,7 +73,12 @@ const createRpcServer = async () => {
         respond({ result: 'fedcba9876543210' });
         return;
       }
-      if (payload.method === 'aria2.forceRemove') {
+      if (
+        payload.method === 'aria2.forceRemove' ||
+        payload.method === 'aria2.remove' ||
+        payload.method === 'aria2.forcePause' ||
+        payload.method === 'aria2.unpause'
+      ) {
         const gid = payload.params[1];
         if (gid === '0000000000000000') {
           respond({ error: { code: 1, message: 'GID is not found' } });
@@ -84,6 +89,27 @@ const createRpcServer = async () => {
       }
       if (payload.method === 'aria2.removeDownloadResult') {
         respond({ result: 'OK' });
+        return;
+      }
+      if (
+        payload.method === 'aria2.pauseAll' ||
+        payload.method === 'aria2.unpauseAll' ||
+        payload.method === 'aria2.purgeDownloadResult'
+      ) {
+        respond({ result: 'OK' });
+        return;
+      }
+      if (payload.method === 'aria2.getGlobalStat') {
+        respond({
+          result: {
+            downloadSpeed: '1024',
+            uploadSpeed: '32',
+            numActive: '2',
+            numWaiting: '3',
+            numStopped: '4',
+            numStoppedTotal: '5',
+          },
+        });
         return;
       }
       respond({ error: { code: 1, message: 'unknown method' } });
@@ -167,6 +193,51 @@ describe('aria2 download core', () => {
     expect(
       calls.some((item) => item.method === 'aria2.removeDownloadResult'),
     ).toBe(true);
+  });
+
+  it('暂停、恢复并删除任务', async () => {
+    await core.pauseTask('0123456789abcdef');
+    await core.resumeTask('0123456789abcdef');
+    await core.removeTask('0123456789abcdef');
+
+    expect(
+      calls.some((item) => item.method === 'aria2.forcePause'),
+    ).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.unpause')).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.remove')).toBe(true);
+  });
+
+  it('删除已停止任务时清理下载记录', async () => {
+    await core.removeTask('0000000000000000');
+    expect(
+      calls.some((item) => item.method === 'aria2.removeDownloadResult'),
+    ).toBe(true);
+  });
+
+  it('全局暂停、恢复并清理已停止记录', async () => {
+    await core.pauseAll();
+    await core.resumeAll();
+    await core.clearStopped();
+
+    expect(calls.some((item) => item.method === 'aria2.pauseAll')).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.unpauseAll')).toBe(
+      true,
+    );
+    expect(
+      calls.some((item) => item.method === 'aria2.purgeDownloadResult'),
+    ).toBe(true);
+  });
+
+  it('查询全局统计并转换为数字', async () => {
+    const stats = await core.getStats();
+    expect(stats).toEqual({
+      downloadSpeed: 1024,
+      uploadSpeed: 32,
+      numActive: 2,
+      numWaiting: 3,
+      numStopped: 4,
+      numStoppedTotal: 5,
+    });
   });
 
   it('引擎信息在 RPC 可用时返回版本', async () => {

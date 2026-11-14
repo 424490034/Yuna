@@ -24,7 +24,15 @@
     empty: document.getElementById('empty'),
     table: document.getElementById('tasks-table'),
     tbody: document.getElementById('tasks-body'),
+    pauseAll: document.getElementById('pause-all'),
+    resumeAll: document.getElementById('resume-all'),
+    clearStopped: document.getElementById('clear-stopped'),
     refresh: document.getElementById('refresh'),
+    statDownload: document.getElementById('stat-download'),
+    statUpload: document.getElementById('stat-upload'),
+    statActive: document.getElementById('stat-active'),
+    statWaiting: document.getElementById('stat-waiting'),
+    statStopped: document.getElementById('stat-stopped'),
   };
 
   function readStoredToken() {
@@ -124,28 +132,73 @@
     }
   }
 
-  async function cancelTask(gid, button) {
+  async function runTaskAction(gid, action, button) {
     clearError();
     var original = button.textContent;
+    var path = '/api/tasks/' + encodeURIComponent(gid);
+    var method = 'POST';
+    if (action === 'remove') {
+      method = 'DELETE';
+    } else {
+      path += '/' + action;
+    }
+
     button.disabled = true;
     button.textContent = '处理中';
     try {
-      await api('/api/tasks/' + encodeURIComponent(gid) + '/cancel', {
-        method: 'POST',
-      });
-      await loadTasks();
+      await api(path, { method: method });
+      await Promise.all([loadTasks(), loadStats()]);
     } catch (error) {
-      showError(error.message || '取消任务失败');
+      showError(error.message || '任务操作失败');
     } finally {
       button.disabled = false;
       button.textContent = original;
     }
   }
 
+  async function runGlobalAction(path, button) {
+    clearError();
+    var original = button.textContent;
+    button.disabled = true;
+    button.textContent = '处理中';
+    try {
+      await api(path, { method: 'POST' });
+      await Promise.all([loadTasks(), loadStats()]);
+    } catch (error) {
+      showError(error.message || '任务操作失败');
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  var taskHandlers = {
+    pause: function (gid, button) {
+      runTaskAction(gid, 'pause', button);
+    },
+    resume: function (gid, button) {
+      runTaskAction(gid, 'resume', button);
+    },
+    remove: function (gid, button) {
+      runTaskAction(gid, 'remove', button);
+    },
+  };
+
+  async function loadStats() {
+    try {
+      var payload = await api('/api/stats');
+      ui.renderStats(elements, payload && payload.stats);
+    } catch (error) {
+      if (error.status === 401) {
+        setStatus('warn', '需要访问令牌');
+      }
+    }
+  }
+
   async function loadTasks() {
     try {
       var payload = await api('/api/tasks');
-      ui.renderTasks(elements, payload && payload.tasks, cancelTask);
+      ui.renderTasks(elements, payload && payload.tasks, taskHandlers);
       clearError();
     } catch (error) {
       elements.empty.hidden = true;
@@ -161,7 +214,7 @@
 
   async function refreshAll() {
     await loadHealth();
-    await Promise.all([loadConfig(), loadTasks()]);
+    await Promise.all([loadConfig(), loadTasks(), loadStats()]);
   }
 
   function schedulePoll() {
@@ -171,7 +224,7 @@
     state.pollTimer = window.setTimeout(async function () {
       if (!document.hidden) {
         await loadHealth();
-        await loadTasks();
+        await Promise.all([loadTasks(), loadStats()]);
       }
       schedulePoll();
     }, POLL_INTERVAL);
@@ -226,7 +279,7 @@
       });
       elements.uris.value = '';
       elements.out.value = '';
-      await loadTasks();
+      await Promise.all([loadTasks(), loadStats()]);
     } catch (error) {
       if (error.status === 401) {
         setStatus('warn', '需要访问令牌');
@@ -236,6 +289,18 @@
       elements.addSubmit.disabled = false;
       elements.addSubmit.textContent = '开始下载';
     }
+  });
+
+  elements.pauseAll.addEventListener('click', function () {
+    runGlobalAction('/api/tasks/pause-all', elements.pauseAll);
+  });
+
+  elements.resumeAll.addEventListener('click', function () {
+    runGlobalAction('/api/tasks/resume-all', elements.resumeAll);
+  });
+
+  elements.clearStopped.addEventListener('click', function () {
+    runGlobalAction('/api/tasks/clear-stopped', elements.clearStopped);
   });
 
   elements.refresh.addEventListener('click', async function () {

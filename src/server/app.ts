@@ -7,6 +7,7 @@ import { requestLogger, securityHeaders } from './middleware/security';
 import { createConfigRouter } from './routes/config';
 import type { RouteDeps } from './routes/deps';
 import { createHealthRouter } from './routes/health';
+import { createStatsRouter } from './routes/stats';
 import { createTasksRouter } from './routes/tasks';
 import type { DownloadCore, ServerConfig } from './core/types';
 
@@ -49,6 +50,7 @@ export const createApp = (options: CreateAppOptions): Express => {
     '/api',
     auth,
     createConfigRouter(deps),
+    createStatsRouter(deps),
     createTasksRouter(deps),
   );
 

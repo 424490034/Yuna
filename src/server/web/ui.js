@@ -43,6 +43,15 @@
     element.hidden = true;
   }
 
+  function renderStats(elements, stats) {
+    var value = stats || {};
+    elements.statDownload.textContent = formatBytes(value.downloadSpeed) + '/s';
+    elements.statUpload.textContent = formatBytes(value.uploadSpeed) + '/s';
+    elements.statActive.textContent = String(value.numActive || 0);
+    elements.statWaiting.textContent = String(value.numWaiting || 0);
+    elements.statStopped.textContent = String(value.numStopped || 0);
+  }
+
   function buildProgress(task) {
     var progress = document.createElement('div');
     progress.className = 'progress';
@@ -62,7 +71,50 @@
     return progress;
   }
 
-  function buildTaskRow(task, onCancel) {
+  function buildActionButton(label, className, onClick) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function buildTaskActions(task, handlers) {
+    var actions = document.createElement('div');
+    actions.className = 'actions';
+    var stopped =
+      task.status === 'complete' ||
+      task.status === 'removed' ||
+      task.status === 'error';
+
+    if (task.status === 'paused') {
+      actions.appendChild(
+        buildActionButton('恢复', 'button--ghost button--sm', function () {
+          handlers.resume(task.gid, this);
+        }),
+      );
+    } else if (!stopped) {
+      actions.appendChild(
+        buildActionButton('暂停', 'button--ghost button--sm', function () {
+          handlers.pause(task.gid, this);
+        }),
+      );
+    }
+
+    actions.appendChild(
+      buildActionButton(
+        stopped ? '清除' : '删除',
+        'button--danger button--sm',
+        function () {
+          handlers.remove(task.gid, this);
+        },
+      ),
+    );
+    return actions;
+  }
+
+  function buildTaskRow(task, handlers) {
     var row = document.createElement('tr');
 
     var nameCell = document.createElement('td');
@@ -104,27 +156,19 @@
     row.appendChild(speedCell);
 
     var actionCell = document.createElement('td');
-    var cancelButton = document.createElement('button');
-    cancelButton.type = 'button';
-    cancelButton.className = 'button--danger';
-    cancelButton.textContent =
-      task.status === 'complete' || task.status === 'removed' ? '清除' : '取消';
-    cancelButton.addEventListener('click', function () {
-      onCancel(task.gid, cancelButton);
-    });
-    actionCell.appendChild(cancelButton);
+    actionCell.appendChild(buildTaskActions(task, handlers));
     row.appendChild(actionCell);
 
     return row;
   }
 
-  function renderTasks(elements, tasks, onCancel) {
+  function renderTasks(elements, tasks, handlers) {
     elements.tbody.textContent = '';
     var list = Array.isArray(tasks) ? tasks : [];
     elements.empty.hidden = list.length > 0;
     elements.table.hidden = list.length === 0;
     list.forEach(function (task) {
-      elements.tbody.appendChild(buildTaskRow(task, onCancel));
+      elements.tbody.appendChild(buildTaskRow(task, handlers));
     });
   }
 
@@ -133,6 +177,7 @@
     setStatus: setStatus,
     showError: showError,
     clearError: clearError,
+    renderStats: renderStats,
     renderTasks: renderTasks,
   };
 })();

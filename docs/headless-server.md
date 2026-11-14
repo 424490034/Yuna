@@ -47,9 +47,16 @@ src/server/
 | --- | --- | --- |
 | GET | `/api/health` | 服务与 aria2 可达性 |
 | GET | `/api/config` | 脱敏配置快照 |
+| GET | `/api/stats` | 全局下载/上传速度与任务计数 |
 | GET | `/api/tasks?status=all&offset=0&limit=100` | 任务列表，status 支持 `all/active/waiting/stopped` |
 | POST | `/api/tasks` | 添加任务，body：`{ uris, dir?, out?, options? }` |
+| POST | `/api/tasks/pause-all` | 暂停全部活动与等待任务 |
+| POST | `/api/tasks/resume-all` | 恢复全部已暂停任务 |
+| POST | `/api/tasks/clear-stopped` | 清理全部已停止任务记录 |
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
+| POST | `/api/tasks/:gid/pause` | 暂停活动或等待任务 |
+| POST | `/api/tasks/:gid/resume` | 恢复已暂停任务 |
+| DELETE | `/api/tasks/:gid` | 删除活动/等待任务，或清理已停止任务记录 |
 
 鉴权头支持：
 
@@ -67,6 +74,9 @@ x-yuna-token: <YUNA_AUTH_TOKEN>
 
 ```bash
 curl -s http://127.0.0.1:17800/api/health
+
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  "http://127.0.0.1:17800/api/stats"
 
 curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   "http://127.0.0.1:17800/api/tasks?status=all"
@@ -93,6 +103,8 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_MAX_TASK_QUERY` | `200` | 单次查询上限 |
 | `YUNA_ALLOW_URL_SCHEMES` | `http,https,ftp,magnet` | 允许的下载协议 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
+
+Web UI 支持全局速度/任务计数、添加任务、单任务与全局暂停/恢复、删除与清理记录；所有操作按钮在请求期间保持禁用并显示处理中状态。
 
 ## 5. 安全模型
 

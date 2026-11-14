@@ -113,13 +113,52 @@ export const createFakeCore = () => {
     '0123456789abcdef',
   ]);
   const cancelTask = jest.fn(async (_gid: string) => undefined);
+  const pauseTask = jest.fn(async (_gid: string) => undefined);
+  const resumeTask = jest.fn(async (_gid: string) => undefined);
+  const removeTask = jest.fn(async (_gid: string) => undefined);
+  const pauseAll = jest.fn(async () => undefined);
+  const resumeAll = jest.fn(async () => undefined);
+  const clearStopped = jest.fn(async () => undefined);
+  const getStats = jest.fn(async () => ({
+    downloadSpeed: 1024,
+    uploadSpeed: 32,
+    numActive: 2,
+    numWaiting: 3,
+    numStopped: 4,
+    numStoppedTotal: 5,
+  }));
   const engineInfo = jest.fn(async () => ({
     reachable: true,
     version: '1.37.0',
     error: '',
   }));
-  const core: DownloadCore = { listTasks, addTasks, cancelTask, engineInfo };
-  return { core, listTasks, addTasks, cancelTask, engineInfo };
+  const core: DownloadCore = {
+    listTasks,
+    addTasks,
+    cancelTask,
+    pauseTask,
+    resumeTask,
+    removeTask,
+    pauseAll,
+    resumeAll,
+    clearStopped,
+    getStats,
+    engineInfo,
+  };
+  return {
+    core,
+    listTasks,
+    addTasks,
+    cancelTask,
+    pauseTask,
+    resumeTask,
+    removeTask,
+    pauseAll,
+    resumeAll,
+    clearStopped,
+    getStats,
+    engineInfo,
+  };
 };
 
 /**

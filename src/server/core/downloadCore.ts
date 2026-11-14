@@ -9,6 +9,7 @@ import type {
   DirectoryPolicy,
   DownloadCore,
   EngineInfo,
+  GlobalStats,
   TaskDto,
   TaskQuery,
 } from './types';
@@ -70,6 +71,16 @@ const normalizeOut = (raw: string | undefined): string => {
     throw new HttpError(400, 'INVALID_OUT', `输出文件名非法：${value}`);
   }
   return value;
+};
+
+/**
+ * 将 aria2 统计值转换为安全数字
+ * @param value 原始字符串
+ * @returns 非负数字
+ */
+const toStatNumber = (value: string | undefined): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 };
 
 /** 基于 aria2 JSON-RPC 的下载核心实现 */
@@ -196,6 +207,113 @@ export class Aria2DownloadCore implements DownloadCore {
         throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
       }
       throw toCoreError(error, 'ARIA2_CANCEL_FAILED', '删除任务记录失败');
+    }
+  }
+
+  /**
+   * 暂停任务
+   * @param gid 任务 ID
+   */
+  async pauseTask(gid: string): Promise<void> {
+    try {
+      await this.rpc.forcePause(gid);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_PAUSE_FAILED', '暂停任务失败');
+    }
+  }
+
+  /**
+   * 恢复任务
+   * @param gid 任务 ID
+   */
+  async resumeTask(gid: string): Promise<void> {
+    try {
+      await this.rpc.unpause(gid);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_RESUME_FAILED', '恢复任务失败');
+    }
+  }
+
+  /**
+   * 删除任务；活动任务直接移除，已停止任务清理记录
+   * @param gid 任务 ID
+   */
+  async removeTask(gid: string): Promise<void> {
+    try {
+      await this.rpc.remove(gid);
+      return;
+    } catch (error) {
+      if (!isTaskNotFound(error)) {
+        throw toCoreError(error, 'ARIA2_REMOVE_FAILED', '删除任务失败');
+      }
+    }
+
+    try {
+      await this.rpc.removeDownloadResult(gid);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_REMOVE_FAILED', '删除任务记录失败');
+    }
+  }
+
+  /**
+   * 暂停全部任务
+   */
+  async pauseAll(): Promise<void> {
+    try {
+      await this.rpc.pauseAll();
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_PAUSE_ALL_FAILED', '暂停全部任务失败');
+    }
+  }
+
+  /**
+   * 恢复全部任务
+   */
+  async resumeAll(): Promise<void> {
+    try {
+      await this.rpc.unpauseAll();
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_RESUME_ALL_FAILED', '恢复全部任务失败');
+    }
+  }
+
+  /**
+   * 清理全部已停止记录
+   */
+  async clearStopped(): Promise<void> {
+    try {
+      await this.rpc.purgeDownloadResult();
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_CLEAR_FAILED', '清理已停止任务失败');
+    }
+  }
+
+  /**
+   * 查询全局统计
+   * @returns 全局统计
+   */
+  async getStats(): Promise<GlobalStats> {
+    try {
+      const raw = await this.rpc.getGlobalStat();
+      return {
+        downloadSpeed: toStatNumber(raw.downloadSpeed),
+        uploadSpeed: toStatNumber(raw.uploadSpeed),
+        numActive: toStatNumber(raw.numActive),
+        numWaiting: toStatNumber(raw.numWaiting),
+        numStopped: toStatNumber(raw.numStopped),
+        numStoppedTotal: toStatNumber(raw.numStoppedTotal),
+      };
+    } catch (error) {
+      throw toCoreError(error, 'ARIA2_STATS_FAILED', '查询下载统计失败');
     }
   }
 

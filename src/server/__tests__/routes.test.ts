@@ -120,6 +120,18 @@ describe('headless server routes', () => {
       headers: authHeaders,
     });
     expect(invalidGid.status).toBe(400);
+
+    const invalidPause = await request(port, '/api/tasks/not-a-gid/pause', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(invalidPause.status).toBe(400);
+
+    const invalidRemove = await request(port, '/api/tasks/not-a-gid', {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    expect(invalidRemove.status).toBe(400);
   });
 
   it('取消任务调用核心并返回结果', async () => {
@@ -132,6 +144,77 @@ describe('headless server routes', () => {
     expect(response.status).toBe(200);
     expect(response.body?.cancelled).toBe(true);
     expect(fake.cancelTask).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('暂停、恢复和删除任务', async () => {
+    const fake = await start();
+    const pause = await request(
+      port,
+      '/api/tasks/0123456789abcdef/pause',
+      { method: 'POST', headers: authHeaders },
+    );
+    const resume = await request(
+      port,
+      '/api/tasks/0123456789abcdef/resume',
+      { method: 'POST', headers: authHeaders },
+    );
+    const remove = await request(port, '/api/tasks/0123456789abcdef', {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+
+    expect(pause.status).toBe(200);
+    expect(pause.body?.paused).toBe(true);
+    expect(resume.status).toBe(200);
+    expect(resume.body?.resumed).toBe(true);
+    expect(remove.status).toBe(200);
+    expect(remove.body?.removed).toBe(true);
+    expect(fake.pauseTask).toHaveBeenCalledWith('0123456789abcdef');
+    expect(fake.resumeTask).toHaveBeenCalledWith('0123456789abcdef');
+    expect(fake.removeTask).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('全局暂停、恢复和清理已停止任务', async () => {
+    const fake = await start();
+    const pauseAll = await request(port, '/api/tasks/pause-all', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    const resumeAll = await request(port, '/api/tasks/resume-all', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    const clearStopped = await request(port, '/api/tasks/clear-stopped', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+
+    expect(pauseAll.status).toBe(200);
+    expect(pauseAll.body?.paused).toBe(true);
+    expect(resumeAll.status).toBe(200);
+    expect(resumeAll.body?.resumed).toBe(true);
+    expect(clearStopped.status).toBe(200);
+    expect(clearStopped.body?.cleared).toBe(true);
+    expect(fake.pauseAll).toHaveBeenCalledTimes(1);
+    expect(fake.resumeAll).toHaveBeenCalledTimes(1);
+    expect(fake.clearStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it('返回全局下载统计', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/stats', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body?.stats).toEqual({
+      downloadSpeed: 1024,
+      uploadSpeed: 32,
+      numActive: 2,
+      numWaiting: 3,
+      numStopped: 4,
+      numStoppedTotal: 5,
+    });
+    expect(fake.getStats).toHaveBeenCalledTimes(1);
   });
 
   it('本机回环允许免密访问', async () => {

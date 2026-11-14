@@ -50,11 +50,62 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
   );
 
   router.post(
+    '/tasks/pause-all',
+    asyncHandler(async (_req, res) => {
+      await deps.core.pauseAll();
+      res.status(200).json({ paused: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/resume-all',
+    asyncHandler(async (_req, res) => {
+      await deps.core.resumeAll();
+      res.status(200).json({ resumed: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/clear-stopped',
+    asyncHandler(async (_req, res) => {
+      await deps.core.clearStopped();
+      res.status(200).json({ cleared: true });
+    }),
+  );
+
+  router.post(
     '/tasks/:gid/cancel',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
       await deps.core.cancelTask(gid);
       res.status(200).json({ gid, cancelled: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/:gid/pause',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      await deps.core.pauseTask(gid);
+      res.status(200).json({ gid, paused: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/:gid/resume',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      await deps.core.resumeTask(gid);
+      res.status(200).json({ gid, resumed: true });
+    }),
+  );
+
+  router.delete(
+    '/tasks/:gid',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      await deps.core.removeTask(gid);
+      res.status(200).json({ gid, removed: true });
     }),
   );
 
