@@ -14,6 +14,7 @@ import {
   buildDecisionDeltaFromNote,
   enqueueDecisionDeltasFromNotes,
 } from './decisionDeltaService';
+import { DECISION_OUTBOX_QUARANTINE_DIR } from './decisionOutboxCore';
 
 /** 当轮对话源（抽取条目的证据必须取自其中） */
 const SOURCE_TEXT =
@@ -125,7 +126,7 @@ describe('decisionDeltaService 决策增量入队与落盘', () => {
     expect(secondDoc.split('- [architecture_decision] 测试框架继续用 jest')).toHaveLength(2);
   });
 
-  it('撕裂队列文件不被消费，且不阻塞同批有效增量落盘', async () => {
+  it('撕裂队列文件被隔离，且不阻塞同批有效增量落盘', async () => {
     const tornDir = path.join(decisionQueueDir(memoryDir), 'thread-4');
     await fs.mkdir(tornDir, { recursive: true });
     const tornFile = path.join(tornDir, '1-torn.json');
@@ -148,9 +149,12 @@ describe('decisionDeltaService 决策增量入队与落盘', () => {
 
     const drained = await drainDecisionQueue(memoryDir);
     expect(drained.merged).toBe(1);
-    // info 撕裂文件留在原地待人工检查（永不消费）
-    await expect(fs.readFile(tornFile, 'utf-8')).resolves.toContain('半写');
-    expect(await fs.readdir(tornDir)).toEqual(['1-torn.json']);
+    // info 撕裂文件已在列举时移入隔离区（不参与合并，也不阻塞有效增量）
+    await expect(fs.stat(tornFile)).rejects.toMatchObject({ code: 'ENOENT' });
+    const quarantine = await fs.readdir(
+      path.join(decisionQueueDir(memoryDir), DECISION_OUTBOX_QUARANTINE_DIR),
+    );
+    expect(quarantine.some((name) => name.includes('1-torn.json'))).toBe(true);
   });
 
   it('consumeDecisionDeltas 清理空会话目录（重复消费幂等）', async () => {

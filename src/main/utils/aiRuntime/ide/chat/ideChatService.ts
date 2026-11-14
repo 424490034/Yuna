@@ -28,6 +28,7 @@ import {
   type ModelMessage,
   type ToolSet,
   type UserContent,
+  type LanguageModelUsage,
 } from 'ai';
 import { z } from 'zod';
 import type { StreamTextResult } from 'ai';
@@ -973,6 +974,10 @@ import {
   sumStepGateUsage,
   type SubagentStepUsageSource,
 } from './subAgentCostGateCore';
+// info 判官成本门：判官/后台判定逐次尝试前复用会话成本闸判定、成功后按真实 usage 记账
+import { createThreadJudgeCostGate } from './judgeCostGate';
+import { toJudgmentCostUsage } from '../../core/judgment/judgmentRunner';
+import type { JudgmentAttemptResult, JudgmentCostGateEvent } from '../../core/judgment/judgmentRunner';
 import {
   appendTurnContextToLastUser,
   buildTurnContextSection,
@@ -2518,6 +2523,30 @@ function quarantineSubagentReturn(text: string): string {
   return result.text;
 }
 
+/** 判官尝试结果：文本 + 归一化用量（供成本门按真实 token 记账，缺失用量不记账） */
+function buildJudgeAttemptResult(text: string, usage: LanguageModelUsage): JudgmentAttemptResult {
+  const normalized = extractStepUsage({ usage });
+  return {
+    text,
+    ...(normalized ? { usage: toJudgmentCostUsage(normalized) } : {}),
+  };
+}
+
+/** 判官成本门事件观测：拒付时记录日志与错误分类事件，成功记账不打点 */
+function observeJudgeCostGateRefusal(threadId: string, event: JudgmentCostGateEvent): void {
+  if (event.action === 'recorded') {
+    return;
+  }
+  aiLogger.warn(
+    `[ide-agent] 判官成本门拦截: thread=${threadId}, candidate=${event.candidateId}, scope=${event.refusal?.scope ?? 'unknown'}, spent=${event.refusal?.spent ?? 0}${event.refusal?.currency ?? ''}, budget=${event.refusal?.budget ?? 0}${event.refusal?.currency ?? ''}`,
+  );
+  emitObserve(STRATEGY_OBSERVE_ERROR_CLASSIFIED, {
+    phase: 'auto-thinking-classifier', action: 'cost-gate-skip', retryable: false,
+    truncated: false, transport: 'classifier', cont: false,
+    reason: event.refusal?.message ?? '判官成本门拒付，跳过模型调用',
+  }, { threadId });
+}
+
 /**
  * auto-thinking 难度分类 LLM 调用（judge 角色候选链语义）：
  * 候选顺序 = 设置页 roleModels.judge 专设判定模型（快链路，可路由到低成本端点）→ 会话模型（末位兜底）；
@@ -2545,7 +2574,16 @@ async function classifyAutoThinkingLevelViaLlm(
   const classifyStartedAt = Date.now();
   // info 判官原始输出捕获（决策钩子 raw 字段口径沿用内联链）
   let judgeRawText = '';
-  // info 判定候选链经统一判官入口执行（缓存/冷却/熔断/重试语义由其内部保证）
+  // info 判官成本门：与主轮共享会话成本闸累计器，超预算跳过判定并回退默认档位
+  const judgePricing = resolveCostGatePricing();
+  const judgeCostGate = createThreadJudgeCostGate({
+    threadId,
+    budgets: resolveCostGateBudgets(),
+    pricing: judgePricing.pricing,
+    ctx: judgePricing.ctx,
+    store: costGateStore,
+  });
+  // info 判定候选链经统一判官入口执行（缓存/冷却/熔断/重试/成本门语义由其内部保证）
   const outcome = await classifyAutoThinkingViaJudge({
     lastUserText,
     candidates: candidates.map((candidate) => ({
@@ -2567,9 +2605,12 @@ async function classifyAutoThinkingLevelViaLlm(
         });
         const text = await streamResult.text;
         judgeRawText = text;
-        return text;
+        // info 用量随判定结果返回，供成本门按真实 token 记账
+        return buildJudgeAttemptResult(text, await streamResult.usage);
       },
     })),
+    costGate: judgeCostGate,
+    onCostGate: (event) => observeJudgeCostGateRefusal(threadId, event),
   });
   // info 全部候选未判定：优先沿用线程上次成功档位，缺失时才回退固定 high
   if (outcome.level === undefined) {

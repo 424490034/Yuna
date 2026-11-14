@@ -17,7 +17,11 @@ import {
   JudgmentCooldown,
   JudgmentRunner,
   JudgmentTimeoutCooldown,
+  toJudgmentCostUsage,
+  type JudgmentCostGate,
+  type JudgmentCostGateEvent,
 } from '../../core/judgment/judgmentRunner';
+import { extractStepUsage } from '../../core/usageObserver';
 import {
   buildUnexpectedStopJudgePrompt,
   parseUnexpectedStopAnswer,
@@ -37,6 +41,10 @@ export interface UnexpectedStopJudgeOptions {
   timeoutMs?: number;
   /** 是否使用结果缓存（默认 true：同文本不重复调用） */
   useCache?: boolean;
+  /** 成本门（宿主按线程预算注入；缺省不设成本门） */
+  costGate?: JudgmentCostGate;
+  /** 成本门事件（可观测） */
+  onCostGate?: (event: JudgmentCostGateEvent) => void;
 }
 
 /** 默认输出 token 上限 */
@@ -84,6 +92,8 @@ export async function runUnexpectedStopJudge(
     // info 缓存键同时包含用户请求与末轮正文，避免同一句进度更新在不同任务下复用旧结论
     cacheKey: judgmentFingerprint(request ? `${request}\u0000${options.message}` : options.message),
     candidateId: options.modelConfig.modelId,
+    ...(options.costGate ? { costGate: options.costGate } : {}),
+    ...(options.onCostGate ? { onCostGate: options.onCostGate } : {}),
     run: async (signal) => {
       const result = await generateText({
         model: createLanguageModel(options.modelConfig),
@@ -96,7 +106,9 @@ export async function runUnexpectedStopJudge(
         // info 同时保留传输层自身超时兜底，任一信号触发即取消请求
         abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
-      return result.text;
+      // info 用量随判定结果返回，供成本门按真实 token 记账
+      const usage = extractStepUsage({ usage: result.usage });
+      return usage ? { text: result.text, usage: toJudgmentCostUsage(usage) } : { text: result.text };
     },
     parse: parseUnexpectedStopAnswer,
     fallback: undefined,

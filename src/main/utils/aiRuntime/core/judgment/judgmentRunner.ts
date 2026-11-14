@@ -12,8 +12,13 @@ import { isRetryableOneshotError, runOneshotRetry } from '../oneshotRetryCore';
 import type { JudgmentCache } from './judgmentCache';
 import { isJudgmentRejectionStatus } from './judgmentCooldown';
 import type { JudgmentCooldownGuard } from './judgmentCooldown';
-import { isJudgmentTimeoutError, runWithJudgmentTimeout } from './judgmentTimeout';
-import type { JudgmentTimeoutEvent, JudgmentTimeoutGuard } from './judgmentTimeout';
+import { isJudgmentTimeoutError, runWithJudgmentTimeout, type JudgmentTimeoutEvent, type JudgmentTimeoutGuard } from './judgmentTimeout';
+import { isJudgmentCostRefusedError, runJudgmentAttemptWithCost } from './judgmentCostGate';
+import type {
+  JudgmentAttemptResult,
+  JudgmentCostGate,
+  JudgmentCostGateEvent,
+} from './judgmentCostGate';
 
 // info 拒绝冷却实现与状态判定对外保持既有 import 路径
 export {
@@ -33,6 +38,9 @@ export {
   runWithJudgmentTimeout,
 } from './judgmentTimeout';
 export type { JudgmentTimeoutEvent, JudgmentTimeoutGuard } from './judgmentTimeout';
+// info 成本门契约与拒付错误对外导出（调用方按需组合）
+export { isJudgmentCostRefusedError, JudgmentCostRefusedError, toJudgmentCostUsage } from './judgmentCostGate';
+export type { JudgmentAttemptResult, JudgmentCostGate, JudgmentCostGateEvent, JudgmentCostRefusal, JudgmentCostUsage } from './judgmentCostGate';
 
 /** 熔断守卫契约（结构化最小接口，与守卫熔断器实现兼容） */
 export interface JudgmentCircuitGuard {
@@ -60,7 +68,9 @@ export type JudgmentRunSource =
   /** 模型调用失败，回退默认值 */
   | 'error-fallback'
   /** 单次调用超时，回退默认值 */
-  | 'timeout-fallback';
+  | 'timeout-fallback'
+  /** 成本门超预算跳过，回退默认值 */
+  | 'cost-fallback';
 
 /** 执行结论 */
 export interface JudgmentRunOutcome<T> {
@@ -80,8 +90,8 @@ export interface JudgmentRunOptions<T> {
   cacheKey: string;
   /** 候选标识（冷却/熔断按此维度记录） */
   candidateId: string;
-  /** 模型调用体（接收中止信号，支持时用于取消底层请求） */
-  run: (signal: AbortSignal) => Promise<string>;
+  /** 模型调用体（接收中止信号，支持时用于取消底层请求；可携带用量供成本门记账） */
+  run: (signal: AbortSignal) => Promise<string | JudgmentAttemptResult>;
   /** 输出解析（judgmentCore 校验或领域解析） */
   parse: JudgmentParse<T>;
   /** 失败回退默认值 */
@@ -94,6 +104,10 @@ export interface JudgmentRunOptions<T> {
   onRetry?: (error: unknown) => void;
   /** 本次调用硬超时（覆盖 runner 配置；两侧都未配置时不设截止，非正数关闭） */
   attemptTimeoutMs?: number;
+  /** 成本门（覆盖 runner 配置；每次尝试前判定、成功后记账） */
+  costGate?: JudgmentCostGate;
+  /** 成本门事件（可观测：拒付跳过 / 成功记账） */
+  onCostGate?: (event: JudgmentCostGateEvent) => void;
 }
 
 /** runner 依赖 */
@@ -110,6 +124,10 @@ export interface JudgmentRunnerDeps<T> {
   attemptTimeoutMs?: number;
   /** 超时回调（可观测；仅在真实超时并进入冷却时触发一次） */
   onTimeout?: (event: JudgmentTimeoutEvent) => void;
+  /** 成本门（缺省不设成本门） */
+  costGate?: JudgmentCostGate;
+  /** 成本门事件（可观测） */
+  onCostGate?: (event: JudgmentCostGateEvent) => void;
   /** 时钟源（测试可注入受控时钟，缺省系统时间） */
   now?: () => number;
 }
@@ -163,16 +181,30 @@ export class JudgmentRunner<T> {
     ) {
       return { value: options.fallback, source: 'guarded-fallback', attempts: 0, retried: false };
     }
+    const costGate = options.costGate ?? this.deps.costGate;
+    const onCostGate = options.onCostGate ?? this.deps.onCostGate;
     let attempts = 0;
     try {
       const retried = await runOneshotRetry({
         run: () => {
-          attempts += 1;
-          return runWithJudgmentTimeout((signal) => options.run(signal), timeoutMs);
+          const attempt = attempts + 1;
+          return runJudgmentAttemptWithCost({
+            ...(costGate ? { gate: costGate } : {}),
+            candidateId: options.candidateId,
+            attempt,
+            // info 成本门先于真实调用：超预算直接拒付，不产生 provider 请求
+            run: async () => {
+              attempts = attempt;
+              return runWithJudgmentTimeout((signal) => options.run(signal), timeoutMs);
+            },
+            ...(onCostGate ? { onEvent: onCostGate } : {}),
+          });
         },
-        // info 超时不得重试（即使调用方自定义判据声明可重试），否则会二次拖住整轮
+        // info 超时/成本门拒付不得重试（即使调用方自定义判据声明可重试）
         isRetryable: (error) =>
-          !isJudgmentTimeoutError(error) && (options.isRetryable ?? isRetryableOneshotError)(error),
+          !isJudgmentTimeoutError(error) &&
+          !isJudgmentCostRefusedError(error) &&
+          (options.isRetryable ?? isRetryableOneshotError)(error),
         onRetry: options.onRetry,
       });
       const value = options.parse(retried.value);
@@ -191,6 +223,10 @@ export class JudgmentRunner<T> {
       }
       return { value, source: 'model', attempts: retried.attempts, retried: retried.retried };
     } catch (error) {
+      // info 成本门拒付：跳过本次判定并回退默认值（不重试，避免超预算后反复付费空转）
+      if (isJudgmentCostRefusedError(error)) {
+        return { value: options.fallback, source: 'cost-fallback', attempts, retried: false };
+      }
       // info 单次超时：候选进入短时冷却并回退默认值（不重试，避免持续拖住整轮）
       if (isJudgmentTimeoutError(error)) {
         this.deps.timeoutCooldown?.markTimedOut(options.candidateId, now());

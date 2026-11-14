@@ -77,7 +77,12 @@ import {
   resumeSubagentFromInit,
   runBtwQuestion,
   setThreadSurfaceOrigin,
+  costGateStore,
+  resolveCostGateBudgets,
+  resolveCostGatePricing,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+// info 判官成本门：续跑判定逐次尝试前复用会话成本闸，超预算跳过并回退（fail-open）
+import { createThreadJudgeCostGate } from '../../../aiRuntime/ide/chat/judgeCostGate';
 // info 线程删除联动清理该线程调试会话（含 pending 断点）
 import { disposeDapSession } from '../../../aiRuntime/ide/dap/dapToolSession';
 import {
@@ -5195,11 +5200,29 @@ async function scheduleGenericContinuationTurn(
   ) {
     const judgeConfig = resolveIdeAuxiliaryModelConfig('judge', threadId);
     const userRequest = readLatestUserRequest(threadId);
+    // info 续跑判官接入成本门：与主轮共享会话累计器，超预算时跳过模型调用（不触发续跑）
+    const judgePricing = resolveCostGatePricing();
+    const judgeCostGate = createThreadJudgeCostGate({
+      threadId,
+      budgets: resolveCostGateBudgets(),
+      pricing: judgePricing.pricing,
+      ctx: judgePricing.ctx,
+      store: costGateStore,
+    });
     const verdict = judgeConfig
       ? await runUnexpectedStopJudge({
           modelConfig: judgeConfig,
           message: signal.assistantText,
           ...(userRequest ? { request: userRequest } : {}),
+          costGate: judgeCostGate,
+          onCostGate: (event) => {
+            if (event.action === 'refused') {
+              // info 观测：续跑判定成本门拒付（fail-open 不触发续跑）
+              aiLogger.warn(
+                `[ide-agent] 续跑判官成本门拦截: thread=${threadId}, candidate=${event.candidateId}, scope=${event.refusal?.scope ?? 'unknown'}`,
+              );
+            }
+          },
         })
       : undefined;
     if (verdict === true) {

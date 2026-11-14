@@ -325,6 +325,13 @@ export interface CostGateStore {
     ctx: PeakPricingContext;
     nowMs?: number;
   }): CostGateTurnRecord;
+  /** 直接并入一笔已计价成本（未知价目时的兜底记账，不新增线程键） */
+  recordCost(input: {
+    threadId: string;
+    cost: number;
+    currency?: PriceCurrency;
+    nowMs?: number;
+  }): void;
 }
 
 /**
@@ -384,6 +391,31 @@ export function createCostGateStore(options?: { maxThreads?: number }): CostGate
         sessionSpent: state.sessionSpent,
         dailySpent: state.dailySpent,
       };
+    },
+    recordCost(input) {
+      // info 未知价目兜底：沿用线程既有币种，首次记账按传入币种初始化
+      if (!(input.cost > 0)) {
+        return;
+      }
+      const nowMs = input.nowMs ?? Date.now();
+      const previous = threads.get(input.threadId);
+      const currency = previous?.state.currency ?? input.currency ?? 'USD';
+      const previousState = previous?.state ?? {
+        currency,
+        sessionSpent: 0,
+        dailySpent: 0,
+        dailyKey: dailyKeyOf(nowMs),
+      };
+      const state = recordCostGateSpend({ state: previousState, cost: input.cost, nowMs });
+      if (!previous && threads.size >= maxThreads) {
+        const oldest = [...threads.entries()].sort(
+          (a, b) => a[1].lastActiveMs - b[1].lastActiveMs
+        )[0];
+        if (oldest) {
+          threads.delete(oldest[0]);
+        }
+      }
+      threads.set(input.threadId, { state, lastActiveMs: nowMs });
     },
   };
 }
