@@ -33,6 +33,28 @@ jest.mock('node:child_process', () => ({
   spawn: jest.fn(),
 }));
 
+// info mock 远程 transport 以便断言其收到的 fetch 配置
+jest.mock('@modelcontextprotocol/sdk/client/sse.js', () => {
+  const actual = jest.requireActual('@modelcontextprotocol/sdk/client/sse.js');
+  return {
+    ...actual,
+    SSEClientTransport: jest
+      .fn()
+      .mockImplementation((url: unknown, opts: unknown) => ({ __url: url, __opts: opts })),
+  };
+});
+
+// info mock Streamable HTTP transport 以便断言其收到的 fetch 配置
+jest.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => {
+  const actual = jest.requireActual('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  return {
+    ...actual,
+    StreamableHTTPClientTransport: jest
+      .fn()
+      .mockImplementation((url: unknown, opts: unknown) => ({ __url: url, __opts: opts })),
+  };
+});
+
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -40,8 +62,11 @@ import path from 'node:path';
 import tls from 'node:tls';
 
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { SseError } from '@modelcontextprotocol/sdk/client/sse.js';
-import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import {
   redactSensitive,
@@ -64,6 +89,7 @@ import {
   OAUTH_CALLBACK_TIMEOUT_MS,
 } from '../transport/index';
 import { __resetMcpExtraCaCache } from '../mcpExtraCaCore';
+import { __resetMcpCaDispatcherCache } from '../mcpHttpFetchCore';
 import type { McpServerConfig } from '../types';
 
 // info 构造 SseError 辅助(event 参数不参与降级判断，用 undefined 占位)
@@ -636,30 +662,112 @@ describe('buildStdioTransport stdio 构建器', () => {
   });
 });
 
+// info 读取远程 transport mock 最近一次构造选项
+function getLastTransportFetch(mock: jest.Mock): (url: string, init?: RequestInit) => Promise<Response> {
+  const calls = mock.mock.calls;
+  const opts = calls[calls.length - 1][1] as { fetch: (url: string, init?: RequestInit) => Promise<Response> };
+  return opts.fetch;
+}
+
 describe('buildSseTransport / buildStreamableHttpTransport', () => {
+  let originalEnv: string | undefined;
+
+  beforeEach(() => {
+    originalEnv = process.env.NODE_EXTRA_CA_CERTS;
+    delete process.env.NODE_EXTRA_CA_CERTS;
+    __resetMcpExtraCaCache();
+    __resetMcpCaDispatcherCache();
+    (SSEClientTransport as unknown as jest.Mock).mockClear();
+    (StreamableHTTPClientTransport as unknown as jest.Mock).mockClear();
+  });
+
+  afterEach(() => {
+    if (originalEnv === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
+    else process.env.NODE_EXTRA_CA_CERTS = originalEnv;
+    __resetMcpExtraCaCache();
+    __resetMcpCaDispatcherCache();
+    jest.restoreAllMocks();
+  });
+
   it('buildSseTransport 创建 SSEClientTransport', async () => {
     const cfg = makeConfig({ transport: 'sse', baseUrl: 'http://localhost:1234/sse' });
     const t = await buildSseTransport(cfg);
     expect(t).toBeDefined();
+    expect(SSEClientTransport).toHaveBeenCalledTimes(1);
   });
 
-  it('buildSseTransport 透传 headers', async () => {
+  it('SSE transport 收到的 fetch 合并配置头后真正发送', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     const cfg = makeConfig({
       transport: 'sse',
       baseUrl: 'http://localhost:1234/sse',
-      headers: { 'X-Test': '1' },
+      headers: { Authorization: 'Bearer cfg', 'X-Tenant': 'tenant-1' },
     });
-    const t = await buildSseTransport(cfg);
-    expect(t).toBeDefined();
+    await buildSseTransport(cfg);
+    const configuredFetch = getLastTransportFetch(SSEClientTransport as unknown as jest.Mock);
+    expect(typeof configuredFetch).toBe('function');
+
+    await configuredFetch('http://localhost:1234/sse', {
+      method: 'POST',
+      headers: { 'Mcp-Session-Id': 's-1' },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const init = fetchSpy.mock.calls[0][1] as RequestInit;
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer cfg');
+    expect(headers['X-Tenant']).toBe('tenant-1');
+    expect(headers['Mcp-Session-Id']).toBe('s-1');
   });
 
-  it('buildStreamableHttpTransport 创建 StreamableHTTPClientTransport', async () => {
+  it('Streamable HTTP transport 收到的 fetch 合并配置头后真正发送', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     const cfg = makeConfig({
       transport: 'streamableHttp',
       baseUrl: 'http://localhost:1234/mcp',
+      headers: { 'X-API-Key': 'cfg-key', 'X-Tenant': 'tenant-2' },
     });
-    const t = await buildStreamableHttpTransport(cfg);
-    expect(t).toBeDefined();
+    await buildStreamableHttpTransport(cfg);
+    const configuredFetch = getLastTransportFetch(
+      StreamableHTTPClientTransport as unknown as jest.Mock,
+    );
+
+    await configuredFetch('http://localhost:1234/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    const init = fetchSpy.mock.calls[0][1] as RequestInit;
+    const headers = init.headers as Record<string, string>;
+    expect(headers['X-API-Key']).toBe('cfg-key');
+    expect(headers['X-Tenant']).toBe('tenant-2');
+    expect(headers['Content-Type']).toBe('application/json');
+  });
+
+  it('服务器 extraCa 内联 PEM 非法时给出可读错误', async () => {
+    const cfg = makeConfig({
+      transport: 'sse',
+      baseUrl: 'https://localhost:1234/sse',
+      extraCa: '-----BEGIN CERTIFICATE-----\nnot-a-real-cert\n-----END CERTIFICATE-----',
+    });
+    await expect(buildSseTransport(cfg)).rejects.toThrow(/PEM/);
+  });
+
+  it('服务器 extraCa 文件路径合法时构建成功', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-server-ca-'));
+    const caPath = path.join(dir, 'server-ca.pem');
+    fs.writeFileSync(caPath, tls.rootCertificates[0], 'utf8');
+    try {
+      const cfg = makeConfig({
+        transport: 'sse',
+        baseUrl: 'https://localhost:1234/sse',
+        extraCa: caPath,
+      });
+      const t = await buildSseTransport(cfg);
+      expect(t).toBeDefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

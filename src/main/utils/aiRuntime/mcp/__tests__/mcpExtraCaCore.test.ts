@@ -12,6 +12,7 @@ import * as forge from 'node-forge';
 import {
   McpExtraCaError,
   mergeCaWithSystemRoots,
+  normalizeMcpExtraCaInput,
   resolveMcpExtraCa,
   __resetMcpExtraCaCache,
 } from '../mcpExtraCaCore';
@@ -136,6 +137,22 @@ describe('resolveMcpExtraCa', () => {
 
     const second = resolveMcpExtraCa();
     expect(second?.pem).toBe(tls.rootCertificates[1].trim());
+  });
+});
+
+// info 服务器配置字符串按内容类型归一化
+describe('normalizeMcpExtraCaInput', () => {
+  it('空值返回 undefined', () => {
+    expect(normalizeMcpExtraCaInput()).toBeUndefined();
+    expect(normalizeMcpExtraCaInput('   ')).toBeUndefined();
+  });
+
+  it('含 PEM 头视为内联证书', () => {
+    expect(normalizeMcpExtraCaInput(VALID_CA)).toEqual({ pem: VALID_CA.trim() });
+  });
+
+  it('普通字符串视为文件路径', () => {
+    expect(normalizeMcpExtraCaInput('/etc/mcp/ca.pem')).toEqual({ filePath: '/etc/mcp/ca.pem' });
   });
 });
 

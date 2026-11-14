@@ -34,6 +34,8 @@ export interface McpFetchOptions extends McpHeaderSources {
   ca?: string[];
   // info 测试注入的 fetch 实现
   fetchImpl?: FetchLike;
+  // info 凭据头被互斥丢弃时的回调，仅传头名
+  onDroppedCredentialHeaders?: (names: string[]) => void;
 }
 
 // info 将 HeadersInit 归一化为普通对象
@@ -83,10 +85,14 @@ export function toReadableMcpTlsError(error: unknown, url: string | URL): Error 
   const host = extractHost(url);
   return new McpTlsError(
     `MCP 连接 ${host} 的 TLS 证书校验失败（${code ?? '未知证书错误'}）：${reason}。` +
-      '若服务端使用私有 CA，请通过 NODE_EXTRA_CA_CERTS 配置 PEM 证书文件或内容。',
+      '若服务端使用私有 CA，请通过 NODE_EXTRA_CA_CERTS 配置 PEM 证书文件或内容，' +
+      '或为该服务器配置 extraCa（PEM 内容或文件路径）。',
     { cause: error, code },
   );
 }
+
+// info 分发器缓存上限，超过后淘汰最久未使用的连接池
+const DISPATCHER_CACHE_LIMIT = 4;
 
 // info 分发器缓存：相同 CA 列表复用同一连接池，避免重连反复创建 Agent
 const dispatcherCache = new Map<string, Dispatcher>();
@@ -98,8 +104,16 @@ function caCacheKey(ca: string[]): string {
   return hash.digest('hex');
 }
 
+// info 关闭分发器并忽略关闭失败，避免淘汰路径影响在途请求
+function closeDispatcher(dispatcher: Dispatcher): void {
+  void dispatcher.close().catch(() => undefined);
+}
+
 // info 清理分发器缓存（供测试与证书轮换场景使用）
 export function __resetMcpCaDispatcherCache(): void {
+  for (const dispatcher of dispatcherCache.values()) {
+    closeDispatcher(dispatcher);
+  }
   dispatcherCache.clear();
 }
 
@@ -108,7 +122,23 @@ export function createMcpCaDispatcher(ca?: string[]): Dispatcher | undefined {
   if (!ca || ca.length === 0) return undefined;
   const key = caCacheKey(ca);
   const cached = dispatcherCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    // info 命中后移到队尾，维持 LRU 顺序
+    dispatcherCache.delete(key);
+    dispatcherCache.set(key, cached);
+    return cached;
+  }
+
+  // info 超限时淘汰队首（最久未使用）分发器并关闭
+  if (dispatcherCache.size >= DISPATCHER_CACHE_LIMIT) {
+    const oldestKey = dispatcherCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = dispatcherCache.get(oldestKey);
+      dispatcherCache.delete(oldestKey);
+      if (oldest) closeDispatcher(oldest);
+    }
+  }
+
   const dispatcher = new Agent({ connect: { ca } });
   dispatcherCache.set(key, dispatcher);
   return dispatcher;
@@ -118,14 +148,26 @@ export function createMcpCaDispatcher(ca?: string[]): Dispatcher | undefined {
 export function createMcpFetch(options: McpFetchOptions): FetchLike {
   const dispatcher = options.fetchImpl ? undefined : createMcpCaDispatcher(options.ca);
   const injectedFetch = options.fetchImpl;
+  // info 已上报的丢弃组合，避免每次请求重复告警
+  const reportedDrops = new Set<string>();
+
+  // info 上报被丢弃的凭据头名，不含任何头值
+  const reportDropped = (names: string[]): void => {
+    if (!options.onDroppedCredentialHeaders || names.length === 0) return;
+    const signature = [...names].sort().join('|');
+    if (reportedDrops.has(signature)) return;
+    reportedDrops.add(signature);
+    options.onDroppedCredentialHeaders(names);
+  };
 
   return async (url, init) => {
     const requestHeaders = headersToRecord(init?.headers);
-    const { headers } = mergeMcpHeaders({
+    const { headers, droppedCredentialHeaders } = mergeMcpHeaders({
       staticHeaders: options.staticHeaders,
       authHeaders: options.authHeaders,
       requestHeaders,
     });
+    reportDropped(droppedCredentialHeaders);
     const nextInit: RequestInit = { ...init, headers };
 
     try {
