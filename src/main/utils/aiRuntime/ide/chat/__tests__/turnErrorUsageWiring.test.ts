@@ -109,15 +109,21 @@ describe('失败/中止轮 usage 落账接线（purpose=turn-error）', () => {
     expect(metrics.inputTokens).toBe(1000);
   });
 
-  it('缓存效果聚合计入 subagent 事件（按父线程归集的完整轮次样本）', () => {
+  it('缓存效果聚合将 subagent 事件单列统计（不混入主会话命中率）', () => {
+    // info 依据 usageStatsService 口径：子代理 system/历史与主轮不同，单列统计避免系统性拉低主会话命中率
     const events: IdeUsageEvent[] = [
       { at: 1, modelId: 'm', threadId: 'a', input: 1000, cacheRead: 800 },
       { at: 2, modelId: 'm', threadId: 'a', purpose: 'subagent', input: 500, cacheRead: 400 },
     ];
     const metrics = aggregateThreadCacheMetrics(events, 'a');
-    expect(metrics.turns).toBe(2);
-    expect(metrics.inputTokens).toBe(1500);
-    expect(metrics.cacheReadTokens).toBe(1200);
+    // info 主会话仅计主轮事件，子代理事件进入独立计数
+    expect(metrics.turns).toBe(1);
+    expect(metrics.inputTokens).toBe(1000);
+    expect(metrics.cacheReadTokens).toBe(800);
+    expect(metrics.subagentTurns).toBe(1);
+    expect(metrics.subagentInputTokens).toBe(500);
+    expect(metrics.subagentCacheReadTokens).toBe(400);
+    expect(metrics.subagentHitRate).toBe(80);
   });
 });
 
