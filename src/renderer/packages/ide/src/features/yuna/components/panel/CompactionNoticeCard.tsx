@@ -71,6 +71,15 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 					aria-hidden
 				/>
 			</button>
+			{/* 折叠态显示用短摘要：只做预览，展开后以完整摘要正文为准 */}
+			{!expanded && meta.displaySummary ? (
+				<p className="ref-msg-compaction-summary">
+					<span className="ref-msg-compaction-summary-label">
+						{t('agent.compaction.displaySummaryLabel')}
+					</span>
+					<span className="ref-msg-compaction-summary-text">{meta.displaySummary}</span>
+				</p>
+			) : null}
 			{/* 死路告警：常驻展示（不随展开态隐藏），解释「压缩了仍然很满」的原因 */}
 			{meta.deadEndWarning ? (
 				<p className="ref-msg-aside-warning" role="alert">

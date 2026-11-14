@@ -28,6 +28,7 @@ import {
   type PluginRuntimeState,
 } from './pluginRuntimeService';
 import { configurePluginInstallProviders, installMarketplacePlugin, pluginViewFromEntry } from './pluginInstall';
+import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
@@ -435,8 +436,8 @@ export async function installPluginFromDirectory(
   }
   const targetDir = path.join(targetRoot, path.basename(sourceDir));
   try {
-    await fs.mkdir(path.dirname(targetDir), { recursive: true });
-    await fs.cp(sourceDir, targetDir, { recursive: true });
+    // info 升级重装按原子替换落位：新版本丢弃的技能目录/文件不残留在旧安装目录
+    materializeLocalPluginInstall(sourceDir, targetDir);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

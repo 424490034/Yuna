@@ -70,6 +70,8 @@ export type ChatCompactionMeta = {
 	freedTokens?: number;
 	/** 压缩发生时间戳（毫秒） */
 	at: number;
+	/** 显示用短摘要（折叠态预览；与主进程 CompactionNoticeMeta 一致，缺省不展示） */
+	displaySummary?: string;
 	/**
 	 * 被压缩区间内 TaskCreate 工具调用 id 集合（子 Agent 卡片锚点；与主进程 CompactionNoticeMeta 一致）。
 	 * 压缩丢弃了原 assistant 消息，渲染层据此把卡片挂回压缩点之后。

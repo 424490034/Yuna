@@ -34,6 +34,15 @@ import {
 import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
 // info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
 import { seedThreadTitle } from './threadTitleSeed';
+// info 标题漂移判官：间隔到达后先判标题是否仍贴合最近对话，仅在漂移时重生成
+import {
+  buildTitleDriftTurns,
+  renderTitleDriftContext,
+  shouldCheckTitleDrift,
+  type TitleDriftSourceMessage,
+} from '../../../aiRuntime/ide/chat/titleDriftCore';
+import { judgeTitleDrift } from '../../../aiRuntime/ide/chat/titleDriftJudge';
+import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
 // info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
 import {
   closeTerminalAcpSession,
@@ -115,6 +124,8 @@ import {
   type CompactionNoOpReason,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
+// info 显示用短摘要：从压缩正文派生折叠态预览，只挂展示元数据
+import { buildCompactionDisplaySummary } from '../../../aiRuntime/ide/chat/compactionDisplaySummaryCore';
 // info /compact 模式与 focus 参数解析（soft / remote / snapcompact + focus）
 import {
   appendCompactModeReport,
@@ -3569,6 +3580,164 @@ async function upgradeThreadTitleByModel(
   }
 }
 
+/** 标题漂移判定已结算到的操作员提示数（线程级；进程内缓存，重启后重新累计） */
+const titleDriftPromptCursor = new Map<string, number>();
+
+/** 会话消息最小读取面（漂移判定只读角色、正文与元数据） */
+type TitleDriftMessageLike = {
+  /** 角色 */
+  role: string;
+  /** 正文 */
+  content?: string;
+  /** 附加元数据 */
+  meta?: unknown;
+};
+
+/**
+ * 判断消息是否为真实操作员提示：排除压缩卡、压缩分隔线、命令原文与系统通知。
+ * @param message 会话消息
+ * @returns 操作员提示 true
+ */
+function isTitleDriftOperatorPrompt(message: TitleDriftMessageLike): boolean {
+  if (message.role !== 'user') {
+    return false;
+  }
+  const meta =
+    message.meta && typeof message.meta === 'object' && !Array.isArray(message.meta)
+      ? (message.meta as {
+          compaction?: unknown;
+          compactionDivider?: unknown;
+          compactCommand?: unknown;
+          systemEvent?: unknown;
+        })
+      : undefined;
+  if (meta?.compaction !== undefined || meta?.compactionDivider !== undefined) {
+    return false;
+  }
+  if (meta?.compactCommand === true || meta?.systemEvent === true) {
+    return false;
+  }
+  return String(message.content ?? '').trim().length > 0;
+}
+
+/**
+ * 会话消息转漂移窗口输入：用户只取真实提示，助手结构化正文展开为可读文本。
+ * @param messages 会话消息
+ * @returns 漂移窗口输入
+ */
+function toTitleDriftSourceMessages(
+  messages: readonly TitleDriftMessageLike[],
+): TitleDriftSourceMessage[] {
+  const out: TitleDriftSourceMessage[] = [];
+  for (const message of messages) {
+    if (message.role === 'user') {
+      if (isTitleDriftOperatorPrompt(message)) {
+        out.push({ role: 'user', text: String(message.content ?? '') });
+      }
+      continue;
+    }
+    if (message.role === 'assistant') {
+      const text = flattenStructuredAssistantText(String(message.content ?? ''));
+      if (text.trim()) {
+        out.push({ role: 'assistant', text });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 解析标题漂移判官模型：判官角色优先，其次标题角色，最后回落会话模型。
+ * @param threadId 线程 id
+ * @param modelId 会话模型条目 id（可选）
+ * @returns 运行时配置；全部不可用 null
+ */
+function resolveTitleDriftModelConfig(
+  threadId: string,
+  modelId?: string,
+): AIAssistantRuntimeConfig | null {
+  const judge = resolveIdeAuxiliaryModelConfig('judge', threadId);
+  if (judge) {
+    return judge;
+  }
+  const title = resolveIdeAuxiliaryModelConfig('title', threadId);
+  if (title) {
+    return title;
+  }
+  if (!modelId) {
+    return null;
+  }
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  return resolution.ok && 'config' in resolution ? resolution.config : null;
+}
+
+/**
+ * 标题漂移刷新：达到间隔后先判标题是否仍贴合最近对话；
+ * 判官不可用不结算（下次收尾再问），判为漂移才按最近对话重生成标题。
+ * @param params 宿主窗口、线程与模型条目 id
+ */
+async function maybeRefreshThreadTitleByDrift(params: {
+  yunaWinId: string;
+  threadId: string;
+  modelId?: string;
+}): Promise<void> {
+  const snapshot = readSnapshot();
+  const target = snapshot.threads.find((t) => t.id === params.threadId);
+  // info 线程缺失/手动命名：清理计数，停止漂移刷新
+  if (!target || target.titleSource === 'manual') {
+    titleDriftPromptCursor.delete(params.threadId);
+    return;
+  }
+  // info 默认占位（首轮尚未命名）不参与漂移刷新
+  if (target.title === DEFAULT_THREAD_TITLE) {
+    return;
+  }
+  const source = toTitleDriftSourceMessages(snapshot.messages[params.threadId] ?? []);
+  const userPromptCount = source.filter((turn) => turn.role === 'user').length;
+  const lastChecked = titleDriftPromptCursor.get(params.threadId) ?? 0;
+  if (!shouldCheckTitleDrift({ userPromptCount, lastCheckedPromptCount: lastChecked })) {
+    return;
+  }
+  const recent = buildTitleDriftTurns(source);
+  if (recent.length === 0) {
+    return;
+  }
+  const modelConfig = resolveTitleDriftModelConfig(params.threadId, params.modelId);
+  if (!modelConfig) {
+    return;
+  }
+  const drifted = await judgeTitleDrift({ title: target.title, recent, modelConfig });
+  // info 判官不可用/无法解析：保留计数，下次收尾再问
+  if (drifted === undefined) {
+    return;
+  }
+  titleDriftPromptCursor.set(params.threadId, userPromptCount);
+  if (!drifted) {
+    return;
+  }
+  const generated = await generateIdeThreadTitle(params.modelId, renderTitleDriftContext(recent));
+  if (!generated) {
+    return;
+  }
+  const fresh = readSnapshot();
+  const freshTarget = fresh.threads.find((t) => t.id === params.threadId);
+  // info 竞态守卫：判定期间被手动命名或标题已变则放弃覆盖
+  if (
+    !freshTarget ||
+    freshTarget.titleSource === 'manual' ||
+    freshTarget.title !== target.title
+  ) {
+    return;
+  }
+  freshTarget.title = generated;
+  writeSnapshot(fresh);
+  broadcastToYunaWindows('ide-chat:event', {
+    type: 'thread_title_updated',
+    threadId: params.threadId,
+    title: generated,
+  });
+}
+
 /**
  * 首条用户消息落库即播种标题：截断占位（titleSource=auto）+ fire-and-forget 模型升级。
  * 中断轮（onPersistPartial）不再丢标题；onFinish 既有命名分支因 title 已非默认值自然跳过。
@@ -3929,6 +4098,12 @@ function dispatchTeamTurn(
           );
         }
         writeSnapshot(next);
+        // info 标题漂移判定：间隔到达后先判是否仍贴合最近对话，漂移才重生成
+        void maybeRefreshThreadTitleByDrift({
+          yunaWinId,
+          threadId,
+          modelId: asString(payload.modelId) || undefined,
+        });
         // info 统一 append 入口：团队助手消息镜像到磁盘 JSONL
         appendSessionEntry(threadId);
       }
@@ -5810,6 +5985,12 @@ function dispatchTurn(
           writeSnapshot(next);
           void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, effectiveTurnModelId);
         }
+        // info 标题漂移判定：间隔到达后先判是否仍贴合最近对话，漂移才重生成
+        void maybeRefreshThreadTitleByDrift({
+          yunaWinId,
+          threadId,
+          modelId: effectiveTurnModelId,
+        });
         // info 记录抽取基线候选（仅当抽取成功/空产出结算时推进，失败保留下轮重抽）
         if (shouldExtract) {
           memoryBaselinePending = {
@@ -5983,12 +6164,14 @@ function dispatchTurn(
         }
         // info 压缩提示卡作为独立旁注消息插在首条（原位回写不改变消息序列语义，故插在索引 0）；
         // info 首条已是压缩卡时原地替换（防重试链路反复 budget 落库堆叠卡片）
+        const budgetDisplaySummary = buildCompactionDisplaySummary(payload.summaryText);
         const noticeMeta: CompactionNoticeMeta = {
           level: 'budget',
           compressedCount: plan.trimmedResultCount,
           keptCount: merged.length,
           freedTokens: plan.freedTokens,
           at: Date.now(),
+          ...(budgetDisplaySummary ? { displaySummary: budgetDisplaySummary } : {}),
           ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         };
         const budgetCard = buildCompactionSummaryMessage(
@@ -6041,6 +6224,7 @@ function dispatchTurn(
       ]);
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
     // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
+    const summaryDisplaySummary = buildCompactionDisplaySummary(payload.summaryText);
     const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
         {
           level: payload.level,
@@ -6048,6 +6232,7 @@ function dispatchTurn(
           keptCount: keptTail.length,
           freedTokens: Math.max(0, estimateHistoryTokens(prev) - tokensAfter),
           at: Date.now(),
+          ...(summaryDisplaySummary ? { displaySummary: summaryDisplaySummary } : {}),
           ...(payload.line ? { line: payload.line } : {}),
           ...(payload.signature ? { signature: payload.signature } : {}),
           ...(payload.modelId ? { modelId: payload.modelId } : {}),
@@ -7256,6 +7441,7 @@ async function runCompactionForThread(
       ...keptTail,
     ]);
     // info 压缩提示元数据（渲染层系统卡片数据源）；level 仅 summary/fallback 两态
+    const manualDisplaySummary = buildCompactionDisplaySummary(summaryText);
     const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
       {
         level: compacted.level === 'summary' ? 'summary' : 'fallback',
@@ -7263,6 +7449,7 @@ async function runCompactionForThread(
         keptCount: keptTail.length,
         freedTokens: Math.max(0, beforeTokens - tokensAfter),
         at: Date.now(),
+        ...(manualDisplaySummary ? { displaySummary: manualDisplaySummary } : {}),
         ...(persistedLine ? { line: persistedLine } : {}),
         ...(compacted.signature ? { signature: compacted.signature } : {}),
       },
