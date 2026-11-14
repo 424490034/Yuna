@@ -1,78 +1,49 @@
 /**
- * 钩子契约（多类钩子 + 异常隔离）
+ * 钩子执行契约（稳定结果语义 + 异常与超时隔离）
  *
  * 口径：
- * - 钩子类型：工具执行前（可拒绝 / 可改写入参）、工具执行后（可标注结果）、会话结束（可落盘）、
- *   应用退出前（可拒绝本次退出）；
- * - 钩子异常**不阻断主流程**（默认放行），异常进 `errors` 供观测；
- * - 前置钩子或退出前钩子显式拒绝时短路后续钩子并返回原因。
+ * - 处理器可声明 ok / block / override；运行时额外产生 error / timeout；
+ * - 钩子按注册顺序执行；block 立即短路，override 后者覆盖前者；
+ * - 注入型附加上下文按注册顺序去重累积，阻断时整体丢弃；
+ * - 超时与异常都不得挂死主流程，也不得把 allowed 置为 false；
+ * - 聚合状态优先暴露运行时失败：block > timeout > error > override > ok。
  */
 
-/** 钩子类型 */
-export type HookKind = 'pre-tool' | 'post-tool' | 'session-end' | 'pre-shutdown';
+import {
+  appendHookContext,
+  classifyHookResult,
+  resolveDefaultBlockReason,
+  type HookDefinition,
+  type HookErrorRecord,
+  type HookKind,
+  type HookPayload,
+  type HookRunResult,
+  type HookOutcome,
+  type HookOutcomeStatus,
+} from './hookResultCore';
+import { resolveHookTimeoutMs, runHookHandlerWithTimeout } from './hookTimeoutCore';
 
-/** 钩子结论 */
-export interface HookResult {
-  /** 是否放行（前置钩子与退出前钩子的拒绝生效） */
-  allow?: boolean;
-  /** 拒绝原因 */
-  reason?: string;
-  /** 改写后的入参（仅前置钩子） */
-  mutatedInput?: unknown;
-  /** 标注信息（仅后置钩子） */
-  note?: string;
-}
-
-/** 钩子执行载荷 */
-export interface HookPayload {
-  /** 工具名（工具类钩子有效） */
-  toolName?: string;
-  /** 入参 / 结果 */
-  input?: unknown;
-  /** 工具执行结果（仅后置钩子） */
-  result?: unknown;
-  /** 会话 id */
-  sessionId?: string;
-}
-
-/** 钩子处理器 */
-export type HookHandler = (
-  payload: HookPayload,
-) => Promise<HookResult | void> | HookResult | void;
-
-/** 钩子定义 */
-export interface HookDefinition {
-  /** 名称（用于错误归因） */
-  name: string;
-  /** 类型 */
-  kind: HookKind;
-  /** 处理器 */
-  handler: HookHandler;
-}
-
-/** 执行结论 */
-export interface HookRunResult {
-  /** 是否放行 */
-  allowed: boolean;
-  /** 拒绝原因 */
-  blockedBy?: string;
-  /** 拒绝说明 */
-  reason?: string;
-  /** 最终入参（可能被前置钩子改写） */
-  input?: unknown;
-  /** 各钩子结论 */
-  results: Array<{ name: string; result?: HookResult }>;
-  /** 异常（钩子名 + 说明） */
-  errors: Array<{ name: string; message: string }>;
-  /** 标注信息（后置钩子） */
-  notes: string[];
-}
+export {
+  DEFAULT_HOOK_TIMEOUT_MS,
+  HookTimeoutSignal,
+  classifyHookResult,
+  type HookDefinition,
+  type HookErrorRecord,
+  type HookHandler,
+  type HookKind,
+  type HookOutcome,
+  type HookOutcomeStatus,
+  type HookPayload,
+  type HookResult,
+  type HookRunResult,
+  type HookVerdict,
+} from './hookResultCore';
 
 /**
  * 执行指定类型的钩子
  *
  * @param kind 钩子类型
- * @param hooks 全部钩子（内部按类型过滤）
+ * @param hooks 全部钩子（内部按类型过滤，保持注册顺序）
  * @param payload 执行载荷
  * @returns 执行结论
  */
@@ -82,58 +53,108 @@ export async function runHooks(
   payload: HookPayload = {},
 ): Promise<HookRunResult> {
   const results: HookRunResult['results'] = [];
-  const errors: HookRunResult['errors'] = [];
+  const outcomes: HookOutcome[] = [];
+  const errors: HookErrorRecord[] = [];
   const notes: string[] = [];
+  const additionalContext: string[] = [];
   let input = payload.input;
-  let allowed = true;
+  let content = payload.result;
+  let sawOverride = false;
+  let sawTimeout = false;
+  let sawError = false;
 
   for (const hook of hooks) {
     if (hook.kind !== kind) {
       continue;
     }
-    try {
-      const result = await hook.handler({ ...payload, input });
-      results.push({ name: hook.name, ...(result ? { result } : {}) });
-      if (!result) {
-        continue;
+    const outcome = await runHookHandlerWithTimeout(
+      hook.handler,
+      { ...payload, input },
+      resolveHookTimeoutMs(hook.timeoutMs),
+    );
+    if (outcome.status === 'error' || outcome.status === 'timeout') {
+      if (outcome.status === 'timeout') {
+        sawTimeout = true;
+      } else {
+        sawError = true;
       }
-      if (kind === 'pre-tool') {
-        if (result.mutatedInput !== undefined) {
-          input = result.mutatedInput;
-        }
-        if (result.allow === false) {
-          allowed = false;
-          return {
-            allowed,
-            blockedBy: hook.name,
-            reason: result.reason ?? '前置钩子拒绝',
-            input,
-            results,
-            errors,
-            notes,
-          };
-        }
+      errors.push({
+        name: hook.name,
+        message: outcome.message ?? '未知错误',
+        kind: outcome.status,
+      });
+      outcomes.push({
+        name: hook.name,
+        status: outcome.status,
+        message: outcome.message,
+        durationMs: outcome.durationMs,
+      });
+      continue;
+    }
+
+    const result = outcome.value;
+    const verdict = result ? classifyHookResult(result) : 'ok';
+    outcomes.push({
+      name: hook.name,
+      status: verdict,
+      ...(result ? { result } : {}),
+      durationMs: outcome.durationMs,
+    });
+    results.push({ name: hook.name, ...(result ? { result } : {}) });
+    if (!result) {
+      continue;
+    }
+
+    if (verdict === 'block') {
+      return {
+        status: 'block',
+        allowed: false,
+        blockedBy: hook.name,
+        reason: result.reason ?? resolveDefaultBlockReason(kind),
+        input,
+        content,
+        // info 阻断的调用不会继续，已收集的附加上下文整体丢弃
+        additionalContext: [],
+        results,
+        outcomes,
+        errors,
+        notes,
+      };
+    }
+
+    if (verdict === 'override') {
+      sawOverride = true;
+      if (result.input !== undefined) {
+        input = result.input;
+      } else if (result.mutatedInput !== undefined) {
+        input = result.mutatedInput;
       }
-      if (kind === 'pre-shutdown' && result.allow === false) {
-        allowed = false;
-        return {
-          allowed,
-          blockedBy: hook.name,
-          reason: result.reason ?? '退出前钩子拒绝退出',
-          input,
-          results,
-          errors,
-          notes,
-        };
+      if (result.content !== undefined) {
+        content = result.content;
       }
-      if (kind === 'post-tool' && result.note) {
-        notes.push(result.note);
-      }
-    } catch (error) {
-      // info 钩子异常隔离：记录后放行，不阻断主流程
-      errors.push({ name: hook.name, message: error instanceof Error ? error.message : String(error) });
+    }
+    appendHookContext(additionalContext, result.additionalContext);
+    if (result.note) {
+      notes.push(result.note);
     }
   }
 
-  return { allowed, input, results, errors, notes };
+  const status: HookOutcomeStatus = sawTimeout
+    ? 'timeout'
+    : sawError
+      ? 'error'
+      : sawOverride
+        ? 'override'
+        : 'ok';
+  return {
+    status,
+    allowed: true,
+    input,
+    content,
+    additionalContext,
+    results,
+    outcomes,
+    errors,
+    notes,
+  };
 }

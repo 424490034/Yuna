@@ -54,6 +54,8 @@ export interface HookEntryRunResult {
   note?: string;
   /** 错误说明（非零退出/超时/解析失败之外不阻断） */
   error?: string;
+  /** 是否因超时失败（用于上层归类为 timeout 而非 error） */
+  timedOut?: boolean;
   /** 耗时（毫秒） */
   durationMs: number;
 }
@@ -108,14 +110,29 @@ export function parseHookStdout(stdout: string): { result?: HookResult; note?: s
  */
 function normalizeHookResult(raw: Record<string, unknown>): HookResult {
   const result: HookResult = {};
+  if (raw.status === 'ok' || raw.status === 'block' || raw.status === 'override') {
+    result.status = raw.status;
+  }
+  if (typeof raw.block === 'boolean') {
+    result.block = raw.block;
+  }
   if (typeof raw.allow === 'boolean') {
     result.allow = raw.allow;
   }
   if (typeof raw.reason === 'string' && raw.reason.trim()) {
     result.reason = raw.reason.trim().slice(0, HOOK_REASON_MAX_LENGTH);
   }
+  if (raw.input !== undefined) {
+    result.input = raw.input;
+  }
   if (raw.mutatedInput !== undefined) {
     result.mutatedInput = raw.mutatedInput;
+  }
+  if (raw.content !== undefined) {
+    result.content = raw.content;
+  }
+  if (typeof raw.additionalContext === 'string' && raw.additionalContext.trim()) {
+    result.additionalContext = raw.additionalContext.trim().slice(0, HOOK_REASON_MAX_LENGTH);
   }
   if (typeof raw.note === 'string' && raw.note.trim()) {
     result.note = raw.note.trim().slice(0, HOOK_NOTE_MAX_LENGTH);
@@ -148,7 +165,12 @@ export async function runHookEntry(params: {
     });
     const durationMs = Date.now() - startedAt;
     if (outcome.timedOut) {
-      return { name: params.entry.name, error: `执行超时（${params.entry.timeoutMs}ms）`, durationMs };
+      return {
+        name: params.entry.name,
+        error: `执行超时（${params.entry.timeoutMs}ms）`,
+        timedOut: true,
+        durationMs,
+      };
     }
     if (outcome.exitCode !== 0) {
       const detail = outcome.stderr.trim().slice(0, HOOK_NOTE_MAX_LENGTH);
