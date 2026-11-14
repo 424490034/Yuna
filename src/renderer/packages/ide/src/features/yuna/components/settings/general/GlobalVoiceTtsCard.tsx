@@ -14,6 +14,9 @@ import {
 	CardDesc,
 	FieldRow,
 	FieldLabel,
+	SwitchRow,
+	SwitchTextCol,
+	SwitchTitle,
 	NumberInput,
 	TextInput,
 	FieldHint,
@@ -152,6 +155,24 @@ export function GlobalVoiceTtsCard({
 				</SliderRow>
 				<FieldHint>{t('settings.general.ttsVolumeHint')}</FieldHint>
 			</FieldRow>
+
+			<SwitchRow>
+				<SwitchTextCol>
+					<SwitchTitle>{t('settings.general.streamReadAloud')}</SwitchTitle>
+					<FieldHint>{t('settings.general.streamReadAloudHint')}</FieldHint>
+				</SwitchTextCol>
+				<button
+					type="button"
+					className={`ref-settings-toggle ${settings.streamReadAloud ? 'is-on' : ''}`}
+					role="switch"
+					aria-checked={settings.streamReadAloud}
+					aria-label={t('settings.general.streamReadAloud')}
+					disabled={!writable}
+					onClick={() => onPatch({ streamReadAloud: !settings.streamReadAloud })}
+				>
+					<span className="ref-settings-toggle-knob" />
+				</button>
+			</SwitchRow>
 
 			{loadFailed ? <FieldHint>{t('settings.general.voiceLoadFailed')}</FieldHint> : null}
 			<ActionsRow>

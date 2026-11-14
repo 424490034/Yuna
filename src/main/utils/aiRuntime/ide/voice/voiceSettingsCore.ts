@@ -101,6 +101,13 @@ export function resolveVoiceTtsSettings(
   return normalizeVoiceTtsSettings(root.voice, root.tts);
 }
 
+/** 解析流式朗读开关：读取 voice 域，默认关闭（不改变既有手动朗读行为） */
+export function resolveStreamReadAloudEnabled(
+  input?: ResolveVoiceSettingsInput,
+): boolean {
+  return resolveVoiceTtsSettings(input).streamReadAloud;
+}
+
 /** 从环境变量读取语速（未设置/非法回落 null） */
 function readEnvRate(env: NodeJS.ProcessEnv): number | null {
   const raw = env[TTS_RATE_ENV];

@@ -1,6 +1,8 @@
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
+import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 
@@ -11,6 +13,24 @@ export interface IdeVoiceSpeakReq {
   /** 调用入口（决定使用哪份定制化配置；缺省 readAloud） */
   entry?: TtsEntryId;
   /** 是否等待播放完成并返回失败 */
+  awaitCompletion?: boolean;
+}
+
+/** 流式朗读开始请求体 */
+export interface IdeVoiceStreamStartReq {
+  /** 调用入口（缺省 readAloud） */
+  entry?: TtsEntryId;
+}
+
+/** 流式朗读增量请求体 */
+export interface IdeVoiceStreamPushReq {
+  /** 增量文本 */
+  text?: string;
+}
+
+/** 流式朗读结束请求体 */
+export interface IdeVoiceStreamEndReq {
+  /** 是否等待全部片段播完 */
   awaitCompletion?: boolean;
 }
 
@@ -96,6 +116,8 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
     systemTtsHost.speak(chunk, 0, options);
+  // info 手动朗读抢占：先取消流式自动朗读，避免两路语音叠加
+  cancelStreamingReadAloud();
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {
@@ -117,9 +139,47 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   }
 }
 
-/** 停止当前朗读并清空队列 */
+/** 开始一次流式朗读：清空旧流与既有播放后打开新切分器 */
+export async function ideVoiceStreamStart(
+  props: LogicFuncProps<IdeVoiceStreamStartReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const entry = isTtsEntryId(body.entry) ? body.entry : undefined;
+  streamingVocalizer.begin(entry ? { entry } : {});
+  return { ok: true };
+}
+
+/** 流入一段增量文本：首段就绪即开始播放，不等全文合成 */
+export async function ideVoiceStreamPush(
+  props: LogicFuncProps<IdeVoiceStreamPushReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (!text) {
+    return { ok: false, error: 'empty-text' };
+  }
+  streamingVocalizer.push(text);
+  return { ok: true };
+}
+
+/** 结束流式朗读：可选等待全部片段播完 */
+export async function ideVoiceStreamEnd(
+  props: LogicFuncProps<IdeVoiceStreamEndReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const done = streamingVocalizer.flush();
+  if (body.awaitCompletion === true) {
+    await done;
+  }
+  return { ok: true };
+}
+
+/** 停止当前朗读并清空队列（含流式朗读） */
 export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
   try {
+    // info 停止同时结束自动朗读会话，后续增量不再续播
+    cancelStreamingReadAloud();
+    // info 普通（非流式）朗读队列同样停止，保证停止按钮对两条链路都生效
     systemTtsHost.stop();
     return { ok: true };
   } catch (error) {

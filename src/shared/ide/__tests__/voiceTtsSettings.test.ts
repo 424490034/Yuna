@@ -16,7 +16,13 @@ describe('normalizeVoiceTtsSettings 全局字段', () => {
     expect(settings.systemVoice).toBe('');
     expect(settings.rate).toBeNull();
     expect(settings.volume).toBe(DEFAULT_TTS_VOLUME);
+    expect(settings.streamReadAloud).toBe(false);
     expect(settings.overrides).toEqual({});
+  });
+
+  it('流式朗读开关仅显式 true 生效', () => {
+    expect(normalizeVoiceTtsSettings({ streamReadAloud: true }).streamReadAloud).toBe(true);
+    expect(normalizeVoiceTtsSettings({ streamReadAloud: 'true' }).streamReadAloud).toBe(false);
   });
 
   it('读取新字段并夹取音量', () => {

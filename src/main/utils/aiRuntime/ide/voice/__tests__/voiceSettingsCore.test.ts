@@ -9,6 +9,7 @@ import {
   isLocalSttEngine,
   normalizeVoiceSttSettings,
   normalizeVoiceTtsSettings,
+  resolveStreamReadAloudEnabled,
   resolveTtsEngine,
   resolveTtsProfileForEntry,
   resolveVoiceSttLanguageCode,
@@ -79,6 +80,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: '',
       rate: null,
       volume: 100,
+      streamReadAloud: false,
       overrides: {},
     });
   });
@@ -106,6 +108,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: 'Microsoft Huihui',
       rate: 3,
       volume: 60,
+      streamReadAloud: false,
       overrides: {},
     });
   });
@@ -128,6 +131,16 @@ describe('voiceSettingsCore 语音合成设置', () => {
     expect(resolveVoiceTtsSettings({ settingsRoot: { voice: [] } })).toEqual(
       DEFAULT_VOICE_TTS_SETTINGS,
     );
+  });
+
+  it('流式朗读开关默认关闭且仅显式 true 生效', () => {
+    expect(resolveStreamReadAloudEnabled({ settingsRoot: {} })).toBe(false);
+    expect(
+      resolveStreamReadAloudEnabled({ settingsRoot: { voice: { streamReadAloud: 'yes' } } }),
+    ).toBe(false);
+    expect(
+      resolveStreamReadAloudEnabled({ settingsRoot: { voice: { streamReadAloud: true } } }),
+    ).toBe(true);
   });
 
   it('旧 tts 域作为系统音色/语速兜底', () => {
