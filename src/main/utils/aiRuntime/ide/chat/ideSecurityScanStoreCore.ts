@@ -395,6 +395,38 @@ export async function listSecurityScans(root?: string): Promise<SecurityScanMeta
 }
 
 /**
+ * 删除指定扫描及其明细/报告/SARIF 产物（有界保留裁剪使用；索引更新经独占锁串行）。
+ * @param ids 待删除扫描 id
+ * @param root 扫描库根（测试注入）
+ */
+export async function deleteSecurityScans(ids: readonly string[], root?: string): Promise<void> {
+	const base = root ?? defaultSecurityScanRoot();
+	const unique = [...new Set(ids)];
+	if (unique.length === 0) {
+		return;
+	}
+	await withSecurityScanFileLock(path.join(base, 'index.json'), async () => {
+		const index = await readIndex(base);
+		let changed = false;
+		for (const id of unique) {
+			if (index.scans[id]) {
+				delete index.scans[id];
+				changed = true;
+			}
+		}
+		if (changed) {
+			await writeSecurityFileAtomic(path.join(base, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
+		}
+	});
+	for (const id of unique) {
+		const encoded = encodeURIComponent(id);
+		await fs.rm(path.join(base, 'findings', `${encoded}.json`), { force: true }).catch(() => undefined);
+		await fs.rm(path.join(base, 'reports', `${encoded}.md`), { force: true }).catch(() => undefined);
+		await fs.rm(path.join(base, 'sarif', `${encoded}.json`), { force: true }).catch(() => undefined);
+	}
+}
+
+/**
  * 读取扫描元数据 + 发现明细 + 可选报告。
  * @param id 扫描 id
  * @param root 扫描库根（测试注入）
