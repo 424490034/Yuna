@@ -1363,6 +1363,15 @@ import {
   isMalformedFunctionCallError,
   MALFORMED_FUNCTION_CALL_MAX_RETRIES,
 } from './chatContinuationCore';
+// info 流中规则引擎：增量匹配后注入纠正提示 / 中断续跑 / 文本替换（缺省关闭）
+import {
+  buildTtsrCorrectionInstruction,
+  createTtsrStreamCoordinator,
+  TTSR_STREAM_MAX_CORRECTIONS,
+  type TtsrStreamCoordinator,
+  type TtsrStreamDecision,
+} from './streamRules/ttsrStreamCoordinator';
+import { resolveTtsrStreamRuleConfig } from './streamRules/ttsrSettingsCore';
 // info max_tokens 截断续写单轮判据（无可见文本/工具调用时停止，防思考空转烧 token）
 import {
   classifyMaxTokensRoundKind,
@@ -20352,6 +20361,98 @@ export async function runIdeChatTurn(
       threadId,
       signal: controller.signal,
     });
+    // info 流中规则：默认关闭；开启后按白名单在正文增量上匹配并纠偏
+    const ttsrResolution = resolveTtsrStreamRuleConfig({
+      snapshot: readAgentSettingsSnapshot(),
+    });
+    const ttsrCoordinator: TtsrStreamCoordinator = createTtsrStreamCoordinator({
+      config: ttsrResolution.config,
+      onTelemetry: (event) => {
+        aiLogger.info(
+          `[ide-ttsr] ${event.kind} rule=${event.ruleName ?? '-'} action=${event.action ?? '-'} stream=${event.streamKey ?? '-'}${event.reason ? ` reason=${event.reason}` : ''}${event.excerpt ? ` excerpt=${JSON.stringify(event.excerpt)}` : ''}`,
+        );
+      },
+    });
+    if (ttsrResolution.warning) {
+      aiLogger.warn(`[ide-ttsr] 设置降级: ${ttsrResolution.warning}`);
+    }
+    // info 待注入下一步请求尾部的规则纠正提示
+    const ttsrPendingNotices: string[] = [];
+    // info 正文是否存在启用规则（缺省关闭时后续投喂直接直通）
+    const ttsrTextEnabled =
+      ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('text');
+    // info 本轮已执行的中断纠偏次数
+    let ttsrCorrectionRound = 0;
+    // info 待续跑的中断纠偏指令
+    let pendingTtsrCorrection: string | null = null;
+    /** 分发规则命中观测并暂存纠正提示 */
+    const emitTtsrDecision = (decision: TtsrStreamDecision): void => {
+      for (const notice of decision.notices) {
+        // info 中断类纠正随续跑指令注入，这里只暂存不中断的提示，避免重复
+        if (notice.correction && notice.action === 'warn') {
+          ttsrPendingNotices.push(notice.correction);
+        }
+        pushIdeChatEvent(yunaWinId, {
+          type: 'ttsr_rule_triggered',
+          threadId,
+          rule: notice.ruleName,
+          action: notice.action,
+          excerpt: notice.excerpt,
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+      }
+    };
+    /** 投喂一个正文增量并返回可下发文本 */
+    const pushTtsrText = (content: string, final = false): { text: string; interrupt: boolean } => {
+      if (!ttsrTextEnabled) {
+        return { text: content, interrupt: false };
+      }
+      const decision = ttsrCoordinator.push({
+        streamKey: 'assistant',
+        source: 'text',
+        delta: content,
+        ...(final ? { final: true } : {}),
+      });
+      // info 适配层已把原始增量写入累加器：这里改成规则处理后的文本，保持落库与下发一致
+      if (content.length > 0) {
+        textAcc.text = `${textAcc.text.slice(
+          0,
+          Math.max(0, textAcc.text.length - content.length),
+        )}${decision.text}`;
+      }
+      emitTtsrDecision(decision);
+      if (!decision.interrupt) {
+        return { text: decision.text, interrupt: false };
+      }
+      if (ttsrCorrectionRound < TTSR_STREAM_MAX_CORRECTIONS) {
+        ttsrCorrectionRound += 1;
+        pendingTtsrCorrection = buildTtsrCorrectionInstruction({
+          notices: decision.notices.filter((notice) => notice.action === 'interrupt'),
+          attempt: ttsrCorrectionRound,
+          maxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
+        });
+      } else {
+        aiLogger.warn(
+          `[ide-ttsr] 中断纠偏超帽: threadId=${threadId}, attempts=${ttsrCorrectionRound}`,
+        );
+      }
+      return { text: decision.text, interrupt: true };
+    };
+    /** 冲刷规则流滞留尾部 */
+    const flushTtsrText = (): void => {
+      const result = pushTtsrText('', true);
+      if (!result.text) {
+        return;
+      }
+      textAcc.text += result.text;
+      pushIdeChatEvent(yunaWinId, {
+        type: 'delta',
+        threadId,
+        text: result.text,
+        ...(hasNonce ? { streamNonce } : {}),
+      });
+      turnBuilder.appendText(result.text);
+    };
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     // info 内联工具协议：在模型中间件层把文本协议还原为原生工具调用（SDK 步进循环内执行）
     const streamModel = inlineToolEnabled
@@ -20425,6 +20526,8 @@ export async function runIdeChatTurn(
           Array.isArray(stepList) ? stepList.length : 0,
           mainTurnBudget,
         );
+        // info 流规则纠正提示：上一步命中后暂存的提示在本步请求尾部注入一次
+        const stepTtsrNotices = ttsrPendingNotices.splice(0, ttsrPendingNotices.length);
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
@@ -20441,7 +20544,14 @@ export async function runIdeChatTurn(
                       // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
                       // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
                       legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                      ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+                      ...(budgetNotice || stepTtsrNotices.length > 0
+                        ? {
+                            trailingNotices: [
+                              ...(budgetNotice ? [budgetNotice] : []),
+                              ...stepTtsrNotices,
+                            ],
+                          }
+                        : {}),
                     }),
                   ),
                 ),
@@ -21324,7 +21434,7 @@ export async function runIdeChatTurn(
       textAcc,
     );
     currentStreamStartTextLen = textAcc.text.length;
-    for await (const evt of events) {
+    streamLoop: for await (const evt of events) {
       timeoutManager.onChunk();
       // info 首事件/TTFT 与流式阶段（think 不计 TTFT）：
       // info tool-call/error 先收口 request，但不抢先占 TTFT；后续首个 text-delta 仍记录真实 TTFT
@@ -21352,15 +21462,23 @@ export async function runIdeChatTurn(
           // info 助手响应边界：标记构建器响应分组（回放还原同响应多工具/跨响应独立，护前缀缓存）
           turnBuilder.markStepBoundary();
           break;
-        case 'text-delta':
-          pushIdeChatEvent(yunaWinId, {
-            type: 'delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
-          turnBuilder.appendText(evt.content);
+        case 'text-delta': {
+          // info 流中规则：先过规则状态机，命中替换后的文本才下发
+          const ttsrText = pushTtsrText(evt.content);
+          if (ttsrText.text) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'delta',
+              threadId,
+              text: ttsrText.text,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+            turnBuilder.appendText(ttsrText.text);
+          }
+          if (ttsrText.interrupt) {
+            break streamLoop;
+          }
           break;
+        }
         case 'think':
           // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
           turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
@@ -21763,6 +21881,8 @@ export async function runIdeChatTurn(
           break;
       }
     }
+    // info 流中规则：主响应结束冲刷滞留尾部
+    flushTtsrText();
     // info 推测执行：主流事件循环收口即关闭会话（此刻全部工具分发已完成；未认领候选丢弃）
     speculativeSession?.close('stream finished');
 
@@ -22146,20 +22266,30 @@ export async function runIdeChatTurn(
     // info 断流预算与 max_tokens 截断续写共用流停 text 桶（每 prompt 上限 TEXT_STREAM_STALL_MAX），
     // info 畸形纠正独立计数（每 prompt 上限 MALFORMED_FUNCTION_CALL_MAX_RETRIES）
     while (
-      (pendingStreamDropContinueReason !== null || pendingMalformedContinueReason !== null) &&
+      (pendingStreamDropContinueReason !== null ||
+        pendingMalformedContinueReason !== null ||
+        pendingTtsrCorrection !== null) &&
       !controller.signal.aborted &&
       !timedOut
     ) {
-      const malformedMode = pendingStreamDropContinueReason === null;
+      const ttsrMode = pendingTtsrCorrection !== null;
+      const malformedMode = !ttsrMode && pendingStreamDropContinueReason === null;
       let continueAttempt: number;
       let continueInstruction: string;
-      if (malformedMode) {
+      let continueLabel: string;
+      if (ttsrMode) {
+        continueAttempt = ttsrCorrectionRound;
+        continueInstruction = pendingTtsrCorrection ?? '';
+        continueLabel = '流中规则中断纠偏';
+        pendingTtsrCorrection = null;
+      } else if (malformedMode) {
         malformedContinueRound += 1;
         continueAttempt = malformedContinueRound;
         continueInstruction = buildMalformedFunctionCallInstruction(
           continueAttempt,
           MALFORMED_FUNCTION_CALL_MAX_RETRIES,
         );
+        continueLabel = '畸形工具调用纠正续跑';
         pendingMalformedContinueReason = null;
       } else {
         if (!canContinueStreamStall(streamStallBudget, 'text')) {
@@ -22172,11 +22302,12 @@ export async function runIdeChatTurn(
           continueAttempt,
           TEXT_STREAM_STALL_MAX,
         );
+        continueLabel = 'transient 断流文本续写';
         pendingStreamDropContinueReason = null;
       }
       const partialStepText = textAcc.text.slice(currentStreamStartTextLen);
       aiLogger.info(
-        `[ide-agent] ${malformedMode ? '畸形工具调用纠正续跑' : 'transient 断流文本续写'}: threadId=${threadId}, attempt=${continueAttempt}, partialLen=${partialStepText.length}`,
+        `[ide-agent] ${continueLabel}: threadId=${threadId}, attempt=${continueAttempt}, partialLen=${partialStepText.length}`,
       );
       // info 本轮已完成步骤产出（error 时通常为空数组；有产出时一并接入避免丢失）
       const dropPriorMessages = await Promise.resolve(streamResult.response)
@@ -22205,6 +22336,8 @@ export async function runIdeChatTurn(
           maxOutputTokens: sendMaxOutputTokens,
         },
       }).catch(() => undefined);
+      // info 流中规则：新响应重新开流，清掉上一响应的中断/缓冲区
+      ttsrCoordinator.resetStream('assistant');
       streamResult = streamText({
         ...streamBaseParams,
         messages: turnMessages,
@@ -22237,13 +22370,20 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'text-delta') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
-          turnBuilder.appendText(evt.content);
+          // info 流中规则：续写轮同样过规则状态机
+          const ttsrText = pushTtsrText(evt.content);
+          if (ttsrText.text) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'delta',
+              threadId,
+              text: ttsrText.text,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+            turnBuilder.appendText(ttsrText.text);
+          }
+          if (ttsrText.interrupt) {
+            break;
+          }
           continue;
         }
         if (evt.type === 'think') {
@@ -22315,6 +22455,8 @@ export async function runIdeChatTurn(
           return;
         }
       }
+      // info 流中规则：续写轮结束冲刷滞留尾部
+      flushTtsrText();
     }
 
     // info max_tokens 截断自动续写（P3.1）：finishReason=length 且未中止时，
