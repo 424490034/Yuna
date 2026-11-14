@@ -242,6 +242,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info TTS 朗读（/speak 与系统朗读宿主共享解析；voice/rate 未设置时回落环境变量）
   { id: 'tts.voice', type: 'string', default: '', description: '朗读音色' },
   { id: 'tts.rate', type: 'number', default: 0, description: '朗读语速' },
+  // info 项目层 provider 启停过滤（默认关闭；仅项目/路径作用域显式启用时生效）
+  { id: 'models.projectProviderFilterEnabled', type: 'boolean', default: false, description: '项目层 provider 过滤开关' },
+  { id: 'models.projectDisabledProviders', type: 'array', default: [], description: '项目层禁用 provider 列表' },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

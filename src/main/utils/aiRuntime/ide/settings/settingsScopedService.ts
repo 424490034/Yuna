@@ -123,6 +123,13 @@ export function ensureSettingsScopedRuntime(workspaceRoot: string): ScopedRuntim
   return runtime;
 }
 
+// info 读取指定工作区的分层快照（首调用等待首次加载，后续只读内存）
+export async function readScopedSettingsLayersReady(workspaceRoot: string): Promise<SettingsFileLayers> {
+  const runtime = ensureSettingsScopedRuntime(workspaceRoot);
+  await runtime.ready;
+  return runtime.store.getLayers();
+}
+
 // info 解析指定工作区下的设置生效值（首调用等待首次加载，后续只读内存）
 export async function resolveScopedSettingEffect(
   input: ResolveScopedSettingEffectInput,
