@@ -222,6 +222,8 @@ import {
 import { createSharePackage } from '../../../aiRuntime/ide/share/sharePackageCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+// info 流式朗读会话取消（手动 /speak 抢占自动朗读，避免两路语音叠加）
+import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 // info TTS 引擎回退订阅（远端引擎失败回退系统语音时向窗口透出提示）
 import { subscribeTtsFallback } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info Markdown 朗读文本清洗
@@ -7163,6 +7165,8 @@ function interceptSpeakCommand(
   );
   /** 按句切片，避免长回复阻塞朗读队列 */
   const chunks = splitSpeechChunks(content);
+  // info 手动朗读抢占：先结束自动朗读会话，避免两路语音叠加
+  cancelStreamingReadAloud();
   for (const chunk of chunks) {
     // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
     void systemTtsHost.speak(chunk, 0, { entry: 'readAloud' }).catch((err) => {

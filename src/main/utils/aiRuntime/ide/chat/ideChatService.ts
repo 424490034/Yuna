@@ -39,6 +39,12 @@ import { resolveProxyFetch } from '../../core/proxyFetch';
 // info provider 级停用断言（选 key 前统一拦截）
 import { assertProviderEnabled, ProviderDisabledError } from '../../core/providerPolicyCore';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
+// info 流式朗读接线桥（助手回复增量 → start/push/end，默认关闭）
+import {
+  beginStreamingReadAloud,
+  feedStreamingReadAloud,
+  finishStreamingReadAloud,
+} from '../voice/streamingReadAloudBridge';
 import type { ChatStageHandle, TurnLatencyCollector } from './chatLatencyTraceCore';
 import { installChatLatencyCacheStatsWiring } from './chatLatencyCacheStatsWiring';
 import { resolveAutoReset } from '../session/autoResetCore';
@@ -19413,12 +19419,15 @@ export async function runIdeChatTurn(
       text: reply,
       ...(hasNonce ? { streamNonce } : {}),
     });
+    feedStreamingReadAloud(threadId, reply);
     textAcc.text = `${textAcc.text}\n\n${reply}`;
     turnBuilder.appendText(`\n\n${reply}`);
   };
   setOutReplyInjector(threadId, outReplyInjector);
 
   try {
+    // info 开启流式朗读时在轮次入口建立会话，关闭时零副作用
+    beginStreamingReadAloud(threadId);
     // info 智能体小模型登记（辅助场景优先使用；未配置不覆盖角色设置）
     setThreadAgentSmallModelRef(threadId, agentProfile?.smallModelRef ?? null);
     // info 本轮工具步数上限：智能体 maxTurns 只收紧设置域上限
@@ -21040,6 +21049,7 @@ export async function runIdeChatTurn(
         text: result.text,
         ...(hasNonce ? { streamNonce } : {}),
       });
+      feedStreamingReadAloud(threadId, result.text);
       turnBuilder.appendText(result.text);
     };
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
@@ -22061,6 +22071,7 @@ export async function runIdeChatTurn(
               text: ttsrText.text,
               ...(hasNonce ? { streamNonce } : {}),
             });
+            feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
           }
           if (ttsrText.interrupt) {
@@ -22741,6 +22752,7 @@ export async function runIdeChatTurn(
               text: ttsrText.text,
               ...(hasNonce ? { streamNonce } : {}),
             });
+            feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
           }
           if (ttsrText.interrupt) {
@@ -22977,6 +22989,7 @@ export async function runIdeChatTurn(
               text: ttsrText.text,
               ...(hasNonce ? { streamNonce } : {}),
             });
+            feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
           }
           if (ttsrText.interrupt) {
@@ -23228,6 +23241,7 @@ export async function runIdeChatTurn(
               text: ttsrText.text,
               ...(hasNonce ? { streamNonce } : {}),
             });
+            feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
           }
           if (ttsrText.interrupt) {
@@ -23395,6 +23409,7 @@ export async function runIdeChatTurn(
               text: ttsrText.text,
               ...(hasNonce ? { streamNonce } : {}),
             });
+            feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
           }
           if (ttsrText.interrupt) {
@@ -24738,6 +24753,8 @@ export async function runIdeChatTurn(
       );
     }
   } finally {
+    // info 流式朗读收口：正常完成排空剩余片段，中止/失败清空队列不留残留
+    finishStreamingReadAloud(threadId, controller.signal.aborted);
     // info out:// 回复注入缝随轮次退出注销（仅摘本轮登记：回退重跑轮的在途注册不被误摘）
     releaseOutReplyInjector(threadId, outReplyInjector);
     // info 智能体小模型随轮次退出注销（避免后续无 agent 轮次沿用旧覆盖）

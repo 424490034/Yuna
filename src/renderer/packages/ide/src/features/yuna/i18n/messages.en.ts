@@ -2575,6 +2575,8 @@ export const messagesEn: Record<string, string> = {
   'settings.general.voiceVolumeShort': 'Volume',
   'settings.general.ttsVolume': 'Playback volume',
   'settings.general.ttsVolumeHint': 'Range 0–100; applies to every TTS entry. Entries without a custom override use this volume.',
+  'settings.general.streamReadAloud': 'Streaming read-aloud',
+  'settings.general.streamReadAloudHint': 'Read assistant replies as they are generated, starting with the first ready segment. Off by default; manual read-aloud is unchanged.',
   'settings.general.ttsOverrideTitle': 'Per-entry overrides',
   'settings.general.ttsOverrideLead': 'An entry only decides whether to use TTS. The engine, voice, rate, and volume follow the global settings unless overridden per entry.',
   'settings.general.ttsOverrideFollowGlobal': 'Follow global',

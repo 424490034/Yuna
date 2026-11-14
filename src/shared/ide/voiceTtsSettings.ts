@@ -85,6 +85,8 @@ export interface VoiceTtsSettings
   extends Omit<TtsVoiceParams, 'engine'> {
   /** 合成引擎（持久化键沿用 ttsEngine） */
   ttsEngine: VoiceTtsEngine;
+  /** 助手回复边生成边朗读（默认关闭，不影响手动朗读） */
+  streamReadAloud: boolean;
   /** 入口级定制化配置 */
   overrides: TtsOverrides;
 }
@@ -98,6 +100,7 @@ export const DEFAULT_VOICE_TTS_SETTINGS: VoiceTtsSettings = {
   systemVoice: '',
   rate: null,
   volume: DEFAULT_TTS_VOLUME,
+  streamReadAloud: false,
   overrides: {},
 };
 
@@ -225,6 +228,7 @@ export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): V
         ? legacy.rate
         : normalizeTtsProfileRate(obj.ttsRate),
     volume: normalizeTtsVolume(obj.ttsVolume),
+    streamReadAloud: obj.streamReadAloud === true,
     overrides: normalizeTtsOverrides(obj.ttsOverrides),
   };
 }

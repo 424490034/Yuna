@@ -2,6 +2,7 @@ import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
+import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 
@@ -115,6 +116,8 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
     systemTtsHost.speak(chunk, 0, options);
+  // info 手动朗读抢占：先取消流式自动朗读，避免两路语音叠加
+  cancelStreamingReadAloud();
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {
@@ -174,7 +177,10 @@ export async function ideVoiceStreamEnd(
 /** 停止当前朗读并清空队列（含流式朗读） */
 export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
   try {
-    streamingVocalizer.clear();
+    // info 停止同时结束自动朗读会话，后续增量不再续播
+    cancelStreamingReadAloud();
+    // info 普通（非流式）朗读队列同样停止，保证停止按钮对两条链路都生效
+    systemTtsHost.stop();
     return { ok: true };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };

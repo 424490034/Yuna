@@ -2542,6 +2542,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.voiceVolumeShort': '音量',
   'settings.general.ttsVolume': '播放音量',
   'settings.general.ttsVolumeHint': '范围 0 ~ 100，作用于全部 TTS 入口；未单独定制的入口直接使用该音量。',
+  'settings.general.streamReadAloud': '流式朗读',
+  'settings.general.streamReadAloudHint': '开启后助手回复边生成边朗读，首段就绪即播放；默认关闭，手动朗读行为不变。',
   'settings.general.ttsOverrideTitle': '入口定制',
   'settings.general.ttsOverrideLead': '入口只决定是否使用 TTS；使用时的引擎、音色、语速与音量默认跟随全局，可按入口单独定制。',
   'settings.general.ttsOverrideFollowGlobal': '跟随全局',
