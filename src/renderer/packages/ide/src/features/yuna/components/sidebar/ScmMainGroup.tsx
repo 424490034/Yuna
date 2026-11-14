@@ -16,6 +16,7 @@ import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardAllCopy, buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
 import { ScmBranchList } from './scm/ScmBranchList';
 import { ScmStashList } from './scm/ScmStashList';
+import { useScmStashView } from './scm/hooks/useScmStashView';
 import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
 import { useScmCompareWithWorkspace } from './scm/compare/useScmCompareWithWorkspace';
 
@@ -40,6 +41,7 @@ export function ScmMainGroup({
 	reveal,
 	revealInOs,
 	onOpenFileHead,
+	onOpenFileHistory,
 	viewMode,
 	sortKey,
 	onOpenMultiDiff,
@@ -89,9 +91,13 @@ export function ScmMainGroup({
 			onReveal: revealInOs,
 			onRevealInExplorer: reveal,
 			onOpenFileHead,
+			// info 主项目根固定 main：行回调单参透传，props 双参保持与参考组一致的接线形态
+			onOpenFileHistory: onOpenFileHistory ? (rel) => onOpenFileHistory(rel, 'main') : undefined,
 			onCompareWithWorkspace: shell ? compare.openCompare : undefined,
 			onStage: (rel) => void actions.stageFile(rel),
 			onUnstage: (rel) => void actions.unstage(rel),
+			// info 未跟踪文件写入 .gitignore（走写动作统一收口：busy 门 + toast + 刷新广播）
+			onAddToGitignore: (rels) => void actions.addToGitignore(rels),
 			onDiscard: (rel) => {
 				const untrackedRel = untrackedSet.has(normalizeScmRel(rel));
 				const copy = buildScmDiscardFileCopy(t, rel, untrackedRel);
@@ -102,7 +108,7 @@ export function ScmMainGroup({
 				void actions.discardFile(rel, copy, !confirmDiscard);
 			},
 		}),
-		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
+		[onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal, revealInOs, onOpenFileHead, onOpenFileHistory, compare.openCompare, shell, actions, t, untrackedSet, confirmDiscard]
 	);
 	// 分组级回调
 	const groupHandlers = useMemo<ScmRepoGroupHandlers>(
@@ -160,6 +166,8 @@ export function ScmMainGroup({
 	// 储藏列表状态
 	const stashList = useCallback(() => actions.stashList(), [actions]);
 	const stash = useScmStashList({ list: stashList });
+	// 储藏内容查看（只读差异弹窗）
+	const stashView = useScmStashView({ shell, rootKey: 'main', t });
 
 	/** 提交储藏：携带可选消息，等待写操作结束后关闭弹窗 */
 	const submitStash = useCallback(
@@ -535,6 +543,8 @@ export function ScmMainGroup({
 			{stash.open ? (
 				<ScmStashList
 					items={stash.items}
+					viewingIndex={stashView.loading ? stashView.target?.index ?? null : null}
+					onView={(index, message) => stashView.openStash({ index, message })}
 					onPop={(index) => void actions.stashPop(index)}
 					onDrop={(index, message) => actions.stashDrop(index, message)}
 				/>
@@ -561,6 +571,7 @@ export function ScmMainGroup({
 			/>
 			<ScmStashMessageModal open={stashOpen} busy={actions.busy} onSubmit={submitStash} onCancel={cancelStash} />
 			<ScmDiffTextModal {...compare.modal} />
+			<ScmDiffTextModal {...stashView.modal} />
 		</div>
 	);
 }

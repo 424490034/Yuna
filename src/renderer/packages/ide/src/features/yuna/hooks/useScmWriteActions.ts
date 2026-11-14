@@ -227,6 +227,12 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		},
 		[t, run, shell, rk]
 	);
+	// info 未跟踪文件加入 .gitignore：向仓库根追加路径行（幂等），成功后刷新 status 隐藏条目
+	const addToGitignore = useCallback(
+		(rels: readonly string[]) =>
+			run(() => shell!.invoke('git:addToGitignore', { rels: [...rels] }, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
 	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	// info 批量暂存/取消暂存（多选）：单次 run 内顺序执行，避免 N 次并发 IPC 与 busy 门失效
 	const stageFiles = useCallback(
@@ -470,6 +476,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			discardAll,
 			discardFiles,
 			discardUntracked,
+			addToGitignore,
 			stageAll,
 			stageFiles,
 			unstageFiles,
@@ -497,7 +504,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, addToGitignore, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

@@ -97,6 +97,8 @@ export function ScmGraphView({
 	const [menu, setMenu] = useState<{ x: number; y: number; hash: string } | null>(null);
 	// 悬停卡生命周期
 	const { hover, show: showHover, scheduleClose, cancelClose, close: closeHover } = useGraphHover();
+	// 合并基查询进行中标记（防重复触发）
+	const mergeBaseInFlight = useRef(false);
 
 	/** 滚动：关闭悬停卡并按需续页 */
 	const handleScroll = useCallback(() => {
@@ -126,6 +128,33 @@ export function ScmGraphView({
 		setMenu({ x: rect.left, y: rect.bottom + 2, hash });
 	}, []);
 
+	/** 与合并基比较：解析合并基成功后打开引用比较，失败统一提示 */
+	const handleCompareMergeBase = useCallback(
+		async (hash: string) => {
+			// inFlight 门：查询期间忽略重复触发
+			if (!shell || mergeBaseInFlight.current) {
+				return;
+			}
+			mergeBaseInFlight.current = true;
+			try {
+				const resp = (await shell.invoke('git:mergeBaseRef', { a: hash, b: '@{u}' }, rootKey)) as {
+					ok: boolean;
+					sha?: string;
+				};
+				if (resp.ok && resp.sha) {
+					onCompare(hash, resp.sha);
+				} else {
+					onError(t('scm.graph.compareMergeBaseFailed'));
+				}
+			} catch {
+				onError(t('scm.graph.compareMergeBaseFailed'));
+			} finally {
+				mergeBaseInFlight.current = false;
+			}
+		},
+		[shell, rootKey, onCompare, onError, t],
+	);
+
 	// 虚拟滚动（仅渲染视口窗口行）
 	const virtualizer = useVirtualizer({
 		count: viewModel.items.length,
@@ -152,6 +181,7 @@ export function ScmGraphView({
 				onRevert,
 				onCopy,
 				onCompare,
+				onCompareMergeBase: (hash: string) => void handleCompareMergeBase(hash),
 			}),
 		[
 			menu,
@@ -168,6 +198,7 @@ export function ScmGraphView({
 			onRevert,
 			onCopy,
 			onCompare,
+			handleCompareMergeBase,
 		],
 	);
 

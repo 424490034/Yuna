@@ -35,8 +35,12 @@ export interface ScmActionMenuHandlers {
 	onCheckout(): void;
 	/** 检出分支（分支子菜单选择器） */
 	onCheckoutBranch(): void;
+	/** 检出（分离 HEAD） */
+	onCheckoutDetached(): void;
 	/** 创建分支 */
 	onCreateBranch(): void;
+	/** 从…创建分支 */
+	onCreateBranchFrom(): void;
 	/** 重命名分支 */
 	onRenameBranch(): void;
 	/** 删除本地分支 */
@@ -69,12 +73,18 @@ export interface ScmActionMenuHandlers {
 	onApplyLatestStash(): void;
 	/** 弹出最新储藏 */
 	onPopLatestStash(): void;
+	/** 清空所有储藏 */
+	onClearAllStashes(): void;
 	/** 创建工作树 */
 	onCreateWorktree(): void;
 	/** 打开工作树 */
 	onOpenWorktree(): void;
 	/** 删除工作树 */
 	onDeleteWorktree(): void;
+	/** 关闭存储库（选择器入口） */
+	onCloseRepository(): void;
+	/** 关闭其他存储库（选择器入口） */
+	onCloseOtherRepositories(): void;
 	/** 显示 Git 输出 */
 	onShowGitOutput(): void;
 }
@@ -101,6 +111,8 @@ export interface ScmActionMenuInput {
 	handlers: ScmActionMenuHandlers;
 	/** 是否展示工作树分组（后端通道缺失时隐藏） */
 	showWorktrees?: boolean;
+	/** 参考根数量（存储库分组禁用态判定；缺省 0 全禁用） */
+	referenceRootCount?: number;
 }
 
 /** 构建头部克隆动作项 */
@@ -168,14 +180,24 @@ function buildChangeItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	];
 }
 
-/** 构建分支子菜单项（合并、变基、检出、创建、重命名、删除、删除远程、发布） */
+/** 构建分支子菜单项（合并、变基、检出、分离检出、创建、从起点创建、重命名、删除、删除远程、发布） */
 function buildBranchItems(input: ScmActionMenuInput): ScmMenuItem[] {
 	const { t, handlers } = input;
 	return [
 		{ key: 'merge', label: t('scm.action.mergeBranch'), onClick: handlers.onMerge },
 		{ key: 'rebase', label: t('scm.action.rebaseBranch'), onClick: handlers.onRebase },
 		{ key: 'checkout', label: t('scm.action.checkoutBranch'), onClick: handlers.onCheckoutBranch },
+		{
+			key: 'checkoutDetached',
+			label: t('scm.action.checkoutDetached'),
+			onClick: handlers.onCheckoutDetached,
+		},
 		{ key: 'create', label: t('scm.action.createBranch'), onClick: handlers.onCreateBranch },
+		{
+			key: 'createFrom',
+			label: t('scm.action.createBranchFrom'),
+			onClick: handlers.onCreateBranchFrom,
+		},
 		{ key: 'rename', label: t('scm.renameBranch'), onClick: handlers.onRenameBranch },
 		{ key: 'delete', label: t('scm.deleteBranch'), danger: true, onClick: handlers.onDeleteBranch },
 		{
@@ -207,6 +229,12 @@ function buildStashItems(input: ScmActionMenuInput): ScmMenuItem[] {
 		{ key: 'viewStashes', label: t('scm.stashList'), onClick: handlers.onViewStashes },
 		{ key: 'applyLatest', label: t('scm.stashApplyLatest'), onClick: handlers.onApplyLatestStash },
 		{ key: 'popLatest', label: t('scm.stashPopLatest'), onClick: handlers.onPopLatestStash },
+		{
+			key: 'clearAll',
+			label: t('scm.stashDropAll'),
+			danger: true,
+			onClick: handlers.onClearAllStashes,
+		},
 	];
 }
 
@@ -242,6 +270,25 @@ function buildWorktreeItems(input: ScmActionMenuInput): ScmMenuItem[] {
 			label: t('scm.deleteWorktree'),
 			danger: true,
 			onClick: handlers.onDeleteWorktree,
+		},
+	];
+}
+
+/** 构建存储库子菜单项（关闭存储库/关闭其他存储库选择器入口） */
+function buildRepositoryItems(input: ScmActionMenuInput): ScmMenuItem[] {
+	const { t, handlers, referenceRootCount = 0 } = input;
+	return [
+		{
+			key: 'closeRepository',
+			label: t('scm.action.closeRepository'),
+			disabled: referenceRootCount < 1,
+			onClick: handlers.onCloseRepository,
+		},
+		{
+			key: 'closeOtherRepositories',
+			label: t('scm.action.closeOtherRepositories'),
+			disabled: referenceRootCount < 2,
+			onClick: handlers.onCloseOtherRepositories,
 		},
 	];
 }
@@ -287,6 +334,8 @@ export function buildScmActionMenuItems(input: ScmActionMenuInput): ScmMenuItem[
 	if (showWorktrees) {
 		items.push({ key: 'worktreesGroup', label: t('scm.menu.worktrees'), children: buildWorktreeItems(input) });
 	}
+	// 存储库分组：关闭存储库/关闭其他存储库（工作树分组之后、显示 Git 输出之前）
+	items.push({ key: 'repositoriesGroup', label: t('scm.title.repositories'), children: buildRepositoryItems(input) });
 	items.push({
 		key: 'showGitOutput',
 		label: t('scm.menu.showOutput'),

@@ -32,10 +32,14 @@ export interface ScmRepoRowHandlers {
 	onUnstage(rel: string): void;
 	/** 丢弃 */
 	onDiscard(rel: string): void;
+	/** 添加到 .gitignore（未跟踪分区右键；缺省时不渲染菜单项） */
+	onAddToGitignore?(rels: readonly string[]): void;
 	/** 打开文件（HEAD 版本；缺省时不提供） */
 	onOpenFileHead?(rel: string): void;
 	/** 与工作区比较（缺省时不提供） */
 	onCompareWithWorkspace?(rel: string): void;
+	/** 查看文件历史（缺省时不提供） */
+	onOpenFileHistory?(rel: string): void;
 }
 
 /** 分组级回调 */
@@ -98,6 +102,8 @@ export interface ScmMainGroupProps {
 	revealInOs: (rel: string) => void;
 	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
 	onOpenFileHead?: (rel: string) => void;
+	/** 查看文件历史（rootKey 固定 main；缺省时不提供菜单项） */
+	onOpenFileHistory?: (rel: string, rootKey: string) => void;
 	/** 视图模式 */
 	viewMode: ScmViewMode;
 	/** 列表排序键 */
@@ -194,6 +200,8 @@ export interface ReferenceScmGroupProps {
 	revealInOs: (rel: string, rootKey: string) => void;
 	/** 打开文件（HEAD 版本；缺省时不提供菜单项） */
 	onOpenFileHead?: (rel: string, rootKey: string) => void;
+	/** 查看文件历史（缺省时不提供菜单项） */
+	onOpenFileHistory?: (rel: string, rootKey: string) => void;
 	/** 视图模式 */
 	viewMode: ScmViewMode;
 	/** 列表排序键 */

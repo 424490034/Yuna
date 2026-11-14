@@ -25,7 +25,9 @@ function createHandlers(): ScmActionMenuHandlers {
 		onRebase: jest.fn(),
 		onCheckout: jest.fn(),
 		onCheckoutBranch: jest.fn(),
+		onCheckoutDetached: jest.fn(),
 		onCreateBranch: jest.fn(),
+		onCreateBranchFrom: jest.fn(),
 		onRenameBranch: jest.fn(),
 		onDeleteBranch: jest.fn(),
 		onDeleteRemoteBranch: jest.fn(),
@@ -42,9 +44,12 @@ function createHandlers(): ScmActionMenuHandlers {
 		onViewStashes: jest.fn(),
 		onApplyLatestStash: jest.fn(),
 		onPopLatestStash: jest.fn(),
+		onClearAllStashes: jest.fn(),
 		onCreateWorktree: jest.fn(),
 		onOpenWorktree: jest.fn(),
 		onDeleteWorktree: jest.fn(),
+		onCloseRepository: jest.fn(),
+		onCloseOtherRepositories: jest.fn(),
 		onShowGitOutput: jest.fn(),
 	};
 }

@@ -10,6 +10,7 @@ import { ScmGroupModals } from '../ScmGroupModals';
 import { ScmRepositoriesView } from '../repositories/ScmRepositoriesView';
 import type { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from '../repositories/types';
 import type { GraphShell } from '../graph/types';
+import { ScmDiffTextModal } from '../compare/ScmDiffTextModal';
 import { ScmNameModal } from './ScmNameModal';
 import { ScmRefCompareModal } from './ScmRefCompareModal';
 import { ScmSectionShell } from './ScmSectionShell';
@@ -127,6 +128,7 @@ export function ScmRepositoriesSection({
 				target={data.compareTarget}
 				onClose={data.closeCompare}
 			/>
+			<ScmDiffTextModal {...data.stashViewModal} onClose={data.closeStashView} />
 		</>
 	);
 }

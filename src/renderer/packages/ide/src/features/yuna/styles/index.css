@@ -34562,6 +34562,88 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
   font-size: 12px;
 }
+
+/* SCM 多文件差异 · 行级暂存：文件头操作条（取消暂存/还原） */
+.ref-scm-multidiff-filebar {
+  display: flex;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* SCM 多文件差异 · 行级暂存：hunk 分块容器 */
+.ref-scm-multidiff-line-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+/* SCM 多文件差异 · 行级暂存：单个 hunk 块 */
+.ref-scm-multidiff-hunk {
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* SCM 多文件差异 · 行级暂存：hunk 头（范围说明 + 暂存此块按钮） */
+.ref-scm-multidiff-hunk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--void-bg-2);
+}
+
+.ref-scm-multidiff-hunk-range {
+  color: var(--void-fg-3);
+  font-family: var(--void-code-font-family), ui-monospace, monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-scm-multidiff-hunk-btn {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-scm-multidiff-hunk-btn:hover:not(:disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+}
+
+.ref-scm-multidiff-hunk-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ref-scm-multidiff-hunk-btn.is-danger {
+  color: var(--void-danger, #d1676a);
+}
+
+/* SCM 多文件差异 · 行级暂存：可选行（新增行点选） */
+.ref-scm-multidiff-line.is-selectable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.ref-scm-multidiff-line.is-selected {
+  outline: 1px solid var(--void-accent, var(--void-fg-3));
+  outline-offset: -1px;
+}
+
+/* SCM 多文件差异 · 行级暂存：所选行浮条 */
+.ref-scm-multidiff-hunk-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 8px;
+}
+
 /* 通用面板 · 工具能力（浏览器引擎 / 电脑操作）：分段控件取值镜像浏览器设置面板 */
 .ref-settings-segmented {
   display: grid;
@@ -39733,6 +39815,107 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-graph-repo:hover {
 	background: var(--void-bg-2);
 	color: var(--void-fg-0);
+}
+
+/* info 文件历史分节内容区固定高度，交给 ScmTimelineView 内部滚动 */
+.ref-scmv-section-body--timeline {
+	display: flex;
+	flex-direction: column;
+	height: 220px;
+	min-height: 0;
+	padding: 0;
+}
+
+/* ===== SCM 文件历史（Timeline）视图 ===== */
+
+/* 根容器：文件头 + 滚动列表 */
+.ref-scm-timeline {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background: var(--void-bg-1);
+}
+
+/* 文件头：文件名 + 目录 + 关闭按钮 */
+.ref-scm-timeline-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	min-height: 24px;
+	padding: 4px 8px;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* 文件名（首行主文本） */
+.ref-scm-timeline-file {
+	flex-shrink: 0;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+	font-weight: 600;
+}
+
+/* 目录（次级文本） */
+.ref-scm-timeline-dir {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* 关闭按钮 */
+.ref-scm-timeline-close {
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	cursor: pointer;
+}
+
+.ref-scm-timeline-close:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* 滚动列表（复用 Graph 行类的容器语义） */
+.ref-scm-timeline-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 4px 0;
+}
+
+/* 提交短 ID（等宽徽标） */
+.ref-scm-timeline-hash {
+	flex-shrink: 0;
+	min-width: 52px;
+	color: var(--void-fg-2);
+	font-family: var(--void-code-font-family), ui-monospace, monospace;
+	font-size: var(--void-font-size-xs);
+}
+
+/* 历史起点提示 */
+.ref-scm-timeline-end {
+	padding: 6px 12px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	text-align: center;
 }
 
 /* info Repositories 视图容器 */

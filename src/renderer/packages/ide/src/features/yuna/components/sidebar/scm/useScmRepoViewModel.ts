@@ -125,8 +125,14 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 	// 仓库操作状态（失败保持缺省，不阻断视图）
 	const [repoState, setRepoState] = useState<ScmRepoStateSnapshot | null>(null);
-	// 行右键菜单
-	const rowMenuState: ScmRowMenu = useScmRowMenu(t, rowHandlers);
+	// 树选择上下文引用（延迟绑定：菜单解析器在 selection 初始化前声明，调用发生在右键时刻）
+	const selectionRef = useRef<ScmTreeSelection | null>(null);
+	// 行右键菜单（多选右键时解析未跟踪分区选中集合，供「添加到 .gitignore」批量携带）
+	const resolveMenuSelection = useCallback(
+		() => (selectionRef.current && selectionRef.current.selected.size > 1 ? Array.from(selectionRef.current.selected) : []),
+		[]
+	);
+	const rowMenuState: ScmRowMenu = useScmRowMenu(t, rowHandlers, { resolveSelection: resolveMenuSelection });
 	// 未跟踪文件展示方式与暂存分组常显偏好
 	const { untrackedChanges, alwaysShowStagedChangesGroup } = useScmViewPrefs();
 
@@ -175,6 +181,8 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 	);
 	// 树选择适配
 	const selection = useScmTreeSelection({ allRels, containerRef });
+	// 同步最新选择上下文（供右键菜单解析器读取）
+	selectionRef.current = selection;
 	// 仓库模型（未跟踪并入「更改」分组）
 	const model = useMemo(
 		() =>
