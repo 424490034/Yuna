@@ -367,6 +367,36 @@ export default defineConfig({
         },
       },
       {
+        // info 子代理 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
+        // info 主进程按 __dirname/subagentWorkerEntry.js 以 node:worker_threads 拉起；
+        // info 单独构建保证生产打包包含该入口，且不与主进程共享模块实例。
+        entry: resolve(
+          __dirname,
+          'src/main/utils/aiRuntime/ide/subagents/worker/subagentWorkerEntry.ts',
+        ),
+        onstart() {
+          // info worker 入口产物变化无需重启应用：下一次 acquire 创建新 worker 即加载新产物
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/main'),
+            // info 与主进程产物同目录：构建时不得清空主进程产物
+            emptyOutDir: false,
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+                chunkFileNames: 'chunks/[name]-[hash].cjs',
+                interop: 'auto',
+                exports: 'auto',
+              },
+            },
+          },
+        },
+      },
+      {
         // info 常驻服务守护进程入口（独立 Node 子进程；以 ELECTRON_RUN_AS_NODE=1 运行）
         // info 单独产物：守护进程必须能脱离应用主进程存活，不能与应用共用 bundle
         entry: resolve(

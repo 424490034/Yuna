@@ -52,6 +52,8 @@ export interface RuntimeSubagentRuntimeConfig {
   heartbeatEnabled: boolean;
   // info 心跳间隔（秒）
   heartbeatInterval: number | null;
+  // info 账户池 id（null = 继承主会话；未配置池时零变化）
+  accountPool: string | null;
   // info 记忆配置（null = 未启用）
   memory: RuntimeSubagentMemoryConfig | null;
 }
@@ -72,6 +74,7 @@ const FLAT_RUNTIME_KEYS: readonly string[] = [
   'avatar',
   'heartbeatEnabled',
   'heartbeatInterval',
+  'accountPool',
   'memory',
 ];
 
@@ -191,6 +194,7 @@ export function normalizeSubagentRuntime(
     avatar: readString(read('avatar')) || '🤖',
     heartbeatEnabled: read('heartbeatEnabled') === true,
     heartbeatInterval: readPositiveInt(read('heartbeatInterval')),
+    accountPool: readNullableRef(read('accountPool')),
     memory: readMemory(read('memory')),
   };
 }

@@ -163,6 +163,8 @@ export type RoleModelSettings = {
 	formatClean?: string;
 	/** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
 	plan?: string;
+	/** 实现档（prewalk 判定为「实现」后，下一轮切换到该角色模型；未配置保持会话模型） */
+	implement?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
@@ -177,6 +179,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'translate',
 	'formatClean',
 	'plan',
+	'implement',
 ];
 
 /**

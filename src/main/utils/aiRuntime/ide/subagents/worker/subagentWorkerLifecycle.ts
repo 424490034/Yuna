@@ -1,0 +1,144 @@
+/**
+ * subagentWorkerLifecycle — worker 子代理租约与任务生命周期接线
+ *
+ * 语义：
+ * - 设置关闭时不触碰 worker（零开销、零行为变化）；
+ * - 启用时在 worker 线程内复用派生策略/步预算核心计算计划，并把租约挂到任务上；
+ * - 任务终态/线程移除/取消时释放租约并向 worker 传递取消（不遗留线程）；
+ * - worker 启动/计划失败自动回退进程内路径（返回明确原因供日志与调用方判断）。
+ */
+
+import { aiLogger } from '../../../../logger';
+import {
+  getSubagentWorkerPool,
+  runSubagentTurnOnWorker,
+  type RunSubagentTurnOnWorkerInput,
+} from './subagentWorkerHost';
+import type { SpawnDecision, SpawnPolicyInput } from '../spawnPolicyCore';
+import type { SubagentStepBudget } from '../subagentBudgetCore';
+import type { SubagentWorkerLease } from './subagentWorkerPoolCore';
+import type { WorkerTurnOutcome } from './subagentWorkerTurnCore';
+
+/** 租约开启超时（worker 冷启动与计划计算的硬上限；超时回退进程内路径） */
+const WORKER_LEASE_OPEN_TIMEOUT_MS = 5_000;
+
+/** 任务 id → 在途租约 */
+const leases = new Map<string, SubagentWorkerLease>();
+
+/** 带超时的 promise 包装（超时 reject，调用方回退） */
+async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} 超时（${timeoutMs}ms）`)), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** worker 计划结果 */
+export interface SubagentWorkerPlan {
+  /** 计划来源：worker 执行 / 设置关闭 / 失败回退 */
+  status: 'worker' | 'disabled' | 'fallback';
+  /** worker 标识（status=worker） */
+  workerId?: string;
+  /** 派生决策（status=worker） */
+  decision?: SpawnDecision;
+  /** 步预算（status=worker；null = 不限制） */
+  budget?: SubagentStepBudget | null;
+  /** 回退原因（status=fallback） */
+  reason?: string;
+}
+
+/**
+ * 为子代理任务开启 worker 租约并计算计划。
+ * 失败不抛出：回退进程内路径，调用方无感。
+ */
+export async function openSubagentWorkerLease(input: {
+  taskId: string;
+  spawn: Partial<SpawnPolicyInput> & { requested: number };
+  maxSteps: number;
+}): Promise<SubagentWorkerPlan> {
+  const pool = getSubagentWorkerPool();
+  if (!pool.stats().enabled) {
+    return { status: 'disabled' };
+  }
+  let lease: SubagentWorkerLease;
+  try {
+    lease = await withTimeout(pool.acquire(), WORKER_LEASE_OPEN_TIMEOUT_MS, 'worker 租约获取');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(`[subagent-worker] 租约获取失败，回退进程内路径: ${reason}`);
+    return { status: 'fallback', reason };
+  }
+  try {
+    const plan = await withTimeout(
+      planOnLease(lease, input),
+      WORKER_LEASE_OPEN_TIMEOUT_MS,
+      'worker 计划计算',
+    );
+    leases.set(input.taskId, lease);
+    // info 崩溃即释放登记：任务侧仍按原路径收尾，worker 归属信息只用于日志/观测
+    lease.onExit((reason) => {
+      leases.delete(input.taskId);
+      aiLogger.warn(`[subagent-worker] worker 退出，任务 ${input.taskId} 回退进程内收尾: ${reason}`);
+    });
+    return {
+      status: 'worker',
+      workerId: lease.workerId,
+      decision: plan.decision,
+      budget: plan.budget,
+    };
+  } catch (error) {
+    lease.release();
+    const reason = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(`[subagent-worker] 计划计算失败，回退进程内路径: ${reason}`);
+    return { status: 'fallback', reason };
+  }
+}
+
+/** 直接使用已获取租约计算计划（拆出便于超时包装与单测） */
+async function planOnLease(
+  lease: SubagentWorkerLease,
+  input: { spawn: Partial<SpawnPolicyInput> & { requested: number }; maxSteps: number },
+): Promise<{ decision: SpawnDecision; budget: SubagentStepBudget | null }> {
+  const [decision, budget] = await Promise.all([
+    lease.call<SpawnDecision>('planSpawn', input.spawn),
+    lease.call<SubagentStepBudget | null>('planBudget', input.maxSteps),
+  ]);
+  return { decision, budget };
+}
+
+/** 释放任务租约（幂等；终态回调与移除线程共用） */
+export function releaseSubagentWorkerTask(taskId: string, reason?: string): void {
+  const lease = leases.get(taskId);
+  if (!lease) {
+    return;
+  }
+  leases.delete(taskId);
+  // info 在途轮次取消后立即归还（取消帧不清链路，worker 可复用）
+  void lease.call('cancelTurn', taskId, reason ?? '任务已结束').catch(() => undefined);
+  lease.release();
+}
+
+/** 查询任务 worker 归属（观测/日志/RPC） */
+export function getSubagentWorkerTaskId(taskId: string): string | undefined {
+  return leases.get(taskId)?.workerId;
+}
+
+/** 在途租约数量（测试与观测） */
+export function countSubagentWorkerLeases(): number {
+  return leases.size;
+}
+
+/** 在 worker 线程执行一轮子代理循环（对外唯一入口，供具备宿主桥的调用方使用） */
+export function runSubagentTurnViaWorker(
+  input: RunSubagentTurnOnWorkerInput,
+): Promise<WorkerTurnOutcome> {
+  return runSubagentTurnOnWorker(input);
+}

@@ -12,6 +12,8 @@ import ideGitRpc from '../../server/ideAsync/gitRpc'
 import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
 import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
+// info 代理运行时观测（账户池配额 / worker 池统计）
+import ideAgentRuntimeRpc from '../../server/ideAsync/agentRuntimeRpc'
 import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
 import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
@@ -62,6 +64,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
   [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
+  // info 代理运行时快照（账户池配额 / worker 池统计）
+  [NodeIPCServerUrl.IdeAgentRuntimeRpc]: ideAgentRuntimeRpc,
   // info 会话包导出/导入与子会话树/生命周期
   [NodeIPCServerUrl.IdeSessionPackRpc]: ideSessionPackRpc,
   // info 分享密封包上传与 gist 令牌管理

@@ -1,0 +1,255 @@
+/**
+ * subagentWorkerHost — 子代理 worker 主线程宿主（真实 node:worker_threads 接线）
+ *
+ * 职责：
+ * - 按设置创建/复用 worker 池（默认关闭，关闭时不启动任何线程）；
+ * - 将 worker 入口（生产打包产物 subagentWorkerEntry.js）拉起为 Worker；
+ * - 为主线程与 worker 建立 RPC（请求/响应、流事件、取消），worker 崩溃/退出
+ *   时让调用方收到明确错误；
+ * - 提供 worker 侧派生决策 / 步预算计算 / 整轮执行入口，供子代理流程按需调用。
+ */
+
+import { Worker } from 'node:worker_threads';
+import os from 'node:os';
+import path from 'node:path';
+import { getIdeYunaSettingsStore } from '../../chat/ideYunaSettingsStore';
+import {
+  parseSubagentWorkerSettings,
+  type SubagentWorkerSettings,
+} from './subagentWorkerSettingsCore';
+import {
+  createSubagentWorkerPool,
+  type SubagentWorkerHandle,
+  type SubagentWorkerLease,
+  type SubagentWorkerPool,
+  type SubagentWorkerPoolStats,
+} from './subagentWorkerPoolCore';
+import {
+  createWorkerRpcLink,
+  type WorkerRpcFrame,
+  type WorkerRpcLink,
+} from './workerRpcCore';
+import type {
+  WorkerTurnEvent,
+  WorkerTurnHostBridge,
+  WorkerTurnMessage,
+  WorkerTurnOutcome,
+  WorkerTurnRequest,
+  WorkerTurnToolCall,
+} from './subagentWorkerTurnCore';
+
+/** worker 入口产物文件名（主进程 bundle 同目录） */
+const SUBAGENT_WORKER_ENTRY_FILE = 'subagentWorkerEntry.js';
+
+/** 进程级池单例 */
+let poolSingleton: SubagentWorkerPool | undefined;
+
+/** 单例对应的设置指纹（设置变更时重建池） */
+let poolFingerprint = '';
+
+/** 读取系统资源（每次解析设置时读取，成本可忽略） */
+function readSystemResources(): { cpuCount: number; totalMemoryBytes: number } {
+  return {
+    cpuCount: typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
+    totalMemoryBytes: os.totalmem(),
+  };
+}
+
+/** 读取 worker 设置（默认关闭；坏值逐项回退） */
+export function readSubagentWorkerSettings(): SubagentWorkerSettings {
+  const raw = getIdeYunaSettingsStore().get('agent.subagentWorker');
+  return parseSubagentWorkerSettings(raw, readSystemResources());
+}
+
+/** 解析 worker 入口路径（主进程产物目录） */
+export function resolveSubagentWorkerEntryPath(): string {
+  return path.join(__dirname, SUBAGENT_WORKER_ENTRY_FILE);
+}
+
+/** 真实 worker 句柄：包装 Worker 与 RPC 链路 */
+export function createNodeSubagentWorkerHandle(id: string): SubagentWorkerHandle {
+  const entryPath = resolveSubagentWorkerEntryPath();
+  const worker = new Worker(entryPath);
+  const exitHandlers = new Set<(reason: string) => void>();
+  let closedReason: string | undefined;
+  const link: WorkerRpcLink = createWorkerRpcLink(
+    {
+      send: (frame: WorkerRpcFrame) => worker.postMessage(frame),
+      listen: (handler) => {
+        worker.on('message', handler);
+        return () => {
+          worker.off('message', handler);
+        };
+      },
+    },
+    { name: id },
+  );
+
+  /** 统一退出处理：先关闭链路让在途请求 reject，再通知退出监听者 */
+  const handleExit = (reason: string): void => {
+    if (closedReason !== undefined) {
+      return;
+    }
+    closedReason = reason;
+    link.close(reason);
+    for (const handler of [...exitHandlers]) {
+      handler(reason);
+    }
+    exitHandlers.clear();
+  };
+
+  worker.on('error', (error) => {
+    handleExit(error instanceof Error ? error.message : String(error));
+  });
+  worker.on('exit', (code) => {
+    handleExit(`worker 退出，code=${code}`);
+  });
+
+  return {
+    id,
+    call: (method, ...args) => link.call(method, ...args),
+    notify: (method, ...args) => link.notify(method, ...args),
+    handle: (method, handler) => link.handle(method, handler),
+    unhandle: (method) => link.unhandle(method),
+    onEvent: (handler) => link.onEvent(handler),
+    onExit: (handler) => {
+      exitHandlers.add(handler);
+      return () => {
+        exitHandlers.delete(handler);
+      };
+    },
+    terminate: async (reason) => {
+      handleExit(typeof reason === 'string' ? reason : 'worker 被终止');
+      await worker.terminate();
+    },
+  };
+}
+
+/**
+ * 获取 worker 池（设置启用时才会真正启动线程；设置变更按指纹重建）。
+ * 禁用状态下返回的池 acquire 一律 reject，调用方据此走原路径。
+ */
+export function getSubagentWorkerPool(): SubagentWorkerPool {
+  const settings = readSubagentWorkerSettings();
+  const fingerprint = `${settings.enabled}|${settings.maxWorkers}|${settings.idleTimeoutMs}`;
+  if (poolSingleton && poolFingerprint === fingerprint) {
+    return poolSingleton;
+  }
+  if (poolSingleton) {
+    void poolSingleton.shutdown('设置已变更，重建 worker 池');
+  }
+  poolFingerprint = fingerprint;
+  poolSingleton = createSubagentWorkerPool({
+    settings,
+    createWorker: (id) => createNodeSubagentWorkerHandle(id),
+  });
+  return poolSingleton;
+}
+
+/** 池统计（RPC/日志观测用；不触发建池） */
+export function getSubagentWorkerPoolStats(): SubagentWorkerPoolStats {
+  if (!poolSingleton) {
+    const settings = readSubagentWorkerSettings();
+    return {
+      enabled: settings.enabled,
+      workers: 0,
+      busy: 0,
+      idle: 0,
+      queued: 0,
+      created: 0,
+      crashed: 0,
+      shutdown: false,
+    };
+  }
+  return poolSingleton.stats();
+}
+
+/** 关闭 worker 池（进程退出/设置重建） */
+export async function shutdownSubagentWorkerPool(reason?: string): Promise<void> {
+  if (!poolSingleton) {
+    return;
+  }
+  const pool = poolSingleton;
+  poolSingleton = undefined;
+  poolFingerprint = '';
+  await pool.shutdown(reason ?? '宿主关闭');
+}
+
+/** 整轮执行入参 */
+export interface RunSubagentTurnOnWorkerInput {
+  /** 轮次标识 */
+  turnId: string;
+  /** 循环请求 */
+  request: WorkerTurnRequest;
+  /** 宿主桥（模型单步与工具执行） */
+  bridge: WorkerTurnHostBridge;
+  /** 流事件回调（按发生顺序） */
+  onEvent?: (event: WorkerTurnEvent) => void;
+  /** 取消信号 */
+  signal?: AbortSignal;
+}
+
+/** 单个轮次的宿主方法名（同一 worker 串行使用，租约内注册/注销） */
+const HOST_MODEL_STEP_METHOD = 'host.modelStep';
+const HOST_EXECUTE_TOOL_METHOD = 'host.executeTool';
+
+/**
+ * 在 worker 线程内执行一轮子代理循环（模型与工具由主线程桥提供）。
+ * worker 崩溃/退出时调用方收到 reject；取消经 cancelTurn 传递到 worker 循环。
+ */
+export async function runSubagentTurnOnWorker(
+  input: RunSubagentTurnOnWorkerInput,
+): Promise<WorkerTurnOutcome> {
+  const pool = getSubagentWorkerPool();
+  const lease: SubagentWorkerLease = await pool.acquire();
+  const detachEvent = input.onEvent
+    ? lease.onEvent((name, payload) => {
+        if (name !== 'turn-event') {
+          return;
+        }
+        const envelope = payload as { turnId?: string; event?: WorkerTurnEvent };
+        if (envelope.turnId === input.turnId && envelope.event) {
+          input.onEvent?.(envelope.event);
+        }
+      })
+    : () => undefined;
+  const onAbort = (): void => {
+    void lease.call('cancelTurn', input.turnId, 'aborted').catch(() => undefined);
+  };
+  input.signal?.addEventListener('abort', onAbort, { once: true });
+  lease.handle(HOST_MODEL_STEP_METHOD, (request: unknown) => {
+    const parsed = request as {
+      messages: WorkerTurnMessage[];
+      step: number;
+      activeToolNames: readonly string[] | null;
+      forceTextOnly: boolean;
+    };
+    return input.bridge.modelStep({
+      messages: parsed.messages,
+      step: parsed.step,
+      activeToolNames: parsed.activeToolNames,
+      forceTextOnly: parsed.forceTextOnly,
+      signal: input.signal ?? new AbortController().signal,
+    });
+  });
+  lease.handle(HOST_EXECUTE_TOOL_METHOD, (request: unknown) => {
+    const parsed = request as { call: WorkerTurnToolCall; step: number };
+    return input.bridge.executeTool({
+      call: parsed.call,
+      step: parsed.step,
+      signal: input.signal ?? new AbortController().signal,
+    });
+  });
+  try {
+    return await lease.call<WorkerTurnOutcome>('runTurn', {
+      turnId: input.turnId,
+      request: input.request,
+    });
+  } finally {
+    input.signal?.removeEventListener('abort', onAbort);
+    lease.unhandle(HOST_MODEL_STEP_METHOD);
+    lease.unhandle(HOST_EXECUTE_TOOL_METHOD);
+    detachEvent();
+    lease.release();
+  }
+}

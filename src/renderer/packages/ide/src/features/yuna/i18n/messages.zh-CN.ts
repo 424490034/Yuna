@@ -4741,6 +4741,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.translate.desc': '市场技能详情与列表内容翻译使用的模型',
   'settings.roleModels.plan.label': '计划模式',
   'settings.roleModels.plan.desc': '进入 Plan 模式时切换为该角色模型，退出后自动恢复会话模型；未配置时回落会话模型',
+  'settings.roleModels.implement.label': '实现档',
+  'settings.roleModels.implement.desc': '本轮出现真实文件写入（直接 edit/write 或 write 档位设备操作）后，下一轮切换到该角色模型；未配置时保持会话模型',
   'settings.roleModels.formatClean.label': '格式清洗',
   'settings.roleModels.formatClean.desc': '转换文档前/后仅规范排版格式、不改写正文；未配置时自动继承会话/全局默认模型，仅在全局模型也不可用时关闭转换内核的格式清洗开关',
   'scm.aiGenerate': 'AI 生成提交信息',
