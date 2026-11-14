@@ -15,6 +15,7 @@ import path from 'node:path';
 import { aiLogger } from '../../../logger';
 import { BuiltinMcpRegistry } from '../builtins/registry';
 import type { McpServerConfig, McpTransportType } from '../types';
+import { createConfiguredMcpFetch } from '../mcpRemoteFetchCore';
 
 // info 平台判断
 const isWin = process.platform === 'win32';
@@ -330,9 +331,8 @@ export async function buildSseTransport(
   authProvider?: OAuthClientProvider,
 ): Promise<Transport> {
   const url = new URL(config.baseUrl!);
-  const headers = config.headers ? { ...config.headers } : undefined;
   return new SSEClientTransport(url, {
-    requestInit: headers ? { headers } : undefined,
+    fetch: createConfiguredMcpFetch(config),
     authProvider,
   });
 }
@@ -343,9 +343,8 @@ export async function buildStreamableHttpTransport(
   authProvider?: OAuthClientProvider,
 ): Promise<Transport> {
   const url = new URL(config.baseUrl!);
-  const headers = config.headers ? { ...config.headers } : undefined;
   return new StreamableHTTPClientTransport(url, {
-    requestInit: headers ? { headers } : undefined,
+    fetch: createConfiguredMcpFetch(config),
     authProvider,
   });
 }
