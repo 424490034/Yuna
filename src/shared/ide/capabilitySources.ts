@@ -38,6 +38,8 @@ export interface CapabilitySourceEntry {
 	path?: string;
 	/** 展示描述 */
 	description?: string;
+	/** 细粒度来源 provider（技能条目标识；缺省表示未细分） */
+	provider?: string;
 }
 
 /** 来源启停覆盖（false=禁用，缺省启用） */

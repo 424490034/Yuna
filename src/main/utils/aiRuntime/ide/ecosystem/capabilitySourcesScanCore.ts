@@ -6,7 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig } from '../../mcp/types';
-import type { CapabilitySourceEntry } from '../../../../../shared/ide/capabilitySources';
+import type {
+	CapabilitySourceEntry,
+	CapabilitySourceOverrides,
+} from '../../../../../shared/ide/capabilitySources';
+import type { SkillProviderOverrides } from '../../../../../shared/ide/skillProviders';
 import { readWorkspaceHooksStatus } from '../hooks/hooksService';
 import { discoverEcosystem } from './ecosystemDiscoveryService';
 
@@ -115,13 +119,28 @@ function mapEcosystemSource(
 	return source;
 }
 
+/** 生态条目扫描入参 */
+interface CollectEcosystemSourcesInput {
+	/** 工作区根 */
+	workspaceRoot: string | null;
+	/** 错误收集器 */
+	errors: string[];
+	/** 技能 provider 启停覆盖 */
+	providerOverrides?: SkillProviderOverrides;
+	/** 能力源启停覆盖 */
+	capabilityOverrides?: CapabilitySourceOverrides;
+}
+
 /** 扫描技能与命令条目 */
 export async function collectEcosystemSources(
-	workspaceRoot: string | null,
-	errors: string[],
+	input: CollectEcosystemSourcesInput,
 ): Promise<CapabilitySourceEntry[]> {
+	const { workspaceRoot, errors } = input;
 	try {
-		const snapshot = await discoverEcosystem(workspaceRoot);
+		const snapshot = await discoverEcosystem(workspaceRoot, {
+			providerOverrides: input.providerOverrides,
+			capabilityOverrides: input.capabilityOverrides,
+		});
 		errors.push(...snapshot.errors);
 		const out: CapabilitySourceEntry[] = [];
 		for (const item of snapshot.items) {
@@ -133,6 +152,7 @@ export async function collectEcosystemSources(
 				name: item.name,
 				source: mapEcosystemSource(item.source),
 				path: item.path,
+				...(item.provider ? { provider: item.provider } : {}),
 				...(item.description ? { description: item.description } : {}),
 			});
 		}

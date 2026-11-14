@@ -726,7 +726,11 @@ import {
   type UserInputOptionNote,
 } from '../../../../../shared/ide/userInputForm';
 import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
-import { readCapabilitySourceOverridesFromSettings } from '../ecosystem/capabilitySourcesService';
+import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
+import {
+  readCapabilitySourceOverridesFromSettings,
+  readSkillProviderOverridesFromSettings,
+} from '../ecosystem/capabilitySourcesService';
 // info request_user_input 工具输入契约（与团队规划器共用）
 import {
   REQUEST_USER_INPUT_DESCRIPTION,
@@ -1209,7 +1213,11 @@ import {
   recordSkillUsage,
   recordSkillSuccessRate,
 } from './skillSelfImproveCore';
-import { listDiskSkillsCompat } from './diskSkillsCompatCore';
+import { listAllDiskSkillsCompat } from './diskSkillsCompatCore';
+import {
+  assembleSkillsByProvider,
+  summarizeSkillProviderAssembly,
+} from './skillProviderAssemblyCore';
 import { listContainedSkillDirs, resolveContainedSkillFile } from './skillDirScanCore';
 import {
   applyManualSkillPatterns,
@@ -4370,6 +4378,7 @@ const USER_SKILLS_DIR = '.yuna/skills';
 /** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败/文件逃逸根外均跳过） */
 async function scanSkillsFromRoot(
   skillsRoot: string,
+  provider: SkillProviderId,
 ): Promise<AgentPrepSkill[]> {
   const out: AgentPrepSkill[] = [];
   const dirs = await listContainedSkillDirs(skillsRoot);
@@ -4386,6 +4395,7 @@ async function scanSkillsFromRoot(
         content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
         // info 目录与 frontmatter 元数据（renderSkillContent 头部与宏替换数据源）
         skillDir,
+        provider,
         ...(meta.name ? { name: meta.name } : {}),
         ...(meta.description ? { description: meta.description } : {}),
         // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
@@ -4398,7 +4408,21 @@ async function scanSkillsFromRoot(
   return out;
 }
 
-/** 扫描工作区 + 用户级磁盘技能（项目级同 slug 优先，user 级补位；可写根先做 auto 存量迁移） */
+/** 兼容生态目录名 → 技能 provider（未登记目录按 claude 兜底） */
+function resolveCompatSkillProvider(sourceDir: string): SkillProviderId {
+  if (sourceDir === '.cursor') {
+    return 'cursor';
+  }
+  if (sourceDir === '.opencode') {
+    return 'opencode';
+  }
+  return 'claude';
+}
+
+/**
+ * 扫描工作区 + 用户级磁盘技能候选（不做跨 provider 去重）。
+ * 同名冲突与来源启停统一交给 provider 装配层裁决，停用来源不得提前占键。
+ */
 async function loadWorkspaceDiskSkills(
   root: string,
 ): Promise<AgentPrepSkill[]> {
@@ -4408,29 +4432,21 @@ async function loadWorkspaceDiskSkills(
   await migrateLegacyAutoSkillDirs(projectSkillsRoot);
   await migrateLegacyAutoSkillDirs(userSkillsRoot);
   const [projectSkills, userSkills] = await Promise.all([
-    scanSkillsFromRoot(projectSkillsRoot),
-    scanSkillsFromRoot(userSkillsRoot),
+    scanSkillsFromRoot(projectSkillsRoot, 'workspace'),
+    scanSkillsFromRoot(userSkillsRoot, 'user'),
   ]);
-  // info 项目级优先：同 slug 时用户级实现被项目级覆盖
-  const seen = new Set(projectSkills.map((s) => s.slug));
+  // info 项目级 / 用户级候选全量保留，同名由装配层按 provider 优先级裁决
   const merged: AgentPrepSkill[] = [
     ...projectSkills.map((skill) => ({ ...skill, source: 'workspace' as const })),
-    ...userSkills
-      .filter((s) => !seen.has(s.slug))
-      .map((skill) => ({ ...skill, source: 'user' as const })),
+    ...userSkills.map((skill) => ({ ...skill, source: 'user' as const })),
   ];
-  // info .claude/.cursor 生态技能只读兼容注入（同 slug .yuna 优先）
+  // info .claude/.cursor/.opencode 生态技能只读兼容注入（跨来源同名由装配层裁决）
   try {
     const [projectCompat, userCompat] = await Promise.all([
-      listDiskSkillsCompat(root, 'project'),
-      listDiskSkillsCompat(os.homedir(), 'user'),
+      listAllDiskSkillsCompat(root, 'project'),
+      listAllDiskSkillsCompat(os.homedir(), 'user'),
     ]);
-    const ownedSlugs = new Set(merged.map((s) => s.slug));
     for (const compat of [...projectCompat, ...userCompat]) {
-      if (ownedSlugs.has(compat.slug)) {
-        continue;
-      }
-      ownedSlugs.add(compat.slug);
       merged.push({
         slug: compat.slug,
         content: stripFrontmatter(compat.content).slice(
@@ -4438,12 +4454,35 @@ async function loadWorkspaceDiskSkills(
           SKILL_BODY_MAX_CHARS,
         ),
         source: 'legacy',
+        provider: resolveCompatSkillProvider(compat.sourceDir),
       });
     }
   } catch {
     /* 兼容扫描失败静默，不影响 .yuna 技能注入 */
   }
   return merged;
+}
+
+/**
+ * 按 provider 装配本轮技能：过滤停用来源、同名按优先级首胜并输出可观测摘要。
+ * manual-only 标记在各调用点先行应用，装配只负责启停与冲突裁决。
+ */
+function assembleAgentSkills(
+  skills: readonly AgentPrepSkill[],
+  capabilityOverrides: ReturnType<typeof readCapabilitySourceOverridesFromSettings>,
+): AgentPrepSkill[] {
+  const assembled = assembleSkillsByProvider({
+    skills,
+    providerOverrides: readSkillProviderOverridesFromSettings(),
+    capabilityOverrides,
+  });
+  const summary = summarizeSkillProviderAssembly(assembled);
+  aiLogger.debug(
+    `[ide-agent] 技能 provider 装配: active=${summary.active} ` +
+      `disabled=${summary.disabled} shadowed=${summary.shadowed} ` +
+      `unknown=${summary.unknownProviders.join(',') || '-'}`,
+  );
+  return assembled.skills;
 }
 
 /** 规则目录递归扫描文件数上限（防巨型目录树拖慢每轮规则加载） */
@@ -5295,35 +5334,47 @@ function syncProcessSkills(
  */
 async function recollectAssemblySkills(workspaceRoot: string): Promise<AgentPrepSkill[]> {
   const diskSkills = await loadWorkspaceDiskSkills(workspaceRoot);
-  const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills);
-  const diskSlugSet = new Set(diskSkills.map((s) => s.slug.trim().toLowerCase()));
-  let skills = [
-    ...userSkills.filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase())),
-    ...diskSkills,
-  ];
+  const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills).map(
+    (skill) => ({ ...skill, source: 'user' as const, provider: 'user' as const }),
+  );
+  // info 磁盘候选在前：同优先级（user）同名时保持既有磁盘优先语义
+  let skills: AgentPrepSkill[] = [...diskSkills, ...userSkills];
   try {
     // info 插件贡献合并（仅技能面；命令面与 skill:// 重发现无关不参与）
     const merged = await mergeAgentWithPluginRuntime({ skills, commands: [] }, workspaceRoot);
-    skills = merged.skills;
+    skills = merged.skills.map((item) => {
+      const skill: AgentPrepSkill = item;
+      return skill.provider
+        ? skill
+        : { ...skill, source: 'plugin' as const, provider: 'plugin' as const };
+    });
   } catch {
     // info 插件合并失败降级：保留磁盘 + 设置域清单
   }
   try {
     const inherited = await getInheritedSkillsCached();
     if (inherited.length > 0) {
-      const owned = new Set(skills.map((s) => s.slug.trim().toLowerCase()));
       skills = [
         ...skills,
-        ...inherited.filter((s) => !owned.has(s.slug.trim().toLowerCase())),
+        ...inherited.map((skill) => ({
+          ...skill,
+          source: 'plugin' as const,
+          provider: 'plugin' as const,
+        })),
       ];
     }
   } catch {
     // info 宿主继承读取失败降级：保留本地清单
   }
   // info 设置层 manual-only glob：命中 slug/展示名的技能只保留显式调用能力
-  return applyManualSkillPatterns(
+  const withManualOnly = applyManualSkillPatterns(
     skills,
     normalizeManualSkillPatterns(readAgentSettingsSnapshot().manualSkills),
+  );
+  // info 来源停用与同名冲突统一按 provider 装配（停用来源不占键）
+  return assembleAgentSkills(
+    withManualOnly,
+    readCapabilitySourceOverridesFromSettings(),
   );
 }
 
@@ -5402,14 +5453,11 @@ async function buildTurnSystemAppend(
     );
     // info 设置域 skills 补位（磁盘/插件同 slug 优先，与渲染层洋葱圈合并优先级一致）；
     // info 缺此补位时设置新建 skill 仅菜单可见，./slug 发送后 agent 侧查无此 slug 不注入正文
-    const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills);
-    const diskSlugSet = new Set(diskSkills.map((s) => s.slug.trim().toLowerCase()));
-    let skills = [
-      ...userSkills
-        .filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase()))
-        .map((skill) => ({ ...skill, source: 'user' as const })),
-      ...diskSkills,
-    ];
+    const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills).map(
+      (skill) => ({ ...skill, source: 'user' as const, provider: 'user' as const }),
+    );
+    // info 磁盘候选在前：同优先级（user）同名时保持既有磁盘优先语义
+    let skills: AgentPrepSkill[] = [...diskSkills, ...userSkills];
     let commands = [...loadUserCommands(), ...diskCommands];
     if (pluginSourceEnabled) {
       try {
@@ -5418,7 +5466,13 @@ async function buildTurnSystemAppend(
           { skills, commands },
           workspaceRoot,
         );
-        skills = merged.skills;
+        // info 插件贡献补齐 provider 标识（宿主候选已带 provider，缺省即插件来源）
+        skills = merged.skills.map((item) => {
+          const skill: AgentPrepSkill = item;
+          return skill.provider
+            ? skill
+            : { ...skill, source: 'plugin' as const, provider: 'plugin' as const };
+        });
         commands = merged.commands;
       } catch (err) {
         aiLogger.warn(
@@ -5432,12 +5486,13 @@ async function buildTurnSystemAppend(
       try {
         const inherited = await getInheritedSkillsCached();
         if (inherited.length > 0) {
-          const owned = new Set(skills.map((s) => s.slug.trim().toLowerCase()));
           skills = [
             ...skills,
-            ...inherited
-              .filter((s) => !owned.has(s.slug.trim().toLowerCase()))
-              .map((skill) => ({ ...skill, source: 'plugin' as const })),
+            ...inherited.map((skill) => ({
+              ...skill,
+              source: 'plugin' as const,
+              provider: 'plugin' as const,
+            })),
           ];
         }
       } catch (err) {
@@ -5451,8 +5506,8 @@ async function buildTurnSystemAppend(
       skills,
       normalizeManualSkillPatterns(readAgentSettingsSnapshot().manualSkills),
     );
-    // info 整源启停：过滤被禁用来源的技能与命令
-    skills = filterByCapabilitySource(skills, capabilityOverrides);
+    // info 来源粒度启停与同名冲突：停用 provider 不占键，启用项按优先级首胜
+    skills = assembleAgentSkills(skills, capabilityOverrides);
     commands = filterByCapabilitySource(commands, capabilityOverrides);
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
     const configuredRules = filterByCapabilitySource(

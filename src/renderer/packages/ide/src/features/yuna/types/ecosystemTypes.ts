@@ -27,6 +27,8 @@ export interface EcosystemItem {
 	version?: string;
 	/** 描述（可选） */
 	description?: string;
+	/** 细粒度来源 provider（技能条目） */
+	provider?: string;
 }
 
 /** 覆盖记录 */
@@ -49,6 +51,8 @@ export interface EcosystemDiscoverySnapshot {
 	scannedAt: number;
 	/** 条目 */
 	items: EcosystemItem[];
+	/** 停用来源条目（不占同名键） */
+	disabled: EcosystemItem[];
 	/** 覆盖记录 */
 	duplicates: EcosystemDuplicate[];
 	/** 统计 */
@@ -59,6 +63,8 @@ export interface EcosystemDiscoverySnapshot {
 		byKind: Record<string, number>;
 		/** 按来源 */
 		bySource: Record<string, number>;
+		/** 按 provider（技能条目） */
+		byProvider: Record<string, number>;
 	};
 	/** 扫描错误 */
 	errors: string[];

@@ -10,8 +10,14 @@
 import os from 'node:os';
 import path from 'node:path';
 import { YUNA_BUILTIN_SLASH_COMMANDS } from '../../../../../shared/ai/agentSlashCommands';
+import type { CapabilitySourceOverrides } from '../../../../../shared/ide/capabilitySources';
+import type { SkillProviderOverrides } from '../../../../../shared/ide/skillProviders';
 import { getPluginRuntimeState } from '../plugins/pluginRuntimeService';
 import { getSystemPresetSkills } from '../../skills/systemSkillSources';
+import {
+  buildDiscoveryCacheKey,
+  isDiscoveryItemDisabled,
+} from './ecosystemProviderFilterCore';
 import {
   dedupeEcosystemItems,
   scanEcosystem,
@@ -19,6 +25,10 @@ import {
   type EcosystemScanResult,
   type EcosystemScanSource,
 } from './ecosystemScanCore';
+import {
+  buildEcosystemSummary,
+  type EcosystemDiscoverySummary,
+} from './ecosystemSummaryCore';
 
 /** 发现缓存时长（毫秒） */
 export const ECOSYSTEM_DISCOVERY_TTL_MS = 15_000;
@@ -31,19 +41,26 @@ export interface EcosystemDiscoverySnapshot {
   scannedAt: number;
   /** 去重后条目 */
   items: EcosystemItem[];
+  /** 停用来源条目（不占同名键，供排查） */
+  disabled: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: EcosystemScanResult['duplicates'];
   /** 来源统计 */
-  summary: {
-    /** 条目总数 */
-    total: number;
-    /** 按类型计数 */
-    byKind: Record<string, number>;
-    /** 按来源计数 */
-    bySource: Record<string, number>;
-  };
+  summary: EcosystemDiscoverySummary;
   /** 扫描错误 */
   errors: string[];
+}
+
+/** 发现入参 */
+export interface DiscoverEcosystemOptions {
+  /** 强制刷新 */
+  force?: boolean;
+  /** 来源覆盖（测试用） */
+  sourcesOverride?: EcosystemScanSource[];
+  /** 技能 provider 启停覆盖（缺省全部启用） */
+  providerOverrides?: SkillProviderOverrides;
+  /** 能力源启停覆盖（缺省全部启用） */
+  capabilityOverrides?: CapabilitySourceOverrides;
 }
 
 /** 模块级缓存 */
@@ -60,12 +77,14 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
   const sources: EcosystemScanSource[] = [
     {
       source: 'user',
+      provider: 'user',
       skillsRoot: path.join(home, '.yuna', 'skills'),
       commandsRoot: path.join(home, '.yuna', 'commands'),
     },
     // info 兼容其他生态：用户级 .claude 技能/命令/代理
     {
       source: 'user',
+      provider: 'claude',
       skillsRoot: path.join(home, '.claude', 'skills'),
       commandsRoot: path.join(home, '.claude', 'commands'),
       agentsRoot: path.join(home, '.claude', 'agents'),
@@ -75,6 +94,7 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
     const root = path.resolve(workspaceRoot);
     sources.push({
       source: 'project',
+      provider: 'workspace',
       skillsRoot: path.join(root, '.yuna', 'skills'),
       commandsRoot: path.join(root, '.yuna', 'commands'),
       agentsRoot: path.join(root, '.yuna', 'agents'),
@@ -82,6 +102,7 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
     // info 兼容其他生态：项目级 .claude 技能/命令/代理
     sources.push({
       source: 'project',
+      provider: 'claude',
       skillsRoot: path.join(root, '.claude', 'skills'),
       commandsRoot: path.join(root, '.claude', 'commands'),
       agentsRoot: path.join(root, '.claude', 'agents'),
@@ -107,6 +128,7 @@ function createBuiltinItems(): EcosystemItem[] {
     kind: 'skill',
     name: skill.name,
     source: 'builtin',
+    provider: 'builtin',
     path: skill.directory,
     description: skill.description,
     ...(skill.version ? { version: skill.version } : {}),
@@ -139,6 +161,7 @@ async function createPluginItems(
         kind: 'skill',
         name: skill.name,
         source: 'plugin',
+        provider: 'plugin',
         path: skill.skillBaseDirAbs ?? skill.pluginRootAbs ?? skill.id,
         description: skill.description,
         ...(skill.pluginSourceName ? { version: skill.pluginSourceName } : {}),
@@ -163,45 +186,46 @@ async function createPluginItems(
 }
 
 /**
- * 统计快照摘要
- *
- * @param items 去重后的条目
- * @returns 来源与类型计数
- */
-function buildSummary(items: readonly EcosystemItem[]): EcosystemDiscoverySnapshot['summary'] {
-  const byKind: Record<string, number> = {};
-  const bySource: Record<string, number> = {};
-  for (const item of items) {
-    byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
-    bySource[item.source] = (bySource[item.source] ?? 0) + 1;
-  }
-  return { total: items.length, byKind, bySource };
-}
-
-/**
  * 发现生态条目
  *
  * @param workspaceRoot 工作区根
- * @param options 强制刷新与来源覆盖（测试用）
+ * @param options 强制刷新、来源覆盖与启停覆盖（测试/面板用）
  * @returns 发现快照
  */
 export async function discoverEcosystem(
   workspaceRoot: string | null,
-  options?: { force?: boolean; sourcesOverride?: EcosystemScanSource[] },
+  options?: DiscoverEcosystemOptions,
 ): Promise<EcosystemDiscoverySnapshot> {
-  const key = workspaceRoot?.trim() ? path.resolve(workspaceRoot).replace(/\\/g, '/').toLowerCase() : '(none)';
+  const providerOverrides = options?.providerOverrides;
+  const capabilityOverrides = options?.capabilityOverrides;
+  const key = buildDiscoveryCacheKey(workspaceRoot, providerOverrides, capabilityOverrides);
   if (!options?.force && cache && cache.key === key && Date.now() - cache.at < ECOSYSTEM_DISCOVERY_TTL_MS) {
     return cache.snapshot;
   }
-  const scanned = scanEcosystem(options?.sourcesOverride ?? createEcosystemScanSources(workspaceRoot));
+  const isItemDisabled = (item: EcosystemItem): boolean =>
+    isDiscoveryItemDisabled(item, providerOverrides, capabilityOverrides);
+  const scanned = scanEcosystem(
+    options?.sourcesOverride ?? createEcosystemScanSources(workspaceRoot),
+    { isItemDisabled },
+  );
   const plugin = await createPluginItems(workspaceRoot);
-  const merged = dedupeEcosystemItems([...scanned.items, ...plugin.items, ...createBuiltinItems()]);
+  // info 回收扫描阶段被来源优先级遮挡的候选，统一按 provider 口径重算冲突
+  const scannedCandidates = [
+    ...scanned.items,
+    ...scanned.duplicates.flatMap((duplicate) => duplicate.dropped),
+    ...scanned.disabled,
+  ];
+  const merged = dedupeEcosystemItems(
+    [...scannedCandidates, ...plugin.items, ...createBuiltinItems()],
+    { isItemDisabled },
+  );
   const snapshot: EcosystemDiscoverySnapshot = {
     workspaceRoot,
     scannedAt: Date.now(),
     items: merged.items,
+    disabled: merged.disabled,
     duplicates: merged.duplicates,
-    summary: buildSummary(merged.items),
+    summary: buildEcosystemSummary(merged.items),
     errors: [...scanned.errors, ...plugin.errors],
   };
   cache = { key, at: snapshot.scannedAt, snapshot };

@@ -76,6 +76,23 @@ async function scanCompatDir(
 }
 
 /**
+ * 扫描基础根下全部兼容技能目录（.claude → .cursor → .opencode；不跨来源去重）
+ * 同名冲突交由调用方按 provider 优先级裁决，避免被停用来源提前占键。
+ * @param baseRoot 工作区根或用户主目录
+ * @param origin 归属标记（透传给设置页展示）
+ */
+export async function listAllDiskSkillsCompat(
+  baseRoot: string,
+  origin: 'project' | 'user',
+): Promise<CompatSkillEntry[]> {
+  const out: CompatSkillEntry[] = [];
+  for (const dirName of COMPAT_SKILLS_DIR_NAMES) {
+    out.push(...(await scanCompatDir(baseRoot, dirName, origin)));
+  }
+  return out;
+}
+
+/**
  * 扫描基础根下全部兼容技能目录（.claude → .cursor → .opencode；同 slug 首胜去重）
  * @param baseRoot 工作区根或用户主目录
  * @param origin 归属标记（透传给设置页展示）
@@ -86,14 +103,12 @@ export async function listDiskSkillsCompat(
 ): Promise<CompatSkillEntry[]> {
   const out: CompatSkillEntry[] = [];
   const seen = new Set<string>();
-  for (const dirName of COMPAT_SKILLS_DIR_NAMES) {
-    for (const entry of await scanCompatDir(baseRoot, dirName, origin)) {
-      if (seen.has(entry.slug)) {
-        continue;
-      }
-      seen.add(entry.slug);
-      out.push(entry);
+  for (const entry of await listAllDiskSkillsCompat(baseRoot, origin)) {
+    if (seen.has(entry.slug)) {
+      continue;
     }
+    seen.add(entry.slug);
+    out.push(entry);
   }
   return out;
 }

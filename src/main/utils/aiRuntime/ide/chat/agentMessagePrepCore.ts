@@ -10,6 +10,7 @@
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
+import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
 import {
   expandModelMentions,
   renderModelMentionNotice,
@@ -43,6 +44,8 @@ export type AgentPrepSkill = {
   hide?: boolean;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
+  /** 来源 provider（细粒度来源标识；用于按 provider 启停与同名冲突裁决） */
+  provider?: SkillProviderId;
 };
 
 /** 磁盘规则条目 */
