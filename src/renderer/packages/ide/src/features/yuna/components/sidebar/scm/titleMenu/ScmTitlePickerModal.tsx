@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ConfigProvider, Select } from 'antd';
 import { useI18n } from '../../../../i18n';
 import { EditorThemeModal } from '../../../common/editorThemeModal.styles';
+import { getYunaRootPopupContainer } from '../../../../utils/yunaPopupContainer';
 import type { ScmTitlePickerOption } from './titleMenuTypes';
 
 /** 弹窗按钮配置：关闭双汉字自动插入空格 */
@@ -69,6 +70,10 @@ export function ScmTitlePickerModal({ open, title, options, loading, busy, onCan
 						loading={loading}
 						showSearch
 						optionFilterProp="label"
+						// info 下拉挂窗口根容器并抬高 zIndex：避免被弹窗遮罩盖住（默认挂 body）或被弹窗体压扁（挂父容器）
+						getPopupContainer={getYunaRootPopupContainer}
+						popupMatchSelectWidth={false}
+						dropdownStyle={{ zIndex: 12100 }}
 						options={options.map((option) => ({
 							value: option.value,
 							label: option.label,
