@@ -33,6 +33,9 @@ async function prepareDeps(): Promise<{ root: string; deps: SessionPackRpcDeps; 
     deps: {
       storage: createFsSessionPackStorage({ sessionRoot }),
       packsDirectory: path.join(root, 'packs'),
+      sessionRoot,
+      foreignClaudeRoot: path.join(root, 'claude'),
+      foreignCodexRoot: path.join(root, 'codex'),
     },
   };
 }

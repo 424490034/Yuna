@@ -22,6 +22,13 @@ import {
   type SubSessionStatus,
   type SubSessionTree,
 } from '../../../aiRuntime/ide/session/subSessionTreeTypes';
+import {
+  ForeignSessionError,
+  type ForeignImportBreadcrumb,
+  type ForeignSessionInfo,
+  type ForeignSessionSource,
+  type ForeignSkippedRecord,
+} from '../../../aiRuntime/ide/session/foreignSessionTypes';
 
 /** RPC 依赖 */
 export interface SessionPackRpcDeps {
@@ -29,6 +36,12 @@ export interface SessionPackRpcDeps {
   storage: SessionPackStorage;
   /** 包文件目录 */
   packsDirectory: string;
+  /** 本地会话存储根 */
+  sessionRoot: string;
+  /** Claude 外部会话根 */
+  foreignClaudeRoot: string;
+  /** Codex 外部会话根 */
+  foreignCodexRoot: string;
 }
 
 /** RPC 请求体 */
@@ -61,6 +74,12 @@ export type SessionPackRpcReq = {
   childPolicy?: string;
   /** 树深度上限 */
   maxDepth?: number;
+  /** 外部会话来源 */
+  source?: string;
+  /** 外部会话文件路径 */
+  sourcePath?: string;
+  /** 外部会话列表条数上限 */
+  maxSessions?: number;
 };
 
 /** RPC 响应 */
@@ -89,6 +108,18 @@ export interface SessionPackRpcResp {
   tree?: SubSessionTree;
   /** 受影响的会话 id */
   affectedThreadIds?: string[];
+  /** 外部会话列表 */
+  sessions?: ForeignSessionInfo[];
+  /** 导入后的本地线程 id */
+  threadId?: string;
+  /** 导入后的标题 */
+  title?: string;
+  /** 导入的消息条数 */
+  messageCount?: number;
+  /** 外部记录跳过明细 */
+  skipped?: ForeignSkippedRecord[];
+  /** 导入面包屑 */
+  breadcrumb?: ForeignImportBreadcrumb;
 }
 
 /** 读字符串 */
@@ -184,12 +215,24 @@ export function parseChildPolicy(value: unknown): SubSessionChildPolicy | undefi
   return value === 'cascade' || value === 'reparent' || value === 'detach' ? value : undefined;
 }
 
+/** 解析外部会话来源 */
+export function parseForeignSource(value: unknown): ForeignSessionSource {
+  const source = asString(value);
+  if (source === 'claude' || source === 'codex') {
+    return source;
+  }
+  throw new ForeignSessionError('UNKNOWN_SOURCE', `不支持的外部会话来源：${source || '(empty)'}`);
+}
+
 /** 归一错误响应 */
 export function toErrorResponse(error: unknown): SessionPackRpcResp {
   if (error instanceof SessionPackError) {
     return { ok: false, code: error.code, error: error.message };
   }
   if (error instanceof SubSessionTreeError) {
+    return { ok: false, code: error.code, error: error.message };
+  }
+  if (error instanceof ForeignSessionError) {
     return { ok: false, code: error.code, error: error.message };
   }
   if (error instanceof Error) {

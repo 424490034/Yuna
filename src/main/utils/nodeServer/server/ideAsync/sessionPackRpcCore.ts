@@ -14,12 +14,15 @@ import {
   exportSessionPackFile,
   importSessionPackFile,
 } from '../../../aiRuntime/ide/session/sessionPackService';
+import { listForeignSessions } from '../../../aiRuntime/ide/session/foreignSessionDiscoveryService';
+import { importForeignSession } from '../../../aiRuntime/ide/session/foreignSessionImportService';
 import {
   asFiniteNumber,
   asString,
   defaultFileName,
   parseAttachments,
   parseChildPolicy,
+  parseForeignSource,
   parseLifecycleAction,
   parseRecords,
   toErrorResponse,
@@ -96,6 +99,55 @@ async function handleImport(
   };
 }
 
+/** 处理外部会话列表 */
+async function handleForeignList(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const source = parseForeignSource(body.source);
+  const maxSessions = asFiniteNumber(body.maxSessions);
+  const sessions = await listForeignSessions({
+    source,
+    claudeRoot: deps.foreignClaudeRoot,
+    codexRoot: deps.foreignCodexRoot,
+    sessionRoot: deps.sessionRoot,
+    ...(maxSessions !== undefined ? { maxSessions } : {}),
+  });
+  return { ok: true, sessions };
+}
+
+/** 处理外部会话导入 */
+async function handleForeignImport(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const source = parseForeignSource(body.source);
+  const sourcePath = asString(body.sourcePath);
+  const workspaceKey = asString(body.workspaceKey);
+  if (!sourcePath || !workspaceKey) {
+    return { ok: false, error: '导入缺少 sourcePath/workspaceKey' };
+  }
+  const result = await importForeignSession({
+    source,
+    sourcePath,
+    workspaceKey,
+    claudeRoot: deps.foreignClaudeRoot,
+    codexRoot: deps.foreignCodexRoot,
+    sessionRoot: deps.sessionRoot,
+    ...(asString(body.title) ? { title: asString(body.title) } : {}),
+    ...(asString(body.threadId) ? { threadId: asString(body.threadId) } : {}),
+  });
+  return {
+    ok: true,
+    threadId: result.threadId,
+    filePath: result.filePath,
+    title: result.title,
+    messageCount: result.messageCount,
+    skipped: result.skipped,
+    breadcrumb: result.breadcrumb,
+  };
+}
+
 /**
  * 处理会话包 RPC 动作（默认路由与单测共用）
  *
@@ -113,6 +165,12 @@ export async function handleSessionPackRpc(
     }
     if (action === 'import') {
       return await handleImport(body, deps);
+    }
+    if (action === 'foreign-list') {
+      return await handleForeignList(body, deps);
+    }
+    if (action === 'foreign-import') {
+      return await handleForeignImport(body, deps);
     }
     if (action === 'subsession-tree') {
       const maxDepth = asFiniteNumber(body.maxDepth);
