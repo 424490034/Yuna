@@ -37,6 +37,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import tls from 'node:tls';
 
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SseError } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -62,6 +63,7 @@ import {
   finishAuth,
   OAUTH_CALLBACK_TIMEOUT_MS,
 } from '../transport/index';
+import { __resetMcpExtraCaCache } from '../mcpExtraCaCore';
 import type { McpServerConfig } from '../types';
 
 // info 构造 SseError 辅助(event 参数不参与降级判断，用 undefined 占位)
@@ -658,6 +660,45 @@ describe('buildSseTransport / buildStreamableHttpTransport', () => {
     });
     const t = await buildStreamableHttpTransport(cfg);
     expect(t).toBeDefined();
+  });
+});
+
+describe('远程 transport 自定义 CA', () => {
+  let originalEnv: string | undefined;
+
+  beforeEach(() => {
+    originalEnv = process.env.NODE_EXTRA_CA_CERTS;
+    delete process.env.NODE_EXTRA_CA_CERTS;
+    __resetMcpExtraCaCache();
+  });
+
+  afterEach(() => {
+    if (originalEnv === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
+    else process.env.NODE_EXTRA_CA_CERTS = originalEnv;
+    __resetMcpExtraCaCache();
+  });
+
+  it('合法 CA 文件可构建 SSE transport', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-transport-ca-'));
+    const caPath = path.join(dir, 'ca.pem');
+    fs.writeFileSync(caPath, tls.rootCertificates[0], 'utf8');
+    process.env.NODE_EXTRA_CA_CERTS = caPath;
+    try {
+      const cfg = makeConfig({ transport: 'sse', baseUrl: 'https://localhost:1234/sse' });
+      const t = await buildSseTransport(cfg);
+      expect(t).toBeDefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('非法 CA 路径让构建失败且给出可读错误', async () => {
+    process.env.NODE_EXTRA_CA_CERTS = path.join(os.tmpdir(), 'missing-mcp-ca.pem');
+    const cfg = makeConfig({
+      transport: 'streamableHttp',
+      baseUrl: 'https://localhost:1234/mcp',
+    });
+    await expect(buildStreamableHttpTransport(cfg)).rejects.toThrow(/自定义 CA 文件不存在/);
   });
 });
 
