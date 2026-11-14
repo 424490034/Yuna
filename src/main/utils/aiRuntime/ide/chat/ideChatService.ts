@@ -425,8 +425,6 @@ import { createXdevPermissionGate } from './ideXdevPermissionGateCore';
 import { createSecurityScanToolEntry } from './security/securityScanToolEntry';
 // info 设备元数据注入缝（只读提示解析；进程级一次）
 import { setReadOnlyHintResolver } from './ideXdevCore';
-// info conflict 历史分桶（会话结束联动清理）
-import { disposeConflictHistory } from './ideConflictHistoryCore';
 // info run_command 成功后 forge PR 缓存精确失效（git push 目标仓）
 import { invalidateForgeCacheForBashResult } from './ideForgeCacheInvalidationCore';
 // info agent.xdevTools 开关读取（灰度：MCP 延迟装配/tool_search 仅在关闭时走旧路径）
@@ -615,13 +613,19 @@ import {
   stripCompactionToolCacheControl,
   toAnthropicCompactionTools,
 } from './nativeCompaction/compactionPrefixContextCore';
-// info 文件读取版本登记：edit 前校验模型已见当前版本
+// info 文件读取版本登记：edit 前校验模型已见当前版本（按工具会话作用域隔离）
 import {
-  clearThreadNativeReadResults,
+  clearToolConversationScopeReadResults,
   hasSeenCurrentVersion,
   invalidateCachedFileText,
   markFileSeen,
 } from './ideReadFileCache';
+// info 工具会话状态作用域：主轮/子代理/advisor 的工具状态互不污染
+import {
+  bindToolSetConversationScope,
+  resolveToolConversationScopeKey,
+} from './toolConversationScopeCore';
+import { disposeToolConversationScope, disposeToolConversationThread } from './toolConversationStateCore';
 // info 文件生命周期纯核心：写守卫（read-before-write）、统一错误文本、目录分页过滤
 import {
   evaluateWriteGuard,
@@ -6959,6 +6963,11 @@ export async function buildIdeToolSet(
   /** 子代理目录（omp 同款：进入 TaskCreate 工具描述，不占 system 静态主体） */
   subagentsCatalog?: string,
 ): Promise<ToolSet> {
+  // info 工具会话状态基作用域：主轮=线程；子代理=线程+代理 id（advisor 执行期外层作用域覆盖）
+  const toolScopeBaseKey = resolveToolConversationScopeKey({
+    threadId,
+    agentId: interaction?.agentId,
+  });
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
   const agentEnvActive = Object.keys(agentEnv).length > 0;
@@ -13159,6 +13168,20 @@ export async function buildIdeToolSet(
                   }
                 }
               }
+              // info 排队消息兜底：收尾停驻前一刻仍有排队消息（等待窗口外到达）时先续跑一轮，
+              // info 防停驻丢弃对端已入队消息；续跑上限与既有排队续跑口径一致，防无限续跑
+              const parkedQueued =
+                task.status === 'running' &&
+                !controller.signal.aborted &&
+                (task.keepAlive === true || subRound < SUB_AGENT_ROUND_MAX)
+                  ? subAgentRegistry.drainQueuedInputs(task.id)
+                  : [];
+              if (parkedQueued.length > 0) {
+                subAgentRegistry.appendAssistantMessage(task.id, resultText);
+                subAgentRegistry.appendUserMessages(task.id, parkedQueued);
+                subAgentRegistry.clearLive(task.id);
+                continue;
+              }
               // info running 守卫：stopThread/TaskStop 已落终态时不再覆盖（终态收敛只此一次）
               if (task.status === 'running') {
                 subAgentRegistry.finish(task.id, 'completed', resultText);
@@ -15367,18 +15390,20 @@ export async function buildIdeToolSet(
   }
   // info 按轮工具策略收口：显式关闭联网时移除 web 工具（缺省/开启保持原引用）
   const policedFinal = applyPerTurnToolPolicy(wrappedFinal, { webSearch });
+  // info 工具会话作用域收口：执行期绑定本工具集基作用域（advisor 复用时沿用外层作用域）
+  let finalTools = policedFinal as ToolSet;
   // info 工作区钩子接线：前置可拒绝/改参，后置追加标注（默认关闭，首次执行经审批门）
   try {
     const hookRuntime = await buildTurnToolHookRuntime({ workspaceRoot, threadId: threadId ?? '', interaction });
     if (hookRuntime) {
-      return hookRuntime.wrap(policedFinal) as ToolSet;
+      finalTools = hookRuntime.wrap(policedFinal) as ToolSet;
     }
   } catch (error) {
     aiLogger.warn(
       `[ide-hooks] 工具钩子接线失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  return policedFinal as ToolSet;
+  return bindToolSetConversationScope(finalTools, toolScopeBaseKey);
 }
 
 /**
@@ -17910,7 +17935,7 @@ export function isIdeChatRunning(threadId: string): boolean {
 
 /**
  * 会话结束清理缝（线程删除时调用）：回收 xdev 线程运行时与 notice 状态、
- * out:// 回复注入缝、会话顶层工具名表，并清理 conflict 历史分桶。
+ * out:// 回复注入缝、会话顶层工具名表，并回收该线程下全部工具会话作用域状态。
  * @param threadId 会话线程 id
  */
 export function onIdeThreadEnded(threadId: string): void {
@@ -17921,7 +17946,8 @@ export function onIdeThreadEnded(threadId: string): void {
   // info 回收无工作区会话的内存产物（编号与条目一并失效）
   inMemoryArtifactStore.clearSession(threadId);
   onThreadEnded(threadId);
-  disposeConflictHistory(threadId);
+  // info 主轮/子代理/advisor 全部作用域：读计数、已读登记、读缓存、快照、冲突登记
+  disposeToolConversationThread(threadId);
 }
 
 // info 只读工具集合：跳过参数增量发射（采用节流策略，防 IPC 风暴；与团队专家只读子集一致）
@@ -20727,9 +20753,10 @@ export async function runIdeChatTurn(
     const ideCacheCold =
       prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
     threadLastTurnAt.set(threadId, turnStartedAt);
-    // info 每轮开始清空本线程原生 read 结果缓存：同轮重复读取直接命中，
-    // info 跨轮不复用，避免 worker 会话被 LRU 淘汰后缓存命中导致 edit 侧快照缺失
-    clearThreadNativeReadResults(threadId);
+    // info 每轮开始清空主轮作用域的原生 read 结果缓存：同轮重复读取直接命中，
+    // info 跨轮不复用，避免 worker 会话被 LRU 淘汰后缓存命中导致 edit 侧快照缺失；
+    // info 只清主轮作用域，运行中的子代理/advisor 作用域不受影响
+    clearToolConversationScopeReadResults(resolveToolConversationScopeKey({ threadId }));
     // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
     const mainTurnBudget = resolveMainTurnStepBudget(turnMaxSteps);
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
@@ -23779,11 +23806,20 @@ export async function runIdeChatTurn(
         const advisorToolNames = reviewEntry?.tools.length
           ? reviewEntry.tools
           : ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
-        const advisorTools = Object.fromEntries(
-          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
-        ) as ToolSet;
-        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
+        // info 每次审阅独立工具会话作用域：复用主轮工具实例但读写计数/已读登记/快照互不污染；
+        // info advisor 守卫套件（循环/发射/看门狗/隔离舱）仍按线程键，本次仅隔离工具会话状态
+        const advisorToolScopeKey = resolveToolConversationScopeKey({
+          threadId,
+          agentId: advisorAgentId,
+        });
+        const advisorTools = bindToolSetConversationScope(
+          Object.fromEntries(
+            Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
+          ) as ToolSet,
+          advisorToolScopeKey,
+        );
+        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
         // info 登记在途审查：已有未结束的旧审查先中止并换代，旧结果不得再投递
         const reviewController = new AbortController();
         const reviewStateBeforeBegin = getReviewState(threadId);
@@ -23840,6 +23876,8 @@ export async function runIdeChatTurn(
           aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
         } finally {
           AgentRegistryCore.global().unregister(advisorAgentId);
+          // info 审阅结束回收本次工具会话作用域：读计数/已读登记/快照/冲突登记不残留
+          disposeToolConversationScope({ scopeKey: advisorToolScopeKey });
         }
       } catch (err) {
         aiLogger.warn(
@@ -24567,7 +24605,11 @@ export async function resumeSubagentFromInit(params: {
     return { ok: false, error: '缺少工作区信息' };
   }
   const controller = new AbortController();
-  const interaction = buildIdeInteractionContext(yunaWinId, record.threadId, controller.signal);
+  // info 复活后的子代理沿用自身代理标识：工具会话状态与主轮/其他子代理隔离
+  const interaction = {
+    ...buildIdeInteractionContext(yunaWinId, record.threadId, controller.signal),
+    agentId: record.agentId,
+  };
   const tools = await buildIdeToolSet(
     record.workspaceRoot,
     record.threadId,

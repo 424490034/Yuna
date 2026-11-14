@@ -29,16 +29,44 @@ import {
   type FuzzyCandidate,
   type FuzzyStage,
 } from './fuzzyMatch';
+import {
+  currentToolStateScopeKey,
+  isToolConversationScopeUnderThread,
+  toolConversationScopeThreadId,
+} from '../toolConversationScopeCore';
 
 /** 编辑会话存储分桶上限（防长进程内按线程无界增长） */
 const EDIT_STORE_BUCKETS = 64;
 
-/** 会话存储分桶键：线程 + 工作区（同工作区的多个线程各自持有独立快照） */
+/** 会话存储分桶键：工具会话作用域 + 线程 + 工作区（主轮/子代理/advisor 快照互不共享） */
 export function editStoreBucket(
   threadId: string | undefined,
   workspaceRoot: string | undefined,
 ): string {
-  return `${threadId ?? ''}::${workspaceRoot ?? ''}`;
+  return `${currentToolStateScopeKey(threadId)}\u0002${threadId ?? ''}\u0002${workspaceRoot ?? ''}`;
+}
+
+/** 回收单个工具会话作用域的编辑会话存储（advisor 结束/作用域销毁联动） */
+export function disposeEditStoresForScope(scopeKey: string): void {
+  const prefix = `${scopeKey}\u0002`;
+  for (const key of [...editStores.keys()]) {
+    if (key.startsWith(prefix)) {
+      editStores.delete(key);
+    }
+  }
+}
+
+/** 回收线程下全部作用域的编辑会话存储（线程删除联动） */
+export function disposeEditStoresForThread(threadId: string): void {
+  for (const key of [...editStores.keys()]) {
+    const scopeKey = key.slice(0, key.indexOf('\u0002'));
+    if (
+      toolConversationScopeThreadId(scopeKey) === threadId ||
+      isToolConversationScopeUnderThread(scopeKey, threadId)
+    ) {
+      editStores.delete(key);
+    }
+  }
 }
 
 /** 分桶缓存（插入序近似 LRU） */

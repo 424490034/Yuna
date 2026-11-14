@@ -42,13 +42,44 @@ export interface SubagentReviveResult {
   readOnly?: boolean;
 }
 
+/** 复活在途表：线程 + 子代理标识 → 进行中的复活（并发唤醒共享同一次复活） */
+const revivalsInFlight = new Map<string, Promise<SubagentReviveResult>>();
+
+/** 复活去重键（同记录多路唤醒只派发一次） */
+function reviveInFlightKey(record: SubagentInitRecord): string {
+  return `${record.threadId}\u0000${record.agentId}`;
+}
+
 /**
- * 冷恢复单个子代理
+ * 冷恢复单个子代理（并发唤醒去重：同记录仅执行一次，后续调用共享在途结果）
  *
  * @param params 记录与依赖
  * @returns 恢复结论
  */
-export async function reviveSubagentWithDeps(params: {
+export function reviveSubagentWithDeps(params: {
+  record: SubagentInitRecord;
+  deps: SubagentReviveDeps;
+}): Promise<SubagentReviveResult> {
+  const key = reviveInFlightKey(params.record);
+  const inFlight = revivalsInFlight.get(key);
+  if (inFlight) {
+    return inFlight;
+  }
+  const revival = runReviveSubagent(params).finally(() => {
+    if (revivalsInFlight.get(key) === revival) {
+      revivalsInFlight.delete(key);
+    }
+  });
+  revivalsInFlight.set(key, revival);
+  return revival;
+}
+
+/**
+ * 执行一次冷恢复（去重包装内部实现）
+ * @param params 记录与依赖
+ * @returns 恢复结论
+ */
+async function runReviveSubagent(params: {
   record: SubagentInitRecord;
   deps: SubagentReviveDeps;
 }): Promise<SubagentReviveResult> {

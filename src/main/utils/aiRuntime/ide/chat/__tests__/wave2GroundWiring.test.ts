@@ -152,7 +152,7 @@ describe('C4 + F：会话结束清理（chatRpc threads:delete）', () => {
 		expect(block).toContain('sessionTopToolNames.delete(threadId)');
 		expect(block).toContain('forgetThreadCompactionProgress(threadId)');
 		expect(block).toContain('onThreadEnded(threadId)');
-		expect(block).toContain('disposeConflictHistory(threadId)');
+		expect(block).toContain('disposeToolConversationThread(threadId)');
 	});
 
 	it('发送前与轮内预闸均走一次性消费判定（上轮未降仅抑制一轮）', () => {
