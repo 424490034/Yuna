@@ -2538,12 +2538,14 @@ function ensureIrcWired(): void {
         ? { ok: true }
         : { ok: false, error: 'IRC 已禁用（设置 irc=false）。' };
     },
-    // info ?progress 进度更新：投递正文附进度标记（收件方据此知道随后还有正式回复）
+    // info ?progress 进度更新：正文附进度标记并带 progress 标志（收件方据此知道随后还有正式回复）
     send: (from, to, body, options) =>
       IrcBus.global().send({
         from,
         to,
         body: options?.progress ? `${body} (progress; reply follows)` : body,
+        ...(options?.progress ? { progress: true } : {}),
+        ...(options?.broadcast ? { broadcast: true } : {}),
       }),
     // info 广播授权：仅主代理可 agent://all，子代理/advisor/未登记发送者拒绝
     canBroadcast: (senderId) =>

@@ -64,14 +64,14 @@ describe('IrcBus', () => {
       }).target,
     );
     await bus.send({ from: 'a', to: 'b', body: 'hi' });
-    const message = await bus.wait('b', {}, 50);
+    const message = await bus.wait({ agentId: 'b', filter: {}, timeoutMs: 50 });
     expect(message?.body).toBe('hi');
   });
 
   it('timeoutMs 到点返回 null', async () => {
     const bus = new IrcBus();
     bus.setDeliveryTarget(makeTarget().target);
-    const message = await bus.wait('b', {}, 20);
+    const message = await bus.wait({ agentId: 'b', filter: {}, timeoutMs: 20 });
     expect(message).toBeNull();
   });
 
@@ -79,7 +79,7 @@ describe('IrcBus', () => {
     const bus = new IrcBus();
     bus.setDeliveryTarget(makeTarget().target);
     const controller = new AbortController();
-    const pending = bus.wait('b', {}, 0, controller.signal);
+    const pending = bus.wait({ agentId: 'b', filter: {}, timeoutMs: 0, signal: controller.signal });
     controller.abort();
     await expect(pending).rejects.toThrow();
   });
@@ -87,7 +87,7 @@ describe('IrcBus', () => {
   it('waiter 命中实时消息（injected）', async () => {
     const bus = new IrcBus();
     bus.setDeliveryTarget(makeTarget().target);
-    const pending = bus.wait('b', { from: 'a' }, 100);
+    const pending = bus.wait({ agentId: 'b', filter: { from: 'a' }, timeoutMs: 100 });
     await bus.send({ from: 'a', to: 'b', body: 'yo' });
     expect((await pending)?.body).toBe('yo');
   });
@@ -106,6 +106,46 @@ describe('IrcBus', () => {
     const receipt = await bus.send({ from: 'a', to: 'b', body: 'x' });
     expect(receipt.outcome).toBe('revived');
     expect(revived).toBe(true);
+  });
+
+  it('directOnly 等待跳过广播与进度注，直接消息结束等待', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(makeTarget().target);
+    const pending = bus.wait({ agentId: 'b', filter: { directOnly: true }, timeoutMs: 200 });
+    await bus.send({ from: 'a', to: 'b', body: 'broadcast', broadcast: true });
+    await bus.send({ from: 'c', to: 'b', body: 'progress', progress: true });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await bus.send({ from: 'a', to: 'b', body: 'direct' });
+    expect((await pending)?.body).toBe('direct');
+  });
+
+  it('drain 一次带走全部排队的直接消息并按发送顺序排列', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(
+      makeTarget(async () => {
+        throw new Error('busy');
+      }).target,
+    );
+    await bus.send({ from: 'a', to: 'b', body: 'first' });
+    await bus.send({ from: 'a', to: 'b', body: 'broadcast', broadcast: true });
+    await bus.send({ from: 'a', to: 'b', body: 'second' });
+    await bus.send({ from: 'a', to: 'b', body: 'progress', progress: true });
+    const drained = bus.drain('b', { directOnly: true });
+    expect(drained.map((message) => message.body)).toEqual(['first', 'second']);
+    expect(bus.drain('b', { directOnly: true })).toEqual([]);
+  });
+
+  it('广播不清掉直接提问欠答，进度注标记 promised，直接回复才结清', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(makeTarget().target);
+    await bus.send({ from: 'a', to: 'b', body: 'question' });
+    expect(bus.unansweredSends('a', 0)).toEqual([{ to: 'b', sentAt: expect.any(Number), promised: false }]);
+    await bus.send({ from: 'a', to: 'b', body: 'broadcast', broadcast: true });
+    expect(bus.unansweredSends('a', 0)).toHaveLength(1);
+    await bus.send({ from: 'a', to: 'b', body: 'progress', progress: true });
+    expect(bus.unansweredSends('a', 0)).toEqual([{ to: 'b', sentAt: expect.any(Number), promised: true }]);
+    await bus.send({ from: 'b', to: 'a', body: 'answer' });
+    expect(bus.unansweredSends('a', 0)).toEqual([]);
   });
 
   it('isIrcEnabled：设置关闭 / 缺省启用 / 负深度拒绝', () => {
