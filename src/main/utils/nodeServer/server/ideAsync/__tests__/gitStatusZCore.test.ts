@@ -1,6 +1,6 @@
 /**
  * gitStatusZCore / stagingCore 单测：
- * - `git status -z -uall` 解析（普通/重命名/冲突/untracked/子目录映射/目录条目跳过/XY 分区）
+ * - `git status -z -uall` 解析（普通/重命名/冲突/untracked/子目录映射/子模块目录条目/XY 分区）
  * - 行级暂存算法（修改/插入/删除/选区外保留/多块混排）
  */
 
@@ -60,12 +60,30 @@ describe('parseGitStatusZ', () => {
 		expect(r.pathStatus['conflict.txt']).toEqual({ xy: 'UU', label: 'U' });
 	});
 
-	it('目录结尾带 / 的记录（嵌套仓库/submodule）跳过', () => {
+	it('目录结尾带 / 的记录（嵌套仓库/submodule）剥离结尾 / 后保留为条目', () => {
 		const stdout = ['?? subdir/', ' M tracked-file.txt'].join('\0');
 		const r = parseGitStatusZ(stdout, root, topLevel);
 		expect(r.untrackedRels).toEqual([]);
-		expect(r.changedPaths).toEqual(['tracked-file.txt']);
-		expect(r.pathStatus['subdir/']).toBeUndefined();
+		expect(r.unstagedRels).toEqual(['subdir', 'tracked-file.txt']);
+		expect(r.changedPaths).toEqual(['subdir', 'tracked-file.txt']);
+		expect(r.pathStatus['subdir']).toEqual({ xy: '??', label: 'U' });
+		expect(r.entries[0]).toMatchObject({
+			rel: 'subdir',
+			xy: '??',
+			label: 'U',
+			untracked: true,
+			isSubmodule: true,
+		});
+	});
+
+	it('已跟踪子模块变更按 XY 计入 staged/unstaged 并标记 isSubmodule', () => {
+		const stdout = [' M modules/lib/', 'M  modules/tool/'].join('\0');
+		const r = parseGitStatusZ(stdout, root, topLevel);
+		expect(r.unstagedRels).toEqual(['modules/lib']);
+		expect(r.stagedRels).toEqual(['modules/tool']);
+		expect(r.changedPaths).toEqual(['modules/lib', 'modules/tool']);
+		expect(r.entries.every((entry) => entry.isSubmodule === true)).toBe(true);
+		expect(r.pathStatus['modules/tool']).toEqual({ xy: 'M ', label: 'M' });
 	});
 
 	it('子目录工作区映射：repo 相对路径转为工作区相对路径，越界跳过', () => {

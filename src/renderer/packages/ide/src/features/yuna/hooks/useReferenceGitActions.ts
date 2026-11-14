@@ -50,8 +50,8 @@ export type UseReferenceGitActionsResult = {
 	pull: (rootKey: string) => Promise<boolean>;
 	/** 抓取全部远端 */
 	fetch: (rootKey: string) => Promise<boolean>;
-	/** 暂存到储藏 */
-	stash: (rootKey: string) => Promise<boolean>;
+	/** 储藏工作区更改（message 为空串时由 git 生成默认储藏信息） */
+	stash: (rootKey: string, message?: string) => Promise<boolean>;
 	/** stash 列表（index 为 pop/drop 所需序号） */
 	stashList: (rootKey: string) => Promise<GitRunResult & { items?: Array<{ index: number; ref: string; date: string; message: string }> } | null>;
 	/** 弹出指定 stash */
@@ -415,10 +415,14 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
-	/** 拉取/抓取/储藏（无额外参数的同步动作统一走单文件执行器） */
+	/** 拉取/抓取（无额外参数的同步动作统一走单文件执行器） */
 	const pull = useCallback((rootKey: string) => runFileAction(rootKey, 'git:pull'), [runFileAction]);
 	const fetchRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:fetch'), [runFileAction]);
-	const stashRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:stash', ''), [runFileAction]);
+	/** 储藏工作区更改（可选消息透传 git stash，空串走默认信息） */
+	const stashRef = useCallback(
+		(rootKey: string, message?: string) => runFileAction(rootKey, 'git:stash', message ?? ''),
+		[runFileAction]
+	);
 
 	/** stash 列表（只读查询，不占 busy；index 为 pop/drop 所需序号） */
 	const stashList = useCallback(

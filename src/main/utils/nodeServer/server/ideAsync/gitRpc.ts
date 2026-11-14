@@ -23,8 +23,15 @@ import {
 	wsRelToRepoRel,
 } from './gitCore';
 import { runGit, readableError, abortGitRun, type GitRunResult } from './gitRunCore';
+import { handleExtendedGitAction, isExtendedGitAction } from './gitOpsRegistry';
 import { tailGitLog, clearGitLog } from './gitLogBuffer';
-import { parseGitStatusZ } from './gitStatusZCore';
+import {
+  applyGitStatusLimit,
+  buildGitStatusArgs,
+  normalizeGitStatusOptions,
+  parseGitStatusZ,
+  type GitStatusQueryOptions,
+} from './gitStatusZCore';
 import {
 	stageFile as actStageFile,
 	unstage as actUnstage,
@@ -52,6 +59,7 @@ import {
 	blame as actBlame,
 	assertSafeRef,
 } from './gitRpcReadActions';
+import { clone as actClone } from './gitRpcClone';
 import { aiLogger } from '../../../logger';
 // info 智能 commit 信息生成（F5）：辅助角色模型解析与语言模型工厂（同进程复用 aiRuntime 单例链）
 import { catalogPromptText, resolveIdeAuxiliaryModelConfig, readAgentSettingsSnapshot } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -326,32 +334,54 @@ async function resolveAndProbeGitRoot(
  * 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用）。
  * `status -z -uall` 解析（porcelain v1 短格式 + NUL 分隔；-uall 逐条枚举未跟踪文件），
  * 对外 lines/pathStatus/changedPaths 形状保持 v1 兼容，
- * 新增 stagedRels/unstagedRels/conflictRels/untrackedRels。
+ * 新增 stagedRels/unstagedRels/conflictRels/untrackedRels；选项驱动 argv 与截断。
  */
-async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
+async function collectGitStatus(
+  root: string,
+  options: GitStatusQueryOptions = {},
+): Promise<IdeGitRpcResp> {
   const ctx = await probeGitContext(root);
   if (!ctx.ok) {
     return probeFailedResp(ctx);
   }
   const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const status = await runGit(ctx.topLevel, ['status', '-z', '-uall']);
+  const status = await runGit(ctx.topLevel, buildGitStatusArgs(options));
   if (!status.ok) {
     return { ok: false, error: readableError(status.stderr) };
   }
   const parsed = parseGitStatusZ(status.stdout, root, ctx.topLevel);
+  const limited = applyGitStatusLimit(parsed, options.statusLimit ?? 0);
+  const result = limited.result;
   return {
     ok: true,
     // info 仓库可用性显式回传：渲染层按 ok && isRepo 判定（成功路径缺省 undefined 会让参考组恒灰态）
     isRepo: true,
     branch: branch.ok ? branch.stdout.trim() : '',
-    lines: parsed.lines,
-    pathStatus: parsed.pathStatus,
-    changedPaths: parsed.changedPaths,
-    stagedRels: parsed.stagedRels,
-    unstagedRels: parsed.unstagedRels,
-    conflictRels: parsed.conflictRels,
-    untrackedRels: parsed.untrackedRels,
+    lines: result.lines,
+    pathStatus: result.pathStatus,
+    changedPaths: result.changedPaths,
+    // info 逐条变更明细（渲染层用于重命名原路径、徽标与子模块等扩展信息）
+    entries: result.entries,
+    stagedRels: result.stagedRels,
+    unstagedRels: result.unstagedRels,
+    conflictRels: result.conflictRels,
+    untrackedRels: result.untrackedRels,
+    ...(limited.truncated
+      ? { truncated: true, truncatedCount: limited.truncatedCount }
+      : {}),
   };
+}
+
+/** 解析 git:status 入参：options 在前、rootKey 在后；首参为字符串时按旧签名视为 rootKey */
+function parseGitStatusArgs(args: unknown[]): {
+  options: GitStatusQueryOptions;
+  rootKey: string;
+} {
+  const first = argAt(args, 0);
+  if (typeof first === 'string') {
+    return { options: {}, rootKey: first };
+  }
+  return { options: normalizeGitStatusOptions(first), rootKey: asString(argAt(args, 1)) };
 }
 
 /** /ide/git/rpc 入口：IDE 工作区 Git 状态、diff 预览与分支/提交/推送操作 */
@@ -501,14 +531,49 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     ? buildFoldersForWindowEntry(readWorkspaceSnapshotV2(), winRootEntry)
     : undefined;
 
+  // info 克隆仓库面向尚不存在的目标目录：跳过仓库探测，校验与执行由 handler 自行完成
+  if (action === 'git:clone') {
+    const rootKey = asString(argAt(args, args.length - 1)) || 'main';
+    return actClone({ cwd: root, topLevel: root, rootKey }, args);
+  }
+
+  // info 扩展 action：按域拆分的写/读操作，统一以末位字符串参数作为 rootKey 并完成仓库探测
+  if (isExtendedGitAction(action)) {
+    const rootKey = asString(argAt(args, args.length - 1));
+    // info 初始化仓库面向尚无 .git 的目录：跳过仓库探测，由 handler 自行校验目录与仓库存在性
+    if (action === 'git:initializeRepository') {
+      const target = resolveGitCwd(root, rootKey, winFolders);
+      if (!target) {
+        return { ok: false, error: 'unknown-root' };
+      }
+      const initResp = await handleExtendedGitAction(
+        action,
+        { cwd: target.cwd, topLevel: target.cwd, rootKey: rootKey || 'main' },
+        args,
+      );
+      return initResp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
+    }
+    const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
+    if (!probe.ok) {
+      return probe.resp;
+    }
+    const resp = await handleExtendedGitAction(
+      action,
+      { cwd: probe.cwd, topLevel: probe.topLevel, rootKey: rootKey || 'main' },
+      args,
+    );
+    return resp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
+  }
+
   switch (action) {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
     case 'git:status': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
+      const request = parseGitStatusArgs(args);
+      const probe = await resolveAndProbeGitRoot(root, request.rootKey, winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
-      return collectGitStatus(probe.cwd);
+      return collectGitStatus(probe.cwd, request.options);
     }
 
     // info 参考项目只读状态探测（文件树徽标数据源；无任何写操作/分支操作入口）

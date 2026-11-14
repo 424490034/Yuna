@@ -236,6 +236,7 @@ import { expandGitLogPanel } from '../hooks/useGitCommandLog';
 import { useGitAutofetch } from '../hooks/useGitAutofetch';
 import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
 import { ScmMultiDiffView } from './editor/ScmMultiDiffView';
+import { ScmCommitMultiDiffView } from './sidebar/scm/graph/ScmCommitMultiDiffView';
 import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
@@ -6223,6 +6224,27 @@ function AppMainWorkspaceInner() {
     [shell, setEditorInlineDiffByPath, openFileInTab],
   );
 
+  /** 打开 SCM 文件 HEAD 版本：git:showFile 取原文后在只读虚拟文档 tab 呈现（rootKey 缺省主项目） */
+  const onOpenScmFileHead = useCallback(
+    async (rel: string, rootKey = 'main') => {
+      if (!shell) {
+        return;
+      }
+      // info 读通道参数序固定为 ref、rel、rootKey
+      const r = (await shell.invoke('git:showFile', 'HEAD', rel, rootKey)) as {
+        ok?: boolean;
+        content?: string;
+        error?: string;
+      };
+      if (r?.ok !== true) {
+        flashComposerAttachErr(r?.error || t('scm.errAction'));
+        return;
+      }
+      openVirtualDocInTab(`tab:git-head:${rootKey}:${rel}`, String(r.content ?? ''), `${rel} (HEAD)`);
+    },
+    [shell, openVirtualDocInTab, flashComposerAttachErr, t]
+  );
+
   /** 搜索替换：激活编辑器缓冲替换（激活 tab 命中目标文件时改内存并标 dirty；未命中返回 handled:false） */
   const replaceInActiveBuffer = useCallback(
     async (
@@ -8020,6 +8042,12 @@ function AppMainWorkspaceInner() {
     setMultiDiffTarget({ rels: [...rels], rootKey });
   }, []);
 
+  /** 打开提交级多文件差异视图（Graph 的「打开更改」） */
+  const [commitDiffTarget, setCommitDiffTarget] = useState<{ hash: string; rootKey: string } | null>(null);
+  const openScmCommitDiff = useCallback((hash: string, rootKey = 'main') => {
+    setCommitDiffTarget({ hash, rootKey });
+  }, []);
+
   // info 自动抓取：按作用域（关闭/所有仓库/仅当前仓库）周期静默 fetch（不触发进度条、不弹错误）
   // info 根键来源：主项目固定 main；参考项目取 folders 中已登记的 rootKey（不存在者剔除）
   const autofetchRefRootKeys = useMemo(
@@ -8049,7 +8077,9 @@ function AppMainWorkspaceInner() {
       onOpenScmReferenceDiff,
       onOpenScmMergeEditor: openScmMergeEditor,
       onOpenCommitFile,
+      onOpenScmFileHead,
       onOpenScmMultiDiff: openScmMultiDiff,
+      onOpenScmCommitDiff: openScmCommitDiff,
       activeRel: editorSidebarSelectedRel,
       activeRootKey: editorSidebarSelectedRootKey,
     }),
@@ -8065,7 +8095,9 @@ function AppMainWorkspaceInner() {
       onOpenScmReferenceDiff,
       openScmMergeEditor,
       onOpenCommitFile,
+      onOpenScmFileHead,
       openScmMultiDiff,
+      openScmCommitDiff,
       editorSidebarSelectedRel,
       editorSidebarSelectedRootKey,
     ],
@@ -9154,6 +9186,7 @@ function AppMainWorkspaceInner() {
               folders={folders}
               tabRootKey={tab.rootKey ?? ''}
               tabReadonly={tab.readonly === true}
+              tabDirty={tab.dirty === true}
               onOpenFileAtLocation={openFileAtLocation}
               onAddSelectionToChat={(rel, lineRange, rootKey) => {
                 // info 编辑器选区添加：与资源管理器右键共用共享插入实现（光标感知，无光标回落末尾）
@@ -10099,6 +10132,16 @@ function AppMainWorkspaceInner() {
               rels={multiDiffTarget.rels}
               pathStatus={multiDiffTarget.rootKey === 'main' ? gitPathStatus : referencePathStatus[multiDiffTarget.rootKey]}
               onClose={() => setMultiDiffTarget(null)}
+            />
+          ) : null}
+
+          {/* 提交级多文件差异视图：Graph 打开更改时按提交展开全部文件 */}
+          {commitDiffTarget ? (
+            <ScmCommitMultiDiffView
+              shell={shell}
+              rootKey={commitDiffTarget.rootKey}
+              hash={commitDiffTarget.hash}
+              onClose={() => setCommitDiffTarget(null)}
             />
           ) : null}
 

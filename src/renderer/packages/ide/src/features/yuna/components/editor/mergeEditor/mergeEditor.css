@@ -1,0 +1,54 @@
+/* 合并编辑器：三栏只读输入在上，可编辑结果在下 */
+
+.ref-scm-merge .ref-scm-merge__body {
+	flex-direction: column;
+}
+
+.ref-scm-merge__inputs {
+	display: flex;
+	flex: 0 0 42%;
+	min-height: 0;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-merge__result {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	flex-direction: column;
+}
+
+.ref-scm-merge__result .ref-scm-merge__resultTitle {
+	color: var(--void-fg-0);
+	font-weight: 600;
+}
+
+.ref-scm-merge__actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+}
+
+.ref-scm-merge__actions .ref-scm-merge__btn {
+	margin-left: 0;
+}
+
+.ref-scm-merge__op {
+	padding: 1px 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm, 4px);
+	color: var(--void-accent);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.ref-scm-merge__empty {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+}

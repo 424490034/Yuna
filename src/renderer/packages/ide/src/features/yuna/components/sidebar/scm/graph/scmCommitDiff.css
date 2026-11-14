@@ -1,0 +1,22 @@
+/* 提交级多文件差异：标题栏提交 hash（复用多文件差异浮层骨架） */
+.ref-scm-commitdiff__hash {
+	flex-shrink: 0;
+	padding: 0 6px;
+	border-radius: var(--void-pill);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
+	font-family: var(--void-code-font-family), ui-monospace, monospace;
+	font-size: var(--void-font-size-xs);
+	line-height: 18px;
+}
+
+/* 提交级多文件差异：标题栏提交主题 */
+.ref-scm-commitdiff__subject {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+}

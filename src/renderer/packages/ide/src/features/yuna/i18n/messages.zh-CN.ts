@@ -1,10 +1,15 @@
 /**
  * 简体中文文案（国内软件常用说法）
  */
+import { scmMessagesZhCN } from './scmMessages';
+
 export const messagesZhCN: Record<string, string> = {
+  ...scmMessagesZhCN,
   // common
   'common.truncatedSuffix': '\n…（已截断）',
   'common.soon': '即将推出',
+  'common.always': '始终',
+  'common.never': '从不',
   'common.close': '关闭',
   'common.send': '发送',
   'common.dismiss': '忽略',
@@ -1011,10 +1016,10 @@ export const messagesZhCN: Record<string, string> = {
   'explorer.searchScopeEmpty': '目录内无匹配文件',
   'scm.contextMenuLabel': '源代码管理菜单',
   'scm.ctx.openFile': '打开文件',
-  'scm.ctx.openChange': '打开变更',
+  'scm.ctx.openChange': '打开更改',
   'scm.ctx.stage': '暂存',
   'scm.ctx.unstage': '取消暂存',
-  'scm.ctx.discard': '丢弃更改',
+  'scm.ctx.discard': '放弃更改',
   'scm.ctx.copyPath': '复制路径',
   'scm.stageSelected': '暂存选中项（{{count}}）',
   'scm.unstageSelected': '取消暂存选中项（{{count}}）',
@@ -1022,7 +1027,7 @@ export const messagesZhCN: Record<string, string> = {
   'scm.unstageAll': '取消全部暂存',
   'scm.stageAllConflicts': '暂存全部合并冲突',
   'scm.stageAllUntracked': '暂存全部未跟踪文件',
-  'scm.discardAll': '丢弃全部更改',
+  'scm.discardAll': '放弃所有更改',
   'scm.commitAll': '提交全部更改',
   'scm.commitNoVerify': '提交（跳过校验）',
   'scm.pull': '拉取',
@@ -1036,9 +1041,9 @@ export const messagesZhCN: Record<string, string> = {
   'scm.stashEmpty': '暂无储藏',
   'scm.undoCommit': '撤销上次提交',
   'scm.confirmOk': '确认',
-  'scm.discardConfirmTitle': '确认丢弃更改',
-  'scm.discardConfirmFileBody': '将丢弃 {{file}} 的未提交更改，此操作不可撤销。',
-  'scm.discardConfirmAllBody': '将丢弃全部未提交更改，此操作不可撤销。',
+  'scm.discardConfirmTitle': '确认放弃更改',
+  'scm.discardConfirmFileBody': '将放弃 {{file}} 的未提交更改，此操作不可撤销。',
+  'scm.discardConfirmAllBody': '将放弃所有未提交更改，此操作不可撤销。',
   'scm.undoCommitConfirmTitle': '确认撤销上次提交',
   'scm.undoCommitConfirmBody': '将把上次提交撤销并放回暂存区，此操作不可撤销。',
   'scm.commitPlaceholder': '提交信息（Ctrl+Enter 提交，留空自动生成）',
@@ -1051,9 +1056,9 @@ export const messagesZhCN: Record<string, string> = {
   'scm.commitTitleWithCount': '提交 {{count}} 个文件的变更',
   'scm.commitTitleAutoStageAll': '暂存区为空，提交前将自动暂存全部 {{count}} 个变更',
   'scm.conflicts': '合并更改',
-  'scm.staged': '已暂存的更改',
+  'scm.staged': '暂存的更改',
   'scm.unstaged': '更改',
-  'scm.untracked': '未跟踪更改',
+  'scm.untracked': '未跟踪的更改',
   'scm.errAction': '操作失败',
   'scm.graphView': '提交画布',
   'scm.incoming': '待拉取',

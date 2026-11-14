@@ -4,6 +4,9 @@ import { notifyScmError, type GitFailurePayload } from './useScmErrorToast';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
+/** 仓库变更事件名（Graph 视图自动刷新信号） */
+const REPOSITORY_CHANGED_EVENT = 'yuna:scm-repository-changed';
+
 export type UseScmWriteActionsParams = {
 	shell: Shell | undefined;
 	t: TFunction;
@@ -12,10 +15,17 @@ export type UseScmWriteActionsParams = {
 	refreshGit: () => void | Promise<unknown>;
 };
 
-/** 待确认的危险操作（title/body 供确认弹窗展示；run 为原执行闭包） */
-export interface ScmPendingDanger {
-	title: string;
+/** 危险操作确认文案（body 必填，标题/按钮/提示留给调用方按目标类型定制） */
+export interface ScmDangerConfirmCopy {
+	title?: string;
 	body: string;
+	okText?: string;
+	hint?: string;
+}
+
+/** 待确认的危险操作（title/body 供确认弹窗展示；run 为原执行闭包） */
+export interface ScmPendingDanger extends ScmDangerConfirmCopy {
+	title: string;
 	run: () => Promise<unknown>;
 }
 
@@ -49,6 +59,9 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	// info 用户主动取消标记：中止触发的中止不弹错误提示
 	const abortedRef = useRef(false);
 
+	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
+	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
+
 	/** 统一执行：busy 门 + 失败错误提示 + 成功刷新 */
 	const run = useCallback(
 		async (fn: () => Promise<GitRunResult>): Promise<boolean> => {
@@ -61,22 +74,23 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 				if (!r?.ok) {
 					// info 主动取消导致的中止不报错
 					if (!abortedRef.current) {
-						notifyScmError({ ...r, rootKey: rootKey ?? 'main' });
+						notifyScmError({ ...r, rootKey: rk });
 					}
 					return false;
 				}
 				await refreshGit();
+				// info 写操作成功后广播仓库变更，Graph 视图据此自动刷新
+				if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+					window.dispatchEvent(new CustomEvent(REPOSITORY_CHANGED_EVENT, { detail: { rootKey: rk } }));
+				}
 				return true;
 			} finally {
 				abortedRef.current = false;
 				setBusy(false);
 			}
 		},
-		[shell, busy, refreshGit, rootKey]
+		[shell, busy, refreshGit, rk]
 	);
-
-	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
-	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
 
 	/** 中止当前 rootKey 上运行中的 git 命令（提交进行中「取消」） */
 	const abort = useCallback(async (): Promise<boolean> => {
@@ -92,36 +106,125 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		return r?.ok === true;
 	}, [shell, rk]);
 
+	/** 继续进行中的合并/变基/拣选/还原（主进程按操作状态选择命令） */
+	const continueOperation = useCallback(
+		() => run(() => shell!.invoke('git:continueOperation', rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
+	/** 危险操作：中止进行中的合并/变基/拣选/还原（先挂起确认） */
+	const abortOperation = useCallback(
+		(copy: ScmDangerConfirmCopy) =>
+			setPendingDanger({
+				title: copy.title ?? t('scm.action.abortMerge'),
+				body: copy.body,
+				okText: copy.okText,
+				hint: copy.hint,
+				run: () => run(() => shell!.invoke('git:abortOperation', rk) as Promise<GitRunResult>),
+			}),
+		[t, run, shell, rk]
+	);
+
 	const stageFile = useCallback((rel: string) => run(() => shell!.invoke('git:stageFile', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const unstage = useCallback((rel: string) => run(() => shell!.invoke('git:unstage', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const unstageAll = useCallback(() => run(() => shell!.invoke('git:unstage', '', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	// 危险操作：先挂起待确认（带 i18n 文案与原执行闭包），不直接执行
 	const discardFile = useCallback(
-		(rel: string) =>
+		(rel: string, copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmFileBody', { file: rel }),
-				run: () => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmFileBody', { file: rel }),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	// 危险操作：目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪），同样先挂起确认
 	const discardFolder = useCallback(
-		(rel: string) =>
+		(rel: string, copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', rel, false, 'dir', rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmFileBody', { file: rel }),
-				run: () => run(() => shell!.invoke('git:clean', rel, false, 'dir', rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmFileBody', { file: rel }),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	const discardAll = useCallback(
-		() =>
+		(copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
 			setPendingDanger({
-				title: t('scm.discardConfirmTitle'),
-				body: t('scm.discardConfirmAllBody'),
-				run: () => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<GitRunResult>),
-			}),
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
+		[t, run, shell, rk]
+	);
+	// 危险操作：批量丢弃未跟踪文件（单次 busy 内顺序 clean，避免并发 IPC）
+	const discardFiles = useCallback(
+		(rels: readonly string[], copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () =>
+				run(async () => {
+					for (const rel of rels) {
+						const r = (await shell!.invoke('git:clean', rel, false, rk)) as GitRunResult;
+						if (!r?.ok) {
+							return r;
+						}
+					}
+					return { ok: true } as GitRunResult;
+				});
+			if (skipConfirm) {
+				return exec();
+			}
+			setPendingDanger({
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
+		[t, run, shell, rk]
+	);
+	// 危险操作：未跟踪文件删除到回收站（主进程保证仅未跟踪文件可删）
+	const discardUntracked = useCallback(
+		(rels: readonly string[], copy?: ScmDangerConfirmCopy, skipConfirm?: boolean) => {
+			const exec = () =>
+				run(() => shell!.invoke('git:discardUntracked', { rels: [...rels] }, rk) as Promise<GitRunResult>);
+			if (skipConfirm) {
+				return exec();
+			}
+			setPendingDanger({
+				title: copy?.title ?? t('scm.discardConfirmTitle'),
+				body: copy?.body ?? t('scm.discardConfirmAllBody'),
+				okText: copy?.okText,
+				hint: copy?.hint,
+				run: exec,
+			});
+			return undefined;
+		},
 		[t, run, shell, rk]
 	);
 	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<GitRunResult>), [run, shell, rk]);
@@ -215,6 +318,17 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[run, shell, rk]
 	);
 
+	/** 请求删除分支（先挂起确认，确认后执行） */
+	const requestDeleteBranch = useCallback(
+		(name: string, force: boolean) =>
+			setPendingDanger({
+				title: t('scm.deleteBranch'),
+				body: t('scm.deleteBranchConfirmBody', { name }),
+				run: () => run(() => shell!.invoke('git:deleteBranch', name, force, rk) as Promise<GitRunResult>),
+			}),
+		[t, run, shell, rk]
+	);
+
 	/** 重命名分支 */
 	const renameBranch = useCallback(
 		(oldName: string, newName: string) => run(() => shell!.invoke('git:renameBranch', oldName, newName, rk) as Promise<GitRunResult>),
@@ -230,6 +344,18 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	/** 新建并切换分支 */
 	const createBranch = useCallback(
 		(name: string) => run(() => shell!.invoke('git:createBranch', name, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
+	/** 合并指定分支到当前分支 */
+	const mergeBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:merge', { ref: name }, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
+	/** 将当前分支变基到指定分支 */
+	const rebaseBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:rebase', { ref: name }, rk) as Promise<GitRunResult>),
 		[run, shell, rk]
 	);
 
@@ -277,8 +403,11 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[shell, rk]
 	);
 
-	/** stash/pop/drop（drop 为危险操作：label 供确认文案展示 stash 消息） */
-	const stash = useCallback(() => run(() => shell!.invoke('git:stash', '', rk) as Promise<GitRunResult>), [run, shell, rk]);
+	/** 储藏工作区更改（message 为空串时由 git 生成默认储藏信息） */
+	const stash = useCallback(
+		(message?: string) => run(() => shell!.invoke('git:stash', message ?? '', rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
 	const stashPop = useCallback((index: number) => run(() => shell!.invoke('git:stashPop', index, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const stashDrop = useCallback(
 		(index: number, label?: string) =>
@@ -331,12 +460,16 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			busy,
 			pendingDanger,
 			abort,
+			continueOperation,
+			abortOperation,
 			stageFile,
 			unstage,
 			unstageAll,
 			discardFile,
 			discardFolder,
 			discardAll,
+			discardFiles,
+			discardUntracked,
 			stageAll,
 			stageFiles,
 			unstageFiles,
@@ -348,9 +481,12 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			commit,
 			commitOptions,
 			deleteBranch,
+			requestDeleteBranch,
 			renameBranch,
 			checkoutBranch,
 			createBranch,
+			mergeBranch,
+			rebaseBranch,
 			stashList,
 			stash,
 			stashPop,
@@ -361,7 +497,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 
