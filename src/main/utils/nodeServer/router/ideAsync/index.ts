@@ -13,6 +13,7 @@ import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
 import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
 import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
+import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
@@ -53,6 +54,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
   // info 会话包导出/导入与子会话树/生命周期
   [NodeIPCServerUrl.IdeSessionPackRpc]: ideSessionPackRpc,
+  // info 分享密封包上传与 gist 令牌管理
+  [NodeIPCServerUrl.IdeShareUploadRpc]: ideShareUploadRpc,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,
