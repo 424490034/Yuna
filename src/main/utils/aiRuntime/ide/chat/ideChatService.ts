@@ -676,6 +676,15 @@ import {
   resolveEffectiveSubagentThinkingLevel,
   type ModelResolveFailureKind,
 } from './modelResolveCore';
+// info 计划角色模型迁移：进入/退出 plan 的目标选择、流式延后与失败回退
+import { resolvePlanModelTransition, runPlanModelTransition } from './planModelTransitionCore';
+// info 项目层 provider 启停过滤：仅项目/路径层授权，默认关闭
+import {
+  buildProjectProviderFilterAudit,
+  isProjectProviderDisabled,
+  type ProjectProviderFilter,
+} from '../settings/projectProviderFilterCore';
+import { resolveWorkspaceProjectProviderFilter } from '../settings/projectProviderFilterService';
 // info 同模型自动重试重放安全门：仅无可见产出的瞬态失败退避后重跑，有产出绝不重放
 import {
   IDE_TURN_AUTO_RETRY_MAX,
@@ -16847,11 +16856,39 @@ function applyIdentityHeadersToResolution(
 export function resolveIdeModelRuntimeConfig(
   modelId?: string,
   threadId?: string,
+  providerFilter?: ProjectProviderFilter,
 ): IdeModelResolution {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
-  const entries = snapshot?.models?.entries ?? [];
+  const allEntries = snapshot?.models?.entries ?? [];
+  // info 项目层过滤启用时剔除命中 provider 的条目，未启用时保持原条目集（行为完全不变）
+  const entries = providerFilter?.enabled
+    ? allEntries.filter((entry) => !isProjectProviderDisabled(providerFilter, entry.providerId))
+    : allEntries;
+  // info 过滤审计：每次解析记录一次命中 provider 与授权来源层
+  if (providerFilter?.enabled) {
+    const filteredProviders = new Set<string>();
+    for (const entry of allEntries) {
+      const audit = buildProjectProviderFilterAudit(providerFilter, entry.providerId);
+      if (audit) {
+        filteredProviders.add(audit.providerId);
+      }
+    }
+    if (filteredProviders.size > 0) {
+      aiLogger.warn(
+        `[ide-settings] 项目层 provider 过滤命中: source=${providerFilter.provenance} providers=${[...filteredProviders].join(',')} disabled=${providerFilter.disabledProviderIds.join(',')}`,
+      );
+    }
+    // info 过滤后无可用条目时给出明确错误，避免误报「尚未配置任何模型」
+    if (entries.length === 0 && allEntries.length > 0) {
+      return {
+        ok: false,
+        error: '当前项目已禁用全部可用模型提供商（项目层 provider 过滤）',
+        failureKind: 'provider-missing',
+      };
+    }
+  }
   // info 条目展示名（聚合错误与降级日志文案用；缺失时回退条目 id）
   const displayNameOf = (entryId: string): string => {
     const found = entries.find((e) => e.id === entryId);
@@ -18832,6 +18869,10 @@ export async function runIdeChatTurn(
   // info 缓存统计基线：必须早于上下文构建与首次 tokenizer/读文件
   latency?.markCacheBaseline();
   const workspaceRoot = options.workspaceRoot;
+  // info 项目层 provider 过滤：仅项目/路径层显式启用时生效，未启用返回空过滤（行为完全不变）
+  const projectProviderFilter = await resolveWorkspaceProjectProviderFilter({
+    workspaceRoot,
+  });
   // info 智能体配置：仅 app 域且显式携带 agentId 时加载（读取失败回退 IDE 默认行为）
   const agentProfile =
     options.featureType === 'app'
@@ -18842,13 +18883,44 @@ export async function runIdeChatTurn(
     options.mode === 'plan'
       ? resolveIdeRoleModelId({ roleModels: readIdeRoleModelsSnapshot() }, 'plan')
       : undefined;
-  const modelId =
+  // info 计划目标模型：设置页 plan 角色优先，其次智能体规划模型
+  const planTargetModelId =
     planRoleModelId ??
-    resolveIdeAgentModelId(
-      options.modelId,
-      agentProfile,
-      options.mode === 'plan' ? 'plan' : 'chat',
-    );
+    (options.mode === 'plan'
+      ? resolveIdeAgentModelId(undefined, agentProfile, 'plan')
+      : undefined);
+  // info 模式按轮生效，迁移天然发生在轮次边界；isStreaming 分支预留给后续模式热切换
+  const planTransition = resolvePlanModelTransition({
+    phase: options.mode === 'plan' ? 'enter' : 'exit',
+    currentModelId: options.modelId,
+    planModelId: planTargetModelId,
+    previousModelId: options.modelId,
+    isStreaming: false,
+  });
+  const planOutcome = await runPlanModelTransition({
+    transition: planTransition,
+    switchModel: async (targetModelId) => {
+      const probe = resolveIdeModelRuntimeConfig(
+        targetModelId,
+        threadId,
+        projectProviderFilter,
+      );
+      if (!probe.ok) {
+        throw new Error(probe.error);
+      }
+    },
+    log: (message) => aiLogger.warn(`[ide-agent] ${message}`),
+  });
+  // info 计划迁移失败且无法回退到原模型时，回落会话模型/默认链路
+  const modelId =
+    planOutcome.modelId ??
+    (planOutcome.error !== undefined
+      ? options.modelId
+      : resolveIdeAgentModelId(
+          options.modelId,
+          agentProfile,
+          options.mode === 'plan' ? 'plan' : 'chat',
+        ));
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);
@@ -18856,7 +18928,7 @@ export async function runIdeChatTurn(
   // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
   // info 身份预设请求头已由 resolveIdeModelRuntimeConfig 内联注入（opencode 按 threadId 派生稳定会话 id）
   // info let 声明：视觉兜底命中时本轮整体替换为兜底模型解析（下文 108 处消费点零改动）
-  let resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  let resolution = resolveIdeModelRuntimeConfig(modelId, threadId, projectProviderFilter);
   // info 主模型解析基线（视觉兜底日志对比与成本归因用；后续 resolution 可能被兜底替换）
   const primaryResolution = resolution;
   // info provider 并发上限：设置域值在环境变量缺省时生效（每次轮次读取，设置改动即时生效）
@@ -18896,6 +18968,7 @@ export async function runIdeChatTurn(
       const fallbackResolution = resolveIdeModelRuntimeConfig(
         fallbackDecision.fallbackModelId,
         threadId,
+        projectProviderFilter,
       );
       if (fallbackResolution.ok) {
         // info 主模型成功解析已由上方 !ok 早退保证；日志用兜底值展示
