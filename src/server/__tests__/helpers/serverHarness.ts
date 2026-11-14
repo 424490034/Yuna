@@ -219,6 +219,9 @@ export const startHarness = async (overrides: Partial<ServerConfig> = {}) => {
     maxTaskQuery: 50,
     dataDir: path.join(os.tmpdir(), 'yuna-data'),
     settingsFile: path.join(os.tmpdir(), 'yuna-data', 'server-settings.json'),
+    historyFile: path.join(os.tmpdir(), 'yuna-data', 'server-history.json'),
+    maxHistory: 1000,
+    historyPollMs: 10000,
     webDir: path.join(os.tmpdir(), 'yuna-no-web'),
     ...overrides,
   };

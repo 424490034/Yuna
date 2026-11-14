@@ -66,6 +66,13 @@ export const Footer = styled.div`
   border-top: 1px solid var(--dl-border);
 `;
 
+/** 底部按钮组 */
+export const FooterActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
 /** 提示 */
 export const Hint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};

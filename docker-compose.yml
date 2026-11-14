@@ -32,6 +32,9 @@ services:
       YUNA_DOWNLOAD_DIR: /downloads
       YUNA_ALLOWED_DIRS: /downloads
       YUNA_DATA_DIR: /config
+      YUNA_HISTORY_FILE: /config/server-history.json
+      YUNA_MAX_HISTORY: '1000'
+      YUNA_HISTORY_POLL_MS: '10000'
       YUNA_ARIA2_RPC_URL: http://aria2:6800/jsonrpc
       YUNA_ARIA2_SECRET: ${ARIA2_SECRET:?请设置 ARIA2_SECRET}
       YUNA_ARIA2_TIMEOUT_MS: '5000'

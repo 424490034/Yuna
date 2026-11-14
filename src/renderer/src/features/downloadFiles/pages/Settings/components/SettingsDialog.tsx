@@ -263,7 +263,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       }
 
       if (typeof userUpdates.theme === 'string') {
-        document.body.dataset.theme = userUpdates.theme;
         dispatch({ type: 'STNGTHEME', payload: userUpdates.theme });
       }
 

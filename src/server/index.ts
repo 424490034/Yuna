@@ -4,6 +4,7 @@ import { loadServerConfig } from './config';
 import { Aria2DownloadCore } from './core/downloadCore';
 import { Aria2RpcClient } from './core/aria2RpcClient';
 import { ensureDirectoryExists } from './core/directoryPolicy';
+import { createHistoryStore } from './history/historyStore';
 import { logError, logInfo } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
 
@@ -20,6 +21,7 @@ const main = async (): Promise<void> => {
     timeoutMs: config.aria2TimeoutMs,
   });
   const settingsStore = createSettingsStore(config.settingsFile);
+  const historyStore = createHistoryStore(config.historyFile, config.maxHistory);
   const core = new Aria2DownloadCore({
     rpc,
     policy: {
@@ -29,6 +31,8 @@ const main = async (): Promise<void> => {
     allowedSchemes: config.allowedSchemes,
     maxTasksPerAdd: config.maxTasksPerAdd,
     settingsStore,
+    historyStore,
+    maxHistory: config.maxHistory,
   });
 
   if (await settingsStore.exists()) {
@@ -56,9 +60,22 @@ const main = async (): Promise<void> => {
     });
   });
 
+  const historyTimer = setInterval(() => {
+    void core.captureHistory().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logError(`采集下载历史失败：${message}`);
+    });
+  }, config.historyPollMs);
+  historyTimer.unref();
+  void core.captureHistory().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    logError(`采集下载历史失败：${message}`);
+  });
+
   logInfo(`listening on http://${config.host}:${config.port}`);
   logInfo(`aria2 rpc: ${config.aria2RpcUrl}`);
   logInfo(`download dir: ${config.downloadDir}`);
+  logInfo(`history file: ${config.historyFile}`);
   if (!config.authToken) {
     logInfo('auth token 未设置，仅允许本机访问');
   }
@@ -69,6 +86,7 @@ const main = async (): Promise<void> => {
    */
   const shutdown = (signal: string): void => {
     logInfo(`received ${signal}, shutting down`);
+    clearInterval(historyTimer);
     server.close((error) => {
       if (error) {
         logError(error.message);

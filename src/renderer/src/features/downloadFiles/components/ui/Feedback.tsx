@@ -1,5 +1,6 @@
 import { localized } from '../../i18n';
 import React from 'react';
+import { Empty } from 'antd';
 import styled, { css, keyframes } from 'styled-components';
 import { DownloaderTheme } from '../../styles/tokens';
 
@@ -200,25 +201,45 @@ export const Alert = styled.div<{ $tone?: 'error' | 'warning' | 'info' }>`
 const EmptyRoot = styled.div`
   display: flex;
   flex: 1;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   min-height: 0;
-  padding: 48px 24px;
-  text-align: center;
+  padding: 24px;
+
+  .ant-empty {
+    margin: 0;
+  }
+
+  .ant-empty-image {
+    height: 44px;
+    margin-bottom: 8px;
+  }
+
+  .ant-empty-footer {
+    margin-top: 8px;
+  }
+`;
+
+/** 空态内容 */
+const EmptyContent = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 `;
 
 /** 空态标题 */
 const EmptyTitle = styled.div`
-  font-size: ${DownloaderTheme.fontSize.title};
+  font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   letter-spacing: -0.01em;
+  color: var(--dl-foreground);
 `;
 
 /** 空态描述 */
 const EmptyDescription = styled.div`
-  font-size: ${DownloaderTheme.fontSize.body};
+  font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -244,9 +265,19 @@ export const DownloaderEmpty: React.FC<DownloaderEmptyProps> = ({
 }: DownloaderEmptyProps) => {
   return (
     <EmptyRoot>
-      <EmptyTitle>{title}</EmptyTitle>
-      {description ? <EmptyDescription>{description}</EmptyDescription> : null}
-      {children}
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={
+          <EmptyContent>
+            <EmptyTitle>{title}</EmptyTitle>
+            {description ? (
+              <EmptyDescription>{description}</EmptyDescription>
+            ) : null}
+          </EmptyContent>
+        }
+      >
+        {children}
+      </Empty>
     </EmptyRoot>
   );
 };

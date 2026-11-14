@@ -107,6 +107,8 @@ const Container = styled.div`
 /** 内容区滚动容器 */
 const Wrapper = styled(WinContentWrapper)`
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-width: 0;

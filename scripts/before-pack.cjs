@@ -392,7 +392,7 @@ exports.default = async function (context) {
     console.warn('[before-pack] ⚠️  Bundled binaries 缺失，开始自动下载补齐 …');
     console.warn(`   原因: ${error.message.replace(/\n/g, '\n   ')}`);
     try {
-      downloadForPlatform(platform, arch);
+      await downloadForPlatform(platform, arch);
       // 下载完成后二次校验，仍缺失则中断打包
       verifyBundledBinaries(platform, arch);
       console.log('[before-pack] ✅ 缺失的 bundled 二进制已自动下载并通过校验');

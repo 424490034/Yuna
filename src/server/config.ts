@@ -20,6 +20,12 @@ const DEFAULT_SCHEMES = ['http', 'https', 'ftp', 'magnet'];
 const DEFAULT_DATA_DIR = 'data';
 /** 默认设置文件名 */
 const DEFAULT_SETTINGS_FILE = 'server-settings.json';
+/** 默认历史文件名 */
+const DEFAULT_HISTORY_FILE = 'server-history.json';
+/** 默认历史最大保留条数 */
+const DEFAULT_MAX_HISTORY = 1000;
+/** 默认历史采集间隔 */
+const DEFAULT_HISTORY_POLL_MS = 10000;
 
 /** 配置加载选项 */
 export interface LoadConfigOptions {
@@ -181,6 +187,10 @@ export const loadServerConfig = (
   const settingsFile = settingsFileRaw
     ? path.resolve(cwd, settingsFileRaw)
     : path.join(dataDir, DEFAULT_SETTINGS_FILE);
+  const historyFileRaw = (env.YUNA_HISTORY_FILE || '').trim();
+  const historyFile = historyFileRaw
+    ? path.resolve(cwd, historyFileRaw)
+    : path.join(dataDir, DEFAULT_HISTORY_FILE);
 
   return {
     host,
@@ -210,6 +220,17 @@ export const loadServerConfig = (
     ),
     dataDir,
     settingsFile,
+    historyFile,
+    maxHistory: parsePositiveInt(
+      env.YUNA_MAX_HISTORY,
+      DEFAULT_MAX_HISTORY,
+      'YUNA_MAX_HISTORY',
+    ),
+    historyPollMs: parsePositiveInt(
+      env.YUNA_HISTORY_POLL_MS,
+      DEFAULT_HISTORY_POLL_MS,
+      'YUNA_HISTORY_POLL_MS',
+    ),
     webDir: resolveWebDir(env, cwd),
   };
 };

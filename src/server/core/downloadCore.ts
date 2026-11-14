@@ -3,8 +3,13 @@ import { Aria2RpcClient, Aria2RpcError } from './aria2RpcClient';
 import { ensureDirectory } from './directoryPolicy';
 import { normalizeFileIndexes } from './fileSelection';
 import { sanitizeOptions } from './optionPolicy';
-import { mapAria2Task } from './taskMapper';
+import { mapAria2Task, type Aria2TaskRaw } from './taskMapper';
 import { fetchTrackerList } from './trackerSync';
+import {
+  mergeHistoryRecords,
+  type HistoryPersistence,
+  type HistoryRecord,
+} from './history';
 import { normalizeUris } from './uriPolicy';
 import {
   copySettings,
@@ -35,6 +40,10 @@ export interface Aria2DownloadCoreOptions {
   maxTasksPerAdd: number;
   /** 设置持久化，未提供时仅保存在内存 */
   settingsStore?: SettingsPersistence;
+  /** 历史持久化，未提供时不保留历史 */
+  historyStore?: HistoryPersistence;
+  /** 历史最大保留条数 */
+  maxHistory?: number;
 }
 
 /**
@@ -106,8 +115,14 @@ export class Aria2DownloadCore implements DownloadCore {
   private readonly maxTasksPerAdd: number;
   /** 设置持久化 */
   private readonly settingsStore?: SettingsPersistence;
+  /** 历史持久化 */
+  private readonly historyStore?: HistoryPersistence;
+  /** 历史最大保留条数 */
+  private readonly maxHistory: number;
   /** 设置缓存 */
   private cachedSettings: ServerSettings | null = null;
+  /** 历史读写串行锁 */
+  private historyLock: Promise<void> = Promise.resolve();
 
   constructor(options: Aria2DownloadCoreOptions) {
     this.rpc = options.rpc;
@@ -115,6 +130,51 @@ export class Aria2DownloadCore implements DownloadCore {
     this.allowedSchemes = options.allowedSchemes;
     this.maxTasksPerAdd = options.maxTasksPerAdd;
     this.settingsStore = options.settingsStore;
+    this.historyStore = options.historyStore;
+    this.maxHistory = Math.max(1, options.maxHistory ?? 1000);
+  }
+
+  /**
+   * 串行执行历史读写，避免采集与接口并发覆盖
+   * @param operation 历史操作
+   * @returns 操作结果
+   */
+  private withHistoryLock<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.historyLock.then(operation, operation);
+    this.historyLock = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /**
+   * 历史有变化时写入文件
+   * @param stored 原记录
+   * @param next 新记录
+   */
+  private async persistHistoryIfChanged(
+    stored: HistoryRecord[],
+    next: HistoryRecord[],
+  ): Promise<void> {
+    if (!this.historyStore) {
+      return;
+    }
+    if (JSON.stringify(stored) === JSON.stringify(next)) {
+      return;
+    }
+    await this.historyStore.write(next);
+  }
+
+  /**
+   * 删除单条历史记录
+   * @param gid 任务 GID
+   */
+  private async removeHistory(gid: string): Promise<void> {
+    if (!this.historyStore) {
+      return;
+    }
+    await this.withHistoryLock(() => this.historyStore?.remove(gid) ?? Promise.resolve());
   }
 
   /**
@@ -243,13 +303,18 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async cancelTask(gid: string): Promise<void> {
+    let removed = false;
     try {
       await this.rpc.forceRemove(gid);
-      return;
+      removed = true;
     } catch (error) {
       if (!isTaskNotFound(error)) {
         throw toCoreError(error, 'ARIA2_CANCEL_FAILED', '取消任务失败');
       }
+    }
+    if (removed) {
+      await this.removeHistory(gid);
+      return;
     }
 
     try {
@@ -260,6 +325,7 @@ export class Aria2DownloadCore implements DownloadCore {
       }
       throw toCoreError(error, 'ARIA2_CANCEL_FAILED', '删除任务记录失败');
     }
+    await this.removeHistory(gid);
   }
 
   /**
@@ -297,13 +363,18 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async removeTask(gid: string): Promise<void> {
+    let removed = false;
     try {
       await this.rpc.remove(gid);
-      return;
+      removed = true;
     } catch (error) {
       if (!isTaskNotFound(error)) {
         throw toCoreError(error, 'ARIA2_REMOVE_FAILED', '删除任务失败');
       }
+    }
+    if (removed) {
+      await this.removeHistory(gid);
+      return;
     }
 
     try {
@@ -314,6 +385,7 @@ export class Aria2DownloadCore implements DownloadCore {
       }
       throw toCoreError(error, 'ARIA2_REMOVE_FAILED', '删除任务记录失败');
     }
+    await this.removeHistory(gid);
   }
 
   /**
@@ -342,10 +414,19 @@ export class Aria2DownloadCore implements DownloadCore {
    * 清理全部已停止记录
    */
   async clearStopped(): Promise<void> {
+    let rpcError: unknown = null;
     try {
       await this.rpc.purgeDownloadResult();
     } catch (error) {
-      throw toCoreError(error, 'ARIA2_CLEAR_FAILED', '清理已停止任务失败');
+      rpcError = error;
+    }
+
+    if (this.historyStore) {
+      await this.withHistoryLock(() => this.historyStore?.clear() ?? Promise.resolve());
+    }
+
+    if (rpcError) {
+      throw toCoreError(rpcError, 'ARIA2_CLEAR_FAILED', '清理已停止任务失败');
     }
   }
 
@@ -448,16 +529,82 @@ export class Aria2DownloadCore implements DownloadCore {
   }
 
   /**
-   * 查询已停止任务历史
+   * 采集并持久化已停止任务历史
+   */
+  async captureHistory(): Promise<void> {
+    if (!this.historyStore) {
+      return;
+    }
+
+    let stopped: Aria2TaskRaw[];
+    try {
+      stopped = await this.rpc.tellStopped(0, this.maxHistory);
+    } catch {
+      return;
+    }
+    const incoming = stopped.map(mapAria2Task);
+
+    await this.withHistoryLock(async () => {
+      const store = this.historyStore;
+      if (!store) {
+        return;
+      }
+      const stored = await store.read();
+      const next = mergeHistoryRecords(
+        stored,
+        incoming,
+        Date.now(),
+        this.maxHistory,
+      );
+      await this.persistHistoryIfChanged(stored, next);
+    });
+  }
+
+  /**
+   * 查询已停止任务历史，aria2 不可用时回退到持久化记录
    * @param query 分页参数
    * @returns 历史任务列表
    */
   async listHistory(query: TaskQuery): Promise<TaskDto[]> {
-    try {
-      const stopped = await this.rpc.tellStopped(query.offset, query.limit);
-      return stopped.map(mapAria2Task);
-    } catch (error) {
-      throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
+    if (!this.historyStore) {
+      try {
+        const stopped = await this.rpc.tellStopped(query.offset, query.limit);
+        return stopped.map(mapAria2Task);
+      } catch (error) {
+        throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
+      }
     }
+
+    const store = this.historyStore;
+    let stopped: Aria2TaskRaw[] | null = null;
+    let rpcError: unknown = null;
+    try {
+      stopped = await this.rpc.tellStopped(0, this.maxHistory);
+    } catch (error) {
+      rpcError = error;
+    }
+
+    return this.withHistoryLock(async () => {
+      const stored = await store.read();
+      if (!stopped) {
+        if (stored.length === 0) {
+          throw toCoreError(rpcError, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
+        }
+        return stored
+          .slice(query.offset, query.offset + query.limit)
+          .map((record) => record.task);
+      }
+
+      const next = mergeHistoryRecords(
+        stored,
+        stopped.map(mapAria2Task),
+        Date.now(),
+        this.maxHistory,
+      );
+      await this.persistHistoryIfChanged(stored, next);
+      return next
+        .slice(query.offset, query.offset + query.limit)
+        .map((record) => record.task);
+    });
   }
 }

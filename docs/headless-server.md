@@ -37,10 +37,15 @@ src/server/
 │   ├── taskQuery.ts             # 分页与状态校验
 │   ├── fileSelection.ts         # BT 文件序号校验与去重
 │   ├── settings.ts              # 代理/Tracker 类型与校验
+│   ├── history.ts               # 历史记录类型、合并与持久化接口
 │   ├── trackerSync.ts           # 远程 Tracker 列表拉取（10s / 1MB）
 │   └── uriPolicy.ts             # 协议白名单与地址校验
 ├── settings/
 │   └── settingsStore.ts         # 设置 JSON 原子读写与权限控制
+├── history/
+│   └── historyStore.ts          # 历史 JSON 原子读写、条数限制与清理
+├── utils/
+│   └── atomicFile.ts            # 通用原子文件写入
 ├── middleware/                  # 鉴权、安全头、错误处理、异步包装
 ├── routes/                      # health / config / stats / settings / history / tasks
 └── web/                         # 无构建依赖 HTML/CSS/JS
@@ -58,7 +63,7 @@ src/server/
 | GET | `/api/settings` | 读取代理与 Tracker 设置 |
 | PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers? }` |
 | POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` |
-| GET | `/api/history?offset=0&limit=100` | 已停止任务历史，分页参数与任务列表一致 |
+| GET | `/api/history?offset=0&limit=100` | 已停止任务历史，分页参数与任务列表一致；优先返回持久化记录，aria2 可用时同步最新快照 |
 | GET | `/api/tasks?status=all&offset=0&limit=100` | 任务列表，status 支持 `all/active/waiting/stopped` |
 | GET | `/api/tasks/:gid` | 单个任务详情，含 BT 字段 |
 | POST | `/api/tasks` | 添加任务，body：`{ uris, dir?, out?, options? }` |
@@ -138,7 +143,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 `POST /api/trackers/sync` 仅接受 `http/https` 源地址，请求超时 10 秒、响应上限 1MB，按换行或逗号解析后去重校验，再走与 `PUT /api/settings` 相同的应用与持久化流程。网络失败或非 2xx 返回 502，源地址非法、响应超限或没有有效条目返回 400。
 
-`GET /api/history` 基于 aria2 `tellStopped` 返回已停止任务，支持 `offset`/`limit`，默认 `offset=0`、`limit=100`（受 `YUNA_MAX_TASK_QUERY` 限制）。
+`GET /api/history` 返回已停止任务，支持 `offset`/`limit`，默认 `offset=0`、`limit=100`（受 `YUNA_MAX_TASK_QUERY` 限制）。服务启动后按 `YUNA_HISTORY_POLL_MS` 周期采集 aria2 `tellStopped`，与历史文件按 GID 合并并保留首次采集时间；aria2 不可用时接口回退到历史文件，重启或清理 aria2 记录后仍可查看。历史文件默认写入 `$YUNA_DATA_DIR/server-history.json`，采用原子写入、POSIX 权限收紧为 `0600`，超过 `YUNA_MAX_HISTORY` 时保留最新记录。调用 `POST /api/tasks/clear-stopped` 或删除已停止任务时，会同步清理对应历史。
 
 ```bash
 # 读取设置
@@ -179,6 +184,9 @@ curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_ALLOW_URL_SCHEMES` | `http,https,ftp,magnet` | 允许的下载协议 |
 | `YUNA_DATA_DIR` | `./data` | 数据目录 |
 | `YUNA_SETTINGS_FILE` | `$YUNA_DATA_DIR/server-settings.json` | 代理/Tracker 设置文件路径 |
+| `YUNA_HISTORY_FILE` | `$YUNA_DATA_DIR/server-history.json` | 已停止任务历史文件路径 |
+| `YUNA_MAX_HISTORY` | `1000` | 历史最大保留条数 |
+| `YUNA_HISTORY_POLL_MS` | `10000` | 历史采集间隔（毫秒） |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
 
 Web UI 支持全局速度/任务计数、添加任务、单任务与全局暂停/恢复、删除与清理记录；所有操作按钮在请求期间保持禁用并显示处理中状态。
@@ -224,7 +232,7 @@ docker compose up --build
 ## 7. NAS 部署骨架
 
 - 端口：仅暴露 `17800`；aria2 的 `6800` 只在 compose 内部网络使用。
-- 卷：`./downloads` 映射下载目录，`./data/aria2` 保存 aria2 会话文件，`./data/server` 保存代理/Tracker 设置。
+- 卷：`./downloads` 映射下载目录，`./data/aria2` 保存 aria2 会话文件，`./data/server` 保存代理/Tracker 设置与下载历史。
 - 架构：ARM64/x86_64 均可使用 `node:24-bookworm-slim`，aria2 由 Debian 包提供。
 - 反向代理：如需 HTTPS，在 NAS 网关或反向代理中终止 TLS，并把 `17800` 作为上游。
 - 权限：容器内以 root 运行以便写入挂载目录；如 NAS 需要指定 UID/GID，可在 compose 中增加 `user: "1000:1000"` 并调整目录权限。
@@ -233,8 +241,8 @@ docker compose up --build
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 全链路未完全迁移**：Phase 2-B 已支持任务详情中的 BT 字段与 `select-file` 文件选择；磁力元数据预取、BT 输出冲突预留、历史库与插件钩子仍待后续阶段迁移。
-3. **下载完成通知、SQLite 历史库与 NAT 诊断**仍绑定桌面端；Headless 历史基于 aria2 `tellStopped`，不落盘，aria2 清理记录后不可恢复。
+3. **下载完成通知、SQLite 历史库与 NAT 诊断**仍绑定桌面端；Headless 历史已改为 JSON 持久化，但尚未迁移到 SQLite，也不包含完整下载元数据。
 4. **多用户/权限模型**未实现：当前为单令牌、单租户。
 5. **TLS**未内置：建议通过反向代理提供 HTTPS，或在后续阶段增加证书配置。
 
-下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 迁移 BT/Magnet 元数据与历史存储 → 增加可选 TLS 与多用户令牌。
+下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 迁移 BT/Magnet 元数据与 SQLite 历史 → 增加 NAT 诊断、可选 TLS 与多用户令牌。

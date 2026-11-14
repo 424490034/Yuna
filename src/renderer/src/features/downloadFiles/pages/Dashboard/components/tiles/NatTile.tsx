@@ -1,5 +1,6 @@
 import { t } from '../../../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
+import styled from 'styled-components';
 import { Globe2, RefreshCw } from 'lucide-react';
 import {
   useGetNatExternalAddress,
@@ -8,7 +9,8 @@ import {
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { Spinner } from '../../../../components/ui/Feedback';
 import type { Aria2NatStatus } from '../../../../../../../../main/utils/aria2/types/monitor';
-import { DashboardTile, TileCaption, TileMetric } from '../DashboardTile';
+import { DownloaderTheme } from '../../../../styles/tokens';
+import { DashboardTile, TileCaption } from '../DashboardTile';
 import {
   getTileContentLevel,
   isNarrowTile,
@@ -23,6 +25,18 @@ import {
   Row,
   SectionLabel,
 } from './TilePrimitives';
+
+/** NAT 状态文字 */
+const NatStateText = styled.div`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: ${DownloaderTheme.fontSize.large};
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.3;
+  color: var(--dl-foreground);
+`;
 
 /** NAT 磁贴属性 */
 export interface NatTileProps {
@@ -122,7 +136,7 @@ export const NatTile: React.FC<NatTileProps> = ({
       }
     >
       <Row $compact={compact}>
-        <TileMetric $compact={compact}>{stateText}</TileMetric>
+        <NatStateText>{stateText}</NatStateText>
         <Dot $tone={tone} />
       </Row>
       {compact ? (

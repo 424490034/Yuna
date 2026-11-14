@@ -192,6 +192,12 @@ export interface ServerConfig {
   dataDir: string;
   /** 设置文件路径 */
   settingsFile: string;
+  /** 历史文件路径 */
+  historyFile: string;
+  /** 历史最大保留条数 */
+  maxHistory: number;
+  /** 历史采集间隔（毫秒） */
+  historyPollMs: number;
   /** Web UI 静态目录 */
   webDir: string;
 }

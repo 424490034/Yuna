@@ -2,7 +2,7 @@
 // info 会话数据由 WallpaperPanel 内的 yuna threads/chat:send 自行管理，抽屉仅保留壳与关闭回调
 import type { JSX } from 'react';
 import { ResizableAiDrawer } from '../../../../components/ai/base/ResizableAiDrawer';
-import { AI_DRAWER_THEME } from '../../../../styles/aiShellTheme';
+import { useAiDrawerTheme } from '../../../../styles/aiShellTheme';
 import { WallpaperPanel } from './adapters/WallpaperPanel';
 
 // info 抽屉宽度本地持久化 key（同一用户的所有壁纸抽屉共享）
@@ -21,14 +21,15 @@ interface WallpaperAiDrawerProps {
 // info 壁纸 AI 抽屉：仅保留壳，发送/流式/历史全部交给 WallpaperPanel 内的 yuna 链路
 export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
   const { visible, workspacePath, onClose } = props;
-  // info 抽屉固定深色主题：与 IDE 编辑器右抽屉一致
+  // 对话抽屉跟随应用明暗主题
+  const theme = useAiDrawerTheme();
 
   return (
     <ResizableAiDrawer
       storageKey={DRAWER_WIDTH_STORAGE_KEY}
       visible={visible}
       featureLabel="WallpaperAiDrawer"
-      theme={AI_DRAWER_THEME}
+      theme={theme}
     >
       <WallpaperPanel visible={visible} workspacePath={workspacePath} onClose={onClose} />
     </ResizableAiDrawer>

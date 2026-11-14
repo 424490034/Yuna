@@ -6,47 +6,13 @@ import {
   type ServerSettings,
   type SettingsPersistence,
 } from '../core/settings';
+import { writeFileAtomically } from '../utils/atomicFile';
 
 /** 文件设置存储接口 */
 export interface SettingsStore extends SettingsPersistence {
   /** 判断设置文件是否存在 */
   exists(): Promise<boolean>;
 }
-
-/** POSIX 文件权限 */
-const FILE_MODE = 0o600;
-
-/**
- * 原子写入临时文件并替换目标文件
- * @param filePath 目标文件
- * @param payload 文件内容
- */
-const writeAtomically = async (
-  filePath: string,
-  payload: string,
-): Promise<void> => {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
-  const tempPath = path.join(
-    dir,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
-  );
-
-  try {
-    await fs.writeFile(tempPath, payload, { encoding: 'utf8', mode: FILE_MODE });
-    if (process.platform !== 'win32') {
-      try {
-        await fs.chmod(tempPath, FILE_MODE);
-      } catch {
-        /* 权限收紧尽力而为 */
-      }
-    }
-    await fs.rename(tempPath, filePath);
-  } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-};
 
 /**
  * 解析设置文件内容，损坏时回退默认值
@@ -114,7 +80,7 @@ export class FileSettingsStore implements SettingsStore {
       null,
       2,
     )}\n`;
-    await writeAtomically(this.filePath, payload);
+    await writeFileAtomically(this.filePath, payload);
   }
 }
 

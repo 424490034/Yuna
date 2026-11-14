@@ -33,6 +33,7 @@ import {
   Body,
   CloseButton,
   Footer,
+  FooterActions,
   Head,
   Hint,
   SubmissionError,
@@ -351,7 +352,7 @@ export const AddTaskDialog: React.FC = () => {
                 ? t("Supports HTTP / HTTPS / FTP / magnet links, one task per line")
                 : t("Supports selecting multiple torrent files and magnet links")}
             </Hint>
-            <div>
+            <FooterActions>
               <DownloaderButton
                 size="sm"
                 variant="outline"
@@ -369,7 +370,7 @@ export const AddTaskDialog: React.FC = () => {
               >
                 {t("Download")}
               </DownloaderButton>
-            </div>
+            </FooterActions>
           </Footer>
         </Form>
       </Modal>

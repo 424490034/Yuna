@@ -26,6 +26,11 @@ describe('server config', () => {
     expect(config.settingsFile).toBe(
       path.resolve(cwd, 'data', 'server-settings.json'),
     );
+    expect(config.historyFile).toBe(
+      path.resolve(cwd, 'data', 'server-history.json'),
+    );
+    expect(config.maxHistory).toBe(1000);
+    expect(config.historyPollMs).toBe(10000);
   });
 
   it('支持数据目录与设置文件环境变量', () => {
@@ -48,6 +53,24 @@ describe('server config', () => {
     expect(derived.settingsFile).toBe(
       path.resolve(cwd, 'var/data', 'server-settings.json'),
     );
+    expect(derived.historyFile).toBe(
+      path.resolve(cwd, 'var/data', 'server-history.json'),
+    );
+
+    const custom = loadServerConfig({
+      env: {
+        YUNA_DATA_DIR: 'var/data',
+        YUNA_HISTORY_FILE: 'config/custom-history.json',
+        YUNA_MAX_HISTORY: '200',
+        YUNA_HISTORY_POLL_MS: '3000',
+      },
+      cwd,
+    });
+    expect(custom.historyFile).toBe(
+      path.resolve(cwd, 'config/custom-history.json'),
+    );
+    expect(custom.maxHistory).toBe(200);
+    expect(custom.historyPollMs).toBe(3000);
   });
 
   it('非本机绑定缺少令牌时拒绝启动', () => {

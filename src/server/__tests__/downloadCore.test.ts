@@ -10,7 +10,8 @@ import { Aria2RpcClient } from '../core/aria2RpcClient';
 import { Aria2DownloadCore } from '../core/downloadCore';
 import { createDefaultSettings } from '../core/settings';
 import type { ServerSettings, SettingsPersistence } from '../core/settings';
-import type { Aria2TaskRaw } from '../core/taskMapper';
+import type { HistoryPersistence, HistoryRecord } from '../core/history';
+import { mapAria2Task, type Aria2TaskRaw } from '../core/taskMapper';
 
 /** 原始任务 */
 const rawTask: Aria2TaskRaw = {
@@ -179,6 +180,27 @@ const createMemoryStore = (initial: ServerSettings = createDefaultSettings()) =>
   });
   const store: SettingsPersistence = { read, write };
   return { store, read, write, current: () => current };
+};
+
+/**
+ * 创建内存历史存储
+ * @param initial 初始历史
+ * @returns 存储与调用记录
+ */
+const createMemoryHistory = (initial: HistoryRecord[] = []) => {
+  let current = initial;
+  const read = jest.fn(async () => current);
+  const write = jest.fn(async (next: HistoryRecord[]) => {
+    current = next;
+  });
+  const remove = jest.fn(async (gid: string) => {
+    current = current.filter((record) => record.task.gid !== gid);
+  });
+  const clear = jest.fn(async () => {
+    current = [];
+  });
+  const store: HistoryPersistence = { read, write, remove, clear };
+  return { store, read, write, remove, clear, current: () => current };
 };
 
 describe('aria2 download core', () => {
@@ -524,5 +546,112 @@ describe('aria2 download core', () => {
     expect(history[0].gid).toBe('0123456789abcdef');
     const call = calls.find((item) => item.method === 'aria2.tellStopped');
     expect(call?.params).toEqual(['token:secret', 2, 5]);
+  });
+
+  it('配置历史存储后采集并持久化已停止任务', async () => {
+    const memory = createMemoryHistory();
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.captureHistory();
+    expect(memory.write).toHaveBeenCalled();
+    expect(memory.current()).toHaveLength(1);
+    expect(memory.current()[0].task.gid).toBe('0123456789abcdef');
+    const call = calls.find((item) => item.method === 'aria2.tellStopped');
+    expect(call?.params).toEqual(['token:secret', 0, 10]);
+  });
+
+  it('历史存储更新同 GID 快照并保留首次采集时间', async () => {
+    const initial: HistoryRecord[] = [
+      {
+        task: { ...mapAria2Task(rawTask), name: 'old.zip' },
+        recordedAt: 1,
+      },
+    ];
+    const memory = createMemoryHistory(initial);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    const history = await historyCore.listHistory({
+      status: 'all',
+      offset: 0,
+      limit: 10,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].name).toBe('a.zip');
+    expect(memory.current()[0].recordedAt).toBe(1);
+  });
+
+  it('aria2 不可用时历史接口回退到持久化记录', async () => {
+    const initial: HistoryRecord[] = [
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ];
+    const memory = createMemoryHistory(initial);
+    const offlineRpc = new Aria2RpcClient({
+      url: 'http://127.0.0.1:1/jsonrpc',
+      timeoutMs: 500,
+    });
+    const historyCore = new Aria2DownloadCore({
+      rpc: offlineRpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    const history = await historyCore.listHistory({
+      status: 'all',
+      offset: 0,
+      limit: 10,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].gid).toBe('0123456789abcdef');
+  });
+
+  it('清理已停止任务时同步清空历史', async () => {
+    const memory = createMemoryHistory([
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ]);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.clearStopped();
+    expect(memory.clear).toHaveBeenCalled();
+  });
+
+  it('删除已停止任务时同步删除历史', async () => {
+    const memory = createMemoryHistory([
+      { task: mapAria2Task(rawTask), recordedAt: 1 },
+    ]);
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+
+    await historyCore.removeTask('0000000000000000');
+    expect(memory.remove).toHaveBeenCalledWith('0000000000000000');
   });
 });

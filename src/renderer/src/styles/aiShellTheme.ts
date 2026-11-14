@@ -1,5 +1,6 @@
 // info AI 壳层配色：按主应用主题派生抽屉/侧栏外壳底色与分隔线，避免浅色面板叠暗色壳
 import { Theme } from '../consts/theme';
+import { useUserThemeContext } from '../providers/userThemeConfig';
 import { Color } from './Color';
 
 // info 壳层配色集合
@@ -31,5 +32,5 @@ export function resolveAiShellPalette(theme: Theme): AiShellPalette {
   return PALETTE_BY_THEME[theme];
 }
 
-// info AI 对话抽屉固定深色主题：与 IDE 编辑器右侧对话抽屉保持一致，不随主应用浅色主题变化
-export const AI_DRAWER_THEME = Theme.Dark;
+// info AI 抽屉主题跟随应用当前明暗主题
+export const useAiDrawerTheme = (): Theme => useUserThemeContext().theme;
