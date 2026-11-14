@@ -23,12 +23,21 @@ import type {
 // info 图片/文件 part（ModelMessage 侧）：URL 或 data URL 字符串
 type ModelFilePart = { type: 'file'; data: string; mediaType: string };
 
+// info 历史转换选项
+export interface UIMessageConversionOptions {
+  // info 保留 provider 元数据为 providerOptions（Gemini 原生回放：思考签名/调用 id 可回传上游）
+  preserveProviderOptions?: boolean;
+}
+
 // info 将 UIMessage[] 转换为 ModelMessage[]
 // info 无法映射的消息（空 parts）返回 null 丢弃，避免下游 sanitize 报错
-export function uiMessagesToModelMessages(messages: UIMessage[]): ModelMessage[] {
+export function uiMessagesToModelMessages(
+  messages: UIMessage[],
+  options: UIMessageConversionOptions = {},
+): ModelMessage[] {
   const result: ModelMessage[] = [];
   for (const msg of messages) {
-    const converted = uiMessageToModelMessage(msg);
+    const converted = uiMessageToModelMessage(msg, options);
     if (converted) result.push(converted);
   }
   return result;
@@ -38,9 +47,14 @@ export function uiMessagesToModelMessages(messages: UIMessage[]): ModelMessage[]
 
 // info 将单条 UIMessage 转换为 ModelMessage
 // info system → { role:'system', content: text }；user/assistant → parts 逐项映射
-function uiMessageToModelMessage(msg: UIMessage): ModelMessage | null {
+function uiMessageToModelMessage(
+  msg: UIMessage,
+  options: UIMessageConversionOptions,
+): ModelMessage | null {
   const parts = msg.parts ?? [];
   if (parts.length === 0) return null;
+  // info 原生回放：UI part 的 providerMetadata 转为模型 part 的 providerOptions
+  const keepProviderOptions = options.preserveProviderOptions === true;
 
   if (msg.role === 'system') {
     const text = parts
@@ -61,11 +75,23 @@ function uiMessageToModelMessage(msg: UIMessage): ModelMessage | null {
   for (const part of parts) {
     switch (part.type) {
       case 'text':
-        content.push({ type: 'text', text: part.text });
+        content.push({
+          type: 'text',
+          text: part.text,
+          ...(keepProviderOptions && part.providerMetadata
+            ? { providerOptions: part.providerMetadata }
+            : {}),
+        });
         break;
       case 'reasoning':
         // info assistant 推理内容保留为 ReasoningPart（provider 可识别 thinking 块）
-        content.push({ type: 'reasoning', text: part.text });
+        content.push({
+          type: 'reasoning',
+          text: part.text,
+          ...(keepProviderOptions && part.providerMetadata
+            ? { providerOptions: part.providerMetadata }
+            : {}),
+        });
         break;
       case 'file': {
         // info 用户图片（OpenAI image_url / Gemini inline_data 等）→ file part
@@ -93,6 +119,9 @@ function uiMessageToModelMessage(msg: UIMessage): ModelMessage | null {
             toolCallId: dynamic.toolCallId,
             toolName: dynamic.toolName,
             input: dynamic.input ?? {},
+            ...(keepProviderOptions && dynamic.callProviderMetadata
+              ? { providerOptions: dynamic.callProviderMetadata }
+              : {}),
           });
         }
         break;

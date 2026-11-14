@@ -20,6 +20,29 @@ import { normalizeZhipuBaseUrl } from './zhipuTransport';
 import { assertProviderEnabled, isProviderEnabled } from './providerPolicyCore';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
 import { overrideContextWindowCaps } from './userContextWindowOverride';
+import type { WireCompatAxes } from '../compat/requestCompatPolicyCore';
+
+/** 账户 metadata 声明的兼容轴（脚本化配置入口，缺省空对象保持零漂移） */
+function resolveAccountWireCompatAxes(metadata: {
+  base64SkipThoughtSignature?: boolean;
+  googleOmitSampling?: boolean;
+  googlePinMaxOutputTokens?: boolean;
+  googleNativeReplay?: boolean;
+} | undefined): WireCompatAxes {
+  if (!metadata) {
+    return {};
+  }
+  return {
+    ...(metadata.base64SkipThoughtSignature === true
+      ? { base64SkipThoughtSignature: true }
+      : {}),
+    ...(metadata.googleOmitSampling === true ? { googleOmitSampling: true } : {}),
+    ...(metadata.googlePinMaxOutputTokens === true
+      ? { googlePinMaxOutputTokens: true }
+      : {}),
+    ...(metadata.googleNativeReplay === true ? { googleNativeReplay: true } : {}),
+  };
+}
 
 // info 读取账户有效 API Key：electron-store（账户 id）优先，miss 时回退 openclaw auth-profiles（runtime key）
 // info 与 listAccountsWithKeyInfo 的 hasKey 判定保持一致，避免 UI 显示已配置但运行时读不到
@@ -320,11 +343,12 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(resolvedModelId, account.vendorId, apiProtocol, {
-        ...(account.metadata?.base64SkipThoughtSignature === true
-          ? { base64SkipThoughtSignature: true }
-          : {}),
-      }),
+      ...resolveModelCapabilities(
+        resolvedModelId,
+        account.vendorId,
+        apiProtocol,
+        resolveAccountWireCompatAxes(account.metadata),
+      ),
       ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
       supportsVision: account.metadata?.enableVision === true,
     },
@@ -473,11 +497,12 @@ export async function resolveRuntimeConfigForAccount(
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
-      ...resolveModelCapabilities(modelId, account.vendorId, apiProtocol, {
-        ...(account.metadata?.base64SkipThoughtSignature === true
-          ? { base64SkipThoughtSignature: true }
-          : {}),
-      }),
+      ...resolveModelCapabilities(
+        modelId,
+        account.vendorId,
+        apiProtocol,
+        resolveAccountWireCompatAxes(account.metadata),
+      ),
       ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
       supportsVision: account.metadata?.enableVision === true,
     },

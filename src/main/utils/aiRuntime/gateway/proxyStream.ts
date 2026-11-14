@@ -30,6 +30,8 @@ import {
   uiMessagesToModelMessages,
   uiMessageToUserContent,
 } from './utils/uiMessageConverter';
+// info Gemini 原生回放轴：开启后保留 provider 元数据（思考签名 / 调用 id）供上游回放
+import { shouldReplayGoogleNativeContent } from '../compat/googleRequestShapingCore';
 
 // info gemini 哨兵后缀剥离（网关入口统一防线）
 import { stripGeminiGatewayModelSuffix } from '../../../../shared/utils/apiGateway';
@@ -322,7 +324,11 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
   // info P0-3 历史消息正确转换为 ModelMessage（此前 as unknown 强转导致 sanitize 全部过滤）
   const contextMessages: ModelMessage[] =
     lastUserIndex > 0
-      ? uiMessagesToModelMessages(nonSystemMessages.slice(0, lastUserIndex))
+      ? uiMessagesToModelMessages(nonSystemMessages.slice(0, lastUserIndex), {
+          preserveProviderOptions: shouldReplayGoogleNativeContent(
+            providerRuntimeConfig.capabilities,
+          ),
+        })
       : [];
 
   // info P0-3 工具透传：converter 把客户端 tools 转为 AI SDK ToolSet（无 execute 的 client tools）

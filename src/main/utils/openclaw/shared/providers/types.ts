@@ -164,6 +164,12 @@ export interface ProviderAccount {
     rotationReclaimPrimaryKey?: boolean;
     /** Gemini 兼容网关不接受回放的 base64 思考签名（opt-in，缺省保持回放） */
     base64SkipThoughtSignature?: boolean;
+    /** Gemini 请求体不携带采样参数（opt-in，缺省保持既有采样参数） */
+    googleOmitSampling?: boolean;
+    /** Gemini 输出上限固定为模型最大值（opt-in，缺省沿用调用方上限） */
+    googlePinMaxOutputTokens?: boolean;
+    /** Gemini 原生回放：保留 provider 元数据与思考签名（opt-in） */
+    googleNativeReplay?: boolean;
   };
   createdAt: string;
   updatedAt: string;

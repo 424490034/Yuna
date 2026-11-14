@@ -50,6 +50,12 @@ import { buildAnthropicApiVersionHeaders } from './anthropicApiVersionCore';
 // info provider 级停用断言 + 会话亲和头（仅支持端点注入）
 import { assertProviderEnabled } from './providerPolicyCore';
 import { buildSessionAffinityHeaders } from './sessionAffinityCore';
+// info Gemini 请求整形三轴（采样省略 / 输出上限固定；缺省不接管）
+import {
+  hasGoogleRequestBodyShaping,
+  resolveGoogleRequestShapingAxes,
+} from '../compat/googleRequestShapingCore';
+import { createGoogleRequestBodyShapingFetch } from './googleRequestBodyShapingFetch';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -273,32 +279,45 @@ export function createLanguageModel(
       // info（v1internal 端点 + {model,project,request} 信封；响应为标准 Gemini SSE 透传）
       const antigravityOauth =
         config.oauthAuth?.provider === 'antigravity' ? config.oauthAuth : null;
-      const google = createGoogleGenerativeAI({
-        apiKey,
-        baseURL: baseUrl || undefined,
-        headers,
-        fetch: antigravityOauth
-          ? createAntigravityOAuthFetch({
-              modelId,
-              projectId: antigravityOauth.projectId ?? '',
-              accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch(
-                'GeminiSDK-OAuth',
-                config.proxyUrl,
-                config.proxyNoProxy,
-                vendorId || 'gemini',
-                apiKeys,
-                config.rotationReclaimPrimaryKey === true,
-              ),
-            })
-          : createSdkRetryFetch(
-              'GeminiSDK',
+      // info 请求整形三轴：仅显式开启时接管出站 JSON，缺省直接使用重试 fetch（零变化）
+      const googleAxes = resolveGoogleRequestShapingAxes(config.capabilities);
+      const googleBaseFetch = antigravityOauth
+        ? createAntigravityOAuthFetch({
+            modelId,
+            projectId: antigravityOauth.projectId ?? '',
+            accessToken: antigravityOauth.accessToken,
+            baseFetch: createSdkRetryFetch(
+              'GeminiSDK-OAuth',
               config.proxyUrl,
               config.proxyNoProxy,
               vendorId || 'gemini',
               apiKeys,
               config.rotationReclaimPrimaryKey === true,
             ),
+          })
+        : createSdkRetryFetch(
+            'GeminiSDK',
+            config.proxyUrl,
+            config.proxyNoProxy,
+            vendorId || 'gemini',
+            apiKeys,
+            config.rotationReclaimPrimaryKey === true,
+          );
+      // info 整形层置于信封/重试层之外：先改写标准 Gemini 请求体，再交给它们发送
+      const googleFetch = hasGoogleRequestBodyShaping(googleAxes)
+        ? createGoogleRequestBodyShapingFetch({
+            baseFetch: googleBaseFetch,
+            axes: googleAxes,
+            ...(config.capabilities?.maxOutputTokens !== undefined
+              ? { modelMaxOutputTokens: config.capabilities.maxOutputTokens }
+              : {}),
+          })
+        : googleBaseFetch;
+      const google = createGoogleGenerativeAI({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+        fetch: googleFetch,
       });
       return google(modelId) as unknown as LanguageModelV3;
     }

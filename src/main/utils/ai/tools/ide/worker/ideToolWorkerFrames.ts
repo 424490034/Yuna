@@ -286,10 +286,17 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         ? snapcompact.getPreservedArchive(result.preserveData)
         : undefined;
       const blocks = archive ? snapcompact.historyBlocks(archive) : [];
+      // info 读取方无图像输入时改用归档文本视图（帧以文本替代，摘要去掉帧图例）
+      const textView = archive
+        ? snapcompact.viewWithoutFrames(result.summary, archive)
+        : undefined;
+      const textBlocks = textView ? snapcompact.historyBlocks(textView.archive) : [];
       const payload: IdeSnapcompactResult = {
         summary: result.summary,
         preserveData: result.preserveData ?? {},
         blocks,
+        textBlocks,
+        ...(textView ? { textSummary: textView.summary } : {}),
         estimatedImageTokens: archive
           ? archive.frames.length * snapcompact.FRAME_TOKEN_ESTIMATE
           : 0,

@@ -61,6 +61,12 @@ export interface ModelCapabilities {
    * info 开启后请求侧剥离历史 thoughtSignature、响应侧不再外发签名；缺省 false 保持原样回放。
    */
   base64SkipThoughtSignature?: boolean;
+  /** info Gemini 请求体不携带采样参数（opt-in，缺省保持既有采样参数） */
+  googleOmitSampling?: boolean;
+  /** info Gemini 输出上限固定为模型最大值（opt-in，缺省沿用调用方上限） */
+  googlePinMaxOutputTokens?: boolean;
+  /** info Gemini 原生回放：保留 provider 元数据与思考签名（opt-in，缺省不额外保留） */
+  googleNativeReplay?: boolean;
   /**
    * info 声明端点接受 gzip 压缩请求体（Content-Encoding: gzip）：
    * info 仅官方/已验证端点声明；声明后大请求体自动压缩上传，
