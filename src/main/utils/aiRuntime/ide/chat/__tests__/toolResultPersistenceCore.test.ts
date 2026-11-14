@@ -141,4 +141,142 @@ describe('persistLargeToolResultIfNeeded', () => {
     expect(out.resultText).toContain('TAIL_SENTINEL_LAST_LINE');
     expect(out.resultText).toContain('middle omitted');
   });
+
+  it('结构化结果在预算内整读（豁免）', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const resultText = 'x'.repeat(10_000);
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'task',
+      toolCallId: 'call-report',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(false);
+    expect(out.resultText).toBe(resultText);
+    // info 报告形态在 12K 预算内整读，决策给出命中原因
+    expect(out.decision.action).toBe('exempt-whole');
+    expect(out.decision.reason).toBe('exempt-whole');
+    expect(out.decision.shape).toBe('report');
+  });
+
+  it('超预算的报告结果回落到阈值判定', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const resultText = 'x'.repeat(13_000);
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'task',
+      toolCallId: 'call-report-over',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(false);
+    expect(out.resultText).toBe(resultText);
+    expect(out.decision.action).toBe('below-threshold');
+    expect(out.decision.reason).toBe('below-effective-threshold');
+  });
+
+  it('节省门在收益不足时保留原样', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    // 约 40.4K：刚过有效阈值，头尾预览加提示后收益不足 100 token
+    const resultText = Array.from({ length: 400 }, () => 'x'.repeat(100)).join('\n');
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'grep',
+      toolCallId: 'call-gate',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(false);
+    expect(out.resultText).toBe(resultText);
+    expect(out.decision.action).toBe('gate-skip');
+    expect(out.decision.reason).toBe('insufficient-saving');
+    expect(out.decision.savedTokens).toBeLessThan(out.decision.minSavedTokens);
+  });
+
+  it('结构化 JSON 超阈值按骨架保留', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const data: Record<string, string> = {};
+    for (let index = 0; index < 3_000; index += 1) {
+      data[`key_${index}`] = 'x'.repeat(40);
+    }
+    const resultText = JSON.stringify(data);
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'mcp__data',
+      toolCallId: 'call-json',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(true);
+    expect(out.resultText).toContain('Shape: structured-json');
+    expect(out.resultText).toContain('Retention: structured-json');
+    expect(out.resultText).toContain('keys');
+    // 完整原文仍落盘可回读
+    const saved = await fsp.readFile(
+      path.join(workspaceRoot, '.yuna', 'local', 'tool-results', 'thread-test', 'mcp__data-call-json.txt'),
+      'utf8',
+    );
+    expect(saved).toBe(resultText);
+  });
+
+  it('表格超阈值按表头与头尾样本保留', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const rows = ['id\tname\tstatus'];
+    for (let index = 0; index < 4_000; index += 1) {
+      rows.push(`${index}\titem-${index}\tok`);
+    }
+    const resultText = rows.join('\n');
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'list_dir',
+      toolCallId: 'call-table',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(true);
+    expect(out.resultText).toContain('Shape: structured-table');
+    expect(out.resultText).toContain('Retention: structured-table');
+    expect(out.resultText).toContain('rows omitted');
+  });
+
+  it('二进制大结果按摘要占位保留', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const resultText = `Binary file matches: assets/logo.png\n${'A'.repeat(200_000)}`;
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'mcp__blob',
+      toolCallId: 'call-binary',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(true);
+    expect(out.resultText).toContain('Shape: structured-binary');
+    expect(out.resultText).toContain('binary data omitted');
+    expect(out.resultText.length).toBeLessThan(5_000);
+  });
+
+  it('超大结果预览有界且不整串切分', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    const resultText = Array.from({ length: 20_000 }, () => 'x'.repeat(100)).join('\n');
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'grep',
+      toolCallId: 'call-huge',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(true);
+    expect(out.resultText.length).toBeLessThan(50_000);
+    expect(out.decision.savedTokens).toBeGreaterThan(0);
+  });
+});
+
+describe('长行策略', () => {
+  it('超长单行截断到保留长度并附行号', () => {
+    const content = `${'x'.repeat(1_000)}\n${makeLargeOutput(1_400)}`;
+    const message = buildPersistedPreviewMessage('grep', '.yuna/local/tool-results/t/a.txt', content.length, content);
+    expect(message).toContain('chars: line 1]');
+    expect(message).not.toContain('x'.repeat(1_000));
+  });
 });

@@ -26,12 +26,18 @@ export interface ToolOutputTruncateMeta {
   tailLines?: number;
 }
 
-/** 统计文本行数（按换行切分；空串计 0 行） */
+/** 统计文本行数（按换行计数；空串计 0 行；线性扫描避免大结果切分分配） */
 export function countLines(text: string): number {
   if (text.length === 0) {
     return 0;
   }
-  return text.split('\n').length;
+  let lines = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) === 10) {
+      lines += 1;
+    }
+  }
+  return lines;
 }
 
 /** 构建截断元数据（kept 为截断后实际保留的内容） */
