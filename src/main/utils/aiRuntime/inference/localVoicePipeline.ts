@@ -1,7 +1,7 @@
 ﻿// info 本地语音模型 pipeline 加载与缓存
 // info 下载即加载：首次初始化触发权重下载，成功后实例驻留内存供推理线复用
 // info 下载走可续传 fetch：自动重试、断点续传，边车文件存于缓存目录 .resume
-// info TTS 后端：transformers 原生 pipeline（MMS）与 GPT-SoVITS 本地服务
+// info TTS 后端：transformers 原生 pipeline（MMS）、Kokoro 神经语音与 GPT-SoVITS 本地服务
 
 import path from 'node:path'
 
@@ -15,6 +15,7 @@ import {
 } from '../../../../shared/ide/localVoiceModels'
 import { currentModelSource, mirrorUrlCandidates } from './modelSource'
 import { clearResumeParts, createResumableFetch } from './resilientDownload'
+import { loadKokoroTtsPipeline } from './kokoroPipeline'
 
 // info transformers 进度事件结构
 interface TransformersProgress {
@@ -187,7 +188,12 @@ export async function loadTtsPipeline(params: {
   const pending = inflight.get(key)
   if (pending) return (await pending) as TtsPipelineCallable
 
-  const task = loadTransformersTts(params)
+  const spec = LOCAL_TTS_MODELS[params.id]
+  // info Kokoro 走独立运行时与缓存配置，其余后端复用 transformers 原生 pipeline
+  const task =
+    spec.backend === 'kokoro'
+      ? loadKokoroTtsPipeline(params)
+      : loadTransformersTts(params)
 
   inflight.set(key, task)
   try {

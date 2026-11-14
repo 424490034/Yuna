@@ -71,6 +71,19 @@ describe('normalizeVoiceTtsSettings 入口覆盖', () => {
     const settings = normalizeVoiceTtsSettings({ ttsOverrides: { pet: {} } });
     expect(settings.overrides).toEqual({});
   });
+
+  it('Kokoro 模型与音色写入设置后归一保留', () => {
+    const settings = normalizeVoiceTtsSettings({
+      ttsEngine: 'local',
+      localTtsModel: 'kokoro',
+      localTtsVoice: ' af_bella ',
+      ttsRate: 3,
+    });
+    expect(settings.ttsEngine).toBe('local');
+    expect(settings.localTtsModel).toBe('kokoro');
+    expect(settings.localTtsVoice).toBe('af_bella');
+    expect(settings.rate).toBe(3);
+  });
 });
 
 describe('resolveTtsProfile', () => {
