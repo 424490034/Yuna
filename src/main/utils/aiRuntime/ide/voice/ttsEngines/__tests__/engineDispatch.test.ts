@@ -206,4 +206,43 @@ describe('TTS 引擎调度', () => {
 
     expect(onFallback).not.toHaveBeenCalled();
   });
+
+  it('本地引擎选择 Kokoro 模型时加载本地引擎并透传模型', async () => {
+    const speak = jest.fn().mockResolvedValue(undefined);
+    const loadEngine = jest.fn().mockResolvedValue(makeEngine(speak));
+    const dispatcher = createTtsDispatcher({
+      resolveProfile: () => ({ ...makeProfile('local'), localTtsModel: 'kokoro' }),
+      system: makeEngine(jest.fn().mockResolvedValue(undefined)),
+      loadEngine,
+    });
+
+    await dispatcher.run('Kokoro 朗读');
+
+    expect(loadEngine).toHaveBeenCalledWith('local');
+    expect(speak).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profile: expect.objectContaining({ engine: 'local', localTtsModel: 'kokoro' }),
+      }),
+    );
+  });
+
+  it('Kokoro 未安装时回退系统语音', async () => {
+    const error = new TtsEngineError(
+      'LOCAL_TTS_NOT_READY',
+      'Kokoro 未安装：请先下载模型',
+    );
+    const systemSpeak = jest.fn().mockResolvedValue(undefined);
+    const warn = jest.fn();
+    const dispatcher = createTtsDispatcher({
+      resolveProfile: () => ({ ...makeProfile('local'), localTtsModel: 'kokoro' }),
+      system: makeEngine(systemSpeak),
+      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
+      warn,
+    });
+
+    await dispatcher.run('Kokoro 朗读');
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('回退系统语音'), error);
+    expect(systemSpeak).toHaveBeenCalledTimes(1);
+  });
 });

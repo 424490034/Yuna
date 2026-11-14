@@ -22,11 +22,11 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务） */
-export type LocalTtsBackend = 'transformers' | 'gptsovits'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音） */
+export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro'
 
 /** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'mms-en' | 'gptsovits'
+export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -97,6 +97,15 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     approxSizeMb: 11_400,
     label: 'GPT-SoVITS 本地音色',
     description: '本地 GPU 语音合成，支持自定义音色与训练',
+    supportsVoice: true,
+  },
+  kokoro: {
+    id: 'kokoro',
+    backend: 'kokoro',
+    repo: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+    approxSizeMb: 95,
+    label: 'Kokoro-82M',
+    description: '多音色英文神经语音合成，音质自然、体积适中',
     supportsVoice: true,
   },
 }
