@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { ChatAsyncJobMeta } from '../../types/threadTypes';
+import { stripSystemNoticeEnvelope, summarizeSystemNotice } from '../../utils/systemNoticeText';
 
 type Props = {
 	/** 任务元数据（jobId/类型/状态/开始时间/标签） */
@@ -41,11 +42,16 @@ export function AsyncJobAsideCard({ meta, content }: Props) {
 	/** 展示正文：剥离模型侧系统事件信封（写给模型的指令不该出现在用户可见的卡片里） */
 	const displayContent = useMemo(() => {
 		const notice = meta.notice;
-		if (notice && notice.length > 0 && content.startsWith(notice)) {
-			return content.slice(notice.length).trim();
-		}
-		return content;
+		const withoutNoticePrefix =
+			notice && notice.length > 0 && content.startsWith(notice)
+				? content.slice(notice.length).trim()
+				: content;
+		// info 历史后台任务只在正文里保留 <system-notice> 信封，渲染层统一剥离标签
+		return stripSystemNoticeEnvelope(withoutNoticePrefix);
 	}, [content, meta.notice]);
+
+	/** 收起态摘要：压缩空白后单行展示，完整正文由展开态承载 */
+	const summary = useMemo(() => summarizeSystemNotice(displayContent), [displayContent]);
 
 	/** 切换展开/收起并同步 jobId 记忆集合（以集合为唯一事实源，updater 保持纯函数） */
 	const toggleExpanded = useCallback(() => {
@@ -94,6 +100,12 @@ export function AsyncJobAsideCard({ meta, content }: Props) {
 					<span className="ref-msg-aside-origin">{t('agent.asyncJob.systemNotice')}</span>
 				) : null}
 				<span className={`ref-msg-aside-badge ${statusClass(meta.status)}`}>{statusLabel}</span>
+				{/* 收起态一句话摘要：只预览任务输出开头，完整文本展开后可见 */}
+				{!expanded && summary ? (
+					<span className="ref-msg-aside-summary" title={summary}>
+						{summary}
+					</span>
+				) : null}
 				<span className={`ref-msg-aside-chevron${expanded ? ' ref-msg-aside-chevron--open' : ''}`} aria-hidden />
 			</button>
 			{/* 展开态正文：命令标签 / 完整输出 / jobId，收起时全部隐藏 */}

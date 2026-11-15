@@ -114,6 +114,27 @@ it('监听 ref-aside-expand 事件自动展开', () => {
 	expect(root.querySelector('.ref-msg-aside-body')?.textContent).toBe('命令输出文本');
 });
 
+/** 历史正文仅带 system-notice 信封（无 notice 字段）：收起只显示单行摘要，展开不露 XML */
+it('历史 system-notice 信封以单行摘要展示且展开不露标签', () => {
+	const content = '<system-notice>\n后台任务已结束。\n</system-notice>\n\n命令输出文本';
+	const { root } = renderCard(makeMeta({ jobId: 'job-legacy-notice', origin: 'system-notice' }), content);
+	const summary = root.querySelector('.ref-msg-aside-summary')?.textContent ?? '';
+	expect(summary).toContain('后台任务已结束。');
+	expect(summary).toContain('命令输出文本');
+	expect(summary).not.toContain('system-notice');
+	expect(summary).not.toContain('\n');
+
+	const head = root.querySelector<HTMLButtonElement>('.ref-msg-aside-head');
+	if (!head) {
+		throw new Error('标题行未渲染');
+	}
+	fireEvent.click(head);
+	const body = root.querySelector('.ref-msg-aside-body')?.textContent ?? '';
+	expect(body).toContain('后台任务已结束。');
+	expect(body).toContain('命令输出文本');
+	expect(body).not.toContain('system-notice');
+});
+
 /** 重挂载恢复：同 jobId 卸载后重新挂载保持展开态，不同 jobId 不受影响 */
 it('重挂载时按 jobId 恢复手动展开态', () => {
 	const first = renderCard(makeMeta({ jobId: 'job-keep' }));

@@ -4638,6 +4638,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-weight: 600;
 }
 
+/* 收起态单行摘要：压缩空白后的任务输出开头，弱化展示且不撑破标题行 */
+.ref-msg-aside-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+}
+
 /* 投递身份标注：系统事件通知（非用户发言），弱化样式避免与状态徽标抢视觉 */
 .ref-msg-aside-origin {
   flex: none;
@@ -4879,6 +4890,18 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-size: 11px;
 }
 
+/* 失败工具错误预览：折叠态也能看到错误开头，完整错误仍在展开结果区 */
+.ref-tool-card-error-preview {
+  padding: 0 10px 6px;
+  overflow: hidden;
+  color: var(--void-danger, #ef4444);
+  font-family: var(--void-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--void-font-size-xs, 11px);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ref-tool-card-status {
   flex: none;
   font-weight: 700;
@@ -5079,6 +5102,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-family: inherit;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 子代理结果汇总条（assistant 复述折叠）：沿用 aside 卡片视觉语言 */
+.ref-msg-subagent-digest-action {
+  flex: none;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+}
+
+.ref-msg-subagent-digest-body {
+  margin-top: 6px;
 }
 
 .ref-msg-aside-foot {

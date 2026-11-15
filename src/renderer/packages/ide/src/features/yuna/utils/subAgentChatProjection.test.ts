@@ -5,10 +5,12 @@
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
+	collectCompletedSubAgentReplies,
 	collectCompactionAnchorIndices,
 	filterDuplicateSubAgentReplies,
 	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
+	isSubAgentReplyRestatement,
 	parseChatMessageTimestamp,
 } from './subAgentChatProjection';
 import type { ChatMessage } from '../types/threadTypes';
@@ -149,6 +151,64 @@ describe('filterDuplicateSubAgentReplies', () => {
 		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply) });
 		expect(filtered.some((m) => m.content === reply)).toBe(false);
 		expect(filtered.some((m) => m.content === '收尾总结')).toBe(true);
+	});
+});
+
+describe('collectCompletedSubAgentReplies', () => {
+	it('收集完成态子代理回复，展开流式空白归一', () => {
+		const replies = collectCompletedSubAgentReplies({
+			'ta-1': makeAgent('  子任务回复  '),
+		});
+		expect(replies).toEqual(['子任务回复']);
+	});
+
+	it('失败与中止子代理不参与折叠（异常说明必须可见）', () => {
+		const replies = collectCompletedSubAgentReplies({
+			'ta-1': makeAgent('子任务执行失败：超时退出', 'failed'),
+			'ta-2': makeAgent('子任务已中止', 'stopped'),
+		});
+		expect(replies).toEqual([]);
+	});
+
+	it('历史会话消息数组为空时回落最近回复全文', () => {
+		const agent = { ...makeAgent('占位'), messages: [], lastAssistantFullContent: '历史回复全文' };
+		expect(collectCompletedSubAgentReplies({ 'ta-1': agent })).toEqual(['历史回复全文']);
+	});
+});
+
+describe('isSubAgentReplyRestatement', () => {
+	const reply = 'SUBAGENT-OK';
+
+	it('正文与子代理回复逐字相同判定为复述', () => {
+		expect(isSubAgentReplyRestatement(reply, [reply])).toBe(true);
+	});
+
+	it('命中常见包装语变体', () => {
+		expect(isSubAgentReplyRestatement(`子代理原样回复：${reply}`, [reply])).toBe(true);
+		expect(
+			isSubAgentReplyRestatement(
+				`子代理（ta-9f2c）已派发并完成，其回复原样带回如下：\n\`\`\`\n${reply}\n\`\`\``,
+				[reply],
+			),
+		).toBe(true);
+		expect(isSubAgentReplyRestatement(`以下是子代理的回复：\n> ${reply}`, [reply])).toBe(true);
+		expect(isSubAgentReplyRestatement(`子任务返回结果：${reply}。`, [reply])).toBe(true);
+	});
+
+	it('未命中子代理回复时不折叠', () => {
+		expect(isSubAgentReplyRestatement('子代理原样回复：另一个内容', [reply])).toBe(false);
+	});
+
+	it('含实质结论时不折叠', () => {
+		const conclusion = `子代理原样回复：${reply}。我已核对生成文件并修正两处类型错误，请查看改动。`;
+		expect(isSubAgentReplyRestatement(conclusion, [reply])).toBe(false);
+	});
+
+	it('失败子代理不产回复候选，父级失败说明保持可见', () => {
+		const replies = collectCompletedSubAgentReplies({
+			'ta-1': makeAgent('子任务执行失败：超时退出', 'failed'),
+		});
+		expect(isSubAgentReplyRestatement('子任务执行失败：超时退出', replies)).toBe(false);
 	});
 });
 
