@@ -63,6 +63,13 @@ import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import {
+	normalizeAccountPoolsSettings,
+	normalizeAnthropicMessageThreadsSettings,
+	normalizePrewalkImplementationSettings,
+	normalizeResponsesWebSocketSettings,
+	normalizeSubagentWorkerSettings,
+} from '../utils/agentRuntimeSettings';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
 import {
@@ -531,6 +538,12 @@ export function useSettings(
 					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
 					modelPromptTemplates: next.modelPromptTemplates,
 					modelDelegationTiers: next.modelDelegationTiers,
+					// info 传输 / worker / prewalk / 账户池设置随 agent 域落盘，保存后读取点即时生效
+					responsesWebSocket: next.responsesWebSocket,
+					anthropicMessageThreads: next.anthropicMessageThreads,
+					subagentWorker: next.subagentWorker,
+					prewalkImplementation: next.prewalkImplementation,
+					accountPools: next.accountPools,
 				},
 			});
 		},
@@ -997,6 +1010,12 @@ export function useSettings(
 				: [],
 			// info 按模型压缩阈值回填（宽松归一：非法形状/条目剔除，数字字段钳制）
 			compactionModelThresholds: sanitizeCompactionModelThresholds(ag?.compactionModelThresholds),
+			// info 运行时设置域回填（宽松归一：非法值回落缺省，未配置保持关闭）
+			responsesWebSocket: normalizeResponsesWebSocketSettings(ag?.responsesWebSocket),
+			anthropicMessageThreads: normalizeAnthropicMessageThreadsSettings(ag?.anthropicMessageThreads),
+			subagentWorker: normalizeSubagentWorkerSettings(ag?.subagentWorker),
+			prewalkImplementation: normalizePrewalkImplementationSettings(ag?.prewalkImplementation),
+			accountPools: normalizeAccountPoolsSettings(ag?.accountPools),
 		});
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）

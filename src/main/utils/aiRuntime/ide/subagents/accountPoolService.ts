@@ -13,6 +13,7 @@ import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import {
   createAccountPoolRuntime,
+  isAccountPoolAuthFailureStatus,
   parseAccountPoolsSettings,
   resolveSubagentAccountPool,
   type AccountPoolCandidate,
@@ -175,6 +176,12 @@ interface TaskPoolLease {
   accountId: string;
   /** 会话 id */
   sessionId?: string;
+  /** 生效池定义（鉴权失败后按同池切换账户） */
+  definition?: AccountPoolDefinition;
+  /** 候选账户快照（切换复用，避免重新读取 provider） */
+  candidates?: readonly AccountPoolCandidate[];
+  /** 设置快照（回退池解析） */
+  settings?: AccountPoolsSettings;
 }
 
 /** 任务 id → 池租约 */
@@ -253,6 +260,9 @@ export async function leaseSubagentAccountPool(input: {
         poolId: selection.poolId,
         accountId: selection.accountId,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        definition,
+        candidates,
+        ...(prepared.settings ? { settings: prepared.settings } : {}),
       });
       noteAccountPoolSuccess(selection.accountId);
       if (selection.status === 'fallback') {
@@ -286,10 +296,110 @@ export function releaseSubagentAccountPool(taskId: string): void {
   getAccountPoolRuntime().release(lease);
 }
 
-/** 任务当前池归属（观测） */
+/** 任务当前池归属（观测；不暴露内部快照引用） */
 export function getSubagentAccountPoolLease(taskId: string): TaskPoolLease | undefined {
   const lease = taskLeases.get(taskId);
-  return lease ? { ...lease } : undefined;
+  if (!lease) {
+    return undefined;
+  }
+  return {
+    poolId: lease.poolId,
+    accountId: lease.accountId,
+    ...(lease.sessionId ? { sessionId: lease.sessionId } : {}),
+  };
+}
+
+/**
+ * 同池切换账户（鉴权失败后调用）：排除失败账户重新占用，原租约释放。
+ * 无法映射到池租约或池内无其他账户时安全跳过并记 debug。
+ */
+export function rotateSubagentAccountPoolAccount(input: {
+  /** 任务 id */
+  taskId: string;
+  /** 失败账户 id（必须来自池选择结果） */
+  failedAccountId: string;
+}): SubagentAccountPoolLease | undefined {
+  const lease = taskLeases.get(input.taskId);
+  if (!lease) {
+    aiLogger.debug(`[account-pool] 任务 ${input.taskId} 无池租约，跳过账户切换`);
+    return undefined;
+  }
+  if (lease.accountId !== input.failedAccountId) {
+    aiLogger.debug(
+      `[account-pool] 任务 ${input.taskId} 当前账户 ${lease.accountId} 与失败账户 ${input.failedAccountId} 不一致，跳过切换`,
+    );
+    return undefined;
+  }
+  if (!lease.definition || !lease.candidates || lease.candidates.length === 0) {
+    aiLogger.debug(`[account-pool] 任务 ${input.taskId} 缺少池定义或候选账户，跳过账户切换`);
+    return undefined;
+  }
+  const runtime = getAccountPoolRuntime();
+  const fallback = fallbackOf(lease.settings, lease.poolId);
+  // info 先按排除失败账户占用，成功后才释放旧租约，避免失败时丢失原归属
+  const acquired = runtime.acquire({
+    poolId: lease.poolId,
+    definition: lease.definition,
+    candidates: lease.candidates,
+    ...(lease.sessionId ? { sessionId: lease.sessionId } : {}),
+    excludeAccountIds: [input.failedAccountId],
+    healthOf: (accountId) => getHealthPool().health(accountId),
+    ...(fallback.id ? { fallbackPoolId: fallback.id } : {}),
+    ...(fallback.definition ? { fallbackDefinition: fallback.definition } : {}),
+  });
+  if (
+    (acquired.status !== 'selected' && acquired.status !== 'fallback') ||
+    !acquired.accountId ||
+    acquired.accountId === input.failedAccountId
+  ) {
+    aiLogger.debug(
+      `[account-pool] 任务 ${input.taskId} 无其他可用账户，保持原账户 ${lease.accountId}（${acquired.message}）`,
+    );
+    return undefined;
+  }
+  runtime.release(lease);
+  taskLeases.set(input.taskId, {
+    ...lease,
+    poolId: acquired.poolId,
+    accountId: acquired.accountId,
+  });
+  aiLogger.warn(
+    `[account-pool] 任务 ${input.taskId} 鉴权失败后切换账户 ${input.failedAccountId} → ${acquired.accountId}（池 ${acquired.poolId}）`,
+  );
+  return {
+    status: 'leased',
+    poolId: acquired.poolId,
+    accountId: acquired.accountId,
+    message: acquired.message,
+  };
+}
+
+/**
+ * 回填子代理账户池鉴权失败：仅 401/403/429 生效，账户 id 取自池租约；
+ * 冷却记录后尝试同池切换到其他账户供下一次请求使用。
+ */
+export function handleSubagentAccountPoolAuthFailure(input: {
+  /** 任务 id */
+  taskId: string;
+  /** 分类后的 HTTP 状态码 */
+  statusCode?: number;
+}): SubagentAccountPoolLease | undefined {
+  const lease = taskLeases.get(input.taskId);
+  if (!lease) {
+    aiLogger.debug(`[account-pool] 任务 ${input.taskId} 无池租约，跳过鉴权失败回填`);
+    return undefined;
+  }
+  if (!isAccountPoolAuthFailureStatus(input.statusCode)) {
+    return undefined;
+  }
+  noteAccountPoolAuthFailure(lease.accountId);
+  aiLogger.warn(
+    `[account-pool] 任务 ${input.taskId} 账户 ${lease.accountId} 鉴权失败（HTTP ${input.statusCode ?? 'unknown'}），进入冷却`,
+  );
+  return rotateSubagentAccountPoolAccount({
+    taskId: input.taskId,
+    failedAccountId: lease.accountId,
+  });
 }
 
 /** 全部池运行时统计（RPC 查询） */

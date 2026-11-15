@@ -19,6 +19,9 @@ import { SettingsBlobBrokerCard } from './SettingsBlobBrokerCard';
 import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
 import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
 import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
+import { SettingsAgentTransportCard } from './SettingsAgentTransportCard';
+import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecutionCard';
+import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
@@ -794,6 +797,11 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 
 			{/* 按模型压缩阈值覆盖（技术债 #9）：匹配键命中即覆盖内置窗口档位表，缺省关闭零漂移 */}
 			<SettingsCompactionThresholdsCard value={v} onChange={patch} />
+
+			{/* 传输 / 子代理执行 / 账户池：运行时设置域，缺省关闭或空池时零行为变化 */}
+			<SettingsAgentTransportCard value={v} onChange={patch} />
+			<SettingsAgentSubagentExecutionCard value={v} onChange={patch} />
+			<SettingsAccountPoolCard value={v} onChange={patch} />
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />

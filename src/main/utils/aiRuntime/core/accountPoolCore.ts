@@ -11,6 +11,11 @@
  * 纯逻辑层：不读设置、不访问磁盘、不依赖具体 provider，便于单测与 worker 复用。
  */
 
+/** 判定状态码是否属于账户池鉴权失败（401/403 认证墙、429 限流墙） */
+export function isAccountPoolAuthFailureStatus(status: number | undefined): boolean {
+  return status === 401 || status === 403 || status === 429;
+}
+
 /** 池上限（0 = 不限） */
 export interface AccountPoolLimits {
   /** 并发上限（池内同时在用账户数） */

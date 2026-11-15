@@ -267,6 +267,12 @@ export function useSettingsPersistence(
 				// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
 				modelPromptTemplates: agentCustomization.modelPromptTemplates,
 				modelDelegationTiers: agentCustomization.modelDelegationTiers,
+				// info 传输 / worker / prewalk / 账户池设置（缺省关闭或空池 = 零行为变化）
+				responsesWebSocket: agentCustomization.responsesWebSocket,
+				anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
+				subagentWorker: agentCustomization.subagentWorker,
+				prewalkImplementation: agentCustomization.prewalkImplementation,
+				accountPools: agentCustomization.accountPools,
 			},
 			editor: editorSettings,
 			team: teamSettings,
