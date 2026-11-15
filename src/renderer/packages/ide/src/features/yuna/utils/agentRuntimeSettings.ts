@@ -63,12 +63,12 @@ export function normalizeAnthropicMessageThreadsSettings(
 	};
 }
 
-/** 归一 worker 线程子代理执行设置 */
+/** 归一 worker 线程子代理执行设置（maxWorkers=0 表示按系统资源自动） */
 export function normalizeSubagentWorkerSettings(raw: unknown): AgentSubagentWorkerSettings {
 	const record = isRecord(raw) ? raw : {};
 	return {
 		enabled: record.enabled === true,
-		maxWorkers: readClampedInt(record.maxWorkers, 4, 1, 4),
+		maxWorkers: readClampedInt(record.maxWorkers, 0, 0, 4),
 		idleTimeoutMs: readClampedInt(record.idleTimeoutMs, 60000, 5000, 600000),
 	};
 }
@@ -137,7 +137,7 @@ export function normalizeAccountPoolsSettings(raw: unknown): AgentAccountPoolsSe
 	const defaultPoolId = readText(record.defaultPoolId);
 	return {
 		pools,
-		...(defaultPoolId && pools[defaultPoolId] ? { defaultPoolId } : {}),
+		...(defaultPoolId && Object.hasOwn(pools, defaultPoolId) ? { defaultPoolId } : {}),
 		subagentPools,
 	};
 }

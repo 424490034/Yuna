@@ -79,6 +79,49 @@ describe('defaultSettingsCatalogCore', () => {
     });
   });
 
+  it('图像外链托管默认关闭且匿名图床不进入缺省优先级（fail closed）', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.blobBroker');
+    expect(setting?.type).toBe('record');
+    expect(setting?.default).toMatchObject({
+      enabled: false,
+      priority: ['provider-files', 'self-hosted'],
+    });
+    expect(setting?.definition.normalize).toBeDefined();
+  });
+
+  it('worker 线程子代理默认 maxWorkers=0（自动），归一保留 0', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.subagentWorker');
+    expect(setting?.default).toMatchObject({ enabled: false, maxWorkers: 0 });
+    expect(setting?.definition.normalize?.({ enabled: true, maxWorkers: 0 })).toEqual({
+      enabled: true,
+      maxWorkers: 0,
+      idleTimeoutMs: 60000,
+    });
+    expect(setting?.definition.normalize?.({ maxWorkers: 99 })).toMatchObject({ maxWorkers: 4 });
+  });
+
+  it('账户池与 prewalk 设置注册归一化并回退缺省', () => {
+    registerCoreSettings();
+    const pools = lookupSetting('agent.accountPools');
+    expect(pools?.default).toEqual({ pools: {}, subagentPools: {} });
+    expect(pools?.definition.normalize?.({ pools: {}, defaultPoolId: 'missing' })).toEqual({
+      pools: {},
+      subagentPools: {},
+    });
+    expect(
+      pools?.definition.normalize?.({
+        pools: { constructor: { accounts: ['a'] } },
+        subagentPools: { ['__proto__']: 'x' },
+        defaultPoolId: 'constructor',
+      }),
+    ).toEqual({ pools: {}, subagentPools: {} });
+    const prewalk = lookupSetting('agent.prewalkImplementation');
+    expect(prewalk?.default).toEqual({ enabled: false });
+    expect(prewalk?.definition.normalize?.({ enabled: 'yes' })).toEqual({ enabled: false });
+  });
+
   it('每模型提示模板与委派档位默认空映射（缺省零覆盖）', () => {
     registerCoreSettings();
     expect(lookupSetting('agent.modelPromptTemplates')?.type).toBe('record');

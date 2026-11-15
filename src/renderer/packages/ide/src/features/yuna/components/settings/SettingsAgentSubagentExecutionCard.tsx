@@ -80,10 +80,13 @@ export function SettingsAgentSubagentExecutionCard({ value, onChange }: Props) {
 		[],
 	);
 
-	/** 最大 worker 数选项（保守上限 4） */
+	/** 最大 worker 数选项（0=自动；1-4 为显式上限） */
 	const workerOptions = useMemo(
-		() => [1, 2, 3, 4].map((count) => ({ value: String(count), label: String(count) })),
-		[],
+		() => [
+			{ value: '0', label: t('agentSettings.subagentWorkerMaxAuto') },
+			...[1, 2, 3, 4].map((count) => ({ value: String(count), label: String(count) })),
+		],
+		[t],
 	);
 
 	return (
@@ -117,7 +120,7 @@ export function SettingsAgentSubagentExecutionCard({ value, onChange }: Props) {
 						<FieldLabel>{t('agentSettings.subagentWorkerMaxLabel')}</FieldLabel>
 						<VoidSelect
 							ariaLabel={t('agentSettings.subagentWorkerMaxLabel')}
-							value={String(worker.maxWorkers ?? 4)}
+							value={String(worker.maxWorkers ?? 0)}
 							onChange={(next) => patchWorker({ maxWorkers: Number(next) })}
 							options={workerOptions}
 						/>
