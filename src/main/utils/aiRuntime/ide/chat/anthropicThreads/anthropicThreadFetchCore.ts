@@ -39,6 +39,8 @@ export interface CreateAnthropicThreadFetchInput {
   store: AnthropicThreadChainStore;
   /** 开关配置 */
   config: AnthropicThreadFetchConfig;
+  /** 续发请求是否重发 system/tools（OAuth 鉴权路径需要） */
+  resendSystemAndTools?: boolean;
   /** 时钟（测试注入） */
   now?: () => number;
 }
@@ -226,6 +228,7 @@ export function withAnthropicMessageThreads(input: CreateAnthropicThreadFetchInp
     const chain = input.store.read(threadKey) ?? createAnthropicThreadChain();
     const state = createAnthropicThreadTurnState(chain, {
       rebuildOnInvalid: input.config.rebuildOnInvalid,
+      resendSystemAndTools: input.resendSystemAndTools === true,
     });
     const planned = planAnthropicThreadRequest(state, prepared.body, prepared.betaHeader, now());
     if (!planned) {

@@ -2673,7 +2673,12 @@ async function classifyAutoThinkingLevelViaLlm(
   const judgeModelId = resolveIdeRoleModelId(readAgentSettingsSnapshot(), 'judge');
   const candidates: Array<{ config: AIAssistantRuntimeConfig; role: 'judge' | 'session' }> = [];
   if (judgeModelId && judgeModelId !== config.modelId) {
-    const judgeResolution = resolveIdeModelRuntimeConfig(judgeModelId, threadId);
+    const judgeResolution = resolveIdeModelRuntimeConfig(
+      judgeModelId,
+      threadId,
+      undefined,
+      'judge:auto-thinking',
+    );
     if (judgeResolution.ok) {
       candidates.push({ config: judgeResolution.config, role: 'judge' });
     }
@@ -5457,7 +5462,7 @@ async function computeTurnRecallBlock(
     : '';
   const auxModelId =
     resolveIdeAuxiliaryModelId('memory') || threadModelOverride || undefined;
-  const resolution = resolveIdeModelRuntimeConfig(auxModelId, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(auxModelId, threadId, undefined, 'aux:memory');
   // info 配置解析失败走启发式（不再零召回）
   const config =
     resolution.ok && 'config' in resolution ? resolution.config : undefined;
@@ -7891,7 +7896,7 @@ export async function buildIdeToolSet(
     const findSettings = readFindSettings();
     const findJudgeModelId = readFindJudgeModelId(threadModelId);
     const findJudgeResolution = findJudgeModelId
-      ? resolveIdeModelRuntimeConfig(findJudgeModelId, threadId)
+      ? resolveIdeModelRuntimeConfig(findJudgeModelId, threadId, undefined, 'judge:find')
       : null;
     const findJudge =
       findJudgeResolution?.ok && findJudgeResolution.config
@@ -12231,13 +12236,25 @@ export async function buildIdeToolSet(
               const inheritedModelId =
                 roleModelId || (rawSubModel && !rawSubModel.startsWith('@') ? rawSubModel : '') || threadModelId;
               const subModelId = perCallModel || inheritedModelId;
-              let resolution = resolveIdeModelRuntimeConfig(subModelId, threadId);
+              // info 子代理线程链按任务 id 命名空间隔离，避免覆盖主轮同一会话的锚点
+              const subagentAffinityRole = `subagent:${task.id}`;
+              let resolution = resolveIdeModelRuntimeConfig(
+                subModelId,
+                threadId,
+                undefined,
+                subagentAffinityRole,
+              );
               if (!resolution.ok && subModelId !== threadModelId) {
                 // info 指定模型解析失败：warn 后回落主对话模型重解析（指定错模型不让任务失败）
                 aiLogger.warn(
                   `[ide-agent] 子代理模型 ${subModelId} 解析失败，回落主对话模型: ${resolution.error}`,
                 );
-                resolution = resolveIdeModelRuntimeConfig(threadModelId, threadId);
+                resolution = resolveIdeModelRuntimeConfig(
+                  threadModelId,
+                  threadId,
+                  undefined,
+                  subagentAffinityRole,
+                );
               }
               if (!resolution.ok) {
                 subTimeoutManager.stop();
@@ -16988,7 +17005,7 @@ export function resolveIdeAuxiliaryModelConfig(
   if (!modelId) {
     return null;
   }
-  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId, undefined, `aux:${role}`);
   return resolution.ok && 'config' in resolution ? resolution.config : null;
 }
 
@@ -17014,7 +17031,7 @@ export function resolveIdeAuxiliaryModelSelection(
   threadId?: string,
 ): IdeAuxiliaryModelSelection | null {
   const explicitModelId = resolveIdeAuxiliaryModelId(role, threadId);
-  const resolution = resolveIdeModelRuntimeConfig(explicitModelId, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(explicitModelId, threadId, undefined, `aux:${role}`);
   if (!resolution.ok || !('config' in resolution)) {
     return null;
   }
@@ -17077,7 +17094,12 @@ export function resolveAdvisorModelConfig(
 ): AIAssistantRuntimeConfig | null {
   const modelId = rosterModel.trim() || readIdeRoleModelsSnapshot().advisor || fallbackModelId.trim();
   // info 空 id 交给解析链回落默认模型（显式 → 默认 → 配置表顺序）
-  const resolution = resolveIdeModelRuntimeConfig(modelId || undefined, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(
+    modelId || undefined,
+    threadId,
+    undefined,
+    'judge:advisor',
+  );
   return resolution.ok && 'config' in resolution ? resolution.config : null;
 }
 
@@ -17093,6 +17115,8 @@ function applyIdentityHeadersToResolution(
     streamIncludeUsage?: boolean;
     /** 线程 id：支持的端点据此注入会话亲和头 */
     sessionAffinityId?: string;
+    /** 角色命名空间：线程链按角色隔离（main/subagent:<id>/judge 等） */
+    affinityRole?: string;
   },
 ): IdeModelResolution {
   if (!resolution.ok) {
@@ -17100,6 +17124,7 @@ function applyIdentityHeadersToResolution(
   }
   const streamIncludeUsage = options?.streamIncludeUsage;
   const sessionAffinityId = options?.sessionAffinityId?.trim();
+  const affinityRole = options?.affinityRole?.trim();
   return {
     ...resolution,
     config: {
@@ -17110,6 +17135,7 @@ function applyIdentityHeadersToResolution(
       },
       ...(streamIncludeUsage !== undefined ? { streamIncludeUsage } : {}),
       ...(sessionAffinityId ? { sessionAffinityId } : {}),
+      ...(affinityRole ? { sessionAffinityRole: affinityRole } : {}),
     },
   };
 }
@@ -17123,6 +17149,7 @@ export function resolveIdeModelRuntimeConfig(
   modelId?: string,
   threadId?: string,
   providerFilter?: ProjectProviderFilter,
+  affinityRole?: string,
 ): IdeModelResolution {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
@@ -17180,7 +17207,7 @@ export function resolveIdeModelRuntimeConfig(
           },
         };
       }
-      const resolution = resolveIdeEntryRuntimeConfig(candidateEntry, threadId);
+      const resolution = resolveIdeEntryRuntimeConfig(candidateEntry, threadId, affinityRole);
       if (resolution.ok) {
         return { ok: true, value: resolution };
       }
@@ -17208,6 +17235,7 @@ export function resolveIdeModelRuntimeConfig(
 function resolveIdeEntryRuntimeConfig(
   entry: IdeModelEntrySnapshot,
   threadId?: string,
+  affinityRole?: string,
 ): IdeModelResolution {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
@@ -17332,6 +17360,7 @@ function resolveIdeEntryRuntimeConfig(
       {
         streamIncludeUsage: effectiveStreamIncludeUsage,
         ...(threadId ? { sessionAffinityId: threadId } : {}),
+        ...(affinityRole ? { affinityRole } : {}),
       },
     );
   }
@@ -17496,6 +17525,7 @@ function resolveIdeEntryRuntimeConfig(
     {
       streamIncludeUsage,
       ...(threadId ? { sessionAffinityId: threadId } : {}),
+      ...(affinityRole ? { affinityRole } : {}),
     },
   );
 }
@@ -17518,7 +17548,7 @@ export function resolveIdeThreadModelRuntime(
   threadId: string,
   modelId?: string,
 ): { ok: true; runtime: IdeThreadModelRuntime } | { ok: false; error: string } {
-  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId, undefined, 'summary');
   if (!resolution.ok) {
     return { ok: false, error: resolution.error };
   }
@@ -25144,7 +25174,7 @@ export async function resumeSubagentFromInit(params: {
 /** 侧路问答运行器（进程级；只持有侧路历史） */
 const btwRunner = createBtwTurnRunner({
   resolve: (modelId, threadId) =>
-    resolveIdeModelRuntimeConfig(modelId, threadId) as unknown as BtwModelResolution,
+    resolveIdeModelRuntimeConfig(modelId, threadId, undefined, 'btw') as unknown as BtwModelResolution,
   createModel: (config) =>
     createLanguageModel(config as Parameters<typeof createLanguageModel>[0]),
   generate: async (options) => {

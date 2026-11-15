@@ -21,6 +21,7 @@ import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
 // info Anthropic message-threads（opt-in）：SDK 外接管线程状态与失效重建
 import { withAnthropicMessageThreads } from '../ide/chat/anthropicThreads/anthropicThreadFetchCore';
+import { buildAnthropicThreadKey } from '../ide/chat/anthropicThreads/anthropicThreadKeyCore';
 import { createAnthropicThreadChainStore } from '../ide/chat/anthropicThreads/anthropicThreadStoreCore';
 import { resolveAnthropicMessageThreadsConfig } from '../ide/chat/anthropicThreads/anthropicThreadSettingsCore';
 // info openai-responses 端点规范化 + opencode Go 网关会话头（纯函数，便于单测）
@@ -257,13 +258,22 @@ export function createLanguageModel(
           );
       // info Anthropic message-threads（opt-in，缺省关闭）：在 fetch 边界改写线上请求，
       // info 关闭或无会话键时返回原 fetch（请求体零改变）
+      // info 会话链按角色/provider/model 分桶，主轮与子代理/判官共用会话 id 时互不覆盖
+      const anthropicThreadKey = buildAnthropicThreadKey({
+        sessionAffinityId: config.sessionAffinityId,
+        role: config.sessionAffinityRole,
+        providerKey: config.providerKey,
+        modelRef: config.modelRef,
+      });
       const anthropicFetch = withAnthropicMessageThreads({
         baseFetch: anthropicSdkFetch as unknown as typeof fetch,
-        threadKey: config.sessionAffinityId,
+        ...(anthropicThreadKey ? { threadKey: anthropicThreadKey } : {}),
         store: createAnthropicThreadChainStore(),
         config: resolveAnthropicMessageThreadsConfig({
           overrides: config.transportOverrides?.anthropicMessageThreads,
         }),
+        // info Claude OAuth（Claude Code 形态）续发仍需携带 system/tools，避免服务端 400
+        resendSystemAndTools: Boolean(oauthToken),
       });
       const anthropic = createAnthropic({
         apiKey,

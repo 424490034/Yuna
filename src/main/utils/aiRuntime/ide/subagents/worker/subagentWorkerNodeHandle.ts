@@ -8,7 +8,9 @@
  */
 
 import { Worker } from 'node:worker_threads';
+import { app } from 'electron';
 import type { SubagentWorkerHandle } from './subagentWorkerPoolCore';
+import { createSubagentWorkerBootstrap } from './subagentWorkerBootstrap';
 import {
   createWorkerRpcLink,
   WORKER_RPC_READY_EVENT,
@@ -27,6 +29,17 @@ export interface NodeSubagentWorkerHandleOptions {
   entryPath?: string;
   /** 就绪握手超时（毫秒） */
   readyTimeoutMs?: number;
+  /** 应用 userData 目录（测试可注入；缺省读取 Electron app） */
+  userDataDir?: string;
+}
+
+/** 读取应用 userData 目录（未就绪/异常时返回 undefined，不阻断 worker 启动） */
+function readAppUserDataDir(): string | undefined {
+  try {
+    return app.getPath('userData');
+  } catch {
+    return undefined;
+  }
 }
 
 /** 真实 worker 句柄：包装 Worker 与 RPC 链路（等待就绪握手后才返回） */
@@ -36,7 +49,16 @@ export async function createNodeSubagentWorkerHandle(
 ): Promise<SubagentWorkerHandle> {
   const entryPath = options.entryPath ?? resolveSubagentWorkerEntryPath();
   const readyTimeoutMs = options.readyTimeoutMs ?? SUBAGENT_WORKER_READY_TIMEOUT_MS;
-  const worker = new Worker(entryPath);
+  // info 启动即注入 userData：worker 内线程链落盘优先显式目录，禁止回落 cwd
+  const bootstrap = createSubagentWorkerBootstrap(options.userDataDir ?? readAppUserDataDir());
+  const worker = new Worker(entryPath, {
+    ...(bootstrap.userDataDir
+      ? {
+          workerData: bootstrap,
+          env: { ...process.env, YUNA_USER_DATA_DIR: bootstrap.userDataDir },
+        }
+      : {}),
+  });
   const exitHandlers = new Set<(reason: string) => void>();
   let closedReason: string | undefined;
   let healthy = true;

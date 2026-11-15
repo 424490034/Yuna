@@ -155,6 +155,8 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 会话亲和角色命名空间（main/subagent:<id>/judge 等）：线程链按角色隔离，缺省视为主轮
+  sessionAffinityRole?: string;
   // info 传输开关覆盖（仅纯数据；worker 线程不读设置存储，消费主线程解析结果）
   transportOverrides?: {
     // info Responses WebSocket 传输开关
