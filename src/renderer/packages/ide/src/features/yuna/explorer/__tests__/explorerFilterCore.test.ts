@@ -8,7 +8,6 @@ import { flattenRows, type ExplorerRow } from '../flattenRows';
 import type { DirListData } from '../types';
 import {
   FILTER_RESULT_LIMIT,
-  countMatchesInChildren,
   filterTreeRows,
   fuzzyMatchRanges,
   isRowMatched,
@@ -245,7 +244,11 @@ describe('filterTreeRows 高亮模式', () => {
 });
 
 describe('filterTreeRows 上限保护', () => {
-  it('命中行超上限：截断至 500 并标记 truncated', () => {
+  it('上限常量为 512', () => {
+    expect(FILTER_RESULT_LIMIT).toBe(512);
+  });
+
+  it('命中行超上限：截断至 512 并标记 truncated', () => {
     const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
     const entries = Array.from({ length: FILTER_RESULT_LIMIT + 50 }, (_, i) => ({
       name: `f${i}.ts`,
@@ -274,20 +277,26 @@ describe('filterTreeRows 上限保护', () => {
   });
 });
 
-describe('countMatchesInChildren 独立计数', () => {
-  it('统计目录后代命中行数（跨压缩行）', () => {
-    const model = createChainModel();
-    const rows = rowsOf(model, ['', 'a/b/c']);
-    const isMatch = (r: ExplorerRow) => isRowMatched(r, 'f1');
-    expect(countMatchesInChildren(rows, expKey('rk', ''), isMatch)).toBe(1);
-    expect(countMatchesInChildren(rows, expKey('rk', 'a/b/c'), isMatch)).toBe(1);
+describe('filterTreeRows 过滤模式平铺', () => {
+  it('配合 bypassNesting 构建的行在过滤后仍为平铺（无嵌套行）', () => {
+    const model = createExplorerModel([{ rootKey: 'rk', label: 'proj' }]);
+    model.loadDir('rk', '', dirData([
+      { name: 'a.ts', isDirectory: false, rel: 'a.ts' },
+      { name: 'a.js', isDirectory: false, rel: 'a.js' },
+      { name: 'b.ts', isDirectory: false, rel: 'b.ts' },
+    ]));
+    const rows = flattenRows(model, {
+      expanded: new Set([expKey('rk', '')]),
+      order: 'default',
+      fileNesting: { enabled: true, expand: true, patterns: { '*.ts': '${capture}.js' } },
+      bypassNesting: true,
+    });
+    // 平铺行：所有文件同层且无嵌套计数
+    expect(rows.every((r) => r.nestedCount === 0)).toBe(true);
+    expect(rows.slice(1).every((r) => r.depth === 1)).toBe(true);
+    const result = filterTreeRows(rows, 'a', { mode: 'filter' });
+    expect(result.rows.map((r) => r.node.name)).toEqual(['proj', 'a.js', 'a.ts']);
   });
-
-  it('目录 key 不存在返回 0', () => {
-    const model = createBasicModel();
-    const rows = rowsOf(model);
-		expect(countMatchesInChildren(rows, 'rk:not-exist', () => true)).toBe(0);
-	});
 });
 
 describe('模糊匹配 fuzzyMatchRanges', () => {

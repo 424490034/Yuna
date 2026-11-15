@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { useChangeTaskTrackers } from '../../../../../../../apis/aria2/query';
 import {
@@ -123,7 +124,7 @@ export const useTaskTrackerApply = ({
           await resumeTask({ data: { gid: task.id } });
           resumed = true;
         }
-        message.success('Tracker 已保存');
+        message.success(t("Tracker saved"));
         setPreviewOpen(false);
         await onRefresh();
         refreshPlan();
@@ -142,15 +143,15 @@ export const useTaskTrackerApply = ({
         if (writeSucceeded) {
           message.warning(
             restored
-              ? 'Tracker 已保存，任务已恢复运行'
-              : 'Tracker 已写入，但任务恢复失败，请手动继续',
+              ? t("Tracker saved; the task resumed")
+              : t("Tracker written, but the task could not be resumed; please resume it manually"),
           );
         } else {
           message.error(
             failure.resume && !restored
-              ? 'Tracker 写入失败，且任务恢复失败，请手动继续'
+              ? t("Tracker write failed and the task could not be resumed; please resume it manually")
               : restored
-                ? 'Tracker 写入失败，任务已恢复原状态'
+                ? t("Tracker write failed; the task was restored to its previous state")
                 : normalizeTaskTrackerError(error),
           );
         }
@@ -193,7 +194,7 @@ export const useTaskTrackerApply = ({
     }
     const { valid, dropped } = parseTrackerDraft(draft);
     if (dropped > 0) {
-      message.warning(`已忽略 ${dropped} 行无效 Tracker`);
+      message.warning(t("Ignored {0} invalid tracker lines", { "0": dropped }));
     }
     const next = normalizeTaskTrackerList([...plan.original, ...valid]);
     if (sameTrackerSet(next, plan.effective)) {

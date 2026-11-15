@@ -12,6 +12,12 @@ import type {
 export interface DownloadPluginRegistry {
   /** 列出插件描述 */
   list(): DownloadPluginDescriptor[];
+  /** 注册外部插件 */
+  register(definition: DownloadPluginDefinition): DownloadPluginDescriptor;
+  /** 注销外部插件 */
+  unregister(pluginId: string): void;
+  /** 判断插件是否已注册 */
+  has(pluginId: string): boolean;
   /** 读取插件描述 */
   get(pluginId: string): DownloadPluginDescriptor | undefined;
   /** 读取插件清单 */

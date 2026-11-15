@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   useEstimateSpeedLimitFromPeak,
@@ -66,9 +67,9 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
         },
       });
       await refetch();
-      message.success('限速设置已保存');
+      message.success(t("Speed limit settings saved"));
     } catch (error) {
-      message.error((error as Error).message || '限速设置保存失败');
+      message.error((error as Error).message || t("Failed to save speed limit settings"));
     } finally {
       setSaving(false);
     }
@@ -87,14 +88,14 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
         },
       });
       if (!response.data?.ok) {
-        message.info(response.data?.reason || '没有可用的历史峰值');
+        message.info(response.data?.reason || t("No historical peak available"));
         return;
       }
       setDraft(response.data.state.settings);
       await refetch();
-      message.success('已根据历史峰值填充链路容量');
+      message.success(t("Filled link capacity from historical peak"));
     } catch (error) {
-      message.error((error as Error).message || '峰值估算失败');
+      message.error((error as Error).message || t("Peak estimation failed"));
     } finally {
       setEstimating(false);
     }
@@ -106,15 +107,15 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
       const response = await runTest({ data: null });
       const result = response.data;
       if (!result?.ok) {
-        message.error(result?.reason || '测速失败');
+        message.error(result?.reason || t("Speed test failed"));
         return;
       }
       message.success(
-        `测速完成：下载 ${formatSpeed(result.download)}，上传 ${formatSpeed(result.upload)}`,
+        t("Speed test complete: download {0}, upload {1}", { "0": formatSpeed(result.download), "1": formatSpeed(result.upload) }),
       );
       await refetch();
     } catch (error) {
-      message.error((error as Error).message || '测速失败');
+      message.error((error as Error).message || t("Speed test failed"));
     }
   }, [message, refetch, runTest]);
 
@@ -146,7 +147,7 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
       <StatusCard>
         <StatusLine>
           <span>
-            <Spinner $size={14} /> 正在读取限速状态…
+            <Spinner $size={14} /> {t("Loading speed limit status...")}
           </span>
         </StatusLine>
       </StatusCard>
@@ -175,7 +176,7 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
               loading={estimating}
               onClick={() => void handleEstimate()}
             >
-              从历史峰值估算
+              {t("Estimate from historical peak")}
             </DownloaderButton>
             <DownloaderButton
               variant="outline"
@@ -183,19 +184,19 @@ export const SpeedLimitSettingsPanel: React.FC = () => {
               disabled={providerCount === 0}
               onClick={() => void handleRunTest()}
             >
-              运行测速
+              {t("Run speed test")}
             </DownloaderButton>
             <DownloaderButton
               variant="primary"
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存限速设置
+              {t("Save speed limit settings")}
             </DownloaderButton>
           </Actions>
           {providerCount === 0 ? (
             <RowHint>
-              当前没有配置测速提供方，测速不会生成任何伪造数据。
+              {t("No speed test provider is configured; speed tests never generate fake data.")}
             </RowHint>
           ) : null}
         </>

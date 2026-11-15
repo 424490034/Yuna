@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type {
   TorrentExportResult,
@@ -52,22 +53,22 @@ export const ResultSummary: React.FC<ResultSummaryProps> = ({
 }: ResultSummaryProps) => {
   return (
     <Section aria-labelledby="create-torrent-result-title">
-      <h2 id="create-torrent-result-title">创建完成</h2>
+      <h2 id="create-torrent-result-title">{t("Created")}</h2>
       <ResultGrid>
         <ResultItem>
-          <ResultLabel>名称</ResultLabel>
+          <ResultLabel>{t("Name")}</ResultLabel>
           <ResultValue title={result.name}>{result.name}</ResultValue>
         </ResultItem>
         <ResultItem>
-          <ResultLabel>总大小</ResultLabel>
+          <ResultLabel>{t("Total size")}</ResultLabel>
           <ResultValue>{formatBytes(result.totalSize)}</ResultValue>
         </ResultItem>
         <ResultItem>
-          <ResultLabel>文件数</ResultLabel>
+          <ResultLabel>{t("File count")}</ResultLabel>
           <ResultValue>{result.fileCount}</ResultValue>
         </ResultItem>
         <ResultItem>
-          <ResultLabel>分片</ResultLabel>
+          <ResultLabel>{t("Pieces")}</ResultLabel>
           <ResultValue>
             {result.pieceCount} × {formatBytes(result.pieceLength)}
           </ResultValue>
@@ -77,23 +78,23 @@ export const ResultSummary: React.FC<ResultSummaryProps> = ({
       <CodeBlock>{result.infoHash}</CodeBlock>
       {exported ? (
         <SaveResult>
-          已保存到 {exported.path}
+          {t("Saved to")} {exported.path}
           {exported.seeding === 'submitted'
-            ? '，并已提交做种任务'
+            ? t(", and the seeding task was submitted")
             : exported.seeding === 'failed'
-              ? '，但做种任务提交失败'
+              ? t(", but the seeding task failed to submit")
               : ''}
         </SaveResult>
       ) : (
         <>
           <SwitchRow>
             <SwitchText>
-              <FieldLabel>创建后立即做种</FieldLabel>
-              <FieldHint>使用现有种子添加流程提交任务</FieldHint>
+              <FieldLabel>{t("Seed immediately after creation")}</FieldLabel>
+              <FieldHint>{t("Submit the task through the existing torrent flow")}</FieldHint>
             </SwitchText>
             <DownloaderSwitch
               checked={seed}
-              ariaLabel="创建后立即做种"
+              ariaLabel={t("Seed immediately after creation")}
               onChange={onSeedChange}
             />
           </SwitchRow>
@@ -104,7 +105,7 @@ export const ResultSummary: React.FC<ResultSummaryProps> = ({
               loading={saving}
               onClick={onSave}
             >
-              保存种子文件
+              {t("Save torrent file")}
             </DownloaderButton>
           </Actions>
         </>

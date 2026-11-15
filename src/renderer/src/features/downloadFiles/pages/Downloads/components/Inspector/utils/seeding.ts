@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import type {
   TaskOptions,
   TaskStatus,
@@ -29,13 +30,13 @@ export const formatSeedTimeLimit = (value?: string): string => {
     return '—';
   }
   if (minutes <= 0) {
-    return '不限';
+    return t("Unlimited");
   }
   if (minutes >= 60) {
     const hours = minutes / 60;
-    return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时`;
+    return t("{0} hours", { "0": Number.isInteger(hours) ? hours : hours.toFixed(1) });
   }
-  return `${minutes} 分钟`;
+  return t("{0} minutes", { "0": minutes });
 };
 
 /**
@@ -50,7 +51,7 @@ export const formatSeedRatioTarget = (value?: string): string => {
     return '—';
   }
   if (ratio <= 0) {
-    return '不限';
+    return t("Unlimited");
   }
   return ratio.toFixed(2);
 };

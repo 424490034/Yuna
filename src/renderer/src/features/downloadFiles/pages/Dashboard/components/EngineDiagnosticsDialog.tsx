@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
@@ -127,9 +128,9 @@ export const EngineDiagnosticsDialog: React.FC<
         fetchStatus({ data: null }),
         fetchTracker({ data: null }),
       ]);
-      message.success('诊断信息已刷新');
+      message.success(t("Diagnostics refreshed"));
     } catch (err) {
-      message.error((err as Error).message || '刷新诊断信息失败');
+      message.error((err as Error).message || t("Failed to refresh diagnostics"));
     } finally {
       setRefreshing(false);
     }
@@ -144,7 +145,7 @@ export const EngineDiagnosticsDialog: React.FC<
       open={open}
       onCancel={onClose}
       footer={null}
-      title="引擎诊断"
+      title={t("Engine diagnostics")}
       width="min(640px, calc(100% - 24px))"
       centered
       destroyOnHidden
@@ -158,65 +159,65 @@ export const EngineDiagnosticsDialog: React.FC<
       <Body>
         {versionResult.loading || statusResult.loading ? (
           <div>
-            <Spinner $size={14} /> 正在读取诊断信息…
+            <Spinner $size={14} /> {t("Loading diagnostics...")}
           </div>
         ) : null}
         <Section>
-          <SectionTitle>进程与 RPC</SectionTitle>
+          <SectionTitle>{t("Process and RPC")}</SectionTitle>
           <Row>
-            <Label>引擎在线</Label>
-            <Value>{engine.online ? '是' : '否'}</Value>
+            <Label>{t("Engine online")}</Label>
+            <Value>{engine.online ? t("Yes") : t("No")}</Value>
           </Row>
           <Row>
-            <Label>进程运行</Label>
-            <Value>{status?.isRunning ? '是' : '否'}</Value>
+            <Label>{t("Process running")}</Label>
+            <Value>{status?.isRunning ? t("Yes") : t("No")}</Value>
           </Row>
           <Row>
-            <Label>RPC 就绪</Label>
-            <Value>{status?.rpcReady ? '是' : '否'}</Value>
+            <Label>{t("RPC ready")}</Label>
+            <Value>{status?.rpcReady ? t("Yes") : t("No")}</Value>
           </Row>
           <Row>
-            <Label>进程 PID</Label>
+            <Label>{t("Process PID")}</Label>
             <Value>{status?.pid ?? '—'}</Value>
           </Row>
           <Row>
-            <Label>RPC 端口</Label>
+            <Label>{t("RPC port")}</Label>
             <Value>{(status?.port ?? engine.port) || '—'}</Value>
           </Row>
           {engine.reason ? (
             <Row>
-              <Label>异常原因</Label>
+              <Label>{t("Error reason")}</Label>
               <Value>{engine.reason}</Value>
             </Row>
           ) : null}
         </Section>
         <Section>
-          <SectionTitle>引擎版本</SectionTitle>
+          <SectionTitle>{t("Engine version")}</SectionTitle>
           <Row>
-            <Label>Aria2 版本</Label>
+            <Label>{t("Aria2 version")}</Label>
             <Value>{version?.version ?? '—'}</Value>
           </Row>
           <Row>
-            <Label>启用特性</Label>
+            <Label>{t("Enabled features")}</Label>
             <Value>{version?.enabledFeatures?.join(', ') || '—'}</Value>
           </Row>
           <Row>
-            <Label>会话标识</Label>
+            <Label>{t("Session ID")}</Label>
             <Value>{sessionResult.data?.sessionId ?? '—'}</Value>
           </Row>
         </Section>
         <Section>
-          <SectionTitle>Tracker 状态</SectionTitle>
+          <SectionTitle>{t("Tracker status")}</SectionTitle>
           <Row>
-            <Label>阶段</Label>
+            <Label>{t("Stage")}</Label>
             <Value>{tracker?.phase ?? '—'}</Value>
           </Row>
           <Row>
-            <Label>生效数量</Label>
+            <Label>{t("Effective count")}</Label>
             <Value>{tracker?.trackerCount ?? 0}</Value>
           </Row>
           <Row>
-            <Label>最近成功</Label>
+            <Label>{t("Last success")}</Label>
             <Value>
               {tracker?.lastSyncAt
                 ? new Date(tracker.lastSyncAt).toLocaleString()
@@ -225,7 +226,7 @@ export const EngineDiagnosticsDialog: React.FC<
           </Row>
           {tracker?.error ? (
             <Row>
-              <Label>最近错误</Label>
+              <Label>{t("Recent error")}</Label>
               <Value>{tracker.error}</Value>
             </Row>
           ) : null}
@@ -233,7 +234,7 @@ export const EngineDiagnosticsDialog: React.FC<
       </Body>
       <Footer>
         <DownloaderButton size="sm" variant="outline" onClick={onClose}>
-          关闭
+          {t("Close")}
         </DownloaderButton>
         <DownloaderButton
           size="sm"
@@ -241,7 +242,7 @@ export const EngineDiagnosticsDialog: React.FC<
           loading={refreshing}
           onClick={handleRefresh}
         >
-          <RefreshCw /> 刷新
+          <RefreshCw /> {t("Refresh")}
         </DownloaderButton>
       </Footer>
     </Modal>

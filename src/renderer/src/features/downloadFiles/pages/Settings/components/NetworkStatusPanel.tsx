@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { Spinner } from '../../../components/ui/Feedback';
@@ -46,50 +47,50 @@ export const NetworkStatusPanel: React.FC = () => {
 
   return (
     <PanelSection>
-      <PanelTitle>网络状态</PanelTitle>
+      <PanelTitle>{t("Network status")}</PanelTitle>
       <StatusCard>
         {statusResult.loading && !status ? (
           <StatusLine>
             <span>
-              <Spinner $size={14} /> 正在读取 NAT 状态…
+              <Spinner $size={14} /> {t("Loading NAT status...")}
             </span>
           </StatusLine>
         ) : null}
         <StatusLine>
-          <span>端口映射</span>
-          <span>{status?.enabled ? '已启用' : '未启用'}</span>
+          <span>{t("Port mapping")}</span>
+          <span>{status?.enabled ? t("Enabled") : t("Not enabled")}</span>
         </StatusLine>
         <StatusLine>
-          <span>BT / DHT 端口</span>
+          <span>{t("BT / DHT ports")}</span>
           <span>
             {status?.btPort ?? '—'} / {status?.dhtPort ?? '—'}
           </span>
         </StatusLine>
         <StatusLine>
-          <span>映射状态</span>
+          <span>{t("Mapping status")}</span>
           <span>
             {(status?.mappings ?? [])
-              .map((item) => `${item.port}:${item.mapped ? '已映射' : '未映射'}`)
-              .join('，') || '—'}
+              .map((item) => t("{0}:{1}", { "0": item.port, "1": item.mapped ? t("Mapped") : t("Not mapped") }))
+              .join(', ') || '—'}
           </span>
         </StatusLine>
         <StatusLine>
-          <span>协议 / TTL</span>
+          <span>{t("Protocol / TTL")}</span>
           <span>
             {status?.preferredProtocol ?? 'auto'} /{' '}
             {status?.mappingTtl ?? 1200}s
           </span>
         </StatusLine>
         <StatusLine>
-          <span>最近错误</span>
+          <span>{t("Recent error")}</span>
           <span>{status?.lastError || '—'}</span>
         </StatusLine>
         {external ? (
           <StatusLine>
-            <span>外网地址</span>
+            <span>{t("External address")}</span>
             <span>
               {external.ip
-                ? `${external.ip}:${external.port}`
+                ? t("{0}:{1}", { "0": external.ip, "1": external.port })
                 : external.error || '—'}
             </span>
           </StatusLine>
@@ -98,19 +99,19 @@ export const NetworkStatusPanel: React.FC = () => {
           {capabilities ? (
             <>
               <Badge $tone={capabilities.upnp ? 'ok' : 'warn'}>
-                UPnP {capabilities.upnp ? '可用' : '不可用'}
+                UPnP {capabilities.upnp ? t("Available") : t("Unavailable")}
               </Badge>
               <Badge $tone={capabilities.natpmp ? 'ok' : 'warn'}>
-                NAT-PMP {capabilities.natpmp ? '可用' : '不可用'}
+                NAT-PMP {capabilities.natpmp ? t("Available") : t("Unavailable")}
               </Badge>
               <Badge $tone={capabilities.pcp ? 'ok' : 'warn'}>
-                PCP {capabilities.pcp ? '可用' : '不可用'}
+                PCP {capabilities.pcp ? t("Available") : t("Unavailable")}
               </Badge>
             </>
           ) : null}
         </BadgeRow>
         <RowHint>
-          隐私提示：外网地址检测仅向已配置的 STUN 服务发起请求，不上传任务或节点信息。
+          {t("Privacy: external address detection only contacts configured STUN servers and never uploads tasks or peer information.")}
         </RowHint>
       </StatusCard>
       <Actions>
@@ -119,7 +120,7 @@ export const NetworkStatusPanel: React.FC = () => {
           loading={externalResult.loading}
           onClick={() => void handleProbe()}
         >
-          检测外网地址
+          {t("Detect external address")}
         </DownloaderButton>
       </Actions>
     </PanelSection>

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import {
   DownloaderInput,
@@ -55,10 +56,10 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
 }: MetadataFormProps) => {
   return (
     <Section aria-labelledby="create-torrent-meta-title">
-      <SectionTitle id="create-torrent-meta-title">元数据</SectionTitle>
+      <SectionTitle id="create-torrent-meta-title">{t("Metadata")}</SectionTitle>
       <Field>
         <FieldLabel htmlFor="create-torrent-trackers">
-          Tracker（每行一个）
+          {t("Trackers (one per line)")}
         </FieldLabel>
         <DownloaderTextarea
           id="create-torrent-trackers"
@@ -68,11 +69,11 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
           placeholder="https://tracker.example.com/announce"
           onChange={(event) => onChange({ trackers: event.target.value })}
         />
-        <FieldHint>支持 HTTP / HTTPS / UDP，最多 64 条</FieldHint>
+        <FieldHint>{t("Supports HTTP / HTTPS / UDP, up to 64 entries")}</FieldHint>
       </Field>
       <Field>
         <FieldLabel htmlFor="create-torrent-web-seeds">
-          WebSeed（每行一个）
+          {t("WebSeeds (one per line)")}
         </FieldLabel>
         <DownloaderTextarea
           id="create-torrent-web-seeds"
@@ -107,7 +108,7 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
       </Row>
       <Row>
         <Field>
-          <FieldLabel htmlFor="create-torrent-piece">分片大小</FieldLabel>
+          <FieldLabel htmlFor="create-torrent-piece">{t("Piece size")}</FieldLabel>
           <DownloaderSelect
             id="create-torrent-piece"
             options={[...PIECE_LENGTH_OPTIONS]}
@@ -119,12 +120,12 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
         <SwitchRow>
           <SwitchText>
             <FieldLabel>Private</FieldLabel>
-            <FieldHint>私有种子需要至少一个 Tracker</FieldHint>
+            <FieldHint>{t("A private torrent needs at least one tracker")}</FieldHint>
           </SwitchText>
           <DownloaderSwitch
             checked={values.isPrivate}
             disabled={disabled}
-            ariaLabel="私有种子"
+            ariaLabel={t("Private torrent")}
             onChange={(checked) => onChange({ isPrivate: checked })}
           />
         </SwitchRow>

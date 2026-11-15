@@ -41,6 +41,8 @@ import { ensureLspProviders } from './lspProviders';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 import { getAcpVisibleThreadId, subscribeAcpStream } from '../../utils/acpStreamStore';
 import { useBreakpointGutter } from '../../hooks/useBreakpointGutter';
+import { useQuickDiffDecorations } from './useQuickDiffDecorations';
+import './quickDiff.css';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 import type { BreadcrumbSymbol } from '../../utils/breadcrumbSymbols';
@@ -87,6 +89,8 @@ export type EditorPaneProps = {
 	tabRootKey?: string;
 	/** 当前 tab 只读意图（Git 错误虚拟文档等）：编辑器只读且不参与 LSP 诊断 */
 	tabReadonly?: boolean;
+	/** 当前 tab 是否有未保存修改（保存后刷新快速差异基线） */
+	tabDirty?: boolean;
 	/** 跨文件导航回调（import/definition 跳转）：rootKey 为跳转目标归属（参考项目文件打开其所在根） */
 	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
 	/** 编辑器选区「添加到对话」：插入带行范围的文件引用到 composer（与资源管理器右键同语义） */
@@ -147,6 +151,7 @@ export const EditorPane = memo(function EditorPane({
 	folders,
 	tabRootKey,
 	tabReadonly = false,
+	tabDirty = false,
 	onOpenFileAtLocation,
 	onAddSelectionToChat,
 	editorLocked = false,
@@ -211,6 +216,8 @@ export const EditorPane = memo(function EditorPane({
 	const revealAttemptRef = useRef<{ cancel: () => void } | null>(null);
 	// 编辑器实例挂载序号（实例更换时驱动 gutter 断点点击订阅与装饰重建）
 	const [editorMountTick, setEditorMountTick] = useState(0);
+	// 快速差异装饰目标实例（挂载后回填，卸载时清空）
+	const [quickDiffEditor, setQuickDiffEditor] = useState<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
 	// 当前查看线程 id（DAP 断点 RPC 作用域；线程切换经外部 store 通知）
 	const debugThreadId = useSyncExternalStore(subscribeAcpStream, getAcpVisibleThreadId, () => null);
 	// 主根绝对路径（多根工作区取主 folder，缺省回退当前 workspace）
@@ -230,6 +237,25 @@ export const EditorPane = memo(function EditorPane({
 		mainRootAbs,
 		threadId: debugThreadId,
 		enabled: breakpointGutterEnabled,
+	});
+
+	// 快速差异装饰壳体引用（缺失时 hook 内部跳过请求）
+	const quickDiffShell = typeof window === 'undefined' ? undefined : window.yunaShell;
+	// 快速差异启用条件：普通可编辑文件（只读 / diff / markdown 预览 / 媒体预览跳过）
+	const quickDiffEnabled =
+		quickDiffEditor != null &&
+		!editorReadOnly &&
+		activeEditorInlineDiff == null &&
+		!mediaPreviewActive &&
+		markdownPaneMode !== 'preview';
+	// HEAD 与工作区行级差异：gutter 标记与 overview ruler
+	useQuickDiffDecorations({
+		editor: quickDiffEditor,
+		rel: filePath,
+		rootKey: tabRootKey || MAIN_ROOT_KEY,
+		enabled: quickDiffEnabled,
+		shell: quickDiffShell,
+		isDirty: tabDirty,
 	});
 
 	/** 停止本面板当前的定位尝试循环（区间变化/卸载时调用） */
@@ -336,6 +362,8 @@ export const EditorPane = memo(function EditorPane({
 	const handleMonacoMount = useCallback(
 		(ed: MonacoEditorNS.IStandaloneCodeEditor, monacoNs: typeof import('monaco-editor')) => {
 			editorRef.current = ed;
+			// 快速差异装饰跟随普通编辑器实例（diff/预览模式不渲染本实例）
+			setQuickDiffEditor(ed);
 			monacoNsRef.current = monacoNs;
 			// info 活动模型登记：壳体按 path 查询/释放共享模型（不依赖 Monaco 静态导入）
 			const modelPath = monacoDocumentPath || filePath;
@@ -392,6 +420,7 @@ export const EditorPane = memo(function EditorPane({
 	useEffect(
 		() => () => {
 			editorRef.current = null;
+			setQuickDiffEditor(null);
 			monacoNsRef.current = null;
 			selectionSubRef.current?.dispose();
 			selectionSubRef.current = null;

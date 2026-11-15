@@ -12,7 +12,7 @@ import {
   parseGeoIpDatabase,
   serializeGeoIpDatabase,
 } from './parser';
-import { resolveGeoIpUrl } from './sources';
+import { resolveGeoIpUrls } from './sources';
 import type { GeoIpDatabase } from './types';
 
 /** 自动更新检查间隔（毫秒） */
@@ -97,7 +97,9 @@ export class GeoIpManager {
       lastUpdatedAt: settings.lastUpdatedAt,
       databaseVersion: settings.databaseVersion,
       sizeBytes: this.sizeBytes,
-      entryCount: this.database?.ranges.length ?? 0,
+      entryCount:
+        (this.database?.ranges.length ?? 0) +
+        (this.database?.ranges6?.length ?? 0),
       isDownloading: this.isDownloading,
       fallbackActive: this.fallbackActive,
       lastError: this.lastError,
@@ -116,7 +118,11 @@ export class GeoIpManager {
     if (!settings.enabled || !this.database) {
       return { ip, countryCode: '', origin: 'none' };
     }
-    const countryCode = lookupCountryCode(this.database.ranges, ip);
+    const countryCode = lookupCountryCode(
+      this.database.ranges,
+      ip,
+      this.database.ranges6,
+    );
     return {
       ip,
       countryCode,
@@ -187,8 +193,8 @@ export class GeoIpManager {
   /** 执行更新 */
   private async runUpdate(): Promise<GeoIpStatus> {
     const settings = this.deps.getSettings();
-    const url = resolveGeoIpUrl(settings);
-    if (!url) {
+    const urls = resolveGeoIpUrls(settings);
+    if (urls.length === 0) {
       this.lastError =
         settings.source === 'custom'
           ? '自定义源未配置下载地址'
@@ -200,23 +206,31 @@ export class GeoIpManager {
     this.lastError = '';
     this.fallbackActive = false;
     try {
-      const downloaded = await this.download(url);
-      const parsed = parseGeoIpDatabase(downloaded.text);
+      const downloaded = await Promise.all(
+        urls.map((url) => this.download(url)),
+      );
+      const text = downloaded.map((item) => item.text).join('\n');
+      const version = downloaded.map((item) => item.version).join('+');
+      const parsed = parseGeoIpDatabase(text);
       if (parsed.count === 0) {
         throw new Error('数据库解析失败：未找到有效 IP 段');
       }
       const database: GeoIpDatabase = {
         ranges: parsed.ranges,
-        version: downloaded.version,
+        ranges6: parsed.ranges6,
+        version,
         source: settings.source,
         generatedAt: this.now(),
       };
       await this.persist(database);
       this.database = database;
-      this.sizeBytes = downloaded.sizeBytes;
+      this.sizeBytes = downloaded.reduce(
+        (total, item) => total + item.sizeBytes,
+        0,
+      );
       this.deps.updateSettings({
         lastUpdatedAt: this.now(),
-        databaseVersion: downloaded.version,
+        databaseVersion: version,
       });
       return this.getStatus();
     } catch (error) {

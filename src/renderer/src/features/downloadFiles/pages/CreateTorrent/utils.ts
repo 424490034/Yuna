@@ -1,16 +1,18 @@
+import { localized, t } from '../../i18n';
+
 /** 分片大小选项卡 */
 export const PIECE_LENGTH_OPTIONS: ReadonlyArray<{
   /** 选项值 */
   value: string;
   /** 展示文案 */
   label: string;
-}> = [
-  { value: 'auto', label: '自动' },
+}> = localized([
+  { value: 'auto', label: "Auto" },
   ...[16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384].map((kib) => ({
     value: String(kib * 1024),
     label: `${kib} KiB`,
   })),
-];
+]);
 
 /**
  * 按行拆分并去除空白
@@ -73,5 +75,5 @@ export const getErrorMessage = (error: unknown): string => {
       return record.message;
     }
   }
-  return '操作失败';
+  return t("Operation failed");
 };

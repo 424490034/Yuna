@@ -1,0 +1,22 @@
+{
+  "name": "yuna-download-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Yuna 下载中心本地 CLI 客户端",
+  "type": "module",
+  "bin": {
+    "yuna-download": "./bin/yuna-download.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check bin/yuna-download.js && node --check src/cli.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ]
+}

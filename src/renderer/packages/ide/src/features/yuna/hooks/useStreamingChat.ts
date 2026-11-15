@@ -107,7 +107,12 @@ type StreamingSendRuntime = {
 		onLoad?: (
 			msgs: ChatMessage[],
 			threadId: string,
-			extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
+			extra?: {
+				teamSession?: unknown;
+				teamTurns?: unknown;
+				agentSession?: unknown;
+				codeCliAcpBinding?: unknown;
+			}
 		) => void,
 		opts?: LoadMessagesOptions,
 	) => Promise<unknown>;
@@ -256,7 +261,12 @@ type StreamingSubscriptionRuntime = {
 		onLoad?: (
 			msgs: ChatMessage[],
 			threadId: string,
-			extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
+			extra?: {
+				teamSession?: unknown;
+				teamTurns?: unknown;
+				agentSession?: unknown;
+				codeCliAcpBinding?: unknown;
+			}
 		) => void,
 		opts?: LoadMessagesOptions,
 	) => Promise<unknown>;

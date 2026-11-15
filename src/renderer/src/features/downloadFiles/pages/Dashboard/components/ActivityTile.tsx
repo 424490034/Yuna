@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import type { Aria2ActivityDay } from '../../../../../../../main/utils/aria2/types/monitor';
@@ -193,7 +194,7 @@ const activityDepth = (completed: number): number => {
 /** 格式化覆盖率日期 */
 const formatCoverageDate = (time: number): string => {
   if (!Number.isFinite(time) || time <= 0) {
-    return '未知';
+    return t("Unknown");
   }
   return new Date(time).toLocaleDateString();
 };
@@ -245,7 +246,7 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
         dateKey,
         depth: activityDepth(completed),
         untracked,
-        title: `${dateKey}：提交 ${submitted}，完成 ${completed}，恢复 ${recovered}`,
+        title: t("{0}: submitted {1}, completed {2}, recovered {3}", { "0": dateKey, "1": submitted, "2": completed, "3": recovered }),
       });
     }
 
@@ -259,7 +260,7 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
     calendar.forEach((day, index) => {
       const month = day.dateKey.slice(5, 7);
       if (month !== lastMonth) {
-        labels.set(Math.floor(index / 7), `${Number(month)}月`);
+        labels.set(Math.floor(index / 7), t("Month {0}", { "0": Number(month) }));
         lastMonth = month;
       }
     });
@@ -314,16 +315,16 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
     if (activity.state === 'loading') {
       return (
         <StateBlock role="status" aria-live="polite">
-          正在加载活动数据…
+          {t("Loading activity data...")}
         </StateBlock>
       );
     }
     if (activity.state === 'unavailable') {
       return (
         <StateBlock role="alert">
-          活动数据不可用
+          {t("Activity data unavailable")}
           <RetryButton type="button" onClick={activity.retry}>
-            重试
+            {t("Retry")}
           </RetryButton>
         </StateBlock>
       );
@@ -333,9 +334,9 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
       <>
         <CalendarFrame>
           <WeekdayColumn aria-hidden="true">
-            <WeekdayLabel $row={1}>一</WeekdayLabel>
-            <WeekdayLabel $row={3}>三</WeekdayLabel>
-            <WeekdayLabel $row={5}>五</WeekdayLabel>
+            <WeekdayLabel $row={1}>{t("Mon")}</WeekdayLabel>
+            <WeekdayLabel $row={3}>{t("Wed")}</WeekdayLabel>
+            <WeekdayLabel $row={5}>{t("Fri")}</WeekdayLabel>
           </WeekdayColumn>
           <CalendarArea>
             <MonthRow aria-hidden="true">
@@ -347,7 +348,7 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
             </MonthRow>
             <Calendar
               role="grid"
-              aria-label="任务活动日历"
+              aria-label={t("Task activity calendar")}
               aria-rowcount={7}
               aria-colcount={53}
             >
@@ -364,36 +365,36 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
             </Calendar>
           </CalendarArea>
         </CalendarFrame>
-        <Legend role="img" aria-label="任务活动强度图例">
+        <Legend role="img" aria-label={t("Task activity intensity legend")}>
           <TileCaption $compact={compact}>
-            {`今日 提交 ${today.submitted} · 完成 ${today.downloadCompleted}`}
+            {t("Today: submitted {0} · completed {1}", { "0": today.submitted, "1": today.downloadCompleted })}
           </TileCaption>
-          <span>少</span>
+          <span>{t("Less")}</span>
           <LegendCell $depth={0} />
           <LegendCell $depth={1} />
           <LegendCell $depth={2} />
           <LegendCell $depth={3} />
           <LegendCell $depth={4} />
-          <span>多</span>
+          <span>{t("More")}</span>
         </Legend>
         <Notice>
           {totals.submitted + totals.downloadCompleted === 0 ? (
-            <span>暂无活动数据</span>
+            <span>{t("No activity data")}</span>
           ) : (
             <span>
-              {`累计 提交 ${totals.submitted} · 完成 ${totals.downloadCompleted}`}
-              {totals.recovered > 0 ? ` · 恢复 ${totals.recovered}` : ''}
+              {t("Total: submitted {0} · completed {1}", { "0": totals.submitted, "1": totals.downloadCompleted })}
+              {totals.recovered > 0 ? t("  · Recovered {0}", { "0": totals.recovered }) : ''}
             </span>
           )}
-          <span>{`覆盖自 ${coverageStart} · ${coverageDays} 天 · 有活动 ${activeDays} 天`}</span>
+          <span>{t("Coverage since {0} · {1} days · {2} active days", { "0": coverageStart, "1": coverageDays, "2": activeDays })}</span>
           {coverageGapAt !== null ? (
-            <span>{`覆盖缺口 ${formatCoverageDate(coverageGapAt)}`}</span>
+            <span>{t("Coverage gap {0}", { "0": formatCoverageDate(coverageGapAt) })}</span>
           ) : null}
           {activity.state === 'stale' ? (
             <>
-              <span>数据可能不是最新</span>
+              <span>{t("Data may be out of date")}</span>
               <RetryButton type="button" onClick={activity.retry}>
-                重试
+                {t("Retry")}
               </RetryButton>
             </>
           ) : null}
@@ -403,7 +404,7 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
   };
 
   return (
-    <DashboardTile label="活动" compact={compact}>
+    <DashboardTile label={t("Activity")} compact={compact}>
       {renderContent()}
     </DashboardTile>
   );

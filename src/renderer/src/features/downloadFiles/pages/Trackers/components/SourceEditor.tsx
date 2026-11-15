@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
@@ -123,11 +124,11 @@ export const TrackerSourceEditor: React.FC<TrackerSourceEditorProps> = ({
         />
         <Button size="sm" variant="outline" disabled={disabled} onClick={handleAdd}>
           <Plus />
-          添加
+          {t("Add")}
         </Button>
       </AddRow>
       {invalid ? (
-        <MutedText>请输入有效的 HTTP(S) 来源地址</MutedText>
+        <MutedText>{t("Enter a valid HTTP(S) source address")}</MutedText>
       ) : null}
     </>
   );

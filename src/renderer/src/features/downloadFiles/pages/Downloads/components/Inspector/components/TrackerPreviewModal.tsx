@@ -1,3 +1,4 @@
+import { t } from '../../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { Modal } from 'antd';
@@ -70,11 +71,11 @@ export const TrackerPreviewModal: React.FC<TrackerPreviewModalProps> = ({
   return (
     <Modal
       open={open}
-      title="同步全局 Tracker 预览"
+      title={t("Preview global tracker sync")}
       width="min(560px, calc(100% - 32px))"
       centered
-      okText="应用"
-      cancelText="取消"
+      okText={t("Apply")}
+      cancelText={t("Cancel")}
       confirmLoading={applying}
       okButtonProps={{ disabled: !canApply || applying }}
       cancelButtonProps={{ disabled: applying }}
@@ -91,28 +92,28 @@ export const TrackerPreviewModal: React.FC<TrackerPreviewModalProps> = ({
       <PreviewSection>
         <span>
           {plan?.requiresPause
-            ? '应用前会暂停活动任务，写入完成后自动恢复。'
-            : '将直接写入任务 Tracker。'}
+            ? t("Active tasks are paused before applying and resume automatically afterwards.")
+            : t("Writes directly to the task trackers.")}
         </span>
-        <PreviewTitle>新增 {plan?.added.length ?? 0} 个</PreviewTitle>
+        <PreviewTitle>{t("Add")} {plan?.added.length ?? 0} {t("items")}</PreviewTitle>
         <PreviewList>
           {(plan?.added ?? []).map((url) => (
             <PreviewItem key={url}>{url}</PreviewItem>
           ))}
-          {(plan?.added.length ?? 0) === 0 ? <PreviewItem>无</PreviewItem> : null}
+          {(plan?.added.length ?? 0) === 0 ? <PreviewItem>{t("None")}</PreviewItem> : null}
         </PreviewList>
-        <PreviewTitle>移除 {plan?.removed.length ?? 0} 个</PreviewTitle>
+        <PreviewTitle>{t("Remove")} {plan?.removed.length ?? 0} {t("items")}</PreviewTitle>
         <PreviewList>
           {(plan?.removed ?? []).map((url) => (
             <PreviewItem key={url}>{url}</PreviewItem>
           ))}
           {(plan?.removed.length ?? 0) === 0 ? (
-            <PreviewItem>无</PreviewItem>
+            <PreviewItem>{t("None")}</PreviewItem>
           ) : null}
         </PreviewList>
         <span>
-          保留 {plan?.retained.length ?? 0} 个 · 排除{' '}
-          {plan?.excluded.length ?? 0} 个
+          {t("Keep")} {plan?.retained.length ?? 0} {t("items · excluded")}{' '}
+          {plan?.excluded.length ?? 0} {t("items")}
         </span>
       </PreviewSection>
     </Modal>

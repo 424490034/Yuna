@@ -25,6 +25,7 @@ import type {
 } from './settings/types';
 import { GeoIpManager } from './geoip';
 import { NatDiagnosticsService } from './natDiagnostics';
+import { NatDiagnosticsStore } from './natDiagnostics/persistence';
 import {
   setPeerGeoLocalResolver,
   setPeerGeoRemoteAllowed,
@@ -100,6 +101,10 @@ import type {
   EnginePersistenceSettings,
 } from './engine';
 import { getAria2HistoryStore } from './storage/Aria2HistoryStore';
+import { Aria2SegmentEngine } from '../downloadBridge/aria2SegmentEngine';
+import { HttpRangeSegmentEngine } from '../downloadBridge/httpRangeSegmentEngine';
+import { HybridSegmentEngine } from '../downloadBridge/hybridSegmentEngine';
+import { registerMediaSegmentEngineFactory } from '../downloadBridge/mediaSegmentEngineRegistry';
 
 // 错误类型定义
 type ErrorType = {
@@ -744,6 +749,9 @@ class Aria2ApplicationClass {
     if (!settingsService) {
       return;
     }
+    const natDiagnosticsStore = new NatDiagnosticsStore(
+      resolve(getUserDataPath(), './aria2/nat-diagnostics.json'),
+    );
     this.natDiagnostics = new NatDiagnosticsService({
       getSettings: () => settingsService.getNat(),
       getEngine: () => ({
@@ -764,6 +772,8 @@ class Aria2ApplicationClass {
       onChanged: () => {
         Aria2Monitor.reportNatChanged(this.getNatStatus());
       },
+      initialState: natDiagnosticsStore.load(),
+      persist: (state) => natDiagnosticsStore.save(state),
     });
     this.natDiagnostics.start();
     this.watchSettingsDomainsChange();
@@ -2620,3 +2630,14 @@ class Aria2ApplicationClass {
 
 // 导出Aria2应用程序单例实例
 export const Aria2Application = new Aria2ApplicationClass();
+
+// 注册媒体分片引擎工厂（媒体下载复用 aria2 分片能力）
+registerMediaSegmentEngineFactory(() => {
+  const client = Aria2Application.engineClient;
+  return client
+    ? new HybridSegmentEngine(
+        new Aria2SegmentEngine(client),
+        new HttpRangeSegmentEngine(),
+      )
+    : null;
+});

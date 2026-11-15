@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   useGetActiveTaskList,
@@ -210,9 +211,9 @@ export const useDownloadTasks = () => {
 
   // 错误文案
   const errorMessage = snapshotError
-    ? (snapshotError as Error).message || '读取下载任务失败'
+    ? (snapshotError as Error).message || t("Failed to load downloads")
     : !engineOnline
-      ? '下载引擎未连接，请检查引擎状态后重试'
+      ? t("Download engine is not connected; check the engine status and try again")
       : '';
 
   // 重新拉取接口快照

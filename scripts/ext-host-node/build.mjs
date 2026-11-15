@@ -53,7 +53,14 @@ async function download(url, dest) {
 
 /** 确保 VS Code 源码已就绪（缓存 tarball + 解压出 src/vs） */
 async function ensureSource() {
-	if (fs.existsSync(path.join(SRC_DIR, 'workbench', 'api', 'node', 'extensionHostProcess.ts'))) {
+	const requiredFiles = [
+		'workbench/api/node/extensionHostProcess.ts',
+		'base/common/json.ts',
+		'editor/common/core/range.ts',
+	];
+	if (
+		requiredFiles.every((file) => fs.existsSync(path.join(SRC_DIR, file)))
+	) {
 		return;
 	}
 	if (!fs.existsSync(SRC_ARCHIVE)) {

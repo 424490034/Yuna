@@ -1,5 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import { getDownloadPluginRegistry } from '../../../../downloadPlugins';
+import { getDownloadPluginRegistryAsync } from '../../../../downloadPlugins/registryAccess';
 import type { DownloadPluginDescriptor } from '../../../../downloadPlugins/types';
 
 /** 启用或停用插件请求 */
@@ -34,6 +34,6 @@ export default async function toggleDownloadPlugin({
     throw new Error('插件标识与启用状态不能为空');
   }
   return {
-    plugin: getDownloadPluginRegistry().setEnabled(id, enabled),
+    plugin: (await getDownloadPluginRegistryAsync()).setEnabled(id, enabled),
   };
 }

@@ -1,0 +1,166 @@
+import {
+  assertSafeRegex,
+  parseExternalManifest,
+} from '../manifestValidator';
+
+/** 创建合法清单 */
+const createManifest = (
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  apiVersion: 2,
+  id: 'example.mirror',
+  name: '镜像规则',
+  version: '1.0.0',
+  description: 'demo',
+  author: 'tester',
+  hooks: ['beforeCreate'],
+  permissions: ['log'],
+  config: [],
+  rules: [
+    {
+      id: 'mirror',
+      type: 'urlRewrite',
+      match: { type: 'host', value: 'example.com' },
+      replacement: 'https://mirror.example.net',
+    },
+  ],
+  ...overrides,
+});
+
+describe('external plugin manifest validator', () => {
+  it('解析合法声明式清单', () => {
+    const manifest = parseExternalManifest(createManifest());
+    expect(manifest.id).toBe('example.mirror');
+    expect(manifest.builtin).toBe(false);
+    expect(manifest.rules).toHaveLength(1);
+  });
+
+  it('拒绝未知字段与错误版本', () => {
+    expect(() =>
+      parseExternalManifest(createManifest({ unknown: true })),
+    ).toThrow('未知字段');
+    expect(() =>
+      parseExternalManifest(createManifest({ apiVersion: 1 })),
+    ).toThrow('apiVersion');
+    expect(() =>
+      parseExternalManifest(createManifest({ version: 'latest' })),
+    ).toThrow('版本');
+  });
+
+  it('拒绝内置标识与内置声明', () => {
+    expect(() =>
+      parseExternalManifest(createManifest({ id: 'builtin.evil' })),
+    ).toThrow('内置前缀');
+    expect(() =>
+      parseExternalManifest(createManifest({ builtin: true })),
+    ).toThrow('builtin');
+  });
+
+  it('拒绝危险正则与非法模板变量', () => {
+    expect(() => assertSafeRegex('(a+)+$')).toThrow('嵌套量词');
+    expect(() => assertSafeRegex('(.*)*')).toThrow('嵌套量词');
+    expect(() => assertSafeRegex('(?<=a)b')).toThrow('后向断言');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          rules: [
+            {
+              id: 'bad-template',
+              type: 'filenameTemplate',
+              template: '{unknown}',
+            },
+          ],
+        }),
+      ),
+    ).toThrow('模板变量');
+  });
+
+  it('解析脚本插件清单并允许扩展钩子与能力', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        hooks: ['beforeFinalize', 'afterComplete', 'onError'],
+        permissions: [
+          'log',
+          'storage',
+          'metadata',
+          'notify',
+          'http',
+          'crypto',
+          'fs.storage.read',
+          'fs.storage.write',
+          'secret.read',
+          'secret.write',
+        ],
+        main: 'main.js',
+        rules: undefined,
+      }),
+    );
+    expect(manifest.main).toBe('main.js');
+    expect(manifest.rules).toEqual([]);
+    expect(manifest.hooks).toEqual(['beforeFinalize', 'afterComplete', 'onError']);
+    expect(manifest.permissions).toContain('fs.storage.read');
+    expect(manifest.permissions).toContain('secret.write');
+  });
+
+  it('拒绝未拆分的存储权限名', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          main: 'main.js',
+          rules: undefined,
+          permissions: ['fs.storage'],
+        }),
+      ),
+    ).toThrow('能力不受支持');
+  });
+
+  it('解析插件命令并拒绝重复标识', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        main: 'main.js',
+        rules: undefined,
+        commands: [
+          { id: 'refresh', title: '刷新', description: '重新加载规则' },
+        ],
+      }),
+    );
+    expect(manifest.commands).toEqual([
+      { id: 'refresh', title: '刷新', description: '重新加载规则' },
+    ]);
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          main: 'main.js',
+          rules: undefined,
+          commands: [
+            { id: 'refresh', title: '刷新' },
+            { id: 'refresh', title: '重复' },
+          ],
+        }),
+      ),
+    ).toThrow('命令标识重复');
+  });
+
+  it('拒绝非法脚本入口', () => {
+    expect(() =>
+      parseExternalManifest(createManifest({ main: '../evil.js' })),
+    ).toThrow('路径穿越');
+    expect(() =>
+      parseExternalManifest(createManifest({ main: 'main.mjs' })),
+    ).toThrow('.js');
+    expect(() =>
+      parseExternalManifest(createManifest({ main: '/abs/main.js' })),
+    ).toThrow('绝对路径');
+  });
+
+  it('拒绝超出规则数量上限', () => {
+    const rules = Array.from({ length: 33 }, (_item, index) => ({
+      id: `rule-${index}`,
+      type: 'filenameTemplate',
+      template: '{name}',
+    }));
+    expect(() => parseExternalManifest(createManifest({ rules }))).toThrow(
+      '规则数量',
+    );
+  });
+});

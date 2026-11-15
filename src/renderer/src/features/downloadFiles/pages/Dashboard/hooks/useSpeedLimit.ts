@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   useGetSpeedLimitState,
@@ -48,7 +49,7 @@ export const useSpeedLimit = () => {
         });
         await refetch();
       } catch (error) {
-        message.error((error as Error).message || '限速切换失败');
+        message.error((error as Error).message || t("Failed to switch speed limit"));
       } finally {
         setPending(false);
       }

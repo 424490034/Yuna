@@ -79,18 +79,21 @@ const Content = styled.div`
 `;
 
 /** 主数值 */
-export const TileMetric = styled.div<{ $compact?: boolean }>`
+export const TileMetric = styled.div<{ $compact?: boolean; $summary?: boolean }>`
   display: inline-flex;
   align-items: baseline;
+  flex-shrink: 0;
   gap: 4px;
   min-width: 0;
   max-width: 100%;
   font-size: ${(props) =>
-    props.$compact
-      ? DownloaderTheme.fontSize.panel
-      : DownloaderTheme.fontSize.metric};
+    props.$summary
+      ? DownloaderTheme.fontSize.title
+      : props.$compact
+        ? DownloaderTheme.fontSize.panel
+        : DownloaderTheme.fontSize.metric};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
-  line-height: 1;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -111,6 +114,8 @@ export const TileUnit = styled.span<{ $compact?: boolean }>`
 export const TileCaption = styled.span<{ $compact?: boolean }>`
   min-width: 0;
   max-width: 100%;
+  flex-shrink: 0;
+  line-height: 1.2;
   font-size: ${(props) =>
     props.$compact
       ? DownloaderTheme.fontSize.micro

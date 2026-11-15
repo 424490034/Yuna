@@ -1,5 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import { getDownloadPluginRegistry } from '../../../../downloadPlugins';
+import { getDownloadPluginRegistryAsync } from '../../../../downloadPlugins/registryAccess';
 import type { DownloadPluginLogEntry } from '../../../../downloadPlugins/types';
 
 /** 查询插件日志请求 */
@@ -34,7 +34,7 @@ export default async function getDownloadPluginLogs({
     throw new Error('插件标识不能为空');
   }
   return {
-    logs: getDownloadPluginRegistry().getLogs(
+    logs: (await getDownloadPluginRegistryAsync()).getLogs(
       id,
       typeof limit === 'number' ? limit : 100,
     ),

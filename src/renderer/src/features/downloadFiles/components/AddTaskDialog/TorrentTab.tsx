@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React from 'react';
 import { Form, Input } from 'antd';
 import { FileDown, Trash2 } from 'lucide-react';
@@ -45,12 +46,12 @@ export const TorrentTab: React.FC<TorrentTabProps> = ({
   return (
     <>
       <Field>
-        <FieldLabel>种子文件</FieldLabel>
+        <FieldLabel>{t("Torrent file")}</FieldLabel>
         <FilePicker>
           <FileDown />
           {entries.length > 0
-            ? `继续添加种子文件（已选 ${entries.length} 个）`
-            : '点击选择 .torrent 文件，可多选'}
+            ? t("Add more torrent files ({0} selected)", { "0": entries.length })
+            : t("Click to select .torrent files; multiple selection is supported")}
           <HiddenInput
             type="file"
             accept=".torrent"
@@ -69,7 +70,7 @@ export const TorrentTab: React.FC<TorrentTabProps> = ({
                 </TorrentEntryName>
                 <RemoveTorrentButton
                   type="button"
-                  aria-label={`移除 ${entry.name}`}
+                  aria-label={t("Remove {0}", { "0": entry.name })}
                   onClick={() => onRemove(entry.key)}
                 >
                   <Trash2 />
@@ -89,11 +90,11 @@ export const TorrentTab: React.FC<TorrentTabProps> = ({
           ))}
         </TorrentList>
       ) : null}
-      <Form.Item name="magnet" label="磁力链接">
+      <Form.Item name="magnet" label={t("Magnet link")}>
         <Input placeholder="magnet:?xt=urn:btih:…" />
       </Form.Item>
-      <Form.Item name="dir" label="保存到">
-        <DirectoryInput placeholder="选择文件夹…" history={history} />
+      <Form.Item name="dir" label={t("Save to")}>
+        <DirectoryInput placeholder={t("Select folder...")} history={history} />
       </Form.Item>
     </>
   );

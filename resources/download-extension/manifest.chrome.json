@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Yuna 浏览器扩展",
+  "version": "1.0.0",
+  "description": "连接 Yuna IDE 的浏览器控制与下载中心，统一管理标签页、页面操作与浏览器下载。",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "downloads",
+    "storage",
+    "contextMenus",
+    "cookies",
+    "alarms",
+    "nativeMessaging",
+    "webRequest"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Yuna 浏览器扩展",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/popup.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

@@ -1,3 +1,5 @@
+import { localized, t } from '../../i18n';
+import { classifyAria2TaskError } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type {
   Aria2MonitorTask,
   DownloadTaskTone,
@@ -6,28 +8,28 @@ import type {
 } from './types';
 
 /** 默认列配置 */
-export const DEFAULT_COLUMNS = [
-  { id: 'name', label: '名称', width: 240, minWidth: 160, visible: true, numeric: false },
-  { id: 'size', label: '大小', width: 84, minWidth: 72, visible: true, numeric: true },
-  { id: 'progress', label: '进度', width: 104, minWidth: 100, visible: true, numeric: true },
-  { id: 'status', label: '状态', width: 100, minWidth: 80, visible: true, numeric: false },
-  { id: 'down', label: '下载', width: 128, minWidth: 110, visible: true, numeric: true },
-  { id: 'up', label: '上传', width: 128, minWidth: 110, visible: true, numeric: true },
-  { id: 'eta', label: '剩余', width: 112, minWidth: 100, visible: true, numeric: true },
-  { id: 'connections', label: '连接', width: 112, minWidth: 72, visible: true, numeric: true },
-  { id: 'createdAt', label: '创建时间', width: 176, minWidth: 140, visible: true, numeric: false },
-  { id: 'finishedAt', label: '完成时间', width: 176, minWidth: 140, visible: true, numeric: false },
-] as const;
+export const DEFAULT_COLUMNS = localized([
+  { id: 'name', label: "Name", width: 240, minWidth: 160, visible: true, numeric: false },
+  { id: 'size', label: "Size", width: 84, minWidth: 72, visible: true, numeric: true },
+  { id: 'progress', label: "Progress", width: 104, minWidth: 100, visible: true, numeric: true },
+  { id: 'status', label: "Status", width: 100, minWidth: 80, visible: true, numeric: false },
+  { id: 'down', label: "Download", width: 128, minWidth: 110, visible: true, numeric: true },
+  { id: 'up', label: "Upload", width: 128, minWidth: 110, visible: true, numeric: true },
+  { id: 'eta', label: "Remaining", width: 112, minWidth: 100, visible: true, numeric: true },
+  { id: 'connections', label: "Connections", width: 112, minWidth: 72, visible: true, numeric: true },
+  { id: 'createdAt', label: "Created at", width: 176, minWidth: 140, visible: true, numeric: false },
+  { id: 'finishedAt', label: "Completed at", width: 176, minWidth: 140, visible: true, numeric: false },
+] as const);
 
 /** 状态文案映射 */
-export const STATUS_TEXT: Record<string, string> = {
-  active: '下载中',
-  waiting: '排队中',
-  paused: '已暂停',
-  complete: '已完成',
-  error: '错误',
-  removed: '已移除',
-};
+export const STATUS_TEXT: Record<string, string> = localized({
+  active: "Downloading",
+  waiting: "Queued",
+  paused: "Paused",
+  complete: "Completed",
+  error: "Error",
+  removed: "Removed",
+});
 
 /**
  * 状态归一化为色调
@@ -164,6 +166,17 @@ export const toTaskView = (
       ? remainingBytes / task.downloadSpeed
       : null;
   const status = task.errorCode !== '0' ? 'error' : task.status;
+  // 是否存在需要诊断的错误
+  const hasTaskError =
+    (Boolean(task.errorCode) && task.errorCode !== '0') ||
+    task.errorMessage.trim().length > 0;
+  // 错误分类与修复建议
+  const errorDiagnosis = hasTaskError
+    ? classifyAria2TaskError({
+        errorCode: task.errorCode,
+        errorMessage: task.errorMessage,
+      })
+    : undefined;
   const isSeeding =
     task.isBitTorrent &&
     task.status === 'active' &&
@@ -176,7 +189,7 @@ export const toTaskView = (
     type: getTaskType(task),
     status,
     tone: isSeeding ? 'seeding' : toTone(status),
-    statusText: isSeeding ? '做种中' : (STATUS_TEXT[status] ?? status),
+    statusText: isSeeding ? t("Seeding") : (STATUS_TEXT[status] ?? status),
     totalBytes: task.totalLength,
     completedBytes: task.completedLength,
     downloadSpeed: task.downloadSpeed,
@@ -187,6 +200,7 @@ export const toTaskView = (
     createdAt,
     finishedAt,
     errorMessage: task.errorMessage,
+    errorDiagnosis,
     isBitTorrent: task.isBitTorrent,
     canManageStorage: task.canManageStorage,
     uris: task.uris ?? [],

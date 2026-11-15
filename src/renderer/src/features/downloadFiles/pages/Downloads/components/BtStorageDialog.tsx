@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import React, {
   useCallback,
   useEffect,
@@ -55,18 +56,18 @@ interface BtStorageFormValues {
 const POLL_INTERVAL = 500;
 
 /** 模式标题 */
-const MODE_TITLE: Record<BtStorageMode, string> = {
-  move: '移动存储位置',
-  locate: '定位文件',
-  recheck: '重新校验',
-};
+const MODE_TITLE: Record<BtStorageMode, string> = localized({
+  move: "Move storage location",
+  locate: "Locate file",
+  recheck: "Verify again",
+});
 
 /** 模式说明 */
-const MODE_DESCRIPTION: Record<BtStorageMode, string> = {
-  move: '将任务文件移动到新目录，并同步更新下载引擎中的存储路径。',
-  locate: '指定文件实际所在目录，让下载引擎重新关联已有文件。',
-  recheck: '对当前目录中的文件重新校验，任务较大时耗时较长。',
-};
+const MODE_DESCRIPTION: Record<BtStorageMode, string> = localized({
+  move: "Move task files to a new directory and update the storage path in the download engine.",
+  locate: "Specify the directory where files actually reside so the engine can relink existing files.",
+  recheck: "Re-verify files in the current directory; this may take a while for large tasks.",
+});
 
 /** 表单区域 */
 const FormArea = styled.div`
@@ -164,7 +165,7 @@ const ResumeSwitch: React.FC<ResumeSwitchProps> = ({
 }: ResumeSwitchProps) => (
   <DownloaderSwitch
     checked={Boolean(value)}
-    ariaLabel="操作完成后恢复任务"
+    ariaLabel={t("Resume the task after the operation completes")}
     onChange={(checked) => onChange?.(checked)}
   />
 );
@@ -197,27 +198,27 @@ const getDefaultName = (name: string) => {
  */
 const getPhaseText = (snapshot: BtStorageOperationSnapshot | null) => {
   if (!snapshot) {
-    return '正在启动操作';
+    return t("Starting operation");
   }
   switch (snapshot.phase) {
     case 'checking':
-      return '正在校验文件';
+      return t("Verifying files");
     case 'moving':
-      return '正在移动文件';
+      return t("Moving files");
     case 'rebinding':
-      return '正在重新绑定任务';
+      return t("Rebinding task");
     case 'resuming':
-      return '正在恢复任务';
+      return t("Resuming task");
     case 'completed':
-      return '操作完成';
+      return t("Operation completed");
     case 'failed':
-      return '操作失败';
+      return t("Operation failed");
     case 'cancelling':
-      return '正在取消操作';
+      return t("Cancelling operation");
     case 'cancelled':
-      return '操作已取消';
+      return t("Operation cancelled");
     default:
-      return '正在准备操作';
+      return t("Preparing operation");
   }
 };
 
@@ -253,15 +254,15 @@ const getProgressDetail = (snapshot: BtStorageOperationSnapshot | null) => {
   }
   switch (snapshot.phase) {
     case 'checking':
-      return `已校验 ${snapshot.checkedPieces}/${snapshot.totalPieces}`;
+      return t("Verified {0}/{1}", { "0": snapshot.checkedPieces, "1": snapshot.totalPieces });
     case 'moving':
-      return `已移动 ${snapshot.movedFiles}/${snapshot.totalFiles}`;
+      return t("Moved {0}/{1}", { "0": snapshot.movedFiles, "1": snapshot.totalFiles });
     case 'rebinding':
-      return '正在重新绑定任务';
+      return t("Rebinding task");
     case 'resuming':
-      return '正在恢复任务';
+      return t("Resuming task");
     case 'cancelling':
-      return '正在取消操作';
+      return t("Cancelling operation");
     default:
       return '';
   }
@@ -289,39 +290,39 @@ const SuccessDetail: React.FC<{ snapshot: BtStorageOperationSnapshot }> = ({
   return (
     <ResultList>
       <ResultRow>
-        <ResultLabel>结果路径</ResultLabel>
+        <ResultLabel>{t("Result path")}</ResultLabel>
         <ResultValue>{snapshot.path || '—'}</ResultValue>
       </ResultRow>
       {verification ? (
         <ResultRow>
-          <ResultLabel>校验结果</ResultLabel>
+          <ResultLabel>{t("Verification result")}</ResultLabel>
           <ResultValue>
-            {verification.complete ? '文件完整' : '文件待补全'}
-            {percent === null ? '' : `（${percent}%）`}
+            {verification.complete ? t("Files complete") : t("Files incomplete")}
+            {percent === null ? '' : ` (${percent}%)`}
           </ResultValue>
         </ResultRow>
       ) : null}
       {missingFiles.length > 0 ? (
         <ResultRow>
-          <ResultLabel>缺失文件</ResultLabel>
+          <ResultLabel>{t("Missing files")}</ResultLabel>
           <ResultValue>
-            {missingFiles.slice(0, 3).join('、')}
-            {missingFiles.length > 3 ? ' 等' : ''}
+            {missingFiles.slice(0, 3).join(', ')}
+            {missingFiles.length > 3 ? t(" and others") : ''}
           </ResultValue>
         </ResultRow>
       ) : null}
       {invalidFiles.length > 0 ? (
         <ResultRow>
-          <ResultLabel>损坏文件</ResultLabel>
+          <ResultLabel>{t("Corrupted files")}</ResultLabel>
           <ResultValue>
-            {invalidFiles.slice(0, 3).join('、')}
-            {invalidFiles.length > 3 ? ' 等' : ''}
+            {invalidFiles.slice(0, 3).join(', ')}
+            {invalidFiles.length > 3 ? t(" and others") : ''}
           </ResultValue>
         </ResultRow>
       ) : null}
       {snapshot.resumeFailed ? (
         <StatusCaption $tone="error">
-          任务恢复失败，请手动继续任务。
+          {t("Failed to resume the task; please resume it manually.")}
         </StatusCaption>
       ) : null}
     </ResultList>
@@ -402,13 +403,13 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
               ...previous,
               state: 'error',
               phase: 'failed',
-              error: (err as Error).message || '读取操作进度失败',
+              error: (err as Error).message || t("Failed to read operation progress"),
               updatedAt: Date.now(),
             }
           : null,
       );
       messageRef.current.error(
-        (err as Error).message || '读取操作进度失败',
+        (err as Error).message || t("Failed to read operation progress"),
       );
     }
   }, [getOperation]);
@@ -457,13 +458,13 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
         });
         const operationId = response.data?.operationId;
         if (!operationId) {
-          throw new Error('未获取到操作标识');
+          throw new Error(t("Failed to get operation ID"));
         }
         operationIdRef.current = operationId;
         setOperationActive(true);
         void requestSnapshot();
       } catch (err) {
-        messageRef.current.error((err as Error).message || '操作失败');
+        messageRef.current.error((err as Error).message || t("Operation failed"));
       } finally {
         setSubmitting(false);
       }
@@ -495,7 +496,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
       await cancelOperation({ data: { operationId } });
       await requestSnapshot();
     } catch (err) {
-      messageRef.current.error((err as Error).message || '取消操作失败');
+      messageRef.current.error((err as Error).message || t("Failed to cancel operation"));
     } finally {
       setCancelling(false);
     }
@@ -540,7 +541,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
             }
             onClick={() => void handleCancelOperation()}
           >
-            {cancellable ? '取消操作' : '正在提交'}
+            {cancellable ? t("Cancel operation") : t("Submitting")}
           </DownloaderButton>
         </Footer>
       );
@@ -549,7 +550,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
       return (
         <Footer>
           <DownloaderButton size="sm" variant="primary" onClick={handleClose}>
-            关闭
+            {t("Close")}
           </DownloaderButton>
         </Footer>
       );
@@ -562,7 +563,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
           disabled={submitting}
           onClick={handleClose}
         >
-          取消
+          {t("Cancel")}
         </DownloaderButton>
         <DownloaderButton
           size="sm"
@@ -571,7 +572,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
           disabled={submitting}
           onClick={handleSubmit}
         >
-          确定
+          {t("OK")}
         </DownloaderButton>
       </Footer>
     );
@@ -614,7 +615,7 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
                 <DownloaderProgress
                   percent={progress}
                   tone="downloading"
-                  ariaLabel="存储操作进度"
+                  ariaLabel={t("Storage operation progress")}
                 />
                 <StatusCaption>{progressDetail}</StatusCaption>
               </>
@@ -624,11 +625,11 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
             ) : null}
             {snapshot?.state === 'error' ? (
               <StatusCaption $tone="error">
-                {snapshot.error || '操作失败'}
+                {snapshot.error || t("Operation failed")}
               </StatusCaption>
             ) : null}
             {snapshot?.state === 'cancelled' ? (
-              <StatusCaption>操作已取消，任务保持原状。</StatusCaption>
+              <StatusCaption>{t("Operation cancelled; the task is unchanged.")}</StatusCaption>
             ) : null}
           </StatusPanel>
         ) : (
@@ -642,21 +643,21 @@ export const BtStorageDialog: React.FC<BtStorageDialogProps> = ({
               <>
                 <Form.Item
                   name="directory"
-                  label="存储目录"
-                  rules={[{ required: true, message: '请选择存储目录' }]}
+                  label={t("Storage directory")}
+                  rules={[{ required: true, message: t("Select a storage directory") }]}
                 >
-                  <DirectoryInput placeholder="选择文件夹" />
+                  <DirectoryInput placeholder={t("Select folder")} />
                 </Form.Item>
                 <Form.Item
                   name="name"
-                  label="名称"
-                  rules={[{ required: true, message: '请输入名称' }]}
+                  label={t("Name")}
+                  rules={[{ required: true, message: t("Enter a name") }]}
                 >
-                  <DownloaderInput placeholder="输入任务名称" />
+                  <DownloaderInput placeholder={t("Enter task name")} />
                 </Form.Item>
               </>
             ) : null}
-            <Form.Item name="resume" label="操作完成后恢复任务">
+            <Form.Item name="resume" label={t("Resume the task after the operation completes")}>
               <ResumeSwitch />
             </Form.Item>
           </Form>

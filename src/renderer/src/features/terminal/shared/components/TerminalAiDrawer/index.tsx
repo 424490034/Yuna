@@ -2,7 +2,7 @@
 // info 线程/会话数据由 TerminalPanel 内的 yuna threads 自管理，抽屉仅透传终端上下文
 import type { JSX } from 'react';
 import { ResizableAiDrawer } from '../../../../../components/ai/base/ResizableAiDrawer';
-import { AI_DRAWER_THEME } from '../../../../../styles/aiShellTheme';
+import { useAiDrawerTheme } from '../../../../../styles/aiShellTheme';
 import { TerminalPanel } from './adapters/TerminalPanel';
 import type { YunaFeatureWorkspaceKind } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 
@@ -38,14 +38,15 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
     getTerminalSnapshot,
     onClose,
   } = props;
-  // info 抽屉固定深色主题：与 IDE 编辑器右抽屉一致
+  // 对话抽屉跟随应用明暗主题
+  const theme = useAiDrawerTheme();
 
   return (
     <ResizableAiDrawer
       storageKey={DRAWER_WIDTH_STORAGE_KEY}
       visible={visible}
       featureLabel="TerminalAiDrawer"
-      theme={AI_DRAWER_THEME}
+      theme={theme}
     >
       <TerminalPanel
         visible={visible}

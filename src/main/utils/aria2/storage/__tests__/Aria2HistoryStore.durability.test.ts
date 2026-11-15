@@ -46,6 +46,12 @@ const taskSamples: Array<{
   totalLength: number;
   createTime: number;
 }> = [];
+/** 任务终态事件 */
+const taskOccurrences = new Map<string, Record<string, unknown>>();
+/** 旧活动事件 */
+const activityEvents: Array<Record<string, unknown>> = [];
+/** 每日任务统计 */
+const taskDays = new Map<string, Record<string, number>>();
 /** 清理 SQL */
 const executedCleanup: string[] = [];
 /** 清理调用参数 */
@@ -79,6 +85,16 @@ const makeStatement = (sql: string) => {
       }
       if (sql.includes('FROM aria2_activity_event')) {
         return [];
+      }
+      if (sql.includes('FROM aria2_task_occurrence')) {
+        const limit = Number(params[0] ?? 100);
+        return Array.from(taskOccurrences.values())
+          .filter((row) => row.dispatchedAt === null)
+          .sort(
+            (a, b) =>
+              Number(a.occurredAt) - Number(b.occurredAt),
+          )
+          .slice(0, limit);
       }
       if (sql.includes('FROM aria2_task_activity_event')) {
         const from = Number(params[0]);
@@ -155,6 +171,71 @@ const makeStatement = (sql: string) => {
         if (sql.includes('trackingStartedAt = ?')) {
           activityMeta.trackingStartedAt = Number(params[0]);
         }
+        return { changes: 1 };
+      }
+      if (sql.includes('INSERT OR IGNORE INTO aria2_task_occurrence')) {
+        const occurrenceId = String(params[0]);
+        if (taskOccurrences.has(occurrenceId)) {
+          return { changes: 0 };
+        }
+        taskOccurrences.set(occurrenceId, {
+          occurrenceId,
+          gid: String(params[1]),
+          action: String(params[2]),
+          status: String(params[3]),
+          name: String(params[4]),
+          detail: String(params[5]),
+          occurredAt: Number(params[6]),
+          accuracy: String(params[7]),
+          activityKind: params[8] === null ? null : String(params[8]),
+          generation: String(params[9]),
+          revision: Number(params[10]),
+          notificationSourceKey:
+            params[11] === null ? null : String(params[11]),
+          notificationCategory:
+            params[12] === null ? null : String(params[12]),
+          notificationSeverity:
+            params[13] === null ? null : String(params[13]),
+          notificationTitle: params[14] === null ? null : String(params[14]),
+          notificationBody: params[15] === null ? null : String(params[15]),
+          dailyField: params[16] === null ? null : String(params[16]),
+          dispatchedAt: null,
+        });
+        return { changes: 1 };
+      }
+      if (sql.includes('UPDATE aria2_task_occurrence')) {
+        const row = taskOccurrences.get(String(params[1]));
+        if (!row || row.dispatchedAt !== null) {
+          return { changes: 0 };
+        }
+        row.dispatchedAt = Number(params[0]);
+        return { changes: 1 };
+      }
+      if (sql.includes('INSERT INTO aria2_activity_event')) {
+        activityEvents.push({
+          gid: String(params[0]),
+          action: String(params[1]),
+          status: String(params[2]),
+          name: String(params[3]),
+          detail: String(params[4]),
+          createTime: Number(params[5]),
+        });
+        return { changes: 1 };
+      }
+      if (sql.includes('INSERT INTO aria2_task_daily')) {
+        const field = sql.includes('added')
+          ? 'added'
+          : sql.includes('completed')
+            ? 'completed'
+            : 'failed';
+        const dateKey = String(params[0]);
+        const existing = taskDays.get(dateKey) ?? {
+          added: 0,
+          completed: 0,
+          failed: 0,
+        };
+        existing[field] += 1;
+        taskDays.set(dateKey, existing);
         return { changes: 1 };
       }
       if (sql.includes('INSERT OR IGNORE INTO aria2_task_activity_event')) {
@@ -292,7 +373,7 @@ jest.mock('../../notice/aria2NotificationPolicy', () => ({
   buildNotificationHiddenFilter: () => ({ clause: '', params: [] }),
 }));
 
-import Aria2HistoryStore from '../Aria2HistoryStore';
+import Aria2HistoryStore, { formatDateKey } from '../Aria2HistoryStore';
 
 describe('Aria2HistoryStore 耐久统计', () => {
   /** 存储实例 */
@@ -306,6 +387,9 @@ describe('Aria2HistoryStore 耐久统计', () => {
     migrations.clear();
     taskStates.clear();
     taskSamples.length = 0;
+    taskOccurrences.clear();
+    activityEvents.length = 0;
+    taskDays.clear();
     executedCleanup.length = 0;
     cleanupCalls.length = 0;
     mockPrepare.mockClear();
@@ -457,5 +541,136 @@ describe('Aria2HistoryStore 耐久统计', () => {
       { gid: 'g1', status: 'active', updatedAt: 100 },
       { gid: 'g2', status: 'complete', updatedAt: 200 },
     ]);
+  });
+
+  it('完成事件同事务写入活动、旧事件、每日统计与 outbox', () => {
+    const occurrence = store.commitTaskOccurrence({
+      gid: 'g1',
+      action: 'complete',
+      status: 'complete',
+      name: 'file.bin',
+      detail: '',
+      occurredAt: 1000,
+      accuracy: 'exact',
+      activityKind: 'download_completed',
+      notification: {
+        sourceKey: 'task:g1:task-complete',
+        category: 'task-complete',
+        severity: 'info',
+        title: '下载完成',
+        body: '',
+      },
+      dailyField: 'completed',
+    });
+
+    expect(occurrence).toMatchObject({
+      occurrenceId: 'task:g1:task-complete',
+      gid: 'g1',
+      revision: 1,
+      activityKind: 'download_completed',
+      dispatchedAt: null,
+    });
+    expect(activityRows.get('g1:download_completed')).toBeDefined();
+    expect(activityEvents).toEqual([
+      expect.objectContaining({ gid: 'g1', action: 'complete' }),
+    ]);
+    expect(taskDays.get(formatDateKey(1000))).toMatchObject({
+      completed: 1,
+    });
+    expect(store.listUndispatchedTaskOccurrences()).toEqual([
+      expect.objectContaining({ occurrenceId: 'task:g1:task-complete' }),
+    ]);
+  });
+
+  it('重复完成事件不重复写历史与统计', () => {
+    const input = {
+      gid: 'g1',
+      action: 'complete' as const,
+      status: 'complete' as const,
+      name: 'file.bin',
+      detail: '',
+      occurredAt: 1000,
+      accuracy: 'exact' as const,
+      activityKind: 'download_completed' as const,
+      notification: {
+        sourceKey: 'task:g1:task-complete',
+        category: 'task-complete' as const,
+        severity: 'info' as const,
+        title: '下载完成',
+        body: '',
+      },
+      dailyField: 'completed' as const,
+    };
+
+    expect(store.commitTaskOccurrence(input)).not.toBeNull();
+    expect(store.commitTaskOccurrence(input)).toBeNull();
+    expect(activityEvents).toHaveLength(1);
+    expect(taskDays.get(formatDateKey(1000))).toMatchObject({
+      completed: 1,
+    });
+    expect(store.listUndispatchedTaskOccurrences()).toHaveLength(1);
+  });
+
+  it('失败事件无活动行仍写入 outbox 与失败统计', () => {
+    const occurrence = store.commitTaskOccurrence({
+      gid: 'g2',
+      action: 'error',
+      status: 'error',
+      name: 'bad.bin',
+      detail: 'network',
+      occurredAt: 2000,
+      accuracy: 'exact',
+      activityKind: null,
+      notification: {
+        sourceKey: 'task:g2:task-error',
+        category: 'task-error',
+        severity: 'error',
+        title: '下载失败',
+        body: 'network',
+      },
+      dailyField: 'failed',
+    });
+
+    expect(occurrence).toMatchObject({
+      occurrenceId: 'task:g2:task-error',
+      activityKind: null,
+      revision: 0,
+    });
+    expect(activityRows.size).toBe(0);
+    expect(activityEvents).toEqual([
+      expect.objectContaining({ gid: 'g2', action: 'error' }),
+    ]);
+    expect(taskDays.get(formatDateKey(2000))).toMatchObject({
+      failed: 1,
+    });
+  });
+
+  it('标记事件已投递后不再出现在待投递列表', () => {
+    store.commitTaskOccurrence({
+      gid: 'g1',
+      action: 'add',
+      status: 'active',
+      name: 'file.bin',
+      detail: '',
+      occurredAt: 1000,
+      accuracy: 'exact',
+      activityKind: 'submitted',
+      notification: {
+        sourceKey: 'task:g1:task-add',
+        category: 'task-add',
+        severity: 'info',
+        title: '已添加任务',
+        body: '',
+      },
+      dailyField: 'added',
+    });
+
+    expect(
+      store.markTaskOccurrenceDispatched('task:g1:task-add', 1500),
+    ).toBe(true);
+    expect(store.listUndispatchedTaskOccurrences()).toEqual([]);
+    expect(
+      store.markTaskOccurrenceDispatched('task:g1:task-add', 1600),
+    ).toBe(false);
   });
 });

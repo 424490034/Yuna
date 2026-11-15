@@ -25,16 +25,23 @@ export function GitUnavailableState({
 	t,
 	reason,
 	detail,
+	onInitializeRepository,
 }: {
 	t: TFunction;
 	reason: Exclude<GitUnavailableReason, 'none'>;
 	detail?: string | null;
+	onInitializeRepository?: () => void;
 }) {
 	const copy = gitUnavailableCopy(t, reason);
 	return (
 		<div className="ref-git-empty-state" role="status">
 			<p className="ref-git-empty-title">{copy.title}</p>
 			<p className="ref-git-empty-copy">{copy.body}</p>
+			{reason === 'not_repo' && onInitializeRepository ? (
+				<button type="button" className="ref-open-workspace ref-open-workspace--inline" onClick={onInitializeRepository}>
+					{t('scm.action.initializeRepository')}
+				</button>
+			) : null}
 			{reason === 'error' && detail?.trim() ? (
 				<p className="ref-git-empty-detail" title={detail}>
 					{detail}

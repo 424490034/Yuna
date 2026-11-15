@@ -10,18 +10,25 @@
  *   阶段 4：Electron Builder 打包（串行）
  *
  * 用法：
- *   node scripts/package-timer.mjs                  完整打包（所有平台）
- *   node scripts/package-timer.mjs --win            仅打包 Windows
- *   node scripts/package-timer.mjs --mac            仅打包 macOS
- *   node scripts/package-timer.mjs --linux          仅打包 Linux
- *   node scripts/package-timer.mjs --win --mac      打包 Windows + macOS
+ *   node scripts/package-timer.mjs                  打包当前平台（当前架构）
+ *   node scripts/package-timer.mjs --win            打包 Windows
+ *   node scripts/package-timer.mjs --mac            打包 macOS
+ *   node scripts/package-timer.mjs --linux          打包 Linux
+ *   node scripts/package-timer.mjs --win --x64      打包 Windows x64
+ *   node scripts/package-timer.mjs --mac --arm64    打包 macOS arm64
+ *   node scripts/package-timer.mjs --preflight      仅执行目标资源预检
  *   node scripts/package-timer.mjs --test           测试打包（跳过 OpenClaw、预装技能与 OMP Worker 打包）
  *   node scripts/package-timer.mjs --force-bundle   强制重新打包 OpenClaw（跳过缓存）
+ *
+ * 约束：一次只能指定一个平台和一个架构，避免跨平台产物混打。
  */
 
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import packageTarget from './package-target.cjs';
+
+const { resolveTarget, checkTargetResources, printPreflightResult } = packageTarget;
 
 // 当前脚本所在目录与项目根目录
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -33,18 +40,54 @@ const isTestMode = process.argv.includes('--test');
 // 是否强制重新打包 OpenClaw（跳过缓存）
 const forceBundle = process.argv.includes('--force-bundle');
 
-// 平台定向打包：检测 --win / --mac / --linux 参数
-const platformFlags = [];
-if (process.argv.includes('--win')) platformFlags.push('--win');
-if (process.argv.includes('--mac')) platformFlags.push('--mac');
-if (process.argv.includes('--linux')) platformFlags.push('--linux');
-// 如果未指定任何平台，默认打包所有平台
-const isPlatformTargeted = platformFlags.length > 0;
-const platformLabel = isPlatformTargeted ? platformFlags.join('+').replace(/--/g, '') : 'all';
+// 是否仅执行预检
+const isPreflight = process.argv.includes('--preflight');
+
+// 是否显示帮助
+const isHelp = process.argv.includes('--help') || process.argv.includes('-h');
+
+// 输出命令行帮助
+function printUsage() {
+  console.log('');
+  console.log('用法: node scripts/package-timer.mjs [--win|--mac|--linux] [--x64|--arm64|--ia32] [--preflight] [--test]');
+  console.log('');
+  console.log('未指定平台时默认打包当前平台，未指定架构时默认当前平台对应架构。');
+  console.log('一次只能指定一个平台和一个架构。');
+  console.log('');
+}
+
+if (isHelp) {
+  printUsage();
+  process.exit(0);
+}
+
+// 解析单平台、单架构目标
+let target;
+try {
+  target = resolveTarget(process.argv);
+} catch (err) {
+  console.error(`❌ ${err.message}`);
+  printUsage();
+  process.exit(1);
+}
+
+const platformLabel = `${target.platformId}-${target.arch}`;
 
 // 发布策略：读取 PUBLISH 环境变量，默认 never（本地不发布）
 // CI 环境设置 PUBLISH=always 触发自动发布到 GitHub Releases
 const publishTarget = process.env.PUBLISH || 'never';
+
+// 仅预检模式：校验目标平台必需资源后退出，不触发构建
+if (isPreflight) {
+  const result = checkTargetResources(target, ROOT);
+  printPreflightResult(target, result);
+  if (!result.ok) {
+    console.log('❌ 预检失败：请先补齐缺失资源，再执行打包');
+    process.exit(1);
+  }
+  console.log('✅ 预检通过');
+  process.exit(0);
+}
 
 /**
  * 将毫秒数格式化为可读的中文耗时字符串
@@ -270,10 +313,8 @@ try {
 
   // 阶段 4：Electron Builder 打包（串行）
   // PUBLISH 环境变量控制发布行为：本地默认 never，CI 设 PUBLISH=always 自动发布
-  const platformArgs = platformFlags.join(' ');
-  const ebCmd = platformArgs
-    ? `pnpm exec electron-builder build ${platformArgs} --publish ${publishTarget}`
-    : `pnpm exec electron-builder build --publish ${publishTarget}`;
+  const platformArgs = target.electronArgs.join(' ');
+  const ebCmd = `pnpm exec electron-builder build ${platformArgs} --publish ${publishTarget}`;
   records.push(runSerial(`Electron Builder 打包 (publish=${publishTarget}, platform=${platformLabel})`, ebCmd));
 } catch (err) {
   const elapsed = Date.now() - startedAt;

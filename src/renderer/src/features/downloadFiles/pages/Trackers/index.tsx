@@ -1,3 +1,4 @@
+import { localized, t } from '../../i18n';
 import React, { useCallback, useState } from 'react';
 import { Activity, RefreshCw, Search } from 'lucide-react';
 import { PanelShell } from '../../components/Shell/PanelShell';
@@ -17,10 +18,10 @@ import { Footer, Panel } from './components/styles';
 import { useTrackerData } from './hooks/useTrackerData';
 
 /** Tab 选项 */
-const TAB_ITEMS = [
-  { key: 'effective', label: '有效 Tracker' },
-  { key: 'blacklist', label: '黑名单' },
-];
+const TAB_ITEMS = localized([
+  { key: 'effective', label: "Effective trackers" },
+  { key: 'blacklist', label: "Blocklist" },
+]);
 
 /**
  * Tracker 管理页
@@ -80,13 +81,13 @@ export const TrackersPage: React.FC = () => {
         <Toolbar>
           <ToolbarGroup>
             <ToolbarButton
-              label={data.busy === 'sync' ? '同步中' : '立即同步'}
+              label={data.busy === 'sync' ? t("Syncing") : t("Sync now")}
               icon={data.busy === 'sync' ? <Spinner $size={16} /> : <RefreshCw />}
               disabled={busy}
               onClick={() => void data.sync()}
             />
             <ToolbarButton
-              label={data.busy === 'refresh' ? '刷新中' : '刷新健康'}
+              label={data.busy === 'refresh' ? t("Refreshing") : t("Refresh health")}
               icon={data.busy === 'refresh' ? <Spinner $size={16} /> : <Activity />}
               disabled={busy}
               onClick={() => void data.refresh()}
@@ -95,7 +96,7 @@ export const TrackersPage: React.FC = () => {
           <ToolbarSearch
             value={search}
             onChange={setSearch}
-            placeholder="按 URL 或来源过滤"
+            placeholder={t("Filter by URL or source")}
             icon={<Search />}
           />
         </Toolbar>
@@ -110,9 +111,9 @@ export const TrackersPage: React.FC = () => {
           />
           <span>
             {tab === 'effective'
-              ? `有效 ${list?.effective.length ?? 0} 条`
-              : `黑名单 ${list?.blacklist.length ?? 0} 条`}
-            {list ? ` · 版本 ${list.revision}` : ''}
+              ? t("{0} effective", { "0": list?.effective.length ?? 0 })
+              : t("{0} blocklisted", { "0": list?.blacklist.length ?? 0 })}
+            {list ? t("  · Version {0}", { "0": list.revision }) : ''}
           </span>
         </Footer>
       }

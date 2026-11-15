@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useState } from 'react';
 import { Activity, Gauge } from 'lucide-react';
 import type { TurtleState } from '../../../../../../apis/aria2/speedLimit';
@@ -81,7 +82,7 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
   );
 
   return (
-    <DashboardTile label="限速" compact={compact}>
+    <DashboardTile label={t("Speed limit")} compact={compact}>
       <Modes $compact={compact}>
         <ModeButton
           type="button"
@@ -92,7 +93,7 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
           onClick={() => void handleToggle(false)}
         >
           {pending === false ? <Spinner $size={compact ? 15 : 18} /> : <Gauge />}
-          常规
+          {t("Regular")}
         </ModeButton>
         <ModeButton
           type="button"
@@ -107,19 +108,19 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
           ) : (
             <Activity />
           )}
-          低速
+          {t("Low speed")}
         </ModeButton>
       </Modes>
       {detailed ? (
         <Metrics $columns={narrow ? 1 : 2}>
           <Metric>
-            <SectionLabel>下载限速</SectionLabel>
+            <SectionLabel>{t("Download limit")}</SectionLabel>
             <MetricValue title={formatSpeed(effectiveDownload)}>
               {formatSpeed(effectiveDownload)}
             </MetricValue>
           </Metric>
           <Metric>
-            <SectionLabel>上传限速</SectionLabel>
+            <SectionLabel>{t("Upload limit")}</SectionLabel>
             <MetricValue title={formatSpeed(effectiveUpload)}>
               {formatSpeed(effectiveUpload)}
             </MetricValue>
@@ -131,16 +132,16 @@ export const SpeedLimitTile: React.FC<SpeedLimitTileProps> = ({
           $compact={compact}
           title={
             limited
-              ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)} · ${reason ?? turtle ?? 'on'}`
-              : '当前不限速'
+              ? t("Download {0} · Upload {1} · {2}", { "0": formatSpeed(effectiveDownload), "1": formatSpeed(effectiveUpload), "2": reason ?? turtle ?? 'on' })
+              : t("No speed limit currently")
           }
         >
           {limited
-            ? `下载 ${formatSpeed(effectiveDownload)} · 上传 ${formatSpeed(effectiveUpload)}`
-            : '不限速'}
+            ? t("Download {0} · Upload {1}", { "0": formatSpeed(effectiveDownload), "1": formatSpeed(effectiveUpload) })
+            : t("No limit")}
         </TileCaption>
         <LinkButton type="button" onClick={() => navigate('settings')}>
-          设置
+          {t("Settings")}
         </LinkButton>
       </Row>
     </DashboardTile>

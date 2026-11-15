@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
+import { IconCloseSmall } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import type { ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
@@ -13,6 +14,8 @@ type Props = {
 	session: TeamSessionState | null;
 	selectedTaskId: string | null;
 	onSelectTask: (taskId: string) => void;
+	/** 关闭中央专家面板（editor-center 布局；恢复编辑区可操作） */
+	onClose?: () => void;
 	layout: 'agent-sidebar' | 'editor-center';
 	isVisible?: boolean;
 	workspaceRoot?: string | null;
@@ -73,6 +76,7 @@ export const TeamRoleWorkflowPanel = memo(function TeamRoleWorkflowPanel({
 	session,
 	selectedTaskId,
 	onSelectTask,
+	onClose,
 	layout,
 	isVisible = true,
 	workspaceRoot = null,
@@ -226,6 +230,17 @@ export const TeamRoleWorkflowPanel = memo(function TeamRoleWorkflowPanel({
 			className={`ref-team-role-shell ${layout === 'agent-sidebar' ? 'ref-team-role-shell--agent-sidebar' : 'ref-team-role-shell--editor-center'}`}
 		>
 			<header className="ref-team-role-shell-head">
+				{layout === 'editor-center' && onClose ? (
+					<button
+						type="button"
+						className="ref-team-sidebar-close"
+						onClick={onClose}
+						aria-label={t('team.workflow.closePanel')}
+						title={t('team.workflow.closePanel')}
+					>
+						<IconCloseSmall />
+					</button>
+				) : null}
 				<div className="ref-team-role-shell-main">
 					<div className="ref-team-role-shell-expert">
 						<TeamRoleAvatar

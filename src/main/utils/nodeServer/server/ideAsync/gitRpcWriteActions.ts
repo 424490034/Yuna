@@ -1,151 +1,80 @@
-/**
- * gitRpcWriteActions — SCM 写操作 action 实现（stageFile/unstage/clean/pull/fetch/
- * undoCommit/分支管理/stash 系/cherry-pick/revert/行级暂存）。
- *
- * 由 gitRpc.ts 主 switch 在解析并探测 git 上下文后薄委托调用；git 命令均为数组式
- * spawn（不经 shell），ref/分支/路径入参经 gitCore 白名单校验，rootKey 多根路由由调用方完成。
- */
+﻿/**
+ * gitRpcWriteActions 鈥?SCM 鍐欐搷浣?action 瀹炵幇锛坰tageFile/unstage/clean/pull/fetch/
+ * undoCommit/鍒嗘敮绠＄悊/stash 绯?cherry-pick/revert/琛岀骇鏆傚瓨锛夈€? *
+ * 鐢?gitRpc.ts 涓?switch 鍦ㄨВ鏋愬苟鎺㈡祴 git 涓婁笅鏂囧悗钖勫鎵樿皟鐢紱git 鍛戒护鍧囦负鏁扮粍寮? * spawn锛堜笉缁?shell锛夛紝ref/鍒嗘敮/璺緞鍏ュ弬缁?gitCore 鐧藉悕鍗曟牎楠岋紝rootKey 澶氭牴璺敱鐢辫皟鐢ㄦ柟瀹屾垚銆? */
 
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import { assertSafeBranchSegment, wsRelToRepoRel } from './gitCore';
 import { applySelectedChanges, serializeLines, type LineChangeLike } from './stagingCore';
-import { runGit, readableError, type GitRunResult } from './gitRunCore';
+import { runGit, readableError } from './gitRunCore';
 import type { IdeGitRpcResp } from './gitRpc';
+import {
+	argAt,
+	asString,
+	assertSafeRel,
+	gitFailureResp,
+	runGitAction,
+	type GitActionArgs,
+	type GitActionContext,
+} from './gitActionKit';
 
-/** action 执行上下文（gitRpc 主 switch 解析并探测后传入） */
-export interface GitActionContext {
-	/** 工作区根（可能是仓库子目录） */
-	cwd: string;
-	/** 仓库顶层目录 */
-	topLevel: string;
-	/** 仓库根标识：缺省不写 Git 日志、不广播命令事件 */
-	rootKey?: string;
-}
+// info 鍏煎鏃㈡湁璋冪敤鏂癸細涓婁笅鏂囦笌澶辫触鍝嶅簲鐨勫叕寮€鍏ュ彛淇濇寔鍦ㄥ師妯″潡
+export { gitFailureResp };
+export type { GitActionContext };
 
-type Args = unknown[];
+type Args = GitActionArgs;
 
-/** 读取动作入参（args 元组按位解构） */
-function argAt(args: Args, index: number): unknown {
-	return Array.isArray(args) ? args[index] : undefined;
-}
-
-/** 将未知值收窄为字符串（非法回退空串） */
-function asString(value: unknown): string {
-	return typeof value === 'string' ? value : '';
-}
-
-/** 工作区相对路径安全校验：非空、无路径分隔穿越、不以 `-` 开头（防 git 选项注入） */
-function assertSafeRel(rel: string): string {
-	const n = rel.trim().replace(/\\/g, '/');
-	if (!n || n.startsWith('-') || n.includes('..')) {
-		throw new Error('Invalid path');
-	}
-	return n;
-}
-
-/** 从 stderr 识别合并冲突并解析冲突文件列表（"CONFLICT ...: <reason> in <path>"） */
-function conflictPaths(stderr: string): string[] {
-	const conflicts: string[] = [];
-	for (const line of stderr.split(/\r?\n/)) {
-		const m = /CONFLICT.*(?:in|for)\s+(.+?)\s*$/i.exec(line.trim());
-		if (m?.[1]) {
-			conflicts.push(m[1]);
-		}
-	}
-	return conflicts;
-}
-
-/**
- * 由 GitRunResult 构造统一失败响应：
- * error 承载语义错误码（冲突固定为 conflict），message 为可读文案，
- * detail 保留首段 stderr 供旧调用方兜底，command/stdout/stderr/exitCode 供「查看命令输出」还原现场。
- */
-export function gitFailureResp(result: GitRunResult, conflicts?: string[]): IdeGitRpcResp {
-	const list = conflicts ?? conflictPaths(result.stderr);
-	const isConflict = list.length > 0 || /CONFLICT/i.test(result.stderr);
-	return {
-		ok: false,
-		error: isConflict ? 'conflict' : (result.errorCode ?? 'git command failed'),
-		message: readableError(result.stderr),
-		detail: result.stderr.slice(0, 500),
-		command: result.command,
-		args: result.args,
-		stdout: result.stdout,
-		stderr: result.stderr,
-		exitCode: result.exitCode,
-		durationMs: result.durationMs,
-		...(isConflict ? { conflicts: list } : {}),
-	};
-}
-
-/** 统一执行 git 命令并包装失败（冲突语义单独识别） */
-async function run(
-	ctx: GitActionContext,
-	gitArgs: string[],
-	network = false,
-): Promise<IdeGitRpcResp> {
-	const r = await runGit(ctx.cwd, gitArgs, { network, rootKey: ctx.rootKey });
-	if (r.ok) {
-		return { ok: true };
-	}
-	return gitFailureResp(r);
-}
-
-/** 单文件暂存：`git add -- <rel>` */
+/** 鍗曟枃浠舵殏瀛橈細`git add -- <rel>` */
 export async function stageFile(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const rel = assertSafeRel(asString(argAt(args, 0)));
 	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
-	return run(ctx, ['add', '--', repoRel]);
+	return runGitAction(ctx, ['add', '--', repoRel]);
 }
 
-/** 取消暂存：单文件 `git reset HEAD -- <rel>`；全部 `git reset HEAD` */
+/** 鍙栨秷鏆傚瓨锛氬崟鏂囦欢 `git reset HEAD -- <rel>`锛涘叏閮?`git reset HEAD` */
 export async function unstage(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const rel = asString(argAt(args, 0)).trim();
 	if (!rel) {
-		return run(ctx, ['reset', 'HEAD']);
+		return runGitAction(ctx, ['reset', 'HEAD']);
 	}
 	const safe = assertSafeRel(rel);
-	return run(ctx, ['reset', 'HEAD', '--', wsRelToRepoRel(safe, ctx.cwd, ctx.topLevel)]);
+	return runGitAction(ctx, ['reset', 'HEAD', '--', wsRelToRepoRel(safe, ctx.cwd, ctx.topLevel)]);
 }
 
 /**
- * 丢弃工作区更改：tracked 文件 `git checkout -- <rel>` 恢复 index 版本；
- * untracked/未跟踪文件用 `git clean -fd -- <rel>` 删除。all=true 时对整个仓库组合执行。
- * dir 模式（args[2]==='dir'）作用于目录：checkout 恢复已跟踪 + clean 清理未跟踪
- * （目录下常混合两类变更，单 checkout 会残留未跟踪文件）。
- */
+ * 涓㈠純宸ヤ綔鍖烘洿鏀癸細tracked 鏂囦欢 `git checkout -- <rel>` 鎭㈠ index 鐗堟湰锛? * untracked/鏈窡韪枃浠剁敤 `git clean -fd -- <rel>` 鍒犻櫎銆俛ll=true 鏃跺鏁翠釜浠撳簱缁勫悎鎵ц銆? * dir 妯″紡锛坅rgs[2]==='dir'锛変綔鐢ㄤ簬鐩綍锛歝heckout 鎭㈠宸茶窡韪?+ clean 娓呯悊鏈窡韪? * 锛堢洰褰曚笅甯告贩鍚堜袱绫诲彉鏇达紝鍗?checkout 浼氭畫鐣欐湭璺熻釜鏂囦欢锛夈€? */
 export async function clean(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const all = argAt(args, 1) === true;
 	if (all) {
-		const co = await run(ctx, ['checkout', '--', '.']);
+		const co = await runGitAction(ctx, ['checkout', '--', '.']);
 		if (!co.ok) {
 			return co;
 		}
-		return run(ctx, ['clean', '-fd']);
+		return runGitAction(ctx, ['clean', '-fd']);
 	}
 	const rel = assertSafeRel(asString(argAt(args, 0)));
 	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
-	// info 目录模式：两步组合执行；checkout 未命中（纯未跟踪目录）属正常态，以 clean 结果为准
+	// info 鐩綍妯″紡锛氫袱姝ョ粍鍚堟墽琛岋紱checkout 鏈懡涓紙绾湭璺熻釜鐩綍锛夊睘姝ｅ父鎬侊紝浠?clean 缁撴灉涓哄噯
 	if (argAt(args, 2) === 'dir') {
-		const co = await run(ctx, ['checkout', '--', repoRel]);
+		const co = await runGitAction(ctx, ['checkout', '--', repoRel]);
 		const coMissed = !co.ok && /did not match any file/i.test(String(co.detail ?? ''));
-		const cl = await run(ctx, ['clean', '-fd', '--', repoRel]);
+		const cl = await runGitAction(ctx, ['clean', '-fd', '--', repoRel]);
 		if (!cl.ok) {
 			return cl;
 		}
 		return co.ok || coMissed ? { ok: true } : co;
 	}
-	const co = await run(ctx, ['checkout', '--', repoRel]);
-	// info checkout 对 untracked 文件报 pathspec 未命中：属正常态，改走 clean 删除
+	const co = await runGitAction(ctx, ['checkout', '--', repoRel]);
+	// info checkout 瀵?untracked 鏂囦欢鎶?pathspec 鏈懡涓細灞炴甯告€侊紝鏀硅蛋 clean 鍒犻櫎
 	if (!co.ok && /did not match any file/i.test(String(co.detail ?? ''))) {
-		return run(ctx, ['clean', '-fd', '--', repoRel]);
+		return runGitAction(ctx, ['clean', '-fd', '--', repoRel]);
 	}
 	return co;
 }
 
-/** 拉取（要求已建立上游分支；无上游显式报错由渲染层引导） */
+/** 鎷夊彇锛堣姹傚凡寤虹珛涓婃父鍒嗘敮锛涙棤涓婃父鏄惧紡鎶ラ敊鐢辨覆鏌撳眰寮曞锛?*/
 export async function pull(ctx: GitActionContext): Promise<IdeGitRpcResp> {
 	const up = await runGit(ctx.cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], {
 		rootKey: ctx.rootKey,
@@ -153,10 +82,10 @@ export async function pull(ctx: GitActionContext): Promise<IdeGitRpcResp> {
 	if (!up.ok) {
 		return { ok: false, error: 'no-upstream', message: readableError(up.stderr) };
 	}
-	return run(ctx, ['pull', '--no-rebase'], true);
+	return runGitAction(ctx, ['pull', '--no-rebase'], true);
 }
 
-/** 抓取全部远端并清理失效引用 */
+/** 鎶撳彇鍏ㄩ儴杩滅骞舵竻鐞嗗け鏁堝紩鐢?*/
 export async function fetch(ctx: GitActionContext, silent = false): Promise<IdeGitRpcResp> {
 	const r = await runGit(ctx.cwd, ['fetch', '--all', '--prune'], {
 		network: true,
@@ -166,37 +95,37 @@ export async function fetch(ctx: GitActionContext, silent = false): Promise<IdeG
 	return r.ok ? { ok: true } : gitFailureResp(r);
 }
 
-/** 撤销上次提交（soft reset：变更回到暂存区；空仓库/无提交时显式报错） */
+/** 鎾ら攢涓婃鎻愪氦锛坰oft reset锛氬彉鏇村洖鍒版殏瀛樺尯锛涚┖浠撳簱/鏃犳彁浜ゆ椂鏄惧紡鎶ラ敊锛?*/
 export async function undoCommit(ctx: GitActionContext): Promise<IdeGitRpcResp> {
 	const head = await runGit(ctx.cwd, ['rev-parse', '--verify', 'HEAD'], { rootKey: ctx.rootKey });
 	if (!head.ok) {
 		return { ok: false, error: 'no-commit', message: readableError(head.stderr) };
 	}
-	// info reset 前捕获被撤销提交的完整信息（成功后随响应回传，供提交输入框回填）
+	// info reset 鍓嶆崟鑾疯鎾ら攢鎻愪氦鐨勫畬鏁翠俊鎭紙鎴愬姛鍚庨殢鍝嶅簲鍥炰紶锛屼緵鎻愪氦杈撳叆妗嗗洖濉級
 	const msg = await runGit(ctx.cwd, ['log', '-1', '--format=%B'], { rootKey: ctx.rootKey });
-	const reset = await run(ctx, ['reset', '--soft', 'HEAD~1']);
+	const reset = await runGitAction(ctx, ['reset', '--soft', 'HEAD~1']);
 	if (!reset.ok) {
 		return reset;
 	}
-	// info 读取失败不阻断撤销（commitMessage 空串时前端跳过回填）
+	// info 璇诲彇澶辫触涓嶉樆鏂挙閿€锛坈ommitMessage 绌轰覆鏃跺墠绔烦杩囧洖濉級
 	return { ...reset, commitMessage: msg.ok ? msg.stdout.replace(/\s+$/, '') : '' };
 }
 
-/** 删除本地分支（force=true 用 -D，前端对未合并分支做二次确认后传入） */
+/** 鍒犻櫎鏈湴鍒嗘敮锛坒orce=true 鐢?-D锛屽墠绔鏈悎骞跺垎鏀仛浜屾纭鍚庝紶鍏ワ級 */
 export async function deleteBranch(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const name = assertSafeBranchSegment(asString(argAt(args, 0)));
 	const force = argAt(args, 1) === true;
-	return run(ctx, ['branch', force ? '-D' : '-d', name]);
+	return runGitAction(ctx, ['branch', force ? '-D' : '-d', name]);
 }
 
-/** 重命名本地分支 */
+/** 閲嶅懡鍚嶆湰鍦板垎鏀?*/
 export async function renameBranch(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const oldName = assertSafeBranchSegment(asString(argAt(args, 0)));
 	const newName = assertSafeBranchSegment(asString(argAt(args, 1)));
-	return run(ctx, ['branch', '-m', oldName, newName]);
+	return runGitAction(ctx, ['branch', '-m', oldName, newName]);
 }
 
-/** stash 列表（`git stash list --format`；index 为 drop/pop 所需的 stash@{n} 序号） */
+/** stash 鍒楄〃锛坄git stash list --format`锛沬ndex 涓?drop/pop 鎵€闇€鐨?stash@{n} 搴忓彿锛?*/
 export async function stashList(ctx: GitActionContext): Promise<IdeGitRpcResp> {
 	const r = await runGit(ctx.cwd, ['stash', 'list', '--format=%gd%x1f%ci%x1f%s'], { rootKey: ctx.rootKey });
 	if (!r.ok) {
@@ -217,41 +146,39 @@ export async function stashList(ctx: GitActionContext): Promise<IdeGitRpcResp> {
 	return { ok: true, items };
 }
 
-/** 暂存当前更改入 stash（可选 message） */
+/** 鏆傚瓨褰撳墠鏇存敼鍏?stash锛堝彲閫?message锛?*/
 export async function stash(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const message = asString(argAt(args, 0)).trim();
-	return run(ctx, message ? ['stash', 'push', '-m', message] : ['stash']);
+	return runGitAction(ctx, message ? ['stash', 'push', '-m', message] : ['stash']);
 }
 
-/** 弹出指定 stash（默认最新） */
+/** 寮瑰嚭鎸囧畾 stash锛堥粯璁ゆ渶鏂帮級 */
 export async function stashPop(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const index = typeof argAt(args, 0) === 'number' ? (argAt(args, 0) as number) : 0;
-	return run(ctx, ['stash', 'pop', `stash@{${index}}`]);
+	return runGitAction(ctx, ['stash', 'pop', `stash@{${index}}`]);
 }
 
-/** 丢弃指定 stash（默认最新） */
+/** 涓㈠純鎸囧畾 stash锛堥粯璁ゆ渶鏂帮級 */
 export async function stashDrop(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const index = typeof argAt(args, 0) === 'number' ? (argAt(args, 0) as number) : 0;
-	return run(ctx, ['stash', 'drop', `stash@{${index}}`]);
+	return runGitAction(ctx, ['stash', 'drop', `stash@{${index}}`]);
 }
 
-/** cherry-pick 指定提交（冲突返回 conflict 错误码与文件列表） */
+/** cherry-pick 鎸囧畾鎻愪氦锛堝啿绐佽繑鍥?conflict 閿欒鐮佷笌鏂囦欢鍒楄〃锛?*/
 export async function cherryPick(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const hash = assertSafeBranchSegment(asString(argAt(args, 0)));
-	return run(ctx, ['cherry-pick', hash]);
+	return runGitAction(ctx, ['cherry-pick', hash]);
 }
 
-/** revert 指定提交（自动生成 revert 提交；冲突返回 conflict 错误码） */
+/** revert 鎸囧畾鎻愪氦锛堣嚜鍔ㄧ敓鎴?revert 鎻愪氦锛涘啿绐佽繑鍥?conflict 閿欒鐮侊級 */
 export async function revertCommit(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const hash = assertSafeBranchSegment(asString(argAt(args, 0)));
-	return run(ctx, ['revert', '--no-edit', hash]);
+	return runGitAction(ctx, ['revert', '--no-edit', hash]);
 }
 
 /**
- * 行级暂存/撤销：前端（Monaco diff editor）传 original（HEAD/index 版本）与 modified
- * （工作区版本）内容、逐块行变更与选区；本函数把选区内改动应用到 original 得到新
- * index 内容，经 `git hash-object -w` 写入对象库后 `git update-index --cacheinfo` 更新暂存区。
- */
+ * 琛岀骇鏆傚瓨/鎾ら攢锛氬墠绔紙Monaco diff editor锛変紶 original锛圚EAD/index 鐗堟湰锛変笌 modified
+ * 锛堝伐浣滃尯鐗堟湰锛夊唴瀹广€侀€愬潡琛屽彉鏇翠笌閫夊尯锛涙湰鍑芥暟鎶婇€夊尯鍐呮敼鍔ㄥ簲鐢ㄥ埌 original 寰楀埌鏂? * index 鍐呭锛岀粡 `git hash-object -w` 鍐欏叆瀵硅薄搴撳悗 `git update-index --cacheinfo` 鏇存柊鏆傚瓨鍖恒€? */
 export async function stageRange(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const payloadRaw = argAt(args, 0);
 	const payload = (payloadRaw && typeof payloadRaw === 'object' ? payloadRaw : {}) as {
@@ -288,7 +215,7 @@ export async function stageRange(ctx: GitActionContext, args: Args): Promise<Ide
 		selection,
 	);
 	const blob = serializeLines(newLines, originalContent.endsWith('\n') || originalContent === '');
-	// info 写临时文件经 hash-object 入对象库（execFile 无 stdin；临时文件用后即删）
+	// info 鍐欎复鏃舵枃浠剁粡 hash-object 鍏ュ璞″簱锛坋xecFile 鏃?stdin锛涗复鏃舵枃浠剁敤鍚庡嵆鍒狅級
 	const tmpFile = path.join(os.tmpdir(), `yuna-stage-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	try {
 		await fs.writeFile(tmpFile, blob, 'utf-8');

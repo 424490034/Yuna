@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import { DownloaderSwitch } from '../../../components/ui/Form';
@@ -39,8 +40,8 @@ export const PluginList: React.FC<PluginListProps> = ({
 }: PluginListProps) => (
   <ListPanel>
     <ListHeader>
-      <span>内置插件</span>
-      <span>{plugins.length} 个</span>
+      <span>{t("Installed plugins")}</span>
+      <span>{plugins.length} {t("items")}</span>
     </ListHeader>
     <ListScroll>
       {plugins.map((plugin) => (
@@ -54,13 +55,15 @@ export const PluginList: React.FC<PluginListProps> = ({
           >
             <RowTitle>{plugin.manifest.name}</RowTitle>
             <RowMeta>
-              v{plugin.manifest.version} · {plugin.manifest.hooks.length} 个钩子
+              {plugin.manifest.builtin ? t("Built-in") : t("External")} · v
+              {plugin.manifest.version} · {plugin.manifest.hooks.length}{' '}
+              {t("hooks")}
             </RowMeta>
           </SelectArea>
           <DownloaderSwitch
             checked={plugin.enabled}
             disabled={busyId === plugin.manifest.id}
-            ariaLabel={`启用 ${plugin.manifest.name}`}
+            ariaLabel={t("Enable {0}", { "0": plugin.manifest.name })}
             onChange={(checked) => onToggle(plugin, checked)}
           />
         </ListRow>

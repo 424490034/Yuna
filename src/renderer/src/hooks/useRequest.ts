@@ -59,6 +59,9 @@ export const useRequest = <
   );
   /* 保存初始请求体，用于 requestBody 计算 */
   const initialRequestBody = useRef(restConfig?.data);
+  /* 保存 Hook 级请求头，手动 refetch 时不能丢失 */
+  const headersRef = useRef(headers);
+  headersRef.current = headers;
 
   /* 从上次响应中提取请求体，供 result.requestBody 使用 */
   const requestBody = useMemo(() => {
@@ -95,7 +98,11 @@ export const useRequest = <
         {
           data: trimSpaces ? trimConfigData(body) : body,
           ...(trimSpaces ? trimConfigData(rest) : rest),
-          headers: { ...(withAuth && getAuthHeader()), ...(newHeader ?? {}) },
+          headers: {
+            ...(withAuth && getAuthHeader()),
+            ...(headersRef.current ?? {}),
+            ...(newHeader ?? {}),
+          },
         },
         newOptions,
       );

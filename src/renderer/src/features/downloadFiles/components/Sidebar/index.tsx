@@ -1,9 +1,10 @@
+import { localized, t } from '../../i18n';
 import React, { useCallback, useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import { useDispatch } from 'react-redux';
 import {
-  ArchiveRestore,
   Bell,
+  Cable,
   Download,
   FilePlus2,
   LayoutDashboard,
@@ -36,15 +37,15 @@ interface NavItem {
 }
 
 /** 主导航项 */
-const NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: '仪表板', icon: <LayoutDashboard /> },
-  { key: 'downloads', label: '下载', icon: <Download /> },
-  { key: 'createTorrent', label: '创建种子', icon: <FilePlus2 /> },
-  { key: 'legacyImport', label: '旧版迁移', icon: <ArchiveRestore /> },
-  { key: 'plugins', label: '插件', icon: <Puzzle /> },
+const NAV_ITEMS: NavItem[] = localized([
+  { key: 'dashboard', label: "Dashboard", icon: <LayoutDashboard /> },
+  { key: 'downloads', label: "Download", icon: <Download /> },
+  { key: 'createTorrent', label: "Create torrent", icon: <FilePlus2 /> },
+  { key: 'plugins', label: "Plugins", icon: <Puzzle /> },
   { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
-  { key: 'settings', label: '设置', icon: <Settings /> },
-];
+  { key: 'integration', label: "Extension integration", icon: <Cable /> },
+  { key: 'settings', label: "Settings", icon: <Settings /> },
+]);
 
 /** 侧栏根元素 */
 const Root = styled.aside<{ $collapsed: boolean }>`
@@ -340,11 +341,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
       <BrandRow
         onMouseDown={size !== 'full' ? toolDrag : undefined}
       >
-        <Logo src="img/icon/downloadFlat.png" alt="下载中心" />
-        <BrandText $hidden={collapsed}>下载中心</BrandText>
+        <Logo src="img/icon/downloadFlat.png" alt={t("Download Center")} />
+        <BrandText $hidden={collapsed}>{t("Download Center")}</BrandText>
         <CollapseButton
           type="button"
-          aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+          aria-label={collapsed ? t("Expand sidebar") : t("Collapse sidebar")}
           onClick={(event) => {
             event.stopPropagation();
             toggleCollapsed();
@@ -362,7 +363,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
           onClick={handleAddTask}
         >
           <Download />
-          <NavLabel $hidden={collapsed}>新建任务</NavLabel>
+          <NavLabel $hidden={collapsed}>{t("New task")}</NavLabel>
         </NavButton>
         {NAV_ITEMS.map((item) =>
           collapsed ? (
@@ -400,7 +401,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
           onClick={() => handleNavigate('notifications')}
         >
           <Bell />
-          <NavLabel $hidden={collapsed}>通知</NavLabel>
+          <NavLabel $hidden={collapsed}>{t("Notifications")}</NavLabel>
           {unread > 0 &&
           badgeStyle !== 'hidden' &&
           (collapsed || badgeStyle === 'dot') ? (
@@ -413,21 +414,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ app, size }: SidebarProps) => 
         <WindowControls>
           <WindowButton
             type="button"
-            aria-label="最小化"
+            aria-label={t("Minimize")}
             onClick={() => handleWindowAction('mnmz')}
           >
             <Minus />
           </WindowButton>
           <WindowButton
             type="button"
-            aria-label={size === 'full' ? '还原' : '最大化'}
+            aria-label={size === 'full' ? t("Restore") : t("Maximize")}
             onClick={() => handleWindowAction('mxmz')}
           >
             <Square />
           </WindowButton>
           <WindowButton
             type="button"
-            aria-label="关闭"
+            aria-label={t("Close")}
             $danger
             onClick={() => handleWindowAction('close')}
           >

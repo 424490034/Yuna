@@ -27,6 +27,9 @@ import type {
   Aria2PersistedTaskState,
   Aria2SpeedSample,
   Aria2TaskDay,
+  Aria2TaskOccurrence,
+  Aria2TaskOccurrenceAction,
+  Aria2TaskOccurrenceNotification,
   Aria2TaskSpeedSample,
   Aria2TaskStatus,
   Aria2TransferDay,
@@ -44,6 +47,32 @@ const NOTIFICATION_LIMIT = 500;
 const ACTIVITY_MIGRATION_KEY = 'activity-legacy-import';
 /** 传输旧数据迁移标记 */
 const TRANSFER_MIGRATION_KEY = 'transfer-legacy-import';
+/** 任务事件重复写入标记 */
+class DuplicateTaskEventError extends Error {}
+
+/** 任务终态事件提交输入 */
+export interface CommitTaskOccurrenceInput {
+  /** 任务标识 */
+  gid: string;
+  /** 事件动作 */
+  action: Aria2TaskOccurrenceAction;
+  /** 事件状态 */
+  status: Aria2TaskStatus;
+  /** 任务名称 */
+  name: string;
+  /** 附加详情 */
+  detail: string;
+  /** 事件发生时间 */
+  occurredAt: number;
+  /** 事件精度 */
+  accuracy: 'exact' | 'recovered';
+  /** 活动类型，错误事件为空 */
+  activityKind: 'submitted' | 'download_completed' | null;
+  /** 站内通知 */
+  notification: Aria2TaskOccurrenceNotification | null;
+  /** 每日统计字段 */
+  dailyField: 'added' | 'completed' | 'failed' | null;
+}
 
 /** SQLite 数值转 BigInt */
 const toBigIntValue = (value: unknown): bigint => {
@@ -78,6 +107,88 @@ const withSafeIntegers = <T extends object>(statement: T): T => {
   return typeof candidate.safeIntegers === 'function'
     ? candidate.safeIntegers()
     : statement;
+};
+
+/** 任务终态事件数据库行 */
+interface TaskOccurrenceRow {
+  /** 事件幂等键 */
+  occurrenceId: string;
+  /** 任务标识 */
+  gid: string;
+  /** 事件动作 */
+  action: Aria2TaskOccurrenceAction;
+  /** 事件状态 */
+  status: Aria2TaskStatus;
+  /** 任务名称 */
+  name: string;
+  /** 附加详情 */
+  detail: string;
+  /** 事件发生时间 */
+  occurredAt: number;
+  /** 事件精度 */
+  accuracy: string;
+  /** 活动类型 */
+  activityKind: string | null;
+  /** 活动数据代次 */
+  generation: string;
+  /** 活动修订号 */
+  revision: number;
+  /** 通知幂等键 */
+  notificationSourceKey: string | null;
+  /** 通知分类 */
+  notificationCategory: Aria2TaskOccurrenceNotification['category'] | null;
+  /** 通知级别 */
+  notificationSeverity: Aria2TaskOccurrenceNotification['severity'] | null;
+  /** 通知标题 */
+  notificationTitle: string | null;
+  /** 通知正文 */
+  notificationBody: string | null;
+  /** 每日统计字段 */
+  dailyField: 'added' | 'completed' | 'failed' | null;
+  /** 投递完成时间 */
+  dispatchedAt: number | null;
+}
+
+/**
+ * 映射任务终态事件行
+ * @param row 数据库行
+ * @returns 任务终态事件
+ */
+const mapTaskOccurrenceRow = (row: TaskOccurrenceRow): Aria2TaskOccurrence => {
+  const notification =
+    row.notificationSourceKey &&
+    row.notificationCategory &&
+    row.notificationSeverity &&
+    row.notificationTitle !== null
+      ? {
+          sourceKey: row.notificationSourceKey,
+          category: row.notificationCategory,
+          severity: row.notificationSeverity,
+          title: row.notificationTitle,
+          body: row.notificationBody ?? '',
+        }
+      : null;
+  return {
+    occurrenceId: row.occurrenceId,
+    gid: row.gid,
+    action: row.action,
+    status: row.status,
+    name: row.name,
+    detail: row.detail,
+    occurredAt: toSafeNumber(row.occurredAt),
+    accuracy: row.accuracy === 'recovered' ? 'recovered' : 'exact',
+    activityKind:
+      row.activityKind === 'submitted' ||
+      row.activityKind === 'download_completed'
+        ? row.activityKind
+        : null,
+    generation: row.generation,
+    revision: toSafeNumber(row.revision),
+    notification,
+    dailyField: row.dailyField,
+    dispatchedAt:
+      row.dispatchedAt === null ? null : toSafeNumber(row.dispatchedAt),
+  };
 };
 
 /**
@@ -262,6 +373,29 @@ export default class Aria2HistoryStore {
         status TEXT NOT NULL,
         updatedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS aria2_task_occurrence (
+        occurrenceId TEXT PRIMARY KEY,
+        gid TEXT NOT NULL,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        occurredAt INTEGER NOT NULL,
+        accuracy TEXT NOT NULL,
+        activityKind TEXT,
+        generation TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL DEFAULT 0,
+        notificationSourceKey TEXT,
+        notificationCategory TEXT,
+        notificationSeverity TEXT,
+        notificationTitle TEXT,
+        notificationBody TEXT,
+        dailyField TEXT,
+        dispatchedAt INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_occurrence_undispatched
+        ON aria2_task_occurrence (dispatchedAt, occurredAt);
     `);
 
     this.ensureNotificationSourceKey();
@@ -892,6 +1026,176 @@ export default class Aria2HistoryStore {
     });
 
     return write();
+  }
+
+  /**
+   * 提交任务终态事件
+   * 活动统计、旧活动表、每日统计与事件 outbox 同一事务落库
+   * @param input 事件输入
+   * @returns 新事件，重复事件返回 null
+   */
+  commitTaskOccurrence(
+    input: CommitTaskOccurrenceInput,
+  ): Aria2TaskOccurrence | null {
+    const db = this.db;
+    if (!db || !input.gid) {
+      return null;
+    }
+
+    const occurrenceId =
+      input.notification?.sourceKey ?? `${input.action}:${input.gid}`;
+    const write = db.transaction((): Aria2TaskOccurrence | null => {
+      // 活动事件先占位，重复事件直接跳过后续写入
+      if (input.activityKind) {
+        const inserted = db
+          .prepare(
+            `INSERT OR IGNORE INTO aria2_task_activity_event
+              (gid, kind, occurredAt, accuracy, createTime)
+             VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(
+            input.gid,
+            input.activityKind,
+            input.occurredAt,
+            input.accuracy,
+            Date.now(),
+          );
+        if (!inserted.changes) {
+          return null;
+        }
+        db.prepare(
+          'UPDATE aria2_activity_meta SET revision = revision + 1 WHERE id = 1',
+        ).run();
+      }
+
+      const meta = this.readActivityMeta();
+      if (!meta) {
+        throw new Error('活动统计元数据不可用');
+      }
+
+      // 事件 outbox 是投递幂等边界，重复事件不能再次写历史或统计
+      const occurrence = db
+        .prepare(
+          `INSERT OR IGNORE INTO aria2_task_occurrence
+            (occurrenceId, gid, action, status, name, detail, occurredAt,
+             accuracy, activityKind, generation, revision,
+             notificationSourceKey, notificationCategory, notificationSeverity,
+             notificationTitle, notificationBody, dailyField, dispatchedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        )
+        .run(
+          occurrenceId,
+          input.gid,
+          input.action,
+          input.status,
+          input.name,
+          input.detail,
+          input.occurredAt,
+          input.accuracy,
+          input.activityKind,
+          meta.generation,
+          meta.revision,
+          input.notification?.sourceKey ?? null,
+          input.notification?.category ?? null,
+          input.notification?.severity ?? null,
+          input.notification?.title ?? null,
+          input.notification?.body ?? null,
+          input.dailyField,
+        );
+      if (!occurrence.changes) {
+        if (input.activityKind) {
+          throw new DuplicateTaskEventError();
+        }
+        return null;
+      }
+
+      this.insertActivity({
+        gid: input.gid,
+        action: input.action,
+        status: input.status,
+        name: input.name,
+        detail: input.detail,
+        createTime: input.occurredAt,
+      });
+      if (input.dailyField) {
+        this.addTaskDay(input.dailyField, input.occurredAt);
+      }
+
+      return {
+        occurrenceId,
+        gid: input.gid,
+        action: input.action,
+        status: input.status,
+        name: input.name,
+        detail: input.detail,
+        occurredAt: input.occurredAt,
+        accuracy: input.accuracy,
+        activityKind: input.activityKind,
+        generation: meta.generation,
+        revision: meta.revision,
+        notification: input.notification,
+        dailyField: input.dailyField,
+        dispatchedAt: null,
+      };
+    });
+
+    try {
+      return write();
+    } catch (error) {
+      if (error instanceof DuplicateTaskEventError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * 查询未投递的任务终态事件
+   * @param limit 最大条数
+   * @returns 按发生时间升序的事件
+   */
+  listUndispatchedTaskOccurrences(limit = 100): Aria2TaskOccurrence[] {
+    if (!this.db) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT occurrenceId, gid, action, status, name, detail, occurredAt,
+                accuracy, activityKind, generation, revision,
+                notificationSourceKey, notificationCategory,
+                notificationSeverity, notificationTitle, notificationBody,
+                dailyField, dispatchedAt
+         FROM aria2_task_occurrence
+         WHERE dispatchedAt IS NULL
+         ORDER BY occurredAt ASC
+         LIMIT ?`,
+      )
+      .all(Math.max(1, Math.floor(limit))) as TaskOccurrenceRow[];
+    return rows.map(mapTaskOccurrenceRow);
+  }
+
+  /**
+   * 标记任务终态事件已投递
+   * @param occurrenceId 事件幂等键
+   * @param at 投递时间
+   * @returns 是否有变化
+   */
+  markTaskOccurrenceDispatched(
+    occurrenceId: string,
+    at = Date.now(),
+  ): boolean {
+    if (!this.db || !occurrenceId) {
+      return false;
+    }
+    return Boolean(
+      this.db
+        .prepare(
+          `UPDATE aria2_task_occurrence
+           SET dispatchedAt = ?
+           WHERE occurrenceId = ? AND dispatchedAt IS NULL`,
+        )
+        .run(at, occurrenceId).changes,
+    );
   }
 
   /**
@@ -1586,6 +1890,12 @@ export default class Aria2HistoryStore {
         'DELETE FROM aria2_task_uri WHERE updatedAt < ?',
       )
       .run(now - 365 * 24 * 60 * 60 * 1000);
+    this.db
+      .prepare(
+        `DELETE FROM aria2_task_occurrence
+         WHERE dispatchedAt IS NOT NULL AND dispatchedAt < ?`,
+      )
+      .run(activityExpireTime);
     this.pruneTransferBuckets(transferExpireTime);
     this.db
       .prepare(

@@ -862,18 +862,20 @@
 	background: var(--surface-tint-soft);
 }
 
-/* info 拖放导入：让 explorer 主树容器撑满滚动区，使空白区成为「导入到树根」的可投放区 */
+/* info 资源管理器滚动区：容器只负责分配高度，树本体在内部滚动（虚拟滚动与粘性表头依赖树自身为滚动宿主） */
 .ref-editor-sidebar-scroll--explorer {
 	display: flex;
 	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
 }
 
 .ref-editor-sidebar-scroll--explorer > .ref-editor-section-body:not(.is-collapsed) {
 	display: flex;
 	flex-direction: column;
-	/* info flex-basis 取内容高度且不收缩：内容超高时由滚动区滚动，内容偏少时填充剩余空间 */
-	flex: 1 0 auto;
-	min-height: 120px;
+	/* info 占满剩余高度且允许收缩：内容超出时交给内层树滚动 */
+	flex: 1 1 auto;
+	min-height: 0;
 }
 
 .ref-editor-sidebar-scroll--explorer > .ref-editor-section-body > .ref-explorer-tree-wrap {

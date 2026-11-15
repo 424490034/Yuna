@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, {
   useCallback,
   useEffect,
@@ -249,13 +250,13 @@ const NotificationIcon: React.FC<NotificationIconProps> = ({
 const relativeTime = (time: number, now: number) => {
   const diff = now - time;
   if (diff < 60 * 1000) {
-    return '刚刚';
+    return t("Just now");
   }
   if (diff < 60 * 60 * 1000) {
-    return `${Math.floor(diff / 60000)} 分钟前`;
+    return t("{0} minutes ago", { "0": Math.floor(diff / 60000) });
   }
   if (diff < 24 * 60 * 60 * 1000) {
-    return `${Math.floor(diff / 3600000)} 小时前`;
+    return t("{0} hours ago", { "0": Math.floor(diff / 3600000) });
   }
   return new Date(time).toLocaleDateString();
 };
@@ -374,7 +375,7 @@ export const NotificationsPage: React.FC = () => {
       await markAllRead({ data: { all: true } });
       await reload();
     } catch (err) {
-      message.error((err as Error).message || '全部已读失败');
+      message.error((err as Error).message || t("Failed to mark all as read"));
     } finally {
       setBusy(false);
     }
@@ -386,9 +387,9 @@ export const NotificationsPage: React.FC = () => {
     try {
       await clearNotifications({ data: null });
       await reload();
-      message.success('通知已清空');
+      message.success(t("Notifications cleared"));
     } catch (err) {
-      message.error((err as Error).message || '清空通知失败');
+      message.error((err as Error).message || t("Failed to clear notifications"));
     } finally {
       setBusy(false);
     }
@@ -402,7 +403,7 @@ export const NotificationsPage: React.FC = () => {
         await removeNotification({ data: { id: item.id } });
         await reload();
       } catch (err) {
-        message.error((err as Error).message || '删除通知失败');
+        message.error((err as Error).message || t("Failed to delete notification"));
       } finally {
         setBusy(false);
       }
@@ -422,7 +423,7 @@ export const NotificationsPage: React.FC = () => {
       setOnlyUnread(next);
       await reload(next);
     } catch (err) {
-      message.error((err as Error).message || '筛选通知失败');
+      message.error((err as Error).message || t("Failed to filter notifications"));
     } finally {
       setBusy(false);
     }
@@ -449,13 +450,13 @@ export const NotificationsPage: React.FC = () => {
             next.add(item.gid ?? '');
             return next;
           });
-          message.warning('任务已移除，无法定位');
+          message.warning(t("The task was removed and cannot be located"));
           return;
         }
         setFocusTaskId(item.gid);
         navigate('downloads');
       } catch (err) {
-        message.error((err as Error).message || '打开通知失败');
+        message.error((err as Error).message || t("Failed to open notification"));
       } finally {
         setBusy(false);
       }
@@ -473,24 +474,24 @@ export const NotificationsPage: React.FC = () => {
 
   return (
     <PanelShell
-      title="通知中心"
+      title={t("Notification center")}
       actions={
         <Toolbar>
           <ToolbarGroup>
             <ToolbarButton
-              label={onlyUnread ? '显示全部' : '仅看未读'}
+              label={onlyUnread ? t("Show all") : t("Unread only")}
               icon={<ListFilter />}
               disabled={busy}
               onClick={handleToggleUnread}
             />
             <ToolbarButton
-              label="全部已读"
+              label={t("Mark all read")}
               icon={<CheckCheck />}
               disabled={unread === 0 || busy}
               onClick={handleMarkAll}
             />
             <ToolbarButton
-              label="清空通知"
+              label={t("Clear notifications")}
               icon={<Trash2 />}
               disabled={items.length === 0 || busy}
               onClick={handleClear}
@@ -500,8 +501,8 @@ export const NotificationsPage: React.FC = () => {
       }
       footer={
         <Footer>
-          <span>{unread} 条未读</span>
-          <span>共 {items.length} 条通知</span>
+          <span>{unread} {t("unread")}</span>
+          <span>{t("Total")} {items.length} {t("notifications")}</span>
         </Footer>
       }
     >
@@ -509,8 +510,8 @@ export const NotificationsPage: React.FC = () => {
         <Spinner $size={16} />
       ) : items.length === 0 ? (
         <DownloaderEmpty
-          title="暂无通知"
-          description="任务完成、失败与引擎事件会显示在这里"
+          title={t("No notifications")}
+          description={t("Completed, failed and engine events appear here")}
         />
       ) : (
         <List>
@@ -534,12 +535,12 @@ export const NotificationsPage: React.FC = () => {
                   {relativeTime(item.createTime, now)}
                 </Time>
                 {isTaskMissing(item) ? (
-                  <Missing>任务已移除</Missing>
+                  <Missing>{t("Task removed")}</Missing>
                 ) : null}
               </Meta>
               <RemoveButton
                 type="button"
-                aria-label="删除通知"
+                aria-label={t("Delete notification")}
                 disabled={busy}
                 onClick={() => handleRemove(item)}
               >

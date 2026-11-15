@@ -1,8 +1,8 @@
 ﻿/**
  * SCM 聚合多文件差异视图：工作区浮层（覆盖工作区，与合并编辑器同层），左侧文件列表 + 右侧选中文件的 unified diff。
  *
- * 本视图只读，不做任何写操作；diff 内容经 git:diffPreviews 一次拉取全部目标路径后
- * 按文件切分呈现，右侧复用 sidebar diff 的 Shiki 逐行着色 helper。
+ * diff 内容经 git:diffPreviews 一次拉取全部目标路径后按文件切分呈现；选中单文件时提供
+ * 行级操作（按块暂存/暂存所选行/整文件取消暂存/还原），复用 sidebar diff 的 Shiki 逐行着色 helper。
  */
 import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useI18n } from '../../i18n';
@@ -10,6 +10,8 @@ import { FileTypeIcon } from '../common/fileTypeIcons';
 import { commitStatusBadgeClass } from '../sidebar/scmShared';
 import type { GitPathStatusMap } from '../../explorer/types';
 import { MultiDiffFileDiff } from './ScmMultiDiffFileDiff';
+import { useScmLineStage } from './scmMultiDiff/useScmLineStage';
+import { ScmLineStageDiff } from './scmMultiDiff/ScmLineStageDiff';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -43,6 +45,8 @@ export const ScmMultiDiffView = memo(function ScmMultiDiffView({ shell, rootKey,
 	const [previews, setPreviews] = useState<Record<string, DiffPreview>>({});
 	// 当前选中文件（右侧 diff 数据源）
 	const [selectedRel, setSelectedRel] = useState<string>(rels[0] ?? '');
+	/** 写操作代次：每次行级写成功后自增，驱动聚合 diff 重拉 */
+	const [mutateEpoch, setMutateEpoch] = useState(0);
 
 	// info 目标路径集合变化时复位选中项；仍在集合内则保留
 	useEffect(() => {
@@ -88,7 +92,22 @@ export const ScmMultiDiffView = memo(function ScmMultiDiffView({ shell, rootKey,
 		return () => {
 			disposed = true;
 		};
-	}, [shell, rootKey, rels, t]);
+	}, [shell, rootKey, rels, t, mutateEpoch]);
+
+	// info 写操作成功回调：广播仓库变更事件 + 触发本视图 diff 重拉
+	const onMutated = useCallback(() => {
+		window.dispatchEvent(new CustomEvent('yuna:scm-repository-changed', { detail: { rootKey } }));
+		setMutateEpoch((n) => n + 1);
+	}, [rootKey]);
+
+	// info 行级暂存 API（选中单文件时激活；diff 为空时不拉原稿）
+	const lineStage = useScmLineStage({
+		shell,
+		rootKey,
+		rel: selectedRel,
+		diff: previews[selectedRel]?.diff ?? '',
+		onMutated,
+	});
 
 	// info 挂载后聚焦浮层，使 ↑/↓ 文件导览与 Esc 关闭立即可用
 	useEffect(() => {
@@ -168,7 +187,36 @@ export const ScmMultiDiffView = memo(function ScmMultiDiffView({ shell, rootKey,
 						<div className="ref-scm-multidiff-diff-pane">
 							{loading && !current ? <div className="ref-scm-multidiff-hint">{t('common.loading')}</div> : null}
 							{current?.isBinary ? <div className="ref-scm-multidiff-hint">{t('app.gitBinary')}</div> : null}
-							{current && !current.isBinary && current.diff ? <MultiDiffFileDiff diff={current.diff} relPath={selectedRel} /> : null}
+							{current && !current.isBinary && current.diff && lineStage.hunks.length > 0 ? (
+								<>
+									<div className="ref-scm-multidiff-filebar">
+										<button
+											type="button"
+											className="ref-scm-multidiff-hunk-btn"
+											disabled={lineStage.busy}
+											onClick={() => void lineStage.unstageFile()}
+										>
+											{lineStage.busy ? t('common.loading') : t('scm.multiDiffUnstageFile')}
+										</button>
+										<button
+											type="button"
+											className="ref-scm-multidiff-hunk-btn is-danger"
+											disabled={lineStage.busy}
+											onClick={() => {
+												if (window.confirm(t('scm.multiDiffRevertConfirm'))) {
+													void lineStage.revertFile();
+												}
+											}}
+										>
+											{lineStage.busy ? t('common.loading') : t('scm.multiDiffRevertFile')}
+										</button>
+									</div>
+									<ScmLineStageDiff stage={lineStage} relPath={selectedRel} />
+								</>
+							) : null}
+							{current && !current.isBinary && current.diff && lineStage.hunks.length === 0 ? (
+								<MultiDiffFileDiff diff={current.diff} relPath={selectedRel} />
+							) : null}
 							{current && !current.isBinary && !current.diff ? (
 								<div className="ref-scm-multidiff-hint">{t('app.gitNoPreview')}</div>
 							) : null}

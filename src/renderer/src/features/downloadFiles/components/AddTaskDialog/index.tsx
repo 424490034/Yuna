@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React, {
   useCallback,
   useEffect,
@@ -19,16 +20,23 @@ import { TorrentTab } from './TorrentTab';
 import { interpretTaskInput } from './inputParsers';
 import { useActiveTaskIndex } from './hooks/useActiveTaskIndex';
 import { useAddTaskHydration } from './hooks/useAddTaskHydration';
+import { useClipboardAutofill } from './hooks/useClipboardAutofill';
+import { useDraftGuard } from './hooks/useDraftGuard';
 import { useLinksSubmit } from './hooks/useLinksSubmit';
 import { useTorrentFiles } from './hooks/useTorrentFiles';
 import { useTorrentSubmit } from './hooks/useTorrentSubmit';
+import { DiscardDraftDialog } from './DiscardDraftDialog';
+import { TaskConflictDialog } from './TaskConflictDialog';
+import type { ConflictAction } from './duplicates';
 import {
   AdvancedToggle,
   Body,
   CloseButton,
   Footer,
+  FooterActions,
   Head,
   Hint,
+  SubmissionError,
   Title,
 } from './styles';
 import type { AddTaskFormValues } from './types';
@@ -48,6 +56,7 @@ export const AddTaskDialog: React.FC = () => {
     addTaskTab,
     pendingTorrents,
     consumePendingTorrents,
+    setFocusTaskId,
   } = useDownloadCenterNav();
   const { containerId } = useWindowWrapperConfigContext();
   const message = useMessage();
@@ -58,7 +67,7 @@ export const AddTaskDialog: React.FC = () => {
   const torrentIngressChain = useRef<Promise<void>>(Promise.resolve());
   const [configResult] = useLoadConfig();
   const [preferencesResult, refetchPreferences] = useLoadPreferences();
-  const { activeUris, activeHashes } = useActiveTaskIndex();
+  const { uriOwners, hashOwners } = useActiveTaskIndex();
 
   // 默认保存目录
   const defaultDir = useMemo(
@@ -88,8 +97,8 @@ export const AddTaskDialog: React.FC = () => {
     setAdvancedOpen(false);
   }, [form, resetTorrentFiles]);
 
-  /** 关闭并重置 */
-  const handleClose = useCallback(() => {
+  /** 直接关闭并重置，用于成功提交与放弃草稿 */
+  const finalizeClose = useCallback(() => {
     resetForm();
     closeAddTask();
   }, [closeAddTask, resetForm]);
@@ -97,22 +106,45 @@ export const AddTaskDialog: React.FC = () => {
   /** 提交成功后的收尾 */
   const handleSubmitted = useCallback(() => {
     void refetchPreferences({ data: null });
-    handleClose();
+    finalizeClose();
     navigate('downloads');
-  }, [handleClose, navigate, refetchPreferences]);
+  }, [finalizeClose, navigate, refetchPreferences]);
 
   const linksSubmit = useLinksSubmit({
     form,
-    activeUris,
+    uriOwners,
+    hashOwners,
     onSubmitted: handleSubmitted,
   });
   const torrentSubmit = useTorrentSubmit({
     form,
     entries: torrentFiles.entries,
-    activeHashes,
+    hashOwners,
+    removeEntry: torrentFiles.removeEntry,
     onSubmitted: handleSubmitted,
   });
   const submitting = linksSubmit.submitting || torrentSubmit.submitting;
+  const resolving = linksSubmit.resolving || torrentSubmit.resolving;
+  const busy = submitting || resolving;
+
+  const { autoFill, setAutoFill } = useClipboardAutofill({
+    open: addTaskOpen,
+    blocked: Boolean(
+      pendingUrl ||
+        addTaskPrefill ||
+        pendingTorrents.length > 0 ||
+        addTaskTab === 'torrent',
+    ),
+    form,
+  });
+
+  const { discardOpen, requestClose, confirmDiscard, cancelDiscard } =
+    useDraftGuard({
+      form,
+      torrentCount: torrentFiles.entries.length,
+      submitting: busy,
+      onClose: finalizeClose,
+    });
 
   useAddTaskHydration({
     open: addTaskOpen,
@@ -176,41 +208,87 @@ export const AddTaskDialog: React.FC = () => {
     [form, message, addTorrentFiles],
   );
 
+  // 当前冲突与处理函数
+  const conflict = linksSubmit.conflict ?? torrentSubmit.conflict;
+  const conflictPosition = linksSubmit.conflict
+    ? linksSubmit.conflictPosition
+    : torrentSubmit.conflictPosition;
+  const resolveConflict = linksSubmit.conflict
+    ? linksSubmit.resolveConflict
+    : torrentSubmit.resolveConflict;
+  const submissionError =
+    tab === 'links' ? linksSubmit.error : torrentSubmit.error;
+  const dismissConflict = linksSubmit.conflict
+    ? linksSubmit.dismissConflict
+    : torrentSubmit.dismissConflict;
+
+  /** 处理冲突并在查看已有任务后定位 */
+  const handleResolveConflict = useCallback(
+    async (action: ConflictAction) => {
+      const existingTaskId = conflict?.existingTaskId;
+      await resolveConflict(action);
+      if (action === 'view-existing' && existingTaskId) {
+        setFocusTaskId(existingTaskId);
+        navigate('downloads');
+      }
+    },
+    [conflict?.existingTaskId, navigate, resolveConflict, setFocusTaskId],
+  );
+
   /** 提交任务 */
   const handleSubmit = useCallback(async () => {
+    if (busy || conflict || discardOpen) {
+      return;
+    }
     if (tab === 'links') {
       await linksSubmit.submitLinks();
       return;
     }
     await torrentSubmit.submitTorrent();
-  }, [linksSubmit, tab, torrentSubmit]);
+  }, [
+    busy,
+    conflict,
+    discardOpen,
+    linksSubmit,
+    tab,
+    torrentSubmit,
+  ]);
 
   return (
-    <Modal
-      open={addTaskOpen}
-      onCancel={handleClose}
-      footer={null}
-      title={null}
-      width="min(640px, calc(100% - 24px))"
-      centered
-      destroyOnHidden
-      className="dl-add-task-modal"
-      getContainer={() =>
-        containerId
-          ? (document.getElementById(containerId) as HTMLElement)
-          : document.body
-      }
-    >
-      <Head>
-        <Title>新建任务</Title>
-        <CloseButton type="button" aria-label="关闭" onClick={handleClose}>
-          <X />
-        </CloseButton>
-      </Head>
-      <Form form={form} layout="vertical" initialValues={{ split: 5 }}>
-        <Body
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={handleDrop}
+    <>
+      <Modal
+        open={addTaskOpen}
+        onCancel={requestClose}
+        footer={null}
+        title={null}
+        width="min(640px, calc(100% - 24px))"
+        centered
+        destroyOnHidden
+        mask={{ closable: !busy }}
+        closable={false}
+        className="dl-add-task-modal"
+        getContainer={() =>
+          containerId
+            ? (document.getElementById(containerId) as HTMLElement)
+            : document.body
+        }
+      >
+        <Head>
+          <Title>{t("New task")}</Title>
+          <CloseButton
+            type="button"
+            aria-label={t("Close")}
+            aria-disabled={busy}
+            disabled={busy}
+            onClick={requestClose}
+          >
+            <X />
+          </CloseButton>
+        </Head>
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{ split: 5 }}
           onKeyDown={(event) => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
               event.preventDefault();
@@ -218,60 +296,104 @@ export const AddTaskDialog: React.FC = () => {
             }
           }}
         >
-          <DownloaderTabs
-            items={[
-              { key: 'links', label: '链接' },
-              { key: 'torrent', label: '种子' },
-            ]}
-            value={tab}
-            onChange={(key) => setTab(key as 'links' | 'torrent')}
-            block
-          />
-          {tab === 'links' ? (
-            <LinksTab
-              history={directoryHistory}
-              disabled={linksSubmit.submitting}
-            />
-          ) : (
-            <TorrentTab
-              entries={torrentFiles.entries}
-              history={directoryHistory}
-              onFileChange={torrentFiles.handleFileChange}
-              onRemove={torrentFiles.removeEntry}
-              onSelectionChange={torrentFiles.updateSelection}
-            />
-          )}
-          <AdvancedToggle
-            type="button"
-            onClick={() => setAdvancedOpen((previous) => !previous)}
+          <Body
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={handleDrop}
           >
-            {advancedOpen ? '收起高级选项' : '高级选项'}
-          </AdvancedToggle>
-          {advancedOpen ? (
-            <AdvancedFields torrentMode={tab === 'torrent'} />
-          ) : null}
-        </Body>
-        <Footer>
-          <Hint>
-            {tab === 'links'
-              ? '支持 HTTP / HTTPS / FTP / 磁力链接，每行一个独立任务'
-              : '支持多选种子文件与磁力链接'}
-          </Hint>
-          <div>
-            <DownloaderButton size="sm" variant="outline" onClick={handleClose}>
-              取消
-            </DownloaderButton>
-            <DownloaderButton
-              size="sm"
-              variant="primary"
-              loading={submitting}
-              onClick={handleSubmit}
+            <DownloaderTabs
+              items={[
+                { key: 'links', label: t("Link") },
+                { key: 'torrent', label: t("Torrent") },
+              ]}
+              value={tab}
+              onChange={(key) => setTab(key as 'links' | 'torrent')}
+              block
+            />
+            {submissionError ? (
+              <SubmissionError
+                id="dl-add-task-submission-error"
+                role="alert"
+                aria-live="assertive"
+              >
+                {submissionError}
+              </SubmissionError>
+            ) : null}
+            {tab === 'links' ? (
+              <LinksTab
+                history={directoryHistory}
+                disabled={busy}
+                autoFillClipboard={autoFill}
+                onAutoFillClipboardChange={setAutoFill}
+                hasError={Boolean(submissionError)}
+                errorId="dl-add-task-submission-error"
+              />
+            ) : (
+              <TorrentTab
+                entries={torrentFiles.entries}
+                history={directoryHistory}
+                onFileChange={torrentFiles.handleFileChange}
+                onRemove={torrentFiles.removeEntry}
+                onSelectionChange={torrentFiles.updateSelection}
+              />
+            )}
+            <AdvancedToggle
+              type="button"
+              onClick={() => setAdvancedOpen((previous) => !previous)}
             >
-              下载
-            </DownloaderButton>
-          </div>
-        </Footer>
-      </Form>
-    </Modal>
+              {advancedOpen ? t("Hide advanced options") : t("Advanced options")}
+            </AdvancedToggle>
+            {advancedOpen ? (
+              <AdvancedFields torrentMode={tab === 'torrent'} />
+            ) : null}
+          </Body>
+          <Footer>
+            <Hint>
+              {tab === 'links'
+                ? t("Supports HTTP / HTTPS / FTP / magnet links, one task per line")
+                : t("Supports selecting multiple torrent files and magnet links")}
+            </Hint>
+            <FooterActions>
+              <DownloaderButton
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={requestClose}
+              >
+                {t("Cancel")}
+              </DownloaderButton>
+              <DownloaderButton
+                size="sm"
+                variant="primary"
+                loading={busy}
+                disabled={busy}
+                onClick={handleSubmit}
+              >
+                {t("Download")}
+              </DownloaderButton>
+            </FooterActions>
+          </Footer>
+        </Form>
+      </Modal>
+      <TaskConflictDialog
+        conflict={conflict}
+        position={conflictPosition}
+        busy={resolving}
+        onViewExisting={() => {
+          void handleResolveConflict('view-existing');
+        }}
+        onCreateCopy={() => {
+          void handleResolveConflict('create-copy');
+        }}
+        onUseExisting={() => {
+          void handleResolveConflict('use-existing');
+        }}
+        onDismiss={dismissConflict}
+      />
+      <DiscardDraftDialog
+        open={discardOpen}
+        onDiscard={confirmDiscard}
+        onKeepEditing={cancelDiscard}
+      />
+    </>
   );
 };

@@ -8,9 +8,9 @@ import { PageErrorBoundary } from '../components/Shell/PageErrorBoundary';
 import { DashboardPage } from '../pages/Dashboard';
 import { DownloadsPage } from '../pages/Downloads';
 import { CreateTorrentPage } from '../pages/CreateTorrent';
-import { LegacyImportPage } from '../pages/LegacyImport';
 import { PluginsPage } from '../pages/Plugins';
 import { TrackersPage } from '../pages/Trackers';
+import { IntegrationPage } from '../pages/Integration';
 import { SettingsPage } from '../pages/Settings';
 import { NotificationsPage } from '../pages/Notifications';
 
@@ -54,9 +54,9 @@ export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
     { key: 'dashboard', node: <DashboardPage /> },
     { key: 'downloads', node: <DownloadsPage /> },
     { key: 'createTorrent', node: <CreateTorrentPage /> },
-    { key: 'legacyImport', node: <LegacyImportPage /> },
     { key: 'plugins', node: <PluginsPage /> },
     { key: 'trackers', node: <TrackersPage /> },
+    { key: 'integration', node: <IntegrationPage /> },
     { key: 'settings', node: <SettingsPage /> },
     { key: 'notifications', node: <NotificationsPage /> },
   ];
@@ -105,6 +105,8 @@ const Container = styled.div`
 /** 内容区滚动容器 */
 const Wrapper = styled(WinContentWrapper)`
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-width: 0;

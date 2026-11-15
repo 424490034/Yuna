@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IpcMainKey } from '../../../../../consts/ipcRenderer';
 import { useMessage } from '../../../../../hooks/useMessage';
@@ -13,11 +14,11 @@ import type { TorrentDuplicateConflict } from '../../../../../../../main/utils/a
 const CONFLICT_REASON_TEXT: Record<
   TorrentDuplicateConflict['reason'],
   string
-> = {
-  'active-info-hash': '相同种子任务正在下载中',
-  'selection-mismatch': '相同种子已存在，但选择的文件不同',
-  'existing-files': '目标目录已存在同名文件',
-};
+> = localized({
+  'active-info-hash': "A task for the same torrent is already downloading",
+  'selection-mismatch': "The same torrent exists but with a different file selection",
+  'existing-files': "A file with the same name already exists in the target directory",
+});
 
 /** 磁力元数据选择状态 */
 export interface MagnetMetadataSelectionResult {
@@ -70,7 +71,7 @@ export const useMagnetMetadataSelection =
               previous.filter((item) => item.gid !== settled.gid),
             );
             if (settled.auto) {
-              message.info('磁力任务已按默认选择开始下载');
+              message.info(t("Magnet task started with the default file selection"));
             }
             return;
           }
@@ -96,7 +97,7 @@ export const useMagnetMetadataSelection =
           ) {
             const conflict = payload.data as TorrentDuplicateConflict;
             message.warning(
-              `任务冲突：${CONFLICT_REASON_TEXT[conflict.reason] ?? conflict.reason}`,
+              t("Task conflict: {0}", { "0": CONFLICT_REASON_TEXT[conflict.reason] ?? conflict.reason }),
             );
           }
         },

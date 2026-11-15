@@ -49,6 +49,16 @@ import { createAppUpdater } from './utils/openclaw/updater';
 import { resolveHtmlPath } from './util';
 import { appPath, isDevelopment, main } from './config/config';
 import { openServe } from './utils/nodeServer';
+import {
+  startDownloadBridge,
+  stopDownloadBridge,
+} from './utils/downloadBridge';
+import {
+  clearDownloadCliEndpointFile,
+  writeDownloadCliEndpointFile,
+} from './utils/aria2/cliEndpoint';
+import { registerDownloadCliIntegrationIpc } from './utils/aria2/downloadCliIntegration';
+import { store } from './utils/nodeServer/store/basicsModel';
 import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
   clearDebugReadyFile,
@@ -57,7 +67,7 @@ import {
 } from './utils/debugReady';
 import { registerIpcRendererEvent } from './ipcRenderer';
 import { ipcMainHandle } from './ipcRenderer/ipcMain';
-import { IpcMainKey } from './consts';
+import { IpcMainKey, StoreStorageKey } from './consts';
 // info 扩展宿主（Node 进程）：宿主子进程通道桥（渲染层经 MessagePort 与宿主子进程互通，详见该模块注释）
 import { registerExtHostNodeIpc } from './utils/aiRuntime/ide/extensions/extHostNodeProcess';
 import {
@@ -341,6 +351,20 @@ app.on('will-quit', () => {
   })();
 });
 
+// 同步 CLI endpoint 文件：端口与 token 取 nodeServer 实际写入 electron-store 的值
+const syncDownloadCliEndpoint = (): void => {
+  const port = store.get<unknown>(StoreStorageKey.LocalServePort);
+  if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0) {
+    return;
+  }
+  const token = store.get<unknown>(StoreStorageKey.Token);
+  writeDownloadCliEndpointFile({
+    userDataDir: app.getPath('userData'),
+    port,
+    token: typeof token === 'string' ? token : '',
+  });
+};
+
 // 请求单实例锁
 const gotTheLock = app.requestSingleInstanceLock();
 
@@ -351,6 +375,8 @@ if (!gotTheLock) {
   initQuickStart();
   // info 初始化 MCP 协议安装监听
   initMcpProtocolHandler();
+  // info 注册下载中心 CLI 集成 IPC（CLI 状态、系统协议、扩展目录）
+  registerDownloadCliIntegrationIpc();
   // 创建主窗口
   app.on('ready', async () => {
     processErrorListen();
@@ -751,6 +777,16 @@ const createWindow = async () => {
   DesktopTrayLnk.init();
   await KnexDatabase.connect();
   const closeExpress = await openServe(mainWindow);
+  // info 启动后写入 CLI endpoint，供 yuna-download 优先发现实际端口与 token
+  syncDownloadCliEndpoint();
+  try {
+    await startDownloadBridge();
+  } catch (err) {
+    log.warn(
+      '[DownloadBridge] 启动失败:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 
   // info 启动时崩溃恢复 — 清理 zombie pending 消息
   // info 直接走 SqliteBackend：findPendingMessages 查遗留占位符，markMessagesError 收敛状态
@@ -847,6 +883,9 @@ const createWindow = async () => {
     // info 清除指定缓存数据
     FormatControlModel.clearFormatControl();
     if (closeExpress) closeExpress();
+    // info 服务停止后清理 endpoint，避免 CLI 读取失效端口
+    clearDownloadCliEndpointFile(app.getPath('userData'));
+    void stopDownloadBridge();
 
     // info 清理缓存文件夹下的所有文件
     cleanCacheFolder();
@@ -923,6 +962,16 @@ const createIdeDebugSession = async () => {
   // 监听成功后 debugReady 写入 ready-ide.json 供外部 agent 轮询）
   await KnexDatabase.connect();
   const closeExpress = await openServe(ideWin);
+  // info IDE 专属会话同样写入 CLI endpoint，保持发现链路一致
+  syncDownloadCliEndpoint();
+  try {
+    await startDownloadBridge();
+  } catch (err) {
+    log.warn(
+      '[DownloadBridge] 启动失败:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 
   // F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息（DB 就绪后时序安全）
   try {
@@ -971,6 +1020,9 @@ const createIdeDebugSession = async () => {
   // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {
     if (closeExpress) closeExpress();
+    // info IDE 专属会话关闭后同步清理 endpoint
+    clearDownloadCliEndpointFile(app.getPath('userData'));
+    void stopDownloadBridge();
   });
 };
 
@@ -1154,6 +1206,20 @@ function runShutdownCleanupOnce(): Promise<void> {
       }
     } catch (gatewayErr) {
       log.error(`[shutdown] 停止 Gateway 出错: ${gatewayErr}`);
+    }
+
+    try {
+      log.info('[shutdown] 停止本地下载桥');
+      await stopDownloadBridge();
+    } catch (bridgeErr) {
+      log.error(`[shutdown] 停止本地下载桥出错: ${bridgeErr}`);
+    }
+
+    try {
+      // info 退出时清理 CLI endpoint，避免残留 token 与失效端口
+      clearDownloadCliEndpointFile(app.getPath('userData'));
+    } catch (endpointErr) {
+      log.error(`[shutdown] 清理 CLI endpoint 出错: ${endpointErr}`);
     }
 
     if (app.isReady()) {

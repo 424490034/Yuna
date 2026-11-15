@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
 import { Pause, Play, Trash2 } from 'lucide-react';
@@ -52,9 +53,9 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
     setBusy('pause');
     try {
       await pauseTasks(gids);
-      message.success(`已暂停 ${gids.length} 个任务`);
+      message.success(t("Paused {0} tasks", { "0": gids.length }));
     } catch (error) {
-      message.error((error as Error).message || '批量暂停失败');
+      message.error((error as Error).message || t("Batch pause failed"));
     } finally {
       setBusy(null);
     }
@@ -68,9 +69,9 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
     setBusy('resume');
     try {
       await resumeTasks(gids);
-      message.success(`已继续 ${gids.length} 个任务`);
+      message.success(t("Resumed {0} tasks", { "0": gids.length }));
     } catch (error) {
-      message.error((error as Error).message || '批量继续失败');
+      message.error((error as Error).message || t("Batch resume failed"));
     } finally {
       setBusy(null);
     }
@@ -92,14 +93,14 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
         const reason =
           first.status === 'rejected' && first.reason instanceof Error
             ? first.reason.message
-            : '部分任务移除失败';
+            : t("Some tasks failed to be removed");
         message.error(reason);
       } else {
-        message.success(`已移除 ${tasks.length} 个任务`);
+        message.success(t("Removed {0} tasks", { "0": tasks.length }));
       }
       setConfirmOpen(false);
     } catch (error) {
-      message.error((error as Error).message || '批量移除失败');
+      message.error((error as Error).message || t("Batch removal failed"));
     } finally {
       setBusy(null);
     }
@@ -107,7 +108,7 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
 
   return (
     <Root>
-      <CountText>已选 {tasks.length} 项</CountText>
+      <CountText>{t("Selected")} {tasks.length} {t("items")}</CountText>
       <DownloaderButton
         size="xs"
         variant="outline"
@@ -115,7 +116,7 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
         disabled={busy !== null}
         onClick={() => void handlePause()}
       >
-        <Pause /> 暂停
+        <Pause /> {t("Pause")}
       </DownloaderButton>
       <DownloaderButton
         size="xs"
@@ -124,7 +125,7 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
         disabled={busy !== null}
         onClick={() => void handleResume()}
       >
-        <Play /> 继续
+        <Play /> {t("Resume")}
       </DownloaderButton>
       <DownloaderButton
         size="xs"
@@ -133,12 +134,12 @@ export const MultiSelectionActions: React.FC<MultiSelectionActionsProps> = ({
         disabled={busy !== null}
         onClick={() => setConfirmOpen(true)}
       >
-        <Trash2 /> 移除
+        <Trash2 /> {t("Remove")}
       </DownloaderButton>
       <ConfirmDialog
         open={confirmOpen}
-        title="移除所选任务"
-        content={`确定移除 ${tasks.length} 个任务？已下载文件不会被删除。`}
+        title={t("Remove selected tasks")}
+        content={t("Remove {0} tasks? Downloaded files will not be deleted.", { "0": tasks.length })}
         loading={busy === 'remove'}
         onConfirm={() => void handleRemove()}
         onCancel={() => {

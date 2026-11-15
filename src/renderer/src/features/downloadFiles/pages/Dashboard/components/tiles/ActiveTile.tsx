@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
@@ -11,7 +12,7 @@ import {
 import { SectionLabel } from './TilePrimitives';
 
 /** 双列指标 */
-const TwoCols = styled.div<{ $columns?: number }>`
+const TwoCols = styled.div<{ $columns?: number; $summary?: boolean }>`
   display: grid;
   grid-template-columns: repeat(
     ${(props) => props.$columns ?? 2},
@@ -19,7 +20,8 @@ const TwoCols = styled.div<{ $columns?: number }>`
   );
   gap: 10px;
   min-width: 0;
-  margin-top: 8px;
+  flex-shrink: 0;
+  margin-top: ${(props) => (props.$summary ? '4px' : '8px')};
 `;
 
 /** 指标块 */
@@ -35,6 +37,7 @@ const MetricBlock = styled.div`
 const BigValue = styled.span`
   font-size: ${DownloaderTheme.fontSize.title};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -97,56 +100,64 @@ export const ActiveTile: React.FC<ActiveTileProps> = ({
   const level = getTileContentLevel(resolvedSpan);
   const compact = level === 'compact';
   const detailed = level === 'detailed';
+  const summary = !compact && !detailed;
   const narrow = isNarrowTile(resolvedSpan);
   const total = activeCount || downloading;
 
   return (
-    <DashboardTile label="活跃任务" compact={compact}>
-      <TileMetric $compact={compact} title={`活跃任务 ${total}`}>
+    <DashboardTile label={t("Active tasks")} compact={compact}>
+      <TileMetric
+        $compact={compact}
+        $summary={summary}
+        title={t("Active tasks {0}", { "0": total })}
+      >
         {total}
       </TileMetric>
       {compact ? (
         <CompactRow>
-          <CompactItem title={`下载中 ${downloading}`}>
-            <SectionLabel>下</SectionLabel>
+          <CompactItem title={t("Downloading {0}", { "0": downloading })}>
+            <SectionLabel>{t('DL')}</SectionLabel>
             <CompactValue>{downloading}</CompactValue>
           </CompactItem>
-          <CompactItem title={`等待 ${waiting}`}>
-            <SectionLabel>等</SectionLabel>
+          <CompactItem title={t("Waiting {0}", { "0": waiting })}>
+            <SectionLabel>{t('Wait (compact)')}</SectionLabel>
             <CompactValue>{waiting}</CompactValue>
           </CompactItem>
-          <CompactItem title={`做种中 ${seeding}`}>
-            <SectionLabel>种</SectionLabel>
+          <CompactItem title={t("Seeding {0}", { "0": seeding })}>
+            <SectionLabel>{t('Seed (compact)')}</SectionLabel>
             <CompactValue>{seeding}</CompactValue>
           </CompactItem>
         </CompactRow>
       ) : (
         <>
-          <TwoCols $columns={narrow ? 1 : 2}>
+          <TwoCols $columns={narrow ? 1 : 2} $summary={summary}>
             <MetricBlock>
-              <TileCaption>下载中</TileCaption>
+              <TileCaption>{t("Downloading")}</TileCaption>
               <BigValue>{downloading}</BigValue>
             </MetricBlock>
             <MetricBlock>
-              <TileCaption>等待</TileCaption>
+              <TileCaption>{t("Waiting")}</TileCaption>
               <BigValue>{waiting}</BigValue>
             </MetricBlock>
             {detailed ? (
               <>
                 <MetricBlock>
-                  <TileCaption>做种中</TileCaption>
+                  <TileCaption>{t("Seeding")}</TileCaption>
                   <BigValue>{seeding}</BigValue>
                 </MetricBlock>
                 <MetricBlock>
-                  <TileCaption>失败</TileCaption>
+                  <TileCaption>{t("Failed")}</TileCaption>
                   <BigValue>{failed}</BigValue>
                 </MetricBlock>
               </>
             ) : null}
           </TwoCols>
           {!detailed ? (
-            <TileCaption title={`做种中 ${seeding} · 失败 ${failed}`}>
-              做种中 {seeding} · 失败 {failed}
+            <TileCaption
+              $compact={summary}
+              title={t("Seeding {0} · Failed {1}", { "0": seeding, "1": failed })}
+            >
+              {t("Seeding")} {seeding} {t(" · Failed")} {failed}
             </TileCaption>
           ) : null}
         </>

@@ -25,6 +25,7 @@ const { execFileSync } = require('child_process');
 const { createRequire } = require('module');
 const semver = require('semver');
 const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
+const { getEngineArch, buildAria2ExtraResources } = require('./package-target.cjs');
 
 /**
  * 校验内置团队专家目录完整性；缺失/不足阈值时自动从上游拉取补齐
@@ -372,8 +373,31 @@ exports.buildDshAsarUnpackPatterns = buildDshAsarUnpackPatterns;
 /**
  * 默认导出：electron-builder beforePack hook
  */
+function resolveArchName(archEnum) {
+  const map = {
+    [Arch.ia32]: 'ia32',
+    [Arch.x64]: 'x64',
+    [Arch.armv7l]: 'armv7l',
+    [Arch.arm64]: 'arm64',
+    [Arch.universal]: 'universal',
+  };
+  return map[archEnum] ?? 'x64';
+}
+
+function configureAria2Resources(context, platform, arch) {
+  const engineArch = getEngineArch(platform, arch);
+  const projectRoot = join(__dirname, '..');
+  context.packager.config.extraResources = buildAria2ExtraResources(
+    context.packager.config.extraResources,
+    platform,
+    arch,
+    projectRoot,
+  );
+  console.log(`[before-pack] Aria2 engine: ${platform}-${engineArch}`);
+}
+
 exports.default = async function (context) {
-  const arch = context.arch === Arch.arm64 ? 'arm64' : 'x64';
+  const arch = resolveArchName(context.arch);
   const platformName = context.packager.platform.name;
   const platform = PLATFORM_MAP[platformName];
 
@@ -384,6 +408,8 @@ exports.default = async function (context) {
 
   console.log(`[before-pack] 目标平台: ${platform}-${arch}`);
 
+  configureAria2Resources(context, platform, arch);
+
   // 1. 校验 bundled 二进制完整性；缺失时自动下载补齐
   try {
     verifyBundledBinaries(platform, arch);
@@ -392,7 +418,7 @@ exports.default = async function (context) {
     console.warn('[before-pack] ⚠️  Bundled binaries 缺失，开始自动下载补齐 …');
     console.warn(`   原因: ${error.message.replace(/\n/g, '\n   ')}`);
     try {
-      downloadForPlatform(platform, arch);
+      await downloadForPlatform(platform, arch);
       // 下载完成后二次校验，仍缺失则中断打包
       verifyBundledBinaries(platform, arch);
       console.log('[before-pack] ✅ 缺失的 bundled 二进制已自动下载并通过校验');

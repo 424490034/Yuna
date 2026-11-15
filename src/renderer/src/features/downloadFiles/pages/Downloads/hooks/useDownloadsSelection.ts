@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type React from 'react';
 import type { DownloadTaskView } from '../types';
 
@@ -15,6 +15,17 @@ export const useDownloadsSelection = (tasks: DownloadTaskView[]) => {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // 区间锚点
   const [anchorId, setAnchorId] = useState<string | null>(null);
+
+  // 可见任务变化后清理不可见选中项与失效锚点，避免批量操作误伤隐藏任务
+  useEffect(() => {
+    const visibleIds = new Set(tasks.map((task) => task.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    setAnchorId((prev) => (prev && visibleIds.has(prev) ? prev : null));
+    setFocusedId((prev) => (prev && visibleIds.has(prev) ? prev : null));
+  }, [tasks]);
 
   // 有效选中项
   const selected = useMemo(

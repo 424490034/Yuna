@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import type { TaskStatus } from '../../../../../../apis/aria2/query';
@@ -146,7 +147,7 @@ export const PiecesTab: React.FC<PiecesTabProps> = ({
   }, [pieces, width]);
 
   if (pieces.length === 0) {
-    return <Empty>暂无可视分片信息</Empty>;
+    return <Empty>{t("No piece visualization available")}</Empty>;
   }
 
   return (
@@ -154,16 +155,16 @@ export const PiecesTab: React.FC<PiecesTabProps> = ({
       <CanvasScroll ref={scrollRef}>
         <Canvas
           ref={canvasRef}
-          aria-label={`分片完成 ${completed} / ${pieces.length}`}
+          aria-label={t("Pieces completed {0} / {1}", { "0": completed, "1": pieces.length })}
         />
       </CanvasScroll>
       <Legend>
-        <span>分片大小：{status?.pieceLength ?? '—'} B</span>
-        <span>分片数量：{status?.numPieces ?? pieces.length}</span>
+        <span>{t("Piece size:")}{' '}{status?.pieceLength ?? '—'} B</span>
+        <span>{t("Piece count:")}{' '}{status?.numPieces ?? pieces.length}</span>
         <span>
-          已完成：{completed} / {pieces.length}
+          {t("Completed:")}{' '}{completed} / {pieces.length}
         </span>
-        <span>绿色表示已完成，灰色表示未完成</span>
+        <span>{t("Green means completed; gray means incomplete")}</span>
       </Legend>
     </Wrap>
   );

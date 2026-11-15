@@ -1,0 +1,22 @@
+{
+  "apiVersion": 2,
+  "id": "yuna.github-date-tag",
+  "name": "GitHub Date Tag",
+  "version": "1.0.0",
+  "description": "为 GitHub 下载文件名追加当天日期，避免不同版本互相覆盖。",
+  "author": "Yuna",
+  "hooks": ["beforeCreate"],
+  "permissions": [],
+  "config": [],
+  "rules": [
+    {
+      "id": "github-date-tag",
+      "type": "filenameTemplate",
+      "match": {
+        "type": "host",
+        "value": "github.com"
+      },
+      "template": "{name}-{date}.{ext}"
+    }
+  ]
+}

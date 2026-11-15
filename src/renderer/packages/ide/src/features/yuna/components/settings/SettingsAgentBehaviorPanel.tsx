@@ -13,6 +13,7 @@ import {
 	withCurrentNumericOption,
 } from '../../utils/maxToolRoundsSetting';
 import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
+import { ScmSettingsSection } from './ScmSettingsSection';
 import { SettingsCostGateCard } from './SettingsCostGateCard';
 import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
 import { SettingsBlobBrokerCard } from './SettingsBlobBrokerCard';
@@ -805,6 +806,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />
+
+			{/* 源代码管理：视图、提交输入与提交行为偏好 */}
+			<ScmSettingsSection />
 		</div>
 	);
 }

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import { Modal } from 'antd';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
@@ -43,8 +44,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       open={open}
       title={title}
       width="min(520px, calc(100% - 32px))"
-      okText="确定"
-      cancelText="取消"
+      okText={t("OK")}
+      cancelText={t("Cancel")}
       okButtonProps={{ danger }}
       cancelButtonProps={{ disabled: loading }}
       confirmLoading={loading}

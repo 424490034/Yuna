@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
@@ -61,7 +62,7 @@ export const SpeedTile: React.FC<SpeedTileProps> = ({
 
   return (
     <DashboardTile
-      label={isDown ? '下载速度' : '上传速度'}
+      label={isDown ? t("Download speed") : t("Upload speed")}
       compact={compact}
     >
       <Relative>
@@ -75,8 +76,8 @@ export const SpeedTile: React.FC<SpeedTileProps> = ({
           <TileUnit $compact={compact}>/s</TileUnit>
         </TileMetric>
         {showPeak ? (
-          <Peak title={`峰值 ${formatSpeed(peak)}`}>
-            峰值 {formatSpeed(peak)}
+          <Peak title={t("Peak {0}", { "0": formatSpeed(peak) })}>
+            {t("Peak")} {formatSpeed(peak)}
           </Peak>
         ) : null}
       </Relative>

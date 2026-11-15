@@ -41,9 +41,9 @@ export function resolveBrowserRelayExtensionDir(): string {
 /** 扩展资源目录（开发走仓库 resources，生产走 resourcesPath） */
 export function resolveBrowserRelayExtensionSourceDir(): string {
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'browser-relay-extension');
+    return path.join(process.resourcesPath, 'download-extension');
   }
-  return path.join(process.cwd(), 'resources', 'browser-relay-extension');
+  return path.join(process.cwd(), 'resources', 'download-extension');
 }
 
 /** 探活 relay 服务与扩展连接状态 */
@@ -151,12 +151,15 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
 
 /** 判断扩展资源目录是否可用 */
 async function canReadSource(sourceDir: string): Promise<boolean> {
-  try {
-    await readFile(path.join(sourceDir, 'manifest.json'), 'utf8');
-    return true;
-  } catch {
-    return false;
+  for (const name of ['manifest.chrome.json', 'manifest.json']) {
+    try {
+      await readFile(path.join(sourceDir, name), 'utf8');
+      return true;
+    } catch {
+      // info 继续尝试兼容清单文件
+    }
   }
+  return false;
 }
 
 /** 打开常用浏览器扩展管理页；返回是否成功 */

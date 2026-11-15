@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useQueryTaskActivity } from '../../../../../../apis/aria2/downloader';
@@ -162,7 +163,7 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
           <EventRow>
             <span>—</span>
             <span>—</span>
-            <span>暂无任务事件</span>
+            <span>{t("No task events")}</span>
           </EventRow>
         ) : (
           gidEvents.slice(0, 20).map((event) => (
@@ -175,7 +176,7 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
         )}
       </Timeline>
       <Summary>
-        <span>任务速度采样 {samples.length} 个</span>
+        <span>{t("Task speed samples")} {samples.length} {t("items")}</span>
         <span>
           ↓ {formatSpeed(latest?.downloadSpeed ?? 0)} · ↑{' '}
           {formatSpeed(latest?.uploadSpeed ?? 0)}
@@ -201,12 +202,12 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
             />
           </Svg>
         ) : (
-          <Empty>正在收集传输数据…</Empty>
+          <Empty>{t("Collecting transfer data...")}</Empty>
         )}
       </Chart>
       <Summary>
-        <span>峰值：{formatBytes(chart?.maxSpeed ?? 0)}/s</span>
-        <span>实线下载 · 虚线上传</span>
+        <span>{t("Peak:")}{' '}{formatBytes(chart?.maxSpeed ?? 0)}/s</span>
+        <span>{t("Solid download · dashed upload")}</span>
       </Summary>
     </>
   );

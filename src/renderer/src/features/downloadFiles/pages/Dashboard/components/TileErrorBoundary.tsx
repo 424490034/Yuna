@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../styles/tokens';
@@ -102,10 +103,10 @@ export class TileErrorBoundary extends Component<
 
     return (
       <Fallback role="alert">
-        <Title>{this.props.tile}磁贴加载失败</Title>
-        <Hint>该磁贴已降级，其他磁贴不受影响</Hint>
+        <Title>{this.props.tile}{t("Failed to load tile")}</Title>
+        <Hint>{t("This tile is degraded; other tiles are unaffected")}</Hint>
         <RetryButton type="button" onClick={this.handleRetry}>
-          重试
+          {t("Retry")}
         </RetryButton>
       </Fallback>
     );

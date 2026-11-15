@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DownloaderSwitch, DownloaderTextarea } from '../../../components/ui/Form';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -82,15 +83,15 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       <PanelHeader>
         <HeaderText>
           <HeaderTitle>
-            启用黑名单
+            {t("Enable blocklist")}
             {busy ? <Spinner $size={12} aria-hidden="true" /> : null}
           </HeaderTitle>
-          <HeaderDesc>从来源与手动列表剔除不需要的 Tracker</HeaderDesc>
+          <HeaderDesc>{t("Exclude unwanted trackers from sources and the manual list")}</HeaderDesc>
         </HeaderText>
         <DownloaderSwitch
           checked={enabled}
           disabled={busy}
-          ariaLabel="启用黑名单"
+          ariaLabel={t("Enable blocklist")}
           onChange={onToggleEnabled}
         />
       </PanelHeader>
@@ -105,12 +106,12 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       <List>
         <HeaderRow $columns={COLUMNS}>
           <span>Tracker URL</span>
-          <span>来源</span>
+          <span>{t("Source")}</span>
         </HeaderRow>
         {rows.length === 0 ? (
           <DownloaderEmpty
-            title="暂无黑名单 Tracker"
-            description="来源抓取或手动添加后可在此查看"
+            title={t("No blocklisted trackers")}
+            description={t("Fetched or manually added sources appear here")}
           />
         ) : (
           rows.map((row) => (
@@ -125,11 +126,11 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       </List>
 
       <Section>
-        <SectionTitle>手动黑名单</SectionTitle>
+        <SectionTitle>{t("Manual blocklist")}</SectionTitle>
         <DownloaderTextarea
           rows={4}
           value={manual}
-          placeholder="每行一个 Tracker URL，支持逗号分隔"
+          placeholder={t("One tracker URL per line; commas are supported")}
           onChange={(event) => setManual(event.target.value)}
         />
         <DownloaderButton
@@ -138,7 +139,7 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
           loading={saving}
           onClick={handleSave}
         >
-          保存黑名单
+          {t("Save blocklist")}
         </DownloaderButton>
       </Section>
     </Panel>

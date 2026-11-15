@@ -15,7 +15,7 @@ import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
 import { useYunaFeatureWorkspace } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 import type { Theme } from '../../../../../consts/theme';
-import { AI_DRAWER_THEME } from '../../../../../styles/aiShellTheme';
+import { useAiDrawerTheme } from '../../../../../styles/aiShellTheme';
 import { useYunaModelVision } from '../../../../ai/yunaPanel/modelBridge';
 import { EmbeddedEmptyLogo } from '../../../../ai/components/EmbeddedEmptyLogo';
 import { createWallpaperEnvelopeShell } from '../wallpaperFeatureEnvelope';
@@ -123,7 +123,7 @@ const WallpaperPanelBody: React.FC<
 
 // info 壁纸面板：作用域 + I18n + 主体
 export const WallpaperPanel: React.FC<WallpaperPanelProps> = (props) => {
-  const theme = AI_DRAWER_THEME;
+  const theme = useAiDrawerTheme();
 
   return (
     <PanelFrame aria-hidden={!props.visible}>

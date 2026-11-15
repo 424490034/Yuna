@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import { ChevronUp } from 'lucide-react';
 import { useResizeDetector } from 'react-resize-detector';
@@ -31,7 +32,7 @@ const COMPACT_WIDTH = 640;
  */
 const formatRate = (value: number | null): string => {
   if (value === null) {
-    return '未知';
+    return t("Unknown");
   }
   return value <= 0 ? '0 B/s' : `${formatBytes(value, 1)}/s`;
 };
@@ -85,8 +86,8 @@ export const StatusBarView: React.FC<StatusBarViewProps> = ({
           trigger={
             <SummaryTrigger
               type="button"
-              aria-label="下载状态详情"
-              title="下载状态详情"
+              aria-label={t("Download status details")}
+              title={t("Download status details")}
             >
               <SpeedText>↓ {formatRate(sources.downloadSpeed)}</SpeedText>
               <span>{NAT_TEXT[sources.nat]}</span>
@@ -97,14 +98,14 @@ export const StatusBarView: React.FC<StatusBarViewProps> = ({
           content={
             <PopoverContent>
               <PopoverRow>
-                <PopoverLabel>传输速度</PopoverLabel>
+                <PopoverLabel>{t("Transfer speed")}</PopoverLabel>
                 <TransferSpeedBadge
                   downloadSpeed={sources.downloadSpeed}
                   uploadSpeed={sources.uploadSpeed}
                 />
               </PopoverRow>
               <PopoverRow>
-                <PopoverLabel>下载限速</PopoverLabel>
+                <PopoverLabel>{t("Download limit")}</PopoverLabel>
                 <SpeedLimitBadge
                   downloadLimit={sources.downloadLimit}
                   uploadLimit={sources.uploadLimit}
@@ -115,7 +116,7 @@ export const StatusBarView: React.FC<StatusBarViewProps> = ({
                 <NatBadge status={sources.nat} />
               </PopoverRow>
               <PopoverRow>
-                <PopoverLabel>引擎</PopoverLabel>
+                <PopoverLabel>{t("Engine")}</PopoverLabel>
                 <EngineBadge status={sources.engine} />
               </PopoverRow>
             </PopoverContent>

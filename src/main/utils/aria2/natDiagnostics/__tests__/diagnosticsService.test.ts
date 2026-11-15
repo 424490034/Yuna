@@ -1,6 +1,7 @@
 import { NatDiagnosticsService, type NatDiagnosticsDeps } from '..';
 import { DEFAULT_NAT_SETTINGS } from '../../settings';
 import type { NatSettings } from '../../settings/types';
+import type { NatDiagnosticsPersistedState } from '../persistence';
 
 /** 构造 NAT 设置 */
 const createSettings = (patch: Partial<NatSettings> = {}): NatSettings => ({
@@ -128,5 +129,40 @@ describe('NatDiagnosticsService', () => {
     expect(probeStun).toHaveBeenCalledTimes(1);
     service.stop();
     jest.useRealTimers();
+  });
+
+  it('运行后持久化并在新实例中恢复历史', async () => {
+    const savedStates: NatDiagnosticsPersistedState[] = [];
+    const service = new NatDiagnosticsService(
+      createDeps(createSettings(), {
+        probeStun: jest.fn().mockResolvedValue({
+          samples: createSamples(),
+          failures: [],
+          elapsedMs: 20,
+        }),
+        persist: (state) => savedStates.push(state),
+      }),
+    );
+    await service.runDiagnostic();
+    const saved = savedStates.at(-1);
+    expect(saved?.history).toHaveLength(1);
+    if (!saved) {
+      throw new Error('missing persisted state');
+    }
+
+    const restored = new NatDiagnosticsService(
+      createDeps(createSettings(), {
+        initialState: saved,
+        probeStun: jest.fn().mockResolvedValue({
+          samples: createSamples(),
+          failures: [],
+          elapsedMs: 20,
+        }),
+      }),
+    );
+    const snapshot = restored.getSnapshot();
+    expect(snapshot.history).toHaveLength(1);
+    expect(snapshot.lastDiagnostic?.externalIp).toBe('8.8.8.8');
+    expect(snapshot.lastRunAt).toBeGreaterThan(0);
   });
 });

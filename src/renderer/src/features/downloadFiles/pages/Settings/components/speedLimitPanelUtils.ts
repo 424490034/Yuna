@@ -1,3 +1,4 @@
+import { localized } from '../../../i18n';
 import type {
   SpeedLimitAdaptive,
   SpeedLimitSchedule,
@@ -16,24 +17,24 @@ export interface SpeedLimitAutoPatch {
 }
 
 /** 星期标签 */
-export const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+export const WEEKDAYS = localized(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
 
 /** 低速模式选项 */
-export const TURTLE_OPTIONS = [
-  { label: '关闭', value: 'off' },
-  { label: '开启', value: 'on' },
-  { label: '自动', value: 'auto' },
-];
+export const TURTLE_OPTIONS = localized([
+  { label: "Close", value: 'off' },
+  { label: "On", value: 'on' },
+  { label: "Auto", value: 'auto' },
+]);
 
 /** 原因文案 */
-export const REASON_TEXT: Record<string, string> = {
-  base: '常规限速',
-  turtle: '低速模式',
-  schedule: '限速日程',
-  videoApp: '视频应用',
-  adaptive: '自适应限速',
-  none: '不限速',
-};
+export const REASON_TEXT: Record<string, string> = localized({
+  base: "Regular speed limit",
+  turtle: "Low-speed mode",
+  schedule: "Speed limit schedule",
+  videoApp: "Video apps",
+  adaptive: "Adaptive speed limit",
+  none: "No limit",
+});
 
 /**
  * 更新档位数值

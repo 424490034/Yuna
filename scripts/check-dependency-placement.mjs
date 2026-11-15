@@ -118,6 +118,9 @@ const RUNTIME_REQUIRED = new Set([
   // elysia 的 peerDependency，运行时被 elysia dist 顶层 require()，
   // src/main/ 无直接引用，但 electron-builder 需将其打包进 asar
   '@sinclair/typebox',
+  // 远程扩展安全桥由渲染层与 Headless Server 共用，src/main/ 无直接引用
+  '@noble/curves',
+  '@noble/hashes',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────

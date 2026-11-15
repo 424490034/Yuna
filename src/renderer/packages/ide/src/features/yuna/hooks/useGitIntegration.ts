@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react';
+import { useI18n } from '../i18n';
+import { useScmViewPrefs } from './useScmViewPrefs';
 import { normalizeWorkspaceRelPathForMatch } from '../utils/agentFileChangesFromGit';
 import type { GitPathStatusMap } from '../explorer/types';
 
@@ -19,6 +21,10 @@ type StatusOk = {
 	untrackedRels?: string[];
 	/** porcelain v1 分区：合并冲突文件 */
 	conflictRels?: string[];
+	/** 条目数超过 statusLimit 时为真（渲染层提示仅展示前 N 条） */
+	truncated?: boolean;
+	/** 被截断丢弃的条目数 */
+	truncatedCount?: number;
 };
 
 type StatusFail = { ok: false; error?: string };
@@ -44,11 +50,20 @@ const EMPTY_GIT_SYNC: GitSyncSummary = { branch: '', hasUpstream: false, ahead: 
 /** 大仓库的 diff 预览分批加载，避免一次返回超大对象卡住渲染线程。 */
 const GIT_DIFF_PREVIEW_BATCH_SIZE = 24;
 
+/** git:status 条目上限（超出截断并在渲染层提示） */
+const GIT_STATUS_LIMIT = 10000;
+
+/** git:status 重命名相似度阈值 */
+const GIT_STATUS_SIMILARITY_THRESHOLD = 50;
+
 /**
  * 管理所有 Git 相关状态：分支、状态、diff 预览、分支列表。
  * 在 workspace 变化或文件系统触碰时自动刷新。
  */
 export function useGitIntegration(shell: Shell | undefined, workspace: string | null) {
+	const { t } = useI18n();
+	// 视图偏好：未跟踪文件展示方式驱动 git:status 参数
+	const { untrackedChanges } = useScmViewPrefs();
 	const [gitBranch, setGitBranch] = useState('—');
 	const [gitLines, setGitLines] = useState<string[]>([]);
 	const [gitPathStatus, setGitPathStatus] = useState<GitPathStatusMap>({});
@@ -167,8 +182,14 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		if (!shell) {
 			return;
 		}
+		// git:status 新签名：选项对象在前、rootKey 在后（主根显式传 main）
+		const statusOptions = {
+			untrackedChanges,
+			statusLimit: GIT_STATUS_LIMIT,
+			similarityThreshold: GIT_STATUS_SIMILARITY_THRESHOLD,
+		};
 		const [statusR, branchListR, syncR] = (await Promise.all([
-			shell.invoke('git:status'),
+			shell.invoke('git:status', statusOptions, 'main'),
 			shell.invoke('git:listBranches'),
 			shell.invoke('git:syncStatus'),
 		])) as [StatusOk | StatusFail, BranchListOk | BranchListFail, SyncOk];
@@ -189,6 +210,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		// info 门禁放行后才取消：快照未变 = changedPaths 未变，在途预览仍有效不中断
 		diffLoadRunIdRef.current += 1;
 		if (statusR.ok) {
+			// 条目超限：经既有 git 动作提示通道告知仅展示前 N 条
+			if (statusR.truncated) {
+				setGitActionError(t('scm.validation.tooManyChanges', { count: GIT_STATUS_LIMIT }));
+			}
 			const changedPaths = statusR.changedPaths ?? [];
 			const branchList = branchListR.ok && Array.isArray(branchListR.branches) ? branchListR.branches : [];
 			const currentBranch = branchListR.ok && typeof branchListR.current === 'string' ? branchListR.current : '';
@@ -239,7 +264,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setTreeEpoch((n) => n + 1);
 			});
 		}
-	}, [shell]);
+	}, [shell, untrackedChanges, t]);
 
 	const onGitBranchListFresh = useCallback((b: string[], c: string) => {
 		setGitBranchList(b);

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Yuna Headless Server</title>
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/components.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <div>
+          <h1>Yuna Headless Server</h1>
+          <p class="subtitle">aria2 下载服务 · Web 控制台</p>
+        </div>
+        <div id="engine-status" class="status status--idle">
+          <span class="status__dot"></span>
+          <span id="engine-text">连接中</span>
+        </div>
+      </header>
+
+      <section class="stats" aria-label="下载统计">
+        <div class="stat">
+          <span class="stat__label">下载速度</span>
+          <strong id="stat-download" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">上传速度</span>
+          <strong id="stat-upload" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">活动中</span>
+          <strong id="stat-active" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">等待中</span>
+          <strong id="stat-waiting" class="stat__value">--</strong>
+        </div>
+        <div class="stat">
+          <span class="stat__label">已停止</span>
+          <strong id="stat-stopped" class="stat__value">--</strong>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>网络设置</h2>
+          <span class="hint">代理与 BT Tracker 会应用到 aria2 全局选项</span>
+        </div>
+        <form id="settings-form" class="form">
+          <div class="form__row">
+            <div class="field">
+              <label for="proxy-url">代理地址</label>
+              <input id="proxy-url" type="text" placeholder="http://127.0.0.1:7890" />
+            </div>
+            <div class="field">
+              <label for="tracker-source">Tracker 订阅地址</label>
+              <input
+                id="tracker-source"
+                type="text"
+                placeholder="https://example.com/trackers.txt"
+              />
+            </div>
+          </div>
+          <div class="field">
+            <label for="trackers">BT Tracker（每行一个）</label>
+            <textarea id="trackers" rows="4" spellcheck="false"></textarea>
+          </div>
+          <div class="actions">
+            <button id="save-settings" type="submit">保存并应用</button>
+            <button id="sync-trackers" class="button--ghost" type="button">
+              从订阅同步
+            </button>
+          </div>
+        </form>
+        <div id="settings-status" class="hint" hidden></div>
+        <div id="settings-error" class="alert" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>访问令牌</h2>
+          <span class="hint">本机回环访问可留空</span>
+        </div>
+        <form id="token-form" class="form">
+          <div class="field">
+            <label for="token">令牌</label>
+            <input
+              id="token"
+              type="password"
+              autocomplete="current-password"
+              placeholder="YUNA_AUTH_TOKEN"
+            />
+          </div>
+          <button id="token-submit" type="submit">保存并连接</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>设备配对</h2>
+          <span class="hint">批准 CLI / 远程设备后发放独立令牌</span>
+        </div>
+        <div class="actions">
+          <button id="pair-refresh" class="button--ghost button--sm" type="button">
+            刷新待审批
+          </button>
+        </div>
+        <div id="pair-empty" class="empty" hidden>暂无待审批设备</div>
+        <ul id="pair-list" class="pair-list"></ul>
+        <div id="pair-status" class="hint" hidden></div>
+        <div id="pair-error" class="alert" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>添加下载</h2>
+          <span class="hint">每行一个地址，支持 HTTP/HTTPS/FTP/Magnet</span>
+        </div>
+        <form id="add-form" class="form">
+          <div class="field">
+            <label for="uris">下载地址</label>
+            <textarea
+              id="uris"
+              rows="4"
+              spellcheck="false"
+              placeholder="https://example.com/file.zip&#10;magnet:?xt=urn:btih:..."
+            ></textarea>
+          </div>
+          <div class="form__row">
+            <div class="field">
+              <label for="dir">下载目录（可选）</label>
+              <input id="dir" type="text" placeholder="使用服务默认目录" />
+            </div>
+            <div class="field">
+              <label for="out">文件名（可选，仅单任务）</label>
+              <input id="out" type="text" placeholder="file.zip" />
+            </div>
+          </div>
+          <button id="add-submit" type="submit">开始下载</button>
+        </form>
+        <div id="error" class="alert" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>任务列表</h2>
+          <div class="actions">
+            <button id="pause-all" class="button--ghost button--sm" type="button">
+              全部暂停
+            </button>
+            <button id="resume-all" class="button--ghost button--sm" type="button">
+              全部恢复
+            </button>
+            <button id="clear-stopped" class="button--ghost button--sm" type="button">
+              清理已停止
+            </button>
+            <button id="refresh" class="button--ghost button--sm" type="button">
+              刷新
+            </button>
+          </div>
+        </div>
+        <div id="empty" class="empty" hidden>暂无任务</div>
+        <div class="table-wrap">
+          <table class="tasks" id="tasks-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>状态</th>
+                <th>进度</th>
+                <th>大小</th>
+                <th>速度</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="tasks-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <script src="/ui.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

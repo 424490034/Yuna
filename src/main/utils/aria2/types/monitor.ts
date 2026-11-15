@@ -314,6 +314,61 @@ export interface Aria2TransferStatsUpdatedPayload {
 }
 
 /**
+ * 任务终态事件动作
+ */
+export type Aria2TaskOccurrenceAction = 'add' | 'complete' | 'error';
+
+/**
+ * 任务终态事件携带的通知
+ */
+export interface Aria2TaskOccurrenceNotification {
+  /** 通知幂等键 */
+  sourceKey: string;
+  /** 通知分类 */
+  category: Aria2NotificationCategory;
+  /** 通知级别 */
+  severity: Aria2NotificationSeverity;
+  /** 通知标题 */
+  title: string;
+  /** 通知正文 */
+  body: string;
+}
+
+/**
+ * 任务终态事件（与活动统计同事务落库，通知经 outbox 投递）
+ */
+export interface Aria2TaskOccurrence {
+  /** 事件幂等键 */
+  occurrenceId: string;
+  /** 任务标识 */
+  gid: string;
+  /** 事件动作 */
+  action: Aria2TaskOccurrenceAction;
+  /** 事件状态 */
+  status: Aria2TaskStatus;
+  /** 任务名称 */
+  name: string;
+  /** 附加详情 */
+  detail: string;
+  /** 事件发生时间 */
+  occurredAt: number;
+  /** 事件精度 */
+  accuracy: Aria2ActivityAccuracy;
+  /** 活动类型，错误事件为空 */
+  activityKind: Aria2ActivityKind | null;
+  /** 活动数据代次 */
+  generation: string;
+  /** 活动修订号 */
+  revision: number;
+  /** 站内通知 */
+  notification: Aria2TaskOccurrenceNotification | null;
+  /** 每日统计字段 */
+  dailyField: 'added' | 'completed' | 'failed' | null;
+  /** 投递完成时间 */
+  dispatchedAt: number | null;
+}
+
+/**
  * 持久化的任务状态基线
  */
 export interface Aria2PersistedTaskState {

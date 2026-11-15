@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import { DownloaderButton } from '../ui/Button';
@@ -80,14 +81,14 @@ export class PageErrorBoundary extends React.Component<
     }
     return (
       <Root>
-        <Title>页面加载失败</Title>
-        <Description>{this.state.error.message || '未知错误'}</Description>
+        <Title>{t("Failed to load page")}</Title>
+        <Description>{this.state.error.message || t("Unknown error")}</Description>
         <DownloaderButton
           size="xs"
           variant="outline"
           onClick={() => this.setState({ error: null })}
         >
-          重试
+          {t("Retry")}
         </DownloaderButton>
       </Root>
     );

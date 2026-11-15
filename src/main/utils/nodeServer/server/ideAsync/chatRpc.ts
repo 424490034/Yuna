@@ -398,6 +398,8 @@ import {
 } from '../../../aiRuntime/ide/chat/agentActionsCore';
 import {
   getIdeTeamSessionSnapshot,
+  getIdeTeamTurnSnapshots,
+  markTeamTurnAssistantMessage,
   startTeamTurn,
   respondTeamPlanApproval,
   abortTeamSessionIfRunning,
@@ -406,6 +408,7 @@ import {
   type IdeTeamSettings,
   type IdeTeamExpert,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
+import { resolveTeamTurnFinalText } from '../../../aiRuntime/ide/team/teamTurnFinalText';
 import {
   getBuiltinCatalogPayload,
   scanBuiltinTeamCatalogSync,
@@ -4110,6 +4113,7 @@ function dispatchTeamTurn(
   text: string,
   payload: Record<string, unknown>,
   featureTurn?: FeatureTurnInput,
+  userMessageId?: string,
 ): IdeChatRpcResp {
   // info 工作区根按线程归属解析：切工作区不漂移团队会话作用域
   const snapshot = readSnapshot();
@@ -4127,6 +4131,7 @@ function dispatchTeamTurn(
     yunaWinId,
     threadId,
     text,
+    ...(userMessageId ? { userMessageId } : {}),
     settings: buildIdeTeamSettings(),
     sessionModelId:
       typeof payload.modelId === 'string' && payload.modelId.trim()
@@ -4141,14 +4146,20 @@ function dispatchTeamTurn(
     knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
     // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
     onFinish: (finalText) => {
+      // info 空产出兜底：团队中止/空汇总时回落快照叙事，避免历史整轮只剩用户消息
+      const persistedFinalText = resolveTeamTurnFinalText(
+        finalText,
+        getIdeTeamSessionSnapshot(threadId),
+      );
       const next = readSnapshot();
       const target = next.threads.find((t) => t.id === threadId);
-      if (target && finalText.length > 0) {
+      if (target) {
         const assistantMessages = next.messages[threadId] ?? [];
+        const assistantMessageId = createIdeChatMessageId('assistant');
         assistantMessages.push({
-          id: createIdeChatMessageId('assistant'),
+          id: assistantMessageId,
           role: 'assistant',
-          content: finalText,
+          content: persistedFinalText,
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();
@@ -4164,7 +4175,7 @@ function dispatchTeamTurn(
             yunaWinId,
             threadId,
             text,
-            finalText,
+            persistedFinalText,
             asString(payload.modelId) || undefined,
           );
         }
@@ -4177,6 +4188,8 @@ function dispatchTeamTurn(
         });
         // info 统一 append 入口：团队助手消息镜像到磁盘 JSONL
         appendSessionEntry(threadId);
+        // info 回填本轮 assistant 消息 id：历史时间线按轮次锚定混排
+        markTeamTurnAssistantMessage(threadId, userMessageId, assistantMessageId);
       }
       // info 团队回合结束触发队列出队：与单 agent onSettled 同语义
       scheduleQueueDrain(threadId);
@@ -4210,10 +4223,11 @@ function startChatSendForTeam(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 用户消息先行落库（与单 agent 同款语义）
+  // info 用户消息先行落库（与单 agent 同款语义）；记录 id 作为团队轮次锚点
   const history = snapshot.messages[threadId] ?? [];
+  const userMessageId = createIdeChatMessageId('user');
   history.push({
-    id: createIdeChatMessageId('user'),
+    id: userMessageId,
     role: 'user',
     content: text,
     ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
@@ -4228,7 +4242,7 @@ function startChatSendForTeam(
   writeSnapshot(snapshot);
   // info 统一 append 入口：团队用户消息镜像到磁盘 JSONL
   appendSessionEntry(threadId);
-  return dispatchTeamTurn(yunaWinId, threadId, text, payload, featureEnvelope.value);
+  return dispatchTeamTurn(yunaWinId, threadId, text, payload, featureEnvelope.value, userMessageId);
 }
 
 /**
@@ -8959,6 +8973,8 @@ async function dispatchChatRpcAction(
       // info 附带团队会话快照（渲染层 extra.teamSession 恢复钩子消费；无记录时字段缺省）
       // info 直接复用顶部对 ideTeamOrchestrator 的静态导入（该模块已被本文件静态依赖，不会引入新环）
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
+      // info 该线程全部团队轮次快照（历史时间线混排数据源）
+      const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
       return {
         ok: true,
         // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
@@ -8976,6 +8992,7 @@ async function dispatchChatRpcAction(
           : null,
         codeCliAcpBinding,
         ...(teamSession ? { teamSession } : {}),
+        ...(teamTurns.length > 0 ? { teamTurns } : {}),
       };
     }
     // info 会话历史全文搜索（最新线程优先；按当前工作区过滤）
@@ -10106,7 +10123,14 @@ async function dispatchChatRpcAction(
       persistBranchEntry(threadId, history, resolvedIndex, resentMessage);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
-        return dispatchTeamTurn(yunaWinId, threadId, text, payload, featureEnvelope.value);
+        return dispatchTeamTurn(
+          yunaWinId,
+          threadId,
+          text,
+          payload,
+          featureEnvelope.value,
+          resentMessage.id,
+        );
       }
       return dispatchTurn(yunaWinId, threadId, text, payload, featureEnvelope.value);
     }

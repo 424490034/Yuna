@@ -1,0 +1,78 @@
+{
+  "manifest_version": 3,
+  "name": "Yuna 浏览器扩展",
+  "version": "1.0.0",
+  "description": "连接 Yuna IDE 的浏览器控制与下载中心，统一管理标签页、页面操作与浏览器下载。",
+  "permissions": [
+    "downloads",
+    "storage",
+    "contextMenus",
+    "cookies",
+    "alarms",
+    "nativeMessaging",
+    "webRequest",
+    "webRequestBlocking",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "shared/constants.js",
+      "shared/url-policy.js",
+      "shared/media-policy.js",
+      "shared/takeover.js",
+      "shared/takeover-probe.js",
+      "shared/takeover-config.js",
+      "shared/bridge-api.js",
+      "shared/native-client.js",
+      "vendor/secure-bridge.js",
+      "src/submit-service.js",
+      "src/socket-client.js",
+      "src/remote-client.js",
+      "src/interception/hold.js",
+      "src/interception/handoff.js",
+      "src/interception/confirmation.js",
+      "src/interception/chromium.js",
+      "src/interception/firefox.js",
+      "src/interception/early.js",
+      "src/download-handler.js",
+      "src/media-detector.js",
+      "src/pairing-messages.js",
+      "src/background.js"
+    ]
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Yuna 浏览器扩展",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/popup.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "download-bridge@yuna.local",
+      "strict_min_version": "121.0"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

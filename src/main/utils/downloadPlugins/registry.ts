@@ -58,20 +58,32 @@ export const createDownloadPluginRegistry = ({
   let nextLogId = 1;
   let persistTimer: NodeJS.Timeout | null = null;
 
-  definitions.forEach((definition) => {
+  /**
+   * 创建插件运行时条目
+   * @param definition 插件定义
+   * @returns 运行时条目
+   */
+  const createEntry = (
+    definition: DownloadPluginDefinition,
+    source: DownloadPluginPersistedState = persisted,
+  ): PluginEntry => {
     assertValidManifest(definition.manifest);
-    const saved = persisted.plugins[definition.manifest.id];
+    const saved = source.plugins[definition.manifest.id];
     const logs = saved?.logs ? [...saved.logs] : [];
     logs.forEach((log) => {
       nextLogId = Math.max(nextLogId, log.id + 1);
     });
-    entries.set(definition.manifest.id, {
+    return {
       definition,
       enabled: saved?.enabled ?? definition.manifest.enabled,
       config: mergeConfigDefaults(definition.manifest, saved?.config ?? {}),
       storage: { ...(saved?.storage ?? {}) },
       logs,
-    });
+    };
+  };
+
+  definitions.forEach((definition) => {
+    entries.set(definition.manifest.id, createEntry(definition));
   });
 
   /**
@@ -145,6 +157,29 @@ export const createDownloadPluginRegistry = ({
   return {
     list(): DownloadPluginDescriptor[] {
       return [...entries.values()].map(toDescriptor);
+    },
+
+    register(definition: DownloadPluginDefinition): DownloadPluginDescriptor {
+      const pluginId = normalizePluginId(definition.manifest.id);
+      if (entries.has(pluginId)) {
+        throw new Error(`插件已存在：${pluginId}`);
+      }
+      const entry = createEntry(definition, store.load());
+      entries.set(pluginId, entry);
+      flush();
+      return toDescriptor(entry);
+    },
+
+    unregister(pluginId: string): void {
+      const normalized = normalizePluginId(pluginId);
+      if (!entries.delete(normalized)) {
+        throw new Error(`插件不存在：${pluginId}`);
+      }
+      flush();
+    },
+
+    has(pluginId: string): boolean {
+      return entries.has(normalizePluginId(pluginId));
     },
 
     get(pluginId: string): DownloadPluginDescriptor | undefined {

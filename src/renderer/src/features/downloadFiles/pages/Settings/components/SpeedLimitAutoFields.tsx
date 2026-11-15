@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import type { SpeedLimitSettings } from '../../../../../apis/aria2/speedLimit';
@@ -62,16 +63,16 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
   const daySet = new Set(draft.auto.schedule.days);
   return (
     <>
-      <PanelTitle>自动触发</PanelTitle>
+      <PanelTitle>{t("Auto trigger")}</PanelTitle>
       <Row>
         <RowText>
-          <RowLabel>启用限速日程</RowLabel>
-          <RowHint>支持跨午夜时段，星期留空表示每天</RowHint>
+          <RowLabel>{t("Enable speed limit schedule")}</RowLabel>
+          <RowHint>{t("Supports overnight ranges; leave weekdays empty for every day")}</RowHint>
         </RowText>
         <ControlColumn>
           <DownloaderSwitch
             checked={draft.auto.schedule.enabled}
-            ariaLabel="启用限速日程"
+            ariaLabel={t("Enable speed limit schedule")}
             onChange={(checked) =>
               onChange(
                 withAuto(draft, {
@@ -84,13 +85,13 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
       </Row>
       <Row>
         <RowText>
-          <RowLabel>时段</RowLabel>
-          <RowHint>HH:mm，开始与结束相同表示不生效</RowHint>
+          <RowLabel>{t("Time range")}</RowLabel>
+          <RowHint>{t("HH:mm; identical start and end disables the schedule")}</RowHint>
         </RowText>
         <ControlColumn>
           <DownloaderInput
             value={draft.auto.schedule.from}
-            aria-label="日程开始时间"
+            aria-label={t("Schedule start time")}
             onChange={(event) =>
               onChange(
                 withAuto(draft, {
@@ -101,7 +102,7 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
           />
           <DownloaderInput
             value={draft.auto.schedule.to}
-            aria-label="日程结束时间"
+            aria-label={t("Schedule end time")}
             onChange={(event) =>
               onChange(
                 withAuto(draft, {
@@ -114,8 +115,8 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
       </Row>
       <Row>
         <RowText>
-          <RowLabel>生效星期</RowLabel>
-          <RowHint>空选表示每天生效</RowHint>
+          <RowLabel>{t("Active weekdays")}</RowLabel>
+          <RowHint>{t("Empty selection means every day")}</RowHint>
         </RowText>
         <ControlColumn>
           <DayRow>
@@ -124,7 +125,7 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
                 key={label}
                 type="button"
                 $active={daySet.has(index)}
-                aria-label={`星期${label}`}
+                aria-label={t("Weekday {0}", { "0": label })}
                 onClick={() => onToggleDay(index)}
               >
                 {label}
@@ -135,13 +136,13 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
       </Row>
       <Row>
         <RowText>
-          <RowLabel>启用自适应限速</RowLabel>
-          <RowHint>按链路容量与可用带宽百分比取安全上限</RowHint>
+          <RowLabel>{t("Enable adaptive speed limits")}</RowLabel>
+          <RowHint>{t("Use a safe cap based on link capacity and available bandwidth percentage")}</RowHint>
         </RowText>
         <ControlColumn>
           <DownloaderSwitch
             checked={draft.auto.adaptive.enabled}
-            ariaLabel="启用自适应限速"
+            ariaLabel={t("Enable adaptive speed limits")}
             onChange={(checked) =>
               onChange(
                 withAuto(draft, {
@@ -154,15 +155,15 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
       </Row>
       <Row>
         <RowText>
-          <RowLabel>链路下载 / 上传容量</RowLabel>
-          <RowHint>字节/秒，可通过历史峰值或测速填充</RowHint>
+          <RowLabel>{t("Link download / upload capacity")}</RowLabel>
+          <RowHint>{t("bytes/s; fill from historical peak or a speed test")}</RowHint>
         </RowText>
         <ControlColumn>
           <DownloaderInput
             type="number"
             min={0}
             value={String(draft.auto.adaptive.linkDown)}
-            aria-label="链路下载容量"
+            aria-label={t("Link download capacity")}
             onChange={(event) =>
               onChange(
                 withAuto(draft, {
@@ -177,7 +178,7 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
             type="number"
             min={0}
             value={String(draft.auto.adaptive.linkUp)}
-            aria-label="链路上传容量"
+            aria-label={t("Link upload capacity")}
             onChange={(event) =>
               onChange(
                 withAuto(draft, {
@@ -192,8 +193,8 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
       </Row>
       <Row>
         <RowText>
-          <RowLabel>可用带宽百分比</RowLabel>
-          <RowHint>1-100，默认 80%</RowHint>
+          <RowLabel>{t("Available bandwidth percentage")}</RowLabel>
+          <RowHint>{t("1-100, default 80%")}</RowHint>
         </RowText>
         <ControlColumn>
           <DownloaderInput
@@ -201,7 +202,7 @@ export const SpeedLimitAutoFields: React.FC<SpeedLimitAutoFieldsProps> = ({
             min={1}
             max={100}
             value={String(draft.auto.adaptive.headroomPercent)}
-            aria-label="可用带宽百分比"
+            aria-label={t("Available bandwidth percentage")}
             onChange={(event) =>
               onChange(
                 withAuto(draft, {

@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
-import { AI_DRAWER_THEME, resolveAiShellPalette } from '../../../../../styles/aiShellTheme';
+import { resolveAiShellPalette, useAiDrawerTheme } from '../../../../../styles/aiShellTheme';
 import type { Theme } from '../../../../../consts/theme';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
@@ -145,7 +145,7 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
 
 // info Edge 面板：作用域 + I18n + 嵌入会话宿主 + 主体
 export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
-  const theme = AI_DRAWER_THEME;
+  const theme = useAiDrawerTheme();
 
   // info 壳层配色：侧栏底色随主题切换，浅色面板不再透出暗色壳
   const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);

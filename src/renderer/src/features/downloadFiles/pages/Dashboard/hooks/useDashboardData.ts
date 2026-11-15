@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   useQueryActivity,
@@ -258,7 +259,7 @@ export const useDashboardData = () => {
       version: '',
       port: Number(engineResult.data?.port ?? 0),
       pid: engineResult.data?.pid,
-      reason: isRunning ? '' : '引擎未运行',
+      reason: isRunning ? '' : t("Engine not running"),
     };
   }, [engineResult.data, engineState]);
 

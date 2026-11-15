@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import styled from 'styled-components';
 import type { FileInfo } from '../../../../../../apis/aria2/query';
@@ -163,7 +164,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
     <>
       <FilterBar>
         <DownloaderSelect
-          aria-label="筛选文件类型"
+          aria-label={t("Filter file types")}
           options={FILE_FILTER_OPTIONS}
           value={filter}
           disabled={readOnly}
@@ -178,7 +179,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
             disabled={readOnly || visibleIndices.length === 0}
             onClick={toggleAllVisible}
           >
-            {allVisibleSelected ? '取消全选' : '全选'}
+            {allVisibleSelected ? t("Deselect all") : t("Select all")}
           </DownloaderButton>
           <DownloaderButton
             size="xs"
@@ -186,7 +187,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
             disabled={readOnly || visibleIndices.length === 0}
             onClick={invertVisible}
           >
-            反选
+            {t("Invert selection")}
           </DownloaderButton>
         </FilterActions>
       </FilterBar>
@@ -194,9 +195,9 @@ export const FilesTab: React.FC<FilesTabProps> = ({
       <List>
         <Header>
           <span />
-          <span>文件名</span>
-          <span>大小</span>
-          <span>进度</span>
+          <span>{t("File name")}</span>
+          <span>{t("Size")}</span>
+          <span>{t("Progress")}</span>
         </Header>
         {visibleFiles.map((file) => {
           const index = Number(file.index);
@@ -208,7 +209,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
               <DownloaderCheckbox
                 checked={selected.includes(index)}
                 disabled={readOnly}
-                ariaLabel={`选择文件 ${file.path}`}
+                ariaLabel={t("Select file {0}", { "0": file.path })}
                 onChange={() => toggleFile(index)}
               />
               <FileName title={file.path}>{file.path}</FileName>
@@ -218,14 +219,14 @@ export const FilesTab: React.FC<FilesTabProps> = ({
           );
         })}
         {visibleFiles.length === 0 ? (
-          <Empty>当前类型没有匹配文件</Empty>
+          <Empty>{t("No matching files of this type")}</Empty>
         ) : null}
       </List>
       <Footer>
         <Summary>
-          已选 {selectedCount} / {files.length} 个文件 · 当前筛选{' '}
-          {visibleFiles.length} 个 · {formatBytes(totalSize)}（筛选{' '}
-          {formatBytes(visibleSize)}）
+          {t("Selected")} {selectedCount} / {files.length} {t("files · currently filtered")}{' '}
+          {visibleFiles.length} {t("items ·")} {formatBytes(totalSize)}{' '}
+          {t("(filtered {0})", { "0": formatBytes(visibleSize) })}
         </Summary>
         {!readOnly ? (
           <>
@@ -234,7 +235,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
               disabled={!dirty}
               onClick={resetSelection}
             >
-              重置
+              {t("Reset")}
             </DownloaderButton>
             <DownloaderButton
               size="xs"
@@ -243,7 +244,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存
+              {t("Save")}
             </DownloaderButton>
           </>
         ) : null}

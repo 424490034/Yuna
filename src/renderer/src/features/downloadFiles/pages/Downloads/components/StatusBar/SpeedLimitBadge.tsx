@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import { Gauge } from 'lucide-react';
 import { formatBytes } from '../../utils';
@@ -17,7 +18,7 @@ export interface SpeedLimitBadgeProps {
  * @returns 可读文本
  */
 const formatLimit = (value: number): string =>
-  value > 0 ? `${formatBytes(value, 1)}/s` : '不限';
+  value > 0 ? `${formatBytes(value, 1)}/s` : t("Unlimited");
 
 /**
  * 下载限速徽标
@@ -34,15 +35,15 @@ export const SpeedLimitBadge: React.FC<SpeedLimitBadgeProps> = ({
     known && downloadLimit === 0 && uploadLimit === 0;
 
   return (
-    <BadgeBase title="全局下载限速">
+    <BadgeBase title={t("Global download limit")}>
       <Gauge aria-hidden="true" />
       {!known ? (
-        <span>限速 未知</span>
+        <span>{t("Limit unknown")}</span>
       ) : unlimited ? (
-        <span>不限速</span>
+        <span>{t("No limit")}</span>
       ) : (
         <SpeedText>
-          限速 ↓{formatLimit(downloadLimit)} ↑{formatLimit(uploadLimit)}
+          {t("Limit ↓")}{formatLimit(downloadLimit)} ↑{formatLimit(uploadLimit)}
         </SpeedText>
       )}
     </BadgeBase>

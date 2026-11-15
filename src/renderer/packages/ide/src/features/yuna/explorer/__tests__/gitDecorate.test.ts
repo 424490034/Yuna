@@ -3,7 +3,7 @@
  * 语义遵循 VS Code 文件装饰：删除不向父目录传播，目录色取字典序首个可传播后代。
  */
 
-import { aggregateDirStatus, dirStatusOf } from '../gitDecorate';
+import { aggregateDirStatus, dirStatusOf, dirStatusTitleOf } from '../gitDecorate';
 
 describe('aggregateDirStatus', () => {
 	test('空 pathStatus 返回空聚合', () => {
@@ -71,5 +71,26 @@ describe('dirStatusOf', () => {
 
 	test('无状态目录返回空串', () => {
 		expect(dirStatusOf(aggregated, 'docs')).toBe('');
+	});
+});
+
+describe('dirStatusTitleOf', () => {
+	/** 状态字母 → 测试用名称映射 */
+	const nameOf = (label: string) => `名-${label}`;
+	/** 测试聚合产物：src 聚合为 U，docs 无状态 */
+	const aggregated = aggregateDirStatus({
+		'src/a.ts': { xy: '??', label: 'U' },
+	});
+
+	test('命中目录返回聚合状态名称', () => {
+		expect(dirStatusTitleOf(aggregated, 'src', nameOf)).toBe('名-U');
+	});
+
+	test('无状态目录返回空串', () => {
+		expect(dirStatusTitleOf(aggregated, 'docs', nameOf)).toBe('');
+	});
+
+	test('名称映射返回空串时透传空串', () => {
+		expect(dirStatusTitleOf(aggregated, 'src', () => '')).toBe('');
 	});
 });

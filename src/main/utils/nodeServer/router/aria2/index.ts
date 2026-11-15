@@ -1,5 +1,16 @@
 import { NodeIPCServerUrl } from '../../consts/router';
 import type { LogicFuncProps } from '../index';
+import {
+  downloadBridgeClientsList,
+  downloadBridgeClientsRevoke,
+  downloadBridgeHealth,
+  downloadBridgeNativeHostInstall,
+  downloadBridgeNativeHostStatus,
+  downloadBridgeNativeHostUninstall,
+  downloadBridgePairStart,
+  downloadBridgePairStatus,
+  downloadBridgeSubmit,
+} from '../../../downloadBridge/handlers';
 import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
 import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
@@ -114,9 +125,9 @@ import runSpeedLimitTest from '../../server/aria2/speedLimit/runSpeedTest';
 import importSystemProxy from '../../server/aria2/config/importSystemProxy';
 import validateProxy from '../../server/aria2/config/validateProxy';
 import getAppliedProxy from '../../server/aria2/config/getAppliedProxy';
-import { legacyImportRouter } from '../../server/aria2/legacyImport';
 import { completionShutdownRouter } from '../../server/aria2/shutdown';
 import { downloadPluginsRouter } from '../../server/aria2/plugins';
+import { mediaDownloadRouter } from '../../server/aria2/media';
 import batchDeleteFiles from '../../server/aria2/task/batchDeleteFiles';
 import parseTorrent from '../../server/aria2/task/parseTorrent';
 import { torrentCreatorRouter } from '../../server/aria2/torrent';
@@ -697,13 +708,44 @@ export const aria2Router = {
   /** 解析种子文件 */
   [NodeIPCServerUrl.Aria2ParseTorrent]: parseTorrent,
 
+  // ==================== 浏览器下载接管桥接口 ====================
+
+  /** 创建一次性配对码 */
+  [NodeIPCServerUrl.DownloadBridgePairStart]: downloadBridgePairStart,
+
+  /** 查询配对状态或批准/拒绝 */
+  [NodeIPCServerUrl.DownloadBridgePairStatus]: downloadBridgePairStatus,
+
+  /** 查询可信扩展列表 */
+  [NodeIPCServerUrl.DownloadBridgeClientsList]: downloadBridgeClientsList,
+
+  /** 撤销可信扩展 */
+  [NodeIPCServerUrl.DownloadBridgeClientsRevoke]: downloadBridgeClientsRevoke,
+
+  /** 本地受信入口提交下载 */
+  [NodeIPCServerUrl.DownloadBridgeDownloadSubmit]: downloadBridgeSubmit,
+
+  /** 查询桥接健康状态 */
+  [NodeIPCServerUrl.DownloadBridgeHealth]: downloadBridgeHealth,
+
+  /** 查询原生消息主机状态 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostStatus]: downloadBridgeNativeHostStatus,
+
+  /** 安装原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostInstall]: downloadBridgeNativeHostInstall,
+
+  /** 卸载原生消息主机 */
+  [NodeIPCServerUrl.DownloadBridgeNativeHostUninstall]: downloadBridgeNativeHostUninstall,
+
   // ==================== 创建种子接口 ====================
 
   ...torrentCreatorRouter,
 
-  // ==================== 旧版任务迁移接口 ====================
+  // ==================== 媒体下载接口 ====================
 
-  ...legacyImportRouter,
+  ...mediaDownloadRouter,
+
+  // ==================== 旧版任务迁移接口 ====================
 
   // ==================== 完成后关机接口 ====================
 

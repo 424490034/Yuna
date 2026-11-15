@@ -1,3 +1,4 @@
+import { localized, t } from '../../../i18n';
 import type {
   BatchReAddTaskResponse,
   BatchStopSeedingResponse,
@@ -37,10 +38,10 @@ export interface TaskActionFeedback {
 }
 
 /** 队列移动失败原因文案 */
-const MOVE_FAILURE_TEXT: Record<string, string> = {
-  'not-waiting': '任务不在等待队列中，无法移动',
-  'engine-rejected': '下载引擎拒绝移动',
-};
+const MOVE_FAILURE_TEXT: Record<string, string> = localized({
+  'not-waiting': "The task is not in the wait queue and cannot be moved",
+  'engine-rejected': "The download engine refused the move",
+});
 
 /** 任务名称解析函数 */
 type ResolveName = (gid: string) => string;
@@ -59,19 +60,19 @@ export const buildMoveResultItems = (
     key: gid,
     name: resolveName(gid),
     status: 'success' as const,
-    message: '已移动',
+    message: t("Moved"),
   })),
   ...response.unchanged.map((gid) => ({
     key: gid,
     name: resolveName(gid),
     status: 'skipped' as const,
-    message: '已在边界，位置未变化',
+    message: t("Already at the boundary; position unchanged"),
   })),
   ...response.failed.map((item) => ({
     key: item.gid,
     name: resolveName(item.gid),
     status: 'failed' as const,
-    message: MOVE_FAILURE_TEXT[item.reason] ?? '移动失败',
+    message: MOVE_FAILURE_TEXT[item.reason] ?? t("Move failed"),
   })),
 ];
 
@@ -87,36 +88,36 @@ export const summarizeMoveResult = (
   const unchanged = response.unchanged.length;
   const failed = response.failed.length;
   const total = moved + unchanged + failed;
-  const detail = failed > 0 ? `，原因：${MOVE_FAILURE_TEXT[response.failed[0].reason] ?? '移动失败'}` : '';
+  const detail = failed > 0 ? t(", reason: {0}", { "0": MOVE_FAILURE_TEXT[response.failed[0].reason] ?? t("Move failed") }) : '';
 
   if (total === 0) {
-    return { tone: 'info', text: '没有可移动的任务', needsDetail: false };
+    return { tone: 'info', text: t("No tasks can be moved"), needsDetail: false };
   }
   if (failed === total) {
-    return { tone: 'error', text: `队列移动失败${detail}`, needsDetail: true };
+    return { tone: 'error', text: t("Queue move failed{0}", { "0": detail }), needsDetail: true };
   }
   if (failed > 0) {
     return {
       tone: 'warning',
-      text: `已移动 ${moved} 个任务，${failed} 个未移动${detail}`,
+      text: t("Moved {0} tasks, {1} not moved{2}", { "0": moved, "1": failed, "2": detail }),
       needsDetail: true,
     };
   }
   if (moved === 0 && unchanged > 0) {
     return {
       tone: 'info',
-      text: '任务已在边界，位置未变化',
+      text: t("The task is already at the boundary; position unchanged"),
       needsDetail: true,
     };
   }
   if (unchanged > 0) {
     return {
       tone: 'warning',
-      text: `已移动 ${moved} 个任务，${unchanged} 个已在边界`,
+      text: t("Moved {0} tasks, {1} already at the boundary", { "0": moved, "1": unchanged }),
       needsDetail: true,
     };
   }
-  return { tone: 'success', text: `已移动 ${moved} 个任务`, needsDetail: false };
+  return { tone: 'success', text: t("Moved {0} tasks", { "0": moved }), needsDetail: false };
 };
 
 /**
@@ -135,7 +136,7 @@ export const buildBatchReAddItems = (
     key: item.gid,
     name: resolveName(item.gid),
     status: item.success ? 'success' : 'failed',
-    message: item.success ? `已${actionLabel}` : item.error || `${actionLabel}失败`,
+    message: item.success ? t("{0} completed", { "0": actionLabel }) : item.error || t("{0} failed", { "0": actionLabel }),
   }));
 
 /**
@@ -149,24 +150,24 @@ export const summarizeBatchReAdd = (
   actionLabel: string,
 ): TaskActionFeedback => {
   const firstError =
-    response.results.find((item) => !item.success)?.error || '操作失败';
+    response.results.find((item) => !item.success)?.error || t("Operation failed");
   if (response.failedCount === 0) {
     return {
       tone: 'success',
-      text: `已${actionLabel} ${response.successCount} 个任务`,
+      text: t("{0} {1} tasks", { "0": actionLabel, "1": response.successCount }),
       needsDetail: false,
     };
   }
   if (response.successCount === 0) {
     return {
       tone: 'error',
-      text: `${actionLabel}失败：${firstError}`,
+      text: t("{0} failed: {1}", { "0": actionLabel, "1": firstError }),
       needsDetail: true,
     };
   }
   return {
     tone: 'warning',
-    text: `已${actionLabel} ${response.successCount} 个任务，${response.failedCount} 个失败：${firstError}`,
+    text: t("{0} {1} tasks, {2} failed: {3}", { "0": actionLabel, "1": response.successCount, "2": response.failedCount, "3": firstError }),
     needsDetail: true,
   };
 };
@@ -187,9 +188,9 @@ export const buildBatchStopSeedingItems = (
     status: item.success ? 'success' : 'failed',
     message: item.success
       ? item.stopped
-        ? '已停止做种'
-        : '无需停止做种'
-      : item.error || '停止做种失败',
+        ? t("Stopped seeding")
+        : t("No need to stop seeding")
+      : item.error || t("Failed to stop seeding"),
   }));
 
 /**
@@ -201,24 +202,24 @@ export const summarizeBatchStopSeeding = (
   response: BatchStopSeedingResponse,
 ): TaskActionFeedback => {
   const firstError =
-    response.results.find((item) => !item.success)?.error || '停止做种失败';
+    response.results.find((item) => !item.success)?.error || t("Failed to stop seeding");
   if (response.failedCount === 0) {
     return {
       tone: 'success',
-      text: `已停止做种 ${response.successCount} 个任务`,
+      text: t("Stopped seeding {0} tasks", { "0": response.successCount }),
       needsDetail: false,
     };
   }
   if (response.successCount === 0) {
     return {
       tone: 'error',
-      text: `停止做种失败：${firstError}`,
+      text: t("Failed to stop seeding: {0}", { "0": firstError }),
       needsDetail: true,
     };
   }
   return {
     tone: 'warning',
-    text: `已停止做种 ${response.successCount} 个任务，${response.failedCount} 个失败：${firstError}`,
+    text: t("Stopped seeding {0} tasks, {1} failed: {2}", { "0": response.successCount, "1": response.failedCount, "2": firstError }),
     needsDetail: true,
   };
 };
@@ -269,6 +270,6 @@ export const resolveMagnetCopy = (
   }
   return {
     text: '',
-    error: response?.reason || '无法生成磁力链接',
+    error: response?.reason || t("Unable to generate magnet link"),
   };
 };

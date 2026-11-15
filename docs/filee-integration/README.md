@@ -34,7 +34,7 @@ nodeServer /filee/*  (9 端点)   mcp builtins: filee (13 工具)
 
 ```
 pnpm run package:win:all
-# = node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win
+# = node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win --x64
 ```
 
 - `prepare:filee`（scripts/prepare-filee.mjs）：下载 Filee Portable（镜像链 + SHA256 校验）

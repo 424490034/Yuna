@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n';
 import React from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { formatBytes } from '../../utils';
@@ -18,7 +19,7 @@ export interface TransferSpeedBadgeProps {
  */
 const formatRate = (value: number | null): string => {
   if (value === null) {
-    return '未知';
+    return t("Unknown");
   }
   return value <= 0 ? '0 B/s' : `${formatBytes(value, 1)}/s`;
 };
@@ -32,7 +33,7 @@ export const TransferSpeedBadge: React.FC<TransferSpeedBadgeProps> = ({
   downloadSpeed,
   uploadSpeed,
 }: TransferSpeedBadgeProps) => (
-  <BadgeBase title="当前传输速度">
+  <BadgeBase title={t("Current transfer speed")}>
     <ArrowDown aria-hidden="true" />
     <SpeedText>{formatRate(downloadSpeed)}</SpeedText>
     <ArrowUp aria-hidden="true" />

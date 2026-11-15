@@ -12,6 +12,7 @@ import {
 	isWithinDir,
 	movableDragItems,
 	parseExplorerDragPayload,
+	resolveExplorerDragPayload,
 	serializeExplorerDragPayload,
 	setExplorerDragPayload,
 	type ExplorerDragPayload,
@@ -138,5 +139,17 @@ describe('拖拽载荷在途状态与序列化', () => {
 			JSON.stringify({ rootKey: 'main', items: [{ rel: 'ok.ts' }, { rel: '' }, 7, { isDir: true }] })
 		);
 		expect(parsed).toEqual({ rootKey: 'main', items: [{ rel: 'ok.ts', isDir: false }] });
+	});
+
+	it('投放载荷优先模块在途，缺失时回退 dataTransfer 文本', () => {
+		const payload: ExplorerDragPayload = { rootKey: 'main', items: [{ rel: 'a.ts', isDir: false }] };
+		const raw = serializeExplorerDragPayload(payload);
+		// 无模块在途载荷（跨窗口）：从 dataTransfer 文本解析
+		expect(resolveExplorerDragPayload(null, raw)).toEqual(payload);
+		// 有模块在途载荷（同窗口）：直接复用，忽略文本
+		const active: ExplorerDragPayload = { rootKey: 'ref:x', items: [{ rel: 'b.ts', isDir: false }] };
+		expect(resolveExplorerDragPayload(active, raw)).toBe(active);
+		// 文本非法时返回 null
+		expect(resolveExplorerDragPayload(null, 'not-json')).toBeNull();
 	});
 });

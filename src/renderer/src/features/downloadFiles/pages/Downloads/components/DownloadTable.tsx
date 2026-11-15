@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -225,7 +226,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       <SelectCell>
         <DownloaderCheckbox
           checked={allSelected}
-          ariaLabel="全选任务"
+          ariaLabel={t("Select all tasks")}
           ref={(element) => {
             if (element) {
               element.indeterminate = partiallySelected;
@@ -253,7 +254,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           </SortButton>
           <ResizeHandle
             role="separator"
-            aria-label={`调整${column.label}列宽`}
+            aria-label={t("Resize {0} column", { "0": column.label })}
             onMouseDown={(event) => handleResizeStart(event, column)}
           />
         </HeaderCell>
@@ -303,7 +304,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       {loading ? (
         <LoadingRow role="status">
           <Spinner $size={14} />
-          正在读取下载任务…
+          {t("Loading downloads...")}
         </LoadingRow>
       ) : (
         content

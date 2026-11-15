@@ -2,6 +2,9 @@
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+  --void-radius-xs: 2px;
+  --void-radius-sm: 6px;
+  --void-radius-md: 10px;
   --void-radius-lg: 12px;
   --void-radius-xl: 20px;
   --void-pill: 999px;
@@ -17085,6 +17088,16 @@ body.is-resizing-browser-capture-dock {
   flex-shrink: 0;
   width: 12px;
   text-align: center;
+}
+
+/* 菜单项图标列：与勾选列同宽，保证标签左边缘一致 */
+.ref-explorer-ctx-item-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--void-fg-2);
 }
 
 /* 菜单标签：超长省略 */
@@ -34627,6 +34640,88 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
   font-size: 12px;
 }
+
+/* SCM 多文件差异 · 行级暂存：文件头操作条（取消暂存/还原） */
+.ref-scm-multidiff-filebar {
+  display: flex;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* SCM 多文件差异 · 行级暂存：hunk 分块容器 */
+.ref-scm-multidiff-line-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+/* SCM 多文件差异 · 行级暂存：单个 hunk 块 */
+.ref-scm-multidiff-hunk {
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* SCM 多文件差异 · 行级暂存：hunk 头（范围说明 + 暂存此块按钮） */
+.ref-scm-multidiff-hunk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--void-bg-2);
+}
+
+.ref-scm-multidiff-hunk-range {
+  color: var(--void-fg-3);
+  font-family: var(--void-code-font-family), ui-monospace, monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-scm-multidiff-hunk-btn {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-scm-multidiff-hunk-btn:hover:not(:disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+}
+
+.ref-scm-multidiff-hunk-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ref-scm-multidiff-hunk-btn.is-danger {
+  color: var(--void-danger, #d1676a);
+}
+
+/* SCM 多文件差异 · 行级暂存：可选行（新增行点选） */
+.ref-scm-multidiff-line.is-selectable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.ref-scm-multidiff-line.is-selected {
+  outline: 1px solid var(--void-accent, var(--void-fg-3));
+  outline-offset: -1px;
+}
+
+/* SCM 多文件差异 · 行级暂存：所选行浮条 */
+.ref-scm-multidiff-hunk-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 8px;
+}
+
 /* 通用面板 · 工具能力（浏览器引擎 / 电脑操作）：分段控件取值镜像浏览器设置面板 */
 .ref-settings-segmented {
   display: grid;
@@ -38426,6 +38521,1753 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	}
 }
 
+
+/* ===== SCM 视图（VS Code 对等） ===== */
+
+/* 视图根容器 */
+.ref-scmv-changes {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	container-type: inline-size;
+	padding: 4px 8px 8px;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+}
+
+/* 仓库头整行（折叠开关） */
+.ref-scmv-repo-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm);
+	color: var(--void-fg-0);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-head:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-repo-head:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-repo-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repo-icon {
+	flex-shrink: 0;
+	width: 14px;
+	height: 14px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repo-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repo-count {
+	flex-shrink: 0;
+	min-width: 16px;
+	padding: 0 4px;
+	border-radius: var(--void-pill);
+	background: color-mix(in srgb, var(--void-accent) 18%, transparent);
+	color: var(--void-fg-1);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
+.ref-scmv-repo-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+
+.ref-scmv-repo-branch {
+	max-width: 120px;
+	overflow: hidden;
+	padding: 1px 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-pill);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-family: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-branch:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repo-branch:disabled,
+.ref-scmv-repo-action:disabled,
+.ref-scmv-repo-commit:disabled,
+.ref-scmv-repo-more:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-repo-action {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-repo-action:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repo-commit {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 4px;
+	height: 20px;
+	padding: 0 8px;
+	border: none;
+	border-radius: var(--void-pill);
+	background: var(--void-accent);
+	color: var(--void-accent-contrast);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-commit:hover:not(:disabled) {
+	filter: brightness(1.06);
+}
+
+.ref-scmv-repo-commit-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repo-more {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-md);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-repo-more:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* 同步计数与同步按钮 */
+.ref-scmv-sync-area {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+}
+
+.ref-scmv-sync-count {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 3px;
+	font-size: 10px;
+	font-family: var(--void-code-font-family);
+	line-height: 1;
+}
+
+.ref-scmv-sync-behind {
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-sync-ahead {
+	color: var(--void-git-added);
+}
+
+/* 加载旋转指示 */
+.ref-scmv-spin {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+	border-top-color: currentColor;
+	border-radius: 50%;
+	animation: ref-scmv-spin 0.8s linear infinite;
+}
+
+@keyframes ref-scmv-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* 提交输入行 */
+.ref-scmv-input-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+	padding: 2px 0;
+}
+
+.ref-scmv-input-main {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.ref-scmv-input-field {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-0);
+}
+
+.ref-scmv-input-field:focus-within {
+	border-color: var(--void-ring);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--void-ring) 35%, transparent);
+}
+
+.ref-scmv-input {
+	width: 100%;
+	min-height: 22px;
+}
+
+.ref-scmv-input-placeholder {
+	position: absolute;
+	top: 5px;
+	right: 8px;
+	left: 8px;
+	overflow: hidden;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ref-scmv-input-toolbar {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: flex-end;
+}
+
+.ref-scmv-input-gen {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-1);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-input-gen:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-input-gen:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-input-gen-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 窄侧栏下生成按钮收为图标，保证输入框可用宽度 */
+@container (max-width: 300px) {
+	.ref-scmv-input-gen {
+		width: 26px;
+		padding: 0;
+	}
+
+	.ref-scmv-input-gen-label {
+		display: none;
+	}
+}
+
+.ref-scmv-input-spin {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border: 2px solid color-mix(in srgb, var(--void-fg-3) 30%, transparent);
+	border-top-color: var(--void-fg-2);
+	border-radius: 50%;
+	animation: ref-scmv-spin 0.8s linear infinite;
+}
+
+/* 校验提示 */
+.ref-scmv-validation {
+	font-size: var(--void-font-size-xs);
+	line-height: 1.4;
+}
+
+.ref-scmv-validation.is-info {
+	color: var(--void-fg-2);
+}
+
+.ref-scmv-validation.is-warning {
+	color: var(--void-status-warning);
+}
+
+.ref-scmv-validation.is-error {
+	color: var(--void-status-danger-text);
+}
+
+/* 主提交动作行 */
+.ref-scmv-action-row {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	height: 28px;
+	padding: 2px 0;
+}
+
+.ref-scmv-action-btn {
+	display: inline-flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 0 8px;
+	border: 1px solid var(--void-border-soft);
+	border-right: none;
+	border-radius: var(--void-radius-sm) 0 0 var(--void-radius-sm);
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+	font-weight: 500;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-scmv-action-btn:hover:not(:disabled) {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-action-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-scmv-action-btn.is-running {
+	background: var(--void-status-danger);
+	color: var(--void-bg-0);
+}
+
+.ref-scmv-action-icon {
+	flex-shrink: 0;
+	width: 13px;
+	height: 13px;
+}
+
+.ref-scmv-action-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-action-more {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	border: 1px solid var(--void-border-soft);
+	border-left: 1px solid var(--void-border);
+	border-radius: 0 var(--void-radius-sm) var(--void-radius-sm) 0;
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-xs);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-action-more:hover:not(:disabled) {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-action-more:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* 分组容器 */
+.ref-scmv-group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+/* 分组头 */
+.ref-scmv-group-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ref-scmv-group-head:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-group-head:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-group-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-twistie {
+	display: inline-block;
+	transition: transform 0.12s ease;
+}
+
+.ref-scmv-twistie.is-collapsed {
+	transform: rotate(-90deg);
+}
+
+.ref-scmv-group-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-group-count {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-weight: 400;
+}
+
+.ref-scmv-group-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-group-head:hover .ref-scmv-group-actions,
+.ref-scmv-group-head:focus-within .ref-scmv-group-actions,
+.ref-scmv-group-actions.is-always {
+	opacity: 1;
+}
+
+.ref-scmv-group-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-group-action:hover:not(:disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-group-action.is-danger:hover:not(:disabled) {
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-group-action:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.ref-scmv-action-glyph {
+	width: 12px;
+	height: 12px;
+}
+
+/* 资源树 */
+.ref-scmv-tree {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	outline: none;
+}
+
+.ref-scmv-tree:focus-visible {
+	box-shadow: inset 0 0 0 1px var(--void-ring);
+}
+
+.ref-scmv-group-empty {
+	padding: 4px 8px 6px 22px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+.ref-scmv-empty {
+	padding: 12px 8px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	text-align: center;
+}
+
+/* 目录行 */
+.ref-scmv-dir-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.ref-scmv-dir-row:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-dir-row:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-dir-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-dir-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-dir-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-dir-row:hover .ref-scmv-dir-actions,
+.ref-scmv-dir-row:focus-within .ref-scmv-dir-actions,
+.ref-scmv-dir-actions.is-always {
+	opacity: 1;
+}
+
+/* 资源行 */
+.ref-scmv-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: var(--void-radius-sm);
+	color: var(--void-fg-1);
+	cursor: pointer;
+}
+
+.ref-scmv-row:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-row.is-selected {
+	background: color-mix(in srgb, var(--void-accent) 18%, transparent);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-row.is-focused {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-indent-guide {
+	display: inline-block;
+	flex-shrink: 0;
+	width: 8px;
+	height: 1px;
+}
+
+.ref-scmv-row-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-row-name.is-deleted {
+	opacity: 0.75;
+	text-decoration: line-through;
+}
+
+.ref-scmv-row-dir {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-row-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0;
+	margin-left: auto;
+	opacity: 0;
+}
+
+.ref-scmv-row:hover .ref-scmv-row-actions,
+.ref-scmv-row:focus-within .ref-scmv-row-actions,
+.ref-scmv-row.is-selected .ref-scmv-row-actions,
+.ref-scmv-row-actions.is-always {
+	opacity: 1;
+}
+
+/* info 恒显操作按钮（scm.alwaysShowActions = true，面板级 show-actions 语义） */
+.ref-scm-show-actions .ref-scmv-group-actions,
+.ref-scm-show-actions .ref-scmv-dir-actions,
+.ref-scm-show-actions .ref-scmv-row-actions {
+	opacity: 1;
+}
+
+.ref-scmv-row-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ref-scmv-row-action:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-row-action.is-danger:hover {
+	color: var(--void-git-deleted);
+}
+
+/* 状态徽标 */
+.ref-scmv-row-badge {
+	flex-shrink: 0;
+	min-width: 16px;
+	padding: 0 3px;
+	border-radius: 3px;
+	font-size: 10px;
+	font-family: var(--void-code-font-family);
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
+.ref-scmv-row-badge--m {
+	background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
+	color: var(--void-git-modified);
+}
+
+.ref-scmv-row-badge--a {
+	background: color-mix(in srgb, var(--void-git-added) 12%, transparent);
+	color: var(--void-git-added);
+}
+
+.ref-scmv-row-badge--d {
+	background: color-mix(in srgb, var(--void-git-deleted) 12%, transparent);
+	color: var(--void-git-deleted);
+}
+
+.ref-scmv-row-badge--u {
+	background: color-mix(in srgb, var(--void-git-untracked) 12%, transparent);
+	color: var(--void-git-untracked);
+}
+
+.ref-scmv-row-badge--r {
+	background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
+	color: var(--void-git-modified);
+}
+
+.ref-scmv-row-badge--misc {
+	background: var(--void-bg-2);
+	color: var(--void-fg-3);
+}
+
+/* 交互按钮键盘焦点环 */
+.ref-scmv-repo-branch:focus-visible,
+.ref-scmv-repo-action:focus-visible,
+.ref-scmv-repo-commit:focus-visible,
+.ref-scmv-repo-more:focus-visible,
+.ref-scmv-input-gen:focus-visible,
+.ref-scmv-action-btn:focus-visible,
+.ref-scmv-action-more:focus-visible,
+.ref-scmv-group-action:focus-visible,
+.ref-scmv-dir-twistie:focus-visible,
+.ref-scmv-row-action:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: 1px;
+}
+
+/* SCM codicon 字形：字体族与尺寸（--scm-icon-size 由行内按钮覆盖） */
+.ref-scmv-codicon {
+	font-family: 'yuna-codicon';
+	font-size: var(--scm-icon-size, 16px);
+	font-style: normal;
+	font-weight: normal;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+/* 仓库头图标尺寸 */
+.ref-scmv-repo-icon,
+.ref-scmv-repo-action,
+.ref-scmv-repo-more {
+	--scm-icon-size: 14px;
+}
+
+/* 主提交动作行图标尺寸 */
+.ref-scmv-action-icon {
+	--scm-icon-size: 13px;
+}
+
+.ref-scmv-action-more {
+	--scm-icon-size: 11px;
+}
+
+/* 分组头动作图标尺寸 */
+.ref-scmv-action-glyph {
+	--scm-icon-size: 12px;
+}
+
+/* 生成按钮图标与文字间距 */
+.ref-scmv-input-gen {
+	gap: 4px;
+}
+
+.ref-scmv-input-gen-icon {
+	--scm-icon-size: 12px;
+}
+
+/* ===== SCM Graph 视图（对等） ===== */
+
+/* 根容器：工具栏 + 滚动列表 */
+.ref-scm-gv {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background: var(--void-bg-1);
+}
+
+/* 工具栏：刷新 / 抓取 / 引用过滤 / 上游开关 */
+.ref-scm-gv-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 6px;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* 工具栏按钮 */
+.ref-scm-gv-tool {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 20px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: var(--void-radius-sm);
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	cursor: pointer;
+}
+
+.ref-scm-gv-tool:hover:not(:disabled) {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* 已启用的上游开关 */
+.ref-scm-gv-tool.is-active {
+	border-color: var(--void-accent-soft);
+	background: var(--void-accent-soft);
+	color: var(--void-accent-cool);
+}
+
+.ref-scm-gv-tool:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* 滚动列表 */
+.ref-scm-gv-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 4px 0;
+}
+
+/* 提交行（泳道 + 主题 + 引用 + 元信息） */
+.ref-scm-gv-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 24px;
+	padding: 0 8px;
+	cursor: pointer;
+}
+
+.ref-scm-gv-row:hover,
+.ref-scm-gv-row.is-expanded {
+	background: var(--void-bg-2);
+}
+
+/* 当前分支尖端行：主题加粗 */
+.ref-scm-gv-row.is-current .ref-scm-gv-subject {
+	font-weight: 600;
+}
+
+/* 泳道 SVG */
+.ref-scm-gv-lane {
+	flex-shrink: 0;
+	display: block;
+}
+
+/* 上游同步徽标 */
+.ref-scm-gv-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 14px;
+	height: 14px;
+	border-radius: var(--void-pill);
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.ref-scm-gv-badge--incoming {
+	background: color-mix(in srgb, var(--void-git-added) 16%, transparent);
+	color: var(--void-git-added);
+}
+
+.ref-scm-gv-badge--outgoing {
+	background: color-mix(in srgb, var(--void-accent-warm) 18%, transparent);
+	color: var(--void-accent-warm);
+}
+
+/* 提交主题 */
+.ref-scm-gv-subject {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+}
+
+/* 引用徽章：HEAD / 分支 / 远端 / 标签 */
+.ref-scm-gv-ref {
+	flex-shrink: 0;
+	padding: 0 6px;
+	border-radius: var(--void-pill);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
+	font-size: 10px;
+	line-height: 16px;
+}
+
+.ref-scm-gv-ref.is-head {
+	background: color-mix(in srgb, var(--void-accent-cool) 18%, transparent);
+	color: var(--void-accent-cool);
+	font-weight: 700;
+}
+
+.ref-scm-gv-ref.is-branch {
+	background: color-mix(in srgb, var(--void-git-added) 16%, transparent);
+	color: var(--void-git-added);
+}
+
+.ref-scm-gv-ref.is-remote {
+	background: color-mix(in srgb, var(--void-accent-assist) 16%, transparent);
+	color: var(--void-accent-assist);
+}
+
+.ref-scm-gv-ref.is-tag {
+	background: color-mix(in srgb, var(--void-accent-warm) 18%, transparent);
+	color: var(--void-accent-warm);
+}
+
+/* 作者与相对时间（次级文本） */
+.ref-scm-gv-author {
+	flex-shrink: 0;
+	max-width: 26%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+.ref-scm-gv-date {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* 行内操作入口（悬停显示） */
+.ref-scm-gv-actions {
+	flex-shrink: 0;
+	padding: 0 4px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	line-height: 18px;
+	cursor: pointer;
+	opacity: 0;
+}
+
+.ref-scm-gv-row:hover .ref-scm-gv-actions,
+.ref-scm-gv-row:focus-within .ref-scm-gv-actions {
+	opacity: 1;
+}
+
+.ref-scm-gv-actions:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+/* 展开区：完整消息 + 变更文件 */
+.ref-scm-gv-detail {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 2px 8px 8px 44px;
+}
+
+.ref-scm-gv-detail-msg {
+	padding: 2px 6px 4px 0;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-xs);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.ref-scm-gv-detail-file {
+	padding: 4px 6px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* 文件列表 */
+.ref-scm-gv-files {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+/* 文件行：文件名 +（列表模式目录）+ 状态徽标 */
+.ref-scm-gv-file {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 20px;
+	padding: 1px 6px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-xs);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-scm-gv-file:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scm-gv-file-name {
+	flex-shrink: 0;
+	max-width: 60%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scm-gv-file-dir {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+}
+
+/* 文件状态徽标（按状态字母着色） */
+.ref-scm-gv-file-status {
+	flex-shrink: 0;
+	min-width: 14px;
+	color: var(--void-fg-2);
+	font-family: var(--void-font-mono, ui-monospace, monospace);
+	font-size: 10px;
+	font-weight: 600;
+	text-align: center;
+}
+
+.ref-scm-gv-file-status.is-a {
+	color: var(--void-git-added);
+}
+
+.ref-scm-gv-file-status.is-d {
+	color: var(--void-git-deleted);
+}
+
+.ref-scm-gv-file-status.is-m {
+	color: var(--void-git-modified);
+}
+
+.ref-scm-gv-file-status.is-r,
+.ref-scm-gv-file-status.is-c {
+	color: var(--void-accent-assist);
+}
+
+.ref-scm-gv-file-status.is-u {
+	color: var(--void-git-untracked);
+}
+
+/* 目录树：目录行 + 子节点缩进 */
+.ref-scm-gv-tree-dir {
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-scm-gv-dir {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+	padding: 1px 6px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-scm-gv-dir:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scm-gv-dir-chev {
+	flex-shrink: 0;
+	width: 10px;
+	color: var(--void-fg-3);
+}
+
+.ref-scm-gv-dir-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scm-gv-tree-children {
+	margin-left: 4px;
+	padding-left: 10px;
+	border-left: 1px solid var(--void-border-soft);
+}
+
+/* 空态与加载态 */
+.ref-scm-gv-empty,
+.ref-scm-gv-loading {
+	padding: 16px 12px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	text-align: center;
+}
+
+/* 悬停卡锚点（仅承载事件桥接，不参与布局） */
+.ref-scm-gv-hover-anchor {
+	display: contents;
+}
+
+/* 提交悬停信息卡（fixed 定位，脱离虚拟列表 transform 包含块） */
+.ref-scm-gv-hover {
+	position: fixed;
+	z-index: 11000;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-width: 380px;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+	box-shadow: var(--void-shadow-card);
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-xs);
+	line-height: 1.5;
+	pointer-events: auto;
+}
+
+.ref-scm-gv-hover-meta {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	color: var(--void-fg-3);
+	font-size: 10px;
+}
+
+.ref-scm-gv-hover-author {
+	color: var(--void-fg-2);
+}
+
+/* 完整消息：保留换行并限制高度 */
+.ref-scm-gv-hover-message {
+	max-height: 220px;
+	overflow: auto;
+	color: var(--void-fg-1);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.ref-scm-gv-hover-stats {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--void-fg-3);
+	font-size: 10px;
+}
+
+.ref-scm-gv-hover-additions {
+	color: var(--void-git-added);
+}
+
+.ref-scm-gv-hover-deletions {
+	color: var(--void-git-deleted);
+}
+
+.ref-scm-gv-hover-refs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+/* info SCM 分节容器（Graph / Repositories 纵向堆叠） */
+.ref-scmv-section {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	margin-top: 4px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+/* info 分节标题行（折叠开关 + 右侧动作） */
+.ref-scmv-section-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 24px;
+	padding: 2px 4px 0;
+}
+
+.ref-scmv-section-toggle {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 1;
+	min-width: 0;
+	padding: 2px 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	text-align: left;
+}
+
+.ref-scmv-section-toggle:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-section-chev {
+	flex-shrink: 0;
+	display: inline-block;
+	color: var(--void-fg-3);
+	transition: transform 0.14s ease;
+	transform: rotate(90deg);
+}
+
+.ref-scmv-section-chev.is-collapsed {
+	transform: rotate(0deg);
+}
+
+.ref-scmv-section-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ref-scmv-section-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+}
+
+.ref-scmv-section-body {
+	min-width: 0;
+	padding: 2px 0 4px;
+}
+
+/* info Graph 分节内容区固定高度，交给 ScmGraphView 内部滚动 */
+.ref-scmv-section-body--graph {
+	display: flex;
+	flex-direction: column;
+	height: 300px;
+	min-height: 0;
+	padding: 0;
+}
+
+/* info Repositories 分节内容区限高滚动 */
+.ref-scmv-section-body--repos {
+	max-height: 260px;
+	overflow: auto;
+}
+
+.ref-scmv-section-refresh {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	cursor: pointer;
+}
+
+.ref-scmv-section-refresh:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* info Graph 标题行仓库选择器 */
+.ref-scmv-graph-repo {
+	flex-shrink: 0;
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 2px 8px;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-pill);
+	background: var(--void-bg-1);
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-xs);
+	cursor: pointer;
+}
+
+.ref-scmv-graph-repo:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* info 文件历史分节内容区固定高度，交给 ScmTimelineView 内部滚动 */
+.ref-scmv-section-body--timeline {
+	display: flex;
+	flex-direction: column;
+	height: 220px;
+	min-height: 0;
+	padding: 0;
+}
+
+/* ===== SCM 文件历史（Timeline）视图 ===== */
+
+/* 根容器：文件头 + 滚动列表 */
+.ref-scm-timeline {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background: var(--void-bg-1);
+}
+
+/* 文件头：文件名 + 目录 + 关闭按钮 */
+.ref-scm-timeline-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	min-height: 24px;
+	padding: 4px 8px;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+/* 文件名（首行主文本） */
+.ref-scm-timeline-file {
+	flex-shrink: 0;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+	font-weight: 600;
+}
+
+/* 目录（次级文本） */
+.ref-scm-timeline-dir {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* 关闭按钮 */
+.ref-scm-timeline-close {
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	cursor: pointer;
+}
+
+.ref-scm-timeline-close:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* 滚动列表（复用 Graph 行类的容器语义） */
+.ref-scm-timeline-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 4px 0;
+}
+
+/* 提交短 ID（等宽徽标） */
+.ref-scm-timeline-hash {
+	flex-shrink: 0;
+	min-width: 52px;
+	color: var(--void-fg-2);
+	font-family: var(--void-code-font-family), ui-monospace, monospace;
+	font-size: var(--void-font-size-xs);
+}
+
+/* 历史起点提示 */
+.ref-scm-timeline-end {
+	padding: 6px 12px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+	text-align: center;
+}
+
+/* info Repositories 视图容器 */
+.ref-scmv-repos {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 0 4px;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+}
+
+.ref-scmv-repos-repo {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.ref-scmv-repos-repo-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: 4px;
+	color: var(--void-fg-0);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ref-scmv-repos-repo-head:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-repos-repo-head:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-scmv-repos-repo-twistie {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repos-twistie {
+	transition: transform 0.14s ease;
+}
+
+.ref-scmv-repos-twistie.is-collapsed {
+	transform: rotate(-90deg);
+}
+
+.ref-scmv-repos-repo-icon {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+}
+
+.ref-scmv-repos-repo-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repos-repo-branch {
+	flex-shrink: 0;
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-pill);
+	color: var(--void-fg-2);
+	font-size: 10px;
+	font-weight: 400;
+}
+
+.ref-scmv-repos-sync {
+	display: inline-flex;
+	flex-shrink: 0;
+	gap: 4px;
+	font-size: 10px;
+	font-weight: 400;
+}
+
+.ref-scmv-repos-sync-behind {
+	color: var(--void-git-added);
+}
+
+.ref-scmv-repos-sync-ahead {
+	color: var(--void-accent-warm);
+}
+
+.ref-scmv-repos-repo-count {
+	flex-shrink: 0;
+	padding: 0 5px;
+	border-radius: var(--void-pill);
+	background: var(--void-bg-2);
+	color: var(--void-fg-2);
+	font-size: 10px;
+	font-weight: 400;
+}
+
+.ref-scmv-repos-repo-refresh {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-scmv-repos-repo-refresh:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repos-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 2px 0 4px 10px;
+}
+
+.ref-scmv-repos-loading,
+.ref-scmv-repos-empty,
+.ref-scmv-repos-error {
+	padding: 2px 6px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+.ref-scmv-repos-error {
+	color: var(--void-danger, var(--void-status-error));
+}
+
+.ref-scmv-repos-group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.ref-scmv-repos-group-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 6px;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	font-weight: 600;
+}
+
+.ref-scmv-repos-group-count {
+	color: var(--void-fg-3);
+	font-weight: 400;
+}
+
+.ref-scmv-repos-group-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-left: auto;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	cursor: pointer;
+}
+
+.ref-scmv-repos-group-action:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-scmv-repos-item {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	min-height: 22px;
+	padding: 0 6px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-scmv-repos-item:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-scmv-repos-item.is-current {
+	color: var(--void-fg-0);
+	font-weight: 600;
+}
+
+.ref-scmv-repos-item-mark {
+	flex-shrink: 0;
+	width: 12px;
+	color: var(--void-fg-3);
+	font-size: 10px;
+	text-align: center;
+}
+
+.ref-scmv-repos-item-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-scmv-repos-item-desc,
+.ref-scmv-repos-item-date {
+	flex-shrink: 0;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+.ref-scmv-repos-item-current {
+	flex-shrink: 0;
+	color: var(--void-accent);
+	font-size: var(--void-font-size-xs);
+}
+
+/* info 名称弹窗字段间距 */
+.ref-scmv-modal-field {
+	margin-top: 8px;
+}
+
+.ref-scmv-modal-field:first-child {
+	margin-top: 0;
+}
+
+/* info 引用比较弹窗内容区 */
+.ref-scmv-compare {
+	max-height: 60vh;
+	overflow: auto;
+	padding: 4px 0;
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+}
+
+.ref-scmv-compare-hint {
+	padding: 8px 10px;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+}
+
 /* 目标状态条 */
 .ref-goal-status {
   display: flex;
@@ -38968,6 +40810,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-settings-field-hint--error {
 	color: var(--void-danger, var(--void-fg-1));
+
 }
 
 /* 协作会话共享卡片：复用 agent card 视觉，仅补充网格/状态行间距 */
