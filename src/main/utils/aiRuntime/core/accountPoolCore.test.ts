@@ -81,6 +81,25 @@ describe('parseAccountPoolsSettings', () => {
     expect(fallback.ok).toBe(false);
   });
 
+  it('子代理映射按归一键去重（保留首个原值展示）', () => {
+    const result = parseAccountPoolsSettings({
+      pools: { default: { accounts: ['a1'] } },
+      subagentPools: { Explore: 'default', ' explore ': 'default' },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join()).toContain('子代理映射重复');
+    }
+    const kept = parseAccountPoolsSettings({
+      pools: { default: { accounts: ['a1'] } },
+      subagentPools: { Explore: 'default' },
+    });
+    expect(kept.ok).toBe(true);
+    if (kept.ok) {
+      expect(kept.settings.subagentPools).toEqual({ Explore: 'default' });
+    }
+  });
+
   it('未知账户拒绝（提供已知集合时）', () => {
     const result = parseAccountPoolsSettings(
       { pools: { default: { accounts: ['a1', 'ghost'] } } },
@@ -116,6 +135,40 @@ describe('resolveSubagentAccountPool', () => {
       mode: 'explicit',
       poolId: 'high',
     });
+  });
+
+  it('映射键按 trim/大小写/NFC 归一后命中（不要求用户改配置原值）', () => {
+    const normalized = settings([pool('low', ['a1']), pool('high', ['a2'])], {
+      subagentPools: { ' Explore ': 'high', 'Cafe\u0301': 'low' },
+    });
+    expect(
+      resolveSubagentAccountPool({ subagentName: 'explore', settings: normalized }),
+    ).toMatchObject({ mode: 'explicit', poolId: 'high' });
+    expect(
+      resolveSubagentAccountPool({ subagentName: 'Café', settings: normalized }),
+    ).toMatchObject({ mode: 'explicit', poolId: 'low' });
+  });
+
+  it('显式 inherit 可达且优先于映射：继承主会话池，未提供时回落缺省池', () => {
+    const normalized = settings([pool('low', ['a1']), pool('high', ['a2'])], {
+      defaultPoolId: 'low',
+      subagentPools: { task: 'low' },
+    });
+    expect(
+      resolveSubagentAccountPool({
+        subagentName: 'task',
+        explicitPoolId: 'inherit',
+        inheritedPoolId: 'high',
+        settings: normalized,
+      }),
+    ).toMatchObject({ mode: 'inherit', poolId: 'high' });
+    expect(
+      resolveSubagentAccountPool({
+        subagentName: 'task',
+        explicitPoolId: 'inherit',
+        settings: normalized,
+      }),
+    ).toMatchObject({ mode: 'default', poolId: 'low' });
   });
 
   it('映射为 inherit 时继承主会话池，未提供主会话池回落缺省池', () => {

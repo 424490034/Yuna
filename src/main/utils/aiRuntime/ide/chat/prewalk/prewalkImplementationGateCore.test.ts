@@ -6,10 +6,17 @@ import { runPrewalkSteps } from './prewalkCore';
 import {
   classifyPrewalkImplementation,
   createPrewalkImplementationTracker,
+  derivePrewalkTouchesNoFiles,
   parsePrewalkImplementationConfig,
   resolvePrewalkWriteTargetKind,
   type PrewalkToolObservation,
 } from './prewalkImplementationGateCore';
+import {
+  clearPrewalkImplementationHandoffs,
+  consumePrewalkImplementationHandoff,
+  markPrewalkImplementationHandoff,
+  resolvePrewalkImplementationHandoffModelId,
+} from './prewalkImplementationHandoffStore';
 
 /** 开启配置 */
 const ON = { enabled: true };
@@ -149,5 +156,82 @@ describe('createPrewalkImplementationTracker', () => {
     expect(tracker.observe([fileWrite()]).handoff).toBe(true);
     expect(checkpoint.threadId).toBe('t-1');
     expect(checkpoint.steps).toEqual([]);
+  });
+});
+
+describe('derivePrewalkTouchesNoFiles', () => {
+  it('计划/协调工具与非文件目标视为未触碰文件', () => {
+    expect(derivePrewalkTouchesNoFiles({ toolName: 'TodoWrite' })).toBe(true);
+    expect(derivePrewalkTouchesNoFiles({ toolName: 'exit_plan_mode' })).toBe(true);
+    expect(
+      derivePrewalkTouchesNoFiles({ toolName: 'write', input: { path: 'agent://task' } }),
+    ).toBe(true);
+  });
+
+  it('直接写文件目标不算未触碰文件', () => {
+    expect(
+      derivePrewalkTouchesNoFiles({ toolName: 'write', input: { path: 'src/a.ts' } }),
+    ).toBe(false);
+    expect(
+      derivePrewalkTouchesNoFiles({ toolName: 'edit', input: { path: 'file:///d/a.ts' } }),
+    ).toBe(false);
+  });
+});
+
+describe('轮次级实现交接（计划模式不覆盖）', () => {
+  beforeEach(() => {
+    clearPrewalkImplementationHandoffs();
+  });
+
+  it('计划工具不触发，文件写入触发一次并可在下一轮消费', () => {
+    const tracker = createPrewalkImplementationTracker(ON);
+    const planObservation: PrewalkToolObservation = {
+      toolName: 'TodoWrite',
+      touchesNoFiles: derivePrewalkTouchesNoFiles({ toolName: 'TodoWrite' }),
+    };
+    expect(tracker.observe([planObservation]).handoff).toBe(false);
+    const writeObservation: PrewalkToolObservation = {
+      ...fileWrite(),
+      touchesNoFiles: derivePrewalkTouchesNoFiles({
+        toolName: 'write',
+        input: { path: 'src/a.ts' },
+      }),
+    };
+    expect(tracker.observe([writeObservation])).toMatchObject({ handoff: true });
+    markPrewalkImplementationHandoff('thread-1', 'direct write');
+    expect(consumePrewalkImplementationHandoff('thread-1').consumed).toBe(true);
+    expect(consumePrewalkImplementationHandoff('thread-1').consumed).toBe(false);
+  });
+
+  it('交接待办按线程隔离（主轮语义），其他线程不会读到', () => {
+    markPrewalkImplementationHandoff('thread-a', 'direct write');
+    expect(consumePrewalkImplementationHandoff('thread-b').consumed).toBe(false);
+    expect(consumePrewalkImplementationHandoff('thread-a').consumed).toBe(true);
+  });
+
+  it('plan 模式不覆盖用户模型选择，chat 模式才生效', () => {
+    expect(
+      resolvePrewalkImplementationHandoffModelId({
+        consumed: true,
+        enabled: true,
+        mode: 'plan',
+        implementModelId: 'impl-model',
+      }),
+    ).toBeUndefined();
+    expect(
+      resolvePrewalkImplementationHandoffModelId({
+        consumed: true,
+        enabled: true,
+        mode: 'chat',
+        implementModelId: 'impl-model',
+      }),
+    ).toBe('impl-model');
+    expect(
+      resolvePrewalkImplementationHandoffModelId({
+        consumed: false,
+        enabled: true,
+        implementModelId: 'impl-model',
+      }),
+    ).toBeUndefined();
   });
 });

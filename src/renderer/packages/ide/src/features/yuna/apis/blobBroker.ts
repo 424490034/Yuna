@@ -36,6 +36,8 @@ export interface BlobBrokerConfigPayload {
 	selfHostedFieldName: string;
 	cacheCapacityBytes: number;
 	ttlHours: number;
+	/** 自托管令牌加密存储是否可用（false 时保存会被主进程拒绝） */
+	tokenEncryptionAvailable: boolean;
 }
 
 /** RPC 请求体 */

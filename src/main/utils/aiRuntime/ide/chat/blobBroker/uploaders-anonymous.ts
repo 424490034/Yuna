@@ -5,6 +5,8 @@
  * 任何失败返回 null（上层继续回退或使用 base64），不抛出阻断发送。
  */
 
+import type { EndpointLookup } from './endpointNetworkPolicy';
+import { guardedFetch } from './guardedFetch';
 import type { UrlUploadInput, UrlUploadResult, UrlUploader } from './types';
 import { withTimeoutSignal } from './timeout';
 
@@ -45,6 +47,8 @@ export interface AnonymousUploaderOptions {
 	timeoutMs?: number;
 	/** 端点覆盖（测试使用） */
 	endpoint?: string;
+	/** DNS 解析器覆盖（测试） */
+	lookupFn?: EndpointLookup;
 }
 
 /** 创建 0x0.st 风格匿名上传器 */
@@ -66,20 +70,28 @@ export function createAnonymousUploader(
 				new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }),
 				input.filename,
 			);
-			let response: Response;
+			let response: Response | null;
 			try {
 				response = await withTimeoutSignal(
 					timeoutMs,
 					(signal) =>
-						fetchImpl(endpoint, {
-							method: 'POST',
-							headers: { 'User-Agent': USER_AGENT },
-							body: form,
-							signal,
+						guardedFetch({
+							url: endpoint,
+							init: {
+								method: 'POST',
+								headers: { 'User-Agent': USER_AGENT },
+								body: form,
+								signal,
+							},
+							fetchImpl,
+							...(options?.lookupFn ? { lookupFn: options.lookupFn } : {}),
 						}),
 					input.signal,
 				);
 			} catch {
+				return null;
+			}
+			if (!response) {
 				return null;
 			}
 			if (!response.ok) {

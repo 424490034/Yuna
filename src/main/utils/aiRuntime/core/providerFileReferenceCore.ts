@@ -33,6 +33,14 @@ const UNSUPPORTED_TEXT_PATTERN =
 /** 响应体中的图片引用相关关键词 */
 const IMAGE_REFERENCE_TEXT_PATTERN = /(image|vision|url|file)/i;
 
+/** 引用回退链标记（嵌套包装时只允许最外层重试一次，避免重复发送） */
+const PROVIDER_REFERENCE_CHAIN_FLAG = Symbol('providerFileReferenceChain');
+
+/** 带引用回退链标记的请求初始化参数 */
+type ProviderReferenceInit = RequestInit & {
+	[PROVIDER_REFERENCE_CHAIN_FLAG]?: true;
+};
+
 /** Anthropic Files API beta 头 */
 export const ANTHROPIC_FILES_BETA = 'files-api-2025-04-14';
 
@@ -485,6 +493,10 @@ export function createProviderFileReferenceFetch(
 	options?: ProviderFileReferenceFetchOptions,
 ): ProviderFileFetchLike {
 	return async (input, init) => {
+		// info 嵌套包装（引用层套引用层）时只由最外层负责一次重试，内层直接透传
+		if ((init as ProviderReferenceInit | undefined)?.[PROVIDER_REFERENCE_CHAIN_FLAG] === true) {
+			return base(input, init);
+		}
 		const body = init?.body;
 		if (typeof body !== 'string' || !hasCandidateRemoteReference(body)) {
 			return base(input, init);
@@ -507,7 +519,12 @@ export function createProviderFileReferenceFetch(
 				requestInit = nextInit;
 			}
 		}
-		const response = await base(input, requestInit);
+		// info 标记已进入引用回退链：内层包装看到标记后不再自行重试
+		const ownerInit: ProviderReferenceInit = {
+			...requestInit,
+			[PROVIDER_REFERENCE_CHAIN_FLAG]: true,
+		};
+		const response = await base(input, ownerInit);
 		if (options?.hasProducedStreamDelta?.() === true) {
 			return response;
 		}
@@ -522,7 +539,12 @@ export function createProviderFileReferenceFetch(
 			return response;
 		}
 		try {
-			const retryResponse = await base(input, { ...init, body: restored.body });
+			const retryInit: ProviderReferenceInit = {
+				...init,
+				body: restored.body,
+				[PROVIDER_REFERENCE_CHAIN_FLAG]: true,
+			};
+			const retryResponse = await base(input, retryInit);
 			if (retryResponse.ok) {
 				markProviderRemoteReferenceUnsupported(providerKey);
 				return retryResponse;

@@ -13,6 +13,7 @@ import {
 	listProviderRemoteReferenceUnsupported,
 } from '../../../core/providerRemoteReferenceSupport';
 import { BlobBroker, type BlobBrokerDecorateOptions } from './broker';
+import { isBlobBrokerSecretStorageAvailable } from './secretStorage';
 import { resolveBlobBrokerSettings } from './settings';
 import { BlobBrokerStore } from './store';
 import type {
@@ -69,6 +70,8 @@ export interface BlobBrokerConfigSummary {
 	cacheCapacityBytes: number;
 	/** 缓存 TTL */
 	ttlHours: number;
+	/** 自托管令牌加密存储是否可用（false 时保存将被拒绝） */
+	tokenEncryptionAvailable: boolean;
 }
 
 /** 设置页统计响应载荷 */
@@ -164,6 +167,7 @@ export class BlobBrokerService {
 				selfHostedFieldName: settings.selfHosted.fieldName,
 				cacheCapacityBytes: settings.cacheCapacityBytes,
 				ttlHours: settings.ttlHours,
+				tokenEncryptionAvailable: isBlobBrokerSecretStorageAvailable(),
 			},
 			remoteReferenceUnsupported: listProviderRemoteReferenceUnsupported(),
 		};

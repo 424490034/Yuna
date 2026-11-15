@@ -4,8 +4,12 @@
 
 import { createSelfHostedUploader } from '../uploaders-self-hosted';
 import { resolveSelfHostedEndpoint } from '../endpointPolicy';
+import { resolveSelfHostedEndpointForNetwork } from '../endpointNetworkPolicy';
 import { createAnonymousUploader } from '../uploaders-anonymous';
 import type { UrlUploadInput } from '../types';
+
+/** 测试 DNS：公网地址 */
+const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34' }];
 
 /** 测试上传入参 */
 const INPUT: UrlUploadInput = {
@@ -32,7 +36,7 @@ describe('blobBroker uploaders', () => {
 		}) as unknown as typeof globalThis.fetch;
 		const uploader = createSelfHostedUploader(
 			{ endpoint: 'https://upload.example/api', token: 'abc', fieldName: 'image' },
-			{ fetchImpl },
+			{ fetchImpl, lookupFn: PUBLIC_LOOKUP },
 		);
 		const result = await uploader?.upload(INPUT);
 		expect(seen.url).toBe('https://upload.example/api');
@@ -125,6 +129,7 @@ describe('blobBroker uploaders', () => {
 		const uploader = createAnonymousUploader({
 			endpoint: 'https://anon.example',
 			fetchImpl,
+			lookupFn: PUBLIC_LOOKUP,
 		});
 		await expect(uploader.upload(INPUT)).resolves.toEqual({
 			url: 'https://anon.example/abc.png',
@@ -142,6 +147,7 @@ describe('blobBroker uploaders', () => {
 		const uploader = createAnonymousUploader({
 			endpoint: 'https://anon.example',
 			fetchImpl,
+			lookupFn: PUBLIC_LOOKUP,
 		});
 		await expect(uploader.upload(INPUT)).resolves.toBeNull();
 	});
@@ -167,10 +173,47 @@ describe('blobBroker uploaders', () => {
 		const uploader = createAnonymousUploader({
 			endpoint: 'https://anon.example',
 			fetchImpl,
+			lookupFn: PUBLIC_LOOKUP,
 		});
 		const pending = uploader.upload({ ...INPUT, signal: controller.signal });
+		// info 等待 DNS 校验与 fetch 进入监听后再中止，验证信号透传
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		controller.abort();
 		await expect(pending).resolves.toBeNull();
 		expect(seenSignal?.aborted).toBe(true);
+	});
+
+	it('DNS 解析后拒绝私网/回环地址（https），http 仅允许回环', async () => {
+		const privateLookup = async () => [{ address: '10.0.0.8' }];
+		await expect(
+			resolveSelfHostedEndpointForNetwork({
+				endpoint: 'https://upload.example/api',
+				lookupFn: privateLookup,
+			}),
+		).resolves.toEqual({ ok: false, reason: 'dns-private-address' });
+
+		const loopbackLookup = async () => [{ address: '127.0.0.1' }];
+		await expect(
+			resolveSelfHostedEndpointForNetwork({
+				endpoint: 'https://upload.example/api',
+				lookupFn: loopbackLookup,
+			}),
+		).resolves.toEqual({ ok: false, reason: 'dns-loopback-https' });
+		await expect(
+			resolveSelfHostedEndpointForNetwork({
+				endpoint: 'http://upload.example/api',
+				lookupFn: loopbackLookup,
+			}),
+		).resolves.toMatchObject({ ok: true });
+	});
+
+	it('自托管上传在 DNS 解析到私网时不发出请求', async () => {
+		const fetchImpl = jest.fn() as unknown as typeof globalThis.fetch;
+		const uploader = createSelfHostedUploader(
+			{ endpoint: 'https://upload.example/api', token: '', fieldName: 'file' },
+			{ fetchImpl, lookupFn: async () => [{ address: '192.168.1.9' }] },
+		);
+		await expect(uploader?.upload(INPUT)).resolves.toBeNull();
+		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });

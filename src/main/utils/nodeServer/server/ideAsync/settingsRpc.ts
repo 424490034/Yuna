@@ -308,9 +308,14 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     }
     // info 每模型提示字段归一：仅显式携带键写入，空值/非法值归一为空映射（清空回退）
     // info 自托管令牌写入前统一加密（已编码值保持；旧版明文自动加密）
-    const incoming = encryptBlobBrokerSelfHostedTokenInSettings(
+    const encryptedSettings = encryptBlobBrokerSelfHostedTokenInSettings(
       body.settings as Record<string, unknown>,
-    ).settings;
+    );
+    // info safeStorage 不可用时明确拒绝写入，禁止静默明文落盘
+    if (encryptedSettings.error) {
+      return { ok: false, error: `blobBroker-token-${encryptedSettings.error}` };
+    }
+    const incoming = encryptedSettings.settings;
     const modelPromptPatch = normalizeModelPromptSettingsFields(incoming.agent);
     const settingsPatch =
       modelPromptPatch &&

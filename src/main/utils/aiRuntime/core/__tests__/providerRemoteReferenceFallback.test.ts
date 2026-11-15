@@ -255,6 +255,29 @@ describe('provider remote reference fallback', () => {
 		expect(seen[0]).toContain('yuna-blob-file.invalid');
 	});
 
+	it('嵌套包装只重试一次（防止引用回退链循环）', async () => {
+		const marker = makeProviderFileMarker('anthropic', 'file-ant');
+		registerProviderInlineReference(marker, {
+			dataUrl: DATA_URL,
+			mimeType: 'image/png',
+			base64: BASE64,
+		});
+		const base = jest.fn(async () => makeResponse(422));
+		const inner = createProviderFileReferenceFetch(base, {
+			providerVendorId: 'anthropic',
+		});
+		const outer = createProviderFileReferenceFetch(inner, {
+			providerVendorId: 'anthropic',
+		});
+		const response = await outer(ANTHROPIC_URL, {
+			method: 'POST',
+			body: anthropicBody(marker),
+		});
+		expect(response.status).toBe(422);
+		// info 最外层重发一次；内层看到链标记直接透传，不产生二次重发
+		expect(base).toHaveBeenCalledTimes(2);
+	});
+
 	it('重发失败时返回原错误状态且不登记标记', async () => {
 		const marker = makeProviderFileMarker('anthropic', 'file-ant');
 		registerProviderInlineReference(marker, {

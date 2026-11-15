@@ -1,7 +1,13 @@
-/** SettingsBlobBrokerStatsSection — 图像外链托管的节省统计展示与刷新。 */
+/** SettingsBlobBrokerStatsSection — 图像外链托管的节省统计展示、缓存清理与刷新。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Modal } from 'antd';
 import { useI18n } from '../../i18n';
-import { useBlobBrokerRpc, type BlobBrokerStatsPayload } from '../../apis/blobBroker';
+import {
+	useBlobBrokerRpc,
+	type BlobBrokerConfigPayload,
+	type BlobBrokerStatsPayload,
+} from '../../apis/blobBroker';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 
 /** 字节数格式化（支持负值：引用可能比原 base64 更长） */
 function formatBytes(bytes: number): string {
@@ -24,10 +30,13 @@ export function SettingsBlobBrokerStatsSection() {
 	const { t } = useI18n();
 	const [, fetchRpc] = useBlobBrokerRpc();
 	const [stats, setStats] = useState<BlobBrokerStatsPayload | null>(null);
+	const [config, setConfig] = useState<BlobBrokerConfigPayload | null>(null);
 	const [unsupportedCount, setUnsupportedCount] = useState(0);
 	const [loading, setLoading] = useState(false);
 	const [clearing, setClearing] = useState(false);
+	const [clearingCache, setClearingCache] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
+	const [cacheFeedback, setCacheFeedback] = useState<string | null>(null);
 	const fetchRef = useRef(fetchRpc);
 	fetchRef.current = fetchRpc;
 
@@ -40,6 +49,7 @@ export function SettingsBlobBrokerStatsSection() {
 			const payload = response?.data;
 			if (payload?.ok && payload.stats) {
 				setStats(payload.stats);
+				setConfig(payload.config ?? null);
 				setUnsupportedCount(payload.remoteReferenceUnsupported?.length ?? 0);
 			} else {
 				setLoadError(payload?.error ?? t('agentSettings.blobBrokerStatsError'));
@@ -74,6 +84,50 @@ export function SettingsBlobBrokerStatsSection() {
 		}
 	}, [t]);
 
+	/** 清空内容寻址缓存（累计统计保留；成功后刷新统计快照） */
+	const clearCache = useCallback(async () => {
+		if (clearingCache) {
+			return;
+		}
+		setClearingCache(true);
+		setCacheFeedback(null);
+		setLoadError(null);
+		try {
+			const response = await fetchRef.current({ data: { action: 'clear' } });
+			const payload = response?.data;
+			if (payload?.ok) {
+				if (payload.stats) {
+					setStats(payload.stats);
+				}
+				setConfig(payload.config ?? null);
+				setUnsupportedCount(payload.remoteReferenceUnsupported?.length ?? 0);
+				setCacheFeedback(
+					t('agentSettings.blobBrokerCacheCleared', { count: payload.cleared ?? 0 }),
+				);
+			} else {
+				setLoadError(payload?.error ?? t('agentSettings.blobBrokerCacheClearError'));
+			}
+		} catch {
+			setLoadError(t('agentSettings.blobBrokerCacheClearError'));
+		} finally {
+			setClearingCache(false);
+		}
+	}, [clearingCache, t]);
+
+	/** 确认后清理缓存（对话框挂载到当前 yuna 根容器） */
+	const confirmClearCache = useCallback(() => {
+		Modal.confirm({
+			title: t('agentSettings.blobBrokerCacheClearTitle'),
+			content: t('agentSettings.blobBrokerCacheClearConfirm'),
+			okText: t('common.confirm'),
+			cancelText: t('common.cancel'),
+			getContainer: getYunaRootPopupContainer,
+			onOk: async () => {
+				await clearCache();
+			},
+		});
+	}, [clearCache, t]);
+
 	// 打开页面即加载一次统计（空依赖 + ref 调用，避免 effect 依赖函数导致重复请求）
 	useEffect(() => {
 		void loadStatsRef.current();
@@ -94,6 +148,16 @@ export function SettingsBlobBrokerStatsSection() {
 				</p>
 			) : null}
 			{loadError ? <p className="ref-settings-field-hint">{loadError}</p> : null}
+			{config && !config.tokenEncryptionAvailable ? (
+				<p className="ref-settings-field-hint" data-testid="blob-broker-token-encryption-warning">
+					{t('agentSettings.blobBrokerTokenEncryptionUnavailable')}
+				</p>
+			) : null}
+			{cacheFeedback ? (
+				<p className="ref-settings-field-hint" data-testid="blob-broker-cache-feedback">
+					{cacheFeedback}
+				</p>
+			) : null}
 			{unsupportedCount > 0 ? (
 				<p className="ref-settings-field-hint" data-testid="blob-broker-unsupported-hint">
 					{t('agentSettings.blobBrokerUnsupportedHint', { count: unsupportedCount })}
@@ -119,6 +183,16 @@ export function SettingsBlobBrokerStatsSection() {
 					{clearing
 						? t('agentSettings.blobBrokerClearingUnsupported')
 						: t('agentSettings.blobBrokerClearUnsupported')}
+				</button>
+				<button
+					type="button"
+					className="ref-settings-agent-new-btn"
+					disabled={clearingCache || (stats?.entries ?? 0) === 0}
+					onClick={confirmClearCache}
+				>
+					{clearingCache
+						? t('agentSettings.blobBrokerCacheClearing')
+						: t('agentSettings.blobBrokerCacheClear')}
 				</button>
 			</div>
 		</div>

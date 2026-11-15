@@ -71,6 +71,15 @@ const DIRECT_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'ast_edit',
 ]);
 
+/** 计划/协调类工具（只更新计划或状态，不落文件） */
+const PLAN_OR_COORDINATION_TOOLS: ReadonlySet<string> = new Set([
+  'todowrite',
+  'todo_write',
+  'exit_plan_mode',
+  'enter_plan_mode',
+  'ask_user_question',
+]);
+
 /** 从入参读取路径候选 */
 function readPath(input: Record<string, unknown> | undefined): string {
   if (!input) {
@@ -109,6 +118,26 @@ export function resolvePrewalkWriteTargetKind(input: Record<string, unknown> | u
     return { kind: 'file', path };
   }
   return { kind: 'file', path };
+}
+
+/**
+ * 从计划/工具目标推导本轮是否未触碰文件。
+ * 计划类工具（TodoWrite/exit_plan_mode 等）与 agent/proc/内部 URL 目标均视为未触碰文件；
+ * 直接文件写入（edit/write 且目标为文件路径）返回 false。
+ * @param observation 工具名与入参
+ * @returns 未触碰文件返回 true
+ */
+export function derivePrewalkTouchesNoFiles(input: {
+  /** 工具名 */
+  toolName: string;
+  /** 工具入参 */
+  input?: Record<string, unknown>;
+}): boolean {
+  const toolName = input.toolName.trim().toLowerCase();
+  if (PLAN_OR_COORDINATION_TOOLS.has(toolName)) {
+    return true;
+  }
+  return resolvePrewalkWriteTargetKind(input.input).kind !== 'file';
 }
 
 /**

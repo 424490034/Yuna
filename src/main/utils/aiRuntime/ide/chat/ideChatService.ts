@@ -542,11 +542,13 @@ import { parseTurnPrewalkConfig, runTurnPrewalk } from './prewalk/prewalkCore';
 // info 实现即交接：写实现判定 → 下一轮切换实现档（默认关闭，与轮内步骤检查共存）
 import {
   createPrewalkImplementationTracker,
+  derivePrewalkTouchesNoFiles,
   parsePrewalkImplementationConfig,
 } from './prewalk/prewalkImplementationGateCore';
 import {
   consumePrewalkImplementationHandoff,
   markPrewalkImplementationHandoff,
+  resolvePrewalkImplementationHandoffModelId,
 } from './prewalk/prewalkImplementationHandoffStore';
 import { takePrewalkXdevDispatch } from './prewalk/prewalkXdevDispatchStore';
 // info 派生后预算重算：轮内压缩/裁剪改变派生视图后按区段增量重估（不整段重算历史）
@@ -12005,11 +12007,41 @@ export async function buildIdeToolSet(
               `[subagent-worker] 任务 ${task.id} 由 ${workerPlan.workerId} 承载计划（决策=${workerPlan.decision?.reason ?? 'unknown'}）`,
             );
           }
+          // info 池选账户与子代理模型厂商匹配：先解析厂商用于候选过滤（失败不阻断，保持无过滤）
+          const previewRawModel = matchedDef?.model?.trim() ?? '';
+          const previewRoleRef = previewRawModel.startsWith('@')
+            ? previewRawModel.slice(1).trim().toLowerCase()
+            : '';
+          const previewRoleModelId = previewRoleRef
+            ? resolveIdeRoleModelId(
+                { roleModels: readIdeRoleModelsSnapshot() },
+                previewRoleRef as IdeAuxiliaryRole,
+              )
+            : undefined;
+          const previewSubModelId =
+            perCallModel ||
+            previewRoleModelId ||
+            (previewRawModel && !previewRawModel.startsWith('@') ? previewRawModel : '') ||
+            threadModelId;
+          const previewModelResolution = previewSubModelId
+            ? resolveIdeModelRuntimeConfig(previewSubModelId, threadId)
+            : null;
+          // info 预览模型解析失败时按后续逻辑回落主对话模型，厂商过滤同口径
+          const previewFallbackResolution =
+            !previewModelResolution?.ok && threadModelId
+              ? resolveIdeModelRuntimeConfig(threadModelId, threadId)
+              : null;
+          const poolVendorId = previewModelResolution?.ok
+            ? previewModelResolution.config.vendorId
+            : previewFallbackResolution?.ok
+              ? previewFallbackResolution.config.vendorId
+              : undefined;
           // info 账户池配额：占用成功记录归属；排队超时回落主池（不阻断派发）
           const poolLease = await leaseSubagentAccountPool({
             taskId: task.id,
             sessionId: threadId,
             prepared: preparedPool,
+            ...(poolVendorId ? { vendorId: poolVendorId } : {}),
           });
           if (poolLease.status === 'leased' && poolLease.poolId && poolLease.accountId) {
             task.accountPoolId = poolLease.poolId;
@@ -13627,6 +13659,7 @@ export async function buildIdeToolSet(
               const poolAuthFailure = handleSubagentAccountPoolAuthFailure({
                 taskId: task.id,
                 statusCode: describeStreamError(err).statusCode,
+                ...(subGateVendorIdRound ? { vendorId: subGateVendorIdRound } : {}),
               });
               if (poolAuthFailure && !isAbortLike && subAgentAuthFailureRetries < 1) {
                 subAgentAuthFailureRetries += 1;
@@ -19227,13 +19260,26 @@ export async function runIdeChatTurn(
   const implementEnabled = parsePrewalkImplementationConfig(
     readAgentSettingsSnapshot().prewalkImplementation,
   ).enabled;
-  const implementModelId =
+  // info 计划模式优先：实现交接待办不得覆盖用户 plan 模式下的模型选择
+  const implementCandidateModelId =
     implementHandoff.consumed && implementEnabled
       ? resolveIdeRoleModelId({ roleModels: readIdeRoleModelsSnapshot() }, 'implement')
       : undefined;
+  const implementModelId = resolvePrewalkImplementationHandoffModelId({
+    consumed: implementHandoff.consumed,
+    enabled: implementEnabled,
+    ...(options.mode ? { mode: options.mode } : {}),
+    ...(implementCandidateModelId ? { implementModelId: implementCandidateModelId } : {}),
+  });
   if (implementHandoff.consumed) {
+    const ignoredReason =
+      options.mode === 'plan'
+        ? '被 plan 模式忽略'
+        : implementEnabled
+          ? '生效'
+          : '被开关关闭忽略';
     aiLogger.info(
-      `[ide-agent] prewalk 实现即交接${implementEnabled ? '生效' : '被开关关闭忽略'}: thread=${threadId}, target=${implementModelId ?? '(未配置，保持会话模型)'}`,
+      `[ide-agent] prewalk 实现即交接${ignoredReason}: thread=${threadId}, target=${implementModelId ?? '(未配置，保持会话模型)'}`,
     );
   }
   const modelId = implementModelId ?? planResolvedModelId;
@@ -22056,20 +22102,27 @@ export async function runIdeChatTurn(
         // info 实现即交接判定（默认关闭）：仅 write 档位设备与直接 edit/write 文件算实现，
         // info exec/进程 stdin/代理消息/未触碰文件均不触发；命中后登记下一轮切换实现档
         if (implementationTracker && step.toolResults && step.toolResults.length > 0) {
-          const observations = step.toolResults.map((result) => ({
-            toolName: result.toolName ?? '',
-            ...(result.toolCallId ? { toolCallId: result.toolCallId } : {}),
-            ...(result.input && typeof result.input === 'object' && !Array.isArray(result.input)
-              ? { input: result.input as Record<string, unknown> }
-              : {}),
-            isError: isToolResultFailure(result.output),
-            ...(result.toolCallId
-              ? (() => {
-                  const meta = takePrewalkXdevDispatch(result.toolCallId);
-                  return meta ? { xdev: meta } : {};
-                })()
-              : {}),
-          }));
+          const observations = step.toolResults.map((result) => {
+            const toolName = result.toolName ?? '';
+            const input =
+              result.input && typeof result.input === 'object' && !Array.isArray(result.input)
+                ? (result.input as Record<string, unknown>)
+                : undefined;
+            return {
+              toolName,
+              ...(result.toolCallId ? { toolCallId: result.toolCallId } : {}),
+              ...(input ? { input } : {}),
+              // info 计划/协调类工具与 agent/proc 目标不落文件，显式标记避免误判为实现
+              touchesNoFiles: derivePrewalkTouchesNoFiles({ toolName, ...(input ? { input } : {}) }),
+              isError: isToolResultFailure(result.output),
+              ...(result.toolCallId
+                ? (() => {
+                    const meta = takePrewalkXdevDispatch(result.toolCallId);
+                    return meta ? { xdev: meta } : {};
+                  })()
+                : {}),
+            };
+          });
           const verdict = implementationTracker.observe(observations);
           if (verdict.handoff) {
             markPrewalkImplementationHandoff(threadId, verdict.reason);

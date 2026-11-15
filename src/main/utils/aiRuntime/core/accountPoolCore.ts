@@ -11,6 +11,11 @@
  * 纯逻辑层：不读设置、不访问磁盘、不依赖具体 provider，便于单测与 worker 复用。
  */
 
+import {
+  findAccountPoolMapping,
+  normalizeAccountPoolAgentName,
+} from '../../../../shared/ide/accountPoolName';
+
 /** 判定状态码是否属于账户池鉴权失败（401/403 认证墙、429 限流墙） */
 export function isAccountPoolAuthFailureStatus(status: number | undefined): boolean {
   return status === 401 || status === 403 || status === 429;
@@ -100,6 +105,8 @@ export interface AccountPoolCandidate {
   id: string;
   /** 是否启用（false 不参与选择） */
   enabled?: boolean;
+  /** 账户所属厂商（跨厂商选择前用于过滤） */
+  vendorId?: string;
 }
 
 /** 选择失败原因 */
@@ -267,6 +274,7 @@ export function parseAccountPoolsSettings(
     }
   }
   const subagentPools: Record<string, string> = {};
+  const seenAgentNames = new Set<string>();
   const rawSubagents = raw.subagentPools;
   if (rawSubagents !== undefined) {
     if (!isRecord(rawSubagents)) {
@@ -279,6 +287,13 @@ export function parseAccountPoolsSettings(
           errors.push('agent.accountPools.subagentPools 存在空名称或空池 id');
           continue;
         }
+        // info 写入侧按归一键去重，但保留用户输入原值用于展示
+        const normalizedAgentName = normalizeAccountPoolAgentName(agentName);
+        if (seenAgentNames.has(normalizedAgentName)) {
+          errors.push(`子代理映射重复（忽略大小写/空格）: ${agentName}`);
+          continue;
+        }
+        seenAgentNames.add(normalizedAgentName);
         if (poolId !== 'inherit' && !pools[poolId]) {
           errors.push(`子代理 ${agentName} 引用未知账户池: ${poolId}`);
           continue;
@@ -308,11 +323,6 @@ export function parseAccountPoolsSettings(
   };
 }
 
-/** 归一化子代理 name 键（大小写与空格不敏感，与定义匹配口径一致） */
-function normalizeAgentName(name: string): string {
-  return name.trim().toLowerCase().replace(/\s+/g, '_');
-}
-
 /**
  * 解析子代理生效账户池：
  * 显式 pool > 子代理映射 > 继承主会话 > 设置缺省池 > 无池。
@@ -330,8 +340,17 @@ export function resolveSubagentAccountPool(input: {
 }): ResolvedSubagentAccountPool {
   const { settings } = input;
   const explicit = readText(input.explicitPoolId);
-  const mapped = settings.subagentPools[normalizeAgentName(input.subagentName)];
-  const requested = explicit || (mapped && mapped !== 'inherit' ? mapped : '');
+  const mapped = findAccountPoolMapping(settings.subagentPools, input.subagentName);
+  const explicitInherit = explicit === 'inherit';
+  const mappedInherit = mapped === 'inherit';
+  // info 显式 inherit 优先于子代理映射：显式配置必须可达且语义明确
+  const requested = explicitInherit
+    ? ''
+    : explicit
+      ? explicit
+      : mapped && !mappedInherit
+        ? mapped
+        : '';
   if (requested) {
     const definition = settings.pools[requested];
     if (!definition) {
@@ -343,7 +362,7 @@ export function resolveSubagentAccountPool(input: {
     }
     return { mode: 'explicit', poolId: requested, definition };
   }
-  if (mapped === 'inherit' || explicit === 'inherit') {
+  if (explicitInherit || mappedInherit) {
     const inherited = readText(input.inheritedPoolId);
     if (inherited && settings.pools[inherited]) {
       return { mode: 'inherit', poolId: inherited, definition: settings.pools[inherited] };
