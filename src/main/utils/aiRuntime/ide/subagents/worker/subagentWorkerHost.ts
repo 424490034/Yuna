@@ -9,10 +9,7 @@
  * - 提供 worker 侧派生决策 / 步预算计算 / 整轮执行入口，供子代理流程按需调用。
  */
 
-import { Worker } from 'node:worker_threads';
 import os from 'node:os';
-import path from 'node:path';
-import { existsSync } from 'node:fs';
 import { readIdeYunaAgentSettings } from '../../chat/ideYunaSettingsStore';
 import {
   parseSubagentWorkerSettings,
@@ -20,16 +17,25 @@ import {
 } from './subagentWorkerSettingsCore';
 import {
   createSubagentWorkerPool,
-  type SubagentWorkerHandle,
   type SubagentWorkerLease,
   type SubagentWorkerPool,
   type SubagentWorkerPoolStats,
 } from './subagentWorkerPoolCore';
 import {
-  createWorkerRpcLink,
-  type WorkerRpcFrame,
-  type WorkerRpcLink,
+  WORKER_RPC_HEARTBEAT_EVENT,
+  WORKER_TURN_HEARTBEAT_INTERVAL_MS,
+  WORKER_TURN_HEARTBEAT_TIMEOUT_MS,
 } from './workerRpcCore';
+import { isAbortLikeWorkerError, SubagentWorkerError } from './workerErrorCore';
+import {
+  createNodeSubagentWorkerHandle,
+  SUBAGENT_WORKER_READY_TIMEOUT_MS,
+  type NodeSubagentWorkerHandleOptions,
+} from './subagentWorkerNodeHandle';
+import {
+  resolveSubagentWorkerEntryPath,
+  resolveSubagentWorkerEntryPathFrom,
+} from './subagentWorkerEntryPath';
 import type {
   WorkerTurnEvent,
   WorkerTurnOutcome,
@@ -39,8 +45,10 @@ import type {
 } from './subagentWorkerTurnCore';
 import { waitBeforeModelCall } from '../../../core/pause/pauseBoundary';
 
-/** worker 入口产物文件名（主进程 bundle 同目录） */
-const SUBAGENT_WORKER_ENTRY_FILE = 'subagentWorkerEntry.js';
+// info 入口路径与真实句柄拆分到独立模块，宿主只保留池与轮次编排
+export { createNodeSubagentWorkerHandle, SUBAGENT_WORKER_READY_TIMEOUT_MS };
+export type { NodeSubagentWorkerHandleOptions };
+export { resolveSubagentWorkerEntryPath, resolveSubagentWorkerEntryPathFrom };
 
 /** 进程级池单例 */
 let poolSingleton: SubagentWorkerPool | undefined;
@@ -60,86 +68,6 @@ function readSystemResources(): { cpuCount: number; totalMemoryBytes: number } {
 export function readSubagentWorkerSettings(): SubagentWorkerSettings {
   const raw = readIdeYunaAgentSettings().subagentWorker;
   return parseSubagentWorkerSettings(raw, readSystemResources());
-}
-
-/**
- * 解析 worker 入口路径（主进程产物目录）。
- * 开发态主进程入口位于 chunks 子目录，生产打包位于 main 根目录：两处依次探测。
- */
-export function resolveSubagentWorkerEntryPath(): string {
-  return resolveSubagentWorkerEntryPathFrom(__dirname);
-}
-
-/** 从指定主进程产物目录解析 worker 入口（存在性判定可注入，便于测试） */
-export function resolveSubagentWorkerEntryPathFrom(
-  baseDir: string,
-  exists: (candidate: string) => boolean = existsSync,
-): string {
-  const direct = path.join(baseDir, SUBAGENT_WORKER_ENTRY_FILE);
-  if (exists(direct)) {
-    return direct;
-  }
-  const parent = path.join(baseDir, '..', SUBAGENT_WORKER_ENTRY_FILE);
-  return exists(parent) ? parent : direct;
-}
-
-/** 真实 worker 句柄：包装 Worker 与 RPC 链路 */
-export function createNodeSubagentWorkerHandle(id: string): SubagentWorkerHandle {
-  const entryPath = resolveSubagentWorkerEntryPath();
-  const worker = new Worker(entryPath);
-  const exitHandlers = new Set<(reason: string) => void>();
-  let closedReason: string | undefined;
-  const link: WorkerRpcLink = createWorkerRpcLink(
-    {
-      send: (frame: WorkerRpcFrame) => worker.postMessage(frame),
-      listen: (handler) => {
-        worker.on('message', handler);
-        return () => {
-          worker.off('message', handler);
-        };
-      },
-    },
-    { name: id },
-  );
-
-  /** 统一退出处理：先关闭链路让在途请求 reject，再通知退出监听者 */
-  const handleExit = (reason: string): void => {
-    if (closedReason !== undefined) {
-      return;
-    }
-    closedReason = reason;
-    link.close(reason);
-    for (const handler of [...exitHandlers]) {
-      handler(reason);
-    }
-    exitHandlers.clear();
-  };
-
-  worker.on('error', (error) => {
-    handleExit(error instanceof Error ? error.message : String(error));
-  });
-  worker.on('exit', (code) => {
-    handleExit(`worker 退出，code=${code}`);
-  });
-
-  return {
-    id,
-    call: (method, ...args) => link.call(method, ...args),
-    notify: (method, ...args) => link.notify(method, ...args),
-    handle: (method, handler) => link.handle(method, handler),
-    unhandle: (method) => link.unhandle(method),
-    onEvent: (handler) => link.onEvent(handler),
-    onExit: (handler) => {
-      exitHandlers.add(handler);
-      return () => {
-        exitHandlers.delete(handler);
-      };
-    },
-    terminate: async (reason) => {
-      handleExit(typeof reason === 'string' ? reason : 'worker 被终止');
-      await worker.terminate();
-    },
-  };
 }
 
 /**
@@ -225,28 +153,35 @@ export async function runSubagentTurnOnWorker(
   const lease: SubagentWorkerLease = input.lease ?? (await getSubagentWorkerPool().acquire());
   // info 事件序号门：只接受本轮的严格递增事件，避免迟到/重复事件污染消费点
   let lastSeq = 0;
-  const detachEvent = input.onEvent
-    ? lease.onEvent((name, payload) => {
-        if (name !== 'turn-event') {
-          return;
-        }
-        const envelope = payload as {
-          turnId?: string;
-          seq?: number;
-          event?: WorkerTurnEvent;
-        };
-        if (envelope.turnId !== input.turnId || !envelope.event) {
-          return;
-        }
-        const seq =
-          typeof envelope.seq === 'number' ? envelope.seq : lastSeq + 1;
-        if (typeof envelope.seq === 'number' && seq <= lastSeq) {
-          return;
-        }
-        lastSeq = seq;
-        input.onEvent?.(envelope.event);
-      })
-    : () => undefined;
+  // info 最近一次心跳时间：worker 事件循环卡死时心跳停摆，超阈值即判定卡死
+  let lastHeartbeatAt = Date.now();
+  const detachEvent = lease.onEvent((name, payload) => {
+    if (name === WORKER_RPC_HEARTBEAT_EVENT) {
+      const beat = payload as { turnId?: string };
+      if (beat.turnId === input.turnId) {
+        lastHeartbeatAt = Date.now();
+      }
+      return;
+    }
+    if (name !== 'turn-event' || !input.onEvent) {
+      return;
+    }
+    const envelope = payload as {
+      turnId?: string;
+      seq?: number;
+      event?: WorkerTurnEvent;
+    };
+    if (envelope.turnId !== input.turnId || !envelope.event) {
+      return;
+    }
+    const seq =
+      typeof envelope.seq === 'number' ? envelope.seq : lastSeq + 1;
+    if (typeof envelope.seq === 'number' && seq <= lastSeq) {
+      return;
+    }
+    lastSeq = seq;
+    input.onEvent(envelope.event);
+  });
   const onAbort = (): void => {
     void lease.call('cancelTurn', input.turnId, 'aborted').catch(() => undefined);
   };
@@ -265,12 +200,44 @@ export async function runSubagentTurnOnWorker(
       signal: input.signal ?? new AbortController().signal,
     });
   });
+  // info 卡死看门狗：心跳正常的长任务不触发，只有连续无心跳才中止并终止 worker
+  let rejectStalled: ((error: Error) => void) | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    rejectStalled = reject;
+  });
+  let stalledFired = false;
+  const watchdog = setInterval(() => {
+    if (stalledFired || Date.now() - lastHeartbeatAt < WORKER_TURN_HEARTBEAT_TIMEOUT_MS) {
+      return;
+    }
+    stalledFired = true;
+    clearInterval(watchdog);
+    rejectStalled?.(
+      new SubagentWorkerError(
+        'WORKER_TURN_STALLED',
+        `子代理 worker 轮次 ${input.turnId} 心跳超时（${WORKER_TURN_HEARTBEAT_TIMEOUT_MS}ms）`,
+      ),
+    );
+    void lease.call('cancelTurn', input.turnId, '心跳超时').catch(() => undefined);
+    void lease.terminate('心跳超时').catch(() => undefined);
+  }, WORKER_TURN_HEARTBEAT_INTERVAL_MS);
+  watchdog.unref?.();
+  const turnPromise = lease.call<WorkerTurnOutcome>('runTurn', {
+    turnId: input.turnId,
+    request: input.request,
+  });
+  // info 卡死竞速后原请求可能迟到 reject：挂空处理避免未处理拒绝逃逸
+  void turnPromise.catch(() => undefined);
   try {
-    return await lease.call<WorkerTurnOutcome>('runTurn', {
-      turnId: input.turnId,
-      request: input.request,
-    });
+    return await Promise.race([turnPromise, stalled]);
+  } catch (error) {
+    // info 非中止失败立即终止 worker：同一轮失败后绝不复用同一 worker
+    if (!isAbortLikeWorkerError(error)) {
+      await lease.terminate('轮次失败').catch(() => undefined);
+    }
+    throw error;
   } finally {
+    clearInterval(watchdog);
     input.signal?.removeEventListener('abort', onAbort);
     lease.unhandle(HOST_BEFORE_MODEL_METHOD);
     lease.unhandle(HOST_EXECUTE_TOOL_METHOD);

@@ -5,6 +5,8 @@
 import {
   createInMemoryRpcPair,
   createWorkerRpcLink,
+  deserializeWorkerError,
+  serializeWorkerError,
   WorkerRpcClosedError,
   WorkerRpcRemoteError,
   type WorkerRpcEndpoint,
@@ -94,6 +96,53 @@ describe('createWorkerRpcLink', () => {
     const pending = link.call('x');
     link.close('done');
     await expect(pending).rejects.toBeInstanceOf(WorkerRpcClosedError);
+  });
+
+  it('错误元数据往返：statusCode/code/cause 保留并恢复为 Error 实例', async () => {
+    const cause = new Error('上游 401');
+    (cause as Error & { statusCode?: number }).statusCode = 401;
+    const source = new Error('rate limited');
+    (source as Error & { statusCode?: number; code?: string }).statusCode = 429;
+    (source as Error & { statusCode?: number; code?: string }).code = 'rate_limited';
+    (source as Error & { cause?: unknown }).cause = cause;
+    const restored = deserializeWorkerError(serializeWorkerError(source));
+    expect(restored).toBeInstanceOf(Error);
+    expect(restored).toMatchObject({
+      name: 'Error',
+      message: 'rate limited',
+      statusCode: 429,
+      code: 'rate_limited',
+    });
+    expect(restored.cause).toBeInstanceOf(Error);
+    expect(restored.cause).toMatchObject({ message: '上游 401', statusCode: 401 });
+  });
+
+  it('RPC 错误帧保留 statusCode（账户轮换分类依赖）', async () => {
+    const pair = createInMemoryRpcPair();
+    pair.right.handle('limited', () => {
+      const error = new Error('请求过于频繁');
+      (error as Error & { statusCode?: number }).statusCode = 429;
+      throw error;
+    });
+    await expect(pair.left.call('limited')).rejects.toMatchObject({
+      statusCode: 429,
+      name: 'Error',
+    });
+    pair.close();
+  });
+
+  it('错误元数据往返：循环 cause 不递归溢出', () => {
+    const first = new Error('first');
+    const second = new Error('second');
+    (first as Error & { cause?: unknown }).cause = second;
+    (second as Error & { cause?: unknown }).cause = first;
+    const payload = serializeWorkerError(first);
+    const restored = deserializeWorkerError(payload);
+    expect(restored.message).toBe('first');
+    expect(restored.cause).toBeInstanceOf(Error);
+    const nested = (restored.cause as Error & { cause?: Error }).cause;
+    expect(nested).toBeInstanceOf(Error);
+    expect(String(nested?.message)).toContain('循环引用');
   });
 
   it('远端错误类可区分（AbortError 与普通错误）', async () => {

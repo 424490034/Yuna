@@ -102,12 +102,19 @@ export interface WorkerTurnDelta {
   text: string;
 }
 
+/** 工具结果的模型可见内容（跨线程纯数据） */
+export type WorkerTurnToolModelOutput =
+  | { type: 'text'; value: string }
+  | { type: 'json'; value: unknown };
+
 /** 工具执行结果 */
 export interface WorkerTurnToolResult {
-  /** 结果文本 */
+  /** 结果文本（界面/轨迹展示口径） */
   output: string;
   /** 是否失败 */
   isError?: boolean;
+  /** 模型可见内容（主线程 toModelOutput 转换结果；缺省按文本回灌） */
+  modelOutput?: WorkerTurnToolModelOutput;
 }
 
 /** worker 内模型桥（模型调用在 worker 本地完成） */
@@ -182,6 +189,7 @@ export type WorkerTurnEvent =
       toolName: string;
       isError: boolean;
       output: string;
+      modelOutput?: WorkerTurnToolModelOutput;
     }
   | { type: 'turn-end'; status: WorkerTurnStatus; steps: number };
 
@@ -241,13 +249,24 @@ function buildAssistantMessage(
   return { role: 'assistant', content };
 }
 
-/** 构造工具结果消息（成功/失败统一按文本回灌） */
+/** 构造工具结果消息（优先使用主线程 toModelOutput 转换后的模型视图） */
 function buildToolMessage(input: {
   toolCallId: string;
   toolName: string;
   output: string;
   isError: boolean;
+  modelOutput?: WorkerTurnToolModelOutput;
 }): ToolModelMessage {
+  // info 有 toModelOutput 结果时按 text/json 回灌，缺失时保持原有文本/错误文本语义
+  const output = (
+    input.modelOutput?.type === 'text'
+      ? { type: 'text' as const, value: input.modelOutput.value }
+      : input.modelOutput?.type === 'json'
+        ? { type: 'json' as const, value: input.modelOutput.value }
+        : input.isError
+          ? { type: 'error-text' as const, value: input.output }
+          : { type: 'text' as const, value: input.output }
+  ) as Extract<ToolModelMessage['content'][number], { type: 'tool-result' }>['output'];
   return {
     role: 'tool',
     content: [
@@ -255,9 +274,7 @@ function buildToolMessage(input: {
         type: 'tool-result',
         toolCallId: input.toolCallId,
         toolName: input.toolName,
-        output: input.isError
-          ? { type: 'error-text', value: input.output }
-          : { type: 'text', value: input.output },
+        output,
       },
     ],
   };
@@ -390,6 +407,7 @@ export async function runWorkerTurn(input: RunWorkerTurnInput): Promise<WorkerTu
           toolName: call.name,
           output: toolResult.output,
           isError: toolResult.isError === true,
+          ...(toolResult.modelOutput ? { modelOutput: toolResult.modelOutput } : {}),
         }),
       );
       input.emit({
@@ -399,6 +417,7 @@ export async function runWorkerTurn(input: RunWorkerTurnInput): Promise<WorkerTu
         toolName: call.name,
         isError: toolResult.isError === true,
         output: toolResult.output,
+        ...(toolResult.modelOutput ? { modelOutput: toolResult.modelOutput } : {}),
       });
     }
     if (yielded) {

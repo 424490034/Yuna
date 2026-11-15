@@ -13,13 +13,18 @@ import type { JSONSchema7 } from '@ai-sdk/provider';
 import { redactCredentials } from '../../../core/credentialPatternsCore';
 import { waitBeforeToolStart } from '../../../core/pause/pauseBoundary';
 import type { SubagentRequestBudget } from '../subagentRequestBudgetCore';
-import { runSubagentTurnViaWorker } from './subagentWorkerLifecycle';
+import {
+  degradeSubagentWorkerTask,
+  runSubagentTurnViaWorker,
+} from './subagentWorkerLifecycle';
+import { isAbortLikeWorkerError, sanitizeWorkerError } from './workerErrorCore';
 import type {
   WorkerTurnEvent,
   WorkerTurnModelConfig,
   WorkerTurnOutcome,
   WorkerTurnToolCall,
   WorkerTurnToolDefinition,
+  WorkerTurnToolModelOutput,
   WorkerTurnToolResult,
   WorkerTurnUsage,
 } from './subagentWorkerTurnCore';
@@ -46,6 +51,8 @@ export interface WorkerSubagentStreamPart {
   input?: unknown;
   /** 工具结果文本 */
   output?: string;
+  /** 工具结果的模型可见内容（toModelOutput 转换结果） */
+  modelOutput?: WorkerTurnToolModelOutput;
   /** 工具错误文本 */
   error?: Error;
   /** 是否工具错误 */
@@ -97,6 +104,8 @@ interface WorkerToolEntry {
   needsApproval?: unknown;
   /** 执行函数 */
   execute?: unknown;
+  /** 把执行结果转为模型可见内容 */
+  toModelOutput?: unknown;
 }
 
 /** 工具执行函数签名 */
@@ -107,6 +116,13 @@ type ToolExecuteFn = (
 
 /** 审批判定函数签名 */
 type ToolNeedsApprovalFn = (input: unknown, context?: unknown) => unknown;
+
+/** 工具输出转换函数签名 */
+type ToolModelOutputFn = (options: {
+  toolCallId: string;
+  input: unknown;
+  output: unknown;
+}) => WorkerTurnToolModelOutput | Promise<WorkerTurnToolModelOutput>;
 
 /** 注入式轮次执行器（默认真实 worker；单测可注入脚本化执行） */
 export type WorkerTurnRunner = (input: {
@@ -172,6 +188,67 @@ function stringifyToolOutput(output: unknown): string {
 /** 错误文本脱敏 */
 function sanitizeErrorMessage(error: unknown): string {
   return redactCredentials(error instanceof Error ? error.message : String(error)).text;
+}
+
+/** 校验并归一工具输出转换结果（非法形态返回 null，保留原始结果回灌） */
+function normalizeToolModelOutput(value: unknown): WorkerTurnToolModelOutput | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as { type?: unknown; value?: unknown };
+  if (record.type === 'text' && typeof record.value === 'string') {
+    return { type: 'text', value: record.value };
+  }
+  if (record.type === 'json') {
+    return { type: 'json', value: record.value };
+  }
+  return null;
+}
+
+/** 执行工具的模型视图转换（未提供或转换失败时返回 null，不改变工具执行结果） */
+async function resolveToolModelOutput(
+  entry: WorkerToolEntry,
+  input: { call: WorkerTurnToolCall; output: unknown },
+): Promise<WorkerTurnToolModelOutput | null> {
+  if (typeof entry.toModelOutput !== 'function') {
+    return null;
+  }
+  try {
+    const converted = await (entry.toModelOutput as ToolModelOutputFn)({
+      toolCallId: input.call.id,
+      input: input.call.args,
+      output: input.output,
+    });
+    return normalizeToolModelOutput(converted);
+  } catch {
+    return null;
+  }
+}
+
+/** 构造保留结构化元数据的 worker 失败错误（消息前缀不覆盖原始分类字段） */
+function buildWorkerFailureError(error: unknown): Error {
+  const sanitized = sanitizeWorkerError(error);
+  const wrapped: Error & {
+    statusCode?: number;
+    status?: number;
+    code?: string | number;
+  } = new Error(`子代理 worker 执行失败: ${sanitized.message}`, { cause: sanitized });
+  wrapped.name = sanitized.name || 'Error';
+  const meta = sanitized as Error & {
+    statusCode?: number;
+    status?: number;
+    code?: string | number;
+  };
+  if (meta.statusCode !== undefined) {
+    wrapped.statusCode = meta.statusCode;
+  }
+  if (meta.status !== undefined) {
+    wrapped.status = meta.status;
+  }
+  if (meta.code !== undefined) {
+    wrapped.code = meta.code;
+  }
+  return wrapped;
 }
 
 /** 解析工具入参 JSON Schema（兼容 AI SDK Schema 与裸 JSON Schema） */
@@ -263,11 +340,18 @@ export function createWorkerToolExecutor(options: {
         ...(options.threadId ? { threadId: options.threadId } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       });
-      const output = await (entry.execute as ToolExecuteFn)(input.call.args, {
+      const rawOutput = await (entry.execute as ToolExecuteFn)(input.call.args, {
         toolCallId: input.call.id,
         abortSignal: input.signal,
       });
-      return { output: stringifyToolOutput(output) };
+      const modelOutput = await resolveToolModelOutput(entry, {
+        call: input.call,
+        output: rawOutput,
+      });
+      return {
+        output: stringifyToolOutput(rawOutput),
+        ...(modelOutput ? { modelOutput } : {}),
+      };
     } catch (error) {
       return {
         output: sanitizeErrorMessage(error),
@@ -389,6 +473,7 @@ function mapEventToPart(event: WorkerTurnEvent): WorkerSubagentStreamPart | null
             toolCallId: event.toolCallId,
             toolName: event.toolName,
             output: event.output,
+            ...(event.modelOutput ? { modelOutput: event.modelOutput } : {}),
             isError: true,
           }
         : {
@@ -396,6 +481,7 @@ function mapEventToPart(event: WorkerTurnEvent): WorkerSubagentStreamPart | null
             toolCallId: event.toolCallId,
             toolName: event.toolName,
             output: event.output,
+            ...(event.modelOutput ? { modelOutput: event.modelOutput } : {}),
             isError: false,
           };
     default:
@@ -523,15 +609,18 @@ export function createWorkerSubagentStream(
     },
     (error: unknown) => {
       // info 失败经队列传播：有回退且未产生事件时由回退包装切换进程内路径；
-      // info 保留错误名（AbortError 等）供调用方按中止语义分类
-      const safe = new Error(`子代理 worker 执行失败: ${sanitizeErrorMessage(error)}`);
-      safe.name = error instanceof Error && error.name ? error.name : 'Error';
+      // info 保留错误名与 statusCode/code/cause，主线程账户池轮换分类不丢证据
+      const safe = buildWorkerFailureError(error);
       if (
         safe.name === 'AbortError' ||
         input.signal?.aborted === true ||
-        sanitizeErrorMessage(error).includes('aborted')
+        isAbortLikeWorkerError(error)
       ) {
         aborted = true;
+      }
+      // info 非中止失败标记任务降级：后续轮次不再把同一任务送回 worker
+      if (!aborted && !input.runTurn) {
+        degradeSubagentWorkerTask(input.taskId, safe.message);
       }
       queue.end(safe);
     },

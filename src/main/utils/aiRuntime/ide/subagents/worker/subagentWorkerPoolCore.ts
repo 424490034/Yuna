@@ -12,6 +12,7 @@
 
 import type { SubagentWorkerSettings } from './subagentWorkerSettingsCore';
 import { WorkerRpcClosedError } from './workerRpcCore';
+import { SubagentWorkerError } from './workerErrorCore';
 
 /** 池内 worker 句柄（生产实现包装 node:worker_threads，测试实现可为内存对象） */
 export interface SubagentWorkerHandle {
@@ -29,6 +30,8 @@ export interface SubagentWorkerHandle {
   onEvent(handler: (name: string, payload: unknown) => void): () => void;
   /** 订阅退出（崩溃/终止）事件 */
   onExit(handler: (reason: string) => void): () => void;
+  /** 是否健康（启动超时/退出后不再复用） */
+  isHealthy(): boolean;
   /** 终止 worker */
   terminate(reason?: string): Promise<void> | void;
 }
@@ -47,6 +50,8 @@ export interface SubagentWorkerLease {
   unhandle(method: string): void;
   /** 订阅退出事件（worker 崩溃时通知调用方收尾） */
   onExit(handler: (reason: string) => void): () => void;
+  /** 终止 worker（卡死/不可恢复失败时调用，终止后租约自动归还） */
+  terminate(reason?: string): Promise<void>;
   /** 归还租约（幂等） */
   release(): void;
   /** 是否已归还 */
@@ -73,12 +78,17 @@ export interface SubagentWorkerPoolStats {
   shutdown: boolean;
 }
 
+/** acquire 排队/启动等待超时（缺省 10 秒） */
+export const SUBAGENT_WORKER_ACQUIRE_TIMEOUT_MS = 10_000;
+
 /** 池创建选项 */
 export interface SubagentWorkerPoolOptions {
   /** worker 设置（enabled=false 时 acquire 直接拒绝） */
   settings: SubagentWorkerSettings;
   /** worker 工厂（异步允许真实启动耗时） */
   createWorker: (id: string) => SubagentWorkerHandle | Promise<SubagentWorkerHandle>;
+  /** acquire 等待超时（缺省 10 秒；超时 reject，调用方回退） */
+  acquireTimeoutMs?: number;
 }
 
 /** 池接口 */
@@ -113,11 +123,16 @@ interface WaitingAcquire {
   resolve(lease: SubagentWorkerLease): void;
   /** 失败结算 */
   reject(error: Error): void;
+  /** 是否已结算（超时后迟到的创建结果直接丢弃） */
+  settled: boolean;
+  /** 等待超时定时器 */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 /** 创建子代理 worker 池 */
 export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): SubagentWorkerPool {
   const { settings } = options;
+  const acquireTimeoutMs = options.acquireTimeoutMs ?? SUBAGENT_WORKER_ACQUIRE_TIMEOUT_MS;
   const workers = new Map<string, WorkerRecord>();
   const waiting: WaitingAcquire[] = [];
   let nextWorkerId = 1;
@@ -126,6 +141,39 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
   let crashed = 0;
   let shuttingDown = false;
   let shutdownReason = 'pool shutdown';
+
+  /** 清空等待者超时定时器 */
+  const clearWaiterTimer = (waiter: WaitingAcquire): void => {
+    if (waiter.timer !== undefined) {
+      clearTimeout(waiter.timer);
+      waiter.timer = undefined;
+    }
+  };
+
+  /** 成功结算等待者（幂等，先清定时器再 resolve） */
+  const resolveWaiter = (waiter: WaitingAcquire, lease: SubagentWorkerLease): void => {
+    if (waiter.settled) {
+      lease.release();
+      return;
+    }
+    waiter.settled = true;
+    clearWaiterTimer(waiter);
+    waiter.resolve(lease);
+  };
+
+  /** 失败结算等待者（幂等，超时/关闭共用） */
+  const rejectWaiter = (waiter: WaitingAcquire, error: Error): void => {
+    if (waiter.settled) {
+      return;
+    }
+    waiter.settled = true;
+    clearWaiterTimer(waiter);
+    const index = waiting.indexOf(waiter);
+    if (index >= 0) {
+      waiting.splice(index, 1);
+    }
+    waiter.reject(error);
+  };
 
   /** 为空闲 worker 启动回收定时器 */
   const armIdleTimer = (record: WorkerRecord): void => {
@@ -137,7 +185,9 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         return;
       }
       forget(record);
-      void record.handle.terminate('idle-timeout');
+      void record.handle.terminate(
+        record.handle.isHealthy() ? 'idle-timeout' : 'worker 不健康',
+      );
     }, settings.idleTimeoutMs);
     timer.unref?.();
     record.idleTimer = timer;
@@ -198,6 +248,17 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
           record.leaseExitHandlers.delete(handler);
         };
       },
+      async terminate(reason?: string) {
+        if (released) {
+          return;
+        }
+        record.dead = true;
+        try {
+          await record.handle.terminate(reason ?? 'worker 被终止');
+        } finally {
+          lease.release();
+        }
+      },
       release() {
         if (released) {
           return;
@@ -231,18 +292,21 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
 
   /** 将空闲 worker 交付给等待者（标记忙碌） */
   const deliver = (record: WorkerRecord, waiter: WaitingAcquire): void => {
+    if (waiter.settled) {
+      return;
+    }
     if (record.idleTimer !== undefined) {
       clearTimeout(record.idleTimer);
       record.idleTimer = undefined;
     }
     record.busy = true;
-    waiter.resolve(createLease(record));
+    resolveWaiter(waiter, createLease(record));
   };
 
-  /** 寻找空闲 worker */
+  /** 寻找空闲且健康的 worker（启动超时/退出的 host 永不复用） */
   const findIdle = (): WorkerRecord | undefined => {
     for (const record of workers.values()) {
-      if (!record.busy && !record.dead) {
+      if (!record.busy && !record.dead && record.handle.isHealthy()) {
         return record;
       }
     }
@@ -257,9 +321,13 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       const handle = await options.createWorker(id);
       creating -= 1;
       created += 1;
+      if (waiter.settled) {
+        void handle.terminate('acquire 已超时');
+        return;
+      }
       if (shuttingDown) {
         void handle.terminate(shutdownReason);
-        waiter.reject(new WorkerRpcClosedError(shutdownReason));
+        rejectWaiter(waiter, new WorkerRpcClosedError(shutdownReason));
         return;
       }
       const record: WorkerRecord = {
@@ -274,7 +342,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       deliver(record, waiter);
     } catch (error) {
       creating -= 1;
-      waiter.reject(error instanceof Error ? error : new Error(String(error)));
+      rejectWaiter(waiter, error instanceof Error ? error : new Error(String(error)));
       dispatchWaiters();
     }
   };
@@ -331,7 +399,18 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         );
       }
       return new Promise((resolve, reject) => {
-        const waiter: WaitingAcquire = { resolve, reject };
+        const waiter: WaitingAcquire = { resolve, reject, settled: false };
+        // info 排队/启动都纳入统一等待超时，worker 卡死时调用方可确定回退
+        waiter.timer = setTimeout(() => {
+          rejectWaiter(
+            waiter,
+            new SubagentWorkerError(
+              'WORKER_ACQUIRE_TIMEOUT',
+              `子代理 worker 租约等待超时（${acquireTimeoutMs}ms）`,
+            ),
+          );
+        }, acquireTimeoutMs);
+        waiter.timer.unref?.();
         // info 复用空闲 worker
         const idle = findIdle();
         if (idle) {
@@ -371,7 +450,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       shutdownReason = reason;
       const error = new WorkerRpcClosedError(reason);
       for (const waiter of waiting.splice(0)) {
-        waiter.reject(error);
+        rejectWaiter(waiter, error);
       }
       const records = [...workers.values()];
       workers.clear();

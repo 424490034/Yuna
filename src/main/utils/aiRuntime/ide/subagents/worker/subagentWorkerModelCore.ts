@@ -20,7 +20,7 @@ import {
 } from 'ai';
 import { createLanguageModel } from '../../../core/modelFactory';
 import { extractStepUsage } from '../../../core/usageObserver';
-import { redactCredentials } from '../../../core/credentialPatternsCore';
+import { sanitizeWorkerError } from './workerErrorCore';
 import type { AIAssistantRuntimeConfig } from '../../../core/types';
 import type {
   WorkerTurnDelta,
@@ -202,12 +202,7 @@ export async function streamWorkerModelStep(
       ...(usage ? { usage } : {}),
     };
   } catch (error) {
-    // info worker 侧错误文本先做凭证脱敏，避免密钥随错误帧回传主线程日志
-    const message = redactCredentials(
-      error instanceof Error ? error.message : String(error),
-    ).text;
-    const safe = new Error(message);
-    safe.name = error instanceof Error && error.name ? error.name : 'Error';
-    throw safe;
+    // info 脱敏同时保留 statusCode/code/cause，主线程账户池轮换分类不丢证据
+    throw sanitizeWorkerError(error);
   }
 }
