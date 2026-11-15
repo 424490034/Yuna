@@ -11,6 +11,7 @@ import {
   type WorkerSubagentStreamPart,
   type WorkerSubagentStreamResult,
 } from './subagentWorkerStreamAdapter';
+import { z } from 'zod';
 import { describeStreamError } from '../../../core/streamErrorHandler';
 import type { WorkerTurnEvent, WorkerTurnOutcome } from './subagentWorkerTurnCore';
 
@@ -374,5 +375,27 @@ describe('collectWorkerToolDefinitions', () => {
         inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
       },
     ]);
+  });
+
+  it('Zod 入参转换为纯 JSON Schema（不残留 def/parse 等函数）', async () => {
+    const definitions = await collectWorkerToolDefinitions(
+      {
+        status: {
+          description: '状态',
+          inputSchema: z.object({
+            status: z.enum(['ok', 'fail']),
+            count: z.number().int().optional(),
+          }),
+        },
+      },
+      null,
+    );
+    expect(definitions).toHaveLength(1);
+    const schema = definitions[0]?.inputSchema as Record<string, unknown>;
+    expect(schema.type).toBe('object');
+    expect(schema.properties).toBeDefined();
+    expect('def' in schema).toBe(false);
+    expect('parse' in schema).toBe(false);
+    expect(() => structuredClone(definitions)).not.toThrow();
   });
 });

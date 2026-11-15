@@ -44,6 +44,8 @@ import type {
   WorkerTurnToolCall,
 } from './subagentWorkerTurnCore';
 import { waitBeforeModelCall } from '../../../core/pause/pauseBoundary';
+import { aiLogger } from '../../../../logger';
+import { sanitizeWorkerPayload } from './workerPayloadCore';
 
 // info 入口路径与真实句柄拆分到独立模块，宿主只保留池与轮次编排
 export { createNodeSubagentWorkerHandle, SUBAGENT_WORKER_READY_TIMEOUT_MS };
@@ -222,9 +224,25 @@ export async function runSubagentTurnOnWorker(
     void lease.terminate('心跳超时').catch(() => undefined);
   }, WORKER_TURN_HEARTBEAT_INTERVAL_MS);
   watchdog.unref?.();
+  // info worker 请求必须可 structuredClone：剔除函数/Symbol 并汇总记录污染路径
+  let strippedCount = 0;
+  const strippedSamples: string[] = [];
+  const request = sanitizeWorkerPayload(input.request, {
+    onStripped: (field) => {
+      strippedCount += 1;
+      if (strippedSamples.length < 5) {
+        strippedSamples.push(`${field.path}(${field.kind})`);
+      }
+    },
+  });
+  if (strippedCount > 0) {
+    aiLogger.warn(
+      `[subagent-worker] 请求含 ${strippedCount} 个不可克隆字段，已剔除；示例: ${strippedSamples.join(', ')}`,
+    );
+  }
   const turnPromise = lease.call<WorkerTurnOutcome>('runTurn', {
     turnId: input.turnId,
-    request: input.request,
+    request,
   });
   // info 卡死竞速后原请求可能迟到 reject：挂空处理避免未处理拒绝逃逸
   void turnPromise.catch(() => undefined);

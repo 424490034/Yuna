@@ -251,15 +251,37 @@ function buildWorkerFailureError(error: unknown): Error {
   return wrapped;
 }
 
-/** 解析工具入参 JSON Schema（兼容 AI SDK Schema 与裸 JSON Schema） */
+/** 判定是否为 schema 对象（Zod/Standard Schema/AI SDK Schema），避免误当裸 JSON */
+function isSchemaLike(input: object): boolean {
+  const record = input as {
+    jsonSchema?: unknown;
+    parse?: unknown;
+    def?: unknown;
+    _def?: unknown;
+    _zod?: unknown;
+    '~standard'?: unknown;
+  };
+  return (
+    record.jsonSchema !== undefined ||
+    typeof record.parse === 'function' ||
+    record.def !== undefined ||
+    record._def !== undefined ||
+    record._zod !== undefined ||
+    record['~standard'] !== undefined
+  );
+}
+
+/** 解析工具入参 JSON Schema（兼容 AI SDK Schema、Zod/Standard Schema 与裸 JSON Schema） */
 async function resolveToolJsonSchema(input: unknown): Promise<JSONSchema7 | null> {
-  if (!input || typeof input !== 'object') {
+  if (!input || (typeof input !== 'object' && typeof input !== 'function')) {
     return null;
   }
-  const record = input as { jsonSchema?: unknown; type?: unknown; properties?: unknown };
-  // info 裸 JSON Schema：直接可用
-  if (record.jsonSchema === undefined && (record.type !== undefined || record.properties !== undefined)) {
-    return record as unknown as JSONSchema7;
+  // info 裸 JSON Schema：仅当不含 schema 对象标记时才直接使用
+  if (typeof input === 'object' && !isSchemaLike(input)) {
+    const record = input as { type?: unknown; properties?: unknown; $schema?: unknown };
+    return record.type !== undefined || record.properties !== undefined || record.$schema !== undefined
+      ? (record as unknown as JSONSchema7)
+      : null;
   }
   const schema = asSchema(input as Parameters<typeof asSchema>[0]);
   const resolved = await Promise.resolve(schema.jsonSchema as JSONSchema7);
