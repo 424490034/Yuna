@@ -13,6 +13,11 @@ import {
   readString,
   sendBridgeError,
 } from './httpHelpers';
+import { sendMdxpError } from './mdxpErrors';
+import { MDXP_ERRORS } from './mdxpProtocol';
+import { createMdxpRouter } from './mdxpRouter';
+import { MdxpError } from './mdxpTypes';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import type { PairingService } from './pairingService';
 import {
   assertExtensionOrigin,
@@ -42,6 +47,8 @@ export interface BridgeHttpOptions {
   getHealth: () => BridgeHealthInfo;
   /** 获取配对阶段 */
   getPairingPhase: () => PairPhase | 'idle';
+  /** 获取引擎状态 */
+  getEngineStatus?: () => Promise<MdxpEngineStatus> | MdxpEngineStatus;
 }
 
 /**
@@ -58,6 +65,7 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
     getPort,
     getHealth,
     getPairingPhase,
+    getEngineStatus,
   } = options;
   const app = express();
   app.disable('x-powered-by');
@@ -70,6 +78,18 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
       return;
     }
     if (!applyCors(req, res, true)) {
+      if (req.path === '/mdxp' || req.path === '/mdxp/events') {
+        sendMdxpError(
+          res,
+          null,
+          new MdxpError(
+            MDXP_ERRORS.permissionDenied,
+            '来源不被允许',
+            403,
+          ),
+        );
+        return;
+      }
       res.status(403).json({
         error: { code: 'ORIGIN_REJECTED', message: '来源不被允许' },
       });
@@ -243,11 +263,42 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
     }),
   );
 
+  app.use(
+    createMdxpRouter({
+      authenticator,
+      submission,
+      tasks,
+      getHealth,
+      getEngineStatus,
+    }),
+  );
+
   app.use((_req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: '接口不存在' },
     });
   });
+
+  app.use(
+    (
+      error: unknown,
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ) => {
+      if (req.path !== '/mdxp') {
+        next(error);
+        return;
+      }
+      const statusCode = (error as { status?: number }).status === 413 ? 413 : 400;
+      const mdxpError = new MdxpError(
+        statusCode === 413 ? MDXP_ERRORS.invalidRequest : MDXP_ERRORS.parse,
+        statusCode === 413 ? '请求体过大' : '请求体不是合法 JSON',
+        statusCode,
+      );
+      sendMdxpError(res, null, mdxpError);
+    },
+  );
 
   app.use(
     (

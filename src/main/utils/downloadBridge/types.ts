@@ -273,3 +273,33 @@ export interface BridgeTaskListResult {
   /** Task snapshots */
   tasks: BridgeTaskSummary[];
 }
+
+/** Task type exposed by the MDXP facade */
+export type BridgeTaskType =
+  | 'http'
+  | 'ftp'
+  | 'bt'
+  | 'magnet'
+  | 'metalink'
+  | 'hls'
+  | 'dash';
+
+/** Extended task snapshot used by the MDXP facade */
+export interface BridgeTaskDetail extends BridgeTaskSummary {
+  /** Task type */
+  type: BridgeTaskType;
+  /** Error message */
+  error: string | null;
+  /** Error code */
+  errorCode: string | null;
+  /** Estimated remaining seconds */
+  etaSec: number | null;
+  /** Creation timestamp */
+  createdAt: number;
+  /** Finish timestamp */
+  finishedAt: number;
+  /** Final file path */
+  finalPath: string | null;
+  /** BitTorrent info hash */
+  infoHash: string | null;
+}

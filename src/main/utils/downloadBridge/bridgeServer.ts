@@ -15,6 +15,7 @@ import type { BridgeTaskController } from './bridgeTasks';
 import { BridgeConnectionRegistry } from './connectionRegistry';
 import type { DownloadSubmitter } from './downloadSubmit';
 import { BridgeError } from './errors';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import type { PairingService } from './pairingService';
 import type { TrustedClientStore } from './tokenStore';
 import { DOWNLOAD_BRIDGE_PROTOCOL_VERSION } from './types';
@@ -42,6 +43,8 @@ export interface DownloadBridgeServerOptions {
   ports?: readonly number[];
   /** 时钟 */
   now?: () => number;
+  /** 获取引擎状态 */
+  getEngineStatus?: () => Promise<MdxpEngineStatus> | MdxpEngineStatus;
 }
 
 /**
@@ -55,6 +58,9 @@ export class DownloadBridgeServer {
   private readonly connections = new BridgeConnectionRegistry();
   private readonly submission: BridgeSubmissionService;
   private readonly tasks: BridgeTaskController | undefined;
+  private readonly getEngineStatus:
+    | (() => Promise<MdxpEngineStatus> | MdxpEngineStatus)
+    | undefined;
   private httpServer: http.Server | null = null;
   private detachWebSocket: (() => void) | null = null;
   private port: number | null = null;
@@ -64,6 +70,7 @@ export class DownloadBridgeServer {
     this.pairing = options.pairing;
     this.ports = options.ports ?? DOWNLOAD_BRIDGE_PORTS;
     this.tasks = options.tasks;
+    this.getEngineStatus = options.getEngineStatus;
     this.submission = createBridgeSubmissionService({
       submitter: options.submitter,
       store: options.store,
@@ -87,6 +94,7 @@ export class DownloadBridgeServer {
       getPort: () => this.port,
       getHealth: () => this.getHealth(),
       getPairingPhase: () => this.pairing.getPhase(),
+      getEngineStatus: this.getEngineStatus,
     });
     for (const candidate of [...this.ports, 0]) {
       const server = http.createServer(app);

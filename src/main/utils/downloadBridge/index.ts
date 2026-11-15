@@ -8,6 +8,7 @@ import {
   type BridgeTaskEngineClient,
 } from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import { PairingService } from './pairingService';
 import {
   disposeSharedMediaDownloader,
@@ -31,6 +32,36 @@ let runtime: DownloadBridgeRuntime | null = null;
 
 /** 启动中的 Promise，避免并发重复启动 */
 let starting: Promise<void> | null = null;
+
+/**
+ * 读取 aria2 引擎状态
+ * @returns 引擎状态
+ */
+const readEngineStatus = async (): Promise<MdxpEngineStatus> => {
+  const client = Aria2Application.engineClient;
+  if (!client) {
+    return { state: 'stopped', version: null, error: null };
+  }
+  if (!Aria2Application.engineClientReady) {
+    return { state: 'starting', version: null, error: null };
+  }
+  try {
+    const info: unknown = await client.getVersion();
+    const version =
+      info &&
+      typeof info === 'object' &&
+      typeof (info as { version?: unknown }).version === 'string'
+        ? (info as { version: string }).version
+        : null;
+    return { state: 'ready', version, error: null };
+  } catch (error) {
+    return {
+      state: 'failed',
+      version: null,
+      error: error instanceof Error ? error.message : '引擎状态读取失败',
+    };
+  }
+};
 
 /**
  * 启动本地下载桥
@@ -67,6 +98,7 @@ export const startDownloadBridge = async (): Promise<void> => {
             | undefined,
         getMediaDownloader: getSharedMediaDownloader,
       }),
+      getEngineStatus: readEngineStatus,
     });
     await server.start();
     runtime = { server, store, pairing };
