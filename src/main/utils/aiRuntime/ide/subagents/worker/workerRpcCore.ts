@@ -11,6 +11,29 @@
  * 本模块不导入 worker_threads，主线程与 worker 使用同一实现，便于注入内存端点做单测。
  */
 
+import {
+  deserializeWorkerError,
+  serializeWorkerError,
+  WorkerRpcRemoteError,
+  type WorkerRpcErrorPayload,
+} from './workerErrorCore';
+
+// info 错误序列化/重建统一由 workerErrorCore 提供（保留结构化元数据）
+export { deserializeWorkerError, serializeWorkerError, WorkerRpcRemoteError };
+export type { WorkerRpcErrorPayload, WorkerRpcRemoteErrorOptions } from './workerErrorCore';
+
+/** worker 就绪握手事件名（主线程据此判定启动成功） */
+export const WORKER_RPC_READY_EVENT = 'worker-ready';
+
+/** 轮次心跳事件名（worker 在 runTurn 期间周期上报） */
+export const WORKER_RPC_HEARTBEAT_EVENT = 'turn-heartbeat';
+
+/** 轮次心跳上报间隔（15 秒） */
+export const WORKER_TURN_HEARTBEAT_INTERVAL_MS = 15_000;
+
+/** 无心跳判定卡死的阈值（60 秒，长任务心跳不断即不误杀） */
+export const WORKER_TURN_HEARTBEAT_TIMEOUT_MS = 60_000;
+
 /** RPC 线上帧（请求 / 响应 / 通知 / 流事件 / 取消） */
 export type WorkerRpcFrame =
   | { t: 'call'; id: number; m: string; a: unknown[] }
@@ -19,14 +42,6 @@ export type WorkerRpcFrame =
   | { t: 'note'; m: string; a: unknown[] }
   | { t: 'event'; name: string; p: unknown }
   | { t: 'cancel'; id: number; reason?: string };
-
-/** 跨线程错误载荷（线程间无法传递 Error 实例语义，按结构重建） */
-export interface WorkerRpcErrorPayload {
-  /** 错误名 */
-  name: string;
-  /** 错误消息 */
-  message: string;
-}
 
 /** 传输端点（主线程侧 worker 包装 / worker 侧 parentPort 包装） */
 export interface WorkerRpcEndpoint {
@@ -41,14 +56,6 @@ export class WorkerRpcClosedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'WorkerRpcClosedError';
-  }
-}
-
-/** RPC 远端处理错误（由错误帧重建） */
-export class WorkerRpcRemoteError extends Error {
-  constructor(message: string, name: string) {
-    super(message);
-    this.name = name;
   }
 }
 
@@ -101,20 +108,14 @@ interface NotifyHandler {
   invoke(args: unknown[]): void;
 }
 
-/** 错误帧构造（非 Error 值统一转字符串） */
+/** 错误帧构造（保留结构化字段） */
 function toErrorPayload(error: unknown): WorkerRpcErrorPayload {
-  if (error instanceof Error) {
-    return { name: error.name || 'Error', message: error.message };
-  }
-  return { name: 'Error', message: String(error) };
+  return serializeWorkerError(error);
 }
 
-/** 由错误载荷重建错误实例（保留名称，便于调用方分类） */
+/** 由错误载荷重建错误实例（保留名称与结构化字段） */
 function fromErrorPayload(payload: WorkerRpcErrorPayload): Error {
-  if (payload.name === 'AbortError') {
-    return new WorkerRpcRemoteError(payload.message, 'AbortError');
-  }
-  return new WorkerRpcRemoteError(payload.message, payload.name || 'Error');
+  return deserializeWorkerError(payload);
 }
 
 /**

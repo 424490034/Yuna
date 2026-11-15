@@ -18,15 +18,22 @@ import type { SpawnDecision, SpawnPolicyInput } from '../spawnPolicyCore';
 import type { SubagentStepBudget } from '../subagentBudgetCore';
 import type { SubagentWorkerLease } from './subagentWorkerPoolCore';
 import type { WorkerTurnOutcome } from './subagentWorkerTurnCore';
+import { SubagentWorkerError } from './workerErrorCore';
 
 /** 租约开启超时（worker 冷启动与计划计算的硬上限；超时回退进程内路径） */
-const WORKER_LEASE_OPEN_TIMEOUT_MS = 5_000;
+const WORKER_LEASE_OPEN_TIMEOUT_MS = 10_000;
+
+/** 任务终态等待取消帧的兜底上限（超时则终止 worker，避免租约永久占用） */
+const WORKER_TASK_CANCEL_TIMEOUT_MS = 5_000;
 
 /** 任务 id → 在途租约 */
 const leases = new Map<string, SubagentWorkerLease>();
 
 /** 任务 id → 退出监听解绑（租约归还时清理，避免监听器累积） */
 const leaseExitDetachers = new Map<string, () => void>();
+
+/** 任务 id → 降级原因（同任务失败后不再送回 worker） */
+const degradedTasks = new Map<string, string>();
 
 /** 带超时的 promise 包装（超时 reject，调用方回退） */
 async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -42,6 +49,31 @@ async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 标记任务 worker 路径降级：终止在途租约，后续轮次直接走进程内路径。
+ * 同一轮失败后不得再把任务送回同一 worker，避免重复挂起。
+ */
+export function degradeSubagentWorkerTask(taskId: string, reason: string): void {
+  if (degradedTasks.has(taskId)) {
+    return;
+  }
+  degradedTasks.set(taskId, reason);
+  aiLogger.warn(`[subagent-worker] 任务 ${taskId} 降级进程内路径: ${reason}`);
+  const lease = leases.get(taskId);
+  if (!lease) {
+    return;
+  }
+  leases.delete(taskId);
+  leaseExitDetachers.get(taskId)?.();
+  leaseExitDetachers.delete(taskId);
+  void lease.terminate(reason).catch(() => undefined);
+}
+
+/** 查询任务是否已降级（观测/测试） */
+export function isSubagentWorkerTaskDegraded(taskId: string): boolean {
+  return degradedTasks.has(taskId);
 }
 
 /** worker 计划结果 */
@@ -100,7 +132,7 @@ export async function openSubagentWorkerLease(input: {
       budget: plan.budget,
     };
   } catch (error) {
-    lease.release();
+    void lease.terminate('计划计算失败').catch(() => undefined);
     const reason = error instanceof Error ? error.message : String(error);
     aiLogger.warn(`[subagent-worker] 计划计算失败，回退进程内路径: ${reason}`);
     return { status: 'fallback', reason };
@@ -121,6 +153,7 @@ async function planOnLease(
 
 /** 释放任务租约（幂等；终态回调与移除线程共用） */
 export function releaseSubagentWorkerTask(taskId: string, reason?: string): void {
+  degradedTasks.delete(taskId);
   const lease = leases.get(taskId);
   if (!lease) {
     return;
@@ -128,11 +161,29 @@ export function releaseSubagentWorkerTask(taskId: string, reason?: string): void
   leases.delete(taskId);
   leaseExitDetachers.get(taskId)?.();
   leaseExitDetachers.delete(taskId);
-  // info 先传递取消，待取消帧结算后再归还租约，避免上一轮清理期间 worker 被下一任务复用
-  void lease
-    .call('cancelTurn', taskId, reason ?? '任务已结束')
-    .catch(() => undefined)
-    .finally(() => lease.release());
+  // info 先传递取消，等响应完整发送/工具循环结束后再归还；超时则终止 worker 防泄漏
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve();
+    }, WORKER_TASK_CANCEL_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  void Promise.race([
+    lease.call('cancelTurn', taskId, reason ?? '任务已结束').catch(() => undefined),
+    timeout,
+  ]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    if (timedOut) {
+      void lease.terminate(reason ?? '任务结束取消超时').catch(() => undefined);
+      return;
+    }
+    lease.release();
+  });
 }
 
 /** 查询任务 worker 归属（观测/日志/RPC） */
@@ -149,6 +200,13 @@ export function countSubagentWorkerLeases(): number {
 export function runSubagentTurnViaWorker(
   input: RunSubagentTurnOnWorkerInput & { taskId?: string },
 ): Promise<WorkerTurnOutcome> {
+  // info 已降级任务直接拒绝：适配器按首事件前失败语义切回进程内路径
+  const reason = input.taskId ? degradedTasks.get(input.taskId) : undefined;
+  if (reason !== undefined) {
+    return Promise.reject(
+      new SubagentWorkerError('WORKER_TASK_DEGRADED', `任务已降级进程内路径: ${reason}`),
+    );
+  }
   const lease = input.taskId ? leases.get(input.taskId) : undefined;
   return runSubagentTurnOnWorker({
     ...input,

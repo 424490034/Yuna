@@ -14,9 +14,13 @@
 import { parentPort } from 'node:worker_threads';
 import {
   createWorkerRpcLink,
+  WORKER_RPC_HEARTBEAT_EVENT,
+  WORKER_RPC_READY_EVENT,
+  WORKER_TURN_HEARTBEAT_INTERVAL_MS,
   type WorkerRpcFrame,
   type WorkerRpcLink,
 } from './workerRpcCore';
+import { sanitizeWorkerError } from './workerErrorCore';
 import {
   runWorkerTurn,
   type WorkerTurnEvent,
@@ -89,13 +93,6 @@ function sanitizeErrorMessage(error: unknown): string {
   return redactCredentials(error instanceof Error ? error.message : String(error)).text;
 }
 
-/** 由错误构造脱敏错误（保留名称便于调用方分类） */
-function sanitizeError(error: unknown): Error {
-  const safe = new Error(sanitizeErrorMessage(error));
-  safe.name = error instanceof Error && error.name ? error.name : 'Error';
-  return safe;
-}
-
 /** 为单轮构造宿主桥（模型本地执行，工具 RPC 回主线程） */
 function createHostBridge(request: WorkerTurnRequest): WorkerTurnHostBridge {
   /** 单次工具执行：转发主线程工具执行器 */
@@ -166,6 +163,11 @@ link.handle('runTurn', async (raw: unknown) => {
   const controller = new AbortController();
   activeTurns.set(turnId, { controller });
   let seq = 0;
+  // info 心跳只在轮次执行期间上报：模型/工具正常等待不会停跳，事件循环卡死才停
+  const heartbeat = setInterval(() => {
+    link.emitEvent(WORKER_RPC_HEARTBEAT_EVENT, { turnId });
+  }, WORKER_TURN_HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
   try {
     const outcome = await runWorkerTurn({
       request: request.request,
@@ -178,9 +180,10 @@ link.handle('runTurn', async (raw: unknown) => {
     });
     return outcome;
   } catch (error) {
-    // info 失败帧统一脱敏，避免凭证随错误文本回传
-    throw sanitizeError(error);
+    // info 失败帧统一脱敏并保留结构化元数据，主线程账户池分类不丢证据
+    throw sanitizeWorkerError(error);
   } finally {
+    clearInterval(heartbeat);
     activeTurns.delete(turnId);
   }
 });
@@ -218,6 +221,9 @@ function reportCrash(error: unknown): void {
 
 process.on('uncaughtException', reportCrash);
 process.on('unhandledRejection', reportCrash);
+
+// info 所有 RPC 方法注册完成后再发就绪握手：主线程不会把请求投给尚未注册的 worker
+link.emitEvent(WORKER_RPC_READY_EVENT, { worker: 'subagent-worker', pid: process.pid });
 
 /** 初始化消息类型（工具名/消息可由主线程预置，当前从 runTurn 请求携带） */
 export type WorkerTurnInitMessage = WorkerTurnMessage;

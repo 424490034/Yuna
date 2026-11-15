@@ -44,6 +44,7 @@ function createFakeWorker(id: string): FakeWorker {
       exitHandlers.add(handler);
       return () => exitHandlers.delete(handler);
     },
+    isHealthy: () => !dead && !terminated,
     crash(reason) {
       dead = true;
       for (const handler of [...exitHandlers]) {
@@ -185,6 +186,60 @@ describe('createSubagentWorkerPool', () => {
     });
     await expect(pool.acquire()).rejects.toBeInstanceOf(WorkerRpcClosedError);
     expect(pool.stats().enabled).toBe(false);
+    await pool.shutdown();
+  });
+
+  it('acquire 超时：容量已满时按超时错误 reject，不悬挂', async () => {
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1 }),
+      acquireTimeoutMs: 50,
+      createWorker: (id) => createFakeWorker(id),
+    });
+    const lease = await pool.acquire();
+    await expect(pool.acquire()).rejects.toMatchObject({
+      code: 'WORKER_ACQUIRE_TIMEOUT',
+    });
+    lease.release();
+    await pool.shutdown();
+  });
+
+  it('不健康 worker 不复用：下次 acquire 创建新 worker', async () => {
+    let healthy = true;
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 2 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        worker.isHealthy = () => healthy;
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const first = await pool.acquire();
+    healthy = false;
+    first.release();
+    const second = await pool.acquire();
+    expect(second.workerId).not.toBe(first.workerId);
+    expect(workers).toHaveLength(2);
+    second.release();
+    await pool.shutdown();
+  });
+
+  it('租约 terminate：终止 worker 并归还租约', async () => {
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings(),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const lease = await pool.acquire();
+    await lease.terminate('卡死');
+    expect(lease.released).toBe(true);
+    expect(workers[0].terminated).toBe(true);
+    expect(pool.stats().workers).toBe(0);
     await pool.shutdown();
   });
 

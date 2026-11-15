@@ -11,6 +11,7 @@ import {
   type WorkerSubagentStreamPart,
   type WorkerSubagentStreamResult,
 } from './subagentWorkerStreamAdapter';
+import { describeStreamError } from '../../../core/streamErrorHandler';
 import type { WorkerTurnEvent, WorkerTurnOutcome } from './subagentWorkerTurnCore';
 
 /** 测试模型配置（不发起真实网络请求） */
@@ -243,6 +244,35 @@ describe('createWorkerSubagentStream', () => {
     expect(fallbackCalls).toBe(0);
   });
 
+  it('worker 失败保留 statusCode/code/cause 元数据', async () => {
+    const stream = createWorkerSubagentStream(
+      baseInput({
+        runTurn: async () => {
+          const cause = new Error('认证失败');
+          (cause as Error & { statusCode?: number }).statusCode = 401;
+          const error = new Error('请求失败');
+          (error as Error & { statusCode?: number; code?: string }).statusCode = 429;
+          (error as Error & { statusCode?: number; code?: string }).code = 'rate_limited';
+          (error as Error & { cause?: unknown }).cause = cause;
+          throw error;
+        },
+      }),
+    );
+    let caught: unknown;
+    try {
+      await collectParts(stream);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ statusCode: 429, code: 'rate_limited' });
+    const cause = (caught as Error & { cause?: Error & { cause?: Error } }).cause;
+    expect(cause).toBeInstanceOf(Error);
+    expect(cause).toMatchObject({ statusCode: 429 });
+    expect(cause?.cause).toMatchObject({ statusCode: 401 });
+    // info 流错误处理器必须能从包装错误读出状态码（账户池轮换闭环依据）
+    expect(describeStreamError(caught).statusCode).toBe(429);
+  });
+
   it('凭证不出现在错误字符串中', async () => {
     const secret = `sk-${'a'.repeat(32)}`;
     const stream = createWorkerSubagentStream(
@@ -286,6 +316,28 @@ describe('createWorkerToolExecutor', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toContain('需要用户审批');
     expect(executed).toBe(false);
+  });
+
+  it('toModelOutput 转换结果随工具结果回传（模型视图不降级）', async () => {
+    const execute = createWorkerToolExecutor({
+      tools: {
+        read: {
+          inputSchema: { type: 'object' },
+          execute: () => ({ path: 'a.ts', content: 'hello' }),
+          toModelOutput: ({ output }: { output: unknown }) => {
+            const record = output as { path: string; content: string };
+            return { type: 'text', value: `${record.path}: ${record.content}` };
+          },
+        },
+      },
+    });
+    const result = await execute({
+      call: { id: 'c1', name: 'read', args: {} },
+      step: 0,
+      signal: new AbortController().signal,
+    });
+    expect(result.output).toBe('{"path":"a.ts","content":"hello"}');
+    expect(result.modelOutput).toEqual({ type: 'text', value: 'a.ts: hello' });
   });
 
   it('未知工具返回错误结果', async () => {

@@ -134,6 +134,40 @@ describe('runWorkerTurn', () => {
     expect(modelSteps[1].activeToolNames).toEqual(['read', 'edit']);
   });
 
+  it('工具结果携带 toModelOutput 时按模型视图回灌下一步消息', async () => {
+    const captured: unknown[][] = [];
+    let index = 0;
+    const bridge: WorkerTurnHostBridge = {
+      async modelStep(input) {
+        captured.push([...input.messages]);
+        index += 1;
+        return index === 1
+          ? { text: '', toolCalls: [{ id: 'c1', name: 'read', args: { path: 'a' } }] }
+          : { text: '完成', toolCalls: [] };
+      },
+      async executeTool() {
+        return {
+          output: '{"path":"a","content":"x"}',
+          modelOutput: { type: 'text', value: 'a: x' },
+        };
+      },
+    };
+    const outcome = await runWorkerTurn({
+      request: baseRequest(),
+      bridge,
+      emit: () => undefined,
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe('done');
+    const toolMessage = captured[1].find(
+      (message): message is { role: string; content: Array<{ output?: unknown }> } =>
+        typeof message === 'object' &&
+        message !== null &&
+        (message as { role?: string }).role === 'tool',
+    );
+    expect(toolMessage?.content[0].output).toEqual({ type: 'text', value: 'a: x' });
+  });
+
   it('步预算：最后一步强制纯文本（activeToolNames 为空且 forceTextOnly）', async () => {
     const { bridge, modelSteps } = createScriptedBridge([
       { text: 's1', toolCalls: [{ id: 't1', name: 'read', args: {} }] },
