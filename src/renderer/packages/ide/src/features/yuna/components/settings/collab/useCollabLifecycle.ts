@@ -18,8 +18,8 @@ const HEARTBEAT_MS = 30_000;
 /** 挂载时恢复 host/guest 房间状态 */
 export function useCollabRestore(input: {
 	send: CollabSend;
-	hostId: string;
-	guestId: string;
+	hostToken: string;
+	guestToken: string;
 	onHostRoom: (room: CollabRoomView) => void;
 	onGuestRoom: (room: CollabRoomView, guest: CollabGuestView | null) => void;
 }): void {
@@ -34,15 +34,26 @@ export function useCollabRestore(input: {
 		let cancelled = false;
 		const restore = async (): Promise<void> => {
 			try {
-				const hostStatus = await sendRef.current({ action: 'status', actorId: input.hostId });
-				if (cancelled) {
+				if (input.hostToken) {
+					const hostStatus = await sendRef.current({
+						action: 'status',
+						connectionToken: input.hostToken,
+					});
+					if (cancelled) {
+						return;
+					}
+					if (hostStatus.ok && hostStatus.role === 'host' && hostStatus.room) {
+						onHostRef.current(hostStatus.room);
+						return;
+					}
+				}
+				if (!input.guestToken) {
 					return;
 				}
-				if (hostStatus.ok && hostStatus.role === 'host' && hostStatus.room) {
-					onHostRef.current(hostStatus.room);
-					return;
-				}
-				const guestStatus = await sendRef.current({ action: 'status', actorId: input.guestId });
+				const guestStatus = await sendRef.current({
+					action: 'status',
+					connectionToken: input.guestToken,
+				});
 				if (cancelled || !guestStatus.ok || guestStatus.role !== 'guest' || !guestStatus.room) {
 					return;
 				}
@@ -55,14 +66,14 @@ export function useCollabRestore(input: {
 		return () => {
 			cancelled = true;
 		};
-	}, [input.guestId, input.hostId]);
+	}, [input.guestToken, input.hostToken]);
 }
 
 /** 共享/加入期间定时发送状态心跳并回调失效 */
 export function useCollabHeartbeat(input: {
 	send: CollabSend;
 	active: boolean;
-	actorId: string;
+	connectionToken: string;
 	onLost: () => void;
 	/** 心跳成功时的状态回调（host 用于刷新 guest 列表） */
 	onStatus?: (response: CollabRpcResponse) => void;
@@ -75,12 +86,12 @@ export function useCollabHeartbeat(input: {
 	statusRef.current = input.onStatus;
 
 	useEffect(() => {
-		if (!input.active) {
+		if (!input.active || !input.connectionToken) {
 			return;
 		}
 		const timer = setInterval(() => {
 			void sendRef
-				.current({ action: 'status', actorId: input.actorId })
+				.current({ action: 'status', connectionToken: input.connectionToken })
 				.then((response) => {
 					if (!response.ok) {
 						lostRef.current();
@@ -91,5 +102,5 @@ export function useCollabHeartbeat(input: {
 				.catch(() => undefined);
 		}, HEARTBEAT_MS);
 		return () => clearInterval(timer);
-	}, [input.active, input.actorId]);
+	}, [input.active, input.connectionToken]);
 }

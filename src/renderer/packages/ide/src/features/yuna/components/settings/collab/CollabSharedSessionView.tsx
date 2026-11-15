@@ -100,7 +100,7 @@ export function CollabSharedSessionView({ state, connection, guests, onReconnect
 				</div>
 			) : null}
 
-			{state.error && !state.resync ? (
+			{state.error && (!state.resync || state.error.code === 'digest-mismatch') ? (
 				<p className="ref-settings-collab-error">
 					{state.error.message || t('settings.collab.stream.errorFallback')}
 				</p>

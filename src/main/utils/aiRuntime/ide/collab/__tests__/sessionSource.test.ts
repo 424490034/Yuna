@@ -40,4 +40,69 @@ describe('projectSessionEntry', () => {
     const entry = { id: 'e3', role: 'assistant', content: '{"_asyncAssistant":1' };
     expect(projectSessionEntry(entry)).toBe(entry);
   });
+
+  it('投影 reasoning 与结构化工具结果，且不泄露 provider 原始字段', () => {
+    const entry = projectSessionEntry({
+      id: 'e4',
+      role: 'assistant',
+      content: JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        reasoning: [
+          { text: '先检查文件', signature: 'secret-signature', model: 'm1' },
+          { text: '', redactedData: 'secret-redacted' },
+        ],
+        parts: [
+          {
+            type: 'tool',
+            toolUseId: 'tu-2',
+            name: 'view_image',
+            args: { path: 'a.png' },
+            result: 'raw-result',
+            success: true,
+            resultStructured: [
+              { type: 'text', text: '图片已读取' },
+              { type: 'image', source: { media_type: 'image/png', data: 'BASE64SECRET' } },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(entry.content).toBe('');
+    expect(entry.blocks).toEqual([
+      { type: 'thinking', text: '先检查文件' },
+      { type: 'tool-call', toolCallId: 'tu-2', toolName: 'view_image', input: { path: 'a.png' } },
+      {
+        type: 'tool-result',
+        toolCallId: 'tu-2',
+        toolName: 'view_image',
+        output: [
+          { type: 'text', text: '图片已读取' },
+          { type: 'image', mediaType: 'image/png', bytes: 9 },
+        ],
+      },
+    ]);
+    expect(JSON.stringify(entry)).not.toContain('secret-signature');
+    expect(JSON.stringify(entry)).not.toContain('BASE64SECRET');
+  });
+
+  it('投影上下文压缩记录，仅保留摘要与压缩前 token 数', () => {
+    const entry = projectSessionEntry({
+      id: 'c1',
+      parentId: 'e2',
+      kind: 'compaction',
+      summary: '历史已压缩',
+      tokensBefore: 1200,
+      firstKeptEntryId: 'e2',
+      rawPayload: 'secret',
+    });
+    expect(entry).toEqual({
+      id: 'c1',
+      parentId: 'e2',
+      timestamp: undefined,
+      kind: 'compaction',
+      blocks: [{ type: 'compaction', summary: '历史已压缩', tokensBefore: 1200 }],
+      content: '',
+    });
+  });
 });

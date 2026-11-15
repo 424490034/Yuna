@@ -1,6 +1,6 @@
 /**
  * 协作 guest 事件流（/ide/collab/events，GET SSE）。
- * 首帧补发未消费的增量/快照，之后由主进程 EventEmitter 推送新帧。
+ * 必须携带服务端签发的连接令牌；令牌与房间绑定，首帧补发未确认的增量/快照。
  */
 import type { Request, Response } from 'express';
 import { getCollabRegistry } from '../../../aiRuntime/ide/collab/collabRegistry';
@@ -8,6 +8,12 @@ import type { CollabHostFrame } from '../../../aiRuntime/ide/collab/types';
 
 /** SSE 心跳间隔 */
 const HEARTBEAT_MS = 15_000;
+
+/** 连接令牌请求头 */
+const TOKEN_HEADER = 'x-collab-token';
+
+/** 房间标识请求头 */
+const ROOM_HEADER = 'x-collab-room';
 
 /** 写入一个 SSE data 帧 */
 function writeFrame(res: Response, payload: unknown): void {
@@ -17,27 +23,66 @@ function writeFrame(res: Response, payload: unknown): void {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
+/** 读取单值请求头 */
+function readHeader(req: Request, name: string): string {
+  const value = req.headers[name];
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (Array.isArray(value) && typeof value[0] === 'string') {
+    return value[0].trim();
+  }
+  return '';
+}
+
+/** 拒绝请求并返回状态码 */
+function reject(res: Response, status: number, code: string, message: string): void {
+  if (res.writableEnded) {
+    return;
+  }
+  res.status(status).json({ ok: false, code, error: message });
+}
+
 /** 协作事件流 handler */
 export default async function collabEventsHandler(requestData: {
   requestBody: Request;
   responseBody: Response;
 }): Promise<void> {
   const { requestBody: req, responseBody: res } = requestData;
+  const token = readHeader(req, TOKEN_HEADER);
+  if (!token) {
+    reject(res, 401, 'unauthorized', '缺少协作连接令牌');
+    return;
+  }
+  const registry = getCollabRegistry();
+  const resolved = registry.resolveConnection(token);
+  if (!resolved.ok) {
+    reject(res, 403, 'forbidden', resolved.message);
+    return;
+  }
+  const connection = resolved.value;
+  if (connection.role !== 'guest') {
+    reject(res, 403, 'forbidden', '只有 guest 可以订阅共享流');
+    return;
+  }
+  const requestedRoom =
+    readHeader(req, ROOM_HEADER) ||
+    (typeof req.query.roomId === 'string' ? req.query.roomId.trim() : '');
+  if (requestedRoom && requestedRoom !== connection.roomId) {
+    reject(res, 403, 'forbidden', '连接令牌与房间不匹配');
+    return;
+  }
+  if (!registry.hasRoomMember(connection.roomId, connection.principalId)) {
+    reject(res, 403, 'forbidden', '连接已不在房间内');
+    return;
+  }
+
   res.set('Content-Type', 'text/event-stream');
   res.set('Cache-Control', 'no-cache');
   res.set('Connection', 'keep-alive');
   res.flushHeaders();
 
-  const rawGuestId = req.query.guestId;
-  const guestId = typeof rawGuestId === 'string' ? rawGuestId.trim() : '';
-  if (!guestId) {
-    writeFrame(res, { type: 'error', code: 'invalid-field', message: 'guestId is required' });
-    res.end();
-    return;
-  }
-
-  const registry = getCollabRegistry();
-  const initial = registry.pollGuest(guestId, 0, { forceSnapshot: true });
+  const initial = registry.pollGuest(connection.roomId, connection.principalId, 0, { forceSnapshot: true });
   if (!initial.ok) {
     writeFrame(res, { type: 'error', code: initial.code, message: initial.message });
     res.end();
@@ -46,10 +91,15 @@ export default async function collabEventsHandler(requestData: {
   for (const frame of initial.value.frames) {
     writeFrame(res, { type: 'frame', frame });
   }
+  registry.ackGuest(connection.roomId, connection.principalId, initial.value.nextCursor);
 
-  const unsubscribe = registry.subscribeGuest(guestId, (frame: CollabHostFrame) => {
-    writeFrame(res, { type: 'frame', frame });
-  });
+  const unsubscribe = registry.subscribeGuest(
+    connection.roomId,
+    connection.principalId,
+    (frame: CollabHostFrame) => {
+      writeFrame(res, { type: 'frame', frame });
+    },
+  );
   const heartbeat = setInterval(() => {
     if (!res.writableEnded) {
       res.write(': ping\n\n');

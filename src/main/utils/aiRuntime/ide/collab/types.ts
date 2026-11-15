@@ -211,4 +211,6 @@ export interface CollabQueuedFrame {
   bytes: number;
   /** 帧种类 */
   kind: 'snapshot' | 'op' | 'state';
+  /** 服务端分配的确认游标（未确认帧在 ack 前必须保留） */
+  cursor?: number;
 }

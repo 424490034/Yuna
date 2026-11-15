@@ -5786,6 +5786,7 @@ export const messagesEn: Record<string, string> = {
   'settings.collab.stream.ended': 'Sharing ended: {{reason}}',
   'settings.collab.stream.emptyTitle': 'No shared content yet',
   'settings.collab.stream.emptyDesc': 'Messages will appear here in real time as the host continues the conversation.',
+  'settings.collab.stream.digestMismatch': 'Snapshot digest verification failed; untrusted content was discarded.',
   'settings.collab.connection.connected': 'Connected',
   'settings.collab.connection.connecting': 'Connecting',
   'settings.collab.connection.reconnecting': 'Reconnecting',
@@ -5804,5 +5805,8 @@ export const messagesEn: Record<string, string> = {
   'settings.collab.segment.imageRef': 'Image reference',
   'settings.collab.segment.directoryRef': 'Directory reference',
   'settings.collab.segment.fileRef': 'File reference',
+  'settings.collab.segment.reasoning': 'Reasoning',
+  'settings.collab.segment.compaction': 'Context compaction',
+  'settings.collab.segment.compactionTokens': 'About {{count}} tokens before compaction',
   'settings.collab.segment.emptyMessage': '(empty message)',
 };

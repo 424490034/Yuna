@@ -11,6 +11,7 @@ import type {
 import type { CollabHostFrame } from '../../../aiRuntime/ide/collab/types';
 import { normalizeRelayConfig, relayDisabledStatus } from '../../../aiRuntime/ide/collab/relayClientCore';
 import type { CollabShareScope } from '../../../aiRuntime/ide/collab/types';
+import { requireConnectionRole, type CollabConnection } from '../../../aiRuntime/ide/collab/connectionCore';
 
 /** 协作 RPC 动作 */
 export type IdeCollabAction =
@@ -30,7 +31,9 @@ export type IdeCollabAction =
 export interface IdeCollabRpcReq {
   /** 动作 */
   action?: IdeCollabAction;
-  /** host 或 guest 标识 */
+  /** 服务端签发的连接令牌（除 create/join/relay 外必填） */
+  connectionToken?: string;
+  /** host 或 guest 标识（仅加入时作为 guest 身份，授权不依赖此字段） */
   actorId?: string;
   /** 会话标识 */
   sessionId?: string;
@@ -48,6 +51,8 @@ export interface IdeCollabRpcReq {
   scope?: CollabShareScope;
   /** 已收到最大序号 */
   afterSeq?: number;
+  /** 客户端已确认的游标 */
+  ackCursor?: number;
   /** relay 地址 */
   relayUrl?: string;
   /** relay 令牌 */
@@ -78,10 +83,14 @@ export interface IdeCollabRpcResp {
   guests?: CollabGuestView[];
   /** 初始/增量帧 */
   frames?: CollabHostFrame[];
+  /** 服务端签发的连接令牌 */
+  connectionToken?: string;
   /** 当前角色 */
   role?: 'host' | 'guest';
   /** 是否要求重同步 */
   resync?: boolean;
+  /** 下一次确认游标 */
+  nextCursor?: number;
   /** relay 视图 */
   relay?: IdeCollabRelayView;
   /** 错误码 */
@@ -110,6 +119,24 @@ function readScope(body: Record<string, unknown>): CollabShareScope | undefined 
   return value === 'session' || value === 'room' ? value : undefined;
 }
 
+/** 读取可选数字字段 */
+function readNumber(body: Record<string, unknown>, key: string): number {
+  const value = body[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** 解析连接令牌并返回失败响应 */
+function readConnection(
+  registry: ReturnType<typeof getCollabRegistry>,
+  body: Record<string, unknown>,
+): { connection: CollabConnection } | { code: string; error: string } {
+  const resolved = registry.resolveConnection(readText(body, 'connectionToken'));
+  if (!resolved.ok) {
+    return { code: resolved.code, error: resolved.message };
+  }
+  return { connection: resolved.value };
+}
+
 /** 协作 RPC 入口 */
 export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -123,7 +150,6 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           return { ok: false, code: 'invalid-field', error: 'sessionId is required' };
         }
         const result = registry.createRoom({
-          ...(readText(body, 'actorId') ? { hostId: readText(body, 'actorId') } : {}),
           sessionId,
           ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
           ...(readBoolean(body, 'readOnly') !== undefined ? { readOnly: Boolean(readBoolean(body, 'readOnly')) } : {}),
@@ -134,7 +160,13 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
-        return { ok: true, room: result.value.room, hostId: result.value.hostId, frames: result.value.frames };
+        return {
+          ok: true,
+          room: result.value.room,
+          hostId: result.value.hostId,
+          connectionToken: result.value.connectionToken,
+          frames: result.value.frames,
+        };
       }
       case 'join': {
         const roomId = readText(body, 'roomId');
@@ -160,33 +192,65 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
-        return { ok: true, room: result.value.room, guest: result.value.guest, frames: result.value.frames };
+        return {
+          ok: true,
+          room: result.value.room,
+          guest: result.value.guest,
+          connectionToken: result.value.connectionToken,
+          frames: result.value.frames,
+        };
       }
       case 'leave': {
-        const actorId = readText(body, 'actorId') || readText(body, 'guestId');
-        const result = registry.leave(actorId);
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const result = registry.leave(auth.connection.roomId, auth.connection.principalId);
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
       }
       case 'stop': {
-        const actorId = readText(body, 'actorId');
-        const result = registry.stopShare(actorId);
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'host');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const result = registry.stopShare(auth.connection.roomId, auth.connection.principalId);
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
       }
       case 'switch': {
-        const actorId = readText(body, 'actorId');
-        const sessionId = readText(body, 'sessionId');
-        if (!actorId || !sessionId) {
-          return { ok: false, code: 'invalid-field', error: 'actorId and sessionId are required' };
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
         }
-        const result = registry.switchRoom(actorId, { sessionId });
+        const role = requireConnectionRole(auth.connection, 'host');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const sessionId = readText(body, 'sessionId');
+        if (!sessionId) {
+          return { ok: false, code: 'invalid-field', error: 'sessionId is required' };
+        }
+        const result = registry.switchRoom(auth.connection.roomId, auth.connection.principalId, { sessionId });
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
-        return { ok: true, room: result.value.room, hostId: result.value.hostId, frames: result.value.frames };
+        return {
+          ok: true,
+          room: result.value.room,
+          hostId: result.value.hostId,
+          connectionToken: result.value.connectionToken,
+          frames: result.value.frames,
+        };
       }
       case 'status': {
-        const actorId = readText(body, 'actorId') || readText(body, 'guestId');
-        const result = registry.status(actorId);
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const result = registry.status(auth.connection.roomId, auth.connection.principalId);
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
@@ -198,12 +262,24 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           ...(result.value.guests ? { guests: result.value.guests } : {}),
           frames: result.value.frames,
           resync: result.value.resync,
+          nextCursor: result.value.nextCursor,
         };
       }
       case 'poll': {
-        const guestId = readText(body, 'guestId');
-        const afterSeq = typeof body.afterSeq === 'number' && Number.isFinite(body.afterSeq) ? body.afterSeq : 0;
-        const result = registry.pollGuest(guestId, afterSeq);
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'guest');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const result = registry.pollGuest(
+          auth.connection.roomId,
+          auth.connection.principalId,
+          readNumber(body, 'afterSeq'),
+          { ackCursor: readNumber(body, 'ackCursor') },
+        );
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
@@ -214,11 +290,19 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           ...(result.value.guest ? { guest: result.value.guest } : {}),
           frames: result.value.frames,
           resync: result.value.resync,
+          nextCursor: result.value.nextCursor,
         };
       }
       case 'resync': {
-        const guestId = readText(body, 'guestId') || readText(body, 'actorId');
-        const result = registry.resyncGuest(guestId);
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'guest');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
+        const result = registry.resyncGuest(auth.connection.roomId, auth.connection.principalId);
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
@@ -229,19 +313,31 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           ...(result.value.guest ? { guest: result.value.guest } : {}),
           frames: result.value.frames,
           resync: result.value.resync,
+          nextCursor: result.value.nextCursor,
         };
       }
       case 'sweep': {
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
         registry.sweep();
         return { ok: true };
       }
       case 'update-scope': {
-        const actorId = readText(body, 'actorId');
+        const auth = readConnection(registry, body);
+        if (!('connection' in auth)) {
+          return { ok: false, code: auth.code, error: auth.error };
+        }
+        const role = requireConnectionRole(auth.connection, 'host');
+        if (!role.ok) {
+          return { ok: false, code: role.code, error: role.message };
+        }
         const scope = readScope(body);
         if (!scope) {
           return { ok: false, code: 'invalid-field', error: 'scope is required' };
         }
-        const result = registry.updateScope(actorId, scope);
+        const result = registry.updateScope(auth.connection.roomId, auth.connection.principalId, scope);
         return result.ok ? { ok: true } : { ok: false, code: result.code, error: result.message };
       }
       case 'relay': {

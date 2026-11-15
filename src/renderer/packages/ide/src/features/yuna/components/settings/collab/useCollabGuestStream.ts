@@ -48,8 +48,8 @@ const POLL_INTERVAL_MS = 2_000;
 const RECONNECT_MAX_MS = 15_000;
 
 /** SSE 端点绝对地址 */
-function buildEventsUrl(guestId: string): string {
-	return `http://localhost:${getServePort()}/api/ide/collab/events?guestId=${encodeURIComponent(guestId)}`;
+function buildEventsUrl(): string {
+	return `http://localhost:${getServePort()}/api/ide/collab/events`;
 }
 
 /** 解析 SSE 事件块 */
@@ -73,8 +73,8 @@ function parseSseBlock(block: string): CollabSsePayload | null {
 
 /** guest 共享会话流 hook */
 export function useCollabGuestStream(options: {
-	/** guest 标识 */
-	guestId: string;
+	/** 服务端签发的连接令牌 */
+	connectionToken: string;
 	/** 是否启用（已加入房间） */
 	active: boolean;
 	/** 协作 RPC 发送函数 */
@@ -94,6 +94,7 @@ export function useCollabGuestStream(options: {
 	sendRef.current = options.send;
 	const stateRef = useRef(state);
 	stateRef.current = state;
+	const cursorRef = useRef(0);
 
 	/** 手动重连 */
 	const reconnect = useCallback(() => {
@@ -101,7 +102,7 @@ export function useCollabGuestStream(options: {
 	}, []);
 
 	useEffect(() => {
-		if (!options.active || !options.guestId) {
+		if (!options.active || !options.connectionToken) {
 			setConnection('idle');
 			return;
 		}
@@ -151,9 +152,15 @@ export function useCollabGuestStream(options: {
 			}
 			resyncing = true;
 			try {
-				const response = await sendRef.current({ action: 'resync', guestId: options.guestId });
+				const response = await sendRef.current({
+					action: 'resync',
+					connectionToken: options.connectionToken,
+				});
 				if (response.ok && response.frames) {
 					apply(response.frames);
+				}
+				if (typeof response.nextCursor === 'number') {
+					cursorRef.current = response.nextCursor;
 				}
 			} catch {
 				// 重同步失败由下一次流式连接继续尝试
@@ -191,8 +198,9 @@ export function useCollabGuestStream(options: {
 				try {
 					const response = await sendRef.current({
 						action: 'poll',
-						guestId: options.guestId,
+						connectionToken: options.connectionToken,
 						afterSeq: stateRef.current.lastSeq,
+						ackCursor: cursorRef.current,
 					});
 					if (stopped) {
 						return;
@@ -203,6 +211,9 @@ export function useCollabGuestStream(options: {
 						setConnection('connected');
 						if (response.frames) {
 							apply(response.frames);
+						}
+						if (typeof response.nextCursor === 'number') {
+							cursorRef.current = response.nextCursor;
 						}
 					}
 				} catch {
@@ -220,9 +231,13 @@ export function useCollabGuestStream(options: {
 				controller = new AbortController();
 				setConnection(failures === 0 ? 'connecting' : 'reconnecting');
 				try {
-					const response = await fetch(buildEventsUrl(options.guestId), {
+					const response = await fetch(buildEventsUrl(), {
 						signal: controller.signal,
-						headers: { Accept: 'text/event-stream' },
+						headers: {
+							Accept: 'text/event-stream',
+							'X-Collab-Token': options.connectionToken,
+							...(stateRef.current.roomId ? { 'X-Collab-Room': stateRef.current.roomId } : {}),
+						},
 					});
 					if (!response.ok || !response.body) {
 						throw new Error(`collab-events-http-${response.status}`);
@@ -283,6 +298,7 @@ export function useCollabGuestStream(options: {
 
 		setState(createCollabStreamState());
 		stateRef.current = createCollabStreamState();
+		cursorRef.current = 0;
 		void streamLoop();
 
 		return () => {
@@ -295,7 +311,7 @@ export function useCollabGuestStream(options: {
 			resolveWait?.();
 			resolveWait = null;
 		};
-	}, [options.active, options.guestId, tick]);
+	}, [options.active, options.connectionToken, tick]);
 
 	return { state, connection, reconnect };
 }

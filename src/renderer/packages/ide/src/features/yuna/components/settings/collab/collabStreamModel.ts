@@ -10,6 +10,7 @@ import type {
 	CollabMessageEntry,
 	CollabOpFrame,
 } from '../../../types/collabTypes';
+import { sha256Hex } from './digestCore';
 
 /** 流状态 */
 export interface CollabStreamState {
@@ -32,7 +33,7 @@ export interface CollabStreamState {
 	/** 乱序缓冲 */
 	pending: Map<number, CollabOpFrame>;
 	/** 快照块缓冲 */
-	chunks: Map<number, { entries: CollabMessageEntry[]; chunkCount: number; chunkIndex: number }>;
+	chunks: Map<number, { entries: CollabMessageEntry[]; chunkCount: number; chunkIndex: number; digest: string }>;
 	/** 快照块总数 */
 	chunkCount: number | null;
 	/** 期望的整体摘要 */
@@ -161,8 +162,22 @@ function drainPending(state: CollabStreamState): void {
 	}
 }
 
-/** 收齐快照块后重建条目 */
+/** 标记快照不可信：清空内容并提示重新同步 */
+function invalidateSnapshot(state: CollabStreamState, message: string): void {
+	state.entries = [];
+	state.chunks.clear();
+	state.chunkCount = null;
+	state.resync = true;
+	state.error = { code: 'digest-mismatch', message };
+}
+
+/** 收齐快照块后重建条目（先校验块摘要与整体摘要） */
 function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostFrame, { t: 'snapshot-chunk' }>): void {
+	const chunkDigest = sha256Hex(JSON.stringify(frame.entries));
+	if (chunkDigest !== frame.digest) {
+		invalidateSnapshot(state, defaultT('settings.collab.stream.digestMismatch'));
+		return;
+	}
 	if (state.chunkCount !== null && state.chunkCount !== frame.chunkCount) {
 		state.chunks.clear();
 	}
@@ -171,6 +186,7 @@ function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostF
 		chunkIndex: frame.chunkIndex,
 		chunkCount: frame.chunkCount,
 		entries: frame.entries,
+		digest: frame.digest,
 	});
 	if (state.chunks.size < frame.chunkCount) {
 		return;
@@ -182,6 +198,11 @@ function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostF
 			return;
 		}
 		assembled.push(...part.entries);
+	}
+	const overallDigest = sha256Hex(JSON.stringify(assembled));
+	if (state.expectedDigest !== null && overallDigest !== state.expectedDigest) {
+		invalidateSnapshot(state, defaultT('settings.collab.stream.digestMismatch'));
+		return;
 	}
 	state.entries = mergeEntries(assembled);
 	state.chunks.clear();
@@ -252,7 +273,7 @@ export function applyCollabFrames(current: CollabStreamState, frames: readonly C
 
 /** 判断是否可展示的消息条目 */
 function isMessageEntry(entry: CollabMessageEntry): boolean {
-	return entry.kind === 'message' || entry.kind === 'custom_message';
+	return entry.kind === 'message' || entry.kind === 'custom_message' || entry.kind === 'compaction';
 }
 
 /** 角色文案 */
@@ -304,8 +325,27 @@ function blockSegments(
 	block: CollabMessageBlock,
 	t: TFunction,
 ): CollabMessageSegment[] {
-	if (block.type === 'text' || block.type === 'thinking') {
+	if (block.type === 'text') {
 		return splitText(block.text);
+	}
+	if (block.type === 'thinking') {
+		return [
+			{ type: 'meta', label: t('settings.collab.segment.reasoning'), detail: '' },
+			...splitText(block.text),
+		];
+	}
+	if (block.type === 'compaction') {
+		return [
+			{
+				type: 'meta',
+				label: t('settings.collab.segment.compaction'),
+				detail:
+					typeof block.tokensBefore === 'number'
+						? t('settings.collab.segment.compactionTokens', { count: block.tokensBefore })
+						: '',
+			},
+			...splitText(block.summary),
+		];
 	}
 	if (block.type === 'tool-call') {
 		return [
@@ -372,10 +412,11 @@ export function toMessageView(
 ): CollabMessageView {
 	const blocks = entry.blocks?.length ? entry.blocks : [{ type: 'text' as const, text: entry.content ?? '' }];
 	const segments = blocks.flatMap(block => blockSegments(block, t));
+	const role = entry.role ?? (entry.kind === 'compaction' ? 'system' : entry.kind === 'custom_message' ? 'user' : 'assistant');
 	return {
 		key: entryKey(entry, index),
-		role: entry.role ?? (entry.kind === 'custom_message' ? 'user' : 'assistant'),
-		roleLabel: collabRoleLabel(entry.role, t),
+		role,
+		roleLabel: collabRoleLabel(role, t),
 		...(typeof entry.timestamp === 'number' ? { timestamp: entry.timestamp } : {}),
 		segments:
 			segments.length > 0

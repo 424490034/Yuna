@@ -7,7 +7,7 @@ import { appendOp, entryIdOf } from './opLogCore';
 import { applyGuestEntry, diffEntries, entryKey, upsertEntry } from './replicaCore';
 import { shrinkEntryForReplication } from './replicationShrinkCore';
 import { DEFAULT_SNAPSHOT_CHUNK_SIZE, buildSnapshotChunks, entriesDigest } from './snapshotCore';
-import { enqueueGuestFrame } from './roomCore';
+import { checkHostFrameDelivery, enqueueGuestFrame } from './roomCore';
 import type { CollabGuestRecord, CollabRoomRecord } from './roomTypes';
 import type { CollabSessionSource } from './sessionSource';
 import type { CollabSettings } from './settingsCore';
@@ -26,14 +26,14 @@ export interface CollabSyncContext {
   onHostFrame?: (room: CollabRoomRecord, frame: CollabHostFrame) => void;
 }
 
-/** guest 帧频道名 */
-export function guestChannel(guestId: string): string {
-  return `guest:${guestId}`;
+/** guest 帧频道名（房间隔离，避免同 guestId 跨房间泄漏） */
+export function guestChannel(roomId: string, guestId: string): string {
+  return `room:${roomId}:guest:${guestId}`;
 }
 
-/** guest 结束频道名 */
-export function guestEndedChannel(guestId: string): string {
-  return `guest-ended:${guestId}`;
+/** guest 结束频道名（房间隔离） */
+export function guestEndedChannel(roomId: string, guestId: string): string {
+  return `room:${roomId}:guest-ended:${guestId}`;
 }
 
 /** 构造 host 视角的临时 guest（仅用于生成初始帧） */
@@ -46,6 +46,9 @@ export function createHostPseudoGuest(room: CollabRoomRecord): CollabGuestRecord
     lastSeenAt: room.lastHostSeenAt,
     entries: [...room.entries],
     lastSeq: room.log.nextSeq - 1,
+    ackSeq: room.log.nextSeq - 1,
+    snapshotSent: true,
+    deliveredCursor: 0,
     entryIds: new Set(room.entryIds),
     queue: new CollabFrameQueue(),
     resyncRequired: false,
@@ -66,8 +69,12 @@ export function deliverFrame(
   frame: CollabHostFrame,
   kind: 'snapshot' | 'op' | 'state',
 ): boolean {
+  const guard = checkHostFrameDelivery(room, frame);
+  if (!guard.ok) {
+    return false;
+  }
   ctx.onHostFrame?.(room, frame);
-  const channel = guestChannel(guest.guestId);
+  const channel = guestChannel(room.roomId, guest.guestId);
   if (ctx.events.listenerCount(channel) > 0) {
     ctx.events.emit(channel, frame);
     return true;
@@ -77,11 +84,6 @@ export function deliverFrame(
     guest.resyncRequired = true;
   }
   return result.accepted;
-}
-
-/** 取出 guest 队列中的帧 */
-export function drainGuestQueue(guest: CollabGuestRecord): CollabHostFrame[] {
-  return guest.queue.drain().map((item) => item.frame as CollabHostFrame);
 }
 
 /** 读取最新会话并 diff 出增量；前缀变化时整段重同步 */

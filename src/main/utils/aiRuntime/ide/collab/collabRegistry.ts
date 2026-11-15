@@ -4,10 +4,14 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { needsResync, opsAfter } from './opLogCore';
+import { appendOp, needsResync, opsAfter } from './opLogCore';
 import { createRoomSecrets } from './cryptoCore';
+import { estimateJsonBytes } from './queueCore';
+import { CollabConnectionStore, type CollabConnection } from './connectionCore';
+import type { CollabGuestRecord } from './roomTypes';
 import {
   createRoomRecord,
+  enqueueGuestFrame,
   guestView,
   joinRoomRecord,
   leaveRoomRecord,
@@ -28,18 +32,17 @@ import { defaultCollabSettings, type CollabSettings } from './settingsCore';
 import { CollabRelayClient, normalizeRelayConfig, type RelaySocketFactory } from './relayClientCore';
 import { handleRelayGuestFrame, publishRelaySnapshot } from './relayHostCore';
 import { CollabRelayGuestSession } from './relayGuestSession';
-import { buildByeFrame, buildOpFrame } from './frameBuilders';
+import { buildByeFrame, buildOpFrame, buildScopeOp } from './frameBuilders';
 import {
   buildInitialFrames,
   createHostPseudoGuest,
   deliverFrame,
-  drainGuestQueue,
   guestChannel,
   guestEndedChannel,
   syncRoom,
   type CollabSyncContext,
 } from './collabSyncCore';
-import type { CollabEntry, CollabHostFrame, CollabResult, CollabShareScope } from './types';
+import type { CollabEntry, CollabFrame, CollabHostFrame, CollabResult, CollabShareScope } from './types';
 import { collabFail, collabOk } from './types';
 
 /** 会话同步防抖毫秒数 */
@@ -69,6 +72,8 @@ export interface CollabCreateResult {
   room: ReturnType<typeof roomView>;
   /** host 标识 */
   hostId: string;
+  /** 服务端签发的连接令牌 */
+  connectionToken: string;
   /** 初始帧（welcome + 快照 + state） */
   frames: CollabHostFrame[];
 }
@@ -79,6 +84,8 @@ export interface CollabJoinResult {
   room: ReturnType<typeof roomView>;
   /** guest 视图 */
   guest: ReturnType<typeof guestView>;
+  /** 服务端签发的连接令牌 */
+  connectionToken: string;
   /** 初始帧 */
   frames: CollabHostFrame[];
 }
@@ -97,6 +104,8 @@ export interface CollabStatusResult {
   frames: CollabHostFrame[];
   /** 是否要求重新同步 */
   resync: boolean;
+  /** 下一次确认游标 */
+  nextCursor: number;
 }
 
 /** relay guest 加入入参 */
@@ -123,6 +132,7 @@ export class CollabRegistry {
   private readonly rooms = new Map<string, CollabRoomRecord>();
   private readonly hostRooms = new Map<string, string>();
   private readonly guestRooms = new Map<string, string>();
+  private readonly connections = new CollabConnectionStore();
   private readonly relayGuests = new Map<string, CollabRelayGuestSession>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -164,7 +174,6 @@ export class CollabRegistry {
       return collabFail('session-unavailable', '当前会话尚未加载到主进程');
     }
     const hostId = input.hostId ?? this.randomId();
-    this.endRoomByHost(hostId, 'welcome-replaced');
     const secrets = createRoomSecrets(input.passphrase);
     const record = createRoomRecord({
       hostId,
@@ -180,7 +189,8 @@ export class CollabRegistry {
     const guest = createHostPseudoGuest(record);
     const frames = buildInitialFrames(record, guest);
     this.mirrorFrames(record, frames);
-    return collabOk({ room: roomView(record), hostId, frames });
+    const connectionToken = this.connections.issue(record.roomId, 'host', hostId);
+    return collabOk({ room: roomView(record), hostId, connectionToken, frames });
   }
 
   /** guest 加入房间 */
@@ -209,7 +219,8 @@ export class CollabRegistry {
     this.guestRooms.set(guest.guestId, room.roomId);
     const frames = buildInitialFrames(room, guest);
     this.mirrorFrames(room, frames);
-    return collabOk({ room: roomView(room), guest: guestView(guest), frames });
+    const connectionToken = this.connections.issue(room.roomId, 'guest', guest.guestId);
+    return collabOk({ room: roomView(room), guest: guestView(guest), connectionToken, frames });
   }
 
   /** guest 直接经 relay 加入远程房间 */
@@ -224,6 +235,7 @@ export class CollabRegistry {
     if (!input.guestId) {
       return collabFail('invalid-field', 'guestId 不能为空');
     }
+    this.connections.revokePrincipal(input.roomId, input.guestId);
     this.relayGuests.get(input.guestId)?.dispose();
     try {
       const session = new CollabRelayGuestSession({
@@ -238,28 +250,35 @@ export class CollabRegistry {
         now: this.now,
       });
       this.relayGuests.set(input.guestId, session);
-      return collabOk({ room: session.roomView(), guest: session.guestView(), frames: [] });
+      const connectionToken = this.connections.issue(input.roomId, 'guest', input.guestId);
+      return collabOk({ room: session.roomView(), guest: session.guestView(), connectionToken, frames: [] });
     } catch {
       return collabFail('relay-invalid', 'relay 连接初始化失败');
     }
   }
 
   /** 离开房间；host 离开会结束整房 */
-  leave(actorId: string): CollabResult<{ ended: boolean }> {
+  leave(roomId: string, actorId: string): CollabResult<{ ended: boolean }> {
     const relayGuest = this.relayGuests.get(actorId);
-    if (relayGuest) {
+    if (relayGuest && relayGuest.roomId === roomId) {
       relayGuest.dispose();
       this.relayGuests.delete(actorId);
+      this.connections.revokePrincipal(roomId, actorId);
       return collabOk({ ended: false });
     }
-    const located = this.locate(actorId);
-    if (!located) {
+    const room = this.rooms.get(roomId);
+    if (!room) {
       return collabFail('not-found', '当前不在任何房间');
     }
-    const { room, role } = located;
+    const role: 'host' | 'guest' | undefined =
+      actorId === room.hostId ? 'host' : room.guests.has(actorId) ? 'guest' : undefined;
+    if (!role) {
+      return collabFail('not-found', '当前不在任何房间');
+    }
     const result = leaveRoomRecord(room, actorId);
     if (role === 'guest') {
       this.guestRooms.delete(actorId);
+      this.connections.revokePrincipal(roomId, actorId);
     }
     if (result.ended) {
       this.endRoom(room.roomId, 'host-left');
@@ -268,56 +287,81 @@ export class CollabRegistry {
   }
 
   /** 停止共享：guest 调用会被权限层拒绝 */
-  stopShare(actorId: string): CollabResult<{ ended: true }> {
-    const located = this.locate(actorId);
-    if (!located) {
+  stopShare(roomId: string, actorId: string): CollabResult<{ ended: true }> {
+    const room = this.rooms.get(roomId);
+    if (!room) {
       return collabFail('not-found', '当前不在任何房间');
     }
-    const check = stopShareRecord(located.room, actorId);
+    const check = stopShareRecord(room, actorId);
     if (!check.ok) {
       return check;
     }
-    this.endRoom(located.room.roomId, 'host-stopped');
+    this.endRoom(room.roomId, 'host-stopped');
     return collabOk({ ended: true });
   }
 
-  /** 修改共享范围（仅 host） */
-  updateScope(actorId: string, scope: CollabShareScope): CollabResult<true> {
-    const located = this.locate(actorId);
-    if (!located) {
+  /** 修改共享范围（仅 host），并向同房间成员广播范围变更事件 */
+  updateScope(roomId: string, actorId: string, scope: CollabShareScope): CollabResult<true> {
+    const room = this.rooms.get(roomId);
+    if (!room) {
       return collabFail('not-found', '当前不在任何房间');
     }
-    return updateScopeRecord(located.room, actorId, scope);
+    const check = updateScopeRecord(room, actorId, scope);
+    if (!check.ok) {
+      return check;
+    }
+    const op = buildScopeOp(room.log.nextSeq, scope);
+    const appended = appendOp(room.log, op);
+    if (!appended.accepted) {
+      return collabFail('invalid-field', '共享范围更新失败');
+    }
+    if (appended.droppedSeqs.length > 0) {
+      for (const guest of room.guests.values()) {
+        guest.resyncRequired = true;
+      }
+    }
+    const frame = buildOpFrame(room, op);
+    for (const guest of room.guests.values()) {
+      if (deliverFrame(this.syncContext, room, guest, frame, 'op')) {
+        guest.lastSeq = Math.max(guest.lastSeq, op.seq);
+      }
+    }
+    return collabOk(true);
   }
 
   /** host 换房（清理旧 guest 与旧订阅） */
-  switchRoom(actorId: string, input: { sessionId: string }): CollabResult<CollabCreateResult> {
-    const located = this.locate(actorId);
-    if (!located) {
+  switchRoom(
+    roomId: string,
+    actorId: string,
+    input: { sessionId: string },
+  ): CollabResult<CollabCreateResult> {
+    const room = this.rooms.get(roomId);
+    if (!room) {
       return collabFail('not-found', '当前不在任何房间');
     }
     const raw = this.source.readEntries(input.sessionId);
     if (!raw) {
       return collabFail('session-unavailable', '目标会话尚未加载到主进程');
     }
-    const switched = switchRoomRecord(located.room, actorId, { sessionId: input.sessionId, now: this.now() });
+    const switched = switchRoomRecord(room, actorId, { sessionId: input.sessionId, now: this.now() });
     if (!switched.ok) {
       return switched;
     }
     const next = switched.value;
-    this.endRoom(located.room.roomId, 'host-switched');
+    this.endRoom(room.roomId, 'host-switched');
     this.fillSnapshot(next, raw);
     this.registerRoom(next);
     const guest = createHostPseudoGuest(next);
     const frames = buildInitialFrames(next, guest);
     this.mirrorFrames(next, frames);
-    return collabOk({ room: roomView(next), hostId: next.hostId, frames });
+    const connectionToken = this.connections.issue(next.roomId, 'host', next.hostId);
+    return collabOk({ room: roomView(next), hostId: next.hostId, connectionToken, frames });
   }
 
-  /** 查询当前角色状态并取出待消费帧 */
-  status(actorId: string): CollabResult<CollabStatusResult> {
+  /** 查询当前角色状态并取出未确认帧 */
+  status(roomId: string, actorId: string): CollabResult<CollabStatusResult> {
     const relayGuest = this.relayGuests.get(actorId);
-    if (relayGuest) {
+    if (relayGuest && relayGuest.roomId === roomId) {
       const polled = relayGuest.poll(0);
       return collabOk({
         room: polled.room,
@@ -325,85 +369,124 @@ export class CollabRegistry {
         guest: relayGuest.guestView(),
         frames: polled.frames,
         resync: polled.resync,
+        nextCursor: polled.nextCursor,
       });
     }
-    const located = this.locate(actorId);
-    if (!located) {
+    const room = this.rooms.get(roomId);
+    if (!room) {
       return collabFail('not-found', '当前不在任何房间');
     }
-    const { room, role } = located;
-    if (role === 'guest') {
-      const guest = room.guests.get(actorId);
-      if (!guest) {
-        return collabFail('not-found', 'guest 已不在房间');
-      }
-      touchGuest(room, guest.guestId, this.now());
+    if (actorId === room.hostId) {
+      room.lastHostSeenAt = this.now();
       return collabOk({
         room: roomView(room),
-        role,
-        guest: guestView(guest),
-        frames: drainGuestQueue(guest),
-        resync: guest.resyncRequired,
+        role: 'host',
+        guests: this.listGuests(room),
+        frames: [],
+        resync: false,
+        nextCursor: 0,
       });
     }
-    room.lastHostSeenAt = this.now();
-    return collabOk({ room: roomView(room), role, guests: this.listGuests(room), frames: [], resync: false });
+    const guest = room.guests.get(actorId);
+    if (!guest) {
+      return collabFail('not-found', 'guest 已不在房间');
+    }
+    touchGuest(room, guest.guestId, this.now());
+    guest.deliveredCursor = guest.queue.nextCursor;
+    return collabOk({
+      room: roomView(room),
+      role: 'guest',
+      guest: guestView(guest),
+      frames: guest.queue.poll().map(item => item.frame as CollabHostFrame),
+      resync: guest.resyncRequired,
+      nextCursor: guest.deliveredCursor,
+    });
   }
 
-  /** guest 按序号拉取增量；日志缺口或强制快照时返回快照重同步 */
-  pollGuest(guestId: string, afterSeq: number, options?: { forceSnapshot?: boolean }): CollabResult<CollabStatusResult> {
+  /** guest 按序号拉取增量；未确认帧在 ack 前保留，重复 poll 幂等 */
+  pollGuest(
+    roomId: string,
+    guestId: string,
+    afterSeq: number,
+    options?: { forceSnapshot?: boolean; ackCursor?: number },
+  ): CollabResult<CollabStatusResult> {
     const relayGuest = this.relayGuests.get(guestId);
-    if (relayGuest) {
-      const polled = relayGuest.poll(afterSeq, options?.forceSnapshot);
+    if (relayGuest && relayGuest.roomId === roomId) {
+      const polled = relayGuest.poll(afterSeq, options?.forceSnapshot, options?.ackCursor ?? 0);
       return collabOk({
         room: polled.room,
         role: 'guest',
         guest: relayGuest.guestView(),
         frames: polled.frames,
         resync: polled.resync,
+        nextCursor: polled.nextCursor,
       });
     }
-    const roomId = this.guestRooms.get(guestId);
-    const room = roomId ? this.rooms.get(roomId) : undefined;
+    const room = this.rooms.get(roomId);
     const guest = room?.guests.get(guestId);
     if (!room || !guest) {
       return collabFail('not-found', 'guest 已不在房间');
     }
     touchGuest(room, guestId, this.now());
-    if (options?.forceSnapshot || guest.resyncRequired || needsResync(room.log, afterSeq)) {
+    const ackCursor = Math.min(options?.ackCursor ?? 0, guest.deliveredCursor);
+    this.markAckedOps(guest, guest.queue.ack(ackCursor));
+    const effectiveAfter = Math.max(afterSeq, guest.ackSeq);
+    if (options?.forceSnapshot || !guest.snapshotSent || guest.resyncRequired || needsResync(room.log, effectiveAfter)) {
+      guest.queue.clear();
       resetGuestReplica(guest, room.entries, room.log.nextSeq - 1);
+      this.enqueueFrames(guest, buildInitialFrames(room, guest));
+      guest.snapshotSent = true;
+      guest.deliveredCursor = guest.queue.nextCursor;
       return collabOk({
         room: roomView(room),
         role: 'guest',
         guest: guestView(guest),
-        frames: buildInitialFrames(room, guest),
+        frames: guest.queue.poll().map(item => item.frame as CollabHostFrame),
         resync: true,
+        nextCursor: guest.deliveredCursor,
       });
     }
-    const frames: CollabHostFrame[] = [];
-    for (const op of opsAfter(room.log, Math.max(afterSeq, guest.lastSeq))) {
-      frames.push(buildOpFrame(room, op));
+    const queued = guest.queue.poll();
+    const seenOps = new Set<number>();
+    for (const item of queued) {
+      if (item.frame.t === 'op') {
+        seenOps.add(item.frame.op.seq);
+      }
+    }
+    for (const op of opsAfter(room.log, effectiveAfter)) {
+      if (seenOps.has(op.seq)) {
+        continue;
+      }
+      const frame = buildOpFrame(room, op);
+      guest.queue.push({ frame, bytes: estimateJsonBytes(frame), kind: 'op' });
       guest.lastSeq = Math.max(guest.lastSeq, op.seq);
     }
-    return collabOk({ room: roomView(room), role: 'guest', guest: guestView(guest), frames, resync: false });
+    guest.deliveredCursor = guest.queue.nextCursor;
+    return collabOk({
+      room: roomView(room),
+      role: 'guest',
+      guest: guestView(guest),
+      frames: guest.queue.poll().map(item => item.frame as CollabHostFrame),
+      resync: false,
+      nextCursor: guest.deliveredCursor,
+    });
   }
 
   /** 订阅 guest 推送帧（SSE/长连接使用），返回取消函数 */
-  subscribeGuest(guestId: string, sink: CollabFrameSink): () => void {
+  subscribeGuest(roomId: string, guestId: string, sink: CollabFrameSink): () => void {
     const relayGuest = this.relayGuests.get(guestId);
-    if (relayGuest) {
+    if (relayGuest && relayGuest.roomId === roomId) {
       return relayGuest.subscribe(sink);
     }
-    const roomId = this.guestRooms.get(guestId);
-    const room = roomId ? this.rooms.get(roomId) : undefined;
+    const room = this.rooms.get(roomId);
     const guest = room?.guests.get(guestId);
     if (!guest) {
       return () => undefined;
     }
-    for (const item of drainGuestQueue(guest)) {
-      sink(item);
+    for (const item of guest.queue.poll()) {
+      sink(item.frame as CollabHostFrame);
     }
-    const channel = guestChannel(guestId);
+    const channel = guestChannel(roomId, guestId);
     this.events.on(channel, sink);
     return () => {
       this.events.off(channel, sink);
@@ -411,9 +494,9 @@ export class CollabRegistry {
   }
 
   /** 强制 guest 重新同步：本地返回快照帧，relay 向 host 请求快照 */
-  resyncGuest(guestId: string): CollabResult<CollabStatusResult> {
+  resyncGuest(roomId: string, guestId: string): CollabResult<CollabStatusResult> {
     const relayGuest = this.relayGuests.get(guestId);
-    if (relayGuest) {
+    if (relayGuest && relayGuest.roomId === roomId) {
       relayGuest.requestResync();
       return collabOk({
         room: relayGuest.roomView(),
@@ -421,9 +504,49 @@ export class CollabRegistry {
         guest: relayGuest.guestView(),
         frames: [],
         resync: true,
+        nextCursor: relayGuest.poll(0).nextCursor,
       });
     }
-    return this.pollGuest(guestId, 0, { forceSnapshot: true });
+    return this.pollGuest(roomId, guestId, 0, { forceSnapshot: true });
+  }
+
+  /** 解析并校验服务端连接令牌 */
+  resolveConnection(token: string): CollabResult<CollabConnection> {
+    const connection = this.connections.resolve(token);
+    if (!connection || !this.isConnectionActive(connection)) {
+      this.connections.revoke(token);
+      return collabFail('forbidden', '连接令牌无效或已过期');
+    }
+    return collabOk(connection);
+  }
+
+  /** 吊销单个连接令牌 */
+  revokeConnection(token: string): void {
+    this.connections.revoke(token);
+  }
+
+  /** 确认 guest 已消费的帧（SSE 写入成功后调用） */
+  ackGuest(roomId: string, guestId: string, cursor: number): void {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (relayGuest && relayGuest.roomId === roomId) {
+      relayGuest.ack(cursor);
+      return;
+    }
+    const room = this.rooms.get(roomId);
+    const guest = room?.guests.get(guestId);
+    if (!guest) {
+      return;
+    }
+    this.markAckedOps(guest, guest.queue.ack(Math.min(cursor, guest.deliveredCursor)));
+  }
+
+  /** 判断房间内是否存在该参与者 */
+  hasRoomMember(roomId: string, principalId: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (room) {
+      return room.hostId === principalId || room.guests.has(principalId);
+    }
+    return this.relayGuests.get(principalId)?.roomId === roomId;
   }
 
   /** 清理超时 guest 与离线 host */
@@ -439,6 +562,7 @@ export class CollabRegistry {
       );
       for (const guestId of result.removedGuests) {
         this.guestRooms.delete(guestId);
+        this.connections.revokePrincipal(room.roomId, guestId);
         removedGuests.push(guestId);
       }
       if (result.hostOffline) {
@@ -450,6 +574,7 @@ export class CollabRegistry {
       if (this.now() - session.lastSeenAt > this.settings.guestTimeoutMs) {
         session.dispose();
         this.relayGuests.delete(guestId);
+        this.connections.revokePrincipal(session.roomId, guestId);
         removedGuests.push(guestId);
       }
     }
@@ -464,6 +589,38 @@ export class CollabRegistry {
     this.relayGuests.clear();
     for (const roomId of [...this.rooms.keys()]) {
       this.endRoom(roomId, 'disposed');
+    }
+    this.connections.clear();
+  }
+
+  /** 判断服务端连接是否仍对应存活的房间成员 */
+  private isConnectionActive(connection: CollabConnection): boolean {
+    const room = this.rooms.get(connection.roomId);
+    if (room) {
+      return connection.role === 'host'
+        ? room.hostId === connection.principalId
+        : room.guests.has(connection.principalId);
+    }
+    return this.relayGuests.get(connection.principalId)?.roomId === connection.roomId;
+  }
+
+  /** 把初始帧写入 guest 待确认队列 */
+  private enqueueFrames(guest: CollabGuestRecord, frames: readonly CollabHostFrame[]): void {
+    for (const frame of frames) {
+      const kind = frame.t === 'op' ? 'op' : frame.t === 'snapshot-chunk' ? 'snapshot' : 'state';
+      const result = enqueueGuestFrame(guest, frame, kind, estimateJsonBytes(frame));
+      if (result.droppedSeqs.length > 0) {
+        guest.resyncRequired = true;
+      }
+    }
+  }
+
+  /** 更新 guest 已确认的操作序号 */
+  private markAckedOps(guest: CollabGuestRecord, dropped: readonly { frame: CollabFrame }[]): void {
+    for (const item of dropped) {
+      if (item.frame.t === 'op') {
+        guest.ackSeq = Math.max(guest.ackSeq, item.frame.op.seq);
+      }
     }
   }
 
@@ -573,7 +730,7 @@ export class CollabRegistry {
     const bye = buildByeFrame(room, reason);
     for (const guest of room.guests.values()) {
       deliverFrame(this.syncContext, room, guest, bye, 'state');
-      this.events.emit(guestEndedChannel(guest.guestId), reason);
+      this.events.emit(guestEndedChannel(room.roomId, guest.guestId), reason);
     }
     for (const guestId of room.guests.keys()) {
       this.guestRooms.delete(guestId);
@@ -581,29 +738,8 @@ export class CollabRegistry {
     this.hostRooms.delete(room.hostId);
     room.relay?.publishFrame(bye);
     room.relay?.close();
+    this.connections.revokeRoom(roomId);
     this.rooms.delete(roomId);
-  }
-
-  /** 结束指定 host 的旧房间 */
-  private endRoomByHost(hostId: string, reason: string): void {
-    const roomId = this.hostRooms.get(hostId);
-    if (roomId) {
-      this.endRoom(roomId, reason);
-    }
-  }
-
-  /** 定位 actor 所在房间 */
-  private locate(actorId: string): { room: CollabRoomRecord; role: 'host' | 'guest' } | null {
-    const hostRoom = this.hostRooms.get(actorId);
-    if (hostRoom) {
-      const room = this.rooms.get(hostRoom);
-      if (room) {
-        return { room, role: 'host' };
-      }
-    }
-    const guestRoom = this.guestRooms.get(actorId);
-    const room = guestRoom ? this.rooms.get(guestRoom) : undefined;
-    return room ? { room, role: 'guest' } : null;
   }
 
   /** 防抖调度会话同步 */

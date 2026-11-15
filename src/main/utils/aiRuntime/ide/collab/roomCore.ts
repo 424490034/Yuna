@@ -91,6 +91,9 @@ export function joinRoomRecord(
     lastSeenAt: now,
     entries: [],
     lastSeq: room.log.nextSeq - 1,
+    ackSeq: room.log.nextSeq - 1,
+    snapshotSent: false,
+    deliveredCursor: 0,
     entryIds: new Set<string>(),
     queue: new CollabFrameQueue(input.queueLimits),
     resyncRequired: false,
@@ -206,5 +209,32 @@ export function resetGuestReplica(
     return typeof id === 'string' && id.length > 0 ? id : `entry-${index + 1}`;
   }));
   guest.lastSeq = lastSeq;
+  guest.ackSeq = lastSeq;
   guest.resyncRequired = false;
+}
+
+/** 校验帧是否允许投递给当前房间成员（跨房间/会话事件显式拒绝） */
+export function checkHostFrameDelivery(room: CollabRoomRecord, frame: CollabFrame): CollabResult<true> {
+  switch (frame.t) {
+    case 'welcome': {
+      if (frame.roomId !== room.roomId) {
+        return collabFail('forbidden', `事件房间号 ${frame.roomId} 与当前房间 ${room.roomId} 不一致`);
+      }
+      break;
+    }
+    case 'snapshot-chunk':
+    case 'op':
+    case 'state':
+    case 'bye':
+    case 'error': {
+      break;
+    }
+    default: {
+      return collabFail('invalid-field', `共享范围 ${room.scope} 不支持事件类型: ${String(frame.t)}`);
+    }
+  }
+  if (frame.sessionId !== room.sessionId) {
+    return collabFail('forbidden', `事件会话 ${frame.sessionId} 不属于当前房间会话 ${room.sessionId}`);
+  }
+  return collabOk(true);
 }
