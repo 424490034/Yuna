@@ -336,42 +336,62 @@ export function rotateSubagentAccountPoolAccount(input: {
   }
   const runtime = getAccountPoolRuntime();
   const fallback = fallbackOf(lease.settings, lease.poolId);
-  // info 先按排除失败账户占用，成功后才释放旧租约，避免失败时丢失原归属
-  const acquired = runtime.acquire({
+  const acquireInput = {
     poolId: lease.poolId,
     definition: lease.definition,
     candidates: lease.candidates,
     ...(lease.sessionId ? { sessionId: lease.sessionId } : {}),
-    excludeAccountIds: [input.failedAccountId],
-    healthOf: (accountId) => getHealthPool().health(accountId),
+    healthOf: (accountId: string) => getHealthPool().health(accountId),
     ...(fallback.id ? { fallbackPoolId: fallback.id } : {}),
     ...(fallback.definition ? { fallbackDefinition: fallback.definition } : {}),
+  };
+  // info 先释放旧租约再占用新账户：并发上限=1 时仅释放后切换才不会被本任务自身配额挡住
+  runtime.release(lease);
+  const acquired = runtime.acquire({
+    ...acquireInput,
+    excludeAccountIds: [input.failedAccountId],
   });
   if (
-    (acquired.status !== 'selected' && acquired.status !== 'fallback') ||
-    !acquired.accountId ||
-    acquired.accountId === input.failedAccountId
+    (acquired.status === 'selected' || acquired.status === 'fallback') &&
+    acquired.accountId &&
+    acquired.accountId !== input.failedAccountId
   ) {
+    taskLeases.set(input.taskId, {
+      ...lease,
+      poolId: acquired.poolId,
+      accountId: acquired.accountId,
+    });
+    aiLogger.warn(
+      `[account-pool] 任务 ${input.taskId} 鉴权失败后切换账户 ${input.failedAccountId} → ${acquired.accountId}（池 ${acquired.poolId}）`,
+    );
+    return {
+      status: 'leased',
+      poolId: acquired.poolId,
+      accountId: acquired.accountId,
+      message: acquired.message,
+    };
+  }
+  // info 无其他可用账户：尝试恢复原租约（失败账户已冷却，可能降级回原账户），避免配额占用丢失
+  const restored = runtime.acquire(acquireInput);
+  if (
+    (restored.status === 'selected' || restored.status === 'fallback') &&
+    restored.accountId
+  ) {
+    taskLeases.set(input.taskId, {
+      ...lease,
+      poolId: restored.poolId,
+      accountId: restored.accountId,
+    });
     aiLogger.debug(
-      `[account-pool] 任务 ${input.taskId} 无其他可用账户，保持原账户 ${lease.accountId}（${acquired.message}）`,
+      `[account-pool] 任务 ${input.taskId} 无其他可用账户，保持租约 ${restored.accountId}（${acquired.message}）`,
     );
     return undefined;
   }
-  runtime.release(lease);
-  taskLeases.set(input.taskId, {
-    ...lease,
-    poolId: acquired.poolId,
-    accountId: acquired.accountId,
-  });
-  aiLogger.warn(
-    `[account-pool] 任务 ${input.taskId} 鉴权失败后切换账户 ${input.failedAccountId} → ${acquired.accountId}（池 ${acquired.poolId}）`,
+  taskLeases.delete(input.taskId);
+  aiLogger.debug(
+    `[account-pool] 任务 ${input.taskId} 无其他可用账户且无法恢复租约（${acquired.message}）`,
   );
-  return {
-    status: 'leased',
-    poolId: acquired.poolId,
-    accountId: acquired.accountId,
-    message: acquired.message,
-  };
+  return undefined;
 }
 
 /**

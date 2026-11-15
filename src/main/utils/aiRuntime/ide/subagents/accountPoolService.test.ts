@@ -98,6 +98,24 @@ describe('accountPoolService auth failure', () => {
     expect(getSubagentAccountPoolLease('t-429')?.accountId).toBe('a2');
   });
 
+  it('并发上限为 1 时仍可切换同池其他账户', async () => {
+    mockSettingsState.raw = {
+      pools: {
+        default: {
+          accounts: ['a1', 'a2'],
+          limits: { maxConcurrent: 1, maxPerMinute: 0, maxPerSession: 0 },
+        },
+      },
+      defaultPoolId: 'default',
+    };
+    const lease = await leaseTask('t-limit');
+    expect(lease.accountId).toBe('a1');
+
+    const next = handleSubagentAccountPoolAuthFailure({ taskId: 't-limit', statusCode: 401 });
+    expect(next).toMatchObject({ status: 'leased', accountId: 'a2' });
+    expect(getSubagentAccountPoolLease('t-limit')?.accountId).toBe('a2');
+  });
+
   it('非鉴权状态与未知任务安全跳过，不改变原租约', async () => {
     const lease = await leaseTask('t-500');
     expect(lease.accountId).toBe('a1');
