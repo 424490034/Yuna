@@ -237,7 +237,9 @@ function fallbackOf(
   if (!defaultId || defaultId === poolId) {
     return {};
   }
-  const definition = settings?.pools[defaultId];
+  // info 仅按自有属性取缺省池，避免 toString 等继承键被误判为已配置池
+  const definition =
+    settings && Object.hasOwn(settings.pools, defaultId) ? settings.pools[defaultId] : undefined;
   return definition ? { id: defaultId, definition } : {};
 }
 

@@ -1,5 +1,18 @@
 // info 账户池子代理映射键归一：写入与查找共用同一口径（trim + NFC + 大小写不敏感）
 
+// info 禁止作为账户池 id / 映射键的原型键（防原型污染与静默丢键）
+const UNSAFE_ACCOUNT_POOL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * 判断账户池 id / 映射键是否可安全写入普通对象。
+ * @param key 原始键
+ * @returns 去空白后非空且非原型键时返回 true
+ */
+export function isSafeAccountPoolKey(key: string): boolean {
+  const trimmed = key.trim();
+  return trimmed !== '' && !UNSAFE_ACCOUNT_POOL_KEYS.has(trimmed);
+}
+
 /**
  * 归一化子代理名称（仅用于匹配，不改变用于展示的原值）。
  * @param name 原始子代理名称

@@ -13,6 +13,7 @@
 
 import {
   findAccountPoolMapping,
+  isSafeAccountPoolKey,
   normalizeAccountPoolAgentName,
 } from '../../../../shared/ide/accountPoolName';
 
@@ -216,6 +217,48 @@ function readAccountList(value: unknown): string[] {
   return [...seen];
 }
 
+/** 池定义查找结论（未知与非法定义均带可读说明） */
+interface PoolLookupResult {
+  /** 合法定义 */
+  definition?: AccountPoolDefinition;
+  /** 未知/非法说明 */
+  error?: string;
+}
+
+/** 判断池定义结构是否合法（防脏数据导致 limits 解构异常） */
+function isValidPoolDefinition(value: unknown): value is AccountPoolDefinition {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const limits = value.limits;
+  return (
+    typeof value.id === 'string' &&
+    Array.isArray(value.accounts) &&
+    isRecord(limits) &&
+    typeof limits.maxConcurrent === 'number' &&
+    typeof limits.maxPerMinute === 'number' &&
+    typeof limits.maxPerSession === 'number'
+  );
+}
+
+/**
+ * 按自有属性查找池定义。
+ * 仅认 Object.hasOwn，避免 toString/valueOf/constructor 等继承键被误判为已配置池。
+ */
+function lookupPoolDefinition(
+  pools: Readonly<Record<string, unknown>>,
+  poolId: string,
+): PoolLookupResult {
+  if (!Object.hasOwn(pools, poolId)) {
+    return { error: `未知账户池: ${poolId}` };
+  }
+  const definition = pools[poolId];
+  if (!isValidPoolDefinition(definition)) {
+    return { error: `账户池定义非法: ${poolId}` };
+  }
+  return { definition };
+}
+
 /**
  * 解析账户池设置。
  * 未配置（undefined/null/{ }）返回 ok 且空池（零变化）。
@@ -232,7 +275,8 @@ export function parseAccountPoolsSettings(
   }
   const errors: string[] = [];
   const warnings: string[] = [];
-  const pools: Record<string, AccountPoolDefinition> = {};
+  // info 用 Map 暂存池定义，避免 __proto__ 等键改写对象原型；落盘时再安全转回普通记录
+  const pools = new Map<string, AccountPoolDefinition>();
   const rawPools = raw.pools;
   if (rawPools !== undefined) {
     if (!isRecord(rawPools)) {
@@ -242,6 +286,10 @@ export function parseAccountPoolsSettings(
       const id = readText(poolId);
       if (!id) {
         errors.push('agent.accountPools.pools 存在空池 id');
+        continue;
+      }
+      if (!isSafeAccountPoolKey(id)) {
+        errors.push(`账户池 id 不允许使用保留键: ${id}`);
         continue;
       }
       if (!isRecord(value)) {
@@ -261,7 +309,7 @@ export function parseAccountPoolsSettings(
         }
       }
       const limitsRaw = isRecord(value.limits) ? value.limits : {};
-      pools[id] = {
+      pools.set(id, {
         id,
         label: readText(value.label) || id,
         accounts,
@@ -270,7 +318,7 @@ export function parseAccountPoolsSettings(
           maxPerMinute: readLimit(limitsRaw.maxPerMinute),
           maxPerSession: readLimit(limitsRaw.maxPerSession),
         },
-      };
+      });
     }
   }
   const subagentPools: Record<string, string> = {};
@@ -287,6 +335,10 @@ export function parseAccountPoolsSettings(
           errors.push('agent.accountPools.subagentPools 存在空名称或空池 id');
           continue;
         }
+        if (!isSafeAccountPoolKey(agentName)) {
+          errors.push(`子代理名称不允许使用保留键: ${agentName}`);
+          continue;
+        }
         // info 写入侧按归一键去重，但保留用户输入原值用于展示
         const normalizedAgentName = normalizeAccountPoolAgentName(agentName);
         if (seenAgentNames.has(normalizedAgentName)) {
@@ -294,7 +346,7 @@ export function parseAccountPoolsSettings(
           continue;
         }
         seenAgentNames.add(normalizedAgentName);
-        if (poolId !== 'inherit' && !pools[poolId]) {
+        if (poolId !== 'inherit' && !pools.has(poolId)) {
           errors.push(`子代理 ${agentName} 引用未知账户池: ${poolId}`);
           continue;
         }
@@ -303,7 +355,7 @@ export function parseAccountPoolsSettings(
     }
   }
   const defaultPoolId = readText(raw.defaultPoolId) || undefined;
-  if (defaultPoolId && !pools[defaultPoolId]) {
+  if (defaultPoolId && !pools.has(defaultPoolId)) {
     errors.push(`defaultPoolId 引用未知账户池: ${defaultPoolId}`);
   }
   if (options?.knownAccountIds === undefined) {
@@ -315,7 +367,8 @@ export function parseAccountPoolsSettings(
   return {
     ok: true,
     settings: {
-      pools,
+      // info fromEntries 以数据属性写入，__proto__ 等键不会改写原型
+      pools: Object.fromEntries(pools),
       ...(defaultPoolId ? { defaultPoolId } : {}),
       subagentPools,
     },
@@ -339,6 +392,8 @@ export function resolveSubagentAccountPool(input: {
   settings: AccountPoolsSettings;
 }): ResolvedSubagentAccountPool {
   const { settings } = input;
+  // info 池表仅按自有属性读取，杜绝原型链继承键绕过未知池校验
+  const pools = isRecord(settings.pools) ? settings.pools : {};
   const explicit = readText(input.explicitPoolId);
   const mapped = findAccountPoolMapping(settings.subagentPools, input.subagentName);
   const explicitInherit = explicit === 'inherit';
@@ -352,29 +407,30 @@ export function resolveSubagentAccountPool(input: {
         ? mapped
         : '';
   if (requested) {
-    const definition = settings.pools[requested];
-    if (!definition) {
+    const lookup = lookupPoolDefinition(pools, requested);
+    if (!lookup.definition) {
       return {
         mode: 'unknown',
         poolId: requested,
-        error: `未知账户池: ${requested}`,
+        error: lookup.error,
       };
     }
-    return { mode: 'explicit', poolId: requested, definition };
+    return { mode: 'explicit', poolId: requested, definition: lookup.definition };
   }
-  if (explicitInherit || mappedInherit) {
-    const inherited = readText(input.inheritedPoolId);
-    if (inherited && settings.pools[inherited]) {
-      return { mode: 'inherit', poolId: inherited, definition: settings.pools[inherited] };
-    }
-  }
+  // info 继承主会话池：显式 inherit 与映射 inherit 共用同一解析，主会话池缺失时回落缺省池
   const inherited = readText(input.inheritedPoolId);
-  if (inherited && settings.pools[inherited]) {
-    return { mode: 'inherit', poolId: inherited, definition: settings.pools[inherited] };
+  const inheritedDefinition = inherited
+    ? lookupPoolDefinition(pools, inherited).definition
+    : undefined;
+  if (inheritedDefinition) {
+    return { mode: 'inherit', poolId: inherited, definition: inheritedDefinition };
   }
   const fallback = readText(settings.defaultPoolId);
-  if (fallback && settings.pools[fallback]) {
-    return { mode: 'default', poolId: fallback, definition: settings.pools[fallback] };
+  const fallbackDefinition = fallback
+    ? lookupPoolDefinition(pools, fallback).definition
+    : undefined;
+  if (fallback && fallbackDefinition) {
+    return { mode: 'default', poolId: fallback, definition: fallbackDefinition };
   }
   return { mode: 'none' };
 }
@@ -434,7 +490,12 @@ export function createAccountPoolRuntime(options?: { now?: () => number }): Acco
     sessionId: string | undefined,
     at: number,
   ): { reason: AccountPoolLimitReason; retryAfterMs?: number } | undefined => {
-    const { maxConcurrent, maxPerMinute, maxPerSession } = definition.limits;
+    // info 兼容运行时脏定义：limits 缺失/非法时按“不限”处理，避免解构异常中断选择
+    const rawLimits: unknown = definition.limits;
+    const limits = isRecord(rawLimits) ? rawLimits : {};
+    const maxConcurrent = readLimit(limits.maxConcurrent);
+    const maxPerMinute = readLimit(limits.maxPerMinute);
+    const maxPerSession = readLimit(limits.maxPerSession);
     if (maxConcurrent > 0 && state.active >= maxConcurrent) {
       return { reason: 'concurrent' };
     }
@@ -454,13 +515,13 @@ export function createAccountPoolRuntime(options?: { now?: () => number }): Acco
   /** 单选一次（不占配额） */
   const selectOnce = (input: AccountPoolSelectInput): AccountPoolSelection => {
     const definition = input.definition;
-    if (!definition) {
+    if (!definition || !isValidPoolDefinition(definition)) {
       return {
         status: 'unavailable',
         poolId: input.poolId,
         reason: 'no-accounts',
         degraded: false,
-        message: `账户池 ${input.poolId} 未定义`,
+        message: `账户池 ${input.poolId} 未定义或定义非法`,
       };
     }
     const at = now();

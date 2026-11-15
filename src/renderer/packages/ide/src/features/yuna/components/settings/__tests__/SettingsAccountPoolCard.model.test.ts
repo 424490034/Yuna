@@ -52,3 +52,40 @@ describe('SettingsAccountPoolCard.model 映射归一', () => {
 		expect(result.settings?.subagentPools).toEqual({ Explore: 'high' });
 	});
 });
+
+describe('SettingsAccountPoolCard.model 原型键防护', () => {
+	it('映射与默认池引用继承键时按未知池拒绝', () => {
+		const mapped = buildAccountPoolsSettings({
+			rows: [poolRow('high')],
+			mappingRows: [{ key: 'm1', name: 'Explore', poolId: 'toString' }],
+			defaultPoolId: '',
+			knownAccountIds: new Set(['a1']),
+		});
+		expect(mapped.ok).toBe(false);
+		expect(mapped.error).toContain('未知账户池: toString');
+
+		const fallback = buildAccountPoolsSettings({
+			rows: [poolRow('high')],
+			mappingRows: [],
+			defaultPoolId: 'valueOf',
+			knownAccountIds: new Set(['a1']),
+		});
+		expect(fallback.ok).toBe(false);
+		expect(fallback.error).toContain('未知账户池: valueOf');
+	});
+
+	it('__proto__/constructor/prototype 池 id 被明确拒绝且不污染原型', () => {
+		for (const key of ['__proto__', 'constructor', 'prototype']) {
+			const result = buildAccountPoolsSettings({
+				rows: [poolRow(key)],
+				mappingRows: [],
+				defaultPoolId: '',
+				knownAccountIds: new Set(['a1']),
+			});
+			expect(result.ok).toBe(false);
+			expect(result.error).toContain(`保留键: ${key}`);
+		}
+		expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+		expect(({} as Record<string, unknown>).accounts).toBeUndefined();
+	});
+});
