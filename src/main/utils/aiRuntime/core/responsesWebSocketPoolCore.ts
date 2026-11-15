@@ -60,13 +60,42 @@ export function responsesWebSocketPoolKey(scope: {
   return `${scope.url}\u0000${scope.modelId}\u0000${scope.sessionId}`;
 }
 
+/** 影响连接建立与失败裁决的参数指纹（变化时才重建连接） */
+function poolOptionsFingerprint(options: ResponsesWebSocketPoolOptions): string {
+  return [
+    options.idleTimeoutMs,
+    options.cooldownMs,
+    options.maxReconnect,
+    options.connectTimeoutMs,
+    options.firstEventTimeoutMs,
+  ].join('|');
+}
+
 /** Responses WebSocket 连接池 */
 export class ResponsesWebSocketPool {
-  readonly #options: ResponsesWebSocketPoolOptions;
+  #options: ResponsesWebSocketPoolOptions;
+  #optionsFingerprint: string;
   readonly #entries = new Map<string, PoolEntry>();
 
   constructor(options: ResponsesWebSocketPoolOptions) {
     this.#options = options;
+    this.#optionsFingerprint = poolOptionsFingerprint(options);
+  }
+
+  /**
+   * 更新连接池参数：指纹变化时清空全部连接并替换参数，不变时保持既有连接。
+   * @param options 最新连接池参数
+   * @returns 是否发生参数变化并重建
+   */
+  configure(options: ResponsesWebSocketPoolOptions): boolean {
+    const nextFingerprint = poolOptionsFingerprint(options);
+    if (nextFingerprint === this.#optionsFingerprint) {
+      return false;
+    }
+    this.closeAll();
+    this.#options = options;
+    this.#optionsFingerprint = nextFingerprint;
+    return true;
   }
 
   /** 当前池内条目数（测试与诊断用） */
@@ -191,10 +220,12 @@ export class ResponsesWebSocketPool {
 /** 进程级连接池单例（同一会话跨模型实例共享） */
 let globalPool: ResponsesWebSocketPool | undefined;
 
-/** 获取全局连接池（首次调用按参数创建） */
+/** 获取全局连接池（首次调用按参数创建，后续调用按最新参数重建或复用） */
 export function getResponsesWebSocketPool(options: ResponsesWebSocketPoolOptions): ResponsesWebSocketPool {
   if (!globalPool) {
     globalPool = new ResponsesWebSocketPool(options);
+  } else {
+    globalPool.configure(options);
   }
   return globalPool;
 }

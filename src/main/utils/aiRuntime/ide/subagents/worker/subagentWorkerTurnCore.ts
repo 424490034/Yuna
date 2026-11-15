@@ -144,6 +144,8 @@ export interface WorkerTurnModelConfig {
   systemPrompt: string;
   /** 工具定义 */
   toolDefinitions: WorkerTurnToolDefinition[];
+  /** 传输开关快照（主线程解析结果；worker 不读设置存储） */
+  transport?: AIAssistantRuntimeConfig['transportOverrides'];
   /** 生成参数 */
   generation?: WorkerTurnGeneration;
 }

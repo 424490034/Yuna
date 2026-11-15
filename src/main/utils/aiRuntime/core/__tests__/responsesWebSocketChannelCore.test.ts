@@ -165,6 +165,51 @@ describe('responsesWebSocketChannelCore', () => {
     expect(text).toBe('fallback');
   });
 
+  it('开启回退时未产出增量断流：保持回退 HTTP+SSE', async () => {
+    const { pool } = createFixture({ frames: [CREATED], closeAfterFrames: true });
+    const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });
+    expect(attempt.kind).toBe('open');
+    if (attempt.kind !== 'open') {
+      return;
+    }
+    const fallback = jest.fn(async () => httpSseResponse());
+    const parts = await collect(
+      consumeResponsesWebSocketTurn({
+        turn: attempt.turn,
+        fallbackEnabled: true,
+        fallback,
+        buildHttpError: () => new Error('http'),
+      }),
+    );
+    expect(fallback).toHaveBeenCalledTimes(1);
+    const text = parts
+      .filter((part) => part.type === 'text-delta')
+      .map((part) => (part as { delta: string }).delta)
+      .join('');
+    expect(text).toBe('fallback');
+  });
+
+  it('显式关闭回退时未产出增量断流：不回退并抛原错误', async () => {
+    const { pool } = createFixture({ frames: [CREATED], closeAfterFrames: true });
+    const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });
+    expect(attempt.kind).toBe('open');
+    if (attempt.kind !== 'open') {
+      return;
+    }
+    const fallback = jest.fn(async () => httpSseResponse());
+    await expect(
+      collect(
+        consumeResponsesWebSocketTurn({
+          turn: attempt.turn,
+          fallbackEnabled: false,
+          fallback,
+          buildHttpError: () => new Error('http'),
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it('已产出增量后断流：不回退并抛错', async () => {
     const { pool } = createFixture({ frames: [CREATED, TEXT_DELTA], closeAfterFrames: true });
     const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });

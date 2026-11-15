@@ -21,10 +21,20 @@ const DEFAULT_CONFIG: AnthropicMessageThreadsConfig = {
   rebuildOnInvalid: true,
 };
 
-/** 解析入参（注入设置快照，测试可覆盖） */
+/** 运行时传输开关覆盖（worker 线程使用主线程解析结果） */
+export interface AnthropicMessageThreadsConfigOverrides {
+  /** 是否启用线程化请求 */
+  enabled: boolean;
+  /** 线程失效时是否重建 */
+  rebuildOnInvalid: boolean;
+}
+
+/** 解析入参（注入设置快照或运行时覆盖，测试可覆盖） */
 export interface ResolveAnthropicMessageThreadsConfigInput {
   /** 设置快照（缺省读进程内 IDE 设置存储） */
   settingsRoot?: Record<string, unknown>;
+  /** 运行时覆盖（优先于设置快照；worker 内不读设置存储） */
+  overrides?: AnthropicMessageThreadsConfigOverrides;
 }
 
 /** 读取 IDE 设置快照（缺失或异常返回空对象） */
@@ -50,6 +60,14 @@ function readSettingsRoot(): Record<string, unknown> {
 export function resolveAnthropicMessageThreadsConfig(
   input?: ResolveAnthropicMessageThreadsConfigInput,
 ): AnthropicMessageThreadsConfig {
+  // info 运行时覆盖优先：worker 线程不读设置存储，直接消费主线程解析结果
+  const overrides = input?.overrides;
+  if (overrides) {
+    return {
+      enabled: overrides.enabled === true,
+      rebuildOnInvalid: overrides.rebuildOnInvalid !== false,
+    };
+  }
   const root = input?.settingsRoot ?? readSettingsRoot();
   const agent = root.agent;
   if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {

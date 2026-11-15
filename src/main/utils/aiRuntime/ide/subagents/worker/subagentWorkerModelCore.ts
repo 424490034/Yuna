@@ -45,6 +45,8 @@ export interface WorkerModelStepInput {
   activeToolNames: readonly string[] | null;
   /** 是否强制纯文本收尾 */
   forceTextOnly: boolean;
+  /** 传输开关快照（主线程解析结果；缺省保持 worker 内设置解析） */
+  transport?: AIAssistantRuntimeConfig['transportOverrides'];
   /** 生成参数 */
   generation?: WorkerTurnGeneration;
   /** 取消信号 */
@@ -111,13 +113,34 @@ function buildModelTools(
 }
 
 /**
+ * 把主线程传输开关快照并入运行时配置。
+ * worker 线程读不到 IDE 设置存储，未携带快照时保持原配置不变。
+ * @param runtimeConfig 原始运行时配置
+ * @param transport 传输开关快照
+ * @returns 合并后的运行时配置
+ */
+export function mergeTransportIntoRuntimeConfig(
+  runtimeConfig: AIAssistantRuntimeConfig,
+  transport: AIAssistantRuntimeConfig['transportOverrides'] | undefined,
+): AIAssistantRuntimeConfig {
+  if (!transport) {
+    return runtimeConfig;
+  }
+  return { ...runtimeConfig, transportOverrides: transport };
+}
+
+/**
  * 执行一次 worker 内模型单步调用。
  * 流式增量即时回调，工具调用以纯数据返回，错误文本经凭证脱敏。
  */
 export async function streamWorkerModelStep(
   input: WorkerModelStepInput,
 ): Promise<WorkerTurnModelStepResult> {
-  const model = createLanguageModel(input.runtimeConfig);
+  const runtimeConfig = mergeTransportIntoRuntimeConfig(
+    input.runtimeConfig,
+    input.transport,
+  );
+  const model = createLanguageModel(runtimeConfig);
   const tools = input.forceTextOnly
     ? undefined
     : buildModelTools(input.toolDefinitions, input.activeToolNames);

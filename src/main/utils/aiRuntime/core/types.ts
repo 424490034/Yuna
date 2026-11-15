@@ -155,6 +155,27 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 传输开关覆盖（仅纯数据；worker 线程不读设置存储，消费主线程解析结果）
+  transportOverrides?: {
+    // info Responses WebSocket 传输开关
+    responsesWebSocket?: {
+      // info 是否启用
+      enabled: boolean;
+      // info 帧间空闲超时
+      idleTimeoutMs: number;
+      // info 失败时是否回退 HTTP+SSE
+      fallbackEnabled: boolean;
+      // info 连续失败上限
+      maxReconnect: number;
+    };
+    // info Anthropic message-threads 开关
+    anthropicMessageThreads?: {
+      // info 是否启用
+      enabled: boolean;
+      // info 线程失效时是否重建
+      rebuildOnInvalid: boolean;
+    };
+  };
   // info 压缩专用端点/模型覆盖（opt-in，缺省关闭：压缩沿用主模型与主协议）
   remoteCompaction?: {
     // info 是否启用压缩专用配置
