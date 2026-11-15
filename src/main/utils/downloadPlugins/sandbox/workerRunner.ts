@@ -135,7 +135,14 @@ export const runSandboxWorker = (
         .then((result) => writeResponse(0, result))
         .catch((error: unknown) => {
           const text = error instanceof Error ? error.message : String(error);
-          writeResponse(1, JSON.stringify({ message: text }));
+          const code =
+            typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            typeof (error as { code: unknown }).code === 'string'
+              ? (error as { code: string }).code
+              : undefined;
+          writeResponse(1, JSON.stringify({ code, message: text }));
         });
     };
 

@@ -1,4 +1,11 @@
 import type { DownloadPluginConfig } from './manifestTypes';
+import type { DownloadPluginFfmpegApi } from './ffmpeg/ffmpegTypes';
+
+export type {
+  DownloadPluginFfmpegApi,
+  DownloadPluginFfmpegMode,
+  DownloadPluginFfmpegScope,
+} from './ffmpeg/ffmpegTypes';
 
 /** 日志级别 */
 export type DownloadPluginLogLevel = 'info' | 'warn' | 'error';
@@ -236,6 +243,8 @@ export interface DownloadPluginCapabilities {
   http?: DownloadPluginHttpApi;
   /** Controlled crypto operations */
   crypto?: DownloadPluginCryptoApi;
+  /** FFmpeg 媒体处理能力 */
+  ffmpeg?: DownloadPluginFfmpegApi;
   /** 插件文件存储能力 */
   fsStorage?: DownloadPluginFsStorageApi;
   /** 插件密钥存储能力 */

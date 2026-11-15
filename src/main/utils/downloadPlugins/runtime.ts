@@ -4,9 +4,15 @@ import { createDownloadPluginCommandRuntime } from './commandRuntime';
 import {
   createPluginFsStorage,
   createPluginSecretStore,
+  resolvePluginFsRoot,
 } from './dataPaths';
 import { mergeBeforeCreateEffects } from './effectPolicy';
 import { resolveExternalPluginBaseDir } from './external/recordStore';
+import {
+  disposePluginFfmpegManager,
+  getPluginFfmpegManager,
+  type PluginFfmpegManager,
+} from './ffmpeg';
 import type { FinalizeJournalStore } from './finalizeJournal';
 import { runWithTimeout, toErrorMessage } from './hookRunner';
 import type { DownloadPluginRegistry } from './registryTypes';
@@ -17,6 +23,7 @@ import type {
   BeforeCreatePluginResult,
   DownloadPluginApi,
   DownloadPluginDefinition,
+  DownloadPluginFfmpegScope,
   DownloadPluginLogLevel,
   DownloadPluginManifest,
   DownloadPluginNotifyEvent,
@@ -45,6 +52,8 @@ export interface DownloadPluginRuntimeOptions {
   finalizeJournal?: FinalizeJournalStore;
   /** 插件数据根目录 */
   pluginBaseDir?: string;
+  /** FFmpeg 管理器 */
+  ffmpegManager?: PluginFfmpegManager;
 }
 
 /** 下载插件运行时接口 */
@@ -72,15 +81,20 @@ export interface DownloadPluginRuntime {
  * @param options 运行时参数
  * @returns 插件运行时
  */
-export const createDownloadPluginRuntime = ({
-  registry,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-  now = () => Date.now(),
-  broadcast,
-  resolvePermissions,
-  finalizeJournal,
-  pluginBaseDir = resolveExternalPluginBaseDir(),
-}: DownloadPluginRuntimeOptions): DownloadPluginRuntime => {
+export const createDownloadPluginRuntime = (
+  options: DownloadPluginRuntimeOptions,
+): DownloadPluginRuntime => {
+  const {
+    registry,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    now = () => Date.now(),
+    broadcast,
+    resolvePermissions,
+    finalizeJournal,
+    pluginBaseDir = resolveExternalPluginBaseDir(),
+    ffmpegManager = getPluginFfmpegManager(pluginBaseDir),
+  } = options;
+  const ownsFfmpegManager = options.ffmpegManager === undefined;
   const metadataStore = new Map<string, Map<string, string>>();
   const fsStorageCache = new Map<
     string,
@@ -193,6 +207,13 @@ export const createDownloadPluginRuntime = ({
     },
     getFsStorage,
     getSecretStore,
+    createFfmpegCapability: (pluginId, scope) =>
+      ffmpegManager.createSession({
+        pluginId,
+        storage: getFsStorage(pluginId),
+        storageRoot: resolvePluginFsRoot(pluginBaseDir, pluginId),
+        scope,
+      }),
   };
 
   /**
@@ -206,6 +227,7 @@ export const createDownloadPluginRuntime = ({
     manifest: DownloadPluginManifest,
     scopeId: string,
     writableMetadata: boolean,
+    ffmpegScope: DownloadPluginFfmpegScope = { mode: 'command' },
   ): DownloadPluginApi => ({
     pluginId: manifest.id,
     config: registry.getConfig(manifest.id),
@@ -217,6 +239,7 @@ export const createDownloadPluginRuntime = ({
       resolvePermissions
         ? resolvePermissions(manifest.id, manifest)
         : undefined,
+      ffmpegScope,
     ),
   });
 
@@ -235,7 +258,9 @@ export const createDownloadPluginRuntime = ({
       return request;
     }
     const scopeId = `before-create:${now()}`;
-    const api = buildApi(definition.manifest, scopeId, true);
+    const api = buildApi(definition.manifest, scopeId, true, {
+      mode: 'hook',
+    });
     try {
       const effects = await runWithTimeout<BeforeCreatePluginEffects | void>(
         () => handler(request, api),
@@ -251,6 +276,9 @@ export const createDownloadPluginRuntime = ({
     timeoutMs,
     buildApi,
     finalizeJournal,
+    onTaskEnd: (taskId) => {
+      void ffmpegManager.finishTask(taskId);
+    },
   });
   const commands = createDownloadPluginCommandRuntime({
     registry,
@@ -304,6 +332,10 @@ export const createDownloadPluginRuntime = ({
     },
 
     dispose(): void {
+      ffmpegManager.dispose();
+      if (ownsFfmpegManager) {
+        disposePluginFfmpegManager(pluginBaseDir);
+      }
       registry.dispose();
     },
   };

@@ -120,6 +120,15 @@ export const mergeGrants = (
   return next;
 };
 
+/**
+ * 判断内置插件是否自动获得该可选权限
+ * 高风险能力必须由内置清单声明为必需权限
+ * @param permission 能力名称
+ * @returns 是否自动授予
+ */
+export const isBuiltinAutoGranted = (permission: string): boolean =>
+  permission !== 'ffmpeg';
+
 /** 计算实际生效权限，可选权限默认拒绝 */
 export const effectivePermissions = (
   manifest: DownloadPluginManifest,
@@ -127,7 +136,10 @@ export const effectivePermissions = (
 ): DownloadPluginCapabilityName[] => {
   const optional = manifest.optionalPermissions ?? [];
   if (manifest.builtin || optional.length === 0) {
-    return [...manifest.permissions, ...optional];
+    return [
+      ...manifest.permissions,
+      ...optional.filter((permission) => isBuiltinAutoGranted(permission)),
+    ];
   }
   const granted = optional.filter(
     (permission) => grants?.[permission] === 'granted',

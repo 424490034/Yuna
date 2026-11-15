@@ -6,6 +6,7 @@ import type { PluginGrantsMap } from './permissionTypes';
 import {
   assertGrantPatch,
   effectivePermissions,
+  isBuiltinAutoGranted,
   mergeGrants,
   pruneGrants,
 } from './permissions';
@@ -100,7 +101,9 @@ export const createPluginPermissionResolver = (
     if (manifest.builtin) {
       return [
         ...manifest.permissions,
-        ...(manifest.optionalPermissions ?? []),
+        ...(manifest.optionalPermissions ?? []).filter((permission) =>
+          isBuiltinAutoGranted(permission),
+        ),
       ];
     }
     const record = store.load().plugins[pluginId];

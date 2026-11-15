@@ -25,6 +25,7 @@ const ALLOWED_CAPABILITIES: ReadonlySet<DownloadPluginCapabilityName> = new Set(
   'notify',
   'http',
   'crypto',
+  'ffmpeg',
   'fs.storage.read',
   'fs.storage.write',
   'secret.read',

@@ -12,6 +12,8 @@ import type {
   DownloadPluginConfig,
   DownloadPluginCryptoApi,
   DownloadPluginDigestAlgorithm,
+  DownloadPluginFfmpegApi,
+  DownloadPluginFfmpegScope,
   DownloadPluginHttpApi,
   DownloadPluginLogLevel,
   DownloadPluginManifest,
@@ -57,6 +59,11 @@ export interface DownloadPluginCapabilityHost {
   getFsStorage?(pluginId: string): PluginFsStorage;
   /** 读取插件密钥存储 */
   getSecretStore?(pluginId: string): PluginSecretStore;
+  /** 创建 FFmpeg 能力会话 */
+  createFfmpegCapability?(
+    pluginId: string,
+    scope: DownloadPluginFfmpegScope,
+  ): DownloadPluginFfmpegApi;
 }
 
 /** 内置国际化文案 */
@@ -284,6 +291,7 @@ export const createPluginCrypto = (): DownloadPluginCryptoApi => ({
  * @param scopeId 元数据作用域
  * @param writableMetadata 元数据是否可写
  * @param effective 实际生效权限
+ * @param ffmpegScope FFmpeg 调用范围
  * @returns 能力集合
  */
 export const createPluginCapabilities = (
@@ -292,6 +300,7 @@ export const createPluginCapabilities = (
   scopeId: string,
   writableMetadata: boolean,
   effective: ReadonlyArray<string> = manifest.permissions,
+  ffmpegScope: DownloadPluginFfmpegScope = { mode: 'command' },
 ): DownloadPluginCapabilities => {
   const permissions = new Set(effective);
   const capabilities: DownloadPluginCapabilities = {};
@@ -323,6 +332,12 @@ export const createPluginCapabilities = (
   }
   if (permissions.has('crypto')) {
     capabilities.crypto = createPluginCrypto();
+  }
+  if (permissions.has('ffmpeg') && host.createFfmpegCapability) {
+    capabilities.ffmpeg = host.createFfmpegCapability(
+      manifest.id,
+      ffmpegScope,
+    );
   }
   const fsStorage = createFsStorageCapability(manifest.id, permissions, host);
   if (fsStorage) {

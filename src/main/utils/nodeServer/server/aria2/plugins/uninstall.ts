@@ -2,8 +2,10 @@ import type { LogicFuncProps } from '../../../router';
 import { getDownloadPluginRegistryAsync } from '../../../../downloadPlugins/registryAccess';
 import {
   createExternalPluginManager,
+  resolveExternalPluginBaseDir,
   type DownloadPluginDiagnostics,
 } from '../../../../downloadPlugins/external';
+import { getPluginFfmpegManager } from '../../../../downloadPlugins/ffmpeg';
 
 /** 卸载外部插件请求 */
 export interface UninstallDownloadPluginRequest {
@@ -37,5 +39,6 @@ export default async function uninstallDownloadPlugin({
   const registry = await getDownloadPluginRegistryAsync();
   const manager = createExternalPluginManager({ registry });
   manager.uninstall(id);
+  void getPluginFfmpegManager(resolveExternalPluginBaseDir()).disposePlugin(id);
   return { diagnostics: manager.getDiagnostics() };
 }

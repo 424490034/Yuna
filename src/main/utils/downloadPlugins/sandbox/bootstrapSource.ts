@@ -115,6 +115,33 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
       return call('secret.list', {});
     }
   });
+  var ffmpegInfo = {};
+  try { ffmpegInfo = call('ffmpeg.info', {}) || {}; } catch (error) { /* 忽略信息读取失败 */ }
+  var ffmpeg = Object.freeze({
+    available: Boolean(ffmpegInfo.available),
+    version: ffmpegInfo.version,
+    probe: function (options) {
+      return call('ffmpeg.probe', options || {});
+    },
+    transcode: function (options) {
+      return call('ffmpeg.transcode', options || {});
+    },
+    extractAudio: function (options) {
+      return call('ffmpeg.extractAudio', options || {});
+    },
+    mergeStreams: function (options) {
+      return call('ffmpeg.mergeStreams', options || {});
+    },
+    generateThumbnail: function (options) {
+      return call('ffmpeg.generateThumbnail', options || {});
+    },
+    status: function (id) {
+      return call('ffmpeg.status', { id: String(id) });
+    },
+    abort: function (id) {
+      return call('ffmpeg.abort', { id: String(id) });
+    }
+  });
   function registerHook(name, handler) {
     if (typeof handler !== 'function') {
       throw new Error('插件钩子必须是函数：' + String(name));
@@ -138,6 +165,7 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
     crypto: crypto,
     fsStorage: fsStorage,
     secret: secret,
+    ffmpeg: ffmpeg,
     notify: notify,
     hooks: hooks,
     commands: Object.freeze({ register: registerCommand }),

@@ -44,6 +44,7 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'notify',
   'http',
   'crypto',
+  'ffmpeg',
   'fs.storage.read',
   'fs.storage.write',
   'secret.read',

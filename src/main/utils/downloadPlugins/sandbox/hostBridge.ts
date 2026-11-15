@@ -1,6 +1,11 @@
 import { createPluginCrypto } from '../capabilities';
+import type { DownloadPluginFfmpegApi } from '../ffmpeg';
 import type { PluginFsStorage } from '../fsStorage/fsStorage';
 import type { PluginSecretStore } from '../secretStore/secretStore';
+import {
+  FFMPEG_HOST_OPERATIONS,
+  callFfmpegHost,
+} from './ffmpegHostBridge';
 import {
   STORAGE_HOST_OPERATIONS,
   callStorageHost,
@@ -59,6 +64,10 @@ export interface SandboxHostDependencies {
   fsStorage?: PluginFsStorage;
   /** 插件密钥存储 */
   secret?: PluginSecretStore;
+  /** 插件 FFmpeg 能力 */
+  ffmpeg?: DownloadPluginFfmpegApi;
+  /** 读取 FFmpeg 运行时信息 */
+  ffmpegInfo?: () => Promise<{ available: boolean; version?: string }>;
 }
 
 /** 沙箱宿主上下文 */
@@ -101,6 +110,10 @@ export const createSandboxHostCall = (
     const payload = readPayload(payloadJson);
     if (STORAGE_HOST_OPERATIONS.has(operation)) {
       const result = await callStorageHost(operation, payload, context);
+      return JSON.stringify(result === undefined ? null : result);
+    }
+    if (FFMPEG_HOST_OPERATIONS.has(operation)) {
+      const result = await callFfmpegHost(operation, payload, context);
       return JSON.stringify(result === undefined ? null : result);
     }
     let value: unknown;

@@ -15,6 +15,7 @@ export type DownloadPluginCapabilityName =
   | 'notify'
   | 'http'
   | 'crypto'
+  | 'ffmpeg'
   | 'fs.storage.read'
   | 'fs.storage.write'
   | 'secret.read'

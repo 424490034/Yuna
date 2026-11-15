@@ -79,6 +79,43 @@ describe('plugin http capability', () => {
     expect(denied.http).toBeUndefined();
   });
 
+  it('exposes ffmpeg only when permitted', () => {
+    const host = createHost();
+    const ffmpeg = {
+      available: true,
+      version: '6.0.1',
+      probe: jest.fn(async () => ({ durationMs: 0, streams: [] })),
+      transcode: jest.fn(async () => ({ id: 'op' })),
+      extractAudio: jest.fn(async () => ({ id: 'op' })),
+      mergeStreams: jest.fn(async () => ({ id: 'op' })),
+      generateThumbnail: jest.fn(async () => ({ id: 'op' })),
+      status: jest.fn(() => ({ state: 'running' as const })),
+      abort: jest.fn(() => true),
+    };
+    host.createFfmpegCapability = jest.fn(() => ffmpeg);
+    const allowed = createPluginCapabilities(
+      createManifest(['ffmpeg']),
+      host,
+      'scope',
+      false,
+      undefined,
+      { mode: 'hook', taskId: 'task-1' },
+    );
+    expect(allowed.ffmpeg).toBe(ffmpeg);
+    expect(host.createFfmpegCapability).toHaveBeenCalledWith(
+      'builtin.http-test',
+      { mode: 'hook', taskId: 'task-1' },
+    );
+
+    const denied = createPluginCapabilities(
+      createManifest(['log']),
+      createHost(),
+      'scope',
+      false,
+    );
+    expect(denied.ffmpeg).toBeUndefined();
+  });
+
   it('provides bounded crypto helpers', () => {
     const crypto = createPluginCrypto();
 

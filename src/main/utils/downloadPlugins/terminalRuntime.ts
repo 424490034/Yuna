@@ -8,6 +8,7 @@ import type { DownloadPluginRegistry } from './registryTypes';
 import type {
   DownloadPluginApi,
   DownloadPluginDefinition,
+  DownloadPluginFfmpegScope,
   DownloadPluginManifest,
   DownloadPluginTaskSnapshot,
   TerminalHookContext,
@@ -21,6 +22,7 @@ export type DownloadPluginApiFactory = (
   manifest: DownloadPluginManifest,
   scopeId: string,
   writableMetadata: boolean,
+  ffmpegScope?: DownloadPluginFfmpegScope,
 ) => DownloadPluginApi;
 
 /** 终止态运行时接口 */
@@ -39,7 +41,31 @@ interface TerminalRuntimeOptions {
   buildApi: DownloadPluginApiFactory;
   /** finalize 文件 journal */
   finalizeJournal?: FinalizeJournalStore;
+  /** 任务结束回调 */
+  onTaskEnd?: (taskId: string) => void;
 }
+
+/**
+ * 构造钩子内 FFmpeg 调用范围
+ * @param context 终止态上下文
+ * @returns FFmpeg 调用范围
+ */
+const buildFfmpegScope = (
+  context: TerminalHookContext,
+): DownloadPluginFfmpegScope => ({
+  mode: 'hook',
+  taskId: context.task.gid,
+  allowedInputPaths: (() => {
+    const paths = [
+      ...new Set(
+        [context.filePath, context.task.filePath].filter(
+          (item) => item.length > 0,
+        ),
+      ),
+    ];
+    return paths.length > 0 ? paths : [context.task.dir];
+  })(),
+});
 
 /**
  * 创建终止态运行时
@@ -51,6 +77,7 @@ export const createDownloadPluginTerminalRuntime = ({
   timeoutMs,
   buildApi,
   finalizeJournal,
+  onTaskEnd,
 }: TerminalRuntimeOptions): DownloadPluginTerminalRuntime => {
   const statusMemory = new Map<string, string>();
   const inFlight = new Set<string>();
@@ -73,7 +100,12 @@ export const createDownloadPluginTerminalRuntime = ({
     if (!handler) {
       return;
     }
-    const api = buildApi(definition.manifest, context.task.gid, false);
+    const api = buildApi(
+      definition.manifest,
+      context.task.gid,
+      false,
+      buildFfmpegScope(context),
+    );
     await runWithTimeout(() => handler(context, api), timeoutMs);
   };
 
@@ -94,7 +126,12 @@ export const createDownloadPluginTerminalRuntime = ({
         continue;
       }
       try {
-        const api = buildApi(definition.manifest, task.gid, false);
+        const api = buildApi(
+          definition.manifest,
+          task.gid,
+          false,
+          buildFfmpegScope(next),
+        );
         const effects = await runWithTimeout(
           () => handler(next, api),
           timeoutMs,
@@ -183,6 +220,7 @@ export const createDownloadPluginTerminalRuntime = ({
       }
     } finally {
       inFlight.delete(task.gid);
+      onTaskEnd?.(task.gid);
     }
   };
 
