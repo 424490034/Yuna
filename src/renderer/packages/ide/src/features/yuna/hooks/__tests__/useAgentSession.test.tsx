@@ -101,7 +101,7 @@ describe('useAgentSession navScopeAgentIds', () => {
 		expect(result.current.sessionsByThread.t2.navScopeAgentIds).toBeNull();
 	});
 
-	it('恢复快照时重置作用域', () => {
+	it('恢复快照时保留仍存在的导航作用域', () => {
 		const { result } = renderHook(() => useAgentSession());
 		act(() => {
 			restoreThread(result.current.restoreAgentSession, 't1');
@@ -112,6 +112,23 @@ describe('useAgentSession navScopeAgentIds', () => {
 		act(() => {
 			restoreThread(result.current.restoreAgentSession, 't1');
 		});
-		expect(result.current.sessionsByThread.t1.navScopeAgentIds).toBeNull();
+		expect(result.current.sessionsByThread.t1.navScopeAgentIds).toEqual(['a']);
+	});
+
+	it('恢复快照时剔除已不存在的导航 id', () => {
+		const { result } = renderHook(() => useAgentSession());
+		act(() => {
+			restoreThread(result.current.restoreAgentSession, 't1');
+		});
+		act(() => {
+			result.current.setSelectedAgent('t1', 'a', ['a', 'gone']);
+		});
+		act(() => {
+			result.current.restoreAgentSession('t1', {
+				agents: { a: makeAgent('a') },
+				pendingUserInput: null,
+			});
+		});
+		expect(result.current.sessionsByThread.t1.navScopeAgentIds).toEqual(['a']);
 	});
 });

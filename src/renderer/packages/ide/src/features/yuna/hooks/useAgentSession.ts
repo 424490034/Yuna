@@ -47,13 +47,18 @@ export function useAgentSession() {
 					? snapshot.pendingUserInput.agentId
 					: null;
 			const selectedAgentId = pendingAgentId ?? pickSelectedAgentId(current.selectedAgentId, nextAgentsById);
+			// info 刷新快照保留当前详情导航作用域，避免同步后列表回弹到整会话
+			const navScopeAgentIds = normalizeNavScope(
+				current.navScopeAgentIds ?? undefined,
+				nextAgentsById
+			);
 			return {
 				...prev,
 				[threadId]: {
 					agentsById: nextAgentsById,
 					selectedAgentId,
 					pendingUserInput: snapshot?.pendingUserInput ?? null,
-					navScopeAgentIds: null,
+					navScopeAgentIds,
 				},
 			};
 		});

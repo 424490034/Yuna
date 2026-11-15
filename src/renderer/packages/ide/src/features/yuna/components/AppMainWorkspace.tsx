@@ -7242,9 +7242,11 @@ function AppMainWorkspaceInner() {
       if (!currentIdRef.current) {
         return;
       }
-      setSelectedAgent(currentIdRef.current, agentId);
+      // info 面板内切换保持当前导航作用域，避免切一次后列表回弹到整会话
+      const scope = getAgentSession(currentIdRef.current)?.navScopeAgentIds ?? undefined;
+      setSelectedAgent(currentIdRef.current, agentId, scope);
     },
-    [setSelectedAgent, currentIdRef],
+    [setSelectedAgent, currentIdRef, getAgentSession],
   );
 
   /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏；
