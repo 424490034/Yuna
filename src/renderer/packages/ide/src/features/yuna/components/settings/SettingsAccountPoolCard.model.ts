@@ -7,6 +7,7 @@ import type {
 } from '../../types/agentSettingsTypes';
 import {
 	findAccountPoolMapping,
+	isSafeAccountPoolKey,
 	normalizeAccountPoolAgentName,
 } from '../../../../../../../../shared/ide/accountPoolName';
 
@@ -139,17 +140,19 @@ export function buildAccountPoolsSettings(input: {
 	/** 已知账户集合（空集合跳过存在性校验） */
 	knownAccountIds: ReadonlySet<string>;
 }): AccountPoolBuildResult {
-	const pools: Record<string, AgentAccountPoolDefinitionSettings> = {};
-	const ids = new Set<string>();
+	// info 用 Map 暂存，避免 __proto__ 等键改写对象原型；提交时再安全转回普通记录
+	const pools = new Map<string, AgentAccountPoolDefinitionSettings>();
 	for (const row of input.rows) {
 		const id = row.id.trim();
 		if (!id) {
 			return { ok: false, error: `账户池 id 不能为空` };
 		}
-		if (ids.has(id)) {
+		if (!isSafeAccountPoolKey(id)) {
+			return { ok: false, error: `账户池 id 不允许使用保留键: ${id}` };
+		}
+		if (pools.has(id)) {
 			return { ok: false, error: `账户池 id 重复: ${id}` };
 		}
-		ids.add(id);
 		const accounts = [...new Set(row.accounts.map((item) => item.trim()).filter((item) => item !== ''))];
 		if (accounts.length === 0) {
 			return { ok: false, error: `账户池 ${id} 至少选择一个账户` };
@@ -167,15 +170,15 @@ export function buildAccountPoolsSettings(input: {
 		if (maxConcurrent === null || maxPerMinute === null || maxPerSession === null) {
 			return { ok: false, error: `账户池 ${id} 上限必须为非负整数（0 表示不限）` };
 		}
-		pools[id] = {
+		pools.set(id, {
 			id,
 			label: row.label.trim() || id,
 			accounts,
 			limits: { maxConcurrent, maxPerMinute, maxPerSession },
-		};
+		});
 	}
 	const defaultPoolId = input.defaultPoolId.trim();
-	if (defaultPoolId && !pools[defaultPoolId]) {
+	if (defaultPoolId && !pools.has(defaultPoolId)) {
 		return { ok: false, error: `默认池引用未知账户池: ${defaultPoolId}` };
 	}
 	const subagentPools: Record<string, string> = {};
@@ -186,13 +189,16 @@ export function buildAccountPoolsSettings(input: {
 		if (!name) {
 			return { ok: false, error: '子代理映射名不能为空' };
 		}
+		if (!isSafeAccountPoolKey(name)) {
+			return { ok: false, error: `子代理映射名不允许使用保留键: ${name}` };
+		}
 		// info 写入侧按归一键去重，但保留用户输入原值用于展示
 		const normalizedName = normalizeAccountPoolAgentName(name);
 		if (seenMappingNames.has(normalizedName)) {
 			return { ok: false, error: `子代理映射重复（忽略大小写/空格）: ${name}` };
 		}
 		seenMappingNames.add(normalizedName);
-		if (poolId !== 'inherit' && !pools[poolId]) {
+		if (poolId !== 'inherit' && !pools.has(poolId)) {
 			return { ok: false, error: `子代理 ${name} 引用未知账户池: ${poolId || '(空)'}` };
 		}
 		subagentPools[name] = poolId;
@@ -200,7 +206,8 @@ export function buildAccountPoolsSettings(input: {
 	return {
 		ok: true,
 		settings: {
-			pools,
+			// info fromEntries 以数据属性写入，__proto__ 等键不会改写原型
+			pools: Object.fromEntries(pools),
 			...(defaultPoolId ? { defaultPoolId } : {}),
 			subagentPools,
 		},

@@ -2,7 +2,8 @@
  * blobBroker/guardedFetch — 出站上传的有界重定向 + 逐跳地址校验。
  *
  * 每次请求（含重定向每一跳）先做 DNS 解析后的网段校验，再以 redirect=manual 发出；
- * 重定向最多 5 跳，跨域时剥离敏感头，POST 遇到 301/302/303 按标准语义降级为 GET。
+ * 重定向最多 5 跳，跨域时仅保留安全头白名单（认证/会话头一律剥离），
+ * POST 遇到 301/302/303 按标准语义降级为 GET。
  */
 
 import { isIP } from 'node:net';
@@ -18,8 +19,8 @@ const DEFAULT_MAX_REDIRECTS = 5;
 /** 视为重定向的状态码 */
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-/** 跨域重定向需剥离的敏感请求头 */
-const SENSITIVE_HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'cookie2'];
+/** 跨域重定向允许保留的安全请求头（不含任何认证/会话凭据） */
+const SAFE_REDIRECT_HEADERS = ['content-type', 'accept', 'user-agent'];
 
 /** 按已校验 IP 固定的 undici 连接池（避免 DNS rebinding 二次解析） */
 const pinnedAgents = new Map<string, Agent>();
@@ -79,6 +80,25 @@ function withoutHeaders(
 	const next = new Headers(headers);
 	for (const name of names) {
 		next.delete(name);
+	}
+	return next;
+}
+
+/** 仅保留白名单内的请求头（其余一律丢弃） */
+function pickHeaders(
+	headers: HeadersInit | undefined,
+	names: readonly string[],
+): HeadersInit | undefined {
+	if (!headers) {
+		return headers;
+	}
+	const source = new Headers(headers);
+	const next = new Headers();
+	for (const name of names) {
+		const value = source.get(name);
+		if (value !== null) {
+			next.set(name, value);
+		}
 	}
 	return next;
 }
@@ -156,11 +176,11 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Respon
 			await cancelBody(response);
 			return null;
 		}
-		// info 跨域重定向不携带认证/会话凭据，避免端点可控跳转窃取令牌
+		// info 跨域重定向改为安全头白名单：认证/代理/会话及自定义凭据头一律不跨域携带
 		if (new URL(nextUrl).origin !== new URL(validated.url).origin) {
 			currentInit = {
 				...currentInit,
-				headers: withoutHeaders(currentInit.headers, SENSITIVE_HEADERS),
+				headers: pickHeaders(currentInit.headers, SAFE_REDIRECT_HEADERS),
 			};
 		}
 		// info 301/302/303 的 POST 按标准语义降级为 GET 并移除请求体

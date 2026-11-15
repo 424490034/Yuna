@@ -250,6 +250,51 @@ const mergeSettings = (
   return next;
 };
 
+/** 读取设置根中的自托管上传器令牌（缺失/非法返回空串） */
+function readBlobBrokerSelfHostedToken(settings: Record<string, unknown> | undefined): string {
+  const agent = settings?.agent;
+  if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
+    return '';
+  }
+  const broker = (agent as Record<string, unknown>).blobBroker;
+  if (!broker || typeof broker !== 'object' || Array.isArray(broker)) {
+    return '';
+  }
+  const selfHosted = (broker as Record<string, unknown>).selfHosted;
+  if (!selfHosted || typeof selfHosted !== 'object' || Array.isArray(selfHosted)) {
+    return '';
+  }
+  const token = (selfHosted as Record<string, unknown>).token;
+  return typeof token === 'string' ? token : '';
+}
+
+/**
+ * 读取本次写入作用域当前已生效的设置（用于判定令牌是否真的变更）。
+ * 全局作用域读全局存储；工作区作用域叠加该身份下的覆盖层。
+ */
+function readScopePersistedSettings(
+  body: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const globalStored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+  if (body.scope !== 'workspace') {
+    return globalStored;
+  }
+  const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
+  if (!identity) {
+    return globalStored;
+  }
+  const layer = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+    | Record<string, unknown>
+    | undefined;
+  const patch = layer?.[identity];
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return globalStored;
+  }
+  return mergeSettings(globalStored, patch as Record<string, unknown>);
+}
+
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -308,11 +353,15 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     }
     // info 每模型提示字段归一：仅显式携带键写入，空值/非法值归一为空映射（清空回退）
     // info 自托管令牌写入前统一加密（已编码值保持；旧版明文自动加密）
-    const encryptedSettings = encryptBlobBrokerSelfHostedTokenInSettings(
-      body.settings as Record<string, unknown>,
-    );
-    // info safeStorage 不可用时明确拒绝写入，禁止静默明文落盘
-    if (encryptedSettings.error) {
+    const submittedSettings = body.settings as Record<string, unknown>;
+    const encryptedSettings = encryptBlobBrokerSelfHostedTokenInSettings(submittedSettings);
+    // info safeStorage 不可用时仅拒绝“确实变更且非空”的令牌，避免旧明文令牌阻塞其他设置保存
+    if (
+      encryptedSettings.error &&
+      readBlobBrokerSelfHostedToken(submittedSettings) !== '' &&
+      readBlobBrokerSelfHostedToken(submittedSettings) !==
+        readBlobBrokerSelfHostedToken(readScopePersistedSettings(body))
+    ) {
       return { ok: false, error: `blobBroker-token-${encryptedSettings.error}` };
     }
     const incoming = encryptedSettings.settings;

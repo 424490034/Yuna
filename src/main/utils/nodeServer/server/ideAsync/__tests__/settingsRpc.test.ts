@@ -62,6 +62,19 @@ function makeProps(body: Record<string, unknown>): Props {
   return { requestBody: { body } } as unknown as Props;
 }
 
+/** 读取快照中的自托管上传器令牌 */
+function readBlobBrokerToken(snapshot: Record<string, unknown> | null | undefined): unknown {
+  const agent = snapshot?.agent as Record<string, unknown> | undefined;
+  const broker = agent?.blobBroker as Record<string, unknown> | undefined;
+  const selfHosted = broker?.selfHosted as Record<string, unknown> | undefined;
+  return selfHosted?.token;
+}
+
+/** 构造旧版 plain 标注令牌（模拟 safeStorage 曾不可用时的历史落盘） */
+function plainToken(raw: string): string {
+  return `plain:${Buffer.from(raw, 'utf8').toString('base64')}`;
+}
+
 beforeEach(() => {
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   mockBroadcast.mockClear();
@@ -193,6 +206,98 @@ describe('ideSettingsRpc mergeSettings', () => {
     expect(response.ok).toBe(false);
     expect(response.error).toContain('safe-storage-unavailable');
     expect(settingsStore.get(StoreStorageKey.IdeYunaSettingsStore)).toBeUndefined();
+  });
+});
+
+/**
+ * 历史 plain 令牌残留：safeStorage 不可用时只拒绝“确实变更且非空”的令牌写入，
+ * 未变更/未携带/清空令牌时仍允许保存其他设置。
+ */
+describe('ideSettingsRpc 旧明文令牌保存门禁', () => {
+  /** 预置旧版 plain 令牌快照并返回令牌原值 */
+  function seedPlainToken(): string {
+    const token = plainToken('old-token');
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      language: 'zh-CN',
+      agent: { blobBroker: { selfHosted: { endpoint: 'https://upload.example', token } } },
+    });
+    return token;
+  }
+
+  /** 读取已持久化快照 */
+  function storedSnapshot(): Record<string, unknown> {
+    return settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>;
+  }
+
+  it('令牌未变更时 safeStorage 不可用仍可保存其他设置', async () => {
+    const token = seedPlainToken();
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const response = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          language: 'en',
+          agent: {
+            blobBroker: {
+              selfHosted: { endpoint: 'https://upload.example', token },
+            },
+          },
+        },
+      }),
+    );
+    expect(response.ok).toBe(true);
+    const stored = storedSnapshot();
+    expect(stored.language).toBe('en');
+    expect(readBlobBrokerToken(stored)).toBe(token);
+  });
+
+  it('未携带令牌字段时允许保存其他设置', async () => {
+    const token = seedPlainToken();
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const response = await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { language: 'en' } }),
+    );
+    expect(response.ok).toBe(true);
+    const stored = storedSnapshot();
+    expect(stored.language).toBe('en');
+    expect(readBlobBrokerToken(stored)).toBe(token);
+  });
+
+  it('清空令牌时允许保存其他设置', async () => {
+    seedPlainToken();
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const response = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          language: 'en',
+          agent: { blobBroker: { selfHosted: { token: '' } } },
+        },
+      }),
+    );
+    expect(response.ok).toBe(true);
+    const stored = storedSnapshot();
+    expect(stored.language).toBe('en');
+    expect(readBlobBrokerToken(stored)).toBe('');
+  });
+
+  it('令牌确实变更且非空时仍拒绝写入', async () => {
+    const token = seedPlainToken();
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const response = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          language: 'en',
+          agent: { blobBroker: { selfHosted: { token: 'new-token' } } },
+        },
+      }),
+    );
+    expect(response.ok).toBe(false);
+    expect(response.error).toContain('safe-storage-unavailable');
+    const stored = storedSnapshot();
+    expect(stored.language).toBe('zh-CN');
+    expect(readBlobBrokerToken(stored)).toBe(token);
   });
 });
 
@@ -607,5 +712,31 @@ describe('ideSettingsRpc workspace scope', () => {
   it('无覆盖层时 readIdeSettingsFromDisk 行为不变（返回原快照）', () => {
     settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, { language: 'zh-CN' });
     expect(readIdeSettingsFromDisk()?.language).toBe('zh-CN');
+  });
+
+  it('workspace 层未变更旧 plain 令牌时仍可保存其他设置', async () => {
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: 'D:\\work\\demo',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      identity: TEST_IDENTITY,
+    });
+    const token = plainToken('old-token');
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { blobBroker: { selfHosted: { token } } },
+    });
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const response = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        scope: 'workspace',
+        settings: {
+          editor: { fontSize: 18 },
+          agent: { blobBroker: { selfHosted: { token } } },
+        },
+      }),
+    );
+    expect(response.ok).toBe(true);
   });
 });

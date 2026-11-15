@@ -205,6 +205,66 @@ describe('resolveSubagentAccountPool', () => {
   });
 });
 
+describe('账户池原型键防护', () => {
+  it('子代理映射与 defaultPoolId 引用继承键时按未知池拒绝', () => {
+    const pools = { default: { accounts: ['a1'] } };
+    for (const key of ['toString', 'valueOf', 'constructor']) {
+      const mapped = parseAccountPoolsSettings({ pools, subagentPools: { explore: key } });
+      expect(mapped.ok).toBe(false);
+      if (!mapped.ok) {
+        expect(mapped.errors.join()).toContain(`未知账户池: ${key}`);
+      }
+      const fallback = parseAccountPoolsSettings({ pools, defaultPoolId: key });
+      expect(fallback.ok).toBe(false);
+      if (!fallback.ok) {
+        expect(fallback.errors.join()).toContain(`未知账户池: ${key}`);
+      }
+    }
+  });
+
+  it('resolve 显式引用继承键时返回 unknown 且不抛错', () => {
+    const base = settings([pool('low', ['a1'])]);
+    for (const key of ['toString', 'valueOf', 'constructor']) {
+      expect(
+        resolveSubagentAccountPool({ subagentName: 'task', explicitPoolId: key, settings: base }),
+      ).toMatchObject({ mode: 'unknown', poolId: key });
+    }
+  });
+
+  it('__proto__/constructor/prototype 池 id 被明确拒绝且不污染原型', () => {
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const raw = JSON.parse(`{"pools":{"${key}":{"accounts":["a1"]}}}`);
+      const result = parseAccountPoolsSettings(raw);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.errors.join()).toContain(`保留键: ${key}`);
+      }
+    }
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).accounts).toBeUndefined();
+  });
+
+  it('非法池定义安全回退并给出可读错误', () => {
+    const pools = Object.fromEntries([['broken', {}]]) as Record<string, AccountPoolDefinition>;
+    const settingsWithBrokenPool: AccountPoolsSettings = { pools, subagentPools: {} };
+    const resolved = resolveSubagentAccountPool({
+      subagentName: 'task',
+      explicitPoolId: 'broken',
+      settings: settingsWithBrokenPool,
+    });
+    expect(resolved).toMatchObject({ mode: 'unknown', poolId: 'broken' });
+    expect(resolved.error).toContain('账户池定义非法');
+    const runtime = createAccountPoolRuntime();
+    expect(
+      runtime.select({
+        poolId: 'broken',
+        definition: {} as AccountPoolDefinition,
+        candidates: [{ id: 'a1' }],
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'no-accounts' });
+  });
+});
+
 describe('createAccountPoolRuntime', () => {
   it('健康度过滤：冷却账户不选', () => {
     const runtime = createAccountPoolRuntime({ now: () => 1_000 });

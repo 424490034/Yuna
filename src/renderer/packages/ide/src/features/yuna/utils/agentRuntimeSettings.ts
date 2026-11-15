@@ -117,12 +117,13 @@ function normalizePoolDefinition(
 /** 归一账户池设置（未配置返回空池） */
 export function normalizeAccountPoolsSettings(raw: unknown): AgentAccountPoolsSettings {
 	const record = isRecord(raw) ? raw : {};
-	const pools: Record<string, AgentAccountPoolDefinitionSettings> = {};
+	// info 用 Map 暂存，避免 __proto__ 等键改写对象原型；返回时再安全转回普通记录
+	const pools = new Map<string, AgentAccountPoolDefinitionSettings>();
 	const rawPools = isRecord(record.pools) ? record.pools : {};
 	for (const [poolId, value] of Object.entries(rawPools)) {
 		const definition = normalizePoolDefinition(poolId, value);
 		if (definition) {
-			pools[definition.id] = definition;
+			pools.set(definition.id, definition);
 		}
 	}
 	const subagentPools: Record<string, string> = {};
@@ -136,8 +137,9 @@ export function normalizeAccountPoolsSettings(raw: unknown): AgentAccountPoolsSe
 	}
 	const defaultPoolId = readText(record.defaultPoolId);
 	return {
-		pools,
-		...(defaultPoolId && Object.hasOwn(pools, defaultPoolId) ? { defaultPoolId } : {}),
+		// info fromEntries 以数据属性写入，__proto__ 等键不会改写原型
+		pools: Object.fromEntries(pools),
+		...(defaultPoolId && pools.has(defaultPoolId) ? { defaultPoolId } : {}),
 		subagentPools,
 	};
 }
