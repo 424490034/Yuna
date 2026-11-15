@@ -3,7 +3,7 @@ import type { MediaSegmentPlan, MediaTrackPlan } from '../mediaDownload/types';
 import type {
   SegmentDownloadProgress,
   SegmentDownloadResult,
-} from './mediaSegmentDispatcher';
+} from './mediaSegmentDispatcherTypes';
 
 /** 下载任务 */
 export interface SegmentJob {
