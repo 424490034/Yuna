@@ -25,9 +25,9 @@ jest.mock('../../../logger', () => ({
 }));
 
 jest.mock('../chat/ideYunaSettingsStore', () => ({
-  getIdeYunaSettingsStore: () => ({
-    get: (key: string) => (key === 'agent.accountPools' ? mockSettingsState.raw : undefined),
-  }),
+  // 生产读取走 agent 域快照；mock 同步该路径，避免测试与真实存储结构脱节
+  readIdeYunaAgentSettings: () => ({ accountPools: mockSettingsState.raw }),
+  getIdeYunaSettingsStore: () => ({ get: () => undefined }),
 }));
 
 jest.mock('../../../openclaw/services/providers/provider-service', () => ({

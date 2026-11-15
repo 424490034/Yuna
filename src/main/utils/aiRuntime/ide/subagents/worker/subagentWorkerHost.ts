@@ -12,7 +12,7 @@
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
-import { getIdeYunaSettingsStore } from '../../chat/ideYunaSettingsStore';
+import { readIdeYunaAgentSettings } from '../../chat/ideYunaSettingsStore';
 import {
   parseSubagentWorkerSettings,
   type SubagentWorkerSettings,
@@ -57,7 +57,7 @@ function readSystemResources(): { cpuCount: number; totalMemoryBytes: number } {
 
 /** 读取 worker 设置（默认关闭；坏值逐项回退） */
 export function readSubagentWorkerSettings(): SubagentWorkerSettings {
-  const raw = getIdeYunaSettingsStore().get('agent.subagentWorker');
+  const raw = readIdeYunaAgentSettings().subagentWorker;
   return parseSubagentWorkerSettings(raw, readSystemResources());
 }
 

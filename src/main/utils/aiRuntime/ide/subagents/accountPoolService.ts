@@ -9,7 +9,7 @@
  */
 
 import { aiLogger } from '../../../logger';
-import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
+import { readIdeYunaAgentSettings } from '../chat/ideYunaSettingsStore';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import {
   createAccountPoolRuntime,
@@ -81,7 +81,7 @@ export function resetAccountPoolRuntime(): void {
 export function readAccountPoolsSettings():
   | { ok: true; settings: AccountPoolsSettings }
   | { ok: false; errors: string[] } {
-  const raw = getIdeYunaSettingsStore().get('agent.accountPools');
+  const raw = readIdeYunaAgentSettings().accountPools;
   const parsed = parseAccountPoolsSettings(raw);
   return parsed.ok ? { ok: true, settings: parsed.settings } : { ok: false, errors: parsed.errors };
 }
@@ -134,7 +134,7 @@ export async function prepareSubagentAccountPool(input: {
   inheritedPoolId?: string;
 }): Promise<PreparedSubagentAccountPool> {
   // info 原始值只读一次：格式错误直接拒绝，未配置直接零变化
-  const raw = getIdeYunaSettingsStore().get('agent.accountPools');
+  const raw = readIdeYunaAgentSettings().accountPools;
   const read = parseAccountPoolsSettings(raw);
   if (!read.ok) {
     return { status: 'invalid', error: read.errors.join('；') };
