@@ -4,9 +4,11 @@
 // info anthropicThreadStoreCore 单元测试 — 持久化往返、损坏丢弃与过期淘汰
 
 import {
+  buildElectronThreadStoreOptions,
   createAnthropicThreadChainStore,
   createMemoryThreadStateBackend,
   parseAnthropicThreadChain,
+  resolveAnthropicThreadStoreDir,
 } from '../anthropicThreadStoreCore';
 import type { AnthropicThreadChain } from '../anthropicThreadTypes';
 
@@ -58,5 +60,29 @@ describe('anthropicThreadStoreCore', () => {
     const snapshot = backend.snapshot();
     expect(snapshot.old).toBeUndefined();
     expect(snapshot.fresh).toBeDefined();
+  });
+
+  it('注入目录优先：electron-store 选项使用显式 cwd 且不回落 cwd', () => {
+    const storeDir = '/tmp/yuna-thread-store-injected';
+    expect(buildElectronThreadStoreOptions(storeDir)).toEqual({
+      name: 'yuna-anthropic-threads',
+      cwd: storeDir,
+    });
+    expect(buildElectronThreadStoreOptions(undefined)).toEqual({
+      name: 'yuna-anthropic-threads',
+    });
+  });
+
+  it('存储目录解析：专用变量优先于 userData，未注入返回 undefined', () => {
+    expect(
+      resolveAnthropicThreadStoreDir({
+        YUNA_ANTHROPIC_THREAD_STORE_DIR: '/dedicated',
+        YUNA_USER_DATA_DIR: '/user-data',
+      }),
+    ).toBe('/dedicated');
+    expect(resolveAnthropicThreadStoreDir({ YUNA_USER_DATA_DIR: '/user-data' })).toBe(
+      '/user-data',
+    );
+    expect(resolveAnthropicThreadStoreDir({})).toBeUndefined();
   });
 });

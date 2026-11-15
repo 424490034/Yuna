@@ -31,6 +31,19 @@ export const ANTHROPIC_MAX_REFUSED_CONTINUES = 2;
 /** 无线程语义的线程 400 错误文本（无 error_code 时兜底识别） */
 const THREAD_ERROR_TEXT = /(?<!diagnostics\.)previous_message_id|\bthread\b.{0,3}(?:param|field|request|type|:)/i;
 
+/** 明确的非线程错误码（400 兜底去线程化时跳过，避免掩盖鉴权/配额等真实错误） */
+const NON_THREAD_ERROR_CODES = new Set([
+  'authentication_error',
+  'permission_error',
+  'billing_error',
+  'rate_limit_error',
+  'overloaded_error',
+  'not_found_error',
+  'model_not_found',
+  'request_too_large',
+  'api_error',
+]);
+
 /** 新建会话链 */
 export function createAnthropicThreadChain(): AnthropicThreadChain {
   return { refusedContinues: 0, disabled: false };
@@ -325,6 +338,11 @@ export function classifyAnthropicThreadError(input: {
   return THREAD_ERROR_TEXT.test(input.message) ? 'thread_invalid_request' : undefined;
 }
 
+/** 是否明确的非线程错误（错误码已表明与线程语义无关） */
+function isClearlyNonThreadError(error: { code?: string }): boolean {
+  return error.code !== undefined && NON_THREAD_ERROR_CODES.has(error.code);
+}
+
 /** 禁用会话链（清空锚点与进行中认领） */
 function disableThreadChain(state: AnthropicThreadTurnState): void {
   state.chain.disabled = true;
@@ -344,6 +362,13 @@ export function recoverAnthropicThread(
   }
   const code = classifyAnthropicThreadError(error);
   if (!code) {
+    // info 续发 400 且错误体无明确线程语义：无法归因时按线程失败兜底，
+    // info 禁用该 provider/model/会话的线程并改走无状态重试一次（仅当非明确非线程错误）
+    if (planned.request.kind === 'continue' && error.status === 400 && !isClearlyNonThreadError(error)) {
+      state.planned = undefined;
+      disableThreadChain(state);
+      return 'unthreaded';
+    }
     return undefined;
   }
   const kind = planned.request.kind;

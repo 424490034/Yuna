@@ -13,7 +13,9 @@ import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { app } from 'electron';
 import { readIdeYunaAgentSettings } from '../../chat/ideYunaSettingsStore';
+import { createSubagentWorkerBootstrap } from './subagentWorkerBootstrap';
 import {
   parseSubagentWorkerSettings,
   type SubagentWorkerSettings,
@@ -83,10 +85,28 @@ export function resolveSubagentWorkerEntryPathFrom(
   return exists(parent) ? parent : direct;
 }
 
+/** 读取应用 userData 目录（未就绪/异常时返回 undefined，不阻断 worker 启动） */
+function readAppUserDataDir(): string | undefined {
+  try {
+    return app.getPath('userData');
+  } catch {
+    return undefined;
+  }
+}
+
 /** 真实 worker 句柄：包装 Worker 与 RPC 链路 */
 export function createNodeSubagentWorkerHandle(id: string): SubagentWorkerHandle {
   const entryPath = resolveSubagentWorkerEntryPath();
-  const worker = new Worker(entryPath);
+  // info 启动即注入 userData：worker 内线程链落盘优先使用显式目录，禁止回落 cwd
+  const userDataDir = readAppUserDataDir();
+  const worker = new Worker(entryPath, {
+    ...(userDataDir
+      ? {
+          workerData: createSubagentWorkerBootstrap(userDataDir),
+          env: { ...process.env, YUNA_USER_DATA_DIR: userDataDir },
+        }
+      : {}),
+  });
   const exitHandlers = new Set<(reason: string) => void>();
   let closedReason: string | undefined;
   const link: WorkerRpcLink = createWorkerRpcLink(

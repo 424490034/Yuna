@@ -11,7 +11,7 @@
  * 该文件只作为 Worker 入口被主线程按路径拉起，不被主进程 bundle 静态引用。
  */
 
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import {
   createWorkerRpcLink,
   type WorkerRpcFrame,
@@ -33,6 +33,10 @@ import { resolveSubagentStepBudget } from '../subagentBudgetCore';
 import { redactCredentials } from '../../../core/credentialPatternsCore';
 import { setCustomFetchRuntime } from '../../../observability/customFetch';
 import { setProxyFetchRuntime } from '../../../core/proxyFetch';
+import {
+  applySubagentWorkerBootstrap,
+  readSubagentWorkerBootstrap,
+} from './subagentWorkerBootstrap';
 
 /** runTurn 请求体（主线程 → worker） */
 export interface WorkerRunTurnRequest {
@@ -62,6 +66,9 @@ interface ActiveTurn {
 if (!parentPort) {
   throw new Error('subagentWorkerEntry 必须在 worker_threads 中运行');
 }
+
+// info 启动引导：把主线程注入的 userData 写入环境变量，线程链存储据此落盘
+applySubagentWorkerBootstrap(readSubagentWorkerBootstrap(workerData));
 
 // info worker 线程无法访问 Electron net/session：强制走 Node fetch 与 undici 代理
 setCustomFetchRuntime('node');
