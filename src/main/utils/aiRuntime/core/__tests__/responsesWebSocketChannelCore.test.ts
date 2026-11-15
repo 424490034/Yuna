@@ -7,8 +7,9 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import {
   consumeResponsesWebSocketTurn,
   openResponsesWebSocketTurn,
+  ResponsesWebSocketReasoningEffortRejected,
 } from '../responsesWebSocketChannelCore';
-import { ResponsesWebSocketPool } from '../responsesWebSocketPoolCore';
+import { ResponsesWebSocketPool, responsesWebSocketPoolKey } from '../responsesWebSocketPoolCore';
 import type { ResponsesSocketLike } from '../responsesWebSocketTransportCore';
 
 /** 假 socket：握手后按脚本投递帧 */
@@ -81,6 +82,8 @@ function createFixture(script: { frames: Array<Record<string, unknown>>; closeAf
 }
 
 const OPEN_INPUT = {
+  provider: 'openai',
+  authFingerprint: 'fp-test',
   url: 'https://example.com/v1/responses',
   modelId: 'gpt-5',
   sessionId: 's1',
@@ -272,12 +275,98 @@ describe('responsesWebSocketChannelCore', () => {
     });
     const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });
     expect(attempt).toEqual({ kind: 'unavailable', reason: 'stale-anchor', aborted: false });
-    expect(pool.isAvailable('wss://example.com/v1/responses\u0000gpt-5\u0000s1')).toBe(true);
+    const key = responsesWebSocketPoolKey({
+      provider: OPEN_INPUT.provider,
+      url: 'wss://example.com/v1/responses',
+      modelId: OPEN_INPUT.modelId,
+      sessionId: OPEN_INPUT.sessionId,
+      authFingerprint: OPEN_INPUT.authFingerprint,
+    });
+    expect(pool.isAvailable(key)).toBe(true);
   });
 
   it('缺少会话键时不尝试 WebSocket', async () => {
     const { pool } = createFixture({ frames: [CREATED], closeAfterFrames: false });
     const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, sessionId: undefined, pool });
     expect(attempt).toEqual({ kind: 'unavailable', reason: 'no-session', aborted: false });
+  });
+
+  it('首轮推理力度被拒且已规划降级：归还连接并抛降级信号', async () => {
+    const { pool } = createFixture({
+      frames: [
+        CREATED,
+        {
+          type: 'response.failed',
+          response: {
+            status: 'failed',
+            error: {
+              message: "Unsupported value: 'reasoning_effort' is not supported for this model.",
+              code: 'invalid_request_value',
+            },
+          },
+        },
+      ],
+      closeAfterFrames: false,
+    });
+    const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });
+    expect(attempt.kind).toBe('open');
+    if (attempt.kind !== 'open') {
+      return;
+    }
+    const onReasoningEffortRejected = jest.fn(() => true);
+    await expect(
+      collect(
+        consumeResponsesWebSocketTurn({
+          turn: attempt.turn,
+          fallback: async () => httpSseResponse(),
+          buildHttpError: () => new Error('http'),
+          onReasoningEffortRejected,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ResponsesWebSocketReasoningEffortRejected);
+    expect(onReasoningEffortRejected).toHaveBeenCalledTimes(1);
+    // info 连接归还归还但不进入冷却（协议内拒绝不是传输失败）
+    const key = responsesWebSocketPoolKey({
+      provider: OPEN_INPUT.provider,
+      url: 'wss://example.com/v1/responses',
+      modelId: OPEN_INPUT.modelId,
+      sessionId: OPEN_INPUT.sessionId,
+      authFingerprint: OPEN_INPUT.authFingerprint,
+    });
+    expect(pool.isAvailable(key)).toBe(true);
+  });
+
+  it('已产出增量后的推理力度拒绝不改走降级信号', async () => {
+    const { pool } = createFixture({
+      frames: [
+        CREATED,
+        TEXT_DELTA,
+        {
+          type: 'response.failed',
+          response: {
+            error: {
+              message: "Unsupported value: 'reasoning_effort' is not supported for this model.",
+            },
+          },
+        },
+      ],
+      closeAfterFrames: false,
+    });
+    const attempt = await openResponsesWebSocketTurn({ ...OPEN_INPUT, pool });
+    expect(attempt.kind).toBe('open');
+    if (attempt.kind !== 'open') {
+      return;
+    }
+    const onReasoningEffortRejected = jest.fn(() => true);
+    const parts = await collect(
+      consumeResponsesWebSocketTurn({
+        turn: attempt.turn,
+        fallback: async () => httpSseResponse(),
+        buildHttpError: () => new Error('http'),
+        onReasoningEffortRejected,
+      }),
+    );
+    expect(onReasoningEffortRejected).not.toHaveBeenCalled();
+    expect(parts.some((part) => part.type === 'error')).toBe(true);
   });
 });

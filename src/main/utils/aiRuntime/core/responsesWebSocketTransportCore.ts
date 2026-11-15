@@ -10,6 +10,9 @@ import WebSocket from 'ws';
 /** socket 处于 OPEN 的 readyState 值 */
 export const RESPONSES_SOCKET_OPEN = 1;
 
+/** 帧队列上限（在途请求期间积压帧的硬上限，防无界内存增长） */
+export const RESPONSES_WS_MAX_QUEUED_FRAMES = 256;
+
 /** 传输错误原因（供上层判定是否可回退） */
 export type ResponsesWebSocketErrorReason =
   | 'closed'
@@ -24,17 +27,38 @@ export type ResponsesWebSocketErrorReason =
 /** 传输错误发生阶段 */
 export type ResponsesWebSocketErrorPhase = 'connect' | 'first-event' | 'idle';
 
-/** 物理通道错误（不含业务语义） */
+/** 物理通道错误（不含业务语义；statusCode 用于握手失败时保留 HTTP 状态语义） */
 export class ResponsesWebSocketTransportError extends Error {
   readonly reason: ResponsesWebSocketErrorReason;
   readonly phase: ResponsesWebSocketErrorPhase;
+  /** 握手阶段解析到的 HTTP 状态码（非握手失败时为 undefined） */
+  readonly statusCode?: number;
 
-  constructor(reason: ResponsesWebSocketErrorReason, phase: ResponsesWebSocketErrorPhase, message: string) {
+  constructor(
+    reason: ResponsesWebSocketErrorReason,
+    phase: ResponsesWebSocketErrorPhase,
+    message: string,
+    statusCode?: number,
+  ) {
     super(message);
     this.name = 'ResponsesWebSocketTransportError';
     this.reason = reason;
     this.phase = phase;
+    this.statusCode = statusCode;
   }
+}
+
+/** 握手拒绝状态码提取（ws 以 "Unexpected server response: 401" 形式报错） */
+function readHandshakeStatusCode(message: string | undefined): number | undefined {
+  if (!message) {
+    return undefined;
+  }
+  const matched = /unexpected server response:?\s*(\d{3})/i.exec(message);
+  if (!matched) {
+    return undefined;
+  }
+  const status = Number(matched[1]);
+  return status >= 100 && status <= 599 ? status : undefined;
 }
 
 /** 入站消息事件（仅取 data） */
@@ -126,6 +150,8 @@ export interface ResponsesWebSocketConnectionOptions {
   idleTimeoutMs: number;
   /** 空闲连接可复用窗口 */
   idleReuseMs: number;
+  /** 帧队列上限（缺省 RESPONSES_WS_MAX_QUEUED_FRAMES） */
+  maxQueuedFrames?: number;
   /** socket 工厂 */
   createSocket: ResponsesSocketFactory;
 }
@@ -136,6 +162,7 @@ export interface ResponsesWebSocketConnectionOptions {
  */
 export class ResponsesWebSocketConnection {
   readonly #options: ResponsesWebSocketConnectionOptions;
+  readonly #maxQueuedFrames: number;
   #socket: ResponsesSocketLike | null = null;
   #queue: Record<string, unknown>[] = [];
   #waiter: FrameWaiter | null = null;
@@ -146,6 +173,7 @@ export class ResponsesWebSocketConnection {
 
   constructor(options: ResponsesWebSocketConnectionOptions) {
     this.#options = options;
+    this.#maxQueuedFrames = options.maxQueuedFrames ?? RESPONSES_WS_MAX_QUEUED_FRAMES;
   }
 
   /** 连接是否处于可用打开态 */
@@ -239,6 +267,7 @@ export class ResponsesWebSocketConnection {
           'socket-error',
           connecting ? 'connect' : 'idle',
           `WebSocket 异常: ${event?.message ?? 'unknown'}`,
+          connecting ? readHandshakeStatusCode(event?.message) : undefined,
         );
         this.#retire(error);
         if (connecting) {
@@ -381,6 +410,17 @@ export class ResponsesWebSocketConnection {
       return;
     }
     this.#queue.push(frame);
+    // info 队列上限防御：积压超过硬上限视为协议异常，收敛连接避免无界内存增长
+    if (this.#queue.length > this.#maxQueuedFrames) {
+      this.#failQueue(
+        new ResponsesWebSocketTransportError(
+          'protocol',
+          'idle',
+          `WebSocket 帧队列超过上限 ${this.#maxQueuedFrames}`,
+        ),
+      );
+      return;
+    }
     this.#wakeWaiter();
   }
 

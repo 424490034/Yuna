@@ -15,13 +15,11 @@ import { projectLeakedThinking } from './leakedThinkingCore';
 // info 流断后台轮询恢复（判定 + 响应解析）
 import { parsePolledResponse, shouldPollForRecovery, type PolledResponsesResult } from './streamPollRecoveryCore';
 import {
-  StripTemplateKwargReasoningEffort,
   buildReasoningEffortRetryBody,
   createReasoningEffortFallbackState,
-  demoteReasoningEffort,
   getReasoningEffortFallback,
-  isReasoningEffortUnsupportedError,
   rememberReasoningEffortFallback,
+  resolveReasoningEffortFallbackDecision,
 } from './reasoningEffortFallbackCore';
 // info Responses 链式续接（previous_response_id 增量上传 + stale 断链自愈）
 import {
@@ -44,18 +42,26 @@ import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './
 // info provider 原生文件占位 URL → Responses input_image.file_id 改写（无占位时零改动直通）
 import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
 import type { AIAssistantRuntimeConfig, ModelCapabilities } from './types';
-// info WebSocket 传输（opt-in）：连接池、首帧预取与「未产出才回退」语义
-import {
-  consumeResponsesWebSocketTurn,
-  isStaleResponsesFrame,
-  openResponsesWebSocketTurn,
-} from './responsesWebSocketChannelCore';
+// info WebSocket 传输（opt-in）：请求准备与执行编排（鉴权/文件引用/并发/降级）
+import { isStaleResponsesFrame } from './responsesWebSocketChannelCore';
 import { getResponsesWebSocketPool } from './responsesWebSocketPoolCore';
 import {
   buildResponsesWebSocketPoolOptions,
   resolveResponsesWebSocketConfig,
 } from './responsesWebSocketSettingsCore';
-import { ResponsesWebSocketTransportError } from './responsesWebSocketTransportCore';
+import {
+  prepareResponsesWebSocketRequest,
+  resolveResponsesWebSocketEligibility,
+} from './responsesWebSocketRequestCore';
+import { streamResponsesWebSocketTurn } from './responsesWebSocketTurnCore';
+// info 流断恢复去重（已发文本/工具调用不重复，usage 只记一次）
+import {
+  createRecoveredStreamProgress,
+  dedupeRecoveredStreamParts,
+  recordEmittedStreamPart,
+} from './recoveredStreamDedupCore';
+// info trace 偏好判定（WS 无法生成 http.request span 时不启用，避免观测缺口）
+import { isTracePreferenceEnabled } from '../observability';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -161,6 +167,8 @@ async function* captureResponseIdForChain(
   // info 恢复注入：正常路径done后直接结束；异常路径yield恢复事件序列
   let recoveredParts: LanguageModelV3StreamPart[] | null = null;
   let recoveredIndex = 0;
+  // info 已产出进度：恢复事件按此去重，已发出的增量不重复
+  const progress = createRecoveredStreamProgress();
   try {
     for await (const part of stream) {
       firstEventSeen = true;
@@ -169,6 +177,7 @@ async function* captureResponseIdForChain(
         responseId = part.id;
         onResponseId(part.id);
       }
+      recordEmittedStreamPart(progress, part);
       yield part;
     }
   } catch (error) {
@@ -191,10 +200,11 @@ async function* captureResponseIdForChain(
       throw error;
     }
   }
-  // info 恢复事件补发（thinking/text 正文 + finish）
+  // info 恢复事件补发（thinking/text 正文 + finish）：按已产出进度去重
   if (recoveredParts) {
-    for (; recoveredIndex < recoveredParts.length; recoveredIndex++) {
-      yield recoveredParts[recoveredIndex];
+    const dedupedParts = dedupeRecoveredStreamParts(progress, recoveredParts);
+    for (; recoveredIndex < dedupedParts.length; recoveredIndex++) {
+      yield dedupedParts[recoveredIndex];
     }
   }
 }
@@ -492,28 +502,17 @@ export function createOpenAIResponsesLanguageModel(
       return response;
     }
     const errorBody = await response.text().catch(() => '');
-    if (!isReasoningEffortUnsupportedError(errorBody)) {
-      // info 非 reasoning 拒绝：抛带原始 body 的 HTTP 错误（与原行为一致）
-      throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
-    }
     // info 首次踩坑：确定降级动作并记忆（值降级 / 模板 kwarg 拼写剥离）
-    const templateKwargRejected = errorBody.toLowerCase().includes('chat_template_kwargs');
-    const currentEffort =
-      (payload.reasoning as { effort?: string } | undefined)?.effort ??
-      (payload.chat_template_kwargs as { reasoning_effort?: string } | undefined)?.reasoning_effort ??
-      '';
-    const fallback = templateKwargRejected
-      ? StripTemplateKwargReasoningEffort
-      : demoteReasoningEffort(currentEffort);
-    if (fallback === null) {
-      // info 已是最低档仍被拒：原样抛出（无可降级）
+    const decision = resolveReasoningEffortFallbackDecision(payload, errorBody);
+    if (!decision) {
+      // info 非 reasoning 拒绝或已是最低档：原样抛出（无可降级）
       throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
     }
-    rememberReasoningEffortFallback(effortFallbackState, effortModelKey, fallback);
+    rememberReasoningEffortFallback(effortFallbackState, effortModelKey, decision.fallback);
     aiLogger.warn(
-      `[ResponsesModel/${config.provider}] reasoning_effort 被拒，降级重试: ${templateKwargRejected ? 'chat_template_kwargs 剥离' : `${currentEffort || '<none>'} → ${String(fallback)}`}`,
+      `[ResponsesModel/${config.provider}] reasoning_effort 被拒，降级重试: ${decision.templateKwargRejected ? 'chat_template_kwargs 剥离' : `${decision.currentEffort || '<none>'} → ${String(decision.fallback)}`}`,
     );
-    payload = buildReasoningEffortRetryBody(payload, fallback);
+    payload = buildReasoningEffortRetryBody(payload, decision.fallback);
     response = await post(payload);
     return response;
   };
@@ -562,9 +561,25 @@ export function createOpenAIResponsesLanguageModel(
       } as unknown as LanguageModelV3StreamPart);
       parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
     }
+    // info 恢复事件携带 usage（去重层保证只落一次）
+    const polledUsage = parsed.usage;
     parts.push({
       type: 'finish',
       finishReason: { unified: 'stop', raw: parsed.finishReason },
+      usage: {
+        inputTokens: {
+          total: polledUsage?.input_tokens,
+          noCache: polledUsage?.input_tokens,
+          cacheRead: undefined,
+          cacheWrite: undefined,
+        },
+        outputTokens: {
+          total: polledUsage?.output_tokens,
+          text: polledUsage?.output_tokens,
+          reasoning: undefined,
+        },
+        raw: polledUsage as unknown as JSONObject,
+      },
     } as unknown as LanguageModelV3StreamPart);
     return parts;
   };
@@ -640,21 +655,34 @@ export function createOpenAIResponsesLanguageModel(
         overrides: config.transportOverrides?.responsesWebSocket,
       });
       if (wsConfig.enabled) {
-        const attempt = await openResponsesWebSocketTurn({
-          url: responsesUrl,
-          modelId: config.modelId,
-          sessionId: config.sessionAffinityId,
-          headers: buildRequestHeaders(config, true),
-          payload: buildWebSocketPayload(body),
-          pool: getResponsesWebSocketPool(buildResponsesWebSocketPoolOptions(wsConfig)),
-          signal: options.abortSignal,
+        // info 代理与 trace 只有 fetch 链路实现：命中时不启用 WS，避免绕过代理/观测
+        const eligibility = resolveResponsesWebSocketEligibility({
+          proxyUrl: config.proxyUrl,
+          traceEnabled: Boolean(config.traceContext) && isTracePreferenceEnabled(),
         });
-        if (attempt.kind === 'unavailable' && attempt.aborted) {
-          throw new ResponsesWebSocketTransportError('aborted', 'first-event', '响应流已被取消');
-        }
-        if (attempt.kind === 'open') {
-          const wsStream = consumeResponsesWebSocketTurn({
-            turn: attempt.turn,
+        if (eligibility.eligible) {
+          // info 与 fetch 同源：鉴权选择、provider 文件引用改写、鉴权指纹（连接池隔离）
+          const prepared = prepareResponsesWebSocketRequest({
+            provider: config.provider,
+            url: responsesUrl,
+            apiKey: config.apiKey,
+            apiKeys: config.apiKeys,
+            baseHeaders: buildRequestHeaders(config, true),
+            buildBody: () => buildWebSocketPayload(body),
+            rotation: {
+              onAccountSwitch: handleAccountSwitch,
+              ...(config.rotationReclaimPrimaryKey === true ? { reclaimPrimaryKey: true } : {}),
+            },
+          });
+          const wsStream = streamResponsesWebSocketTurn({
+            url: responsesUrl,
+            provider: config.provider,
+            modelId: config.modelId,
+            sessionId: config.sessionAffinityId,
+            headers: prepared.headers,
+            authFingerprint: prepared.authFingerprint,
+            payload: prepared.payload,
+            pool: getResponsesWebSocketPool(buildResponsesWebSocketPoolOptions(wsConfig)),
             signal: options.abortSignal,
             fallbackEnabled: wsConfig.fallbackEnabled,
             fallback: () =>
@@ -672,6 +700,28 @@ export function createOpenAIResponsesLanguageModel(
                 registerChainStaleFailure(activeChainState());
               }
             },
+            // info 首轮 reasoning_effort 被拒：降级请求体后重试一次（与 fetch 同一决策）
+            planReasoningEffortRetry: (wirePayload, errorText) => {
+              const decision = resolveReasoningEffortFallbackDecision(wirePayload, errorText);
+              if (!decision) {
+                return null;
+              }
+              return {
+                payload: buildReasoningEffortRetryBody(wirePayload, decision.fallback),
+                commit: () => {
+                  rememberReasoningEffortFallback(
+                    effortFallbackState,
+                    effortModelKey,
+                    decision.fallback,
+                  );
+                  aiLogger.warn(
+                    `[ResponsesModel/${config.provider}] WS reasoning_effort 被拒，降级重试: ${decision.templateKwargRejected ? 'chat_template_kwargs 剥离' : `${decision.currentEffort || '<none>'} → ${String(decision.fallback)}`}`,
+                  );
+                },
+              };
+            },
+            onAuthFailure: () => prepared.markFailure(),
+            onOpenSuccess: () => prepared.markSuccess(),
           });
           // info 与 SSE 路径同源：思考泄漏投影 + 响应 id 捕获 + 流断轮询恢复
           const healedWsStream = chainLikeOfficialEndpointRef.current
@@ -689,7 +739,7 @@ export function createOpenAIResponsesLanguageModel(
           };
         }
         aiLogger.info(
-          `[ResponsesModel/${config.provider}] WebSocket 不可用（${attempt.reason}），回退 HTTP+SSE`,
+          `[ResponsesModel/${config.provider}] WebSocket 跳过（${eligibility.reason}），使用 HTTP+SSE`,
         );
       }
 

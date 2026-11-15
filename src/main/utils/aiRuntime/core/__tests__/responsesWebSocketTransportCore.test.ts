@@ -46,7 +46,13 @@ class FakeSocket implements ResponsesSocketLike {
 /** 构造连接（默认短超时，便于真实计时测试） */
 function createConnection(
   factory: ResponsesSocketFactory,
-  overrides?: Partial<{ connectTimeoutMs: number; firstEventTimeoutMs: number; idleTimeoutMs: number; idleReuseMs: number }>,
+  overrides?: Partial<{
+    connectTimeoutMs: number;
+    firstEventTimeoutMs: number;
+    idleTimeoutMs: number;
+    idleReuseMs: number;
+    maxQueuedFrames: number;
+  }>,
 ): ResponsesWebSocketConnection {
   return new ResponsesWebSocketConnection({
     url: 'wss://example.com/v1/responses',
@@ -55,6 +61,7 @@ function createConnection(
     firstEventTimeoutMs: overrides?.firstEventTimeoutMs ?? 30,
     idleTimeoutMs: overrides?.idleTimeoutMs ?? 30,
     idleReuseMs: overrides?.idleReuseMs ?? 30000,
+    maxQueuedFrames: overrides?.maxQueuedFrames,
     createSocket: factory,
   });
 }
@@ -159,5 +166,41 @@ describe('ResponsesWebSocketConnection', () => {
       reason: 'connect-timeout',
       phase: 'connect',
     });
+  });
+
+  it('握手拒绝保留 HTTP 状态码（401 供鉴权轮转识别）', async () => {
+    let socket: FakeSocket | undefined;
+    const connection = createConnection((_url, _headers) => {
+      socket = new FakeSocket();
+      return socket;
+    });
+    const connecting = connection.connect();
+    socket?.onerror?.({ message: 'Unexpected server response: 401' });
+    await expect(connecting).rejects.toMatchObject({
+      reason: 'socket-error',
+      phase: 'connect',
+      statusCode: 401,
+    });
+  });
+
+  it('帧积压超过上限按协议错误收敛（防无界内存增长）', async () => {
+    let socket: FakeSocket | undefined;
+    const connection = createConnection(
+      (_url, _headers) => {
+        socket = new FakeSocket();
+        return socket;
+      },
+      { maxQueuedFrames: 1 },
+    );
+    const connecting = connection.connect();
+    socket?.open();
+    await connecting;
+
+    const iterator = connection.events({ type: 'response.create' })[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    socket?.receive({ type: 'response.created', response: { id: 'resp_1' } });
+    socket?.receive({ type: 'response.output_text.delta', delta: 'a' });
+    socket?.receive({ type: 'response.output_text.delta', delta: 'b' });
+    await expect(pending).rejects.toMatchObject({ reason: 'protocol' });
   });
 });
