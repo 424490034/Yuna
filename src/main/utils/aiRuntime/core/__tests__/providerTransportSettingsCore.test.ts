@@ -36,6 +36,36 @@ describe('resolveResponsesWebSocketConfig', () => {
     ).toEqual({ enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 });
   });
 
+  it('运行时覆盖优先于设置快照', () => {
+    const config = resolveResponsesWebSocketConfig({
+      settingsRoot: {
+        agent: { responsesWebSocket: { enabled: false, idleTimeoutMs: 30_000 } },
+      },
+      overrides: {
+        enabled: true,
+        idleTimeoutMs: 12_000,
+        fallbackEnabled: false,
+        maxReconnect: 3,
+      },
+    });
+    expect(config).toEqual({
+      enabled: true,
+      idleTimeoutMs: 12_000,
+      fallbackEnabled: false,
+      maxReconnect: 3,
+    });
+  });
+
+  it('无运行时覆盖时沿用设置快照', () => {
+    const config = resolveResponsesWebSocketConfig({
+      settingsRoot: {
+        agent: { responsesWebSocket: { enabled: true, idleTimeoutMs: 8_000 } },
+      },
+    });
+    expect(config.enabled).toBe(true);
+    expect(config.idleTimeoutMs).toBe(8_000);
+  });
+
   it('连接池参数与配置一致', () => {
     const options = buildResponsesWebSocketPoolOptions(
       { enabled: true, idleTimeoutMs: 5000, fallbackEnabled: true, maxReconnect: 1 },
@@ -72,5 +102,22 @@ describe('resolveAnthropicMessageThreadsConfig', () => {
         settingsRoot: { agent: { anthropicMessageThreads: [] } },
       }),
     ).toEqual({ enabled: false, rebuildOnInvalid: true });
+  });
+
+  it('运行时覆盖优先于设置快照', () => {
+    expect(
+      resolveAnthropicMessageThreadsConfig({
+        settingsRoot: { agent: { anthropicMessageThreads: { enabled: false } } },
+        overrides: { enabled: true, rebuildOnInvalid: false },
+      }),
+    ).toEqual({ enabled: true, rebuildOnInvalid: false });
+  });
+
+  it('无运行时覆盖时沿用设置快照', () => {
+    expect(
+      resolveAnthropicMessageThreadsConfig({
+        settingsRoot: { agent: { anthropicMessageThreads: { enabled: true } } },
+      }),
+    ).toEqual({ enabled: true, rebuildOnInvalid: true });
   });
 });

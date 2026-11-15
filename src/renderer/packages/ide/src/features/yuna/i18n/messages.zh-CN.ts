@@ -4289,7 +4289,7 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.responsesWebSocketFallbackDesc': '未产出内容前失败时自动回退 HTTP+SSE，避免整轮失败。',
   'agentSettings.responsesWebSocketFallbackToggle': '启用失败回退',
   'agentSettings.responsesWebSocketReconnectLabel': '最大重连次数',
-  'agentSettings.responsesWebSocketReconnectHint': '0 表示不重连；仅在已建立连接异常断开时生效。',
+  'agentSettings.responsesWebSocketReconnectHint': '连续失败达到该次数后固定走 HTTP+SSE，不做中途重连。',
   'agentSettings.anthropicThreadsTitle': 'Anthropic message-threads',
   'agentSettings.anthropicThreadsDesc': '复用 Anthropic message-threads 承载多轮对话，减少重复上下文传输。',
   'agentSettings.anthropicThreadsToggle': '启用 Anthropic message-threads',

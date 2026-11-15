@@ -155,6 +155,54 @@ describe('provider remote reference fallback', () => {
 		expect(base).toHaveBeenCalledTimes(1);
 	});
 
+	it('普通 400（超窗/参数错误）不触发内联重发', async () => {
+		const marker = makeProviderFileMarker('openai', 'file-open');
+		registerProviderInlineReference(marker, {
+			dataUrl: DATA_URL,
+			mimeType: 'image/png',
+			base64: BASE64,
+		});
+		const base = jest.fn(async () =>
+			makeResponse(400, 'context_length_exceeded: maximum context length is 8192 tokens'),
+		);
+		const fetchImpl = createProviderFileReferenceFetch(base, {
+			providerVendorId: 'openai',
+		});
+		await fetchImpl(OPENAI_URL, { method: 'POST', body: openAiBody(marker) });
+		expect(base).toHaveBeenCalledTimes(1);
+		expect(isProviderRemoteReferenceUnsupported('api.openai.com')).toBe(false);
+	});
+
+	it('图片类 400（响应体指明不支持）触发内联重发', async () => {
+		const marker = makeProviderFileMarker('openai', 'file-open');
+		registerProviderInlineReference(marker, {
+			dataUrl: DATA_URL,
+			mimeType: 'image/png',
+			base64: BASE64,
+		});
+		const bodies: string[] = [];
+		const base = jest.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+			bodies.push(String(init?.body ?? ''));
+			if (bodies.length === 1) {
+				return makeResponse(400, 'invalid image_url: remote url is not supported');
+			}
+			return makeResponse(200);
+		});
+		const fetchImpl = createProviderFileReferenceFetch(base, {
+			providerVendorId: 'openai',
+		});
+		const response = await fetchImpl(OPENAI_URL, {
+			method: 'POST',
+			body: openAiBody(marker),
+		});
+		expect(response.status).toBe(200);
+		expect(base).toHaveBeenCalledTimes(2);
+		const parsed = JSON.parse(bodies[1]) as {
+			input: Array<{ content: Array<{ image_url: string }> }>;
+		};
+		expect(parsed.input[0].content[0].image_url).toBe(DATA_URL);
+	});
+
 	it('响应体明确提及图片不支持时即使状态码非目标也回退', async () => {
 		const marker = makeProviderFileMarker('openai', 'file-open');
 		registerProviderInlineReference(marker, {

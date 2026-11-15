@@ -23,8 +23,8 @@ import {
 /** 占位 URL 主机（保留域名，永远不会被真实访问） */
 export const PROVIDER_FILE_MARKER_HOST = 'yuna-blob-file.invalid';
 
-/** 触发内联回退重发的 HTTP 状态码 */
-const REMOTE_REFERENCE_REJECTION_STATUSES = new Set([400, 404, 415, 422]);
+/** 可直接判定为远端引用拒绝的 HTTP 状态码（400 需另看响应体关键词） */
+const REMOTE_REFERENCE_REJECTION_STATUSES = new Set([404, 415, 422]);
 
 /** 响应体中的「不支持」表述 */
 const UNSUPPORTED_TEXT_PATTERN =
@@ -443,7 +443,11 @@ function hasCandidateRemoteReference(body: string): boolean {
 	return textContainsProviderInlineReference(body);
 }
 
-/** 判断响应是否为「provider 拒绝远端图片引用」 */
+/**
+ * 判断响应是否为「provider 拒绝远端图片引用」。
+ * 404/415/422 可直接判定；400 及其他 4xx 必须命中「图片类关键词 + 不支持表述」，
+ * 避免把超窗、参数错误等普通 400 误判成图片引用拒绝而重复发送请求。
+ */
 async function isRemoteReferenceRejection(
 	response: Response,
 ): Promise<boolean> {

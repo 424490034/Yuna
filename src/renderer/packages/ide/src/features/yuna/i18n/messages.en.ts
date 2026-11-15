@@ -4398,7 +4398,7 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.responsesWebSocketFallbackDesc': 'Automatically fall back before any output is produced so the turn does not fail outright.',
   'agentSettings.responsesWebSocketFallbackToggle': 'Enable fallback',
   'agentSettings.responsesWebSocketReconnectLabel': 'Max reconnects',
-  'agentSettings.responsesWebSocketReconnectHint': '0 disables reconnects; applies only when an established connection drops unexpectedly.',
+  'agentSettings.responsesWebSocketReconnectHint': 'After this many consecutive failures, requests stick to HTTP+SSE with no mid-turn reconnects.',
   'agentSettings.anthropicThreadsTitle': 'Anthropic message-threads',
   'agentSettings.anthropicThreadsDesc': 'Reuse Anthropic message-threads for multi-turn conversations to reduce repeated context transfer.',
   'agentSettings.anthropicThreadsToggle': 'Enable Anthropic message-threads',

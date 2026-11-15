@@ -120,6 +120,7 @@ function createHostBridge(request: WorkerTurnRequest): WorkerTurnHostBridge {
         toolDefinitions: request.model.toolDefinitions,
         activeToolNames: input.activeToolNames,
         forceTextOnly: input.forceTextOnly,
+        ...(request.model.transport ? { transport: request.model.transport } : {}),
         ...(request.model.generation ? { generation: request.model.generation } : {}),
         signal: input.signal,
         onDelta: input.onDelta,

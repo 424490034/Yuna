@@ -220,6 +220,8 @@ export interface ConsumeResponsesWebSocketTurnInput {
   fallback: () => Promise<Response>;
   /** 回退响应非 2xx 时的错误构造（沿用既有 HTTP 错误形状） */
   buildHttpError: (response: Response, body: string) => Error;
+  /** 是否允许未产出增量时回退 HTTP+SSE（显式 false 时直接抛原错误） */
+  fallbackEnabled?: boolean;
   /** 终止帧观察（链失效登记等） */
   onTerminalFrame?: (frame: Record<string, unknown>) => void;
 }
@@ -294,6 +296,10 @@ export async function* consumeResponsesWebSocketTurn(
       throw error;
     }
     await input.turn.fail();
+    // info 显式关闭回退时不得偷偷回退，直接抛原错误交给上层失败处理
+    if (input.fallbackEnabled === false) {
+      throw error;
+    }
     if (!produced) {
       const response = await input.fallback();
       if (!response.ok) {

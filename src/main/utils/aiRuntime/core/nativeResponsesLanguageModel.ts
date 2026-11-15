@@ -43,7 +43,7 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
 // info provider 原生文件占位 URL → Responses input_image.file_id 改写（无占位时零改动直通）
 import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
-import type { ModelCapabilities } from './types';
+import type { AIAssistantRuntimeConfig, ModelCapabilities } from './types';
 // info WebSocket 传输（opt-in）：连接池、首帧预取与「未产出才回退」语义
 import {
   consumeResponsesWebSocketTurn,
@@ -86,6 +86,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   credentialRedaction?: boolean;
   // info 会话标识（WebSocket 连接池与链式续接的会话维度；缺省不启用连接复用）
   sessionAffinityId?: string;
+  // info 传输开关覆盖（worker 线程消费主线程解析结果；缺省读设置存储）
+  transportOverrides?: AIAssistantRuntimeConfig['transportOverrides'];
 }
 
 interface ResponsesUsage {
@@ -634,7 +636,9 @@ export function createOpenAIResponsesLanguageModel(
       }
 
       // info WebSocket 传输（opt-in）：优先 wss；建连/首帧失败时回退同请求 HTTP+SSE
-      const wsConfig = resolveResponsesWebSocketConfig();
+      const wsConfig = resolveResponsesWebSocketConfig({
+        overrides: config.transportOverrides?.responsesWebSocket,
+      });
       if (wsConfig.enabled) {
         const attempt = await openResponsesWebSocketTurn({
           url: responsesUrl,
@@ -652,6 +656,7 @@ export function createOpenAIResponsesLanguageModel(
           const wsStream = consumeResponsesWebSocketTurn({
             turn: attempt.turn,
             signal: options.abortSignal,
+            fallbackEnabled: wsConfig.fallbackEnabled,
             fallback: () =>
               postResponsesWithEffortFallback(
                 body,

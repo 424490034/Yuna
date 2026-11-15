@@ -102,6 +102,48 @@ describe('ResponsesWebSocketPool', () => {
     expect(pool.isAvailable(key, 10_000)).toBe(false);
   });
 
+  it('参数变化时清空连接并替换参数', async () => {
+    const pool = createPool({ cooldownMs: 50 });
+    const key = responsesWebSocketPoolKey(SCOPE);
+    const connection = pool.acquire(key, SCOPE);
+    await connection.connect();
+    pool.release(key, connection, true);
+    expect(pool.size).toBe(1);
+    const changed = pool.configure({
+      createSocket: () => new FakeSocket(),
+      connectTimeoutMs: 1000,
+      firstEventTimeoutMs: 1000,
+      idleTimeoutMs: 1000,
+      idleReuseMs: 30,
+      cooldownMs: 1000,
+      maxReconnect: 2,
+    });
+    expect(changed).toBe(true);
+    expect(pool.size).toBe(0);
+    pool.recordFailure(key, 0);
+    expect(pool.isAvailable(key, 100)).toBe(false);
+  });
+
+  it('参数不变时保留既有连接', async () => {
+    const pool = createPool();
+    const key = responsesWebSocketPoolKey(SCOPE);
+    const connection = pool.acquire(key, SCOPE);
+    await connection.connect();
+    pool.release(key, connection, true);
+    const changed = pool.configure({
+      createSocket: () => new FakeSocket(),
+      connectTimeoutMs: 1000,
+      firstEventTimeoutMs: 1000,
+      idleTimeoutMs: 1000,
+      idleReuseMs: 30,
+      cooldownMs: 50,
+      maxReconnect: 2,
+    });
+    expect(changed).toBe(false);
+    expect(pool.size).toBe(1);
+    expect(pool.acquire(key, SCOPE)).toBe(connection);
+  });
+
   it('不同会话键互不影响', () => {
     const pool = createPool();
     const keyA = responsesWebSocketPoolKey(SCOPE);

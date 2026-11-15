@@ -1204,6 +1204,9 @@ import {
 } from '../subagents/worker/subagentWorkerStreamAdapter';
 import { readSubagentWorkerSettings } from '../subagents/worker/subagentWorkerHost';
 import { shouldUseSubagentWorkerExecution } from '../subagents/worker/subagentWorkerSettingsCore';
+// info worker 线程传输开关：主线程解析后随模型配置下发（worker 内不读设置存储）
+import { resolveResponsesWebSocketConfig } from '../../core/responsesWebSocketSettingsCore';
+import { resolveAnthropicMessageThreadsConfig } from './anthropicThreads/anthropicThreadSettingsCore';
 // info 子代理账户池：派发时校验并占用池配额，任务终态释放（未配置池时零变化）
 import {
   handleSubagentAccountPoolAuthFailure,
@@ -12949,6 +12952,11 @@ export async function buildIdeToolSet(
                         runtimeConfig: resolution.config,
                         systemPrompt: subSystem,
                         toolDefinitions: workerToolDefinitions,
+                        // info 主线程设置快照：worker 内无法读取 IDE 设置存储
+                        transport: {
+                          responsesWebSocket: resolveResponsesWebSocketConfig(),
+                          anthropicMessageThreads: resolveAnthropicMessageThreadsConfig(),
+                        },
                         generation: subGeneration,
                       },
                       messages: isContinuation

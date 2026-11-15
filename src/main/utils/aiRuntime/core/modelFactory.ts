@@ -261,7 +261,9 @@ export function createLanguageModel(
         baseFetch: anthropicSdkFetch as unknown as typeof fetch,
         threadKey: config.sessionAffinityId,
         store: createAnthropicThreadChainStore(),
-        config: resolveAnthropicMessageThreadsConfig(),
+        config: resolveAnthropicMessageThreadsConfig({
+          overrides: config.transportOverrides?.anthropicMessageThreads,
+        }),
       });
       const anthropic = createAnthropic({
         apiKey,
@@ -383,6 +385,10 @@ export function createLanguageModel(
         proxyNoProxy: config.proxyNoProxy,
         // info WebSocket 连接池按会话维度隔离；缺省不启用连接复用
         sessionAffinityId: config.sessionAffinityId,
+        // info worker 线程传输开关快照：优先于 worker 内设置存储解析
+        ...(config.transportOverrides
+          ? { transportOverrides: config.transportOverrides }
+          : {}),
       });
     }
 
