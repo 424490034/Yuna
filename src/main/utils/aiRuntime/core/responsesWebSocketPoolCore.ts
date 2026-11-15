@@ -1,7 +1,7 @@
 /**
  * responsesWebSocketPoolCore — Responses WebSocket 连接池与失败冷却
  *
- * 按「端点 + 模型 + 会话」维度池化物理连接：空闲窗口内复用，超时回收；
+ * 按「provider + 端点 + 模型 + 会话 + 鉴权指纹」维度池化物理连接：空闲窗口内复用，超时回收；
  * 连接失败进入冷却并累计连续失败，达到上限后该会话固定走 HTTP+SSE，
  * 避免对不可用端点反复重连形成风暴。
  */
@@ -10,6 +10,9 @@ import {
   ResponsesWebSocketConnection,
   type ResponsesSocketFactory,
 } from './responsesWebSocketTransportCore';
+
+// info 鉴权指纹计算独立成模块；此处重导出保持既有调用面
+export { responsesWebSocketAuthFingerprint } from './responsesWebSocketAuthFingerprintCore';
 
 /** 连接池条目（同一会话/模型维度） */
 interface PoolEntry {
@@ -51,13 +54,23 @@ export interface ResponsesWebSocketPoolSpec {
   headers: Record<string, string>;
 }
 
-/** 连接池键（端点 + 模型 + 会话） */
-export function responsesWebSocketPoolKey(scope: {
+/** 连接池键作用域（端点 + 模型 + 会话 + 鉴权指纹） */
+export interface ResponsesWebSocketPoolScope {
+  /** provider 标识（不同 provider 即使端点相同也不共享连接） */
+  provider: string;
+  /** WS(S) 端点 */
   url: string;
+  /** 模型标识 */
   modelId: string;
+  /** 会话标识 */
   sessionId: string;
-}): string {
-  return `${scope.url}\u0000${scope.modelId}\u0000${scope.sessionId}`;
+  /** 鉴权指纹（provider + 账号 Key + 鉴权头变体的不可逆 hash） */
+  authFingerprint: string;
+}
+
+/** 连接池键（provider + 端点 + 模型 + 会话 + 鉴权指纹） */
+export function responsesWebSocketPoolKey(scope: ResponsesWebSocketPoolScope): string {
+  return `${scope.provider}\u0000${scope.url}\u0000${scope.modelId}\u0000${scope.sessionId}\u0000${scope.authFingerprint}`;
 }
 
 /** 影响连接建立与失败裁决的参数指纹（变化时才重建连接） */

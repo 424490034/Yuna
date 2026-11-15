@@ -10,6 +10,7 @@ import {
 	demoteReasoningEffort,
 	buildReasoningEffortRetryBody,
 	rememberReasoningEffortFallback,
+	resolveReasoningEffortFallbackDecision,
 	StripTemplateKwargReasoningEffort,
 	type ReasoningEffortFallbackState,
 } from '../reasoningEffortFallbackCore';
@@ -89,6 +90,44 @@ describe('buildReasoningEffortRetryBody（重试体构造）', () => {
 		expect(body).not.toHaveProperty('chat_template_kwargs');
 		expect(body).toHaveProperty('reasoning_effort', 'high');
 		expect(body).not.toHaveProperty('reasoning');
+	});
+});
+
+describe('resolveReasoningEffortFallbackDecision（降级决策）', () => {
+	it('值被拒 → 按当前档位降一级', () => {
+		const decision = resolveReasoningEffortFallbackDecision(
+			{ reasoning: { effort: 'high' } },
+			"Unsupported value: 'reasoning_effort' is not supported for this model."
+		);
+		expect(decision).toEqual({
+			fallback: 'medium',
+			templateKwargRejected: false,
+			currentEffort: 'high',
+		});
+	});
+
+	it('拼写变体被拒 → 剥离 chat_template_kwargs', () => {
+		const decision = resolveReasoningEffortFallbackDecision(
+			{ chat_template_kwargs: { reasoning_effort: 'high' } },
+			'Extra inputs are not permitted: chat_template_kwargs.reasoning_effort'
+		);
+		expect(decision?.fallback).toBe(StripTemplateKwargReasoningEffort);
+		expect(decision?.templateKwargRejected).toBe(true);
+	});
+
+	it('非 reasoning 拒绝或已最低档 → null', () => {
+		expect(
+			resolveReasoningEffortFallbackDecision(
+				{ reasoning: { effort: 'high' } },
+				"Unsupported parameter: 'temperature' is not supported."
+			)
+		).toBeNull();
+		expect(
+			resolveReasoningEffortFallbackDecision(
+				{ reasoning: { effort: 'none' } },
+				"Unsupported value: 'reasoning_effort' is not supported."
+			)
+		).toBeNull();
 	});
 });
 

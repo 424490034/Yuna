@@ -179,6 +179,64 @@ export function withAuthKeyRotation(
   }) as typeof fetch;
 }
 
+/**
+ * 非 fetch 传输（WebSocket 等）的鉴权选择器：
+ * 与 fetch 轮转共用同一账户池与会话粘性状态，负责选择 Key 与健康记账。
+ */
+export interface AuthRotationSelector {
+  /** 候选 Key（去重后，首个为主 Key） */
+  readonly keys: readonly string[];
+  /** 选择本轮 Key（可能切换到兄弟账户，切换时触发 onAccountSwitch） */
+  select(): { key: string; switchedFrom?: string };
+  /** 记录该 Key 成功（更新粘性） */
+  markSuccess(key: string): void;
+  /** 记录该 Key 凭据失败（进入冷却，驱动后续轮转） */
+  markFailure(key: string): void;
+}
+
+/**
+ * 创建鉴权选择器（无 provider 或 Key 为空时返回 undefined）。
+ *
+ * @param providerId provider 标识
+ * @param keys 候选 Key（首个为当前配置 Key）
+ * @param options 轮转选项（账号切换回调 / 主 Key 回收）
+ * @returns 选择器
+ */
+export function createAuthRotationSelector(
+  providerId: string,
+  keys: readonly string[],
+  options?: AuthRotationOptions,
+): AuthRotationSelector | undefined {
+  const uniqueKeys = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0))];
+  if (!providerId || uniqueKeys.length === 0) {
+    return undefined;
+  }
+  const pool = poolFor(providerId, uniqueKeys);
+  const primaryKey = uniqueKeys[0];
+  return {
+    keys: uniqueKeys,
+    select() {
+      // info 粘性偏好与非 fetch 传输保持一致：轮次钉 > 主 Key 回收 > 上次成功 Key
+      const affinity =
+        resolveTurnPinnedAffinity({ pool, providerId }) ??
+        (options?.reclaimPrimaryKey ? primaryKey : (lastGoodKeyByProvider.get(providerId) ?? primaryKey));
+      const selected = pool.select({ affinityAccountId: affinity }).accountId ?? primaryKey;
+      if (selected !== primaryKey) {
+        options?.onAccountSwitch?.(primaryKey, selected);
+        return { key: selected, switchedFrom: primaryKey };
+      }
+      return { key: selected };
+    },
+    markSuccess(key: string) {
+      pool.markSuccess(key);
+      lastGoodKeyByProvider.set(providerId, key);
+    },
+    markFailure(key: string) {
+      pool.markFailure(key);
+    },
+  };
+}
+
 /** 清空轮转状态（测试与账号配置变更时调用） */
 export function clearAuthRotationState(): void {
   poolsByProvider.clear();

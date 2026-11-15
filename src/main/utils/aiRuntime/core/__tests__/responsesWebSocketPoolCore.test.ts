@@ -5,6 +5,7 @@
 
 import {
   ResponsesWebSocketPool,
+  responsesWebSocketAuthFingerprint,
   responsesWebSocketPoolKey,
 } from '../responsesWebSocketPoolCore';
 import type { ResponsesSocketLike } from '../responsesWebSocketTransportCore';
@@ -56,9 +57,11 @@ function delay(ms: number): Promise<void> {
 }
 
 const SCOPE = {
+  provider: 'openai',
   url: 'wss://example.com/v1/responses',
   modelId: 'gpt-5',
   sessionId: 's1',
+  authFingerprint: 'fp-primary',
   headers: { Authorization: 'Bearer test' },
 };
 
@@ -152,5 +155,56 @@ describe('ResponsesWebSocketPool', () => {
     pool.recordFailure(keyA, 0);
     expect(pool.isAvailable(keyA, 10_000)).toBe(false);
     expect(pool.isAvailable(keyB, 10_000)).toBe(true);
+  });
+});
+
+describe('responsesWebSocketAuthFingerprint', () => {
+  it('不同 API Key 生成不同指纹（连接池键隔离账户）', () => {
+    const base = { provider: 'openai', headers: { Authorization: 'Bearer key-a' } };
+    const first = responsesWebSocketAuthFingerprint({ ...base, accountKey: 'key-a' });
+    const second = responsesWebSocketAuthFingerprint({
+      provider: 'openai',
+      accountKey: 'key-b',
+      headers: { Authorization: 'Bearer key-b' },
+    });
+    expect(first).not.toBe(second);
+    // info 不可逆 hash：不泄露原始 Key
+    expect(first).not.toContain('key-a');
+    expect(first).toHaveLength(32);
+  });
+
+  it('同 Key 但鉴权头变体不同 → 不同指纹', () => {
+    const first = responsesWebSocketAuthFingerprint({
+      provider: 'openai',
+      accountKey: 'key-a',
+      headers: { Authorization: 'Bearer key-a', 'OpenAI-Organization': 'org-1' },
+    });
+    const second = responsesWebSocketAuthFingerprint({
+      provider: 'openai',
+      accountKey: 'key-a',
+      headers: { Authorization: 'Bearer key-a', 'OpenAI-Organization': 'org-2' },
+    });
+    expect(first).not.toBe(second);
+  });
+
+  it('相同 provider/Key/鉴权头 → 指纹稳定（可复用连接）', () => {
+    const input = {
+      provider: 'openai',
+      accountKey: 'key-a',
+      headers: { Authorization: 'Bearer key-a' },
+    };
+    expect(responsesWebSocketAuthFingerprint(input)).toBe(
+      responsesWebSocketAuthFingerprint(input),
+    );
+  });
+
+  it('池键包含 provider 与鉴权指纹：不同账户不共享连接', () => {
+    const keyA = responsesWebSocketPoolKey(SCOPE);
+    const keyB = responsesWebSocketPoolKey({ ...SCOPE, authFingerprint: 'fp-secondary' });
+    const keyC = responsesWebSocketPoolKey({ ...SCOPE, provider: 'openai-compatible' });
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toBe(keyC);
+    expect(keyA).toContain('openai');
+    expect(keyA).toContain('fp-primary');
   });
 });

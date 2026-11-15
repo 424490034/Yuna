@@ -42,10 +42,20 @@ export interface ResponsesWebSocketTurn {
 /** 打开结果 */
 export type OpenResponsesWebSocketTurnResult =
   | { kind: 'open'; turn: ResponsesWebSocketTurn }
-  | { kind: 'unavailable'; reason: string; aborted: boolean };
+  | {
+      kind: 'unavailable';
+      reason: string;
+      aborted: boolean;
+      /** 握手被拒时保留的 HTTP 状态码（供鉴权轮转判定） */
+      statusCode?: number;
+    };
 
 /** 打开入参 */
 export interface OpenResponsesWebSocketTurnInput {
+  /** provider 标识（池键组成） */
+  provider: string;
+  /** 鉴权指纹（池键组成，隔离不同账号连接） */
+  authFingerprint: string;
   /** HTTP Responses 端点（内部转 WS(S)） */
   url: string;
   /** 模型标识（池化维度） */
@@ -60,6 +70,17 @@ export interface OpenResponsesWebSocketTurnInput {
   pool: ResponsesWebSocketPool;
   /** 取消信号 */
   signal?: AbortSignal;
+}
+
+/** 单轮连接池键（provider + 端点 + 模型 + 会话 + 鉴权指纹） */
+function resolvePoolKey(input: OpenResponsesWebSocketTurnInput): string {
+  return responsesWebSocketPoolKey({
+    provider: input.provider,
+    url: toResponsesWebSocketUrl(input.url),
+    modelId: input.modelId,
+    sessionId: (input.sessionId ?? '').trim(),
+    authFingerprint: input.authFingerprint,
+  });
 }
 
 /** 取消类错误判定（含信号已中止） */
@@ -90,7 +111,7 @@ export function isStaleResponsesFrame(frame: Record<string, unknown>): boolean {
 }
 
 /** 丢弃回退流开头的 stream-start（WS 路径已先行产出，避免重复事件） */
-async function* skipLeadingStreamStart(
+export async function* skipLeadingStreamStart(
   stream: AsyncIterable<LanguageModelV3StreamPart>,
 ): AsyncGenerator<LanguageModelV3StreamPart> {
   let first = true;
@@ -114,17 +135,42 @@ function isIncrementPart(part: LanguageModelV3StreamPart): boolean {
   );
 }
 
+/** 推理力度被拒（WS 首轮错误帧）：交上层去掉/降级 reasoning_effort 重试一次 */
+export class ResponsesWebSocketReasoningEffortRejected extends Error {
+  /** 上游错误文案（用于选择降级动作） */
+  readonly errorText: string;
+
+  constructor(errorText: string) {
+    super(`WebSocket reasoning_effort 被拒: ${errorText.substring(0, 200)}`);
+    this.name = 'ResponsesWebSocketReasoningEffortRejected';
+    this.errorText = errorText;
+  }
+}
+
+/** 从失败帧提取错误文案（用于推理力度拒绝识别） */
+function readFailedFrameText(frame: Record<string, unknown>): string {
+  const response = frame.response;
+  const payload =
+    response && typeof response === 'object'
+      ? (response as { error?: unknown }).error
+      : (frame as { error?: unknown }).error;
+  if (typeof payload === 'string') {
+    return payload;
+  }
+  try {
+    return JSON.stringify(payload ?? frame);
+  } catch {
+    return String(payload ?? frame);
+  }
+}
+
 /** 失败收束（冷却 + 关闭） */
 async function abortTurn(
   input: OpenResponsesWebSocketTurnInput,
   connection: ResponsesWebSocketConnection,
   iterator: AsyncIterator<Record<string, unknown>>,
 ): Promise<void> {
-  const key = responsesWebSocketPoolKey({
-    url: toResponsesWebSocketUrl(input.url),
-    modelId: input.modelId,
-    sessionId: (input.sessionId ?? '').trim(),
-  });
+  const key = resolvePoolKey(input);
   input.pool.recordFailure(key);
   await iterator.return?.(undefined);
   input.pool.release(key, connection, false);
@@ -142,7 +188,7 @@ export async function openResponsesWebSocketTurn(
     return { kind: 'unavailable', reason: 'no-session', aborted: false };
   }
   const url = toResponsesWebSocketUrl(input.url);
-  const key = responsesWebSocketPoolKey({ url, modelId: input.modelId, sessionId });
+  const key = resolvePoolKey(input);
   if (!input.pool.isAvailable(key)) {
     return { kind: 'unavailable', reason: 'cooldown', aborted: false };
   }
@@ -155,7 +201,12 @@ export async function openResponsesWebSocketTurn(
       input.pool.recordFailure(key);
     }
     input.pool.release(key, connection, false);
-    return { kind: 'unavailable', reason: aborted ? 'aborted' : 'connect', aborted };
+    return {
+      kind: 'unavailable',
+      reason: aborted ? 'aborted' : 'connect',
+      aborted,
+      statusCode: error instanceof ResponsesWebSocketTransportError ? error.statusCode : undefined,
+    };
   }
   const iterator = connection.events(input.payload, input.signal)[Symbol.asyncIterator]();
   let first: IteratorResult<Record<string, unknown>>;
@@ -168,7 +219,12 @@ export async function openResponsesWebSocketTurn(
     }
     await iterator.return?.(undefined);
     input.pool.release(key, connection, false);
-    return { kind: 'unavailable', reason: aborted ? 'aborted' : 'first-frame', aborted };
+    return {
+      kind: 'unavailable',
+      reason: aborted ? 'aborted' : 'first-frame',
+      aborted,
+      statusCode: error instanceof ResponsesWebSocketTransportError ? error.statusCode : undefined,
+    };
   }
   if (first.done) {
     await abortTurn(input, connection, iterator);
@@ -224,6 +280,13 @@ export interface ConsumeResponsesWebSocketTurnInput {
   fallbackEnabled?: boolean;
   /** 终止帧观察（链失效登记等） */
   onTerminalFrame?: (frame: Record<string, unknown>) => void;
+  /** 错误事件观察（凭据失败记账等） */
+  onErrorPart?: (error: unknown) => void;
+  /**
+   * 首轮推理力度被拒处置：返回 true 表示已规划降级重试，
+   * 本连接归还后抛 ResponsesWebSocketReasoningEffortRejected 交上层重试。
+   */
+  onReasoningEffortRejected?: (errorText: string) => boolean;
 }
 
 /**
@@ -241,11 +304,21 @@ export async function* consumeResponsesWebSocketTurn(
   let holdingMetadata = true;
   let pendingMetadata: LanguageModelV3StreamPart[] = [];
   let frame = input.turn.firstFrame;
+  // info 首轮推理力度拒绝：不产出 in-band 错误，改由上层降级后重试
+  let reasoningEffortErrorText: string | undefined;
   yield { type: 'stream-start', warnings: [] };
   try {
     for (;;) {
       const terminal = isResponsesTerminalFrame(frame);
       const failedTerminal = terminal && (frame.type === 'response.failed' || frame.type === 'error');
+      // info 仅未产出增量时按推理力度降级重试，避免重复内容
+      if (failedTerminal && !produced && input.onReasoningEffortRejected) {
+        const errorText = readFailedFrameText(frame);
+        if (input.onReasoningEffortRejected(errorText)) {
+          reasoningEffortErrorText = errorText;
+          break;
+        }
+      }
       for (const part of handleResponsesEvent(frame as ResponsesSseEvent, state, { headers: input.headers })) {
         if (part.type === 'response-metadata' && holdingMetadata) {
           pendingMetadata.push(part);
@@ -263,6 +336,7 @@ export async function* consumeResponsesWebSocketTurn(
         }
         if (part.type === 'error') {
           sawError = true;
+          input.onErrorPart?.(part.error);
         }
         yield part;
       }
@@ -284,6 +358,9 @@ export async function* consumeResponsesWebSocketTurn(
       }
       frame = next.value;
     }
+    if (reasoningEffortErrorText !== undefined) {
+      throw new ResponsesWebSocketReasoningEffortRejected(reasoningEffortErrorText);
+    }
     yield* finalizeResponsesStream(state);
     if (sawError || state.finishReason.unified === 'error') {
       await input.turn.relinquish();
@@ -291,6 +368,11 @@ export async function* consumeResponsesWebSocketTurn(
       await input.turn.succeed();
     }
   } catch (error) {
+    if (error instanceof ResponsesWebSocketReasoningEffortRejected) {
+      // info 协议内拒绝：归还连接（不冷却），由上层决定降级重试
+      await input.turn.relinquish();
+      throw error;
+    }
     if (isResponsesAbortError(error, input.signal)) {
       await input.turn.cancel();
       throw error;
