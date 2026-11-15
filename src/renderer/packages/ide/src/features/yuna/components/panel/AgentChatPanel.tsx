@@ -307,7 +307,7 @@ export type AgentChatPanelProps = {
 	teamSession: TeamSessionState | null;
 	onSelectTeamExpert: (taskId: string) => void;
 	agentSession: AgentSessionState | null;
-	onSelectAgentSession: (agentId: string | null) => void;
+	onSelectAgentSession: (agentId: string | null, scopeAgentIds?: string[]) => void;
 	onTeamPlanApprove: (proposalId: string, feedback?: string) => void;
 	onTeamPlanReject: (proposalId: string, feedback?: string) => void;
 	onChatPanelDropFiles: (files: File[]) => Promise<void>;
@@ -754,13 +754,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			<div className="ref-sub-agent-task-card-grid">
 				{gridAgents.map((agent) => {
 					const selected = agentSession?.selectedAgentId === agent.id;
+					// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
 					return (
 						<button
 							key={agent.id}
 							type="button"
 							className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
 							aria-pressed={selected}
-							onClick={() => onSelectAgentSession(agent.id)}
+							onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
 						>
 							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
 								{agentStatusLabel(t, agent.status)}

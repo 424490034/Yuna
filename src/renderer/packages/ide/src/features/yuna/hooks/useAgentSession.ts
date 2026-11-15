@@ -10,6 +10,8 @@ export type AgentSessionState = {
 	agentsById: Record<string, AgentSessionSnapshotAgent>;
 	selectedAgentId: string | null;
 	pendingUserInput: AgentUserInputRequest | null;
+	/** 详情导航作用域：仅展示该组 agent id；null 表示不限（整会话可见） */
+	navScopeAgentIds: string[] | null;
 };
 
 function emptyAgentSession(): AgentSessionState {
@@ -17,7 +19,20 @@ function emptyAgentSession(): AgentSessionState {
 		agentsById: {},
 		selectedAgentId: null,
 		pendingUserInput: null,
+		navScopeAgentIds: null,
 	};
+}
+
+/** 归一导航作用域：仅保留当前会话存在的 id，空集合或未传回落 null */
+function normalizeNavScope(
+	scopeAgentIds: string[] | undefined,
+	agentsById: Record<string, AgentSessionSnapshotAgent>
+): string[] | null {
+	if (!scopeAgentIds || scopeAgentIds.length === 0) {
+		return null;
+	}
+	const existingIds = Array.from(new Set(scopeAgentIds.filter((id) => Boolean(agentsById[id]))));
+	return existingIds.length > 0 ? existingIds : null;
 }
 
 export function useAgentSession() {
@@ -38,6 +53,7 @@ export function useAgentSession() {
 					agentsById: nextAgentsById,
 					selectedAgentId,
 					pendingUserInput: snapshot?.pendingUserInput ?? null,
+					navScopeAgentIds: null,
 				},
 			};
 		});
@@ -54,18 +70,23 @@ export function useAgentSession() {
 		});
 	}, []);
 
-	const setSelectedAgent = useCallback((threadId: string, agentId: string | null) => {
-		setSessionsByThread((prev) => {
-			const current = prev[threadId] ?? emptyAgentSession();
-			return {
-				...prev,
-				[threadId]: {
-					...current,
-					selectedAgentId: agentId === null ? null : normalizeSelectedAgentId(agentId, current.agentsById),
-				},
-			};
-		});
-	}, []);
+	const setSelectedAgent = useCallback(
+		(threadId: string, agentId: string | null, scopeAgentIds?: string[]) => {
+			setSessionsByThread((prev) => {
+				const current = prev[threadId] ?? emptyAgentSession();
+				return {
+					...prev,
+					[threadId]: {
+						...current,
+						selectedAgentId:
+							agentId === null ? null : normalizeSelectedAgentId(agentId, current.agentsById),
+						navScopeAgentIds: normalizeNavScope(scopeAgentIds, current.agentsById),
+					},
+				};
+			});
+		},
+		[]
+	);
 
 	const getAgentSession = useCallback(
 		(threadId: string | null): AgentSessionState | null => {

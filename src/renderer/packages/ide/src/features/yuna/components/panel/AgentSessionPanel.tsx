@@ -209,10 +209,22 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	const selectedAgent = latestAgent(session);
 	// info 子任务导航 chips：多个子任务时顶部可快速切换（数据源与卡片投影同源，过滤宿主条目）
 	const navAgents = useMemo(() => {
-		return Object.values(session?.agentsById ?? {})
+		const candidates = Object.values(session?.agentsById ?? {})
 			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
 			.sort((a, b) => a.startedAt - b.startedAt);
-	}, [session]);
+		const scope = session?.navScopeAgentIds ?? null;
+		if (!scope || scope.length === 0) {
+			return candidates;
+		}
+		// info 卡片分组作用域生效时仅保留同组子任务
+		const scopeSet = new Set(scope);
+		const scoped = candidates.filter((agent) => scopeSet.has(agent.id));
+		// info 当前选中不在作用域内时补入，避免详情与切换列表脱节
+		if (selectedAgent && !scopeSet.has(selectedAgent.id)) {
+			scoped.push(selectedAgent);
+		}
+		return scoped;
+	}, [session, selectedAgent]);
 	const assistantMessages = useMemo(() => {
 		if (!selectedAgent) {
 			return [];
