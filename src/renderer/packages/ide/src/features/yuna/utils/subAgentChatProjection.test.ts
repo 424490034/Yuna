@@ -15,6 +15,7 @@ import {
 } from './subAgentChatProjection';
 import type { ChatMessage } from '../types/threadTypes';
 import type { AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
+import { extractAssistantTextForDisplay } from './agentStructuredMessage';
 
 /** 构造消息（测试基线，默认 assistant 角色） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
@@ -202,6 +203,19 @@ describe('isSubAgentReplyRestatement', () => {
 	it('含实质结论时不折叠', () => {
 		const conclusion = `子代理原样回复：${reply}。我已核对生成文件并修正两处类型错误，请查看改动。`;
 		expect(isSubAgentReplyRestatement(conclusion, [reply])).toBe(false);
+	});
+
+	it('结构化助手消息需投影文本后再判定复述', () => {
+		const structured = JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [{ type: 'text', text: `子代理（ta-51）已派生并完成，其回复原样带回：\n\n\`\`\`\n${reply}\n\`\`\`` }],
+		});
+		// info 原文是 JSON 包络，直接判定不会命中；渲染层先投影文本再判定
+		expect(isSubAgentReplyRestatement(structured, [reply])).toBe(false);
+		expect(
+			isSubAgentReplyRestatement(extractAssistantTextForDisplay(structured), [reply]),
+		).toBe(true);
 	});
 
 	it('失败子代理不产回复候选，父级失败说明保持可见', () => {

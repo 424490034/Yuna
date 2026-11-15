@@ -142,6 +142,7 @@ import {
 	hasSubAgentContent,
 	isSubAgentReplyRestatement,
 } from '../../utils/subAgentChatProjection';
+import { extractAssistantTextForDisplay } from '../../utils/agentStructuredMessage';
 
 type SharedComposerProps = Omit<
 	ComponentProps<typeof ChatComposer>,
@@ -563,7 +564,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	);
 	// info 主要复述子代理回复的父级消息：渲染为一行汇总条，展开后仍可见完整原文
 	const foldedSubAgentMessages = useMemo(() => {
-		const folded = new Set<ChatMessage>();
+		const folded = new Map<ChatMessage, string>();
 		if (subAgentRepliesForFold.length === 0) {
 			return folded;
 		}
@@ -578,8 +579,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			if (isChatAssistantErrorLine(message.content, t)) {
 				continue;
 			}
-			if (isSubAgentReplyRestatement(message.content, subAgentRepliesForFold)) {
-				folded.add(message);
+			// info 结构化助手消息需先投影为可读文本再判定，原文是 JSON 包络
+			const displayText = extractAssistantTextForDisplay(message.content);
+			if (displayText && isSubAgentReplyRestatement(displayText, subAgentRepliesForFold)) {
+				folded.set(message, displayText);
 			}
 		}
 		return folded;
@@ -2147,7 +2150,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
 			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
-			const foldedSubAgentMessage = m.role === 'assistant' && foldedSubAgentMessages.has(m);
+			const foldedSubAgentText = m.role === 'assistant' ? foldedSubAgentMessages.get(m) : undefined;
+			const foldedSubAgentMessage = foldedSubAgentText !== undefined;
 			// info 朗读入口仅对完成态且有正文的助手消息展示（折叠条不提供朗读）
 			const speakKey = `speak-${conversationRenderKey}-${i}`;
 			const canSpeak =
@@ -2201,7 +2205,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								) : null}
 							</>
 						) : foldedSubAgentMessage ? (
-							<SubAgentDigestCard content={m.content} />
+							<SubAgentDigestCard content={foldedSubAgentText} />
 						) : (
 							<ChatMarkdown
 								content={m.content}
