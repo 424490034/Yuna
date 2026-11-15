@@ -12,6 +12,7 @@
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { readIdeYunaAgentSettings } from '../../chat/ideYunaSettingsStore';
 import {
   parseSubagentWorkerSettings,
@@ -61,9 +62,25 @@ export function readSubagentWorkerSettings(): SubagentWorkerSettings {
   return parseSubagentWorkerSettings(raw, readSystemResources());
 }
 
-/** 解析 worker 入口路径（主进程产物目录） */
+/**
+ * 解析 worker 入口路径（主进程产物目录）。
+ * 开发态主进程入口位于 chunks 子目录，生产打包位于 main 根目录：两处依次探测。
+ */
 export function resolveSubagentWorkerEntryPath(): string {
-  return path.join(__dirname, SUBAGENT_WORKER_ENTRY_FILE);
+  return resolveSubagentWorkerEntryPathFrom(__dirname);
+}
+
+/** 从指定主进程产物目录解析 worker 入口（存在性判定可注入，便于测试） */
+export function resolveSubagentWorkerEntryPathFrom(
+  baseDir: string,
+  exists: (candidate: string) => boolean = existsSync,
+): string {
+  const direct = path.join(baseDir, SUBAGENT_WORKER_ENTRY_FILE);
+  if (exists(direct)) {
+    return direct;
+  }
+  const parent = path.join(baseDir, '..', SUBAGENT_WORKER_ENTRY_FILE);
+  return exists(parent) ? parent : direct;
 }
 
 /** 真实 worker 句柄：包装 Worker 与 RPC 链路 */
