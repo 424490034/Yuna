@@ -170,6 +170,27 @@ describe('BlobBroker.decorateMessages', () => {
 		expect(store.stats().failuresByReason['anonymous:upload-failed']).toBe(1);
 	});
 
+	it('自托管端点非法时记录原因并继续回退匿名上传器', async () => {
+		const store = makeStore();
+		const broker = new BlobBroker(
+			makeConfig({
+				priority: ['self-hosted', 'anonymous'],
+				selfHosted: {
+					endpoint: 'https://192.168.1.10/upload',
+					token: '',
+					fieldName: 'file',
+				},
+			}),
+			{
+				store,
+				anonymous: urlUploader('https://0x0.st/a.png'),
+			},
+		);
+		const rewritten = await broker.decorateMessages(imageMessages(), OPENAI_PROVIDER);
+		expect(imageOf(rewritten)).toBe('https://0x0.st/a.png');
+		expect(store.stats().failuresByReason['self-hosted:private-address']).toBe(1);
+	});
+
 	it('同一内容二次发送命中缓存并复用引用', async () => {
 		const store = makeStore();
 		const uploader = providerFilesOk();

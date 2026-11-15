@@ -178,6 +178,7 @@ export class CollabRelayClient {
   private hasConnectedOnce = false;
   private hostId: string | null = null;
   private sessionId: string | null = null;
+  private droppedHostFrames = 0;
   private readonly peers = new Map<string, CollabRelayPeer>();
 
   constructor(config: CollabRelayConfig, socketFactory?: RelaySocketFactory, events?: CollabRelayClientEvents) {
@@ -197,6 +198,11 @@ export class CollabRelayClient {
   /** 当前状态 */
   get status(): CollabRelayStatus {
     return this.currentStatus;
+  }
+
+  /** 已丢弃的伪造/漂移 host 帧数量（观测用） */
+  get hostFrameDropCount(): number {
+    return this.droppedHostFrames;
   }
 
   /** 设置房间绑定（host/guest 角色） */
@@ -471,11 +477,14 @@ export class CollabRelayClient {
       return;
     }
     if (binding.role === 'guest') {
+      // info 握手阶段同样要求 role=host；首个合法 host 帧固定 hostId，之后只接受同一发送者
       if (message.role !== 'host') {
+        this.droppedHostFrames += 1;
         this.events.onError?.('invalid-field', 'guest 只接受 host 下行帧');
         return;
       }
       if (this.hostId && this.hostId !== message.senderId) {
+        this.droppedHostFrames += 1;
         this.events.onError?.('forbidden', 'host 发送者与已绑定身份不一致');
         return;
       }
@@ -503,7 +512,10 @@ export class CollabRelayClient {
       return;
     }
     if (binding.role === 'guest') {
-      this.hostId = message.senderId;
+      // info 仅首个合法 host 帧固定 hostId，后续帧无法再改写 host 身份
+      if (!this.hostId) {
+        this.hostId = message.senderId;
+      }
       this.rememberPeer({
         peerId: message.senderId,
         role: 'host',

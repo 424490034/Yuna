@@ -129,6 +129,14 @@ describe('collab relay client roles', () => {
     });
     expect(errors).toContain('forbidden');
     expect(frames).toHaveLength(1);
+    expect(client.hostFrameDropCount).toBe(1);
+
+    // 伪造角色：非 host 发送 host 型帧同样被拒绝并计数
+    fake.socket.onmessage?.({
+      data: JSON.stringify({ ...sealed, senderId: 'evil', role: 'guest' }),
+    });
+    expect(frames).toHaveLength(1);
+    expect(client.hostFrameDropCount).toBe(2);
     client.close();
   });
 

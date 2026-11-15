@@ -17,11 +17,10 @@ import type {
 	BlobBrokerUploaderId,
 } from './types';
 
-/** 缺省上传器优先级 */
+/** 缺省上传器优先级（匿名公共图床需用户显式加入，默认不启用） */
 export const DEFAULT_UPLOADER_PRIORITY: BlobBrokerUploaderId[] = [
 	'provider-files',
 	'self-hosted',
-	'anonymous',
 ];
 
 /** 缺省自托管设置 */

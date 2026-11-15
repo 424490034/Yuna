@@ -2,9 +2,11 @@
  * blobBroker/uploaders-self-hosted — 自托管 HTTP 上传器。
  *
  * 职责：向用户配置的端点 POST multipart 图片，返回响应中的公网 URL；
- * 端点仅允许 http/https，令牌只以 Authorization: Bearer 发送，不写日志。
+ * 端点地址策略由 endpointPolicy 统一校验（https 仅公网、http 仅本机环回）；
+ * 令牌只以 Authorization: Bearer 发送，不写日志。
  */
 
+import { resolveSelfHostedEndpoint } from './endpointPolicy';
 import type { BlobBrokerSelfHostedSettings, UrlUploadInput, UrlUploadResult, UrlUploader } from './types';
 import { withTimeoutSignal } from './timeout';
 
@@ -14,22 +16,6 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 /** 判断普通对象 */
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** 校验并归一化端点（非法返回 null） */
-function normalizeEndpoint(endpoint: string): string | null {
-	try {
-		const url = new URL(endpoint);
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-			return null;
-		}
-		if (url.username || url.password) {
-			return null;
-		}
-		return url.toString();
-	} catch {
-		return null;
-	}
 }
 
 /** 校验返回的 URL（仅 http/https） */
@@ -106,10 +92,21 @@ export function createSelfHostedUploader(
 	settings: BlobBrokerSelfHostedSettings,
 	options?: SelfHostedUploaderOptions,
 ): UrlUploader | null {
-	const endpoint = normalizeEndpoint(settings.endpoint);
-	if (!endpoint) {
-		return null;
+	const resolved = resolveSelfHostedEndpoint(settings.endpoint);
+	if (!resolved.ok) {
+		// info 未配置视为链路跳过；配置非法则返回占位上传器，由链路记录原因后继续回退
+		if (resolved.reason === 'not-configured') {
+			return null;
+		}
+		return {
+			unavailableReason: resolved.reason,
+			/** 占位上传：端点非法时恒失败，由上传链记录原因并继续回退 */
+			async upload(): Promise<UrlUploadResult | null> {
+				return null;
+			},
+		};
 	}
+	const endpoint = resolved.url;
 	const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const fieldName = settings.fieldName.trim() || 'file';

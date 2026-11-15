@@ -193,6 +193,8 @@ export interface ProviderFileUploader {
 
 /** URL 上传器接口（测试可注入） */
 export interface UrlUploader {
+	/** 不可用原因（占位上传器：存在时上传恒失败，链路记录原因后继续回退） */
+	unavailableReason?: string;
 	upload(input: UrlUploadInput): Promise<UrlUploadResult | null>;
 }
 

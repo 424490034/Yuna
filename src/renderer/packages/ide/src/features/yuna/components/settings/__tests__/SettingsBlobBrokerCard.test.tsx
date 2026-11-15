@@ -72,7 +72,7 @@ describe('SettingsBlobBrokerCard', () => {
 			blobBroker: { enabled: true },
 		});
 		expect(screen.getByLabelText('上传器优先级')).toHaveValue(
-			'provider-files,self-hosted,anonymous',
+			'provider-files,self-hosted',
 		);
 		expect(
 			screen.getByRole('switch', { name: 'OpenAI Files' }),

@@ -2,6 +2,7 @@
  * 共享会话只读视图：连接状态、房间号、guest 列表、消息流与重连提示。
  */
 import { useEffect, useMemo, useRef } from 'react';
+import { useI18n, type TFunction } from '../../../i18n';
 import type { CollabGuestView } from '../../../types/collabTypes';
 import { toMessageViews, type CollabStreamState } from './collabStreamModel';
 import { CollabSharedMessage } from './CollabSharedMessage';
@@ -19,19 +20,20 @@ interface CollabSharedSessionViewProps {
 }
 
 /** 连接状态文案 */
-function connectionLabel(connection: CollabStreamConnection): string {
-	if (connection === 'connected') return '已连接';
-	if (connection === 'connecting') return '连接中';
-	if (connection === 'reconnecting') return '重连中';
-	if (connection === 'error') return '连接异常';
-	return '未连接';
+function connectionLabel(connection: CollabStreamConnection, t: TFunction): string {
+	if (connection === 'connected') return t('settings.collab.connection.connected');
+	if (connection === 'connecting') return t('settings.collab.connection.connecting');
+	if (connection === 'reconnecting') return t('settings.collab.connection.reconnecting');
+	if (connection === 'error') return t('settings.collab.connection.error');
+	return t('settings.collab.connection.idle');
 }
 
 /** 共享会话只读视图 */
 export function CollabSharedSessionView({ state, connection, guests, onReconnect }: CollabSharedSessionViewProps) {
+	const { t } = useI18n();
 	const listRef = useRef<HTMLDivElement | null>(null);
 	/** 消息列表 */
-	const messages = useMemo(() => toMessageViews(state), [state]);
+	const messages = useMemo(() => toMessageViews(state, t), [state, t]);
 
 	// 消息增长时保持滚动到底部，避免手动回看被强制打断
 	useEffect(() => {
@@ -51,28 +53,45 @@ export function CollabSharedSessionView({ state, connection, guests, onReconnect
 		<div className="ref-settings-collab-stream-block">
 			<div className="ref-settings-agent-card-row">
 				<div>
-					<div className="ref-settings-agent-card-title">共享内容</div>
-					<p className="ref-settings-agent-card-desc">只读消息流，按快照与增量实时更新。</p>
+					<div className="ref-settings-agent-card-title">
+						{t('settings.collab.stream.title')}
+					</div>
+					<p className="ref-settings-agent-card-desc">
+						{t('settings.collab.stream.desc')}
+					</p>
 				</div>
 				<span className={`ref-settings-collab-badge ref-settings-collab-connection--${connection}`}>
-					{connectionLabel(connection)}
+					{connectionLabel(connection, t)}
 				</span>
 			</div>
 
 			<div className="ref-settings-collab-status">
 				<span>
-					房间号：<strong>{state.roomId || '等待房间信息'}</strong>
+					{t('settings.collab.stream.roomLabel')}
+					<strong>
+						{state.roomId || t('settings.collab.stream.waitingRoom')}
+					</strong>
 				</span>
-				<span className="ref-settings-collab-badge">{messages.length} 条消息</span>
-				{state.resync ? <span className="ref-settings-collab-badge">正在重建快照</span> : null}
+				<span className="ref-settings-collab-badge">
+					{t('settings.collab.stream.messageCount', { count: messages.length })}
+				</span>
+				{state.resync ? (
+					<span className="ref-settings-collab-badge">
+						{t('settings.collab.stream.rebuilding')}
+					</span>
+				) : null}
 				<button type="button" className="ref-settings-remove-model" onClick={onReconnect} disabled={busy} aria-busy={busy}>
-					{busy ? '重连中…' : '重新连接'}
+					{busy
+						? t('settings.collab.stream.reconnecting')
+						: t('settings.collab.stream.reconnect')}
 				</button>
 			</div>
 
 			{guests.length > 0 ? (
 				<div className="ref-settings-collab-guests">
-					<span className="ref-settings-collab-guests-label">房间成员</span>
+					<span className="ref-settings-collab-guests-label">
+						{t('settings.collab.stream.members')}
+					</span>
 					{guests.map(guest => (
 						<span key={guest.guestId} className="ref-settings-collab-badge">
 							{guest.displayName}
@@ -83,19 +102,29 @@ export function CollabSharedSessionView({ state, connection, guests, onReconnect
 
 			{state.error && !state.resync ? (
 				<p className="ref-settings-collab-error">
-					{state.error.message || '共享流出现异常，可尝试重新连接'}
+					{state.error.message || t('settings.collab.stream.errorFallback')}
 				</p>
 			) : null}
-			{state.resync ? <p className="ref-settings-proxy-hint ref-settings-collab-notice">会话结构变化，正在按新快照重建。</p> : null}
+			{state.resync ? (
+				<p className="ref-settings-proxy-hint ref-settings-collab-notice">
+					{t('settings.collab.stream.resyncNotice')}
+				</p>
+			) : null}
 			{state.endedReason ? (
-				<p className="ref-settings-collab-error">共享已结束：{state.endedReason}</p>
+				<p className="ref-settings-collab-error">
+					{t('settings.collab.stream.ended', { reason: state.endedReason })}
+				</p>
 			) : null}
 
 			<div ref={listRef} className="ref-settings-collab-stream" aria-live="polite">
 				{empty ? (
 					<div className="ref-settings-collab-empty">
-						<p className="ref-settings-collab-empty-title">还没有收到共享内容</p>
-						<p className="ref-settings-collab-empty-desc">host 继续对话后，消息会实时出现在这里。</p>
+						<p className="ref-settings-collab-empty-title">
+							{t('settings.collab.stream.emptyTitle')}
+						</p>
+						<p className="ref-settings-collab-empty-desc">
+							{t('settings.collab.stream.emptyDesc')}
+						</p>
 					</div>
 				) : (
 					messages.map(message => <CollabSharedMessage key={message.key} message={message} />)

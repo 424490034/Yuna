@@ -1208,6 +1208,7 @@ import { shouldUseSubagentWorkerExecution } from '../subagents/worker/subagentWo
 import {
   handleSubagentAccountPoolAuthFailure,
   leaseSubagentAccountPool,
+  noteAccountPoolSuccess,
   prepareSubagentAccountPool,
   releaseSubagentAccountPool,
 } from '../subagents/accountPoolService';
@@ -13446,6 +13447,10 @@ export async function buildIdeToolSet(
                 persistSubagentState(threadId, task.id, 'completed');
               }
               await taskWorktreeLifecycle.finalize(task.id, true);
+              // info 真实请求成功后再清除账户冷却；租约阶段不清，避免刚 401 的账户被立即恢复
+              if (task.accountPoolAccountId) {
+                noteAccountPoolSuccess(task.accountPoolAccountId);
+              }
               // info sidecar 配对落盘：终态结果写 <artifactsDir>/<agentId>.md（JSON 另写 .json）
               persistSubAgentSidecar(threadId, task.id, resultText);
               // info 子代理终态停放（保留会话文件供复活；IRC 可见性移除）
