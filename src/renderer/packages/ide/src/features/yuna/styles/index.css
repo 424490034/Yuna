@@ -34125,6 +34125,15 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   min-width: 0;
   overflow: auto;
   overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 长文本/宽代码块在详情内换行，避免宽抽屉下仍被横向裁切 */
+.ref-agent-session-single-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* 会话头动作行（等待/恢复/关闭/transcript） */
