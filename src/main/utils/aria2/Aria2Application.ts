@@ -102,6 +102,8 @@ import type {
 } from './engine';
 import { getAria2HistoryStore } from './storage/Aria2HistoryStore';
 import { Aria2SegmentEngine } from '../downloadBridge/aria2SegmentEngine';
+import { HttpRangeSegmentEngine } from '../downloadBridge/httpRangeSegmentEngine';
+import { HybridSegmentEngine } from '../downloadBridge/hybridSegmentEngine';
 import { registerMediaSegmentEngineFactory } from '../downloadBridge/mediaSegmentEngineRegistry';
 
 // 错误类型定义
@@ -2632,5 +2634,10 @@ export const Aria2Application = new Aria2ApplicationClass();
 // 注册媒体分片引擎工厂（媒体下载复用 aria2 分片能力）
 registerMediaSegmentEngineFactory(() => {
   const client = Aria2Application.engineClient;
-  return client ? new Aria2SegmentEngine(client) : null;
+  return client
+    ? new HybridSegmentEngine(
+        new Aria2SegmentEngine(client),
+        new HttpRangeSegmentEngine(),
+      )
+    : null;
 });

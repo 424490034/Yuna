@@ -1,4 +1,5 @@
 import { createReadStream, createWriteStream, rmSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 /** 分段组装参数 */
@@ -19,22 +20,17 @@ export const assembleSegments = async (
   params: AssembleSegmentsParams,
 ): Promise<void> => {
   const { outputPath, initPath, partPaths } = params;
-  const writeStream = createWriteStream(outputPath);
-  const complete = new Promise<void>((resolve, reject) => {
-    writeStream.on('close', () => resolve());
-    writeStream.on('error', reject);
-  });
+  const sources = initPath ? [initPath, ...partPaths] : partPaths;
+  const readAll = async function* (): AsyncGenerator<Buffer> {
+    for (const source of sources) {
+      for await (const chunk of createReadStream(source)) {
+        yield chunk as Buffer;
+      }
+    }
+  };
   try {
-    if (initPath) {
-      await pipeline(createReadStream(initPath), writeStream, { end: false });
-    }
-    for (const partPath of partPaths) {
-      await pipeline(createReadStream(partPath), writeStream, { end: false });
-    }
-    writeStream.end();
-    await complete;
+    await pipeline(Readable.from(readAll()), createWriteStream(outputPath));
   } catch (error) {
-    writeStream.destroy();
     rmSync(outputPath, { force: true });
     throw error;
   }
