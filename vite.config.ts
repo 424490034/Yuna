@@ -391,6 +391,21 @@ export default defineConfig({
                 chunkFileNames: 'chunks/[name]-[hash].cjs',
                 interop: 'auto',
                 exports: 'auto',
+                // info worker 产物与主进程同样运行在 asar 场景：注入 NODE_PATH 引导，
+                // info 保证 pnpm 虚拟存储 + asar.unpacked 下外部依赖可解析
+                banner: [
+                  '// -- NODE_PATH bootstrap (injected by vite.config.ts) --',
+                  'const __np = require("path");',
+                  'if (process.resourcesPath && __dirname.includes(".asar")) {',
+                  '  process.env.NODE_PATH = [',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "openclaw", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "openclaw", "node_modules"),',
+                  '  ].join(__np.delimiter);',
+                  '  require("module").Module._initPaths();',
+                  '}',
+                  '// -- end NODE_PATH bootstrap --',
+                ].join('\n'),
               },
             },
           },
