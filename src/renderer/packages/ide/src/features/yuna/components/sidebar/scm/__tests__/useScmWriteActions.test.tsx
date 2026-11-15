@@ -46,6 +46,18 @@ describe('useScmWriteActions 仓库操作', () => {
 		expect(refreshGit).toHaveBeenCalledTimes(1);
 	});
 
+	it('添加到 .gitignore 调用 git:addToGitignore 并携带路径与刷新', async () => {
+		const shell = makeShell();
+		const { hook, refreshGit } = renderActions(shell, 'ref/demo');
+
+		await act(async () => {
+			await hook.result.current.addToGitignore(['a.ts', 'b.log']);
+		});
+
+		expect(shell.invoke).toHaveBeenCalledWith('git:addToGitignore', { rels: ['a.ts', 'b.log'] }, 'ref/demo');
+		expect(refreshGit).toHaveBeenCalledTimes(1);
+	});
+
 	it('中止操作先挂起确认，确认后调用 git:abortOperation', async () => {
 		const shell = makeShell();
 		const { hook } = renderActions(shell);

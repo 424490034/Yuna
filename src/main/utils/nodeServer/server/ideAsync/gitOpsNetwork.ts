@@ -296,6 +296,24 @@ const rebase: GitExtendedActionHandler = async (ctx, args) => {
 	return runGitAction(runCtx, ['rebase', ref]);
 };
 
+/** 查询两个引用的合并基提交（无共同祖先返回结构化错误码 no-merge-base） */
+const mergeBaseRef: GitExtendedActionHandler = async (ctx, args) => {
+	const runCtx = effectiveContext(ctx, args);
+	const opts = optionsOf(args);
+	const a = assertSafeRef(asString(opts.a));
+	const b = assertSafeRef(asString(opts.b));
+	const read = await readGitAction(runCtx, ['merge-base', a, b]);
+	if (read.ok) {
+		// info 首行为合并基 sha（merge-base 成功时必有输出）
+		return { ok: true, sha: read.result.stdout.split(/\r?\n/)[0]?.trim() ?? '' };
+	}
+	// info 退出码 1 且无输出是 merge-base「无共同祖先」的固定语义，其余失败透传原始响应
+	if (read.resp.exitCode === 1 && !read.resp.stdout && !read.resp.stderr) {
+		return { ok: false, code: 'no-merge-base' };
+	}
+	return read.resp;
+};
+
 /** 生成中止类 action（merge/rebase/cherry-pick/revert） */
 function abortHandler(command: string): GitExtendedActionHandler {
 	return async (ctx, args) => {
@@ -315,6 +333,7 @@ export const gitOpsNetworkHandlers: Record<string, GitExtendedActionHandler> = {
 	'git:pullFrom': pullFrom,
 	'git:merge': merge,
 	'git:rebase': rebase,
+	'git:mergeBaseRef': mergeBaseRef,
 	'git:mergeAbort': abortHandler('merge'),
 	'git:rebaseAbort': abortHandler('rebase'),
 	'git:cherryPickAbort': abortHandler('cherry-pick'),

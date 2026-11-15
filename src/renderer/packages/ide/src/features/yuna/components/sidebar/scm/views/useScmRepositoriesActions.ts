@@ -7,6 +7,7 @@ import { useI18n } from '../../../../i18n';
 import { useScmRepositoriesData } from '../repositories/useScmRepositoriesData';
 import type { ScmRepositoriesActions } from '../repositories/types';
 import type { ScmRefCompareTarget } from './ScmRefCompareModal';
+import { useScmStashView } from '../hooks/useScmStashView';
 import type {
 	GitActionResult,
 	ScmBranchFromTarget,
@@ -23,6 +24,8 @@ interface ScmRepositoriesActionsExtended extends ScmRepositoriesActions, ScmRemo
 	onMergeBranch(rootKey: string, ref: string): void;
 	/** 当前分支变基到指定引用 */
 	onRebaseBranch(rootKey: string, ref: string): void;
+	/** 查看储藏差异内容 */
+	onStashView(rootKey: string, index: number, message: string): void;
 }
 
 /** Repositories 分节动作 hook */
@@ -45,6 +48,13 @@ export function useScmRepositoriesActions({
 	const [renameTarget, setRenameTarget] = useState<ScmRenameBranchTarget | null>(null);
 	// 新建标签仓库根
 	const [tagRootKey, setTagRootKey] = useState<string | null>(null);
+	// 储藏查看仓库根（多根仓库共用单实例 hook，按需切换目标根）
+	const [stashViewRootKey, setStashViewRootKey] = useState('');
+	// 储藏查看根句柄（懒初始化见 handleStashView）
+	const stashViewRoot = useMemo(
+		() => ({ rootKey: stashViewRootKey, setRootKey: setStashViewRootKey }),
+		[stashViewRootKey],
+	);
 	const { byRoot, loadingByRoot, errorByRoot, refresh } = useScmRepositoriesData(shell, repoInputs);
 
 	// 展开或 Git 状态刷新后重拉工件
@@ -87,6 +97,19 @@ export function useScmRepositoriesActions({
 	const confirms = useScmRepoConfirms({ runAction });
 	// 远端分支动作（跟踪检出 + 删除远端确认）
 	const remote = useScmRemoteRefActions({ byRoot, runAction });
+	// 储藏内容查看（按根透传，多根共用一套弹窗状态）
+	const stashView = useScmStashView({ shell, rootKey: stashViewRoot.rootKey, t });
+
+	/** 按根打开储藏查看（rootKey 变化时先作废未完成请求） */
+	const handleStashView = useCallback(
+		(rootKey: string, index: number, message: string) => {
+			if (rootKey !== stashViewRoot.rootKey) {
+				stashViewRoot.setRootKey(rootKey);
+			}
+			stashView.openStash({ index, message });
+		},
+		[stashViewRoot, stashView],
+	);
 
 	/** 检出引用：标签/远端分支分离 HEAD，其余走本地分支切换 */
 	const handleCheckout = useCallback(
@@ -137,6 +160,7 @@ export function useScmRepositoriesActions({
 			onStashApply: (rootKey, index) => void runAction(rootKey, 'git:stashApply', [{ index }, rootKey]),
 			onStashPop: (rootKey, index) => void runAction(rootKey, 'git:stashPop', [index, rootKey]),
 			onStashDrop: confirms.requestStashDrop,
+			onStashView: handleStashView,
 			onOpenWorktree: handleOpenWorktree,
 			onDeleteWorktree: confirms.requestDeleteWorktree,
 			onCompare: (rootKey, ref) => setCompareTarget({ base: ref, target: 'HEAD', rootKey }),
@@ -151,6 +175,7 @@ export function useScmRepositoriesActions({
 			confirms.requestDeleteTag,
 			runAction,
 			confirms.requestStashDrop,
+			handleStashView,
 			handleOpenWorktree,
 			confirms.requestDeleteWorktree,
 		],
@@ -233,6 +258,10 @@ export function useScmRepositoriesActions({
 		errorByRoot,
 		actions,
 		busy,
+		// info 储藏查看目标（null = 弹窗关闭）
+		stashViewTarget: stashView.target,
+		stashViewModal: stashView.modal,
+		closeStashView: stashView.closeStash,
 		// info 远端删除确认优先于其他工件确认
 		confirmBusy: remote.remoteConfirmBusy || confirms.confirmBusy,
 		confirm: remote.remoteConfirm ?? confirms.confirm,

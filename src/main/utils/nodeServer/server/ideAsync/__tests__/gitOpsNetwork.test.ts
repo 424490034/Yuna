@@ -376,6 +376,47 @@ describe('合并/变基与中止', () => {
 	});
 });
 
+describe('git:mergeBaseRef', () => {
+	beforeEach(() => {
+		runGitMock.mockReset();
+	});
+
+	it('返回两个 ref 的合并基哈希（首行 trim）', async () => {
+		runGitMock.mockResolvedValueOnce(mkRun({ stdout: 'abc1234def\n' }));
+
+		const resp = await handler('git:mergeBaseRef')(ctx, [{ a: 'feat', b: '@{u}' }, 'main']);
+
+		expect(resp).toEqual({ ok: true, sha: 'abc1234def' });
+		expect(recordedArgvs()).toEqual([['merge-base', 'feat', '@{u}']]);
+		expect(recordedOptions(0).network).not.toBe(true);
+	});
+
+	it('非法 ref 在执行 git 前被拒绝', async () => {
+		await expect(handler('git:mergeBaseRef')(ctx, [{ a: '-x', b: 'main' }])).rejects.toThrow();
+		await expect(handler('git:mergeBaseRef')(ctx, [{ a: 'main', b: 'a..b' }])).rejects.toThrow();
+		expect(runGitMock).not.toHaveBeenCalled();
+	});
+
+	it('无共同祖先时返回 no-merge-base 结构化错误码', async () => {
+		runGitMock.mockResolvedValueOnce(mkRun({ ok: false, exitCode: 1, stdout: '', stderr: '' }));
+
+		const resp = await handler('git:mergeBaseRef')(ctx, [{ a: 'a', b: 'b' }]);
+
+		expect(resp).toMatchObject({ ok: false, code: 'no-merge-base' });
+	});
+
+	it('其他 git 失败（如无上游）透传原始失败响应', async () => {
+		runGitMock.mockResolvedValueOnce(
+			mkRun({ ok: false, exitCode: 128, stdout: '', stderr: 'fatal: no upstream' }),
+		);
+
+		const resp = await handler('git:mergeBaseRef')(ctx, [{ a: 'a', b: '@{u}' }]);
+
+		expect(resp).toMatchObject({ ok: false });
+		expect(resp.code).toBeUndefined();
+	});
+});
+
 describe('入参安全与 rootKey 传播', () => {
 	beforeEach(() => {
 		runGitMock.mockReset();

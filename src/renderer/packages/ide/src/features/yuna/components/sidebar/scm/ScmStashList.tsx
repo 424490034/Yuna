@@ -1,5 +1,5 @@
 /**
- * SCM 储藏列表：仓库组内展开的 stash 条目与弹出/删除操作。
+ * SCM 储藏列表：仓库组内展开的 stash 条目与查看/弹出/删除操作。
  */
 
 import { useI18n } from '../../../i18n';
@@ -16,6 +16,10 @@ export interface ScmStashItem {
 export interface ScmStashListProps {
 	/** 条目集合 */
 	items: readonly ScmStashItem[];
+	/** 查看进行中的储藏序号（行级 loading） */
+	viewingIndex?: number | null;
+	/** 查看储藏内容 */
+	onView?(index: number, message: string): void;
 	/** 弹出储藏 */
 	onPop(index: number): void;
 	/** 删除储藏（危险操作由上层确认） */
@@ -23,7 +27,7 @@ export interface ScmStashListProps {
 }
 
 /** 储藏列表 */
-export function ScmStashList({ items, onPop, onDrop }: ScmStashListProps) {
+export function ScmStashList({ items, viewingIndex, onView, onPop, onDrop }: ScmStashListProps) {
 	const { t } = useI18n();
 	return (
 		<div className="ref-scm-branch-list">
@@ -35,6 +39,17 @@ export function ScmStashList({ items, onPop, onDrop }: ScmStashListProps) {
 						<span className="ref-scm-stash-msg" title={item.message}>
 							{item.message}
 						</span>
+						{onView ? (
+							<button
+								type="button"
+								className="ref-scm-inline-btn"
+								title={t('scm.stashView')}
+								disabled={viewingIndex != null && viewingIndex !== item.index}
+								onClick={() => onView(item.index, item.message)}
+							>
+								{viewingIndex === item.index ? <span className="ref-scmv-spin" /> : '⌕'}
+							</button>
+						) : null}
 						<button type="button" className="ref-scm-inline-btn" title={t('scm.stashPop')} onClick={() => onPop(item.index)}>
 							↧
 						</button>

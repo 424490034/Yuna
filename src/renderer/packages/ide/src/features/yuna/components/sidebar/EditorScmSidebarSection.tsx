@@ -12,6 +12,7 @@ import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
 import { ScmGraphSection } from './scm/views/ScmGraphSection';
 import { ScmRepositoriesSection } from './scm/views/ScmRepositoriesSection';
+import { ScmTimelineSection } from './scm/timeline/ScmTimelineSection';
 import { ScmProgressBar } from './ScmProgressBar';
 import { GitOutputPanel } from './GitOutputPanel';
 import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
@@ -125,6 +126,12 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	// 可见仓库数为 1 且未强制显示仓库头时隐藏仓库头行
 	const hideRepoHeader =
 		!scmViewPrefs.alwaysShowRepositories && visibleReferenceFolders.length + (mainRepoHidden ? 0 : 1) === 1;
+	// 文件历史分节目标（null = 分节关闭；打开时 SCM 面板内展开 Timeline 分节）
+	const [timelineTarget, setTimelineTarget] = useState<{ rootKey: string; rel: string } | null>(null);
+	/** 打开文件历史：登记目标文件（同 rel 重开时滚动复位由分节 key 重建实现） */
+	const handleOpenFileHistory = useCallback((rel: string, rootKey: string) => {
+		setTimelineTarget({ rootKey, rel });
+	}, []);
 
 	// info Git 视图可见时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
 	// info 保活挂载下 active false→true（切回视图）重跑，补齐隐藏期间其它视图内的仓库变化
@@ -225,12 +232,13 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					viewMode={scmViewPrefs.viewMode}
 					sortKey={scmViewPrefs.sortKey}
 					onOpenMultiDiff={(rels, rootKey) => onOpenScmMultiDiff(rels, rootKey)}
+					onOpenFileHistory={handleOpenFileHistory}
 					revealRel={scmViewPrefs.autoReveal && activeRootKey === ref.rootKey ? activeRel : undefined}
 					sync={referenceSyncStatus[ref.rootKey]}
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, activeRel, activeRootKey, hideRepoHeader, revealScmFileInExplorer, revealScmFileInOs]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceSyncStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey, scmViewPrefs.autoReveal, onOpenScmMultiDiff, onOpenScmFileHead, handleOpenFileHistory, activeRel, activeRootKey, hideRepoHeader, revealScmFileInExplorer, revealScmFileInOs]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -688,10 +696,11 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								onOpenFileHead={onOpenScmFileHead}
 								viewMode={scmViewPrefs.viewMode}
 								sortKey={scmViewPrefs.sortKey}
-								onOpenMultiDiff={(rels) => onOpenScmMultiDiff(rels, 'main')}
-								revealRel={scmViewPrefs.autoReveal && activeRootKey === 'main' ? activeRel : undefined}
-								sync={gitSync}
-							/>
+							onOpenMultiDiff={(rels) => onOpenScmMultiDiff(rels, 'main')}
+							onOpenFileHistory={handleOpenFileHistory}
+							revealRel={scmViewPrefs.autoReveal && activeRootKey === 'main' ? activeRel : undefined}
+							sync={gitSync}
+						/>
 						)
 					) : null}
 					{/* 参考项目组 × N（与主项目组同级，仓库行各自独立折叠；隐藏的仓库不渲染） */}
@@ -719,6 +728,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						onOpenCommitDiff={
 							onOpenScmCommitDiff ? (hash, rootKey) => onOpenScmCommitDiff(hash, rootKey) : undefined
 						}
+					/>
+					{/* info 文件历史 Timeline 分节：行右键「查看文件历史」时展开（关闭后整节不渲染） */}
+					<ScmTimelineSection
+						shell={shell}
+						target={timelineTarget}
+						onOpenCommitDiff={
+							onOpenScmCommitDiff ? (hash, rootKey) => onOpenScmCommitDiff(hash, rootKey) : undefined
+						}
+						onActionError={onGitActionError}
 					/>
 					<ScmRepositoriesSection
 						shell={shell}

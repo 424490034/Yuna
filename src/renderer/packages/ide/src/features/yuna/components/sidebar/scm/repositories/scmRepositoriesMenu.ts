@@ -19,6 +19,8 @@ type ScmRefOpsActions = ScmRepositoriesActions & {
 	onMergeBranch?(rootKey: string, ref: string): void;
 	/** 当前分支变基到指定引用 */
 	onRebaseBranch?(rootKey: string, ref: string): void;
+	/** 查看储藏差异内容 */
+	onStashView?(rootKey: string, index: number, message: string): void;
 };
 
 /** 菜单构建上下文 */
@@ -187,7 +189,17 @@ function buildTagMenu(context: ScmArtifactMenuContext, ref: string): ScmMenuItem
 function buildStashMenu(context: ScmArtifactMenuContext): ScmMenuItem[] {
 	const { t, rootKey, item, actions } = context;
 	const index = readStashIndex(item);
-	return [
+	// info 查看入口仅在动作接线后渲染，避免出现空操作菜单项
+	const stashView = (actions as ScmRefOpsActions).onStashView;
+	const items: ScmMenuItem[] = [];
+	if (stashView) {
+		items.push({
+			key: 'stashView',
+			label: t('scm.stashView'),
+			onClick: () => stashView(rootKey, index, item.message ?? item.label),
+		});
+	}
+	items.push(
 		{ key: 'apply', label: t('scm.stashApply'), onClick: () => actions.onStashApply(rootKey, index) },
 		{ key: 'pop', label: t('scm.stashPop'), onClick: () => actions.onStashPop(rootKey, index) },
 		{
@@ -197,7 +209,8 @@ function buildStashMenu(context: ScmArtifactMenuContext): ScmMenuItem[] {
 			separatorBefore: true,
 			onClick: () => actions.onStashDrop(rootKey, index),
 		},
-	];
+	);
+	return items;
 }
 
 /** 构建工作树分组菜单项 */

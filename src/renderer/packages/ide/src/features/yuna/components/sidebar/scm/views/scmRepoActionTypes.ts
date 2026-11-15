@@ -11,6 +11,8 @@ import type {
 } from '../repositories/types';
 import type { GraphShell } from '../graph/types';
 import type { ScmRefCompareTarget } from './ScmRefCompareModal';
+import type { ScmStashViewTarget } from '../hooks/useScmStashView';
+import type { ScmDiffTextModalProps } from '../compare/ScmDiffTextModal';
 
 /** git 操作响应（宽松形状，仅取错误字段） */
 export type GitActionResult = { ok?: boolean; error?: string; detail?: string };
@@ -81,6 +83,12 @@ export interface ScmRepositoriesActionsState {
 	renameTarget: ScmRenameBranchTarget | null;
 	/** 引用比较目标 */
 	compareTarget: ScmRefCompareTarget | null;
+	/** 储藏查看目标（null = 弹窗关闭） */
+	stashViewTarget: ScmStashViewTarget | null;
+	/** 储藏查看弹窗属性 */
+	stashViewModal: ScmDiffTextModalProps;
+	/** 关闭储藏查看 */
+	closeStashView(): void;
 	/** 取消新建分支 */
 	cancelBranch(): void;
 	/** 取消新建标签 */

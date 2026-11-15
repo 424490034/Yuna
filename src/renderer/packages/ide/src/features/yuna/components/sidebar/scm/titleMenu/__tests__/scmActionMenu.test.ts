@@ -25,7 +25,9 @@ function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActi
 		onRebase: jest.fn(),
 		onCheckout: jest.fn(),
 		onCheckoutBranch: jest.fn(),
+		onCheckoutDetached: jest.fn(),
 		onCreateBranch: jest.fn(),
+		onCreateBranchFrom: jest.fn(),
 		onRenameBranch: jest.fn(),
 		onDeleteBranch: jest.fn(),
 		onDeleteRemoteBranch: jest.fn(),
@@ -42,16 +44,21 @@ function createHandlers(overrides: Partial<ScmActionMenuHandlers> = {}): ScmActi
 		onViewStashes: jest.fn(),
 		onApplyLatestStash: jest.fn(),
 		onPopLatestStash: jest.fn(),
+		onClearAllStashes: jest.fn(),
 		onCreateWorktree: jest.fn(),
 		onOpenWorktree: jest.fn(),
 		onDeleteWorktree: jest.fn(),
+		onCloseRepository: jest.fn(),
+		onCloseOtherRepositories: jest.fn(),
 		onShowGitOutput: jest.fn(),
 		...overrides,
 	};
 }
 
 /** 构造菜单入参 */
-function createInput(overrides: { handlers?: ScmActionMenuHandlers; showWorktrees?: boolean } = {}) {
+function createInput(
+	overrides: { handlers?: ScmActionMenuHandlers; showWorktrees?: boolean; referenceRootCount?: number } = {},
+) {
 	return {
 		t,
 		viewMenuItems: [{ key: 'viewTree', label: 'tree' }] as ScmMenuItem[],
@@ -60,6 +67,7 @@ function createInput(overrides: { handlers?: ScmActionMenuHandlers; showWorktree
 		onChangesCommand: jest.fn(),
 		handlers: overrides.handlers ?? createHandlers(),
 		showWorktrees: overrides.showWorktrees,
+		referenceRootCount: overrides.referenceRootCount,
 	};
 }
 
@@ -111,22 +119,38 @@ describe('SCM 标题动作菜单', () => {
 			'stashGroup',
 			'tagsGroup',
 			'worktreesGroup',
+			'repositoriesGroup',
 			'showGitOutput',
 		]);
 	});
 
-	it('分支子菜单按合并、变基、检出、创建、重命名、删除、删除远程、发布排序', () => {
+	it('分支子菜单按合并、变基、检出、分离检出、创建、从起点创建、重命名、删除、删除远程、发布排序', () => {
 		const items = buildScmActionMenuItems(createInput());
 		expect(keys(childrenOf(items, 'branchGroup'))).toEqual([
 			'merge',
 			'rebase',
 			'checkout',
+			'checkoutDetached',
 			'create',
+			'createFrom',
 			'rename',
 			'delete',
 			'deleteRemote',
 			'publish',
 		]);
+	});
+
+	it('分支子菜单分离检出与从起点创建回调触发', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		const branchItems = childrenOf(items, 'branchGroup');
+		branchItems.find((item) => item.key === 'checkoutDetached')?.onClick?.();
+		branchItems.find((item) => item.key === 'createFrom')?.onClick?.();
+		expect(handlers.onCheckoutDetached).toHaveBeenCalledTimes(1);
+		expect(handlers.onCreateBranchFrom).toHaveBeenCalledTimes(1);
+		// 文案走新增 i18n 键
+		expect(branchItems.find((item) => item.key === 'checkoutDetached')?.label).toBe('检出（分离 HEAD）…');
+		expect(branchItems.find((item) => item.key === 'createFrom')?.label).toBe('从…创建分支…');
 	});
 
 	it('远程、标签、储藏与工作树子菜单项完整', () => {
@@ -140,6 +164,7 @@ describe('SCM 标题动作菜单', () => {
 			'viewStashes',
 			'applyLatest',
 			'popLatest',
+			'clearAll',
 		]);
 		expect(keys(childrenOf(items, 'worktreesGroup'))).toEqual(['createWorktree', 'openWorktree', 'deleteWorktree']);
 	});
@@ -154,6 +179,16 @@ describe('SCM 标题动作菜单', () => {
 		expect(handlers.onStashChanges).toHaveBeenCalledTimes(1);
 		expect(handlers.onStashIncludeUntracked).toHaveBeenCalledTimes(1);
 		expect(handlers.onStashStaged).toHaveBeenCalledTimes(1);
+	});
+
+	it('清空所有储藏项 danger 标记且回调触发', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers }));
+		const clearItem = childrenOf(items, 'stashGroup').find((item) => item.key === 'clearAll');
+		expect(clearItem?.danger).toBe(true);
+		expect(clearItem?.label).toBe('清空所有储藏…');
+		clearItem?.onClick?.();
+		expect(handlers.onClearAllStashes).toHaveBeenCalledTimes(1);
 	});
 
 	it('拉取推送子菜单按同步、同步变基、从远端拉取、拉取、拉取变基、推送、推送到远端、强制推送、抓取排序', () => {
@@ -206,5 +241,36 @@ describe('SCM 标题动作菜单', () => {
 		const items = buildScmActionMenuItems(createInput({ showWorktrees: false }));
 		expect(keys(items)).not.toContain('worktreesGroup');
 		expect(keys(items)).toContain('showGitOutput');
+	});
+
+	it('存储库分组位于工作树分组之后且含关闭存储库两项', () => {
+		const handlers = createHandlers();
+		const items = buildScmActionMenuItems(createInput({ handlers, referenceRootCount: 3 }));
+		const groupKeys = keys(items);
+		expect(groupKeys.indexOf('repositoriesGroup')).toBeGreaterThan(groupKeys.indexOf('worktreesGroup'));
+		expect(groupKeys.indexOf('repositoriesGroup')).toBeLessThan(groupKeys.indexOf('showGitOutput'));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(keys(repoItems)).toEqual(['closeRepository', 'closeOtherRepositories']);
+		expect(repoItems.every((item) => !item.disabled)).toBe(true);
+		// 文案走既有 i18n 键
+		expect(repoItems[0]?.label).toBe('关闭存储库');
+		expect(repoItems[1]?.label).toBe('关闭其他存储库');
+		// 回调绑定
+		repoItems[0]?.onClick?.();
+		repoItems[1]?.onClick?.();
+		expect(handlers.onCloseRepository).toHaveBeenCalledTimes(1);
+		expect(handlers.onCloseOtherRepositories).toHaveBeenCalledTimes(1);
+	});
+
+	it('无参考根时关闭存储库两项禁用', () => {
+		const items = buildScmActionMenuItems(createInput({ referenceRootCount: 0 }));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(repoItems.map((item) => item.disabled)).toEqual([true, true]);
+	});
+
+	it('仅一个参考根时仅关闭其他存储库禁用', () => {
+		const items = buildScmActionMenuItems(createInput({ referenceRootCount: 1 }));
+		const repoItems = childrenOf(items, 'repositoriesGroup');
+		expect(repoItems.map((item) => item.disabled)).toEqual([false, true]);
 	});
 });

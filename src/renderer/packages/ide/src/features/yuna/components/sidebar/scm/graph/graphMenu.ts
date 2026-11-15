@@ -37,6 +37,8 @@ export interface GraphMenuContext {
 	onCopy(text: string): void;
 	/** 比较引用 */
 	onCompare(base: string, target: string): void;
+	/** 与合并基比较（缺省回退父提交比较语义） */
+	onCompareMergeBase?(hash: string): void;
 }
 
 /** 构造提交上下文菜单项 */
@@ -73,7 +75,10 @@ export function buildGraphMenuItems(context: GraphMenuContext): ScmMenuItem[] {
 		{
 			key: 'compareMergeBase',
 			label: t('scm.graph.compareMergeBase'),
-			onClick: () => context.onCompare(commit.hash, `${commit.hash}^`),
+			onClick: () =>
+				context.onCompareMergeBase
+					? context.onCompareMergeBase(commit.hash)
+					: context.onCompare(commit.hash, `${commit.hash}^`),
 		},
 		{
 			key: 'compareRef',

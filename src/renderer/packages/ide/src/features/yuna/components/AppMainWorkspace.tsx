@@ -5266,6 +5266,28 @@ function AppMainWorkspaceInner() {
     refreshReferenceStatus,
   } = useExplorerReferenceWiring({ shell, t, showTransientToast });
 
+  /** 订阅 SCM 关闭存储库广播：逐个关闭参考根（无效/已关闭的根由 removeReferenceFolder 静默返回失败并跳过） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ rootKeys?: unknown }>).detail;
+      const rootKeys = Array.isArray(detail?.rootKeys)
+        ? detail.rootKeys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+        : [];
+      if (rootKeys.length === 0) {
+        return;
+      }
+      void (async () => {
+        for (const rootKey of rootKeys) {
+          await onRemoveReferenceFolder(rootKey);
+        }
+      })();
+    };
+    window.addEventListener('yuna:scm-close-repository', handler);
+    return () => {
+      window.removeEventListener('yuna:scm-close-repository', handler);
+    };
+  }, [onRemoveReferenceFolder]);
+
   // ---- 跨位置跳转导航历史（Alt+←/→ 数据源；跳转前入栈 + 消费回退/前进） ----
   /** 导航栈（权威值 ref，渲染无需响应） */
   const navStackRef = useRef<NavHistoryEntry[]>([]);

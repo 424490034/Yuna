@@ -43,7 +43,7 @@ function defaultCommits(): GraphCommit[] {
 }
 
 /** 构造 shell 桩 */
-function makeShell(commits: GraphCommit[] = defaultCommits()) {
+function makeShell(commits: GraphCommit[] = defaultCommits(), mergeBaseResp?: unknown) {
 	const invoke = jest.fn(async (channel: string) => {
 		if (channel === 'git:logGraph') {
 			return { ok: true, commits };
@@ -53,6 +53,9 @@ function makeShell(commits: GraphCommit[] = defaultCommits()) {
 		}
 		if (channel === 'git:showCommit') {
 			return { ok: true, files: [{ status: 'M', rel: 'src/a.ts' }] };
+		}
+		if (channel === 'git:mergeBaseRef') {
+			return mergeBaseResp ?? { ok: false, code: 'no-merge-base' };
 		}
 		return {};
 	});
@@ -193,9 +196,33 @@ describe('ScmGraphView 提交上下文菜单', () => {
 		fireEvent.contextMenu(row);
 		fireEvent.click(screen.getByRole('menuitem', { name: '与远端比较' }));
 		expect(props.onCompare).toHaveBeenCalledWith('hash-1', '@{u}');
+	});
+
+	it('与合并基点比较：解析合并基成功后以 sha 打开比较', async () => {
+		const { shell } = makeShell(defaultCommits(), { ok: true, sha: 'mbase123' });
+		const { container, props } = await renderView(shell);
+		const row = container.querySelector('.ref-scm-gv-row') as HTMLElement;
 
 		fireEvent.contextMenu(row);
 		fireEvent.click(screen.getByRole('menuitem', { name: '与合并基点比较' }));
-		expect(props.onCompare).toHaveBeenCalledWith('hash-1', 'hash-1^');
+
+		await waitFor(() => {
+			expect(shell.invoke).toHaveBeenCalledWith('git:mergeBaseRef', { a: 'hash-1', b: '@{u}' }, 'main');
+			expect(props.onCompare).toHaveBeenCalledWith('hash-1', 'mbase123');
+		});
+	});
+
+	it('与合并基点比较：无合并基时提示失败且不打开比较', async () => {
+		const { shell } = makeShell(defaultCommits(), { ok: false, code: 'no-merge-base' });
+		const { container, props } = await renderView(shell);
+		const row = container.querySelector('.ref-scm-gv-row') as HTMLElement;
+
+		fireEvent.contextMenu(row);
+		fireEvent.click(screen.getByRole('menuitem', { name: '与合并基点比较' }));
+
+		await waitFor(() => {
+			expect(props.onError).toHaveBeenCalledWith('无法计算合并基点（可能没有上游分支）');
+			expect(props.onCompare).not.toHaveBeenCalled();
+		});
 	});
 });

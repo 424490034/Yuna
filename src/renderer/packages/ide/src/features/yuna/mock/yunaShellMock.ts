@@ -562,6 +562,7 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:pullFrom',
   'git:merge',
   'git:rebase',
+  'git:mergeBaseRef',
   'git:mergeAbort',
   'git:rebaseAbort',
   'git:cherryPickAbort',
@@ -577,6 +578,8 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:stashDropAll',
   'git:stashShow',
   'git:discardUntracked',
+  // info 未跟踪文件加入 .gitignore（SCM 行右键写通道）
+  'git:addToGitignore',
   // info 工作树、子模块、文件历史与 reflog
   'git:worktreeList',
   'git:worktreeAdd',
@@ -2524,6 +2527,12 @@ const invokeHandler = async (
       return { ok: false, error: 'mock 环境不支持切换分支' };
     case channel === 'git:createBranch':
       return { ok: false, error: 'mock 环境不支持新建分支' };
+    case channel === 'git:addToGitignore': {
+      // info 浏览器 mock：内存拼接演示写入语义（平台环境已在上方走真实 git RPC）
+      const payload = (args[0] ?? {}) as { rels?: unknown };
+      const rels = Array.isArray(payload.rels) ? payload.rels.map(String) : [];
+      return { ok: true, appended: rels.length };
+    }
 
     // info 终端扩展：平台后端真实实现，浏览器模式维持 mock 行为
     case channel === 'term:portCheck': {
