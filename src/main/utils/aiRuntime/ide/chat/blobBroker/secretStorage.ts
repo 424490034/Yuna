@@ -1,9 +1,9 @@
 /**
  * blobBroker/secretStorage — 自托管上传器令牌的加密落盘与读取。
  *
- * 复用 Electron safeStorage：可用时以 `safe:` 前缀存密文，
- * 不可用时降级为 `plain:` 前缀（base64 标注）并告警；
- * 旧版明文令牌原样兼容，读取时解密，迁移时自动加密。
+ * 复用 Electron safeStorage：可用时以 `safe:` 前缀存密文；
+ * 不可用时明确失败（不落明文/明码标注），由设置写入方提示用户；
+ * 旧版 `plain:` 标注与明文令牌仍可读取，safeStorage 恢复后迁移为密文。
  */
 
 import { safeStorage } from 'electron';
@@ -12,15 +12,20 @@ import { aiLogger } from '../../../../logger';
 /** safeStorage 密文前缀 */
 export const SAFE_SECRET_PREFIX = 'safe:';
 
-/** 降级明文前缀（base64 标注） */
+/** 旧版降级明文前缀（base64 标注；仅用于读取兼容，不再写入） */
 export const PLAIN_SECRET_PREFIX = 'plain:';
+
+/** 令牌加密失败原因 */
+export type BlobBrokerSecretError = 'safe-storage-unavailable' | 'encrypt-failed';
 
 /** 编码结果 */
 export interface EncodedBlobBrokerSecret {
-	/** 可直接落盘的编码值 */
+	/** 可直接落盘的编码值（失败时为空串） */
 	value: string;
 	/** 是否使用 safeStorage 加密 */
 	encrypted: boolean;
+	/** 加密失败原因（失败时禁止落盘） */
+	error?: BlobBrokerSecretError;
 }
 
 /** 设置迁移结果 */
@@ -29,6 +34,8 @@ export interface BlobBrokerTokenMigrationResult {
 	settings: Record<string, unknown>;
 	/** 是否发生迁移 */
 	changed: boolean;
+	/** 迁移失败原因（原值保持不变） */
+	error?: BlobBrokerSecretError;
 }
 
 /** 判断普通对象 */
@@ -37,7 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** safeStorage 是否可用（app ready 后且系统支持） */
-function isSafeStorageAvailable(): boolean {
+export function isBlobBrokerSecretStorageAvailable(): boolean {
 	try {
 		return (
 			typeof safeStorage !== 'undefined' && safeStorage.isEncryptionAvailable()
@@ -48,34 +55,27 @@ function isSafeStorageAvailable(): boolean {
 }
 
 /**
- * 加密令牌：safeStorage 可用时加密，否则降级为带 `plain:` 标注的 base64。
+ * 加密令牌：safeStorage 可用时加密；不可用或加密失败时返回失败原因，禁止静默落明文。
  * @param raw 明文令牌
- * @returns 编码结果
+ * @returns 编码结果（失败时 value 为空串）
  */
 export function encodeBlobBrokerSecret(raw: string): EncodedBlobBrokerSecret {
 	if (!raw) {
 		return { value: '', encrypted: false };
 	}
-	if (isSafeStorageAvailable()) {
-		try {
-			return {
-				value: `${SAFE_SECRET_PREFIX}${safeStorage.encryptString(raw).toString('base64')}`,
-				encrypted: true,
-			};
-		} catch {
-			aiLogger.warn(
-				'[blob-broker] safeStorage 加密失败，自托管令牌降级为明文标记存储',
-			);
-		}
-	} else {
-		aiLogger.warn(
-			'[blob-broker] safeStorage 不可用，自托管令牌降级为明文标记存储',
-		);
+	if (!isBlobBrokerSecretStorageAvailable()) {
+		aiLogger.warn('[blob-broker] safeStorage 不可用，拒绝以明文落盘自托管令牌');
+		return { value: '', encrypted: false, error: 'safe-storage-unavailable' };
 	}
-	return {
-		value: `${PLAIN_SECRET_PREFIX}${Buffer.from(raw, 'utf8').toString('base64')}`,
-		encrypted: false,
-	};
+	try {
+		return {
+			value: `${SAFE_SECRET_PREFIX}${safeStorage.encryptString(raw).toString('base64')}`,
+			encrypted: true,
+		};
+	} catch {
+		aiLogger.warn('[blob-broker] safeStorage 加密失败，拒绝以明文落盘自托管令牌');
+		return { value: '', encrypted: false, error: 'encrypt-failed' };
+	}
 }
 
 /**
@@ -88,7 +88,7 @@ export function decodeBlobBrokerSecret(value: string): string {
 		return '';
 	}
 	if (value.startsWith(SAFE_SECRET_PREFIX)) {
-		if (!isSafeStorageAvailable()) {
+		if (!isBlobBrokerSecretStorageAvailable()) {
 			return '';
 		}
 		try {
@@ -143,20 +143,25 @@ export function encryptBlobBrokerSelfHostedTokenInSettings(
 		return { settings, changed: false };
 	}
 	if (token.startsWith(PLAIN_SECRET_PREFIX)) {
-		// info 降级明文：safeStorage 恢复可用时升级为密文
-		if (!isSafeStorageAvailable()) {
-			return { settings, changed: false };
-		}
+		// info 旧版降级明文：safeStorage 恢复可用时升级为密文，否则明确失败
 		const decoded = decodeBlobBrokerSecret(token);
 		if (!decoded) {
-			return { settings, changed: false };
+			return { settings, changed: false, error: 'encrypt-failed' };
 		}
-		encoded = encodeBlobBrokerSecret(decoded).value;
+		const result = encodeBlobBrokerSecret(decoded);
+		if (result.error || !result.value) {
+			return { settings, changed: false, error: result.error ?? 'encrypt-failed' };
+		}
+		encoded = result.value;
 		if (encoded === token) {
 			return { settings, changed: false };
 		}
 	} else {
-		encoded = encodeBlobBrokerSecret(token).value;
+		const result = encodeBlobBrokerSecret(token);
+		if (result.error || !result.value) {
+			return { settings, changed: false, error: result.error ?? 'encrypt-failed' };
+		}
+		encoded = result.value;
 	}
 
 	return {

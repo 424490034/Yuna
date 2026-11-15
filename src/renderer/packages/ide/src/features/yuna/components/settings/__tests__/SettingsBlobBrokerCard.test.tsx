@@ -66,6 +66,24 @@ describe('SettingsBlobBrokerCard', () => {
 		);
 	});
 
+	it('已保存自托管令牌只显示占位，不回显明文/密文', () => {
+		renderCard({
+			...defaultAgentCustomization(),
+			blobBroker: {
+				enabled: true,
+				selfHosted: {
+					endpoint: 'https://upload.example',
+					token: 'safe:stored-ciphertext',
+					fieldName: 'file',
+				},
+			},
+		});
+		const tokenInput = screen.getByLabelText('自托管令牌');
+		expect(tokenInput).toHaveValue('');
+		expect(tokenInput).toHaveAttribute('placeholder', '已保存（留空保持不变）');
+		expect(screen.getByText('清除已保存令牌')).toBeInTheDocument();
+	});
+
 	it('开启后渲染优先级、provider 文件、自托管、缓存与统计字段', async () => {
 		renderCard({
 			...defaultAgentCustomization(),

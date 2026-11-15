@@ -5,6 +5,10 @@ import type {
 	AgentAccountPoolDefinitionSettings,
 	AgentAccountPoolsSettings,
 } from '../../types/agentSettingsTypes';
+import {
+	findAccountPoolMapping,
+	normalizeAccountPoolAgentName,
+} from '../../../../../../../../shared/ide/accountPoolName';
 
 /** 账户池编辑行 */
 export interface PoolRow {
@@ -101,23 +105,26 @@ export function buildMappingRows(
 	subagentNames: readonly string[],
 	subagentPools: Record<string, string> | undefined,
 ): MappingRow[] {
-	const names = new Set<string>();
+	// info 名称按归一键去重（保留首次出现的原值展示），映射查找同样走归一键
+	const names = new Map<string, string>();
 	for (const name of subagentNames) {
 		const trimmed = name.trim();
-		if (trimmed) {
-			names.add(trimmed);
+		const key = normalizeAccountPoolAgentName(trimmed);
+		if (trimmed && !names.has(key)) {
+			names.set(key, trimmed);
 		}
 	}
 	for (const name of Object.keys(subagentPools ?? {})) {
 		const trimmed = name.trim();
-		if (trimmed) {
-			names.add(trimmed);
+		const key = normalizeAccountPoolAgentName(trimmed);
+		if (trimmed && !names.has(key)) {
+			names.set(key, trimmed);
 		}
 	}
-	return [...names].map((name) => ({
+	return [...names.values()].map((name) => ({
 		key: newMappingRowKey(),
 		name,
-		poolId: subagentPools?.[name] ?? 'inherit',
+		poolId: findAccountPoolMapping(subagentPools, name) ?? 'inherit',
 	}));
 }
 
@@ -172,15 +179,19 @@ export function buildAccountPoolsSettings(input: {
 		return { ok: false, error: `默认池引用未知账户池: ${defaultPoolId}` };
 	}
 	const subagentPools: Record<string, string> = {};
+	const seenMappingNames = new Set<string>();
 	for (const row of input.mappingRows) {
 		const name = row.name.trim();
 		const poolId = row.poolId.trim();
 		if (!name) {
 			return { ok: false, error: '子代理映射名不能为空' };
 		}
-		if (Object.prototype.hasOwnProperty.call(subagentPools, name)) {
-			return { ok: false, error: `子代理映射重复: ${name}` };
+		// info 写入侧按归一键去重，但保留用户输入原值用于展示
+		const normalizedName = normalizeAccountPoolAgentName(name);
+		if (seenMappingNames.has(normalizedName)) {
+			return { ok: false, error: `子代理映射重复（忽略大小写/空格）: ${name}` };
 		}
+		seenMappingNames.add(normalizedName);
 		if (poolId !== 'inherit' && !pools[poolId]) {
 			return { ok: false, error: `子代理 ${name} 引用未知账户池: ${poolId || '(空)'}` };
 		}

@@ -7,6 +7,8 @@
  */
 
 import { resolveSelfHostedEndpoint } from './endpointPolicy';
+import type { EndpointLookup } from './endpointNetworkPolicy';
+import { guardedFetch } from './guardedFetch';
 import type { BlobBrokerSelfHostedSettings, UrlUploadInput, UrlUploadResult, UrlUploader } from './types';
 import { withTimeoutSignal } from './timeout';
 
@@ -85,6 +87,8 @@ export interface SelfHostedUploaderOptions {
 	fetchImpl?: typeof globalThis.fetch;
 	/** 单次上传超时（毫秒） */
 	timeoutMs?: number;
+	/** DNS 解析器覆盖（测试） */
+	lookupFn?: EndpointLookup;
 }
 
 /** 创建自托管 HTTP 上传器 */
@@ -123,20 +127,28 @@ export function createSelfHostedUploader(
 				new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }),
 				input.filename,
 			);
-			let response: Response;
+			let response: Response | null;
 			try {
 				response = await withTimeoutSignal(
 					timeoutMs,
 					(signal) =>
-						fetchImpl(endpoint, {
-							method: 'POST',
-							...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-							body: form,
-							signal,
+						guardedFetch({
+							url: endpoint,
+							init: {
+								method: 'POST',
+								...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+								body: form,
+								signal,
+							},
+							fetchImpl,
+							...(options?.lookupFn ? { lookupFn: options.lookupFn } : {}),
 						}),
 					input.signal,
 				);
 			} catch {
+				return null;
+			}
+			if (!response) {
 				return null;
 			}
 			if (!response.ok) {

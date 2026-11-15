@@ -42,6 +42,21 @@ let healthPoolSingleton: AuthPool | undefined;
 /** 账户列表缓存 */
 let accountCache: { at: number; accounts: AccountPoolCandidate[] } | undefined;
 
+/** 不可在轮内等待恢复的排队原因（会话上限/无账户需立即回落主池） */
+const NON_RETRYABLE_REASONS = new Set(['per-session', 'no-accounts']);
+
+/** 按厂商过滤候选账户（未指定厂商时保持原候选） */
+function filterCandidatesByVendor(
+  candidates: readonly AccountPoolCandidate[],
+  vendorId: string | undefined,
+): AccountPoolCandidate[] {
+  const targetVendor = vendorId?.trim();
+  if (!targetVendor) {
+    return [...candidates];
+  }
+  return candidates.filter((candidate) => candidate.vendorId === targetVendor);
+}
+
 /** 获取账户池运行时（单例） */
 export function getAccountPoolRuntime(): AccountPoolRuntime {
   if (!runtimeSingleton) {
@@ -97,6 +112,7 @@ async function loadKnownAccounts(force = false): Promise<AccountPoolCandidate[]>
     const candidates = accounts.map((account) => ({
       id: account.id,
       enabled: account.enabled !== false,
+      vendorId: account.vendorId,
     }));
     accountCache = { at: now, accounts: candidates };
     return candidates;
@@ -127,6 +143,9 @@ export interface PreparedSubagentAccountPool {
 /**
  * 准备子代理账户池：读取设置 → 严格校验（未知池/未知账户拒绝）→ 解析生效池。
  * 读取失败与未配置都返回 none（不影响派发），仅显式配置错误返回 invalid。
+ *
+ * 账户池为全局设置（账号/凭据不按工作区分叉），workspace 覆盖层不参与选择；这是有意设计，
+ * 避免同一账户在不同项目下出现不一致的配额/冷却语义。
  */
 export async function prepareSubagentAccountPool(input: {
   subagentName: string;
@@ -230,6 +249,8 @@ export async function leaseSubagentAccountPool(input: {
   taskId: string;
   sessionId?: string;
   prepared: PreparedSubagentAccountPool;
+  /** 子代理实际模型厂商（提供时只选同厂商账户，避免先占配额后告警） */
+  vendorId?: string;
 }): Promise<SubagentAccountPoolLease> {
   const prepared = input.prepared;
   if (prepared.status !== 'ready' || !prepared.resolution?.definition) {
@@ -237,10 +258,22 @@ export async function leaseSubagentAccountPool(input: {
   }
   const runtime = getAccountPoolRuntime();
   const definition = prepared.resolution.definition;
-  const candidates = prepared.candidates ?? [];
+  const allCandidates = prepared.candidates ?? [];
   // info 账户列表不可用：无法做池内选择，直接回落主池（不空等）
-  if (candidates.length === 0) {
+  if (allCandidates.length === 0) {
     return { status: 'fallback-main', poolId: definition.id, reason: '账户列表不可用' };
+  }
+  const candidates = filterCandidatesByVendor(allCandidates, input.vendorId);
+  // info 池内没有当前模型厂商的账户：不占用任何配额，直接回落主池并说明原因
+  if (candidates.length === 0) {
+    aiLogger.warn(
+      `[account-pool] 任务 ${input.taskId} 池 ${definition.id} 无厂商 ${input.vendorId} 的账户，回落主池`,
+    );
+    return {
+      status: 'fallback-main',
+      poolId: definition.id,
+      reason: `池内无厂商 ${input.vendorId ?? ''} 的账户`,
+    };
   }
   const fallback = fallbackOf(prepared.settings, definition.id);
   const deadline = Date.now() + POOL_WAIT_TIMEOUT_MS;
@@ -256,11 +289,16 @@ export async function leaseSubagentAccountPool(input: {
       ...(fallback.definition ? { fallbackDefinition: fallback.definition } : {}),
     });
     if ((selection.status === 'selected' || selection.status === 'fallback') && selection.accountId) {
+      // info 回退到缺省池时必须记录缺省池定义，后续同池切换才不会用错上限
+      const effectiveDefinition =
+        selection.poolId === fallback.id && fallback.definition
+          ? fallback.definition
+          : definition;
       taskLeases.set(input.taskId, {
         poolId: selection.poolId,
         accountId: selection.accountId,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-        definition,
+        definition: effectiveDefinition,
         candidates,
         ...(prepared.settings ? { settings: prepared.settings } : {}),
       });
@@ -274,6 +312,13 @@ export async function leaseSubagentAccountPool(input: {
         accountId: selection.accountId,
         message: selection.message,
       };
+    }
+    // info 会话上限/无账户在轮内不会恢复，立即回落主池（不空等 15s）
+    if (selection.status === 'unavailable' || NON_RETRYABLE_REASONS.has(selection.reason ?? '')) {
+      aiLogger.warn(
+        `[account-pool] 任务 ${input.taskId} 池 ${definition.id} 不可排队（${selection.reason ?? 'unavailable'}），立即回落主池: ${selection.message}`,
+      );
+      return { status: 'fallback-main', poolId: definition.id, reason: selection.message };
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -318,6 +363,8 @@ export function rotateSubagentAccountPoolAccount(input: {
   taskId: string;
   /** 失败账户 id（必须来自池选择结果） */
   failedAccountId: string;
+  /** 当前模型厂商（提供时只在同厂商账户间切换） */
+  vendorId?: string;
 }): SubagentAccountPoolLease | undefined {
   const lease = taskLeases.get(input.taskId);
   if (!lease) {
@@ -334,12 +381,20 @@ export function rotateSubagentAccountPoolAccount(input: {
     aiLogger.debug(`[account-pool] 任务 ${input.taskId} 缺少池定义或候选账户，跳过账户切换`);
     return undefined;
   }
+  const candidates = filterCandidatesByVendor(lease.candidates, input.vendorId);
+  // info 没有同厂商候选时不释放租约、不占用配额，保持原账户等待下一次真实请求
+  if (candidates.length === 0) {
+    aiLogger.warn(
+      `[account-pool] 任务 ${input.taskId} 池内无厂商 ${input.vendorId ?? ''} 的其他账户，保持 ${lease.accountId}`,
+    );
+    return undefined;
+  }
   const runtime = getAccountPoolRuntime();
   const fallback = fallbackOf(lease.settings, lease.poolId);
   const acquireInput = {
     poolId: lease.poolId,
     definition: lease.definition,
-    candidates: lease.candidates,
+    candidates,
     ...(lease.sessionId ? { sessionId: lease.sessionId } : {}),
     healthOf: (accountId: string) => getHealthPool().health(accountId),
     ...(fallback.id ? { fallbackPoolId: fallback.id } : {}),
@@ -356,10 +411,17 @@ export function rotateSubagentAccountPoolAccount(input: {
     acquired.accountId &&
     acquired.accountId !== input.failedAccountId
   ) {
+    // info 回退到缺省池时同步替换池定义，避免后续轮次沿用目标池上限
+    const effectiveDefinition =
+      acquired.poolId === fallback.id && fallback.definition
+        ? fallback.definition
+        : lease.definition;
     taskLeases.set(input.taskId, {
       ...lease,
       poolId: acquired.poolId,
       accountId: acquired.accountId,
+      definition: effectiveDefinition,
+      candidates,
     });
     aiLogger.warn(
       `[account-pool] 任务 ${input.taskId} 鉴权失败后切换账户 ${input.failedAccountId} → ${acquired.accountId}（池 ${acquired.poolId}）`,
@@ -377,10 +439,16 @@ export function rotateSubagentAccountPoolAccount(input: {
     (restored.status === 'selected' || restored.status === 'fallback') &&
     restored.accountId
   ) {
+    const restoredDefinition =
+      restored.poolId === fallback.id && fallback.definition
+        ? fallback.definition
+        : lease.definition;
     taskLeases.set(input.taskId, {
       ...lease,
       poolId: restored.poolId,
       accountId: restored.accountId,
+      definition: restoredDefinition,
+      candidates,
     });
     aiLogger.debug(
       `[account-pool] 任务 ${input.taskId} 无其他可用账户，保持租约 ${restored.accountId}（${acquired.message}）`,
@@ -403,6 +471,8 @@ export function handleSubagentAccountPoolAuthFailure(input: {
   taskId: string;
   /** 分类后的 HTTP 状态码 */
   statusCode?: number;
+  /** 当前模型厂商（提供时只在同厂商账户间切换） */
+  vendorId?: string;
 }): SubagentAccountPoolLease | undefined {
   const lease = taskLeases.get(input.taskId);
   if (!lease) {
@@ -419,6 +489,7 @@ export function handleSubagentAccountPoolAuthFailure(input: {
   return rotateSubagentAccountPoolAccount({
     taskId: input.taskId,
     failedAccountId: lease.accountId,
+    ...(input.vendorId ? { vendorId: input.vendorId } : {}),
   });
 }
 

@@ -14,11 +14,28 @@ jest.mock('../../../../aiRuntime/ide/ecosystem/capabilitySourcesScanCore', () =>
   collectMcpSources: jest.fn(),
   collectRuleSources: jest.fn(),
 }));
+// info 固定 safeStorage 可用性，验证令牌只以密文落盘（不可用时明确拒绝）
+jest.mock('electron', () => ({
+  app: {
+    getPath: jest.fn(() => '/tmp'),
+    getVersion: () => '0.0.0-test',
+    isReady: () => true,
+    on: () => {},
+    whenReady: () => Promise.resolve(),
+  },
+  safeStorage: {
+    isEncryptionAvailable: jest.fn(() => true),
+    encryptString: jest.fn((raw: string) => Buffer.from(`enc:${raw}`, 'utf8')),
+    decryptString: jest.fn((buffer: Buffer) =>
+      buffer.toString('utf8').replace(/^enc:/, ''),
+    ),
+  },
+}));
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
 
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';
@@ -49,6 +66,7 @@ beforeEach(() => {
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   mockBroadcast.mockClear();
   mockSettingsChanged.mockClear();
+  jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(true);
 });
 
 /** 二级合并：ui 子键部分补丁不得互相清场 */
@@ -150,12 +168,31 @@ describe('ideSettingsRpc mergeSettings', () => {
     const storedToken = readToken(stored);
     expect(typeof storedToken).toBe('string');
     expect(storedToken).not.toBe('secret-token');
-    expect(
-      String(storedToken).startsWith('safe:') || String(storedToken).startsWith('plain:'),
-    ).toBe(true);
+    // info safeStorage 可用时必须只落密文，不得降级为明文标注
+    expect(String(storedToken).startsWith('safe:')).toBe(true);
+    expect(String(storedToken).startsWith('plain:')).toBe(false);
     const response = await ideSettingsRpc(makeProps({ action: 'get' }));
     expect(readToken(response.settings)).toBe(storedToken);
     expect(readToken(response.settings)).not.toBe('secret-token');
+  });
+
+  it('safeStorage 不可用时拒绝写入自托管令牌并保持原快照', async () => {
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValueOnce(false);
+    const response = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          agent: {
+            blobBroker: {
+              selfHosted: { endpoint: 'https://upload.example', token: 'plain-token' },
+            },
+          },
+        },
+      }),
+    );
+    expect(response.ok).toBe(false);
+    expect(response.error).toContain('safe-storage-unavailable');
+    expect(settingsStore.get(StoreStorageKey.IdeYunaSettingsStore)).toBeUndefined();
   });
 });
 

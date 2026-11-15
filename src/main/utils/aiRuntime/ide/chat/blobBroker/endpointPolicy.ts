@@ -166,9 +166,15 @@ function embeddedIpv4(bytes: number[]): number[] | null {
 	return null;
 }
 
-/** 校验端点主机地址（返回拒绝原因；null 表示通过） */
-function checkEndpointHost(url: URL): string | null {
-	const host = url.hostname.toLowerCase();
+/**
+ * 校验端点协议与主机地址（返回拒绝原因；null 表示通过）。
+ * 供字面量校验与 DNS 解析后的逐地址复核共用。
+ * @param protocol URL 协议（http:/https:）
+ * @param hostname 主机名或 IP 字面量
+ * @returns 拒绝原因；通过返回 null
+ */
+export function checkEndpointHostValue(protocol: string, hostname: string): string | null {
+	const host = hostname.toLowerCase();
 	const bare = stripIpv6Brackets(host).replace(/\.$/, '');
 	const ipv4 = parseIpv4(bare);
 	const ipv6 = ipv4 ? null : parseIpv6(bare);
@@ -181,7 +187,7 @@ function checkEndpointHost(url: URL): string | null {
 			? isIpv6Loopback(effectiveV6)
 			: bare === 'localhost';
 	// info http 仅允许本机环回，https 仅允许公网地址
-	if (url.protocol === 'http:') {
+	if (protocol === 'http:') {
 		return loopback ? null : 'insecure-http';
 	}
 	if (loopback) {
@@ -210,6 +216,11 @@ function checkEndpointHost(url: URL): string | null {
 		return 'non-public-address';
 	}
 	return null;
+}
+
+/** 校验 URL 端点主机（字面量阶段；DNS 解析后用 checkEndpointHostValue 逐地址复核） */
+function checkEndpointHost(url: URL): string | null {
+	return checkEndpointHostValue(url.protocol, url.hostname);
 }
 
 /** 归一化并校验自托管端点（未配置与非法分别返回原因） */

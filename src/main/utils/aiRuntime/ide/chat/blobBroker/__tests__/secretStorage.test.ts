@@ -43,12 +43,35 @@ describe('blobBroker secretStorage', () => {
 		expect(decodeBlobBrokerSecret(encoded.value)).toBe('secret-token');
 	});
 
-	it('safeStorage 不可用时降级为 plain 标注并保持往返', () => {
+	it('safeStorage 不可用时明确失败，禁止明文落盘', () => {
 		mockSafeStorage.isEncryptionAvailable.mockReturnValue(false);
 		const encoded = encodeBlobBrokerSecret('secret-token');
-		expect(encoded.encrypted).toBe(false);
-		expect(encoded.value.startsWith(PLAIN_SECRET_PREFIX)).toBe(true);
-		expect(decodeBlobBrokerSecret(encoded.value)).toBe('secret-token');
+		expect(encoded).toEqual({
+			value: '',
+			encrypted: false,
+			error: 'safe-storage-unavailable',
+		});
+		const migration = encryptBlobBrokerSelfHostedTokenInSettings({
+			agent: {
+				blobBroker: {
+					selfHosted: { endpoint: 'https://upload.example', token: 'new-plain-token' },
+				},
+			},
+		});
+		expect(migration.changed).toBe(false);
+		expect(migration.error).toBe('safe-storage-unavailable');
+	});
+
+	it('加密失败时返回错误而不是降级写明码', () => {
+		mockSafeStorage.encryptString.mockImplementationOnce(() => {
+			throw new Error('encrypt failed');
+		});
+		const encoded = encodeBlobBrokerSecret('secret-token');
+		expect(encoded).toEqual({
+			value: '',
+			encrypted: false,
+			error: 'encrypt-failed',
+		});
 	});
 
 	it('旧版明文令牌按原值读取', () => {

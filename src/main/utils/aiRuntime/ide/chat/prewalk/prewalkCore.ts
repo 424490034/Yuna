@@ -136,7 +136,8 @@ export async function runPrewalkSteps(input: {
 }
 
 /**
- * 执行轮次前置管线（对外入口；关闭态零开销直返，开启态失败也不抛出）
+ * 执行轮次前置管线（对外入口；关闭态零开销直返，开启态失败也不抛出）。
+ * 仅主轮调用：子代理轮有独立预算/超时，不重复执行该管线（有意设计）。
  *
  * @param input.config 已解析配置
  * @param input.context 步骤上下文
