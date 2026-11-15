@@ -31,12 +31,12 @@ import {
 } from './workerRpcCore';
 import type {
   WorkerTurnEvent,
-  WorkerTurnHostBridge,
-  WorkerTurnMessage,
   WorkerTurnOutcome,
   WorkerTurnRequest,
+  WorkerTurnToolBridge,
   WorkerTurnToolCall,
 } from './subagentWorkerTurnCore';
+import { waitBeforeModelCall } from '../../../core/pause/pauseBoundary';
 
 /** worker 入口产物文件名（主进程 bundle 同目录） */
 const SUBAGENT_WORKER_ENTRY_FILE = 'subagentWorkerEntry.js';
@@ -179,59 +179,67 @@ export async function shutdownSubagentWorkerPool(reason?: string): Promise<void>
 export interface RunSubagentTurnOnWorkerInput {
   /** 轮次标识 */
   turnId: string;
-  /** 循环请求 */
+  /** 循环请求（模型配置随任务序列化传入 worker） */
   request: WorkerTurnRequest;
-  /** 宿主桥（模型单步与工具执行） */
-  bridge: WorkerTurnHostBridge;
+  /** 工具执行桥（模型调用在 worker 内完成） */
+  bridge: WorkerTurnToolBridge;
   /** 流事件回调（按发生顺序） */
   onEvent?: (event: WorkerTurnEvent) => void;
   /** 取消信号 */
   signal?: AbortSignal;
+  /** 已持有的任务租约（复用时轮末不归还，支持 keepAlive 续跑） */
+  lease?: SubagentWorkerLease;
+  /** 暂停门会话标识 */
+  threadId?: string;
 }
 
 /** 单个轮次的宿主方法名（同一 worker 串行使用，租约内注册/注销） */
-const HOST_MODEL_STEP_METHOD = 'host.modelStep';
 const HOST_EXECUTE_TOOL_METHOD = 'host.executeTool';
+const HOST_BEFORE_MODEL_METHOD = 'host.beforeModel';
 
 /**
- * 在 worker 线程内执行一轮子代理循环（模型与工具由主线程桥提供）。
+ * 在 worker 线程内执行一轮子代理循环（模型在 worker 内流式执行，工具回主线程执行）。
  * worker 崩溃/退出时调用方收到 reject；取消经 cancelTurn 传递到 worker 循环。
  */
 export async function runSubagentTurnOnWorker(
   input: RunSubagentTurnOnWorkerInput,
 ): Promise<WorkerTurnOutcome> {
-  const pool = getSubagentWorkerPool();
-  const lease: SubagentWorkerLease = await pool.acquire();
+  const ownsLease = input.lease === undefined;
+  const lease: SubagentWorkerLease = input.lease ?? (await getSubagentWorkerPool().acquire());
+  // info 事件序号门：只接受本轮的严格递增事件，避免迟到/重复事件污染消费点
+  let lastSeq = 0;
   const detachEvent = input.onEvent
     ? lease.onEvent((name, payload) => {
         if (name !== 'turn-event') {
           return;
         }
-        const envelope = payload as { turnId?: string; event?: WorkerTurnEvent };
-        if (envelope.turnId === input.turnId && envelope.event) {
-          input.onEvent?.(envelope.event);
+        const envelope = payload as {
+          turnId?: string;
+          seq?: number;
+          event?: WorkerTurnEvent;
+        };
+        if (envelope.turnId !== input.turnId || !envelope.event) {
+          return;
         }
+        const seq =
+          typeof envelope.seq === 'number' ? envelope.seq : lastSeq + 1;
+        if (typeof envelope.seq === 'number' && seq <= lastSeq) {
+          return;
+        }
+        lastSeq = seq;
+        input.onEvent?.(envelope.event);
       })
     : () => undefined;
   const onAbort = (): void => {
     void lease.call('cancelTurn', input.turnId, 'aborted').catch(() => undefined);
   };
   input.signal?.addEventListener('abort', onAbort, { once: true });
-  lease.handle(HOST_MODEL_STEP_METHOD, (request: unknown) => {
-    const parsed = request as {
-      messages: WorkerTurnMessage[];
-      step: number;
-      activeToolNames: readonly string[] | null;
-      forceTextOnly: boolean;
-    };
-    return input.bridge.modelStep({
-      messages: parsed.messages,
-      step: parsed.step,
-      activeToolNames: parsed.activeToolNames,
-      forceTextOnly: parsed.forceTextOnly,
-      signal: input.signal ?? new AbortController().signal,
-    });
-  });
+  lease.handle(HOST_BEFORE_MODEL_METHOD, () =>
+    waitBeforeModelCall({
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+    }),
+  );
   lease.handle(HOST_EXECUTE_TOOL_METHOD, (request: unknown) => {
     const parsed = request as { call: WorkerTurnToolCall; step: number };
     return input.bridge.executeTool({
@@ -247,9 +255,12 @@ export async function runSubagentTurnOnWorker(
     });
   } finally {
     input.signal?.removeEventListener('abort', onAbort);
-    lease.unhandle(HOST_MODEL_STEP_METHOD);
+    lease.unhandle(HOST_BEFORE_MODEL_METHOD);
     lease.unhandle(HOST_EXECUTE_TOOL_METHOD);
     detachEvent();
-    lease.release();
+    // info 共享任务租约由任务终态统一归还，轮末只解绑方法
+    if (ownsLease) {
+      lease.release();
+    }
   }
 }
