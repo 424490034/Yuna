@@ -1,4 +1,10 @@
+import path from 'node:path';
 import { BridgeError } from './errors';
+import type {
+  MediaDownloadStatus,
+  MediaDownloadTask,
+  MediaDownloader,
+} from './mediaDownloadTypes';
 import type {
   BridgeTaskListResult,
   BridgeTaskStatus,
@@ -73,6 +79,8 @@ export interface BridgeTaskController {
 export interface BridgeTaskControllerOptions {
   /** Resolve current engine client */
   getClient: () => BridgeTaskEngineClient | undefined;
+  /** Resolve shared media downloader */
+  getMediaDownloader?: () => MediaDownloader | undefined;
 }
 
 /** Convert unknown to finite non-negative number */
@@ -149,6 +157,82 @@ const toSummary = (value: unknown): BridgeTaskSummary | undefined => {
   };
 };
 
+/** 媒体速率单位换算 */
+const SPEED_UNITS: Record<string, number> = {
+  B: 1,
+  KB: 1024,
+  MB: 1024 * 1024,
+  GB: 1024 * 1024 * 1024,
+};
+
+/**
+ * 解析媒体速率文本
+ * @param value 速率文本
+ * @returns 每秒字节数
+ */
+const parseMediaSpeed = (value: string): number => {
+  const match = /([\d.]+)\s*(B|KB|MB|GB)\/s/i.exec(value);
+  if (!match) {
+    return 0;
+  }
+  const amount = Number(match[1]);
+  const factor = SPEED_UNITS[match[2].toUpperCase()] ?? 0;
+  return Number.isFinite(amount) && amount > 0
+    ? Math.round(amount * factor)
+    : 0;
+};
+
+/**
+ * 转换媒体任务状态
+ * @param status 媒体状态
+ * @returns 桥接状态
+ */
+const normalizeMediaStatus = (
+  status: MediaDownloadStatus,
+): BridgeTaskStatus => {
+  switch (status) {
+    case 'queued':
+      return 'queued';
+    case 'downloading':
+      return 'downloading';
+    case 'paused':
+      return 'paused';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'removed';
+    default:
+      return 'failed';
+  }
+};
+
+/**
+ * 转换媒体任务为桥接摘要
+ * @param task 媒体任务
+ * @returns 桥接摘要
+ */
+const toMediaSummary = (task: MediaDownloadTask): BridgeTaskSummary => {
+  const percent = task.progressPercent;
+  const progress =
+    task.status === 'completed'
+      ? 1
+      : typeof percent === 'number' && Number.isFinite(percent)
+        ? Math.min(1, Math.max(0, percent / 100))
+        : 0;
+  return {
+    id: task.id,
+    name: task.filename || task.id,
+    status: normalizeMediaStatus(task.status),
+    bytesDone: toNumber(task.downloadedBytes),
+    bytesTotal: 0,
+    speedBps: parseMediaSpeed(task.speed),
+    progress,
+    dir: path.dirname(task.outputPath),
+  };
+};
+
 /** Validate task identifier */
 const assertTaskId = (taskId: string): string => {
   const normalized = taskId.trim();
@@ -177,7 +261,24 @@ const readList = async (
 export const createBridgeTaskController = (
   options: BridgeTaskControllerOptions,
 ): BridgeTaskController => {
-  const { getClient } = options;
+  const { getClient, getMediaDownloader } = options;
+
+  /**
+   * 按标识查找媒体任务
+   * @param taskId 任务标识
+   * @returns 媒体下载器与任务
+   */
+  const findMediaTask = (
+    taskId: string,
+  ): { downloader: MediaDownloader; task: MediaDownloadTask } | undefined => {
+    const normalized = taskId.trim();
+    if (!normalized) {
+      return undefined;
+    }
+    const downloader = getMediaDownloader?.();
+    const task = downloader?.get(normalized);
+    return downloader && task ? { downloader, task } : undefined;
+  };
 
   /**
    * Require an active engine client
@@ -221,38 +322,70 @@ export const createBridgeTaskController = (
 
   return {
     async list(status?: string): Promise<BridgeTaskListResult> {
+      const wanted = status && status !== 'all' ? status : '';
+      const mediaSummaries = (getMediaDownloader?.()?.list() ?? []).map(
+        toMediaSummary,
+      );
       const client = getClient();
-      if (!client) {
-        return { tasks: [] };
+      let aria2Summaries: BridgeTaskSummary[] = [];
+      if (client) {
+        const [active, waiting, stopped] = await Promise.all([
+          readList(client.fetchActiveTaskList({})),
+          readList(
+            client.fetchWaitingTaskList({ offset: 0, num: FETCH_PAGE_SIZE }),
+          ),
+          readList(
+            client.fetchStoppedTaskList({ offset: 0, num: FETCH_PAGE_SIZE }),
+          ),
+        ]);
+        aria2Summaries = [...active, ...waiting, ...stopped]
+          .map(toSummary)
+          .filter((task): task is BridgeTaskSummary => task !== undefined);
       }
-      const [active, waiting, stopped] = await Promise.all([
-        readList(client.fetchActiveTaskList({})),
-        readList(
-          client.fetchWaitingTaskList({ offset: 0, num: FETCH_PAGE_SIZE }),
-        ),
-        readList(
-          client.fetchStoppedTaskList({ offset: 0, num: FETCH_PAGE_SIZE }),
-        ),
-      ]);
-      const wanted =
-        status && status !== 'all' ? status : '';
-      const tasks = [...active, ...waiting, ...stopped]
-        .map(toSummary)
-        .filter((task): task is BridgeTaskSummary => task !== undefined)
+      const seen = new Set<string>();
+      const tasks = [...mediaSummaries, ...aria2Summaries]
+        .filter((task) => {
+          if (seen.has(task.id)) {
+            return false;
+          }
+          seen.add(task.id);
+          return true;
+        })
         .filter((task) => !wanted || task.status === wanted)
         .slice(0, MAX_TASKS);
       return { tasks };
     },
 
-    pause(taskId: string): Promise<void> {
+    async pause(taskId: string): Promise<void> {
+      const media = findMediaTask(taskId);
+      if (media) {
+        const ok = await media.downloader.pause(media.task.id);
+        if (!ok) {
+          throw new BridgeError('protocol', '任务当前无法暂停', 400);
+        }
+        return;
+      }
       return runAction(taskId, (client, gid) => client.pauseTask({ gid }));
     },
 
-    resume(taskId: string): Promise<void> {
+    async resume(taskId: string): Promise<void> {
+      const media = findMediaTask(taskId);
+      if (media) {
+        const ok = await media.downloader.resume(media.task.id);
+        if (!ok) {
+          throw new BridgeError('protocol', '任务当前无法恢复', 400);
+        }
+        return;
+      }
       return runAction(taskId, (client, gid) => client.resumeTask({ gid }));
     },
 
     async remove(taskId: string): Promise<void> {
+      const media = findMediaTask(taskId);
+      if (media) {
+        media.downloader.cancel(media.task.id);
+        return;
+      }
       const client = requireClient();
       const gid = assertTaskId(taskId);
       try {

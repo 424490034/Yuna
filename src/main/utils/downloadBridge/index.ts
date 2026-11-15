@@ -9,7 +9,10 @@ import {
 } from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
 import { PairingService } from './pairingService';
-import { disposeSharedMediaDownloader } from './mediaDownload';
+import {
+  disposeSharedMediaDownloader,
+  getSharedMediaDownloader,
+} from './mediaDownload';
 import { TrustedClientStore } from './tokenStore';
 import type { BridgeHealthInfo } from './types';
 
@@ -62,6 +65,7 @@ export const startDownloadBridge = async (): Promise<void> => {
           Aria2Application.engineClient as unknown as
             | BridgeTaskEngineClient
             | undefined,
+        getMediaDownloader: getSharedMediaDownloader,
       }),
     });
     await server.start();
