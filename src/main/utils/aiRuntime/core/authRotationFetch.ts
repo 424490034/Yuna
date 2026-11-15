@@ -69,6 +69,10 @@ export interface AuthRotationOptions {
   // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出（恢复健康）时回切；
   // info 关闭时保持原有粘性语义（粘住上次成功 Key，主 Key 恢复也不回切）
   reclaimPrimaryKey?: boolean;
+  // info 真实当前账户 Key：切换判定与粘性回退都以它为准（缺省回退请求内 Key，兼容既有调用方）
+  currentAccountKey?: () => string | undefined;
+  // info 请求的主账户 Key：主 Key 回收与无可用账户时的回退目标（缺省取候选首位，兼容既有调用方）
+  primaryKey?: string;
 }
 
 /**
@@ -101,14 +105,20 @@ export function withAuthKeyRotation(
     if (!sdkKey) {
       return baseFetch(input, init);
     }
+    // info 真实当前账户：调用方提供时以它为准，避免用请求内主 Key 猜测切换来源
+    const currentAccount = options?.currentAccountKey?.()?.trim() || sdkKey;
     // info 粘性偏好：轮次钉注册健康命中优先（失效/冷却已在解析面解钉回退）；
     // info 未注册时与现状一致——默认粘上次成功 Key，回收开启时优先主 Key（请求自带 Key）
     const affinity =
       resolveTurnPinnedAffinity({ pool, providerId }) ??
-      (options?.reclaimPrimaryKey ? sdkKey : (lastGoodKeyByProvider.get(providerId) ?? sdkKey));
+      (options?.reclaimPrimaryKey ? sdkKey : (lastGoodKeyByProvider.get(providerId) ?? currentAccount));
     const preferred = pool.select({ affinityAccountId: affinity }).accountId ?? sdkKey;
+    // info 以真实 current→selected 触发账号切换回调（同账号不发）
+    if (preferred !== currentAccount) {
+      options?.onAccountSwitch?.(currentAccount, preferred);
+    }
+    // info 请求内 Key 与选中账号不一致时改写鉴权头/查询参数
     if (preferred !== sdkKey) {
-      options?.onAccountSwitch?.(sdkKey, preferred);
       const rewritten = rewriteRequestKey(request.url, request.headers, sdkKey, preferred);
       request.url = rewritten.url;
       request.headers = rewritten.headers;
@@ -212,18 +222,22 @@ export function createAuthRotationSelector(
     return undefined;
   }
   const pool = poolFor(providerId, uniqueKeys);
-  const primaryKey = uniqueKeys[0];
+  // info 主 Key 以调用方声明为准，缺省回退候选首位（兼容既有调用方）
+  const primaryKey = options?.primaryKey?.trim() || uniqueKeys[0];
   return {
     keys: uniqueKeys,
     select() {
+      // info 真实当前账户：切换判定与粘性回退都以它为准，避免用主 Key 猜测来源
+      const current = options?.currentAccountKey?.()?.trim() || primaryKey;
       // info 粘性偏好与非 fetch 传输保持一致：轮次钉 > 主 Key 回收 > 上次成功 Key
       const affinity =
         resolveTurnPinnedAffinity({ pool, providerId }) ??
-        (options?.reclaimPrimaryKey ? primaryKey : (lastGoodKeyByProvider.get(providerId) ?? primaryKey));
+        (options?.reclaimPrimaryKey ? primaryKey : (lastGoodKeyByProvider.get(providerId) ?? current));
       const selected = pool.select({ affinityAccountId: affinity }).accountId ?? primaryKey;
-      if (selected !== primaryKey) {
-        options?.onAccountSwitch?.(primaryKey, selected);
-        return { key: selected, switchedFrom: primaryKey };
+      // info 以真实 current→selected 触发账号切换回调（同账号不发）
+      if (selected !== current) {
+        options?.onAccountSwitch?.(current, selected);
+        return { key: selected, switchedFrom: current };
       }
       return { key: selected };
     },

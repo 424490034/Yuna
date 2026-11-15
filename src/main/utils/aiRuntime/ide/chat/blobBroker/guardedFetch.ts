@@ -6,6 +6,7 @@
  * POST 遇到 301/302/303 按标准语义降级为 GET。
  */
 
+import type { LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
 import { Agent } from 'undici';
 import {
@@ -25,29 +26,64 @@ const SAFE_REDIRECT_HEADERS = ['content-type', 'accept', 'user-agent'];
 /** 按已校验 IP 固定的 undici 连接池（避免 DNS rebinding 二次解析） */
 const pinnedAgents = new Map<string, Agent>();
 
+/** 固定连接池句柄（记录缓存键，失败时可精确移除） */
+interface PinnedDispatcher {
+	/** 已校验地址（缓存键） */
+	address: string;
+	/** undici 连接池 */
+	agent: Agent;
+}
+
+/** Node 自定义 lookup 回调（地址既可为单值也可为数组） */
+type PinnedLookupCallback = (
+	error: NodeJS.ErrnoException | null,
+	address: string | LookupAddress[],
+	family?: number,
+) => void;
+
+/** 构造兼容 all:true 的固定地址 lookup（Node 24 要求数组形态） */
+function pinnedLookup(
+	address: string,
+	family: number,
+): (hostname: string, options: { all?: boolean }, callback: PinnedLookupCallback) => void {
+	return (_hostname, options, callback) => {
+		// info all:true 时回调必须返回地址数组，否则 Node 抛 ERR_INVALID_IP_ADDRESS
+		if (options.all) {
+			callback(null, [{ address, family }]);
+			return;
+		}
+		callback(null, address, family);
+	};
+}
+
 /** 为已校验地址构建固定 lookup 的 dispatcher（仅全局 fetch 生效） */
-function resolvePinnedDispatcher(addresses: readonly string[] | undefined): Agent | undefined {
+function resolvePinnedDispatcher(
+	addresses: readonly string[] | undefined,
+): PinnedDispatcher | undefined {
 	const address = addresses?.[0];
 	if (!address) {
 		return undefined;
 	}
 	const cached = pinnedAgents.get(address);
 	if (cached) {
-		return cached;
+		return { address, agent: cached };
 	}
 	const family = isIP(address);
 	if (family === 0) {
 		return undefined;
 	}
 	const agent = new Agent({
-		connect: {
-			lookup: (_hostname, _options, callback) => {
-				callback(null, address, family);
-			},
-		},
+		connect: { lookup: pinnedLookup(address, family) },
 	});
 	pinnedAgents.set(address, agent);
-	return agent;
+	return { address, agent };
+}
+
+/** 移除失败的固定连接池，避免后续请求复用坏 Agent */
+function evictPinnedDispatcher(dispatcher: PinnedDispatcher): void {
+	if (pinnedAgents.get(dispatcher.address) === dispatcher.agent) {
+		pinnedAgents.delete(dispatcher.address);
+	}
 }
 
 /** 受保护请求拦截结果 */
@@ -143,19 +179,28 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Respon
 			return null;
 		}
 		// info 固定已校验 IP，防止校验后 DNS 重绑定到私网地址
-		const dispatcher =
+		const pinned =
 			options.fetchImpl === globalThis.fetch
 				? resolvePinnedDispatcher(validated.addresses)
 				: undefined;
 		const requestInit = {
 			...currentInit,
 			redirect: 'manual' as const,
-			...(dispatcher ? { dispatcher } : {}),
+			...(pinned ? { dispatcher: pinned.agent } : {}),
 		};
-		const response = await options.fetchImpl(
-			validated.url,
-			requestInit as unknown as RequestInit,
-		);
+		let response: Response;
+		try {
+			response = await options.fetchImpl(
+				validated.url,
+				requestInit as unknown as RequestInit,
+			);
+		} catch (error) {
+			// info 连接失败可能来自坏连接池，移除后下次请求重建
+			if (pinned) {
+				evictPinnedDispatcher(pinned);
+			}
+			throw error;
+		}
 		if (!REDIRECT_STATUSES.has(response.status)) {
 			return response;
 		}

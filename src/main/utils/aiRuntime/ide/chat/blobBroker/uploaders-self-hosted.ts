@@ -10,7 +10,7 @@ import { resolveSelfHostedEndpoint } from './endpointPolicy';
 import type { EndpointLookup } from './endpointNetworkPolicy';
 import { guardedFetch } from './guardedFetch';
 import type { BlobBrokerSelfHostedSettings, UrlUploadInput, UrlUploadResult, UrlUploader } from './types';
-import { withTimeoutSignal } from './timeout';
+import { readResponseText, withTimeoutSignal } from './timeout';
 
 /** 缺省上传超时（毫秒） */
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -127,12 +127,12 @@ export function createSelfHostedUploader(
 				new Blob([new Uint8Array(input.bytes)], { type: input.mimeType }),
 				input.filename,
 			);
-			let response: Response | null;
 			try {
-				response = await withTimeoutSignal(
+				// info 响应头与响应体读取共用同一超时/取消作用域，避免 body 停滞导致挂起
+				return await withTimeoutSignal(
 					timeoutMs,
-					(signal) =>
-						guardedFetch({
+					async (signal) => {
+						const response = await guardedFetch({
 							url: endpoint,
 							init: {
 								method: 'POST',
@@ -142,34 +142,35 @@ export function createSelfHostedUploader(
 							},
 							fetchImpl,
 							...(options?.lookupFn ? { lookupFn: options.lookupFn } : {}),
-						}),
+						});
+						if (!response) {
+							return null;
+						}
+						if (!response.ok) {
+							try {
+								await response.body?.cancel();
+							} catch {
+								/* 状态码已足够 */
+							}
+							return null;
+						}
+						let text: string;
+						try {
+							text = await readResponseText(response, signal);
+						} catch {
+							return null;
+						}
+						const url = parseResponseUrl(text);
+						if (!url) {
+							return null;
+						}
+						return { url, bytes: input.bytes.length };
+					},
 					input.signal,
 				);
 			} catch {
 				return null;
 			}
-			if (!response) {
-				return null;
-			}
-			if (!response.ok) {
-				try {
-					await response.body?.cancel();
-				} catch {
-					/* 状态码已足够 */
-				}
-				return null;
-			}
-			let text: string;
-			try {
-				text = await response.text();
-			} catch {
-				return null;
-			}
-			const url = parseResponseUrl(text);
-			if (!url) {
-				return null;
-			}
-			return { url, bytes: input.bytes.length };
 		},
 	};
 }

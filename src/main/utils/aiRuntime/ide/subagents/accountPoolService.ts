@@ -206,6 +206,12 @@ interface TaskPoolLease {
 /** 任务 id → 池租约 */
 const taskLeases = new Map<string, TaskPoolLease>();
 
+/** 任务 id → 正在排队占用池配额（覆盖 maxConcurrent/maxPerMinute 等待窗口） */
+const pendingPoolLeases = new Set<string>();
+
+/** 任务 id → 等待窗口内已被释放（登记租约前据此归还配额） */
+const settledPoolLeases = new Set<string>();
+
 /** 等待一段时间（可被 signal 中止的简单 sleep） */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -279,62 +285,91 @@ export async function leaseSubagentAccountPool(input: {
   }
   const fallback = fallbackOf(prepared.settings, definition.id);
   const deadline = Date.now() + POOL_WAIT_TIMEOUT_MS;
-  for (;;) {
-    const selection: AccountPoolSelection = runtime.acquire({
-      poolId: definition.id,
-      definition,
-      candidates,
-      sessionId: input.sessionId,
-      // info 冷却状态与鉴权池联动：冷却中的账户不参与选择
-      healthOf: (accountId) => getHealthPool().health(accountId),
-      ...(fallback.id ? { fallbackPoolId: fallback.id } : {}),
-      ...(fallback.definition ? { fallbackDefinition: fallback.definition } : {}),
-    });
-    if ((selection.status === 'selected' || selection.status === 'fallback') && selection.accountId) {
-      // info 回退到缺省池时必须记录缺省池定义，后续同池切换才不会用错上限
-      const effectiveDefinition =
-        selection.poolId === fallback.id && fallback.definition
-          ? fallback.definition
-          : definition;
-      taskLeases.set(input.taskId, {
-        poolId: selection.poolId,
-        accountId: selection.accountId,
-        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-        definition: effectiveDefinition,
-        candidates,
-        ...(prepared.settings ? { settings: prepared.settings } : {}),
-      });
-      // info 租约阶段不清冷却/失败计数；成功标记只在真实请求成功路径上报
-      if (selection.status === 'fallback') {
-        aiLogger.info(`[account-pool] ${selection.message}`);
+  pendingPoolLeases.add(input.taskId);
+  settledPoolLeases.delete(input.taskId);
+  try {
+    for (;;) {
+      // info 等待期间任务已结束：不占用配额、不登记租约，直接回落主池
+      if (settledPoolLeases.has(input.taskId)) {
+        aiLogger.info(`[account-pool] 任务 ${input.taskId} 在配额等待期间结束，跳过租约登记`);
+        return { status: 'fallback-main', poolId: definition.id, reason: '任务已结束' };
       }
-      return {
-        status: 'leased',
-        poolId: selection.poolId,
-        accountId: selection.accountId,
-        message: selection.message,
-      };
+      const selection: AccountPoolSelection = runtime.acquire({
+        poolId: definition.id,
+        definition,
+        candidates,
+        sessionId: input.sessionId,
+        // info 冷却状态与鉴权池联动：冷却中的账户不参与选择
+        healthOf: (accountId) => getHealthPool().health(accountId),
+        ...(fallback.id ? { fallbackPoolId: fallback.id } : {}),
+        ...(fallback.definition ? { fallbackDefinition: fallback.definition } : {}),
+      });
+      if (
+        (selection.status === 'selected' || selection.status === 'fallback') &&
+        selection.accountId
+      ) {
+        // info 登记前复核：等待窗口内已结束的任务必须立即归还刚占用的配额
+        if (settledPoolLeases.has(input.taskId)) {
+          runtime.release({
+            poolId: selection.poolId,
+            accountId: selection.accountId,
+            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          });
+          aiLogger.info(`[account-pool] 任务 ${input.taskId} 在配额等待期间结束，立即归还配额`);
+          return { status: 'fallback-main', poolId: definition.id, reason: '任务已结束' };
+        }
+        // info 回退到缺省池时必须记录缺省池定义，后续同池切换才不会用错上限
+        const effectiveDefinition =
+          selection.poolId === fallback.id && fallback.definition
+            ? fallback.definition
+            : definition;
+        taskLeases.set(input.taskId, {
+          poolId: selection.poolId,
+          accountId: selection.accountId,
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          definition: effectiveDefinition,
+          candidates,
+          ...(prepared.settings ? { settings: prepared.settings } : {}),
+        });
+        // info 租约阶段不清冷却/失败计数；成功标记只在真实请求成功路径上报
+        if (selection.status === 'fallback') {
+          aiLogger.info(`[account-pool] ${selection.message}`);
+        }
+        return {
+          status: 'leased',
+          poolId: selection.poolId,
+          accountId: selection.accountId,
+          message: selection.message,
+        };
+      }
+      // info 会话上限/无账户在轮内不会恢复，立即回落主池（不空等 15s）
+      if (selection.status === 'unavailable' || NON_RETRYABLE_REASONS.has(selection.reason ?? '')) {
+        aiLogger.warn(
+          `[account-pool] 任务 ${input.taskId} 池 ${definition.id} 不可排队（${selection.reason ?? 'unavailable'}），立即回落主池: ${selection.message}`,
+        );
+        return { status: 'fallback-main', poolId: definition.id, reason: selection.message };
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        aiLogger.warn(
+          `[account-pool] 任务 ${input.taskId} 等待配额超时，回落主池: ${selection.message}`,
+        );
+        return { status: 'fallback-main', poolId: definition.id, reason: selection.message };
+      }
+      await sleep(Math.min(remaining, selection.retryAfterMs ?? 1_000));
     }
-    // info 会话上限/无账户在轮内不会恢复，立即回落主池（不空等 15s）
-    if (selection.status === 'unavailable' || NON_RETRYABLE_REASONS.has(selection.reason ?? '')) {
-      aiLogger.warn(
-        `[account-pool] 任务 ${input.taskId} 池 ${definition.id} 不可排队（${selection.reason ?? 'unavailable'}），立即回落主池: ${selection.message}`,
-      );
-      return { status: 'fallback-main', poolId: definition.id, reason: selection.message };
-    }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      aiLogger.warn(
-        `[account-pool] 任务 ${input.taskId} 等待配额超时，回落主池: ${selection.message}`,
-      );
-      return { status: 'fallback-main', poolId: definition.id, reason: selection.message };
-    }
-    await sleep(Math.min(remaining, selection.retryAfterMs ?? 1_000));
+  } finally {
+    pendingPoolLeases.delete(input.taskId);
+    settledPoolLeases.delete(input.taskId);
   }
 }
 
 /** 释放任务池配额（幂等；终态回调调用） */
 export function releaseSubagentAccountPool(taskId: string): void {
+  // info 覆盖等待窗口：租约尚未登记时先打墓碑，排队返回后据此归还配额
+  if (pendingPoolLeases.has(taskId)) {
+    settledPoolLeases.add(taskId);
+  }
   const lease = taskLeases.get(taskId);
   if (!lease) {
     return;

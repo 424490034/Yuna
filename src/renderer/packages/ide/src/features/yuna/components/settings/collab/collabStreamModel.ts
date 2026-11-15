@@ -40,6 +40,8 @@ export interface CollabStreamState {
 	expectedDigest: string | null;
 	/** 是否处于重同步等待 */
 	resync: boolean;
+	/** 是否等待快照块组装（期间增量先入缓冲，避免被快照覆盖） */
+	snapshotPending: boolean;
 	/** 结束原因 */
 	endedReason: string | null;
 	/** 最近错误 */
@@ -85,6 +87,7 @@ export function createCollabStreamState(): CollabStreamState {
 		chunkCount: null,
 		expectedDigest: null,
 		resync: false,
+		snapshotPending: false,
 		endedReason: null,
 		error: null,
 	};
@@ -129,6 +132,16 @@ function resetForResync(state: CollabStreamState): void {
 	state.chunkCount = null;
 	state.expectedDigest = null;
 	state.resync = true;
+	state.snapshotPending = false;
+}
+
+/** 裁剪已包含在快照点内的缓冲操作，保留快照点之后的增量 */
+function trimPendingUpTo(state: CollabStreamState, seq: number): void {
+	for (const pendingSeq of [...state.pending.keys()]) {
+		if (pendingSeq <= seq) {
+			state.pending.delete(pendingSeq);
+		}
+	}
 }
 
 /** 应用单条操作 */
@@ -168,6 +181,7 @@ function invalidateSnapshot(state: CollabStreamState, message: string): void {
 	state.chunks.clear();
 	state.chunkCount = null;
 	state.resync = true;
+	state.snapshotPending = false;
 	state.error = { code: 'digest-mismatch', message };
 }
 
@@ -208,6 +222,7 @@ function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostF
 	state.chunks.clear();
 	state.chunkCount = null;
 	state.resync = false;
+	state.snapshotPending = false;
 	drainPending(state);
 }
 
@@ -221,11 +236,12 @@ export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFr
 		state.readOnly = frame.readOnly;
 		state.lastSeq = frame.seq;
 		state.entries = [];
-		state.pending = new Map();
+		trimPendingUpTo(state, frame.seq);
 		state.chunks = new Map();
 		state.chunkCount = null;
 		state.expectedDigest = frame.snapshotDigest;
 		state.resync = false;
+		state.snapshotPending = true;
 		state.endedReason = null;
 		state.error = null;
 		return state;
@@ -241,6 +257,11 @@ export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFr
 	}
 	if (frame.t === 'op') {
 		if (frame.op.seq <= state.lastSeq) {
+			return state;
+		}
+		// info 快照组装期间先缓冲增量，待快照落地后再按序应用，避免被 entries 覆盖
+		if (state.snapshotPending) {
+			state.pending.set(frame.op.seq, frame.op);
 			return state;
 		}
 		if (frame.op.seq > state.lastSeq + 1) {

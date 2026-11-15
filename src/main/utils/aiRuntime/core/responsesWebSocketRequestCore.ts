@@ -120,7 +120,11 @@ export function prepareResponsesWebSocketRequest(
   input: PrepareResponsesWebSocketRequestInput,
 ): PreparedResponsesWebSocketRequest {
   const candidateKeys = input.apiKeys?.length ? input.apiKeys : [input.apiKey];
-  const selector = createAuthRotationSelector(input.provider, candidateKeys, input.rotation);
+  // info 主 Key 以请求实际主账户为准（候选顺序不保证主账户在首位）
+  const selector = createAuthRotationSelector(input.provider, candidateKeys, {
+    ...input.rotation,
+    primaryKey: input.apiKey,
+  });
   const selection = selector?.select();
   const accountKey = selection?.key ?? input.apiKey;
 

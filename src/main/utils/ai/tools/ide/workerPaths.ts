@@ -1,4 +1,4 @@
-// info IDE worker 入口路径解析：生产 resources/IDE/ide-tool-worker.js，开发回退仓库路径（binaryResolver 先例）
+// info IDE worker 入口路径解析：生产 resources/ide/ide-tool-worker.js，开发回退仓库路径（binaryResolver 先例）
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ function devEntry(): string | null {
 export function resolveIdeToolWorkerEntry(): string {
   const entry = productionEntry() ?? devEntry();
   if (!entry) {
-    throw new Error('IDE worker 入口缺失：请先执行 scripts/bundle-IDE.mjs 生成 resources/IDE/ide-tool-worker.js');
+    throw new Error('IDE worker 入口缺失：请先执行 node scripts/bundle-ide-tool.mjs 生成 build/ide/dist/ide-tool-worker.js');
   }
   return entry;
 }

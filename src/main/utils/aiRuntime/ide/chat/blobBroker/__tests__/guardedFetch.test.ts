@@ -1,7 +1,10 @@
+/** @jest-environment node */
+
 /**
  * guardedFetch 测试 — 重定向每一跳 DNS 校验、上限 5 跳与跨域敏感头剥离。
  */
 
+import { createServer } from 'node:http';
 import { guardedFetch } from '../guardedFetch';
 
 /** 公网 DNS（redirect.example 解析到私网） */
@@ -113,5 +116,35 @@ describe('guardedFetch', () => {
 			lookupFn: LOOKUP,
 		});
 		expect(seen[1]?.get('authorization')).toBe('Bearer secret');
+	});
+
+	it('全局 fetch 经固定 lookup 连接域名端点并返回 200', async () => {
+		/** 本地回环测试服务器（模拟域名端点真实解析结果） */
+		const server = createServer((_request, response) => {
+			response.writeHead(200, { 'content-type': 'text/plain' });
+			response.end('pinned-ok');
+		});
+		await new Promise<void>((resolve) => {
+			server.listen(0, '127.0.0.1', resolve);
+		});
+		const address = server.address();
+		if (!address || typeof address === 'string') {
+			throw new Error('本地测试服务器未获得端口');
+		}
+		try {
+			// info 域名无法真实解析，lookupFn 固定为回环地址，由 pinned dispatcher 复用校验结果
+			const response = await guardedFetch({
+				url: `http://pinned-fetch.test:${address.port}/upload`,
+				init: { method: 'GET' },
+				fetchImpl: globalThis.fetch,
+				lookupFn: async () => [{ address: '127.0.0.1' }],
+			});
+			expect(response?.status).toBe(200);
+			await expect(response?.text()).resolves.toBe('pinned-ok');
+		} finally {
+			await new Promise<void>((resolve, reject) => {
+				server.close((error) => (error ? reject(error) : resolve()));
+			});
+		}
 	});
 });

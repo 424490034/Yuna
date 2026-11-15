@@ -15,6 +15,73 @@ export function isAbortError(error: unknown): boolean {
 	return name === 'AbortError' || name === 'TimeoutError';
 }
 
+/** 创建中止错误（优先保留信号携带的原始原因） */
+function abortErrorOf(signal: AbortSignal): unknown {
+	if (signal.reason !== undefined) {
+		return signal.reason;
+	}
+	const error = new Error('The operation was aborted.');
+	error.name = 'AbortError';
+	return error;
+}
+
+/** 取消响应体（已消费/已锁定时忽略失败） */
+async function cancelResponseBody(response: Response): Promise<void> {
+	try {
+		await response.body?.cancel();
+	} catch {
+		/* 响应体已消费或不可取消 */
+	}
+}
+
+/**
+ * 在超时/取消作用域内读取响应文本。
+ * @param response 已返回响应头的响应
+ * @param signal 合并了超时与外部取消的信号
+ * @returns 响应文本；中止时主动取消响应体并抛出中止错误
+ */
+export async function readResponseText(
+	response: Response,
+	signal: AbortSignal,
+): Promise<string> {
+	if (signal.aborted) {
+		// info 不等待 cancel：自定义 body 的 cancel 可能永不 resolve，传入信号已中止必须立即失败
+		void cancelResponseBody(response);
+		throw abortErrorOf(signal);
+	}
+	let settled = false;
+	return new Promise<string>((resolve, reject) => {
+		const onAbort = (): void => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			signal.removeEventListener('abort', onAbort);
+			void cancelResponseBody(response);
+			reject(abortErrorOf(signal));
+		};
+		signal.addEventListener('abort', onAbort, { once: true });
+		response.text().then(
+			(text) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				signal.removeEventListener('abort', onAbort);
+				resolve(text);
+			},
+			(error: unknown) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				signal.removeEventListener('abort', onAbort);
+				reject(error);
+			},
+		);
+	});
+}
+
 /**
  * 在超时窗口内执行请求；超时或外部信号中止后 signal 触发中止。
  * @param timeoutMs 超时毫秒

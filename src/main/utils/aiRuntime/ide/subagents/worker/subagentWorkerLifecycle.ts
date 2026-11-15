@@ -35,6 +35,12 @@ const leaseExitDetachers = new Map<string, () => void>();
 /** 任务 id → 降级原因（同任务失败后不再送回 worker） */
 const degradedTasks = new Map<string, string>();
 
+/** 任务 id → 正在开启租约（用于覆盖 acquire/计划计算的等待窗口） */
+const pendingLeaseOpens = new Set<string>();
+
+/** 任务 id → 等待窗口内已被释放（登记租约前据此终止 worker） */
+const settledLeaseOpens = new Set<string>();
+
 /** 带超时的 promise 包装（超时 reject，调用方回退） */
 async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,39 +109,58 @@ export async function openSubagentWorkerLease(input: {
   if (!pool.stats().enabled) {
     return { status: 'disabled' };
   }
-  let lease: SubagentWorkerLease;
+  pendingLeaseOpens.add(input.taskId);
+  settledLeaseOpens.delete(input.taskId);
   try {
-    lease = await withTimeout(pool.acquire(), WORKER_LEASE_OPEN_TIMEOUT_MS, 'worker 租约获取');
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    aiLogger.warn(`[subagent-worker] 租约获取失败，回退进程内路径: ${reason}`);
-    return { status: 'fallback', reason };
-  }
-  try {
-    const plan = await withTimeout(
-      planOnLease(lease, input),
-      WORKER_LEASE_OPEN_TIMEOUT_MS,
-      'worker 计划计算',
-    );
-    leases.set(input.taskId, lease);
-    // info 崩溃即释放登记：任务侧仍按原路径收尾，worker 归属信息只用于日志/观测
-    const detachExit = lease.onExit((reason) => {
-      leases.delete(input.taskId);
-      leaseExitDetachers.delete(input.taskId);
-      aiLogger.warn(`[subagent-worker] worker 退出，任务 ${input.taskId} 回退进程内收尾: ${reason}`);
-    });
-    leaseExitDetachers.set(input.taskId, detachExit);
-    return {
-      status: 'worker',
-      workerId: lease.workerId,
-      decision: plan.decision,
-      budget: plan.budget,
-    };
-  } catch (error) {
-    void lease.terminate('计划计算失败').catch(() => undefined);
-    const reason = error instanceof Error ? error.message : String(error);
-    aiLogger.warn(`[subagent-worker] 计划计算失败，回退进程内路径: ${reason}`);
-    return { status: 'fallback', reason };
+    let lease: SubagentWorkerLease;
+    try {
+      lease = await withTimeout(pool.acquire(), WORKER_LEASE_OPEN_TIMEOUT_MS, 'worker 租约获取');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      aiLogger.warn(`[subagent-worker] 租约获取失败，回退进程内路径: ${reason}`);
+      return { status: 'fallback', reason };
+    }
+    // info 等待期间任务已结束：立即终止并归还 worker，绝不登记到任务
+    if (settledLeaseOpens.has(input.taskId)) {
+      void lease.terminate('任务已结束').catch(() => undefined);
+      aiLogger.info(`[subagent-worker] 任务 ${input.taskId} 在租约等待期间结束，terminate worker`);
+      return { status: 'fallback', reason: '任务已结束' };
+    }
+    try {
+      const plan = await withTimeout(
+        planOnLease(lease, input),
+        WORKER_LEASE_OPEN_TIMEOUT_MS,
+        'worker 计划计算',
+      );
+      // info 计划计算期间任务已结束：同样终止而非登记，避免租约永久占用
+      if (settledLeaseOpens.has(input.taskId)) {
+        void lease.terminate('任务已结束').catch(() => undefined);
+        aiLogger.info(`[subagent-worker] 任务 ${input.taskId} 在计划计算期间结束，terminate worker`);
+        return { status: 'fallback', reason: '任务已结束' };
+      }
+      leases.set(input.taskId, lease);
+      // info 崩溃即释放登记：任务侧仍按原路径收尾，worker 归属信息只用于日志/观测
+      const detachExit = lease.onExit((reason) => {
+        leases.delete(input.taskId);
+        leaseExitDetachers.delete(input.taskId);
+        aiLogger.warn(`[subagent-worker] worker 退出，任务 ${input.taskId} 回退进程内收尾: ${reason}`);
+      });
+      leaseExitDetachers.set(input.taskId, detachExit);
+      return {
+        status: 'worker',
+        workerId: lease.workerId,
+        decision: plan.decision,
+        budget: plan.budget,
+      };
+    } catch (error) {
+      void lease.terminate('计划计算失败').catch(() => undefined);
+      const reason = error instanceof Error ? error.message : String(error);
+      aiLogger.warn(`[subagent-worker] 计划计算失败，回退进程内路径: ${reason}`);
+      return { status: 'fallback', reason };
+    }
+  } finally {
+    pendingLeaseOpens.delete(input.taskId);
+    settledLeaseOpens.delete(input.taskId);
   }
 }
 
@@ -154,6 +179,10 @@ async function planOnLease(
 /** 释放任务租约（幂等；终态回调与移除线程共用） */
 export function releaseSubagentWorkerTask(taskId: string, reason?: string): void {
   degradedTasks.delete(taskId);
+  // info 覆盖等待窗口：租约尚未登记时先打墓碑，open 返回后据此直接终止 worker
+  if (pendingLeaseOpens.has(taskId)) {
+    settledLeaseOpens.add(taskId);
+  }
   const lease = leases.get(taskId);
   if (!lease) {
     return;

@@ -109,6 +109,8 @@ interface WorkerRecord {
   busy: boolean;
   /** 是否已退出（租约失效判定） */
   dead: boolean;
+  /** 池关闭后等待租约归还再终止 */
+  draining: boolean;
   /** 空闲回收定时器 */
   idleTimer?: ReturnType<typeof setTimeout>;
   /** 池自身退出订阅解绑 */
@@ -270,7 +272,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         }
         eventDetachers.clear();
         record.busy = false;
-        if (shuttingDown || record.dead) {
+        if (record.draining || shuttingDown || record.dead) {
           forget(record);
           if (!record.dead) {
             void record.handle.terminate(shutdownReason);
@@ -334,6 +336,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         handle,
         busy: false,
         dead: false,
+        draining: false,
         detachPoolExit: () => undefined,
         leaseExitHandlers: new Set(),
       };
@@ -452,17 +455,17 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       for (const waiter of waiting.splice(0)) {
         rejectWaiter(waiter, error);
       }
-      const records = [...workers.values()];
-      workers.clear();
-      await Promise.all(
-        records.map(async (record) => {
-          record.detachPoolExit();
-          if (record.idleTimer !== undefined) {
-            clearTimeout(record.idleTimer);
-          }
-          await record.handle.terminate(reason);
-        }),
-      );
+      // info 只终止空闲 worker；忙碌 worker 标记 draining，待租约归还时终止，保证在途轮次完成
+      const terminations: Promise<void>[] = [];
+      for (const record of [...workers.values()]) {
+        if (record.busy) {
+          record.draining = true;
+          continue;
+        }
+        forget(record);
+        terminations.push(Promise.resolve(record.handle.terminate(reason)));
+      }
+      await Promise.all(terminations);
     },
   };
 }

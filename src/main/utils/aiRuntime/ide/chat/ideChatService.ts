@@ -1562,6 +1562,7 @@ import {
 import {
   toolCallMarkerLegacy,
   toolResultMarkerLegacy,
+  resolveToolResultDisplayText,
   createTranscriptAppender,
   type TranscriptAppender,
 } from './subAgentTranscriptCore';
@@ -13193,14 +13194,13 @@ export async function buildIdeToolSet(
                     // info 工具结果（含失败）：liveAssistantContent 追加 legacy 结果标记 + transcript 摘要
                     // info AI SDK 6 成功字段为 output（旧版 result），双字段兼容读取
                     const success = part.type === 'tool-result';
+                    // info 失败路径优先 error，缺失时回落 output，避免失败原因丢成空文本
                     const rawResult = success
                       ? ((part as unknown as { output?: unknown }).output ??
                         (part as unknown as { result?: unknown }).result)
-                      : (part as unknown as { error?: unknown }).error;
-                    const resultText =
-                      typeof rawResult === 'string'
-                        ? rawResult
-                        : (JSON.stringify(rawResult) ?? '');
+                      : ((part as unknown as { error?: unknown }).error ??
+                        (part as unknown as { output?: unknown }).output);
+                    const resultText = resolveToolResultDisplayText(rawResult);
                     const name =
                       (part as unknown as { toolName?: string }).toolName ?? '';
                     subAgentRegistry.appendLive(task.id, {

@@ -37,6 +37,8 @@ import {
   type ProviderSessionRecord,
 } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
+// info 出站前账户预选：先完成真实 current→selected 切换，再构建链式载荷
+import { createAuthRotationSelector } from './authRotationFetch';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
 // info provider 原生文件占位 URL → Responses input_image.file_id 改写（无占位时零改动直通）
@@ -391,7 +393,10 @@ export function createOpenAIResponsesLanguageModel(
       config.apiKeys,
       {
         onAccountSwitch: handleAccountSwitch,
-        // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+        // info 真实当前账户：与 preflight 共用同一判定源，避免 HTTP fetch 用主 Key 误判切换来源
+        currentAccountKey: () => activeAccountKey,
+        primaryKey: config.apiKey,
+        // info 主 Key 回收（opt-in）：主账户健康恢复时允许轮转回主，默认关闭保持粘性
         ...(config.rotationReclaimPrimaryKey === true
           ? { reclaimPrimaryKey: true }
           : {}),
@@ -399,6 +404,20 @@ export function createOpenAIResponsesLanguageModel(
     ),
     { providerVendorId: config.provider },
   ) as FetchFunction;
+
+  // info 出站账户预选（与 fetch 轮转共用账户池）：在构建链式请求体前完成真实
+  // info current→selected 切换，保证 previous_response_id 归属选中账号；同账号不发回调
+  const preflightSelector =
+    config.apiKeys && config.apiKeys.length > 1
+      ? createAuthRotationSelector(config.provider, config.apiKeys, {
+          onAccountSwitch: handleAccountSwitch,
+          currentAccountKey: () => activeAccountKey,
+          primaryKey: config.apiKey,
+          ...(config.rotationReclaimPrimaryKey === true
+            ? { reclaimPrimaryKey: true }
+            : {}),
+        })
+      : undefined;
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
   const effortFallbackState = createReasoningEffortFallbackState();
@@ -470,6 +489,8 @@ export function createOpenAIResponsesLanguageModel(
     // info 会话记忆命中：直接应用降级档（若有）后首发
     const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
     let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
+    // info 构建链式载荷前先预选账户：切换回调在此完成，链状态归选中账号所有
+    preflightSelector?.select();
     // info 链式续接（门控通过才执行）：input 为数组且链可续时截去已上报前缀
     const rawInput = payload.input;
     payload = applyChainToPayload(payload);
@@ -675,6 +696,8 @@ export function createOpenAIResponsesLanguageModel(
             buildBody: () => buildWebSocketPayload(body),
             rotation: {
               onAccountSwitch: handleAccountSwitch,
+              // info 真实当前账户：B 冷却回切主 Key 时也要触发切换（不再用主 Key 猜 from）
+              currentAccountKey: () => activeAccountKey,
               ...(config.rotationReclaimPrimaryKey === true ? { reclaimPrimaryKey: true } : {}),
             },
           });

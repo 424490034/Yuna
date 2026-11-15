@@ -131,4 +131,41 @@ describe('useAgentSession navScopeAgentIds', () => {
 		});
 		expect(result.current.sessionsByThread.t1.navScopeAgentIds).toEqual(['a']);
 	});
+
+	it('快照刷新保留用户固定的已完成选中项', () => {
+		const { result } = renderHook(() => useAgentSession());
+		act(() => {
+			restoreThread(result.current.restoreAgentSession, 't1');
+		});
+		act(() => {
+			result.current.setSelectedAgent('t1', 'a', ['a']);
+		});
+		act(() => {
+			result.current.restoreAgentSession('t1', {
+				agents: {
+					a: makeAgent('a'),
+					b: { ...makeAgent('b'), status: 'running', updatedAt: 10 },
+				},
+				pendingUserInput: null,
+			});
+		});
+		expect(result.current.sessionsByThread.t1.selectedAgentId).toBe('a');
+	});
+
+	it('未固定选中时快照刷新仍自动跟随最新活跃项', () => {
+		const { result } = renderHook(() => useAgentSession());
+		act(() => {
+			restoreThread(result.current.restoreAgentSession, 't1');
+		});
+		act(() => {
+			result.current.restoreAgentSession('t1', {
+				agents: {
+					a: makeAgent('a'),
+					c: { ...makeAgent('c'), status: 'running', updatedAt: 10 },
+				},
+				pendingUserInput: null,
+			});
+		});
+		expect(result.current.sessionsByThread.t1.selectedAgentId).toBe('c');
+	});
 });

@@ -16,6 +16,8 @@ import { WorkerRpcClosedError } from './workerRpcCore';
 interface FakeWorker extends SubagentWorkerHandle {
   /** 触发退出（模拟崩溃） */
   crash(reason: string): void;
+  /** 挂起指定方法的下一次调用，返回放行函数 */
+  holdCall(method: string): () => void;
   /** 是否已终止 */
   readonly terminated: boolean;
 }
@@ -25,11 +27,18 @@ function createFakeWorker(id: string): FakeWorker {
   const exitHandlers = new Set<(reason: string) => void>();
   let dead = false;
   let terminated = false;
+  let heldMethod: string | undefined;
+  let heldGate: Promise<void> | undefined;
+  let releaseHeld: (() => void) | undefined;
+  let rejectHeld: ((error: Error) => void) | undefined;
   return {
     id,
     call<T>(method: string): Promise<T> {
       if (dead || terminated) {
         return Promise.reject(new WorkerRpcClosedError('worker 已退出'));
+      }
+      if (heldMethod === method && heldGate) {
+        return heldGate.then(() => method as T);
       }
       if (method === 'ping') {
         return Promise.resolve('pong' as T);
@@ -52,9 +61,23 @@ function createFakeWorker(id: string): FakeWorker {
       }
       exitHandlers.clear();
     },
+    holdCall(method) {
+      heldMethod = method;
+      heldGate = new Promise<void>((resolve, reject) => {
+        releaseHeld = resolve;
+        rejectHeld = reject;
+      });
+      return () => {
+        heldMethod = undefined;
+        releaseHeld?.();
+        releaseHeld = undefined;
+        rejectHeld = undefined;
+      };
+    },
     terminate() {
       terminated = true;
       dead = true;
+      rejectHeld?.(new WorkerRpcClosedError('worker 已终止'));
     },
     get terminated() {
       return terminated;
@@ -177,6 +200,58 @@ describe('createSubagentWorkerPool', () => {
     expect(pool.stats().shutdown).toBe(true);
     lease.release();
     await expect(pool.acquire()).rejects.toBeInstanceOf(WorkerRpcClosedError);
+  });
+
+  it('关闭只终止空闲 worker：忙碌 worker 的在途调用可完成，归还后才终止', async () => {
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 2 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const busyLease = await pool.acquire();
+    const idleLease = await pool.acquire();
+    idleLease.release();
+    const [busyWorker, idleWorker] = workers;
+    const finishTurn = busyWorker.holdCall('runTurn');
+    let completed = false;
+    const inFlight = busyLease.call('runTurn').then(() => {
+      completed = true;
+    });
+    void inFlight.catch(() => undefined);
+    await pool.shutdown('设置已变更');
+    expect(busyWorker.terminated).toBe(false);
+    expect(idleWorker.terminated).toBe(true);
+    finishTurn();
+    await expect(inFlight).resolves.toBeUndefined();
+    expect(completed).toBe(true);
+    busyLease.release();
+    await Promise.resolve();
+    expect(busyWorker.terminated).toBe(true);
+    expect(pool.stats().workers).toBe(0);
+  });
+
+  it('关闭时拒绝等待者，且忙碌 worker 归还后仍按关闭原因终止', async () => {
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const busyLease = await pool.acquire();
+    const queued = pool.acquire();
+    await pool.shutdown('关闭');
+    await expect(queued).rejects.toBeInstanceOf(WorkerRpcClosedError);
+    expect(workers[0].terminated).toBe(false);
+    busyLease.release();
+    await Promise.resolve();
+    expect(workers[0].terminated).toBe(true);
   });
 
   it('禁用状态下 acquire 直接拒绝（调用方走原路径）', async () => {

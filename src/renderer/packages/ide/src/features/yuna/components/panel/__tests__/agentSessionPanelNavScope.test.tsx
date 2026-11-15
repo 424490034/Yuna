@@ -42,6 +42,7 @@ function makeSession(selectedAgentId: string | null, navScopeAgentIds: string[] 
 			c: makeAgent('c', '任务C', 3),
 		},
 		selectedAgentId,
+		selectionPinned: selectedAgentId !== null,
 		pendingUserInput: null,
 		navScopeAgentIds,
 	};

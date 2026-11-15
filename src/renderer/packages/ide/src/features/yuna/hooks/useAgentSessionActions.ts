@@ -142,11 +142,13 @@ export function useAgentSessionActions(
 				);
 				return false;
 			}
-			setSelectedAgent(currentId, agentId);
+			// info 发送成功保持当前卡片分组作用域，避免详情导航回弹到整会话
+			const scopeAgentIds = getAgentSession(currentId)?.navScopeAgentIds ?? undefined;
+			setSelectedAgent(currentId, agentId, scopeAgentIds);
 			showTransientToast(true, t('agent.session.sentToast'));
 			return true;
 		},
-		[currentId, shell, showTransientToast, t, setSelectedAgent]
+		[currentId, shell, showTransientToast, t, setSelectedAgent, getAgentSession]
 	);
 
 	const onSubmitAgentUserInput = useCallback(

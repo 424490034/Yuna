@@ -505,6 +505,8 @@ function mapEventToPart(event: WorkerTurnEvent): WorkerSubagentStreamPart | null
             toolCallId: event.toolCallId,
             toolName: event.toolName,
             output: event.output,
+            // info 失败原因同步到 error：UI 轨迹/抽屉/transcript 统一读取该字段
+            error: new Error(event.output),
             ...(event.modelOutput ? { modelOutput: event.modelOutput } : {}),
             isError: true,
           }

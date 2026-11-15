@@ -60,6 +60,17 @@ export function transcriptChunkToText(chunk: SubAgentTranscriptChunk): string {
   }
 }
 
+/** 工具结果展示文本：Error 取 message，其余保持字符串/JSON 的原有展示语义 */
+export function resolveToolResultDisplayText(raw: unknown): string {
+  if (typeof raw === 'string') {
+    return raw;
+  }
+  if (raw instanceof Error) {
+    return raw.message;
+  }
+  return JSON.stringify(raw) ?? '';
+}
+
 /** 工具结果标记转义：防止 result 内嵌 </tool_result> 破坏标记结构 */
 export function escapeToolResultForMarker(raw: string): string {
   return raw.split('</tool_result>').join('</tool\u200c_result>');
