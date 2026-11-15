@@ -79,7 +79,7 @@ describe('external plugin manifest validator', () => {
     const manifest = parseExternalManifest(
       createManifest({
         hooks: ['beforeFinalize', 'afterComplete', 'onError'],
-        permissions: ['log', 'storage', 'metadata', 'notify', 'http'],
+        permissions: ['log', 'storage', 'metadata', 'notify', 'http', 'crypto'],
         main: 'main.js',
         rules: undefined,
       }),

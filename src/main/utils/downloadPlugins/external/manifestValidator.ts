@@ -43,6 +43,7 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'metadata',
   'notify',
   'http',
+  'crypto',
 ]);
 
 /** 外部插件标识格式 */
