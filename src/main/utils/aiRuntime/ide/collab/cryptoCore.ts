@@ -43,8 +43,13 @@ function deriveKey(passphrase: string, salt: Buffer): Buffer {
 }
 
 /** 计算口令校验值 */
-function buildVerifier(key: Buffer): string {
+export function buildRoomVerifier(key: Buffer): string {
   return createHmac('sha256', key).update('collab-room-verifier').digest('hex');
+}
+
+/** 按房间盐派生密钥（relay guest 收到盐后本地派生） */
+export function deriveRoomKey(passphrase: string, saltBase64: string): Buffer {
+  return deriveKey(passphrase.trim(), Buffer.from(saltBase64, 'base64'));
 }
 
 /** 口令非空时创建房间密钥材料 */
@@ -55,7 +60,7 @@ export function createRoomSecrets(passphrase?: string): CollabRoomSecrets | unde
   }
   const salt = randomBytes(SALT_LENGTH);
   const key = deriveKey(secret, salt);
-  return { salt: salt.toString('base64'), verifier: buildVerifier(key), key };
+  return { salt: salt.toString('base64'), verifier: buildRoomVerifier(key), key };
 }
 
 /** 校验口令是否匹配房间密钥材料 */
@@ -65,7 +70,7 @@ export function verifyRoomPassphrase(passphrase: string | undefined, secrets: Co
     return false;
   }
   const salt = Buffer.from(secrets.salt, 'base64');
-  const candidate = buildVerifier(deriveKey(secret, salt));
+  const candidate = buildRoomVerifier(deriveKey(secret, salt));
   const expected = Buffer.from(secrets.verifier, 'hex');
   const actual = Buffer.from(candidate, 'hex');
   return expected.length === actual.length && timingSafeEqual(expected, actual);

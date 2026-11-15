@@ -1,0 +1,340 @@
+/**
+ * 共享会话流模型：按 seq 去重、乱序缓冲、快照重建与消息块投影。
+ * 纯函数实现，便于组件与单元测试共用同一套语义。
+ */
+import type {
+	CollabFrameScope,
+	CollabHostFrame,
+	CollabMessageBlock,
+	CollabMessageEntry,
+	CollabOpFrame,
+} from '../../../types/collabTypes';
+
+/** 流状态 */
+export interface CollabStreamState {
+	/** 房间标识 */
+	roomId: string;
+	/** 会话标识 */
+	sessionId: string;
+	/** guest 显示名 */
+	displayName: string;
+	/** 是否只读 */
+	readOnly: boolean;
+	/** 共享范围 */
+	scope: CollabFrameScope;
+	/** 参与者数量 */
+	participants: number;
+	/** 已重建条目 */
+	entries: CollabMessageEntry[];
+	/** 已应用最大操作序号 */
+	lastSeq: number;
+	/** 乱序缓冲 */
+	pending: Map<number, CollabOpFrame>;
+	/** 快照块缓冲 */
+	chunks: Map<number, { entries: CollabMessageEntry[]; chunkCount: number; chunkIndex: number }>;
+	/** 快照块总数 */
+	chunkCount: number | null;
+	/** 期望的整体摘要 */
+	expectedDigest: string | null;
+	/** 是否处于重同步等待 */
+	resync: boolean;
+	/** 结束原因 */
+	endedReason: string | null;
+	/** 最近错误 */
+	error: { code: string; message: string } | null;
+}
+
+/** 消息展示分段 */
+export type CollabMessageSegment =
+	| { type: 'text'; text: string }
+	| { type: 'code'; language: string; code: string }
+	| { type: 'meta'; label: string; detail: string };
+
+/** 消息视图 */
+export interface CollabMessageView {
+	/** 稳定 key */
+	key: string;
+	/** 角色 */
+	role: string;
+	/** 角色文案 */
+	roleLabel: string;
+	/** 时间戳 */
+	timestamp?: number;
+	/** 展示分段 */
+	segments: CollabMessageSegment[];
+}
+
+/** 代码块正则（```lang 换行 内容 ```） */
+const FENCE_PATTERN = /```([A-Za-z0-9_+-]*)\r?\n([\s\S]*?)```/g;
+
+/** 创建空流状态 */
+export function createCollabStreamState(): CollabStreamState {
+	return {
+		roomId: '',
+		sessionId: '',
+		displayName: '',
+		readOnly: true,
+		scope: 'session',
+		participants: 0,
+		entries: [],
+		lastSeq: 0,
+		pending: new Map(),
+		chunks: new Map(),
+		chunkCount: null,
+		expectedDigest: null,
+		resync: false,
+		endedReason: null,
+		error: null,
+	};
+}
+
+/** 复制状态并保留可写缓冲容器 */
+function cloneState(state: CollabStreamState): CollabStreamState {
+	return {
+		...state,
+		entries: [...state.entries],
+		pending: new Map(state.pending),
+		chunks: new Map(state.chunks),
+	};
+}
+
+/** 条目去重键 */
+function entryKey(entry: CollabMessageEntry, index: number): string {
+	return typeof entry.id === 'string' && entry.id ? entry.id : `entry-${index + 1}`;
+}
+
+/** 去重并按位置重建条目 */
+function mergeEntries(entries: CollabMessageEntry[]): CollabMessageEntry[] {
+	const seen = new Set<string>();
+	const result: CollabMessageEntry[] = [];
+	entries.forEach((entry, index) => {
+		const key = entryKey(entry, index);
+		if (seen.has(key)) {
+			return;
+		}
+		seen.add(key);
+		result.push(entry);
+	});
+	return result;
+}
+
+/** 重置为等待快照 */
+function resetForResync(state: CollabStreamState): void {
+	state.entries = [];
+	state.lastSeq = 0;
+	state.pending = new Map();
+	state.chunks = new Map();
+	state.chunkCount = null;
+	state.expectedDigest = null;
+	state.resync = true;
+}
+
+/** 应用单条操作 */
+function applyOp(state: CollabStreamState, op: CollabOpFrame): void {
+	if (op.kind === 'scope-update' && op.scope) {
+		state.scope = op.scope;
+		return;
+	}
+	if (op.kind !== 'entry-append' || !op.entry) {
+		return;
+	}
+	const key = op.entryId ?? (typeof op.entry.id === 'string' ? op.entry.id : `entry-${op.seq}`);
+	const existing = state.entries.findIndex((entry, index) => entryKey(entry, index) === key);
+	if (existing >= 0) {
+		state.entries[existing] = op.entry;
+		return;
+	}
+	state.entries.push(op.entry);
+}
+
+/** 连续应用缓冲操作 */
+function drainPending(state: CollabStreamState): void {
+	for (;;) {
+		const next = state.pending.get(state.lastSeq + 1);
+		if (!next) {
+			return;
+		}
+		state.pending.delete(state.lastSeq + 1);
+		state.lastSeq = next.seq;
+		applyOp(state, next);
+	}
+}
+
+/** 收齐快照块后重建条目 */
+function applySnapshotChunk(state: CollabStreamState, frame: Extract<CollabHostFrame, { t: 'snapshot-chunk' }>): void {
+	if (state.chunkCount !== null && state.chunkCount !== frame.chunkCount) {
+		state.chunks.clear();
+	}
+	state.chunkCount = frame.chunkCount;
+	state.chunks.set(frame.chunkIndex, {
+		chunkIndex: frame.chunkIndex,
+		chunkCount: frame.chunkCount,
+		entries: frame.entries,
+	});
+	if (state.chunks.size < frame.chunkCount) {
+		return;
+	}
+	const assembled: CollabMessageEntry[] = [];
+	for (let index = 0; index < frame.chunkCount; index += 1) {
+		const part = state.chunks.get(index);
+		if (!part) {
+			return;
+		}
+		assembled.push(...part.entries);
+	}
+	state.entries = mergeEntries(assembled);
+	state.chunks.clear();
+	state.chunkCount = null;
+	state.resync = false;
+	drainPending(state);
+}
+
+/** 应用一帧并返回新状态 */
+export function applyCollabFrame(current: CollabStreamState, frame: CollabHostFrame): CollabStreamState {
+	const state = cloneState(current);
+	if (frame.t === 'welcome') {
+		state.roomId = frame.roomId;
+		state.sessionId = frame.sessionId;
+		state.displayName = frame.displayName;
+		state.readOnly = frame.readOnly;
+		state.lastSeq = frame.seq;
+		state.entries = [];
+		state.pending = new Map();
+		state.chunks = new Map();
+		state.chunkCount = null;
+		state.expectedDigest = frame.snapshotDigest;
+		state.resync = false;
+		state.endedReason = null;
+		state.error = null;
+		return state;
+	}
+	if (frame.t === 'snapshot-chunk') {
+		applySnapshotChunk(state, frame);
+		return state;
+	}
+	if (frame.t === 'state') {
+		state.participants = frame.participants;
+		state.scope = frame.scope;
+		return state;
+	}
+	if (frame.t === 'op') {
+		if (frame.op.seq <= state.lastSeq) {
+			return state;
+		}
+		if (frame.op.seq > state.lastSeq + 1) {
+			state.pending.set(frame.op.seq, frame.op);
+			return state;
+		}
+		state.lastSeq = frame.op.seq;
+		applyOp(state, frame.op);
+		drainPending(state);
+		return state;
+	}
+	if (frame.t === 'bye') {
+		state.endedReason = frame.reason;
+		return state;
+	}
+	if (frame.t === 'error') {
+		state.error = { code: frame.code, message: frame.message };
+		if (frame.resync) {
+			resetForResync(state);
+		}
+		return state;
+	}
+	return state;
+}
+
+/** 批量应用帧 */
+export function applyCollabFrames(current: CollabStreamState, frames: readonly CollabHostFrame[]): CollabStreamState {
+	return frames.reduce((state, frame) => applyCollabFrame(state, frame), current);
+}
+
+/** 判断是否可展示的消息条目 */
+function isMessageEntry(entry: CollabMessageEntry): boolean {
+	return entry.kind === 'message' || entry.kind === 'custom_message';
+}
+
+/** 角色文案 */
+export function collabRoleLabel(role: string | undefined): string {
+	if (role === 'user') return '用户';
+	if (role === 'assistant') return '助手';
+	if (role === 'tool') return '工具';
+	if (role === 'system') return '系统';
+	return '消息';
+}
+
+/** 安全字符串化 */
+function stringifyValue(value: unknown): string {
+	if (typeof value === 'string') return value;
+	try {
+		return JSON.stringify(value, null, 2) ?? '';
+	} catch {
+		return String(value);
+	}
+}
+
+/** 文本按代码围栏切分为文本/代码段 */
+function splitText(text: string): CollabMessageSegment[] {
+	const segments: CollabMessageSegment[] = [];
+	let cursor = 0;
+	FENCE_PATTERN.lastIndex = 0;
+	for (;;) {
+		const match = FENCE_PATTERN.exec(text);
+		if (!match) break;
+		const head = text.slice(cursor, match.index);
+		if (head.trim()) {
+			segments.push({ type: 'text', text: head.trimEnd() });
+		}
+		segments.push({ type: 'code', language: match[1] || 'text', code: match[2] ?? '' });
+		cursor = match.index + match[0].length;
+	}
+	const tail = text.slice(cursor);
+	if (tail.trim()) {
+		segments.push({ type: 'text', text: tail.trimEnd() });
+	}
+	return segments;
+}
+
+/** 单块投影 */
+function blockSegments(block: CollabMessageBlock): CollabMessageSegment[] {
+	if (block.type === 'text' || block.type === 'thinking') {
+		return splitText(block.text);
+	}
+	if (block.type === 'tool-call') {
+		return [
+			{ type: 'meta', label: `调用 ${block.toolName}`, detail: '' },
+			{ type: 'code', language: 'json', code: stringifyValue(block.input) },
+		];
+	}
+	if (block.type === 'tool-result') {
+		const output = block.output;
+		const body = typeof output === 'string' ? output : stringifyValue(output);
+		return [{ type: 'meta', label: `结果 ${block.toolName}`, detail: '' }, ...splitText(body)];
+	}
+	if (block.type === 'image') {
+		const bytes = block.data ? Math.round((block.data.length * 3) / 4) : 0;
+		return [{ type: 'meta', label: '图片', detail: `${block.mediaType || '未知格式'} · ${bytes} 字节（内容不展示）` }];
+	}
+	if (block.type === 'image-ref') {
+		return [{ type: 'meta', label: '图片引用', detail: block.relPath }];
+	}
+	return [{ type: 'meta', label: block.isDir ? '目录引用' : '文件引用', detail: block.relPath }];
+}
+
+/** 条目投影为消息视图 */
+export function toMessageView(entry: CollabMessageEntry, index: number): CollabMessageView {
+	const blocks = entry.blocks?.length ? entry.blocks : [{ type: 'text' as const, text: entry.content ?? '' }];
+	const segments = blocks.flatMap(block => blockSegments(block));
+	return {
+		key: entryKey(entry, index),
+		role: entry.role ?? (entry.kind === 'custom_message' ? 'user' : 'assistant'),
+		roleLabel: collabRoleLabel(entry.role),
+		...(typeof entry.timestamp === 'number' ? { timestamp: entry.timestamp } : {}),
+		segments: segments.length > 0 ? segments : [{ type: 'text', text: '（空消息）' }],
+	};
+}
+
+/** 从流状态投影消息列表 */
+export function toMessageViews(state: CollabStreamState): CollabMessageView[] {
+	return state.entries.filter(isMessageEntry).map((entry, index) => toMessageView(entry, index));
+}

@@ -45,13 +45,84 @@ export interface CollabGuestView {
 	lastSeq: number;
 }
 
-/** 协作帧（渲染层只读取类型/序号，不透传业务字段） */
-export interface CollabFrameView {
-	/** 帧类型 */
-	t: string;
+/** 共享范围联合 */
+export type CollabFrameScope = 'session' | 'room';
+
+/** 会话消息内容块（渲染层只读取可展示字段） */
+export type CollabMessageBlock =
+	| { type: 'text'; text: string }
+	| { type: 'thinking'; text: string }
+	| { type: 'tool-call'; toolCallId: string; toolName: string; input?: unknown }
+	| { type: 'tool-result'; toolCallId: string; toolName: string; output?: unknown }
+	| { type: 'image'; mediaType: string; data?: string }
+	| { type: 'image-ref'; relPath: string; sha256?: string }
+	| { type: 'file-ref'; relPath: string; isDir?: boolean };
+
+/** 会话条目（渲染层只读取消息展示字段） */
+export interface CollabMessageEntry {
+	/** 条目 id */
+	id?: string;
+	/** 父条目 id */
+	parentId?: string | null;
+	/** 时间戳 */
+	timestamp?: number;
+	/** 条目类型 */
+	kind?: string;
+	/** 消息角色 */
+	role?: string;
+	/** 纯文本正文 */
+	content?: string;
+	/** 结构化内容块 */
+	blocks?: CollabMessageBlock[];
+}
+
+/** 增量操作 */
+export interface CollabOpFrame {
+	/** 全局序号 */
+	seq: number;
+	/** 操作类型 */
+	kind: 'entry-append' | 'scope-update';
+	/** 条目 id */
+	entryId?: string;
+	/** 会话条目 */
+	entry?: CollabMessageEntry;
+	/** 共享范围 */
+	scope?: CollabFrameScope;
+}
+
+/** 协作帧公共字段 */
+interface CollabFrameBase {
+	/** 协议版本 */
+	v: number;
+	/** 会话标识 */
+	sessionId: string;
 	/** 帧序号 */
 	seq: number;
 }
+
+/** host 下行帧联合 */
+export type CollabHostFrame =
+	| (CollabFrameBase & {
+			t: 'welcome';
+			roomId: string;
+			entryCount: number;
+			snapshotDigest: string;
+			readOnly: boolean;
+			displayName: string;
+			baseSeq: number;
+	  })
+	| (CollabFrameBase & {
+			t: 'snapshot-chunk';
+			chunkIndex: number;
+			chunkCount: number;
+			entries: CollabMessageEntry[];
+			digest: string;
+			final: boolean;
+	  })
+	| (CollabFrameBase & { t: 'op'; op: CollabOpFrame })
+	| (CollabFrameBase & { t: 'state'; participants: number; scope: CollabFrameScope })
+	| (CollabFrameBase & { t: 'bye'; reason: string })
+	| (CollabFrameBase & { t: 'error'; code: string; message: string; resync?: boolean });
 
 /** 协作 RPC 请求体 */
 export interface CollabRpcBody {
@@ -91,8 +162,10 @@ export interface CollabRpcResponse {
 	hostId?: string;
 	/** guest 视图 */
 	guest?: CollabGuestView;
+	/** host 视角的 guest 列表 */
+	guests?: CollabGuestView[];
 	/** 帧列表 */
-	frames?: CollabFrameView[];
+	frames?: CollabHostFrame[];
 	/** 当前角色 */
 	role?: 'host' | 'guest';
 	/** 是否要求重同步 */

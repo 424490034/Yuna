@@ -6,13 +6,14 @@ import type { CollabGuestRecord, CollabGuestView, CollabRoomRecord, CollabRoomVi
 /** 生成房间公共视图 */
 export function roomView(room: CollabRoomRecord): CollabRoomView {
   const relay = room.relay?.describe();
+  const relayGuests = (room.relay?.peerViews() ?? []).filter(peer => peer.role === 'guest').length;
   return {
     roomId: room.roomId,
     hostId: room.hostId,
     sessionId: room.sessionId,
     scope: room.scope,
     readOnly: room.readOnly,
-    participants: room.guests.size + 1,
+    participants: room.guests.size + relayGuests + 1,
     entryCount: room.entries.length,
     snapshotDigest: room.snapshotDigest,
     baseSeq: room.log.baseSeq,
