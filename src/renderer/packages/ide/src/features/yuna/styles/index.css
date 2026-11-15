@@ -24387,6 +24387,11 @@ button.ref-scm-section-head--toggle:hover {
   margin-top: 32px;
 }
 
+/* 嵌入聚合面板 tab 的区块：与外层 tab 间距由容器负责，去除额外上边距 */
+.ref-settings-section--flush {
+  margin-top: 0;
+}
+
 .ref-settings-field-row {
   display: flex;
   align-items: center;
@@ -38775,10 +38780,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-capability-source-list {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+/* 来源视图顶部说明与刷新按钮同排：说明占满剩余宽度并去除段落外边距 */
+.ref-settings-provider-group-head .ref-settings-capability-group-desc {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 .ref-capability-source-card {
@@ -38793,10 +38805,76 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-capability-source-title {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 来源卡片折叠触发器：整块标题可点击，键盘聚焦有可见轮廓 */
+.ref-capability-source-toggle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-capability-source-toggle:focus-visible {
+  outline: 2px solid var(--void-accent);
+  outline-offset: 2px;
+  border-radius: var(--void-radius-sm);
+}
+
+.ref-capability-source-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 折叠箭头：展开时旋转 90 度 */
+.ref-capability-source-chevron {
+  flex-shrink: 0;
+  color: var(--void-fg-3);
+  transition: transform 0.15s ease;
+}
+
+.ref-capability-source-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.ref-capability-source-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding-left: 18px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--void-fg-3);
+}
+
+.ref-capability-source-meta-item {
+  color: inherit;
+}
+
+.ref-capability-source-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.ref-capability-source-body {
+  margin-top: 10px;
 }
 
 .ref-capability-kind-block {
