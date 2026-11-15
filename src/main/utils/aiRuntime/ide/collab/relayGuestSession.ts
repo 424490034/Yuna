@@ -50,6 +50,8 @@ export interface RelayGuestPollResult {
   frames: CollabHostFrame[];
   /** 是否要求重新同步 */
   resync: boolean;
+  /** 下一次确认游标 */
+  nextCursor: number;
 }
 
 /** relay guest 会话 */
@@ -83,6 +85,9 @@ export class CollabRelayGuestSession {
       lastSeenAt: this.now(),
       entries: [],
       lastSeq: 0,
+      ackSeq: 0,
+      snapshotSent: false,
+      deliveredCursor: 0,
       entryIds: new Set<string>(),
       queue: new CollabFrameQueue(input.queueLimits),
       resyncRequired: false,
@@ -147,29 +152,32 @@ export class CollabRelayGuestSession {
   }
 
   /** 取待消费帧；forceSnapshot 时向 host 请求重发快照 */
-  poll(afterSeq: number, forceSnapshot = false): RelayGuestPollResult {
+  poll(afterSeq: number, forceSnapshot = false, ackCursor = 0): RelayGuestPollResult {
     this.guest.lastSeenAt = this.now();
+    this.markAcked(this.guest.queue.ack(Math.min(ackCursor, this.guest.deliveredCursor)));
     if (forceSnapshot) {
       this.chunks.clear();
       this.expectedChunkCount = null;
       this.guest.resyncRequired = true;
       this.client.requestResync(afterSeq > 0 ? afterSeq : this.guest.lastSeq);
     }
-    const frames = this.guest.queue.drain().map(item => item.frame as CollabHostFrame);
+    const frames = this.guest.queue.poll().map(item => item.frame as CollabHostFrame);
+    this.guest.deliveredCursor = this.guest.queue.nextCursor;
     return {
       room: this.roomView(),
       guest: this.guest,
       frames,
       resync: this.guest.resyncRequired || this.endedReason !== null,
+      nextCursor: this.guest.deliveredCursor,
     };
   }
 
   /** 订阅 guest 推送，返回取消函数 */
   subscribe(sink: (frame: CollabHostFrame) => void): () => void {
-    for (const item of this.guest.queue.drain()) {
+    for (const item of this.guest.queue.poll()) {
       sink(item.frame as CollabHostFrame);
     }
-    const channel = guestChannel(this.guestId);
+    const channel = guestChannel(this.roomId, this.guestId);
     this.events.on(channel, sink);
     return () => {
       this.events.off(channel, sink);
@@ -179,6 +187,11 @@ export class CollabRelayGuestSession {
   /** 主动请求重发快照 */
   requestResync(): void {
     this.client.requestResync(this.guest.lastSeq);
+  }
+
+  /** 确认已消费帧并更新操作序号 */
+  ack(cursor: number): void {
+    this.markAcked(this.guest.queue.ack(Math.min(cursor, this.guest.deliveredCursor)));
   }
 
   /** 结束 guest 会话 */
@@ -221,7 +234,9 @@ export class CollabRelayGuestSession {
       this.hostId = meta.senderId;
     }
     this.guest.lastSeenAt = this.now();
-    this.updateReplica(frame);
+    if (!this.updateReplica(frame)) {
+      return;
+    }
     this.deliver(frame);
   }
 
@@ -237,37 +252,37 @@ export class CollabRelayGuestSession {
     );
   }
 
-  /** 更新 guest 视图副本（仅用于元信息展示） */
-  private updateReplica(frame: CollabHostFrame): void {
+  /** 更新 guest 视图副本（仅用于元信息展示）；返回是否允许继续投递 */
+  private updateReplica(frame: CollabHostFrame): boolean {
     if (frame.t === 'welcome') {
       this.sessionId = frame.sessionId;
       this.chunks.clear();
       this.expectedChunkCount = null;
       this.expectedDigest = frame.snapshotDigest;
       this.guest.lastSeq = frame.seq;
-      return;
+      return true;
     }
     if (frame.t === 'snapshot-chunk') {
-      this.acceptChunk(frame);
-      return;
+      return this.acceptChunk(frame);
     }
     if (frame.t === 'op') {
       this.applyOp(frame.op.seq, frame.op.kind, frame.op.entry, frame.op.entryId, frame.op.scope);
-      return;
+      return true;
     }
     if (frame.t === 'error' && frame.resync) {
       this.guest.resyncRequired = true;
       this.chunks.clear();
       this.expectedChunkCount = null;
-      return;
+      return true;
     }
     if (frame.t === 'bye') {
       this.endedReason = frame.reason;
     }
+    return true;
   }
 
   /** 收集快照块并在收齐后重建副本 */
-  private acceptChunk(frame: CollabHostFrame & { t: 'snapshot-chunk' }): void {
+  private acceptChunk(frame: CollabHostFrame & { t: 'snapshot-chunk' }): boolean {
     if (this.expectedChunkCount !== null && this.expectedChunkCount !== frame.chunkCount) {
       this.chunks.clear();
       this.expectedChunkCount = null;
@@ -275,7 +290,7 @@ export class CollabRelayGuestSession {
     this.expectedChunkCount = frame.chunkCount;
     this.chunks.set(frame.chunkIndex, frame);
     if (this.chunks.size < frame.chunkCount) {
-      return;
+      return true;
     }
     const chunks = [...this.chunks.values()].map(chunk => ({
       chunkIndex: chunk.chunkIndex,
@@ -288,7 +303,16 @@ export class CollabRelayGuestSession {
     if (!assembled.ok) {
       this.chunks.clear();
       this.guest.resyncRequired = true;
-      return;
+      this.deliver({
+        v: COLLAB_PROTOCOL_VERSION,
+        sessionId: this.sessionId ?? this.roomId,
+        seq: this.guest.lastSeq,
+        t: 'error',
+        code: 'digest-mismatch',
+        message: '快照摘要校验失败，已丢弃不可信内容',
+        resync: true,
+      });
+      return false;
     }
     this.guest.entries = assembled.value;
     this.guest.entryIds = new Set(
@@ -299,6 +323,7 @@ export class CollabRelayGuestSession {
     );
     this.guest.resyncRequired = false;
     this.chunks.clear();
+    return true;
   }
 
   /** 应用一条增量到 guest 视图 */
@@ -328,9 +353,18 @@ export class CollabRelayGuestSession {
     this.guest.lastSeq = seq;
   }
 
+  /** 记录已确认的操作序号 */
+  private markAcked(dropped: readonly { frame: CollabFrame }[]): void {
+    for (const item of dropped) {
+      if (item.frame.t === 'op') {
+        this.guest.ackSeq = Math.max(this.guest.ackSeq, item.frame.op.seq);
+      }
+    }
+  }
+
   /** 投递帧：有订阅者直接推送，否则入队 */
   private deliver(frame: CollabHostFrame): void {
-    const channel = guestChannel(this.guestId);
+    const channel = guestChannel(this.roomId, this.guestId);
     if (this.events.listenerCount(channel) > 0) {
       this.events.emit(channel, frame);
       return;

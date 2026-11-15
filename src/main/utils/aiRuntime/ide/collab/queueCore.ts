@@ -39,11 +39,13 @@ export function estimateJsonBytes(value: unknown): number {
   }
 }
 
-/** 有界帧队列（按入队顺序发送） */
+/** 有界帧队列（按入队顺序发送，未 ack 帧保留） */
 export class CollabFrameQueue {
   private readonly limits: CollabQueueLimits;
   private readonly items: CollabQueuedFrame[] = [];
   private totalBytes = 0;
+  private lastCursor = 0;
+  private ackedCursor = 0;
 
   constructor(limits: CollabQueueLimits = DEFAULT_COLLAB_QUEUE_LIMITS) {
     this.limits = {
@@ -62,14 +64,26 @@ export class CollabFrameQueue {
     return this.totalBytes;
   }
 
+  /** 最新分配的服务端游标 */
+  get nextCursor(): number {
+    return this.lastCursor;
+  }
+
+  /** 已确认的服务端游标 */
+  get confirmedCursor(): number {
+    return this.ackedCursor;
+  }
+
   /** 入队；超限时丢弃最旧的增量帧，返回被丢弃帧序号 */
   push(item: CollabQueuedFrame): CollabQueuePushResult {
     if (!Number.isFinite(item.bytes) || item.bytes > this.limits.maxBytes) {
       return { accepted: false, droppedSeqs: [] };
     }
-    this.items.push(item);
+    const cursor = typeof item.cursor === 'number' && item.cursor > 0 ? item.cursor : this.lastCursor + 1;
+    this.lastCursor = Math.max(this.lastCursor, cursor);
+    this.items.push({ ...item, cursor });
     this.totalBytes += item.bytes;
-    const droppedSeqs: number[] = [];
+    const droppedFrames: number[] = [];
     while (this.isOverBudget()) {
       const index = this.findDropIndex();
       if (index < 0) {
@@ -78,10 +92,49 @@ export class CollabFrameQueue {
       const [removed] = this.items.splice(index, 1);
       if (removed) {
         this.totalBytes -= removed.bytes;
-        droppedSeqs.push(removed.frame.seq);
+        droppedFrames.push(removed.frame.seq);
       }
     }
-    return { accepted: true, droppedSeqs };
+    return { accepted: true, droppedSeqs: droppedFrames };
+  }
+
+  /** 读取全部未确认帧（不修改队列） */
+  poll(): CollabQueuedFrame[] {
+    return [...this.items];
+  }
+
+  /** 确认游标之前的帧并丢弃；返回被丢弃的帧 */
+  ack(cursor: number): CollabQueuedFrame[] {
+    if (!Number.isFinite(cursor)) {
+      return [];
+    }
+    const target = Math.min(Math.floor(cursor), this.lastCursor);
+    if (target <= this.ackedCursor) {
+      return [];
+    }
+    this.ackedCursor = target;
+    const dropped: CollabQueuedFrame[] = [];
+    const kept: CollabQueuedFrame[] = [];
+    for (const item of this.items) {
+      const itemCursor = item.cursor ?? 0;
+      if (itemCursor <= this.ackedCursor) {
+        this.totalBytes -= item.bytes;
+        dropped.push(item);
+      } else {
+        kept.push(item);
+      }
+    }
+    this.items.length = 0;
+    this.items.push(...kept);
+    return dropped;
+  }
+
+  /** 清空全部帧与游标（重同步/换房时调用） */
+  clear(): void {
+    this.items.length = 0;
+    this.totalBytes = 0;
+    this.lastCursor = 0;
+    this.ackedCursor = 0;
   }
 
   /** 取出全部帧并清空队列 */

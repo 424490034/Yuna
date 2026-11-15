@@ -100,7 +100,7 @@ describe('CollabRegistry relay integration', () => {
       }
     }
 
-    const polled = registry.pollGuest('g1', 0);
+    const polled = registry.pollGuest(roomId, 'g1', 0);
     expect(polled.ok).toBe(true);
     if (!polled.ok) {
       return;
@@ -114,7 +114,7 @@ describe('CollabRegistry relay integration', () => {
     );
     expect(snapshot?.entries[0]?.content).toBe('hello');
 
-    const hostStatus = registry.status('h1');
+    const hostStatus = registry.status(roomId, 'h1');
     expect(hostStatus.ok).toBe(true);
     if (hostStatus.ok) {
       expect(hostStatus.value.guests?.some(guest => guest.guestId === 'g1')).toBe(true);

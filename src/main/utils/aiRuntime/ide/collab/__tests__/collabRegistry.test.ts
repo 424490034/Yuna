@@ -84,7 +84,7 @@ describe('CollabRegistry', () => {
     source.setEntries([...BASE_ENTRIES, { id: 'e2', kind: 'message', text: 'next' }]);
     source.emit();
     jest.advanceTimersByTime(100);
-    const status = registry.status('g1');
+    const status = registry.status(roomId, 'g1');
     expect(status.ok).toBe(true);
     if (status.ok) {
       const opFrames = status.value.frames.filter((frame) => frame.t === 'op');
@@ -100,14 +100,15 @@ describe('CollabRegistry', () => {
     if (!created.ok) {
       throw new Error('create failed');
     }
-    registry.joinRoom({ roomId: created.value.room.roomId, guestId: 'g1' });
-    const stop = registry.stopShare('g1');
+    const roomId = created.value.room.roomId;
+    registry.joinRoom({ roomId, guestId: 'g1' });
+    const stop = registry.stopShare(roomId, 'g1');
     expect(stop.ok).toBe(false);
     if (!stop.ok) {
       expect(stop.code).toBe('forbidden');
     }
-    expect(registry.status('h1').ok).toBe(true);
-    const scope = registry.updateScope('g1', 'room');
+    expect(registry.status(roomId, 'h1').ok).toBe(true);
+    const scope = registry.updateScope(roomId, 'g1', 'room');
     expect(scope.ok).toBe(false);
     registry.dispose();
   });
@@ -119,11 +120,15 @@ describe('CollabRegistry', () => {
     if (!created.ok) {
       throw new Error('create failed');
     }
-    registry.joinRoom({ roomId: created.value.room.roomId, guestId: 'g1' });
-    const switched = registry.switchRoom('h1', { sessionId: 'thread-2' });
+    const roomId = created.value.room.roomId;
+    registry.joinRoom({ roomId, guestId: 'g1' });
+    const switched = registry.switchRoom(roomId, 'h1', { sessionId: 'thread-2' });
     expect(switched.ok).toBe(true);
-    expect(registry.status('g1').ok).toBe(false);
-    const hostStatus = registry.status('h1');
+    expect(registry.status(roomId, 'g1').ok).toBe(false);
+    if (!switched.ok) {
+      throw new Error('switch failed');
+    }
+    const hostStatus = registry.status(switched.value.room.roomId, 'h1');
     expect(hostStatus.ok).toBe(true);
     if (hostStatus.ok) {
       expect(hostStatus.value.room.sessionId).toBe('thread-2');
@@ -140,13 +145,14 @@ describe('CollabRegistry', () => {
     if (!created.ok) {
       throw new Error('create failed');
     }
-    registry.joinRoom({ roomId: created.value.room.roomId, guestId: 'g1' });
+    const roomId = created.value.room.roomId;
+    registry.joinRoom({ roomId, guestId: 'g1' });
     now += 20;
     expect(registry.sweep().removedGuests).toEqual(['g1']);
-    expect(registry.status('g1').ok).toBe(false);
+    expect(registry.status(roomId, 'g1').ok).toBe(false);
     now += 100;
     expect(registry.sweep().endedRooms).toHaveLength(1);
-    expect(registry.status('h1').ok).toBe(false);
+    expect(registry.status(roomId, 'h1').ok).toBe(false);
   });
 
   it('marks a guest for resync when its queue overflows', () => {
@@ -168,12 +174,12 @@ describe('CollabRegistry', () => {
     ]);
     source.emit();
     jest.advanceTimersByTime(100);
-    const status = registry.status('g1');
+    const status = registry.status(roomId, 'g1');
     expect(status.ok).toBe(true);
     if (status.ok) {
       expect(status.value.resync).toBe(true);
     }
-    const resynced = registry.pollGuest('g1', 0);
+    const resynced = registry.pollGuest(roomId, 'g1', 0);
     expect(resynced.ok).toBe(true);
     if (resynced.ok) {
       expect(resynced.value.resync).toBe(true);

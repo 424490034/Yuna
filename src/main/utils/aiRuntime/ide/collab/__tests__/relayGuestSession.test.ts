@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import type { RelaySocketLike, CollabRelayFrameMeta } from '../relayClientCore';
 import { CollabRelayGuestSession } from '../relayGuestSession';
 import { buildRelayFrameMessage } from '../relayProtocolCore';
+import { entriesDigest } from '../snapshotCore';
 import type { CollabFrame, CollabHostFrame } from '../types';
 
 /** 可驱动的假 socket */
@@ -148,6 +149,38 @@ describe('CollabRelayGuestSession host identity', () => {
       ),
     });
     expect(session.guestView().lastSeq).toBe(1);
+    session.dispose();
+  });
+
+  it('整体快照摘要不匹配时丢弃内容并标记重同步', () => {
+    const fake = createFakeSocket();
+    const session = createSession(fake);
+    const internals = session as unknown as {
+      handleFrame: (frame: CollabFrame, meta: CollabRelayFrameMeta) => void;
+    };
+    const entries = [{ id: 'm1', kind: 'message', role: 'user', content: 'untrusted' }];
+    internals.handleFrame(
+      { ...WELCOME, snapshotDigest: 'f'.repeat(64) },
+      { senderId: 'host-1', role: 'host', sealed: false },
+    );
+    internals.handleFrame(
+      {
+        v: 1,
+        sessionId: 'thread-1',
+        seq: 0,
+        t: 'snapshot-chunk',
+        chunkIndex: 0,
+        chunkCount: 1,
+        entries,
+        digest: entriesDigest(entries),
+        final: true,
+      },
+      { senderId: 'host-1', role: 'host', sealed: false },
+    );
+    const polled = session.poll(0);
+    expect(polled.resync).toBe(true);
+    expect(polled.frames.some(frame => frame.t === 'error' && frame.code === 'digest-mismatch')).toBe(true);
+    expect(session.guestView().entryCount).toBe(0);
     session.dispose();
   });
 });

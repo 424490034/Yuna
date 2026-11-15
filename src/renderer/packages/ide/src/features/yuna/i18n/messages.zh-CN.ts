@@ -5701,6 +5701,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.collab.stream.ended': '共享已结束：{{reason}}',
   'settings.collab.stream.emptyTitle': '还没有收到共享内容',
   'settings.collab.stream.emptyDesc': 'host 继续对话后，消息会实时出现在这里。',
+  'settings.collab.stream.digestMismatch': '快照摘要校验失败，已丢弃不可信内容。',
   'settings.collab.connection.connected': '已连接',
   'settings.collab.connection.connecting': '连接中',
   'settings.collab.connection.reconnecting': '重连中',
@@ -5719,5 +5720,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.collab.segment.imageRef': '图片引用',
   'settings.collab.segment.directoryRef': '目录引用',
   'settings.collab.segment.fileRef': '文件引用',
+  'settings.collab.segment.reasoning': '推理',
+  'settings.collab.segment.compaction': '上下文压缩',
+  'settings.collab.segment.compactionTokens': '压缩前约 {{count}} tokens',
   'settings.collab.segment.emptyMessage': '（空消息）',
 };

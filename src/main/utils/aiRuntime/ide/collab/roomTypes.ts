@@ -23,6 +23,12 @@ export interface CollabGuestRecord {
   entries: CollabEntry[];
   /** guest 已收到最大序号 */
   lastSeq: number;
+  /** guest 已确认的最大操作序号（poll ack 语义） */
+  ackSeq: number;
+  /** 是否已向 guest 投递过快照 */
+  snapshotSent: boolean;
+  /** 最近一次 poll 已交付的最大游标（ack 不能超过该值） */
+  deliveredCursor: number;
   /** guest 已复制条目 id */
   entryIds: Set<string>;
   /** 待发送帧队列 */

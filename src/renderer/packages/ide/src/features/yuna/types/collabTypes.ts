@@ -56,7 +56,8 @@ export type CollabMessageBlock =
 	| { type: 'tool-result'; toolCallId: string; toolName: string; output?: unknown }
 	| { type: 'image'; mediaType: string; data?: string }
 	| { type: 'image-ref'; relPath: string; sha256?: string }
-	| { type: 'file-ref'; relPath: string; isDir?: boolean };
+	| { type: 'file-ref'; relPath: string; isDir?: boolean }
+	| { type: 'compaction'; summary: string; tokensBefore?: number };
 
 /** 会话条目（渲染层只读取消息展示字段） */
 export interface CollabMessageEntry {
@@ -128,7 +129,9 @@ export type CollabHostFrame =
 export interface CollabRpcBody {
 	/** 动作 */
 	action: string;
-	/** host 或 guest 标识 */
+	/** 服务端签发的连接令牌 */
+	connectionToken?: string;
+	/** host 或 guest 标识（仅加入时作为 guest 身份） */
 	actorId?: string;
 	/** 会话标识 */
 	sessionId?: string;
@@ -146,6 +149,8 @@ export interface CollabRpcBody {
 	scope?: CollabShareScope;
 	/** 已收到最大序号 */
 	afterSeq?: number;
+	/** 客户端已确认游标 */
+	ackCursor?: number;
 	/** relay 地址 */
 	relayUrl?: string;
 	/** relay 令牌 */
@@ -166,10 +171,14 @@ export interface CollabRpcResponse {
 	guests?: CollabGuestView[];
 	/** 帧列表 */
 	frames?: CollabHostFrame[];
+	/** 服务端签发的连接令牌 */
+	connectionToken?: string;
 	/** 当前角色 */
 	role?: 'host' | 'guest';
 	/** 是否要求重同步 */
 	resync?: boolean;
+	/** 下一次确认游标 */
+	nextCursor?: number;
 	/** 错误码 */
 	code?: string;
 	/** 错误描述 */

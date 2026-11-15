@@ -14,7 +14,7 @@ import type {
 import { CollabHostSection } from './collab/CollabHostSection';
 import { CollabJoinSection } from './collab/CollabJoinSection';
 import { CollabSharedSessionView } from './collab/CollabSharedSessionView';
-import { COLLAB_GUEST_ID_KEY, COLLAB_HOST_ID_KEY, ensureCollabId } from './collab/collabIds';
+import { COLLAB_GUEST_ID_KEY, COLLAB_GUEST_TOKEN_KEY, COLLAB_HOST_TOKEN_KEY, ensureCollabId, readCollabToken, writeCollabToken } from './collab/collabIds';
 import { useCollabGuestStream } from './collab/useCollabGuestStream';
 import { useCollabHeartbeat, useCollabRestore } from './collab/useCollabLifecycle';
 
@@ -27,8 +27,9 @@ interface SettingsCollabShareCardProps {
 export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardProps) {
 	const { t } = useI18n();
 	const [, fetch] = useCollabRpc();
-	const [hostId] = useState(() => ensureCollabId(COLLAB_HOST_ID_KEY));
 	const [guestId] = useState(() => ensureCollabId(COLLAB_GUEST_ID_KEY));
+	const [hostToken, setHostToken] = useState(() => readCollabToken(COLLAB_HOST_TOKEN_KEY));
+	const [guestToken, setGuestToken] = useState(() => readCollabToken(COLLAB_GUEST_TOKEN_KEY));
 	const [sharing, setSharing] = useState(false);
 	const [room, setRoom] = useState<CollabRoomView | null>(null);
 	const [guestRoom, setGuestRoom] = useState<CollabRoomView | null>(null);
@@ -60,8 +61,8 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 	// 挂载恢复主进程里仍存活的房间状态
 	useCollabRestore({
 		send,
-		hostId,
-		guestId,
+		hostToken,
+		guestToken,
 		onHostRoom: (hostRoom) => {
 			setSharing(true);
 			setRoom(hostRoom);
@@ -76,11 +77,13 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 	useCollabHeartbeat({
 		send,
 		active: sharing,
-		actorId: hostId,
+		connectionToken: hostToken,
 		onLost: () => {
 			setSharing(false);
 			setRoom(null);
 			setGuests([]);
+			setHostToken('');
+			writeCollabToken(COLLAB_HOST_TOKEN_KEY, '');
 		},
 		onStatus: (response) => {
 			setGuests(response.guests ?? []);
@@ -91,16 +94,18 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 	useCollabHeartbeat({
 		send,
 		active: Boolean(guest),
-		actorId: guestId,
+		connectionToken: guestToken,
 		onLost: () => {
 			setGuest(null);
 			setGuestRoom(null);
+			setGuestToken('');
+			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, '');
 		},
 	});
 
 	// guest 加入后订阅共享内容流（SSE 优先，失败回落轮询）
 	const { state: streamState, connection, reconnect } = useCollabGuestStream({
-		guestId,
+		connectionToken: guestToken,
 		active: Boolean(guest),
 		send,
 	});
@@ -120,10 +125,9 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		try {
 			const result = await send(
 				sharing
-					? { action: 'stop', actorId: hostId }
+					? { action: 'stop', connectionToken: hostToken }
 					: {
 							action: 'create',
-							actorId: hostId,
 							sessionId: threadId,
 							readOnly: true,
 							scope: 'session',
@@ -140,14 +144,22 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				setSharing(false);
 				setRoom(null);
 				setGuests([]);
+				setHostToken('');
+				writeCollabToken(COLLAB_HOST_TOKEN_KEY, '');
 				setNotice(t('settings.collab.card.stopped'));
 				return;
 			}
+			if (!result.connectionToken) {
+				setError(t('settings.collab.card.createFailed'));
+				return;
+			}
+			setHostToken(result.connectionToken);
+			writeCollabToken(COLLAB_HOST_TOKEN_KEY, result.connectionToken);
 			setSharing(true);
 			setRoom(result.room ?? null);
 			setGuests([]);
 			setNotice(t('settings.collab.card.started'));
-			const status = await send({ action: 'status', actorId: hostId });
+			const status = await send({ action: 'status', connectionToken: result.connectionToken });
 			if (status.ok) {
 				setGuests(status.guests ?? []);
 				if (status.room) {
@@ -159,7 +171,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		} finally {
 			setHostLoading(false);
 		}
-	}, [hostId, hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, send, sharing, t, threadId]);
+	}, [hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, hostToken, send, sharing, t, threadId]);
 
 	/** 只读加入房间 */
 	const handleJoin = useCallback(async () => {
@@ -188,6 +200,12 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				setError(result.error ?? t('settings.collab.card.joinFailed'));
 				return;
 			}
+			if (!result.connectionToken) {
+				setError(t('settings.collab.card.joinFailed'));
+				return;
+			}
+			setGuestToken(result.connectionToken);
+			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, result.connectionToken);
 			setGuestRoom(result.room ?? null);
 			setGuest(result.guest ?? null);
 			setNotice(t('settings.collab.card.joined'));
@@ -206,20 +224,22 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		setJoinLoading(true);
 		setError(null);
 		try {
-			const result = await send({ action: 'leave', actorId: guestId });
+			const result = await send({ action: 'leave', connectionToken: guestToken });
 			if (!result.ok) {
 				setError(result.error ?? t('settings.collab.card.leaveFailed'));
 				return;
 			}
 			setGuestRoom(null);
 			setGuest(null);
+			setGuestToken('');
+			writeCollabToken(COLLAB_GUEST_TOKEN_KEY, '');
 			setNotice(t('settings.collab.card.left'));
 		} catch {
 			setError(t('settings.collab.card.unreachable'));
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [guestId, joinLoading, send, t]);
+	}, [guestToken, joinLoading, send, t]);
 
 	/** 复制房间号 */
 	const handleCopyRoom = useCallback(async () => {
