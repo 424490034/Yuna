@@ -21,6 +21,7 @@ export type IdeCollabAction =
   | 'switch'
   | 'status'
   | 'poll'
+  | 'resync'
   | 'sweep'
   | 'update-scope'
   | 'relay';
@@ -73,6 +74,8 @@ export interface IdeCollabRpcResp {
   hostId?: string;
   /** guest 视图 */
   guest?: CollabGuestView;
+  /** host 视角的 guest 列表 */
+  guests?: CollabGuestView[];
   /** 初始/增量帧 */
   frames?: CollabHostFrame[];
   /** 当前角色 */
@@ -138,12 +141,22 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
         if (!roomId) {
           return { ok: false, code: 'invalid-field', error: 'roomId is required' };
         }
-        const result = registry.joinRoom({
-          roomId,
-          ...(readText(body, 'guestId') ? { guestId: readText(body, 'guestId') } : {}),
-          ...(readText(body, 'displayName') ? { displayName: readText(body, 'displayName') } : {}),
-          ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
-        });
+        const relayUrl = readText(body, 'relayUrl');
+        const result = relayUrl
+          ? registry.joinRelayRoom({
+              roomId,
+              guestId: readText(body, 'guestId') || readText(body, 'actorId'),
+              ...(readText(body, 'displayName') ? { displayName: readText(body, 'displayName') } : {}),
+              ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+              relayUrl,
+              ...(readText(body, 'relayToken') ? { relayToken: readText(body, 'relayToken') } : {}),
+            })
+          : registry.joinRoom({
+              roomId,
+              ...(readText(body, 'guestId') ? { guestId: readText(body, 'guestId') } : {}),
+              ...(readText(body, 'displayName') ? { displayName: readText(body, 'displayName') } : {}),
+              ...(readText(body, 'passphrase') ? { passphrase: readText(body, 'passphrase') } : {}),
+            });
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }
@@ -182,6 +195,7 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
           room: result.value.room,
           role: result.value.role,
           ...(result.value.guest ? { guest: result.value.guest } : {}),
+          ...(result.value.guests ? { guests: result.value.guests } : {}),
           frames: result.value.frames,
           resync: result.value.resync,
         };
@@ -190,6 +204,21 @@ export default async function ideCollabRpc(props: Props): Promise<IdeCollabRpcRe
         const guestId = readText(body, 'guestId');
         const afterSeq = typeof body.afterSeq === 'number' && Number.isFinite(body.afterSeq) ? body.afterSeq : 0;
         const result = registry.pollGuest(guestId, afterSeq);
+        if (!result.ok) {
+          return { ok: false, code: result.code, error: result.message };
+        }
+        return {
+          ok: true,
+          room: result.value.room,
+          role: result.value.role,
+          ...(result.value.guest ? { guest: result.value.guest } : {}),
+          frames: result.value.frames,
+          resync: result.value.resync,
+        };
+      }
+      case 'resync': {
+        const guestId = readText(body, 'guestId') || readText(body, 'actorId');
+        const result = registry.resyncGuest(guestId);
         if (!result.ok) {
           return { ok: false, code: result.code, error: result.message };
         }

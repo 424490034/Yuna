@@ -14,6 +14,10 @@ interface CollabJoinSectionProps {
 	displayName: string;
 	/** 口令输入 */
 	passphrase: string;
+	/** relay 地址输入 */
+	relayUrl: string;
+	/** relay 令牌输入 */
+	relayToken: string;
 	/** 是否请求中 */
 	loading: boolean;
 	/** 房间号变更 */
@@ -22,6 +26,10 @@ interface CollabJoinSectionProps {
 	onChangeDisplayName: (value: string) => void;
 	/** 口令变更 */
 	onChangePassphrase: (value: string) => void;
+	/** relay 地址变更 */
+	onChangeRelayUrl: (value: string) => void;
+	/** relay 令牌变更 */
+	onChangeRelayToken: (value: string) => void;
 	/** 加入 */
 	onJoin: () => void;
 	/** 离开 */
@@ -36,10 +44,14 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 		roomId,
 		displayName,
 		passphrase,
+		relayUrl,
+		relayToken,
 		loading,
 		onChangeRoomId,
 		onChangeDisplayName,
 		onChangePassphrase,
+		onChangeRelayUrl,
+		onChangeRelayToken,
 		onJoin,
 		onLeave,
 	} = props;
@@ -89,6 +101,25 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 						value={passphrase}
 						onChange={(event) => onChangePassphrase(event.target.value)}
 						placeholder="无口令可留空"
+						disabled={joined}
+					/>
+				</label>
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>relay 地址（可选）</span>
+					<input
+						value={relayUrl}
+						onChange={(event) => onChangeRelayUrl(event.target.value)}
+						placeholder="wss://relay.example/room"
+						disabled={joined}
+					/>
+				</label>
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>relay 令牌（可选）</span>
+					<input
+						type="password"
+						value={relayToken}
+						onChange={(event) => onChangeRelayToken(event.target.value)}
+						placeholder="留空表示无令牌"
 						disabled={joined}
 					/>
 				</label>

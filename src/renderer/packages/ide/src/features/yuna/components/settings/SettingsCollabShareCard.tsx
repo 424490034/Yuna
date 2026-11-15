@@ -12,7 +12,9 @@ import type {
 } from '../../types/collabTypes';
 import { CollabHostSection } from './collab/CollabHostSection';
 import { CollabJoinSection } from './collab/CollabJoinSection';
+import { CollabSharedSessionView } from './collab/CollabSharedSessionView';
 import { COLLAB_GUEST_ID_KEY, COLLAB_HOST_ID_KEY, ensureCollabId } from './collab/collabIds';
+import { useCollabGuestStream } from './collab/useCollabGuestStream';
 import { useCollabHeartbeat, useCollabRestore } from './collab/useCollabLifecycle';
 
 interface SettingsCollabShareCardProps {
@@ -33,6 +35,11 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 	const [joinRoomId, setJoinRoomId] = useState('');
 	const [joinPassphrase, setJoinPassphrase] = useState('');
 	const [displayName, setDisplayName] = useState('');
+	const [hostRelayUrl, setHostRelayUrl] = useState('');
+	const [hostRelayToken, setHostRelayToken] = useState('');
+	const [joinRelayUrl, setJoinRelayUrl] = useState('');
+	const [joinRelayToken, setJoinRelayToken] = useState('');
+	const [guests, setGuests] = useState<CollabGuestView[]>([]);
 	const [hostLoading, setHostLoading] = useState(false);
 	const [joinLoading, setJoinLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -71,6 +78,10 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		onLost: () => {
 			setSharing(false);
 			setRoom(null);
+			setGuests([]);
+		},
+		onStatus: (response) => {
+			setGuests(response.guests ?? []);
 		},
 	});
 
@@ -83,6 +94,13 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			setGuest(null);
 			setGuestRoom(null);
 		},
+	});
+
+	// guest 加入后订阅共享内容流（SSE 优先，失败回落轮询）
+	const { state: streamState, connection, reconnect } = useCollabGuestStream({
+		guestId,
+		active: Boolean(guest),
+		send,
 	});
 
 	/** 切换 host 共享状态 */
@@ -108,6 +126,8 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 							readOnly: true,
 							scope: 'session',
 							...(hostPassphrase.trim() ? { passphrase: hostPassphrase.trim() } : {}),
+							...(hostRelayUrl.trim() ? { relayUrl: hostRelayUrl.trim() } : {}),
+							...(hostRelayToken.trim() ? { relayToken: hostRelayToken.trim() } : {}),
 						}
 			);
 			if (!result.ok) {
@@ -117,18 +137,27 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 			if (sharing) {
 				setSharing(false);
 				setRoom(null);
+				setGuests([]);
 				setNotice('已停止共享');
 				return;
 			}
 			setSharing(true);
 			setRoom(result.room ?? null);
+			setGuests([]);
 			setNotice('已开始共享当前会话');
+			const status = await send({ action: 'status', actorId: hostId });
+			if (status.ok) {
+				setGuests(status.guests ?? []);
+				if (status.room) {
+					setRoom(status.room);
+				}
+			}
 		} catch {
 			setError('协作服务不可达，请稍后重试');
 		} finally {
 			setHostLoading(false);
 		}
-	}, [hostId, hostLoading, hostPassphrase, send, sharing, threadId]);
+	}, [hostId, hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, send, sharing, threadId]);
 
 	/** 只读加入房间 */
 	const handleJoin = useCallback(async () => {
@@ -150,6 +179,8 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				roomId,
 				...(displayName.trim() ? { displayName: displayName.trim() } : {}),
 				...(joinPassphrase.trim() ? { passphrase: joinPassphrase.trim() } : {}),
+				...(joinRelayUrl.trim() ? { relayUrl: joinRelayUrl.trim() } : {}),
+				...(joinRelayToken.trim() ? { relayToken: joinRelayToken.trim() } : {}),
 			});
 			if (!result.ok) {
 				setError(result.error ?? '加入房间失败');
@@ -163,7 +194,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [displayName, guestId, joinLoading, joinPassphrase, joinRoomId, send]);
+	}, [displayName, guestId, joinLoading, joinPassphrase, joinRelayToken, joinRelayUrl, joinRoomId, send]);
 
 	/** 离开房间 */
 	const handleLeave = useCallback(async () => {
@@ -207,7 +238,12 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				sharing={sharing}
 				room={room}
 				passphrase={hostPassphrase}
+				relayUrl={hostRelayUrl}
+				relayToken={hostRelayToken}
+				guests={guests}
 				onChangePassphrase={setHostPassphrase}
+				onChangeRelayUrl={setHostRelayUrl}
+				onChangeRelayToken={setHostRelayToken}
 				loading={hostLoading}
 				onToggle={handleToggleShare}
 				onCopyRoom={handleCopyRoom}
@@ -219,13 +255,28 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				roomId={joinRoomId}
 				displayName={displayName}
 				passphrase={joinPassphrase}
+				relayUrl={joinRelayUrl}
+				relayToken={joinRelayToken}
 				loading={joinLoading}
 				onChangeRoomId={setJoinRoomId}
 				onChangeDisplayName={setDisplayName}
 				onChangePassphrase={setJoinPassphrase}
+				onChangeRelayUrl={setJoinRelayUrl}
+				onChangeRelayToken={setJoinRelayToken}
 				onJoin={handleJoin}
 				onLeave={handleLeave}
 			/>
+			{guest && guestRoom ? (
+				<>
+					<div className="ref-settings-collab-divider" />
+					<CollabSharedSessionView
+						state={streamState}
+						connection={connection}
+						guests={[]}
+						onReconnect={reconnect}
+					/>
+				</>
+			) : null}
 			{error ? <p className="ref-settings-collab-error">{error}</p> : null}
 			{notice ? <p className="ref-settings-proxy-hint ref-settings-collab-notice">{notice}</p> : null}
 		</section>

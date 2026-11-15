@@ -25,7 +25,9 @@ import { entriesDigest } from './snapshotCore';
 import { shrinkEntryForReplication } from './replicationShrinkCore';
 import { createIdeSessionSource, type CollabSessionSource } from './sessionSource';
 import { defaultCollabSettings, type CollabSettings } from './settingsCore';
-import { CollabRelayClient, normalizeRelayConfig } from './relayClientCore';
+import { CollabRelayClient, normalizeRelayConfig, type RelaySocketFactory } from './relayClientCore';
+import { handleRelayGuestFrame, publishRelaySnapshot } from './relayHostCore';
+import { CollabRelayGuestSession } from './relayGuestSession';
 import { buildByeFrame, buildOpFrame } from './frameBuilders';
 import {
   buildInitialFrames,
@@ -89,10 +91,28 @@ export interface CollabStatusResult {
   role: 'host' | 'guest';
   /** guest 视图（guest 角色时存在） */
   guest?: ReturnType<typeof guestView>;
+  /** host 视角的 guest 列表 */
+  guests?: ReturnType<typeof guestView>[];
   /** 待消费帧 */
   frames: CollabHostFrame[];
   /** 是否要求重新同步 */
   resync: boolean;
+}
+
+/** relay guest 加入入参 */
+export interface CollabRelayJoinInput {
+  /** 房间标识 */
+  roomId: string;
+  /** guest 标识 */
+  guestId: string;
+  /** 显示名 */
+  displayName?: string;
+  /** 房间口令 */
+  passphrase?: string;
+  /** relay 地址 */
+  relayUrl?: string;
+  /** relay 令牌 */
+  relayToken?: string;
 }
 
 /** 事件订阅者 */
@@ -103,12 +123,14 @@ export class CollabRegistry {
   private readonly rooms = new Map<string, CollabRoomRecord>();
   private readonly hostRooms = new Map<string, string>();
   private readonly guestRooms = new Map<string, string>();
+  private readonly relayGuests = new Map<string, CollabRelayGuestSession>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly events = new EventEmitter();
   private readonly source: CollabSessionSource;
   private readonly settings: CollabSettings;
   private readonly relayFactory: ((config: { url: string; token?: string }) => CollabRelayClient) | undefined;
+  private readonly relaySocketFactory: RelaySocketFactory | undefined;
   private readonly now: () => number;
   private readonly syncContext: CollabSyncContext;
 
@@ -116,11 +138,13 @@ export class CollabRegistry {
     source?: CollabSessionSource;
     settings?: CollabSettings;
     relayFactory?: (config: { url: string; token?: string }) => CollabRelayClient;
+    relaySocketFactory?: RelaySocketFactory;
     now?: () => number;
   }) {
     this.source = options?.source ?? createIdeSessionSource();
     this.settings = options?.settings ?? defaultCollabSettings();
     this.relayFactory = options?.relayFactory;
+    this.relaySocketFactory = options?.relaySocketFactory;
     this.now = options?.now ?? (() => Date.now());
     this.events.setMaxListeners(0);
     this.syncContext = {
@@ -188,8 +212,46 @@ export class CollabRegistry {
     return collabOk({ room: roomView(room), guest: guestView(guest), frames });
   }
 
+  /** guest 直接经 relay 加入远程房间 */
+  joinRelayRoom(input: CollabRelayJoinInput): CollabResult<CollabJoinResult> {
+    const parsed = normalizeRelayConfig({ url: input.relayUrl, token: input.relayToken });
+    if (!parsed.ok) {
+      return parsed;
+    }
+    if (!parsed.value) {
+      return collabFail('relay-invalid', '请填写 relay 地址');
+    }
+    if (!input.guestId) {
+      return collabFail('invalid-field', 'guestId 不能为空');
+    }
+    this.relayGuests.get(input.guestId)?.dispose();
+    try {
+      const session = new CollabRelayGuestSession({
+        roomId: input.roomId,
+        guestId: input.guestId,
+        ...(input.displayName ? { displayName: input.displayName } : {}),
+        ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+        config: parsed.value,
+        ...(this.relaySocketFactory ? { socketFactory: this.relaySocketFactory } : {}),
+        events: this.events,
+        queueLimits: { maxFrames: this.settings.maxQueueFrames, maxBytes: this.settings.maxQueueBytes },
+        now: this.now,
+      });
+      this.relayGuests.set(input.guestId, session);
+      return collabOk({ room: session.roomView(), guest: session.guestView(), frames: [] });
+    } catch {
+      return collabFail('relay-invalid', 'relay 连接初始化失败');
+    }
+  }
+
   /** 离开房间；host 离开会结束整房 */
   leave(actorId: string): CollabResult<{ ended: boolean }> {
+    const relayGuest = this.relayGuests.get(actorId);
+    if (relayGuest) {
+      relayGuest.dispose();
+      this.relayGuests.delete(actorId);
+      return collabOk({ ended: false });
+    }
     const located = this.locate(actorId);
     if (!located) {
       return collabFail('not-found', '当前不在任何房间');
@@ -254,6 +316,17 @@ export class CollabRegistry {
 
   /** 查询当前角色状态并取出待消费帧 */
   status(actorId: string): CollabResult<CollabStatusResult> {
+    const relayGuest = this.relayGuests.get(actorId);
+    if (relayGuest) {
+      const polled = relayGuest.poll(0);
+      return collabOk({
+        room: polled.room,
+        role: 'guest',
+        guest: relayGuest.guestView(),
+        frames: polled.frames,
+        resync: polled.resync,
+      });
+    }
     const located = this.locate(actorId);
     if (!located) {
       return collabFail('not-found', '当前不在任何房间');
@@ -274,11 +347,22 @@ export class CollabRegistry {
       });
     }
     room.lastHostSeenAt = this.now();
-    return collabOk({ room: roomView(room), role, frames: [], resync: false });
+    return collabOk({ room: roomView(room), role, guests: this.listGuests(room), frames: [], resync: false });
   }
 
-  /** guest 按序号拉取增量；日志缺口时直接返回快照重同步 */
-  pollGuest(guestId: string, afterSeq: number): CollabResult<CollabStatusResult> {
+  /** guest 按序号拉取增量；日志缺口或强制快照时返回快照重同步 */
+  pollGuest(guestId: string, afterSeq: number, options?: { forceSnapshot?: boolean }): CollabResult<CollabStatusResult> {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (relayGuest) {
+      const polled = relayGuest.poll(afterSeq, options?.forceSnapshot);
+      return collabOk({
+        room: polled.room,
+        role: 'guest',
+        guest: relayGuest.guestView(),
+        frames: polled.frames,
+        resync: polled.resync,
+      });
+    }
     const roomId = this.guestRooms.get(guestId);
     const room = roomId ? this.rooms.get(roomId) : undefined;
     const guest = room?.guests.get(guestId);
@@ -286,7 +370,7 @@ export class CollabRegistry {
       return collabFail('not-found', 'guest 已不在房间');
     }
     touchGuest(room, guestId, this.now());
-    if (guest.resyncRequired || needsResync(room.log, afterSeq)) {
+    if (options?.forceSnapshot || guest.resyncRequired || needsResync(room.log, afterSeq)) {
       resetGuestReplica(guest, room.entries, room.log.nextSeq - 1);
       return collabOk({
         room: roomView(room),
@@ -306,6 +390,10 @@ export class CollabRegistry {
 
   /** 订阅 guest 推送帧（SSE/长连接使用），返回取消函数 */
   subscribeGuest(guestId: string, sink: CollabFrameSink): () => void {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (relayGuest) {
+      return relayGuest.subscribe(sink);
+    }
     const roomId = this.guestRooms.get(guestId);
     const room = roomId ? this.rooms.get(roomId) : undefined;
     const guest = room?.guests.get(guestId);
@@ -320,6 +408,22 @@ export class CollabRegistry {
     return () => {
       this.events.off(channel, sink);
     };
+  }
+
+  /** 强制 guest 重新同步：本地返回快照帧，relay 向 host 请求快照 */
+  resyncGuest(guestId: string): CollabResult<CollabStatusResult> {
+    const relayGuest = this.relayGuests.get(guestId);
+    if (relayGuest) {
+      relayGuest.requestResync();
+      return collabOk({
+        room: relayGuest.roomView(),
+        role: 'guest',
+        guest: relayGuest.guestView(),
+        frames: [],
+        resync: true,
+      });
+    }
+    return this.pollGuest(guestId, 0, { forceSnapshot: true });
   }
 
   /** 清理超时 guest 与离线 host */
@@ -342,11 +446,22 @@ export class CollabRegistry {
         this.endRoom(room.roomId, 'host-offline');
       }
     }
+    for (const [guestId, session] of [...this.relayGuests]) {
+      if (this.now() - session.lastSeenAt > this.settings.guestTimeoutMs) {
+        session.dispose();
+        this.relayGuests.delete(guestId);
+        removedGuests.push(guestId);
+      }
+    }
     return { removedGuests, endedRooms };
   }
 
   /** 结束全部房间（测试/进程退出） */
   dispose(): void {
+    for (const session of this.relayGuests.values()) {
+      session.dispose();
+    }
+    this.relayGuests.clear();
     for (const roomId of [...this.rooms.keys()]) {
       this.endRoom(roomId, 'disposed');
     }
@@ -379,7 +494,34 @@ export class CollabRegistry {
       return;
     }
     try {
-      record.relay = this.relayFactory ? this.relayFactory(parsed.value) : new CollabRelayClient(parsed.value);
+      const client = this.relayFactory ? this.relayFactory(parsed.value) : new CollabRelayClient(parsed.value);
+      client.setBinding({
+        roomId: record.roomId,
+        senderId: record.hostId,
+        role: 'host',
+        ...(record.secrets ? { key: record.secrets.key, salt: record.secrets.salt, verifier: record.secrets.verifier } : {}),
+      });
+      client.setEvents({
+        onFrame: (frame, meta) => {
+          handleRelayGuestFrame({
+            room: record,
+            frame,
+            meta,
+            publish: (next, targetId) => client.publishFrame(next, { targetId }),
+          });
+        },
+        onPeer: peer => {
+          if (peer.role === 'guest') {
+            publishRelaySnapshot({
+              room: record,
+              guestId: peer.peerId,
+              displayName: peer.displayName,
+              publish: (next, targetId) => client.publishFrame(next, { targetId }),
+            });
+          }
+        },
+      });
+      record.relay = client;
       record.relay.connect();
     } catch {
       record.relay = undefined;
@@ -392,8 +534,27 @@ export class CollabRegistry {
       return;
     }
     for (const frame of frames) {
-      room.relay.sendFrame(frame, room.secrets?.key);
+      room.relay.publishFrame(frame);
     }
+  }
+
+  /** 合并本地 guest 与 relay 对端为公共视图 */
+  private listGuests(room: CollabRoomRecord): ReturnType<typeof guestView>[] {
+    const guests = [...room.guests.values()].map(guest => guestView(guest));
+    const relayPeers = room.relay?.peerViews() ?? [];
+    for (const peer of relayPeers) {
+      if (peer.role !== 'guest' || room.guests.has(peer.peerId)) {
+        continue;
+      }
+      guests.push({
+        guestId: peer.peerId,
+        displayName: peer.displayName,
+        readOnly: true,
+        entryCount: 0,
+        lastSeq: 0,
+      });
+    }
+    return guests;
   }
 
   /** 记录房间结束并通知所有 guest */
@@ -418,6 +579,7 @@ export class CollabRegistry {
       this.guestRooms.delete(guestId);
     }
     this.hostRooms.delete(room.hostId);
+    room.relay?.publishFrame(bye);
     room.relay?.close();
     this.rooms.delete(roomId);
   }

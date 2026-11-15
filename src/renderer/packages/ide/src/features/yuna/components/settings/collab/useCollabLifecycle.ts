@@ -64,11 +64,15 @@ export function useCollabHeartbeat(input: {
 	active: boolean;
 	actorId: string;
 	onLost: () => void;
+	/** 心跳成功时的状态回调（host 用于刷新 guest 列表） */
+	onStatus?: (response: CollabRpcResponse) => void;
 }): void {
 	const sendRef = useRef(input.send);
 	sendRef.current = input.send;
 	const lostRef = useRef(input.onLost);
 	lostRef.current = input.onLost;
+	const statusRef = useRef(input.onStatus);
+	statusRef.current = input.onStatus;
 
 	useEffect(() => {
 		if (!input.active) {
@@ -80,7 +84,9 @@ export function useCollabHeartbeat(input: {
 				.then((response) => {
 					if (!response.ok) {
 						lostRef.current();
+						return;
 					}
+					statusRef.current?.(response);
 				})
 				.catch(() => undefined);
 		}, HEARTBEAT_MS);

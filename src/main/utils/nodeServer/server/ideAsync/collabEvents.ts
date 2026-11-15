@@ -37,7 +37,7 @@ export default async function collabEventsHandler(requestData: {
   }
 
   const registry = getCollabRegistry();
-  const initial = registry.pollGuest(guestId, 0);
+  const initial = registry.pollGuest(guestId, 0, { forceSnapshot: true });
   if (!initial.ok) {
     writeFrame(res, { type: 'error', code: initial.code, message: initial.message });
     res.end();
