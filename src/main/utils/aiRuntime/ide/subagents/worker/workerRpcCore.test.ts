@@ -145,6 +145,49 @@ describe('createWorkerRpcLink', () => {
     expect(String(nested?.message)).toContain('循环引用');
   });
 
+  it('响应含嵌套函数：返回值剔除函数且可 structuredClone', async () => {
+    const pair = createInMemoryRpcPair();
+    pair.right.handle('nested', () => ({
+      text: 'ok',
+      deep: { value: 1, fn: () => '不可克隆' },
+      list: [{ fn: () => 1 }, 'keep'],
+    }));
+    const value = await pair.left.call<{
+      text: string;
+      deep: { value: number; fn?: unknown };
+      list: unknown[];
+    }>('nested');
+    expect(value.text).toBe('ok');
+    expect(value.deep.value).toBe(1);
+    expect(value.deep.fn).toBeUndefined();
+    expect(() => structuredClone(value)).not.toThrow();
+    pair.close();
+  });
+
+  it('响应安全化失败（getter 抛错）：回明确错误而非 DataCloneError', async () => {
+    const pair = createInMemoryRpcPair();
+    pair.right.handle('poisoned', () => {
+      const poisoned: Record<string, unknown> = {};
+      Object.defineProperty(poisoned, 'boom', {
+        enumerable: true,
+        get() {
+          throw new Error('属性读取失败');
+        },
+      });
+      return poisoned;
+    });
+    let caught: unknown;
+    try {
+      await pair.left.call('poisoned');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WorkerRpcRemoteError);
+    expect((caught as Error).name).not.toBe('DataCloneError');
+    expect((caught as Error).message).toContain('RPC 响应无法跨线程序列化: 属性读取失败');
+    pair.close();
+  });
+
   it('远端错误类可区分（AbortError 与普通错误）', async () => {
     const pair = createInMemoryRpcPair();
     pair.right.handle('abort', () => {

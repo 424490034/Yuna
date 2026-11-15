@@ -18,6 +18,7 @@ import {
   runSubagentTurnViaWorker,
 } from './subagentWorkerLifecycle';
 import { isAbortLikeWorkerError, sanitizeWorkerError } from './workerErrorCore';
+import { sanitizeWorkerPayload } from './workerPayloadCore';
 import type {
   WorkerTurnEvent,
   WorkerTurnModelConfig,
@@ -370,10 +371,19 @@ export function createWorkerToolExecutor(options: {
         call: input.call,
         output: rawOutput,
       });
-      return {
+      const result: WorkerTurnToolResult = {
         output: stringifyToolOutput(rawOutput),
         ...(modelOutput ? { modelOutput } : {}),
       };
+      // info 工具结果跨线程必须可 structuredClone：嵌套函数剔除，失败回明确错误
+      try {
+        return sanitizeWorkerPayload(result);
+      } catch (error) {
+        return {
+          output: `工具「${input.call.name}」结果无法跨线程序列化: ${sanitizeErrorMessage(error)}`,
+          isError: true,
+        };
+      }
     } catch (error) {
       return {
         output: sanitizeErrorMessage(error),

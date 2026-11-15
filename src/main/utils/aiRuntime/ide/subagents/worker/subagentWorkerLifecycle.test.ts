@@ -53,6 +53,82 @@ function createFakeLease(): FakeLease {
   };
 }
 
+/** 取消路径假租约（统计 terminate/release 次数，验证不双释放） */
+interface CancelLease extends SubagentWorkerLease {
+  /** 调用过的方法名 */
+  readonly calls: string[];
+  /** 是否已终止 */
+  readonly terminated: boolean;
+  /** terminate 调用次数 */
+  readonly terminateCalls: number;
+  /** release 调用次数 */
+  readonly releaseCalls: number;
+}
+
+/** 创建取消路径假租约（可配置取消帧挂起/同步抛错） */
+function createCancelLease(options: {
+  cancelNeverResolves?: boolean;
+  cancelThrowsSync?: boolean;
+} = {}): CancelLease {
+  const calls: string[] = [];
+  let released = false;
+  let terminateCalls = 0;
+  let releaseCalls = 0;
+  return {
+    workerId: 'worker-cancel',
+    calls,
+    call<T>(method: string): Promise<T> {
+      calls.push(method);
+      if (method === 'planSpawn') {
+        return Promise.resolve({ allowed: true, reason: 'ok' } as unknown as T);
+      }
+      if (method === 'planBudget') {
+        return Promise.resolve(null as T);
+      }
+      if (method === 'cancelTurn') {
+        if (options.cancelThrowsSync) {
+          throw new Error('取消帧同步抛错');
+        }
+        if (options.cancelNeverResolves) {
+          return new Promise<T>(() => undefined);
+        }
+        return Promise.resolve(undefined as T);
+      }
+      return Promise.resolve(undefined as T);
+    },
+    onEvent: () => () => undefined,
+    handle: () => undefined,
+    unhandle: () => undefined,
+    onExit: () => () => undefined,
+    async terminate() {
+      terminateCalls += 1;
+      // info 契约：terminate 终止后自动归还租约
+      if (!released) {
+        released = true;
+        releaseCalls += 1;
+      }
+    },
+    release() {
+      if (!released) {
+        released = true;
+        releaseCalls += 1;
+      }
+    },
+    get released() {
+      return released;
+    },
+    get terminated() {
+      return terminateCalls > 0;
+    },
+    get terminateCalls() {
+      return terminateCalls;
+    },
+    get releaseCalls() {
+      return releaseCalls;
+    },
+  };
+}
+
 jest.mock('./subagentWorkerHost', () => ({
   getSubagentWorkerPool: () => ({
     stats: () => ({ enabled: true }),
@@ -125,5 +201,39 @@ describe('subagentWorkerLifecycle', () => {
     });
     releaseSubagentWorkerTask('task-1', '任务终态');
     expect(isSubagentWorkerTaskDegraded('task-1')).toBe(false);
+  });
+
+  it('取消超时：仅终止一次并归还一次，不双释放也不泄漏租约', async () => {
+    jest.useFakeTimers();
+    const lease = createCancelLease({ cancelNeverResolves: true });
+    mockLease = lease;
+    await openSubagentWorkerLease({
+      taskId: 'task-timeout',
+      spawn: { requested: 1 },
+      maxSteps: 4,
+    });
+    releaseSubagentWorkerTask('task-timeout', '任务结束');
+    await jest.runAllTimersAsync();
+    expect(lease.terminateCalls).toBe(1);
+    expect(lease.releaseCalls).toBe(1);
+    expect(countSubagentWorkerLeases()).toBe(0);
+    jest.useRealTimers();
+  });
+
+  it('取消帧同步抛错：租约仍归还且不触发 terminate', async () => {
+    const lease = createCancelLease({ cancelThrowsSync: true });
+    mockLease = lease;
+    await openSubagentWorkerLease({
+      taskId: 'task-cancel-throw',
+      spawn: { requested: 1 },
+      maxSteps: 4,
+    });
+    releaseSubagentWorkerTask('task-cancel-throw', '任务结束');
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(lease.terminateCalls).toBe(0);
+    expect(lease.releaseCalls).toBe(1);
+    expect(countSubagentWorkerLeases()).toBe(0);
   });
 });
