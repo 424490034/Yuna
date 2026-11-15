@@ -1199,6 +1199,7 @@ import {
 } from '../subagents/worker/subagentWorkerLifecycle';
 // info 子代理账户池：派发时校验并占用池配额，任务终态释放（未配置池时零变化）
 import {
+  handleSubagentAccountPoolAuthFailure,
   leaseSubagentAccountPool,
   prepareSubagentAccountPool,
   releaseSubagentAccountPool,
@@ -12108,6 +12109,8 @@ export async function buildIdeToolSet(
             let subAgentYieldRetries = 0;
             // info 子代理失败自动重试计数（最多 2 次，指数退避）
             let subAgentFailureRetries = 0;
+            // info 账户池鉴权失败切换重试计数（每个任务最多一次，防冷却账户反复重试）
+            let subAgentAuthFailureRetries = 0;
             // info 跨轮步预算账本：yield 待决期间暂停计数（纯等待轮不计步），恢复后继续累计；
             // info yield 恢复续跑受硬上限约束（防无限 yield 循环）
             const roundBudget = createSubagentCrossRoundBudget(
@@ -13532,6 +13535,26 @@ export async function buildIdeToolSet(
                 rawMessage.includes('aborted') ||
                 rawMessage.includes('已中止');
               const failedMessage = isAbortLike ? '已由用户中断' : formatSubagentFailureDetail(rawMessage);
+              // info 账户池鉴权失败回填：401/403/429 记录账户冷却，并尝试同池切换到其他账户后重试一次
+              // info 账号映射只取派发时池租约结果，无租约/无其他账户时安全跳过（不改变主会话轮转语义）
+              const poolAuthFailure = handleSubagentAccountPoolAuthFailure({
+                taskId: task.id,
+                statusCode: describeStreamError(err).statusCode,
+              });
+              if (poolAuthFailure && !isAbortLike && subAgentAuthFailureRetries < 1) {
+                subAgentAuthFailureRetries += 1;
+                if (poolAuthFailure.poolId) {
+                  task.accountPoolId = poolAuthFailure.poolId;
+                }
+                if (poolAuthFailure.accountId) {
+                  task.accountPoolAccountId = poolAuthFailure.accountId;
+                }
+                subAgentRegistry.clearLive(task.id);
+                aiLogger.warn(
+                  `[ide-agent:sub] 账户池切换后重试: task=${task.id} pool=${task.accountPoolId ?? 'unknown'} account=${task.accountPoolAccountId ?? 'unknown'}`,
+                );
+                continue;
+              }
               // info 子代理失败重试（wake salvage）：仅非中止且已见过 assistant 消息产出时启用
               // info （首响应即失败的请求无产出可打捞，salvage 重试属无意义动作，直接落失败终态）
               if (

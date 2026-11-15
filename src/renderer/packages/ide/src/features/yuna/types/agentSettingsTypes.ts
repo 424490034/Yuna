@@ -262,6 +262,74 @@ export type AgentCompactionModelThresholdsSettings = {
 /** 每模型委派档位取值域（与主进程委派档位一致） */
 export type AgentModelDelegationTier = 'eager' | 'balanced' | 'restrained' | 'gated';
 
+/** Responses WebSocket 传输设置（与主进程 agent.responsesWebSocket 同构） */
+export type AgentResponsesWebSocketSettings = {
+	/** 是否启用 WebSocket 传输，缺省关闭 */
+	enabled?: boolean;
+	/** 空闲超时（毫秒） */
+	idleTimeoutMs?: number;
+	/** 失败是否回退 HTTP+SSE，缺省开启 */
+	fallbackEnabled?: boolean;
+	/** 最大重连次数 */
+	maxReconnect?: number;
+};
+
+/** Anthropic message-threads 设置（与主进程 agent.anthropicMessageThreads 同构） */
+export type AgentAnthropicMessageThreadsSettings = {
+	/** 是否启用 message-threads，缺省关闭 */
+	enabled?: boolean;
+	/** 线程失效时是否重建，缺省开启 */
+	rebuildOnInvalid?: boolean;
+};
+
+/** worker 线程子代理执行设置（与主进程 agent.subagentWorker 同构） */
+export type AgentSubagentWorkerSettings = {
+	/** 是否启用 worker 线程执行，缺省关闭 */
+	enabled?: boolean;
+	/** 最大 worker 数 */
+	maxWorkers?: number;
+	/** 空闲回收时间（毫秒） */
+	idleTimeoutMs?: number;
+};
+
+/** prewalk「实现即交接」门控设置（与主进程 agent.prewalkImplementation 同构） */
+export type AgentPrewalkImplementationSettings = {
+	/** 是否启用实现即交接判定，缺省关闭 */
+	enabled?: boolean;
+};
+
+/** 账户池上限（0 表示不限） */
+export type AgentAccountPoolLimitsSettings = {
+	/** 并发上限 */
+	maxConcurrent?: number;
+	/** 每分钟使用上限 */
+	maxPerMinute?: number;
+	/** 每会话累计上限 */
+	maxPerSession?: number;
+};
+
+/** 命名账户池定义（与主进程 agent.accountPools 同构） */
+export type AgentAccountPoolDefinitionSettings = {
+	/** 池 id */
+	id: string;
+	/** 展示名 */
+	label?: string;
+	/** 池内账户 id 列表 */
+	accounts: string[];
+	/** 上限 */
+	limits?: AgentAccountPoolLimitsSettings;
+};
+
+/** 账户池设置（与主进程 agent.accountPools 同构） */
+export type AgentAccountPoolsSettings = {
+	/** 命名池 */
+	pools?: Record<string, AgentAccountPoolDefinitionSettings>;
+	/** 缺省池 id */
+	defaultPoolId?: string;
+	/** 子代理名 → 池 id（inherit 表示继承主会话） */
+	subagentPools?: Record<string, string>;
+};
+
 export type AgentCustomization = {
 	/** 从工作区 `.yuna/rules`、`.cursor/rules` 等目录导入规则文本 */
 	importThirdPartyConfigs?: boolean;
@@ -392,6 +460,16 @@ export type AgentCustomization = {
 	capabilitySourceOverrides?: Record<string, boolean>;
 	/** 技能 provider 细粒度启停覆盖（key=workspace/user/claude/cursor/opencode/plugin/builtin；缺省启用） */
 	skillProviderOverrides?: Record<string, boolean>;
+	/** Responses WebSocket 传输（缺省关闭；关闭时保持 HTTP+SSE 链路） */
+	responsesWebSocket?: AgentResponsesWebSocketSettings;
+	/** Anthropic message-threads（缺省关闭；关闭时请求体零改变） */
+	anthropicMessageThreads?: AgentAnthropicMessageThreadsSettings;
+	/** worker 线程子代理执行（缺省关闭；关闭时保持进程内原路径） */
+	subagentWorker?: AgentSubagentWorkerSettings;
+	/** prewalk「实现即交接」门控（缺省关闭） */
+	prewalkImplementation?: AgentPrewalkImplementationSettings;
+	/** 子代理账户池（缺省空池；未配置时零行为变化） */
+	accountPools?: AgentAccountPoolsSettings;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({
@@ -454,6 +532,13 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 		cacheCapacityBytes: 268435456,
 		ttlHours: 168,
 	},
+	// info 传输与子代理执行域默认关闭，关闭时行为与既有链路完全一致
+	responsesWebSocket: { enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 },
+	anthropicMessageThreads: { enabled: false, rebuildOnInvalid: true },
+	subagentWorker: { enabled: false, maxWorkers: 4, idleTimeoutMs: 60000 },
+	prewalkImplementation: { enabled: false },
+	// info 账户池默认空表：未配置时保持主会话账户轮转不变
+	accountPools: { pools: {}, subagentPools: {} },
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */
