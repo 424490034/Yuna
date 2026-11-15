@@ -46,12 +46,29 @@ function createScriptedBridge(script: WorkerTurnModelStepResult[]): {
   };
 }
 
+/** 基础模型配置（测试桩，不发起真实请求） */
+const TEST_MODEL_CONFIG = {
+  runtimeConfig: {
+    providerKey: 'test',
+    accountId: 'test-account',
+    modelId: 'test-model',
+    modelRef: 'test/test-model',
+    baseUrl: 'https://example.invalid/v1',
+    apiKey: 'test-key',
+    apiProtocol: 'openai-completions' as const,
+    vendorId: 'test',
+  },
+  systemPrompt: '测试',
+  toolDefinitions: [],
+};
+
 /** 基础请求 */
 function baseRequest(): WorkerTurnRequest {
   return {
     messages: [{ role: 'user', content: '实现登录' }],
     maxSteps: 6,
     toolNames: ['read', 'edit'],
+    model: TEST_MODEL_CONFIG,
   };
 }
 
@@ -154,6 +171,72 @@ describe('runWorkerTurn', () => {
       signal: controller.signal,
     });
     expect(outcome.status).toBe('stopped');
+    expect(modelSteps).toHaveLength(1);
+  });
+
+  it('模型增量与用量事件发生在 step-end 之前', async () => {
+    const events: WorkerTurnEvent[] = [];
+    const bridge: WorkerTurnHostBridge = {
+      async modelStep(input) {
+        input.onDelta({ type: 'text', text: '正文' });
+        input.onDelta({ type: 'reasoning', text: '思考' });
+        return {
+          text: '正文',
+          toolCalls: [],
+          usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+        };
+      },
+      async executeTool() {
+        return { output: '' };
+      },
+    };
+    const outcome = await runWorkerTurn({
+      request: baseRequest(),
+      bridge,
+      emit: (event) => events.push(event),
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe('done');
+    expect(events.map((event) => event.type)).toEqual([
+      'turn-start',
+      'step-start',
+      'text-delta',
+      'reasoning-delta',
+      'usage',
+      'step-end',
+      'turn-end',
+    ]);
+  });
+
+  it('请求预算硬停：达到硬停线后不再发起模型调用', async () => {
+    const { bridge, modelSteps } = createScriptedBridge([{ text: '不应调用', toolCalls: [] }]);
+    const outcome = await runWorkerTurn({
+      request: {
+        ...baseRequest(),
+        maxSteps: 5,
+        requestBudget: { softBudget: 1, forceWrapUpAt: 2, hardStopAt: 3 },
+        priorRequests: 3,
+      },
+      bridge,
+      emit: () => undefined,
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe('budget-exhausted');
+    expect(modelSteps).toHaveLength(0);
+  });
+
+  it('yield 工具执行后立即结束本轮，不再发起下一轮模型调用', async () => {
+    const { bridge, modelSteps } = createScriptedBridge([
+      { text: '提交产出', toolCalls: [{ id: 'y1', name: 'yield', args: { result: '完成' } }] },
+      { text: '不应调用', toolCalls: [] },
+    ]);
+    const outcome = await runWorkerTurn({
+      request: baseRequest(),
+      bridge,
+      emit: () => undefined,
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe('done');
     expect(modelSteps).toHaveLength(1);
   });
 

@@ -75,6 +75,19 @@ function clampIdleTimeout(value: unknown): number {
 }
 
 /**
+ * 判断本轮是否走 worker 执行路径。
+ * 关闭开关或模型不支持原生工具调用时返回 false（进程内路径零行为变化）。
+ */
+export function shouldUseSubagentWorkerExecution(input: {
+  /** worker 设置 */
+  settings: SubagentWorkerSettings;
+  /** 模型是否支持原生工具调用 */
+  supportsNativeTools: boolean;
+}): boolean {
+  return input.settings.enabled && input.supportsNativeTools;
+}
+
+/**
  * 解析 worker 设置（`agent.subagentWorker`）。
  * 缺省 enabled=false；maxWorkers 缺省按系统资源保守值；idleTimeoutMs 缺省 60 秒。
  */

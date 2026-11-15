@@ -1197,6 +1197,13 @@ import {
   openSubagentWorkerLease,
   releaseSubagentWorkerTask,
 } from '../subagents/worker/subagentWorkerLifecycle';
+// info worker 内模型流式 + 主线程工具执行：生产派发路径接入（设置关闭时不创建）
+import {
+  collectWorkerToolDefinitions,
+  createWorkerSubagentStream,
+} from '../subagents/worker/subagentWorkerStreamAdapter';
+import { readSubagentWorkerSettings } from '../subagents/worker/subagentWorkerHost';
+import { shouldUseSubagentWorkerExecution } from '../subagents/worker/subagentWorkerSettingsCore';
 // info 子代理账户池：派发时校验并占用池配额，任务终态释放（未配置池时零变化）
 import {
   leaseSubagentAccountPool,
@@ -12731,90 +12738,103 @@ export async function buildIdeToolSet(
                 subAnthropicCacheEnabled,
                 subPromptCacheTtl,
               );
-              const subStream = streamText({
+              // info 排队输入只出队一次：worker 路径与进程内路径共用同一轮输入，避免重复消费
+              const subQueuedInputs = isContinuation
+                ? subAgentRegistry.drainQueuedInputs(task.id)
+                : [];
+              const subContinuationMessages = isContinuation
+                ? capSubAgentHistory(
+                    [
+                      ...subTurnMessages,
+                      {
+                        role: 'assistant' as const,
+                        content: (task.liveOutput ?? '').trim(),
+                      },
+                      ...subQueuedInputs.map((text) => ({
+                        role: 'user' as const,
+                        content: text,
+                      })),
+                    ].filter((message) => message.content),
+                  )
+                : [];
+              // info 步数/请求预算口径（worker 路径与进程内路径同源）
+              const subMaxSteps = resolveIdeAgentMaxSteps();
+              const subPriorSteps =
+                task.keepAlive === true
+                  ? (): number => 0
+                  : (): number => roundBudget.consumedSteps();
+              const subRemainingSteps =
+                task.keepAlive === true || !Number.isFinite(subMaxSteps)
+                  ? subMaxSteps
+                  : Math.max(1, Math.floor(subMaxSteps) - roundBudget.consumedSteps());
+              // info 工具启动暂停门包装（两条路径共用；不改变既有语义）
+              const subPauseAwareTools = wrapToolSetWithPauseBoundary(subCacheTools, {
+                threadId,
+                signal: controller.signal,
+              });
+              // info 继承采样温度/thinking 档位/输出上限（worker 路径与进程内路径同源）
+              const subGeneration = (() => {
+                const settingRawLevel = readIdeThinkingSettingRawValue(resolution.entryId);
+                const definedLevel = matchedDef?.thinkingLevel ?? '';
+                const effectiveThinkingLevel = resolveEffectiveSubagentThinkingLevel({
+                  settingRawLevel,
+                  definedLevel,
+                  fallbackLevel: resolution.thinkingLevel,
+                });
+                const thinkingApply = buildIdeThinkingApply(
+                  effectiveThinkingLevel,
+                  resolution.config.apiProtocol,
+                  resolution.config.modelId,
+                  resolution.maxOutputTokens,
+                );
+                return {
+                  temperature:
+                    thinkingApply.temperature ?? temperatureForIdeComposerMode('agent'),
+                  ...(thinkingApply.providerOptions
+                    ? { providerOptions: thinkingApply.providerOptions }
+                    : {}),
+                  ...(thinkingApply.maxOutputTokens
+                    ? { maxOutputTokens: thinkingApply.maxOutputTokens }
+                    : resolution.maxOutputTokens
+                      ? { maxOutputTokens: resolution.maxOutputTokens }
+                      : {}),
+                };
+              })();
+              const createMainSubStream = () => streamText({
                 model: subModel,
                 system: subCacheSystem,
                 ...(isContinuation
                   ? {
                       messages: subAnthropicCacheEnabled
-                        ? applyAnthropicCacheBreakpoints(
-                            capSubAgentHistory(
-                              [
-                                ...subTurnMessages,
-                                // 上一轮被 interrupt 截断的产出文本作为 assistant 回灌，衔接下一轮
-                                {
-                                  role: 'assistant' as const,
-                                  content: (task.liveOutput ?? '').trim(),
-                                },
-                                // 排队输入以 user 消息按序追加，保持单轮暂存
-                                ...subAgentRegistry
-                                  .drainQueuedInputs(task.id)
-                                  .map((text) => ({
-                                    role: 'user' as const,
-                                    content: text,
-                                  })),
-                              ].filter((m) => m.content),
-                            ),
-                            {
-                              messageBudget: 2,
-                              ttlMode: subPromptCacheTtl,
-                            },
-                          )
-                        : capSubAgentHistory(
-                            [
-                              ...subTurnMessages,
-                              // 上一轮被 interrupt 截断的产出文本作为 assistant 回灌，衔接下一轮
-                              {
-                                role: 'assistant' as const,
-                                content: (task.liveOutput ?? '').trim(),
-                              },
-                              // 排队输入以 user 消息按序追加，保持单轮暂存
-                              ...subAgentRegistry
-                                .drainQueuedInputs(task.id)
-                                .map((text) => ({
-                                  role: 'user' as const,
-                                  content: text,
-                                })),
-                            ].filter((m) => m.content),
-                          ),
+                        ? applyAnthropicCacheBreakpoints(subContinuationMessages, {
+                            messageBudget: 2,
+                            ttlMode: subPromptCacheTtl,
+                          })
+                        : subContinuationMessages,
                     }
                   : { prompt: task.prompt }),
                 // 暂停边界包裹工具；缓存断点已在 subCacheTools 上完成
-                tools: wrapToolSetWithPauseBoundary(subCacheTools, {
-                  threadId,
-                  signal: controller.signal,
-                }) as ToolSet,
+                tools: subPauseAwareTools as ToolSet,
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）；
                 // info 跨轮累计剩余额度：每轮 stopWhen 不再重置，防 yield/续跑轮突破总步数
                 ...(() => {
-                  const subMaxSteps = resolveIdeAgentMaxSteps();
-                  // info keepAlive worker 按批计算预算（长期驻留，不跨批累计）；
-                  // info 普通子代理跨轮累计剩余额度，防 yield/续跑轮突破总步数
-                  const priorStepsForBudget =
-                    task.keepAlive === true
-                      ? (): number => 0
-                      : (): number => roundBudget.consumedSteps();
-                  const subRemainingSteps =
-                    task.keepAlive === true || !Number.isFinite(subMaxSteps)
-                      ? subMaxSteps
-                      : Math.max(1, Math.floor(subMaxSteps) - roundBudget.consumedSteps());
                   // info 请求预算 prepareStep：软提醒 → 强制无工具收尾 → 硬停（keepAlive 关闭）
                   const requestBudgetPrepareStep = buildSubagentRequestBudgetPrepareStep({
                     budget: requestBudget,
                     state: requestBudgetState,
-                    priorSteps: priorStepsForBudget,
+                    priorSteps: subPriorSteps,
                   });
                   // info 硬停条件：宽限耗尽后终止，兜底 provider 忽略 activeTools 的情况
                   const requestBudgetStopWhen = requestBudget
                     ? ({ steps }: { steps: readonly unknown[] }): boolean =>
                         shouldHardStopSubagentRequestBudget(
-                          priorStepsForBudget() + steps.length,
+                          subPriorSteps() + steps.length,
                           requestBudget,
                         )
                     : undefined;
                   // info 步数软预算 prepareStep：接近硬上限时每步请求尾部注入提醒
                   const budgetPrepareStep = buildSubagentBudgetPrepareStep(subMaxSteps, {
-                    priorSteps: priorStepsForBudget,
+                    priorSteps: subPriorSteps,
                   });
                   return {
                     stopWhen: [
@@ -12881,43 +12901,8 @@ export async function buildIdeToolSet(
                   };
                 })(),
                 abortSignal: controller.signal,
-                // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
-                // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
-                ...(() => {
-                  // info 设置档该模型原始思考档位（effort 开关判定数据源；undefined=未配置）
-                  const settingRawLevel = readIdeThinkingSettingRawValue(
-                    resolution.entryId,
-                  );
-                  // info 定义 thinkingLevel 非空且合法时覆盖主对话档位（子代理独立思考档；
-                  // info coerce 对非法值回落默认档，与原值恒等判定即合法性校验；
-                  // info 设置档显式 off 时忽略定义档位：思考开关关闭以设置档为准）
-                  const definedLevel = matchedDef?.thinkingLevel ?? '';
-                  const effectiveThinkingLevel =
-                    resolveEffectiveSubagentThinkingLevel({
-                      settingRawLevel,
-                      definedLevel,
-                      fallbackLevel: resolution.thinkingLevel,
-                    });
-                  const thinkingApply = buildIdeThinkingApply(
-                    effectiveThinkingLevel,
-                    resolution.config.apiProtocol,
-                    resolution.config.modelId,
-                    resolution.maxOutputTokens,
-                  );
-                  return {
-                    temperature:
-                      thinkingApply.temperature ??
-                      temperatureForIdeComposerMode('agent'),
-                    ...(thinkingApply.providerOptions
-                      ? { providerOptions: thinkingApply.providerOptions }
-                      : {}),
-                    ...(thinkingApply.maxOutputTokens
-                      ? { maxOutputTokens: thinkingApply.maxOutputTokens }
-                      : resolution.maxOutputTokens
-                        ? { maxOutputTokens: resolution.maxOutputTokens }
-                        : {}),
-                  };
-                })(),
+                // info 子代理继承采样温度/thinking 档位/输出上限（与 worker 路径同源）
+                ...subGeneration,
                 // info 失败/中止轮入账兜底源：每步已入账用量即刻入数组（stream 中途失败时
                 // info roundSteps 不可用，catch 路径据此聚合补账，防已消耗 token 被静默吞掉）
                 onStepFinish: (step: { usage?: unknown }) => {
@@ -12926,6 +12911,74 @@ export async function buildIdeToolSet(
                   }
                 },
               });
+              // info worker 线程承载本轮执行：模型流在 worker 内、工具回主线程执行；
+              // info 设置关闭时不创建任何 worker 流（零行为变化），创建失败自动回退进程内路径
+              let subStream: ReturnType<typeof createMainSubStream>;
+              const subWorkerSettings = readSubagentWorkerSettings();
+              const subWorkerToolNames = Object.keys(subCacheTools);
+              // info 内联工具协议模型不支持原生工具调用，worker 路径不适用
+              const subWorkerEligible = shouldUseSubagentWorkerExecution({
+                settings: subWorkerSettings,
+                supportsNativeTools: resolution.config.capabilities?.supportsTools !== false,
+              });
+              if (subWorkerEligible) {
+                try {
+                  const workerToolDefinitions = await collectWorkerToolDefinitions(
+                    subCacheTools,
+                    subWorkerToolNames,
+                  );
+                  // info 工具定义无法完整序列化时不走 worker：避免子代理能力面被静默收窄
+                  if (workerToolDefinitions.length < subWorkerToolNames.length) {
+                    aiLogger.warn(
+                      `[subagent-worker] 工具定义序列化不完整（${workerToolDefinitions.length}/${subWorkerToolNames.length}），回退进程内路径`,
+                    );
+                    subStream = createMainSubStream();
+                  } else {
+                    const workerMaxSteps = Number.isFinite(subRemainingSteps)
+                      ? Math.max(1, Math.floor(subRemainingSteps))
+                      : SUBAGENT_TOTAL_STEP_LIMIT;
+                    subStream = createWorkerSubagentStream({
+                      // info 取消键与任务一致：任务终态/移除时可按 taskId 精确取消在途轮次
+                      turnId: task.id,
+                      taskId: task.id,
+                      threadId,
+                      model: {
+                        runtimeConfig: resolution.config,
+                        systemPrompt: subSystem,
+                        toolDefinitions: workerToolDefinitions,
+                        generation: subGeneration,
+                      },
+                      messages: isContinuation
+                        ? subContinuationMessages
+                        : [{ role: 'user', content: task.prompt }],
+                      maxSteps: workerMaxSteps,
+                      toolNames: subWorkerToolNames,
+                      tools: subPauseAwareTools as Record<string, unknown>,
+                      requestBudget,
+                      priorRequests:
+                        task.keepAlive === true ? 0 : roundBudget.consumedSteps(),
+                      signal: controller.signal,
+                      // info 失败轮补账：worker 步级用量同步进入既有兜底源
+                      onStepUsage: (usage) => {
+                        subRoundStepUsageSources.push({ usage });
+                      },
+                      fallback: createMainSubStream,
+                    }) as unknown as ReturnType<typeof createMainSubStream>;
+                    aiLogger.info(
+                      `[subagent-worker] 任务 ${task.id} 第 ${subRound} 轮由 worker 承载模型流`,
+                    );
+                  }
+                } catch (error) {
+                  aiLogger.warn(
+                    `[subagent-worker] worker 流创建失败，回退进程内路径: ${
+                      error instanceof Error ? error.message : String(error)
+                    }`,
+                  );
+                  subStream = createMainSubStream();
+                }
+              } else {
+                subStream = createMainSubStream();
+              }
               // info 子 agent 轨迹三通道：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
               // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
@@ -13134,6 +13187,9 @@ export async function buildIdeToolSet(
               subRoundActive = false;
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
+              // info worker 路径预算耗尽标记（进程内路径无该字段，恒 false）
+              const subWorkerBudgetExhausted =
+                (subStream as unknown as { budgetExhausted?: boolean }).budgetExhausted === true;
               // info 记录本轮实际执行步数（跨轮预算账本累计；yield 纯等待轮不经过此处自然不计步）
               const roundSteps = await subResult.steps;
               roundBudget.recordRound(roundSteps.length);
@@ -13156,7 +13212,8 @@ export async function buildIdeToolSet(
               if (
                 requestBudgetState.wrapUpSent ||
                 requestBudgetState.hardStopSent ||
-                stepBudgetExhausted
+                stepBudgetExhausted ||
+                subWorkerBudgetExhausted
               ) {
                 if (resultText === '（子 agent 无输出）') {
                   resultText = '步数/请求预算耗尽，子代理未产出最终报告。';

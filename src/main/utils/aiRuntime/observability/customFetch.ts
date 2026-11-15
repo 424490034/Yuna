@@ -16,10 +16,27 @@
 // info 缓存 Electron net.fetch 引用，避免每次调用都动态 import
 let cachedNetFetch: typeof globalThis.fetch | null | undefined = undefined;
 
+// info 运行时注入：worker 线程无法访问 Electron net 模块，强制回退 Node 全局 fetch
+let forcedFetchRuntime: 'auto' | 'node' | 'electron' = 'auto';
+
+/**
+ * 注入 fetch 运行时形态。
+ * worker 入口在启动时设为 node，避免 worker 线程内反复尝试不可用的 Electron net.fetch。
+ */
+export function setCustomFetchRuntime(runtime: 'auto' | 'node' | 'electron'): void {
+  forcedFetchRuntime = runtime;
+  cachedNetFetch = undefined;
+}
+
 // info 解析 Electron net.fetch
 // info 非 Electron 环境返回 null
 async function resolveNetFetch(): Promise<typeof globalThis.fetch | null> {
   if (cachedNetFetch !== undefined) return cachedNetFetch;
+  // info worker 线程显式要求 Node fetch 时直接回退
+  if (forcedFetchRuntime === 'node') {
+    cachedNetFetch = null;
+    return null;
+  }
   // info 仅在 Electron 环境下尝试加载 net 模块
   if (!process.versions.electron) {
     cachedNetFetch = null;

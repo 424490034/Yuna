@@ -5,6 +5,7 @@
 import {
   parseSubagentWorkerSettings,
   resolveConservativeWorkerLimit,
+  shouldUseSubagentWorkerExecution,
   SUBAGENT_WORKER_CONSERVATIVE_CAP,
   SUBAGENT_WORKER_DEFAULT_IDLE_TIMEOUT_MS,
   SUBAGENT_WORKER_MAX_IDLE_TIMEOUT_MS,
@@ -63,5 +64,36 @@ describe('parseSubagentWorkerSettings', () => {
 
   it('非布尔 enabled 视为关闭（默认关闭语义）', () => {
     expect(parseSubagentWorkerSettings({ enabled: 'yes' }, resources).enabled).toBe(false);
+  });
+});
+
+describe('shouldUseSubagentWorkerExecution', () => {
+  const enabledSettings = { enabled: true, maxWorkers: 2, idleTimeoutMs: 30_000 };
+
+  it('开关关闭时零行为变化（不走 worker）', () => {
+    expect(
+      shouldUseSubagentWorkerExecution({
+        settings: { ...enabledSettings, enabled: false },
+        supportsNativeTools: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('模型不支持原生工具调用时不走 worker', () => {
+    expect(
+      shouldUseSubagentWorkerExecution({
+        settings: enabledSettings,
+        supportsNativeTools: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('开关开启且模型支持原生工具调用时走 worker', () => {
+    expect(
+      shouldUseSubagentWorkerExecution({
+        settings: enabledSettings,
+        supportsNativeTools: true,
+      }),
+    ).toBe(true);
   });
 });

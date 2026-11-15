@@ -3,8 +3,9 @@
  *
  * 职责：
  * - 在 worker 线程内建立 RPC 链路（parentPort）；
- * - 承载子代理执行循环：runTurn 通过宿主桥逐步调用主线程的模型与工具；
- * - 复用纯逻辑核心（派生策略 / 步预算 / 请求预算），不复制判定代码；
+ * - 承载子代理执行循环：模型单步在 worker 内流式执行，工具调用经 RPC 交主线程执行；
+ * - 复用纯逻辑核心（派生策略 / 步预算 / 请求预算 / 模型工厂），不复制判定代码；
+ * - 流事件带单调序号回传主线程，取消可中断模型流与工具等待；
  * - 未捕获异常上报崩溃事件后退出，主线程据退出事件清理租约并收到明确错误。
  *
  * 该文件只作为 Worker 入口被主线程按路径拉起，不被主进程 bundle 静态引用。
@@ -23,10 +24,15 @@ import {
   type WorkerTurnMessage,
   type WorkerTurnModelStepResult,
   type WorkerTurnRequest,
+  type WorkerTurnToolCall,
   type WorkerTurnToolResult,
 } from './subagentWorkerTurnCore';
+import { streamWorkerModelStep } from './subagentWorkerModelCore';
 import { resolveSpawnDecision, type SpawnPolicyInput } from '../spawnPolicyCore';
 import { resolveSubagentStepBudget } from '../subagentBudgetCore';
+import { redactCredentials } from '../../../core/credentialPatternsCore';
+import { setCustomFetchRuntime } from '../../../observability/customFetch';
+import { setProxyFetchRuntime } from '../../../core/proxyFetch';
 
 /** runTurn 请求体（主线程 → worker） */
 export interface WorkerRunTurnRequest {
@@ -36,10 +42,12 @@ export interface WorkerRunTurnRequest {
   request: WorkerTurnRequest;
 }
 
-/** 流事件外层载荷 */
+/** 流事件外层载荷（seq 为单调递增序号） */
 export interface WorkerTurnEventEnvelope {
   /** 轮次标识 */
   turnId: string;
+  /** 单调递增事件序号（从 1 开始） */
+  seq: number;
   /** 循环事件 */
   event: WorkerTurnEvent;
 }
@@ -54,6 +62,10 @@ interface ActiveTurn {
 if (!parentPort) {
   throw new Error('subagentWorkerEntry 必须在 worker_threads 中运行');
 }
+
+// info worker 线程无法访问 Electron net/session：强制走 Node fetch 与 undici 代理
+setCustomFetchRuntime('node');
+setProxyFetchRuntime('node');
 
 /** worker 侧 RPC 链路 */
 const link: WorkerRpcLink = createWorkerRpcLink(
@@ -72,23 +84,50 @@ const link: WorkerRpcLink = createWorkerRpcLink(
 /** 在途轮次表 */
 const activeTurns = new Map<string, ActiveTurn>();
 
-/** 宿主 RPC 调用桥（转发到主线程实现） */
-const hostBridge: WorkerTurnHostBridge = {
-  modelStep(input): Promise<WorkerTurnModelStepResult> {
-    return link.call<WorkerTurnModelStepResult>('host.modelStep', {
-      messages: input.messages,
-      step: input.step,
-      activeToolNames: input.activeToolNames,
-      forceTextOnly: input.forceTextOnly,
-    });
-  },
-  executeTool(input): Promise<WorkerTurnToolResult> {
-    return link.call<WorkerTurnToolResult>('host.executeTool', {
+/** 错误文本凭证脱敏（错误帧同样不得携带密钥片段） */
+function sanitizeErrorMessage(error: unknown): string {
+  return redactCredentials(error instanceof Error ? error.message : String(error)).text;
+}
+
+/** 由错误构造脱敏错误（保留名称便于调用方分类） */
+function sanitizeError(error: unknown): Error {
+  const safe = new Error(sanitizeErrorMessage(error));
+  safe.name = error instanceof Error && error.name ? error.name : 'Error';
+  return safe;
+}
+
+/** 为单轮构造宿主桥（模型本地执行，工具 RPC 回主线程） */
+function createHostBridge(request: WorkerTurnRequest): WorkerTurnHostBridge {
+  /** 单次工具执行：转发主线程工具执行器 */
+  const executeTool = (input: {
+    call: WorkerTurnToolCall;
+    step: number;
+    signal: AbortSignal;
+  }): Promise<WorkerTurnToolResult> =>
+    link.call<WorkerTurnToolResult>('host.executeTool', {
       call: input.call,
       step: input.step,
     });
-  },
-};
+
+  return {
+    async modelStep(input): Promise<WorkerTurnModelStepResult> {
+      // info 模型调用前驻留：主线程暂停门未挂载时该方法快速失败并继续
+      await link.call('host.beforeModel', { step: input.step }).catch(() => undefined);
+      return streamWorkerModelStep({
+        runtimeConfig: request.model.runtimeConfig,
+        systemPrompt: request.model.systemPrompt,
+        messages: input.messages,
+        toolDefinitions: request.model.toolDefinitions,
+        activeToolNames: input.activeToolNames,
+        forceTextOnly: input.forceTextOnly,
+        ...(request.model.generation ? { generation: request.model.generation } : {}),
+        signal: input.signal,
+        onDelta: input.onDelta,
+      });
+    },
+    executeTool,
+  };
+}
 
 /** 通知主线程 worker 已就绪 */
 link.handle('ping', (nonce: unknown) => nonce);
@@ -113,7 +152,7 @@ link.handle('planBudget', (maxSteps: unknown) =>
   resolveSubagentStepBudget(typeof maxSteps === 'number' ? maxSteps : 0),
 );
 
-/** 执行一轮子代理循环（宿主桥经 RPC 回调主线程） */
+/** 执行一轮子代理循环（模型在 worker 内，工具经 RPC 回主线程） */
 link.handle('runTurn', async (raw: unknown) => {
   const request = raw as WorkerRunTurnRequest;
   if (!request || typeof request.turnId !== 'string' || !request.request) {
@@ -125,16 +164,21 @@ link.handle('runTurn', async (raw: unknown) => {
   }
   const controller = new AbortController();
   activeTurns.set(turnId, { controller });
+  let seq = 0;
   try {
     const outcome = await runWorkerTurn({
       request: request.request,
-      bridge: hostBridge,
+      bridge: createHostBridge(request.request),
       signal: controller.signal,
       emit: (event) => {
-        link.emitEvent('turn-event', { turnId, event } satisfies WorkerTurnEventEnvelope);
+        seq += 1;
+        link.emitEvent('turn-event', { turnId, seq, event } satisfies WorkerTurnEventEnvelope);
       },
     });
     return outcome;
+  } catch (error) {
+    // info 失败帧统一脱敏，避免凭证随错误文本回传
+    throw sanitizeError(error);
   } finally {
     activeTurns.delete(turnId);
   }
@@ -163,9 +207,8 @@ link.handle('shutdown', (reason: unknown) => {
 
 /** 崩溃上报：尽力通知主线程后退出，避免静默悬挂 */
 function reportCrash(error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
   try {
-    link.notify('workerCrash', message);
+    link.notify('workerCrash', sanitizeErrorMessage(error));
   } catch {
     // info 通道已断时只能退出，主线程靠 exit 事件感知
   }

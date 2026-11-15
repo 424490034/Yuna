@@ -25,6 +25,9 @@ const WORKER_LEASE_OPEN_TIMEOUT_MS = 5_000;
 /** 任务 id → 在途租约 */
 const leases = new Map<string, SubagentWorkerLease>();
 
+/** 任务 id → 退出监听解绑（租约归还时清理，避免监听器累积） */
+const leaseExitDetachers = new Map<string, () => void>();
+
 /** 带超时的 promise 包装（超时 reject，调用方回退） */
 async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -84,10 +87,12 @@ export async function openSubagentWorkerLease(input: {
     );
     leases.set(input.taskId, lease);
     // info 崩溃即释放登记：任务侧仍按原路径收尾，worker 归属信息只用于日志/观测
-    lease.onExit((reason) => {
+    const detachExit = lease.onExit((reason) => {
       leases.delete(input.taskId);
+      leaseExitDetachers.delete(input.taskId);
       aiLogger.warn(`[subagent-worker] worker 退出，任务 ${input.taskId} 回退进程内收尾: ${reason}`);
     });
+    leaseExitDetachers.set(input.taskId, detachExit);
     return {
       status: 'worker',
       workerId: lease.workerId,
@@ -121,9 +126,13 @@ export function releaseSubagentWorkerTask(taskId: string, reason?: string): void
     return;
   }
   leases.delete(taskId);
-  // info 在途轮次取消后立即归还（取消帧不清链路，worker 可复用）
-  void lease.call('cancelTurn', taskId, reason ?? '任务已结束').catch(() => undefined);
-  lease.release();
+  leaseExitDetachers.get(taskId)?.();
+  leaseExitDetachers.delete(taskId);
+  // info 先传递取消，待取消帧结算后再归还租约，避免上一轮清理期间 worker 被下一任务复用
+  void lease
+    .call('cancelTurn', taskId, reason ?? '任务已结束')
+    .catch(() => undefined)
+    .finally(() => lease.release());
 }
 
 /** 查询任务 worker 归属（观测/日志/RPC） */
@@ -136,9 +145,13 @@ export function countSubagentWorkerLeases(): number {
   return leases.size;
 }
 
-/** 在 worker 线程执行一轮子代理循环（对外唯一入口，供具备宿主桥的调用方使用） */
+/** 在 worker 线程执行一轮子代理循环（优先复用任务已开启的租约） */
 export function runSubagentTurnViaWorker(
-  input: RunSubagentTurnOnWorkerInput,
+  input: RunSubagentTurnOnWorkerInput & { taskId?: string },
 ): Promise<WorkerTurnOutcome> {
-  return runSubagentTurnOnWorker(input);
+  const lease = input.taskId ? leases.get(input.taskId) : undefined;
+  return runSubagentTurnOnWorker({
+    ...input,
+    ...(lease ? { lease } : {}),
+  });
 }
