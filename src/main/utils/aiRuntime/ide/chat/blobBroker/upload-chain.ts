@@ -208,6 +208,16 @@ export class UploadChain {
 					continue;
 				}
 				attempted = true;
+				// info 端点非法时上传器为占位，仅记录原因并继续回退，不阻断后续上传器
+				if (this.selfHosted.unavailableReason) {
+					this.store.recordFailure(
+						`self-hosted:${this.selfHosted.unavailableReason}`,
+					);
+					aiLogger.warn(
+						`[blob-broker] 自托管端点不可用（${this.selfHosted.unavailableReason}），继续下一上传器`,
+					);
+					continue;
+				}
 				const result = await this.selfHosted.upload({
 					bytes: image.bytes,
 					mimeType: image.mimeType,

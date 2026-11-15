@@ -2,6 +2,7 @@
  * 共享会话流模型：按 seq 去重、乱序缓冲、快照重建与消息块投影。
  * 纯函数实现，便于组件与单元测试共用同一套语义。
  */
+import { defaultT, type TFunction } from '../../../i18n';
 import type {
 	CollabFrameScope,
 	CollabHostFrame,
@@ -255,12 +256,15 @@ function isMessageEntry(entry: CollabMessageEntry): boolean {
 }
 
 /** 角色文案 */
-export function collabRoleLabel(role: string | undefined): string {
-	if (role === 'user') return '用户';
-	if (role === 'assistant') return '助手';
-	if (role === 'tool') return '工具';
-	if (role === 'system') return '系统';
-	return '消息';
+export function collabRoleLabel(
+	role: string | undefined,
+	t: TFunction = defaultT,
+): string {
+	if (role === 'user') return t('settings.collab.role.user');
+	if (role === 'assistant') return t('settings.collab.role.assistant');
+	if (role === 'tool') return t('settings.collab.role.tool');
+	if (role === 'system') return t('settings.collab.role.system');
+	return t('settings.collab.role.message');
 }
 
 /** 安全字符串化 */
@@ -296,45 +300,96 @@ function splitText(text: string): CollabMessageSegment[] {
 }
 
 /** 单块投影 */
-function blockSegments(block: CollabMessageBlock): CollabMessageSegment[] {
+function blockSegments(
+	block: CollabMessageBlock,
+	t: TFunction,
+): CollabMessageSegment[] {
 	if (block.type === 'text' || block.type === 'thinking') {
 		return splitText(block.text);
 	}
 	if (block.type === 'tool-call') {
 		return [
-			{ type: 'meta', label: `调用 ${block.toolName}`, detail: '' },
+			{
+				type: 'meta',
+				label: t('settings.collab.segment.toolCall', { tool: block.toolName }),
+				detail: '',
+			},
 			{ type: 'code', language: 'json', code: stringifyValue(block.input) },
 		];
 	}
 	if (block.type === 'tool-result') {
 		const output = block.output;
 		const body = typeof output === 'string' ? output : stringifyValue(output);
-		return [{ type: 'meta', label: `结果 ${block.toolName}`, detail: '' }, ...splitText(body)];
+		return [
+			{
+				type: 'meta',
+				label: t('settings.collab.segment.toolResult', { tool: block.toolName }),
+				detail: '',
+			},
+			...splitText(body),
+		];
 	}
 	if (block.type === 'image') {
 		const bytes = block.data ? Math.round((block.data.length * 3) / 4) : 0;
-		return [{ type: 'meta', label: '图片', detail: `${block.mediaType || '未知格式'} · ${bytes} 字节（内容不展示）` }];
+		return [
+			{
+				type: 'meta',
+				label: t('settings.collab.segment.image'),
+				detail: t('settings.collab.segment.imageDetail', {
+					mediaType: block.mediaType || t('settings.collab.segment.unknownFormat'),
+					bytes,
+				}),
+			},
+		];
 	}
 	if (block.type === 'image-ref') {
-		return [{ type: 'meta', label: '图片引用', detail: block.relPath }];
+		return [
+			{
+				type: 'meta',
+				label: t('settings.collab.segment.imageRef'),
+				detail: block.relPath,
+			},
+		];
 	}
-	return [{ type: 'meta', label: block.isDir ? '目录引用' : '文件引用', detail: block.relPath }];
+	return [
+		{
+			type: 'meta',
+			label: t(
+				block.isDir
+					? 'settings.collab.segment.directoryRef'
+					: 'settings.collab.segment.fileRef',
+			),
+			detail: block.relPath,
+		},
+	];
 }
 
 /** 条目投影为消息视图 */
-export function toMessageView(entry: CollabMessageEntry, index: number): CollabMessageView {
+export function toMessageView(
+	entry: CollabMessageEntry,
+	index: number,
+	t: TFunction = defaultT,
+): CollabMessageView {
 	const blocks = entry.blocks?.length ? entry.blocks : [{ type: 'text' as const, text: entry.content ?? '' }];
-	const segments = blocks.flatMap(block => blockSegments(block));
+	const segments = blocks.flatMap(block => blockSegments(block, t));
 	return {
 		key: entryKey(entry, index),
 		role: entry.role ?? (entry.kind === 'custom_message' ? 'user' : 'assistant'),
-		roleLabel: collabRoleLabel(entry.role),
+		roleLabel: collabRoleLabel(entry.role, t),
 		...(typeof entry.timestamp === 'number' ? { timestamp: entry.timestamp } : {}),
-		segments: segments.length > 0 ? segments : [{ type: 'text', text: '（空消息）' }],
+		segments:
+			segments.length > 0
+				? segments
+				: [{ type: 'text', text: t('settings.collab.segment.emptyMessage') }],
 	};
 }
 
 /** 从流状态投影消息列表 */
-export function toMessageViews(state: CollabStreamState): CollabMessageView[] {
-	return state.entries.filter(isMessageEntry).map((entry, index) => toMessageView(entry, index));
+export function toMessageViews(
+	state: CollabStreamState,
+	t: TFunction = defaultT,
+): CollabMessageView[] {
+	return state.entries
+		.filter(isMessageEntry)
+		.map((entry, index) => toMessageView(entry, index, t));
 }

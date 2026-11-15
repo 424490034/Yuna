@@ -24,8 +24,8 @@ type Props = {
 	onChange: (next: AgentCustomization) => void;
 };
 
-/** 上传器缺省优先级 */
-const DEFAULT_PRIORITY: AgentBlobBrokerUploaderId[] = ['provider-files', 'self-hosted', 'anonymous'];
+/** 上传器缺省优先级（匿名公共图床需显式加入，默认不启用） */
+const DEFAULT_PRIORITY: AgentBlobBrokerUploaderId[] = ['provider-files', 'self-hosted'];
 
 /** 缓存容量缺省值（256MB） */
 const DEFAULT_CAPACITY_BYTES = 256 * 1024 * 1024;
@@ -33,8 +33,12 @@ const DEFAULT_CAPACITY_BYTES = 256 * 1024 * 1024;
 /** 缓存 TTL 缺省值（小时） */
 const DEFAULT_TTL_HOURS = 168;
 
-/** 允许的上传器标识 */
-const ALLOWED_UPLOADERS = new Set<AgentBlobBrokerUploaderId>(DEFAULT_PRIORITY);
+/** 允许的上传器标识（anonymous 可显式配置，但不在缺省优先级内） */
+const ALLOWED_UPLOADERS = new Set<AgentBlobBrokerUploaderId>([
+	'provider-files',
+	'self-hosted',
+	'anonymous',
+]);
 
 /** 优先级文本归一（逗号分隔；非法项剔除；空值回落缺省） */
 function parsePriority(raw: string): AgentBlobBrokerUploaderId[] {

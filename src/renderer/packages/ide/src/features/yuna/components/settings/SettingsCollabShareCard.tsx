@@ -3,6 +3,7 @@
  * host 开关创建/停止本地房间；guest 输入房间号只读加入。
  */
 import { useCallback, useState } from 'react';
+import { useI18n } from '../../i18n';
 import { useCollabRpc } from '../../apis/collab';
 import type {
 	CollabGuestView,
@@ -24,6 +25,7 @@ interface SettingsCollabShareCardProps {
 
 /** 协作会话共享卡片 */
 export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardProps) {
+	const { t } = useI18n();
 	const [, fetch] = useCollabRpc();
 	const [hostId] = useState(() => ensureCollabId(COLLAB_HOST_ID_KEY));
 	const [guestId] = useState(() => ensureCollabId(COLLAB_GUEST_ID_KEY));
@@ -111,7 +113,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		setError(null);
 		setNotice(null);
 		if (!sharing && !threadId) {
-			setError('当前窗口没有可共享的会话');
+			setError(t('settings.collab.card.noSession'));
 			return;
 		}
 		setHostLoading(true);
@@ -131,20 +133,20 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 						}
 			);
 			if (!result.ok) {
-				setError(result.error ?? '共享操作失败');
+				setError(result.error ?? t('settings.collab.card.createFailed'));
 				return;
 			}
 			if (sharing) {
 				setSharing(false);
 				setRoom(null);
 				setGuests([]);
-				setNotice('已停止共享');
+				setNotice(t('settings.collab.card.stopped'));
 				return;
 			}
 			setSharing(true);
 			setRoom(result.room ?? null);
 			setGuests([]);
-			setNotice('已开始共享当前会话');
+			setNotice(t('settings.collab.card.started'));
 			const status = await send({ action: 'status', actorId: hostId });
 			if (status.ok) {
 				setGuests(status.guests ?? []);
@@ -153,11 +155,11 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				}
 			}
 		} catch {
-			setError('协作服务不可达，请稍后重试');
+			setError(t('settings.collab.card.unreachable'));
 		} finally {
 			setHostLoading(false);
 		}
-	}, [hostId, hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, send, sharing, threadId]);
+	}, [hostId, hostLoading, hostPassphrase, hostRelayToken, hostRelayUrl, send, sharing, t, threadId]);
 
 	/** 只读加入房间 */
 	const handleJoin = useCallback(async () => {
@@ -168,7 +170,7 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		setError(null);
 		setNotice(null);
 		if (!roomId) {
-			setError('请输入房间号');
+			setError(t('settings.collab.card.roomRequired'));
 			return;
 		}
 		setJoinLoading(true);
@@ -183,18 +185,18 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 				...(joinRelayToken.trim() ? { relayToken: joinRelayToken.trim() } : {}),
 			});
 			if (!result.ok) {
-				setError(result.error ?? '加入房间失败');
+				setError(result.error ?? t('settings.collab.card.joinFailed'));
 				return;
 			}
 			setGuestRoom(result.room ?? null);
 			setGuest(result.guest ?? null);
-			setNotice('已只读加入房间');
+			setNotice(t('settings.collab.card.joined'));
 		} catch {
-			setError('协作服务不可达，请稍后重试');
+			setError(t('settings.collab.card.unreachable'));
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [displayName, guestId, joinLoading, joinPassphrase, joinRelayToken, joinRelayUrl, joinRoomId, send]);
+	}, [displayName, guestId, joinLoading, joinPassphrase, joinRelayToken, joinRelayUrl, joinRoomId, send, t]);
 
 	/** 离开房间 */
 	const handleLeave = useCallback(async () => {
@@ -206,18 +208,18 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		try {
 			const result = await send({ action: 'leave', actorId: guestId });
 			if (!result.ok) {
-				setError(result.error ?? '离开房间失败');
+				setError(result.error ?? t('settings.collab.card.leaveFailed'));
 				return;
 			}
 			setGuestRoom(null);
 			setGuest(null);
-			setNotice('已离开房间');
+			setNotice(t('settings.collab.card.left'));
 		} catch {
-			setError('协作服务不可达，请稍后重试');
+			setError(t('settings.collab.card.unreachable'));
 		} finally {
 			setJoinLoading(false);
 		}
-	}, [guestId, joinLoading, send]);
+	}, [guestId, joinLoading, send, t]);
 
 	/** 复制房间号 */
 	const handleCopyRoom = useCallback(async () => {
@@ -226,11 +228,11 @@ export function SettingsCollabShareCard({ threadId }: SettingsCollabShareCardPro
 		}
 		try {
 			await navigator.clipboard.writeText(room.roomId);
-			setNotice('房间号已复制');
+			setNotice(t('settings.collab.card.copied'));
 		} catch {
-			setNotice('复制失败，请手动选择房间号');
+			setNotice(t('settings.collab.card.copyFailed'));
 		}
-	}, [room]);
+	}, [room, t]);
 
 	return (
 		<section className="ref-settings-agent-card ref-settings-collab-card">

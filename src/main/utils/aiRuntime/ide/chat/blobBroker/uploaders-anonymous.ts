@@ -14,6 +14,9 @@ const ZERO_X_ZERO_ENDPOINT = 'https://0x0.st';
 /** 缺省上传超时（毫秒） */
 const DEFAULT_TIMEOUT_MS = 20_000;
 
+/** 上传请求 User-Agent（便于公共图床识别来源） */
+const USER_AGENT = 'yuna-blob-broker/1.0';
+
 /** 校验返回地址（仅 http/https 且无凭证） */
 function normalizeResultUrl(value: string): string | null {
 	const trimmed = value.trim();
@@ -70,6 +73,7 @@ export function createAnonymousUploader(
 					(signal) =>
 						fetchImpl(endpoint, {
 							method: 'POST',
+							headers: { 'User-Agent': USER_AGENT },
 							body: form,
 							signal,
 						}),

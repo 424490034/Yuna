@@ -1,6 +1,7 @@
 /**
  * 协作共享卡片 guest 区域：房间号、显示名、口令与加入/离开操作。
  */
+import { useI18n } from '../../../i18n';
 import type { CollabGuestView, CollabRoomView } from '../../../types/collabTypes';
 
 interface CollabJoinSectionProps {
@@ -55,14 +56,19 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 		onJoin,
 		onLeave,
 	} = props;
+	const { t } = useI18n();
 	const joined = Boolean(guest);
 
 	return (
 		<>
 			<div className="ref-settings-agent-card-row">
 				<div>
-					<div className="ref-settings-agent-card-title">加入房间</div>
-					<p className="ref-settings-agent-card-desc">输入房间号后以只读方式接收快照与增量。</p>
+					<div className="ref-settings-agent-card-title">
+						{t('settings.collab.join.title')}
+					</div>
+					<p className="ref-settings-agent-card-desc">
+						{t('settings.collab.join.desc')}
+					</p>
 				</div>
 				<button
 					type="button"
@@ -71,55 +77,57 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 					disabled={loading || joined}
 					aria-busy={loading}
 				>
-					{loading ? '处理中…' : '加入'}
+					{loading
+						? t('settings.collab.host.processing')
+						: t('settings.collab.join.join')}
 				</button>
 			</div>
 
 			<div className="ref-settings-collab-grid">
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>房间号</span>
+					<span>{t('settings.collab.join.roomIdLabel')}</span>
 					<input
 						value={roomId}
 						onChange={(event) => onChangeRoomId(event.target.value)}
-						placeholder="粘贴 host 分享的房间号"
+						placeholder={t('settings.collab.join.roomIdPlaceholder')}
 						disabled={joined}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>显示名</span>
+					<span>{t('settings.collab.join.displayNameLabel')}</span>
 					<input
 						value={displayName}
 						onChange={(event) => onChangeDisplayName(event.target.value)}
-						placeholder="guest"
+						placeholder={t('settings.collab.join.displayNamePlaceholder')}
 						disabled={joined}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>房间口令</span>
+					<span>{t('settings.collab.join.passphraseLabel')}</span>
 					<input
 						type="password"
 						value={passphrase}
 						onChange={(event) => onChangePassphrase(event.target.value)}
-						placeholder="无口令可留空"
+						placeholder={t('settings.collab.join.passphrasePlaceholder')}
 						disabled={joined}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>relay 地址（可选）</span>
+					<span>{t('settings.collab.join.relayUrlLabel')}</span>
 					<input
 						value={relayUrl}
 						onChange={(event) => onChangeRelayUrl(event.target.value)}
-						placeholder="wss://relay.example/room"
+						placeholder={t('settings.collab.join.relayUrlPlaceholder')}
 						disabled={joined}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>relay 令牌（可选）</span>
+					<span>{t('settings.collab.join.relayTokenLabel')}</span>
 					<input
 						type="password"
 						value={relayToken}
 						onChange={(event) => onChangeRelayToken(event.target.value)}
-						placeholder="留空表示无令牌"
+						placeholder={t('settings.collab.join.relayTokenPlaceholder')}
 						disabled={joined}
 					/>
 				</label>
@@ -128,11 +136,14 @@ export function CollabJoinSection(props: CollabJoinSectionProps) {
 			{guest && guestRoom ? (
 				<div className="ref-settings-collab-status">
 					<span>
-						已加入 <strong>{guestRoom.roomId}</strong>
+						{t('settings.collab.join.joinedLabel')}{' '}
+						<strong>{guestRoom.roomId}</strong>
 					</span>
-					<span className="ref-settings-collab-badge">收到 {guest.entryCount} 条</span>
+					<span className="ref-settings-collab-badge">
+						{t('settings.collab.join.received', { count: guest.entryCount })}
+					</span>
 					<button type="button" className="ref-settings-remove-model" onClick={onLeave} disabled={loading}>
-						离开
+						{t('settings.collab.join.leave')}
 					</button>
 				</div>
 			) : null}

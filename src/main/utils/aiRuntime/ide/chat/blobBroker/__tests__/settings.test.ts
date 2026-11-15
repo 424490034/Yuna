@@ -17,7 +17,6 @@ describe('blobBroker settings', () => {
 		expect(DEFAULT_BLOB_BROKER_SETTINGS.priority).toEqual([
 			'provider-files',
 			'self-hosted',
-			'anonymous',
 		]);
 		expect(DEFAULT_BLOB_BROKER_SETTINGS.cacheCapacityBytes).toBe(
 			DEFAULT_CACHE_CAPACITY_BYTES,
@@ -54,12 +53,10 @@ describe('blobBroker settings', () => {
 		expect(normalizeUploaderPriority(['bad', 1, null])).toEqual([
 			'provider-files',
 			'self-hosted',
-			'anonymous',
 		]);
 		expect(normalizeUploaderPriority('self-hosted')).toEqual([
 			'provider-files',
 			'self-hosted',
-			'anonymous',
 		]);
 	});
 

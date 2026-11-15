@@ -58,7 +58,7 @@ function getHealthPool(): AuthPool {
   return healthPoolSingleton;
 }
 
-/** 记录账户鉴权成功（租约命中时调用） */
+/** 记录账户请求成功（真实请求成功后调用；租约阶段不调用，避免恢复刚冷却的账户） */
 export function noteAccountPoolSuccess(accountId: string): void {
   getHealthPool().markSuccess(accountId);
 }
@@ -264,7 +264,7 @@ export async function leaseSubagentAccountPool(input: {
         candidates,
         ...(prepared.settings ? { settings: prepared.settings } : {}),
       });
-      noteAccountPoolSuccess(selection.accountId);
+      // info 租约阶段不清冷却/失败计数；成功标记只在真实请求成功路径上报
       if (selection.status === 'fallback') {
         aiLogger.info(`[account-pool] ${selection.message}`);
       }

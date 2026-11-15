@@ -40,6 +40,8 @@ import {
   getSubagentAccountPoolLease,
   handleSubagentAccountPoolAuthFailure,
   leaseSubagentAccountPool,
+  noteAccountPoolAuthFailure,
+  noteAccountPoolSuccess,
   prepareSubagentAccountPool,
   releaseSubagentAccountPool,
   resetAccountPoolRuntime,
@@ -114,6 +116,53 @@ describe('accountPoolService auth failure', () => {
     const next = handleSubagentAccountPoolAuthFailure({ taskId: 't-limit', statusCode: 401 });
     expect(next).toMatchObject({ status: 'leased', accountId: 'a2' });
     expect(getSubagentAccountPoolLease('t-limit')?.accountId).toBe('a2');
+  });
+
+  it('租约成功不清冷却，真实请求成功后才恢复健康', async () => {
+    mockSettingsState.raw = {
+      pools: {
+        default: {
+          accounts: ['a1'],
+          limits: { maxConcurrent: 0, maxPerMinute: 0, maxPerSession: 0 },
+        },
+      },
+      defaultPoolId: 'default',
+    };
+    const first = await leaseTask('t-cool');
+    expect(first.accountId).toBe('a1');
+
+    // 唯一账户 401 后进入冷却，无其他账户可切换
+    expect(
+      handleSubagentAccountPoolAuthFailure({ taskId: 't-cool', statusCode: 401 }),
+    ).toBeUndefined();
+    releaseSubagentAccountPool('t-cool');
+
+    // 新租约命中冷却账户时仍标注降级，说明租约未清除冷却
+    const degraded = await leaseTask('t-degraded');
+    expect(degraded.accountId).toBe('a1');
+    expect(degraded.message).toContain('降级');
+    releaseSubagentAccountPool('t-degraded');
+
+    // 真实请求成功后才恢复健康
+    noteAccountPoolSuccess('a1');
+    const recovered = await leaseTask('t-recovered');
+    expect(recovered.accountId).toBe('a1');
+    expect(recovered.message).toContain('命中健康账户');
+    releaseSubagentAccountPool('t-recovered');
+  });
+
+  it('成功标记只清除对应账户，其他账户保持冷却', async () => {
+    noteAccountPoolAuthFailure('a1');
+    noteAccountPoolAuthFailure('a2');
+    noteAccountPoolSuccess('a1');
+
+    const first = await leaseTask('t-only-a1');
+    expect(first.accountId).toBe('a1');
+    // a2 仍在冷却：即使负载更低也不会被选中
+    const second = await leaseTask('t-only-a1-2');
+    expect(second.accountId).toBe('a1');
+    releaseSubagentAccountPool('t-only-a1');
+    releaseSubagentAccountPool('t-only-a1-2');
   });
 
   it('非鉴权状态与未知任务安全跳过，不改变原租约', async () => {

@@ -5,7 +5,12 @@
 import type { EventEmitter } from 'node:events';
 import type { CollabRoomView } from './roomTypes';
 import { COLLAB_PROTOCOL_VERSION, collabOk, type CollabEntry, type CollabFrame, type CollabHostFrame, type CollabResult } from './types';
-import { CollabRelayClient, type CollabRelayConfig, type RelaySocketFactory } from './relayClientCore';
+import {
+  CollabRelayClient,
+  type CollabRelayConfig,
+  type CollabRelayFrameMeta,
+  type RelaySocketFactory,
+} from './relayClientCore';
 import { assembleSnapshotChunks, entriesDigest } from './snapshotCore';
 import { guestChannel } from './collabSyncCore';
 import { enqueueGuestFrame } from './roomCore';
@@ -62,6 +67,7 @@ export class CollabRelayGuestSession {
   private expectedDigest: string | null = null;
   private sessionId: string | null = null;
   private hostId: string | null = null;
+  private droppedHostFrames = 0;
   private endedReason: string | null = null;
 
   constructor(input: RelayGuestJoinInput) {
@@ -96,7 +102,7 @@ export class CollabRelayGuestSession {
           this.client.requestResync(this.guest.lastSeq);
         }
       },
-      onFrame: (frame, meta) => this.handleFrame(frame, meta.senderId),
+      onFrame: (frame, meta) => this.handleFrame(frame, meta),
     });
     this.client.connect();
   }
@@ -192,12 +198,28 @@ export class CollabRelayGuestSession {
     });
   }
 
-  /** 处理 host 下行帧 */
-  private handleFrame(frame: CollabFrame, senderId: string): void {
-    if (!this.isHostFrame(frame)) {
+  /** 已丢弃的伪造/漂移 host 帧数量（观测用） */
+  get hostFrameDropCount(): number {
+    return this.droppedHostFrames;
+  }
+
+  /** 处理 host 下行帧：固定首个合法 host 身份，后续只接受同一发送者 */
+  private handleFrame(frame: CollabFrame, meta: CollabRelayFrameMeta): void {
+    if (meta.role !== 'host' || meta.senderId === this.guestId) {
+      this.droppedHostFrames += 1;
       return;
     }
-    this.hostId = senderId;
+    if (this.hostId && this.hostId !== meta.senderId) {
+      this.droppedHostFrames += 1;
+      return;
+    }
+    if (!this.isHostFrame(frame)) {
+      this.droppedHostFrames += 1;
+      return;
+    }
+    if (!this.hostId) {
+      this.hostId = meta.senderId;
+    }
     this.guest.lastSeenAt = this.now();
     this.updateReplica(frame);
     this.deliver(frame);

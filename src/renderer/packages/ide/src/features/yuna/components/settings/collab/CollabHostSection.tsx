@@ -2,6 +2,7 @@
  * 协作共享卡片 host 区域：开关、可选口令、房间号与 relay 状态。
  */
 import { useMemo } from 'react';
+import { useI18n } from '../../../i18n';
 import type { CollabGuestView, CollabRoomView } from '../../../types/collabTypes';
 
 interface CollabHostSectionProps {
@@ -47,30 +48,36 @@ export function CollabHostSection(props: CollabHostSectionProps) {
 		onToggle,
 		onCopyRoom,
 	} = props;
+	const { t } = useI18n();
 
 	/** 当前共享状态文案 */
 	const statusText = useMemo(() => {
 		if (!sharing || !room) {
-			return '未共享';
+			return t('settings.collab.host.statusIdle');
 		}
-		return `${room.participants} 人 · ${room.entryCount} 条消息`;
-	}, [room, sharing]);
+		return t('settings.collab.host.statusSummary', {
+			participants: room.participants,
+			entries: room.entryCount,
+		});
+	}, [room, sharing, t]);
 
 	/** relay 状态文案（未配置时明确显示本地模式） */
 	const relayText = useMemo(() => {
 		if (!room?.relayEnabled) {
-			return '本地模式';
+			return t('settings.collab.host.relayLocal');
 		}
-		return `中继 ${room.relayStatus}`;
-	}, [room]);
+		return t('settings.collab.host.relayStatus', { status: room.relayStatus });
+	}, [room, t]);
 
 	return (
 		<>
 			<div className="ref-settings-agent-card-row">
 				<div>
-					<div className="ref-settings-agent-card-title">共享会话</div>
+					<div className="ref-settings-agent-card-title">
+						{t('settings.collab.host.title')}
+					</div>
 					<p className="ref-settings-agent-card-desc">
-						把当前会话注册为本地房间，其他窗口以只读 guest 加入；不依赖外部服务。
+						{t('settings.collab.host.desc')}
 					</p>
 				</div>
 				<button
@@ -80,41 +87,45 @@ export function CollabHostSection(props: CollabHostSectionProps) {
 					disabled={loading}
 					aria-busy={loading}
 				>
-					{loading ? '处理中…' : sharing ? '停止共享' : '开始共享'}
+					{loading
+						? t('settings.collab.host.processing')
+						: sharing
+							? t('settings.collab.host.stop')
+							: t('settings.collab.host.start')}
 				</button>
 			</div>
 
 			<div className="ref-settings-collab-grid">
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>当前状态</span>
+					<span>{t('settings.collab.host.stateLabel')}</span>
 					<input value={statusText} readOnly />
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>口令（可选）</span>
+					<span>{t('settings.collab.host.passphraseLabel')}</span>
 					<input
 						type="password"
 						value={passphrase}
 						onChange={(event) => onChangePassphrase(event.target.value)}
-						placeholder="设置后 guest 需输入同一口令"
+						placeholder={t('settings.collab.host.passphrasePlaceholder')}
 						disabled={sharing}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>relay 地址（可选）</span>
+					<span>{t('settings.collab.host.relayUrlLabel')}</span>
 					<input
 						value={relayUrl}
 						onChange={(event) => onChangeRelayUrl(event.target.value)}
-						placeholder="wss://relay.example/room"
+						placeholder={t('settings.collab.host.relayUrlPlaceholder')}
 						disabled={sharing}
 					/>
 				</label>
 				<label className="ref-settings-field ref-settings-field--compact">
-					<span>relay 令牌（可选）</span>
+					<span>{t('settings.collab.host.relayTokenLabel')}</span>
 					<input
 						type="password"
 						value={relayToken}
 						onChange={(event) => onChangeRelayToken(event.target.value)}
-						placeholder="留空表示无令牌"
+						placeholder={t('settings.collab.host.relayTokenPlaceholder')}
 						disabled={sharing}
 					/>
 				</label>
@@ -124,16 +135,19 @@ export function CollabHostSection(props: CollabHostSectionProps) {
 				<>
 					<div className="ref-settings-collab-status">
 						<span>
-							房间号：<strong>{room.roomId}</strong>
+							{t('settings.collab.host.roomLabel')}
+							<strong>{room.roomId}</strong>
 						</span>
 						<span className="ref-settings-collab-badge">{relayText}</span>
 						<button type="button" className="ref-settings-remove-model" onClick={onCopyRoom}>
-							复制房间号
+							{t('settings.collab.host.copyRoom')}
 						</button>
 					</div>
 					{guests.length > 0 ? (
 						<div className="ref-settings-collab-guests">
-							<span className="ref-settings-collab-guests-label">房间成员</span>
+							<span className="ref-settings-collab-guests-label">
+								{t('settings.collab.host.members')}
+							</span>
 							{guests.map(guest => (
 								<span key={guest.guestId} className="ref-settings-collab-badge">
 									{guest.displayName}

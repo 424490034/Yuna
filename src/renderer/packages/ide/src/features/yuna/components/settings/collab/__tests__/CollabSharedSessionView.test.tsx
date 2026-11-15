@@ -2,6 +2,7 @@
  * 共享会话只读视图：空状态、快照渲染、增量去重与重同步重建。
  */
 import { render, screen } from '@testing-library/react';
+import { I18nProvider } from '../../../../i18n';
 import type { CollabHostFrame, CollabMessageEntry } from '../../../../types/collabTypes';
 import { CollabSharedSessionView } from '../CollabSharedSessionView';
 import {
@@ -46,19 +47,23 @@ function snapshotFrame(entries: CollabMessageEntry[]): CollabHostFrame {
 function renderView(frames: CollabHostFrame[]) {
 	const state = applyCollabFrames(createCollabStreamState(), frames);
 	return render(
-		<CollabSharedSessionView state={state} connection="connected" guests={[]} onReconnect={() => undefined} />,
+		<I18nProvider>
+			<CollabSharedSessionView state={state} connection="connected" guests={[]} onReconnect={() => undefined} />
+		</I18nProvider>,
 	);
 }
 
 describe('CollabSharedSessionView', () => {
 	it('renders the empty state before any snapshot arrives', () => {
 		render(
-			<CollabSharedSessionView
-				state={createCollabStreamState()}
-				connection="connected"
-				guests={[]}
-				onReconnect={() => undefined}
-			/>,
+			<I18nProvider>
+				<CollabSharedSessionView
+					state={createCollabStreamState()}
+					connection="connected"
+					guests={[]}
+					onReconnect={() => undefined}
+				/>
+			</I18nProvider>,
 		);
 		expect(screen.getByText('还没有收到共享内容')).toBeInTheDocument();
 	});
@@ -146,7 +151,9 @@ describe('CollabSharedSessionView', () => {
 		expect(views).toHaveLength(1);
 		expect(views[0].key).toBe('new');
 		render(
-			<CollabSharedSessionView state={state} connection="connected" guests={[]} onReconnect={() => undefined} />,
+			<I18nProvider>
+				<CollabSharedSessionView state={state} connection="connected" guests={[]} onReconnect={() => undefined} />
+			</I18nProvider>,
 		);
 		expect(screen.getByText('新内容')).toBeInTheDocument();
 		expect(screen.queryByText('旧内容')).not.toBeInTheDocument();

@@ -3,6 +3,7 @@
  */
 
 import { createSelfHostedUploader } from '../uploaders-self-hosted';
+import { resolveSelfHostedEndpoint } from '../endpointPolicy';
 import { createAnonymousUploader } from '../uploaders-anonymous';
 import type { UrlUploadInput } from '../types';
 
@@ -40,21 +41,87 @@ describe('blobBroker uploaders', () => {
 		expect(result).toEqual({ url: 'https://cdn.example/x.png', bytes: INPUT.bytes.length });
 	});
 
-	it('自托管端点非法时不创建上传器', () => {
+	it('自托管端点未配置时不创建上传器', () => {
 		expect(
-			createSelfHostedUploader({ endpoint: 'ftp://x', token: '', fieldName: 'file' }),
-		).toBeNull();
-		expect(
-			createSelfHostedUploader({ endpoint: 'https://user:pass@x', token: '', fieldName: 'file' }),
+			createSelfHostedUploader({ endpoint: '', token: '', fieldName: 'file' }),
 		).toBeNull();
 	});
 
-	it('匿名上传器接受纯文本 URL 响应', async () => {
-		const fetchImpl = jest.fn(async () => ({
-			ok: true,
-			status: 200,
-			text: async () => 'https://anon.example/abc.png\n',
-		})) as unknown as typeof globalThis.fetch;
+	it('自托管端点非法时返回带原因的占位上传器', async () => {
+		const scheme = createSelfHostedUploader({
+			endpoint: 'ftp://x',
+			token: '',
+			fieldName: 'file',
+		});
+		expect(scheme?.unavailableReason).toBe('invalid-protocol');
+		await expect(scheme?.upload(INPUT)).resolves.toBeNull();
+		const credentials = createSelfHostedUploader({
+			endpoint: 'https://user:pass@x',
+			token: '',
+			fieldName: 'file',
+		});
+		expect(credentials?.unavailableReason).toBe('credentials-in-url');
+	});
+
+	it('自托管端点按协议与网段执行地址策略', () => {
+		/** 端点与期望结论（reason 为空表示允许） */
+		const cases: Array<[string, string | null]> = [
+			['https://upload.example/api', null],
+			['https://8.8.8.8/upload', null],
+			['https://[2606:4700:4700::1111]/upload', null],
+			['http://127.0.0.1:8080/upload', null],
+			['http://localhost:8080/upload', null],
+			['http://[::1]:8080/upload', null],
+			['http://[::ffff:127.0.0.1]/upload', null],
+			['https://[::ffff:8.8.8.8]/upload', null],
+			['https://127.0.0.1/upload', 'loopback-https'],
+			['https://[::1]/upload', 'loopback-https'],
+			['http://upload.example/upload', 'insecure-http'],
+			['http://10.0.0.1/upload', 'insecure-http'],
+			['https://10.0.0.1/upload', 'private-address'],
+			['https://172.16.0.1/upload', 'private-address'],
+			['https://172.31.255.255/upload', 'private-address'],
+			['https://172.32.0.1/upload', null],
+			['https://192.168.1.1/upload', 'private-address'],
+			['https://100.64.0.1/upload', 'private-address'],
+			['https://100.127.255.255/upload', 'private-address'],
+			['https://100.128.0.1/upload', null],
+			['https://169.254.10.10/upload', 'private-address'],
+			['https://0.0.0.0/upload', 'unspecified-address'],
+			['https://[::]/upload', 'unspecified-address'],
+			['https://[fe80::1]/upload', 'link-local-address'],
+			['https://[fc00::1]/upload', 'private-address'],
+			['https://[::ffff:192.168.1.1]/upload', 'private-address'],
+			['https://[::ffff:127.0.0.1]/upload', 'loopback-https'],
+			['ftp://upload.example/upload', 'invalid-protocol'],
+			['https://user:pass@upload.example/upload', 'credentials-in-url'],
+			['not a url', 'invalid-url'],
+			['', 'not-configured'],
+		];
+		for (const [endpoint, reason] of cases) {
+			const resolved = resolveSelfHostedEndpoint(endpoint);
+			if (reason === null) {
+				expect(resolved).toEqual({
+					ok: true,
+					url: expect.any(String),
+				});
+			} else {
+				expect(resolved).toEqual({ ok: false, reason });
+			}
+		}
+	});
+
+	it('匿名上传器发送 User-Agent 并接受纯文本 URL 响应', async () => {
+		let seenUserAgent: string | undefined;
+		const fetchImpl = jest.fn(async (_input: string | URL, init?: RequestInit) => {
+			const headers = (init?.headers ?? {}) as Record<string, string>;
+			seenUserAgent = headers['User-Agent'];
+			return {
+				ok: true,
+				status: 200,
+				text: async () => 'https://anon.example/abc.png\n',
+			} as Response;
+		}) as unknown as typeof globalThis.fetch;
 		const uploader = createAnonymousUploader({
 			endpoint: 'https://anon.example',
 			fetchImpl,
@@ -63,6 +130,7 @@ describe('blobBroker uploaders', () => {
 			url: 'https://anon.example/abc.png',
 			bytes: INPUT.bytes.length,
 		});
+		expect(seenUserAgent).toBe('yuna-blob-broker/1.0');
 	});
 
 	it('匿名上传失败返回 null', async () => {
