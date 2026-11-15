@@ -56,6 +56,12 @@ import { waitBeforeModelCall } from '../../core/pause/pauseBoundary';
 import { isDiscussIntentGoal } from './discussIntentCore';
 import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
+import {
+  teamExpertAffinityRole,
+  teamLeadAffinityRole,
+  teamPeerAffinityRole,
+  teamReviewAffinityRole,
+} from './teamAffinityCore';
 import { extractNarrative, normalizeAgentSummary } from './teamNarrativeCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
 import { extractStepUsage } from '../../core/usageObserver';
@@ -900,6 +906,8 @@ async function runLeadPlanningWithClarification(
   const resolution = resolveIdeModelRuntimeConfig(
     resolveExpertModelId(ctx, lead),
     ctx.record.threadId,
+    undefined,
+    teamLeadAffinityRole(ctx.record.threadId),
   );
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] lead「${lead.name}」模型解析失败: ${resolution.error}`);
@@ -1176,13 +1184,15 @@ async function runExpertCompletion(
   system: string,
   prompt: string,
   allowedTools?: string[],
-  opts?: { zeroTools?: boolean; maxSteps?: number },
+  opts?: { zeroTools?: boolean; maxSteps?: number; affinityRole?: string },
 ): Promise<string | null> {
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
   const resolution = resolveIdeModelRuntimeConfig(
     resolveExpertModelId(ctx, expert),
     ctx.record.threadId,
+    undefined,
+    opts?.affinityRole ?? teamLeadAffinityRole(ctx.record.threadId),
   );
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] 专家「${expert.name}」模型解析失败: ${resolution.error}`);
@@ -1412,7 +1422,15 @@ async function registerEscalateTool(
       // info 超时立即返回已上报通知，答案由批边界重规划闭环——防慢 lead 无谓阻塞专家任务
       // info 最长 600s（COMPLETION_TIMEOUT）、其他专家的升级串行排队等同一个 lead
       const answer = await Promise.race([
-        completionFn(ctx, expert, lead, reason, proposedChange, evidence),
+        completionFn(
+          ctx,
+          expert,
+          lead,
+          reason,
+          proposedChange,
+          evidence,
+          teamPeerAffinityRole(taskId),
+        ),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000)),
       ]);
       if (answer === null) {
@@ -1431,6 +1449,7 @@ function completionFn(
   reason: string,
   proposedChange: string,
   evidence: string[],
+  affinityRole: string,
 ): Promise<string | null> {
   return runExpertCompletion(
     ctx,
@@ -1442,6 +1461,8 @@ function completionFn(
       question: proposedChange,
       context: evidence.length > 0 ? evidence.join('; ') : '',
     }),
+    undefined,
+    { affinityRole },
   );
 }
 
@@ -1461,7 +1482,10 @@ async function registerPeerCommunicationTools(
   const peers = (ctx.settings.experts ?? []).filter(
     (e) => e.id !== expert.id && e.enabled !== false,
   );
-  const completion: PeerCompletionFn = (target, prompt) => runExpertCompletion(ctx, target, buildExpertSystemPrompt(target), prompt);
+  const completion: PeerCompletionFn = (target, prompt) =>
+    runExpertCompletion(ctx, target, buildExpertSystemPrompt(target), prompt, undefined, {
+      affinityRole: teamPeerAffinityRole(taskId),
+    });
 
   // info peer 咨询：向指定同事专家提问（目标专家小轮次直答）
   tools['request_from_peer'] = aiTool({
@@ -1580,6 +1604,8 @@ async function runExpertTask(
   const resolution = resolveIdeModelRuntimeConfig(
     resolveExpertModelId(ctx, expert),
     ctx.record.threadId,
+    undefined,
+    teamExpertAffinityRole(task.id),
   );
   if (!resolution.ok) {
     task.status = 'failed';
@@ -2320,7 +2346,10 @@ async function runLeadRevision(
       '若评审/升级反馈表明无需再派任务（已完成成果足以满足需求），直接输出 {"mode": "done"}，不再拆解任务。',
     // info 重规划步数与专家同档（重规划走完整 agent loop；3 步只读探查不够拆准计划）
     undefined,
-    { maxSteps: resolveExpertMaxSteps() },
+    {
+      maxSteps: resolveExpertMaxSteps(),
+      affinityRole: teamLeadAffinityRole(ctx.record.threadId),
+    },
   );
   // info 修订后 abort 守卫：LLM 调用期间被中止（raw 可能为完成结果）时不得继续推修订事件
   if (ctx.controller.signal.aborted) {
@@ -2854,7 +2883,10 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
       reviewer.allowedTools,
       // info 步数与专家同档：交付评审需逐任务读码核对产出，3 步小预算核不全即下 verdict
-      { maxSteps: resolveExpertMaxSteps() },
+      {
+        maxSteps: resolveExpertMaxSteps(),
+        affinityRole: teamReviewAffinityRole(ctx.record.threadId),
+      },
     );
     // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
     const needsRevision =
@@ -2944,7 +2976,10 @@ async function runLeadSynthesis(
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
     ].join('\n'),
     undefined,
-    { zeroTools: true },
+    {
+      zeroTools: true,
+      affinityRole: teamLeadAffinityRole(ctx.record.threadId),
+    },
   );
   // info 汇总输出经叙述清洗（剥离围栏/折叠块/尾部 JSON 残余）后交付
   const finalText =
@@ -3060,7 +3095,10 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       `【用户请求】\n${ctx.record.originalUserRequest}\n\n该请求较简单，无需团队协作拆分，请直接回答或完成（需要修改文件时直接说明结论与建议方案）。`,
       // info 步数与专家同档：直答前常需读码核实，3 步小预算会得出残缺结论
       undefined,
-      { maxSteps: resolveExpertMaxSteps() },
+      {
+        maxSteps: resolveExpertMaxSteps(),
+        affinityRole: teamLeadAffinityRole(ctx.record.threadId),
+      },
     );
     if (ctx.controller.signal.aborted) return;
     // info 直答叙述清洗（剥离围栏/折叠块/尾部 JSON 残余）
@@ -3256,7 +3294,10 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
         '### Summary\n（一句话总评）',
       ctx.settings.planReviewer.allowedTools,
       // info 步数与专家同档：预检需逐任务核验收标准与依赖，3 步小预算评不深
-      { maxSteps: resolveExpertMaxSteps() },
+      {
+        maxSteps: resolveExpertMaxSteps(),
+        affinityRole: teamReviewAffinityRole(ctx.record.threadId),
+      },
     );
     if (ctx.controller.signal.aborted) return;
     // info verdict 两级解析（全文 test 容错）：锚定行优先，未命中回退全文关键词；

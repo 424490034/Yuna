@@ -31,12 +31,14 @@ export type ResponsesWebSocketEligibility =
 /**
  * 判定是否可用 WebSocket：代理与 trace 仅有 fetch 链路实现，
  * 配置存在时禁用 WS，避免绕过代理/观测。
+ * 系统/PAC 代理由调用方探测后经 systemProxyActive 传入。
  */
 export function resolveResponsesWebSocketEligibility(input: {
   proxyUrl?: string;
   traceEnabled: boolean;
+  systemProxyActive?: boolean;
 }): ResponsesWebSocketEligibility {
-  if (input.proxyUrl?.trim()) {
+  if (input.proxyUrl?.trim() || input.systemProxyActive === true) {
     return { eligible: false, reason: 'proxy' };
   }
   if (input.traceEnabled) {

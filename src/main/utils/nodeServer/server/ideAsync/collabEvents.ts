@@ -93,6 +93,10 @@ export default async function collabEventsHandler(requestData: {
   }
   registry.ackGuest(connection.roomId, connection.principalId, initial.value.nextCursor);
 
+  // info 设计取舍：实时帧走订阅直推，不写入未确认队列。SSE 协议当前没有流内 ack 游标，
+  // info 若入队则连接存活期间无法随 poll ack 清理（poll 仅在流失败回落后发生），
+  // info 队列会持续膨胀并触发丢弃；因此断线恢复依赖重连首帧强制快照重建。
+  // info 有界队列仍用于轮询/订阅建立前的补帧，二者共同构成「有界队列 + 快照兜底」。
   const unsubscribe = registry.subscribeGuest(
     connection.roomId,
     connection.principalId,
