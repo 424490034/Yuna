@@ -137,7 +137,9 @@ export function derivePrewalkTouchesNoFiles(input: {
   if (PLAN_OR_COORDINATION_TOOLS.has(toolName)) {
     return true;
   }
-  return resolvePrewalkWriteTargetKind(input.input).kind !== 'file';
+  const kind = resolvePrewalkWriteTargetKind(input.input).kind;
+  // info xd 设备 write 档属于实现动作，不能标记为“未触碰文件”短路分类
+  return kind !== 'file' && kind !== 'xd';
 }
 
 /**

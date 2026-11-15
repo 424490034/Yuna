@@ -64,6 +64,10 @@ export interface WorkerTurnEventEnvelope {
 interface ActiveTurn {
   /** 取消控制器 */
   controller: AbortController;
+  /** 循环真正退出后 resolve（cancelTurn 等待它，避免租约提前复用） */
+  finished: Promise<void>;
+  /** 结束回调 */
+  resolveFinished: () => void;
 }
 
 /** 入口守卫：非 worker 环境下直接报错 */
@@ -168,7 +172,11 @@ link.handle('runTurn', async (raw: unknown) => {
     throw new Error(`轮次 ${turnId} 已在执行`);
   }
   const controller = new AbortController();
-  activeTurns.set(turnId, { controller });
+  let resolveFinished: () => void = () => undefined;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
+  });
+  activeTurns.set(turnId, { controller, finished, resolveFinished });
   let seq = 0;
   // info 心跳只在轮次执行期间上报：模型/工具正常等待不会停跳，事件循环卡死才停
   const heartbeat = setInterval(() => {
@@ -191,12 +199,14 @@ link.handle('runTurn', async (raw: unknown) => {
     throw sanitizeWorkerError(error);
   } finally {
     clearInterval(heartbeat);
+    // info 先通知等待者再移除，确保 cancelTurn 的 ack 与循环退出严格有序
+    resolveFinished();
     activeTurns.delete(turnId);
   }
 });
 
-/** 取消在途轮次 */
-link.handle('cancelTurn', (turnId: unknown, reason: unknown) => {
+/** 取消在途轮次（等待循环真正退出后再返回，避免同一 worker 被提前复用） */
+link.handle('cancelTurn', async (turnId: unknown, reason: unknown) => {
   if (typeof turnId !== 'string') {
     return false;
   }
@@ -207,6 +217,7 @@ link.handle('cancelTurn', (turnId: unknown, reason: unknown) => {
   turn.controller.abort(
     new Error(typeof reason === 'string' && reason ? reason : '子代理轮次已取消'),
   );
+  await turn.finished;
   return true;
 });
 

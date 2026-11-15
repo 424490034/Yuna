@@ -73,7 +73,7 @@ export async function resolveSelfHostedEndpointForNetwork(
 				return { ok: false, reason: 'insecure-http' };
 			}
 		}
-		return { ok: true, url: url.toString() };
+		return { ok: true, url: url.toString(), addresses: records.map((record) => record.address) };
 	}
 	for (const record of records) {
 		const reason = checkEndpointHostValue(url.protocol, record.address);
@@ -81,5 +81,5 @@ export async function resolveSelfHostedEndpointForNetwork(
 			return { ok: false, reason: `dns-${reason}` };
 		}
 	}
-	return literal;
+	return { ok: true, url: url.toString(), addresses: records.map((record) => record.address) };
 }

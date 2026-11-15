@@ -675,7 +675,7 @@ export function createOpenAIResponsesLanguageModel(
             },
           });
           const wsStream = streamResponsesWebSocketTurn({
-            url: responsesUrl,
+            url: prepared.url,
             provider: config.provider,
             modelId: config.modelId,
             sessionId: config.sessionAffinityId,

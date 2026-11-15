@@ -7,7 +7,7 @@
 
 /** 端点校验结论 */
 export type SelfHostedEndpointResult =
-	| { ok: true; url: string }
+	| { ok: true; url: string; addresses?: readonly string[] }
 	| { ok: false; reason: string };
 
 /** 去除 IPv6 方括号 */

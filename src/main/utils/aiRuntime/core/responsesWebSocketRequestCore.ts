@@ -65,6 +65,8 @@ export interface PrepareResponsesWebSocketRequestInput {
 
 /** 请求准备结果 */
 export interface PreparedResponsesWebSocketRequest {
+  /** 应用选中账号后的连接 URL（可能含 ?key= 改写） */
+  url: string;
   /** 应用选中账号后的请求头 */
   headers: Record<string, string>;
   /** 应用 provider 文件引用改写后的载荷 */
@@ -121,10 +123,12 @@ export function prepareResponsesWebSocketRequest(
   const accountKey = selection?.key ?? input.apiKey;
 
   const headers = new Headers(input.baseHeaders);
+  let requestUrl = input.url;
   if (accountKey !== input.apiKey) {
     // info 选中兄弟账户：沿用 fetch 轮转的 Key 改写口径（头 + URL 查询参数）
-    const rewritten = rewriteRequestKey(input.url, headers, input.apiKey, accountKey);
-    rewritten.headers.forEach((value, name) => headers.set(name, value));
+    const keyRewrite = rewriteRequestKey(input.url, headers, input.apiKey, accountKey);
+    keyRewrite.headers.forEach((value, name) => headers.set(name, value));
+    requestUrl = keyRewrite.url;
   }
 
   const rewritten = rewritePayload(input.buildBody());
@@ -138,6 +142,7 @@ export function prepareResponsesWebSocketRequest(
   });
 
   return {
+    url: requestUrl,
     headers: headerRecord,
     payload: rewritten.payload,
     accountKey,

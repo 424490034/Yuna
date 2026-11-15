@@ -175,6 +175,22 @@ describe('derivePrewalkTouchesNoFiles', () => {
     expect(
       derivePrewalkTouchesNoFiles({ toolName: 'edit', input: { path: 'file:///d/a.ts' } }),
     ).toBe(false);
+    expect(
+      derivePrewalkTouchesNoFiles({ toolName: 'write', input: { path: 'xd://lsp' } }),
+    ).toBe(false);
+  });
+
+  it('xd write 档组合不被 touchesNoFiles 短路', () => {
+    const observation: PrewalkToolObservation = {
+      toolName: 'write',
+      input: { path: 'xd://lsp' },
+      xdev: { tier: 'write' },
+      touchesNoFiles: derivePrewalkTouchesNoFiles({
+        toolName: 'write',
+        input: { path: 'xd://lsp' },
+      }),
+    };
+    expect(classifyPrewalkImplementation(ON, observation).isImplementation).toBe(true);
   });
 });
 

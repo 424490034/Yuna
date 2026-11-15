@@ -5,6 +5,8 @@
  * 重定向最多 5 跳，跨域时剥离敏感头，POST 遇到 301/302/303 按标准语义降级为 GET。
  */
 
+import { isIP } from 'node:net';
+import { Agent } from 'undici';
 import {
 	resolveSelfHostedEndpointForNetwork,
 	type EndpointLookup,
@@ -18,6 +20,34 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /** 跨域重定向需剥离的敏感请求头 */
 const SENSITIVE_HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'cookie2'];
+
+/** 按已校验 IP 固定的 undici 连接池（避免 DNS rebinding 二次解析） */
+const pinnedAgents = new Map<string, Agent>();
+
+/** 为已校验地址构建固定 lookup 的 dispatcher（仅全局 fetch 生效） */
+function resolvePinnedDispatcher(addresses: readonly string[] | undefined): Agent | undefined {
+	const address = addresses?.[0];
+	if (!address) {
+		return undefined;
+	}
+	const cached = pinnedAgents.get(address);
+	if (cached) {
+		return cached;
+	}
+	const family = isIP(address);
+	if (family === 0) {
+		return undefined;
+	}
+	const agent = new Agent({
+		connect: {
+			lookup: (_hostname, _options, callback) => {
+				callback(null, address, family);
+			},
+		},
+	});
+	pinnedAgents.set(address, agent);
+	return agent;
+}
 
 /** 受保护请求拦截结果 */
 export interface GuardedFetchOptions {
@@ -92,10 +122,20 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Respon
 		if (currentInit.signal?.aborted) {
 			return null;
 		}
-		const response = await options.fetchImpl(validated.url, {
+		// info 固定已校验 IP，防止校验后 DNS 重绑定到私网地址
+		const dispatcher =
+			options.fetchImpl === globalThis.fetch
+				? resolvePinnedDispatcher(validated.addresses)
+				: undefined;
+		const requestInit = {
 			...currentInit,
-			redirect: 'manual',
-		});
+			redirect: 'manual' as const,
+			...(dispatcher ? { dispatcher } : {}),
+		};
+		const response = await options.fetchImpl(
+			validated.url,
+			requestInit as unknown as RequestInit,
+		);
 		if (!REDIRECT_STATUSES.has(response.status)) {
 			return response;
 		}
