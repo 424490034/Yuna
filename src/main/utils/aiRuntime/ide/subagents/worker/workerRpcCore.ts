@@ -17,6 +17,7 @@ import {
   WorkerRpcRemoteError,
   type WorkerRpcErrorPayload,
 } from './workerErrorCore';
+import { sanitizeWorkerPayload } from './workerPayloadCore';
 
 // info 错误序列化/重建统一由 workerErrorCore 提供（保留结构化元数据）
 export { deserializeWorkerError, serializeWorkerError, WorkerRpcRemoteError };
@@ -188,7 +189,19 @@ export function createWorkerRpcLink(
         if (closeReason !== undefined) {
           return;
         }
-        endpoint.send({ t: 'ok', id: frame.id, v: value });
+        // info 响应跨线程必须可 structuredClone：函数/Symbol 剔除，安全化失败回明确错误
+        let safeValue: unknown;
+        try {
+          safeValue = sanitizeWorkerPayload(value);
+        } catch (error) {
+          fail(
+            new Error(
+              `RPC 响应无法跨线程序列化: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+          return;
+        }
+        endpoint.send({ t: 'ok', id: frame.id, v: safeValue });
       },
       fail,
     );

@@ -21,12 +21,8 @@ import {
   type SubagentWorkerPool,
   type SubagentWorkerPoolStats,
 } from './subagentWorkerPoolCore';
-import {
-  WORKER_RPC_HEARTBEAT_EVENT,
-  WORKER_TURN_HEARTBEAT_INTERVAL_MS,
-  WORKER_TURN_HEARTBEAT_TIMEOUT_MS,
-} from './workerRpcCore';
-import { isAbortLikeWorkerError, SubagentWorkerError } from './workerErrorCore';
+import { isAbortLikeWorkerError } from './workerErrorCore';
+import { createWorkerTurnMonitor, type WorkerTurnMonitor } from './subagentWorkerTurnMonitor';
 import {
   createNodeSubagentWorkerHandle,
   SUBAGENT_WORKER_READY_TIMEOUT_MS,
@@ -145,89 +141,13 @@ const HOST_EXECUTE_TOOL_METHOD = 'host.executeTool';
 const HOST_BEFORE_MODEL_METHOD = 'host.beforeModel';
 
 /**
- * 在 worker 线程内执行一轮子代理循环（模型在 worker 内流式执行，工具回主线程执行）。
- * worker 崩溃/退出时调用方收到 reject；取消经 cancelTurn 传递到 worker 循环。
+ * 安全化轮次请求（structuredClone 兼容），并汇总记录被剔除字段。
+ * 该步骤先于任何资源创建执行：Proxy/getter 抛异常时不会遗留定时器或监听。
  */
-export async function runSubagentTurnOnWorker(
-  input: RunSubagentTurnOnWorkerInput,
-): Promise<WorkerTurnOutcome> {
-  const ownsLease = input.lease === undefined;
-  const lease: SubagentWorkerLease = input.lease ?? (await getSubagentWorkerPool().acquire());
-  // info 事件序号门：只接受本轮的严格递增事件，避免迟到/重复事件污染消费点
-  let lastSeq = 0;
-  // info 最近一次心跳时间：worker 事件循环卡死时心跳停摆，超阈值即判定卡死
-  let lastHeartbeatAt = Date.now();
-  const detachEvent = lease.onEvent((name, payload) => {
-    if (name === WORKER_RPC_HEARTBEAT_EVENT) {
-      const beat = payload as { turnId?: string };
-      if (beat.turnId === input.turnId) {
-        lastHeartbeatAt = Date.now();
-      }
-      return;
-    }
-    if (name !== 'turn-event' || !input.onEvent) {
-      return;
-    }
-    const envelope = payload as {
-      turnId?: string;
-      seq?: number;
-      event?: WorkerTurnEvent;
-    };
-    if (envelope.turnId !== input.turnId || !envelope.event) {
-      return;
-    }
-    const seq =
-      typeof envelope.seq === 'number' ? envelope.seq : lastSeq + 1;
-    if (typeof envelope.seq === 'number' && seq <= lastSeq) {
-      return;
-    }
-    lastSeq = seq;
-    input.onEvent(envelope.event);
-  });
-  const onAbort = (): void => {
-    void lease.call('cancelTurn', input.turnId, 'aborted').catch(() => undefined);
-  };
-  input.signal?.addEventListener('abort', onAbort, { once: true });
-  lease.handle(HOST_BEFORE_MODEL_METHOD, () =>
-    waitBeforeModelCall({
-      ...(input.threadId ? { threadId: input.threadId } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    }),
-  );
-  lease.handle(HOST_EXECUTE_TOOL_METHOD, (request: unknown) => {
-    const parsed = request as { call: WorkerTurnToolCall; step: number };
-    return input.bridge.executeTool({
-      call: parsed.call,
-      step: parsed.step,
-      signal: input.signal ?? new AbortController().signal,
-    });
-  });
-  // info 卡死看门狗：心跳正常的长任务不触发，只有连续无心跳才中止并终止 worker
-  let rejectStalled: ((error: Error) => void) | undefined;
-  const stalled = new Promise<never>((_, reject) => {
-    rejectStalled = reject;
-  });
-  let stalledFired = false;
-  const watchdog = setInterval(() => {
-    if (stalledFired || Date.now() - lastHeartbeatAt < WORKER_TURN_HEARTBEAT_TIMEOUT_MS) {
-      return;
-    }
-    stalledFired = true;
-    clearInterval(watchdog);
-    rejectStalled?.(
-      new SubagentWorkerError(
-        'WORKER_TURN_STALLED',
-        `子代理 worker 轮次 ${input.turnId} 心跳超时（${WORKER_TURN_HEARTBEAT_TIMEOUT_MS}ms）`,
-      ),
-    );
-    void lease.call('cancelTurn', input.turnId, '心跳超时').catch(() => undefined);
-    void lease.terminate('心跳超时').catch(() => undefined);
-  }, WORKER_TURN_HEARTBEAT_INTERVAL_MS);
-  watchdog.unref?.();
-  // info worker 请求必须可 structuredClone：剔除函数/Symbol 并汇总记录污染路径
+function sanitizeTurnRequest(request: WorkerTurnRequest): WorkerTurnRequest {
   let strippedCount = 0;
   const strippedSamples: string[] = [];
-  const request = sanitizeWorkerPayload(input.request, {
+  const sanitized = sanitizeWorkerPayload(request, {
     onStripped: (field) => {
       strippedCount += 1;
       if (strippedSamples.length < 5) {
@@ -240,14 +160,58 @@ export async function runSubagentTurnOnWorker(
       `[subagent-worker] 请求含 ${strippedCount} 个不可克隆字段，已剔除；示例: ${strippedSamples.join(', ')}`,
     );
   }
-  const turnPromise = lease.call<WorkerTurnOutcome>('runTurn', {
-    turnId: input.turnId,
-    request,
-  });
-  // info 卡死竞速后原请求可能迟到 reject：挂空处理避免未处理拒绝逃逸
-  void turnPromise.catch(() => undefined);
+  return sanitized;
+}
+
+/**
+ * 在 worker 线程内执行一轮子代理循环（模型在 worker 内流式执行，工具回主线程执行）。
+ * worker 崩溃/退出时调用方收到 reject；取消经 cancelTurn 传递到 worker 循环。
+ */
+export async function runSubagentTurnOnWorker(
+  input: RunSubagentTurnOnWorkerInput,
+): Promise<WorkerTurnOutcome> {
+  const ownsLease = input.lease === undefined;
+  // info 先安全化请求：若 Proxy/getter 抛异常，此时尚未创建定时器/监听/宿主桥
+  const request = sanitizeTurnRequest(input.request);
+  const lease: SubagentWorkerLease = input.lease ?? (await getSubagentWorkerPool().acquire());
+  const onAbort = (): void => {
+    void lease.call('cancelTurn', input.turnId, 'aborted').catch(() => undefined);
+  };
+  let detachEvent: (() => void) | undefined;
+  let monitor: WorkerTurnMonitor | undefined;
   try {
-    return await Promise.race([turnPromise, stalled]);
+    // info 卡死看门狗：心跳正常的长任务不触发，只有连续无心跳才中止并终止 worker
+    monitor = createWorkerTurnMonitor({
+      turnId: input.turnId,
+      ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+      onStalled: () => {
+        void lease.call('cancelTurn', input.turnId, '心跳超时').catch(() => undefined);
+        void lease.terminate('心跳超时').catch(() => undefined);
+      },
+    });
+    detachEvent = lease.onEvent((name, payload) => monitor?.handleEvent(name, payload));
+    input.signal?.addEventListener('abort', onAbort, { once: true });
+    lease.handle(HOST_BEFORE_MODEL_METHOD, () =>
+      waitBeforeModelCall({
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      }),
+    );
+    lease.handle(HOST_EXECUTE_TOOL_METHOD, (request: unknown) => {
+      const parsed = request as { call: WorkerTurnToolCall; step: number };
+      return input.bridge.executeTool({
+        call: parsed.call,
+        step: parsed.step,
+        signal: input.signal ?? new AbortController().signal,
+      });
+    });
+    const turnPromise = lease.call<WorkerTurnOutcome>('runTurn', {
+      turnId: input.turnId,
+      request,
+    });
+    // info 卡死竞速后原请求可能迟到 reject：挂空处理避免未处理拒绝逃逸
+    void turnPromise.catch(() => undefined);
+    return await Promise.race([turnPromise, monitor.stalled]);
   } catch (error) {
     // info 非中止失败立即终止 worker：同一轮失败后绝不复用同一 worker
     if (!isAbortLikeWorkerError(error)) {
@@ -255,11 +219,11 @@ export async function runSubagentTurnOnWorker(
     }
     throw error;
   } finally {
-    clearInterval(watchdog);
+    monitor?.stop();
     input.signal?.removeEventListener('abort', onAbort);
     lease.unhandle(HOST_BEFORE_MODEL_METHOD);
     lease.unhandle(HOST_EXECUTE_TOOL_METHOD);
-    detachEvent();
+    detachEvent?.();
     // info 共享任务租约由任务终态统一归还，轮末只解绑方法
     if (ownsLease) {
       lease.release();

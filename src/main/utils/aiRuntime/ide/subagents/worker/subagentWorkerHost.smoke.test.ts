@@ -3,6 +3,7 @@
  */
 // info 真实 worker_threads 冒烟：就绪握手、握手超时、错误元数据往返、toModelOutput RPC 往返、心跳卡死
 
+import { getEventListeners } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,8 +93,11 @@ interface FakeLease extends SubagentWorkerLease {
   readonly terminated: boolean;
 }
 
-/** 创建假租约 */
-function createFakeLease(runTurn: () => Promise<WorkerTurnOutcome>): FakeLease {
+/** 创建假租约（可指定注册失败的方法以验证清理路径） */
+function createFakeLease(
+  runTurn: () => Promise<WorkerTurnOutcome>,
+  options: { failHandleOn?: string } = {},
+): FakeLease {
   let released = false;
   let terminated = false;
   let eventHandler: ((name: string, payload: unknown) => void) | undefined;
@@ -111,6 +115,7 @@ function createFakeLease(runTurn: () => Promise<WorkerTurnOutcome>): FakeLease {
     onEvent(handler) {
       eventHandler = handler;
       return () => {
+        calls.push('detach');
         if (eventHandler === handler) {
           eventHandler = undefined;
         }
@@ -118,6 +123,9 @@ function createFakeLease(runTurn: () => Promise<WorkerTurnOutcome>): FakeLease {
     },
     handle(method) {
       calls.push(`handle:${method}`);
+      if (options.failHandleOn === method) {
+        throw new Error('注册失败');
+      }
     },
     unhandle() {
       calls.push('unhandle');
@@ -290,6 +298,59 @@ describe('runSubagentTurnOnWorker 租约顺序与心跳', () => {
     jest.advanceTimersByTime(75_000);
     await expect(pending).rejects.toMatchObject({ code: 'WORKER_TURN_STALLED' });
     expect(lease.terminated).toBe(true);
+    jest.useRealTimers();
+  });
+
+  it('请求安全化抛异常：不创建定时器/监听，也不发起 runTurn', async () => {
+    jest.useFakeTimers();
+    const lease = createFakeLease(async () => ({ status: 'done', steps: 0, text: '' }));
+    const controller = new AbortController();
+    const request = createTurnRequest() as WorkerTurnRequest & { boom?: unknown };
+    // info 可枚举 getter 在安全化时抛异常，模拟 Proxy/getter 污染
+    Object.defineProperty(request, 'boom', {
+      enumerable: true,
+      get() {
+        throw new Error('getter 爆炸');
+      },
+    });
+    await expect(
+      runSubagentTurnOnWorker({
+        turnId: 'turn-sanitize-throw',
+        request,
+        bridge: { executeTool: async () => ({ output: '' }) },
+        lease,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('getter 爆炸');
+    expect(lease.calls).toEqual([]);
+    expect(lease.released).toBe(false);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    jest.useRealTimers();
+  });
+
+  it('宿主桥注册抛异常：清理监听/定时器并注销已注册方法', async () => {
+    jest.useFakeTimers();
+    const lease = createFakeLease(
+      async () => ({ status: 'done', steps: 0, text: '' }),
+      { failHandleOn: 'host.executeTool' },
+    );
+    const controller = new AbortController();
+    await expect(
+      runSubagentTurnOnWorker({
+        turnId: 'turn-register-throw',
+        request: createTurnRequest(),
+        bridge: { executeTool: async () => ({ output: '' }) },
+        lease,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('注册失败');
+    expect(lease.calls).not.toContain('call:runTurn');
+    expect(lease.calls).toContain('handle:host.beforeModel');
+    expect(lease.calls.filter((call) => call === 'unhandle')).toHaveLength(2);
+    expect(lease.calls).toContain('detach');
+    expect(jest.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     jest.useRealTimers();
   });
 });

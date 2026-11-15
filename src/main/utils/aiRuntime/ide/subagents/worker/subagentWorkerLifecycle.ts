@@ -171,10 +171,15 @@ export function releaseSubagentWorkerTask(taskId: string, reason?: string): void
     }, WORKER_TASK_CANCEL_TIMEOUT_MS);
     timer.unref?.();
   });
-  void Promise.race([
-    lease.call('cancelTurn', taskId, reason ?? '任务已结束').catch(() => undefined),
-    timeout,
-  ]).finally(() => {
+  // info 异步包装吞掉同步抛出：取消帧失败不得阻断租约归还
+  const cancel = (async (): Promise<void> => {
+    try {
+      await lease.call('cancelTurn', taskId, reason ?? '任务已结束');
+    } catch {
+      // info 取消帧失败不阻塞归还：超时路径仍由 terminate 兜底
+    }
+  })();
+  void Promise.race([cancel, timeout]).finally(() => {
     if (timer !== undefined) {
       clearTimeout(timer);
     }

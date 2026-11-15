@@ -341,6 +341,62 @@ describe('createWorkerToolExecutor', () => {
     expect(result.modelOutput).toEqual({ type: 'text', value: 'a.ts: hello' });
   });
 
+  it('toModelOutput 嵌套函数被剔除，工具结果可 structuredClone', async () => {
+    const execute = createWorkerToolExecutor({
+      tools: {
+        read: {
+          inputSchema: { type: 'object' },
+          execute: () => 'raw',
+          toModelOutput: () => ({
+            type: 'json',
+            value: { count: 1, fn: () => '不可克隆', list: [{ fn: () => 1 }, 'keep'] },
+          }),
+        },
+      },
+    });
+    const result = await execute({
+      call: { id: 'c1', name: 'read', args: {} },
+      step: 0,
+      signal: new AbortController().signal,
+    });
+    expect(result.isError).toBeUndefined();
+    const modelOutput = result.modelOutput as {
+      type: string;
+      value: { count: number; fn?: unknown; list: unknown[] };
+    };
+    expect(modelOutput.type).toBe('json');
+    expect(modelOutput.value.count).toBe(1);
+    expect(modelOutput.value.fn).toBeUndefined();
+    expect(() => structuredClone(result)).not.toThrow();
+  });
+
+  it('工具结果安全化失败（getter 抛错）：回明确错误而非未处理拒绝', async () => {
+    const poisoned: Record<string, unknown> = {};
+    Object.defineProperty(poisoned, 'boom', {
+      enumerable: true,
+      get() {
+        throw new Error('属性读取失败');
+      },
+    });
+    const execute = createWorkerToolExecutor({
+      tools: {
+        read: {
+          inputSchema: { type: 'object' },
+          execute: () => 'raw',
+          toModelOutput: () => ({ type: 'json', value: poisoned }),
+        },
+      },
+    });
+    const result = await execute({
+      call: { id: 'c1', name: 'read', args: {} },
+      step: 0,
+      signal: new AbortController().signal,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('结果无法跨线程序列化');
+    expect(result.output).toContain('属性读取失败');
+  });
+
   it('未知工具返回错误结果', async () => {
     const execute = createWorkerToolExecutor({ tools: {} });
     const result = await execute({
