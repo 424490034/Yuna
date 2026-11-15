@@ -40,6 +40,18 @@ describe('resolveResponsesWebSocketEligibility', () => {
       reason: 'trace',
     });
   });
+
+  it('系统/PAC 代理命中：禁用 WebSocket（避免绕过默认会话代理）', () => {
+    expect(
+      resolveResponsesWebSocketEligibility({ traceEnabled: false, systemProxyActive: true }),
+    ).toEqual({ eligible: false, reason: 'proxy' });
+  });
+
+  it('系统/PAC 代理未命中：保持 WebSocket 可用', () => {
+    expect(
+      resolveResponsesWebSocketEligibility({ traceEnabled: false, systemProxyActive: false }),
+    ).toEqual({ eligible: true });
+  });
 });
 
 describe('prepareResponsesWebSocketRequest', () => {

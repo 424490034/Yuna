@@ -53,6 +53,7 @@ import {
   prepareResponsesWebSocketRequest,
   resolveResponsesWebSocketEligibility,
 } from './responsesWebSocketRequestCore';
+import { detectElectronSessionProxyActive } from './electronSessionProxyCore';
 import { streamResponsesWebSocketTurn } from './responsesWebSocketTurnCore';
 // info 流断恢复去重（已发文本/工具调用不重复，usage 只记一次）
 import {
@@ -655,10 +656,13 @@ export function createOpenAIResponsesLanguageModel(
         overrides: config.transportOverrides?.responsesWebSocket,
       });
       if (wsConfig.enabled) {
+        // info 默认会话的系统/PAC 代理只能由 Electron 主进程解析；worker/非 Electron 返回 false
+        const systemProxyActive = await detectElectronSessionProxyActive(responsesUrl);
         // info 代理与 trace 只有 fetch 链路实现：命中时不启用 WS，避免绕过代理/观测
         const eligibility = resolveResponsesWebSocketEligibility({
           proxyUrl: config.proxyUrl,
           traceEnabled: Boolean(config.traceContext) && isTracePreferenceEnabled(),
+          systemProxyActive,
         });
         if (eligibility.eligible) {
           // info 与 fetch 同源：鉴权选择、provider 文件引用改写、鉴权指纹（连接池隔离）
