@@ -1,4 +1,8 @@
 import { translatePluginMessage } from '../capabilities';
+import {
+  createPluginFsStorage,
+  createPluginSecretStore,
+} from '../dataPaths';
 import { emitDownloadPluginNotification } from '../notifyHub';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type {
@@ -14,6 +18,7 @@ import type { SandboxHostDependencies } from '../sandbox/hostBridge';
 import { performSandboxHttp } from '../sandbox/http';
 import { createQuickJsPluginSandbox } from '../sandbox/sandbox';
 import type { PluginSandbox } from '../sandbox/sandboxTypes';
+import { resolveExternalPluginBaseDir } from './recordStore';
 import { readScriptSource } from './scriptEntry';
 import {
   normalizeBeforeCreateResult,
@@ -44,6 +49,8 @@ export interface ScriptPluginDefinitionOptions {
   resolvePermissions?: (
     manifest: DownloadPluginManifest,
   ) => ReadonlyArray<DownloadPluginCapabilityName>;
+  /** 插件数据根目录 */
+  baseDir?: string;
 }
 
 /**
@@ -65,6 +72,7 @@ export const createScriptPluginDefinition = (
     notify,
     now = () => Date.now(),
   } = options;
+  const pluginBaseDir = options.baseDir ?? resolveExternalPluginBaseDir();
   const scriptEntry = manifest.main;
   if (!scriptEntry) {
     throw new Error(`脚本插件缺少入口：${manifest.id}`);
@@ -122,6 +130,8 @@ export const createScriptPluginDefinition = (
     },
     translate: (key, params) => translatePluginMessage(key, params),
     http: performSandboxHttp,
+    fsStorage: createPluginFsStorage(pluginBaseDir, manifest.id),
+    secret: createPluginSecretStore(pluginBaseDir, manifest.id),
   });
 
   /**

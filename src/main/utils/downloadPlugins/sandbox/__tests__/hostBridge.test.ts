@@ -1,6 +1,38 @@
 import type { DownloadPluginCapabilityName } from '../../types';
+import type { PluginFsStorage } from '../../fsStorage/fsStorage';
+import type { PluginSecretStore } from '../../secretStore/secretStore';
 import { createSandboxHostCall } from '../hostBridge';
 import type { SandboxHostDependencies } from '../hostBridge';
+
+/** 创建文件存储与密钥存储替身 */
+const createStorageDependencies = (): {
+  fsStorage: PluginFsStorage;
+  secret: PluginSecretStore;
+} => ({
+  fsStorage: {
+    exists: jest.fn(async () => true),
+    stat: jest.fn(async () => ({
+      size: 2,
+      isFile: true,
+      isDirectory: false,
+      mtimeMs: 1,
+    })),
+    read: jest.fn(async () => 'ok'),
+    write: jest.fn(async () => undefined),
+    delete: jest.fn(async () => true),
+    rename: jest.fn(async () => undefined),
+    mkdir: jest.fn(async () => undefined),
+    list: jest.fn(async () => []),
+    usage: jest.fn(async () => ({ bytes: 2, files: 1, quotaBytes: 10 })),
+  },
+  secret: {
+    available: () => true,
+    get: jest.fn(async () => 'secret-value'),
+    set: jest.fn(async () => undefined),
+    delete: jest.fn(async () => true),
+    list: jest.fn(async () => ['token']),
+  },
+});
 
 /** 创建宿主依赖 */
 const createDependencies = (
@@ -104,6 +136,75 @@ describe('sandbox host bridge', () => {
     );
     expect(dependencies.notify).toHaveBeenCalledWith(
       expect.objectContaining({ title: '完成', body: '文件已下载' }),
+    );
+  });
+
+  it('未声明文件与密钥权限时拒绝调用', async () => {
+    const call = createCall(
+      [],
+      createDependencies(createStorageDependencies()),
+    );
+    await expect(
+      call('fsStorage.read', '{"path":"a.txt"}'),
+    ).rejects.toThrow('未声明该能力');
+    await expect(
+      call('fsStorage.write', '{"path":"a.txt","data":"x"}'),
+    ).rejects.toThrow('未声明该能力');
+    await expect(call('secret.get', '{"key":"token"}')).rejects.toThrow(
+      '未声明该能力',
+    );
+  });
+
+  it('按读写权限拆分文件存储能力', async () => {
+    const storageDependencies = createStorageDependencies();
+    const readOnly = createCall(
+      ['fs.storage.read'],
+      createDependencies(storageDependencies),
+    );
+    await expect(
+      readOnly('fsStorage.read', '{"path":"a.txt"}'),
+    ).resolves.toBe('"ok"');
+    await expect(
+      readOnly('fsStorage.write', '{"path":"a.txt","data":"x"}'),
+    ).rejects.toThrow('未声明该能力');
+
+    const writeOnly = createCall(
+      ['fs.storage.write'],
+      createDependencies(storageDependencies),
+    );
+    await writeOnly(
+      'fsStorage.write',
+      '{"path":"a.txt","data":"x","overwrite":false}',
+    );
+    expect(storageDependencies.fsStorage.write).toHaveBeenCalledWith(
+      'a.txt',
+      'x',
+      { overwrite: false, encoding: undefined },
+    );
+    await expect(
+      writeOnly('fsStorage.read', '{"path":"a.txt"}'),
+    ).rejects.toThrow('未声明该能力');
+  });
+
+  it('按读写权限拆分密钥存储能力', async () => {
+    const storageDependencies = createStorageDependencies();
+    const readOnly = createCall(
+      ['secret.read'],
+      createDependencies(storageDependencies),
+    );
+    await expect(readOnly('secret.list', '{}')).resolves.toBe('["token"]');
+    await expect(
+      readOnly('secret.set', '{"key":"token","value":"x"}'),
+    ).rejects.toThrow('未声明该能力');
+
+    const writeOnly = createCall(
+      ['secret.write'],
+      createDependencies(storageDependencies),
+    );
+    await writeOnly('secret.set', '{"key":"token","value":"x"}');
+    expect(storageDependencies.secret.set).toHaveBeenCalledWith('token', 'x');
+    await expect(writeOnly('secret.get', '{"key":"token"}')).rejects.toThrow(
+      '未声明该能力',
     );
   });
 });

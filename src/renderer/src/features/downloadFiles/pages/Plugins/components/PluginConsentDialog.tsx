@@ -7,7 +7,7 @@ import type {
 } from '../../../../../../../main/utils/downloadPlugins/permissionTypes';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { DownloaderSwitch } from '../../../components/ui/Form';
-import { CAPABILITY_TEXT } from '../constants';
+import { CAPABILITY_RISK, CAPABILITY_RISK_TEXT, CAPABILITY_TEXT } from '../constants';
 import {
   BadgeRow,
   Badge,
@@ -95,6 +95,12 @@ export const PluginConsentDialog: React.FC<PluginConsentDialogProps> = ({
                 {CAPABILITY_TEXT[
                   permission as keyof typeof CAPABILITY_TEXT
                 ] ?? permission}
+                {' · '}
+                {CAPABILITY_RISK_TEXT[
+                  CAPABILITY_RISK[
+                    permission as keyof typeof CAPABILITY_RISK
+                  ] ?? 'medium'
+                ]}
               </Badge>
             ))}
           </BadgeRow>
@@ -114,9 +120,12 @@ export const PluginConsentDialog: React.FC<PluginConsentDialogProps> = ({
                   ] ?? permission}
                 </PermissionLabel>
                 <PermissionHint>
-                  {grants[permission] === 'granted'
-                    ? t('Granted')
-                    : t('Denied')}
+                  {CAPABILITY_RISK_TEXT[
+                    CAPABILITY_RISK[
+                      permission as keyof typeof CAPABILITY_RISK
+                    ] ?? 'medium'
+                  ]}{' '}
+                  · {grants[permission] === 'granted' ? t('Granted') : t('Denied')}
                 </PermissionHint>
               </PermissionText>
               <DownloaderSwitch

@@ -1,7 +1,12 @@
 import { createPluginCapabilities } from './capabilities';
 import type { DownloadPluginCapabilityHost } from './capabilities';
 import { createDownloadPluginCommandRuntime } from './commandRuntime';
+import {
+  createPluginFsStorage,
+  createPluginSecretStore,
+} from './dataPaths';
 import { mergeBeforeCreateEffects } from './effectPolicy';
+import { resolveExternalPluginBaseDir } from './external/recordStore';
 import type { FinalizeJournalStore } from './finalizeJournal';
 import { runWithTimeout, toErrorMessage } from './hookRunner';
 import type { DownloadPluginRegistry } from './registryTypes';
@@ -38,6 +43,8 @@ export interface DownloadPluginRuntimeOptions {
   ) => ReadonlyArray<string>;
   /** finalize 文件 journal */
   finalizeJournal?: FinalizeJournalStore;
+  /** 插件数据根目录 */
+  pluginBaseDir?: string;
 }
 
 /** 下载插件运行时接口 */
@@ -72,8 +79,45 @@ export const createDownloadPluginRuntime = ({
   broadcast,
   resolvePermissions,
   finalizeJournal,
+  pluginBaseDir = resolveExternalPluginBaseDir(),
 }: DownloadPluginRuntimeOptions): DownloadPluginRuntime => {
   const metadataStore = new Map<string, Map<string, string>>();
+  const fsStorageCache = new Map<
+    string,
+    ReturnType<typeof createPluginFsStorage>
+  >();
+  const secretStoreCache = new Map<
+    string,
+    ReturnType<typeof createPluginSecretStore>
+  >();
+
+  /**
+   * 读取插件文件存储
+   * @param pluginId 插件标识
+   * @returns 文件存储
+   */
+  const getFsStorage = (pluginId: string) => {
+    let storage = fsStorageCache.get(pluginId);
+    if (!storage) {
+      storage = createPluginFsStorage(pluginBaseDir, pluginId);
+      fsStorageCache.set(pluginId, storage);
+    }
+    return storage;
+  };
+
+  /**
+   * 读取插件密钥存储
+   * @param pluginId 插件标识
+   * @returns 密钥存储
+   */
+  const getSecretStore = (pluginId: string) => {
+    let store = secretStoreCache.get(pluginId);
+    if (!store) {
+      store = createPluginSecretStore(pluginBaseDir, pluginId);
+      secretStoreCache.set(pluginId, store);
+    }
+    return store;
+  };
 
   /**
    * 构造元数据键
@@ -147,6 +191,8 @@ export const createDownloadPluginRuntime = ({
       platform: process.platform,
       locale: 'zh-CN',
     },
+    getFsStorage,
+    getSecretStore,
   };
 
   /**

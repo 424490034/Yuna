@@ -79,7 +79,18 @@ describe('external plugin manifest validator', () => {
     const manifest = parseExternalManifest(
       createManifest({
         hooks: ['beforeFinalize', 'afterComplete', 'onError'],
-        permissions: ['log', 'storage', 'metadata', 'notify', 'http', 'crypto'],
+        permissions: [
+          'log',
+          'storage',
+          'metadata',
+          'notify',
+          'http',
+          'crypto',
+          'fs.storage.read',
+          'fs.storage.write',
+          'secret.read',
+          'secret.write',
+        ],
         main: 'main.js',
         rules: undefined,
       }),
@@ -87,6 +98,20 @@ describe('external plugin manifest validator', () => {
     expect(manifest.main).toBe('main.js');
     expect(manifest.rules).toEqual([]);
     expect(manifest.hooks).toEqual(['beforeFinalize', 'afterComplete', 'onError']);
+    expect(manifest.permissions).toContain('fs.storage.read');
+    expect(manifest.permissions).toContain('secret.write');
+  });
+
+  it('拒绝未拆分的存储权限名', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          main: 'main.js',
+          rules: undefined,
+          permissions: ['fs.storage'],
+        }),
+      ),
+    ).toThrow('能力不受支持');
   });
 
   it('解析插件命令并拒绝重复标识', () => {

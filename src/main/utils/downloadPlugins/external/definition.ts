@@ -18,6 +18,8 @@ import type { PluginSandbox } from '../sandbox/sandboxTypes';
 export interface ExternalDefinitionOptions {
   /** 插件包根目录 */
   packageDir: string;
+  /** 外部插件根目录 */
+  baseDir?: string;
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
   /** 沙箱实现 */
@@ -88,6 +90,7 @@ export const buildExternalPluginDefinition = (
         notify: options.notify,
         now: options.now,
         resolvePermissions: options.resolvePermissions,
+        baseDir: options.baseDir,
       })
     : undefined;
   return {

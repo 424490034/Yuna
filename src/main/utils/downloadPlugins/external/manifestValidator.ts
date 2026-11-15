@@ -44,6 +44,10 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'notify',
   'http',
   'crypto',
+  'fs.storage.read',
+  'fs.storage.write',
+  'secret.read',
+  'secret.write',
 ]);
 
 /** 外部插件标识格式 */

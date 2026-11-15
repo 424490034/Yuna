@@ -1,3 +1,4 @@
+import { resolvePluginDataRoot } from '../dataPaths';
 import type { PluginConsentPreview, PluginGrantsMap } from '../types';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type { DownloadPluginNotifyEvent } from '../types';
@@ -94,6 +95,8 @@ export const createExternalPluginManager = ({
   const context: ExternalPluginLifecycleContext = {
     registry,
     store,
+    baseDir,
+    dataRoot: resolvePluginDataRoot(baseDir),
     packageRoot,
     stagingRoot,
     now,

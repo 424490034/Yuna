@@ -119,6 +119,20 @@ describe('插件权限模型', () => {
     ).toEqual(['log', 'notify']);
   });
 
+  it('文件与密钥权限默认拒绝且可单独授予', () => {
+    const manifest = createManifest({
+      optionalPermissions: ['fs.storage.read', 'fs.storage.write', 'secret.write'],
+    });
+    expect(effectivePermissions(manifest, undefined)).toEqual(['log']);
+    expect(
+      effectivePermissions(manifest, {
+        'fs.storage.read': 'granted',
+        'fs.storage.write': 'denied',
+        'secret.write': 'granted',
+      }),
+    ).toEqual(['log', 'fs.storage.read', 'secret.write']);
+  });
+
   it('内置插件默认拥有全部声明权限', () => {
     const manifest = createManifest({
       builtin: true,

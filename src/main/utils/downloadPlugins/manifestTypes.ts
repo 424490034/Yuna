@@ -14,7 +14,11 @@ export type DownloadPluginCapabilityName =
   | 'metadata'
   | 'notify'
   | 'http'
-  | 'crypto';
+  | 'crypto'
+  | 'fs.storage.read'
+  | 'fs.storage.write'
+  | 'secret.read'
+  | 'secret.write';
 
 /** 下载插件配置字段类型 */
 export type DownloadPluginConfigFieldType =

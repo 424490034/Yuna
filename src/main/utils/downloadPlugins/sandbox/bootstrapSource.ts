@@ -65,6 +65,56 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
       return call('crypto.base64Decode', { data: String(data) });
     }
   });
+  var fsStorage = Object.freeze({
+    read: function (path, options) {
+      options = options || {};
+      return call('fsStorage.read', { path: String(path), encoding: options.encoding });
+    },
+    write: function (path, data, options) {
+      options = options || {};
+      call('fsStorage.write', {
+        path: String(path),
+        data: String(data),
+        overwrite: options.overwrite,
+        encoding: options.encoding
+      });
+    },
+    delete: function (path) {
+      return call('fsStorage.delete', { path: String(path) });
+    },
+    rename: function (from, to) {
+      call('fsStorage.rename', { from: String(from), to: String(to) });
+    },
+    exists: function (path) {
+      return call('fsStorage.exists', { path: String(path) });
+    },
+    stat: function (path) {
+      return call('fsStorage.stat', { path: String(path) });
+    },
+    list: function (path) {
+      return call('fsStorage.list', path === undefined ? {} : { path: String(path) });
+    },
+    mkdir: function (path) {
+      call('fsStorage.mkdir', { path: String(path) });
+    },
+    usage: function () {
+      return call('fsStorage.usage', {});
+    }
+  });
+  var secret = Object.freeze({
+    get: function (key) {
+      return call('secret.get', { key: String(key) });
+    },
+    set: function (key, value) {
+      call('secret.set', { key: String(key), value: String(value) });
+    },
+    delete: function (key) {
+      return call('secret.delete', { key: String(key) });
+    },
+    list: function () {
+      return call('secret.list', {});
+    }
+  });
   function registerHook(name, handler) {
     if (typeof handler !== 'function') {
       throw new Error('插件钩子必须是函数：' + String(name));
@@ -86,6 +136,8 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
     metadata: metadata,
     http: http,
     crypto: crypto,
+    fsStorage: fsStorage,
+    secret: secret,
     notify: notify,
     hooks: hooks,
     commands: Object.freeze({ register: registerCommand }),

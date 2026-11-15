@@ -25,6 +25,10 @@ const ALLOWED_CAPABILITIES: ReadonlySet<DownloadPluginCapabilityName> = new Set(
   'notify',
   'http',
   'crypto',
+  'fs.storage.read',
+  'fs.storage.write',
+  'secret.read',
+  'secret.write',
 ]);
 
 /** 插件标识格式 */

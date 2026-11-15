@@ -95,6 +95,26 @@ describe('external plugin manager', () => {
     expect(result.plugin.manifest.version).toBe('1.0.0');
     expect(registry.has('example.manager')).toBe(true);
     await fsp.access(path.join(baseDir, 'installed.json'));
+    const pluginDataDir = path.join(
+      baseDir,
+      'data',
+      'example.manager',
+      'fs',
+    );
+    await fsp.mkdir(pluginDataDir, { recursive: true });
+    await fsp.writeFile(path.join(pluginDataDir, 'cache.bin'), 'x', 'utf8');
+    const pluginSecretDir = path.join(
+      baseDir,
+      'data',
+      'example.manager',
+      'secrets',
+    );
+    await fsp.mkdir(pluginSecretDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(pluginSecretDir, 'secrets.json'),
+      '{}',
+      'utf8',
+    );
 
     const nextRegistry = createRegistry();
     const nextManager = createExternalPluginManager({
@@ -117,6 +137,8 @@ describe('external plugin manager', () => {
     nextManager.uninstall('example.manager');
     expect(nextRegistry.has('example.manager')).toBe(false);
     expect(nextManager.getDiagnostics().plugins).toHaveLength(0);
+    await expect(fsp.access(pluginDataDir)).rejects.toThrow();
+    await expect(fsp.access(pluginSecretDir)).rejects.toThrow();
     await fsp.rm(root, { recursive: true, force: true });
   });
 
@@ -137,6 +159,9 @@ describe('external plugin manager', () => {
     });
     await manager.install(source);
     await expect(manager.install(source)).rejects.toThrow('已安装');
+    await expect(
+      fsp.access(path.join(baseDir, 'data', 'example.version')),
+    ).rejects.toThrow();
     const lower = await writePlugin({
       root,
       id: 'example.version',

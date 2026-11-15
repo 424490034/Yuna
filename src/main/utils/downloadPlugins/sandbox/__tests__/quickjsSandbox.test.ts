@@ -147,6 +147,36 @@ describe('quickjs plugin sandbox', () => {
     expect(result).toEqual({ forced: true, value: 1 });
   }, 60_000);
 
+  it('通过预置对象调用文件与密钥存储', async () => {
+    const calls: Array<{ operation: string; payload: string }> = [];
+    const host = createHost({
+      'fsStorage.write': async (operation, payload) => {
+        calls.push({ operation, payload });
+        return 'null';
+      },
+      'secret.get': async () => '"secret-value"',
+    });
+    const result = await run(
+      `
+      yuna.registerHook('beforeCreate', function () {
+        yuna.fsStorage.write('cache/a.txt', 'data', { overwrite: false });
+        return { value: yuna.secret.get('token'), usage: yuna.fsStorage.usage() };
+      });
+      `,
+      {
+        host,
+        permissions: ['fs.storage.write', 'secret.read'],
+      },
+    );
+    expect(result).toEqual({ value: 'secret-value', usage: null });
+    expect(calls[0].operation).toBe('fsStorage.write');
+    expect(JSON.parse(calls[0].payload)).toEqual({
+      path: 'cache/a.txt',
+      data: 'data',
+      overwrite: false,
+    });
+  }, 60_000);
+
   it('执行完成前钩子', async () => {
     const result = await run(
       `yuna.registerHook('beforeFinalize', function (context) { return { filePath: context.task.gid + '.done' }; });`,

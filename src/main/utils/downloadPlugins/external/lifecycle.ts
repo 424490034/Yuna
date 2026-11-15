@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import semver from 'semver';
@@ -38,6 +39,10 @@ export interface ExternalPluginLifecycleContext {
   registry: DownloadPluginRegistry;
   /** 安装记录存储 */
   store: ExternalPluginRecordStore;
+  /** 外部插件根目录 */
+  baseDir?: string;
+  /** 插件数据总目录 */
+  dataRoot?: string;
   /** 插件包根目录 */
   packageRoot: string;
   /** 暂存根目录 */
@@ -241,6 +246,7 @@ export const installExternalPlugin = async (
         buildExternalPluginDefinition(manifest, {
           registry,
           packageDir: targetDir,
+          baseDir: context.baseDir,
           now,
           notify,
           resolvePermissions: (target) =>
@@ -354,6 +360,7 @@ export const updateExternalPlugin = async (
         buildExternalPluginDefinition(pkg.manifest, {
           registry,
           packageDir: targetDir,
+          baseDir: context.baseDir,
           now,
           notify,
           resolvePermissions: (target) =>
@@ -414,6 +421,13 @@ export const uninstallExternalPlugin = (
       registry.register(definition);
     }
     throw error;
+  }
+  if (context.dataRoot) {
+    try {
+      rmSync(path.join(context.dataRoot, id), { recursive: true, force: true });
+    } catch {
+      // 数据清理失败不阻断卸载
+    }
   }
   void fsp
     .rm(record.packageDir, { recursive: true, force: true })

@@ -1,11 +1,19 @@
 import { t } from '../../../i18n';
-import React from 'react';
+import React, { useMemo } from 'react';
 import type {
+  DownloadPluginCapabilityName,
   DownloadPluginDescriptor,
   PluginGrantsMap,
 } from '../../../../../../../main/utils/downloadPlugins/types';
 import { DownloaderSwitch } from '../../../components/ui/Form';
-import { CAPABILITY_TEXT, HOOK_TEXT } from '../constants';
+import {
+  CAPABILITY_RISK,
+  CAPABILITY_RISK_TEXT,
+  CAPABILITY_TEXT,
+  HOOK_TEXT,
+  RISK_ORDER,
+  type CapabilityRisk,
+} from '../constants';
 import {
   Badge,
   BadgeRow,
@@ -42,6 +50,17 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
   const { manifest } = plugin;
   const optional = manifest.optionalPermissions ?? [];
   const grants = plugin.grants ?? {};
+  const requiredGroups = useMemo(() => {
+    const groups: Record<CapabilityRisk, DownloadPluginCapabilityName[]> = {
+      high: [],
+      medium: [],
+      low: [],
+    };
+    manifest.permissions.forEach((permission) => {
+      groups[CAPABILITY_RISK[permission] ?? 'medium'].push(permission);
+    });
+    return groups;
+  }, [manifest.permissions]);
 
   return (
     <Section>
@@ -49,11 +68,24 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
       <SectionHint>
         {t('Required permissions are always granted to this plugin.')}
       </SectionHint>
-      <BadgeRow>
-        {manifest.permissions.map((permission) => (
-          <Badge key={permission}>{CAPABILITY_TEXT[permission]}</Badge>
-        ))}
-      </BadgeRow>
+      {RISK_ORDER.map((risk) => {
+        const items = requiredGroups[risk];
+        if (items.length === 0) {
+          return null;
+        }
+        return (
+          <React.Fragment key={risk}>
+            <SectionHint>{CAPABILITY_RISK_TEXT[risk]}</SectionHint>
+            <BadgeRow>
+              {items.map((permission) => (
+                <Badge key={permission} $tone={risk === 'high' ? 'warn' : 'muted'}>
+                  {CAPABILITY_TEXT[permission]}
+                </Badge>
+              ))}
+            </BadgeRow>
+          </React.Fragment>
+        );
+      })}
       {optional.length > 0 ? (
         <>
           <SectionHint>
@@ -70,6 +102,7 @@ export const PluginPermissions: React.FC<PluginPermissionsProps> = ({
                     {CAPABILITY_TEXT[permission]}
                   </PermissionLabel>
                   <PermissionHint>
+                    {CAPABILITY_RISK_TEXT[CAPABILITY_RISK[permission]]} ·{' '}
                     {granted ? t('Granted') : t('Denied')}
                   </PermissionHint>
                 </PermissionText>

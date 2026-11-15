@@ -1,4 +1,10 @@
 import { createPluginCrypto } from '../capabilities';
+import type { PluginFsStorage } from '../fsStorage/fsStorage';
+import type { PluginSecretStore } from '../secretStore/secretStore';
+import {
+  STORAGE_HOST_OPERATIONS,
+  callStorageHost,
+} from './storageHostBridge';
 import type {
   DownloadPluginAppApi,
   DownloadPluginCapabilityName,
@@ -49,6 +55,10 @@ export interface SandboxHostDependencies {
   translate(key: string, params?: Record<string, string | number>): string;
   /** 受控 HTTP 请求 */
   http(request: DownloadPluginHttpRequest): Promise<DownloadPluginHttpResponse>;
+  /** 插件文件存储 */
+  fsStorage?: PluginFsStorage;
+  /** 插件密钥存储 */
+  secret?: PluginSecretStore;
 }
 
 /** 沙箱宿主上下文 */
@@ -89,6 +99,10 @@ export const createSandboxHostCall = (
   const crypto = createPluginCrypto();
   return async (operation: string, payloadJson: string): Promise<string> => {
     const payload = readPayload(payloadJson);
+    if (STORAGE_HOST_OPERATIONS.has(operation)) {
+      const result = await callStorageHost(operation, payload, context);
+      return JSON.stringify(result === undefined ? null : result);
+    }
     let value: unknown;
     switch (operation) {
       case 'config':

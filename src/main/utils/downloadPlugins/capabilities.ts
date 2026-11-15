@@ -1,5 +1,11 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import {
+  createFsStorageCapability,
+  createSecretCapability,
+} from './capabilityStorage';
+import type { PluginFsStorage } from './fsStorage/fsStorage';
 import { performSandboxHttp } from './sandbox/http';
+import type { PluginSecretStore } from './secretStore/secretStore';
 import type {
   DownloadPluginAppApi,
   DownloadPluginCapabilities,
@@ -47,6 +53,10 @@ export interface DownloadPluginCapabilityHost {
   notify(pluginId: string, event: DownloadPluginNotifyEvent): void;
   /** 应用信息 */
   appInfo: DownloadPluginAppApi;
+  /** 读取插件文件存储 */
+  getFsStorage?(pluginId: string): PluginFsStorage;
+  /** 读取插件密钥存储 */
+  getSecretStore?(pluginId: string): PluginSecretStore;
 }
 
 /** 内置国际化文案 */
@@ -313,6 +323,14 @@ export const createPluginCapabilities = (
   }
   if (permissions.has('crypto')) {
     capabilities.crypto = createPluginCrypto();
+  }
+  const fsStorage = createFsStorageCapability(manifest.id, permissions, host);
+  if (fsStorage) {
+    capabilities.fsStorage = fsStorage;
+  }
+  const secret = createSecretCapability(manifest.id, permissions, host);
+  if (secret) {
+    capabilities.secret = secret;
   }
   return Object.freeze(capabilities);
 };
