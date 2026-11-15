@@ -244,13 +244,16 @@ export function createLanguageModel(
             config.rotationReclaimPrimaryKey === true,
           );
       const anthropicSdkFetch = debugFetch
-        ? createProviderFileReferenceFetch(debugFetch)
+        ? createProviderFileReferenceFetch(debugFetch, {
+            providerVendorId: vendorId || 'anthropic',
+          })
         : createProviderFileReferenceFetch(
             wrapFetchForRequestCompression(anthropicRetryFetch, {
               vendorId: vendorId || 'anthropic',
               capabilities: config.capabilities,
               label: 'AnthropicSDK',
             }),
+            { providerVendorId: vendorId || 'anthropic' },
           );
       // info Anthropic message-threads（opt-in，缺省关闭）：在 fetch 边界改写线上请求，
       // info 关闭或无会话键时返回原 fetch（请求体零改变）
@@ -328,11 +331,16 @@ export function createLanguageModel(
               : {}),
           })
         : googleBaseFetch;
+      // info 远端图片引用被 provider 拒绝时还原内联 base64 重发（Google 仅涉及 URL 引用）
+      const googleReferenceFetch = createProviderFileReferenceFetch(
+        googleFetch as unknown as typeof fetch,
+        { providerVendorId: vendorId || 'gemini' },
+      );
       const google = createGoogleGenerativeAI({
         apiKey,
         baseURL: baseUrl || undefined,
         headers,
-        fetch: googleFetch,
+        fetch: googleReferenceFetch as unknown as typeof googleFetch,
       });
       return google(modelId) as unknown as LanguageModelV3;
     }

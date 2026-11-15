@@ -8,8 +8,30 @@
  * - 未包含占位 URL 的请求体零改动直通，避免影响既有链路。
  */
 
+import {
+	hasProviderInlineReferences,
+	lookupProviderInlineReference,
+	textContainsProviderInlineReference,
+	type ProviderInlineImage,
+} from './providerFileInlineRegistry';
+import {
+	isProviderRemoteReferenceUnsupported,
+	markProviderRemoteReferenceUnsupported,
+	providerRemoteReferenceKey,
+} from './providerRemoteReferenceSupport';
+
 /** 占位 URL 主机（保留域名，永远不会被真实访问） */
 export const PROVIDER_FILE_MARKER_HOST = 'yuna-blob-file.invalid';
+
+/** 触发内联回退重发的 HTTP 状态码 */
+const REMOTE_REFERENCE_REJECTION_STATUSES = new Set([400, 404, 415, 422]);
+
+/** 响应体中的「不支持」表述 */
+const UNSUPPORTED_TEXT_PATTERN =
+	/(unsupported|not\s+supported|does\s+not\s+support|not\s+allowed|invalid|不支持)/i;
+
+/** 响应体中的图片引用相关关键词 */
+const IMAGE_REFERENCE_TEXT_PATTERN = /(image|vision|url|file)/i;
 
 /** Anthropic Files API beta 头 */
 export const ANTHROPIC_FILES_BETA = 'files-api-2025-04-14';
@@ -225,27 +247,285 @@ function withAnthropicFilesBeta(
 	return { ...headers, [existingKey]: `${existing},${ANTHROPIC_FILES_BETA}` };
 }
 
+/** 由占位 URL 的 file id 反查内联图片 */
+function inlineForFileId(fileId: string): ProviderInlineImage | undefined {
+	return (
+		lookupProviderInlineReference(makeProviderFileMarker('openai', fileId)) ??
+		lookupProviderInlineReference(makeProviderFileMarker('anthropic', fileId))
+	);
+}
+
+/** 构造 Anthropic 内联 base64 source */
+function anthropicBase64Source(
+	image: ProviderInlineImage,
+): Record<string, unknown> {
+	return { type: 'base64', media_type: image.mimeType, data: image.base64 };
+}
+
+/** 还原单个节点中的远端图片引用（返回原引用表示未变化） */
+function restoreNode(
+	value: unknown,
+	state: { changed: boolean },
+): unknown {
+	if (Array.isArray(value)) {
+		let changed = false;
+		const next = value.map((item) => {
+			const restored = restoreNode(item, state);
+			if (restored !== item) {
+				changed = true;
+			}
+			return restored;
+		});
+		return changed ? next : value;
+	}
+	if (!isRecord(value)) {
+		return value;
+	}
+
+	let result: Record<string, unknown> = value;
+	let copied = false;
+	const ensureCopy = (): void => {
+		if (!copied) {
+			result = { ...result };
+			copied = true;
+		}
+	};
+
+	if (value.type === 'input_image') {
+		if (typeof value.file_id === 'string') {
+			const inline = inlineForFileId(value.file_id);
+			if (inline) {
+				ensureCopy();
+				delete result.file_id;
+				result.image_url = inline.dataUrl;
+				state.changed = true;
+			}
+		}
+	} else if (value.type === 'image' && isRecord(value.source)) {
+		const source = value.source;
+		if (source.type === 'file' && typeof source.file_id === 'string') {
+			const inline = inlineForFileId(source.file_id);
+			if (inline) {
+				ensureCopy();
+				result.source = anthropicBase64Source(inline);
+				state.changed = true;
+			}
+		} else if (source.type === 'url' && typeof source.url === 'string') {
+			const inline = lookupProviderInlineReference(source.url);
+			if (inline) {
+				ensureCopy();
+				result.source = anthropicBase64Source(inline);
+				state.changed = true;
+			}
+		}
+	} else if (value.type === 'image-url' && typeof value.url === 'string') {
+		const inline = lookupProviderInlineReference(value.url);
+		if (inline) {
+			ensureCopy();
+			result.url = inline.dataUrl;
+			state.changed = true;
+		}
+	}
+
+	// info Gemini 文件引用：fileData/file_data 命中内联映射时还原为 inlineData/inline_data
+	for (const key of ['fileData', 'file_data'] as const) {
+		const fileData = result[key];
+		if (!isRecord(fileData)) {
+			continue;
+		}
+		const uri =
+			typeof fileData.fileUri === 'string'
+				? fileData.fileUri
+				: typeof fileData.file_uri === 'string'
+					? fileData.file_uri
+					: '';
+		const inline = uri ? lookupProviderInlineReference(uri) : undefined;
+		if (!inline) {
+			continue;
+		}
+		ensureCopy();
+		delete result[key];
+		if (key === 'fileData') {
+			result.inlineData = { mimeType: inline.mimeType, data: inline.base64 };
+		} else {
+			result.inline_data = {
+				mime_type: inline.mimeType,
+				data: inline.base64,
+			};
+		}
+		state.changed = true;
+	}
+
+	// info OpenAI 兼容 images：image_url 可能是字符串或 { url } 对象
+	const imageUrl = result.image_url;
+	if (typeof imageUrl === 'string') {
+		const inline = lookupProviderInlineReference(imageUrl);
+		if (inline) {
+			ensureCopy();
+			result.image_url = inline.dataUrl;
+			state.changed = true;
+		}
+	} else if (isRecord(imageUrl) && typeof imageUrl.url === 'string') {
+		const inline = lookupProviderInlineReference(imageUrl.url);
+		if (inline) {
+			ensureCopy();
+			result.image_url = { ...imageUrl, url: inline.dataUrl };
+			state.changed = true;
+		}
+	}
+
+	for (const key of Object.keys(result)) {
+		const restored = restoreNode(result[key], state);
+		if (restored !== result[key]) {
+			ensureCopy();
+			result[key] = restored;
+		}
+	}
+	return copied ? result : value;
+}
+
 /**
- * 包装 fetch：请求体包含 provider 文件占位 URL 时改写后再发出。
+ * 把请求体中的远端图片引用精确还原为内联 base64。
+ * @param body HTTP 请求体（JSON 字符串，仍含占位 URL 或 URL 引用）
+ * @returns 还原结果；无命中映射时原样返回
+ */
+export function restoreProviderInlineRequestBody(
+	body: string,
+): ProviderFileBodyRewriteResult {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body) as unknown;
+	} catch {
+		return { body, changed: false, needsAnthropicFilesBeta: false };
+	}
+	const state = { changed: false };
+	const restored = restoreNode(parsed, state);
+	if (!state.changed) {
+		return { body, changed: false, needsAnthropicFilesBeta: false };
+	}
+	return {
+		body: JSON.stringify(restored),
+		changed: true,
+		needsAnthropicFilesBeta: false,
+	};
+}
+
+/** fetch 包装选项 */
+export interface ProviderFileReferenceFetchOptions {
+	/** 厂商标识（与 blobBroker 侧使用同一口径构造 provider 键） */
+	providerVendorId?: string;
+	/** 本轮是否已产出任何流式增量（返回 true 时禁止回退重发） */
+	hasProducedStreamDelta?: () => boolean;
+}
+
+/** 读取请求地址文本（Request 取 url） */
+function requestUrlOf(input: string | URL | Request): string {
+	if (typeof input === 'string') {
+		return input;
+	}
+	if (input instanceof URL) {
+		return input.toString();
+	}
+	return input.url;
+}
+
+/** 请求体是否可能包含远端图片引用（避免纯文本请求进入解析） */
+function hasCandidateRemoteReference(body: string): boolean {
+	if (body.includes(PROVIDER_FILE_MARKER_HOST)) {
+		return true;
+	}
+	if (!hasProviderInlineReferences()) {
+		return false;
+	}
+	if (!IMAGE_REFERENCE_TEXT_PATTERN.test(body)) {
+		return false;
+	}
+	return textContainsProviderInlineReference(body);
+}
+
+/** 判断响应是否为「provider 拒绝远端图片引用」 */
+async function isRemoteReferenceRejection(
+	response: Response,
+): Promise<boolean> {
+	if (REMOTE_REFERENCE_REJECTION_STATUSES.has(response.status)) {
+		return true;
+	}
+	if (response.ok || response.status < 400 || response.status >= 500) {
+		return false;
+	}
+	if (typeof response.clone !== 'function') {
+		return false;
+	}
+	let text = '';
+	try {
+		text = await response.clone().text();
+	} catch {
+		return false;
+	}
+	return (
+		UNSUPPORTED_TEXT_PATTERN.test(text) &&
+		IMAGE_REFERENCE_TEXT_PATTERN.test(text)
+	);
+}
+
+/**
+ * 包装 fetch：请求体包含 provider 文件占位 URL 时改写后再发出；
+ * provider 明确拒绝远端引用且本轮未产出流式增量时还原内联 base64 重发一次，
+ * 重发成功即登记「该 provider 不支持远端引用」，后续直接跳过改写。
  * @param base 底层 fetch
- * @returns 带占位 URL 改写的 fetch
+ * @param options 厂商标识与流式增量判定
+ * @returns 带占位 URL 改写与内联回退的 fetch
  */
 export function createProviderFileReferenceFetch(
 	base: ProviderFileFetchLike,
+	options?: ProviderFileReferenceFetchOptions,
 ): ProviderFileFetchLike {
 	return async (input, init) => {
 		const body = init?.body;
-		if (typeof body !== 'string' || !body.includes(PROVIDER_FILE_MARKER_HOST)) {
+		if (typeof body !== 'string' || !hasCandidateRemoteReference(body)) {
 			return base(input, init);
 		}
-		const rewritten = rewriteProviderFileRequestBody(body);
-		if (!rewritten.changed) {
+		const providerKey = providerRemoteReferenceKey(
+			options?.providerVendorId ?? '',
+			requestUrlOf(input),
+		);
+		if (isProviderRemoteReferenceUnsupported(providerKey)) {
 			return base(input, init);
 		}
-		const nextInit: RequestInit = { ...init, body: rewritten.body };
-		if (rewritten.needsAnthropicFilesBeta) {
-			nextInit.headers = withAnthropicFilesBeta(init?.headers);
+		let requestInit = init;
+		if (body.includes(PROVIDER_FILE_MARKER_HOST)) {
+			const rewritten = rewriteProviderFileRequestBody(body);
+			if (rewritten.changed) {
+				const nextInit: RequestInit = { ...init, body: rewritten.body };
+				if (rewritten.needsAnthropicFilesBeta) {
+					nextInit.headers = withAnthropicFilesBeta(init?.headers);
+				}
+				requestInit = nextInit;
+			}
 		}
-		return base(input, nextInit);
+		const response = await base(input, requestInit);
+		if (options?.hasProducedStreamDelta?.() === true) {
+			return response;
+		}
+		if (init?.signal?.aborted) {
+			return response;
+		}
+		if (!(await isRemoteReferenceRejection(response))) {
+			return response;
+		}
+		const restored = restoreProviderInlineRequestBody(body);
+		if (!restored.changed) {
+			return response;
+		}
+		try {
+			const retryResponse = await base(input, { ...init, body: restored.body });
+			if (retryResponse.ok) {
+				markProviderRemoteReferenceUnsupported(providerKey);
+				return retryResponse;
+			}
+		} catch {
+			// info 重发失败按原错误返回，避免掩盖首轮拒绝信息
+		}
+		return response;
 	};
 }

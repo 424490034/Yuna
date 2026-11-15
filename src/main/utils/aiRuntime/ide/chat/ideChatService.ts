@@ -21240,7 +21240,9 @@ export async function runIdeChatTurn(
       messages: ModelMessage[],
     ): Promise<ModelMessage[]> =>
       blobBrokerService
-        ? blobBrokerService.decorateMessages(messages, blobBrokerProvider)
+        ? blobBrokerService.decorateMessages(messages, blobBrokerProvider, {
+            signal: controller.signal,
+          })
         : messages;
     // info 最近一次真实出站消息（含本步尾部注入/裁剪/断点）：预热重放基线，
     // info 修复多步轮次「预热只刷新轮首条目、最有价值的轮尾条目从未续热」问题

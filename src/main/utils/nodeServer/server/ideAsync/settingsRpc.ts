@@ -15,6 +15,7 @@ import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
+import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -261,28 +262,55 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       | undefined;
     // info 剥离历史 mock 泄漏条目（幂等；发生剥离时回写，保证全局存储已干净）
     const stripped = stripLeakedMockModels(stored);
-    if (stripped.changed) {
+    // info 自托管令牌迁移：旧明文自动加密，已编码值保持（回写持久化）
+    const migrated = stripped.next
+      ? encryptBlobBrokerSelfHostedTokenInSettings(stripped.next)
+      : null;
+    if (migrated?.changed) {
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, migrated.settings);
+    } else if (stripped.changed) {
       settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
     }
+    const globalSettings = migrated?.settings ?? stripped.next;
     // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局剥离结果）
     // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
-    const overrides = workspaceOverridePatch(
+    const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
+    let overrides = workspaceOverridePatch(
       settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>
         | undefined,
-      readIdeIdentityForWindow(asWinId(body.yunaWinId)),
+      identity,
     );
-    if (Object.keys(overrides).length === 0) {
-      return { ok: true, settings: stripped.next ?? null };
+    // info 工作区覆盖层中的旧明文令牌同样迁移并回写
+    const migratedOverrides = encryptBlobBrokerSelfHostedTokenInSettings(overrides);
+    if (migratedOverrides.changed && identity) {
+      overrides = migratedOverrides.settings;
+      const prevLayer = settingsWorkspaceStore.get(
+        StoreStorageKey.IdeYunaSettingsWorkspaceStore,
+      ) as Record<string, unknown> | undefined;
+      const layer =
+        prevLayer && typeof prevLayer === 'object' && !Array.isArray(prevLayer)
+          ? prevLayer
+          : {};
+      settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
+        ...layer,
+        [identity]: overrides,
+      });
     }
-    return { ok: true, settings: { ...(stripped.next ?? {}), ...overrides } };
+    if (Object.keys(overrides).length === 0) {
+      return { ok: true, settings: globalSettings ?? null };
+    }
+    return { ok: true, settings: { ...(globalSettings ?? {}), ...overrides } };
   }
   if (action === 'set') {
     if (!body.settings || typeof body.settings !== 'object') {
       return { ok: false, error: 'invalid-settings' };
     }
     // info 每模型提示字段归一：仅显式携带键写入，空值/非法值归一为空映射（清空回退）
-    const incoming = body.settings as Record<string, unknown>;
+    // info 自托管令牌写入前统一加密（已编码值保持；旧版明文自动加密）
+    const incoming = encryptBlobBrokerSelfHostedTokenInSettings(
+      body.settings as Record<string, unknown>,
+    ).settings;
     const modelPromptPatch = normalizeModelPromptSettingsFields(incoming.agent);
     const settingsPatch =
       modelPromptPatch &&
@@ -311,7 +339,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       try {
         await persistScopedSettingsPatch({
           workspaceRoot: readIdeRootForWindow(asWinId(body.yunaWinId)),
-          patch: body.settings as Record<string, unknown>,
+          patch: incoming,
           layer: scopedPaths.length > 0 ? 'path' : 'project',
           paths: scopedPaths,
         });

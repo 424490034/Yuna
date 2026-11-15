@@ -7,6 +7,7 @@
  */
 
 import type { ModelMessage } from 'ai';
+import { registerProviderInlineReference } from '../../../core/providerFileInlineRegistry';
 import type { BlobBrokerReference, CollectedImage } from './types';
 import { hashImageBytes, isImageMimeType, parseImagePayload } from './media';
 import { collectToolResultImages, rewriteToolResultPart } from './references-tool';
@@ -113,6 +114,13 @@ function rewriteImagePart(
 	if (!value) {
 		return null;
 	}
+	// info 登记本轮引用的原始内联内容，provider 拒绝远端引用时可精确还原
+	const base64 = image.bytes.toString('base64');
+	registerProviderInlineReference(value, {
+		dataUrl: `data:${image.mimeType};base64,${base64}`,
+		mimeType: image.mimeType,
+		base64,
+	});
 	return {
 		...part,
 		[isUserImage ? 'image' : 'data']: value,

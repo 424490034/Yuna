@@ -8,7 +8,11 @@
 import { app } from 'electron';
 import { join } from 'node:path';
 import type { ModelMessage } from 'ai';
-import { BlobBroker } from './broker';
+import {
+	clearProviderRemoteReferenceUnsupported,
+	listProviderRemoteReferenceUnsupported,
+} from '../../../core/providerRemoteReferenceSupport';
+import { BlobBroker, type BlobBrokerDecorateOptions } from './broker';
 import { resolveBlobBrokerSettings } from './settings';
 import { BlobBrokerStore } from './store';
 import type {
@@ -73,6 +77,8 @@ export interface BlobBrokerStatusPayload {
 	stats: BlobBrokerStatsSnapshot;
 	/** 配置摘要 */
 	config: BlobBrokerConfigSummary;
+	/** 已标记为不支持远端引用的 provider 身份键 */
+	remoteReferenceUnsupported: string[];
 }
 
 /** 运行时服务 */
@@ -132,13 +138,14 @@ export class BlobBrokerService {
 	async decorateMessages(
 		messages: readonly ModelMessage[],
 		provider: BlobBrokerProviderContext,
+		options?: BlobBrokerDecorateOptions,
 	): Promise<ModelMessage[]> {
 		const settings = this.sync();
 		if (!settings.enabled || !this.broker) {
 			return messages as ModelMessage[];
 		}
 		try {
-			return await this.broker.decorateMessages(messages, provider);
+			return await this.broker.decorateMessages(messages, provider, options);
 		} catch {
 			return messages as ModelMessage[];
 		}
@@ -158,6 +165,7 @@ export class BlobBrokerService {
 				cacheCapacityBytes: settings.cacheCapacityBytes,
 				ttlHours: settings.ttlHours,
 			},
+			remoteReferenceUnsupported: listProviderRemoteReferenceUnsupported(),
 		};
 	}
 
@@ -165,6 +173,11 @@ export class BlobBrokerService {
 	clearCache(): number {
 		this.sync();
 		return this.store.clear();
+	}
+
+	/** 清除 provider「不支持远端引用」标记（手动恢复外链改写） */
+	clearRemoteReferenceUnsupported(): number {
+		return clearProviderRemoteReferenceUnsupported();
 	}
 
 	/** 落盘当前状态（诊断/测试使用） */

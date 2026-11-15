@@ -7,6 +7,10 @@
 
 import type { ModelMessage } from 'ai';
 import { aiLogger } from '../../../../logger';
+import {
+	isProviderRemoteReferenceUnsupported,
+	providerRemoteReferenceKey,
+} from '../../../core/providerRemoteReferenceSupport';
 import { createAnonymousUploader } from './uploaders-anonymous';
 import { createSelfHostedUploader } from './uploaders-self-hosted';
 import { createProviderFileUploader } from './provider-files';
@@ -26,6 +30,12 @@ import type {
 
 /** 缺省并发上传上限 */
 const DEFAULT_MAX_CONCURRENT = 3;
+
+/** 改写入参 */
+export interface BlobBrokerDecorateOptions {
+	/** 会话/请求级取消信号 */
+	signal?: AbortSignal;
+}
 
 /** 图像外链编排器 */
 export class BlobBroker {
@@ -71,13 +81,26 @@ export class BlobBroker {
 	 * 改写消息序列中的图片为外链引用（关闭/不支持时原样返回）。
 	 * @param messages 发往 provider 的消息序列
 	 * @param provider 本轮模型上下文
+	 * @param options 取消信号等运行时选项
 	 * @returns 改写后的消息序列
 	 */
 	async decorateMessages(
 		messages: readonly ModelMessage[],
 		provider: BlobBrokerProviderContext,
+		options?: BlobBrokerDecorateOptions,
 	): Promise<ModelMessage[]> {
+		if (options?.signal?.aborted) {
+			return messages as ModelMessage[];
+		}
 		if (!this.config.enabled || !supportsRemoteImageUrls(provider)) {
+			return messages as ModelMessage[];
+		}
+		// info 已登记「该 provider 不支持远端引用」时直接发送原始 base64，避免每轮重试回退
+		if (
+			isProviderRemoteReferenceUnsupported(
+				providerRemoteReferenceKey(provider.vendorId, provider.baseUrl),
+			)
+		) {
 			return messages as ModelMessage[];
 		}
 		const images = collectMessageImages(messages);
@@ -95,7 +118,11 @@ export class BlobBroker {
 			[...grouped.values()],
 			this.maxConcurrent,
 			(image) =>
-				this.chain.resolve(image, provider).catch(() => {
+				this.chain.resolve(image, provider, options?.signal).catch(() => {
+					// info 中止不计入失败统计（用户取消不是上传失败）
+					if (options?.signal?.aborted) {
+						return null;
+					}
 					this.deps.store.recordFailure('broker:exception');
 					aiLogger.warn(
 						`[blob-broker] 外链解析异常，回退 base64: hash=${image.hash.slice(0, 8)}…`,
