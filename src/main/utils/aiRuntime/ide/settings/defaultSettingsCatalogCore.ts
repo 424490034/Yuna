@@ -1,6 +1,12 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
+import {
+  normalizeAccountPoolsSetting,
+  normalizeBlobBrokerSetting,
+  normalizePrewalkImplementationSetting,
+  normalizeSubagentWorkerSetting,
+} from './runtimeSettingsNormalizeCore';
 import { isModelDelegationTier } from '../prompts/modelPromptCore';
 import { resolveIdleMaintenanceConfig } from '../session/sessionIdleMaintenanceCore';
 
@@ -217,13 +223,14 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: {
       enabled: false,
-      priority: ['provider-files', 'self-hosted', 'anonymous'],
+      priority: ['provider-files', 'self-hosted'],
       providerFiles: { openai: true, anthropic: true },
       selfHosted: { endpoint: '', token: '', fieldName: 'file' },
       cacheCapacityBytes: 268435456,
       ttlHours: 168,
     },
     description: '图像外链托管（上传器优先级、自托管端点、缓存容量与 TTL）',
+    normalize: normalizeBlobBrokerSetting,
   },
   // info 子代理 worker 线程（缺省关闭；maxWorkers=0 按系统资源自动取保守值）
   {
@@ -231,6 +238,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false, maxWorkers: 0, idleTimeoutMs: 60000 },
     description: '子代理 worker 线程执行（开关/并发上限/空闲回收）',
+    normalize: normalizeSubagentWorkerSetting,
   },
   // info 每子代理账户池（缺省空表，未配置时选择行为不变）
   {
@@ -238,6 +246,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { pools: {}, subagentPools: {} },
     description: '子代理账户池（池定义、默认池与子代理映射）',
+    normalize: normalizeAccountPoolsSetting,
   },
   // info prewalk 实现即交接（缺省关闭）
   {
@@ -245,6 +254,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     type: 'record',
     default: { enabled: false },
     description: 'prewalk 实现判定门控（实现即交接模型切换）',
+    normalize: normalizePrewalkImplementationSetting,
   },
   // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
   {

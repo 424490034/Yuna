@@ -9,6 +9,7 @@ import {
 	LEGACY_SETTINGS_NAV_REDIRECT,
 	hasSettingsNavOwnTitle,
 	isKnownSettingsNavRequest,
+	parseSettingsNavParam,
 	resolveSettingsNavRequest,
 } from '../settingsNav';
 
@@ -71,6 +72,34 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 		expect(resolveSettingsNavRequest('not-a-nav')).toEqual({ nav: 'general' });
 		expect(resolveSettingsNavRequest('')).toEqual({ nav: 'general' });
 	});
+});
+
+describe('resolveSettingsNavRequest 带 tab 深链', () => {
+	it('解析一级导航 + tab 查询参数', () => {
+		expect(resolveSettingsNavRequest('ecosystem?tab=sources')).toEqual({
+			nav: 'ecosystem',
+			tab: 'sources',
+		});
+	});
+
+	it('未知 tab 被丢弃，仍落到一级导航', () => {
+		expect(resolveSettingsNavRequest('ecosystem?tab=unknown')).toEqual({ nav: 'ecosystem' });
+	});
+
+	it('空导航 id 视为未知 id', () => {
+		expect(parseSettingsNavParam('?tab=sources')).toEqual({ id: '', tab: 'sources' });
+		expect(isKnownSettingsNavRequest('?tab=sources')).toBe(false);
+	});
+});
+
+describe('原型键不得绕过回退', () => {
+	it.each(['constructor', '__proto__', 'prototype', 'toString'])(
+		'未知原型键 %s 不命中导航且回退通用页',
+		(protoKey) => {
+			expect(isKnownSettingsNavRequest(protoKey)).toBe(false);
+			expect(resolveSettingsNavRequest(protoKey)).toEqual({ nav: 'general' });
+		},
+	);
 });
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {

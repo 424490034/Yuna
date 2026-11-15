@@ -154,7 +154,8 @@ function sanitizeBlobBroker(raw: unknown): AgentBlobBrokerSettings | undefined {
 			: {};
 	return {
 		enabled: section.enabled === true,
-		priority: priority.length > 0 ? [...new Set(priority)] : ['provider-files', 'self-hosted', 'anonymous'],
+		// info 缺省优先级不含匿名图床（与主进程运行时设置同一真源，fail closed）
+		priority: priority.length > 0 ? [...new Set(priority)] : ['provider-files', 'self-hosted'],
 		providerFiles: {
 			openai: files.openai !== false,
 			anthropic: files.anthropic !== false,

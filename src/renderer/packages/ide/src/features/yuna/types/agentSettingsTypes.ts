@@ -286,7 +286,7 @@ export type AgentAnthropicMessageThreadsSettings = {
 export type AgentSubagentWorkerSettings = {
 	/** 是否启用 worker 线程执行，缺省关闭 */
 	enabled?: boolean;
-	/** 最大 worker 数 */
+	/** 最大 worker 数（0=按系统资源自动） */
 	maxWorkers?: number;
 	/** 空闲回收时间（毫秒） */
 	idleTimeoutMs?: number;
@@ -523,10 +523,10 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	// info 每模型提示配置默认空映射：缺省零覆盖，默认提示与全局档位不变
 	modelPromptTemplates: {},
 	modelDelegationTiers: {},
-	// info 图像外链托管默认关闭；开启后按优先级尝试上传器，失败回落 base64
+	// info 图像外链托管默认关闭；匿名图床默认不进入优先级，需显式加入才启用
 	blobBroker: {
 		enabled: false,
-		priority: ['provider-files', 'self-hosted', 'anonymous'],
+		priority: ['provider-files', 'self-hosted'],
 		providerFiles: { openai: true, anthropic: true },
 		selfHosted: { endpoint: '', token: '', fieldName: 'file' },
 		cacheCapacityBytes: 268435456,
@@ -535,7 +535,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	// info 传输与子代理执行域默认关闭，关闭时行为与既有链路完全一致
 	responsesWebSocket: { enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 },
 	anthropicMessageThreads: { enabled: false, rebuildOnInvalid: true },
-	subagentWorker: { enabled: false, maxWorkers: 4, idleTimeoutMs: 60000 },
+	// info maxWorkers=0 表示按系统资源自动（不强制写固定并发）
+	subagentWorker: { enabled: false, maxWorkers: 0, idleTimeoutMs: 60000 },
 	prewalkImplementation: { enabled: false },
 	// info 账户池默认空表：未配置时保持主会话账户轮转不变
 	accountPools: { pools: {}, subagentPools: {} },

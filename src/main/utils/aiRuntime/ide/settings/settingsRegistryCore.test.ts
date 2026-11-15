@@ -25,6 +25,14 @@ describe('settingsRegistryCore', () => {
     expect(lookupSetting('agent.missing')).toBeUndefined();
   });
 
+  it.each(['constructor', '__proto__', 'prototype', 'toString'])(
+    '原型键 %s 不作为设置 id 命中',
+    (protoKey) => {
+      registerSetting({ id: 'agent.xdevTools', type: 'boolean', default: true });
+      expect(lookupSetting(protoKey)).toBeUndefined();
+    },
+  );
+
   it('重复 id 注册抛错', () => {
     registerSetting({ id: 'dup', type: 'boolean', default: false });
     expect(() => registerSetting({ id: 'dup', type: 'boolean', default: true })).toThrow();
