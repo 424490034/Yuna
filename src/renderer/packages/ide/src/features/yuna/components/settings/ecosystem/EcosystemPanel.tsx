@@ -7,15 +7,16 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../../../i18n';
 import type { AgentCustomization } from '../../../types/agentSettingsTypes';
 import { useEcosystemRpc } from '../../../apis/ecosystem';
+import { SettingsCapabilitySourcesPanel } from '../SettingsCapabilitySourcesPanel';
 import { EcosystemDiscoveryTab } from './EcosystemDiscoveryTab';
 import { EcosystemHooksTab } from './EcosystemHooksTab';
-import { Panel, TabBar, TabButton, ErrorText } from './ecosystemPanel.styles';
+import { Lead, Panel, TabBar, TabButton, ErrorText } from './ecosystemPanel.styles';
 
 /** Tab 标识 */
-type EcosystemTabId = 'discovery' | 'skills' | 'plugins' | 'mcp' | 'rules' | 'hooks';
+export type EcosystemTabId = 'discovery' | 'sources' | 'skills' | 'plugins' | 'mcp' | 'rules' | 'hooks';
 
-/** Tab 顺序 */
-const TAB_ORDER: EcosystemTabId[] = ['discovery', 'skills', 'plugins', 'mcp', 'rules', 'hooks'];
+/** Tab 顺序（来源视图紧跟发现清单） */
+const TAB_ORDER: EcosystemTabId[] = ['discovery', 'sources', 'skills', 'plugins', 'mcp', 'rules', 'hooks'];
 
 /** 组件入参 */
 export interface EcosystemPanelProps {
@@ -101,9 +102,13 @@ export function EcosystemPanel(props: EcosystemPanelProps) {
 					</TabButton>
 				))}
 			</TabBar>
+			<Lead>{t('ecosystem.viewSplit')}</Lead>
 			{actionError ? <ErrorText role="alert">{actionError}</ErrorText> : null}
 			{tab === 'discovery' ? (
 				<EcosystemDiscoveryTab snapshot={data?.discovery} loading={loading} onRefresh={refresh} />
+			) : null}
+			{tab === 'sources' ? (
+				<SettingsCapabilitySourcesPanel value={value} onChange={onChange} />
 			) : null}
 			{tab === 'hooks' ? (
 				<EcosystemHooksTab

@@ -28,7 +28,6 @@ export type SettingsNavId =
   | 'localModels'
   | 'pet'
   | 'persona'
-  | 'capabilities'
   | 'diagnostics';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
@@ -46,7 +45,6 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'localModels',
   'pet',
   'persona',
-  'capabilities',
   'diagnostics',
 ];
 
@@ -67,7 +65,8 @@ export type SettingsNavTabId =
   | 'browser'
   | 'indexing'
   | 'codeCli'
-  | 'languageServers';
+  | 'languageServers'
+  | 'sources';
 
 /** 仅存在于旧导航结构中的 id（重定向期保留，跳转时映射到新导航 + tab） */
 export type LegacySettingsNavId =
@@ -82,7 +81,8 @@ export type LegacySettingsNavId =
   | 'indexing'
   | 'codeCli'
   | 'languageServers'
-  | 'localModels';
+  | 'localModels'
+  | 'capabilities';
 
 /** 打开设置页的导航请求：新导航 id 或旧导航 id（内部统一经重定向解析） */
 export type SettingsNavRequest = SettingsNavId | LegacySettingsNavId;
@@ -109,11 +109,12 @@ export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsN
   codeCli: { nav: 'tools', tab: 'codeCli' },
   languageServers: { nav: 'tools', tab: 'languageServers' },
   localModels: { nav: 'localModels' },
+  capabilities: { nav: 'ecosystem', tab: 'sources' },
 };
 
 /** 页面是否自带标题（壳层跳过主标题渲染，避免与页内标题重复） */
 export function hasSettingsNavOwnTitle(nav: SettingsNavId): boolean {
-  return nav === 'marketplace' || nav === 'capabilities';
+  return nav === 'marketplace';
 }
 
 /** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */

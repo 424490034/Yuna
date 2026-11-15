@@ -27,6 +27,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			['indexing', 'search', 'indexing'],
 			['codeCli', 'tools', 'codeCli'],
 			['languageServers', 'tools', 'languageServers'],
+			['capabilities', 'ecosystem', 'sources'],
 		];
 		for (const [legacyId, nav, tab] of expected) {
 			const target = resolveSettingsNavRequest(legacyId);
@@ -37,6 +38,10 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 	it('本地模型旧 id 落到一级导航', () => {
 		expect(resolveSettingsNavRequest('localModels')).toEqual({ nav: 'localModels' });
+	});
+
+	it('旧能力源深链落到生态页来源视图', () => {
+		expect(resolveSettingsNavRequest('capabilities')).toEqual({ nav: 'ecosystem', tab: 'sources' });
 	});
 
 	it('一级导航 id 原样透传（不带 tab）', () => {
@@ -54,7 +59,6 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			'localModels',
 			'pet',
 			'persona',
-			'capabilities',
 			'diagnostics',
 		]) {
 			const target = resolveSettingsNavRequest(id);
@@ -71,7 +75,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(15);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(14);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}
@@ -90,12 +94,12 @@ describe('isKnownSettingsNavRequest 白名单校验', () => {
 });
 
 describe('hasSettingsNavOwnTitle 页内标题归属', () => {
-	it('能力源页由页内标题承载，壳层不重复渲染', () => {
-		expect(hasSettingsNavOwnTitle('capabilities')).toBe(true);
+	it('市场页由页内标题承载，壳层不重复渲染', () => {
 		expect(hasSettingsNavOwnTitle('marketplace')).toBe(true);
 	});
 
-	it('其余导航由壳层渲染标题', () => {
+	it('生态页（含来源视图）由壳层渲染标题', () => {
+		expect(hasSettingsNavOwnTitle('ecosystem')).toBe(false);
 		expect(hasSettingsNavOwnTitle('general')).toBe(false);
 		expect(hasSettingsNavOwnTitle('diagnostics')).toBe(false);
 	});
