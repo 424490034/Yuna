@@ -9,6 +9,21 @@ export type MdxpTaskStatus =
   | 'completed'
   | 'error';
 
+/** MDXP 进度阶段，仅用于事件流 */
+export type MdxpProgressPhase =
+  | 'queued'
+  | 'downloading'
+  | 'muxing'
+  | 'finalizing';
+
+/** MDXP 引擎状态 */
+export type MdxpEngineState =
+  | 'stopped'
+  | 'starting'
+  | 'ready'
+  | 'restarting'
+  | 'failed';
+
 /** MDXP 任务 DTO */
 export interface MdxpTask {
   /** 任务标识 */

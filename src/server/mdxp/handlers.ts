@@ -1,7 +1,17 @@
 import { z } from 'zod';
 import { isHttpError } from '../core/errors';
-import type { DownloadCore, ServerConfig, TaskQueryStatus } from '../core/types';
+import type {
+  DownloadCore,
+  GlobalStats,
+  ServerConfig,
+  TaskQueryStatus,
+} from '../core/types';
 import { MDXP_ERRORS, MDXP_METHODS, MDXP_PROTOCOL_VERSION } from './constants';
+import {
+  MDXP_FEATURE_REPORT,
+  resolveEngineState,
+} from './engineMapper';
+import { toMdxpStats } from './statsMapper';
 import { toMdxpTask } from './taskMapper';
 import { MdxpError } from './types';
 
@@ -30,6 +40,14 @@ const objectSchema = z.object({}).strict();
 
 /** 任务标识 */
 const taskIdSchema = z.object({ taskId: z.string().min(1).max(64) }).strict();
+
+/** 移除任务参数 */
+const taskRemoveSchema = z
+  .object({
+    taskId: z.string().min(1).max(64),
+    deleteFiles: z.boolean().optional(),
+  })
+  .strict();
 
 /** 任务列表参数 */
 const taskListSchema = z
@@ -75,6 +93,28 @@ const initializeSchema = z
   })
   .strict();
 
+/** 判断是否为任务不存在错误 */
+const isTaskNotFoundError = (error: unknown): boolean =>
+  isHttpError(error) &&
+  (error.code === 'NOT_FOUND' || error.code === 'TASK_NOT_FOUND');
+
+/** 按过滤条件计算分页前总数 */
+const resolveTaskTotal = (
+  stats: GlobalStats,
+  status: TaskQueryStatus,
+): number => {
+  if (status === 'active') {
+    return stats.numActive;
+  }
+  if (status === 'waiting') {
+    return stats.numWaiting;
+  }
+  if (status === 'stopped') {
+    return stats.numStopped;
+  }
+  return stats.numActive + stats.numWaiting + stats.numStopped;
+};
+
 /** 将业务异常转换为 MDXP 错误 */
 const mapError = (error: unknown): never => {
   if (error instanceof MdxpError) {
@@ -82,7 +122,9 @@ const mapError = (error: unknown): never => {
   }
   if (isHttpError(error)) {
     throw new MdxpError(
-      error.code === 'NOT_FOUND' ? MDXP_ERRORS.resourceUnavailable : MDXP_ERRORS.invalidParams,
+      isTaskNotFoundError(error)
+        ? MDXP_ERRORS.resourceUnavailable
+        : MDXP_ERRORS.invalidParams,
       error.message,
       error.statusCode,
       { appCode: error.code, retryable: false },
@@ -101,6 +143,18 @@ const requireTask = async (deps: MdxpHandlerDeps, taskId: string) => {
   try {
     return await deps.core.getTask(taskId);
   } catch (error) {
+    return mapError(error);
+  }
+};
+
+/** 读取任务，不存在时返回 null */
+const findTask = async (deps: MdxpHandlerDeps, taskId: string) => {
+  try {
+    return await deps.core.getTask(taskId);
+  } catch (error) {
+    if (isTaskNotFoundError(error)) {
+      return null;
+    }
     return mapError(error);
   }
 };
@@ -155,16 +209,23 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
         limit: Math.min(input.limit ?? 100, deps.config.maxTaskQuery),
       };
       try {
-        const tasks = await deps.core.listTasks(query);
-        return { tasks: tasks.map(toMdxpTask), total: tasks.length, query };
+        const [tasks, stats] = await Promise.all([
+          deps.core.listTasks(query),
+          deps.core.getStats(),
+        ]);
+        return {
+          tasks: tasks.map(toMdxpTask),
+          total: resolveTaskTotal(stats, queryStatus),
+          query,
+        };
       } catch (error) {
         return mapError(error);
       }
     },
     [MDXP_METHODS.taskGet]: async (params) => {
       const input = taskIdSchema.parse(params);
-      const task = await requireTask(deps, input.taskId);
-      return { task: toMdxpTask(task) };
+      const task = await findTask(deps, input.taskId);
+      return { task: task ? toMdxpTask(task) : null };
     },
     [MDXP_METHODS.taskPause]: async (params) => {
       const input = taskIdSchema.parse(params);
@@ -185,7 +246,7 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
       }
     },
     [MDXP_METHODS.taskRemove]: async (params) => {
-      const input = taskIdSchema.parse(params);
+      const input = taskRemoveSchema.parse(params);
       const task = await requireTask(deps, input.taskId);
       try {
         if (task.status === 'active' || task.status === 'waiting' || task.status === 'paused') {
@@ -193,7 +254,12 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
         } else {
           await deps.core.removeTask(input.taskId);
         }
-        return { ok: true, deletedFiles: false };
+        return {
+          ok: true,
+          deletedFiles: false,
+          deleteFilesSupported: false,
+          deleteFilesRequested: input.deleteFiles === true,
+        };
       } catch (error) {
         return mapError(error);
       }
@@ -202,7 +268,7 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
       objectSchema.parse(params);
       try {
         const stats = await deps.core.getStats();
-        return stats;
+        return toMdxpStats(stats);
       } catch (error) {
         return mapError(error);
       }
@@ -212,9 +278,10 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
       try {
         const info = await deps.core.engineInfo();
         return {
-          state: info.reachable ? 'ready' : 'unavailable',
+          state: resolveEngineState(info),
           version: info.version,
           error: info.error || null,
+          featureReport: { ...MDXP_FEATURE_REPORT },
         };
       } catch (error) {
         return mapError(error);

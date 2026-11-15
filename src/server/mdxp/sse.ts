@@ -1,8 +1,34 @@
 import type { Request, Response } from 'express';
 import type { RouteDeps } from '../routes/deps';
 import { MDXP_NOTIFICATIONS } from './constants';
+import { toMdxpStats } from './statsMapper';
 import { toMdxpTask } from './taskMapper';
-import type { MdxpTask } from './types';
+import type {
+  MdxpProgressPhase,
+  MdxpTask,
+  MdxpTaskStatus,
+} from './types';
+
+/** 八值任务状态到四值进度阶段的映射 */
+const PROGRESS_PHASE: Record<MdxpTaskStatus, MdxpProgressPhase> = {
+  queued: 'queued',
+  fetching_metadata: 'queued',
+  paused: 'queued',
+  downloading: 'downloading',
+  seeding: 'downloading',
+  finalizing: 'finalizing',
+  completed: 'finalizing',
+  error: 'finalizing',
+};
+
+/**
+ * 将任务状态映射为事件流进度阶段
+ * @param status 任务状态
+ * @returns 四值进度阶段
+ */
+export const toProgressPhase = (
+  status: MdxpTaskStatus,
+): MdxpProgressPhase => PROGRESS_PHASE[status];
 
 /** 事件上下文 */
 interface MdxpEventOptions {
@@ -29,7 +55,7 @@ const toProgress = (task: MdxpTask): Record<string, unknown> => ({
   bytesTotal: task.bytesTotal,
   speedBps: task.speedBps,
   etaSec: task.etaSec,
-  phase: task.status,
+  phase: toProgressPhase(task.status),
 });
 
 /**
@@ -78,7 +104,7 @@ export const attachMdxpEvents = async (
           sendEvent(res, MDXP_NOTIFICATIONS.taskCompleted, {
             taskId: task.id,
             filePath: task.finalPath,
-            durationMs: null,
+            durationMs: 0,
           });
         }
         if (task.status === 'error' && !completed.has(task.id)) {
@@ -90,7 +116,7 @@ export const attachMdxpEvents = async (
           });
         }
       }
-      const stats = await deps.core.getStats();
+      const stats = toMdxpStats(await deps.core.getStats());
       const serialized = JSON.stringify(stats);
       if (serialized !== lastStats) {
         lastStats = serialized;
