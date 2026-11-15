@@ -4,6 +4,7 @@
  * 口径：
  * - stats 返回缓存/节省统计与不含令牌的配置摘要；
  * - clear 只清空内容寻址缓存，累计统计保留；
+ * - clear-unsupported 清除 provider「不支持远端引用」标记，恢复外链改写；
  * - 任何异常都返回 ok=false，不影响设置页继续使用。
  */
 
@@ -15,8 +16,8 @@ import {
 
 /** 请求体 */
 export interface BlobBrokerRpcReq {
-  /** 动作：stats 查询 / clear 清空缓存 */
-  action?: 'stats' | 'clear';
+  /** 动作：stats 查询 / clear 清空缓存 / clear-unsupported 清除不支持标记 */
+  action?: 'stats' | 'clear' | 'clear-unsupported';
 }
 
 /** 响应体 */
@@ -27,6 +28,8 @@ export interface BlobBrokerRpcResp extends Partial<BlobBrokerStatusPayload> {
   error?: string;
   /** clear 动作移除的条目数 */
   cleared?: number;
+  /** clear-unsupported 动作移除的标记数 */
+  clearedUnsupported?: number;
 }
 
 /** 路由 props 别名 */
@@ -40,13 +43,23 @@ type Props = LogicFuncProps<BlobBrokerRpcReq, BlobBrokerRpcResp>;
 export async function handleBlobBrokerRpc(
   body: BlobBrokerRpcReq,
 ): Promise<BlobBrokerRpcResp> {
-  const action = body.action === 'clear' ? 'clear' : 'stats';
+  const action =
+    body.action === 'clear'
+      ? 'clear'
+      : body.action === 'clear-unsupported'
+        ? 'clear-unsupported'
+        : 'stats';
   try {
     const service = getBlobBrokerService();
     if (action === 'clear') {
       const cleared = service.clearCache();
       const status = service.status();
       return { ok: true, cleared, ...status };
+    }
+    if (action === 'clear-unsupported') {
+      const clearedUnsupported = service.clearRemoteReferenceUnsupported();
+      const status = service.status();
+      return { ok: true, clearedUnsupported, ...status };
     }
     return { ok: true, ...service.status() };
   } catch (error) {

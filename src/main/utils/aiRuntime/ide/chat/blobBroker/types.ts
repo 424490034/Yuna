@@ -148,6 +148,8 @@ export interface ProviderFileUploadInput {
 	mimeType: string;
 	/** 上传文件名 */
 	filename: string;
+	/** 会话/请求级取消信号 */
+	signal?: AbortSignal;
 }
 
 /** provider 原生文件上传结果 */
@@ -172,6 +174,8 @@ export interface UrlUploadInput {
 	extension: string;
 	/** 上传文件名 */
 	filename: string;
+	/** 会话/请求级取消信号 */
+	signal?: AbortSignal;
 }
 
 /** URL 上传结果 */

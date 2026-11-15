@@ -222,14 +222,19 @@ export function createProviderFileUploader(options?: {
 			if (!provider) {
 				return null;
 			}
+			if (input.signal?.aborted) {
+				return null;
+			}
 			const request =
 				provider === 'openai'
 					? openAiRequest(input)
 					: anthropicRequest(input);
 			let response: Response;
 			try {
-				response = await withTimeoutSignal(timeoutMs, (signal) =>
-					fetchImpl(request.url, { ...request.init, signal }),
+				response = await withTimeoutSignal(
+					timeoutMs,
+					(signal) => fetchImpl(request.url, { ...request.init, signal }),
+					input.signal,
 				);
 			} catch {
 				return null;

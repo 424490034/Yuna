@@ -124,6 +124,39 @@ describe('ideSettingsRpc mergeSettings', () => {
     expect((await ideSettingsRpc(makeProps({ action: 'set' }))).ok).toBe(false);
     expect((await ideSettingsRpc(makeProps({ action: 'unknown' }))).ok).toBe(false);
   });
+
+  it('encrypts self-hosted blob broker token at rest and never returns plaintext', async () => {
+    await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          agent: {
+            blobBroker: {
+              selfHosted: { endpoint: 'https://upload.example', token: 'secret-token' },
+            },
+          },
+        },
+      }),
+    );
+    const readToken = (snapshot: Record<string, unknown> | null | undefined): unknown => {
+      const agent = snapshot?.agent as Record<string, unknown> | undefined;
+      const broker = agent?.blobBroker as Record<string, unknown> | undefined;
+      const selfHosted = broker?.selfHosted as Record<string, unknown> | undefined;
+      return selfHosted?.token;
+    };
+    const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+      | Record<string, unknown>
+      | undefined;
+    const storedToken = readToken(stored);
+    expect(typeof storedToken).toBe('string');
+    expect(storedToken).not.toBe('secret-token');
+    expect(
+      String(storedToken).startsWith('safe:') || String(storedToken).startsWith('plain:'),
+    ).toBe(true);
+    const response = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(readToken(response.settings)).toBe(storedToken);
+    expect(readToken(response.settings)).not.toBe('secret-token');
+  });
 });
 
 /** 多窗口主题跟随：ui 域写入触发外观广播 */

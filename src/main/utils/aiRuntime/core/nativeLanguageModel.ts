@@ -622,6 +622,7 @@ export function createNativeLanguageModel(
       capabilities: config.capabilities,
       label: `NativeModel/${config.provider}`,
     }) as unknown as FetchFunction,
+    { providerVendorId: config.provider },
   ) as FetchFunction;
 
   // info 模型就绪后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）

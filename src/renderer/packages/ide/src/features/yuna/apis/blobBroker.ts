@@ -41,7 +41,7 @@ export interface BlobBrokerConfigPayload {
 /** RPC 请求体 */
 export interface BlobBrokerRpcBody {
 	/** 动作 */
-	action?: 'stats' | 'clear';
+	action?: 'stats' | 'clear' | 'clear-unsupported';
 }
 
 /** RPC 响应体 */
@@ -49,8 +49,10 @@ export interface BlobBrokerRpcResponse {
 	ok: boolean;
 	error?: string;
 	cleared?: number;
+	clearedUnsupported?: number;
 	stats?: BlobBrokerStatsPayload;
 	config?: BlobBrokerConfigPayload;
+	remoteReferenceUnsupported?: string[];
 }
 
 /** 统计/清理 RPC hook */

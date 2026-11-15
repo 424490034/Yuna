@@ -54,6 +54,9 @@ export function createAnonymousUploader(
 
 	return {
 		async upload(input: UrlUploadInput): Promise<UrlUploadResult | null> {
+			if (input.signal?.aborted) {
+				return null;
+			}
 			const form = new FormData();
 			form.append(
 				'file',
@@ -62,12 +65,15 @@ export function createAnonymousUploader(
 			);
 			let response: Response;
 			try {
-				response = await withTimeoutSignal(timeoutMs, (signal) =>
-					fetchImpl(endpoint, {
-						method: 'POST',
-						body: form,
-						signal,
-					}),
+				response = await withTimeoutSignal(
+					timeoutMs,
+					(signal) =>
+						fetchImpl(endpoint, {
+							method: 'POST',
+							body: form,
+							signal,
+						}),
+					input.signal,
 				);
 			} catch {
 				return null;

@@ -9,6 +9,7 @@
 import { DEFAULT_BLOB_TTL_HOURS } from '../blobRegistryCore';
 import { getIdeYunaSettingsStore } from '../ideYunaSettingsStore';
 import { StoreStorageKey } from '../../../../../consts';
+import { decodeBlobBrokerSecret } from './secretStorage';
 import type {
 	BlobBrokerProviderFilesSettings,
 	BlobBrokerSelfHostedSettings,
@@ -102,7 +103,9 @@ function normalizeSelfHosted(value: unknown): BlobBrokerSelfHostedSettings {
 	}
 	const endpoint =
 		typeof value.endpoint === 'string' ? value.endpoint.trim() : '';
-	const token = typeof value.token === 'string' ? value.token : '';
+	// info 落盘令牌可能为 safe:/plain: 编码或旧版明文，运行时统一解密后使用
+	const token =
+		typeof value.token === 'string' ? decodeBlobBrokerSecret(value.token) : '';
 	const fieldName =
 		typeof value.fieldName === 'string' && value.fieldName.trim().length > 0
 			? value.fieldName.trim()

@@ -384,6 +384,7 @@ export function createOpenAIResponsesLanguageModel(
           : {}),
       },
     ),
+    { providerVendorId: config.provider },
   ) as FetchFunction;
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩

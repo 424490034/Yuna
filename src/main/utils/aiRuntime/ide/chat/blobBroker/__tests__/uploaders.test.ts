@@ -77,4 +77,32 @@ describe('blobBroker uploaders', () => {
 		});
 		await expect(uploader.upload(INPUT)).resolves.toBeNull();
 	});
+
+	it('上传器透传外部中止信号并返回 null', async () => {
+		const controller = new AbortController();
+		let seenSignal: AbortSignal | undefined;
+		const fetchImpl = jest.fn(
+			(_input: string | URL, init?: RequestInit) =>
+				new Promise<Response>((_resolve, reject) => {
+					seenSignal = init?.signal ?? undefined;
+					init?.signal?.addEventListener(
+						'abort',
+						() => {
+							const error = new Error('aborted');
+							error.name = 'AbortError';
+							reject(error);
+						},
+						{ once: true },
+					);
+				}),
+		) as unknown as typeof globalThis.fetch;
+		const uploader = createAnonymousUploader({
+			endpoint: 'https://anon.example',
+			fetchImpl,
+		});
+		const pending = uploader.upload({ ...INPUT, signal: controller.signal });
+		controller.abort();
+		await expect(pending).resolves.toBeNull();
+		expect(seenSignal?.aborted).toBe(true);
+	});
 });

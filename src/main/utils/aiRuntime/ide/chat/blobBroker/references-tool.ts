@@ -2,6 +2,7 @@
  * blobBroker/references-tool — tool-result content 中图片媒体的收集与改写。
  */
 
+import { registerProviderInlineReference } from '../../../core/providerFileInlineRegistry';
 import type { BlobBrokerReference, CollectedImage } from './types';
 import { hashImageBytes, isImageMimeType, parseImagePayload } from './media';
 
@@ -107,6 +108,15 @@ export function rewriteToolResultPart(
 		const valueText = reference ? referenceValue(reference) : null;
 		if (!valueText) {
 			return rawBlock;
+		}
+		// info 登记本轮引用的原始内联内容，provider 拒绝远端引用时可精确还原
+		if (image) {
+			const base64 = image.bytes.toString('base64');
+			registerProviderInlineReference(valueText, {
+				dataUrl: `data:${image.mimeType};base64,${base64}`,
+				mimeType: image.mimeType,
+				base64,
+			});
 		}
 		changed = true;
 		return {

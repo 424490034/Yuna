@@ -117,6 +117,9 @@ export function createSelfHostedUploader(
 
 	return {
 		async upload(input: UrlUploadInput): Promise<UrlUploadResult | null> {
+			if (input.signal?.aborted) {
+				return null;
+			}
 			const form = new FormData();
 			form.append(
 				fieldName,
@@ -125,13 +128,16 @@ export function createSelfHostedUploader(
 			);
 			let response: Response;
 			try {
-				response = await withTimeoutSignal(timeoutMs, (signal) =>
-					fetchImpl(endpoint, {
-						method: 'POST',
-						...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-						body: form,
-						signal,
-					}),
+				response = await withTimeoutSignal(
+					timeoutMs,
+					(signal) =>
+						fetchImpl(endpoint, {
+							method: 'POST',
+							...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+							body: form,
+							signal,
+						}),
+					input.signal,
 				);
 			} catch {
 				return null;

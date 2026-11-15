@@ -24,7 +24,9 @@ export function SettingsBlobBrokerStatsSection() {
 	const { t } = useI18n();
 	const [, fetchRpc] = useBlobBrokerRpc();
 	const [stats, setStats] = useState<BlobBrokerStatsPayload | null>(null);
+	const [unsupportedCount, setUnsupportedCount] = useState(0);
 	const [loading, setLoading] = useState(false);
+	const [clearing, setClearing] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const fetchRef = useRef(fetchRpc);
 	fetchRef.current = fetchRpc;
@@ -38,6 +40,7 @@ export function SettingsBlobBrokerStatsSection() {
 			const payload = response?.data;
 			if (payload?.ok && payload.stats) {
 				setStats(payload.stats);
+				setUnsupportedCount(payload.remoteReferenceUnsupported?.length ?? 0);
 			} else {
 				setLoadError(payload?.error ?? t('agentSettings.blobBrokerStatsError'));
 			}
@@ -50,6 +53,26 @@ export function SettingsBlobBrokerStatsSection() {
 
 	const loadStatsRef = useRef(loadStats);
 	loadStatsRef.current = loadStats;
+
+	/** 清除 provider 不支持远端引用标记（成功后刷新统计） */
+	const clearUnsupported = useCallback(async () => {
+		setClearing(true);
+		try {
+			const response = await fetchRef.current({
+				data: { action: 'clear-unsupported' },
+			});
+			const payload = response?.data;
+			if (payload?.ok) {
+				setUnsupportedCount(payload.remoteReferenceUnsupported?.length ?? 0);
+			} else {
+				setLoadError(payload?.error ?? t('agentSettings.blobBrokerStatsError'));
+			}
+		} catch {
+			setLoadError(t('agentSettings.blobBrokerStatsError'));
+		} finally {
+			setClearing(false);
+		}
+	}, [t]);
 
 	// 打开页面即加载一次统计（空依赖 + ref 调用，避免 effect 依赖函数导致重复请求）
 	useEffect(() => {
@@ -71,14 +94,33 @@ export function SettingsBlobBrokerStatsSection() {
 				</p>
 			) : null}
 			{loadError ? <p className="ref-settings-field-hint">{loadError}</p> : null}
-			<button
-				type="button"
-				className="ref-settings-agent-new-btn"
-				disabled={loading}
-				onClick={() => void loadStats()}
-			>
-				{loading ? t('agentSettings.blobBrokerStatsLoading') : t('agentSettings.blobBrokerStatsRefresh')}
-			</button>
+			{unsupportedCount > 0 ? (
+				<p className="ref-settings-field-hint" data-testid="blob-broker-unsupported-hint">
+					{t('agentSettings.blobBrokerUnsupportedHint', { count: unsupportedCount })}
+				</p>
+			) : null}
+			<div className="ref-settings-agent-card-row">
+				<button
+					type="button"
+					className="ref-settings-agent-new-btn"
+					disabled={loading}
+					onClick={() => void loadStats()}
+				>
+					{loading
+						? t('agentSettings.blobBrokerStatsLoading')
+						: t('agentSettings.blobBrokerStatsRefresh')}
+				</button>
+				<button
+					type="button"
+					className="ref-settings-agent-new-btn"
+					disabled={clearing || unsupportedCount === 0}
+					onClick={() => void clearUnsupported()}
+				>
+					{clearing
+						? t('agentSettings.blobBrokerClearingUnsupported')
+						: t('agentSettings.blobBrokerClearUnsupported')}
+				</button>
+			</div>
 		</div>
 	);
 }

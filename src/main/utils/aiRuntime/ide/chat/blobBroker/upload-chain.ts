@@ -92,12 +92,17 @@ export class UploadChain {
 	 * 解析单张图片的外链引用。
 	 * @param image 收集到的图片
 	 * @param provider 模型上下文
-	 * @returns 引用；全部失败返回 null
+	 * @param signal 会话/请求级取消信号
+	 * @returns 引用；全部失败或已中止返回 null
 	 */
 	async resolve(
 		image: CollectedImage,
 		provider: BlobBrokerProviderContext,
+		signal?: AbortSignal,
 	): Promise<BlobBrokerReference | null> {
+		if (signal?.aborted) {
+			return null;
+		}
 		const providerFileProvider = resolveProviderFileProvider(provider);
 		const canUseProviderFiles = Boolean(
 			providerFileProvider && this.config.providerFiles[providerFileProvider],
@@ -117,15 +122,32 @@ export class UploadChain {
 		if (pending) {
 			return pending;
 		}
+		const cleanup = (): void => {
+			if (this.pending.get(pendingKey) === task) {
+				this.pending.delete(pendingKey);
+			}
+		};
 		const task = this.upload(
 			image,
 			provider,
 			scope,
 			filenameForHash(image.hash, image.mimeType),
-		).finally(() => {
-			this.pending.delete(pendingKey);
-		});
+			signal,
+		).finally(cleanup);
 		this.pending.set(pendingKey, task);
+		// info 中止时立即移除去重项，后续请求可重新发起上传（底层 fetch 同步中止）
+		if (signal) {
+			const onAbort = (): void => cleanup();
+			if (signal.aborted) {
+				onAbort();
+			} else {
+				signal.addEventListener('abort', onAbort, { once: true });
+			}
+			void task.then(
+				() => signal.removeEventListener('abort', onAbort),
+				() => signal.removeEventListener('abort', onAbort),
+			);
+		}
 		return task;
 	}
 
@@ -135,6 +157,7 @@ export class UploadChain {
 		provider: BlobBrokerProviderContext,
 		scope: string | undefined,
 		filename: string,
+		signal?: AbortSignal,
 	): Promise<BlobBrokerReference | null> {
 		const providerFileProvider = resolveProviderFileProvider(provider);
 		const canUseProviderFiles = Boolean(
@@ -143,6 +166,9 @@ export class UploadChain {
 		const extension = filename.split('.').pop() ?? 'bin';
 		let attempted = false;
 		for (const uploaderId of this.config.priority) {
+			if (signal?.aborted) {
+				return null;
+			}
 			if (uploaderId === 'provider-files') {
 				if (!providerFileProvider || !canUseProviderFiles) {
 					continue;
@@ -153,7 +179,11 @@ export class UploadChain {
 					bytes: image.bytes,
 					mimeType: image.mimeType,
 					filename,
+					...(signal ? { signal } : {}),
 				});
+				if (signal?.aborted) {
+					return null;
+				}
 				if (result) {
 					return this.commit(
 						image,
@@ -183,7 +213,11 @@ export class UploadChain {
 					mimeType: image.mimeType,
 					filename,
 					extension,
+					...(signal ? { signal } : {}),
 				});
+				if (signal?.aborted) {
+					return null;
+				}
 				if (result) {
 					return this.commit(
 						image,
@@ -204,7 +238,11 @@ export class UploadChain {
 				mimeType: image.mimeType,
 				filename,
 				extension,
+				...(signal ? { signal } : {}),
 			});
+			if (signal?.aborted) {
+				return null;
+			}
 			if (result) {
 				return this.commit(
 					image,
