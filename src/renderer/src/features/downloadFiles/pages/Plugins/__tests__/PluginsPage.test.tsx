@@ -17,6 +17,9 @@ const mockUpdatePlugin = jest.fn().mockResolvedValue({ data: {} });
 /** 卸载插件 mock */
 const mockUninstall = jest.fn().mockResolvedValue({ data: {} });
 /** 诊断刷新 mock */
+const mockExecuteCommand = jest.fn().mockResolvedValue({
+  data: { result: 'ok' },
+});
 const mockRefetchDiagnostics = jest.fn().mockResolvedValue(undefined);
 /** 市场刷新 mock */
 const mockRefetchMarket = jest.fn().mockResolvedValue(undefined);
@@ -36,6 +39,7 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
               author: 'Yuna',
               builtin: true,
               hooks: ['beforeCreate'],
+              commands: [{ id: 'echo', title: 'Echo command' }],
               permissions: ['log', 'i18n'],
               config: [
                 {
@@ -69,11 +73,35 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
     { loading: false, data: { items: [], warnings: [] } },
     mockRefetchMarket,
   ],
+  useDownloadPluginMarketplaceSource: () => [
+    { loading: false, data: { source: null } },
+    jest.fn().mockResolvedValue(undefined),
+  ],
+  useSaveDownloadPluginMarketplaceSource: () => [{}, jest.fn()],
+  useDownloadPluginRemoteMarketplace: () => [
+    {
+      loading: false,
+      data: {
+        status: 'unconfigured',
+        source: null,
+        items: [],
+        error: null,
+        cached: false,
+        fetchedAt: null,
+      },
+    },
+    jest.fn().mockResolvedValue(undefined),
+  ],
+  useInstallDownloadPluginRemote: () => [{}, jest.fn()],
+  useUpdateDownloadPluginRemote: () => [{}, jest.fn()],
   useToggleDownloadPlugin: () => [{}, mockToggle],
   useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
+  useDownloadPluginPermissions: () => [{}, jest.fn()],
+  useUpdateDownloadPluginPermissions: () => [{}, jest.fn()],
   useInstallDownloadPlugin: () => [{}, mockInstall],
   useUpdateDownloadPlugin: () => [{}, mockUpdatePlugin],
   useUninstallDownloadPlugin: () => [{}, mockUninstall],
+  useExecuteDownloadPluginCommand: () => [{}, mockExecuteCommand],
   useDownloadPluginDiagnostics: () => [
     {
       loading: false,
@@ -167,8 +195,27 @@ describe('PluginsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       expect(mockInstall).toHaveBeenCalledWith({
-        data: { sourcePath: 'C:/plugins/demo' },
+        data: {
+          sourcePath: 'C:/plugins/demo',
+          confirm: false,
+          grants: undefined,
+        },
       });
     });
+  });
+
+  it('执行插件命令并展示结果', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /运行|Run/ }));
+    await waitFor(() => {
+      expect(mockExecuteCommand).toHaveBeenCalledWith({
+        data: {
+          pluginId: 'builtin.filename-template',
+          commandId: 'echo',
+          payload: null,
+        },
+      });
+    });
+    expect(await screen.findByText('ok')).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { ROUTES } from '../constants.js';
 import { formatTaskTable } from '../format.js';
+import { fetchMdxpTasks } from './mdxpHelper.js';
 
 // 各状态对应的列表路由
 const LIST_ROUTES = {
@@ -23,7 +24,9 @@ export async function fetchTasks(client, status = 'all') {
 // 列出下载任务
 export async function runList(context) {
   const status = context.options.status ?? 'all';
-  const tasks = await fetchTasks(context.client, status);
+  const tasks = context.mdxpClient
+    ? await fetchMdxpTasks(context.mdxpClient, status)
+    : await fetchTasks(context.client, status);
 
   if (context.json) {
     context.write(`${JSON.stringify(tasks, null, 2)}\n`);

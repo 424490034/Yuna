@@ -3,9 +3,11 @@ import React from 'react';
 import type {
   DownloadPluginConfig,
   DownloadPluginDescriptor,
+  PluginGrantsMap,
 } from '../../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadPluginDiagnosticsItem } from '../../../../../../../main/utils/downloadPlugins/external';
 import { DownloaderSwitch } from '../../../components/ui/Form';
+import { PluginCommands } from './PluginCommands';
 import { PluginConfigForm } from './PluginConfigForm';
 import { PluginDiagnostics } from './PluginDiagnostics';
 import { PluginLogsPanel } from './PluginLogsPanel';
@@ -39,6 +41,11 @@ export interface PluginDetailProps {
     plugin: DownloadPluginDescriptor,
     config: DownloadPluginConfig,
   ) => void;
+  /** 更新可选权限授予 */
+  onUpdateGrants: (
+    plugin: DownloadPluginDescriptor,
+    patch: PluginGrantsMap,
+  ) => void;
 }
 
 /**
@@ -54,6 +61,7 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
   onRefreshDiagnostics,
   onToggle,
   onSaveConfig,
+  onUpdateGrants,
 }: PluginDetailProps) => (
   <DetailPanel>
     <DetailHeader>
@@ -77,7 +85,11 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
         />
       </Actions>
     </DetailHeader>
-    <PluginPermissions manifest={plugin.manifest} />
+    <PluginPermissions
+      plugin={plugin}
+      busy={busy}
+      onUpdateGrants={(patch) => onUpdateGrants(plugin, patch)}
+    />
     <PluginDiagnostics
       item={diagnostics}
       loading={diagnosticsLoading}
@@ -89,6 +101,7 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
       saving={busy}
       onSave={(config) => onSaveConfig(plugin, config)}
     />
+    <PluginCommands key={`commands-${plugin.manifest.id}`} plugin={plugin} />
     <PluginLogsPanel key={`logs-${plugin.manifest.id}`} pluginId={plugin.manifest.id} />
   </DetailPanel>
 );

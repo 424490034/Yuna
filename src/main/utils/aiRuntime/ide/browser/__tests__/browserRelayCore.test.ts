@@ -59,14 +59,14 @@ describe('browserRelayCore 扩展安装', () => {
       version_name?: string;
       icons?: Record<string, string>;
     };
-    expect(manifest.name).toBe('yuna浏览器控件');
+    expect(manifest.name).toBe('Yuna 浏览器扩展');
     expect(manifest.version_name).toBe(ENGINE_VERSION);
     expect(manifest.icons?.['128']).toBe('icons/128.png');
 
     const icon = await readFile(path.join(dir, 'icons', '128.png'));
     expect(icon.length).toBeGreaterThan(0);
 
-    const background = await readFile(path.join(dir, 'background.js'), 'utf8');
+    const background = await readFile(path.join(dir, 'src', 'background.js'), 'utf8');
     expect(background.startsWith(`const OMP_INSTALL_VERSION = ${JSON.stringify(ENGINE_VERSION)};`)).toBe(true);
   });
 

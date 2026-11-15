@@ -5,6 +5,7 @@ import type {
   BeforeCreatePluginHook,
   BeforeCreatePluginRequest,
   DownloadPluginApi,
+  DownloadPluginCapabilityName,
   DownloadPluginDefinition,
   DownloadPluginManifest,
   DownloadPluginNotifyEvent,
@@ -25,6 +26,10 @@ export interface ExternalDefinitionOptions {
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
   /** 时间源 */
   now?: () => number;
+  /** 解析实际生效权限 */
+  resolvePermissions?: (
+    manifest: DownloadPluginManifest,
+  ) => ReadonlyArray<DownloadPluginCapabilityName>;
 }
 
 /**
@@ -82,6 +87,7 @@ export const buildExternalPluginDefinition = (
         sandbox: options.sandbox,
         notify: options.notify,
         now: options.now,
+        resolvePermissions: options.resolvePermissions,
       })
     : undefined;
   return {

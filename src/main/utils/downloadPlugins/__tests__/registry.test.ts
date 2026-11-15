@@ -22,6 +22,7 @@ describe('download plugin registry', () => {
     const list = registry.list();
     expect(list.map((item) => item.manifest.id)).toEqual([
       'builtin.url-resolver',
+      'builtin.page-scraper',
       'builtin.filename-template',
       'builtin.task-notifier',
     ]);
@@ -78,6 +79,7 @@ describe('download plugin registry', () => {
     const before = registry.getEnabled('beforeCreate');
     expect(before.map((item) => item.manifest.id)).toEqual([
       'builtin.filename-template',
+      'builtin.page-scraper',
       'builtin.url-resolver',
     ]);
   });

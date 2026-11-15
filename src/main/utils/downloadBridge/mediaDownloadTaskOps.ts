@@ -1,29 +1,25 @@
 import fs from 'node:fs';
 import type { ChildProcess } from 'node:child_process';
-import {
-  applyMediaProgress,
-  buildMediaFfmpegArgs,
-  isTerminal,
-  needsAudioFallback,
-} from './mediaDownloadModel';
+import { isTerminal } from './mediaDownloadModel';
+import { launchFfmpeg } from './mediaFfmpegLaunch';
+import { launchSegments } from './mediaSegmentLaunch';
+import type { RuntimeTask } from './mediaRuntimeTask';
+import type {
+  MediaSegmentEngine,
+  SegmentPollScheduler,
+} from './mediaSegmentEngine';
+import type {
+  MediaDownloadPlan,
+  MediaDownloadLimits,
+} from '../mediaDownload/types';
 import type {
   MediaDownloadRequest,
   MediaDownloadStatus,
-  MediaDownloadTask,
   MediaSpawn,
 } from './mediaDownloadTypes';
 
-/** 运行时任务 */
-export interface RuntimeTask extends MediaDownloadTask {
-  /** 子进程 */
-  child?: ChildProcess;
-  /** 临时文件 */
-  partPath: string;
-  /** 原始请求 */
-  request: MediaDownloadRequest;
-  /** 是否已尝试转码回退 */
-  retried: boolean;
-}
+export type { RuntimeTask } from './mediaRuntimeTask';
+export { snapshotTask, toPersistedTask } from './mediaTaskSnapshot';
 
 /** 任务操作上下文 */
 export interface TaskOpsContext {
@@ -39,33 +35,25 @@ export interface TaskOpsContext {
   releaseReservation: (task: RuntimeTask) => void;
   /** 任务结束回调 */
   onFinished?: (task: RuntimeTask) => void;
+  /** 持久化任务状态 */
+  persist: () => void;
   /** 启动队首任务 */
   drainQueue: () => void;
+  /** 分段下载引擎工厂 */
+  createSegmentEngine?: () => MediaSegmentEngine | null;
+  /** 分段计划解析器 */
+  resolvePlan?: (
+    request: MediaDownloadRequest,
+    kind: 'hls' | 'dash',
+  ) => Promise<MediaDownloadPlan>;
+  /** 分片轮询调度器 */
+  segmentPollScheduler: SegmentPollScheduler;
+  /** 分片限制 */
+  segmentLimits: Pick<
+    MediaDownloadLimits,
+    'concurrentSegments' | 'segmentRetries' | 'keyBytes'
+  >;
 }
-
-/**
- * 构造任务快照
- * @param task 运行时任务
- * @returns 快照
- */
-export const snapshotTask = (task: RuntimeTask): MediaDownloadTask => ({
-  id: task.id,
-  url: task.url,
-  kind: task.kind,
-  outputPath: task.outputPath,
-  filename: task.filename,
-  status: task.status,
-  downloadedBytes: task.downloadedBytes,
-  speed: task.speed,
-  progress: task.progress,
-  progressPercent: task.progressPercent,
-  durationMs: task.durationMs,
-  processedMs: task.processedMs,
-  error: task.error,
-  sourcePage: task.sourcePage,
-  createdAt: task.createdAt,
-  finishedAt: task.finishedAt,
-});
 
 /** 任务操作 */
 export interface TaskOps {
@@ -75,8 +63,12 @@ export interface TaskOps {
     status: MediaDownloadStatus,
     error?: string,
   ) => void;
-  /** 启动子进程 */
+  /** 启动下载 */
   launch: (task: RuntimeTask, audioFallback: boolean) => void;
+  /** 暂停任务 */
+  pause: (task: RuntimeTask) => Promise<boolean>;
+  /** 恢复任务 */
+  resume: (task: RuntimeTask) => Promise<boolean>;
 }
 
 /**
@@ -92,8 +84,25 @@ export const createTaskOps = (context: TaskOpsContext): TaskOps => {
     children,
     releaseReservation,
     onFinished,
+    persist,
     drainQueue,
   } = context;
+
+  /**
+   * 清理临时资源
+   * @param task 任务
+   */
+  const cleanupTask = (task: RuntimeTask): void => {
+    task.segmentDownloaders?.forEach((downloader) => {
+      void downloader.cancel();
+    });
+    task.segmentDownloaders = undefined;
+    fs.rmSync(task.partPath, { force: true });
+    if (task.tempDir) {
+      fs.rmSync(task.tempDir, { recursive: true, force: true });
+      task.tempDir = undefined;
+    }
+  };
 
   /**
    * 结束任务
@@ -112,6 +121,7 @@ export const createTaskOps = (context: TaskOpsContext): TaskOps => {
     task.status = status;
     task.error = error;
     task.finishedAt = now();
+    task.child = undefined;
     children.delete(task.id);
     if (status === 'completed') {
       task.progressPercent = 100;
@@ -121,80 +131,111 @@ export const createTaskOps = (context: TaskOpsContext): TaskOps => {
         task.status = 'failed';
         task.error =
           renameError instanceof Error ? renameError.message : '输出文件保存失败';
-        fs.rmSync(task.partPath, { force: true });
+        cleanupTask(task);
+      }
+      if (task.status === 'completed' && task.tempDir) {
+        fs.rmSync(task.tempDir, { recursive: true, force: true });
+        task.tempDir = undefined;
       }
     } else {
-      fs.rmSync(task.partPath, { force: true });
+      cleanupTask(task);
     }
     releaseReservation(task);
+    persist();
     onFinished?.(task);
     drainQueue();
   };
 
   /**
-   * 启动 FFmpeg 子进程
+   * 启动下载
    * @param task 任务
    * @param audioFallback 是否仅回退音频编码
    */
   const launch = (task: RuntimeTask, audioFallback: boolean): void => {
-    const runtime = resolveFfmpeg();
-    const args = buildMediaFfmpegArgs(
-      task.request,
-      task.partPath,
-      audioFallback,
-      task.kind,
-    );
-    let child: ChildProcess;
-    try {
-      child = spawnProcess(runtime.ffmpegPath, args, {
-        env: runtime.ffmpegEnv,
-        windowsHide: true,
-      });
-    } catch (error) {
-      finish(
-        task,
-        'failed',
-        error instanceof Error ? error.message : '媒体下载启动失败',
+    const engine = context.createSegmentEngine?.() ?? null;
+    if (engine && context.resolvePlan) {
+      launchSegments(
+        {
+          task,
+          spawnProcess,
+          resolveFfmpeg,
+          children,
+          resolvePlan: context.resolvePlan,
+          segmentLimits: context.segmentLimits,
+          segmentPollScheduler: context.segmentPollScheduler,
+          now,
+          persist,
+          finish,
+          cleanupTask,
+          launchFfmpeg: (target, fallback) =>
+            launchFfmpeg(
+              {
+                task: target,
+                spawnProcess,
+                resolveFfmpeg,
+                children,
+                persist,
+                finish,
+              },
+              fallback,
+            ),
+        },
+        engine,
       );
       return;
     }
-    task.child = child;
-    task.status = 'downloading';
-    children.set(task.id, child);
-    let stderrTail = '';
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => {
-      chunk.split(/\r?\n/).forEach((line) => applyMediaProgress(task, line));
-    });
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => {
-      stderrTail = `${stderrTail}${chunk}`.slice(-4000);
-    });
-    child.on('error', (error: Error) => {
-      finish(task, 'failed', error.message);
-    });
-    child.on('close', (code: number | null) => {
-      if (isTerminal(task.status)) {
-        return;
-      }
-      if (code === 0) {
-        finish(task, 'completed');
-        return;
-      }
-      if (!task.retried && needsAudioFallback(stderrTail)) {
-        task.retried = true;
-        children.delete(task.id);
-        fs.rmSync(task.partPath, { force: true });
-        launch(task, true);
-        return;
-      }
-      finish(
-        task,
-        'failed',
-        stderrTail.trim() || `FFmpeg 退出码 ${String(code)}`,
-      );
-    });
+    launchFfmpeg(
+      { task, spawnProcess, resolveFfmpeg, children, persist, finish },
+      audioFallback,
+    );
   };
 
-  return { finish, launch };
+  /**
+   * 暂停分段任务
+   * @param task 任务
+   * @returns 是否已暂停
+   */
+  const pause = async (task: RuntimeTask): Promise<boolean> => {
+    const downloaders = task.segmentDownloaders ?? [];
+    if (
+      task.status !== 'downloading' ||
+      task.segmentPhase !== 'downloading' ||
+      downloaders.length === 0
+    ) {
+      return false;
+    }
+    const results = await Promise.all(
+      downloaders.map((downloader) => downloader.pause()),
+    );
+    if (!results.some(Boolean)) {
+      return false;
+    }
+    task.status = 'paused';
+    task.speed = '';
+    persist();
+    return true;
+  };
+
+  /**
+   * 恢复分段任务
+   * @param task 任务
+   * @returns 是否已恢复
+   */
+  const resume = async (task: RuntimeTask): Promise<boolean> => {
+    if (task.status !== 'paused') {
+      return false;
+    }
+    const downloaders = task.segmentDownloaders ?? [];
+    const results = await Promise.all(
+      downloaders.map((downloader) => downloader.resume()),
+    );
+    if (!results.some(Boolean)) {
+      return false;
+    }
+    task.status = 'downloading';
+    persist();
+    return true;
+  };
+
+  return { finish, launch, pause, resume };
 };

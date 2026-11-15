@@ -164,6 +164,28 @@ export const DownloadsPage: React.FC = () => {
     resetColumns,
     setSort,
   } = useDownloadViewPreferences();
+
+  // 当前筛选与排序后的可见任务，选择与批量操作只能作用于该范围
+  const { sorted, counts, typeCounts } = useMemo(
+    () =>
+      filterAndSortTasks({
+        tasks,
+        filter,
+        typeFilter,
+        search,
+        sortColumn: preferences.sortColumn,
+        sortDirection: preferences.sortDirection,
+      }),
+    [
+      tasks,
+      filter,
+      typeFilter,
+      search,
+      preferences.sortColumn,
+      preferences.sortDirection,
+    ],
+  );
+
   const {
     selectedIds,
     selected,
@@ -176,7 +198,7 @@ export const DownloadsPage: React.FC = () => {
     clearSelection,
     setSelectedIds,
     setFocusedId,
-  } = useDownloadsSelection(tasks);
+  } = useDownloadsSelection(sorted);
   const {
     pendingIds,
     pauseTask,
@@ -462,26 +484,6 @@ export const DownloadsPage: React.FC = () => {
     ],
   );
 
-  // 过滤与排序
-  const { sorted, counts, typeCounts } = useMemo(
-    () =>
-      filterAndSortTasks({
-        tasks,
-        filter,
-        typeFilter,
-        search,
-        sortColumn: preferences.sortColumn,
-        sortDirection: preferences.sortDirection,
-      }),
-    [
-      tasks,
-      filter,
-      typeFilter,
-      search,
-      preferences.sortColumn,
-      preferences.sortDirection,
-    ],
-  );
 
   // 空态与错误态
   const emptyState = useMemo(() => {
@@ -1080,6 +1082,11 @@ export const DownloadsPage: React.FC = () => {
           error={mediaTasks.error}
           onRefresh={() => void mediaTasks.refresh()}
           onCancel={(id) => void mediaTasks.cancelTask(id)}
+          onPause={(id) => void mediaTasks.pauseTask(id)}
+          onResume={(id) => void mediaTasks.resumeTask(id)}
+          onRetry={(id) => void mediaTasks.retryTask(id)}
+          clearing={mediaTasks.clearing}
+          onClear={() => void mediaTasks.clearFinished()}
         />
         <TableArea ref={ref}>
           {error && tasks.length > 0 ? (

@@ -7,6 +7,7 @@ import type {
   DownloadPluginConfigField,
   DownloadPluginManifest,
 } from './manifestTypes';
+import type { PluginGrantsMap } from './permissionTypes';
 
 /** 下载任务类型 */
 export type DownloadPluginTaskType = 'uri' | 'torrent' | 'metalink';
@@ -165,6 +166,8 @@ export interface DownloadPluginDescriptor {
   config: DownloadPluginConfig;
   /** 配置字段 */
   configFields: DownloadPluginConfigField[];
+  /** 可选权限授予记录 */
+  grants?: PluginGrantsMap;
   /** 最近日志 */
   logs: DownloadPluginLogEntry[];
 }

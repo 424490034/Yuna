@@ -2,6 +2,7 @@ import { translatePluginMessage } from '../capabilities';
 import { emitDownloadPluginNotification } from '../notifyHub';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type {
+  DownloadPluginCapabilityName,
   DownloadPluginCommandHandler,
   DownloadPluginDefinition,
   DownloadPluginHookName,
@@ -39,6 +40,10 @@ export interface ScriptPluginDefinitionOptions {
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
   /** 时间源 */
   now?: () => number;
+  /** 解析实际生效权限 */
+  resolvePermissions?: (
+    manifest: DownloadPluginManifest,
+  ) => ReadonlyArray<DownloadPluginCapabilityName>;
 }
 
 /**
@@ -64,7 +69,13 @@ export const createScriptPluginDefinition = (
   if (!scriptEntry) {
     throw new Error(`脚本插件缺少入口：${manifest.id}`);
   }
-  const permissions = new Set(manifest.permissions);
+  /** 每次执行时解析生效权限，确保撤销后立即失效 */
+  const resolveEffectivePermissions = (): Set<DownloadPluginCapabilityName> =>
+    new Set(
+      options.resolvePermissions
+        ? options.resolvePermissions(manifest)
+        : manifest.permissions,
+    );
   const sendNotify =
     notify ??
     ((pluginId: string, event: DownloadPluginNotifyEvent): void => {
@@ -127,13 +138,14 @@ export const createScriptPluginDefinition = (
   ): Promise<unknown> => {
     const scriptSource = await readScriptSource(packageDir, scriptEntry);
     const metadata = new Map<string, string>();
+    const permissions = resolveEffectivePermissions();
     return sandbox.runHook(
       {
         pluginId: manifest.id,
         hook,
         context,
         config: registry.getConfig(manifest.id),
-        permissions: manifest.permissions,
+        permissions: [...permissions],
         scriptSource,
         scopeId,
         timeoutMs: SCRIPT_TIMEOUT_MS,
@@ -160,13 +172,14 @@ export const createScriptPluginDefinition = (
   ): Promise<unknown> => {
     const scriptSource = await readScriptSource(packageDir, scriptEntry);
     const metadata = new Map<string, string>();
+    const permissions = resolveEffectivePermissions();
     return sandbox.runCommand(
       {
         pluginId: manifest.id,
         commandId,
         payload,
         config: registry.getConfig(manifest.id),
-        permissions: manifest.permissions,
+        permissions: [...permissions],
         scriptSource,
         scopeId: `command:${commandId}:${now()}`,
         timeoutMs: SCRIPT_TIMEOUT_MS,

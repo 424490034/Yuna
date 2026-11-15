@@ -2,57 +2,23 @@
   'use strict';
 
   /**
-   * 创建下载接管处理器
+   * 创建右键下载处理器
    * @param {object} options 依赖
    * @returns {object} 处理器
    */
   function createDownloadHandler(options) {
     var api = options.api;
     var policy = options.policy;
-    var submitService = options.submitService;
-    var activeDownloads = new Set();
 
-    /** 处理浏览器原生下载 */
-    async function handleDownloadCreated(item) {
-      if (!item || typeof item.id !== 'number' || activeDownloads.has(item.id)) {
-        return;
-      }
-      var config = await options.readConfig();
-      if (!config.token || !config.autoIntercept) {
-        return;
-      }
-      if (item.byExtensionId && item.byExtensionId === api.runtime.id) {
-        return;
-      }
-      var url = item.finalUrl || item.url || '';
-      var verdict = policy.inspectDownloadUrl(url, config.allowPrivate);
-      if (verdict.blocked) {
-        return;
-      }
-      activeDownloads.add(item.id);
-      try {
-        var filename = item.filename
-          ? String(item.filename).split(/[\\/]/).pop()
-          : policy.filenameFromUrl(url);
-        var result = await submitService.submitPayload({
-          url: url,
-          filename: filename || undefined,
-          referrer: item.referrer || undefined,
-          userAgent: navigator.userAgent,
-          cookies: await submitService.readCookies(url),
-          submitId: String(item.id),
-        });
-        if (result.ok) {
-          try {
-            await api.downloads.cancel(item.id);
-            await api.downloads.erase({ id: item.id });
-          } catch {
-            // 浏览器已完成或无法取消时忽略
-          }
-        }
-      } finally {
-        activeDownloads.delete(item.id);
-      }
+    /**
+     * 判断是否浏览器可回退地址
+     * @param {string} url 下载地址
+     * @returns {boolean} 是否可回退
+     */
+    function canFallback(url) {
+      return (
+        url.indexOf('http://') === 0 || url.indexOf('https://') === 0
+      );
     }
 
     /** 处理右键链接下载 */
@@ -61,7 +27,10 @@
         return;
       }
       var config = await options.readConfig();
-      var verdict = policy.inspectDownloadUrl(info.linkUrl, config.allowPrivate);
+      var verdict = policy.inspectDownloadUrl(
+        info.linkUrl,
+        config.allowPrivate,
+      );
       if (verdict.blocked) {
         await options.rememberError(verdict.reason, '该链接不允许下载');
         return;
@@ -70,20 +39,41 @@
         await options.rememberError('invalid-token', '请先在扩展中完成配对');
         return;
       }
-      await submitService.submitPayload({
+      var target = global.YunaTakeover.normalizeTarget({
         url: info.linkUrl,
-        filename: policy.filenameFromUrl(info.linkUrl),
-        referrer: info.pageUrl || undefined,
-        userAgent: navigator.userAgent,
-        cookies: await submitService.readCookies(info.linkUrl),
-        submitId: 'menu:' + Date.now(),
+        referrer: info.pageUrl,
+        origin: 'context-menu',
       });
+      var takeoverConfig = await options.getTakeoverConfig();
+      if (takeoverConfig.downloadMode === 'confirm') {
+        await options.confirmation.request(target);
+        return;
+      }
+      var result = await options.handoff.submitTarget(
+        target,
+        options.handoff.defaultOptions(target),
+      );
+      if (result.kind === 'accepted') {
+        options.setBadge('↓');
+        return;
+      }
+      if (result.kind === 'failed' && canFallback(target.url)) {
+        try {
+          options.handoff.markFallback(target.url);
+          await api.downloads.download({ url: target.url });
+          options.setBadge('');
+          return;
+        } catch {
+          // 浏览器回退失败时保留错误
+        }
+      }
+      await options.rememberError(
+        result.reason || 'submit-failed',
+        result.message || '下载提交失败',
+      );
     }
 
-    return {
-      handleDownloadCreated: handleDownloadCreated,
-      handleMenuClick: handleMenuClick,
-    };
+    return { handleMenuClick: handleMenuClick };
   }
 
   global.YunaDownloadHandler = { createDownloadHandler: createDownloadHandler };

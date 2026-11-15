@@ -16,6 +16,7 @@ export const CAPABILITY_TEXT: Record<
   metadata: "Read and write current task metadata",
   notify: "Send in-app notification events",
   http: "Send controlled HTTP requests",
+  crypto: "Hash, HMAC, encode and generate random bytes",
 });
 
 /** 钩子说明 */

@@ -2,6 +2,7 @@ import { localized } from '../../i18n';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
+  Clapperboard,
   Download,
   Gauge,
   Globe2,
@@ -347,6 +348,13 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
     title: "GeoIP database",
     desc: "Local database download, version, updates and privacy controls",
     icon: Globe2,
+    groups: [],
+  },
+  {
+    id: 'mediaTools',
+    title: "Media tools",
+    desc: "FFmpeg and FFprobe status for HLS/DASH merging",
+    icon: Clapperboard,
     groups: [],
   },
   {

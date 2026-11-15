@@ -1,12 +1,17 @@
 import type { ChildProcess } from 'node:child_process';
 import type { MediaProbeResult } from '../mediaDownload/probe';
-import type { MediaDownloadLimits } from '../mediaDownload/types';
+import type {
+  MediaDownloadLimits,
+  MediaDownloadPlan,
+} from '../mediaDownload/types';
+import type { MediaSegmentEngine, SegmentPollScheduler } from './mediaSegmentEngine';
 import type { DownloadMediaInfo } from './types';
 
 /** 媒体下载状态 */
 export type MediaDownloadStatus =
   | 'queued'
   | 'downloading'
+  | 'paused'
   | 'completed'
   | 'failed'
   | 'cancelled';
@@ -63,6 +68,38 @@ export interface MediaDownloadTask {
   createdAt: number;
   /** 完成时间 */
   finishedAt: number;
+  /** 是否因应用重启中断（保留重试所需请求信息） */
+  interrupted?: boolean;
+  /** 分片总数（分段下载时可用） */
+  segmentsTotal?: number;
+  /** 已完成分片数（分段下载时可用） */
+  segmentsCompleted?: number;
+}
+
+/** 持久化媒体任务（含重试所需原始请求） */
+export interface PersistedMediaDownloadTask extends MediaDownloadTask {
+  /** 原始下载请求 */
+  request: MediaDownloadRequest;
+}
+
+/** 媒体任务持久化存储 */
+export interface MediaTaskStore {
+  /**
+   * 读取已持久化任务（损坏时降级为空列表）
+   * @returns 任务列表
+   */
+  load(): PersistedMediaDownloadTask[];
+  /**
+   * 原子写入任务快照（内部串行化）
+   * @param tasks 任务列表
+   * @returns 写入完成 Promise
+   */
+  save(tasks: PersistedMediaDownloadTask[]): Promise<void>;
+  /**
+   * 等待挂起的写入完成
+   * @returns 完成 Promise
+   */
+  flush(): Promise<void>;
 }
 
 /** 可注入进程创建函数 */
@@ -100,6 +137,17 @@ export interface MediaDownloaderOptions {
   taskTtlMs?: number;
   /** 最多保留的完成任务数 */
   maxFinishedTasks?: number;
+  /** 任务持久化存储 */
+  taskStore?: MediaTaskStore;
+  /** 分段下载引擎工厂；未提供时退回 FFmpeg 直连下载 */
+  createSegmentEngine?: () => MediaSegmentEngine | null;
+  /** 媒体分段计划解析器；未提供时退回 FFmpeg 直连下载 */
+  resolvePlan?: (
+    request: MediaDownloadRequest,
+    kind: 'hls' | 'dash',
+  ) => Promise<MediaDownloadPlan>;
+  /** 分片轮询调度器 */
+  segmentPollScheduler?: SegmentPollScheduler;
 }
 
 /** 媒体下载器 */
@@ -112,6 +160,14 @@ export interface MediaDownloader {
   get(id: string): MediaDownloadTask | undefined;
   /** 取消任务 */
   cancel(id: string): boolean;
+  /** 暂停分段下载任务 */
+  pause(id: string): Promise<boolean>;
+  /** 恢复已暂停的分段下载任务 */
+  resume(id: string): Promise<boolean>;
+  /** 重试失败或取消的媒体任务 */
+  retry(id: string): MediaDownloadTask | null;
+  /** 清理已结束任务并返回清理数量 */
+  clearFinished(): number;
   /** 释放全部任务 */
   dispose(): void;
 }

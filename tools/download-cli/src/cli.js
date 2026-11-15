@@ -1,6 +1,7 @@
 import { parseArgv } from './args.js';
 import { runAdd } from './commands/add.js';
 import { runList } from './commands/list.js';
+import { runPair } from './commands/pair.js';
 import { runStatus } from './commands/status.js';
 import { runPause, runRemove, runResume } from './commands/taskActions.js';
 import { runWatch } from './commands/watch.js';
@@ -19,6 +20,7 @@ import {
 } from './errors.js';
 import { printHelp } from './help.js';
 import { createClient } from './http.js';
+import { createMdxpClient } from './mdxp.js';
 import { readTokenFromStdin } from './stdin.js';
 
 // 命令到执行器的映射
@@ -30,6 +32,7 @@ const COMMAND_RUNNERS = {
   pause: runPause,
   resume: runResume,
   remove: runRemove,
+  pair: runPair,
 };
 
 // 轻量探测某个端口是否可连接
@@ -98,6 +101,15 @@ export async function main(argv, deps = {}) {
 
     // 解析 token：优先从 stdin 读取，避免进入命令行历史
     const cliOptions = { ...parsed.options };
+    if (cliOptions.remote) {
+      cliOptions.mdxp = true;
+    }
+    if (parsed.command === 'pair') {
+      cliOptions.allowMissingConfig = true;
+    }
+    if (env.YUNA_DOWNLOAD_MDXP === '1') {
+      cliOptions.mdxp = true;
+    }
     if (cliOptions['token-stdin']) {
       const reader = deps.readTokenFromStdin ?? readTokenFromStdin;
       const token = String(await reader()).trim();
@@ -117,11 +129,37 @@ export async function main(argv, deps = {}) {
       writeError(`warn: ${warning}\n`);
     }
 
-    const client = await selectClient(endpoint, cliOptions, deps);
+    if (parsed.command === 'pair') {
+      return runPair({
+        endpoint,
+        options: cliOptions,
+        write,
+        writeError,
+        json: Boolean(cliOptions.json),
+        signal: deps.signal,
+      });
+    }
+
+    const mdxpPort = endpoint.ports[0];
+    const mdxpClient = cliOptions.mdxp
+      ? createMdxpClient({
+          host: endpoint.host,
+          port: mdxpPort,
+          protocol: endpoint.protocol,
+          token: endpoint.token,
+          timeout: cliOptions.timeout,
+          fetchImpl: deps.fetchImpl,
+        })
+      : null;
+    const client = mdxpClient
+      ? null
+      : await selectClient(endpoint, cliOptions, deps);
     let exitCode = ExitCode.OK;
 
     const context = {
       client,
+      mdxpClient,
+      endpoint,
       options: cliOptions,
       positionals: parsed.positionals,
       write,

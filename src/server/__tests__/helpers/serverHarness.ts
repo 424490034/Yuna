@@ -15,6 +15,7 @@ import type {
   TaskDto,
   TaskQuery,
 } from '../../core/types';
+import type { AuthRuntime } from '../../routes/deps';
 
 /** 请求选项 */
 export interface RequestOptions {
@@ -200,14 +201,23 @@ export const createFakeCore = () => {
 /**
  * 启动测试服务
  * @param overrides 配置覆盖
+ * @param auth 认证运行时
  * @returns 服务、端口与核心方法
  */
-export const startHarness = async (overrides: Partial<ServerConfig> = {}) => {
+export const startHarness = async (
+  overrides: Partial<ServerConfig> = {},
+  auth?: AuthRuntime,
+) => {
   const fake = createFakeCore();
   const config: ServerConfig = {
     host: '127.0.0.1',
     port: 0,
     authToken: 'secret-token',
+    operatorTokenFile: path.join(os.tmpdir(), 'yuna-data', 'operator-token'),
+    deviceTokensFile: path.join(os.tmpdir(), 'yuna-data', 'device-tokens.json'),
+    tlsCertFile: '',
+    tlsKeyFile: '',
+    trustProxy: false,
     bindLoopback: true,
     downloadDir: path.join(os.tmpdir(), 'yuna-downloads'),
     allowedDirs: [path.join(os.tmpdir(), 'yuna-downloads')],
@@ -222,10 +232,13 @@ export const startHarness = async (overrides: Partial<ServerConfig> = {}) => {
     historyFile: path.join(os.tmpdir(), 'yuna-data', 'server-history.json'),
     maxHistory: 1000,
     historyPollMs: 10000,
+    remoteExtensionEnabled: false,
+    remoteExtensionPublicUrl: '',
+    bridgeDataDir: path.join(os.tmpdir(), 'yuna-data', 'bridge'),
     webDir: path.join(os.tmpdir(), 'yuna-no-web'),
     ...overrides,
   };
-  const app = createApp({ config, core: fake.core, startedAt: Date.now() });
+  const app = createApp({ config, core: fake.core, auth, startedAt: Date.now() });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());

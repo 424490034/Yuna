@@ -2,7 +2,11 @@ import { t } from '../../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   useCancelMediaDownload,
+  useClearMediaDownloads,
   useListMediaDownloads,
+  usePauseMediaDownload,
+  useResumeMediaDownload,
+  useRetryMediaDownload,
   type MediaDownloadTask,
 } from '../../../../../apis/aria2/media';
 
@@ -19,6 +23,16 @@ export interface MediaTasksState {
   pendingIds: string[];
   /** 取消任务 */
   cancelTask: (id: string) => Promise<boolean>;
+  /** 暂停任务 */
+  pauseTask: (id: string) => Promise<boolean>;
+  /** 恢复任务 */
+  resumeTask: (id: string) => Promise<boolean>;
+  /** Retry a failed or cancelled media task */
+  retryTask: (id: string) => Promise<boolean>;
+  /** Whether finished tasks are being cleared */
+  clearing: boolean;
+  /** Clear finished media tasks */
+  clearFinished: () => Promise<boolean>;
   /** 立即刷新 */
   refresh: () => Promise<void>;
 }
@@ -31,9 +45,14 @@ export interface MediaTasksState {
 export const useMediaTasks = (): MediaTasksState => {
   const [, fetchList] = useListMediaDownloads();
   const [, cancelRequest] = useCancelMediaDownload();
+  const [, pauseRequest] = usePauseMediaDownload();
+  const [, resumeRequest] = useResumeMediaDownload();
+  const [, retryRequest] = useRetryMediaDownload();
+  const [, clearRequest] = useClearMediaDownloads();
   const [tasks, setTasks] = useState<MediaDownloadTask[]>([]);
   const [error, setError] = useState('');
   const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const [clearing, setClearing] = useState(false);
   // 组件是否仍挂载
   const mountedRef = useRef(true);
 
@@ -125,5 +144,129 @@ export const useMediaTasks = (): MediaTasksState => {
     [cancelRequest],
   );
 
-  return { tasks, error, pendingIds, cancelTask, refresh };
+  // 暂停媒体下载
+  const pauseTask = useCallback(
+    async (id: string): Promise<boolean> => {
+      setPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      try {
+        const response = await pauseRequest({ data: { id } });
+        if (mountedRef.current) {
+          const next = response?.data?.tasks;
+          if (Array.isArray(next)) {
+            setTasks(next);
+          }
+          setError('');
+        }
+        return Boolean(response?.data?.ok);
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(
+            (err as Error).message || t('Failed to pause media download'),
+          );
+        }
+        return false;
+      } finally {
+        if (mountedRef.current) {
+          setPendingIds((prev) => prev.filter((item) => item !== id));
+        }
+      }
+    },
+    [pauseRequest],
+  );
+
+  // 恢复媒体下载
+  const resumeTask = useCallback(
+    async (id: string): Promise<boolean> => {
+      setPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      try {
+        const response = await resumeRequest({ data: { id } });
+        if (mountedRef.current) {
+          const next = response?.data?.tasks;
+          if (Array.isArray(next)) {
+            setTasks(next);
+          }
+          setError('');
+        }
+        return Boolean(response?.data?.ok);
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(
+            (err as Error).message || t('Failed to resume media download'),
+          );
+        }
+        return false;
+      } finally {
+        if (mountedRef.current) {
+          setPendingIds((prev) => prev.filter((item) => item !== id));
+        }
+      }
+    },
+    [resumeRequest],
+  );
+
+  // 重试失败或取消的媒体下载
+  const retryTask = useCallback(
+    async (id: string): Promise<boolean> => {
+      setPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      try {
+        const response = await retryRequest({ data: { id } });
+        if (mountedRef.current) {
+          const next = response?.data?.tasks;
+          if (Array.isArray(next)) {
+            setTasks(next);
+          }
+          setError('');
+        }
+        return Boolean(response?.data?.ok);
+      } catch (err) {
+        if (mountedRef.current) {
+          setError((err as Error).message || t('Failed to retry'));
+        }
+        return false;
+      } finally {
+        if (mountedRef.current) {
+          setPendingIds((prev) => prev.filter((item) => item !== id));
+        }
+      }
+    },
+    [retryRequest],
+  );
+
+  // 清理已结束媒体任务
+  const clearFinished = useCallback(async (): Promise<boolean> => {
+    setClearing(true);
+    try {
+      const response = await clearRequest({ data: null });
+      if (mountedRef.current) {
+        const next = response?.data?.tasks;
+        if (Array.isArray(next)) {
+          setTasks(next);
+        }
+        setError('');
+      }
+      return true;
+    } catch (err) {
+      if (mountedRef.current) {
+        setError((err as Error).message || t('Failed to clear tasks'));
+      }
+      return false;
+    } finally {
+      if (mountedRef.current) {
+        setClearing(false);
+      }
+    }
+  }, [clearRequest]);
+
+  return {
+    tasks,
+    error,
+    pendingIds,
+    cancelTask,
+    pauseTask,
+    resumeTask,
+    retryTask,
+    clearing,
+    clearFinished,
+    refresh,
+  };
 };

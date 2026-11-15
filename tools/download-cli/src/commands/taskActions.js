@@ -2,7 +2,7 @@ import { ROUTES } from '../constants.js';
 import { ExitCode } from '../errors.js';
 
 // 创建批量任务操作命令（暂停/恢复/移除）
-function createTaskAction(route, label, doneLabel) {
+function createTaskAction(route, method, label, doneLabel) {
   return async function runTaskAction(context) {
     const gids = context.positionals;
     const results = [];
@@ -10,7 +10,9 @@ function createTaskAction(route, label, doneLabel) {
 
     for (const gid of gids) {
       try {
-        const data = await context.client.post(route, { gid });
+        const data = context.mdxpClient
+          ? await context.mdxpClient.call(method, { taskId: gid })
+          : await context.client.post(route, { gid });
         results.push({ gid, ok: true, result: data });
         if (!context.json) {
           context.write(`${gid}: ${doneLabel}\n`);
@@ -50,8 +52,23 @@ function createTaskAction(route, label, doneLabel) {
 }
 
 // 暂停任务
-export const runPause = createTaskAction(ROUTES.pause, '暂停', '已暂停');
+export const runPause = createTaskAction(
+  ROUTES.pause,
+  'task/pause',
+  '暂停',
+  '已暂停',
+);
 // 恢复任务
-export const runResume = createTaskAction(ROUTES.resume, '恢复', '已恢复');
+export const runResume = createTaskAction(
+  ROUTES.resume,
+  'task/resume',
+  '恢复',
+  '已恢复',
+);
 // 移除任务
-export const runRemove = createTaskAction(ROUTES.remove, '移除', '已移除');
+export const runRemove = createTaskAction(
+  ROUTES.remove,
+  'task/remove',
+  '移除',
+  '已移除',
+);

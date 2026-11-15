@@ -125,7 +125,6 @@ import runSpeedLimitTest from '../../server/aria2/speedLimit/runSpeedTest';
 import importSystemProxy from '../../server/aria2/config/importSystemProxy';
 import validateProxy from '../../server/aria2/config/validateProxy';
 import getAppliedProxy from '../../server/aria2/config/getAppliedProxy';
-import { legacyImportRouter } from '../../server/aria2/legacyImport';
 import { completionShutdownRouter } from '../../server/aria2/shutdown';
 import { downloadPluginsRouter } from '../../server/aria2/plugins';
 import { mediaDownloadRouter } from '../../server/aria2/media';
@@ -747,8 +746,6 @@ export const aria2Router = {
   ...mediaDownloadRouter,
 
   // ==================== 旧版任务迁移接口 ====================
-
-  ...legacyImportRouter,
 
   // ==================== 完成后关机接口 ====================
 

@@ -7,6 +7,7 @@ import {
 import path from 'node:path';
 import { getUserDataPath } from '../../aria2/utils';
 import { aria2Logger } from '../../logger';
+import type { PluginConsentSnapshot, PluginGrantsMap } from '../types';
 import type {
   DownloadPluginInstallRecord,
   DownloadPluginInstalledState,
@@ -45,6 +46,43 @@ export const resolveStagingRoot = (baseDir: string): string =>
 /** 解析安装记录文件 */
 export const resolveRecordFile = (baseDir: string): string =>
   path.join(baseDir, RECORD_FILE_NAME);
+
+/** 规范化授予记录 */
+const normalizeGrants = (value: unknown): PluginGrantsMap | undefined => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const grants: PluginGrantsMap = {};
+  Object.entries(value).forEach(([permission, state]) => {
+    if (state === 'granted' || state === 'denied') {
+      grants[permission] = state;
+    }
+  });
+  return grants;
+};
+
+/** 读取字符串数组 */
+const readStringArray = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+
+/** 规范化信任面快照 */
+const normalizeConsentSnapshot = (
+  value: unknown,
+): PluginConsentSnapshot | undefined => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  return {
+    permissions: readStringArray(value.permissions),
+    optionalPermissions: readStringArray(value.optionalPermissions),
+    hooks: readStringArray(value.hooks),
+    commands: readStringArray(value.commands),
+    scriptEntry:
+      typeof value.scriptEntry === 'string' ? value.scriptEntry : null,
+  };
+};
 
 /** 规范化安装记录 */
 const normalizeRecord = (
@@ -91,6 +129,8 @@ const normalizeRecord = (
       typeof value.installedAt === 'number' ? value.installedAt : Date.now(),
     updatedAt:
       typeof value.updatedAt === 'number' ? value.updatedAt : Date.now(),
+    grants: normalizeGrants(value.grants),
+    consentSnapshot: normalizeConsentSnapshot(value.consentSnapshot),
     lastError:
       typeof value.lastError === 'string' ? value.lastError : undefined,
   };

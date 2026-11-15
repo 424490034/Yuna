@@ -5,6 +5,7 @@ export type MediaDownloadKind = 'hls' | 'dash';
 export type MediaTaskStatus =
   | 'queued'
   | 'downloading'
+  | 'paused'
   | 'assembling'
   | 'muxing'
   | 'completed'
@@ -191,6 +192,10 @@ export interface MediaDownloadLimits {
   maxActiveTasks: number;
   /** mux 超时（毫秒） */
   muxTimeoutMs: number;
+  /** 单分片自行重试次数 */
+  segmentRetries: number;
+  /** 分片状态轮询间隔（毫秒） */
+  segmentPollMs: number;
 }
 
 /** 单次抓取选项 */

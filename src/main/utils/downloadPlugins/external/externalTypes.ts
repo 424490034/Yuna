@@ -3,6 +3,9 @@ import type {
   DownloadPluginHookName,
   DownloadPluginLogEntry,
   DownloadPluginManifest,
+  PluginConsentPreview,
+  PluginConsentSnapshot,
+  PluginGrantsMap,
 } from '../types';
 import type { PackageIntegrityStatus } from './packageIntegrity';
 import type { PackageSignatureStatus } from './signature';
@@ -36,6 +39,10 @@ export interface DownloadPluginInstallRecord {
   installedAt: number;
   /** 更新时间 */
   updatedAt: number;
+  /** 可选权限授予记录 */
+  grants?: PluginGrantsMap;
+  /** 上次确认的信任面快照 */
+  consentSnapshot?: PluginConsentSnapshot;
   /** 最近一次加载错误 */
   lastError?: string;
 }
@@ -181,6 +188,16 @@ export interface DownloadPluginSyncResult {
   failed: Array<{ id: string; error: string }>;
 }
 
+/** 外部插件安装选项 */
+export interface DownloadPluginInstallOptions {
+  /** 是否强制二次确认 */
+  requireConsent?: boolean;
+  /** 用户是否已确认权限差异 */
+  confirm?: boolean;
+  /** 用户授予的可选权限 */
+  grants?: PluginGrantsMap;
+}
+
 /** 外部插件安装结果 */
 export interface DownloadPluginInstallResult {
   /** 插件描述 */
@@ -188,3 +205,8 @@ export interface DownloadPluginInstallResult {
   /** 安装记录 */
   record: DownloadPluginInstallRecord;
 }
+
+/** 外部插件安装决策结果 */
+export type DownloadPluginInstallOutcome =
+  | { status: 'consent-required'; preview: PluginConsentPreview }
+  | ({ status: 'installed' } & DownloadPluginInstallResult);

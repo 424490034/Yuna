@@ -36,6 +36,16 @@ export interface MediaTaskPanelProps {
   error?: string;
   /** 取消任务 */
   onCancel: (id: string) => void;
+  /** 暂停任务 */
+  onPause?: (id: string) => void;
+  /** 恢复任务 */
+  onResume?: (id: string) => void;
+  /** Retry a failed or cancelled task */
+  onRetry?: (id: string) => void;
+  /** Whether finished tasks are being cleared */
+  clearing?: boolean;
+  /** Clear finished tasks */
+  onClear?: () => void;
   /** 刷新任务 */
   onRefresh?: () => void;
 }
@@ -44,6 +54,7 @@ export interface MediaTaskPanelProps {
 const STATUS_LABELS: Record<MediaDownloadTask['status'], string> = {
   queued: 'Queued',
   downloading: 'Downloading',
+  paused: 'Paused',
   completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Cancelled',
@@ -94,6 +105,11 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   pendingIds,
   error,
   onCancel,
+  onPause,
+  onResume,
+  onRetry,
+  clearing,
+  onClear,
   onRefresh,
 }: MediaTaskPanelProps) => {
   // 是否全部结束
@@ -133,11 +149,23 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
             {t('Refresh')}
           </DownloaderButton>
         ) : null}
+        {onClear && allFinished ? (
+          <DownloaderButton
+            size="xs"
+            variant="ghost"
+            loading={Boolean(clearing)}
+            onClick={onClear}
+          >
+            {t('Clear completed records')}
+          </DownloaderButton>
+        ) : null}
       </PanelHeader>
       <TaskList>
         {tasks.map((task) => {
           const running =
-            task.status === 'queued' || task.status === 'downloading';
+            task.status === 'queued' ||
+            task.status === 'downloading' ||
+            task.status === 'paused';
           const pending = pendingIds.includes(task.id);
           return (
             <TaskRow key={task.id}>
@@ -183,6 +211,26 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                 )}
               </ProgressTrack>
               <Actions>
+                {task.status === 'downloading' && onPause ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onPause(task.id)}
+                  >
+                    {t('Pause')}
+                  </DownloaderButton>
+                ) : null}
+                {task.status === 'paused' && onResume ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onResume(task.id)}
+                  >
+                    {t('Resume')}
+                  </DownloaderButton>
+                ) : null}
                 {running ? (
                   <DownloaderButton
                     size="xs"
@@ -191,6 +239,16 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                     onClick={() => handleCancel(task.id)}
                   >
                     {t('Cancel')}
+                  </DownloaderButton>
+                ) : onRetry &&
+                  (task.status === 'failed' || task.status === 'cancelled') ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onRetry(task.id)}
+                  >
+                    {t('Retry')}
                   </DownloaderButton>
                 ) : null}
               </Actions>

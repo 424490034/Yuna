@@ -10,6 +10,7 @@ import { DownloaderGlobalStyle } from './styles/tokens';
 import { Sidebar } from './components/Sidebar';
 import { Content } from './layout/Content';
 import { AddTaskDialog } from './components/AddTaskDialog';
+import { WindowDropIngress } from './components/WindowDrop';
 import { DownloadI18nProvider, useI18n } from './i18n';
 
 /**
@@ -58,6 +59,7 @@ const DownloadFilesWindow = () => {
                   <Sidebar app={wnapp.action as string} size={wnapp.size} />
                   <Content action={wnapp.action as string} />
                   <AddTaskDialog />
+                  <WindowDropIngress />
                 </WindowBody>
               </DownloadCenterNavProvider>
             </WindowWrapperConfigProvider>

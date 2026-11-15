@@ -1,32 +1,46 @@
 /** GeoIP 数据来源描述 */
 export interface GeoIpSourceDescriptor {
-  /** 来源键 */
+  /** ��Դ�� */
   key: string;
-  /** 展示名称 */
+  /** չʾ���� */
   label: string;
-  /** 默认下载地址 */
+  /** Ĭ�����ص�ַ */
   url: string;
-  /** 是否支持直接下载 */
+  /** IPv6 ���ص�ַ */
+  ipv6Url?: string;
+  /** �Ƿ�֧��ֱ������ */
   direct: boolean;
-  /** 是否允许自定义地址 */
+  /** �Ƿ������Զ����ַ */
   custom: boolean;
 }
 
 /** 单条 IP 段记录 */
 export interface GeoIpRange {
-  /** 起始 IPv4 数值 */
+  /** ��ʼ IPv4 ��ֵ */
   start: number;
-  /** 结束 IPv4 数值 */
+  /** ���� IPv4 ��ֵ */
   end: number;
+  /** ���Ҵ��� */
+  countryCode: string;
+}
+
+/** IPv6 地址段 */
+export interface GeoIpV6Range {
+  /** 起始 IPv6 的 32 位十六进制 */
+  start: string;
+  /** 结束 IPv6 的 32 位十六进制 */
+  end: string;
   /** 国家代码 */
   countryCode: string;
 }
 
-/** 解析后的本地数据库 */
+/** ������ı������ݿ� */
 export interface GeoIpDatabase {
-  /** 条目 */
+  /** ��Ŀ */
   ranges: GeoIpRange[];
-  /** 版本标识 */
+  /** IPv6 条目 */
+  ranges6?: GeoIpV6Range[];
+  /** �汾��ʶ */
   version: string;
   /** 数据来源 */
   source: string;
@@ -46,9 +60,11 @@ export interface GeoIpDownloadResult {
 
 /** 解析结果 */
 export interface GeoIpParseResult {
-  /** 记录 */
+  /** ��¼ */
   ranges: GeoIpRange[];
-  /** 条目数 */
+  /** IPv6 条目 */
+  ranges6: GeoIpV6Range[];
+  /** ��Ŀ�� */
   count: number;
   /** 无法解析的行数 */
   skipped: number;

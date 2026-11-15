@@ -2,9 +2,23 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import semver from 'semver';
 import type { DownloadPluginRegistry } from '../registryTypes';
-import type { DownloadPluginNotifyEvent } from '../types';
+import type {
+  DownloadPluginManifest,
+  DownloadPluginNotifyEvent,
+  PluginConsentPreview,
+  PluginConsentSnapshot,
+  PluginGrantsMap,
+} from '../types';
+import {
+  buildConsentSnapshot,
+  diffConsentSnapshots,
+  effectivePermissions,
+  mergeGrants,
+  requiresPermissionConfirmation,
+} from '../permissions';
 import { buildExternalPluginDefinition } from './definition';
 import type {
+  DownloadPluginInstallOptions,
   DownloadPluginInstallRecord,
   DownloadPluginInstallResult,
   DownloadPluginInstalledState,
@@ -38,10 +52,125 @@ export interface ExternalPluginLifecycleContext {
   trustedKeys?: TrustedPluginKey[];
 }
 
+/** 权限确认异常 */
+export class PluginConsentRequiredError extends Error {
+  /** 待确认预览 */
+  readonly preview: PluginConsentPreview;
+
+  constructor(preview: PluginConsentPreview) {
+    super('插件新增权限需要二次确认');
+    this.name = 'PluginConsentRequiredError';
+    this.preview = preview;
+  }
+}
+
+/** 构造确认预览 */
+const buildPreview = ({
+  manifest,
+  previousSnapshot,
+  previousGrants,
+  grantsPatch,
+}: {
+  manifest: DownloadPluginManifest;
+  previousSnapshot: PluginConsentSnapshot | null;
+  previousGrants: PluginGrantsMap | undefined;
+  grantsPatch: PluginGrantsMap | undefined;
+}): PluginConsentPreview => {
+  const diff = diffConsentSnapshots(
+    previousSnapshot,
+    buildConsentSnapshot(manifest),
+  );
+  return {
+    manifest: {
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version,
+      description: manifest.description,
+      author: manifest.author,
+    },
+    diff,
+    grants: mergeGrants(manifest, previousGrants, grantsPatch),
+    requiresConfirmation: requiresPermissionConfirmation(diff),
+  };
+};
+
+/** 解析旧信任面快照 */
+const resolvePreviousSnapshot = (
+  registry: DownloadPluginRegistry,
+  record: DownloadPluginInstallRecord | undefined,
+): PluginConsentSnapshot | null => {
+  if (record?.consentSnapshot) {
+    return record.consentSnapshot;
+  }
+  const manifest = record ? registry.getManifest(record.id) : undefined;
+  return manifest ? buildConsentSnapshot(manifest) : null;
+};
+
+/** 读取插件包并保证清理暂存目录 */
+const readPackageForInspection = async (
+  context: ExternalPluginLifecycleContext,
+  sourcePath: string,
+) => {
+  const pkg = await readPluginPackage({
+    sourcePath,
+    stagingRoot: context.stagingRoot,
+    signature: {
+      required: !context.allowUnsigned,
+      trustedKeys: context.trustedKeys ?? [],
+    },
+  });
+  await fsp
+    .rm(pkg.stagingDir, { recursive: true, force: true })
+    .catch(() => undefined);
+  return pkg;
+};
+
+/** 预检安装权限差异 */
+export const inspectInstallExternalPlugin = async (
+  context: ExternalPluginLifecycleContext,
+  sourcePath: string,
+  grants?: PluginGrantsMap,
+): Promise<PluginConsentPreview> => {
+  const pkg = await readPackageForInspection(context, sourcePath);
+  return buildPreview({
+    manifest: pkg.manifest,
+    previousSnapshot: null,
+    previousGrants: undefined,
+    grantsPatch: grants,
+  });
+};
+
+/** 预检更新权限差异 */
+export const inspectUpdateExternalPlugin = async (
+  context: ExternalPluginLifecycleContext,
+  input: {
+    id: string;
+    sourcePath: string;
+    grants?: PluginGrantsMap;
+  },
+): Promise<PluginConsentPreview> => {
+  const { id, sourcePath, grants } = input;
+  const previous = context.store.load().plugins[id];
+  if (!previous) {
+    throw new Error(`插件未安装：${id}`);
+  }
+  const pkg = await readPackageForInspection(context, sourcePath);
+  if (pkg.manifest.id !== id) {
+    throw new Error(`更新包标识不匹配：${pkg.manifest.id} ≠ ${id}`);
+  }
+  return buildPreview({
+    manifest: pkg.manifest,
+    previousSnapshot: resolvePreviousSnapshot(context.registry, previous),
+    previousGrants: previous.grants,
+    grantsPatch: grants,
+  });
+};
+
 /** 安装外部插件 */
 export const installExternalPlugin = async (
   context: ExternalPluginLifecycleContext,
   sourcePath: string,
+  options: DownloadPluginInstallOptions = {},
 ): Promise<DownloadPluginInstallResult> => {
   const { registry, store, stagingRoot, now, notify } = context;
   const pkg = await readPluginPackage({
@@ -60,6 +189,19 @@ export const installExternalPlugin = async (
     const state = store.load();
     if (state.plugins[manifest.id]) {
       throw new Error(`插件已安装：${manifest.id}`);
+    }
+    const preview = buildPreview({
+      manifest,
+      previousSnapshot: null,
+      previousGrants: undefined,
+      grantsPatch: options.grants,
+    });
+    if (
+      options.requireConsent &&
+      preview.requiresConfirmation &&
+      !options.confirm
+    ) {
+      throw new PluginConsentRequiredError(preview);
     }
     const targetDir = resolveTargetDir(
       context.packageRoot,
@@ -86,6 +228,8 @@ export const installExternalPlugin = async (
       signatureKeyId: pkg.signatureKeyId,
       installedAt: timestamp,
       updatedAt: timestamp,
+      grants: preview.grants,
+      consentSnapshot: buildConsentSnapshot(manifest),
     };
     const nextState: DownloadPluginInstalledState = {
       version: 1,
@@ -99,6 +243,11 @@ export const installExternalPlugin = async (
           packageDir: targetDir,
           now,
           notify,
+          resolvePermissions: (target) =>
+            effectivePermissions(
+              target,
+              store.load().plugins[manifest.id]?.grants,
+            ),
         }),
       );
     } catch (error) {
@@ -121,9 +270,13 @@ export const installExternalPlugin = async (
 /** 更新外部插件 */
 export const updateExternalPlugin = async (
   context: ExternalPluginLifecycleContext,
-  id: string,
-  sourcePath: string,
+  input: {
+    id: string;
+    sourcePath: string;
+    options?: DownloadPluginInstallOptions;
+  },
 ): Promise<DownloadPluginInstallResult> => {
+  const { id, sourcePath, options = {} } = input;
   const { registry, store, stagingRoot, now, notify } = context;
   const state = store.load();
   const previous = state.plugins[id];
@@ -151,6 +304,19 @@ export const updateExternalPlugin = async (
         `更新版本必须高于已安装版本：${pkg.manifest.version} ≤ ${previous.version}`,
       );
     }
+    const preview = buildPreview({
+      manifest: pkg.manifest,
+      previousSnapshot: resolvePreviousSnapshot(registry, previous),
+      previousGrants: previous.grants,
+      grantsPatch: options.grants,
+    });
+    if (
+      options.requireConsent &&
+      preview.requiresConfirmation &&
+      !options.confirm
+    ) {
+      throw new PluginConsentRequiredError(preview);
+    }
     const targetDir = resolveTargetDir(
       context.packageRoot,
       id,
@@ -172,6 +338,8 @@ export const updateExternalPlugin = async (
       signatureStatus: pkg.signatureStatus,
       signatureKeyId: pkg.signatureKeyId,
       updatedAt: now(),
+      grants: preview.grants,
+      consentSnapshot: buildConsentSnapshot(pkg.manifest),
       lastError: undefined,
     };
     const nextState: DownloadPluginInstalledState = {
@@ -188,6 +356,8 @@ export const updateExternalPlugin = async (
           packageDir: targetDir,
           now,
           notify,
+          resolvePermissions: (target) =>
+            effectivePermissions(target, store.load().plugins[id]?.grants),
         }),
       );
     } catch (error) {

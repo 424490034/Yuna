@@ -185,3 +185,39 @@ export const EmptyText = styled.p`
   font-size: ${DownloaderTheme.fontSize.small};
   color: var(--dl-muted-foreground);
 `;
+
+/** 权限行 */
+export const PermissionRow = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--dl-border) 65%, transparent);
+  border-radius: 8px;
+
+  @media (max-width: 720px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+`;
+
+/** 权限文本块 */
+export const PermissionText = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+`;
+
+/** 权限名称 */
+export const PermissionLabel = styled.span`
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+`;
+
+/** 权限说明 */
+export const PermissionHint = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
+  color: var(--dl-muted-foreground);
+`;

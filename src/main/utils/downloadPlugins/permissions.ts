@@ -1,0 +1,136 @@
+import type {
+  DownloadPluginCapabilityName,
+  DownloadPluginManifest,
+} from './manifestTypes';
+import type {
+  PluginConsentSnapshot,
+  PluginGrantsMap,
+  PluginPermissionDiff,
+} from './permissionTypes';
+
+/** 生成信任面快照 */
+export const buildConsentSnapshot = (
+  manifest: DownloadPluginManifest,
+): PluginConsentSnapshot => ({
+  permissions: [...manifest.permissions].sort(),
+  optionalPermissions: [...(manifest.optionalPermissions ?? [])].sort(),
+  hooks: [...manifest.hooks].sort(),
+  commands: (manifest.commands ?? []).map((command) => command.id).sort(),
+  scriptEntry: manifest.main ?? null,
+});
+
+/** 计算新增项 */
+const addedItems = (
+  previous: ReadonlyArray<string>,
+  next: ReadonlyArray<string>,
+): string[] => {
+  const known = new Set(previous);
+  return next.filter((item) => !known.has(item));
+};
+
+/** 比较信任面差异 */
+export const diffConsentSnapshots = (
+  previous: PluginConsentSnapshot | null,
+  next: PluginConsentSnapshot,
+): PluginPermissionDiff => {
+  const base: PluginConsentSnapshot = previous ?? {
+    permissions: [],
+    optionalPermissions: [],
+    hooks: [],
+    commands: [],
+    scriptEntry: null,
+  };
+  return {
+    permissionsAdded: addedItems(base.permissions, next.permissions),
+    optionalPermissionsAdded: addedItems(
+      base.optionalPermissions,
+      next.optionalPermissions,
+    ),
+    commandsAdded: addedItems(base.commands, next.commands),
+    hooksAdded: addedItems(base.hooks, next.hooks),
+    scriptEntryChanged:
+      base.scriptEntry === next.scriptEntry
+        ? null
+        : { from: base.scriptEntry, to: next.scriptEntry },
+  };
+};
+
+/** 判断差异是否需要二次确认 */
+export const requiresPermissionConfirmation = (
+  diff: PluginPermissionDiff,
+): boolean =>
+  diff.permissionsAdded.length > 0 ||
+  diff.optionalPermissionsAdded.length > 0 ||
+  diff.commandsAdded.length > 0 ||
+  diff.hooksAdded.length > 0 ||
+  diff.scriptEntryChanged !== null;
+
+/** 生成默认拒绝的可选权限授予记录 */
+export const createDefaultGrants = (
+  manifest: DownloadPluginManifest,
+): PluginGrantsMap => {
+  const grants: PluginGrantsMap = {};
+  (manifest.optionalPermissions ?? []).forEach((permission) => {
+    grants[permission] = 'denied';
+  });
+  return grants;
+};
+
+/** 过滤并补全授予记录，移除已不存在的可选权限 */
+export const pruneGrants = (
+  manifest: DownloadPluginManifest,
+  grants: PluginGrantsMap | undefined,
+): PluginGrantsMap => {
+  const next = createDefaultGrants(manifest);
+  const optional = new Set<string>(manifest.optionalPermissions ?? []);
+  Object.entries(grants ?? {}).forEach(([permission, state]) => {
+    if (optional.has(permission)) {
+      next[permission] = state;
+    }
+  });
+  return next;
+};
+
+/** 校验授予补丁仅包含可选权限 */
+export const assertGrantPatch = (
+  manifest: DownloadPluginManifest,
+  patch: PluginGrantsMap,
+): void => {
+  const optional = new Set<string>(manifest.optionalPermissions ?? []);
+  Object.keys(patch).forEach((permission) => {
+    if (!optional.has(permission)) {
+      throw new Error(`不是可选权限：${permission}`);
+    }
+  });
+};
+
+/** 合并旧授予记录与新补丁，更新时保留用户拒绝记录 */
+export const mergeGrants = (
+  manifest: DownloadPluginManifest,
+  previous: PluginGrantsMap | undefined,
+  patch?: PluginGrantsMap,
+): PluginGrantsMap => {
+  const next = pruneGrants(manifest, previous);
+  if (patch) {
+    assertGrantPatch(manifest, patch);
+    Object.entries(patch).forEach(([permission, state]) => {
+      next[permission] = state;
+    });
+  }
+  return next;
+};
+
+/** 计算实际生效权限，可选权限默认拒绝 */
+export const effectivePermissions = (
+  manifest: DownloadPluginManifest,
+  grants: PluginGrantsMap | undefined,
+): DownloadPluginCapabilityName[] => {
+  const optional = manifest.optionalPermissions ?? [];
+  if (manifest.builtin || optional.length === 0) {
+    return [...manifest.permissions, ...optional];
+  }
+  const granted = optional.filter(
+    (permission) => grants?.[permission] === 'granted',
+  );
+  return [...manifest.permissions, ...granted];
+};

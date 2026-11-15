@@ -19,6 +19,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'enabled',
   'hooks',
   'permissions',
+  'optionalPermissions',
   'config',
   'rules',
   'main',
@@ -201,6 +202,23 @@ export const parseExternalManifest = (
     }
     permissionSet.add(permission);
   });
+  const optionalPermissions = value.optionalPermissions ?? [];
+  if (!Array.isArray(optionalPermissions)) {
+    throw new Error('清单字段 optionalPermissions 必须为数组');
+  }
+  const optionalSet = new Set<string>();
+  optionalPermissions.forEach((permission) => {
+    if (
+      typeof permission !== 'string' ||
+      !ALLOWED_PERMISSIONS.has(permission)
+    ) {
+      throw new Error(`外部插件可选能力不受支持：${String(permission)}`);
+    }
+    if (permissionSet.has(permission) || optionalSet.has(permission)) {
+      throw new Error(`外部插件可选能力重复或与必需能力冲突：${permission}`);
+    }
+    optionalSet.add(permission);
+  });
   const main =
     value.main === undefined ? undefined : assertScriptEntryName(value.main);
   const rules = value.rules === undefined ? [] : parseRules(value.rules);
@@ -218,6 +236,9 @@ export const parseExternalManifest = (
     enabled: value.enabled !== false,
     hooks: [...hookSet] as DownloadPluginManifest['hooks'],
     permissions: [...permissionSet] as DownloadPluginManifest['permissions'],
+    optionalPermissions: [
+      ...optionalSet,
+    ] as NonNullable<DownloadPluginManifest['optionalPermissions']>,
     config: parseConfig(value.config),
     apiVersion: 2,
     rules,

@@ -302,3 +302,64 @@ export const MarketplaceEmpty = styled.p`
   color: var(--dl-muted-foreground);
   text-align: center;
 `;
+
+/** 市场源设置行 */
+export const MarketplaceSourceRow = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 1.2fr);
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: var(--dl-background);
+
+  @media (max-width: 720px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+`;
+
+/** 市场源说明区 */
+export const MarketplaceSourceField = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+`;
+
+/** 市场源标签 */
+export const MarketplaceSourceLabel = styled.span`
+  font-size: ${DownloaderTheme.fontSize.small};
+  font-weight: ${DownloaderTheme.fontWeight.medium};
+`;
+
+/** 市场源控件区 */
+export const MarketplaceSourceControls = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+`;
+
+/** 市场源输入框容器 */
+export const MarketplaceSourceInput = styled.div`
+  flex: 1 1 220px;
+  min-width: 0;
+`;
+
+/** 市场状态文本 */
+export const MarketplaceStatus = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
+  color: var(--dl-muted-foreground);
+`;
+
+/** 市场错误文本 */
+export const MarketplaceError = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
+  color: var(--dl-destructive);
+  overflow-wrap: anywhere;
+`;

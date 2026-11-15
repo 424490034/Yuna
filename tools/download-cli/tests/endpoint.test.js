@@ -187,6 +187,39 @@ test('拒绝非本机 endpoint', (t) => {
   );
 });
 
+test('远程模式允许非本机地址并默认 HTTPS', (t) => {
+  const home = createTempDir(t, 'yuna-dl-home-');
+
+  const endpoint = resolveEndpoint({
+    cli: { remote: true, host: 'nas.local' },
+    env: {},
+    deps: { home, platform: 'linux', cwd: home },
+  });
+
+  assert.equal(endpoint.host, 'nas.local');
+  assert.equal(endpoint.protocol, 'https');
+  assert.deepEqual(endpoint.ports, [17800]);
+});
+
+test('远程模式拒绝未显式允许的明文 HTTP', (t) => {
+  const home = createTempDir(t, 'yuna-dl-home-');
+
+  assert.throws(
+    () =>
+      resolveEndpoint({
+        cli: { remote: true, host: 'nas.local', protocol: 'http' },
+        env: {},
+        deps: { home, platform: 'linux', cwd: home },
+      }),
+    (error) => {
+      assert.ok(error instanceof CliError);
+      assert.equal(error.exitCode, ExitCode.ENDPOINT);
+      assert.match(error.message, /allow-insecure/);
+      return true;
+    },
+  );
+});
+
 test('显式 endpoint 文件缺失时报配置错误', (t) => {
   const home = createTempDir(t, 'yuna-dl-home-');
 

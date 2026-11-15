@@ -195,6 +195,73 @@ export const buildMediaFfmpegArgs = (
 };
 
 /**
+ * 构造本地分片合并后的封装参数
+ * @param videoPath 视频输入
+ * @param audioPath 音频输入
+ * @param outputPath 输出路径
+ * @param audioFallback 是否转码音频
+ * @param kind 媒体类型
+ * @returns FFmpeg 参数
+ */
+export const buildLocalMuxArgs = (
+  videoPath: string,
+  audioPath: string | undefined,
+  outputPath: string,
+  audioFallback = false,
+  kind?: 'hls' | 'dash',
+): string[] => {
+  const args = [
+    '-hide_banner',
+    '-nostdin',
+    '-y',
+    '-loglevel',
+    'error',
+    '-progress',
+    'pipe:1',
+    '-nostats',
+    '-i',
+    videoPath,
+  ];
+  if (audioPath) {
+    args.push('-i', audioPath);
+  }
+  if (audioPath) {
+    args.push('-map', '0:v?', '-map', '1:a?');
+  } else {
+    args.push('-map', '0:v?', '-map', '0:a?');
+  }
+  if (audioFallback) {
+    args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k');
+  } else {
+    args.push('-c', 'copy');
+    if (kind === 'hls') {
+      args.push('-bsf:a', 'aac_adtstoasc');
+    }
+  }
+  args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
+  return args;
+};
+
+/**
+ * 格式化分片下载速率
+ * @param bytesPerSecond 每秒字节
+ * @returns 速率文本
+ */
+export const formatMediaByteRate = (bytesPerSecond: number): string => {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
+    return '';
+  }
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  let value = bytesPerSecond;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
+};
+
+/**
  * 解析 FFmpeg 进度行
  * @param task 任务
  * @param line 进度行

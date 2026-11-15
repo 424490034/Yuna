@@ -26,6 +26,14 @@ export interface AddTaskInput {
   dir?: string;
   /** 输出文件名，仅允许单地址任务使用 */
   out?: string;
+  /** 请求头 */
+  headers?: Record<string, string>;
+  /** Cookie 列表 */
+  cookies?: Array<{ name: string; value: string }>;
+  /** Referer */
+  referrer?: string;
+  /** User-Agent */
+  userAgent?: string;
   /** 透传给 aria2 的附加选项 */
   options?: Record<string, unknown>;
 }
@@ -170,6 +178,16 @@ export interface ServerConfig {
   port: number;
   /** 访问令牌，空字符串表示本机免密 */
   authToken: string;
+  /** 操作员令牌文件 */
+  operatorTokenFile: string;
+  /** 设备令牌文件 */
+  deviceTokensFile: string;
+  /** TLS 证书文件 */
+  tlsCertFile: string;
+  /** TLS 私钥文件 */
+  tlsKeyFile: string;
+  /** 可信代理配置 */
+  trustProxy: boolean | string | string[];
   /** 是否绑定本机回环地址 */
   bindLoopback: boolean;
   /** 默认下载目录 */
@@ -198,6 +216,12 @@ export interface ServerConfig {
   maxHistory: number;
   /** 历史采集间隔（毫秒） */
   historyPollMs: number;
+  /** 是否启用远程扩展桥 */
+  remoteExtensionEnabled: boolean;
+  /** 远程扩展公开 WebSocket 地址 */
+  remoteExtensionPublicUrl: string;
+  /** 桥接数据目录 */
+  bridgeDataDir: string;
   /** Web UI 静态目录 */
   webDir: string;
 }

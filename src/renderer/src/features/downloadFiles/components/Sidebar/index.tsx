@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import { useDispatch } from 'react-redux';
 import {
-  ArchiveRestore,
   Bell,
   Cable,
   Download,
@@ -42,7 +41,6 @@ const NAV_ITEMS: NavItem[] = localized([
   { key: 'dashboard', label: "Dashboard", icon: <LayoutDashboard /> },
   { key: 'downloads', label: "Download", icon: <Download /> },
   { key: 'createTorrent', label: "Create torrent", icon: <FilePlus2 /> },
-  { key: 'legacyImport', label: "Legacy migration", icon: <ArchiveRestore /> },
   { key: 'plugins', label: "Plugins", icon: <Puzzle /> },
   { key: 'trackers', label: 'Trackers', icon: <RadioTower /> },
   { key: 'integration', label: "Extension integration", icon: <Cable /> },

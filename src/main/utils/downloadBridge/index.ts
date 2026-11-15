@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { app } from 'electron';
+import { Aria2Application } from '../aria2/Aria2Application';
 import { BRIDGE_DIRECTORY_NAME, CLIENTS_STORE_FILENAME } from './constants';
 import { DownloadBridgeServer } from './bridgeServer';
+import {
+  createBridgeTaskController,
+  type BridgeTaskEngineClient,
+} from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
 import { PairingService } from './pairingService';
 import { disposeSharedMediaDownloader } from './mediaDownload';
@@ -51,6 +56,12 @@ export const startDownloadBridge = async (): Promise<void> => {
         allowPrivateHosts:
           (process as unknown as NodeJS.Process).env
             .YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE === '1',
+      }),
+      tasks: createBridgeTaskController({
+        getClient: () =>
+          Aria2Application.engineClient as unknown as
+            | BridgeTaskEngineClient
+            | undefined,
       }),
     });
     await server.start();

@@ -11,10 +11,49 @@ function buildEngineOptions(options) {
   return Object.keys(engineOptions).length > 0 ? engineOptions : undefined;
 }
 
+// 通过 MDXP 添加任务
+async function runMdxpAdd(context, loaded) {
+  const { mdxpClient, options, write } = context;
+  const uris = loaded.filter((item) => item.kind === 'uri');
+  if (uris.length !== loaded.length) {
+    throw usageError('远程模式暂不支持 .torrent 文件，请使用 URL 或磁力链接');
+  }
+  const outs = options.out ?? [];
+  if (outs.length > 0 && outs.length !== uris.length) {
+    throw usageError(
+      `--out 数量（${outs.length}）必须与 URL 数量（${uris.length}）一致`,
+    );
+  }
+  const gids = [];
+  for (let index = 0; index < uris.length; index += 1) {
+    const uri = uris[index].uri;
+    const result = await mdxpClient.call('download/add', {
+      kind: uri.startsWith('magnet:') ? 'magnet' : 'url',
+      uri,
+      saveDir: options.dir,
+      filename: outs[index],
+    });
+    if (Array.isArray(result?.gids)) {
+      gids.push(...result.gids);
+    }
+  }
+  if (context.json) {
+    write(`${JSON.stringify({ ok: true, gids }, null, 2)}\n`);
+  } else {
+    for (const gid of gids) {
+      write(`已添加任务 ${gid}\n`);
+    }
+  }
+  return gids;
+}
+
 // 添加下载任务
 export async function runAdd(context) {
   const { client, options, positionals, write } = context;
   const loaded = positionals.map((source) => loadSource(source));
+  if (context.mdxpClient) {
+    return runMdxpAdd(context, loaded);
+  }
 
   const uris = [];
   const torrents = [];

@@ -1,13 +1,17 @@
+import type { PluginConsentPreview, PluginGrantsMap } from '../types';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type { DownloadPluginNotifyEvent } from '../types';
 import { buildExternalDiagnostics } from './diagnostics';
 import type {
   DownloadPluginDiagnostics,
+  DownloadPluginInstallOptions,
   DownloadPluginInstallResult,
   DownloadPluginSyncResult,
 } from './externalTypes';
 import {
   installExternalPlugin,
+  inspectInstallExternalPlugin,
+  inspectUpdateExternalPlugin,
   uninstallExternalPlugin,
   updateExternalPlugin,
   type ExternalPluginLifecycleContext,
@@ -47,10 +51,28 @@ export interface ExternalPluginManagerOptions {
 export interface ExternalPluginManager {
   /** 同步已安装插件 */
   sync(): Promise<DownloadPluginSyncResult>;
+  /** 预检安装权限差异 */
+  inspectInstall(
+    sourcePath: string,
+    grants?: PluginGrantsMap,
+  ): Promise<PluginConsentPreview>;
+  /** 预检更新权限差异 */
+  inspectUpdate(
+    id: string,
+    sourcePath: string,
+    grants?: PluginGrantsMap,
+  ): Promise<PluginConsentPreview>;
   /** 安装插件 */
-  install(sourcePath: string): Promise<DownloadPluginInstallResult>;
+  install(
+    sourcePath: string,
+    options?: DownloadPluginInstallOptions,
+  ): Promise<DownloadPluginInstallResult>;
   /** 更新插件 */
-  update(id: string, sourcePath: string): Promise<DownloadPluginInstallResult>;
+  update(
+    id: string,
+    sourcePath: string,
+    options?: DownloadPluginInstallOptions,
+  ): Promise<DownloadPluginInstallResult>;
   /** 卸载插件 */
   uninstall(id: string): void;
   /** 读取诊断快照 */
@@ -90,14 +112,31 @@ export const createExternalPluginManager = ({
         trustedKeys,
       });
     },
-    install(sourcePath: string): Promise<DownloadPluginInstallResult> {
-      return installExternalPlugin(context, sourcePath);
+    inspectInstall(
+      sourcePath: string,
+      grants?: PluginGrantsMap,
+    ): Promise<PluginConsentPreview> {
+      return inspectInstallExternalPlugin(context, sourcePath, grants);
+    },
+    inspectUpdate(
+      id: string,
+      sourcePath: string,
+      grants?: PluginGrantsMap,
+    ): Promise<PluginConsentPreview> {
+      return inspectUpdateExternalPlugin(context, { id, sourcePath, grants });
+    },
+    install(
+      sourcePath: string,
+      options?: DownloadPluginInstallOptions,
+    ): Promise<DownloadPluginInstallResult> {
+      return installExternalPlugin(context, sourcePath, options);
     },
     update(
       id: string,
       sourcePath: string,
+      options?: DownloadPluginInstallOptions,
     ): Promise<DownloadPluginInstallResult> {
-      return updateExternalPlugin(context, id, sourcePath);
+      return updateExternalPlugin(context, { id, sourcePath, options });
     },
     uninstall(id: string): void {
       uninstallExternalPlugin(context, id);

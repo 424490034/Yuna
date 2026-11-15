@@ -10,6 +10,7 @@
     var api = options.api;
     var policy = options.policy;
     var bridgeApi = options.bridgeApi;
+    var remoteClient = options.remoteClient;
 
     /**
      * 重置并探活原生通道
@@ -70,15 +71,72 @@
           };
         }
       }
+      if (message.type === 'remote-pair') {
+        var remoteUrl = String(message.remoteUrl || '').trim();
+        var remoteCode = String(message.code || '').trim();
+        if (!/^(https?|wss?):\/\//.test(remoteUrl)) {
+          return {
+            ok: false,
+            reason: 'invalid-remote-url',
+            message: '远程地址必须是 http(s) 或 ws(s) URL',
+          };
+        }
+        if (!policy.normalizePairingCode(remoteCode)) {
+          return {
+            ok: false,
+            reason: 'invalid-code',
+            message: '配对码格式不正确',
+          };
+        }
+        await options.saveConfig({
+          remoteUrl: remoteUrl,
+          remotePairingCode: remoteCode,
+          remoteCredential: null,
+          remoteInstanceId: '',
+        });
+        remoteClient.disconnect();
+        await remoteClient.connect();
+        if (!remoteClient.isConnected()) {
+          return {
+            ok: false,
+            reason: 'remote-pair-failed',
+            message: '远程配对失败，请检查地址、配对码与证书',
+          };
+        }
+        return { ok: true };
+      }
+      if (message.type === 'remote-forget') {
+        remoteClient.disconnect();
+        await options.saveConfig({
+          remoteCredential: null,
+          remotePairingCode: '',
+          remoteInstanceId: '',
+        });
+        return { ok: true };
+      }
       if (message.type === 'forget') {
         options.socketClient.disconnect();
         options.nativeClient.reset('');
-        await options.saveConfig({ token: '', clientId: '', lastError: '' });
+        remoteClient.disconnect();
+        await options.saveConfig({
+          token: '',
+          clientId: '',
+          remoteCredential: null,
+          remotePairingCode: '',
+          remoteInstanceId: '',
+          lastError: '',
+        });
         options.setBadge('');
         return { ok: true };
       }
       if (message.type === 'settings') {
         var patch = {};
+        if (message.takeover && typeof message.takeover === 'object') {
+          var savedTakeover = await options.saveTakeoverConfig(
+            message.takeover,
+          );
+          patch.autoIntercept = savedTakeover.enabled;
+        }
         if (typeof message.autoIntercept === 'boolean') {
           patch.autoIntercept = message.autoIntercept;
         }
@@ -90,6 +148,9 @@
         }
         if (typeof message.allowPrivate === 'boolean') {
           patch.allowPrivate = message.allowPrivate;
+        }
+        if (typeof message.remoteUrl === 'string') {
+          patch.remoteUrl = message.remoteUrl.trim();
         }
         var nextPort = Number(message.bridgePort);
         if (policy.isValidPort(nextPort)) {
@@ -122,11 +183,13 @@
           }
         }
         var nativeStatus = await refreshNative(current);
+        var takeover = await options.getTakeoverConfig();
         return {
           ok: true,
           config: {
             bridgePort: current.bridgePort,
-            autoIntercept: current.autoIntercept,
+            autoIntercept: takeover.enabled,
+            takeover: takeover,
             mediaAutoDetect: current.mediaAutoDetect,
             preferNative: current.preferNative,
             allowPrivate: current.allowPrivate,
@@ -136,6 +199,10 @@
             extensionId: api.runtime.id,
             browser: options.detectBrowser(),
             connected: options.socketClient.isConnected(),
+            remoteUrl: current.remoteUrl || '',
+            remoteCredential: current.remoteCredential || null,
+            remoteInstanceId: current.remoteInstanceId || '',
+            remoteConnected: remoteClient.isConnected(),
           },
           native: nativeStatus,
           health: health,

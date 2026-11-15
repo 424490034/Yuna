@@ -1,14 +1,30 @@
-# 浏览器下载接管扩展
+# Yuna 浏览器扩展
 
-将 Chrome / Edge / Firefox 的下载通过本机回环桥交给下载中心，不上传 Cookie 或令牌到远端。
+同一扩展同时提供 Yuna IDE 浏览器控制与下载接管：Chromium 连接 IDE Relay，并可通过本机回环桥把浏览器下载交给下载中心。
 
 ## 目录
 
-- `manifest.chrome.json`：Chrome / Edge（MV3）清单
+- `manifest.chrome.json`：Chrome / Edge（MV3）清单，包含 IDE 浏览器控制与下载接管
+- `icons/`：统一扩展图标
 - `manifest.firefox.json`：Firefox（MV3）清单
 - `shared/`：共享协议常量、URL 策略与桥接客户端
-- `src/background.js`：下载拦截、右键菜单、配对与连接维护
+- `src/background.js`：统一下载接管入口
+- `src/relay/background.js`：IDE Browser Relay 连接、标签页与调试控制
 - `src/popup.html` / `popup.css` / `popup.js`：配对与选项界面
+
+## 与 IDE 共用
+
+IDE 设置 → 扩展集成 会安装同一个扩展目录。扩展同时维护 IDE Browser Relay 连接与下载中心配对，不需要再安装第二个浏览器插件。
+
+## 下载接管
+
+- Chromium / Edge 使用 `downloads.onDeterminingFilename` 挂起文件名确定，准备完成后再取消原生下载并提交，失败时自动恢复浏览器下载。
+- Firefox 使用 `downloads.onCreated` 等待下载元数据，确认仍处于下载中后再取消并提交；同时提供可选的早期 `webRequest` 拦截路径。
+- 接管默认关闭。开启后可配置最小文件大小、站点排除、未知大小策略与默认动作。
+- 下载前询问模式会保留浏览器原下载并打开确认窗口；确认后交给 Yuna，选择“保留浏览器下载”不会重复请求。
+- 早期拦截已取消响应时，选择浏览器会重新发起下载；一次性链接可能无法重放。
+- 提交结果未知时不会自动重放浏览器下载，避免创建重复任务。
+- 内置敏感域名（政府、银行、医疗等）默认不自动接管。
 
 ## 安装（临时加载）
 
@@ -35,17 +51,33 @@
 
 ## 权限说明
 
-- `downloads`：监听并取消原生下载。
+- `downloads`：监听、取消与恢复浏览器下载。
 - `contextMenus`：右键链接交给下载中心。
 - `storage`：保存本地配置与一次性令牌。
 - `cookies`：读取当前下载地址的 Cookie（需要另行授权的可选站点权限）。
 - `alarms`：维持与本地桥的 WebSocket 重连。
 - `nativeMessaging`：连接原生消息主机。
 - `webRequest`：只读观察媒体清单响应，不修改请求。
+- `webRequestBlocking`（仅 Firefox）：早期接管附件响应；Chromium 使用文件名挂起事件，不申请该权限。
 - 必选主机权限仅包含本机回环地址；`http://*/*`、`https://*/*` 为可选权限，仅在用户点击授权后用于读取 Cookie 与识别媒体流。
 
-扩展不申请 `debugger`、`webRequestBlocking`、`<all_urls>` 等宽权限，也不会把令牌放入 URL 查询串。
+Chromium 版使用 `debugger`、`tabs`、`tabGroups`、`scripting` 与 `<all_urls>` 支持 IDE 浏览器控制；Firefox 版保留下载接管所需权限。扩展不会把配对令牌放入 URL 查询串。
 
 ## 私网地址
 
 扩展默认拒绝私网与回环下载地址。确需局域网下载时，需要在扩展中开启“允许私网与回环地址”，并在应用侧显式设置 `YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE=1` 后重启；应用侧默认始终拒绝私网目标以降低 SSRF 风险。
+
+
+## 页面资源与远程任务
+
+- 弹窗支持扫描当前页面已加载的视频、音频、图片和链接，勾选后批量提交到下载中心。
+- 远程模式下列出服务器任务，支持暂停、恢复与删除；任务请求走现有安全通道。
+- 远程提交会携带文件名、Referer、User-Agent、Cookie 与安全请求头；服务端仍按白名单过滤。
+
+## 远程服务器
+
+在扩展弹窗填写 Yuna Headless Server 地址与管理员生成的一次性配对码即可。首次配对使用 SPAKE2，配对码不经过网络传输；之后使用 mutualKey 挑战响应重连，业务帧使用 AES-256-GCM 严格序号信封。
+
+- 远程模式需要服务器启用 YUNA_REMOTE_EXTENSION_ENABLED=1 并配置 YUNA_REMOTE_EXTENSION_PUBLIC_URL。
+- 生产环境必须使用受浏览器信任的 wss:// 证书。
+- 远程配对与凭据存储在扩展本地；管理员可在服务端撤销。

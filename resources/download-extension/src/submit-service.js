@@ -24,6 +24,29 @@
     var bridgeApi = options.bridgeApi;
     var nativeClient = options.nativeClient;
     var socketClient = options.socketClient;
+    var remoteClient = options.remoteClient;
+
+    /** 判断提交结果是否未知 */
+    function isUnknownResult(error) {
+      var message = String((error && error.message) || '');
+      return (
+        message === 'native-timeout' ||
+        message === 'remote-timeout' ||
+        message === 'ws-timeout' ||
+        message.indexOf('timed out') >= 0 ||
+        message.indexOf('timeout') >= 0
+      );
+    }
+
+    /** 构造未知结果 */
+    function unknownResult(error) {
+      return {
+        ok: false,
+        unknown: true,
+        reason: (error && error.reason) || 'result-unknown',
+        message: (error && error.message) || '提交结果未知，请检查任务列表',
+      };
+    }
 
     /**
      * 读取当前地址的 Cookie
@@ -52,7 +75,11 @@
      * 清理失效令牌
      */
     async function clearToken() {
-      await api.storage.local.set({ token: '', clientId: '' });
+      if (options.clearToken) {
+        await options.clearToken();
+      } else {
+        await api.storage.local.set({ token: '', clientId: '' });
+      }
       if (options.onAuthFailure) {
         options.onAuthFailure();
       }
@@ -78,6 +105,32 @@
      */
     async function submitPayload(payload) {
       var config = await options.readConfig();
+      if (config.remoteUrl && remoteClient && remoteClient.isConnected()) {
+        try {
+          var remoteResult = await remoteClient.submit(payload);
+          options.setBadge('✓');
+          await api.storage.local.set({ lastError: '' });
+          return {
+            ok: true,
+            taskId: remoteResult.taskId,
+            transport: 'remote',
+          };
+        } catch (remoteError) {
+          var remoteReason = remoteError.reason || 'remote-unavailable';
+          if (isUnknownResult(remoteError)) {
+            await options.rememberError(remoteReason, remoteError.message);
+            return unknownResult(remoteError);
+          }
+          if (TERMINAL_REASONS.indexOf(remoteReason) >= 0) {
+            await options.rememberError(remoteReason, remoteError.message);
+            return {
+              ok: false,
+              reason: remoteReason,
+              message: remoteError.message,
+            };
+          }
+        }
+      }
       if (!config.token) {
         return {
           ok: false,
@@ -102,6 +155,10 @@
           };
         } catch (nativeError) {
           var reason = nativeError.reason || 'native-unavailable';
+          if (isUnknownResult(nativeError)) {
+            await options.rememberError(reason, nativeError.message);
+            return unknownResult(nativeError);
+          }
           if (reason === 'invalid-token' || reason === 'token-revoked') {
             await clearToken();
             await options.rememberError(reason, nativeError.message);
@@ -125,6 +182,10 @@
           };
         } catch (wsError) {
           var wsReason = wsError.reason || 'ws-unavailable';
+          if (isUnknownResult(wsError)) {
+            await options.rememberError(wsReason, wsError.message);
+            return unknownResult(wsError);
+          }
           if (wsReason === 'invalid-token' || wsReason === 'token-revoked') {
             await clearToken();
             await options.rememberError(wsReason, wsError.message);
@@ -143,6 +204,9 @@
           await clearToken();
         }
         await options.rememberError(error.reason, error.message);
+        if (isUnknownResult(error)) {
+          return unknownResult(error);
+        }
         return { ok: false, reason: error.reason, message: error.message };
       }
     }

@@ -1,5 +1,7 @@
 /**
- * explorerSettingsNormalize �?资源管理器视图设置的规整、编辑器设置映射与嵌套规则文本解析�? * 类型与默认值仍�?explorerSettings 维护，本模块只承载转换逻辑�? */
+ * 资源管理器视图设置规整：设置映射与嵌套规则文本解析。
+ * 类型与默认值仍由 explorerSettings 维护，本模块只承载转换逻辑。
+ */
 
 import { DEFAULT_AUTO_REVEAL_EXCLUDE } from '../../../../../../../shared/ide/explorerGlob';
 import type { IncrementalNamingMode } from '../../../../../../../shared/ide/incrementalNaming';
@@ -31,7 +33,7 @@ function stringListOr(value: unknown, fallback: readonly string[]): string[] {
 	return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
 }
 
-/** 自动定位模式规整（兼容历史布尔持久化�?*/
+/** 自动定位模式规整（兼容历史布尔持久化） */
 function autoRevealModeOf(value: unknown): ExplorerAutoRevealMode {
 	if (value === true) {
 		return 'on';
@@ -42,7 +44,7 @@ function autoRevealModeOf(value: unknown): ExplorerAutoRevealMode {
 	return value === 'focusNoScroll' || value === 'on' || value === 'off' ? value : 'on';
 }
 
-/** 重名增量命名策略规整（非法取值回�?simple�?*/
+/** 重名增量命名策略规整（非法取值回落到 simple） */
 function incrementalNamingModeOf(value: unknown): IncrementalNamingMode {
 	return value === 'smart' || value === 'disabled' ? value : 'simple';
 }
@@ -60,28 +62,30 @@ function clampedIntOr(value: unknown, fallback: number, range: { min: number; ma
 	return Math.min(range.max, Math.max(range.min, Math.round(value)));
 }
 
-/** 撤销确认级别规整（非法取值回�?default�?*/
+/** 撤销确认级别规整（非法取值回落到 default） */
 function confirmUndoOf(value: unknown): ExplorerConfirmUndo {
 	return enumOf(value, ['verbose', 'default', 'light'] as const, 'default');
 }
 
-/** 路径分隔符规整（非法取值回�?auto�?*/
+/** 路径分隔符规整（非法取值回落到 auto） */
 function pathSeparatorOf(value: unknown): ExplorerPathSeparator {
 	return enumOf(value, ['auto', '/', '\\'] as const, 'auto');
 }
 
-/** 缩进参考线模式规整（非法取值回�?onHover�?*/
+/** 缩进参考线模式规整（非法取值回落到 onHover） */
 function indentGuidesOf(value: unknown): ExplorerIndentGuidesMode {
 	return enumOf(value, ['always', 'onHover', 'none'] as const, 'onHover');
 }
 
 /**
- * 规整资源管理器视图设置：非法枚举/类型回落默认值�? * @param partial 来源设置（可为空�? */
+ * 规整资源管理器视图设置：非法枚举/类型回落默认值。
+ * @param partial 来源设置（可为空）
+ */
 export function normalizeExplorerViewSettings(
 	partial: Partial<ExplorerViewSettings> | null | undefined,
 ): ExplorerViewSettings {
 	const src = partial ?? {};
-	/** 嵌套规则：非对象回落默认，值统一转为字符�?*/
+	/** 嵌套规则：非对象回落默认，值统一转为字符串 */
 	const patterns: Record<string, string> = {};
 	const rawPatterns = src.fileNestingPatterns;
 	if (rawPatterns && typeof rawPatterns === 'object') {
@@ -173,7 +177,8 @@ export type ExplorerEditorSettingsSource = {
 };
 
 /**
- * 从编辑器设置映射出资源管理器视图设置�? * @param source 编辑器设置（缺省用默认值）
+ * 从编辑器设置映射出资源管理器视图设置。
+ * @param source 编辑器设置（缺省用默认值）
  */
 export function explorerViewSettingsFromEditorSettings(
 	source: ExplorerEditorSettingsSource | null | undefined,
@@ -216,7 +221,8 @@ export function explorerViewSettingsFromEditorSettings(
 }
 
 /**
- * 文件嵌套规则格式化为设置文本（每�?`父模�?= 子模�?, 子模�?`）�? * @param patterns 嵌套规则
+ * 文件嵌套规则格式化为设置文本（每行 `父模式 = 子模式, 子模式`）。
+ * @param patterns 嵌套规则
  */
 export function formatFileNestingPatterns(patterns: Record<string, string>): string {
 	return Object.entries(patterns)
@@ -225,7 +231,8 @@ export function formatFileNestingPatterns(patterns: Record<string, string>): str
 }
 
 /**
- * 解析设置文本为文件嵌套规则（忽略空行与注释；缺少 `=` 的行跳过）�? * @param text 多行文本
+ * 解析设置文本为文件嵌套规则（忽略空行与注释；缺少 `=` 的行跳过）。
+ * @param text 多行文本
  */
 export function parseFileNestingPatterns(text: string): Record<string, string> {
 	const result: Record<string, string> = {};

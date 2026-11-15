@@ -209,6 +209,7 @@ export const createAria2Submitter = (
       const built = await buildAria2Request(payload, {
         getDefaultDir,
         resolveHost: deps.resolveHost,
+        allowPrivateHosts: deps.allowPrivateHosts,
       });
       if (built.media) {
         const dir = readOptionString(built.options.dir) ?? getDefaultDir();

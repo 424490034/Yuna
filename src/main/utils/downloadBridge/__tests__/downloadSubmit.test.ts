@@ -45,6 +45,14 @@ describe('buildAria2Request', () => {
     expect(result.hasCookies).toBe(true);
   });
 
+  it('显式允许时才接受私网地址', async () => {
+    const result = await buildAria2Request(
+      { url: 'http://192.168.1.10/file.bin' },
+      { resolveHost: resolvePublic, allowPrivateHosts: true },
+    );
+    expect(result.url).toBe('http://192.168.1.10/file.bin');
+  });
+
   it('拒绝私网地址与非白名单协议', async () => {
     await expect(
       buildAria2Request(

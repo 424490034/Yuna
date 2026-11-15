@@ -235,6 +235,41 @@ export interface HealthCheckResult extends BridgeHealthInfo {
   pairing: PairPhase | 'idle';
   /** 当前令牌是否有效 */
   authenticated?: boolean;
-  /** 当前客户端标识 */
+  /** ��ǰ�ͻ��˱�ʶ */
   clientId?: string;
+}
+
+/** Bridge task status exposed to browser extensions */
+export type BridgeTaskStatus =
+  | 'downloading'
+  | 'queued'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'removed';
+
+/** Compact task snapshot for the browser extension */
+export interface BridgeTaskSummary {
+  /** Task identifier (aria2 GID) */
+  id: string;
+  /** Display name */
+  name: string;
+  /** Normalized status */
+  status: BridgeTaskStatus;
+  /** Downloaded bytes */
+  bytesDone: number;
+  /** Total bytes, zero when unknown */
+  bytesTotal: number;
+  /** Download speed in bytes per second */
+  speedBps: number;
+  /** Progress from 0 to 1 */
+  progress: number;
+  /** Output directory */
+  dir: string;
+}
+
+/** Task list response */
+export interface BridgeTaskListResult {
+  /** Task snapshots */
+  tasks: BridgeTaskSummary[];
 }

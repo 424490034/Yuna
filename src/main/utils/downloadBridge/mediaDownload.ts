@@ -1,8 +1,16 @@
+import path from 'node:path';
+import { getUserDataPath } from '../aria2/utils';
 import { createMediaDownloader } from './mediaDownloadRunner';
-import type { MediaDownloader, MediaDownloadTask } from './mediaDownloadTypes';
+import { createMediaTaskStore } from './mediaTaskStore';
+import { getMediaSegmentEngine } from './mediaSegmentEngineRegistry';
+import type {
+  MediaDownloader,
+  MediaDownloadTask,
+} from './mediaDownloadTypes';
 
 export * from './mediaDownloadTypes';
 export { createMediaDownloader } from './mediaDownloadRunner';
+export { createMediaTaskStore } from './mediaTaskStore';
 export { buildMediaFfmpegArgs, applyMediaProgress } from './mediaDownloadModel';
 
 /** 共享媒体下载器 */
@@ -16,6 +24,10 @@ export const getSharedMediaDownloader = (): MediaDownloader => {
   if (!sharedMediaDownloader) {
     sharedMediaDownloader = createMediaDownloader({
       allowPrivateHosts: process.env.YUNA_MEDIA_ALLOW_PRIVATE === '1',
+      createSegmentEngine: getMediaSegmentEngine,
+      taskStore: createMediaTaskStore(
+        path.resolve(getUserDataPath(), './aria2', 'media-tasks.json'),
+      ),
       onFinished: (task: MediaDownloadTask) => {
         if (task.status !== 'completed' && task.status !== 'failed') {
           return;

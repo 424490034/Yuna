@@ -148,6 +148,8 @@ export const scanDownloadPluginMarketplace = async (
         author: manifest.author,
         packagePath,
         tags: [...manifest.hooks],
+        marketplaceSource: 'bundled',
+        channel: 'stable',
         builtinInstalled: Boolean(installedVersion),
         updateAvailable,
       };

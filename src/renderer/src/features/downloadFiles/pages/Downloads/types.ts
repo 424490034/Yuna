@@ -1,3 +1,4 @@
+import type { Aria2TaskErrorDiagnosis } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type { Aria2MonitorTask } from '../../../../../../main/utils/aria2/types/monitor';
 
 /** 任务类型 */
@@ -53,6 +54,8 @@ export interface DownloadTaskView {
   finishedAt: number;
   /** 错误信息 */
   errorMessage: string;
+  /** 错误分类与修复建议 */
+  errorDiagnosis?: Aria2TaskErrorDiagnosis;
   /** 是否 BT 任务 */
   isBitTorrent: boolean;
   /** 是否可管理存储 */

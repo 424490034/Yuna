@@ -5,6 +5,7 @@ import {
 } from '../constants.js';
 import { usageError } from '../errors.js';
 import { formatNdjson, toTaskStats } from '../format.js';
+import { fetchMdxpTasks } from './mdxpHelper.js';
 
 // 构建一行统计载荷
 export function buildStatsPayload(tasks, now = new Date()) {
@@ -70,7 +71,12 @@ export async function runWatch(context) {
         break;
       }
 
-      const tasks = await fetchStatsTasks(client);
+      const tasks = context.mdxpClient
+        ? [
+            ...(await fetchMdxpTasks(context.mdxpClient, 'active')),
+            ...(await fetchMdxpTasks(context.mdxpClient, 'waiting')),
+          ]
+        : await fetchStatsTasks(client);
       const now = typeof context.now === 'function' ? context.now() : new Date();
       write(formatNdjson(buildStatsPayload(tasks, now)));
 

@@ -654,4 +654,34 @@ describe('aria2 download core', () => {
     await historyCore.removeTask('0000000000000000');
     expect(memory.remove).toHaveBeenCalledWith('0000000000000000');
   });
+
+  it('附加请求头与 Cookie 合并到 aria2 选项', async () => {
+    await core.addTasks({
+      uris: ['https://example.com/a.zip'],
+      headers: {
+        Accept: 'application/zip',
+        'X-Ignored': 'no',
+        Authorization: 'Bearer token',
+      },
+      cookies: [
+        { name: 'sid', value: 'abc' },
+        { name: 'bad;name', value: 'x' },
+      ],
+      referrer: 'https://example.com/page',
+      userAgent: 'Agent/1.0',
+    });
+    const call = calls.find((item) => item.method === 'aria2.addUri');
+    expect(call?.params[2]).toEqual(
+      expect.objectContaining({
+        referer: 'https://example.com/page',
+        'user-agent': 'Agent/1.0',
+        header: [
+          'Accept: application/zip',
+          'Authorization: Bearer token',
+          'Cookie: sid=abc',
+        ],
+      }),
+    );
+  });
+
 });

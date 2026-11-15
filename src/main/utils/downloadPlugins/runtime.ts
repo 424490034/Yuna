@@ -2,6 +2,7 @@ import { createPluginCapabilities } from './capabilities';
 import type { DownloadPluginCapabilityHost } from './capabilities';
 import { createDownloadPluginCommandRuntime } from './commandRuntime';
 import { mergeBeforeCreateEffects } from './effectPolicy';
+import type { FinalizeJournalStore } from './finalizeJournal';
 import { runWithTimeout, toErrorMessage } from './hookRunner';
 import type { DownloadPluginRegistry } from './registryTypes';
 import { createDownloadPluginTerminalRuntime } from './terminalRuntime';
@@ -30,6 +31,13 @@ export interface DownloadPluginRuntimeOptions {
   now?: () => number;
   /** 站内通知投递 */
   broadcast?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
+  /** 解析实际生效权限 */
+  resolvePermissions?: (
+    pluginId: string,
+    manifest: DownloadPluginManifest,
+  ) => ReadonlyArray<string>;
+  /** finalize 文件 journal */
+  finalizeJournal?: FinalizeJournalStore;
 }
 
 /** 下载插件运行时接口 */
@@ -62,6 +70,8 @@ export const createDownloadPluginRuntime = ({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   now = () => Date.now(),
   broadcast,
+  resolvePermissions,
+  finalizeJournal,
 }: DownloadPluginRuntimeOptions): DownloadPluginRuntime => {
   const metadataStore = new Map<string, Map<string, string>>();
 
@@ -158,6 +168,9 @@ export const createDownloadPluginRuntime = ({
       capabilityHost,
       scopeId,
       writableMetadata,
+      resolvePermissions
+        ? resolvePermissions(manifest.id, manifest)
+        : undefined,
     ),
   });
 
@@ -191,6 +204,7 @@ export const createDownloadPluginRuntime = ({
     registry,
     timeoutMs,
     buildApi,
+    finalizeJournal,
   });
   const commands = createDownloadPluginCommandRuntime({
     registry,

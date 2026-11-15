@@ -69,6 +69,31 @@ describe('下载列表工具函数', () => {
     expect(task.statusText).toBe('错误');
   });
 
+  it('错误任务附带分类与修复建议', () => {
+    const auth = toTaskView(
+      createTask({
+        status: 'error',
+        errorCode: '1',
+        errorMessage: 'HTTP 403 Forbidden',
+      }),
+    );
+    expect(auth.errorDiagnosis?.category).toBe('auth');
+    expect(auth.errorDiagnosis?.retryable).toBe(false);
+    expect(auth.errorDiagnosis?.suggestion).toContain('令牌');
+
+    const transient = toTaskView(
+      createTask({
+        status: 'error',
+        errorCode: '6',
+        errorMessage: 'connection reset by peer',
+      }),
+    );
+    expect(transient.errorDiagnosis?.category).toBe('network');
+    expect(transient.errorDiagnosis?.retryable).toBe(true);
+
+    expect(toTaskView(createTask()).errorDiagnosis).toBeUndefined();
+  });
+
   it('BT 任务按做种端标识与完成度判定做种', () => {
     const flagged = toTaskView(
       createTask({

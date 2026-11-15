@@ -11,6 +11,7 @@ import {
   type BridgeSubmissionService,
 } from './bridgeSubmission';
 import { createBridgeHttpApp } from './bridgeHttp';
+import type { BridgeTaskController } from './bridgeTasks';
 import { BridgeConnectionRegistry } from './connectionRegistry';
 import type { DownloadSubmitter } from './downloadSubmit';
 import { BridgeError } from './errors';
@@ -35,6 +36,8 @@ export interface DownloadBridgeServerOptions {
   pairing: PairingService;
   /** 下载提交器 */
   submitter: DownloadSubmitter;
+  /** Optional local task controller */
+  tasks?: BridgeTaskController;
   /** 候选端口 */
   ports?: readonly number[];
   /** 时钟 */
@@ -51,6 +54,7 @@ export class DownloadBridgeServer {
   private readonly ports: readonly number[];
   private readonly connections = new BridgeConnectionRegistry();
   private readonly submission: BridgeSubmissionService;
+  private readonly tasks: BridgeTaskController | undefined;
   private httpServer: http.Server | null = null;
   private detachWebSocket: (() => void) | null = null;
   private port: number | null = null;
@@ -59,6 +63,7 @@ export class DownloadBridgeServer {
     this.store = options.store;
     this.pairing = options.pairing;
     this.ports = options.ports ?? DOWNLOAD_BRIDGE_PORTS;
+    this.tasks = options.tasks;
     this.submission = createBridgeSubmissionService({
       submitter: options.submitter,
       store: options.store,
@@ -78,6 +83,7 @@ export class DownloadBridgeServer {
       pairing: this.pairing,
       authenticator: createBridgeAuthenticator(this.store),
       submission: this.submission,
+      tasks: this.tasks,
       getPort: () => this.port,
       getHealth: () => this.getHealth(),
       getPairingPhase: () => this.pairing.getPhase(),

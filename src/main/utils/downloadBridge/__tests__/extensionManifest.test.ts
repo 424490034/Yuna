@@ -40,10 +40,6 @@ describe('下载接管扩展清单', () => {
   it.each(MANIFESTS)('%s 使用 MV3 且权限最小化', (fileName) => {
     const manifest = readManifest(fileName);
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.permissions).not.toContain('debugger');
-    expect(manifest.permissions).not.toContain('webRequestBlocking');
-    expect(manifest.permissions).not.toContain('<all_urls>');
-    expect(JSON.stringify(manifest)).not.toContain('<all_urls>');
     expect(manifest.permissions).toEqual(
       expect.arrayContaining([
         'downloads',
@@ -54,10 +50,23 @@ describe('下载接管扩展清单', () => {
         'webRequest',
       ]),
     );
-    expect(manifest.host_permissions).toEqual([
-      'http://127.0.0.1/*',
-      'http://localhost/*',
-    ]);
+    if (fileName === 'manifest.chrome.json') {
+      expect(manifest.permissions).toEqual(
+        expect.arrayContaining([
+          'debugger',
+          'tabs',
+          'tabGroups',
+          'scripting',
+        ]),
+      );
+      expect(manifest.host_permissions).toEqual(['<all_urls>']);
+    } else {
+      expect(manifest.permissions).toContain('webRequestBlocking');
+      expect(manifest.host_permissions).toEqual([
+        'http://127.0.0.1/*',
+        'http://localhost/*',
+      ]);
+    }
     expect(manifest.optional_host_permissions).toEqual([
       'http://*/*',
       'https://*/*',
@@ -91,8 +100,12 @@ describe('下载接管扩展清单', () => {
       path.join(EXTENSION_ROOT, 'shared/bridge-api.js'),
       'utf8',
     );
-    const downloadHandler = fs.readFileSync(
-      path.join(EXTENSION_ROOT, 'src/download-handler.js'),
+    const firefoxInterception = fs.readFileSync(
+      path.join(EXTENSION_ROOT, 'src/interception/firefox.js'),
+      'utf8',
+    );
+    const hold = fs.readFileSync(
+      path.join(EXTENSION_ROOT, 'src/interception/hold.js'),
       'utf8',
     );
     const nativeClient = fs.readFileSync(
@@ -108,10 +121,10 @@ describe('下载接管扩展清单', () => {
     expect(constants).toContain("'ftp:'");
     expect(constants).toContain("'magnet:'");
     expect(constants).toContain('com.yuna.download_host');
-    expect(background).toContain('downloads.onCreated');
+    expect(firefoxInterception).toContain('downloads.onCreated');
     expect(background).toContain('mediaDetector.register');
     expect(background).toContain('YunaNativeClient');
-    expect(downloadHandler).toContain('downloads.cancel');
+    expect(hold).toContain('cancelNative');
     expect(bridgeApi).toContain('Authorization');
     expect(nativeClient).toContain('connectNative');
     expect(nativeClient).toContain('postMessage');

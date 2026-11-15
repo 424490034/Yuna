@@ -1,6 +1,7 @@
 import { aria2Logger } from '../../logger';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type { DownloadPluginNotifyEvent } from '../types';
+import { effectivePermissions } from '../permissions';
 import { buildExternalPluginDefinition } from './definition';
 import type { DownloadPluginSyncResult } from './externalTypes';
 import {
@@ -110,6 +111,11 @@ export const syncInstalledPlugins = async ({
           registry,
           packageDir: record.packageDir,
           notify,
+          resolvePermissions: (target) =>
+            effectivePermissions(
+              target,
+              store.load().plugins[id]?.grants,
+            ),
         }),
       );
       if (record.lastError !== undefined) {

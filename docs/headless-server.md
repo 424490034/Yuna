@@ -70,6 +70,15 @@ src/server/
 | POST | `/api/tasks/pause-all` | 暂停全部活动与等待任务 |
 | POST | `/api/tasks/resume-all` | 恢复全部已暂停任务 |
 | POST | `/api/tasks/clear-stopped` | 清理全部已停止任务记录 |
+| GET | `/api/auth/status` | 公开认证状态，含 TLS 与配对可用性 |
+| POST | `/api/auth/pair/request` | 公开申请设备码，body：`{ clientName, deviceId? }` |
+| POST | `/api/auth/pair/poll` | 公开轮询设备码，body：`{ requestId }`，令牌只下发一次 |
+| GET | `/api/auth/pair/pending` | 操作员读取待审批设备码 |
+| POST | `/api/auth/pair/approve` | 操作员批准/拒绝，body：`{ requestId, approve }` |
+| GET | `/api/auth/devices` | 操作员读取已配对设备 |
+| DELETE | `/api/auth/devices/:id` | 操作员撤销设备令牌 |
+| POST | `/mdxp` | MDXP 兼容 JSON-RPC 入口，body 上限 4MiB |
+| GET | `/mdxp/events` | MDXP SSE 任务进度与统计事件 |
 | POST | `/api/tasks/:gid/select-files` | 选择 BT 任务要下载的文件，body：`{ indexes: number[] }` |
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
 | POST | `/api/tasks/:gid/pause` | 暂停活动或等待任务 |
@@ -104,6 +113,84 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   -d '{"uris":["https://example.com/file.zip"]}' \
   http://127.0.0.1:17800/api/tasks
 ```
+
+### 设备配对、TLS 与 MDXP
+
+设备配对使用一次性设备码，令牌只下发一次：
+
+```bash
+# 1. 客户端申请设备码
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"clientName":"nas-cli"}' \
+  http://127.0.0.1:17800/api/auth/pair/request
+
+# 2. 操作员在 Web 控制台批准，或调用 API
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"requestId":"<requestId>","approve":true}' \
+  http://127.0.0.1:17800/api/auth/pair/approve
+
+# 3. 客户端领取令牌
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"requestId":"<requestId>"}' \
+  http://127.0.0.1:17800/api/auth/pair/poll
+```
+
+设备令牌与操作员令牌都支持 `Authorization: Bearer` 或 `x-yuna-token`。设备管理接口只接受操作员令牌。设备令牌以 SHA-256 摘要持久化到 `YUNA_DEVICE_TOKENS_FILE`，文件权限尽力收紧为 `0600`。
+
+启用内置 TLS：
+
+```bash
+YUNA_TLS_CERT_FILE=./certs/server.crt \
+YUNA_TLS_KEY_FILE=./certs/server.key \
+pnpm server:start
+```
+
+证书与私钥必须同时配置，且私钥不得提交。需要反向代理时保持 `YUNA_TRUST_PROXY` 为空；仅在可信代理链下配置 `loopback` 或精确 IP 列表。
+
+MDXP 兼容接口：
+
+- `POST /mdxp` 支持 `yuna/initialize`、`system/ping`、`download/add`、`task/list`、`task/get`、`task/pause`、`task/resume`、`task/remove`、`stats/get`、`engine/status`。
+- `GET /mdxp/events` 使用 SSE 推送 `$/task/progress`、`$/task/completed`、`$/task/error`、`$/stats`。
+- 远程 CLI 使用设备令牌访问；本机回环仍可免密。
+
+```bash
+# 远程 CLI 配对并写入本地配置
+node tools/download-cli/bin/yuna-download.js pair --remote --host nas.local --port 17800
+
+# 后续命令默认走 MDXP
+node tools/download-cli/bin/yuna-download.js list --remote --host nas.local --port 17800
+```
+
+### 远程浏览器扩展安全桥
+
+远程扩展默认关闭。启用后必须提供公开的 WSS 地址，并建议同时配置 TLS：
+
+```bash
+YUNA_REMOTE_EXTENSION_ENABLED=1 \
+YUNA_REMOTE_EXTENSION_PUBLIC_URL=wss://nas.example.com \
+YUNA_BRIDGE_DATA_DIR=/config/bridge \
+pnpm server:start
+```
+
+操作员先创建一次性配对码：
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/bridge/pairing/code
+```
+
+扩展输入该配对码后完成 SPAKE2 配对，配对码不会通过网络发送。之后扩展使用 `credentialId + mutualKey` 挑战响应重连，业务帧使用 AES-256-GCM 严格序号信封。服务端路由：
+
+- `GET /bridge/discovery`
+- `POST /bridge/nonce`
+- `WS /bridge/pair?nonce=...`
+- `WS /bridge/v1`
+- `GET /api/bridge/status`
+- `GET /api/bridge/credentials`
+- `DELETE /api/bridge/credentials/:id`
+
+启用远程桥前必须确保反向代理保留 `Host`、`Origin`、`Upgrade`、`Connection`、`Sec-WebSocket-Protocol`，且不要把 `X-Forwarded-*` 当作可信来源。
 
 ### BT 任务详情与文件选择
 
@@ -173,7 +260,16 @@ curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | --- | --- | --- |
 | `YUNA_SERVER_HOST` | `127.0.0.1` | 监听地址；非回环地址必须设置令牌 |
 | `YUNA_SERVER_PORT` | `17800` | 服务端口 |
-| `YUNA_AUTH_TOKEN` | 空 | 访问令牌；非本机绑定时强制要求 |
+| `YUNA_AUTH_TOKEN` | 空 | 操作员令牌；非本机绑定时缺少会自动生成文件令牌 |
+| `YUNA_OPERATOR_TOKEN_FILE` | `$YUNA_DATA_DIR/operator-token` | 操作员令牌持久化文件 |
+| `YUNA_DEVICE_TOKENS_FILE` | `$YUNA_DATA_DIR/device-tokens.json` | 设备令牌摘要文件 |
+| `YUNA_TLS_CERT_FILE` | 空 | TLS 证书；与私钥必须同时配置 |
+| `YUNA_TLS_KEY_FILE` | 空 | TLS 私钥；与证书必须同时配置 |
+| `YUNA_TRUST_PROXY` | `false` | 可信代理，支持 `loopback` 或逗号分隔 IP |
+| `YUNA_REQUIRE_AUTH` | 空 | 设为 `1` 时本机回环也强制操作员令牌 |
+| YUNA_REMOTE_EXTENSION_ENABLED | alse | 是否启用远程浏览器扩展 WSS 安全桥 |
+| YUNA_REMOTE_EXTENSION_PUBLIC_URL | 空 | 公开 ws/wss 地址；启用远程桥时必填 |
+| YUNA_BRIDGE_DATA_DIR | $YUNA_DATA_DIR/bridge | 远程桥实例与凭据目录 |
 | `YUNA_DOWNLOAD_DIR` | `./downloads` | 默认下载目录 |
 | `YUNA_ALLOWED_DIRS` | 默认目录 | 允许写入的目录白名单，逗号分隔 |
 | `YUNA_ARIA2_RPC_URL` | `http://127.0.0.1:6800/jsonrpc` | aria2 JSON-RPC 地址 |
@@ -193,8 +289,10 @@ Web UI 支持全局速度/任务计数、添加任务、单任务与全局暂停
 
 ## 5. 安全模型
 
-- 默认只绑定 `127.0.0.1`，本机可免密；绑定 `0.0.0.0` 时没有令牌会直接拒绝启动。
-- 令牌使用常量时间比较，支持 Bearer 与 `x-yuna-token`。
+- 默认只绑定 `127.0.0.1`，本机可免密；绑定 `0.0.0.0` 时缺少环境令牌会自动生成 `operator-token` 文件，避免无鉴权暴露。
+- 操作员令牌与设备令牌都使用 SHA-256 摘要后常量时间比较，支持 Bearer 与 `x-yuna-token`。
+- 设备配对令牌只下发一次，默认 5 分钟过期；设备管理只接受操作员令牌。
+- 内置 TLS 仅在证书与私钥同时配置时启用，启动时校验私钥/证书匹配；不提供忽略证书错误开关。
 - 下载目录必须为绝对路径，并位于白名单内；创建目录后再次用 `realpath` 校验，阻止符号链接逃逸。
 - aria2 选项过滤：禁止 `on-*`（命令执行钩子）、`rpc-*`、`input-file`、`save-session`、`log`、`dir`、`out`、`dht-file-path*` 等。
 - 地址仅允许配置的协议，拒绝控制字符与畸形 magnet。
@@ -210,7 +308,7 @@ pnpm exec tsgo --noEmit -p src/server/tsconfig.json
 pnpm exec tsc -p src/server/tsconfig.build.json
 
 # 3. 启动服务（默认本机 17800，需要本机已有 aria2 RPC）
-node dist-server/index.js
+node dist-server/server/index.js
 
 # 4. 定向测试
 pnpm exec jest src/server --runInBand
@@ -242,7 +340,8 @@ docker compose up --build
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 全链路未完全迁移**：Phase 2-B 已支持任务详情中的 BT 字段与 `select-file` 文件选择；磁力元数据预取、BT 输出冲突预留、历史库与插件钩子仍待后续阶段迁移。
 3. **下载完成通知、SQLite 历史库与 NAT 诊断**仍绑定桌面端；Headless 历史已改为 JSON 持久化，但尚未迁移到 SQLite，也不包含完整下载元数据。
-4. **多用户/权限模型**未实现：当前为单令牌、单租户。
-5. **TLS**未内置：建议通过反向代理提供 HTTPS，或在后续阶段增加证书配置。
+4. **多用户/权限模型**未实现：当前为单操作员令牌 + 多设备令牌、单租户。
+5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
+6. **MDXP**：已实现任务管理兼容子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 
-下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 迁移 BT/Magnet 元数据与 SQLite 历史 → 增加 NAT 诊断、可选 TLS 与多用户令牌。
+下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 迁移 BT/Magnet 元数据与 SQLite 历史 → 增加 NAT 诊断、多用户令牌与 MDXP 媒体能力。

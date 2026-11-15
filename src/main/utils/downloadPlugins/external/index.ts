@@ -8,6 +8,11 @@ export {
   type ExternalDefinitionOptions,
 } from './definition';
 export {
+  PluginConsentRequiredError,
+  inspectInstallExternalPlugin,
+  inspectUpdateExternalPlugin,
+} from './lifecycle';
+export {
   createExternalPluginRecordStore,
   resolveExternalPluginBaseDir,
   resolvePackageRoot,
@@ -29,6 +34,8 @@ export type {
   DownloadPluginGraphEdge,
   DownloadPluginGraphNode,
   DownloadPluginHookContribution,
+  DownloadPluginInstallOptions,
+  DownloadPluginInstallOutcome,
   DownloadPluginInstallRecord,
   DownloadPluginInstallResult,
   DownloadPluginInstalledState,

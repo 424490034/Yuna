@@ -23,6 +23,7 @@ import { parseConfigNumber } from '../utils';
 import { NatSettingsPanel } from './NatSettingsPanel';
 import { NatDiagnosticsPanel } from './NatDiagnosticsPanel';
 import { GeoIpPanel } from './GeoIpPanel';
+import { MediaToolsPanel } from './MediaToolsPanel';
 import { NetworkStatusPanel } from './NetworkStatusPanel';
 import { SpeedLimitSettingsPanel } from './SpeedLimitSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
@@ -150,6 +151,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     'geoip',
     'speedLimit',
     'proxy',
+    'mediaTools',
   ].includes(card?.id ?? '');
 
   // 打开时加载偏好
@@ -326,6 +328,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         {card?.id === 'geoip' ? <GeoIpPanel /> : null}
         {card?.id === 'speedLimit' ? <SpeedLimitSettingsPanel /> : null}
         {card?.id === 'proxy' ? <ProxySettingsPanel /> : null}
+        {card?.id === 'mediaTools' ? <MediaToolsPanel /> : null}
         {card?.id === 'network' ? <NetworkStatusPanel /> : null}
         {!customCard
           ? card?.groups.map((group) => (

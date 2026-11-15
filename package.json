@@ -43,10 +43,12 @@
     "start": "vite > output.txt 2>&1",
     "start:debug": "cross-env YUNA_DEBUG_CDP_PORT=9222 YUNA_DEBUG_INSPECT_PORT=9229 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata vite > output-debug.txt 2>&1",
     "start:debug:ide": "cross-env YUNA_DEBUG_CDP_PORT=9223 YUNA_DEBUG_INSPECT_PORT=9230 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide YUNA_PREFIX_DUMP_DIR=node_modules/.cache/yuna-prefix-dumps YUNA_DEBUG_STARTUP=ide vite > output-debug-ide.txt 2>&1",
+    "start:debug:extension": "cross-env YUNA_DEBUG_CDP_PORT=9224 YUNA_DEBUG_INSPECT_PORT=9231 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-e2e-userdata-extension YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE=1 vite > output-debug-extension.txt 2>&1",
     "test:cdp:e2e": "node scripts/cdp-e2e/run.mjs",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
     "gen:browser-relay": "node scripts/generate-browser-relay-extension.mjs",
+    "build:extension-secure": "node scripts/build-download-extension-secure.mjs",
     "gen:pet-voice": "node scripts/gen-pet-voice-cues.mjs",
     "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
@@ -70,19 +72,27 @@
     "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
     "prepare:filee": "node scripts/prepare-filee.mjs",
-    "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs",
+    "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs && node scripts/generate-sbom.mjs",
+    "sbom": "node scripts/generate-sbom.mjs",
     "package": "node scripts/package-timer.mjs",
+    "package:preflight": "node scripts/package-timer.mjs --preflight",
     "package:win": "node scripts/package-timer.mjs --win",
-    "package:win:all": "node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win",
+    "package:win:x64": "node scripts/package-timer.mjs --win --x64",
+    "package:win:arm64": "node scripts/package-timer.mjs --win --arm64",
+    "package:win:all": "node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win --x64",
     "package:mac": "node scripts/package-timer.mjs --mac",
+    "package:mac:x64": "node scripts/package-timer.mjs --mac --x64",
+    "package:mac:arm64": "node scripts/package-timer.mjs --mac --arm64",
     "package:linux": "node scripts/package-timer.mjs --linux",
+    "package:linux:x64": "node scripts/package-timer.mjs --linux --x64",
+    "package:linux:arm64": "node scripts/package-timer.mjs --linux --arm64",
     "package:test": "node scripts/package-timer.mjs --test",
     "package:flatpak:host": "node scripts/package-flatpak-native-host.mjs",
     "plugin:keygen": "node scripts/generate-download-plugin-key.mjs",
     "plugin:sign": "node scripts/sign-download-plugin.mjs",
     "server:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p src/server/tsconfig.json",
     "server:build": "pnpm exec tsc -p src/server/tsconfig.build.json",
-    "server:start": "node dist-server/index.js",
+    "server:start": "node dist-server/server/index.js",
     "rebuild": "pnpm exec electron-rebuild -f -o better-sqlite3 && node scripts/copy-native-binding.cjs",
     "rebuild-pty": "echo 'skip node-pty rebuild (using prebuilt binaries)'",
     "gyp-configure": "cd src && node-gyp configure",
@@ -95,6 +105,7 @@
     "test": "jest",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
+    "test:e2e:extension": "tsx scripts/e2e-browser/extension/run.ts",
     "test:e2e:cli": "tsx scripts/e2e-cli/run.ts",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
@@ -191,7 +202,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk)/))"
+      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",
@@ -301,6 +312,8 @@
     "@motrix/nat-api": "^0.3.4",
     "@mozilla/readability": "^0.6.0",
     "@napi-rs/system-ocr": "1.0.2",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/context-async-hooks": "2.0.1",
     "@opentelemetry/core": "2.0.0",
@@ -709,15 +722,8 @@
       }
     ],
     "mac": {
-      "sign": ".erb/scripts/notarize.js",
       "notarize": false,
-      "target": {
-        "target": "default",
-        "arch": [
-          "arm64",
-          "x64"
-        ]
-      },
+      "target": "default",
       "type": "distribution",
       "hardenedRuntime": true,
       "entitlements": "assets/entitlements.mac.plist",
@@ -771,7 +777,6 @@
       "artifactName": "${productName}_Setup_${version}.${ext}",
       "executableName": "yuna",
       "legalTrademarks": "YunaPlatform",
-      "verifyUpdateCodeSignature": false,
       "icon": "assets/icon.ico",
       "fileAssociations": [
         {
@@ -795,8 +800,8 @@
           "to": "bin/"
         },
         {
-          "from": "resources/filee/win32/",
-          "to": "filee/win32/",
+          "from": "resources/filee/win32/${arch}/",
+          "to": "filee/win32/${arch}/",
           "filter": [
             "!**/*.pdb",
             "!**/*.xml"
@@ -863,10 +868,19 @@
         "from": "./assets/",
         "to": "assets",
         "filter": [
+          "!aria2/**",
           "!boot-clips/**",
           "!video.exe",
           "!ffprobe.exe"
         ]
+      },
+      {
+        "from": "./THIRD_PARTY_NOTICES.md",
+        "to": "./THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "./build/legal/",
+        "to": "./legal/"
       },
       {
         "from": "./resources/download-plugins/",
@@ -901,10 +915,6 @@
       {
         "from": "./build/ide/vendor/",
         "to": "ide/node_modules/"
-      },
-      {
-        "from": "./resources/browser-relay-extension/",
-        "to": "browser-relay-extension/"
       },
       {
         "from": "./resources/download-extension/",
@@ -960,6 +970,7 @@
     ],
     "beforePack": "./scripts/before-pack.cjs",
     "afterPack": "./scripts/after-pack.cjs",
+    "afterSign": "./.erb/scripts/notarize.js",
     "publish": {
       "provider": "github",
       "owner": "424490034",

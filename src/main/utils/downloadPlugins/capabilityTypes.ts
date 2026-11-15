@@ -120,6 +120,20 @@ export interface DownloadPluginHttpApi {
 }
 
 /** 插件能力集合 */
+export type DownloadPluginDigestAlgorithm = 'md5' | 'sha1' | 'sha256';
+
+export interface DownloadPluginCryptoApi {
+  digest(algorithm: DownloadPluginDigestAlgorithm, data: string): string;
+  hmac(
+    algorithm: DownloadPluginDigestAlgorithm,
+    key: string,
+    data: string,
+  ): string;
+  randomBytes(length: number): string;
+  base64Encode(data: string): string;
+  base64Decode(data: string): string;
+}
+
 export interface DownloadPluginCapabilities {
   /** 日志能力 */
   log?: DownloadPluginLogApi;
@@ -135,6 +149,8 @@ export interface DownloadPluginCapabilities {
   notify?: DownloadPluginNotifyApi;
   /** 受控 HTTP 能力 */
   http?: DownloadPluginHttpApi;
+  /** Controlled crypto operations */
+  crypto?: DownloadPluginCryptoApi;
 }
 
 /** 插件运行时接口 */

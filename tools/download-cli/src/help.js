@@ -14,11 +14,16 @@ export const HELP_TEXT = `${CLI_NAME} ${CLI_VERSION} - Yuna 下载中心本地 C
   pause <gid...>         暂停任务
   resume <gid...>        恢复任务
   remove <gid...>        移除任务
+  pair                   设备码配对 Headless/远程服务
   help [命令]            查看帮助
 
 连接选项：
-  --host <host>          服务主机，默认 127.0.0.1（仅允许本机回环地址）
+  --host <host>          服务主机，默认 127.0.0.1
   --port <port>          服务端口，默认自动发现，回退 14520 / 13114
+  --remote               启用远程模式（默认 HTTPS + MDXP）
+  --mdxp                 使用 MDXP JSON-RPC 接口
+  --protocol <http|https> 连接协议，远程默认 https
+  --allow-insecure       显式允许远程明文 HTTP
   --token <token>        访问 token（不建议，可能进入 shell 历史）
   --token-stdin          从 stdin 读取 token
   --config <path>        用户配置，默认 ~/.yuna-download-cli.json
@@ -35,6 +40,7 @@ export const HELP_TEXT = `${CLI_NAME} ${CLI_VERSION} - Yuna 下载中心本地 C
   ${CLI_NAME} list --status active
   ${CLI_NAME} watch --stats --interval 500
   ${CLI_NAME} pause <gid>
+  ${CLI_NAME} pair --remote --host nas.local --port 17800
 
 运行 ${CLI_NAME} help <命令> 查看命令级帮助。
 `;
@@ -89,6 +95,19 @@ export const COMMAND_HELP = {
   remove: `用法：${CLI_NAME} remove <gid...>
 
 移除一个或多个任务。任一任务失败时退出码非 0。
+`,
+
+  pair: `用法：${CLI_NAME} pair [选项]
+
+通过设备码配对 Headless/远程服务，成功后把 host/port/protocol/token 写入用户配置。
+
+选项：
+  --remote               远程模式，默认 HTTPS
+  --host <host>          服务主机
+  --port <port>          服务端口，默认 17800
+  --protocol <http|https>
+  --allow-insecure       显式允许明文 HTTP
+  --config <path>        写入的用户配置路径
 `,
 };
 

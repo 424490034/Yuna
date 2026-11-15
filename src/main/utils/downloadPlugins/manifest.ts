@@ -24,6 +24,7 @@ const ALLOWED_CAPABILITIES: ReadonlySet<DownloadPluginCapabilityName> = new Set(
   'metadata',
   'notify',
   'http',
+  'crypto',
 ]);
 
 /** 插件标识格式 */
@@ -53,10 +54,25 @@ export const assertValidManifest = (
       throw new Error(`插件钩子不受支持：${hook}`);
     }
   });
+  const required = new Set<string>();
   manifest.permissions.forEach((permission) => {
     if (!ALLOWED_CAPABILITIES.has(permission)) {
       throw new Error(`插件能力不受支持：${permission}`);
     }
+    if (required.has(permission)) {
+      throw new Error(`插件能力重复：${permission}`);
+    }
+    required.add(permission);
+  });
+  const optional = new Set<string>();
+  (manifest.optionalPermissions ?? []).forEach((permission) => {
+    if (!ALLOWED_CAPABILITIES.has(permission)) {
+      throw new Error(`插件可选能力不受支持：${permission}`);
+    }
+    if (required.has(permission) || optional.has(permission)) {
+      throw new Error(`插件可选能力重复或与必需能力冲突：${permission}`);
+    }
+    optional.add(permission);
   });
   const configKeys = new Set<string>();
   manifest.config.forEach((field) => {

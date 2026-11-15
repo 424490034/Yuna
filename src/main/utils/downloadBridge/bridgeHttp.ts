@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { BRIDGE_BODY_LIMIT } from './constants';
 import type { BridgeAuthenticator } from './bridgeAuth';
 import type { BridgeSubmissionService } from './bridgeSubmission';
+import type { BridgeTaskController } from './bridgeTasks';
 import { BridgeError } from './errors';
 import {
   applyCors,
@@ -33,6 +34,8 @@ export interface BridgeHttpOptions {
   authenticator: BridgeAuthenticator;
   /** 提交服务 */
   submission: BridgeSubmissionService;
+  /** Local task controller */
+  tasks?: BridgeTaskController;
   /** 获取监听端口 */
   getPort: () => number | null;
   /** 获取桥接状态 */
@@ -47,8 +50,15 @@ export interface BridgeHttpOptions {
  * @returns Express 实例
  */
 export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express => {
-  const { pairing, authenticator, submission, getPort, getHealth, getPairingPhase } =
-    options;
+  const {
+    pairing,
+    authenticator,
+    submission,
+    tasks,
+    getPort,
+    getHealth,
+    getPairingPhase,
+  } = options;
   const app = express();
   app.disable('x-powered-by');
   app.use(createGuardMiddleware(getPort));
@@ -179,6 +189,57 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
       const client = authenticator(req);
       const result = await submission.submit(client, asRecord(req.body));
       res.status(200).json(result);
+    }),
+  );
+
+  /**
+   * Require the local task controller
+   * @returns Task controller
+   */
+  const requireTasks = (): BridgeTaskController => {
+    if (!tasks) {
+      throw new BridgeError('bridge-unavailable', '本地任务接口尚未启用', 503);
+    }
+    return tasks;
+  };
+
+  app.post(
+    '/tasks/list',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      const result = await requireTasks().list(readString(body, 'status'));
+      res.status(200).json(result);
+    }),
+  );
+
+  app.post(
+    '/tasks/pause',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().pause(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/tasks/resume',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().resume(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/tasks/remove',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().remove(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
     }),
   );
 

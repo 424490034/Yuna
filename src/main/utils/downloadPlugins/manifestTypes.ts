@@ -13,7 +13,8 @@ export type DownloadPluginCapabilityName =
   | 'storage'
   | 'metadata'
   | 'notify'
-  | 'http';
+  | 'http'
+  | 'crypto';
 
 /** 下载插件配置字段类型 */
 export type DownloadPluginConfigFieldType =
@@ -130,8 +131,10 @@ export interface DownloadPluginManifest {
   enabled: boolean;
   /** 声明的钩子 */
   hooks: DownloadPluginHookName[];
-  /** 声明的能力 */
+  /** 声明的必需能力 */
   permissions: DownloadPluginCapabilityName[];
+  /** 声明的可选能力，默认拒绝 */
+  optionalPermissions?: DownloadPluginCapabilityName[];
   /** 配置字段 */
   config: DownloadPluginConfigField[];
   /** 外部插件清单版本 */

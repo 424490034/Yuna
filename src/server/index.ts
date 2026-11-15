@@ -1,5 +1,10 @@
-import { createServer } from 'node:http';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { createApp } from './app';
+import { createDeviceTokenStore } from './auth/deviceTokenStore';
+import { provisionOperatorToken } from './auth/operatorToken';
+import { createPairingService } from './auth/pairing';
+import { loadTlsConfig } from './auth/tls';
 import { loadServerConfig } from './config';
 import { Aria2DownloadCore } from './core/downloadCore';
 import { Aria2RpcClient } from './core/aria2RpcClient';
@@ -7,6 +12,7 @@ import { ensureDirectoryExists } from './core/directoryPolicy';
 import { createHistoryStore } from './history/historyStore';
 import { logError, logInfo } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
+import { createBridgeRuntime } from './bridgeSecure';
 
 /**
  * 启动 Headless Server
@@ -14,6 +20,20 @@ import { createSettingsStore } from './settings/settingsStore';
 const main = async (): Promise<void> => {
   const config = loadServerConfig();
   await ensureDirectoryExists(config.downloadDir);
+
+  const operator = provisionOperatorToken({
+    dataDir: config.dataDir,
+    bindLoopback: config.bindLoopback,
+    env: { ...process.env, YUNA_OPERATOR_TOKEN_FILE: config.operatorTokenFile },
+  });
+  config.authToken = operator.token;
+  const deviceTokens = createDeviceTokenStore(config.deviceTokensFile);
+  deviceTokens.load();
+  const pairing = createPairingService({ store: deviceTokens });
+  const tls = loadTlsConfig({
+    certFile: config.tlsCertFile,
+    keyFile: config.tlsKeyFile,
+  });
 
   const rpc = new Aria2RpcClient({
     url: config.aria2RpcUrl,
@@ -46,8 +66,15 @@ const main = async (): Promise<void> => {
     }
   }
 
-  const app = createApp({ config, core });
-  const server = createServer(app);
+  const bridge = await createBridgeRuntime({ config, core });
+  const app = createApp({
+    config,
+    core,
+    auth: { operatorToken: operator.token, deviceTokens, pairing },
+    bridge,
+  });
+  const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);
+  bridge?.attach(server);
 
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error): void => {
@@ -72,12 +99,14 @@ const main = async (): Promise<void> => {
     logError(`采集下载历史失败：${message}`);
   });
 
-  logInfo(`listening on http://${config.host}:${config.port}`);
+  logInfo(`listening on ${tls ? 'https' : 'http'}://${config.host}:${config.port}`);
   logInfo(`aria2 rpc: ${config.aria2RpcUrl}`);
   logInfo(`download dir: ${config.downloadDir}`);
   logInfo(`history file: ${config.historyFile}`);
   if (!config.authToken) {
     logInfo('auth token 未设置，仅允许本机访问');
+  } else if (operator.source === 'file') {
+    logInfo(`operator token file: ${operator.filePath}`);
   }
 
   /**
@@ -87,6 +116,7 @@ const main = async (): Promise<void> => {
   const shutdown = (signal: string): void => {
     logInfo(`received ${signal}, shutting down`);
     clearInterval(historyTimer);
+    bridge?.close();
     server.close((error) => {
       if (error) {
         logError(error.message);

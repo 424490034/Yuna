@@ -26,7 +26,6 @@ export type DownloadCenterNavKey =
   | 'dashboard'
   | 'downloads'
   | 'createTorrent'
-  | 'legacyImport'
   | 'plugins'
   | 'trackers'
   | 'integration'
@@ -163,6 +162,7 @@ interface DownloadCenterNavContextValue {
   pendingTorrents: PendingTorrentPrefill[];
   /** 消费已加入种子队列的预填 */
   consumePendingTorrents: (ids: string[]) => void;
+  enqueueTorrents: (payloads: TorrentPrefillPayload[]) => void;
   /** 新增任务默认标签页 */
   addTaskTab: 'links' | 'torrent';
   /** 需要聚焦的任务 */
@@ -280,6 +280,28 @@ export const DownloadCenterNavProvider: React.FC<
       previous.filter((item) => !consumed.has(item.id)),
     );
   }, []);
+
+  // ���ô��������ļ���Ԥ��
+  const enqueueTorrents = useCallback(
+    (payloads: TorrentPrefillPayload[]) => {
+      if (payloads.length === 0) {
+        return;
+      }
+      setNavKey('downloads');
+      setAddTaskPrefill(null);
+      setPendingUrl(null);
+      setAddTaskTab('torrent');
+      setPendingTorrents((previous) => [
+        ...previous,
+        ...payloads.map((file) => ({
+          id: crypto.randomUUID(),
+          ...file,
+        })),
+      ]);
+      setAddTaskOpen(true);
+    },
+    [],
+  );
 
   // 清空外部协议链接
   const clearPendingUrl = useCallback(() => {
@@ -481,6 +503,7 @@ export const DownloadCenterNavProvider: React.FC<
       clearPendingUrl,
       pendingTorrents,
       consumePendingTorrents,
+      enqueueTorrents,
       addTaskTab,
       focusTaskId,
       setFocusTaskId,
@@ -502,6 +525,7 @@ export const DownloadCenterNavProvider: React.FC<
       clearPendingUrl,
       pendingTorrents,
       consumePendingTorrents,
+      enqueueTorrents,
       addTaskTab,
       focusTaskId,
     ],

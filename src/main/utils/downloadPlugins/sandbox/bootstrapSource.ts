@@ -48,6 +48,23 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
   var http = Object.freeze({
     request: function (options) { return call('http', options || {}); }
   });
+  var crypto = Object.freeze({
+    digest: function (algorithm, data) {
+      return call('crypto.digest', { algorithm: String(algorithm), data: String(data) });
+    },
+    hmac: function (algorithm, key, data) {
+      return call('crypto.hmac', { algorithm: String(algorithm), key: String(key), data: String(data) });
+    },
+    randomBytes: function (length) {
+      return call('crypto.randomBytes', { length: Number(length) });
+    },
+    base64Encode: function (data) {
+      return call('crypto.base64Encode', { data: String(data) });
+    },
+    base64Decode: function (data) {
+      return call('crypto.base64Decode', { data: String(data) });
+    }
+  });
   function registerHook(name, handler) {
     if (typeof handler !== 'function') {
       throw new Error('插件钩子必须是函数：' + String(name));
@@ -68,6 +85,7 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
     storage: storage,
     metadata: metadata,
     http: http,
+    crypto: crypto,
     notify: notify,
     hooks: hooks,
     commands: Object.freeze({ register: registerCommand }),

@@ -1,3 +1,8 @@
+import {
+  applyFinalizeRename,
+  completeFinalizeJournal,
+} from './finalizeJournal';
+import type { FinalizeJournalStore } from './finalizeJournal';
 import { runWithTimeout, toErrorMessage } from './hookRunner';
 import type { DownloadPluginRegistry } from './registryTypes';
 import type {
@@ -32,6 +37,8 @@ interface TerminalRuntimeOptions {
   timeoutMs: number;
   /** 插件接口工厂 */
   buildApi: DownloadPluginApiFactory;
+  /** finalize 文件 journal */
+  finalizeJournal?: FinalizeJournalStore;
 }
 
 /**
@@ -43,6 +50,7 @@ export const createDownloadPluginTerminalRuntime = ({
   registry,
   timeoutMs,
   buildApi,
+  finalizeJournal,
 }: TerminalRuntimeOptions): DownloadPluginTerminalRuntime => {
   const statusMemory = new Map<string, string>();
   const inFlight = new Set<string>();
@@ -138,16 +146,39 @@ export const createDownloadPluginTerminalRuntime = ({
       };
       if (hook === 'afterComplete') {
         context = await runBeforeFinalize(task, context);
+        if (finalizeJournal && context.filePath !== task.filePath) {
+          const rename = applyFinalizeRename(finalizeJournal, {
+            gid: task.gid,
+            sourcePath: task.filePath || task.dir,
+            targetPath: context.filePath,
+          });
+          if (rename.applied) {
+            context = { ...context, filePath: rename.filePath };
+          } else if (rename.reason) {
+            registry.appendLog(
+              'download-plugin-runtime',
+              'warn',
+              `beforeFinalize 改名未执行：${rename.reason}`,
+            );
+            context = { ...context, filePath: task.filePath };
+          }
+        }
       }
-      for (const definition of registry.getEnabled(hook)) {
-        try {
-          await runTerminalPlugin(definition, hook, context);
-        } catch (error) {
-          registry.appendLog(
-            definition.manifest.id,
-            'error',
-            `${hook} 钩子失败：${toErrorMessage(error)}`,
-          );
+      try {
+        for (const definition of registry.getEnabled(hook)) {
+          try {
+            await runTerminalPlugin(definition, hook, context);
+          } catch (error) {
+            registry.appendLog(
+              definition.manifest.id,
+              'error',
+              `${hook} 钩子失败：${toErrorMessage(error)}`,
+            );
+          }
+        }
+      } finally {
+        if (finalizeJournal && hook === 'afterComplete') {
+          completeFinalizeJournal(finalizeJournal, task.gid);
         }
       }
     } finally {

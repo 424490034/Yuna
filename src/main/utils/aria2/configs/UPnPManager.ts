@@ -1,5 +1,6 @@
 import NatAPI from '@motrix/nat-api';
 import { aria2Logger } from '../../logger';
+import { PcpClient } from './PcpClient';
 import type { NatCapabilities, NatPreferredProtocol } from '../settings/types';
 
 type NatClientError = {
@@ -30,11 +31,11 @@ type NatClient = {
   destroy: (callback?: () => void) => void;
 };
 
-/** NAT 能力标记：PCP 当前不可用，需明确展示 */
+/** NAT 能力：UPnP/NAT-PMP/PCP/STUN/端口可达性 */
 export const NAT_CAPABILITIES: NatCapabilities = {
   upnp: true,
   natpmp: true,
-  pcp: false,
+  pcp: true,
   stun: true,
   portReachability: true,
   gatewayOverride: true,
@@ -61,6 +62,8 @@ const DEFAULT_OPTIONS: UPnPManagerOptions = {
 
 /** UPnP客户端实例 */
 let client: NatClient | null = null;
+/** PCP 客户端实例 */
+let pcpClient: PcpClient | null = null;
 /** 端口映射状态记录 */
 const mappingStatus: Record<number, boolean> = {};
 /** 最近一次映射错误 */
@@ -70,20 +73,20 @@ let lastAttemptAt = 0;
 
 /**
  * 解析实际使用的协议配置
- * PCP 尚未实现，回退到自动探测并记录能力缺口
+ * PCP 使用显式 RFC 6887 客户端；未选择 PCP 时继续使用 UPnP/NAT-PMP
  */
 const resolveProtocol = (
   preferredProtocol: NatPreferredProtocol,
-): { enablePMP: boolean; note: string } => {
+): { enablePMP: boolean; usePcp: boolean; note: string } => {
   switch (preferredProtocol) {
     case 'upnp':
-      return { enablePMP: false, note: '' };
+      return { enablePMP: false, usePcp: false, note: '' };
     case 'natpmp':
-      return { enablePMP: true, note: '' };
+      return { enablePMP: true, usePcp: false, note: '' };
     case 'pcp':
-      return { enablePMP: true, note: '当前版本不支持 PCP，已回退到 UPnP/NAT-PMP' };
+      return { enablePMP: false, usePcp: true, note: '' };
     default:
-      return { enablePMP: true, note: '' };
+      return { enablePMP: true, usePcp: false, note: '' };
   }
 };
 
@@ -118,7 +121,7 @@ export default class UPnPManager {
       return;
     }
     this.appliedSignature = signature;
-    if (client) {
+    if (client || pcpClient) {
       this.closeClient();
     }
   }
@@ -128,16 +131,25 @@ export default class UPnPManager {
    * 如果客户端已存在则跳过初始化
    */
   init() {
-    if (client) {
+    if (client || pcpClient) {
       return;
     }
 
-    const { enablePMP, note } = resolveProtocol(this.options.preferredProtocol);
+    const { enablePMP, usePcp, note } = resolveProtocol(
+      this.options.preferredProtocol,
+    );
     if (note) {
       lastError = note;
       aria2Logger.warn(`[Yuna-Aria2] ${note}`);
     }
-    // 创建NAT客户端，启用自动更新并按设置传入 TTL/网关/协议
+    if (usePcp) {
+      pcpClient = new PcpClient({
+        gateway: this.options.gateway || undefined,
+      });
+      aria2Logger.info('[Yuna-Aria2] PCP port mapping enabled');
+      return;
+    }
+    // ����NAT�ͻ��ˣ������Զ����²������ô��� TTL/����/Э��
     client = new NatAPI({
       autoUpdate: true,
       ttl: this.options.ttl,
@@ -165,6 +177,27 @@ export default class UPnPManager {
 
       try {
         // 执行端口映射，同时映射 TCP/UDP
+        if (pcpClient) {
+          void pcpClient
+            .map(port, Math.max(1, Math.floor(ttl / 1000)))
+            .then((result) => {
+              lastError = '';
+              mappingStatus[port] = true;
+              aria2Logger.info(
+                `[Yuna-Aria2] PCP port ${port} mapped to ${result.externalIp}:${result.externalPort}`,
+              );
+              resolve(undefined);
+            })
+            .catch((error: Error) => {
+              lastError = error.message;
+              aria2Logger.warn(
+                `[Yuna-Aria2] PCP map ${port} failed, error: `,
+                error.message,
+              );
+              reject(error.message);
+            });
+          return;
+        }
         client?.map(
           {
             publicPort: port,
@@ -222,6 +255,19 @@ export default class UPnPManager {
 
       try {
         // 执行端口取消映射
+        if (pcpClient) {
+          void pcpClient
+            .unmap(port)
+            .then(() => {
+              mappingStatus[port] = false;
+              resolve(undefined);
+            })
+            .catch((error: Error) => {
+              lastError = error.message;
+              reject(error.message);
+            });
+          return;
+        }
         client?.unmap(port, (err) => {
           if (err) {
             aria2Logger.warn(
@@ -251,7 +297,7 @@ export default class UPnPManager {
    */
   getStatus() {
     return {
-      clientActive: client !== null,
+      clientActive: client !== null || pcpClient !== null,
       mappings: { ...mappingStatus },
       lastError,
       lastAttemptAt,
@@ -266,20 +312,23 @@ export default class UPnPManager {
    * 销毁客户端实例并清理资源
    */
   closeClient() {
-    if (!client) {
+    if (!client && !pcpClient) {
       return;
     }
 
     const current = client;
+    const currentPcp = pcpClient;
+    pcpClient = null;
     // 立即释放引用，避免重建客户端时复用旧配置
     client = null;
     Object.keys(mappingStatus).forEach((key) => {
       delete mappingStatus[Number(key)];
     });
 
+    currentPcp?.close();
     try {
-      // 销毁客户端实例
-      current.destroy(() => undefined);
+      // ���ٿͻ���ʵ��
+      current?.destroy(() => undefined);
     } catch (err) {
       aria2Logger.warn('[Yuna-Aria2] close UPnP client fail', err);
     }

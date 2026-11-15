@@ -2848,7 +2848,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.externalCalls.loginModeDedicated': '仅 Yuna 专用配置',
   'settings.externalCalls.loginModeDedicatedDesc': '不读取日常浏览器登录态；在 Yuna 打开的浏览器中登录一次后持久保留',
   'settings.externalCalls.relayTitle': '常用浏览器连接',
-  'settings.externalCalls.relayDesc': '浏览器不允许应用静默安装扩展。首次使用需要在你的 Chromium 浏览器中加载一次 yuna浏览器控件；之后会复用该浏览器的现有标签与登录态。',
+  'settings.externalCalls.relayDesc': '浏览器不允许应用静默安装扩展。首次使用需要在 Chromium 浏览器中加载一次 Yuna 浏览器扩展；该扩展同时提供浏览器控制与下载接管，之后会复用现有标签与登录态。',
   'settings.externalCalls.relayStateUnknown': '正在读取连接状态',
   'settings.externalCalls.relayStateStopped': '中继服务未启动',
   'settings.externalCalls.relayStateWaiting': '等待扩展连接',

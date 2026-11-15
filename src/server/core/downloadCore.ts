@@ -93,6 +93,89 @@ const normalizeOut = (raw: string | undefined): string => {
   return value;
 };
 
+/** 允许下发的附加请求头 */
+const SAFE_REQUEST_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'origin',
+  'range',
+  'authorization',
+]);
+
+/** 请求头展示名 */
+const SAFE_REQUEST_HEADER_DISPLAY: Record<string, string> = {
+  accept: 'Accept',
+  'accept-language': 'Accept-Language',
+  origin: 'Origin',
+  range: 'Range',
+  authorization: 'Authorization',
+};
+
+/** Cookie 名称格式 */
+const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * 校验并读取请求头文本
+ * @param value 原始值
+ * @returns 安全文本
+ */
+const normalizeRequestText = (value: string): string => {
+  if (value.length > 8192 || /[\r\n\0]/.test(value)) {
+    throw new HttpError(400, 'INVALID_HEADER', '请求头内容不合法');
+  }
+  return value.trim();
+};
+
+/**
+ * 构建请求选项
+ * @param input 添加任务入参
+ * @returns aria2 请求选项
+ */
+const buildRequestOptions = (
+  input: AddTaskInput,
+): Record<string, string | string[]> => {
+  const result: Record<string, string | string[]> = {};
+  if (input.referrer) {
+    result.referer = normalizeRequestText(input.referrer);
+  }
+  if (input.userAgent) {
+    result['user-agent'] = normalizeRequestText(input.userAgent);
+  }
+  const headerLines: string[] = [];
+  Object.entries(input.headers ?? {}).forEach(([rawName, rawValue]) => {
+    const name = rawName.toLowerCase();
+    if (!SAFE_REQUEST_HEADERS.has(name) || typeof rawValue !== 'string') {
+      return;
+    }
+    headerLines.push(
+      `${SAFE_REQUEST_HEADER_DISPLAY[name]}: ${normalizeRequestText(rawValue)}`,
+    );
+  });
+  const cookieHeader = (input.cookies ?? [])
+    .filter((item) => {
+      if (!item || typeof item.name !== 'string') {
+        return false;
+      }
+      if (!COOKIE_NAME_PATTERN.test(item.name)) {
+        return false;
+      }
+      return (
+        typeof item.value === 'string' &&
+        item.value.length <= 4096 &&
+        !/[;\r\n]/.test(item.value)
+      );
+    })
+    .map((item) => `${item.name}=${item.value}`)
+    .join('; ');
+  if (cookieHeader) {
+    headerLines.push(`Cookie: ${cookieHeader}`);
+  }
+  if (headerLines.length > 0) {
+    result.header = headerLines;
+  }
+  return result;
+};
+
 /**
  * 将 aria2 统计值转换为安全数字
  * @param value 原始字符串
@@ -273,7 +356,11 @@ export class Aria2DownloadCore implements DownloadCore {
 
     const options = sanitizeOptions(input.options);
     const dir = await ensureDirectory(this.policy, input.dir);
-    const engineOptions: Record<string, string> = { ...options, dir };
+    const engineOptions: Record<string, string | string[]> = {
+      ...options,
+      ...buildRequestOptions(input),
+      dir,
+    };
     if (out) {
       engineOptions.out = out;
     }

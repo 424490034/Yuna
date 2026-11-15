@@ -1,7 +1,7 @@
 // info Yuna Browser Relay 主进程侧：扩展安装、状态探活与常用浏览器识别
 // info 扩展以独立目录安装，避免 OMP 自更新覆盖 Yuna 品牌；服务由 IDE worker 启动
 
-import { access, copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { app, shell } from 'electron';
@@ -22,7 +22,8 @@ import {
 } from '../../../../../shared/ide/browserRelay';
 
 /** 扩展文件名（与 OMP relay 扩展一致） */
-const EXTENSION_FILES = ['background.js', 'manifest.json', 'options.html', 'options.js', 'LICENSE'] as const;
+const SOURCE_MANIFEST = 'manifest.chrome.json';
+const SOURCE_BACKGROUND = 'src/background.js';
 
 /** relay 探活超时（毫秒） */
 const RELAY_PROBE_TIMEOUT_MS = 1500;
@@ -35,9 +36,9 @@ export function resolveBrowserRelayExtensionDir(): string {
 /** 扩展资源目录（开发走仓库 resources，生产走 resourcesPath） */
 export function resolveBrowserRelayExtensionSourceDir(): string {
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'browser-relay-extension');
+    return path.join(process.resourcesPath, 'download-extension');
   }
-  return path.join(process.cwd(), 'resources', 'browser-relay-extension');
+  return path.join(process.cwd(), 'resources', 'download-extension');
 }
 
 /** 判断路径是否存在 */
@@ -138,9 +139,14 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
   if (!(await pathExists(sourceDir))) {
     throw new Error(`扩展资源缺失: ${sourceDir}`);
   }
+  await rm(targetDir, { recursive: true, force: true });
   await mkdir(targetDir, { recursive: true });
+  await cp(sourceDir, targetDir, { recursive: true });
 
-  const manifestRaw = await readFile(path.join(sourceDir, 'manifest.json'), 'utf8');
+  const manifestRaw = await readFile(
+    path.join(sourceDir, SOURCE_MANIFEST),
+    'utf8',
+  );
   const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
   manifest.version_name = engineVersion;
   await writeFile(
@@ -149,21 +155,18 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
     'utf8',
   );
 
-  const backgroundRaw = await readFile(path.join(sourceDir, 'background.js'), 'utf8');
+  const backgroundRaw = await readFile(
+    path.join(sourceDir, SOURCE_BACKGROUND),
+    'utf8',
+  );
   const background = backgroundRaw.startsWith('const OMP_INSTALL_VERSION =')
     ? backgroundRaw
     : `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};\n${backgroundRaw}`;
-  await writeFile(path.join(targetDir, 'background.js'), background, 'utf8');
-
-  for (const name of EXTENSION_FILES) {
-    if (name === 'manifest.json' || name === 'background.js') {
-      continue;
-    }
-    await copyFile(path.join(sourceDir, name), path.join(targetDir, name));
-  }
-  await cp(path.join(sourceDir, 'icons'), path.join(targetDir, 'icons'), {
-    recursive: true,
-  });
+  await writeFile(
+    path.join(targetDir, SOURCE_BACKGROUND),
+    background,
+    'utf8',
+  );
   return targetDir;
 }
 

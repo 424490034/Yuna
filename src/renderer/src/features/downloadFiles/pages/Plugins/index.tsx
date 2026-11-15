@@ -12,16 +12,21 @@ import {
   useUninstallDownloadPlugin,
   useUpdateDownloadPlugin,
   useUpdateDownloadPluginConfig,
+  useUpdateDownloadPluginPermissions,
 } from '../../../../apis/aria2/plugins';
 import type {
   DownloadPluginConfig,
   DownloadPluginDescriptor,
+  PluginConsentPreview,
+  PluginGrantsMap,
 } from '../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadPluginMarketplaceItem } from '../../../../../../main/utils/downloadPlugins/marketplaceTypes';
+import { PluginConsentDialog } from './components/PluginConsentDialog';
 import { PluginDetail } from './components/PluginDetail';
 import { PluginList } from './components/PluginList';
 import { PluginMarketplace } from './components/PluginMarketplace';
 import { PluginPackageActions } from './components/PluginPackageActions';
+import { useRemoteMarketplace } from './hooks/useRemoteMarketplace';
 import { PageLayout, PageToolbar } from './styles';
 
 /**
@@ -35,6 +40,7 @@ export const PluginsPage: React.FC = () => {
     useDownloadPluginDiagnostics();
   const [, togglePlugin] = useToggleDownloadPlugin();
   const [, updateConfig] = useUpdateDownloadPluginConfig();
+  const [, updatePermissions] = useUpdateDownloadPluginPermissions();
   const [, installPlugin] = useInstallDownloadPlugin();
   const [, updatePlugin] = useUpdateDownloadPlugin();
   const [, uninstallPlugin] = useUninstallDownloadPlugin();
@@ -43,6 +49,12 @@ export const PluginsPage: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
   const [marketBusyId, setMarketBusyId] = useState<string | null>(null);
+  const [packageConsent, setPackageConsent] = useState<{
+    action: 'install' | 'update';
+    id?: string;
+    sourcePath: string;
+    preview: PluginConsentPreview;
+  } | null>(null);
   const plugins = useMemo(
     () => listResult.data?.plugins ?? [],
     [listResult.data],
@@ -75,6 +87,15 @@ export const PluginsPage: React.FC = () => {
       ),
     [active, diagnosticsResult.data],
   );
+
+  /** 远程市场安装或更新后刷新页面数据 */
+  const handleRemoteChanged = useCallback(async () => {
+    await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
+  }, [refetch, refetchDiagnostics, refetchMarket]);
+
+  const remoteMarket = useRemoteMarketplace({
+    onChanged: handleRemoteChanged,
+  });
 
   /**
    * 选择插件
@@ -133,6 +154,31 @@ export const PluginsPage: React.FC = () => {
     [message, refetch, updateConfig],
   );
 
+  /** 更新插件可选权限授予 */
+  const handleUpdateGrants = useCallback(
+    async (plugin: DownloadPluginDescriptor, patch: PluginGrantsMap) => {
+      setBusyId(plugin.manifest.id);
+      try {
+        await updatePermissions({
+          data: {
+            id: plugin.manifest.id,
+            action: 'update',
+            grants: patch,
+          },
+        });
+        await refetch();
+        message.success(t('Plugin permissions updated'));
+      } catch (error) {
+        message.error(
+          (error as Error).message || t('Failed to update plugin permissions'),
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [message, refetch, updatePermissions],
+  );
+
   /** 刷新诊断快照 */
   const handleRefreshDiagnostics = useCallback(() => {
     void refetchDiagnostics();
@@ -140,14 +186,25 @@ export const PluginsPage: React.FC = () => {
 
   /** 安装外部插件 */
   const handleInstall = useCallback(
-    async (sourcePath: string) => {
+    async (sourcePath: string, confirm = false, grants?: PluginGrantsMap) => {
       if (!sourcePath) {
         message.error(t('Plugin path is required'));
         throw new Error('empty plugin path');
       }
       setPackageBusy(true);
       try {
-        await installPlugin({ data: { sourcePath } });
+        const response = await installPlugin({
+          data: { sourcePath, confirm, grants },
+        });
+        if (response.data.status === 'consent-required') {
+          setPackageConsent({
+            action: 'install',
+            sourcePath,
+            preview: response.data.preview,
+          });
+          return;
+        }
+        setPackageConsent(null);
         await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin installed'));
       } catch (error) {
@@ -164,14 +221,31 @@ export const PluginsPage: React.FC = () => {
 
   /** 更新外部插件 */
   const handleUpdate = useCallback(
-    async (id: string, sourcePath: string) => {
+    async (
+      id: string,
+      sourcePath: string,
+      confirm = false,
+      grants?: PluginGrantsMap,
+    ) => {
       if (!sourcePath) {
         message.error(t('Plugin path is required'));
         throw new Error('empty plugin path');
       }
       setPackageBusy(true);
       try {
-        await updatePlugin({ data: { id, sourcePath } });
+        const response = await updatePlugin({
+          data: { id, sourcePath, confirm, grants },
+        });
+        if (response.data.status === 'consent-required') {
+          setPackageConsent({
+            action: 'update',
+            id,
+            sourcePath,
+            preview: response.data.preview,
+          });
+          return;
+        }
+        setPackageConsent(null);
         await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin updated'));
       } catch (error) {
@@ -184,6 +258,28 @@ export const PluginsPage: React.FC = () => {
       }
     },
     [message, refetch, refetchDiagnostics, refetchMarket, updatePlugin],
+  );
+
+  /** 确认本地插件权限差异 */
+  const handlePackageConsent = useCallback(
+    async (grants: PluginGrantsMap) => {
+      if (!packageConsent) {
+        return;
+      }
+      if (packageConsent.action === 'install') {
+        await handleInstall(packageConsent.sourcePath, true, grants);
+        return;
+      }
+      if (packageConsent.id) {
+        await handleUpdate(
+          packageConsent.id,
+          packageConsent.sourcePath,
+          true,
+          grants,
+        );
+      }
+    },
+    [handleInstall, handleUpdate, packageConsent],
   );
 
   /** 卸载外部插件 */
@@ -254,6 +350,7 @@ export const PluginsPage: React.FC = () => {
         busyId={marketBusyId}
         onInstall={(item) => void handleMarketInstall(item)}
         onUpdate={(item) => void handleMarketUpdate(item)}
+        remote={remoteMarket}
       />
       <PageToolbar>
         <PluginPackageActions
@@ -290,10 +387,20 @@ export const PluginsPage: React.FC = () => {
               onRefreshDiagnostics={handleRefreshDiagnostics}
               onToggle={handleToggle}
               onSaveConfig={handleSaveConfig}
+              onUpdateGrants={handleUpdateGrants}
             />
           ) : null}
         </PageLayout>
       )}
+      {packageConsent ? (
+        <PluginConsentDialog
+          key={`${packageConsent.sourcePath}-${packageConsent.preview.manifest.version}`}
+          preview={packageConsent.preview}
+          busy={packageBusy}
+          onConfirm={(grants) => void handlePackageConsent(grants)}
+          onCancel={() => setPackageConsent(null)}
+        />
+      ) : null}
     </PanelShell>
   );
 };

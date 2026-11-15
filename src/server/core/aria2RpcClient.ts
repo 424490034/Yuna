@@ -258,7 +258,10 @@ export class Aria2RpcClient {
    * @param options aria2 选项
    * @returns 任务 GID
    */
-  addUri(uris: string[], options: Record<string, string>): Promise<string> {
+  addUri(
+    uris: string[],
+    options: Record<string, string | string[]>,
+  ): Promise<string> {
     return this.call<string>('aria2.addUri', [uris, options]);
   }
 

@@ -7,10 +7,13 @@ import {
   applyMediaProgress,
   buildMediaFfmpegArgs,
   createMediaDownloader,
+  createMediaTaskStore,
   type MediaDownloadRequest,
   type MediaDownloadTask,
   type MediaDownloaderOptions,
   type MediaSpawn,
+  type MediaTaskStore,
+  type PersistedMediaDownloadTask,
 } from '../mediaDownload';
 import {
   MediaProbeError,
@@ -292,6 +295,26 @@ describe('媒体下载器生命周期', () => {
     expect(harness.downloader.cancel('missing')).toBe(false);
   });
 
+  it('retries failed tasks and refuses completed tasks', async () => {
+    const harness = createHarness();
+    const started = await harness.downloader.start(createRequest());
+    harness.downloader.cancel(started.id);
+
+    const retried = harness.downloader.retry(started.id);
+
+    expect(retried?.status).toBe('downloading');
+    expect(harness.spawned).toHaveLength(2);
+    expect(harness.downloader.retry('missing')).toBeNull();
+
+    // 旧子进程的迟到关闭事件不能影响重试后的任务
+    harness.spawned[0].emit('close', 0);
+    expect(harness.downloader.get(started.id)?.status).toBe('downloading');
+
+    harness.spawned[1].emit('close', 0);
+    expect(harness.downloader.get(started.id)?.status).toBe('completed');
+    expect(harness.downloader.retry(started.id)).toBeNull();
+  });
+
   it('超过并发上限时排队并在结束后启动下一个', async () => {
     const harness = createHarness({ limits: { maxActiveTasks: 1 } });
     const first = await harness.downloader.start(createRequest());
@@ -318,6 +341,78 @@ describe('媒体下载器生命周期', () => {
     clock += 6000;
     expect(harness.downloader.list()).toHaveLength(0);
     expect(harness.downloader.get(started.id)).toBeUndefined();
+  });
+
+  it('重启后把运行中任务恢复为失败并保留请求', async () => {
+    const store = createMediaTaskStore(path.join(tempDir, 'media-tasks.json'));
+    const persisted: PersistedMediaDownloadTask = {
+      ...createTask(),
+      id: 'media-restart',
+      status: 'downloading',
+      request: createRequest(),
+    };
+    await store.save([persisted]);
+
+    const harness = createHarness({ taskStore: store });
+    const tasks = harness.downloader.list();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].id).toBe('media-restart');
+    expect(tasks[0].status).toBe('failed');
+    expect(tasks[0].interrupted).toBe(true);
+    expect(tasks[0].error).toContain('中断');
+    await store.flush();
+  });
+
+  it('完成与取消状态及时持久化', async () => {
+    const saved: PersistedMediaDownloadTask[][] = [];
+    const store: MediaTaskStore = {
+      load: () => [],
+      save: async (tasks) => {
+        saved.push(tasks.map((task) => ({ ...task })));
+      },
+      flush: async () => undefined,
+    };
+    const harness = createHarness({ taskStore: store });
+    const started = await harness.downloader.start(createRequest());
+    expect(
+      saved.some((batch) =>
+        batch.some(
+          (task) => task.id === started.id && task.status === 'downloading',
+        ),
+      ),
+    ).toBe(true);
+
+    harness.spawned[0].emit('close', 0);
+    expect(
+      saved.some((batch) =>
+        batch.some(
+          (task) => task.id === started.id && task.status === 'completed',
+        ),
+      ),
+    ).toBe(true);
+
+    const second = await harness.downloader.start(createRequest());
+    harness.downloader.cancel(second.id);
+    expect(
+      saved.some((batch) =>
+        batch.some(
+          (task) => task.id === second.id && task.status === 'cancelled',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('清理已结束任务并保留运行中任务', async () => {
+    const harness = createHarness({ limits: { maxActiveTasks: 2 } });
+    const finished = await harness.downloader.start(createRequest());
+    harness.spawned[0].emit('close', 0);
+    const running = await harness.downloader.start(createRequest());
+
+    expect(harness.downloader.clearFinished()).toBe(1);
+    const remaining = harness.downloader.list();
+    expect(remaining.map((task) => task.id)).toEqual([running.id]);
+    expect(harness.downloader.get(finished.id)).toBeUndefined();
+    harness.downloader.dispose();
   });
 });
 

@@ -16,6 +16,14 @@ export interface DownloadPluginMarketplaceItem {
   packagePath: string;
   /** 插件标签 */
   tags?: string[];
+  /** 市场来源 */
+  marketplaceSource?: 'bundled' | 'remote';
+  /** 发布渠道 */
+  channel?: 'stable' | 'beta';
+  /** 项目主页 */
+  homepage?: string;
+  /** 远程版本 */
+  remoteVersion?: string;
   /** 是否已安装 */
   builtinInstalled: boolean;
   /** 已安装版本 */

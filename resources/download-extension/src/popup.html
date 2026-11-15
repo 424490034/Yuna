@@ -3,20 +3,49 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Yuna 下载接管</title>
+    <title>Yuna 浏览器扩展</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="popup">
       <header class="popup-header">
         <div>
-          <h1>Yuna 下载接管</h1>
-          <p class="subtitle">把浏览器下载交给下载中心</p>
+          <h1>Yuna 浏览器扩展</h1>
+          <p class="subtitle">IDE 浏览器控制与下载接管共用同一扩展</p>
         </div>
         <span id="status-dot" class="status-dot"></span>
       </header>
 
       <section class="card">
+        <h2>IDE 浏览器控制</h2>
+        <p class="hint">
+          连接 Yuna IDE 的 Browser Relay，用于标签页读取、页面操作与下载定位。
+        </p>
+        <div class="row">
+          <span class="label">连接状态</span>
+          <span id="relay-status" class="value">未连接</span>
+        </div>
+        <label class="field">
+          <span>Relay 端口</span>
+          <input id="relay-port-input" type="number" min="1" max="65535" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>Relay Token</span>
+          <input
+            id="relay-token-input"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="已设置时留空保持不变"
+          />
+        </label>
+        <button id="relay-save-button" type="button" class="secondary">
+          保存 IDE 连接设置
+        </button>
+      </section>
+
+      <section class="card">
+        <h2>下载中心</h2>
         <div class="row">
           <span class="label">连接状态</span>
           <span id="status-text" class="value">未配对</span>
@@ -64,6 +93,35 @@
           <input id="auto-intercept" type="checkbox" />
           <span>自动接管新下载</span>
         </label>
+        <label class="field">
+          <span>接管方式</span>
+          <select id="download-mode">
+            <option value="direct">自动交给 Yuna</option>
+            <option value="confirm">下载前询问</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>最小文件大小（MB，0 表示不限制）</span>
+          <input id="min-size-mb" type="number" min="0" step="1" />
+        </label>
+        <label class="field">
+          <span>不接管的站点（每行一个域名）</span>
+          <textarea id="denylist" rows="3" spellcheck="false"></textarea>
+        </label>
+        <label class="field">
+          <span>未知大小时</span>
+          <select id="unknown-size-action">
+            <option value="chrome">保留浏览器下载</option>
+            <option value="motrix">仍交给 Yuna</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>默认动作</span>
+          <select id="default-action">
+            <option value="motrix">交给 Yuna</option>
+            <option value="chrome">保留浏览器下载</option>
+          </select>
+        </label>
         <label class="toggle">
           <input id="media-auto-detect" type="checkbox" />
           <span>自动识别 HLS / DASH 媒体流</span>
@@ -94,10 +152,54 @@
         </button>
       </section>
 
+      <section class="card">
+        <h2>远程服务器</h2>
+        <p class="hint">
+          填写 Yuna Headless Server 地址，输入管理员生成的配对码。配对成功后使用安全通道重连。
+        </p>
+        <label class="field">
+          <span>服务器地址</span>
+          <input id="remote-url-input" type="url" autocomplete="off" spellcheck="false" placeholder="https://host:17800" />
+        </label>
+        <label class="field">
+          <span>远程配对码</span>
+          <input id="remote-code-input" type="text" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX" maxlength="12" />
+        </label>
+        <div class="row">
+          <span class="label">远程状态</span>
+          <span id="remote-status" class="value">未配置</span>
+        </div>
+        <button id="remote-pair-button" type="button" class="primary">远程配对</button>
+        <button id="remote-forget-button" type="button" class="danger">忘记远程配对</button>
+      </section>
+
+      <section id="page-resources-card" class="card">
+        <h2>页面资源</h2>
+        <p class="hint">扫描当前页面已加载的视频、音频、图片和链接。</p>
+        <button id="page-scan-button" type="button" class="secondary">
+          扫描当前页
+        </button>
+        <div id="page-resource-list" class="resource-list"></div>
+        <button id="page-submit-button" type="button" class="primary" hidden>
+          提交选中资源
+        </button>
+      </section>
+
+      <section id="remote-tasks-card" class="card" hidden>
+        <div class="row">
+          <h2>远程任务</h2>
+          <button id="remote-tasks-refresh" type="button" class="secondary">
+            刷新
+          </button>
+        </div>
+        <div id="remote-task-list" class="task-list"></div>
+      </section>
+
       <p id="message" class="message"></p>
     </main>
     <script src="../shared/constants.js"></script>
     <script src="../shared/url-policy.js"></script>
+    <script src="../shared/takeover.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
