@@ -66,15 +66,15 @@ function mockFetchUnreachable(): void {
 
 /** 读取安装后的背景脚本 */
 async function readInstalledBackground(): Promise<string> {
-  return readFile(path.join(resolveBrowserRelayExtensionDir(), 'background.js'), 'utf8');
+  return readFile(path.join(resolveBrowserRelayExtensionDir(), 'src', 'background.js'), 'utf8');
 }
 
 /** 将安装文件改写为旧版本 */
 async function downgradeInstalledFiles(version: string): Promise<void> {
   const dir = resolveBrowserRelayExtensionDir();
-  const background = await readFile(path.join(dir, 'background.js'), 'utf8');
+  const background = await readFile(path.join(dir, 'src', 'background.js'), 'utf8');
   await writeFile(
-    path.join(dir, 'background.js'),
+    path.join(dir, 'src', 'background.js'),
     background.replace(/^const OMP_INSTALL_VERSION = .*;$/m, `const OMP_INSTALL_VERSION = ${JSON.stringify(version)};`),
     'utf8',
   );
@@ -187,7 +187,7 @@ describe('browserRelayCore 扩展安装', () => {
     const restored = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
       name?: string;
     };
-    expect(restored.name).toBe('yuna浏览器控件');
+    expect(restored.name).toBe('Yuna 浏览器扩展');
   });
 });
 
