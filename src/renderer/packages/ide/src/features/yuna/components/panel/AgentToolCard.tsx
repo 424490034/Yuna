@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { useI18n } from '../../i18n/I18nContext';
@@ -129,19 +129,52 @@ type Props = {
 /** 工具调用结果卡片：单行摘要 + 可展开参数/结果详情，含 pending/成功/失败三态 */
 export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 	const { t } = useI18n();
-	/** 展开态（参数与结果详情可见性） */
-	const [expanded, setExpanded] = useState(false);
+	/** 结果文本（非字符串结果不参与展示） */
+	const resultText = typeof segment.result === 'string' ? segment.result : '';
+	/** 是否已有结果（pending 仅显示加载指示） */
+	const hasResult = segment.result !== undefined;
+	/** 是否成功（pending 缺省 success 时按成功占位） */
+	const isSuccess = segment.success !== false;
+	/** 是否失败结果：失败默认展开结果区，让错误无需点击即可见 */
+	const isFailure = hasResult && segment.success === false;
+	/** 展开态（参数与结果详情可见性）：失败结果默认展开 */
+	const [expanded, setExpanded] = useState(isFailure);
 	/** 结果全文展开态（超长结果默认截断预览，点击展开全部） */
 	const [resultExpanded, setResultExpanded] = useState(false);
+	/** 上一次失败态：工具从 pending/成功落定为失败时自动展开 */
+	const previousFailureRef = useRef(isFailure);
+
+	// info 失败落定即展开：实时流式工具先 pending 后失败，仅初始化默认值不足以覆盖
+	useEffect(() => {
+		if (isFailure && !previousFailureRef.current) {
+			setExpanded(true);
+		}
+		previousFailureRef.current = isFailure;
+	}, [isFailure]);
+
 	const icon = TOOL_ICONS[segment.name] ?? '🔧';
 	const toolKey = `agent.tool.${segment.name}`;
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
-	const resultText = typeof segment.result === 'string' ? segment.result : '';
 	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
-	const hasResult = segment.result !== undefined;
-	const isSuccess = segment.success !== false;
+
+	/** 错误预览：失败结果首行单行展示，完整错误仍在结果区 */
+	const errorPreview = useMemo(() => {
+		if (!isFailure || !resultText) {
+			return '';
+		}
+		const firstLine = resultText
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.find((line) => line.length > 0);
+		if (!firstLine) {
+			return '';
+		}
+		return firstLine.length > RESULT_PREVIEW_CHARS
+			? `${firstLine.slice(0, RESULT_PREVIEW_CHARS - 1)}…`
+			: firstLine;
+	}, [isFailure, resultText]);
 
 	return (
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
@@ -169,6 +202,12 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 					<path d="M6 9l6 6 6-6" />
 				</svg>
 			</button>
+			{/* 失败错误预览：常驻标题行下方，折叠时也能看到错误开头 */}
+			{isFailure && errorPreview ? (
+				<div className="ref-tool-card-error-preview" title={errorPreview} aria-label={t('agent.toolCard.errorPreview')}>
+					{errorPreview}
+				</div>
+			) : null}
 			{expanded && (
 				<div className="ref-tool-card-body">
 					<div className="ref-tool-card-section">

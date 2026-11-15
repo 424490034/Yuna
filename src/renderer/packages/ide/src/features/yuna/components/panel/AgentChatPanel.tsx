@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
+import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
@@ -133,11 +134,13 @@ import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
+	collectCompletedSubAgentReplies,
 	collectCompactionAnchorIndices,
 	filterDuplicateSubAgentReplies,
 	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
 	hasSubAgentContent,
+	isSubAgentReplyRestatement,
 } from '../../utils/subAgentChatProjection';
 
 type SharedComposerProps = Omit<
@@ -553,6 +556,34 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
 	);
+	// info 可参与复述折叠的子代理回复（失败/中止不参与，异常说明必须保持可见）
+	const subAgentRepliesForFold = useMemo(
+		() => collectCompletedSubAgentReplies(agentSession?.agentsById),
+		[agentSession?.agentsById]
+	);
+	// info 主要复述子代理回复的父级消息：渲染为一行汇总条，展开后仍可见完整原文
+	const foldedSubAgentMessages = useMemo(() => {
+		const folded = new Set<ChatMessage>();
+		if (subAgentRepliesForFold.length === 0) {
+			return folded;
+		}
+		for (const message of chatVisiblePersistedMessages) {
+			if (message.role !== 'assistant') {
+				continue;
+			}
+			// info 失败/中止轮与错误行属于异常说明，不折叠
+			if (message.status === 'failed' || message.status === 'aborted') {
+				continue;
+			}
+			if (isChatAssistantErrorLine(message.content, t)) {
+				continue;
+			}
+			if (isSubAgentReplyRestatement(message.content, subAgentRepliesForFold)) {
+				folded.add(message);
+			}
+		}
+		return folded;
+	}, [chatVisiblePersistedMessages, subAgentRepliesForFold, t]);
 	// 是否存在活动中子 Agent（Agent 工具产物）：区分「子任务执行中」与主循环「执行工具中」指示文案；
 	// 宿主条目（主循环会话，恒 running）无子任务内容，必须排除，否则文案永远显示「子任务执行中」
 	const hasActiveSubAgent = useMemo(
@@ -2115,7 +2146,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
-			// info 朗读入口仅对完成态且有正文的助手消息展示
+			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
+			const foldedSubAgentMessage = m.role === 'assistant' && foldedSubAgentMessages.has(m);
+			// info 朗读入口仅对完成态且有正文的助手消息展示（折叠条不提供朗读）
 			const speakKey = `speak-${conversationRenderKey}-${i}`;
 			const canSpeak =
 				m.role === 'assistant' &&
@@ -2123,6 +2156,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!agentWorkingEmptyAssistant &&
 				!pendingEmptyAssistant &&
 				!isFailedPartial &&
+				!foldedSubAgentMessage &&
 				!isChatAssistantErrorLine(m.content, t) &&
 				!(isLast && awaitingReply);
 
@@ -2166,6 +2200,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									/>
 								) : null}
 							</>
+						) : foldedSubAgentMessage ? (
+							<SubAgentDigestCard content={m.content} />
 						) : (
 							<ChatMarkdown
 								content={m.content}
