@@ -28,7 +28,7 @@ import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 import {
 	clearToolConversationScopeReadResults,
 	getCachedNativeReadResult,
-	hasSeenCurrentVersion,
+	hasSeenCompleteVersion,
 	invalidateCachedFileText,
 	markFileSeen,
 	nativeReadResultKey,
@@ -37,7 +37,7 @@ import {
 } from './ideReadFileCache';
 // info 文件生命周期内存层：原生 write 的读前判断与结构化错误文本
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
-import { guardWriteProjection } from './writeGuardCore';
+import { guardWriteProjection, isTruncatedReadProjection } from './writeGuardCore';
 import { getReadLoopTrackerForScope } from './readLoopGuardCore';
 import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
@@ -953,7 +953,7 @@ function buildIdeNativeTool(
           const writeGuard = evaluateWriteGuard({
             targetExists: currentStat.isFile(),
             seenCurrentVersion: currentStat.isFile()
-              ? hasSeenCurrentVersion(abs, currentStat)
+              ? hasSeenCompleteVersion(abs, currentStat)
               : false,
             isNewFile: !currentStat.isFile(),
           });
@@ -1001,7 +1001,8 @@ function buildIdeNativeTool(
               const text = await inFlight;
               recordNativeReadInFlightHit();
               if (!isSpeculativeReadScopeActive()) {
-                markFileSeen(abs, readStat);
+                // info 分页/截断读只登记为已读，不满足整文件回写的完整可见要求
+                markFileSeen(abs, readStat, { complete: !isTruncatedReadProjection(text) });
               }
               const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
                 options.threadId ?? '',
@@ -1015,7 +1016,8 @@ function buildIdeNativeTool(
             const cached = getCachedNativeReadResult(readCacheKey);
             if (cached !== undefined) {
               if (!isSpeculativeReadScopeActive()) {
-                markFileSeen(abs, readStat);
+                // info 缓存命中同样按缓存文本判定是否为完整投影
+                markFileSeen(abs, readStat, { complete: !isTruncatedReadProjection(cached) });
               }
               const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
                 options.threadId ?? '',
@@ -1081,13 +1083,13 @@ function buildIdeNativeTool(
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
       }
-      // info seen 登记（防过期编辑门数据源）：read 成功登记当前版本；write/edit 写成功登记写后版本
+      // info seen 登记（防过期编辑门数据源）：write/edit 写成功登记写后版本为完整可见
       // info 推测读作用域内跳过登记（提交时刻由认领链路补登，丢弃保持未读）
       if (abs && !isSpeculativeReadScopeActive()) {
         try {
           const shapedResult = result as { isError?: boolean } | null;
           const succeeded = !shapedResult?.isError;
-          if (succeeded && (isMutating || proxyTool.name === 'read')) {
+          if (succeeded && isMutating) {
             markFileSeen(abs, await fs.stat(abs));
           }
         } catch {
@@ -1096,6 +1098,19 @@ function buildIdeNativeTool(
       }
       let text = ideToolResultToText(result);
       const resultShaped = result as { isError?: boolean } | null;
+      // info read 成功才按最终投影登记：截断/分页投影不是完整可见，不能支撑整文件回写
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        abs &&
+        !isSpeculativeReadScopeActive()
+      ) {
+        try {
+          markFileSeen(abs, await fs.stat(abs), { complete: !isTruncatedReadProjection(text) });
+        } catch {
+          // info stat 失败静默：seen 缺失时后续 edit 门引导重读
+        }
+      }
       // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
       if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
         text = `error: ${text}`;

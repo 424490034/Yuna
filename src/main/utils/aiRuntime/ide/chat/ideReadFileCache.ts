@@ -99,8 +99,14 @@ interface CachedNativeRead extends SeenFingerprint {
   bytes: number;
 }
 
+/** seen 登记项：版本指纹 + 该版本是否被完整展示 */
+interface SeenRecord extends SeenFingerprint {
+  /** 是否完整可见（截断/分页读只登记为已读，不满足写回所需的完整可见） */
+  complete: boolean;
+}
+
 /** seen 登记表：作用域 + 路径 → 模型经 read 读过、或写工具写成功的文件版本指纹 */
-const seenFingerprintByAbs = new Map<string, SeenFingerprint>();
+const seenFingerprintByAbs = new Map<string, SeenRecord>();
 
 /** seen 登记键（作用域 + 绝对路径） */
 function seenKey(abs: string): string {
@@ -148,11 +154,22 @@ function evictNativeCacheToBudget(): void {
  * 登记“模型已见过该文件的该版本”（read 成功 / write、edit 写成功后调用）
  * @param abs 文件绝对路径
  * @param stat 该版本的 stat 指纹
+ * @param options complete=false 表示该版本只被截断/分页展示（默认完整可见）
  */
-export function markFileSeen(abs: string, stat: SeenFingerprint): void {
+export function markFileSeen(
+  abs: string,
+  stat: SeenFingerprint,
+  options?: { complete?: boolean },
+): void {
   const key = seenKey(abs);
+  const existing = seenFingerprintByAbs.get(key);
+  const sameVersion =
+    existing !== undefined && existing.mtimeMs === stat.mtimeMs && existing.size === stat.size;
+  // info 同版本只允许从已读升级为完整可见，不因后一次分页读降级
+  const requestedComplete = options?.complete !== false;
+  const complete = requestedComplete || (sameVersion && existing !== undefined && existing.complete);
   seenFingerprintByAbs.delete(key);
-  seenFingerprintByAbs.set(key, { mtimeMs: stat.mtimeMs, size: stat.size });
+  seenFingerprintByAbs.set(key, { mtimeMs: stat.mtimeMs, size: stat.size, complete });
   while (seenFingerprintByAbs.size > SEEN_MAX_ENTRIES) {
     const oldest = seenFingerprintByAbs.keys().next().value;
     if (oldest === undefined) {
@@ -167,10 +184,21 @@ export function hasSeenFile(abs: string): boolean {
   return seenFingerprintByAbs.has(seenKey(abs));
 }
 
-/** 校验模型是否读过该文件的当前版本 */
+/** 校验模型是否读过该文件的当前版本（分页读也算已读，用于 edit 等局部操作） */
 export function hasSeenCurrentVersion(abs: string, stat: SeenFingerprint): boolean {
   const seen = seenFingerprintByAbs.get(seenKey(abs));
   return seen !== undefined && seen.mtimeMs === stat.mtimeMs && seen.size === stat.size;
+}
+
+/** 校验模型是否完整看过该文件的当前版本（write 回写新旧版本判定用） */
+export function hasSeenCompleteVersion(abs: string, stat: SeenFingerprint): boolean {
+  const seen = seenFingerprintByAbs.get(seenKey(abs));
+  return (
+    seen !== undefined &&
+    seen.complete &&
+    seen.mtimeMs === stat.mtimeMs &&
+    seen.size === stat.size
+  );
 }
 
 /**
