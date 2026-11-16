@@ -8,8 +8,10 @@ import type { TaskStepFailurePolicy, TaskStepState } from './taskStepsTypes';
 export interface TaskStepRunParams {
   /** 当前步骤（运行期可回填 taskId） */
   step: TaskStepState;
-  /** 中止信号：单步超时、整图超时、外部取消或 fail-fast 时触发 */
+  /** 中止信号：单步超时、整图超时、外部取消、心跳超时或 fail-fast 时触发 */
   signal: AbortSignal;
+  /** 上报步骤心跳（长任务执行期间周期调用；心跳超时后该步标记失败） */
+  heartbeat: () => void;
 }
 
 /** 调度入参 */
@@ -24,6 +26,8 @@ export interface TaskStepGraphRunParams {
   stepTimeoutMs?: number;
   /** 整图超时 */
   totalTimeoutMs?: number;
+  /** 步骤心跳超时（缺省 0=不启用） */
+  heartbeatTimeoutMs?: number;
   /** 失败策略 */
   failurePolicy?: TaskStepFailurePolicy;
   /** 外部取消信号 */

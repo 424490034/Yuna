@@ -9,6 +9,7 @@
 import {
   MAX_TASK_STEPS,
   TASK_STEP_DEFAULT_CONCURRENCY,
+  TASK_STEP_DEFAULT_HEARTBEAT_TIMEOUT_MS,
   TASK_STEP_DEFAULT_STEP_TIMEOUT_MS,
   TASK_STEP_DEFAULT_TOTAL_TIMEOUT_MS,
   TASK_STEP_MAX_CONCURRENCY,
@@ -23,6 +24,7 @@ import { topologicalOrder } from './taskStepGraphCore';
 export {
   MAX_TASK_STEPS,
   TASK_STEP_DEFAULT_CONCURRENCY,
+  TASK_STEP_DEFAULT_HEARTBEAT_TIMEOUT_MS,
   TASK_STEP_DEFAULT_STEP_TIMEOUT_MS,
   TASK_STEP_DEFAULT_TOTAL_TIMEOUT_MS,
   TASK_STEP_MAX_CONCURRENCY,
@@ -68,6 +70,7 @@ export function resolveTaskStepScheduleConfig(
     maxConcurrency: TASK_STEP_DEFAULT_CONCURRENCY,
     stepTimeoutMs: TASK_STEP_DEFAULT_STEP_TIMEOUT_MS,
     totalTimeoutMs: TASK_STEP_DEFAULT_TOTAL_TIMEOUT_MS,
+    heartbeatTimeoutMs: TASK_STEP_DEFAULT_HEARTBEAT_TIMEOUT_MS,
     failurePolicy: 'fail-fast',
   };
   if (input === undefined || input === false) {
@@ -94,6 +97,12 @@ export function resolveTaskStepScheduleConfig(
       input.totalTimeoutMs,
       TASK_STEP_DEFAULT_TOTAL_TIMEOUT_MS,
       1,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    heartbeatTimeoutMs: clampInteger(
+      input.heartbeatTimeoutMs,
+      TASK_STEP_DEFAULT_HEARTBEAT_TIMEOUT_MS,
+      0,
       Number.MAX_SAFE_INTEGER,
     ),
     failurePolicy: input.failurePolicy === 'continue' ? 'continue' : 'fail-fast',

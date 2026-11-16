@@ -220,6 +220,116 @@ describe('runTaskStepGraph', () => {
     expect(stepOf(graph, 'b').status).toBe('canceled');
   });
 
+  it('心跳超时标记失败并按 fail-fast 取消在跑步骤、跳过依赖', async () => {
+    const graph = graphOf([
+      { id: 'a', prompt: 'a' },
+      { id: 'b', prompt: 'b' },
+      { id: 'c', prompt: 'c', dependsOn: ['a'] },
+    ]);
+    const runStep = ({ signal }: TaskStepRunParams): Promise<void> =>
+      new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    const result = await runTaskStepGraph({
+      graph,
+      runStep,
+      maxConcurrency: 2,
+      stepTimeoutMs: 5_000,
+      heartbeatTimeoutMs: 20,
+      failurePolicy: 'fail-fast',
+    });
+    expect(result.status).toBe('failed');
+    const heartbeatFailed = [stepOf(graph, 'a'), stepOf(graph, 'b')].filter(
+      (step) => step.status === 'failed',
+    );
+    expect(heartbeatFailed.length).toBeGreaterThan(0);
+    expect(heartbeatFailed[0].error).toContain('心跳超时');
+    expect(stepOf(graph, 'c').status).toBe('skipped');
+  });
+
+  it('周期心跳重置看门狗，长步骤不被误判失败', async () => {
+    const graph = graphOf([{ id: 'a', prompt: 'a' }]);
+    const runStep = ({ heartbeat }: TaskStepRunParams): Promise<void> =>
+      new Promise<void>((resolve) => {
+        const timer = setInterval(() => heartbeat(), 5);
+        setTimeout(() => {
+          clearInterval(timer);
+          resolve();
+        }, 60);
+      });
+    const result = await runTaskStepGraph({
+      graph,
+      runStep,
+      maxConcurrency: 1,
+      stepTimeoutMs: 5_000,
+      heartbeatTimeoutMs: 25,
+    });
+    expect(result.status).toBe('completed');
+    expect(stepOf(graph, 'a').status).toBe('completed');
+  });
+
+  it('continue：心跳失败分支不影响独立分支继续', async () => {
+    const graph = graphOf([
+      { id: 'a', prompt: 'a' },
+      { id: 'b', prompt: 'b' },
+    ]);
+    const runStep = ({ step, signal, heartbeat }: TaskStepRunParams): Promise<void> => {
+      if (step.id === 'b') {
+        const timer = setInterval(() => heartbeat(), 5);
+        return new Promise<void>((resolve) => {
+          setTimeout(() => {
+            clearInterval(timer);
+            resolve();
+          }, 60);
+        });
+      }
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    };
+    const result = await runTaskStepGraph({
+      graph,
+      runStep,
+      maxConcurrency: 2,
+      stepTimeoutMs: 5_000,
+      heartbeatTimeoutMs: 25,
+      failurePolicy: 'continue',
+    });
+    expect(result.status).toBe('failed');
+    expect(stepOf(graph, 'a').status).toBe('failed');
+    expect(stepOf(graph, 'a').error).toContain('心跳超时');
+    expect(stepOf(graph, 'b').status).toBe('completed');
+  });
+
+  it('取消后不再派发新的就绪步骤', async () => {
+    const starts: string[] = [];
+    const controller = new AbortController();
+    const graph = graphOf([
+      { id: 'a', prompt: 'a' },
+      { id: 'b', prompt: 'b' },
+    ]);
+    const runStep = ({ step, signal }: TaskStepRunParams): Promise<void> => {
+      starts.push(step.id);
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    };
+    const pending = runTaskStepGraph({
+      graph,
+      runStep,
+      maxConcurrency: 1,
+      signal: controller.signal,
+      stepTimeoutMs: 5_000,
+    });
+    await flush();
+    controller.abort();
+    await flush();
+    const result = await pending;
+    expect(result.status).toBe('canceled');
+    expect(starts).toEqual(['a']);
+    expect(stepOf(graph, 'b').status).toBe('canceled');
+  });
+
   it('外部取消中止在跑步骤并取消待跑步骤', async () => {
     const graph = graphOf([
       { id: 'a', prompt: 'a' },

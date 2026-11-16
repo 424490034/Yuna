@@ -199,9 +199,11 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
   const runStep = async ({
     step,
     signal,
+    heartbeat,
   }: {
     step: TaskStepState;
     signal: AbortSignal;
+    heartbeat: () => void;
   }): Promise<void> => {
     /** 步骤位置索引（用于报告文案） */
     const index = stepIndexById.get(step.id) ?? 0;
@@ -217,11 +219,15 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
         throw new Error(dispatched.text || '派发未返回 taskId');
       }
       step.taskId = taskId;
+      // info 派发成功即上报心跳：调度器按最近心跳判定步骤存活
+      heartbeat();
       if (signal.aborted) {
         params.deps.stop?.(taskId);
         throw new Error('步骤已取消');
       }
       const settlement = await params.deps.waitForSettlement(taskId, signal);
+      // info 结算返回即上报心跳，避免等待结束后被误判为心跳超时
+      heartbeat();
       if (signal.aborted) {
         params.deps.stop?.(taskId);
         throw new Error('步骤已取消');
@@ -265,6 +271,7 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
     maxConcurrency: config.enabled ? config.maxConcurrency : 1,
     stepTimeoutMs: config.stepTimeoutMs,
     totalTimeoutMs: config.totalTimeoutMs,
+    heartbeatTimeoutMs: config.heartbeatTimeoutMs,
     failurePolicy: config.failurePolicy,
     ...(params.signal ? { signal: params.signal } : {}),
   });
