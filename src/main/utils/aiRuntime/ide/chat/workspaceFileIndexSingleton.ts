@@ -25,3 +25,14 @@ export function getWorkspaceFileIndex(): WorkspaceFileIndexService {
 export function invalidateWorkspaceFileIndex(prefix?: string): void {
   getWorkspaceFileIndex().invalidate(prefix);
 }
+
+/**
+ * 根迁移重建（会话目录缺失/移动后调用）。
+ * 同目录不重建，同一迁移只重建一次，恢复路径可逐轮安全调用。
+ * @param recordedRoot 会话记录的旧根
+ * @param currentRoot 当前生效的新根
+ * @returns 是否执行了重建
+ */
+export function rebaseWorkspaceFileIndex(recordedRoot: string, currentRoot: string): boolean {
+  return getWorkspaceFileIndex().rebaseRoot(recordedRoot, currentRoot);
+}

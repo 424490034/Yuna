@@ -69,6 +69,38 @@ describe('createWorkspaceFileIndexService', () => {
     expect(calls()).toBeGreaterThan(afterFirst);
   });
 
+  it('根迁移重建后新根重新遍历，同一迁移只重建一次', async () => {
+    const tree: Record<string, WalkDirEntry[]> = {
+      ...TREE,
+      '/moved': [file('n.ts')],
+    };
+    const { io, calls } = makeIo(tree);
+    const service = createWorkspaceFileIndexService({ io });
+    await service.list('/ws', opts());
+    const afterFirst = calls();
+
+    expect(service.rebaseRoot('/ws', '/moved')).toBe(true);
+    const moved = await service.list('/moved', opts());
+    expect(moved).toEqual(['n.ts']);
+    expect(calls()).toBeGreaterThan(afterFirst);
+
+    const afterMoved = calls();
+    expect(service.rebaseRoot('/ws', '/moved')).toBe(false);
+    expect(await service.list('/moved', opts())).toEqual(['n.ts']);
+    expect(calls()).toBe(afterMoved);
+  });
+
+  it('同目录迁移不重建索引', async () => {
+    const { io, calls } = makeIo(TREE);
+    const service = createWorkspaceFileIndexService({ io });
+    await service.list('/ws', opts());
+    const afterFirst = calls();
+
+    expect(service.rebaseRoot('/ws', '/ws')).toBe(false);
+    expect(await service.list('/ws', opts())).toEqual(['a.ts', 'sub/c.ts']);
+    expect(calls()).toBe(afterFirst);
+  });
+
   it('listWithMtime 返回文件 mtime', async () => {
     const { io } = makeIo(TREE, { '/ws/a.ts': { mtimeMs: 7, size: 3, isFile: true } });
     const service = createWorkspaceFileIndexService({ io });

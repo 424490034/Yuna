@@ -54,9 +54,11 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   invalidateTurnWorkspaceFileList: jest.fn(),
   clearThreadWorkspaceContextCache: jest.fn(),
   registerTeamGateObserver: jest.fn(),
+  registerIdeThreadModelOverrideReader: jest.fn(),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),
+  getIdeTeamTurnSnapshots: jest.fn(() => []),
   startTeamTurn: jest.fn(),
   respondTeamPlanApproval: jest.fn(),
   abortTeamSessionIfRunning: jest.fn(),
@@ -109,11 +111,14 @@ jest.mock('../../../../aiRuntime/ide/cleanse/cleanseSubagentBridge', () => ({
 }));
 
 import { app } from 'electron';
-import chatRpc, { readSnapshot } from '../chatRpc';
+import * as os from 'node:os';
+import chatRpc, { readSnapshot, recoverThreadWorkspaceRoot } from '../chatRpc';
 import { runIdeChatTurn } from '../../../../aiRuntime/ide/chat/ideChatService';
 import { sessionFilePath, readSessionEntries } from '../../../../aiRuntime/ide/session/sessionStoreCore';
 import { writeSessionFile } from '../../../../aiRuntime/ide/session/sessionJsonlCore';
 import type { SessionEntry } from '../../../../aiRuntime/ide/session/sessionEntriesCore';
+import * as workspaceRpc from '../workspaceRpc';
+import * as workspaceFileIndexSingleton from '../../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 
 type ChatProps = Parameters<typeof chatRpc>[0];
 
@@ -452,6 +457,53 @@ describe('thread 轮次动作 RPC（回退 / 撤销 / 分叉）', () => {
     ).toBe(false);
     expect((await chatRpc(makeChatProps('thread:restoreLeaf', [{}]))).ok).toBe(false);
     expect((await chatRpc(makeChatProps('thread:forkFrom', [{}]))).ok).toBe(false);
+  });
+});
+
+describe('会话目录恢复接线', () => {
+  const missingDir = path.join(os.tmpdir(), `yuna-missing-workspace-${process.pid}`);
+  const realDir = os.tmpdir();
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('记录目录缺失时在当前目录恢复并只重建一次索引', () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(realDir);
+    const rebase = jest
+      .spyOn(workspaceFileIndexSingleton, 'rebaseWorkspaceFileIndex')
+      .mockReturnValue(true);
+
+    const first = recoverThreadWorkspaceRoot({ threadId: 'recover-1', workspaceRoot: missingDir });
+    expect(first.root).toBe(realDir);
+    expect(first.warning).toContain(missingDir);
+    expect(rebase).toHaveBeenCalledTimes(1);
+    expect(rebase).toHaveBeenCalledWith(missingDir, realDir);
+
+    // info 每线程只提示一次；重建请求仍会下发，但同一迁移由缓存层去重（见索引服务测试）
+    const second = recoverThreadWorkspaceRoot({ threadId: 'recover-1', workspaceRoot: missingDir });
+    expect(second.root).toBe(realDir);
+    expect(second.warning).toBeNull();
+    expect(rebase).toHaveBeenCalledTimes(2);
+  });
+
+  it('同目录不重建索引且无警告', () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(realDir);
+    const rebase = jest
+      .spyOn(workspaceFileIndexSingleton, 'rebaseWorkspaceFileIndex')
+      .mockReturnValue(false);
+
+    const result = recoverThreadWorkspaceRoot({ threadId: 'recover-2', workspaceRoot: realDir });
+
+    expect(result).toEqual({ root: realDir, warning: null });
+    expect(rebase).not.toHaveBeenCalled();
+  });
+
+  it('无记录目录时原样返回', () => {
+    expect(recoverThreadWorkspaceRoot({ threadId: 'recover-3', workspaceRoot: undefined })).toEqual({
+      root: undefined,
+      warning: null,
+    });
   });
 });
 

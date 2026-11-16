@@ -331,6 +331,10 @@ import {
   noteSessionIdleActivity,
   noteSessionIdleSettled,
 } from '../../../aiRuntime/ide/session/sessionIdleMaintenanceHost';
+// info 会话目录恢复：记录目录缺失/移动时在当前目录恢复，并按一次性迁移重建索引
+import { resolveSessionCwdRecovery } from '../../../aiRuntime/ide/session/sessionReloadCore';
+// info 工作区文件索引根迁移重建（目录恢复后只重建一次）
+import { rebaseWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 // info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
 import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
@@ -4328,6 +4332,44 @@ export function resolveThreadWorkspaceRoot(
   );
 }
 
+/** 已提示过目录恢复的线程（每线程只提示一次，避免每轮重复提示） */
+const threadWorkspaceRecoveryNotified = new Set<string>();
+
+/**
+ * 线程工作目录恢复
+ *
+ * 会话记录的目录缺失或无法进入（被删除/移动/权限变化）时回落到当前工作区根，
+ * 并在目录确实迁移时触发一次工作区索引重建；警告文案只在该线程首次恢复时返回。
+ */
+export function recoverThreadWorkspaceRoot(input: {
+  /** 线程 id（警告去重键） */
+  threadId: string;
+  /** 线程归属工作区根（记录值） */
+  workspaceRoot: string | undefined;
+}): { root: string | undefined; warning: string | null } {
+  const { threadId, workspaceRoot } = input;
+  if (!workspaceRoot) {
+    return { root: workspaceRoot, warning: null };
+  }
+  const recovery = resolveSessionCwdRecovery({
+    recordedCwd: workspaceRoot,
+    currentCwd: readIdeWorkspaceRoot() ?? undefined,
+    recordedAvailable: isValidWorkspaceDir(workspaceRoot),
+  });
+  if (!recovery) {
+    return { root: workspaceRoot, warning: null };
+  }
+  if (recovery.rebuildIndex) {
+    // info 迁移后索引只重建一次（同一迁移的重复调用由缓存层去重）
+    rebaseWorkspaceFileIndex(recovery.recordedCwd, recovery.cwd);
+  }
+  if (!recovery.warning || threadWorkspaceRecoveryNotified.has(threadId)) {
+    return { root: recovery.cwd, warning: null };
+  }
+  threadWorkspaceRecoveryNotified.add(threadId);
+  return { root: recovery.cwd, warning: recovery.warning };
+}
+
 /** 线程最近派发窗口记忆（后台任务投递/steer 续跑的事件路由与 dispatchTurn 窗口身份来源） */
 const threadWinByThread = new Map<string, string>();
 
@@ -5827,7 +5869,21 @@ function dispatchTurn(
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
-  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  const recordedWorkspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  // info 目录缺失/移动：在当前目录恢复（索引一次性重建），首次恢复给出提示
+  const workspaceRecovery = recoverThreadWorkspaceRoot({
+    threadId,
+    workspaceRoot: recordedWorkspaceRoot,
+  });
+  const workspaceRoot = workspaceRecovery.root;
+  if (workspaceRecovery.warning) {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: true,
+      message: workspaceRecovery.warning,
+    });
+  }
   // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),

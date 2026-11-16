@@ -63,6 +63,16 @@ export interface WalkCacheLookup<T> {
   ageMs: number;
 }
 
+/** 根迁移重建结论 */
+export interface WalkCacheRebaseResult {
+  /** 是否执行了重建（同目录或同一迁移已处理过时为 false） */
+  rebuilt: boolean;
+  /** 迁移后的规范化根 */
+  root: string;
+  /** 丢弃的旧根条目数 */
+  dropped: number;
+}
+
 /** 规范化根路径（正斜杠 + 去尾斜杠 + 小写盘符归一由调用方保证大小写语义） */
 function normalizeRoot(root: string): string {
   return root.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -89,6 +99,8 @@ export function computeWalkCacheKey(root: string, options: WalkOptions): string 
 export class WorkspaceWalkCache<T> {
   #byKey = new Map<string, WalkCacheEntry<T>>();
   #generation = 0;
+  // info 已处理过的根迁移（from\u0002to）：同一迁移只重建一次，防每轮重复丢弃与重走
+  #rebasedPairs = new Set<string>();
   readonly #policy: WorkspaceWalkCachePolicy;
   readonly #now: () => number;
 
@@ -179,6 +191,42 @@ export class WorkspaceWalkCache<T> {
       this.#byKey.delete(key);
       totalBytes -= entry.bytes;
     }
+  }
+
+  /**
+   * 根迁移重建：记录目录丢失/移动后，把旧根条目整批丢弃并换代，让新根下次查询重新遍历。
+   *
+   * 同目录（归一后相等）不重建；同一 (旧根 → 新根) 迁移只重建一次，
+   * 恢复路径每轮都能安全调用。过期条目同趟清理。
+   *
+   * @param recordedRoot 会话记录的旧根
+   * @param currentRoot 当前生效的新根
+   * @returns 重建结论
+   */
+  rebaseRoot(recordedRoot: string, currentRoot: string): WalkCacheRebaseResult {
+    const from = normalizeRoot(recordedRoot);
+    const to = normalizeRoot(currentRoot);
+    if (!from || !to || from === to) {
+      return { rebuilt: false, root: to, dropped: 0 };
+    }
+    const pair = `${from}\u0002${to}`;
+    if (this.#rebasedPairs.has(pair)) {
+      return { rebuilt: false, root: to, dropped: 0 };
+    }
+    this.#rebasedPairs.add(pair);
+    this.#generation += 1;
+    let dropped = 0;
+    const now = this.#now();
+    for (const [key, entry] of this.#byKey) {
+      // info 旧根条目整体丢弃；过期条目同趟清理
+      if (entry.root === from || now - entry.storedAt >= this.#policy.ttlMs) {
+        this.#byKey.delete(key);
+        if (entry.root === from) {
+          dropped += 1;
+        }
+      }
+    }
+    return { rebuilt: true, root: to, dropped };
   }
 
   /**
