@@ -31,6 +31,17 @@ import {
   listBrowserFrames,
   resolveBrowserMainFrame,
 } from "./browserFrameTree";
+import {
+  BrowserReadTimeoutError,
+  remainingBrowserReadMs,
+  runWithBrowserReadBudget,
+  withBrowserReadTimeout,
+} from "./browserReadBudget";
+import {
+  clearBrowserTargetQuarantine,
+  getBrowserTargetQuarantineReason,
+  runBrowserQuickRead,
+} from "./browserQuickRead";
 
 /** Playwright 工具调用载荷 */
 export type PlaywrightToolCall = {
@@ -57,6 +68,7 @@ export type PlaywrightToolContext = {
 export const PLAYWRIGHT_TOOL_ACTIONS = [
   "status",
   "navigate",
+  "reload",
   "click",
   "hover",
   "fill",
@@ -276,18 +288,38 @@ type AxNode = {
  * 通过 CDP 拉取页面可访问性树并渲染为缩进文本（供 AI 读页面结构）
  * @param maxChars 输出字符上限（超出截断）
  */
-async function snapshotPage(page: Page, maxChars: number): Promise<{
+async function snapshotPage(
+  page: Page,
+  maxChars: number,
+  signal: AbortSignal,
+): Promise<{
   title: string;
   url: string;
   tree: string;
 }> {
   let nodes: AxNode[] = [];
   try {
-    const session = await page.context().newCDPSession(page);
-    const resp = (await session.send("Accessibility.getFullAXTree")) as { nodes?: AxNode[] };
+    if (signal.aborted) {
+      throw new BrowserReadTimeoutError("browser observe aborted before accessibility read");
+    }
+    // info 会话创建与树读取都受共享剩余预算约束，避免每个子步骤重新起算完整超时
+    const session = await withBrowserReadTimeout(
+      page.context().newCDPSession(page),
+      remainingBrowserReadMs(),
+      "browser observe session",
+    );
+    const resp = (await withBrowserReadTimeout(
+      session.send("Accessibility.getFullAXTree"),
+      remainingBrowserReadMs(),
+      "browser observe accessibility tree",
+    )) as { nodes?: AxNode[] };
     nodes = resp.nodes ?? [];
     await session.detach().catch(() => {});
-  } catch {
+  } catch (error) {
+    // info 预算超时/中止必须上抛，交给快速读判定；仅普通 CDP 不可用时退化为空树
+    if (error instanceof BrowserReadTimeoutError || signal.aborted) {
+      throw error;
+    }
     nodes = [];
   }
   const byId = new Map<string, AxNode>();
@@ -338,7 +370,12 @@ async function snapshotPage(page: Page, maxChars: number): Promise<{
   if (tree.length > maxChars) {
     tree = tree.slice(0, maxChars) + "\n... [truncated]";
   }
-  return { title: await page.title().catch(() => ""), url: page.url(), tree };
+  const title = await withBrowserReadTimeout(
+    page.title().catch(() => ""),
+    remainingBrowserReadMs(),
+    "browser observe title",
+  );
+  return { title, url: page.url(), tree };
 }
 
 /**
@@ -374,6 +411,9 @@ export async function executePlaywrightTool(
     return jsonResult(call, s);
   }
 
+  // info 一次工具调用即一个读取运行域，observe/screenshot 等共享同一剩余预算
+  const budgetMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs");
+  return await runWithBrowserReadBudget(budgetMs, async () => {
   // info 自动化能力未启用时先诚实报错，避免无谓地打开浏览器窗口
   const automation = await getPlaywrightStatus();
   if (!automation.enabled) {
@@ -427,9 +467,19 @@ export async function executePlaywrightTool(
     }
   }
 
+  // info 已隔离的无响应页面不再等待，直接返回恢复指引；导航动作负责恢复
+  if (action !== "navigate" && action !== "reload") {
+    const quarantined = getBrowserTargetQuarantineReason(page);
+    if (quarantined) {
+      return errorResult(call, quarantined);
+    }
+  }
+
   try {
     switch (action) {
       case "navigate": {
+        // info 导航会替换页面渲染进程，先解除隔离，让 reload/goto 成为恢复路径
+        clearBrowserTargetQuarantine(page);
         const url = readStringArg(call.arguments, "url");
         if (!url) {
           return errorResult(call, "url is required for navigate");
@@ -446,6 +496,30 @@ export async function executePlaywrightTool(
         const resp = await raceActionWithDialog(
           page,
           page.goto(normalizeBrowserSeedUrl(url), { waitUntil, timeout: timeoutMs }),
+        );
+        if (isDialogPendingInfo(resp)) {
+          return jsonResult(call, { ok: true, dialogPending: resp, note: DIALOG_PENDING_NOTE });
+        }
+        return jsonResult(call, {
+          ok: true,
+          url: page.url(),
+          status: resp?.status() ?? null,
+          title: await page.title().catch(() => ""),
+        });
+      }
+      case "reload": {
+        const waitUntilRaw = readStringArg(call.arguments, "wait_until", "waitUntil") ?? "load";
+        const waitUntil = (["load", "domcontentloaded", "networkidle", "commit"] as const).includes(
+          waitUntilRaw as "load",
+        )
+          ? (waitUntilRaw as "load" | "domcontentloaded" | "networkidle" | "commit")
+          : "load";
+        const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 30_000;
+        // info reload 同样结束旧渲染进程，解除无响应隔离
+        clearBrowserTargetQuarantine(page);
+        const resp = await raceActionWithDialog(
+          page,
+          page.reload({ waitUntil, timeout: timeoutMs }),
         );
         if (isDialogPendingInfo(resp)) {
           return jsonResult(call, { ok: true, dialogPending: resp, note: DIALOG_PENDING_NOTE });
@@ -644,7 +718,13 @@ export async function executePlaywrightTool(
       }
       case "snapshot": {
         const maxChars = readNumberArg(call.arguments, "max_chars", "maxChars") ?? 8_000;
-        const snap = await snapshotPage(page, maxChars);
+        // info 观察读与截图共用同一运行预算，页面卡死时快速返回 unresponsive
+        const snap = await runBrowserQuickRead({
+          label: "observe (snapshot)",
+          target: page,
+          read: (signal) => snapshotPage(page, maxChars, signal),
+          probe: () => page.evaluate(() => true),
+        });
         return jsonResult(call, snap);
       }
       case "screenshot": {
@@ -654,7 +734,22 @@ export async function executePlaywrightTool(
           ? { full: path.resolve(ctx.workspaceRoot ?? process.cwd(), userPath), rel: null as string | null }
           : buildScreenshotPath(ctx.workspaceRoot);
         fs.mkdirSync(path.dirname(out.full), { recursive: true });
-        const buf = await page.screenshot({ fullPage, type: "png" });
+        const buf = await runBrowserQuickRead({
+          label: "screenshot",
+          target: page,
+          read: async (signal) => {
+            if (signal.aborted) {
+              throw new BrowserReadTimeoutError("browser screenshot aborted");
+            }
+            // info 截图自身超时取共享剩余预算，而非重新起算完整超时
+            return await page.screenshot({
+              fullPage,
+              type: "png",
+              timeout: remainingBrowserReadMs(),
+            });
+          },
+          probe: () => page.evaluate(() => true),
+        });
         fs.writeFileSync(out.full, buf);
         return jsonResult(call, {
           ok: true,
@@ -780,4 +875,5 @@ export async function executePlaywrightTool(
   } catch (e) {
     return errorResult(call, e instanceof Error ? e.message : String(e));
   }
+  });
 }
