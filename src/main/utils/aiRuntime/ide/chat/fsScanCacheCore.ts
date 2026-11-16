@@ -219,14 +219,26 @@ export class FsScanCache {
    * @param targetPath 目标路径（可选）
    */
   invalidate(targetPath?: string): void {
-    this.#generation += 1;
     if (!targetPath) {
+      this.#generation += 1;
       this.#byKey.clear();
       return;
     }
-    const target = normalizeScanRoot(targetPath);
+    this.invalidateMany([targetPath]);
+  }
+
+  /**
+   * 批量失效：一次递增代数并删除命中任一路径前缀的条目。
+   * @param targetPaths 目标路径列表（空数组不作废任何在途扫描）
+   */
+  invalidateMany(targetPaths: readonly string[]): void {
+    if (targetPaths.length === 0) {
+      return;
+    }
+    this.#generation += 1;
+    const targets = targetPaths.map(normalizeScanRoot).filter((target) => target.length > 0);
     for (const [key, entry] of this.#byKey) {
-      if (target === entry.root || target.startsWith(`${entry.root}/`)) {
+      if (targets.some((target) => target === entry.root || target.startsWith(`${entry.root}/`))) {
         this.#byKey.delete(key);
       }
     }

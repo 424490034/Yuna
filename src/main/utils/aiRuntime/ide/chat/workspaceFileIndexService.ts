@@ -44,6 +44,8 @@ export interface WorkspaceFileIndexService {
   status(root: string): 'ready' | 'building';
   /** 失效：按根前缀丢弃缓存（无参数清空），并按既有遍历组合调度后台预热 */
   invalidate(prefix?: string): void;
+  /** 批量失效：一次作废多个路径前缀，避免逐路径重复推进代际 */
+  invalidateMany(prefixes: readonly string[]): void;
 }
 
 /** 空结果再校验的最小缓存年龄（毫秒）：覆盖「首次扫描时目录尚空、随后文件出现」 */
@@ -207,6 +209,16 @@ export function createWorkspaceFileIndexService(deps?: {
     invalidate(prefix) {
       cache.invalidate(prefix);
       schedulePrewarm(prefix);
+    },
+    invalidateMany(prefixes) {
+      if (prefixes.length === 0) {
+        return;
+      }
+      cache.invalidateMany(prefixes);
+      // info 同一根下的多个路径共用一次去抖预热（schedulePrewarm 会重置同根定时器）
+      for (const prefix of new Set(prefixes)) {
+        schedulePrewarm(prefix);
+      }
     },
   };
 }

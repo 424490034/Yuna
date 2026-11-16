@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { FileChangeType, FileEvent } from 'vscode-languageserver-protocol';
-import { DEFAULT_WATCH_IGNORED_DIRS, isIgnoredWatchPath } from './lspWatchIgnore';
+import { DEFAULT_WATCH_IGNORED_DIRS, isIgnoredWatchRelativePath } from './lspWatchIgnore';
 
 /** 客户端代管文件监听的方法名 */
 export const WATCHED_FILES_METHOD = 'workspace/didChangeWatchedFiles';
@@ -28,6 +28,8 @@ export interface LspWatchPattern {
 	ignore: readonly string[];
 	/** 编译后的匹配器 */
 	regex: RegExp;
+	/** glob 可匹配基准目录直接子项之下，需递归监听基准目录 */
+	deep: boolean;
 }
 
 /** 待映射的文件变化 */
@@ -126,6 +128,29 @@ function splitAbsolutePattern(absolute: string): { base: string; glob: string } 
 	};
 }
 
+/** 判断 glob 是否需要递归监听基准目录 */
+function isDeepGlob(glob: string): boolean {
+	const normalized = glob.replace(/\\/g, '/');
+	return normalized.includes('/') || normalized.includes('**');
+}
+
+/** 构造一条编译后的监听模式 */
+function makePattern(
+	base: string,
+	glob: string,
+	kind: number,
+	ignore: readonly string[],
+): LspWatchPattern {
+	return {
+		base,
+		glob,
+		kind,
+		ignore,
+		regex: globToRegExp(glob),
+		deep: isDeepGlob(glob),
+	};
+}
+
 /** 把注册选项编译为监听模式；格式非法时返回空数组 */
 export function compileWatchPatterns(
 	options: unknown,
@@ -149,10 +174,10 @@ export function compileWatchPatterns(
 		if (typeof globPattern === 'string') {
 			if (path.isAbsolute(globPattern)) {
 				const split = splitAbsolutePattern(globPattern);
-				patterns.push({ base: split.base, glob: split.glob, kind, ignore, regex: globToRegExp(split.glob) });
+				patterns.push(makePattern(split.base, split.glob, kind, ignore));
 			} else {
 				for (const root of roots) {
-					patterns.push({ base: root, glob: globPattern, kind, ignore, regex: globToRegExp(globPattern) });
+					patterns.push(makePattern(root, globPattern, kind, ignore));
 				}
 			}
 			continue;
@@ -161,7 +186,7 @@ export function compileWatchPatterns(
 			const relative = globPattern as { baseUri?: unknown; pattern?: unknown };
 			const base = baseFromUriValue(relative.baseUri);
 			if (base && typeof relative.pattern === 'string') {
-				patterns.push({ base, glob: relative.pattern, kind, ignore, regex: globToRegExp(relative.pattern) });
+				patterns.push(makePattern(base, relative.pattern, kind, ignore));
 			}
 		}
 	}
@@ -179,11 +204,14 @@ function relativeWithin(base: string, target: string): string | null {
 
 /** 判断某文件是否命中模式（忽略目录优先级最高，显式声明也不投递） */
 export function matchesWatchPattern(pattern: LspWatchPattern, filePath: string): boolean {
-	if (isIgnoredWatchPath(filePath, pattern.ignore)) {
+	const relative = relativeWithin(pattern.base, filePath);
+	if (relative === null || relative === '') {
 		return false;
 	}
-	const relative = relativeWithin(pattern.base, filePath);
-	return relative !== null && pattern.regex.test(relative);
+	if (isIgnoredWatchRelativePath(relative, pattern.ignore)) {
+		return false;
+	}
+	return pattern.regex.test(relative);
 }
 
 /** 文件系统事件换算为协议变更类型（rename 需按磁盘现状判定创建还是删除） */

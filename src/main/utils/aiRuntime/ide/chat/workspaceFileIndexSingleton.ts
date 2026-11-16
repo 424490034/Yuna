@@ -25,3 +25,14 @@ export function getWorkspaceFileIndex(): WorkspaceFileIndexService {
 export function invalidateWorkspaceFileIndex(prefix?: string): void {
   getWorkspaceFileIndex().invalidate(prefix);
 }
+
+/**
+ * 批量失效工作区文件索引（外部文件监听聚合后调用）。
+ * @param prefixes 受影响的绝对路径列表
+ */
+export function invalidateWorkspaceFileIndexMany(prefixes: readonly string[]): void {
+  if (prefixes.length === 0) {
+    return;
+  }
+  getWorkspaceFileIndex().invalidateMany(prefixes);
+}
