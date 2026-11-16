@@ -50,6 +50,7 @@ class GptSovitsService extends LocalModelDownloadService {
         loaded: gptSovitsDownloadState.bytesDone,
         total: gptSovitsDownloadState.bytesTotal,
         bytesPerSecond: gptSovitsDownloadState.speed,
+        etaSeconds: gptSovitsDownloadState.etaSeconds,
         file: gptSovitsDownloadState.message,
       })
     }, 800)
@@ -73,6 +74,7 @@ class GptSovitsService extends LocalModelDownloadService {
       loaded: gptSovitsDownloadState.bytesDone,
       total: gptSovitsDownloadState.bytesTotal,
       bytesPerSecond: gptSovitsDownloadState.speed,
+      etaSeconds: gptSovitsDownloadState.etaSeconds,
       file: gptSovitsDownloadState.message,
     }
   }

@@ -9,6 +9,10 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
 import { downloadFetch } from './downloadFetch'
+import {
+	DownloadCenterAbortedError,
+	aria2DownloadToFile,
+} from '../downloadCenter/aria2Download'
 
 /** 下载进度 */
 export interface DownloadProgressInfo {
@@ -385,6 +389,39 @@ export async function downloadToFile(options: DownloadToFileOptions): Promise<Do
 
   await fs.promises.mkdir(path.dirname(options.dest), { recursive: true })
 
+  // info 优先走下载中心：任务进度与列表共用 aria2 状态；失败再回退直连
+  // info 调用方显式注入 fetch 时（如测试/自定义传输）尊重其链路，不抢占
+  // info 仅 Electron 运行时走下载中心，测试/纯 Node 工具进程保持直连
+  const inElectron = Boolean((process as unknown as { versions?: { electron?: string } }).versions?.electron)
+  if (!options.fetchImpl && inElectron) try {
+    const result = await aria2DownloadToFile({
+      urls: options.urls,
+      dest: options.dest,
+      signal: options.signal,
+      minBytes: options.minBytes,
+      onProgress: (progress) => {
+        options.onProgress?.({
+          loaded: progress.loaded,
+          total: progress.total,
+          percent: progress.percent,
+          bytesPerSecond: progress.bytesPerSecond,
+          etaSeconds: progress.etaSeconds,
+        })
+      },
+    })
+    options.onProgress?.({
+      loaded: result.loaded,
+      total: result.total,
+      percent: 100,
+    })
+    return { url: result.url, loaded: result.loaded, total: result.total, attempts: 1 }
+  } catch (error) {
+    if (options.signal?.aborted || error instanceof DownloadCenterAbortedError) {
+      throw new DownloadAbortedError()
+    }
+    // info 下载中心不可用或任务失败时继续走原有直连逻辑
+  }
+
   for (const url of options.urls) {
     for (let attempt = 1; attempt <= policy.maxAttempts; attempt += 1) {
       attempts += 1
@@ -402,6 +439,8 @@ export async function downloadToFile(options: DownloadToFileOptions): Promise<Do
         })
         // eslint-disable-next-line no-await-in-loop
         await fs.promises.rename(partPath, options.dest)
+        // info 直连兜底成功后清理 aria2 残留控制文件，避免下次续传错配
+        await fs.promises.rm(`${options.dest}.aria2`, { force: true })
         options.onProgress?.({
           loaded: result.loaded,
           total: result.total,

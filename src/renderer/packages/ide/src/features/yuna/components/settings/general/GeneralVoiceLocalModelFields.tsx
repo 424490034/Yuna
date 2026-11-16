@@ -9,12 +9,10 @@ import {
   normalizeLocalTtsModel,
   type VoiceTtsSettings,
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
-import { LOCAL_TTS_MODELS } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { useI18n } from '../../../i18n';
 import { useLocalTtsStatus } from '../../../apis/voice';
 import { useYunaWindowPick } from '../../../apis/filee';
-import { useLocalModelImport } from '../tools/localModelsApi';
-import { huggingFaceRepoUrl } from '../tools/localModelsDownloadUrls';
+import { useLocalModelDownload, useLocalModelImport } from '../tools/localModelsApi';
 import { useGptSovitsInstalled } from '../tools/gptsovits/useGptSovitsInstalled';
 import { VoidSelect } from '../../common/VoidSelect';
 import { KokoroVoiceField } from './KokoroVoiceField';
@@ -44,6 +42,9 @@ export function GeneralVoiceLocalModelFields({
   const [localReady, setLocalReady] = useState<boolean | null>(null);
   const [, pickDirectory] = useYunaWindowPick();
   const [, importModel] = useLocalModelImport();
+  const [, downloadModel] = useLocalModelDownload();
+  // 下载请求发起中（实际下载在主进程后台继续）
+  const [downloadStarting, setDownloadStarting] = useState(false);
 
   /** 查询本地模型状态（导入后刷新就绪标记） */
   const refreshLocalReady = useCallback(() => {
@@ -77,6 +78,7 @@ export function GeneralVoiceLocalModelFields({
   const localModelOptions = useMemo(
     () => [
       { value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
+      { value: 'piper-zh', label: t('settings.general.voiceLocalModelPiperZh') },
       { value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
       {
         value: 'gptsovits',
@@ -109,19 +111,27 @@ export function GeneralVoiceLocalModelFields({
     );
   }, []);
 
-  /** 打开当前本地模型官方下载页 */
-  const handleOpenDownload = useCallback(() => {
+  /** 发起当前本地模型下载（下载中心可见；GPT-SoVITS 跳转安装页） */
+  const handleOpenDownload = useCallback(async () => {
     if (settings.localTtsModel === 'gptsovits') {
       openLocalModels();
       return;
     }
-    const url = huggingFaceRepoUrl(LOCAL_TTS_MODELS[settings.localTtsModel].repo);
-    void window.yunaShell?.invoke('shell:openExternalUrl', url).catch(() => undefined);
-  }, [openLocalModels, settings.localTtsModel]);
+    setDownloadStarting(true);
+    try {
+      await downloadModel({ data: { kind: 'tts', modelId: settings.localTtsModel } });
+      message.success(t('settings.general.voiceLocalModelDownloadStarted'));
+      refreshLocalReady();
+    } catch {
+      message.error(t('settings.general.voiceLocalModelDownloadFailed'));
+    } finally {
+      setDownloadStarting(false);
+    }
+  }, [downloadModel, openLocalModels, refreshLocalReady, settings.localTtsModel, t]);
 
   /** 选择文件夹并登记外部本地模型 */
   const handlePickFolder = useCallback(async () => {
-    if (settings.localTtsModel === 'gptsovits') {
+    if (settings.localTtsModel === 'gptsovits' || settings.localTtsModel === 'piper-zh') {
       openLocalModels();
       return;
     }
@@ -179,7 +189,12 @@ export function GeneralVoiceLocalModelFields({
       <FieldRow>
         <FieldLabel>{t('settings.general.voiceLocalModelActions')}</FieldLabel>
         <div className="ref-settings-inline-actions">
-          <Button size="small" className="ref-settings-inline-btn" onClick={handleOpenDownload}>
+          <Button
+            size="small"
+            className="ref-settings-inline-btn"
+            loading={downloadStarting}
+            onClick={() => void handleOpenDownload()}
+          >
             {t('settings.general.petVoiceModelDownload')}
           </Button>
           <Button size="small" className="ref-settings-inline-btn" onClick={() => void handlePickFolder()}>

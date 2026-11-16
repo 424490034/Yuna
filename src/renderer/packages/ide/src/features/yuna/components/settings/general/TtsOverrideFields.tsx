@@ -79,6 +79,7 @@ export function TtsOverrideFields({
 	const localModelOptions = useMemo(
 		() => [
 			{ value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
+			{ value: 'piper-zh', label: t('settings.general.voiceLocalModelPiperZh') },
 			{ value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
 			{ value: 'gptsovits', label: t('settings.general.voiceLocalModelGptSovits') },
 		],
