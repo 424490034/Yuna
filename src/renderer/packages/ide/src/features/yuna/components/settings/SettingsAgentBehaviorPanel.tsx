@@ -23,6 +23,7 @@ import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholds
 import { SettingsAgentTransportCard } from './SettingsAgentTransportCard';
 import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecutionCard';
 import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
+import { SettingsWaitWindowCard } from './SettingsWaitWindowCard';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
@@ -803,6 +804,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			<SettingsAgentTransportCard value={v} onChange={patch} />
 			<SettingsAgentSubagentExecutionCard value={v} onChange={patch} />
 			<SettingsAccountPoolCard value={v} onChange={patch} />
+
+			{/* 等待窗口：后台等待的单次上限，根域 wait.windowMs 全局生效 */}
+			<SettingsWaitWindowCard />
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />

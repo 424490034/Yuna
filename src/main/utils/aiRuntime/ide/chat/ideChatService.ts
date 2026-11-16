@@ -1120,8 +1120,8 @@ import {
   formatWaitElapsedReport,
   formatWaitIdleNotice,
   hasSettledWaitTarget,
-  resolveWaitLimit,
   resolveWaitRung,
+  resolveWaitWindowPlan,
   resolveWaitTargets,
   runWaitKernel,
   selectConsumableWaitJobIds,
@@ -1134,6 +1134,8 @@ import {
   type WaitIdleStreak,
   type WaitJobView,
 } from './waitKernelCore';
+// info 等待窗口配置读取（根域 wait.windowMs）
+import { readWaitWindowMs } from '../settings/waitSettings';
 // info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
 import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
 // info 终端特性域：提示词/上下文解析与域工具注册（仅 terminal 特性轮次生效）
@@ -8838,9 +8840,10 @@ export async function buildIdeToolSet(
           'Wait until work you started finishes. Use it when you have nothing else to do and a background command or ' +
           'persistent service you started is still running. ' +
           'It returns as soon as any target finishes, a new message arrives, or the current idle wait window elapses. ' +
-          `A single idle wait starts at ${formatWaitDuration(WAIT_LADDER_MS[0])} and grows to ` +
+          `A wait on one target blocks up to ${formatWaitDuration(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1])} at once; ` +
+          `with several targets the idle window starts at ${formatWaitDuration(WAIT_LADDER_MS[0])} and grows to ` +
           `${formatWaitDuration(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1])} across back-to-back waits; ` +
-          'an elapsed wait reports how long it waited and how long the next wait allows. ' +
+          'an elapsed wait reports how long it waited and the next window actually available. ' +
           'Already-settled results are returned immediately and consumed, so they are not delivered twice. ' +
           'It only waits for work started in this conversation — never wait for another agent\'s work. ' +
           'Results of background commands are delivered automatically, so do not poll; use this tool only when you are ' +
@@ -8851,7 +8854,7 @@ export async function buildIdeToolSet(
           timeout_ms: z
             .number()
             .optional()
-            .describe('Optional shorter wait cap in milliseconds; a single idle wait is also capped by the idle ladder'),
+            .describe('Optional shorter wait cap in milliseconds; it never extends beyond the configured window'),
         }),
       })),
       execute: async (input: {
@@ -8869,16 +8872,26 @@ export async function buildIdeToolSet(
         const waitThreadKey = threadId ?? '';
         const callStartedAt = Date.now();
         const priorStreak = waitIdleStreaksByThread.get(waitThreadKey);
-        const rung = resolveWaitRung(priorStreak, callStartedAt);
-        const limitMs = resolveWaitLimit(input.timeout_ms, rung);
+        const ladderRung = resolveWaitRung(priorStreak, callStartedAt);
+        // info 配置窗口每次等待实时读取：设置保存后下一轮等待即生效
+        const configuredWindowMs = readWaitWindowMs();
         if (serviceName) {
           const registry = await getIdeServiceRegistry(workspaceRoot);
           if (!registry) {
             return 'error: service status unavailable: the persistent service registry is not available';
           }
+          // info 服务是单一等待目标：一次取顶层窗口，再与配置上限、显式 timeout 取最小
+          const servicePlan = resolveWaitWindowPlan({
+            requestedMs: input.timeout_ms,
+            rung: ladderRung,
+            targetCount: 1,
+            configuredMs: configuredWindowMs,
+          });
           try {
             const serviceStartedAt = Date.now();
-            const result = await registry.operations.wait(serviceName, 'exit', { timeoutMs: limitMs });
+            const result = await registry.operations.wait(serviceName, 'exit', {
+              timeoutMs: servicePlan.windowMs,
+            });
             if (!result.timedOut) {
               waitIdleStreaksByThread.delete(waitThreadKey);
               return `wait finished; ${registry.operations.statusText(result.snapshot)}`;
@@ -8890,15 +8903,19 @@ export async function buildIdeToolSet(
                 : 0;
             const totalWaitedMs = carriedMs + waitedMs;
             waitIdleStreaksByThread.set(waitThreadKey, {
-              rung,
+              rung: servicePlan.rung,
               endedAt: Date.now(),
               waitedMs: totalWaitedMs,
             });
-            const notice = rung >= WAIT_IDLE_NOTICE_RUNG ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}` : '';
+            const notice =
+              servicePlan.rung >= WAIT_IDLE_NOTICE_RUNG
+                ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}`
+                : '';
             return `${formatWaitElapsedReport({
               what: 'service wait limit reached',
               waitedMs,
-              rung,
+              rung: servicePlan.rung,
+              nextWindowMs: servicePlan.nextWindowMs,
             })} ${registry.operations.statusText(result.snapshot)}${notice}`;
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
@@ -8925,6 +8942,13 @@ export async function buildIdeToolSet(
             ? `error: background job not found: ${jobId}`
             : 'error: nothing to wait for: no background job you started is running or awaiting delivery';
         }
+        // info 目标数量决定窗口形态：单目标直接顶层，多目标仍按背靠背阶梯
+        const waitPlan = resolveWaitWindowPlan({
+          requestedMs: input.timeout_ms,
+          rung: ladderRung,
+          targetCount: targets.length,
+          configuredMs: configuredWindowMs,
+        });
         // info 入口事实在消费前固定：区分本次送达 / 快照接管 / 迟交付 / 已消费
         const entryFacts = new Map<string, WaitDeliveryFacts>();
         for (const target of targets) {
@@ -8976,8 +9000,9 @@ export async function buildIdeToolSet(
         }
         try {
           const result = await runWaitKernel({
-            limitMs,
-            rung,
+            limitMs: waitPlan.windowMs,
+            rung: waitPlan.rung,
+            nextWindowMs: waitPlan.nextWindowMs,
             subject: jobId || targets.map((target) => target.id).join(','),
             isReady: () =>
               targets.some((target) => {
@@ -9025,11 +9050,14 @@ export async function buildIdeToolSet(
                 : 0;
             const totalWaitedMs = carriedMs + result.elapsedMs;
             waitIdleStreaksByThread.set(waitThreadKey, {
-              rung,
+              rung: waitPlan.rung,
               endedAt: Date.now(),
               waitedMs: totalWaitedMs,
             });
-            const notice = rung >= WAIT_IDLE_NOTICE_RUNG ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}` : '';
+            const notice =
+              waitPlan.rung >= WAIT_IDLE_NOTICE_RUNG
+                ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}`
+                : '';
             return `${result.text}\n${rows}${notice}`;
           }
           waitIdleStreaksByThread.delete(waitThreadKey);

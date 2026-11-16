@@ -16,6 +16,7 @@ import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
 import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
+import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -250,6 +251,22 @@ const mergeSettings = (
   return next;
 };
 
+/**
+ * 归一 wait 域写入补丁：仅显式携带 windowMs 时归一，非法值写 0。
+ * @param raw wait 域原始值
+ * @returns 归一后的 wait 子键补丁；未携带 windowMs 返回 undefined
+ */
+function normalizeWaitSettingsFields(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const domain = raw as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(domain, 'windowMs')) {
+    return undefined;
+  }
+  return { windowMs: normalizeWaitWindowMs(domain.windowMs) };
+}
+
 /** 读取设置根中的自托管上传器令牌（缺失/非法返回空串） */
 function readBlobBrokerSelfHostedToken(settings: Record<string, unknown> | undefined): string {
   const agent = settings?.agent;
@@ -365,20 +382,32 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       return { ok: false, error: `blobBroker-token-${encryptedSettings.error}` };
     }
     const incoming = encryptedSettings.settings;
-    const modelPromptPatch = normalizeModelPromptSettingsFields(incoming.agent);
-    const settingsPatch =
-      modelPromptPatch &&
-      incoming.agent &&
-      typeof incoming.agent === 'object' &&
-      !Array.isArray(incoming.agent)
+    // info wait 根域写入前归一 windowMs（非法值落 0，避免坏数据进入等待计算链路）
+    const waitPatch = normalizeWaitSettingsFields(incoming.wait);
+    const withWaitPatch =
+      waitPatch && incoming.wait && typeof incoming.wait === 'object' && !Array.isArray(incoming.wait)
         ? {
             ...incoming,
-            agent: {
-              ...(incoming.agent as Record<string, unknown>),
-              ...modelPromptPatch,
+            wait: {
+              ...(incoming.wait as Record<string, unknown>),
+              ...waitPatch,
             },
           }
         : incoming;
+    const modelPromptPatch = normalizeModelPromptSettingsFields(withWaitPatch.agent);
+    const settingsPatch =
+      modelPromptPatch &&
+      withWaitPatch.agent &&
+      typeof withWaitPatch.agent === 'object' &&
+      !Array.isArray(withWaitPatch.agent)
+        ? {
+            ...withWaitPatch,
+            agent: {
+              ...(withWaitPatch.agent as Record<string, unknown>),
+              ...modelPromptPatch,
+            },
+          }
+        : withWaitPatch;
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
     // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {
@@ -393,7 +422,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       try {
         await persistScopedSettingsPatch({
           workspaceRoot: readIdeRootForWindow(asWinId(body.yunaWinId)),
-          patch: incoming,
+          patch: withWaitPatch,
           layer: scopedPaths.length > 0 ? 'path' : 'project',
           paths: scopedPaths,
         });

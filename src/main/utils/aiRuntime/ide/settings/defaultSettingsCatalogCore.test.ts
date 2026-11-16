@@ -148,6 +148,17 @@ describe('defaultSettingsCatalogCore', () => {
     });
   });
 
+  it('等待窗口设置默认 0 且非法值归一为 0', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('wait.windowMs');
+    expect(setting?.type).toBe('number');
+    expect(setting?.default).toBe(0);
+    expect(setting?.definition.normalize?.(-1)).toBe(0);
+    expect(setting?.definition.normalize?.('600000')).toBe(0);
+    expect(setting?.definition.normalize?.(120_000)).toBe(120_000);
+    expect(setting?.definition.normalize?.(2_147_483_648)).toBe(2_147_483_647);
+  });
+
   it('每模型提示配置写入前校验形状与档位取值', () => {
     registerCoreSettings();
     const templates = lookupSetting('agent.modelPromptTemplates');

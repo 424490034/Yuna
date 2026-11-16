@@ -13,7 +13,6 @@ import {
 	formatWaitOutcome,
 	hasSettledWaitTarget,
 	resolveWaitDeliveryState,
-	resolveWaitLimit,
 	resolveWaitRung,
 	resolveWaitTargets,
 	runWaitKernel,
@@ -71,23 +70,6 @@ describe('空闲等待阶梯', () => {
 	it('越界级别收敛到合法范围', () => {
 		expect(waitLadderWindowMs(-1)).toBe(WAIT_LADDER_MS[0]);
 		expect(waitLadderWindowMs(99)).toBe(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1]);
-	});
-});
-
-describe('resolveWaitLimit', () => {
-	it('未提供上限时取当前阶梯窗口', () => {
-		expect(resolveWaitLimit(undefined, 0)).toBe(5_000);
-		expect(resolveWaitLimit(undefined, 2)).toBe(30_000);
-	});
-
-	it('非法值回落阶梯窗口', () => {
-		expect(resolveWaitLimit(0, 1)).toBe(10_000);
-		expect(resolveWaitLimit(Number.NaN, 1)).toBe(10_000);
-	});
-
-	it('更短的上限生效，更长的上限被阶梯窗口截断', () => {
-		expect(resolveWaitLimit(1_000, 0)).toBe(1_000);
-		expect(resolveWaitLimit(30 * 60 * 1000, 0)).toBe(5_000);
 	});
 });
 
