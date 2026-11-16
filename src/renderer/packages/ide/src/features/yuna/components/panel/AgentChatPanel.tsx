@@ -2280,21 +2280,40 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id ? (
 							<div className="ref-msg-actions-row">
-								{canSpeak ? (
-									<AssistantSpeakButton
-										state={speechPlayback.stateFor(speakKey)}
-										failed={speechPlayback.failedKey === speakKey}
-										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
-									/>
-								) : null}
-								{i === reviewBarAnchorIndex ? (
-									<ReviewChangesButton
-										visible={reviewChangesVisible}
-										onToggle={handleToggleReviewChanges}
-									/>
-								) : null}
+								<TurnActionsBar
+									items={m.id ? turnActions.actionsFor(i) : []}
+									ariaLabel={turnActionsMenuLabel}
+									onRun={(action) => turnActions.runAction(i, action)}
+									className="ref-turn-actions--assistant"
+									active={
+										(i === reviewBarAnchorIndex && reviewChangesVisible) ||
+										speechPlayback.stateFor(speakKey) === 'playing' ||
+										speechPlayback.stateFor(speakKey) === 'pending'
+									}
+									extraActions={
+										canSpeak || i === reviewBarAnchorIndex ? (
+											<>
+												{canSpeak ? (
+													<AssistantSpeakButton
+														inline
+														state={speechPlayback.stateFor(speakKey)}
+														failed={speechPlayback.failedKey === speakKey}
+														onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+													/>
+												) : null}
+												{i === reviewBarAnchorIndex ? (
+													<ReviewChangesButton
+														inline
+														visible={reviewChangesVisible}
+														onToggle={handleToggleReviewChanges}
+													/>
+												) : null}
+											</>
+										) : undefined
+									}
+								/>
 							</div>
 						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
@@ -2353,13 +2372,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							/>
 						) : null}
 					</div>
-					{m.id ? (
-						<TurnActionsBar
-							items={turnActions.actionsFor(i)}
-							ariaLabel={turnActionsMenuLabel}
-							onRun={(action) => turnActions.runAction(i, action)}
-						/>
-					) : null}
 					{turnActionsMenuIndex === i ? (
 						<TurnActionsContextMenu
 							items={turnActions.actionsFor(i)}

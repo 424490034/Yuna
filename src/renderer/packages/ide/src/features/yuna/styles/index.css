@@ -35314,6 +35314,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-msg-actions-row {
 	display: flex;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
 	margin-top: 4px;
 }
@@ -38068,9 +38069,42 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-msg-slot--user:hover .ref-turn-actions,
 .ref-msg-slot--user:focus-within .ref-turn-actions,
 .ref-msg-slot--assistant:hover .ref-turn-actions,
-.ref-msg-slot--assistant:focus-within .ref-turn-actions {
+.ref-msg-slot--assistant:focus-within .ref-turn-actions,
+.ref-turn-actions.is-active {
 	opacity: 1;
 	pointer-events: auto;
+}
+
+/* 用户消息：操作栏固定在气泡右下角 */
+.ref-msg-slot--user .ref-turn-actions {
+	top: auto;
+	bottom: 6px;
+	right: 8px;
+}
+
+/* 模型消息：操作栏与朗读位置一致，固定在内容下方右侧 */
+.ref-msg-actions-row .ref-turn-actions {
+	position: static;
+	top: auto;
+	right: auto;
+	margin-left: auto;
+}
+
+.ref-turn-actions__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+}
+
+.ref-turn-actions__icon svg {
+	width: 100%;
+	height: 100%;
+}
+
+.ref-turn-actions__btn.is-playing {
+	color: var(--void-accent);
 }
 
 .ref-turn-actions__btn {
