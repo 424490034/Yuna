@@ -61,6 +61,10 @@ export interface SubAgentTask {
     totalTokens?: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** 占用上下文 token（父线程按占用做预算的消费值） */
+    contextTokens?: number;
+    /** 计费 token 总量（成本展示；不参与占用预算） */
+    billableTokens?: number;
   };
   /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
   queuedInputs?: string[];
@@ -705,6 +709,10 @@ export type SubAgentTaskView = {
     totalTokens?: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** 占用上下文 token（父线程按占用做预算的消费值） */
+    contextTokens?: number;
+    /** 计费 token 总量（成本展示；不参与占用预算） */
+    billableTokens?: number;
   };
   /** 结果摘要（终态时前 200 字符；TaskList 行渲染用） */
   resultSummary?: string;

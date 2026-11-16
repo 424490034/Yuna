@@ -6,7 +6,17 @@
  */
 
 import { runTaskStepGraph } from './taskStepSchedulerCore';
-import { normalizeTaskStepDefinitions, resolveTaskStepScheduleConfig } from './taskStepsCore';
+import {
+  normalizeTaskStepDefinitions,
+  resolveTaskStepScheduleConfig,
+  topologicalOrder,
+} from './taskStepsCore';
+import {
+  buildTaskStepFailureReport,
+  buildTaskStepProgressReport,
+  claimTaskStepReport,
+  type TaskStepReport,
+} from './taskStepReportCore';
 import type {
   TaskAutoParallelInput,
   TaskStepInput,
@@ -41,6 +51,10 @@ export interface TaskStepRuntimeDeps {
   ) => Promise<SubAgentTaskStatus | undefined>;
   /** 取消仍在运行的子任务 */
   stop?: (taskId: string) => void;
+  /** 读取某步交付物（子任务最终报告；缺省不记录交付物） */
+  readDeliverable?: (taskId: string) => string | undefined;
+  /** 投递步骤报告给直接 spawner（进度/失败；投递失败不影响调度） */
+  reportStep?: (report: TaskStepReport) => void;
 }
 
 /** 步骤图运行入参 */
@@ -76,20 +90,37 @@ function settlementMessage(status: SubAgentTaskStatus | undefined): string {
   return '子任务未结算';
 }
 
-/** 序列化步骤结果（保持任务图可回读） */
+/** 错误转可读文本 */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 序列化步骤结果（保持任务图可回读）
+ * 兼容既有 {ok,status,steps} 形状，仅新增 finalStepId/result 与步骤 deliverable 字段。
+ */
 function renderResult(
   status: 'completed' | 'failed' | 'canceled' | 'timed-out',
   steps: readonly TaskStepState[],
+  finalStepId: string | undefined,
 ): string {
+  /** 最后一步交付物（完成时作为整次运行结果） */
+  const finalStep = steps.find((step) => step.id === finalStepId);
+  /** 最终结果正文 */
+  const finalResult =
+    finalStep?.status === 'completed' ? finalStep.deliverable?.trim() : undefined;
   return JSON.stringify(
     {
       ok: status === 'completed',
       status,
+      ...(finalStepId ? { finalStepId } : {}),
+      ...(finalResult ? { result: finalResult } : {}),
       steps: steps.map((step) => ({
         id: step.id,
         status: step.status,
         dependsOn: step.dependsOn,
         ...(step.taskId ? { taskId: step.taskId } : {}),
+        ...(step.deliverable ? { deliverable: step.deliverable } : {}),
         ...(step.error ? { error: step.error } : {}),
       })),
     },
@@ -106,8 +137,25 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
   }
   const config = resolveTaskStepScheduleConfig(params.autoParallel);
   const graph = verdict.graph;
+  // info 最后一步的交付物作为整次运行结果，不再重复作为进度报告
+  const finalStepId = topologicalOrder(graph).at(-1) ?? graph[graph.length - 1]?.id;
+  // info 步骤位置索引与报告去重集合（同一步骤执行只投递一次）
+  const stepIndexById = new Map(graph.map((step, index) => [step.id, index]));
+  const reportedStepIds = new Set<string>();
 
-  /** 单步执行体：派发 → 等待结算 → 取消时收尾 */
+  /** 投递一次步骤报告（去重 + 投递异常不阻断调度） */
+  const reportOnce = (report: TaskStepReport): void => {
+    if (!claimTaskStepReport(reportedStepIds, report.stepId)) {
+      return;
+    }
+    try {
+      params.deps.reportStep?.(report);
+    } catch {
+      // info 投递失败只丢失进度提示，不改变步骤结算语义
+    }
+  };
+
+  /** 单步执行体：派发 → 等待结算 → 投递报告 → 取消时收尾 */
   const runStep = async ({
     step,
     signal,
@@ -115,27 +163,57 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
     step: TaskStepState;
     signal: AbortSignal;
   }): Promise<void> => {
-    const dispatched = await params.deps.dispatch({
-      step,
-      toolCallId: `${params.toolCallId}#${step.id}`,
-    });
-    const taskId = dispatched.taskId ?? parseTaskId(dispatched.text);
-    if (!taskId) {
-      throw new Error(dispatched.text || '派发未返回 taskId');
-    }
-    step.taskId = taskId;
-    if (signal.aborted) {
-      params.deps.stop?.(taskId);
-      throw new Error('步骤已取消');
-    }
-    const settlement = await params.deps.waitForSettlement(taskId, signal);
-    if (signal.aborted) {
-      params.deps.stop?.(taskId);
-      throw new Error('步骤已取消');
-    }
-    if (settlement !== 'completed') {
-      params.deps.stop?.(taskId);
-      throw new Error(settlementMessage(settlement));
+    /** 步骤位置索引（用于报告文案） */
+    const index = stepIndexById.get(step.id) ?? 0;
+    try {
+      const dispatched = await params.deps.dispatch({
+        step,
+        toolCallId: `${params.toolCallId}#${step.id}`,
+      });
+      const taskId = dispatched.taskId ?? parseTaskId(dispatched.text);
+      if (!taskId) {
+        throw new Error(dispatched.text || '派发未返回 taskId');
+      }
+      step.taskId = taskId;
+      if (signal.aborted) {
+        params.deps.stop?.(taskId);
+        throw new Error('步骤已取消');
+      }
+      const settlement = await params.deps.waitForSettlement(taskId, signal);
+      if (signal.aborted) {
+        params.deps.stop?.(taskId);
+        throw new Error('步骤已取消');
+      }
+      if (settlement !== 'completed') {
+        params.deps.stop?.(taskId);
+        throw new Error(settlementMessage(settlement));
+      }
+      // info 交付物回填：优先读取子任务最终报告，空交付物仍投递占位进度
+      const deliverable = params.deps.readDeliverable?.(taskId)?.trim();
+      step.deliverable = deliverable || undefined;
+      if (step.id !== finalStepId) {
+        reportOnce(
+          buildTaskStepProgressReport({
+            stepId: step.id,
+            index,
+            total: graph.length,
+            ...(deliverable ? { deliverable } : {}),
+          }),
+        );
+      }
+    } catch (error) {
+      // info 取消不伪造失败报告；真实失败/受阻把原因投递给 spawner
+      if (!signal.aborted) {
+        reportOnce(
+          buildTaskStepFailureReport({
+            stepId: step.id,
+            index,
+            total: graph.length,
+            reason: messageOf(error),
+          }),
+        );
+      }
+      throw error;
     }
   };
 
@@ -148,5 +226,5 @@ export async function runTaskSteps(params: TaskStepRuntimeParams): Promise<strin
     failurePolicy: config.failurePolicy,
     ...(params.signal ? { signal: params.signal } : {}),
   });
-  return renderResult(result.status, result.steps);
+  return renderResult(result.status, result.steps, finalStepId);
 }

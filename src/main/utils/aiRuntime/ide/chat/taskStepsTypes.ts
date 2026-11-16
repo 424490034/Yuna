@@ -75,6 +75,8 @@ export interface TaskStepState {
   isolated?: unknown;
   /** 派发成功后的子任务 id（运行期回填） */
   taskId?: string;
+  /** 该步交付物（子任务最终报告；运行期回填） */
+  deliverable?: string;
   /** 失败或跳过原因 */
   error?: string;
 }
