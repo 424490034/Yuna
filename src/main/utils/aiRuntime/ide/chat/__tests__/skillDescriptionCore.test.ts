@@ -87,4 +87,24 @@ describe('resolveSkillDescription', () => {
     expect(resolved.length).toBe(SKILL_DESCRIPTION_MAX_CHARS);
     expect(resolved.endsWith('x…')).toBe(true);
   });
+
+  it('中英混排描述在词边界截断，不截半个英文词', () => {
+    const description = `技能说明 ${'quick brown fox '.repeat(20)}`;
+    const resolved = resolveSkillDescription({ description });
+    expect(resolved.endsWith('…')).toBe(true);
+    const cut = resolved.slice(0, -1);
+    expect(description.startsWith(cut)).toBe(true);
+    // info 截断点必须是空白，保证英文单词完整
+    expect(description.charAt(cut.length)).toBe(' ');
+    expect(cut.endsWith('k')).toBe(true);
+  });
+
+  it('中文长描述夹英文词时不切入英文词内部', () => {
+    const description = `${'描'.repeat(120)} supercalifragilisticexpialidocious`;
+    const resolved = resolveSkillDescription({ description });
+    const cut = resolved.slice(0, -1);
+    expect(resolved.endsWith('…')).toBe(true);
+    expect(cut).not.toContain('supercali');
+    expect(description.charAt(cut.length)).toBe(' ');
+  });
 });
