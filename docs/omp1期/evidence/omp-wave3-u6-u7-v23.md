@@ -40,15 +40,26 @@ U1~U6 既有验收套件：
 - U5 脱敏批量/前缀门：`ide/chat/__tests__/secretsRedactCore.test.ts`、`core/__tests__/credentialPatternsCore.test.ts`
 - U6 技能刷新/截断：`ide/autolearn/__tests__/autolearn.test.ts`、`ide/chat/__tests__/skillDescriptionCore.test.ts`
 
-## 4. V2 / V3 验收
+## 4. V2 验收（Bedrock 断流）
 
-见 §5、§6。
+| 验收项 | 结论 | 证据 |
+|---|---|---|
+| 截断流不被当成功 | 通过 | 流在 messageStop 之前结束时扣留 finish 并抛出可重试断流错误；`bedrockStreamGuardCore.test.ts` 断言无 finish 放行 |
+| 已产出内容保留 | 通过 | 断流前已下发的 text-delta 仍被消费，仅终态失败 |
+| 错误可分类 | 通过 | 错误码 `bedrock_incomplete_stream`、`retryable=true`，文案含 `stream closed`，命中传输层可重试分类 |
+| 不进入长重试 | 通过 | 归类为传输瞬态，走有界建连/调用重试上限，不进入额度类长退避 |
+| 接线 | 通过 | Bedrock Provider Extension 的 `languageModel` 与直接调用入口统一附加守卫，其余模型入口透传 |
 
-## 5. 门禁
+## 5. V3 验收（Gemini 长解码）
+
+见 U7 之后的 V3 记录。
+
+## 6. 门禁
 
 | 项 | 命令 | 结果 |
 |---|---|---|
 | U6 测试 | `npx jest src/main/utils/aiRuntime/ide/autolearn/__tests__/autolearn.test.ts src/main/utils/aiRuntime/ide/chat/__tests__/skillDescriptionCore.test.ts --runInBand --forceExit` | 2 套件 / 29 用例通过 |
 | U7 测试 | `npx jest src/main/utils/aiRuntime/core/judgment/__tests__/auxiliaryServiceAcceptance.test.ts --runInBand --forceExit` | 1 套件 / 5 用例通过 |
+| V2 测试 | `npx jest src/main/utils/aiRuntime/core/__tests__/bedrockStreamGuardCore.test.ts src/main/utils/aiHelper/ai/provider/__tests__/bedrockStreamGuardWiring.test.ts --runInBand --forceExit` | 2 套件 / 11 用例通过 |
 | 类型检查 | `pnpm run typecheck` | 通过 |
 | 规范校验 | `pnpm run rules:check` | 通过 |
