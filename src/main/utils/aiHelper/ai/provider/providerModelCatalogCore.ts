@@ -27,6 +27,55 @@ export interface ProviderModelCatalog {
   models: CatalogModelEntry[];
   /** 上次权威刷新成功时间戳 */
   updatedAt: number;
+  /** 物化策略（同一 provider 下不同策略互不覆盖；旧缓存缺省视为 default） */
+  materializationPolicy?: string;
+}
+
+/** 缺省物化策略标识 */
+export const DEFAULT_MODEL_MATERIALIZATION_POLICY = 'default';
+
+/** 物化策略环境变量覆盖（运维/测试显式区分） */
+export const MODEL_MATERIALIZATION_POLICY_ENV = 'YUNA_MODEL_MATERIALIZATION_POLICY';
+
+/** 规范化物化策略标识（空值回退缺省） */
+export function normalizeModelMaterializationPolicy(raw?: string | null): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return value || DEFAULT_MODEL_MATERIALIZATION_POLICY;
+}
+
+/** 规范化 baseUrl（去尾斜杠与小写协议/主机） */
+function normalizeBaseUrl(baseUrl?: string): string {
+  return (baseUrl ?? '').trim().replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * 解析物化策略标识
+ *
+ * 同一 provider 在不同协议/端点/构建版本下的模型物化结果可能不同，
+ * 用策略键隔离缓存行，避免相互覆盖后串用。
+ *
+ * @param input 协议 / 端点 / 构建版本
+ * @returns 策略标识
+ */
+export function resolveModelMaterializationPolicy(input: {
+  /** API 协议 */
+  apiProtocol?: string;
+  /** 端点地址 */
+  baseUrl?: string;
+  /** 构建版本（可选） */
+  buildVersion?: string;
+}): string {
+  const override = normalizeModelMaterializationPolicy(
+    process.env[MODEL_MATERIALIZATION_POLICY_ENV],
+  );
+  if (override !== DEFAULT_MODEL_MATERIALIZATION_POLICY) {
+    return override;
+  }
+  return [
+    (input.apiProtocol ?? 'openai-completions').trim().toLowerCase(),
+    normalizeBaseUrl(input.baseUrl),
+    (input.buildVersion ?? '0').trim(),
+  ].join('|');
 }
 
 /** 合并入参 */
@@ -86,7 +135,16 @@ export function normalizeCatalog(value: unknown): ProviderModelCatalog | undefin
   const models = record.models
     .map(normalizeEntry)
     .filter((entry): entry is CatalogModelEntry => entry !== undefined);
-  return { models, updatedAt: record.updatedAt };
+  // 旧缓存没有策略字段时保持原形状；读取侧按缺省策略解释
+  const materializationPolicy =
+    typeof record.materializationPolicy === 'string'
+      ? normalizeModelMaterializationPolicy(record.materializationPolicy)
+      : undefined;
+  return {
+    models,
+    updatedAt: record.updatedAt,
+    ...(materializationPolicy !== undefined ? { materializationPolicy } : {}),
+  };
 }
 
 /**
