@@ -650,6 +650,7 @@ import {
 // info 文件读取版本登记：edit 前校验模型已见当前版本（按工具会话作用域隔离）
 import {
   clearToolConversationScopeReadResults,
+  hasSeenCompleteVersion,
   hasSeenCurrentVersion,
   invalidateCachedFileText,
   markFileSeen,
@@ -10738,13 +10739,14 @@ export async function buildIdeToolSet(
           if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
-          // info read-before-write 守卫：新建文件放行；既有文件必须已读当前版本（在审批门前先拦截）
+          // info read-before-write 守卫：新建文件放行；既有文件必须已完整读过当前版本
+          // info （分页/截断读只算已读，不足以支撑整文件回写）
           const preWriteStat = await fs.stat(abs).catch(() => null);
           const guard = evaluateWriteGuard({
             targetExists: preWriteStat !== null && preWriteStat.isFile(),
             seenCurrentVersion:
               preWriteStat !== null && preWriteStat.isFile()
-                ? hasSeenCurrentVersion(abs, preWriteStat)
+                ? hasSeenCompleteVersion(abs, preWriteStat)
                 : false,
             isNewFile: preWriteStat === null,
           });
