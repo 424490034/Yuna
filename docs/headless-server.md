@@ -92,8 +92,8 @@ src/server/
 | GET | `/api/health/ready` | 就绪探针，引擎可达且未关闭返回 200，否则 503 |
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
-| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP 与限速设置 |
-| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, nat?, geoip?, speedLimit? }` |
+| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速与通知偏好 |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, nat?, geoip?, speedLimit?, notifications? }` |
 | POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` |
 | GET | `/api/nat/status` | NAT 设置、引擎端口、映射状态与能力声明 |
 | GET | `/api/nat/diagnostics` | NAT 诊断快照，含最近 20 条历史 |
@@ -416,7 +416,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - 驱动优先使用 `better-sqlite3`；ABI 不匹配或模块不可用时自动回退 Node 内置 `node:sqlite`。两者都不可用时记录告警并降级到 JSON 读写，`/api/history/status` 返回 `degraded: true` 与具体原因，下载主流程不受影响。
 - 历史查询按 `recordedAt` 倒序分页；`from` 为包含边界、`to` 为不包含边界。活动接口按自然日聚合，传输接口按 15 分钟分桶累加完成任务的 `completedLength`。
 
-通知在任务进入 `complete`/`error` 终态时生成，幂等键为 `task:<gid>:<category>`；重复采集不会重复写入。通知默认不展示 `silent` 记录（`silence=exclude`），可通过 `silence=include/only` 查询。`YUNA_NOTICE_SILENT` 或分类开关关闭时保留静默记录便于审计但不计入未读数；通知写入异常只记录日志，不阻断下载主流程。通知 SSE 复用现有事件流帧格式，按 1 秒轮询通知表增量推送。
+通知在任务进入 `complete`/`error` 终态时生成，幂等键为 `task:<gid>:<category>`；重复采集不会重复写入。通知默认不展示 `silent` 记录（`silence=exclude`），可通过 `silence=include/only` 查询。`YUNA_NOTICE_*` 提供初始默认值，Web UI 的持久化偏好会覆盖启用、完成、失败与静默开关；分类关闭时不写入新通知，静默记录保留但不计入未读数。通知写入异常只记录日志，不阻断下载主流程。通知 SSE 复用现有事件流帧格式，按 1 秒轮询通知表增量推送。
 
 调用 `POST /api/tasks/clear-stopped` 或删除已停止任务时，会同步清理对应历史任务；通知与终态事件去重台账独立保留。
 
@@ -701,12 +701,12 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 全链路已补齐主链路**：当前支持种子/Metalink 添加、infoHash 去重、输出冲突拒绝、批量暂停/恢复/删除、等待队列移动、重加/重下、停止做种与受目录白名单约束的文件删除。仍未迁移：磁力元数据预取事件流（Headless 仅提供轮询就绪信号）、持久化种子缓存（当前为进程内存）、BT 存储操作日志与桌面端通知；外部插件运行时已在第 10 节落地。种子/Metalink 载荷受全局 100KB JSON 上限约束，解码后上限 64KiB。
-3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。尚未迁移：桌面端系统通知通道、通知分类偏好 UI、完整下载元数据（tracker/peer/文件级统计）与跨进程通知总线。NAT 诊断、GeoIP 与限速核心已抽离为 Headless 可注入服务，但路由注册、环境变量解析与装配层接线仍待统一接入。
+3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。通知偏好 UI 已支持启用、完成、失败与静默；尚未迁移：桌面端系统通知通道、系统/插件分类开关、静默时段、完整下载元数据（tracker/peer/文件级统计）与跨进程通知总线。NAT 诊断、GeoIP 与限速核心已抽离为 Headless 可注入服务，但路由注册、环境变量解析与装配层接线仍待统一接入。
 4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计与任务/历史/通知归属隔离。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token 与前端登录页（当前由 API/反向代理发起授权）。
 5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
 6. **MDXP**：已实现自有协议的任务管理子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 
-下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 补齐 NAT/GeoIP/限速装配层接线 → 增加筛选与文件级历史、通知偏好 UI、多用户令牌与 MDXP 媒体能力。
+下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 补齐 NAT/GeoIP/限速装配层接线 → 增加筛选与文件级历史、系统/插件通知分类与静默时段、多用户令牌与 MDXP 媒体能力。
 
 ## 9. 媒体能力（Headless P2）
 

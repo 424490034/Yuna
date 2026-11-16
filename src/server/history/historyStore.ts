@@ -209,8 +209,8 @@ export class HybridHistoryStore
   private readonly json: FileHistoryStore;
   /** 最大保留条数 */
   private readonly maxRecords: number;
-  /** 通知策略 */
-  private readonly policy: NoticePolicy;
+  /** 通知策略，支持运行时更新 */
+  private policy: NoticePolicy;
   /** 数据库路径 */
   private readonly dbFile: string;
   /** 数据库打开函数 */
@@ -242,6 +242,23 @@ export class HybridHistoryStore
       error: '',
       migrationApplied: false,
     };
+  }
+
+  /**
+   * 更新通知策略，仅影响后续新通知
+   * 未初始化时保留策略供后续初始化使用，不抛出异常
+   * @param policy 新通知策略
+   */
+  setNoticePolicy(policy: NoticePolicy): void {
+    this.policy = policy;
+    if (!this.sqlite) {
+      return;
+    }
+    try {
+      this.sqlite.setNoticePolicy(policy);
+    } catch (error) {
+      this.markDegraded(error instanceof Error ? error.message : String(error));
+    }
   }
 
   /**

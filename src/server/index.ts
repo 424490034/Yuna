@@ -35,6 +35,7 @@ import { createHistoryStore } from './history/historyStore';
 import { createShutdownOrchestrator } from './lifecycle';
 import { logError, logInfo, logWarn } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
+import { loadNoticePolicy } from './notice/policy';
 import { createBridgeRuntime } from './bridgeSecure';
 import {
   createNasRuntime,
@@ -85,6 +86,20 @@ const main = async (): Promise<void> => {
   const settingsStore = createSettingsStore(config.settingsFile);
   const historyStore = createHistoryStore(config.historyFile, config.maxHistory);
   let currentSettings: ServerSettings = createDefaultSettings();
+
+  /**
+   * 将持久化通知偏好同步到历史存储
+   * 保留环境变量提供的保留条数与保留天数
+   * @param settings 当前服务设置
+   */
+  const applyNoticePolicy = (settings: ServerSettings): void => {
+    historyStore.setNoticePolicy({
+      ...loadNoticePolicy(),
+      ...settings.notifications,
+    });
+  };
+  applyNoticePolicy(currentSettings);
+
   let enginePorts: NatEnginePorts = {
     btPort: 6881,
     dhtPort: 6881,
@@ -107,6 +122,7 @@ const main = async (): Promise<void> => {
     maxHistory: config.maxHistory,
     onSettingsChange: (settings) => {
       currentSettings = settings;
+      applyNoticePolicy(settings);
     },
     onTerminalTask: (task) => terminalState.handler?.(task),
   });
@@ -114,6 +130,7 @@ const main = async (): Promise<void> => {
   if (await settingsStore.exists()) {
     try {
       const saved = await settingsStore.read();
+      applyNoticePolicy(saved);
       await core.updateSettings(saved);
       logInfo(`settings applied: ${config.settingsFile}`);
     } catch (error) {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yuna 浏览器扩展",
-  "version": "1.0.0",
+  "version": "0.0.3",
   "description": "连接 Yuna IDE 的浏览器控制与下载中心，统一管理标签页、页面操作与浏览器下载。",
   "minimum_chrome_version": "120",
   "permissions": [

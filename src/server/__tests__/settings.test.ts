@@ -17,6 +17,12 @@ describe('server settings validation', () => {
     expect(settings.nat.stunServers.length).toBeGreaterThan(0);
     expect(settings.geoip.enabled).toBe(false);
     expect(settings.speedLimit.base).toEqual({ download: 0, upload: 0 });
+    expect(settings.notifications).toMatchObject({
+      enabled: true,
+      taskComplete: true,
+      taskError: true,
+      silent: false,
+    });
     settings.trackers.push('udp://tracker.example:6969/announce');
     expect(createDefaultSettings().trackers).toEqual([]);
   });
@@ -115,5 +121,50 @@ describe('server settings validation', () => {
     expect(() => mergeSettings(current, { proxyUrl: 'ftp://x' })).toThrow(
       HttpError,
     );
+  });
+
+  it('通知偏好缺失字段回退默认并支持部分更新', () => {
+    const defaults = createDefaultSettings();
+    expect(
+      mergeSettings(defaults, {
+        notifications: { silent: true } as never,
+      }).notifications,
+    ).toEqual({
+      ...defaults.notifications,
+      silent: true,
+    });
+
+    const current = {
+      ...defaults,
+      notifications: {
+        ...defaults.notifications,
+        enabled: false,
+        taskError: false,
+      },
+    };
+    expect(
+      mergeSettings(current, {
+        notifications: { taskComplete: false } as never,
+      }).notifications,
+    ).toEqual({
+      ...defaults.notifications,
+      enabled: false,
+      taskComplete: false,
+      taskError: false,
+    });
+  });
+
+  it('拒绝非法通知偏好', () => {
+    const defaults = createDefaultSettings();
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: 'invalid' as never,
+      }),
+    ).toThrow(HttpError);
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { enabled: 'yes' } as never,
+      }),
+    ).toThrow(HttpError);
   });
 });

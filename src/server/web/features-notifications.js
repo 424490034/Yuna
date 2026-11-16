@@ -8,6 +8,14 @@
   var total = 0;
   var loading = false;
 
+  /** 默认通知偏好 */
+  var DEFAULT_PREFERENCES = {
+    enabled: true,
+    taskComplete: true,
+    taskError: true,
+    silent: false,
+  };
+
   /**
    * 创建通知条目
    * @param record 通知记录
@@ -72,6 +80,83 @@
     );
     item.appendChild(actions);
     return item;
+  }
+
+  /**
+   * 填充通知偏好表单
+   * @param settings 通知设置
+   */
+  function applyPreferences(settings) {
+    var value = settings || {};
+    elements.prefEnabled.checked =
+      typeof value.enabled === 'boolean'
+        ? value.enabled
+        : DEFAULT_PREFERENCES.enabled;
+    elements.prefTaskComplete.checked =
+      typeof value.taskComplete === 'boolean'
+        ? value.taskComplete
+        : DEFAULT_PREFERENCES.taskComplete;
+    elements.prefTaskError.checked =
+      typeof value.taskError === 'boolean'
+        ? value.taskError
+        : DEFAULT_PREFERENCES.taskError;
+    elements.prefSilent.checked =
+      typeof value.silent === 'boolean'
+        ? value.silent
+        : DEFAULT_PREFERENCES.silent;
+  }
+
+  /**
+   * 加载通知偏好
+   * @param options 加载选项
+   */
+  async function loadPreferences(options) {
+    var config = options || {};
+    if (!config.silent) {
+      ui.clearError(elements.prefErrorBox);
+    }
+    try {
+      var payload = await ctx.api.request('/api/settings');
+      var settings = payload && payload.settings ? payload.settings : {};
+      applyPreferences(settings.notifications);
+    } catch (error) {
+      ctx.reportError(error, elements.prefErrorBox, '加载通知偏好失败');
+    }
+  }
+
+  /**
+   * 保存通知偏好
+   * @param event 表单事件
+   */
+  async function savePreferences(event) {
+    event.preventDefault();
+    ui.clearError(elements.prefErrorBox);
+    var idleText = elements.prefSave.textContent;
+    elements.prefSave.disabled = true;
+    elements.prefSave.textContent = '保存中';
+    try {
+      var payload = await ctx.api.request('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          notifications: {
+            enabled: elements.prefEnabled.checked,
+            taskComplete: elements.prefTaskComplete.checked,
+            taskError: elements.prefTaskError.checked,
+            silent: elements.prefSilent.checked,
+          },
+        }),
+      });
+      if (payload && payload.settings) {
+        applyPreferences(payload.settings.notifications);
+      }
+      ctx.notify('通知偏好已保存');
+      await Promise.all([loadNotifications(true), refreshUnread()]);
+    } catch (error) {
+      ctx.reportError(error, elements.prefErrorBox, '保存通知偏好失败');
+    } finally {
+      elements.prefSave.disabled = false;
+      elements.prefSave.textContent = idleText;
+    }
   }
 
   /**
@@ -258,7 +343,17 @@
       empty: document.getElementById('notifications-empty'),
       error: document.getElementById('notifications-error'),
       loadMore: document.getElementById('notifications-load-more'),
+      prefForm: document.getElementById('notifications-pref-form'),
+      prefEnabled: document.getElementById('notifications-pref-enabled'),
+      prefTaskComplete: document.getElementById(
+        'notifications-pref-task-complete',
+      ),
+      prefTaskError: document.getElementById('notifications-pref-task-error'),
+      prefSilent: document.getElementById('notifications-pref-silent'),
+      prefSave: document.getElementById('notifications-pref-save'),
+      prefErrorBox: document.getElementById('notifications-pref-error'),
     };
+    elements.prefForm.addEventListener('submit', savePreferences);
     elements.refresh.addEventListener('click', function () {
       loadNotifications(true);
     });
@@ -293,7 +388,11 @@
   global.YunaFeatures.notifications = {
     init: init,
     activate: function () {
-      return Promise.all([loadNotifications(true), refreshUnread()]);
+      return Promise.all([
+        loadNotifications(true),
+        refreshUnread(),
+        loadPreferences({ silent: true }),
+      ]);
     },
     refresh: function () {
       return loadNotifications(true);

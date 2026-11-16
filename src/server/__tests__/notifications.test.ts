@@ -164,6 +164,49 @@ describe('notifications store', () => {
     expect(await store.countUnread(true)).toBe(1);
   });
 
+  it('运行时更新策略后按分类与静默生效', async () => {
+    const store = makeStore();
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, taskError: false });
+    const now = Date.now();
+    await store.write([
+      createRecord('a', now - 2000),
+      createRecord('b', now - 1000, 'error', 'disk full'),
+    ]);
+
+    const enabledOnly = await store.listNotifications(baseQuery());
+    expect(enabledOnly.total).toBe(1);
+    expect(enabledOnly.notifications[0].category).toBe('task-complete');
+
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, silent: true });
+    await store.write([
+      createRecord('a', now - 2000),
+      createRecord('b', now - 1000, 'error', 'disk full'),
+      createRecord('c', now),
+    ]);
+
+    const hidden = await store.listNotifications(baseQuery());
+    expect(hidden.total).toBe(1);
+    expect(await store.countUnread(false)).toBe(1);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(2);
+  });
+
+  it('关闭全部分类后不再写入新通知', async () => {
+    const store = makeStore();
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, enabled: false });
+    await store.write([createRecord('a', Date.now())]);
+
+    expect((await store.listNotifications(baseQuery())).total).toBe(0);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(0);
+  });
+
   it('按分类分页并支持删除与清空', async () => {
     const store = makeStore();
     const now = Date.now();

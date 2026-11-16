@@ -215,6 +215,12 @@ const fetchMock = jest.fn(async (input: unknown) => {
           alt: { download: 0, upload: 0 },
           turtle: 'off',
         },
+        notifications: {
+          enabled: true,
+          taskComplete: true,
+          taskError: true,
+          silent: false,
+        },
       },
     });
   }
@@ -357,6 +363,43 @@ describe('web ui smoke', () => {
         ).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('回填并保存通知偏好后刷新通知', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="notifications"]')
+      ?.click();
+    await flush();
+    const enabled = document.getElementById(
+      'notifications-pref-enabled',
+    ) as HTMLInputElement;
+    const silent = document.getElementById(
+      'notifications-pref-silent',
+    ) as HTMLInputElement;
+    expect(enabled.checked).toBe(true);
+    expect(silent.checked).toBe(false);
+
+    enabled.checked = false;
+    silent.checked = true;
+    const form = document.getElementById(
+      'notifications-pref-form',
+    ) as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining(
+          '"notifications":{"enabled":false,"taskComplete":true,"taskError":true,"silent":true}',
+        ),
+      }),
+    );
+    expect(document.getElementById('notifications-pref-save')?.textContent).toBe(
+      '保存偏好',
+    );
+    expect(document.getElementById('notifications-body')).not.toBeNull();
   });
 
   it('保存 NAT 设置并刷新状态', async () => {

@@ -5,7 +5,7 @@ import type {
 } from '../history/types';
 import {
   buildTaskTerminalNotification,
-  shouldSilenceNotice,
+  isNoticeCategoryEnabled,
   type NoticePolicy,
 } from './policy';
 
@@ -27,8 +27,8 @@ export type NoticeWarn = (message: string, error?: unknown) => void;
 export class NoticeSink {
   /** 通知仓储 */
   private readonly repository: NotificationRepository;
-  /** 通知策略 */
-  private readonly policy: NoticePolicy;
+  /** 通知策略，支持运行时更新 */
+  private policy: NoticePolicy;
   /** 告警函数 */
   private readonly warn: NoticeWarn;
 
@@ -43,7 +43,16 @@ export class NoticeSink {
   }
 
   /**
+   * 更新通知策略
+   * @param policy 新通知策略
+   */
+  setPolicy(policy: NoticePolicy): void {
+    this.policy = policy;
+  }
+
+  /**
    * 生成任务终态通知
+   * 关闭的分类不写入，静默分类保留记录但不计入未读
    * 写入异常只记录日志，不影响下载主流程
    * @param task 任务快照
    * @param now 当前时间
@@ -57,11 +66,15 @@ export class NoticeSink {
     if (!build) {
       return null;
     }
+    const policy = this.policy;
+    if (!isNoticeCategoryEnabled(policy, build.category)) {
+      return null;
+    }
     try {
       return (
         this.repository.insertNotification({
           ...build,
-          silent: shouldSilenceNotice(this.policy, build.category),
+          silent: policy.silent,
         }) ?? null
       );
     } catch (error) {

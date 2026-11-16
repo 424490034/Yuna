@@ -115,8 +115,8 @@ export class SqliteHistoryStore {
   private readonly db: SqliteDatabase;
   /** 最大保留条数 */
   private readonly maxRecords: number;
-  /** 通知策略 */
-  private readonly policy: NoticePolicy;
+  /** 通知策略，支持运行时更新 */
+  private policy: NoticePolicy;
   /** 通知仓储 */
   private readonly notifications: SqliteNotificationRepository;
   /** 通知 sink */
@@ -131,6 +131,15 @@ export class SqliteHistoryStore {
       options.policy.limit,
     );
     this.sink = new NoticeSink(this.notifications, options.policy, logWarn);
+  }
+
+  /**
+   * 更新通知策略，仅影响后续新通知
+   * @param policy 新通知策略
+   */
+  setNoticePolicy(policy: NoticePolicy): void {
+    this.policy = policy;
+    this.sink.setPolicy(policy);
   }
 
   /**

@@ -216,6 +216,12 @@
   border-color: rgba(76, 141, 255, 0.5);
 }
 
+#notifications-pref-form {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
 .record__head,
 .notice-item__head,
 .plugin-card__head {

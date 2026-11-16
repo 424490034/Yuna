@@ -135,6 +135,43 @@ describe('settings and history routes', () => {
     ).toBe('INVALID_BODY');
   });
 
+  it('写入通知偏好并回填默认字段', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {
+        notifications: { enabled: false, silent: true },
+      },
+    });
+    expect(response.status).toBe(200);
+    const defaults = createDefaultSettings();
+    expect(response.body?.settings).toEqual({
+      ...defaults,
+      notifications: {
+        ...defaults.notifications,
+        enabled: false,
+        silent: true,
+      },
+    });
+    expect(fake.updateSettings).toHaveBeenLastCalledWith({
+      notifications: { enabled: false, silent: true },
+    });
+  });
+
+  it('拒绝非法通知偏好', async () => {
+    await start();
+    const response = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { notifications: { enabled: 'yes' } },
+    });
+    expect(response.status).toBe(400);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_NOTIFICATIONS');
+  });
+
   it('同步 Tracker 列表', async () => {
     const fake = await start();
     const response = await request(port, '/api/trackers/sync', {

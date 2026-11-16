@@ -2822,15 +2822,24 @@ components:
         alt: { $ref: '#/components/schemas/SpeedLimitProfilePatch' }
         turtle: { $ref: '#/components/schemas/TurtleState' }
         auto: { $ref: '#/components/schemas/SpeedLimitAutoPatch' }
+    NotificationSettings:
+      type: object
+      required: [enabled, taskComplete, taskError, silent]
+      properties:
+        enabled: { type: boolean }
+        taskComplete: { type: boolean }
+        taskError: { type: boolean }
+        silent: { type: boolean }
     ServerSettings:
       type: object
-      required: [proxyUrl, trackers, nat, geoip, speedLimit]
+      required: [proxyUrl, trackers, nat, geoip, speedLimit, notifications]
       properties:
         proxyUrl: { type: string }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
         nat: { $ref: '#/components/schemas/NatSettings' }
         geoip: { $ref: '#/components/schemas/GeoIpSettings' }
         speedLimit: { $ref: '#/components/schemas/SpeedLimitSettings' }
+        notifications: { $ref: '#/components/schemas/NotificationSettings' }
     ServerSettingsPatch:
       type: object
       properties:
@@ -2839,6 +2848,7 @@ components:
         nat: { type: object, additionalProperties: true }
         geoip: { type: object, additionalProperties: true }
         speedLimit: { $ref: '#/components/schemas/SpeedLimitSettingsPatch' }
+        notifications: { $ref: '#/components/schemas/NotificationSettings' }
     DirectoryEntry:
       type: object
       required: [name, path, kind]

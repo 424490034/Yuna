@@ -2,6 +2,8 @@
 *.log
 dist
 dist-server
+# 浏览器扩展发布产物（由 scripts/package-download-extension.mjs 生成，不入仓库）
+dist-download-extension/
 # Headless Server runtime data
 /downloads/
 /data/

@@ -11,7 +11,24 @@ import {
   normalizeSpeedLimitSettings,
   type SpeedLimitSettings,
 } from '../../main/utils/aria2/speedLimit';
+import {
+  DEFAULT_NOTICE_POLICY,
+  loadNoticePolicy,
+  type NoticePolicy,
+} from '../notice/policy';
 import { HttpError } from './errors';
+
+/** 通知偏好设置 */
+export interface NotificationSettings {
+  /** 通知总开关 */
+  enabled: boolean;
+  /** 完成通知开关 */
+  taskComplete: boolean;
+  /** 失败通知开关 */
+  taskError: boolean;
+  /** 全局静默开关 */
+  silent: boolean;
+}
 
 /** 服务可持久化设置 */
 export interface ServerSettings {
@@ -25,6 +42,8 @@ export interface ServerSettings {
   geoip: GeoIpSettings;
   /** 限速设置 */
   speedLimit: SpeedLimitSettings;
+  /** 通知偏好设置 */
+  notifications: NotificationSettings;
 }
 
 /** 设置读写契约 */
@@ -45,6 +64,66 @@ const TRACKER_PROTOCOLS = new Set(['udp:', 'http:', 'https:']);
 export const MAX_TRACKERS = 1000;
 
 /**
+ * 从通知策略提取可持久化偏好
+ * @param policy 通知策略
+ * @returns 通知偏好
+ */
+const toNotificationSettings = (
+  policy: NoticePolicy,
+): NotificationSettings => ({
+  enabled: policy.enabled,
+  taskComplete: policy.taskComplete,
+  taskError: policy.taskError,
+  silent: policy.silent,
+});
+
+/**
+ * 创建默认通知偏好，环境变量作为默认值来源
+ * @param env 环境变量集合
+ * @returns 通知偏好
+ */
+export const createDefaultNotificationSettings = (
+  env: NodeJS.ProcessEnv = process.env,
+): NotificationSettings => {
+  return toNotificationSettings(loadNoticePolicy(env));
+};
+
+/**
+ * 校验并归一化通知偏好，缺失字段回退默认值
+ * @param value 原始通知偏好
+ * @returns 合法通知偏好
+ */
+export const normalizeNotificationSettings = (
+  value: unknown,
+): NotificationSettings => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HttpError(400, 'INVALID_NOTIFICATIONS', 'notifications 必须为对象');
+  }
+  const record = value as Record<string, unknown>;
+  const fallback = DEFAULT_NOTICE_POLICY;
+  const readField = (key: keyof NotificationSettings): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      return fallback[key];
+    }
+    const raw = record[key];
+    if (typeof raw !== 'boolean') {
+      throw new HttpError(
+        400,
+        'INVALID_NOTIFICATIONS',
+        `notifications.${key} 必须为布尔值`,
+      );
+    }
+    return raw;
+  };
+  return {
+    enabled: readField('enabled'),
+    taskComplete: readField('taskComplete'),
+    taskError: readField('taskError'),
+    silent: readField('silent'),
+  };
+};
+
+/**
  * 创建默认设置
  * @returns 独立默认设置
  */
@@ -59,6 +138,7 @@ export const createDefaultSettings = (): ServerSettings => {
     },
     geoip: { ...DEFAULT_GEOIP_SETTINGS },
     speedLimit: structuredClone(DEFAULT_SPEED_LIMIT_SETTINGS),
+    notifications: createDefaultNotificationSettings(),
   };
 };
 
@@ -222,6 +302,22 @@ export const mergeSettings = (
   const natPatch = readObjectPatch(record.nat);
   const geoipPatch = readObjectPatch(record.geoip);
   const speedLimitPatch = readObjectPatch(record.speedLimit);
+  const hasNotifications = Object.prototype.hasOwnProperty.call(
+    record,
+    'notifications',
+  );
+  const rawNotifications = record.notifications;
+  if (
+    hasNotifications &&
+    (!rawNotifications ||
+      typeof rawNotifications !== 'object' ||
+      Array.isArray(rawNotifications))
+  ) {
+    throw new HttpError(400, 'INVALID_NOTIFICATIONS', 'notifications 必须为对象');
+  }
+  const notificationsPatch = hasNotifications
+    ? (rawNotifications as Record<string, unknown>)
+    : {};
   return {
     proxyUrl: hasProxy ? normalizeProxyUrl(record.proxyUrl) : current.proxyUrl,
     trackers: hasTrackers
@@ -232,6 +328,10 @@ export const mergeSettings = (
     speedLimit: normalizeSpeedLimitSettings({
       ...current.speedLimit,
       ...speedLimitPatch,
+    }),
+    notifications: normalizeNotificationSettings({
+      ...current.notifications,
+      ...notificationsPatch,
     }),
   };
 };
