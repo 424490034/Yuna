@@ -125,6 +125,17 @@ export const useDownloadPluginRemoteMarketplace = () =>
     data: null,
   });
 
+/** 强制刷新远程市场 */
+export const useRefreshDownloadPluginRemoteMarketplace = () =>
+  useRequest<RemoteMarketplaceResult, null>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteRefresh,
+      method: 'post',
+      data: null,
+    },
+    { manual: true },
+  );
+
 /** 安装远程市场插件 */
 export const useInstallDownloadPluginRemote = () =>
   useRequest<RemoteMarketplaceInstallResponse, RemoteMarketplaceInstallRequest>(

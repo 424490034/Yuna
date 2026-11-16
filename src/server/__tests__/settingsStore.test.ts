@@ -4,6 +4,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createDefaultSettings } from '../core/settings';
 import { createSettingsStore } from '../settings/settingsStore';
 
 describe('settings store', () => {
@@ -22,41 +23,37 @@ describe('settings store', () => {
   it('文件不存在时返回默认设置', async () => {
     const store = createSettingsStore(filePath);
     expect(await store.exists()).toBe(false);
-    expect(await store.read()).toEqual({ proxyUrl: '', trackers: [] });
+    expect(await store.read()).toEqual(createDefaultSettings());
   });
 
   it('写入后可以读回并自动创建目录', async () => {
     const store = createSettingsStore(filePath);
-    await store.write({
+    const settings = {
+      ...createDefaultSettings(),
       proxyUrl: 'socks5://127.0.0.1:1080',
       trackers: ['udp://tracker.example:6969/announce'],
-    });
+    };
+    await store.write(settings);
 
     expect(await store.exists()).toBe(true);
-    expect(await store.read()).toEqual({
-      proxyUrl: 'socks5://127.0.0.1:1080',
-      trackers: ['udp://tracker.example:6969/announce'],
-    });
+    expect(await store.read()).toEqual(settings);
 
     const raw = await fs.readFile(filePath, 'utf8');
-    expect(JSON.parse(raw)).toEqual({
-      proxyUrl: 'socks5://127.0.0.1:1080',
-      trackers: ['udp://tracker.example:6969/announce'],
-    });
+    expect(JSON.parse(raw)).toEqual(settings);
   });
 
   it('损坏 JSON 回退到默认设置', async () => {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, '{ not-json', 'utf8');
     const store = createSettingsStore(filePath);
-    expect(await store.read()).toEqual({ proxyUrl: '', trackers: [] });
+    expect(await store.read()).toEqual(createDefaultSettings());
   });
 
   it('结构非法的设置回退到默认值', async () => {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, JSON.stringify({ proxyUrl: 1, trackers: [1] }));
     const store = createSettingsStore(filePath);
-    expect(await store.read()).toEqual({ proxyUrl: '', trackers: [] });
+    expect(await store.read()).toEqual(createDefaultSettings());
   });
 
   it('POSIX 下文件权限为 0600', async () => {
@@ -64,7 +61,7 @@ describe('settings store', () => {
       return;
     }
     const store = createSettingsStore(filePath);
-    await store.write({ proxyUrl: '', trackers: [] });
+    await store.write(createDefaultSettings());
     const stat = await fs.stat(filePath);
     expect(stat.mode & 0o777).toBe(0o600);
   });

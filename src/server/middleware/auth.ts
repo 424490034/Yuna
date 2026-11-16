@@ -1,18 +1,42 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import type { AuditLog } from '../auth/audit';
+import {
+  createDevicePrincipal,
+  createOperatorPrincipal,
+  type Principal,
+} from '../auth/principal';
+import { hasAnyRole, type Role } from '../auth/roles';
+import { readSessionCookie } from '../auth/session/cookies';
+import type { SessionStore } from '../auth/session/sessionStore';
 
 /** 鉴权策略 */
 export interface AuthPolicy {
-  /** 访问令牌，空字符串表示免密 */
+  /** 操作员令牌；空字符串表示未配置 */
   token: string;
-  /** 是否绑定回环地址 */
+  /** 是否仅绑定回环地址 */
   bindLoopback: boolean;
-  /** 额外令牌校验（设备令牌） */
+  /** 设备令牌校验（兼容旧接口） */
   verifyToken?: (token: string) => boolean;
+  /** 设备令牌身份解析 */
+  resolveDevice?: (token: string) => Principal | null;
+  /** 会话存储 */
+  sessions?: SessionStore | null;
+  /** 是否启用会话认证，未启用时不影响旧模式回退 */
+  sessionsEnabled?: boolean;
+  /** 会话 Cookie 名称 */
+  sessionCookieName?: string;
+  /** 审计日志 */
+  audit?: AuditLog | null;
+  /** 默认租户 */
+  tenantId?: string;
 }
 
+/** 响应身份键 */
+const PRINCIPAL_KEY = 'principal';
+
 /**
- * 从请求头读取令牌
+ * 从请求头读取访问令牌
  * @param req 请求
  * @returns 令牌或空字符串
  */
@@ -26,7 +50,7 @@ export const readRequestToken = (req: Request): string => {
   return match ? match[1].trim() : '';
 };
 
-/** 计算固定长度摘要 */
+/** 固定长度摘要 */
 const digest = (value: string): Buffer =>
   createHash('sha256').update(value, 'utf8').digest();
 
@@ -44,33 +68,161 @@ export const tokensMatch = (expected: string, actual: string): boolean => {
 };
 
 /**
+ * 读取当前请求身份
+ * @param res 响应对象
+ * @returns 身份或 null
+ */
+export const readPrincipal = (res: Response): Principal | null => {
+  const value = res.locals[PRINCIPAL_KEY];
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  return value as Principal;
+};
+
+/**
+ * 记录权限拒绝审计
+ * @param audit 审计日志
+ * @param req 请求
+ * @param principal 身份
+ * @param target 目标
+ */
+export const auditPermissionDenied = (
+  audit: AuditLog | null | undefined,
+  req: Request,
+  principal: Principal | null,
+  target: string,
+): void => {
+  if (!audit) {
+    return;
+  }
+  void audit.append({
+    action: 'permission.denied',
+    outcome: 'failure',
+    principal: principal
+      ? {
+          id: principal.id,
+          kind: principal.kind,
+          username: principal.username,
+          tenantId: principal.tenantId,
+        }
+      : null,
+    ip: req.ip ?? '',
+    userAgent: req.header('user-agent') ?? '',
+    target,
+    detail: { method: req.method, path: req.path },
+  });
+};
+
+/**
+ * 创建角色校验中间件
+ * @param required 允许的角色
+ * @param options 选项
+ * @returns Express 中间件
+ */
+export const requireRoles = (
+  required: Role[],
+  options: { audit?: AuditLog | null; target?: string } = {},
+): RequestHandler => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const principal = readPrincipal(res);
+    if (!principal) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: '认证信息缺失或错误' },
+      });
+      return;
+    }
+    if (!hasAnyRole(principal.roles, required)) {
+      auditPermissionDenied(
+        options.audit,
+        req,
+        principal,
+        options.target ?? req.path,
+      );
+      res.status(403).json({
+        error: { code: 'PERMISSION_DENIED', message: '权限不足' },
+      });
+      return;
+    }
+    next();
+  };
+};
+
+/**
  * 创建鉴权中间件
  * @param policy 鉴权策略
  * @returns Express 中间件
  */
 export const createAuthMiddleware = (policy: AuthPolicy): RequestHandler => {
+  const tenantId = policy.tenantId ?? 'default';
+  const cookieName = policy.sessionCookieName ?? 'yuna_session';
+  const sessionsAvailable =
+    Boolean(policy.sessions) && policy.sessionsEnabled !== false;
+
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (!policy.token && policy.bindLoopback) {
-      res.locals.authKind = 'loopback';
-      next();
-      return;
-    }
-    if (!policy.token && !policy.verifyToken) {
+    if (!policy.token && !policy.verifyToken && !sessionsAvailable) {
+      if (policy.bindLoopback) {
+        res.locals.authKind = 'loopback';
+        res.locals[PRINCIPAL_KEY] = createOperatorPrincipal('loopback', tenantId);
+        next();
+        return;
+      }
       res.status(503).json({
         error: {
           code: 'AUTH_NOT_CONFIGURED',
-          message: '非本机绑定必须配置访问令牌',
+          message: '非保护绑定必须配置访问令牌',
         },
       });
       return;
     }
 
     const token = readRequestToken(req);
-    if (
-      (policy.token && tokensMatch(policy.token, token)) ||
-      (policy.verifyToken?.(token) ?? false)
-    ) {
+    if (policy.token && tokensMatch(policy.token, token)) {
       res.locals.authKind = 'token';
+      res.locals[PRINCIPAL_KEY] = createOperatorPrincipal(
+        'operator-token',
+        tenantId,
+      );
+      next();
+      return;
+    }
+
+    if (token) {
+      const devicePrincipal = policy.resolveDevice?.(token);
+      if (devicePrincipal) {
+        res.locals.authKind = 'device';
+        res.locals[PRINCIPAL_KEY] = devicePrincipal;
+        next();
+        return;
+      }
+      if (policy.verifyToken?.(token)) {
+        res.locals.authKind = 'token';
+        res.locals[PRINCIPAL_KEY] = createDevicePrincipal({
+          id: 'device:paired',
+          name: 'paired-device',
+          tenantId,
+        });
+        next();
+        return;
+      }
+    }
+
+    if (policy.sessions && sessionsAvailable) {
+      const sessionToken = readSessionCookie(req, cookieName);
+      const principal = sessionToken
+        ? policy.sessions.resolve(sessionToken)
+        : null;
+      if (principal) {
+        res.locals.authKind = 'session';
+        res.locals[PRINCIPAL_KEY] = principal;
+        next();
+        return;
+      }
+    }
+
+    if (!policy.token && policy.bindLoopback && !token) {
+      res.locals.authKind = 'loopback';
+      res.locals[PRINCIPAL_KEY] = createOperatorPrincipal('loopback', tenantId);
       next();
       return;
     }
@@ -78,7 +230,7 @@ export const createAuthMiddleware = (policy: AuthPolicy): RequestHandler => {
     res.status(401).json({
       error: {
         code: 'UNAUTHORIZED',
-        message: '访问令牌缺失或不正确',
+        message: '认证信息缺失或错误',
       },
     });
   };

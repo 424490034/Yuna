@@ -5,6 +5,7 @@ import {
   useDownloadPluginMarketplaceSource,
   useDownloadPluginRemoteMarketplace,
   useInstallDownloadPluginRemote,
+  useRefreshDownloadPluginRemoteMarketplace,
   useSaveDownloadPluginMarketplaceSource,
   useUpdateDownloadPluginRemote,
 } from '../../../../../apis/aria2/plugins';
@@ -44,12 +45,16 @@ export interface RemoteMarketplaceController {
   setChannel: (value: MarketplaceChannel) => void;
   /** 是否保存中 */
   saving: boolean;
+  /** 是否刷新中 */
+  refreshing: boolean;
   /** 正在操作的插件标识 */
   busyId: string | null;
   /** 待确认的权限变更 */
   consent: PendingRemoteConsent | null;
   /** 保存市场源 */
   saveSource: () => Promise<void>;
+  /** 刷新远程市场 */
+  refresh: () => Promise<void>;
   /** 安装远程插件 */
   install: (item: RemoteMarketplaceItem) => Promise<void>;
   /** 更新远程插件 */
@@ -76,6 +81,7 @@ export const useRemoteMarketplace = (
 ): RemoteMarketplaceController => {
   const [sourceResult, refetchSource] = useDownloadPluginMarketplaceSource();
   const [remoteResult, refetchRemote] = useDownloadPluginRemoteMarketplace();
+  const [, refreshRequest] = useRefreshDownloadPluginRemoteMarketplace();
   const [, saveSourceRequest] = useSaveDownloadPluginMarketplaceSource();
   const [, installRequest] = useInstallDownloadPluginRemote();
   const [, updateRequest] = useUpdateDownloadPluginRemote();
@@ -83,6 +89,7 @@ export const useRemoteMarketplace = (
   const [sourceUrl, setSourceUrl] = useState('');
   const [channel, setChannel] = useState<MarketplaceChannel>('stable');
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [consent, setConsent] = useState<PendingRemoteConsent | null>(null);
   const onChanged = options.onChanged;
@@ -121,6 +128,22 @@ export const useRemoteMarketplace = (
     saveSourceRequest,
     sourceUrl,
   ]);
+
+  /** 刷新远程市场 */
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refreshRequest({ data: null });
+      await refetchRemote();
+      message.success(t('Remote marketplace refreshed'));
+    } catch (error) {
+      message.error(
+        (error as Error).message || t('Failed to refresh remote marketplace'),
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, [message, refetchRemote, refreshRequest]);
 
   /** 执行安装或更新请求 */
   const execute = useCallback(
@@ -199,9 +222,11 @@ export const useRemoteMarketplace = (
     setSourceUrl,
     setChannel,
     saving,
+    refreshing,
     busyId,
     consent,
     saveSource,
+    refresh,
     install,
     update,
     confirmConsent,

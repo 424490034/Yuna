@@ -72,6 +72,7 @@ describe('task mapper', () => {
     });
     expect(task.infoHash).toBe('abcdef1234567890abcdef1234567890abcdef12');
     expect(task.bittorrentName).toBe('ubuntu.iso');
+    expect(task.metadataReady).toBe(true);
     expect(task.numSeeders).toBe(7);
     expect(task.seeder).toBe(true);
     expect(task.verifiedLength).toBe(128);
@@ -83,6 +84,7 @@ describe('task mapper', () => {
     const task = mapAria2Task(httpTask);
     expect(task.infoHash).toBeUndefined();
     expect(task.bittorrentName).toBeUndefined();
+    expect(task.metadataReady).toBeUndefined();
     expect(task.numSeeders).toBeUndefined();
     expect(task.seeder).toBeUndefined();
     expect(task.verifiedLength).toBeUndefined();

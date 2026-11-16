@@ -49,6 +49,12 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onCopyExtensionPath,
     onOpenExtensionFolder,
     onOpenProtocolSettings,
+    onPrepareManifest,
+    onCopyExtensionId,
+    onApplyDetectedIds,
+    onOpenExtensionStore,
+    onRepairProtocols,
+    onUnregisterProtocols,
     nativeHost,
     nativeHostLoading,
     nativeHostInstallLoading,
@@ -74,8 +80,13 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
         <ExtensionCaptureCard
           info={cliIntegration?.extension ?? null}
           pendingAction={cliIntegrationAction}
+          clients={clients}
           onCopyPath={onCopyExtensionPath}
           onOpenFolder={onOpenExtensionFolder}
+          onPrepareManifest={onPrepareManifest}
+          onCopyExtensionId={onCopyExtensionId}
+          onApplyDetectedIds={onApplyDetectedIds}
+          onOpenStore={onOpenExtensionStore}
         />
 
         <NativeHostCard
@@ -106,6 +117,8 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           pendingAction={cliIntegrationAction}
           onRefresh={onRefreshCliIntegration}
           onOpenSettings={onOpenProtocolSettings}
+          onRepairProtocols={onRepairProtocols}
+          onUnregisterProtocols={onUnregisterProtocols}
         />
 
         <BridgeStatusCard health={health} />

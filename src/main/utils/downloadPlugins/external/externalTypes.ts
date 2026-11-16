@@ -7,8 +7,10 @@ import type {
   PluginConsentSnapshot,
   PluginGrantsMap,
 } from '../types';
+import type { HostPermissionRisk } from './hostPermissions';
 import type { PackageIntegrityStatus } from './packageIntegrity';
 import type { PackageSignatureStatus } from './signature';
+import type { PluginTrustRootStatus } from './trustRoot';
 
 /** 外部插件安装来源 */
 export type DownloadPluginSourceType =
@@ -133,6 +135,10 @@ export interface DownloadPluginDiagnosticsItem {
   contributions: DownloadPluginHookContribution[];
   /** 规则数量 */
   ruleCount: number;
+  /** 网络作用域 */
+  hostPermissions?: string[];
+  /** 网络作用域风险等级 */
+  hostPermissionRisk?: HostPermissionRisk;
   /** 最近日志 */
   recentLogs: DownloadPluginLogEntry[];
 }
@@ -157,12 +163,30 @@ export interface DownloadPluginGraphEdge {
   label: string;
 }
 
+/** 未签名兼容开关来源 */
+export type DownloadPluginUnsignedPolicySource =
+  | 'option'
+  | 'environment'
+  | 'default';
+
+/** 插件签名策略 */
+export interface DownloadPluginSignaturePolicy {
+  /** 是否显式允许未签名插件 */
+  allowUnsigned: boolean;
+  /** 开关来源 */
+  source: DownloadPluginUnsignedPolicySource;
+}
+
 /** 插件诊断快照 */
 export interface DownloadPluginDiagnostics {
   /** 生成时间 */
   generatedAt: number;
   /** 插件包根目录 */
   packagesRoot: string;
+  /** 信任根状态 */
+  trustRoot: PluginTrustRootStatus;
+  /** 签名策略 */
+  signaturePolicy: DownloadPluginSignaturePolicy;
   /** 统计信息 */
   totals: {
     /** 已注册数量 */

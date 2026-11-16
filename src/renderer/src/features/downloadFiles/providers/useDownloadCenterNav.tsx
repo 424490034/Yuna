@@ -134,6 +134,10 @@ interface DownloadCenterNavContextValue {
   navKey: DownloadCenterNavKey;
   /** 切换页面 */
   navigate: (key: DownloadCenterNavKey) => void;
+  /** 待打开的插件详情标识 */
+  pluginId: string | null;
+  /** 打开指定插件详情 */
+  openPluginDetail: (pluginId: string | null) => void;
   /** 当前下载筛选 */
   filter: DownloadFilterKey;
   /** 切换下载筛选 */
@@ -190,6 +194,8 @@ export const DownloadCenterNavProvider: React.FC<
 > = ({ children }: DownloadCenterNavProviderProps) => {
   // 当前页面
   const [navKey, setNavKey] = useState<DownloadCenterNavKey>('downloads');
+  // 待打开的插件详情标识
+  const [pluginId, setPluginId] = useState<string | null>(null);
   // 当前下载筛选
   const [filter, setFilter] = useState<DownloadFilterKey>('all');
   // 侧栏折叠状态
@@ -199,8 +205,9 @@ export const DownloadCenterNavProvider: React.FC<
   // 新增任务对话框状态
   const [addTaskOpen, setAddTaskOpen] = useState(false);
   // 重试预填数据
-  const [addTaskPrefill, setAddTaskPrefill] =
-    useState<TaskPrefillInput | null>(null);
+  const [addTaskPrefill, setAddTaskPrefill] = useState<TaskPrefillInput | null>(
+    null,
+  );
   // 外部协议带入的链接
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   // 系统入口带入的种子预填
@@ -223,6 +230,13 @@ export const DownloadCenterNavProvider: React.FC<
   // 切换页面
   const navigate = useCallback((key: DownloadCenterNavKey) => {
     setNavKey(key);
+    setPluginId(null);
+  }, []);
+
+  // 打开指定插件详情
+  const openPluginDetail = useCallback((nextPluginId: string | null) => {
+    setPluginId(nextPluginId);
+    setNavKey('plugins');
   }, []);
 
   // 切换侧栏折叠
@@ -237,10 +251,7 @@ export const DownloadCenterNavProvider: React.FC<
   // 侧栏折叠快捷键
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === 'b'
-      ) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault();
         toggleCollapsed();
       }
@@ -282,26 +293,23 @@ export const DownloadCenterNavProvider: React.FC<
   }, []);
 
   // ���ô��������ļ���Ԥ��
-  const enqueueTorrents = useCallback(
-    (payloads: TorrentPrefillPayload[]) => {
-      if (payloads.length === 0) {
-        return;
-      }
-      setNavKey('downloads');
-      setAddTaskPrefill(null);
-      setPendingUrl(null);
-      setAddTaskTab('torrent');
-      setPendingTorrents((previous) => [
-        ...previous,
-        ...payloads.map((file) => ({
-          id: crypto.randomUUID(),
-          ...file,
-        })),
-      ]);
-      setAddTaskOpen(true);
-    },
-    [],
-  );
+  const enqueueTorrents = useCallback((payloads: TorrentPrefillPayload[]) => {
+    if (payloads.length === 0) {
+      return;
+    }
+    setNavKey('downloads');
+    setAddTaskPrefill(null);
+    setPendingUrl(null);
+    setAddTaskTab('torrent');
+    setPendingTorrents((previous) => [
+      ...previous,
+      ...payloads.map((file) => ({
+        id: crypto.randomUUID(),
+        ...file,
+      })),
+    ]);
+    setAddTaskOpen(true);
+  }, []);
 
   // 清空外部协议链接
   const clearPendingUrl = useCallback(() => {
@@ -309,39 +317,36 @@ export const DownloadCenterNavProvider: React.FC<
   }, []);
 
   // 处理主进程系统入口事件
-  const handleIngress = useCallback(
-    (payload: DownloadCenterIngressPayload) => {
-      switch (payload.kind) {
-        case 'navigate':
-          setNavKey(payload.navKey);
-          break;
-        case 'add':
-          setNavKey('downloads');
-          setAddTaskPrefill(null);
-          setPendingUrl(payload.url ?? null);
-          setAddTaskTab(payload.mode);
-          setAddTaskOpen(true);
-          break;
-        case 'task':
-          setFilter('all');
-          setNavKey('downloads');
-          setFocusTaskId(payload.gid);
-          break;
-        case 'torrent':
-          setNavKey('downloads');
-          setAddTaskPrefill(null);
-          setPendingUrl(null);
-          setAddTaskTab('torrent');
-          setPendingTorrents((previous) => [
-            ...previous,
-            { id: crypto.randomUUID(), ...payload.file },
-          ]);
-          setAddTaskOpen(true);
-          break;
-      }
-    },
-    [],
-  );
+  const handleIngress = useCallback((payload: DownloadCenterIngressPayload) => {
+    switch (payload.kind) {
+      case 'navigate':
+        setNavKey(payload.navKey);
+        break;
+      case 'add':
+        setNavKey('downloads');
+        setAddTaskPrefill(null);
+        setPendingUrl(payload.url ?? null);
+        setAddTaskTab(payload.mode);
+        setAddTaskOpen(true);
+        break;
+      case 'task':
+        setFilter('all');
+        setNavKey('downloads');
+        setFocusTaskId(payload.gid);
+        break;
+      case 'torrent':
+        setNavKey('downloads');
+        setAddTaskPrefill(null);
+        setPendingUrl(null);
+        setAddTaskTab('torrent');
+        setPendingTorrents((previous) => [
+          ...previous,
+          { id: crypto.randomUUID(), ...payload.file },
+        ]);
+        setAddTaskOpen(true);
+        break;
+    }
+  }, []);
 
   // 订阅系统入口事件并在挂载时消费暂存事件
   useEffect(() => {
@@ -372,8 +377,7 @@ export const DownloadCenterNavProvider: React.FC<
         }
         if (payload.type === 'notification-added') {
           const notification = payload.data as
-            | { title?: string; body?: string; severity?: string }
-            | undefined;
+            { title?: string; body?: string; severity?: string } | undefined;
           const text = [notification?.title, notification?.body]
             .filter(Boolean)
             .join(': ');
@@ -430,8 +434,7 @@ export const DownloadCenterNavProvider: React.FC<
       IpcMainKey.Aria2MonitorEvent,
       (...args: unknown[]) => {
         const payload = args[0] as
-          | { type?: string; data?: unknown }
-          | undefined;
+          { type?: string; data?: unknown } | undefined;
         if (payload?.type === 'task-focus') {
           const focus = payload.data as { gid?: string } | undefined;
           if (focus?.gid) {
@@ -444,8 +447,7 @@ export const DownloadCenterNavProvider: React.FC<
           return;
         }
         const notification = payload.data as
-          | { title?: string; body?: string; severity?: string }
-          | undefined;
+          { title?: string; body?: string; severity?: string } | undefined;
         const text = [notification?.title, notification?.body]
           .filter(Boolean)
           .join(': ');
@@ -467,13 +469,10 @@ export const DownloadCenterNavProvider: React.FC<
   }, []);
 
   // 切换下载筛选并回到下载页
-  const handleSetFilter = useCallback(
-    (nextFilter: DownloadFilterKey) => {
-      setFilter(nextFilter);
-      setNavKey('downloads');
-    },
-    [],
-  );
+  const handleSetFilter = useCallback((nextFilter: DownloadFilterKey) => {
+    setFilter(nextFilter);
+    setNavKey('downloads');
+  }, []);
 
   // 切换页面时置顶窗口
   const handleNavigate = useCallback(
@@ -489,6 +488,8 @@ export const DownloadCenterNavProvider: React.FC<
     () => ({
       navKey,
       navigate: handleNavigate,
+      pluginId,
+      openPluginDetail,
       filter,
       setFilter: handleSetFilter,
       collapsed,
@@ -511,6 +512,8 @@ export const DownloadCenterNavProvider: React.FC<
     [
       navKey,
       handleNavigate,
+      pluginId,
+      openPluginDetail,
       filter,
       handleSetFilter,
       collapsed,
@@ -545,7 +548,9 @@ export const DownloadCenterNavProvider: React.FC<
 export const useDownloadCenterNav = () => {
   const context = useContext(DownloadCenterNavContext);
   if (!context) {
-    throw new Error(t("useDownloadCenterNav must be used inside the download center"));
+    throw new Error(
+      t('useDownloadCenterNav must be used inside the download center'),
+    );
   }
   return context;
 };

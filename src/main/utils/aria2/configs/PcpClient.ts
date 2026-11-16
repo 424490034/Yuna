@@ -131,8 +131,9 @@ export class PcpClient {
     if (!detected?.gateway) {
       throw new Error('未找到默认网关，无法使用 PCP');
     }
-    this.gateway = detected.gateway;
-    return this.gateway;
+    const gateway = detected.gateway;
+    this.gateway = gateway;
+    return gateway;
   }
 
   /** 获取到网关的本地地址 */

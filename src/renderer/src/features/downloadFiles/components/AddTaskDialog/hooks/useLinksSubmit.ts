@@ -5,6 +5,8 @@ import { analyzeDownloadInput } from '../../../../../../../shared/lib/download-s
 import { useAddUriTask } from '../../../../../apis/aria2/task';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { interpretContainer } from '../inputParsers';
+import { resolveMediaKindFromUrl } from '../mediaUrl';
+import { useMediaSubmit } from './useMediaSubmit';
 import {
   buildLinkPlan,
   removeSubmittedLinkLines,
@@ -145,6 +147,8 @@ export const useLinksSubmit = ({
   // 冲突进度，按首次检测的总数逐项推进
   const progressRef = useRef<{ total: number; resolved: number } | null>(null);
   const [, addUri] = useAddUriTask({ uris: [] });
+  const mediaSubmit = useMediaSubmit();
+  const submitMedia = mediaSubmit.submitMedia;
 
   /** 提交链接 */
   const submitLinks = useCallback(async (): Promise<boolean> => {
@@ -170,6 +174,13 @@ export const useLinksSubmit = ({
           : analyzeDownloadInput(raw);
       const extraRaw = values.extraUris ?? '';
       const extraLines = analyzeDownloadInput(extraRaw);
+      // 媒体清单走应用内媒体下载，其余链接保持 aria2 提交
+      const mediaLines = lines.filter(
+        (line) => line.valid && resolveMediaKindFromUrl(line.url) !== null,
+      );
+      const downloadLines = lines.filter(
+        (line) => !(line.valid && resolveMediaKindFromUrl(line.url) !== null),
+      );
       const containerHeaders = container?.headers ?? {};
       const genericHeaders = Object.entries(containerHeaders)
         .filter(([name]) => !CORE_HEADERS.has(name.toLowerCase()))
@@ -187,7 +198,7 @@ export const useLinksSubmit = ({
           values.authorization || getHeader(containerHeaders, 'authorization'),
       };
       const plan = buildLinkPlan({
-        lines,
+        lines: downloadLines,
         activeUris: new Set(),
         filename: values.filename || container?.filename,
         options,
@@ -199,7 +210,7 @@ export const useLinksSubmit = ({
       });
 
       const conflicts = [
-        ...findLinkConflictCandidates(lines, uriOwners, hashOwners).map(
+        ...findLinkConflictCandidates(downloadLines, uriOwners, hashOwners).map(
           (candidate) => ({
             candidate,
             field: 'urls' as LinkField,
@@ -262,7 +273,10 @@ export const useLinksSubmit = ({
       const invalidCount =
         lines.filter((line) => !line.valid).length +
         extraLines.filter((line) => !line.valid).length;
-      if (plan.requests.length + extraPlan.requests.length === 0) {
+      if (
+        plan.requests.length + extraPlan.requests.length + mediaLines.length ===
+        0
+      ) {
         const notice =
           raw.trim() || extraRaw.trim()
             ? t("No valid download links")
@@ -314,14 +328,26 @@ export const useLinksSubmit = ({
       const extraSummary = summarizeLinkSubmission(
         await runPlan(extraPlan.requests),
       );
+      const mediaSummary = summarizeLinkSubmission(
+        await submitMedia(
+          mediaLines.map((line) => ({ line: line.line, url: line.url })),
+          {
+            ...options,
+            filename: values.filename || container?.filename,
+          },
+        ),
+      );
       if (!container) {
         const current = form.getFieldValue('urls');
         if (current === raw) {
           form.setFieldsValue({
-            urls: removeSubmittedLinkLines(raw, summary.succeededLines),
+            urls: removeSubmittedLinkLines(raw, [
+              ...summary.succeededLines,
+              ...mediaSummary.succeededLines,
+            ]),
           });
         }
-      } else if (summary.failed === 0) {
+      } else if (summary.failed === 0 && mediaSummary.failed === 0) {
         form.setFieldsValue({ urls: '' });
       }
       const currentExtra = String(form.getFieldValue('extraUris') ?? '');
@@ -334,11 +360,17 @@ export const useLinksSubmit = ({
         });
       }
 
-      const succeeded = summary.succeeded + extraSummary.succeeded;
-      const failed = summary.failed + extraSummary.failed + invalidCount;
+      const succeeded =
+        summary.succeeded + extraSummary.succeeded + mediaSummary.succeeded;
+      const failed =
+        summary.failed +
+        extraSummary.failed +
+        mediaSummary.failed +
+        invalidCount;
       const firstError =
         summary.firstError ||
         extraSummary.firstError ||
+        mediaSummary.firstError ||
         (invalidCount > 0 ? t("Some links cannot be submitted") : '');
       if (succeeded > 0 && failed === 0) {
         message.success(t("Added {0} tasks", { "0": succeeded }));
@@ -360,7 +392,15 @@ export const useLinksSubmit = ({
       setSubmitting(false);
       busyRef.current = false;
     }
-  }, [addUri, form, hashOwners, message, onSubmitted, uriOwners]);
+  }, [
+    addUri,
+    form,
+    hashOwners,
+    message,
+    onSubmitted,
+    submitMedia,
+    uriOwners,
+  ]);
 
   /** 推进冲突进度 */
   const bumpProgress = useCallback(() => {
@@ -481,7 +521,7 @@ export const useLinksSubmit = ({
   }, []);
 
   return {
-    submitting,
+    submitting: submitting || mediaSubmit.submitting,
     resolving,
     error,
     conflict: conflictState?.conflict ?? null,

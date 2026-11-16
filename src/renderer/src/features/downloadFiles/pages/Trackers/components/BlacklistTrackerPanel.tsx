@@ -1,6 +1,9 @@
 import { t } from '../../../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
-import { DownloaderSwitch, DownloaderTextarea } from '../../../components/ui/Form';
+import {
+  DownloaderSwitch,
+  DownloaderTextarea,
+} from '../../../components/ui/Form';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { DownloaderEmpty, Spinner } from '../../../components/ui/Feedback';
 import type {
@@ -37,7 +40,7 @@ export interface BlacklistTrackerPanelProps {
   /** 切换来源总开关 */
   onToggleEnabled: (enabled: boolean) => void;
   /** 保存来源 */
-  onSaveSources: (sources: TrackerSource[]) => void;
+  onSaveSources: (sources: TrackerSource[]) => void | Promise<void>;
   /** 保存手动黑名单 */
   onSaveBlacklist: (trackers: string[]) => void;
 }
@@ -83,15 +86,17 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       <PanelHeader>
         <HeaderText>
           <HeaderTitle>
-            {t("Enable blocklist")}
+            {t('Enable blocklist')}
             {busy ? <Spinner $size={12} aria-hidden="true" /> : null}
           </HeaderTitle>
-          <HeaderDesc>{t("Exclude unwanted trackers from sources and the manual list")}</HeaderDesc>
+          <HeaderDesc>
+            {t('Exclude unwanted trackers from sources and the manual list')}
+          </HeaderDesc>
         </HeaderText>
         <DownloaderSwitch
           checked={enabled}
           disabled={busy}
-          ariaLabel={t("Enable blocklist")}
+          ariaLabel={t('Enable blocklist')}
           onChange={onToggleEnabled}
         />
       </PanelHeader>
@@ -106,12 +111,12 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       <List>
         <HeaderRow $columns={COLUMNS}>
           <span>Tracker URL</span>
-          <span>{t("Source")}</span>
+          <span>{t('Source')}</span>
         </HeaderRow>
         {rows.length === 0 ? (
           <DownloaderEmpty
-            title={t("No blocklisted trackers")}
-            description={t("Fetched or manually added sources appear here")}
+            title={t('No blocklisted trackers')}
+            description={t('Fetched or manually added sources appear here')}
           />
         ) : (
           rows.map((row) => (
@@ -126,11 +131,11 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
       </List>
 
       <Section>
-        <SectionTitle>{t("Manual blocklist")}</SectionTitle>
+        <SectionTitle>{t('Manual blocklist')}</SectionTitle>
         <DownloaderTextarea
           rows={4}
           value={manual}
-          placeholder={t("One tracker URL per line; commas are supported")}
+          placeholder={t('One tracker URL per line; commas are supported')}
           onChange={(event) => setManual(event.target.value)}
         />
         <DownloaderButton
@@ -139,7 +144,7 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
           loading={saving}
           onClick={handleSave}
         >
-          {t("Save blocklist")}
+          {t('Save blocklist')}
         </DownloaderButton>
       </Section>
     </Panel>

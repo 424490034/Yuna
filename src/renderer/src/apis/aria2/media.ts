@@ -5,6 +5,8 @@ import type {
   CancelMediaDownloadResponse,
   ClearMediaDownloadsResponse,
   ControlMediaDownloadResponse,
+  CreateMediaDownloadRequest,
+  CreateMediaDownloadResponse,
   ListMediaDownloadsResponse,
   RetryMediaDownloadResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/media';
@@ -20,6 +22,17 @@ export const useListMediaDownloads = () =>
       url: NodeIPCServerUrl.Aria2MediaDownloads,
       method: 'post',
       data: null,
+    },
+    { manual: true },
+  );
+
+// 创建应用内媒体下载任务
+export const useCreateMediaDownload = () =>
+  useRequest<CreateMediaDownloadResponse, CreateMediaDownloadRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2MediaCreate,
+      method: 'post',
+      data: { url: '', dir: '', kind: 'hls' },
     },
     { manual: true },
   );

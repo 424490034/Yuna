@@ -24,11 +24,16 @@ import {
   resolveStagingRoot,
 } from './recordStore';
 import type { ExternalPluginRecordStore } from './recordStore';
-import {
-  loadTrustedPluginKeys,
-  type TrustedPluginKey,
-} from './signature';
+import type { TrustedPluginKey } from './signature';
 import { syncInstalledPlugins } from './sync';
+import {
+  injectedTrustRoot,
+  resolveTrustRoot,
+  type TrustRootResolution,
+} from './trustRoot';
+
+/** 显式允许未签名插件的环境变量 */
+export const ALLOW_UNSIGNED_ENV = 'YUNA_DOWNLOAD_PLUGIN_ALLOW_UNSIGNED';
 
 /** 外部插件管理器参数 */
 export interface ExternalPluginManagerOptions {
@@ -46,6 +51,8 @@ export interface ExternalPluginManagerOptions {
   allowUnsigned?: boolean;
   /** 可信公钥 */
   trustedKeys?: TrustedPluginKey[];
+  /** 预解析的信任根状态（测试或上层注入） */
+  trustRoot?: TrustRootResolution;
 }
 
 /** 外部插件管理器 */
@@ -87,9 +94,22 @@ export const createExternalPluginManager = ({
   store = createExternalPluginRecordStore(baseDir),
   now = () => Date.now(),
   notify,
-  allowUnsigned = false,
-  trustedKeys = loadTrustedPluginKeys(),
+  allowUnsigned,
+  trustedKeys,
+  trustRoot,
 }: ExternalPluginManagerOptions): ExternalPluginManager => {
+  const envAllowUnsigned = process.env[ALLOW_UNSIGNED_ENV] === '1';
+  const effectiveAllowUnsigned = allowUnsigned ?? envAllowUnsigned;
+  const allowUnsignedSource: 'option' | 'environment' | 'default' =
+    allowUnsigned !== undefined
+      ? 'option'
+      : envAllowUnsigned
+        ? 'environment'
+        : 'default';
+  const resolution =
+    trustRoot ??
+    (trustedKeys ? injectedTrustRoot(trustedKeys) : resolveTrustRoot());
+  const effectiveTrustedKeys = trustedKeys ?? resolution.keys;
   const packageRoot = resolvePackageRoot(baseDir);
   const stagingRoot = resolveStagingRoot(baseDir);
   const context: ExternalPluginLifecycleContext = {
@@ -101,8 +121,8 @@ export const createExternalPluginManager = ({
     stagingRoot,
     now,
     notify,
-    allowUnsigned,
-    trustedKeys,
+    allowUnsigned: effectiveAllowUnsigned,
+    trustedKeys: effectiveTrustedKeys,
   };
 
   return {
@@ -112,7 +132,8 @@ export const createExternalPluginManager = ({
         store,
         packageRoot,
         notify,
-        trustedKeys,
+        trustedKeys: effectiveTrustedKeys,
+        allowUnsigned: effectiveAllowUnsigned,
       });
     },
     inspectInstall(
@@ -150,7 +171,10 @@ export const createExternalPluginManager = ({
         store,
         packageRoot,
         now,
-        trustedKeys,
+        trustedKeys: effectiveTrustedKeys,
+        trustRoot: resolution,
+        allowUnsigned: effectiveAllowUnsigned,
+        allowUnsignedSource,
       });
     },
   };

@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import type http from 'node:http';
+import { createDefaultSettings } from '../core/settings';
 import type { TaskDto } from '../core/types';
 import {
   authHeaders,
@@ -55,7 +56,7 @@ describe('settings and history routes', () => {
       headers: authHeaders,
     });
     expect(response.status).toBe(200);
-    expect(response.body?.settings).toEqual({ proxyUrl: '', trackers: [] });
+    expect(response.body?.settings).toEqual(createDefaultSettings());
     expect(fake.getSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -71,6 +72,7 @@ describe('settings and history routes', () => {
     });
     expect(response.status).toBe(200);
     expect(response.body?.settings).toEqual({
+      ...createDefaultSettings(),
       proxyUrl: 'socks5://127.0.0.1:1080',
       trackers: ['udp://tracker.example:6969/announce'],
     });
@@ -96,7 +98,7 @@ describe('settings and history routes', () => {
       body: { proxyUrl: '', trackers: [] },
     });
     expect(response.status).toBe(200);
-    expect(response.body?.settings).toEqual({ proxyUrl: '', trackers: [] });
+    expect(response.body?.settings).toEqual(createDefaultSettings());
     expect(fake.updateSettings).toHaveBeenLastCalledWith({
       proxyUrl: '',
       trackers: [],
@@ -142,7 +144,7 @@ describe('settings and history routes', () => {
     });
     expect(response.status).toBe(200);
     expect(response.body?.settings).toEqual({
-      proxyUrl: '',
+      ...createDefaultSettings(),
       trackers: ['udp://tracker.example:6969/announce'],
     });
     expect(fake.syncTrackers).toHaveBeenCalledWith(
@@ -176,6 +178,8 @@ describe('settings and history routes', () => {
       status: 'all',
       offset: 5,
       limit: 3,
+      from: null,
+      to: null,
     });
   });
 

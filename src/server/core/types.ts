@@ -18,6 +18,15 @@ export interface TaskQuery {
   limit: number;
 }
 
+/** BT 去重策略 */
+export type BtDuplicatePolicy = 'reuse' | 'create-copy' | 'use-existing';
+
+/** 任务重加模式 */
+export type ReAddMode = 'retry' | 'redownload' | 'reseed';
+
+/** 等待队列移动方向 */
+export type MoveDirection = 'up' | 'down' | 'top' | 'bottom';
+
 /** 添加任务入参 */
 export interface AddTaskInput {
   /** 下载地址列表，每个地址对应一个独立任务 */
@@ -36,6 +45,184 @@ export interface AddTaskInput {
   userAgent?: string;
   /** 透传给 aria2 的附加选项 */
   options?: Record<string, unknown>;
+  /** 磁力任务去重策略 */
+  duplicatePolicy?: BtDuplicatePolicy;
+}
+
+/** 添加种子任务入参 */
+export interface AddTorrentInput {
+  /** 种子文件 base64 */
+  torrent: string;
+  /** 目标目录 */
+  dir?: string;
+  /** 附加的补充下载地址 */
+  uris?: string[];
+  /** 透传给 aria2 的附加选项 */
+  options?: Record<string, unknown>;
+  /** 去重策略 */
+  duplicatePolicy?: BtDuplicatePolicy;
+}
+
+/** 添加种子任务结果 */
+export interface AddTorrentResult {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 是否复用了已存在的任务 */
+  reused: boolean;
+  /** 种子 info hash */
+  infoHash: string;
+}
+
+/** 添加 Metalink 任务入参 */
+export interface AddMetalinkInput {
+  /** Metalink 文件 base64 */
+  metalink: string;
+  /** 目标目录 */
+  dir?: string;
+  /** 透传给 aria2 的附加选项 */
+  options?: Record<string, unknown>;
+}
+
+/** 单项批量任务结果 */
+export interface TaskActionResult {
+  /** 任务 GID */
+  gid: string;
+  /** 是否成功 */
+  success: boolean;
+  /** 失败原因 */
+  error: string;
+}
+
+/** 批量任务结果 */
+export interface BatchTaskResult {
+  /** 逐项结果 */
+  results: TaskActionResult[];
+  /** 任务总数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+}
+
+/** 移动任务入参 */
+export interface MoveTasksInput {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 移动方向 */
+  direction: MoveDirection;
+}
+
+/** 移动失败原因 */
+export interface MoveTaskFailure {
+  /** 任务 GID */
+  gid: string;
+  /** 失败原因 */
+  reason: 'not-waiting' | 'engine-rejected';
+}
+
+/** 移动任务结果 */
+export interface MoveTasksResult {
+  /** 已移动任务 */
+  moved: string[];
+  /** 位置未变化任务 */
+  unchanged: string[];
+  /** 失败任务 */
+  failed: MoveTaskFailure[];
+}
+
+/** 重新添加任务入参 */
+export interface ReAddTasksInput {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 重加模式 */
+  mode: ReAddMode;
+  /** 是否允许覆盖已有文件 */
+  overwrite?: boolean;
+}
+
+/** 单项重新添加结果 */
+export interface ReAddTaskItemResult {
+  /** 原任务 GID */
+  gid: string;
+  /** 是否成功 */
+  success: boolean;
+  /** 新任务 GID */
+  newGid?: string;
+  /** 新任务来源 */
+  source?: 'torrent' | 'uri';
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 批量重新添加结果 */
+export interface ReAddTaskBatchResult {
+  /** 逐项结果 */
+  results: ReAddTaskItemResult[];
+  /** 任务总数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+}
+
+/** 单项停止做种结果 */
+export interface StopSeedingItemResult {
+  /** 任务 GID */
+  gid: string;
+  /** 是否成功 */
+  success: boolean;
+  /** 是否已停止 */
+  stopped: boolean;
+  /** 失败原因 */
+  error: string;
+}
+
+/** 批量停止做种结果 */
+export interface StopSeedingBatchResult {
+  /** 逐项结果 */
+  results: StopSeedingItemResult[];
+  /** 任务总数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+}
+
+/** 批量删除文件入参 */
+export interface DeleteFilesInput {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 是否同时删除本地文件，默认 true */
+  deleteFiles?: boolean;
+}
+
+/** 单项删除文件结果 */
+export interface DeleteFilesItemResult {
+  /** 任务 GID */
+  gid: string;
+  /** 是否成功 */
+  success: boolean;
+  /** 已删除文件数 */
+  deletedFiles: number;
+  /** 失败原因 */
+  error: string;
+}
+
+/** 批量删除文件结果 */
+export interface DeleteFilesResult {
+  /** 逐项结果 */
+  results: DeleteFilesItemResult[];
+  /** 任务总数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+  /** 删除文件总数 */
+  deletedFileCount: number;
 }
 
 /** 任务文件信息 */
@@ -82,6 +269,8 @@ export interface TaskDto {
   infoHash?: string;
   /** BT 种子名称 */
   bittorrentName?: string;
+  /** 磁力/BT 元数据是否已就绪 */
+  metadataReady?: boolean;
   /** BT 种子数 */
   numSeeders?: number;
   /** 当前任务是否为做种者 */
@@ -134,6 +323,24 @@ export interface DownloadCore {
   setTaskFiles(gid: string, indexes: number[]): Promise<void>;
   /** 添加任务并返回 GID 列表 */
   addTasks(input: AddTaskInput): Promise<string[]>;
+  /** 添加种子任务 */
+  addTorrentTasks(input: AddTorrentInput): Promise<AddTorrentResult>;
+  /** 添加 Metalink 任务 */
+  addMetalinkTasks(input: AddMetalinkInput): Promise<string[]>;
+  /** 批量暂停任务 */
+  batchPause(gids: string[]): Promise<BatchTaskResult>;
+  /** 批量恢复任务 */
+  batchResume(gids: string[]): Promise<BatchTaskResult>;
+  /** 批量删除任务 */
+  batchRemove(gids: string[]): Promise<BatchTaskResult>;
+  /** 批量移动等待队列任务 */
+  moveTasks(input: MoveTasksInput): Promise<MoveTasksResult>;
+  /** 批量重新添加任务 */
+  reAddTasks(input: ReAddTasksInput): Promise<ReAddTaskBatchResult>;
+  /** 批量停止做种 */
+  stopSeeding(gids: string[]): Promise<StopSeedingBatchResult>;
+  /** 批量删除任务及本地文件 */
+  deleteFiles(input: DeleteFilesInput): Promise<DeleteFilesResult>;
   /** 取消任务 */
   cancelTask(gid: string): Promise<void>;
   /** 暂停任务 */
@@ -216,6 +423,12 @@ export interface ServerConfig {
   maxHistory: number;
   /** 历史采集间隔（毫秒） */
   historyPollMs: number;
+  /** GeoIP 数据库文件 */
+  geoipDbFile: string;
+  /** NAT 诊断状态文件 */
+  natDiagnosticsFile: string;
+  /** 限速重算间隔（毫秒） */
+  speedLimitTickMs: number;
   /** 是否启用远程扩展桥 */
   remoteExtensionEnabled: boolean;
   /** 远程扩展公开 WebSocket 地址 */

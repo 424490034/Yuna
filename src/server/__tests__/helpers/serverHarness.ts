@@ -9,13 +9,28 @@ import {
   type ServerSettings,
 } from '../../core/settings';
 import type {
+  AddMetalinkInput,
   AddTaskInput,
+  AddTorrentInput,
+  BatchTaskResult,
+  DeleteFilesInput,
   DownloadCore,
+  MoveTasksInput,
+  ReAddTasksInput,
   ServerConfig,
   TaskDto,
   TaskQuery,
 } from '../../core/types';
 import type { AuthRuntime } from '../../routes/deps';
+import type { HeadlessAuthRuntime } from '../../auth/runtime';
+import type {
+  HistoryActivitySnapshot,
+  HistoryQuery,
+  HistoryQueryService,
+  HistoryStoreStatus,
+  NotificationQuery,
+  NotificationRecord,
+} from '../../history/types';
 
 /** 请求选项 */
 export interface RequestOptions {
@@ -118,6 +133,62 @@ export const createFakeCore = () => {
   const addTasks = jest.fn(async (_input: AddTaskInput) => [
     '0123456789abcdef',
   ]);
+  const addTorrentTasks = jest.fn(async (_input: AddTorrentInput) => ({
+    gids: ['0123456789abcdef'],
+    reused: false,
+    infoHash: 'a'.repeat(40),
+  }));
+  const addMetalinkTasks = jest.fn(async (_input: AddMetalinkInput) => [
+    '0123456789abcdef',
+  ]);
+  const batchResult = (gids: string[]): BatchTaskResult => ({
+    results: gids.map((gid) => ({ gid, success: true, error: '' })),
+    totalCount: gids.length,
+    successCount: gids.length,
+    failedCount: 0,
+  });
+  const batchPause = jest.fn(async (gids: string[]) => batchResult(gids));
+  const batchResume = jest.fn(async (gids: string[]) => batchResult(gids));
+  const batchRemove = jest.fn(async (gids: string[]) => batchResult(gids));
+  const moveTasks = jest.fn(async (input: MoveTasksInput) => ({
+    moved: input.gids,
+    unchanged: [],
+    failed: [],
+  }));
+  const reAddTasks = jest.fn(async (input: ReAddTasksInput) => ({
+    results: input.gids.map((gid) => ({
+      gid,
+      success: true,
+      newGid: 'fedcba9876543210',
+      source: 'uri' as const,
+    })),
+    totalCount: input.gids.length,
+    successCount: input.gids.length,
+    failedCount: 0,
+  }));
+  const stopSeeding = jest.fn(async (gids: string[]) => ({
+    results: gids.map((gid) => ({
+      gid,
+      success: true,
+      stopped: true,
+      error: '',
+    })),
+    totalCount: gids.length,
+    successCount: gids.length,
+    failedCount: 0,
+  }));
+  const deleteFiles = jest.fn(async (input: DeleteFilesInput) => ({
+    results: input.gids.map((gid) => ({
+      gid,
+      success: true,
+      deletedFiles: 1,
+      error: '',
+    })),
+    totalCount: input.gids.length,
+    successCount: input.gids.length,
+    failedCount: 0,
+    deletedFileCount: input.gids.length,
+  }));
   const getTask = jest.fn(async (_gid: string) => task);
   const setTaskFiles = jest.fn(
     async (_gid: string, _indexes: number[]) => undefined,
@@ -160,6 +231,15 @@ export const createFakeCore = () => {
   const core: DownloadCore = {
     listTasks,
     addTasks,
+    addTorrentTasks,
+    addMetalinkTasks,
+    batchPause,
+    batchResume,
+    batchRemove,
+    moveTasks,
+    reAddTasks,
+    stopSeeding,
+    deleteFiles,
     getTask,
     setTaskFiles,
     cancelTask,
@@ -180,6 +260,15 @@ export const createFakeCore = () => {
     core,
     listTasks,
     addTasks,
+    addTorrentTasks,
+    addMetalinkTasks,
+    batchPause,
+    batchResume,
+    batchRemove,
+    moveTasks,
+    reAddTasks,
+    stopSeeding,
+    deleteFiles,
     getTask,
     setTaskFiles,
     cancelTask,
@@ -199,14 +288,101 @@ export const createFakeCore = () => {
 };
 
 /**
+ * 创建假历史查询服务
+ * @returns 历史服务与各方法
+ */
+export const createFakeHistory = () => {
+  const emptyActivity = (): HistoryActivitySnapshot => ({
+    generation: 'test-generation',
+    revision: 0,
+    coverage: { trackingStartedAt: Date.now(), coverageGapAt: null },
+    days: [],
+    accuracy: 'exact',
+  });
+  const status: HistoryStoreStatus = {
+    sqliteAvailable: true,
+    degraded: false,
+    driver: 'fake',
+    dbFile: '',
+    error: '',
+    migrationApplied: true,
+  };
+  const listHistory = jest.fn(async (query: HistoryQuery) => ({
+    tasks: [task],
+    total: 1,
+    offset: query.offset,
+    limit: query.limit,
+    status: query.status,
+    from: query.from,
+    to: query.to,
+    degraded: false,
+  }));
+  const listActivity = jest.fn(async (_days: number) => emptyActivity());
+  const queryTransfer = jest.fn(async (_from: number, _to: number) => ({
+    downloadBytes: 0,
+    uploadBytes: 0,
+    rangeDownloadBytes: 0,
+    rangeUploadBytes: 0,
+    trackingStartedAt: Date.now(),
+    coverageGapAt: null,
+    revision: 0,
+    updatedAt: null,
+  }));
+  const listNotifications = jest.fn(async (query: NotificationQuery) => ({
+    notifications: [] as NotificationRecord[],
+    total: 0,
+    unread: 0,
+    offset: query.offset,
+    limit: query.limit,
+    degraded: false,
+  }));
+  const countUnread = jest.fn(async (_includeSilent = false) => 0);
+  const markNotificationRead = jest.fn(async (_id: number) => true);
+  const markAllNotificationsRead = jest.fn(
+    async (_includeSilent = false) => 0,
+  );
+  const removeNotification = jest.fn(async (_id: number) => true);
+  const clearNotifications = jest.fn(async (_includeSilent = false) => 0);
+  const getStatus = jest.fn(async () => status);
+  const history: HistoryQueryService = {
+    listHistory,
+    listActivity,
+    queryTransfer,
+    listNotifications,
+    countUnread,
+    markNotificationRead,
+    markAllNotificationsRead,
+    removeNotification,
+    clearNotifications,
+    getStatus,
+  };
+  return {
+    history,
+    listHistory,
+    listActivity,
+    queryTransfer,
+    listNotifications,
+    countUnread,
+    markNotificationRead,
+    markAllNotificationsRead,
+    removeNotification,
+    clearNotifications,
+    getStatus,
+  };
+};
+
+/**
  * 启动测试服务
  * @param overrides 配置覆盖
  * @param auth 认证运行时
+ * @param history 历史查询服务
  * @returns 服务、端口与核心方法
  */
 export const startHarness = async (
   overrides: Partial<ServerConfig> = {},
   auth?: AuthRuntime,
+  history?: HistoryQueryService,
+  headlessAuth?: HeadlessAuthRuntime,
 ) => {
   const fake = createFakeCore();
   const config: ServerConfig = {
@@ -232,19 +408,42 @@ export const startHarness = async (
     historyFile: path.join(os.tmpdir(), 'yuna-data', 'server-history.json'),
     maxHistory: 1000,
     historyPollMs: 10000,
+    geoipDbFile: path.join(os.tmpdir(), 'yuna-data', 'geoip-database.txt'),
+    natDiagnosticsFile: path.join(
+      os.tmpdir(),
+      'yuna-data',
+      'nat-diagnostics.json',
+    ),
+    speedLimitTickMs: 30000,
     remoteExtensionEnabled: false,
     remoteExtensionPublicUrl: '',
     bridgeDataDir: path.join(os.tmpdir(), 'yuna-data', 'bridge'),
     webDir: path.join(os.tmpdir(), 'yuna-no-web'),
     ...overrides,
   };
-  const app = createApp({ config, core: fake.core, auth, startedAt: Date.now() });
+  const historyFake = history ? null : createFakeHistory();
+  const historyService = history ?? historyFake?.history;
+  const app = createApp({
+    config,
+    core: fake.core,
+    auth,
+    startedAt: Date.now(),
+    history: historyService,
+    headlessAuth,
+  });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());
   });
   const port = (server.address() as AddressInfo).port;
-  return { ...fake, server, port, config };
+  return {
+    ...fake,
+    ...(historyFake ?? {}),
+    server,
+    port,
+    config,
+    history: historyService as HistoryQueryService,
+  };
 };
 
 /** 带令牌请求头 */

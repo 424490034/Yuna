@@ -1,16 +1,37 @@
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import path from 'node:path';
 import { createApp } from './app';
 import { createDeviceTokenStore } from './auth/deviceTokenStore';
 import { provisionOperatorToken } from './auth/operatorToken';
 import { createPairingService } from './auth/pairing';
 import { loadTlsConfig } from './auth/tls';
 import { loadServerConfig } from './config';
+import type { TaskDto } from './core/types';
 import { Aria2DownloadCore } from './core/downloadCore';
 import { Aria2RpcClient } from './core/aria2RpcClient';
 import { ensureDirectoryExists } from './core/directoryPolicy';
+import { createDefaultSettings, type ServerSettings } from './core/settings';
+import { GeoIpService } from './core/geoip';
+import {
+  assertSafeMediaUrl,
+  createHttpSegmentEngine,
+  createJsonMediaTaskStore,
+  createMediaService,
+} from './core/media';
+import { createHeadlessPluginManager } from './core/plugins';
+import {
+  HeadlessNatMapping,
+  NatService,
+  type NatEnginePorts,
+} from './core/nat';
+import {
+  SpeedLimitService,
+  normalizeSpeedLimitSettings,
+} from './core/speedLimit';
+import { NatDiagnosticsStore } from '../main/utils/aria2/natDiagnostics/persistence';
 import { createHistoryStore } from './history/historyStore';
-import { logError, logInfo } from './logger';
+import { logError, logInfo, logWarn } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
 import { createBridgeRuntime } from './bridgeSecure';
 
@@ -42,6 +63,16 @@ const main = async (): Promise<void> => {
   });
   const settingsStore = createSettingsStore(config.settingsFile);
   const historyStore = createHistoryStore(config.historyFile, config.maxHistory);
+  let currentSettings: ServerSettings = createDefaultSettings();
+  let enginePorts: NatEnginePorts = {
+    btPort: 6881,
+    dhtPort: 6881,
+    engineRunning: false,
+  };
+  let engineReady = false;
+  const terminalState: {
+    handler?: (task: TaskDto) => void;
+  } = {};
   const core = new Aria2DownloadCore({
     rpc,
     policy: {
@@ -53,6 +84,10 @@ const main = async (): Promise<void> => {
     settingsStore,
     historyStore,
     maxHistory: config.maxHistory,
+    onSettingsChange: (settings) => {
+      currentSettings = settings;
+    },
+    onTerminalTask: (task) => terminalState.handler?.(task),
   });
 
   if (await settingsStore.exists()) {
@@ -66,12 +101,159 @@ const main = async (): Promise<void> => {
     }
   }
 
+  const refreshEngineState = async (): Promise<void> => {
+    try {
+      const options = await rpc.getGlobalOption();
+      const btPort = Number(options['listen-port']);
+      const dhtPort = Number(options['dht-listen-port']);
+      enginePorts = {
+        btPort: Number.isInteger(btPort) && btPort > 0 ? btPort : 6881,
+        dhtPort: Number.isInteger(dhtPort) && dhtPort > 0 ? dhtPort : 6881,
+        engineRunning: true,
+      };
+      engineReady = true;
+    } catch {
+      enginePorts = { ...enginePorts, engineRunning: false };
+      engineReady = false;
+    }
+  };
+  void refreshEngineState();
+  const engineTimer = setInterval(() => {
+    void refreshEngineState();
+  }, 15000);
+  engineTimer.unref();
+
+  const natStore = new NatDiagnosticsStore(config.natDiagnosticsFile);
+  const natMapping = new HeadlessNatMapping(() => currentSettings.nat);
+  natMapping.applySettings(currentSettings.nat);
+  const natService = new NatService({
+    getSettings: () => currentSettings.nat,
+    getEngine: () => enginePorts,
+    getMappingStatus: () => natMapping.getStatus(),
+    remap: async () => {
+      natMapping.applySettings(currentSettings.nat);
+      await natMapping.mapPorts([enginePorts.btPort, enginePorts.dhtPort]);
+    },
+    persist: (state) => natStore.save(state),
+    initialState: natStore.load(),
+  });
+  natMapping.start();
+  void natMapping
+    .mapPorts([enginePorts.btPort, enginePorts.dhtPort])
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn(`NAT 端口映射初始化失败：${message}`);
+    });
+
+  const geoipService = new GeoIpService({
+    dbPath: config.geoipDbFile,
+    getSettings: () => currentSettings.geoip,
+    updateSettings: (patch) => {
+      const next = { ...currentSettings.geoip, ...patch };
+      currentSettings = { ...currentSettings, geoip: next };
+      void core.updateSettings({ geoip: next }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logError(`保存 GeoIP 设置失败：${message}`);
+      });
+    },
+  });
+  void geoipService.start().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    logWarn(`GeoIP 初始化失败：${message}`);
+  });
+
+  const speedLimitService = new SpeedLimitService({
+    getSettings: () => currentSettings.speedLimit,
+    saveSettings: (patch) => {
+      const next = normalizeSpeedLimitSettings({
+        ...currentSettings.speedLimit,
+        ...patch,
+      });
+      currentSettings = { ...currentSettings, speedLimit: next };
+      void core.updateSettings({ speedLimit: next }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logError(`保存限速设置失败：${message}`);
+      });
+      return next;
+    },
+    rpc: {
+      changeGlobalOption: (options) => rpc.changeGlobalOption(options),
+    },
+    isEngineReady: () => engineReady,
+    tickMs: config.speedLimitTickMs,
+  });
+  speedLimitService.start();
+
+  const mediaService = createMediaService({
+    directoryPolicy: {
+      defaultDir: config.downloadDir,
+      allowedDirs: config.allowedDirs,
+    },
+    taskStore: createJsonMediaTaskStore(
+      path.join(config.dataDir, 'media-tasks.json'),
+    ),
+    segmentEngine: createHttpSegmentEngine({
+      guardUrl: async (url) => {
+        await assertSafeMediaUrl(url);
+      },
+    }),
+  });
+  const pluginManager = createHeadlessPluginManager({
+    baseDir: path.join(config.dataDir, 'plugins'),
+  });
+  terminalState.handler = (task) => {
+    if (task.status !== 'complete' && task.status !== 'error') {
+      return;
+    }
+    const snapshot = {
+      gid: task.gid,
+      name: task.name,
+      status: task.status,
+      dir: task.dir,
+      filePath: task.files[0]?.path ?? '',
+      infoHash: task.infoHash ?? '',
+      totalLength: task.totalLength,
+      completedLength: task.completedLength,
+      errorCode: task.errorCode,
+      errorMessage: task.errorMessage,
+      createdAt: 0,
+    };
+    const report = (error: unknown): void => {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn(`插件终态钩子执行失败：${message}`);
+    };
+    if (task.status === 'error') {
+      void pluginManager
+        .dispatchOnError({
+          task: snapshot,
+          filePath: snapshot.filePath,
+          error: {
+            code: task.errorCode,
+            message: task.errorMessage,
+          },
+        })
+        .catch(report);
+      return;
+    }
+    void pluginManager
+      .dispatchAfterComplete({
+        task: snapshot,
+        filePath: snapshot.filePath,
+      })
+      .catch(report);
+  };
+
   const bridge = await createBridgeRuntime({ config, core });
   const app = createApp({
     config,
     core,
     auth: { operatorToken: operator.token, deviceTokens, pairing },
     bridge,
+    nat: natService,
+    geoip: geoipService,
+    speedLimit: speedLimitService,
+    media: mediaService,
+    plugins: pluginManager,
   });
   const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);
   bridge?.attach(server);
@@ -116,6 +298,11 @@ const main = async (): Promise<void> => {
   const shutdown = (signal: string): void => {
     logInfo(`received ${signal}, shutting down`);
     clearInterval(historyTimer);
+    clearInterval(engineTimer);
+    natMapping.close();
+    geoipService.stop();
+    speedLimitService.stop();
+    pluginManager.flush();
     bridge?.close();
     server.close((error) => {
       if (error) {

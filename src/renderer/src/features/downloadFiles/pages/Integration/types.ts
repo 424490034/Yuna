@@ -8,6 +8,7 @@ import type {
   NativeHostBrowser,
   NativeHostStatus,
 } from '../../../../../../main/utils/downloadBridge/nativeHost/types';
+import type { ExtensionInstallBrowser } from '../../../../../../main/utils/downloadBridge/extensionInstall';
 import type { NativeHostIdForm } from './hooks/useNativeHost';
 
 /** CLI 信息 */
@@ -25,9 +26,14 @@ export type CliIntegrationAction =
   | 'refresh'
   | 'copy-cli'
   | 'copy-extension'
+  | 'copy-extension-id'
   | 'open-cli'
   | 'open-extension'
-  | 'open-protocols';
+  | 'open-protocols'
+  | 'prepare-chrome'
+  | 'prepare-firefox'
+  | 'repair-protocols'
+  | 'unregister-protocols';
 
 /** 原生消息主机卡片属性 */
 export interface NativeHostCardProps {
@@ -73,6 +79,18 @@ export interface IntegrationViewProps {
   onOpenExtensionFolder: () => void;
   /** 打开系统默认应用设置 */
   onOpenProtocolSettings: () => void;
+  /** 准备标准扩展清单 */
+  onPrepareManifest?: (browser: ExtensionInstallBrowser) => void;
+  /** 复制扩展 ID */
+  onCopyExtensionId?: (extensionId: string) => void;
+  /** 自动填入原生主机扩展 ID */
+  onApplyDetectedIds?: () => void;
+  /** 打开扩展商店 */
+  onOpenExtensionStore?: (url: string) => void;
+  /** 修复协议注册 */
+  onRepairProtocols?: () => void;
+  /** 取消协议注册 */
+  onUnregisterProtocols?: () => void;
   /** 原生消息主机状态 */
   nativeHost: NativeHostStatus | null;
   /** 原生消息主机加载中 */

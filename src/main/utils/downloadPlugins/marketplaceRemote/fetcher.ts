@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { isHttpsUrl } from './schema';
-import type { MarketplaceIndexEntry } from './types';
+import { assertPublicRemoteUrl, type ResolveHost } from './urlGuard';
+import type {
+  MarketplaceIndexEntry,
+  MarketplacePackageRef,
+} from './types';
 
 /** 远程插件包最大字节数 */
 export const MAX_REMOTE_PACKAGE_BYTES = 5 * 1024 * 1024;
@@ -28,6 +32,8 @@ export interface DownloadRemotePackageOptions {
   stagingDir: string;
   /** 可注入的 fetch */
   fetchImpl?: typeof fetch;
+  /** 可注入的主机解析 */
+  resolveHost?: ResolveHost;
 }
 
 /** 判断是否为重定向状态 */
@@ -70,13 +76,15 @@ export const buildRemotePackageFileName = (
 const readAndWritePackage = async ({
   response,
   entry,
+  packageRef,
   stagingDir,
 }: {
   response: Response;
   entry: MarketplaceIndexEntry;
+  packageRef: MarketplacePackageRef;
   stagingDir: string;
 }): Promise<RemotePackageDownload> => {
-  const declaredSize = entry.package.size;
+  const declaredSize = packageRef.size;
   const contentLength = response.headers.get('content-length')?.trim();
   if (contentLength && /^\d+$/.test(contentLength)) {
     const declared = Number(contentLength);
@@ -125,14 +133,14 @@ const readAndWritePackage = async ({
     throw new Error('远程插件包体积与索引不一致');
   }
   const sha256 = hash.digest('hex');
-  if (sha256.toLowerCase() !== entry.package.sha256.toLowerCase()) {
+  if (sha256.toLowerCase() !== packageRef.sha256.toLowerCase()) {
     throw new Error('远程插件包摘要校验失败');
   }
 
   await fsp.mkdir(stagingDir, { recursive: true });
   const filePath = path.join(
     stagingDir,
-    buildRemotePackageFileName(entry.id, entry.version, entry.package.url),
+    buildRemotePackageFileName(entry.id, entry.version, packageRef.url),
   );
   try {
     await fsp.writeFile(filePath, Buffer.concat(chunks, total));
@@ -152,21 +160,24 @@ export const downloadRemotePackage = async ({
   entry,
   stagingDir,
   fetchImpl = fetch,
+  resolveHost,
 }: DownloadRemotePackageOptions): Promise<RemotePackageDownload> => {
-  if (!isHttpsUrl(entry.package.url)) {
+  const packageRef = entry.package;
+  if (!packageRef || !isHttpsUrl(packageRef.url)) {
     throw new Error('远程插件包地址必须使用 HTTPS');
   }
   if (
-    !Number.isSafeInteger(entry.package.size) ||
-    entry.package.size <= 0 ||
-    entry.package.size > MAX_REMOTE_PACKAGE_BYTES
+    !Number.isSafeInteger(packageRef.size) ||
+    packageRef.size <= 0 ||
+    packageRef.size > MAX_REMOTE_PACKAGE_BYTES
   ) {
     throw new Error('远程插件包体积超过限制');
   }
 
-  let currentUrl = entry.package.url;
+  let currentUrl = packageRef.url;
   let redirects = 0;
   while (redirects <= MAX_REMOTE_PACKAGE_REDIRECTS) {
+    await assertPublicRemoteUrl(currentUrl, resolveHost);
     const response = await fetchImpl(currentUrl, { redirect: 'manual' });
     if (isRedirect(response.status)) {
       if (redirects === MAX_REMOTE_PACKAGE_REDIRECTS) {
@@ -189,7 +200,7 @@ export const downloadRemotePackage = async ({
       await cancelBody(response);
       throw new Error(`远程插件包下载失败：${response.status}`);
     }
-    return readAndWritePackage({ response, entry, stagingDir });
+    return readAndWritePackage({ response, entry, packageRef, stagingDir });
   }
   throw new Error('远程插件包重定向次数超过限制');
 };

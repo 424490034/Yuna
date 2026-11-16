@@ -1,7 +1,21 @@
 import { createPublicKey, verify } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { DownloadPluginManifest } from '../types';
+import type { TrustedPluginKey } from './trustKeys';
+
+export {
+  parseTrustedKeys,
+  type TrustedPluginKey,
+} from './trustKeys';
+export {
+  loadTrustedPluginKeys,
+  loadTrustRootStatus,
+  resolveTrustRoot,
+  type PluginTrustRootSource,
+  type PluginTrustRootStatus,
+  type TrustRootResolution,
+} from './trustRoot';
 
 /** 插件签名文件名 */
 export const PLUGIN_SIGNATURE_FILE = 'plugin.sig';
@@ -25,14 +39,6 @@ export interface PluginSignatureFile {
   keyId: string;
   /** Base64 编码签名 */
   signature: string;
-}
-
-/** 可信公钥 */
-export interface TrustedPluginKey {
-  /** 密钥标识 */
-  keyId: string;
-  /** Ed25519 公钥（PEM） */
-  publicKey: string;
 }
 
 /** 签名校验状态 */
@@ -237,83 +243,3 @@ export const verifyPluginSignature = async (options: {
   /** 可信公钥 */
   trustedKeys: TrustedPluginKey[];
 }): Promise<PackageSignatureResult> => verifyPluginSignatureSync(options);
-
-/**
- * 解析可信密钥列表
- * @param value 原始 JSON
- * @returns 可信密钥
- */
-export const parseTrustedKeys = (value: unknown): TrustedPluginKey[] => {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.keys)) {
-    throw new Error('可信密钥文件格式不正确');
-  }
-  const result: TrustedPluginKey[] = [];
-  const seen = new Set<string>();
-  value.keys.forEach((item) => {
-    if (!isRecord(item)) {
-      throw new Error('可信密钥条目必须为对象');
-    }
-    const keyId = readString(item.keyId, 'keyId');
-    if (!KEY_ID_PATTERN.test(keyId)) {
-      throw new Error(`可信密钥标识不合法：${keyId}`);
-    }
-    if (seen.has(keyId)) {
-      throw new Error(`可信密钥标识重复：${keyId}`);
-    }
-    if (item.algorithm !== 'ed25519') {
-      throw new Error(`可信密钥算法不受支持：${String(item.algorithm)}`);
-    }
-    const publicKey = readString(item.publicKey, 'publicKey');
-    try {
-      createPublicKey(publicKey);
-    } catch {
-      throw new Error(`可信公钥不合法：${keyId}`);
-    }
-    seen.add(keyId);
-    result.push({ keyId, publicKey });
-  });
-  return result;
-};
-
-/**
- * 解析可信密钥文件路径
- * @returns 优先返回打包资源路径，其次开发目录
- */
-export const resolveTrustedKeysFile = (): string => {
-  const resourcesPath =
-    typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
-  const candidates = [
-    resourcesPath
-      ? path.join(
-          resourcesPath,
-          'resources',
-          'download-plugins',
-          'trusted-keys.json',
-        )
-      : '',
-    path.join(
-      process.cwd(),
-      'resources',
-      'download-plugins',
-      'trusted-keys.json',
-    ),
-  ].filter(Boolean);
-  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0];
-};
-
-/**
- * 读取可信密钥
- * @returns 可信密钥列表
- */
-export const loadTrustedPluginKeys = (): TrustedPluginKey[] => {
-  const file = resolveTrustedKeysFile();
-  if (!file || !existsSync(file)) {
-    return [];
-  }
-  try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-    return parseTrustedKeys(raw);
-  } catch {
-    return [];
-  }
-};

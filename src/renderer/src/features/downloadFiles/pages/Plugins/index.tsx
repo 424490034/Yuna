@@ -1,8 +1,15 @@
 import { t } from '../../i18n';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { DownloaderEmpty, Spinner } from '../../components/ui/Feedback';
 import { useMessage } from '../../../../hooks/useMessage';
+import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import {
   useDownloadPluginDiagnostics,
   useDownloadPluginMarketplace,
@@ -45,6 +52,8 @@ export const PluginsPage: React.FC = () => {
   const [, updatePlugin] = useUpdateDownloadPlugin();
   const [, uninstallPlugin] = useUninstallDownloadPlugin();
   const message = useMessage();
+  const { pluginId, openPluginDetail } = useDownloadCenterNav();
+  const handledPluginId = useRef<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
@@ -72,8 +81,7 @@ export const PluginsPage: React.FC = () => {
   );
   const active = useMemo(
     () =>
-      plugins.find((plugin) => plugin.manifest.id === activeId) ??
-      plugins[0],
+      plugins.find((plugin) => plugin.manifest.id === activeId) ?? plugins[0],
     [activeId, plugins],
   );
   const enabledCount = useMemo(
@@ -86,6 +94,31 @@ export const PluginsPage: React.FC = () => {
         (item) => item.id === active?.manifest.id,
       ),
     [active, diagnosticsResult.data],
+  );
+
+  // 消费导航中的插件深链，非法标识回退到插件列表
+  useEffect(() => {
+    if (!pluginId) {
+      handledPluginId.current = null;
+      return;
+    }
+    if (handledPluginId.current === pluginId) {
+      return;
+    }
+    if (listResult.loading && plugins.length === 0) {
+      return;
+    }
+    handledPluginId.current = pluginId;
+    const exists = plugins.some((plugin) => plugin.manifest.id === pluginId);
+    setActiveId(exists ? pluginId : null);
+  }, [listResult.loading, pluginId, plugins]);
+
+  /** 从市场卡片打开插件详情 */
+  const handleOpenDetail = useCallback(
+    (id: string) => {
+      openPluginDetail(id);
+    },
+    [openPluginDetail],
   );
 
   /** 远程市场安装或更新后刷新页面数据 */
@@ -118,11 +151,13 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, enabled },
         });
         await refetch();
-        message.success(enabled ? t("Plugin enabled") : t("Plugin disabled"));
+        message.success(enabled ? t('Plugin enabled') : t('Plugin disabled'));
       } catch (error) {
         message.error(
           (error as Error).message ||
-            (enabled ? t("Failed to enable plugin") : t("Failed to disable plugin")),
+            (enabled
+              ? t('Failed to enable plugin')
+              : t('Failed to disable plugin')),
         );
       } finally {
         setBusyId(null);
@@ -144,9 +179,11 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, patch: config },
         });
         await refetch();
-        message.success(t("Configuration saved"));
+        message.success(t('Configuration saved'));
       } catch (error) {
-        message.error((error as Error).message || t("Failed to save configuration"));
+        message.error(
+          (error as Error).message || t('Failed to save configuration'),
+        );
       } finally {
         setBusyId(null);
       }
@@ -249,9 +286,7 @@ export const PluginsPage: React.FC = () => {
         await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin updated'));
       } catch (error) {
-        message.error(
-          (error as Error).message || t('Failed to update plugin'),
-        );
+        message.error((error as Error).message || t('Failed to update plugin'));
         throw error;
       } finally {
         setPackageBusy(false);
@@ -336,10 +371,11 @@ export const PluginsPage: React.FC = () => {
 
   return (
     <PanelShell
-      title={t("Plugins")}
+      title={t('Plugins')}
       footer={
         <span>
-          {t("Total")} {plugins.length} {t("plugins ·")} {enabledCount} {t("enabled")}
+          {t('Total')} {plugins.length} {t('plugins ·')} {enabledCount}{' '}
+          {t('enabled')}
         </span>
       }
     >
@@ -350,6 +386,9 @@ export const PluginsPage: React.FC = () => {
         busyId={marketBusyId}
         onInstall={(item) => void handleMarketInstall(item)}
         onUpdate={(item) => void handleMarketUpdate(item)}
+        onOpenDetail={handleOpenDetail}
+        plugins={plugins}
+        onUninstallRemote={handleUninstall}
         remote={remoteMarket}
       />
       <PageToolbar>
@@ -365,8 +404,8 @@ export const PluginsPage: React.FC = () => {
         <Spinner $size={16} />
       ) : plugins.length === 0 ? (
         <DownloaderEmpty
-          title={t("No plugins")}
-          description={t("Built-in plugins appear here after loading")}
+          title={t('No plugins')}
+          description={t('Built-in plugins appear here after loading')}
         />
       ) : (
         <PageLayout>

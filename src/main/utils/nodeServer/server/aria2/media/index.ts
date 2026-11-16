@@ -8,6 +8,13 @@ import {
   installMediaFfmpeg,
   type MediaFfmpegInstallResult,
 } from '../../../../downloadBridge/mediaFfmpegInstall';
+import { createMediaDownload } from './create';
+
+export type {
+  CreateMediaDownloadRequest,
+  CreateMediaDownloadResponse,
+  CreateMediaKind,
+} from './create';
 
 /** 查询媒体下载任务响应 */
 export interface ListMediaDownloadsResponse {
@@ -160,6 +167,7 @@ export const installMediaTools = async (): Promise<MediaFfmpegInstallResult> =>
 /** 媒体下载路由 */
 export const mediaDownloadRouter = {
   [NodeIPCServerUrl.Aria2MediaDownloads]: listMediaDownloads,
+  [NodeIPCServerUrl.Aria2MediaCreate]: createMediaDownload,
   [NodeIPCServerUrl.Aria2MediaDownloadCancel]: cancelMediaDownload,
   [NodeIPCServerUrl.Aria2MediaDownloadPause]: pauseMediaDownload,
   [NodeIPCServerUrl.Aria2MediaDownloadResume]: resumeMediaDownload,

@@ -1,8 +1,22 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { HttpError } from '../core/errors';
 import { normalizeFileIndexes } from '../core/fileSelection';
 import { normalizeTaskQuery, type TaskQueryInput } from '../core/taskQuery';
+import type { HeadlessAuthRuntime } from '../auth/runtime';
+import type { Principal } from '../auth/principal';
+import { canManageAll, canWriteTasks } from '../auth/roles';
 import { asyncHandler } from '../middleware/asyncHandler';
+import {
+  auditPermissionDenied,
+  readPrincipal,
+} from '../middleware/auth';
+import type {
+  BtDuplicatePolicy,
+  MoveDirection,
+  ReAddMode,
+} from '../core/types';
+import type { PluginHookDispatcher } from '../core/plugins';
+import type { BeforeCreatePluginRequest } from '../../main/utils/downloadPlugins/hookTypes';
 import type { RouteDeps } from './deps';
 import {
   readBodyObject,
@@ -13,13 +27,299 @@ import {
   readStringArray,
 } from './validation';
 
+/** GID 格式 */
+const GID_PATTERN = /^[0-9a-fA-F]{16}$/;
+
+/** 单次批量处理上限 */
+const MAX_BATCH_SIZE = 500;
+
+/** 允许的移动方向 */
+const MOVE_DIRECTIONS: MoveDirection[] = ['up', 'down', 'top', 'bottom'];
+
+/** 允许的重加模式 */
+const RE_ADD_MODES: ReAddMode[] = ['retry', 'redownload', 'reseed'];
+
+/** 允许的 BT 去重策略 */
+const DUPLICATE_POLICIES: BtDuplicatePolicy[] = [
+  'reuse',
+  'create-copy',
+  'use-existing',
+];
+
+/**
+ * 读取任务 GID 数组
+ * @param value 原始值
+ * @returns 去重后的合法 GID
+ */
+const readGidArray = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new HttpError(400, 'INVALID_GID_LIST', '任务 GID 列表不能为空');
+  }
+  if (value.length > MAX_BATCH_SIZE) {
+    throw new HttpError(
+      400,
+      'TOO_MANY_GIDS',
+      `单次最多处理 ${MAX_BATCH_SIZE} 个任务`,
+    );
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !GID_PATTERN.test(item)) {
+      throw new HttpError(400, 'INVALID_GID', '任务 GID 非法');
+    }
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(item);
+    }
+  }
+  return result;
+};
+
+/**
+ * 读取布尔字段
+ * @param value 原始值
+ * @param field 字段名
+ * @param fallback 默认值
+ * @returns 布尔值
+ */
+const readBoolean = (
+  value: unknown,
+  field: string,
+  fallback: boolean,
+): boolean => {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== 'boolean') {
+    throw new HttpError(400, 'INVALID_BODY', `${field} 必须为布尔值`);
+  }
+  return value;
+};
+
+/**
+ * 读取移动方向
+ * @param value 原始值
+ * @returns 移动方向
+ */
+const readDirection = (value: unknown): MoveDirection => {
+  if (
+    typeof value !== 'string' ||
+    !MOVE_DIRECTIONS.includes(value as MoveDirection)
+  ) {
+    throw new HttpError(400, 'INVALID_DIRECTION', '不支持的移动方向');
+  }
+  return value as MoveDirection;
+};
+
+/**
+ * 读取重加模式
+ * @param value 原始值
+ * @returns 重加模式
+ */
+const readReAddMode = (value: unknown): ReAddMode => {
+  if (
+    typeof value !== 'string' ||
+    !RE_ADD_MODES.includes(value as ReAddMode)
+  ) {
+    throw new HttpError(400, 'INVALID_RE_ADD_MODE', '不支持的任务重加模式');
+  }
+  return value as ReAddMode;
+};
+
+/**
+ * 读取 BT 去重策略
+ * @param value 原始值
+ * @returns 去重策略或 undefined
+ */
+const readDuplicatePolicy = (
+  value: unknown,
+): BtDuplicatePolicy | undefined => {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (
+    typeof value !== 'string' ||
+    !DUPLICATE_POLICIES.includes(value as BtDuplicatePolicy)
+  ) {
+    throw new HttpError(400, 'INVALID_DUPLICATE_POLICY', '不支持的种子去重策略');
+  }
+  return value as BtDuplicatePolicy;
+};
+
+/**
+ * 读取当前身份
+ * @param res 响应
+ * @returns 身份或 null
+ */
+const currentPrincipal = (res: Response): Principal | null =>
+  readPrincipal(res);
+
+/**
+ * 断言具备任务写权限
+ * @param req 请求
+ * @param res 响应
+ * @param services 认证运行时
+ * @returns 当前身份
+ */
+const assertTaskWrite = (
+  req: Request,
+  res: Response,
+  services?: HeadlessAuthRuntime,
+): Principal | null => {
+  const principal = currentPrincipal(res);
+  if (!services || !principal) {
+    return principal;
+  }
+  if (!canWriteTasks(principal.roles)) {
+    auditPermissionDenied(services.audit, req, principal, 'tasks:write');
+    throw new HttpError(403, 'PERMISSION_DENIED', '权限不足');
+  }
+  return principal;
+};
+
+/**
+ * 断言可操作指定任务
+ * @param req 请求
+ * @param res 响应
+ * @param services 认证运行时
+ * @param gid 任务 GID
+ */
+const assertTaskAccess = (
+  req: Request,
+  res: Response,
+  services: HeadlessAuthRuntime | undefined,
+  gid: string,
+): void => {
+  const principal = currentPrincipal(res);
+  if (!services || !principal) {
+    return;
+  }
+  if (!services.ownership.canAccess(principal, gid)) {
+    auditPermissionDenied(services.audit, req, principal, `task:${gid}`);
+    throw new HttpError(403, 'PERMISSION_DENIED', '无权访问该任务');
+  }
+};
+
+/**
+ * 断言批量任务可操作
+ * @param req 请求
+ * @param res 响应
+ * @param services 认证运行时
+ * @param gids 任务 GID 列表
+ */
+const assertBatchAccess = (
+  req: Request,
+  res: Response,
+  services: HeadlessAuthRuntime | undefined,
+  gids: string[],
+): void => {
+  const principal = currentPrincipal(res);
+  if (!services || !principal) {
+    return;
+  }
+  const denied = gids.find((gid) => !services.ownership.canAccess(principal, gid));
+  if (denied) {
+    auditPermissionDenied(services.audit, req, principal, `task:${denied}`);
+    throw new HttpError(403, 'PERMISSION_DENIED', '无权访问部分任务');
+  }
+};
+
+/**
+ * 断言具备全局管理权限
+ * @param req 请求
+ * @param res 响应
+ * @param services 认证运行时
+ */
+const assertGlobalManage = (
+  req: Request,
+  res: Response,
+  services?: HeadlessAuthRuntime,
+): void => {
+  const principal = currentPrincipal(res);
+  if (!services || !principal) {
+    return;
+  }
+  if (!canManageAll(principal.roles)) {
+    auditPermissionDenied(services.audit, req, principal, 'tasks:global');
+    throw new HttpError(403, 'PERMISSION_DENIED', '权限不足');
+  }
+};
+
+/**
+ * 认领新任务归属
+ * @param services 认证运行时
+ * @param res 响应
+ * @param gids 任务 GID 列表
+ */
+const claimTasks = (
+  services: HeadlessAuthRuntime | undefined,
+  res: Response,
+  gids: string[],
+): void => {
+  if (!services) {
+    return;
+  }
+  const principal = currentPrincipal(res);
+  if (!principal) {
+    return;
+  }
+  services.ownership.claimMany(gids, principal);
+};
+
 /**
  * 创建任务路由
  * @param deps 路由依赖
+ * @param services 认证运行时
  * @returns 路由实例
  */
-export const createTasksRouter = (deps: RouteDeps): Router => {
+export const createTasksRouter = (
+  deps: RouteDeps,
+  services?: HeadlessAuthRuntime,
+  hooks?: PluginHookDispatcher,
+): Router => {
   const router = Router();
+
+  /**
+   * 执行创建前插件钩子并返回合并后的请求
+   * @param request 原始请求
+   * @returns 合并后的请求
+   */
+  const applyBeforeCreate = async (
+    request: BeforeCreatePluginRequest,
+  ): Promise<BeforeCreatePluginRequest> => {
+    if (!hooks) {
+      return request;
+    }
+    const result = await hooks.dispatchBeforeCreate(request);
+    return result.request;
+  };
+
+  /**
+   * 将原始选项转换为插件选项
+   * @param value 原始选项
+   * @returns 插件选项
+   */
+  const toPluginOptions = (
+    value: Record<string, unknown> | undefined,
+  ): BeforeCreatePluginRequest['options'] => {
+    if (!value) {
+      return undefined;
+    }
+    const result: Record<string, string | string[]> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item === 'string') {
+        result[key] = item;
+      } else if (
+        Array.isArray(item) &&
+        item.every((entry) => typeof entry === 'string')
+      ) {
+        result[key] = item;
+      }
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+  };
 
   router.get(
     '/tasks',
@@ -29,7 +329,12 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
         deps.config.maxTaskQuery,
       );
       const tasks = await deps.core.listTasks(query);
-      res.status(200).json({ tasks, query });
+      const principal = currentPrincipal(res);
+      const visible =
+        services && principal
+          ? services.ownership.filterAccessible(principal, tasks)
+          : tasks;
+      res.status(200).json({ tasks: visible, query });
     }),
   );
 
@@ -37,6 +342,7 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     '/tasks/:gid',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
+      assertTaskAccess(req, res, services, gid);
       const task = await deps.core.getTask(gid);
       res.status(200).json({ task });
     }),
@@ -45,24 +351,179 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
   router.post(
     '/tasks',
     asyncHandler(async (req, res) => {
+      assertTaskWrite(req, res, services);
       const body = readBodyObject(req.body);
+      const torrent = readOptionalString(body.torrent, 'torrent');
+      const metalink = readOptionalString(body.metalink, 'metalink');
       const uris = readStringArray(body.uris, 'uris');
-      if (uris.length === 0) {
+      const duplicatePolicy = readDuplicatePolicy(body.duplicatePolicy);
+
+      if (torrent && metalink) {
+        throw new HttpError(
+          400,
+          'MIXED_TASK_SOURCE',
+          'torrent 与 metalink 不能同时提交',
+        );
+      }
+      if (metalink && uris.length > 0) {
+        throw new HttpError(
+          400,
+          'MIXED_TASK_SOURCE',
+          'metalink 不能与 uris 同时提交',
+        );
+      }
+
+      const requestedDir = readOptionalString(body.dir, 'dir');
+      const requestedOptions = readOptions(body.options);
+      const requestedOut = readOptionalString(body.out, 'out');
+      const prepared = await applyBeforeCreate({
+        taskType: torrent ? 'torrent' : metalink ? 'metalink' : 'uri',
+        uris,
+        saveDir: requestedDir?.trim() || deps.config.downloadDir,
+        outs: requestedOut ? [requestedOut] : undefined,
+        options: toPluginOptions(requestedOptions),
+      });
+      const dir = hooks ? prepared.saveDir : requestedDir;
+      const options = hooks ? prepared.options : requestedOptions;
+      const effectiveUris = hooks ? prepared.uris : uris;
+      const effectiveOut = hooks
+        ? (prepared.outs?.[0] ?? requestedOut)
+        : requestedOut;
+
+      if (torrent) {
+        const result = await deps.core.addTorrentTasks({
+          torrent,
+          dir,
+          uris: effectiveUris.length > 0 ? effectiveUris : undefined,
+          options,
+          duplicatePolicy,
+        });
+        claimTasks(services, res, result.gids);
+        res.status(201).json({
+          gids: result.gids,
+          count: result.gids.length,
+          mode: 'torrent',
+          infoHash: result.infoHash,
+          reused: result.reused,
+        });
+        return;
+      }
+
+      if (metalink) {
+        const gids = await deps.core.addMetalinkTasks({
+          metalink,
+          dir,
+          options,
+        });
+        claimTasks(services, res, gids);
+        res.status(201).json({ gids, count: gids.length, mode: 'metalink' });
+        return;
+      }
+
+      if (effectiveUris.length === 0) {
         throw new HttpError(400, 'INVALID_URI_LIST', '下载地址列表不能为空');
       }
       const gids = await deps.core.addTasks({
-        uris,
-        dir: readOptionalString(body.dir, 'dir'),
-        out: readOptionalString(body.out, 'out'),
-        options: readOptions(body.options),
+        uris: effectiveUris,
+        dir,
+        out: effectiveOut,
+        options,
+        duplicatePolicy,
       });
+      claimTasks(services, res, gids);
       res.status(201).json({ gids, count: gids.length });
     }),
   );
 
   router.post(
+    '/tasks/batch/pause',
+    asyncHandler(async (req, res) => {
+      const gids = readGidArray(readBodyObject(req.body).gids);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.batchPause(gids));
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/resume',
+    asyncHandler(async (req, res) => {
+      const gids = readGidArray(readBodyObject(req.body).gids);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.batchResume(gids));
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/remove',
+    asyncHandler(async (req, res) => {
+      const gids = readGidArray(readBodyObject(req.body).gids);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.batchRemove(gids));
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/move',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const gids = readGidArray(body.gids);
+      const direction = readDirection(body.direction);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.moveTasks({ gids, direction }));
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/re-add',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const gids = readGidArray(body.gids);
+      const mode = readReAddMode(body.mode);
+      const overwrite = readBoolean(body.overwrite, 'overwrite', false);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      const result = await deps.core.reAddTasks({ gids, mode, overwrite });
+      claimTasks(
+        services,
+        res,
+        result.results
+          .map((item) => item.newGid)
+          .filter((gid): gid is string => Boolean(gid)),
+      );
+      res.status(200).json(result);
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/stop-seeding',
+    asyncHandler(async (req, res) => {
+      const gids = readGidArray(readBodyObject(req.body).gids);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.stopSeeding(gids));
+    }),
+  );
+
+  router.post(
+    '/tasks/batch/delete-files',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const gids = readGidArray(body.gids);
+      const deleteFiles = readBoolean(body.deleteFiles, 'deleteFiles', true);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(await deps.core.deleteFiles({ gids, deleteFiles }));
+    }),
+  );
+
+  router.post(
     '/tasks/pause-all',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
+      assertGlobalManage(req, res, services);
       await deps.core.pauseAll();
       res.status(200).json({ paused: true });
     }),
@@ -70,7 +531,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
 
   router.post(
     '/tasks/resume-all',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
+      assertGlobalManage(req, res, services);
       await deps.core.resumeAll();
       res.status(200).json({ resumed: true });
     }),
@@ -78,7 +540,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
 
   router.post(
     '/tasks/clear-stopped',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
+      assertGlobalManage(req, res, services);
       await deps.core.clearStopped();
       res.status(200).json({ cleared: true });
     }),
@@ -92,6 +555,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
       const selected = normalizeFileIndexes(
         readNumberArray(body.indexes, 'indexes'),
       );
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
       await deps.core.setTaskFiles(gid, selected);
       res.status(200).json({ gid, selected });
     }),
@@ -101,6 +566,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     '/tasks/:gid/cancel',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
       await deps.core.cancelTask(gid);
       res.status(200).json({ gid, cancelled: true });
     }),
@@ -110,6 +577,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     '/tasks/:gid/pause',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
       await deps.core.pauseTask(gid);
       res.status(200).json({ gid, paused: true });
     }),
@@ -119,6 +588,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     '/tasks/:gid/resume',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
       await deps.core.resumeTask(gid);
       res.status(200).json({ gid, resumed: true });
     }),
@@ -128,6 +599,8 @@ export const createTasksRouter = (deps: RouteDeps): Router => {
     '/tasks/:gid',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
       await deps.core.removeTask(gid);
       res.status(200).json({ gid, removed: true });
     }),

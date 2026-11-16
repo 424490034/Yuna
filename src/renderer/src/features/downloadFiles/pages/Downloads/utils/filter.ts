@@ -1,21 +1,38 @@
 import { useMemo } from 'react';
 import type {
-  DownloadFilterKey,
   DownloadSortColumn,
   DownloadSortDirection,
+  DownloadStatusCounts,
+  DownloadStatusFilter,
   DownloadTaskType,
   DownloadTaskView,
-  DownloadTypeFilter,
+  DownloadTypeCounts,
 } from '../types';
+
+/** 全部状态筛选项 */
+export const DOWNLOAD_STATUS_FILTERS: readonly DownloadStatusFilter[] = [
+  'active',
+  'completed',
+  'error',
+];
+
+/** 全部类型筛选项 */
+export const DOWNLOAD_TYPE_FILTERS: readonly DownloadTaskType[] = [
+  'http',
+  'ftp',
+  'bt',
+  'magnet',
+  'metalink',
+];
 
 /** 过滤条件 */
 interface FilterOptions {
   /** 任务列表 */
   tasks: DownloadTaskView[];
-  /** 筛选键 */
-  filter: DownloadFilterKey;
-  /** 类型筛选 */
-  typeFilter?: DownloadTypeFilter;
+  /** 状态筛选（空表示全部） */
+  statusFilters?: DownloadStatusFilter[];
+  /** 类型筛选（空表示全部） */
+  typeFilters?: DownloadTaskType[];
   /** 搜索词 */
   search: string;
   /** 排序列 */
@@ -25,13 +42,16 @@ interface FilterOptions {
 }
 
 /**
- * 判断任务是否属于筛选
+ * 判断任务是否属于某个状态筛选
  * @param task 任务
- * @param filter 筛选键
+ * @param status 状态筛选
  * @returns 是否匹配
  */
-const matchesFilter = (task: DownloadTaskView, filter: DownloadFilterKey) => {
-  switch (filter) {
+export const matchesStatus = (
+  task: DownloadTaskView,
+  status: DownloadStatusFilter,
+): boolean => {
+  switch (status) {
     case 'active':
       return (
         task.status === 'active' ||
@@ -42,10 +62,41 @@ const matchesFilter = (task: DownloadTaskView, filter: DownloadFilterKey) => {
       return task.status === 'complete';
     case 'error':
       return task.status === 'error';
-    case 'all':
     default:
-      return task.status !== 'removed';
+      return false;
   }
+};
+
+/**
+ * 判断任务是否属于状态筛选集合（多选 OR，空集合表示全部）
+ * @param task 任务
+ * @param filters 状态筛选集合
+ * @returns 是否匹配
+ */
+export const matchesStatusFilter = (
+  task: DownloadTaskView,
+  filters: readonly DownloadStatusFilter[],
+): boolean => {
+  if (filters.length === 0) {
+    return task.status !== 'removed';
+  }
+  return filters.some((status) => matchesStatus(task, status));
+};
+
+/**
+ * 判断任务是否属于类型筛选集合（多选 OR，空集合表示全部）
+ * @param task 任务
+ * @param filters 类型筛选集合
+ * @returns 是否匹配
+ */
+export const matchesTypeFilter = (
+  task: DownloadTaskView,
+  filters: readonly DownloadTaskType[],
+): boolean => {
+  if (filters.length === 0) {
+    return true;
+  }
+  return filters.includes(task.type);
 };
 
 /**
@@ -83,6 +134,35 @@ const getSortValue = (task: DownloadTaskView, column: DownloadSortColumn) => {
 };
 
 /**
+ * 统计状态筛选计数
+ * @param tasks 任务列表
+ * @returns 各状态计数
+ */
+const countStatus = (tasks: DownloadTaskView[]): DownloadStatusCounts => ({
+  all: tasks.filter((task) => task.status !== 'removed').length,
+  active: tasks.filter((task) => matchesStatus(task, 'active')).length,
+  completed: tasks.filter((task) => matchesStatus(task, 'completed')).length,
+  error: tasks.filter((task) => matchesStatus(task, 'error')).length,
+});
+
+/**
+ * 统计类型筛选计数
+ * @param tasks 任务列表
+ * @returns 各类型计数
+ */
+const countType = (tasks: DownloadTaskView[]): DownloadTypeCounts => {
+  const visible = tasks.filter((task) => task.status !== 'removed');
+  return {
+    all: visible.length,
+    http: visible.filter((task) => task.type === 'http').length,
+    ftp: visible.filter((task) => task.type === 'ftp').length,
+    bt: visible.filter((task) => task.type === 'bt').length,
+    magnet: visible.filter((task) => task.type === 'magnet').length,
+    metalink: visible.filter((task) => task.type === 'metalink').length,
+  };
+};
+
+/**
  * 过滤并排序任务
  * @param options 过滤条件
  * @returns 可见任务与计数
@@ -90,8 +170,8 @@ const getSortValue = (task: DownloadTaskView, column: DownloadSortColumn) => {
 export const filterAndSortTasks = (options: FilterOptions) => {
   const {
     tasks,
-    filter,
-    typeFilter = 'all',
+    statusFilters = [],
+    typeFilters = [],
     search,
     sortColumn,
     sortDirection,
@@ -99,10 +179,10 @@ export const filterAndSortTasks = (options: FilterOptions) => {
   const normalizedSearch = search.trim().toLowerCase();
 
   const filtered = tasks.filter((task) => {
-    if (!matchesFilter(task, filter)) {
+    if (!matchesStatusFilter(task, statusFilters)) {
       return false;
     }
-    if (typeFilter !== 'all' && task.type !== typeFilter) {
+    if (!matchesTypeFilter(task, typeFilters)) {
       return false;
     }
     if (!normalizedSearch) {
@@ -134,23 +214,8 @@ export const filterAndSortTasks = (options: FilterOptions) => {
 
   return {
     sorted,
-    counts: {
-      all: tasks.filter((task) => task.status !== 'removed').length,
-      active: tasks.filter((task) =>
-        matchesFilter(task, 'active'),
-      ).length,
-      completed: tasks.filter((task) => matchesFilter(task, 'completed'))
-        .length,
-      error: tasks.filter((task) => matchesFilter(task, 'error')).length,
-    },
-    typeCounts: {
-      all: tasks.filter((task) => task.status !== 'removed').length,
-      http: tasks.filter((task) => task.type === 'http').length,
-      ftp: tasks.filter((task) => task.type === 'ftp').length,
-      bt: tasks.filter((task) => task.type === 'bt').length,
-      magnet: tasks.filter((task) => task.type === 'magnet').length,
-      metalink: tasks.filter((task) => task.type === 'metalink').length,
-    } satisfies Record<DownloadTaskType | 'all', number>,
+    counts: countStatus(tasks),
+    typeCounts: countType(tasks),
   };
 };
 
@@ -160,15 +225,4 @@ export const filterAndSortTasks = (options: FilterOptions) => {
  * @returns 各筛选计数
  */
 export const useDownloadCounts = (tasks: DownloadTaskView[]) =>
-  useMemo(
-    () => ({
-      all: tasks.filter((task) => task.status !== 'removed').length,
-      active: tasks.filter((task) =>
-        matchesFilter(task, 'active'),
-      ).length,
-      completed: tasks.filter((task) => matchesFilter(task, 'completed'))
-        .length,
-      error: tasks.filter((task) => matchesFilter(task, 'error')).length,
-    }),
-    [tasks],
-  );
+  useMemo(() => countStatus(tasks), [tasks]);

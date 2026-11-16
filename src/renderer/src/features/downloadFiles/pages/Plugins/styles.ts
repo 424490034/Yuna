@@ -214,7 +214,7 @@ export const MarketplaceGrid = styled.div`
 `;
 
 /** 官方插件卡片 */
-export const MarketplaceCard = styled.article`
+export const MarketplaceCard = styled.article<{ $clickable?: boolean }>`
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -222,6 +222,11 @@ export const MarketplaceCard = styled.article`
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: var(--dl-background);
+  cursor: ${(props) => (props.$clickable ? 'pointer' : 'default')};
+
+  &:focus-visible {
+    box-shadow: 0 0 0 2px var(--dl-focus-ring);
+  }
 `;
 
 /** 官方插件卡片头部 */

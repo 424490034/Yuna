@@ -10,6 +10,15 @@ export type DownloadFilterKey = 'all' | 'active' | 'completed' | 'error';
 /** 下载类型筛选键 */
 export type DownloadTypeFilter = DownloadTaskType | 'all';
 
+/** 状态筛选键（不含全部，空选表示全部） */
+export type DownloadStatusFilter = Exclude<DownloadFilterKey, 'all'>;
+
+/** 状态筛选计数 */
+export type DownloadStatusCounts = Record<DownloadFilterKey, number>;
+
+/** 类型筛选计数 */
+export type DownloadTypeCounts = Record<DownloadTaskType | 'all', number>;
+
 /** 任务状态色调 */
 export type DownloadTaskTone =
   | 'queued'
@@ -113,6 +122,10 @@ export interface DownloadViewPreferences {
   sortDirection: DownloadSortDirection;
   /** 是否显示检查器 */
   inspectorVisible: boolean;
+  /** 状态筛选（空数组表示全部） */
+  statusFilters: DownloadStatusFilter[];
+  /** 类型筛选（空数组表示全部） */
+  typeFilters: DownloadTaskType[];
 }
 
 /** 统计事件数据 */

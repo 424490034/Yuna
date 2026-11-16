@@ -26,12 +26,19 @@ interface SystemProtocolsCardProps {
   onRefresh: () => void;
   /** 打开系统默认应用设置 */
   onOpenSettings: () => void;
+  /** 修复协议注册 */
+  onRepairProtocols?: () => void;
+  /** 取消协议注册 */
+  onUnregisterProtocols?: () => void;
 }
 
 /** 协议状态展示 */
 const protocolText = (value: boolean | null, supported: boolean): string => {
-  if (!supported || value === null) {
+  if (!supported) {
     return t('Unsupported platform');
+  }
+  if (value === null) {
+    return t('Not detected');
   }
   return value ? t('Registered') : t('Not registered');
 };
@@ -55,7 +62,15 @@ const protocolTone = (
 export const SystemProtocolsCard: React.FC<SystemProtocolsCardProps> = (
   props: SystemProtocolsCardProps,
 ) => {
-  const { info, loading, pendingAction, onRefresh, onOpenSettings } = props;
+  const {
+    info,
+    loading,
+    pendingAction,
+    onRefresh,
+    onOpenSettings,
+    onRepairProtocols,
+    onUnregisterProtocols,
+  } = props;
   const supported = Boolean(info?.supported);
   return (
     <Card>
@@ -86,6 +101,27 @@ export const SystemProtocolsCard: React.FC<SystemProtocolsCardProps> = (
           </StatusBadge>
         </Value>
       </InfoRow>
+      <InfoRow>
+        <Label>{t('Legacy mo protocol')}</Label>
+        <Value>
+          <StatusBadge $tone={protocolTone(info?.mo ?? null, supported)}>
+            {protocolText(info?.mo ?? null, supported)}
+          </StatusBadge>
+        </Value>
+      </InfoRow>
+      <InfoRow>
+        <Label>{t('Legacy motrix protocol')}</Label>
+        <Value>
+          <StatusBadge $tone={protocolTone(info?.motrix ?? null, supported)}>
+            {protocolText(info?.motrix ?? null, supported)}
+          </StatusBadge>
+        </Value>
+      </InfoRow>
+      <CardDescription>
+        {t(
+          'Only yuna:// and magnet: are repaired. Legacy mo:// and motrix:// are shown from the actual system registration.',
+        )}
+      </CardDescription>
       <Actions>
         <DownloaderButton
           loading={pendingAction === 'open-protocols'}
@@ -94,6 +130,26 @@ export const SystemProtocolsCard: React.FC<SystemProtocolsCardProps> = (
         >
           {t('Open default apps settings')}
         </DownloaderButton>
+        {onRepairProtocols ? (
+          <DownloaderButton
+            variant="primary"
+            loading={pendingAction === 'repair-protocols'}
+            disabled={!supported}
+            onClick={onRepairProtocols}
+          >
+            {t('Repair protocol registration')}
+          </DownloaderButton>
+        ) : null}
+        {onUnregisterProtocols ? (
+          <DownloaderButton
+            variant="destructive"
+            loading={pendingAction === 'unregister-protocols'}
+            disabled={!supported}
+            onClick={onUnregisterProtocols}
+          >
+            {t('Unregister protocols')}
+          </DownloaderButton>
+        ) : null}
         <DownloaderButton
           loading={loading || pendingAction === 'refresh'}
           onClick={onRefresh}

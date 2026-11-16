@@ -381,7 +381,7 @@ describe('aria2 download core', () => {
   });
 
   it('未配置存储时读取默认设置', async () => {
-    expect(await core.getSettings()).toEqual({ proxyUrl: '', trackers: [] });
+    expect(await core.getSettings()).toEqual(createDefaultSettings());
   });
 
   it('更新设置时调用 changeGlobalOption 并在成功后持久化', async () => {
@@ -403,6 +403,7 @@ describe('aria2 download core', () => {
     });
 
     expect(updated).toEqual({
+      ...createDefaultSettings(),
       proxyUrl: 'socks5://127.0.0.1:1080',
       trackers: ['udp://tracker.example:6969/announce'],
     });

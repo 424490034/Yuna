@@ -44,6 +44,12 @@ export const IntegrationPage: React.FC = () => {
       onCopyExtensionPath={cliIntegration.copyExtensionPath}
       onOpenExtensionFolder={cliIntegration.openExtensionFolder}
       onOpenProtocolSettings={cliIntegration.openProtocolSettings}
+      onPrepareManifest={cliIntegration.prepareManifest}
+      onCopyExtensionId={cliIntegration.copyExtensionId}
+      onApplyDetectedIds={nativeHost.applyDetectedIds}
+      onOpenExtensionStore={cliIntegration.openStore}
+      onRepairProtocols={cliIntegration.repairProtocols}
+      onUnregisterProtocols={cliIntegration.unregisterProtocols}
       nativeHost={nativeHost.status}
       nativeHostLoading={nativeHost.loading}
       nativeHostInstallLoading={nativeHost.installLoading}

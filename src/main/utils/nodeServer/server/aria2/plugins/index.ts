@@ -8,6 +8,7 @@ import manageDownloadPluginPermissions from './permissions';
 import updateOrReadMarketplaceSource, {
   installRemoteMarketplacePlugin,
   listRemoteMarketplace,
+  refreshRemoteMarketplace,
   updateRemoteMarketplacePlugin,
 } from './remoteMarketplace';
 import { DOWNLOAD_PLUGIN_ROUTES } from './routes';
@@ -34,6 +35,8 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.marketplace]: listDownloadPluginMarketplace,
   [DOWNLOAD_PLUGIN_ROUTES.marketplaceSource]: updateOrReadMarketplaceSource,
   [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemote]: listRemoteMarketplace,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteRefresh]:
+    refreshRemoteMarketplace,
   [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteInstall]:
     installRemoteMarketplacePlugin,
   [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteUpdate]:

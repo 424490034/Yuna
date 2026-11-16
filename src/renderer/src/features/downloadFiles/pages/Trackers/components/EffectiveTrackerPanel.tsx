@@ -39,7 +39,7 @@ export interface EffectiveTrackerPanelProps {
   /** 切换来源总开关 */
   onToggleEnabled: (enabled: boolean) => void;
   /** 保存来源 */
-  onSaveSources: (sources: TrackerSource[]) => void;
+  onSaveSources: (sources: TrackerSource[]) => void | Promise<void>;
 }
 
 /** 有效列表列宽 */
@@ -66,17 +66,19 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
       <PanelHeader>
         <HeaderText>
           <HeaderTitle>
-            {t("Enable effective trackers")}
+            {t('Enable effective trackers')}
             {busy ? <Spinner $size={12} aria-hidden="true" /> : null}
           </HeaderTitle>
           <HeaderDesc>
-            {t("Auto-sync sources, filter healthy trackers and write them to the engine")}
+            {t(
+              'Auto-sync sources, filter healthy trackers and write them to the engine',
+            )}
           </HeaderDesc>
         </HeaderText>
         <DownloaderSwitch
           checked={enabled}
           disabled={busy}
-          ariaLabel={t("Enable effective trackers")}
+          ariaLabel={t('Enable effective trackers')}
           onChange={onToggleEnabled}
         />
       </PanelHeader>
@@ -91,14 +93,18 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
       <List>
         <HeaderRow $columns={COLUMNS}>
           <span>Tracker URL</span>
-          <EndText>{t("Latency")}</EndText>
-          <EndText>{t("Last probe")}</EndText>
-          <span>{t("Source")}</span>
+          <EndText>{t('Latency')}</EndText>
+          <EndText>{t('Last probe')}</EndText>
+          <span>{t('Source')}</span>
         </HeaderRow>
         {rows.length === 0 ? (
           <DownloaderEmpty
-            title={busy ? t("Syncing trackers") : t("No effective trackers")}
-            description={busy ? t("The list refreshes automatically when finished") : t("Enable a source before syncing")}
+            title={busy ? t('Syncing trackers') : t('No effective trackers')}
+            description={
+              busy
+                ? t('The list refreshes automatically when finished')
+                : t('Enable a source before syncing')
+            }
           />
         ) : (
           rows.map((row) => (
@@ -121,7 +127,7 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
 
       {list?.pendingEngineApply ? (
         <StatusPill $tone="error" $compact>
-          {t("Engine pending apply")}
+          {t('Engine pending apply')}
         </StatusPill>
       ) : null}
     </Panel>

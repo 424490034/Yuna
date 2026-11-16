@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Storage } from '../../../../../utils/storage';
 import { DEFAULT_COLUMNS } from '../utils';
+import { DOWNLOAD_STATUS_FILTERS, DOWNLOAD_TYPE_FILTERS } from '../utils/filter';
 import type {
   DownloadColumn,
   DownloadColumnId,
   DownloadSortColumn,
   DownloadSortDirection,
+  DownloadStatusFilter,
+  DownloadTaskType,
   DownloadViewPreferences,
 } from '../types';
 
@@ -18,6 +21,34 @@ const DEFAULT_PREFERENCES: DownloadViewPreferences = {
   sortColumn: 'createdAt',
   sortDirection: 'desc',
   inspectorVisible: false,
+  statusFilters: [],
+  typeFilters: [],
+};
+
+/**
+ * 读取合法筛选值集合
+ * @param value 原始值
+ * @param allowed 允许值
+ * @returns 去重后的合法值
+ */
+const readFilterList = <T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): T[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: T[] = [];
+  value.forEach((item) => {
+    if (
+      typeof item === 'string' &&
+      (allowed as readonly string[]).includes(item) &&
+      !result.includes(item as T)
+    ) {
+      result.push(item as T);
+    }
+  });
+  return result;
 };
 
 /**
@@ -26,12 +57,14 @@ const DEFAULT_PREFERENCES: DownloadViewPreferences = {
  */
 const readPreferences = (): DownloadViewPreferences => {
   const stored = Storage.get<DownloadViewPreferences | null>(STORAGE_KEY, null);
-  if (!stored || !Array.isArray(stored.columns)) {
+  if (!stored) {
     return DEFAULT_PREFERENCES;
   }
   return {
     columns: DEFAULT_PREFERENCES.columns.map((column) => {
-      const matched = stored.columns.find((item) => item.id === column.id);
+      const matched = Array.isArray(stored.columns)
+        ? stored.columns.find((item) => item.id === column.id)
+        : undefined;
       return matched
         ? { ...column, visible: matched.visible, width: matched.width }
         : column;
@@ -39,6 +72,11 @@ const readPreferences = (): DownloadViewPreferences => {
     sortColumn: stored.sortColumn ?? 'createdAt',
     sortDirection: stored.sortDirection ?? 'desc',
     inspectorVisible: Boolean(stored.inspectorVisible),
+    statusFilters: readFilterList(
+      stored.statusFilters,
+      DOWNLOAD_STATUS_FILTERS,
+    ),
+    typeFilters: readFilterList(stored.typeFilters, DOWNLOAD_TYPE_FILTERS),
   };
 };
 
@@ -122,6 +160,44 @@ export const useDownloadViewPreferences = () => {
     setPreferences((prev) => ({ ...prev, inspectorVisible: visible }));
   }, []);
 
+  // 设置状态筛选
+  const setStatusFilters = useCallback(
+    (next: DownloadStatusFilter[]) => {
+      setPreferences((prev) => ({ ...prev, statusFilters: [...new Set(next)] }));
+    },
+    [],
+  );
+
+  // 切换状态筛选（多选 OR）
+  const toggleStatusFilter = useCallback((status: DownloadStatusFilter) => {
+    setPreferences((prev) => ({
+      ...prev,
+      statusFilters: prev.statusFilters.includes(status)
+        ? prev.statusFilters.filter((item) => item !== status)
+        : [...prev.statusFilters, status],
+    }));
+  }, []);
+
+  // 设置类型筛选
+  const setTypeFilters = useCallback((next: DownloadTaskType[]) => {
+    setPreferences((prev) => ({ ...prev, typeFilters: [...new Set(next)] }));
+  }, []);
+
+  // 切换类型筛选（多选 OR）
+  const toggleTypeFilter = useCallback((type: DownloadTaskType) => {
+    setPreferences((prev) => ({
+      ...prev,
+      typeFilters: prev.typeFilters.includes(type)
+        ? prev.typeFilters.filter((item) => item !== type)
+        : [...prev.typeFilters, type],
+    }));
+  }, []);
+
+  // 清空全部筛选
+  const clearFilters = useCallback(() => {
+    setPreferences((prev) => ({ ...prev, statusFilters: [], typeFilters: [] }));
+  }, []);
+
   return {
     preferences,
     visibleColumns,
@@ -130,5 +206,10 @@ export const useDownloadViewPreferences = () => {
     resetColumns,
     setSort,
     setInspectorVisible,
+    setStatusFilters,
+    toggleStatusFilter,
+    setTypeFilters,
+    toggleTypeFilter,
+    clearFilters,
   };
 };

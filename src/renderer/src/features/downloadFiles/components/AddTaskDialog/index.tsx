@@ -349,7 +349,7 @@ export const AddTaskDialog: React.FC = () => {
           <Footer>
             <Hint>
               {tab === 'links'
-                ? t("Supports HTTP / HTTPS / FTP / magnet links, one task per line")
+                ? t("Supports HTTP/HTTPS/FTP/magnet links; .m3u8/.mpd links create media tasks automatically")
                 : t("Supports selecting multiple torrent files and magnet links")}
             </Hint>
             <FooterActions>

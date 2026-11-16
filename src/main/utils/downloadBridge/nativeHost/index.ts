@@ -13,6 +13,11 @@ export {
   type NativeHostInstallInput,
 } from './installer';
 export {
+  repairAppImageNativeHostLauncher,
+  type RepairAppImageNativeHostOptions,
+  type RepairAppImageNativeHostResult,
+} from './appImageRepair';
+export {
   buildAllowedOrigins,
   buildNativeHostManifest,
   isExpectedManifest,

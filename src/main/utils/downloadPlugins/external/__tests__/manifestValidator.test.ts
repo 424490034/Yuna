@@ -163,4 +163,41 @@ describe('external plugin manifest validator', () => {
       '规则数量',
     );
   });
+
+  it('解析引擎约束与网络作用域', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        engines: { yuna: '>=0.0.0 <99.0.0' },
+        hostPermissions: ['https://example.com/api/*', '<all_urls>'],
+      }),
+    );
+    expect(manifest.engines).toEqual({ yuna: '>=0.0.0 <99.0.0' });
+    expect(manifest.hostPermissions).toEqual([
+      'https://example.com/api/*',
+      '<all_urls>',
+    ]);
+  });
+
+  it('拒绝非法引擎约束与网络作用域', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { yuna: 'latest' } }),
+      ),
+    ).toThrow('semver');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { node: '>=18' } }),
+      ),
+    ).toThrow('未知字段');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ hostPermissions: ['example.com/*'] }),
+      ),
+    ).toThrow('网络作用域');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ hostPermissions: 'https://example.com/*' }),
+      ),
+    ).toThrow('必须为数组');
+  });
 });

@@ -150,7 +150,11 @@ export const createScriptPluginDefinition = (
         locale: 'zh-CN',
       },
       translate: (key, params) => translatePluginMessage(key, params),
-      http: performSandboxHttp,
+      http: (request) =>
+        performSandboxHttp(request, {
+          hostPermissions: manifest.hostPermissions ?? [],
+          enforce: true,
+        }),
       fsStorage,
       secret: createPluginSecretStore(pluginBaseDir, manifest.id),
       ffmpeg: usesFfmpeg

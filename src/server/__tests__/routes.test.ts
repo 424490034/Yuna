@@ -321,6 +321,146 @@ describe('headless server routes', () => {
     expect(response.status).toBe(503);
   });
 
+  it('添加种子与 Metalink 任务并拒绝混合来源', async () => {
+    const fake = await start();
+    const torrent = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { torrent: 'ZDE6aW5mb2U=', dir: '/downloads' },
+    });
+    expect(torrent.status).toBe(201);
+    expect(torrent.body?.mode).toBe('torrent');
+    expect(fake.addTorrentTasks).toHaveBeenCalledWith({
+      torrent: 'ZDE6aW5mb2U=',
+      dir: '/downloads',
+      uris: undefined,
+      options: undefined,
+      duplicatePolicy: undefined,
+    });
+
+    const metalink = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { metalink: 'PG1ldGFsaW5rLz4=' },
+    });
+    expect(metalink.status).toBe(201);
+    expect(metalink.body?.mode).toBe('metalink');
+    expect(fake.addMetalinkTasks).toHaveBeenCalledWith({
+      metalink: 'PG1ldGFsaW5rLz4=',
+      dir: undefined,
+      options: undefined,
+    });
+
+    const mixed = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { torrent: 'ZDE6aW5mb2U=', metalink: 'PG1ldGFsaW5rLz4=' },
+    });
+    expect(mixed.status).toBe(400);
+    expect(
+      (mixed.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('MIXED_TASK_SOURCE');
+  });
+
+  it('批量任务接口透传并返回逐项结果', async () => {
+    const fake = await start();
+    const gids = ['1111111111111111', '2222222222222222'];
+
+    const pause = await request(port, '/api/tasks/batch/pause', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids },
+    });
+    expect(pause.status).toBe(200);
+    expect(fake.batchPause).toHaveBeenCalledWith(gids);
+
+    const resume = await request(port, '/api/tasks/batch/resume', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids },
+    });
+    expect(resume.status).toBe(200);
+    expect(fake.batchResume).toHaveBeenCalledWith(gids);
+
+    const remove = await request(port, '/api/tasks/batch/remove', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids },
+    });
+    expect(remove.status).toBe(200);
+    expect(fake.batchRemove).toHaveBeenCalledWith(gids);
+
+    const move = await request(port, '/api/tasks/batch/move', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids, direction: 'top' },
+    });
+    expect(move.status).toBe(200);
+    expect(fake.moveTasks).toHaveBeenCalledWith({ gids, direction: 'top' });
+
+    const reAdd = await request(port, '/api/tasks/batch/re-add', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids, mode: 'redownload', overwrite: true },
+    });
+    expect(reAdd.status).toBe(200);
+    expect(fake.reAddTasks).toHaveBeenCalledWith({
+      gids,
+      mode: 'redownload',
+      overwrite: true,
+    });
+
+    const seed = await request(port, '/api/tasks/batch/stop-seeding', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids },
+    });
+    expect(seed.status).toBe(200);
+    expect(fake.stopSeeding).toHaveBeenCalledWith(gids);
+
+    const files = await request(port, '/api/tasks/batch/delete-files', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids },
+    });
+    expect(files.status).toBe(200);
+    expect(fake.deleteFiles).toHaveBeenCalledWith({
+      gids,
+      deleteFiles: true,
+    });
+  });
+
+  it('批量接口拒绝非法 GID 与参数', async () => {
+    await start();
+    const empty = await request(port, '/api/tasks/batch/pause', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids: [] },
+    });
+    expect(empty.status).toBe(400);
+
+    const invalidGid = await request(port, '/api/tasks/batch/pause', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids: ['not-a-gid'] },
+    });
+    expect(invalidGid.status).toBe(400);
+
+    const invalidDirection = await request(port, '/api/tasks/batch/move', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids: ['1111111111111111'], direction: 'left' },
+    });
+    expect(invalidDirection.status).toBe(400);
+
+    const invalidMode = await request(port, '/api/tasks/batch/re-add', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids: ['1111111111111111'], mode: 'unknown' },
+    });
+    expect(invalidMode.status).toBe(400);
+  });
+
   it('处理非法 JSON 与未知路由', async () => {
     await start();
     const invalidJson = await request(port, '/api/tasks', {

@@ -12,6 +12,7 @@ import {
   downloadRemotePackage,
 } from '../fetcher';
 import type { MarketplaceIndexEntry } from '../types';
+import { publicResolveHost, privateResolveHost } from './helpers/fakeDns';
 
 /** 读取目录文件列表 */
 const listFiles = async (directory: string): Promise<string[]> => {
@@ -70,12 +71,13 @@ describe('downloadRemotePackage', () => {
       entry,
       stagingDir: tempRoot,
       fetchImpl,
+      resolveHost: publicResolveHost,
     });
 
     expect(result.bytes).toBe(bytes.byteLength);
-    expect(result.sha256).toBe(entry.package.sha256);
+    expect(result.sha256).toBe(entry.package!.sha256);
     expect(path.basename(result.filePath)).toBe(
-      buildRemotePackageFileName(entry.id, entry.version, entry.package.url),
+      buildRemotePackageFileName(entry.id, entry.version, entry.package!.url),
     );
     expect(await fsp.readFile(result.filePath)).toEqual(bytes);
   });
@@ -88,7 +90,7 @@ describe('downloadRemotePackage', () => {
       .mockResolvedValue(new Response(bytes, { status: 200 })) as unknown as typeof fetch;
 
     await expect(
-      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl, resolveHost: publicResolveHost }),
     ).rejects.toThrow('摘要校验失败');
     expect(await listFiles(tempRoot)).toEqual([]);
   });
@@ -101,7 +103,7 @@ describe('downloadRemotePackage', () => {
       .mockResolvedValue(new Response(bytes, { status: 200 })) as unknown as typeof fetch;
 
     await expect(
-      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl, resolveHost: publicResolveHost }),
     ).rejects.toThrow('体积与索引不一致');
   });
 
@@ -122,11 +124,12 @@ describe('downloadRemotePackage', () => {
       entry,
       stagingDir: tempRoot,
       fetchImpl,
+      resolveHost: publicResolveHost,
     });
 
     expect(result.filePath).toContain(tempRoot);
     const calls = (fetchImpl as unknown as jest.Mock).mock.calls;
-    expect(calls[0][0]).toBe(entry.package.url);
+    expect(calls[0][0]).toBe(entry.package!.url);
     expect(calls[1][0]).toBe('https://cdn2.example.com/plugin.zip');
   });
 
@@ -141,7 +144,7 @@ describe('downloadRemotePackage', () => {
     ) as unknown as typeof fetch;
 
     await expect(
-      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl, resolveHost: publicResolveHost }),
     ).rejects.toThrow('重定向必须使用 HTTPS');
   });
 
@@ -156,7 +159,7 @@ describe('downloadRemotePackage', () => {
     ) as unknown as typeof fetch;
 
     await expect(
-      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl, resolveHost: publicResolveHost }),
     ).rejects.toThrow('重定向次数超过限制');
     const calls = (fetchImpl as unknown as jest.Mock).mock.calls;
     expect(calls).toHaveLength(MAX_REMOTE_PACKAGE_REDIRECTS + 1);
@@ -168,8 +171,58 @@ describe('downloadRemotePackage', () => {
     const fetchImpl = jest.fn() as unknown as typeof fetch;
 
     await expect(
-      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl, resolveHost: publicResolveHost }),
     ).rejects.toThrow('体积超过限制');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('拒绝私网字面地址且不发起请求', async () => {
+    const bytes = Buffer.from('remote-package');
+    const entry = createEntry({
+      bytes,
+      url: 'https://127.0.0.1/plugin.zip',
+    });
+    const fetchImpl = jest.fn() as unknown as typeof fetch;
+
+    await expect(
+      downloadRemotePackage({ entry, stagingDir: tempRoot, fetchImpl }),
+    ).rejects.toThrow('私有或本地地址');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('拒绝解析到私网的主机', async () => {
+    const bytes = Buffer.from('remote-package');
+    const entry = createEntry({ bytes });
+    const fetchImpl = jest.fn() as unknown as typeof fetch;
+
+    await expect(
+      downloadRemotePackage({
+        entry,
+        stagingDir: tempRoot,
+        fetchImpl,
+        resolveHost: privateResolveHost,
+      }),
+    ).rejects.toThrow('私有或本地地址');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('重定向到私网地址时拒绝', async () => {
+    const bytes = Buffer.from('remote-package');
+    const entry = createEntry({ bytes });
+    const fetchImpl = jest.fn().mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://10.0.0.8/plugin.zip' },
+      }),
+    ) as unknown as typeof fetch;
+
+    await expect(
+      downloadRemotePackage({
+        entry,
+        stagingDir: tempRoot,
+        fetchImpl,
+        resolveHost: publicResolveHost,
+      }),
+    ).rejects.toThrow('私有或本地地址');
   });
 });
