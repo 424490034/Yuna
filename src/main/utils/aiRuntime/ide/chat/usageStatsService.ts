@@ -31,6 +31,13 @@ import {
   type UsageRollupState,
   type UsageRangeRead,
 } from '../stats/usageRollupStore';
+// info 逐轮上下文/缓存指标：与压缩侧共用同一构造与聚合口径（回读不重算）
+import {
+  aggregateTurnContextMetrics,
+  buildTurnContextMetrics,
+  type TurnContextMetricSample,
+  type TurnContextMetricsAggregate,
+} from './contextReportCore';
 
 /** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮） */
 export type IdeUsagePurpose =
@@ -52,6 +59,16 @@ export interface IdeUsageEvent {
   cacheRead?: number;
   /** 缓存写入 token 数（Anthropic cache_creation_input_tokens 经 AI SDK inputTokenDetails 映射） */
   cacheWrite?: number;
+  /** 本轮发送上下文占用（token；仅 turn 事件，轮内指标回读用） */
+  contextTokens?: number;
+  /** 上下文窗口（token；仅 turn 事件） */
+  contextWindow?: number;
+  /** 压缩动作（仅 turn 事件；缺省表示未压缩） */
+  compactLevel?: 'none' | 'budget' | 'summary' | 'fallback';
+  /** 压缩前上下文（发生压缩时） */
+  preCompactTokens?: number;
+  /** 压缩后上下文（发生压缩时） */
+  postCompactTokens?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
   /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集） */
@@ -353,6 +370,48 @@ export function aggregateThreadCacheMetrics(
  */
 export function computeThreadCacheMetrics(threadId: string): ThreadCacheMetrics {
   return aggregateThreadCacheMetrics(readIdeUsageEvents(), threadId);
+}
+
+/**
+ * 逐会话上下文指标聚合（回读口径：从轮次事件重建，不重算 token）
+ *
+ * 仅消费主会话成功轮（purpose 缺省或 turn）：预热、失败轮与子代理轮不混入主会话样本。
+ *
+ * @param threadId 线程 id
+ * @returns 上下文指标聚合
+ */
+export function readThreadTurnContextMetrics(
+  threadId: string,
+): TurnContextMetricsAggregate {
+  const samples: TurnContextMetricSample[] = [];
+  for (const event of readIdeUsageEvents()) {
+    if (event.threadId !== threadId) {
+      continue;
+    }
+    if (event.purpose !== undefined && event.purpose !== 'turn') {
+      continue;
+    }
+    if (event.contextTokens === undefined && event.contextWindow === undefined) {
+      continue;
+    }
+    // info 与记录侧同构造：占比、压缩前后口径不在回读路径二次实现
+    const metrics = buildTurnContextMetrics({
+      usage: {
+        inputTokens: event.input ?? 0,
+        outputTokens: event.output ?? 0,
+        cacheReadTokens: event.cacheRead ?? 0,
+        cacheWriteTokens: event.cacheWrite ?? 0,
+      },
+      contextUsedTokens: event.contextTokens ?? 0,
+      contextWindowTokens: event.contextWindow ?? 0,
+      ...(event.preCompactTokens !== undefined
+        ? { preCompactTokens: event.preCompactTokens }
+        : {}),
+      ...(event.compactLevel ? { compactionLevel: event.compactLevel } : {}),
+    });
+    samples.push({ at: event.at, ...metrics });
+  }
+  return aggregateTurnContextMetrics(samples);
 }
 
 /** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */

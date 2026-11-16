@@ -576,6 +576,7 @@ import {
 } from './contextAttributionStore';
 // info /context 提示词来源分类：从轮内装配产物解析段/指令文件/技能/工具明细
 import {
+  buildTurnContextMetrics,
   parsePromptSourceRecords,
   type ContextPromptSegment,
   type ContextPromptToolSource,
@@ -24841,6 +24842,19 @@ export async function runIdeChatTurn(
     // info 用量事件落盘（面板数据源；统计开关由渲染层设置控制读取侧）
     // info mode 取当前会话模式（缺省 agent），渲染端 Mode 列与 CSV 展示用
     let turnCost = 0;
+    // info 逐轮上下文/缓存指标：wire 用量 + 本轮发送占用 + 压缩前后（仅数值，无会话正文）
+    const turnContextMetrics = buildTurnContextMetrics({
+      usage: {
+        inputTokens: usage?.inputTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
+        cacheReadTokens: usage?.cacheReadTokens ?? 0,
+        cacheWriteTokens: usage?.cacheWriteTokens ?? 0,
+      },
+      contextUsedTokens: meterUsedTokens,
+      contextWindowTokens,
+      ...(compactLevel !== 'none' ? { preCompactTokens } : {}),
+      compactionLevel: compactLevel,
+    });
     if (usage) {
       recordUsageEvent({
         at: Date.now(),
@@ -24853,6 +24867,16 @@ export async function runIdeChatTurn(
         output: usage.outputTokens,
         cacheRead: usage.cacheReadTokens,
         cacheWrite: usage.cacheWriteTokens,
+        // info 逐轮上下文指标：占用 / 窗口 / 压缩动作与压缩前后（数值字段，可回读）
+        contextTokens: turnContextMetrics.contextUsedTokens,
+        contextWindow: turnContextMetrics.contextWindowTokens,
+        compactLevel: turnContextMetrics.compactionLevel,
+        ...(turnContextMetrics.preCompactTokens !== undefined
+          ? { preCompactTokens: turnContextMetrics.preCompactTokens }
+          : {}),
+        ...(turnContextMetrics.postCompactTokens !== undefined
+          ? { postCompactTokens: turnContextMetrics.postCompactTokens }
+          : {}),
         mode: options.mode ?? 'agent',
       });
       // info 成功轮用量已按 purpose=turn 入账：立即置防双计标志，收尾段后续异常
@@ -24920,6 +24944,17 @@ export async function runIdeChatTurn(
       inputTokens: usage?.inputTokens ?? 0,
       outputTokens: usage?.outputTokens ?? 0,
       cost: turnCost,
+      // info 轮次 span 追加缓存与上下文指标（与用量事件同源同口径）
+      cacheReadTokens: turnContextMetrics.cacheReadTokens,
+      cacheWriteTokens: turnContextMetrics.cacheWriteTokens,
+      contextTokens: turnContextMetrics.contextUsedTokens,
+      contextWindow: turnContextMetrics.contextWindowTokens,
+      ...(turnContextMetrics.preCompactTokens !== undefined
+        ? { preCompactTokens: turnContextMetrics.preCompactTokens }
+        : {}),
+      ...(turnContextMetrics.postCompactTokens !== undefined
+        ? { postCompactTokens: turnContextMetrics.postCompactTokens }
+        : {}),
     });
     emitRuntimeEvent('chat.turn.end', {
       threadId,
@@ -24928,6 +24963,16 @@ export async function runIdeChatTurn(
       inputTokens: usage?.inputTokens ?? 0,
       outputTokens: usage?.outputTokens ?? 0,
       cost: turnCost,
+      cacheReadTokens: turnContextMetrics.cacheReadTokens,
+      cacheWriteTokens: turnContextMetrics.cacheWriteTokens,
+      contextTokens: turnContextMetrics.contextUsedTokens,
+      contextWindow: turnContextMetrics.contextWindowTokens,
+      ...(turnContextMetrics.preCompactTokens !== undefined
+        ? { preCompactTokens: turnContextMetrics.preCompactTokens }
+        : {}),
+      ...(turnContextMetrics.postCompactTokens !== undefined
+        ? { postCompactTokens: turnContextMetrics.postCompactTokens }
+        : {}),
     });
     // info 观测：轮次结束（含成本与用量快照，与 chat.turn.end 运行时事件同点收口）
     emitObserve(
@@ -24944,6 +24989,21 @@ export async function runIdeChatTurn(
         },
         costUsd: turnCost,
         finishReason: summary.finishReason ?? 'unknown',
+        // info 逐轮上下文指标：占用/窗口/压缩前后（与用量事件同源）
+        context: {
+          usedTokens: turnContextMetrics.contextUsedTokens,
+          windowTokens: turnContextMetrics.contextWindowTokens,
+          usageRatio: turnContextMetrics.contextUsageRatio,
+        },
+        compaction: {
+          level: turnContextMetrics.compactionLevel,
+          ...(turnContextMetrics.preCompactTokens !== undefined
+            ? { preCompactTokens: turnContextMetrics.preCompactTokens }
+            : {}),
+          ...(turnContextMetrics.postCompactTokens !== undefined
+            ? { postCompactTokens: turnContextMetrics.postCompactTokens }
+            : {}),
+        },
       },
       { threadId },
     );

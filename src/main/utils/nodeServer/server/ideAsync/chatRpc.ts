@@ -195,6 +195,7 @@ import {
   buildMessageUsages,
   formatContextPromptSourceReport,
   formatContextSourceReport,
+  formatTurnContextMetrics,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
 import {
@@ -592,7 +593,13 @@ import {
   searchSessionHistory,
   type SessionSearchMessage,
 } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { computeThreadCacheMetrics, readAgentLineByDay, readUsageStatsRange, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+import {
+  computeThreadCacheMetrics,
+  readAgentLineByDay,
+  readThreadTurnContextMetrics,
+  readUsageStatsRange,
+  recordAgentLineDelta,
+} from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
   isCacheControlRejectionError,
@@ -6845,6 +6852,8 @@ function interceptContextCommand(
     if (sourceReport) {
       lines.push(formatContextPromptSourceReport(sourceReport));
     }
+    // info 逐轮上下文/缓存指标回读：从用量事件重建（缓存读写、占用与压缩前后）
+    lines.push(formatTurnContextMetrics(readThreadTurnContextMetrics(threadId)));
     appendCompactCommandResult(yunaWinId, threadId, lines.join('\n\n'));
     return { ok: true };
   }
