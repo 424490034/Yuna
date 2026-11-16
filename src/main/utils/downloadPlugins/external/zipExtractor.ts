@@ -57,6 +57,7 @@ export const extractZip = async (
   const seen = new Set<string>();
   let fileCount = 0;
   let totalBytes = 0;
+  let actualTotalBytes = 0;
 
   await new Promise<void>((resolve, reject) => {
     fromBuffer(archive, { lazyEntries: true }, (openError, zipFile) => {
@@ -111,14 +112,19 @@ export const extractZip = async (
               written += chunk.length;
               if (written > MAX_FILE_BYTES) {
                 callback(
-                  new Error(`插件包文件解压后过大：${entry.fileName}`),
+                  new Error(`单文件解压超限：${entry.fileName}`),
                 );
+                return;
+              }
+              if (actualTotalBytes + written > MAX_TOTAL_BYTES) {
+                callback(new Error('压缩包解压总量超过安全限制'));
                 return;
               }
               callback(null, chunk);
             },
           });
           await pipeline(stream, limiter, createWriteStream(target));
+          actualTotalBytes += written;
           zipFile.readEntry();
         })().catch((error: unknown) => {
           finish(error instanceof Error ? error : new Error(String(error)));

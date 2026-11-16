@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -203,13 +204,20 @@ export const createFilePluginStore = (filePath: string): PluginStore => ({
     }
   },
   save(state: PluginState): void {
-    mkdirSync(path.dirname(filePath), { recursive: true });
+    mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     const temporary = `${filePath}.tmp`;
     writeFileSync(
       temporary,
       JSON.stringify(normalizePluginState(state)),
-      'utf8',
+      { encoding: 'utf8', mode: 0o600 },
     );
+    if (process.platform !== 'win32') {
+      try {
+        chmodSync(temporary, 0o600);
+      } catch {
+        // 权限收紧失败不阻断状态写入
+      }
+    }
     renameSync(temporary, filePath);
   },
 });

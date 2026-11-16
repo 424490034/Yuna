@@ -105,14 +105,19 @@ export const snapshotTask = (task: RuntimeTask): MediaTask => ({
 });
 
 /**
- * 生成持久化任务
+ * 生成持久化任务，剥离源站凭据
  * @param task 运行时任务
  * @returns 持久化任务
  */
-export const toPersistedTask = (task: RuntimeTask): PersistedMediaTask => ({
-  ...snapshotTask(task),
-  input: task.input,
-});
+export const toPersistedTask = (task: RuntimeTask): PersistedMediaTask => {
+  const input: MediaCreateInput = { ...task.input };
+  delete input.headers;
+  delete input.cookies;
+  return {
+    ...snapshotTask(task),
+    input,
+  };
+};
 
 /**
  * 从存储恢复任务

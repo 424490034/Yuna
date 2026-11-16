@@ -179,18 +179,20 @@ describe('NAS 任务归属隔离', () => {
   it('目录写权限不足时拒绝创建任务', async () => {
     const denied = await startNasHarness({ denyWrites: ['bob'] });
     try {
-      const response = await request(denied.port, '/api/tasks', {
-        method: 'POST',
-        headers: nasHeaders('bob'),
-        body: {
-          uris: ['https://example.com/file.zip'],
-          dir: denied.root,
-        },
-      });
-      expect(response.status).toBe(403);
-      expect(
-        (response.body?.error as { code?: string } | undefined)?.code,
-      ).toBe('NAS_PERMISSION_DENIED');
+      for (const route of ['/api/tasks', '/api/TASKS', '/api/tasks/']) {
+        const response = await request(denied.port, route, {
+          method: 'POST',
+          headers: nasHeaders('bob'),
+          body: {
+            uris: ['https://example.com/file.zip'],
+            dir: denied.root,
+          },
+        });
+        expect(response.status).toBe(403);
+        expect(
+          (response.body?.error as { code?: string } | undefined)?.code,
+        ).toBe('NAS_PERMISSION_DENIED');
+      }
       expect(denied.core.addTasks).not.toHaveBeenCalled();
     } finally {
       await denied.close();

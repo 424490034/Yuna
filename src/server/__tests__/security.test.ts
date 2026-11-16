@@ -188,6 +188,11 @@ describe('敏感信息脱敏', () => {
     expect(redacted).not.toContain('abc.def');
     expect(redacted).not.toContain('secret');
     expect(redacted).not.toContain('cookie-value');
+    const header = redactSensitiveText(
+      'authorization: Basic dXNlcjpwYXNz proxy-authorization: Bearer xyz',
+    );
+    expect(header).not.toContain('dXNlcjpwYXNz');
+    expect(header).not.toContain('xyz');
   });
 
   it('未知异常不把内部信息返回给客户端', async () => {

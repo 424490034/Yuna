@@ -155,7 +155,8 @@ describe('认证身份模型', () => {
     });
     expect(device.kind).toBe('device');
     expect(device.source).toBe('device-token');
-    expect(canManageAll(device.roles)).toBe(true);
+    expect(canManageAll(device.roles)).toBe(false);
+    expect(canWriteTasks(device.roles)).toBe(true);
   });
 
   it('审计写入、脱敏与分页查询', async () => {

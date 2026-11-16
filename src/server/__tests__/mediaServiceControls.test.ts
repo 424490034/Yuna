@@ -99,6 +99,7 @@ describe('Headless 媒体任务控制', () => {
 
   it('重启时中断任务标记为失败', async () => {
     const file = join(root, 'interrupted.json');
+
     const store = createJsonMediaTaskStore(file);
     const persisted: PersistedMediaTask = {
       id: 'interrupted-task',
@@ -129,5 +130,24 @@ describe('Headless 媒体任务控制', () => {
     expect(restored?.status).toBe('failed');
     expect(restored?.interrupted).toBe(true);
     await store.flush?.();
+  });
+
+  it('持久化任务不落盘源站凭据', async () => {
+    const file = join(root, 'credentials.json');
+    const store = createJsonMediaTaskStore(file);
+    const harness = createMediaHarness(root, { store });
+    const task = await harness.service.create({
+      url: 'https://cdn.example.com/movie.m3u8',
+      dir: root,
+      headers: { Authorization: 'Bearer source-secret' },
+      cookies: [{ name: 'sid', value: 'cookie-secret' }],
+    });
+    await harness.service.waitForCompletion(task.id);
+    await store.flush?.();
+    const raw = readFileSync(file, 'utf8');
+    expect(raw).not.toContain('source-secret');
+    expect(raw).not.toContain('cookie-secret');
+    expect(raw).not.toContain('Authorization');
+    expect(raw).not.toContain('sid');
   });
 });

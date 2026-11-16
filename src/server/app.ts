@@ -311,6 +311,9 @@ export const createApp = (options: CreateAppOptions): Express => {
     }),
   );
   app.use('/api/plugins', privilegedGuard('plugins'));
+  if (options.bridge) {
+    app.use('/api/bridge', privilegedGuard('bridge'));
+  }
 
   if (nasRuntime) {
     app.use(

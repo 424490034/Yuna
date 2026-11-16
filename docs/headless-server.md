@@ -218,7 +218,7 @@ curl -s -X POST -H "Content-Type: application/json" \
 
 ### 多用户认证（OIDC / LDAP）
 
-身份模型包含三类 principal：`operator`（操作员令牌或本机回环）、`device`（设备配对令牌）、`user`（OIDC/LDAP 会话）。设备令牌为保持历史兼容仍具备完整访问能力，但来源类型与会话严格区分，配对令牌不能换取会话，会话 Cookie 也不能调用配对审批接口。
+身份模型包含三类 principal：`operator`（操作员令牌或本机回环）、`device`（设备配对令牌）、`user`（OIDC/LDAP 会话）。设备令牌仅具备下载/媒体写入与自身任务访问能力，不能修改设置、安装插件、管理用户或审批配对；配对令牌不能换取会话，会话 Cookie 也不能调用配对审批接口。
 
 **OIDC 授权码 + PKCE**
 

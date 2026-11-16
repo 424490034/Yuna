@@ -51,7 +51,8 @@ export const createNasDirectoryGuard = (
       next();
       return;
     }
-    if (req.path !== '/tasks' && req.path !== '/media') {
+    const pathname = req.path.toLowerCase().replace(/\/+$/, '') || '/';
+    if (pathname !== '/tasks' && pathname !== '/media') {
       next();
       return;
     }

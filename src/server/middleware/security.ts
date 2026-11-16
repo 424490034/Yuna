@@ -106,6 +106,11 @@ const SENSITIVE_TEXT_PATTERNS: Array<{
   { pattern: /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, replacement: '$1[REDACTED]' },
   {
     pattern:
+      /((?:proxy-)?authorization["':\s]+)(?:[A-Za-z][A-Za-z0-9._~-]*\s+)?[^\s"',]+/gi,
+    replacement: '$1[REDACTED]',
+  },
+  {
+    pattern:
       /(^|[\s?&])((?:token|secret|password|access_token|id_token|code|state)=)[^&\s]+/gi,
     replacement: '$1$2[REDACTED]',
   },
