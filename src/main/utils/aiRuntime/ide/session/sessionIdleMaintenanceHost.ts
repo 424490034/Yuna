@@ -1,12 +1,15 @@
 // info 会话空闲维护宿主：按线程注册调度器，空闲到点执行内存索引清理
 // info 维护任务不读写会话文件，避免与压缩/落盘竞争同一写锁
+// info 切换/新建/删除统一走串行队列 + 代际判定：旧会话的迟到维护不得落到新焦点
 
 import { pruneCachedSessionEntries } from './sessionStoreCore';
 import {
   createIdleMaintenanceScheduler,
+  createSerialTaskQueue,
   resolveIdleMaintenanceConfig,
   type IdleMaintenanceConfig,
   type IdleMaintenanceScheduler,
+  type IdleMaintenanceTaskContext,
 } from './sessionIdleMaintenanceCore';
 
 /** 已注册调度器（线程 id → 调度器与生效配置） */
@@ -14,6 +17,9 @@ const schedulers = new Map<
   string,
   { scheduler: IdleMaintenanceScheduler; enabled: boolean; idleMs: number }
 >();
+
+/** 焦点切换串行队列：并发切换按调用顺序逐个生效 */
+const focusQueue = createSerialTaskQueue();
 
 /** 注册入参 */
 export interface SessionIdleMaintenanceOptions {
@@ -28,20 +34,29 @@ export interface SessionIdleMaintenanceOptions {
 /**
  * 执行会话内存索引轻量清理
  * 只丢弃进程内 entries 缓存，下次读取按需从 JSONL 重建；不触碰落盘串行写链。
+ * 代际失效（新活动/切换/销毁）时直接跳过，防旧会话维护误清理新状态。
  */
 export function runSessionIndexCompaction(
   threadId: string,
-  signal?: AbortSignal,
+  context?: Pick<IdleMaintenanceTaskContext, 'signal' | 'isCurrent'>,
 ): void {
-  if (signal?.aborted) {
+  if (context?.signal?.aborted) {
+    return;
+  }
+  if (context && !context.isCurrent()) {
     return;
   }
   pruneCachedSessionEntries(threadId);
 }
 
-/** 会话出现新活动：取消待执行维护并中止在途任务 */
+/** 会话出现新活动：换代作废待执行与在途维护（迟到结果不再生效） */
 export function noteSessionIdleActivity(threadId: string): void {
   schedulers.get(threadId)?.scheduler.markActivity();
+}
+
+/** 取消待执行与在途维护（保留调度器与配置，供后续静默重新排程） */
+export function cancelSessionIdleMaintenance(threadId: string): void {
+  schedulers.get(threadId)?.scheduler.cancel();
 }
 
 /**
@@ -62,7 +77,7 @@ export function noteSessionIdleSettled(
   existing?.scheduler.dispose();
   const scheduler = createIdleMaintenanceScheduler({
     config,
-    runTask: ({ signal }) => runSessionIndexCompaction(threadId, signal),
+    runTask: (context) => runSessionIndexCompaction(threadId, context),
     ...(options.isBusy ? { isBusy: options.isBusy } : {}),
     ...(options.onError ? { onError: options.onError } : {}),
   });
@@ -90,4 +105,36 @@ export function disposeAllSessionIdleMaintenance(): void {
     entry.scheduler.dispose();
   }
   schedulers.clear();
+}
+
+/**
+ * 应用会话焦点切换（串行）
+ *
+ * 切换会话即作废旧会话的待执行/在途维护，并清掉切入线程可能残留的旧调度器（id 复用防护）；
+ * 进入的会话在下一轮结束时重新排程。并发切换按调用顺序串行执行，最终状态确定。
+ */
+export function applySessionIdleFocusChange(
+  previousThreadId: string | null | undefined,
+  nextThreadId: string | null | undefined,
+): Promise<void> {
+  return focusQueue.run(() => {
+    if (previousThreadId) {
+      cancelSessionIdleMaintenance(previousThreadId);
+    }
+    if (nextThreadId && nextThreadId !== previousThreadId) {
+      // info 切入线程可能复用了已删除线程 id：先销毁旧调度器再交给本轮静默重新排程
+      disposeSessionIdleMaintenance(nextThreadId);
+    }
+  });
+}
+
+/** 观测：线程是否仍有待执行/在途维护（测试与诊断） */
+export function isSessionIdleMaintenanceActive(threadId: string): boolean {
+  const existing = schedulers.get(threadId);
+  return existing ? existing.scheduler.isArmed || existing.scheduler.isRunning : false;
+}
+
+/** 观测：线程当前维护代际（无调度器时为 null） */
+export function readSessionIdleMaintenanceEpoch(threadId: string): number | null {
+  return schedulers.get(threadId)?.scheduler.epoch ?? null;
 }

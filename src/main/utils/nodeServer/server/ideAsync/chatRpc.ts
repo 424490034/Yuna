@@ -324,8 +324,9 @@ import {
   resolveThreadDateCwdJournal,
   resetDateCwdJournalState,
 } from '../../../aiRuntime/ide/session/dateCwdJournalHost';
-// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链）
+// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链；切换/新建/删除统一作废旧代际）
 import {
+  applySessionIdleFocusChange,
   disposeSessionIdleMaintenance,
   noteSessionIdleActivity,
   noteSessionIdleSettled,
@@ -8807,9 +8808,13 @@ async function dispatchChatRpcAction(
         // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
       };
+      // info 新建前记录原焦点线程：新建即切换，切换前的旧会话维护须立即作废
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
       writeSnapshot(snapshot);
+      // info 切换焦点串行生效：作废切出线程维护，并清掉新 id 可能复用的旧调度器
+      void applySessionIdleFocusChange(previousThreadId, thread.id);
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 嵌入抽屉新建线程（显式作用域根；不登记窗口根、不写窗口焦点，四入口互不干扰）
@@ -9271,8 +9276,14 @@ async function dispatchChatRpcAction(
     case 'threads:select': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       writeCurrentId(snapshot, yunaWinId, threadId || null);
       writeSnapshot(snapshot);
+      // info 切换会话即作废旧会话的空闲维护（串行应用，并发切换最终状态确定）；
+      // info 同一线程重复选中不算切换，保留其已排程维护
+      if (previousThreadId !== (threadId || null)) {
+        void applySessionIdleFocusChange(previousThreadId, threadId || null);
+      }
       // info 焦点登记变更定向推送发起窗口：渲染层 currentId 仅在 UI 选择路径更新，
       // 外部直连（自动化/调试）登记焦点后渲染层无感知，审批卡等门事件会被旧焦点门控丢弃
       pushIdeChatEvent(yunaWinId, { type: 'threads_focus_changed', threadId });
