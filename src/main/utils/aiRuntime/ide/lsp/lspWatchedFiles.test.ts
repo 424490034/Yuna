@@ -87,6 +87,22 @@ describe('内建忽略目录', () => {
 	});
 });
 
+describe('监听深度与基准目录', () => {
+	it('含目录分隔的 glob 标记为递归监听，浅 glob 只监听当前层', () => {
+		const deep = compileWatchPatterns({ watchers: [{ globPattern: '**/*.ts' }] }, [ROOT]);
+		const flat = compileWatchPatterns({ watchers: [{ globPattern: '*.ts' }] }, [ROOT]);
+		expect(deep[0]?.deep).toBe(true);
+		expect(flat[0]?.deep).toBe(false);
+	});
+
+	it('基准目录位于忽略目录内时仍可监听其子项', () => {
+		const base = path.resolve('/ws/node_modules/pkg');
+		const patterns = compileWatchPatterns({ watchers: [{ globPattern: `${base}/**/*.ts` }] }, [ROOT]);
+		expect(matchesWatchPattern(patterns[0]!, path.join(base, 'src/a.ts'))).toBe(true);
+		expect(matchesWatchPattern(patterns[0]!, path.join(base, 'node_modules/b.ts'))).toBe(false);
+	});
+});
+
 describe('事件映射', () => {
 	it('rename 按磁盘现状判定创建或删除，change 恒为变更', () => {
 		expect(mapFsEventType('rename', true)).toBe(1);

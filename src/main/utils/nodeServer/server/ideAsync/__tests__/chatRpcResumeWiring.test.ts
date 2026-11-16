@@ -56,7 +56,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   invalidateTurnWorkspaceFileList: jest.fn(),
   clearThreadWorkspaceContextCache: jest.fn(),
   registerTeamGateObserver: jest.fn(),
-  registerIdeThreadModelOverrideReader: jest.fn(),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),

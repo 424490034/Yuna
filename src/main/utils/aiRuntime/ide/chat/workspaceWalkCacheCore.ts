@@ -235,18 +235,30 @@ export class WorkspaceWalkCache<T> {
    * 无论哪种情况都递增代际，作废并发在途写入。
    */
   invalidate(prefix?: string): void {
-    this.#generation += 1;
     if (!prefix) {
+      this.#generation += 1;
       this.#byKey.clear();
       return;
     }
-    const target = normalizeRoot(prefix);
+    this.invalidateMany([prefix]);
+  }
+
+  /**
+   * 批量失效：一次递增代际并删除命中任一前缀的条目，避免监听器逐路径调用时
+   * 反复作废同一批在途扫描；空数组视为无失效。
+   * @param prefixes 目标路径列表（新建/删除/重命名后的受影响路径）
+   */
+  invalidateMany(prefixes: readonly string[]): void {
+    if (prefixes.length === 0) {
+      return;
+    }
+    this.#generation += 1;
+    const targets = prefixes.map(normalizeRoot).filter((target) => target.length > 0);
     const now = this.#now();
     for (const [key, entry] of this.#byKey) {
-      // info 命中前缀（含精确相等）或已过期 → 同趟删除
+      // info 命中任一路径前缀（含精确相等）或已过期 → 同趟删除
       if (
-        target === entry.root ||
-        target.startsWith(`${entry.root}/`) ||
+        targets.some((target) => target === entry.root || target.startsWith(`${entry.root}/`)) ||
         now - entry.storedAt >= this.#policy.ttlMs
       ) {
         this.#byKey.delete(key);

@@ -566,6 +566,14 @@ export function invalidateWorkspaceScanCache(targetPath?: string): void {
 }
 
 /**
+ * 批量失效工作区目录扫描缓存（外部文件监听聚合后调用）。
+ * @param targetPaths 受影响的绝对路径列表
+ */
+export function invalidateWorkspaceScanCacheMany(targetPaths: readonly string[]): void {
+  workspaceScanCache.invalidateMany(targetPaths);
+}
+
+/**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）。
  * 结果经共享缓存（键含完整遍历选项）复用；空结果在缓存年龄达标时未缓存重跑一次。
  * 异步实现走 walkWorkspace（BFS、波内并发 readdir），IO 不再阻塞主进程。
