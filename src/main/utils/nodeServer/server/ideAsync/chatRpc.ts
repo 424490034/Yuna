@@ -1364,12 +1364,24 @@ function resolveTurnDateCwdReminder(
     return null;
   }
   try {
-    const entries = getCachedSessionEntries(threadId) ?? [];
+    const cached = getCachedSessionEntries(threadId);
+    const ctx = sessionStoreContext(threadId);
+    // info 会话文件已存在但 entries 未加载：基线未知，本轮不记录（防恢复后重放旧日期）
+    const sessionExists = ctx
+      ? existsSync(
+          sessionFilePath({
+            root: ctx.root,
+            workspaceKey: ctx.meta.workspaceKey,
+            threadId,
+          }),
+        )
+      : false;
     const result = resolveThreadDateCwdJournal({
       threadId,
       cwd,
       now: Date.now(),
-      entries,
+      ...(cached ? { entries: cached } : {}),
+      sessionExists,
     });
     if (result.appended) {
       persistDateCwdJournalEntry(threadId, result.appended);

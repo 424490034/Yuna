@@ -186,4 +186,92 @@ describe('日期/工作目录 journal 宿主', () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('跨日只追加一次，同日重复解析不再记录', () => {
+    const dayOne = new Date(2026, 0, 2, 23, 59, 0).getTime();
+    const dayTwo = new Date(2026, 0, 3, 0, 1, 0).getTime();
+    const initial = resolveThreadDateCwdJournal({ threadId: 't-day', cwd: '/work', now: dayOne });
+    expect(initial.journal.entries).toHaveLength(1);
+
+    const crossed = resolveThreadDateCwdJournal({ threadId: 't-day', cwd: '/work', now: dayTwo });
+    expect(crossed.appended?.changes).toEqual(['date']);
+    expect(crossed.journal.entries).toHaveLength(2);
+
+    const again = resolveThreadDateCwdJournal({ threadId: 't-day', cwd: '/work', now: dayTwo + 60_000 });
+    expect(again.changed).toBe(false);
+    expect(again.journal.entries).toHaveLength(2);
+  });
+
+  it('工作目录迁移只追加一次，回到原目录视为再次变化', () => {
+    const now = new Date(2026, 0, 2, 9, 0, 0).getTime();
+    resolveThreadDateCwdJournal({ threadId: 't-cwd', cwd: '/work/old', now });
+    const moved = resolveThreadDateCwdJournal({ threadId: 't-cwd', cwd: '/work/new', now: now + 1000 });
+    expect(moved.appended?.changes).toEqual(['cwd']);
+    expect(moved.journal.entries).toHaveLength(2);
+
+    const repeat = resolveThreadDateCwdJournal({ threadId: 't-cwd', cwd: '/work/new', now: now + 2000 });
+    expect(repeat.changed).toBe(false);
+    expect(repeat.journal.entries).toHaveLength(2);
+
+    const back = resolveThreadDateCwdJournal({ threadId: 't-cwd', cwd: '/work/old', now: now + 3000 });
+    expect(back.appended?.changes).toEqual(['cwd']);
+    expect(back.journal.entries).toHaveLength(3);
+  });
+
+  it('相同日期与目录的提醒字节稳定（前缀不随轮次漂移）', () => {
+    const now = new Date(2026, 0, 2, 9, 0, 0).getTime();
+    const first = resolveThreadDateCwdJournal({ threadId: 't-stable-a', cwd: '/work/project', now });
+    const second = resolveThreadDateCwdJournal({ threadId: 't-stable-b', cwd: '\\work\\project\\', now });
+
+    expect(first.reminder).not.toBeNull();
+    expect(second.reminder).toBe(first.reminder);
+  });
+
+  it('会话已存在但 entries 未加载时不记录，加载后不重放旧日期', () => {
+    const now = new Date(2026, 0, 2, 9, 0, 0).getTime();
+    const unknown = resolveThreadDateCwdJournal({
+      threadId: 't-unknown',
+      cwd: '/work/project',
+      now,
+      sessionExists: true,
+    });
+    expect(unknown.changed).toBe(false);
+    expect(unknown.appended).toBeNull();
+    expect(unknown.reminder).toBeNull();
+
+    // info 加载出当日记录后不重放
+    const entries = [
+      journalEntry({ id: 'j1', at: now - 1000, date: '2026-01-02', cwd: '/work/project' }),
+    ];
+    const restored = resolveThreadDateCwdJournal({
+      threadId: 't-unknown',
+      cwd: '/work/project',
+      now,
+      entries,
+      sessionExists: true,
+    });
+    expect(restored.changed).toBe(false);
+    expect(restored.reminder).toBeNull();
+
+    // info 次日照常追加一次
+    resetDateCwdJournalState('t-unknown');
+    const nextDay = resolveThreadDateCwdJournal({
+      threadId: 't-unknown',
+      cwd: '/work/project',
+      now: now + 24 * 60 * 60 * 1000,
+      entries,
+      sessionExists: true,
+    });
+    expect(nextDay.appended?.changes).toEqual(['date']);
+  });
+
+  it('新会话（无落盘文件）首轮记初始记录', () => {
+    const result = resolveThreadDateCwdJournal({
+      threadId: 't-new',
+      cwd: '/work/project',
+      now: new Date(2026, 0, 2, 9, 0, 0).getTime(),
+      sessionExists: false,
+    });
+    expect(result.appended?.changes).toEqual(['initial']);
+  });
 });
