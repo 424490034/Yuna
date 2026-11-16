@@ -7,7 +7,10 @@ import {
   mergeSecretEntries,
   redactModelMessages,
   redactSecrets,
+  resetSecretsRedactMemo,
   secretPlaceholder,
+  secretsRedactMemoStats,
+  SECRETS_REDACT_MEMO_MAX_ENTRIES,
   MIN_SECRET_VALUE_LENGTH,
 } from '../secretsRedactCore';
 
@@ -127,6 +130,43 @@ describe('redactSecrets', () => {
     const result = redactSecrets('no secret here', secrets);
     expect(result.redactedCount).toBe(0);
     expect(result.text).toBe('no secret here');
+  });
+});
+
+describe('redactSecrets 记忆化', () => {
+  beforeEach(() => {
+    resetSecretsRedactMemo();
+  });
+
+  it('相同文本与密钥集复用结果且内容不变', () => {
+    const secrets = collectSecretEntries(['sk-1234567890abcdef']);
+    const first = redactSecrets('key sk-1234567890abcdef end', secrets);
+    const second = redactSecrets('key sk-1234567890abcdef end', secrets);
+    expect(second).toBe(first);
+    expect(second.text).toBe(`key ${secretPlaceholder('api-key')} end`);
+    expect(secretsRedactMemoStats().entries).toBe(1);
+  });
+
+  it('密钥集变化不复用旧结果', () => {
+    const text = 'key sk-1234567890abcdef end';
+    const first = redactSecrets(text, collectSecretEntries(['sk-1234567890abcdef']));
+    const second = redactSecrets(
+      text,
+      collectSecretEntries(['sk-1234567890abcdef', 'provider-key-123456']),
+    );
+    expect(second).not.toBe(first);
+    expect(second.text).toBe(first.text);
+    expect(secretsRedactMemoStats().entries).toBe(2);
+  });
+
+  it('记忆化条目数有界', () => {
+    const secrets = collectSecretEntries(['sk-1234567890abcdef']);
+    for (let index = 0; index < SECRETS_REDACT_MEMO_MAX_ENTRIES + 20; index += 1) {
+      redactSecrets(`clean text ${index}`, secrets);
+    }
+    expect(secretsRedactMemoStats().entries).toBeLessThanOrEqual(
+      SECRETS_REDACT_MEMO_MAX_ENTRIES,
+    );
   });
 });
 
