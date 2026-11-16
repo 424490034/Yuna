@@ -2,11 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { aiLogger } from '../../../logger';
 import { appendMemoryNotes, rebuildMemoryIndex } from './memdir';
 import * as memdir from './memdir';
 import {
   buildRelevantMemoryContext,
   relevantMemoryFailureGate,
+  relevantMemoryNoticeGate,
 } from './findRelevantMemories';
 import { RECALL_FAILURE_PAUSE_MS } from './recallGateCore';
 
@@ -17,11 +19,13 @@ describe('findRelevantMemories — 无辅助模型配置启发式召回', () => 
     root = path.join(process.cwd(), '.tmp-recall-test', randomUUID());
     await fs.mkdir(root, { recursive: true });
     relevantMemoryFailureGate.reset();
+    relevantMemoryNoticeGate.reset();
   });
 
   afterEach(async () => {
     jest.restoreAllMocks();
     relevantMemoryFailureGate.reset();
+    relevantMemoryNoticeGate.reset();
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -150,5 +154,34 @@ describe('findRelevantMemories — 无辅助模型配置启发式召回', () => 
       '使用 pnpm run build 构建。',
     );
     expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('召回失败提示脱敏、有界且同一失败不重复刷屏', async () => {
+    await appendMemoryNotes(root, [
+      {
+        title: '构建命令',
+        description: '项目使用 pnpm 构建',
+        type: 'project',
+        content: '使用 pnpm run build 构建。',
+      },
+    ]);
+    const token = `ghp_${'a'.repeat(30)}`;
+    jest
+      .spyOn(memdir, 'scanMemoryTopicFiles')
+      .mockRejectedValue(new Error(`recall failed with ${token} ${'x'.repeat(500)}`));
+    const warn = jest.spyOn(aiLogger, 'warn').mockImplementation(() => undefined);
+    // info logger 可能已被其他用例包裹：清空历史调用，只统计本次失败提示
+    warn.mockClear();
+
+    expect(await buildRelevantMemoryContext({ workspaceRoot: root, query: 'pnpm 构建' })).toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]?.[0] ?? '');
+    expect(message).not.toContain(token);
+    expect(message.length).toBeLessThan(260);
+
+    // info 失败暂停被手动解除后，相同失败仍处于提示冷却期：不重复刷屏
+    relevantMemoryFailureGate.reset();
+    expect(await buildRelevantMemoryContext({ workspaceRoot: root, query: 'pnpm 构建' })).toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
