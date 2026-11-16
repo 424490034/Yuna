@@ -63,6 +63,10 @@ export interface BrowserRelayServiceInfo {
   relayProtocol?: number;
   /** 扩展支持的发现协议版本 */
   extensionProtocol?: number;
+  /** relay 当前可驱动的标签总数 */
+  tabCount?: number;
+  /** relay 中停在空白页的陈旧标签数量 */
+  staleBlankTabCount?: number;
 }
 
 /** 扩展升级动作 */

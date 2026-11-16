@@ -10236,6 +10236,12 @@ export async function buildIdeToolSet(
         const hostKey =
           resolveYunaWindowHostId(interaction.yunaWinId) ??
           interaction.yunaWinId;
+        // info 命令占用者标识：区分同一 agent 的自身并发与其它 agent/线程的占用
+        const commandOwner = interaction.agentId
+          ? `agent:${interaction.agentId}`
+          : interaction.threadId
+            ? `thread:${interaction.threadId}`
+            : undefined;
         // info 每次调用顺带确保下载跟踪已装好：点击触发的下载也能被 downloadList 读取
         ensureBuiltInBrowserDownloadTracking({
           hostKey,
@@ -10498,7 +10504,10 @@ export async function buildIdeToolSet(
               const result = await awaitBrowserCommandResult(
                 hostKey,
                 command as Omit<YunaBrowserControlCommand, 'commandId'>,
-                clampCommandTimeout(input.timeoutMs ?? 20_000),
+                {
+                  timeoutMs: clampCommandTimeout(input.timeoutMs ?? 20_000),
+                  ...(commandOwner ? { owner: commandOwner } : {}),
+                },
               );
               if (!result.ok) {
                 const errText = result.error ?? 'browser command failed';

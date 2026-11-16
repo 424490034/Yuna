@@ -116,6 +116,32 @@ describe("dialog 挂起与让出", () => {
     expect(queued.accept).not.toHaveBeenCalled();
   });
 
+  it("挂起弹窗时 hover / scroll / wait_for 也立即让出且不执行动作", async () => {
+    const fake = await setupReady();
+    fake.emitDialog(makeDialog("confirm", "导出确认"));
+
+    const results = await Promise.all([
+      run({ action: "hover", selector: "#menu" }),
+      run({ action: "scroll", delta_y: 240 }),
+      run({ action: "wait_for", selector: "#done" }),
+    ]);
+
+    for (const result of results) {
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse(result.content) as {
+        dialogPending?: { pending: boolean; type: string; message: string };
+      };
+      expect(payload.dialogPending).toMatchObject({
+        pending: true,
+        type: "confirm",
+        message: "导出确认",
+      });
+    }
+    expect(fake.mouseDown).not.toHaveBeenCalled();
+    expect(fake.goto).not.toHaveBeenCalled();
+    fake.close();
+  });
+
   it("页面关闭时拒绝等待中的 dialog 动作", async () => {
     const fake = await setupReady();
     const pending = run({ action: "dialog", accept: true, timeout_ms: 5_000 });

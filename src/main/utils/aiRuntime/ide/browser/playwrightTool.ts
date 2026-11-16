@@ -659,8 +659,11 @@ export async function executePlaywrightTool(
         const loc = pickLocator(page, opts);
         const target = describeLocatorTarget(opts);
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `悬停 ${target}`;
-        const point = await humanHover(page, loc, { label: labelText });
-        return jsonResult(call, { ok: true, target, point });
+        const outcome = await raceActionWithDialog(page, humanHover(page, loc, { label: labelText }));
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, target, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
+        return jsonResult(call, { ok: true, target, point: outcome });
       }
       case "fill": {
         // info frame 级填值：指定 frame_id 时在目标帧内执行，不做主帧静默回退
@@ -730,10 +733,16 @@ export async function executePlaywrightTool(
         if (!deltaY) {
           return errorResult(call, "delta_y is required for scroll");
         }
-        await humanScroll(page, deltaY, {
-          stepPx: readNumberArg(call.arguments, "step_px") ?? 120,
-          stepDelayMs: readNumberArg(call.arguments, "step_delay_ms") ?? 30,
-        });
+        const outcome = await raceActionWithDialog(
+          page,
+          humanScroll(page, deltaY, {
+            stepPx: readNumberArg(call.arguments, "step_px") ?? 120,
+            stepDelayMs: readNumberArg(call.arguments, "step_delay_ms") ?? 30,
+          }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, deltaY, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, { ok: true, deltaY });
       }
       case "wait_for": {
@@ -746,12 +755,30 @@ export async function executePlaywrightTool(
           : "visible";
         const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 15_000;
         if (!opts.role && !opts.text && !opts.label && !opts.placeholder && !opts.testId && !opts.selector) {
-          // info 未给定位条件时退化为等待页面加载就绪
-          await page.waitForLoadState("load", { timeout: timeoutMs });
+          // info 未给定位条件时退化为等待页面加载就绪；弹窗挂起时立即让出
+          const outcome = await raceActionWithDialog(
+            page,
+            page.waitForLoadState("load", { timeout: timeoutMs }),
+          );
+          if (isDialogPendingInfo(outcome)) {
+            return jsonResult(call, { ok: true, mode: "load", dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+          }
           return jsonResult(call, { ok: true, mode: "load" });
         }
         const loc = pickLocator(page, opts);
-        await loc.waitFor({ state: waitState, timeout: timeoutMs });
+        const outcome = await raceActionWithDialog(
+          page,
+          loc.waitFor({ state: waitState, timeout: timeoutMs }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            target: describeLocatorTarget(opts),
+            state: waitState,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
         return jsonResult(call, { ok: true, target: describeLocatorTarget(opts), state: waitState });
       }
       case "evaluate": {
@@ -789,9 +816,12 @@ export async function executePlaywrightTool(
         const snap = await runBrowserQuickRead({
           label: "observe (snapshot)",
           target: page,
-          read: (signal) => snapshotPage(page, maxChars, signal),
+          read: (signal) => raceActionWithDialog(page, snapshotPage(page, maxChars, signal)),
           probe: () => page.evaluate(() => true),
         });
+        if (isDialogPendingInfo(snap)) {
+          return jsonResult(call, { ok: true, dialogPending: snap, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, snap);
       }
       case "screenshot": {
@@ -808,18 +838,28 @@ export async function executePlaywrightTool(
             if (signal.aborted) {
               throw new BrowserReadTimeoutError("browser screenshot aborted");
             }
-            // info 截图自身超时取共享剩余预算，而非重新起算完整超时
-            return await page.screenshot({
-              fullPage,
-              type: "png",
-              // info CSS 像素优先：图像位置即页面视口位置（高分屏不再放大两倍）
-              scale: "css",
-              timeout: remainingBrowserReadMs(),
-            });
+            // info 截图自身超时取共享剩余预算，并与对话框 pending 竞争；页面挂起时快速让出
+            return await raceActionWithDialog(
+              page,
+              page.screenshot({
+                fullPage,
+                type: "png",
+                // info CSS 像素尺寸：图像位置即页面视口位置，高分辨率缩放不改变坐标
+                scale: "css",
+                timeout: remainingBrowserReadMs(),
+              }),
+            );
           },
           probe: () => page.evaluate(() => true),
         });
-        // info 长边超过 2000px 时等比缩小，并记录视口映射帧供坐标动作还原
+        if (isDialogPendingInfo(rawBuffer)) {
+          return jsonResult(call, {
+            ok: true,
+            dialogPending: rawBuffer,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        // info 长边超过 2000px 时等比缩小，并记录视口映射帧，保证坐标动作可还原
         const area = fullPage ? "page" : "viewport";
         const prepared = await prepareBrowserScreenshot({
           bytes: Buffer.from(rawBuffer),
