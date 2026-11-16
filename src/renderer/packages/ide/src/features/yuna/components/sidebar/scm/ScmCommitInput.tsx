@@ -3,7 +3,7 @@
  * 键盘行为与编辑器一致：Ctrl/Cmd+Enter 提交，Esc 清除校验/内容，Alt/首末行方向键浏览历史。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as monaco from 'monaco-editor';
 import { useI18n } from '../../../i18n';
 import { ScmCodicon } from './ScmCodicon';
@@ -141,8 +141,6 @@ export function ScmCommitInput({
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	// 编辑器实例
 	const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-	// 当前内容是否为空（控制占位层显隐）
-	const [isEmpty, setIsEmpty] = useState(value.length === 0);
 	// 行高（随字号变化）
 	const lineHeight = useMemo(() => Math.round(fontSize * 1.5), [fontSize]);
 	// 是否 macOS
@@ -161,6 +159,9 @@ export function ScmCommitInput({
 	// 最新状态快照
 	const stateRef = useRef<CommitInputState>({ validation, disabled, busy });
 	stateRef.current = { validation, disabled, busy };
+	// 占位文案快照（创建时读取，后续由 updateOptions 同步）
+	const placeholderRef = useRef(placeholder);
+	placeholderRef.current = placeholder;
 	// 外部值快照（区分编辑器内改动与外部回写）
 	const valueRef = useRef(value);
 	valueRef.current = value;
@@ -179,7 +180,12 @@ export function ScmCommitInput({
 		const { minLineCount: min, maxLineCount: max, lineHeight: lh } = layoutRef.current;
 		const minHeight = min * lh + 4;
 		const maxHeight = max * lh + 4;
-		const height = Math.min(maxHeight, Math.max(minHeight, lineCount * lh));
+		// info 与 VS Code SCM 输入框一致：按内容高度夹取，换行后的真实高度也参与计算
+		const contentHeight =
+			typeof editor.getContentHeight === 'function'
+				? editor.getContentHeight() + 4
+				: lineCount * lh + 4;
+		const height = Math.min(maxHeight, Math.max(minHeight, contentHeight));
 		// 动态高度只能写内联尺寸，静态外观仍由样式类承担
 		host.style.height = `${height}px`;
 		editor.layout({ width: host.clientWidth, height });
@@ -195,27 +201,54 @@ export function ScmCommitInput({
 		const editor = monaco.editor.create(host, {
 			value: valueRef.current,
 			language: 'plaintext',
+			placeholder: placeholderRef.current,
+			ariaLabel: placeholderRef.current,
+			automaticLayout: false,
+			// info 关闭富文本悬浮/链接/内联提示，避免缺失 Markdown 服务时选区崩溃
+			hover: { enabled: false },
+			links: false,
+			colorDecorators: false,
+			inlineSuggest: { enabled: false },
+			codeLens: false,
+			occurrencesHighlight: 'off',
+			selectionHighlight: false,
+			quickSuggestions: false,
+			suggestOnTriggerCharacters: false,
+			contextmenu: true,
+			fixedOverflowWidgets: true,
 			minimap: { enabled: false },
 			lineNumbers: 'off',
 			lineNumbersMinChars: 0,
-			lineDecorationsWidth: 0,
+			lineDecorationsWidth: 6,
 			folding: false,
 			glyphMargin: false,
 			scrollBeyondLastLine: false,
 			wordWrap: 'on',
-			automaticLayout: false,
+			wrappingIndent: 'none',
+			wrappingStrategy: 'advanced',
+			renderWhitespace: 'none',
 			renderLineHighlight: 'none',
 			overviewRulerLanes: 0,
 			overviewRulerBorder: false,
 			hideCursorInOverviewRuler: true,
-			scrollbar: { vertical: 'hidden', horizontal: 'hidden' },
+			selectOnLineNumbers: false,
+			scrollbar: {
+				vertical: 'hidden',
+				horizontal: 'hidden',
+				alwaysConsumeMouseWheel: false,
+			},
+			acceptSuggestionOnEnter: 'smart',
+			dragAndDrop: true,
+			dropIntoEditor: { enabled: true },
+			formatOnType: true,
+			guides: { indentation: false },
+			defaultColorDecorators: 'never',
+			allowVariableLineHeights: false,
+			allowVariableFonts: false,
 			fontSize: initial.fontSize,
 			lineHeight: initial.lineHeight,
 			fontFamily: readUiFontFamily(),
 			padding: { top: 2, bottom: 2 },
-			suggestOnTriggerCharacters: false,
-			quickSuggestions: false,
-			contextmenu: false,
 			readOnly: stateRef.current.disabled || stateRef.current.busy,
 		});
 		editorRef.current = editor;
@@ -224,10 +257,15 @@ export function ScmCommitInput({
 		// 内容变化：更新占位显隐、重算高度并向外回传
 		const contentSub = editor.onDidChangeModelContent(() => {
 			const next = editor.getModel()?.getValue() ?? '';
-			setIsEmpty(next.length === 0);
 			applyHeight(editor);
 			if (next !== valueRef.current) {
 				callbacksRef.current.onChange(next);
+			}
+		});
+		// info 换行导致内容高度变化时同步布局
+		const contentSizeSub = editor.onDidContentSizeChange((event) => {
+			if (event.contentHeightChanged) {
+				applyHeight(editor);
 			}
 		});
 
@@ -298,6 +336,7 @@ export function ScmCommitInput({
 		return () => {
 			observer?.disconnect();
 			contentSub.dispose();
+			contentSizeSub.dispose();
 			keySub.dispose();
 			editor.dispose();
 			editorRef.current = null;
@@ -310,9 +349,15 @@ export function ScmCommitInput({
 		if (!editor) {
 			return;
 		}
-		editor.updateOptions({ fontSize, lineHeight, readOnly: disabled || busy });
+		editor.updateOptions({
+			fontSize,
+			lineHeight,
+			readOnly: disabled || busy,
+			placeholder,
+			ariaLabel: placeholder,
+		});
 		applyHeight();
-	}, [fontSize, lineHeight, disabled, busy, applyHeight]);
+	}, [fontSize, lineHeight, disabled, busy, applyHeight, placeholder]);
 
 	/** 外部值变化时写回模型（等值时不重置光标） */
 	useEffect(() => {
@@ -322,7 +367,6 @@ export function ScmCommitInput({
 			return;
 		}
 		model.setValue(value);
-		setIsEmpty(value.length === 0);
 		applyHeight(editor);
 	}, [value, applyHeight]);
 
@@ -335,20 +379,7 @@ export function ScmCommitInput({
 		<div className="ref-scmv-input-row">
 			<div className="ref-scmv-input-main">
 				<div className="ref-scmv-input-field">
-					<div
-						ref={hostRef}
-						className="ref-scmv-input"
-						role="textbox"
-						aria-multiline="true"
-						aria-label={placeholder}
-						aria-busy={busy || undefined}
-						aria-disabled={disabled || undefined}
-					/>
-					{isEmpty ? (
-						<div className="ref-scmv-input-placeholder" aria-hidden="true">
-							{placeholder}
-						</div>
-					) : null}
+					<div ref={hostRef} className="ref-scmv-input" aria-busy={busy || undefined} />
 				</div>
 				{validation ? (
 					<div className={severityClass(validation.severity)} role="status">
