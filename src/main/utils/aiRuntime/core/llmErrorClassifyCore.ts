@@ -9,7 +9,8 @@
 import { isChromiumTransientNetError } from './networkErrorCopy';
 import { parseGoogleRpcRateLimitReason } from './googleRpcErrorCore';
 import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
-import { getShouldRetryFromError } from './retryAfterCore';
+import { getHeadersFromError, getShouldRetryFromError } from './retryAfterCore';
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 
 /** 限流/额度类错误细分原因 */
 export type RateLimitReason =
@@ -80,6 +81,7 @@ export function isBillingCapText(message: string | undefined): boolean {
     CREDITS_REQUIRED_PATTERN.test(message) ||
     PREPAID_BALANCE_PATTERN.test(message) ||
     SPEND_LIMIT_PATTERN.test(message) ||
+    ZERO_ALLOWANCE_PATTERN.test(message) ||
     /\binsufficient_quota\b/i.test(message)
   );
 }
@@ -96,6 +98,17 @@ const CREDITS_EXHAUSTED_PATTERN =
 const LONG_QUOTA_WINDOW_PATTERN = /quota will reset|exhausted your capacity on this model/i;
 /** gRPC 状态名：剥离后若无可分类文案，按容量不足短退避处理 */
 const RESOURCE_EXHAUSTED_STATUS_PATTERN = /resource.?exhausted/gi;
+/** 零额度通知（响应头显式声明 0，等待窗口无法恢复） */
+const ZERO_ALLOWANCE_PATTERN = /\bx-ratelimit-limit(?:-[a-z0-9-]+)?:\s*0(?![\d.])/i;
+
+/**
+ * 构造零额度 429 的可读通知后缀，写入错误消息以便持久化轮次后仍能识别。
+ * 该文案同时被额度分类、账单墙判定与流错误分类消费。
+ * @param header 触发零额度的响应头名
+ */
+export function formatZeroAllowanceNotice(header: string): string {
+  return `(${header}: 0 — 当前套餐未为该模型授予额度，请切换模型或升级套餐)`;
+}
 
 /**
  * 从错误信息解析限流/额度细分原因
@@ -114,7 +127,8 @@ export function parseRateLimitReason(errorMessage: string): RateLimitReason {
   const hasResourceExhaustedStatus = lower !== lowerWithStatus;
 
   // info 长周期配额文案先于容量分支：quota will reset 是长等待信号，应轮换凭据
-  if (LONG_QUOTA_WINDOW_PATTERN.test(errorMessage)) {
+  // info 零额度头同样是不可等待的额度墙，其 body 常带限流措辞需优先归类
+  if (LONG_QUOTA_WINDOW_PATTERN.test(errorMessage) || ZERO_ALLOWANCE_PATTERN.test(errorMessage)) {
     return 'QUOTA_EXHAUSTED';
   }
 
@@ -345,6 +359,10 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
   }
   const message = extractErrorMessage(e);
   const status = extractErrorStatus(e);
+  // info 零额度响应头是套餐级额度墙：不等待窗口、不重放（header 未必进入持久化消息）
+  if (status === 429 && getZeroRateLimitHeader(getHeadersFromError(e)) !== undefined) {
+    return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };
+  }
   // info 流内错误帧挂载的 RPC details 重建为 JSON 信封参与分类，不影响用户文案
   const rpcEnvelope = buildRpcEnvelopeText(e);
   const classifyText = rpcEnvelope ? `${message}\n${rpcEnvelope}` : message;

@@ -10,6 +10,8 @@ import {
   type SseKeepaliveMarker,
 } from './streamKeepaliveCore';
 import { buildInBandStreamError } from './inBandStreamErrorCore';
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -240,6 +242,13 @@ export async function* parseSseStream(
     } catch {
       // info 非 JSON 或解析失败，使用原始 body
       userMessage = `HTTP ${response.status}: ${errorBody.substring(0, 200)}`;
+    }
+
+    // info 429 零额度头不随持久化轮次保留，写入消息供重试裁决与用户提示识别
+    const zeroAllowanceHeader =
+      response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+    if (zeroAllowanceHeader) {
+      userMessage += ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`;
     }
 
     const error = new Error(userMessage);
