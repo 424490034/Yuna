@@ -74,6 +74,33 @@ export interface AuthRotationOptions {
   currentAccountKey?: () => string | undefined;
   // info 请求的主账户 Key：主 Key 回收与无可用账户时的回退目标（缺省取候选首位，兼容既有调用方）
   primaryKey?: string;
+  // info 轮换时同步重绑请求体身份（如元数据 user_id），保证身份属于实际服务账户
+  rewriteBodyOnAccountSwitch?: (body: string, fromKey: string, toKey: string) => string;
+}
+
+/** 轮换后按需重绑请求体身份（缺省不处理或非文本体原样保留） */
+function applyBodyIdentityRewrite(
+  request: { body?: ArrayBuffer },
+  fromKey: string,
+  toKey: string,
+  rewrite?: (body: string, fromKey: string, toKey: string) => string,
+): void {
+  if (!rewrite || !request.body) {
+    return;
+  }
+  try {
+    const text = new TextDecoder().decode(request.body);
+    const next = rewrite(text, fromKey, toKey);
+    if (next !== text) {
+      const encoded = new TextEncoder().encode(next);
+      request.body = encoded.buffer.slice(
+        encoded.byteOffset,
+        encoded.byteOffset + encoded.byteLength,
+      ) as ArrayBuffer;
+    }
+  } catch {
+    // info 非文本体或解析失败时保持原体，避免阻断轮换
+  }
 }
 
 /**
@@ -123,6 +150,7 @@ export function withAuthKeyRotation(
       const rewritten = rewriteRequestKey(request.url, request.headers, sdkKey, preferred);
       request.url = rewritten.url;
       request.headers = rewritten.headers;
+      applyBodyIdentityRewrite(request, sdkKey, preferred, options?.rewriteBodyOnAccountSwitch);
     }
     // info 模型级 404 判定复用本次请求体，避免重复解析
     const detectModelNotFound = (target: Response): Promise<boolean> =>
@@ -146,6 +174,7 @@ export function withAuthKeyRotation(
         const rewritten = rewriteRequestKey(request.url, request.headers, current, refreshed);
         request.url = rewritten.url;
         request.headers = rewritten.headers;
+        applyBodyIdentityRewrite(request, current, refreshed, options?.rewriteBodyOnAccountSwitch);
         current = refreshed;
         tried.add(refreshed);
         response = await baseFetch(buildRequest(request));
@@ -181,6 +210,7 @@ export function withAuthKeyRotation(
       const rewritten = rewriteRequestKey(request.url, request.headers, current, next);
       request.url = rewritten.url;
       request.headers = rewritten.headers;
+      applyBodyIdentityRewrite(request, current, next, options?.rewriteBodyOnAccountSwitch);
       current = next;
       tried.add(next);
       response = await baseFetch(buildRequest(request));
