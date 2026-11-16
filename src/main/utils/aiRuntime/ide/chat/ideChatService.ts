@@ -154,7 +154,10 @@ import {
 import { createPersistedCredentialPinStore } from '../../core/credentialPinPersistence';
 // info 模型提及记录类型（授权落库回调载荷与提及候选清单形状）
 import type { ModelMention, ModelMentionCandidate } from '../../core/modelMentionCore';
-import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
+import {
+  resolveMidTurnCompactionSummary,
+  selectMidTurnCompactionRange,
+} from './midTurnCompactionCore';
 // info 工具产物存储（多模态图片外置为引用，落库不再携带 base64）
 import { ToolArtifactStore } from './toolArtifactStore';
 import type { StructuredImageSpiller } from './assistantPayloadSpillCore';
@@ -948,6 +951,7 @@ import {
   classifyPayloadRejection,
   createIncompleteRecoveryState,
   recordIncompleteRecovery,
+  shouldSuppressSmallWindowCompaction,
 } from './compactionGuardCore';
 // info 非压缩重试纯核：流停续跑预算（文本保留半截续跑 / 仅思考安全丢弃重试）
 import {
@@ -2563,6 +2567,14 @@ const lastCompactionTokensAfterByThread = createThreadScopedRegistry<number>(
   COMPACTION_TOKENS_BY_THREAD_MAX,
 );
 
+/**
+ * 每线程最近一次阈值压缩完成时刻（毫秒）：
+ * 发送前预闸与轮内触发链共用同一冷却判定基准，避免跨轮压缩刚完成又被下一次发送重复触发。
+ */
+const lastCompactionAtByThread = createThreadScopedRegistry<number>(
+  COMPACTION_TOKENS_BY_THREAD_MAX,
+);
+
 /** 固定上下文死路告警去重登记（每线程每次死路仅提示一次，恢复或线程删除后清除） */
 const fixedContextDeadEndNotifiedThreads = createThreadScopedRegistry<true>(
   COMPACTION_DEAD_END_NOTICE_BY_THREAD_MAX,
@@ -2571,6 +2583,16 @@ const fixedContextDeadEndNotifiedThreads = createThreadScopedRegistry<true>(
 /** 记录线程最近一次压缩后的残余 token（超容量 FIFO 淘汰） */
 function rememberCompactionTokensAfter(threadId: string, tokens: number): void {
   lastCompactionTokensAfterByThread.set(threadId, tokens);
+}
+
+/** 记录线程最近一次压缩完成时刻（小窗冷却判定基准） */
+function rememberCompactionAt(threadId: string, atMs: number): void {
+  lastCompactionAtByThread.set(threadId, atMs);
+}
+
+/** 读取线程最近一次压缩完成时刻（无记录返回 undefined） */
+function readCompactionAt(threadId: string): number | undefined {
+  return lastCompactionAtByThread.get(threadId);
 }
 
 /** 读取线程最近一次压缩后的残余 token（无记录返回 undefined） */
@@ -2584,7 +2606,7 @@ function consumeCompactionTokensAfter(threadId: string): void {
 }
 
 /** 固定上下文死路首次告警判定（true=本次需要提示并登记去重） */
-function claimFixedContextDeadEndNotice(threadId: string): boolean {
+export function claimFixedContextDeadEndNotice(threadId: string): boolean {
   if (fixedContextDeadEndNotifiedThreads.has(threadId)) {
     return false;
   }
@@ -2593,13 +2615,14 @@ function claimFixedContextDeadEndNotice(threadId: string): boolean {
 }
 
 /** 固定上下文回到恢复带内后清除告警去重登记（下次死路重新提示一次） */
-function clearFixedContextDeadEndNotice(threadId: string): void {
+export function clearFixedContextDeadEndNotice(threadId: string): void {
   fixedContextDeadEndNotifiedThreads.delete(threadId);
 }
 
 /** 线程删除时回收压缩进度与告警去重登记（防进程级注册表随线程数累积） */
 function forgetThreadCompactionProgress(threadId: string): void {
   lastCompactionTokensAfterByThread.delete(threadId);
+  lastCompactionAtByThread.delete(threadId);
   fixedContextDeadEndNotifiedThreads.delete(threadId);
 }
 
@@ -20601,8 +20624,9 @@ export async function runIdeChatTurn(
         `stable=${stableAppendForHead.length} tools=${turnToolNames.length}`,
     );
     aiLogger.debug(`[ide-agent] 顶层工具: ${turnToolNames.join(',')}`);
-    // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准，0=本轮无记录）
-    let lastCompactionAtMs = 0;
+    // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准）
+    // info 初值取线程级记录：跨轮压缩刚完成时，本条发送同样受冷却保护
+    let lastCompactionAtMs = threadId ? (readCompactionAt(threadId) ?? 0) : 0;
     // info 阈值压缩预闸阻断标记：固定上下文死路时轮末阻断自动续跑，本轮仍正常发送
     let compactionAutoContinueHold = false;
     // info 发送前压缩阈值：设置域覆盖命中当前模型时与轮内 step 同源，未命中保持 undefined（零漂移）
@@ -20627,11 +20651,9 @@ export async function runIdeChatTurn(
       },
     );
     tokenizePrefixStage?.end();
-    // info 本次发送生效阈值：配置命中用覆盖值，否则沿用窗口公式（计量/日志/压缩同刻度）
-    const effectiveThresholdTokens =
-      preSendThreshold.source === 'config'
-        ? preSendThreshold.thresholdTokens
-        : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+    // info 本次发送生效阈值：统一取档位解析结果（配置命中/窗口档位/公式回退），
+    // info 与轮内 step 阈值同源；禁止再按窗口公式另算一份造成双阈值口径
+    const effectiveThresholdTokens = preSendThreshold.thresholdTokens;
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
     const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 压缩前上下文估算：预闸只在本应触发阈值压缩时生效
@@ -20646,24 +20668,42 @@ export async function runIdeChatTurn(
     const lastCompactionTokensAfter = threadId
       ? readCompactionTokensAfter(threadId)
       : undefined;
-    // info 预闸结论：固定上下文死路/上轮未降时跳过本轮阈值压缩
+    // info 小窗压缩冷却：压缩刚完成后的发送同样受冷却保护（与轮内触发链同一判定函数）
+    const sendSmallWindowCooldown = shouldSuppressSmallWindowCompaction({
+      windowTokens: contextWindowTokens,
+      lastCompactAt: lastCompactionAtMs,
+      now: Date.now(),
+    });
+    // info 预闸结论：固定上下文死路/小窗冷却/上轮未降时跳过本轮阈值压缩
     const thresholdCompactionGate = evaluateThresholdCompactionGateAndConsume(
       {
         fixedContextTokens: fixedContextTokensForCompaction,
         thresholdTokens: effectiveThresholdTokens,
         currentContextTokens: preCompactTokens,
         ...(lastCompactionTokensAfter !== undefined ? { lastCompactionTokensAfter } : {}),
+        ...(sendSmallWindowCooldown ? { smallWindowCooldown: true } : {}),
       },
       // info 上轮未降抑制命中即消费：清除残余记录，下一轮重新允许阈值压缩
       threadId ? () => consumeCompactionTokensAfter(threadId) : undefined,
     );
+    // info 发送前固定上下文死路首次提示标记：日志与 UI 事件共用同一次登记，避免每轮重复告警
+    let sendFixedContextDeadEndFirstNotice = false;
     // info 是否跳过本轮阈值压缩
     const skipThresholdCompaction = thresholdCompactionGate.action === 'skip';
     if (skipThresholdCompaction) {
       if (thresholdCompactionGate.reason === 'fixed-context-dead-end') {
         compactionAutoContinueHold = true;
-        aiLogger.warn(
-          `[ide-agent] 阈值压缩预闸命中（固定上下文死路）: threadId=${threadId}, prefix=${fixedContextTokensForCompaction}, threshold=${effectiveThresholdTokens}, band=${thresholdCompactionGate.recoveryBandTokens}，跳过本轮压缩并阻断自动续跑`,
+        sendFixedContextDeadEndFirstNotice = threadId
+          ? claimFixedContextDeadEndNotice(threadId)
+          : true;
+        if (sendFixedContextDeadEndFirstNotice) {
+          aiLogger.warn(
+            `[ide-agent] 阈值压缩预闸命中（固定上下文死路）: threadId=${threadId}, prefix=${fixedContextTokensForCompaction}, threshold=${effectiveThresholdTokens}, band=${thresholdCompactionGate.recoveryBandTokens}，跳过本轮压缩并阻断自动续跑`,
+          );
+        }
+      } else if (thresholdCompactionGate.reason === 'small-window-cooldown') {
+        aiLogger.info(
+          `[ide-agent] 阈值压缩预闸命中（小窗冷却）: threadId=${threadId}, lastCompactAt=${lastCompactionAtMs}, threshold=${effectiveThresholdTokens}，跳过本轮压缩`,
         );
       } else {
         aiLogger.warn(
@@ -20715,8 +20755,9 @@ export async function runIdeChatTurn(
             }
           : {}),
       },
-      // info 仅设置域命中（source=config）时覆盖发送前阈值；其余来源保持既有公式
-      preSendThreshold.source === 'config' ? preSendThreshold.thresholdTokens : undefined,
+      // info 发送前阈值统一透传档位解析结果：配置命中/窗口档位/公式回退与门禁同源，
+      // info 避免内部再按窗口公式另算导致小窗实际触发阈值高于预闸阈值
+      effectiveThresholdTokens,
       threadId,
       resolution.config.modelId,
     );
@@ -20806,8 +20847,11 @@ export async function runIdeChatTurn(
       level: compacted.level,
     });
     if (compacted.level !== 'none') {
-      // info 记录压缩完成时刻：供轮内触发链的小窗冷却护栏判定
+      // info 记录压缩完成时刻：轮内触发链与后续发送的小窗冷却护栏共用同一基准
       lastCompactionAtMs = Date.now();
+      if (threadId) {
+        rememberCompactionAt(threadId, lastCompactionAtMs);
+      }
       // info 记录压缩后残余：下一轮阈值压缩据此判定上轮是否已降下来；
       // info 残余统一采用「usage 锚定估算（无锚回退本地估算 + 固定上下文前缀）」口径，
       // info 与发送前预闸的当前上下文判定同源，禁止再用 UI 计量值/轮内拼接值混写同一字段
@@ -20826,10 +20870,11 @@ export async function runIdeChatTurn(
     // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
     // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
     if (compacted.incompressible) {
-      // info 告警去重：同一线程连续死路只提示一次，固定上下文回到恢复带后再重新武装
-      const shouldNotifyDeadEnd = threadId
-        ? claimFixedContextDeadEndNotice(threadId)
-        : true;
+      // info 告警去重：同一线程连续死路只提示一次，固定上下文回到恢复带后再重新武装；
+      // info 发送前预闸已登记过首次提示时直接复用，否则此处补登记（压缩内部检出死路路径）
+      const shouldNotifyDeadEnd =
+        sendFixedContextDeadEndFirstNotice ||
+        (threadId ? claimFixedContextDeadEndNotice(threadId) : true);
       if (shouldNotifyDeadEnd) {
         aiLogger.warn(
           `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${effectiveThresholdTokens}（system prompt/工具定义主导），跳过自动压缩`,
@@ -22040,12 +22085,15 @@ export async function runIdeChatTurn(
             } finally {
               timeoutManager.resume();
             }
-            const segmentSummary =
-              compactedSegment.lastSummary ||
-              compactedSegment.items.map((item) => item.content).join('\n\n');
+            // info 轮内摘要只接受完整摘要产物（lastSummary）；缺失即视为本次压缩无进展，
+            // info 禁止用原始条目拼接冒充摘要——截断/失败产物不得进入账本
+            const segmentSummary = resolveMidTurnCompactionSummary(
+              compactedSegment.lastSummary,
+            );
             if (segmentSummary) {
-              // info 记录轮内压缩完成时刻：供触发链小窗冷却护栏判定
+              // info 记录轮内压缩完成时刻：触发链与后续发送的小窗冷却护栏共用同一基准
               lastCompactionAtMs = Date.now();
+              rememberCompactionAt(threadId, lastCompactionAtMs);
               aiLogger.info(
                 `[ide-agent] 轮内压缩摘要完成: threadId=${threadId}, from=${selection.startIndex}, to=${selection.endIndex}, chars=${selection.charCount}`,
               );
