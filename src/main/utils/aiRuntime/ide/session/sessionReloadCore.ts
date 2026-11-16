@@ -21,6 +21,8 @@ export interface ReloadedSessionMeta {
   lastActiveAt: number;
   /** 文件体积（字节） */
   sizeBytes?: number;
+  /** 是否存在未投递的后台结果（重启对账优先补投） */
+  hasUndeliveredResult?: boolean;
 }
 
 /** 续跑结论 */
@@ -31,6 +33,8 @@ export interface SessionResumePlan {
   readOnly: ReloadedSessionMeta[];
   /** 丢弃的会话（文件损坏 / 无 id） */
   dropped: string[];
+  /** 存在未投递后台结果的会话（只补投结果，不重跑命令） */
+  pendingResults: ReloadedSessionMeta[];
   /** 逐条说明 */
   notes: string[];
 }
@@ -47,14 +51,22 @@ export const SESSION_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
  */
 export function planSessionResume(
   sessions: readonly ReloadedSessionMeta[],
-  options?: { windowMs?: number; now?: number; enabled?: boolean },
+  options?: {
+    windowMs?: number;
+    now?: number;
+    enabled?: boolean;
+    /** 只把存在未投递结果的会话列为可续跑（无待补投递则只读保留，不自动重跑） */
+    pendingResultsOnly?: boolean;
+  },
 ): SessionResumePlan {
   const windowMs = options?.windowMs ?? SESSION_RESUME_WINDOW_MS;
   const now = options?.now ?? Date.now();
   const enabled = options?.enabled !== false;
+  const pendingResultsOnly = options?.pendingResultsOnly === true;
   const resumable: ReloadedSessionMeta[] = [];
   const readOnly: ReloadedSessionMeta[] = [];
   const dropped: string[] = [];
+  const pendingResults: ReloadedSessionMeta[] = [];
   const notes: string[] = [];
 
   for (const session of sessions) {
@@ -68,17 +80,28 @@ export function planSessionResume(
       notes.push(`${session.sessionId}：续跑开关关闭，只读保留`);
       continue;
     }
+    const hasPending = session.hasUndeliveredResult === true;
+    if (pendingResultsOnly && !hasPending) {
+      readOnly.push(session);
+      notes.push(`${session.sessionId}：无未投递结果，只读保留（不自动重跑）`);
+      continue;
+    }
     const idleMs = now - session.lastActiveAt;
     if (idleMs <= windowMs) {
       resumable.push(session);
-      notes.push(`${session.sessionId}：活跃（空闲 ${Math.round(idleMs / 60_000)} 分钟），可续跑`);
+      if (hasPending) {
+        pendingResults.push(session);
+        notes.push(`${session.sessionId}：存在未投递结果，补投一次后继续`);
+      } else {
+        notes.push(`${session.sessionId}：活跃（空闲 ${Math.round(idleMs / 60_000)} 分钟），可续跑`);
+      }
       continue;
     }
     readOnly.push(session);
     notes.push(`${session.sessionId}：超出活跃窗口，只读保留`);
   }
 
-  return { resumable, readOnly, dropped, notes };
+  return { resumable, readOnly, dropped, pendingResults, notes };
 }
 
 /**

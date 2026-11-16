@@ -169,4 +169,28 @@ describe('会话重载续跑', () => {
     expect(hint).toContain('s1');
     expect(hint).toContain('gpt-4o');
   });
+
+  it('存在未投递结果的会话进入补投递清单', () => {
+    const plan = planSessionResume(
+      [
+        { sessionId: 's1', lastActiveAt: now - 60_000, hasUndeliveredResult: true },
+        { sessionId: 's2', lastActiveAt: now - 60_000 },
+      ],
+      { now },
+    );
+    expect(plan.pendingResults.map((item) => item.sessionId)).toEqual(['s1']);
+  });
+
+  it('只恢复未投递结果时无待补投递的会话只读保留', () => {
+    const plan = planSessionResume(
+      [
+        { sessionId: 's1', lastActiveAt: now - 60_000, hasUndeliveredResult: true },
+        { sessionId: 's2', lastActiveAt: now - 60_000 },
+      ],
+      { now, pendingResultsOnly: true },
+    );
+    expect(plan.resumable.map((item) => item.sessionId)).toEqual(['s1']);
+    expect(plan.readOnly.map((item) => item.sessionId)).toEqual(['s2']);
+    expect(plan.notes.join(' ')).toContain('不自动重跑');
+  });
 });
