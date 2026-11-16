@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { DownloadFilesWindow } from '../../index';
+import { DownloadFilesWindow } from '../../DownloadFilesWindow';
 import { DISCLAIMER_VERSION } from '../types';
 
 /** 当前窗口状态 */
