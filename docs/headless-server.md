@@ -587,7 +587,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 > `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
 
-Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个分区：支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态。
+Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌登录、OIDC 跳转、LDAP 用户名/密码登录、退出登录；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态。
 
 ## 5. 安全模型
 
@@ -714,7 +714,7 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 全链路已补齐主链路**：当前支持种子/Metalink 添加、infoHash 去重、输出冲突拒绝、批量暂停/恢复/删除、等待队列移动、重加/重下、停止做种与受目录白名单约束的文件删除。仍未迁移：磁力元数据预取事件流（Headless 仅提供轮询就绪信号）、持久化种子缓存（当前为进程内存）、BT 存储操作日志与桌面端通知；外部插件运行时已在第 10 节落地。种子/Metalink 载荷受全局 100KB JSON 上限约束，解码后上限 64KiB。
 3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。通知偏好 UI 已支持启用、完成、失败与静默；尚未迁移：桌面端系统通知通道、系统/插件分类开关、静默时段、完整下载元数据（tracker/peer/文件级统计）与跨进程通知总线。NAT 诊断、GeoIP 与限速核心已抽离为 Headless 可注入服务，但路由注册、环境变量解析与装配层接线仍待统一接入。
-4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计与任务/历史/通知归属隔离。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token 与前端登录页（当前由 API/反向代理发起授权）。
+4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计、任务/历史/通知归属隔离，以及 Web UI 登录门与 operator/admin 管理页。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token。
 5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
 6. **MDXP**：已实现自有协议的任务管理子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 

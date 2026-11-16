@@ -9,7 +9,46 @@
     <link rel="stylesheet" href="/features.css" />
   </head>
   <body>
-    <div class="page">
+    <section id="auth-gate" class="auth-gate" hidden>
+      <div class="auth-gate__card">
+        <h1>Yuna Headless Server</h1>
+        <p class="hint">登录后管理下载、媒体、历史与设置。</p>
+        <form id="auth-token-form" class="form">
+          <div class="field">
+            <label for="auth-token">操作员令牌</label>
+            <input
+              id="auth-token"
+              type="password"
+              autocomplete="current-password"
+              placeholder="YUNA_AUTH_TOKEN"
+            />
+          </div>
+          <button id="auth-token-submit" type="submit">使用令牌登录</button>
+        </form>
+        <div id="auth-oidc-row" class="actions" hidden>
+          <a id="auth-oidc-link" class="button--ghost" href="/api/auth/oidc/login?returnTo=/">
+            使用 OIDC 登录
+          </a>
+        </div>
+        <form id="auth-ldap-form" class="form" hidden>
+          <div class="field">
+            <label for="auth-ldap-username">LDAP 用户名</label>
+            <input id="auth-ldap-username" type="text" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="auth-ldap-password">密码</label>
+            <input
+              id="auth-ldap-password"
+              type="password"
+              autocomplete="current-password"
+            />
+          </div>
+          <button id="auth-ldap-submit" type="submit">使用 LDAP 登录</button>
+        </form>
+        <div id="auth-error" class="alert" hidden></div>
+      </div>
+    </section>
+    <div id="app-page" class="page" hidden>
       <header class="topbar">
         <div>
           <h1>Yuna Headless Server</h1>
@@ -20,6 +59,10 @@
             <span class="status__dot"></span>
             <span id="engine-text">连接中</span>
           </div>
+          <span id="auth-user" class="badge" hidden></span>
+          <button id="logout-button" class="button--ghost button--sm" type="button" hidden>
+            退出
+          </button>
           <button id="refresh-all" class="button--ghost button--sm" type="button">
             刷新
           </button>
@@ -82,6 +125,17 @@
         </button>
         <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">
           设置
+        </button>
+        <button
+          id="admin-tab"
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="admin"
+          aria-selected="false"
+          hidden
+        >
+          管理
         </button>
       </nav>
 
@@ -864,6 +918,44 @@
           <div id="geoip-error" class="alert" hidden></div>
         </section>
       </section>
+
+      <section class="tab-panel" data-panel="admin" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>用户与角色</h2>
+            <button id="admin-users-refresh" class="button--ghost button--sm" type="button">
+              刷新
+            </button>
+          </div>
+          <div id="admin-users" class="record-list"></div>
+          <div id="admin-users-empty" class="empty" hidden>暂无用户</div>
+          <div id="admin-users-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>会话</h2>
+            <button id="admin-sessions-refresh" class="button--ghost button--sm" type="button">
+              刷新
+            </button>
+          </div>
+          <div id="admin-sessions" class="record-list"></div>
+          <div id="admin-sessions-empty" class="empty" hidden>暂无会话</div>
+          <div id="admin-sessions-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>审计日志</h2>
+            <button id="admin-audit-refresh" class="button--ghost button--sm" type="button">
+              刷新
+            </button>
+          </div>
+          <div id="admin-audit" class="record-list"></div>
+          <div id="admin-audit-empty" class="empty" hidden>暂无审计记录</div>
+          <div id="admin-audit-error" class="alert" hidden></div>
+        </section>
+      </section>
     </div>
 
     <div id="modal" class="modal" hidden>
@@ -889,6 +981,7 @@
     <script src="/features-notifications.js"></script>
     <script src="/features-plugins.js"></script>
     <script src="/features-settings.js"></script>
+    <script src="/features-admin.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

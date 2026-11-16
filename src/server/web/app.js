@@ -13,6 +13,7 @@
 
   var state = {
     activeTab: 'download',
+    principal: null,
   };
 
   var elements = {
@@ -22,6 +23,18 @@
     appNotice: document.getElementById('app-notice'),
     refreshAll: document.getElementById('refresh-all'),
     tokenInput: document.getElementById('token'),
+    authGate: document.getElementById('auth-gate'),
+    appPage: document.getElementById('app-page'),
+    authTokenForm: document.getElementById('auth-token-form'),
+    authToken: document.getElementById('auth-token'),
+    authError: document.getElementById('auth-error'),
+    authOidcRow: document.getElementById('auth-oidc-row'),
+    authLdapForm: document.getElementById('auth-ldap-form'),
+    authLdapUsername: document.getElementById('auth-ldap-username'),
+    authLdapPassword: document.getElementById('auth-ldap-password'),
+    authUser: document.getElementById('auth-user'),
+    logoutButton: document.getElementById('logout-button'),
+    adminTab: document.getElementById('admin-tab'),
     statDownload: document.getElementById('stat-download'),
     statUpload: document.getElementById('stat-upload'),
     statActive: document.getElementById('stat-active'),
@@ -81,8 +94,128 @@
     ui.showError(element, message || fallback);
   }
 
+  /** 判断是否可进入管理页 */
+  function canManage() {
+    var roles = (state.principal && state.principal.roles) || [];
+    return roles.indexOf('operator') >= 0 || roles.indexOf('admin') >= 0;
+  }
+
+  /** 显示登录页 */
+  function showAuthGate() {
+    if (elements.authGate) {
+      elements.authGate.hidden = false;
+    }
+    if (elements.appPage) {
+      elements.appPage.hidden = true;
+    }
+  }
+
+  /** 显示主应用 */
+  function showApp() {
+    if (elements.authGate) {
+      elements.authGate.hidden = true;
+    }
+    if (elements.appPage) {
+      elements.appPage.hidden = false;
+    }
+    if (elements.authUser && state.principal) {
+      elements.authUser.textContent =
+        state.principal.displayName ||
+        state.principal.username ||
+        state.principal.kind ||
+        '已登录';
+      elements.authUser.hidden = false;
+    }
+    if (elements.logoutButton) {
+      elements.logoutButton.hidden = false;
+    }
+    if (elements.adminTab) {
+      elements.adminTab.hidden = !canManage();
+    }
+  }
+
+  /** 加载可用登录方式 */
+  async function loadAuthProviders() {
+    try {
+      var status = await api.authStatus();
+      var providers = await api.authProviders();
+      var auth = (status && status.auth) || {};
+      var available = (providers && providers.providers) || {};
+      if (elements.authOidcRow) {
+        elements.authOidcRow.hidden = !(auth.oidcEnabled && available.oidc);
+      }
+      if (elements.authLdapForm) {
+        elements.authLdapForm.hidden = !(auth.ldapEnabled && available.ldap);
+      }
+    } catch (_error) {
+      // 登录方式探测失败时保留令牌登录
+    }
+  }
+
+  /** 检查当前认证状态 */
+  async function checkAuth() {
+    try {
+      var payload = await api.authSession();
+      state.principal = payload && payload.principal ? payload.principal : null;
+      showApp();
+      return true;
+    } catch (error) {
+      state.principal = null;
+      showAuthGate();
+      if (error && error.status !== 401) {
+        ui.showError(elements.authError, error.message || '认证失败');
+      }
+      await loadAuthProviders();
+      return false;
+    }
+  }
+
+  /** 初始化登录表单 */
+  function initAuthForms() {
+    if (elements.authTokenForm) {
+      elements.authTokenForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        ui.clearError(elements.authError);
+        api.setToken(elements.authToken ? elements.authToken.value.trim() : '');
+        if (await checkAuth()) {
+          window.location.reload();
+          return;
+        }
+        api.setToken('');
+        ui.showError(elements.authError, '令牌无效或权限不足');
+      });
+    }
+    if (elements.authLdapForm) {
+      elements.authLdapForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        ui.clearError(elements.authError);
+        try {
+          await api.loginLdap(
+            elements.authLdapUsername.value.trim(),
+            elements.authLdapPassword.value,
+          );
+          window.location.reload();
+        } catch (error) {
+          ui.showError(elements.authError, error.message || 'LDAP 登录失败');
+        }
+      });
+    }
+    if (elements.logoutButton) {
+      elements.logoutButton.addEventListener('click', async function () {
+        elements.logoutButton.disabled = true;
+        try {
+          await api.logout();
+        } catch (_error) {
+          // 本地令牌仍需清理
+        }
+        api.setToken('');
+        window.location.reload();
+      });
+    }
+  }
+
   /**
-   * 读取已保存标签页
+   * 读取已保存的标签页
    * @returns 标签页标识
    */
   function readStoredTab() {
@@ -113,6 +246,9 @@
   function setActiveTab(tab, options) {
     var config = options || {};
     var target = features[tab] ? tab : 'download';
+    if (target === 'admin' && !canManage()) {
+      target = 'download';
+    }
     state.activeTab = target;
     elements.tabs.forEach(function (button) {
       var active = button.dataset.tab === target;
@@ -258,16 +394,23 @@
   /**
    * 启动应用
    */
-  function start() {
+  async function start() {
+    api.setToken(api.readStoredToken());
+    if (elements.tokenInput) {
+      elements.tokenInput.value = api.getToken();
+    }
+    if (elements.authToken) {
+      elements.authToken.value = api.getToken();
+    }
+    initAuthForms();
+    if (!(await checkAuth())) {
+      return;
+    }
     initTabs();
     initFeatures();
     initGlobalEvents();
     var storedTab = readStoredTab();
     setActiveTab(storedTab, { skipActivate: true });
-    api.setToken(api.readStoredToken());
-    if (elements.tokenInput) {
-      elements.tokenInput.value = api.getToken();
-    }
     loadHealth();
     Promise.all([
       loadStats(),
@@ -280,5 +423,5 @@
     schedulePoll();
   }
 
-  start();
+  void start();
 })();

@@ -269,6 +269,32 @@ const fetchMock = jest.fn(async (input: unknown) => {
   if (url.includes('/api/auth/pair/pending')) {
     return okResponse({ requests: [] });
   }
+  if (url.includes('/api/auth/sessions')) {
+    return okResponse({ sessions: [] });
+  }
+  if (url.includes('/api/auth/session')) {
+    return okResponse({
+      principal: {
+        id: 'operator',
+        kind: 'operator',
+        username: 'operator',
+        displayName: 'Operator',
+        roles: ['operator'],
+      },
+    });
+  }
+  if (url.includes('/api/auth/status')) {
+    return okResponse({ auth: { oidcEnabled: false, ldapEnabled: false } });
+  }
+  if (url.includes('/api/auth/providers')) {
+    return okResponse({ providers: { oidc: false, ldap: false } });
+  }
+  if (url.includes('/api/users')) {
+    return okResponse({ users: [], total: 0 });
+  }
+  if (url.includes('/api/audit')) {
+    return okResponse({ entries: [], total: 0 });
+  }
   return okResponse({});
 });
 
@@ -297,6 +323,7 @@ describe('web ui smoke', () => {
     requireWeb('../web/features-notifications.js');
     requireWeb('../web/features-plugins.js');
     requireWeb('../web/features-settings.js');
+    requireWeb('../web/features-admin.js');
     requireWeb('../web/app.js');
   });
 
@@ -307,7 +334,8 @@ describe('web ui smoke', () => {
 
   it('初始化全部分区且元素齐全', async () => {
     await flush();
-    expect(document.querySelectorAll('.tab[data-tab]')).toHaveLength(6);
+    expect(document.querySelectorAll('.tab[data-tab]')).toHaveLength(7);
+    expect(document.getElementById('admin-tab')?.hidden).toBe(false);
     expect(document.querySelectorAll('#tasks-body tr')).toHaveLength(1);
     expect(document.getElementById('tasks-body')).not.toBeNull();
     expect(document.getElementById('media-list')).not.toBeNull();
@@ -324,7 +352,14 @@ describe('web ui smoke', () => {
   });
 
   it('标签页切换只展示一个分区', async () => {
-    const names = ['media', 'history', 'notifications', 'plugins', 'settings'];
+    const names = [
+      'media',
+      'history',
+      'notifications',
+      'plugins',
+      'settings',
+      'admin',
+    ];
     for (const name of names) {
       const tab = document.querySelector<HTMLButtonElement>(
         `.tab[data-tab="${name}"]`,

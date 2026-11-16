@@ -68,6 +68,7 @@
       method: requestOptions.method || 'GET',
       headers: headers,
       body: requestOptions.body,
+      credentials: 'same-origin',
     });
     var text = await response.text();
     var payload = null;
@@ -99,11 +100,44 @@
     return encodeURIComponent(value);
   }
 
+  /** 读取公开认证状态 */
+  function authStatus() {
+    return request('/api/auth/status');
+  }
+
+  /** 读取可用登录方式 */
+  function authProviders() {
+    return request('/api/auth/providers');
+  }
+
+  /** 读取当前身份 */
+  function authSession() {
+    return request('/api/auth/session');
+  }
+
+  /** 使用 LDAP 登录 */
+  function loginLdap(username, password) {
+    return request('/api/auth/ldap/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: username, password: password }),
+    });
+  }
+
+  /** 退出当前会话 */
+  function logout() {
+    return request('/api/auth/logout', { method: 'POST' });
+  }
+
   global.YunaApi = {
     request: request,
     setToken: setToken,
     getToken: getToken,
     readStoredToken: readStoredToken,
     encodePath: encodePath,
+    authStatus: authStatus,
+    authProviders: authProviders,
+    authSession: authSession,
+    loginLdap: loginLdap,
+    logout: logout,
   };
 })(window);
