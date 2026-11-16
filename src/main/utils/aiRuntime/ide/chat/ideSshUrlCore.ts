@@ -36,7 +36,7 @@ import {
 	throwIfAborted,
 	withSshUrlConnection,
 } from './ideSshUrlConnectionCore';
-import { SSH_PROMPT_DOC } from './ideUrlPromptDocs';
+import { SSH_PROMPT_DOC, SSH_REFERENCE_DOC } from './ideUrlPromptDocs';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -275,6 +275,11 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 	/** 文档面：仅当 ssh 客户端在 PATH（不可用时该 scheme 不广告） */
 	promptDoc(): string | undefined {
 		return isSshAvailable() ? SSH_PROMPT_DOC : undefined;
+	}
+
+	/** 长尾语法：HOME 展开、百分号编码与读取上限（按需文档 xd://read/urls） */
+	promptReference(): string | undefined {
+		return isSshAvailable() ? SSH_REFERENCE_DOC : undefined;
 	}
 
 	/**

@@ -516,6 +516,16 @@ export class IdeUrlRouter {
 		return lines;
 	}
 
+	/** 按注册顺序渲染长尾语法条目（xd://read/urls 正文）。 */
+	reference(): string[] {
+		const lines: string[] = [];
+		for (const handler of this.#handlers.values()) {
+			const line = handler.promptReference?.();
+			if (line !== undefined) lines.push(line);
+		}
+		return lines;
+	}
+
 	/** 未注册 scheme 是否可走资源兜底（file/http/https 排除 + 兜底 handler 已注册） */
 	#isResourceFallbackScheme(scheme: string): boolean {
 		return !['file', 'http', 'https'].includes(scheme) && this.#resourceFallbackHandlerRef !== undefined;

@@ -337,6 +337,8 @@ export interface SchemeHost {
 	settingsApproval: boolean;
 	/** 对等回复类写（reply 档）在本会话可达（缺省 false 不广告） */
 	outReplies?: boolean;
+	/** 本轮存在读工具：可经 xd://read/urls 按需读取子路径语法 */
+	readTool?: boolean;
 }
 
 /**
@@ -610,4 +612,9 @@ export interface ProtocolHandler {
 	 * 仅由发出其 URL 的工具文档化的 scheme（attachment://）不实现此方法。
 	 */
 	promptDoc?(host: SchemeHost): string | undefined;
+	/**
+	 * 子路径/查询/上限等长尾语法，按需在 xd://read/urls 提供；
+	 * 只读取廉价进程事实，undefined 表示当前会话省略该 scheme。
+	 */
+	promptReference?(): string | undefined;
 }
