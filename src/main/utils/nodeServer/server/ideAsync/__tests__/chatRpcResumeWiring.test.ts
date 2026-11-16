@@ -530,8 +530,36 @@ describe('chat:continue RPC（用户继续原生续跑）', () => {
     expect(captured.streamNonce).toBe(91);
   });
 
-  it('已有产出：注入隐藏续跑指令且不改写历史，并透传流 nonce 与特性信封', async () => {
+  it('纯附件提问（无正文）同样原样续跑，且不新增用户消息', async () => {
     const threadId = await createThread();
+    const emptyAssistant = JSON.stringify({ _asyncAssistant: 1, v: 1, parts: [] });
+    readSnapshot().messages[threadId] = [
+      {
+        id: 'u-img',
+        role: 'user',
+        content: '',
+        parts: [{ type: 'image', url: 'file:///tmp/a.png' }],
+      },
+      { id: 'a-img', role: 'assistant', content: emptyAssistant },
+    ] as SnapshotMessageList;
+
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId, streamNonce: 93 }]));
+
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(true);
+    // info 只丢弃截断空轮：原始提问消息（含附件 parts）保留，历史中不出现新增用户消息
+    const view = readSnapshot().messages[threadId] ?? [];
+    expect(view.map((message) => message.id)).toEqual(['u-img']);
+    expect(view[0]?.parts).toHaveLength(1);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      history?: Array<{ role: string }>;
+    };
+    expect(captured.continuation).toBeFalsy();
+    expect(captured.history?.filter((message) => message.role === 'user')).toHaveLength(1);
+  });
+
+  it('已有产出：注入隐藏续跑指令且不改写历史，并透传流 nonce 与特性信封', async () => {    const threadId = await createThread();
     const assistantContent = JSON.stringify({
       _asyncAssistant: 1,
       v: 1,

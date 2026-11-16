@@ -493,6 +493,8 @@ import {
   resolveTurnResumePlan,
   type ResumeTurnMessage,
 } from '../../../aiRuntime/ide/chat/turnResumeCore';
+// info 原生续跑上下文构造：只剔除截断轮，保留原始 prompt 原样（不新增用户消息）
+import { buildNativeResumeMessages } from '../../../aiRuntime/ide/chat/chatContinuationCore';
 import {
   createLongTaskProgressState,
   observeLongTaskRound,
@@ -5825,7 +5827,9 @@ function projectResumeTurnMessages(
       !meta?.compaction &&
       !meta?.asyncJob &&
       !meta?.advisor;
-    return { role: message.role, text, hasToolCall, conversational };
+    // info 纯附件提问没有正文，但仍是真实未回答 prompt
+    const hasParts = Array.isArray(message.parts) && message.parts.length > 0;
+    return { role: message.role, text, hasToolCall, conversational, hasParts };
   });
 }
 
@@ -9711,12 +9715,12 @@ async function dispatchChatRpcAction(
           .map((index) => history[index]?.id)
           .filter((id): id is string => !!id);
         if (plan.dropIndexes.length > 0) {
-          const dropIndexSet = new Set(plan.dropIndexes);
+          // info 按原生续跑计划剔除截断助手轮：保留原始 prompt 原样在历史中，不新增用户消息
           const next = readSnapshot();
-          // info 按下标剔除：未落库 id 的截断轮同样必须移出上下文
-          next.messages[threadId] = (next.messages[threadId] ?? []).filter(
-            (_message, index) => !dropIndexSet.has(index),
-          );
+          next.messages[threadId] = buildNativeResumeMessages(
+            next.messages[threadId] ?? [],
+            plan,
+          ) as IdeChatMessage[];
           writeSnapshot(next);
           persistTrailingTurnDiscard(threadId, dropIds);
         }
