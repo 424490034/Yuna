@@ -117,6 +117,8 @@ import { runIdeChatTurn } from '../../../../aiRuntime/ide/chat/ideChatService';
 import { sessionFilePath, readSessionEntries } from '../../../../aiRuntime/ide/session/sessionStoreCore';
 import { writeSessionFile } from '../../../../aiRuntime/ide/session/sessionJsonlCore';
 import type { SessionEntry } from '../../../../aiRuntime/ide/session/sessionEntriesCore';
+import { DATE_CWD_JOURNAL_CUSTOM_TYPE } from '../../../../aiRuntime/ide/session/dateCwdJournalCore';
+import { resetDateCwdJournalState } from '../../../../aiRuntime/ide/session/dateCwdJournalHost';
 import * as workspaceRpc from '../workspaceRpc';
 import * as workspaceFileIndexSingleton from '../../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 
@@ -504,6 +506,66 @@ describe('会话目录恢复接线', () => {
       root: undefined,
       warning: null,
     });
+  });
+});
+
+/** 轮询等待（异步落库链收敛） */
+async function waitForJournalEntries(
+  read: () => Promise<SessionEntry[]>,
+  expected: number,
+): Promise<SessionEntry[]> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const entries = await read();
+    if (entries.length === expected) {
+      return entries;
+    }
+    if (Date.now() > deadline) {
+      throw new Error('等待超时');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** 读取 custom entry 的形状化数据（仅测试断言用） */
+function customEntryData(
+  entry: SessionEntry,
+): { type?: string; changes?: string[] } | undefined {
+  if (entry.kind !== 'custom') {
+    return undefined;
+  }
+  const data = entry.data;
+  return data && typeof data === 'object'
+    ? (data as { type?: string; changes?: string[] })
+    : undefined;
+}
+
+describe('日期/工作目录 journal 接线', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetDateCwdJournalState();
+  });
+
+  it('同一天多轮只追加一次', async () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(os.tmpdir());
+    const threadId = await createThread();
+    // info 只统计 journal custom entry，忽略消息与其它自定义条目
+    const journalEntries = async (): Promise<SessionEntry[]> =>
+      (await readThreadEntries(threadId)).filter(
+        (entry) => customEntryData(entry)?.type === DATE_CWD_JOURNAL_CUSTOM_TYPE,
+      );
+
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '第一问' }]));
+    const first = await waitForJournalEntries(journalEntries, 1);
+    expect(customEntryData(first[0]!)?.changes).toEqual(['initial']);
+
+    const callsBefore = jest.mocked(runIdeChatTurn).mock.calls.length;
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '第二问' }]));
+    // info 第二轮确实派发（消息 id 在测试里固定，不去比对落库条数），稍等落库链收敛
+    expect(jest.mocked(runIdeChatTurn).mock.calls.length).toBe(callsBefore + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // info 同一天同一目录：第二轮不新增 journal 记录（前缀字节保持不变）
+    expect(await journalEntries()).toHaveLength(1);
   });
 });
 
