@@ -166,8 +166,10 @@ export function toResponsesInput(
   options?: {
     replayReasoningItems?: boolean;
     requiresReasoningItem?: 'allTurns' | 'toolTurns';
-    /** 端点能力位（supportsVision 视觉守卫判定；缺省视为不支持视觉） */
+    /** 端点能力位（supportsVision 视觉能力判断；缺省视为不支持视觉） */
     capabilities?: ModelCapabilities;
+    /** 本轮不再回放加密推理密文（服务端拒绝既有密文后的重试） */
+    dropEncryptedReasoning?: boolean;
   },
 ): {
   instructions?: string;
@@ -178,6 +180,7 @@ export function toResponsesInput(
   const replayReasoningItems = options?.replayReasoningItems === true;
   const requiresReasoningItem = options?.requiresReasoningItem;
   const capabilities = options?.capabilities;
+  const dropEncryptedReasoning = options?.dropEncryptedReasoning === true;
 
   for (const message of prompt) {
     if (message.role === 'system') {
@@ -242,6 +245,10 @@ export function toResponsesInput(
           }
           const reasoningItem = parseReasoningInputItem(part);
           if (reasoningItem) {
+            // 重试轮剔除服务端已拒绝的加密推理密文，思考正文与工具历史保持
+            if (dropEncryptedReasoning && typeof reasoningItem.encrypted_content === 'string') {
+              continue;
+            }
             input.push(requiresNow ? withRequiredReasoningText(reasoningItem) : reasoningItem);
             reasoningItemEmitted = true;
           }
@@ -509,6 +516,8 @@ export function buildResponsesBody(
   enableCompactionTrigger = false,
   /** 目录侧声明的端点能力位（supportsTools=false 时与内部解析取交集，驱动工具剥离） */
   declaredCapabilities?: ModelCapabilities,
+  /** 本轮不再回放加密推理密文（服务端拒绝后的重试） */
+  dropEncryptedReasoning = false,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
   const resolved = resolveModelCapabilities(modelId, vendorId ?? '', 'openai-responses');
@@ -534,6 +543,7 @@ export function buildResponsesBody(
       requiresReasoningItem,
       // info 视觉守卫：端点能力位透传（supportsVision 决定 input_image 是否内联）
       capabilities,
+      dropEncryptedReasoning,
     },
   );
   const body: Record<string, unknown> = {
