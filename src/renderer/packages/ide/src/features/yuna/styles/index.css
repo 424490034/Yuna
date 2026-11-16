@@ -26122,6 +26122,11 @@ select.ref-settings-native-select:focus {
   background: #22c55e;
 }
 
+.ref-settings-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .ref-settings-toggle-knob {
   display: block;
   width: 20px;

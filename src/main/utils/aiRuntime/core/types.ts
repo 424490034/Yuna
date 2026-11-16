@@ -135,6 +135,8 @@ export interface AIAssistantRuntimeConfig {
   // info 代理绕过规则（本地/元数据主机与 NO_PROXY 列表合并后的 token 数组）
   // info 仅在 proxyUrl 存在时生效：命中规则的目标直连不走代理
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（用户显式开启；缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info OAuth 凭证（claude/codex/antigravity 登录 provider；存在时请求走 OAuth 形态适配）
   oauthAuth?: {
     provider: 'claude' | 'codex' | 'antigravity';

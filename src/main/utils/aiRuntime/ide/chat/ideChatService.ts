@@ -1071,6 +1071,8 @@ import {
   recordTurnUsage,
   writeRuntimeDebugBundle,
 } from './runtimeObservabilityHost';
+// info 系统代理 fetch：用户显式开启「跟随系统代理」且未配置模型代理时使用
+import { systemProxyFetch } from '../../observability/customFetch';
 import {
   normalizePlanDraft,
   normalizePlanQuestionArgs,
@@ -3278,10 +3280,12 @@ async function tryNativeCompaction(input: {
     ...(input.instructions ? { focus: input.instructions } : {}),
     ...(extraContext ? { memoryContext: extraContext } : {}),
   });
-  // info 压缩请求复用 provider 代理通道（与主对话同源）
+  // info 压缩请求复用 provider 代理通道（与主对话同源）：显式代理 > 系统代理 > 直连
   const proxyFetch = input.config.proxyUrl
     ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
-    : undefined;
+    : input.config.useSystemProxy === true
+      ? systemProxyFetch
+      : undefined;
   // info 发送前契约守卫：线路/模型/待压缩项必须齐备，缺失直接回退本地摘要
   const requestLine = support.line === 'responses' ? 'responses' : 'anthropic-messages';
   const requestContract = validateRemoteCompactionRequest({
@@ -16964,6 +16968,8 @@ function buildIdePlatformResolution(
       ...(proxy?.enabled && proxy.url
         ? { proxyUrl: proxy.url, proxyNoProxy: proxy.noProxyRules }
         : {}),
+      // info 未配置模型代理时是否跟随系统代理（缺省 false → 强制直连）
+      ...(proxy?.useSystemProxy === true ? { useSystemProxy: true } : {}),
       // info 能力注入：多模态开关或发现到的能力位（两者皆无时不注入，维持原有缺省）
       ...(capabilities ? { capabilities } : {}),
     },
@@ -17540,6 +17546,8 @@ function resolveIdeEntryRuntimeConfig(
               proxyNoProxy: effectiveProxy.noProxyRules,
             }
           : {}),
+        // info 未配置模型代理时是否跟随系统代理（缺省 false → 强制直连）
+        ...(effectiveProxy?.useSystemProxy === true ? { useSystemProxy: true } : {}),
         // info 能力注入：多模态开关或发现到的能力位（两者皆无时不注入，维持原有缺省）
         ...(capabilities ? { capabilities } : {}),
       },

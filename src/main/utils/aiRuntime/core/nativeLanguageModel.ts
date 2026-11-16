@@ -33,6 +33,7 @@ import {
   customFetch,
   isTracePreferenceEnabled,
 } from '../observability';
+import { systemProxyFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（缺省上限生效，环境变量可覆盖；排队期支持取消）
 import {
@@ -90,6 +91,8 @@ export interface NativeLanguageModelConfig {
   proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info 流式请求是否携带 stream_options.include_usage（缺省 true，行为不变）
   streamIncludeUsage?: boolean;
   // info 出站凭证脱敏开关（缺省关闭）
@@ -478,19 +481,21 @@ export function resolveFetchFn(
   providerId?: string,
   apiKeys?: readonly string[],
   rotation?: AuthRotationOptions,
+  useSystemProxy?: boolean,
 ): FetchFunction {
-  // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
+  // info 无显式模型代理：默认直连（customFetch），用户开启跟随系统代理时改用默认会话 fetch
   const hasProxy = Boolean(proxyUrl?.trim());
-  // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
+  const directFetch = useSystemProxy ? systemProxyFetch : customFetch;
+  // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败回退默认链路
   const proxyFetchPromise = hasProxy
     ? resolveProxyFetch(proxyUrl, proxyNoProxy)
     : null;
   const rawFetch = (hasProxy
     ? (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const proxyFetch = (await proxyFetchPromise) ?? customFetch;
+        const proxyFetch = (await proxyFetchPromise) ?? directFetch;
         return proxyFetch(input, init);
       })
-    : customFetch) as FetchFunction;
+    : directFetch) as FetchFunction;
   // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
   const authFetch =
     providerId && apiKeys && apiKeys.length > 1
@@ -611,6 +616,8 @@ export function createNativeLanguageModel(
         ? { reclaimPrimaryKey: true }
         : {}),
     },
+    // info 未配置模型代理时：用户开启跟随系统代理则走默认会话，否则强制直连
+    config.useSystemProxy === true,
   );
 
   // info 请求体压缩包装：仅对声明压缩能力且命中 provider 自身端点的大请求体生效，
@@ -632,6 +639,7 @@ export function createNativeLanguageModel(
     url: chatUrl,
     proxyUrl: config.proxyUrl,
     proxyNoProxy: config.proxyNoProxy,
+    useSystemProxy: config.useSystemProxy === true,
   });
 
   return {

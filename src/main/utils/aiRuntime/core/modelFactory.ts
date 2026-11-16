@@ -33,7 +33,7 @@ import {
 // info 思考回放护栏：跨模型签名预剥 + 签名类 400 透明重试
 import { withThinkingReplayGuard } from './thinkingReplayGuard';
 import { aiLogger } from '../../logger';
-import { customFetch } from '../observability/customFetch';
+import { customFetch, systemProxyFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（环境变量配置；未配置时零行为变化）
 import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
@@ -131,18 +131,21 @@ function createSdkRetryFetch(
   providerId?: string,
   apiKeys?: readonly string[],
   rotationReclaimPrimaryKey?: boolean,
+  useSystemProxy?: boolean,
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
   const proxyFetchPromise = hasProxy
     ? resolveProxyFetch(proxyUrl, proxyNoProxy)
     : null;
+  // info 未配置模型代理：默认直连；用户开启跟随系统代理时用默认会话 fetch
+  const directFetch = useSystemProxy ? systemProxyFetch : customFetch;
   const retryFetch = (async (
     url: string | URL | globalThis.Request,
     init?: RequestInit,
   ) => {
     const rawFetch =
-      (hasProxy ? await proxyFetchPromise : null) ?? customFetch;
+      (hasProxy ? await proxyFetchPromise : null) ?? directFetch;
     // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
     const baseFetch =
       providerId && apiKeys && apiKeys.length > 1
@@ -234,6 +237,7 @@ export function createLanguageModel(
               vendorId || 'anthropic',
               apiKeys,
               config.rotationReclaimPrimaryKey === true,
+              config.useSystemProxy === true,
             ),
           )
         : createSdkRetryFetch(
@@ -243,6 +247,7 @@ export function createLanguageModel(
             vendorId || 'anthropic',
             apiKeys,
             config.rotationReclaimPrimaryKey === true,
+            config.useSystemProxy === true,
           );
       const anthropicSdkFetch = debugFetch
         ? createProviderFileReferenceFetch(debugFetch, {
@@ -323,6 +328,7 @@ export function createLanguageModel(
               vendorId || 'gemini',
               apiKeys,
               config.rotationReclaimPrimaryKey === true,
+              config.useSystemProxy === true,
             ),
           })
         : createSdkRetryFetch(
@@ -332,6 +338,7 @@ export function createLanguageModel(
             vendorId || 'gemini',
             apiKeys,
             config.rotationReclaimPrimaryKey === true,
+            config.useSystemProxy === true,
           );
       // info 整形层置于信封/重试层之外：先改写标准 Gemini 请求体，再交给它们发送
       const googleFetch = hasGoogleRequestBodyShaping(googleAxes)
@@ -393,6 +400,7 @@ export function createLanguageModel(
         traceContext,
         proxyUrl: config.proxyUrl,
         proxyNoProxy: config.proxyNoProxy,
+        useSystemProxy: config.useSystemProxy,
         // info WebSocket 连接池按会话维度隔离；缺省不启用连接复用
         sessionAffinityId: config.sessionAffinityId,
         // info worker 线程传输开关快照：优先于 worker 内设置存储解析
@@ -448,6 +456,7 @@ export function createLanguageModel(
           traceContext,
           proxyUrl: config.proxyUrl,
           proxyNoProxy: config.proxyNoProxy,
+          useSystemProxy: config.useSystemProxy,
           streamIncludeUsage: config.streamIncludeUsage,
         }),
         resolvedBaseUrl,
@@ -504,6 +513,7 @@ export function createEmbeddingModel(
           vendorId || 'openai',
           apiKeys,
           config.rotationReclaimPrimaryKey === true,
+          config.useSystemProxy === true,
         ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
@@ -525,6 +535,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   private readonly proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   private readonly proxyNoProxy?: string[];
+  // info 未配置模型代理时是否跟随系统代理（缺省 false → 强制直连）
+  private readonly useSystemProxy: boolean;
 
   constructor(
     modelId: string,
@@ -535,6 +547,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
       headers?: Record<string, string>;
       proxyUrl?: string;
       proxyNoProxy?: string[];
+      useSystemProxy?: boolean;
     },
   ) {
     this.modelId = modelId;
@@ -544,6 +557,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     this.headers = config.headers;
     this.proxyUrl = config.proxyUrl;
     this.proxyNoProxy = config.proxyNoProxy;
+    this.useSystemProxy = config.useSystemProxy === true;
   }
 
   async doRerank(
@@ -561,9 +575,11 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     const proxyFetchPromise = this.proxyUrl?.trim()
       ? resolveProxyFetch(this.proxyUrl, this.proxyNoProxy)
       : null;
+    // info 未配置模型代理：默认直连；用户开启跟随系统代理时用默认会话 fetch
+    const directFetch = this.useSystemProxy ? systemProxyFetch : customFetch;
     const response = await withLlmTransportRetry(
       async () => {
-        const fetchImpl = (await proxyFetchPromise) ?? customFetch;
+        const fetchImpl = (await proxyFetchPromise) ?? directFetch;
         return fetchImpl(`${this.baseURL}/rerank`, {
           method: 'POST',
           headers: {
@@ -642,5 +658,6 @@ export function createRerankModel(
     headers,
     proxyUrl: config.proxyUrl,
     proxyNoProxy: config.proxyNoProxy,
+    useSystemProxy: config.useSystemProxy,
   });
 }

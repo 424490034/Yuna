@@ -2952,10 +2952,13 @@ export const messagesZhCN: Record<string, string> = {
   	'OpenCode Go / coding-plan 端点流式必须携带用量上报；Zen PAYG 端点可关闭。',
   'settings.general.proxyTitle': '网络代理',
   'settings.general.proxyLead':
-  	'为所有模型提供商请求配置全局模型代理。模型设置中可对单个提供商覆盖（跟随全局 / 直连 / 自定义）。设置未生效时回退环境变量链：YUNA_PROXY_<提供商> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY（提供商级「直连」优先于环境变量）。',
+  	'为所有模型提供商请求配置全局模型代理。模型设置中可对单个提供商覆盖（跟随全局 / 直连 / 自定义）。未配置模型代理时：开启「跟随系统代理」则使用操作系统系统代理，否则回退环境变量链：YUNA_PROXY_<提供商> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY（提供商级「直连」优先于系统代理与环境变量）。',
   'settings.general.proxyEnable': '启用全局模型代理',
   'settings.general.proxyEnableHint':
   	'开启后，模型提供商的全部请求（流式对话、OAuth 登录与令牌刷新、模型发现）默认走此代理。',
+  'settings.general.proxyUseSystem': '跟随系统代理',
+  'settings.general.proxyUseSystemHint':
+  	'未启用上方全局模型代理时，模型请求跟随操作系统系统代理（如 Clash / V2Ray）。关闭时强制直连，避免被未配置的系统代理拦截导致对话中断。',
   'settings.general.proxyUrl': '代理地址',
   'settings.general.proxyUrlHint':
   	'支持 http:// https:// socks4:// socks5:// 协议，可携带账号密码（http://user:pass@host:port）。',

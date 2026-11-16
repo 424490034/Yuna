@@ -2989,10 +2989,13 @@ export const messagesEn: Record<string, string> = {
   	'OpenCode Go / coding-plan endpoints require usage reporting in streaming; can be disabled for Zen PAYG endpoints.',
   'settings.general.proxyTitle': 'Network proxy',
   'settings.general.proxyLead':
-  	'Configure a global model proxy for all model provider requests. Each provider can override it in model settings (follow global / direct / custom). When settings do not apply, the environment variable chain is used as fallback: YUNA_PROXY_<provider> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY (per-provider "direct" takes precedence over environment variables).',
+  	'Configure a global model proxy for all model provider requests. Each provider can override it in model settings (follow global / direct / custom). When no model proxy is configured: turn on "Follow system proxy" to use the OS system proxy, otherwise the environment variable chain is used as fallback: YUNA_PROXY_<provider> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY (per-provider "direct" takes precedence over both).',
   'settings.general.proxyEnable': 'Enable global model proxy',
   'settings.general.proxyEnableHint':
   	'When enabled, all requests from model providers (streaming chat, OAuth sign-in and token refresh, model discovery) go through this proxy by default.',
+  'settings.general.proxyUseSystem': 'Follow system proxy',
+  'settings.general.proxyUseSystemHint':
+  	'When the global model proxy above is disabled, model requests follow the OS system proxy (e.g. Clash / V2Ray). Turn this off to force direct connections and avoid being blocked by an unconfigured system proxy.',
   'settings.general.proxyUrl': 'Proxy URL',
   'settings.general.proxyUrlHint':
   	'Supports http:// https:// socks4:// socks5:// schemes, with optional credentials (http://user:pass@host:port).',
