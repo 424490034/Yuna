@@ -32,6 +32,7 @@ import {
 } from './core/speedLimit';
 import { NatDiagnosticsStore } from '../main/utils/aria2/natDiagnostics/persistence';
 import { createHistoryStore } from './history/historyStore';
+import { createShutdownOrchestrator } from './lifecycle';
 import { logError, logInfo, logWarn } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
 import { createBridgeRuntime } from './bridgeSecure';
@@ -340,35 +341,89 @@ const main = async (): Promise<void> => {
     logInfo(`operator token file: ${operatorFilePath}`);
   }
 
-  /**
-   * 关闭 HTTP 服务
-   * @param signal 结束信号
-   */
-  const shutdown = (signal: string): void => {
-    logInfo(`received ${signal}, shutting down`);
-    clearInterval(historyTimer);
-    clearInterval(engineTimer);
-    natMapping.close();
-    geoipService.stop();
-    speedLimitService.stop();
-    pluginManager.flush();
-    bridge?.close();
-    server.close((error) => {
-      if (nasRuntime) {
-        rmSync(config.nas.socketPath, { force: true });
-      }
-      if (error) {
-        logError(error.message);
-        process.exit(1);
-        return;
-      }
-      process.exit(0);
-    });
-    setTimeout(() => process.exit(0), 5000).unref();
-  };
+  const shutdown = createShutdownOrchestrator({
+    timeoutMs: 5000,
+    steps: [
+      {
+        name: 'stop-timers',
+        run: () => {
+          clearInterval(historyTimer);
+          clearInterval(engineTimer);
+        },
+      },
+      {
+        name: 'stop-nat',
+        run: () => {
+          natMapping.close();
+        },
+      },
+      {
+        name: 'stop-geoip',
+        run: () => {
+          geoipService.stop();
+        },
+      },
+      {
+        name: 'stop-speed-limit',
+        run: () => {
+          speedLimitService.stop();
+        },
+      },
+      {
+        name: 'close-bridge',
+        run: () => {
+          bridge?.close();
+        },
+      },
+      {
+        name: 'dispose-plugins',
+        run: () => {
+          pluginManager.dispose();
+        },
+      },
+      {
+        name: 'dispose-media',
+        run: () => {
+          mediaService.dispose();
+        },
+      },
+      {
+        name: 'capture-history',
+        run: async () => {
+          await core.captureHistory();
+        },
+      },
+      {
+        name: 'close-http-server',
+        run: async () => {
+          await new Promise<void>((resolve, reject) => {
+            server.close((error) => {
+              if (error) {
+                reject(error);
+                return;
+              }
+              resolve();
+            });
+          });
+        },
+      },
+      {
+        name: 'remove-nas-socket',
+        run: () => {
+          if (nasRuntime) {
+            rmSync(config.nas.socketPath, { force: true });
+          }
+        },
+      },
+    ],
+  });
 
-  process.once('SIGINT', () => shutdown('SIGINT'));
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => {
+    void shutdown.shutdown('SIGINT');
+  });
+  process.on('SIGTERM', () => {
+    void shutdown.shutdown('SIGTERM');
+  });
 };
 
 main().catch((error: unknown) => {

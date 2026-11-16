@@ -6,6 +6,20 @@
   var elements = null;
   var selected = new Set();
   var tasks = [];
+  /** 当前分页偏移 */
+  var pageOffset = 0;
+  /** 当前每页条数 */
+  var pageLimit = 50;
+  /** 当前查询总数 */
+  var totalTasks = 0;
+  /** 最近一次渲染签名 */
+  var renderSignature = '';
+  /** 任务事件流控制器 */
+  var streamController = null;
+  /** 任务事件流是否已连接 */
+  var streamConnected = false;
+  /** 最近一次统计刷新时间 */
+  var statsRefreshAt = 0;
 
   /**
    * 设置按钮忙碌状态
@@ -28,6 +42,250 @@
       button.textContent = button.dataset.idleText;
       delete button.dataset.idleText;
     }
+  }
+
+  /**
+   * 构建任务查询路径
+   * @returns 查询路径
+   */
+  function buildTasksQuery() {
+    return (
+      '/api/tasks?status=' +
+      encodeURIComponent(elements.taskFilter.value) +
+      '&offset=' +
+      pageOffset +
+      '&limit=' +
+      pageLimit
+    );
+  }
+
+  /**
+   * 构建任务事件流路径
+   * @returns 事件流路径
+   */
+  function buildTasksStreamPath() {
+    return (
+      '/api/tasks/events?status=' +
+      encodeURIComponent(elements.taskFilter.value) +
+      '&offset=' +
+      pageOffset +
+      '&limit=' +
+      pageLimit
+    );
+  }
+
+  /**
+   * 读取分页总数
+   * @param payload 接口返回
+   * @param list 任务列表
+   * @returns 总数
+   */
+  function readTotal(payload, list) {
+    if (payload && typeof payload.total === 'number' && payload.total >= 0) {
+      return payload.total;
+    }
+    return pageOffset + list.length;
+  }
+
+  /**
+   * 判断事件是否匹配当前查询
+   * @param query 事件查询
+   * @returns 是否匹配
+   */
+  function matchesTaskQuery(query) {
+    if (!query) {
+      return false;
+    }
+    return (
+      query.status === elements.taskFilter.value &&
+      Number(query.offset) === pageOffset &&
+      Number(query.limit) === pageLimit
+    );
+  }
+
+  /**
+   * 更新分页显示
+   */
+  function updatePagination() {
+    var pages = Math.max(1, Math.ceil(totalTasks / pageLimit));
+    var current = Math.min(pages, Math.floor(pageOffset / pageLimit) + 1);
+    elements.pageInfo.textContent =
+      '第 ' + current + ' / ' + pages + ' 页 · 共 ' + totalTasks + ' 条';
+    elements.tasksPrev.disabled = pageOffset <= 0;
+    elements.tasksNext.disabled = pageOffset + pageLimit >= totalTasks;
+  }
+
+  /**
+   * 清理不可见的选中任务
+   * @param list 当前页任务
+   */
+  function pruneSelection(list) {
+    var visible = new Set(
+      list.map(function (task) {
+        return task.gid;
+      }),
+    );
+    Array.from(selected).forEach(function (gid) {
+      if (!visible.has(gid)) {
+        selected.delete(gid);
+      }
+    });
+  }
+
+  /**
+   * 应用任务分页数据
+   * @param payload 接口或事件返回
+   * @returns 是否发生渲染
+   */
+  function applyTaskPayload(payload) {
+    var list = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
+    var total = readTotal(payload, list);
+    var signature = JSON.stringify({
+      status: elements.taskFilter.value,
+      offset: pageOffset,
+      limit: pageLimit,
+      total: total,
+      tasks: list,
+    });
+    if (signature === renderSignature) {
+      return false;
+    }
+    renderSignature = signature;
+    tasks = list;
+    totalTasks = total;
+    pruneSelection(tasks);
+    ui.renderTasks(elements, tasks, selected);
+    updateSelectionView();
+    updatePagination();
+    return true;
+  }
+
+  /**
+   * 处理任务事件帧
+   * @param frame 事件帧
+   */
+  function handleTaskEventFrame(frame) {
+    if (!frame || frame.indexOf('data:') < 0) {
+      return;
+    }
+    var eventName = 'message';
+    var dataLines = [];
+    frame.split('\n').forEach(function (line) {
+      if (line.indexOf('event:') === 0) {
+        eventName = line.slice(6).trim();
+        return;
+      }
+      if (line.indexOf('data:') === 0) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    });
+    if (eventName !== 'tasks' || dataLines.length === 0) {
+      return;
+    }
+    var payload = null;
+    try {
+      payload = JSON.parse(dataLines.join('\n'));
+    } catch (_error) {
+      return;
+    }
+    if (!matchesTaskQuery(payload.query)) {
+      return;
+    }
+    if (applyTaskPayload(payload)) {
+      var now = Date.now();
+      if (now - statsRefreshAt >= 4000) {
+        statsRefreshAt = now;
+        ctx.refreshStats();
+      }
+    }
+  }
+
+  /**
+   * 读取任务事件流
+   * @param controller 中断控制器
+   * @param headers 请求头
+   * @param path 事件流路径
+   */
+  async function readTaskStream(controller, headers, path) {
+    try {
+      var response = await window.fetch(path, {
+        method: 'GET',
+        headers: headers,
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (
+        !response ||
+        !response.ok ||
+        !response.body ||
+        typeof response.body.getReader !== 'function'
+      ) {
+        return;
+      }
+      if (streamController !== controller) {
+        return;
+      }
+      streamConnected = true;
+      var reader = response.body.getReader();
+      var decoder = new window.TextDecoder();
+      var buffer = '';
+      var chunk = await reader.read();
+      while (!chunk.done) {
+        buffer += decoder.decode(chunk.value, { stream: true });
+        var separator = buffer.indexOf('\n\n');
+        while (separator >= 0) {
+          handleTaskEventFrame(buffer.slice(0, separator));
+          buffer = buffer.slice(separator + 2);
+          separator = buffer.indexOf('\n\n');
+        }
+        chunk = await reader.read();
+      }
+    } catch (_error) {
+      // 中断或网络异常时回退到轮询
+    } finally {
+      if (streamController === controller) {
+        streamController = null;
+        streamConnected = false;
+      }
+    }
+  }
+
+  /**
+   * 停止任务事件流
+   */
+  function stopTaskStream() {
+    var controller = streamController;
+    streamController = null;
+    streamConnected = false;
+    if (controller) {
+      try {
+        controller.abort();
+      } catch (_error) {
+        return;
+      }
+    }
+  }
+
+  /**
+   * 启动任务事件流
+   */
+  function startTaskStream() {
+    if (
+      typeof window.fetch !== 'function' ||
+      typeof window.TextDecoder !== 'function' ||
+      typeof window.AbortController !== 'function'
+    ) {
+      return;
+    }
+    stopTaskStream();
+    var controller = new window.AbortController();
+    streamController = controller;
+    var headers = {};
+    var token = ctx.api.getToken ? ctx.api.getToken() : '';
+    if (token) {
+      headers.Authorization = 'Bearer ' + token;
+    }
+    void readTaskStream(controller, headers, buildTasksStreamPath());
   }
 
   /**
@@ -127,29 +385,27 @@
     if (!config.silent) {
       ui.clearError(elements.tasksError);
     }
-    var status = elements.taskFilter.value;
     try {
-      var payload = await ctx.api.request(
-        '/api/tasks?status=' + encodeURIComponent(status),
-      );
-      tasks = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
-      var visible = new Set(
-        tasks.map(function (task) {
-          return task.gid;
-        }),
-      );
-      Array.from(selected).forEach(function (gid) {
-        if (!visible.has(gid)) {
-          selected.delete(gid);
-        }
-      });
-      ui.renderTasks(elements, tasks, selected);
-      updateSelectionView();
+      var payload = await ctx.api.request(buildTasksQuery());
+      var list = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
+      var total = readTotal(payload, list);
+      if (pageOffset > 0 && list.length === 0 && total > 0 && !config.clamped) {
+        pageOffset = Math.max(
+          0,
+          (Math.ceil(total / pageLimit) - 1) * pageLimit,
+        );
+        await loadTasks({ silent: true, clamped: true });
+        return;
+      }
+      applyTaskPayload(payload);
     } catch (error) {
       tasks = [];
+      totalTasks = 0;
+      renderSignature = '';
       elements.tbody.textContent = '';
       elements.empty.hidden = false;
       elements.table.hidden = true;
+      updatePagination();
       ctx.reportError(error, elements.tasksError, '加载任务失败');
     }
   }
@@ -495,6 +751,10 @@
       addError: document.getElementById('add-error'),
       taskFilter: document.getElementById('task-filter'),
       tasksRefresh: document.getElementById('tasks-refresh'),
+      taskPageSize: document.getElementById('task-page-size'),
+      tasksPrev: document.getElementById('tasks-prev'),
+      tasksNext: document.getElementById('tasks-next'),
+      pageInfo: document.getElementById('tasks-page-info'),
       tasksTable: document.getElementById('tasks-table'),
       tasksBody: document.getElementById('tasks-body'),
       tasksEmpty: document.getElementById('tasks-empty'),
@@ -546,7 +806,32 @@
       }
     });
     elements.taskFilter.addEventListener('change', function () {
+      pageOffset = 0;
       loadTasks();
+      startTaskStream();
+    });
+    elements.taskPageSize.addEventListener('change', function () {
+      var nextLimit = Number(elements.taskPageSize.value);
+      pageLimit = nextLimit > 0 ? nextLimit : 50;
+      pageOffset = 0;
+      loadTasks();
+      startTaskStream();
+    });
+    elements.tasksPrev.addEventListener('click', function () {
+      if (pageOffset <= 0) {
+        return;
+      }
+      pageOffset = Math.max(0, pageOffset - pageLimit);
+      loadTasks();
+      startTaskStream();
+    });
+    elements.tasksNext.addEventListener('click', function () {
+      if (pageOffset + pageLimit >= totalTasks) {
+        return;
+      }
+      pageOffset += pageLimit;
+      loadTasks();
+      startTaskStream();
     });
     elements.tasksRefresh.addEventListener('click', function () {
       loadTasks();
@@ -640,6 +925,7 @@
       ui.renderTasks(elements, tasks, selected);
       updateSelectionView();
     });
+    window.addEventListener('beforeunload', stopTaskStream);
   }
 
   /**
@@ -685,9 +971,16 @@
   global.YunaFeatures.tasks = {
     init: init,
     activate: function () {
-      return loadTasks();
+      var loaded = loadTasks();
+      if (!streamConnected && !streamController) {
+        startTaskStream();
+      }
+      return loaded;
     },
     refresh: function () {
+      if (streamConnected) {
+        return Promise.resolve();
+      }
       return loadTasks({ silent: true });
     },
   };

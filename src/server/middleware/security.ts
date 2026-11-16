@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { logInfo } from '../logger';
 
@@ -154,8 +155,24 @@ export const securityHeaders = (
   next();
 };
 
+/** 请求 ID 合法格式，限制字符集避免响应头注入 */
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
 /**
- * 记录请求方法与路径，不记录查询参数与请求体
+ * 解析请求 ID，非法或缺失时重新生成
+ * @param candidate 客户端提供的请求 ID
+ * @returns 合法请求 ID
+ */
+export const resolveRequestId = (candidate: string | undefined): string => {
+  const value = candidate?.trim();
+  if (value && REQUEST_ID_PATTERN.test(value)) {
+    return value;
+  }
+  return randomUUID();
+};
+
+/**
+ * 记录请求方法与脱敏路径，不记录查询参数与请求体
  * @param req 请求
  * @param res 响应
  * @param next 下一中间件
@@ -165,11 +182,20 @@ export const requestLogger = (
   res: Response,
   next: NextFunction,
 ): void => {
+  const requestId = resolveRequestId(req.get('x-request-id'));
+  res.setHeader('X-Request-Id', requestId);
   const startedAt = Date.now();
-  const route = redactSensitiveText(req.originalUrl.split('?')[0]);
+  const route = redactSensitiveText(
+    req.originalUrl.split('?')[0].split('#')[0],
+  );
   res.on('finish', () => {
-    const duration = Date.now() - startedAt;
-    logInfo(`${req.method} ${route} ${res.statusCode} ${duration}ms`);
+    logInfo('request', {
+      requestId,
+      method: req.method,
+      path: route,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+    });
   });
   next();
 };

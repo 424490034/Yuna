@@ -83,13 +83,17 @@ src/server/
 
 所有业务接口默认要求访问令牌；健康检查公开。
 
+机器可读契约见 [`docs/openapi/headless-server.yaml`](./openapi/headless-server.yaml)。修改接口后需执行 `pnpm run docs:openapi:check` 校验 OpenAPI 3.1 结构、operationId 唯一性、路径参数、responses 与本地 `$ref`。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 服务与 aria2 可达性 |
+| GET | `/api/health` | 服务与 aria2 可达性，含 `live`、`ready` |
+| GET | `/api/health/live` | 存活探针，进程存活即返回 200 |
+| GET | `/api/health/ready` | 就绪探针，引擎可达且未关闭返回 200，否则 503 |
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
-| GET | `/api/settings` | 读取代理与 Tracker 设置 |
-| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers? }` |
+| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP 与限速设置 |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, nat?, geoip?, speedLimit? }` |
 | POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` |
 | GET | `/api/nat/status` | NAT 设置、引擎端口、映射状态与能力声明 |
 | GET | `/api/nat/diagnostics` | NAT 诊断快照，含最近 20 条历史 |
@@ -116,7 +120,8 @@ src/server/
 | POST | `/api/notifications/read-all?includeSilent=1` | 标记全部通知已读 |
 | DELETE | `/api/notifications/:id` | 删除单条通知 |
 | DELETE | `/api/notifications?includeSilent=1` | 清空通知 |
-| GET | `/api/tasks?status=all&offset=0&limit=100` | 任务列表，status 支持 `all/active/waiting/stopped` |
+| GET | `/api/tasks?status=all&offset=0&limit=100` | 任务分页列表，status 支持 `all/active/waiting/stopped`，返回 `{ tasks, total, query }` |
+| GET | `/api/tasks/events?status=all&offset=0&limit=100` | 任务 SSE 事件流，推送 `tasks` 分页快照 |
 | GET | `/api/tasks/:gid` | 单个任务详情，含 BT 字段 |
 | POST | `/api/tasks` | 添加任务，body：`{ uris?, torrent?, metalink?, dir?, out?, options?, duplicatePolicy? }`，三种来源互斥（torrent 可附带 uris 作为补充地址） |
 | POST | `/api/tasks/batch/pause` | 批量暂停，body：`{ gids }` |

@@ -248,6 +248,21 @@
               <tbody id="tasks-body"></tbody>
             </table>
           </div>
+          <div class="tasks-pagination">
+            <label class="hint" for="task-page-size">每页</label>
+            <select id="task-page-size" aria-label="每页条数">
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+            </select>
+            <button id="tasks-prev" class="button--ghost button--sm" type="button">
+              上一页
+            </button>
+            <span id="tasks-page-info" class="hint">第 1 / 1 页 · 共 0 条</span>
+            <button id="tasks-next" class="button--ghost button--sm" type="button">
+              下一页
+            </button>
+          </div>
           <div id="tasks-error" class="alert" hidden></div>
         </section>
       </section>

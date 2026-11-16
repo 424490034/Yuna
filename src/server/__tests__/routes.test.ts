@@ -76,11 +76,49 @@ describe('headless server routes', () => {
     const tasks = response.body?.tasks as TaskDto[];
     expect(tasks).toHaveLength(1);
     expect(tasks[0].name).toBe('file.zip');
+    expect(response.body?.total).toBe(2);
+    expect(response.body?.query).toEqual({
+      status: 'active',
+      offset: 0,
+      limit: 50,
+    });
     expect(fake.listTasks).toHaveBeenCalledWith({
       status: 'active',
       offset: 0,
       limit: 50,
     });
+  });
+
+  it('任务列表透传分页参数并返回状态总数', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks?status=waiting&offset=20&limit=20',
+      { headers: authHeaders },
+    );
+    expect(response.status).toBe(200);
+    expect(response.body?.total).toBe(3);
+    expect(response.body?.query).toEqual({
+      status: 'waiting',
+      offset: 20,
+      limit: 20,
+    });
+    expect(fake.listTasks).toHaveBeenCalledWith({
+      status: 'waiting',
+      offset: 20,
+      limit: 20,
+    });
+  });
+
+  it('任务列表拒绝非法分页参数', async () => {
+    await start();
+    const response = await request(port, '/api/tasks?offset=-1', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(400);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_QUERY');
   });
 
   it('添加任务校验入参并透传目录', async () => {

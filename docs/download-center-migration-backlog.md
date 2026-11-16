@@ -49,7 +49,7 @@
 | [ ] | DC-MIG-001 | 修复 Docker 构建上下文与运行依赖 | 当前 `Dockerfile:6` 只复制 `src/server`，`.dockerignore:1-5` 排除 `src/main`、`src/shared`；但服务端依赖 `src/server/index.ts:32`、`src/server/bridgeSecure/runtime.ts:8`、`src/server/core/plugins/executor.ts:5` 等。运行镜像 `Dockerfile:27` 只安装 `express`，缺 `ws`、`semver`、`yauzl`、`quickjs-wasi`、`@motrix/nat-api` 等 | `docker build` 成功；`docker compose up` 后 `/api/health` 返回正常；Web UI 可打开；容器内无 `Cannot find module` |
 | [x] | DC-MIG-002 | Headless 角色权限收口 | `app.ts` 已按路径挂 `requireRoles`：settings/tracker 同步、NAT、GeoIP、限速、插件仅 operator/admin；媒体允许 operator/admin/downloader，viewer 拒绝；越权写 `permission.denied` 审计 | viewer 拒绝管理面与媒体；downloader 拒绝管理面但可管理自己的媒体；operator/admin 放行；审计覆盖通过 |
 | [x] | DC-MIG-003 | Headless 任务归属收口 | 媒体任务已有 `ownerId` 持久化与全链路隔离；插件安装记录写入 `ownerId/tenantId` 并按身份过滤；MDXP `download/add` 认领任务，`task/list/get/pause/resume/remove` 按归属校验 | user A 不能查看/取消/删除 user B 的媒体任务；插件任务与安装记录按租户/用户隔离；直写 aria2/MDXP 任务有明确 owner 规则 |
-| [ ] | DC-MIG-004 | 明确并补齐 Headless Web UI 交付边界 | 已覆盖下载、媒体、历史、通知、插件、设置六分区，以及 BT 文件选择、批量操作、目录浏览、NAT/GeoIP 设置写入、插件更新；仍缺通知偏好持久化、任务分页与任务 SSE 实时刷新 | 若承诺参考对等：上述页面/操作可在 Web UI 完成；若只承诺基础版：文档、入口和验收标准同步改名，不再宣称完整 Web 客户端 |
+| [ ] | DC-MIG-004 | 明确并补齐 Headless Web UI 交付边界 | 已覆盖下载、媒体、历史、通知、插件、设置六分区，以及 BT 文件选择、批量操作、目录浏览、NAT/GeoIP 设置写入、插件更新、任务分页与任务 SSE 实时刷新；仍缺通知偏好持久化 | 若承诺参考对等：上述页面/操作可在 Web UI 完成；若只承诺基础版：文档、入口和验收标准同步改名，不再宣称完整 Web 客户端 |
 | [ ] | DC-MIG-005 | 补齐 NAS 平台适配与打包 | 已落地通用 NAS 层、Synology DSM、fnOS、部署骨架、账号认证、文件浏览/删除、任务归属，以及批量删除文件前的归属与 `deletable` ACL 校验；真实 DSM/fnOS、File Station、Package Center 与 Web UI 子路径仍待实机验证 | 群晖/fnOS 至少完成登录、目录选择、文件打开/删除、任务归属；产出可安装包或明确不支持；NAS 冒烟用例通过 |
 | [x] | DC-MIG-006 | 插件与 MDXP 生态收口 | 已确认只维护 Yuna 自有生态：外部清单只接受 `engines.yuna`，包格式为目录/`.zip`/`.yunaext`，MDXP 固定 `yuna/initialize` 与现有方法名；市场、CLI、浏览器扩展、签名与 Headless 文档统一口径 | 非 Yuna 引擎返回 `PLUGIN_ENGINE_UNSUPPORTED` 或明确提示；非 Yuna 包扩展名被拒绝；外部 `initialize` 别名返回 `-32601`；文档不再承诺外部互通 |
 | [x] | DC-MIG-007 | 公开部署安全基线 | `docs/headless-server.md:583` 已声明绑定 `0.0.0.0` 时缺少速率限制与自动锁定；Cookie 会话缺 CSRF 防护；CORS/反向代理信任边界、启动密钥注入、TLS 强制策略未收口 | 登录/配对/命令接口有限流与锁定；Cookie 写操作有 CSRF 校验；公开绑定必须配置 TLS 或可信反代；密钥不出现在日志/URL；安全头验证通过 |
@@ -224,3 +224,8 @@
 - `DC-MIG-006`：已完成并标记。
 - `DC-MIG-007`：已完成并标记。
 - `DC-MIG-092`：CLI 发布包已收口，`npm pack` tarball 可安装且 `yuna-download --help` 正常；尚未发布到 npm，Electron 远程 CLI E2E 未运行。
+- `DC-MIG-004`：任务分页与 `/api/tasks/events` SSE 已落地；Web UI 支持每页 20/50/100、上一页/下一页、页码信息，SSE 断开后回退轮询；通知偏好持久化仍待补齐。
+- `DC-MIG-097`：新增可测试关闭编排，SIGINT/SIGTERM 幂等，按序停止定时器、NAT、GeoIP、限速、桥接、插件、媒体，最后一次采集历史后关闭 HTTP 服务并清理 NAS socket；崩溃恢复与媒体任务重启续传仍待验证。
+- `DC-MIG-098`：结构化 JSON 日志、请求 ID、脱敏与 `/api/health/live`、`/api/health/ready` 已落地；诊断包导出、日志轮转与指标接口仍待补齐。
+- `DC-MIG-099`：新增 OpenAPI 3.1 契约（86 路径/93 操作）与 `pnpm run docs:openapi:check`；错误码矩阵、分页/限流/幂等契约测试与版本兼容策略仍待补齐。
+- `DC-MIG-105`：新增 `.github/workflows/download-server.yml`，覆盖 server/Docker/extension/CLI/media/package preflight；尚未在真实 CI 首跑。

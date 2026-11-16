@@ -57,6 +57,35 @@ import type {
   TaskQuery,
 } from './types';
 
+/** 任务分段加载器 */
+interface TaskSegment {
+  /** 分段起始位置 */
+  start: number;
+  /** 分段数量 */
+  count: number;
+  /** 读取分段内容 */
+  load: (offset: number, limit: number) => Promise<TaskDto[]>;
+}
+
+/**
+ * 映射并去重任务 DTO
+ * @param raws 原始任务列表
+ * @returns 去重后的任务列表
+ */
+const dedupeTaskDtos = (raws: Aria2TaskRaw[]): TaskDto[] => {
+  const seen = new Set<string>();
+  const result: TaskDto[] = [];
+  for (const raw of raws) {
+    const dto = mapAria2Task(raw);
+    if (!dto.gid || seen.has(dto.gid)) {
+      continue;
+    }
+    seen.add(dto.gid);
+    result.push(dto);
+  }
+  return result;
+};
+
 /** 下载核心配置 */
 export interface Aria2DownloadCoreOptions {
   /** aria2 RPC 客户端 */
@@ -312,35 +341,76 @@ export class Aria2DownloadCore implements DownloadCore {
   async listTasks(query: TaskQuery): Promise<TaskDto[]> {
     try {
       if (query.status === 'active') {
-        const active = await this.rpc.tellActive();
-        return active.map(mapAria2Task);
+        const active = dedupeTaskDtos(await this.rpc.tellActive());
+        return active.slice(query.offset, query.offset + query.limit);
       }
       if (query.status === 'waiting') {
         const waiting = await this.rpc.tellWaiting(query.offset, query.limit);
-        return waiting.map(mapAria2Task);
+        return dedupeTaskDtos(waiting);
       }
       if (query.status === 'stopped') {
         const stopped = await this.rpc.tellStopped(query.offset, query.limit);
-        return stopped.map(mapAria2Task);
+        return dedupeTaskDtos(stopped);
       }
 
-      const [active, waiting, stopped] = await Promise.all([
-        this.rpc.tellActive(),
-        this.rpc.tellWaiting(query.offset, query.limit),
-        this.rpc.tellStopped(query.offset, query.limit),
-      ]);
-      const tasks = [...active, ...waiting, ...stopped];
-      const deduped = new Map<string, TaskDto>();
-      for (const task of tasks) {
-        const dto = mapAria2Task(task);
-        if (dto.gid && !deduped.has(dto.gid)) {
-          deduped.set(dto.gid, dto);
-        }
-      }
-      return Array.from(deduped.values());
+      return await this.listAllTasks(query);
     } catch (error) {
       throw toCoreError(error, 'ARIA2_UNAVAILABLE', '无法连接 aria2 引擎');
     }
+  }
+
+  /**
+   * 按活动、等待、停止顺序合并全部分页
+   * @param query 查询参数
+   * @returns 当前页任务
+   */
+  private async listAllTasks(query: TaskQuery): Promise<TaskDto[]> {
+    const [stats, activeRaw] = await Promise.all([
+      this.getStats(),
+      this.rpc.tellActive(),
+    ]);
+    const active = dedupeTaskDtos(activeRaw);
+    const waitingCount = Math.max(0, stats.numWaiting);
+    const stoppedCount = Math.max(0, stats.numStopped);
+    const segments: TaskSegment[] = [
+      {
+        start: 0,
+        count: active.length,
+        load: async (offset, limit) =>
+          active.slice(offset, offset + limit),
+      },
+      {
+        start: active.length,
+        count: waitingCount,
+        load: async (offset, limit) =>
+          dedupeTaskDtos(await this.rpc.tellWaiting(offset, limit)),
+      },
+      {
+        start: active.length + waitingCount,
+        count: stoppedCount,
+        load: async (offset, limit) =>
+          dedupeTaskDtos(await this.rpc.tellStopped(offset, limit)),
+      },
+    ];
+    const pageStart = query.offset;
+    const pageEnd = query.offset + query.limit;
+    const page: TaskDto[] = [];
+    const seen = new Set<string>();
+    for (const segment of segments) {
+      const from = Math.max(pageStart, segment.start);
+      const to = Math.min(pageEnd, segment.start + segment.count);
+      if (from >= to) {
+        continue;
+      }
+      const items = await segment.load(from - segment.start, to - from);
+      for (const item of items) {
+        if (item.gid && !seen.has(item.gid)) {
+          seen.add(item.gid);
+          page.push(item);
+        }
+      }
+    }
+    return page;
   }
 
   /**

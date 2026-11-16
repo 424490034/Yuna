@@ -57,8 +57,20 @@ const fetchMock = jest.fn(async (input: unknown) => {
       },
     });
   }
+  if (url.startsWith('/api/tasks/events')) {
+    return okResponse({});
+  }
   if (url.startsWith('/api/tasks?') || url === '/api/tasks') {
-    return okResponse({ tasks: [sampleTask] });
+    const query = new URL(url, 'http://localhost').searchParams;
+    return okResponse({
+      tasks: [sampleTask],
+      total: 120,
+      query: {
+        status: query.get('status') || 'all',
+        offset: Number(query.get('offset') || 0),
+        limit: Number(query.get('limit') || 50),
+      },
+    });
   }
   if (url.includes('/api/media/ffmpeg')) {
     return okResponse({ ffmpeg: { available: true, path: 'ffmpeg', source: 'test' } });
@@ -396,6 +408,30 @@ describe('web ui smoke', () => {
     expect(
       fetchMock,
     ).toHaveBeenCalledWith('/api/geoip/status', expect.anything());
+  });
+
+  it('任务分页展示页码并切换偏移', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="download"]')
+      ?.click();
+    await flush();
+    expect(document.getElementById('task-page-size')).not.toBeNull();
+    expect(document.getElementById('tasks-page-info')?.textContent).toContain(
+      '共 120 条',
+    );
+    const next = document.getElementById(
+      'tasks-next',
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+    next.click();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/tasks?status=all&offset=50&limit=50',
+      expect.anything(),
+    );
+    expect(document.getElementById('tasks-page-info')?.textContent).toContain(
+      '第 2 / 3 页',
+    );
   });
 
   it('通过更新入口提交插件更新', async () => {

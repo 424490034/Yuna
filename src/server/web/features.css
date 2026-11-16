@@ -138,6 +138,21 @@
   background: var(--panel-strong);
 }
 
+.tasks-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tasks-pagination select {
+  width: auto;
+  min-width: 72px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
 .task-name-line {
   display: flex;
   align-items: center;

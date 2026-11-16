@@ -118,6 +118,7 @@
     "docs:delta": "node scripts/docs-delta.mjs",
     "docs:review": "node scripts/docs-review.mjs",
     "docs:knowledge": "node scripts/docs-knowledge.mjs",
+    "docs:openapi:check": "node scripts/check-openapi.mjs",
     "db:migrations:generate": "drizzle-kit generate --config ./migrations/sqlite-drizzle.config.ts",
     "db:migrations:check": "drizzle-kit check --config ./migrations/sqlite-drizzle.config.ts",
     "docs:dashboard": "node scripts/dashboard-tasks.mjs",

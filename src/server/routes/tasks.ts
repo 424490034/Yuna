@@ -14,6 +14,9 @@ import type {
   BtDuplicatePolicy,
   MoveDirection,
   ReAddMode,
+  TaskDto,
+  TaskQuery,
+  TaskQueryStatus,
 } from '../core/types';
 import type { PluginHookDispatcher } from '../core/plugins';
 import type { BeforeCreatePluginRequest } from '../../main/utils/downloadPlugins/hookTypes';
@@ -47,6 +50,38 @@ const DUPLICATE_POLICIES: BtDuplicatePolicy[] = [
   'create-copy',
   'use-existing',
 ];
+
+/** SSE 轮询间隔 */
+const SSE_POLL_MS = 1000;
+
+/** SSE 心跳间隔 */
+const SSE_HEARTBEAT_MS = 15000;
+
+/** 受限身份单次扫描上限 */
+const MAX_TASK_SCAN = 5000;
+
+/** 任务分页结果 */
+interface TaskPageResult {
+  /** 当前页任务 */
+  tasks: TaskDto[];
+  /** 状态总数 */
+  total: number;
+  /** 查询参数 */
+  query: TaskQuery;
+}
+
+/**
+ * 发送 SSE 帧
+ * @param res 响应
+ * @param event 事件名
+ * @param data 数据
+ */
+const sendSseEvent = (res: Response, event: string, data: unknown): void => {
+  if (res.writableEnded) {
+    return;
+  }
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+};
 
 /** 任务路由 NAS 依赖 */
 export interface TasksNasDeps {
@@ -302,6 +337,152 @@ export const createTasksRouter = (
   const { hooks, nas } = options;
 
   /**
+   * 读取状态对应的任务总数
+   * @param status 查询状态
+   * @returns 任务总数
+   */
+  const readTaskTotal = async (status: TaskQueryStatus): Promise<number> => {
+    const stats = await deps.core.getStats();
+    if (status === 'active') {
+      return stats.numActive;
+    }
+    if (status === 'waiting') {
+      return stats.numWaiting;
+    }
+    if (status === 'stopped') {
+      return stats.numStopped;
+    }
+    return stats.numActive + stats.numWaiting + stats.numStopped;
+  };
+
+  /**
+   * 读取任务分页结果
+   * @param query 查询参数
+   * @param principal 当前身份
+   * @returns 分页结果
+   */
+  const loadTaskPage = async (
+    query: TaskQuery,
+    principal: Principal | null,
+  ): Promise<TaskPageResult> => {
+    const restricted = Boolean(
+      services && principal && !canManageAll(principal.roles),
+    );
+    if (!services || !principal || !restricted) {
+      const tasks = await deps.core.listTasks(query);
+      return {
+        tasks,
+        total: await readTaskTotal(query.status),
+        query,
+      };
+    }
+
+    const chunk = Math.max(1, Math.min(100, deps.config.maxTaskQuery));
+    const visible: TaskDto[] = [];
+    let cursor = 0;
+    while (cursor < MAX_TASK_SCAN) {
+      const page = await deps.core.listTasks({
+        ...query,
+        offset: cursor,
+        limit: chunk,
+      });
+      visible.push(...services.ownership.filterAccessible(principal, page));
+      cursor += page.length;
+      if (page.length < chunk) {
+        break;
+      }
+    }
+    return {
+      tasks: visible.slice(query.offset, query.offset + query.limit),
+      total: visible.length,
+      query,
+    };
+  };
+
+  /**
+   * 挂载任务 SSE 事件流
+   * @param req 请求
+   * @param res 响应
+   * @param query 查询参数
+   * @param principal 当前身份
+   */
+  const attachTaskEvents = async (
+    req: Request,
+    res: Response,
+    query: TaskQuery,
+    principal: Principal | null,
+  ): Promise<void> => {
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-store');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    res.write(': connected\n\n');
+
+    let running = false;
+    let closed = false;
+    let lastSignature = '';
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+    /** 清理轮询与心跳 */
+    const cleanup = (): void => {
+      closed = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+
+    /** 推送一轮任务分页 */
+    const tick = async (): Promise<void> => {
+      if (running || closed || res.writableEnded) {
+        return;
+      }
+      running = true;
+      try {
+        const page = await loadTaskPage(query, principal);
+        const signature = JSON.stringify(page);
+        if (signature !== lastSignature) {
+          lastSignature = signature;
+          sendSseEvent(res, 'tasks', page);
+        }
+      } catch (error) {
+        sendSseEvent(res, 'error', {
+          message: error instanceof Error ? error.message : '任务事件读取失败',
+        });
+      } finally {
+        running = false;
+      }
+    };
+
+    await tick();
+    if (closed || res.writableEnded) {
+      return;
+    }
+    timer = setInterval(() => {
+      void tick();
+    }, SSE_POLL_MS);
+    timer.unref?.();
+    heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': ping\n\n');
+      }
+    }, SSE_HEARTBEAT_MS);
+    heartbeat.unref?.();
+  };
+
+  /**
    * 校验 NAS 身份对任务输出文件的删除权限
    * @param nas NAS 依赖
    * @param res 响应
@@ -387,13 +568,20 @@ export const createTasksRouter = (
         req.query as TaskQueryInput,
         deps.config.maxTaskQuery,
       );
-      const tasks = await deps.core.listTasks(query);
       const principal = currentPrincipal(res);
-      const visible =
-        services && principal
-          ? services.ownership.filterAccessible(principal, tasks)
-          : tasks;
-      res.status(200).json({ tasks: visible, query });
+      res.status(200).json(await loadTaskPage(query, principal));
+    }),
+  );
+
+  router.get(
+    '/tasks/events',
+    asyncHandler(async (req, res) => {
+      const query = normalizeTaskQuery(
+        req.query as TaskQueryInput,
+        deps.config.maxTaskQuery,
+      );
+      const principal = currentPrincipal(res);
+      await attachTaskEvents(req, res, query, principal);
     }),
   );
 
