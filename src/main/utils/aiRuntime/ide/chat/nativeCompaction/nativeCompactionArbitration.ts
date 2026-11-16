@@ -143,3 +143,90 @@ export function arbitrateCompactionLine(
     },
   };
 }
+
+/** 压缩回退完整记录（失败回退可观测数据源） */
+export interface CompactionFallbackRecord {
+  /** 记录类型（日志检索键） */
+  type: 'compaction-fallback';
+  /** 发生时刻 */
+  at: number;
+  /** 采用的线路 */
+  line: CompactionLine;
+  /** 回退原因码 */
+  reason?: string;
+  /** 失败是否可重试 */
+  retryable: boolean;
+  /** 契约处置结论 */
+  disposition: RemoteCompactionDisposition;
+  /** 说明 */
+  message: string;
+  /** 当前（主）模型身份 */
+  main: {
+    /** 厂商标识 */
+    vendorId?: string;
+    /** 模型 id */
+    modelId: string;
+    /** 协议 */
+    apiProtocol: string;
+  };
+  /** 压缩目标身份 */
+  target: {
+    /** 模型 id */
+    modelId: string;
+    /** 协议 */
+    apiProtocol: string;
+    /** 是否启用了专用覆盖 */
+    overridden: boolean;
+    /** 是否覆盖了模型 */
+    modelOverridden: boolean;
+    /** 是否覆盖了协议 */
+    apiOverridden: boolean;
+  };
+  /** 失败证据（存在时） */
+  failure?: {
+    /** 失败分类 */
+    kind?: CompactionFailureKind;
+    /** HTTP 状态码 */
+    status?: number;
+  };
+}
+
+/** 回退记录构造入参 */
+export interface CompactionFallbackRecordInput {
+  /** 线路仲裁决策 */
+  decision: CompactionArbitrationDecision;
+  /** 当前（主）模型身份 */
+  main: CompactionFallbackRecord['main'];
+  /** 压缩目标身份 */
+  target: CompactionFallbackRecord['target'];
+  /** 失败证据 */
+  failure?: CompactionFallbackRecord['failure'];
+}
+
+/**
+ * 构造压缩回退完整记录
+ *
+ * 仅在实际发生回退（能力支持但原生失败）时返回记录；能力不支持属预期路径，不产生回退记录。
+ *
+ * @param input 仲裁决策与模型身份
+ * @returns 回退记录；非回退时 null
+ */
+export function buildCompactionFallbackRecord(
+  input: CompactionFallbackRecordInput,
+): CompactionFallbackRecord | null {
+  if (!input.decision.fallback) {
+    return null;
+  }
+  return {
+    type: 'compaction-fallback',
+    at: Date.now(),
+    line: input.decision.line,
+    ...(input.decision.reason ? { reason: input.decision.reason } : {}),
+    retryable: input.decision.retryable,
+    disposition: input.decision.disposition,
+    message: input.decision.message,
+    main: { ...input.main },
+    target: { ...input.target },
+    ...(input.failure ? { failure: { ...input.failure } } : {}),
+  };
+}

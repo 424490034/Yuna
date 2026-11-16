@@ -16,6 +16,8 @@ import {
   warnDamagedSessionHeader,
   warnPrepareEntriesFailure,
 } from './sessionPersistenceWarnCore';
+// info 全量重写相位标记：整份会话文件序列化归入 session.rewrite
+import { SESSION_REWRITE_PHASE, withLoopPhase } from '../chat/compactionPhaseCore';
 
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
@@ -169,15 +171,19 @@ export async function writeSessionFile(
   meta: SessionHeaderMeta,
   entries: readonly object[],
 ): Promise<void> {
-  const prepared = prepareEntriesForWrite(file, entries);
-  const lines = [encodeHeaderLine(meta)];
-  for (const entry of prepared) {
-    const line = stringifySessionEntry(entry);
-    // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
-    if (line !== null) {
-      lines.push(`${line}\n`);
+  // info 整份会话文件重写归入 session.rewrite 相位：长会话序列化阻塞可归因
+  const lines = withLoopPhase(SESSION_REWRITE_PHASE, () => {
+    const prepared = prepareEntriesForWrite(file, entries);
+    const body = [encodeHeaderLine(meta)];
+    for (const entry of prepared) {
+      const line = stringifySessionEntry(entry);
+      // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
+      if (line !== null) {
+        body.push(`${line}\n`);
+      }
     }
-  }
+    return body;
+  });
   await fs.writeFile(file, lines.join(''), 'utf-8');
 }
 

@@ -937,3 +937,220 @@ export function parsePromptSourceRecords(input: PromptSourceParseInput): Context
   }
   return sources;
 }
+
+// ─── 逐轮上下文 / 缓存指标 ───
+
+/** 逐轮 wire 用量（provider 报告原值，指标唯一数据源） */
+export interface TurnWireUsage {
+  /** 输入 token（含缓存） */
+  inputTokens: number;
+  /** 输出 token */
+  outputTokens: number;
+  /** 缓存读取 token */
+  cacheReadTokens: number;
+  /** 缓存写入 token */
+  cacheWriteTokens: number;
+}
+
+/** 逐轮上下文指标入参 */
+export interface TurnContextMetricsInput {
+  /** wire 用量（provider 报告原值） */
+  usage: TurnWireUsage;
+  /** 本轮发送上下文占用（token） */
+  contextUsedTokens: number;
+  /** 上下文窗口（token） */
+  contextWindowTokens: number;
+  /** 压缩前上下文（发生压缩时） */
+  preCompactTokens?: number;
+  /** 压缩动作（缺省 none） */
+  compactionLevel?: 'none' | 'budget' | 'summary' | 'fallback';
+}
+
+/** 逐轮上下文 / 缓存指标（仅数值与枚举，不含任何会话正文） */
+export interface TurnContextMetrics {
+  /** 缓存读取 token（wire 原值） */
+  cacheReadTokens: number;
+  /** 缓存写入 token（wire 原值） */
+  cacheWriteTokens: number;
+  /** 本轮发送上下文占用 */
+  contextUsedTokens: number;
+  /** 上下文窗口 */
+  contextWindowTokens: number;
+  /** 上下文占用占比（0~1；窗口未知时为 0） */
+  contextUsageRatio: number;
+  /** 压缩前上下文（未压缩时缺省） */
+  preCompactTokens?: number;
+  /** 压缩后上下文（未压缩时缺省） */
+  postCompactTokens?: number;
+  /** 压缩动作（未压缩时为 none） */
+  compactionLevel: 'none' | 'budget' | 'summary' | 'fallback';
+}
+
+/** 压缩前占比的展示精度（四位小数，与展示百分比同精度） */
+const RATIO_PRECISION = 10_000;
+
+/** 取非负整数（非法值归零） */
+function toNonNegativeInt(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+/** 计算占比（保留四位小数；分母非正时为 0） */
+function toRatio(numerator: number, denominator: number): number {
+  if (!(denominator > 0)) {
+    return 0;
+  }
+  return Math.round((numerator / denominator) * RATIO_PRECISION) / RATIO_PRECISION;
+}
+
+/**
+ * 构建逐轮上下文 / 缓存指标
+ *
+ * 口径：缓存读写直接取 wire 用量原值（不做二次换算），压缩前后仅在真正发生压缩时记录，
+ * 未压缩轮次的 postCompactTokens 缺省，避免把「未压缩」误读成「压缩后等于压缩前」。
+ *
+ * @param input wire 用量与上下文占用
+ * @returns 逐轮指标
+ */
+export function buildTurnContextMetrics(input: TurnContextMetricsInput): TurnContextMetrics {
+  const contextUsedTokens = toNonNegativeInt(input.contextUsedTokens);
+  const contextWindowTokens = toNonNegativeInt(input.contextWindowTokens);
+  const compactionLevel = input.compactionLevel ?? 'none';
+  const compacted = compactionLevel !== 'none';
+  const preCompactTokens = compacted
+    ? toNonNegativeInt(input.preCompactTokens ?? contextUsedTokens)
+    : undefined;
+  return {
+    cacheReadTokens: toNonNegativeInt(input.usage.cacheReadTokens),
+    cacheWriteTokens: toNonNegativeInt(input.usage.cacheWriteTokens),
+    contextUsedTokens,
+    contextWindowTokens,
+    contextUsageRatio: toRatio(contextUsedTokens, contextWindowTokens),
+    ...(compacted && preCompactTokens !== undefined ? { preCompactTokens } : {}),
+    ...(compacted ? { postCompactTokens: contextUsedTokens } : {}),
+    compactionLevel,
+  };
+}
+
+/**
+ * 校验逐轮指标与 wire 用量一致
+ *
+ * 缓存读写必须等于 provider 报告值；上下文占用不得超过窗口（窗口未知时跳过该检查）。
+ *
+ * @param metrics 逐轮指标
+ * @param usage wire 用量
+ * @returns 是否一致
+ */
+export function isTurnContextMetricsConsistent(
+  metrics: TurnContextMetrics,
+  usage: TurnWireUsage,
+): boolean {
+  if (metrics.cacheReadTokens !== toNonNegativeInt(usage.cacheReadTokens)) {
+    return false;
+  }
+  if (metrics.cacheWriteTokens !== toNonNegativeInt(usage.cacheWriteTokens)) {
+    return false;
+  }
+  if (metrics.contextWindowTokens > 0 && metrics.contextUsedTokens > metrics.contextWindowTokens) {
+    return false;
+  }
+  return true;
+}
+
+/** 带时间戳的逐轮指标样本 */
+export interface TurnContextMetricSample extends TurnContextMetrics {
+  /** 记录时刻 */
+  at: number;
+}
+
+/** 逐轮指标聚合 */
+export interface TurnContextMetricsAggregate {
+  /** 轮次数 */
+  turns: number;
+  /** 缓存读取合计 */
+  cacheReadTokens: number;
+  /** 缓存写入合计 */
+  cacheWriteTokens: number;
+  /** 平均上下文占用占比（无轮次时为 null） */
+  averageContextUsageRatio: number | null;
+  /** 最高上下文占用占比（无轮次时为 null） */
+  peakContextUsageRatio: number | null;
+  /** 发生压缩的轮次数 */
+  compactedTurns: number;
+  /** 平均压缩释放 token（无压缩轮次时为 null） */
+  averageCompactionFreedTokens: number | null;
+}
+
+/**
+ * 聚合逐轮指标（回读口径）
+ *
+ * @param samples 逐轮样本
+ * @returns 聚合指标
+ */
+export function aggregateTurnContextMetrics(
+  samples: readonly TurnContextMetricSample[],
+): TurnContextMetricsAggregate {
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let ratioSum = 0;
+  let peakRatio = 0;
+  let compactedTurns = 0;
+  let freedSum = 0;
+  for (const sample of samples) {
+    cacheReadTokens += toNonNegativeInt(sample.cacheReadTokens);
+    cacheWriteTokens += toNonNegativeInt(sample.cacheWriteTokens);
+    ratioSum += sample.contextUsageRatio;
+    peakRatio = Math.max(peakRatio, sample.contextUsageRatio);
+    if (sample.compactionLevel !== 'none' && sample.preCompactTokens !== undefined) {
+      compactedTurns += 1;
+      freedSum += Math.max(0, sample.preCompactTokens - (sample.postCompactTokens ?? 0));
+    }
+  }
+  const turns = samples.length;
+  return {
+    turns,
+    cacheReadTokens,
+    cacheWriteTokens,
+    averageContextUsageRatio: turns > 0 ? Math.round((ratioSum / turns) * RATIO_PRECISION) / RATIO_PRECISION : null,
+    peakContextUsageRatio: turns > 0 ? peakContextUsageRatioOrNull(peakRatio) : null,
+    compactedTurns,
+    averageCompactionFreedTokens:
+      compactedTurns > 0 ? Math.round(freedSum / compactedTurns) : null,
+  };
+}
+
+/** 最高占比包装（保持与平均占比同精度） */
+function peakContextUsageRatioOrNull(value: number): number {
+  return Math.round(value * RATIO_PRECISION) / RATIO_PRECISION;
+}
+
+/** 占比格式化（保留一位小数百分比） */
+function formatRatioPercent(ratio: number | null): string {
+  return ratio === null ? 'n/a' : `${(ratio * 100).toFixed(1)}%`;
+}
+
+/**
+ * 格式化逐轮上下文指标聚合（/context 追加段）
+ *
+ * @param aggregate 逐轮指标聚合
+ * @returns 多行文本
+ */
+export function formatTurnContextMetrics(
+  aggregate: TurnContextMetricsAggregate,
+): string {
+  if (aggregate.turns === 0) {
+    return 'Recent turn metrics: no recorded turns.';
+  }
+  const lines = [
+    `Recent turn metrics: ${aggregate.turns} turns, cache read ${aggregate.cacheReadTokens}, cache write ${aggregate.cacheWriteTokens}`,
+    `Context usage: avg ${formatRatioPercent(aggregate.averageContextUsageRatio)}, peak ${formatRatioPercent(aggregate.peakContextUsageRatio)}`,
+  ];
+  if (aggregate.compactedTurns > 0) {
+    lines.push(
+      `Compactions: ${aggregate.compactedTurns} turns, avg freed ${aggregate.averageCompactionFreedTokens ?? 0} tokens`,
+    );
+  }
+  return lines.join('\n');
+}

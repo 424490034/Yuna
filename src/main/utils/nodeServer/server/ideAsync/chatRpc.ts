@@ -128,6 +128,10 @@ import {
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info 显示用短摘要：从压缩正文派生折叠态预览，只挂展示元数据
 import { buildCompactionDisplaySummary } from '../../../aiRuntime/ide/chat/compactionDisplaySummaryCore';
+// info 压缩分相：全量历史重写归入 session.rewrite 相位（阻塞可归因）
+import { SESSION_REWRITE_PHASE, withLoopPhase } from '../../../aiRuntime/ide/chat/compactionPhaseCore';
+// info 压缩节省账目：与轮内压缩共用同一口径（持久层不重算释放量）
+import { buildCompactionSavingsLedger } from '../../../aiRuntime/ide/chat/chatContextCore';
 // info /compact 模式与 focus 参数解析（soft / remote / snapcompact + focus）
 import {
   appendCompactModeReport,
@@ -192,6 +196,7 @@ import {
   buildMessageUsages,
   formatContextPromptSourceReport,
   formatContextSourceReport,
+  formatTurnContextMetrics,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
 import {
@@ -592,7 +597,13 @@ import {
   searchSessionHistory,
   type SessionSearchMessage,
 } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { computeThreadCacheMetrics, readAgentLineByDay, readUsageStatsRange, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+import {
+  computeThreadCacheMetrics,
+  readAgentLineByDay,
+  readThreadTurnContextMetrics,
+  readUsageStatsRange,
+  recordAgentLineDelta,
+} from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
   isCacheControlRejectionError,
@@ -6380,12 +6391,25 @@ function dispatchTurn(
       if (!hasCompactableRealMessages(prev, payload.retainedFrom)) {
         return;
       }
-      const keptTail = prev.slice(payload.retainedFrom);
-      // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
-      const tokensAfter = estimateHistoryTokens([
-        { role: 'user', content: payload.summaryText },
-        ...keptTail,
-      ]);
+      // info 全量重写相位：整份历史序列化与节省账目计算（同步重活，阻塞可归因）
+      const persistPlan = withLoopPhase(SESSION_REWRITE_PHASE, () => {
+        const tail = prev.slice(payload.retainedFrom);
+        // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
+        const tokensAfter = estimateHistoryTokens([
+          { role: 'user', content: payload.summaryText },
+          ...tail,
+        ]);
+        // info 节省账目：优先采用轮内压缩账目（与压缩卡/逐轮指标同源），缺失时按同一构造器兜底
+        const savings =
+          payload.savings ??
+          buildCompactionSavingsLedger({
+            tokensBefore: estimateHistoryTokens(prev),
+            tokensAfter,
+          });
+        return { keptTail: tail, savings, tokensAfter };
+      });
+      const keptTail = persistPlan.keptTail;
+      const tokensAfter = persistPlan.tokensAfter;
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
     // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
     const summaryDisplaySummary = buildCompactionDisplaySummary(payload.summaryText);
@@ -6394,7 +6418,7 @@ function dispatchTurn(
           level: payload.level,
           compressedCount: payload.retainedFrom,
           keptCount: keptTail.length,
-          freedTokens: Math.max(0, estimateHistoryTokens(prev) - tokensAfter),
+          freedTokens: persistPlan.savings.freedTokens,
           at: Date.now(),
           ...(summaryDisplaySummary ? { displaySummary: summaryDisplaySummary } : {}),
           ...(payload.line ? { line: payload.line } : {}),
@@ -6408,12 +6432,14 @@ function dispatchTurn(
         prev,
         payload.retainedFrom,
       );
-      const rewritten = rewriteCompactedHistory(
-        prev,
-        payload.retainedFrom,
-        payload.summaryText,
-        createIdeChatMessageId,
-        noticeMeta,
+      const rewritten = withLoopPhase(SESSION_REWRITE_PHASE, () =>
+        rewriteCompactedHistory(
+          prev,
+          payload.retainedFrom,
+          payload.summaryText,
+          createIdeChatMessageId,
+          noticeMeta,
+        ),
       );
       if (!rewritten) {
         return;
@@ -6870,6 +6896,8 @@ function interceptContextCommand(
     if (sourceReport) {
       lines.push(formatContextPromptSourceReport(sourceReport));
     }
+    // info 逐轮上下文/缓存指标回读：从用量事件重建（缓存读写、占用与压缩前后）
+    lines.push(formatTurnContextMetrics(readThreadTurnContextMetrics(threadId)));
     appendCompactCommandResult(yunaWinId, threadId, lines.join('\n\n'));
     return { ok: true };
   }
