@@ -56,13 +56,13 @@ export interface StructuredRetentionInput {
   text: string;
 }
 
-/** 截断单行并附省略量 */
-function capLine(line: string, max: number): string {
+/** 截断单行并附省略量与行号 */
+function capLine(line: string, max: number, lineNumber: number): string {
   if (line.length <= max) {
     return line;
   }
   const keep = max - 20;
-  return `${line.slice(0, keep)} …[+${line.length - keep} chars]`;
+  return `${line.slice(0, keep)} …[+${line.length - keep} chars: line ${lineNumber}]`;
 }
 
 /** 压缩字符串值（去换行 + 截断） */
@@ -151,12 +151,15 @@ function summarizeTable(text: string): StructuredRetentionResult | null {
     return null;
   }
   const tailLines = suffix.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  const header = capLine(headLines[0], TABLE_LINE_MAX);
+  const totalRows = countLines(text);
+  const header = capLine(headLines[0], TABLE_LINE_MAX, 1);
   const headRows = headLines
     .slice(1, 1 + TABLE_HEAD_ROWS)
-    .map((line) => capLine(line, TABLE_LINE_MAX));
-  const tailRows = tailLines.slice(-TABLE_TAIL_ROWS).map((line) => capLine(line, TABLE_LINE_MAX));
-  const totalRows = countLines(text);
+    .map((line, index) => capLine(line, TABLE_LINE_MAX, index + 2));
+  const tailStartRow = Math.max(1, totalRows - TABLE_TAIL_ROWS + 1);
+  const tailRows = tailLines
+    .slice(-TABLE_TAIL_ROWS)
+    .map((line, index) => capLine(line, TABLE_LINE_MAX, tailStartRow + index));
   const omittedRows = Math.max(0, totalRows - 1 - headRows.length - tailRows.length);
   const body = [header, ...headRows];
   if (omittedRows > 0) {
@@ -181,11 +184,15 @@ function isBinaryLine(line: string): boolean {
 function summarizeBinary(text: string): StructuredRetentionResult | null {
   const probe = text.slice(0, BINARY_PROBE_CHARS);
   const truncated = text.length > probe.length;
-  const lines = probe.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  const lines = probe.split(/\r?\n/);
   const kept: string[] = [];
   let binaryLines = 0;
   let binaryChars = 0;
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.trim().length === 0) {
+      continue;
+    }
     if (isBinaryLine(line)) {
       binaryLines += 1;
       binaryChars += line.length;
@@ -194,7 +201,7 @@ function summarizeBinary(text: string): StructuredRetentionResult | null {
     if (kept.length >= BINARY_MAX_SUMMARY_LINES) {
       break;
     }
-    kept.push(capLine(line, BINARY_LINE_KEEP));
+    kept.push(capLine(line, BINARY_LINE_KEEP, index + 1));
   }
   if (kept.length === 0 && binaryLines === 0) {
     return null;

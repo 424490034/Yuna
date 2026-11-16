@@ -7550,7 +7550,8 @@ export async function buildIdeToolSet(
         description:
           'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
           'Case-sensitive by default; ignore-file and exclude filtering always follows the IDE search settings. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
-          'Context defaults to 1 line before and 3 after each hit; pass `context` or `before`/`after` to override, and 0 to disable. ' +
+          'No context lines are returned by default; pass `context` or `before`/`after` to add up to 20 per side. ' +
+          'Binary files are skipped in directory scans; name one as `path` to search it as text. ' +
           'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
           'Narrow `path` to the owning directory whenever you know it: an unscoped call scans the whole workspace and is the slowest, least precise option. ' +
           'When you cannot name the string yet and only know the behavior, use `find` first. ' +
@@ -7582,21 +7583,21 @@ export async function buildIdeToolSet(
             .min(0)
             .max(20)
             .optional()
-            .describe('Context lines before and after each match (overrides the 1-before/3-after defaults)'),
+            .describe('Context lines before and after each match (overrides the 0-before/0-after defaults)'),
           before: z
             .number()
             .int()
             .min(0)
             .max(20)
             .optional()
-            .describe('Context lines before each match (default 1; overrides context)'),
+            .describe('Context lines before each match (default 0; overrides context)'),
           after: z
             .number()
             .int()
             .min(0)
             .max(20)
             .optional()
-            .describe('Context lines after each match (default 3; overrides context)'),
+            .describe('Context lines after each match (default 0; overrides context)'),
         }),
       })),
       execute: async (input: {

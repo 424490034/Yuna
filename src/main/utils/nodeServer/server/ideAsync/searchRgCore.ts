@@ -85,6 +85,8 @@ export interface RgSearchParams {
 	textMode?: boolean;
 	/** 最大命中条数（按行内命中区间计数；超过截断，缺省不限） */
 	maxResults?: number;
+	/** 每文件命中条数上限（按命中行计数，上下文行不计入；缺省不限） */
+	maxCountPerFile?: number;
 	/** 参与搜索的文件数硬上限（超过即截断并结束进程；缺省不限） */
 	maxFilesScanned?: number;
 }
@@ -273,6 +275,12 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 	}
 	if (contextAfter > 0) {
 		args.push('--after-context', String(contextAfter));
+	}
+
+	// info 每文件命中上限：rg 在每个文件达到上限后停止该文件、继续扫描其它文件，
+	// info 避免单个热点文件耗尽全局命中预算（上下文行不计入该上限）
+	if (input.maxCountPerFile !== undefined && input.maxCountPerFile > 0) {
+		args.push('--max-count', String(input.maxCountPerFile));
 	}
 
 	// info 查询为 `--` 时 rg 会当作参数分隔符，转义为正则

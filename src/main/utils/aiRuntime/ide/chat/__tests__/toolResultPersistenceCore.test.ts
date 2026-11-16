@@ -66,8 +66,8 @@ describe('persistLargeToolResultIfNeeded', () => {
     expect(out.resultText).toBe(resultText);
   });
 
-  it('预览预算内结果不落盘（避免无收益写盘）', async () => {
-    // 30K 结果虽超 grep 旧阈值 20K，但小于头+尾 40K 预算
+  it('超工具阈值但预览可容纳时进入节省门判定（阈值不被头尾预算吞掉）', async () => {
+    // 30K 结果虽超 grep 阈值 20K，但小于头+尾 40K 预算：阈值必须生效，由节省门决定是否落盘
     const workspaceRoot = await makeTempWorkspace();
     const resultText = makeLargeOutput(500);
     const out = await persistLargeToolResultIfNeeded({
@@ -80,6 +80,56 @@ describe('persistLargeToolResultIfNeeded', () => {
     expect(resultText.length).toBeLessThan(PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS);
     expect(out.persisted).toBe(false);
     expect(out.resultText).toBe(resultText);
+    // info 不再落到 below-effective-threshold，而是进入节省门（无压缩收益）
+    expect(out.decision.action).toBe('gate-skip');
+    expect(out.decision.reason).toBe('no-reduction');
+  });
+
+  it('搜索输出在 12K 内整读，不被结构化整形', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    // info 形似 diff 的检索结果仍按搜索形态整读
+    const resultText = ['diff --git a/x.ts b/x.ts', '--- a/x.ts', '+++ b/x.ts', '@@ -1 +1 @@']
+      .concat(Array.from({ length: 200 }, (_, i) => `a.ts:${i + 1}|const a = ${i};`))
+      .join('\n');
+    expect(resultText.length).toBeLessThan(12_000);
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'grep',
+      toolCallId: 'call-search',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(false);
+    expect(out.resultText).toBe(resultText);
+    expect(out.decision.shape).toBe('search');
+    expect(out.decision.action).toBe('exempt-whole');
+  });
+
+  it('头尾预算内的超长单行也被截断并附行号（完整原文仍可回读）', async () => {
+    const workspaceRoot = await makeTempWorkspace();
+    // info 首行 5K，其余约 24K：总长未超头+尾预算，但超过 grep 阈值
+    const longLine = `HEAD_LONG_${'x'.repeat(5_000)}`;
+    const resultText = [longLine, ...Array.from({ length: 340 }, (_, i) => `line ${i} ${'y'.repeat(60)}`), 'TAIL_SENTINEL'].join(
+      '\n',
+    );
+    expect(resultText.length).toBeGreaterThan(20_000);
+    expect(resultText.length).toBeLessThan(PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS);
+    const out = await persistLargeToolResultIfNeeded({
+      toolName: 'grep',
+      toolCallId: 'call-long-line',
+      resultText,
+      workspaceRoot,
+      threadId: 'thread-test',
+    });
+    expect(out.persisted).toBe(true);
+    expect(out.resultText).toContain('chars: line 1]');
+    expect(out.resultText).not.toContain('x'.repeat(5_000));
+    // 完整原文写入落盘路径
+    const saved = await fsp.readFile(
+      path.join(workspaceRoot, '.yuna', 'local', 'tool-results', 'thread-test', 'grep-call-long-line.txt'),
+      'utf8',
+    );
+    expect(saved).toBe(resultText);
   });
 
   it('超预算结果落盘并返回头+尾预览与 local 引用', async () => {
