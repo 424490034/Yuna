@@ -55,6 +55,8 @@ interface FakeEditor {
 	addCommand: jest.Mock;
 	/** 内容变更订阅 */
 	onDidChangeModelContent: jest.Mock;
+	/** 内容高度变更订阅 */
+	onDidContentSizeChange: jest.Mock;
 	/** 键盘订阅 */
 	onKeyDown: jest.Mock;
 	/** 读取模型 */
@@ -151,6 +153,7 @@ jest.mock('monaco-editor', () => {
 					}),
 				};
 			}),
+			onDidContentSizeChange: jest.fn(() => ({ dispose: jest.fn() })),
 			onKeyDown: jest.fn((handler: (event: Record<string, unknown>) => void) => {
 				keyHandlers.push(handler);
 				return {
@@ -253,7 +256,13 @@ describe('ScmCommitInput', () => {
 		const first = renderInput();
 		expect(document.querySelector('.ref-scmv-input-row')).not.toBeNull();
 		expect(document.querySelector('.ref-scmv-input')).not.toBeNull();
-		expect(document.querySelector('.ref-scmv-input-placeholder')).toHaveTextContent('提交信息');
+		const options = fakeMonaco.__fake.createOptions[0] ?? {};
+		expect(String(options.placeholder ?? '')).not.toBe('');
+		expect(String(options.ariaLabel ?? '')).not.toBe('');
+		// info 关闭富文本悬浮与链接，保留右键菜单
+		expect(options.hover).toEqual({ enabled: false });
+		expect(options.links).toBe(false);
+		expect(options.contextmenu).toBe(true);
 		expect(screen.queryByRole('button', { name: '生成提交信息' })).toBeNull();
 		first.unmount();
 
