@@ -4,7 +4,8 @@ import * as fs from 'node:fs';
 import { deriveCurrentView } from './sessionContextCore';
 import type { SessionEntry } from './sessionEntriesCore';
 import { createSessionEntryLoader } from './sessionMigrationCore';
-import { parseHeaderLine } from './sessionJsonlCore';
+import { parseHeaderLineSafe } from './sessionJsonlCore';
+import { warnDamagedSessionHeader } from './sessionPersistenceWarnCore';
 import type { SessionStoreMessage } from './sessionStoreCore';
 
 // info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 消费版本号；坏行容忍）
@@ -26,14 +27,12 @@ export async function visitEntriesFromFileStream(
         return;
       }
       if (current === 0) {
-        // info 首行 header：仅消费 schema 版本（无 header 旧文件解析失败按旧版 0 处理）
-        let headerVersion = 0;
-        try {
-          headerVersion = parseHeaderLine(line).version;
-        } catch {
-          // info 首行非 JSON：按旧版口径迁移后续条目
+        // info 首行 header：安全解析并消费 schema 版本（损坏时按旧版 0 降级）
+        const header = parseHeaderLineSafe(line);
+        if (header.damaged) {
+          warnDamagedSessionHeader({ file, reason: 'invalid-header' });
         }
-        loadEntry = createSessionEntryLoader({ headerVersion });
+        loadEntry = createSessionEntryLoader({ headerVersion: header.version });
         return;
       }
       try {

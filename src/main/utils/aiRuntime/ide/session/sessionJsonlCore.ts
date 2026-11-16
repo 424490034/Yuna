@@ -10,6 +10,12 @@ import {
 import { prepareEntriesForPersistence } from './sessionPersistTrimCore';
 // info 落盘序列化容错：抛错 getter 降级投影，单条失败不阻断同批其余 entry
 import { stringifySessionEntry } from './sessionEntrySerializeCore';
+// info 持久化可观测告警：前置处理失败与 header 损坏均降级并告警
+import {
+  describeErrorReason,
+  warnDamagedSessionHeader,
+  warnPrepareEntriesFailure,
+} from './sessionPersistenceWarnCore';
 
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
@@ -37,6 +43,8 @@ export interface ParsedSessionHeader extends SessionHeaderMeta {
   rawTitle?: string;
   // info 会话文件 schema 版本（缺省 0=旧版）
   version: number;
+  // info header 是否损坏（损坏时降级为空元信息，读路径继续加载 entry）
+  damaged?: boolean;
 }
 
 // info entry 基类（判别联合在 sessionEntriesCore 细化）
@@ -83,9 +91,32 @@ export function encodeHeaderLine(meta: SessionHeaderMeta): string {
   return `${JSON.stringify(payload)}\n`;
 }
 
-// info 解析 header 行（去尾空白标题；保留定宽原文；消费 v 版本号，缺省/非法视为旧版 0）
-export function parseHeaderLine(line: string): ParsedSessionHeader {
-  const parsed = JSON.parse(line.trim()) as {
+// info 构造降级 header（损坏时版本 0、空线程 id，带 damaged 标记）
+function degradedHeader(): ParsedSessionHeader {
+  return {
+    version: 0,
+    threadId: '',
+    workspaceKey: '',
+    createdAt: 0,
+    title: '',
+    rawTitle: '',
+    damaged: true,
+  };
+}
+
+// info 安全解析 header 行（损坏不抛错；正常时行为与原解析一致）
+export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line.trim());
+  } catch {
+    return degradedHeader();
+  }
+  // info 非对象首行不构成 header：按损坏降级
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return degradedHeader();
+  }
+  const parsed = raw as {
     v?: unknown;
     threadId?: unknown;
     workspaceKey?: unknown;
@@ -107,8 +138,29 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
     createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
     title: rawTitle.replace(/\s+$/, ''),
     rawTitle,
+    damaged: false,
     ...(continuationOf ? { continuationOf } : {}),
   };
+}
+
+// info 严格解析 header 行（损坏时抛错；需要容错的读路径改用 parseHeaderLineSafe）
+export function parseHeaderLine(line: string): ParsedSessionHeader {
+  const header = parseHeaderLineSafe(line);
+  if (header.damaged) {
+    throw new Error('session header invalid');
+  }
+  return header;
+}
+
+// info 落库前前置处理（失败降级为原样写入，不中断整批落盘）
+function prepareEntriesForWrite(file: string, entries: readonly object[]): readonly object[] {
+  try {
+    return prepareEntriesForPersistence(entries, { sessionFile: file });
+  } catch (error) {
+    // info 前置处理异常：保留原始 entry 继续写入，由序列化层再做单条容错
+    warnPrepareEntriesFailure({ file, reason: describeErrorReason(error) });
+    return entries;
+  }
 }
 
 // info 写会话文件（header + 初始 entry；覆盖写；落库前经门控前置处理，关闭时原样）
@@ -117,7 +169,7 @@ export async function writeSessionFile(
   meta: SessionHeaderMeta,
   entries: readonly object[],
 ): Promise<void> {
-  const prepared = prepareEntriesForPersistence(entries, { sessionFile: file });
+  const prepared = prepareEntriesForWrite(file, entries);
   const lines = [encodeHeaderLine(meta)];
   for (const entry of prepared) {
     const line = stringifySessionEntry(entry);
@@ -218,7 +270,7 @@ export async function appendEntries(
 ): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
   return enqueueFileWriteTask(
     file,
-    () => appendEntriesUnlocked(file, prepareEntriesForPersistence(entries, { sessionFile: file }), expectedSize),
+    () => appendEntriesUnlocked(file, prepareEntriesForWrite(file, entries), expectedSize),
   );
 }
 
@@ -313,7 +365,11 @@ export async function readEntries(
   if (lines.length === 0) {
     throw new Error('session file empty (missing header)');
   }
-  const header = parseHeaderLine(lines[0]);
+  // info header 损坏只降级本会话（版本 0/空线程 id），后续 entry 照常加载
+  const header = parseHeaderLineSafe(lines[0]);
+  if (header.damaged) {
+    warnDamagedSessionHeader({ file, reason: 'invalid-header' });
+  }
   const entries: SessionEntryBase[] = [];
   let tornTail = false;
   for (let i = 1; i < lines.length; i += 1) {
