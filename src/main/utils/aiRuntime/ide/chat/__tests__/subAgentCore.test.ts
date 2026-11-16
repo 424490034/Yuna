@@ -182,3 +182,57 @@ function registry_appendLive(
 ): void {
   registry.appendLive(taskId, { assistant });
 }
+
+describe('subAgentCore — 完成通知去重与唤醒', () => {
+  it('finish 只触发一次完成回调；等待者在场时标记为已消费', () => {
+    const completed: Array<{ taskId: string; hasWaiter: boolean }> = [];
+    const registry = createSubAgentRegistry({
+      onTaskCompleted: (task, hasWaiter) => {
+        completed.push({ taskId: task.id, hasWaiter });
+      },
+    });
+    const waited = registry.create('t1', '等待完成');
+    const waiting = registry.waitForSettlement(waited.id);
+    registry.finish(waited.id, 'completed', '完成');
+    void waiting;
+
+    const auto = registry.create('t1', '自动投递');
+    registry.finish(auto.id, 'completed', '完成');
+    // info 重复 finish 不重复回调
+    registry.finish(auto.id, 'failed', '再次');
+
+    expect(completed).toEqual([
+      { taskId: waited.id, hasWaiter: true },
+      { taskId: auto.id, hasWaiter: false },
+    ]);
+  });
+
+  it('完成已投递标记随快照持久化，恢复后仍为已投递', () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '已完成');
+    registry.finish(task.id, 'completed', '完成');
+    expect(registry.get(task.id)?.completionDelivered).toBeUndefined();
+    registry.markCompletionDelivered(task.id);
+
+    const restored = createSubAgentRegistry();
+    restored.restore(registry.snapshot());
+    expect(restored.get(task.id)?.completionDelivered).toBe(true);
+  });
+
+  it('subscribeSettlement 在终态与等待输入时唤醒订阅者', async () => {
+    const registry = createSubAgentRegistry();
+    let woke = 0;
+    const unsubscribe = registry.subscribeSettlement('t1', () => {
+      woke += 1;
+    });
+    const task = registry.create('t1', '等待输入');
+    registry.markWaiting(task.id, true);
+    expect(woke).toBe(1);
+    registry.finish(task.id, 'completed', '完成');
+    expect(woke).toBe(2);
+    unsubscribe();
+    registry.create('t1', '下一个');
+    registry.stopThread('t1', '停止');
+    expect(woke).toBe(2);
+  });
+});

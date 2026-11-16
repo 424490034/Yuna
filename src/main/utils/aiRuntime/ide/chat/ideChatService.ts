@@ -497,6 +497,7 @@ import {
 } from './asyncAutoBackground';
 import {
   acquireSteerSignal,
+  enqueueSubagentCompletionDelivery,
   formatIdeBackgroundNotice,
   formatIdeJobRow,
   getAutoBackgroundThresholdMs,
@@ -1357,6 +1358,8 @@ import {
 } from './taskCreateModelCore';
 // info TaskCreate 步骤图：DAG 校验/并发调度/失败传播（纯核心 + 运行期接线）
 import { runTaskSteps } from './taskStepsRuntime';
+import type { TaskStepProgressSnapshot } from './taskStepResumeCore';
+import { resolveSubagentCompletionDelivery } from './subagentCompletionDeliveryCore';
 // info 步骤报告线程收件箱：步骤进度先入队，下一次 prepareStep 注入模型上下文
 import {
   clearThreadStepReports,
@@ -1781,12 +1784,77 @@ function formatIdeStreamErrorMessage(evt: {
   return describeStreamError(rebuildErrorFromStreamEvent(evt)).message;
 }
 
+/** 构造子代理完成通知正文（完成/失败口径，结果取全部 assistant 轮产出） */
+function buildSubagentCompletionNotice(task: SubAgentTask): string {
+  /** 任务标题（提示词首行） */
+  const title = subAgentTaskTitle(task);
+  /** 最终报告（与 wait_agent/TaskOutput 同源口径） */
+  const report = buildSubagentFinalReport(task.messages, task.result).trim();
+  if (task.status === 'failed') {
+    return `【子任务失败】${title}（${task.id}）\n${report || task.result || '（无详情）'}`;
+  }
+  return `【子任务完成】${title}（${task.id}）\n${report || '（无输出）'}`;
+}
+
+/**
+ * 投递子代理完成通知：等待者已消费则跳过；父代理运行中入其输入队列；
+ * 其余按线程后续消息排队/空闲唤起。每个任务只投递一次（标记随快照持久化）。
+ *
+ * @param task 终态任务
+ * @param hasWaiter 是否有等待者已直接消费结果
+ */
+function deliverSubagentCompletion(task: SubAgentTask, hasWaiter: boolean): void {
+  /** 父代理任务（存在且运行中时优先回投） */
+  const spawner = task.spawnerAgentId ? subAgentRegistry.get(task.spawnerAgentId) : undefined;
+  /** 投递决策 */
+  const decision = resolveSubagentCompletionDelivery({
+    completed: task.status === 'completed' || task.status === 'failed',
+    stopped: task.status === 'stopped',
+    ...(task.completionDelivered === true ? { completionDelivered: true } : {}),
+    ...(task.suppressCompletionNotice === true ? { suppressCompletionNotice: true } : {}),
+    hasWaiter,
+    spawnerRunning: spawner?.status === 'running',
+  });
+  if (decision.action === 'already-delivered' || decision.action === 'not-completed') {
+    return;
+  }
+  // info 先落已投递标记：重复回调/重启恢复不再重复投递
+  subAgentRegistry.markCompletionDelivered(task.id);
+  if (!decision.deliver) {
+    return;
+  }
+  /** 完成通知正文 */
+  const text = buildSubagentCompletionNotice(task);
+  if (decision.action === 'queue-spawner' && spawner) {
+    if (subAgentRegistry.queueInput(spawner.id, text).ok) {
+      return;
+    }
+  }
+  /** 线程路由键（旧快照缺失时跳过投递） */
+  const threadId = task.threadId ?? '';
+  if (!threadId) {
+    return;
+  }
+  enqueueSubagentCompletionDelivery({
+    threadId,
+    taskId: task.id,
+    label: subAgentTaskTitle(task),
+    status: task.status === 'failed' ? 'failed' : 'completed',
+    result: text,
+    startTime: task.createdAt,
+  });
+}
+
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry({
   // info 终态收敛：worker 租约随任务完成/停止/线程移除释放，不遗留线程
   onTaskSettled: (taskId, status) => {
     releaseSubagentWorkerTask(taskId, status ? `任务终态 ${status}` : '任务被移除');
     releaseSubagentAccountPool(taskId);
+  },
+  // info 完成事件投递：忙时排队、空闲唤起，等待者已消费则转去重标记
+  onTaskCompleted: (task, hasWaiter) => {
+    deliverSubagentCompletion(task, hasWaiter);
   },
 });
 
@@ -1845,6 +1913,35 @@ export function registerSubAgentProgressSink(
   fn: (yunaWinId: string, threadId: string, agentId: string) => void,
 ): void {
   subAgentProgressSink = fn;
+}
+
+/** 步骤图进度读写存储（会话层注入；未注入时断点续跑降级为进程内无持久化） */
+export interface TaskStepsProgressStore {
+  /** 读取线程最近一次步骤发送进度 */
+  read: (threadId: string) => Promise<TaskStepProgressSnapshot | undefined>;
+  /** 追加一条步骤发送进度 */
+  write: (
+    threadId: string,
+    progress: {
+      /** 全部步骤 prompt（图序） */
+      prompts: readonly string[];
+      /** 已发送步骤数 */
+      sent: number;
+      /** 已发送步骤 id */
+      sentStepIds: readonly string[];
+    },
+  ) => void;
+}
+
+/** 步骤图进度存储实例（由会话层注册） */
+let taskStepsProgressStore: TaskStepsProgressStore | undefined;
+
+/**
+ * 注册步骤图进度存储（会话层模块加载时调用一次）
+ * @param store 读写实现
+ */
+export function registerTaskStepsProgressStore(store: TaskStepsProgressStore): void {
+  taskStepsProgressStore = store;
 }
 
 /** 回填子 agent 完成度并触发快照推送（探测回调出口；任务已终态时静默丢弃） */
@@ -11945,11 +12042,22 @@ export async function buildIdeToolSet(
               return 'error: TaskCreate steps unavailable';
             }
             const abortSignal = (options as { abortSignal?: AbortSignal }).abortSignal;
+            // info 断点续跑：读取线程最近一次发送进度，图一致时跳过已发送步骤
+            let progress: TaskStepProgressSnapshot | undefined;
+            if (threadId && taskStepsProgressStore) {
+              try {
+                progress = await taskStepsProgressStore.read(threadId);
+              } catch {
+                // info 读盘失败按新运行处理，不阻断派发
+                progress = undefined;
+              }
+            }
             return runTaskSteps({
               steps: input.steps,
               toolCallId: options.toolCallId,
               ...(input.autoParallel !== undefined ? { autoParallel: input.autoParallel } : {}),
               ...(abortSignal ? { signal: abortSignal } : {}),
+              ...(progress ? { progress } : {}),
               deps: {
                 dispatch: async ({ step, toolCallId }) => {
                   const text = await dispatchExecute(
@@ -11966,6 +12074,13 @@ export async function buildIdeToolSet(
                     { toolCallId },
                   );
                   const taskId = /taskId=(ta-\d+)/.exec(text)?.[1];
+                  if (taskId) {
+                    // info 步骤图子任务由步骤报告覆盖进度，不再额外投递完成通知
+                    const stepTask = subAgentRegistry.get(taskId);
+                    if (stepTask) {
+                      stepTask.suppressCompletionNotice = true;
+                    }
+                  }
                   return { text, ...(taskId ? { taskId } : {}) };
                 },
                 waitForSettlement: (taskId, signal) =>
@@ -12007,6 +12122,12 @@ export async function buildIdeToolSet(
                     return;
                   }
                   enqueueThreadStepReport(threadId ?? '', report.text);
+                },
+                // info 步骤发送进度落盘：中断后按已发送断点续跑，不重放已完成步骤
+                recordProgress: (sent) => {
+                  if (threadId) {
+                    taskStepsProgressStore?.write(threadId, sent);
+                  }
                 },
               },
             });
@@ -12182,6 +12303,11 @@ export async function buildIdeToolSet(
               .join('\n\n'),
             { controller, depth: childDepth },
           );
+          // info 完成通知路由：子代理派发的任务优先回投父代理输入队列
+          const spawnerAgentId = interaction?.agentId?.trim();
+          if (spawnerAgentId) {
+            task.spawnerAgentId = spawnerAgentId;
+          }
           // info worker 线程子代理（默认关闭）：租约在 worker 内复用派生/预算核心计算计划，
           // info 失败自动回退进程内路径；workerId 仅用于日志与观测归属，不改变执行语义
           const workerPlan = await openSubagentWorkerLease({
@@ -14429,62 +14555,56 @@ export async function buildIdeToolSet(
           ) {
             return buildReport();
           }
-          const waitAbort = new AbortController();
-          const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
-          const wakeState: { value: 'settled' | 'timeout' | 'message' | 'aborted' } = {
-            value: 'timeout',
-          };
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const onExternalAbort = () => {
-            wakeState.value = 'aborted';
-            waitAbort.abort();
-          };
-          const onSteer = () => {
-            wakeState.value = 'message';
-            waitAbort.abort();
-          };
           if (options?.abortSignal?.aborted) {
             return 'error: wait aborted (round interrupted)';
           }
-          options?.abortSignal?.addEventListener('abort', onExternalAbort, { once: true });
-          steerSignal?.addEventListener('abort', onSteer, { once: true });
-          try {
-            const timeoutPromise = new Promise<'timeout'>((resolve) => {
-              timer = setTimeout(() => resolve('timeout'), maxWait);
-            });
-            const settlePromise = Promise.race(
-              targets.map((task) =>
-                subAgentRegistry
-                  .waitForSettlement(task.id, waitAbort.signal)
-                  .then(() => 'settled' as const),
-              ),
-            ).then((value) => {
-              if (!waitAbort.signal.aborted) {
-                wakeState.value = value;
+          const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
+          // info 事件唤醒源：子任务终态/等待输入直接唤醒等待内核，不再依赖轮询
+          const wake: WaitWakeSource | undefined = threadId
+            ? {
+                subscribe: (listener) =>
+                  subAgentRegistry.subscribeSettlement(threadId, listener),
               }
-              return value;
+            : undefined;
+          try {
+            const result = await runWaitKernel({
+              limitMs: maxWait,
+              subject: 'the sub-agent task',
+              isReady: () =>
+                targets.some((task) => {
+                  const current = subAgentRegistry.get(task.id);
+                  return !current || current.status !== 'running';
+                }),
+              settledIds: () =>
+                targets
+                  .filter((task) => {
+                    const current = subAgentRegistry.get(task.id);
+                    return !current || current.status !== 'running';
+                  })
+                  .map((task) => task.id),
+              isFullySettled: () =>
+                targets.every((task) => {
+                  const current = subAgentRegistry.get(task.id);
+                  return !current || current.status !== 'running';
+                }),
+              ...(wake ? { wake } : {}),
+              ...(steerSignal ? { messageSignal: steerSignal } : {}),
+              hasMessage: () => steerSignal?.aborted === true,
+              ...(options?.abortSignal ? { signal: options.abortSignal } : {}),
             });
-            await Promise.race([settlePromise, timeoutPromise]);
-          } finally {
-            if (timer) {
-              clearTimeout(timer);
+            if (result.outcome === 'aborted') {
+              return 'error: wait aborted (round interrupted)';
             }
-            options?.abortSignal?.removeEventListener('abort', onExternalAbort);
-            steerSignal?.removeEventListener('abort', onSteer);
+            if (result.outcome === 'message') {
+              return `wait interrupted by a new message\n${buildReport()}`;
+            }
+            if (result.outcome === 'timeout') {
+              return `error: wait timeout after ${maxWait}ms\n${buildReport()}`;
+            }
+            return buildReport();
+          } finally {
             releaseSteerSignal(steerSignal);
-            // info 统一中止剩余 waiter：超时/外部中止后不再悬挂
-            waitAbort.abort();
           }
-          if (wakeState.value === 'aborted') {
-            return 'error: wait aborted (round interrupted)';
-          }
-          if (wakeState.value === 'message') {
-            return `wait interrupted by a new message\n${buildReport()}`;
-          }
-          if (wakeState.value === 'timeout') {
-            return `error: wait timeout after ${maxWait}ms\n${buildReport()}`;
-          }
-          return buildReport();
         },
       });
       set['close_agent'] = aiTool({

@@ -271,6 +271,50 @@ export function getAsyncDeliveryEpoch(threadId: string): number {
   return asyncDeliveryEpochByThread.get(threadId) ?? 0;
 }
 
+/** 子代理完成通知投递入参 */
+export interface SubagentCompletionDelivery {
+  /** 归属线程（投递路由键） */
+  threadId: string;
+  /** 子任务 id（去重键与卡片锚点） */
+  taskId: string;
+  /** 任务标签（展示摘要） */
+  label: string;
+  /** 终态（完成/失败） */
+  status: 'completed' | 'failed';
+  /** 结果正文 */
+  result: string;
+  /** 任务开始时间（卡片展示） */
+  startTime: number;
+}
+
+/**
+ * 投递子代理完成通知：父线程忙时排队（下一 step 折入），空闲时按后续轮唤起。
+ * 任务级去重由调用方完成（completionDelivered 随快照持久化）。
+ *
+ * @param entry 完成通知
+ * @returns 是否入队成功
+ */
+export function enqueueSubagentCompletionDelivery(
+  entry: SubagentCompletionDelivery,
+): boolean {
+  try {
+    getYieldQueue(entry.threadId).enqueue<AsyncResultEntry>(ASYNC_RESULT_KIND, {
+      jobId: entry.taskId,
+      threadId: entry.threadId,
+      type: 'task',
+      label: entry.label,
+      status: entry.status,
+      startTime: entry.startTime,
+      result: entry.result,
+      epoch: getAsyncDeliveryEpoch(entry.threadId),
+    });
+    return true;
+  } catch {
+    // info 线程已删除/队列失效：完成通知丢弃（任务快照仍保留终态标记）
+    return false;
+  }
+}
+
 /**
  * 推进线程的异步投递代次（对话边界操作）。
  * 代次推进即宣判「这段对话已被替换」：旧代次入队的回执在抽干时判失效，

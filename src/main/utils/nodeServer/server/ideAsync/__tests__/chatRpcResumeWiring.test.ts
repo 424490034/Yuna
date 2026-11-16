@@ -29,6 +29,8 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   readIdeUsageStatsSetting: jest.fn(() => true),
   registerSubAgentLiveTextSink: jest.fn(),
   registerSubAgentProgressSink: jest.fn(),
+  registerTaskStepsProgressStore: jest.fn(),
+  registerIdeThreadModelOverrideReader: jest.fn(),
   removeSubAgentTasksForThread: jest.fn(),
   runIdeChatTurn: jest.fn(),
   listSubAgentSnapshotViews: jest.fn(() => []),
@@ -57,6 +59,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),
+  getIdeTeamTurnSnapshots: jest.fn(() => []),
   startTeamTurn: jest.fn(),
   respondTeamPlanApproval: jest.fn(),
   abortTeamSessionIfRunning: jest.fn(),
