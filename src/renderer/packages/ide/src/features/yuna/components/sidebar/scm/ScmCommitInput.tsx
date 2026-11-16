@@ -369,10 +369,7 @@ export function ScmCommitInput({
 						{generating ? (
 							<span className="ref-scmv-input-spin" aria-hidden="true" />
 						) : (
-							<>
-								<ScmCodicon name="sparkle" className="ref-scmv-input-gen-icon" />
-								<span className="ref-scmv-input-gen-label">{t('scm.input.generate')}</span>
-							</>
+							<ScmCodicon name="sparkle" className="ref-scmv-input-gen-icon" />
 						)}
 					</button>
 				</div>

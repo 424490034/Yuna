@@ -1,8 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
 import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
+import { resolveTtsCachePolicy } from '../../../aiRuntime/ide/voice/ttsCachePolicy';
+import {
+  clearTtsCache,
+  getTtsCacheUsage,
+  resolveTtsCacheDir,
+} from '../../../aiRuntime/ide/voice/ttsEngines/ttsCache';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 
@@ -108,10 +115,13 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   const entry: TtsEntryId = isTtsEntryId(body.entry) ? body.entry : 'readAloud';
   /** 是否等待播放完成（缺省不等待） */
   const awaitCompletion = body.awaitCompletion === true;
+  /** 单次朗读的会话标识（新朗读会丢弃旧朗读尚未播放的片段） */
+  const sessionId = randomUUID();
   /** 仅透传传输参数；语音参数统一由入口 profile 解析 */
   const options: TtsSpeakOptions = {
     entry,
     ...(awaitCompletion ? { awaitCompletion: true } : {}),
+    sessionId,
   };
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
@@ -184,5 +194,68 @@ export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
     return { ok: true };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+/** 缓存状态响应体 */
+export interface IdeVoiceCacheStatsResp {
+  /** 查询/清理是否成功 */
+  ok: boolean;
+  /** 缓存开关是否启用（与实际是否写入一致） */
+  enabled: boolean;
+  /** 当前占用字节数 */
+  usedBytes: number;
+  /** 容量上限字节数 */
+  limitBytes: number;
+  /** 缓存文件数 */
+  fileCount: number;
+  /** 失败原因 */
+  error?: string;
+}
+
+/**
+ * 查询语音合成缓存占用
+ * @returns 缓存状态
+ */
+export async function ideVoiceCacheStats(): Promise<IdeVoiceCacheStatsResp> {
+  try {
+    const policy = resolveTtsCachePolicy();
+    const usage = await getTtsCacheUsage(resolveTtsCacheDir());
+    return {
+      ok: true,
+      enabled: policy.enabled,
+      usedBytes: usage.bytes,
+      limitBytes: policy.limitBytes,
+      fileCount: usage.files,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      enabled: false,
+      usedBytes: 0,
+      limitBytes: 0,
+      fileCount: 0,
+      error: toErrorMessage(error),
+    };
+  }
+}
+
+/**
+ * 清理语音合成缓存
+ * @returns 清理后的缓存状态
+ */
+export async function ideVoiceCacheClear(): Promise<IdeVoiceCacheStatsResp> {
+  try {
+    await clearTtsCache(resolveTtsCacheDir());
+    return ideVoiceCacheStats();
+  } catch (error) {
+    return {
+      ok: false,
+      enabled: false,
+      usedBytes: 0,
+      limitBytes: 0,
+      fileCount: 0,
+      error: toErrorMessage(error),
+    };
   }
 }

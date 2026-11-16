@@ -6,6 +6,7 @@
  * - 变速使用 ffmpeg atempo，保持音高不变。
  */
 
+import fs from 'node:fs/promises';
 import ffmpeg from 'fluent-ffmpeg';
 
 /**
@@ -23,11 +24,11 @@ export function rateToTempo(rate: number | null | undefined): number | null {
 }
 
 /**
- * 按语速对 wav 做变速（atempo 保持音高）
+ * 将语速应用为 wav 变速（atempo 保持音高）
  * @param inputPath 原始 wav
  * @param outputPath 变速后 wav
  * @param rate 语速（-10~10）
- * @returns 无变速时不写文件
+ * @returns 无需变速时直接完成
  */
 export function applyWavRate(
   inputPath: string,
@@ -41,6 +42,31 @@ export function applyWavRate(
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
       .audioFilters(`atempo=${tempo.toFixed(3)}`)
+      .on('end', () => resolve())
+      .on('error', (error) => reject(error))
+      .save(outputPath);
+  });
+}
+
+/**
+ * 应用播放音量（0-100；100 时直接复制源文件）
+ * @param inputPath 原始 wav
+ * @param outputPath 输出 wav
+ * @param volume 音量
+ * @returns 写入完成
+ */
+export function applyWavVolume(
+  inputPath: string,
+  outputPath: string,
+  volume: number,
+): Promise<void> {
+  const clamped = Math.min(100, Math.max(0, volume));
+  if (clamped >= 100) {
+    return fs.copyFile(inputPath, outputPath);
+  }
+  return new Promise((resolve, reject) => {
+    ffmpeg(inputPath)
+      .audioFilters(`volume=${clamped / 100}`)
       .on('end', () => resolve())
       .on('error', (error) => reject(error))
       .save(outputPath);

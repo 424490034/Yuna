@@ -10,7 +10,6 @@ import { ScmActionButtonRow, type ScmActionButtonRowProps } from '../ScmActionBu
 function makeProps(overrides: Partial<ScmActionButtonRowProps> = {}): ScmActionButtonRowProps {
 	return {
 		primaryKind: 'commit',
-		primaryLabel: '提交',
 		primaryTitle: '提交更改',
 		primaryIcon: 'check',
 		primaryDisabled: false,

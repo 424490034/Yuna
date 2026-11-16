@@ -1045,6 +1045,29 @@
 	padding: 0 4px 10px;
 }
 
+/* SCM 变更列表独立滚动：Graph / Repositories 固定在下方，不被仓库变更量挤出视口 */
+.ref-editor-sidebar-scroll--scm-changes {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+}
+
+.ref-scm-changes-body {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 0 4px 10px;
+}
+
+.ref-scm-side-dock {
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	min-height: 0;
+	padding: 0 4px 6px;
+}
+
 .ref-editor-sidebar-search-field {
 	display: flex;
 	align-items: center;

@@ -20,8 +20,15 @@ import type { LocalTtsModelId } from '../../../../../../shared/ide/localVoiceMod
 import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
 import { loadTtsPipeline } from '../../../inference/localVoicePipeline';
 import { isLocalTtsModelReady } from '../localTtsReadiness';
+import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import { splitKokoroChunks } from './kokoroChunks';
 import { playWavFile, stopWavPlayback } from './playAudio';
+import {
+  buildTtsCacheKey,
+  findTtsCache,
+  resolveTtsCacheDir,
+  storeTtsCache,
+} from './ttsCache';
 import {
   DEFAULT_TTS_SAMPLE_RATE,
   concatAudioSamples,
@@ -54,6 +61,10 @@ export interface KokoroTtsEngineDeps {
   stopPlayback?: () => void;
   /** 临时目录 */
   tempDir?: () => string;
+  /** 合成缓存目录（缺省 userData/tts-cache） */
+  cacheDir?: () => string;
+  /** 缓存策略（缺省读取语音设置） */
+  cachePolicy?: () => TtsCachePolicy;
 }
 
 /** 默认 pipeline 加载 */
@@ -78,6 +89,8 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
   const play = deps.play ?? playWavFile;
   const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
   const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  const cacheDir = deps.cacheDir ?? resolveTtsCacheDir;
+  const cachePolicy = deps.cachePolicy ?? resolveTtsCachePolicy;
   /** 停止序号：仅 stop 递增，用于丢弃在途与已排队的任务 */
   let stopEpoch = 0;
   /** 串行链：保证同一时刻只有一次合成与播放 */
@@ -108,6 +121,30 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     if (epoch !== stopEpoch) {
       throw createAbortError();
     }
+    const voice = resolveKokoroVoice(profile.localTtsVoice);
+    const speed = rateToKokoroSpeed(profile.rate);
+    // info 缓存命中直接播放，跳过模型加载与推理
+    const policy = cachePolicy();
+    const cacheKey = policy.enabled
+      ? buildTtsCacheKey({
+          engine: 'local',
+          model: 'kokoro',
+          voice,
+          rate: profile.rate,
+          volume: profile.volume,
+          text: context.text,
+        })
+      : '';
+    const cached = policy.enabled
+      ? await findTtsCache(cacheKey, cacheDir())
+      : null;
+    if (cached) {
+      if (epoch !== stopEpoch) {
+        throw createAbortError();
+      }
+      await play(cached);
+      return;
+    }
     let pipeline: KokoroPipelineCallable;
     try {
       pipeline = await loadPipeline(profile.localTtsModel);
@@ -121,8 +158,6 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
         error,
       );
     }
-    const voice = resolveKokoroVoice(profile.localTtsVoice);
-    const speed = rateToKokoroSpeed(profile.rate);
     const samples: Float32Array[] = [];
     let sampleRate = DEFAULT_TTS_SAMPLE_RATE;
     for (const chunk of splitKokoroChunks(context.text)) {
@@ -168,7 +203,21 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
       if (epoch !== stopEpoch) {
         throw createAbortError();
       }
-      await play(filePath);
+      // info 直接播放刚生成的音频，同时并行导出缓存
+      const exportPromise =
+        policy.enabled
+          ? storeTtsCache(
+              cacheKey,
+              filePath,
+              cacheDir(),
+              policy.limitBytes,
+            ).catch(() => null)
+          : null;
+      try {
+        await play(filePath);
+      } finally {
+        await exportPromise;
+      }
     } catch (error) {
       if (error instanceof TtsEngineError) {
         throw error;

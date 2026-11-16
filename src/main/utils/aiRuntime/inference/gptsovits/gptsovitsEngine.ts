@@ -42,6 +42,7 @@ export const gptSovitsDownloadState: GptSovitsDownloadState = {
   bytesDone: 0,
   bytesTotal: 0,
   speed: 0,
+  etaSeconds: undefined,
   message: '',
   error: '',
 }
@@ -55,6 +56,7 @@ export function resetGptSovitsDownloadState(): void {
     bytesDone: 0,
     bytesTotal: 0,
     speed: 0,
+    etaSeconds: undefined,
     message: '',
     error: '',
   })

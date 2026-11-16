@@ -55,10 +55,10 @@ const PRESET_LAYOUTS: Record<DashboardPresetId, DashboardLayoutItem[]> = {
     tile('speedDown', 2, 0, 1, 1),
     tile('speedUp', 3, 0, 1, 1),
     tile('active', 0, 1, 2, 1),
-    tile('transfer', 2, 1, 1, 1),
-    tile('activity', 3, 1, 1, 1),
+    tile('transfer', 2, 1, 2, 1),
     tile('tasks', 0, 2, 2, 1),
     tile('nat', 2, 2, 2, 1),
+    tile('activity', 0, 3, 4, 1),
   ],
 };
 

@@ -17,10 +17,11 @@ export interface SpeechSegment {
   text: string;
   /** 优先级（数值越大越先播，缺省 0） */
   priority?: number;
-  /** 传输参数（调用入口 / 等待完成；语音参数由入口 profile 决定） */
+  /** 传输参数（调用入口 / 等待完成 / 会话标识；语音参数由入口 profile 决定） */
   options?: {
     entry?: TtsEntryId;
     awaitCompletion?: boolean;
+    sessionId?: string;
   };
 }
 
@@ -40,6 +41,8 @@ export interface TtsPlaybackQueue {
   skip(): void;
   /** 中断并清空 */
   stop(): void;
+  /** 仅保留满足条件的待播片段，返回被丢弃片段 */
+  retain(predicate: (segment: SpeechSegment) => boolean): SpeechSegment[];
   /** 待播队列快照（按播放顺序） */
   pending(): SpeechSegment[];
   /** 已播片段数 */
@@ -99,6 +102,17 @@ export function createTtsPlaybackQueue(): TtsPlaybackQueue {
     stop(): void {
       playing = false;
       pending.length = 0;
+    },
+    /** 仅保留满足条件的待播片段 */
+    retain(predicate: (segment: SpeechSegment) => boolean): SpeechSegment[] {
+      const kept: SpeechSegment[] = [];
+      const dropped: SpeechSegment[] = [];
+      for (const segment of pending) {
+        (predicate(segment) ? kept : dropped).push(segment);
+      }
+      pending.length = 0;
+      pending.push(...kept);
+      return dropped;
     },
     /** 待播队列快照 */
     pending(): SpeechSegment[] {

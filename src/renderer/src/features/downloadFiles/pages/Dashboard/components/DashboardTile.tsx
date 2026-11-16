@@ -6,7 +6,7 @@ import { DownloaderTheme } from '../../../styles/tokens';
 const Tile = styled.div<{ $compact?: boolean }>`
   display: flex;
   flex-direction: column;
-  min-height: ${(props) => (props.$compact ? '112px' : '128px')};
+  min-height: 0;
   min-width: 0;
   padding: ${(props) => (props.$compact ? '12px' : '16px')};
   overflow: hidden;

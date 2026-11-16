@@ -16,6 +16,8 @@ export interface TtsSpeakOptions {
   entry?: TtsEntryId;
   /** 等待本段播放完成，并把失败抛给调用方 */
   awaitCompletion?: boolean;
+  /** 朗读会话标识：新会话会丢弃旧会话尚未开始的待播片段 */
+  sessionId?: string;
 }
 
 /** 单段朗读上下文 */
