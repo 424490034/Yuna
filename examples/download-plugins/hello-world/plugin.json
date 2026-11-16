@@ -1,0 +1,12 @@
+{
+  "apiVersion": 2,
+  "id": "example.hello-world",
+  "name": "Hello World",
+  "version": "1.0.0",
+  "description": "Yuna 下载插件示例",
+  "enabled": true,
+  "hooks": ["beforeCreate"],
+  "permissions": ["log"],
+  "engines": { "yuna": ">=0.0.3" },
+  "main": "main.js"
+}

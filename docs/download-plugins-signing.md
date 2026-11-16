@@ -56,11 +56,17 @@
 ## 3. 签名命令
 
 ```bash
+# 先校验清单与包内容
+pnpm run plugin:validate -- --dir ./path/to/plugin
+
 # 为已解包的插件目录生成 plugin.sig
 pnpm run plugin:sign -- --dir ./path/to/plugin --key ./private-key.pem --key-id yuna-official-2026-01
+
+# 再生成可复现的 .yunaext（或 --zip）
+pnpm run plugin:package -- --dir ./path/to/plugin --out ./dist/example.yunaext
 ```
 
-签名完成后再打包为 `.zip` 或 `.yunaext`。签名脚本只读取 `plugin.json` 的 `id`、`version` 和包内容，不执行插件代码。
+签名与打包工具只读取 `plugin.json` 的 `id`、`version` 与规范化文件清单，不执行插件代码；`.git`、`node_modules`、测试文件、开发私钥与可信密钥文件会被排除，`plugin.sig` 不参与摘要。
 
 生成新的密钥对：
 
@@ -68,7 +74,7 @@ pnpm run plugin:sign -- --dir ./path/to/plugin --key ./private-key.pem --key-id 
 pnpm run plugin:keygen -- --out ./secure-output --key-id yuna-official-2026-01
 ```
 
-该命令会生成 `private-key.pem` 与 `trusted-keys.json`；只把公钥文件合并进仓库资源，私钥应移入安全存储。
+该命令会生成 `private-key.pem` 与 `trusted-keys.json`；只把公钥文件合并进仓库资源，私钥应移入安全存储。开发环境可用 `--trusted-keys ./secure-output/trusted-keys.json` 验证自签包。
 
 ## 4. 校验策略
 
