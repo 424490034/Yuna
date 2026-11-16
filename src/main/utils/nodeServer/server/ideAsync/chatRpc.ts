@@ -1223,12 +1223,17 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         const maintenance = await runSessionMaintenance({
           root,
           isActive: (threadId) => (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+          // info 重启对账只恢复未投递结果：其他会话只读保留，不自动重跑
+          resumePendingOnly: true,
+          pendingResultThreadIds: () => asyncJobJournal.pendingDeliveryThreadIds(),
         });
         if (maintenance.removed.length > 0) {
           aiLogger.info(`[ideChat] 会话文件 GC: root=${root}, removed=${maintenance.removed.length}`);
         }
-        if (maintenance.resume.resumable.length > 0) {
-          aiLogger.info(`[ideChat] 可续跑会话: root=${root}, resumable=${maintenance.resume.resumable.length}`);
+        if (maintenance.resume.pendingResults.length > 0) {
+          aiLogger.info(
+            `[ideChat] 待补投递会话: root=${root}, pending=${maintenance.resume.pendingResults.length}`,
+          );
         }
         // info 回放数据剥离与 GC 共用触发入口；设置缺省关闭，启用后缺省干跑
         if (maintenance.strip && (maintenance.strip.wouldStrip > 0 || maintenance.strip.stripped > 0)) {
@@ -4582,9 +4587,27 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
         reason,
       });
       await asyncJobJournal.settle(item.record.id, 'failed', Date.now());
+      // info 回执只补一次：标记已投递，下次启动不再重复恢复
+      await asyncJobJournal.markDelivered(item.record.id, Date.now());
     }
-    if (plan.interrupted.length > 0) {
-      aiLogger.info(`[ide-chat] 后台任务中断恢复: count=${plan.interrupted.length}`);
+    for (const record of plan.undelivered) {
+      // info 已结算但结果未投递：补投中断回执，不重跑任务体（避免重复副作用）
+      manager.restoreInterrupted({
+        id: record.id,
+        threadId: record.threadId,
+        type: record.type,
+        label: record.label || record.type,
+        startTime: record.createdAt,
+        ...(record.modelId ? { modelId: record.modelId } : {}),
+        reason: `后台任务 ${record.id} 在重启前已结算但结果未投递，本次仅补投回执，不会重跑该命令。`,
+      });
+      await asyncJobJournal.markDelivered(record.id, Date.now());
+    }
+    const recoveredCount = plan.interrupted.length + plan.undelivered.length;
+    if (recoveredCount > 0) {
+      aiLogger.info(
+        `[ide-chat] 后台任务恢复: interrupted=${plan.interrupted.length} undelivered=${plan.undelivered.length}`,
+      );
     }
     await asyncJobJournal.prune();
   } catch (err) {
@@ -4608,6 +4631,7 @@ initIdeAsyncJobs({
     start: (input) => asyncJobJournal.start(input),
     heartbeat: (ids, now) => asyncJobJournal.heartbeat(ids, now),
     settle: (id, status, now) => asyncJobJournal.settle(id, status, now),
+    deliver: (id, now) => asyncJobJournal.markDelivered(id, now),
   },
   onJobSettled: (info) => {
     pushIdeChatEvent(readThreadWin(info.threadId), {

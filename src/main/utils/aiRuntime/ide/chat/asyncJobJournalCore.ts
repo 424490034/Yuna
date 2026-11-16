@@ -38,6 +38,8 @@ export interface AsyncJobJournalRecord {
   lastHeartbeatAt: number;
   /** 结束时间 */
   endedAt?: number;
+  /** 结果是否已投递或已被前台消费（重启对账跳过已投递结果） */
+  delivered?: boolean;
 }
 
 /** 存储适配器 */
@@ -68,6 +70,8 @@ export interface AsyncJobInterrupt {
 export interface AsyncJobRecoveryPlan {
   /** 需中断回执的任务 */
   interrupted: AsyncJobInterrupt[];
+  /** 已结算但结果未投递、需补投一次的任务 */
+  undelivered: AsyncJobJournalRecord[];
   /** 逐条说明 */
   notes: string[];
 }
@@ -90,11 +94,15 @@ export interface AsyncJobJournal {
   heartbeat(ids: readonly string[], now?: number): void;
   /** 记录结算 */
   settle(id: string, status: Exclude<AsyncJobJournalStatus, 'running'>, now?: number): void;
+  /** 记录结果已投递（重启对账据此跳过已投递结果） */
+  markDelivered(id: string, now?: number): Promise<void>;
   /** 全量记录 */
   list(): Promise<AsyncJobJournalRecord[]>;
   /** 运行中的记录 */
   active(): Promise<AsyncJobJournalRecord[]>;
-  /** 规划启动恢复（仅运行中的记录） */
+  /** 有未投递结果的线程（供会话恢复规划识别待补投递范围） */
+  pendingDeliveryThreadIds(): Promise<string[]>;
+  /** 规划启动恢复（运行中记录 + 已结算未投递记录） */
   planInterrupted(now?: number, heartbeatTimeoutMs?: number): Promise<AsyncJobRecoveryPlan>;
   /** 清理过期与超量记录 */
   prune(now?: number): Promise<number>;
@@ -212,13 +220,37 @@ export function createAsyncJobJournal(
         record.lastHeartbeatAt = now;
       });
     },
+    markDelivered(id, now = Date.now()) {
+      return mutate((records) => {
+        const record = records.find((item) => item.id === id);
+        if (!record) return;
+        record.delivered = true;
+        record.lastHeartbeatAt = now;
+      });
+    },
     list: () => ensureLoaded().then((records) => records.map((record) => ({ ...record }))),
     active: () =>
       ensureLoaded().then((records) =>
         records.filter((record) => record.status === 'running').map((record) => ({ ...record })),
       ),
+    pendingDeliveryThreadIds: () =>
+      ensureLoaded().then((records) => {
+        const threads = new Set<string>();
+        for (const record of records) {
+          // worker 记录由登记表恢复；主进程已结算且未投递的记录需在重启后补一次
+          if (
+            record.origin !== 'worker' &&
+            record.status !== 'running' &&
+            record.status !== 'cancelled' &&
+            record.delivered !== true
+          ) {
+            threads.add(record.threadId);
+          }
+        }
+        return [...threads];
+      }),
     async planInterrupted(now = Date.now(), heartbeatTimeoutMs = 5 * 60 * 1000) {
-      const records = (await ensureLoaded()).filter((record) => record.status === 'running');
+      const records = (await ensureLoaded()).filter((record) => record.origin !== 'worker');
       const byId = new Map(records.map((record) => [record.id, record]));
       const jobs: PersistedJob[] = records.map((record) => ({
         id: record.id,
@@ -226,6 +258,9 @@ export function createAsyncJobJournal(
         threadId: record.threadId,
         createdAt: record.createdAt,
         lastHeartbeatAt: record.lastHeartbeatAt,
+        status: record.status,
+        delivered: record.delivered === true,
+        ...(record.origin ? { origin: record.origin } : {}),
       }));
       const result = resolveReviveJobs(jobs, { policy: 'resume', heartbeatTimeoutMs, now });
       const interrupted: AsyncJobInterrupt[] = [];
@@ -235,9 +270,15 @@ export function createAsyncJobJournal(
       }
       for (const job of result.discarded) {
         const record = byId.get(job.id);
-        if (record) interrupted.push({ record, reason: 'discarded' });
+        // 已投递/已取消记录无需恢复，也不应再产生中断回执
+        if (record && record.delivered !== true && record.status === 'running') {
+          interrupted.push({ record, reason: 'discarded' });
+        }
       }
-      return { interrupted, notes: result.notes };
+      const undelivered = result.undelivered
+        .map((job) => byId.get(job.id))
+        .filter((record): record is AsyncJobJournalRecord => record !== undefined);
+      return { interrupted, undelivered, notes: result.notes };
     },
     async prune(now = Date.now()) {
       let removed = 0;

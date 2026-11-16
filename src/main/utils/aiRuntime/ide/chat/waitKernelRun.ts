@@ -5,7 +5,11 @@
  * 并入同一结果。消息路径优先于任务结算，且不消费任务 id。
  */
 
-import { formatWaitOutcome, type WaitOutcome } from './waitKernelFormat';
+import {
+	formatWaitOutcome,
+	type WaitOutcome,
+	type WaitTextLocale,
+} from './waitKernelFormat';
 
 /** 首个任务结算后的收集窗口：近同时完成的其余结算并入同一次等待结果 */
 export const WAIT_SETTLE_WINDOW_MS = 1_500;
@@ -152,8 +156,10 @@ export async function runWaitKernel(options: {
 	settleWindowMs?: number;
 	/** 幂等账本（任务与消息各只上报一次） */
 	ledger?: WaitLedger;
-	/** 等待对象描述 */
+	/** 等待对象描述（人类可读标签，禁止传内部 id） */
 	subject?: string;
+	/** 文案语言（缺省英文） */
+	locale?: WaitTextLocale;
 	/** 本次等待所在阶梯级别（用于超时文案） */
 	rung?: number;
 	/** 下一次背靠背等待实际可获得的窗口（毫秒；用于超时文案） */
@@ -212,13 +218,13 @@ export async function runWaitKernel(options: {
 	};
 	const buildMessageResult = (messages: WaitMessageView[]): WaitResult => ({
 		outcome: 'message',
-		text: formatWaitOutcome('message', options.subject),
+		text: formatWaitOutcome('message', options.subject, undefined, options.locale),
 		elapsedMs: Date.now() - started,
 		...(messages.length > 0 ? { messages } : {}),
 	});
 	const buildAbortedResult = (): WaitResult => ({
 		outcome: 'aborted',
-		text: formatWaitOutcome('aborted', options.subject),
+		text: formatWaitOutcome('aborted', options.subject, undefined, options.locale),
 		elapsedMs: Date.now() - started,
 	});
 	try {
@@ -269,7 +275,7 @@ export async function runWaitKernel(options: {
 					: [...settled];
 				return {
 					outcome: 'completed',
-					text: formatWaitOutcome('completed', options.subject),
+					text: formatWaitOutcome('completed', options.subject, undefined, options.locale),
 					elapsedMs: Date.now() - started,
 					settledIds,
 				};
@@ -278,13 +284,18 @@ export async function runWaitKernel(options: {
 			if (elapsedMs >= options.limitMs) {
 				return {
 					outcome: 'timeout',
-					text: formatWaitOutcome('timeout', options.subject, {
-						waitedMs: elapsedMs,
-						rung: options.rung ?? 0,
-						...(options.nextWindowMs !== undefined
-							? { nextWindowMs: options.nextWindowMs }
-							: {}),
-					}),
+					text: formatWaitOutcome(
+						'timeout',
+						options.subject,
+						{
+							waitedMs: elapsedMs,
+							rung: options.rung ?? 0,
+							...(options.nextWindowMs !== undefined
+								? { nextWindowMs: options.nextWindowMs }
+								: {}),
+						},
+						options.locale,
+					),
 					elapsedMs,
 				};
 			}

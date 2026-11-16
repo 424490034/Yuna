@@ -8935,7 +8935,8 @@ export async function buildIdeToolSet(
           `A wait on one target blocks up to ${formatWaitDuration(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1])} at once; ` +
           `with several targets the idle window starts at ${formatWaitDuration(WAIT_LADDER_MS[0])} and grows to ` +
           `${formatWaitDuration(WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1])} across back-to-back waits; ` +
-          'an elapsed wait reports how long it waited and the next window actually available. ' +
+          'an elapsed wait names the target by label (never an internal id), reports how long it waited and the ladder rung, ' +
+          'and says what to do next. ' +
           'Already-settled results are returned immediately and consumed, so they are not delivered twice. ' +
           'It only waits for work started in this conversation — never wait for another agent\'s work. ' +
           'Results of background commands are delivered automatically, so do not poll; use this tool only when you are ' +
@@ -9004,7 +9005,7 @@ export async function buildIdeToolSet(
                 ? `\n\n${formatWaitIdleNotice(totalWaitedMs)}`
                 : '';
             return `${formatWaitElapsedReport({
-              what: 'service wait limit reached',
+              subject: `service "${serviceName}"`,
               waitedMs,
               rung: servicePlan.rung,
               nextWindowMs: servicePlan.nextWindowMs,
@@ -9034,6 +9035,11 @@ export async function buildIdeToolSet(
             ? `error: background job not found: ${jobId}`
             : 'error: nothing to wait for: no background job you started is running or awaiting delivery';
         }
+        // info 等待对象用人类可读标签描述，超时文案不得泄露内部任务 id
+        const waitSubject =
+          targets.length === 1
+            ? targets[0].label || 'the background job'
+            : `${targets.length} background jobs`;
         // info 目标数量决定窗口形态：单目标直接顶层，多目标仍按背靠背阶梯
         const waitPlan = resolveWaitWindowPlan({
           requestedMs: input.timeout_ms,
@@ -9063,7 +9069,14 @@ export async function buildIdeToolSet(
             return row;
           }
           const facts = entryFacts.get(target.id);
-          return facts ? `${row}\n${formatWaitDeliveryLabel(facts).line}` : row;
+          if (!facts) {
+            return row;
+          }
+          // info 消费后再读取取代标记：本次快照接管排队推送时按「快照接管」而非「迟到」展示
+          const effectiveFacts: WaitDeliveryFacts = mgr.isDeliverySuperseded(target.id)
+            ? { ...facts, deliverySuperseded: true }
+            : facts;
+          return `${row}\n${formatWaitDeliveryLabel(effectiveFacts).line}`;
         };
         // info 已结算结果立即返回并消费，避免与自动投递重复
         if (hasSettledWaitTarget(targets)) {
@@ -9099,7 +9112,7 @@ export async function buildIdeToolSet(
             limitMs: waitPlan.windowMs,
             rung: waitPlan.rung,
             nextWindowMs: waitPlan.nextWindowMs,
-            subject: jobId || targets.map((target) => target.id).join(','),
+            subject: waitSubject,
             isReady: () =>
               targets.some((target) => {
                 const job = mgr.get(target.id);

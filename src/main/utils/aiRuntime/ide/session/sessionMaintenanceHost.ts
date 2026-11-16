@@ -54,7 +54,11 @@ export interface SessionMaintenanceOptions {
   maxAgeMs?: number;
   /** 续跑活跃窗口 */
   resumeWindowMs?: number;
-  /** 回放数据剥离选项（缺省读设置域；设置缺省关闭） */
+  /** 只把存在未投递结果的会话列为可续跑 */
+  resumePendingOnly?: boolean;
+  /** 读取存在未投递结果的线程 id（任务日志数据源） */
+  pendingResultThreadIds?: () => Promise<readonly string[]>;
+  /** 回放数据剥离选项（缺省按设置；设置缺省关闭） */
   strip?: SessionStripRunOptions;
 }
 
@@ -221,6 +225,15 @@ export async function runSessionMaintenance(
 ): Promise<SessionMaintenanceResult> {
   const now = options.now ?? Date.now();
   const scanned = await scanSessionStore(options.root, options.isActive);
+  // info 未投递结果范围来自任务日志：只把待补投递会话列为可续跑
+  if (options.pendingResultThreadIds) {
+    const pendingThreads = new Set(await options.pendingResultThreadIds());
+    for (const item of scanned) {
+      if (pendingThreads.has(item.threadId)) {
+        item.meta.hasUndeliveredResult = true;
+      }
+    }
+  }
 
   const gc = resolveSessionGc({
     candidates: scanned.map((item) => ({
@@ -240,6 +253,7 @@ export async function runSessionMaintenance(
     {
       now,
       ...(options.resumeWindowMs !== undefined ? { windowMs: options.resumeWindowMs } : {}),
+      ...(options.resumePendingOnly !== undefined ? { pendingResultsOnly: options.resumePendingOnly } : {}),
     },
   );
 

@@ -55,7 +55,15 @@ export async function handleAsyncJobRpc(
   const action = typeof body.action === 'string' ? body.action : '';
   const manager = getIdeAsyncJobManager();
   if (action === 'snapshot') {
-    const mainJobs = manager ? buildIdeAsyncJobSnapshots(manager.list()) : [];
+    // info 客户端状态与投递事件同源：快照同时带出已投递/待投递标记
+    const mainJobs = manager
+      ? buildIdeAsyncJobSnapshots(
+          manager.list().map((job) => ({
+            ...job,
+            deliveryPending: manager.isDeliveryPending(job.id),
+          })),
+        )
+      : [];
     const workerJobs = listWorkerAsyncJobSnapshots();
     return {
       ok: true,

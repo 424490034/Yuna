@@ -83,7 +83,7 @@ describe('等待窗口文案一致性', () => {
   it('单目标超时文案按实际下一次最大窗口提示', () => {
     const plan = resolveWaitWindowPlan({ rung: 0, targetCount: 1 });
     const text = formatWaitElapsedReport({
-      what: 'No job finished',
+      subject: 'the background job',
       waitedMs: plan.windowMs,
       rung: plan.rung,
       nextWindowMs: plan.nextWindowMs,
@@ -96,7 +96,7 @@ describe('等待窗口文案一致性', () => {
   it('配置缩短后文案不谎报阶梯下一窗口', () => {
     const plan = resolveWaitWindowPlan({ rung: 2, targetCount: 2, configuredMs: 15_000 });
     const text = formatWaitElapsedReport({
-      what: 'No service finished',
+      subject: 'the persistent service',
       waitedMs: plan.windowMs,
       rung: plan.rung,
       nextWindowMs: plan.nextWindowMs,
