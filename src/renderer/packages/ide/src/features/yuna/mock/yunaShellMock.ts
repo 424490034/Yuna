@@ -96,6 +96,9 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'usageStats:get',
   'usageStats:range',
   'usageStats:threadCost',
+  // info 线程缓存指标与轮次延迟查询：同走 IdeChatRpc，未注册会落 null 导致面板与基线永远为 0
+  'usageStats:threadMetrics',
+  'chat:latencyMetrics',
   // info 消息等待队列通道：与 chat:send 同走 IdeChatRpc，未注册会落到 default 分支返回 null 导致队列整体失效
   'queue:enqueue',
   'queue:list',

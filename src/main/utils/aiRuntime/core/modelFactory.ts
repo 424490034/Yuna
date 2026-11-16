@@ -370,7 +370,7 @@ export function createLanguageModel(
       // info 按厂商/端点判定后自动注入；用户 headers（身份预设 opencode / 手动配置）中
       // info 已显式携带同名字段时以用户值为准（置于 spread 后位覆盖自动注入）
       const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
-        ? buildOpencodeSessionHeaders(undefined, true)
+        ? buildOpencodeSessionHeaders(config.sessionAffinityId, true)
         : {};
 
       aiLogger.info(
@@ -414,7 +414,7 @@ export function createLanguageModel(
       // info opencode Go 网关强制 x-opencode-session：completions 与 responses 同源注入，
       // info 缺少时上游返回 400 MissingSessionID；用户显式 headers 覆盖自动注入
       const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
-        ? buildOpencodeSessionHeaders(undefined, true)
+        ? buildOpencodeSessionHeaders(config.sessionAffinityId, true)
         : {};
       // info 会话亲和头：仅对声明支持的端点 + chat completions 注入，缺省不注入
       const sessionAffinityHeaders = buildSessionAffinityHeaders({
