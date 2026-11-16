@@ -20,6 +20,8 @@ import {
 	judgmentFingerprint,
 } from '../../../core/judgment/judgmentCache';
 import { JudgmentCooldown, isJudgmentRejectionStatus } from '../../../core/judgment/judgmentRunner';
+// info 网关耗尽上游凭证判定：跳过重试并进入候选冷却
+import { isGatewayCredentialsExhaustedError } from '../../../core/gatewayExhaustionCore';
 import { isRetryableOneshotError, runOneshotRetry } from '../../../core/oneshotRetryCore';
 import { stableStringifyJson } from '../../../inference/judgmentAnswerCache';
 import type { FindJudgeRequest } from './findQuestionCore';
@@ -313,9 +315,14 @@ export function createTextFindJudge(modelConfig: AIAssistantRuntimeConfig): Find
 				}
 				return parsed;
 			} catch (error) {
-				const status = readErrorStatus(error);
-				if (status !== undefined && isJudgmentRejectionStatus(status)) {
-					findJudgeCooldown.markRejected(modelId, status);
+				// info 网关耗尽上游凭证：与持久性拒绝同等冷却，避免冷却窗口内重复付费空转
+				if (isGatewayCredentialsExhaustedError(error)) {
+					findJudgeCooldown.markUnavailable(modelId);
+				} else {
+					const status = readErrorStatus(error);
+					if (status !== undefined && isJudgmentRejectionStatus(status)) {
+						findJudgeCooldown.markRejected(modelId, status);
+					}
 				}
 				throw error;
 			}

@@ -14,6 +14,8 @@ import { isJudgmentRejectionStatus } from './judgmentCooldown';
 import type { JudgmentCooldownGuard } from './judgmentCooldown';
 import { isJudgmentTimeoutError, runWithJudgmentTimeout, type JudgmentTimeoutEvent, type JudgmentTimeoutGuard } from './judgmentTimeout';
 import { isJudgmentCostRefusedError, runJudgmentAttemptWithCost } from './judgmentCostGate';
+// info 网关耗尽上游凭证属持久性失败：跳过重试并进入冷却
+import { isGatewayCredentialsExhaustedError } from '../gatewayExhaustionCore';
 import type {
   JudgmentAttemptResult,
   JudgmentCostGate,
@@ -69,6 +71,8 @@ export type JudgmentRunSource =
   | 'error-fallback'
   /** 单次调用超时，回退默认值 */
   | 'timeout-fallback'
+  /** 候选上游持续不可用（如网关耗尽凭证），回退默认值 */
+  | 'unavailable-fallback'
   /** 成本门超预算跳过，回退默认值 */
   | 'cost-fallback';
 
@@ -237,6 +241,12 @@ export class JudgmentRunner<T> {
           cooldownMs: this.deps.timeoutCooldown?.cooldownMs ?? 0,
         });
         return { value: options.fallback, source: 'timeout-fallback', attempts, retried: false };
+      }
+      // info 网关耗尽上游凭证：网关密钥变更前重试必然失败，跳过候选并进入同等冷却
+      if (isGatewayCredentialsExhaustedError(error)) {
+        this.deps.cooldown?.markUnavailable?.(options.candidateId, now());
+        this.deps.circuit?.recordRejection(options.candidateId, now());
+        return { value: options.fallback, source: 'unavailable-fallback', attempts, retried: false };
       }
       // info 持久性拒绝（含 404 模型不存在）：候选进入冷却并计入熔断，防止冷却窗口内重复付费空转
       const status = readJudgmentErrorStatus(error);

@@ -15,6 +15,11 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
+// info 网关耗尽上游凭证判定：该类 502 不做传输重试与调用层重试
+import {
+  GATEWAY_CREDENTIALS_EXHAUSTED_CODE,
+  isGatewayCredentialsExhaustedBody,
+} from './gatewayExhaustionCore';
 // info in-band 方言解析（supportsTools=false 时按厂商/模型解析历史编码方言）
 import { resolveDialectIdForModel, type DialectId } from './dialect/types';
 import {
@@ -226,6 +231,14 @@ export async function fetchWithTransportRetry(
         );
         return response;
       }
+      // info 网关耗尽上游凭证（502）：网关密钥变更前重试必然失败，直接返回交调用层快速失败
+      if (response.status === 502) {
+        const exhaustedBody = await response.clone().text().catch(() => '');
+        if (isGatewayCredentialsExhaustedBody(exhaustedBody)) {
+          aiLogger.warn(`[${label}] 网关上游凭证耗尽（502），跳过传输重试并快速失败`);
+          return response;
+        }
+      }
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
         return response;
       }
@@ -274,7 +287,11 @@ export function buildModelHttpError(
   // info 429 零额度：套餐级额度墙不可等待，标记不可重试并把响应头写入消息
   const zeroAllowanceHeader =
     status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
-  const retryable = zeroAllowanceHeader === undefined && isRetryableHttpStatus(status);
+  // info 网关耗尽上游凭证属持久性失败：不进入调用层重试
+  const gatewayExhausted =
+    status === 502 && isGatewayCredentialsExhaustedBody(errorBody);
+  const retryable =
+    !gatewayExhausted && zeroAllowanceHeader === undefined && isRetryableHttpStatus(status);
   const quotaHint =
     status === 401 || status === 403 || status === 429
       ? ' (api key invalid or quota exceeded)'
@@ -282,10 +299,14 @@ export function buildModelHttpError(
   const zeroAllowanceNotice = zeroAllowanceHeader
     ? ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`
     : '';
+  // info 耗尽凭证标识可能落在响应体截断位之后：显式附加，供上层分类稳定识别
+  const gatewayExhaustedNotice = gatewayExhausted
+    ? ` gateway=${GATEWAY_CREDENTIALS_EXHAUSTED_CODE}`
+    : '';
   return new AiRuntimeError(
     `native_http_${status}`,
-    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}`,
-    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}`,
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
+    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),

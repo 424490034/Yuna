@@ -73,6 +73,7 @@ import {
   resolveIdeAuxiliaryModelConfig,
   resolveAdvisorModelConfig,
   resolveIdeModelRuntimeConfig,
+  registerIdeThreadModelOverrideReader,
   readAutoContinuationSettings,
   readIdeRetryFallbackSettings,
   resetThreadLoopGuard,
@@ -2703,6 +2704,9 @@ export function readIdeThreadModelOverride(threadId: string): string {
   const thread = readSnapshot().threads.find((t) => t.id === threadId);
   return thread?.modelId?.trim() ?? '';
 }
+
+// info 辅助服务策略按「当前会话 provider」判定：把线程模型覆盖读取器注册给解析链
+registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
 
 /** 读取线程的 xd 挂载 notice 历史（resume 重播种源；无记录返回空数组） */
 export function readXdevMountNotices(threadId: string): string[] {

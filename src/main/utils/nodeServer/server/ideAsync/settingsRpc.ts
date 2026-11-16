@@ -17,6 +17,7 @@ import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindo
 import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
 import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
 import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
+import { normalizeIdeAuxiliaryModelPolicy } from '../../../../../shared/ide/auxiliaryModelPolicy';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -267,6 +268,22 @@ function normalizeWaitSettingsFields(raw: unknown): Record<string, unknown> | un
   return { windowMs: normalizeWaitWindowMs(domain.windowMs) };
 }
 
+/**
+ * 归一辅助服务策略写入补丁：仅显式携带 agent.auxiliaryModelPolicy 时归一。
+ * @param rawAgent agent 域原始值
+ * @returns 归一后的子键补丁；未携带返回 undefined
+ */
+function normalizeAuxiliaryPolicyFields(rawAgent: unknown): Record<string, unknown> | undefined {
+  if (!rawAgent || typeof rawAgent !== 'object' || Array.isArray(rawAgent)) {
+    return undefined;
+  }
+  const agent = rawAgent as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(agent, 'auxiliaryModelPolicy')) {
+    return undefined;
+  }
+  return { auxiliaryModelPolicy: normalizeIdeAuxiliaryModelPolicy(agent.auxiliaryModelPolicy) };
+}
+
 /** 读取设置根中的自托管上传器令牌（缺失/非法返回空串） */
 function readBlobBrokerSelfHostedToken(settings: Record<string, unknown> | undefined): string {
   const agent = settings?.agent;
@@ -394,9 +411,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
             },
           }
         : incoming;
-    const modelPromptPatch = normalizeModelPromptSettingsFields(withWaitPatch.agent);
-    const settingsPatch =
-      modelPromptPatch &&
+    // info 辅助服务策略写入前归一（非法模式回落 allow，坏数据不进入消费链）
+    const auxiliaryPolicyPatch = normalizeAuxiliaryPolicyFields(withWaitPatch.agent);
+    const withAuxiliaryPatch =
+      auxiliaryPolicyPatch &&
       withWaitPatch.agent &&
       typeof withWaitPatch.agent === 'object' &&
       !Array.isArray(withWaitPatch.agent)
@@ -404,10 +422,24 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
             ...withWaitPatch,
             agent: {
               ...(withWaitPatch.agent as Record<string, unknown>),
-              ...modelPromptPatch,
+              ...auxiliaryPolicyPatch,
             },
           }
         : withWaitPatch;
+    const modelPromptPatch = normalizeModelPromptSettingsFields(withAuxiliaryPatch.agent);
+    const settingsPatch =
+      modelPromptPatch &&
+      withAuxiliaryPatch.agent &&
+      typeof withAuxiliaryPatch.agent === 'object' &&
+      !Array.isArray(withAuxiliaryPatch.agent)
+        ? {
+            ...withAuxiliaryPatch,
+            agent: {
+              ...(withAuxiliaryPatch.agent as Record<string, unknown>),
+              ...modelPromptPatch,
+            },
+          }
+        : withAuxiliaryPatch;
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
     // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {

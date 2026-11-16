@@ -278,6 +278,14 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
+// info 辅助服务策略：judge / 辅助角色模型可限定当前 provider 或关闭
+import {
+  isIdeAuxiliaryProviderAllowed,
+  readIdeAuxiliaryModelPolicyFromSettings,
+  type IdeAuxiliaryModelPolicy,
+  type IdeAuxiliaryServiceKind,
+  type IdeAuxiliaryServiceMode,
+} from '../../../../../shared/ide/auxiliaryModelPolicy';
 // info 视觉兜底判定纯核（图片轮临时切换多模态兜底模型）
 import { decideVisionFallback } from './visionFallbackCore';
 import type { VisionFallbackHistoryItemLike } from './visionFallbackCore';
@@ -2722,6 +2730,17 @@ async function classifyAutoThinkingLevelViaLlm(
   lastUserText: string,
   threadId: string,
 ): Promise<'low' | 'medium' | 'high'> {
+  // info 辅助服务策略：judge 关闭时不发起任何判定请求，直接沿用线程上次档位/缺省 high
+  const judgePolicyMode = readIdeAuxiliaryModelPolicy().judge;
+  if (judgePolicyMode === 'off') {
+    const fallbackLevel = resolveAutoThinkingFallback(readLastAutoThinkingLevel(threadId));
+    emitObserve(
+      STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+      { raw: '', level: fallbackLevel, latencyMs: 0, fallbackUsed: true },
+      { threadId },
+    );
+    return fallbackLevel;
+  }
   // info 候选链：judge 角色模型优先（显式配置且非会话模型时入链），会话模型恒为末位候选
   const judgeModelId = resolveIdeRoleModelId(readAgentSettingsSnapshot(), 'judge');
   const candidates: Array<{ config: AIAssistantRuntimeConfig; role: 'judge' | 'session' }> = [];
@@ -2732,7 +2751,15 @@ async function classifyAutoThinkingLevelViaLlm(
       undefined,
       'judge:auto-thinking',
     );
-    if (judgeResolution.ok) {
+    // info 仅当前 provider 模式：judge 模型与会话 provider 不一致时跳过（不发起跨 provider 辅助请求）
+    if (
+      judgeResolution.ok &&
+      isIdeAuxiliaryProviderAllowed(
+        judgePolicyMode,
+        config.providerKey,
+        judgeResolution.config.providerKey,
+      )
+    ) {
       candidates.push({ config: judgeResolution.config, role: 'judge' });
     }
   }
@@ -5513,12 +5540,18 @@ async function computeTurnRecallBlock(
     ? (await import('../../../nodeServer/server/ideAsync/chatRpc'))
         .readIdeThreadModelOverride(threadId)
     : '';
-  const auxModelId =
-    resolveIdeAuxiliaryModelId('memory') || threadModelOverride || undefined;
-  const resolution = resolveIdeModelRuntimeConfig(auxModelId, threadId, undefined, 'aux:memory');
+  // info 记忆角色模型经辅助策略过滤（关闭/仅当前 provider 不满足时回落会话模型）
+  const auxConfig = resolveIdeAuxiliaryModelConfig('memory', threadId);
+  const fallbackModelId = threadModelOverride || undefined;
+  const resolution = resolveIdeModelRuntimeConfig(
+    fallbackModelId,
+    threadId,
+    undefined,
+    'aux:memory',
+  );
   // info 配置解析失败走启发式（不再零召回）
   const config =
-    resolution.ok && 'config' in resolution ? resolution.config : undefined;
+    auxConfig ?? (resolution.ok && 'config' in resolution ? resolution.config : undefined);
   return await buildRelevantMemoryContext({
     workspaceRoot,
     query: queryText,
@@ -7951,11 +7984,19 @@ export async function buildIdeToolSet(
     // info on 才启用；判官模型复用 roleModels.judge / find.judgeModel / 会话模型。
     const findSettings = readFindSettings();
     const findJudgeModelId = readFindJudgeModelId(threadModelId);
-    const findJudgeResolution = findJudgeModelId
-      ? resolveIdeModelRuntimeConfig(findJudgeModelId, threadId, undefined, 'judge:find')
-      : null;
+    const findJudgePolicyMode = readIdeAuxiliaryModelPolicy().judge;
+    const findJudgeResolution =
+      findJudgeModelId && findJudgePolicyMode !== 'off'
+        ? resolveIdeModelRuntimeConfig(findJudgeModelId, threadId, undefined, 'judge:find')
+        : null;
     const findJudge =
-      findJudgeResolution?.ok && findJudgeResolution.config
+      findJudgeResolution?.ok &&
+      findJudgeResolution.config &&
+      isIdeAuxiliaryTargetProviderAllowed({
+        mode: findJudgePolicyMode,
+        threadId,
+        targetProvider: findJudgeResolution.config.providerKey,
+      })
         ? createTextFindJudge(findJudgeResolution.config)
         : null;
     if (shouldEnableFindTool(findSettings, false)) {
@@ -17242,6 +17283,50 @@ function readIdeRoleModelsSnapshot(): IdeAuxiliaryRoleModels {
   return normalizeRoleModels(snapshot?.roleModels);
 }
 
+/** 读取辅助服务策略（agent.auxiliaryModelPolicy；缺失或非法回落全部允许） */
+export function readIdeAuxiliaryModelPolicy(): IdeAuxiliaryModelPolicy {
+  return readIdeAuxiliaryModelPolicyFromSettings(readIdeSettingsRootSnapshot());
+}
+
+/** 角色所属辅助类别：judge / advisor 走判定策略，其余辅助角色走辅助模型策略 */
+function resolveIdeAuxiliaryServiceKind(role: IdeAuxiliaryRole): IdeAuxiliaryServiceKind {
+  return role === 'judge' || role === 'advisor' ? 'judge' : 'auxiliary';
+}
+
+/** 解析当前会话 provider（辅助请求限定当前 provider 时的比较基准；解析失败返回 undefined） */
+function resolveIdeAuxiliarySessionProvider(threadId?: string): string | undefined {
+  // info 优先使用线程当前选择模型；读取器未注册时回落默认模型解析链
+  const threadModelId = threadId ? threadModelOverrideReader?.(threadId) : undefined;
+  const resolution = resolveIdeModelRuntimeConfig(
+    threadModelId || undefined,
+    threadId,
+    undefined,
+    'aux:policy-session',
+  );
+  return resolution.ok && 'config' in resolution ? resolution.config.providerKey : undefined;
+}
+
+/**
+ * 判定辅助目标 provider 在当前策略下是否可用：
+ * allow 恒可用；off 恒不可用；session-provider 要求会话与目标 provider 一致（未知失败关闭）。
+ */
+function isIdeAuxiliaryTargetProviderAllowed(input: {
+  mode: IdeAuxiliaryServiceMode;
+  threadId?: string;
+  targetProvider?: string;
+  sessionProvider?: string;
+}): boolean {
+  if (input.mode === 'allow') {
+    return true;
+  }
+  if (input.mode === 'off') {
+    return false;
+  }
+  const sessionProvider =
+    input.sessionProvider ?? resolveIdeAuxiliarySessionProvider(input.threadId);
+  return isIdeAuxiliaryProviderAllowed(input.mode, sessionProvider, input.targetProvider);
+}
+
 /**
  * 读取设置档指定模型条目的原始思考档位（models.thinkingByModelId[id]）：
  * 不做缺省回退（undefined=未配置），供思考开关语义判定区分「未配置」与「显式 off」
@@ -17255,6 +17340,19 @@ function readIdeThinkingSettingRawValue(entryId: string): unknown {
 
 /** 线程级智能体小模型覆盖（轮次内生效；辅助场景优先使用 agent.smallModelRef） */
 const threadAgentSmallModelRefs = new Map<string, string>();
+
+/** 线程当前模型覆盖读取器（由会话 RPC 注册；供辅助策略解析当前 provider） */
+let threadModelOverrideReader: ((threadId: string) => string | undefined) | undefined;
+
+/**
+ * 注册线程模型覆盖读取器（传 null 注销）。
+ * @param reader 线程 id → 当前模型条目 id 的读取函数
+ */
+export function registerIdeThreadModelOverrideReader(
+  reader: ((threadId: string) => string | undefined) | null,
+): void {
+  threadModelOverrideReader = reader ?? undefined;
+}
 
 /**
  * 登记线程级智能体小模型（空值表示未配置，同时清理旧值）
@@ -17284,18 +17382,39 @@ function resolveIdeAuxiliaryModelId(
 /**
  * 解析辅助角色模型的运行时配置：仅当该角色显式配置且解析成功时返回 config，
  * 否则返回 null（消费点回落主对话模型 config，保证单模型场景零行为变化）。
+ * 辅助服务策略关闭时返回 null（不发起辅助请求）；仅当前 provider 模式下
+ * 目标 provider 与会话 provider 不一致时返回 null。
  * @param threadId 会话线程 id（透传用于身份头派生每线程稳定 opencode 会话/请求 id）
+ * @param sessionProvider 当前会话 provider（缺省按线程/默认模型解析）
  */
 export function resolveIdeAuxiliaryModelConfig(
   role: IdeAuxiliaryRole,
   threadId?: string,
+  sessionProvider?: string,
 ): AIAssistantRuntimeConfig | null {
+  const mode = readIdeAuxiliaryModelPolicy()[resolveIdeAuxiliaryServiceKind(role)];
+  if (mode === 'off') {
+    return null;
+  }
   const modelId = resolveIdeAuxiliaryModelId(role, threadId);
   if (!modelId) {
     return null;
   }
   const resolution = resolveIdeModelRuntimeConfig(modelId, threadId, undefined, `aux:${role}`);
-  return resolution.ok && 'config' in resolution ? resolution.config : null;
+  if (!resolution.ok || !('config' in resolution)) {
+    return null;
+  }
+  if (
+    !isIdeAuxiliaryTargetProviderAllowed({
+      mode,
+      ...(threadId ? { threadId } : {}),
+      ...(sessionProvider ? { sessionProvider } : {}),
+      targetProvider: resolution.config.providerKey,
+    })
+  ) {
+    return null;
+  }
+  return resolution.config;
 }
 
 /** 辅助角色模型解析结果（含实际命中的条目 id 与展示名，供需要展示继承结果的消费方使用） */
@@ -17318,10 +17437,25 @@ export interface IdeAuxiliaryModelSelection {
 export function resolveIdeAuxiliaryModelSelection(
   role: IdeAuxiliaryRole,
   threadId?: string,
+  sessionProvider?: string,
 ): IdeAuxiliaryModelSelection | null {
+  const mode = readIdeAuxiliaryModelPolicy()[resolveIdeAuxiliaryServiceKind(role)];
+  if (mode === 'off') {
+    return null;
+  }
   const explicitModelId = resolveIdeAuxiliaryModelId(role, threadId);
   const resolution = resolveIdeModelRuntimeConfig(explicitModelId, threadId, undefined, `aux:${role}`);
   if (!resolution.ok || !('config' in resolution)) {
+    return null;
+  }
+  if (
+    !isIdeAuxiliaryTargetProviderAllowed({
+      mode,
+      ...(threadId ? { threadId } : {}),
+      ...(sessionProvider ? { sessionProvider } : {}),
+      targetProvider: resolution.config.providerKey,
+    })
+  ) {
     return null;
   }
   const snapshot = ideSettingsStore.get(
@@ -17381,6 +17515,10 @@ export function resolveAdvisorModelConfig(
   rosterModel: string,
   fallbackModelId = '',
 ): AIAssistantRuntimeConfig | null {
+  const mode = readIdeAuxiliaryModelPolicy().judge;
+  if (mode === 'off') {
+    return null;
+  }
   const modelId = rosterModel.trim() || readIdeRoleModelsSnapshot().advisor || fallbackModelId.trim();
   // info 空 id 交给解析链回落默认模型（显式 → 默认 → 配置表顺序）
   const resolution = resolveIdeModelRuntimeConfig(
@@ -17389,7 +17527,19 @@ export function resolveAdvisorModelConfig(
     undefined,
     'judge:advisor',
   );
-  return resolution.ok && 'config' in resolution ? resolution.config : null;
+  if (!resolution.ok || !('config' in resolution)) {
+    return null;
+  }
+  if (
+    !isIdeAuxiliaryTargetProviderAllowed({
+      mode,
+      threadId,
+      targetProvider: resolution.config.providerKey,
+    })
+  ) {
+    return null;
+  }
+  return resolution.config;
 }
 
 /**
