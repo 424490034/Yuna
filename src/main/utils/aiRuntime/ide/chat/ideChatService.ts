@@ -1138,6 +1138,7 @@ import {
   type WaitDeliveryFacts,
   type WaitIdleStreak,
   type WaitJobView,
+  type WaitWakeSource,
 } from './waitKernelCore';
 // info 等待窗口配置读取（根域 wait.windowMs）
 import { readWaitWindowMs } from '../settings/waitSettings';
@@ -9041,6 +9042,10 @@ export async function buildIdeToolSet(
           mgr.watchJobs(runningIds);
         }
         const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
+        // info 事件唤醒源：任务结算/取消即时唤醒等待；无线程键时退回轮询兜底
+        const waitWake: WaitWakeSource | undefined = threadId
+          ? { subscribe: (listener) => mgr.subscribeJobs(threadId, listener) }
+          : undefined;
         // info 幂等账本按线程累计：同一结算 id 不会在背靠背等待中重复上报
         let waitLedger = waitLedgersByThread.get(waitThreadKey);
         if (!waitLedger) {
@@ -9065,6 +9070,14 @@ export async function buildIdeToolSet(
                   return !job || job.status !== 'running';
                 })
                 .map((target) => target.id),
+            // info 全部目标结算立即收口，单目标结算到返回不再等满合并窗口
+            isFullySettled: () =>
+              targets.every((target) => {
+                const job = mgr.get(target.id);
+                return !job || job.status !== 'running';
+              }),
+            wake: waitWake,
+            messageSignal: steerSignal,
             settleWindowMs: WAIT_SETTLE_WINDOW_MS,
             ledger: waitLedger,
             hasMessage: () => steerSignal?.aborted === true,
