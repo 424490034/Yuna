@@ -14,9 +14,47 @@ export type CacheBreakpointMessage = {
   providerOptions?: Record<string, unknown>;
 };
 
+/** 已知注入信封前缀：只识别系统事件/步骤报告/旁注，避免把真实轮首 user 误判为注入 */
+const INJECTED_USER_PREFIXES = [
+  '<task-step-report',
+  '<system-notice>',
+  '<advisor-notes>',
+] as const;
+
+/** 提取消息正文中的文本片段（兼容字符串与多模态 part 数组） */
+function readMessageTexts(content: unknown): string[] {
+  if (typeof content === 'string') {
+    return [content];
+  }
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  const texts: string[] = [];
+  for (const part of content) {
+    if (!part || typeof part !== 'object') {
+      continue;
+    }
+    const text = (part as { text?: unknown }).text;
+    if (typeof text === 'string') {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+/** 消息是否带已知注入信封前缀（步骤报告/后台结果/旁注） */
+function isInjectedUserContent(content: unknown): boolean {
+  return readMessageTexts(content).some((text) => {
+    const trimmed = text.trimStart();
+    return INJECTED_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+  });
+}
+
 /**
  * 解析尾部注入区起点：末条为 user，且其前一段是模型产出（assistant/tool）时，
  * 视为注入区（steering / 唤醒结果 / 步骤报告 / 旁注 / 重定向等追加的 user 消息）。
+ * assistant 后的 user 仅在其携带已知注入信封时判定为注入，避免把真实轮首
+ * user（上一轮以 assistant 收尾）误判为注入并改变断点集合。
  * 连续注入批次只看尾部连续 user 块，避免把更早的真实 user 轮次误判为注入。
  * @param messages 消息序列
  * @returns 尾部连续 user 块的起始下标；非注入形态返回 undefined
@@ -32,10 +70,18 @@ export function resolveInjectionTailStart(
     start -= 1;
   }
   const before = start > 0 ? messages[start - 1].role : undefined;
-  if (before !== 'assistant' && before !== 'tool') {
+  if (before === 'tool') {
+    return start;
+  }
+  if (before !== 'assistant') {
     return undefined;
   }
-  return start;
+  for (let index = start; index < messages.length; index += 1) {
+    if (isInjectedUserContent(messages[index].content)) {
+      return start;
+    }
+  }
+  return undefined;
 }
 
 /**

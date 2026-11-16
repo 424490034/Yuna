@@ -37,12 +37,21 @@ describe('resolveInjectionTailStart 注入区识别', () => {
   });
 
   it('assistant 后追加 user 视为注入区（步骤报告形态）', () => {
-    const messages = [msg('user', 'u0'), msg('assistant', 'a0'), msg('user', 'report')];
+    const messages = [
+      msg('user', 'u0'),
+      msg('assistant', 'a0'),
+      msg('user', '<task-step-report kind="progress">report</task-step-report>'),
+    ];
     expect(resolveInjectionTailStart(messages)).toBe(2);
   });
 
   it('连续注入批次识别为同一个尾部 user 块', () => {
-    const messages = [msg('user', 'u0'), msg('assistant', 'a0'), msg('user', 'i1'), msg('user', 'i2')];
+    const messages = [
+      msg('user', 'u0'),
+      msg('assistant', 'a0'),
+      msg('user', '<system-notice>i1</system-notice>'),
+      msg('user', '<advisor-notes>i2</advisor-notes>'),
+    ];
     expect(resolveInjectionTailStart(messages)).toBe(2);
   });
 
@@ -66,17 +75,27 @@ describe('selectCacheBreakpointIndexes 注入前后断点一致', () => {
   it('步骤报告追加在 assistant 后仍保留边界 user 断点', () => {
     const before = [msg('user', 'u0'), msg('assistant', 'work')];
     expect(selectCacheBreakpointIndexes(before)).toEqual([0]);
-    const after = [...before, msg('user', 'step-report')];
+    const after = [
+      ...before,
+      msg('user', '<task-step-report kind="progress">step-report</task-step-report>'),
+    ];
     const indexes = selectCacheBreakpointIndexes(after);
     expect(indexes).toContain(0);
     expect(indexes).toContain(2);
   });
 
   it('连续唤醒批次无 tool 结果时锚点不随批次前移', () => {
-    const base = [msg('user', 'u0'), msg('assistant', 'a0'), msg('user', 'wake-1')];
+    const base = [
+      msg('user', 'u0'),
+      msg('assistant', 'a0'),
+      msg('user', '<system-notice>wake-1</system-notice>'),
+    ];
     const first = selectCacheBreakpointIndexes(base);
     expect(first).toContain(0);
-    const second = selectCacheBreakpointIndexes([...base, msg('user', 'wake-2')]);
+    const second = selectCacheBreakpointIndexes([
+      ...base,
+      msg('user', '<system-notice>wake-2</system-notice>'),
+    ]);
     // info 第二个唤醒批次到达后，已建立的断点集合仍被完整保留
     expect(second).toEqual(expect.arrayContaining(first));
     expect(second).toContain(0);
@@ -87,9 +106,9 @@ describe('selectCacheBreakpointIndexes 注入前后断点一致', () => {
     const base = [msg('user', 'u0'), msg('assistant', 'a0')];
     const indexes = selectCacheBreakpointIndexes([
       ...base,
-      msg('user', 'i1'),
-      msg('user', 'i2'),
-      msg('user', 'i3'),
+      msg('user', '<task-step-report kind="progress">i1</task-step-report>'),
+      msg('user', '<task-step-report kind="progress">i2</task-step-report>'),
+      msg('user', '<task-step-report kind="progress">i3</task-step-report>'),
     ]);
     expect(indexes).toContain(0);
     expect(indexes).toContain(4);
@@ -100,7 +119,7 @@ describe('selectCacheBreakpointIndexes 注入前后断点一致', () => {
       msg('user', 'u0'),
       msg('assistant', 'a0'),
       msg('user', 'u1'),
-      msg('user', 'injection'),
+      msg('user', '<system-notice>injection</system-notice>'),
     ];
     const indexes = selectCacheBreakpointIndexes(messages);
     // info u1 是当前轮真实 user，u0 是上一轮边界，两者都不得被注入挤出
@@ -119,7 +138,7 @@ describe('selectCacheBreakpointIndexes 注入前后断点一致', () => {
     // info 30 turn 达标后 decimation 锚点落在最新达标的 user turn 起始
     const decimationAnchor = messages.length - 2;
     expect(before).toContain(decimationAnchor);
-    messages.push(msg('user', 'injection'));
+    messages.push(msg('user', '<system-notice>injection</system-notice>'));
     const after = selectCacheBreakpointIndexes(messages);
     expect(after).toContain(decimationAnchor);
     expect(after).toContain(messages.length - 1);
