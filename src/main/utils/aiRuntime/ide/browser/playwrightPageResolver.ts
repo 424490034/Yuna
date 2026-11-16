@@ -27,9 +27,54 @@ export type BrowserTabRef = {
 };
 
 /**
- * 解析宿主 + 可选 tabId 到具体的 webview WebContents
- * 独立浏览器窗口（yunaChildWindow kind='browser'）的宿主页面内嵌 webview，
- * 枚举 type==='webview' 的 contents 并按 hostWebContents.id 过滤属于该窗口的实例
+ * 独立探测页面渲染进程是否仍在应答（不读取页面 DOM，避免与卡死读取同队列）
+ * @param target 页面 webContents
+ * @param timeoutMs 探测等待上限（毫秒）
+ * @returns 有应答（含脚本报错）返回 true，超时或已销毁返回 false
+ */
+export async function probeTargetWebContents(
+  target: WebContents | null,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (!target || target.isDestroyed()) {
+    return false;
+  }
+  const budget = Math.max(1, Math.floor(timeoutMs));
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(false);
+      }
+    }, budget);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    const finish = (responsive: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(responsive);
+    };
+    try {
+      // info 任意脚本结算都说明渲染进程存活；只有彻底无响应才会超时
+      void target
+        .executeJavaScript('1', true)
+        .then(
+          () => finish(true),
+          () => finish(true),
+        );
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/**
+ * 解析宿主窗口 + 可选 tabId，返回对应的 webview WebContents
+ * 若无浏览器窗口（yunaChildWindow kind='browser'）或页面尚未嵌入 webview 返回 null
+ * 枚举 type==='webview' 且 contents 的 hostWebContents.id 属于该窗口的实例
  */
 export function resolveTargetWebContents(ref: BrowserTabRef): WebContents | null {
   const browserWin = getYunaChildWindow(ref.hostKey, "browser");

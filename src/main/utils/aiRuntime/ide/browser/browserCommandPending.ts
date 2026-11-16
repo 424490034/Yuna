@@ -7,6 +7,7 @@ export const DEFAULT_BROWSER_COMMAND_TIMEOUT_MS = 20_000;
 /** 命令错误分类 */
 export type BrowserCommandErrorCode =
   | 'command-timeout'
+  | 'unresponsive'
   | 'no-window'
   | 'window-destroyed'
   | 'rejected';
@@ -23,24 +24,52 @@ export interface BrowserCommandResult {
   errorCode?: BrowserCommandErrorCode;
 }
 
-/** 超时输入：数字或选项对象 */
-export type BrowserCommandTimeoutInput = number | { timeoutMs?: number };
+/** 超时输入：数字或含超时字段/共享截止时间/快速读标记的对象 */
+export type BrowserCommandTimeoutInput =
+  | number
+  | { timeoutMs?: number; deadlineAt?: number; quickRead?: boolean };
 
 /** 各错误分类的默认文案 */
 const DEFAULT_ERROR_TEXT: Record<BrowserCommandErrorCode, string> = {
   'command-timeout': 'command-timeout',
+  unresponsive: 'browser-read-unresponsive',
   'no-window': 'browser-window-not-open',
   'window-destroyed': 'browser-window-destroyed',
   rejected: 'command-failed',
 };
 
-/** 解析命令超时（默认 20 秒，显式值优先） */
+/** 读取入参中的共享截止时间（无则为 undefined） */
+export function resolveBrowserCommandDeadline(
+  input?: BrowserCommandTimeoutInput,
+): number | undefined {
+  if (!input || typeof input === 'number') {
+    return undefined;
+  }
+  const deadlineAt = input.deadlineAt;
+  return typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)
+    ? deadlineAt
+    : undefined;
+}
+
+/** 是否为快速读命令（超时归类为 unresponsive） */
+export function isBrowserQuickReadTimeout(
+  input?: BrowserCommandTimeoutInput,
+): boolean {
+  return typeof input === 'object' && input !== null && input.quickRead === true;
+}
+
+/** 解析命令超时（默认 20 秒，显式值优先，并被共享截止时间收紧） */
 export function resolveBrowserCommandTimeout(input?: BrowserCommandTimeoutInput): number {
   const raw = typeof input === 'number' ? input : input?.timeoutMs;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return Math.floor(raw);
+  const base =
+    typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+      ? Math.floor(raw)
+      : DEFAULT_BROWSER_COMMAND_TIMEOUT_MS;
+  const deadlineAt = resolveBrowserCommandDeadline(input);
+  if (deadlineAt === undefined) {
+    return base;
   }
-  return DEFAULT_BROWSER_COMMAND_TIMEOUT_MS;
+  return Math.max(0, Math.min(base, Math.floor(deadlineAt - Date.now())));
 }
 
 /** 构造失败结果 */
@@ -82,6 +111,10 @@ export interface RegisterBrowserCommandInput {
   commandId: string;
   /** 超时（毫秒） */
   timeoutMs: number;
+  /** 共享截止时间（毫秒时间戳，可选） */
+  deadlineAt?: number;
+  /** 是否为快速读命令（超时归类为 unresponsive） */
+  quickRead?: boolean;
   /** 唤醒器 */
   resolve: (result: BrowserCommandResult) => void;
 }
@@ -108,14 +141,27 @@ export class BrowserCommandPendingRegistry {
     this.clearTimeoutFn = options.clearTimeoutFn ?? ((timer) => clearTimeout(timer));
   }
 
-  /** 登记一条待回执命令 */
+  /** 登记一条待回执命令（截止时间已过时按 0 毫秒立即失败，避免空等） */
   register(input: RegisterBrowserCommandInput): boolean {
     if (this.pending.has(input.commandId)) {
       return false;
     }
+    const remaining =
+      input.deadlineAt === undefined
+        ? input.timeoutMs
+        : Math.max(0, Math.min(input.timeoutMs, input.deadlineAt - Date.now()));
     const timer = this.setTimeoutFn(() => {
-      this.settle(input.commandId, createBrowserCommandError('command-timeout'));
-    }, input.timeoutMs);
+      this.settle(
+        input.commandId,
+        input.quickRead
+          ? createBrowserCommandError(
+              'unresponsive',
+              `unresponsive: ${input.commandId} did not answer within its read budget. ` +
+                'Call reload or navigate (goto) to reload the page, or close the tab and open it again.',
+            )
+          : createBrowserCommandError('command-timeout'),
+      );
+    }, remaining);
     (timer as unknown as { unref?: () => void }).unref?.();
     this.pending.set(input.commandId, {
       hostKey: input.hostKey,
@@ -180,6 +226,11 @@ export class BrowserCommandPendingRegistry {
   /** 是否存在某窗口的待回执命令 */
   hasHostPending(hostKey: string): boolean {
     return this.countHost(hostKey) > 0;
+  }
+
+  /** 指定命令是否仍在等待回执 */
+  has(commandId: string): boolean {
+    return this.pending.has(commandId);
   }
 
   /** 读取全部待回执数量 */

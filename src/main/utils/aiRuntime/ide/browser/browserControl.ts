@@ -10,16 +10,25 @@ import {
   BrowserCommandPendingRegistry,
   createBrowserCommandError,
   createBrowserCommandSuccess,
+  isBrowserQuickReadTimeout,
+  resolveBrowserCommandDeadline,
   resolveBrowserCommandTimeout,
   type BrowserCommandResult,
   type BrowserCommandTimeoutInput,
 } from './browserCommandPending';
 import {
+  QUICK_READ_FAIL_FAST_MS,
+  QUICK_READ_PROBE_TIMEOUT_MS,
+} from './browserReadBudget';
+import {
   attachBrowserWindowCleanup,
   detachBrowserWindowIfIdle,
   disposeBrowserWindowBindings,
 } from './browserCommandWindow';
-import { resolveTargetWebContents } from './playwrightPageResolver';
+import {
+  probeTargetWebContents,
+  resolveTargetWebContents,
+} from './playwrightPageResolver';
 import {
   executeBrowserSurfaceAction,
   type BrowserSurfaceActionInput,
@@ -69,6 +78,45 @@ export type YunaBrowserControlCommand = {
 /** 待回执命令登记表 */
 const pendingCommands = new BrowserCommandPendingRegistry();
 
+/** 快速读命令：卡死页面探测失败后按 unresponsive 返回恢复指引 */
+const QUICK_READ_COMMANDS = new Set(['readPage', 'screenshotPage']);
+
+/** 导航/关闭命令：执行后解除对应窗口的无响应隔离 */
+const RECOVERY_COMMANDS = new Set([
+  'navigate',
+  'reload',
+  'goBack',
+  'goForward',
+  'stop',
+  'closeTab',
+  'closeSidebar',
+]);
+
+/** hostKey + tabId → 无响应恢复指引 */
+const unresponsiveTargets = new Map<string, string>();
+
+/** 生成隔离键（未指定 tabId 时按窗口级） */
+function quarantineKey(hostKey: string, tabId?: string): string {
+  return `${hostKey}\u0000${tabId ?? ''}`;
+}
+
+/** 读取命令中的 tabId */
+function readCommandTabId(
+  command: Omit<YunaBrowserControlCommand, 'commandId'>,
+): string | undefined {
+  const tabId = command.tabId;
+  return typeof tabId === 'string' && tabId ? tabId : undefined;
+}
+
+/** 清理窗口级隔离（导航/关闭/销毁后调用） */
+function clearHostQuarantine(hostKey: string): void {
+  for (const key of [...unresponsiveTargets.keys()]) {
+    if (key.startsWith(`${hostKey}\u0000`)) {
+      unresponsiveTargets.delete(key);
+    }
+  }
+}
+
 /** 解析存活的独立浏览器窗口（不存在返回 null） */
 const resolveBrowserWindow = (
   hostKey: string,
@@ -90,7 +138,12 @@ export const dispatchBrowserControl = (
 ): boolean => {
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
+    clearHostQuarantine(hostKey);
     return false;
+  }
+  // info 即发即忘的导航/刷新/关闭也要解除隔离，保证卡死页面可恢复
+  if (RECOVERY_COMMANDS.has(String(command.type))) {
+    clearHostQuarantine(hostKey);
   }
   const payload = { ...command, commandId: randomUUID() } as YunaBrowserControlCommand;
   try {
@@ -111,16 +164,35 @@ export const awaitBrowserCommandResult = (
 ): Promise<BrowserCommandResult> => {
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
+    clearHostQuarantine(hostKey);
     return Promise.resolve(createBrowserCommandError('no-window'));
   }
   attachBrowserWindowCleanup({ hostKey, target, pending: pendingCommands });
 
   const commandId = randomUUID();
+  const commandType = String(command.type);
+  const tabId = readCommandTabId(command);
+  const isQuickRead = QUICK_READ_COMMANDS.has(commandType);
+  const quickKey = quarantineKey(hostKey, tabId);
+  if (RECOVERY_COMMANDS.has(commandType)) {
+    // info 导航/刷新/关闭会替换页面渲染进程，是卡死页面的恢复路径
+    clearHostQuarantine(hostKey);
+  } else if (isQuickRead) {
+    const blocked = unresponsiveTargets.get(quickKey);
+    if (blocked) {
+      return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
+    }
+  }
+
+  const deadlineAt = resolveBrowserCommandDeadline(timeout);
+  let quickReadTimer: ReturnType<typeof setTimeout> | undefined;
   const resultPromise = new Promise<BrowserCommandResult>((resolve) => {
     pendingCommands.register({
       hostKey,
       commandId,
       timeoutMs: resolveBrowserCommandTimeout(timeout),
+      ...(deadlineAt !== undefined ? { deadlineAt } : {}),
+      quickRead: isBrowserQuickReadTimeout(timeout),
       resolve,
     });
     try {
@@ -131,8 +203,39 @@ export const awaitBrowserCommandResult = (
         createBrowserCommandError('window-destroyed', 'browser-window-send-failed'),
       );
     }
+    if (isQuickRead) {
+      // info 三秒独立探针：页面仍应答则继续等预算，确认卡死才快速返回 unresponsive
+      quickReadTimer = setTimeout(() => {
+        if (!pendingCommands.has(commandId)) {
+          return;
+        }
+        const contents = resolveTargetWebContents({ hostKey, tabId });
+        void probeTargetWebContents(
+          contents,
+          QUICK_READ_PROBE_TIMEOUT_MS,
+        ).then((responsive) => {
+          if (responsive || !pendingCommands.has(commandId)) {
+            return;
+          }
+          const error =
+            `unresponsive: ${command.type} did not answer an independent probe. ` +
+            'Call reload or navigate (goto) to reload the page, or close the tab and open it again.';
+          unresponsiveTargets.set(quickKey, error);
+          pendingCommands.settle(
+            commandId,
+            createBrowserCommandError('unresponsive', error),
+          );
+        });
+      }, QUICK_READ_FAIL_FAST_MS);
+      (quickReadTimer as unknown as { unref?: () => void }).unref?.();
+    }
   });
-  return resultPromise.finally(() => detachBrowserWindowIfIdle(hostKey, pendingCommands));
+  return resultPromise.finally(() => {
+    if (quickReadTimer) {
+      clearTimeout(quickReadTimer);
+    }
+    detachBrowserWindowIfIdle(hostKey, pendingCommands);
+  });
 };
 
 /**
@@ -231,5 +334,6 @@ export const executeBuiltInBrowserSurfaceAction = async (options: {
 /** 退出清理：清空待回执命令并解绑全部窗口监听 */
 export function disposeBrowserCommandChannel(): void {
   pendingCommands.clear();
+  unresponsiveTargets.clear();
   disposeBrowserWindowBindings();
 }
