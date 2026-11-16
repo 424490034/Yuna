@@ -141,6 +141,8 @@ export async function runWaitKernel(options: {
 	subject?: string;
 	/** 本次等待所在阶梯级别（用于超时文案） */
 	rung?: number;
+	/** 下一次背靠背等待实际可获得的窗口（毫秒；用于超时文案） */
+	nextWindowMs?: number;
 }): Promise<WaitResult> {
 	const started = Date.now();
 	const pollInterval = options.pollIntervalMs ?? 50;
@@ -216,6 +218,9 @@ export async function runWaitKernel(options: {
 				text: formatWaitOutcome('timeout', options.subject, {
 					waitedMs: elapsedMs,
 					rung: options.rung ?? 0,
+					...(options.nextWindowMs !== undefined
+						? { nextWindowMs: options.nextWindowMs }
+						: {}),
 				}),
 				elapsedMs,
 			};

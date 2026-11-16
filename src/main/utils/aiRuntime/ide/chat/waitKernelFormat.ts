@@ -32,14 +32,16 @@ export function formatWaitDuration(ms: number): string {
  * @returns 单行说明
  */
 export function formatWaitElapsedReport(input: {
-	/** 说明主体 */
+	/** 说明对象 */
 	what: string;
 	/** 本次实际等待时长（毫秒） */
 	waitedMs: number;
 	/** 本次阶梯级别 */
 	rung: number;
+	/** 下一次背靠背等待实际可获得的窗口（毫秒；缺省按阶梯推算） */
+	nextWindowMs?: number;
 }): string {
-	const nextMs = waitLadderNextWindowMs(input.rung);
+	const nextMs = input.nextWindowMs ?? waitLadderNextWindowMs(input.rung);
 	return `${input.what} after ${formatWaitDuration(input.waitedMs)}; a back-to-back wait allows up to ${formatWaitDuration(nextMs)}.`;
 }
 
@@ -82,6 +84,9 @@ export function formatWaitOutcome(
 					what: `wait limit reached${target}`,
 					waitedMs: ladder.waitedMs,
 					rung: ladder.rung,
+					...(ladder.nextWindowMs !== undefined
+						? { nextWindowMs: ladder.nextWindowMs }
+						: {}),
 				})} The work may still be running.`;
 			}
 			return `wait limit reached${target}; the work may still be running`;

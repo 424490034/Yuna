@@ -2,6 +2,11 @@
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
 import {
+  normalizeWaitWindowMs,
+  WAIT_WINDOW_DEFAULT_MS,
+  WAIT_WINDOW_SETTING_ID,
+} from '../../../../../shared/ide/waitWindowSetting';
+import {
   normalizeAccountPoolsSetting,
   normalizeBlobBrokerSetting,
   normalizePrewalkImplementationSetting,
@@ -143,6 +148,14 @@ function normalizeStreamRules(value: unknown): unknown {
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
   ...lspSettingDefinitions(),
+  // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
+  {
+    id: WAIT_WINDOW_SETTING_ID,
+    type: 'number',
+    default: WAIT_WINDOW_DEFAULT_MS,
+    description: '后台等待窗口上限（毫秒；0=沿用默认）',
+    normalize: normalizeWaitWindowMs,
+  },
   // info 通用代理
   { id: 'agent.importThirdPartyConfigs', type: 'boolean', default: true, description: '导入第三方配置' },
   { id: 'agent.referencesEditable', type: 'boolean', default: true, description: '引用可编辑' },

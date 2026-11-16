@@ -1,9 +1,12 @@
 /**
- * waitKernelLadder — 空闲等待阶梯与上限归一化（纯逻辑）。
+ * waitKernelLadder — 空闲等待阶梯、单目标顶层窗口与配置上限归一化（纯逻辑）。
  */
 
-/** 空闲等待阶梯（毫秒）：单次空闲等待上限逐级放宽 */
+/** 空闲等待阶梯（毫秒）：多目标空闲等待上限逐级放宽，顶层控制在 5 分钟提示缓存寿命内 */
 export const WAIT_LADDER_MS = [5_000, 10_000, 30_000, 60_000, 300_000] as const;
+
+/** 阶梯顶层下标 */
+export const WAIT_TOP_RUNG = WAIT_LADDER_MS.length - 1;
 
 /** 两次空闲等待间隔超过该值视为中间做过别的事，阶梯回到起点 */
 export const WAIT_LADDER_RESET_MS = 60_000;
@@ -14,8 +17,11 @@ export const WAIT_IDLE_NOTICE_RUNG = 1;
 /** 缺省单次等待上限（阶梯起点） */
 export const WAIT_DEFAULT_LIMIT_MS = WAIT_LADDER_MS[0];
 
-/** 单次等待绝对上限（阶梯顶层） */
-export const WAIT_MAX_LIMIT_MS = WAIT_LADDER_MS[WAIT_LADDER_MS.length - 1];
+/** 单次等待绝对上限（阶梯顶层；单目标一次取到） */
+export const WAIT_MAX_LIMIT_MS = WAIT_LADDER_MS[WAIT_TOP_RUNG];
+
+/** 定时器可接受的最大延迟（毫秒），超过会立即触发 */
+export const WAIT_TIMER_MAX_MS = 2_147_483_647;
 
 /** 空闲等待连续状态：跨多次调用记录级别与累计等待时长 */
 export interface WaitIdleStreak {
@@ -33,6 +39,18 @@ export interface WaitElapsedInfo {
 	waitedMs: number;
 	/** 本次等待所在阶梯级别 */
 	rung: number;
+	/** 下一次背靠背等待实际可获得的窗口（毫秒） */
+	nextWindowMs?: number;
+}
+
+/** 一次等待的窗口计划 */
+export interface WaitWindowPlan {
+	/** 本次等待记录的空闲级别 */
+	rung: number;
+	/** 本次生效的等待窗口（毫秒） */
+	windowMs: number;
+	/** 下一次背靠背等待可获得的窗口（毫秒） */
+	nextWindowMs: number;
 }
 
 /**
@@ -44,7 +62,19 @@ function clampWaitRung(rung: number): number {
 	if (!Number.isFinite(rung)) {
 		return 0;
 	}
-	return Math.min(Math.max(Math.floor(rung), 0), WAIT_LADDER_MS.length - 1);
+	return Math.min(Math.max(Math.floor(rung), 0), WAIT_TOP_RUNG);
+}
+
+/**
+ * 归一配置/请求窗口：非数字、非有限数或非正数视为未设置（返回 0）。
+ * @param value 原始窗口（毫秒）
+ * @returns 0 到定时器上限之间的整数毫秒
+ */
+export function normalizeWaitWindowRequest(value: unknown): number {
+	if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+		return 0;
+	}
+	return Math.min(Math.floor(value), WAIT_TIMER_MAX_MS);
 }
 
 /**
@@ -79,15 +109,35 @@ export function waitLadderNextWindowMs(rung: number): number {
 }
 
 /**
- * 归一化等待上限：缺省取当前阶梯窗口，模型只能传更短的上限。
- * @param requested 模型请求的上限（毫秒）
- * @param rung 当前阶梯级别
- * @returns 生效上限（毫秒）
+ * 计算本次等待窗口：单目标直接取顶层，多目标按阶梯，再与配置上限、显式 timeout 取最小。
+ * @param input 目标数量、阶梯级别、显式 timeout 与配置上限
+ * @returns 本次窗口与下一次窗口计划
  */
-export function resolveWaitLimit(requested: number | undefined, rung: number): number {
-	const windowMs = waitLadderWindowMs(rung);
-	if (typeof requested !== 'number' || !Number.isFinite(requested) || requested <= 0) {
-		return windowMs;
-	}
-	return Math.min(Math.floor(requested), windowMs);
+export function resolveWaitWindowPlan(input: {
+	/** 模型显式 timeout（毫秒；0/非法值不参与缩短） */
+	requestedMs?: number;
+	/** 当前阶梯级别 */
+	rung: number;
+	/** 本次等待目标数量 */
+	targetCount: number;
+	/** 配置上限（毫秒；0/非法值不设上限） */
+	configuredMs?: number;
+}): WaitWindowPlan {
+	// info 单目标没有别的可做，直接取顶层窗口；多目标仍按背靠背阶梯
+	const rung = input.targetCount === 1 ? WAIT_TOP_RUNG : clampWaitRung(input.rung);
+	const configuredCap = normalizeWaitWindowRequest(input.configuredMs);
+	const requestedCap = normalizeWaitWindowRequest(input.requestedMs);
+	const baseWindowMs = input.targetCount === 1 ? WAIT_MAX_LIMIT_MS : waitLadderWindowMs(rung);
+	const nextBaseWindowMs =
+		input.targetCount === 1 ? WAIT_MAX_LIMIT_MS : waitLadderNextWindowMs(rung);
+	// info 有效窗口 = min(单目标最大窗口/多目标阶梯, 配置上限, 显式 timeout)
+	const windowMs = Math.min(
+		baseWindowMs,
+		configuredCap > 0 ? configuredCap : baseWindowMs,
+		requestedCap > 0 ? requestedCap : baseWindowMs,
+	);
+	// info 下一次窗口只受配置上限约束，显式 timeout 仅作用于当前调用
+	const nextWindowMs =
+		configuredCap > 0 ? Math.min(nextBaseWindowMs, configuredCap) : nextBaseWindowMs;
+	return { rung, windowMs, nextWindowMs };
 }

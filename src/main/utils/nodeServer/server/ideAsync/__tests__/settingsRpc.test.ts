@@ -143,6 +143,24 @@ describe('ideSettingsRpc mergeSettings', () => {
     expect(readCapabilitySourceOverridesFromSettings()).toEqual({ workspace: false });
   });
 
+  it('persists wait.windowMs globally, merges sub-keys and normalizes invalid values', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { wait: { windowMs: 120_000 } } }),
+    );
+    const first = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect((first.settings?.wait as Record<string, unknown>).windowMs).toBe(120_000);
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { wait: { windowMs: -5 } } }),
+    );
+    const second = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect((second.settings?.wait as Record<string, unknown>).windowMs).toBe(0);
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { wait: { windowMs: 90_000 } } }),
+    );
+    const third = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect((third.settings?.wait as Record<string, unknown>).windowMs).toBe(90_000);
+  });
+
   it('returns stored snapshot via get and null before first write', async () => {
     const empty = await ideSettingsRpc(makeProps({ action: 'get' }));
     expect(empty.settings).toBeNull();
