@@ -136,7 +136,7 @@ import {
 // info 按模型窗口档位解析压缩触发阈值（短窗档更早压缩）
 import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
 // info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）
-import { isSpeculationArmed } from './speculationLeadCore';
+import { shouldArmSpeculation } from './speculationLeadCore';
 // info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
 import { resolveCompactBand } from './contextBandCore';
 // info 精确用量锚定计量与越界观测（轮末收口接线，最近 usage 回执为锚）
@@ -25178,7 +25178,21 @@ export async function runIdeChatTurn(
       const speculativeUsedTokens = lastStepUsage
         ? lastStepUsage.inputTokens
         : estimateHistoryTokensAnchored(history);
-      if (isSpeculationArmed(speculativeUsedTokens, speculativeTokenLimit) && options.onCompactState) {
+      // info 投机门槛：方法顺序决定是否值得预生成——本地方法（位图归档/机械裁剪）瞬时不投机
+      const speculativeMethods = resolveIdeCompactionMethodOrder(
+        readAgentSettingsSnapshot().compactionMethodOrder,
+      );
+      const speculativeRemoteAvailable =
+        isNativeCompactionEnabled() && Boolean(resolution.config.apiKey?.trim());
+      if (
+        shouldArmSpeculation({
+          usedTokens: speculativeUsedTokens,
+          thresholdTokens: speculativeTokenLimit,
+          methods: speculativeMethods,
+          remoteAvailable: speculativeRemoteAvailable,
+        }) &&
+        options.onCompactState
+      ) {
         // info 摘要区间与轮内压缩 L2 同口径：保留最近 N 条不摘要（摘要基线即 summarizedUpTo）
         const recentKeepStart = Math.max(0, history.length - COMPACT_RECENT_KEEP);
         void generateHistorySummary(summaryConfig, history.slice(0, recentKeepStart))
