@@ -124,9 +124,9 @@ export async function persistLargeToolResultIfNeeded(args: {
     });
   }
   const threshold = thresholdCharsForTool(toolName);
-  // info 预览本身可完整容纳时不落盘（有效阈值取工具阈值与头尾预算的较大者）
-  const effectiveThreshold = Math.max(threshold ?? 0, PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS);
-  if (threshold === null || resultText.length <= effectiveThreshold) {
+  // info 单工具阈值直接生效：不再用头+尾预算抬高下限（避免工具阈值被 40K 吞掉）；
+  // info 预览能否压缩由节省门判定，无收益时保留原文
+  if (threshold === null || resultText.length <= threshold) {
     return finish({
       toolName,
       resultText,

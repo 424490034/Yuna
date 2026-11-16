@@ -57,7 +57,7 @@ const REPORT_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'notebook_edit',
 ]);
 
-/** 检索类工具名（结果按行筛选，不做形态豁免） */
+/** 检索类工具名（结果按行筛选，≤12k 整读；不进入结构化整形） */
 const SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'grep',
   'rg',
@@ -80,12 +80,13 @@ const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'exec_command',
 ]);
 
-/** 可豁免形态集合 */
+/** 可豁免形态集合（检索、diff、源码、测试、报告与结构化结果在预算内整读） */
 const EXEMPT_KINDS: ReadonlySet<ToolResultShapeKind> = new Set<ToolResultShapeKind>([
   'diff',
   'source',
   'test',
   'report',
+  'search',
   'structured-json',
   'structured-table',
   'structured-binary',
@@ -102,7 +103,8 @@ export interface ToolResultShapePolicy {
 /**
  * 归类工具结果形态。
  * 优先级：报告工具名 > 检索工具名 > diff > 结构化（JSON/二进制/表格）> 测试 > 源码 > 纯文本；
- * 显式工具名先于内容形态，检索工具输出即使形似 diff/JSON 也归为 search，始终不进入豁免集合。
+ * 显式工具名先于内容形态，检索工具输出即使形似 diff/JSON 也归为 search，
+ * 走检索豁免（≤12k 整读）而非结构化整形。
  */
 export function classifyToolResultShape(input: {
   toolName: string;

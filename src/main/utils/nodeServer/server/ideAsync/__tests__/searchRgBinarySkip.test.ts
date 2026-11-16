@@ -63,6 +63,17 @@ describe('rg 二进制文件过滤', () => {
     expect(args).toContain('--text');
   });
 
+  it('显式命名的 NUL 文件按文本搜索可命中', async () => {
+    const result = await runRgSearch({
+      directory: root,
+      query: 'needle',
+      textMode: true,
+      pathGlobs: ['nul_start.bin'],
+    });
+    expect(result.error).toBeUndefined();
+    expect(hitFiles(result.matches, root)).toEqual(['nul_start.bin']);
+  });
+
   it('含 NUL 的文件不出现在聚合搜索结果，文本文件正常命中', async () => {
     const result = await runRgSearch({ directory: root, query: 'needle' });
     expect(result.error).toBeUndefined();

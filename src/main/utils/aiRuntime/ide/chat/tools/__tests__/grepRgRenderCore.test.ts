@@ -58,6 +58,52 @@ describe('renderGrepSelection', () => {
     expect(text).toContain('*9|far');
   });
 
+  it('跨行命中逐行编号：首行带 (+N)，后续行按起始行递增', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [
+          {
+            path: 'a.ts',
+            count: 1,
+            matches: [
+              { filePath: 'a.ts', line: 10, endLine: 12, preview: 'one\ntwo\nthree', ranges: [] },
+            ],
+          },
+        ],
+        totalFiles: 1,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).toContain('*10|one (+2)');
+    expect(text).toContain(' 11|two');
+    expect(text).toContain(' 12|three');
+    expect(text).not.toContain('*11|');
+  });
+
+  it('跨行命中的结束行参与不连续判断（不产生重复 `...`）', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [
+          {
+            path: 'a.ts',
+            count: 2,
+            matches: [
+              { filePath: 'a.ts', line: 1, endLine: 3, preview: 'a\nb\nc', ranges: [] },
+              { filePath: 'a.ts', line: 4, endLine: 4, preview: 'd', ranges: [] },
+            ],
+          },
+        ],
+        totalFiles: 1,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).not.toContain('...');
+    expect(text).toContain('*1|a (+2)');
+    expect(text).toContain(' 2|b');
+    expect(text).toContain(' 3|c');
+    expect(text).toContain('*4|d');
+  });
+
   it('截断附 skip 分页提示', () => {
     const text = renderGrepSelection(
       sel({

@@ -52,14 +52,14 @@ describe('buildStructuredRetention — 表格', () => {
     expect(result!.omittedRows).toBeGreaterThan(0);
   });
 
-  it('单行过长时截断并附省略量', () => {
+  it('单行过长时截断并附省略量与行号', () => {
     const rows = ['id\tpayload'];
     for (let index = 0; index < 100; index += 1) {
       rows.push(`${index}\t${'x'.repeat(1_000)}`);
     }
     const result = buildStructuredRetention({ kind: 'structured-table', text: rows.join('\n') });
     expect(result).not.toBeNull();
-    expect(result!.body).toContain('chars]');
+    expect(result!.body).toContain('chars: line 2]');
     expect(result!.body.length).toBeLessThan(10_000);
   });
 });
