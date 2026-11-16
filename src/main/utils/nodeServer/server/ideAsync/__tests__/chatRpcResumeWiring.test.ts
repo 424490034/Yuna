@@ -56,6 +56,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   invalidateTurnWorkspaceFileList: jest.fn(),
   clearThreadWorkspaceContextCache: jest.fn(),
   registerTeamGateObserver: jest.fn(),
+  registerIdeThreadModelOverrideReader: jest.fn(),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),
@@ -112,11 +113,16 @@ jest.mock('../../../../aiRuntime/ide/cleanse/cleanseSubagentBridge', () => ({
 }));
 
 import { app } from 'electron';
-import chatRpc, { readSnapshot } from '../chatRpc';
+import * as os from 'node:os';
+import chatRpc, { readSnapshot, recoverThreadWorkspaceRoot } from '../chatRpc';
 import { runIdeChatTurn } from '../../../../aiRuntime/ide/chat/ideChatService';
 import { sessionFilePath, readSessionEntries } from '../../../../aiRuntime/ide/session/sessionStoreCore';
 import { writeSessionFile } from '../../../../aiRuntime/ide/session/sessionJsonlCore';
 import type { SessionEntry } from '../../../../aiRuntime/ide/session/sessionEntriesCore';
+import { DATE_CWD_JOURNAL_CUSTOM_TYPE } from '../../../../aiRuntime/ide/session/dateCwdJournalCore';
+import { resetDateCwdJournalState } from '../../../../aiRuntime/ide/session/dateCwdJournalHost';
+import * as workspaceRpc from '../workspaceRpc';
+import * as workspaceFileIndexSingleton from '../../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 
 type ChatProps = Parameters<typeof chatRpc>[0];
 
@@ -458,6 +464,113 @@ describe('thread 轮次动作 RPC（回退 / 撤销 / 分叉）', () => {
   });
 });
 
+describe('会话目录恢复接线', () => {
+  const missingDir = path.join(os.tmpdir(), `yuna-missing-workspace-${process.pid}`);
+  const realDir = os.tmpdir();
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('记录目录缺失时在当前目录恢复并只重建一次索引', () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(realDir);
+    const rebase = jest
+      .spyOn(workspaceFileIndexSingleton, 'rebaseWorkspaceFileIndex')
+      .mockReturnValue(true);
+
+    const first = recoverThreadWorkspaceRoot({ threadId: 'recover-1', workspaceRoot: missingDir });
+    expect(first.root).toBe(realDir);
+    expect(first.warning).toContain(missingDir);
+    expect(rebase).toHaveBeenCalledTimes(1);
+    expect(rebase).toHaveBeenCalledWith(missingDir, realDir);
+
+    // info 每线程只提示一次；重建请求仍会下发，但同一迁移由缓存层去重（见索引服务测试）
+    const second = recoverThreadWorkspaceRoot({ threadId: 'recover-1', workspaceRoot: missingDir });
+    expect(second.root).toBe(realDir);
+    expect(second.warning).toBeNull();
+    expect(rebase).toHaveBeenCalledTimes(2);
+  });
+
+  it('同目录不重建索引且无警告', () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(realDir);
+    const rebase = jest
+      .spyOn(workspaceFileIndexSingleton, 'rebaseWorkspaceFileIndex')
+      .mockReturnValue(false);
+
+    const result = recoverThreadWorkspaceRoot({ threadId: 'recover-2', workspaceRoot: realDir });
+
+    expect(result).toEqual({ root: realDir, warning: null });
+    expect(rebase).not.toHaveBeenCalled();
+  });
+
+  it('无记录目录时原样返回', () => {
+    expect(recoverThreadWorkspaceRoot({ threadId: 'recover-3', workspaceRoot: undefined })).toEqual({
+      root: undefined,
+      warning: null,
+    });
+  });
+});
+
+/** 轮询等待（异步落库链收敛） */
+async function waitForJournalEntries(
+  read: () => Promise<SessionEntry[]>,
+  expected: number,
+): Promise<SessionEntry[]> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const entries = await read();
+    if (entries.length === expected) {
+      return entries;
+    }
+    if (Date.now() > deadline) {
+      throw new Error('等待超时');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** 读取 custom entry 的形状化数据（仅测试断言用） */
+function customEntryData(
+  entry: SessionEntry,
+): { type?: string; changes?: string[] } | undefined {
+  if (entry.kind !== 'custom') {
+    return undefined;
+  }
+  const data = entry.data;
+  return data && typeof data === 'object'
+    ? (data as { type?: string; changes?: string[] })
+    : undefined;
+}
+
+describe('日期/工作目录 journal 接线', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetDateCwdJournalState();
+  });
+
+  it('同一天多轮只追加一次', async () => {
+    jest.spyOn(workspaceRpc, 'readIdeWorkspaceRoot').mockReturnValue(os.tmpdir());
+    const threadId = await createThread();
+    // info 只统计 journal custom entry，忽略消息与其它自定义条目
+    const journalEntries = async (): Promise<SessionEntry[]> =>
+      (await readThreadEntries(threadId)).filter(
+        (entry) => customEntryData(entry)?.type === DATE_CWD_JOURNAL_CUSTOM_TYPE,
+      );
+
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '第一问' }]));
+    const first = await waitForJournalEntries(journalEntries, 1);
+    expect(customEntryData(first[0]!)?.changes).toEqual(['initial']);
+
+    const callsBefore = jest.mocked(runIdeChatTurn).mock.calls.length;
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '第二问' }]));
+    // info 第二轮确实派发（消息 id 在测试里固定，不去比对落库条数），稍等落库链收敛
+    expect(jest.mocked(runIdeChatTurn).mock.calls.length).toBe(callsBefore + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // info 同一天同一目录：第二轮不新增 journal 记录（前缀字节保持不变）
+    expect(await journalEntries()).toHaveLength(1);
+  });
+});
+
 describe('chat:continue RPC（用户继续原生续跑）', () => {
   it('未回答 prompt：丢弃截断空助手轮后原样续跑并透传流 nonce', async () => {
     const threadId = await createThread();
@@ -481,8 +594,36 @@ describe('chat:continue RPC（用户继续原生续跑）', () => {
     expect(captured.streamNonce).toBe(91);
   });
 
-  it('已有产出：注入隐藏续跑指令且不改写历史，并透传流 nonce 与特性信封', async () => {
+  it('纯附件提问（无正文）同样原样续跑，且不新增用户消息', async () => {
     const threadId = await createThread();
+    const emptyAssistant = JSON.stringify({ _asyncAssistant: 1, v: 1, parts: [] });
+    readSnapshot().messages[threadId] = [
+      {
+        id: 'u-img',
+        role: 'user',
+        content: '',
+        parts: [{ type: 'image', url: 'file:///tmp/a.png' }],
+      },
+      { id: 'a-img', role: 'assistant', content: emptyAssistant },
+    ] as SnapshotMessageList;
+
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId, streamNonce: 93 }]));
+
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(true);
+    // info 只丢弃截断空轮：原始提问消息（含附件 parts）保留，历史中不出现新增用户消息
+    const view = readSnapshot().messages[threadId] ?? [];
+    expect(view.map((message) => message.id)).toEqual(['u-img']);
+    expect(view[0]?.parts).toHaveLength(1);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      history?: Array<{ role: string }>;
+    };
+    expect(captured.continuation).toBeFalsy();
+    expect(captured.history?.filter((message) => message.role === 'user')).toHaveLength(1);
+  });
+
+  it('已有产出：注入隐藏续跑指令且不改写历史，并透传流 nonce 与特性信封', async () => {    const threadId = await createThread();
     const assistantContent = JSON.stringify({
       _asyncAssistant: 1,
       v: 1,

@@ -330,12 +330,17 @@ import {
   resolveThreadDateCwdJournal,
   resetDateCwdJournalState,
 } from '../../../aiRuntime/ide/session/dateCwdJournalHost';
-// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链）
+// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链；切换/新建/删除统一作废旧代际）
 import {
+  applySessionIdleFocusChange,
   disposeSessionIdleMaintenance,
   noteSessionIdleActivity,
   noteSessionIdleSettled,
 } from '../../../aiRuntime/ide/session/sessionIdleMaintenanceHost';
+// info 会话目录恢复：记录目录缺失/移动时在当前目录恢复，并按一次性迁移重建索引
+import { resolveSessionCwdRecovery } from '../../../aiRuntime/ide/session/sessionReloadCore';
+// info 工作区文件索引根迁移重建（目录恢复后只重建一次）
+import { rebaseWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 // info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
 import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
@@ -497,6 +502,8 @@ import {
   resolveTurnResumePlan,
   type ResumeTurnMessage,
 } from '../../../aiRuntime/ide/chat/turnResumeCore';
+// info 原生续跑上下文构造：只剔除截断轮，保留原始 prompt 原样（不新增用户消息）
+import { buildNativeResumeMessages } from '../../../aiRuntime/ide/chat/chatContinuationCore';
 import {
   createLongTaskProgressState,
   observeLongTaskRound,
@@ -1372,12 +1379,24 @@ function resolveTurnDateCwdReminder(
     return null;
   }
   try {
-    const entries = getCachedSessionEntries(threadId) ?? [];
+    const cached = getCachedSessionEntries(threadId);
+    const ctx = sessionStoreContext(threadId);
+    // info 会话文件已存在但 entries 未加载：基线未知，本轮不记录（防恢复后重放旧日期）
+    const sessionExists = ctx
+      ? existsSync(
+          sessionFilePath({
+            root: ctx.root,
+            workspaceKey: ctx.meta.workspaceKey,
+            threadId,
+          }),
+        )
+      : false;
     const result = resolveThreadDateCwdJournal({
       threadId,
       cwd,
       now: Date.now(),
-      entries,
+      ...(cached ? { entries: cached } : {}),
+      sessionExists,
     });
     if (result.appended) {
       persistDateCwdJournalEntry(threadId, result.appended);
@@ -4382,6 +4401,44 @@ export function resolveThreadWorkspaceRoot(
   );
 }
 
+/** 已提示过目录恢复的线程（每线程只提示一次，避免每轮重复提示） */
+const threadWorkspaceRecoveryNotified = new Set<string>();
+
+/**
+ * 线程工作目录恢复
+ *
+ * 会话记录的目录缺失或无法进入（被删除/移动/权限变化）时回落到当前工作区根，
+ * 并在目录确实迁移时触发一次工作区索引重建；警告文案只在该线程首次恢复时返回。
+ */
+export function recoverThreadWorkspaceRoot(input: {
+  /** 线程 id（警告去重键） */
+  threadId: string;
+  /** 线程归属工作区根（记录值） */
+  workspaceRoot: string | undefined;
+}): { root: string | undefined; warning: string | null } {
+  const { threadId, workspaceRoot } = input;
+  if (!workspaceRoot) {
+    return { root: workspaceRoot, warning: null };
+  }
+  const recovery = resolveSessionCwdRecovery({
+    recordedCwd: workspaceRoot,
+    currentCwd: readIdeWorkspaceRoot() ?? undefined,
+    recordedAvailable: isValidWorkspaceDir(workspaceRoot),
+  });
+  if (!recovery) {
+    return { root: workspaceRoot, warning: null };
+  }
+  if (recovery.rebuildIndex) {
+    // info 迁移后索引只重建一次（同一迁移的重复调用由缓存层去重）
+    rebaseWorkspaceFileIndex(recovery.recordedCwd, recovery.cwd);
+  }
+  if (!recovery.warning || threadWorkspaceRecoveryNotified.has(threadId)) {
+    return { root: recovery.cwd, warning: null };
+  }
+  threadWorkspaceRecoveryNotified.add(threadId);
+  return { root: recovery.cwd, warning: recovery.warning };
+}
+
 /** 线程最近派发窗口记忆（后台任务投递/steer 续跑的事件路由与 dispatchTurn 窗口身份来源） */
 const threadWinByThread = new Map<string, string>();
 
@@ -5837,7 +5894,9 @@ function projectResumeTurnMessages(
       !meta?.compaction &&
       !meta?.asyncJob &&
       !meta?.advisor;
-    return { role: message.role, text, hasToolCall, conversational };
+    // info 纯附件提问没有正文，但仍是真实未回答 prompt
+    const hasParts = Array.isArray(message.parts) && message.parts.length > 0;
+    return { role: message.role, text, hasToolCall, conversational, hasParts };
   });
 }
 
@@ -5881,7 +5940,21 @@ function dispatchTurn(
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
-  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  const recordedWorkspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  // info 目录缺失/移动：在当前目录恢复（索引一次性重建），首次恢复给出提示
+  const workspaceRecovery = recoverThreadWorkspaceRoot({
+    threadId,
+    workspaceRoot: recordedWorkspaceRoot,
+  });
+  const workspaceRoot = workspaceRecovery.root;
+  if (workspaceRecovery.warning) {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: true,
+      message: workspaceRecovery.warning,
+    });
+  }
   // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
@@ -8879,9 +8952,13 @@ async function dispatchChatRpcAction(
         // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
       };
+      // info 新建前记录原焦点线程：新建即切换，切换前的旧会话维护须立即作废
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
       writeSnapshot(snapshot);
+      // info 切换焦点串行生效：作废切出线程维护，并清掉新 id 可能复用的旧调度器
+      void applySessionIdleFocusChange(previousThreadId, thread.id);
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 嵌入抽屉新建线程（显式作用域根；不登记窗口根、不写窗口焦点，四入口互不干扰）
@@ -9343,8 +9420,14 @@ async function dispatchChatRpcAction(
     case 'threads:select': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       writeCurrentId(snapshot, yunaWinId, threadId || null);
       writeSnapshot(snapshot);
+      // info 切换会话即作废旧会话的空闲维护（串行应用，并发切换最终状态确定）；
+      // info 同一线程重复选中不算切换，保留其已排程维护
+      if (previousThreadId !== (threadId || null)) {
+        void applySessionIdleFocusChange(previousThreadId, threadId || null);
+      }
       // info 焦点登记变更定向推送发起窗口：渲染层 currentId 仅在 UI 选择路径更新，
       // 外部直连（自动化/调试）登记焦点后渲染层无感知，审批卡等门事件会被旧焦点门控丢弃
       pushIdeChatEvent(yunaWinId, { type: 'threads_focus_changed', threadId });
@@ -9716,12 +9799,12 @@ async function dispatchChatRpcAction(
           .map((index) => history[index]?.id)
           .filter((id): id is string => !!id);
         if (plan.dropIndexes.length > 0) {
-          const dropIndexSet = new Set(plan.dropIndexes);
+          // info 按原生续跑计划剔除截断助手轮：保留原始 prompt 原样在历史中，不新增用户消息
           const next = readSnapshot();
-          // info 按下标剔除：未落库 id 的截断轮同样必须移出上下文
-          next.messages[threadId] = (next.messages[threadId] ?? []).filter(
-            (_message, index) => !dropIndexSet.has(index),
-          );
+          next.messages[threadId] = buildNativeResumeMessages(
+            next.messages[threadId] ?? [],
+            plan,
+          ) as IdeChatMessage[];
           writeSnapshot(next);
           persistTrailingTurnDiscard(threadId, dropIds);
         }

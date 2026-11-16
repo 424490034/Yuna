@@ -44,6 +44,8 @@ export interface WorkspaceFileIndexService {
   status(root: string): 'ready' | 'building';
   /** 失效：按根前缀丢弃缓存（无参数清空），并按既有遍历组合调度后台预热 */
   invalidate(prefix?: string): void;
+  /** 根迁移重建：丢弃旧根缓存并让新根重新遍历（同目录不重建，同一迁移只重建一次） */
+  rebaseRoot(recordedRoot: string, currentRoot: string): boolean;
 }
 
 /** 空结果再校验的最小缓存年龄（毫秒）：覆盖「首次扫描时目录尚空、随后文件出现」 */
@@ -207,6 +209,23 @@ export function createWorkspaceFileIndexService(deps?: {
     invalidate(prefix) {
       cache.invalidate(prefix);
       schedulePrewarm(prefix);
+    },
+    rebaseRoot(recordedRoot, currentRoot) {
+      const result = cache.rebaseRoot(recordedRoot, currentRoot);
+      if (!result.rebuilt) {
+        return false;
+      }
+      // info 旧根的预热登记与定时器作废：目录已迁移，重走旧根没有意义
+      const previousKey = normalizeRootKey(recordedRoot);
+      combosByRoot.delete(previousKey);
+      const pendingTimer = prewarmTimers.get(previousKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        prewarmTimers.delete(previousKey);
+      }
+      // info 新根按既有遍历组合后台预热（未消费过则等首次查询自然遍历）
+      schedulePrewarm(currentRoot);
+      return true;
     },
   };
 }
