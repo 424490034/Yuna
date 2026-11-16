@@ -25095,6 +25095,9 @@ export async function runIdeChatTurn(
       inputTokens: usage?.inputTokens ?? 0,
       outputTokens: usage?.outputTokens ?? 0,
       cost: turnCost,
+      // info 保留 costUsd/finishReason 旧字段，兼容既有观测消费者与源码契约断言
+      costUsd: turnCost,
+      finishReason: summary.finishReason ?? 'unknown',
       cacheReadTokens: turnContextMetrics.cacheReadTokens,
       cacheWriteTokens: turnContextMetrics.cacheWriteTokens,
       contextTokens: turnContextMetrics.contextUsedTokens,
