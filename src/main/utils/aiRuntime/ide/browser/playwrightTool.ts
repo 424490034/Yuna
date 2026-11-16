@@ -17,11 +17,19 @@ import {
 } from "./pageDialogQueue";
 import {
   humanClick,
+  humanClickAt,
   humanHover,
+  humanMouseMove,
   humanPressKey,
   humanScroll,
   humanType,
+  resolveBrowserPointerPoint,
 } from "./humanizedActions";
+import {
+  getBrowserPointerSpace,
+  type BrowserPointerPoint,
+} from "./browserPointerSpace";
+import { prepareBrowserScreenshot } from "./browserSurfaceCapture";
 import {
   buildBrowserClickScript,
   buildBrowserInputScript,
@@ -70,6 +78,8 @@ export const PLAYWRIGHT_TOOL_ACTIONS = [
   "navigate",
   "reload",
   "click",
+  "click_at",
+  "mouse_move",
   "hover",
   "fill",
   "press_key",
@@ -177,6 +187,17 @@ function readNumberArg(args: Record<string, unknown>, ...keys: string[]): number
     }
   }
   return undefined;
+}
+
+/** 读取坐标点参数（两个坐标都必须为有限数，否则按缺省） */
+function readPointArg(
+  args: Record<string, unknown>,
+  xKeys: string[],
+  yKeys: string[],
+): { x: number; y: number } | null {
+  const x = readNumberArg(args, ...xKeys);
+  const y = readNumberArg(args, ...yKeys);
+  return x === undefined || y === undefined ? null : { x, y };
 }
 
 /** 从工具参数汇总构造定位选项（snake_case 与 camelCase 均兼容） */
@@ -587,6 +608,52 @@ export async function executePlaywrightTool(
         }
         return jsonResult(call, { ok: true, target, point: outcome });
       }
+      case "click_at": {
+        const point = readPointArg(call.arguments, ["x"], ["y"]);
+        if (!point) {
+          return errorResult(call, "x and y are required for click_at");
+        }
+        const css = readBoolArg(call.arguments, "css") === true;
+        const count = readNumberArg(call.arguments, "count");
+        const labelText =
+          readStringArg(call.arguments, "label_text", "cursorLabel") ??
+          `点击坐标 (${point.x}, ${point.y})`;
+        // info 坐标按最近一张视口截图帧还原；弹窗赛跑语义与 click 一致
+        const outcome = await raceActionWithDialog(
+          page,
+          humanClickAt(page, point.x, point.y, {
+            css,
+            label: labelText,
+            count: count !== undefined && count > 1 ? Math.floor(count) : undefined,
+          }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            point,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        return jsonResult(call, { ok: true, point, viewportPoint: outcome });
+      }
+      case "mouse_move": {
+        const point = readPointArg(call.arguments, ["x"], ["y"]);
+        if (!point) {
+          return errorResult(call, "x and y are required for mouse_move");
+        }
+        const css = readBoolArg(call.arguments, "css") === true;
+        const steps = readNumberArg(call.arguments, "steps");
+        const labelText =
+          readStringArg(call.arguments, "label_text", "cursorLabel") ??
+          `移动坐标 (${point.x}, ${point.y})`;
+        const viewportPoint = await humanMouseMove(page, point.x, point.y, {
+          css,
+          label: labelText,
+          ...(steps !== undefined ? { steps: Math.max(1, Math.floor(steps)) } : {}),
+        });
+        return jsonResult(call, { ok: true, point, viewportPoint });
+      }
       case "hover": {
         const opts = buildLocatorOpts(call.arguments);
         const loc = pickLocator(page, opts);
@@ -734,7 +801,7 @@ export async function executePlaywrightTool(
           ? { full: path.resolve(ctx.workspaceRoot ?? process.cwd(), userPath), rel: null as string | null }
           : buildScreenshotPath(ctx.workspaceRoot);
         fs.mkdirSync(path.dirname(out.full), { recursive: true });
-        const buf = await runBrowserQuickRead({
+        const rawBuffer = await runBrowserQuickRead({
           label: "screenshot",
           target: page,
           read: async (signal) => {
@@ -745,17 +812,32 @@ export async function executePlaywrightTool(
             return await page.screenshot({
               fullPage,
               type: "png",
+              // info CSS 像素优先：图像位置即页面视口位置（高分屏不再放大两倍）
+              scale: "css",
               timeout: remainingBrowserReadMs(),
             });
           },
           probe: () => page.evaluate(() => true),
         });
-        fs.writeFileSync(out.full, buf);
+        // info 长边超过 2000px 时等比缩小，并记录视口映射帧供坐标动作还原
+        const area = fullPage ? "page" : "viewport";
+        const prepared = await prepareBrowserScreenshot({
+          bytes: Buffer.from(rawBuffer),
+          area,
+        });
+        fs.writeFileSync(out.full, prepared.buffer);
+        if (area === "viewport") {
+          getBrowserPointerSpace(page).use(prepared.frame);
+        }
         return jsonResult(call, {
           ok: true,
           path: out.full,
           relPath: out.rel,
-          sizeBytes: buf.length,
+          sizeBytes: prepared.buffer.length,
+          width: prepared.width,
+          height: prepared.height,
+          ...(prepared.frame ? { viewport: prepared.frame.viewport } : {}),
+          ...(prepared.note ? { scaleNote: prepared.note } : {}),
           url: page.url(),
         });
       }
@@ -819,6 +901,52 @@ export async function executePlaywrightTool(
         return jsonResult(call, { ok: true, target, expect: expectation });
       }
       case "drag": {
+        // info 坐标拖拽：源/终点均按最近一张视口截图帧还原，与 click_at / mouse_move 同一套映射
+        const fromPoint = readPointArg(call.arguments, ["from_x", "fromX"], ["from_y", "fromY"]);
+        const toPoint = readPointArg(call.arguments, ["to_x", "toX"], ["to_y", "toY"]);
+        if (fromPoint || toPoint) {
+          if (!fromPoint || !toPoint) {
+            return errorResult(
+              call,
+              "from_x/from_y and to_x/to_y are required together for coordinate drag",
+            );
+          }
+          const css = readBoolArg(call.arguments, "css") === true;
+          const start: BrowserPointerPoint = { ...fromPoint, css };
+          const end: BrowserPointerPoint = { ...toPoint, css };
+          const outcome = await raceActionWithDialog(
+            page,
+            (async () => {
+              const point = resolveBrowserPointerPoint(page, start);
+              const dropPoint = resolveBrowserPointerPoint(page, end);
+              await page.mouse.move(point.x, point.y);
+              await page.mouse.down();
+              try {
+                await page.mouse.move(dropPoint.x, dropPoint.y, { steps: DRAG_MOVE_STEPS });
+                await page.waitForTimeout(80);
+                return { point, dropPoint };
+              } finally {
+                // info 无论中途成败都抬起按键，避免鼠标停留在按下状态
+                await page.mouse.up().catch(() => {});
+              }
+            })(),
+          );
+          if (isDialogPendingInfo(outcome)) {
+            return jsonResult(call, {
+              ok: true,
+              from: `(${fromPoint.x}, ${fromPoint.y})`,
+              to: `(${toPoint.x}, ${toPoint.y})`,
+              dialogPending: outcome,
+              note: DIALOG_PENDING_NOTE,
+            });
+          }
+          return jsonResult(call, {
+            ok: true,
+            from: `(${fromPoint.x}, ${fromPoint.y})`,
+            to: `(${toPoint.x}, ${toPoint.y})`,
+            ...outcome,
+          });
+        }
         const opts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "from"));
         const dropOpts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "to"));
         const loc = pickLocator(page, opts);
