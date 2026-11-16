@@ -190,4 +190,18 @@
 | [37-六期对照矩阵](./37-六期对照矩阵.md) | **全量裁决**：649 提交按能力聚合；扩展包两批逐项审计；五期遗留三层登记；76 目录 + 14 根文件全目录对账与落点索引 |
 | [38-七期计划](./38-七期计划.md) | **全功能对等收口**：剩余 18 目录 + 7 根文件；9 工作流 / 72 任务 / ≈127 人日；目标加权 ≥96%，最低 90% |
 | [39-七期对照矩阵](./39-七期对照矩阵.md) | **25 单元逐项处置 + 覆盖率计分**：CLI/TUI/Headless、Eval、WebKit/Tern、专业工具、Downloads/Launch/Subprocess、Graph/Stream、AutoResearch/Predict/Tiny、OVNFS 与验收 |
+| [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5 真实链路数值） |
+| [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S6 前后对比：改造前真实数值 + 改造后待补说明 |
+
+## 8. 六期交付索引（WS-X）
+
+| 任务 | 状态 | 落点 / 证据 |
+|---|---|---|
+| X1 基线工具 | 已交付 | `scripts/omp-baseline/`；[omp-baseline-full.json](./evidence/omp-baseline-full.json) |
+| X2 指标埋点核对 | 已交付 | `ide/stats/metricsAuditCore.ts`、`metricsCountersCore.ts`、`browser/browserMetricsCore.ts`；`metrics:audit` RPC |
+| X3 门禁矩阵 | 已交付 | `scripts/check-gates.mjs`；`pnpm run check:gates` / `pnpm run check:gates:phase6` |
+| X4 实机证据 | 部分交付 | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md)；改造前数值已归档，改造后 S1~S6 待补 |
+| X5 文档与索引 | 已交付 | 本文档 §7/§8、[36-六期计划](./36-六期计划.md)、[37-六期对照矩阵](./37-六期对照矩阵.md)、[10-风险登记与决策记录](./10-风险登记与决策记录.md) |
+
+待交付：X4 改造后 S1~S6 同场景采集；S6 改造前真实链路数值。风险登记见 [R13](./10-风险登记与决策记录.md#1-风险登记)。
 
