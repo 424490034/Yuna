@@ -12,11 +12,14 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
-import type { ProviderModelCatalog } from '../../../aiHelper/ai/provider/providerModelCatalogCore';
+import {
+  resolveModelMaterializationPolicy,
+  type ProviderModelCatalog,
+} from '../../../aiHelper/ai/provider/providerModelCatalogCore';
 import {
   catalogToModelItems,
+  discoverProviderModelCatalog,
   readProviderModelCatalog,
-  recordProviderModelDiscovery,
 } from '../../../aiHelper/ai/provider/providerModelCatalogStore';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
 import {
@@ -214,6 +217,12 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       // info 权威缓存键：provider 标识（缺省回退通用标识）
       const providerId =
         typeof provider.id === 'string' && provider.id.trim() ? provider.id.trim() : 'ide-custom';
+      // info 物化策略：协议 / 端点 / 构建版本共同决定模型目录键，避免不同策略互相覆盖
+      const materializationPolicy = resolveModelMaterializationPolicy({
+        apiProtocol: toApiProtocol(provider.paradigm),
+        baseUrl: baseURL,
+        buildVersion: app.getVersion(),
+      });
       try {
         // info 身份预设请求头（跨模块延迟加载，避免 IDE 聊天服务重依赖链进入本 RPC 静态图）
         const { readProviderIdentitySettings } = await import(
@@ -231,23 +240,27 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             ? provider.paradigm.trim()
             : undefined,
         );
-        const items = await listModels({
-          apiProtocol: toApiProtocol(provider.paradigm),
-          ...(baseURL ? { baseUrl: baseURL } : {}),
-          ...(apiKey ? { apiKey } : {}),
-          vendorId: providerId,
-          headers: buildProviderIdentityHeaders(
-            readProviderIdentitySettings(),
-            app.getVersion(),
-          ),
-          fetchImpl: discoveryFetch,
+        // info 冷启动单飞：同 provider + 策略的并发发现只请求一次，成功按策略落库
+        const catalog = await discoverProviderModelCatalog({
+          providerId,
+          materializationPolicy,
+          discover: () =>
+            listModels({
+              apiProtocol: toApiProtocol(provider.paradigm),
+              ...(baseURL ? { baseUrl: baseURL } : {}),
+              ...(apiKey ? { apiKey } : {}),
+              vendorId: providerId,
+              headers: buildProviderIdentityHeaders(
+                readProviderIdentitySettings(),
+                app.getVersion(),
+              ),
+              fetchImpl: discoveryFetch,
+            }),
         });
-        // info 权威刷新：成功即合并落库（drop-list 保留），返回合并后目录
-        const catalog = recordProviderModelDiscovery(providerId, items);
         return { ok: true, models: catalogToDiscoverModels(catalog) };
       } catch (err) {
-        // info 刷新失败：回落上次权威缓存并标注 stale（staleAt 为上次成功时间）
-        const catalog = readProviderModelCatalog(providerId);
+        // info 刷新失败：失败不覆盖成功目录，按策略读取上次成功快照并标注 stale
+        const catalog = readProviderModelCatalog(providerId, materializationPolicy);
         if (catalog && catalog.models.length > 0) {
           const reason = err instanceof Error ? err.message : String(err);
           return {

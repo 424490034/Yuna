@@ -45,6 +45,7 @@ import {
   createAntigravityOAuthFetch,
   createClaudeOAuthFetch,
   isClaudeOAuthAccessToken,
+  rebindClaudeOAuthRequestBodyIdentity,
 } from './oauthRequestAdapter';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
@@ -133,6 +134,7 @@ function createSdkRetryFetch(
   providerId?: string,
   apiKeys?: readonly string[],
   rotationReclaimPrimaryKey?: boolean,
+  rotationBodyRewrite?: (body: string, fromKey: string, toKey: string) => string,
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -149,8 +151,10 @@ function createSdkRetryFetch(
     const baseFetch =
       providerId && apiKeys && apiKeys.length > 1
         ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch, {
-            // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+            // info 主 Key 回收（opt-in）：主账户排名胜出时允许轮转点，默认关闭保持粘性
             ...(rotationReclaimPrimaryKey ? { reclaimPrimaryKey: true } : {}),
+            // info 轮换时把请求体身份重绑到实际服务账户，缓存断点（会话）保持不变
+            ...(rotationBodyRewrite ? { rewriteBodyOnAccountSwitch: rotationBodyRewrite } : {}),
           })
         : rawFetch;
     return fetchWithTransportRetry(
@@ -236,7 +240,12 @@ export function createLanguageModel(
               vendorId || 'anthropic',
               apiKeys,
               config.rotationReclaimPrimaryKey === true,
+              // info 轮换后重绑请求体身份：仅更换账户维度，保留会话维度
+              (body, _fromKey, toKey) =>
+                rebindClaudeOAuthRequestBodyIdentity(body, toKey, config.sessionAffinityId),
             ),
+            // info OAuth 身份按会话稳定派生，避免每请求随机漂移导致缓存断点失效
+            { sessionId: () => config.sessionAffinityId },
           )
         : createSdkRetryFetch(
             'AnthropicSDK',
