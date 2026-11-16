@@ -51,6 +51,9 @@ import {
   isReplayableRequestBody,
   parseTransportMaxAttempts,
 } from './llmTransportCore';
+// info 429 零额度响应头：套餐级额度墙，跳过建连重试并写入错误消息
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
@@ -212,8 +215,17 @@ export async function fetchWithTransportRetry(
     }
     try {
       // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
-      // fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
+      // info fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
       const response = await fetchWithHeadersTimeout(fetchFn, url, init);
+      // info 429 零额度：套餐对该模型无任何配额，等待窗口不会恢复 → 建连阶段直接返回
+      const zeroAllowanceHeader =
+        response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+      if (zeroAllowanceHeader) {
+        aiLogger.warn(
+          `[${label}] 429 零额度（${zeroAllowanceHeader}: 0），跳过传输重试并快速失败`,
+        );
+        return response;
+      }
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
         return response;
       }
@@ -259,15 +271,21 @@ export function buildModelHttpError(
   errorBody: string,
 ): AiRuntimeError {
   const status = response.status;
-  const retryable = isRetryableHttpStatus(status);
+  // info 429 零额度：套餐级额度墙不可等待，标记不可重试并把响应头写入消息
+  const zeroAllowanceHeader =
+    status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+  const retryable = zeroAllowanceHeader === undefined && isRetryableHttpStatus(status);
   const quotaHint =
     status === 401 || status === 403 || status === 429
       ? ' (api key invalid or quota exceeded)'
       : '';
+  const zeroAllowanceNotice = zeroAllowanceHeader
+    ? ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`
+    : '';
   return new AiRuntimeError(
     `native_http_${status}`,
-    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}`,
-    errorBody.substring(0, 500),
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}`,
+    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),

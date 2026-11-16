@@ -23,6 +23,7 @@ import {
 } from './providerTokenRefreshHook';
 // info 轮次钉注册表亲和解析（钉账户在 fetch 层选路的查询面）
 import { resolveTurnPinnedAffinity } from './credentialPinCore';
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { aiLogger } from '../../logger';
 
 // info 请求改写与缓冲实现在独立核心模块，保留原导出面向既有调用方
@@ -169,7 +170,11 @@ export function withAuthKeyRotation(
       }
       aiLogger.info(
         `[aiRuntime] 凭据轮转: provider=${providerId} status=${response.status} reason=${
-          modelNotFound ? 'model-not-found' : 'auth'
+          modelNotFound
+            ? 'model-not-found'
+            : response.status === 429 && getZeroRateLimitHeader(response.headers) !== undefined
+              ? 'zero-allowance'
+              : 'auth'
         }`,
       );
       options?.onAccountSwitch?.(current, next);

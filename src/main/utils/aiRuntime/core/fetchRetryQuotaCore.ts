@@ -14,7 +14,11 @@
  * 绝对重置戳）保留为 0，表示 provider 明确要求「立即重试」；无任何信号返回
  * undefined（由调用方走 naive 兜底退避）。
  */
-import { extractResetStampMs, type ResetHintOptions } from './retryAfterCore';
+import {
+  extractResetStampMs,
+  type HeadersLike,
+  type ResetHintOptions,
+} from './retryAfterCore';
 
 // info "reset after 1h2m3s" / "10m15s" / "39s"
 const QUOTA_RESET_PATTERN = /reset after (?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/i;
@@ -32,6 +36,40 @@ const WILL_RESET_IN_PATTERN =
 const RESET_IN_HR_MIN_PATTERN = /resets?\s+in\s+~?\s*(\d+(?:\.\d+)?)\s*hr\s*(\d+(?:\.\d+)?)\s*min\b/i;
 // info "retry-after-ms=98497000" / "retry-after-ms: 7200000"
 const RETRY_AFTER_MS_BODY_PATTERN = /\bretry-after-ms\s*[:=]\s*([0-9]+)\b/i;
+
+// info 额度上限响应头前缀（x-ratelimit-limit-req-minute 等）与标准无后缀头
+const RATE_LIMIT_LIMIT_HEADER_PATTERN = /^x-ratelimit-limit(?:-[a-z0-9-]+)?$/;
+
+/**
+ * 读取第一个显式声明零额度的 x-ratelimit-limit* 响应头名。
+ * 零额度表示当前套餐对该模型没有任何配额，等待窗口重置不会恢复，
+ * 因此调用方应快速失败而不是进入长退避。
+ * @param headers 响应头容器（Headers / 普通对象）
+ * @returns 头名（小写）；无零额度头返回 undefined
+ */
+export function getZeroRateLimitHeader(headers: HeadersLike): string | undefined {
+  if (!headers) return undefined;
+  if (headers instanceof Headers) {
+    for (const [name, value] of headers) {
+      const normalized = name.toLowerCase();
+      if (RATE_LIMIT_LIMIT_HEADER_PATTERN.test(normalized) && value.trim() === '0') {
+        return normalized;
+      }
+    }
+    return undefined;
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    const normalized = key.toLowerCase();
+    if (
+      RATE_LIMIT_LIMIT_HEADER_PATTERN.test(normalized) &&
+      typeof value === 'string' &&
+      value.trim() === '0'
+    ) {
+      return normalized;
+    }
+  }
+  return undefined;
+}
 
 // info 单位 → 毫秒系数（无匹配返回 undefined）
 function unitToMs(unit: string): number | undefined {

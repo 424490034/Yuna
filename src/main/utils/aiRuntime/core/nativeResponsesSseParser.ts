@@ -10,6 +10,8 @@ import {
   validateCompactionItems,
 } from '../ide/chat/nativeCompaction/responsesCompactionParseCore';
 import { buildInBandStreamError } from './inBandStreamErrorCore';
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -553,6 +555,12 @@ export async function* parseResponsesSseStream(
     const error = new Error(
       `HTTP ${response.status}: ${errorBody.substring(0, 200)}`,
     );
+    // info 429 零额度头不随持久化轮次保留，写入消息供重试裁决与用户提示识别
+    const zeroAllowanceHeader =
+      response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+    if (zeroAllowanceHeader) {
+      error.message += ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`;
+    }
     // info B-P2-9: 附带 HTTP 状态码 — 与 nativeSseParser 一致，
     // info 使 429/401 能触发 Key 轮转、4xx 能被 shouldRetry 永久性排除（此前兜底分支无状态码，
     // info 会被未知错误策略重试 3 次且轮转失效）
