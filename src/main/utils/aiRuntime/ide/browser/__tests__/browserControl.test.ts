@@ -198,6 +198,7 @@ describe('browserControl 命令通道', () => {
         windowBindings: 0,
         staleTargets: 0,
         unresponsiveTargets: 0,
+        busyTargets: 0,
       });
     }
   });

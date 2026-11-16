@@ -14,6 +14,7 @@ import {
   resolveBrowserCommandDeadline,
   resolveBrowserCommandTimeout,
   type BrowserCommandResult,
+  type BrowserCommandTargetClaim,
   type BrowserCommandTimeoutInput,
 } from './browserCommandPending';
 import {
@@ -93,7 +94,14 @@ const RECOVERY_COMMANDS = new Set([
   'closeSidebar',
 ]);
 
-/** 非恢复命令：目标已陈旧时直接失败，避免继续排队到超时 */
+/** 不参与标签占用判定的命令：状态读取、配置下发与恢复动作必须始终可用 */
+const BUSY_EXEMPT_COMMANDS = new Set([
+  ...RECOVERY_COMMANDS,
+  'getActiveTab',
+  'applyConfig',
+]);
+
+/** 非恢复命令：目标已陈旧或被占用时直接失败，避免继续排队到超时 */
 const STALE_EXEMPT_COMMANDS = new Set([
   'navigate',
   'reload',
@@ -188,6 +196,57 @@ function readCommandTabId(
   return typeof tabId === 'string' && tabId ? tabId : undefined;
 }
 
+/** 读取调用方标识 */
+function readCommandOwner(input?: BrowserCommandTimeoutInput): string | undefined {
+  if (!input || typeof input === 'number') {
+    return undefined;
+  }
+  const owner = input.owner;
+  return typeof owner === 'string' && owner ? owner : undefined;
+}
+
+/**
+ * 生成 busy 快速失败结果：指名占用命令、占用时长与占用方，
+ * 并区分「调用方自己并发」与「其它调用方正在驱动」两种处理建议。
+ */
+function createBusyTargetError(options: {
+  hostKey: string;
+  tabId?: string;
+  commandType: string;
+  owner?: string;
+  occupant: BrowserCommandTargetClaim;
+}): BrowserCommandResult {
+  const { tabId, owner, occupant } = options;
+  const tabLabel = tabId ? `tab ${JSON.stringify(tabId)}` : 'the active tab';
+  const elapsed = Math.max(0, Date.now() - occupant.startedAt);
+  const ownCall =
+    owner !== undefined &&
+    occupant.ownerId !== undefined &&
+    occupant.ownerId === owner;
+  let reason: string;
+  if (ownCall) {
+    reason =
+      `another call on this tab is still running (${occupant.commandType}, ${elapsed}ms). ` +
+      'Await each call before starting the next instead of running them together, or group the steps in one command.';
+  } else {
+    const occupantLabel = occupant.ownerId
+      ? `caller ${JSON.stringify(occupant.ownerId)}`
+      : 'another caller';
+    reason =
+      `${occupantLabel} is driving it with ${occupant.commandType} (still running for ${elapsed}ms). ` +
+      'Tabs are shared: wait for that caller to finish, or use another tab.';
+  }
+  console.warn('[browserControl] rejected command on busy browser tab', {
+    hostKey: options.hostKey,
+    tabId: tabId ?? '',
+    commandType: options.commandType,
+    occupant: occupant.commandType,
+    occupantOwner: occupant.ownerId ?? '',
+    elapsedMs: elapsed,
+  });
+  return createBrowserCommandError('busy', `busy: ${tabLabel} is busy: ${reason}`);
+}
+
 /** 清理窗口级隔离（导航/关闭/销毁后调用） */
 function clearHostQuarantine(hostKey: string): void {
   for (const key of [...unresponsiveTargets.keys()]) {
@@ -257,6 +316,7 @@ export const awaitBrowserCommandResult = (
   const tabId = readCommandTabId(command);
   const isQuickRead = QUICK_READ_COMMANDS.has(commandType);
   const quickKey = quarantineKey(hostKey, tabId);
+  const owner = readCommandOwner(timeout);
   if (RECOVERY_COMMANDS.has(commandType)) {
     // info 导航/刷新/关闭会替换页面渲染进程，是卡死或空白页面的恢复路径
     clearHostQuarantine(hostKey);
@@ -275,8 +335,24 @@ export const awaitBrowserCommandResult = (
         return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
       }
     }
+    // info 同一标签已有在途命令：不排队等待，立即指名占用者与原因
+    if (!BUSY_EXEMPT_COMMANDS.has(commandType)) {
+      const occupant = pendingCommands.getTargetOccupant(quickKey);
+      if (occupant) {
+        return Promise.resolve(
+          createBusyTargetError({
+            hostKey,
+            ...(tabId ? { tabId } : {}),
+            commandType,
+            ...(owner ? { owner } : {}),
+            occupant,
+          }),
+        );
+      }
+    }
   }
 
+  const claimsTarget = !BUSY_EXEMPT_COMMANDS.has(commandType);
   const deadlineAt = resolveBrowserCommandDeadline(timeout);
   let quickReadTimer: ReturnType<typeof setTimeout> | undefined;
   const resultPromise = new Promise<BrowserCommandResult>((resolve) => {
@@ -286,8 +362,14 @@ export const awaitBrowserCommandResult = (
       timeoutMs: resolveBrowserCommandTimeout(timeout),
       ...(deadlineAt !== undefined ? { deadlineAt } : {}),
       quickRead: isBrowserQuickReadTimeout(timeout),
-      targetKey: quickKey,
-      ...(tabId ? { tabId } : {}),
+      ...(claimsTarget
+        ? {
+            targetKey: quickKey,
+            commandType,
+            ...(tabId ? { tabId } : {}),
+            ...(owner ? { ownerId: owner } : {}),
+          }
+        : {}),
       resolve,
     });
     try {
@@ -468,12 +550,14 @@ export function getBrowserControlDiagnostics(): {
   windowBindings: number;
   staleTargets: number;
   unresponsiveTargets: number;
+  busyTargets: number;
 } {
   return {
     pendingCommands: pendingCommands.size(),
     windowBindings: getBrowserWindowBindingCount(),
     staleTargets: staleTargets.size,
     unresponsiveTargets: unresponsiveTargets.size,
+    busyTargets: pendingCommands.countTargets(),
   };
 }
 
