@@ -805,6 +805,7 @@ import {
 } from './userInputToolSchema';
 import {
   buildBudgetTrimMarker,
+  buildCompactionSavingsLedger,
   compactHistoryForSend,
   compactModelMessagesForStep,
   COMPACT_RECENT_KEEP_TOKENS,
@@ -839,11 +840,21 @@ import {
   type BudgetTrimPersistPlan,
   type CompactHistoryItem,
   type CompactionProgressGuard,
+  type CompactionSavingsLedger,
   type SummaryCache,
   type TokenEstimateContext,
 } from './chatContextCore';
-// info snapcompact 按读取方能力选择图像线 / 文本线视图
-import { selectSnapcompactReaderView } from './snapcompactReaderViewCore';
+// info snapcompact 按读取方能力选择图像线 / 文本线视图（预检一次，账目与注入共用）
+import {
+  preflightSnapcompactReaderView,
+  selectSnapcompactReaderView,
+} from './snapcompactReaderViewCore';
+// info 压缩分相：命名相位标记 + 相位间让出事件循环（长会话压缩不长时间阻塞主线程）
+import {
+  COMPACTION_SNAPCOMPACT_PHASE,
+  withLoopPhase,
+  yieldToEventLoop,
+} from './compactionPhaseCore';
 import { resolveAgentMaxStepsFromRaw } from './agentSettingsResolveCore';
 import {
   createStreamTimeoutManager,
@@ -3681,6 +3692,8 @@ export async function compactHistoryForModelSend(
   snapcompactEstimatedImageTokens?: number;
   /** snapcompact 归档保留载荷（下次压缩继续累积） */
   snapcompactPreserveData?: Record<string, unknown>;
+  /** snapcompact 节省账目（压缩前后与释放量，压缩卡与逐轮指标共用） */
+  snapcompactSavings?: CompactionSavingsLedger;
   /** 原生压缩签名块 */
   signature?: string;
   /** 原生压缩产物归属 provider（跨 provider 回放判定维度） */
@@ -4001,8 +4014,15 @@ export async function compactHistoryForModelSend(
       const snapHistory = compactionHistory;
       if (snapHistory.length > 0) {
         try {
-          const snap = await getIdeToolWorkerClient().snapcompact({
+          // info 分相一：归档输入构造与文件操作扫描（同步重活，单次阻塞受限于本段）
+          const snapInput = withLoopPhase(COMPACTION_SNAPCOMPACT_PHASE, () => ({
             messages: buildSnapcompactMessages(snapHistory),
+            fileOps: collectSnapcompactFileOps(snapHistory),
+          }));
+          // info 相位间让出事件循环：归档渲染在工具进程执行，主线程先归还一次
+          await yieldToEventLoop();
+          const snap = await getIdeToolWorkerClient().snapcompact({
+            messages: snapInput.messages,
             firstKeptEntryId: 'snapcompact',
             tokensBefore: estimateBefore,
             ...(cachedSummary?.lastSummary
@@ -4011,7 +4031,7 @@ export async function compactHistoryForModelSend(
             ...(snapPrev?.preserveData
               ? { previousPreserveData: snapPrev.preserveData }
               : {}),
-            fileOps: collectSnapcompactFileOps(snapHistory),
+            fileOps: snapInput.fileOps,
             model: {
               ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
               ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
@@ -4019,28 +4039,40 @@ export async function compactHistoryForModelSend(
                 : {}),
             },
           });
-          // info 读取方视图：视觉模型用图像线（帧 + 规范摘要），非视觉模型用文本线（文本块 + 文本摘要）
-          const snapSendSummary = snapReaderSupportsVision
-            ? snap.summary
-            : (snap.textSummary ?? snap.summary);
-          const snapImageTokens = snapReaderSupportsVision
-            ? snap.estimatedImageTokens
-            : 0;
-          const snapSend = compactHistoryForSend(history, {
-            tokenLimit,
-            recentKeep,
-            toolResultBudgetTokens,
-            summaryText: snapSendSummary,
-            force,
+          // info 读取方视图预检：压缩期只扫描一次，视图线路、注入内容与账目共用同一份结果
+          const snapPreflight = withLoopPhase(COMPACTION_SNAPCOMPACT_PHASE, () =>
+            preflightSnapcompactReaderView({
+              supportsVision: snapReaderSupportsVision,
+              blocks: snap.blocks,
+              textBlocks: snap.textBlocks,
+              ...(snap.textSummary ? { textSummary: snap.textSummary } : {}),
+              estimatedImageTokens: snap.estimatedImageTokens,
+              countTokens: (text) => estimateTextTokens(text, tokenContext),
+            }),
+          );
+          // info 视图摘要缺省沿用规范摘要（非视觉且无文本视图时仍可读）
+          const snapSendSummary = snapPreflight.view.summary ?? snap.summary;
+          // info 分相二：发送前投影与残余估算（同步重活，单次阻塞受限于本段）
+          const snapProjection = withLoopPhase(COMPACTION_SNAPCOMPACT_PHASE, () => {
+            const send = compactHistoryForSend(history, {
+              tokenLimit,
+              recentKeep,
+              toolResultBudgetTokens,
+              summaryText: snapSendSummary,
+              force,
+            });
+            return {
+              send,
+              tokensAfter:
+                estimateHistoryTokensAnchored(
+                  send.items,
+                  nonMessagePrefixTokens,
+                  tokenContext,
+                ) + snapPreflight.estimatedImageTokens,
+            };
           });
-          const fits =
-            estimateHistoryTokensAnchored(
-              snapSend.items,
-              nonMessagePrefixTokens,
-              tokenContext,
-            ) +
-              snapImageTokens <=
-            tokenLimit;
+          const snapSend = snapProjection.send;
+          const fits = snapProjection.tokensAfter <= tokenLimit;
           if (snapSend.level === 'summary' && fits) {
             snapcompactStateByThread.set(threadId, {
               summary: snap.summary,
@@ -4050,8 +4082,13 @@ export async function compactHistoryForModelSend(
               estimatedImageTokens: snap.estimatedImageTokens,
               preserveData: snap.preserveData,
             });
+            // info 节省账目：与压缩前估算同源，压缩卡与逐轮上下文指标共用
+            const snapSavings = buildCompactionSavingsLedger({
+              tokensBefore: estimateBefore,
+              tokensAfter: snapProjection.tokensAfter,
+            });
             aiLogger.info(
-              `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}, readerVision=${snapReaderSupportsVision}`,
+              `[ide-agent] snapcompact 压缩完成: frames=${snapPreflight.imageFrameCount}, imageTokens=${snapPreflight.estimatedImageTokens}, summaryLen=${snap.summary.length}, readerVision=${snapReaderSupportsVision}, view=${snapPreflight.viewKind}, saved=${snapSavings.freedTokens}`,
             );
             return {
               ...snapSend,
@@ -4066,6 +4103,7 @@ export async function compactHistoryForModelSend(
                 : {}),
               snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
               snapcompactPreserveData: snap.preserveData,
+              snapcompactSavings: snapSavings,
               ...(snapSend.summarizedUpTo !== undefined
                 ? { summarizedUpTo: snapSend.summarizedUpTo }
                 : {}),
@@ -18198,6 +18236,8 @@ export interface IdeChatTurnOptions {
     snapcompactPreserveData?: Record<string, unknown>;
     /** snapcompact 图片 token 估算 */
     snapcompactEstimatedImageTokens?: number;
+    /** 压缩节省账目（压缩卡释放量与逐轮指标同源，避免持久层重算） */
+    savings?: CompactionSavingsLedger;
   }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
@@ -21104,6 +21144,8 @@ export async function runIdeChatTurn(
       incompressible: compacted.incompressible === true,
     });
     // info 持久化压缩优先：summary/fallback 需 retainedFrom + 摘要文本；budget 走原位裁剪计划
+    // info 落库前让出一次事件循环：全量历史重写（session.rewrite 相位）可能长时间占用主线程
+    await yieldToEventLoop();
     const compactLevel = compacted.level;
     if (compactLevel === 'budget' && compacted.budgetTrimPlan && options.onCompactedHistory) {
       // info budget 落库：原位回写裁剪结果，消息条数不变（retainedFrom 传 0 标记「非丢条重写」）
@@ -21151,6 +21193,9 @@ export async function runIdeChatTurn(
                 snapcompactEstimatedImageTokens:
                   compacted.snapcompactEstimatedImageTokens,
               }
+            : {}),
+          ...(compacted.snapcompactSavings
+            ? { savings: compacted.snapcompactSavings }
             : {}),
         });
       }
