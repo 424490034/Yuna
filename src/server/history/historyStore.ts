@@ -14,6 +14,8 @@ import {
 import { writeFileAtomically } from '../utils/atomicFile';
 import { openSqliteDatabase, type SqliteOpenResult } from './sqliteDriver';
 import {
+  CURRENT_SQLITE_SCHEMA_VERSION,
+  HistorySchemaTooNewError,
   JSON_HISTORY_MIGRATION_KEY,
   SqliteHistoryStore,
 } from './sqliteStore';
@@ -241,6 +243,8 @@ export class HybridHistoryStore
       dbFile: this.dbFile,
       error: '',
       migrationApplied: false,
+      supportedSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+      schemaState: 'unknown',
     };
   }
 
@@ -288,6 +292,9 @@ export class HybridHistoryStore
         error: '',
         migrationApplied:
           migrated || store.hasMigration(JSON_HISTORY_MIGRATION_KEY),
+        schemaVersion: store.getSchemaVersion(),
+        supportedSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+        schemaState: 'ok',
       };
     } catch (error) {
       if (opened?.db) {
@@ -298,6 +305,14 @@ export class HybridHistoryStore
         }
       }
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof HistorySchemaTooNewError) {
+        this.status = {
+          ...this.status,
+          schemaVersion: error.currentVersion,
+          supportedSchemaVersion: error.supportedVersion,
+          schemaState: 'newer',
+        };
+      }
       this.markDegraded(message);
     }
   }

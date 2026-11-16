@@ -441,8 +441,8 @@ Headless 主机目录与容器路径：
 | `operator-token` | 操作员令牌 |
 | `device-tokens.json` | 设备令牌摘要 |
 | `auth-sessions.json` | 会话摘要 |
-| `media-tasks.json` | 媒体任务记录 |
-| `nat-diagnostics.json` / `geoip-db.json` | NAT 诊断与 GeoIP 数据 |
+| `media-tasks.json` | 媒体任务记录（不落盘源站 cookies/headers） |
+| `nat-diagnostics.json` / `geoip-database.txt` | NAT 诊断与 GeoIP 数据 |
 | `plugins/` / `bridge/` | 插件与远程扩展数据 |
 
 NAS 数据目录：
@@ -454,22 +454,36 @@ NAS 数据目录：
 
 桌面数据目录见第 2.5 节。
 
-### 7.2 备份现状
+### 7.2 内置备份
 
-当前没有内置统一备份/恢复，也没有数据库结构版本校验或损坏库恢复流程（`DC-MIG-096` 未完成）。只能停机后手工复制。
+Headless 提供离线归档命令，归档为 `.tar.gz`，包含 `manifest.json` 与 `payload/`：
+
+```bash
+# 默认包含设置、历史、通知、媒体、插件、NAT、GeoIP、NAS 目录配置
+pnpm run server:backup -- --out /config/backups/yuna-backup.tar.gz
+
+# 需要时显式包含认证、插件 secrets、桥接凭据或审计日志
+pnpm run server:backup -- --out /config/backups/yuna-backup-full.tar.gz \
+  --include-auth --include-secrets --include-bridge --include-audit
+
+# 只读检查清单与文件摘要
+pnpm run server:backup:inspect -- /config/backups/yuna-backup.tar.gz
+```
+
+默认排除操作员/设备令牌、会话、用户、任务归属、插件 secrets、桥接凭据、审计日志、下载文件与 aria2 会话。归档包含代理凭据与任务历史，应按敏感数据保管。
 
 Docker（在仓库根目录执行）：
 
 ```bash
-# 先停止写入，再打包 data 与 downloads
 docker compose stop
-tar -czf yuna-backup-$(date +%Y%m%d-%H%M%S).tar.gz data downloads
+docker compose run --rm server node dist-server/server/backup/cli.js create \
+  --out /config/backups/yuna-backup.tar.gz
 docker compose start
 ```
 
-- 备份文件包含令牌、会话与历史，按敏感数据保管。
-- 下载文件体积大时可只备份 `data/`，下载文件另行归档。
-- 不要只复制运行中的 SQLite 文件；停机复制可避免写入中断导致的不一致。
+- 备份文件包含历史与可能的代理配置，按敏感数据保管。
+- 下载文件体积大时单独归档 `downloads/`。
+- 数据库文件与 WAL/SHM 会一起归档；恢复前必须停止服务。
 
 桌面（Windows PowerShell，先退出应用）：
 
@@ -484,19 +498,23 @@ tar -czf yuna-userdata-$(date +%Y%m%d-%H%M%S).tar.gz "$HOME/Library/Application 
 tar -czf yuna-userdata-$(date +%Y%m%d-%H%M%S).tar.gz "$HOME/.config/Yuna"
 ```
 
-群晖/fnOS：在平台界面停止套件或应用后，打包对应数据目录与授权共享目录；不要在运行中直接复制套接字所在目录。
+群晖/fnOS：在平台界面停止套件或应用后，使用内置备份命令或打包对应数据目录；不要在运行中直接复制套接字所在目录。
 
 ### 7.3 恢复步骤
 
 ```bash
-# Docker：停止服务后解包到原布局
-# 解包前先确认目标 data/ 与 downloads/ 已另存，避免覆盖现有数据
+# 先预览恢复计划，不写入任何文件
+pnpm run server:restore -- /config/backups/yuna-backup.tar.gz
+
+# 停止服务后实际恢复；恢复完成需要重启
 docker compose down
-tar -xzf yuna-backup-<时间戳>.tar.gz
+docker compose run --rm server node dist-server/server/backup/cli.js restore \
+  /config/backups/yuna-backup.tar.gz --yes
 docker compose up -d
 
-# 检查就绪
+# 检查就绪与结构版本
 curl -fsS http://127.0.0.1:17800/api/health/ready
+curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:17800/api/history/status
 ```
 
 恢复后检查：
@@ -505,15 +523,14 @@ curl -fsS http://127.0.0.1:17800/api/health/ready
 2. 操作员令牌与备份前一致，或按备份中的令牌重新登录。
 3. 任务历史、通知与插件列表可见。
 4. 下载目录可写，任务可继续。
+5. `history.status.schemaState` 为 `ok`；若为 `newer`，说明归档来自更高版本服务，禁止降级启动。
 
-### 7.4 未实现的备份能力
+### 7.4 结构版本与损坏恢复
 
-- 统一导出/导入与在线备份。
-- 数据库结构版本校验与自动迁移。
-- 损坏 SQLite 的检测、修复与回退工具。
-- 历史与通知的跨版本一致性验证。
-
-在补齐前，恢复只保证「同版本、同布局、停机复制」的场景。
+- SQLite 使用 `schema_version` 表记录结构版本；当前支持版本为 `1`。
+- 数据库结构版本高于服务支持版本时，历史存储降级为 JSON 并在状态中标记 `schemaState: newer`，不会自动降级数据库。
+- 数据库文件损坏时沿用 JSON 历史降级；自动隔离损坏库与一键重建仍待补齐（`DC-MIG-096` 剩余项）。
+- 恢复仅保证同版本或可迁移版本；跨大版本先升级服务，再恢复归档。
 
 ## 8. 日志与健康探针
 

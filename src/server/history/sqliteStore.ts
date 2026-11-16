@@ -33,6 +33,22 @@ import type {
 /** JSON 历史迁移标记 */
 export const JSON_HISTORY_MIGRATION_KEY = 'json-history-v1';
 
+/** 当前 SQLite 结构版本 */
+export const CURRENT_SQLITE_SCHEMA_VERSION = 1;
+
+/** 数据库结构版本过新错误 */
+export class HistorySchemaTooNewError extends Error {
+  constructor(
+    readonly currentVersion: number,
+    readonly supportedVersion: number,
+  ) {
+    super(
+      `数据库结构版本 ${currentVersion} 高于当前服务支持的 ${supportedVersion}`,
+    );
+    this.name = 'HistorySchemaTooNewError';
+  }
+}
+
 /** 事务内的批量应用选项 */
 interface ApplyRecordsOptions {
   /** 是否生成通知 */
@@ -216,10 +232,54 @@ export class SqliteHistoryStore {
         key TEXT PRIMARY KEY,
         appliedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS schema_version (
+        version INTEGER PRIMARY KEY,
+        appliedAt INTEGER NOT NULL
+      );
     `);
     this.notifications.initSchema();
+    this.ensureSchemaVersion(now);
     this.ensureMeta(now);
     this.prune(now);
+  }
+
+  /**
+   * 校验并初始化数据库结构版本
+   * @param now 当前时间
+   */
+  private ensureSchemaVersion(now: number): void {
+    const row = this.db
+      .prepare('SELECT MAX(version) AS version FROM schema_version')
+      .get();
+    const raw = row?.version;
+    const version =
+      typeof raw === 'number' && Number.isSafeInteger(raw) ? raw : 0;
+    if (version > CURRENT_SQLITE_SCHEMA_VERSION) {
+      throw new HistorySchemaTooNewError(
+        version,
+        CURRENT_SQLITE_SCHEMA_VERSION,
+      );
+    }
+    if (version === 0) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO schema_version (version, appliedAt)
+           VALUES (?, ?)`,
+        )
+        .run(CURRENT_SQLITE_SCHEMA_VERSION, now);
+    }
+  }
+
+  /**
+   * 读取数据库结构版本
+   * @returns 结构版本
+   */
+  getSchemaVersion(): number {
+    const row = this.db
+      .prepare('SELECT MAX(version) AS version FROM schema_version')
+      .get();
+    return typeof row?.version === 'number' ? row.version : 0;
   }
 
   /**

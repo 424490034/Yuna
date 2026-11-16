@@ -146,6 +146,12 @@ export interface HistoryStoreStatus {
   error: string;
   /** 是否已应用 JSON 迁移 */
   migrationApplied: boolean;
+  /** 当前数据库结构版本 */
+  schemaVersion?: number;
+  /** 服务支持的最高数据库结构版本 */
+  supportedSchemaVersion?: number;
+  /** 数据库结构状态 */
+  schemaState?: 'ok' | 'newer' | 'unknown';
 }
 
 /** 历史查询服务契约 */

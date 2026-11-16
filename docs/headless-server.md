@@ -110,7 +110,7 @@ src/server/
 | POST | `/api/speed-limit/apply` | 强制重新下发当前生效限速 |
 | POST | `/api/speed-limit/recompute` | 重算限速，档位变化时下发 aria2 |
 | GET | `/api/history?offset=0&limit=100&status=all&from=&to=` | 已停止任务历史；`status` 支持 `all/complete/error/removed`，`from`/`to` 为毫秒时间戳（含起点、不含终点），返回 `{ tasks, total, offset, limit, status, from, to, degraded }` |
-| GET | `/api/history/status` | SQLite 驱动、迁移、降级原因与数据库路径 |
+| GET | `/api/history/status` | SQLite 驱动、迁移、降级原因、数据库路径、`schemaVersion` 与 `schemaState` |
 | GET | `/api/history/activity?days=30` | 最近 N 天活动快照，含提交、完成与恢复完成数 |
 | GET | `/api/history/transfer?from=&to=&days=` | 累计与区间传输字节；未提供 `from/to` 时按 `days` 取最近区间 |
 | GET | `/api/notifications?offset=0&limit=50&unread=&silence=&category=&from=&to=&since=` | 通知分页；`silence` 支持 `exclude/include/only`，`since` 用于增量拉取 |
@@ -415,6 +415,18 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - SQLite 表包含任务终态 `headless_task`、终态事件 `headless_task_occurrence`、活动事件与元数据 `headless_task_activity_event`/`headless_activity_meta`、传输统计 `headless_transfer_totals`/`headless_transfer_bucket`，以及通知 `headless_notification` 与去重台账 `headless_notification_occurrence`。
 - 驱动优先使用 `better-sqlite3`；ABI 不匹配或模块不可用时自动回退 Node 内置 `node:sqlite`。两者都不可用时记录告警并降级到 JSON 读写，`/api/history/status` 返回 `degraded: true` 与具体原因，下载主流程不受影响。
 - 历史查询按 `recordedAt` 倒序分页；`from` 为包含边界、`to` 为不包含边界。活动接口按自然日聚合，传输接口按 15 分钟分桶累加完成任务的 `completedLength`。
+- SQLite 使用 `schema_version` 表记录结构版本，当前支持版本为 `1`。结构版本高于服务支持版本时拒绝写库并降级到 JSON，`/api/history/status` 返回 `schemaState: "newer"`；不会自动降级数据库。
+
+离线备份与恢复：
+
+```bash
+pnpm run server:backup -- --out /config/backups/yuna-backup.tar.gz
+pnpm run server:backup:inspect -- /config/backups/yuna-backup.tar.gz
+pnpm run server:restore -- /config/backups/yuna-backup.tar.gz
+pnpm run server:restore -- /config/backups/yuna-backup.tar.gz --yes
+```
+
+归档包含 `manifest.json` 与 `payload/`，逐文件记录 SHA-256；默认导出设置、历史、通知、媒体、插件、NAT、GeoIP 与 NAS 目录配置，默认排除认证状态、插件 secrets、桥接凭据、审计日志与下载文件。恢复默认只输出计划，`--yes` 才写入；恢复后需要重启服务。
 
 通知在任务进入 `complete`/`error` 终态时生成，幂等键为 `task:<gid>:<category>`；重复采集不会重复写入。通知默认不展示 `silent` 记录（`silence=exclude`），可通过 `silence=include/only` 查询。`YUNA_NOTICE_*` 提供初始默认值，Web UI 的持久化偏好会覆盖启用、完成、失败与静默开关；分类关闭时不写入新通知，静默记录保留但不计入未读数。通知写入异常只记录日志，不阻断下载主流程。通知 SSE 复用现有事件流帧格式，按 1 秒轮询通知表增量推送。
 
@@ -568,7 +580,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_NOTIFICATION_LIMIT` | `500` | 通知最大保留条数 |
 | `YUNA_NOTIFICATION_RETENTION_DAYS` | `90` | 通知保留天数 |
 | `YUNA_NAT_DIAGNOSTICS_FILE` | `$YUNA_DATA_DIR/nat-diagnostics.json` | NAT 诊断持久化文件；由服务装配层注入 `NatDiagnosticsStore` |
-| `YUNA_GEOIP_DB_FILE` | `$YUNA_DATA_DIR/geoip-db.json` | GeoIP 本地数据库路径；缺失或损坏时查询回退为 `none` |
+| `YUNA_GEOIP_DB_FILE` | `$YUNA_DATA_DIR/geoip-database.txt` | GeoIP 本地数据库路径；缺失或损坏时查询回退为 `none` |
 | `YUNA_SPEED_LIMIT_TICK_MS` | `60000` | 限速日程重算周期；装配层作为 `tickMs` 注入 |
 | `YUNA_FFMPEG_PATH` | 自动探测 | Headless 媒体合并使用的 FFmpeg 路径；未设置时依次查找 PATH 与常见安装目录 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
