@@ -1331,6 +1331,12 @@ import {
 } from './taskCreateModelCore';
 // info TaskCreate 步骤图：DAG 校验/并发调度/失败传播（纯核心 + 运行期接线）
 import { runTaskSteps } from './taskStepsRuntime';
+// info 步骤报告线程收件箱：步骤进度先入队，下一次 prepareStep 注入模型上下文
+import {
+  clearThreadStepReports,
+  enqueueThreadStepReport,
+  takeThreadStepReports,
+} from './taskStepReportInbox';
 // info TaskCreate 按任务隔离：归一/能力闸/批量继承（纯核心）
 import {
   judgeTaskIsolationRequest,
@@ -1387,6 +1393,13 @@ import {
   resolveSubagentRequestBudget,
   shouldHardStopSubagentRequestBudget,
 } from '../subagents/subagentRequestBudgetCore';
+// info 子代理用量分列：占用上下文 vs 计费 token（预算只消费占用值）
+import {
+  annotateSubagentUsageColumns,
+  formatSubagentUsageLine,
+  resolveSubagentUsageBudget,
+  resolveSubagentUsageColumnsFromSteps,
+} from '../subagents/subagentUsageCore';
 // info 子代理 wake salvage 门控：失败重试仅在已见过 assistant 消息产出时启用
 import { shouldSalvageRetrySubagent } from './subAgentWakeSalvageCore';
 // info 主对话步数软预算（80%/95% 两档收尾引导，防主轮硬截断丢产出）
@@ -11828,6 +11841,25 @@ export async function buildIdeToolSet(
                   runtime?.controller?.abort();
                   subAgentRegistry.finish(taskId, 'stopped', '步骤已取消');
                 },
+                // info 交付物口径：与完成通知/TaskOutput 同源（全部 assistant 轮产出 join）
+                readDeliverable: (taskId) => {
+                  const task = subAgentRegistry.get(taskId);
+                  if (!task) {
+                    return undefined;
+                  }
+                  return buildSubagentFinalReport(task.messages, task.result);
+                },
+                // info 报告路由：子代理内的步骤投递给直接 spawner（自身下一轮读取排队输入），
+                // info 主线程步骤投递到线程收件箱（下一次 prepareStep 注入）
+                reportStep: (report) => {
+                  const spawnerAgentId = interaction?.agentId?.trim();
+                  if (spawnerAgentId) {
+                    // info 仅投递给直接 spawner；任务已非运行态时由最终结果 JSON 兜底
+                    subAgentRegistry.queueInput(spawnerAgentId, report.text);
+                    return;
+                  }
+                  enqueueThreadStepReport(threadId ?? '', report.text);
+                },
               },
             });
           }
@@ -13394,6 +13426,24 @@ export async function buildIdeToolSet(
                     );
                   }
                 }
+                // info 用量分列：占用上下文取最近一步，计费总量按步累加；预算只消费占用值
+                if (task.usage) {
+                  /** 当前用量（保留必填的输入/输出字段类型） */
+                  const currentUsage = task.usage;
+                  /** 步级分列（仍可用 totalUsage 兜底保留既有字段） */
+                  const usageColumns = resolveSubagentUsageColumnsFromSteps(roundSteps);
+                  task.usage = {
+                    ...annotateSubagentUsageColumns(currentUsage),
+                    inputTokens: currentUsage.inputTokens,
+                    outputTokens: currentUsage.outputTokens,
+                    ...(usageColumns.billableTokens > 0 || usageColumns.contextTokens > 0
+                      ? {
+                          billableTokens: usageColumns.billableTokens,
+                          contextTokens: usageColumns.contextTokens,
+                        }
+                      : {}),
+                  };
+                }
               } catch {
                 /* usage 不可用时静默（非关键数据） */
               }
@@ -13919,6 +13969,8 @@ export async function buildIdeToolSet(
           return JSON.stringify(
             {
               ...v,
+              // info 占用预算：只消费 contextTokens，billableTokens 仅作成本展示
+              ...(v.usage ? { usageBudget: resolveSubagentUsageBudget({ usage: v.usage }) } : {}),
               queuedInputs: subAgentRegistry.peekQueuedInputs(task.id).length,
               lastActivityAt: v.updatedAt ?? v.createdAt,
             },
@@ -13948,6 +14000,9 @@ export async function buildIdeToolSet(
           }
           // info 只读聚焦会话标记：出参首行声明只读契约（模型与渲染层数据面）
           const readonlyTag = task.readOnly === true ? '【只读聚焦会话】\n' : '';
+          // info 用量分列摘要（占用/计费：父线程据此按占用做预算）
+          const usageLine = formatSubagentUsageLine(task.usage);
+          const usageTag = usageLine ? `${usageLine}\n` : '';
           if (task.status === 'running') {
             // info running 不再拒绝（可查 partial output）：返回实时增量轨迹
             // info 优先 liveOutput（纯文本）；liveAssistantContent 含 legacy 工具标记不作返回体
@@ -13956,19 +14011,20 @@ export async function buildIdeToolSet(
               task.liveAssistantContent?.trim() ||
               '';
             if (!partial) {
-              return `${readonlyTag}running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
+              return `${readonlyTag}${usageTag}running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
             }
             // info 20k 尾部截断（侧栏 tailText 语义）：防超长子代理输出撑爆主上下文
             if (partial.length > 20_000) {
-              return `${readonlyTag}running (partial, tail only):\n${quarantineSubagentReturn(partial.slice(-20_000))}`;
+              return `${readonlyTag}${usageTag}running (partial, tail only):\n${quarantineSubagentReturn(partial.slice(-20_000))}`;
             }
-            return `${readonlyTag}running (partial):\n${quarantineSubagentReturn(partial)}`;
+            return `${readonlyTag}${usageTag}running (partial):\n${quarantineSubagentReturn(partial)}`;
           }
           // info 完成读取与完成通知同一口径：全部 assistant 轮产出（统一出口函数提取）
           const assistantOutputs = listSubagentAssistantOutputs(task.messages);
           if (assistantOutputs.length === 0) {
             return (
               readonlyTag +
+              usageTag +
               quarantineSubagentReturn(
                 formatSubagentResultForModel(task.result ?? '（无输出）', {
                   agentId: input.taskId,
@@ -13983,6 +14039,7 @@ export async function buildIdeToolSet(
               : assistantOutputs.length;
           return (
             readonlyTag +
+            usageTag +
             quarantineSubagentReturn(
               formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n'), {
                 agentId: input.taskId,
@@ -18528,6 +18585,8 @@ export function abortIdeChat(threadId: string): void {
   // info 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU，
   // info 同时丢弃该线程待投递的 async_result（防「用户已中止」后仍被旧 job 回执唤醒新一轮）
   resetAsyncDeliveryForThread(threadId, '主对话已中止');
+  // info 中止语义：丢弃尚未注入的步骤进度报告，避免旧步骤提示在新一轮误导模型
+  clearThreadStepReports(threadId);
   // info 对账兜底：轮次若因工具悬挂未在延时窗口内收敛，强制摘除防永久 chat-in-flight
   // info 绑定本次被中止的轮次条目：其后新登记的轮次（终止并发送续发的队首）不受本对账影响
   scheduleAbortReconcile(threadId, entry ?? null);
@@ -18545,6 +18604,8 @@ export function abortAllIdeChatTurns(reason: string): number {
     entry.controller.abort();
     abortInteractionWaitersForThread(threadId);
     resetAsyncDeliveryForThread(threadId, reason);
+    // info 排水语义：丢弃尚未注入的步骤进度报告
+    clearThreadStepReports(threadId);
     scheduleAbortReconcile(threadId, entry);
   }
   if (entries.length > 0) {
@@ -21564,6 +21625,15 @@ export async function runIdeChatTurn(
           persistAsyncResultConsumedEntry(threadId, batch);
           aiLogger.info(
             `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
+          );
+        }
+        // info 步骤报告轮内注入：步骤图执行期间产生的进度/失败报告在下一 step 边界进入模型上下文
+        const stepReports = takeThreadStepReports(threadId);
+        for (const report of stepReports) {
+          consumedAsyncResultTexts.push(report);
+          contextEntries = appendPendingSteer(contextEntries, report);
+          aiLogger.info(
+            `[ide-agent] 步骤报告轮内注入: threadId=${threadId}, len=${report.length}`,
           );
         }
         // info advisor 旁注注入：原子取出本线程待投递旁注（主轮结束产出），追加为最新 user 消息

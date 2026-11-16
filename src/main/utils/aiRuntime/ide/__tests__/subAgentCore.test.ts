@@ -87,6 +87,26 @@ describe('subAgentCore 子 agent 任务注册表', () => {
     expect(task?.messages).toHaveLength(3);
   });
 
+  it('toSubAgentTaskView 保留占用/计费分列（模型可见结果口径）', () => {
+    const registry = createSubAgentRegistry();
+    const t = registry.create('t1', 'p');
+    t.usage = {
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 120,
+      contextTokens: 90,
+      billableTokens: 120,
+    };
+    const view = toSubAgentTaskView(t);
+    expect(view.usage).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 120,
+      contextTokens: 90,
+      billableTokens: 120,
+    });
+  });
+
   it('snapshot 剥离 queuedInputs（进程内存态不持久化）', () => {
     const registry = createSubAgentRegistry();
     const t = registry.create('t1', 'p');
