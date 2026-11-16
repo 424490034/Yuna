@@ -214,6 +214,54 @@ describe('runAutolearnAfterStop 技能刷新', () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
+  it('新技能刷新后下一轮技能清单可见', async () => {
+    const root = await makeWorkspace();
+    // info 刷新回调重读技能库，模拟会话在下一轮装配时拿到最新清单
+    let visible: string[] = await listManagedSkillSlugs(root);
+    const refresh = jest.fn(async () => {
+      visible = await listManagedSkillSlugs(root);
+    });
+    const result = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r6'),
+      settings: { enabled: true, minToolCalls: 1 },
+      refreshSkills: refresh,
+      nowMs: 10_000,
+    });
+    expect(result.skillChanged).toBe(true);
+    expect(visible).toContain(result.skillSlug);
+    // info 下一轮即使不再学习，刷新后的清单仍然可用
+    const next = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r7'),
+      settings: { enabled: false, minToolCalls: 1 },
+      refreshSkills: refresh,
+      nowMs: 20_000,
+    });
+    expect(next.skipped).toBe('disabled');
+    expect(visible).toContain(result.skillSlug);
+  });
+
+  it('受管技能内容无变化时不触发刷新', async () => {
+    const root = await makeWorkspace();
+    const refresh = jest.fn(async () => undefined);
+    const settings = { enabled: true, minToolCalls: 1 };
+    const first = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r8', '已完成'),
+      settings,
+      refreshSkills: refresh,
+      nowMs: 10_000,
+    });
+    // info 超出节流间隔但内容一致：仍视为无文件变化，不刷新
+    const second = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r9', '已完成'),
+      settings,
+      refreshSkills: refresh,
+      nowMs: 30_000,
+    });
+    expect(first.skillChanged).toBe(true);
+    expect(second.skillChanged).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('技能刷新失败保留写入结果并产生可见告警', async () => {
     const root = await makeWorkspace();
     const refresh = jest.fn(async () => {
@@ -246,5 +294,23 @@ describe('writeManagedSkill', () => {
     const second = await writeManagedSkill({ workspaceRoot: root, draft });
     expect(first.updated).toBe(false);
     expect(second.updated).toBe(true);
+    expect(first.changed).toBe(true);
+    expect(second.changed).toBe(false);
+  });
+
+  it('内容变化时返回 changed，供上层刷新技能清单', async () => {
+    const root = await makeWorkspace();
+    const draft = {
+      slug: 'auto-learn-demo',
+      name: '演示',
+      description: '演示技能',
+      body: '## 步骤\n\n1. 打开',
+    };
+    await writeManagedSkill({ workspaceRoot: root, draft });
+    const changed = await writeManagedSkill({
+      workspaceRoot: root,
+      draft: { ...draft, body: '## 步骤\n\n1. 打开\n2. 保存' },
+    });
+    expect(changed.changed).toBe(true);
   });
 });

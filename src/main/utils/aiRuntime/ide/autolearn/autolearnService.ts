@@ -65,6 +65,8 @@ export interface AutolearnRunResult {
   memoryWritten: boolean;
   /** 受管技能标识 */
   skillSlug?: string;
+  /** 受管技能文件内容是否实质变化（未变化不触发技能清单刷新） */
+  skillChanged?: boolean;
   /** 失败告警 */
   warning?: string;
 }
@@ -96,6 +98,7 @@ export async function runAutolearnAfterStop(params: {
   }
   let memoryWritten = false;
   let skillSlug: string | undefined;
+  let skillChanged = false;
   const failures: string[] = [];
   try {
     const note = buildAutolearnMemoryNote(snapshot);
@@ -111,11 +114,16 @@ export async function runAutolearnAfterStop(params: {
       draft,
     });
     skillSlug = result.slug;
+    skillChanged = result.changed;
   } catch (error) {
     failures.push(`受管技能写入失败：${error instanceof Error ? error.message : String(error)}`);
   }
-  // info 受管技能写入生效后刷新会话技能清单（新技能当轮可见）；节流期内跳过
-  if (skillSlug !== undefined && shouldRefreshSkills(snapshot.workspaceRoot, params.nowMs ?? Date.now())) {
+  // info 受管技能内容确有变化才刷新会话技能清单（新技能下一轮可见）；未变化与节流期内跳过
+  if (
+    skillChanged &&
+    skillSlug !== undefined &&
+    shouldRefreshSkills(snapshot.workspaceRoot, params.nowMs ?? Date.now())
+  ) {
     try {
       const refresh = params.refreshSkills ?? getSkillRediscoveryHook();
       await refresh?.();
@@ -126,12 +134,12 @@ export async function runAutolearnAfterStop(params: {
   if (failures.length > 0) {
     const warning = failures.join('；');
     recordWarning(warning);
-    return { ok: false, memoryWritten, skillSlug, warning };
+    return { ok: false, memoryWritten, skillSlug, skillChanged, warning };
   }
   aiLogger.info(
-    `[autolearn] 停轮学习完成: thread=${snapshot.threadId}, memory=${memoryWritten}, skill=${skillSlug ?? '-'}`,
+    `[autolearn] 停轮学习完成: thread=${snapshot.threadId}, memory=${memoryWritten}, skill=${skillSlug ?? '-'}, changed=${skillChanged}`,
   );
-  return { ok: true, memoryWritten, skillSlug };
+  return { ok: true, memoryWritten, skillSlug, skillChanged };
 }
 
 /** 判定当前是否允许刷新技能清单（节流命中即登记本次刷新时间） */
