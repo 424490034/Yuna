@@ -64,6 +64,7 @@ import {
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
   registerSubAgentProgressSink,
+  registerTaskStepsProgressStore,
   removeSubAgentTasksForThread,
   resolveIdeThreadModelRuntime,
   runIdeChatTurn,
@@ -336,6 +337,9 @@ import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJson
 import {
   buildBranch,
   inferLeaf,
+  readTaskStepProgress,
+  TASK_STEPS_PROGRESS_TYPE,
+  TASK_STEPS_PROGRESS_VERSION,
   type ModelMentionEntry,
   type SessionEntry,
 } from '../../../aiRuntime/ide/session/sessionEntriesCore';
@@ -3099,6 +3103,46 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
 /** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
 registerSubAgentProgressSink((yunaWinId, threadId) => {
   scheduleAgentSessionSync(yunaWinId, threadId);
+});
+
+/**
+ * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
+ * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
+ */
+registerTaskStepsProgressStore({
+  read: async (threadId) => {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return undefined;
+    }
+    const file = sessionFilePath({
+      root: ctx.root,
+      workspaceKey: ctx.meta.workspaceKey,
+      threadId,
+    });
+    const entries = await readSessionEntries(file);
+    return readTaskStepProgress(buildBranch(entries));
+  },
+  write: (threadId, progress) => {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return;
+    }
+    void enqueueJsonlWrite(threadId, () =>
+      appendCustomEntry({
+        root: ctx.root,
+        meta: ctx.meta,
+        threadId,
+        data: {
+          type: TASK_STEPS_PROGRESS_TYPE,
+          version: TASK_STEPS_PROGRESS_VERSION,
+          prompts: [...progress.prompts],
+          sent: progress.sent,
+          sentStepIds: [...progress.sentStepIds],
+        },
+      }),
+    );
+  },
 });
 
 /**

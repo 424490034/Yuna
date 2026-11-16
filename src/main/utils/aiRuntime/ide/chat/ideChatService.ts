@@ -1357,6 +1357,7 @@ import {
 } from './taskCreateModelCore';
 // info TaskCreate 步骤图：DAG 校验/并发调度/失败传播（纯核心 + 运行期接线）
 import { runTaskSteps } from './taskStepsRuntime';
+import type { TaskStepProgressSnapshot } from './taskStepResumeCore';
 // info 步骤报告线程收件箱：步骤进度先入队，下一次 prepareStep 注入模型上下文
 import {
   clearThreadStepReports,
@@ -1845,6 +1846,35 @@ export function registerSubAgentProgressSink(
   fn: (yunaWinId: string, threadId: string, agentId: string) => void,
 ): void {
   subAgentProgressSink = fn;
+}
+
+/** 步骤图进度读写存储（会话层注入；未注入时断点续跑降级为进程内无持久化） */
+export interface TaskStepsProgressStore {
+  /** 读取线程最近一次步骤发送进度 */
+  read: (threadId: string) => Promise<TaskStepProgressSnapshot | undefined>;
+  /** 追加一条步骤发送进度 */
+  write: (
+    threadId: string,
+    progress: {
+      /** 全部步骤 prompt（图序） */
+      prompts: readonly string[];
+      /** 已发送步骤数 */
+      sent: number;
+      /** 已发送步骤 id */
+      sentStepIds: readonly string[];
+    },
+  ) => void;
+}
+
+/** 步骤图进度存储实例（由会话层注册） */
+let taskStepsProgressStore: TaskStepsProgressStore | undefined;
+
+/**
+ * 注册步骤图进度存储（会话层模块加载时调用一次）
+ * @param store 读写实现
+ */
+export function registerTaskStepsProgressStore(store: TaskStepsProgressStore): void {
+  taskStepsProgressStore = store;
 }
 
 /** 回填子 agent 完成度并触发快照推送（探测回调出口；任务已终态时静默丢弃） */
@@ -11945,11 +11975,22 @@ export async function buildIdeToolSet(
               return 'error: TaskCreate steps unavailable';
             }
             const abortSignal = (options as { abortSignal?: AbortSignal }).abortSignal;
+            // info 断点续跑：读取线程最近一次发送进度，图一致时跳过已发送步骤
+            let progress: TaskStepProgressSnapshot | undefined;
+            if (threadId && taskStepsProgressStore) {
+              try {
+                progress = await taskStepsProgressStore.read(threadId);
+              } catch {
+                // info 读盘失败按新运行处理，不阻断派发
+                progress = undefined;
+              }
+            }
             return runTaskSteps({
               steps: input.steps,
               toolCallId: options.toolCallId,
               ...(input.autoParallel !== undefined ? { autoParallel: input.autoParallel } : {}),
               ...(abortSignal ? { signal: abortSignal } : {}),
+              ...(progress ? { progress } : {}),
               deps: {
                 dispatch: async ({ step, toolCallId }) => {
                   const text = await dispatchExecute(
@@ -12007,6 +12048,12 @@ export async function buildIdeToolSet(
                     return;
                   }
                   enqueueThreadStepReport(threadId ?? '', report.text);
+                },
+                // info 步骤发送进度落盘：中断后按已发送断点续跑，不重放已完成步骤
+                recordProgress: (sent) => {
+                  if (threadId) {
+                    taskStepsProgressStore?.write(threadId, sent);
+                  }
                 },
               },
             });
