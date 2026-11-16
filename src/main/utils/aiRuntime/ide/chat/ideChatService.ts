@@ -618,11 +618,14 @@ import {
   executeAnthropicCompaction,
   type CompactionFailureKind,
 } from './nativeCompaction/anthropicCompactionClientCore';
-import { arbitrateCompactionLine } from './nativeCompaction/nativeCompactionArbitration';
-import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapability';
+import {
+  arbitrateCompactionLine,
+  buildCompactionFallbackRecord,
+  type CompactionFallbackRecord,
+} from './nativeCompaction/nativeCompactionArbitration';
+import { selectNativeCompactionTarget } from './nativeCompaction/nativeCompactionCapability';
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
 import {
-  resolveEffectiveCompactionTarget,
   type EffectiveCompactionTarget,
 } from './nativeCompaction/remoteCompactionOverrideCore';
 import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
@@ -3105,17 +3108,89 @@ type NativeCompactionOutcome =
       /** 压缩产物模型 id（模型切换后禁止回放） */
       modelId?: string;
     }
-  | { ok: false; reason: string }
+  | {
+      ok: false;
+      reason: string;
+      /** 压缩回退完整记录（原生失败回退本地摘要时存在） */
+      fallback?: CompactionFallbackRecord;
+    }
   | null;
+
+/** 回退记录所需的模型身份上下文 */
+interface NativeCompactionSelectionContext {
+  /** 当前（主）模型身份 */
+  main: {
+    /** 厂商标识 */
+    vendorId?: string;
+    /** 模型 id */
+    modelId: string;
+    /** 协议 */
+    apiProtocol: string;
+  };
+  /** 压缩目标身份 */
+  target: {
+    /** 模型 id */
+    modelId: string;
+    /** 协议 */
+    apiProtocol: string;
+    /** 是否启用了专用覆盖 */
+    overridden: boolean;
+    /** 是否覆盖了模型 */
+    modelOverridden: boolean;
+    /** 是否覆盖了协议 */
+    apiOverridden: boolean;
+  };
+  /** 失败证据 */
+  failure?: {
+    /** 失败分类 */
+    kind?: CompactionFailureKind;
+    /** HTTP 状态码 */
+    status?: number;
+  };
+}
+
+/**
+ * 读取压缩结果状态码
+ *
+ * 两条压缩线路的失败结果字段不完全一致，统一按可选字段读取。
+ *
+ * @param result 压缩结果
+ * @returns 状态码；缺省 undefined
+ */
+function compactionResultStatus(result: object): number | undefined {
+  const status = (result as { status?: unknown }).status;
+  return typeof status === 'number' ? status : undefined;
+}
+
+/**
+ * 构造回退记录的失败证据
+ *
+ * @param result 压缩结果
+ * @returns 失败分类与状态码；无失败字段时 undefined
+ */
+function compactionSelectionFailure(
+  result: { failure?: string },
+): { failure: { kind: CompactionFailureKind; status?: number } } | undefined {
+  if (!result.failure) {
+    return undefined;
+  }
+  const status = compactionResultStatus(result);
+  return {
+    failure: {
+      kind: result.failure as CompactionFailureKind,
+      ...(status !== undefined ? { status } : {}),
+    },
+  };
+}
 
 /**
  * 收敛原生压缩结果：签名校验、线路仲裁、缓存写入
  *
- * @param result 线路原始结果
- * @param cacheKey 复用缓存键
- * @returns 统一结果
+ * @param input 线路原始结果、复用缓存键与回退记录上下文
+ * @returns 统一结果（失败时携带完整回退记录）
  */
-function finalizeNativeCompactionResult(
+function finalizeNativeCompactionResult(input: {
+  /** 线路原始结果 */
   result: {
     ok: boolean;
     summary?: string;
@@ -3123,10 +3198,15 @@ function finalizeNativeCompactionResult(
     usage?: { inputTokens?: number; outputTokens?: number };
     failure?: string;
     status?: number;
-  },
-  cacheKey: string,
-  origin?: { provider?: string; apiProtocol?: string; modelId?: string },
-): NativeCompactionOutcome {
+  };
+  /** 复用缓存键 */
+  cacheKey: string;
+  /** 压缩产物归属身份 */
+  origin?: { provider?: string; apiProtocol?: string; modelId?: string };
+  /** 回退记录上下文（缺省不记录回退） */
+  selection?: NativeCompactionSelectionContext;
+}): NativeCompactionOutcome {
+  const { result, cacheKey, origin, selection } = input;
   const decision = arbitrateCompactionLine({
     nativeSupported: true,
     nativeResult: {
@@ -3150,9 +3230,22 @@ function finalizeNativeCompactionResult(
       })
     : undefined;
   if (!(decision.line === 'native' && contract?.ok)) {
+    // info 回退完整记录：模型/协议/失败证据一次性落日志，供复盘与告警
+    const fallback = selection
+      ? buildCompactionFallbackRecord({
+          decision,
+          main: selection.main,
+          target: selection.target,
+          ...(selection.failure ? { failure: selection.failure } : {}),
+        })
+      : null;
+    if (fallback) {
+      aiLogger.warn(`[ide-agent] 压缩回退完整记录: ${JSON.stringify(fallback)}`);
+    }
     return {
       ok: false,
       reason: contract?.reason ?? decision.reason ?? result.failure ?? 'native-failed',
+      ...(fallback ? { fallback } : {}),
     };
   }
   if (!result.summary || !result.signature) {
@@ -3230,20 +3323,27 @@ async function tryNativeCompaction(input: {
     return null;
   }
   const vendorId = input.config.vendorId ?? '';
-  // info 压缩专用覆盖：默认关闭时完全沿用主模型；显式启用后压缩模型/协议独立生效
-  const compactionTarget: EffectiveCompactionTarget = resolveEffectiveCompactionTarget({
+  // info 压缩目标选择：未配置专用覆盖时完全沿用当前模型；专用配置不可用时回退当前模型
+  const selection = selectNativeCompactionTarget({
     main: {
       vendorId,
       apiProtocol: input.config.apiProtocol ?? '',
       modelId: input.config.modelId,
       ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
+      nativeCompactionEnabled: true,
     },
     ...(input.config.remoteCompaction ? { override: input.config.remoteCompaction } : {}),
   });
-  if (compactionTarget.overridden) {
+  const compactionTarget: EffectiveCompactionTarget = selection.target;
+  // info 选择结论可观测：专用配置生效与回退当前模型各记一条（含完整原因）
+  if (selection.reason === 'override') {
     aiLogger.info(
       `[ide-agent] 压缩专用配置生效: model=${compactionTarget.modelId}, api=${compactionTarget.apiProtocol}` +
         `${compactionTarget.reason ? `, reason=${compactionTarget.reason}` : ''}`,
+    );
+  } else if (selection.reason === 'override-unsupported-fallback-current') {
+    aiLogger.warn(
+      `[ide-agent] 压缩专用配置不可用，回退当前模型: model=${input.config.modelId}, api=${input.config.apiProtocol ?? ''}, override=${JSON.stringify(selection.overrideFailure ?? {})}`,
     );
   }
   // info 协议被覆盖但端点缺失：不得把压缩请求发往主模型的默认站点，直接回退本地摘要
@@ -3251,18 +3351,29 @@ async function tryNativeCompaction(input: {
     aiLogger.warn('[ide-agent] 压缩专用协议已启用但缺少端点地址，跳过原生压缩');
     return null;
   }
-  const support = judgeNativeCompaction({
-    vendorId,
-    apiProtocol: compactionTarget.apiProtocol,
-    modelId: compactionTarget.modelId,
-    ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
-    nativeCompactionEnabled: true,
-    // info 显式压缩配置等价于声明压缩端点：允许非官方端点走该协议对应的原生线路
-    ...(compactionTarget.overridden ? { remoteCompactionEnabled: true } : {}),
-  });
+  const support = selection.targetSupport;
   if (!support.supported || support.line === 'none') {
+    // info 能力不可用属预期路径：记录选择结论（含当前模型与目标模型的判定原因）
+    aiLogger.info(
+      `[ide-agent] 原生压缩不可用: reason=${support.reason ?? 'capability-unsupported'}, selection=${selection.reason}, model=${compactionTarget.modelId}, api=${compactionTarget.apiProtocol}`,
+    );
     return null;
   }
+  // info 回退记录上下文：模型身份与失败证据在最终收敛时统一组装
+  const selectionContext: NativeCompactionSelectionContext = {
+    main: {
+      ...(vendorId ? { vendorId } : {}),
+      modelId: input.config.modelId,
+      apiProtocol: input.config.apiProtocol ?? '',
+    },
+    target: {
+      modelId: compactionTarget.modelId,
+      apiProtocol: compactionTarget.apiProtocol,
+      overridden: compactionTarget.overridden,
+      modelOverridden: compactionTarget.modelOverridden,
+      apiOverridden: compactionTarget.apiOverridden,
+    },
+  };
   const compactionOrigin = {
     provider: vendorId,
     apiProtocol: compactionTarget.apiProtocol,
@@ -3417,9 +3528,20 @@ async function tryNativeCompaction(input: {
       emitAbortSnapshot();
       throw new CompactionAbortError();
     }
-    return emitPreserveOnNativeSuccess(
-      { outcome: finalizeNativeCompactionResult(result, cacheKey, compactionOrigin), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
-    );
+    return emitPreserveOnNativeSuccess({
+      outcome: finalizeNativeCompactionResult({
+        result,
+        cacheKey,
+        origin: compactionOrigin,
+        selection: {
+          ...selectionContext,
+          ...(compactionSelectionFailure(result) ?? {}),
+        },
+      }),
+      guard: reuseGuard,
+      hooks: reuseHooks,
+      abortPending: !!restoredAbort,
+    });
   }
   const request = buildAnthropicCompactionRequest({
     baseUrl,
@@ -3492,9 +3614,20 @@ async function tryNativeCompaction(input: {
     }
     throw err;
   }
-  return emitPreserveOnNativeSuccess(
-    { outcome: finalizeNativeCompactionResult(result, cacheKey, compactionOrigin), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
-  );
+  return emitPreserveOnNativeSuccess({
+    outcome: finalizeNativeCompactionResult({
+      result,
+      cacheKey,
+      origin: compactionOrigin,
+      selection: {
+        ...selectionContext,
+        ...(compactionSelectionFailure(result) ?? {}),
+      },
+    }),
+    guard: reuseGuard,
+    hooks: reuseHooks,
+    abortPending: !!restoredAbort,
+  });
 }
 
 /** 线程级 snapcompact 归档状态：摘要 + 可注入帧 + 累积载荷 */

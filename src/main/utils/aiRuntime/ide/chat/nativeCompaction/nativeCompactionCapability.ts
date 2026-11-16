@@ -18,6 +18,12 @@ import {
   BEDROCK_CONVERSE_MODEL_RULES,
   isModelInNativeCompactionAllowlist,
 } from './nativeCompactionModelRules';
+import {
+  resolveCompactionLineForApi,
+  resolveEffectiveCompactionTarget,
+  type EffectiveCompactionTarget,
+  type RemoteCompactionOverrideConfig,
+} from './remoteCompactionOverrideCore';
 
 /** 不可用原因标识（用于可观测） */
 export const NativeCompactionReason = {
@@ -166,4 +172,137 @@ export function judgeNativeCompaction(
     return unsupported(NativeCompactionReason.ModelNotInAllowlist);
   }
   return judgeAnthropicMessagesLine(input, vendorId, baseUrl);
+}
+
+/** 压缩目标选择原因 */
+export type NativeCompactionSelectionReason =
+  | 'current-model'
+  | 'override'
+  | 'override-unsupported-fallback-current'
+  | 'unavailable';
+
+/** 压缩目标选择入参 */
+export interface NativeCompactionSelectionInput {
+  /** 当前（主）模型能力判定输入 */
+  main: NativeCompactionCapabilityInput;
+  /** 压缩专用覆盖配置（缺省关闭） */
+  override?: RemoteCompactionOverrideConfig;
+}
+
+/** 专用配置不可用回退记录（完整记录模型、协议与原因） */
+export interface NativeCompactionOverrideFailure {
+  /** 专用配置声明的模型 */
+  modelId: string;
+  /** 专用配置声明的协议 */
+  apiProtocol: string;
+  /** 不可用原因 */
+  reason: string;
+}
+
+/** 压缩目标选择结果 */
+export interface NativeCompactionSelection {
+  /** 选择原因 */
+  reason: NativeCompactionSelectionReason;
+  /** 当前模型能力 */
+  mainSupport: NativeCompactionSupport;
+  /** 实际生效目标（回退时为主模型投影） */
+  target: EffectiveCompactionTarget;
+  /** 实际生效目标能力 */
+  targetSupport: NativeCompactionSupport;
+  /** 是否真的切换了模型或协议 */
+  switched: boolean;
+  /** 专用配置不可用回退记录（仅回退时存在） */
+  overrideFailure?: NativeCompactionOverrideFailure;
+}
+
+/** 主模型的未覆盖目标投影 */
+function projectMainTarget(main: NativeCompactionCapabilityInput): EffectiveCompactionTarget {
+  return {
+    overridden: false,
+    apiProtocol: main.apiProtocol,
+    modelId: main.modelId,
+    line: resolveCompactionLineForApi(main.apiProtocol),
+    modelOverridden: false,
+    apiOverridden: false,
+    reason: 'override-disabled',
+  };
+}
+
+/**
+ * 选择原生压缩目标
+ *
+ * 口径：
+ * - 未启用专用配置：完全沿用当前模型（当前模型可用时不切换）；
+ * - 专用配置生效且目标可用：采用专用模型/协议；
+ * - 专用配置不可用：当前模型可用时回退当前模型并留下完整回退记录。
+ *
+ * @param input 当前模型能力与专用覆盖配置
+ * @returns 选择结果（含能力与回退记录）
+ */
+export function selectNativeCompactionTarget(
+  input: NativeCompactionSelectionInput,
+): NativeCompactionSelection {
+  const mainSupport = judgeNativeCompaction(input.main);
+  const resolved = resolveEffectiveCompactionTarget({
+    main: {
+      ...(input.main.vendorId ? { vendorId: input.main.vendorId } : {}),
+      apiProtocol: input.main.apiProtocol,
+      modelId: input.main.modelId,
+      ...(input.main.baseUrl ? { baseUrl: input.main.baseUrl } : {}),
+    },
+    ...(input.override ? { override: input.override } : {}),
+  });
+  // info 未启用专用配置：沿用当前模型，当前模型可用与否决定是否能走原生压缩
+  if (!resolved.overridden) {
+    return {
+      reason: mainSupport.supported ? 'current-model' : 'unavailable',
+      mainSupport,
+      target: projectMainTarget(input.main),
+      targetSupport: mainSupport,
+      switched: false,
+    };
+  }
+  const targetSupport = judgeNativeCompaction({
+    ...input.main,
+    apiProtocol: resolved.apiProtocol,
+    modelId: resolved.modelId,
+    // info 显式压缩配置等价于声明该端点支持原生压缩
+    remoteCompactionEnabled: true,
+  });
+  if (targetSupport.supported && targetSupport.line !== 'none') {
+    return {
+      reason: 'override',
+      mainSupport,
+      target: resolved,
+      targetSupport,
+      switched: resolved.modelOverridden || resolved.apiOverridden,
+    };
+  }
+  // info 专用配置不可用：当前模型可用时回退当前模型，并保留完整回退记录
+  if (mainSupport.supported && mainSupport.line !== 'none') {
+    return {
+      reason: 'override-unsupported-fallback-current',
+      mainSupport,
+      target: projectMainTarget(input.main),
+      targetSupport: mainSupport,
+      switched: false,
+      overrideFailure: {
+        modelId: resolved.modelId,
+        apiProtocol: resolved.apiProtocol,
+        reason: targetSupport.reason ?? resolved.reason ?? 'override-unsupported',
+      },
+    };
+  }
+  return {
+    reason: 'unavailable',
+    mainSupport,
+    target: resolved,
+    targetSupport,
+    switched: resolved.modelOverridden || resolved.apiOverridden,
+    overrideFailure: {
+      modelId: resolved.modelId,
+      apiProtocol: resolved.apiProtocol,
+      reason: targetSupport.reason ?? resolved.reason ?? 'override-unsupported',
+    },
+  };
 }
