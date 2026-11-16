@@ -42,6 +42,10 @@ export type IdeAsyncJobSnapshotSource = Pick<
   resultText?: string;
   /** 失败原因文本 */
   errorText?: string;
+  /** 结果是否已投递或已被前台消费 */
+  delivered?: boolean;
+  /** 结果是否仍在自动投递队列中 */
+  deliveryPending?: boolean;
   /** 输出管道（主进程任务行提供） */
   streams?: IdeAsyncJob['streams'];
 };
@@ -66,6 +70,10 @@ export interface IdeAsyncJobSnapshot {
   progressText: string;
   /** 输出/结果是否被截断 */
   truncated: boolean;
+  /** 结果是否已投递或已被前台消费（客户端状态与投递事件同源） */
+  delivered: boolean;
+  /** 结果是否仍在自动投递队列中 */
+  deliveryPending: boolean;
   /** 小组件输入（按真实数据派生，缺失项不生成） */
   widgetInputs: IdeAsyncJobWidgetInput[];
 }
@@ -228,6 +236,8 @@ export function buildIdeAsyncJobSnapshot(
     ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
     progressText: buildProgressText(job, output.bytes, now),
     truncated,
+    delivered: job.delivered === true,
+    deliveryPending: job.deliveryPending === true,
     widgetInputs: buildWidgetInputs(job, output, truncated, now),
   };
 }

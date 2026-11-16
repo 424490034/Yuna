@@ -4049,6 +4049,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.asyncJobs.statusCompleted': '已完成',
   'agent.asyncJobs.statusFailed': '失败',
   'agent.asyncJobs.statusCancelled': '已取消',
+  'agent.asyncJobs.delivered': '已投递',
+  'agent.asyncJobs.deliveryPending': '待投递',
   'agent.asyncJobs.typeBash': '命令',
   'agent.asyncJobs.typeEval': '求值',
   'agent.asyncJobs.typeTask': '子代理',

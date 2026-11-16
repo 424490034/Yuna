@@ -39,6 +39,10 @@ export interface AsyncJobSnapshot {
   progressText: string;
   /** 是否截断 */
   truncated: boolean;
+  /** 结果是否已投递或已被前台消费 */
+  delivered?: boolean;
+  /** 结果是否仍在自动投递队列中 */
+  deliveryPending?: boolean;
   /** 小组件输入 */
   widgetInputs: AsyncJobWidgetInput[];
 }

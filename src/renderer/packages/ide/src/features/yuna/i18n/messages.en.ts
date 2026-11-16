@@ -4126,6 +4126,8 @@ export const messagesEn: Record<string, string> = {
   'agent.asyncJobs.statusCompleted': 'Completed',
   'agent.asyncJobs.statusFailed': 'Failed',
   'agent.asyncJobs.statusCancelled': 'Cancelled',
+  'agent.asyncJobs.delivered': 'Delivered',
+  'agent.asyncJobs.deliveryPending': 'Awaiting delivery',
   'agent.asyncJobs.typeBash': 'Command',
   'agent.asyncJobs.typeEval': 'Eval',
   'agent.asyncJobs.typeTask': 'Subagent',

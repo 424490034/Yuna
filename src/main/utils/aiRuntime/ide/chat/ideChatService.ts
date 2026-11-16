@@ -9063,7 +9063,14 @@ export async function buildIdeToolSet(
             return row;
           }
           const facts = entryFacts.get(target.id);
-          return facts ? `${row}\n${formatWaitDeliveryLabel(facts).line}` : row;
+          if (!facts) {
+            return row;
+          }
+          // info 消费后再读取取代标记：本次快照接管排队推送时按「快照接管」而非「迟到」展示
+          const effectiveFacts: WaitDeliveryFacts = mgr.isDeliverySuperseded(target.id)
+            ? { ...facts, deliverySuperseded: true }
+            : facts;
+          return `${row}\n${formatWaitDeliveryLabel(effectiveFacts).line}`;
         };
         // info 已结算结果立即返回并消费，避免与自动投递重复
         if (hasSettledWaitTarget(targets)) {

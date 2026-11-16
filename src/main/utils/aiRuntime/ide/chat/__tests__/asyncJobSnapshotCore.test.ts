@@ -6,8 +6,10 @@ import {
 } from '../asyncJobSnapshotCore';
 import type { IdeAsyncJob, IdeJobPipeStreams } from '../asyncJobManagerCore';
 
-/** 构造带管道输出的假任务 */
-function makeJob(patch: Partial<IdeAsyncJob> = {}): IdeAsyncJob {
+/** 构造带管道输出的假任务（deliveryPending 为快照来源扩展字段） */
+function makeJob(patch: Partial<IdeAsyncJob> & { deliveryPending?: boolean } = {}): IdeAsyncJob & {
+  deliveryPending?: boolean;
+} {
   return {
     id: 'job-test-1',
     threadId: 'thread-1',
@@ -79,5 +81,18 @@ describe('buildIdeAsyncJobSnapshot', () => {
     expect(failed.widgetInputs[0]?.text).toContain('exit 1');
     const list = buildIdeAsyncJobSnapshots([makeJob({ id: 'a' }), makeJob({ id: 'b' })], 2000);
     expect(list.map((item) => item.id)).toEqual(['a', 'b']);
+  });
+
+  it('快照带出客户端投递状态', () => {
+    const pending = buildIdeAsyncJobSnapshot(
+      makeJob({ status: 'completed', endTime: 5000, delivered: false, deliveryPending: true }),
+      6000,
+    );
+    expect(pending).toMatchObject({ delivered: false, deliveryPending: true });
+    const delivered = buildIdeAsyncJobSnapshot(
+      makeJob({ status: 'completed', endTime: 5000, delivered: true, deliveryPending: false }),
+      6000,
+    );
+    expect(delivered).toMatchObject({ delivered: true, deliveryPending: false });
   });
 });
