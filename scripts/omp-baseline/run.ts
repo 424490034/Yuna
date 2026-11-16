@@ -42,6 +42,11 @@ import {
   waitForApp,
 } from './setup';
 
+/** 读取核对项名称（缺失时返回占位）。 */
+function asAuditName(value: unknown): string {
+  return isRecord(value) && typeof value.name === 'string' ? value.name : 'unknown';
+}
+
 /** 执行完整基线采集。 */
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
@@ -131,6 +136,24 @@ async function main(): Promise<void> {
     };
     const results = await runScenarios({ deps, selectedIds: options.scenarioIds });
     const finalCapture = await capture();
+    // info 指标核对：账本/事实/延迟/压缩/等待/浏览器一次回读，失败不掩盖场景结果
+    let auditReport: unknown = { ok: false, reason: 'metrics-audit-unavailable' };
+    try {
+      const auditResponse = await metricsInvoke('metrics:audit', {
+        threadId,
+        fromMs: runStartedAt,
+        toMs: Date.now() + 60_000,
+      });
+      auditReport =
+        isRecord(auditResponse) && isRecord(auditResponse.report)
+          ? auditResponse.report
+          : { ok: false, reason: 'metrics-audit-empty' };
+    } catch (error) {
+      auditReport = {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
     const baseline = {
       schemaVersion: 2,
       generatedAt: new Date().toISOString(),
@@ -148,6 +171,7 @@ async function main(): Promise<void> {
         },
       },
       scenarios: results,
+      audit: auditReport,
       totals: {
         usage: readUsageFacts(
           await metricsInvoke('usageStats:range', {
@@ -167,6 +191,17 @@ async function main(): Promise<void> {
     fs.writeFileSync(options.outFile, `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
     console.log(`baseline=${options.outFile}`);
     console.log(`scenarios=${results.map((result) => `${result.id}:${result.status}`).join(',')}`);
+    if (isRecord(auditReport)) {
+      console.log(`audit=${auditReport.ok === true ? 'pass' : 'fail'}`);
+      if (Array.isArray(auditReport.checks)) {
+        const failedChecks = auditReport.checks.filter(
+          (entry) => isRecord(entry) && entry.ok === false,
+        );
+        if (failedChecks.length > 0) {
+          console.log(`auditFailed=${failedChecks.map((entry) => asAuditName(entry)).join(',')}`);
+        }
+      }
+    }
     for (const result of results) {
       const cache = result.latency.cache;
       console.log(

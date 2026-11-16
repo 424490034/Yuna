@@ -18,6 +18,10 @@ import {
   getBrowserControlDiagnostics,
   resolveBrowserCommandResult,
 } from '../browserControl';
+import {
+  readBrowserCommandMetrics,
+  resetBrowserCommandMetrics,
+} from '../browserMetricsCore';
 
 /** 简易事件发射器 */
 class FakeEmitter {
@@ -74,6 +78,7 @@ describe('browserControl 命令通道', () => {
     getChildWindowMock.mockReset();
     getWindowByIdMock.mockReset();
     sendMock.mockReset();
+    resetBrowserCommandMetrics();
     warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
@@ -87,6 +92,15 @@ describe('browserControl 命令通道', () => {
     getChildWindowMock.mockReturnValue(null);
     const result = await awaitBrowserCommandResult('host-1', { type: 'getActiveTab' });
     expect(result).toMatchObject({ ok: false, errorCode: 'no-window' });
+  });
+
+  it('每次命令派发只登记一条指标', async () => {
+    getChildWindowMock.mockReturnValue(null);
+    await awaitBrowserCommandResult('host-1', { type: 'getActiveTab' });
+    const metrics = readBrowserCommandMetrics();
+    expect(metrics.total).toBe(1);
+    expect(metrics.failed).toBe(1);
+    expect(metrics.byError).toEqual({ 'no-window': 1 });
   });
 
   it('超时返回 command-timeout 分类', async () => {

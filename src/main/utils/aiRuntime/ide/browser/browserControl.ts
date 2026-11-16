@@ -40,6 +40,7 @@ import {
   installBrowserDownloadTracker,
   resolveBrowserDownloadDir,
 } from './browserDownloadTracker';
+import { recordBrowserCommandMetric } from './browserMetricsCore';
 
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
 export const YUNA_BROWSER_CONTROL_CHANNEL = 'yuna-shell:browserControl';
@@ -303,11 +304,23 @@ export const awaitBrowserCommandResult = (
   command: Omit<YunaBrowserControlCommand, 'commandId'>,
   timeout?: BrowserCommandTimeoutInput,
 ): Promise<BrowserCommandResult> => {
+  /** 命令开始时刻（指标耗时基准） */
+  const startedAt = Date.now();
+  /** 记录单次命令指标并原样返回结果 */
+  const record = (result: BrowserCommandResult): BrowserCommandResult => {
+    recordBrowserCommandMetric({
+      type: String(command.type),
+      ok: result.ok,
+      ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+      durationMs: Date.now() - startedAt,
+    });
+    return result;
+  };
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
     clearHostQuarantine(hostKey);
     clearHostStaleTargets(hostKey);
-    return Promise.resolve(createBrowserCommandError('no-window'));
+    return Promise.resolve(record(createBrowserCommandError('no-window')));
   }
   attachBrowserWindowCleanup({ hostKey, target, pending: pendingCommands });
 
@@ -327,12 +340,12 @@ export const awaitBrowserCommandResult = (
       : readStaleTargetReason(hostKey, tabId);
     if (staleReason) {
       // info 陈旧标签不会再有有效回执，直接失败并指名恢复/关闭路径，避免排队到超时
-      return Promise.resolve(createBrowserCommandError('stale-target', staleReason));
+      return Promise.resolve(record(createBrowserCommandError('stale-target', staleReason)));
     }
     if (isQuickRead) {
       const blocked = unresponsiveTargets.get(quickKey);
       if (blocked) {
-        return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
+        return Promise.resolve(record(createBrowserCommandError('unresponsive', blocked)));
       }
     }
     // info 同一标签已有在途命令：不排队等待，立即指名占用者与原因
@@ -340,13 +353,15 @@ export const awaitBrowserCommandResult = (
       const occupant = pendingCommands.getTargetOccupant(quickKey);
       if (occupant) {
         return Promise.resolve(
-          createBusyTargetError({
-            hostKey,
-            ...(tabId ? { tabId } : {}),
-            commandType,
-            ...(owner ? { owner } : {}),
-            occupant,
-          }),
+          record(
+            createBusyTargetError({
+              hostKey,
+              ...(tabId ? { tabId } : {}),
+              commandType,
+              ...(owner ? { owner } : {}),
+              occupant,
+            }),
+          ),
         );
       }
     }
@@ -429,12 +444,14 @@ export const awaitBrowserCommandResult = (
       (quickReadTimer as unknown as { unref?: () => void }).unref?.();
     }
   });
-  return resultPromise.finally(() => {
-    if (quickReadTimer) {
-      clearTimeout(quickReadTimer);
-    }
-    detachBrowserWindowIfIdle(hostKey, pendingCommands);
-  });
+  return resultPromise
+    .finally(() => {
+      if (quickReadTimer) {
+        clearTimeout(quickReadTimer);
+      }
+      detachBrowserWindowIfIdle(hostKey, pendingCommands);
+    })
+    .then(record);
 };
 
 /**
