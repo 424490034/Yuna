@@ -10,13 +10,25 @@ import { Button, message } from 'antd';
 import {
   normalizeWaitWindowMs,
   readWaitWindowMsFromSettings,
+  WAIT_WINDOW_DEFAULT_MS,
   WAIT_WINDOW_MAX_MS,
 } from '../../../../../../../../shared/ide/waitWindowSetting';
 import { useI18n } from '../../i18n';
 
 interface SettingsWaitWindowCardProps {
-  /** 渲染进程 shell；缺省取当前窗口注入的 shell（便于测试注入替身） */
+  /** 渲染传入 shell；缺省取当前窗口注册的 shell，便于测试注入 */
   shell?: NonNullable<Window['yunaShell']> | null;
+}
+
+/** 读取持久化等待窗口（无 shell 时返回默认值） */
+async function loadWaitWindowValue(
+  shell: NonNullable<Window['yunaShell']> | null | undefined,
+): Promise<number> {
+  if (!shell) {
+    return WAIT_WINDOW_DEFAULT_MS;
+  }
+  const snapshot = await shell.invoke('settings:get');
+  return readWaitWindowMsFromSettings(snapshot);
 }
 
 /** 等待窗口设置卡 */
@@ -39,8 +51,7 @@ export function SettingsWaitWindowCard({ shell: shellProp }: SettingsWaitWindowC
       return;
     }
     try {
-      const snapshot = await shell.invoke('settings:get');
-      setValue(String(readWaitWindowMsFromSettings(snapshot)));
+      setValue(String(await loadWaitWindowValue(shell)));
     } catch {
       // info 读取失败保持默认 0，不阻断设置页
     } finally {
@@ -48,9 +59,30 @@ export function SettingsWaitWindowCard({ shell: shellProp }: SettingsWaitWindowC
     }
   }, [shell]);
 
+  // info 仅随 shell 变化触发首次读取，避免依赖 useCallback 造成重复执行
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    let cancelled = false;
+    if (!shell) {
+      setLoading(false);
+      return undefined;
+    }
+    setLoading(true);
+    loadWaitWindowValue(shell)
+      .then((windowMs) => {
+        if (!cancelled) {
+          setValue(String(windowMs));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shell]);
 
   /** 保存窗口值：非法值归一为 0，成功后回读确认 */
   const save = useCallback(async () => {
