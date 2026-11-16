@@ -11,7 +11,8 @@ import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { parseHeaderLine } from './sessionJsonlCore';
+import { parseHeaderLineSafe } from './sessionJsonlCore';
+import { warnDamagedSessionHeader } from './sessionPersistenceWarnCore';
 import { resolveSessionGc, type SessionGcResult } from './sessionGcCore';
 import { planSessionResume, type ReloadedSessionMeta, type SessionResumePlan } from './sessionReloadCore';
 import {
@@ -178,11 +179,15 @@ export async function scanSessionStore(
       continue;
     }
     const fallbackId = path.basename(file, '.jsonl');
-    let header: ReturnType<typeof parseHeaderLine> | undefined;
+    let header: ReturnType<typeof parseHeaderLineSafe> | undefined;
     try {
-      header = parseHeaderLine(await readHeaderLine(file));
+      header = parseHeaderLineSafe(await readHeaderLine(file));
     } catch {
+      // info 头部读取失败：该会话按文件名回落，不影响其余会话列举
       header = undefined;
+    }
+    if (header?.damaged) {
+      warnDamagedSessionHeader({ file, reason: 'invalid-header' });
     }
     const threadId = header?.threadId || fallbackId;
     const updatedAt = stat.mtimeMs;
@@ -195,7 +200,8 @@ export async function scanSessionStore(
       meta: {
         sessionId: threadId,
         threadId,
-        title: header?.title,
+        // info 损坏 header 不提供标题（与解析失败时的缺省口径一致）
+        title: header && !header.damaged ? header.title : undefined,
         lastActiveAt: updatedAt,
         sizeBytes: stat.size,
       },
