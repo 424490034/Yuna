@@ -52,7 +52,15 @@ U1~U6 既有验收套件：
 
 ## 5. V3 验收（Gemini 长解码）
 
-见 U7 之后的 V3 记录。
+| 验收项 | 结论 | 证据 |
+|---|---|---|
+| 65,536 输出段续接 | 通过 | 首段 `finishReason=CONTINUATION` + `continuationToken` 时同请求体追加令牌续段；传输层把多段 SSE 拼成一条流 |
+| 无重复段 | 通过 | 续段控制帧被重写清除终态后才下发；`A`/`B` 两段文本各出现一次，终态仅最后段 `STOP` |
+| usage 不累加重复 | 通过 | 每段只保留本段 `usageMetadata`，下游按最后一帧取值（65568），不等于两段求和（131114） |
+| 按最后段计费 | 通过 | 最后段请求的 prompt 已含前序输出，其用量即整次生成口径；不产生分段累加 |
+| 无令牌续段 | 通过 | `CONTINUATION` 无令牌时重写为 `MAX_TOKENS`，按长度终态结束且不再续段 |
+| 信封协议 | 通过 | 标准 Gemini 请求写顶层 `continuationToken`，Cloud Code Assist 信封写入 `request.continuationToken` |
+| 接线 | 通过 | `createLanguageModel` 的 google-gemini 分支将续段包装置于 fetch 链最外层，首段/续段共用引用改写与请求体整形 |
 
 ## 6. 门禁
 
@@ -61,5 +69,6 @@ U1~U6 既有验收套件：
 | U6 测试 | `npx jest src/main/utils/aiRuntime/ide/autolearn/__tests__/autolearn.test.ts src/main/utils/aiRuntime/ide/chat/__tests__/skillDescriptionCore.test.ts --runInBand --forceExit` | 2 套件 / 29 用例通过 |
 | U7 测试 | `npx jest src/main/utils/aiRuntime/core/judgment/__tests__/auxiliaryServiceAcceptance.test.ts --runInBand --forceExit` | 1 套件 / 5 用例通过 |
 | V2 测试 | `npx jest src/main/utils/aiRuntime/core/__tests__/bedrockStreamGuardCore.test.ts src/main/utils/aiHelper/ai/provider/__tests__/bedrockStreamGuardWiring.test.ts --runInBand --forceExit` | 2 套件 / 11 用例通过 |
+| V3 测试 | `npx jest src/main/utils/aiRuntime/core/__tests__/googleContinuationCore.test.ts src/main/utils/aiRuntime/core/__tests__/googleContinuationFetch.test.ts src/main/utils/aiRuntime/core/__tests__/googleContinuationWiring.test.ts --runInBand --forceExit` | 3 套件 / 17 用例通过 |
 | 类型检查 | `pnpm run typecheck` | 通过 |
 | 规范校验 | `pnpm run rules:check` | 通过 |

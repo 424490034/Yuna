@@ -63,6 +63,8 @@ import {
   resolveGoogleRequestShapingAxes,
 } from '../compat/googleRequestShapingCore';
 import { createGoogleRequestBodyShapingFetch } from './googleRequestBodyShapingFetch';
+// info Gemini 分段长解码续接：流式响应在 CONTINUATION 令牌处拼接后续段
+import { createGoogleContinuationFetch } from './googleContinuationFetch';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -344,10 +346,13 @@ export function createLanguageModel(
           })
         : googleBaseFetch;
       // info 远端图片引用被 provider 拒绝时还原内联 base64 重发（Google 仅涉及 URL 引用）
-      const googleReferenceFetch = createProviderFileReferenceFetch(
-        googleFetch as unknown as typeof fetch,
-        { providerVendorId: vendorId || 'gemini' },
-      );
+      // info 续段包装在最外层：首段与续段请求都经过引用改写与请求体整形
+      const googleReferenceFetch = createGoogleContinuationFetch({
+        baseFetch: createProviderFileReferenceFetch(
+          googleFetch as unknown as typeof fetch,
+          { providerVendorId: vendorId || 'gemini' },
+        ) as unknown as typeof fetch,
+      });
       const google = createGoogleGenerativeAI({
         apiKey,
         baseURL: baseUrl || undefined,
