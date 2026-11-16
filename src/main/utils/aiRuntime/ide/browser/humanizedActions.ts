@@ -8,6 +8,11 @@
 // info 输入文本时按字符之间随机间隔来模拟人手速度，期间向光标 HUD 推送按键胶囊
 
 import type { Locator, Page } from "playwright-core";
+import {
+  getBrowserPointerSpace,
+  type BrowserImageSize,
+  type BrowserPointerPoint,
+} from "./browserPointerSpace";
 
 /** 拟人化鼠标动作选项 */
 export type HumanActionOptions = {
@@ -17,6 +22,12 @@ export type HumanActionOptions = {
   hoverDelayMs?: number;
   /** 光标移动时长（毫秒） */
   moveDurationMs?: number;
+};
+
+/** 坐标类动作选项（css=true 表示传入的是页面实测视口 CSS 像素） */
+export type HumanPointActionOptions = HumanActionOptions & {
+  /** 跳过截图帧换算 */
+  css?: boolean;
 };
 
 /** 拟人化输入选项 */
@@ -126,6 +137,89 @@ async function locatorViewportCenter(locator: Locator): Promise<{ x: number; y: 
   const cx = box.x + box.width / 2 + rand(-Math.min(box.width / 6, 6), Math.min(box.width / 6, 6));
   const cy = box.y + box.height / 2 + rand(-Math.min(box.height / 6, 4), Math.min(box.height / 6, 4));
   return { x: cx, y: cy };
+}
+
+/** 读取页面当前视口尺寸（CDP 附着页面可能返回 null，按未知处理） */
+function readPageViewport(page: Page): BrowserImageSize | undefined {
+  try {
+    const size = page.viewportSize();
+    return size ? { width: size.width, height: size.height } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 把动作传入的点（可能是缩放截图上的位置）换算为页面视口 CSS 坐标
+ * @param page 目标页面
+ * @param point 动作点
+ * @throws 视口尺寸与最近截图帧不一致时抛错，提示重新截图或传 css: true
+ */
+export function resolveBrowserPointerPoint(
+  page: Page,
+  point: BrowserPointerPoint,
+): { x: number; y: number } {
+  return getBrowserPointerSpace(page).toViewport(point, readPageViewport(page));
+}
+
+/**
+ * 拟人化坐标点击：按截图帧换算坐标 → 光标缓动 → hover 停顿 → 按压涟漪 → 真实鼠标事件
+ * @returns 实际点击的页面视口坐标
+ */
+export async function humanClickAt(
+  page: Page,
+  x: number,
+  y: number,
+  options: HumanPointActionOptions & { count?: number } = {},
+): Promise<{ x: number; y: number }> {
+  const point = resolveBrowserPointerPoint(page, {
+    x,
+    y,
+    css: options.css,
+  });
+  const moveDur = options.moveDurationMs ?? Math.round(rand(280, 520));
+  const hoverDur = options.hoverDelayMs ?? Math.round(rand(120, 260));
+  await safeShowLabel(page, options.label, moveDur + hoverDur + 600);
+  await ensureCursorAt(page, point.x, point.y, moveDur);
+  await page.waitForTimeout(hoverDur);
+  await triggerCursorClick(page, point.x, point.y);
+  await page.mouse.move(point.x, point.y);
+  const count = Math.max(1, Math.floor(options.count ?? 1));
+  for (let index = 0; index < count; index += 1) {
+    await page.mouse.down();
+    await page.waitForTimeout(rand(40, 90));
+    await page.mouse.up();
+    if (index < count - 1) {
+      await page.waitForTimeout(rand(60, 120));
+    }
+  }
+  return point;
+}
+
+/**
+ * 拟人化坐标移动：按截图帧换算坐标后移动真实鼠标（不触发按压）
+ * @returns 实际移动到的页面视口坐标
+ */
+export async function humanMouseMove(
+  page: Page,
+  x: number,
+  y: number,
+  options: HumanPointActionOptions & { steps?: number } = {},
+): Promise<{ x: number; y: number }> {
+  const point = resolveBrowserPointerPoint(page, {
+    x,
+    y,
+    css: options.css,
+  });
+  const moveDur = options.moveDurationMs ?? Math.round(rand(200, 380));
+  await safeShowLabel(page, options.label, moveDur + 400);
+  await ensureCursorAt(page, point.x, point.y, moveDur);
+  if (options.steps !== undefined) {
+    await page.mouse.move(point.x, point.y, { steps: options.steps });
+  } else {
+    await page.mouse.move(point.x, point.y);
+  }
+  return point;
 }
 
 /**

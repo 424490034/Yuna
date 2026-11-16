@@ -40,6 +40,9 @@ const mockWebContents = {
 /** 执行脚本返回值（各用例覆盖） */
 let mockScriptResult: unknown = { ok: true };
 
+/** 存活视图 id 列表（默认一个标签页） */
+let mockTabIds: string[] = ['tab-1'];
+
 const mockExecuteJs = jest.fn(async (): Promise<unknown> => mockScriptResult);
 const mockResolveTab = jest.fn(
   (_win: unknown, tabId?: string): string | undefined => tabId ?? 'tab-1',
@@ -68,7 +71,7 @@ jest.mock('../../../agents/edge/edgeIpc/edgeWebViewHost', () => ({
   getActiveEdgeViewTabId: () => 'tab-1',
   getEdgeViewSnapshot: () => mockSnapshot(),
   getEdgeViewWebContents: () => mockWebContents,
-  listEdgeViewTabIds: () => ['tab-1'],
+  listEdgeViewTabIds: () => mockTabIds,
   navigateEdgeView: async () => undefined,
   resolveEdgeViewTabId: (win: unknown, tabId?: string) =>
     mockResolveTab(win, tabId),
@@ -94,6 +97,7 @@ beforeEach(() => {
   mockScriptResult = { ok: true };
   mockDevToolsOpen = false;
   mockDebuggerAttached = false;
+  mockTabIds = ['tab-1'];
   jest.clearAllMocks();
 });
 
@@ -129,6 +133,7 @@ describe('导航目标归一', () => {
 
 describe('动作执行', () => {
   it('无标签页时诚实失败', async () => {
+    mockTabIds = [];
     mockResolveTab.mockImplementationOnce(() => undefined);
     const result = await executeEdgeBrowserAction(mockWin, {
       action: 'readPage',
