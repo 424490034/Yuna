@@ -101,8 +101,60 @@ export function collectEnvironmentSecretEntries(
   return collectSecretEntries(values, 'env-secret');
 }
 
-/** 对单段文本做占位替换（无条目或无命中时原文返回） */
+/** 脱敏记忆化条目数上限 */
+export const SECRETS_REDACT_MEMO_MAX_ENTRIES = 1024;
+
+/** 脱敏记忆化文本总字符预算（约 8MB UTF-16） */
+export const SECRETS_REDACT_MEMO_MAX_CHARS = 4 * 1024 * 1024;
+
+/** 脱敏结果记忆化（键 = 密钥集签名 + 原文；跨请求复用重复文本的替换结果） */
+const redactMemo = new Map<string, { result: RedactResult; chars: number }>();
+
+/** 当前记忆化文本总字符数 */
+let redactMemoChars = 0;
+
+/** 清空脱敏记忆化（密钥集变化/测试隔离） */
+export function resetSecretsRedactMemo(): void {
+  redactMemo.clear();
+  redactMemoChars = 0;
+}
+
+/**
+ * 脱敏记忆化统计（可观测性与测试）
+ *
+ * @returns 当前条目数与字符数
+ */
+export function secretsRedactMemoStats(): { entries: number; chars: number } {
+  return { entries: redactMemo.size, chars: redactMemoChars };
+}
+
+/** 密钥集签名（同值同名的不同数组可复用结果） */
+function secretsSignature(secrets: readonly SecretEntry[]): string {
+  return secrets.map((entry) => `${entry.name}\u0001${entry.value}`).join('\u0000');
+}
+
+/**
+ * 对单段文本做占位替换（无条目或无命中时原文返回）
+ *
+ * 结果按「密钥集签名 + 原文」记忆化：大会话中重复出现的系统提示/上下文
+ * 不会在每次请求中重新做全量 split/join。
+ *
+ * @param text 原文
+ * @param secrets 密钥条目（按值长度降序）
+ * @returns 替换结果
+ */
 export function redactSecrets(text: string, secrets: SecretEntry[]): RedactResult {
+  if (secrets.length === 0) {
+    return { text, redactedCount: 0 };
+  }
+  const signature = secretsSignature(secrets);
+  const memoKey = `${signature}\u0000${text}`;
+  const cached = redactMemo.get(memoKey);
+  if (cached !== undefined) {
+    redactMemo.delete(memoKey);
+    redactMemo.set(memoKey, cached);
+    return cached.result;
+  }
   let out = text;
   let count = 0;
   for (const { name, value } of secrets) {
@@ -114,7 +166,25 @@ export function redactSecrets(text: string, secrets: SecretEntry[]): RedactResul
     count += out.split(value).length - 1;
     out = out.split(value).join(placeholder);
   }
-  return count > 0 ? { text: out, redactedCount: count } : { text, redactedCount: 0 };
+  const result: RedactResult = count > 0 ? { text: out, redactedCount: count } : { text, redactedCount: 0 };
+  // info 单条超长文本只算不缓存，避免一条撑满预算
+  if (text.length <= SECRETS_REDACT_MEMO_MAX_CHARS) {
+    redactMemo.set(memoKey, { result, chars: text.length });
+    redactMemoChars += text.length;
+    while (
+      redactMemo.size > SECRETS_REDACT_MEMO_MAX_ENTRIES ||
+      redactMemoChars > SECRETS_REDACT_MEMO_MAX_CHARS
+    ) {
+      const oldest = redactMemo.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      const evicted = redactMemo.get(oldest);
+      redactMemo.delete(oldest);
+      redactMemoChars = Math.max(0, redactMemoChars - (evicted?.chars ?? 0));
+    }
+  }
+  return result;
 }
 
 /** 消息形状（与 ModelMessage 的 role/content 子集兼容） */

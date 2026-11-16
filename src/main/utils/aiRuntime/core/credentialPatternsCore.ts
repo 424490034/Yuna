@@ -128,25 +128,58 @@ export interface CredentialHit {
   value: string;
 }
 
-/** 判定文本是否可能命中该形态（前缀预检） */
-function mayMatch(pattern: CredentialPattern, text: string): boolean {
+/** 正则元字符转义（用于把字面前缀拼成探测正则） */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 所有形态都声明了字面前缀时才启用合并探测（否则逐条正则兜底） */
+const CREDENTIAL_LITERAL_PROBES: readonly string[] = CREDENTIAL_PATTERNS.flatMap(
+  (pattern) => pattern.literalPrefixes ?? [],
+);
+
+/** 合并前缀探测正则：任一前缀都不存在时整段文本直接判定为干净 */
+const CREDENTIAL_LITERAL_PROBE =
+  CREDENTIAL_PATTERNS.every((pattern) => (pattern.literalPrefixes?.length ?? 0) > 0) &&
+  CREDENTIAL_LITERAL_PROBES.length > 0
+    ? new RegExp(
+        CREDENTIAL_LITERAL_PROBES.slice()
+          .sort((left, right) => right.length - left.length)
+          .map(escapeRegExp)
+          .join('|'),
+        'i',
+      )
+    : null;
+
+/**
+ * 判定文本是否可能命中该形态（前缀预检）
+ *
+ * @param pattern 凭据形态
+ * @param lowered 已小写化的文本（整段只转换一次）
+ * @returns 可能命中为 true
+ */
+function mayMatch(pattern: CredentialPattern, lowered: string): boolean {
   if (!pattern.literalPrefixes || pattern.literalPrefixes.length === 0) {
     return true;
   }
-  const lowered = text.toLowerCase();
   return pattern.literalPrefixes.some((prefix) => lowered.includes(prefix.toLowerCase()));
 }
 
 /**
- * 扫描文本中的凭据形态
+ * 不经过记忆化的凭据扫描（纯计算出口）
  *
  * @param text 待扫描文本
  * @returns 命中列表（按起始位置升序）
  */
-export function findCredentials(text: string): CredentialHit[] {
+function scanCredentials(text: string): CredentialHit[] {
   const hits: CredentialHit[] = [];
+  // info 合并前缀门：先做一次大小写不敏感的前缀探测，干净文本直接短路
+  if (CREDENTIAL_LITERAL_PROBE && !CREDENTIAL_LITERAL_PROBE.test(text)) {
+    return hits;
+  }
+  const lowered = text.toLowerCase();
   for (const pattern of CREDENTIAL_PATTERNS) {
-    if (!mayMatch(pattern, text)) {
+    if (!mayMatch(pattern, lowered)) {
       continue;
     }
     // info 必须带全局标记，否则 exec 不推进下标会死循环
@@ -180,6 +213,107 @@ export function findCredentials(text: string): CredentialHit[] {
   return kept;
 }
 
+/** 扫描记忆化条目数上限 */
+export const CREDENTIAL_SCAN_MEMO_MAX_ENTRIES = 2048;
+
+/** 扫描记忆化文本总字符预算（约 32MB UTF-16；防长会话无限增长） */
+export const CREDENTIAL_SCAN_MEMO_MAX_CHARS = 16 * 1024 * 1024;
+
+/** 单条文本最大记忆化长度（超长单文本只算不缓存，避免一条撑满预算） */
+const CREDENTIAL_SCAN_MEMO_MAX_TEXT_CHARS = 1024 * 1024;
+
+/** 文本 → 扫描命中（按最近使用顺序排列；跨请求复用，避免重复全量正则扫描） */
+const credentialScanMemo = new Map<string, CredentialHit[]>();
+
+/** 当前记忆化文本总字符数 */
+let credentialScanMemoChars = 0;
+
+/**
+ * 读取记忆化扫描结果并刷新 LRU 顺序
+ *
+ * @param text 原文
+ * @returns 命中列表；未命中缓存为 undefined
+ */
+function readCredentialScanMemo(text: string): CredentialHit[] | undefined {
+  const cached = credentialScanMemo.get(text);
+  if (cached === undefined) {
+    return undefined;
+  }
+  credentialScanMemo.delete(text);
+  credentialScanMemo.set(text, cached);
+  return cached;
+}
+
+/**
+ * 写入记忆化扫描结果（按条目数与字符预算淘汰最旧项）
+ *
+ * @param text 原文
+ * @param hits 命中列表（调用方只读）
+ */
+function writeCredentialScanMemo(text: string, hits: CredentialHit[]): void {
+  if (text.length > CREDENTIAL_SCAN_MEMO_MAX_TEXT_CHARS || credentialScanMemo.has(text)) {
+    return;
+  }
+  credentialScanMemo.set(text, hits);
+  credentialScanMemoChars += text.length;
+  while (
+    credentialScanMemo.size > CREDENTIAL_SCAN_MEMO_MAX_ENTRIES ||
+    credentialScanMemoChars > CREDENTIAL_SCAN_MEMO_MAX_CHARS
+  ) {
+    const oldest = credentialScanMemo.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    credentialScanMemo.delete(oldest);
+    credentialScanMemoChars -= oldest.length;
+  }
+}
+
+/** 清空扫描记忆化（配置热更新/测试隔离） */
+export function resetCredentialScanMemo(): void {
+  credentialScanMemo.clear();
+  credentialScanMemoChars = 0;
+}
+
+/**
+ * 扫描记忆化统计（可观测性与测试）
+ *
+ * @returns 当前条目数与字符数
+ */
+export function credentialScanMemoStats(): { entries: number; chars: number } {
+  return { entries: credentialScanMemo.size, chars: credentialScanMemoChars };
+}
+
+/**
+ * 扫描文本中的凭据形态
+ *
+ * 结果按文本记忆化：同一段会话文本在后续请求中直接复用命中，
+ * 干净文本经合并前缀门短路，避免逐条正则全量扫描。
+ * 返回数组由缓存共享，调用方必须按只读使用。
+ *
+ * @param text 待扫描文本
+ * @returns 命中列表（按起始位置升序）
+ */
+export function findCredentials(text: string): CredentialHit[] {
+  const cached = readCredentialScanMemo(text);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const hits = scanCredentials(text);
+  writeCredentialScanMemo(text, hits);
+  return hits;
+}
+
+/**
+ * 批量扫描多段文本（同一批内重复文本复用记忆化结果）
+ *
+ * @param texts 文本序列
+ * @returns 与输入等长的命中列表
+ */
+export function findCredentialsBatch(texts: readonly string[]): CredentialHit[][] {
+  return texts.map((text) => findCredentials(text));
+}
+
 /** 脱敏结论 */
 export interface RedactResult {
   /** 脱敏后文本 */
@@ -209,4 +343,18 @@ export function redactCredentials(text: string, placeholder = '***'): RedactResu
     output = `${output.slice(0, hit.start)}${placeholder}${output.slice(hit.end)}`;
   }
   return { text: output, hits: hits.length, names: [...new Set(hits.map((hit) => hit.name))] };
+}
+
+/**
+ * 批量脱敏多段文本（共享扫描记忆化）
+ *
+ * @param texts 原文序列
+ * @param placeholder 占位符（缺省 `***`）
+ * @returns 与输入等长的脱敏结论
+ */
+export function redactCredentialsBatch(
+  texts: readonly string[],
+  placeholder = '***',
+): RedactResult[] {
+  return texts.map((text) => redactCredentials(text, placeholder));
 }

@@ -11634,6 +11634,8 @@ export async function buildIdeToolSet(
             'Create or update a structured todo list to track multi-step tasks. ' +
             'Use it before starting non-trivial work: break the goal into concrete steps, ' +
             'mark exactly one step in_progress while working, and set completed immediately after finishing. ' +
+            'A single call may add several tasks and update several existing statuses at once; ' +
+            'only send a status you mean to change, because an omitted status keeps the current one. ' +
             'Write the full list every time (op=replace, the default) so the list stays authoritative; ' +
             'op=append only adds new items without resending the whole list, and items are ' +
             'deduplicated by their normalized text (numbering differences do not create new items). ' +
@@ -11665,7 +11667,7 @@ export async function buildIdeToolSet(
                 }),
               )
               .describe(
-                'Todo items (replace mode: full list; append mode: new items plus status updates for re-sent items)',
+                'Todo items (replace mode: full list; append mode: new items plus status updates for re-sent items; several items and status changes may be sent in one call)',
               ),
           }),
         })),

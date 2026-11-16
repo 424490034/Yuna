@@ -129,4 +129,39 @@ describe('appendTodoItems', () => {
     const out = appendTodoItems(existing, [{ content: 'a', status: 'bogus' }]);
     expect(out[0]?.status).toBe('in_progress');
   });
+
+  it('单次调用批量新增并批量回写状态', () => {
+    const existing = [item('设计', 'in_progress'), item('实现', 'pending'), item('验收', 'pending')];
+    const out = appendTodoItems(existing, [
+      { content: '设计', status: 'completed' },
+      { content: '实现', status: 'in_progress' },
+      { content: '补测试', status: 'pending' },
+      { content: '更新文档', status: 'pending' },
+    ]);
+    expect(out.map((t) => t.content)).toEqual(['设计', '实现', '验收', '补测试', '更新文档']);
+    expect(out.map((t) => t.status)).toEqual([
+      'completed',
+      'in_progress',
+      'pending',
+      'pending',
+      'pending',
+    ]);
+  });
+
+  it('批量追加时未显式给状态的既有项不被误标 completed', () => {
+    const existing = [item('已归档', 'completed'), item('进行中', 'in_progress')];
+    const out = appendTodoItems(existing, [
+      { content: '已归档' },
+      { content: '进行中' },
+      { content: '新任务', status: 'pending' },
+    ]);
+    expect(out.map((t) => t.content)).toEqual(['已归档', '进行中', '新任务']);
+    expect(out.map((t) => t.status)).toEqual(['completed', 'in_progress', 'pending']);
+  });
+
+  it('批量状态回写不会把未提及条目标成 completed', () => {
+    const existing = [item('a', 'pending'), item('b', 'in_progress'), item('c', 'pending')];
+    const out = appendTodoItems(existing, [{ content: 'a', status: 'completed' }]);
+    expect(out.map((t) => t.status)).toEqual(['completed', 'in_progress', 'pending']);
+  });
 });
