@@ -278,6 +278,8 @@ export class IdeAsyncJobManagerCore {
   private readonly watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 任务结算 Promise（consumeJobResultWhenSettled 结算挂钩子用） */
   private readonly jobPromises = new Map<string, Promise<void>>();
+  /** 每线程任务变更订阅：结算/取消时即时唤醒等待方，避免轮询延迟 */
+  private readonly threadJobListeners = new Map<string, Set<() => void>>();
   /** 心跳定时器（仅注入 journal 时启用） */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -440,6 +442,8 @@ export class IdeAsyncJobManagerCore {
       startTime: job.startTime,
       label: job.label,
     });
+    // info 事件唤醒该线程等待方：结算即通知，等待内核无需等下一个轮询周期
+    this.notifyThreadJobs(job.threadId);
     if (job.status === 'cancelled') {
       return;
     }
@@ -571,6 +575,42 @@ export class IdeAsyncJobManagerCore {
       this.unwatchJob(jobId);
     }, delayMs);
     this.evictionTimers.set(jobId, timer);
+  }
+
+  /**
+   * 订阅线程的任务变更（结算/取消）：返回注销函数，供等待方事件唤醒。
+   * @param threadId 线程 id
+   * @param listener 变更回调
+   * @returns 注销函数（幂等）
+   */
+  subscribeJobs(threadId: string, listener: () => void): () => void {
+    let listeners = this.threadJobListeners.get(threadId);
+    if (!listeners) {
+      listeners = new Set();
+      this.threadJobListeners.set(threadId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.threadJobListeners.get(threadId);
+      if (!current) {
+        return;
+      }
+      current.delete(listener);
+      if (current.size === 0) {
+        this.threadJobListeners.delete(threadId);
+      }
+    };
+  }
+
+  /** 通知线程等待方：任务状态已变更（结算/取消） */
+  private notifyThreadJobs(threadId: string): void {
+    const listeners = this.threadJobListeners.get(threadId);
+    if (!listeners) {
+      return;
+    }
+    for (const listener of [...listeners]) {
+      listener();
+    }
   }
 
   /** 是否还有运行容量（false 时调用方回退前台直跑） */
@@ -817,6 +857,8 @@ export class IdeAsyncJobManagerCore {
     if (idx >= 0) {
       this.pendingDeliveries.splice(idx, 1);
     }
+    // info 取消是可见状态变更：立即唤醒等待方，避免等待方空等到超时
+    this.notifyThreadJobs(job.threadId);
     return true;
   }
 
@@ -917,5 +959,6 @@ export class IdeAsyncJobManagerCore {
     this.watchTimers.clear();
     this.watchedJobs.clear();
     this.pendingDeliveries.length = 0;
+    this.threadJobListeners.clear();
   }
 }

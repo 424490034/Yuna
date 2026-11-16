@@ -22,6 +22,15 @@ export interface WaitMessageView {
 	ts: number;
 }
 
+/**
+ * 等待唤醒源：注册监听并返回注销函数。
+ * 任务结算、任务取消或消息到达时回调，等待内核据此即时唤醒，不再依赖轮询。
+ */
+export interface WaitWakeSource {
+	/** 注册唤醒回调；返回注销函数 */
+	subscribe(listener: () => void): () => void;
+}
+
 /** 等待结束结果 */
 export type WaitResult = {
 	/** 结束原因 */
@@ -129,6 +138,12 @@ export async function runWaitKernel(options: {
 	drainMessages?: () => readonly WaitMessageView[];
 	/** 是否收到消息（消息打断等待） */
 	hasMessage?: () => boolean;
+	/** 消息到达信号：中止即视为消息事件，唤醒内核后按 hasMessage 判定 */
+	messageSignal?: AbortSignal;
+	/** 事件唤醒源：任务结算/取消时即时唤醒；缺省退回轮询 */
+	wake?: WaitWakeSource;
+	/** 是否全部目标已结算（同一结算窗口内的目标合并后提前返回） */
+	isFullySettled?: () => boolean;
 	/** 中止信号 */
 	signal?: AbortSignal;
 	/** 轮询间隔（毫秒） */
@@ -147,6 +162,47 @@ export async function runWaitKernel(options: {
 	const started = Date.now();
 	const pollInterval = options.pollIntervalMs ?? 50;
 	const settleWindow = Math.max(0, options.settleWindowMs ?? 0);
+	// info 唤醒标记：事件在检查间隙到达时不丢失，下一次等待立即返回
+	let woke = false;
+	// info 当前等待的兑现器：唤醒或被替换前只保留一个
+	let wakeResolve: (() => void) | undefined = undefined;
+	// info 事件回调：置标记并兑现当前等待
+	const onWake = (): void => {
+		woke = true;
+		const resolve = wakeResolve;
+		wakeResolve = undefined;
+		resolve?.();
+	};
+	// info 注册事件唤醒源与消息信号；退出时统一注销
+	const unsubscribeWake = options.wake?.subscribe(onWake);
+	const onMessageSignal = (): void => onWake();
+	if (options.messageSignal) {
+		if (options.messageSignal.aborted) {
+			onWake();
+		} else {
+			options.messageSignal.addEventListener('abort', onMessageSignal, { once: true });
+		}
+	}
+	/**
+	 * 等待下一次事件唤醒或延时到期。
+	 * 已有唤醒标记时直接返回，避免检查与等待之间的竞态丢失事件。
+	 * @param ms 兜底延时（毫秒）
+	 */
+	const waitForWake = async (ms: number): Promise<void> => {
+		if (woke) {
+			woke = false;
+			return;
+		}
+		if (ms <= 0) {
+			return;
+		}
+		const wake = new Promise<void>((resolve) => {
+			wakeResolve = resolve;
+		});
+		await Promise.race([delayWithSignal(ms, options.signal), wake]);
+		woke = false;
+		wakeResolve = undefined;
+	};
 	// info 读取已结算任务：此处不记账，只有完成返回时才消费，消息/中止路径不丢结果
 	const readSettled = (): string[] => [...(options.settledIds?.() ?? [])];
 	// info 读取排队消息：取走即消费（总线 drain 幂等），并统一并入账本
@@ -165,66 +221,78 @@ export async function runWaitKernel(options: {
 		text: formatWaitOutcome('aborted', options.subject),
 		elapsedMs: Date.now() - started,
 	});
-	for (;;) {
-		if (options.signal?.aborted) {
-			return buildAbortedResult();
-		}
-		const messages = readMessages();
-		if (messages.length > 0) {
-			return buildMessageResult(messages);
-		}
-		if (options.hasMessage?.()) {
-			return buildMessageResult([]);
-		}
-		if (options.isReady()) {
-			const settled = new Set(readSettled());
-			const settleEnd = Date.now() + settleWindow;
-			while (Date.now() < settleEnd) {
-				if (options.signal?.aborted) {
-					return buildAbortedResult();
+	try {
+		for (;;) {
+			if (options.signal?.aborted) {
+				return buildAbortedResult();
+			}
+			const messages = readMessages();
+			if (messages.length > 0) {
+				return buildMessageResult(messages);
+			}
+			if (options.hasMessage?.()) {
+				return buildMessageResult([]);
+			}
+			if (options.isReady()) {
+				const settled = new Set(readSettled());
+				// info 全部目标已结算即无需收集：单目标/近同时结算直接返回，结算到返回不再等满窗口
+				const fullySettled = (): boolean => options.isFullySettled?.() === true;
+				const settleEnd = fullySettled() ? Date.now() : Date.now() + settleWindow;
+				while (Date.now() < settleEnd) {
+					if (options.signal?.aborted) {
+						return buildAbortedResult();
+					}
+					const lateMessages = readMessages();
+					if (lateMessages.length > 0) {
+						return buildMessageResult(lateMessages);
+					}
+					// info 继续推进就绪判定，让窗口内新结算的目标并入同一结果
+					options.isReady();
+					for (const id of readSettled()) {
+						settled.add(id);
+					}
+					// info 窗口内全部结算提前收口；否则等事件唤醒或轮询兜底续采
+					if (fullySettled()) {
+						break;
+					}
+					await waitForWake(Math.min(pollInterval, settleEnd - Date.now()));
 				}
-				const lateMessages = readMessages();
-				if (lateMessages.length > 0) {
-					return buildMessageResult(lateMessages);
+				const finalMessages = readMessages();
+				if (finalMessages.length > 0) {
+					return buildMessageResult(finalMessages);
 				}
-				// info 继续推进就绪判定，让窗口内新结算的目标并入同一结果
-				options.isReady();
 				for (const id of readSettled()) {
 					settled.add(id);
 				}
-				await delayWithSignal(Math.min(pollInterval, settleEnd - Date.now()), options.signal);
+				const settledIds = options.ledger
+					? options.ledger.consumeTasks([...settled])
+					: [...settled];
+				return {
+					outcome: 'completed',
+					text: formatWaitOutcome('completed', options.subject),
+					elapsedMs: Date.now() - started,
+					settledIds,
+				};
 			}
-			const finalMessages = readMessages();
-			if (finalMessages.length > 0) {
-				return buildMessageResult(finalMessages);
+			const elapsedMs = Date.now() - started;
+			if (elapsedMs >= options.limitMs) {
+				return {
+					outcome: 'timeout',
+					text: formatWaitOutcome('timeout', options.subject, {
+						waitedMs: elapsedMs,
+						rung: options.rung ?? 0,
+						...(options.nextWindowMs !== undefined
+							? { nextWindowMs: options.nextWindowMs }
+							: {}),
+					}),
+					elapsedMs,
+				};
 			}
-			for (const id of readSettled()) {
-				settled.add(id);
-			}
-			const settledIds = options.ledger
-				? options.ledger.consumeTasks([...settled])
-				: [...settled];
-			return {
-				outcome: 'completed',
-				text: formatWaitOutcome('completed', options.subject),
-				elapsedMs: Date.now() - started,
-				settledIds,
-			};
+			// info 事件唤醒优先，pollInterval 仅作未注入唤醒源时的兜底
+			await waitForWake(Math.min(pollInterval, options.limitMs - elapsedMs));
 		}
-		const elapsedMs = Date.now() - started;
-		if (elapsedMs >= options.limitMs) {
-			return {
-				outcome: 'timeout',
-				text: formatWaitOutcome('timeout', options.subject, {
-					waitedMs: elapsedMs,
-					rung: options.rung ?? 0,
-					...(options.nextWindowMs !== undefined
-						? { nextWindowMs: options.nextWindowMs }
-						: {}),
-				}),
-				elapsedMs,
-			};
-		}
-		await delayWithSignal(pollInterval, options.signal);
+	} finally {
+		unsubscribeWake?.();
+		options.messageSignal?.removeEventListener('abort', onMessageSignal);
 	}
 }
