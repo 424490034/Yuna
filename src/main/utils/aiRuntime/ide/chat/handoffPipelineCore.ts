@@ -7,7 +7,11 @@
  *    但忽略返回的工具调用块，仅拼接文本块。
  * 3. 提交：产物包装为压缩条目提交到当前会话，会话 id / 文件 / 缓存键保持不变，
  *    firstKeptEntryId 之后的近期历史原样保留（仅被摘要的前缀被替换）。
+ * 4. 完整性：输出因长度上限截断（finishReason=length）或正文为空时拒绝构造压缩条目，
+ *    避免半截交接文档替换会话历史。
  */
+
+import { resolveSummaryText } from './summaryCompletenessCore';
 
 /** 侧请求构建入参 */
 export interface HandoffSideRequestInput {
@@ -83,6 +87,8 @@ export function extractHandoffText(blocks: readonly HandoffContentBlock[]): stri
 export interface HandoffCompactionInput {
   /** 交接文档正文 */
   document: string;
+  /** 模型结束原因（网关归一后 finishReason；length 表示输出被截断，必须拒绝） */
+  finishReason?: string;
   /** 摘要边界：此后历史原样保留 */
   firstKeptEntryId: string;
   /** 交接前 token 估算 */
@@ -118,15 +124,25 @@ export interface HandoffCompactionEntry {
 /**
  * 把交接文档包装为压缩条目：method 固定 handoff，fromExtension 恒为 false，
  * 文件操作合并为 details；不包含任何会话 id 字段，提交不改会话身份。
+ * 完整性守卫：长度截断或空产物直接抛错，调用方不得把它当作完整交接文档提交。
  */
 export function buildHandoffCompactionEntry(input: HandoffCompactionInput): HandoffCompactionEntry {
+  // info 与摘要共用完成度判定：length 截断/空正文一律拒绝，避免半截文档替换历史
+  const documentOutcome = resolveSummaryText({
+    finishReason: input.finishReason,
+    text: input.document,
+    label: '交接文档',
+  });
+  if (!documentOutcome.ok) {
+    throw new Error(`交接产物不可提交：${documentOutcome.message}`);
+  }
   const readFiles = [...(input.readFiles ?? [])];
   const modifiedFiles = [...(input.modifiedFiles ?? [])];
   const hasFiles = readFiles.length > 0 || modifiedFiles.length > 0;
   return {
     type: 'compaction',
     method: 'handoff',
-    summary: input.document,
+    summary: documentOutcome.text,
     firstKeptEntryId: input.firstKeptEntryId,
     tokensBefore: input.tokensBefore,
     tokensAfter: input.tokensAfter,

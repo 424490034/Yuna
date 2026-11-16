@@ -4,6 +4,7 @@
 import {
   MID_TURN_COMPACT_KEEP_RECENT,
   MID_TURN_COMPACT_MIN_CHARS,
+  resolveMidTurnCompactionSummary,
   selectMidTurnCompactionRange,
 } from '../midTurnCompactionCore';
 
@@ -102,5 +103,19 @@ describe('midTurnCompactionCore 轮内压缩选段', () => {
 
   it('空消息列表不压缩', () => {
     expect(selectMidTurnCompactionRange([])).toBeNull();
+  });
+});
+
+describe('resolveMidTurnCompactionSummary 轮内摘要产物判定', () => {
+  it('完整摘要产物直接通过', () => {
+    expect(resolveMidTurnCompactionSummary('完整摘要')).toBe('完整摘要');
+  });
+
+  it('摘要缺失时判为无产物（禁止原始条目拼接冒充摘要）', () => {
+    expect(resolveMidTurnCompactionSummary(undefined)).toBeNull();
+  });
+
+  it('空白摘要判为无产物', () => {
+    expect(resolveMidTurnCompactionSummary('  \n ')).toBeNull();
   });
 });

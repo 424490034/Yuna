@@ -89,6 +89,57 @@ describe('evaluateThresholdCompactionGate 阈值压缩预闸', () => {
     ).toBe('allow');
   });
 
+  it('小窗冷却期内跳过本轮且不阻断续跑', () => {
+    const decision = evaluateThresholdCompactionGate({
+      fixedContextTokens: 10_000,
+      thresholdTokens: 100_000,
+      currentContextTokens: 130_000,
+      smallWindowCooldown: true,
+    });
+    expect(decision.action).toBe('skip');
+    if (decision.action !== 'skip') {
+      throw new Error('应命中冷却抑制');
+    }
+    expect(decision.reason).toBe('small-window-cooldown');
+    expect(decision.blockAutoContinue).toBe(false);
+  });
+
+  it('固定上下文死路优先于小窗冷却', () => {
+    const decision = evaluateThresholdCompactionGate({
+      fixedContextTokens: 90_000,
+      thresholdTokens: 100_000,
+      currentContextTokens: 130_000,
+      smallWindowCooldown: true,
+    });
+    expect(decision.action).toBe('skip');
+    if (decision.action !== 'skip') {
+      throw new Error('应命中固定上下文死路');
+    }
+    expect(decision.reason).toBe('fixed-context-dead-end');
+  });
+
+  it('冷却期内不消费上轮未降记录（冷却结束后仍可命中抑制）', () => {
+    let consumed = 0;
+    const decision = evaluateThresholdCompactionGateAndConsume(
+      {
+        fixedContextTokens: 10_000,
+        thresholdTokens: 100_000,
+        currentContextTokens: 130_000,
+        lastCompactionTokensAfter: 120_000,
+        smallWindowCooldown: true,
+      },
+      () => {
+        consumed += 1;
+      },
+    );
+    expect(decision.action).toBe('skip');
+    if (decision.action !== 'skip') {
+      throw new Error('应命中冷却抑制');
+    }
+    expect(decision.reason).toBe('small-window-cooldown');
+    expect(consumed).toBe(0);
+  });
+
   it('固定上下文死路优先于上轮未降判定', () => {
     const decision = evaluateThresholdCompactionGate({
       fixedContextTokens: 90_000,
