@@ -158,3 +158,33 @@ describe('rateToTempo 语速映射', () => {
     expect(rateToTempo(-20)).toBe(0.5);
   });
 });
+
+describe('localTtsEngine cache', () => {
+  it('reuses cached wav for identical text and parameters', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-tts-'));
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-cache-'));
+    const pipeline = jest.fn().mockResolvedValue({
+      audio: new Float32Array([0, 0.25, -0.25]),
+      sampling_rate: 16_000,
+    });
+    const play = jest.fn().mockResolvedValue(undefined);
+    const engine = createLocalTtsEngine({
+      isReady: () => true,
+      loadPipeline: jest.fn().mockResolvedValue(pipeline),
+      play,
+      stopPlayback: jest.fn(),
+      tempDir: () => tempDir,
+      cacheDir: () => cacheDir,
+      cachePolicy: () => ({ enabled: true, limitBytes: 10 * 1024 * 1024 }),
+    });
+    const profile = makeProfile();
+
+    await engine.speak({ text: 'cache-me', profile });
+    await engine.speak({ text: 'cache-me', profile });
+
+    expect(pipeline).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(play.mock.calls[1][0]).not.toBe(play.mock.calls[0][0]);
+    expect(fs.readdirSync(cacheDir)).toHaveLength(1);
+  });
+});

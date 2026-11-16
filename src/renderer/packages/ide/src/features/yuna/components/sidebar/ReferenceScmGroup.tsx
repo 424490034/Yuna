@@ -16,7 +16,7 @@ import { useScmStashList } from './scm/useScmStashList';
 import { useScmRevealToken } from './scm/useScmTreeSelection';
 import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
-import { ScmRefBranchList } from './scm/ScmRefBranchList';
+import { ScmBranchQuickPick } from './scm/ScmBranchQuickPick';
 import { ScmStashList } from './scm/ScmStashList';
 import { useScmStashView } from './scm/hooks/useScmStashView';
 import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
@@ -599,15 +599,15 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				openDiffOnClick={prefs.openDiffOnClick}
 				hideRepoHeader={hideRepoHeader}
 			/>
-			{branchState.open ? (
-				<ScmRefBranchList
-					loading={branchState.loading}
-					branches={branchState.branches}
-					current={branchState.current}
-					loadingLabel={t('common.loading')}
-					onSelect={branchState.select}
-				/>
-			) : null}
+			<ScmBranchQuickPick
+				open={branchState.open}
+				loading={branchState.loading}
+				branches={branchState.branches}
+				current={branchState.current}
+				loadingLabel={t('common.loading')}
+				onSelect={branchState.select}
+				onClose={branchState.toggle}
+			/>
 			{stash.open ? (
 				<ScmStashList
 					items={stash.items}

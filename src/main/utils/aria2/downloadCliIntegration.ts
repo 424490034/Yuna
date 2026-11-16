@@ -2,30 +2,23 @@ import { execFile } from 'node:child_process';
 import { ipcMain, shell } from 'electron';
 import {
   getDownloadCliStatus,
-  getDownloadExtensionStatus,
-  pathExists,
   resolveDownloadCliDirectory,
-  resolveDownloadExtensionDirectory,
   type DownloadCliOpenResult,
   type DownloadCliStatus,
-  type DownloadExtensionStatus,
 } from './downloadCliStatus';
 
 export type {
   DownloadCliOpenResult,
   DownloadCliStatus,
-  DownloadExtensionStatus,
 } from './downloadCliStatus';
 export type { DownloadCliEndpointPayload } from './cliEndpoint';
 
 /** CLI 集成 IPC 通道 */
 export const DOWNLOAD_CLI_CHANNELS = {
-  /** 读取 CLI、系统协议与浏览器扩展状态 */
+  /** 读取 CLI 与系统协议状态 */
   info: 'download-cli:integration-info',
   /** 打开 CLI 安装目录 */
   openFolder: 'download-cli:open-folder',
-  /** 打开浏览器扩展目录 */
-  openExtensionFolder: 'download-cli:open-extension-folder',
   /** 打开系统默认应用设置 */
   openProtocolSettings: 'download-cli:open-protocol-settings',
 } as const;
@@ -50,8 +43,6 @@ export interface DownloadCliIntegrationInfo {
   cli: DownloadCliStatus;
   /** 系统协议状态 */
   protocols: SystemProtocolStatus;
-  /** 浏览器扩展状态 */
-  extension: DownloadExtensionStatus;
 }
 
 /** 查询单个 Windows 协议注册项 */
@@ -111,7 +102,6 @@ export const getDownloadCliIntegrationInfo =
   async (): Promise<DownloadCliIntegrationInfo> => ({
     cli: getDownloadCliStatus(),
     protocols: await getSystemProtocolStatus(),
-    extension: getDownloadExtensionStatus(),
   });
 
 /** 打开 CLI 目录 */
@@ -119,17 +109,6 @@ const openDownloadCliFolder = async (): Promise<DownloadCliOpenResult> => {
   const error = await shell.openPath(resolveDownloadCliDirectory());
   return { ok: error.length === 0 };
 };
-
-/** 打开浏览器扩展目录 */
-const openDownloadExtensionFolder =
-  async (): Promise<DownloadCliOpenResult> => {
-    const directory = resolveDownloadExtensionDirectory();
-    if (!pathExists(directory)) {
-      return { ok: false };
-    }
-    const error = await shell.openPath(directory);
-    return { ok: error.length === 0 };
-  };
 
 /** 打开系统默认应用设置 */
 const openSystemProtocolSettings =
@@ -151,7 +130,6 @@ export const registerDownloadCliIntegrationIpc = (): void => {
   const handlers: Array<[string, () => Promise<unknown>]> = [
     [DOWNLOAD_CLI_CHANNELS.info, getDownloadCliIntegrationInfo],
     [DOWNLOAD_CLI_CHANNELS.openFolder, openDownloadCliFolder],
-    [DOWNLOAD_CLI_CHANNELS.openExtensionFolder, openDownloadExtensionFolder],
     [DOWNLOAD_CLI_CHANNELS.openProtocolSettings, openSystemProtocolSettings],
   ];
   handlers.forEach(([channel, handler]) => {

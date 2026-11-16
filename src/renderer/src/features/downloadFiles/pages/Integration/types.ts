@@ -9,6 +9,7 @@ import type {
   NativeHostStatus,
 } from '../../../../../../main/utils/downloadBridge/nativeHost/types';
 import type { NativeHostIdForm } from './hooks/useNativeHost';
+import type { ExtensionRelayController } from './hooks/useExtensionRelay';
 
 /** CLI 信息 */
 export type IntegrationCliInfo = DownloadCliIntegrationInfo['cli'];
@@ -16,17 +17,11 @@ export type IntegrationCliInfo = DownloadCliIntegrationInfo['cli'];
 /** 系统协议信息 */
 export type IntegrationProtocolInfo = DownloadCliIntegrationInfo['protocols'];
 
-/** 浏览器扩展信息 */
-export type IntegrationExtensionInfo =
-  DownloadCliIntegrationInfo['extension'];
-
 /** CLI 集成操作标识 */
 export type CliIntegrationAction =
   | 'refresh'
   | 'copy-cli'
-  | 'copy-extension'
   | 'open-cli'
-  | 'open-extension'
   | 'open-protocols';
 
 /** 原生消息主机卡片属性 */
@@ -55,6 +50,8 @@ export interface NativeHostCardProps {
 
 /** 扩展集成视图属性 */
 export interface IntegrationViewProps {
+  /** 浏览器扩展 Relay 控制器 */
+  extensionRelay: ExtensionRelayController;
   /** CLI 与系统协议集成信息 */
   cliIntegration: DownloadCliIntegrationInfo | null;
   /** CLI 集成信息加载中 */
@@ -67,10 +64,6 @@ export interface IntegrationViewProps {
   onCopyCliCommand: () => void;
   /** 打开 CLI 目录 */
   onOpenCliFolder: () => void;
-  /** 复制扩展目录 */
-  onCopyExtensionPath: () => void;
-  /** 打开扩展目录 */
-  onOpenExtensionFolder: () => void;
   /** 打开系统默认应用设置 */
   onOpenProtocolSettings: () => void;
   /** 原生消息主机状态 */

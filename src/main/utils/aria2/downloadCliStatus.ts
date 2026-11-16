@@ -23,14 +23,6 @@ export interface DownloadCliStatus {
   endpointFile: string;
 }
 
-/** 浏览器扩展目录状态 */
-export interface DownloadExtensionStatus {
-  /** 扩展目录绝对路径 */
-  directory: string;
-  /** 扩展目录是否存在 */
-  available: boolean;
-}
-
 /** 打开目录或设置的结果 */
 export interface DownloadCliOpenResult {
   /** 是否执行成功 */
@@ -85,27 +77,6 @@ export const resolveDownloadCliDirectory = (
     return path.join(resourcesPath, 'download-cli');
   }
   return path.join(repoRoot, 'tools', 'download-cli');
-};
-
-/** 解析浏览器扩展目录 */
-export const resolveDownloadExtensionDirectory = (
-  options: {
-    isPackaged?: boolean;
-    resourcesPath?: string;
-    repoRoot?: string;
-  } = {},
-): string => {
-  const repoRoot = options.repoRoot ?? process.cwd();
-  const packaged =
-    options.isPackaged ??
-    (typeof app.isPackaged === 'boolean' ? app.isPackaged : false);
-  const resourcesPath =
-    options.resourcesPath ??
-    process.resourcesPath ??
-    path.join(repoRoot, 'resources');
-  return packaged
-    ? path.join(resourcesPath, 'download-extension')
-    : path.join(repoRoot, 'resources', 'download-extension');
 };
 
 /** 检查 PATH 中是否存在全局 CLI 命令 */
@@ -168,16 +139,4 @@ export const getDownloadCliStatus = (
       options.userDataDir ?? app.getPath('userData'),
     ),
   };
-};
-
-/** 获取浏览器扩展目录状态 */
-export const getDownloadExtensionStatus = (
-  options: {
-    isPackaged?: boolean;
-    resourcesPath?: string;
-    repoRoot?: string;
-  } = {},
-): DownloadExtensionStatus => {
-  const directory = resolveDownloadExtensionDirectory(options);
-  return { directory, available: pathExists(directory) };
 };

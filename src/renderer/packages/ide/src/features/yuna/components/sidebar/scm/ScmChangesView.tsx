@@ -242,7 +242,6 @@ export function ScmChangesView({
 			{showActionButton ? (
 				<ScmActionButtonRow
 					primaryKind={primary.kind}
-					primaryLabel={primary.label}
 					primaryTitle={primary.title}
 					primaryIcon={primary.icon}
 					primaryDisabled={primary.disabled}

@@ -242,6 +242,10 @@ export function createSystemTtsHost(
     { resolve: () => void; reject: (error: unknown) => void }
   >();
   let draining = false;
+  // 当前朗读会话：新会话来临时丢弃旧会话尚未开始的片段
+  let currentSessionId: string | null = null;
+  // 已被新会话取代的会话：迟到的旧分片直接丢弃，避免回调旧会话
+  const supersededSessions = new Set<string>();
 
   const drain = async (): Promise<void> => {
     if (draining) {
@@ -285,12 +289,33 @@ export function createSystemTtsHost(
       if (!trimmed) {
         return Promise.resolve();
       }
-      // info 入队参数只保留传输语义（入口 + 等待完成），语音参数由入口 profile 决定
+      // info 迟到的旧会话分片直接丢弃
+      const sessionId = options?.sessionId;
+      if (sessionId && supersededSessions.has(sessionId)) {
+        return Promise.resolve();
+      }
+      // info 新朗读会话：丢弃旧会话尚未开始的待播片段，正在播放的片段继续播完
+      if (sessionId && sessionId !== currentSessionId) {
+        if (currentSessionId) {
+          supersededSessions.add(currentSessionId);
+        }
+        currentSessionId = sessionId;
+        const dropped = queue.retain(
+          (segment) => segment.options?.sessionId === sessionId,
+        );
+        for (const segment of dropped) {
+          const waiter = waiters.get(segment.id);
+          waiters.delete(segment.id);
+          waiter?.resolve();
+        }
+      }
+      // info 入队参数只保留传输语义（入口 + 等待完成 + 会话标识），语音参数由入口 profile 决定
       const merged: TtsSegmentOptions = {
         ...(options?.entry ? { entry: options.entry } : {}),
         ...(options?.awaitCompletion !== undefined
           ? { awaitCompletion: options.awaitCompletion }
           : {}),
+        ...(sessionId ? { sessionId } : {}),
       };
       const hasOptions = Object.keys(merged).length > 0;
       const segment: SpeechSegment = {
@@ -307,6 +332,8 @@ export function createSystemTtsHost(
       return done;
     },
     stop(): void {
+      currentSessionId = null;
+      supersededSessions.clear();
       queue.stop();
       runner.stop?.();
       for (const waiter of waiters.values()) {

@@ -40,14 +40,13 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onCancelRevoke,
     onConfirmRevoke,
     containerId,
+    extensionRelay,
     cliIntegration,
     cliIntegrationLoading,
     cliIntegrationAction,
     onRefreshCliIntegration,
     onCopyCliCommand,
     onOpenCliFolder,
-    onCopyExtensionPath,
-    onOpenExtensionFolder,
     onOpenProtocolSettings,
     nativeHost,
     nativeHostLoading,
@@ -71,12 +70,7 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
       }
     >
       <PageScroll>
-        <ExtensionCaptureCard
-          info={cliIntegration?.extension ?? null}
-          pendingAction={cliIntegrationAction}
-          onCopyPath={onCopyExtensionPath}
-          onOpenFolder={onOpenExtensionFolder}
-        />
+        <ExtensionCaptureCard relay={extensionRelay} />
 
         <NativeHostCard
           status={nativeHost}

@@ -2,6 +2,7 @@ import React from 'react';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { IntegrationView } from './components/IntegrationView';
 import { useCliIntegration } from './hooks/useCliIntegration';
+import { useExtensionRelay } from './hooks/useExtensionRelay';
 import { useIntegrationController } from './hooks/useIntegrationController';
 import { useNativeHost } from './hooks/useNativeHost';
 
@@ -13,10 +14,12 @@ export const IntegrationPage: React.FC = () => {
   const { wnapp } = useDownloadCenterNav();
   const controller = useIntegrationController();
   const cliIntegration = useCliIntegration();
+  const extensionRelay = useExtensionRelay();
   const nativeHost = useNativeHost(controller.clients);
 
   return (
     <IntegrationView
+      extensionRelay={extensionRelay}
       health={controller.health}
       clients={controller.clients}
       loading={controller.loading}
@@ -41,8 +44,6 @@ export const IntegrationPage: React.FC = () => {
       onRefreshCliIntegration={cliIntegration.refresh}
       onCopyCliCommand={cliIntegration.copyCliCommand}
       onOpenCliFolder={cliIntegration.openCliFolder}
-      onCopyExtensionPath={cliIntegration.copyExtensionPath}
-      onOpenExtensionFolder={cliIntegration.openExtensionFolder}
       onOpenProtocolSettings={cliIntegration.openProtocolSettings}
       nativeHost={nativeHost.status}
       nativeHostLoading={nativeHost.loading}

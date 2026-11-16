@@ -7,7 +7,6 @@ import type {
 const CLI_CHANNELS = {
   info: 'download-cli:integration-info',
   openFolder: 'download-cli:open-folder',
-  openExtensionFolder: 'download-cli:open-extension-folder',
   openProtocolSettings: 'download-cli:open-protocol-settings',
 } as const;
 
@@ -20,7 +19,7 @@ const invoke = async <T>(channel: string): Promise<T | null> => {
   return (await ipc.invokeMessage(channel)) as T;
 };
 
-/** 读取 CLI、系统协议与扩展目录状态 */
+/** 读取 CLI 与系统协议状态 */
 export const fetchCliIntegrationInfo =
   async (): Promise<DownloadCliIntegrationInfo | null> =>
     invoke<DownloadCliIntegrationInfo>(CLI_CHANNELS.info);
@@ -28,12 +27,6 @@ export const fetchCliIntegrationInfo =
 /** 打开 CLI 目录 */
 export const openCliFolder = async (): Promise<DownloadCliOpenResult> =>
   (await invoke<DownloadCliOpenResult>(CLI_CHANNELS.openFolder)) ?? {
-    ok: false,
-  };
-
-/** 打开浏览器扩展目录 */
-export const openExtensionFolder = async (): Promise<DownloadCliOpenResult> =>
-  (await invoke<DownloadCliOpenResult>(CLI_CHANNELS.openExtensionFolder)) ?? {
     ok: false,
   };
 

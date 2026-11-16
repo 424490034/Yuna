@@ -7,7 +7,6 @@ import {
   copyIntegrationText,
   fetchCliIntegrationInfo,
   openCliFolder,
-  openExtensionFolder,
   openProtocolSettings,
 } from './cliIntegration';
 
@@ -97,27 +96,6 @@ export const useCliIntegration = () => {
     }
   }, [info?.cli.command]);
 
-  /** 复制扩展目录路径 */
-  const copyExtensionPath = useCallback(async () => {
-    const directory = info?.extension.directory;
-    if (!directory) {
-      return;
-    }
-    setPendingAction('copy-extension');
-    try {
-      const ok = await copyIntegrationText(directory);
-      if (ok) {
-        messageRef.current.success(t('Copied extension path'));
-      } else {
-        messageRef.current.error(t('Operation failed'));
-      }
-    } finally {
-      if (mountedRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }, [info?.extension.directory]);
-
   /** 刷新集成信息并处理 loading */
   const handleRefresh = useCallback(async () => {
     setPendingAction('refresh');
@@ -137,14 +115,8 @@ export const useCliIntegration = () => {
     copyCliCommand: () => {
       void copyCliCommand();
     },
-    copyExtensionPath: () => {
-      void copyExtensionPath();
-    },
     openCliFolder: () => {
       void runOpen('open-cli', openCliFolder);
-    },
-    openExtensionFolder: () => {
-      void runOpen('open-extension', openExtensionFolder);
     },
     openProtocolSettings: () => {
       void runOpen('open-protocols', openProtocolSettings);

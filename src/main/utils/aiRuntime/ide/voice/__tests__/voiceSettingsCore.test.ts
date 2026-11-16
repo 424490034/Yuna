@@ -82,6 +82,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
       volume: 100,
       streamReadAloud: false,
       overrides: {},
+      ttsCacheEnabled: false,
+      ttsCacheLimitMb: 200,
     });
   });
 
@@ -97,6 +99,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
             systemVoice: ' Microsoft Huihui ',
             ttsRate: 3,
             ttsVolume: 60,
+            ttsCacheEnabled: true,
+            ttsCacheLimitMb: 512,
           },
         },
       }),
@@ -110,6 +114,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
       volume: 60,
       streamReadAloud: false,
       overrides: {},
+      ttsCacheEnabled: true,
+      ttsCacheLimitMb: 512,
     });
   });
 
@@ -131,6 +137,18 @@ describe('voiceSettingsCore 语音合成设置', () => {
     expect(resolveVoiceTtsSettings({ settingsRoot: { voice: [] } })).toEqual(
       DEFAULT_VOICE_TTS_SETTINGS,
     );
+  });
+
+  it('缓存开关仅显式 true 生效，容量夹取到 16~4096', () => {
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: 'yes', ttsCacheLimitMb: 1 }),
+    ).toMatchObject({ ttsCacheEnabled: false, ttsCacheLimitMb: 16 });
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: true, ttsCacheLimitMb: 99999 }),
+    ).toMatchObject({ ttsCacheEnabled: true, ttsCacheLimitMb: 4096 });
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: true, ttsCacheLimitMb: 256 }),
+    ).toMatchObject({ ttsCacheEnabled: true, ttsCacheLimitMb: 256 });
   });
 
   it('流式朗读开关默认关闭且仅显式 true 生效', () => {

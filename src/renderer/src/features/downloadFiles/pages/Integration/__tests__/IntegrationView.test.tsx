@@ -69,18 +69,37 @@ const createProps = (
       magnet: false,
       settingsTarget: 'ms-settings:defaultapps',
     },
-    extension: {
-      directory: 'C:\\Yuna\\resources\\download-extension',
-      available: true,
+  },
+  extensionRelay: {
+    status: {
+      service: {
+        url: 'http://127.0.0.1:9224',
+        running: true,
+        connected: true,
+      },
+      extension: {
+        installed: true,
+        dir: 'C:\\Users\\me\\AppData\\Roaming\\Yuna\\browser-relay\\extension',
+        needsUpdate: false,
+      },
+      browser: {
+        kind: 'chrome',
+        label: 'Chrome',
+      },
     },
+    busy: null,
+    error: '',
+    install: jest.fn(),
+    openFolder: jest.fn(),
+    openExtensions: jest.fn(),
+    refresh: jest.fn(),
+    copyPath: jest.fn(),
   },
   cliIntegrationLoading: false,
   cliIntegrationAction: null,
   onRefreshCliIntegration: jest.fn(),
   onCopyCliCommand: jest.fn(),
   onOpenCliFolder: jest.fn(),
-  onCopyExtensionPath: jest.fn(),
-  onOpenExtensionFolder: jest.fn(),
   onOpenProtocolSettings: jest.fn(),
   nativeHost: null,
   nativeHostLoading: false,
@@ -116,7 +135,7 @@ describe('IntegrationView', () => {
     expect(screen.getByText('扩展集成')).toBeInTheDocument();
     expect(screen.getByText('http://127.0.0.1:17832')).toBeInTheDocument();
     expect(screen.getByText('ws://127.0.0.1:17832/ws')).toBeInTheDocument();
-    expect(screen.getByText(/安装浏览器扩展后/)).toBeInTheDocument();
+    expect(screen.getByText(/安装 Yuna 浏览器扩展后/)).toBeInTheDocument();
     expect(screen.getByText(/安装 install-0001/)).toBeInTheDocument();
     expect(screen.getByText('在线')).toBeInTheDocument();
   });
@@ -166,10 +185,10 @@ describe('IntegrationView', () => {
     expect(props.onCopyCliCommand).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '打开 CLI 目录' }));
     expect(props.onOpenCliFolder).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: '复制扩展路径' }));
-    expect(props.onCopyExtensionPath).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: '打开扩展目录' }));
-    expect(props.onOpenExtensionFolder).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '重新安装扩展' }));
+    expect(props.extensionRelay.install).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '打开扩展管理页' }));
+    expect(props.extensionRelay.openExtensions).toHaveBeenCalledTimes(1);
   });
 
   it('展示系统协议状态并打开默认应用设置', () => {

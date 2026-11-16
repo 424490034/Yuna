@@ -7191,9 +7191,11 @@ function interceptSpeakCommand(
   const chunks = splitSpeechChunks(content);
   // info 手动朗读抢占：先结束自动朗读会话，避免两路语音叠加
   cancelStreamingReadAloud();
+  /** 本次 /speak 的朗读会话标识：新朗读会丢弃旧朗读尚未播放的片段 */
+  const speakSessionId = randomUUID();
   for (const chunk of chunks) {
     // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
-    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud' }).catch((err) => {
+    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud', sessionId: speakSessionId }).catch((err) => {
       aiLogger.warn(
         `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
       );

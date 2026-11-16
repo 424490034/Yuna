@@ -233,3 +233,11 @@ export const ResetButton = styled.button`
 		cursor: not-allowed;
 	}
 `;
+
+/** 缓存占用文本 */
+export const CacheUsageText = styled.span`
+	color: var(--void-fg-2);
+	font-size: 12px;
+	line-height: 1.5;
+	font-variant-numeric: tabular-nums;
+`;

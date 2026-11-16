@@ -248,6 +248,13 @@ export const scmMessagesZhCN: Record<string, string> = {
   'scm.timeline.compareWithHead': '与当前版本比较',
   'scm.timeline.empty': '该文件没有提交历史',
   'scm.timeline.reachedEnd': '已到达历史起点',
+  'scm.branchQuickPick.placeholder': '搜索分支，回车检出',
+  'scm.branchQuickPick.dialogAria': '切换分支',
+  'scm.branchQuickPick.listAria': '分支列表',
+  'scm.branchQuickPick.empty': '没有匹配的分支',
+  'scm.branchQuickPick.current': '当前分支',
+  'scm.branchQuickPick.create': '创建新分支并检出',
+  'scm.branchQuickPick.newPlaceholder': '输入新分支名，回车创建',
 };
 
 /** English SCM copy */
@@ -494,4 +501,11 @@ export const scmMessagesEn: Record<string, string> = {
   'scm.timeline.compareWithHead': 'Compare with Current',
   'scm.timeline.empty': 'No commit history for this file',
   'scm.timeline.reachedEnd': 'Reached the beginning of history',
+  'scm.branchQuickPick.placeholder': 'Search branches, Enter to checkout',
+  'scm.branchQuickPick.dialogAria': 'Switch branch',
+  'scm.branchQuickPick.listAria': 'Branch list',
+  'scm.branchQuickPick.empty': 'No matching branches',
+  'scm.branchQuickPick.current': 'Current branch',
+  'scm.branchQuickPick.create': 'Create and checkout new branch',
+  'scm.branchQuickPick.newPlaceholder': 'Enter a new branch name and press Enter',
 };

@@ -1139,6 +1139,76 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-family: ui-monospace, monospace;
 }
 
+/* SCM 分支快速选择：分支图标、当前标记、重命名与新建入口 */
+.ref-scm-quickpick-branch-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  color: var(--void-fg-3);
+}
+
+.ref-scm-quickpick-branch-icon .ref-scmv-codicon {
+  --scm-icon-size: 13px;
+}
+
+.ref-scm-quickpick-check {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--void-accent-cool);
+}
+
+.ref-scm-quickpick-check .ref-scmv-codicon {
+  --scm-icon-size: 13px;
+}
+
+.ref-scm-quickpick-rename {
+  width: calc(100% - 16px);
+  height: 28px;
+  margin: 4px 8px;
+  padding: 0 8px;
+  border: 1px solid var(--void-accent-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-sm);
+  outline: none;
+}
+
+.ref-scm-quickpick-footer {
+  display: flex;
+  padding: 8px 10px;
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-quickpick-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  cursor: pointer;
+}
+
+.ref-scm-quickpick-create:hover:not(:disabled) {
+  color: var(--void-fg-0);
+}
+
+.ref-scm-quickpick-create:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ref-scm-quickpick-create .ref-scmv-codicon {
+  --scm-icon-size: 12px;
+}
+
 .ref-quick-open-file-icon {
   flex-shrink: 0;
   display: flex;
@@ -9441,8 +9511,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-cost-pill-detail {
   position: absolute;
   bottom: calc(100% + 6px);
-  left: 0;
-  min-width: 160px;
+  right: 0;
+  left: auto;
+  min-width: 248px;
+  max-width: min(320px, calc(100vw - 24px));
   padding: 8px 10px;
   border-radius: var(--void-radius-md, 10px);
   background: var(--void-bg-1, var(--void-bg-0));
@@ -9458,14 +9530,21 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   font-size: 12px;
   color: var(--void-fg-2);
+  white-space: nowrap;
+}
+
+.ref-cost-pill-detail-row > span:first-child {
+  flex-shrink: 0;
 }
 
 .ref-cost-pill-detail-row > span:last-child {
   color: var(--void-fg-0);
   font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .ref-cost-pill-detail-tokens {
@@ -19827,11 +19906,21 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-git-output__clear {
-  border: none;
-  background: transparent;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.ref-git-output__clear .ref-scmv-codicon {
+	--scm-icon-size: 12px;
 }
 
 .ref-git-output__clear:disabled {
@@ -38803,7 +38892,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-items: center;
 	justify-content: center;
 	height: 22px;
-	padding: 0 8px;
+	width: 26px;
+	padding: 0;
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-sm);
 	background: var(--void-bg-1);
@@ -38821,24 +38911,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-input-gen:disabled {
 	opacity: 0.45;
 	cursor: default;
-}
-
-.ref-scmv-input-gen-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* 窄侧栏下生成按钮收为图标，保证输入框可用宽度 */
-@container (max-width: 300px) {
-	.ref-scmv-input-gen {
-		width: 26px;
-		padding: 0;
-	}
-
-	.ref-scmv-input-gen-label {
-		display: none;
-	}
 }
 
 .ref-scmv-input-spin {
@@ -38911,16 +38983,23 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-bg-0);
 }
 
+/* icon-only 主提交动作按钮 */
+.ref-scmv-action-btn.is-icon {
+	flex: 0 0 auto;
+	width: 32px;
+	padding: 0;
+}
+
+/* 无下拉时补全右侧边框与圆角 */
+.ref-scmv-action-row:not(:has(.ref-scmv-action-more)) .ref-scmv-action-btn.is-icon {
+	border-right: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+}
+
 .ref-scmv-action-icon {
 	flex-shrink: 0;
 	width: 13px;
 	height: 13px;
-}
-
-.ref-scmv-action-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .ref-scmv-action-more {
@@ -39402,6 +39481,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	cursor: default;
 }
 
+/* 纯图标工具栏按钮：文字移入 title / aria-label */
+.ref-scm-gv-tool--icon {
+	justify-content: center;
+	width: 22px;
+	padding: 0;
+}
+
+.ref-scm-gv-tool--icon .ref-scmv-codicon {
+	--scm-icon-size: 13px;
+}
+
 /* 滚动列表 */
 .ref-scm-gv-scroll {
 	flex: 1;
@@ -39712,7 +39802,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	max-width: 380px;
+	width: min(380px, calc(100vw - 16px));
+	max-height: min(70vh, 420px);
 	padding: 8px 10px;
 	border: 1px solid var(--void-border);
 	border-radius: var(--void-radius-sm);
@@ -39736,8 +39827,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-2);
 }
 
-/* 完整消息：保留换行并限制高度 */
+/* 完整消息：保留换行并在卡片内部滚动 */
 .ref-scm-gv-hover-message {
+	flex: 1 1 auto;
+	min-height: 0;
 	max-height: 220px;
 	overflow: auto;
 	color: var(--void-fg-1);
@@ -39771,6 +39864,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-section {
 	display: flex;
 	flex-direction: column;
+	flex-shrink: 0;
 	min-width: 0;
 	margin-top: 4px;
 	border-top: 1px solid var(--void-border-soft);
@@ -39839,18 +39933,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	padding: 2px 0 4px;
 }
 
-/* info Graph 分节内容区固定高度，交给 ScmGraphView 内部滚动 */
+/* info Graph 分节内容区自适应高度，交给 ScmGraphView 内部滚动 */
 .ref-scmv-section-body--graph {
 	display: flex;
 	flex-direction: column;
-	height: 300px;
+	height: clamp(160px, 32vh, 300px);
 	min-height: 0;
 	padding: 0;
 }
 
-/* info Repositories 分节内容区限高滚动 */
+/* info Repositories 分节内容区限高滚动（随窗口高度收敛，避免挤压变更列表） */
 .ref-scmv-section-body--repos {
-	max-height: 260px;
+	max-height: min(260px, 28vh);
 	overflow: auto;
 }
 
@@ -39899,7 +39993,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-scmv-section-body--timeline {
 	display: flex;
 	flex-direction: column;
-	height: 220px;
+	height: clamp(140px, 24vh, 220px);
 	min-height: 0;
 	padding: 0;
 }

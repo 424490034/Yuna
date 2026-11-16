@@ -1,7 +1,6 @@
 import { t } from '../../../i18n';
 import React from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
-import type { CliIntegrationAction, IntegrationExtensionInfo } from '../types';
 import {
   Actions,
   Card,
@@ -15,35 +14,44 @@ import {
   Steps,
   Value,
 } from '../styles';
+import type { ExtensionRelayController } from '../hooks/useExtensionRelay';
 
 /** 浏览器扩展安装卡片属性 */
 interface ExtensionCaptureCardProps {
-  /** 扩展目录信息 */
-  info: IntegrationExtensionInfo | null;
-  /** 当前进行中的操作 */
-  pendingAction: CliIntegrationAction | null;
-  /** 复制扩展路径 */
-  onCopyPath: () => void;
-  /** 打开扩展目录 */
-  onOpenFolder: () => void;
+  /** 扩展 Relay 控制器 */
+  relay: ExtensionRelayController;
 }
 
 /**
  * 浏览器扩展安装说明卡片
+ * 与 IDE「设置 → 外部调用 → 浏览器」共用同一份已安装扩展目录
  * @param props 组件属性
  * @returns 扩展卡片
  */
 export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
   props: ExtensionCaptureCardProps,
 ) => {
-  const { info, pendingAction, onCopyPath, onOpenFolder } = props;
-  const available = Boolean(info?.available);
+  const { relay } = props;
+  const status = relay.status;
+  const installed = Boolean(status?.extension.installed);
+  const needsUpdate = Boolean(status?.extension.needsUpdate);
+  const directory = status?.extension.dir ?? '';
+  const installLabel = needsUpdate
+    ? t('Update extension')
+    : installed
+      ? t('Reinstall extension')
+      : t('Install extension');
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t('Browser download capture')}</CardTitle>
-        <StatusBadge $tone={available ? 'ok' : 'warn'}>
-          {available ? t('Available') : t('Unavailable')}
+        <StatusBadge $tone={installed && !needsUpdate ? 'ok' : 'warn'}>
+          {installed
+            ? needsUpdate
+              ? t('Update available')
+              : t('Available')
+            : t('Unavailable')}
         </StatusBadge>
       </CardHeader>
       <CardDescription>
@@ -52,47 +60,59 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
         )}
       </CardDescription>
       <Steps>
-        <li>
-          {t(
-            'Load the matching browser manifest from resources/download-extension.',
-          )}
-        </li>
+        <li>{t('Click "Install extension" to write the extension into the app data folder.')}</li>
+        <li>{t('Open the browser extension manager and load the installed folder as an unpacked extension.')}</li>
         <li>
           {t(
             'Generate a pairing code below and enter it in the extension popup.',
           )}
         </li>
-        <li>
-          {t('Check the extension details and click "Allow" to trust it.')}
-        </li>
-        <li>
-          {t(
-            'Grant cookie access in the extension as needed and enable automatic capture.',
-          )}
-        </li>
+        <li>{t('Check the extension details and click "Allow" to trust it.')}</li>
       </Steps>
       <InfoRow>
-        <Label>{t('Extension directory')}</Label>
+        <Label>{t('Installed extension directory')}</Label>
         <Value>
-          <Mono>{info?.directory ?? '-'}</Mono>
+          <Mono>{directory || '-'}</Mono>
         </Value>
       </InfoRow>
       <Actions>
         <DownloaderButton
-          loading={pendingAction === 'copy-extension'}
-          disabled={!info?.directory}
-          onClick={onCopyPath}
+          loading={relay.busy === 'install'}
+          disabled={relay.busy !== null}
+          onClick={relay.install}
+        >
+          {installLabel}
+        </DownloaderButton>
+        <DownloaderButton
+          loading={relay.busy === 'openExtensions'}
+          disabled={relay.busy !== null}
+          onClick={relay.openExtensions}
+        >
+          {t('Open extension manager')}
+        </DownloaderButton>
+        <DownloaderButton
+          loading={relay.busy === 'openFolder'}
+          disabled={relay.busy !== null || !installed}
+          onClick={relay.openFolder}
+        >
+          {t('Open extension folder')}
+        </DownloaderButton>
+        <DownloaderButton
+          loading={relay.busy === 'copy'}
+          disabled={relay.busy !== null || !directory}
+          onClick={relay.copyPath}
         >
           {t('Copy extension path')}
         </DownloaderButton>
         <DownloaderButton
-          loading={pendingAction === 'open-extension'}
-          disabled={!available}
-          onClick={onOpenFolder}
+          loading={relay.busy === 'refresh'}
+          disabled={relay.busy !== null}
+          onClick={relay.refresh}
         >
-          {t('Open extension folder')}
+          {t('Refresh')}
         </DownloaderButton>
       </Actions>
+      {relay.error ? <CardDescription>{relay.error}</CardDescription> : null}
     </Card>
   );
 };

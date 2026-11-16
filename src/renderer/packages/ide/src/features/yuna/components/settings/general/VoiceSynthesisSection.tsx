@@ -6,7 +6,7 @@
  * 挂载位置：设置 → 外部调用 → 语音合成 tab。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
 	DEFAULT_VOICE_TTS_SETTINGS,
 	normalizeVoiceTtsSettings,
@@ -15,6 +15,11 @@ import {
 	type VoiceTtsSettings,
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { normalizeTtsRate } from '../../../../../../../../../shared/ide/ttsSettings';
+import {
+	useClearTtsCache,
+	useTtsCacheStats,
+	type TtsCacheStatsResponse,
+} from '../../../apis/voice';
 import { useI18n } from '../../../i18n';
 import { GlobalVoiceTtsCard } from './GlobalVoiceTtsCard';
 import { TtsOverrideCard } from './TtsOverrideCard';
@@ -45,6 +50,60 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 	const [loadFailed, setLoadFailed] = useState(false);
 	// info 当前打开的入口覆盖抽屉
 	const [overrideEntry, setOverrideEntry] = useState<TtsOverrideMeta | null>(null);
+	// 缓存占用状态
+	const [cacheStats, setCacheStats] = useState<TtsCacheStatsResponse | null>(null);
+	// 缓存清理中
+	const [cacheBusy, setCacheBusy] = useState(false);
+	// 缓存信息读取/清理失败
+	const [cacheError, setCacheError] = useState(false);
+	// 缓存接口
+	const [, fetchCacheStats] = useTtsCacheStats();
+	const [, clearCache] = useClearTtsCache();
+	// 缓存接口最新引用
+	const fetchCacheStatsRef = useRef(fetchCacheStats);
+	fetchCacheStatsRef.current = fetchCacheStats;
+	const clearCacheRef = useRef(clearCache);
+	clearCacheRef.current = clearCache;
+
+	// info 挂载时读取缓存占用
+	useEffect(() => {
+		if (!shell) {
+			return undefined;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const response = await fetchCacheStatsRef.current();
+				if (!cancelled) {
+					setCacheStats(response.data);
+					setCacheError(false);
+				}
+			} catch {
+				if (!cancelled) {
+					setCacheError(true);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell]);
+
+	/** 清理缓存并刷新占用 */
+	const handleClearCache = useCallback(() => {
+		setCacheBusy(true);
+		void (async () => {
+			try {
+				const response = await clearCacheRef.current();
+				setCacheStats(response.data);
+				setCacheError(false);
+			} catch {
+				setCacheError(true);
+			} finally {
+				setCacheBusy(false);
+			}
+		})();
+	}, []);
 
 	// info 挂载时经 settings:get 读取 voice 域回显（旧 tts 域仅作系统音色/语速兜底）
 	useEffect(() => {
@@ -93,6 +152,8 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 						ttsVolume: next.volume,
 						streamReadAloud: next.streamReadAloud,
 						ttsOverrides: next.overrides,
+						ttsCacheEnabled: next.ttsCacheEnabled,
+						ttsCacheLimitMb: next.ttsCacheLimitMb,
 					},
 				})
 				.catch(() => undefined);
@@ -151,6 +212,10 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 				onReset={handleReset}
 				writable={shell !== null}
 				loadFailed={loadFailed}
+				cacheStats={cacheStats}
+				cacheBusy={cacheBusy}
+				cacheError={cacheError}
+				onClearCache={handleClearCache}
 			/>
 
 			<Section className="ref-voice-section ref-voice-section--tts-overrides">

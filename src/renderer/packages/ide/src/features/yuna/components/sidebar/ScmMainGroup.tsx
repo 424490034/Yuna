@@ -14,7 +14,7 @@ import { useScmStashList } from './scm/useScmStashList';
 import { useScmRevealToken } from './scm/useScmTreeSelection';
 import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardAllCopy, buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
-import { ScmBranchList } from './scm/ScmBranchList';
+import { ScmBranchQuickPick } from './scm/ScmBranchQuickPick';
 import { ScmStashList } from './scm/ScmStashList';
 import { useScmStashView } from './scm/hooks/useScmStashView';
 import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
@@ -522,24 +522,25 @@ export function ScmMainGroup({
 				openDiffOnClick={prefs.openDiffOnClick}
 				hideRepoHeader={hideRepoHeader}
 			/>
-			{branchState.open ? (
-				<ScmBranchList
-					branches={branchList}
-					current={branchListCurrent}
-					renaming={branchState.renaming}
-					newDraft={branchState.newDraft}
-					newPlaceholder={t('scm.newBranchPlaceholder')}
-					onCheckout={branchState.select}
-					onContextMenu={branchState.openMenu}
-					onRenameChange={branchState.changeRename}
-					onRenameSubmit={() => void branchState.submitRename()}
-					onRenameCancel={branchState.cancelRename}
-					onNewDraftChange={branchState.changeNewDraft}
-					onNewSubmit={() => void branchState.submitNewBranch()}
-					focusNewToken={branchState.newFocusToken}
-					onNewFocused={branchState.consumeNewFocus}
-				/>
-			) : null}
+			<ScmBranchQuickPick
+				open={branchState.open}
+				branches={branchList}
+				current={branchListCurrent || branch || ''}
+				onSelect={branchState.select}
+				onClose={branchState.close}
+				onContextMenu={branchState.openMenu}
+				renaming={branchState.renaming}
+				onRenameChange={branchState.changeRename}
+				onRenameSubmit={() => void branchState.submitRename()}
+				onRenameCancel={branchState.cancelRename}
+				newDraft={branchState.newDraft}
+				newPlaceholder={t('scm.newBranchPlaceholder')}
+				onNewDraftChange={branchState.changeNewDraft}
+				onNewSubmit={() => branchState.submitNewBranch()}
+				focusNewToken={branchState.newFocusToken}
+				onNewFocused={branchState.consumeNewFocus}
+				keyboardDisabled={branchState.menu !== null}
+			/>
 			{stash.open ? (
 				<ScmStashList
 					items={stash.items}
@@ -551,7 +552,13 @@ export function ScmMainGroup({
 			) : null}
 			{moreMenu ? <ScmContextMenu x={moreMenu.x} y={moreMenu.y} items={moreItems} onClose={() => setMoreMenu(null)} /> : null}
 			{branchState.menu ? (
-				<ScmContextMenu x={branchState.menu.x} y={branchState.menu.y} items={branchState.menuItems} onClose={branchState.closeMenu} />
+				<ScmContextMenu
+					x={branchState.menu.x}
+					y={branchState.menu.y}
+					items={branchState.menuItems}
+					onClose={branchState.closeMenu}
+					zIndex={20100}
+				/>
 			) : null}
 			{view.rowMenu ? (
 				<ScmContextMenu x={view.rowMenu.x} y={view.rowMenu.y} items={view.rowMenuItems} onClose={view.closeRowMenu} />

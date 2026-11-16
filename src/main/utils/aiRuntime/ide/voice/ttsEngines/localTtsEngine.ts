@@ -21,14 +21,26 @@ import {
   callGptSovitsServer,
   ensureGptSovitsServer,
   stopGptSovitsPlayback,
+  synthesizeGptSovitsWav,
   waitGptSovitsPlayback,
 } from '../../../inference/gptsovits/gptsovitsServer';
 import { getDefaultGptSovitsVoice } from '../../../inference/gptsovits/gptsovitsVoices';
 import { getGptSovitsSettings } from '../../../inference/gptsovits/gptsovitsSettings';
 import { isLocalTtsModelReady } from '../localTtsReadiness';
+import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import { kokoroTtsEngine } from './kokoroTtsEngine';
-import { applyWavRate, rateToTempo } from './ttsRate';
+import {
+  applyWavRate,
+  applyWavVolume,
+  rateToTempo,
+} from './ttsRate';
+import {
+  buildTtsCacheKey,
+  findTtsCache,
+  resolveTtsCacheDir,
+  storeTtsCache,
+} from './ttsCache';
 import { encodeWav, extractRawAudio } from './ttsWav';
 import {
   TtsEngineError,
@@ -59,6 +71,10 @@ export interface LocalTtsEngineDeps {
   stopPlayback?: () => void;
   /** 临时目录 */
   tempDir?: () => string;
+  /** 合成缓存目录（缺省 userData/tts-cache） */
+  cacheDir?: () => string;
+  /** 缓存策略（缺省读取语音设置） */
+  cachePolicy?: () => TtsCachePolicy;
 }
 
 /** 默认 pipeline 加载 */
@@ -124,8 +140,101 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
   const play = deps.play ?? playWavFile;
   const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
   const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  const cacheDir = deps.cacheDir ?? resolveTtsCacheDir;
+  const cachePolicy = deps.cachePolicy ?? resolveTtsCachePolicy;
   // info 生成序号：stop 后旧的推理结果不再播放
   let generation = 0;
+
+  /** GPT-SoVITS 缓存路径：/synthesize 取 WAV → 音量处理 → 缓存 → 本地播放 */
+  const speakGptSovitsCached = async (
+    context: TtsSpeakContext,
+    current: number,
+    policy: TtsCachePolicy,
+  ): Promise<void> => {
+    const { profile } = context;
+    const text = context.text.trim();
+    const voice = await getDefaultGptSovitsVoice();
+    if (!voice) {
+      throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+    }
+    if (!(await ensureGptSovitsServer())) {
+      throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
+    }
+    const settings = getGptSovitsSettings();
+    const tempo = rateToTempo(profile.rate);
+    const speed =
+      tempo === null
+        ? settings.speed
+        : Math.min(2, Math.max(0.5, settings.speed * tempo));
+    const key = buildTtsCacheKey({
+      engine: 'gptsovits',
+      model: 'gptsovits',
+      voice: voice.id,
+      rate: speed,
+      volume: profile.volume,
+      extra: `${voice.gpt}|${voice.sovits}|${voice.promptText}`,
+      text,
+    });
+    const cached = await findTtsCache(key, cacheDir());
+    if (cached) {
+      if (current !== generation) {
+        throw createAbortError();
+      }
+      await play(cached);
+      return;
+    }
+    const baseName = `gptsovits-${randomUUID()}`;
+    const rawPath = path.join(tempDir(), `${baseName}-raw.wav`);
+    const volumePath = path.join(tempDir(), `${baseName}.wav`);
+    try {
+      let audio: Buffer;
+      try {
+        audio = await synthesizeGptSovitsWav(
+          {
+            text,
+            voice: '',
+            speed,
+            text_lang: voice.textLang || 'zh',
+          },
+          90_000,
+        );
+      } catch (error) {
+        throw new TtsEngineError(
+          'LOCAL_TTS_FAILED',
+          `GPT-SoVITS 合成失败：${toErrorMessage(error)}`,
+          error,
+        );
+      }
+      if (current !== generation) {
+        throw createAbortError();
+      }
+      await fs.promises.writeFile(rawPath, audio);
+      await applyWavVolume(rawPath, volumePath, profile.volume);
+      if (current !== generation) {
+        throw createAbortError();
+      }
+      // info 直接播放刚生成的音频，同时并行导出缓存
+      const exportPromise = storeTtsCache(
+        key,
+        volumePath,
+        cacheDir(),
+        policy.limitBytes,
+      ).catch(() => null);
+      try {
+        await play(volumePath);
+      } finally {
+        await exportPromise;
+      }
+    } finally {
+      for (const file of [rawPath, volumePath]) {
+        try {
+          await fs.promises.unlink(file);
+        } catch {
+          // info 文件未创建或已清理
+        }
+      }
+    }
+  };
 
   return {
     /** 生成并播放一段文本 */
@@ -142,9 +251,15 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       }
       const current = generation + 1;
       generation = current;
+      // info 缓存策略：系统设置开启时命中缓存直接播放
+      const policy = cachePolicy();
       if (model === 'gptsovits') {
         if (!(await isReady(model))) {
           throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+        }
+        if (policy.enabled) {
+          await speakGptSovitsCached(context, current, policy);
+          return;
         }
         await speakGptSovits(
           text,
@@ -159,6 +274,26 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
           'LOCAL_TTS_NOT_READY',
           `本地语音模型 ${model} 未下载`,
         );
+      }
+      const cacheKey = policy.enabled
+        ? buildTtsCacheKey({
+            engine: 'local',
+            model,
+            voice: profile.localTtsVoice,
+            rate: profile.rate,
+            volume: profile.volume,
+            text,
+          })
+        : '';
+      const cached = policy.enabled
+        ? await findTtsCache(cacheKey, cacheDir())
+        : null;
+      if (cached) {
+        if (current !== generation) {
+          throw createAbortError();
+        }
+        await play(cached);
+        return;
       }
       const baseName = `local-tts-${randomUUID()}`;
       const rawPath = path.join(tempDir(), `${baseName}-raw.wav`);
@@ -194,7 +329,24 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
         if (tempo !== null) {
           await applyWavRate(rawPath, filePath, profile.rate);
         }
-        await play(playbackPath);
+        if (current !== generation) {
+          throw createAbortError();
+        }
+        // info 直接播放刚生成的音频，同时并行导出缓存
+        const exportPromise =
+          policy.enabled
+            ? storeTtsCache(
+                cacheKey,
+                playbackPath,
+                cacheDir(),
+                policy.limitBytes,
+              ).catch(() => null)
+            : null;
+        try {
+          await play(playbackPath);
+        } finally {
+          await exportPromise;
+        }
       } finally {
         for (const file of [rawPath, filePath]) {
           try {

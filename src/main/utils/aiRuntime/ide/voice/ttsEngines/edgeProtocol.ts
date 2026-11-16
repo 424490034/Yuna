@@ -8,8 +8,9 @@
  * - 文本帧出现 Path:turn.end 表示合成结束。
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
+import { EDGE_GEC_VERSION, generateSecMsGec } from './edgeSecMsGec';
 import { TtsEngineError, toErrorMessage } from './types';
 
 /** 公开客户端令牌 */
@@ -17,15 +18,6 @@ const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 
 /** Edge 朗读服务地址 */
 const EDGE_WS_BASE = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${TRUSTED_CLIENT_TOKEN}`;
-
-/** 秒转 Windows 文件时间的纪元偏移 */
-const WIN_EPOCH_SECONDS = 11_644_473_600;
-
-/** 纳秒换算基数 */
-const NS_PER_SECOND = 1_000_000_000;
-
-/** 连接版本标识 */
-const EDGE_GEC_VERSION = '1-130.0.2849.68';
 
 /** 输出音频格式 */
 const EDGE_OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3';
@@ -38,24 +30,15 @@ const EDGE_HEADERS = {
   Pragma: 'no-cache',
   'Cache-Control': 'no-cache',
   Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
-  'Accept-Encoding': 'gzip, deflate, br',
+  'Accept-Encoding': 'gzip, deflate, br, zstd',
   'Accept-Language': 'en-US,en;q=0.9',
+  'Sec-WebSocket-Version': '13',
   'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
 };
 
-/**
- * 生成 Sec-MS-GEC 校验令牌
- * @param nowMs 当前毫秒时间戳（测试可注入）
- * @returns 32 位大写十六进制摘要
- */
-export function generateSecMsGec(nowMs = Date.now()): string {
-  let ticks = nowMs / 1000 + WIN_EPOCH_SECONDS;
-  ticks -= ticks % 300;
-  ticks *= NS_PER_SECOND / 100;
-  const payload = `${Math.round(ticks)}${TRUSTED_CLIENT_TOKEN}`;
-  return createHash('sha256').update(payload, 'ascii').digest('hex').toUpperCase();
-}
+/** 本机时钟偏差（毫秒）：403 响应携带服务端 Date 时自动校正 */
+let clockSkewMs = 0;
 
 /** 星期与月份（用于 Edge 要求的时间戳格式） */
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -208,15 +191,23 @@ export interface EdgeSynthesisHooks {
   onSettled?: () => void;
 }
 
+/** HTTP 响应错误附加信息（用于 403 时钟校正重试） */
+interface EdgeHttpError extends Error {
+  /** HTTP 状态码 */
+  statusCode?: number;
+  /** 服务端 Date 毫秒时间戳 */
+  serverDateMs?: number;
+}
+
 /**
- * 连接 Edge 并合成 mp3 音频
+ * 单次连接 Edge 并合成 mp3 音频
  * @param text 待合成文本
  * @param voice 音色
  * @param hooks 会话钩子
  * @param rate 语速（-10~10；缺省不加 prosody）
  * @returns mp3 音频字节
  */
-export function synthesizeEdgeAudio(
+function runEdgeSession(
   text: string,
   voice: string,
   hooks: EdgeSynthesisHooks,
@@ -227,7 +218,7 @@ export function synthesizeEdgeAudio(
     let settled = false;
     let timer: NodeJS.Timeout | null = null;
     const socket = new WebSocket(
-      `${EDGE_WS_BASE}&Sec-MS-GEC=${generateSecMsGec()}&Sec-MS-GEC-Version=${EDGE_GEC_VERSION}` +
+      `${EDGE_WS_BASE}&Sec-MS-GEC=${generateSecMsGec(Date.now() + clockSkewMs)}&Sec-MS-GEC-Version=${EDGE_GEC_VERSION}` +
         `&ConnectionId=${randomUUID().toUpperCase()}`,
       { headers: EDGE_HEADERS },
     );
@@ -292,6 +283,24 @@ export function synthesizeEdgeAudio(
       }
     });
 
+    // info 403 响应携带服务端时间：上层据此校正本机时钟后重试一次
+    socket.on('unexpected-response', (_request, response) => {
+      const serverDate = response.headers.date;
+      const serverDateMs =
+        typeof serverDate === 'string' ? Date.parse(serverDate) : Number.NaN;
+      // info 消费响应体，避免残留挂起连接
+      response.resume();
+      const error: EdgeHttpError = new TtsEngineError(
+        'EDGE_TTS_FAILED',
+        `Edge 语音连接失败：Unexpected server response: ${response.statusCode}`,
+      );
+      error.statusCode = response.statusCode;
+      if (Number.isFinite(serverDateMs)) {
+        error.serverDateMs = serverDateMs;
+      }
+      finish(error);
+    });
+
     socket.on('error', (error) => {
       finish(
         new TtsEngineError(
@@ -307,3 +316,39 @@ export function synthesizeEdgeAudio(
     });
   });
 }
+
+/**
+ * 连接 Edge 并合成 mp3 音频（403 时按服务端时间校正时钟并重试一次）
+ * @param text 待合成文本
+ * @param voice 音色
+ * @param hooks 会话钩子
+ * @param rate 语速（-10~10；缺省不加 prosody）
+ * @returns mp3 音频字节
+ */
+export async function synthesizeEdgeAudio(
+  text: string,
+  voice: string,
+  hooks: EdgeSynthesisHooks,
+  rate?: number | null,
+): Promise<Buffer> {
+  try {
+    return await runEdgeSession(text, voice, hooks, rate);
+  } catch (error) {
+    const httpError = error as EdgeHttpError;
+    if (
+      httpError.statusCode === 403 &&
+      typeof httpError.serverDateMs === 'number'
+    ) {
+      clockSkewMs = httpError.serverDateMs - Date.now();
+      return runEdgeSession(text, voice, hooks, rate);
+    }
+    throw error;
+  }
+}
+
+/** 重置时钟偏差（测试用） */
+export const resetEdgeClockSkew = (): void => {
+  clockSkewMs = 0;
+};
+
+export { EDGE_GEC_VERSION, generateSecMsGec } from './edgeSecMsGec';

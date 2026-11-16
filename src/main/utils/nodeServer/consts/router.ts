@@ -1431,6 +1431,9 @@ export enum NodeIPCServerUrl {
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）
   IdeVoiceStop = '/ide/voice/stop',
+  // info IDE 语音合成缓存占用统计与清理
+  IdeVoiceCacheStats = '/ide/voice/cache/stats',
+  IdeVoiceCacheClear = '/ide/voice/cache/clear',
   // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
   IdeVoiceStreamStart = '/ide/voice/stream/start',
   IdeVoiceStreamPush = '/ide/voice/stream/push',

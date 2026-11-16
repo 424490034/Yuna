@@ -232,7 +232,7 @@ describe('ScmChangesView 提交输入与动作行', () => {
 		const { container } = renderView(props);
 		const primary = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(primary).toHaveTextContent('取消');
+		expect(primary).toHaveAttribute('title', '取消');
 		fireEvent.click(primary);
 		expect(onCancel).toHaveBeenCalledTimes(1);
 	});
