@@ -71,6 +71,43 @@ export async function probeTargetWebContents(
   });
 }
 
+/** 可复用页面挑选入参 */
+export interface ReusableBrowserPageInput<T extends object> {
+  /** 已绑定到该 webContents 的页面（可复用已运行实例） */
+  cached?: T | null;
+  /** 候选页面集合 */
+  pages: readonly T[];
+  /** 目标 webContents 的归一化 URL（空白页时为空串） */
+  targetUrl: string;
+  /** 已被其他 webContents 认领的页面集合 */
+  claimed: ReadonlySet<T>;
+  /** 读取页面 URL（用于匹配） */
+  urlOf: (page: T) => string;
+  /** 页面是否已关闭 */
+  isClosed: (page: T) => boolean;
+}
+
+/**
+ * 挑选可复用的页面实例：优先已绑定实例，其次同 URL 未被认领实例，
+ * 目标为空白页时复用唯一候选（启动器壳页 URL 与真实页面不同，仍应复用同一实例而不是重新拉起）
+ * @param input 缓存、候选、目标 URL 与判活回调
+ */
+export function pickReusableBrowserPage<T extends object>(
+  input: ReusableBrowserPageInput<T>,
+): T | null {
+  const cached = input.cached;
+  if (cached && !input.isClosed(cached)) {
+    return cached;
+  }
+  const candidates = input.pages.filter((page) => !input.isClosed(page));
+  if (!input.targetUrl) {
+    const free = candidates.filter((page) => !input.claimed.has(page));
+    return free.length === 1 ? (free[0] ?? null) : null;
+  }
+  const free = candidates.filter((page) => !input.claimed.has(page));
+  return free.find((page) => input.urlOf(page) === input.targetUrl) ?? null;
+}
+
 /**
  * 解析宿主窗口 + 可选 tabId，返回对应的 webview WebContents
  * 若无浏览器窗口（yunaChildWindow kind='browser'）或页面尚未嵌入 webview 返回 null

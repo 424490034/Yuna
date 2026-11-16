@@ -16,6 +16,7 @@ import {
 } from "./playwrightBridgeConnection";
 import {
   normalizeUrlKey,
+  pickReusableBrowserPage,
   resolveTargetWebContents,
   type BrowserTabRef,
 } from "./playwrightPageResolver";
@@ -57,12 +58,13 @@ async function waitForPageForWebContents(
   state: BridgeState,
   contents: import("electron").WebContents,
   timeoutMs: number,
+  cached?: PwPage | null,
 ): Promise<PwPage | null> {
   const deadline = Date.now() + Math.max(0, timeoutMs);
-  let page = await findPageForWebContents(state, contents);
+  let page = findPageForWebContents(state, contents, cached);
   while (!page && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, PAGE_POLL_INTERVAL_MS));
-    page = await findPageForWebContents(state, contents);
+    page = findPageForWebContents(state, contents, cached);
   }
   return page;
 }
@@ -92,7 +94,12 @@ export async function acquirePageForHost(
     await ensurePageInstrumentation(state, cached);
     return { page: cached, context: cached.context(), webContentsId: target.id };
   }
-  const page = await waitForPageForWebContents(state, target, opts?.waitForPageMs ?? 0);
+  const page = await waitForPageForWebContents(
+    state,
+    target,
+    opts?.waitForPageMs ?? 0,
+    cached,
+  );
   if (!page) {
     throw new Error(
       "通过 CDP 未能定位到对应的 Playwright Page。可能页面正在加载或处于 about:blank。请先导航到目标 URL 后重试。",
@@ -149,32 +156,32 @@ export async function acquirePageForHost(
 }
 
 /**
- * 在桥接的 Browser 中按 URL 匹配 webContents 对应的 Playwright Page
- * 同一 URL 多个匹配（罕见）时优先选未被绑定到其他 webContentsId 的那个
+ * 在桥接的 Browser 中定位 webContents 对应的 Playwright Page
+ * 已绑定页面直接复用（导航后 URL 变化不影响同一实例）；否则按 URL 匹配，
+ * 空白壳页在唯一候选时也复用，避免把已运行的实例当作不存在而重复拉起
  */
-async function findPageForWebContents(
+function findPageForWebContents(
   state: BridgeState,
   contents: import("electron").WebContents,
-): Promise<PwPage | null> {
+  cached?: PwPage | null,
+): PwPage | null {
   const targetUrl = normalizeUrlKey(contents.getURL());
-  if (!targetUrl) {
-    return null;
-  }
   const claimed = new Set<PwPage>();
   for (const [, p] of state.pageByWebContentsId) {
     claimed.add(p);
   }
-  const candidates: PwPage[] = [];
+  const pages: PwPage[] = [];
   for (const ctx of state.browser.contexts()) {
     for (const page of ctx.pages()) {
-      if (page.isClosed()) {
-        continue;
-      }
-      if (normalizeUrlKey(page.url()) === targetUrl) {
-        candidates.push(page);
-      }
+      pages.push(page);
     }
   }
-  const free = candidates.find((p) => !claimed.has(p));
-  return free ?? candidates[0] ?? null;
+  return pickReusableBrowserPage({
+    cached: cached ?? null,
+    pages,
+    targetUrl,
+    claimed,
+    urlOf: (page) => normalizeUrlKey(page.url()),
+    isClosed: (page) => page.isClosed(),
+  });
 }
