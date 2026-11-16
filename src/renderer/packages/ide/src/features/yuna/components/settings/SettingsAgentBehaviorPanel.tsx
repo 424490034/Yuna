@@ -23,6 +23,7 @@ import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholds
 import { SettingsAgentTransportCard } from './SettingsAgentTransportCard';
 import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecutionCard';
 import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
+import { SettingsAuxiliaryModelPolicyCard } from './SettingsAuxiliaryModelPolicyCard';
 import { SettingsWaitWindowCard } from './SettingsWaitWindowCard';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
@@ -804,6 +805,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			<SettingsAgentTransportCard value={v} onChange={patch} />
 			<SettingsAgentSubagentExecutionCard value={v} onChange={patch} />
 			<SettingsAccountPoolCard value={v} onChange={patch} />
+
+			{/* 辅助服务策略：judge / 辅助角色模型限定当前 provider 或关闭 */}
+			<SettingsAuxiliaryModelPolicyCard />
 
 			{/* 等待窗口：后台等待的单次上限，根域 wait.windowMs 全局生效 */}
 			<SettingsWaitWindowCard />

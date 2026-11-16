@@ -6,6 +6,12 @@ import {
   WAIT_WINDOW_DEFAULT_MS,
   WAIT_WINDOW_SETTING_ID,
 } from '../../../../../shared/ide/waitWindowSetting';
+// info 辅助服务策略（judge / 辅助角色模型：允许 / 仅当前 provider / 关闭）
+import {
+  DEFAULT_IDE_AUXILIARY_MODEL_POLICY,
+  IDE_AUXILIARY_MODEL_POLICY_SETTING_ID,
+  normalizeIdeAuxiliaryModelPolicy,
+} from '../../../../../shared/ide/auxiliaryModelPolicy';
 import {
   normalizeAccountPoolsSetting,
   normalizeBlobBrokerSetting,
@@ -349,6 +355,14 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 项目层 provider 启停过滤（默认关闭；仅项目/路径作用域显式启用时生效）
   { id: 'models.projectProviderFilterEnabled', type: 'boolean', default: false, description: '项目层 provider 过滤开关' },
   { id: 'models.projectDisabledProviders', type: 'array', default: [], description: '项目层禁用 provider 列表' },
+  // info 辅助服务策略（judge / 辅助角色模型：允许 / 仅当前 provider / 关闭；缺省全部允许）
+  {
+    id: IDE_AUXILIARY_MODEL_POLICY_SETTING_ID,
+    type: 'record',
+    default: { ...DEFAULT_IDE_AUXILIARY_MODEL_POLICY },
+    description: '辅助服务策略（judge/辅助模型：允许、仅当前 provider 或关闭）',
+    normalize: normalizeIdeAuxiliaryModelPolicy,
+  },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },
