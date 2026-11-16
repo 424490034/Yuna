@@ -131,7 +131,8 @@
     "setup:alias": "node scripts/install-git-alias.mjs",
     "setup:unalias": "node scripts/install-git-alias.mjs --uninstall",
     "prepare": "husky",
-    "check:gates": "node scripts/check-gates.mjs"
+    "check:gates": "node scripts/check-gates.mjs",
+    "check:gates:phase6": "node scripts/check-gates.mjs --jest src/main/utils/aiRuntime,scripts/omp-baseline"
   },
   "lint-staged": {
     "*": "pnpm run rules:check",
