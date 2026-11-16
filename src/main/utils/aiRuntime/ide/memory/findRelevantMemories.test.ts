@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { appendMemoryNotes, rebuildMemoryIndex } from './memdir';
-import { buildRelevantMemoryContext } from './findRelevantMemories';
+import * as memdir from './memdir';
+import {
+  buildRelevantMemoryContext,
+  relevantMemoryFailureGate,
+} from './findRelevantMemories';
+import { RECALL_FAILURE_PAUSE_MS } from './recallGateCore';
 
 describe('findRelevantMemories — 无辅助模型配置启发式召回', () => {
   let root: string;
@@ -11,9 +16,12 @@ describe('findRelevantMemories — 无辅助模型配置启发式召回', () => 
   beforeEach(async () => {
     root = path.join(process.cwd(), '.tmp-recall-test', randomUUID());
     await fs.mkdir(root, { recursive: true });
+    relevantMemoryFailureGate.reset();
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
+    relevantMemoryFailureGate.reset();
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -89,5 +97,58 @@ describe('findRelevantMemories — 无辅助模型配置启发式召回', () => 
       query: '构建命令是什么',
     });
     expect(block).toContain(raw);
+  });
+
+  it('与任务无关的记忆不注入且不占用 token 预算', async () => {
+    await appendMemoryNotes(root, [
+      {
+        title: '构建命令',
+        description: '项目使用 pnpm 构建',
+        type: 'project',
+        content: '使用 pnpm run build 构建。',
+      },
+      {
+        title: '部署流程',
+        description: '生产环境部署流程',
+        type: 'reference',
+        content: '使用 kubectl 将镜像部署到集群。',
+      },
+    ]);
+    const block = await buildRelevantMemoryContext({
+      workspaceRoot: root,
+      query: 'pnpm 构建命令是什么',
+    });
+    expect(block).toContain('使用 pnpm run build 构建。');
+    expect(block).not.toContain('kubectl');
+  });
+
+  it('召回失败一次后暂停，冷却结束前不再调用召回后端', async () => {
+    await appendMemoryNotes(root, [
+      {
+        title: '构建命令',
+        description: '项目使用 pnpm 构建',
+        type: 'project',
+        content: '使用 pnpm run build 构建。',
+      },
+    ]);
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const scan = jest
+      .spyOn(memdir, 'scanMemoryTopicFiles')
+      .mockRejectedValueOnce(new Error('recall backend unavailable'));
+    expect(await buildRelevantMemoryContext({ workspaceRoot: root, query: 'pnpm 构建' })).toBe('');
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(relevantMemoryFailureGate.shouldPause(now)).toBe(true);
+
+    // info 冷却期内直接跳过：不再调用召回后端
+    expect(await buildRelevantMemoryContext({ workspaceRoot: root, query: 'pnpm 构建' })).toBe('');
+    expect(scan).toHaveBeenCalledTimes(1);
+
+    // info 冷却结束后重试并恢复召回
+    clock.mockReturnValue(now + RECALL_FAILURE_PAUSE_MS);
+    expect(await buildRelevantMemoryContext({ workspaceRoot: root, query: 'pnpm 构建' })).toContain(
+      '使用 pnpm run build 构建。',
+    );
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 });
