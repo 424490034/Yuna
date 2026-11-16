@@ -14,6 +14,8 @@ export type IdeToolEntryLike = {
 	description?: unknown;
 	/** 执行器（第二参透传中止信号/流式更新，供设备执行与顶层直调同语义） */
 	execute: (input: unknown, options?: unknown) => Promise<unknown>;
+	/** 按需文档主题（xd://<tool>/<topic> 路由） */
+	docTopics?: Record<string, string>;
 };
 
 /** 挂载设备条目（呈现层消费） */
@@ -173,6 +175,7 @@ export function toXdevToolInstance(
 		summary: entry.summary,
 		jsonSchema,
 		approvalTier,
+		...(entry.tool.docTopics ? { docTopics: entry.tool.docTopics } : {}),
 		execute: async (args, opts) => {
 			// info 设备执行即条目 execute（中止信号/更新回调透传；结果按模型可见文本/图片形态归一）
 			try {

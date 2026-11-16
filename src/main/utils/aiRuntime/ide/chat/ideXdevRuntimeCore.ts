@@ -65,7 +65,7 @@ import {
 	seedAnnouncedFromHistory,
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
-import { buildSchemeHost, compactPromptDocs } from './ideUrlPromptDocs';
+import { buildSchemeHost, renderSchemeDocsSection } from './ideUrlPromptDocs';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -833,7 +833,7 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	// info 空挂载：设备清单/目录/MCP 投影不产段；有 scheme 文档面时仅出文档面
 	if (state.mountedNames.size === 0) {
 		if (schemeDocs.length === 0) return '';
-		return ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n');
+		return renderSchemeDocsSection(schemeHost, schemeDocs);
 	}
 	// info 设备清单（发现主入口）
 	const listing = xdevPromptListing(state);
@@ -853,9 +853,7 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 		listing,
 		'',
 		docsRendered,
-		schemeDocs.length > 0
-			? ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n')
-			: '',
+		schemeDocs.length > 0 ? renderSchemeDocsSection(schemeHost, schemeDocs) : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');
 }

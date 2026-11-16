@@ -128,6 +128,8 @@ export interface IdeNativeToolEntry {
   execute: (input: unknown) => Promise<unknown>;
   /** 显式分层档位（装配侧 declaredModes 收集源；缺省按名单兜底） */
   loadMode?: ToolLoadMode;
+  /** 按需文档主题（xd://<tool>/<topic> 路由；read 暴露 sources/urls） */
+  docTopics?: Record<string, string>;
 }
 
 /** 工具门决策（与 ideChatService.resolveToolGateDecision 返回形状一致） */

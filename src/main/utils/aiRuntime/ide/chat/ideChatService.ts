@@ -438,6 +438,7 @@ import {
 // info 会话交互事实门禁真源（settingsApproval 计算；docs 段与 cfg:// 写门共用）
 // info buildAlwaysOnSchemeDocsSection：xdev 关闭时恒注入 scheme 文档段（describe 不依赖 xd 运行时）
 import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUrlPromptDocs';
+import { buildReadDocTopics, formatReadDocTopicsInline } from './ideReadDocTopics';
 // info cfg:// 写审批宿主（有交互 UI 且非子代理时装配）
 import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
 // info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
@@ -15482,6 +15483,11 @@ export async function buildIdeToolSet(
       }
       // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
+      // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 xd://read/* 承托
+      if (nativeEntries.read) {
+        ensureRouterRegistered();
+        nativeEntries.read.docTopics = buildReadDocTopics();
+      }
       // info bash 统一收敛到 run_command 实现：原生 bash 的 async 无主进程任务管理器，
       // info 保留名字但复用同一执行器，避免两套命令通道语义分叉
       if (set['run_command']) {
@@ -15509,6 +15515,7 @@ export async function buildIdeToolSet(
     hasInteractiveUi: interaction !== undefined,
     isSubagent: interaction?.subagent === true,
     hasSkillReader: 'read_file' in set || 'read' in set,
+    hasReadTool: 'read_file' in set || 'read' in set,
   };
   const settingsApproval = computeSettingsApproval(sessionFacts);
   // info 执行策略「总是允许」：cfg:// 等审批门与全局策略保持一致（仅显式 ask 规则仍优先）
@@ -15851,6 +15858,14 @@ export async function buildIdeToolSet(
     sessionFacts,
     ...(Object.keys(declaredModes).length > 0 ? { declaredModes } : {}),
   });
+  // info xd:// 不可达时把 read 长尾文档内联，保证按需入口缺失仍有必要说明
+  if (!xdevRuntime) {
+    const readEntry = (set as Record<string, unknown>).read as { description?: unknown } | undefined;
+    if (readEntry && typeof readEntry.description === 'string') {
+      ensureRouterRegistered();
+      readEntry.description += formatReadDocTopicsInline();
+    }
+  }
   const xdevPlan = xdevRuntime?.plan;
   if (threadId) {
     // info 顶层工具名回填（plan.topTools 来源；xdev 关闭时清空为不含激活设备）
@@ -20288,6 +20303,8 @@ export async function runIdeChatTurn(
           hasSkillReader:
             'read_file' in (turnTools as Record<string, unknown>) ||
             'read' in (turnTools as Record<string, unknown>),
+          // info xdev 未启用时 xd://read/urls 不可达：内联长尾语法而非指向空文档
+          hasReadTool: false,
         },
         { skills: getProcessSkills(), rules: getProcessRules() },
       );

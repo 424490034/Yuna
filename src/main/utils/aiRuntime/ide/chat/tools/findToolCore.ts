@@ -366,11 +366,21 @@ function cascadeToOutcome(input: FindSearchInput, cascade: FindCascadeResult): F
  * @returns 既有 find 工具结果形状
  */
 export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
+  // info 调用方已取消：直接拒绝，不能降级成词法结果冒充完成
+  if (input.signal?.aborted) {
+    throw input.signal.reason ?? new Error('aborted');
+  }
   if (!input.judge) {
     return runLexicalFind(input);
   }
+  // info 记录最后一个阶段，截止报错时指出停在哪一步
+  let phase = 'lexical scan';
+  // info 显式预算持有独立信号，便于把截止与调用方取消分开判断
+  const deadline =
+    input.timeoutMs && input.timeoutMs > 0 ? AbortSignal.timeout(input.timeoutMs) : undefined;
+  let cascade: FindCascadeResult;
   try {
-    const cascade = await runFindCascade({
+    cascade = await runFindCascade({
       root: input.root,
       query: input.query,
       extraKeywords: input.extraKeywords ?? [],
@@ -379,20 +389,22 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       ...(input.threshold !== undefined ? { threshold: input.threshold } : {}),
       ...(input.scopePath ? { scopePath: input.scopePath } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
-      ...(input.timeoutMs && input.timeoutMs > 0
-        ? { deadline: AbortSignal.timeout(input.timeoutMs) }
-        : {}),
+      ...(deadline ? { deadline } : {}),
       judge: input.judge,
+      onProgress: (message) => {
+        phase = message;
+      },
     });
-    if (cascade.coverage !== 'unavailable') {
-      return cascadeToOutcome(input, cascade);
-    }
-    const lexical = await runLexicalFind(input);
-    return {
-      ...lexical,
-      text: `judge unavailable — lexical fallback\n\n${lexical.text}`,
-    };
   } catch (error) {
+    // info 调用方取消与截止超时分开：取消沿用原始原因，截止给出可操作说明
+    if (input.signal?.aborted) {
+      throw input.signal.reason ?? error;
+    }
+    if (deadline?.aborted || isAbortLikeError(error)) {
+      throw new Error(
+        `find timed out at "${phase}", before any hit was verified. Narrow \`path\` to a smaller tree, or use grep.`,
+      );
+    }
     const lexical = await runLexicalFind(input);
     const reason = error instanceof Error ? error.message : String(error);
     return {
@@ -400,6 +412,31 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       text: `judge failed (${reason}) — lexical fallback\n\n${lexical.text}`,
     };
   }
+  // info 截止切断了验证且一个命中都没留下：这不算“无命中”，直接报错并提示缩小范围
+  if (cascade.timeout && cascade.hits.length === 0) {
+    throw new Error(
+      `find timed out at "${phase}" with ${cascade.timeout.verified} of ${cascade.timeout.passages} passages verified, before any hit was verified. Narrow \`path\` to a smaller tree, or use grep.`,
+    );
+  }
+  if (cascade.coverage !== 'unavailable') {
+    return cascadeToOutcome(input, cascade);
+  }
+  const lexical = await runLexicalFind(input);
+  return {
+    ...lexical,
+    text: `judge unavailable — lexical fallback\n\n${lexical.text}`,
+  };
+}
+
+/** 判断错误是否由中止/截止引起（无自定义错误类时的统一口径） */
+function isAbortLikeError(error: unknown): boolean {
+  if (error instanceof Error) {
+    if (error.name === 'AbortError' || error.name === 'TimeoutError') {
+      return true;
+    }
+    return /abort|timed out|timeout/i.test(error.message);
+  }
+  return false;
 }
 
 /** 纯词法 find 实现（judge 不可用或未配置时的回退路径） */
