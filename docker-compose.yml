@@ -50,6 +50,7 @@ services:
       YUNA_MAX_TASK_QUERY: '200'
       YUNA_ALLOW_URL_SCHEMES: http,https,ftp,magnet
       YUNA_CONTAINER_ROLE: server
+      YUNA_ALLOW_INSECURE_PUBLIC: ${YUNA_ALLOW_INSECURE_PUBLIC:-0}
     ports:
       - '17800:17800'
     volumes:

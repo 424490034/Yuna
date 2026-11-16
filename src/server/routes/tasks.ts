@@ -17,6 +17,8 @@ import type {
 } from '../core/types';
 import type { PluginHookDispatcher } from '../core/plugins';
 import type { BeforeCreatePluginRequest } from '../../main/utils/downloadPlugins/hookTypes';
+import type { NasTaskAccess } from '../platform/nas/task-access';
+import type { NasIdentity } from '../platform/nas/types';
 import type { RouteDeps } from './deps';
 import {
   readBodyObject,
@@ -45,6 +47,22 @@ const DUPLICATE_POLICIES: BtDuplicatePolicy[] = [
   'create-copy',
   'use-existing',
 ];
+
+/** 任务路由 NAS 依赖 */
+export interface TasksNasDeps {
+  /** 任务输出访问校验 */
+  taskAccess: NasTaskAccess;
+  /** 读取 NAS 身份 */
+  readNasIdentity: (res: Response) => NasIdentity | null;
+}
+
+/** 任务路由选项 */
+export interface TasksRouterOptions {
+  /** 创建前插件钩子 */
+  hooks?: PluginHookDispatcher;
+  /** NAS 平台依赖，operator 模式缺省 */
+  nas?: TasksNasDeps;
+}
 
 /**
  * 读取任务 GID 数组
@@ -272,14 +290,55 @@ const claimTasks = (
  * 创建任务路由
  * @param deps 路由依赖
  * @param services 认证运行时
+ * @param options 路由选项
  * @returns 路由实例
  */
 export const createTasksRouter = (
   deps: RouteDeps,
   services?: HeadlessAuthRuntime,
-  hooks?: PluginHookDispatcher,
+  options: TasksRouterOptions = {},
 ): Router => {
   const router = Router();
+  const { hooks, nas } = options;
+
+  /**
+   * 校验 NAS 身份对任务输出文件的删除权限
+   * @param nas NAS 依赖
+   * @param res 响应
+   * @param gids 任务 GID 列表
+   */
+  const assertNasDeletable = async (
+    nasDeps: TasksNasDeps,
+    res: Response,
+    gids: string[],
+  ): Promise<void> => {
+    const identity = nasDeps.readNasIdentity(res);
+    const principal = currentPrincipal(res);
+    if (!identity || !principal) {
+      throw new HttpError(401, 'NAS_IDENTITY_REJECTED', 'NAS 账号校验失败');
+    }
+    for (const gid of gids) {
+      const task = await deps.core.getTask(gid).catch((error: unknown) => {
+        if (error instanceof HttpError && error.statusCode === 404) {
+          return null;
+        }
+        throw error;
+      });
+      if (!task) {
+        continue;
+      }
+      await nasDeps.taskAccess.authorizeOutputs(
+        identity,
+        principal,
+        {
+          gid,
+          dir: task.dir,
+          files: task.files.map((file) => file.path),
+        },
+        'deletable',
+      );
+    }
+  };
 
   /**
    * 执行创建前插件钩子并返回合并后的请求
@@ -516,6 +575,9 @@ export const createTasksRouter = (
       const deleteFiles = readBoolean(body.deleteFiles, 'deleteFiles', true);
       assertTaskWrite(req, res, services);
       assertBatchAccess(req, res, services, gids);
+      if (deleteFiles && nas) {
+        await assertNasDeletable(nas, res, gids);
+      }
       res.status(200).json(await deps.core.deleteFiles({ gids, deleteFiles }));
     }),
   );

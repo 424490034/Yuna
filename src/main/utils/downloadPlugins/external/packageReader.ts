@@ -9,6 +9,11 @@ import {
   type TrustedPluginKey,
 } from './signature';
 import {
+  describeUnsupportedPackageFormat,
+  resolvePluginArchiveType,
+  type PluginArchiveType,
+} from './packageFormat';
+import {
   MAX_ENTRY_COUNT,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
@@ -190,15 +195,13 @@ export const readPluginPackage = async ({
   await assertExists(sourcePath);
   await assertNotSymbolicLink(sourcePath);
   const stat = await fsp.stat(sourcePath);
-  const extension = path.extname(sourcePath).toLowerCase();
-  const archiveType: 'zip' | 'moext' | null =
-    extension === '.zip' ? 'zip' : extension === '.moext' ? 'moext' : null;
+  const archiveType = resolvePluginArchiveType(sourcePath);
   if (!stat.isDirectory() && !archiveType) {
-    throw new Error('插件来源必须是目录、.zip 或 .moext 压缩包');
+    throw new Error(describeUnsupportedPackageFormat(sourcePath));
   }
-  const sourceType: 'directory' | 'zip' | 'moext' = stat.isDirectory()
+  const sourceType: 'directory' | PluginArchiveType = stat.isDirectory()
     ? 'directory'
-    : (archiveType as 'zip' | 'moext');
+    : (archiveType as PluginArchiveType);
 
   mkdirSync(stagingRoot, { recursive: true });
   const stagingDir = path.join(

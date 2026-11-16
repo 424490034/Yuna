@@ -271,7 +271,9 @@ describe('PluginsPage', () => {
   it('输入路径安装外部插件', async () => {
     render(<PluginsPage />);
     fireEvent.click(await screen.findByRole('button', { name: '安装插件' }));
-    const input = await screen.findByPlaceholderText('插件目录或 .zip 路径');
+    const input = await screen.findByPlaceholderText(
+      '插件目录、.zip 或 .yunaext 路径',
+    );
     fireEvent.change(input, { target: { value: 'C:/plugins/demo' } });
     fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {

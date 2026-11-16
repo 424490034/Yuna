@@ -1,0 +1,8 @@
+{
+  "defaults": {
+    "run-as": "package"
+  },
+  "username": "yuna",
+  "groupname": "yuna",
+  "join-groupname": "http"
+}

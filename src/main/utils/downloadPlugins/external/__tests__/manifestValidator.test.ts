@@ -1,6 +1,8 @@
 import {
   assertSafeRegex,
   parseExternalManifest,
+  PLUGIN_ENGINE_UNSUPPORTED,
+  PluginEngineUnsupportedError,
 } from '../manifestValidator';
 
 /** 创建合法清单 */
@@ -186,11 +188,6 @@ describe('external plugin manifest validator', () => {
     ).toThrow('semver');
     expect(() =>
       parseExternalManifest(
-        createManifest({ engines: { node: '>=18' } }),
-      ),
-    ).toThrow('未知字段');
-    expect(() =>
-      parseExternalManifest(
         createManifest({ hostPermissions: ['example.com/*'] }),
       ),
     ).toThrow('网络作用域');
@@ -199,5 +196,32 @@ describe('external plugin manifest validator', () => {
         createManifest({ hostPermissions: 'https://example.com/*' }),
       ),
     ).toThrow('必须为数组');
+  });
+
+  it('拒绝非 Yuna 引擎并返回专用错误码', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { host: '>=18' } }),
+      ),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { yuna: '>=18', host: '>=18' } }),
+      ),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() =>
+      parseExternalManifest(createManifest({ engines: {} })),
+    ).toThrow('必须声明 yuna');
+
+    try {
+      parseExternalManifest(
+        createManifest({ engines: { host: '>=18' } }),
+      );
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginEngineUnsupportedError);
+      expect((error as PluginEngineUnsupportedError).code).toBe(
+        PLUGIN_ENGINE_UNSUPPORTED,
+      );
+    }
   });
 });

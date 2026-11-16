@@ -58,6 +58,24 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
 /** 外部插件标识格式 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/;
 
+/** 非 Yuna 引擎清单错误码 */
+export const PLUGIN_ENGINE_UNSUPPORTED = 'PLUGIN_ENGINE_UNSUPPORTED';
+
+/** 非 Yuna 引擎清单错误 */
+export class PluginEngineUnsupportedError extends Error {
+  /** 业务错误码 */
+  readonly code = PLUGIN_ENGINE_UNSUPPORTED;
+
+  /**
+   * 创建非 Yuna 引擎清单错误
+   * @param message 错误说明
+   */
+  constructor(message: string) {
+    super(message);
+    this.name = 'PluginEngineUnsupportedError';
+  }
+}
+
 /** 判断是否为普通对象 */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -107,9 +125,16 @@ const parseEngines = (
   }
   Object.keys(value).forEach((key) => {
     if (key !== 'yuna') {
-      throw new Error(`清单 engines 包含未知字段：${key}`);
+      throw new PluginEngineUnsupportedError(
+        `插件仅支持 Yuna 自有生态：engines 不得声明 ${key}`,
+      );
     }
   });
+  if (!Object.prototype.hasOwnProperty.call(value, 'yuna')) {
+    throw new PluginEngineUnsupportedError(
+      '插件仅支持 Yuna 自有生态：engines 必须声明 yuna',
+    );
+  }
   const yuna = readString(value.yuna, 'engines.yuna', 128);
   if (!semver.validRange(yuna)) {
     throw new Error(`插件 engines.yuna 不是合法 semver 范围：${yuna}`);

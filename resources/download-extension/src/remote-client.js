@@ -490,7 +490,7 @@
 
     /**
      * 发送远程请求
-     * @param {string} method MDXP 方法
+     * @param {string} method Yuna MDXP 方法
      * @param {object} params 参数
      * @returns {Promise<object>} 响应结果
      */

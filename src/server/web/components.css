@@ -54,6 +54,12 @@
   gap: 12px;
 }
 
+.form__checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -66,7 +72,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border);
@@ -79,7 +86,8 @@ textarea {
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   border-color: var(--accent);
 }
 
@@ -235,6 +243,10 @@ button:disabled {
 
 @media (max-width: 720px) {
   .form__row {
+    grid-template-columns: 1fr;
+  }
+
+  .form__checks {
     grid-template-columns: 1fr;
   }
 

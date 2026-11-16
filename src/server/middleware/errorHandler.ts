@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
 import { logError } from '../logger';
-import { toPublicError } from '../core/errors';
+import { isHttpError } from '../core/errors';
+import { redactSensitiveText } from './security';
 
 /**
  * 判断是否为 JSON 解析错误
@@ -29,9 +30,23 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
-  const publicError = toPublicError(error);
+  const publicError = isHttpError(error)
+    ? {
+        statusCode: error.statusCode,
+        code: error.code,
+        message: redactSensitiveText(error.message),
+      }
+    : {
+        statusCode: 500,
+        code: 'INTERNAL_ERROR',
+        message: '服务器内部错误',
+      };
+  const internalMessage =
+    error instanceof Error ? error.message : String(error);
   logError(
-    `${req.method} ${req.path} -> ${publicError.statusCode} ${publicError.code}: ${publicError.message}`,
+    redactSensitiveText(
+      `${req.method} ${req.path} -> ${publicError.statusCode} ${publicError.code}: ${internalMessage}`,
+    ),
   );
 
   if (res.headersSent) {

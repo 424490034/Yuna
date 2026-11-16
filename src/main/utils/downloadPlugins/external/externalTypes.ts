@@ -17,7 +17,15 @@ export type DownloadPluginSourceType =
   | 'builtin'
   | 'directory'
   | 'zip'
-  | 'moext';
+  | 'yunaext';
+
+/** 插件安装归属 */
+export interface DownloadPluginOwner {
+  /** 归属身份标识 */
+  id: string;
+  /** 归属租户标识 */
+  tenantId: string;
+}
 
 /** 外部插件安装记录 */
 export interface DownloadPluginInstallRecord {
@@ -26,7 +34,7 @@ export interface DownloadPluginInstallRecord {
   /** 插件版本 */
   version: string;
   /** 来源类型 */
-  sourceType: 'directory' | 'zip' | 'moext';
+  sourceType: 'directory' | 'zip' | 'yunaext';
   /** 原始来源路径 */
   sourcePath: string;
   /** 安装目录 */
@@ -37,6 +45,10 @@ export interface DownloadPluginInstallRecord {
   signatureStatus?: PackageSignatureStatus;
   /** 签名密钥标识 */
   signatureKeyId?: string;
+  /** 归属身份标识 */
+  ownerId?: string;
+  /** 归属租户标识 */
+  tenantId?: string;
   /** 安装时间 */
   installedAt: number;
   /** 更新时间 */
@@ -62,7 +74,7 @@ export interface DownloadPluginPackage {
   /** 插件清单 */
   manifest: DownloadPluginManifest;
   /** 来源类型 */
-  sourceType: 'directory' | 'zip' | 'moext';
+  sourceType: 'directory' | 'zip' | 'yunaext';
   /** 原始来源路径 */
   sourcePath: string;
   /** 暂存目录 */
@@ -220,6 +232,8 @@ export interface DownloadPluginInstallOptions {
   confirm?: boolean;
   /** 用户授予的可选权限 */
   grants?: PluginGrantsMap;
+  /** 安装归属，缺省归内置操作员 */
+  owner?: DownloadPluginOwner;
 }
 
 /** 外部插件安装结果 */

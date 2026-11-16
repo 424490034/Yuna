@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import path from 'node:path';
@@ -34,6 +35,12 @@ import { createHistoryStore } from './history/historyStore';
 import { logError, logInfo, logWarn } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
 import { createBridgeRuntime } from './bridgeSecure';
+import {
+  createNasRuntime,
+  prepareNasSocket,
+  secureNasSocket,
+  type NasPlatformRuntime,
+} from './platform';
 
 /**
  * 启动 Headless Server
@@ -41,13 +48,26 @@ import { createBridgeRuntime } from './bridgeSecure';
 const main = async (): Promise<void> => {
   const config = loadServerConfig();
   await ensureDirectoryExists(config.downloadDir);
+  const nasRuntime: NasPlatformRuntime | null =
+    config.nas.mode === 'operator' ? null : createNasRuntime(config.nas);
 
-  const operator = provisionOperatorToken({
-    dataDir: config.dataDir,
-    bindLoopback: config.bindLoopback,
-    env: { ...process.env, YUNA_OPERATOR_TOKEN_FILE: config.operatorTokenFile },
-  });
-  config.authToken = operator.token;
+  let operatorToken = '';
+  let operatorSource = '';
+  let operatorFilePath = '';
+  if (!nasRuntime) {
+    const operator = provisionOperatorToken({
+      dataDir: config.dataDir,
+      bindLoopback: config.bindLoopback,
+      env: {
+        ...process.env,
+        YUNA_OPERATOR_TOKEN_FILE: config.operatorTokenFile,
+      },
+    });
+    operatorToken = operator.token;
+    operatorSource = operator.source;
+    operatorFilePath = operator.filePath;
+  }
+  config.authToken = operatorToken;
   const deviceTokens = createDeviceTokenStore(config.deviceTokensFile);
   deviceTokens.load();
   const pairing = createPairingService({ store: deviceTokens });
@@ -247,27 +267,46 @@ const main = async (): Promise<void> => {
   const app = createApp({
     config,
     core,
-    auth: { operatorToken: operator.token, deviceTokens, pairing },
+    auth: { operatorToken, deviceTokens, pairing },
     bridge,
     nat: natService,
     geoip: geoipService,
     speedLimit: speedLimitService,
     media: mediaService,
     plugins: pluginManager,
+    nas: nasRuntime,
   });
   const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);
   bridge?.attach(server);
 
-  await new Promise<void>((resolve, reject) => {
-    const onError = (error: Error): void => {
-      reject(error);
-    };
-    server.once('error', onError);
-    server.listen(config.port, config.host, () => {
-      server.off('error', onError);
-      resolve();
+  if (nasRuntime) {
+    await prepareNasSocket(config.nas.socketPath);
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error): void => {
+        reject(error);
+      };
+      server.once('error', onError);
+      server.listen(config.nas.socketPath, () => {
+        server.off('error', onError);
+        resolve();
+      });
     });
-  });
+    await secureNasSocket(
+      config.nas.socketPath,
+      config.nas.socketGroup,
+    );
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error): void => {
+        reject(error);
+      };
+      server.once('error', onError);
+      server.listen(config.port, config.host, () => {
+        server.off('error', onError);
+        resolve();
+      });
+    });
+  }
 
   const historyTimer = setInterval(() => {
     void core.captureHistory().catch((error: unknown) => {
@@ -281,14 +320,24 @@ const main = async (): Promise<void> => {
     logError(`采集下载历史失败：${message}`);
   });
 
-  logInfo(`listening on ${tls ? 'https' : 'http'}://${config.host}:${config.port}`);
+  if (nasRuntime) {
+    logInfo(
+      `listening on unix:${config.nas.socketPath} (${config.nas.platform})`,
+    );
+  } else {
+    logInfo(
+      `listening on ${tls ? 'https' : 'http'}://${config.host}:${config.port}`,
+    );
+  }
   logInfo(`aria2 rpc: ${config.aria2RpcUrl}`);
   logInfo(`download dir: ${config.downloadDir}`);
   logInfo(`history file: ${config.historyFile}`);
-  if (!config.authToken) {
+  if (nasRuntime) {
+    logInfo(`nas auth mode: ${config.nas.mode}`);
+  } else if (!config.authToken) {
     logInfo('auth token 未设置，仅允许本机访问');
-  } else if (operator.source === 'file') {
-    logInfo(`operator token file: ${operator.filePath}`);
+  } else if (operatorSource === 'file') {
+    logInfo(`operator token file: ${operatorFilePath}`);
   }
 
   /**
@@ -305,6 +354,9 @@ const main = async (): Promise<void> => {
     pluginManager.flush();
     bridge?.close();
     server.close((error) => {
+      if (nasRuntime) {
+        rmSync(config.nas.socketPath, { force: true });
+      }
       if (error) {
         logError(error.message);
         process.exit(1);

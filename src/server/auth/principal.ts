@@ -8,10 +8,11 @@ export type PrincipalSource =
   | 'operator-token'
   | 'device-token'
   | 'loopback'
-  | 'session';
+  | 'session'
+  | 'nas';
 
 /** 外部身份提供方 */
-export type IdentityProvider = 'oidc' | 'ldap';
+export type IdentityProvider = 'oidc' | 'ldap' | 'synology' | 'fnos';
 
 /** 请求身份 */
 export interface Principal {
@@ -89,6 +90,7 @@ export const createUserPrincipal = (input: {
   tenantId: string;
   roles: Role[];
   provider: IdentityProvider;
+  source?: PrincipalSource;
 }): Principal => ({
   id: input.id,
   kind: 'user',
@@ -96,7 +98,7 @@ export const createUserPrincipal = (input: {
   displayName: input.displayName || input.username,
   tenantId: input.tenantId,
   roles: input.roles.length > 0 ? input.roles : ['viewer'],
-  source: 'session',
+  source: input.source ?? 'session',
   provider: input.provider,
 });
 

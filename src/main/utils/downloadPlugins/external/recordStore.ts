@@ -17,6 +17,31 @@ import type {
 /** 安装记录文件名 */
 const RECORD_FILE_NAME = 'installed.json';
 
+/** 默认归属身份标识 */
+export const DEFAULT_PLUGIN_OWNER_ID = 'operator';
+
+/** 默认归属租户标识 */
+export const DEFAULT_PLUGIN_TENANT_ID = 'default';
+
+/**
+ * 归一化插件归属，缺失归属按内置操作员处理
+ * @param value 归属输入
+ * @returns 归属身份与租户
+ */
+export const normalizePluginOwner = (value?: {
+  ownerId?: unknown;
+  tenantId?: unknown;
+}): { ownerId: string; tenantId: string } => ({
+  ownerId:
+    typeof value?.ownerId === 'string' && value.ownerId.trim()
+      ? value.ownerId.trim()
+      : DEFAULT_PLUGIN_OWNER_ID,
+  tenantId:
+    typeof value?.tenantId === 'string' && value.tenantId.trim()
+      ? value.tenantId.trim()
+      : DEFAULT_PLUGIN_TENANT_ID,
+});
+
 /** 判断是否为普通对象 */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -112,11 +137,14 @@ const normalizeRecord = (
   const sourceType =
     value.sourceType === 'zip'
       ? 'zip'
-      : value.sourceType === 'moext'
-        ? 'moext'
+      : value.sourceType === 'yunaext' || value.sourceType === 'moext'
+        ? 'yunaext'
         : 'directory';
+  const owner = normalizePluginOwner(value);
   return {
     id: value.id,
+    ownerId: owner.ownerId,
+    tenantId: owner.tenantId,
     version: value.version,
     sourceType,
     sourcePath:
@@ -187,7 +215,11 @@ export const createExternalPluginRecordStore = (
       try {
         mkdirSync(path.dirname(filePath), { recursive: true });
         const temporaryPath = `${filePath}.tmp`;
-        writeFileSync(temporaryPath, JSON.stringify(state), 'utf8');
+        writeFileSync(
+          temporaryPath,
+          JSON.stringify(normalizeState(state)),
+          'utf8',
+        );
         renameSync(temporaryPath, filePath);
       } catch (error) {
         aria2Logger.warn(

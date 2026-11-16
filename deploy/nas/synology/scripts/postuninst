@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/usr/bin:/bin
+# 卸载默认保留 var/data、directories.json 与下载文件。
+exit 0

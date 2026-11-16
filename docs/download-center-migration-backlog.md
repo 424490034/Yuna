@@ -47,12 +47,12 @@
 | 状态 | ID | 任务 | 参考侧 / 当前缺口 | 验收要点 |
 | --- | --- | --- | --- | --- |
 | [ ] | DC-MIG-001 | 修复 Docker 构建上下文与运行依赖 | 当前 `Dockerfile:6` 只复制 `src/server`，`.dockerignore:1-5` 排除 `src/main`、`src/shared`；但服务端依赖 `src/server/index.ts:32`、`src/server/bridgeSecure/runtime.ts:8`、`src/server/core/plugins/executor.ts:5` 等。运行镜像 `Dockerfile:27` 只安装 `express`，缺 `ws`、`semver`、`yauzl`、`quickjs-wasi`、`@motrix/nat-api` 等 | `docker build` 成功；`docker compose up` 后 `/api/health` 返回正常；Web UI 可打开；容器内无 `Cannot find module` |
-| [ ] | DC-MIG-002 | Headless 角色权限收口 | `src/server/middleware/auth.ts:123` 已有 `requireRoles`，但 `src/server/app.ts:147-168` 只挂认证中间件；`settings`、`nat`、`geoip`、`speedLimit`、`media`、`plugins` 路由未校验角色。参考侧为 operator 全局门禁 | viewer/普通 user 调设置、NAT、GeoIP、限速、媒体、插件安装/命令均返回 403；拒绝写入审计日志 |
-| [ ] | DC-MIG-003 | Headless 任务归属收口 | 下载任务已有 `src/server/auth/ownership.ts`，但媒体/插件任务无 owner；`src/server/routes/media.ts` 无 principal，`src/server/core/media/types.ts` 无 `ownerId` | user A 不能查看/取消/删除 user B 的媒体任务；插件任务与安装记录按租户/用户隔离；直写 aria2/MDXP 任务有明确 owner 规则 |
-| [ ] | DC-MIG-004 | 明确并补齐 Headless Web UI 交付边界 | 当前 `src/server/web/index.html:23-180` 仅有统计、连接、Tracker、设备配对、添加任务、任务列表；缺历史、通知、插件、设置、BT 文件选择、批量移动/重下/停止做种/删除文件、目录浏览。`docs/headless-server.md:572` 已声明为“基础能力” | 若承诺参考对等：上述页面/操作可在 Web UI 完成；若只承诺基础版：文档、入口和验收标准同步改名，不再宣称完整 Web 客户端 |
-| [ ] | DC-MIG-005 | 补齐 NAS 平台适配与打包 | 当前 `src/server/platform` 不存在；无 Synology/fnOS/通用 NAS 的文件浏览、删除、打开、账号认证、客户端网关、任务归属、恢复访问；`deploy/nas/README.md` 仅通用 compose 说明。参考侧有 `src/server/platform/{synology,fnos,nas}` 与 `packaging/{synology,fnos}` | 群晖/fnOS 至少完成登录、目录选择、文件打开/删除、任务归属；产出可安装包或明确不支持；NAS 冒烟用例通过 |
-| [ ] | DC-MIG-006 | 决策插件与 MDXP 是否与参考生态互通 | 当前只接受 `engines.yuna`（`src/main/utils/downloadPlugins/external/manifestValidator.ts:109-117`），沙箱注入 `globalThis.yuna`（`sandbox/bootstrapSource.ts:157-180`）；MDXP 握手为 `yuna/initialize`（`src/server/mdxp/constants.ts:5`）。参考侧为 `engines.motrix`、`motrix:plugin-api`、`motrix/initialize` | 二选一：① 增加兼容层/别名/协议协商，参考插件与参考客户端可直接连接；② 明确声明仅自有生态，市场、CLI、扩展、文档统一收口，不再以“完整搬运”验收 |
-| [ ] | DC-MIG-007 | 公开部署安全基线 | `docs/headless-server.md:583` 已声明绑定 `0.0.0.0` 时缺少速率限制与自动锁定；Cookie 会话缺 CSRF 防护；CORS/反向代理信任边界、启动密钥注入、TLS 强制策略未收口 | 登录/配对/命令接口有限流与锁定；Cookie 写操作有 CSRF 校验；公开绑定必须配置 TLS 或可信反代；密钥不出现在日志/URL；安全头验证通过 |
+| [x] | DC-MIG-002 | Headless 角色权限收口 | `app.ts` 已按路径挂 `requireRoles`：settings/tracker 同步、NAT、GeoIP、限速、插件仅 operator/admin；媒体允许 operator/admin/downloader，viewer 拒绝；越权写 `permission.denied` 审计 | viewer 拒绝管理面与媒体；downloader 拒绝管理面但可管理自己的媒体；operator/admin 放行；审计覆盖通过 |
+| [x] | DC-MIG-003 | Headless 任务归属收口 | 媒体任务已有 `ownerId` 持久化与全链路隔离；插件安装记录写入 `ownerId/tenantId` 并按身份过滤；MDXP `download/add` 认领任务，`task/list/get/pause/resume/remove` 按归属校验 | user A 不能查看/取消/删除 user B 的媒体任务；插件任务与安装记录按租户/用户隔离；直写 aria2/MDXP 任务有明确 owner 规则 |
+| [ ] | DC-MIG-004 | 明确并补齐 Headless Web UI 交付边界 | 已覆盖下载、媒体、历史、通知、插件、设置六分区，以及 BT 文件选择、批量操作、目录浏览、NAT/GeoIP 设置写入、插件更新；仍缺通知偏好持久化、任务分页与任务 SSE 实时刷新 | 若承诺参考对等：上述页面/操作可在 Web UI 完成；若只承诺基础版：文档、入口和验收标准同步改名，不再宣称完整 Web 客户端 |
+| [ ] | DC-MIG-005 | 补齐 NAS 平台适配与打包 | 已落地通用 NAS 层、Synology DSM、fnOS、部署骨架、账号认证、文件浏览/删除、任务归属，以及批量删除文件前的归属与 `deletable` ACL 校验；真实 DSM/fnOS、File Station、Package Center 与 Web UI 子路径仍待实机验证 | 群晖/fnOS 至少完成登录、目录选择、文件打开/删除、任务归属；产出可安装包或明确不支持；NAS 冒烟用例通过 |
+| [x] | DC-MIG-006 | 插件与 MDXP 生态收口 | 已确认只维护 Yuna 自有生态：外部清单只接受 `engines.yuna`，包格式为目录/`.zip`/`.yunaext`，MDXP 固定 `yuna/initialize` 与现有方法名；市场、CLI、浏览器扩展、签名与 Headless 文档统一口径 | 非 Yuna 引擎返回 `PLUGIN_ENGINE_UNSUPPORTED` 或明确提示；非 Yuna 包扩展名被拒绝；外部 `initialize` 别名返回 `-32601`；文档不再承诺外部互通 |
+| [x] | DC-MIG-007 | 公开部署安全基线 | `docs/headless-server.md:583` 已声明绑定 `0.0.0.0` 时缺少速率限制与自动锁定；Cookie 会话缺 CSRF 防护；CORS/反向代理信任边界、启动密钥注入、TLS 强制策略未收口 | 登录/配对/命令接口有限流与锁定；Cookie 写操作有 CSRF 校验；公开绑定必须配置 TLS 或可信反代；密钥不出现在日志/URL；安全头验证通过 |
 
 ---
 
@@ -111,7 +111,7 @@
 | --- | --- | --- | --- | --- |
 | [ ] | DC-MIG-090 | 桌面安装包与平台安装/卸载验证 | 当前已有 `package`/`package:win`/`package:mac`/`package:linux` 脚本，但未形成下载中心交付验收；需验证协议、文件关联、原生主机、托盘/自启、单实例 | Windows/macOS/Linux 干净环境安装、启动、卸载通过；`magnet:`/`.torrent`/自有协议可唤起；注册表/LaunchAgent/desktop 文件无残留 |
 | [ ] | DC-MIG-091 | 浏览器扩展可发布产物 | 当前 `resources/download-extension` 有 Chrome/Edge/Firefox 资源与 `build:extension-secure`；缺商店包、版本清单、原生主机 ID 绑定、发布说明 | 三浏览器可加载/安装；原生消息主机配对成功；`test:e2e:extension` 通过；商店/侧载包可复现 |
-| [ ] | DC-MIG-092 | CLI 发布包 | 当前 `tools/download-cli` 为 `private: true`，仅源码与本地测试；缺可发布包名、版本策略、npm pack 产物、Node 兼容矩阵 | `npm pack` 可安装；`yuna-download --help` 正常；远程配对/添加/查询/暂停/删除通过；版本与协议文档一致 |
+| [x] | DC-MIG-092 | CLI 发布包 | 已移除 `private`，补齐发布元数据、`files`、Node 兼容矩阵、SemVer 策略、CHANGELOG、MIT LICENSE 与发布检查脚本；npm tarball 可安装并运行 `--help`，尚未发布到 npm | `npm pack` 可安装；`yuna-download --help` 正常；远程配对/添加/查询/暂停/删除通过；版本与协议文档一致 |
 | [ ] | DC-MIG-093 | 插件 SDK 与开发工具链 | 当前有外部插件运行时与清单校验，但无独立 SDK、TypeScript API、脚手架、validate/package/sign 工具与示例插件 | 第三方可按文档创建插件；脚手架生成可运行；validate/package/sign 通过；示例插件在桌面与 Headless 均可运行 |
 | [ ] | DC-MIG-094 | 插件市场治理与信任锚 | 当前有远程市场、发布者信任、安全公告、更新扫描；仍缺信任锚轮换、签名撤销、私有/离线市场、发布者吊销后的本地处置 | 信任锚可轮换且旧包按策略失效；撤销列表生效；私有市场可配；离线环境可导入/校验 |
 | [ ] | DC-MIG-095 | Web UI 登录与后台管理 | 当前 Web UI 主要使用操作员令牌，缺浏览器登录/登出、OIDC/LDAP 跳转、用户/角色/会话/审计页面；`docs/headless-server.md:637` 声明无前端登录页 | 浏览器可登录/登出；OIDC/LDAP 流程可用；管理员可管理用户/角色/会话/审计；Cookie 会话有 CSRF 防护 |
@@ -149,7 +149,7 @@
 | [ ] | DC-MIG-073 | Web UI 国际化 | 当前 `src/server/web/index.html` 全中文硬编码；参考 Web UI 复用 i18n 多语言 | Web UI 跟随语言设置；中英文完整；无硬编码文案 |
 | [ ] | DC-MIG-074 | 测试空档补齐 | `package.json:105` 为 jest；`src/server/web/app.js`、`ui.js` 无测试；`useTaskActions.ts`、`useDownloadTasks.ts`、`useDownloadStats.ts`、`useTaskDetail.ts`、`useMagnetMetadataSelection.ts` 无测试；跨目录构建无回归 | 新增 Web UI 冒烟、关键 hook、Docker 构建前置检查；CI 可阻断回归 |
 | [ ] | DC-MIG-075 | 超大页面拆分 | `Downloads/index.tsx` 约 1194 行；`Notifications/index.tsx` 约 555 行；`Plugins/index.tsx` 约 445 行；超出仓库 250 行规范 | 按组件/hook 拆分后行为不变；测试通过；无循环依赖 |
-| [ ] | DC-MIG-076 | 文档与实现漂移修正 | `docs/headless-server.md:570` 仍称 NAT/GeoIP/限速未接线；`:636` 称装配层待接入；`docs/download-plugins-signing.md:83` 称没有在线市场，但远程市场已实现 | 文档只描述当前真实行为；能力、限制、环境变量、验收命令一致 |
+| [ ] | DC-MIG-076 | 文档与实现漂移修正 | `docs/headless-server.md:570` 仍称 NAT/GeoIP/限速未接线；`:636` 称装配层待接入；插件签名的在线市场表述已在 DC-MIG-006 修正 | 文档只描述当前真实行为；能力、限制、环境变量、验收命令一致 |
 | [ ] | DC-MIG-077 | 清理无对应实现的 i18n 残留 | 下载中心 i18n 字典存在无 UI 调用的键；无法通过 key 使用率判断哪些功能已落地 | 产出 key 使用率报告；删除或隐藏无入口文案；i18n key 与功能一一对应 |
 | [ ] | DC-MIG-078 | Safari 扩展与浏览器覆盖 | 当前 `resources/safari-web-extension/README.md` 声明未接入 Xcode 工程；参考侧有 Safari 扩展入口 | 若需完整浏览器覆盖：Safari 扩展可构建/安装/配对；否则文档明确不支持 |
 | [ ] | DC-MIG-079 | 浏览器扩展身份与配对硬化 | 当前原生主机有 Chrome/Edge/Firefox 清单，但无官方扩展 ID/attestation 校验；参考侧有扩展白名单与来源校验 | 仅允许受信扩展 ID；配对请求可识别来源；拒绝未知扩展 |
@@ -177,8 +177,8 @@
 | --- | --- | --- | --- |
 | [ ] | DC-ACC-001 | Docker 构建与启动 | `docker build` 成功；`docker compose up -d --wait` 成功；`/api/health` 正常；Web UI 可打开 |
 | [ ] | DC-ACC-002 | 角色矩阵 | viewer/user/admin 对 settings、nat、geoip、speedLimit、media、plugins、tasks 的读写结果符合权限矩阵；越权有审计 |
-| [ ] | DC-ACC-003 | 插件生态 | 自有插件安装/启用/命令/卸载通过；若承诺互通，参考格式插件包可安装运行；SDK 示例可构建 |
-| [ ] | DC-ACC-004 | MDXP 客户端 | 自有 CLI 可连接；若承诺互通，参考客户端 `initialize` 与方法集通过；幂等与重连通过 |
+| [ ] | DC-ACC-003 | 插件生态 | Yuna 自有插件安装/启用/命令/卸载通过；非 Yuna 引擎或包格式被拒绝；不作外部插件格式互通验收 |
+| [ ] | DC-ACC-004 | MDXP 客户端 | Yuna 自有 CLI 可连接；`yuna/initialize` 与固定方法集通过；未知方法返回 `-32601`；幂等与重连通过 |
 | [ ] | DC-ACC-005 | NAS 场景 | 登录、目录选择、文件打开/删除、任务归属、Web UI 可用；或明确不支持并移出交付承诺 |
 | [ ] | DC-ACC-006 | 桌面实机回归 | 新建/暂停/恢复/重试/重下/删除/做种/媒体/通知/插件/设置闭环；明暗主题无空白/重复区块 |
 | [ ] | DC-ACC-007 | 自动化门禁 | 定向 Jest、typecheck、server:typecheck、rules:check、build 全部通过；新增任务附测试 |
@@ -213,3 +213,14 @@
 4. 补 `DC-MIG-020`～`DC-MIG-031`：插件操作/调用图、Dashboard、下载页交互、新建任务、Onboarding、菜单、CLI、FFmpeg、OIDC/LDAP。
 5. 补 `DC-MIG-040`～`DC-MIG-052`：Headless 落盘、Tracker、存储目录、上传、幂等、桥接安全、DTO、持久化、插件源、媒体通知。
 6. 最后处理 P2 与验收门禁；`DC-MIG-076`、`DC-MIG-077`、`DC-MIG-100`、`DC-MIG-101`、`DC-MIG-103` 必须与功能同步完成，避免文档、文案、可访问性与安全在交付前返工。
+
+## 11. 当前实施进度
+
+- `DC-MIG-001`：Dockerfile、`.dockerignore` 与专用依赖清单已修复；本地等价构建、启动、`/api/health`、Web UI 资源验证通过。Docker daemon 当前不可用，真实 `docker build` 仍待执行。
+- `DC-MIG-002`：已完成并标记。
+- `DC-MIG-003`：媒体任务 `ownerId`、持久化、列表/详情/控制/清理隔离已完成；插件安装记录新增 `ownerId/tenantId` 并兼容旧记录；MDXP 任务创建认领归属，查询与控制按身份隔离。
+- `DC-MIG-004`：Web UI 已覆盖下载、媒体、历史、通知、插件、设置六个分区，新增受保护目录浏览、NAT/GeoIP 设置写入、插件更新入口；通知偏好持久化、任务分页与任务 SSE 实时刷新仍待补齐。
+- `DC-MIG-005`：通用 NAS 层、Synology DSM、fnOS、部署骨架、任务归属与批量删除文件 ACL 校验已落地；真实 DSM/fnOS 环境、File Station、Package Center 与 Web UI 子路径仍待实机验证。
+- `DC-MIG-006`：已完成并标记。
+- `DC-MIG-007`：已完成并标记。
+- `DC-MIG-092`：CLI 发布包已收口，`npm pack` tarball 可安装且 `yuna-download --help` 正常；尚未发布到 npm，Electron 远程 CLI E2E 未运行。

@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import { HttpError } from '../core/errors';
+import { MDXP_METHODS, MDXP_PROTOCOL_VERSION } from '../mdxp/constants';
 import { request, startHarness, task } from './helpers/serverHarness';
 
 /** 认证头 */
@@ -22,6 +23,29 @@ const rpc = async (port: number, method: string, params: unknown = {}) =>
   });
 
 describe('mdxp router', () => {
+  it('初始化方法名固定为 yuna/initialize 且不提供外部别名', async () => {
+    expect(MDXP_METHODS.initialize).toBe('yuna/initialize');
+    const harness = await startHarness();
+    try {
+      const response = await rpc(harness.port, 'yuna/initialize', {
+        protocolVersion: MDXP_PROTOCOL_VERSION,
+      });
+      expect(response.status).toBe(200);
+      const result = response.body?.result as {
+        protocolVersion: string;
+        server: { name: string };
+      };
+      expect(result.protocolVersion).toBe(MDXP_PROTOCOL_VERSION);
+      expect(result.server.name).toBe('yuna-download');
+
+      const alias = await rpc(harness.port, 'external/initialize');
+      expect(alias.status).toBe(404);
+      expect((alias.body?.error as { code: number }).code).toBe(-32601);
+    } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  });
+
   it('返回任务列表与统计', async () => {
     const harness = await startHarness();
     try {

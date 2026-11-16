@@ -68,7 +68,7 @@ export const buildRemotePackageFileName = (
   url: string,
 ): string => {
   const pathname = new URL(url).pathname.toLowerCase();
-  const extension = pathname.endsWith('.moext') ? '.moext' : '.zip';
+  const extension = pathname.endsWith('.yunaext') ? '.yunaext' : '.zip';
   return `${toSlug(id)}-${toSlug(version)}${extension}`;
 };
 

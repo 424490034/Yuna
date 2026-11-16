@@ -1,3 +1,4 @@
+import type { Principal } from '../../auth/principal';
 import type { DirectoryPolicy } from '../types';
 import type {
   MediaDownloadKind,
@@ -58,6 +59,8 @@ export interface MediaCreateInput {
 export interface MediaTask {
   /** 任务标识 */
   id: string;
+  /** 归属身份标识 */
+  ownerId: string;
   /** 清单地址 */
   url: string;
   /** 媒体类型 */
@@ -213,25 +216,28 @@ export interface MediaServiceDeps {
 /** 媒体服务 */
 export interface MediaService {
   /** 创建任务并立即返回 */
-  create(input: MediaCreateInput): Promise<MediaTask>;
+  create(input: MediaCreateInput, principal?: Principal): Promise<MediaTask>;
   /** 查询任务列表 */
-  list(query?: MediaTaskQuery): MediaTask[];
+  list(query?: MediaTaskQuery, principal?: Principal): MediaTask[];
   /** 查询单个任务 */
-  get(id: string): MediaTask | undefined;
+  get(id: string, principal?: Principal): MediaTask | undefined;
   /** 暂停任务 */
-  pause(id: string): Promise<MediaTask>;
+  pause(id: string, principal?: Principal): Promise<MediaTask>;
   /** 恢复任务 */
-  resume(id: string): Promise<MediaTask>;
+  resume(id: string, principal?: Principal): Promise<MediaTask>;
   /** 取消任务 */
-  cancel(id: string): Promise<MediaTask>;
+  cancel(id: string, principal?: Principal): Promise<MediaTask>;
   /** 重试失败或取消的任务 */
-  retry(id: string): Promise<MediaTask>;
+  retry(id: string, principal?: Principal): Promise<MediaTask>;
   /** 清理已结束任务 */
-  clearFinished(): number;
+  clearFinished(principal?: Principal): number;
   /** 查询 FFmpeg 状态 */
   ffmpegStatus(): MediaFfmpegStatus;
   /** 等待任务结束 */
-  waitForCompletion(id: string): Promise<MediaTask | undefined>;
+  waitForCompletion(
+    id: string,
+    principal?: Principal,
+  ): Promise<MediaTask | undefined>;
   /** 释放全部运行资源 */
   dispose(): void;
 }

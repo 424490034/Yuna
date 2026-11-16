@@ -1,7 +1,7 @@
-/** MDXP 兼容协议版本 */
+/** Yuna MDXP 自有协议版本 */
 export const MDXP_PROTOCOL_VERSION = '1.0';
 
-/** 支持的方法 */
+/** 支持的固定方法名 */
 export const MDXP_METHODS = {
   /** 初始化 */
   initialize: 'yuna/initialize',

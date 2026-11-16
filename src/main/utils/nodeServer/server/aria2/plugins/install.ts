@@ -9,7 +9,7 @@ import type { PluginGrantsMap } from '../../../../downloadPlugins/permissionType
 
 /** 安装外部插件请求 */
 export interface InstallDownloadPluginRequest {
-  /** 插件来源目录、zip 或 moext 路径 */
+  /** 插件来源目录、zip 或 yunaext 路径 */
   sourcePath: string;
   /** 用户是否已确认权限差异 */
   confirm?: boolean;

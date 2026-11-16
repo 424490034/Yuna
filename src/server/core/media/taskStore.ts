@@ -1,6 +1,7 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { OPERATOR_PRINCIPAL_ID } from '../../auth/principal';
 import type {
   MediaCreateInput,
   MediaFailureReason,
@@ -128,6 +129,7 @@ const parseTask = (value: unknown): PersistedMediaTask | undefined => {
   const input = parseInput(value.input) ?? { url, kind, dir, filename };
   const task: PersistedMediaTask = {
     id,
+    ownerId: readString(value.ownerId) || OPERATOR_PRINCIPAL_ID,
     url,
     kind,
     dir,

@@ -1,4 +1,9 @@
 import { Router, type RequestHandler } from 'express';
+import {
+  isUnrestrictedPrincipal,
+  OPERATOR_PRINCIPAL_ID,
+  type Principal,
+} from '../auth/principal';
 import { HttpError } from '../core/errors';
 import {
   readCommandName,
@@ -11,10 +16,41 @@ import type {
   PluginDescriptor,
   PluginDiagnostics,
   PluginInstallOptions,
+  PluginInstallRecord,
   PluginInstallResult,
 } from '../core/plugins/types';
 import { asyncHandler } from '../middleware/asyncHandler';
+import { readPrincipal } from '../middleware/auth';
 import { readBodyObject, readRequiredString } from './validation';
+
+/** 默认归属租户标识 */
+const DEFAULT_TENANT_ID = 'default';
+
+/**
+ * 判断安装记录是否可被当前身份访问
+ * @param record 安装记录
+ * @param principal 当前身份
+ * @returns 是否可访问
+ */
+const canAccessRecord = (
+  record: PluginInstallRecord | undefined,
+  principal: Principal | null,
+): boolean => {
+  if (!principal || isUnrestrictedPrincipal(principal)) {
+    return true;
+  }
+  const ownerId = record?.ownerId ?? OPERATOR_PRINCIPAL_ID;
+  const tenantId = record?.tenantId ?? DEFAULT_TENANT_ID;
+  return ownerId === principal.id && tenantId === principal.tenantId;
+};
+
+/**
+ * 构造插件不存在错误，未命中时不泄漏存在性
+ * @param pluginId 插件标识
+ * @returns HTTP 错误
+ */
+const pluginNotFoundError = (pluginId: string): HttpError =>
+  new HttpError(404, 'PLUGIN_NOT_FOUND', `插件不存在：${pluginId}`);
 
 /** 插件路由服务 */
 export interface PluginsRouteService {
@@ -66,11 +102,33 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     router.use(deps.requireAuth);
   }
 
+  /**
+   * 读取当前身份可访问的插件，未命中按不存在处理
+   * @param pluginId 插件标识
+   * @param principal 当前身份
+   * @returns 插件摘要
+   */
+  const requireAccessiblePlugin = (
+    pluginId: string,
+    principal: Principal | null,
+  ): PluginDescriptor => {
+    const plugin = deps.plugins.get(pluginId);
+    if (!plugin || !canAccessRecord(plugin.record, principal)) {
+      throw pluginNotFoundError(pluginId);
+    }
+    return plugin;
+  };
+
   router.get(
     '/plugins',
     asyncHandler(async (_req, res) => {
+      const principal = readPrincipal(res);
       const plugins = await runPluginAction(() => deps.plugins.list());
-      res.status(200).json({ plugins });
+      res.status(200).json({
+        plugins: plugins.filter((plugin) =>
+          canAccessRecord(plugin.record, principal),
+        ),
+      });
     }),
   );
 
@@ -88,17 +146,10 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     '/plugins/:pluginId',
     asyncHandler(async (req, res) => {
       const pluginId = readPluginId(req.params.pluginId);
-      const plugin = await runPluginAction(() => {
-        const found = deps.plugins.get(pluginId);
-        if (!found) {
-          throw new HttpError(
-            404,
-            'PLUGIN_NOT_FOUND',
-            `插件不存在：${pluginId}`,
-          );
-        }
-        return found;
-      });
+      const principal = readPrincipal(res);
+      const plugin = await runPluginAction(() =>
+        requireAccessiblePlugin(pluginId, principal),
+      );
       res.status(200).json({ plugin });
     }),
   );
@@ -108,8 +159,15 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     asyncHandler(async (req, res) => {
       const body = readBodyObject(req.body);
       const sourcePath = readRequiredString(body.sourcePath, 'sourcePath');
+      const principal = readPrincipal(res);
+      const options: PluginInstallOptions = principal
+        ? {
+            ...readInstallOptions(body),
+            owner: { id: principal.id, tenantId: principal.tenantId },
+          }
+        : readInstallOptions(body);
       const result = await runPluginAction(() =>
-        deps.plugins.install(sourcePath, readInstallOptions(body)),
+        deps.plugins.install(sourcePath, options),
       );
       res.status(201).json(result);
     }),
@@ -121,6 +179,8 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
       const pluginId = readPluginId(req.params.pluginId);
       const body = readBodyObject(req.body);
       const sourcePath = readRequiredString(body.sourcePath, 'sourcePath');
+      const principal = readPrincipal(res);
+      requireAccessiblePlugin(pluginId, principal);
       const result = await runPluginAction(() =>
         deps.plugins.update(
           pluginId,
@@ -136,6 +196,8 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     '/plugins/:pluginId',
     asyncHandler(async (req, res) => {
       const pluginId = readPluginId(req.params.pluginId);
+      const principal = readPrincipal(res);
+      requireAccessiblePlugin(pluginId, principal);
       await runPluginAction(() => deps.plugins.uninstall(pluginId));
       res.status(200).json({ id: pluginId, removed: true });
     }),
@@ -145,6 +207,8 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     '/plugins/:pluginId/enable',
     asyncHandler(async (req, res) => {
       const pluginId = readPluginId(req.params.pluginId);
+      const principal = readPrincipal(res);
+      requireAccessiblePlugin(pluginId, principal);
       const plugin = await runPluginAction(() =>
         deps.plugins.setEnabled(pluginId, true),
       );
@@ -156,6 +220,8 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     '/plugins/:pluginId/disable',
     asyncHandler(async (req, res) => {
       const pluginId = readPluginId(req.params.pluginId);
+      const principal = readPrincipal(res);
+      requireAccessiblePlugin(pluginId, principal);
       const plugin = await runPluginAction(() =>
         deps.plugins.setEnabled(pluginId, false),
       );

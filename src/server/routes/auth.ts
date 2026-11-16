@@ -1,4 +1,10 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from 'express';
 import { HttpError } from '../core/errors';
 import { PairingError } from '../auth/pairing';
 import { LdapError } from '../auth/ldap/client';
@@ -23,6 +29,13 @@ import {
   readRequestToken,
   tokensMatch,
 } from '../middleware/auth';
+import {
+  createRateLimitMiddleware,
+  recordRateLimitFailure,
+  recordRateLimitSuccess,
+  type RateLimitScope,
+  type SecurityRuntime,
+} from '../middleware/rateLimit';
 import type { RouteDeps } from './deps';
 import {
   readBodyObject,
@@ -59,6 +72,28 @@ const requireAuth = (deps: RouteDeps) => {
     throw new HttpError(503, 'AUTH_UNAVAILABLE', '认证运行时未就绪');
   }
   return deps.auth;
+};
+
+/**
+ * 生成作用域限流中间件
+ * @param security 安全运行时
+ * @param scope 作用域
+ * @returns 中间件列表
+ */
+const rateLimiters = (
+  security: SecurityRuntime | undefined,
+  scope: RateLimitScope,
+): RequestHandler[] => {
+  if (!security || !security.config.rateLimit.enabled) {
+    return [];
+  }
+  return [
+    createRateLimitMiddleware({
+      limiter: security[scope],
+      scope,
+      audit: security.audit,
+    }),
+  ];
 };
 
 /** 读取请求身份（公开路由自行解析） */
@@ -177,6 +212,7 @@ const auditLoginFailure = (
 export const createPublicAuthRouter = (
   deps: RouteDeps,
   services?: HeadlessAuthRuntime,
+  security?: SecurityRuntime,
 ): Router => {
   const router = Router();
 
@@ -217,6 +253,7 @@ export const createPublicAuthRouter = (
 
   router.get(
     '/auth/oidc/login',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.oidc) {
         throw new HttpError(404, 'OIDC_DISABLED', 'OIDC 登录未启用');
@@ -231,6 +268,7 @@ export const createPublicAuthRouter = (
 
   router.get(
     '/auth/oidc/callback',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.oidc) {
         throw new HttpError(404, 'OIDC_DISABLED', 'OIDC 登录未启用');
@@ -262,11 +300,13 @@ export const createPublicAuthRouter = (
           userAgent: req.header('user-agent') ?? '',
           target: 'oidc',
         });
+        recordRateLimitSuccess(res);
         res.status(302).setHeader('Location', result.returnTo || '/');
         res.end();
       } catch (caught) {
         const reason = caught instanceof OidcError ? caught.code : 'OIDC_LOGIN_FAILED';
         auditLoginFailure(services, req, 'oidc', reason);
+        recordRateLimitFailure(res);
         if (caught instanceof LoginDeniedError) {
           throw new HttpError(403, caught.code, caught.message);
         }
@@ -280,6 +320,7 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/ldap/login',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.ldap) {
         throw new HttpError(404, 'LDAP_DISABLED', 'LDAP 登录未启用');
@@ -316,6 +357,7 @@ export const createPublicAuthRouter = (
           userAgent: req.header('user-agent') ?? '',
           target: 'ldap',
         });
+        recordRateLimitSuccess(res);
         res.status(200).json({
           principal: toPrincipalSummary(issued.principal),
           expiresAt: issued.record.expiresAt,
@@ -327,6 +369,7 @@ export const createPublicAuthRouter = (
           'ldap',
           caught instanceof LdapError ? caught.code : 'LDAP_LOGIN_FAILED',
         );
+        recordRateLimitFailure(res);
         if (caught instanceof LoginDeniedError) {
           throw new HttpError(403, caught.code, caught.message);
         }
@@ -391,6 +434,7 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/pair/request',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
@@ -399,6 +443,7 @@ export const createPublicAuthRouter = (
           clientName: readOptionalString(body.clientName, 'clientName') ?? 'device',
           deviceId: readOptionalString(body.deviceId, 'deviceId'),
         });
+        recordRateLimitSuccess(res);
         res.status(201).json({
           requestId: request.requestId,
           userCode: request.userCode,
@@ -406,6 +451,7 @@ export const createPublicAuthRouter = (
           interval: 2,
         });
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),
@@ -413,13 +459,16 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/pair/poll',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
       try {
         const result = auth.pairing.poll(readRequiredString(body.requestId, 'requestId'));
+        recordRateLimitSuccess(res);
         res.status(200).json(result);
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),
@@ -437,6 +486,7 @@ export const createPublicAuthRouter = (
 export const createAuthRouter = (
   deps: RouteDeps,
   services?: HeadlessAuthRuntime,
+  security?: SecurityRuntime,
 ): Router => {
   const router = Router();
 
@@ -482,6 +532,7 @@ export const createAuthRouter = (
 
   router.post(
     '/auth/pair/approve',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
@@ -491,12 +542,14 @@ export const createAuthRouter = (
         const result = approve
           ? auth.pairing.approve(requestId)
           : auth.pairing.deny(requestId);
+        recordRateLimitSuccess(res);
         res.status(200).json({
           requestId: result.requestId,
           status: result.status,
           expiresAt: result.expiresAt,
         });
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),

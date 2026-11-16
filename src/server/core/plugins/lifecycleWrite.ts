@@ -78,12 +78,13 @@ export const installPlugin = async (
     }
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
     await fsp.rename(pkg.stagingDir, targetDir);
-    const record = buildRecord(
-      pkg.manifest,
-      { ...pkg, packageDir: targetDir },
-      preview.grants,
-      context.now(),
-    );
+    const record = buildRecord({
+      manifest: pkg.manifest,
+      source: { ...pkg, packageDir: targetDir },
+      grants: preview.grants,
+      timestamp: context.now(),
+      owner: options.owner,
+    });
     try {
       context.registry.register({
         manifest: pkg.manifest,
@@ -185,12 +186,16 @@ export const updatePlugin = async (
     }
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
     await fsp.rename(pkg.stagingDir, targetDir);
-    const record = buildRecord(
-      pkg.manifest,
-      { ...pkg, packageDir: targetDir },
-      preview.grants,
-      context.now(),
-    );
+    const record = buildRecord({
+      manifest: pkg.manifest,
+      source: { ...pkg, packageDir: targetDir },
+      grants: preview.grants,
+      timestamp: context.now(),
+      owner: {
+        id: previous.record.ownerId,
+        tenantId: previous.record.tenantId,
+      },
+    });
     record.installedAt = previous.record.installedAt;
     try {
       context.registry.replace({

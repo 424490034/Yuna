@@ -150,7 +150,7 @@ src/server/
 | POST | `/api/users/:id/disable` | 禁用用户并吊销其全部会话 |
 | POST | `/api/users/:id/enable` | 启用用户 |
 | GET | `/api/audit` | 审计分页查询，支持 `action/outcome/principalId/from/to` |
-| POST | `/mdxp` | MDXP 兼容 JSON-RPC 入口，body 上限 4MiB |
+| POST | `/mdxp` | Yuna 自有 MDXP JSON-RPC 入口，body 上限 4MiB |
 | GET | `/mdxp/events` | MDXP SSE 任务进度与统计事件 |
 | POST | `/api/tasks/:gid/select-files` | 选择 BT 任务要下载的文件，body：`{ indexes: number[] }` |
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
@@ -264,11 +264,12 @@ pnpm server:start
 
 证书与私钥必须同时配置，且私钥不得提交。需要反向代理时保持 `YUNA_TRUST_PROXY` 为空；仅在可信代理链下配置 `loopback` 或精确 IP 列表。
 
-MDXP 兼容接口：
+MDXP 接口（Yuna 自有协议）：
 
 - `POST /mdxp` 支持 `yuna/initialize`、`system/ping`、`download/add`、`task/list`、`task/get`、`task/pause`、`task/resume`、`task/remove`、`stats/get`、`engine/status`。
+- `yuna/initialize` 是固定握手方法，不提供其他生态的初始化别名；未知方法返回 JSON-RPC `-32601`。
 - `GET /mdxp/events` 使用 SSE 推送 `$/task/progress`、`$/task/completed`、`$/task/error`、`$/stats`。
-- 远程 CLI 使用设备令牌访问；本机回环仍可免密。
+- 远程 CLI 使用设备令牌访问；本机回环仍可免密。该协议只用于 Yuna Headless 客户端，不承诺兼容其他下载器的客户端或服务端。
 
 ```bash
 # 远程 CLI 配对并写入本地配置
@@ -567,24 +568,48 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_FFMPEG_PATH` | 自动探测 | Headless 媒体合并使用的 FFmpeg 路径；未设置时依次查找 PATH 与常见安装目录 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
 
-> `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 由服务装配层读取并注入到上述核心服务，`config.ts` 本轮未改动；在接线完成前这些路由与变量不会自动生效。
+> `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
 
-Web UI 支持全局速度/任务计数、添加任务、单任务与全局暂停/恢复、删除与清理记录；所有操作按钮在请求期间保持禁用并显示处理中状态。
+Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个分区：支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态。
 
 ## 5. 安全模型
 
-- 默认只绑定 `127.0.0.1`，本机可免密；绑定 `0.0.0.0` 时缺少环境令牌会自动生成 `operator-token` 文件，避免无鉴权暴露。
+- 默认只绑定 `127.0.0.1`，本机可免密；非回环绑定必须启用 TLS、声明可信反向代理，或显式设置 `YUNA_ALLOW_INSECURE_PUBLIC=1`。
 - 操作员令牌与设备令牌都使用 SHA-256 摘要后常量时间比较，支持 Bearer 与 `x-yuna-token`。
 - 设备配对令牌只下发一次，默认 5 分钟过期；设备管理只接受操作员令牌。
 - 内置 TLS 仅在证书与私钥同时配置时启用，启动时校验私钥/证书匹配；不提供忽略证书错误开关。
 - 下载目录必须为绝对路径，并位于白名单内；创建目录后再次用 `realpath` 校验，阻止符号链接逃逸。
 - aria2 选项过滤：禁止 `on-*`（命令执行钩子）、`rpc-*`、`input-file`、`save-session`、`log`、`dir`、`out`、`dht-file-path*` 等。
 - 地址仅允许配置的协议，拒绝控制字符与畸形 magnet。
-- Web UI 设置 CSP、`X-Frame-Options: DENY`、`nosniff`，API 响应 `Cache-Control: no-store`。
+- Web UI 设置 CSP、`X-Frame-Options: DENY`、`nosniff`、`Permissions-Policy`、`Cross-Origin-Opener-Policy: same-origin`；API 响应 `Cache-Control: no-store`，HSTS 仅在 TLS 请求下返回。
+- 公开绑定安全约束：监听非回环地址时必须启用内置 TLS，或通过 `YUNA_TRUST_PROXY` 声明可信反向代理；两者都缺失时拒绝装配应用并给出明确错误。NAS 网关模式由平台终止 TLS，不受该限制。确需明文公开访问时必须显式设置 `YUNA_ALLOW_INSECURE_PUBLIC=1`。
+- 登录、配对与 MDXP 命令入口启用内存滑动窗口限流；登录与配对失败达到阈值后临时锁定，超限返回 `429` 与 `Retry-After`。限流按客户端地址计数并限制键数量，普通任务轮询不受影响。
+- 携带会话 Cookie 的写请求必须通过 `Sec-Fetch-Site` 或同源 `Origin` 校验；Bearer/设备令牌与 NAS 网关身份不受影响，缺少来源头的非浏览器客户端由 `HttpOnly + SameSite` 兜底。CSRF 失败返回 `403 CSRF_REJECTED` 并写入审计。
+- 请求日志只记录方法与路径，不记录查询参数与请求体；日志与未知异常响应统一脱敏令牌、Cookie 与密钥字段。
 - 会话令牌仅以 SHA-256 摘要持久化到 `$YUNA_DATA_DIR/auth-sessions.json`，Cookie 为 `HttpOnly` 且可服务端撤销；用户表、任务归属与审计文件均以 `0600` 权限原子写入。
 - OIDC 不加载第三方库；ID Token 仅接受 `RS256/ES256/PS256`，拒绝 `none` 与未知 `kid`，并校验 `iss/aud/exp/iat/nbf/nonce/azp`。
 - LDAP 错误对外统一脱敏，不透出服务端诊断文本、DN 或凭据；启动 StartTLS 后仍按配置校验证书。
 - 任务/历史/通知按 `ownerId + tenantId` 过滤；operator/admin 为唯一跨租户角色，未知历史 GID 默认归操作员。
+
+公开部署安全配置：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `YUNA_SECURITY_RATE_LIMIT_ENABLED` | `1` | 是否启用登录/配对/MDXP 限流 |
+| `YUNA_SECURITY_LOGIN_MAX` | `10` | 登录窗口内最大请求数 |
+| `YUNA_SECURITY_LOGIN_WINDOW_MS` | `60000` | 登录限流窗口 |
+| `YUNA_SECURITY_LOGIN_MAX_FAILURES` | `5` | 登录失败锁定阈值 |
+| `YUNA_SECURITY_LOGIN_LOCK_MS` | `300000` | 登录失败锁定时间 |
+| `YUNA_SECURITY_PAIRING_MAX` | `30` | 配对窗口内最大请求数 |
+| `YUNA_SECURITY_PAIRING_WINDOW_MS` | `60000` | 配对限流窗口 |
+| `YUNA_SECURITY_PAIRING_MAX_FAILURES` | `10` | 配对失败锁定阈值 |
+| `YUNA_SECURITY_PAIRING_LOCK_MS` | `300000` | 配对失败锁定时间 |
+| `YUNA_SECURITY_MDXP_MAX` | `600` | MDXP 窗口内最大请求数，允许 4 秒轮询 |
+| `YUNA_SECURITY_MDXP_WINDOW_MS` | `60000` | MDXP 限流窗口 |
+| `YUNA_SECURITY_MDXP_MAX_FAILURES` | `50` | MDXP 失败锁定阈值 |
+| `YUNA_SECURITY_MDXP_LOCK_MS` | `60000` | MDXP 失败锁定时间 |
+| `YUNA_SECURITY_CSRF_ENABLED` | `1` | 是否校验会话 Cookie 写请求来源 |
+| `YUNA_ALLOW_INSECURE_PUBLIC` | `0` | 显式允许非回环明文公开访问 |
 
 ## 6. 运行与测试
 
@@ -621,6 +646,8 @@ docker compose up --build
 
 打开 `http://<NAS_IP>:17800`，输入 `YUNA_AUTH_TOKEN` 后即可查看与添加任务。
 
+> `.env.example` 为内网直连预置 `YUNA_ALLOW_INSECURE_PUBLIC=1`；公网部署请配置 TLS 或可信反代，并把该值改为 `0`。
+
 ## 7. NAS 部署骨架
 
 - 端口：仅暴露 `17800`；aria2 的 `6800` 只在 compose 内部网络使用。
@@ -629,6 +656,42 @@ docker compose up --build
 - 反向代理：如需 HTTPS，在 NAS 网关或反向代理中终止 TLS，并把 `17800` 作为上游。
 - 权限：容器内以 root 运行以便写入挂载目录；如 NAS 需要指定 UID/GID，可在 compose 中增加 `user: "1000:1000"` 并调整目录权限。
 
+### 7.1 NAS 认证模式
+
+`YUNA_AUTH_MODE` 选择认证模式：
+
+| 模式 | 监听 | 身份来源 |
+| --- | --- | --- |
+| `operator`（默认） | `YUNA_SERVER_HOST:YUNA_SERVER_PORT` | 操作员令牌、设备令牌、会话或回环免密 |
+| `synology` | `YUNA_NAS_SOCKET` Unix 套接字 | DSM 会话 Cookie 与本地管理员账号 |
+| `fnos` | `YUNA_NAS_SOCKET` Unix 套接字 | fnOS 网关身份头 |
+
+NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_NAS_SOCKET`，且连接不得带 TCP 对端地址。不满足时返回 `403 UNTRUSTED_NAS_LISTENER`；平台身份缺失或校验失败返回 `401 NAS_IDENTITY_REJECTED`。平台网关负责 TLS 终止，NAS 模式禁止配置 `YUNA_TLS_*`。
+
+| 变量 | 说明 |
+| --- | --- |
+| `YUNA_AUTH_MODE` | `operator`/`synology`/`fnos`，默认 `operator` |
+| `YUNA_NAS_SOCKET` | NAS 模式必填，Unix 套接字绝对路径 |
+| `YUNA_NAS_ROOTS` | 下载根目录，Linux 支持逗号或冒号分隔 |
+| `YUNA_NAS_CONFIG_FILE` | Synology 目录授权文件，默认 `$YUNA_DATA_DIR/nas-directories.json` 或 `$SYNOPKG_PKGVAR/directories.json` |
+| `YUNA_NAS_GATEWAY_SOCKET` | 平台只读接口套接字，默认 DSM `/run/synoscgi.sock` 或 fnOS `/var/run/trim_open_gateway_apiscope.socket` |
+| `YUNA_NAS_SOCKET_GROUP` | 套接字附加组；Synology 默认 `http`，fnOS 默认私有 |
+| `YUNA_NAS_ADMIN_ROLE` | 平台管理员映射角色，默认 `admin` |
+| `YUNA_NAS_USER_ROLE` | 普通账号映射角色，默认 `downloader` |
+| `YUNA_NAS_TRUSTED_ORIGINS` | 允许的浏览器 Origin，逗号分隔；缺省时写请求按 `Origin` 与 `Host` 同源校验 |
+| `YUNA_NAS_TIMEOUT_MS` | 平台账号/ACL 查询超时，默认 `5000` |
+| `SYNOPKG_PKGVAR` / `TRIM_APPDEST` | 平台包目录，NAS 模式校验套接字必须位于包目录内 |
+| `TRIM_API_TOKEN` | fnOS 文件 API 令牌，每次调用读取，不落盘 |
+
+身份映射沿用现有角色模型：平台管理员映射为 `admin`，普通账号映射为 `downloader`；`operator` 不作为 NAS 映射目标。任务、媒体与文件归属复用 `ownership/principal`，未知任务默认归操作员，普通账号越权返回 403 且不可见。NAS 平台路由：
+
+- `GET /api/nas/status`：当前平台、账号、角色与可见根目录。
+- `GET /api/nas/browse?path=`：浏览授权目录，跳过符号链接。
+- `POST /api/nas/files/remove`：删除授权目录内文件或空目录。
+- `POST /api/nas/tasks/:gid/authorize`：按归属与平台 ACL 校验任务输出文件。
+
+目录与文件校验会规范化绝对路径、拒绝 `..`、校验真实路径、拒绝符号链接，并叠加平台 ACL；平台 API 失败时拒绝访问。Synology/fnOS 原生的安装、权限、健康检查、卸载与回滚边界见 `deploy/nas/synology/README.md` 与 `deploy/nas/fnos/README.md`。
+
 ## 8. 已知阻塞与下一阶段
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
@@ -636,7 +699,7 @@ docker compose up --build
 3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。尚未迁移：桌面端系统通知通道、通知分类偏好 UI、完整下载元数据（tracker/peer/文件级统计）与跨进程通知总线。NAT 诊断、GeoIP 与限速核心已抽离为 Headless 可注入服务，但路由注册、环境变量解析与装配层接线仍待统一接入。
 4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计与任务/历史/通知归属隔离。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token 与前端登录页（当前由 API/反向代理发起授权）。
 5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
-6. **MDXP**：已实现任务管理兼容子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
+6. **MDXP**：已实现自有协议的任务管理子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 
 下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 补齐 NAT/GeoIP/限速装配层接线 → 增加筛选与文件级历史、通知偏好 UI、多用户令牌与 MDXP 媒体能力。
 
@@ -727,11 +790,11 @@ pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "s
 
 ### 10.1 安装与信任
 
-- 支持目录、`.zip`、`.moext` 安装；包内必须有 `plugin.json`，清单基础字段与桌面外部插件一致（`apiVersion: 2`、`id`、`version`、`hooks`、`permissions`、`optionalPermissions`、`config`、`engines`、`hostPermissions`、`main`、`rules`、`commands`）。
+- 支持目录、`.zip`、`.yunaext` 安装；包内必须有 `plugin.json`，清单基础字段与桌面外部插件一致（`apiVersion: 2`、`id`、`version`、`hooks`、`permissions`、`optionalPermissions`、`config`、`engines`、`hostPermissions`、`main`、`rules`、`commands`）。非 `.zip`/`.yunaext` 的插件包扩展名直接拒绝。
 - `commands` 在桌面字段基础上扩展 `public`、`params`、`result`：`public` 默认 `false`；`params`/`result` 为受控 JSON Schema 子集（object/array/string/number/integer/boolean、required、additionalProperties、items、min/max、enum），拒绝未知关键字与危险属性名。
 - 安装包默认必须提供 Ed25519 签名 `plugin.sig`，签名载荷绑定 `keyId + id + version + digest`，摘要排除 `plugin.sig` 本身。仅测试或显式迁移场景可通过管理器构造参数 `allowUnsigned: true` 或环境变量 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放开。
 - 信任根默认只使用代码内置只读锚（`BUILTIN_TRUST_ANCHOR`），不读取文件、环境变量或 cwd；管理器可通过 `trustedKeys` 或 `trustAnchor` 显式注入可信公钥，属于显式部署/测试注入而非路径回退。
-- `engines.yuna` 在清单校验阶段验证 semver 范围，安装/更新时按宿主版本复核；不满足返回 `PLUGIN_ENGINE_INCOMPATIBLE`。
+- `engines` 只允许 `yuna`：非 Yuna 引擎字段或缺少 `yuna` 的清单在解析阶段直接拒绝并返回 `PLUGIN_ENGINE_UNSUPPORTED`，不提供别名或静默兼容；`engines.yuna` 在清单校验阶段验证 semver 范围，安装/更新时按宿主版本复核，不满足返回 `PLUGIN_ENGINE_INCOMPATIBLE`。
 - `hostPermissions` 在清单阶段解析并在 `http` 能力调用时强制执行；`<all_urls>`、通配协议/主机被视为高风险，诊断中返回 `hostPermissionRisk`。
 - 可选权限默认拒绝；安装/更新可通过 `grants` 只授予清单声明的可选权限，必需权限不可被关闭。
 

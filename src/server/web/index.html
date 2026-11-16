@@ -6,6 +6,7 @@
     <title>Yuna Headless Server</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/components.css" />
+    <link rel="stylesheet" href="/features.css" />
   </head>
   <body>
     <div class="page">
@@ -14,9 +15,14 @@
           <h1>Yuna Headless Server</h1>
           <p class="subtitle">aria2 下载服务 · Web 控制台</p>
         </div>
-        <div id="engine-status" class="status status--idle">
-          <span class="status__dot"></span>
-          <span id="engine-text">连接中</span>
+        <div class="topbar__actions">
+          <div id="engine-status" class="status status--idle">
+            <span class="status__dot"></span>
+            <span id="engine-text">连接中</span>
+          </div>
+          <button id="refresh-all" class="button--ghost button--sm" type="button">
+            刷新
+          </button>
         </div>
       </header>
 
@@ -43,144 +49,788 @@
         </div>
       </section>
 
-      <section class="panel">
-        <div class="panel__head">
-          <h2>网络设置</h2>
-          <span class="hint">代理与 BT Tracker 会应用到 aria2 全局选项</span>
-        </div>
-        <form id="settings-form" class="form">
-          <div class="form__row">
+      <div id="app-alert" class="alert" hidden></div>
+      <div id="app-notice" class="notice" hidden></div>
+
+      <nav class="tabs" role="tablist" aria-label="控制台分区">
+        <button
+          class="tab tab--active"
+          type="button"
+          role="tab"
+          data-tab="download"
+          aria-selected="true"
+        >
+          下载任务
+        </button>
+        <button class="tab" type="button" role="tab" data-tab="media" aria-selected="false">
+          媒体下载
+        </button>
+        <button class="tab" type="button" role="tab" data-tab="history" aria-selected="false">
+          历史记录
+        </button>
+        <button
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="notifications"
+          aria-selected="false"
+        >
+          通知
+        </button>
+        <button class="tab" type="button" role="tab" data-tab="plugins" aria-selected="false">
+          插件
+        </button>
+        <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">
+          设置
+        </button>
+      </nav>
+
+      <section class="tab-panel" data-panel="download">
+        <section class="panel">
+          <div class="panel__head">
+            <h2>添加下载</h2>
+            <span class="hint">支持 URL、Magnet、.torrent 与 Metalink</span>
+          </div>
+          <form id="add-form" class="form">
             <div class="field">
-              <label for="proxy-url">代理地址</label>
-              <input id="proxy-url" type="text" placeholder="http://127.0.0.1:7890" />
+              <label for="uris">下载地址</label>
+              <textarea
+                id="uris"
+                rows="4"
+                spellcheck="false"
+                placeholder="https://example.com/file.zip&#10;magnet:?xt=urn:btih:..."
+              ></textarea>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="torrent-file">种子文件（.torrent）</label>
+                <input id="torrent-file" type="file" accept=".torrent,application/x-bittorrent" />
+                <span id="torrent-file-name" class="hint">未选择文件</span>
+              </div>
+              <div class="field">
+                <label for="metalink-file">Metalink 文件</label>
+                <input
+                  id="metalink-file"
+                  type="file"
+                  accept=".metalink,.meta4,application/metalink4+xml"
+                />
+                <span id="metalink-file-name" class="hint">未选择文件</span>
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="dir">下载目录（可选）</label>
+                <div class="input-row">
+                  <input id="dir" type="text" placeholder="使用服务默认目录" />
+                  <button id="dir-browse" class="button--ghost" type="button">
+                    浏览
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="out">文件名（可选，仅单地址任务）</label>
+                <input id="out" type="text" placeholder="file.zip" />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="duplicate-policy">种子去重策略</label>
+                <select id="duplicate-policy">
+                  <option value="">默认（reuse）</option>
+                  <option value="reuse">复用已有任务</option>
+                  <option value="create-copy">创建副本目录</option>
+                  <option value="use-existing">使用已有任务</option>
+                </select>
+              </div>
+            </div>
+            <button id="add-submit" type="submit">开始下载</button>
+          </form>
+          <div id="add-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>任务列表</h2>
+            <div class="actions">
+              <select id="task-filter" aria-label="任务状态筛选">
+                <option value="all">全部</option>
+                <option value="active">活动中</option>
+                <option value="waiting">等待中</option>
+                <option value="stopped">已停止</option>
+              </select>
+              <button id="tasks-refresh" class="button--ghost button--sm" type="button">
+                刷新
+              </button>
+              <button id="pause-all" class="button--ghost button--sm" type="button">
+                全部暂停
+              </button>
+              <button id="resume-all" class="button--ghost button--sm" type="button">
+                全部恢复
+              </button>
+              <button id="clear-stopped" class="button--ghost button--sm" type="button">
+                清理已停止
+              </button>
+            </div>
+          </div>
+
+          <div class="batch-bar">
+            <span id="task-selected-count" class="hint">未选择任务</span>
+            <div class="actions actions--wrap">
+              <button id="batch-pause" class="button--ghost button--sm" type="button">
+                暂停
+              </button>
+              <button id="batch-resume" class="button--ghost button--sm" type="button">
+                恢复
+              </button>
+              <button id="batch-remove" class="button--ghost button--sm" type="button">
+                移除记录
+              </button>
+              <button
+                id="batch-stop-seeding"
+                class="button--ghost button--sm"
+                type="button"
+              >
+                停止做种
+              </button>
+              <button
+                id="batch-delete-files"
+                class="button--danger button--sm"
+                type="button"
+              >
+                删除文件
+              </button>
+              <select id="batch-move-direction" aria-label="移动方向">
+                <option value="up">上移</option>
+                <option value="down">下移</option>
+                <option value="top">置顶</option>
+                <option value="bottom">置底</option>
+              </select>
+              <button id="batch-move" class="button--ghost button--sm" type="button">
+                移动
+              </button>
+              <select id="readd-mode" aria-label="重新添加模式">
+                <option value="retry">重试</option>
+                <option value="redownload">重新下载</option>
+                <option value="reseed">重新做种</option>
+              </select>
+              <button id="batch-readd" class="button--ghost button--sm" type="button">
+                重新添加
+              </button>
+              <button
+                id="batch-clear-selection"
+                class="button--ghost button--sm"
+                type="button"
+              >
+                清空选择
+              </button>
+            </div>
+          </div>
+
+          <div id="tasks-empty" class="empty" hidden>暂无任务</div>
+          <div class="table-wrap">
+            <table class="tasks" id="tasks-table">
+              <thead>
+                <tr>
+                  <th class="cell-select">
+                    <input
+                      id="task-select-all"
+                      type="checkbox"
+                      aria-label="选择全部任务"
+                    />
+                  </th>
+                  <th>名称</th>
+                  <th>进度</th>
+                  <th>大小</th>
+                  <th>速度</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="tasks-body"></tbody>
+            </table>
+          </div>
+          <div id="tasks-error" class="alert" hidden></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" data-panel="media" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>媒体下载</h2>
+            <span class="hint">HLS / DASH 分段下载与 FFmpeg 合并</span>
+          </div>
+          <form id="media-form" class="form">
+            <div class="field">
+              <label for="media-url">媒体清单地址</label>
+              <input id="media-url" type="text" placeholder="https://example.com/playlist.m3u8" />
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="media-kind">类型</label>
+                <select id="media-kind">
+                  <option value="">自动判断</option>
+                  <option value="hls">HLS</option>
+                  <option value="dash">DASH</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="media-dir">下载目录（可选）</label>
+                <input id="media-dir" type="text" placeholder="使用服务默认目录" />
+              </div>
             </div>
             <div class="field">
-              <label for="tracker-source">Tracker 订阅地址</label>
+              <label for="media-filename">文件名（可选）</label>
+              <input id="media-filename" type="text" placeholder="video.mp4" />
+            </div>
+            <button id="media-submit" type="submit">创建媒体任务</button>
+          </form>
+          <div id="media-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>媒体任务</h2>
+            <div class="actions actions--wrap">
+              <span id="media-ffmpeg" class="hint">FFmpeg --</span>
+              <select id="media-status-filter" aria-label="媒体状态筛选">
+                <option value="all">全部</option>
+                <option value="queued">排队中</option>
+                <option value="downloading">下载中</option>
+                <option value="paused">已暂停</option>
+                <option value="merging">合并中</option>
+                <option value="completed">已完成</option>
+                <option value="failed">失败</option>
+                <option value="cancelled">已取消</option>
+              </select>
+              <button id="media-clean" class="button--ghost button--sm" type="button">
+                清理已结束
+              </button>
+              <button id="media-refresh" class="button--ghost button--sm" type="button">
+                刷新
+              </button>
+            </div>
+          </div>
+          <div id="media-list" class="record-list"></div>
+          <div id="media-empty" class="empty" hidden>暂无媒体任务</div>
+          <div id="media-list-error" class="alert" hidden></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" data-panel="history" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>历史记录</h2>
+            <div class="actions">
+              <select id="history-status" aria-label="历史状态筛选">
+                <option value="all">全部</option>
+                <option value="complete">已完成</option>
+                <option value="error">错误</option>
+                <option value="removed">已移除</option>
+              </select>
+              <select id="history-limit" aria-label="每页数量">
+                <option value="20">每页 20</option>
+                <option value="50">每页 50</option>
+                <option value="100">每页 100</option>
+              </select>
+              <button id="history-refresh" class="button--ghost button--sm" type="button">
+                刷新
+              </button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <span id="history-count" class="hint">显示 0 / 共 0 条</span>
+            <button
+              id="history-load-more"
+              class="button--ghost button--sm"
+              type="button"
+              hidden
+            >
+              加载更多
+            </button>
+          </div>
+          <div id="history-body" class="record-list"></div>
+          <div id="history-empty" class="empty" hidden>暂无历史记录</div>
+          <div id="history-error" class="alert" hidden></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" data-panel="notifications" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>通知</h2>
+            <div class="actions actions--wrap">
+              <span id="notifications-unread-count" class="badge badge--warn">未读 --</span>
+              <button
+                id="notifications-read-all"
+                class="button--ghost button--sm"
+                type="button"
+              >
+                全部已读
+              </button>
+              <button
+                id="notifications-clear"
+                class="button--danger button--sm"
+                type="button"
+              >
+                清空
+              </button>
+              <button
+                id="notifications-refresh"
+                class="button--ghost button--sm"
+                type="button"
+              >
+                刷新
+              </button>
+            </div>
+          </div>
+          <div class="toolbar toolbar--wrap">
+            <label class="checkbox-row">
+              <input id="notifications-unread-only" type="checkbox" class="row-checkbox" />
+              仅未读
+            </label>
+            <label class="inline-field">
+              分类
+              <select id="notifications-category">
+                <option value="">全部</option>
+                <option value="task-complete">任务完成</option>
+                <option value="task-error">任务失败</option>
+                <option value="task-add">添加任务</option>
+                <option value="engine">引擎</option>
+                <option value="tracker">Tracker</option>
+              </select>
+            </label>
+            <label class="inline-field">
+              静默
+              <select id="notifications-silence">
+                <option value="exclude">不包含静默</option>
+                <option value="include">包含静默</option>
+                <option value="only">仅静默</option>
+              </select>
+            </label>
+            <span class="hint">静默偏好由服务端环境变量控制，此处仅筛选展示范围</span>
+          </div>
+          <div id="notifications-body" class="record-list"></div>
+          <div id="notifications-empty" class="empty" hidden>暂无通知</div>
+          <div class="toolbar">
+            <button
+              id="notifications-load-more"
+              class="button--ghost button--sm"
+              type="button"
+              hidden
+            >
+              加载更多
+            </button>
+          </div>
+          <div id="notifications-error" class="alert" hidden></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" data-panel="plugins" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>插件</h2>
+            <div class="actions">
+              <button id="plugins-refresh" class="button--ghost button--sm" type="button">
+                刷新
+              </button>
+            </div>
+          </div>
+          <form id="plugin-install-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="plugin-install-path">插件来源路径</label>
+                <input
+                  id="plugin-install-path"
+                  type="text"
+                  placeholder="目录、zip 或 yunaext 的绝对路径"
+                />
+              </div>
+              <div class="field">
+                <label class="checkbox-row">
+                  <input
+                    id="plugin-install-consent"
+                    type="checkbox"
+                    class="row-checkbox"
+                  />
+                  安装前确认权限
+                </label>
+              </div>
+            </div>
+            <button id="plugin-install-submit" type="submit">安装插件</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>诊断</h2>
+            <button
+              id="plugin-diagnostics-refresh"
+              class="button--ghost button--sm"
+              type="button"
+            >
+              刷新诊断
+            </button>
+          </div>
+          <div id="plugin-diagnostics" class="diagnostics"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>执行命令</h2>
+            <span class="hint">命令名为 &lt;pluginId&gt;.&lt;commandId&gt;</span>
+          </div>
+          <form id="plugin-command-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="plugin-command-name">命令名称</label>
+                <input id="plugin-command-name" type="text" placeholder="example.command" />
+              </div>
+              <div class="field">
+                <label for="plugin-command-args">参数（JSON，可选）</label>
+                <textarea id="plugin-command-args" rows="3" spellcheck="false"></textarea>
+              </div>
+            </div>
+            <button id="plugin-command-submit" type="submit">执行命令</button>
+          </form>
+          <pre id="plugin-command-result" class="pre" hidden></pre>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>已安装插件</h2>
+          </div>
+          <div id="plugins-empty" class="empty" hidden>暂无插件</div>
+          <div id="plugins-list" class="plugin-list"></div>
+          <div id="plugins-error" class="alert" hidden></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" data-panel="settings" hidden>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>访问令牌</h2>
+            <span class="hint">本机回环访问可留空</span>
+          </div>
+          <form id="token-form" class="form">
+            <div class="field">
+              <label for="token">令牌</label>
               <input
-                id="tracker-source"
-                type="text"
-                placeholder="https://example.com/trackers.txt"
+                id="token"
+                type="password"
+                autocomplete="current-password"
+                placeholder="YUNA_AUTH_TOKEN"
               />
             </div>
-          </div>
-          <div class="field">
-            <label for="trackers">BT Tracker（每行一个）</label>
-            <textarea id="trackers" rows="4" spellcheck="false"></textarea>
+            <button id="token-submit" type="submit">保存并连接</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>设备配对</h2>
+            <span class="hint">批准 CLI / 远程设备后发放独立令牌</span>
           </div>
           <div class="actions">
-            <button id="save-settings" type="submit">保存并应用</button>
-            <button id="sync-trackers" class="button--ghost" type="button">
-              从订阅同步
+            <button id="pair-refresh" class="button--ghost button--sm" type="button">
+              刷新待审批
             </button>
           </div>
-        </form>
-        <div id="settings-status" class="hint" hidden></div>
-        <div id="settings-error" class="alert" hidden></div>
-      </section>
+          <div id="pair-empty" class="empty" hidden>暂无待审批设备</div>
+          <ul id="pair-list" class="pair-list"></ul>
+          <div id="pair-status" class="hint" hidden></div>
+          <div id="pair-error" class="alert" hidden></div>
+        </section>
 
-      <section class="panel">
-        <div class="panel__head">
-          <h2>访问令牌</h2>
-          <span class="hint">本机回环访问可留空</span>
-        </div>
-        <form id="token-form" class="form">
-          <div class="field">
-            <label for="token">令牌</label>
-            <input
-              id="token"
-              type="password"
-              autocomplete="current-password"
-              placeholder="YUNA_AUTH_TOKEN"
-            />
+        <section class="panel">
+          <div class="panel__head">
+            <h2>网络设置</h2>
+            <span class="hint">代理与 BT Tracker 会应用到 aria2 全局选项</span>
           </div>
-          <button id="token-submit" type="submit">保存并连接</button>
-        </form>
-      </section>
-
-      <section class="panel">
-        <div class="panel__head">
-          <h2>设备配对</h2>
-          <span class="hint">批准 CLI / 远程设备后发放独立令牌</span>
-        </div>
-        <div class="actions">
-          <button id="pair-refresh" class="button--ghost button--sm" type="button">
-            刷新待审批
-          </button>
-        </div>
-        <div id="pair-empty" class="empty" hidden>暂无待审批设备</div>
-        <ul id="pair-list" class="pair-list"></ul>
-        <div id="pair-status" class="hint" hidden></div>
-        <div id="pair-error" class="alert" hidden></div>
-      </section>
-
-      <section class="panel">
-        <div class="panel__head">
-          <h2>添加下载</h2>
-          <span class="hint">每行一个地址，支持 HTTP/HTTPS/FTP/Magnet</span>
-        </div>
-        <form id="add-form" class="form">
-          <div class="field">
-            <label for="uris">下载地址</label>
-            <textarea
-              id="uris"
-              rows="4"
-              spellcheck="false"
-              placeholder="https://example.com/file.zip&#10;magnet:?xt=urn:btih:..."
-            ></textarea>
-          </div>
-          <div class="form__row">
-            <div class="field">
-              <label for="dir">下载目录（可选）</label>
-              <input id="dir" type="text" placeholder="使用服务默认目录" />
+          <form id="settings-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="proxy-url">代理地址</label>
+                <input id="proxy-url" type="text" placeholder="http://127.0.0.1:7890" />
+              </div>
+              <div class="field">
+                <label for="tracker-source">Tracker 订阅地址</label>
+                <input
+                  id="tracker-source"
+                  type="text"
+                  placeholder="https://example.com/trackers.txt"
+                />
+              </div>
             </div>
             <div class="field">
-              <label for="out">文件名（可选，仅单任务）</label>
-              <input id="out" type="text" placeholder="file.zip" />
+              <label for="trackers">BT Tracker（每行一个）</label>
+              <textarea id="trackers" rows="4" spellcheck="false"></textarea>
+            </div>
+            <div class="actions">
+              <button id="save-settings" type="submit">保存并应用</button>
+              <button id="sync-trackers" class="button--ghost" type="button">
+                从订阅同步
+              </button>
+            </div>
+          </form>
+          <div id="settings-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>限速</h2>
+            <span class="hint">单位 MB/s，0 表示不限速</span>
+          </div>
+          <form id="speed-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="speed-base-download">常用档下载</label>
+                <input id="speed-base-download" type="number" min="0" step="0.1" />
+              </div>
+              <div class="field">
+                <label for="speed-base-upload">常用档上传</label>
+                <input id="speed-base-upload" type="number" min="0" step="0.1" />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="speed-alt-download">低速档下载</label>
+                <input id="speed-alt-download" type="number" min="0" step="0.1" />
+              </div>
+              <div class="field">
+                <label for="speed-alt-upload">低速档上传</label>
+                <input id="speed-alt-upload" type="number" min="0" step="0.1" />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="speed-turtle">低速模式</label>
+                <select id="speed-turtle">
+                  <option value="off">关闭</option>
+                  <option value="on">开启</option>
+                  <option value="auto">自动</option>
+                </select>
+              </div>
+            </div>
+            <div class="actions">
+              <button id="speed-save" type="submit">保存限速</button>
+              <button id="speed-apply" class="button--ghost" type="button">
+                重新下发
+              </button>
+            </div>
+          </form>
+          <div id="speed-status" class="hint"></div>
+          <div id="speed-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>NAT</h2>
+            <div class="actions">
+              <button id="nat-run" class="button--ghost button--sm" type="button">
+                运行诊断
+              </button>
+              <button id="nat-remap" class="button--ghost button--sm" type="button">
+                刷新映射
+              </button>
+              <button id="nat-diagnostics" class="button--ghost button--sm" type="button">
+                查看快照
+              </button>
+              <button id="nat-export" class="button--ghost button--sm" type="button">
+                导出 JSON
+              </button>
             </div>
           </div>
-          <button id="add-submit" type="submit">开始下载</button>
-        </form>
-        <div id="error" class="alert" hidden></div>
-      </section>
+          <div id="nat-status" class="status-list"></div>
+          <form id="nat-settings-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label class="checkbox-row" for="nat-enabled">
+                  <input id="nat-enabled" type="checkbox" class="row-checkbox" />
+                  启用端口映射
+                </label>
+              </div>
+              <div class="field">
+                <label for="nat-preferred-protocol">首选协议</label>
+                <select id="nat-preferred-protocol">
+                  <option value="auto">自动</option>
+                  <option value="upnp">UPnP</option>
+                  <option value="natpmp">NAT-PMP</option>
+                  <option value="pcp">PCP</option>
+                </select>
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="nat-mapping-ttl">映射 TTL（秒，1200-7200）</label>
+                <input
+                  id="nat-mapping-ttl"
+                  type="number"
+                  min="1200"
+                  max="7200"
+                  step="1"
+                />
+              </div>
+              <div class="field">
+                <label for="nat-diagnostic-interval">自动诊断间隔（秒，300-86400）</label>
+                <input
+                  id="nat-diagnostic-interval"
+                  type="number"
+                  min="300"
+                  max="86400"
+                  step="1"
+                />
+              </div>
+            </div>
+            <div class="field">
+              <label for="nat-gateway">手动网关（IPv4，留空自动发现）</label>
+              <input id="nat-gateway" type="text" placeholder="192.168.1.1" />
+            </div>
+            <div class="field">
+              <label for="nat-stun-servers">STUN 服务（每行一个，host:port，最多 10 个）</label>
+              <textarea id="nat-stun-servers" rows="3" spellcheck="false"></textarea>
+            </div>
+            <div class="field">
+              <label for="nat-port-checker-endpoints">端口检查端点（每行一个 HTTPS 地址，最多 5 个）</label>
+              <textarea
+                id="nat-port-checker-endpoints"
+                rows="3"
+                spellcheck="false"
+              ></textarea>
+            </div>
+            <div class="form__checks">
+              <label class="checkbox-row" for="nat-remap-on-change">
+                <input id="nat-remap-on-change" type="checkbox" class="row-checkbox" />
+                网络变化时自动重映射
+              </label>
+              <label class="checkbox-row" for="nat-type-detection">
+                <input id="nat-type-detection" type="checkbox" class="row-checkbox" />
+                启用 NAT 类型检测
+              </label>
+              <label class="checkbox-row" for="nat-port-check">
+                <input id="nat-port-check" type="checkbox" class="row-checkbox" />
+                启用端口可达检查
+              </label>
+              <label class="checkbox-row" for="nat-auto-diagnostic">
+                <input id="nat-auto-diagnostic" type="checkbox" class="row-checkbox" />
+                启用自动诊断
+              </label>
+            </div>
+            <button id="nat-settings-save" type="submit">保存 NAT 设置</button>
+          </form>
+          <div id="nat-settings-error" class="alert" hidden></div>
+          <div id="nat-error" class="alert" hidden></div>
+        </section>
 
-      <section class="panel">
-        <div class="panel__head">
-          <h2>任务列表</h2>
-          <div class="actions">
-            <button id="pause-all" class="button--ghost button--sm" type="button">
-              全部暂停
-            </button>
-            <button id="resume-all" class="button--ghost button--sm" type="button">
-              全部恢复
-            </button>
-            <button id="clear-stopped" class="button--ghost button--sm" type="button">
-              清理已停止
-            </button>
-            <button id="refresh" class="button--ghost button--sm" type="button">
-              刷新
-            </button>
+        <section class="panel">
+          <div class="panel__head">
+            <h2>GeoIP</h2>
+            <div class="actions">
+              <button id="geoip-update" class="button--ghost button--sm" type="button">
+                更新数据库
+              </button>
+              <button id="geoip-reload" class="button--ghost button--sm" type="button">
+                重新加载
+              </button>
+            </div>
           </div>
-        </div>
-        <div id="empty" class="empty" hidden>暂无任务</div>
-        <div class="table-wrap">
-          <table class="tasks" id="tasks-table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>状态</th>
-                <th>进度</th>
-                <th>大小</th>
-                <th>速度</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="tasks-body"></tbody>
-          </table>
-        </div>
+          <div id="geoip-status" class="status-list"></div>
+          <form id="geoip-settings-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label class="checkbox-row" for="geoip-enabled">
+                  <input id="geoip-enabled" type="checkbox" class="row-checkbox" />
+                  启用 GeoIP
+                </label>
+              </div>
+              <div class="field">
+                <label for="geoip-source">数据来源</label>
+                <select id="geoip-source">
+                  <option value="ip-location-db">ip-location-db</option>
+                  <option value="dbip-lite">dbip-lite</option>
+                  <option value="custom">自定义地址</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="geoip-custom-url">自定义下载地址（来源为自定义时必填）</label>
+              <input
+                id="geoip-custom-url"
+                type="text"
+                placeholder="https://example.com/geoip.csv"
+              />
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label class="checkbox-row" for="geoip-auto-update">
+                  <input id="geoip-auto-update" type="checkbox" class="row-checkbox" />
+                  自动更新数据库
+                </label>
+              </div>
+              <div class="field">
+                <label for="geoip-auto-update-interval">自动更新间隔（天，1-365）</label>
+                <input
+                  id="geoip-auto-update-interval"
+                  type="number"
+                  min="1"
+                  max="365"
+                  step="1"
+                />
+              </div>
+            </div>
+            <div class="form__checks">
+              <label class="checkbox-row" for="geoip-allow-remote-lookup">
+                <input
+                  id="geoip-allow-remote-lookup"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                本地库未命中时允许公网查询
+              </label>
+            </div>
+            <button id="geoip-settings-save" type="submit">保存 GeoIP 设置</button>
+          </form>
+          <div id="geoip-settings-error" class="alert" hidden></div>
+          <form id="geoip-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="geoip-ip">IP 查询</label>
+                <div class="input-row">
+                  <input id="geoip-ip" type="text" placeholder="8.8.8.8" />
+                  <button id="geoip-lookup" class="button--ghost" type="submit">
+                    查询
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
+          <pre id="geoip-result" class="pre" hidden></pre>
+          <div id="geoip-error" class="alert" hidden></div>
+        </section>
       </section>
     </div>
 
+    <div id="modal" class="modal" hidden>
+      <div id="modal-backdrop" class="modal__backdrop"></div>
+      <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal__head">
+          <h3 id="modal-title"></h3>
+          <button id="modal-close" class="button--ghost button--sm" type="button">
+            关闭
+          </button>
+        </div>
+        <div id="modal-body" class="modal__body"></div>
+        <div id="modal-actions" class="modal__actions"></div>
+      </div>
+    </div>
+
+    <script src="/api.js"></script>
     <script src="/ui.js"></script>
+    <script src="/dialogs.js"></script>
+    <script src="/features-tasks.js"></script>
+    <script src="/features-media.js"></script>
+    <script src="/features-history.js"></script>
+    <script src="/features-notifications.js"></script>
+    <script src="/features-plugins.js"></script>
+    <script src="/features-settings.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

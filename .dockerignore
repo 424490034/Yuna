@@ -3,8 +3,13 @@
 src/*
 !src/server
 !src/server/**
+!src/main
+!src/main/**
+!src/shared
+!src/shared/**
 !deploy
 deploy/*
 !deploy/nas
 deploy/nas/*
 !deploy/nas/aria2-entrypoint.sh
+!deploy/nas/server-dependencies.json

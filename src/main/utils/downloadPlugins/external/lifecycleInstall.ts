@@ -14,6 +14,7 @@ import { assertEngineCompatibility } from './compatibility';
 import { buildExternalPluginDefinition } from './definition';
 import { readPluginPackage } from './packageReader';
 import { pathExists, resolveTargetDir } from './paths';
+import { normalizePluginOwner } from './recordStore';
 import {
   buildPreview,
   PluginConsentRequiredError,
@@ -79,6 +80,10 @@ export const installExternalPlugin = async (
     await fsp.rename(pkg.stagingDir, targetDir);
 
     const timestamp = now();
+    const owner = normalizePluginOwner({
+      ownerId: options.owner?.id,
+      tenantId: options.owner?.tenantId,
+    });
     const record: DownloadPluginInstallRecord = {
       id: manifest.id,
       version: manifest.version,
@@ -88,6 +93,8 @@ export const installExternalPlugin = async (
       digest: pkg.digest,
       signatureStatus: pkg.signatureStatus,
       signatureKeyId: pkg.signatureKeyId,
+      ownerId: owner.ownerId,
+      tenantId: owner.tenantId,
       installedAt: timestamp,
       updatedAt: timestamp,
       grants: preview.grants,

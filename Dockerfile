@@ -3,12 +3,17 @@
 FROM node:24-bookworm-slim AS build
 
 WORKDIR /app
-COPY src/server ./src/server
 
-WORKDIR /app/src/server
-RUN npm install --no-package-lock --no-fund --no-audit --ignore-scripts \
-    typescript@5.2.2 express@4.18.2 @types/node@22.18.13 @types/express@5.0.0
-RUN ./node_modules/.bin/tsc -p tsconfig.build.json
+# 安装构建期依赖（含仅用于类型解析的开发依赖）
+COPY deploy/nas/server-dependencies.json ./package.json
+RUN npm install --no-package-lock --no-fund --no-audit --ignore-scripts
+
+# server 源码依赖 main/shared 目录，必须一并进入构建上下文
+COPY src/server ./src/server
+COPY src/main ./src/main
+COPY src/shared ./src/shared
+
+RUN ./node_modules/.bin/tsc -p src/server/tsconfig.build.json
 
 FROM node:24-bookworm-slim AS runtime
 
@@ -19,12 +24,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# 仅安装运行期生产依赖
+COPY deploy/nas/server-dependencies.json ./package.json
+RUN npm install --no-package-lock --omit=dev --no-fund --no-audit --ignore-scripts \
+    && npm cache clean --force
+
 COPY --from=build /app/dist-server ./dist-server
 COPY src/server/web ./web
 COPY deploy/nas/aria2-entrypoint.sh /usr/local/bin/aria2-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/aria2-entrypoint.sh \
-    && npm install --no-package-lock --omit=dev --no-fund --no-audit --ignore-scripts express@4.18.2 \
     && mkdir -p /downloads /config \
     && chown -R node:node /app /downloads /config
 

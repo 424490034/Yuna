@@ -1,9 +1,28 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import express, { type Express } from 'express';
-import { createAuthMiddleware } from './middleware/auth';
+import express, { type Express, type RequestHandler } from 'express';
+import { createAuthMiddleware, requireRoles } from './middleware/auth';
+import {
+  createNasAuthMiddleware,
+  readNasIdentity,
+} from './platform/nas/middleware';
+import { createNasDirectoryGuard } from './platform/nas/directory-guard';
+import { createNasRouter } from './platform/nas/routes';
+import { NasTaskAccess } from './platform/nas/task-access';
+import type {
+  NasPlatformRuntime,
+  NasServerConfig,
+} from './platform/nas/types';
 import { errorHandler } from './middleware/errorHandler';
-import { requestLogger, securityHeaders } from './middleware/security';
+import {
+  assertPublicBindingSafe,
+  DEFAULT_SECURITY_CONFIG,
+  requestLogger,
+  securityHeaders,
+  type SecurityConfig,
+} from './middleware/security';
+import { createCsrfMiddleware } from './middleware/csrf';
+import { createSecurityRuntime } from './middleware/rateLimit';
 import { createAuthRouter, createPublicAuthRouter } from './routes/auth';
 import { createAuditRouter } from './routes/audit';
 import { createConfigRouter } from './routes/config';
@@ -67,6 +86,10 @@ export interface CreateAppOptions {
   media?: MediaService;
   /** 插件服务 */
   plugins?: HeadlessPluginManager;
+  /** NAS 平台运行时，仅 NAS 认证模式使用 */
+  nas?: NasPlatformRuntime | null;
+  /** 公开部署安全配置，未提供时按服务配置或默认值 */
+  security?: SecurityConfig;
 }
 
 /**
@@ -83,6 +106,46 @@ const resolveAuthConfig = (config: ServerConfig): AuthConfig => {
 };
 
 /**
+ * 解析 NAS 配置，未提供时按默认 operator 模式
+ * @param config 服务配置
+ * @returns NAS 配置
+ */
+const resolveNasConfig = (config: ServerConfig): NasServerConfig => {
+  const extended = config as ServerConfig & { nas?: NasServerConfig };
+  return (
+    extended.nas ?? {
+      mode: 'operator',
+      platform: null,
+      socketPath: '',
+      roots: [],
+      configFile: '',
+      adminRole: 'admin',
+      userRole: 'downloader',
+      trustedOrigins: [],
+      timeoutMs: 5000,
+      gatewaySocket: '',
+      socketGroup: '',
+    }
+  );
+};
+
+/**
+ * 解析公开部署安全配置
+ * @param options 应用选项
+ * @returns 安全配置
+ */
+const resolveSecurityConfig = (options: CreateAppOptions): SecurityConfig => {
+  const extended = options.config as ServerConfig & {
+    security?: SecurityConfig;
+  };
+  return (
+    options.security ??
+    extended.security ??
+    DEFAULT_SECURITY_CONFIG
+  );
+};
+
+/**
  * 创建 Express 应用
  * @param options 应用选项
  * @returns Express 实例
@@ -94,52 +157,100 @@ export const createApp = (options: CreateAppOptions): Express => {
     auth: options.auth,
     startedAt: options.startedAt ?? Date.now(),
   };
+  const nasConfig = resolveNasConfig(options.config);
+  const nasRuntime = options.nas ?? null;
+  if (nasConfig.mode !== 'operator' && !nasRuntime) {
+    throw new Error('NAS 认证模式缺少平台运行时');
+  }
+  const securityConfig = resolveSecurityConfig(options);
+  assertPublicBindingSafe({
+    host: options.config.host,
+    tlsEnabled: Boolean(
+      options.config.tlsCertFile && options.config.tlsKeyFile,
+    ),
+    trustProxy: options.config.trustProxy,
+    nasMode: nasConfig.mode !== 'operator',
+    allowInsecure: securityConfig.publicBinding.allowInsecure,
+  });
   const history =
     options.history ??
     createHistoryStore(options.config.historyFile, options.config.maxHistory);
   const services =
     options.headlessAuth ??
     createHeadlessAuthRuntime(resolveAuthConfig(options.config));
+  deps.ownership = services.ownership;
+  const security = createSecurityRuntime({
+    config: securityConfig,
+    audit: services.audit,
+  });
   const app = express();
 
   app.disable('x-powered-by');
   app.set('trust proxy', options.config.trustProxy);
   app.use(securityHeaders);
   app.use(requestLogger);
-  app.use(createMdxpRouter(deps));
+  app.use(createMdxpRouter(deps, security));
   app.use(express.json({ limit: '100kb' }));
 
   if (options.bridge) {
     app.use('/bridge', createBridgePublicRouter(options.bridge));
   }
 
+  app.use(
+    '/api',
+    createCsrfMiddleware({
+      enabled: securityConfig.csrf.enabled,
+      sessionCookieName: services.config.cookie.name,
+      audit: services.audit,
+    }),
+  );
   app.use('/api', createHealthRouter(deps));
-  app.use('/api', createPublicAuthRouter(deps, services));
+  app.use('/api', createPublicAuthRouter(deps, services, security));
 
-  const auth = createAuthMiddleware({
-    token: options.config.authToken,
-    bindLoopback: options.config.bindLoopback,
-    verifyToken: options.auth?.deviceTokens.verify,
-    resolveDevice: (token) => {
-      if (!options.auth?.deviceTokens.verify(token)) {
-        return null;
-      }
-      return createDevicePrincipal({
-        id: 'device:paired',
-        name: 'paired-device',
+  const auth = nasRuntime
+    ? createNasAuthMiddleware({
+        platform: nasRuntime.platform,
+        gateway: nasRuntime.gateway,
+        socketPath: nasConfig.socketPath,
+        tenantId: services.config.tenantId,
+        adminRole: nasConfig.adminRole,
+        userRole: nasConfig.userRole,
+        trustedOrigins: nasConfig.trustedOrigins,
+        audit: services.audit,
+        ...(nasRuntime.isTrustedListener
+          ? { isTrustedListener: nasRuntime.isTrustedListener }
+          : {}),
+      })
+    : createAuthMiddleware({
+        token: options.config.authToken,
+        bindLoopback: options.config.bindLoopback,
+        verifyToken: options.auth?.deviceTokens.verify,
+        resolveDevice: (token) => {
+          if (!options.auth?.deviceTokens.verify(token)) {
+            return null;
+          }
+          return createDevicePrincipal({
+            id: 'device:paired',
+            name: 'paired-device',
+            tenantId: services.config.tenantId,
+          });
+        },
+        sessions: services.sessions,
+        sessionsEnabled: Boolean(
+          services.oidc ||
+            services.ldap ||
+            services.sessions.listAll().length > 0,
+        ),
+        sessionCookieName: services.config.cookie.name,
+        audit: services.audit,
         tenantId: services.config.tenantId,
       });
-    },
-    sessions: services.sessions,
-    sessionsEnabled: Boolean(
-      services.oidc || services.ldap || services.sessions.listAll().length > 0,
-    ),
-    sessionCookieName: services.config.cookie.name,
-    audit: services.audit,
-    tenantId: services.config.tenantId,
-  });
+  /** NAS 任务输出访问校验，operator 模式为空 */
+  const nasTaskAccess = nasRuntime
+    ? new NasTaskAccess(nasRuntime.files, services.ownership)
+    : null;
   const protectedRouters = [
-    createAuthRouter(deps, services),
+    createAuthRouter(deps, services, security),
     createUsersRouter(services),
     createAuditRouter(services.audit),
     createConfigRouter(deps),
@@ -147,7 +258,12 @@ export const createApp = (options: CreateAppOptions): Express => {
     createSettingsRouter(deps),
     createHistoryRouter(deps, history, services),
     createNotificationsRouter(deps, history, services),
-    createTasksRouter(deps, services, options.plugins),
+    createTasksRouter(deps, services, {
+      hooks: options.plugins,
+      ...(nasTaskAccess
+        ? { nas: { taskAccess: nasTaskAccess, readNasIdentity } }
+        : {}),
+    }),
   ];
   if (options.nat) {
     protectedRouters.push(createNatRouter({ service: options.nat }));
@@ -169,7 +285,45 @@ export const createApp = (options: CreateAppOptions): Express => {
   if (options.bridge) {
     protectedRouters.push(createBridgeOperatorRouter(options.bridge));
   }
-  app.use('/api', auth, ...protectedRouters);
+  if (nasRuntime && nasTaskAccess) {
+    protectedRouters.push(
+      createNasRouter({ runtime: nasRuntime, taskAccess: nasTaskAccess, deps }),
+    );
+  }
+  app.use('/api', auth);
+
+  /** 管理面路由守卫，仅 operator/admin 放行 */
+  const privilegedGuard = (target: string): RequestHandler =>
+    requireRoles(['operator', 'admin'], {
+      audit: services.audit,
+      target,
+    });
+  app.use('/api/settings', privilegedGuard('settings'));
+  app.use('/api/trackers/sync', privilegedGuard('settings'));
+  app.use('/api/nat', privilegedGuard('nat'));
+  app.use('/api/geoip', privilegedGuard('geoip'));
+  app.use('/api/speed-limit', privilegedGuard('speedLimit'));
+  app.use(
+    '/api/media',
+    requireRoles(['operator', 'admin', 'downloader'], {
+      audit: services.audit,
+      target: 'media',
+    }),
+  );
+  app.use('/api/plugins', privilegedGuard('plugins'));
+
+  if (nasRuntime) {
+    app.use(
+      '/api',
+      createNasDirectoryGuard({
+        files: nasRuntime.files,
+        defaultDir: options.config.downloadDir,
+        audit: services.audit,
+      }),
+    );
+  }
+
+  app.use('/api', ...protectedRouters);
 
   const indexPath = path.join(options.config.webDir, 'index.html');
   if (existsSync(indexPath)) {

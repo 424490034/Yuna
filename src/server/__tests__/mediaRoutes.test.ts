@@ -18,6 +18,7 @@ import type {
 /** 测试任务 */
 const task: MediaTask = {
   id: 'task-1',
+  ownerId: 'operator',
   url: 'https://cdn.example.com/movie.m3u8',
   kind: 'hls',
   dir: '/downloads',
@@ -178,6 +179,7 @@ describe('Headless 媒体路由', () => {
         url: 'https://cdn.example.com/movie.m3u8',
         dir: '/downloads',
       }),
+      undefined,
     );
 
     const listed = await requestJson(port, '/api/media?status=all&limit=10');

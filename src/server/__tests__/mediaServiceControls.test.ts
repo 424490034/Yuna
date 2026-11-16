@@ -102,6 +102,7 @@ describe('Headless 媒体任务控制', () => {
     const store = createJsonMediaTaskStore(file);
     const persisted: PersistedMediaTask = {
       id: 'interrupted-task',
+      ownerId: 'operator',
       url: 'https://cdn.example.com/movie.m3u8',
       kind: 'hls',
       dir: root,

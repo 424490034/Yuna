@@ -1,5 +1,7 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
+import { readPrincipal } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
+import type { Principal } from '../auth/principal';
 import { MediaError } from '../core/media';
 import {
   readMediaCookies,
@@ -21,6 +23,14 @@ export interface MediaRouterDeps {
   /** 媒体服务 */
   service: MediaService;
 }
+
+/**
+ * 读取当前请求身份
+ * @param res 响应对象
+ * @returns 身份或 null
+ */
+const currentPrincipal = (res: Response): Principal | null =>
+  readPrincipal(res);
 
 /**
  * 构建创建请求
@@ -61,11 +71,14 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
     '/media',
     asyncHandler(async (req, res) => {
       const query = req.query as Record<string, unknown>;
-      const tasks = deps.service.list({
-        status: readMediaStatus(query.status),
-        offset: readMediaQueryInt(query.offset, 0, 0, Number.MAX_SAFE_INTEGER),
-        limit: readMediaQueryInt(query.limit, 100, 1, 1000),
-      });
+      const tasks = deps.service.list(
+        {
+          status: readMediaStatus(query.status),
+          offset: readMediaQueryInt(query.offset, 0, 0, Number.MAX_SAFE_INTEGER),
+          limit: readMediaQueryInt(query.limit, 100, 1, 1000),
+        },
+        currentPrincipal(res) ?? undefined,
+      );
       res.status(200).json({ tasks, total: tasks.length });
     }),
   );
@@ -74,7 +87,10 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
     '/media',
     asyncHandler(async (req, res) => {
       const input = buildCreateInput(readBodyObject(req.body));
-      const task = await deps.service.create(input);
+      const task = await deps.service.create(
+        input,
+        currentPrincipal(res) ?? undefined,
+      );
       res.status(202).json({ task });
     }),
   );
@@ -89,14 +105,21 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
   router.post(
     '/media/clean',
     asyncHandler(async (_req, res) => {
-      res.status(200).json({ removed: deps.service.clearFinished() });
+      res.status(200).json({
+        removed: deps.service.clearFinished(
+          currentPrincipal(res) ?? undefined,
+        ),
+      });
     }),
   );
 
   router.get(
     '/media/:id',
     asyncHandler(async (req, res) => {
-      const task = deps.service.get(readMediaTaskId(req.params.id));
+      const task = deps.service.get(
+        readMediaTaskId(req.params.id),
+        currentPrincipal(res) ?? undefined,
+      );
       if (!task) {
         throw new MediaError(404, 'MEDIA_TASK_NOT_FOUND', '媒体任务不存在');
       }
@@ -107,9 +130,12 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
   router.post(
     '/media/:id/pause',
     asyncHandler(async (req, res) => {
-      res
-        .status(200)
-        .json({ task: await deps.service.pause(readMediaTaskId(req.params.id)) });
+      res.status(200).json({
+        task: await deps.service.pause(
+          readMediaTaskId(req.params.id),
+          currentPrincipal(res) ?? undefined,
+        ),
+      });
     }),
   );
 
@@ -117,7 +143,10 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
     '/media/:id/resume',
     asyncHandler(async (req, res) => {
       res.status(200).json({
-        task: await deps.service.resume(readMediaTaskId(req.params.id)),
+        task: await deps.service.resume(
+          readMediaTaskId(req.params.id),
+          currentPrincipal(res) ?? undefined,
+        ),
       });
     }),
   );
@@ -126,7 +155,10 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
     '/media/:id/cancel',
     asyncHandler(async (req, res) => {
       res.status(200).json({
-        task: await deps.service.cancel(readMediaTaskId(req.params.id)),
+        task: await deps.service.cancel(
+          readMediaTaskId(req.params.id),
+          currentPrincipal(res) ?? undefined,
+        ),
       });
     }),
   );
@@ -135,7 +167,10 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
     '/media/:id/retry',
     asyncHandler(async (req, res) => {
       res.status(200).json({
-        task: await deps.service.retry(readMediaTaskId(req.params.id)),
+        task: await deps.service.retry(
+          readMediaTaskId(req.params.id),
+          currentPrincipal(res) ?? undefined,
+        ),
       });
     }),
   );

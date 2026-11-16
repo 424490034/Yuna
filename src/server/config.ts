@@ -4,6 +4,13 @@ import type { ServerConfig } from './core/types';
 import { loadAuthConfig, toPublicAuthConfig, type AuthConfig } from './auth/config';
 import { resolveHistoryDbPath } from './history/historyStore';
 import { loadNoticePolicy } from './notice/policy';
+import { loadNasServerConfig } from './platform/nas/config';
+import type { NasServerConfig } from './platform/nas/types';
+import {
+  DEFAULT_SECURITY_CONFIG,
+  type RateLimitRuleConfig,
+  type SecurityConfig,
+} from './middleware/security';
 
 /** 默认监听地址，仅允许本机访问 */
 const DEFAULT_HOST = '127.0.0.1';
@@ -44,6 +51,10 @@ const DEFAULT_BRIDGE_DATA_DIR = 'bridge';
 export interface HeadlessServerConfig extends ServerConfig {
   /** 认证配置 */
   auth: AuthConfig;
+  /** NAS 平台配置 */
+  nas: NasServerConfig;
+  /** 公开部署安全配置 */
+  security: SecurityConfig;
 }
 
 /** 配置加载选项 */
@@ -217,6 +228,84 @@ const parseBooleanFlag = (
 };
 
 /**
+ * 解析单个限流规则
+ * @param env 环境变量
+ * @param scope 作用域
+ * @param fallback 默认规则
+ * @returns 限流规则
+ */
+const parseRateLimitRule = (
+  env: NodeJS.ProcessEnv,
+  scope: 'LOGIN' | 'PAIRING' | 'MDXP',
+  fallback: RateLimitRuleConfig,
+): RateLimitRuleConfig => ({
+  windowMs: parsePositiveInt(
+    env[`YUNA_SECURITY_${scope}_WINDOW_MS`],
+    fallback.windowMs,
+    `YUNA_SECURITY_${scope}_WINDOW_MS`,
+  ),
+  max: parsePositiveInt(
+    env[`YUNA_SECURITY_${scope}_MAX`],
+    fallback.max,
+    `YUNA_SECURITY_${scope}_MAX`,
+  ),
+  lockMs: parsePositiveInt(
+    env[`YUNA_SECURITY_${scope}_LOCK_MS`],
+    fallback.lockMs,
+    `YUNA_SECURITY_${scope}_LOCK_MS`,
+  ),
+  maxFailures: parsePositiveInt(
+    env[`YUNA_SECURITY_${scope}_MAX_FAILURES`],
+    fallback.maxFailures,
+    `YUNA_SECURITY_${scope}_MAX_FAILURES`,
+  ),
+});
+
+/**
+ * 加载公开部署安全配置
+ * @param env 环境变量
+ * @returns 安全配置
+ */
+const loadSecurityConfig = (env: NodeJS.ProcessEnv): SecurityConfig => ({
+  rateLimit: {
+    enabled: parseBooleanFlag(
+      env.YUNA_SECURITY_RATE_LIMIT_ENABLED,
+      'YUNA_SECURITY_RATE_LIMIT_ENABLED',
+      DEFAULT_SECURITY_CONFIG.rateLimit.enabled,
+    ),
+    login: parseRateLimitRule(
+      env,
+      'LOGIN',
+      DEFAULT_SECURITY_CONFIG.rateLimit.login,
+    ),
+    pairing: parseRateLimitRule(
+      env,
+      'PAIRING',
+      DEFAULT_SECURITY_CONFIG.rateLimit.pairing,
+    ),
+    mdxp: parseRateLimitRule(
+      env,
+      'MDXP',
+      DEFAULT_SECURITY_CONFIG.rateLimit.mdxp,
+    ),
+  },
+  csrf: {
+    enabled: parseBooleanFlag(
+      env.YUNA_SECURITY_CSRF_ENABLED,
+      'YUNA_SECURITY_CSRF_ENABLED',
+      DEFAULT_SECURITY_CONFIG.csrf.enabled,
+    ),
+  },
+  publicBinding: {
+    allowInsecure: parseBooleanFlag(
+      env.YUNA_ALLOW_INSECURE_PUBLIC,
+      'YUNA_ALLOW_INSECURE_PUBLIC',
+      DEFAULT_SECURITY_CONFIG.publicBinding.allowInsecure,
+    ),
+  },
+});
+
+/**
  * 校验并归一化远程扩展公开地址
  * @param raw 原始地址
  * @param enabled 是否启用
@@ -288,7 +377,7 @@ export const loadServerConfig = (
     throw new Error('YUNA_SERVER_HOST 不能为空');
   }
 
-  const bindLoopback = isLoopbackHost(host);
+  let bindLoopback = isLoopbackHost(host);
   const authToken = (env.YUNA_AUTH_TOKEN || '').trim();
   const operatorTokenFile = path.resolve(
     cwd,
@@ -304,14 +393,15 @@ export const loadServerConfig = (
   const tlsKeyFile = resolveOptionalPath(env.YUNA_TLS_KEY_FILE, cwd);
   const trustProxy = parseTrustProxy(env.YUNA_TRUST_PROXY);
 
-  const downloadDir = path.resolve(
+  let downloadDir = path.resolve(
     cwd,
     (env.YUNA_DOWNLOAD_DIR || 'downloads').trim(),
   );
   const configuredDirs = parseList(env.YUNA_ALLOWED_DIRS).map((dir) =>
     path.resolve(cwd, dir),
   );
-  const allowedDirs = configuredDirs.length > 0 ? configuredDirs : [downloadDir];
+  let allowedDirs =
+    configuredDirs.length > 0 ? configuredDirs : [downloadDir];
   const schemes = parseList(env.YUNA_ALLOW_URL_SCHEMES).map((scheme) =>
     scheme.toLowerCase(),
   );
@@ -319,6 +409,17 @@ export const loadServerConfig = (
     cwd,
     (env.YUNA_DATA_DIR || DEFAULT_DATA_DIR).trim() || DEFAULT_DATA_DIR,
   );
+  const nas = loadNasServerConfig({ env, cwd, dataDir });
+  if (nas.mode !== 'operator') {
+    if (tlsCertFile || tlsKeyFile) {
+      throw new Error('NAS 模式由平台网关终止 TLS，不支持内置 TLS 文件');
+    }
+    bindLoopback = false;
+    if (nas.roots.length > 0) {
+      downloadDir = nas.roots[0];
+      allowedDirs = [...nas.roots];
+    }
+  }
   const settingsFileRaw = (env.YUNA_SETTINGS_FILE || '').trim();
   const settingsFile = settingsFileRaw
     ? path.resolve(cwd, settingsFileRaw)
@@ -409,6 +510,8 @@ export const loadServerConfig = (
       dataDir,
       Boolean(tlsCertFile && tlsKeyFile),
     ),
+    nas,
+    security: loadSecurityConfig(env),
   };
 };
 
@@ -473,5 +576,20 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
     auth: toPublicAuthConfig(
       (config as HeadlessServerConfig).auth ?? loadAuthConfig({}, process.cwd(), config.dataDir, false),
     ),
+    nas: {
+      mode: (config as HeadlessServerConfig).nas?.mode ?? 'operator',
+      platform: (config as HeadlessServerConfig).nas?.platform ?? null,
+    },
+    security: {
+      rateLimitEnabled:
+        (config as HeadlessServerConfig).security?.rateLimit.enabled ??
+        DEFAULT_SECURITY_CONFIG.rateLimit.enabled,
+      csrfEnabled:
+        (config as HeadlessServerConfig).security?.csrf.enabled ??
+        DEFAULT_SECURITY_CONFIG.csrf.enabled,
+      publicBindingAllowInsecure:
+        (config as HeadlessServerConfig).security?.publicBinding.allowInsecure ??
+        DEFAULT_SECURITY_CONFIG.publicBinding.allowInsecure,
+    },
   };
 };

@@ -1,6 +1,6 @@
 # 下载插件签名与可信来源
 
-下载插件现在支持 Ed25519 分离签名，用于确认插件包来源可信且内容未被篡改。签名与包摘要配合使用：
+下载插件只维护 Yuna 自有生态：清单只识别 `engines.yuna`，包格式为目录或 ZIP 容器（`.zip` / `.yunaext`），不读取其他下载器的引擎标识、握手或包约定。签名用于确认插件包来源可信且内容未被篡改，并与包摘要配合使用：
 
 - `plugin.sig` 只包含签名元数据，不参与包摘要计算。
 - 包摘要覆盖插件包内除 `plugin.sig` 外的全部文件。
@@ -60,7 +60,7 @@
 pnpm run plugin:sign -- --dir ./path/to/plugin --key ./private-key.pem --key-id yuna-official-2026-01
 ```
 
-签名完成后再打包为 `.zip` 或 `.moext`。签名脚本只读取 `plugin.json` 的 `id`、`version` 和包内容，不执行插件代码。
+签名完成后再打包为 `.zip` 或 `.yunaext`。签名脚本只读取 `plugin.json` 的 `id`、`version` 和包内容，不执行插件代码。
 
 生成新的密钥对：
 
@@ -77,9 +77,10 @@ pnpm run plugin:keygen -- --out ./secure-output --key-id yuna-official-2026-01
 - 已签名插件在启动同步时会重新验签；签名缺失、签名无效、密钥不受信任或包内容被篡改都会拒绝加载并写入 `lastError`。
 - 内置插件不使用外部签名校验。
 - 签名校验不能替代最小权限原则；插件能力声明、QuickJS 沙箱与 HTTP 私网拦截仍然生效。
+- 清单出现非 `yuna` 引擎字段或非 Yuna 包扩展名时直接拒绝，不提供字段别名或静默降级；Headless 返回 `PLUGIN_ENGINE_UNSUPPORTED`，桌面端返回明确提示。
 
 ## 5. 当前边界
 
-- 当前没有在线插件市场、发布者身份目录或密钥吊销列表。
+- 在线市场已支持可选远程 HTTPS 索引，见 [下载插件市场](./download-plugins-marketplace.md)；当前仍没有发布者身份目录与密钥吊销列表。
 - 签名验证与文件读取之间仍存在本地 TOCTOU 窗口；高安全场景应结合操作系统文件权限与受控安装目录。
 - 已安装历史未签名插件不会被强制删除，后续可通过重新签名安装包完成迁移。

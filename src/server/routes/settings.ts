@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { listAllowedDirectory } from '../core/directoryBrowser';
 import { HttpError } from '../core/errors';
 import type { ServerSettings } from '../core/settings';
 import { asyncHandler } from '../middleware/asyncHandler';
@@ -8,6 +9,19 @@ import {
   readRequiredString,
   readStringArray,
 } from './validation';
+
+/**
+ * 读取布尔查询参数
+ * @param value 原始值
+ * @returns 是否启用
+ */
+const readFlag = (value: unknown): boolean => {
+  if (value === undefined || value === null || value === '') {
+    return false;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  return ['1', 'true', 'yes', 'on'].includes(normalized);
+};
 
 /**
  * 创建设置与 Tracker 同步路由
@@ -22,6 +36,23 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
     asyncHandler(async (_req, res) => {
       const settings = await deps.core.getSettings();
       res.status(200).json({ settings });
+    }),
+  );
+
+  router.get(
+    '/settings/directories',
+    asyncHandler(async (req, res) => {
+      const query = req.query as Record<string, unknown>;
+      const requested =
+        typeof query.path === 'string' ? query.path : undefined;
+      const result = await listAllowedDirectory({
+        allowedDirs: deps.config.allowedDirs,
+        defaultDir: deps.config.downloadDir,
+        requested,
+        includeHidden: readFlag(query.hidden),
+        includeFiles: readFlag(query.files),
+      });
+      res.status(200).json(result);
     }),
   );
 

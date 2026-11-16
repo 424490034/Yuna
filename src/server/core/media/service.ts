@@ -1,18 +1,13 @@
 import fs from 'node:fs/promises';
-import { ensureDirectory } from '../directoryPolicy';
-import { isTerminalStatus, MediaError, toMediaError } from './errors';
+import type { Principal } from '../../auth/principal';
+import { canAccessMediaTask, filterAccessibleMediaTasks } from './access';
+import { createMediaTask } from './createTask';
+import { MediaError } from './errors';
 import { createProcessFfmpegRunner, resolveHeadlessFfmpegPath } from './ffmpeg';
 import { mergeMediaLimits } from './limits';
-import { assertSafeMediaUrl, probeHeadlessMedia, resolveHeadlessPlan } from './probe';
-import {
-  buildMediaHeaders,
-  resolveMediaKind,
-  resolveOutputFilename,
-  resolveOutputPath,
-} from './request';
+import { probeHeadlessMedia, resolveHeadlessPlan } from './probe';
 import { runMediaTask, type RunTaskContext } from './runTask';
 import {
-  createRuntimeTask,
   restoreTasks,
   snapshotTask,
   toPersistedTask,
@@ -32,7 +27,6 @@ import {
 import type {
   MediaCreateInput,
   MediaFfmpegStatus,
-  MediaProbeSummary,
   MediaService,
   MediaServiceDeps,
   MediaTask,
@@ -141,101 +135,56 @@ export const createMediaService = (deps: MediaServiceDeps): MediaService => {
     persist();
   }
 
-  return {
-    async create(input: MediaCreateInput): Promise<MediaTask> {
-      const kind = resolveMediaKind(input);
-      const url = await assertSafeMediaUrl(input.url, {
-        allowPrivateHosts: deps.allowPrivateHosts,
-        resolveHost: deps.resolveHost,
-      });
-      requireFfmpeg();
-      const dir = await ensureDirectory(deps.directoryPolicy, input.dir);
-      const normalizedUrl = url.toString();
-      const duplicate = [...tasks.values()].find(
-        (task) =>
-          !isTerminalStatus(task.status) &&
-          task.url === normalizedUrl &&
-          task.dir === dir,
-      );
-      if (duplicate) {
-        throw new MediaError(
-          409,
-          'MEDIA_DUPLICATE',
-          '相同媒体任务已存在',
-          'media-invalid-request',
-        );
-      }
-      const headers = buildMediaHeaders({ ...input, url: normalizedUrl });
-      let summary: MediaProbeSummary;
-      try {
-        summary = await probe(normalizedUrl, kind, { headers, limits });
-      } catch (error) {
-        throw toMediaError(error, '媒体探测失败', 'media-network');
-      }
-      if (summary.drm) {
-        throw new MediaError(
-          400,
-          'MEDIA_DRM_PROTECTED',
-          '不支持 DRM 保护的媒体资源',
-          'media-protected',
-        );
-      }
-      if (summary.live) {
-        throw new MediaError(
-          400,
-          'MEDIA_UNSUPPORTED',
-          '暂不支持直播媒体清单',
-          'media-unsupported',
-        );
-      }
-      if (summary.segmentCount > limits.maxSegments) {
-        throw new MediaError(
-          400,
-          'MEDIA_LIMIT',
-          '媒体分片数量超出限制',
-          'media-limit',
-        );
-      }
-      const filename = resolveOutputFilename(input.filename, url.toString());
-      const outputPath = resolveOutputPath(dir, filename, reserved);
-      reserved.add(outputPath);
-      const task = createRuntimeTask(
-        input,
-        kind,
-        normalizedUrl,
-        dir,
-        outputPath,
-        summary,
-        now,
-      );
-      tasks.set(task.id, task);
-      persist();
-      startRun(task);
-      return snapshotTask(task);
-    },
+  const createContext = {
+    tasks,
+    reserved,
+    now,
+    limits,
+    directoryPolicy: deps.directoryPolicy,
+    probe,
+    requireFfmpeg,
+    persist,
+    startRun,
+    allowPrivateHosts: deps.allowPrivateHosts,
+    resolveHost: deps.resolveHost,
+  };
 
-    list(query: MediaTaskQuery = {}): MediaTask[] {
+  return {
+    create: (input: MediaCreateInput, principal?: Principal) =>
+      createMediaTask(createContext, input, principal),
+
+    list(
+      query: MediaTaskQuery = {},
+      principal?: Principal,
+    ): MediaTask[] {
       const status = query.status ?? 'all';
       const offset = Math.max(0, Math.trunc(query.offset ?? 0));
       const limit = Math.min(1000, Math.max(1, Math.trunc(query.limit ?? 100)));
-      return [...tasks.values()]
+      return filterAccessibleMediaTasks(
+        [...tasks.values()],
+        principal,
+      )
         .filter((task) => status === 'all' || task.status === status)
         .sort((left, right) => right.createdAt - left.createdAt)
         .slice(offset, offset + limit)
         .map(snapshotTask);
     },
 
-    get(id: string): MediaTask | undefined {
+    get(id: string, principal?: Principal): MediaTask | undefined {
       const task = tasks.get(id);
-      return task ? snapshotTask(task) : undefined;
+      if (!task || !canAccessMediaTask(task, principal)) {
+        return undefined;
+      }
+      return snapshotTask(task);
     },
 
-    pause: (id) => pauseMediaTask(state, id),
-    resume: (id) => resumeMediaTask(state, id),
-    cancel: (id) => cancelMediaTask(state, id),
-    retry: (id) => retryMediaTask(state, id),
-    clearFinished: () => clearFinishedMediaTasks(state),
-    waitForCompletion: (id) => waitForMediaCompletion(state, id),
+    pause: (id, principal) => pauseMediaTask(state, id, principal),
+    resume: (id, principal) => resumeMediaTask(state, id, principal),
+    cancel: (id, principal) => cancelMediaTask(state, id, principal),
+    retry: (id, principal) => retryMediaTask(state, id, principal),
+    clearFinished: (principal) => clearFinishedMediaTasks(state, principal),
+    waitForCompletion: (id, principal) =>
+      waitForMediaCompletion(state, id, principal),
     dispose: () => disposeMediaTasks(state),
 
     ffmpegStatus(): MediaFfmpegStatus {

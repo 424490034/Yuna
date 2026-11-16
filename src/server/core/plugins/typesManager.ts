@@ -81,6 +81,7 @@ export interface HeadlessPluginManagerOptions {
 /** 插件错误码 */
 export type PluginErrorCode =
   | 'PLUGIN_INVALID_MANIFEST'
+  | 'PLUGIN_ENGINE_UNSUPPORTED'
   | 'PLUGIN_ENGINE_INCOMPATIBLE'
   | 'PLUGIN_SIGNATURE_MISSING'
   | 'PLUGIN_SIGNATURE_UNTRUSTED'

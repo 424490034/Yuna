@@ -73,7 +73,7 @@ describe('external plugin package reader', () => {
     await fsp.rm(root, { recursive: true, force: true });
   });
 
-  it('自动探测脚本入口并支持 moext 压缩包', async () => {
+  it('自动探测脚本入口并支持 yunaext 压缩包', async () => {
     const root = await createTempDir();
     const scriptManifest = {
       apiVersion: 2,
@@ -84,7 +84,7 @@ describe('external plugin package reader', () => {
       permissions: ['log'],
       config: [],
     };
-    const archivePath = path.join(root, 'plugin.moext');
+    const archivePath = path.join(root, 'plugin.yunaext');
     const zip = new JSZip();
     zip.file('plugin.json', JSON.stringify(scriptManifest));
     zip.file('main.js', 'yuna.registerHook("beforeCreate", function () { return {}; });');
@@ -98,9 +98,23 @@ describe('external plugin package reader', () => {
       stagingRoot: path.join(root, 'staging'),
     });
 
-    expect(pkg.sourceType).toBe('moext');
+    expect(pkg.sourceType).toBe('yunaext');
     expect(pkg.manifest.main).toBe('main.js');
     await fsp.access(path.join(pkg.stagingDir, 'main.js'));
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+
+  it('拒绝非 Yuna 包格式并提示自有格式', async () => {
+    const root = await createTempDir();
+    const archivePath = path.join(root, 'plugin.moext');
+    await fsp.writeFile(archivePath, 'legacy', 'utf8');
+
+    await expect(
+      readPluginPackage({
+        sourcePath: archivePath,
+        stagingRoot: path.join(root, 'staging'),
+      }),
+    ).rejects.toThrow('不属于 Yuna 自有生态');
     await fsp.rm(root, { recursive: true, force: true });
   });
 
