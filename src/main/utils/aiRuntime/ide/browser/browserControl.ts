@@ -22,6 +22,13 @@ import {
   QUICK_READ_PROBE_TIMEOUT_MS,
 } from './browserReadBudget';
 import {
+  getBrowserMetricsSnapshot,
+  recordBrowserOperationMetric,
+  type BrowserMetricFailFastReason,
+  type BrowserMetricOperation,
+  type BrowserMetricsSnapshot,
+} from './browserMetrics';
+import {
   attachBrowserWindowCleanup,
   detachBrowserWindowIfIdle,
   disposeBrowserWindowBindings,
@@ -117,6 +124,43 @@ const STALE_EXEMPT_COMMANDS = new Set([
 /** 回执中表示标签页已被关闭或不再存在的错误片段 */
 const STALE_TAB_ERROR_PATTERN =
   /tab[-_ ]?not[-_ ]?found|no[-_ ]?such[-_ ]?tab|tab[-_ ]?gone|tab[-_ ]?closed|target[-_ ]?closed|webview[-_ ]?not[-_ ]?found/i;
+
+/** 计入「打开」指标的命令：页面加载与导航，不含状态读取 */
+const OPEN_METRIC_COMMANDS = new Set(['navigate', 'reload', 'goBack', 'goForward']);
+
+/** 命令类型 → 指标操作类别 */
+function resolveMetricOperation(commandType: string): BrowserMetricOperation {
+  if (OPEN_METRIC_COMMANDS.has(commandType)) {
+    return 'open';
+  }
+  if (commandType === 'screenshotPage') {
+    return 'screenshot';
+  }
+  if (commandType === 'readPage') {
+    return 'observe';
+  }
+  return 'command';
+}
+
+/** 浏览器孤儿指标：陈旧 / 无响应目标与未结算命令，用于回读与回归对比 */
+export interface BrowserOrphanMetrics {
+  /** 孤儿目标总数（陈旧 + 无响应） */
+  total: number;
+  /** 已标记陈旧的标签数 */
+  staleTargets: number;
+  /** 已隔离的无响应标签数 */
+  unresponsiveTargets: number;
+  /** 仍在等待回执的命令数 */
+  pendingCommands: number;
+  /** 当前绑定的浏览器窗口数 */
+  windowBindings: number;
+}
+
+/** 浏览器命令指标快照：操作计数 + 延迟 + fail-fast + 孤儿数 */
+export interface BrowserCommandMetricsSnapshot extends BrowserMetricsSnapshot {
+  /** 孤儿与占用概况 */
+  orphans: BrowserOrphanMetrics;
+}
 
 /** hostKey + tabId → 无响应恢复指引 */
 const unresponsiveTargets = new Map<string, string>();
@@ -303,11 +347,28 @@ export const awaitBrowserCommandResult = (
   command: Omit<YunaBrowserControlCommand, 'commandId'>,
   timeout?: BrowserCommandTimeoutInput,
 ): Promise<BrowserCommandResult> => {
+  // info 指标起点在窗口解析前，no-window 等零等待失败也计入延迟分布
+  const startedAt = Date.now();
+  const operation = resolveMetricOperation(String(command.type));
+  let metricRecorded = false;
+  // info 每条命令只记录一次（登记路径由 resolve 包装触发，早退路径直接调用）
+  const finalizeResult = (result: BrowserCommandResult): BrowserCommandResult => {
+    if (!metricRecorded) {
+      metricRecorded = true;
+      recordBrowserOperationMetric({
+        operation,
+        ok: result.ok,
+        durationMs: Date.now() - startedAt,
+        ...(result.ok ? {} : { reason: (result.errorCode ?? 'rejected') as BrowserMetricFailFastReason }),
+      });
+    }
+    return result;
+  };
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
     clearHostQuarantine(hostKey);
     clearHostStaleTargets(hostKey);
-    return Promise.resolve(createBrowserCommandError('no-window'));
+    return Promise.resolve(finalizeResult(createBrowserCommandError('no-window')));
   }
   attachBrowserWindowCleanup({ hostKey, target, pending: pendingCommands });
 
@@ -327,12 +388,12 @@ export const awaitBrowserCommandResult = (
       : readStaleTargetReason(hostKey, tabId);
     if (staleReason) {
       // info 陈旧标签不会再有有效回执，直接失败并指名恢复/关闭路径，避免排队到超时
-      return Promise.resolve(createBrowserCommandError('stale-target', staleReason));
+      return Promise.resolve(finalizeResult(createBrowserCommandError('stale-target', staleReason)));
     }
     if (isQuickRead) {
       const blocked = unresponsiveTargets.get(quickKey);
       if (blocked) {
-        return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
+        return Promise.resolve(finalizeResult(createBrowserCommandError('unresponsive', blocked)));
       }
     }
     // info 同一标签已有在途命令：不排队等待，立即指名占用者与原因
@@ -340,13 +401,15 @@ export const awaitBrowserCommandResult = (
       const occupant = pendingCommands.getTargetOccupant(quickKey);
       if (occupant) {
         return Promise.resolve(
-          createBusyTargetError({
-            hostKey,
-            ...(tabId ? { tabId } : {}),
-            commandType,
-            ...(owner ? { owner } : {}),
-            occupant,
-          }),
+          finalizeResult(
+            createBusyTargetError({
+              hostKey,
+              ...(tabId ? { tabId } : {}),
+              commandType,
+              ...(owner ? { owner } : {}),
+              occupant,
+            }),
+          ),
         );
       }
     }
@@ -370,7 +433,10 @@ export const awaitBrowserCommandResult = (
             ...(owner ? { ownerId: owner } : {}),
           }
         : {}),
-      resolve,
+      // info 回执、超时、窗口销毁与取消都经此结算，指标在此统一落账
+      resolve: (result: BrowserCommandResult) => {
+        resolve(finalizeResult(result));
+      },
     });
     try {
       target.webContents.send(YUNA_BROWSER_CONTROL_CHANNEL, { ...command, commandId });
@@ -558,6 +624,30 @@ export function getBrowserControlDiagnostics(): {
     staleTargets: staleTargets.size,
     unresponsiveTargets: unresponsiveTargets.size,
     busyTargets: pendingCommands.countTargets(),
+  };
+}
+
+/**
+ * 读取浏览器命令指标：操作计数、延迟、fail-fast 分类与孤儿数。
+ * 返回值只含数值与固定分类，不含 URL、标题或页面正文。
+ */
+export function getBrowserCommandMetrics(): BrowserCommandMetricsSnapshot {
+  const staleCount = staleTargets.size;
+  const unresponsiveCount = unresponsiveTargets.size;
+  // info 同一目标既可能陈旧又无响应，孤儿总数按目标键去重，避免重复计数
+  const orphanTargets = new Set<string>([
+    ...staleTargets.keys(),
+    ...unresponsiveTargets.keys(),
+  ]);
+  return {
+    ...getBrowserMetricsSnapshot(),
+    orphans: {
+      total: orphanTargets.size,
+      staleTargets: staleCount,
+      unresponsiveTargets: unresponsiveCount,
+      pendingCommands: pendingCommands.size(),
+      windowBindings: getBrowserWindowBindingCount(),
+    },
   };
 }
 
