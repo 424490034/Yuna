@@ -113,6 +113,8 @@ async function runReviveSubagent(params: {
         ...(record.keepAlive === true ? { keepAlive: true } : {}),
         // info 按调用模型：冷恢复沿用原任务的指定模型；缺省保持代理常规路由
         ...(record.model ? { model: record.model } : {}),
+        // info provider 钉住：冷恢复沿用原记录，禁止重启后静默切换 provider
+        ...(record.providerPin ? { providerPin: record.providerPin } : {}),
       },
       // info 父任务关联恢复：沿用原 TaskCreate 调用 id，重启后的子任务仍锚定原父消息；
       // info 旧记录缺失该字段时降级为恢复专用 id（不阻断续跑）

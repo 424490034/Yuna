@@ -5,6 +5,11 @@
  * 重启后按策略重建其未完成轮次。
  */
 
+import {
+  normalizeSubagentProviderPin,
+  type SubagentProviderPin,
+} from './subagentProviderPinCore';
+
 /** 子代理持久化状态 */
 export type SubagentPersistStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'resumed';
 
@@ -41,6 +46,8 @@ export interface SubagentInitRecord {
   parentToolCallId?: string;
   /** 冷恢复后新建任务 id */
   resumedTaskId?: string;
+  /** 上游 provider 钉住记录（冷恢复重派时回传，禁止静默跨 provider） */
+  providerPin?: SubagentProviderPin;
 }
 
 /** 恢复计划条目 */
@@ -108,6 +115,8 @@ export function parseSubagentInit(raw: unknown): SubagentInitRecord | null {
   const updatedAt = typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
     ? record.updatedAt
     : createdAt;
+  // info provider 钉住记录按最小结构归一：损坏记录不阻断冷恢复
+  const providerPin = normalizeSubagentProviderPin(record.providerPin);
   return {
     version: 1,
     threadId,
@@ -131,6 +140,7 @@ export function parseSubagentInit(raw: unknown): SubagentInitRecord | null {
     ...(typeof record.resumedTaskId === 'string' && record.resumedTaskId
       ? { resumedTaskId: record.resumedTaskId }
       : {}),
+    ...(providerPin ? { providerPin } : {}),
   };
 }
 

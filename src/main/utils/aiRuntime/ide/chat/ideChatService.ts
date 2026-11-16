@@ -1196,6 +1196,15 @@ import {
   toSubAgentTaskView,
   type SubAgentTask,
 } from './subAgentCore';
+// info 子代理 provider 钉住：继承上游 provider，禁止静默跨 provider（同厂商账户池轮换放行）
+import {
+  applySubagentProviderPin,
+  judgeSubagentProviderPin,
+  normalizeSubagentProviderPin,
+  planSubagentProviderPinRecovery,
+  readSubagentProviderPin,
+  type SubagentProviderPin,
+} from './subagentProviderPinCore';
 // info worker 线程子代理：租约在派发时开启、任务终态释放（默认设置关闭时零开销）
 import {
   openSubagentWorkerLease,
@@ -7117,6 +7126,8 @@ export async function buildIdeToolSet(
   channelTools?: ToolSet,
   /** 子代理目录（omp 同款：进入 TaskCreate 工具描述，不占 system 静态主体） */
   subagentsCatalog?: string,
+  /** 上游 provider 钉住记录（TaskCreate 派发时继承；缺省不钉住） */
+  parentProviderPin?: SubagentProviderPin,
 ): Promise<ToolSet> {
   // info 工具会话状态基作用域：主轮=线程；子代理=线程+代理 id（advisor 执行期外层作用域覆盖）
   const toolScopeBaseKey = resolveToolConversationScopeKey({
@@ -11958,6 +11969,11 @@ export async function buildIdeToolSet(
             return `error: ${modelRequest.message}`;
           }
           const perCallModel = modelRequest.selector;
+          // info provider 钉住：恢复路径显式回传优先，否则继承上游 provider（缺省不钉住）
+          const requestedProviderPin = normalizeSubagentProviderPin(
+            (input as TaskCreateToolInput & { providerPin?: unknown }).providerPin,
+          );
+          const taskProviderPin = requestedProviderPin ?? parentProviderPin;
           // info 按调用模型可用性：不存在/无凭据/降级到其他模型均在派发前拒绝（不产生半启动子代理）
           if (perCallModel) {
             const modelResolution = resolveIdeModelRuntimeConfig(perCallModel, threadId);
@@ -11970,6 +11986,17 @@ export async function buildIdeToolSet(
             });
             if (!modelVerdict.ok) {
               return `error: ${modelVerdict.message}`;
+            }
+            // info 按调用模型必须与上游 provider 钉住相容：跨 provider/跨条目不静默切换
+            if (modelResolution.ok && taskProviderPin) {
+              const pinVerdict = judgeSubagentProviderPin({
+                pin: taskProviderPin,
+                resolvedProviderKey: modelResolution.config.providerKey,
+                resolvedVendorId: modelResolution.config.vendorId,
+              });
+              if (!pinVerdict.compatible) {
+                return `error: 模型「${perCallModel}」${pinVerdict.reason}；请改用与上游同 provider 的模型。`;
+              }
             }
           }
           // info 按任务隔离：先过能力闸与归一（未设置跟随全局），显式 true 在能力关闭时拒绝
@@ -12129,6 +12156,7 @@ export async function buildIdeToolSet(
               ...(input.keepAlive === true ? { keepAlive: true } : {}),
               ...(workspaceRoot ? { workspaceRoot } : {}),
               ...(threadModelId ? { modelId: threadModelId } : {}),
+              ...(taskProviderPin ? { providerPin: taskProviderPin } : {}),
               ...(options.toolCallId ? { parentToolCallId: options.toolCallId } : {}),
             }).catch((err: unknown) => {
               aiLogger.warn(
@@ -12148,6 +12176,8 @@ export async function buildIdeToolSet(
           if (perCallModel) {
             task.model = perCallModel;
           }
+          // info 记录 provider 钉住：创建/恢复/worker 路径均按此校验，禁止跨 provider 静默切换
+          applySubagentProviderPin(task, taskProviderPin);
           // info 记录调用方输出 schema 与模式：严格模式校验失败时终态回退宽松并标注
           const callOutputSchema = normalizeOutputSchema(input.outputSchema);
           if (callOutputSchema) {
@@ -12330,8 +12360,21 @@ export async function buildIdeToolSet(
               const inheritedModelId =
                 roleModelId || (rawSubModel && !rawSubModel.startsWith('@') ? rawSubModel : '') || threadModelId;
               const subModelId = perCallModel || inheritedModelId;
+              // info 任务 provider 钉住（创建/恢复写入）：本轮解析路由必须与之相容
+              const subProviderPin = readSubagentProviderPin(task);
               // info 子代理线程链按任务 id 命名空间隔离，避免覆盖主轮同一会话的锚点
               const subagentAffinityRole = `subagent:${task.id}`;
+              // info 统一失败收口：显式原因落终态并通知宿主（模型解析/钉住不可用共用）
+              const finishSubagentStartFailure = (reason: string): void => {
+                subTimeoutManager.stop();
+                subAgentRegistry.finish(task.id, 'failed', reason);
+                onBackgroundTaskDone?.({
+                  agentId: task.id,
+                  success: false,
+                  result: reason,
+                });
+                probeAbort.abort();
+              };
               let resolution = resolveIdeModelRuntimeConfig(
                 subModelId,
                 threadId,
@@ -12350,27 +12393,51 @@ export async function buildIdeToolSet(
                   subagentAffinityRole,
                 );
               }
-              if (!resolution.ok) {
-                subTimeoutManager.stop();
-                subAgentRegistry.finish(
-                  task.id,
-                  'failed',
-                  `模型解析失败: ${resolution.error}`,
+              // info provider 钉住：路由不一致时显式告警并回退钉住模型；无可用回退则显式失败
+              let providerPinFailure: string | undefined;
+              if (resolution.ok && subProviderPin) {
+                const pinnedResolution = subProviderPin.modelId
+                  ? resolveIdeModelRuntimeConfig(
+                      subProviderPin.modelId,
+                      threadId,
+                      undefined,
+                      subagentAffinityRole,
+                    )
+                  : null;
+                const pinnedModelAvailable = Boolean(
+                  pinnedResolution?.ok &&
+                    subProviderPin.modelId &&
+                    pinnedResolution.config.providerKey === subProviderPin.providerKey,
                 );
-                // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
-                onBackgroundTaskDone?.({
-                  agentId: task.id,
-                  success: false,
-                  result: `模型解析失败: ${resolution.error}`,
+                const recovery = planSubagentProviderPinRecovery({
+                  pin: subProviderPin,
+                  resolvedProviderKey: resolution.config.providerKey,
+                  resolvedVendorId: resolution.config.vendorId,
+                  accountPoolRotation: Boolean(task.accountPoolId && task.accountPoolAccountId),
+                  pinnedModelAvailable,
                 });
-                // info 模型解析失败：终止探测（任务未进入运行即失败）
-                probeAbort.abort();
+                if (recovery.action === 'fallback' && pinnedResolution?.ok) {
+                  aiLogger.warn(
+                    `[ide-agent] 子代理模型 ${subModelId} ${recovery.reason}；已显式告警并回退钉住模型 ${subProviderPin.modelId}`,
+                  );
+                  resolution = pinnedResolution;
+                } else if (recovery.action === 'fail') {
+                  providerPinFailure = `provider 钉住不可用: ${recovery.reason}`;
+                }
+              }
+              if (providerPinFailure) {
+                finishSubagentStartFailure(providerPinFailure);
+                return;
+              }
+              if (!resolution.ok) {
+                finishSubagentStartFailure(`模型解析失败: ${resolution.error}`);
                 return;
               }
               // info 探测上下文：本轮模型就绪（侧轮复用同一模型；未启用探测时该赋值无副作用）
               probeCtx.config = resolution.config;
               // info 账户池对账：池选账户与实际解析账户不一致时，按池选账户切换同厂商凭据；
               // info 跨厂商不切换（避免模型/端点错配），仅告警并以实际解析账户继续
+              let poolRotationApplied = false;
               if (
                 task.accountPoolId &&
                 task.accountPoolAccountId &&
@@ -12381,6 +12448,7 @@ export async function buildIdeToolSet(
                   task.accountPoolAccountId,
                 ).catch(() => null);
                 if (pooled && pooled.vendorId === resolution.config.vendorId) {
+                  poolRotationApplied = true;
                   resolution = {
                     ...resolution,
                     config: {
@@ -12399,6 +12467,21 @@ export async function buildIdeToolSet(
                   aiLogger.warn(
                     `[account-pool] 任务 ${task.id} 池选账户 ${task.accountPoolAccountId} 不可用于当前模型（跨厂商或不存在的账户），保持实际账户 ${resolution.config.accountId}`,
                   );
+                }
+              }
+              // info 钉住终检：轮换后仍需与上游 provider 相容（同厂账户池轮换作为放行上下文）
+              if (subProviderPin) {
+                const finalPinVerdict = judgeSubagentProviderPin({
+                  pin: subProviderPin,
+                  resolvedProviderKey: resolution.config.providerKey,
+                  resolvedVendorId: resolution.config.vendorId,
+                  accountPoolRotation:
+                    poolRotationApplied ||
+                    Boolean(task.accountPoolId && task.accountPoolAccountId),
+                });
+                if (!finalPinVerdict.compatible) {
+                  finishSubagentStartFailure(`provider 钉住不可用: ${finalPinVerdict.reason}`);
+                  return;
                 }
               }
               // info 成本闸预算读取（子代理联动）：每轮即时读取，设置改动即时生效
@@ -12503,6 +12586,21 @@ export async function buildIdeToolSet(
                 // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
                 writableExtraRoots,
                 referenceRoots,
+                // info 以下参数嵌套派生不覆盖（保持既有工具面），仅透传 provider 钉住；
+                // info 钉住沿用当前任务记录（账户池轮换不改变上游 provider 钉住键）
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                subProviderPin ?? {
+                  providerKey: resolution.config.providerKey,
+                  ...(resolution.config.vendorId
+                    ? { vendorId: resolution.config.vendorId }
+                    : {}),
+                  modelId: resolution.entryId,
+                },
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 结构化产出工具：子代理可一次性提交最终结果，避免硬截断丢失正文
@@ -13070,6 +13168,18 @@ export async function buildIdeToolSet(
                           anthropicMessageThreads: resolveAnthropicMessageThreadsConfig(),
                         },
                         generation: subGeneration,
+                        // info provider 钉住：worker 内调用前校验，禁止静默跨 provider
+                        ...(subProviderPin
+                          ? {
+                              pinnedProviderKey: subProviderPin.providerKey,
+                              ...(subProviderPin.vendorId
+                                ? { pinnedVendorId: subProviderPin.vendorId }
+                                : {}),
+                              pinnedAccountPoolRotation:
+                                poolRotationApplied ||
+                                Boolean(task.accountPoolId && task.accountPoolAccountId),
+                            }
+                          : {}),
                       },
                       messages: isContinuation
                         ? subContinuationMessages
@@ -13871,6 +13981,8 @@ export async function buildIdeToolSet(
             input: Record<string, unknown>,
             options: { toolCallId: string },
           ) => Promise<string>;
+          // info 内部恢复路径回传的 provider 钉住：批量子任务与单任务一致透传
+          const providerPinValue = (input as TaskCreateToolInput & { providerPin?: unknown }).providerPin;
           const batch = input.tasks ?? [];
           if (batch.length > 0) {
             if (input.prompt?.trim()) {
@@ -13910,6 +14022,7 @@ export async function buildIdeToolSet(
                     : input.schemaMode !== undefined
                       ? { schemaMode: input.schemaMode }
                       : {}),
+                  ...(providerPinValue !== undefined ? { providerPin: providerPinValue } : {}),
                 },
                 options,
               );
@@ -13943,6 +14056,7 @@ export async function buildIdeToolSet(
               ...(input.isolated !== undefined ? { isolated: input.isolated } : {}),
               ...(input.outputSchema !== undefined ? { outputSchema: input.outputSchema } : {}),
               ...(input.schemaMode !== undefined ? { schemaMode: input.schemaMode } : {}),
+              ...(providerPinValue !== undefined ? { providerPin: providerPinValue } : {}),
             },
             options,
           );
@@ -14361,6 +14475,7 @@ export async function buildIdeToolSet(
                 subagentType?: string;
                 fork_context?: boolean;
                 model?: string;
+                providerPin?: SubagentProviderPin;
               },
               options: { toolCallId: string },
             ) => Promise<string>;
@@ -14371,6 +14486,8 @@ export async function buildIdeToolSet(
               ...(prev.subagentType ? { subagentType: prev.subagentType } : {}),
               // info 按调用模型：续跑沿用原任务指定模型（缺省保持常规路由）
               ...(prev.model ? { model: prev.model } : {}),
+              // info provider 钉住：续跑沿用原任务钉住，禁止恢复后静默切换 provider
+              ...(prev.providerPin ? { providerPin: prev.providerPin } : {}),
             },
             { toolCallId: options.toolCallId },
           );
@@ -19965,6 +20082,16 @@ export async function runIdeChatTurn(
     const assembleStage = latency?.stage('turn.assemble', {
       mode: options.mode ?? 'agent',
     });
+    // info 上游 provider 钉住：取本轮最终生效模型（含视觉兜底）的实际 provider
+    const parentProviderPin: SubagentProviderPin | undefined = resolution.ok
+      ? {
+          providerKey: resolution.config.providerKey,
+          ...(resolution.config.vendorId
+            ? { vendorId: resolution.config.vendorId }
+            : {}),
+          modelId: resolution.entryId,
+        }
+      : undefined;
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -20004,6 +20131,7 @@ export async function runIdeChatTurn(
       options.webSearch,
       options.channelTools,
       prep.subagentsCatalog,
+      parentProviderPin,
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {

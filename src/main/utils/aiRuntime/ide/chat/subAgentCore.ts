@@ -5,6 +5,8 @@
  * 纯逻辑无 IO：执行器由 Service 层注入。
  */
 
+import type { SubagentProviderPin } from './subagentProviderPinCore';
+
 /** 子 agent 任务状态（waiting_input：提问门挂起，面板卡片即时切换） */
 export type SubAgentTaskStatus =
   | 'running'
@@ -82,6 +84,8 @@ export interface SubAgentTask {
   accountPoolId?: string;
   /** 账户池选中的账户 id */
   accountPoolAccountId?: string;
+  /** 上游 provider 钉住记录（续跑/worker 路径据此禁止跨 provider 静默切换） */
+  providerPin?: SubagentProviderPin;
 }
 
 /** 子任务展示标题：取 prompt 首行截断，空则回退委派定义名/通用名（防止拼接上下文混入卡片标题） */

@@ -48,12 +48,28 @@ describe('parseSubagentInit', () => {
       keepAlive: true,
       workspaceRoot: '/ws',
       modelId: 'm1',
+      providerPin: { providerKey: ' provider-a ', vendorId: 'vendor-x', modelId: ' model-a ' },
     });
     expect(record?.threadId).toBe('thread-1');
     expect(record?.status).toBe('completed');
     expect(record?.subagentType).toBe('explore');
     expect(record?.model).toBe('provider/model-1');
     expect(record?.keepAlive).toBe(true);
+    expect(record?.providerPin).toEqual({
+      providerKey: 'provider-a',
+      vendorId: 'vendor-x',
+      modelId: 'model-a',
+    });
+  });
+
+  it('损坏的 provider 钉住记录按未钉住处理', () => {
+    const record = parseSubagentInit({
+      threadId: 't',
+      agentId: 'a',
+      task: 'x',
+      providerPin: { providerKey: '   ' },
+    });
+    expect(record?.providerPin).toBeUndefined();
   });
 
   it('缺少线程或代理 id 返回 null，未知状态回落 running', () => {
