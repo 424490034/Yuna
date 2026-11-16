@@ -24,6 +24,7 @@ import {
   attachBrowserWindowCleanup,
   detachBrowserWindowIfIdle,
   disposeBrowserWindowBindings,
+  getBrowserWindowBindingCount,
 } from './browserCommandWindow';
 import {
   probeTargetWebContents,
@@ -92,12 +93,91 @@ const RECOVERY_COMMANDS = new Set([
   'closeSidebar',
 ]);
 
+/** 非恢复命令：目标已陈旧时直接失败，避免继续排队到超时 */
+const STALE_EXEMPT_COMMANDS = new Set([
+  'navigate',
+  'reload',
+  'goBack',
+  'goForward',
+  'stop',
+  'closeTab',
+  'closeSidebar',
+  'getActiveTab',
+  'applyConfig',
+]);
+
+/** 回执中表示标签页已被关闭或不再存在的错误片段 */
+const STALE_TAB_ERROR_PATTERN =
+  /tab[-_ ]?not[-_ ]?found|no[-_ ]?such[-_ ]?tab|tab[-_ ]?gone|tab[-_ ]?closed|target[-_ ]?closed|webview[-_ ]?not[-_ ]?found/i;
+
 /** hostKey + tabId → 无响应恢复指引 */
 const unresponsiveTargets = new Map<string, string>();
+
+/** hostKey + tabId → 陈旧标签原因（关闭/空白页/后端已无该标签） */
+const staleTargets = new Map<string, { reason: string; markedAt: number }>();
 
 /** 生成隔离键（未指定 tabId 时按窗口级） */
 function quarantineKey(hostKey: string, tabId?: string): string {
   return `${hostKey}\u0000${tabId ?? ''}`;
+}
+
+/** 生成陈旧原因文案（指名目标与恢复/关闭路径） */
+function buildStaleTargetReason(tabLabel: string, detail: string): string {
+  return (
+    `stale-target: ${tabLabel} is no longer usable: ${detail}. ` +
+    'Call navigate or reload to recover it, or closeTab to close it; getActiveTab lists the live tabs.'
+  );
+}
+
+/** 记录陈旧标签并输出失败日志 */
+function markTargetStale(hostKey: string, tabId: string | undefined, reason: string): void {
+  const key = quarantineKey(hostKey, tabId);
+  const existing = staleTargets.get(key);
+  if (existing?.reason === reason) {
+    return;
+  }
+  staleTargets.set(key, { reason, markedAt: Date.now() });
+  console.warn('[browserControl] browser tab marked stale', {
+    hostKey,
+    tabId: tabId ?? '',
+    reason,
+  });
+}
+
+/** 读取陈旧标签原因 */
+function readStaleTargetReason(hostKey: string, tabId?: string): string | undefined {
+  return staleTargets.get(quarantineKey(hostKey, tabId))?.reason;
+}
+
+/** 清除宿主的全部陈旧标记（导航/关闭/销毁后调用） */
+function clearHostStaleTargets(hostKey: string): void {
+  for (const key of [...staleTargets.keys()]) {
+    if (key.startsWith(`${hostKey}\u0000`)) {
+      staleTargets.delete(key);
+    }
+  }
+}
+
+/** 读取页面 URL（不可用或读取失败时返回 undefined） */
+function readTargetUrl(target: { getURL?: () => string } | null): string | undefined {
+  if (!target || typeof target.getURL !== 'function') {
+    return undefined;
+  }
+  try {
+    const url = target.getURL();
+    return typeof url === 'string' ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 判断目标是否为空白页（尚未提交导航或停留 about:blank） */
+function isBlankTargetUrl(url: string | undefined): boolean {
+  if (url === undefined) {
+    return false;
+  }
+  const trimmed = url.trim();
+  return trimmed === '' || trimmed === 'about:blank' || trimmed.startsWith('about:blank#');
 }
 
 /** 读取命令中的 tabId */
@@ -139,11 +219,13 @@ export const dispatchBrowserControl = (
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
     clearHostQuarantine(hostKey);
+    clearHostStaleTargets(hostKey);
     return false;
   }
-  // info 即发即忘的导航/刷新/关闭也要解除隔离，保证卡死页面可恢复
+  // info 即发即忘的导航/刷新/关闭也要解除隔离与陈旧标记，保证卡死或空白页面可恢复
   if (RECOVERY_COMMANDS.has(String(command.type))) {
     clearHostQuarantine(hostKey);
+    clearHostStaleTargets(hostKey);
   }
   const payload = { ...command, commandId: randomUUID() } as YunaBrowserControlCommand;
   try {
@@ -165,6 +247,7 @@ export const awaitBrowserCommandResult = (
   const target = resolveBrowserWindow(hostKey);
   if (!target) {
     clearHostQuarantine(hostKey);
+    clearHostStaleTargets(hostKey);
     return Promise.resolve(createBrowserCommandError('no-window'));
   }
   attachBrowserWindowCleanup({ hostKey, target, pending: pendingCommands });
@@ -175,12 +258,22 @@ export const awaitBrowserCommandResult = (
   const isQuickRead = QUICK_READ_COMMANDS.has(commandType);
   const quickKey = quarantineKey(hostKey, tabId);
   if (RECOVERY_COMMANDS.has(commandType)) {
-    // info 导航/刷新/关闭会替换页面渲染进程，是卡死页面的恢复路径
+    // info 导航/刷新/关闭会替换页面渲染进程，是卡死或空白页面的恢复路径
     clearHostQuarantine(hostKey);
-  } else if (isQuickRead) {
-    const blocked = unresponsiveTargets.get(quickKey);
-    if (blocked) {
-      return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
+    clearHostStaleTargets(hostKey);
+  } else {
+    const staleReason = STALE_EXEMPT_COMMANDS.has(commandType)
+      ? undefined
+      : readStaleTargetReason(hostKey, tabId);
+    if (staleReason) {
+      // info 陈旧标签不会再有有效回执，直接失败并指名恢复/关闭路径，避免排队到超时
+      return Promise.resolve(createBrowserCommandError('stale-target', staleReason));
+    }
+    if (isQuickRead) {
+      const blocked = unresponsiveTargets.get(quickKey);
+      if (blocked) {
+        return Promise.resolve(createBrowserCommandError('unresponsive', blocked));
+      }
     }
   }
 
@@ -193,6 +286,8 @@ export const awaitBrowserCommandResult = (
       timeoutMs: resolveBrowserCommandTimeout(timeout),
       ...(deadlineAt !== undefined ? { deadlineAt } : {}),
       quickRead: isBrowserQuickReadTimeout(timeout),
+      targetKey: quickKey,
+      ...(tabId ? { tabId } : {}),
       resolve,
     });
     try {
@@ -210,12 +305,34 @@ export const awaitBrowserCommandResult = (
           return;
         }
         const contents = resolveTargetWebContents({ hostKey, tabId });
+        const url = readTargetUrl(contents);
         void probeTargetWebContents(
           contents,
           QUICK_READ_PROBE_TIMEOUT_MS,
         ).then((responsive) => {
           if (responsive || !pendingCommands.has(commandId)) {
             return;
+          }
+          if (!contents) {
+            // info 页面 webContents 已不存在：标签已关闭或回收，标记陈旧并快速失败
+            markTargetStale(
+              hostKey,
+              tabId,
+              buildStaleTargetReason(
+                tabId ? `tab ${JSON.stringify(tabId)}` : 'the active tab',
+                'its page webContents is gone',
+              ),
+            );
+          } else if (isBlankTargetUrl(url)) {
+            // info 停留在空白页且不再应答：属于陈旧 blank 标签，恢复/关闭前不再重试
+            markTargetStale(
+              hostKey,
+              tabId,
+              buildStaleTargetReason(
+                tabId ? `tab ${JSON.stringify(tabId)}` : 'the active tab',
+                `it is stuck on ${(url ?? '').trim() || 'about:blank'} and did not answer a probe`,
+              ),
+            );
           }
           const error =
             `unresponsive: ${command.type} did not answer an independent probe. ` +
@@ -254,12 +371,26 @@ export const resolveBrowserCommandResult = (payload: {
   if (payload.ok === true) {
     return pendingCommands.settle(commandId, createBrowserCommandSuccess(payload.result));
   }
+  const errorText = typeof payload.error === 'string' ? payload.error : undefined;
+  if (errorText && STALE_TAB_ERROR_PATTERN.test(errorText)) {
+    // info 渲染层明确表示标签已不存在：标记陈旧，后续命令直接失败而不是逐个超时
+    const targetKey = pendingCommands.getTargetKey(commandId);
+    const hostKey = targetKey?.split('\u0000')[0] ?? '';
+    const tabId = pendingCommands.getTargetTabId(commandId);
+    if (hostKey) {
+      markTargetStale(
+        hostKey,
+        tabId,
+        buildStaleTargetReason(
+          tabId ? `tab ${JSON.stringify(tabId)}` : 'the active tab',
+          errorText,
+        ),
+      );
+    }
+  }
   return pendingCommands.settle(
     commandId,
-    createBrowserCommandError(
-      'rejected',
-      typeof payload.error === 'string' ? payload.error : undefined,
-    ),
+    createBrowserCommandError('rejected', errorText),
   );
 };
 
@@ -331,9 +462,33 @@ export const executeBuiltInBrowserSurfaceAction = async (options: {
   });
 };
 
-/** 退出清理：清空待回执命令并解绑全部窗口监听 */
+/** 读取浏览器控制通道诊断信息（回归测试与观测用） */
+export function getBrowserControlDiagnostics(): {
+  pendingCommands: number;
+  windowBindings: number;
+  staleTargets: number;
+  unresponsiveTargets: number;
+} {
+  return {
+    pendingCommands: pendingCommands.size(),
+    windowBindings: getBrowserWindowBindingCount(),
+    staleTargets: staleTargets.size,
+    unresponsiveTargets: unresponsiveTargets.size,
+  };
+}
+
+/** 读取指定标签的陈旧原因（未标记返回 undefined） */
+export function getBrowserStaleTargetReason(
+  hostKey: string,
+  tabId?: string,
+): string | undefined {
+  return readStaleTargetReason(hostKey, tabId);
+}
+
+/** 退出清理：清空待回执命令、隔离与陈旧标记并解绑全部窗口监听 */
 export function disposeBrowserCommandChannel(): void {
   pendingCommands.clear();
   unresponsiveTargets.clear();
+  staleTargets.clear();
   disposeBrowserWindowBindings();
 }

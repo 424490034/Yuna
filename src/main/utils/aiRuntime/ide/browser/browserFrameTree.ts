@@ -31,6 +31,12 @@ export interface BrowserFrameInfo {
   parentId: string | null;
 }
 
+/** 判断帧 URL 是否为空白页（尚未提交导航或停留 about:blank） */
+export function isBlankBrowserFrameUrl(url: string | undefined | null): boolean {
+  const trimmed = String(url ?? '').trim();
+  return trimmed === '' || trimmed === 'about:blank' || trimmed.startsWith('about:blank#');
+}
+
 /** 单帧映射 */
 export function mapBrowserFrame(frame: BrowserFrameLike): BrowserFrameInfo {
   return {
@@ -93,6 +99,14 @@ export async function executeInBrowserFrame(
 ): Promise<unknown> {
   const frame = findBrowserFrame(mainFrame, frameId);
   if (!frame) {
+    if (isBlankBrowserFrameUrl(mainFrame.url)) {
+      // info 空白帧树说明页面尚未提交导航（或标签已陈旧）：先恢复页面再重新枚举，避免使用旧 frame id
+      throw new Error(
+        `frame-tree-stale-blank: frame ${String(frameId)} is not in the current frame tree at about:blank. ` +
+          'The page has not committed a navigation, or the tab is stale. ' +
+          'Call reload or navigate (goto), then frameList, and use one of the returned ids.',
+      );
+    }
     throw new Error(
       `frame-not-found: no frame with id ${String(frameId)}. Call frameList and use one of the returned ids.`,
     );

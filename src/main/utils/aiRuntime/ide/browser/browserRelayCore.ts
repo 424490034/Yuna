@@ -8,6 +8,11 @@ import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
 import {
+  describeStaleBlankRelayTabs,
+  selectStaleBlankRelayTabs,
+  type RelayTabSnapshot,
+} from './browserRelayTabs';
+import {
   readInstalledRelayExtensionInfo,
   writeRelayExtensionFiles,
 } from './browserRelayExtensionFiles';
@@ -64,6 +69,41 @@ export async function probeRelayService(): Promise<RelayProbeSnapshot> {
   }
 }
 
+/** relay 标签快照探测结果 */
+interface RelayTabProbeResult {
+  /** 可驱动标签总数 */
+  total: number;
+  /** 停在空白页的陈旧标签 */
+  staleBlank: RelayTabSnapshot[];
+}
+
+/** 探活 relay 标签列表（失败按无标签处理，不阻塞状态查询） */
+async function probeRelayTabs(): Promise<RelayTabProbeResult> {
+  try {
+    const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/list`, {
+      signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
+    });
+    if (response.status !== 200) {
+      return { total: 0, staleBlank: [] };
+    }
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // 非 JSON 响应按无标签处理
+    }
+    if (!Array.isArray(body)) {
+      return { total: 0, staleBlank: [] };
+    }
+    return {
+      total: body.length,
+      staleBlank: selectStaleBlankRelayTabs(body),
+    };
+  } catch {
+    return { total: 0, staleBlank: [] };
+  }
+}
+
 /** 是否已安装 Yuna 扩展（仅检查本地文件，不启动 worker/中继） */
 export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
   const info = await readInstalledRelayExtensionInfo(resolveBrowserRelayExtensionDir());
@@ -75,7 +115,13 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService();
+  const tabs = probe.connected ? await probeRelayTabs() : { total: 0, staleBlank: [] };
   const browser = await detectDefaultBrowser();
+  const staleNote = describeStaleBlankRelayTabs(tabs.staleBlank);
+  if (staleNote) {
+    // info 陈旧空白标签恢复/关闭失败时留痕，便于后续排查
+    console.warn(`[browserRelay] ${staleNote}`);
+  }
   // info 调用方未提供引擎版本时用 relay 上报版本兜底，避免状态查询触发 worker 启动
   const effectiveEngineVersion = engineVersion || probe.relayVersion || '';
   const versionMismatch = isRelayVersionMismatch(
@@ -111,6 +157,10 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
       ...(probe.extensionProtocol === undefined
         ? {}
         : { extensionProtocol: probe.extensionProtocol }),
+      ...(tabs.total > 0 ? { tabCount: tabs.total } : {}),
+      ...(tabs.staleBlank.length > 0
+        ? { staleBlankTabCount: tabs.staleBlank.length }
+        : {}),
     },
     extension: {
       installed: info.installed,

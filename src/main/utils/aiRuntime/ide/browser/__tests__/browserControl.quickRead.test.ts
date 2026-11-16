@@ -27,6 +27,7 @@ import {
   awaitBrowserCommandResult,
   dispatchBrowserControl,
   disposeBrowserCommandChannel,
+  getBrowserStaleTargetReason,
   resolveBrowserCommandResult,
 } from '../browserControl';
 
@@ -72,6 +73,9 @@ function lastCommand(): { commandId?: unknown; type?: unknown } {
 }
 
 describe('browserControl 快速读无响应探测', () => {
+  /** 失败日志替身（避免预期内的陈旧标记日志污染输出） */
+  let warnSpy: jest.SpyInstance;
+
   beforeEach(() => {
     jest.useFakeTimers();
     getChildWindowMock.mockReset();
@@ -80,10 +84,12 @@ describe('browserControl 快速读无响应探测', () => {
     probeTargetMock.mockReset();
     sendMock.mockReset();
     resolveTargetMock.mockReturnValue({ id: 9 });
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     disposeBrowserCommandChannel();
+    warnSpy.mockRestore();
     jest.useRealTimers();
   });
 
@@ -176,5 +182,54 @@ describe('browserControl 快速读无响应探测', () => {
     getChildWindowMock.mockReturnValue(null);
     const afterDispose = await awaitBrowserCommandResult('host-1', { type: 'readPage' });
     expect(afterDispose.errorCode).toBe('no-window');
+  });
+
+  it('stale blank 标签在恢复前快速失败，reload 后恢复', async () => {
+    const { window } = makeWindow();
+    getChildWindowMock.mockReturnValue(window);
+    resolveTargetMock.mockReturnValue({ id: 9, getURL: () => 'about:blank' });
+    probeTargetMock.mockResolvedValue(false);
+
+    const blocked = awaitBrowserCommandResult('host-1', { type: 'readPage', tabId: 'tab-1' });
+    await jest.advanceTimersByTimeAsync(3_000);
+    await expect(blocked).resolves.toMatchObject({ errorCode: 'unresponsive' });
+    expect(getBrowserStaleTargetReason('host-1', 'tab-1')).toContain('about:blank');
+
+    sendMock.mockClear();
+    const fastFail = await awaitBrowserCommandResult('host-1', {
+      type: 'readPage',
+      tabId: 'tab-1',
+    });
+    expect(fastFail.errorCode).toBe('stale-target');
+    expect(fastFail.error).toContain('reload');
+    expect(sendMock).not.toHaveBeenCalled();
+
+    const reload = awaitBrowserCommandResult('host-1', { type: 'reload', tabId: 'tab-1' });
+    resolveBrowserCommandResult({ commandId: lastCommand().commandId, ok: true });
+    await expect(reload).resolves.toMatchObject({ ok: true });
+    expect(getBrowserStaleTargetReason('host-1', 'tab-1')).toBeUndefined();
+
+    const recovered = awaitBrowserCommandResult('host-1', { type: 'readPage', tabId: 'tab-1' });
+    resolveBrowserCommandResult({ commandId: lastCommand().commandId, ok: true, result: 'ok' });
+    await expect(recovered).resolves.toMatchObject({ ok: true, result: 'ok' });
+  });
+
+  it('回执声明标签不存在时标记陈旧，closeTab 关闭后清除', async () => {
+    const { window } = makeWindow();
+    getChildWindowMock.mockReturnValue(window);
+
+    const gone = awaitBrowserCommandResult('host-1', { type: 'readPage', tabId: 'tab-2' });
+    resolveBrowserCommandResult({
+      commandId: lastCommand().commandId,
+      ok: false,
+      error: 'browser-tab-not-found: tab-2',
+    });
+    await expect(gone).resolves.toMatchObject({ ok: false, errorCode: 'rejected' });
+    expect(getBrowserStaleTargetReason('host-1', 'tab-2')).toContain('no longer usable');
+
+    const close = awaitBrowserCommandResult('host-1', { type: 'closeTab', tabId: 'tab-2' });
+    resolveBrowserCommandResult({ commandId: lastCommand().commandId, ok: true });
+    await expect(close).resolves.toMatchObject({ ok: true });
+    expect(getBrowserStaleTargetReason('host-1', 'tab-2')).toBeUndefined();
   });
 });

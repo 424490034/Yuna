@@ -10,6 +10,7 @@ export type BrowserCommandErrorCode =
   | 'unresponsive'
   | 'no-window'
   | 'window-destroyed'
+  | 'stale-target'
   | 'rejected';
 
 /** 命令返回结构（成功与失败字段稳定） */
@@ -35,6 +36,7 @@ const DEFAULT_ERROR_TEXT: Record<BrowserCommandErrorCode, string> = {
   unresponsive: 'browser-read-unresponsive',
   'no-window': 'browser-window-not-open',
   'window-destroyed': 'browser-window-destroyed',
+  'stale-target': 'browser-tab-stale',
   rejected: 'command-failed',
 };
 
@@ -89,6 +91,10 @@ export function createBrowserCommandSuccess(result?: unknown): BrowserCommandRes
 interface PendingEntry {
   /** 宿主 key */
   hostKey: string;
+  /** 目标键（宿主 + 标签页，用于陈旧目标追踪） */
+  targetKey?: string;
+  /** 命令目标标签页 id */
+  tabId?: string;
   /** 唤醒器 */
   resolve: (result: BrowserCommandResult) => void;
   /** 超时定时器 */
@@ -115,6 +121,10 @@ export interface RegisterBrowserCommandInput {
   deadlineAt?: number;
   /** 是否为快速读命令（超时归类为 unresponsive） */
   quickRead?: boolean;
+  /** 目标键（宿主 + 标签页，用于陈旧目标追踪） */
+  targetKey?: string;
+  /** 命令目标标签页 id */
+  tabId?: string;
   /** 唤醒器 */
   resolve: (result: BrowserCommandResult) => void;
 }
@@ -165,6 +175,8 @@ export class BrowserCommandPendingRegistry {
     (timer as unknown as { unref?: () => void }).unref?.();
     this.pending.set(input.commandId, {
       hostKey: input.hostKey,
+      ...(input.targetKey ? { targetKey: input.targetKey } : {}),
+      ...(input.tabId ? { tabId: input.tabId } : {}),
       resolve: input.resolve,
       timer,
     });
@@ -231,6 +243,16 @@ export class BrowserCommandPendingRegistry {
   /** 指定命令是否仍在等待回执 */
   has(commandId: string): boolean {
     return this.pending.has(commandId);
+  }
+
+  /** 读取指定命令的目标键（用于回执失败时标记陈旧标签） */
+  getTargetKey(commandId: string): string | undefined {
+    return this.pending.get(commandId)?.targetKey;
+  }
+
+  /** 读取指定命令的目标标签页 id */
+  getTargetTabId(commandId: string): string | undefined {
+    return this.pending.get(commandId)?.tabId;
   }
 
   /** 读取全部待回执数量 */
