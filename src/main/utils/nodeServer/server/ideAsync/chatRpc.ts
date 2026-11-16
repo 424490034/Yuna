@@ -253,6 +253,12 @@ import { splitSpeechChunks } from './voiceRpc';
 import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
 // info 运行时调试包（事件/耗时/用量）
 import { writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
+// info 压缩/等待指标计数器（指标核对数据源）
+import { readMetricsCounters } from '../../../aiRuntime/ide/stats/metricsCountersCore';
+// info 浏览器命令指标（只读进程内窗口）
+import { readBrowserCommandMetrics } from '../../../aiRuntime/ide/browser/browserMetricsCore';
+// info 指标核对纯函数（账本/事实/延迟/运行时事件）
+import { buildMetricsAudit } from '../../../aiRuntime/ide/stats/metricsAuditCore';
 // info 批准计划落盘（工作区 .yuna/plans）
 import { saveApprovedPlanToWorkspace } from '../../../aiRuntime/ide/chat/planFileStore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
@@ -10595,6 +10601,44 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-thread-id' };
       }
       return { ok: true, metrics: computeThreadCacheMetrics(threadId) };
+    }
+    // info 指标核对：账本事件 vs 范围事实 / 主轮延迟 / 子代理 / 压缩 / 等待 / 浏览器，只读
+    case 'metrics:audit': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : 0;
+      const toMs = typeof payload.toMs === 'number' ? payload.toMs : Date.now() + 1;
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
+        return { ok: false, error: 'invalid-range' };
+      }
+      // info 账本口径：只取本线程且落在范围内的事件
+      const usageEvents = readIdeUsageEvents()
+        .filter((event) => event.at >= fromMs && event.at <= toMs)
+        .filter((event) => event.threadId === undefined || event.threadId === threadId);
+      const setting = readIdeUsageStatsSetting();
+      // info 范围事实仅在统计开启时可比，关闭时由账本自身校验
+      const facts = setting.enabled ? readUsageStatsRange(fromMs, toMs).facts : undefined;
+      // info 延迟摘要按 usage 子对象展开为核对口径（缺失按 0，避免把子代理混入主轮）
+      const latencyTurns = readRecentTurnLatency(threadId, 20).map((turn) => ({
+        turnId: turn.turnId,
+        inputTokens: turn.usage?.inputTokens ?? 0,
+        outputTokens: turn.usage?.outputTokens ?? 0,
+        cacheReadTokens: turn.usage?.cacheReadTokens ?? 0,
+        cacheWriteTokens: turn.usage?.cacheWriteTokens ?? 0,
+        outcome: turn.outcome,
+      }));
+      const report = buildMetricsAudit({
+        threadId,
+        usageEvents,
+        ...(facts ? { facts } : {}),
+        latencyTurns,
+        counters: readMetricsCounters(),
+        browser: readBrowserCommandMetrics(),
+      });
+      return { ok: report.ok, report };
     }
     // info 轮次耗时只读查询：last/recent（默认关闭时返回 null/空数组，不报错）
     case 'chat:latencyMetrics': {

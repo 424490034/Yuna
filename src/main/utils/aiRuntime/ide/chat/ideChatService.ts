@@ -1087,6 +1087,8 @@ import {
 import { declareToolTiers } from './ideToolLoadModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
+// info 压缩/等待指标计数器（指标核对数据源）
+import { recordWaitWake } from '../stats/metricsCountersCore';
 // info 调试会话工具（DAP 适配器 stdio 生命周期）
 import {
   DEBUG_READONLY_ACTIONS,
@@ -9407,6 +9409,16 @@ export async function buildIdeToolSet(
             hasMessage: () => steerSignal?.aborted === true,
             ...(interaction?.signal ? { signal: interaction.signal } : {}),
           });
+          // info 指标登记：一次等待工具调用只记一条唤醒事件，供核对唤醒延迟与阶梯档位
+          emitRuntimeEvent('wait.wake', {
+            threadId: waitThreadKey,
+            outcome: result.outcome,
+            elapsedMs: Math.max(0, result.elapsedMs),
+            rung: waitPlan.rung,
+            targetCount: targets.length,
+            settledCount: result.settledIds?.length ?? 0,
+          });
+          recordWaitWake({ outcome: result.outcome, elapsedMs: result.elapsedMs });
           // info 正常完成才消费结算结果；超时/消息打断保留自动投递
           if (result.outcome === 'completed') {
             const settledIds = result.settledIds ?? [];
