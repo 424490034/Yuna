@@ -2,6 +2,7 @@
  * reader 回退链的顺序与失败原因测试，提取器全部使用桩函数
  */
 import {
+  normalizeRemoteReaderTimeoutMs,
   runReaderChain,
   type ReaderChainDeps,
   type ReaderChainOptions,
@@ -163,5 +164,102 @@ describe('runReaderChain', () => {
     );
     expect(result.method).toBe('basic');
     expect(result.attempts.map((item) => item.method)).toEqual(['basic']);
+  });
+});
+
+describe('normalizeRemoteReaderTimeoutMs 远端预算', () => {
+  it('缺省与非法值回退 10 秒上限', () => {
+    expect(normalizeRemoteReaderTimeoutMs(undefined)).toBe(10_000);
+    expect(normalizeRemoteReaderTimeoutMs(Number.NaN)).toBe(10_000);
+    expect(normalizeRemoteReaderTimeoutMs(-5)).toBe(10_000);
+    expect(normalizeRemoteReaderTimeoutMs(0)).toBe(10_000);
+  });
+
+  it('合法值保留且超过上限时钳制', () => {
+    expect(normalizeRemoteReaderTimeoutMs(1_500)).toBe(1_500);
+    expect(normalizeRemoteReaderTimeoutMs(60_000)).toBe(10_000);
+  });
+});
+
+describe('runReaderChain 远端超时有界', () => {
+  it('远端提取器超时后继续回退到本地提取器', async () => {
+    const options: ReaderChainOptions = {
+      ...baseOptions,
+      firecrawlEnabled: true,
+      remoteTimeoutMs: 20,
+      overallTimeoutMs: 1_000,
+    };
+    const result = await runReaderChain(
+      options,
+      deps({
+        readability: async () => null,
+        firecrawl: (context) =>
+          new Promise<ReaderCandidate | null>((_resolve, reject) => {
+            // 远端请求挂起，仅在预算中止信号触发时退出
+            context.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            );
+          }),
+        basic: async () => ok('basic', 'local text'),
+      }),
+    );
+    expect(result.method).toBe('basic');
+    expect(result.attempts[1].method).toBe('firecrawl');
+    expect(result.attempts[1].reason).toMatch(/^timeout:/);
+  });
+
+  it('远端提取器拿到可中止信号', async () => {
+    let received: AbortSignal | undefined;
+    const options: ReaderChainOptions = {
+      ...baseOptions,
+      firecrawlEnabled: true,
+      remoteTimeoutMs: 20,
+      overallTimeoutMs: 1_000,
+    };
+    await runReaderChain(
+      options,
+      deps({
+        readability: async () => null,
+        firecrawl: (context) => {
+          received = context.signal;
+          return new Promise<ReaderCandidate | null>((_resolve, reject) => {
+            context.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            );
+          });
+        },
+        basic: async () => ok('basic', 'local text'),
+      }),
+    );
+    expect(received).toBeDefined();
+    expect(received?.aborted).toBe(true);
+  });
+
+  it('整体预算耗尽后跳过远端但保留本地提取', async () => {
+    const options: ReaderChainOptions = {
+      ...baseOptions,
+      firecrawlEnabled: true,
+      remoteTimeoutMs: 500,
+      overallTimeoutMs: 10,
+    };
+    const result = await runReaderChain(
+      options,
+      deps({
+        // 本地首级耗时超过整体预算，把剩余预算压到 0
+        readability: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return null;
+        },
+        firecrawl: async () => ok('firecrawl', 'remote text'),
+        basic: async () => ok('basic', 'local text'),
+      }),
+    );
+    expect(result.method).toBe('basic');
+    expect(result.attempts.map((item) => item.method)).toEqual([
+      'readability',
+      'firecrawl',
+      'basic',
+    ]);
+    expect(result.attempts[1].reason).toBe('budget');
   });
 });

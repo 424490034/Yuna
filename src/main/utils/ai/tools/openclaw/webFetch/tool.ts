@@ -12,7 +12,11 @@ import {
 import { detectBotWall } from './botWallCore';
 import { createBotWallError } from './botWallError';
 import { extractWithReaderChain } from './readerPipeline';
-import type { ReaderAttempt, ReaderMethod } from './readerChainCore';
+import {
+  REMOTE_READER_MAX_MS,
+  type ReaderAttempt,
+  type ReaderMethod,
+} from './readerChainCore';
 import {
   DEFAULT_CACHE_TTL_MINUTES,
   DEFAULT_TIMEOUT_SECONDS,
@@ -473,6 +477,8 @@ export async function fetchFirecrawlContent(params: {
   proxy: 'auto' | 'basic' | 'stealth';
   storeInCache: boolean;
   timeoutSeconds: number;
+  // 上层预算中止信号（用于远端超时有界）
+  signal?: AbortSignal;
 }): Promise<{
   text: string;
   title?: string;
@@ -503,7 +509,7 @@ export async function fetchFirecrawlContent(params: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(body),
-          signal: withTimeout(undefined, params.timeoutSeconds * 1000),
+          signal: withTimeout(params.signal, params.timeoutSeconds * 1000),
         });
 
         const payload = (await res.json()) as {
@@ -550,6 +556,8 @@ export async function fetchFirecrawlContent(params: {
         minDelayMs: 500,
         maxDelayMs: 10000,
         jitter: 0.1,
+        // 预算中止后不再重试，避免拖长远端超时
+        shouldRetry: () => !params.signal?.aborted,
         onRetry: (info) => {
           aiToolLogger.debug(
             `[web-fetch] Firecrawl retry attempt ${info.attempt}/${info.maxAttempts} after ${info.delayMs}ms, error: ${info.err instanceof Error ? info.err.message : String(info.err)}`,
@@ -575,7 +583,11 @@ function toFirecrawlContentParams(
     maxAgeMs: params.firecrawlMaxAgeMs,
     proxy: params.firecrawlProxy,
     storeInCache: params.firecrawlStoreInCache,
-    timeoutSeconds: params.firecrawlTimeoutSeconds,
+    // 远端单次预算封顶，避免挂起端点耗尽整条 reader 链
+    timeoutSeconds: Math.min(
+      params.firecrawlTimeoutSeconds,
+      REMOTE_READER_MAX_MS / 1000,
+    ),
   };
 }
 
@@ -842,8 +854,11 @@ async function runWebFetch(
         readabilityEnabled: params.readabilityEnabled,
         firecrawlEnabled: params.firecrawlEnabled,
         siteReadersEnabled: params.siteReadersEnabled,
+        overallTimeoutMs: params.timeoutSeconds * 1000,
+        remoteTimeoutMs: params.firecrawlTimeoutSeconds * 1000,
         firecrawl: params.firecrawlEnabled
-          ? async () => tryFirecrawlFallback({ ...params, url: finalUrl })
+          ? async (signal) =>
+              tryFirecrawlFallback({ ...params, url: finalUrl }, signal)
           : undefined,
       });
       if (!chain.ok) {
@@ -914,13 +929,17 @@ async function runWebFetch(
 
 async function tryFirecrawlFallback(
   params: FirecrawlRuntimeParams & { url: string; extractMode: ExtractMode },
+  signal?: AbortSignal,
 ): Promise<{ text: string; title?: string } | null> {
   const firecrawlParams = toFirecrawlContentParams(params);
   if (!firecrawlParams) {
     return null;
   }
   try {
-    const firecrawl = await fetchFirecrawlContent(firecrawlParams);
+    const firecrawl = await fetchFirecrawlContent({
+      ...firecrawlParams,
+      signal,
+    });
     return { text: firecrawl.text, title: firecrawl.title };
   } catch (error) {
     aiToolLogger.debug(
