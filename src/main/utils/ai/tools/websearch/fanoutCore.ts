@@ -40,6 +40,23 @@ export const DEFAULT_FANOUT_BUDGET: FanoutBudget = {
   hardDeadlineMs: 30_000,
 };
 
+/**
+ * 按检索超时派生扇出预算：硬截止跟随用户配置，软截止不越过硬截止
+ * @param timeoutMs 检索硬超时（毫秒，可选）
+ * @returns 扇出预算
+ */
+export function resolveFanoutBudgetForTimeout(timeoutMs?: number): FanoutBudget {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return { ...DEFAULT_FANOUT_BUDGET };
+  }
+  const hard = Math.max(0, Math.floor(timeoutMs));
+  return {
+    concurrency: DEFAULT_FANOUT_BUDGET.concurrency,
+    softDeadlineMs: Math.min(DEFAULT_FANOUT_BUDGET.softDeadlineMs, hard),
+    hardDeadlineMs: hard,
+  };
+}
+
 // 可参与共识合并的结果契约
 export interface RankableResult {
   // 结果标题
@@ -230,6 +247,11 @@ export async function runFanoutTasks<T>(options: {
   // 工作协程数量不超过任务数与并发上限
   const workerCount = Math.max(1, Math.min(budget.concurrency, tasks.length));
   const all = Promise.all(Array.from({ length: workerCount }, () => worker()));
+  // 硬截止命中标记（只有硬截止到期才算总超时）
+  let hardDeadlineHit = false;
+  const hardTimer = setTimeout(() => {
+    hardDeadlineHit = true;
+  }, budget.hardDeadlineMs);
   // 先等软截止或全部结算
   await Promise.race([all, delayUntil(budget.softDeadlineMs, signal)]);
   // 软截止时仍无成功：继续等首个成功或硬截止
@@ -238,6 +260,7 @@ export async function runFanoutTasks<T>(options: {
     const remaining = Math.max(0, budget.hardDeadlineMs - budget.softDeadlineMs);
     await Promise.race([all, firstSuccess, delayUntil(remaining, signal)]);
   }
+  clearTimeout(hardTimer);
   internal.abort();
   // 收集返回时仍未完成任务
   const stragglers: string[] = [];
@@ -255,5 +278,11 @@ export async function runFanoutTasks<T>(options: {
   for (const item of failures) {
     if (item) failureList.push(item);
   }
-  return { successes: successList, failures: failureList, stragglers, timedOut: stragglers.length > 0 };
+  // info 软截止提前返回时，未完成源只是让位结果，不计入超时失败
+  return {
+    successes: successList,
+    failures: failureList,
+    stragglers,
+    timedOut: hardDeadlineHit && stragglers.length > 0,
+  };
 }

@@ -13,8 +13,8 @@ import { wrapProviderFailure } from './providers/types';
 import { BASE_URL_REQUIRED_IDS, PROVIDER_IDS, loadProvider } from './providers/registry';
 import { filterExcludedDomains } from './domains';
 import {
-  DEFAULT_FANOUT_BUDGET,
   mergeConsensusResults,
+  resolveFanoutBudgetForTimeout,
   runFanoutTasks,
   type FanoutBudget,
   type FanoutTask,
@@ -158,7 +158,8 @@ export async function runSearchFanout(input: SearchFanoutInput): Promise<SearchF
 
   const outcome = await runFanoutTasks({
     tasks,
-    budget: input.budget ?? DEFAULT_FANOUT_BUDGET,
+    // info 未显式给预算时，硬截止跟随检索超时配置，避免固定 30 秒截断可配超时
+    budget: input.budget ?? resolveFanoutBudgetForTimeout(input.config.timeoutMs),
     signal: input.signal,
   });
 
@@ -167,10 +168,12 @@ export async function runSearchFanout(input: SearchFanoutInput): Promise<SearchF
     const meta = taskMeta.get(failure.id);
     failures.push({ providerId: meta?.providerId ?? failure.id, message: failure.message });
   }
-  // 硬截止未完成任务记为超时失败
-  for (const taskId of outcome.stragglers) {
-    const meta = taskMeta.get(taskId);
-    failures.push({ providerId: meta?.providerId ?? taskId, message: '总预算耗尽未完成' });
+  // 仅硬截止到期才把未完成源记为超时失败（软截止提前返回不误判）
+  if (outcome.timedOut) {
+    for (const taskId of outcome.stragglers) {
+      const meta = taskMeta.get(taskId);
+      failures.push({ providerId: meta?.providerId ?? taskId, message: '总预算耗尽未完成' });
+    }
   }
 
   // 按关键词归集成功结果

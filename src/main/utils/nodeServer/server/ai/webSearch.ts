@@ -1,5 +1,5 @@
 // info 联网搜索配置 API handler
-import { WebSearchConfigStore } from '../../store/ai/webSearch';
+import { WebSearchConfigStore, normalizeWebSearchConfig } from '../../store/ai/webSearch';
 import type { WebSearchStoreConfig } from '../../store/ai/webSearch';
 import {
   setProviderOverrides,
@@ -169,7 +169,8 @@ export async function saveConfigHandler({
 }: {
   requestBody: { body: WebSearchStoreConfig };
 }): Promise<{ data: { ok: boolean } }> {
-  const config = requestBody.body;
+  // info 落库前归一化，保证超时等字段取值始终合法
+  const config = normalizeWebSearchConfig(requestBody.body);
   await WebSearchConfigStore.saveConfig(config);
 
   // 保存后同步运行时缓存，避免下次搜索回读数据库

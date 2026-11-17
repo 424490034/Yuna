@@ -15,6 +15,7 @@ const DEFAULT_WEB_SEARCH_SKELETON: Omit<WebSearchStoreConfig, 'providers'> = {
   enabled: true,
   defaultSearchProvider: 'jina',
   defaultFetchProvider: 'jina-reader',
+  timeoutSeconds: 60,
 };
 
 // info 构建面板字段清单（预设在前，库中额外项在后）
@@ -49,11 +50,21 @@ export function buildWebSearchValues(
 export function buildWebSearchDrawerValues(
   providers: readonly WebSearchProviderConfig[],
   defaultSearchProvider: string | undefined,
+  timeoutSeconds?: number,
 ): Record<string, unknown> {
   return {
     ...buildWebSearchValues(providers),
     defaultSearchProvider: defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
+    timeoutSeconds: normalizeTimeoutSeconds(timeoutSeconds),
   };
+}
+
+// info 检索超时归一（缺省 60，夹取到 1~300）
+function normalizeTimeoutSeconds(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return DEFAULT_WEB_SEARCH_SKELETON.timeoutSeconds ?? 60;
+  }
+  return Math.min(300, Math.max(1, Math.floor(value)));
 }
 
 // info 将抽屉表单值应用回整份 provider 列表（缺失预设行自动补齐）
@@ -90,6 +101,7 @@ export function mergeWebSearchStoreConfig(
         ? formDefault
         : base?.defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
     defaultFetchProvider: base?.defaultFetchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultFetchProvider,
+    timeoutSeconds: normalizeTimeoutSeconds(values.timeoutSeconds ?? base?.timeoutSeconds),
     providers: applyWebSearchValues(providers, values),
   };
 }

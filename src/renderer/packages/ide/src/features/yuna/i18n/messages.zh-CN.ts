@@ -2214,6 +2214,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.builtinTools.field.listTooltip': '每行填写一个目录路径',
   'settings.builtinTools.ws.intro': '已配置 Key 的源优先使用；未配置时自动降级到免费源，零配置也能联网搜索。',
   'settings.builtinTools.ws.defaultProvider': '默认搜索源',
+  'settings.builtinTools.ws.timeoutSeconds': '检索超时（秒）',
   'settings.builtinTools.ws.defaultAuto': '自动（已配置优先，免费源兜底）',
   'settings.builtinTools.ws.groupCn': '中文源',
   'settings.builtinTools.ws.groupGlobal': '国际源',
