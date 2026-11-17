@@ -154,6 +154,16 @@ export interface ProviderFileUploadInput {
 	signal?: AbortSignal;
 }
 
+/** provider 远端删除动作（仅进程内保留，禁止写入索引/日志） */
+export interface ProviderFileDeleteAction {
+	/** 删除地址 */
+	url: string;
+	/** HTTP 方法 */
+	method: 'DELETE';
+	/** 认证头（含凭据，仅内存使用） */
+	headers: Record<string, string>;
+}
+
 /** provider 原生文件上传结果 */
 export interface ProviderFileUploadResult {
 	/** 提供方 */
@@ -164,6 +174,8 @@ export interface ProviderFileUploadResult {
 	bytes: number;
 	/** 远端过期时刻（毫秒，可选） */
 	expiresAt?: number;
+	/** 远端删除动作（可选；用于缓存清理） */
+	delete?: ProviderFileDeleteAction;
 }
 
 /** URL 上传入参 */
@@ -191,6 +203,8 @@ export interface UrlUploadResult {
 /** provider 原生文件上传器接口（测试可注入） */
 export interface ProviderFileUploader {
 	upload(input: ProviderFileUploadInput): Promise<ProviderFileUploadResult | null>;
+	/** 执行远端删除（缺省表示该上传器不支持清理） */
+	delete?(action: ProviderFileDeleteAction, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** URL 上传器接口（测试可注入） */

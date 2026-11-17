@@ -16,9 +16,20 @@ import type {
 	BlobBrokerReference,
 	BlobBrokerSettings,
 	CollectedImage,
+	ProviderFileDeleteAction,
 	ProviderFileUploader,
 	UrlUploader,
 } from './types';
+
+/** provider 文件清理报告 */
+export interface ProviderFileCleanupReport {
+	/** 尝试删除数 */
+	attempted: number;
+	/** 删除成功数 */
+	deleted: number;
+	/** 删除失败数（保留失败不阻断清理） */
+	failed: number;
+}
 
 /** 上传链构造入参 */
 export interface UploadChainOptions {
@@ -56,6 +67,8 @@ export class UploadChain {
 	private readonly now: () => number;
 	/** 同一内容/作用域的进行中上传（跨轮并发去重，保证幂等） */
 	private readonly pending = new Map<string, Promise<BlobBrokerReference | null>>();
+	/** provider 文件远端删除动作（仅内存保留，不写入索引） */
+	private readonly providerDeletes = new Map<string, ProviderFileDeleteAction>();
 
 	constructor(options: UploadChainOptions) {
 		this.config = options.config;
@@ -141,12 +154,44 @@ export class UploadChain {
 			providerFiles: this.providerFiles,
 			selfHosted: this.selfHosted,
 			anonymous: this.anonymous,
-			now: this.now,
 		});
 		if (!result) {
 			return null;
 		}
+		if (result.deleteAction) {
+			this.providerDeletes.set(
+				`${image.hash}|${scope ?? ''}`,
+				result.deleteAction,
+			);
+		}
 		this.store.record(cacheEntryFromRun(image, result, scope, this.now()));
 		return result.reference;
+	}
+
+	/**
+	 * 执行已登记 provider 文件的远端删除（缓存清空前调用；失败不阻断）。
+	 * @param signal 会话/请求级取消信号
+	 * @returns 清理计数
+	 */
+	async releaseProviderFiles(
+		signal?: AbortSignal,
+	): Promise<ProviderFileCleanupReport> {
+		const actions = [...this.providerDeletes.values()];
+		this.providerDeletes.clear();
+		let deleted = 0;
+		let failed = 0;
+		for (const action of actions) {
+			if (!this.providerFiles.delete) {
+				failed += 1;
+				continue;
+			}
+			const ok = await this.providerFiles.delete(action, signal);
+			if (ok) {
+				deleted += 1;
+			} else {
+				failed += 1;
+			}
+		}
+		return { attempted: actions.length, deleted, failed };
 	}
 }

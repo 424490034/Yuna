@@ -173,9 +173,10 @@ export class BlobBrokerService {
 		};
 	}
 
-	/** 清空缓存条目（统计保留） */
-	clearCache(): number {
+	/** 清空缓存条目（先尽力删除 provider 远端文件，统计保留） */
+	async clearCache(): Promise<number> {
 		this.sync();
+		await this.broker?.releaseProviderFiles();
 		return this.store.clear();
 	}
 

@@ -15,6 +15,7 @@ import type {
 	BlobBrokerReference,
 	BlobBrokerSettings,
 	CollectedImage,
+	ProviderFileDeleteAction,
 	ProviderFileUploader,
 	UrlUploader,
 } from './types';
@@ -41,8 +42,6 @@ export interface UploaderRunInput {
 	selfHosted: UrlUploader | null;
 	/** 匿名上传器 */
 	anonymous: UrlUploader;
-	/** 时钟 */
-	now: () => number;
 }
 
 /** 上传成功结果（供上层写入缓存） */
@@ -53,6 +52,8 @@ export interface UploaderRunResult {
 	remoteBytes: number;
 	/** 远端租约到期时刻（毫秒，可选） */
 	expiresAt?: number;
+	/** 远端删除动作（仅进程内保留，供缓存清理使用） */
+	deleteAction?: ProviderFileDeleteAction;
 }
 
 /** 记录失败并输出可读日志 */
@@ -110,6 +111,9 @@ export async function runUploaderChain(
 					remoteBytes: result.bytes,
 					...(result.expiresAt !== undefined
 						? { expiresAt: result.expiresAt }
+						: {}),
+					...(result.delete !== undefined
+						? { deleteAction: result.delete }
 						: {}),
 				};
 			}
