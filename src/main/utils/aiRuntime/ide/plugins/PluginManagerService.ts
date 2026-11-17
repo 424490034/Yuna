@@ -32,6 +32,7 @@ import {
   installMarketplacePlugin,
   loadMarketplaceManifestFile,
   pluginViewFromEntry,
+  validateMarketplacePluginInstall,
 } from './pluginInstall';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
@@ -619,6 +620,7 @@ export async function previewPluginUpgrade(params: {
   pluginName: string;
   scope?: 'user' | 'project';
   across?: boolean;
+  workspaceRoot?: string | null;
   yunaWinId?: string;
 }): Promise<{ ok: true; rows: UpgradePreviewRow[] } | { ok: false; error: string }> {
   const catalog = readMarketplaceCatalogVersion(params);
@@ -626,12 +628,30 @@ export async function previewPluginUpgrade(params: {
     return catalog;
   }
   const installed = await scanInstalledPlugins(params.yunaWinId);
-  return buildUpgradePreviewRows({
+  const preview = buildUpgradePreviewRows({
     installs: installedRefsForPlugin(installed, params),
     catalogVersion: catalog.version,
     ...(params.scope ? { scope: params.scope } : {}),
     across: params.across === true,
   });
+  if (!preview.ok) {
+    return preview;
+  }
+  // info dry-run 与真实升级共用源解析判定：逐个目标域校验清单条目，不复制、不克隆、不写盘
+  const workspaceRoot = params.workspaceRoot ?? null;
+  try {
+    for (const row of preview.rows) {
+      await validateMarketplacePluginInstall({
+        marketplaceName: params.marketplaceName,
+        pluginName: params.pluginName,
+        scope: row.scope,
+        workspaceRoot,
+      });
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  return preview;
 }
 
 /**

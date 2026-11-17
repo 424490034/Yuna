@@ -147,6 +147,41 @@ describe('previewPluginUpgrade 升级预览', () => {
     });
   });
 
+  it('目录源缺失时预览与升级共用判定并保持安装目录不变', async () => {
+    const userRoot = await createTempDir('yuna-upgrade-user-');
+    const marketRoot = await createMarketplace('2.0.0');
+    setUserPluginsRoot(userRoot);
+    const installed = await installFromMarketplace({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(installed.ok).toBe(true);
+    const installDir = installed.installDir ?? '';
+    const before = await readMeta(installDir);
+    // info 目录源被移除：预览与真实升级都应报同样的缺失错误
+    await fs.rm(path.join(marketRoot, 'demo-plugin'), { recursive: true, force: true });
+
+    const preview = await previewPluginUpgrade({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+    });
+    expect(preview.ok).toBe(false);
+    if (!preview.ok) {
+      expect(preview.error).toMatch(/does not exist/i);
+    }
+    const upgraded = await upgradeMarketplacePlugin({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(upgraded.ok).toBe(false);
+    await expect(readMeta(installDir)).resolves.toEqual(before);
+  });
+
   it('未安装与指定域未安装返回错误码', async () => {
     const userRoot = await createTempDir('yuna-upgrade-user-');
     await createMarketplace('1.0.0');

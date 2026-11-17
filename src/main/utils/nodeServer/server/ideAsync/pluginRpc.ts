@@ -230,6 +230,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         pluginName,
         ...(scope ? { scope } : {}),
         across: payloadField(payload, 'across') === true,
+        workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
         yunaWinId,
       });
       if (!preview.ok) {
