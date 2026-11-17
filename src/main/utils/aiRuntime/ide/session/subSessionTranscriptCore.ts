@@ -96,6 +96,7 @@ async function readJsonlTranscript(input: {
       malformedRecords += 1;
     }
   }
+  const leafId = inferLeaf(entries);
   return {
     key: input.key,
     agentId: input.agentId,
@@ -110,7 +111,7 @@ async function readJsonlTranscript(input: {
       title: header.title,
     },
     entryCount: entries.length,
-    ...(inferLeaf(entries) ? { leafId: inferLeaf(entries) } : {}),
+    ...(leafId ? { leafId } : {}),
     aborted: input.aborted,
     malformedRecords,
   };
