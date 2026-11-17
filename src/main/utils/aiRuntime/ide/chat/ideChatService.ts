@@ -26336,9 +26336,9 @@ const btwRunner = createBtwTurnRunner({
  * @returns 回答或失败原因
  */
 export async function runBtwQuestion(
-  params: { threadId: string; modelId?: string; question: string },
+  params: { threadId: string; modelId?: string; question: string; abortSignal?: AbortSignal },
   deps: { runner?: BtwTurnRunner } = {},
-): Promise<{ ok: boolean; answer?: string; error?: string }> {
+): Promise<{ ok: boolean; answer?: string; error?: string; turnId?: string; cancelled?: boolean }> {
   return (deps.runner ?? btwRunner).run(params);
 }
 
@@ -26349,5 +26349,26 @@ export async function runBtwQuestion(
  */
 export function clearBtwHistory(threadId: string): void {
   btwRunner.clear(threadId);
+}
+
+/**
+ * 取消线程进行中的侧路问答（取消安全：中止生成且不写侧路历史）
+ *
+ * @param threadId 线程 id
+ * @returns 是否存在进行中的侧路问答
+ */
+export function cancelBtwQuestion(threadId: string): boolean {
+  return btwRunner.cancel(threadId);
+}
+
+/**
+ * 读取指定侧路轮的一次性回填文本（不写主会话历史）
+ *
+ * @param threadId 线程 id
+ * @param turnId 侧路轮 id
+ * @returns 回填文本；无记录返回 null
+ */
+export function readBtwBackfill(threadId: string, turnId: string): string | null {
+  return btwRunner.backfill(threadId, turnId);
 }
 

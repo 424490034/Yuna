@@ -282,6 +282,12 @@ type ChatStreamPayloadCore =
 			ok?: boolean;
 			/** 提示正文（侧路问答结果 / 自动重置建议） */
 			message: string;
+			/** 侧路轮 id（结果回填定位；侧路问答事件携带） */
+			sideTurnId?: string;
+			/** 触发的侧路文件命令名（侧路问答事件携带） */
+			sideCommand?: string;
+			/** 侧路问答是否被取消 */
+			sideCancelled?: boolean;
 	  }
 	| {
 			type: 'voice_fallback_notice';

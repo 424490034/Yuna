@@ -84,6 +84,9 @@ import {
   isSubAgentRunning,
   readIdeSettingsRootSnapshot,
   readAgentSettingsSnapshot,
+  cancelBtwQuestion,
+  clearBtwHistory,
+  readBtwBackfill,
   resolveSideCommandForSend,
   resumeSubagentFromInit,
   runBtwQuestion,
@@ -8310,6 +8313,10 @@ async function tryRunSideFileCommand(
       message: result.ok
         ? `BTW：${result.answer ?? ''}`
         : `侧路提问失败：${result.error ?? '未知原因'}`,
+      // info 结果回填所需定位信息（不写入主会话历史）
+      ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+      ...(result.turnId ? { sideCommand: side.slash } : {}),
+      ...(result.cancelled ? { sideCancelled: true } : {}),
     });
   });
   return true;
@@ -8439,6 +8446,8 @@ function startChatSendCore(
         message: result.ok
           ? `BTW：${result.answer ?? ''}`
           : `侧路提问失败：${result.error ?? '未知原因'}`,
+        ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+        ...(result.cancelled ? { sideCancelled: true } : {}),
       });
     });
     return { ok: true };
@@ -9220,6 +9229,9 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
+      cancelBtwQuestion(threadId);
+      clearBtwHistory(threadId);
       // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
@@ -10017,6 +10029,8 @@ async function dispatchChatRpcAction(
         queueAbortPolicyByThread.set(threadId, 'flush');
       }
       abortIdeChat(threadId);
+      // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
+      cancelBtwQuestion(threadId);
       // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
       resetGenericContinuation(threadId);
       resetThreadLoopGuard(threadId);
@@ -10025,6 +10039,16 @@ async function dispatchChatRpcAction(
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
       return { ok: true };
+    }
+    // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）
+    case 'chat:btwBackfill': {
+      const threadId = asString(argAt(args, 0));
+      const turnId = asString(argAt(args, 1));
+      if (!threadId || !turnId) {
+        return { ok: false, error: 'invalid-btw-backfill-payload' };
+      }
+      const text = readBtwBackfill(threadId, turnId);
+      return text ? { ok: true, text } : { ok: false, error: 'btw-backfill-missing' };
     }
     // info 进程级暂停门：开启暂停（幂等；已暂停时返回当前态）
     case 'chat:pause': {
