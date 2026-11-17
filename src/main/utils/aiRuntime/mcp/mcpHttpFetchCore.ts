@@ -32,10 +32,40 @@ export class McpTlsError extends Error {
 export interface McpFetchOptions extends McpHeaderSources {
   // info 系统根证书与自定义 CA 合并后的列表
   ca?: string[];
+  // info 服务器配置源；设置后静态头与鉴权头只发往该源
+  configuredOrigin?: string;
   // info 测试注入的 fetch 实现
   fetchImpl?: FetchLike;
   // info 凭据头被互斥丢弃时的回调，仅传头名
   onDroppedCredentialHeaders?: (names: string[]) => void;
+}
+
+// info 需要跟随的重定向状态码
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// info 最大重定向跳数
+const MAX_REDIRECT_HOPS = 5;
+
+// info 解析 URL 的源标识（失败返回 null）
+function resolveRequestOrigin(url: string | URL): string | null {
+  try {
+    return new URL(String(url)).origin;
+  } catch {
+    return null;
+  }
+}
+
+// info 合并当前跳的请求头；跨源时丢弃配置的静态头与鉴权头
+function mergeRequestHeaders(
+  options: McpFetchOptions,
+  init: RequestInit | undefined,
+  sameOrigin: boolean,
+): ReturnType<typeof mergeMcpHeaders> {
+  return mergeMcpHeaders({
+    staticHeaders: sameOrigin ? options.staticHeaders : undefined,
+    authHeaders: sameOrigin ? options.authHeaders : undefined,
+    requestHeaders: headersToRecord(init?.headers),
+  });
 }
 
 // info 将 HeadersInit 归一化为普通对象
@@ -160,30 +190,74 @@ export function createMcpFetch(options: McpFetchOptions): FetchLike {
     options.onDroppedCredentialHeaders(names);
   };
 
-  return async (url, init) => {
-    const requestHeaders = headersToRecord(init?.headers);
-    const { headers, droppedCredentialHeaders } = mergeMcpHeaders({
-      staticHeaders: options.staticHeaders,
-      authHeaders: options.authHeaders,
-      requestHeaders,
-    });
-    reportDropped(droppedCredentialHeaders);
-    const nextInit: RequestInit = { ...init, headers };
-
+  // info 单跳真实发送：注入 fetch 优先，其次带自定义 CA 的分发器，最后系统 fetch
+  const send = async (url: string | URL, init: RequestInit): Promise<Response> => {
     try {
       if (injectedFetch) {
-        return await injectedFetch(url, nextInit);
+        return await injectedFetch(url, init);
       }
       if (dispatcher) {
         const response = await undiciFetch(url, {
-          ...nextInit,
+          ...init,
           dispatcher,
         } as UndiciRequestInit);
         return response as unknown as Response;
       }
-      return await fetch(url, nextInit);
+      return await fetch(url, init);
     } catch (error) {
       throw toReadableMcpTlsError(error, url);
     }
+  };
+
+  // info 锁源请求：手动跟随重定向，逐跳判断是否可携带配置头
+  const fetchOriginLocked = async (
+    url: string | URL,
+    init: RequestInit | undefined,
+    configuredOrigin: string,
+  ): Promise<Response> => {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    let currentUrl: string | URL = url;
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+      const sameOrigin = resolveRequestOrigin(currentUrl) === configuredOrigin;
+      const { headers, droppedCredentialHeaders } = mergeRequestHeaders(
+        options,
+        init,
+        sameOrigin,
+      );
+      reportDropped(droppedCredentialHeaders);
+      const response = await send(currentUrl, {
+        ...init,
+        headers,
+        redirect: 'manual',
+      });
+      if (!REDIRECT_STATUSES.has(response.status)) return response;
+      const location = response.headers.get('Location');
+      if (!location) return response;
+      // info 重定向响应体不参与业务，先释放读取
+      if (typeof response.body?.cancel === 'function') {
+        await response.body.cancel().catch(() => undefined);
+      }
+      // info 非 GET 请求仅跟随保方法重定向，避免 JSON-RPC POST 被静默降级为 GET
+      if (method !== 'GET' && response.status !== 307 && response.status !== 308) {
+        throw new Error(
+          `HTTP ${response.status}: 服务器重定向了 ${method} 请求，已拒绝跟随`,
+        );
+      }
+      currentUrl = new URL(location, currentUrl).href;
+    }
+    throw new Error(`重定向次数超过上限（> ${MAX_REDIRECT_HOPS}）：${String(url)}`);
+  };
+
+  return async (url, init) => {
+    if (options.configuredOrigin) {
+      return fetchOriginLocked(url, init, options.configuredOrigin);
+    }
+    const { headers, droppedCredentialHeaders } = mergeRequestHeaders(
+      options,
+      init,
+      true,
+    );
+    reportDropped(droppedCredentialHeaders);
+    return send(url, { ...init, headers });
   };
 }
