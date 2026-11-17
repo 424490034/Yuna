@@ -7,12 +7,18 @@
  * - 同名同来源 → 视为更新（允许覆盖）。
  */
 
+import type { YunaBuiltinSlashCommandSubcommand } from '../../../../../shared/ai/agentSlashCommands';
+
 /** 斜杠命令 */
 export interface SlashCommandDefinition {
   /** 命令名（可带前导 `/`） */
   name: string;
   /** 描述 */
   description?: string;
+  /** 参数提示（无子命令时展示） */
+  inlineHint?: string;
+  /** 子命令清单（补全与帮助展示） */
+  subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
   /** 来源（内置 / 插件 / 用户等） */
   source?: string;
   /** 处理器（不参与比较） */

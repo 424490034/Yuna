@@ -86,6 +86,9 @@ import {
   isSubAgentRunning,
   readIdeSettingsRootSnapshot,
   readAgentSettingsSnapshot,
+  cancelBtwQuestion,
+  clearBtwHistory,
+  readBtwBackfill,
   resolveSideCommandForSend,
   resumeSubagentFromInit,
   runBtwQuestion,
@@ -809,6 +812,8 @@ interface IdeChatThread {
   fileStates?: Record<string, number>;
   /** 线程级模型覆盖（线程记忆的模型条目 id；缺省回落全局默认模型） */
   modelId?: string;
+  /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
+  planPreviousModelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
@@ -6211,6 +6216,29 @@ function dispatchTurn(
     threadId,
     ...(latencyCollector ? { latencyCollector } : {}),
     modelId: effectiveTurnModelId,
+    // info 计划前模型透传（退出 plan 恢复；进入时由迁移结果回写线程记录）
+    ...(threadRecord?.planPreviousModelId
+      ? { planPreviousModelId: threadRecord.planPreviousModelId }
+      : {}),
+    // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）
+    onPlanModelChange: (info) => {
+      const snapshotForModel = readSnapshot();
+      const threadForModel = snapshotForModel.threads.find((item) => item.id === threadId);
+      if (!threadForModel) {
+        return;
+      }
+      if (info.modelId) {
+        threadForModel.modelId = info.modelId;
+      } else {
+        delete threadForModel.modelId;
+      }
+      if (info.previousModelId) {
+        threadForModel.planPreviousModelId = info.previousModelId;
+      } else {
+        delete threadForModel.planPreviousModelId;
+      }
+      writeSnapshot(snapshotForModel);
+    },
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: turnMode,
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
@@ -8287,6 +8315,10 @@ async function tryRunSideFileCommand(
       message: result.ok
         ? `BTW：${result.answer ?? ''}`
         : `侧路提问失败：${result.error ?? '未知原因'}`,
+      // info 结果回填所需定位信息（不写入主会话历史）
+      ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+      ...(result.turnId ? { sideCommand: side.slash } : {}),
+      ...(result.cancelled ? { sideCancelled: true } : {}),
     });
   });
   return true;
@@ -8416,6 +8448,8 @@ function startChatSendCore(
         message: result.ok
           ? `BTW：${result.answer ?? ''}`
           : `侧路提问失败：${result.error ?? '未知原因'}`,
+        ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+        ...(result.cancelled ? { sideCancelled: true } : {}),
       });
     });
     return { ok: true };
@@ -9197,6 +9231,9 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
+      cancelBtwQuestion(threadId);
+      clearBtwHistory(threadId);
       // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
@@ -10001,6 +10038,8 @@ async function dispatchChatRpcAction(
         queueAbortPolicyByThread.set(threadId, 'flush');
       }
       abortIdeChat(threadId);
+      // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
+      cancelBtwQuestion(threadId);
       // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
       resetGenericContinuation(threadId);
       resetThreadLoopGuard(threadId);
@@ -10009,6 +10048,16 @@ async function dispatchChatRpcAction(
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
       return { ok: true };
+    }
+    // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）
+    case 'chat:btwBackfill': {
+      const threadId = asString(argAt(args, 0));
+      const turnId = asString(argAt(args, 1));
+      if (!threadId || !turnId) {
+        return { ok: false, error: 'invalid-btw-backfill-payload' };
+      }
+      const text = readBtwBackfill(threadId, turnId);
+      return text ? { ok: true, text } : { ok: false, error: 'btw-backfill-missing' };
     }
     // info 进程级暂停门：开启暂停（幂等；已暂停时返回当前态）
     case 'chat:pause': {

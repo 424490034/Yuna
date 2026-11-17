@@ -72,8 +72,8 @@ type Props = {
 	highlightIndex: number;
 	caretRect: CaretRectSnapshot | null;
 	onHighlight: (index: number) => void;
-	/** 选中可执行行（命令或技能；高亮序号按可执行行计，不含标题） */
-	onSelect: (row: Extract<ComposerCommandMenuRow, { kind: 'command' | 'skill' }>) => void;
+	/** 选中可执行行（命令/技能/子命令；高亮序号按可执行行计，不含标题） */
+	onSelect: (row: Extract<ComposerCommandMenuRow, { kind: 'command' | 'skill' | 'subcommand' }>) => void;
 	onClose: () => void;
 	/** 打开「全部斜杠命令」帮助弹层（空态与列表尾部入口） */
 	onOpenHelp?: (anchorRect: DOMRect) => void;
@@ -228,6 +228,36 @@ export function ComposerSlashMenu({
 				actionIdx += 1;
 				const idx = actionIdx;
 				const isActive = idx === safeHi;
+				if (row.kind === 'subcommand') {
+					const it = row.row;
+					return (
+						<button
+							key={`subcommand-${it.name}`}
+							type="button"
+							data-slash-menu-idx={idx}
+							role="option"
+							aria-selected={isActive}
+							className={`ref-slash-menu-row ${isActive ? 'is-active' : ''}`}
+							title={it.description}
+							onMouseEnter={() => onHighlight(idx)}
+							onClick={() => onSelect({ kind: 'subcommand', row: it })}
+						>
+							<div className="ref-slash-menu-row-main">
+								<span className="ref-slash-menu-label">
+									<span className="ref-slash-menu-slash">/</span>
+									<span className="ref-slash-menu-match">{it.name}</span>
+								</span>
+								{it.usage ? <span className="ref-slash-menu-hint">{it.usage}</span> : null}
+								{isActive ? (
+									<kbd className="ref-slash-menu-kbd" aria-hidden>
+										↵
+									</kbd>
+								) : null}
+							</div>
+							<div className="ref-slash-menu-desc">{it.description}</div>
+						</button>
+					);
+				}
 				if (row.kind === 'skill') {
 					const it = row.row;
 					const desc = it.description || it.name;
@@ -270,6 +300,11 @@ export function ComposerSlashMenu({
 					>
 						<div className="ref-slash-menu-row-main">
 							<SlashCommandLabel label={it.label} query={query} />
+							{it.inlineHint ? (
+								<span className="ref-slash-menu-hint" aria-hidden>
+									{it.inlineHint}
+								</span>
+							) : null}
 							{isActive ? (
 								<kbd className="ref-slash-menu-kbd" aria-hidden>
 									↵

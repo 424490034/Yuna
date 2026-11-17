@@ -10712,6 +10712,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-weight: 600;
 }
 
+.ref-slash-menu-hint {
+  font-size: 11px;
+  color: var(--void-fg-3);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ref-slash-menu-desc {
   font-size: 11px;
   color: var(--void-fg-3);

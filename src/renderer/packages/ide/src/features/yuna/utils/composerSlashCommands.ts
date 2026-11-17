@@ -1,4 +1,7 @@
-import { YUNA_BUILTIN_SLASH_COMMANDS } from '../../../../../../../shared/ai/agentSlashCommands';
+import {
+	YUNA_BUILTIN_SLASH_COMMANDS,
+	type YunaBuiltinSlashCommandSubcommand,
+} from '../../../../../../../shared/ai/agentSlashCommands';
 import { isPluginImportedCommand, type AgentCommand } from '../types/agentSettingsTypes';
 import type { SkillInvokeMenuItem } from './composerSkillInvocations';
 import type { SlashCommandToken } from '../utils/composerSegments';
@@ -31,6 +34,10 @@ export type SlashMenuEntry = {
 	name: string;
 	descriptionKey?: string;
 	descriptionLiteral?: string;
+	/** 参数提示（无子命令时展示） */
+	inlineHint?: string;
+	/** 子命令清单（补全与帮助展示） */
+	subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
 	insert: SlashMenuInsert;
 	source: 'builtin' | 'user' | 'plugin' | 'prompt';
 };
@@ -150,6 +157,8 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		id: `yuna-${command.name}`,
 		name: command.name.toLowerCase(),
 		descriptionLiteral: command.description,
+		...(command.inlineHint ? { inlineHint: command.inlineHint } : {}),
+		...(command.subcommands ? { subcommands: command.subcommands } : {}),
 		insert: { type: 'chip', chip: command.name },
 		source: 'builtin' as const,
 	}));
@@ -370,11 +379,24 @@ export function getSlashCommandTriggerAtCaret(
 	};
 }
 
-/** 合并菜单行：分组标题 / 命令行 / 技能行 */
+/** 子命令菜单行 */
+export type SubcommandMenuRow = {
+	/** 子命令名 */
+	name: string;
+	/** 说明 */
+	description: string;
+	/** 用法提示 */
+	usage?: string;
+	/** 选中后写入的完整命令文本 */
+	insertText: string;
+};
+
+/** 合并菜单行：分组标题 / 命令行 / 技能行 / 子命令行 */
 export type ComposerCommandMenuRow =
 	| { kind: 'header'; id: string; label: string }
 	| { kind: 'command'; row: SlashMenuRowItem }
-	| { kind: 'skill'; row: SkillInvokeMenuItem };
+	| { kind: 'skill'; row: SkillInvokeMenuItem }
+	| { kind: 'subcommand'; row: SubcommandMenuRow };
 
 /**
  * 构建合并菜单行（命令 + 技能分组）：
@@ -441,7 +463,11 @@ export type SlashCommandListRow = {
 export function buildSlashCommandListRows(userCommands: AgentCommand[] | undefined, t: TFunction): SlashCommandListRow[] {
 	return mergeSlashMenuEntries(userCommands).map((e) => {
 		const row = resolveSlashMenuRow(e, t);
-		return { label: row.label, description: row.description, source: e.source };
+		// info 帮助列表把参数提示/子命令并入描述，保持与输入框补全同一份元数据
+		const subcommands = row.subcommands?.map((item) => item.name).join('|') ?? '';
+		const meta = [row.inlineHint, subcommands ? `{${subcommands}}` : ''].filter(Boolean).join(' ');
+		const description = meta ? `${row.description} · ${meta}` : row.description;
+		return { label: row.label, description, source: e.source };
 	});
 }
 

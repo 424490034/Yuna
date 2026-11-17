@@ -62,9 +62,9 @@ describe('createBtwTurnRunner', () => {
     const { deps, calls } = makeDeps(['回答1', '回答2', '回答3']);
     const runner = createBtwTurnRunner(deps);
     const first = await runner.run({ threadId: 't-btw', modelId: 'm', question: '第一问' });
-    expect(first).toEqual({ ok: true, answer: '回答1' });
+    expect(first).toMatchObject({ ok: true, answer: '回答1' });
     const second = await runner.run({ threadId: 't-btw', modelId: 'm', question: '第二问' });
-    expect(second).toEqual({ ok: true, answer: '回答2' });
+    expect(second).toMatchObject({ ok: true, answer: '回答2' });
     expect(calls[1].map((message) => message.content)).toEqual(['第一问', '回答1', '第二问']);
     runner.clear('t-btw');
     const third = await runner.run({ threadId: 't-btw', modelId: 'm', question: '第三问' });
@@ -84,5 +84,54 @@ describe('createBtwTurnRunner', () => {
       ok: false,
       error: 'no-model',
     });
+  });
+
+  it('成功返回侧路轮 id 且可按轮生成一次性回填文本', async () => {
+    const runner = createBtwTurnRunner(makeDeps(['回答1']).deps);
+    const result = await runner.run({ threadId: 't-backfill', question: '问题' });
+    expect(result.ok).toBe(true);
+    expect(result.turnId).toBeTruthy();
+    expect(runner.backfill('t-backfill', result.turnId ?? '')).toContain('回答1');
+    expect(runner.backfill('t-backfill', 'missing')).toBeNull();
+  });
+
+  it('取消进行中的侧路问答：中止生成且不写侧路历史', async () => {
+    let aborted = false;
+    const runner = createBtwTurnRunner({
+      ...makeDeps([]).deps,
+      generate: (options) =>
+        new Promise((resolve) => {
+          options.abortSignal.addEventListener('abort', () => {
+            aborted = true;
+            resolve({ text: '' });
+          });
+        }),
+    });
+    const pending = runner.run({ threadId: 't-cancel', question: '慢问题' });
+    expect(runner.cancel('t-cancel')).toBe(true);
+    const result = await pending;
+    expect(aborted).toBe(true);
+    expect(result).toMatchObject({ ok: false, cancelled: true });
+    expect(runner.backfill('t-cancel', 'any')).toBeNull();
+    expect(runner.cancel('t-cancel')).toBe(false);
+  });
+
+  it('外部中止信号同样安全取消', async () => {
+    const controller = new AbortController();
+    const runner = createBtwTurnRunner({
+      ...makeDeps([]).deps,
+      generate: (options) =>
+        new Promise((resolve) => {
+          options.abortSignal.addEventListener('abort', () => resolve({ text: '迟到回答' }));
+        }),
+    });
+    const pending = runner.run({
+      threadId: 't-signal',
+      question: '慢问题',
+      abortSignal: controller.signal,
+    });
+    controller.abort();
+    expect(await pending).toMatchObject({ ok: false, cancelled: true });
+    expect(runner.backfill('t-signal', 'any')).toBeNull();
   });
 });

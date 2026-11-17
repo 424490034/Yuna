@@ -308,6 +308,37 @@ export function applySlashTokenInsert(
 	h.onStructureChange();
 }
 
+/**
+ * 用文本替换指定偏移区间（保留前后正文），供子命令补全等非斜杠 token 场景使用。
+ * @param root 富文本根
+ * @param start 起始偏移
+ * @param end 结束偏移
+ * @param text 替换文本
+ * @param h DOM 结构变更回调
+ */
+export function applyComposerTextInsert(
+	root: HTMLElement,
+	start: number,
+	end: number,
+	text: string,
+	h: FileChipDomHandlers
+): void {
+	const range = findDomRangeForOffsets(root, start, end);
+	if (!range) {
+		return;
+	}
+	range.deleteContents();
+	const node = document.createTextNode(text);
+	range.insertNode(node);
+	const sel = window.getSelection();
+	const next = document.createRange();
+	next.setStartAfter(node);
+	next.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(next);
+	h.onStructureChange();
+}
+
 export type FileChipDomHandlers = {
 	onPreview: (relPath: string, lineRange?: ComposerLineRange) => void;
 	onStructureChange: () => void;
