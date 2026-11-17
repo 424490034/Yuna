@@ -104,6 +104,12 @@ describe('assembleAdaptiveIdeCore 节门控', () => {
     expect(out).toContain('# Delegation');
   });
 
+  it('只有 read（无 grep/glob）：保留 Exploration 整读纪律', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'edit']), IDE_CORE);
+    expect(out).toContain('# Exploration');
+    expect(out).toContain('- locate first');
+  });
+
   it('缺 TaskCreate：裁剪 Delegation 节', () => {
     const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'grep', 'glob']), IDE_CORE);
     expect(out).not.toContain('# Delegation');
