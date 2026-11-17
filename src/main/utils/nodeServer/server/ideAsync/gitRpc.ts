@@ -19,6 +19,7 @@ import {
 	isBinaryDiffChunk,
 	normalizeGitFailureMessage,
 	parseBranchList,
+	parseTrackingLocalBranch,
 	splitUnifiedDiff,
 	wsRelToRepoRel,
 } from './gitCore';
@@ -1006,6 +1007,37 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
       const r = await retryGitWrite(
         () => runGit(probe.topLevel, ['switch', '--', safeName], { rootKey }),
+        (x) => x.errorCode,
+      );
+      return r.ok ? { ok: true } : gitFailureResp(r);
+    }
+
+    // info 切换到远程分支（VS Code 语义）：已有本地分支跟踪该远程引用时切本地，否则 checkout --track 建本地跟踪分支
+    case 'git:checkoutRemoteBranch': {
+      let safeRef: string;
+      try {
+        safeRef = assertSafeRef(asString(argAt(args, 0)));
+      } catch {
+        return { ok: false, error: 'invalid-ref' };
+      }
+      const rootKey = asString(argAt(args, 1)) || 'main';
+      const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      const refs = await runGit(probe.topLevel, [
+        'for-each-ref',
+        '--format=%(refname:short)\t%(upstream:short)',
+        'refs/heads',
+      ]);
+      const trackingLocal = refs.ok
+        ? parseTrackingLocalBranch(refs.stdout, safeRef)
+        : undefined;
+      const r = await retryGitWrite(
+        () =>
+          trackingLocal
+            ? runGit(probe.topLevel, ['switch', '--', trackingLocal], { rootKey })
+            : runGit(probe.topLevel, ['checkout', '--track', safeRef], { rootKey }),
         (x) => x.errorCode,
       );
       return r.ok ? { ok: true } : gitFailureResp(r);

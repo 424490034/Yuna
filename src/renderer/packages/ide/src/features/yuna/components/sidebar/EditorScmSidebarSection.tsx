@@ -27,6 +27,30 @@ import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/repositories/types';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
+import { getExtHostBootStatus, startExtHostBootstrap } from '../../extensions/extHostBoot';
+
+/**
+ * 等待扩展宿主（Monaco 服务覆盖）就绪：
+ * Agent 布局首次打开源代码管理时扩展宿主尚未初始化，提交框直接创建 Monaco 会抛错并导致整页白屏。
+ */
+function useScmExtHostReady(): boolean {
+	const [ready, setReady] = useState(() => getExtHostBootStatus() === 'ready');
+	useEffect(() => {
+		if (ready) {
+			return;
+		}
+		let alive = true;
+		void startExtHostBootstrap().finally(() => {
+			if (alive) {
+				setReady(true);
+			}
+		});
+		return () => {
+			alive = false;
+		};
+	}, [ready]);
+	return ready;
+}
 
 import type { EditorGitPaneProps } from './editorLeftSidebarTypes';
 
@@ -77,6 +101,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
 	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
+	// 扩展宿主就绪前不渲染 SCM 面板，避免 Monaco 服务未初始化导致白屏
+	const extHostReady = useScmExtHostReady();
 	const { gitLines, gitStatusOk, diffLoading, gitBranch, gitBranchList, gitBranchListCurrent } = useAppShellGitMeta();
 	const {
 		gitChangedPaths,
@@ -540,6 +566,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		}
 		window.dispatchEvent(new CustomEvent<{ collapsed: boolean }>('yuna:scm-collapse-all', { detail: { collapsed } }));
 	}, []);
+
+	// 扩展宿主未就绪：先展示加载态，避免提交框创建 Monaco 抛错拖垮整页
+	if (!extHostReady) {
+		return (
+			<div className="ref-editor-sidebar-scroll">
+				<div className="ref-quick-open-empty">{t('common.loading')}</div>
+			</div>
+		);
+	}
 
 	return (
 		<>

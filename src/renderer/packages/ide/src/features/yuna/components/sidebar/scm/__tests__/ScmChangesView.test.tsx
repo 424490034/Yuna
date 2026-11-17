@@ -287,6 +287,30 @@ describe('ScmChangesView 分组', () => {
 		fireEvent.click(container.querySelector('[data-rel="a.ts"]') as HTMLElement);
 		expect(onOpenChange).toHaveBeenCalledWith(expect.objectContaining({ rel: 'a.ts' }));
 	});
+	it('工作区/未跟踪行内操作按打开、放弃、暂存排列并转发丢弃回调', () => {
+		const onDiscard = jest.fn();
+		const onStage = jest.fn();
+		const { container } = renderView(
+			makeProps({
+				rowActions: () => ({
+					onContextMenu: jest.fn(),
+					onStage,
+					onDiscard,
+				}),
+			}),
+		);
+		const icons = Array.from(
+			container.querySelectorAll('[data-rel="a.ts"] .ref-scmv-row-action'),
+		).map((node) => node.getAttribute('data-icon'));
+
+		expect(icons).toEqual(['open-file', 'discard', 'stage']);
+		fireEvent.click(
+			container.querySelector('[data-rel="a.ts"] [data-icon="discard"]') as HTMLElement,
+		);
+		expect(onDiscard).toHaveBeenCalledTimes(1);
+		expect(onStage).not.toHaveBeenCalled();
+	});
+
 	it('无分组时展示空态文案', () => {
 		const { container } = renderView(
 			makeProps({ model: makeModel({ groups: [], totalChanges: 0 }) }),

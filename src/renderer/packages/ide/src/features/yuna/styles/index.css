@@ -1099,6 +1099,16 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   opacity: 0.85;
 }
 
+/* 分支弹框分组标题：本地/远程分组用标题区分，不参与键盘高亮 */
+.ref-quick-open-group-title {
+  padding: 8px 14px 4px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs, 11px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
 .ref-quick-open-row {
   width: 100%;
   display: flex;
@@ -17081,6 +17091,8 @@ body.is-resizing-browser-capture-dock {
 .ref-explorer-ctx-menu {
   position: fixed;
   z-index: 12000;
+  /* info 显式 height:auto 覆盖全局 `body > div { height:100vh }`：菜单 portal 挂在 body 直属会被拉满视口 */
+  height: auto;
   min-width: 220px;
   max-width: min(320px, calc(100vw - 16px));
   /* 超高时滚动，配合组件内视口钳制避免溢出屏幕底部 */
@@ -17194,6 +17206,8 @@ body.is-resizing-browser-capture-dock {
 
 /* 子菜单面板：fixed 定位（不随父菜单滚动/裁剪），出现动画与主面板一致 */
 .ref-explorer-ctx-menu--sub {
+  /* info 子菜单同样 portal 到 body，需显式高度自适应，避免被全局 100vh 规则拉满 */
+  height: auto;
   min-width: 220px;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
@@ -38906,6 +38920,23 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-height: 22px;
 }
 
+/* 扩展宿主未初始化时的提交文本框兜底（避免 Monaco 创建失败导致整页白屏） */
+.ref-scmv-input-fallback {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 22px;
+	padding: 3px 6px;
+	border: none;
+	outline: none;
+	resize: vertical;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-family: var(--void-ui-font-family);
+	font-size: var(--void-font-size-sm);
+	line-height: 1.5;
+}
+
 .ref-scmv-input-placeholder {
 	position: absolute;
 	top: 5px;
@@ -39022,10 +39053,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-bg-0);
 }
 
-/* icon-only 主提交动作按钮 */
+/* icon-only 主提交动作按钮：与固定宽度更多操作合并铺满整行 */
 .ref-scmv-action-btn.is-icon {
-	flex: 0 0 auto;
-	width: 32px;
+	flex: 1 1 auto;
+	width: auto;
 	padding: 0;
 }
 
@@ -39840,6 +39871,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	z-index: 11000;
 	display: flex;
 	flex-direction: column;
+	/* info 显式高度自适应：悬停卡 portal 到 body 直属，避免被全局 `body > div { height:100vh }` 拉满视口 */
+	height: auto;
 	gap: 6px;
 	width: min(380px, calc(100vw - 16px));
 	max-height: min(70vh, 420px);

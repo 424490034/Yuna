@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useI18n } from '../../i18n';
 import { ScmBranchQuickPick } from '../sidebar/scm/ScmBranchQuickPick';
+import { useScmRemoteBranchList } from '../sidebar/scm/useScmRemoteBranchList';
 type ShellApi = NonNullable<Window['yunaShell']>;
 
 type Props = {
@@ -44,6 +45,11 @@ export function GitBranchPickerDropdown({
 	// 分支列表最新引用（避免 effect 依赖触发重复请求）
 	const branchesRef = useRef(branches);
 	branchesRef.current = branches;
+	// 远程分支列表（弹框打开时拉取，与本地分支分组展示）
+	const { remoteBranches } = useScmRemoteBranchList({
+		shell: shell ?? undefined,
+		open: open && repoReady,
+	});
 
 	/** 每次打开时在后台静默同步列表（有预取数据时不显示加载态） */
 	useEffect(() => {
@@ -111,6 +117,27 @@ export function GitBranchPickerDropdown({
 		}
 	};
 
+	/** 检出远程分支（已有跟踪本地分支则切本地，否则建立本地跟踪分支） */
+	const onSelectRemoteBranch = async (name: string) => {
+		if (!shell || busy) {
+			onClose();
+			return;
+		}
+		setBusy(true);
+		const r = (await shell.invoke('git:checkoutRemoteBranch', name)) as {
+			ok: boolean;
+			error?: string;
+		};
+		setBusy(false);
+		if (r.ok) {
+			onNotify(true, t('git.branchPicker.switched', { name }));
+			onAfterGitChange();
+			onClose();
+		} else {
+			onNotify(false, r.error ?? t('git.branchPicker.switchFailed'));
+		}
+	};
+
 	/** 新建分支并检出 */
 	const submitCreate = async () => {
 		const name = newBranchDraft.trim();
@@ -141,12 +168,14 @@ export function GitBranchPickerDropdown({
 		<ScmBranchQuickPick
 			open={open}
 			branches={branches}
+			remoteBranches={remoteBranches}
 			current={effectiveCurrent}
 			loading={showLoading}
 			loadingLabel={t('git.branchPicker.loading')}
 			error={showListErr ? listFetchErr : undefined}
 			busy={busy}
 			onSelect={(name) => void onSelectBranch(name)}
+			onSelectRemote={(name) => void onSelectRemoteBranch(name)}
 			onClose={onClose}
 			newDraft={newBranchDraft}
 			newPlaceholder={t('git.branchPicker.newBranchPlaceholder')}

@@ -3,7 +3,7 @@
  * 键盘行为与编辑器一致：Ctrl/Cmd+Enter 提交，Esc 清除校验/内容，Alt/首末行方向键浏览历史。
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { useI18n } from '../../../i18n';
 import { ScmCodicon } from './ScmCodicon';
@@ -141,6 +141,8 @@ export function ScmCommitInput({
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	// 编辑器实例
 	const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+	// Monaco 创建失败（服务覆盖未就绪）时降级为原生文本框，避免整页白屏
+	const [editorFailed, setEditorFailed] = useState(false);
 	// 行高（随字号变化）
 	const lineHeight = useMemo(() => Math.round(fontSize * 1.5), [fontSize]);
 	// 是否 macOS
@@ -194,63 +196,70 @@ export function ScmCommitInput({
 	/** 创建编辑器并绑定内容、键盘与尺寸监听（仅执行一次） */
 	useEffect(() => {
 		const host = hostRef.current;
-		if (!host) {
+		if (!host || editorFailed) {
 			return;
 		}
 		const initial = layoutRef.current;
-		const editor = monaco.editor.create(host, {
-			value: valueRef.current,
-			language: 'plaintext',
-			placeholder: placeholderRef.current,
-			ariaLabel: placeholderRef.current,
-			automaticLayout: false,
-			// info 关闭富文本悬浮/链接/内联提示，避免缺失 Markdown 服务时选区崩溃
-			hover: { enabled: false },
-			links: false,
-			colorDecorators: false,
-			inlineSuggest: { enabled: false },
-			codeLens: false,
-			occurrencesHighlight: 'off',
-			selectionHighlight: false,
-			quickSuggestions: false,
-			suggestOnTriggerCharacters: false,
-			contextmenu: true,
-			fixedOverflowWidgets: true,
-			minimap: { enabled: false },
-			lineNumbers: 'off',
-			lineNumbersMinChars: 0,
-			lineDecorationsWidth: 6,
-			folding: false,
-			glyphMargin: false,
-			scrollBeyondLastLine: false,
-			wordWrap: 'on',
-			wrappingIndent: 'none',
-			wrappingStrategy: 'advanced',
-			renderWhitespace: 'none',
-			renderLineHighlight: 'none',
-			overviewRulerLanes: 0,
-			overviewRulerBorder: false,
-			hideCursorInOverviewRuler: true,
-			selectOnLineNumbers: false,
-			scrollbar: {
-				vertical: 'hidden',
-				horizontal: 'hidden',
-				alwaysConsumeMouseWheel: false,
-			},
-			acceptSuggestionOnEnter: 'smart',
-			dragAndDrop: true,
-			dropIntoEditor: { enabled: true },
-			formatOnType: true,
-			guides: { indentation: false },
-			defaultColorDecorators: 'never',
-			allowVariableLineHeights: false,
-			allowVariableFonts: false,
-			fontSize: initial.fontSize,
-			lineHeight: initial.lineHeight,
-			fontFamily: readUiFontFamily(),
-			padding: { top: 2, bottom: 2 },
-			readOnly: stateRef.current.disabled || stateRef.current.busy,
-		});
+		let editor: monaco.editor.IStandaloneCodeEditor;
+		try {
+			editor = monaco.editor.create(host, {
+				value: valueRef.current,
+				language: 'plaintext',
+				placeholder: placeholderRef.current,
+				ariaLabel: placeholderRef.current,
+				automaticLayout: false,
+				// info 关闭富文本悬浮/链接/内联提示，避免缺失 Markdown 服务时选区崩溃
+				hover: { enabled: false },
+				links: false,
+				colorDecorators: false,
+				inlineSuggest: { enabled: false },
+				codeLens: false,
+				occurrencesHighlight: 'off',
+				selectionHighlight: false,
+				quickSuggestions: false,
+				suggestOnTriggerCharacters: false,
+				contextmenu: true,
+				fixedOverflowWidgets: true,
+				minimap: { enabled: false },
+				lineNumbers: 'off',
+				lineNumbersMinChars: 0,
+				lineDecorationsWidth: 6,
+				folding: false,
+				glyphMargin: false,
+				scrollBeyondLastLine: false,
+				wordWrap: 'on',
+				wrappingIndent: 'none',
+				wrappingStrategy: 'advanced',
+				renderWhitespace: 'none',
+				renderLineHighlight: 'none',
+				overviewRulerLanes: 0,
+				overviewRulerBorder: false,
+				hideCursorInOverviewRuler: true,
+				selectOnLineNumbers: false,
+				scrollbar: {
+					vertical: 'hidden',
+					horizontal: 'hidden',
+					alwaysConsumeMouseWheel: false,
+				},
+				acceptSuggestionOnEnter: 'smart',
+				dragAndDrop: true,
+				dropIntoEditor: { enabled: true },
+				formatOnType: true,
+				guides: { indentation: false },
+				defaultColorDecorators: 'never',
+				allowVariableLineHeights: false,
+				allowVariableFonts: false,
+				fontSize: initial.fontSize,
+				lineHeight: initial.lineHeight,
+				fontFamily: readUiFontFamily(),
+				padding: { top: 2, bottom: 2 },
+				readOnly: stateRef.current.disabled || stateRef.current.busy,
+			});
+		} catch {
+			// info 扩展宿主/Monaco 服务覆盖未就绪时降级为原生文本框，防止整页白屏
+			setEditorFailed(true);
+			return;
+		}
 		editorRef.current = editor;
 		applyHeight(editor);
 
@@ -341,7 +350,7 @@ export function ScmCommitInput({
 			editor.dispose();
 			editorRef.current = null;
 		};
-	}, [applyHeight]);
+	}, [applyHeight, editorFailed]);
 
 	/** 同步字号、行高与只读状态 */
 	useEffect(() => {
@@ -379,7 +388,34 @@ export function ScmCommitInput({
 		<div className="ref-scmv-input-row">
 			<div className="ref-scmv-input-main">
 				<div className="ref-scmv-input-field">
-					<div ref={hostRef} className="ref-scmv-input" aria-busy={busy || undefined} />
+					{editorFailed ? (
+						<textarea
+							className="ref-scmv-input-fallback"
+							value={value}
+							placeholder={placeholder}
+							aria-label={placeholder}
+							disabled={disabled || busy}
+							onChange={(event) => onChange(event.target.value)}
+							onKeyDown={(event) => {
+								if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+									event.preventDefault();
+									if (!disabled && !busy) {
+										onCommit();
+									}
+									return;
+								}
+								if (event.key === 'Escape') {
+									if (validation) {
+										onClearValidation?.();
+									} else if (value !== '') {
+										onChange('');
+									}
+								}
+							}}
+						/>
+					) : (
+						<div ref={hostRef} className="ref-scmv-input" aria-busy={busy || undefined} />
+					)}
 				</div>
 				{validation ? (
 					<div className={severityClass(validation.severity)} role="status">

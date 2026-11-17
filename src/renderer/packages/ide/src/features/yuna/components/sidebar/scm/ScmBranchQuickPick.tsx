@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../i18n';
+import { buildScmBranchPickModel } from './branchQuickPickModel';
 import { ScmCodicon } from './ScmCodicon';
 
 /** 分支重命名内联态 */
@@ -29,8 +30,10 @@ export interface ScmBranchRenamingState {
 export interface ScmBranchQuickPickProps {
 	/** 是否打开 */
 	open: boolean;
-	/** 分支集合 */
+	/** 本地分支集合 */
 	branches: readonly string[];
+	/** 远程分支集合（存在时按分组标题区分并可切换远程分支） */
+	remoteBranches?: readonly string[];
 	/** 当前分支 */
 	current: string;
 	/** 列表加载中 */
@@ -41,8 +44,10 @@ export interface ScmBranchQuickPickProps {
 	error?: string;
 	/** 操作进行中 */
 	busy?: boolean;
-	/** 检出分支 */
+	/** 检出本地分支 */
 	onSelect(name: string): void;
+	/** 检出远程分支（缺省时远程行按本地分支处理） */
+	onSelectRemote?(name: string): void;
 	/** 关闭 */
 	onClose(): void;
 	/** 右键分支行 */
@@ -75,12 +80,14 @@ export interface ScmBranchQuickPickProps {
 export function ScmBranchQuickPick({
 	open,
 	branches,
+	remoteBranches = [],
 	current,
 	loading = false,
 	loadingLabel,
 	error,
 	busy = false,
 	onSelect,
+	onSelectRemote,
 	onClose,
 	onContextMenu,
 	renaming = null,
@@ -109,14 +116,18 @@ export function ScmBranchQuickPick({
 	const onNewFocusedRef = useRef(onNewFocused);
 	onNewFocusedRef.current = onNewFocused;
 
-	// 过滤分支
-	const filtered = useMemo(() => {
-		const keyword = query.trim().toLowerCase();
-		if (!keyword) {
-			return [...branches];
-		}
-		return branches.filter((name) => name.toLowerCase().includes(keyword));
-	}, [branches, query]);
+	// 分组模型：标题行只负责展示，键盘导航只遍历可选分支
+	const model = useMemo(
+		() =>
+			buildScmBranchPickModel({
+				local: branches,
+				remote: remoteBranches,
+				query,
+				localTitleKey: 'scm.branchQuickPick.localGroup',
+				remoteTitleKey: 'scm.branchQuickPick.remoteGroup',
+			}),
+		[branches, remoteBranches, query],
+	);
 
 	// 打开时重置搜索与高亮并聚焦搜索框
 	useEffect(() => {
@@ -132,8 +143,8 @@ export function ScmBranchQuickPick({
 
 	// 搜索结果变化时收起越界高亮
 	useEffect(() => {
-		setSelected((prev) => Math.min(prev, Math.max(filtered.length - 1, 0)));
-	}, [filtered.length]);
+		setSelected((prev) => Math.min(prev, Math.max(model.options.length - 1, 0)));
+	}, [model.options.length]);
 
 	// 新建输入展开或收到聚焦信号时聚焦
 	useEffect(() => {
@@ -153,15 +164,19 @@ export function ScmBranchQuickPick({
 		onNewFocusedRef.current?.();
 	}, [open, focusNewToken]);
 
-	/** 选中分支并关闭 */
+	/** 选中分支：远程分支走远程切换，其余按本地检出 */
 	const choose = useCallback(
-		(name: string) => {
+		(name: string, remote = false) => {
 			if (busy) {
+				return;
+			}
+			if (remote && onSelectRemote) {
+				onSelectRemote(name);
 				return;
 			}
 			onSelect(name);
 		},
-		[busy, onSelect],
+		[busy, onSelect, onSelectRemote],
 	);
 
 	/** 搜索框键盘导航 */
@@ -184,7 +199,7 @@ export function ScmBranchQuickPick({
 			}
 			if (event.key === 'ArrowDown') {
 				event.preventDefault();
-				setSelected((prev) => Math.min(prev + 1, Math.max(filtered.length - 1, 0)));
+				setSelected((prev) => Math.min(prev + 1, Math.max(model.options.length - 1, 0)));
 				return;
 			}
 			if (event.key === 'ArrowUp') {
@@ -194,13 +209,13 @@ export function ScmBranchQuickPick({
 			}
 			if (event.key === 'Enter') {
 				event.preventDefault();
-				const target = filtered[selected];
+				const target = model.options[selected];
 				if (target) {
-					choose(target);
+					choose(target.name, target.remote);
 				}
 			}
 		},
-		[choose, createOpen, filtered, keyboardDisabled, onClose, selected],
+		[choose, createOpen, keyboardDisabled, model.options, onClose, selected],
 	);
 
 	/** 提交新建分支 */
@@ -259,17 +274,25 @@ export function ScmBranchQuickPick({
 						<div className="ref-quick-open-empty">{loadingLabel ?? t('common.loading')}</div>
 					) : error ? (
 						<div className="ref-quick-open-empty">{error}</div>
-					) : filtered.length === 0 ? (
+					) : model.options.length === 0 ? (
 						<div className="ref-quick-open-empty">{t('scm.branchQuickPick.empty')}</div>
 					) : (
 						<div className="ref-quick-open-list" role="listbox" aria-label={t('scm.branchQuickPick.listAria')}>
-							{filtered.map((name, index) => {
-								const isCurrent = name === current;
+							{model.rows.map((row) => {
+								if (row.kind === 'header') {
+									return (
+										<div key={row.id} className="ref-quick-open-group-title" role="presentation">
+											{t(row.labelKey)}
+										</div>
+									);
+								}
+								const { name, index } = row;
+								const isCurrent = !row.remote && name === current;
 								const isSelected = index === selected;
-								if (renaming?.old === name) {
+								if (!row.remote && renaming?.old === name) {
 									return (
 										<input
-											key={name}
+											key={row.id}
 											type="text"
 											className="ref-scm-quickpick-rename"
 											value={renaming.draft}
@@ -289,15 +312,15 @@ export function ScmBranchQuickPick({
 								}
 								return (
 									<button
-										key={name}
+										key={row.id}
 										type="button"
 										role="option"
 										aria-selected={isSelected}
 										className={`ref-quick-open-row ref-quick-open-row--action ${isSelected ? 'is-selected' : ''}`}
 										onMouseEnter={() => setSelected(index)}
-										onClick={() => choose(name)}
+										onClick={() => choose(name, row.remote)}
 										onContextMenu={(event) => {
-											if (!onContextMenu) {
+											if (!onContextMenu || row.remote) {
 												return;
 											}
 											event.preventDefault();
@@ -305,7 +328,7 @@ export function ScmBranchQuickPick({
 										}}
 									>
 										<span className="ref-scm-quickpick-branch-icon" aria-hidden>
-											<ScmCodicon name="repo" />
+											<ScmCodicon name={row.remote ? 'cloudUpload' : 'repo'} />
 										</span>
 										<span className="ref-quick-open-row-label">{name}</span>
 										{isCurrent ? (

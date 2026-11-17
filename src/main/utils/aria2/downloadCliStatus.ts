@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
+import { BROWSER_RELAY_EXTENSION_DIR_NAME } from '../../../shared/ide/browserRelay';
 import { resolveDownloadCliEndpointPath } from './cliEndpoint';
 
 /** CLI 运行状态 */
@@ -87,26 +88,20 @@ export const resolveDownloadCliDirectory = (
   return path.join(repoRoot, 'tools', 'download-cli');
 };
 
-/** 解析浏览器扩展目录 */
+/**
+ * 解析浏览器扩展目录
+ * info 与 IDE Browser Relay 共用 userData 下的已安装副本：浏览器只需加载一次，
+ * info 应用升级由 relay 原地改写同一目录，下载中心与 IDE 展示的路径保持一致。
+ */
 export const resolveDownloadExtensionDirectory = (
   options: {
-    isPackaged?: boolean;
-    resourcesPath?: string;
-    repoRoot?: string;
+    userDataDir?: string;
   } = {},
-): string => {
-  const repoRoot = options.repoRoot ?? process.cwd();
-  const packaged =
-    options.isPackaged ??
-    (typeof app.isPackaged === 'boolean' ? app.isPackaged : false);
-  const resourcesPath =
-    options.resourcesPath ??
-    process.resourcesPath ??
-    path.join(repoRoot, 'resources');
-  return packaged
-    ? path.join(resourcesPath, 'download-extension')
-    : path.join(repoRoot, 'resources', 'download-extension');
-};
+): string =>
+  path.join(
+    options.userDataDir ?? app.getPath('userData'),
+    BROWSER_RELAY_EXTENSION_DIR_NAME,
+  );
 
 /** 检查 PATH 中是否存在全局 CLI 命令 */
 export const hasGlobalDownloadCliCommand = (
@@ -173,9 +168,7 @@ export const getDownloadCliStatus = (
 /** 获取浏览器扩展目录状态 */
 export const getDownloadExtensionStatus = (
   options: {
-    isPackaged?: boolean;
-    resourcesPath?: string;
-    repoRoot?: string;
+    userDataDir?: string;
   } = {},
 ): DownloadExtensionStatus => {
   const directory = resolveDownloadExtensionDirectory(options);

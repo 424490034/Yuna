@@ -4,7 +4,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../../../i18n';
-import type { ScmArtifactItem, ScmRepositoriesByRoot } from '../repositories/types';
+import type { ScmRepositoriesByRoot } from '../repositories/types';
 import type { ScmRepoConfirm } from './scmRepoActionTypes';
 
 /** 远端引用扩展动作 */
@@ -46,14 +46,8 @@ function splitRemoteRef(ref: string): { remote: string; branch: string } {
 	return { remote: ref.slice(0, index), branch: ref.slice(index + 1) };
 }
 
-/** 读取本地分支条目 */
-function readLocalBranches(byRoot: ScmRepositoriesByRoot, rootKey: string): readonly ScmArtifactItem[] {
-	return byRoot[rootKey]?.find((group) => group.id === 'branches')?.items ?? [];
-}
-
 /** 远端分支动作 hook */
 export function useScmRemoteRefActions({
-	byRoot,
 	runAction,
 }: UseScmRemoteRefActionsOptions): ScmRemoteRefActionsState {
 	const { t } = useI18n();
@@ -62,23 +56,15 @@ export function useScmRemoteRefActions({
 	// 删除远端分支确认执行中
 	const [remoteConfirmBusy, setRemoteConfirmBusy] = useState(false);
 
-	/** 检出远端引用：本地已有同名分支则切换，否则从远端引用新建跟踪分支 */
+	/** 检出远端引用：主进程按 VS Code 语义处理（已有跟踪本地分支则切本地，否则建立本地跟踪分支） */
 	const onCheckoutRemoteBranch = useCallback(
 		(rootKey: string, ref: string) => {
-			const { branch } = splitRemoteRef(ref);
-			if (!branch) {
+			if (!splitRemoteRef(ref).branch) {
 				return;
 			}
-			const exists = readLocalBranches(byRoot, rootKey).some(
-				(item) => (item.ref ?? item.label) === branch,
-			);
-			if (exists) {
-				void runAction(rootKey, 'git:checkoutBranch', [branch, rootKey]);
-				return;
-			}
-			void runAction(rootKey, 'git:createBranch', [branch, rootKey, ref]);
+			void runAction(rootKey, 'git:checkoutRemoteBranch', [ref, rootKey]);
 		},
-		[byRoot, runAction],
+		[runAction],
 	);
 
 	/** 请求删除远端分支：先挂起确认，确认后执行 push --delete */

@@ -253,6 +253,8 @@ export const scmMessagesZhCN: Record<string, string> = {
   'scm.branchQuickPick.listAria': '分支列表',
   'scm.branchQuickPick.empty': '没有匹配的分支',
   'scm.branchQuickPick.current': '当前分支',
+  'scm.branchQuickPick.localGroup': '本地分支',
+  'scm.branchQuickPick.remoteGroup': '远程分支',
   'scm.branchQuickPick.create': '创建新分支并检出',
   'scm.branchQuickPick.newPlaceholder': '输入新分支名，回车创建',
 };
@@ -506,6 +508,8 @@ export const scmMessagesEn: Record<string, string> = {
   'scm.branchQuickPick.listAria': 'Branch list',
   'scm.branchQuickPick.empty': 'No matching branches',
   'scm.branchQuickPick.current': 'Current branch',
+  'scm.branchQuickPick.localGroup': 'Local branches',
+  'scm.branchQuickPick.remoteGroup': 'Remote branches',
   'scm.branchQuickPick.create': 'Create and checkout new branch',
   'scm.branchQuickPick.newPlaceholder': 'Enter a new branch name and press Enter',
 };

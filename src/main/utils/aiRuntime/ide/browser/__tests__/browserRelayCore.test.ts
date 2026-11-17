@@ -117,6 +117,32 @@ describe('browserRelayCore 扩展安装', () => {
     await expect(installBrowserRelayExtension('')).rejects.toThrow(/引擎版本/);
   });
 
+  it('下载中心准备 Firefox 清单后重写仍保持 Firefox 变体', async () => {
+    const dir = await installBrowserRelayExtension(ENGINE_VERSION);
+    const firefox = JSON.parse(
+      await readFile(
+        path.join(process.cwd(), 'resources', 'download-extension', 'manifest.firefox.json'),
+        'utf8',
+      ),
+    ) as { browser_specific_settings?: { gecko?: { id?: string } } };
+    await writeFile(
+      path.join(dir, 'manifest.json'),
+      `${JSON.stringify(firefox, null, '\t')}\n`,
+      'utf8',
+    );
+
+    await installBrowserRelayExtension(ENGINE_VERSION);
+
+    const manifest = JSON.parse(
+      await readFile(path.join(dir, 'manifest.json'), 'utf8'),
+    ) as {
+      version_name?: string;
+      browser_specific_settings?: { gecko?: { id?: string } };
+    };
+    expect(manifest.browser_specific_settings?.gecko?.id).toBe('download-bridge@yuna.local');
+    expect(manifest.version_name).toBe(ENGINE_VERSION);
+  });
+
   it('安装文件落后且无扩展连接时由应用侧原地改写', async () => {
     await installBrowserRelayExtension(ENGINE_VERSION);
     await downgradeInstalledFiles('18.18.8');

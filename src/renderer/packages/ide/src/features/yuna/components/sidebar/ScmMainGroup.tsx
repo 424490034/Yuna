@@ -10,6 +10,7 @@ import type { ScmMainGroupProps, ScmRepoGroupHandlers, ScmRepoRowHandlers } from
 import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
 import { useScmMainCommit } from './scm/useScmMainCommit';
 import { useScmMainBranchList } from './scm/useScmMainBranchList';
+import { useScmRemoteBranchList } from './scm/useScmRemoteBranchList';
 import { useScmStashList } from './scm/useScmStashList';
 import { useScmRevealToken } from './scm/useScmTreeSelection';
 import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
@@ -151,6 +152,8 @@ export function ScmMainGroup({
 	});
 	// 分支列表状态
 	const branchState = useScmMainBranchList({ current: branchListCurrent, onCheckout: onCheckoutBranch, actions });
+	// 远程分支列表（弹框打开时拉取，与本地分支分组展示）
+	const remoteBranchState = useScmRemoteBranchList({ shell, rootKey: 'main', open: branchState.open });
 	// 标题栏折叠/展开全部仓库（跨组件事件契约）
 	const setAllCollapsed = view.setAllCollapsed;
 	useEffect(() => {
@@ -525,8 +528,13 @@ export function ScmMainGroup({
 			<ScmBranchQuickPick
 				open={branchState.open}
 				branches={branchList}
+				remoteBranches={remoteBranchState.remoteBranches}
 				current={branchListCurrent || branch || ''}
 				onSelect={branchState.select}
+				onSelectRemote={(name) => {
+					branchState.close();
+					void actions.checkoutRemoteBranch(name);
+				}}
 				onClose={branchState.close}
 				onContextMenu={branchState.openMenu}
 				renaming={branchState.renaming}

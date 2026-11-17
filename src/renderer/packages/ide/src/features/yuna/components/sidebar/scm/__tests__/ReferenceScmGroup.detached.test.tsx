@@ -93,6 +93,7 @@ function makeActions(): ReferenceScmActions {
 		cancelDanger: jest.fn(),
 		listBranches: jest.fn(async () => null),
 		checkoutBranch: jest.fn(async () => true),
+		checkoutRemoteBranch: jest.fn(async () => true),
 		abort: jest.fn(async () => true),
 	};
 }

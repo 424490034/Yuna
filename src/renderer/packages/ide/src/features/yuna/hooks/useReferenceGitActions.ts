@@ -64,6 +64,8 @@ export type UseReferenceGitActionsResult = {
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
 	checkoutBranch: (rootKey: string, name: string) => Promise<boolean>;
+	/** 切换远程分支（已有跟踪本地分支则切本地，否则建立本地跟踪分支） */
+	checkoutRemoteBranch: (rootKey: string, name: string) => Promise<boolean>;
 	/** 中止指定根运行中的 git 命令（提交进行中「取消」） */
 	abort: (rootKey: string) => Promise<boolean>;
 };
@@ -533,6 +535,31 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
+	/** 切换远程分支（成功后刷新该根状态与分支徽标） */
+	const checkoutRemoteBranch = useCallback(
+		async (rootKey: string, name: string): Promise<boolean> => {
+			if (!shell || !beginBusy(rootKey)) {
+				return false;
+			}
+			try {
+				const r = (await shell.invoke('git:checkoutRemoteBranch', name, rootKey)) as GitRunResult;
+				if (r?.isRepo === false) {
+					return failWith(rootKey, r, t('app.scmNotARepo'));
+				}
+				if (r?.ok !== true) {
+					return failWith(rootKey, r, t('app.commitGenericError'));
+				}
+				await refreshStatus(rootKey);
+				return true;
+			} catch (e) {
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
+			} finally {
+				endBusy(rootKey);
+			}
+		},
+		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
+	);
+
 	/** 中止指定根运行中的 git 命令（提交进行中「取消」） */
 	const abort = useCallback(
 		async (rootKey: string): Promise<boolean> => {
@@ -576,5 +603,6 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		undoCommit,
 		listBranches,
 		checkoutBranch,
+		checkoutRemoteBranch,
 	};
 }

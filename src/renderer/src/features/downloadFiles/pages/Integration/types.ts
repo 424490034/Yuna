@@ -30,6 +30,7 @@ export type CliIntegrationAction =
   | 'open-cli'
   | 'open-extension'
   | 'open-protocols'
+  | 'install-extension'
   | 'prepare-chrome'
   | 'prepare-firefox'
   | 'repair-protocols'
@@ -77,6 +78,8 @@ export interface IntegrationViewProps {
   onCopyExtensionPath: () => void;
   /** 打开扩展目录 */
   onOpenExtensionFolder: () => void;
+  /** 安装或更新浏览器扩展 */
+  onInstallExtension?: () => void;
   /** 打开系统默认应用设置 */
   onOpenProtocolSettings: () => void;
   /** 准备标准扩展清单 */

@@ -81,6 +81,7 @@ const createProps = (
   onOpenCliFolder: jest.fn(),
   onCopyExtensionPath: jest.fn(),
   onOpenExtensionFolder: jest.fn(),
+  onInstallExtension: jest.fn(),
   onOpenProtocolSettings: jest.fn(),
   nativeHost: null,
   nativeHostLoading: false,
@@ -175,6 +176,7 @@ describe('IntegrationView', () => {
   });
 
   it('准备扩展清单并复制扩展 ID', () => {
+    const onInstallExtension = jest.fn();
     const onPrepareManifest = jest.fn();
     const onCopyExtensionId = jest.fn();
     const onApplyDetectedIds = jest.fn();
@@ -182,6 +184,7 @@ describe('IntegrationView', () => {
     render(
       <IntegrationView
         {...createProps({
+          onInstallExtension,
           onPrepareManifest,
           onCopyExtensionId,
           onApplyDetectedIds,
@@ -190,6 +193,8 @@ describe('IntegrationView', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: '安装 / 更新扩展' }));
+    expect(onInstallExtension).toHaveBeenCalledTimes(1);
     fireEvent.click(
       screen.getByRole('button', { name: '准备 Chrome/Edge 清单' }),
     );

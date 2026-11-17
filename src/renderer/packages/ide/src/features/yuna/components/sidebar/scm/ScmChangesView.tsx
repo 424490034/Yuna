@@ -201,6 +201,7 @@ export function ScmChangesView({
 					onOpenFile={() => actions.onOpenFile?.()}
 					onStage={actions.onStage ? () => actions.onStage?.() : undefined}
 					onUnstage={actions.onUnstage ? () => actions.onUnstage?.() : undefined}
+					onDiscard={actions.onDiscard ? () => actions.onDiscard?.() : undefined}
 					onContextMenu={actions.onContextMenu}
 					onMiddleClick={() => onMiddleClick(resource)}
 				/>
