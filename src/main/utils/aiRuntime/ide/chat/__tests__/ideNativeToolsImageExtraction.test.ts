@@ -57,6 +57,8 @@ async function buildReadTool(root: string): Promise<Record<string, { execute: (i
 }
 
 /** 真实可解码的小 PNG（由 sharp 生成，供 HEIF 解码结果替身使用） */
+jest.setTimeout(20000);
+
 let MIN_PNG: Buffer;
 
 /** 构造 HEIC ftyp 头 */

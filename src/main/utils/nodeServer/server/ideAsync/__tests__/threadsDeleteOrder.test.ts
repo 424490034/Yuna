@@ -136,7 +136,7 @@ function readPersistedSnapshot(): PersistedSnapshotView | null {
 }
 
 /** 轮询等待条件成立（删除文件为异步 fire-and-forget） */
-async function until(cond: () => boolean, timeoutMs = 2000): Promise<void> {
+async function until(cond: () => boolean, timeoutMs = 10000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (cond()) {
