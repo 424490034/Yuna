@@ -113,7 +113,7 @@ node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('legal/sbom.s
 
 ### 4.1 桌面安装包
 
-以下为系统自带哈希命令，不依赖新增包；需要清单化校验时使用 4.2 的仓库脚本。
+以下为系统自带哈希命令，不依赖新增包；需要清单化校验时使用 4.2 与 4.3 的仓库脚本。
 
 ```powershell
 # Windows：列出 release/build 下所有文件的 SHA-256
@@ -125,7 +125,17 @@ Get-FileHash -Algorithm SHA256 -Path release/build/*
 find release/build -maxdepth 1 -type f -print0 | xargs -0 sha256sum
 ```
 
-### 4.2 使用仓库脚本校验物料清单
+### 4.2 生成物料清单
+
+`scripts/generate-release-manifest.mjs` 递归扫描实际产物并计算 SHA-256，清单路径相对当前工作目录：
+
+```bash
+pnpm run release:manifest -- release/build build/legal legal --out release-manifest.json
+```
+
+脚本只读取文件，不修改安装包或镜像；清单自身不会被写入。
+
+### 4.3 使用仓库脚本校验物料清单
 
 `scripts/verify-download-release.mjs` 读取清单，检查文件存在性并输出真实 SHA-256；文件缺失或与清单中的期望值不一致时退出码为 1。
 
@@ -300,7 +310,8 @@ docker compose up -d --wait
 curl -fsS http://127.0.0.1:17800/api/health/ready
 docker compose down
 
-# 10. 校验发布物料清单
+# 10. 生成并校验发布物料清单
+pnpm run release:manifest -- release/build build/legal legal --out release-manifest.json
 node scripts/verify-download-release.mjs --manifest release-manifest.json
 ```
 

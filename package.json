@@ -105,6 +105,7 @@
     "server:history:rebuild": "tsx src/server/history/rebuildCli.ts",
     "bench:download-center": "tsx scripts/bench-download-center.ts",
     "verify:desktop-package": "tsx scripts/verify-desktop-package-cli.ts",
+    "release:manifest": "node scripts/generate-release-manifest.mjs",
     "rebuild": "pnpm exec electron-rebuild -f -o better-sqlite3 && node scripts/copy-native-binding.cjs",
     "rebuild-pty": "echo 'skip node-pty rebuild (using prebuilt binaries)'",
     "gyp-configure": "cd src && node-gyp configure",
