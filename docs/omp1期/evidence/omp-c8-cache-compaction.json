@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-17T00:47:30.659Z",
+  "source": {
+    "baseline": "docs/omp1期/evidence/omp-baseline-full.json",
+    "baselineGeneratedAt": "2026-11-16T09:34:33.877Z",
+    "baselineCommit": "109feeee1",
+    "baselineBranch": "port/omp-phase6-7",
+    "modelId": "deepseek-v4.1-flash"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32"
+  },
+  "scenarios": {
+    "s1": {
+      "requests": 6,
+      "inputTokens": 185223,
+      "outputTokens": 241,
+      "cacheReadTokens": 147712,
+      "cacheWriteTokens": 0,
+      "hitRate": 79.75,
+      "baselineHitRate": 79.75,
+      "steadyStateHitRate": 91.93,
+      "baselineSteadyStateHitRate": 91.93,
+      "stablePrefix": {
+        "hits": 6,
+        "invalidations": 0,
+        "fingerprint": "fa75b07de59a7902a1dad06823f2048b",
+        "bytesUnchanged": true
+      },
+      "breakpoints": {
+        "before": [
+          8,
+          10
+        ],
+        "lastRealUserIndex": 10,
+        "anchorStableAcrossInjections": true
+      }
+    },
+    "s4": {
+      "requests": 1,
+      "inputTokens": 68463,
+      "outputTokens": 3,
+      "cacheReadTokens": 53888,
+      "cacheWriteTokens": 0,
+      "hitRate": 78.71,
+      "baselineHitRate": 78.71,
+      "compaction": {
+        "level": "summary",
+        "preCompactTokens": 68463,
+        "postCompactTokens": 40056,
+        "freedTokens": 28407,
+        "compactedTurns": 1,
+        "evaluations": 3,
+        "triggered": 2
+      },
+      "threshold": {
+        "source": "tier",
+        "tierKey": "standard",
+        "thresholdTokens": 170000,
+        "smallWindowThresholdTokens": 75000
+      },
+      "snapcompact": {
+        "viewKind": "text",
+        "injectedTokens": 2,
+        "imageFrameCount": 0,
+        "textBlockCount": 1,
+        "readable": true
+      },
+      "eventLoop": {
+        "p95Ms": 6,
+        "phaseRecords": 8,
+        "phaseP95Ms": 4
+      }
+    }
+  },
+  "commands": [
+    "pnpm run omp:c8",
+    "pnpm exec jest ompCacheCompactionE2E.test.ts --runInBand --forceExit"
+  ],
+  "notes": [
+    "S1/S4 token 与缓存字段取自已归档的真实基线证据，未编造数值。",
+    "命中率、上下文指标、稳定前缀、断点、阈值、归档视图与事件循环指标均由生产核心重算。",
+    "事件循环 p95 为本次机器实测，环境不同数值会有波动。"
+  ]
+}
