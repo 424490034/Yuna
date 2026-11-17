@@ -12,13 +12,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { buildCleanseReportText } from './cleanseSessionTextCore';
+import { registerCleanseControl, releaseCleanseControl } from './cleanseRunControl';
 import { resolveCleanseDiscovery } from './discoveryResolve';
 import { runRepairLoop } from './loopCore';
-import { buildCleanseManifest, formatCleanseManifestText, type CleanseManifest } from './manifestCore';
+import { buildCleanseManifest, formatCleanseManifestText, type CleanseCheckResult, type CleanseManifest } from './manifestCore';
 import { summarizeReport } from './reportCore';
 import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
-import { collectCheckerDiagnostics, type CleanseCheckerStreamSummary, type CollectCheckerDiagnosticsInput } from './streamRunnerCore';
-import type { CleanseCheckResult } from './manifestCore';
+import { resolveCheckerStreamCollector, type CleanseCheckerStreamOverride } from './checkerStreamResolve';
 import type { CleanseDiscoveryResult, CleanseSkippedChecker, DiscoveredChecker } from './cleanseTypes';
 import type {
   CleanseDiagnostic,
@@ -62,7 +62,7 @@ export interface CleanseServiceDeps {
   /** 检查器发现（缺省用 checkersCore 真实探测） */
   discoverCheckers?: (projectCwd: string) => Promise<DiscoveredChecker[]>;
   /** 检查器流式收集（缺省真实子进程流式解析；单测注入 fake） */
-  collectCheckerStream?: (input: CollectCheckerDiagnosticsInput) => Promise<CleanseCheckerStreamSummary>;
+  collectCheckerStream?: CleanseCheckerStreamOverride;
   /** 修复执行器构造（缺省用 executorAdapter 子代理接线） */
   buildExecutor?: (context: { workspaceRoot: string; threadId: string; discovered: DiscoveredChecker[] }) => CleanseRepairExecutor;
   /** 验证执行器构造（缺省用 executorAdapter 命令接线） */
@@ -107,21 +107,6 @@ export { buildCleanseReportText };
 function putRun(snapshot: CleanseRunSnapshot): CleanseRunSnapshot {
   runs.set(snapshot.runId, snapshot);
   return { ...snapshot };
-}
-
-/**
- * 检查器流式收集（真实入口：进程边跑边解析；单测注入 fake）
- *
- * @param deps 服务依赖
- * @param input 项目根、检查器清单与增量回调
- * @returns 每次检查的结构化结果与合并诊断
- */
-function collectCheckerStream(
-  deps: CleanseServiceDeps,
-  input: CollectCheckerDiagnosticsInput,
-): Promise<CleanseCheckerStreamSummary> {
-  if (deps.collectCheckerStream) return deps.collectCheckerStream(input);
-  return collectCheckerDiagnostics(input);
 }
 
 /**
@@ -188,7 +173,7 @@ export async function startCleanseRun(
           ? {}
           : {
               collectDiagnostics: async (onBatch: (batch: readonly CleanseDiagnostic[]) => void, signal?: AbortSignal) => {
-                const collected = await collectCheckerStream(deps, {
+                const collected = await resolveCheckerStreamCollector(deps.collectCheckerStream, {
                   projectCwd: workspaceRoot,
                   discovered,
                   onDiagnostics: onBatch,
@@ -200,6 +185,11 @@ export async function startCleanseRun(
             }),
         onProgress: (event: CleanseProgressEvent) => {
           deps.pushEvent({ type: 'cleanse_progress', threadId: params.threadId, runId, event });
+        },
+        // info 运行控制器与所有权冲突透传到 RPC 层（暂停/恢复/取消可用）
+        onDispatchControl: (control) => registerCleanseControl(runId, control),
+        onOwnershipConflict: (conflict) => {
+          deps.pushEvent({ type: 'cleanse_conflict', threadId: params.threadId, runId, conflict });
         },
       });
       const report = summarizeReport({
@@ -235,6 +225,7 @@ export async function startCleanseRun(
       // info 失败同样落会话流，避免只有瞬时事件而无历史记录
       deps.appendResult?.(params.threadId, `清理修复失败（运行 ${runId}）：${failureText}`);
     } finally {
+      releaseCleanseControl(runId);
       runningByThread.delete(params.threadId);
     }
   })();
