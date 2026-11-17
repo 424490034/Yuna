@@ -27,6 +27,8 @@ export interface YunaLspServerConfig {
   warmupTimeoutMs?: number;
   /** linter 类服务器（不参与类型智能，格式化优先） */
   isLinter?: boolean;
+  /** 单服务器请求超时（毫秒；缺省取全局 lsp.requestTimeout） */
+  requestTimeoutMs?: number;
 }
 
 /** yuna settings lsp 段完整形状 */
@@ -88,6 +90,9 @@ function normalizeServerEntry(name: string, value: unknown): [string, YunaLspSer
   if (typeof raw.languageId === 'string') config.languageId = raw.languageId;
   if (typeof raw.disabled === 'boolean') config.disabled = raw.disabled;
   if (typeof raw.warmupTimeoutMs === 'number') config.warmupTimeoutMs = raw.warmupTimeoutMs;
+  if (typeof raw.requestTimeoutMs === 'number' && raw.requestTimeoutMs > 0) {
+    config.requestTimeoutMs = raw.requestTimeoutMs;
+  }
   if (typeof raw.isLinter === 'boolean') config.isLinter = raw.isLinter;
   if (raw.initOptions !== undefined) config.initOptions = raw.initOptions;
   if (raw.settings !== undefined) config.settings = raw.settings;

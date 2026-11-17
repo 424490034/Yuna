@@ -112,6 +112,13 @@ export class LspDocumentState {
 		this.opened.clear();
 	}
 
+	/** 仅清除某服务器的已投递记录（单服务器重启后按需补发） */
+	clearOpenedFor(serverId: string): void {
+		for (const opened of this.opened.values()) {
+			opened.delete(serverId);
+		}
+	}
+
 	/** 清空全部文档与归属 */
 	clear(): void {
 		this.documents.clear();

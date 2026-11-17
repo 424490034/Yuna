@@ -141,6 +141,22 @@ export class LspSessionPool {
 		this.stopped = false;
 	}
 
+	/** 重启单个会话：停止旧实例并更新该服务器配置，由调用方按需重建 */
+	async restartServer(serverId: string, config: ScopedLspServerConfig): Promise<void> {
+		const pending = this.starting.get(serverId);
+		await pending?.then(
+			() => undefined,
+			() => undefined
+		);
+		const existing = this.sessions.get(serverId);
+		this.sessions.delete(serverId);
+		this.disposeSessionSubscriptions(serverId);
+		if (existing) {
+			await this.stopQuietly(existing);
+		}
+		this.servers = { ...this.servers, [serverId]: config };
+	}
+
 	/** 按新配置重启：停止旧会话并切换配置，由调用方按需预热 */
 	async restart(servers: Record<string, ScopedLspServerConfig>): Promise<void> {
 		const starts = [...this.starting.values()];

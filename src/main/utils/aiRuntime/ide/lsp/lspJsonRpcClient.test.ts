@@ -77,9 +77,19 @@ function initParams(): InitializeParams {
 }
 
 /** 创建指向假服务器的客户端 */
-function createClient(handlers: LspClientHandlers = {}, idleTimeoutMs = 60_000): LspJsonRpcClient {
+function createClient(
+	handlers: LspClientHandlers = {},
+	idleTimeoutMs = 60_000,
+	requestTimeoutMs?: number
+): LspJsonRpcClient {
 	return new LspJsonRpcClient(
-		{ serverId: 'fake', command: process.execPath, args: ['-e', FAKE_SERVER], idleTimeoutMs },
+		{
+			serverId: 'fake',
+			command: process.execPath,
+			args: ['-e', FAKE_SERVER],
+			idleTimeoutMs,
+			...(requestTimeoutMs ? { requestTimeoutMs } : {}),
+		},
 		handlers
 	);
 }
@@ -158,6 +168,16 @@ describe('LspJsonRpcClient 请求与通知', () => {
 		try {
 			await client.start(initParams());
 			await expect(client.request(DefinitionRequest.type, POSITION_PARAMS, 300)).rejects.toThrow(/超时/);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	it('服务器单独配置的请求超时作为缺省值生效', async () => {
+		const client = createClient({}, 60_000, 250);
+		try {
+			await client.start(initParams());
+			await expect(client.request(DefinitionRequest.type, POSITION_PARAMS)).rejects.toThrow(/超时（250ms）/);
 		} finally {
 			await client.stop();
 		}

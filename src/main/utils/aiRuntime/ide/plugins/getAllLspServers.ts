@@ -11,6 +11,8 @@ import path from 'node:path';
 import { app } from 'electron';
 import type { ScopedLspServerConfig } from './pluginLspTypes';
 import { getBuiltinTypescriptScopedServers } from './bundledTypescriptLsp';
+import { getBuiltinNativeScopedServers } from './bundledNativeLsp';
+import { applyNativeTypescriptSelection } from './typescriptNativeProbe';
 import { discoverPluginSubdirs, loadScopedServersForPluginDir, scopedServersFromSettingsLsp, type LegacySettingsLspServer } from './loadPluginLspConfig';
 import { getUserPluginsRoot } from './PluginManagerService';
 import { mergeDownloadedLspServers } from '../lsp/installedLspServers';
@@ -30,8 +32,14 @@ export interface GetAllLspServersOptions {
 /** 合并全部 LSP 来源；同一扩展名多服务器时后者覆盖前者（工作区插件优先级最高） */
 export async function getAllLspServers(opts: GetAllLspServersOptions): Promise<Record<string, ScopedLspServerConfig>> {
   const merged: Record<string, ScopedLspServerConfig> = {};
+  const workspaceRoot = opts.workspaceRoot ? path.resolve(opts.workspaceRoot) : '';
 
   Object.assign(merged, getBuiltinTypescriptScopedServers(opts.appPath));
+  Object.assign(merged, getBuiltinNativeScopedServers());
+  // info 原生 tsc 能讲 LSP 时替换内置 typescript-language-server
+  if (workspaceRoot) {
+    applyNativeTypescriptSelection(merged, workspaceRoot);
+  }
 
   if (opts.userPluginsRoot) {
     for (const dir of await discoverPluginSubdirs(opts.userPluginsRoot)) {
@@ -41,7 +49,6 @@ export async function getAllLspServers(opts: GetAllLspServersOptions): Promise<R
 
   Object.assign(merged, scopedServersFromSettingsLsp(opts.settingsLspServers));
 
-  const workspaceRoot = opts.workspaceRoot ? path.resolve(opts.workspaceRoot) : '';
   if (workspaceRoot) {
     const wsPlugins = path.join(workspaceRoot, '.yuna', 'plugins');
     for (const dir of await discoverPluginSubdirs(wsPlugins)) {

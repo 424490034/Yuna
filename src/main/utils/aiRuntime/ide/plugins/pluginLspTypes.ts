@@ -22,6 +22,8 @@ export type LspServerConfig = {
   settings?: Record<string, unknown>;
   /** 是否为仅诊断用途的 linter（语义查询仍由主服务器承接） */
   isLinter?: boolean;
+  /** 单服务器请求超时（毫秒；缺省取全局 lsp.requestTimeout 设置） */
+  requestTimeoutMs?: number;
 };
 
 /** 带来源的 LSP server 配置（四层合并输出形态） */

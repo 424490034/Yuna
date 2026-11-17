@@ -166,6 +166,9 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
     cwdRelative,
     settings,
     ...(o.isLinter === true ? { isLinter: true } : {}),
+    ...(typeof o.requestTimeoutMs === 'number' && o.requestTimeoutMs > 0
+      ? { requestTimeoutMs: o.requestTimeoutMs }
+      : {}),
   };
 }
 
