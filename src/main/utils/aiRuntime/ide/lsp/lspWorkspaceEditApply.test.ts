@@ -141,6 +141,84 @@ describe('applyWorkspaceEditToDisk', () => {
     }
   });
 
+  // info 后续条目失败时回滚已写入的文本编辑
+  it('后续条目失败时回滚已写文本', () => {
+    const { dir, filePath, uri } = makeTempFile('rollback.ts', 'alpha\n');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          { textDocument: { uri, version: 1 }, edits: [edit(0, 0, 5, 'beta')] },
+          { kind: 'delete', uri: 'untitled:Invalid-1' },
+        ],
+      });
+      expect(result.applied).toBe(false);
+      expect(result.rolledBack).toBe(true);
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe('alpha\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 回滚移除本次新建的文件
+  it('后续条目失败时回滚新建文件', () => {
+    const { dir } = makeTempFile('seed.ts', 'seed\n');
+    const createdPath = path.join(dir, 'created.ts');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          { kind: 'create', uri: pathToFileURL(createdPath).toString() },
+          { kind: 'delete', uri: 'untitled:Invalid-2' },
+        ],
+      });
+      expect(result.applied).toBe(false);
+      expect(fs.existsSync(createdPath)).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'seed.ts'))).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 回滚恢复被删除文件的内容
+  it('后续条目失败时回滚删除文件', () => {
+    const { dir, filePath, uri } = makeTempFile('restore.ts', 'restore\n');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          { kind: 'delete', uri },
+          { kind: 'delete', uri: 'untitled:Invalid-3' },
+        ],
+      });
+      expect(result.applied).toBe(false);
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe('restore\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // info 回滚重命名并恢复被覆盖的目标文件
+  it('后续条目失败时回滚重命名', () => {
+    const { dir, filePath, uri } = makeTempFile('source.ts', 'source\n');
+    const targetPath = path.join(dir, 'target.ts');
+    fs.writeFileSync(targetPath, 'target\n', 'utf-8');
+    try {
+      const result = applyWorkspaceEditToDisk({
+        documentChanges: [
+          {
+            kind: 'rename',
+            oldUri: uri,
+            newUri: pathToFileURL(targetPath).toString(),
+          },
+          { kind: 'delete', uri: 'untitled:Invalid-4' },
+        ],
+      });
+      expect(result.applied).toBe(false);
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe('source\n');
+      expect(fs.readFileSync(targetPath, 'utf-8')).toBe('target\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // info 版本一致时以打开缓冲文本为基线，避免覆盖未保存内容
   it('版本一致时基于打开缓冲文本落盘', () => {
     const { dir, filePath, uri } = makeTempFile('buffer.ts', 'alpha\n');
