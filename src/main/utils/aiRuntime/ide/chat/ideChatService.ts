@@ -675,6 +675,7 @@ import {
 // info 工具会话状态作用域：主轮/子代理/advisor 的工具状态互不污染
 import {
   bindToolSetConversationScope,
+  createAdvisorSessionId,
   resolveToolConversationScopeKey,
 } from './toolConversationScopeCore';
 import { disposeToolConversationScope, disposeToolConversationThread } from './toolConversationStateCore';
@@ -25240,7 +25241,7 @@ export async function runIdeChatTurn(
           reviewEntry?.tools ?? [],
           ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'],
         );
-        const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
+        const advisorAgentId = createAdvisorSessionId(threadId);
         // info 每次审阅独立工具会话作用域：复用主轮工具实例但读写计数/已读登记/快照互不污染；
         // info advisor 守卫套件（循环/发射/看门狗/隔离舱）仍按线程键，本次仅隔离工具会话状态
         const advisorToolScopeKey = resolveToolConversationScopeKey({
