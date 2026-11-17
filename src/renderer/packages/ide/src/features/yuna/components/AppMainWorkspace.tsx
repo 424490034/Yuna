@@ -299,7 +299,6 @@ import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 // info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
 import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
-import { openIdeAuxContainer } from '../hooks/useAuxBarContainers';
 import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
@@ -9234,8 +9233,7 @@ function AppMainWorkspaceInner() {
           render: WebviewViewContainer,
         });
         setAuxContainerVersion((version) => version + 1);
-        // 扩展视图注册即显示辅助侧栏（使视图可被发现；用户可随时隐藏）
-        openIdeAuxContainer(containerId);
+        // info 扩展视图仅登记容器，不自动弹出辅助侧栏（默认不展示；用户经活动栏 Move To 显式打开）
         return () => {
           removeAuxViewContainer(containerId);
           setAuxContainerVersion((version) => version + 1);

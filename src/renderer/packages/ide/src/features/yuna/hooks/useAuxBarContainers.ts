@@ -143,12 +143,3 @@ export function useAuxBarContainers(): AuxBarState {
     openContainer,
   };
 }
-/**
- * 打开指定辅助侧栏容器（显示 + 激活；扩展视图注册时调用，使视图可被发现）。
- * 与 hook 内 openContainer 同一状态源（模块级快照 + 持久化）。
- */
-export function openIdeAuxContainer(id: string): void {
-  writeLocal(AUX_BAR_VISIBLE_KEY, true);
-  writeLocal(AUX_BAR_ACTIVE_KEY, id);
-  patchSnapshot({ visible: true, activeContainerId: id });
-}

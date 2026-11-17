@@ -33,8 +33,8 @@ export const AUX_BAR_ACTIVE_KEY = 'yuna:auxbar-active-v1';
 /** auxbar 宽度持久化键 */
 export const AUX_BAR_WIDTH_KEY = 'yuna:auxbar-width-v1';
 
-/** auxbar 显隐持久化键（v2：旧版默认可见的 v1 键作废，默认隐藏） */
-export const AUX_BAR_VISIBLE_KEY = 'yuna:auxbar-visible-v2';
+/** auxbar 显隐持久化键（v3：清除历史自动弹出写入的 true；默认不展示） */
+export const AUX_BAR_VISIBLE_KEY = 'yuna:auxbar-visible-v3';
 
 /** auxbar 最小宽度（官方 auxiliaryBarPart minimumWidth = 170） */
 export const AUX_BAR_MIN_WIDTH = 170;
