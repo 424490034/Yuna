@@ -41,6 +41,8 @@ export type AgentPrepSkill = {
   skillDir?: string;
   /** 隐藏技能：不进模型技能索引，但仍可经 skill:// 寻址（显式调用可达） */
   hide?: boolean;
+  /** 触发时全文注入正文（frontmatter inline_body: true；质量契约型技能绕过按需读取） */
+  inlineBody?: boolean;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
 };
@@ -304,19 +306,23 @@ export function parseRuleFrontmatter(content: string): {
   };
 }
 
-/** 解析 frontmatter 键值（name/title/description/hide；块标量统一展开） */
+/** 解析 frontmatter 键值（name/title/description/hide/inline_body；块标量统一展开） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
   description?: string;
   hide?: boolean;
+  inlineBody?: boolean;
 } {
   const { meta } = parseMarkdownFrontmatter(content);
   const name = meta.name ?? meta.title;
   const hide = meta.hide === 'true' || meta['disable-model-invocation'] === 'true';
+  // info inline_body: true 表示触发时全文注入正文（质量契约型技能，如 dynamic-ui）
+  const inlineBody = meta.inline_body === 'true';
   return {
     ...(name ? { name } : {}),
     ...(meta.description ? { description: meta.description } : {}),
     ...(hide ? { hide: true } : {}),
+    ...(inlineBody ? { inlineBody: true } : {}),
   };
 }
 
@@ -340,8 +346,10 @@ export type AgentConfiguredRule = {
 
 /** 消息预处理结果（system 追加块集合） */
 export type AgentMessagePrepResult = {
-  /** 触发的技能正文块（./slug 命中时） */
+  /** 触发的技能正文块（./slug 命中时；inline_body 技能仅含指引，全文走 skillPromptMessage） */
   skillSystemBlock: string | null;
+  /** inline_body 技能全文（./slug 命中时；注入本轮 user 消息而非 system，正文随对话历史裁剪） */
+  skillPromptMessage: string | null;
   /** 触发的命令块（/slash 命中时；template 展开或 prompt 说明） */
   slashSystemBlock: string | null;
   /** 规则全文块（存在规则时） */
@@ -786,6 +794,8 @@ export function prepareAgentUserTurn(args: {
   // info 委派说明块仅随本轮新增授权发射（已知伪名不重复说明）
   const modelMentionBlock = renderModelMentionNotice(mentionPass.addedMentions);
   let skillSystemBlock: string | null = null;
+  // info inline_body 技能全文（注入本轮 user 消息，非 system）
+  let skillPromptMessage: string | null = null;
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
 
@@ -799,15 +809,42 @@ export function prepareAgentUserTurn(args: {
         ? skillHit.rest
         : '（已调用 Skill，请先按系统指引读取技能正文再执行。）';
     // info 触发指引块：技能名 + 描述 + skill:// 读取指引（不再内联 SKILL.md 全文）
+    // info inline_body 技能例外：全文注入本轮 user 消息（skillPromptMessage），正文进对话而非
+    // system——system 每轮请求恒定重复计费且无法被上下文压缩老化，user 消息随历史自然裁剪
     const skillName = skillHit.skill.name || skillHit.skill.slug;
-    skillSystemBlock = [
-      `#### Skill: ${skillName}`,
-      skillHit.skill.description ?? '',
-      `技能正文经 read skill://${skillName} 获取（SKILL.md 全文）；技能目录内资源经 skill://<name>/<path> 读取。`,
-      `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
-    ]
-      .filter((part) => part.length > 0)
-      .join('\n\n');
+    const skillHeader = `#### Skill: ${skillName}`;
+    if (skillHit.skill.inlineBody && skillHit.skill.content) {
+      // info system 侧仅留触发头 + 资源读取指引（极小），全文经 user 消息通道注入
+      skillSystemBlock = [
+        skillHeader,
+        skillHit.skill.description ?? '',
+        `技能正文已随本轮用户消息注入（「User invoked the "${skillName}" skill」段）；技能目录内资源（scenes/tokens/templates 等）经 skill://<name>/<path> 读取。`,
+        `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+      // info 正文按 omp user-invocation 语义渲染：声明触发来源 + 全文 + 技能目录相对路径解析指引
+      skillPromptMessage = [
+        `[IMPORTANT: User invoked the "${skillName}" skill; follow its instructions. Full skill below.]`,
+        '',
+        skillHit.skill.content,
+        '',
+        '---',
+        '',
+        `[Skill directory: ${skillHit.skill.skillDir ?? '（未知）'}]`,
+        `Resolve relative paths in this skill (e.g. \`scenes/foo.md\`, \`templates/bar/widget-code.html\`) against this absolute directory; read referenced assets with the file-read tool (\`skill://${skillName}/<path>\`).`,
+      ].join('\n');
+    } else {
+      skillPromptMessage = null;
+      skillSystemBlock = [
+        skillHeader,
+        skillHit.skill.description ?? '',
+        `技能正文经 read skill://${skillName} 获取（SKILL.md 全文）；技能目录内资源经 skill://<name>/<path> 读取。`,
+        `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+    }
     // info 技能目录纳入本轮可读资源根
     readableRootDirs.push(skillHit.skill.skillDir);
   } else {
@@ -945,6 +982,7 @@ export function prepareAgentUserTurn(args: {
 
   return {
     skillSystemBlock,
+    skillPromptMessage,
     slashSystemBlock,
     // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
     // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化

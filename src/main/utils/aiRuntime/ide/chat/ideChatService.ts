@@ -4154,6 +4154,8 @@ async function scanSkillsFromRoot(
         ...(meta.description ? { description: meta.description } : {}),
         // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
         ...(meta.hide === true ? { hide: true } : {}),
+        // info frontmatter inline_body：触发时全文注入正文（质量契约型技能）
+        ...(meta.inlineBody === true ? { inlineBody: true } : {}),
       });
     } catch {
       continue;
@@ -5258,6 +5260,12 @@ async function buildTurnSystemAppend(
     // info 显式触发段（技能 ./slug / 斜杠命令）最优先：用户本轮指令正文，系统提示预算裁剪永不丢弃
     if (prep.skillSystemBlock) {
       volatileBlocks.push(prep.skillSystemBlock);
+    }
+    // info inline_body 技能全文注入本轮 user 消息（turnContextBlocks 通道）：
+    // 正文进对话而非 system——system 每轮请求恒定重复计费且无法被压缩老化，
+    // user 消息随历史自然裁剪；配合 system 侧触发头指引语义闭环
+    if (prep.skillPromptMessage) {
+      turnContextBlocks.push(prep.skillPromptMessage);
     }
     if (prep.slashSystemBlock) {
       volatileBlocks.push(prep.slashSystemBlock);

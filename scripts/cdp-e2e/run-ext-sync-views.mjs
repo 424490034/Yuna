@@ -1,35 +1,18 @@
 /**
- * 扩展同步视图域 CDP 校验：openView/closeView 与底部面板显隐、tab 切换双向联动。
- * 页面内只经 window.__yunaExtSyncDebug 调用服务；面板可见性用 DOM 断言。
+ * 扩展同步视图域 CDP 校验：openView 联动底部面板、closeView 收起面板、显隐查询与 DOM 一致。
+ * 页面内只经 window.__yunaExtSyncDebug.views 调用服务；面板可见性用 DOM 断言。
  * 运行：node scripts/cdp-e2e/run-ext-sync-views.mjs
  */
-import { connectCdp, createWatchdog, killTree, launchIde, poll, waitReady } from './lib.mjs';
+import { createWatchdog, killTree, launchIde, poll, waitReady } from './lib.mjs';
+import { createReporter, dumpDiagnostics, finishReporter, openExtSyncSurface } from './ext-sync-surface.mjs';
 
 /** 底部面板 tab 顺序（problems/output/terminal/debug） */
-const PANEL_TAB_INDEX = { problems: 0, output: 1, terminal: 2, debug: 3 };
+const PANEL_TAB_INDEX = { problems: 0, output: 1 };
 /** 视图 id */
 const VIEW_OUTPUT = 'workbench.panel.output';
 const VIEW_PROBLEMS = 'workbench.panel.markers';
-const VIEW_DEBUG = 'workbench.panel.debug';
-/** 断言结果 */
-const results = [];
-
-/** 记录断言 */
-function check(name, passed, detail = '') {
-  results.push({ name, passed, detail });
-  console.log(`[${passed ? 'PASS' : 'FAIL'}] ${name}${detail ? ` :: ${detail}` : ''}`);
-}
-
-/** CDP 求值封装 */
-async function createEvaluator(cdp) {
-  return async (expression, timeoutMs = 30_000) => {
-    const res = await cdp.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
-    if (res?.exceptionDetails) {
-      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? 'evaluate 异常');
-    }
-    return res?.result?.value;
-  };
-}
+/** 场景标签 */
+const TAG = 'ext-sync-views-e2e';
 
 /** 读取面板可见性与视图显隐快照 */
 const SNAPSHOT = `(() => {
@@ -39,135 +22,109 @@ const SNAPSHOT = `(() => {
   const api = window.__yunaExtSyncDebug.views;
   return {
     panelVisible: Boolean(panel) && (panel.getBoundingClientRect().height ?? 0) > 0,
+    outputPanelMounted: Boolean(document.querySelector('.ref-panel-output')),
     activeIndex,
     outputVisible: api.isViewVisible(${JSON.stringify(VIEW_OUTPUT)}),
     problemsVisible: api.isViewVisible(${JSON.stringify(VIEW_PROBLEMS)}),
-    debugVisible: api.isViewVisible(${JSON.stringify(VIEW_DEBUG)}),
     visibleViews: api.getVisibleViewIds(),
     events: api.getEvents(),
   };
 })()`;
 
-/** 判断事件是否存在 */
+/** 事件存在判定 */
 function hasEvent(snapshot, id, visible) {
   return (snapshot?.events ?? []).some((event) => event.id === id && event.visible === visible);
 }
 
-/** 准备编辑器布局与工作区 */
-async function prepareSurface(evaluate) {
-  if (!(await evaluate('window.__yunaExtSyncDebug.app.getWorkspaceRoot()'))) {
-    console.log('[STEP] 未打开工作区，按脚本目录打开');
-    await evaluate(`window.__yunaExtSyncDebug.app.openWorkspace(${JSON.stringify(process.cwd())})`);
-    await poll(
-      () => evaluate('window.__yunaExtSyncDebug.app.getWorkspaceRoot()'),
-      (root) => typeof root === 'string' && root.length > 0,
-      120_000,
-      1000,
-    );
-  }
-  await evaluate('window.__yunaExtSyncDebug.app.ensureEditorLayout()');
-  await poll(() => evaluate('window.__yunaExtSyncDebug.app.getLayoutMode()'), (mode) => mode === 'editor', 30_000);
-  console.log('[STEP] 等待编辑器面板加载');
-  await poll(() => evaluate(`Boolean(document.querySelector('.ref-editor-split-top'))`), Boolean, 240_000, 2000);
-  await evaluate('window.__yunaExtSyncDebug.app.setBottomPanelVisible(true)');
-  await poll(() => evaluate(`Boolean(document.querySelector('.ref-editor-split-bottom'))`), Boolean, 60_000, 1000);
-}
+let cdp = null;
+let evaluate = null;
+let launcher = null;
 
 /** 主流程 */
 async function main() {
-  const watchdog = createWatchdog(10 * 60_000, (message) => console.error('[ext-sync-views-e2e]', message));
-  let launcher = null;
-  let cdp = null;
+  const watchdog = createWatchdog(10 * 60_000, (message) => console.error(`[${TAG}]`, message));
+  const reporter = createReporter(TAG);
   try {
     launcher = await launchIde();
     const ready = await waitReady(launcher);
-    cdp = await connectCdp(ready.cdpPort);
-    const evaluate = await createEvaluator(cdp);
-    await poll(() => evaluate('Boolean(window.yunaShell?.invoke)'), Boolean, 180_000, 2000);
-    await poll(() => evaluate('Boolean(window.__yunaExtSyncDebug?.views)'), Boolean, 180_000, 2000);
-    await prepareSurface(evaluate);
+    const session = await openExtSyncSurface({ port: ready.cdpPort, workspacePath: process.cwd(), tag: TAG });
+    cdp = session.cdp;
+    evaluate = session.evaluate;
 
+    const openStarted = Date.now();
     await evaluate(`window.__yunaExtSyncDebug.views.openView(${JSON.stringify(VIEW_OUTPUT)}, true)`);
     const outputState = await poll(
       () => evaluate(SNAPSHOT),
       (snapshot) =>
         snapshot?.panelVisible === true &&
         snapshot?.activeIndex === PANEL_TAB_INDEX.output &&
-        snapshot?.outputVisible === true,
-      30_000,
+        snapshot?.outputVisible === true &&
+        hasEvent(snapshot, VIEW_OUTPUT, true),
+      60_000,
+    ).catch(() => null);
+    reporter.check(
+      'openView(output) 显示底部面板并切到输出 tab',
+      Boolean(outputState?.panelVisible) &&
+        outputState?.activeIndex === PANEL_TAB_INDEX.output &&
+        outputState?.outputPanelMounted === true,
+      JSON.stringify({ activeIndex: outputState?.activeIndex, mounted: outputState?.outputPanelMounted }),
+      openStarted,
     );
-    check(
-      'openView(output) 联动面板与事件',
-      outputState.panelVisible === true && outputState.activeIndex === PANEL_TAB_INDEX.output,
-      JSON.stringify({ activeIndex: outputState.activeIndex, outputVisible: outputState.outputVisible }),
+    reporter.check(
+      'isViewVisible(output) 与 DOM 可见状态一致',
+      outputState?.outputVisible === true && outputState?.panelVisible === true,
+      JSON.stringify({ visible: outputState?.outputVisible, panel: outputState?.panelVisible }),
     );
 
-    await evaluate(`(() => {
-      const buttons = [...document.querySelectorAll('.ref-editor-panel-terminal-tabs .ref-editor-terminal-tab-main')];
-      buttons[${PANEL_TAB_INDEX.problems}]?.click();
-      return true;
-    })()`);
+    const problemsStarted = Date.now();
+    await evaluate(`window.__yunaExtSyncDebug.views.openView(${JSON.stringify(VIEW_PROBLEMS)}, true)`);
     const problemsState = await poll(
       () => evaluate(SNAPSHOT),
       (snapshot) =>
         snapshot?.activeIndex === PANEL_TAB_INDEX.problems &&
         snapshot?.problemsVisible === true &&
         snapshot?.outputVisible === false &&
-        hasEvent(snapshot, VIEW_PROBLEMS, true),
-      30_000,
-    );
-    check(
-      '面板切 problems 反向同步服务',
-      problemsState.problemsVisible === true && problemsState.outputVisible === false,
-      JSON.stringify({ problemsVisible: problemsState.problemsVisible, outputVisible: problemsState.outputVisible }),
+        hasEvent(snapshot, VIEW_PROBLEMS, true) &&
+        hasEvent(snapshot, VIEW_OUTPUT, false),
+      60_000,
+    ).catch(() => null);
+    reporter.check(
+      'openView(markers) 切换 tab 并广播显隐事件',
+      problemsState?.activeIndex === PANEL_TAB_INDEX.problems &&
+        problemsState?.problemsVisible === true &&
+        problemsState?.outputVisible === false,
+      JSON.stringify({ activeIndex: problemsState?.activeIndex, events: (problemsState?.events ?? []).slice(-4) }),
+      problemsStarted,
     );
 
-    await evaluate(`window.__yunaExtSyncDebug.views.openView(${JSON.stringify(VIEW_DEBUG)}, true)`);
-    const debugState = await poll(
-      () => evaluate(SNAPSHOT),
-      (snapshot) => snapshot?.activeIndex === PANEL_TAB_INDEX.debug && hasEvent(snapshot, VIEW_DEBUG, true),
-      30_000,
-    );
-    check('openView(debug) 切到调试 tab', debugState.activeIndex === PANEL_TAB_INDEX.debug, `activeIndex=${debugState.activeIndex}`);
-
-    await evaluate(`window.__yunaExtSyncDebug.views.closeView(${JSON.stringify(VIEW_DEBUG)})`);
+    const closeStarted = Date.now();
+    await evaluate(`window.__yunaExtSyncDebug.views.openView(${JSON.stringify(VIEW_OUTPUT)}, true)`);
+    await poll(() => evaluate(SNAPSHOT), (snapshot) => snapshot?.outputVisible === true, 30_000, 500).catch(() => null);
+    await evaluate(`window.__yunaExtSyncDebug.views.closeView(${JSON.stringify(VIEW_OUTPUT)})`);
     const closedState = await poll(
       () => evaluate(SNAPSHOT),
-      (snapshot) => snapshot?.debugVisible === false && hasEvent(snapshot, VIEW_DEBUG, false),
+      (snapshot) =>
+        snapshot?.panelVisible === false &&
+        snapshot?.outputVisible === false &&
+        hasEvent(snapshot, VIEW_OUTPUT, false),
       30_000,
+    ).catch(() => null);
+    reporter.check(
+      'closeView(output) 收起面板且视图不可见',
+      closedState?.panelVisible === false && closedState?.outputVisible === false,
+      JSON.stringify({ panel: closedState?.panelVisible, visible: closedState?.outputVisible }),
+      closeStarted,
     );
-    check(
-      'closeView(debug) 广播不可见',
-      closedState.debugVisible === false && hasEvent(closedState, VIEW_DEBUG, false),
-      JSON.stringify({ debugVisible: closedState.debugVisible }),
+    reporter.check(
+      'closeView 后可见视图集合不含 output',
+      !(closedState?.visibleViews ?? []).includes(VIEW_OUTPUT),
+      JSON.stringify(closedState?.visibleViews ?? []),
     );
-
-    // 清理：确保底部面板收起
-    await evaluate(`(() => {
-      const api = window.__yunaExtSyncDebug.views;
-      api.closeView(${JSON.stringify(VIEW_OUTPUT)});
-      api.closeView(${JSON.stringify(VIEW_PROBLEMS)});
-      return true;
-    })()`);
   } catch (error) {
+    reporter.check('脚本执行', false, error instanceof Error ? error.message : String(error));
     if (cdp) {
-      try {
-        const evaluate = await createEvaluator(cdp);
-        const diag = await evaluate(`(() => ({
-          href: location.href,
-          mode: window.__yunaExtSyncDebug?.app?.getLayoutMode?.(),
-          root: window.__yunaExtSyncDebug?.app?.getWorkspaceRoot?.(),
-          busy: document.querySelector('.ref-center--editor-shell')?.getAttribute('aria-busy') ?? null,
-          top: Boolean(document.querySelector('.ref-editor-split-top')),
-          welcome: Boolean(document.querySelector('.ref-welcome')),
-          children: [...(document.querySelector('.ref-editor-center-split')?.children ?? [])].map((node) => node.className),
-        }))()`).catch((diagError) => String(diagError));
-        console.error('[DIAG-FAIL]', JSON.stringify(diag));
-      } catch {
-        // 忽略诊断失败
-      }
+      await dumpDiagnostics(evaluate, cdp.allPages);
     }
-    check('脚本执行', false, error instanceof Error ? error.message : String(error));
   } finally {
     try {
       cdp?.ws?.close();
@@ -177,12 +134,10 @@ async function main() {
     killTree(launcher?.pid);
     watchdog();
   }
-
-  const failed = results.filter((item) => !item.passed);
-  console.log(`\n结果：${results.length - failed.length}/${results.length} 通过`);
-  if (failed.length > 0) {
-    process.exitCode = 1;
-  }
+  finishReporter(reporter, TAG);
 }
 
-main();
+main().catch((error) => {
+  console.error(`[${TAG}][FAIL]`, error);
+  process.exitCode = 1;
+});

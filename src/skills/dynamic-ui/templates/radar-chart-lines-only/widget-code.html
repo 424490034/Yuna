@@ -325,6 +325,31 @@
     height: 232px;
   }
 }
+/* motion-baseline-injected */
+@media (prefers-reduced-motion: no-preference) {
+  [data-dynamic-ui-widget] > * {
+    animation: dui-enter 240ms ease both;
+  }
+  [data-dynamic-ui-widget] > *:nth-child(2) { animation-delay: 60ms; }
+  [data-dynamic-ui-widget] > *:nth-child(3) { animation-delay: 120ms; }
+  [data-dynamic-ui-widget] > *:nth-child(4) { animation-delay: 180ms; }
+  [data-dynamic-ui-widget] > *:nth-child(n+5) { animation-delay: 240ms; }
+  [data-dynamic-ui-widget] svg rect,
+  [data-dynamic-ui-widget] svg circle,
+  [data-dynamic-ui-widget] svg path,
+  [data-dynamic-ui-widget] svg ellipse,
+  [data-dynamic-ui-widget] svg polygon {
+    animation: dui-fade 320ms ease both;
+  }
+}
+@keyframes dui-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dui-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 </style>
 <div class="widget" data-dynamic-ui-widget data-template="radar-chart-lines-only">
   <section class="chartCard" aria-label="Radar chart comparing desktop and mobile visitors">

@@ -27,13 +27,16 @@ function getBundledSkillsDir(): string {
 // info frontmatter 格式：以 --- 开头和结尾的 YAML 块
 function parseSkillFrontmatter(
   content: string,
-): { name: string; description: string } | null {
+): { name: string; description: string; inlineBody: boolean } | null {
   const { meta } = parseMarkdownFrontmatter(content);
   const name = meta.name?.trim() ?? '';
   if (!name) {
     return null;
   }
-  return { name, description: meta.description ?? '' };
+  // info inline_body: true 表示触发时全文注入正文（质量契约型技能，如 dynamic-ui）
+  const inlineBodyRaw = meta.inline_body;
+  const inlineBody = inlineBodyRaw === 'true';
+  return { name, description: meta.description ?? '', inlineBody };
 }
 
 // info 提取 SKILL.md 的 body 部分（排除 frontmatter），作为 systemPromptFragment
@@ -102,6 +105,8 @@ function loadSkillFromDir(
     checksum,
     // info 技能基目录：skill:// 协议寻址（正文与子资源按需读取）依赖
     skillDir: dirPath,
+    // info 触发时全文注入正文（frontmatter inline_body: true）
+    inlineBody: frontmatter.inlineBody,
   };
 }
 

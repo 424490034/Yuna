@@ -5,7 +5,9 @@ import { Radius } from '../../../../styles/Radius';
 import {
 	buildWidgetSrcDoc,
 	clampWidgetHeight,
+	clampWidgetPrompt,
 	isWidgetResizeMessage,
+	isWidgetSendPromptMessage,
 	readHostPalette,
 	WIDGET_HEIGHT_INITIAL,
 	type WidgetThemeMessage,
@@ -14,6 +16,8 @@ import {
 interface WidgetBlockProps {
 	/** dynamic-ui 围栏内容（完整 widget HTML） */
 	content: string;
+	/** widget 内 sendPrompt 追问回调：缺省时追问消息静默忽略 */
+	onSendPrompt?: (prompt: string) => void;
 }
 
 /** 读取宿主当前明暗主题（data-color-scheme 挂在 documentElement 上） */
@@ -21,7 +25,7 @@ function readHostTheme(): 'light' | 'dark' {
 	return document.documentElement.getAttribute('data-color-scheme') === 'dark' ? 'dark' : 'light';
 }
 
-// info 容器：卡片壳，与代码块视觉一致（明暗主题经设计令牌自适应）
+// info 容器：卡片壳，与代码块视觉一致（明暗主题经设计令牌自适应）；入场带轻微上浮渐显动效
 const Wrapper = styled.div`
 	margin: 8px 0;
 	position: relative;
@@ -29,6 +33,22 @@ const Wrapper = styled.div`
 	border: 1px solid var(--void-border-soft);
 	border-radius: ${Radius.Large};
 	overflow: hidden;
+	animation: widget-block-enter 200ms ease both;
+
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+
+	@keyframes widget-block-enter {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
 `;
 
 // info 沙箱 iframe：allow-scripts 且不含 allow-same-origin，widget 无法触达宿主 DOM/存储
@@ -75,7 +95,7 @@ const LoadingSpinner = styled.span`
  * dynamic-ui 围栏渲染块：把模型输出的 widget HTML 放进沙箱 iframe 执行。
  * 主题由宿主下发（data-widget-theme），高度由 iframe 内引导脚本上报自适应。
  */
-export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockProps) {
+export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: WidgetBlockProps) {
 	// info 挂载实例 nonce：过滤跨组件 iframe 消息串扰（沙箱内 origin 为 null 无法按域校验）
 	const [nonce] = useState(() => `w-${Math.random().toString(36).slice(2)}`);
 	// info 宿主当前主题（MutationObserver 跟随切换）
@@ -112,16 +132,20 @@ export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockPro
 		[nonce]
 	);
 
-	// info iframe 高度上报监听：按 nonce 校验后夹取更新
+	// info iframe 消息监听：高度上报按 nonce 校验后夹取更新；追问上报收敛后回调宿主发送
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
 				setHeight(clampWidgetHeight(event.data.height));
+				return;
+			}
+			if (onSendPrompt && isWidgetSendPromptMessage(event.data, nonce)) {
+				onSendPrompt(clampWidgetPrompt(event.data.prompt));
 			}
 		};
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
-	}, [nonce]);
+	}, [nonce, onSendPrompt]);
 
 	// info 宿主主题跟随：data-color-scheme / style / class 变化时更新状态并同步 iframe（style/class 覆盖主题预设切换与 accent 内联覆盖；同明暗下的外观变化也重发色板）
 	useEffect(() => {

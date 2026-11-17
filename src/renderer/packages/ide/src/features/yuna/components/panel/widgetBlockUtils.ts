@@ -49,6 +49,84 @@ export type WidgetResizeMessage = {
 	height: number;
 };
 
+/** iframe → 宿主的追问消息形状（widget 内 sendPrompt 触发，宿主转发为直接发送） */
+export type WidgetSendPromptMessage = {
+	/** 消息来源标识 */
+	source: 'dynamic-ui-widget';
+	/** 挂载实例 nonce（防跨组件消息串扰） */
+	nonce: string;
+	/** 消息类型 */
+	type: 'sendPrompt';
+	/** 追问文本 */
+	prompt: string;
+};
+
+/** 宿主 → iframe 的流式内容推送消息形状（仅流式渐进渲染沙箱消费） */
+export type WidgetContentMessage = {
+	/** 消息来源标识 */
+	source: 'dynamic-ui-host';
+	/** 挂载实例 nonce（防跨组件消息串扰） */
+	nonce: string;
+	/** 消息类型 */
+	type: 'content';
+	/** 累计围栏 body HTML（已剥离脚本） */
+	html: string;
+};
+
+/** sendPrompt 追问文本上限（字符）：防御 widget 异常把超长文本灌进对话 */
+export const WIDGET_PROMPT_MAX_CHARS = 2000;
+
+/** 判定消息是否为合法 dynamic-ui 追问上报 */
+export function isWidgetSendPromptMessage(data: unknown, nonce: string): data is WidgetSendPromptMessage {
+	if (typeof data !== 'object' || data === null) {
+		return false;
+	}
+	const msg = data as Partial<WidgetSendPromptMessage>;
+	return (
+		msg.source === 'dynamic-ui-widget' &&
+		msg.nonce === nonce &&
+		msg.type === 'sendPrompt' &&
+		typeof msg.prompt === 'string' &&
+		msg.prompt.trim().length > 0
+	);
+}
+
+/** 判定消息是否为合法 dynamic-ui 流式内容推送 */
+export function isWidgetContentMessage(data: unknown, nonce: string): data is WidgetContentMessage {
+	if (typeof data !== 'object' || data === null) {
+		return false;
+	}
+	const msg = data as Partial<WidgetContentMessage>;
+	return (
+		msg.source === 'dynamic-ui-host' &&
+		msg.nonce === nonce &&
+		msg.type === 'content' &&
+		typeof msg.html === 'string'
+	);
+}
+
+/**
+ * 追问文本收敛：trim + 截断到上限（宿主侧防御，widget 侧 shim 不做限制）。
+ * @param prompt widget 上报的追问原文
+ * @returns 收敛后的追问文本
+ */
+export function clampWidgetPrompt(prompt: string): string {
+	const trimmed = prompt.trim();
+	return trimmed.length > WIDGET_PROMPT_MAX_CHARS ? trimmed.slice(0, WIDGET_PROMPT_MAX_CHARS) : trimmed;
+}
+
+/**
+ * 剥离流式期间累计 body 中的脚本段：完整 <script>…</script> 移除，
+ * 未闭合 <script> 起始截断到末尾（引导脚本统一注入，流式阶段不执行任何脚本）。
+ * @param html 流式累计围栏 body
+ * @returns 剥离脚本后的 HTML
+ */
+export function stripStreamingWidgetScripts(html: string): string {
+	return html
+		.replace(/<script[\s\S]*?<\/script\s*>/gi, '')
+		.replace(/<script[\s\S]*$/gi, '');
+}
+
 /** 宿主 → iframe 的主题下发消息形状 */
 export type WidgetThemeMessage = {
 	/** 消息来源标识 */
@@ -132,6 +210,12 @@ function buildBootstrapScript(nonce: string): string {
 'use strict';
 var NONCE=${JSON.stringify(nonce)};
 var root=document.documentElement;
+// info 追问通道：widget 内调用 window.sendPrompt(text) 由宿主直接发送新用户消息
+window.sendPrompt=function(prompt){
+  try{
+    window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'sendPrompt',prompt:String(prompt)},'*');
+  }catch(e){}
+};
 function postHeight(){
   var b=document.body;
   if(!b){return;}
@@ -205,6 +289,94 @@ export function buildWidgetSrcDoc(args: {
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
+}
+
+/**
+ * iframe 内流式引导脚本：主题/色板初始化 + content 消息驱动渐进渲染 + 高度上报。
+ * 流式阶段不注入任何 widget 脚本（宿主侧已剥离），闭合后由完整 WidgetBlock 沙箱接管。
+ * @param nonce 挂载实例 nonce
+ * @returns 引导脚本源码
+ */
+function buildStreamingBootstrapScript(nonce: string): string {
+	return `<script>(function(){
+'use strict';
+var NONCE=${JSON.stringify(nonce)};
+var root=document.documentElement;
+var container=document.getElementById('widget-stream-root');
+function postHeight(){
+  var b=document.body;
+  if(!b){return;}
+  var h=Math.ceil(b.getBoundingClientRect().height);
+  if(!Number.isFinite(h)||h<=0){return;}
+  try{
+    window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'resize',height:h},'*');
+  }catch(e){}
+}
+function applyPalette(p){
+  if(!p){return;}
+  try{
+    for(var k in p){
+      if(Object.prototype.hasOwnProperty.call(p,k)&&typeof p[k]==='string'&&p[k]){
+        root.style.setProperty('--'+k,p[k]);
+      }
+    }
+  }catch(e){}
+}
+applyThemeImmediate(window.__DYNAMIC_UI_THEME__||'light',window.__DYNAMIC_UI_PALETTE__||null);
+function applyThemeImmediate(theme,palette){
+  root.setAttribute('data-widget-theme',theme==='dark'?'dark':'light');
+  if(palette){applyPalette(palette);}
+}
+try{
+  var ro=new ResizeObserver(postHeight);
+  ro.observe(document.body);
+  if(container){ro.observe(container);}
+}catch(e){window.addEventListener('resize',postHeight);}
+window.addEventListener('load',postHeight);
+// info content 推送：整容器替换（幂等），高度随 ResizeObserver 自动上报
+window.addEventListener('message',function(ev){
+  var d=ev&&ev.data;
+  if(!d||d.source!=='dynamic-ui-host'||d.nonce!==NONCE||d.type!=='content'){return;}
+  if(!container){container=document.getElementById('widget-stream-root');}
+  if(!container){return;}
+  container.innerHTML=String(d.html);
+  postHeight();
+});
+})();</script>`;
+}
+
+/**
+ * 组装流式渐进渲染沙箱 iframe 的 srcDoc：
+ * CSP 与完整沙箱一致；body 仅一个根容器，内容经宿主 content 消息渐进注入。
+ * @param args.theme 初始主题
+ * @param args.nonce 挂载实例 nonce
+ * @param args.palette IDE 主题色板（可选）
+ * @returns 完整 srcDoc 文档字符串
+ */
+export function buildStreamingSrcDoc(args: {
+	theme: 'light' | 'dark';
+	nonce: string;
+	palette?: WidgetHostPalette;
+}): string {
+	const { theme, nonce, palette } = args;
+	// info CSP 与完整沙箱共用同一白名单口径（style-src inline 即可，无需 script 白名单外的能力）
+	const csp = [
+		`script-src 'unsafe-inline' ${WIDGET_SCRIPT_CDN_ALLOWLIST.join(' ')}`,
+		"style-src 'unsafe-inline'",
+		'img-src data: blob: https:',
+		'font-src data: https:',
+		'connect-src https: data: blob:',
+		'media-src data: blob: https:',
+		'worker-src blob:',
+		"base-uri 'none'",
+		"form-action 'none'",
+	].join('; ');
+	// info 引导脚本经全局变量接收初始主题与 IDE 色板
+	const bootstrap = buildStreamingBootstrapScript(nonce).replace(
+		'<script>',
+		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
+	);
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
 }
 
 /**

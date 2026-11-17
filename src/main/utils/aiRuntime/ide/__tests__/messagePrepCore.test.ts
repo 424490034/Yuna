@@ -164,6 +164,47 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.rulesSystemBlock).toContain('Style.md');
   });
 
+  it('prepareAgentUserTurn inline_body 技能全文走 user 消息而非 system', () => {
+    const inlineSkills = [
+      {
+        slug: 'dynamic-ui',
+        content: '可视化契约正文',
+        name: 'dynamic-ui',
+        description: '内联可视化',
+        inlineBody: true,
+        skillDir: 'D:/ws/.yuna/skills/dynamic-ui',
+      },
+    ];
+    const prep = prepareAgentUserTurn({
+      userText: './dynamic-ui 画一个对比图',
+      commands,
+      skills: inlineSkills,
+      rules: [],
+    });
+    // info userText 保留业务正文（前缀已剥离）
+    expect(prep.userText).toBe('画一个对比图');
+    // info system 块仅触发头 + 指引，不含正文全文（防 system 每轮重复计费）
+    expect(prep.skillSystemBlock).toContain('#### Skill: dynamic-ui');
+    expect(prep.skillSystemBlock).toContain('已随本轮用户消息注入');
+    expect(prep.skillSystemBlock).not.toContain('可视化契约正文');
+    // info 全文按 omp user-invocation 语义注入 skillPromptMessage（user 消息通道）
+    expect(prep.skillPromptMessage).toContain('[IMPORTANT: User invoked the "dynamic-ui" skill');
+    expect(prep.skillPromptMessage).toContain('可视化契约正文');
+    expect(prep.skillPromptMessage).toContain('[Skill directory: D:/ws/.yuna/skills/dynamic-ui]');
+    expect(prep.skillPromptMessage).toContain('skill://dynamic-ui/<path>');
+  });
+
+  it('prepareAgentUserTurn 非 inline_body 技能不产生 user 正文注入', () => {
+    const prep = prepareAgentUserTurn({
+      userText: './code-review 检查 src',
+      commands,
+      skills,
+      rules: [],
+    });
+    expect(prep.skillPromptMessage).toBeNull();
+    expect(prep.skillSystemBlock).toContain('read skill://code-review');
+  });
+
   it('normalizeUserSkillsRaw 宽松归一设置域 skills（slug 剥 ./ 前缀 + content frontmatter 剥离）', () => {
     const normalized = normalizeUserSkillsRaw([
       {

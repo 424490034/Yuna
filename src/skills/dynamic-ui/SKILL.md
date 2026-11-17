@@ -2,6 +2,7 @@
 name: dynamic-ui
 description: "Proactively render compact inline visuals (charts, architecture & flow diagrams, comparisons, mechanism sketches, interactive demos) whenever the answer involves data, structure, flows, decisions, or mechanisms — no explicit user ask required. Use only when a compact visual makes the answer clearer. Not for websites, apps, reports, dashboards, or slides."
 description_zh: "在文字回答旁边内联展示可视化内容 — 图表、架构图、交互 demo、对比分析。仅当紧凑可视化能让回答更清晰时使用。不用于网站、应用、报告、看板或幻灯片。"
+inline_body: true
 ---
 
 # dynamic-ui — Inline Visualization
@@ -72,11 +73,12 @@ Rules:
 - Root element: `data-dynamic-ui-widget` + `data-template="<id>"`. Init via stable selector, set `data-mounted="true"` before binding. Scope all DOM queries to root.
 - Do NOT use `document.currentScript`, `previousElementSibling`, sibling traversal, global selectors, inline event handlers, or `position: fixed`.
 - Bind local behavior with `addEventListener` or event delegation inside the root. Allowed local behavior: toggle, filter, sort, step, hover, focus, inspect, or simple calculations.
+- Follow-up prompt channel: `window.sendPrompt('...')` is provided by the sandbox — call it only for follow-up questions that require model reasoning; the host sends it as a new user message directly. Do NOT use it for local UI behaviors (toggle, filter, sort, step) — decision criterion: does the action's result need LLM involvement? If not, handle it with local JS.
 - No nested scrolling. Body text ≥14px, never below 11px.
 
 Chart.js is allowed only as progressive enhancement: load from `https://cdn.jsdelivr.net/npm/chart.js@4`, wrap `<canvas>` in an explicit-height relative container, use `responsive: true` and `maintainAspectRatio: false`, keep a visible fallback before script execution, hide fallback only after chart creation, use widget-scoped HTML tooltip instead of canvas tooltip, clamp tooltip placement within chart bounds, and keep at most two canvases in one widget.
 
-Motion is optional and must clarify state, flow, or interaction. Prefer `transform`, `opacity`, `stroke-dashoffset`, or `animation-play-state`; wrap continuous/decorative motion in `@media (prefers-reduced-motion: no-preference)`; keep chart first-render animation around 120-220ms and hover/active transitions at or below 120ms. Avoid heavy filters, blur, glow, 3D transforms, physics engines, long loops, and layout animations that repeatedly change widget height.
+Motion baseline is MANDATORY — a widget without motion is an incomplete deliverable. Every widget MUST ship, at minimum: (1) an entrance animation for its top-level blocks (fade + slight translate, 200-260ms, staggered 40-80ms per block when there are 2-4 blocks); (2) hover/active transitions at or below 120ms on interactive elements; (3) for charts, a first-render mark animation (bars grow from baseline, lines/donuts draw in via `stroke-dashoffset`, points fade in) around 120-220ms; (4) for flow/architecture diagrams, connectors draw in via `stroke-dashoffset` or fade in, and nodes stagger in. Ready templates already carry a motion baseline (`motion-baseline-injected` block) — keep it and enhance with scene-specific motion on top; do not strip it. Prefer `transform`, `opacity`, `stroke-dashoffset`, or `animation-play-state`; wrap all motion in `@media (prefers-reduced-motion: no-preference)`; avoid heavy filters, blur, glow, 3D transforms, physics engines, long loops, and layout animations that repeatedly change widget height.
 
 ## Visual Design
 

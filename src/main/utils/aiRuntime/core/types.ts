@@ -300,6 +300,8 @@ export interface OpenClawSkill {
   checksum: string;
   // info 技能基目录绝对路径（skill:// 协议寻址与目录资源读取依赖）
   skillDir?: string;
+  // info 触发时全文注入正文（frontmatter inline_body: true；供质量契约型技能绕过按需读取）
+  inlineBody?: boolean;
 }
 
 // info AiRuntimeCore 运行时错误

@@ -58,6 +58,16 @@ Do not combine multiple independent interaction concepts in the same widget.
 - All state changes are reflected via DOM manipulation, no framework dependency
 - State is stored in closure variables or `data-*` attributes
 
+### sendPrompt usage rules
+
+```js
+window.sendPrompt('...')
+```
+
+- **Use only for**: Follow-up questions that require model reasoning (e.g., "explain the detailed principle behind this option"). The host sends it as a new user message directly.
+- **Do NOT use for**: Local UI behaviors (tab switching, expand/collapse, data filtering)
+- Decision criterion: Does the result of this action require LLM involvement? If not → handle with local JS
+
 ### Streaming compatibility
 
 - **Do NOT use `display:none` to hide content** — all content must be visible during the streaming phase
@@ -111,6 +121,7 @@ root.querySelectorAll('[data-action]').forEach(el => {
 - Render a meaningful default state before the final script runs.
 - Avoid `display:none` for streamed content; use progressive enhancement after mount.
 - Bind events only in the final script with `addEventListener`; no inline handlers.
+- Use `window.sendPrompt` only when the click needs model reasoning.
 - Use semantic controls or ARIA attributes, and set `data-mounted` after initialization.
 
 ## Reference materials
