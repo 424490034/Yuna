@@ -2,10 +2,12 @@ import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { DownloadPluginManifest } from '../types';
-import type { TrustedPluginKey } from './trustKeys';
+import { evaluateTrustedKey, type TrustedPluginKey } from './trustKeys';
 
 export {
+  evaluateTrustedKey,
   parseTrustedKeys,
+  type TrustedKeyState,
   type TrustedPluginKey,
 } from './trustKeys';
 export {
@@ -47,6 +49,8 @@ export type PackageSignatureStatus =
   | 'missing'
   | 'invalid'
   | 'untrusted'
+  | 'revoked'
+  | 'expired'
   | 'error';
 
 /** 签名校验结果 */
@@ -175,6 +179,7 @@ export const verifyPluginSignatureSync = ({
   manifest,
   digest,
   trustedKeys,
+  now = Date.now(),
 }: {
   /** 插件包目录 */
   packageDir: string;
@@ -184,6 +189,8 @@ export const verifyPluginSignatureSync = ({
   digest: string;
   /** 可信公钥 */
   trustedKeys: TrustedPluginKey[];
+  /** 当前时间 */
+  now?: number;
 }): PackageSignatureResult => {
   let signature: PluginSignatureFile | null;
   try {
@@ -201,6 +208,22 @@ export const verifyPluginSignatureSync = ({
   const trusted = trustedKeys.find((key) => key.keyId === signature?.keyId);
   if (!trusted) {
     return { status: 'untrusted', keyId: signature.keyId };
+  }
+  const keyState = evaluateTrustedKey(trusted, now);
+  if (keyState === 'revoked') {
+    return {
+      status: 'revoked',
+      keyId: signature.keyId,
+      error: '签名密钥已撤销',
+    };
+  }
+  if (keyState !== 'active') {
+    return {
+      status: 'expired',
+      keyId: signature.keyId,
+      error:
+        keyState === 'not-yet-valid' ? '签名密钥尚未生效' : '签名密钥已过期',
+    };
   }
 
   try {
@@ -242,4 +265,6 @@ export const verifyPluginSignature = async (options: {
   digest: string;
   /** 可信公钥 */
   trustedKeys: TrustedPluginKey[];
+  /** 当前时间 */
+  now?: number;
 }): Promise<PackageSignatureResult> => verifyPluginSignatureSync(options);

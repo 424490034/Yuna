@@ -93,6 +93,8 @@ const normalizeRecord = (value: unknown): PluginInstallRecord | null => {
     value.signatureStatus === 'missing' ||
     value.signatureStatus === 'invalid' ||
     value.signatureStatus === 'untrusted' ||
+    value.signatureStatus === 'revoked' ||
+    value.signatureStatus === 'expired' ||
     value.signatureStatus === 'error'
       ? value.signatureStatus
       : 'missing';

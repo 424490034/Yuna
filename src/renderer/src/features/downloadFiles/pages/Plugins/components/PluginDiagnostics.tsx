@@ -63,6 +63,8 @@ export const PluginDiagnostics: React.FC<PluginDiagnosticsProps> = ({
       missing: t('Unsigned'),
       invalid: t('Invalid'),
       untrusted: t('Untrusted'),
+      revoked: t('Revoked'),
+      expired: t('Expired'),
       error: t('Invalid'),
     };
     return labels[item.signature];

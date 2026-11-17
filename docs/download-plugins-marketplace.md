@@ -123,4 +123,4 @@ node scripts/sign-download-plugin.mjs --dir resources/download-plugins/official/
 
 - 已提供 `tools/download-plugin-sdk` TypeScript API 与 `tools/plugin-cli` 工具链，支持 `init/validate/package/sign/keygen`；第三方可按 [插件 SDK 与工具链](./download-plugins-sdk.md) 创建、校验、签名与打包插件。
 - 本地安装来源只接受插件目录、`.zip` 或 `.yunaext`；官方市场来源为安装包内 `resources/download-plugins/official`，远程市场来源为用户配置的 HTTPS 索引。
-- 信任锚：官方插件使用 `resources/download-plugins/trusted-keys.json` 中的 Ed25519 公钥，签名载荷绑定 `keyId + id + version + digest`；远程市场仍复用同一签名校验路径。
+- 信任锚：官方插件使用 `resources/download-plugins/trusted-keys.json` 中的 Ed25519 公钥，签名载荷绑定 `keyId + id + version + digest`；远程市场索引复用同一密钥生命周期，`notBefore`/`notAfter`/`revokedAt` 失效后索引与缓存均拒绝。

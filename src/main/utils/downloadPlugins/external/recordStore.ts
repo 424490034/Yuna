@@ -156,6 +156,8 @@ const normalizeRecord = (
       value.signatureStatus === 'missing' ||
       value.signatureStatus === 'invalid' ||
       value.signatureStatus === 'untrusted' ||
+      value.signatureStatus === 'revoked' ||
+      value.signatureStatus === 'expired' ||
       value.signatureStatus === 'error'
         ? value.signatureStatus
         : undefined,
