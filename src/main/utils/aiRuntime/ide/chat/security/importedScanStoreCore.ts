@@ -64,6 +64,8 @@ export function buildImportedScanRegistration(input: {
 			errors: [...input.outcome.errors],
 		},
 		findings: input.outcome.findings,
+		...(input.outcome.report !== undefined ? { report: input.outcome.report } : {}),
+		...(input.outcome.sarif !== undefined ? { sarif: input.outcome.sarif } : {}),
 	};
 }
 

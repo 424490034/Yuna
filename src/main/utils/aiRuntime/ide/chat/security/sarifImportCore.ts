@@ -37,6 +37,10 @@ export interface SarifImportOutcome {
 	duplicateCount: number;
 	/** 错误明细 */
 	errors: string[];
+	/** 导入包携带的报告正文（可选） */
+	report?: string;
+	/** 导入包携带的 SARIF 附件（可选） */
+	sarif?: unknown;
 }
 
 /** 构造失败结果 */
