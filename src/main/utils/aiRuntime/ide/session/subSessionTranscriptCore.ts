@@ -11,28 +11,25 @@ import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { SUBAGENT_TRANSCRIPT_SUFFIX, sanitizeTranscriptFilePart } from '../chat/subAgentTranscriptCore';
+import { sanitizeTranscriptFilePart } from '../chat/subAgentTranscriptCore';
 import { SUBAGENT_TOMBSTONE_SUFFIX } from '../chat/subagentTombstoneCore';
-import {
-  inferLeaf,
-  isSessionEntry,
-  type SessionEntry,
-} from './sessionEntriesCore';
-import { parseHeaderLineSafe } from './sessionJsonlCore';
 import {
   DEFAULT_SUB_SESSION_MAX_DEPTH,
   buildSubSessionTree,
 } from './subSessionTreeCore';
 import type { SubSessionRecord } from './subSessionTreeTypes';
+import {
+  isAdvisorTranscript,
+  readJsonlTranscript,
+  readMarkdownTranscript,
+  resolveTranscriptFile,
+} from './subSessionTranscriptReadCore';
 import type {
   CollectSubSessionTranscriptsInput,
   SubSessionTranscriptCollection,
   SubSessionTranscriptRecord,
   SubSessionTranscriptUnreadable,
 } from './subSessionTranscriptTypes';
-
-/** 顾问转录前缀 */
-const ADVISOR_PREFIX = '__advisor';
 
 /** 收集上下文 */
 interface CollectContext {
@@ -46,124 +43,6 @@ interface CollectContext {
   includeAdvisors: boolean;
   /** 深度上限 */
   maxDepth: number;
-}
-
-/** 判断文件是否为顾问转录 */
-function isAdvisorTranscript(agentId: string): boolean {
-  return agentId.startsWith(ADVISOR_PREFIX);
-}
-
-/** 解析 JSONL 转录 */
-async function readJsonlTranscript(input: {
-  filePath: string;
-  key: string;
-  agentId: string;
-  parentKey: string | null;
-  aborted: boolean;
-  unreadable: SubSessionTranscriptUnreadable[];
-}): Promise<SubSessionTranscriptRecord | null> {
-  let text: string;
-  try {
-    text = await fs.readFile(input.filePath, 'utf8');
-  } catch {
-    input.unreadable.push({ key: input.key, filePath: input.filePath, reason: 'read-failed' });
-    return null;
-  }
-  if (!text.trim()) {
-    return null;
-  }
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
-  const header = parseHeaderLineSafe(lines[0] ?? '');
-  if (header.damaged || !header.threadId) {
-    input.unreadable.push({ key: input.key, filePath: input.filePath, reason: 'invalid-header' });
-    return null;
-  }
-  const entries: SessionEntry[] = [];
-  let malformedRecords = 0;
-  for (let index = 1; index < lines.length; index += 1) {
-    const raw = lines[index].trim();
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (isSessionEntry(parsed)) {
-        entries.push(parsed);
-      } else {
-        malformedRecords += 1;
-      }
-    } catch {
-      malformedRecords += 1;
-    }
-  }
-  const leafId = inferLeaf(entries);
-  return {
-    key: input.key,
-    agentId: input.agentId,
-    parentKey: input.parentKey,
-    kind: isAdvisorTranscript(input.agentId) ? 'advisor' : 'subagent',
-    format: 'jsonl',
-    filePath: input.filePath,
-    header: {
-      threadId: header.threadId,
-      workspaceKey: header.workspaceKey,
-      createdAt: header.createdAt,
-      title: header.title,
-    },
-    entryCount: entries.length,
-    ...(leafId ? { leafId } : {}),
-    aborted: input.aborted,
-    malformedRecords,
-  };
-}
-
-/** 解析 markdown 转录 */
-async function readMarkdownTranscript(input: {
-  filePath: string;
-  key: string;
-  agentId: string;
-  parentKey: string | null;
-  aborted: boolean;
-  unreadable: SubSessionTranscriptUnreadable[];
-}): Promise<SubSessionTranscriptRecord | null> {
-  let text: string;
-  try {
-    text = await fs.readFile(input.filePath, 'utf8');
-  } catch {
-    input.unreadable.push({ key: input.key, filePath: input.filePath, reason: 'read-failed' });
-    return null;
-  }
-  if (!text.trim()) {
-    return null;
-  }
-  return {
-    key: input.key,
-    agentId: input.agentId,
-    parentKey: input.parentKey,
-    kind: isAdvisorTranscript(input.agentId) ? 'advisor' : 'subagent',
-    format: 'markdown',
-    filePath: input.filePath,
-    header: null,
-    entryCount: 0,
-    aborted: input.aborted,
-    malformedRecords: 0,
-  };
-}
-
-/** 识别转录文件格式 */
-function resolveTranscriptFile(name: string): { agentId: string; format: 'jsonl' | 'markdown' } | null {
-  if (name.includes('.bak')) {
-    return null;
-  }
-  if (name.endsWith(SUBAGENT_TRANSCRIPT_SUFFIX)) {
-    const agentId = name.slice(0, -SUBAGENT_TRANSCRIPT_SUFFIX.length);
-    return agentId ? { agentId, format: 'markdown' } : null;
-  }
-  if (name.endsWith('.jsonl')) {
-    const agentId = name.slice(0, -'.jsonl'.length);
-    return agentId ? { agentId, format: 'jsonl' } : null;
-  }
-  return null;
 }
 
 /** 递归扫描单个目录 */
@@ -200,8 +79,14 @@ async function scanDirectory(
       continue;
     }
     const aborted = fileNames.has(`${name}${SUBAGENT_TOMBSTONE_SUFFIX}`);
-    const filePath = path.join(directory, name);
-    const base = { filePath, key, agentId: file.agentId, parentKey, aborted, unreadable: context.unreadable };
+    const base = {
+      filePath: path.join(directory, name),
+      key,
+      agentId: file.agentId,
+      parentKey,
+      aborted,
+      unreadable: context.unreadable,
+    };
     const record =
       file.format === 'jsonl'
         ? await readJsonlTranscript(base)
