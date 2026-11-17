@@ -38,6 +38,13 @@ describe('服务等级请求链接线', () => {
     expect(subagentTurnSource).toContain('providerOptions: serviceTierProviderOptions');
   });
 
+  it('IDE 任务子代理（worker / 进程内）继承主代理服务等级', () => {
+    expect(chatServiceSource).toContain('setting: subTierSettings.subagent');
+    expect(chatServiceSource).toContain('inherited: subTierSettings.main');
+    expect(chatServiceSource).toContain('subProviderOptions');
+    expect(chatServiceSource).toContain('generation: subGeneration');
+  });
+
   it('子智能体工具从设置快照传入子调用设置', () => {
     expect(spawnToolSource).toContain('readServiceTierRuntimeSettings()');
     expect(spawnToolSource).toContain('setting: serviceTierSettings.subagent');

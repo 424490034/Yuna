@@ -13506,12 +13506,21 @@ export async function buildIdeToolSet(
                   resolution.config.modelId,
                   resolution.maxOutputTokens,
                 );
+                // info 子调用服务等级：继承主代理按族选择并合并进 providerOptions
+                const subTierSettings = readServiceTierRuntimeSettings();
+                const subTierApply = buildInheritedServiceTierProviderOptions({
+                  apiProtocol: resolution.config.apiProtocol,
+                  setting: subTierSettings.subagent,
+                  inherited: subTierSettings.main,
+                });
+                const subProviderOptions = mergeProviderOptions(
+                  thinkingApply.providerOptions,
+                  subTierApply.providerOptions,
+                );
                 return {
                   temperature:
                     thinkingApply.temperature ?? temperatureForIdeComposerMode('agent'),
-                  ...(thinkingApply.providerOptions
-                    ? { providerOptions: thinkingApply.providerOptions }
-                    : {}),
+                  ...(subProviderOptions ? { providerOptions: subProviderOptions } : {}),
                   ...(thinkingApply.maxOutputTokens
                     ? { maxOutputTokens: thinkingApply.maxOutputTokens }
                     : resolution.maxOutputTokens
