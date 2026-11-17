@@ -105,7 +105,8 @@ export async function loadDraftFile(input: {
 		return whole('content');
 	}
 	if (headText === workText) {
-		return input.headMode === work.mode ? undefined : whole('mode');
+		// info 内容相同仅模式不同：保留文本快照供原生失败时回退逐字补丁
+		return input.headMode === work.mode ? undefined : { ...whole('mode'), head: headText, work: workText };
 	}
 	const headLines = toLines(headText);
 	const workLines = toLines(workText);

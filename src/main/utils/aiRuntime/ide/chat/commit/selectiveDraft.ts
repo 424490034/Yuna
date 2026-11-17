@@ -114,7 +114,18 @@ export class Draft {
 					});
 					continue;
 				}
-				changes.push({ kind: 'whole', path: file.path, added: file.headMode === null });
+				changes.push({
+					kind: 'whole',
+					path: file.path,
+					added: file.headMode === null,
+					// info 模式变更等文本整体改动保留两侧快照，原生 diff 失败时可回退逐字补丁
+					...(file.head !== null && file.work !== null && file.headMode !== null && file.mode !== null
+						? {
+								before: { text: file.head, mode: file.headMode },
+								after: { text: file.work, mode: file.mode },
+							}
+						: {}),
+				});
 				continue;
 			}
 			if (file.selected.size === 0) {
