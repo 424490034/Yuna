@@ -4,6 +4,7 @@
 import {
   ADVISOR_MAX_NOTES,
   buildAdvisorReviewInput,
+  buildAdvisorTranscript,
   fingerprintAdvisorNote,
   parseAdvisorNotes,
 } from '../advisorCore';
@@ -71,7 +72,60 @@ describe('buildAdvisorReviewInput', () => {
 });
 
 describe('fingerprintAdvisorNote', () => {
-  it('折叠空白并小写', () => {
+  it('折叠空白转小写', () => {
     expect(fingerprintAdvisorNote('  A  B ')).toBe('a b');
+  });
+});
+
+describe('buildAdvisorTranscript', () => {
+  it('默认包含 reasoning 证据块', () => {
+    const transcript = buildAdvisorTranscript(
+      [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: '先定位读取链路' },
+            { type: 'text', text: '已读取目标文件' },
+          ],
+          reasoning_content: '消息级思考',
+        },
+      ],
+      '完成',
+    );
+    expect(transcript).toContain('先定位读取链路');
+    expect(transcript).toContain('消息级思考');
+    expect(transcript).toContain('已读取目标文件');
+  });
+
+  it('includeReasoning=false 只保留证据与输出', () => {
+    const transcript = buildAdvisorTranscript(
+      [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: '不应出现' },
+            { type: 'text', text: '工具结果摘要' },
+          ],
+          reasoning_content: '也不应出现',
+        },
+      ],
+      '最终输出',
+      { includeReasoning: false },
+    );
+    expect(transcript).not.toContain('不应出现');
+    expect(transcript).not.toContain('也不应出现');
+    expect(transcript).toContain('工具结果摘要');
+    expect(transcript).toContain('最终输出');
+  });
+
+  it('保持最近消息窗口与空内容过滤', () => {
+    const messages = [
+      { role: 'user', content: '最早' },
+      { role: 'assistant', content: '' },
+      { role: 'user', content: '最近' },
+    ];
+    const transcript = buildAdvisorTranscript(messages, '', { maxMessages: 2 });
+    expect(transcript).not.toContain('最早');
+    expect(transcript).toContain('最近');
   });
 });

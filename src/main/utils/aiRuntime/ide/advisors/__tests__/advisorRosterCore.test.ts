@@ -128,3 +128,24 @@ describe('matchAdvisorRosterEntry', () => {
     expect(matchAdvisorRosterEntry(roster, '')).toBeNull();
   });
 });
+
+describe('includeReasoning 解析', () => {
+  it('显式 false 表示只读证据模式', () => {
+    const roster = parseAdvisorRoster(`
+advisors:
+  - name: evidence-only
+    includeReasoning: false
+  - name: with-reasoning
+    includeReasoning: true
+  - name: default
+`);
+    expect(roster.advisors[0].includeReasoning).toBe(false);
+    expect(roster.advisors[1].includeReasoning).toBe(true);
+    expect(roster.advisors[2].includeReasoning).toBeUndefined();
+  });
+
+  it('非布尔值按未声明处理', () => {
+    const roster = parseAdvisorRoster('advisors:\n  - name: odd\n    includeReasoning: maybe\n');
+    expect(roster.advisors[0].includeReasoning).toBeUndefined();
+  });
+});

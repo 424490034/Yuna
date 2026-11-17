@@ -355,7 +355,7 @@ import {
 import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
 import { loadAdvisorContextFiles } from '../advisors/advisorContextLoader';
 import { matchAdvisorRosterEntry, resolveRosterAdvisorEntries } from '../advisors/advisorRosterCore';
-import { buildAdvisorScopeKey } from '../advisors/advisorScopeCore';
+import { buildAdvisorScopeKey, type AdvisorSessionKind } from '../advisors/advisorScopeCore';
 import { loadAdvisorRoster } from '../advisors/advisorRosterLoader';
 import type {
   AIAssistantRuntimeConfig,
@@ -18380,6 +18380,8 @@ export interface IdeChatTurnOptions {
   workspaceRoot?: string;
   /** 本轮所属任务 id（子代理任务场景透传；用于 advisor 任务级作用域） */
   taskId?: string;
+  /** 当前会话类型（缺省按主轮；子代理会话传 subagent，用于 advisor 会话作用域） */
+  sessionKind?: AdvisorSessionKind;
   /**
    * 本轮日期/工作目录提醒（由聊天宿主按 journal 变化产出）
    * null=本轮无变化不注入；undefined=未接线，回退旧的每轮现算注入
@@ -25180,11 +25182,15 @@ export async function runIdeChatTurn(
       hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
     // info 审查策略与轮次调度（写入门控 + 节奏 + 名册覆盖）
     const reviewRoster = workspaceRoot ? await loadAdvisorRoster(workspaceRoot) : null;
-    // info 作用域上下文：工作区/会话/任务三级，用于筛掉跨工作区不适用的审查员建议
+    // info 会话类型：显式声明优先，缺省按任务 id 判定子代理场景
+    const advisorSessionKind: AdvisorSessionKind =
+      options.sessionKind ?? (options.taskId ? 'subagent' : 'main');
+    // info 作用域上下文：工作区/会话/任务三级 + 会话类型，用于筛掉不适用的审查员条目
     const advisorScopeContext = {
       ...(workspaceRoot ? { workspaceRoot } : {}),
       threadId,
       ...(options.taskId ? { taskId: options.taskId } : {}),
+      sessionKind: advisorSessionKind,
     };
     // info 作用域守卫键：threadId 缺省时按工作区/会话/任务隔离，避免串扰
     const advisorScopeKey = buildAdvisorScopeKey(advisorScopeContext);
@@ -25279,7 +25285,9 @@ export async function runIdeChatTurn(
           const notes = await runAdvisorReview({
             modelConfig: advisorConfig,
             systemPrompt,
-            transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
+            transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText(), {
+              includeReasoning: reviewEntry?.includeReasoning !== false,
+            }),
             threadId,
             ...(advisorScopeKey ? { scopeKey: advisorScopeKey } : {}),
             signal: reviewSignal,

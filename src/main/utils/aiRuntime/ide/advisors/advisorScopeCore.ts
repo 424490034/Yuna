@@ -8,6 +8,12 @@
 /** 作用域层级（global 为全局回退，其余为更具体的限定） */
 export type AdvisorScopeLevel = 'global' | 'workspace' | 'session' | 'task';
 
+/** 会话类型作用域：main=主轮、subagent=子代理、all=两者皆可 */
+export type AdvisorSessionScope = 'main' | 'subagent' | 'all';
+
+/** 当前会话类型（缺省按主轮处理） */
+export type AdvisorSessionKind = 'main' | 'subagent';
+
 /** 作用域上下文（缺省字段表示当前不处于该层级） */
 export interface AdvisorScopeContext {
   /** 工作区根目录 */
@@ -16,6 +22,8 @@ export interface AdvisorScopeContext {
   threadId?: string;
   /** 任务 id（子代理任务场景） */
   taskId?: string;
+  /** 当前会话类型（缺省主轮） */
+  sessionKind?: AdvisorSessionKind;
 }
 
 /** 作用域声明（keys 为空表示该层级不限具体键） */
@@ -34,6 +42,8 @@ export interface AdvisorScopedEntry {
   scope?: AdvisorScopeLevel;
   /** 声明的作用域键集合 */
   scopeKeys?: readonly string[];
+  /** 会话类型作用域；缺省表示主轮与子代理均生效 */
+  sessionScope?: AdvisorSessionScope;
 }
 
 /** 层级优先级：数值越大越具体 */
@@ -91,6 +101,30 @@ export function normalizeAdvisorScopeLevel(raw: unknown): AdvisorScopeLevel | nu
     return value;
   }
   return null;
+}
+
+/** 归一会话类型作用域（大小写/空白不敏感；非法值返回 null） */
+export function normalizeAdvisorSessionScope(raw: unknown): AdvisorSessionScope | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const value = raw.trim().toLowerCase();
+  if (value === 'main' || value === 'subagent' || value === 'all') {
+    return value;
+  }
+  return null;
+}
+
+/** 判断条目会话作用域是否匹配当前会话类型（缺省/all 恒匹配） */
+export function isAdvisorSessionScopeApplicable(
+  sessionScope: AdvisorSessionScope | undefined,
+  sessionKind: AdvisorSessionKind | undefined,
+): boolean {
+  const scope = sessionScope ?? 'all';
+  if (scope === 'all') {
+    return true;
+  }
+  return scope === (sessionKind ?? 'main');
 }
 
 /** 解析作用域声明；层级缺失或非法返回 null */
@@ -158,7 +192,11 @@ export function sortAdvisorEntriesByScope<T extends AdvisorScopedEntry>(
 ): T[] {
   return entries
     .map((entry, index) => ({ entry, index, priority: getAdvisorScopePriority(entry) }))
-    .filter((item) => isAdvisorScopeApplicable(item.entry, context))
+    .filter(
+      (item) =>
+        isAdvisorScopeApplicable(item.entry, context) &&
+        isAdvisorSessionScopeApplicable(item.entry.sessionScope, context.sessionKind),
+    )
     .sort((left, right) => right.priority - left.priority || left.index - right.index)
     .map((item) => item.entry);
 }
