@@ -7,7 +7,7 @@
  * - 文件缺失或读取失败返回空串，不抛错。
  */
 
-import { open, stat } from 'node:fs/promises';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 
 /** 单文件最多加载的行数 */
 export const DEBUG_LOG_MAX_LINES = 5000;
@@ -70,7 +70,7 @@ export function readLogTailFromText(text: string, options: DebugLogTailOptions =
 export async function readLogTail(filePath: string, options: DebugLogTailOptions = {}): Promise<string> {
   const maxBytes = Math.max(1, options.maxBytes ?? DEBUG_LOG_MAX_BYTES);
   const maxLines = Math.max(1, options.maxLines ?? DEBUG_LOG_MAX_LINES);
-  let handle;
+  let handle: FileHandle | undefined;
   try {
     const info = await stat(filePath);
     if (!info.isFile()) {

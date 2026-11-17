@@ -8,7 +8,8 @@
  * - 归档失败降级为空路径，不抛错。
  */
 import * as fs from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import * as tar from 'tar';
 
@@ -84,7 +85,7 @@ async function stageSession(input: CreateDebugBundleArchiveInput, staging: strin
 async function collectArtifacts(
   input: { source: string; target: string; root: string; files: string[]; warnings: string[] },
 ): Promise<void> {
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await fs.readdir(input.source, { withFileTypes: true });
   } catch {
@@ -129,7 +130,7 @@ async function collectArtifacts(
 /** 列出日志文件（按修改时间升序，仅取最新若干） */
 async function collectLogFiles(dir: string): Promise<Array<{ filePath: string; name: string; mtimeMs: number }>> {
   const found: Array<{ filePath: string; name: string; mtimeMs: number }> = [];
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
@@ -277,9 +278,4 @@ export async function createDebugBundleArchive(
   } finally {
     await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
   }
-}
-
-/** 计算归档内容的稳定摘要（便于排查重复包） */
-export function debugBundleArchiveDigest(files: readonly string[]): string {
-  return createHash('sha256').update([...files].sort().join('|'), 'utf8').digest('hex');
 }
