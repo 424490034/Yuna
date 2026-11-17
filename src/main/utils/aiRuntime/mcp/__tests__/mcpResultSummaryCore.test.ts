@@ -59,6 +59,23 @@ describe('mcpResultToTextSummary structuredContent 渲染', () => {
     expect(summary).toBe('ok');
   });
 
+  it('SDK 包装的 JSON 编码标量在文本命中时不重复渲染', () => {
+    const marker = 'PROBE-MARKER-7f3d';
+    const summary = mcpResultToTextSummary(
+      makeResult([JSON.stringify(marker)], { result: marker }),
+    );
+    expect(summary).toBe(JSON.stringify(marker));
+    expect(summary.split(marker)).toHaveLength(2);
+  });
+
+  it('SDK 包装的 JSON 编码列表逐项命中时不重复渲染', () => {
+    const items = [{ marker: 'PROBE-MARKER-7f3d' }, { marker: 'PROBE-MARKER-7f3d' }];
+    const summary = mcpResultToTextSummary(
+      makeResult(items.map((item) => JSON.stringify(item)), { result: items }),
+    );
+    expect(summary.split('PROBE-MARKER-7f3d')).toHaveLength(3);
+  });
+
   it('SDK 包装的列表结果逐项命中时不重复渲染', () => {
     const summary = mcpResultToTextSummary(
       makeResult(['alpha', 'beta'], { result: ['alpha', 'beta'] }),
