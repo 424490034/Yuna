@@ -17,7 +17,10 @@ import { createProviderFileUploader } from './provider-files';
 import { applyMessageImageReferences, collectMessageImages } from './references';
 import { mapLimit } from './concurrency';
 import { supportsRemoteImageUrls } from './provider-url-support';
-import { UploadChain } from './upload-chain';
+import {
+	UploadChain,
+	type ProviderFileCleanupReport,
+} from './upload-chain';
 import type {
 	BlobBrokerDeps,
 	BlobBrokerProviderContext,
@@ -137,5 +140,16 @@ export class BlobBroker {
 			}
 		});
 		return applyMessageImageReferences(messages, refByHash);
+	}
+
+	/**
+	 * 执行 provider 文件远端清理（缓存清空前调用；失败不阻断本地清理）。
+	 * @param signal 会话/请求级取消信号
+	 * @returns 清理计数
+	 */
+	async releaseProviderFiles(
+		signal?: AbortSignal,
+	): Promise<ProviderFileCleanupReport> {
+		return this.chain.releaseProviderFiles(signal);
 	}
 }

@@ -6,6 +6,10 @@
  */
 
 import sharp from 'sharp';
+import {
+  resolveInlineImageByteBudget,
+  type ProviderImageBudgetIdentity,
+} from '../../core/providerImageBudgetCore';
 
 /** 长边上限（px） */
 const IMAGE_LONG_EDGE_CAP = 2048;
@@ -57,30 +61,59 @@ function jpegQualitySequence(): number[] {
   return seq;
 }
 
-/** 预处理预算入参（imageTargetBytes 为按 provider 解析的内联图片字节预算；缺省走全局值） */
+/** 预处理预算入参（显式字节预算与 provider 身份二选一，取更严者） */
 export interface PreprocessImageBudgetOptions {
+  /** 显式目标体积（缺省走全局值） */
   imageTargetBytes?: number;
+  /** 本轮 provider 身份（已知宿主按各自内联图片预算收紧） */
+  providerIdentity?: ProviderImageBudgetIdentity;
 }
 
-/** 解析生效目标体积：外部预算与全局 4MB 取小（更严者胜；非法/更宽预算走既有全局行为） */
-function resolveEffectiveTargetBytes(requested?: number): number {
-  if (typeof requested !== 'number' || !Number.isFinite(requested) || requested <= 0) {
-    return IMAGE_TARGET_BYTES;
+/** 归一化正预算（非法返回 undefined） */
+function positiveBudget(value?: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+/**
+ * 解析生效目标体积：显式预算、provider 预算与全局 4MB 取最小。
+ * @param requested 显式目标体积
+ * @param identity provider 身份（缺省不参与收紧）
+ * @returns 目标字节数
+ */
+export function resolvePreprocessTargetBytes(
+  requested?: number,
+  identity?: ProviderImageBudgetIdentity,
+): number {
+  const budgets = [IMAGE_TARGET_BYTES];
+  const explicit = positiveBudget(requested);
+  if (explicit !== undefined) {
+    budgets.push(explicit);
   }
-  return Math.min(Math.floor(requested), IMAGE_TARGET_BYTES);
+  if (identity) {
+    const provider = positiveBudget(resolveInlineImageByteBudget(identity));
+    if (provider !== undefined) {
+      budgets.push(provider);
+    }
+  }
+  return Math.min(...budgets);
 }
 
 /**
  * 图片预处理：长边缩放到 2048 内 → GIF 直通 / alpha 通道走 PNG、其余 JPEG →
  * 最多六轮降质与尺寸缩低压到目标体积内（外部预算更严时按预算收紧，机制不回退）
  * @param raw 原始图片字节
- * @param options 预算入参（imageTargetBytes 为 per-provider 预算解析结果；缺省走全局 4MB）
+ * @param options 预算入参（显式预算/provider 身份；缺省走全局 4MB）
  */
 export async function preprocessImageForSend(
   raw: Buffer,
   options?: PreprocessImageBudgetOptions,
 ): Promise<ImagePreprocessResult> {
-  const targetBytes = resolveEffectiveTargetBytes(options?.imageTargetBytes);
+  const targetBytes = resolvePreprocessTargetBytes(
+    options?.imageTargetBytes,
+    options?.providerIdentity,
+  );
   if (!raw || raw.length === 0) {
     return { ok: false, kind: 'decode_failed', detail: 'empty buffer' };
   }

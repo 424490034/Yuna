@@ -205,6 +205,47 @@ describe('BlobBroker.decorateMessages', () => {
 		expect(store.stats().hits).toBe(1);
 	});
 
+	it('provider 文件租约到期后重新上传而非复用失效 file id', async () => {
+		let now = 1000;
+		const dir = mkdtempSync(join(tmpdir(), 'yuna-blob-broker-lease-'));
+		dirs.push(dir);
+		const store = new BlobBrokerStore({
+			filePath: join(dir, 'index.json'),
+			cacheCapacityBytes: 0,
+			ttlMs: 0,
+			now: () => now,
+			persistDebounceMs: 0,
+		});
+		let calls = 0;
+		const uploader: ProviderFileUploader = {
+			async upload(input) {
+				calls += 1;
+				return {
+					provider: 'openai',
+					fileId: `file-${calls}`,
+					bytes: input.bytes.length,
+					expiresAt: now + 100,
+				};
+			},
+		};
+		const broker = new BlobBroker(
+			makeConfig({ priority: ['provider-files'] }),
+			{ store, providerFiles: uploader, now: () => now },
+		);
+		const first = await broker.decorateMessages(imageMessages(), OPENAI_PROVIDER);
+		expect(calls).toBe(1);
+		// info 租约内复用同一 file id
+		now = 1050;
+		const cached = await broker.decorateMessages(imageMessages(), OPENAI_PROVIDER);
+		expect(imageOf(cached)).toBe(imageOf(first));
+		expect(calls).toBe(1);
+		// info 远端租约到期后必须重新上传，不得复用已失效 file id
+		now = 1200;
+		const refreshed = await broker.decorateMessages(imageMessages(), OPENAI_PROVIDER);
+		expect(calls).toBe(2);
+		expect(imageOf(refreshed)).not.toBe(imageOf(first));
+	});
+
 	it('并发发送同一内容只上传一次（幂等）', async () => {
 		const store = makeStore();
 		let calls = 0;
