@@ -15,6 +15,7 @@ import { gitOpsWorkspaceHandlers } from './gitOpsWorkspace';
 import { gitOpsMergeHandlers } from './gitOpsMerge';
 import { gitOpsInitHandlers } from './gitOpsInit';
 import { gitIgnoreRpcHandlers } from './gitIgnoreRpc';
+import { gitOpsSelectiveHandlers } from './gitOpsSelective';
 
 /** 扩展 action 处理函数（上下文已解析并探测完成） */
 export type GitExtendedActionHandler = (
@@ -34,6 +35,7 @@ registerGitExtendedActions(gitOpsWorkspaceHandlers);
 registerGitExtendedActions(gitOpsMergeHandlers);
 registerGitExtendedActions(gitOpsInitHandlers);
 registerGitExtendedActions(gitIgnoreRpcHandlers);
+registerGitExtendedActions(gitOpsSelectiveHandlers);
 
 /** 注册一组扩展 action（同名重复注册以最后一次为准） */
 export function registerGitExtendedActions(handlers: Record<string, GitExtendedActionHandler>): void {

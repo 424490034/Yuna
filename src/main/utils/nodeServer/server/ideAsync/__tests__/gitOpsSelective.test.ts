@@ -1,0 +1,74 @@
+/**
+ * 选择性提交 RPC 处理器测试：从编辑日志到真实 git 提交的端到端链路。
+ */
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { gitOpsSelectiveHandlers } from '../gitOpsSelective';
+import { journalDirForThread, journalForThread } from '../../../../aiRuntime/ide/chat/commit/changeJournalService';
+import {
+	createSelectiveRepo,
+	recordTextEdit,
+	type SelectiveRepo,
+} from '../../../../aiRuntime/ide/chat/commit/__tests__/helpers/selectiveRepo';
+
+jest.setTimeout(30000);
+
+describe('git:commitSelective', () => {
+	let repo: SelectiveRepo;
+	let threadId = '';
+
+	beforeEach(() => {
+		repo = createSelectiveRepo('selective-rpc-');
+		threadId = `rpc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		repo.write('a.txt', 'one\ntwo\n');
+		repo.git(['add', '-A']);
+		repo.git(['commit', '-m', 'base']);
+	});
+
+	afterEach(async () => {
+		repo.cleanup();
+		await fs.rm(journalDirForThread(threadId), { recursive: true, force: true });
+	});
+
+	it('按 threadId 读取日志并只提交目标代理改动', async () => {
+		const journal = journalForThread(threadId);
+		await recordTextEdit(journal, {
+			agent: 'main',
+			path: path.join(repo.dir, 'a.txt'),
+			before: repo.read('a.txt'),
+			after: 'one\nAGENT\n',
+		});
+		repo.write('a.txt', 'one\nAGENT\n');
+		repo.write('user.txt', 'user\n');
+
+		const resp = await gitOpsSelectiveHandlers['git:commitSelective'](
+			{ cwd: repo.dir, topLevel: repo.dir, rootKey: 'main' },
+			[{ threadId, agentId: 'main', subject: 'feat: rpc selective' }],
+		);
+		expect(resp).toMatchObject({ ok: true, mode: 'commit', paths: ['a.txt'] });
+		expect(repo.git(['log', '-1', '--pretty=%s']).trim()).toBe('feat: rpc selective');
+		expect(repo.git(['show', 'HEAD:a.txt']).trim()).toBe('one\nAGENT');
+		expect(repo.status()).toContain('user.txt');
+	});
+
+	it('draft 模式返回预选摘要且不产生提交', async () => {
+		const journal = journalForThread(threadId);
+		await recordTextEdit(journal, {
+			agent: 'main',
+			path: path.join(repo.dir, 'a.txt'),
+			before: repo.read('a.txt'),
+			after: 'one\nAGENT\n',
+		});
+		repo.write('a.txt', 'one\nAGENT\n');
+		const before = repo.git(['rev-parse', 'HEAD']).trim();
+
+		const resp = await gitOpsSelectiveHandlers['git:commitSelective'](
+			{ cwd: repo.dir, topLevel: repo.dir, rootKey: 'main' },
+			[{ threadId, agentId: 'main', mode: 'draft' }],
+		);
+		expect(resp).toMatchObject({ ok: true, mode: 'draft', selected: ['a.txt'] });
+		expect(resp.summary).toContain('Selected:');
+		expect(repo.git(['rev-parse', 'HEAD']).trim()).toBe(before);
+	});
+});

@@ -553,6 +553,34 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       );
       return initResp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
     }
+    // info 选择性提交可显式指定仓库路径（外部仓库不受工作区根限制）
+    if (action === 'git:commitSelective') {
+      const rawOptions = argAt(args, 0);
+      const options =
+        rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions)
+          ? (rawOptions as Record<string, unknown>)
+          : {};
+      const repoRaw = asString(options.repo).trim();
+      const fallback = resolveGitCwd(root, rootKey, winFolders);
+      const base = repoRaw
+        ? path.isAbsolute(repoRaw)
+          ? repoRaw
+          : path.resolve(root, repoRaw)
+        : fallback?.cwd;
+      if (!base) {
+        return { ok: false, error: 'unknown-root' };
+      }
+      const probe = await probeGitContext(base);
+      if (!probe.ok) {
+        return { ok: false, error: probe.message };
+      }
+      const resp = await handleExtendedGitAction(
+        action,
+        { cwd: base, topLevel: probe.topLevel, rootKey: rootKey || 'main' },
+        args,
+      );
+      return resp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
+    }
     const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
     if (!probe.ok) {
       return probe.resp;
