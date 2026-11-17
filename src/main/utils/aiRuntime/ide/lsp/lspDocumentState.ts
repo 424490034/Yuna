@@ -27,6 +27,10 @@ export class LspDocumentState {
 	private readonly owners = new Map<string, Set<string>>();
 	/** 已投递 didOpen 的服务器集合 */
 	private readonly opened = new Map<string, Set<string>>();
+	/** 最近使用时间（空闲关闭判定） */
+	private readonly lastUsed = new Map<string, number>();
+	/** 在途磁盘写入标记（写入期间缓冲领先磁盘） */
+	private readonly pendingWrites = new Set<string>();
 
 	/** 文档是否已打开 */
 	isOpen(uri: string): boolean {
@@ -50,7 +54,49 @@ export class LspDocumentState {
 	close(uri: string): DidCloseTextDocumentParams | null {
 		this.owners.delete(uri);
 		this.opened.delete(uri);
+		this.lastUsed.delete(uri);
 		return this.documents.close(uri);
+	}
+
+	/** 记录文档最近使用时间 */
+	markUsed(uri: string, now: number): void {
+		if (this.documents.isOpen(uri)) {
+			this.lastUsed.set(uri, now);
+		}
+	}
+
+	/** 取文档最近使用时间（未记录返回 null） */
+	getLastUsedAt(uri: string): number | null {
+		return this.lastUsed.get(uri) ?? null;
+	}
+
+	/** 列出空闲达到阈值的已打开文档 */
+	idleUris(now: number, idleMs: number, isPending: (uri: string) => boolean): string[] {
+		const idle: string[] = [];
+		for (const [uri, lastUsedAt] of this.lastUsed) {
+			if (!this.documents.isOpen(uri) || isPending(uri)) {
+				continue;
+			}
+			if (now - lastUsedAt >= idleMs) {
+				idle.push(uri);
+			}
+		}
+		return idle;
+	}
+
+	/** 登记在途磁盘写入 */
+	beginPendingDiskWrite(uri: string): void {
+		this.pendingWrites.add(uri);
+	}
+
+	/** 解除在途磁盘写入 */
+	endPendingDiskWrite(uri: string): void {
+		this.pendingWrites.delete(uri);
+	}
+
+	/** 是否存在在途磁盘写入 */
+	isPendingDiskWrite(uri: string): boolean {
+		return this.pendingWrites.has(uri);
 	}
 
 	/** 设置文档归属 */
@@ -124,6 +170,8 @@ export class LspDocumentState {
 		this.documents.clear();
 		this.owners.clear();
 		this.opened.clear();
+		this.lastUsed.clear();
+		this.pendingWrites.clear();
 	}
 }
 

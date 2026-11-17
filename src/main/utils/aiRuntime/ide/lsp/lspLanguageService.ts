@@ -144,9 +144,11 @@ export class LspLanguageService {
 		return manager.closeDocument(fileUriOf(filePath));
 	}
 
-	/** 执行语义查询；无归属 server 或会话不可用时返回 null */
+	/** 执行语义查询；查询前先把已打开文档与磁盘对账，避免基于陈旧副本计算位置 */
 	async query(input: LspQueryInput): Promise<unknown> {
 		const manager = await this.managerFor(input.workspaceRoot);
+		// info 外部编辑不经本进程写入：查询前补发 didChange，服务器侧文本与磁盘一致
+		await manager.reconcileDocumentFromDisk(fileUriOf(input.filePath), input.filePath);
 		return executeLspQuery(manager, input);
 	}
 
