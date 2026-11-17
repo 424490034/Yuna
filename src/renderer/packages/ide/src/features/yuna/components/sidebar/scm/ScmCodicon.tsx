@@ -1,6 +1,6 @@
 /**
  * SCM codicon 字形：码位取自仓库内置 codicon 字模（Version 1.15），
- * 字模由资源管理器的 ExplorerIconFonts 注入，样式类由 styles/index.css 提供。
+ * 字模由应用根的 CodiconFontGlobal 统一注入，样式类由 styles/index.css 提供。
  */
 
 /** SCM 使用的 codicon 名称 */

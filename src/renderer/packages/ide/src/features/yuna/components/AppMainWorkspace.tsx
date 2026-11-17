@@ -90,6 +90,7 @@ import {
 } from './shell/workspaceLaunchers';
 import { DevProfiler } from './common/devProfiler';
 import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
+import { CodiconFontGlobal } from '../styles/codiconFont';
 
 const EditorMainPanel = lazy(async () => {
   // info Monaco 初始化必须晚于扩展服务编排：加载编辑器分包前先等引导完成（失败也会放行降级）
@@ -520,6 +521,8 @@ export function AppMainWorkspace() {
       workspace={workspaceSlice}
       settings={settingsSlice}
     >
+      {/* codicon 字模全局注入：SCM/分支弹框等图标不依赖资源管理器是否挂载 */}
+      <CodiconFontGlobal />
       {terminalWindowFlag ? (
         <AppTerminalWindowSurface
           startPage={terminalStartPageFlag}
