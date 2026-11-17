@@ -168,6 +168,55 @@ describe('resolveModelPromptTemplate 模板覆盖与回退', () => {
     });
     expect(result).toEqual({ text: 'EXPLICIT', pattern: null, key: null, source: 'default' });
   });
+
+  it('坏模板解析抛错时回退默认文本，不向上冒泡', () => {
+    const result = resolveModelPromptTemplate({
+      templates,
+      model: 'claude-4',
+      defaultText,
+      resolveText: () => {
+        throw new Error('invalid template');
+      },
+    });
+    expect(result).toEqual({ text: defaultText, pattern: null, key: null, source: 'default' });
+  });
+
+  it('懒加载：只为命中的模板 key 调用解析器', () => {
+    const resolvedKeys: string[] = [];
+    const result = resolveModelPromptTemplate({
+      templates: { claude: 'agent.system.base.claude', gemini: 'agent.system.base.gemini' },
+      model: 'claude-4',
+      defaultText,
+      resolveText: (key) => {
+        resolvedKeys.push(key);
+        return 'CLAUDE';
+      },
+    });
+    expect(result.text).toBe('CLAUDE');
+    expect(resolvedKeys).toEqual(['agent.system.base.claude']);
+  });
+
+  it('未命中或显式覆盖时不触发任何模板解析', () => {
+    const resolvedKeys: string[] = [];
+    const resolveText = (key: string): string => {
+      resolvedKeys.push(key);
+      return 'TEMPLATE';
+    };
+    resolveModelPromptTemplate({
+      templates,
+      model: 'gemini-3',
+      defaultText,
+      resolveText,
+    });
+    resolveModelPromptTemplate({
+      templates,
+      model: 'claude-4',
+      defaultText,
+      resolveText,
+      explicitDefaultOverride: true,
+    });
+    expect(resolvedKeys).toEqual([]);
+  });
 });
 
 describe('parseModelPromptSettings 每模型配置解析', () => {
