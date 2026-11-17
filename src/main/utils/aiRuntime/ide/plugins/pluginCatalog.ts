@@ -9,6 +9,7 @@
 import path from 'node:path';
 
 import { KNOWN_CONTRIBUTION_FIELDS } from './pluginContributionExtended';
+import { parsePluginIntegritySpec } from './pluginIntegrityCore';
 import type { MarketplacePluginEntry } from './pluginInstall';
 
 /** 清单校验结果 */
@@ -194,6 +195,10 @@ export function parseMarketplaceCatalogPlugins(rawPlugins: unknown): PluginCatal
     const sourceError = marketplaceEntrySourceError(entry);
     if (sourceError) {
       errors.push(`plugins[${index}]（${name}）：${sourceError}`);
+      return;
+    }
+    if (entry.integrity !== undefined && !parsePluginIntegritySpec(entry.integrity)) {
+      errors.push(`plugins[${index}]（${name}）：integrity 必须是 sha256 摘要`);
       return;
     }
     seen.add(key);

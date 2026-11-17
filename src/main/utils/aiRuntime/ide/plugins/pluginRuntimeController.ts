@@ -14,8 +14,10 @@ import { readContributionForPluginDir, invalidatePluginRuntimeCache } from './pl
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { unregisterSetting } from '../settings/settingsRegistryCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
-import { isLegacyYunaManifestPath, readJsonFile, resolvePluginManifestPathSync } from './pluginFs';
-import { validatePluginManifest } from './pluginCatalog';
+import {
+  assertPluginManifestValid,
+  refreshInstalledPluginIntegrityLock,
+} from './pluginRuntimeValidation';
 
 /** 插件安装域 */
 export type PluginRuntimeScope = 'user' | 'project';
@@ -71,18 +73,6 @@ function activationKey(installDir: string): string {
   return path.resolve(installDir);
 }
 
-/** 自有格式清单严格校验（双生态清单保持宽松兼容） */
-function assertManifestValid(installDir: string): void {
-  const manifestPath = resolvePluginManifestPathSync(installDir);
-  if (!manifestPath || !isLegacyYunaManifestPath(manifestPath)) {
-    return;
-  }
-  const result = validatePluginManifest(readJsonFile<unknown>(manifestPath));
-  if (!result.ok) {
-    throw new Error(`invalid-manifest: ${result.errors.join('; ')}`);
-  }
-}
-
 /** 注册插件设置并返回该插件负责的设置 id */
 function registerSettings(contribution: PluginContributionView): string[] {
   const settings = contribution.settings ?? [];
@@ -119,7 +109,7 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     deactivatePlugin(key);
   }
   try {
-    assertManifestValid(key);
+    assertPluginManifestValid(key);
     const contribution = readContributionForPluginDir(key, target.scope);
     if (!contribution) {
       const error = 'plugin-manifest-not-found-or-disabled';
@@ -173,6 +163,8 @@ export function disablePlugin(installDir: string): boolean {
 export function reloadPlugin(target: PluginActivationTarget): PluginActivationResult {
   const key = activationKey(target.installDir);
   const previous = activations.get(key);
+  // info 显式热重载允许清单/资源更新：先刷新摘要基线再按新清单激活
+  refreshInstalledPluginIntegrityLock(key);
   deactivatePlugin(key);
   const result = activatePlugin(target);
   if (!result.ok && previous) {
@@ -248,3 +240,4 @@ export function clearPluginRuntimeActivations(): void {
   activations.clear();
   failures.clear();
 }
+

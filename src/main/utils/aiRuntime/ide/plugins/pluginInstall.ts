@@ -12,10 +12,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  copyPathReplacing,
   makeTempDir,
   cloneRepo,
 } from './marketplaceSources';
+import { copyPathReplacingWithValidation } from './marketplaceReplace';
+import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signature';
+import {
+  computePluginDigestSync,
+  parsePluginIntegritySpec,
+  type PluginTrustedKey,
+} from './pluginIntegrityCore';
+import {
+  readPluginIdentityForIntegrity,
+  verifyPluginPackageIntegrity,
+  type PluginIntegrityResult,
+} from './pluginSignatureCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
@@ -75,6 +86,8 @@ export interface MarketplacePluginEntry {
   agents?: unknown;
   mcpServers?: unknown;
   disabled?: unknown;
+  /** 包摘要声明（sha256: 前缀或裸十六进制） */
+  integrity?: unknown;
   interface?: {
     displayName?: unknown;
   };
@@ -268,6 +281,12 @@ export interface InstallMarketplacePluginParams {
   scope: 'user' | 'project';
   /** 工作区根（project 域需要） */
   workspaceRoot: string | null;
+  /** 用户已确认未信任签名来源 */
+  allowUntrusted?: boolean;
+  /** 可信公钥（缺省读取资源内置列表） */
+  trustedKeys?: readonly PluginTrustedKey[];
+  /** 是否强制要求签名 */
+  requireSignature?: boolean;
 }
 
 /** 市场插件源物化入参 */
@@ -506,6 +525,8 @@ function assertRemotePluginSourceDeclaration(sourceObj: PluginRemoteSource, plug
  */
 export async function validateMarketplacePluginInstall(params: InstallMarketplacePluginParams): Promise<void> {
   const context = await loadMarketplaceInstallContext(params);
+  // info 声明摘要格式非法时安装与预览一致拒绝
+  resolveEntryIntegrity(context.entry);
   if (!isPathInsideRoot(context.targetDir, context.targetRoot)) {
     throw new Error(`Refusing to install outside the plugins directory: ${context.targetDir}`);
   }
@@ -535,7 +556,50 @@ export async function validateMarketplacePluginInstall(params: InstallMarketplac
   assertRemotePluginSourceDeclaration(sourceObj, String(context.entry.name ?? params.pluginName));
 }
 
-/** 安装市场插件（复制 → 合成元数据 → 校验 → 写 meta → 递增发现版本） */
+/** 解析市场条目完整性声明（非法直接拒绝） */
+function resolveEntryIntegrity(entry: MarketplacePluginEntry): string | undefined {
+  if (entry.integrity === undefined) {
+    return undefined;
+  }
+  const parsed = parsePluginIntegritySpec(entry.integrity);
+  if (!parsed) {
+    throw new Error('plugin-integrity-spec-invalid');
+  }
+  return parsed;
+}
+
+/** 校验待安装插件目录（签名身份缺省回退市场条目） */
+function verifyPluginDirectoryForInstall(params: {
+  pluginDir: string;
+  entry: MarketplacePluginEntry;
+  trustedKeys: readonly PluginTrustedKey[];
+  expectedDigest?: string;
+  allowUntrusted?: boolean;
+  requireSignature?: boolean;
+}): PluginIntegrityResult {
+  const identity = readPluginIdentityForIntegrity(params.pluginDir);
+  const fallbackName =
+    typeof params.entry.name === 'string' && params.entry.name.trim()
+      ? params.entry.name.trim()
+      : path.basename(path.resolve(params.pluginDir));
+  const fallbackVersion =
+    typeof params.entry.version === 'string' && params.entry.version.trim()
+      ? params.entry.version.trim()
+      : '0.0.0';
+  return verifyPluginPackageIntegrity({
+    pluginDir: params.pluginDir,
+    identity: {
+      id: identity.id === path.basename(path.resolve(params.pluginDir)) ? fallbackName : identity.id,
+      version: identity.version === '0.0.0' ? fallbackVersion : identity.version,
+    },
+    trustedKeys: params.trustedKeys,
+    ...(params.expectedDigest ? { expectedDigest: params.expectedDigest } : {}),
+    ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+    ...(params.requireSignature === true ? { requireSignature: true } : {}),
+  });
+}
+
+/** 安装市场插件（完整性校验 → 原子替换 → 合成元数据 → 写 meta → 递增发现版本） */
 export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string; disabled: boolean }> {
   const context = await loadMarketplaceInstallContext(params);
   const targetDir = context.targetDir;
@@ -564,13 +628,36 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       entry: pluginEntry,
       stagedDir: staged.stageDir,
     }).version;
+    // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
+    const expectedDigest = resolveEntryIntegrity(pluginEntry);
+    const trustedKeys = params.trustedKeys ?? loadTrustedPluginKeys();
+    const verifiedResults: PluginIntegrityResult[] = [];
+    const validateStaged = (dir: string): void => {
+      const result = verifyPluginDirectoryForInstall({
+        pluginDir: dir,
+        entry: pluginEntry,
+        trustedKeys,
+        ...(expectedDigest ? { expectedDigest } : {}),
+        ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+        ...(params.requireSignature === true ? { requireSignature: true } : {}),
+      });
+      if (!result.ok) {
+        throw new Error(result.errorCode ?? 'plugin-integrity-failed');
+      }
+      verifiedResults.push(result);
+    };
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
-      copyPathReplacing(staged.stageDir, targetDir);
+      copyPathReplacingWithValidation(staged.stageDir, targetDir, validateStaged);
+    } else {
+      validateStaged(targetDir);
     }
     ensurePluginMetadataForInstall(targetDir, params.pluginName, pluginEntry);
     if (!isRecognizedPluginDirectorySync(targetDir)) {
       throw new Error(`Plugin "${params.pluginName}" is missing a supported plugin manifest.`);
     }
+    // info 元数据写入后重新计算摘要，作为后续启动的哈希锁定基线
+    const finalDigest = computePluginDigestSync(targetDir);
+    const verified = verifiedResults[0];
     writeInstallMeta(targetDir, {
       pluginId: `${params.pluginName}@${params.marketplaceName}`,
       pluginName: params.pluginName,
@@ -579,6 +666,9 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       installedAt: new Date().toISOString(),
       sourceKind: normalizePluginSourceKind(pluginEntry.source),
       disabled,
+      digest: finalDigest,
+      ...(verified ? { signatureStatus: verified.signatureStatus } : {}),
+      ...(verified?.keyId ? { signatureKeyId: verified.keyId } : {}),
     });
     bumpPluginDiscoveryVersion();
     return { installDir: targetDir, disabled };

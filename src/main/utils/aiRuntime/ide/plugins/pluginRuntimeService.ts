@@ -46,6 +46,7 @@ import {
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
+import { verifyInstalledPluginIntegrity } from './pluginIntegrityCore';
 import {
   isLegacyYunaManifestPath,
   pluginContentRootFromManifestPath,
@@ -205,6 +206,10 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
   }
   const installMeta = readYunaPluginInstallMetaSync(pluginDir);
   if (installMeta?.disabled === true) {
+    return null;
+  }
+  // info 哈希锁定：安装后内容被篡改时不产生任何贡献
+  if (!verifyInstalledPluginIntegrity(pluginDir, installMeta?.digest)) {
     return null;
   }
   const contributionKey = buildContributionKey(scope, pluginDir);
