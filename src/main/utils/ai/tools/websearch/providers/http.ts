@@ -1,7 +1,8 @@
 /**
  * 通用 HTTP 抓取工具（websearch 引擎内部）
- * 硬超时 + 响应体字节上限 + 浏览器 UA 伪装
+ * 硬超时 + 响应体字节上限 + 声明字符集解码 + 浏览器 UA 伪装
  */
+import { decodeResponseBody } from '../../openclaw/utils/webCharsetCore';
 
 // 默认硬超时（毫秒）
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -19,28 +20,43 @@ export function withHardTimeout(signal: AbortSignal | undefined, timeoutMs: numb
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-// 流式读取响应体（达到字节上限即截断并取消连接，防内存膨胀）
+// 流式读取响应体字节（达到上限即截断并取消连接），再按声明字符集解码
 async function readBodyWithLimit(response: Response, maxBytes: number): Promise<string> {
+  const contentType = response.headers.get('content-type');
   const reader = response.body?.getReader();
   if (!reader) {
-    return response.text();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const capped = bytes.byteLength > maxBytes ? bytes.subarray(0, maxBytes) : bytes;
+    return decodeResponseBody(capped, contentType);
   }
-  const decoder = new TextDecoder('utf-8');
-  let html = '';
+  const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
       break;
     }
+    if (!value || value.byteLength === 0) {
+      continue;
+    }
+    // 超出上限时保留头部字节并停止读取，避免内存膨胀
+    if (received + value.byteLength > maxBytes) {
+      const remaining = Math.max(0, maxBytes - received);
+      if (remaining > 0) {
+        chunks.push(value.subarray(0, remaining));
+      }
+      void reader.cancel().catch(() => undefined);
+      break;
+    }
     received += value.byteLength;
-    html += decoder.decode(value, { stream: true });
+    chunks.push(value);
     if (received >= maxBytes) {
       void reader.cancel().catch(() => undefined);
       break;
     }
   }
-  return html;
+  // GBK/Shift_JIS 等非 UTF-8 页面按头部声明或 meta 嗅探解码
+  return decodeResponseBody(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))), contentType);
 }
 
 // 通用 JSON POST 请求（含鉴权头/超时/响应上限，返回解析后的 JSON）
