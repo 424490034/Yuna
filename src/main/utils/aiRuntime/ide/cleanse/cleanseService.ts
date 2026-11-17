@@ -16,6 +16,7 @@ import { resolveCleanseDiscovery } from './discoveryResolve';
 import { runRepairLoop } from './loopCore';
 import { summarizeReport } from './reportCore';
 import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
+import { collectCheckerDiagnostics, type CleanseCheckerStreamSummary, type CollectCheckerDiagnosticsInput } from './streamRunnerCore';
 import type { CleanseDiscoveryResult, CleanseSkippedChecker, DiscoveredChecker } from './cleanseTypes';
 import type {
   CleanseDiagnostic,
@@ -56,6 +57,8 @@ export interface CleanseServiceDeps {
   discoverSuite?: (projectCwd: string) => Promise<CleanseDiscoveryResult>;
   /** 检查器发现（缺省用 checkersCore 真实探测） */
   discoverCheckers?: (projectCwd: string) => Promise<DiscoveredChecker[]>;
+  /** 检查器流式收集（缺省真实子进程流式解析；单测注入 fake） */
+  collectCheckerStream?: (input: CollectCheckerDiagnosticsInput) => Promise<CleanseCheckerStreamSummary>;
   /** 修复执行器构造（缺省用 executorAdapter 子代理接线） */
   buildExecutor?: (context: { workspaceRoot: string; threadId: string; discovered: DiscoveredChecker[] }) => CleanseRepairExecutor;
   /** 验证执行器构造（缺省用 executorAdapter 命令接线） */
@@ -103,31 +106,18 @@ function putRun(snapshot: CleanseRunSnapshot): CleanseRunSnapshot {
 }
 
 /**
- * 从初始诊断中收集修复目标（供外部注入路径；真实入口缺省走检查器发现命令）
+ * 检查器流式收集（真实入口：进程边跑边解析；单测注入 fake）
  *
- * @param discovered 已发现检查器
- * @param projectCwd 项目根
- * @returns 初始诊断列表（发现命令失败回空）
+ * @param deps 服务依赖
+ * @param input 项目根、检查器清单与增量回调
+ * @returns 每次检查的结构化结果与合并诊断
  */
-async function collectInitialDiagnostics(discovered: readonly DiscoveredChecker[], projectCwd: string): Promise<CleanseDiagnostic[]> {
-  const entry = discovered[0];
-  if (!entry) {
-    return [];
-  }
-  try {
-    const result = await runCheckerCommand(entry.binary, entry.args, projectCwd, 600_000);
-    const { parseCleanseDiagnostics } = await import('./parsersCore');
-    return parseCleanseDiagnostics(entry.parser, {
-      checker: entry.label,
-      projectCwd,
-      checkerCwd: projectCwd,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    });
-  } catch {
-    // 发现命令不可用视作零诊断：本次运行直接收敛
-    return [];
-  }
+function collectCheckerStream(
+  deps: CleanseServiceDeps,
+  input: CollectCheckerDiagnosticsInput,
+): Promise<CleanseCheckerStreamSummary> {
+  if (deps.collectCheckerStream) return deps.collectCheckerStream(input);
+  return collectCheckerDiagnostics(input);
 }
 
 /**
@@ -176,9 +166,7 @@ export async function startCleanseRun(
         ? discoveredAll.filter((item) => params.checkers?.some((name) => item.id.startsWith(name)))
         : discoveredAll;
       putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'running', skipped, startedAt: runs.get(runId)?.startedAt ?? Date.now() });
-      const initial =
-        params.initialDiagnostics ??
-        (await collectInitialDiagnostics(discovered, workspaceRoot));
+      const initial = params.initialDiagnostics;
       const executor = deps.buildExecutor
         ? deps.buildExecutor({ workspaceRoot, threadId: params.threadId, discovered })
         : createCleanseRepairExecutor({ workspaceRoot, threadId: params.threadId, dispatchSubagent: dispatchSubagentViaTaskTool });
@@ -186,15 +174,32 @@ export async function startCleanseRun(
         ? deps.buildVerifyRunner({ projectCwd: workspaceRoot, discovered })
         : createCommandVerifyRunner({ projectCwd: workspaceRoot, discovered, runCommand: runCheckerCommand });
       const summary = await runRepairLoop({
-        initialDiagnostics: initial,
+        initialDiagnostics: initial ?? [],
         executor,
         verify,
         maxRounds: params.maxRounds,
+        // info 未注入初始诊断时走流式收集：检查器边跑边派发，不等待全部结束
+        ...(initial
+          ? {}
+          : {
+              collectDiagnostics: async (onBatch: (batch: readonly CleanseDiagnostic[]) => void, signal?: AbortSignal) => {
+                const collected = await collectCheckerStream(deps, {
+                  projectCwd: workspaceRoot,
+                  discovered,
+                  onDiagnostics: onBatch,
+                  ...(signal ? { signal } : {}),
+                });
+                return collected.diagnostics;
+              },
+            }),
         onProgress: (event: CleanseProgressEvent) => {
           deps.pushEvent({ type: 'cleanse_progress', threadId: params.threadId, runId, event });
         },
       });
-      const report = summarizeReport({ initialDiagnostics: initial, rounds: summary.rounds });
+      const report = summarizeReport({
+        initialDiagnostics: initial ?? summary.initialDiagnostics,
+        rounds: summary.rounds,
+      });
       putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, skipped, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });
       deps.pushEvent({ type: 'cleanse_report', threadId: params.threadId, runId, report, skipped });
       // info 报告落会话流：事件只服务实时卡片，重载后仍需可回看的持久结论

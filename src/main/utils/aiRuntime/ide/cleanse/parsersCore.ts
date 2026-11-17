@@ -42,6 +42,16 @@ export function parseCleanseDiagnostics(kind: CleanseParserKind, input: CleanseP
   return dedupeDiagnostics(fallbackTextDiagnostics(input));
 }
 
+/** 按格式分发主解析（不含通用回退；流式增量解析复用） */
+export function parseCleansePrimary(kind: CleanseParserKind, input: CleanseParserInput): CleanseDiagnostic[] {
+  try {
+    return parsePrimary(kind, input);
+  } catch {
+    // info 主解析异常按零命中处理，由调用方决定是否兜底
+    return [];
+  }
+}
+
 /** 按格式分发主解析 */
 function parsePrimary(kind: CleanseParserKind, input: CleanseParserInput): CleanseDiagnostic[] {
   switch (kind) {

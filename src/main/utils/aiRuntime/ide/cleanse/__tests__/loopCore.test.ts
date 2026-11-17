@@ -55,6 +55,19 @@ describe('resolveVerifyCheckers 按语言分流', () => {
     const checkers = resolveVerifyCheckers([makeDiagnostic({ rule: 'r', message: 'm' })]);
     expect(checkers).toEqual([{ checker: 'jest', language: '' }]);
   });
+
+  it('编译型语言映射到对应生态验证检查器（JVM/.NET/C++）', () => {
+    const checkers = resolveVerifyCheckers([
+      makeDiagnostic({ rule: 'r', message: 'm', file: 'src/Main.kt' }),
+      makeDiagnostic({ rule: 'r', message: 'm', file: 'src/Program.cs' }),
+      makeDiagnostic({ rule: 'r', message: 'm', file: 'src/main.cpp' }),
+    ]);
+    expect(checkers).toEqual([
+      { checker: 'gradle', language: 'kotlin' },
+      { checker: 'dotnet', language: 'csharp' },
+      { checker: 'clang-tidy', language: 'cpp' },
+    ]);
+  });
 });
 
 describe('runRepairLoop 闭环', () => {

@@ -151,6 +151,8 @@ export type CleanseLoopStatus = 'clean' | 'unresolved' | 'aborted';
 export interface CleanseLoopSummary {
   /** 终态：clean 全过 / unresolved 仍有残留 / aborted 中途取消 */
   status: CleanseLoopStatus;
+  /** 本次循环实际参与修复的初始诊断快照（流式收集时为首轮收集结果） */
+  initialDiagnostics: CleanseDiagnostic[];
   /** 实际执行的轮次明细 */
   rounds: CleanseRoundResult[];
   /** 最后一轮验证后的残留诊断（最终账目） */

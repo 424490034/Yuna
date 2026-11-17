@@ -1,10 +1,12 @@
 /**
- * loopCore — 验证闭环
- * 修复 → 重跑对应语言验证器 → 未过带新诊断再入队 → 轮次上限防死循环
+ * loopCore — 验证闭环（流式诊断 + 文件所有权）
+ * 诊断可分批到达并立即派发；同文件同时只归属一个代理；修复后按语言分流验证，
+ * 未过带新诊断再入队，轮次上限防死循环。
  */
 import { collectLanguages, inferLanguageFromPath } from './balanceCore';
-import { buildBatchContext, dispatchBatches, type CleanseBatchContext } from './dispatchCore';
-import { planBatches } from './balanceCore';
+import { buildBatchContext, type CleanseBatchContext } from './dispatchCore';
+import { createCleanseStreamDispatcher } from './streamDispatchCore';
+import type { CleanseDispatchControl, CleanseOwnershipConflict } from './streamDispatchTypes';
 import {
   diagnosticKey,
   type CleanseDiagnostic,
@@ -28,6 +30,12 @@ const LANGUAGE_VERIFY_CHECKERS: Readonly<Record<string, string>> = {
   python: 'ruff',
   go: 'golangci-lint',
   java: 'gradle',
+  kotlin: 'gradle',
+  scala: 'gradle',
+  csharp: 'dotnet',
+  cpp: 'clang-tidy',
+  c: 'clang-tidy',
+  css: 'stylelint',
 };
 
 /** 项目级/未知语言回退验证检查器（跑项目自有测试门禁） */
@@ -59,11 +67,25 @@ export interface CleanseLoopDependencies {
   signal?: AbortSignal;
   /** 分发可选项透传（并发上限等） */
   dispatchOptions?: Omit<CleanseDispatchOptions, 'onProgress' | 'signal'>;
+  /**
+   * 流式诊断来源：检查器仍在运行时即可分批回调，首轮边收边修；
+   * 缺省时用 initialDiagnostics 一次性派发。
+   */
+  collectDiagnostics?: (
+    onBatch: (diagnostics: readonly CleanseDiagnostic[]) => void,
+    signal?: AbortSignal,
+  ) => Promise<readonly CleanseDiagnostic[]>;
+  /** 分发控制器外露（暂停/恢复/取消由调用方触发） */
+  onDispatchControl?: (control: CleanseDispatchControl) => void;
+  /** 文件所有权冲突回调（迟到诊断转交或重派） */
+  onOwnershipConflict?: (conflict: CleanseOwnershipConflict) => void;
+  /** 迟到诊断转交原代理的投递函数（缺省不可用则释放后重派） */
+  followUp?: (worker: number, diagnostics: readonly CleanseDiagnostic[]) => Promise<boolean>;
 }
 
 /** 循环入口参数（初始诊断 + 轮次上限 + 依赖注入集） */
 export interface CleanseLoopOptions extends CleanseLoopDependencies {
-  /** 初始诊断列表（首轮修复的输入） */
+  /** 初始诊断列表（首轮修复的输入；流式模式下可空） */
   initialDiagnostics: readonly CleanseDiagnostic[];
   /** 轮次上限（缺省 2） */
   maxRounds?: number;
@@ -75,16 +97,39 @@ function diffRepaired(initial: readonly CleanseDiagnostic[], latest: readonly Cl
   return initial.filter((diagnostic) => !latestKeys.has(diagnosticKey(diagnostic)));
 }
 
+/** 合并诊断去重（流式回调与最终快照可能重叠） */
+function mergeDiagnostics(...groups: readonly (readonly CleanseDiagnostic[])[]): CleanseDiagnostic[] {
+  const seen = new Set<string>();
+  const merged: CleanseDiagnostic[] = [];
+  for (const group of groups) {
+    for (const diagnostic of group) {
+      const key = diagnosticKey(diagnostic);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(diagnostic);
+    }
+  }
+  return merged;
+}
+
 /** 修复循环主入口：轮次上限内反复「分发修复 → 验证」，全过收敛或到轮停机 */
 export async function runRepairLoop(options: CleanseLoopOptions): Promise<CleanseLoopSummary> {
-  const { initialDiagnostics, executor, verify, onProgress, signal, dispatchOptions } = options;
-  // 零诊断直接收敛，不进入任何轮次
-  if (initialDiagnostics.length === 0) {
-    return { status: 'clean', rounds: [], remainingDiagnostics: [], totalBatchesDispatched: 0, languages: [] };
+  const { initialDiagnostics, executor, verify, onProgress, signal, dispatchOptions, collectDiagnostics } = options;
+  // 无初始诊断且无流式来源直接收敛，不进入任何轮次
+  if (initialDiagnostics.length === 0 && !collectDiagnostics) {
+    return {
+      status: 'clean',
+      initialDiagnostics: [],
+      rounds: [],
+      remainingDiagnostics: [],
+      totalBatchesDispatched: 0,
+      languages: [],
+    };
   }
   const maxRounds = Math.max(1, Math.floor(options.maxRounds ?? DEFAULT_MAX_ROUNDS));
   const rounds: CleanseRoundResult[] = [];
-  const languages = collectLanguages(initialDiagnostics);
+  const initialSnapshot = [...initialDiagnostics];
+  let languages = collectLanguages(initialDiagnostics);
   let totalBatchesDispatched = 0;
   let aborted = false;
   let current = [...initialDiagnostics];
@@ -95,15 +140,41 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
       break;
     }
     onProgress?.({ type: 'round-start', round, totalDiagnostics: current.length });
-    const batches = planBatches(current, dispatchOptions);
-    const dispatch = await dispatchBatches(batches, executor, {
-      ...dispatchOptions,
+    const dispatcher = createCleanseStreamDispatcher({
+      executor,
+      maxConcurrency: dispatchOptions?.maxConcurrency,
       round,
-      onProgress: (event) => onProgress?.(event),
       signal,
+      onProgress,
+      onConflict: options.onOwnershipConflict,
+      ...(options.followUp ? { followUp: options.followUp } : {}),
     });
-    totalBatchesDispatched += batches.length;
-    if (signal?.aborted) {
+    options.onDispatchControl?.(dispatcher.control);
+    // 首轮流式来源：诊断分批到达即派发；收尾后兜底喂入最终快照（内部去重）
+    if (round === 1 && collectDiagnostics) {
+      const collected: CleanseDiagnostic[] = [];
+      let final: readonly CleanseDiagnostic[] = [];
+      try {
+        final = await collectDiagnostics((batch) => {
+          collected.push(...batch);
+          dispatcher.push(batch);
+        }, signal);
+      } catch (error) {
+        // info 收集失败也先等在跑批次收尾，再上抛由服务转 failed
+        await dispatcher.done();
+        throw error;
+      }
+      dispatcher.push(final);
+      current = mergeDiagnostics(collected, final);
+      initialSnapshot.length = 0;
+      initialSnapshot.push(...current);
+      languages = collectLanguages(current);
+    } else {
+      dispatcher.push(current);
+    }
+    const dispatch = await dispatcher.done();
+    totalBatchesDispatched += dispatch.batches.length;
+    if (signal?.aborted || dispatch.aborted) {
       aborted = true;
       onProgress?.({ type: 'round-finish', round, remaining: current.length, repaired: 0 });
       break;
@@ -116,19 +187,13 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
       latest.push(...diagnostics);
     }
     const repaired = diffRepaired(current, latest);
-    const roundResult: CleanseRoundResult = {
-      round,
-      dispatched: batches,
-      dispatch,
-      repaired,
-      remaining: latest,
-    };
-    rounds.push(roundResult);
+    rounds.push({ round, dispatched: dispatch.batches, dispatch, repaired, remaining: latest });
     onProgress?.({ type: 'round-finish', round, remaining: latest.length, repaired: repaired.length });
     current = latest;
     if (current.length === 0) {
       return {
         status: 'clean',
+        initialDiagnostics: initialSnapshot,
         rounds,
         remainingDiagnostics: [],
         totalBatchesDispatched,
@@ -138,6 +203,7 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
   }
   return {
     status: aborted ? 'aborted' : 'unresolved',
+    initialDiagnostics: initialSnapshot,
     rounds,
     remainingDiagnostics: current,
     totalBatchesDispatched,
@@ -148,3 +214,4 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
 /** 导出批次上下文构造与去重键，供真实接线批次复用 */
 export { buildBatchContext, diagnosticKey };
 export type { CleanseBatchContext };
+export type { CleanseDispatchControl, CleanseOwnershipConflict } from './streamDispatchTypes';

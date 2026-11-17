@@ -207,6 +207,49 @@ describe('startCleanseRun 缺失检查器提示', () => {
   });
 });
 
+describe('startCleanseRun 流式收集（CL2）', () => {
+  it('未注入初始诊断时边收边派发：分批诊断各自成批', async () => {
+    const deps = makeDeps();
+    const checker = {
+      id: 'jsts:tsc:.',
+      label: 'tsc',
+      language: 'TypeScript',
+      root: '.',
+      binary: 'tsc',
+      binaries: ['tsc'],
+      args: ['--noEmit'],
+      verifyArgs: ['--noEmit'],
+      parser: 'tsc' as const,
+      command: 'tsc --noEmit',
+    };
+    deps.discoverSuite = async () => ({ checkers: [checker], skipped: [] });
+    const dispatched: number[] = [];
+    deps.buildExecutor = () => ({
+      run: async (batch) => {
+        dispatched.push(batch.diagnosticCount);
+        return { batchIndex: batch.index, success: true, output: '' };
+      },
+    });
+    deps.buildVerifyRunner = () => ({ run: async () => [] });
+    deps.collectCheckerStream = async ({ onDiagnostics }) => {
+      const first = [makeDiagnostic('src/a.ts', 'R1')];
+      const second = [makeDiagnostic('src/b.ts', 'R2')];
+      onDiagnostics(first);
+      onDiagnostics(second);
+      return { checks: [], diagnostics: [...first, ...second] };
+    };
+    const res = await startCleanseRun(deps, { workspaceRoot: 'D:/proj', threadId: 't-stream' });
+    await waitForRun(res.runId ?? '');
+    expect(dispatched).toEqual([1, 1]);
+    const reportEvent = deps.events.find((event) => event.type === 'cleanse_report') as {
+      report?: { status?: string; totalInitial?: number; totalRepaired?: number };
+    };
+    expect(reportEvent.report?.status).toBe('clean');
+    expect(reportEvent.report?.totalInitial).toBe(2);
+    expect(reportEvent.report?.totalRepaired).toBe(2);
+  });
+});
+
 describe('getCleanseRunSnapshot', () => {
   it('未知 runId 返回 null', () => {
     expect(getCleanseRunSnapshot('run-none')).toBeNull();
