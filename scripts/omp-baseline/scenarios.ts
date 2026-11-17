@@ -171,7 +171,7 @@ function createCompactionScenario(): ScenarioDefinition {
       return {
         status: reply.trim() ? 'pass' : 'warn',
         reply,
-        note: '同会话预热 1 轮后填充并压缩：第 1 轮冷启动、第 2 轮预热、第 3 轮压缩',
+        note: '同会话预热 1 轮后填充并压缩：第 1 轮预热、第 2 轮填充、第 3 轮本地压缩',
       };
     },
   };
