@@ -44,12 +44,14 @@ export interface EcosystemScanResult {
   items: EcosystemItem[];
   /** 停用来源条目（不占键） */
   disabled: EcosystemItem[];
+  /** 被 suppress 的条目（占键但不存活） */
+  suppressed: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: Array<{
     kind: EcosystemItemKind;
     name: string;
-    kept: DiscoveredItem;
-    dropped: DiscoveredItem[];
+    kept: EcosystemItem;
+    dropped: EcosystemItem[];
   }>;
   /** 扫描错误 */
   errors: string[];
@@ -86,6 +88,7 @@ export function scanEcosystem(
   return {
     items: deduped.items,
     disabled: deduped.disabled,
+    suppressed: deduped.suppressed,
     duplicates: deduped.duplicates,
     errors,
   };
@@ -104,13 +107,19 @@ export function dedupeEcosystemItems(
 ): {
   items: EcosystemItem[];
   disabled: EcosystemItem[];
+  suppressed: EcosystemItem[];
   duplicates: EcosystemScanResult['duplicates'];
 } {
   const deduped = dedupeDiscoveredItems(items, options);
   return {
     items: deduped.items as EcosystemItem[],
     disabled: deduped.disabled as EcosystemItem[],
-    duplicates: deduped.duplicates,
+    suppressed: deduped.suppressed as EcosystemItem[],
+    duplicates: deduped.duplicates.map((duplicate) => ({
+      ...duplicate,
+      kept: duplicate.kept as EcosystemItem,
+      dropped: duplicate.dropped as EcosystemItem[],
+    })),
   };
 }
 

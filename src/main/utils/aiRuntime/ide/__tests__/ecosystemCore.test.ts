@@ -35,7 +35,63 @@ describe('生态发现去重', () => {
   });
 
   it('空输入返回空结论', () => {
-    expect(dedupeDiscoveredItems([])).toEqual({ items: [], disabled: [], duplicates: [] });
+    expect(dedupeDiscoveredItems([])).toEqual({ items: [], disabled: [], suppressed: [], duplicates: [] });
+  });
+
+  it('filter 剔除的条目不存活也不占用去重键', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'review', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'review', source: 'user', path: '/u' },
+      ],
+      { filter: (item) => item.source === 'project' },
+    );
+    expect(result.items.map((item) => item.path)).toEqual(['/u']);
+    expect(result.duplicates).toEqual([]);
+  });
+
+  it('suppress 条目占用去重键但不存活', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'review', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'review', source: 'user', path: '/u' },
+      ],
+      { suppress: (item) => item.source === 'project' },
+    );
+    expect(result.items).toEqual([]);
+    expect(result.suppressed.map((item) => item.path)).toEqual(['/p']);
+    expect(result.duplicates).toHaveLength(1);
+    expect(result.duplicates[0].kept.path).toBe('/p');
+    expect(result.duplicates[0].dropped.map((item) => item.path)).toEqual(['/u']);
+  });
+
+  it('suppress 条目不做等价遮蔽，等价项仍可存活', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'alpha', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'beta', source: 'user', path: '/u' },
+      ],
+      {
+        suppress: (item) => item.source === 'project',
+        equivalent: () => true,
+      },
+    );
+    expect(result.items.map((item) => item.path)).toEqual(['/u']);
+    expect(result.suppressed.map((item) => item.path)).toEqual(['/p']);
+  });
+
+  it('equivalent 跨键等价只保留优先级最高者并记录覆盖', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'alpha', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'beta', source: 'user', path: '/u' },
+      ],
+      { equivalent: (left, right) => left.kind === right.kind },
+    );
+    expect(result.items.map((item) => item.path)).toEqual(['/p']);
+    expect(result.duplicates).toHaveLength(1);
+    expect(result.duplicates[0].kept.path).toBe('/p');
+    expect(result.duplicates[0].dropped.map((item) => item.path)).toEqual(['/u']);
   });
 
   it('停用来源不占同名键且单独登记', () => {
