@@ -55,6 +55,22 @@ describe('runtimeObservabilityHost', () => {
     expect(recent.map((record) => record.event)).toEqual(['a', 'b']);
   });
 
+  it('同一 usageKey 重复归因只发布一次 chat.usage', () => {
+    const listener = jest.fn();
+    runtimeEvents.on('chat.usage', listener);
+    const input = {
+      modelId: 'm1',
+      threadId: 't-dedup',
+      usage: { inputTokens: 100, outputTokens: 40, cacheReadTokens: 10 },
+      usageKey: 'subagent:ta-dedup#round-1',
+    };
+    const first = recordTurnUsage(input);
+    const second = recordTurnUsage(input);
+    expect(first.total.inputTokens).toBe(100);
+    expect(second.total.inputTokens).toBe(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('用量归因统计 token 并发布 chat.usage', () => {
     const listener = jest.fn();
     runtimeEvents.on('chat.usage', listener);

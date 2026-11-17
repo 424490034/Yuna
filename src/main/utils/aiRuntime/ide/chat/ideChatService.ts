@@ -12752,6 +12752,8 @@ export async function buildIdeToolSet(
             for (;;) {
               subRound += 1;
               const isContinuation = subRound > 1;
+              // info 本轮逻辑用量键：try 成功收口与 catch 补账共用同键，重复入账由去重账本拦截
+              const subRoundUsageKey = `subagent:${task.id}#round-${subRound}`;
               // info 子代理轮成本闸收口上下文（提升到 try 外：catch 路径补账需读取本轮门状态/模型/归集键）
               let subGateArmedRound = false;
               let subGateModelIdRound: string | undefined;
@@ -13937,6 +13939,7 @@ export async function buildIdeToolSet(
                     providerId: resolution.config.providerKey,
                     threadId,
                     purpose: 'subagent',
+                    usageKey: subRoundUsageKey,
                     input: subGateUsage.inputTokens,
                     output: subGateUsage.outputTokens,
                     cacheRead: subGateUsage.cacheReadTokens,
@@ -13954,6 +13957,7 @@ export async function buildIdeToolSet(
                       cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
                     },
                     purpose: 'subagent',
+                    usageKey: subRoundUsageKey,
                     ...resolveCostGatePricing(),
                   });
                   // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
@@ -13962,6 +13966,7 @@ export async function buildIdeToolSet(
                       threadId,
                       modelId: resolution.config.modelId,
                       usage: subGateUsage,
+                      usageKey: subRoundUsageKey,
                       ...resolveCostGatePricing(),
                       nowMs: Date.now(),
                     });
@@ -14195,6 +14200,7 @@ export async function buildIdeToolSet(
                     threadId,
                     modelId: subGateModelIdRound,
                     usage: subErrGateUsage,
+                    usageKey: subRoundUsageKey,
                     ...resolveCostGatePricing(),
                     nowMs: Date.now(),
                   });
@@ -14205,6 +14211,7 @@ export async function buildIdeToolSet(
                     providerId: subGateProviderKeyRound,
                     threadId,
                     purpose: 'subagent',
+                    usageKey: subRoundUsageKey,
                     input: subErrGateUsage.inputTokens,
                     output: subErrGateUsage.outputTokens,
                     cacheRead: subErrGateUsage.cacheReadTokens,
@@ -14223,6 +14230,7 @@ export async function buildIdeToolSet(
                     },
                     purpose: 'subagent',
                     error: err,
+                    usageKey: subRoundUsageKey,
                     ...resolveCostGatePricing(),
                   });
                   // info 观测：子代理失败/中止轮入账发射（error_classified 复用 + action 区分）
