@@ -152,6 +152,29 @@ describe('sessionPackRpc 导出与导入', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('子会话转录动作返回树与损坏上报', async () => {
+    const { root, deps } = await prepareDeps();
+    const threadDir = path.join(deps.transcriptsRoot ?? '', sanitizeTranscriptFilePart('t1'));
+    await fs.mkdir(threadDir, { recursive: true });
+    await fs.writeFile(path.join(threadDir, 'child.transcript.md'), '子会话轨迹', 'utf8');
+    await fs.writeFile(path.join(threadDir, 'broken.jsonl'), 'not a header', 'utf8');
+
+    const result = await handleSessionPackRpc(
+      { action: 'subsession-transcripts', threadId: 't1' },
+      deps,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.transcripts?.records.map((record) => record.key)).toEqual(['child']);
+    expect(result.transcripts?.unreadable.map((item) => item.key)).toEqual(['broken']);
+    expect(result.tree?.roots).toEqual(['child']);
+
+    const treeOnly = await handleSessionPackRpc({ action: 'subsession-tree', threadId: 't1' }, deps);
+    expect(treeOnly.ok).toBe(true);
+    expect(treeOnly.tree?.roots).toEqual(['child']);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
   it('导入不存在的包返回错误而非抛出', async () => {
     const { root, deps } = await prepareDeps();
     const result = await handleSessionPackRpc({ action: 'import', fileName: 'missing.ypack' }, deps);

@@ -22,6 +22,7 @@ import {
   type SubSessionStatus,
   type SubSessionTree,
 } from '../../../aiRuntime/ide/session/subSessionTreeTypes';
+import type { SubSessionTranscriptCollection } from '../../../aiRuntime/ide/session/subSessionTranscriptTypes';
 import {
   ForeignSessionError,
   type ForeignImportBreadcrumb,
@@ -78,6 +79,8 @@ export type SessionPackRpcReq = {
   childPolicy?: string;
   /** 树深度上限 */
   maxDepth?: number;
+  /** 是否包含顾问转录 */
+  includeAdvisors?: boolean;
   /** 外部会话来源 */
   source?: string;
   /** 外部会话文件路径 */
@@ -110,6 +113,8 @@ export interface SessionPackRpcResp {
   formatVersion?: number;
   /** 子会话树 */
   tree?: SubSessionTree;
+  /** 子会话/顾问转录收集结果 */
+  transcripts?: SubSessionTranscriptCollection;
   /** 受影响的会话 id */
   affectedThreadIds?: string[];
   /** 外部会话列表 */

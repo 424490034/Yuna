@@ -11,6 +11,7 @@
 import {
   applySessionPackLifecycle,
   buildSessionPackSubTree,
+  collectSessionPackTranscripts,
   exportSessionPackFile,
   importSessionPackFile,
 } from '../../../aiRuntime/ide/session/sessionPackService';
@@ -187,6 +188,25 @@ async function handleImport(
   };
 }
 
+/** 处理子会话/顾问转录收集 */
+async function handleSubSessionTranscripts(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const threadId = asString(body.threadId);
+  if (!threadId) {
+    return { ok: false, error: '转录收集缺少 threadId' };
+  }
+  const maxDepth = asFiniteNumber(body.maxDepth);
+  const collection = await collectSessionPackTranscripts({
+    transcriptsRoot: resolveTranscriptsRoot(deps),
+    threadId,
+    includeAdvisors: body.includeAdvisors !== false,
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
+  });
+  return { ok: true, tree: collection.tree, transcripts: collection };
+}
+
 /** 处理外部会话列表 */
 async function handleForeignList(
   body: SessionPackRpcReq,
@@ -270,7 +290,13 @@ export async function handleSessionPackRpc(
     if (action === 'foreign-import') {
       return await handleForeignImport(body, deps);
     }
+    if (action === 'subsession-transcripts') {
+      return await handleSubSessionTranscripts(body, deps);
+    }
     if (action === 'subsession-tree') {
+      if (body.records === undefined && asString(body.threadId)) {
+        return await handleSubSessionTranscripts(body, deps);
+      }
       const maxDepth = asFiniteNumber(body.maxDepth);
       const tree = buildSessionPackSubTree(parseRecords(body.records), {
         ...(maxDepth !== undefined ? { maxDepth } : {}),
