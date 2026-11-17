@@ -171,6 +171,15 @@ function collectDiffPaths(rawDiff: string): string[] {
   return [...snapshot.files.map((file) => file.path), ...snapshot.excluded.map((file) => file.path)];
 }
 
+/** PR 代次键：基准 + 文件集合 + fetchedAt（多代次并存，旧快照仍可按 fetchedAt 钉住） */
+function prDiffGenerationKey(
+  baseSha: string,
+  files: readonly string[],
+  fetchedAt: number,
+): string {
+  return `${computeReviewDiffGenerationKey({ baseSha, files })}:${fetchedAt}`;
+}
+
 /** PR diff 采集输入 */
 export interface PrDiffCollectInput {
   /** 临时 checkout 根目录 */
@@ -203,8 +212,8 @@ export async function collectPrDiff(
   const files = parseNameOnlyPaths(names.stdout);
   // info 钉住代次：只读冻结快照，实时行刷新不得改变本次审查目标
   if (input.fetchedAt !== undefined) {
-    const cached = deps.store.get(computeReviewDiffGenerationKey({ baseSha, files }));
-    if (cached && cached.frozenAt === input.fetchedAt) {
+    const cached = deps.store.get(prDiffGenerationKey(baseSha, files, input.fetchedAt));
+    if (cached) {
       return { diff: cached.rawDiff, failed: false, fetchedAt: cached.frozenAt };
     }
     return { diff: '', failed: true };
@@ -217,7 +226,7 @@ export async function collectPrDiff(
     // info 新审查取新快照：同基准同文件集合也重新抓取，旧 fetchedAt 代次仅供既有审查钉住
     const diffFiles = collectDiffPaths(full.stdout);
     const fetchedAt = deps.now();
-    const key = computeReviewDiffGenerationKey({ baseSha, files: diffFiles });
+    const key = prDiffGenerationKey(baseSha, diffFiles, fetchedAt);
     deps.store.set({
       key,
       baseSha,

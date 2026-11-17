@@ -56,6 +56,15 @@ describe('collectPrDiff — 按 fetchedAt 冻结', () => {
     expect(second.fetchedAt).toBe(2_000);
     expect(second.diff).toContain('+second');
     expect(state.fullCalls).toBe(2);
+
+    // info 多个代次并存：旧审查仍可按自己的 fetchedAt 读回原快照
+    const pinnedFirst = await collectPrDiff(
+      { root: '/repo', baseSha: 'abc', fetchedAt: first.fetchedAt },
+      deps,
+    );
+    expect(pinnedFirst.failed).toBe(false);
+    expect(pinnedFirst.diff).toContain('+first');
+    expect(state.fullCalls).toBe(2);
   });
 
   it('按 fetchedAt 钉住时读取冻结快照，不再执行完整 diff', async () => {
