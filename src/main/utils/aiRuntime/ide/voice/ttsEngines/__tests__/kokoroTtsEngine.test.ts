@@ -30,6 +30,17 @@ function makeAudio(sample = 0.25): { audio: Float32Array; sampling_rate: number 
   return { audio: new Float32Array([sample]), sampling_rate: 24_000 };
 }
 
+/** 轮询等待条件成立（最多约 200ms） */
+async function waitUntil(check: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) {
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error('waitUntil timeout');
+}
+
 describe('splitKokoroChunks', () => {
   it('按行与句末标点切分并保持顺序', () => {
     expect(splitKokoroChunks('First line. Second line!\nThird line?')).toEqual([
@@ -62,12 +73,19 @@ describe('Kokoro 引擎', () => {
     expect(play).not.toHaveBeenCalled();
   });
 
-  it('分片串行合成并注入音色与语速', async () => {
+  it('分片逐片合成并播放，音色语速与顺序正确', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kokoro-tts-'));
-    const pipeline = jest.fn().mockResolvedValue(makeAudio());
-    let played = Buffer.alloc(0);
+    const pipeline = jest
+      .fn()
+      .mockResolvedValueOnce(makeAudio(0.1))
+      .mockResolvedValueOnce(makeAudio(0.2));
+    const playedSamples: number[] = [];
     const play = jest.fn().mockImplementation(async (filePath: string) => {
-      played = await fs.promises.readFile(filePath);
+      const wav = await fs.promises.readFile(filePath);
+      playedSamples.push(wav.readInt16LE(44));
+      expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(wav.readUInt32LE(24)).toBe(24_000);
+      expect(wav.readUInt32LE(40)).toBe(2);
     });
     const engine = createKokoroTtsEngine({
       isReady: () => true,
@@ -86,9 +104,42 @@ describe('Kokoro 引擎', () => {
       voice: 'af_bella',
       speed: 1.5,
     });
-    expect(played.subarray(0, 4).toString('ascii')).toBe('RIFF');
-    expect(played.readUInt32LE(24)).toBe(24_000);
-    expect(played.readUInt32LE(40)).toBe(4);
+    expect(pipeline).toHaveBeenNthCalledWith(2, 'Second sentence!', {
+      voice: 'af_bella',
+      speed: 1.5,
+    });
+    expect(playedSamples).toEqual([3277, 6553]);
+  });
+
+  it('首片合成完成即开始播放，不等后续分片', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kokoro-tts-'));
+    const resolvers: Array<(value: unknown) => void> = [];
+    const pipeline = jest.fn(
+      () =>
+        new Promise<unknown>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const play = jest.fn().mockResolvedValue(undefined);
+    const engine = createKokoroTtsEngine({
+      isReady: () => true,
+      loadPipeline: jest.fn().mockResolvedValue(pipeline),
+      play,
+      tempDir: () => tempDir,
+    });
+
+    const pending = engine.speak({
+      text: 'First sentence.\nSecond sentence!',
+      profile: makeProfile(),
+    });
+    await waitUntil(() => resolvers.length >= 1);
+    resolvers[0](makeAudio());
+    await waitUntil(() => play.mock.calls.length >= 1);
+    expect(pipeline).toHaveBeenCalledTimes(2);
+    expect(resolvers.length).toBeGreaterThanOrEqual(2);
+    resolvers[1](makeAudio());
+    await pending;
+    expect(play).toHaveBeenCalledTimes(2);
   });
 
   it('中断后丢弃在途结果且不播放', async () => {

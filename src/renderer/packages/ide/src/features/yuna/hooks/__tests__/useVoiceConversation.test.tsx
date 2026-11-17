@@ -10,10 +10,12 @@ import { useVoiceConversation } from '../useVoiceConversation';
 const mockEndpoint = jest.fn();
 /** 转写请求替身 */
 const mockTranscribe = jest.fn();
+/** 中止在途转写替身 */
+const mockCancelTranscribe = jest.fn();
 
 jest.mock('../../apis/voice', () => ({
   useSttEndpoint: () => [{}, mockEndpoint],
-  useSttTranscribe: () => [{}, mockTranscribe],
+  useSttTranscribe: () => [{}, mockTranscribe, mockCancelTranscribe],
 }));
 
 /** 当前帧能量（控制是否检测到语音） */
@@ -120,6 +122,7 @@ describe('useVoiceConversation', () => {
     fakeNow = 1_000;
     nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
     mockTranscribe.mockReset();
+    mockCancelTranscribe.mockReset();
     mockEndpoint.mockReset();
     mockEndpoint.mockImplementation((config: { data: { action: string } }) => {
       if (config.data.action === 'push') {
@@ -330,6 +333,8 @@ describe('useVoiceConversation', () => {
     act(() => {
       result.current.cancel();
     });
+    // info 取消必须中止在途转写请求，而非仅忽略迟到结果
+    expect(mockCancelTranscribe).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveTranscribe?.({ data: { text: '继续' } });
       await stopPromise;
@@ -338,6 +343,32 @@ describe('useVoiceConversation', () => {
     expect(onTranscript).not.toHaveBeenCalled();
     expect(onInsert).not.toHaveBeenCalled();
     expect(result.current.status).toBe('idle');
+  });
+
+  it('卸载时中止在途转写请求', async () => {
+    mockTranscribe.mockImplementation(() => new Promise(() => undefined));
+    const { result, unmount } = renderHook(() =>
+      useVoiceConversation({
+        language: 'auto',
+        submitTrigger: 'release',
+        onTranscript: jest.fn(),
+        onInsert: jest.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    fakeNow += 600;
+    act(() => {
+      void result.current.stop();
+    });
+    await waitFor(() => expect(mockTranscribe).toHaveBeenCalledTimes(1));
+    unmount();
+    expect(mockCancelTranscribe).toHaveBeenCalled();
   });
 
   it('发送失败时回退填入草稿并提示', async () => {

@@ -49,7 +49,7 @@ export function useVoiceConversation({
   onInsert,
 }: UseVoiceConversationParams): VoiceConversationController {
   const [, pushEndpoint] = useSttEndpoint();
-  const [, transcribe] = useSttTranscribe();
+  const [, transcribe, cancelTranscribe] = useSttTranscribe();
   const [status, setStatus] = useState<VoiceConversationStatus>('idle');
   const [error, setError] = useState<VoiceConversationError | null>(null);
   /** 状态镜像（事件回调读取最新值） */
@@ -214,10 +214,12 @@ export function useVoiceConversation({
     updateStatus('recording');
   }, [pushEndpoint, pushEnergies, updateStatus]);
 
-  /** 取消当前录音或转写（不提交、不回填） */
+  /** 取消当前录音或转写（中止在途请求，不提交、不回填） */
   const cancel = useCallback((): void => {
     startTokenRef.current += 1;
     stoppingRef.current = false;
+    // info 中止在途转写请求，避免取消后仍占用服务端资源
+    cancelTranscribe();
     const capture = captureRef.current;
     captureRef.current = null;
     capture?.cancel();
@@ -229,12 +231,13 @@ export function useVoiceConversation({
     if (statusRef.current !== 'idle') {
       updateStatus('idle');
     }
-  }, [pushEndpoint, updateStatus]);
+  }, [cancelTranscribe, pushEndpoint, updateStatus]);
 
-  // info 卸载时释放麦克风与端点会话
+  // info 卸载时中止在途转写，并释放麦克风与端点会话
   useEffect(() => {
     return () => {
       startTokenRef.current += 1;
+      cancelTranscribe();
       const capture = captureRef.current;
       captureRef.current = null;
       capture?.cancel();
@@ -244,7 +247,7 @@ export function useVoiceConversation({
         void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
       }
     };
-  }, [pushEndpoint]);
+  }, [cancelTranscribe, pushEndpoint]);
 
   return { status, error, start, stop, cancel, clearError };
 }

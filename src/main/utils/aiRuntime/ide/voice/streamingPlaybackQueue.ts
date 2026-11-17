@@ -93,6 +93,9 @@ export class StreamingPlaybackQueue {
   begin(options: BeginQueueOptions = {}): void {
     if (this.#isActive()) {
       this.clear();
+    } else {
+      // info 即使本队列空闲也可能有手动朗读在播，新流必须抢占全局播放
+      this.#sink.stop();
     }
     this.#entry = options.entry ?? this.#defaultEntry;
     this.#generation += 1;
