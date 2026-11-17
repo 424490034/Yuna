@@ -12,6 +12,12 @@ const mockService = {
   setConfig: jest.fn(),
 } as unknown as CodeCliAcpService;
 
+jest.mock('../../../../aiRuntime/ide/chat/ideAsyncJobs', () => ({
+  takeDeferredAsyncResults: jest.fn(() => []),
+  restoreDeferredAsyncResults: jest.fn(),
+  setAutonomousTurnDeferral: jest.fn(),
+}));
+
 jest.mock('../../../../codeCliAcp/service', () => ({
   CodeCliAcpService: jest.fn(),
   AcpServiceError: class extends Error {
@@ -43,6 +49,7 @@ jest.mock('../../ideAsync/chatRpc', () => ({
     mockMessagesByThread.set(threadId, list);
     return id;
   },
+  persistDeferredAsyncResultAside: jest.fn(),
   appendIdeAcpAssistantMessage: (threadId: string, text: string, cliId: string) => {
     if (!text.trim()) return null;
     const list = mockMessagesByThread.get(threadId) ?? [];
@@ -134,6 +141,7 @@ type ChatRpcMock = {
   clearIdeAcpBinding: (threadId: string) => void;
   appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => string | null;
   appendIdeAcpAssistantMessage: (threadId: string, text: string, cliId: string) => string | null;
+  persistDeferredAsyncResultAside: (threadId: string, message: unknown) => void;
   __getMockSnapshotForTest?: () => { messages: Record<string, unknown[]> };
 };
 const chatRpcMock = chatRpcModule as unknown as ChatRpcMock;
@@ -180,6 +188,28 @@ describe('codeCliAcp handlers', () => {
   it('prompt 非文本块显式拒绝', async () => {
     const result = await handlers.acpPromptHandler({ threadId: 't1', blocks: [{ type: 'image' } as never] });
     expect(result).toMatchObject({ error: { message: '仅支持文本消息' } });
+  });
+
+  // info 上一轮结束后到达的后台结果：并入下一条 prompt（不启动隐形轮）并落可见卡片
+  it('暂存后台结果并入下一条 prompt 并落可见卡片', async () => {
+    const jobs = jest.requireMock('../../../../aiRuntime/ide/chat/ideAsyncJobs') as {
+      takeDeferredAsyncResults: jest.Mock;
+      restoreDeferredAsyncResults: jest.Mock;
+    };
+    const buffered = {
+      kind: 'async-result',
+      text: '后台结果正文',
+      jobs: [{ jobId: 'job-1', type: 'bash', status: 'completed', startTime: 1, label: 'sleep 1' }],
+    };
+    jobs.takeDeferredAsyncResults.mockReturnValueOnce([buffered]);
+    (mockService.prompt as jest.Mock).mockResolvedValue(undefined);
+    await handlers.acpPromptHandler({ threadId: 't1', blocks: [{ type: 'text', text: 'hi' }] });
+    await flushAsync();
+    expect(mockService.prompt).toHaveBeenCalledWith('t1', [
+      { type: 'text', text: '后台结果正文' },
+      { type: 'text', text: 'hi' },
+    ]);
+    expect(chatRpcMock.persistDeferredAsyncResultAside).toHaveBeenCalledWith('t1', buffered);
   });
 
   // info T46 换绑解锁：线程已绑定其他 CLI 时允许切换（由 service 关闭旧会话后以新 cliId 重建）

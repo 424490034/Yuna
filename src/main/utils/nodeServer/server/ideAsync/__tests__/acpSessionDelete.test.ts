@@ -13,7 +13,14 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
-import { clearIdeChatStore, readSnapshot, resetIdeAcpThreadAfterDelete, writeSnapshot } from '../chatRpc';
+import {
+  clearIdeChatStore,
+  persistIdeAcpUsage,
+  readIdeAcpUsage,
+  readSnapshot,
+  resetIdeAcpThreadAfterDelete,
+  writeSnapshot,
+} from '../chatRpc';
 import { clearWindowRootsForTest } from '../workspaceWindowRoots';
 import { sessionFilePath } from '../../../../aiRuntime/ide/session/sessionStoreCore';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
@@ -85,6 +92,15 @@ function seedAcpThread(threadId: string, withContent = true, writeFile = true): 
       gen: 0,
       cwd: ROOT,
     };
+    snapshot.codeCliAcpUsage[threadId] = {
+      inputTokens: 10,
+      outputTokens: 20,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costAmount: 0.1,
+      costCurrency: 'USD',
+      updatedAt: now,
+    };
   }
   writeSnapshot(snapshot);
   return writeFile ? seedSessionFile(threadId) : threadSessionFile(threadId);
@@ -123,7 +139,24 @@ describe('resetIdeAcpThreadAfterDelete', () => {
     expect(thread?.tokenUsage).toBeUndefined();
     expect(snapshot.messages['t1']).toBeUndefined();
     expect(snapshot.codeCliAcpBindings['t1']).toBeUndefined();
+    expect(snapshot.codeCliAcpUsage['t1']).toBeUndefined();
     await until(() => !fs.existsSync(file));
+  });
+
+  it('ACP 用量快照可落盘回读，并在删除会话时清理', async () => {
+    seedAcpThread('t4', true);
+    persistIdeAcpUsage('t4', {
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 0,
+      costAmount: 0.3,
+      costCurrency: 'USD',
+      updatedAt: Date.now(),
+    });
+    expect(readIdeAcpUsage('t4')).toMatchObject({ inputTokens: 100, costAmount: 0.3 });
+    await resetIdeAcpThreadAfterDelete('t4');
+    expect(readIdeAcpUsage('t4')).toBeNull();
   });
 
   it('重复删除同一会话幂等，不产生新线程', async () => {

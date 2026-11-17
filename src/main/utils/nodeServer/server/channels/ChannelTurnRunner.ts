@@ -144,6 +144,8 @@ export class ChannelTurnRunner {
         workspaceRoots: [],
       });
       threadId = binding.threadId;
+      // info 渠道线程为外部宿主：无客户端 prompt 时后台结果暂存到下一轮，不自动开轮
+      await this.deps.markExternalHostThread(threadId);
 
       const agentPrompt =
         !profile.systemPrompt && profile.agentId

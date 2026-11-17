@@ -208,6 +208,34 @@ export interface PendingElicitation {
   deadline: number;
 }
 
+// info usage 成本（CLI 上报的会话累计金额）
+export interface AcpUsageCostInfo {
+  // info 金额
+  amount: number;
+  // info 币种（ISO 4217）
+  currency: string;
+}
+
+// info 会话用量上报（简形状 used/size 与富形状 token 分腿/累计成本兼容）
+export interface AcpUsageReport {
+  // info 上下文已用 token
+  used?: number;
+  // info 上下文窗口 token
+  total?: number;
+  // info 累计输入 token
+  inputTokens?: number;
+  // info 累计输出 token
+  outputTokens?: number;
+  // info 累计缓存读取 token
+  cacheReadTokens?: number;
+  // info 累计缓存写入 token
+  cacheWriteTokens?: number;
+  // info 累计总 token
+  totalTokens?: number;
+  // info 会话累计成本
+  cost?: AcpUsageCostInfo;
+}
+
 // info 工具调用内容块：正文或 diff（文件编辑展示）
 export type AcpToolCallContent =
   | { type: 'content'; text: string }
@@ -261,7 +289,7 @@ export type NormalizedAcpUpdate =
       kind: 'config_sync';
       model?: string;
       mode?: string;
-      usage?: { used?: number; total?: number };
+      usage?: AcpUsageReport;
       // info YOLO 开关态回推（T26：setConfig 变更后同步渲染层展示）
       yoloAutoAnswer?: boolean;
     }

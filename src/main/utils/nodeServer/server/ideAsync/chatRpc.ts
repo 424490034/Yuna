@@ -663,6 +663,7 @@ import {
 import type { AgentWaitStatus } from '../../../aiRuntime/ide/chat/agentActionsCore';
 // info 编码 CLI ACP 绑定类型（T20 会话锁定；与渲染层/服务层共享同一类型源）
 import type { CodeCliAcpBinding } from '../../../../../shared/types/codeCliAcp';
+import type { AcpUsageSnapshot } from '../../../codeCliAcp/acpUsageCostCore';
 // info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
   flattenStructuredAssistantText,
@@ -934,6 +935,8 @@ interface IdeChatSnapshot {
   compactionSavings?: Record<string, CompactionSavingsJournal>;
   /** 每线程编码 CLI ACP 绑定（T20 threadId:cliId 会话锁定；进程注册表/acpSessionId 重放恢复数据源） */
   codeCliAcpBindings: Record<string, CodeCliAcpBinding>;
+  /** 每线程 ACP 会话累计用量快照（用量/成本回读与重载恢复基线） */
+  codeCliAcpUsage: Record<string, AcpUsageSnapshot>;
   /** 待补偿丢弃轮标记（threadId → 已从快照移除但 JSONL 折叠未完成的 entry id，重载时过滤防复活） */
   pendingTurnDiscards?: Record<string, string[]>;
 }
@@ -972,6 +975,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   pendingQueues: {},
   pausedQueueThreads: {},
   codeCliAcpBindings: {},
+  codeCliAcpUsage: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -1185,6 +1189,10 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
         ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
         : EMPTY_SNAPSHOT().codeCliAcpBindings,
+    codeCliAcpUsage:
+      raw?.codeCliAcpUsage && typeof raw.codeCliAcpUsage === 'object'
+        ? (raw.codeCliAcpUsage as Record<string, AcpUsageSnapshot>)
+        : EMPTY_SNAPSHOT().codeCliAcpUsage,
     // info 待补偿丢弃轮标记：重载后据此过滤未折叠空轮，避免被丢弃轮复活
     pendingTurnDiscards: normalizePendingTurnDiscards(raw?.pendingTurnDiscards),
     // info xd 挂载 notice 历史回读（resume 重播种源；缺失时为空对象，防重启后重复公告破前缀缓存）
@@ -2931,6 +2939,30 @@ export function clearIdeAcpBinding(threadId: string): void {
   }
 }
 
+/** 读取线程的 ACP 会话累计用量快照（重载恢复基线；无记录返回 null） */
+export function readIdeAcpUsage(threadId: string): AcpUsageSnapshot | null {
+  return readSnapshot().codeCliAcpUsage[threadId] ?? null;
+}
+
+/** 写入线程的 ACP 会话累计用量快照（线程已删时忽略） */
+export function persistIdeAcpUsage(threadId: string, snapshot: AcpUsageSnapshot): void {
+  const snapshotState = readSnapshot();
+  if (!snapshotState.threads.some((t) => t.id === threadId)) {
+    return;
+  }
+  snapshotState.codeCliAcpUsage[threadId] = snapshot;
+  writeSnapshot(snapshotState);
+}
+
+/** 清除线程的 ACP 用量快照（会话删除/线程删除联动） */
+export function clearIdeAcpUsage(threadId: string): void {
+  const snapshotState = readSnapshot();
+  if (snapshotState.codeCliAcpUsage[threadId]) {
+    delete snapshotState.codeCliAcpUsage[threadId];
+    writeSnapshot(snapshotState);
+  }
+}
+
 /** ACP 用户消息落库（T20：binding 元数据进消息 meta；更新 thread 时间戳与 hasUserMessages）；返回消息 id（线程不存在 null） */
 export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: string): string | null {
   const snapshot = readSnapshot();
@@ -3079,6 +3111,7 @@ export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ 
     delete snapshot.pausedQueueThreads[threadId];
   }
   delete snapshot.codeCliAcpBindings[threadId];
+  delete snapshot.codeCliAcpUsage[threadId];
   delete thread.tokenUsage;
   delete thread.fileStates;
   delete thread.titleSource;
@@ -4826,6 +4859,17 @@ function persistAsyncResultConsumedMessage(
   }
   const history = snapshot.messages[threadId] ?? [];
   const head = message.jobs[0];
+  // info 同一任务结果只落一次可见卡片（投递重试/跨 prompt 合并不重复展示）
+  if (
+    head &&
+    history.some(
+      (item) =>
+        item.role === 'user' &&
+        item.meta?.asyncJob?.jobId === head.jobId,
+    )
+  ) {
+    return;
+  }
   history.push({
     id: createIdeChatMessageId('user'),
     role: 'user',
@@ -4857,6 +4901,14 @@ function persistAsyncResultConsumedMessage(
     threadId,
     kind: 'async_result',
   });
+}
+
+/** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
+export function persistDeferredAsyncResultAside(
+  threadId: string,
+  message: BuiltAsyncResultMessage,
+): void {
+  persistAsyncResultConsumedMessage(threadId, message);
 }
 
 // info 后台任务日志：单文件 JSON，写盘原子；路径不可用时降级为空存储
@@ -4950,6 +5002,11 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
+  // info 外部宿主线程（ACP 绑定/显式标记）空闲时后台结果只暂存到下一轮，不自动开轮
+  shouldDeferAutonomousTurn: (threadId) => Boolean(readSnapshot().codeCliAcpBindings[threadId]),
+  // info ACP 无轮内折入通道：始终走暂存；内置线程按运行态折入当前轮
+  hasClientPromptInFlight: (threadId) =>
+    readSnapshot().codeCliAcpBindings[threadId] ? false : isIdeChatRunning(threadId),
   // info 线程存在性判据（常驻服务完成通知的投递前提：来源线程已删除则丢弃）
   isThreadKnown: (threadId) => readSnapshot().threads.some((t) => t.id === threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
@@ -9502,6 +9559,8 @@ async function dispatchChatRpcAction(
       }
       // info 联动清理编码 CLI ACP 绑定（T20 会话锁定解除）并关闭 ACP 子进程
       // info （延迟 require 打断循环：codeCliAcp handler 依赖本模块的 persist/append 导出）
+      // info 线程删除联动：ACP 用量快照一并清理（防同 id 线程复用历史成本）
+      delete snapshot.codeCliAcpUsage[threadId];
       if (snapshot.codeCliAcpBindings[threadId]) {
         delete snapshot.codeCliAcpBindings[threadId];
         try {

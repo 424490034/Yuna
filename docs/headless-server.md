@@ -150,8 +150,9 @@ pnpm server:start
 
 MDXP 兼容接口：
 
-- `POST /mdxp` 支持 `yuna/initialize`、`system/ping`、`download/add`、`task/list`、`task/get`、`task/pause`、`task/resume`、`task/remove`、`stats/get`、`engine/status`。
-- `GET /mdxp/events` 使用 SSE 推送 `$/task/progress`、`$/task/completed`、`$/task/error`、`$/stats`。
+- `POST /mdxp` 支持 `yuna/initialize`、`system/ping`、`download/add`、`task/list`、`task/get`、`task/pause`、`task/resume`、`task/cancel`、`task/remove`、`stats/get`、`engine/status`。
+- `task/cancel` 对活动/等待/暂停任务返回 `{ ok, taskId, cancelled, previousStatus }` 回执，并清理历史记录；已停止任务只清理记录。
+- `GET /mdxp/events` 使用 SSE 推送 `$/task/progress`、`$/task/completed`、`$/task/error`、`$/task/cancelled`、`$/stats`；服务优雅关闭时主动结束全部事件流。
 - 远程 CLI 使用设备令牌访问；本机回环仍可免密。
 
 ```bash

@@ -59,6 +59,12 @@ export function createChannelTurnRunnerDeps(): ChannelTurnRunnerDeps {
       );
       clearHeadlessTurnPolicy(threadId);
     },
+    markExternalHostThread: async (threadId) => {
+      const { setAutonomousTurnDeferral } = await import(
+        '../../../aiRuntime/ide/chat/ideAsyncJobs'
+      );
+      setAutonomousTurnDeferral(threadId, true);
+    },
     createHeadlessGate: async (policy, workspaceRoots) => {
       const { createChannelHeadlessGate } = await import(
         '../../../aiRuntime/ide/chat/channelHeadlessGateCore'
