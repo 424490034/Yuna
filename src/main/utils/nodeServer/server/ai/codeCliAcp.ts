@@ -4,11 +4,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
+  AcpElicitationValue,
   AcpErrorKind,
   AcpEventPayload,
   AcpPromptBlock,
   AcpSessionInit,
   CliSpawnSpec,
+  PendingElicitation,
   PendingPermission,
 } from '../../../../../shared/types/codeCliAcp';
 import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConfig } from '../../../../../shared/types/codeCli';
@@ -722,6 +724,33 @@ export async function acpStopHandler(rawInput: unknown): Promise<{ ok: true } | 
   }
 }
 
+// info elicitation 应答（update=同步当前值；accept/decline/cancel=提交动作）
+export async function acpElicitationHandler(rawInput: unknown): Promise<{ ok: boolean } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const input = unwrapInput<{
+      threadId: string;
+      requestId: string;
+      action: 'update' | 'accept' | 'decline' | 'cancel';
+      values?: Record<string, AcpElicitationValue>;
+    }>(rawInput);
+    const threadId = requireThreadId(input?.threadId);
+    if (typeof input?.requestId !== 'string' || input.requestId.length === 0) {
+      throw new AcpServiceError('invalid_params', 'requestId is required');
+    }
+    if (input.action === 'update') {
+      const ok = getService().updateElicitationValues(threadId, input.requestId, input.values ?? {});
+      return { ok };
+    }
+    if (input.action !== 'accept' && input.action !== 'decline' && input.action !== 'cancel') {
+      throw new AcpServiceError('invalid_params', 'action is invalid');
+    }
+    const ok = getService().respondElicitation(threadId, input.requestId, input.action, input.values);
+    return { ok };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
 // info 权限应答
 export async function acpPermissionConfirmHandler(rawInput: unknown): Promise<{ ok: boolean } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
@@ -925,6 +954,7 @@ export async function acpStateHandler(rawInput: unknown): Promise<{
     turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
+    pendingElicitations: PendingElicitation[];
   } | null;
 } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
@@ -943,6 +973,7 @@ export function getAcpRuntimeSnapshotForThread(threadId: string): {
   turnActive: boolean;
   queue: { id: string; text: string }[];
   pendingPermissions: PendingPermission[];
+  pendingElicitations: PendingElicitation[];
 } | null {
   try {
     if (!serviceInstance) {
@@ -956,6 +987,7 @@ export function getAcpRuntimeSnapshotForThread(threadId: string): {
       turnActive: snapshot.turnActive,
       queue: snapshot.queue,
       pendingPermissions: snapshot.pendingPermissions,
+      pendingElicitations: snapshot.pendingElicitations,
     };
   } catch {
     // info 服务异常（测试环境/进程退出）：按无会话处理

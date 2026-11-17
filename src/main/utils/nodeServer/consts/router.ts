@@ -1249,6 +1249,7 @@ export enum NodeIPCServerUrl {
   CodeCliAcpPrompt = '/ai/code-cli/acp/prompt',
   CodeCliAcpStop = '/ai/code-cli/acp/stop',
   CodeCliAcpPermissionConfirm = '/ai/code-cli/acp/permission/confirm',
+  CodeCliAcpElicitation = '/ai/code-cli/acp/elicitation',
   CodeCliAcpPermissionList = '/ai/code-cli/acp/permission/list',
   CodeCliAcpConfigSet = '/ai/code-cli/acp/config/set',
   CodeCliAcpQueueManage = '/ai/code-cli/acp/queue/manage',
@@ -1259,6 +1260,7 @@ export enum NodeIPCServerUrl {
   CodeCliAcpList = '/ai/code-cli/acp/list',
   CodeCliAcpExt = '/ai/code-cli/acp/ext',
   CodeCliAcpClose = '/ai/code-cli/acp/close',
+  CodeCliAcpDeleteSession = '/ai/code-cli/acp/session/delete',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
   CodeCliAcpHandshake = '/ai/code-cli/acp/handshake',
   // info 状态快照（T24：渲染层重载重建 state-snapshot）

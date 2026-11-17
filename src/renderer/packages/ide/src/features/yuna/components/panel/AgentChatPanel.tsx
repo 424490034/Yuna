@@ -38,6 +38,7 @@ import { ServiceListMount } from '../services/ServiceListPanel';
 import { AgentChatAcpStream } from './AgentChatAcpStream';
 import { AgentChatAcpStallBanner } from './AgentChatAcpStallBanner';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
+import { AgentChatAcpElicitationCard } from './AgentChatAcpElicitationCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
@@ -3095,6 +3096,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentChatAcpStallBanner />
 				{/* info 编码 CLI ACP 权限内联卡（T25：挂起权限四选项应答，订阅 acpStreamStore，无挂起不渲染） */}
 				<AgentChatAcpPermissionCard />
+				<AgentChatAcpElicitationCard />
+
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
 			</div>
@@ -3490,3 +3493,4 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</>
 	);
 });
+

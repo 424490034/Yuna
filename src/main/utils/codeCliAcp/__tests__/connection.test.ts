@@ -7,7 +7,11 @@ import { PassThrough } from 'node:stream';
 import { createAcpConnection } from '../connection';
 import { createCliDialect } from '../dialect';
 import { normalizeSessionUpdate } from '../normalize';
-import type { NormalizedAcpUpdate } from '../../../../shared/types/codeCliAcp';
+import type {
+  AcpElicitationAction,
+  AcpElicitationValue,
+  NormalizedAcpUpdate,
+} from '../../../../shared/types/codeCliAcp';
 
 // info 构造被测连接（显式注入 spawnHandle，不经真实 spawn 路径）
 function makeConnection(opts?: {
@@ -31,6 +35,12 @@ function makeConnection(opts?: {
   const events = {
     updates: [] as NormalizedAcpUpdate[],
     permissionRequests: [] as { toolCallId: string; respond: (v: string | null) => void }[],
+    elicitationRequests: [] as {
+      requestId: string;
+      form: { message: string; fields: { name: string; title: string }[] };
+      initialValues: Record<string, unknown>;
+      respond: (response: { action: AcpElicitationAction; content?: Record<string, AcpElicitationValue> }) => void;
+    }[],
     exitCodes: [] as (number | null)[],
     stderr: [] as string[],
   };
@@ -48,6 +58,14 @@ function makeConnection(opts?: {
       },
       onPermissionRequest: (req, respond) => {
         events.permissionRequests.push({ toolCallId: req.toolCallId, respond });
+      },
+      onElicitationRequest: (request, respond) => {
+        events.elicitationRequests.push({
+          requestId: request.requestId,
+          form: request.form,
+          initialValues: request.initialValues,
+          respond,
+        });
       },
       onExit: (code) => events.exitCodes.push(code),
       onStderr: (chunk) => events.stderr.push(chunk),
@@ -261,6 +279,55 @@ describe('createAcpConnection', () => {
       params: { update: { sessionUpdate: 'session_end' } },
     });
     await expect(pending).resolves.toEqual({ stopReason: 'end_turn' });
+  }, 10_000);
+
+  // info elicitation：重复问题/字段去重后上抛，应答按当前值回写
+  it('elicitation/create 投影表单并回写应答', async () => {
+    const { conn, childStdout, stdinChunks, events } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-elicit');
+    writeLine(childStdout, {
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'elicitation/create',
+      params: {
+        mode: 'form',
+        message: '目标\n\n目标\n\n请确认副本数',
+        requestedSchema: {
+          type: 'object',
+          required: ['replicas', 'replicas'],
+          properties: {
+            target: { type: 'string', title: '目标', enum: ['staging', 'prod'] },
+            target__other: { type: 'string', title: '其他目标' },
+            replicas: { type: 'integer', title: '副本数', default: 2 },
+          },
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(events.elicitationRequests).toHaveLength(1);
+    const request = events.elicitationRequests[0];
+    expect(request?.form.message).toBe('请确认副本数');
+    expect(request?.form.fields.map((field) => field.name)).toEqual(['target', 'target__other', 'replicas']);
+    expect(request?.initialValues).toEqual({ replicas: 2 });
+    request?.respond({ action: 'accept', content: { replicas: 3 } });
+    await new Promise((r) => setTimeout(r, 20));
+    const response = stdinChunks.find((chunk) => chunk.includes('"id":77'));
+    expect(JSON.parse(response ?? '{}').result).toEqual({ action: 'accept', content: { replicas: 3 } });
+  }, 10_000);
+
+  // info 无法投影（url 模式）时回传 cancel，宿主不永久等待
+  it('url elicitation 回传 cancel', async () => {
+    const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-url');
+    writeLine(childStdout, {
+      jsonrpc: '2.0',
+      id: 78,
+      method: 'elicitation/create',
+      params: { mode: 'url', message: '打开授权链接' },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const response = stdinChunks.find((chunk) => chunk.includes('"id":78'));
+    expect(JSON.parse(response ?? '{}').result).toEqual({ action: 'cancel' });
   }, 10_000);
 
   // info 方言 absorb：命中行不进 jsonrpc 解析（不崩溃不产生事件）

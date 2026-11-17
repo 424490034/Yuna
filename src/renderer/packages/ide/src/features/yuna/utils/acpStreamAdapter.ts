@@ -8,6 +8,7 @@ import type {
   AcpPlanEntry,
   AcpSessionState,
   AcpToolCallContent,
+  PendingElicitation,
   PendingPermission,
 } from '../../../../../../../shared/types/codeCliAcp';
 import { sanitizeAcpRawOutput, type AcpRawOutput } from './acpToolOutput';
@@ -63,6 +64,8 @@ export type AcpChatDraft = {
   stateMessage?: string;
   // info 挂起权限列表（lifecycle.permission_pending 全量覆盖；T25 权限卡数据源）
   pendingPermissions: PendingPermission[];
+  // info 待填写 elicitation 表单（lifecycle.elicitation_pending 全量覆盖）
+  pendingElicitations: PendingElicitation[];
   // info 消息队列（lifecycle.queue_sync 全量覆盖；T27 队列 UI 数据源）
   queue: { id: string; text: string }[];
   // info 回合无响应提示（lifecycle.turn_stalled 写入；回合活动/终结后清空）
@@ -100,6 +103,7 @@ export function createEmptyAcpChatDraft(): AcpChatDraft {
     config: {},
     sessionState: null,
     pendingPermissions: [],
+  pendingElicitations: [],
     queue: [],
     stall: null,
   };
@@ -336,7 +340,7 @@ export function applyAcpEvent(
         ...(life.message ? { stateMessage: life.message } : {}),
         stall: null,
         ...(life.state === 'error'
-          ? { queue: [], pendingPermissions: [], blocks: [] }
+          ? { queue: [], pendingPermissions: [], pendingElicitations: [], blocks: [] }
           : {}),
       };
     } else if (life.kind === 'turn_finished') {
@@ -345,6 +349,10 @@ export function applyAcpEvent(
       next = { ...draft, blocks: [], queue: [], stall: null };
     } else if (life.kind === 'permission_pending') {
       next = { ...draft, pendingPermissions: life.list };
+    } else if (life.kind === 'elicitation_pending') {
+      next = { ...draft, pendingElicitations: life.list };
+    } else if (life.kind === 'elicitation_closed') {
+      next = { ...draft, pendingElicitations: draft.pendingElicitations.filter((item) => item.requestId !== life.requestId) };
     } else if (life.kind === 'queue_sync') {
       next = { ...draft, queue: life.items };
     }
