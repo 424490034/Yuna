@@ -15,6 +15,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
+import { LOG_PATH } from '../../../../config/folderAssets';
 import type { LogicFuncProps } from '../../router';
 import {
   createTurnLatencyCollector,
@@ -7304,11 +7305,25 @@ function interceptDebugBundleCommand(
   writeSnapshot(snapshot);
 
   const dir = path.join(app.getPath('userData'), 'runtime-debug');
-  appendCompactCommandResult(yunaWinId, threadId, '正在生成运行时调试包…');
+  const storeRoot = sessionStoreRoot();
+  // info 会话文件与产物目录同源：<root>/<workspaceKey>/<threadId>.jsonl 与同名目录
+  const sessionFile = storeRoot
+    ? sessionFilePath({
+        root: storeRoot,
+        workspaceKey: thread.workspaceRoot ?? 'untitled',
+        threadId,
+      })
+    : undefined;
+  const artifactsDir = sessionFile ? sessionFile.replace(/\.jsonl$/, '') : undefined;
+  appendCompactCommandResult(yunaWinId, threadId, '正在生成运行时调试包');
   void writeRuntimeDebugBundle({
     threadId,
     modelId: '',
     dir,
+    archive: true,
+    ...(sessionFile ? { sessionFile } : {}),
+    ...(artifactsDir ? { artifactsDir } : {}),
+    logsDir: LOG_PATH,
     notes: ['source=slash-command'],
   })
     .then((file) => {

@@ -12,6 +12,7 @@ import { createProfiler, type ProfileAggregate, type ProfileSpan, type Profiler 
 import { buildDebugBundle, type DebugBundle } from '../../core/debugBundleCore';
 import { buildDegradedDebugBundle } from '../../core/debugBundleStoreCore';
 import { writeDebugBundleToDir } from '../../core/debugBundleFileStore';
+import { createDebugBundleArchive } from '../../core/debugBundleArchive';
 import {
   attributeCosts,
   type CostAttributionResult,
@@ -194,8 +195,16 @@ export interface RuntimeDebugBundleInput {
   errors?: readonly unknown[];
   /** 备注（可选） */
   notes?: readonly string[];
-  /** 落盘目录覆盖（命令入口显式指定时优先于环境变量） */
+  /** 输出目录（缺省回落到环境变量指定目录） */
   dir?: string;
+  /** 会话 JSONL 路径（提供时进入归档） */
+  sessionFile?: string;
+  /** 会话产物目录（提供时进入归档） */
+  artifactsDir?: string;
+  /** 日志目录（提供时按上限采集日志尾） */
+  logsDir?: string;
+  /** 是否生成 tar.gz；提供会话/日志来源时默认开启 */
+  archive?: boolean;
 }
 
 /** 是否启用调试包落盘 */
@@ -240,6 +249,27 @@ export async function writeRuntimeDebugBundle(
   } catch {
     // info 组装失败时降级为最小包，仍走统一脱敏
     bundle = buildDegradedDebugBundle({ reason: 'assemble-failed' });
+  }
+  const shouldArchive =
+    input.archive === true || Boolean(input.sessionFile || input.logsDir || input.artifactsDir);
+  if (shouldArchive) {
+    const archived = await createDebugBundleArchive({
+      dir,
+      threadId: input.threadId,
+      bundle,
+      ...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
+      ...(input.artifactsDir ? { artifactsDir: input.artifactsDir } : {}),
+      ...(input.logsDir ? { logsDir: input.logsDir } : {}),
+    });
+    if (archived.degraded) {
+      aiLogger.warn(
+        `[runtime-observability] 调试包归档降级: thread=${input.threadId} path=${archived.path ?? 'none'}`,
+      );
+    }
+    for (const warning of archived.warnings) {
+      aiLogger.warn(`[runtime-observability] 调试包归档告警: ${warning}`);
+    }
+    return archived.path;
   }
   const result = await writeDebugBundleToDir({ dir, threadId: input.threadId, bundle });
   if (result.degraded) {

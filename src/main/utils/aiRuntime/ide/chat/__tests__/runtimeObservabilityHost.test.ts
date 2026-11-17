@@ -26,7 +26,7 @@ import {
   writeRuntimeDebugBundle,
 } from '../runtimeObservabilityHost';
 
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -242,6 +242,29 @@ describe('runtimeObservabilityHost', () => {
     const raw = await readFile(file as string, 'utf8');
     expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(1024);
     expect(raw).toContain('truncation');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('提供会话与日志来源时输出 tar.gz 归档', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'runtime-debug-archive-'));
+    const sessionFile = path.join(dir, 'thread-a.jsonl');
+    const artifactsDir = path.join(dir, 'thread-a');
+    const logsDir = path.join(dir, 'logs');
+    await writeFile(sessionFile, '{"role":"user"}\n', 'utf8');
+    await mkdir(artifactsDir, { recursive: true });
+    await writeFile(path.join(artifactsDir, 'out.txt'), 'artifact', 'utf8');
+    await mkdir(logsDir, { recursive: true });
+    await writeFile(path.join(logsDir, 'app.log'), 'log-line\n', 'utf8');
+    process.env[RUNTIME_DEBUG_DIR_ENV] = dir;
+    const file = await writeRuntimeDebugBundle({
+      threadId: 't-archive',
+      modelId: 'm1',
+      sessionFile,
+      artifactsDir,
+      logsDir,
+    });
+    expect(file).toBeTruthy();
+    expect(path.basename(file as string)).toMatch(/\.tar\.gz$/);
     await rm(dir, { recursive: true, force: true });
   });
 
