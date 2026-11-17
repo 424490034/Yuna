@@ -56,7 +56,8 @@ export type MediaReadTarget =
   | { kind: 'pdf'; filePath: string }
   | { kind: 'pdf-page'; filePath: string; page: number }
   | { kind: 'archive-list'; filePath: string; format: ArchiveFormat }
-  | { kind: 'archive-member'; filePath: string; format: ArchiveFormat; member: string };
+  | { kind: 'archive-member'; filePath: string; format: ArchiveFormat; member: string }
+  | { kind: 'office'; filePath: string; format: 'docx' | 'xlsx' | 'pptx' };
 
 /** 媒体读取错误分类 */
 export type MediaReadErrorKind =
@@ -80,6 +81,10 @@ export type MediaReadErrorKind =
   | 'pdf_page_not_found'
   | 'pdf_corrupt'
   | 'pdf_encrypted'
+  | 'office_parse_failed'
+  | 'office_dependency_missing'
+  | 'office_file_too_large'
+  | 'office_no_text'
   | 'read_failed';
 
 /** 媒体读取失败结果 */

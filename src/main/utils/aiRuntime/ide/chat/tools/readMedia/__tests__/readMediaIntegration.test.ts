@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { Document, Packer, Paragraph } from 'docx';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
@@ -48,6 +49,15 @@ function expectText(output: MediaReadOutput | null, marker = ''): string {
   return output;
 }
 
+
+/** 生成测试用 DOCX */
+async function createDocx(): Promise<void> {
+  const document = new Document({
+    sections: [{ children: [new Paragraph('Office read body')] }],
+  });
+  await writeFile(join(workspaceRoot, 'report.docx'), await Packer.toBuffer(document));
+}
+
 /** 生成测试用 zip */
 async function createZip(largeText = 'hello world'): Promise<void> {
   const zip = new JSZip();
@@ -59,6 +69,14 @@ async function createZip(largeText = 'hello world'): Promise<void> {
 }
 
 describe('readMediaTarget', () => {
+  it('抽取 Office 文档文本', async () => {
+    await createDocx();
+    const text = await readMediaTarget({ workspaceRoot, targetPath: 'report.docx' });
+    const delivered = expectText(text, '（Office 文档）');
+    expect(delivered).toContain('Office document: report.docx (docx)');
+    expect(delivered).toContain('Office read body');
+  });
+
   it('非媒体目标返回 null', async () => {
     await expect(
       readMediaTarget({ workspaceRoot, targetPath: 'notes.txt' }),
@@ -188,3 +206,5 @@ describe('readMediaTarget', () => {
     expect(cleanup.scanned).toBeGreaterThan(0);
   });
 });
+
+

@@ -5,7 +5,8 @@
  * 失败统一转为可读错误，不向调用方抛出。
  */
 
-import { stat, type Stats } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 
 import { archiveIndexCache, type ArchiveCacheIdentity, type ArchiveIndexSnapshot } from './archiveIndexCache';
 import {

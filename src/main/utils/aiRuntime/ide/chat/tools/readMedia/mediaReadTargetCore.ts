@@ -20,6 +20,16 @@ const ARCHIVE_SUFFIXES: ReadonlyArray<{ suffix: string; format: ArchiveFormat }>
   { suffix: '.iso', format: 'iso' },
 ];
 
+/** Office 文档后缀 */
+const OFFICE_SUFFIXES: ReadonlyArray<{
+  suffix: string;
+  format: 'docx' | 'xlsx' | 'pptx';
+}> = [
+  { suffix: '.docx', format: 'docx' },
+  { suffix: '.xlsx', format: 'xlsx' },
+  { suffix: '.pptx', format: 'pptx' },
+];
+
 /**
  * 按文件名后缀判定归档格式（仅扩展名，不读取内容）。
  * 无归档后缀时返回 null。
@@ -55,6 +65,12 @@ export function parseMediaReadTarget(rawPath: string): MediaReadTarget | null {
   // PDF 仅识别整路径结尾形态；带其它后缀时交回原管道
   if (lower.endsWith('.pdf')) {
     return { kind: 'pdf', filePath: rawPath };
+  }
+  // Office 文档按扩展名分流到文本抽取
+  for (const { suffix, format } of OFFICE_SUFFIXES) {
+    if (lower.endsWith(suffix)) {
+      return { kind: 'office', filePath: rawPath, format };
+    }
   }
   // 归档后缀可能出现在目录名中：逐个出现位置检查其后是否紧跟结尾或成员分隔符
   for (const { suffix, format } of ARCHIVE_SUFFIXES) {

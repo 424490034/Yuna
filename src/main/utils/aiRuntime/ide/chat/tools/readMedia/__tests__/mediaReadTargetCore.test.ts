@@ -62,6 +62,24 @@ describe('parseMediaReadTarget', () => {
     });
   });
 
+  it('识别 Office 文档文本抽取目标', () => {
+    expect(parseMediaReadTarget('docs/report.docx')).toEqual({
+      kind: 'office',
+      filePath: 'docs/report.docx',
+      format: 'docx',
+    });
+    expect(parseMediaReadTarget('data.XLSX')).toEqual({
+      kind: 'office',
+      filePath: 'data.XLSX',
+      format: 'xlsx',
+    });
+    expect(parseMediaReadTarget('deck.pptx')).toEqual({
+      kind: 'office',
+      filePath: 'deck.pptx',
+      format: 'pptx',
+    });
+  });
+
   it('目录名含归档后缀时不误判', () => {
     expect(parseMediaReadTarget('dir.zip/readme.md')).toBeNull();
   });

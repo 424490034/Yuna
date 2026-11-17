@@ -1,6 +1,6 @@
 /**
  * readMediaIntegration — read 媒体目标编排层。
- * 解析 PDF/归档目标并交给模型；超大结果写临时文档供 read 回读。
+ * 解析 PDF/归档/Office 目标并交给模型；超大结果写临时文档供 read 回读。
  */
 
 import { isAbsolute, join, basename } from 'node:path';
@@ -11,10 +11,10 @@ import {
   type ImageToolResultContent,
 } from '../../viewImageCore';
 import { READ_OUTPUT_MAX_CHARS } from '../../workspaceToolsCore';
+import { extractOfficeDocument } from '../../../docs/officeDocService';
 import { parseJsonReadRequest } from '../jsonQueryCore';
 import { renderJsonQueryRead } from '../jsonReadIntegration';
 import {
-  formatByteSize,
   isBinaryBuffer,
   renderArchiveBinaryNotice,
   renderArchiveMemberList,
@@ -23,69 +23,30 @@ import {
 import { listArchiveMembers, readArchiveMember } from './archiveReadService';
 import { formatMediaReadFailure } from './mediaReadCoreTypes';
 import { parseMediaReadTarget } from './mediaReadTargetCore';
+import { deliverText } from './mediaTextDelivery';
 import { renderPdfPageImage } from './pdfPageImageService';
 import { renderPdfText } from './pdfTextCore';
 import { extractPdfText } from './pdfTextService';
-import { TempDocumentStore, type TempDocumentCleanupResult } from './tempDocumentStore';
 
-/** 临时文档相对目录（工作区相对路径，落在 read 白名单内） */
-export const MEDIA_DOCUMENT_REL_DIR = '.yuna/local/media-docs';
+export { MEDIA_DOCUMENT_REL_DIR, cleanupWorkspaceTempDocuments } from './mediaTextDelivery';
 
-/** 媒体读取输出：文本说明或图像多模态内容 */
+/** 媒体读取返回的文本说明或图像多模态内容 */
 export type MediaReadOutput = string | ImageToolResultContent;
 
-/** 编排入参 */
+/** 读取上下文 */
 export interface MediaReadContext {
   /** 工作区根 */
   workspaceRoot: string;
   /** read 原始目标（含归档成员后缀） */
   targetPath: string;
-  /** 输出字符上限（缺省复用 read 统一预算） */
+  /** 输出字符上限（缺省沿用 read 统一预算） */
   maxOutputChars?: number;
 }
 
-/** 把目标路径解析为绝对路径 */
+/** 目标路径解析为绝对路径 */
 function resolveTargetPath(workspaceRoot: string, filePath: string): string {
   return isAbsolute(filePath) ? filePath : join(workspaceRoot, filePath);
 }
-
-/** 创建临时文档存储（工作区相对目录内，展示路径同为工作区相对路径） */
-function createDocumentStore(workspaceRoot: string): TempDocumentStore {
-  return new TempDocumentStore({
-    rootDir: join(workspaceRoot, ...MEDIA_DOCUMENT_REL_DIR.split('/')),
-    displayPrefix: MEDIA_DOCUMENT_REL_DIR,
-  });
-}
-
-/**
- * 交付文本：未超上限直接返回；超限时先写临时文档再返回预览与工作区相对路径。
- * 临时文档写入失败时降级为截断预览，不影响本次读取。
- */
-async function deliverText(input: {
-  text: string;
-  workspaceRoot: string;
-  suggestedName: string;
-  maxOutputChars: number;
-}): Promise<string> {
-  if (input.text.length <= input.maxOutputChars) {
-    return input.text;
-  }
-  const preview = input.text.slice(0, input.maxOutputChars);
-  try {
-    const store = createDocumentStore(input.workspaceRoot);
-    const ref = await store.create({ suggestedName: input.suggestedName, content: input.text });
-    if (!ref) {
-      return `${preview}\n\n[内容超过输出上限，临时文档写入失败；请缩小读取范围]`;
-    }
-    return (
-      `${preview}\n\n[完整内容已存入临时文档]\nPath: ${ref.displayPath}\n` +
-      `[${formatByteSize(ref.bytes)}，保留 24 小时；用 read 读取上述相对路径获取全文]`
-    );
-  } catch {
-    return `${preview}\n\n[内容超过输出上限，临时文档写入失败；请缩小读取范围]`;
-  }
-}
-
 /**
  * 读取媒体目标。
  * 返回 null 表示目标不是 PDF/归档，调用方继续原读取管道；
@@ -149,6 +110,21 @@ export async function readMediaTarget(
         text: renderPdfText({ sourceName: target.filePath, value: result.value }),
         workspaceRoot: context.workspaceRoot,
         suggestedName: `${basename(target.filePath)}.txt`,
+        maxOutputChars,
+      });
+    }
+    if (target.kind === 'office') {
+      const result = await extractOfficeDocument({
+        filePath,
+        format: target.format,
+      });
+      if (!result.ok) {
+        return formatMediaReadFailure(result);
+      }
+      return deliverText({
+        text: `Office document: ${target.filePath} (${result.value.format})\n\n${result.value.markdown}`,
+        workspaceRoot: context.workspaceRoot,
+        suggestedName: `${basename(target.filePath)}.md`,
         maxOutputChars,
       });
     }
@@ -234,16 +210,4 @@ export async function readMediaTarget(
     return `error read_failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
-
-/** 回收工作区临时媒体文档（TTL + 容量；失败不影响调用方） */
-export async function cleanupWorkspaceTempDocuments(
-  workspaceRoot: string,
-): Promise<TempDocumentCleanupResult> {
-  try {
-    return await createDocumentStore(workspaceRoot).cleanup();
-  } catch {
-    return { removed: [], failed: [], scanned: 0 };
-  }
-}
-
 

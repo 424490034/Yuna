@@ -81,7 +81,10 @@ const DEFAULT_DEPS: PdfPageRenderDeps = {
   makeTempDir: () => fsp.mkdtemp(path.join(os.tmpdir(), 'yuna-pdf-page-')),
   removeTempDir: (dir) => fsp.rm(dir, { recursive: true, force: true }),
   readFile: (file) => fsp.readFile(file),
-  statFile: (file) => fsp.stat(file),
+  statFile: async (file) => {
+    const info = await fsp.stat(file);
+    return { isFile: info.isFile(), size: info.size };
+  },
   probePdf: probePdfPageCount,
 };
 
