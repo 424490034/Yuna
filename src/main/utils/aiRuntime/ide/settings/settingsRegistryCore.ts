@@ -152,6 +152,20 @@ export function lookupSetting(id: string): SettingHandle | undefined {
   return byId.get(id);
 }
 
+// info 从注册表注销单个设置（插件停用时回收贡献）
+export function unregisterSetting(id: string): boolean {
+  const handle = byId.get(id);
+  if (!handle) {
+    return false;
+  }
+  byId.delete(id);
+  const index = ordered.indexOf(handle);
+  if (index >= 0) {
+    ordered.splice(index, 1);
+  }
+  return true;
+}
+
 // info 清空注册表（测试用）
 export function clearSettingsForTests(): void {
   byId.clear();

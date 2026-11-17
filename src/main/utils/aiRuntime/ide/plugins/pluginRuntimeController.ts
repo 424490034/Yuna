@@ -1,0 +1,250 @@
+/**
+ * pluginRuntimeController — 插件运行时激活/停用编排。
+ *
+ * 口径：
+ * - activate 读取插件贡献并注册设置项；deactivate 注销该插件设置项并移除激活记录；
+ * - disable 等同 deactivate（停用状态由安装元数据 disabled 决定）；
+ * - reload 停用后重新读取清单，失败时回滚旧激活，支持配置热更新不重启进程；
+ * - 单个插件激活失败只记录失败原因，不影响其他插件（失败隔离）。
+ */
+import path from 'node:path';
+
+import type { PluginContributionView } from './pluginContribution';
+import { readContributionForPluginDir, invalidatePluginRuntimeCache } from './pluginRuntimeService';
+import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
+import { unregisterSetting } from '../settings/settingsRegistryCore';
+import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
+import { isLegacyYunaManifestPath, readJsonFile, resolvePluginManifestPathSync } from './pluginFs';
+import { validatePluginManifest } from './pluginCatalog';
+
+/** 插件安装域 */
+export type PluginRuntimeScope = 'user' | 'project';
+/** 已激活插件记录 */
+export interface PluginRuntimeActivation {
+  /** 规范化安装目录 */
+  installDir: string;
+  /** 安装域 */
+  scope: PluginRuntimeScope;
+  /** 该次激活读取到的贡献 */
+  contribution: PluginContributionView;
+  /** 本次激活负责的设置 id（停用时注销） */
+  settingIds: string[];
+  /** 激活时间戳 */
+  activatedAt: number;
+}
+/** 激活失败记录 */
+export interface PluginActivationFailure {
+  /** 规范化安装目录 */
+  installDir: string;
+  /** 失败原因 */
+  error: string;
+}
+/** 激活结果 */
+export type PluginActivationResult =
+  | { ok: true; activation: PluginRuntimeActivation }
+  | { ok: false; error: string };
+/** 激活目标 */
+export interface PluginActivationTarget {
+  /** 安装目录 */
+  installDir: string;
+  /** 安装域 */
+  scope: PluginRuntimeScope;
+}
+/** 同步结果 */
+export interface PluginActivationSyncResult {
+  /** 本次新激活目录 */
+  activated: string[];
+  /** 本次停用目录 */
+  deactivated: string[];
+  /** 失败列表（隔离，不中断其他插件） */
+  failures: PluginActivationFailure[];
+}
+
+/** 当前激活记录（安装目录 → 记录） */
+const activations = new Map<string, PluginRuntimeActivation>();
+
+/** 当前失败记录（安装目录 → 原因） */
+const failures = new Map<string, string>();
+
+/** 规范化安装目录键 */
+function activationKey(installDir: string): string {
+  return path.resolve(installDir);
+}
+
+/** 自有格式清单严格校验（双生态清单保持宽松兼容） */
+function assertManifestValid(installDir: string): void {
+  const manifestPath = resolvePluginManifestPathSync(installDir);
+  if (!manifestPath || !isLegacyYunaManifestPath(manifestPath)) {
+    return;
+  }
+  const result = validatePluginManifest(readJsonFile<unknown>(manifestPath));
+  if (!result.ok) {
+    throw new Error(`invalid-manifest: ${result.errors.join('; ')}`);
+  }
+}
+
+/** 注册插件设置并返回该插件负责的设置 id */
+function registerSettings(contribution: PluginContributionView): string[] {
+  const settings = contribution.settings ?? [];
+  if (settings.length === 0) {
+    return [];
+  }
+  try {
+    registerPluginSettingDefinitions(settings);
+  } catch {
+    // info 单个设置注册失败不阻断插件激活（错误由注册函数内部逐条隔离）
+  }
+  return settings.map((item) => item.id);
+}
+
+/** 注销记录负责的设置 id */
+function unregisterSettings(settingIds: readonly string[]): void {
+  for (const id of settingIds) {
+    unregisterSetting(id);
+  }
+}
+
+/**
+ * 激活单个插件（幂等）。
+ * @param target 安装目录与域
+ * @returns 激活结果
+ */
+export function activatePlugin(target: PluginActivationTarget): PluginActivationResult {
+  const key = activationKey(target.installDir);
+  const existing = activations.get(key);
+  if (existing && existing.scope === target.scope) {
+    return { ok: true, activation: existing };
+  }
+  if (existing) {
+    deactivatePlugin(key);
+  }
+  try {
+    assertManifestValid(key);
+    const contribution = readContributionForPluginDir(key, target.scope);
+    if (!contribution) {
+      const error = 'plugin-manifest-not-found-or-disabled';
+      failures.set(key, error);
+      return { ok: false, error };
+    }
+    const activation: PluginRuntimeActivation = {
+      installDir: key,
+      scope: target.scope,
+      contribution,
+      settingIds: registerSettings(contribution),
+      activatedAt: Date.now(),
+    };
+    activations.set(key, activation);
+    failures.delete(key);
+    return { ok: true, activation };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    failures.set(key, message);
+    return { ok: false, error: message };
+  }
+}
+
+/**
+ * 停用单个插件（注销设置并移除激活记录）。
+ * @param installDir 安装目录
+ * @returns 是否确有激活记录被移除
+ */
+export function deactivatePlugin(installDir: string): boolean {
+  const key = activationKey(installDir);
+  const record = activations.get(key);
+  if (!record) {
+    return false;
+  }
+  unregisterSettings(record.settingIds);
+  activations.delete(key);
+  return true;
+}
+
+/** 停用插件（与 deactivate 同义，便于调用方表达禁用语义） */
+export function disablePlugin(installDir: string): boolean {
+  return deactivatePlugin(installDir);
+}
+
+/**
+ * 热重载单个插件：停用后按最新清单重新激活。
+ * 激活失败时回滚旧贡献，避免运行中能力被清空。
+ * @param target 安装目录与域
+ * @returns 激活结果
+ */
+export function reloadPlugin(target: PluginActivationTarget): PluginActivationResult {
+  const key = activationKey(target.installDir);
+  const previous = activations.get(key);
+  deactivatePlugin(key);
+  const result = activatePlugin(target);
+  if (!result.ok && previous) {
+    // info 新清单不可用时恢复旧贡献（设置项同步重注册）
+    const restored: PluginRuntimeActivation = {
+      ...previous,
+      settingIds: registerSettings(previous.contribution),
+    };
+    activations.set(key, restored);
+    failures.set(key, result.error);
+    return result;
+  }
+  if (result.ok) {
+    bumpPluginDiscoveryVersion();
+    invalidatePluginRuntimeCache();
+  }
+  return result;
+}
+
+/**
+ * 按目标列表同步激活状态：缺失的停用、新增的激活、失败逐条隔离。
+ * @param targets 期望保持激活的插件
+ * @returns 同步结果
+ */
+export function syncPluginActivations(targets: readonly PluginActivationTarget[]): PluginActivationSyncResult {
+  const desired = new Map<string, PluginRuntimeScope>();
+  for (const target of targets) {
+    desired.set(activationKey(target.installDir), target.scope);
+  }
+  const deactivated: string[] = [];
+  for (const [key, record] of activations) {
+    if (desired.get(key) !== record.scope) {
+      deactivatePlugin(key);
+      deactivated.push(key);
+    }
+  }
+  const activated: string[] = [];
+  const syncFailures: PluginActivationFailure[] = [];
+  for (const [key, scope] of desired) {
+    if (activations.has(key)) {
+      continue;
+    }
+    const result = activatePlugin({ installDir: key, scope });
+    if (result.ok) {
+      activated.push(key);
+    } else {
+      syncFailures.push({ installDir: key, error: result.error });
+    }
+  }
+  return { activated, deactivated, failures: syncFailures };
+}
+
+/** 读取单个激活记录 */
+export function getPluginActivation(installDir: string): PluginRuntimeActivation | undefined {
+  return activations.get(activationKey(installDir));
+}
+
+/** 列出全部激活记录 */
+export function listPluginActivations(): PluginRuntimeActivation[] {
+  return [...activations.values()];
+}
+
+/** 列出全部激活失败记录 */
+export function listPluginActivationFailures(): PluginActivationFailure[] {
+  return [...failures.entries()].map(([installDir, error]) => ({ installDir, error }));
+}
+
+/** 清空激活与失败记录（测试用） */
+export function clearPluginRuntimeActivations(): void {
+  for (const record of activations.values()) {
+    unregisterSettings(record.settingIds);
+  }
+  activations.clear();
+  failures.clear();
+}

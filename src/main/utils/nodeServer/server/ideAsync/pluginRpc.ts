@@ -23,6 +23,7 @@ import {
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
+  reloadPluginRuntime,
   setPluginEnabled,
   setPluginMcpOverride,
   setUserPluginsRoot,
@@ -282,14 +283,31 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, installDir: result.installDir };
     }
 
-    // info 启停插件（存储偏好 + 安装元数据双写，运行态缓存失效）
+    // info 启停插件（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚）
     case 'plugins:setEnabled': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       const enabled = payloadField(payload, 'enabled') === true;
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
-      await setPluginEnabled(installDir, enabled, yunaWinId);
+      const result = await setPluginEnabled(installDir, enabled, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true };
+    }
+
+    // info 热重载插件运行时（配置变更后无需重启进程）
+    case 'plugins:reload': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const result = await reloadPluginRuntime(installDir, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
       broadcastPluginsChanged();
       return { ok: true };
     }

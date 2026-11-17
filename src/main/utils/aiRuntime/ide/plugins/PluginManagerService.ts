@@ -15,6 +15,7 @@ import { parsePluginManifest, type ParsedPluginManifest } from './pluginCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
+  isPathInsideRoot,
   isRecognizedPluginDirectorySync,
   readJsonFile,
   readYunaPluginInstallMetaSync,
@@ -23,10 +24,18 @@ import {
 import {
   configurePluginRuntimeProviders,
   getPluginRuntimeState,
+  invalidatePluginRuntimeCache,
   type PluginMcpOverridesMap,
   type PluginMcpOverride,
   type PluginRuntimeState,
 } from './pluginRuntimeService';
+import {
+  activatePlugin,
+  clearPluginRuntimeActivations,
+  deactivatePlugin,
+  reloadPlugin,
+  syncPluginActivations,
+} from './pluginRuntimeController';
 import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
@@ -499,7 +508,15 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
     const projectRoot = await getProjectPluginsRoot();
     ws = projectRoot ? path.dirname(path.dirname(projectRoot)) : null;
   }
-  return getPluginRuntimeState(ws);
+  const state = await getPluginRuntimeState(ws);
+  // info 运行态读取即同步激活集合：启用插件注册贡献，停用/移除插件注销贡献
+  const sync = syncPluginActivations(state.plugins.map((plugin) => ({ installDir: plugin.installDir, scope: plugin.scope })));
+  if (sync.failures.length > 0) {
+    aiLogger.warn(
+      `[ide-plugin] 插件激活失败已隔离: ${sync.failures.map((item) => `${item.installDir}(${item.error})`).join('；')}`,
+    );
+  }
+  return state;
 }
 
 /**
@@ -546,37 +563,98 @@ export async function installPluginFromDirectory(
     registerProjectPluginRoot(targetRoot);
   }
   bumpPluginDiscoveryVersion();
+  // info 安装完成即激活贡献（激活失败只告警，不回滚已落位的插件目录）
+  const activation = activatePlugin({ installDir: targetDir, scope });
+  if (!activation.ok) {
+    aiLogger.warn(`[ide-plugin] 本地插件安装后激活失败: ${targetDir}（${activation.error}）`);
+  }
   return { ok: true };
 }
 
-/** 设置启用状态（存储偏好 + 安装元数据双写，运行态/LSP 缓存即时失效） */
+/** 设置启用状态（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚为停用） */
 export async function setPluginEnabled(
   installDir: string,
   enabled: boolean,
   yunaWinId?: string,
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
+  const resolved = path.resolve(installDir);
   const snapshot = readSnapshot();
-  const existing = snapshot.installed.find((r) => r.installDir === installDir);
+  const existing = snapshot.installed.find((r) => path.resolve(r.installDir) === resolved);
+  // info 记录回滚基线：已有偏好恢复到原值，新记录直接移除
+  const previousEnabled = existing?.enabled;
   if (existing) {
     existing.enabled = enabled;
   } else {
     // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条（项目根按调用窗口解析）
     const projectRoot = await getProjectPluginsRoot(yunaWinId);
-    const record = await scanPluginAt(installDir, projectRoot && installDir.startsWith(projectRoot) ? 'project' : 'user');
+    const record = await scanPluginAt(resolved, projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user');
     if (record) {
       record.enabled = enabled;
       snapshot.installed.push(record);
     }
   }
   writeSnapshot(snapshot);
+  /** 回滚存储偏好到操作前状态 */
+  const restorePreference = (): void => {
+    const current = readSnapshot();
+    if (typeof previousEnabled === 'boolean') {
+      const record = current.installed.find((r) => path.resolve(r.installDir) === resolved);
+      if (record) {
+        record.enabled = previousEnabled;
+      }
+    } else {
+      current.installed = current.installed.filter((r) => path.resolve(r.installDir) !== resolved);
+    }
+    writeSnapshot(current);
+  };
   // info 同步写安装元数据（运行态扫描直接读 meta 判断停用）
   const { setInstalledPluginEnabled } = await import('./pluginInstall');
-  const projectRoot = await getProjectPluginsRoot();
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
   try {
-    await setInstalledPluginEnabled(installDir, enabled, projectRoot);
-  } catch {
-    // info 目录越界等异常由调用方校验兜底；此处仅保证偏好持久化
+    await setInstalledPluginEnabled(resolved, enabled, projectRoot);
+  } catch (error) {
+    restorePreference();
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+  if (enabled) {
+    const activation = activatePlugin({ installDir: resolved, scope });
+    if (!activation.ok) {
+      // info 激活失败回滚为停用，避免界面显示已启用但贡献不可用
+      try {
+        await setInstalledPluginEnabled(resolved, false, projectRoot);
+      } catch {
+        // info 元数据回滚失败不覆盖原始激活错误
+      }
+      restorePreference();
+      return { ok: false, error: activation.error };
+    }
+  } else {
+    deactivatePlugin(resolved);
+  }
+  invalidatePluginRuntimeCache();
+  return { ok: true };
+}
+
+/**
+ * 热重载插件运行时（重新读取清单贡献，不重启进程）。
+ * @param installDir 安装目录
+ * @param yunaWinId 调用窗口 id（项目域解析用）
+ * @returns 激活结果
+ */
+export async function reloadPluginRuntime(
+  installDir: string,
+  yunaWinId?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const resolved = path.resolve(installDir);
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
+  const result = reloadPlugin({ installDir: resolved, scope });
+  if (!result.ok) {
+    return { ok: false, error: result.error };
+  }
+  invalidatePluginRuntimeCache();
+  return { ok: true };
 }
 
 /** 升级目录版本解析结果 */
@@ -765,6 +843,8 @@ export async function uninstallPlugin(
   }
   // info 记录先解除；物理删除失败只告警，不把已完成的卸载回退成失败
   writeSnapshot(snapshot);
+  // info 删除前先注销运行时贡献，避免残留设置/命令指向已删除目录
+  deactivatePlugin(resolved);
   try {
     await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {
@@ -812,6 +892,11 @@ export async function installFromMarketplace(params: {
     if (params.scope === 'project') {
       registerProjectPluginRoot(path.dirname(r.installDir));
     }
+    // info 市场安装完成后立即激活贡献（失败只告警，隔离到单个插件）
+    const activation = activatePlugin({ installDir: r.installDir, scope: params.scope });
+    if (!activation.ok) {
+      aiLogger.warn(`[ide-plugin] 市场插件安装后激活失败: ${r.installDir}（${activation.error}）`);
+    }
     return { ok: true, installDir: r.installDir };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -835,6 +920,8 @@ export function setUserPluginsRoot(dir: string | null): void {
 export function clearIdePluginStore(): void {
   pluginStore.delete(StoreStorageKey.IdeYunaPluginStore);
   pluginStore.delete(StoreStorageKey.IdeYunaPluginMcpOverrides);
+  // info 重置存储时同步清空运行时激活，避免残留贡献
+  clearPluginRuntimeActivations();
 }
 
 /**
