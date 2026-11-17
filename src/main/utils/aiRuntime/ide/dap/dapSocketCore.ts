@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process';
 import { createServer as netCreateServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { startDapSession, type DapHostSession } from './dapHost';
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
 
 /** 回连会话启动输入 */
 export interface DapSocketSessionInput {
@@ -24,6 +25,8 @@ export interface DapSocketSessionInput {
   timeoutMs?: number;
   /** 等待适配器回连上限（毫秒） */
   socketTimeoutMs?: number;
+  /** 调用方显式覆盖的环境变量（优先于非交互默认值） */
+  env?: Record<string, string>;
 }
 
 /** 桥接子进程脚本：监听宿主端口并与适配器回连通道双向转发 */
@@ -118,6 +121,8 @@ export async function startDapSocketSession(input: DapSocketSessionInput): Promi
     cwd: input.cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    // 反向连接适配器同样注入非交互环境，避免凭据/分页器阻塞握手。
+    env: buildNonInteractiveEnv({ baseEnv: process.env, overrides: input.env }),
   });
   // info 提前截留适配器启动输出，会话建立后回灌，防止管道积压
   let earlyOutput = '';
