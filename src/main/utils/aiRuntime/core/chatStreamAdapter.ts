@@ -48,6 +48,8 @@ export interface ChatStreamAdapterOptions {
   terminalGraceMs?: number;
   // info 入站文本变换（仅作用于模型自产内容：正文、思考、工具参数），用于占位还原
   transformText?: (text: string) => string;
+  // info 流式增量文本变换（仅正文/思考帧；用于跨帧半截凭据脱敏）
+  transformDeltaText?: (text: string) => string;
   // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
   onKeepalive?: () => void;
   // info 思考环护栏档位（缺省 semantic 保持既有行为；off 关闭，exact 仅精确环）
@@ -211,6 +213,7 @@ export async function* adaptChatStream(
   const terminalGraceMs = options.terminalGraceMs ?? DEFAULT_TERMINAL_GRACE_MS;
   // info 入站文本变换：缺省恒等；开启脱敏还原时只改模型自产内容
   const transformText = options.transformText ?? ((text: string) => text);
+  const transformDeltaText = options.transformDeltaText ?? transformText;
   // info 心跳续期预算：真实产出后保活帧方可续期空闲截止（预算 = 空闲超时 × 3），防僵死上游无限续命
   const keepaliveBudget = createKeepaliveBudget(idleTimeoutMs);
 
@@ -342,7 +345,7 @@ export async function* adaptChatStream(
 
       if (part.type === 'text-delta') {
         const rawText = readDeltaText(part);
-        const text = rawText ? transformText(rawText) : '';
+        const text = rawText ? transformDeltaText(rawText) : '';
         // info 正文死循环检测：命中即停流并产出可重试错误（命中增量不再转发，与思考环同一链路）
         if (loopGuardEnabled && rawText && textLoopArmed) {
           const loopReason = textLoopDetector.push(rawText);
@@ -373,7 +376,7 @@ export async function* adaptChatStream(
 
       if (part.type === 'reasoning-delta') {
         const rawText = readDeltaText(part);
-        const text = rawText ? transformText(rawText) : '';
+        const text = rawText ? transformDeltaText(rawText) : '';
         const signature = readReasoningSignature(part);
         // info 签名单独到达（空文本增量）也必须透传，否则思考块无法合法回传
         if (!text && !signature) {

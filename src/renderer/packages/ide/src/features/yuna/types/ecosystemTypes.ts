@@ -53,6 +53,12 @@ export interface EcosystemDiscoverySnapshot {
 	items: EcosystemItem[];
 	/** 停用来源条目（不占同名键） */
 	disabled: EcosystemItem[];
+	/** 预过滤条目（能力源整体关闭，不占同名键） */
+	filtered?: EcosystemItem[];
+	/** 被抑制条目（隐藏技能，占同名键但不注入） */
+	suppressed?: EcosystemItem[];
+	/** 等效遮挡条目（同一文件跨来源别名） */
+	equivalentShadowed?: EcosystemItem[];
 	/** 覆盖记录 */
 	duplicates: EcosystemDuplicate[];
 	/** 统计 */

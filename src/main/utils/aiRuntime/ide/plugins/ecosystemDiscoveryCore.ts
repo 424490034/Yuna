@@ -29,6 +29,8 @@ export interface DiscoveredItem {
   version?: string;
   /** 细粒度来源 provider（技能条目；用于来源启停与冲突裁决） */
   provider?: string;
+  /** 隐藏标记：占同名键但不参与注入/展示 */
+  hide?: boolean;
 }
 
 /** 去重选项（四态遮蔽：filter / suppress / isItemDisabled / equivalent） */
@@ -67,6 +69,10 @@ export interface DedupResult {
   suppressed: DiscoveredItem[];
   /** 覆盖记录 */
   duplicates: DedupDuplicate[];
+  /** 预过滤丢弃条目（filter 态；无条目时字段缺省） */
+  filtered?: DiscoveredItem[];
+  /** 等效遮挡条目（equivalent 态；无条目时字段缺省） */
+  equivalentShadowed?: DiscoveredItem[];
 }
 
 /** 默认来源优先级（数值越小优先级越高） */
@@ -91,11 +97,16 @@ function resolveItemRank(
   return 100 + (priority[item.source] ?? 99);
 }
 
+/** 构造同名去重键 */
+function dedupeKey(item: DiscoveredItem): string {
+  return `${item.kind}\u0000${item.name.toLowerCase()}`;
+}
+
 /**
  * 去重发现项
  *
  * @param items 发现项
- * @param options 优先级覆盖与停用判定
+ * @param options 优先级覆盖与四态遮蔽判定
  * @returns 去重结论
  */
 export function dedupeDiscoveredItems(
@@ -106,70 +117,99 @@ export function dedupeDiscoveredItems(
     ...DEFAULT_SOURCE_PRIORITY,
     ...(options?.priority ?? {}),
   };
-  const dedupeKey = (item: DiscoveredItem): string =>
-    `${item.kind}\u0000${item.name.toLowerCase()}`;
+  const filtered: DiscoveredItem[] = [];
   const disabled: DiscoveredItem[] = [];
   const suppressed: DiscoveredItem[] = [];
-  const active: DiscoveredItem[] = [];
-  for (const item of items) {
-    // info filter 命中的条目当作从未出现：不存活也不占用去重键
+  const equivalentShadowed: DiscoveredItem[] = [];
+  const candidates: Array<{
+    /** 候选条目 */
+    item: DiscoveredItem;
+    /** 排序档位 */
+    rank: number;
+    /** 原始顺序（稳定排序） */
+    order: number;
+    /** 是否占用同名键但不存活 */
+    suppressed: boolean;
+  }> = [];
+
+  items.forEach((item, order) => {
+    // info filter 命中项当作从未出现：不存活也不占用去重键
     if (options?.filter?.(item) === true) {
-      continue;
+      filtered.push(item);
+      return;
     }
     // info 停用来源保留登记但不参与同名键竞争，避免遮挡已启用的低优先级来源
     if (options?.isItemDisabled?.(item) === true) {
       disabled.push(item);
-      continue;
-    }
-    active.push(item);
-  }
-  // info 先按优先级稳定排序，保证高优先级条目先占用去重键
-  active.sort(
-    (left, right) => resolveItemRank(left, priority) - resolveItemRank(right, priority),
-  );
-
-  const claimants = new Map<string, DiscoveredItem>();
-  const kept: DiscoveredItem[] = [];
-  const duplicateMap = new Map<string, DedupDuplicate>();
-  const recordDrop = (winner: DiscoveredItem, dropped: DiscoveredItem): void => {
-    const id = dedupeKey(winner);
-    const existing = duplicateMap.get(id);
-    if (existing) {
-      existing.dropped.push(dropped);
       return;
     }
-    duplicateMap.set(id, {
-      kind: winner.kind,
-      name: winner.name,
-      kept: winner,
-      dropped: [dropped],
+    // info suppress 条目仍占用同名键，但后续不进入存活列表
+    const isSuppressed = options?.suppress?.(item) === true;
+    if (isSuppressed) {
+      suppressed.push(item);
+    }
+    candidates.push({
+      item,
+      rank: resolveItemRank(item, priority),
+      order,
+      suppressed: isSuppressed,
     });
+  });
+
+  // info 全局按优先级裁决，保证 suppress/等效判定与同名键口径一致
+  candidates.sort((left, right) => left.rank - right.rank || left.order - right.order);
+  const keyOwners = new Map<string, DiscoveredItem>();
+  const droppedByKey = new Map<string, DiscoveredItem[]>();
+  const kept: DiscoveredItem[] = [];
+  const equivalent = options?.equivalent;
+
+  /** 记录同级键被覆盖条目 */
+  const recordDrop = (winner: DiscoveredItem, dropped: DiscoveredItem): void => {
+    const key = dedupeKey(winner);
+    const list = droppedByKey.get(key) ?? [];
+    list.push(dropped);
+    droppedByKey.set(key, list);
   };
 
-  for (const item of active) {
-    const key = dedupeKey(item);
-    // info suppress 条目占用同名键，但不存活、也不参与等价遮蔽
-    if (options?.suppress?.(item) === true) {
-      suppressed.push(item);
-      if (!claimants.has(key)) {
-        claimants.set(key, item);
+  for (const candidate of candidates) {
+    const key = dedupeKey(candidate.item);
+    // info suppress 条目占键但不存活，也不参与等价遮蔽
+    if (candidate.suppressed) {
+      if (!keyOwners.has(key)) {
+        keyOwners.set(key, candidate.item);
       }
       continue;
     }
-    const claimant = claimants.get(key);
-    if (claimant) {
-      recordDrop(claimant, item);
+    const owner = keyOwners.get(key);
+    if (owner) {
+      recordDrop(owner, candidate.item);
       continue;
     }
-    const equivalentSurvivor = options?.equivalent
-      ? kept.find((existing) => options.equivalent?.(existing, item) === true)
-      : undefined;
-    if (equivalentSurvivor) {
-      recordDrop(equivalentSurvivor, item);
+    keyOwners.set(key, candidate.item);
+    // info equivalent 态：不同键但语义相同，只保留优先级最高者
+    if (equivalent) {
+      const survivor = kept.find((existing) => equivalent(existing, candidate.item) === true);
+      if (survivor) {
+        equivalentShadowed.push(candidate.item);
+        recordDrop(survivor, candidate.item);
+        continue;
+      }
+    }
+    kept.push(candidate.item);
+  }
+
+  const duplicates: DedupDuplicate[] = [];
+  for (const [key, dropped] of droppedByKey) {
+    const owner = keyOwners.get(key);
+    if (!owner || dropped.length === 0) {
       continue;
     }
-    claimants.set(key, item);
-    kept.push(item);
+    duplicates.push({
+      kind: owner.kind,
+      name: owner.name,
+      kept: owner,
+      dropped,
+    });
   }
 
   kept.sort(
@@ -178,5 +218,28 @@ export function dedupeDiscoveredItems(
       left.name.localeCompare(right.name) ||
       resolveItemRank(left, priority) - resolveItemRank(right, priority),
   );
-  return { items: kept, disabled, suppressed, duplicates: [...duplicateMap.values()] };
+  return {
+    items: kept,
+    disabled,
+    suppressed,
+    duplicates,
+    ...(filtered.length > 0 ? { filtered } : {}),
+    ...(equivalentShadowed.length > 0 ? { equivalentShadowed } : {}),
+  };
+}
+
+/** 归一化路径（跨平台分隔符与大小写），用于等效判定 */
+export function normalizeDiscoveredPath(value: string): string {
+  return value.replaceAll('\\', '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 默认等效判定：同一真实文件/目录视为同一能力（跨来源别名） */
+export function isEquivalentDiscoveredItem(
+  left: DiscoveredItem,
+  right: DiscoveredItem,
+): boolean {
+  if (left.kind !== right.kind) {
+    return false;
+  }
+  return normalizeDiscoveredPath(left.path) === normalizeDiscoveredPath(right.path);
 }

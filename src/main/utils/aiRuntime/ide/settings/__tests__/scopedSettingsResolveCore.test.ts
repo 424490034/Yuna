@@ -38,6 +38,30 @@ describe('scopedSettingsResolveCore', () => {
     expect(result).toMatchObject({ matched: true, value: false, provenance: 'path' });
   });
 
+  it('env 覆盖全部持久层，provenance=env', async () => {
+    registerSetting({ id: 'a.flag', type: 'boolean', default: false, env: 'YUAN_SCOPED_FLAG' });
+    const result = await resolveScopedSettingValue({
+      handle: takeHandle('a.flag'),
+      cwd: '/ws',
+      platform: 'linux',
+      env: { YUAN_SCOPED_FLAG: 'true' },
+      layers: layersOf({ project: { 'a.flag': false } }),
+    });
+    expect(result).toMatchObject({ matched: true, value: true, provenance: 'env' });
+  });
+
+  it('未声明 env 时保持分层结果不变', async () => {
+    registerSetting({ id: 'a.flag', type: 'boolean', default: false, env: 'YUAN_SCOPED_FLAG_2' });
+    const result = await resolveScopedSettingValue({
+      handle: takeHandle('a.flag'),
+      cwd: '/ws',
+      platform: 'linux',
+      env: {},
+      layers: layersOf({ project: { 'a.flag': true } }),
+    });
+    expect(result).toMatchObject({ matched: true, value: true, provenance: 'project' });
+  });
+
   it('无任何层值时返回 matched=false 由调用方回退默认值', async () => {
     registerSetting({ id: 'a.flag', type: 'boolean', default: true });
     const result = await resolveScopedSettingValue({

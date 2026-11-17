@@ -11,6 +11,8 @@ export interface EcosystemFrontmatterMeta {
   description?: string;
   /** 版本 */
   version?: string;
+  /** 隐藏标记（hide / disable-model-invocation） */
+  hide?: boolean;
 }
 
 /**
@@ -36,11 +38,17 @@ export function readEcosystemFrontmatter(filePath: string): EcosystemFrontmatter
   const block = raw.slice(3, endIndex);
   const meta: EcosystemFrontmatterMeta = {};
   for (const line of block.split('\n')) {
-    const match = /^(name|description|version)\s*:\s*(.*)$/.exec(line.trim());
+    const match = /^(name|description|version|hide|disable-model-invocation)\s*:\s*(.*)$/.exec(
+      line.trim(),
+    );
     if (!match) {
       continue;
     }
     const value = match[2].trim().replace(/^["']|["']$/g, '');
+    if (match[1] === 'hide' || match[1] === 'disable-model-invocation') {
+      meta.hide = value === 'true';
+      continue;
+    }
     if (!value) {
       continue;
     }

@@ -42,6 +42,8 @@ import {
   type TitleDriftSourceMessage,
 } from '../../../aiRuntime/ide/chat/titleDriftCore';
 import { judgeTitleDrift } from '../../../aiRuntime/ide/chat/titleDriftJudge';
+import { restoreInboundMessages } from '../../../aiRuntime/core/secrets/messageTransformCore';
+import { createRuntimeSecretRestorer } from '../../../aiRuntime/ide/chat/secretsRuntimeRestoreCore';
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
 // info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
 import {
@@ -9301,12 +9303,19 @@ async function dispatchChatRpcAction(
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
       // info 该线程全部团队轮次快照（历史时间线混排数据源）
       const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
+      // info 入站凭据还原只作用于模型自产内容（assistant 正文与模型摘要），快照原值保持不变
+      const transcriptMessages = await loadThreadTranscriptMessages(
+        threadId,
+        snapshot.messages[threadId] ?? [],
+      );
+      const secretRestorer = await createRuntimeSecretRestorer().catch(() => null);
+      const displayMessages = secretRestorer
+        ? restoreInboundMessages(transcriptMessages, secretRestorer)
+        : transcriptMessages;
       return {
         ok: true,
         // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
-        messages: (
-          await loadThreadTranscriptMessages(threadId, snapshot.messages[threadId] ?? [])
-        ).map((message) =>
+        messages: displayMessages.map((message) =>
           typeof message.content === 'string'
             ? { ...message, content: stripReasoningIntegrityFromPayloadJson(message.content) }
             : message,

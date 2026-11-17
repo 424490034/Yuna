@@ -15,8 +15,8 @@ import { getSystemPresetSkills } from '../../skills/systemSkillSources';
 import {
   buildDiscoveryCacheKey,
   isDiscoveryItemDisabled,
+  isDiscoverySourceDisabled,
 } from './ecosystemProviderFilterCore';
-import type { DedupeOptions } from '../plugins/ecosystemDiscoveryCore';
 import {
   dedupeEcosystemItems,
   scanEcosystem,
@@ -24,6 +24,10 @@ import {
   type EcosystemScanResult,
   type EcosystemScanSource,
 } from './ecosystemScanCore';
+import {
+  isEquivalentDiscoveredItem,
+  type DedupeOptions,
+} from '../plugins/ecosystemDiscoveryCore';
 import {
   buildEcosystemSummary,
   type EcosystemDiscoverySummary,
@@ -43,8 +47,12 @@ export interface EcosystemDiscoverySnapshot {
   items: EcosystemItem[];
   /** 停用来源条目（不占同名键，供排查） */
   disabled: EcosystemItem[];
-  /** 被 suppress 的条目（占同名键但不存活） */
+  /** 预过滤条目（能力源整体关闭，不占同名键） */
+  filtered: EcosystemItem[];
+  /** 被抑制条目（隐藏技能，占同名键但不注入） */
   suppressed: EcosystemItem[];
+  /** 等效遮挡条目（同一文件跨来源别名） */
+  equivalentShadowed: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: EcosystemScanResult['duplicates'];
   /** 来源统计 */
@@ -172,9 +180,16 @@ export async function discoverEcosystem(
     isDiscoveryItemDisabled(item, providerOverrides, capabilityOverrides);
   const dedupeOptions: DedupeOptions = {
     isItemDisabled,
-    ...(options?.filterItem ? { filter: options.filterItem } : {}),
-    ...(options?.suppressItem ? { suppress: options.suppressItem } : {}),
-    ...(options?.equivalentItem ? { equivalent: options.equivalentItem } : {}),
+    // info 技能停用走 isItemDisabled 保留登记；命令/代理/插件的能力源关闭直接剔除
+    filter: (item) =>
+      (item.kind !== 'skill' &&
+        isDiscoverySourceDisabled(item as EcosystemItem, capabilityOverrides)) ||
+      options?.filterItem?.(item) === true,
+    // info 隐藏技能与显式 suppressItem 都占同名键但不注入
+    suppress: (item) =>
+      (item.kind === 'skill' && item.hide === true) ||
+      options?.suppressItem?.(item) === true,
+    equivalent: options?.equivalentItem ?? isEquivalentDiscoveredItem,
   };
   const scanned = scanEcosystem(
     options?.sourcesOverride ?? createEcosystemScanSources(workspaceRoot),
@@ -187,6 +202,7 @@ export async function discoverEcosystem(
     ...scanned.duplicates.flatMap((duplicate) => duplicate.dropped),
     ...scanned.disabled,
     ...scanned.suppressed,
+    ...(scanned.filtered ?? []),
   ];
   const merged = dedupeEcosystemItems(
     [...scannedCandidates, ...plugin.items, ...createBuiltinItems()],
@@ -197,7 +213,9 @@ export async function discoverEcosystem(
     scannedAt: Date.now(),
     items: merged.items,
     disabled: merged.disabled,
+    filtered: merged.filtered ?? [],
     suppressed: merged.suppressed,
+    equivalentShadowed: merged.equivalentShadowed ?? [],
     duplicates: merged.duplicates,
     summary: buildEcosystemSummary(merged.items),
     errors: [...scanned.errors, ...plugin.errors],

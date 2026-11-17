@@ -164,6 +164,51 @@ describe('layeredSettingsCore', () => {
     await expect(settings.resolve(handle)).resolves.toBe('fallback');
   });
 
+  it('设置项 env 声明直接生效且 provenance=env', () => {
+    registerSetting({ id: 'a.flag', type: 'boolean', default: false, env: 'YUAN_TEST_FLAG' });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.flag');
+    if (!handle) throw new Error('handle missing');
+    const previous = process.env.YUAN_TEST_FLAG;
+    process.env.YUAN_TEST_FLAG = 'true';
+    try {
+      expect(settings.get(handle)).toBe(true);
+      expect(settings.provenance(handle)).toBe('env');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUAN_TEST_FLAG;
+      } else {
+        process.env.YUAN_TEST_FLAG = previous;
+      }
+    }
+  });
+
+  it('env fallback 声明让位于已配置的持久层', () => {
+    registerSetting({
+      id: 'a.mode',
+      type: 'string',
+      default: 'default',
+      env: { name: 'YUAN_TEST_MODE', fallback: true },
+    });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.mode');
+    if (!handle) throw new Error('handle missing');
+    const previous = process.env.YUAN_TEST_MODE;
+    process.env.YUAN_TEST_MODE = 'from-env';
+    try {
+      expect(settings.get(handle)).toBe('from-env');
+      settings.set(handle, 'configured', 'global');
+      expect(settings.get(handle)).toBe('configured');
+      expect(settings.provenance(handle)).toBe('global');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUAN_TEST_MODE;
+      } else {
+        process.env.YUAN_TEST_MODE = previous;
+      }
+    }
+  });
+
   it('unset 移除全部层后回落 default', () => {
     registerSetting({ id: 'a.flag', type: 'boolean', default: true });
     const settings = createLayeredSettings();
