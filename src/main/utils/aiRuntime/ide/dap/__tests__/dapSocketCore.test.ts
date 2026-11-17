@@ -13,6 +13,10 @@ import { findDapAdapter } from '../dapAdapters';
 /** 假回连适配器：拨号连接宿主监听端口并在套接字上收发 DAP 帧 */
 const FAKE_DIALBACK_ADAPTER_SOURCE = String.raw`
 const net = require('node:net');
+process.stderr.write(
+  'env-guard PAGER=' + (process.env.PAGER || 'none') +
+  ' GCM=' + (process.env.GCM_INTERACTIVE || 'none') + '\n'
+);
 const clientAddr = process.argv.find((item) => item.startsWith('--client-addr=')) || '';
 const port = Number(clientAddr.split(':')[1]);
 const socket = net.connect({ host: '127.0.0.1', port });
@@ -106,6 +110,8 @@ describe('startDapSocketSession 回连模式', () => {
       const output = session.output();
       expect(output.text).toContain('dialback-ready');
       expect(output.text).toContain('dialback-adapter-ready');
+      expect(output.text).toContain('env-guard PAGER=cat');
+      expect(output.text).toContain('GCM=never');
     } finally {
       session.dispose();
     }

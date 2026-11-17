@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import type { DapHostSession } from './dapHost';
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
 
 /** 反向请求动作 */
 export type DapReverseAction = 'runInTerminal' | 'startDebugging';
@@ -67,6 +68,24 @@ export interface DapTerminalProgramResult extends Record<string, unknown> {
 }
 
 /**
+ * 构建反向请求子进程环境：非交互默认值 + 调用方显式覆盖。
+ *
+ * @param envSource DAP 请求携带的环境变量
+ * @returns 完整子进程环境
+ */
+export function buildDapProcessEnv(
+  envSource: Record<string, unknown> | undefined,
+): Record<string, string> {
+  const overrides: Record<string, string> = {};
+  for (const [key, value] of Object.entries(envSource ?? {})) {
+    if (typeof value === 'string') {
+      overrides[key] = value;
+    }
+  }
+  return buildNonInteractiveEnv({ baseEnv: process.env, overrides });
+}
+
+/**
  * 启动反向终端程序（终端面板优先，后台进程回退）
  *
  * @param input 启动输入
@@ -81,12 +100,8 @@ export async function runDapTerminalProgram(input: DapTerminalProgramInput): Pro
   }
   const envSource =
     request.env && typeof request.env === 'object' ? (request.env as Record<string, unknown>) : {};
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries({ ...process.env, ...envSource })) {
-    if (typeof value === 'string') {
-      env[key] = value;
-    }
-  }
+  // 终端会话与兜底后台进程共用同一环境，避免凭据/分页器阻塞调试器启动
+  const env = buildDapProcessEnv(envSource);
   const cwd = typeof request.cwd === 'string' ? request.cwd : undefined;
   const shell = request.argsCanBeInterpretedByShell === true;
   // info 优先在终端面板创建可见会话；失败时回退后台进程

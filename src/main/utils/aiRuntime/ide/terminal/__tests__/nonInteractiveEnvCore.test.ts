@@ -1,8 +1,9 @@
 /**
  * nonInteractiveEnvCore 测试 — 非交互命令环境统一注入。
  *
- * 覆盖：分页器/编辑器/凭据提示的统一关闭、Windows 专属项（GCM/Python UTF-8）、
- * POSIX 区域设置固定、显式覆盖优先、Windows 键名大小写不敏感合并、CI 退出开关。
+ * 覆盖：分页器/编辑器/凭据提示的统一关闭、GCM 凭据弹窗关闭、Python UTF-8、
+ * 各平台区域设置固定（含 macOS 可加载 locale）、显式覆盖优先、
+ * Windows 键名大小写不敏感合并、CI 退出开关。
  */
 
 import { buildNonInteractiveEnv, NON_INTERACTIVE_ENV } from '../nonInteractiveEnvCore';
@@ -22,6 +23,7 @@ describe('buildNonInteractiveEnv 分页器与编辑器', () => {
 
 	it('默认值表包含凭据与包管理器非交互开关', () => {
 		expect(NON_INTERACTIVE_ENV.SSH_ASKPASS).toBe('false');
+		expect(NON_INTERACTIVE_ENV.GCM_INTERACTIVE).toBe('never');
 		expect(NON_INTERACTIVE_ENV.npm_config_yes).toBe('true');
 		expect(NON_INTERACTIVE_ENV.PIP_NO_INPUT).toBe('1');
 		expect(NON_INTERACTIVE_ENV.DEBIAN_FRONTEND).toBe('noninteractive');
@@ -29,30 +31,81 @@ describe('buildNonInteractiveEnv 分页器与编辑器', () => {
 });
 
 describe('buildNonInteractiveEnv 平台差异', () => {
-	it('Windows 注入 GCM 非交互与 Python UTF-8，不固定 POSIX locale', () => {
+	it('Windows 注入 GCM 非交互、Python UTF-8 与固定 locale', () => {
 		const env = buildNonInteractiveEnv({ baseEnv: {}, platform: 'win32' });
 		expect(env.GCM_INTERACTIVE).toBe('never');
 		expect(env.PYTHONIOENCODING).toBe('utf-8');
 		expect(env.PYTHONUTF8).toBe('1');
-		expect(env.LANG).toBeUndefined();
-		expect(env.LC_ALL).toBeUndefined();
-	});
-
-	it('POSIX 固定 C.UTF-8 区域设置且不注入 GCM', () => {
-		const env = buildNonInteractiveEnv({ baseEnv: {}, platform: 'darwin' });
 		expect(env.LANG).toBe('C.UTF-8');
 		expect(env.LC_ALL).toBe('C.UTF-8');
-		expect(env.GCM_INTERACTIVE).toBeUndefined();
 	});
 
-	it('inheritLocale 时保留继承的区域设置', () => {
-		const env = buildNonInteractiveEnv({
+	it('全平台固定区域设置覆盖继承值（Linux/Windows）', () => {
+		for (const platform of ['linux', 'win32'] as const) {
+			const env = buildNonInteractiveEnv({
+				baseEnv: { LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8', LC_COLLATE: 'de_DE.UTF-8' },
+				platform,
+			});
+			expect(env.LANG).toBe('C.UTF-8');
+			expect(env.LC_ALL).toBe('C.UTF-8');
+			expect(env.LC_COLLATE).toBe('de_DE.UTF-8');
+		}
+	});
+
+	it('macOS 固定可加载区域设置：各分类 C + LC_CTYPE UTF-8 + LC_ALL 置空', () => {
+		const baseEnv = {
+			LANG: 'de_DE.UTF-8',
+			LC_ALL: 'de_DE.UTF-8',
+			LC_COLLATE: 'de_DE.UTF-8',
+			LC_NUMERIC: 'de_DE',
+		};
+		const env = { ...baseEnv, ...buildNonInteractiveEnv({ baseEnv, platform: 'darwin' }) };
+		// POSIX 查找顺序：LC_ALL（非空）→ 分类 → LANG
+		const effective = (category: string): string | undefined =>
+			[env.LC_ALL, env[category as keyof typeof env], env.LANG].find((value) => value);
+		for (const category of ['LC_COLLATE', 'LC_MESSAGES', 'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME']) {
+			expect(effective(category)).toBe('C');
+		}
+		expect(effective('LC_CTYPE')).toBe('en_US.UTF-8');
+		expect(env.LC_ALL).toBe('');
+	});
+
+	it('inheritLocale 时保留继承的区域设置，Windows 缺省仍补 UTF-8', () => {
+		const posix = buildNonInteractiveEnv({
 			baseEnv: { LANG: 'zh_CN.UTF-8' },
 			platform: 'linux',
 			inheritLocale: true,
 		});
-		expect(env.LANG).toBe('zh_CN.UTF-8');
+		expect(posix.LANG).toBe('zh_CN.UTF-8');
+		expect(posix.LC_ALL).toBeUndefined();
+
+		const windowsUnset = buildNonInteractiveEnv({
+			baseEnv: {},
+			platform: 'win32',
+			inheritLocale: true,
+		});
+		expect(windowsUnset.LC_ALL).toBe('C.UTF-8');
+
+		const windowsInherited = buildNonInteractiveEnv({
+			baseEnv: { LC_CTYPE: 'en_US.UTF-8' },
+			platform: 'win32',
+			inheritLocale: true,
+		});
+		expect(windowsInherited.LANG).toBeUndefined();
+		expect(windowsInherited.LC_ALL).toBeUndefined();
+	});
+
+	it('显式区域设置覆盖跳过固定，其他分类保持继承', () => {
+		const env = buildNonInteractiveEnv({
+			baseEnv: {},
+			platform: 'win32',
+			overrides: { LC_CTYPE: 'en_US.UTF-8', PYTHONUTF8: '0' },
+		});
+		expect(env.LANG).toBeUndefined();
 		expect(env.LC_ALL).toBeUndefined();
+		expect(env.LC_CTYPE).toBe('en_US.UTF-8');
+		expect(env.PYTHONUTF8).toBe('0');
+		expect(env.PYTHONIOENCODING).toBeUndefined();
 	});
 });
 
