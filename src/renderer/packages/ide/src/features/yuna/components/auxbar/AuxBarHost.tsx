@@ -82,8 +82,7 @@ export const AuxBarHost = memo(function AuxBarHost({ t }: AuxBarHostProps) {
             >
               <span className="ref-auxbar-tab-icon" aria-hidden>
                 {container.icon}
-              </span>
-              <span className="ref-auxbar-tab-title">{container.title}</span>
+              </span>              <span className="ref-auxbar-tab-title">{container.title}</span>
             </button>
           );
         })}

@@ -4,20 +4,18 @@
  */
 
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
-import type { WebviewInitInfo } from '@codingame/monaco-vscode-api/vscode/vs/workbench/contrib/webview/browser/webview';
 import { installIdeOutputService } from './extOutputServiceOverride';
 import { isOutputLogCaptureInstalled, registerBuiltinOutputChannels } from './extOutputChannels';
 import { createExtViewsServiceOverride, getIdeViewsService } from './extViewsServiceOverride';
-import { isIdeDocumentSaveWriterInstalled, runIdeWillSaveParticipants } from './extDocumentSaveBridge';
-import { openIdeResource } from './extEditorServiceBridge';
 import {
-  createExtWebviewServiceOverride,
-  getIdeWebviewPanelService,
-  getIdeWebviewRegistry,
-  getIdeWebviewViewService,
-  type IdeWebviewElement,
-} from './extWebviewServiceOverride';
+  isIdeDocumentSaveWriterInstalled,
+  notifyIdeDocumentSaved,
+  runIdeWillSaveParticipants,
+  subscribeIdeDocumentSaved,
+} from './extDocumentSaveBridge';
+import { openIdeResource } from './extEditorServiceBridge';
 import { getIdeOutputLogStore } from '../utils/outputChannelRegistry';
+import { webviewDebugApi } from './extSyncDebugHooksWebview';
 import type {
   AppDebugApi,
   ExtSyncDebugHooks,
@@ -27,7 +25,6 @@ import type {
   SaveDebugApi,
   ViewDebugEvent,
   ViewsDebugApi,
-  WebviewDebugApi,
 } from './extSyncDebugHooks.types';
 
 export type {
@@ -48,10 +45,8 @@ let outputCaptureInstalled = false;
 const viewEvents: ViewDebugEvent[] = [];
 /** 视图事件是否已订阅 */
 let viewCaptureInstalled = false;
-/** 面板消息缓冲 */
-const panelMessages = new Map<string, unknown[]>();
-/** 已挂载的测试视图句柄 */
-const mountedViews = new Map<string, { dispose(): void }>();
+/** 官方保存广播缓冲 */
+const savedEvents: string[] = [];
 /** 宿主能力注入（布局切换等） */
 let hostDeps: ExtSyncDebugHostDeps = {};
 
@@ -84,13 +79,6 @@ function ensureViews() {
     service.onDidChangeViewVisibility((event) => viewEvents.push({ id: event.id, visible: event.visible }));
   }
   return service;
-}
-
-/** 确保 webview 服务就绪（幂等） */
-function ensureWebview(): void {
-  if (!getIdeWebviewPanelService() || !getIdeWebviewViewService()) {
-    createExtWebviewServiceOverride();
-  }
 }
 
 /** 绝对路径转 file URL（Windows 盘符前补三斜杠） */
@@ -165,78 +153,25 @@ const saveApi: SaveDebugApi = {
   isWriterInstalled: () => isIdeDocumentSaveWriterInstalled(),
   runWillSaveParticipants: (path) => runIdeWillSaveParticipants(path),
   openDocument: (path) => openIdeResource(toFileUrl(path)),
-};
-
-/** webview 调试实现 */
-const webviewApi: WebviewDebugApi = {
-  openPanelForTest: ({ viewType, title, html }) => {
-    ensureWebview();
-    const service = getIdeWebviewPanelService();
-    if (!service) {
-      throw new Error('webview 面板服务未装配');
+  notifySavedForTest: async (path) => {
+    const off = await subscribeIdeDocumentSaved((saved) => savedEvents.push(saved));
+    try {
+      await notifyIdeDocumentSaved(path);
+    } finally {
+      off();
     }
-    const initInfo: WebviewInitInfo = {
-      providedViewType: viewType,
-      title,
-      options: {},
-      contentOptions: { allowScripts: true },
-      extension: undefined,
-    };
-    const input = service.openWebview(initInfo, viewType, title, undefined, {});
-    input.webview.setHtml(html);
-    const bucket: unknown[] = [];
-    panelMessages.set(input.panelId, bucket);
-    input.webview.onMessage((event) => bucket.push(event.message));
-    return { panelId: input.panelId, webviewId: input.webview.id };
   },
-  sendPanelMessageForTest: (panelId, message) => {
-    const entry = getIdeWebviewRegistry()?.get(panelId);
-    return entry ? entry.webview.postMessage(message) : Promise.resolve(false);
-  },
-  closePanelForTest: (panelId) => {
-    getIdeWebviewPanelService()?.disposePanel(panelId);
-    panelMessages.delete(panelId);
-  },
-  getPanelState: () => {
-    const entries = getIdeWebviewRegistry()?.list('panel') ?? [];
-    return {
-      panels: entries.map((entry) => ({
-        panelId: entry.id,
-        viewType: entry.viewType,
-        title: entry.title,
-        visible: entry.visible,
-      })),
-      count: entries.length,
-    };
-  },
-  getPanelMessages: (panelId) => [...(panelMessages.get(panelId) ?? [])],
-  mountViewForTest: ({ viewType, title, html }) => {
-    ensureWebview();
-    const service = getIdeWebviewViewService();
-    if (!service) {
-      throw new Error('webview 视图服务未装配');
-    }
-    mountedViews.get(viewType)?.dispose();
-    const handle = service.register(viewType, {
-      resolve: (view) => {
-        const target = view as { title: string; webview: IdeWebviewElement };
-        target.title = title;
-        target.webview.contentOptions = { allowScripts: true };
-        target.webview.setHtml(html);
-      },
-    });
-    mountedViews.set(viewType, handle);
-    const mounted = service.getView(viewType);
-    return { viewType, title: mounted?.title ?? title, webviewId: mounted?.webview.id ?? '' };
-  },
-  unmountViewForTest: (viewType) => {
-    mountedViews.get(viewType)?.dispose();
-    mountedViews.delete(viewType);
-  },
+  getSavedEvents: () => [...savedEvents],
 };
 
 /** 调试钩子实例（模块级单例） */
-const hooks: ExtSyncDebugHooks = { app: appApi, output: outputApi, views: viewsApi, save: saveApi, webview: webviewApi };
+const hooks: ExtSyncDebugHooks = {
+  app: appApi,
+  output: outputApi,
+  views: viewsApi,
+  save: saveApi,
+  webview: webviewDebugApi,
+};
 
 /** 安装调试钩子（仅开发环境；重复调用幂等，宿主能力按最新注入覆盖） */
 export function installExtSyncDebugHooks(host?: ExtSyncDebugHostDeps): void {

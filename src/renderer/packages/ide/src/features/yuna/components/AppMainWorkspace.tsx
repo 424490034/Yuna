@@ -298,7 +298,8 @@ import { useEditorMainPanelProps } from '../hooks/useEditorMainPanelProps';
 import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 // info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
 import { AuxBarHost } from './auxbar/AuxBarHost';
-import { installAgentAuxPropsProvider, installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
+import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
+import { openIdeAuxContainer } from '../hooks/useAuxBarContainers';
 import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
@@ -7855,8 +7856,6 @@ function AppMainWorkspaceInner() {
     onRevertTurnEdits,
   });
 
-  // info 辅助侧栏 Agent 容器 props 注入（渲染期同步写入，AuxBarHost 渲染时读取最新值）
-  installAgentAuxPropsProvider(() => ({ ...agentRightSidebarProps, open: true }));
   // 关闭中央专家面板：清空选中并抑制后续自动弹出，恢复编辑区操作
   const handleCloseTeamWorkflowPanel = useCallback(() => {
     if (currentId) {
@@ -9226,10 +9225,17 @@ function AppMainWorkspaceInner() {
         registerAuxViewContainer({
           id: containerId,
           title: descriptor.title,
-          icon: 'browser',
+          // 扩展视图图标：主题化内联 SVG（浏览器/面板语义，随 currentColor 取色）
+          icon: (
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+              <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zM3.5 3a.5.5 0 0 0-.5.5v9c0 .28.22.5.5.5h9a.5.5 0 0 0 .5-.5v-9a.5.5 0 0 0-.5-.5h-9zM5 5.5h6v1H5v-1zm0 2.5h6v1H5V8z" />
+            </svg>
+          ),
           render: WebviewViewContainer,
         });
         setAuxContainerVersion((version) => version + 1);
+        // 扩展视图注册即显示辅助侧栏（使视图可被发现；用户可随时隐藏）
+        openIdeAuxContainer(containerId);
         return () => {
           removeAuxViewContainer(containerId);
           setAuxContainerVersion((version) => version + 1);

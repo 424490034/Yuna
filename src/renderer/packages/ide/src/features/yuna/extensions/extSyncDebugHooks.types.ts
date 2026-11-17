@@ -78,6 +78,10 @@ export interface SaveDebugApi {
   runWillSaveParticipants(path: string): Promise<void>;
   /** 通过 IDE 打开链路创建文档模型 */
   openDocument(path: string): Promise<boolean>;
+  /** 触发一次官方保存广播（验证 didSave 通知路径） */
+  notifySavedForTest(path: string): Promise<void>;
+  /** 采集到的官方保存广播路径 */
+  getSavedEvents(): string[];
 }
 
 /** webview 面板测试入参 */
@@ -111,7 +115,7 @@ export interface WebviewPanelState {
 /** webview 调试面 */
 export interface WebviewDebugApi {
   /** 创建面板并打开 tab */
-  openPanelForTest(input: WebviewPanelTestInput): { panelId: string; webviewId: string };
+  createPanelForTest(input: WebviewPanelTestInput): { panelId: string; webviewId: string };
   /** 向面板 iframe 发送消息 */
   sendPanelMessageForTest(panelId: string, message: unknown): Promise<boolean>;
   /** 关闭面板并释放实例 */

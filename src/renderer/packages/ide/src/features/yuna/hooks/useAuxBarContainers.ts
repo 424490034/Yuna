@@ -41,9 +41,9 @@ function readAuxBarWidth(): number {
   return AUX_BAR_DEFAULT_WIDTH;
 }
 
-/** 读取持久化显隐（缺省显示） */
+/** 读取持久化显隐（缺省隐藏：辅助侧栏仅在显式打开/扩展视图注册后出现） */
 function readAuxBarVisible(): boolean {
-  return readLocal<boolean>(AUX_BAR_VISIBLE_KEY, true) !== false;
+  return readLocal<boolean>(AUX_BAR_VISIBLE_KEY, false) === true;
 }
 
 /** 单例状态（首个订阅者初始化） */
@@ -142,4 +142,13 @@ export function useAuxBarContainers(): AuxBarState {
     toggleVisible,
     openContainer,
   };
+}
+/**
+ * 打开指定辅助侧栏容器（显示 + 激活；扩展视图注册时调用，使视图可被发现）。
+ * 与 hook 内 openContainer 同一状态源（模块级快照 + 持久化）。
+ */
+export function openIdeAuxContainer(id: string): void {
+  writeLocal(AUX_BAR_VISIBLE_KEY, true);
+  writeLocal(AUX_BAR_ACTIVE_KEY, id);
+  patchSnapshot({ visible: true, activeContainerId: id });
 }

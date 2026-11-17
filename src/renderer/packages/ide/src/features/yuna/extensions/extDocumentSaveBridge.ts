@@ -185,6 +185,16 @@ function candidateIsBridge(service: unknown): service is IdeTextFileServiceBridg
   return !!bridge && typeof bridge.markSaved === 'function' && bridge.files instanceof TextFileModelCollection;
 }
 
+/** 订阅官方保存广播（调试钩子采集 didSave；桥未装配时返回空解除函数） */
+export async function subscribeIdeDocumentSaved(listener: (path: string) => void): Promise<() => void> {
+  const bridge = await getBridge();
+  if (!bridge) {
+    return () => undefined;
+  }
+  const subscription = bridge.files.onDidSave((event) => listener(event.model.resource.fsPath));
+  return () => subscription.dispose();
+}
+
 /** IDE 保存成功回调：广播官方 didSave 事件（未装配静默跳过） */
 export async function notifyIdeDocumentSaved(path: string): Promise<void> {
   (await getBridge())?.markSaved(normalizeResource(path));
