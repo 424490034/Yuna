@@ -40661,3 +40661,256 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-danger, var(--void-fg-1));
 
 }
+
+/* ── 域 F：通用底部面板（Problems/Output）与辅助侧栏（auxbar） ── */
+
+/* 面板最大化态：充满编辑器 split 顶部区（官方 toggleMaximizedPanel 语义） */
+.ref-editor-split-bottom.is-maximized {
+	flex: 1 1 auto !important;
+	min-height: 0;
+	max-height: none !important;
+}
+
+/* Problems 面板（分组树 + 严重度徽标 + 行跳转） */
+.ref-panel-problems {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 4px 0;
+	font-size: var(--void-font-size-sm);
+}
+.ref-panel-problems-empty {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	padding: 16px;
+}
+.ref-panel-problems-group {
+	display: flex;
+	flex-direction: column;
+}
+.ref-panel-problems-group-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	padding: 3px 12px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+	font-family: inherit;
+}
+.ref-panel-problems-group-head:hover {
+	background: var(--void-bg-2);
+}
+.ref-panel-problems-group-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ref-panel-problems-group-counts {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+.ref-panel-problems-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 3px 12px 3px 24px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-sm);
+	text-align: left;
+	cursor: pointer;
+	font-family: inherit;
+}
+.ref-panel-problems-row:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+.ref-panel-problems-row.is-error .ref-problems-dot {
+	background: var(--void-git-deleted);
+}
+.ref-panel-problems-row.is-warning .ref-problems-dot {
+	background: var(--void-git-modified);
+}
+.ref-panel-problems-row.is-info .ref-problems-dot {
+	background: var(--void-fg-3);
+}
+.ref-panel-problems-message {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ref-panel-problems-meta {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-xs);
+}
+
+/* Output 面板（通道下拉 + 内容 + 自动滚动） */
+.ref-panel-output {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.ref-panel-output-toolbar {
+	display: flex;
+	align-items: center;
+	padding: 6px 12px;
+	border-bottom: 1px solid var(--void-border-soft);
+	flex-shrink: 0;
+}
+.ref-panel-output-channel-select {
+	max-width: 320px;
+	height: 26px;
+	padding: 0 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-xs);
+	background: var(--void-bg-1);
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm);
+	font-family: inherit;
+	outline: none;
+}
+.ref-panel-output-channel-select:focus {
+	border-color: var(--void-ring);
+}
+.ref-panel-output-content {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 8px 12px;
+}
+.ref-panel-output-empty {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+	padding: 8px 0;
+}
+.ref-panel-output-text {
+	margin: 0;
+	font-family: var(--void-code-font-family);
+	font-size: var(--void-code-font-size-px);
+	color: var(--void-fg-1);
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+/* 辅助侧栏 auxbar（容器 tab 列表 + 内容 + 左缘拖宽把手） */
+.ref-auxbar {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	background: var(--void-bg-1);
+	border-left: 1px solid var(--void-border);
+}
+.ref-auxbar-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 35px;
+	padding: 0 6px 0 8px;
+	border-bottom: 1px solid var(--void-border-soft);
+	background: var(--void-bg-2);
+	flex-shrink: 0;
+	overflow-x: auto;
+	scrollbar-width: thin;
+}
+.ref-auxbar-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	border: none;
+	border-bottom: 2px solid transparent;
+	border-radius: var(--void-radius-xs) var(--void-radius-xs) 0 0;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+	font-weight: 600;
+	cursor: pointer;
+	font-family: inherit;
+	white-space: nowrap;
+}
+.ref-auxbar-tab:hover {
+	color: var(--void-fg-0);
+	background: var(--void-bg-3);
+}
+.ref-auxbar-tab.is-active {
+	color: var(--void-fg-0);
+	border-bottom-color: var(--void-accent);
+}
+.ref-auxbar-tab-icon {
+	flex-shrink: 0;
+	font-size: var(--void-font-size-sm);
+}
+.ref-auxbar-tab-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ref-auxbar-close {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border: none;
+	border-radius: var(--void-radius-xs);
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+	font-size: var(--void-font-size-sm);
+}
+.ref-auxbar-close:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+.ref-auxbar-content {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+.ref-auxbar-resize-handle {
+	position: absolute;
+	left: -3px;
+	top: 0;
+	bottom: 0;
+	width: 6px;
+	cursor: col-resize;
+	z-index: 2;
+	touch-action: none;
+}
+.ref-auxbar-resize-handle:hover {
+	background: var(--void-accent-soft);
+}
+
+/* 浅色主题适配：底部面板底色回退画布色 */
+:root[data-color-scheme='light'] .ref-editor-split-bottom {
+	background: var(--void-bg-0);
+}
+:root[data-color-scheme='light'] .ref-editor-panel-terminal-tabs {
+	background: var(--void-bg-1);
+	border-bottom-color: var(--void-border-soft);
+}

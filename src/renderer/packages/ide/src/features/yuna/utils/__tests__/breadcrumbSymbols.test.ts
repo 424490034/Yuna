@@ -1,10 +1,11 @@
 /**
- * breadcrumbSymbols 单测：符号链解析、路径分段、浮层键盘索引移动（TDD 先行）。
+ * breadcrumbSymbols 单测：符号链解析、路径分段、浮层键盘索引移动、符号种类图标映射（TDD 先行）。
  */
 import {
 	movePickerSelection,
 	resolveSymbolChain,
 	splitBreadcrumbSegments,
+	symbolKindCodicon,
 } from '../breadcrumbSymbols';
 import type { BreadcrumbSymbol } from '../breadcrumbSymbols';
 
@@ -116,5 +117,35 @@ describe('movePickerSelection 浮层键盘索引', () => {
 
 	it('空列表恒返回 0', () => {
 		expect(movePickerSelection(2, 'ArrowDown', 0)).toBe(0);
+	});
+});
+
+describe('symbolKindCodicon 符号种类图标映射', () => {
+	it('class/interface/type 映射为 class 图标', () => {
+		expect(symbolKindCodicon('class')).toBe('symbol-class');
+		expect(symbolKindCodicon('interface')).toBe('symbol-class');
+		expect(symbolKindCodicon('type')).toBe('symbol-class');
+	});
+
+	it('function/method/constructor 映射为 method 图标', () => {
+		expect(symbolKindCodicon('function')).toBe('symbol-method');
+		expect(symbolKindCodicon('method')).toBe('symbol-method');
+		expect(symbolKindCodicon('constructor')).toBe('symbol-method');
+	});
+
+	it('variable/property/field 等变量族各自映射', () => {
+		expect(symbolKindCodicon('variable')).toBe('symbol-variable');
+		expect(symbolKindCodicon('property')).toBe('symbol-property');
+		expect(symbolKindCodicon('field')).toBe('symbol-field');
+	});
+
+	it('enum 族映射', () => {
+		expect(symbolKindCodicon('enum')).toBe('symbol-enum');
+		expect(symbolKindCodicon('enumMember')).toBe('symbol-enum-member');
+	});
+
+	it('未知种类回落 method 图标（官方未知符号回落语义）', () => {
+		expect(symbolKindCodicon('unknown-kind')).toBe('symbol-method');
+		expect(symbolKindCodicon('')).toBe('symbol-method');
 	});
 });

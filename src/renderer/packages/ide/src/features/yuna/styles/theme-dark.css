@@ -89,4 +89,13 @@
 	--surface-card-bg: var(--void-bg-1);
 	--surface-card-bg-soft: var(--void-bg-2);
 	--app-backdrop: var(--void-bg-0);
+
+	/* 编辑器组拖拽投放高亮（overlay 拖拽反馈色，半透明底可透视编辑器内容） */
+	--void-editor-drop-overlay-bg: color-mix(in srgb, var(--void-fg-1) 30%, transparent);
+	/* 投放方位块 dashed outline 描边 */
+	--void-editor-drop-overlay-border: color-mix(in srgb, var(--void-accent-cool) 70%, transparent);
+	/* 钉住区尾竖分界线 */
+	--void-tab-last-pinned-border: color-mix(in srgb, var(--void-fg-2) 45%, transparent);
+	/* 多选标签顶条高亮 */
+	--void-tab-selected-border-top: var(--void-accent-cool);
 }

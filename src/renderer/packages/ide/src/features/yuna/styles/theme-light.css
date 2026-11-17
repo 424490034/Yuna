@@ -104,3 +104,14 @@
 			color-mix(in srgb, var(--void-bg-0) 92%, var(--void-fg-0) 8%) 100%
 		);
 }
+
+/* 编辑器组拖拽投放高亮（overlay 拖拽反馈色，半透明底可透视编辑器内容） */
+:root[data-color-scheme='light'] {
+	--void-editor-drop-overlay-bg: color-mix(in srgb, var(--void-accent-cool) 18%, transparent);
+	/* 投放方位块 dashed outline 描边 */
+	--void-editor-drop-overlay-border: color-mix(in srgb, var(--void-accent-cool) 60%, transparent);
+	/* 钉住区尾竖分界线 */
+	--void-tab-last-pinned-border: color-mix(in srgb, var(--void-fg-2) 45%, transparent);
+	/* 多选标签顶条高亮 */
+	--void-tab-selected-border-top: var(--void-accent-cool);
+}

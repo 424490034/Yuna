@@ -85,6 +85,14 @@ import { installExtLanguageSelectorBridge } from './extLanguageSelectorBridge';
 // info 扩展图标字体补链：Node 磁盘注册使官方 joinPath 出 file:// 字体地址，http 页面拒绝加载
 // info （图标全成豆腐块）；须在扩展注册进宿主前以 http 地址预注册同 id 字体定义（先注册者胜）
 import { preloadExtensionIconFonts } from './extIconFontBridge';
+// info 编辑器实例桥：editorService fallback 回调（把「模型已解析但无编辑器展示」的资源路由到 IDE 打开链路）
+import { resolveIdeCodeEditor } from './extEditorServiceBridge';
+// info 文档保存契约桥：以可用实现替换官方 unsupported 文本文件服务桩（didSave/dirty 事件源）
+import { createExtDocumentSaveServiceOverride } from './extDocumentSaveBridge';
+// info WorkspaceEdit 落盘桥：以支持未打开文件落盘的实现替换 standalone bulkEdit 服务
+import { createExtWorkspaceEditServiceOverride } from './extWorkspaceEditBridge';
+// info Output 服务桥：内置通道注册 + 扩展通道本地落点 + 扩展宿主控制台双写（官方 output contribution 不可用时的等价链路）
+import { forwardConsoleToOutputChannel, getOutputServiceOverride } from './extOutputChannels';
 
 /** 已安装扩展的登记信息（由主进程注册表提供） */
 export interface ExtInstalledDescriptor {
@@ -364,8 +372,12 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 的扩展时才创建它；没有就整个不建——声明式内置扩展（无任何入口点）因此回到本地进程宿主，
 		// info 与官方桌面语义一致（官方桌面版也不会为它们拉起浏览器扩展宿主）。
 		// info Node 进程宿主模式才做此判定：Worker 宿主模式（extHostNode=0）下它是唯一宿主，必须启用。
-		const logInit = deps?.log ?? ((message: string) => console.log(message));
-		if (isNodeProcessHost()) {
+		const logInitRaw = deps?.log ?? ((message: string) => console.log(message));
+		// info 引导日志双写 Output 内置「Extension Host」通道（官方 MainThreadConsole 同源语义）
+		const logInit = (message: string) => {
+			forwardConsoleToOutputChannel('info', [message]);
+			logInitRaw(message);
+		};		if (isNodeProcessHost()) {
 			workerExtensionHostEnabled = await detectWebOnlyInstalledExtension(deps);
 			logInit(
 				`[ext-host] 浏览器扩展宿主：${
@@ -436,7 +448,11 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				// info 安装集无浏览器扩展时关闭它，避免为一个没人用的宿主拉起 iframe + worker
 				...getExtensionsServiceOverride({ enableWorkerExtensionHost: workerExtensionHostEnabled }),
 				...getModelServiceOverride(),
-				...getEditorServiceOverride(() => Promise.resolve(undefined)),
+				// info 编辑器实例桥：官方 wrapOpenEditor 在本仓编辑器集合找不到目标模型时调此 fallback，
+				// info 把「模型已解析但无编辑器展示」的资源路由到 IDE 既有 tab 打开链路（extEditorServiceBridge）。
+				// info IDE 的 monaco 实例与官方服务同源，已展示文件的 activeTextEditor/visibleTextEditors
+				// info /selection 等能力由官方 mainThreadDocumentsAndEditors 顾客自动生效
+				...getEditorServiceOverride(resolveIdeCodeEditor),
 				...getTextmateServiceOverride(),
 				...getExtThemeServiceOverride(),
 				...getLayoutServiceOverride(),
@@ -444,6 +460,16 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				// info 扩展存储与用户配置档案栈（tslf 激活依赖 setExtensionState；缺省即中断激活）
 				...getStorageServiceOverride(),
 				...getUserDataProfileServiceOverride(),
+				// info 文档保存契约桥：替换 missing-services 的 unsupported 文本文件服务桩（其 files 事件源
+				// info 不可达导致官方 mainThreadDocuments 顾客实例化失败、didSave/dirty 事件全部缺失），
+				// info 事件源单例与 IDE 保存链路通知共用同一对象（extDocumentSaveBridge）
+				...createExtDocumentSaveServiceOverride(),
+				// info WorkspaceEdit 落盘桥：替换 standalone 的 bulkEdit 服务（仅支持模型已存在的编辑），
+				// info 未打开文件经 IDE 既有 fs 通道读盘-改-写回（extWorkspaceEditBridge）
+				...createExtWorkspaceEditServiceOverride(),
+				// info Output 服务桥：内置通道（Git/TypeScript/Extension Host）注册 + 扩展通道本地登记落点，
+				// info 并把扩展宿主控制台输出双写进 Output 面板（官方 37.3.3 无 output contribution）
+				...getOutputServiceOverride(),
 			},
 			container,
 			Object.keys(proposedApiGrants).length > 0

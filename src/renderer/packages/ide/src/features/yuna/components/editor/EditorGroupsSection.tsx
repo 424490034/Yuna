@@ -7,6 +7,7 @@ import { formatGlobList, parseGlobList } from '../../../../../../../../shared/id
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import type { EditorSettings } from './EditorSettingsPanel';
+import { EditorTabInteractionSettings } from './tabs/EditorTabInteractionSettings';
 
 /** 分区入参 */
 type Props = {
@@ -55,6 +56,20 @@ export function EditorGroupsSection({ value: v, onPatch }: Props) {
 						{ value: 'fit', label: 'fit' },
 						{ value: 'shrink', label: 'shrink' },
 						{ value: 'fixed', label: 'fixed' },
+					]}
+				/>
+			</label>
+
+			<label className="ref-settings-field ref-settings-field--compact">
+				<span>{t('editorSettings.pinnedTabSizing')}</span>
+				<VoidSelect
+					ariaLabel={t('editorSettings.pinnedTabSizing')}
+					value={v.pinnedTabSizing}
+					onChange={(s) => onPatch({ pinnedTabSizing: s as EditorSettings['pinnedTabSizing'] })}
+					options={[
+						{ value: 'normal', label: 'normal' },
+						{ value: 'compact', label: 'compact' },
+						{ value: 'shrink', label: 'shrink' },
 					]}
 				/>
 			</label>
@@ -177,7 +192,10 @@ export function EditorGroupsSection({ value: v, onPatch }: Props) {
 				</div>
 			</div>
 
-			<div className="ref-settings-search-field">
+			{/* tab 细节交互设置卡（独立存键持久化，见 editorTabSettings） */}
+		<EditorTabInteractionSettings />
+
+		<div className="ref-settings-search-field">
 				<label className="ref-settings-git-label" htmlFor="explorer-auto-reveal-exclude">
 					{t('editorSettings.explorerAutoRevealExclude')}
 				</label>

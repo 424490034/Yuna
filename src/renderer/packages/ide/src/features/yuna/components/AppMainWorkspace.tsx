@@ -202,6 +202,21 @@ import {
   pickCloseToTheRightTargets,
   pickCloseUnmodifiedTargets,
 } from '../utils/editorBatchCloseTargets';
+// info tab 交互设置（独立存键 + 变更事件同步）与滚轮/悬停切换 hook
+import {
+  loadTabInteractionSettings,
+  TAB_INTERACTION_SETTINGS_CHANGED_EVENT,
+  type TabInteractionSettings,
+} from '../utils/editorTabSettings';
+import { useEditorTabInteractions } from '../hooks/useEditorTabInteractions';
+import { useWorkspaceProblems } from '../hooks/useWorkspaceProblems';
+// info 扩展宿主桥：保存脏状态广播、资源打开器与批量编辑落盘的装配入口
+import { notifyIdeDocumentDirtyChanged } from '../extensions/extDocumentSaveBridge';
+import { installIdeEditorOpener } from '../extensions/extEditorServiceBridge';
+import { installWorkspaceEditFsBridge } from '../extensions/extWorkspaceEditBridge';
+import type { TabMarkerLike } from './editor/tabs/tabDecorations';
+import { EditorQuickSwitcher } from './editor/tabs/EditorQuickSwitcher';
+import type { QuickSwitchItem } from './editor/tabs/EditorQuickSwitcher';
 import {
   EDITOR_MRU_MAX_LEN,
   nextMru,
@@ -259,6 +274,11 @@ import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
 import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
 import { useAgentLeftSidebarProps } from '../hooks/useAgentLeftSidebarProps';
 import { useEditorMainPanelProps } from '../hooks/useEditorMainPanelProps';
+// info 拖出编辑器开新窗接线（tab 右键 Move/Copy into New Window）
+import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
+// info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
+import { AuxBarHost } from './auxbar/AuxBarHost';
+import { installAgentAuxPropsProvider, installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
 import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
@@ -1185,6 +1205,8 @@ function AppMainWorkspaceInner() {
   const [aiChangesActiveTurnId, setAiChangesActiveTurnId] = useState<string | null>(null);
   const [aiChangesFocusPath, setAiChangesFocusPath] = useState<string | null>(null);
   const [aiChangesFocusNonce, setAiChangesFocusNonce] = useState(0);
+  /** 拖出编辑器开新窗入口（tab 右键 Move/Copy into New Window 调用） */
+  const { openEditorInNewWindow } = useEditorDragOutWindow();
   /** 上一轮 token 用量统计 */
   const [lastTurnUsage, setLastTurnUsage] = useState<TurnTokenUsage | null>(
     null,
@@ -1837,8 +1859,14 @@ function AppMainWorkspaceInner() {
     // info Git 错误虚拟文档不参与布局持久化（内容仅在内存，重启即失效）
     const groups = layoutGroupsSnapshotRef.current
       .map((g) => ({
-        ...g,
+        id: g.id,
         tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
+        activeTabId: g.activeTabId,
+        mru: g.mru,
+        previewTabId: g.previewTabId ?? null,
+        pinnedTabIds: g.pinnedTabIds ?? [],
+        stickyTabIds: g.stickyTabIds ?? [],
+        locked: g.locked === true,
       }))
       .filter((g) => g.tabIds.length > 0);
     const grid = serializeGrid(layoutGridSnapshotRef.current);
@@ -1846,10 +1874,10 @@ function AppMainWorkspaceInner() {
     // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
     const cleaned = sanitizeSavedLayout(grid, groups, layoutActiveGroupSnapshotRef.current);
     saveEditorLayout(storageKey, {
-      version: 1,
+      version: 2,
       grid: cleaned?.grid ?? grid,
       activeGroupId: cleaned?.activeGroupId ?? layoutActiveGroupSnapshotRef.current,
-      groups: cleaned?.groups ?? groups,
+      groups: (cleaned?.groups ?? groups) as typeof groups,
     });
   }, []);
 
@@ -7813,7 +7841,8 @@ function AppMainWorkspaceInner() {
     onRevertTurnEdits,
   });
 
-  // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
+  // info 辅助侧栏 Agent 容器 props 注入（渲染期同步写入，AuxBarHost 渲染时读取最新值）
+  installAgentAuxPropsProvider(() => ({ ...agentRightSidebarProps, open: true }));
   // 关闭中央专家面板：清空选中并抑制后续自动弹出，恢复编辑区操作
   const handleCloseTeamWorkflowPanel = useCallback(() => {
     if (currentId) {
@@ -7821,6 +7850,7 @@ function AppMainWorkspaceInner() {
     }
   }, [currentId, dismissTeamTaskPanel]);
 
+  // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
   const editorSingletonOverlay = useMemo(() => {
     if (showEditorTeamWorkflowInCenter) {
       return (
@@ -8310,6 +8340,24 @@ function AppMainWorkspaceInner() {
           // 预览转正（keepEditor：tab 不再被后续预览替换）
           groupsApi.keepEditor(groupId, tabId);
           break;
+        case 'moveToNewWindow':
+        case 'copyToNewWindow': {
+          // info 右键菜单开新窗：复用拖出窗口链路（菜单无释放点，显式跳过窗口内判定）
+          const targetTab = openTabs.find((t2) => t2.id === tabId);
+          if (!targetTab?.filePath || targetTab.virtualContent || targetTab.rootKey === EXTERNAL_ROOT_KEY) {
+            break;
+          }
+          void openEditorInNewWindow({
+            screenX: window.screenX + 80,
+            screenY: window.screenY + 80,
+            dragImage: { width: 240, height: 120 },
+            relPaths: [targetTab.filePath],
+            move: action === 'moveToNewWindow',
+            workspaceRoot: mainRootAbs(),
+            force: true,
+          });
+          break;
+        }
         case 'addToChat':
         case 'addToNewChat': {
           // info 资源管理器右键同款：文件引用写入 composer（新对话先建线程再写入），根按 tab 归属解析
@@ -8334,11 +8382,28 @@ function AppMainWorkspaceInner() {
         case 'unpin':
           groupsApi.unpinTab(groupId, tabId);
           break;
+        case 'stick':
+          // 钉住（stick = pin + 入钉住区，钉住区按插入顺序排列在 tab 栏最左）
+          groupsApi.stickTab(groupId, tabId);
+          break;
+        case 'unstick':
+          // 解除钉住（回普通区首，不解除 pin）
+          groupsApi.unstickTab(groupId, tabId);
+          break;
+        case 'closeSelected': {
+          // 多选批量关闭：走关闭链（脏确认 + 池清理 + 模型释放）
+          const g = groupsApi.getGroup(groupId);
+          const selection = groupsApi.getSelection(groupId);
+          if (g && selection.length > 1) {
+            closeTabsInGroupViaCloseChain(groupId, selection.filter((tid) => !(g.pinnedTabIds ?? []).includes(tid)));
+          }
+          break;
+        }
         default:
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, actionsForActiveTab],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, actionsForActiveTab, openEditorInNewWindow, mainRootAbs],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
@@ -8350,6 +8415,8 @@ function AppMainWorkspaceInner() {
       const saved = tabSavedVersionRef.current.get(tabId);
       if (model && saved != null) {
         const isDirty = model.getAlternativeVersionId() !== saved;
+        // info 广播官方 dirty 事件（扩展 onDidChangeTextDocument 脏标记数据源，按模型 uri 同源）
+        void notifyIdeDocumentDirtyChanged(model.uri.toString(), isDirty);
         setOpenTabs((prev) =>
           prev.map((t) => {
             if (t.id !== tabId) {
@@ -8404,6 +8471,33 @@ function AppMainWorkspaceInner() {
       );
     },
     [openFileInTab, pushCurrentPositionToNavHistory]
+  );
+
+  // info 问题面板行跳转（Problems 侧栏 / 底部面板 / 辅助侧栏共用）
+  const handleOpenProblem = useCallback(
+    (rel: string, rootKey: string, line: number) => openFileAtLocation(rel, line, rootKey),
+    [openFileAtLocation]
+  );
+
+  // info 辅助侧栏 Problems 容器 props 注入（问题数据与侧栏同源，行跳转复用 openFileAtLocation）
+  installProblemsAuxPropsProvider(() => ({
+    folders,
+    workspace,
+    onOpenMatchAtLine: handleOpenProblem,
+  }));
+
+  /** 面包屑 Alt+点击侧边组打开：活动组右侧新建组并以该组为目标落档 */
+  const openFileAsideAtLocation = useCallback(
+    (rel: string, line: number, rootKey?: string) => {
+      // info 先建右组并激活，再显式指定 targetGroupId 打开（活动组 id 为渲染快照，不能依赖隐式落组）
+      const targetGroupId = editorGroupsApi.addGroup(editorGroupsApi.activeGroupId, 'right', {});
+      editorGroupsApi.activateGroup(targetGroupId);
+      void openFileInTab(rel, line, undefined, {
+        ...(rootKey && rootKey !== MAIN_ROOT_KEY ? { rootKey } : {}),
+        targetGroupId,
+      });
+    },
+    [editorGroupsApi, openFileInTab]
   );
 
   /** 面包屑符号列表缓存（键 = rootKey:rel；documentSymbol 拉取后按文件缓存） */
@@ -8750,12 +8844,251 @@ function AppMainWorkspaceInner() {
     [handleEditorDropExternalFiles, editorGroupsApi]
   );
 
+  /** tab 交互设置（独立存键；设置卡写盘后经变更事件回读，保持 tab 栏即时生效） */
+  const [tabInteractionSettings, setTabInteractionSettings] = useState<TabInteractionSettings>(loadTabInteractionSettings);
+  useEffect(() => {
+    /** 设置变更回读 */
+    const reloadTabSettings = () => setTabInteractionSettings(loadTabInteractionSettings());
+    window.addEventListener(TAB_INTERACTION_SETTINGS_CHANGED_EVENT, reloadTabSettings);
+    return () => window.removeEventListener(TAB_INTERACTION_SETTINGS_CHANGED_EVENT, reloadTabSettings);
+  }, []);
+
+  /** 工作区问题（markers 同源）：转为 tab 角标输入形态（severity 数值与 Monaco 诊断等级一致） */
+  const workspaceProblemsState = useWorkspaceProblems(folders, workspace);
+  const tabBadgeMarkers = useMemo<TabMarkerLike[]>(
+    () =>
+      workspaceProblemsState.problems.map((problem) => ({
+        resource: { toString: () => problem.resource },
+        severity: problem.severity === 'error' ? 8 : problem.severity === 'warning' ? 4 : 0,
+      })),
+    [workspaceProblemsState.problems],
+  );
+
+  /** 活动组 tab 顺序与活动 tab（滚轮/悬停切换数据源） */
+  const activeGroupTabOrder = useMemo(() => {
+    const activeGroup = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
+    return { tabIds: activeGroup?.tabIds ?? [], activeTabId: activeGroup?.activeTabId ?? null };
+  }, [editorGroupsApi]);
+
+  /** tab 单元交互 hook（滚轮节流/拖拽悬停 1.5s/Ctrl+Tab 状态机） */
+  const tabInteractionsApi = useEditorTabInteractions({
+    tabIds: activeGroupTabOrder.tabIds,
+    activeTabId: activeGroupTabOrder.activeTabId,
+    onActivateTab: (tabId) => onSelectTabInGroup(editorGroupsApi.activeGroupId, tabId),
+    scrollToSwitchTabs: tabInteractionSettings.scrollToSwitchTabs,
+  });
+
+  /** Ctrl+Tab 按住预览态（keydown 循环 + Ctrl 松开确认；Esc 取消） */
+  const quickSwitchHeldRef = useRef(false);
+  useEffect(() => {
+    /** keydown：Ctrl+Tab 进入/推进快速切换（Shift 反向） */
+    const onQuickSwitchKeyDown = (e: KeyboardEvent): void => {
+      // Esc 取消（仅预览态消费）
+      if (quickSwitchHeldRef.current && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        quickSwitchHeldRef.current = false;
+        tabInteractionsApi.cancelQuickSwitch();
+        return;
+      }
+      if (!e.ctrlKey || e.key !== 'Tab') {
+        return;
+      }
+      // 同一按键不再进入命令表直切通道
+      e.preventDefault();
+      e.stopPropagation();
+      const activeGroup = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
+      const mruTabIds = activeGroup?.mru ?? [];
+      if (!quickSwitchHeldRef.current) {
+        if (mruTabIds.length === 0) {
+          return;
+        }
+        quickSwitchHeldRef.current = true;
+        tabInteractionsApi.beginQuickSwitch(mruTabIds);
+        // 首次 Shift 反向：从 MRU 末位起（越过初始次位后回绕到末位）
+        if (e.shiftKey) {
+          tabInteractionsApi.navigateQuickSwitch(-1);
+          tabInteractionsApi.navigateQuickSwitch(-1);
+        }
+        return;
+      }
+      tabInteractionsApi.navigateQuickSwitch(e.shiftKey ? -1 : 1);
+    };
+    /** keyup：Ctrl 释放确认当前项并激活 */
+    const onQuickSwitchKeyUp = (e: KeyboardEvent): void => {
+      if (e.key !== 'Control') {
+        return;
+      }
+      if (!quickSwitchHeldRef.current) {
+        return;
+      }
+      quickSwitchHeldRef.current = false;
+      const acceptedTabId = tabInteractionsApi.commitQuickSwitch();
+      if (acceptedTabId) {
+        onSelectTabInGroup(editorGroupsApi.activeGroupId, acceptedTabId);
+      }
+    };
+    window.addEventListener('keydown', onQuickSwitchKeyDown, true);
+    window.addEventListener('keyup', onQuickSwitchKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onQuickSwitchKeyDown, true);
+      window.removeEventListener('keyup', onQuickSwitchKeyUp, true);
+    };
+  }, [tabInteractionsApi, editorGroupsApi, onSelectTabInGroup]);
+
+  /** 快速切换 overlay 列表项（MRU tab id → 展示记录） */
+  const quickSwitchOverlayItems = useMemo<QuickSwitchItem[]>(() => {
+    const items: QuickSwitchItem[] = [];
+    for (const tabId of tabInteractionsApi.quickSwitchItems) {
+      const tab = openTabs.find((t) => t.id === tabId);
+      if (!tab) {
+        continue;
+      }
+      items.push({
+        id: tab.id,
+        label: tab.filePath.split(/[\\/]/).pop() ?? tab.filePath,
+        filePath: tab.filePath,
+        dirty: tab.dirty === true,
+        preview: tab.preview === true,
+      });
+    }
+    return items;
+  }, [tabInteractionsApi.quickSwitchItems, openTabs]);
+
+  /** 扩展宿主装配：资源打开器（未打开资源 → IDE tab 链路）与批量编辑落盘 fs 通道 */
+  useEffect(() => {
+    if (!shell) {
+      return;
+    }
+    const shellApi = shell;
+    /** 资源串（file:// URL）转绝对文件路径（Windows 盘符前导斜杠剥离） */
+    const resourceUriToAbsPath = (resourceUri: string): string | null => {
+      try {
+        const url = new URL(resourceUri);
+        if (url.protocol !== 'file:') {
+          return null;
+        }
+        let absPath = decodeURIComponent(url.pathname);
+        if (/^\/[A-Za-z]:/.test(absPath)) {
+          absPath = absPath.slice(1);
+        }
+        return absPath;
+      } catch {
+        return null;
+      }
+    };
+    /** 绝对路径归属解析（工作区相对 + 根键；外部/越界返回 null） */
+    const resolveWorkspaceRel = (absPath: string): { rel: string; rootKey: string } | null => {
+      const target = resolveFileTarget(absPath, { folders, mainRootAbs: mainRootAbs() });
+      if (!target.rel || target.rootKey === EXTERNAL_ROOT_KEY) {
+        return null;
+      }
+      return { rel: target.rel, rootKey: target.rootKey };
+    };
+    installIdeEditorOpener({
+      openResourceInIde: async (resourceUri) => {
+        const absPath = resourceUriToAbsPath(resourceUri);
+        if (!absPath) {
+          return null;
+        }
+        // info 工作区内走相对路径打开链；工作区外按外部文件通道打开
+        const rel = resolveWorkspaceRel(absPath);
+        if (rel) {
+          await openFileInTab(rel.rel, undefined, undefined, {
+            ...(rel.rootKey !== MAIN_ROOT_KEY ? { rootKey: rel.rootKey } : {}),
+          });
+        } else {
+          await openFileInTab(absPath, undefined, undefined, { rootKey: EXTERNAL_ROOT_KEY });
+        }
+        return null;
+      },
+    });
+    installWorkspaceEditFsBridge({
+      readFile: async (absPath) => {
+        const rel = resolveWorkspaceRel(absPath);
+        const r = (await shellApi.invoke('fs:readFile', rel ? rel.rel : absPath, {
+          rootKey: rel ? rel.rootKey : EXTERNAL_ROOT_KEY,
+        })) as { ok?: boolean; content?: string };
+        return r?.ok && typeof r.content === 'string' ? r.content : null;
+      },
+      writeFile: async (absPath, content) => {
+        const rel = resolveWorkspaceRel(absPath);
+        const r = (await shellApi.invoke(
+          'fs:writeFile',
+          rel ? rel.rel : absPath,
+          content,
+          '',
+          { rootKey: rel ? rel.rootKey : EXTERNAL_ROOT_KEY },
+        )) as { ok?: boolean };
+        return r?.ok === true;
+      },
+      createFile: async (absPath, content) => {
+        const rel = resolveWorkspaceRel(absPath);
+        if (!rel) {
+          return false;
+        }
+        const r = (await shellApi.invoke('fs:createEntry', rel.rel, 'file', { rootKey: rel.rootKey })) as {
+          ok?: boolean;
+        };
+        if (r?.ok !== true) {
+          return false;
+        }
+        const w = (await shellApi.invoke('fs:writeFile', rel.rel, content, '', { rootKey: rel.rootKey })) as {
+          ok?: boolean;
+        };
+        return w?.ok === true;
+      },
+      renameFile: async (oldAbsPath, newAbsPath) => {
+        const from = resolveWorkspaceRel(oldAbsPath);
+        const to = resolveWorkspaceRel(newAbsPath);
+        // info 仅支持同根内移动：destDir + 新名（跨根/外部为当前通道能力边界）
+        if (!from || !to || from.rootKey !== to.rootKey) {
+          return false;
+        }
+        const slash = to.rel.lastIndexOf('/');
+        const destDir = slash >= 0 ? to.rel.slice(0, slash) : '';
+        const nextName = slash >= 0 ? to.rel.slice(slash + 1) : to.rel;
+        const r = (await shellApi.invoke('fs:moveEntry', from.rel, destDir, nextName, {
+          rootKey: to.rootKey,
+        })) as { ok?: boolean };
+        return r?.ok === true;
+      },
+      deleteFile: async (absPath) => {
+        const rel = resolveWorkspaceRel(absPath);
+        if (!rel) {
+          return false;
+        }
+        const r = (await shellApi.invoke('fs:removeEntry', rel.rel, { rootKey: rel.rootKey })) as { ok?: boolean };
+        return r?.ok === true;
+      },
+      exists: async (absPath) => {
+        const rel = resolveWorkspaceRel(absPath);
+        const r = (await shellApi.invoke('fs:stat', rel ? rel.rel : absPath, {
+          rootKey: rel ? rel.rootKey : EXTERNAL_ROOT_KEY,
+        })) as { ok?: boolean };
+        return r?.ok === true;
+      },
+    });
+  }, [shell, folders, workspace, openFileInTab, mainRootAbs]);
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
       <>
         {/* info 外部磁盘变更提示条（活动 tab 脏态时展示；文件变更通知展示位） */}
         {externalChangeBar}
+        {/* Ctrl+Tab 快速切换 overlay（按住 Ctrl 循环预览，松开确认） */}
+        {tabInteractionsApi.quickSwitchVisible ? (
+          <EditorQuickSwitcher
+            items={quickSwitchOverlayItems}
+            activeIndex={tabInteractionsApi.quickSwitchIndex}
+            onPick={(tabId) => {
+              tabInteractionsApi.cancelQuickSwitch();
+              onSelectTabInGroup(editorGroupsApi.activeGroupId, tabId);
+            }}
+            onCancel={() => tabInteractionsApi.cancelQuickSwitch()}
+          />
+        ) : null}
         <EditorPartGrid
           t={t}
           grid={editorGridLayout}
@@ -8837,6 +9170,7 @@ function AppMainWorkspaceInner() {
               tabReadonly={tab.readonly === true}
               tabDirty={tab.dirty === true}
               onOpenFileAtLocation={openFileAtLocation}
+              onOpenFileAside={openFileAsideAtLocation}
               onAddSelectionToChat={(rel, lineRange, rootKey) => {
                 // info 编辑器选区添加：与资源管理器右键共用共享插入实现（光标感知，无光标回落末尾）
                 insertComposerFileReference(
@@ -8885,8 +9219,51 @@ function AppMainWorkspaceInner() {
         showTabs={editorSettings?.showTabs ?? 'multiple'}
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}
+        pinnedTabSizing={editorSettings?.pinnedTabSizing ?? 'normal'}
         tabSizingFixedMinWidth={editorSettings?.tabSizingFixedMinWidth ?? 50}
         tabSizingFixedMaxWidth={editorSettings?.tabSizingFixedMaxWidth ?? 160}
+        onToggleSelection={editorGroupsApi.toggleSelection}
+        onRangeSelection={(groupId, tabId) => editorGroupsApi.rangeSelection(groupId, tabId)}
+        onMouseUpClearSelection={(groupId) => {
+          const g = editorGroupsApi.getGroup(groupId);
+          if (g && (g.selectedTabIds ?? []).length > 1) {
+            editorGroupsApi.clearSelection(groupId);
+          }
+        }}
+        // info tab 单元交互装配：双击 pin / Alt 悬停 Close Others / 序号与换行设置 / 角标 markers /
+        // info 滚轮与拖拽悬停切换 / 标签栏空白双击新建与右键菜单
+        tabInteractions={{
+          onDoubleClickTab: (groupId, tabId, isPinned) => {
+            if (!isPinned) {
+              editorGroupsApi.pinTab(groupId, tabId);
+            }
+          },
+          onCloseOthers: (groupId, tabId) => {
+            const g = editorGroupsApi.getGroup(groupId);
+            if (g) {
+              closeTabsInGroupViaCloseChain(groupId, pickCloseOthersTargets(g, tabId));
+            }
+          },
+          showTabIndex: tabInteractionSettings.showTabIndex,
+          wrapTabs: tabInteractionSettings.wrapTabs,
+          resolveTabModelUri: (tab) => modelUriForTab(tab),
+          markers: tabBadgeMarkers,
+          onWheelSwitch: (direction, shiftKey) =>
+            tabInteractionsApi.handleWheel({
+              deltaX: 0,
+              deltaY: direction,
+              shiftKey,
+              preventDefault: () => undefined,
+            }),
+          notifyDragHover: tabInteractionsApi.notifyDragHover,
+          onDragHoverActivate: tabInteractionsApi.notifyDragHover,
+          onBlankDoubleClick: () => {
+            // info 标签栏空白双击：新建文件（工作区就绪时才可用，落点为打开链路默认组）
+            if (workspace) {
+              void fileMenuNewFile();
+            }
+          },
+        }}
       />
       </>
     ),
@@ -8915,6 +9292,7 @@ function AppMainWorkspaceInner() {
       workspace,
       folders,
       openFileAtLocation,
+      openFileAsideAtLocation,
       editorSingletonOverlay,
       onSelectTabInGroup,
       onCloseTabInGroup,
@@ -8938,6 +9316,13 @@ function AppMainWorkspaceInner() {
       onConsumeTabReveal,
       breadcrumbSymbolsByPath,
       onBreadcrumbSymbolReveal,
+      // info tab 单元交互装配依赖（设置/角标/滚轮切换/空白双击新建/快速切换 overlay）
+      tabInteractionSettings,
+      tabBadgeMarkers,
+      tabInteractionsApi,
+      closeTabsInGroupViaCloseChain,
+      quickSwitchOverlayItems,
+      fileMenuNewFile,
     ],
   );
 
@@ -9052,7 +9437,17 @@ function AppMainWorkspaceInner() {
     workspaceRoot: workspace,
     revertedPaths: revertedFiles,
     revertedChangeKeys,
+    // info 底部 Problems 面板数据源与行跳转（与侧栏同源）
+    folders,
+    workspace,
+    onOpenProblem: handleOpenProblem,
   });
+
+  /** 编辑器布局右缘辅助侧栏（隐藏时组件返回 null，网格 auto 列自动收窄为 0） */
+  const auxBarElement = useMemo(
+    () => (layoutMode === 'editor' ? <AuxBarHost t={t} /> : null),
+    [layoutMode, t],
+  );
 
   /** Open Editors 接线（分组映射 + 行/组级动作） */
   const {
@@ -9109,6 +9504,7 @@ function AppMainWorkspaceInner() {
   /** 编辑器左侧栏 props 组装 */
   const editorLeftSidebarProps = useEditorSidebarProps({
     shell, workspace, ipcOk, editorLeftSidebarView, setEditorLeftSidebarView,
+    onToggleSidebarCollapsed: toggleSidebarVisibility,
     editorExplorerCollapsed, toggleEditorExplorerCollapsed,
     editorSidebarRevealTarget: effectiveExplorerRevealTarget, editorExplorerScrollRef,
     workspaceExplorerActions, referenceActionDeps,
@@ -9709,6 +10105,7 @@ function AppMainWorkspaceInner() {
               railWidths={railWidths}
               leftRail={shellLeftRailGroupProps}
               centerRight={shellCenterRightGroupProps}
+              auxBar={auxBarElement ?? undefined}
             />
           )}
 
@@ -9979,3 +10376,4 @@ function AppMainWorkspaceInner() {
     </AppProvider>
   );
 }
+

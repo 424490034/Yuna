@@ -1,9 +1,15 @@
-/**
- * ExtensionsPaneParts — 扩展面板的行/详情/状态子组件（Phase 5）。
+﻿/**
+ * ExtensionsPaneParts — 扩展面板的行/详情/状态子组件。
  *
- * 纯展示组件：不发起请求、不持有业务状态，交互一律通过回调上抛给面板根组件。
+ * 列表项结构对照官方模板：48px 图标 + 名称粗体 + 安装量/评分（缺数据降级隐藏）+
+ * publisher（蓝勾）+ 版本 + 描述单行截断 + hover 显操作列（齿轮 Manage 菜单）；
+ * 禁用行 is-disabled 半透明；行高 72px。
  */
-import { IconDownload, IconTrash } from '../common/icons';
+import { IconDownload } from '../common/icons';
+import { ExtensionCodicon } from './ExtensionCodicon';
+import { ExtensionIcon } from './extensionIcon';
+import { ExtensionsProgress } from './ExtensionsProgress';
+import { formatInstallCount, formatRating, isFieldPresent, splitExtensionId } from './extensionsListCore';
 import type { ExtInstallProgress, ExtRegistryItem, ExtSearchItem } from '../../extensions/extensionsClient';
 import type { TFunction } from '../../i18n';
 
@@ -44,89 +50,66 @@ export function ExtensionsErrorBar({
 	);
 }
 
-/** 安装进度条（无总长度时仅展示不确定态条纹） */
-export function ExtensionsProgress({ progress }: { progress: ExtInstallProgress }) {
-	const total = progress.total ?? 0;
-	const percent = total > 0 ? Math.min(100, Math.floor(((progress.received ?? 0) / total) * 100)) : 0;
-	return (
-		<div
-			className="ref-extensions-progress"
-			role="progressbar"
-			aria-valuemin={0}
-			aria-valuemax={100}
-			aria-valuenow={percent}
-			aria-busy="true"
-		>
-			<span className="ref-extensions-progress-fill" style={{ width: `${percent}%` }} />
-		</div>
-	);
-}
-
-/** 已安装扩展行 */
+/** 已安装扩展行（72px 结构：图标 + 详情 + 齿轮动作列；启停/卸载经齿轮 Manage 菜单） */
 export function InstalledExtensionRow({
 	item,
 	busy,
 	pendingRemove,
 	t,
-	onToggle,
-	onRequestRemove,
 	onCancelRemove,
 	onConfirmRemove,
+	onOpenManage,
 }: {
 	item: ExtRegistryItem;
 	busy: boolean;
 	pendingRemove: boolean;
 	t: TFunction;
-	onToggle: () => void;
-	onRequestRemove: () => void;
 	onCancelRemove: () => void;
 	onConfirmRemove: () => void;
+	onOpenManage: (x: number, y: number) => void;
 }) {
-	const displayName = item.id.split('.').slice(1).join('.') || item.id;
+	// publisher.name 拆分（展示名取 name 段，publisher 行展示）
+	const { publisher, name } = splitExtensionId(item.id);
 	return (
 		<div className={`ref-extensions-row ${item.enabled ? '' : 'is-disabled'}`} data-ext-id={item.id}>
-			<div className="ref-extensions-row-main">
-				<span className="ref-extensions-row-name">{displayName}</span>
-				<span className="ref-extensions-row-meta">
-					{item.id.split('.')[0]} · v{item.version}
-				</span>
+			<div className="ref-extensions-row-icon">
+				<ExtensionIcon local={item} displayName={name || item.id} />
 			</div>
-			{item.status === 'crashed' ? (
-				<span className="ref-extensions-badge is-danger">{t('extensions.crashedBadge')}</span>
-			) : !item.enabled ? (
-				<span className="ref-extensions-badge">{t('extensions.disabledBadge')}</span>
-			) : null}
-			{/* info 兼容状态如实呈现：引擎不兼容 / 无可用宿主为硬失败，需放行 API 提案为提示 */}
-			{item.compat && !item.compat.engineCompatible ? (
-				<span className="ref-extensions-badge is-danger">{t('extensions.compat.engineIncompatible')}</span>
-			) : null}
-			{item.compat?.hostKind === 'unavailable' ? (
-				<span className="ref-extensions-badge is-danger">{t('extensions.compat.noHost')}</span>
-			) : null}
-			{item.compat && item.compat.proposedApisRequired.length > 0 && item.compat.proposedApisGranted.length === 0 ? (
-				<span className="ref-extensions-badge">{t('extensions.compat.proposedApi')}</span>
-			) : null}
+			<div className="ref-extensions-row-main">
+				<span className="ref-extensions-row-name">{name}</span>
+				{item.status === 'crashed' ? (
+					<span className="ref-extensions-badge is-danger">{t('extensions.crashedBadge')}</span>
+				) : !item.enabled ? (
+					<span className="ref-extensions-badge">{t('extensions.disabledBadge')}</span>
+				) : null}
+				<span className="ref-extensions-row-meta">
+					{publisher} · v{item.version}
+				</span>
+				{/* info 兼容状态如实呈现：引擎不兼容 / 无可用宿主为硬失败，需放行 API 提案为提示 */}
+				{item.compat && !item.compat.engineCompatible ? (
+					<span className="ref-extensions-badge is-danger">{t('extensions.compat.engineIncompatible')}</span>
+				) : null}
+				{item.compat?.hostKind === 'unavailable' ? (
+					<span className="ref-extensions-badge is-danger">{t('extensions.compat.noHost')}</span>
+				) : null}
+				{item.compat && item.compat.proposedApisRequired.length > 0 && item.compat.proposedApisGranted.length === 0 ? (
+					<span className="ref-extensions-badge">{t('extensions.compat.proposedApi')}</span>
+				) : null}
+			</div>
 			<div className="ref-extensions-row-actions">
-				<button type="button" className="ref-extensions-btn" disabled={busy} onClick={onToggle}>
-					{item.status === 'crashed'
-						? t('extensions.restart')
-						: item.enabled
-							? t('extensions.disable')
-							: t('extensions.enable')}
+				<button
+					type="button"
+					className="ref-extensions-icon-btn"
+					title={t('extensions.manage')}
+					aria-label={t('extensions.manage')}
+					disabled={busy}
+					onClick={(e) => {
+						const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+						onOpenManage(rect.left, rect.bottom + 4);
+					}}
+				>
+					<ExtensionCodicon name="gear" />
 				</button>
-				{/* info 内置扩展随应用分发、产物不可删除，不提供卸载入口（与 VS Code 一致） */}
-				{item.isBuiltin ? null : (
-					<button
-						type="button"
-						className="ref-extensions-icon-btn"
-						title={t('extensions.uninstall')}
-						aria-label={t('extensions.uninstall')}
-						disabled={busy}
-						onClick={onRequestRemove}
-					>
-						<IconTrash />
-					</button>
-				)}
 			</div>
 			{pendingRemove ? (
 				<div className="ref-extensions-confirm">
@@ -150,7 +133,7 @@ export function InstalledExtensionRow({
 	);
 }
 
-/** 市场扩展行 */
+/** 市场扩展行（72px 结构：图标 + 名称/安装量/评分 + publisher/蓝勾 + 描述 + 安装/齿轮） */
 export function MarketExtensionRow({
 	item,
 	installedVersion,
@@ -159,6 +142,7 @@ export function MarketExtensionRow({
 	t,
 	onOpen,
 	onInstall,
+	onOpenManage,
 }: {
 	item: ExtSearchItem;
 	installedVersion: string | null;
@@ -167,15 +151,48 @@ export function MarketExtensionRow({
 	t: TFunction;
 	onOpen: () => void;
 	onInstall: () => void;
+	onOpenManage: (x: number, y: number) => void;
 }) {
+	// 字段降级判定：安装量/评分/蓝勾市场数据缺失时隐藏该元素（UI 结构不变）
+	const installText =
+		typeof item.installCount === 'number' && item.installCount > 0 ? formatInstallCount(item.installCount) : null;
+	const ratingText = formatRating(item.rating);
+	const verified = item.verified === true;
 	return (
 		<div className="ref-extensions-row" data-ext-id={item.id}>
-			<button type="button" className="ref-extensions-row-main ref-extensions-row-main--clickable" onClick={onOpen}>
+			<div className="ref-extensions-row-icon">
+				<ExtensionIcon iconUrl={item.iconUrl} displayName={item.displayName || item.name} />
+			</div>
+			<button
+				type="button"
+				className="ref-extensions-row-main ref-extensions-row-main--clickable"
+				onClick={onOpen}
+			>
 				<span className="ref-extensions-row-name">{item.displayName || item.name}</span>
-				<span className="ref-extensions-row-meta">
-					{item.publisher} · v{item.version}
-					{item.description ? ` · ${item.description}` : ''}
+				<span className="ref-extensions-row-stats">
+					{/* 安装量（云图标 + 数字；缺失隐藏） */}
+					{installText ? (
+						<span className="ref-extensions-row-stat">
+							<ExtensionCodicon name="cloudDownload" />
+							{installText}
+						</span>
+					) : null}
+					{/* 评分（星形 + 数字；缺失隐藏） */}
+					{ratingText ? (
+						<span className="ref-extensions-row-stat">
+							<ExtensionCodicon name="starFull" />
+							{ratingText}
+						</span>
+					) : null}
 				</span>
+				<span className="ref-extensions-row-meta">
+					{item.publisher}
+					{verified ? <ExtensionCodicon name="verified" className="ref-extensions-verified" /> : null}
+					{isFieldPresent(item.version) ? ` · v${item.version}` : ''}
+				</span>
+				{isFieldPresent(item.description) ? (
+					<span className="ref-extensions-row-desc">{item.description}</span>
+				) : null}
 			</button>
 			<div className="ref-extensions-row-actions">
 				{installedVersion ? (
@@ -193,10 +210,20 @@ export function MarketExtensionRow({
 						<IconDownload />
 					</button>
 				)}
+				<button
+					type="button"
+					className="ref-extensions-icon-btn"
+					title={t('extensions.manage')}
+					aria-label={t('extensions.manage')}
+					onClick={(e) => {
+						const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+						onOpenManage(rect.left, rect.bottom + 4);
+					}}
+				>
+					<ExtensionCodicon name="gear" />
+				</button>
 			</div>
 			{progress ? <ExtensionsProgress progress={progress} /> : null}
 		</div>
 	);
 }
-
-

@@ -138,3 +138,57 @@ export function movePickerSelection(
 	}
 	return clamped;
 }
+
+/** 符号种类 → codicon 字形名（渲染层经字模渲染） */
+export type SymbolCodiconName =
+	| 'symbol-class'
+	| 'symbol-method'
+	| 'symbol-variable'
+	| 'symbol-property'
+	| 'symbol-field'
+	| 'symbol-enum'
+	| 'symbol-enum-member'
+	| 'symbol-interface'
+	| 'symbol-constant'
+	| 'symbol-key'
+	| 'symbol-array'
+	| 'symbol-namespace';
+
+/** 语言服务符号 kind → 图标映射表（小写归一后命中） */
+const SYMBOL_KIND_ICONS: Record<string, SymbolCodiconName> = {
+	// 类型族
+	class: 'symbol-class',
+	interface: 'symbol-class',
+	type: 'symbol-class',
+	struct: 'symbol-class',
+	// 函数族
+	function: 'symbol-method',
+	method: 'symbol-method',
+	operator: 'symbol-method',
+	// 变量族
+	variable: 'symbol-variable',
+	property: 'symbol-property',
+	field: 'symbol-field',
+	constant: 'symbol-constant',
+	// 枚举族
+	enum: 'symbol-enum',
+	enummember: 'symbol-enum-member',
+	// 命名/集合族
+	namespace: 'symbol-namespace',
+	module: 'symbol-namespace',
+	package: 'symbol-namespace',
+	object: 'symbol-namespace',
+	// 键值/数组族
+	key: 'symbol-key',
+	array: 'symbol-array',
+};
+
+/**
+ * 符号种类 → codicon 字形名（未识别种类回落 method 图标，
+ * 与主流编辑器「未知符号回落方法图标」语义一致）。
+ */
+export function symbolKindCodicon(kind: string): SymbolCodiconName {
+	// info Object.hasOwn 防御原型链键（如 constructor）返回 Function 的坑
+	const key = kind.trim().toLowerCase();
+	return Object.hasOwn(SYMBOL_KIND_ICONS, key) ? SYMBOL_KIND_ICONS[key] : 'symbol-method';
+}

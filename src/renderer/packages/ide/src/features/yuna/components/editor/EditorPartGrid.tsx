@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react';
 import { GridView } from './grid/GridView';
 import type { UseGridLayoutApi } from './grid/useGridLayout';
 import { EditorGroupView } from './groups/EditorGroupView';
+import type { EditorTabInteractionProps } from './groups/EditorTabsControl';
 import type { EditorTabContextAction } from './groups/EditorTabContextMenu';
 import type { EditorGroupsCoreApi } from '../../hooks/useEditorGroups';
 import type { EditorTab } from './EditorTabBar';
@@ -56,6 +57,16 @@ export type EditorPartGridProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
+	/** 钉住区标签尺寸（normal/compact/shrink） */
+	pinnedTabSizing?: 'normal' | 'compact' | 'shrink';
+	/** 拆分开关（splitOnDragAndDrop） */
+	enableSplitting?: boolean;
+	/** Ctrl/Cmd 切换标签选中态（多选模型） */
+	onToggleSelection?: (groupId: string, tabId: string) => void;
+	/** Shift 范围选 */
+	onRangeSelection?: (groupId: string, tabId: string) => void;
+	/** 无修饰键 mouseup 清除多选 */
+	onMouseUpClearSelection?: (groupId: string) => void;
 	/** fixed 模式标签最小宽度（px） */
 	tabSizingFixedMinWidth?: number;
 	/** fixed 模式标签最大宽度（px） */
@@ -71,6 +82,8 @@ export type EditorPartGridProps = {
 	renderGroupPane?: (groupId: string) => ReactNode;
 	/** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
 	renderTitleActions?: (groupId: string) => ReactNode;
+	/** tab 单元交互装配面（双击 pin/Close Others/滚轮/悬停切换/badge/设置/空白区动作） */
+	tabInteractions?: EditorTabInteractionProps;
 };
 
 /** 编辑器分组网格 zone 根组件 */
@@ -91,12 +104,18 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	pinnedTabSizing = 'normal',
+	enableSplitting = true,
+	onToggleSelection,
+	onRangeSelection,
+	onMouseUpClearSelection,
 	tabSizingFixedMinWidth = 50,
 	tabSizingFixedMaxWidth = 160,
 	onEmptyGroupAction,
 	onActivateGroup,
 	renderGroupPane,
 	renderTitleActions,
+	tabInteractions,
 }: EditorPartGridProps) {
 	return (
 		<div className="ref-editor-part">
@@ -108,14 +127,18 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 					const isActiveGroup = groupsApi.activeGroupId === leaf.id;
 					const pinnedSet = group?.pinnedTabIds ?? [];
 					const previewId = group?.previewTabId ?? null;
+					const stickySet = group?.stickyTabIds ?? [];
+					const selectedSet = group?.selectedTabIds ?? [];
 					const tabs = (group?.tabIds ?? [])
 						.map((id) => openTabs.find((tab) => tab.id === id))
 						.filter((tab): tab is EditorTab => tab != null)
-						// 组内预览/固定状态映射到池记录视图（池记录本体由 glue 同步）
+						// 组内预览/固定/钉住/多选状态映射到池记录视图（池记录本体由 glue 同步）
 						.map((tab) => ({
 							...tab,
 							pinned: pinnedSet.includes(tab.id) || undefined,
 							preview: previewId === tab.id || undefined,
+							sticky: stickySet.includes(tab.id) || undefined,
+							selected: selectedSet.includes(tab.id) || undefined,
 						}));
 					return (
 						<EditorGroupView
@@ -143,12 +166,18 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							showTabs={showTabs}
 							highlightModifiedTabs={highlightModifiedTabs}
 							tabSizing={tabSizing}
+							pinnedTabSizing={pinnedTabSizing}
+							enableSplitting={enableSplitting}
+							onToggleSelection={onToggleSelection}
+							onRangeSelection={onRangeSelection}
+							onMouseUpClearSelection={onMouseUpClearSelection}
 							tabSizingFixedMinWidth={tabSizingFixedMinWidth}
 							tabSizingFixedMaxWidth={tabSizingFixedMaxWidth}
 							onEmptyGroupAction={onEmptyGroupAction}
 							onActivateGroup={onActivateGroup}
 							editorPane={renderGroupPane ? renderGroupPane(leaf.id) : null}
 							titleActions={renderTitleActions ? renderTitleActions(leaf.id) : null}
+							tabInteractions={tabInteractions}
 						/>
 					);
 				}}
