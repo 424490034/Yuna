@@ -17,6 +17,11 @@ import Store from 'electron-store';
 import chatRpc, { clearIdeChatStore, readSnapshot, writeSnapshot } from '../chatRpc';
 import { clearWindowRootsForTest } from '../workspaceWindowRoots';
 import { sessionFilePath } from '../../../../aiRuntime/ide/session/sessionStoreCore';
+import {
+  BlobRegistry,
+  blobStoreDirForSessionsRoot,
+} from '../../../../aiRuntime/ide/chat/blobRegistryCore';
+import { resetBlobCleanupSchedulerForTest } from '../../../../aiRuntime/ide/chat/blobGcService';
 import { StoreStorageKey } from '../../../../../consts';
 
 /** chatRpc 调用参数形状（只保留本用例所需字段） */
@@ -87,13 +92,36 @@ function threadSessionFile(threadId: string, workspaceKey: string): string {
   });
 }
 
-/** 写入线程会话 JSONL 占位文件（供删除断言） */
-function seedSessionFile(threadId: string, workspaceKey: string): string {
+/** 写入线程会话 JSONL 文件（供删除断言） */
+function seedSessionFile(
+  threadId: string,
+  workspaceKey: string,
+  content = '{"kind":"message","role":"user","content":"占位"}\n',
+): string {
   const file = threadSessionFile(threadId, workspaceKey);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, '{"kind":"message","role":"user","content":"占位"}\n');
+  fs.writeFileSync(file, content);
   seededFiles.push(file);
   return file;
+}
+
+/** 会话根 blob 存储 */
+function blobRegistry(): { registry: BlobRegistry; dir: string; sessionsRoot: string } {
+  const sessionsRoot = path.join(app.getPath('userData'), 'yuna-sessions');
+  const dir = blobStoreDirForSessionsRoot(sessionsRoot);
+  return { registry: new BlobRegistry({ dir }), dir, sessionsRoot };
+}
+
+/** 写入 blob 并把 mtime 推到写保护窗口之外 */
+function seedBlob(registry: BlobRegistry, content: string): { hash: string; file: string } {
+  const put = registry.putBytes(Buffer.from(content, 'utf8'));
+  if (!put) {
+    throw new Error('blob 写入失败');
+  }
+  const stamp = new Date(Date.now() - 10 * 60 * 1000);
+  fs.utimesSync(put.path, stamp, stamp);
+  seededFiles.push(put.path);
+  return { hash: put.hash, file: put.path };
 }
 
 /** 读取已落盘的会话快照（需先冲刷防抖窗口） */
@@ -124,6 +152,7 @@ async function until(cond: () => boolean, timeoutMs = 2000): Promise<void> {
 beforeEach(() => {
   clearIdeChatStore();
   clearWindowRootsForTest();
+  resetBlobCleanupSchedulerForTest();
 });
 
 afterEach(() => {
@@ -202,6 +231,33 @@ describe('threads:delete 焦点切换与文件删除顺序', () => {
     expect(await deleteThread('t-only')).toMatchObject({ ok: true });
     expect(readSnapshot().currentIdByWin['win-a']).toBeNull();
     expect(readSnapshot().threads).toHaveLength(0);
+  });
+
+  it('删除会话后回收其独占 blob，保留其他会话仍在引用的 blob', async () => {
+    seedSnapshot({
+      threads: [{ id: 't-gc', workspaceRoot: ROOT }],
+      currentIdByWin: { 'win-a': 't-gc' },
+      currentId: 't-gc',
+    });
+    const { registry } = blobRegistry();
+    const exclusive = seedBlob(registry, 'exclusive-blob');
+    const shared = seedBlob(registry, 'shared-blob');
+    seedSessionFile(
+      't-gc',
+      ROOT,
+      `{"kind":"message","role":"user","content":"blob://${exclusive.hash} blob://${shared.hash}"}\n`,
+    );
+    // info 另一会话继续引用共享内容（无会话时引用扫描仍覆盖磁盘文件）
+    seedSessionFile(
+      't-keep',
+      ROOT,
+      `{"kind":"message","role":"user","content":"blob://${shared.hash}"}\n`,
+    );
+
+    expect(await deleteThread('t-gc')).toMatchObject({ ok: true });
+
+    await until(() => !registry.has(exclusive.hash));
+    expect(registry.has(shared.hash)).toBe(true);
   });
 
   it('先切换焦点并落盘，再删除会话文件', async () => {
