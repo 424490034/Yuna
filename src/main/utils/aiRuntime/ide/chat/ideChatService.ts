@@ -1282,9 +1282,11 @@ import {
 } from './subAgentContextCore';
 import {
   buildImageToolResultContent,
-  isViewableImageExtension,
+  VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES,
   VIEW_IMAGE_MAX_BYTES,
 } from './viewImageCore';
+import { sniffImageHeader } from './imageFormatCore';
+import { decodeHeifStillToJpeg } from './heifDecodeService';
 import {
   THREAD_TITLE_SYSTEM_PROMPT,
   THREAD_TITLE_MAX_CHARS,
@@ -7829,7 +7831,9 @@ export async function buildIdeToolSet(
     set['view_image'] = aiTool({
       ...toolDefs.get('view_image', () => ({
         description:
-          'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
+          'View a workspace image file by loading it into your visual context. ' +
+          'Accepts png/jpg/jpeg/gif/webp plus HEIC/HEIF/AVIF (decoded when ffmpeg is available); ' +
+          'format is detected from file bytes, not the extension. ' +
           'Use it to inspect UI screenshots, mockups, and diagrams referenced in the workspace.' +
           // info 多根工作区：参考项目图片可用绝对路径查看（与 glob/grep 描述提示一致）
           renderReferenceRootsHint(referenceRoots),
@@ -7851,9 +7855,6 @@ export async function buildIdeToolSet(
         if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
           return `error: path is outside the workspace (${normalized})`;
         }
-        if (!isViewableImageExtension(normalized)) {
-          return 'error: 仅支持 png/jpg/jpeg/gif/webp 图片';
-        }
         try {
           const stat = await fs.stat(abs);
           // info 目录显式拒绝（stat 在 size 检查前先判文件类型）
@@ -7863,28 +7864,65 @@ export async function buildIdeToolSet(
           if (stat.size === 0) {
             return `error: ${normalized} 是空图片文件（0 字节）`;
           }
+          // info 文件头识别（扩展名无关）：位图直读、HEIF 外部解码、PDF 指引页图读取
+          const headerHandle = await fs.open(abs, 'r');
+          let header: Buffer;
+          try {
+            const headerBuffer = Buffer.alloc(1024);
+            const { bytesRead } = await headerHandle.read(headerBuffer, 0, headerBuffer.length, 0);
+            header = headerBuffer.subarray(0, bytesRead);
+          } finally {
+            await headerHandle.close();
+          }
+          const sniffed = sniffImageHeader(header);
+          if (!sniffed) {
+            return 'error: 该文件不是可识别的图片（支持 png/jpg/jpeg/gif/webp/HEIC/HEIF/AVIF）';
+          }
+          if (sniffed.kind === 'pdf') {
+            return `error: ${normalized} 是 PDF 文档，请用 read ${normalized}:page-N 读取页面图像`;
+          }
           const buf = await fs.readFile(abs);
           // info sha256 去重：用户已在本会话附加同一图片时不重发 base64（省上万 token）
           const hash = createHash('sha256').update(buf).digest('hex');
           if (collectThreadUserImageHashes(threadId).has(hash)) {
             return `ok (deduped): ${normalized} 与用户已附加的图片相同（sha256 命中），直接复用会话中已有的图片即可，无需再次加载。`;
           }
+          if (sniffed.kind === 'heif') {
+            if (stat.size > VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES) {
+              return `error: HEIF 源文件过大（${stat.size} 字节 > ${VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES}），请缩小或转换为 PNG/JPEG 后重试`;
+            }
+            const decoded = await decodeHeifStillToJpeg({
+              filePath: abs,
+              maxBytes: VIEW_IMAGE_MAX_BYTES,
+            });
+            if (!decoded.ok) {
+              return `error: ${decoded.message}`;
+            }
+            const pre = await preprocessImageForSend(decoded.jpeg);
+            if (!pre.ok) {
+              return `error: 图片解码后整形失败（${pre.kind}: ${pre.detail}），请转换为 PNG/JPEG 后重试`;
+            }
+            return buildImageToolResultContent(normalized, pre.buffer.toString('base64'), {
+              sourceMediaType: sniffed.mimeType,
+              displayMediaType: pre.mimeType,
+            });
+          }
           // info 超限大图降级压缩（压缩后总能拿到视觉信息）：5MB 上限内直读；
           // 超限时预处理缩到 4MB/2048 内再回注，压缩失败才拒绝（原图直发必 400 无意义）
           if (stat.size > VIEW_IMAGE_MAX_BYTES) {
-    const pre = await preprocessImageForSend(buf);
+            const pre = await preprocessImageForSend(buf);
             if (!pre.ok) {
               return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}），且压缩失败（${pre.kind}: ${pre.detail}），请缩小后重试`;
             }
             // info 压缩重编码后格式可能变化（PNG→JPEG）：源格式与展示格式双标注
             return buildImageToolResultContent(normalized, pre.buffer.toString('base64'), {
+              sourceMediaType: sniffed.mimeType,
               displayMediaType: pre.mimeType,
             });
           }
-          return buildImageToolResultContent(
-            normalized,
-            buf.toString('base64'),
-          );
+          return buildImageToolResultContent(normalized, buf.toString('base64'), {
+            sourceMediaType: sniffed.mimeType,
+          });
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }

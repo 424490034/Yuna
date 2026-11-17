@@ -16,6 +16,9 @@ export const VIEW_IMAGE_MEDIA_TYPE_BY_EXT: Record<string, string> = {
 /** 图片大小上限（字节；上下文预算防御） */
 export const VIEW_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
+/** HEIF 源文件大小上限（字节；解码前读源，解码输出另受上下文预算约束） */
+export const VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
+
 /** 解析扩展名（小写；无扩展名返回空串） */
 export function imageExtensionOf(relPath: string): string {
   const idx = relPath.lastIndexOf('.');
@@ -36,19 +39,30 @@ export function isViewableImageExtension(relPath: string): boolean {
 /** 超限回退文本携带的机器可识别标记（文本管道透传侧据此识别「未内联」结果，避免误附问法指引） */
 export const IMAGE_OVERSIZE_TEXT_MARKER = 'IMAGE_NOT_INLINED_OVERSIZE';
 
-export function buildImageToolResultContent(
-  relPath: string,
-  base64: string,
-  overrides?: { displayMediaType?: string },
-): {
+/** 图片工具结果 content 形状（多模态回注） */
+export interface ImageToolResultContent {
+  /** 固定 content 形状 */
   type: 'content';
+  /** 文本标注 + file-data 载荷 */
   value: Array<
     | { type: 'text'; text: string }
     | { type: 'file-data'; data: string; mediaType: string }
   >;
-} {
+}
+
+export function buildImageToolResultContent(
+  relPath: string,
+  base64: string,
+  overrides?: {
+    /** 展示侧实际 MIME（重编码后可能与源格式不同） */
+    displayMediaType?: string;
+    /** 源文件 MIME（文件头识别或文档类型；缺省按扩展名） */
+    sourceMediaType?: string;
+  },
+): ImageToolResultContent {
   const ext = imageExtensionOf(relPath);
-  const mediaType = VIEW_IMAGE_MEDIA_TYPE_BY_EXT[ext] ?? 'image/png';
+  const mediaType =
+    overrides?.sourceMediaType ?? VIEW_IMAGE_MEDIA_TYPE_BY_EXT[ext] ?? 'image/png';
   const displayMediaType = overrides?.displayMediaType ?? mediaType;
   // info 源格式与展示格式双标注：压缩重编码（PNG→JPEG 等）后仍可追溯源文件格式
   const sourceLabel = `图片 ${relPath}（${mediaType}）已加载到上下文。`;

@@ -384,6 +384,8 @@ import { MODEL_MENTION_AGENT_RE } from '../../../aiRuntime/core/modelMentionCore
 import type { MessageContentBlock } from '../../../aiRuntime/ide/session/sessionMessageBlocksCore';
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
 import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
+// info 会话 blob 清理：删除会话后回收无引用 blob（写保护窗口内延迟）
+import { scheduleSessionBlobCleanup } from '../../../aiRuntime/ide/chat/blobGcService';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
 import {
   collectArchivedMessageIds,
@@ -1405,6 +1407,8 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         });
         if (maintenance.removed.length > 0) {
           aiLogger.info(`[ideChat] 会话文件 GC: root=${root}, removed=${maintenance.removed.length}`);
+          // info 被 GC 的会话不再提供引用：立即回收其独占 blob
+          scheduleSessionBlobCleanup(root, { force: true });
         }
         if (maintenance.resume.pendingResults.length > 0) {
           aiLogger.info(
@@ -1467,6 +1471,8 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
   if (thread.workspaceRoot) {
     scheduleMediaDocumentCleanup(thread.workspaceRoot);
   }
+  // info 会话 blob 清理（限频）：回收历史上删除会话/附件遗留的孤儿文件
+  scheduleSessionBlobCleanup(root);
   return {
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
@@ -1481,7 +1487,11 @@ function removeThreadSessionFiles(threadId: string): void {
   const ctx = sessionStoreContext(threadId);
   if (!ctx) return;
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  void fs.rm(file, { force: true }).catch(() => undefined);
+  // info 会话文件删除完成后立即回收无引用 blob（写保护窗口内的新内容延迟）
+  void fs
+    .rm(file, { force: true })
+    .catch(() => undefined)
+    .finally(() => scheduleSessionBlobCleanup(ctx.root, { force: true }));
 }
 
 /** 统一 append 入口：把线程当前消息镜像到 JSONL（追加缺失、幂等、后台串行） */

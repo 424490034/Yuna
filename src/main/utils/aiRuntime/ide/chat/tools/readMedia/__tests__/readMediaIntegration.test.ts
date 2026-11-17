@@ -12,7 +12,9 @@ import { isPathAllowedRead } from '../../../workspaceToolsCore';
 import {
   cleanupWorkspaceTempDocuments,
   readMediaTarget,
+  type MediaReadOutput,
 } from '../readMediaIntegration';
+import { resolvePdfRendererRuntime } from '../pdfPageImageService';
 
 jest.setTimeout(30_000);
 
@@ -36,6 +38,15 @@ async function createPdf(): Promise<void> {
   await writeFile(join(workspaceRoot, 'sample.pdf'), await document.save());
 }
 
+/** 断言媒体结果为文本并返回文本 */
+function expectText(output: MediaReadOutput | null, marker = ''): string {
+  expect(typeof output).toBe('string');
+  if (typeof output !== 'string') {
+    throw new Error(`期望文本媒体结果${marker}`);
+  }
+  return output;
+}
+
 /** 生成测试用 zip */
 async function createZip(largeText = 'hello world'): Promise<void> {
   const zip = new JSZip();
@@ -55,27 +66,46 @@ describe('readMediaTarget', () => {
   it('抽取 PDF 文本', async () => {
     await createPdf();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf' });
-    expect(text).toContain('Media Read PDF');
+    expect(expectText(text, '（PDF 文本）')).toContain('Media Read PDF');
+  });
+
+  it('渲染 PDF 指定页为图片内容', async () => {
+    await createPdf();
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf:page-1' });
+    const renderer = resolvePdfRendererRuntime();
+    if (!renderer.available) {
+      expect(expectText(output, '（渲染器缺失）')).toContain('error pdf_renderer_unavailable');
+      return;
+    }
+    expect(output).not.toBeNull();
+    if (!output || typeof output === 'string') {
+      throw new Error('PDF 页图应返回多模态内容');
+    }
+    const fileData = output.value.find((block) => block.type === 'file-data');
+    expect(fileData?.mediaType).toBe('image/png');
+    expect((fileData?.data ?? '').length).toBeGreaterThan(100);
+    const textBlock = output.value.find((block) => block.type === 'text');
+    expect(textBlock?.text ?? '').toContain('sample.pdf:page-1');
   });
 
   it('列出归档成员并读取单成员', async () => {
     await createZip();
     const list = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip' });
-    expect(list).toContain('hello.txt');
+    expect(expectText(list)).toContain('hello.txt');
     const member = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip:hello.txt' });
-    expect(member).toContain('hello world');
+    expect(expectText(member)).toContain('hello world');
   });
 
   it('二进制成员给出显式提示', async () => {
     await createZip();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip:bin.dat' });
-    expect(text).toContain('[binary member]');
+    expect(expectText(text)).toContain('[binary member]');
   });
 
   it('拒绝穿越成员路径', async () => {
     await createZip();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip:../evil.txt' });
-    expect(text).toContain('error unsafe_member');
+    expect(expectText(text)).toContain('error unsafe_member');
   });
 
   it('超大结果按返回的 Path 经 read 白名单可回读全文', async () => {
@@ -86,8 +116,7 @@ describe('readMediaTarget', () => {
       targetPath: 'bundle.zip:hello.txt',
       maxOutputChars: 1000,
     });
-    expect(text).not.toBeNull();
-    const delivered = text ?? '';
+    const delivered = expectText(text, '（超大归档成员）');
     // info 取交付文本中的相对路径，与实际 read 工具一致地按工作区根解析
     const match = /\nPath: (\S+)/.exec(delivered);
     expect(match).not.toBeNull();

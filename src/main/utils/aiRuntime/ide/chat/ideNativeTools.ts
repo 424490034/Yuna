@@ -80,14 +80,19 @@ import {
 // info read 的 PDF/归档目标：本地解析并回传文本，超大结果落临时文档
 import { parseMediaReadTarget } from './tools/readMedia/mediaReadTargetCore';
 import { readMediaTarget } from './tools/readMedia/readMediaIntegration';
-// info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
+// info 图片结果整形与大小约定（read 图片目标识别与 file-data 产出复用）
 import {
 	buildImageOversizeTextFallback,
 	buildImageToolResultContent,
 	IMAGE_OVERSIZE_TEXT_MARKER,
 	isViewableImageExtension,
+	VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES,
 	VIEW_IMAGE_MAX_BYTES,
 } from './viewImageCore';
+// info 图像文件头识别（扩展名无关）与 HEIF 外部解码、发送前整形
+import { sniffImageHeader } from './imageFormatCore';
+import { decodeHeifStillToJpeg } from './heifDecodeService';
+import { preprocessImageForSend } from './imagePreprocessCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -818,40 +823,84 @@ function buildIdeNativeTool(
       }
       // info 媒体目标读取（命中白名单后执行）：PDF 文本 / 归档清单 / 归档成员
       if (mediaTargetPath) {
-        const mediaText = await readMediaTarget({
+        const mediaOut = await readMediaTarget({
           workspaceRoot: options.workspaceRoot,
           targetPath: mediaTargetPath,
         });
-        if (mediaText !== null) {
-          return withUrlSection(withConflictPrefixNote(mediaText));
+        if (mediaOut !== null) {
+          if (typeof mediaOut === 'string') {
+            return withUrlSection(withConflictPrefixNote(mediaOut));
+          }
+          // info 图像类媒体结果（如 PDF 页图）直接返回多模态 content，不走文本前缀管道
+          return mediaOut;
         }
       }
-      // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
+      // info 本地图片目标（read 命中白名单后）：按文件头识别（不依赖扩展名），
+      // info 位图直接内联、HEIF 经 ffmpeg 有界解码后内联、PDF 页图走媒体管道
       if (proxyTool.name === 'read' && guardPath) {
         // info 剥查询串（?q= 视觉问法形态）得到真实目标；仅本地文件路径内联（attachment/local 等文本管道走兜底指引）
         const imageTarget = stripImagePathQuery(guardPath);
-        if (isViewableImageExtension(imageTarget) && !isNonLocalPath(imageTarget)) {
+        if (!isNonLocalPath(imageTarget)) {
           const imageAbs = path.isAbsolute(imageTarget)
             ? imageTarget
             : path.resolve(options.workspaceRoot, imageTarget);
+          const displayPath = toRelativePath(imageTarget, options.workspaceRoot);
           try {
             const imageStat = await fs.stat(imageAbs);
-            // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
-            if (imageStat.isFile() && imageStat.size > VIEW_IMAGE_MAX_BYTES) {
-              return withConflictPrefixNote(
-                buildImageOversizeTextFallback(
-                  toRelativePath(imageTarget, options.workspaceRoot),
-                  imageStat.size,
-                ),
-              );
+            if (imageStat.isFile() && imageStat.size > 0) {
+              // info 只读文件头 1KB 做格式嗅探（避免为判定格式读取整文件）
+              const headerHandle = await fs.open(imageAbs, 'r');
+              let header: Buffer;
+              try {
+                const headerBuffer = Buffer.alloc(1024);
+                const { bytesRead } = await headerHandle.read(headerBuffer, 0, headerBuffer.length, 0);
+                header = headerBuffer.subarray(0, bytesRead);
+              } finally {
+                await headerHandle.close();
+              }
+              const sniffed = sniffImageHeader(header);
+              if (sniffed?.kind === 'raster') {
+                // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
+                if (imageStat.size > VIEW_IMAGE_MAX_BYTES) {
+                  return withConflictPrefixNote(
+                    buildImageOversizeTextFallback(displayPath, imageStat.size),
+                  );
+                }
+                const buf = await fs.readFile(imageAbs);
+                // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
+                return buildImageToolResultContent(displayPath, buf.toString('base64'), {
+                  sourceMediaType: sniffed.mimeType,
+                });
+              }
+              if (sniffed?.kind === 'heif') {
+                if (imageStat.size > VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES) {
+                  return withConflictPrefixNote(
+                    buildImageOversizeTextFallback(displayPath, imageStat.size),
+                  );
+                }
+                const decoded = await decodeHeifStillToJpeg({
+                  filePath: imageAbs,
+                  maxBytes: VIEW_IMAGE_MAX_BYTES,
+                });
+                if (!decoded.ok) {
+                  return `error: ${decoded.message}`;
+                }
+                const pre = await preprocessImageForSend(decoded.jpeg);
+                if (!pre.ok) {
+                  return `error: 图片解码后整形失败（${pre.kind}: ${pre.detail}），请转换为 PNG/JPEG 后重试`;
+                }
+                return buildImageToolResultContent(displayPath, pre.buffer.toString('base64'), {
+                  sourceMediaType: sniffed.mimeType,
+                  displayMediaType: pre.mimeType,
+                });
+              }
+              if (sniffed?.kind === 'pdf' && !imageTarget.toLowerCase().endsWith('.pdf')) {
+                return (
+                  `error: ${displayPath} 是 PDF 文档（按文件头识别）。` +
+                  '请使用 read ' + `${displayPath} 读取文本，或用 ${displayPath}:page-N 读取指定页图像。`
+                );
+              }
             }
-            // info 上限内读文件并共用图片查看工具的结果整形（text + file-data 单一形状）
-            const buf = await fs.readFile(imageAbs);
-            // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
-            return buildImageToolResultContent(
-              toRelativePath(imageTarget, options.workspaceRoot),
-              buf.toString('base64'),
-            );
           } catch {
             // info stat/read 失败走原 worker 管道（错误语义由原管道统一给出）
           }
