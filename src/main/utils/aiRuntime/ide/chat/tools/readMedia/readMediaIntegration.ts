@@ -118,9 +118,21 @@ export async function readMediaTarget(
               ? 'pdf_renderer_unavailable'
               : rendered.kind === 'out-of-range'
                 ? 'pdf_page_out_of_range'
-                : rendered.kind === 'too-large'
-                  ? 'pdf_page_too_large'
-                  : 'pdf_page_render_failed',
+                : rendered.kind === 'file-missing'
+                  ? 'pdf_file_not_found'
+                  : rendered.kind === 'file-too-large'
+                    ? 'pdf_file_too_large'
+                    : rendered.kind === 'timeout'
+                      ? 'pdf_timeout'
+                      : rendered.kind === 'page-not-found'
+                        ? 'pdf_page_not_found'
+                        : rendered.kind === 'corrupt'
+                          ? 'pdf_corrupt'
+                          : rendered.kind === 'encrypted'
+                            ? 'pdf_encrypted'
+                            : rendered.kind === 'too-large'
+                              ? 'pdf_page_too_large'
+                              : 'pdf_page_render_failed',
           message: rendered.message,
         });
       }

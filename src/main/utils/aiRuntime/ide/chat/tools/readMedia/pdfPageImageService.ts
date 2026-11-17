@@ -1,12 +1,10 @@
 /**
- * pdfPageImageService — PDF 单页图像渲染服务层（AG4）。
+ * pdfPageImageService — PDF 单页图像渲染服务层。
  *
- * 职责：解析可用的 pdftocairo（设置路径 → 系统 PATH → 随包二进制），
- * 渲染单页 PNG 并做体积边界；渲染工具缺失时返回可操作降级提示。
+ * 职责：校验源文件与体积，渲染单页 PNG 并做输出边界；
+ * 渲染器缺失、超时、缺页、损坏与加密均返回可操作错误。
  */
 
-import { execFile } from 'node:child_process';
-import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -14,29 +12,30 @@ import * as path from 'node:path';
 import {
   buildPdftocairoArgs,
   isValidPdfPage,
-  PDF_PAGE_MAX_EDGE,
+  PDF_PAGE_MAX_SOURCE_BYTES,
 } from './pdfPageCore';
+import {
+  emptyOutputFailure,
+  missingFileFailure,
+  missingRendererFailure,
+  oversizedOutputFailure,
+  oversizedSourceFailure,
+  resolveCommandFailure,
+  type PdfPageFailure,
+} from './pdfPageFailure';
+import { probePdfPageCount, type PdfProbe, type PdfProbeResult } from './pdfPageProbe';
+import {
+  execPdfCommand,
+  resolvePdfRendererRuntime,
+  type PdfRenderCommandResult,
+  type PdfRendererRuntimeView,
+} from './pdfRendererRuntime';
+
+export type { PdfProbeResult, PdfRenderCommandResult, PdfRendererRuntimeView };
+export { resolvePdfRendererRuntime };
 
 /** 默认输出体积上限（字节） */
 export const PDF_PAGE_MAX_BYTES = 5 * 1024 * 1024;
-
-/** 渲染命令结果 */
-export interface PdfRenderCommandResult {
-  /** 退出码 */
-  code: number;
-  /** 标准输出 */
-  stdout: string;
-  /** 标准错误 */
-  stderr: string;
-}
-
-/** 渲染器运行时视图 */
-export interface PdfRendererRuntimeView {
-  /** pdftocairo 绝对路径（不可用为 null） */
-  rendererPath: string | null;
-  /** 是否可用 */
-  available: boolean;
-}
 
 /** 渲染服务依赖（测试可注入外部工具边界） */
 export interface PdfPageRenderDeps {
@@ -54,6 +53,10 @@ export interface PdfPageRenderDeps {
   removeTempDir: (dir: string) => Promise<void>;
   /** 读取输出文件 */
   readFile: (file: string) => Promise<Buffer>;
+  /** 读取源文件状态 */
+  statFile: (file: string) => Promise<{ isFile: boolean; size: number }>;
+  /** 渲染失败后的页数探测 */
+  probePdf: PdfProbe;
 }
 
 /** 渲染入参 */
@@ -69,139 +72,17 @@ export interface PdfPageRenderInput {
 }
 
 /** 渲染结果 */
-export type PdfPageRenderResult =
-  | { ok: true; png: Buffer }
-  | {
-      ok: false;
-      kind: 'renderer-missing' | 'out-of-range' | 'render-failed' | 'too-large';
-      message: string;
-    };
-
-/** 命令超时（毫秒） */
-const PDF_COMMAND_TIMEOUT_MS = 60_000;
-
-/** 判定路径是否为存在的文件 */
-function isExistingFile(candidate: string | undefined | null): candidate is string {
-  if (!candidate) {
-    return false;
-  }
-  try {
-    return fs.statSync(candidate).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** 平台可执行文件名 */
-function rendererNames(): string[] {
-  return process.platform === 'win32' ? ['pdftocairo.exe', 'pdftocairo'] : ['pdftocairo'];
-}
-
-/** 从环境变量读取渲染器路径 */
-function fromEnv(): string | null {
-  for (const key of ['YUNA_PDFTOCAIRO_PATH', 'PDFTOCAIRO_PATH']) {
-    const value = process.env[key];
-    if (isExistingFile(value)) {
-      return value;
-    }
-  }
-  return null;
-}
-
-/** 从系统 PATH 查找渲染器 */
-function fromSystemPath(): string | null {
-  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  for (const dir of dirs) {
-    for (const name of rendererNames()) {
-      const candidate = path.join(dir, name);
-      if (isExistingFile(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
-}
-
-/** 随包 poppler 目录（按平台） */
-function bundledPopplerSegments(): string[] | null {
-  if (process.platform === 'win32') {
-    return ['pdf-poppler', 'lib', 'win', 'poppler-0.51', 'bin'];
-  }
-  if (process.platform === 'darwin') {
-    return ['pdf-poppler', 'lib', 'osx', 'poppler-0.66', 'bin'];
-  }
-  return null;
-}
-
-/** 从随包 poppler 查找渲染器（开发态与 asar 解包目录） */
-function fromBundled(): string | null {
-  const segments = bundledPopplerSegments();
-  if (!segments) {
-    return null;
-  }
-  const roots = [
-    process.cwd(),
-    process.resourcesPath
-      ? path.join(process.resourcesPath, 'app.asar.unpacked')
-      : '',
-  ].filter(Boolean);
-  for (const root of roots) {
-    for (const name of rendererNames()) {
-      const candidate = path.join(root, 'node_modules', ...segments, name);
-      if (isExistingFile(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
-}
-
-/** 解析 PDF 渲染器（环境变量 → 系统 PATH → 随包二进制） */
-export function resolvePdfRendererRuntime(): PdfRendererRuntimeView {
-  const rendererPath = fromEnv() ?? fromSystemPath() ?? fromBundled();
-  return { rendererPath, available: rendererPath !== null };
-}
-
-/** 执行渲染命令（带超时与取消信号） */
-function execCommand(
-  binary: string,
-  args: string[],
-  signal?: AbortSignal,
-): Promise<PdfRenderCommandResult> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      binary,
-      args,
-      {
-        maxBuffer: 2 * 1024 * 1024,
-        timeout: PDF_COMMAND_TIMEOUT_MS,
-        ...(signal ? { signal } : {}),
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        if (error && typeof error.code === 'string') {
-          reject(error);
-          return;
-        }
-        const code =
-          error && typeof error.code === 'number'
-            ? error.code
-            : error
-              ? 1
-              : 0;
-        resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
-      },
-    );
-  });
-}
+export type PdfPageRenderResult = { ok: true; png: Buffer } | PdfPageFailure;
 
 /** 缺省依赖 */
 const DEFAULT_DEPS: PdfPageRenderDeps = {
   resolveRenderer: resolvePdfRendererRuntime,
-  runCommand: execCommand,
+  runCommand: execPdfCommand,
   makeTempDir: () => fsp.mkdtemp(path.join(os.tmpdir(), 'yuna-pdf-page-')),
   removeTempDir: (dir) => fsp.rm(dir, { recursive: true, force: true }),
   readFile: (file) => fsp.readFile(file),
+  statFile: (file) => fsp.stat(file),
+  probePdf: probePdfPageCount,
 };
 
 /** 归一化体积上限 */
@@ -209,16 +90,9 @@ function normalizeMaxBytes(value: number): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : PDF_PAGE_MAX_BYTES;
 }
 
-/** 构造渲染器缺失提示 */
-function missingRendererMessage(): string {
-  return (
-    '未检测到 PDF 页面渲染工具（pdftocairo）。' +
-    '请安装 poppler-utils 并确保其位于 PATH 中，或把目标页另存为 PNG 后读取。'
-  );
-}
-
 /**
  * 渲染 PDF 单页为有界 PNG。
+ * 渲染前校验源文件与体积，渲染失败后按诊断/页数探测分类。
  * @param input 渲染入参
  * @param overrides 依赖覆盖（测试注入）
  */
@@ -236,7 +110,14 @@ export async function renderPdfPageImage(
   const deps: PdfPageRenderDeps = { ...DEFAULT_DEPS, ...overrides };
   const runtime = deps.resolveRenderer();
   if (!runtime.available || !runtime.rendererPath) {
-    return { ok: false, kind: 'renderer-missing', message: missingRendererMessage() };
+    return missingRendererFailure();
+  }
+  const sourceInfo = await deps.statFile(input.filePath).catch(() => null);
+  if (!sourceInfo || !sourceInfo.isFile) {
+    return missingFileFailure(input.filePath);
+  }
+  if (sourceInfo.size > PDF_PAGE_MAX_SOURCE_BYTES) {
+    return oversizedSourceFailure(sourceInfo.size, PDF_PAGE_MAX_SOURCE_BYTES);
   }
   const maxBytes = normalizeMaxBytes(input.maxBytes);
   const tempDir = await deps.makeTempDir();
@@ -248,34 +129,25 @@ export async function renderPdfPageImage(
       input.signal,
     );
     if (result.code !== 0) {
-      const detail = result.stderr.trim().slice(-300) || `exit ${result.code}`;
-      return {
-        ok: false,
-        kind: 'render-failed',
-        message:
-          `PDF 第 ${input.page} 页渲染失败（pdftocairo 退出码 ${result.code}）：${detail}。` +
-          '请确认 PDF 未加密且页号存在，或把目标页另存为 PNG 后读取。',
-      };
+      return await resolveCommandFailure({
+        page: input.page,
+        filePath: input.filePath,
+        code: result.code,
+        stderr: result.stderr,
+        timedOut: result.timedOut === true,
+        probePdf: deps.probePdf,
+      });
     }
     const png = await deps.readFile(`${outputPrefix}.png`).catch(() => null);
     if (!png || png.length === 0) {
-      return {
-        ok: false,
-        kind: 'render-failed',
-        message: `PDF 第 ${input.page} 页渲染失败：未生成图片。请把目标页另存为 PNG 后读取。`,
-      };
+      return emptyOutputFailure(input.page);
     }
     if (png.length > maxBytes) {
-      return {
-        ok: false,
-        kind: 'too-large',
-        message:
-          `PDF 第 ${input.page} 页渲染结果过大（${png.length} 字节 > ${maxBytes} 字节，长边上限 ${PDF_PAGE_MAX_EDGE}px）。` +
-          '请先裁剪 PDF 页面或另存为更小的图片后读取。',
-      };
+      return oversizedOutputFailure(input.page, png.length, maxBytes);
     }
     return { ok: true, png };
   } finally {
     await deps.removeTempDir(tempDir).catch(() => undefined);
   }
 }
+

@@ -88,6 +88,38 @@ describe('readMediaTarget', () => {
     expect(textBlock?.text ?? '').toContain('sample.pdf:page-1');
   });
 
+  it('PDF 缺失时返回明确错误', async () => {
+    const text = await readMediaTarget({ workspaceRoot, targetPath: 'missing.pdf:page-1' });
+    expect(expectText(text)).toContain('error pdf_file_not_found');
+  });
+
+  it('非法页号交回原读取管道', async () => {
+    await createPdf();
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf:page-2001' });
+    expect(output).toBeNull();
+  });
+
+  it('缺页在真实 PDF 上返回缺页错误', async () => {
+    await createPdf();
+    const renderer = resolvePdfRendererRuntime();
+    if (!renderer.available) {
+      return;
+    }
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf:page-2' });
+    expect(expectText(output)).toContain('error pdf_page_not_found');
+  });
+
+  it('损坏 PDF 返回损坏或渲染失败错误', async () => {
+    await writeFile(join(workspaceRoot, 'broken.pdf'), Buffer.from('not a pdf at all'));
+    const renderer = resolvePdfRendererRuntime();
+    if (!renderer.available) {
+      return;
+    }
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'broken.pdf:page-1' });
+    const text = expectText(output);
+    expect(text).toMatch(/error pdf_(corrupt|page_render_failed)/);
+  });
+
   it('列出归档成员并读取单成员', async () => {
     await createZip();
     const list = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip' });

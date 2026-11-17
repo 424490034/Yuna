@@ -48,6 +48,12 @@ export type MediaReadErrorKind =
   | 'pdf_page_render_failed'
   | 'pdf_page_out_of_range'
   | 'pdf_page_too_large'
+  | 'pdf_file_not_found'
+  | 'pdf_file_too_large'
+  | 'pdf_timeout'
+  | 'pdf_page_not_found'
+  | 'pdf_corrupt'
+  | 'pdf_encrypted'
   | 'read_failed';
 
 /** 媒体读取失败结果 */
