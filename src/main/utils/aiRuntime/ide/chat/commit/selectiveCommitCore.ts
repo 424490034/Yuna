@@ -10,12 +10,21 @@ import path from 'node:path';
 import type { ChangeJournal, JournalAgent } from './changeJournalCore';
 import { createDraft } from './selectiveDraftCore';
 import type { Draft, SelectedChange } from './selectiveDraft';
-import { formatTextPatch } from './selectivePatchCore';
+import { findConflictPaths, renderChangePatch, type DiffRunner } from './selectiveCommitPatchCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
 import { applyToSharedIndex } from './selectiveSharedIndexCore';
 
 /** 构建私有索引到提交之间 HEAD 移动时的重试次数 */
 const HEAD_RACE_ATTEMPTS = 3;
+
+/** 提交上下文 */
+export interface CommitContext {
+	journal: ChangeJournal | null;
+	agent: JournalAgent;
+	signal?: AbortSignal;
+	/** 可选差异执行器；缺省使用原生 git，测试可注入失败以验证回退 */
+	diffRunner?: DiffRunner;
+}
 
 /** 提交请求 */
 export interface CommitRequest {
@@ -64,23 +73,18 @@ export function composeMessage(request: CommitRequest): string {
 }
 
 /** 生成单条选中内容的补丁 */
-async function patchFor(root: string, head: string | null, change: SelectedChange): Promise<string> {
-	if (change.kind === 'text') {
-		return formatTextPatch(change.path, change.before, change.after);
-	}
-	if (change.before !== undefined || change.after !== undefined) {
-		return formatTextPatch(change.path, change.before ?? null, change.after ?? null);
-	}
-	const args =
-		change.added || head === null
-			? ['diff', '--no-index', '--binary', '--', '/dev/null', change.path]
-			: ['diff', '--binary', head, '--', change.path];
-	const result = await runGitText(root, args);
-	// info diff --no-index 有差异时退出码为 1，属正常态
-	if (!result.ok && result.exitCode !== 1) {
-		throw new Error(result.stderr || `git diff failed for ${change.path}`);
-	}
-	return result.stdout;
+async function patchFor(
+	root: string,
+	head: string | null,
+	change: SelectedChange,
+	diffRunner?: DiffRunner,
+): Promise<string> {
+	return renderChangePatch({ root, head, change, ...(diffRunner ? { diffRunner } : {}) });
+}
+
+/** 提交短 id 展示 */
+function shortSha(sha: string | null): string {
+	return sha?.slice(0, 10) ?? '(no commits yet)';
 }
 
 /** 运行 git 钩子；未配置时视为通过 */
@@ -104,7 +108,7 @@ async function runHook(
 export async function commitSelection(
 	draft: Draft,
 	request: CommitRequest,
-	context: { journal: ChangeJournal | null; agent: JournalAgent; signal?: AbortSignal },
+	context: CommitContext,
 ): Promise<CommitOutcome> {
 	const message = composeMessage(request);
 	const changes = draft.selection();
@@ -117,7 +121,7 @@ export async function commitSelection(
 	}
 	const patches: Array<{ path: string; patch: string }> = [];
 	for (const change of changes) {
-		const patch = await patchFor(repo.topLevel, draft.head, change);
+		const patch = await patchFor(repo.topLevel, draft.head, change, context.diffRunner);
 		if (patch) {
 			patches.push({ path: change.path, patch });
 		}
@@ -165,7 +169,20 @@ export async function commitSelection(
 				if (head === draft.head) {
 					throw new Error(`Selected changes no longer apply: ${applied.stderr.trim()}`);
 				}
-				throw new Error('HEAD moved and the selected changes conflict with it; build a new draft.');
+				const blocked =
+					head === null
+						? []
+						: await findConflictPaths({
+								root: repo.topLevel,
+								gitDir: repo.gitDir,
+								head,
+								patches,
+							});
+				throw new Error(
+					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which conflicts with ${
+						blocked.join(', ') || 'the selected changes'
+					}; build a new draft.`,
+				);
 			}
 			if (request.noVerify !== true) {
 				await runHook(repo.topLevel, 'pre-commit', indexEnv);

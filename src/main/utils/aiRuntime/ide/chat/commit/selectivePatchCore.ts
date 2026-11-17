@@ -2,7 +2,8 @@
  * 选择性提交补丁核心：把完整内容快照渲染为 git unified patch。
  *
  * 提交流程已知每个路径要提交的确切内容，直接从 HEAD 内容渲染到目标内容，
- * 无需重算工作区补丁的偏移或上下文。
+ * 无需重算工作区补丁的偏移或上下文。路径按 git 记录格式编码：可逐字回读时
+ * 保持原文（含空格与 Unicode），无法回读时回退为 C 引号形式。
  */
 
 import { changedRegions } from './selectiveAttributionCore';
@@ -14,29 +15,94 @@ const NO_EOL = '\u0000no-eol';
 /** patch 中的无换行标记 */
 const NO_EOL_MARKER = '\\ No newline at end of file';
 
+/** 常用控制字符的 C 短转义 */
+const C_NAMED_ESCAPES: Readonly<Record<string, string>> = {
+	'"': '"',
+	'\\': '\\',
+	'\u0007': 'a',
+	'\b': 'b',
+	'\f': 'f',
+	'\n': 'n',
+	'\r': 'r',
+	'\t': 't',
+	'\u000b': 'v',
+};
+
 /** 文件一侧的状态：文本内容与 git mode（100644/100755/120000） */
 export interface FileState {
 	text: string;
 	mode: string;
 }
 
-/** 路径转 git diff 可用的 C 引号形式（控制字节/引号/反斜杠） */
-export function encodeGitDiffPath(input: string): string {
-	let out = '';
-	let needsQuote = false;
+/** 路径是否必须 C 引号才能被补丁记录正确解析：引号、反斜杠或控制字节 */
+export function pathNeedsQuoting(input: string): boolean {
 	for (const char of input) {
 		const code = char.codePointAt(0) ?? 0;
-		if (char === '"' || char === '\\') {
-			needsQuote = true;
-			out += `\\${char}`;
-		} else if (code < 0x20 || code === 0x7f) {
-			needsQuote = true;
-			out += `\\${code.toString(8).padStart(3, '0')}`;
-		} else {
-			out += char;
+		if (char === '"' || char === '\\' || code < 0x20 || code === 0x7f) {
+			return true;
 		}
 	}
-	return needsQuote ? `"${out}"` : out;
+	return false;
+}
+
+/** 编码为 git 记录的路径：必须转义时整体加引号，Unicode 字符逐字保留 */
+export function encodeGitDiffPath(input: string): string {
+	if (!pathNeedsQuoting(input)) {
+		return input;
+	}
+	let out = '';
+	for (const char of input) {
+		const named = C_NAMED_ESCAPES[char];
+		if (named !== undefined) {
+			out += `\\${named}`;
+			continue;
+		}
+		const code = char.codePointAt(0) ?? 0;
+		out += code < 0x20 || code === 0x7f ? `\\${code.toString(8).padStart(3, '0')}` : char;
+	}
+	return `"${out}"`;
+}
+
+/** 把未加引号的 `a/<old> b/<new>` 载荷按 ` b/` 边界拆分，优先两侧同一路径 */
+export function splitDiffGitHeaderPaths(payload: string): [string, string] | undefined {
+	const candidates: Array<[string, string]> = [];
+	if (payload.startsWith('a/')) {
+		let from = 0;
+		for (;;) {
+			const index = payload.indexOf(' b/', from);
+			if (index < 0) {
+				break;
+			}
+			const right = payload.slice(index + 1);
+			if (right.length > 'b/'.length) {
+				candidates.push([payload.slice(0, index), right]);
+			}
+			from = index + 1;
+		}
+	}
+	const equal = candidates.find(
+		([left, right]) => left.slice('a/'.length) === right.slice('b/'.length),
+	);
+	if (equal) {
+		return equal;
+	}
+	return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** 渲染 diff --git 头：逐字形式可回读时保持原文，否则回退为 C 引号 */
+export function formatDiffGitHeader(oldPath: string, newPath: string): string {
+	const verbatim = `a/${oldPath} b/${newPath}`;
+	const split = splitDiffGitHeaderPaths(verbatim);
+	const resolvable =
+		!pathNeedsQuoting(oldPath) &&
+		!pathNeedsQuoting(newPath) &&
+		split !== undefined &&
+		split[0] === `a/${oldPath}` &&
+		split[1] === `b/${newPath}`;
+	if (resolvable) {
+		return `diff --git ${verbatim}`;
+	}
+	return `diff --git ${encodeGitDiffPath(`a/${oldPath}`)} ${encodeGitDiffPath(`b/${newPath}`)}`;
 }
 
 /** 拆成补丁行：未终止的末行与同文本的已终止行区分 */
@@ -81,7 +147,7 @@ export function formatTextPatch(
 	const newLines = patchLines(after?.text ?? null);
 	const oldPath = encodeGitDiffPath(`a/${filePath}`);
 	const newPath = encodeGitDiffPath(`b/${filePath}`);
-	let out = `diff --git ${oldPath} ${newPath}\n`;
+	let out = `${formatDiffGitHeader(filePath, filePath)}\n`;
 	if (!before && after) {
 		out += `new file mode ${after.mode}\n`;
 	} else if (before && !after) {
