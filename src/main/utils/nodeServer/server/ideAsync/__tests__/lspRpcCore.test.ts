@@ -69,6 +69,15 @@ class FakeService {
 		this.queries.push(input);
 		return this.queryResult;
 	}
+
+	/** 热重载记录 */
+	readonly reloads: string[] = [];
+
+	/** 热重载单服务器 */
+	async reloadServer(_workspaceRoot: string, serverId: string) {
+		this.reloads.push(serverId);
+		return { serverId, action: 'reloaded' as const };
+	}
 }
 
 /** 以替身调用被测函数 */
@@ -112,6 +121,23 @@ describe('runGenericLspAction 入参校验', () => {
 			error: 'path-outside-workspace',
 		});
 		expect(service.docCalls).toHaveLength(0);
+	});
+});
+
+describe('runGenericLspAction 服务器热重载', () => {
+	it('serverReload 分派到服务并回传动作', async () => {
+		const service = new FakeService();
+		const resp = await run({ op: 'serverReload', relPath: 'a.rs', serverId: 'rust' }, service);
+		expect(resp).toEqual({ ok: true, action: 'reloaded' });
+		expect(service.reloads).toEqual(['rust']);
+	});
+
+	it('缺少 serverId 时拒绝', async () => {
+		const service = new FakeService();
+		await expect(run({ op: 'serverReload', relPath: 'a.rs' }, service)).resolves.toEqual({
+			ok: false,
+			error: 'invalid-server',
+		});
 	});
 });
 

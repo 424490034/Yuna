@@ -11,7 +11,6 @@
 import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
 import {
 	DidChangeTextDocumentNotification,
-	DidCloseTextDocumentNotification,
 	DidOpenTextDocumentNotification,
 } from 'vscode-languageserver-protocol';
 import type { FileEvent } from 'vscode-languageserver-protocol';
@@ -19,10 +18,16 @@ import { aiLogger } from '../../../logger';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { routeLspServers } from './lspDocumentRouting';
 import type { RoutedLspServer } from './lspDocumentRouting';
-import { closeRemovedOwners, replaySessionDocuments } from './lspDocumentState';
+import { replaySessionDocuments } from './lspDocumentState';
 import { LspDocumentState } from './lspDocumentState';
 import type { LspCapabilityRegistration, LspSessionHandle, LspSessionStarter } from './lspSessionTypes';
 import { LspSessionPool } from './lspSessionPool';
+import { changeSessionDocument, closeSessionDocument, openSessionDocument } from './lspSessionDocumentSync';
+import type { LspDocumentSyncHost } from './lspSessionDocumentSync';
+import { listCargoManifests } from './lspProjectMarkers';
+import { reloadLspServer } from './lspServerReload';
+import type { LspServerReloadOutcome } from './lspServerReload';
+import { lspServerFamilyOf } from './lspServerReloadCore';
 import { requestEachForDocument, requestPrimaryForDocument } from './lspRequestDispatch';
 import type { LspRequestEachOptions, LspSessionRequestOutcome } from './lspRequestDispatch';
 
@@ -45,23 +50,33 @@ export class LspSessionManager {
 	private readonly pool: LspSessionPool;
 	/** 文档状态（文本、归属、已投递） */
 	private readonly state = new LspDocumentState();
+	/** 工作区根 */
+	private readonly workspaceRoot: string;
+	/** initialize 时 rust-analyzer 看到的 Cargo.toml 集合 */
+	private readonly initialCargoManifests = new Map<string, readonly string[]>();
 	/** 日志器 */
 	private readonly logger = aiLogger;
 
 	constructor(options: LspSessionManagerOptions) {
+		this.workspaceRoot = options.workspaceRoot;
 		this.pool = new LspSessionPool({
 			servers: options.servers,
 			workspaceRoot: options.workspaceRoot,
 			startSession: options.startSession,
 			getOpenDocument: (uri) => this.state.getOpenDocument(uri),
-			onSessionReady: (serverId, session) =>
-				replaySessionDocuments({
+			onSessionReady: async (serverId, session) => {
+				await replaySessionDocuments({
 					serverId,
 					session,
 					state: this.state,
 					getRoutes: (uri) => this.routesFor(uri),
 					notify: (target, params) => this.safeNotify(target, DidOpenTextDocumentNotification.type, params),
-				}),
+				});
+				// info 记录 crate 集合，供 reload 判断是否需要重启
+				if (lspServerFamilyOf(this.pool.getServers()[serverId]?.command ?? '') === 'rust') {
+					this.initialCargoManifests.set(serverId, await listCargoManifests(this.workspaceRoot));
+				}
+			},
 		});
 	}
 
@@ -92,93 +107,47 @@ export class LspSessionManager {
 
 	/** 打开文档并同步到全部归属会话；无归属或会话均不可用时返回 false */
 	async openDocument(uri: string, text: string): Promise<boolean> {
-		const routes = this.routesFor(uri);
-		if (routes.length === 0) {
-			return false;
-		}
-		const nextOwners = new Set(routes.map((route) => route.serverId));
-		await closeRemovedOwners({
-			uri,
-			nextOwners,
-			state: this.state,
-			getSession: (serverId) => this.pool.getSession(serverId),
-			notify: (session) => this.safeNotify(session, DidCloseTextDocumentNotification.type, { textDocument: { uri } }),
-		});
-		this.state.setOwners(uri, nextOwners);
-		const wasOpen = this.state.isOpen(uri);
-		if (!wasOpen) {
-			this.state.openOrUpdate(uri, routes[0]!.languageId, text);
-		}
-		const started: Array<{ route: RoutedLspServer; session: LspSessionHandle }> = [];
-		for (const route of routes) {
-			const session = await this.pool.ensureSession(route.serverId, route.config);
-			if (session) {
-				started.push({ route, session });
-			}
-		}
-		// info 已打开文档先让新会话按旧快照补发 didOpen，再投递本次变更
-		const changeParams = wasOpen ? this.state.update(uri, text) : null;
-		let handled = false;
-		for (const { route, session } of started) {
-			if (this.state.hasOpened(uri, route.serverId)) {
-				if (changeParams) {
-					handled = (await this.safeNotify(session, DidChangeTextDocumentNotification.type, changeParams)) || handled;
-				} else {
-					handled = true;
-				}
-				continue;
-			}
-			const params = {
-				textDocument: {
-					uri,
-					languageId: route.languageId,
-					version: this.state.getVersion(uri) ?? 1,
-					text: this.state.getText(uri) ?? text,
-				},
-			};
-			if (await this.safeNotify(session, DidOpenTextDocumentNotification.type, params)) {
-				handled = true;
-				this.state.markOpened(uri, route.serverId);
-			}
-		}
-		return handled;
+		return openSessionDocument(this.documentSyncHost(), uri, text);
 	}
 
 	/** 同步文档变更（发往全部归属会话） */
 	async changeDocument(uri: string, text: string): Promise<boolean> {
-		const params = this.state.update(uri, text);
-		if (!params) {
-			return false;
-		}
-		let handled = false;
-		for (const serverId of this.state.ownersOf(uri) ?? []) {
-			const session = this.pool.getSession(serverId);
-			if (!session?.isRunning()) {
-				continue;
-			}
-			handled = (await this.safeNotify(session, DidChangeTextDocumentNotification.type, params)) || handled;
-		}
-		return handled;
+		return changeSessionDocument(this.documentSyncHost(), uri, text);
 	}
 
 	/** 关闭文档并通知全部归属会话 */
 	async closeDocument(uri: string): Promise<boolean> {
-		const owners = this.state.ownersOf(uri) ?? new Set<string>();
-		const params = this.state.close(uri);
-		if (!params) {
-			return false;
-		}
-		let handled = false;
-		for (const serverId of owners) {
-			const session = this.pool.getSession(serverId);
-			if (!session?.isRunning()) {
-				continue;
-			}
-			handled = (await this.safeNotify(session, DidCloseTextDocumentNotification.type, params)) || handled;
-		}
-		return handled;
+		return closeSessionDocument(this.documentSyncHost(), uri);
 	}
 
+	/** 热重载单个服务器；服务器不存在或无法启动时返回 null */
+	async reloadServer(serverId: string): Promise<LspServerReloadOutcome | null> {
+		const config = this.pool.getServers()[serverId];
+		if (!config) {
+			return null;
+		}
+		const session = await this.pool.ensureSession(serverId, config);
+		if (!session) {
+			return null;
+		}
+		return reloadLspServer({
+			serverId,
+			command: config.command,
+			settings: config.settings,
+			initialCargoManifests: this.initialCargoManifests.get(serverId) ?? [],
+			currentCargoManifests: await listCargoManifests(this.workspaceRoot),
+			request: (method) => {
+				const type = { method } as RequestType<null, unknown, unknown>;
+				return session.request(type, undefined);
+			},
+			notify: (method, params) => {
+				const type = { method } as NotificationType<unknown>;
+				return session.notify(type, params);
+			},
+			restart: () => this.restartSingleServer(serverId, config),
+			refreshOpenDocuments: () => this.refreshOpenDocuments(serverId),
+		});
+	}
 	/** 向文档主会话发送请求；无归属或会话不可用时返回 null */
 	async requestForDocument<P, R, E>(
 		uri: string,
@@ -188,12 +157,10 @@ export class LspSessionManager {
 	): Promise<R | null> {
 		return requestPrimaryForDocument({ pool: this.pool, route: this.routesFor(uri)[0], type, params, timeoutMs });
 	}
-
 	/** 向文档全部归属会话分发请求（失败隔离；可选会话过滤） */
 	async requestEachForDocument<P>(uri: string, options: LspRequestEachOptions<P>): Promise<LspSessionRequestOutcome[]> {
 		return requestEachForDocument({ pool: this.pool, routes: this.routesFor(uri), options });
 	}
-
 	/** 向指定服务器投递外部文件变更 */
 	async notifyWatchedFiles(serverId: string, changes: FileEvent[]): Promise<boolean> {
 		return this.pool.notifyWatchedFiles(serverId, changes);
@@ -226,6 +193,39 @@ export class LspSessionManager {
 			})
 		);
 		return { failed };
+	}
+	/** 构造文档同步宿主依赖 */
+	private documentSyncHost(): LspDocumentSyncHost {
+		return {
+			state: this.state,
+			pool: this.pool,
+			routesFor: (uri) => this.routesFor(uri),
+			notify: (session, type, params) => this.safeNotify(session, type, params),
+		};
+	}
+
+	/** 重启单个服务器并按已打开文档补发 didOpen */
+	private async restartSingleServer(serverId: string, config: ScopedLspServerConfig): Promise<void> {
+		this.state.clearOpenedFor(serverId);
+		await this.pool.restartServer(serverId, config);
+		await this.pool.ensureSession(serverId, config);
+	}
+
+	/** 向单个服务器重同步全部已打开文档（保持服务器侧文本与主进程一致） */
+	private async refreshOpenDocuments(serverId: string): Promise<void> {
+		const session = this.pool.getSession(serverId);
+		if (!session?.isRunning()) {
+			return;
+		}
+		for (const document of this.state.snapshot()) {
+			if (this.state.ownersOf(document.uri)?.has(serverId) !== true) {
+				continue;
+			}
+			const params = this.state.update(document.uri, document.text);
+			if (params) {
+				await this.safeNotify(session, DidChangeTextDocumentNotification.type, params);
+			}
+		}
 	}
 
 	/** 按扩展名路由出全部归属服务器（主服务器在前） */

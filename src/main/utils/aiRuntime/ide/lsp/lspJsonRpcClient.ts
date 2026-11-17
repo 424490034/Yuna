@@ -115,7 +115,7 @@ export class LspJsonRpcClient {
 		connection.listen();
 		const result = await withTimeout(
 			connection.sendRequest(InitializeRequest.type, initParams),
-			LSP_REQUEST_TIMEOUT_MS,
+			this.requestTimeoutMs(),
 			InitializeRequest.method
 		);
 		this.capabilities = result.capabilities ?? {};
@@ -129,11 +129,11 @@ export class LspJsonRpcClient {
 	async request<P, R, E>(
 		type: RequestType<P, R, E>,
 		params: RequestParam<P>,
-		timeoutMs = LSP_REQUEST_TIMEOUT_MS
+		timeoutMs?: number
 	): Promise<R> {
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
-		return withTimeout(connection.sendRequest(type, params), timeoutMs, type.method);
+		return withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method);
 	}
 
 	/** 发送通知（不等待响应；写入失败会拒绝） */
@@ -171,6 +171,11 @@ export class LspJsonRpcClient {
 		}
 		await this.process.terminate();
 		this.logger.info(`[ide-lsp] ${this.spec.serverId} 会话已关闭`);
+	}
+
+	/** 当前会话的请求超时：服务器单独配置优先，否则取全局默认 */
+	private requestTimeoutMs(): number {
+		return this.spec.requestTimeoutMs ?? LSP_REQUEST_TIMEOUT_MS;
 	}
 
 	/** 取连接，未建立或已关闭时抛出明确错误 */

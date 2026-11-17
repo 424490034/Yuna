@@ -11,6 +11,7 @@ import {
 	DefinitionRequest,
 	DocumentFormattingRequest,
 	DocumentSymbolRequest,
+	ExecuteCommandRequest,
 	HoverRequest,
 	ImplementationRequest,
 	ReferencesRequest,
@@ -31,6 +32,19 @@ export interface LspQuerySession {
 		params: RequestParam<P>,
 		timeoutMs?: number
 	): Promise<R | null>;
+}
+
+/** 执行服务器命令（代码操作等以 command 形式返回时使用） */
+export function executeLspCommand(
+	manager: LspQuerySession,
+	filePath: string,
+	command: string,
+	args: unknown[]
+): Promise<unknown> {
+	return manager.requestForDocument(fileUriOf(filePath), ExecuteCommandRequest.type, {
+		command,
+		arguments: args,
+	});
 }
 
 /** 执行语义查询；无归属 server 或会话不可用时返回 null */

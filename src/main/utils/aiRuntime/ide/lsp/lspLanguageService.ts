@@ -6,15 +6,15 @@
  * 配置变更时重启会话并保留打开文档，新配置启动失败则回退旧配置。
  */
 import { fileURLToPath } from 'node:url';
-import { DocumentDiagnosticRequest, ExecuteCommandRequest } from 'vscode-languageserver-protocol';
 import type { Diagnostic, PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { LspDiagnosticsStore } from './lspDiagnosticsStore';
 import type { LspLanguageServiceOptions, LspReloadOptions } from './lspLanguageServiceOptions';
 import { fileUriOf } from './lspPathUtils';
-import { collectPullOutcomes } from './lspPullDiagnostics';
-import { executeLspQuery } from './lspQueryExecutor';
+import { LspPullCoordinator } from './lspPullCoordinator';
+import { executeLspCommand, executeLspQuery } from './lspQueryExecutor';
 import type { LspQueryInput } from './lspQueryTypes';
+import type { LspServerReloadOutcome } from './lspServerReload';
 import { serversFingerprint } from './lspServerFingerprint';
 import { LspSessionManager } from './lspSessionManager';
 import type { LspSessionStarter } from './lspSessionManager';
@@ -53,10 +53,13 @@ export class LspLanguageService {
 	private readonly diagnostics = new LspDiagnosticsStore();
 	/** 诊断转发回调 */
 	private readonly diagnosticsListeners = new Set<(serverId: string, params: PublishDiagnosticsParams) => void>();
+	/** 拉取诊断协调器 */
+	private readonly pulls: LspPullCoordinator;
 
 	constructor(options: LspLanguageServiceOptions) {
 		this.serverResolver = options.resolveServers;
 		this.createSession = options.createSession ?? createLspSessionStarter({ onDiagnostics: (id, p) => this.ingestDiagnostics(id, p) });
+		this.pulls = new LspPullCoordinator(options.pull);
 	}
 
 	/** 订阅诊断（供流式推送场景挂接；查询式场景可直接取 getDiagnostics） */
@@ -72,6 +75,8 @@ export class LspLanguageService {
 
 	/** 热重载：配置变更时重启服务器，保留文档状态并支持失败回退 */
 	async reload(options: LspReloadOptions = {}): Promise<void> {
+		// info 配置变更后旧拉取结果已失效，先取消在途请求
+		this.pulls.abortAll();
 		const roots = options.workspaceRoot ? [options.workspaceRoot] : [...this.entries.keys()];
 		for (const root of roots) {
 			const entry = this.entries.get(root);
@@ -108,6 +113,7 @@ export class LspLanguageService {
 
 	/** 停止全部会话（应用退出 / 关闭总开关时调用） */
 	async stopAll(): Promise<void> {
+		this.pulls.abortAll();
 		const entries = [...this.entries.values()];
 		this.entries.clear();
 		this.diagnostics.clear();
@@ -121,13 +127,11 @@ export class LspLanguageService {
 			})
 		);
 	}
-
 	/** 打开文档并同步到全部归属会话；无归属返回 false */
 	async openDocument(workspaceRoot: string, filePath: string, text: string): Promise<boolean> {
 		const manager = await this.managerFor(workspaceRoot);
 		return manager.openDocument(fileUriOf(filePath), text);
 	}
-
 	/** 同步文档变更；无归属返回 false */
 	async changeDocument(workspaceRoot: string, filePath: string, text: string): Promise<boolean> {
 		const manager = await this.managerFor(workspaceRoot);
@@ -153,11 +157,13 @@ export class LspLanguageService {
 		command: string,
 		args: unknown[]
 	): Promise<unknown> {
+		return executeLspCommand(await this.managerFor(workspaceRoot), filePath, command, args);
+	}
+
+	/** 热重载单个服务器（rust-analyzer 原地重载/重启，clangd 等刷新配置） */
+	async reloadServer(workspaceRoot: string, serverId: string): Promise<LspServerReloadOutcome | null> {
 		const manager = await this.managerFor(workspaceRoot);
-		return manager.requestForDocument(fileUriOf(filePath), ExecuteCommandRequest.type, {
-			command,
-			arguments: args,
-		});
+		return manager.reloadServer(serverId);
 	}
 
 	/** 拉取诊断并与推送缓存合并去重；未报告、未变化与失败分别回传 */
@@ -166,19 +172,14 @@ export class LspLanguageService {
 		filePath: string
 	): Promise<{ diagnostics: Diagnostic[]; unreported: string[]; unchanged: string[]; failed: string[] }> {
 		const manager = await this.managerFor(workspaceRoot);
-		const uri = fileUriOf(filePath);
-		const outcomes = await manager.requestEachForDocument(uri, {
-			type: DocumentDiagnosticRequest.type,
-			params: { textDocument: { uri } },
-			filter: (session) => session.supportsPullDiagnostics?.() === true,
-		});
-		const collected = collectPullOutcomes(
-			outcomes.map(({ serverId, result, error, startupFailed }) => ({ serverId, report: result, error, startupFailed }))
-		);
-		for (const [serverId, diagnostics] of collected.pulled) {
-			this.diagnostics.ingestPull(serverId, filePath, diagnostics);
+		const { collection, superseded } = await this.pulls.pull(manager, workspaceRoot, filePath);
+		// info 被新请求取代的旧结果不回写缓存，避免陈旧诊断覆盖新结论
+		if (!superseded) {
+			for (const [serverId, diagnostics] of collection.pulled) {
+				this.diagnostics.ingestPull(serverId, filePath, diagnostics);
+			}
 		}
-		const { unreported, unchanged, failed } = collected;
+		const { unreported, unchanged, failed } = collection;
 		return { diagnostics: this.diagnostics.get(filePath), unreported, unchanged, failed };
 	}
 

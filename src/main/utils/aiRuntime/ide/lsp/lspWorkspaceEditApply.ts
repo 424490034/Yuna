@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TextEdit, WorkspaceEdit } from 'vscode-languageserver-protocol';
+import { LspWorkspaceEditTransaction } from './lspWorkspaceEditTransaction';
 
 /** 应用结果（失败时携带原因，调用方原样回给服务器） */
 export interface ApplyWorkspaceEditResult {
@@ -10,6 +11,8 @@ export interface ApplyWorkspaceEditResult {
   applied: boolean;
   // info 失败原因（applied=false 时存在）
   failureReason?: string;
+  // info 失败后是否已回滚到编辑前状态
+  rolledBack?: boolean;
 }
 
 /** 打开缓冲快照（版本号 + 当前全文） */
@@ -115,6 +118,7 @@ function applyTextEditsToFile(
   rawEdits: unknown,
   baseVersion: number | undefined,
   options: ApplyWorkspaceEditOptions,
+  transaction: LspWorkspaceEditTransaction,
 ): void {
   const filePath = filePathOf(uri);
   const edits = Array.isArray(rawEdits) ? (rawEdits as TextEdit[]) : [];
@@ -129,43 +133,80 @@ function applyTextEditsToFile(
     );
   }
   const content = snapshot ? snapshot.text : fs.readFileSync(filePath, 'utf-8');
-  fs.writeFileSync(filePath, applyTextEdits(content, edits), 'utf-8');
+  const next = applyTextEdits(content, edits);
+  // info 写前登记原文，任一条目失败时据此恢复
+  transaction.record(() => {
+    fs.writeFileSync(filePath, content, 'utf-8');
+  });
+  fs.writeFileSync(filePath, next, 'utf-8');
 }
 
-/** 应用单个资源操作 */
-function applyResourceChange(change: ResourceChange): void {
+/** 应用单个资源操作并登记回滚动作 */
+function applyResourceChange(change: ResourceChange, transaction: LspWorkspaceEditTransaction): void {
   if (change.kind === 'create') {
     const filePath = filePathOf(change.uri);
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     if (!fs.existsSync(filePath)) {
       fs.writeFileSync(filePath, '', 'utf-8');
+      // info 仅回滚本次新建的文件，原本存在的文件保持不变
+      transaction.record(() => {
+        fs.rmSync(filePath, { force: true });
+      });
     }
     return;
   }
   if (change.kind === 'rename') {
     const from = filePathOf(change.oldUri);
     const to = filePathOf(change.newUri);
+    const fromContent = fs.readFileSync(from);
+    const destinationExisted = fs.existsSync(to);
+    const destinationContent = destinationExisted && fs.statSync(to).isFile() ? fs.readFileSync(to) : null;
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    if (fs.existsSync(to)) {
-      fs.rmSync(to, { force: true });
+    if (destinationExisted) {
+      fs.rmSync(to, { force: true, recursive: true });
     }
     fs.renameSync(from, to);
+    // info 回滚时移除新位置，并按快照恢复源文件与被覆盖的目标文件
+    transaction.record(() => {
+      if (fs.existsSync(to)) {
+        fs.rmSync(to, { force: true, recursive: true });
+      }
+      fs.mkdirSync(path.dirname(from), { recursive: true });
+      fs.writeFileSync(from, fromContent);
+      if (destinationContent) {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, destinationContent);
+      }
+    });
     return;
   }
   if (change.kind === 'delete') {
-    fs.rmSync(filePathOf(change.uri), { force: true });
+    const filePath = filePathOf(change.uri);
+    const content = fs.existsSync(filePath) && fs.statSync(filePath).isFile() ? fs.readFileSync(filePath) : null;
+    fs.rmSync(filePath, { force: true, recursive: true });
+    if (content) {
+      // info 回滚被删除的文件内容
+      transaction.record(() => {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, content);
+      });
+    }
   }
 }
 
 /** 应用 documentChanges（文本编辑与资源操作按服务器下发顺序执行） */
-function applyDocumentChanges(changes: readonly unknown[], options: ApplyWorkspaceEditOptions): void {
+function applyDocumentChanges(
+  changes: readonly unknown[],
+  options: ApplyWorkspaceEditOptions,
+  transaction: LspWorkspaceEditTransaction,
+): void {
   for (const change of changes) {
     if (!change || typeof change !== 'object') {
       continue;
     }
     const entry = change as ResourceChange & TextDocumentChange;
     if (entry.kind) {
-      applyResourceChange(entry);
+      applyResourceChange(entry, transaction);
       continue;
     }
     applyTextEditsToFile(
@@ -173,20 +214,25 @@ function applyDocumentChanges(changes: readonly unknown[], options: ApplyWorkspa
       entry.edits,
       entry.textDocument?.version,
       options,
+      transaction,
     );
   }
 }
 
 /** 应用 changes（uri → 文本编辑数组，无版本信息） */
-function applyChanges(changes: Record<string, TextEdit[]> | undefined, options: ApplyWorkspaceEditOptions): void {
+function applyChanges(
+  changes: Record<string, TextEdit[]> | undefined,
+  options: ApplyWorkspaceEditOptions,
+  transaction: LspWorkspaceEditTransaction,
+): void {
   for (const [uri, edits] of Object.entries(changes ?? {})) {
-    applyTextEditsToFile(uri, edits, undefined, options);
+    applyTextEditsToFile(uri, edits, undefined, options, transaction);
   }
 }
 
 /**
  * 把服务器下发的 WorkspaceEdit 应用到磁盘。
- * 任一条目失败即终止并返回 applied=false（与 failureHandling=abort 声明一致）。
+ * 任一条目失败即回滚已完成条目并返回 applied=false（与 failureHandling=abort 声明一致）。
  */
 export function applyWorkspaceEditToDisk(
   edit: WorkspaceEdit | undefined,
@@ -195,14 +241,17 @@ export function applyWorkspaceEditToDisk(
   if (!edit) {
     return { applied: false, failureReason: '缺少 workspace edit' };
   }
+  const transaction = new LspWorkspaceEditTransaction();
   try {
-    applyDocumentChanges(edit.documentChanges ?? [], options);
-    applyChanges(edit.changes, options);
+    applyDocumentChanges(edit.documentChanges ?? [], options, transaction);
+    applyChanges(edit.changes, options, transaction);
     return { applied: true };
   } catch (error) {
+    transaction.rollback();
     return {
       applied: false,
       failureReason: error instanceof Error ? error.message : String(error),
+      rolledBack: true,
     };
   }
 }
