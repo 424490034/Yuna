@@ -64,6 +64,8 @@ interface ConsensusAccumulator<T extends RankableResult> {
   source: T;
   // 命中该 URL 的源数量
   engines: number;
+  // 命中该 URL 的源集合（同一源内重复不重复计数）
+  providers: Set<string>;
   // 观察到的最佳（最小）源内排名
   bestRank: number;
   // 首次出现顺序（最终稳定排序用）
@@ -136,10 +138,20 @@ export function mergeConsensusResults<T extends RankableResult>(
       const key = canonicalResultKey(source.url);
       const existing = merged.get(key);
       if (!existing) {
-        merged.set(key, { source: { ...source }, engines: 1, bestRank: rank, order: merged.size });
+        merged.set(key, {
+          source: { ...source },
+          engines: 1,
+          providers: new Set([entry.providerId]),
+          bestRank: rank,
+          order: merged.size,
+        });
         return;
       }
-      existing.engines += 1;
+      // 同一源内的重复 URL 只计一次命中引擎数
+      if (!existing.providers.has(entry.providerId)) {
+        existing.providers.add(entry.providerId);
+        existing.engines += 1;
+      }
       if (rank < existing.bestRank) {
         existing.bestRank = rank;
         existing.source.title = source.title;

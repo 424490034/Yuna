@@ -16,8 +16,8 @@ import {
   type ExtractMode,
 } from '../utils/webFetchUtils';
 
-// Firecrawl 提取回调
-export type FirecrawlReader = () => Promise<{
+// Firecrawl 提取回调（signal 用于预算到期时中止真实请求）
+export type FirecrawlReader = (signal?: AbortSignal) => Promise<{
   text: string;
   title?: string;
   warning?: string;
@@ -32,6 +32,10 @@ export interface ReaderPipelineParams {
   firecrawlEnabled: boolean;
   siteReadersEnabled: boolean;
   firecrawl?: FirecrawlReader;
+  // 整条链总预算（毫秒）
+  overallTimeoutMs?: number;
+  // 远端提取器单级预算（毫秒）
+  remoteTimeoutMs?: number;
 }
 
 // 站点规则提取器
@@ -85,8 +89,8 @@ function createPlainExtractor(): ReaderExtractor {
 
 // Firecrawl 提取器
 function createFirecrawlExtractor(firecrawl: FirecrawlReader): ReaderExtractor {
-  return async () => {
-    const result = await firecrawl();
+  return async (context) => {
+    const result = await firecrawl(context.signal);
     return result ? { method: 'firecrawl', ...result } : null;
   };
 }
@@ -103,6 +107,8 @@ export async function extractWithReaderChain(
       siteReadersEnabled: params.siteReadersEnabled,
       readabilityEnabled: params.readabilityEnabled,
       firecrawlEnabled: params.firecrawlEnabled,
+      overallTimeoutMs: params.overallTimeoutMs,
+      remoteTimeoutMs: params.remoteTimeoutMs,
     },
     {
       site: createSiteExtractor(),

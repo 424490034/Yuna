@@ -20,6 +20,8 @@ export interface ReaderContext {
   url: string;
   html: string;
   extractMode: ExtractMode;
+  // 单级预算中止信号（远端提取器用于取消真实请求）
+  signal?: AbortSignal;
 }
 
 // 单个提取器
@@ -42,6 +44,10 @@ export interface ReaderChainOptions {
   siteReadersEnabled?: boolean;
   readabilityEnabled?: boolean;
   firecrawlEnabled?: boolean;
+  // 整条链的总预算（毫秒，缺省不限；本地提取器在预算耗尽后仍可兜底）
+  overallTimeoutMs?: number;
+  // 远端提取器单级预算（毫秒，缺省且上限 10 秒）
+  remoteTimeoutMs?: number;
 }
 
 // 单次尝试记录
@@ -95,6 +101,60 @@ function buildStages(
 // 远端 reader 方法，其返回文本可能是目标站点墙页
 const REMOTE_READER_METHODS = new Set<ReaderMethod>(['firecrawl']);
 
+// 远端 reader 单级预算上限（毫秒），避免挂起端点耗尽整条链
+export const REMOTE_READER_MAX_MS = 10_000;
+
+// 归一远端预算：非法值回退上限，超出上限时钳制
+export function normalizeRemoteReaderTimeoutMs(value?: number): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
+    return REMOTE_READER_MAX_MS;
+  }
+  return Math.min(REMOTE_READER_MAX_MS, Math.floor(value));
+}
+
+// 单级超时标记错误
+class ReaderStageTimeoutError extends Error {
+  // 触发的预算（毫秒）
+  readonly budgetMs: number;
+
+  constructor(budgetMs: number) {
+    super(`Reader stage budget exhausted after ${budgetMs}ms`);
+    this.name = 'ReaderStageTimeoutError';
+    this.budgetMs = budgetMs;
+  }
+}
+
+// 在预算内执行单级提取器（超时中止并抛出预算错误，便于继续回退）
+async function runStageWithBudget(
+  run: ReaderExtractor,
+  context: ReaderContext,
+  budgetMs: number | undefined,
+): Promise<ReaderCandidate | null> {
+  if (budgetMs === undefined) {
+    return run(context);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+  const timeout = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener(
+      'abort',
+      () => reject(new ReaderStageTimeoutError(budgetMs)),
+      { once: true },
+    );
+  });
+  try {
+    return await Promise.race([run({ ...context, signal: controller.signal }), timeout]);
+  } catch (error) {
+    // 预算触发的中止统一归类为超时，忽略提取器内部的取消错误
+    if (controller.signal.aborted) {
+      throw new ReaderStageTimeoutError(budgetMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // 执行回退链
 export async function runReaderChain(
   options: ReaderChainOptions,
@@ -106,12 +166,48 @@ export async function runReaderChain(
     extractMode: options.extractMode,
   };
   const attempts: ReaderAttempt[] = [];
+  // 远端单级预算与整条链截止时间
+  const remoteBudgetMs = normalizeRemoteReaderTimeoutMs(options.remoteTimeoutMs);
+  const overallMs =
+    typeof options.overallTimeoutMs === 'number' &&
+    Number.isFinite(options.overallTimeoutMs) &&
+    options.overallTimeoutMs > 0
+      ? Math.floor(options.overallTimeoutMs)
+      : undefined;
+  const deadlineAt = overallMs === undefined ? undefined : Date.now() + overallMs;
 
   for (const stage of buildStages(options, deps)) {
+    const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - Date.now();
+    const isRemote = REMOTE_READER_METHODS.has(stage.method);
+    // 整体预算耗尽后远端阶段直接跳过，本地提取器仍可兜底
+    if (isRemote && remainingMs !== undefined && remainingMs <= 0) {
+      attempts.push(
+        attemptOf({ method: stage.method, ok: false, reason: 'budget', chars: 0 }),
+      );
+      continue;
+    }
+    // 远端取单级预算与剩余预算的较小值；本地在总预算内执行，耗尽后不限时
+    const stageBudgetMs = isRemote
+      ? Math.min(remoteBudgetMs, remainingMs ?? remoteBudgetMs)
+      : remainingMs !== undefined && remainingMs > 0
+        ? remainingMs
+        : undefined;
+
     let candidate: ReaderCandidate | null = null;
     try {
-      candidate = await stage.run(context);
+      candidate = await runStageWithBudget(stage.run, context, stageBudgetMs);
     } catch (error) {
+      if (error instanceof ReaderStageTimeoutError) {
+        attempts.push(
+          attemptOf({
+            method: stage.method,
+            ok: false,
+            reason: `timeout:${error.budgetMs}ms`,
+            chars: 0,
+          }),
+        );
+        continue;
+      }
       const message = error instanceof Error ? error.message : String(error);
       attempts.push(
         attemptOf({ method: stage.method, ok: false, reason: `error:${message}`, chars: 0 }),

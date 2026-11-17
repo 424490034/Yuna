@@ -137,4 +137,27 @@ describe('mergeConsensusResults 共识合并', () => {
     expect(merged[0]?.title).toBe('B2');
     expect(merged[0]?.content).toBe('longer content');
   });
+
+  it('同一源内的重复 URL 不重复计入命中引擎数', () => {
+    const merged = mergeConsensusResults(
+      [
+        {
+          providerId: 'a',
+          results: [
+            { title: 'X1', url: 'https://example.com/x', content: 'x' },
+            { title: 'Y1', url: 'https://example.com/y', content: 'y' },
+            { title: 'X2', url: 'https://www.example.com/x/', content: 'xx' },
+          ],
+        },
+        {
+          providerId: 'b',
+          results: [{ title: 'Y2', url: 'https://example.com/y', content: 'yy' }],
+        },
+      ],
+      5,
+    );
+    // y 被两个源命中排在前面；x 只算一次命中，不能靠自身重复挤到首位
+    expect(merged.map((item) => item.title)).toEqual(['Y2', 'X1']);
+    expect(merged.find((item) => item.url === 'https://example.com/x')?.content).toBe('xx');
+  });
 });
