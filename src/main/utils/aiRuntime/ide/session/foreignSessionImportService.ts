@@ -18,7 +18,8 @@ import {
   countForeignMessages,
   parseForeignSession,
 } from './foreignSessionImportCore';
-import { assertForeignPathInside } from './foreignSessionDiscoveryService';
+import { assertForeignPathInside, readClaudeSidecarTitle } from './foreignSessionDiscoveryService';
+import { foreignPreview } from './foreignSessionRecordCore';
 import {
   ForeignSessionError,
   type ForeignImportBreadcrumb,
@@ -97,16 +98,21 @@ export async function importForeignSession(input: ImportForeignSessionInput): Pr
     }
     throw new ForeignSessionError('READ_FAILED', `外部会话读取失败：${resolvedSource}`);
   }
+  const sourceId = path.basename(resolvedSource, '.jsonl');
+  const explicitTitle = foreignPreview(input.title);
+  const sidecarTitle =
+    input.source === 'claude' ? await readClaudeSidecarTitle(resolvedSource, sourceId) : undefined;
   const parsed = parseForeignSession({
     source: input.source,
     text,
-    sourceId: path.basename(resolvedSource, '.jsonl'),
-    ...(input.title ? { title: input.title } : {}),
+    sourceId,
+    ...(explicitTitle ? { title: explicitTitle } : sidecarTitle ? { title: sidecarTitle } : {}),
   });
   const sessionRoot = path.resolve(input.sessionRoot);
   const threadId = await resolveThreadId(input, sessionRoot);
   const importedAt = input.now ?? Date.now();
-  const title = input.title ?? parsed.title ?? `${input.source === 'claude' ? 'Claude' : 'Codex'} 导入会话`;
+  const title =
+    explicitTitle ?? sidecarTitle ?? parsed.title ?? `${input.source === 'claude' ? 'Claude' : 'Codex'} 导入会话`;
   const breadcrumb: ForeignImportBreadcrumb = {
     type: 'foreign_session_import',
     source: input.source,

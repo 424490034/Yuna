@@ -10,7 +10,7 @@
 import type { CustomEntry, SessionEntry } from './sessionEntriesCore';
 import { parseClaudeRecords } from './foreignSessionClaudeCore';
 import { parseCodexRecords } from './foreignSessionCodexCore';
-import { parseForeignJsonl } from './foreignSessionRecordCore';
+import { foreignPreview, parseForeignJsonl } from './foreignSessionRecordCore';
 import {
   ForeignSessionError,
   type ForeignImportBreadcrumb,
@@ -53,10 +53,11 @@ export function parseForeignSession(input: ParseForeignSessionInput): ForeignPar
   if (parsed.entries.length === 0) {
     throw new ForeignSessionError('NO_IMPORTABLE_ENTRIES', '外部会话没有可导入的消息');
   }
+  const title = foreignPreview(input.title);
   return {
     ...parsed,
     sourceId: input.sourceId ?? parsed.sourceId,
-    ...(input.title ? { title: input.title } : {}),
+    ...(title ? { title } : {}),
   };
 }
 

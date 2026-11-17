@@ -12,6 +12,7 @@ import { parseForeignSession } from '../foreignSessionImportCore';
 import { listForeignSessions } from '../foreignSessionDiscoveryService';
 import { importForeignSession } from '../foreignSessionImportService';
 import { ForeignSessionError } from '../foreignSessionTypes';
+import { readEntries } from '../sessionJsonlCore';
 import { readSessionEntries } from '../sessionStoreCore';
 
 /** 创建临时目录 */
@@ -71,6 +72,36 @@ describe('外部会话记录转换', () => {
     expect(result.skipped.map((item) => item.reason)).toEqual(
       expect.arrayContaining(['sidechain', 'unsupported-record', 'malformed-line']),
     );
+  });
+
+  it('清洗 Claude 标题中的控制字符与多余空白', () => {
+    const text = [
+      JSON.stringify({ type: 'custom-title', customTitle: '  买\n咖啡 \u0007 ' }),
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u1',
+        message: { role: 'user', content: [{ type: 'text', text: '你好' }] },
+      }),
+    ].join('\n');
+
+    const result = parseForeignSession({ source: 'claude', text, sourceId: 's1' });
+
+    expect(result.title).toBe('买 咖啡');
+  });
+
+  it('清洗 Codex 线程标题中的控制字符与多余空白', () => {
+    const text = toJsonl([
+      { type: 'session_meta', payload: { id: 'c1' } },
+      { type: 'event_msg', payload: { type: 'thread_name_updated', thread_name: '  Codex\n标题 \t ' } },
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '你好' }] },
+      },
+    ]);
+
+    const result = parseForeignSession({ source: 'codex', text, sourceId: 'c1' });
+
+    expect(result.title).toBe('Codex 标题');
   });
 
   it('转换 Codex 响应与事件记录并去重', () => {
@@ -157,6 +188,60 @@ describe('外部会话导入服务', () => {
     expect(result.messageCount).toBe(1);
     const entries = await readSessionEntries(result.filePath);
     expect(entries.at(-1)).toMatchObject({ kind: 'custom', data: result.breadcrumb });
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('使用清洗后的侧栏标题并落盘新的会话身份', async () => {
+    const root = await createTempDir();
+    const claudeRoot = path.join(root, '.claude');
+    const sessionRoot = path.join(root, 'yuna-sessions');
+    const projectDir = path.join(claudeRoot, 'projects', 'p1');
+    const sidecarDir = path.join(projectDir, 's1');
+    await fs.mkdir(sidecarDir, { recursive: true });
+    await fs.writeFile(
+      path.join(sidecarDir, 'custom-title.json'),
+      JSON.stringify({ customTitle: '  侧栏\n标题 \u0000 ' }),
+      'utf8',
+    );
+    const sourceFile = path.join(projectDir, 's1.jsonl');
+    await fs.writeFile(
+      sourceFile,
+      toJsonl([
+        {
+          type: 'user',
+          uuid: 'u1',
+          cwd: '/repo',
+          timestamp: '2024-01-01T00:00:00Z',
+          message: { role: 'user', content: [{ type: 'text', text: '你好' }] },
+        },
+      ]),
+      'utf8',
+    );
+
+    const listing = await listForeignSessions({
+      source: 'claude',
+      claudeRoot,
+      codexRoot: path.join(root, '.codex'),
+      sessionRoot,
+    });
+    expect(listing[0]?.title).toBe('侧栏 标题');
+
+    const result = await importForeignSession({
+      source: 'claude',
+      sourcePath: sourceFile,
+      workspaceKey: 'ws-a',
+      claudeRoot,
+      codexRoot: path.join(root, '.codex'),
+      sessionRoot,
+      now: 1_700_000_000_000,
+    });
+
+    expect(result.title).toBe('侧栏 标题');
+    expect(result.threadId).not.toBe(result.breadcrumb.sourceId);
+    const read = await readEntries(result.filePath);
+    expect(read.header.threadId).toBe(result.threadId);
+    expect(read.header.title).toBe('侧栏 标题');
+    expect(read.entries).toHaveLength(2);
     await fs.rm(root, { recursive: true, force: true });
   });
 
