@@ -33,6 +33,7 @@ import {
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
 export type IdePluginRpcReq = {
@@ -109,8 +110,8 @@ async function resolveUninstallDir(
   const userRoot = path.resolve(getUserPluginsRoot());
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
   const resolved = path.resolve(installDir);
-  const insideUserRoot = resolved.startsWith(userRoot);
-  const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
+  const insideUserRoot = isPathInsidePluginRoot(resolved, userRoot);
+  const insideProjectRoot = projectRoot ? isPathInsidePluginRoot(resolved, projectRoot) : false;
   if (!insideUserRoot && !insideProjectRoot) {
     return { ok: false, error: 'install-dir-outside-plugins-root' };
   }

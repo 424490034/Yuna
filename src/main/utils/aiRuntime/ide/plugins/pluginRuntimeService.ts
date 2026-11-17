@@ -45,6 +45,7 @@ import {
 } from './pluginContributionExtended';
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
+import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
 import {
   isLegacyYunaManifestPath,
   pluginContentRootFromManifestPath,
@@ -129,11 +130,6 @@ let runtimeCache: {
   key: string;
   state: PluginRuntimeState;
 } | null = null;
-
-/** 工作区缓存键（规范化路径，跨盘符大小写稳定） */
-function normalizeWorkspaceKey(workspaceRoot: string | null): string {
-  return workspaceRoot ? path.resolve(workspaceRoot).replace(/\\/g, '/').toLowerCase() : '(none)';
-}
 
 /** 读取清单文件（宽松解析为生态清单对象） */
 function readEcosystemManifest(filePath: string | null): EcosystemPluginManifest | null {
@@ -508,7 +504,12 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
   const userRoot = options?.userPluginsRoot ?? runtimeProviders.getUserRoot();
   const overrides = options?.overrides ?? runtimeProviders.getOverrides();
-  const cacheKey = `${getPluginDiscoveryVersion()}|${normalizeWorkspaceKey(workspaceRoot)}|${pluginMcpOverridesCacheKey(overrides)}`;
+  const cacheKey = buildPluginRuntimeCacheKey({
+    discoveryVersion: getPluginDiscoveryVersion(),
+    workspaceRoot,
+    userPluginsRoot: userRoot,
+    overridesKey: pluginMcpOverridesCacheKey(overrides),
+  });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
   }

@@ -15,7 +15,6 @@ import { parsePluginManifest, type ParsedPluginManifest } from './pluginCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
-  isPathInsideRoot,
   isRecognizedPluginDirectorySync,
   readJsonFile,
   readYunaPluginInstallMetaSync,
@@ -47,6 +46,7 @@ import {
 import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
+import { resolvePluginScopeForInstallDir } from './pluginProjectScopeCore';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import {
   buildUpgradePreviewRows,
@@ -586,12 +586,20 @@ export async function setPluginEnabled(
   const existing = snapshot.installed.find((r) => path.resolve(r.installDir) === resolved);
   // info 记录回滚基线：已有偏好恢复到原值，新记录直接移除
   const previousEnabled = existing?.enabled;
+  // info 作用域按用户/项目根严格判定，根外目录直接拒绝（避免写入任意路径偏好）
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const scope = resolvePluginScopeForInstallDir(resolved, {
+    userRoot: getUserPluginsRoot(),
+    projectRoot,
+  });
+  if (!scope) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
   if (existing) {
     existing.enabled = enabled;
   } else {
-    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条（项目根按调用窗口解析）
-    const projectRoot = await getProjectPluginsRoot(yunaWinId);
-    const record = await scanPluginAt(resolved, projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user');
+    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条
+    const record = await scanPluginAt(resolved, scope);
     if (record) {
       record.enabled = enabled;
       snapshot.installed.push(record);
@@ -613,8 +621,6 @@ export async function setPluginEnabled(
   };
   // info 同步写安装元数据（运行态扫描直接读 meta 判断停用）
   const { setInstalledPluginEnabled } = await import('./pluginInstall');
-  const projectRoot = await getProjectPluginsRoot(yunaWinId);
-  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
   try {
     await setInstalledPluginEnabled(resolved, enabled, projectRoot);
   } catch (error) {
@@ -652,7 +658,13 @@ export async function reloadPluginRuntime(
 ): Promise<{ ok: boolean; error?: string }> {
   const resolved = path.resolve(installDir);
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
-  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
+  const scope = resolvePluginScopeForInstallDir(resolved, {
+    userRoot: getUserPluginsRoot(),
+    projectRoot,
+  });
+  if (!scope) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
   const result = reloadPlugin({ installDir: resolved, scope });
   if (!result.ok) {
     return { ok: false, error: result.error };
