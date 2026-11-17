@@ -14,9 +14,8 @@ import { isSensitiveReviewPath, parseUnifiedDiff } from './reviewDiffCore';
 import {
   computeReviewDiffGenerationKey,
   createInMemoryReviewDiffGenerationStore,
-  isReviewDiffGenerationReusable,
-  resolveFrozenReviewDiff,
-  REVIEW_DIFF_GENERATION_TTL_MS,
+  normalizeReviewGenerationFiles,
+  type ReviewDiffGenerationStore,
 } from './reviewDiffGenerationCore';
 
 const execFileAsync = promisify(execFile);
@@ -37,7 +36,7 @@ const UNTRACKED_FILE_MAX_COUNT = 50;
 const prDiffGenerationStore = createInMemoryReviewDiffGenerationStore();
 
 /** git 命令执行结论 */
-interface GitCommandResult {
+export interface GitCommandResult {
   /** 是否执行成功 */
   ok: boolean;
   /** 标准输出 */
@@ -46,12 +45,24 @@ interface GitCommandResult {
   notRepo: boolean;
 }
 
+/** diff 采集依赖（测试可替换 git 执行、时钟与代次存储） */
+export interface ReviewDiffCollectDeps {
+  /** 执行 git 命令并区分“非仓库”与真实失败 */
+  runGit: (root: string, args: string[]) => Promise<GitCommandResult>;
+  /** 当前时刻（毫秒；作为冻结代次 fetchedAt） */
+  now: () => number;
+  /** PR diff 冻结代次存储 */
+  store: ReviewDiffGenerationStore;
+}
+
 /** 工作区 diff 采集结果 */
 export interface WorkspaceDiffResult {
   /** 合并后的 diff 文本 */
   diff: string;
   /** 是否采集失败（非“无改动”） */
   failed: boolean;
+  /** PR diff 冻结代次时刻（毫秒；工作区改动采集缺省无代次） */
+  fetchedAt?: number;
 }
 
 /** 执行 git 命令并区分“非仓库”与真实失败 */
@@ -69,14 +80,27 @@ async function runGit(root: string, args: string[]): Promise<GitCommandResult> {
   }
 }
 
+/** 默认采集依赖：真实 git、系统时钟与进程内代次存储 */
+const defaultReviewDiffCollectDeps: ReviewDiffCollectDeps = {
+  runGit,
+  now: () => Date.now(),
+  store: prDiffGenerationStore,
+};
+
 /** 读取 git diff（语义为相对 HEAD 的全部改动） */
-async function readGitDiff(root: string): Promise<GitCommandResult> {
-  return runGit(root, ['diff', '--unified=3', 'HEAD']);
+async function readGitDiff(
+  root: string,
+  deps: ReviewDiffCollectDeps,
+): Promise<GitCommandResult> {
+  return deps.runGit(root, ['diff', '--unified=3', 'HEAD']);
 }
 
 /** 列出未跟踪文件（相对路径） */
-async function listUntrackedFiles(root: string): Promise<GitCommandResult> {
-  return runGit(root, ['ls-files', '--others', '--exclude-standard']);
+async function listUntrackedFiles(
+  root: string,
+  deps: ReviewDiffCollectDeps,
+): Promise<GitCommandResult> {
+  return deps.runGit(root, ['ls-files', '--others', '--exclude-standard']);
 }
 
 /** 把未跟踪文本文件合成为新文件 diff（二进制/超限返回空串） */
@@ -105,10 +129,13 @@ async function synthesizeUntrackedDiff(root: string, relativePath: string): Prom
   }
 }
 
-/** 采集工作区完整 diff（已跟踪改动 + 未跟踪新文件） */
-export async function collectWorkspaceDiff(root: string): Promise<WorkspaceDiffResult> {
-  const tracked = await readGitDiff(root);
-  const untrackedResult = await listUntrackedFiles(root);
+/** 采集工作区完整 diff（已跟踪改动 + 未跟踪新文件；非 git 目录按无改动处理） */
+export async function collectWorkspaceDiff(
+  root: string,
+  deps: ReviewDiffCollectDeps = defaultReviewDiffCollectDeps,
+): Promise<WorkspaceDiffResult> {
+  const tracked = await readGitDiff(root, deps);
+  const untrackedResult = await listUntrackedFiles(root, deps);
   const failed = (!tracked.ok && !tracked.notRepo) || (!untrackedResult.ok && !untrackedResult.notRepo);
   if (failed) {
     return { diff: '', failed: true };
@@ -144,53 +171,70 @@ function collectDiffPaths(rawDiff: string): string[] {
   return [...snapshot.files.map((file) => file.path), ...snapshot.excluded.map((file) => file.path)];
 }
 
+/** PR 代次键：基准 + 文件集合 + fetchedAt（多代次并存，旧快照仍可按 fetchedAt 钉住） */
+function prDiffGenerationKey(
+  baseSha: string,
+  files: readonly string[],
+  fetchedAt: number,
+): string {
+  return `${computeReviewDiffGenerationKey({ baseSha, files })}:${fetchedAt}`;
+}
+
 /** PR diff 采集输入 */
 export interface PrDiffCollectInput {
   /** 临时 checkout 根目录 */
   root: string;
   /** 基准提交 SHA */
   baseSha: string;
+  /** 钉住的代次时刻（毫秒；提供时只读该冻结快照，不抓取实时 diff） */
+  fetchedAt?: number;
 }
 
 /**
- * 采集 PR diff：文件集合与基准 SHA 决定代际，命中代际时复用冻结 diff。
+ * 采集 PR diff：每次新审查抓取实时 diff 并写入 fetchedAt 代次；
+ * 指定 fetchedAt 时只读该代次冻结快照，代次不存在显式失败。
  * @param input 采集输入
+ * @param deps 采集依赖（缺省真实 git 与进程内代次存储）
  * @returns diff 采集结果
  */
-export async function collectPrDiff(input: PrDiffCollectInput): Promise<WorkspaceDiffResult> {
+export async function collectPrDiff(
+  input: PrDiffCollectInput,
+  deps: ReviewDiffCollectDeps = defaultReviewDiffCollectDeps,
+): Promise<WorkspaceDiffResult> {
   const baseSha = input.baseSha.trim();
   if (!baseSha) {
     return { diff: '', failed: true };
   }
-  const names = await runGit(input.root, ['diff', '--name-only', baseSha, '--']);
+  const names = await deps.runGit(input.root, ['diff', '--name-only', baseSha, '--']);
   if (!names.ok) {
     return { diff: '', failed: true };
   }
   const files = parseNameOnlyPaths(names.stdout);
-  const cached = prDiffGenerationStore.get(computeReviewDiffGenerationKey({ baseSha, files }));
-  if (
-    cached &&
-    isReviewDiffGenerationReusable({
-      snapshot: cached,
-      descriptor: { baseSha, files },
-      now: Date.now(),
-      ttlMs: REVIEW_DIFF_GENERATION_TTL_MS,
-    })
-  ) {
-    return { diff: cached.rawDiff, failed: false };
+  // info 钉住代次：只读冻结快照，实时行刷新不得改变本次审查目标
+  if (input.fetchedAt !== undefined) {
+    const cached = deps.store.get(prDiffGenerationKey(baseSha, files, input.fetchedAt));
+    if (cached) {
+      return { diff: cached.rawDiff, failed: false, fetchedAt: cached.frozenAt };
+    }
+    return { diff: '', failed: true };
   }
   try {
-    const full = await runGit(input.root, ['diff', '--unified=3', baseSha, '--']);
+    const full = await deps.runGit(input.root, ['diff', '--unified=3', baseSha, '--']);
     if (!full.ok) {
       throw new Error('review-pr-diff-failed');
     }
-    // info 以完整 diff 的实际文件集合写入代际，避免文件列表与 diff 内容漂移
-    const frozen = await resolveFrozenReviewDiff({
-      store: prDiffGenerationStore,
-      descriptor: { baseSha, files: collectDiffPaths(full.stdout) },
-      load: async () => full.stdout,
+    // info 新审查取新快照：同基准同文件集合也重新抓取，旧 fetchedAt 代次仅供既有审查钉住
+    const diffFiles = collectDiffPaths(full.stdout);
+    const fetchedAt = deps.now();
+    const key = prDiffGenerationKey(baseSha, diffFiles, fetchedAt);
+    deps.store.set({
+      key,
+      baseSha,
+      files: normalizeReviewGenerationFiles(diffFiles),
+      frozenAt: fetchedAt,
+      rawDiff: full.stdout,
     });
-    return { diff: frozen.snapshot.rawDiff, failed: false };
+    return { diff: full.stdout, failed: false, fetchedAt };
   } catch {
     return { diff: '', failed: true };
   }

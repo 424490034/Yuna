@@ -60,6 +60,16 @@ describe('RecallFailureNoticeGate', () => {
     expect(gate.shouldNotify('unauthorized', 1_001)).toBe(true);
   });
 
+  it('不同凭证原文脱敏后归一为同一提示，冷却期内不重复提示', () => {
+    const first = sanitizeRecallErrorText(`request failed with token ghp_${'a'.repeat(30)}`);
+    const second = sanitizeRecallErrorText(`request failed with token ghp_${'b'.repeat(30)}`);
+    // info 脱敏占位符不含凭据值：不同令牌在同一失败形态下得到相同提示
+    expect(first).toBe(second);
+    const gate = new RecallFailureNoticeGate();
+    expect(gate.shouldNotify(first, 1_000)).toBe(true);
+    expect(gate.shouldNotify(second, 2_000)).toBe(false);
+  });
+
   it('去重键容量有界，淘汰最旧键', () => {
     const gate = new RecallFailureNoticeGate({ maxKeys: 2 });
     expect(gate.shouldNotify('a', 1_000)).toBe(true);

@@ -23,6 +23,11 @@ import {
 } from './reviewDiffCore';
 import { buildReviewerUserPrompt, REVIEWER_SYSTEM_PROMPT } from './reviewPromptCore';
 import { mergeReviewerResults, parseReviewerOutput, type ReviewResult } from './reviewResultCore';
+import {
+  extractReviewShardUsage,
+  type ReviewShardUsage,
+} from './reviewCostCore';
+import type { ReviewShardUsageReport } from './reviewCostService';
 
 export { collectWorkspaceDiff, type WorkspaceDiffResult } from './reviewDiffCollectService';
 
@@ -67,6 +72,10 @@ export interface CodeReviewOutcome {
   result: ReviewResult;
   /** diff 快照 */
   snapshot: ReviewDiffSnapshot;
+  /** PR diff 冻结代次时刻（毫秒；工作区审查缺省无代次） */
+  diffFetchedAt?: number;
+  /** 各审查分片用量（供父会话成本归集；失败分片缺省） */
+  shardUsages: ReviewShardUsageReport[];
   /** 失败分片数（部分失败时结论可能不完整） */
   failedGroups: number;
   /** 失败原因（ok=false 时） */
@@ -96,6 +105,8 @@ interface GroupReviewOutcome {
   result: ReviewResult;
   /** 该组是否调用失败 */
   failed: boolean;
+  /** 该组用量（失败或缺省数据时为 null） */
+  usage: ReviewShardUsage | null;
 }
 
 /** 并行审查单组分片（单组失败不影响其余组，但会标记失败） */
@@ -115,9 +126,13 @@ async function reviewGroup(input: {
       temperature: 0,
       ...(input.signal ? { abortSignal: input.signal } : {}),
     });
-    return { result: { ...parseReviewerOutput(response.text), reviewerCount: 1 }, failed: false };
+    return {
+      result: { ...parseReviewerOutput(response.text), reviewerCount: 1 },
+      failed: false,
+      usage: extractReviewShardUsage(response.usage),
+    };
   } catch {
-    return { result: EMPTY_RESULT, failed: true };
+    return { result: EMPTY_RESULT, failed: true, usage: null };
   }
 }
 
@@ -139,18 +154,20 @@ export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promis
     null;
   const modelConfig = request.resolveModelConfig(entry?.model ?? '');
   if (!modelConfig) {
-    return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-model-missing' };
+    return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, shardUsages: [], failedGroups: 0, error: 'review-model-missing' };
   }
   const reviewRoot = request.reviewRoot ?? request.workspaceRoot;
   const collected = request.pr
     ? await collectPrDiff({ root: reviewRoot, baseSha: request.pr.baseSha })
     : await collectWorkspaceDiff(reviewRoot);
   if (collected.failed) {
-    return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-diff-failed' };
+    return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, shardUsages: [], failedGroups: 0, error: 'review-diff-failed' };
   }
+  const diffFetchedAt = collected.fetchedAt;
+  const fetchedAtField = diffFetchedAt !== undefined ? { diffFetchedAt } : {};
   const snapshot = parseUnifiedDiff(collected.diff);
   if (snapshot.files.length === 0) {
-    return { ok: true, result: EMPTY_RESULT, snapshot, failedGroups: 0 };
+    return { ok: true, result: EMPTY_RESULT, snapshot, ...fetchedAtField, shardUsages: [], failedGroups: 0 };
   }
   const systemPrompt = [
     REVIEWER_SYSTEM_PROMPT,
@@ -175,8 +192,21 @@ export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promis
   );
   const failedGroups = outcomes.filter((outcome) => outcome.failed).length;
   const result = mergeReviewerResults(outcomes.map((outcome) => outcome.result));
+  // info 分片用量带分片序号回传，供调用方按父会话去重入账
+  const shardUsages: ReviewShardUsageReport[] = outcomes.flatMap((outcome, index) =>
+    outcome.usage
+      ? [
+          {
+            shardIndex: index,
+            modelId: modelConfig.modelId,
+            ...(modelConfig.providerKey ? { providerId: modelConfig.providerKey } : {}),
+            usage: outcome.usage,
+          },
+        ]
+      : [],
+  );
   if (failedGroups === outcomes.length) {
-    return { ok: false, result, snapshot, failedGroups, error: 'review-shards-failed' };
+    return { ok: false, result, snapshot, ...fetchedAtField, shardUsages, failedGroups, error: 'review-shards-failed' };
   }
-  return { ok: true, snapshot, result, failedGroups };
+  return { ok: true, snapshot, result, ...fetchedAtField, shardUsages, failedGroups };
 }
