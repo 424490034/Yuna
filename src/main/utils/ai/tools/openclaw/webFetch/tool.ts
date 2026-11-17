@@ -839,7 +839,7 @@ async function runWebFetch(
     } else if (feed) {
       text = params.extractMode === 'text' ? markdownToText(feed.text) : feed.text;
       title = feed.title;
-      extractor = 'feed';
+      extractor = feed.kind === 'markdown' ? 'alternate-markdown' : 'feed';
     } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';
