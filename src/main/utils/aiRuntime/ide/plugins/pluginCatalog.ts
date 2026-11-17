@@ -8,6 +8,8 @@
  */
 import path from 'node:path';
 
+import { KNOWN_CONTRIBUTION_FIELDS } from './pluginContributionExtended';
+import { parsePluginIntegritySpec } from './pluginIntegrityCore';
 import type { MarketplacePluginEntry } from './pluginInstall';
 
 /** 清单校验结果 */
@@ -119,6 +121,11 @@ export function validatePluginManifest(raw: unknown): PluginManifestValidation {
       errors.push('manifest.contribution 必须是对象');
     } else {
       const contribution = raw.contribution;
+      for (const field of Object.keys(contribution)) {
+        if (!KNOWN_CONTRIBUTION_FIELDS.has(field)) {
+          errors.push(`manifest.contribution.${field} 未知贡献类型`);
+        }
+      }
       if (contribution.skillsDir !== undefined && !isNonEmptyString(contribution.skillsDir)) {
         errors.push('contribution.skillsDir 必须是非空字符串');
       }
@@ -188,6 +195,10 @@ export function parseMarketplaceCatalogPlugins(rawPlugins: unknown): PluginCatal
     const sourceError = marketplaceEntrySourceError(entry);
     if (sourceError) {
       errors.push(`plugins[${index}]（${name}）：${sourceError}`);
+      return;
+    }
+    if (entry.integrity !== undefined && !parsePluginIntegritySpec(entry.integrity)) {
+      errors.push(`plugins[${index}]（${name}）：integrity 必须是 sha256 摘要`);
       return;
     }
     seen.add(key);

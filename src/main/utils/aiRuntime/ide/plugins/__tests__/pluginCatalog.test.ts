@@ -32,6 +32,15 @@ describe('validatePluginManifest 正式清单校验', () => {
     ).toEqual({ ok: true, errors: [] });
   });
 
+  it('未知贡献类型拒绝', () => {
+    const invalid = validatePluginManifest({
+      name: 'Demo',
+      contribution: { lspServers: { ts: { command: 'x' } } },
+    });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.errors.some((item) => item.includes('未知贡献类型'))).toBe(true);
+  });
+
   it('非对象与缺失 name 视为非法', () => {
     expect(validatePluginManifest(null).ok).toBe(false);
     expect(validatePluginManifest([]).ok).toBe(false);

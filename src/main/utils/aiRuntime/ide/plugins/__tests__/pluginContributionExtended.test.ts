@@ -67,6 +67,19 @@ describe('parsePluginExtendedContributions', () => {
     expect(parsed.errors.some((item) => item.includes('settings.key'))).toBe(true);
   });
 
+  it('未知贡献类型拒绝且只记录错误', () => {
+    const parsed = parsePluginExtendedContributions({
+      pluginKey: 'demo',
+      origin: 'user',
+      contribution: {
+        tools: [],
+        lspServers: { ts: { command: 'x' } },
+      },
+    });
+    expect(parsed.errors.some((item) => item.includes('contribution.lspServers'))).toBe(true);
+    expect(parsed.tools).toEqual([]);
+  });
+
   it('插件清单透传原始贡献声明', () => {
     const parsed = parsePluginManifest(
       'demo',

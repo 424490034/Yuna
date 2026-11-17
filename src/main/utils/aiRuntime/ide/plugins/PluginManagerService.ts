@@ -15,7 +15,6 @@ import { parsePluginManifest, type ParsedPluginManifest } from './pluginCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
   isLegacyYunaManifestPath,
-  isPathInsideRoot,
   isRecognizedPluginDirectorySync,
   readJsonFile,
   readYunaPluginInstallMetaSync,
@@ -47,6 +46,14 @@ import {
 import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
+import { resolvePluginScopeForInstallDir } from './pluginProjectScopeCore';
+import { computePluginDigestSync, type PluginTrustedKey } from './pluginIntegrityCore';
+import {
+  readPluginIdentityForIntegrity,
+  verifyPluginPackageIntegrity,
+  type PluginIntegrityResult,
+} from './pluginSignatureCore';
+import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signature';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import {
   buildUpgradePreviewRows,
@@ -519,43 +526,79 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
   return state;
 }
 
+/** 本地目录安装入参（信任选项可选） */
+export interface InstallPluginFromDirectoryParams {
+  /** 源目录 */
+  sourceDir: string;
+  /** 安装域 */
+  scope?: 'user' | 'project';
+  /** 调用窗口 id */
+  yunaWinId?: string;
+  /** 用户已确认未信任签名来源 */
+  allowUntrusted?: boolean;
+  /** 可信公钥（缺省读取资源内置列表） */
+  trustedKeys?: readonly PluginTrustedKey[];
+  /** 是否强制要求签名 */
+  requireSignature?: boolean;
+}
+
 /**
- * 本地目录安装（复制目录到指定域插件根 + 写安装元数据）
+ * 本地目录安装（复制目录到指定域插件根 + 完整性校验 + 写安装元数据）
  * scope=user（默认）落用户根；scope=project 落工作区 .yuna/plugins，无工作区报 project-scope-requires-workspace
  */
-export async function installPluginFromDirectory(
-  sourceDir: string,
-  scope: 'user' | 'project' = 'user',
-  yunaWinId?: string,
+export async function installPluginFromDirectoryWithTrust(
+  params: InstallPluginFromDirectoryParams,
 ): Promise<{ ok: boolean; error?: string }> {
+  const sourceDir = params.sourceDir;
+  const scope = params.scope ?? 'user';
   const summary = readPluginSummaryFromDir(sourceDir);
   if (!summary) {
     return { ok: false, error: 'manifest-not-found' };
   }
   // info 解析目标根：project 域取调用窗口的工作区插件根（可能为 null），user 域取用户插件根
   const targetRoot =
-    scope === 'project' ? await getProjectPluginsRoot(yunaWinId) : getUserPluginsRoot();
+    scope === 'project' ? await getProjectPluginsRoot(params.yunaWinId) : getUserPluginsRoot();
   if (!targetRoot) {
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
   const targetDir = path.join(targetRoot, path.basename(sourceDir));
   // info 重装沿用原停用状态（与市场升级一致）
   const wasDisabled = readYunaPluginInstallMetaSync(targetDir)?.disabled === true;
+  // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
+  const trustedKeys = params.trustedKeys ?? loadTrustedPluginKeys();
+  const verifiedResults: PluginIntegrityResult[] = [];
+  const validateStaged = (dir: string): void => {
+    const result = verifyPluginPackageIntegrity({
+      pluginDir: dir,
+      identity: readPluginIdentityForIntegrity(dir),
+      trustedKeys,
+      ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+      ...(params.requireSignature === true ? { requireSignature: true } : {}),
+    });
+    if (!result.ok) {
+      throw new Error(result.errorCode ?? 'plugin-integrity-failed');
+    }
+    verifiedResults.push(result);
+  };
   try {
     // info 升级重装按原子替换落位：新版本丢弃的技能目录/文件不残留在旧安装目录
-    materializeLocalPluginInstall(sourceDir, targetDir);
+    materializeLocalPluginInstall(sourceDir, targetDir, validateStaged);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
   // info 本地直装也写安装元数据（sourceKind=local；市场归属为空）
   try {
     const { writeJsonAtomic, YUNA_PLUGIN_META_FILE } = await import('./pluginFs');
+    const verified = verifiedResults[0];
     writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), {
       pluginId: summary.pluginId,
       pluginName: summary.name,
       installedAt: new Date().toISOString(),
       sourceKind: 'local',
       disabled: wasDisabled,
+      digest: computePluginDigestSync(targetDir),
+      ...(verified ? { signatureStatus: verified.signatureStatus } : {}),
+      ...(verified?.keyId ? { signatureKeyId: verified.keyId } : {}),
     });
   } catch {
     // info 元数据写入失败不阻断安装（记录仅影响来源展示）
@@ -575,6 +618,19 @@ export async function installPluginFromDirectory(
   return { ok: true };
 }
 
+/** 本地目录安装（默认信任策略的便捷入口） */
+export async function installPluginFromDirectory(
+  sourceDir: string,
+  scope: 'user' | 'project' = 'user',
+  yunaWinId?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return installPluginFromDirectoryWithTrust({
+    sourceDir,
+    scope,
+    ...(yunaWinId ? { yunaWinId } : {}),
+  });
+}
+
 /** 设置启用状态（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚为停用） */
 export async function setPluginEnabled(
   installDir: string,
@@ -586,12 +642,20 @@ export async function setPluginEnabled(
   const existing = snapshot.installed.find((r) => path.resolve(r.installDir) === resolved);
   // info 记录回滚基线：已有偏好恢复到原值，新记录直接移除
   const previousEnabled = existing?.enabled;
+  // info 作用域按用户/项目根严格判定，根外目录直接拒绝（避免写入任意路径偏好）
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const scope = resolvePluginScopeForInstallDir(resolved, {
+    userRoot: getUserPluginsRoot(),
+    projectRoot,
+  });
+  if (!scope) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
   if (existing) {
     existing.enabled = enabled;
   } else {
-    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条（项目根按调用窗口解析）
-    const projectRoot = await getProjectPluginsRoot(yunaWinId);
-    const record = await scanPluginAt(resolved, projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user');
+    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条
+    const record = await scanPluginAt(resolved, scope);
     if (record) {
       record.enabled = enabled;
       snapshot.installed.push(record);
@@ -613,8 +677,6 @@ export async function setPluginEnabled(
   };
   // info 同步写安装元数据（运行态扫描直接读 meta 判断停用）
   const { setInstalledPluginEnabled } = await import('./pluginInstall');
-  const projectRoot = await getProjectPluginsRoot(yunaWinId);
-  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
   try {
     await setInstalledPluginEnabled(resolved, enabled, projectRoot);
   } catch (error) {
@@ -652,7 +714,13 @@ export async function reloadPluginRuntime(
 ): Promise<{ ok: boolean; error?: string }> {
   const resolved = path.resolve(installDir);
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
-  const scope = projectRoot && isPathInsideRoot(resolved, projectRoot) ? 'project' : 'user';
+  const scope = resolvePluginScopeForInstallDir(resolved, {
+    userRoot: getUserPluginsRoot(),
+    projectRoot,
+  });
+  if (!scope) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
   const result = reloadPlugin({ installDir: resolved, scope });
   if (!result.ok) {
     return { ok: false, error: result.error };
@@ -763,6 +831,7 @@ export async function upgradeMarketplacePlugin(params: {
   across?: boolean;
   workspaceRoot: string | null;
   yunaWinId?: string;
+  allowUntrusted?: boolean;
 }): Promise<{ ok: boolean; error?: string; installDir?: string }> {
   const installed = await scanInstalledPlugins(params.yunaWinId);
   const resolved = resolveUpgradeScopes({
@@ -780,6 +849,7 @@ export async function upgradeMarketplacePlugin(params: {
       pluginName: params.pluginName,
       scope,
       workspaceRoot: params.workspaceRoot,
+      ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
     });
     if (!result.ok) {
       return result;
@@ -884,6 +954,9 @@ export async function installFromMarketplace(params: {
   pluginName: string;
   scope: 'user' | 'project';
   workspaceRoot: string | null;
+  allowUntrusted?: boolean;
+  trustedKeys?: readonly PluginTrustedKey[];
+  requireSignature?: boolean;
 }): Promise<{ ok: boolean; error?: string; installDir?: string }> {
   try {
     const r = await installMarketplacePlugin({
@@ -891,6 +964,9 @@ export async function installFromMarketplace(params: {
       pluginName: params.pluginName,
       scope: params.scope,
       workspaceRoot: params.workspaceRoot,
+      ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+      ...(params.trustedKeys ? { trustedKeys: params.trustedKeys } : {}),
+      ...(params.requireSignature === true ? { requireSignature: true } : {}),
     });
     // info 项目域安装登记项目根索引（跨项目引用保护数据源）
     if (params.scope === 'project') {

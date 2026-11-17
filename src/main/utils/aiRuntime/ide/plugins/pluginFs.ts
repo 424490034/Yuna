@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomicallySync } from '../../core/atomicFile';
+import type { PluginSignatureStatus } from './pluginIntegrityCore';
 
 /** 安装元数据文件名 */
 export const YUNA_PLUGIN_META_FILE = '.yuna-plugin.json';
@@ -41,6 +42,12 @@ export interface YunaPluginInstallMeta {
   sourceKind?: string;
   /** 是否停用 */
   disabled?: boolean;
+  /** 安装时锁定的内容摘要（sha256） */
+  digest?: string;
+  /** 安装时签名校验状态 */
+  signatureStatus?: PluginSignatureStatus;
+  /** 签名密钥标识 */
+  signatureKeyId?: string;
 }
 
 /** 依次返回第一个存在的文件路径（全部缺失返回 null） */

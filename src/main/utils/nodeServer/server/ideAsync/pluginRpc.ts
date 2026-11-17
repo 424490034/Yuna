@@ -18,7 +18,7 @@ import {
   getProjectPluginsRoot,
   getUserPluginsRoot,
   installFromMarketplace,
-  installPluginFromDirectory,
+  installPluginFromDirectoryWithTrust,
   previewPluginUpgrade,
   readPluginMcpOverrides,
   refreshMarketplaces,
@@ -33,6 +33,7 @@ import {
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
 export type IdePluginRpcReq = {
@@ -109,8 +110,8 @@ async function resolveUninstallDir(
   const userRoot = path.resolve(getUserPluginsRoot());
   const projectRoot = await getProjectPluginsRoot(yunaWinId);
   const resolved = path.resolve(installDir);
-  const insideUserRoot = resolved.startsWith(userRoot);
-  const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
+  const insideUserRoot = isPathInsidePluginRoot(resolved, userRoot);
+  const insideProjectRoot = projectRoot ? isPathInsidePluginRoot(resolved, projectRoot) : false;
   if (!insideUserRoot && !insideProjectRoot) {
     return { ok: false, error: 'install-dir-outside-plugins-root' };
   }
@@ -195,6 +196,8 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
       const pluginName = String(payloadField(payload, 'pluginName') ?? '');
       const scope = String(payloadField(payload, 'scope') ?? 'user') === 'project' ? 'project' : 'user';
+      // info 未信任签名来源需用户显式确认（trust=true 后放行）
+      const allowUntrusted = payloadField(payload, 'trust') === true;
       if (!pluginName) {
         return { ok: false, error: 'invalid-install-payload' };
       }
@@ -212,6 +215,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           pluginName,
           scope,
           workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+          ...(allowUntrusted ? { allowUntrusted: true } : {}),
         });
         if (!r.ok) {
           return { ok: false, error: r.error };
@@ -226,7 +230,12 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       } catch {
         return { ok: false, error: 'plugin-source-not-found' };
       }
-      const r = await installPluginFromDirectory(sourceDir, scope, yunaWinId);
+      const r = await installPluginFromDirectoryWithTrust({
+        sourceDir,
+        scope,
+        ...(yunaWinId ? { yunaWinId } : {}),
+        ...(allowUntrusted ? { allowUntrusted: true } : {}),
+      });
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
@@ -275,6 +284,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         across: payloadField(payload, 'across') === true,
         workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
         yunaWinId,
+        ...(payloadField(payload, 'trust') === true ? { allowUntrusted: true } : {}),
       });
       if (!result.ok) {
         return { ok: false, error: result.error };
