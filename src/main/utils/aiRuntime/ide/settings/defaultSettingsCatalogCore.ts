@@ -165,6 +165,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 通用代理
   { id: 'agent.importThirdPartyConfigs', type: 'boolean', default: true, description: '导入第三方配置' },
   { id: 'agent.referencesEditable', type: 'boolean', default: true, description: '引用可编辑' },
+  // info HTML 导出体积上限（默认 2 MiB；实际使用时会夹在允许区间内）
+  { id: 'agent.htmlExportMaxBytes', type: 'number', default: 2 * 1024 * 1024, description: 'HTML 导出体积上限（字节）', normalize: normalizePositiveInt },
   // info 权限
   { id: 'agent.shellPermissionMode', type: 'enum', default: 'always', enumValues: ['always', 'ask', 'deny'], description: 'Shell 权限模式' },
   { id: 'agent.confirmShellCommands', type: 'boolean', default: false, description: '确认 shell 命令' },

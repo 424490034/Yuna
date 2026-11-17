@@ -64,6 +64,33 @@ describe('分享包上传', () => {
     expect(harness.written).toHaveLength(1);
   });
 
+  it('加密包携带口令可上传，缺口令拒绝上传', async () => {
+    const created = createSharePackage(
+      {
+        schema: 'yuna-session-share',
+        schemaVersion: 1,
+        title: '加密会话',
+        createdAt: 1_700_000_000_000,
+        context: {},
+        messages: [{ role: 'user', content: '加密内容' }],
+      },
+      { passphrase: '上传口令' },
+    );
+    const harness = createDeps();
+    const ok = await uploadSharePackage(
+      { packageText: created.text, expectedChecksum: created.checksum, passphrase: '上传口令' },
+      harness.deps,
+    );
+    const missing = await uploadSharePackage(
+      { packageText: created.text, expectedChecksum: created.checksum },
+      harness.deps,
+    );
+
+    expect(ok).toMatchObject({ ok: true, method: 'local' });
+    expect(missing).toMatchObject({ ok: false, code: 'MISSING_PASSPHRASE' });
+    expect(harness.written).toHaveLength(1);
+  });
+
   it('校验和被篡改时拒绝上传且不落盘', async () => {
     const pkg = createPackage();
     const harness = createDeps();

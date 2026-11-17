@@ -11,7 +11,7 @@ import {
   appendFileSync,
   readFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
@@ -239,7 +239,7 @@ import {
   toHtmlSessionMessages,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
-import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
+import { exportSessionHtmlFile } from '../../../aiRuntime/ide/docs/htmlExportService';
 import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
 // info 会话片段装配（脱敏、截断、有效期）
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
@@ -463,7 +463,10 @@ import {
 // info 会话范围审批记忆（approve-for-session：线程删除时会话结束记忆失效）
 import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
 // info 会话锚点：只读快照包装（跨会话索引消费）
-import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+import {
+  resolveThreadArtifactsDir,
+  toReadonlySnapshot,
+} from '../../../aiRuntime/ide/registry/sessionAnchorCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateLastTurnUsage, aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
 import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
@@ -7137,6 +7140,29 @@ function interceptContextCommand(
   return { ok: true };
 }
 
+/** HTML 导出默认体积上限（2 MiB） */
+const HTML_EXPORT_DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+
+/** HTML 导出体积上限下限（256 KiB） */
+const HTML_EXPORT_MIN_MAX_BYTES = 256 * 1024;
+
+/** HTML 导出体积上限上限（64 MiB） */
+const HTML_EXPORT_MAX_MAX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * 读取 HTML 导出体积上限（设置值夹在允许区间内）
+ *
+ * @returns 生效字节数
+ */
+function resolveHtmlExportMaxBytes(): number {
+  const raw = readAgentSettingsSnapshot().htmlExportMaxBytes;
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(value) || value <= 0) {
+    return HTML_EXPORT_DEFAULT_MAX_BYTES;
+  }
+  return Math.min(HTML_EXPORT_MAX_MAX_BYTES, Math.max(HTML_EXPORT_MIN_MAX_BYTES, Math.floor(value)));
+}
+
 /**
  * /export 内置命令：导出当前会话为 Markdown / JSON（主进程落盘，不进 LLM 流）
  */
@@ -7207,11 +7233,24 @@ function interceptExportCommand(
     const safeExportable = anonymizeDocMessages(exportable, anonymizeText);
     if (parsed.format === 'html') {
       const htmlMessages = toHtmlSessionMessages(safeExportable);
-      await fs.writeFile(file, buildSessionHtml(htmlMessages, safeTitle), 'utf8');
+      // info 子会话与附件一并收集，按设置上限流式落盘，避免大载荷整段驻留
+      const result = await exportSessionHtmlFile({
+        filePath: file,
+        title: safeTitle,
+        messages: htmlMessages,
+        subSessionDirectory: resolveThreadArtifactsDir(threadId),
+        workspaceRoot: thread.workspaceRoot ?? undefined,
+        maxBytes: resolveHtmlExportMaxBytes(),
+        sanitizeText: anonymizeText,
+      });
+      const extras = [
+        result.subSessionCount > 0 ? `${result.subSessionCount} 个子会话` : '',
+        result.attachmentCount > 0 ? `${result.attachmentCount} 个附件` : '',
+      ].filter((item) => item.length > 0);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `已导出 ${exportable.length} 条消息：${file}`,
+        `已导出 ${exportable.length} 条消息${extras.length > 0 ? `（含 ${extras.join('、')}）` : ''}：${file}`,
       );
       return;
     }
@@ -7353,8 +7392,9 @@ function interceptShareCommand(
     return { ok: true };
   }
 
-  // info 密封包模式：/share seal 生成带校验和的 JSON 包
-  const sealRequested = /^\/share\s+seal\b/i.test(text.trim());
+  // info 密封包模式：/share seal [口令] 生成 AES-GCM 加密包；口令缺省时自动生成
+  const sealMatch = /^\/share\s+seal(?:\s+([\s\S]+))?$/i.exec(text.trim());
+  const sealRequested = sealMatch !== null;
 
   void (async () => {
     // info 片段正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
@@ -7368,26 +7408,49 @@ function interceptShareCommand(
     // info 写入前清理过期片段，避免文件永久留存
     await sweepExpiredClipFiles(dir);
     if (sealRequested) {
-      // info 密封包按字段类型脱敏并附带校验和
-      const sealed = createSharePackage({
-        schema: 'yuna-session-share',
-        schemaVersion: 1,
-        title: thread.title,
-        createdAt: payload.createdAt,
-        context: {},
-        messages: shareable.map((message) => ({
-          role: message.role === 'assistant' ? 'assistant' : 'user',
-          content: message.content,
-          ...(message.at ? { at: message.at } : {}),
-        })),
-      });
+      // info 密封包按字段类型脱敏后用 AES-GCM 加密；未给口令时生成一次性口令
+      const passphrase = sealMatch?.[1]?.trim() || randomBytes(18).toString('base64url');
+      const sealed = createSharePackage(
+        {
+          schema: 'yuna-session-share',
+          schemaVersion: 1,
+          title: thread.title,
+          createdAt: payload.createdAt,
+          context: {},
+          messages: shareable.map((message) => ({
+            role: message.role === 'assistant' ? 'assistant' : 'user',
+            content: message.content,
+            ...(message.at ? { at: message.at } : {}),
+          })),
+        },
+        { passphrase },
+      );
       const sealFile = path.join(dir, `${payload.id}.yshare`);
       await fs.writeFile(sealFile, sealed.text, 'utf8');
+      // info 密封包同样支持自定义分享脚本，失败回退本地路径
+      const custom = await runCustomShare({
+        dir: path.join(app.getPath('userData'), CUSTOM_SHARE_DIR_NAME),
+        filePath: sealFile,
+      });
+      if (custom.handled) {
+        appendCompactCommandResult(
+          yunaWinId,
+          threadId,
+          `${formatCustomShareOutcome(custom, sealFile)}\n解密口令：${passphrase}（请与分享包分开传递）`,
+        );
+        return;
+      }
+      if (custom.error) {
+        aiLogger.warn(
+          `[ide-chat] /share seal 自定义分享失败，已回退本地分享: ${custom.error}`,
+        );
+      }
       clipboard.writeText(sealFile);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `已生成会话密封包（${payload.messageCount} 条）并复制路径：${sealFile}`,
+        `已生成 AES-GCM 加密会话密封包（${payload.messageCount} 条）并复制路径：${sealFile}\n` +
+          `解密口令：${passphrase}（请与分享包分开传递）`,
       );
       return;
     }

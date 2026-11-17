@@ -30,6 +30,8 @@ export interface HtmlSessionMessage {
   turn?: number;
   /** 工具调用（缺省折叠展示） */
   toolCalls?: readonly HtmlSessionToolCall[];
+  /** 内联图片数据地址（附件小图直接嵌入，避免外部资源） */
+  imageDataUrl?: string;
 }
 
 /** 导出文件体积上限（字节） */
@@ -71,6 +73,8 @@ export const ROLE_LABEL: Record<string, string> = {
   assistant: '助手',
   tool: '工具',
   system: '系统',
+  subagent: '子会话',
+  attachment: '附件',
 };
 
 /**
