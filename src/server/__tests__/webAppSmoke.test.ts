@@ -344,6 +344,24 @@ describe('web ui smoke', () => {
     expect(document.getElementById('plugins-list')).not.toBeNull();
     expect(document.getElementById('nat-status')).not.toBeNull();
     expect(fetchMock).toHaveBeenCalled();
+    expect(document.querySelector('.skip-link')?.getAttribute('href')).toBe(
+      '#main-content',
+    );
+    expect(document.getElementById('main-content')?.tagName).toBe('MAIN');
+    expect(document.getElementById('app-alert')?.getAttribute('role')).toBe(
+      'alert',
+    );
+    expect(document.getElementById('app-notice')?.getAttribute('role')).toBe(
+      'status',
+    );
+    const downloadTab = document.querySelector<HTMLButtonElement>(
+      '.tab[data-tab="download"]',
+    );
+    expect(downloadTab?.getAttribute('aria-controls')).toBe('panel-download');
+    expect(downloadTab?.getAttribute('tabindex')).toBe('0');
+    expect(
+      document.getElementById('panel-download')?.getAttribute('role'),
+    ).toBe('tabpanel');
 
     const ids = Array.from(document.querySelectorAll('[id]')).map(
       (node) => node.id,
@@ -398,6 +416,25 @@ describe('web ui smoke', () => {
         ).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('标签页支持方向键切换并维护焦点', async () => {
+    const download = document.querySelector<HTMLButtonElement>(
+      '.tab[data-tab="download"]',
+    );
+    expect(download).not.toBeNull();
+    download?.focus();
+    download?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+    );
+    await flush();
+    const media = document.querySelector<HTMLButtonElement>(
+      '.tab[data-tab="media"]',
+    );
+    expect(media?.getAttribute('aria-selected')).toBe('true');
+    expect(media?.getAttribute('tabindex')).toBe('0');
+    expect(document.activeElement).toBe(media);
+    expect(document.getElementById('panel-media')?.hidden).toBe(false);
   });
 
   it('回填并保存通知偏好后刷新通知', async () => {

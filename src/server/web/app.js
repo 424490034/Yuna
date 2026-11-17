@@ -267,6 +267,7 @@
       var active = button.dataset.tab === target;
       button.classList.toggle('tab--active', active);
       button.setAttribute('aria-selected', active ? 'true' : 'false');
+      button.setAttribute('tabindex', active ? '0' : '-1');
     });
     elements.panels.forEach(function (panel) {
       panel.hidden = panel.dataset.panel !== target;
@@ -332,9 +333,52 @@
    * 初始化标签页事件
    */
   function initTabs() {
+    elements.panels.forEach(function (panel) {
+      if (!panel.id) {
+        panel.id = 'panel-' + panel.dataset.panel;
+      }
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('tabindex', '0');
+    });
     elements.tabs.forEach(function (button) {
+      var tab = button.dataset.tab;
+      if (!button.id) {
+        button.id = 'tab-' + tab;
+      }
+      var panel = document.getElementById('panel-' + tab);
+      if (panel) {
+        button.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('aria-labelledby', button.id);
+      }
       button.addEventListener('click', function () {
-        setActiveTab(button.dataset.tab);
+        setActiveTab(tab);
+      });
+      button.addEventListener('keydown', function (event) {
+        var keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+        if (keys.indexOf(event.key) < 0) {
+          return;
+        }
+        var tabs = elements.tabs.filter(function (item) {
+          return !item.hidden && !item.disabled;
+        });
+        if (tabs.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        var index = tabs.indexOf(button);
+        var next = index;
+        if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = tabs.length - 1;
+        } else if (event.key === 'ArrowRight') {
+          next = (index + 1) % tabs.length;
+        } else {
+          next = (index - 1 + tabs.length) % tabs.length;
+        }
+        var target = tabs[next];
+        target.focus();
+        setActiveTab(target.dataset.tab);
       });
     });
   }

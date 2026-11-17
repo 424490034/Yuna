@@ -9,6 +9,22 @@
   var closeNode = null;
   var backdropNode = null;
   var onCloseHandler = null;
+  var lastFocused = null;
+
+  /** 可聚焦元素选择器 */
+  var FOCUSABLE =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  /**
+   * 读取弹窗内可聚焦元素
+   * @returns 元素列表
+   */
+  function focusableElements() {
+    if (!modal) {
+      return [];
+    }
+    return Array.prototype.slice.call(modal.querySelectorAll(FOCUSABLE));
+  }
 
   /**
    * 初始化弹窗元素引用
@@ -30,9 +46,32 @@
       close();
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && modal && !modal.hidden) {
+      if (!modal || modal.hidden) {
+        return;
+      }
+      if (event.key === 'Escape') {
         event.preventDefault();
         close();
+        return;
+      }
+      if (event.key !== 'Tab') {
+        return;
+      }
+      var items = focusableElements();
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      var first = items[0];
+      var last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     });
   }
@@ -48,6 +87,10 @@
     titleNode.textContent = '';
     bodyNode.textContent = '';
     actionsNode.textContent = '';
+    if (lastFocused && typeof lastFocused.focus === 'function') {
+      lastFocused.focus();
+    }
+    lastFocused = null;
     var handler = onCloseHandler;
     onCloseHandler = null;
     if (handler) {
@@ -61,6 +104,7 @@
    */
   function open(options) {
     ensureElements();
+    lastFocused = document.activeElement;
     var config = options || {};
     titleNode.textContent = config.title || '操作';
     bodyNode.textContent = '';
@@ -84,11 +128,16 @@
       actionsNode.appendChild(button);
     });
     modal.hidden = false;
-    if (config.focus) {
-      window.setTimeout(function () {
+    window.setTimeout(function () {
+      if (config.focus) {
         config.focus.focus();
-      }, 0);
-    }
+        return;
+      }
+      var items = focusableElements();
+      if (items.length > 0) {
+        items[0].focus();
+      }
+    }, 0);
   }
 
   /**

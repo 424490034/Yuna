@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/features.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
     <section id="auth-gate" class="auth-gate" hidden>
       <div class="auth-gate__card">
         <h1>Yuna Headless Server</h1>
@@ -45,7 +46,7 @@
           </div>
           <button id="auth-ldap-submit" type="submit">使用 LDAP 登录</button>
         </form>
-        <div id="auth-error" class="alert" hidden></div>
+        <div id="auth-error" class="alert" role="alert" hidden></div>
       </div>
     </section>
     <div id="app-page" class="page" hidden>
@@ -92,10 +93,11 @@
         </div>
       </section>
 
-      <div id="app-alert" class="alert" hidden></div>
-      <div id="app-notice" class="notice" hidden></div>
+      <div id="app-alert" class="alert" role="alert" hidden></div>
+      <div id="app-notice" class="notice" role="status" aria-live="polite" hidden></div>
 
-      <nav class="tabs" role="tablist" aria-label="控制台分区">
+      <main id="main-content" tabindex="-1">
+        <nav class="tabs" role="tablist" aria-label="控制台分区">
         <button
           class="tab tab--active"
           type="button"
@@ -956,11 +958,18 @@
           <div id="admin-audit-error" class="alert" hidden></div>
         </section>
       </section>
+      </main>
     </div>
 
     <div id="modal" class="modal" hidden>
       <div id="modal-backdrop" class="modal__backdrop"></div>
-      <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div
+        class="modal__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        aria-describedby="modal-body"
+      >
         <div class="modal__head">
           <h3 id="modal-title"></h3>
           <button id="modal-close" class="button--ghost button--sm" type="button">
