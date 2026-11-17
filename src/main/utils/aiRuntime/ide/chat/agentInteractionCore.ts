@@ -324,6 +324,22 @@ function armDecisionTimeout(
   };
 }
 
+/**
+ * 取消指定线程的待审计划提问（计划暂停/离开计划模式时调用）：
+ * 待审卡关闭，模型侧按跳过结算，避免暂停后仍可被拾起作答。
+ * @param threadId 线程 id
+ */
+export function cancelPlanQuestionsForThread(threadId: string): void {
+  for (const [id, entry] of [...planQuestionWaiters]) {
+    if (entry.threadId !== threadId) {
+      continue;
+    }
+    planQuestionWaiters.delete(id);
+    notifyGate({ action: 'remove', kind: 'plan_question', id, threadId });
+    entry.fn({ answerText: '', skipped: true });
+  }
+}
+
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
   // info 先清排队队列：防活门 fn(false) 完成时 promoteNext 提升新门导致中止后残留活卡
