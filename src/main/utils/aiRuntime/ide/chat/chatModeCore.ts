@@ -53,6 +53,8 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'browserCapture',
   // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
   'computer',
+  // info 桌面输入工具同样直接作用于真实桌面，只读模式一并剥离
+  'desktopControl',
   'begin_outcome',
 ] as const;
 

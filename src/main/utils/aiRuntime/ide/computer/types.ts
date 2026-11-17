@@ -49,7 +49,7 @@ export interface DesktopScreenState {
 export interface DesktopControlPolicy {
   approvalKey: 'computer.control';
   defaultDecision: 'always-ask';
-  inputActionsImplemented: false;
+  inputActionsImplemented: boolean;
   interactiveSession: boolean;
   controlAllowed: boolean;
   refusalReason: string | null;

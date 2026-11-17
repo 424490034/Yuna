@@ -72,7 +72,7 @@ export function createControlPolicy(
   return {
     approvalKey: 'computer.control',
     defaultDecision: 'always-ask',
-    inputActionsImplemented: false,
+    inputActionsImplemented: true,
     interactiveSession,
     controlAllowed,
     refusalReason,
@@ -95,7 +95,7 @@ export function unsupportedCapabilities(
     controlPolicy: {
       approvalKey: 'computer.control',
       defaultDecision: 'always-ask',
-      inputActionsImplemented: false,
+      inputActionsImplemented: true,
       interactiveSession: false,
       controlAllowed: false,
       refusalReason: '当前平台未接入桌面后端，默认拒绝桌面控制。',

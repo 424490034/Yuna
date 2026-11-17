@@ -1,5 +1,5 @@
-// info 电脑控制只读后端出口：能力探测、截图/窗口/应用列表与 AX 控件树
-// info 仅提供只读能力，输入注入与 computer.control 审批执行不在此批次
+// info 电脑控制后端出口：能力探测、截图/窗口/AX 只读能力与带安全门的输入注入
+// info 输入注入必须经过 computer.control 安全门；只读模式、锁屏与安全桌面一律拒绝
 
 export {
   createDesktopBackend,
@@ -34,6 +34,42 @@ export {
   type PowerShellResult,
   type PowerShellRunner,
 } from './powershell';
+export {
+  CONTROL_APPROVAL_KEY,
+  CONTROL_DEFAULT_DECISION,
+  resolveControlGate,
+  type ControlActionKind,
+  type ControlGateCode,
+  type ControlGateDecision,
+  type ControlGateInput,
+} from './controlGate';
+export {
+  normalizeInputAction,
+  resolveKeySequence,
+  resolveVirtualKey,
+  summarizeOutcome,
+  type DesktopInputAction,
+  type DesktopInputKind,
+  type DesktopPointerButton,
+  type InputOutcomeSummary,
+} from './inputActions';
+export { planPointerPath, type PointerPoint } from './humanized';
+export {
+  DesktopInputController,
+  getDesktopInputController,
+  type DesktopInputControllerOptions,
+  type DesktopInputRequest,
+} from './input';
+export {
+  DesktopInputSupervisor,
+  type InputSupervisorStatus,
+  type InputWorkerProcess,
+  type InputWorkerState,
+} from './inputSupervisor';
+export {
+  killProcessTree,
+  spawnPowerShellInputWorker,
+} from './inputWorkerProcess';
 export type {
   DesktopApplication,
   DesktopAxNode,
