@@ -11,7 +11,7 @@
 | Windows 安装包（NSIS） | `pnpm run package:win` | `release/build/Yuna_Setup_<version>.exe` | 可生成；未配置代码签名 |
 | macOS 安装包（DMG） | `pnpm run package:mac` | `release/build/`，文件名以实际产物为准 | 可生成；`mac.notarize=false`，未签名、未公证 |
 | Linux 安装包（AppImage） | `pnpm run package:linux` | `release/build/`，文件名以实际产物为准 | 可生成；未配置签名 |
-| Headless Docker 镜像 | `docker build -t yuna-headless-server:<version> .` | 本地 Docker 镜像 | 可构建；镜像内 SBOM 与许可证清单待接入 |
+| Headless Docker 镜像 | `docker build -t yuna-headless-server:<version> .` | 本地 Docker 镜像；镜像内 `/app/legal/` | 可构建；镜像内已生成 SPDX SBOM 与第三方许可证清单 |
 | 群晖 SPK / fnOS 应用包 | `deploy/nas/synology`、`deploy/nas/fnos` 骨架 | 平台打包目录 | 骨架；`INFO`/`manifest` 校验和占位符需打包时填写，待实机验证 |
 | 浏览器扩展、下载 CLI | 独立发布链路 | 见各自目录 | 不在 `DC-MIG-104` 本清单范围，发布门禁见 backlog「6. P1」中的 `DC-MIG-091`、`DC-MIG-092` |
 
@@ -94,7 +94,20 @@ node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('build/legal/
 
 - SBOM 只覆盖 pnpm 生产依赖，不包含 Electron 运行时、随包二进制、VS Code 构建期 bundle、Docker 基础镜像与 `apt` 安装的系统包。
 - `documentNamespace` 与 `creationInfo.created` 含构建时间，两次构建的 SBOM 不会逐字节一致。
-- Docker 镜像 SBOM 尚未生成；当前不得宣称镜像已附 SBOM。待接入项见第 8 节。
+- Docker 镜像 SBOM 覆盖镜像内 npm 生产依赖，不包含基础镜像、`apt` 系统包与 aria2；导出命令见 3.4。
+
+### 3.4 容器镜像 SBOM
+
+镜像构建时执行 `deploy/nas/generate-sbom.mjs`，在 `/app/legal/` 生成：
+
+```bash
+docker create --name yuna-legal yuna-headless-server:0.0.3
+docker cp yuna-legal:/app/legal ./legal
+docker rm yuna-legal
+node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('legal/sbom.spdx.json','utf8'));if(s.spdxVersion!=='SPDX-2.3'||!s.packages.length)throw new Error('SBOM 无效');console.log('image SBOM ok:',s.packages.length)"
+```
+
+镜像构建使用固定 `SOURCE_DATE_EPOCH`，同依赖下 `documentNamespace` 与包条目可复现。
 
 ## 4. 安装包与镜像校验和
 
@@ -302,7 +315,7 @@ node scripts/verify-download-release.mjs --manifest release-manifest.json
 | 项目 | 当前事实 | 交付要求 |
 | --- | --- | --- |
 | 桌面代码签名与公证 | `mac.notarize=false`，Windows/Linux 无签名配置 | 在生产分发前完成签名、公证与验证；在此之前发布说明需明确系统拦截风险 |
-| Docker 镜像 SBOM 与许可证 | 镜像内无 `legal/` 物料 | 在 CI 生成并随镜像附随，或发布时单独提供 |
+| Docker 镜像 SBOM 与许可证 | 镜像内已生成 `/app/legal/sbom.spdx.json` 与 `THIRD_PARTY_LICENSES.txt`，覆盖 npm 生产依赖 | 发布时导出 `legal/` 并附镜像 digest；系统包与 aria2 的 SPDX 条目仍待补 |
 | 自动校验和发布 | 无自动生成/回填脚本 | 每次构建后由真实产物生成清单并归档 |
 | 隐私政策正文 | 已提供 `docs/download-center-privacy.md`，主体与联系方式待发布方补充 | 发布方补充主体、联系方式与响应期限，并与安装包/镜像版本同步 |
 | SBOM 二进制覆盖 | 仅 pnpm 生产依赖 | 补齐 Electron、随包二进制、系统包与构建期 bundle |

@@ -24,11 +24,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+LABEL org.opencontainers.image.licenses="MIT"
 
-# 仅安装运行期生产依赖
+# 仅安装生产依赖，避免把构建工具带入运行时
 COPY deploy/nas/server-dependencies.json ./package.json
 RUN npm install --no-package-lock --omit=dev --no-fund --no-audit --ignore-scripts \
     && npm cache clean --force
+
+# 生成镜像内 SBOM 与第三方许可证清单
+COPY deploy/nas/generate-sbom.mjs /usr/local/bin/generate-sbom.mjs
+RUN SOURCE_DATE_EPOCH=1700000000 node /usr/local/bin/generate-sbom.mjs /app/node_modules /app/legal \
+    && rm /usr/local/bin/generate-sbom.mjs
 
 COPY --from=build /app/dist-server ./dist-server
 COPY src/server/web ./web

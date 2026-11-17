@@ -123,7 +123,7 @@
 | [ ] | DC-MIG-101 | 可访问性与主题 | Web UI 已补跳转主内容、方向键标签切换、`tabpanel`/`aria-controls`、弹窗焦点圈定与恢复、`focus-visible`、`prefers-reduced-motion` 与高对比度媒体查询；屏幕阅读器实测、明暗/系统主题跟随仍待补 | 键盘可完成核心流程；焦点可见；对比度达标；`prefers-reduced-motion` 生效；明暗主题无空白/重复区块 |
 | [ ] | DC-MIG-102 | 性能与规模基准 | 已新增 `bench:download-center` 服务端基准，覆盖 1 万任务、每任务 10 文件、深分页、时间范围、活动、传输与通知，支持 `--strict` 阈值；桌面端滚动/检查器/虚拟列表与大种子/千级 Peer 实机基准仍待补 | 1 万任务、千级 Peer、大种子、长历史下滚动/筛选/检查器无明显卡顿；内存与 CPU 有基线；虚拟列表生效 |
 | [ ] | DC-MIG-103 | 全量安全审计 | 已收口设备令牌越权、桥接管理面、NAS 路径大小写绕过、媒体凭据落盘、ZIP 实际解压总量与日志敏感头；新增 `docs/download-center-security.md` 记录权限矩阵、网络出站、插件信任与接受风险；当前 registry 镜像无 audit API，第三方依赖扫描需切官方 registry 后补跑 | 高危为 0；中危有修复或书面接受；安全回归用例入库；第三方依赖扫描无高危 |
-| [ ] | DC-MIG-104 | 发布物料与合规 | 已有第三方声明、SPDX SBOM 生成、发布物料校验脚本与构建可复现边界；新增 `docs/download-center-privacy.md` 覆盖数据类别、路径、保留期与删除方式；Docker 镜像 SBOM、真实产物校验和回填与二进制 SBOM 覆盖仍待补 | 安装包/镜像附 SBOM 与校验和；许可证与第三方声明完整；隐私说明与数据路径一致 |
+| [ ] | DC-MIG-104 | 发布物料与合规 | 已有第三方声明、SPDX SBOM 生成、发布物料校验脚本与构建可复现边界；`docs/download-center-privacy.md` 覆盖数据类别、路径、保留期与删除；Docker 镜像构建时生成 `/app/legal` SBOM 与许可证清单，固定 `SOURCE_DATE_EPOCH` 可复现；真实产物校验和回填、系统包/二进制 SBOM 覆盖仍待补 | 安装包/镜像附 SBOM 与校验和；许可证与第三方声明完整；隐私说明与数据路径一致 |
 | [x] | DC-MIG-105 | CI 交付门禁 | `.github/workflows/download-server.yml` 已覆盖 `server:typecheck`、`server:build`、服务端 Jest、CLI 测试、OpenAPI 契约、Docker 构建、扩展/CLI/媒体 E2E 与 `package:preflight`；首次真实 CI 运行与产物留存仍待触发 | CI 执行 `server:typecheck`、`server:build`、`docker build`、Jest、`test:e2e:extension`、`test:e2e:cli`、`test:e2e:media`、`package:preflight` |
 | [ ] | DC-MIG-106 | 安装、部署与运维手册 | 需补齐桌面安装、Headless Docker、NAS、备份恢复、TLS、权限、故障排查、日志导出、版本边界说明 | 新用户按文档可完成安装/部署/排障；文档命令可复制执行；与实现一致 |
 

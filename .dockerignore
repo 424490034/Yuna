@@ -13,3 +13,4 @@ deploy/*
 deploy/nas/*
 !deploy/nas/aria2-entrypoint.sh
 !deploy/nas/server-dependencies.json
+!deploy/nas/generate-sbom.mjs
