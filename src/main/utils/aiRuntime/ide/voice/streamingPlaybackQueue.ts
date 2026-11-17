@@ -7,6 +7,11 @@
 
 import type { TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 import type { TtsSegmentOptions } from './systemTtsHost';
+import {
+  normalizeMaxPendingSegments,
+  runPlaybackFallback,
+  stopPlaybackSink,
+} from './streamingPlaybackQueueSupport';
 
 /** 播放宿主（可注入，生产使用系统朗读宿主） */
 export interface PlaybackSink {
@@ -31,9 +36,6 @@ export interface BeginQueueOptions {
   /** 调用入口（缺省沿用构造参数） */
   entry?: TtsEntryId;
 }
-/** 默认待播片段上限 */
-const DEFAULT_MAX_PENDING = 24;
-
 /** 流式播放队列：同一时刻只保留一路语音 */
 export class StreamingPlaybackQueue {
   /** 播放宿主 */
@@ -71,7 +73,8 @@ export class StreamingPlaybackQueue {
     this.#defaultEntry = deps.entry ?? 'readAloud';
     this.#entry = this.#defaultEntry;
     this.#fallback = deps.fallback;
-    this.#maxPending = deps.maxPendingSegments ?? DEFAULT_MAX_PENDING;
+    // info 上限至少保留一段，避免非法配置把新片段也全部丢弃
+    this.#maxPending = normalizeMaxPendingSegments(deps.maxPendingSegments);
   }
   /** 背压丢弃片段数 */
   get droppedSegments(): number {
@@ -95,7 +98,7 @@ export class StreamingPlaybackQueue {
       this.clear();
     } else {
       // info 即使本队列空闲也可能有手动朗读在播，新流必须抢占全局播放
-      this.#sink.stop();
+      stopPlaybackSink(this.#sink);
     }
     this.#entry = options.entry ?? this.#defaultEntry;
     this.#generation += 1;
@@ -140,7 +143,7 @@ export class StreamingPlaybackQueue {
     this.#cancelCurrent = true;
     this.#ducked = false;
     this.#inputClosed = false;
-    this.#sink.stop();
+    stopPlaybackSink(this.#sink);
     this.#resolveDone();
   }
   /** 跳过当前段，继续播放后续片段 */
@@ -149,7 +152,7 @@ export class StreamingPlaybackQueue {
       return;
     }
     this.#cancelCurrent = true;
-    this.#sink.stop();
+    stopPlaybackSink(this.#sink);
   }
   /** 让位：停止当前段并放回队首，恢复后重播 */
   duck(): void {
@@ -159,7 +162,7 @@ export class StreamingPlaybackQueue {
       return;
     }
     this.#cancelCurrent = true;
-    this.#sink.stop();
+    stopPlaybackSink(this.#sink);
     this.#pending.unshift(current);
     this.#current = null;
   }
@@ -200,7 +203,7 @@ export class StreamingPlaybackQueue {
         } catch {
           if (generation === this.#generation && !this.#cancelCurrent) {
             this.#failed += 1;
-            await this.#runFallback(text);
+            await runPlaybackFallback(this.#fallback, text);
           }
         } finally {
           if (this.#current === text) {
@@ -221,17 +224,6 @@ export class StreamingPlaybackQueue {
           }
         }
       }
-    }
-  }
-  /** 单段失败回退非流式路径 */
-  async #runFallback(text: string): Promise<void> {
-    if (!this.#fallback) {
-      return;
-    }
-    try {
-      await this.#fallback(text);
-    } catch {
-      // info 回退失败不再重试，避免阻塞后续片段
     }
   }
   /** 重建排空完成器 */

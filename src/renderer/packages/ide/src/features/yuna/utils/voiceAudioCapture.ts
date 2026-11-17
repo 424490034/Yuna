@@ -11,10 +11,15 @@ export const VOICE_FRAME_MS = 20;
 /** 每批推送的帧数（约 100ms 一次端点检测 RPC） */
 export const VOICE_BATCH_FRAMES = 5;
 
+/** 录音分片节奏（毫秒）：供预览使用累计音频 */
+export const VOICE_PREVIEW_TIMESLICE_MS = 700;
+
 /** 录音采集配置 */
 export interface VoiceCaptureOptions {
   /** 批量能量回调（0~1） */
   onEnergies: (energies: number[]) => void;
+  /** 累计音频回调（用于本地预览转写） */
+  onAudioChunk?: (blob: Blob) => void;
 }
 
 /** 录音采集控制器 */
@@ -209,11 +214,15 @@ export function createVoiceCapture(): VoiceCapture {
       if (event.data && event.data.size > 0) {
         chunks.push(event.data);
       }
+      // info 预览读取的是累计音频，避免 WebM 分片缺少头部无法独立解码
+      if (chunks.length > 0) {
+        optionsRef?.onAudioChunk?.(new Blob(chunks, { type: mimeType }));
+      }
     };
     stopped = new Promise<void>((resolve) => {
       instance.onstop = () => resolve();
     });
-    instance.start();
+    instance.start(VOICE_PREVIEW_TIMESLICE_MS);
     startedAt = Date.now();
     maxEnergy = 0;
     pending = [];

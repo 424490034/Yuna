@@ -263,8 +263,11 @@ import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
 import { extractSpeakableAssistantText } from '../../../aiRuntime/ide/voice/speakableReplyText';
 // info 朗读分片
 import { splitSpeechChunks } from './voiceRpc';
-// info 语音转写（复用现有 GPT 音频代理）
-import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
+// info 语音文件转写（本地优先、云端回退）
+import {
+  describeVoiceTranscriptionError,
+  transcribeVoiceFile,
+} from '../../../aiRuntime/ide/voice/voiceFileTranscription';
 // info 运行时调试包（事件/耗时/用量）
 import { recordTurnUsage, writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
 // info 压缩/等待指标计数器（指标核对数据源）
@@ -7735,16 +7738,15 @@ function interceptTranscribeCommand(
   }
 
   appendCompactCommandResult(yunaWinId, threadId, `正在转写：${rawPath}`);
-  void GPTAudioAgent.getInstance()
-    .speechToText(absolute)
-    .then((transcript) => {
-      const normalized = transcript.trim();
+  void transcribeVoiceFile({ audioPath: absolute })
+    .then(({ text, engine }) => {
+      const normalized = text.trim();
       appendCompactCommandResult(
         yunaWinId,
         threadId,
         normalized
-          ? `转写结果：\n${normalized.slice(0, 4000)}`
-          : '转写结果为空（音频可能没有可识别语音）',
+          ? `转写结果（${engine === 'local' ? '本地模型' : '云端'}）：\n${normalized.slice(0, 4000)}`
+          : '转写结果为空（音频可能没有可识别语音）。请确认音频包含清晰人声，或改用更短的片段后重试。',
       );
     })
     .catch((err) => {
@@ -7754,7 +7756,7 @@ function interceptTranscribeCommand(
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `/transcribe 执行失败：${err instanceof Error ? err.message : String(err)}`,
+        `/transcribe 执行失败：${describeVoiceTranscriptionError(err)}`,
       );
     });
   return { ok: true };

@@ -232,7 +232,13 @@ export function ChatComposer({
 		onTranscript: handleVoiceTranscript,
 		onInsert: handleVoiceInsert,
 	});
-	const { start: startVoice, stop: stopVoice, cancel: cancelVoice, clearError: clearVoiceError } = voice;
+	const {
+		start: startVoice,
+		stop: stopVoice,
+		cancel: cancelVoice,
+		clearError: clearVoiceError,
+		preview: voicePreviewText,
+	} = voice;
 	/** 语音错误文案（含服务端细节） */
 	const voiceErrorText = useMemo(() => {
 		if (!voice.error) {
@@ -548,6 +554,11 @@ export function ChatComposer({
 					</button>
 				</div>
 			</div>
+			{voiceRecording && voicePreviewText ? (
+				<div className="ref-voice-preview" data-role="composer-voice-preview">
+					{voicePreviewText}
+				</div>
+			) : null}
 			{voiceErrorText ? (
 				<div className="ref-voice-error" role="alert">
 					{voiceErrorText}

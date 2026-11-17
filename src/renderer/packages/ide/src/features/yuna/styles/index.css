@@ -35337,6 +35337,19 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	height: 14px;
 }
 
+.ref-voice-preview {
+	margin-top: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-1);
+	color: var(--void-fg-3);
+	font-size: 12px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
 .ref-voice-error {
 	margin-top: 8px;
 	padding: 6px 10px;

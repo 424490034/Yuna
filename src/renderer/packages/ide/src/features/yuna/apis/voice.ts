@@ -5,6 +5,10 @@ import type {
   SttEndpointRequest,
   SttEndpointResponse,
 } from '../../../../../../../shared/ide/sttEndpoint';
+import type {
+  SttPreviewRequest,
+  SttPreviewResponse,
+} from '../../../../../../../shared/ide/sttPreview';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 
@@ -64,7 +68,13 @@ export const useLocalTtsStatus = () =>
     { manual: true },
   );
 
-export type { SttEndpointEvent, SttEndpointRequest, SttEndpointResponse };
+export type {
+  SttEndpointEvent,
+  SttEndpointRequest,
+  SttEndpointResponse,
+  SttPreviewRequest,
+  SttPreviewResponse,
+};
 
 /** 朗读文本（手动触发，不等待播放完成） */
 export const useSpeakVoice = () =>
@@ -101,6 +111,16 @@ export const useSttTranscribe = () =>
   useRequest<SttTranscribeResponse, SttTranscribeBody>(
     {
       url: NodeIPCServerUrl.AIAudioSTT,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 录音期间的本地预览转写（服务端慢预览节流） */
+export const useSttPreview = () =>
+  useRequest<SttPreviewResponse, SttPreviewRequest>(
+    {
+      url: NodeIPCServerUrl.AIAudioSTTPreview,
       method: 'post',
     },
     { manual: true },
