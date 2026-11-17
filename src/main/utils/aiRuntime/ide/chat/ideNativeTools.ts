@@ -42,6 +42,9 @@ import { getReadLoopTrackerForScope } from './readLoopGuardCore';
 import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import { detectCriticalShellCommand } from './commandCriticalGuard';
+// info 每代理编辑日志：写前/写后快照登记（选择性提交的行归属数据源）
+import { callLabel, readJournalSnapshot, type FileSnapshot } from './commit/changeJournalCore';
+import { recordAgentCall, recordAgentChange } from './commit/changeJournalService';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
@@ -467,6 +470,9 @@ function buildIdeNativeTool(
       typeof aiTool
     >[0]['inputSchema'],
     execute: async (rawParams: Record<string, unknown>) => {
+      // info 编辑日志身份：主代理统一 main，子代理使用任务 id 且父代理为 main
+      const journalAgent = options.interaction?.agentId ?? 'main';
+      const journalParent = options.interaction?.agentId ? 'main' : undefined;
       // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
       // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
@@ -1058,6 +1064,14 @@ function buildIdeNativeTool(
           // info 读取失败静默：告警缺失不影响编辑主流程
         }
       }
+      // info 编辑日志写前快照：仅写类文件工具登记（bash 用调用时间窗归因）
+      let journalBefore: FileSnapshot | undefined;
+      const journalsFileTool = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'ast_edit';
+      if (journalsFileTool && options.threadId && abs) {
+        journalBefore = await readJournalSnapshot(abs);
+      }
+      // info bash 调用时间窗起点：脚本类改动落在窗口内时归因到该代理
+      const journalCallStart = proxyTool.name === 'bash' ? Date.now() : 0;
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -1080,6 +1094,32 @@ function buildIdeNativeTool(
           nativeReadInFlight.delete(readCacheKey);
         }
         throw error;
+      }
+      // info 编辑日志落记录：写类工具成功后登记写前/写后快照，bash 登记调用时间窗
+      const journalResult = result as { isError?: boolean } | null;
+      if (!journalResult?.isError && journalsFileTool && journalBefore !== undefined && options.threadId && abs) {
+        const afterSnapshot = await readJournalSnapshot(abs);
+        if (afterSnapshot !== undefined) {
+          recordAgentChange(options.threadId, {
+            agent: journalAgent,
+            ...(journalParent !== undefined ? { parent: journalParent } : {}),
+            tool: proxyTool.name,
+            path: abs,
+            before: journalBefore.text,
+            after: afterSnapshot.text,
+            ...(journalBefore.mtimeMs !== undefined ? { beforeMtimeMs: journalBefore.mtimeMs } : {}),
+          });
+        }
+      }
+      if (proxyTool.name === 'bash' && options.threadId) {
+        recordAgentCall(options.threadId, {
+          agent: journalAgent,
+          ...(journalParent !== undefined ? { parent: journalParent } : {}),
+          tool: 'bash',
+          start: journalCallStart,
+          end: Date.now(),
+          label: callLabel(params),
+        });
       }
       // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
