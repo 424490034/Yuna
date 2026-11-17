@@ -29,6 +29,8 @@ export interface DiscoveredItem {
   version?: string;
   /** 细粒度来源 provider（技能条目；用于来源启停与冲突裁决） */
   provider?: string;
+  /** 隐藏标记：占同名键但不参与注入/展示 */
+  hide?: boolean;
 }
 
 /** 去重选项 */
@@ -37,6 +39,12 @@ export interface DedupeOptions {
   priority?: Partial<Record<EcosystemSource, number>>;
   /** 停用条目判定：命中项保留登记但不占用同名键 */
   isItemDisabled?: (item: DiscoveredItem) => boolean;
+  /** 预过滤：返回 false 的条目在去重前丢弃，不占键（filter 态） */
+  filter?: (item: DiscoveredItem) => boolean;
+  /** 抑制：命中项保留同名键但不出现在结果中（suppress 态） */
+  suppress?: (item: DiscoveredItem) => boolean;
+  /** 等效判定：不同键但语义相同的条目只保留最高优先级者（equivalent 态） */
+  equivalent?: (left: DiscoveredItem, right: DiscoveredItem) => boolean;
 }
 
 /** 去重结论 */
@@ -56,6 +64,12 @@ export interface DedupResult {
     /** 被覆盖项 */
     dropped: DiscoveredItem[];
   }>;
+  /** 预过滤丢弃条目（filter 态；无条目时字段缺省） */
+  filtered?: DiscoveredItem[];
+  /** 被抑制条目（suppress 态；无条目时字段缺省） */
+  suppressed?: DiscoveredItem[];
+  /** 等效遮挡条目（equivalent 态；无条目时字段缺省） */
+  equivalentShadowed?: DiscoveredItem[];
 }
 
 /** 默认来源优先级（数值越小优先级越高） */
@@ -95,36 +109,88 @@ export function dedupeDiscoveredItems(
     ...DEFAULT_SOURCE_PRIORITY,
     ...(options?.priority ?? {}),
   };
-  const buckets = new Map<string, DiscoveredItem[]>();
+  const filtered: DiscoveredItem[] = [];
   const disabled: DiscoveredItem[] = [];
-  for (const item of items) {
+  const suppressed: DiscoveredItem[] = [];
+  const equivalentShadowed: DiscoveredItem[] = [];
+  const candidates: Array<{
+    item: DiscoveredItem;
+    rank: number;
+    order: number;
+    suppressed: boolean;
+  }> = [];
+
+  items.forEach((item, order) => {
+    // info filter 态：去重前丢弃且不占键，避免遮挡任何已启用条目
+    if (options?.filter && options.filter(item) === false) {
+      filtered.push(item);
+      return;
+    }
     // info 停用来源保留登记但不参与同名键竞争，避免遮挡已启用的低优先级来源
     if (options?.isItemDisabled?.(item) === true) {
       disabled.push(item);
+      return;
+    }
+    // info suppress 态：仍参与同名键裁决，但不出现在结果中
+    const isSuppressed = options?.suppress?.(item) === true;
+    if (isSuppressed) {
+      suppressed.push(item);
+    }
+    candidates.push({
+      item,
+      rank: resolveItemRank(item, priority),
+      order,
+      suppressed: isSuppressed,
+    });
+  });
+
+  // info 全局按优先级裁决，保证 suppress/等效判定与同名键口径一致
+  candidates.sort((left, right) => left.rank - right.rank || left.order - right.order);
+  const seenKeys = new Set<string>();
+  const keyOwners = new Map<string, DiscoveredItem>();
+  const droppedByKey = new Map<string, DiscoveredItem[]>();
+  const kept: DiscoveredItem[] = [];
+  const equivalent = options?.equivalent;
+  for (const candidate of candidates) {
+    const key = `${candidate.item.kind}\u0000${candidate.item.name.toLowerCase()}`;
+    if (candidate.suppressed) {
+      seenKeys.add(key);
+      if (!keyOwners.has(key)) {
+        keyOwners.set(key, candidate.item);
+      }
       continue;
     }
-    const key = `${item.kind}\u0000${item.name.toLowerCase()}`;
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(item);
-    buckets.set(key, bucket);
+    if (seenKeys.has(key)) {
+      const owner = keyOwners.get(key);
+      if (owner) {
+        const dropped = droppedByKey.get(key) ?? [];
+        dropped.push(candidate.item);
+        droppedByKey.set(key, dropped);
+      }
+      continue;
+    }
+    seenKeys.add(key);
+    keyOwners.set(key, candidate.item);
+    // info equivalent 态：不同键但语义相同，只保留优先级最高者
+    if (equivalent && kept.some((existing) => equivalent(existing, candidate.item))) {
+      equivalentShadowed.push(candidate.item);
+      continue;
+    }
+    kept.push(candidate.item);
   }
 
-  const kept: DiscoveredItem[] = [];
   const duplicates: DedupResult['duplicates'] = [];
-  for (const bucket of buckets.values()) {
-    const ranked = [...bucket].sort(
-      (left, right) => resolveItemRank(left, priority) - resolveItemRank(right, priority),
-    );
-    const winner = ranked[0];
-    kept.push(winner);
-    if (ranked.length > 1) {
-      duplicates.push({
-        kind: winner.kind,
-        name: winner.name,
-        kept: winner,
-        dropped: ranked.slice(1),
-      });
+  for (const [key, dropped] of droppedByKey) {
+    const owner = keyOwners.get(key);
+    if (!owner || dropped.length === 0) {
+      continue;
     }
+    duplicates.push({
+      kind: owner.kind,
+      name: owner.name,
+      kept: owner,
+      dropped,
+    });
   }
 
   kept.sort(
@@ -133,5 +199,28 @@ export function dedupeDiscoveredItems(
       left.name.localeCompare(right.name) ||
       resolveItemRank(left, priority) - resolveItemRank(right, priority),
   );
-  return { items: kept, disabled, duplicates };
+  return {
+    items: kept,
+    disabled,
+    duplicates,
+    ...(filtered.length > 0 ? { filtered } : {}),
+    ...(suppressed.length > 0 ? { suppressed } : {}),
+    ...(equivalentShadowed.length > 0 ? { equivalentShadowed } : {}),
+  };
+}
+
+// info 归一化路径（跨平台分隔符与大小写），用于等效判定
+export function normalizeDiscoveredPath(value: string): string {
+  return value.replaceAll('\\', '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+// info 默认等效判定：同一真实文件/目录视为同一能力（跨来源别名）
+export function isEquivalentDiscoveredItem(
+  left: DiscoveredItem,
+  right: DiscoveredItem,
+): boolean {
+  if (left.kind !== right.kind) {
+    return false;
+  }
+  return normalizeDiscoveredPath(left.path) === normalizeDiscoveredPath(right.path);
 }

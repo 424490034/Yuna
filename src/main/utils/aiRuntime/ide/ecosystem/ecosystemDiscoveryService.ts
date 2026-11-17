@@ -17,6 +17,7 @@ import { getSystemPresetSkills } from '../../skills/systemSkillSources';
 import {
   buildDiscoveryCacheKey,
   isDiscoveryItemDisabled,
+  isDiscoverySourceDisabled,
 } from './ecosystemProviderFilterCore';
 import {
   dedupeEcosystemItems,
@@ -25,6 +26,10 @@ import {
   type EcosystemScanResult,
   type EcosystemScanSource,
 } from './ecosystemScanCore';
+import {
+  isEquivalentDiscoveredItem,
+  type DedupeOptions,
+} from '../plugins/ecosystemDiscoveryCore';
 import {
   buildEcosystemSummary,
   type EcosystemDiscoverySummary,
@@ -43,6 +48,12 @@ export interface EcosystemDiscoverySnapshot {
   items: EcosystemItem[];
   /** 停用来源条目（不占同名键，供排查） */
   disabled: EcosystemItem[];
+  /** 预过滤条目（能力源整体关闭，不占同名键） */
+  filtered: EcosystemItem[];
+  /** 被抑制条目（隐藏技能，占同名键但不注入） */
+  suppressed: EcosystemItem[];
+  /** 等效遮挡条目（同一文件跨来源别名） */
+  equivalentShadowed: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: EcosystemScanResult['duplicates'];
   /** 来源统计 */
@@ -238,9 +249,15 @@ export async function discoverEcosystem(
   }
   const isItemDisabled = (item: EcosystemItem): boolean =>
     isDiscoveryItemDisabled(item, providerOverrides, capabilityOverrides);
+  const dedupeOptions: DedupeOptions = {
+    isItemDisabled,
+    filter: (item) => !isDiscoverySourceDisabled(item as EcosystemItem, capabilityOverrides),
+    suppress: (item) => item.kind === 'skill' && item.hide === true,
+    equivalent: isEquivalentDiscoveredItem,
+  };
   const scanned = scanEcosystem(
     options?.sourcesOverride ?? createEcosystemScanSources(workspaceRoot),
-    { isItemDisabled },
+    dedupeOptions,
   );
   const plugin = await createPluginItems(workspaceRoot);
   // info 回收扫描阶段被来源优先级遮挡的候选，统一按 provider 口径重算冲突
@@ -248,16 +265,21 @@ export async function discoverEcosystem(
     ...scanned.items,
     ...scanned.duplicates.flatMap((duplicate) => duplicate.dropped),
     ...scanned.disabled,
+    ...(scanned.suppressed ?? []),
+    ...(scanned.filtered ?? []),
   ];
   const merged = dedupeEcosystemItems(
     [...scannedCandidates, ...plugin.items, ...createBuiltinItems()],
-    { isItemDisabled },
+    dedupeOptions,
   );
   const snapshot: EcosystemDiscoverySnapshot = {
     workspaceRoot,
     scannedAt: Date.now(),
     items: merged.items,
     disabled: merged.disabled,
+    filtered: merged.filtered ?? [],
+    suppressed: merged.suppressed ?? [],
+    equivalentShadowed: merged.equivalentShadowed ?? [],
     duplicates: merged.duplicates,
     summary: buildEcosystemSummary(merged.items),
     errors: [...scanned.errors, ...plugin.errors],

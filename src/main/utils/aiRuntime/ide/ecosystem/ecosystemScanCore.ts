@@ -22,6 +22,8 @@ import { readEcosystemFrontmatter } from './ecosystemFrontmatterCore';
 export interface EcosystemItem extends DiscoveredItem {
   /** 描述（frontmatter 或来源合成） */
   description?: string;
+  /** 是否隐藏（frontmatter hide / disable-model-invocation）：占同名键但不注入 */
+  hide?: boolean;
 }
 
 /** 扫描来源入参 */
@@ -44,6 +46,12 @@ export interface EcosystemScanResult {
   items: EcosystemItem[];
   /** 停用来源条目（不占键） */
   disabled: EcosystemItem[];
+  /** 预过滤丢弃条目（filter 态，不占键） */
+  filtered?: EcosystemItem[];
+  /** 抑制条目（suppress 态，占键但不注入） */
+  suppressed?: EcosystemItem[];
+  /** 等效遮挡条目（equivalent 态） */
+  equivalentShadowed?: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: Array<{
     kind: EcosystemItemKind;
@@ -87,6 +95,9 @@ export function scanEcosystem(
     items: deduped.items,
     disabled: deduped.disabled,
     duplicates: deduped.duplicates,
+    ...(deduped.filtered ? { filtered: deduped.filtered } : {}),
+    ...(deduped.suppressed ? { suppressed: deduped.suppressed } : {}),
+    ...(deduped.equivalentShadowed ? { equivalentShadowed: deduped.equivalentShadowed } : {}),
     errors,
   };
 }
@@ -104,6 +115,9 @@ export function dedupeEcosystemItems(
 ): {
   items: EcosystemItem[];
   disabled: EcosystemItem[];
+  filtered?: EcosystemItem[];
+  suppressed?: EcosystemItem[];
+  equivalentShadowed?: EcosystemItem[];
   duplicates: EcosystemScanResult['duplicates'];
 } {
   const deduped = dedupeDiscoveredItems(items, options);
@@ -111,6 +125,11 @@ export function dedupeEcosystemItems(
     items: deduped.items as EcosystemItem[],
     disabled: deduped.disabled as EcosystemItem[],
     duplicates: deduped.duplicates,
+    ...(deduped.filtered ? { filtered: deduped.filtered as EcosystemItem[] } : {}),
+    ...(deduped.suppressed ? { suppressed: deduped.suppressed as EcosystemItem[] } : {}),
+    ...(deduped.equivalentShadowed
+      ? { equivalentShadowed: deduped.equivalentShadowed as EcosystemItem[] }
+      : {}),
   };
 }
 
@@ -138,6 +157,7 @@ function scanSkillDirs(source: EcosystemScanSource, errors: string[]): Ecosystem
       ...(source.provider ? { provider: source.provider } : {}),
       ...(meta.version ? { version: meta.version } : {}),
       ...(meta.description ? { description: meta.description } : {}),
+      ...(meta.hide ? { hide: true } : {}),
     });
   }
   return out;

@@ -5087,10 +5087,14 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       : 'workspace';
     out.push({
       relPath,
+      name: relPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.(md|mdc)$/i, '') ?? relPath,
       content: parsed.body.slice(0, RULE_FILE_MAX_CHARS),
       alwaysApply: parsed.alwaysApply,
       globPatterns: parsed.globPatterns,
       description: parsed.description,
+      ...(parsed.enabled !== undefined ? { enabled: parsed.enabled } : {}),
+      ...(parsed.condition ? { condition: parsed.condition } : {}),
+      ...(parsed.agents ? { agents: parsed.agents } : {}),
       source,
     });
   };

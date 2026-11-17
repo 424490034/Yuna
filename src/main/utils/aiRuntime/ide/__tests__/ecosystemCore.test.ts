@@ -38,6 +38,47 @@ describe('生态发现去重', () => {
     expect(dedupeDiscoveredItems([])).toEqual({ items: [], disabled: [], duplicates: [] });
   });
 
+  it('filter 态：去重前丢弃且不占同名键', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'review', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'review', source: 'user', path: '/u' },
+      ],
+      { filter: (item) => item.source !== 'project' },
+    );
+    expect(result.items.map((item) => item.path)).toEqual(['/u']);
+    expect(result.filtered?.map((item) => item.path)).toEqual(['/p']);
+    expect(result.duplicates).toEqual([]);
+  });
+
+  it('suppress 态：占同名键但不出现在结果中', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'review', source: 'project', path: '/p' },
+        { kind: 'skill', name: 'review', source: 'user', path: '/u' },
+      ],
+      { suppress: (item) => item.path === '/p' },
+    );
+    expect(result.items).toEqual([]);
+    expect(result.suppressed?.map((item) => item.path)).toEqual(['/p']);
+  });
+
+  it('equivalent 态：不同键的同一文件只保留优先级最高者', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'alpha', source: 'user', path: 'C:\\ws\\skills\\shared' },
+        { kind: 'skill', name: 'beta', source: 'project', path: 'c:/ws/skills/shared' },
+      ],
+      {
+        equivalent: (left, right) =>
+          left.path.replaceAll('\\', '/').toLowerCase() ===
+          right.path.replaceAll('\\', '/').toLowerCase(),
+      },
+    );
+    expect(result.items.map((item) => item.name)).toEqual(['beta']);
+    expect(result.equivalentShadowed?.map((item) => item.name)).toEqual(['alpha']);
+  });
+
   it('停用来源不占同名键且单独登记', () => {
     const result = dedupeDiscoveredItems(
       [
