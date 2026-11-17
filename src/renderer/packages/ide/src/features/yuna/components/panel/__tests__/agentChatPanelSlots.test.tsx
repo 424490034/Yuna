@@ -36,6 +36,7 @@ jest.mock('../../common/fileTypeIcons', () => ({
 jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
 jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
 jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+	jest.mock('../AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
 jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
 jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
 jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
@@ -224,3 +225,5 @@ it('agent-center 渲染底部控件行', () => {
 	renderPanel({}, 'agent-center');
 	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
 });
+
+

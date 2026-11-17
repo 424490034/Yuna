@@ -53,12 +53,14 @@ import type { AcpEventPayload } from '../../../../../../../shared/types/codeCliA
 // info ACP 流式适配器（T21：事件折叠纯函数）与外部 store（T22：订阅组件 useSyncExternalStore 消费）
 import { applyAcpEvent } from '../utils/acpStreamAdapter';
 import {
+  clearAcpStreamEntry,
   commitAcpStreamEntry,
   getOrCreateAcpStreamEntry,
   readAcpStreamEntry,
   restoreAcpStreamSnapshot,
   setAcpTurnActive,
 } from '../utils/acpStreamStore';
+import { useCodeCliAcpDeleteSession } from '../apis/codeCliAcp';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
 import { applyDebugResultEvent, applyIdeDapStateEvent } from '../utils/debugStateStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
@@ -597,6 +599,7 @@ export function useStreamingChat() {
 export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 	const runtimeRef = useRef(runtime);
 	runtimeRef.current = runtime;
+	const [, deleteAcpSession] = useCodeCliAcpDeleteSession();
 
 	const sendMessage = useCallback(async (text: string, opts?: StreamingSendOptions) => {
 		const rt = runtimeRef.current;
@@ -637,6 +640,27 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		// info 队列由主进程 service 管理（回合中自动入队），无 pendingPrelude/stKnowledge 等结构化载荷
 		const acpBinding = rt.codeCliAcpBindingsRef?.current[targetThreadId];
 		if (acpBinding && effectiveMode !== 'team') {
+			// info /session delete：关闭 ACP 会话并清空当前线程内容，线程保留为懒后继（不产生空壳）
+			if (text.trim() === '/session delete') {
+				rt.setComposerSegments([]);
+				setAcpTurnActive(targetThreadId, false);
+				rt.setAwaitingReply(false);
+				rt.setStreamingThreadId(null);
+				try {
+					const res = await deleteAcpSession({ data: { threadId: targetThreadId } });
+					const error = res.data?.data?.error;
+					if (error) {
+						(rt.flashBanner ?? rt.flashComposerAttachErr)(error.message || rt.t('app.codeCliAcpSendFailed'));
+						return;
+					}
+					// info 清空本地流式草稿并从主进程重读消息（主进程已删除旧 JSONL/消息）
+					clearAcpStreamEntry(targetThreadId);
+					void rt.loadMessages(targetThreadId);
+				} catch (error) {
+					(rt.flashComposerAttachErr)(error instanceof Error ? error.message : String(error));
+				}
+				return;
+			}
 			// info 首批 text-only：携带图片/文件/知识库引用等非文本 parts 时显式拒绝（与主进程约束同源）
 			if (partsPayload && partsPayload.some((p) => p.kind !== 'text')) {
 				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.codeCliAcpTextOnly'));
@@ -912,7 +936,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				void rt.loadMessages(targetThreadId);
 			}
 		}
-	}, []);
+	}, [deleteAcpSession]);
 
 	const abortActiveStream = useCallback(async () => {
 		const rt = runtimeRef.current;
@@ -1039,6 +1063,17 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					rt.setStreamingThreadId(null);
 					void rt.loadMessages(payload.threadId);
 				}
+			}
+			// info /session delete：清空本地流式草稿并从主进程重读（线程已重置为懒后继）
+			if (payload.lifecycle?.kind === 'session_deleted') {
+				setAcpTurnActive(payload.threadId, false);
+				clearAcpStreamEntry(payload.threadId);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setAwaitingReply(false);
+					rt.setStreamingThreadId(null);
+					void rt.loadMessages(payload.threadId);
+				}
+				return;
 			}
 			const entry = getOrCreateAcpStreamEntry(payload.threadId, binding.gen);
 			if (payload.gen > entry.boundGen) {

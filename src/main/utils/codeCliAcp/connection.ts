@@ -6,6 +6,9 @@ import type { ChildProcess } from 'node:child_process';
 import type {
   AcpAuthMethod,
   AcpConfigOption,
+  AcpElicitationForm,
+  AcpElicitationResponsePayload,
+  AcpElicitationValue,
   AcpModelInfo,
   AcpModeInfo,
   AcpPermissionOption,
@@ -14,6 +17,7 @@ import type {
   CliSpawnSpec,
   NormalizedAcpUpdate,
 } from '../../../shared/types/codeCliAcp';
+import { buildElicitationInitialValues, normalizeAcpElicitation } from './acpElicitationCore';
 import type { AcpProcessHandle } from './spawner';
 import type { DialectClassification } from './dialect';
 import { computeInitBudget } from './init-budget';
@@ -30,6 +34,21 @@ import { spawnTerminalProcess } from './terminal-spawn';
 // info 终端 wait_for_exit 超时（ms）：长驻命令（dev server/watch）不无限阻塞回合
 const TERMINAL_WAIT_TIMEOUT_MS = 30 * 60_000;
 
+// info elicitation 请求（服务端 → 客户端表单）
+export interface AcpElicitationRequest {
+  // info 请求 id（JSON-RPC id，回传应答时使用）
+  requestId: string;
+  // info 表单投影（去重后）
+  form: AcpElicitationForm;
+  // info 初始值（默认值）
+  initialValues: Record<string, AcpElicitationValue>;
+  // info 超时毫秒数（宿主可指定；缺省由 service 兜底）
+  timeoutMs?: number;
+}
+
+// info elicitation 应答回调
+export type AcpElicitationRespond = (response: AcpElicitationResponsePayload) => void;
+
 // info 连接事件回调集
 export interface AcpConnectionEvents {
   // info 规范化更新事件（update 流）
@@ -43,6 +62,8 @@ export interface AcpConnectionEvents {
   onExit: (code: number | null) => void;
   // info stderr 原始块（诊断日志）
   onStderr: (chunk: string) => void;
+  // info elicitation 表单请求（可选：未接线时回传 cancel，防宿主永久等待）
+  onElicitationRequest?: (request: AcpElicitationRequest, respond: AcpElicitationRespond) => void;
 }
 
 // info 创建连接的入参
@@ -104,6 +125,8 @@ export interface AcpConnection {
         respond: (optionId: string | null) => void,
       ) => void)
     | null;
+  // info 可写回调：elicitation 表单请求（service 接线覆盖；null 回退构造期 events）
+  onElicitationRequest: ((request: AcpElicitationRequest, respond: AcpElicitationRespond) => void) | null;
   // info 可写回调：进程退出（service 接线覆盖；null 回退构造期 events）
   onExit: ((code: number | null) => void) | null;
   // info 可写回调：stderr 透传（service 接线覆盖；null 回退构造期 events）
@@ -440,6 +463,32 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         );
         return;
       }
+      // info elicitation 反向请求：投影为表单上抛；无法投影（url/空表单）时回传 cancel 防宿主挂起
+      if (msg.method === 'elicitation/create' || msg.method === 'unstable_createElicitation') {
+        const params = (msg.params ?? {}) as Record<string, unknown>;
+        const normalized = normalizeAcpElicitation({
+          mode: typeof params.mode === 'string' ? params.mode : undefined,
+          message: typeof params.message === 'string' ? params.message : '',
+          requestedSchema: params.requestedSchema,
+          timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+        });
+        const handler =
+          self?.onElicitationRequest ?? input.events.onElicitationRequest ?? null;
+        if (!normalized.form || !handler) {
+          respondRequest(msg.id as number | string, { action: 'cancel' });
+          return;
+        }
+        handler(
+          {
+            requestId: String(msg.id),
+            form: normalized.form,
+            initialValues: buildElicitationInitialValues(normalized.form),
+            timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+          },
+          (response) => respondRequest(msg.id as number | string, response),
+        );
+        return;
+      }
       // info 委托终端反向请求：terminal/* 交由终端注册表处理
       if (msg.method.startsWith('terminal/')) {
         handleTerminalRequest(msg);
@@ -577,6 +626,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     // info 可写事件回调初始 null（回退构造期 events，service 接线后覆盖）
     onUpdate: null,
     onPermissionRequest: null,
+    onElicitationRequest: null,
     onExit: null,
     onStderr: null,
   };

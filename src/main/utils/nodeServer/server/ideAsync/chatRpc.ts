@@ -331,6 +331,7 @@ import {
   appendMessageEntry,
   appendNewContextBoundary,
   appendRewindRemounts,
+  baseSessionFilePath,
   cacheThreadSessionEntries,
   getCachedSessionEntries,
   loadSession,
@@ -1294,12 +1295,33 @@ function markJsonlWriteEnd(threadId: string): void {
   pendingJsonlWrites.set(threadId, next);
 }
 
+/** 线程 JSONL 写入取消代次（删除会话时递增，旧队列任务落空） */
+const jsonlWriteEpochs = new Map<string, number>();
+
+/**
+ * 取消线程排队中的 JSONL 写入（会话删除专用）
+ * 递增代次并断开串行链；旧任务执行前发现代次变化即跳过，避免删除后重建空文件
+ * @param threadId 线程 id
+ */
+function cancelJsonlWrites(threadId: string): void {
+  jsonlWriteEpochs.set(threadId, (jsonlWriteEpochs.get(threadId) ?? 0) + 1);
+  jsonlWriteChains.delete(threadId);
+  pendingJsonlWrites.delete(threadId);
+}
+
 /** 串行化线程 JSONL 写入任务 */
 function enqueueJsonlWrite(threadId: string, task: () => Promise<unknown>): Promise<void> {
   markJsonlWriteStart(threadId);
+  const epoch = jsonlWriteEpochs.get(threadId) ?? 0;
   const prev = jsonlWriteChains.get(threadId) ?? Promise.resolve();
   const next = prev
-    .then(() => task())
+    .then(() => {
+      // info 会话已删除：跳过删除前排队的写入，防止空文件/旧消息复活
+      if ((jsonlWriteEpochs.get(threadId) ?? 0) !== epoch) {
+        return undefined;
+      }
+      return task();
+    })
     .then(() => undefined)
     .catch(() => undefined)
     .finally(() => markJsonlWriteEnd(threadId));
@@ -2999,6 +3021,69 @@ export function appendIdeAcpAssistantMessage(threadId: string, text: string, cli
   // info 统一 append 入口：ACP 助手消息镜像到磁盘 JSONL
   appendSessionEntry(threadId);
   return id;
+}
+
+/**
+ * ACP /session delete 后继：清空当前线程内容并保留线程作为懒后继
+ * - 删除磁盘 JSONL / 消息 / 计划 / 队列 / 绑定等会话数据
+ * - 线程保留但 hasUserMessages=false：侧栏不展示空壳，下一条消息落库时再出现
+ * - 幂等：无内容且无绑定时返回 deleted=false
+ * @param threadId 线程 id
+ */
+export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ deleted: boolean }> {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((item) => item.id === threadId);
+  if (!thread) {
+    return { deleted: false };
+  }
+  const hadMessages = (snapshot.messages[threadId] ?? []).length > 0 || thread.hasUserMessages;
+  const hadBinding = Boolean(snapshot.codeCliAcpBindings[threadId]);
+  if (!hadMessages && !hadBinding) {
+    return { deleted: false };
+  }
+  // info 删除旧会话文件（JSONL）；await 保证返回后旧数据已不可见，线程条目保留为懒后继
+  // info 丢弃删除前排队的 JSONL 写入，避免删除完成后旧队列重建文件
+  cancelJsonlWrites(threadId);
+  const ctx = sessionStoreContext(threadId);
+  if (ctx) {
+    resetDateCwdJournalState(threadId);
+    disposeSessionIdleMaintenance(threadId);
+    const pathInput = { root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId };
+    // info 同时删除基础文件与续写副本：仅删 active 路径会残留压缩前的基础 JSONL
+    const activeFile = sessionFilePath(pathInput);
+    const baseFile = baseSessionFilePath(pathInput);
+    await fs.rm(activeFile, { force: true }).catch(() => undefined);
+    if (path.resolve(activeFile) !== path.resolve(baseFile)) {
+      await fs.rm(baseFile, { force: true }).catch(() => undefined);
+    }
+  }
+  delete snapshot.messages[threadId];
+  delete snapshot.plans[threadId];
+  delete snapshot.executedPlanKeys[threadId];
+  delete snapshot.planApprovals[threadId];
+  delete snapshot.compactState[threadId];
+  delete snapshot.compactionReuse[threadId];
+  delete snapshot.discoveredTools[threadId];
+  delete snapshot.skillToolState[threadId];
+  delete snapshot.agentSessions[threadId];
+  delete snapshot.memoryState[threadId];
+  delete snapshot.pendingInteractions[threadId];
+  delete snapshot.pendingQueues[threadId];
+  if (snapshot.pausedQueueThreads) {
+    delete snapshot.pausedQueueThreads[threadId];
+  }
+  delete snapshot.codeCliAcpBindings[threadId];
+  delete thread.tokenUsage;
+  delete thread.fileStates;
+  delete thread.titleSource;
+  thread.title = DEFAULT_THREAD_TITLE;
+  thread.hasUserMessages = false;
+  thread.previewCount = 0;
+  thread.updatedAt = Date.now();
+  // info 懒后继不落盘：先把镜像签名置为空，writeSnapshot 不会把空消息镜像成 JSONL（有内容时再创建）
+  lastMirroredSignatures.set(threadId, computeThreadMessageSignature([]));
+  writeSnapshot(snapshot);
+  return { deleted: true };
 }
 
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */

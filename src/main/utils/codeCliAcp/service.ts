@@ -4,6 +4,8 @@
 // info 事件总线（gen+seq）/ 意外退出 error 收敛（恢复入口统一走 ensureSession）/ 日志脱敏
 
 import type {
+  AcpElicitationAction,
+  AcpElicitationValue,
   AcpErrorKind,
   AcpEventPayload,
   AcpPromptBlock,
@@ -12,8 +14,11 @@ import type {
   CliSpawnSpec,
   CodeCliAcpBinding,
   NormalizedAcpUpdate,
+  PendingElicitation,
   PendingPermission,
 } from '../../../shared/types/codeCliAcp';
+import type { AcpElicitationRequest, AcpElicitationRespond } from './connection';
+import { buildElicitationResponse } from './acpElicitationCore';
 import type { CodeCli, CodeCliAcpPreset } from '../../../shared/types/codeCli';
 import { createPermissionRouter } from './permission-router';
 import { createSuspendController } from './suspend';
@@ -43,6 +48,8 @@ const DEFAULT_TURN_IDLE_TIMEOUT_MS = 300_000;
 const TURN_ABORT_KILL_GRACE_MS = 3_000;
 // info 用户 stop 后 cancel → kill 升级延迟（ms）
 const TURN_STOP_KILL_DELAY_MS = 3_000;
+// info elicitation 默认超时（5min；超时提交当前值，无变更则取消）
+const DEFAULT_ELICITATION_TIMEOUT_MS = 300_000;
 // info 回合看门狗中止文案
 const TURN_IDLE_ABORT_MESSAGE = '回合长时间无响应，已自动中止（可重试或重启会话）';
 
@@ -88,6 +95,8 @@ export interface CodeCliAcpServiceDeps {
           respond: (optionId: string | null) => void,
         ) => void)
       | null;
+    // info 可写 elicitation 回调（真实连接透传，service 接线赋值；mock 可省略）
+    onElicitationRequest?: ((request: AcpElicitationRequest, respond: AcpElicitationRespond) => void) | null;
   }>;
   // info 合成 spawn 规格（mise bin + env 注入）
   getSpawnSpec: (cliId: CodeCli, mode?: string | null) => Promise<CliSpawnSpec>;
@@ -117,6 +126,8 @@ export interface CodeCliAcpServiceDeps {
   onProcessSpawn?: (info: { pid: number; threadId: string; cliId: CodeCli }) => void;
   // info 进程退出注销回调（与 onProcessSpawn 配对）
   onProcessExit?: (pid: number) => void;
+  // info elicitation 默认超时（ms，宿主未指定时使用；测试可覆盖）
+  elicitationTimeoutMs?: number;
 }
 
 // info 内部会话运行时
@@ -176,6 +187,18 @@ export class AcpServiceError extends Error {
   }
 }
 
+// info 待填写 elicitation 状态（表单 + 应答回调 + 超时定时器）
+interface PendingElicitationState {
+  // info 对外快照（可恢复）
+  pending: PendingElicitation;
+  // info 应答回调（JSON-RPC 回写）
+  respond: AcpElicitationRespond;
+  // info 超时定时器
+  timer: NodeJS.Timeout | null;
+  // info 表单当前值（渲染层输入同步；超时提交依据）
+  currentValues: Record<string, AcpElicitationValue>;
+}
+
 // info CodeCliAcpService（每应用单例，主进程持有）
 export class CodeCliAcpService {
   // info 并发上限
@@ -199,6 +222,10 @@ export class CodeCliAcpService {
   private readonly turnKillGraceMs: number;
   // info 用户 stop 后 cancel→kill 升级延迟
   private readonly turnStopKillDelayMs: number;
+  // info elicitation 默认超时（宿主未指定时）
+  private readonly elicitationTimeoutMs: number;
+  // info 待填写 elicitation：threadId → (requestId → 状态)
+  private readonly elicitations = new Map<string, Map<string, PendingElicitationState>>();
 
   constructor(deps: CodeCliAcpServiceDeps) {
     this.deps = deps;
@@ -208,6 +235,7 @@ export class CodeCliAcpService {
       deps.turnIdleTimeoutMs ?? resolveMsEnv('YUAN_ACP_TURN_IDLE_MS', DEFAULT_TURN_IDLE_TIMEOUT_MS);
     this.turnKillGraceMs = deps.turnKillGraceMs ?? TURN_ABORT_KILL_GRACE_MS;
     this.turnStopKillDelayMs = deps.turnStopKillDelayMs ?? TURN_STOP_KILL_DELAY_MS;
+    this.elicitationTimeoutMs = deps.elicitationTimeoutMs ?? DEFAULT_ELICITATION_TIMEOUT_MS;
     // info 权限路由：变化回调经会话表 emit 广播 permission_pending（会话已删则静默）
     this.permissionRouter = createPermissionRouter((threadId, list) => {
       const target = this.sessions.get(threadId);
@@ -564,6 +592,10 @@ export class CodeCliAcpService {
       }
       this.permissionRouter.enqueue(runtime.binding.threadId, request, respond);
     };
+    // info elicitation 接线：服务端表单请求 → 待填写表 + 事件广播；超时由 service 统一收敛
+    conn.onElicitationRequest = (request, respond) => {
+      this.enqueueElicitation(runtime, request, respond);
+    };
     // info 进程注册表接线：spawn 后登记 pid（启动期孤儿收割的可靠来源）
     const pid = (conn as { handle?: { child?: { pid?: number } } }).handle?.child?.pid;
     if (typeof pid === 'number' && pid > 0) {
@@ -582,6 +614,8 @@ export class CodeCliAcpService {
   private async handleExit(runtime: SessionRuntime, _code: number | null): Promise<void> {
     // info 进程已死：挂起权限全部取消（恢复后旧请求不可答，不滞留 30min）
     this.permissionRouter.cancelAll(runtime.binding.threadId);
+    // info 进程已死：待填写 elicitation 同步取消（回写 cancel，渲染层卡片收敛）
+    this.cancelElicitations(runtime.binding.threadId);
     // info 注册表注销（进程已退出，孤儿收割不再需要）
     if (runtime.lastProcessPid !== null) {
       try {
@@ -1049,6 +1083,125 @@ export class CodeCliAcpService {
     };
   }
 
+  // info 登记 elicitation 表单请求（超时自动提交当前值；无变更则取消）
+  private enqueueElicitation(
+    runtime: SessionRuntime,
+    request: AcpElicitationRequest,
+    respond: AcpElicitationRespond,
+  ): void {
+    const threadId = runtime.binding.threadId;
+    const now = this.deps.now?.() ?? Date.now();
+    const timeoutMs =
+      typeof request.timeoutMs === 'number' && request.timeoutMs > 0 ? request.timeoutMs : this.elicitationTimeoutMs;
+    const pending: PendingElicitation = {
+      requestId: request.requestId,
+      form: request.form,
+      initialValues: request.initialValues,
+      createdAt: now,
+      deadline: now + timeoutMs,
+    };
+    const byRequest = this.elicitations.get(threadId) ?? new Map<string, PendingElicitationState>();
+    // info 同 requestId 重复到达：先取消旧表单（防重复卡片/旧应答迟到覆盖）
+    if (byRequest.has(request.requestId)) {
+      this.settleElicitation(threadId, request.requestId, 'cancel', undefined, false);
+    }
+    const timer = setTimeout(() => {
+      this.settleElicitation(threadId, request.requestId, 'accept', undefined, true);
+    }, timeoutMs);
+    timer.unref?.();
+    byRequest.set(request.requestId, {
+      pending,
+      respond,
+      timer,
+      currentValues: { ...request.initialValues },
+    });
+    this.elicitations.set(threadId, byRequest);
+    this.bumpTurnActivity(runtime);
+    this.emit(runtime, { lifecycle: { kind: 'elicitation_pending', list: this.listElicitations(threadId) } });
+  }
+
+  // info 列出线程待填写 elicitation（快照/事件共用）
+  private listElicitations(threadId: string): PendingElicitation[] {
+    const byRequest = this.elicitations.get(threadId);
+    if (!byRequest) {
+      return [];
+    }
+    return [...byRequest.values()].map((state) => state.pending);
+  }
+
+  // info 更新表单当前值（渲染层输入变化时调用；超时按当前值提交）
+  updateElicitationValues(
+    threadId: string,
+    requestId: string,
+    values: Record<string, AcpElicitationValue>,
+  ): boolean {
+    const state = this.elicitations.get(threadId)?.get(requestId);
+    if (!state) {
+      return false;
+    }
+    state.currentValues = { ...values };
+    return true;
+  }
+
+  // info 用户提交 elicitation（接受/拒绝/取消）
+  respondElicitation(
+    threadId: string,
+    requestId: string,
+    action: AcpElicitationAction,
+    content?: Record<string, AcpElicitationValue>,
+  ): boolean {
+    return this.settleElicitation(threadId, requestId, action, content, false);
+  }
+
+  // info 收敛 elicitation：回写宿主 + 清理定时器 + 关闭渲染层卡片
+  private settleElicitation(
+    threadId: string,
+    requestId: string,
+    action: AcpElicitationAction,
+    content: Record<string, AcpElicitationValue> | undefined,
+    timedOut: boolean,
+  ): boolean {
+    const byRequest = this.elicitations.get(threadId);
+    const state = byRequest?.get(requestId);
+    if (!byRequest || !state) {
+      return false;
+    }
+    byRequest.delete(requestId);
+    if (byRequest.size === 0) {
+      this.elicitations.delete(threadId);
+    }
+    if (state.timer) {
+      clearTimeout(state.timer);
+    }
+    const response = buildElicitationResponse({
+      initial: state.pending.initialValues,
+      current: content ?? state.currentValues,
+      action,
+      timedOut,
+    });
+    try {
+      state.respond(response);
+    } catch {
+      // info 连接已关闭：忽略回写失败
+    }
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      this.emit(runtime, { lifecycle: { kind: 'elicitation_closed', requestId } });
+    }
+    return true;
+  }
+
+  // info 会话关闭/退出：取消全部待填写表单（防渲染层滞留永久卡片）
+  private cancelElicitations(threadId: string, action: AcpElicitationAction = 'cancel'): void {
+    const byRequest = this.elicitations.get(threadId);
+    if (!byRequest) {
+      return;
+    }
+    for (const requestId of [...byRequest.keys()]) {
+      this.settleElicitation(threadId, requestId, action, undefined, false);
+    }
+  }
+
   // info 关闭会话（killOnDrop）
   async closeSession(threadId: string): Promise<void> {
     const runtime = this.sessions.get(threadId);
@@ -1061,11 +1214,29 @@ export class CodeCliAcpService {
     runtime.turnActive = false;
     // info 挂起权限随会话关闭全部取消（respond null → 渲染层卡片收敛）
     this.permissionRouter.cancelAll(threadId);
+    // info 待填写 elicitation 随会话关闭全部取消（防宿主/渲染层永久等待）
+    this.cancelElicitations(threadId);
     try {
       await runtime.conn.kill();
     } catch {
       // info 已退出：忽略
     }
+  }
+
+  /**
+   * 删除当前 ACP 会话（/session delete）
+   * - 关闭子进程、取消权限/elicitation/队列，不创建后继会话（下一条 prompt 走 ensureSession 懒创建）
+   * - 幂等：无会话时仍返回 true（调用方按成功处理，不产生空壳）
+   * @param threadId 线程 id
+   */
+  async deleteSession(threadId: string): Promise<boolean> {
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      this.queueClear(threadId);
+      this.emit(runtime, { lifecycle: { kind: 'session_deleted' } });
+    }
+    await this.closeSession(threadId);
+    return true;
   }
 
   // info 队列管理
@@ -1112,6 +1283,7 @@ export class CodeCliAcpService {
     turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
+    pendingElicitations: PendingElicitation[];
     supportsYolo: boolean;
     yoloAutoAnswer: boolean;
     authMethods: unknown[];
@@ -1130,6 +1302,7 @@ export class CodeCliAcpService {
       turnIdleTimeoutMs: this.turnIdleTimeoutMs,
       queue: [...runtime.queue],
       pendingPermissions: this.permissionRouter.listPending(threadId),
+      pendingElicitations: this.listElicitations(threadId),
       // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
       supportsYolo: Boolean(runtime.preset.supportsYolo),
       yoloAutoAnswer: Boolean(runtime.binding.yoloAutoAnswer),
@@ -1167,6 +1340,7 @@ export class CodeCliAcpService {
       this.clearTurnWatchdog(runtime);
       runtime.turnActive = false;
       this.permissionRouter.cancelAll(threadId);
+      this.cancelElicitations(threadId);
       try {
         await runtime.conn.kill();
       } catch {

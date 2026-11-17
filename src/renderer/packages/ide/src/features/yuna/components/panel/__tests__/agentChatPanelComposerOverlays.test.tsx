@@ -29,6 +29,7 @@ jest.mock('../../common/fileTypeIcons', () => ({
 jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
 jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
 jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+	jest.mock('../AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
 jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
 jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
 jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
@@ -128,3 +129,5 @@ describe('AgentChatPanel Composer 浮层能力', () => {
 		expect(container.querySelector('.ref-plus-menu')).toBeNull();
 	});
 });
+
+

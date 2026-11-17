@@ -4,11 +4,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
+  AcpElicitationValue,
   AcpErrorKind,
   AcpEventPayload,
   AcpPromptBlock,
   AcpSessionInit,
   CliSpawnSpec,
+  PendingElicitation,
   PendingPermission,
 } from '../../../../../shared/types/codeCliAcp';
 import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConfig } from '../../../../../shared/types/codeCli';
@@ -595,6 +597,15 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
       pendingCredentialOverrides.set(threadId, credentialSource);
     }
     try {
+      // info ACP 会话建连前先跑有界 MCP 启动窗口：慢 server 不阻塞会话创建，
+      // info 窗口外仍在途的连接在会话关闭时由 cancelAcpMcpStartup 关闭
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { startAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+        await startAcpMcpStartup(threadId);
+      } catch {
+        // info MCP 启动窗口不可用时不影响 ACP 会话创建
+      }
       const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
       // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
       try {
@@ -708,6 +719,33 @@ export async function acpStopHandler(rawInput: unknown): Promise<{ ok: true } | 
     const { threadId } = unwrapInput<{ threadId: string }>(rawInput);
     getService().stopTurn(requireThreadId(threadId));
     return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info elicitation 应答（update=同步当前值；accept/decline/cancel=提交动作）
+export async function acpElicitationHandler(rawInput: unknown): Promise<{ ok: boolean } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const input = unwrapInput<{
+      threadId: string;
+      requestId: string;
+      action: 'update' | 'accept' | 'decline' | 'cancel';
+      values?: Record<string, AcpElicitationValue>;
+    }>(rawInput);
+    const threadId = requireThreadId(input?.threadId);
+    if (typeof input?.requestId !== 'string' || input.requestId.length === 0) {
+      throw new AcpServiceError('invalid_params', 'requestId is required');
+    }
+    if (input.action === 'update') {
+      const ok = getService().updateElicitationValues(threadId, input.requestId, input.values ?? {});
+      return { ok };
+    }
+    if (input.action !== 'accept' && input.action !== 'decline' && input.action !== 'cancel') {
+      throw new AcpServiceError('invalid_params', 'action is invalid');
+    }
+    const ok = getService().respondElicitation(threadId, input.requestId, input.action, input.values);
+    return { ok };
   } catch (error) {
     return toErrorResponse(error);
   }
@@ -863,6 +901,14 @@ export async function acpCloseHandler(rawInput: unknown): Promise<{ ok: true } |
   try {
     const input = unwrapInput<{ threadId: string }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
+    // info 先取消 MCP 启动窗口：窗口外迟到的连接在落定后立即关闭，不留孤儿
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { cancelAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+      cancelAcpMcpStartup(threadId);
+    } catch {
+      // info MCP 启动窗口不可用时无需清理
+    }
     await getService().closeSession(threadId);
     // info 终端域路由标记随会话关闭解除（防进程级粘滞抑制后续 binding 持久化）
     unmarkTerminalRoutedThread(threadId);
@@ -875,6 +921,39 @@ export async function acpCloseHandler(rawInput: unknown): Promise<{ ok: true } |
       // info 存储层不可用（测试环境）：跳过绑定清理
     }
     return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info /session delete：关闭 ACP 会话并清空线程内容，线程保留为懒后继（不创建空壳会话）
+export async function acpDeleteSessionHandler(rawInput: unknown): Promise<
+  { ok: true; deleted: boolean } | { error: { errorKind: AcpErrorKind; message: string } }
+> {
+  try {
+    const input = unwrapInput<{ threadId: string }>(rawInput);
+    const threadId = requireThreadId(input?.threadId);
+    // info 先取消 MCP 启动窗口（迟到连接关闭，不留孤儿）
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { cancelAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+      cancelAcpMcpStartup(threadId);
+    } catch {
+      // info MCP 启动窗口不可用时无需清理
+    }
+    // info 删除 ACP 会话（幂等；无会话也成功，不创建后继）
+    await getService().deleteSession(threadId);
+    unmarkTerminalRoutedThread(threadId);
+    // info 清空线程内容并保留懒后继：无内容时侧栏不展示，下一条消息落库后再出现
+    let deleted = false;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { resetIdeAcpThreadAfterDelete } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+      deleted = (await resetIdeAcpThreadAfterDelete(threadId)).deleted;
+    } catch {
+      // info 存储层不可用（测试环境）：仅完成 ACP 层删除
+    }
+    return { ok: true, deleted };
   } catch (error) {
     return toErrorResponse(error);
   }
@@ -908,6 +987,7 @@ export async function acpStateHandler(rawInput: unknown): Promise<{
     turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
+    pendingElicitations: PendingElicitation[];
   } | null;
 } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
@@ -926,6 +1006,7 @@ export function getAcpRuntimeSnapshotForThread(threadId: string): {
   turnActive: boolean;
   queue: { id: string; text: string }[];
   pendingPermissions: PendingPermission[];
+  pendingElicitations: PendingElicitation[];
 } | null {
   try {
     if (!serviceInstance) {
@@ -939,6 +1020,7 @@ export function getAcpRuntimeSnapshotForThread(threadId: string): {
       turnActive: snapshot.turnActive,
       queue: snapshot.queue,
       pendingPermissions: snapshot.pendingPermissions,
+      pendingElicitations: snapshot.pendingElicitations,
     };
   } catch {
     // info 服务异常（测试环境/进程退出）：按无会话处理

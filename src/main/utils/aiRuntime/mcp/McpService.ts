@@ -27,6 +27,8 @@ import {
   type McpAuthOperationResult,
 } from './mcpAuthGovernanceCore';
 import { aiLogger } from '../../logger';
+import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
+import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
 
 // info 获取所有 server（配置 + 运行时状态）
 // info 单向可见:过滤 IDE 专属临时 server(ide. 前缀),平台管理页零感知
@@ -436,17 +438,29 @@ let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 // info 失败的重试由 startReconnectLoop 的定时器处理
 async function connectAllAutoStart(): Promise<void> {
   const servers = await McpServerStore.getAll();
-  for (const server of servers) {
-    if (server.autoStart) {
-      try {
-        const info = McpClientRuntime.getRuntimeInfo(server.id);
-        if (info.status === 'disconnected' || info.status === 'error') {
-          await connectMcpServer(server.id);
-        }
-      } catch {
-        // 启动失败不阻塞
-      }
+  const targets = servers.filter((server) => {
+    if (!server.autoStart) {
+      return false;
     }
+    const info = McpClientRuntime.getRuntimeInfo(server.id);
+    return info.status === 'disconnected' || info.status === 'error';
+  });
+  if (targets.length === 0) {
+    return;
+  }
+  // info 启动窗口与 ACP 客户端共用 mcp.startupTimeoutMs：慢 server 不阻塞启动，
+  // info 窗口外仍在途的连接由 MCP manager 继续持有，失败由重连定时器接手
+  const windowMs = resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
+  const tasks = targets.map((server) =>
+    connectMcpServer(server.id).catch((error) => {
+      aiLogger.warn(`[McpService] autoStart 连接失败 ${server.name}:`, error);
+    }),
+  );
+  const window = await runMcpStartupWindow({ tasks, timeoutMs: windowMs });
+  if (window.timedOut) {
+    aiLogger.info(
+      `[McpService] 启动窗口 ${windowMs}ms 到期，${window.pending.length} 个 autoStart server 转后台完成`,
+    );
   }
 }
 

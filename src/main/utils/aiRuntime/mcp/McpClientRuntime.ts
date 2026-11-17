@@ -27,6 +27,8 @@ import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadder
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
+import { resolveMcpStartupTimeoutMs } from './mcpStartupCore';
+import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
 import {
   buildMcpReplayBlockedMessage,
   classifyMcpReplayRisk,
@@ -111,9 +113,6 @@ interface ManagedServer {
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const HEALTH_CHECK_INTERVAL = 60_000;
-
-// info 有界预热超时(ms):启动时预热 MCP 工具,超时后跳过避免阻塞启动
-const PREWARM_TIMEOUT = 3000;
 
 // info 重试退避时间常量
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
@@ -387,7 +386,11 @@ class McpClientRuntimeClass {
   // info 超时后跳过,避免阻塞启动;会话启动后可再次调用异步刷新
   // info 同一 server 的并发预热只执行一次(去重)
   // info 退避期内跳过连接,避免重复失败请求
-  async warmToolsCache(serverId: string, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+  async warmToolsCache(serverId: string, timeoutMs?: number): Promise<void> {
+    const resolvedTimeoutMs =
+      typeof timeoutMs === 'number'
+        ? timeoutMs
+        : resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
     // info 已有缓存数据时直接返回
     const managed = this.servers.get(serverId);
     if (managed && managed.tools.length > 0) return;
@@ -407,7 +410,7 @@ class McpClientRuntimeClass {
     const existing = this.warmRefreshInFlight.get(serverId);
     if (existing) return existing;
 
-    const promise = this.doWarmToolsCache(serverId, timeoutMs)
+    const promise = this.doWarmToolsCache(serverId, resolvedTimeoutMs)
       .catch((error) => {
         aiLogger.warn(`[McpClientRuntime] 预热 ${serverId} 失败`, { error: String(error) });
         // info 连接失败时设置失败退避
@@ -425,30 +428,47 @@ class McpClientRuntimeClass {
   }
 
   // info 预热实现:带超时的连接 + 工具发现
+  // info 超时后连接仍在途时，迟到连接落定后立即关闭，避免窗口外遗留连接/子进程
   private async doWarmToolsCache(serverId: string, timeoutMs: number): Promise<void> {
-    const timer = new Promise<void>((_, reject) => {
-      const handle = setTimeout(() => reject(new Error(`预热超时 ${timeoutMs}ms`)), timeoutMs);
-      handle.unref?.();
+    let timedOut = false;
+    let timerHandle: ReturnType<typeof setTimeout> | null = null;
+    const timer = new Promise<never>((_, reject) => {
+      timerHandle = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`预热超时 ${timeoutMs}ms`));
+      }, timeoutMs);
+      timerHandle.unref?.();
     });
-
+    const connectPromise = this.connect(serverId);
     try {
-      await Promise.race([
-        this.connect(serverId),
-        timer,
-      ]);
+      await Promise.race([connectPromise, timer]);
     } catch {
       // info 超时或连接失败,静默处理,会话启动后可再次刷新
+      if (timedOut) {
+        void connectPromise
+          .then(() => this.disconnect(serverId))
+          .catch(() => {
+            // info 迟到连接本身失败：无需再关闭
+          });
+      }
+    } finally {
+      if (timerHandle) clearTimeout(timerHandle);
     }
   }
 
   // info 批量并发预热:对多个 server 进行并发受控的预热
   // info 使用 batch slice + Promise.allSettled 模式,每批最多并发 concurrency 个
   // info 失败 server 不阻塞其他 server,已缓存 server 由 warmToolsCache 自动跳过
-  async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+  async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs?: number): Promise<void> {
+    const resolvedTimeoutMs =
+      typeof timeoutMs === 'number'
+        ? timeoutMs
+        : resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
+    // info 窗口为 0 时等待全部连接落定；否则每批按窗口并行等待
     for (let i = 0; i < serverIds.length; i += concurrency) {
       const batch = serverIds.slice(i, i + concurrency);
       await Promise.allSettled(
-        batch.map((serverId) => this.warmToolsCache(serverId, timeoutMs)),
+        batch.map((serverId) => this.warmToolsCache(serverId, resolvedTimeoutMs)),
       );
     }
   }
