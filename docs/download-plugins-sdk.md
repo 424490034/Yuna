@@ -66,6 +66,13 @@ pnpm run plugin:sign -- --dir ./my-plugin \
 # 用可信公钥校验签名
 pnpm run plugin:validate -- --dir ./my-plugin \
   --trusted-keys ./secure-output/trusted-keys.json
+
+# 离线校验并导入已签名的市场索引
+pnpm run plugin:market:verify -- ./index.json \
+  --signature ./index.json.sig --trusted-keys ./secure-output/trusted-keys.json
+pnpm run plugin:market:import -- ./index.json \
+  --signature ./index.json.sig --trusted-keys ./secure-output/trusted-keys.json \
+  --url https://plugins.example.com/index.json --data-dir ./plugin-data
 ```
 
 打包与签名共用同一份规范化文件清单：

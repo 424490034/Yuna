@@ -2,6 +2,10 @@
 import { parseArgs } from './args';
 import { initPlugin, type ScaffoldTemplate } from './init';
 import { generateKeyPair } from './keygen';
+import {
+  importMarketplaceIndex,
+  verifyMarketplaceIndexFile,
+} from './marketplace';
 import { packagePlugin } from './package';
 import { signPlugin } from './sign';
 import { validatePlugin } from './validate';
@@ -15,6 +19,8 @@ const HELP = `用法：yuna-plugin <command>
   package <dir> [--out <file>] [--zip] [--json]
   sign <dir> --key <private-key.pem> --key-id <id> [--force] [--json]
   keygen --out <dir> [--key-id <id>] [--json]
+  market verify <index> --signature <file> --trusted-keys <file> [--json]
+  market import <index> --signature <file> --trusted-keys <file> --url <https> --data-dir <dir> [--channel stable|beta] [--json]
 `;
 
 /**
@@ -117,6 +123,46 @@ const run = async (argv: string[]): Promise<Record<string, unknown> | string> =>
     return json
       ? { ok: true, keyId, directory: args.options.out }
       : `generated ${keyId} in ${args.options.out}`;
+  }
+  if (args.command === 'market') {
+    const mode = args.positional[0];
+    const indexFile = args.positional[1];
+    if (!mode || !indexFile) {
+      throw new Error('market 需要 verify/import 与索引路径');
+    }
+    if (!args.options.signature || !args.options['trusted-keys']) {
+      throw new Error('market 需要 --signature 与 --trusted-keys');
+    }
+    if (mode === 'verify') {
+      const result = await verifyMarketplaceIndexFile({
+        indexFile,
+        signatureFile: args.options.signature,
+        trustedKeysFile: args.options['trusted-keys'],
+      });
+      if (json) {
+        return result as unknown as Record<string, unknown>;
+      }
+      return `${result.status}${result.keyId ? ` (${result.keyId})` : ''}`;
+    }
+    if (mode === 'import') {
+      if (!args.options.url || !args.options['data-dir']) {
+        throw new Error('market import 需要 --url 与 --data-dir');
+      }
+      const channel =
+        args.options.channel === 'beta' ? 'beta' : 'stable';
+      const result = await importMarketplaceIndex({
+        indexFile,
+        signatureFile: args.options.signature,
+        trustedKeysFile: args.options['trusted-keys'],
+        dataDir: args.options['data-dir'],
+        url: args.options.url,
+        channel,
+      });
+      return json
+        ? { ok: true, ...result }
+        : `imported ${result.plugins} plugins into ${result.cachePath}`;
+    }
+    throw new Error(`未知 market 子命令：${mode}`);
   }
   throw new Error(`未知命令：${args.command}`);
 };

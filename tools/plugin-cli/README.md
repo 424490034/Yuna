@@ -9,6 +9,8 @@ yuna-plugin keygen --out ./secure-output --key-id local-dev
 yuna-plugin sign ./my-plugin --key ./secure-output/private-key.pem --key-id local-dev
 yuna-plugin validate ./my-plugin --trusted-keys ./secure-output/trusted-keys.json
 yuna-plugin package ./my-plugin --out ./dist/my-plugin.yunaext
+yuna-plugin market verify ./index.json --signature ./index.json.sig --trusted-keys ./secure-output/trusted-keys.json
+yuna-plugin market import ./index.json --signature ./index.json.sig --trusted-keys ./secure-output/trusted-keys.json --url https://plugins.example.com/index.json --data-dir ./plugin-data
 ```
 
 - `validate` 不执行插件代码。

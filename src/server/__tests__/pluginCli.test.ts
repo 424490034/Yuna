@@ -1,11 +1,16 @@
 /**
  * @jest-environment node
  */
-import { readFile, rm, mkdtemp } from 'node:fs/promises';
+import { sign } from 'node:crypto';
+import { readFile, rm, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { initPlugin } from '../../../tools/plugin-cli/src/init';
 import { generateKeyPair } from '../../../tools/plugin-cli/src/keygen';
+import {
+  importMarketplaceIndex,
+  verifyMarketplaceIndexFile,
+} from '../../../tools/plugin-cli/src/marketplace';
 import { packagePlugin, sha256File } from '../../../tools/plugin-cli/src/package';
 import { signPlugin } from '../../../tools/plugin-cli/src/sign';
 import { validatePlugin } from '../../../tools/plugin-cli/src/validate';
@@ -63,6 +68,70 @@ describe('插件开发工具链', () => {
     initPlugin({ directory, template: 'declarative' });
     const report = await validatePlugin(directory);
     expect(report.ok).toBe(true);
+  });
+
+  it('离线市场索引验签、导入与撤销', async () => {
+    const keysDir = path.join(root, 'market-keys');
+    generateKeyPair({ directory: keysDir, keyId: 'market-key' });
+    const privateKey = await readFile(
+      path.join(keysDir, 'private-key.pem'),
+      'utf8',
+    );
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      sequence: 1,
+      plugins: [{ id: 'demo.market', version: '1.0.0' }],
+    });
+    const indexFile = path.join(root, 'market-index.json');
+    const signatureFile = path.join(root, 'market-index.json.sig');
+    await writeFile(indexFile, raw, 'utf8');
+    await writeFile(
+      signatureFile,
+      JSON.stringify({
+        version: 1,
+        algorithm: 'ed25519',
+        keyId: 'market-key',
+        signature: sign(null, Buffer.from(raw, 'utf8'), privateKey).toString(
+          'base64',
+        ),
+      }),
+      'utf8',
+    );
+    const trustedKeysFile = path.join(keysDir, 'trusted-keys.json');
+    const verified = await verifyMarketplaceIndexFile({
+      indexFile,
+      signatureFile,
+      trustedKeysFile,
+    });
+    expect(verified.status).toBe('verified');
+
+    const dataDir = path.join(root, 'market-data');
+    const imported = await importMarketplaceIndex({
+      indexFile,
+      signatureFile,
+      trustedKeysFile,
+      dataDir,
+      url: 'https://plugins.example.com/index.json',
+      channel: 'stable',
+    });
+    expect(imported.plugins).toBe(1);
+    const cache = JSON.parse(
+      await readFile(imported.cachePath, 'utf8'),
+    ) as Record<string, unknown>;
+    expect(cache.signerKeyId).toBe('market-key');
+
+    const trust = JSON.parse(
+      await readFile(trustedKeysFile, 'utf8'),
+    ) as { keys: Array<Record<string, unknown>> };
+    trust.keys[0].revokedAt = '2025-01-01T00:00:00.000Z';
+    await writeFile(trustedKeysFile, JSON.stringify(trust), 'utf8');
+    const revoked = await verifyMarketplaceIndexFile({
+      indexFile,
+      signatureFile,
+      trustedKeysFile,
+      now: Date.parse('2025-06-01T00:00:00.000Z'),
+    });
+    expect(revoked.status).toBe('revoked');
   });
 
   it('仓库示例插件通过校验', async () => {

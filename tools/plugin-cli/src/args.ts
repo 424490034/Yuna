@@ -19,6 +19,10 @@ const VALUE_OPTIONS = new Set([
   'template',
   'id',
   'dir',
+  'signature',
+  'url',
+  'channel',
+  'data-dir',
 ]);
 
 /**

@@ -103,6 +103,6 @@ pnpm run plugin:keygen -- --out ./secure-output --key-id yuna-official-2026-01
 ## 5. 当前边界
 
 - 在线市场已支持可选远程 HTTPS 索引，见 [下载插件市场](./download-plugins-marketplace.md)；市场索引与插件包共用密钥生命周期，撤销后缓存也会验签失败。
-- 私有市场通过 `YUNA_PLUGIN_MARKET_URL` 或 `marketplace-source.json` 指向自有 HTTPS 索引；离线导入/校验流程仍待补齐。
+- 私有市场通过 `YUNA_PLUGIN_MARKET_URL` 或 `marketplace-source.json` 指向自有 HTTPS 索引；离线场景可用 `pnpm run plugin:market:verify` 校验后，再执行 `pnpm run plugin:market:import` 导入本地缓存。
 - 签名验证与文件读取之间仍存在本地 TOCTOU 窗口；高安全场景应结合操作系统文件权限与受控安装目录。
 - 已安装历史未签名插件不会被强制删除，后续可通过重新签名安装包完成迁移。

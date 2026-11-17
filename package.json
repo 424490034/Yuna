@@ -90,6 +90,8 @@
     "package:test": "node scripts/package-timer.mjs --test",
     "package:flatpak:host": "node scripts/package-flatpak-native-host.mjs",
     "plugin:keygen": "tsx tools/plugin-cli/src/cli.ts keygen",
+    "plugin:market:verify": "tsx tools/plugin-cli/src/cli.ts market verify",
+    "plugin:market:import": "tsx tools/plugin-cli/src/cli.ts market import",
     "plugin:sign": "tsx tools/plugin-cli/src/cli.ts sign",
     "plugin:validate": "tsx tools/plugin-cli/src/cli.ts validate",
     "plugin:package": "tsx tools/plugin-cli/src/cli.ts package",
