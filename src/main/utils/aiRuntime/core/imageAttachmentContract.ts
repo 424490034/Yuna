@@ -6,6 +6,14 @@
  * 新增存储形态 = 注册新适配器，内环与既有适配器零改动（开闭原则）。
  */
 
+import type { ProviderImageBudgetIdentity } from './providerImageBudgetCore';
+
+/** 附件读取运行时选项（按本轮 provider 能力收紧图片预算） */
+export interface ImageAttachmentResolveOptions {
+	/** 本轮模型 provider 身份（已知宿主按各自预算预处理） */
+	providerIdentity?: ProviderImageBudgetIdentity;
+}
+
 /** 附件图片读取决议：dataUrl=null 表示不承接或读取失败（调用方落占位文案） */
 export type ImageAttachmentResolution = {
 	/** 内联 dataUrl（发送前已按 provider 限制压缩）；null=读取失败 */
@@ -19,7 +27,11 @@ export interface ImageAttachmentAdapter {
 	/** 本适配器承接的 relPath 前缀（含尾斜杠，如 '.yuna/attachments/'） */
 	prefix: string;
 	/** 读取附件为内联 dataUrl（发送前压缩）；文件缺失/不可读时 dataUrl=null */
-	resolveDataUrl(relPath: string, expectedSha256?: string): Promise<ImageAttachmentResolution>;
+	resolveDataUrl(
+		relPath: string,
+		expectedSha256?: string,
+		options?: ImageAttachmentResolveOptions,
+	): Promise<ImageAttachmentResolution>;
 }
 
 /** 已注册适配器（prefix → adapter；同前缀重注册覆盖） */
@@ -42,6 +54,7 @@ export function resetImageAttachmentAdaptersForTest(): void {
 export async function resolveImageAttachmentDataUrl(
 	relPath: string,
 	expectedSha256?: string,
+	options?: ImageAttachmentResolveOptions,
 ): Promise<ImageAttachmentResolution> {
 	let best: ImageAttachmentAdapter | null = null;
 	let bestLength = -1;
@@ -54,5 +67,5 @@ export async function resolveImageAttachmentDataUrl(
 	if (!best) {
 		return { dataUrl: null, stale: false };
 	}
-	return best.resolveDataUrl(relPath, expectedSha256);
+	return best.resolveDataUrl(relPath, expectedSha256, options);
 }

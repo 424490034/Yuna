@@ -59,6 +59,7 @@ import {
 import {
 	registerImageAttachmentAdapter,
 	resolveImageAttachmentDataUrl,
+	type ImageAttachmentResolveOptions,
 } from '../../core/imageAttachmentContract';
 // info 内置提示词目录（覆盖优先解析 / 变量插值），目录提示词运行时取值
 import {
@@ -7844,7 +7845,7 @@ export async function buildIdeToolSet(
           // info 超限大图降级压缩（压缩后总能拿到视觉信息）：5MB 上限内直读；
           // 超限时预处理缩到 4MB/2048 内再回注，压缩失败才拒绝（原图直发必 400 无意义）
           if (stat.size > VIEW_IMAGE_MAX_BYTES) {
-            const pre = await preprocessImageForSend(buf);
+    const pre = await preprocessImageForSend(buf);
             if (!pre.ok) {
               return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}），且压缩失败（${pre.kind}: ${pre.detail}），请缩小后重试`;
             }
@@ -17410,6 +17411,7 @@ export interface IdeChatHistoryItem {
 async function readAttachmentDataUrl(
   relPath: string,
   expectedSha256?: string,
+  options?: ImageAttachmentResolveOptions,
 ): Promise<{ dataUrl: string | null; stale: boolean }> {
   if (!relPath.startsWith(ATTACHMENT_RELPATH_PREFIX)) {
     return { dataUrl: null, stale: false };
@@ -17432,7 +17434,11 @@ async function readAttachmentDataUrl(
     // 超限大图不再直发 base64（Anthropic 5MB/8000px 直接 400）；失败回退原图尽力交付
     let outBuf: Buffer = buf;
     let outMime = mime;
-    const pre = await preprocessImageForSend(buf);
+    const pre = await preprocessImageForSend(buf, {
+      ...(options?.providerIdentity
+        ? { providerIdentity: options.providerIdentity }
+        : {}),
+    });
     if (pre.ok) {
       outBuf = pre.buffer;
       outMime = pre.mimeType;
@@ -17501,6 +17507,7 @@ async function dumpRequestSnapshot(input: {
  * 图片内联后从文本副本移除其 `@虚拟附件路径` token，避免模型按工作区路径检索磁盘 */
 async function buildModelMessage(
   item: IdeChatHistoryItem,
+  options?: ImageAttachmentResolveOptions,
 ): Promise<ModelMessage> {
   // info 附件引用读取：blocks 优先（落库引用块回读），无 blocks 回退 parts 扫描（旧记录兼容）
   const refs =
@@ -17537,6 +17544,7 @@ async function buildModelMessage(
     const { dataUrl, stale } = await resolveImageAttachmentDataUrl(
       ref.relPath,
       ref.sha256,
+      options,
     );
     if (dataUrl) {
       inlinedImagePaths.push(ref.relPath);
@@ -21809,6 +21817,17 @@ export async function runIdeChatTurn(
     const goalInjectedHistory = turnInjectSection
       ? appendTurnContextToLastUser(contextInjectedHistory, turnInjectSection)
       : contextInjectedHistory;
+    // info 图片预算身份：per-provider 内联图片/请求体预算解析入参（厂商 + 协议 + 端点 + OAuth 类型）；
+    // info 同时用于附件预处理按 provider 能力降采样，避免历史图片直发超限
+    const imageBudgetIdentity: ProviderImageBudgetIdentity = {
+      vendorId: resolution.config.vendorId,
+      apiProtocol: resolution.config.apiProtocol,
+      modelId: resolution.config.modelId,
+      baseUrl: resolution.config.baseUrl,
+      ...(resolution.config.oauthAuth
+        ? { oauthProvider: resolution.config.oauthAuth.provider }
+        : {}),
+    };
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
     // info 最近一次 provider usage 锚（最后一条带用量的 assistant 消息下标 + 输入 token），供输出预算命中
@@ -21882,7 +21901,11 @@ export async function runIdeChatTurn(
         }
         continue;
       }
-      messages.push(await buildModelMessage(item));
+      messages.push(
+        await buildModelMessage(item, {
+          providerIdentity: imageBudgetIdentity,
+        }),
+      );
     }
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
@@ -22502,16 +22525,6 @@ export async function runIdeChatTurn(
             ),
         })
       : createLanguageModel(resolution.config);
-    // info 图片预算身份：per-provider 内联图片/请求体预算解析入参（厂商 + 协议 + 端点 + OAuth 类型）
-    const imageBudgetIdentity: ProviderImageBudgetIdentity = {
-      vendorId: resolution.config.vendorId,
-      apiProtocol: resolution.config.apiProtocol,
-      modelId: resolution.config.modelId,
-      baseUrl: resolution.config.baseUrl,
-      ...(resolution.config.oauthAuth
-        ? { oauthProvider: resolution.config.oauthAuth.provider }
-        : {}),
-    };
     // info 端点单图字节上限（协议/厂商口径；未登记为 undefined 表示不施加限制）
     const imagePayloadLimitBytes = resolveImageLimitAxes(imageBudgetIdentity).maxImagePayloadBytes;
     // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
