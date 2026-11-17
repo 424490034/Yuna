@@ -174,6 +174,7 @@ import { recordReviewShardUsages } from '../../../aiRuntime/ide/review/reviewCos
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
 import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
+import { controlCleanseRun, type CleanseControlAction } from '../../../aiRuntime/ide/cleanse/cleanseRunControl';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
 // info 检查点回退：锚点反查 + 活动检查点清理
@@ -10232,6 +10233,16 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'run-not-found' };
       }
       return { ok: true, run: snapshot };
+    }
+    // info cleanse 运行控制（暂停/恢复/取消；同文件所有权冲突时按需暂停或取消）
+    case 'cleanse:control': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const runId = asString(payload.runId);
+      const action = asString(payload.action);
+      if (!runId || (action !== 'pause' && action !== 'resume' && action !== 'cancel')) {
+        return { ok: false, error: 'invalid-cleanse-payload' };
+      }
+      return controlCleanseRun(runId, action as CleanseControlAction);
     }
     // info 用户「继续」：优先原样续跑未被回答的 prompt，否则注入隐藏续跑指令
     case 'chat:continue': {

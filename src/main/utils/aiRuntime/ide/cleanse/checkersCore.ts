@@ -6,7 +6,13 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { CLEANSE_CHECKER_CATALOG } from './checkersCatalog';
-import type { CleanseCheckerEntry, CleanseDiscoveryOptions, DiscoveredChecker } from './cleanseTypes';
+import type {
+  CleanseCheckerEntry,
+  CleanseDiscoveryOptions,
+  CleanseDiscoveryResult,
+  CleanseSkippedChecker,
+  DiscoveredChecker,
+} from './cleanseTypes';
 
 /** 遍历项目时跳过的目录（依赖/构建产物不入清单） */
 const IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
@@ -29,27 +35,71 @@ const MAX_SCAN_FILES = 20_000;
 
 /**
  * 发现项目内可执行的检查器：
- * 配置通道（标记文件存在）&& 二进制通道（可执行探测命中）双闸同时通过才检出。
+ * 配置通道（标记文件存在）&& 二进制通道（工程包装器或可执行探测命中）双闸同时通过才检出。
  */
 export async function discoverCleanseCheckers(
   projectCwd: string,
   options: CleanseDiscoveryOptions = {},
 ): Promise<DiscoveredChecker[]> {
+  const result = await discoverCleanseCatalog(projectCwd, options);
+  return result.checkers;
+}
+
+/**
+ * 发现检查器并同时产出缺失清单：
+ * 标记命中但可执行缺失的条目进入 skipped（明确提示，不静默丢弃）。
+ */
+export async function discoverCleanseCatalog(
+  projectCwd: string,
+  options: CleanseDiscoveryOptions = {},
+): Promise<CleanseDiscoveryResult> {
   const root = path.resolve(projectCwd);
   const files = await listProjectFiles(root);
   const probe = options.probeBinaries ?? defaultProbe;
-  const found: DiscoveredChecker[] = [];
+  const checkers: DiscoveredChecker[] = [];
+  const skipped: CleanseSkippedChecker[] = [];
   for (const entry of CLEANSE_CHECKER_CATALOG) {
+    // info 测试套件检查器默认不纳入清理，避免常规清理触发全量测试
+    if (entry.testsOnly && options.includeTests !== true) continue;
     const roots = matchRoots(entry, files);
     if (roots.length === 0) continue;
-    const resolved = await probe(entry.binaries);
+    let resolved: ReadonlyMap<string, string | undefined> | undefined;
     for (const markerRoot of roots) {
-      const binary = entry.binaries.map(name => resolved.get(name)).find(value => value !== undefined);
-      if (!binary) continue;
-      found.push(toDiscovered(entry, markerRoot, binary));
+      // info 工程内包装器优先（无需 PATH，且版本与工程一致）
+      const wrapper = resolveWrapper(entry, markerRoot, files, root);
+      let binary = wrapper;
+      if (!binary) {
+        resolved ??= await probe(entry.binaries);
+        binary = entry.binaries.map(name => resolved?.get(name)).find(value => value !== undefined);
+      }
+      if (!binary) {
+        skipped.push({
+          label: `${entry.label} (${markerRoot})`,
+          language: entry.language,
+          reason: `executable not found: ${entry.binaries.join(' or ')}`,
+        });
+        continue;
+      }
+      checkers.push(toDiscovered(entry, markerRoot, binary));
     }
   }
-  return found;
+  return { checkers, skipped };
+}
+
+/** 命中工程内包装器：按声明顺序返回首个存在的绝对路径 */
+function resolveWrapper(
+  entry: CleanseCheckerEntry,
+  markerRoot: string,
+  files: readonly string[],
+  projectCwd: string,
+): string | undefined {
+  if (!entry.wrapperFiles?.length) return undefined;
+  const available = new Set(files.map(file => file.toLowerCase()));
+  for (const name of entry.wrapperFiles) {
+    const relative = markerRoot === '.' ? name : `${markerRoot}/${name}`;
+    if (available.has(relative.toLowerCase())) return path.resolve(projectCwd, relative);
+  }
+  return undefined;
 }
 
 /** 递归列出项目相对文件路径（POSIX 分隔符，跳过忽略目录，超限截断） */

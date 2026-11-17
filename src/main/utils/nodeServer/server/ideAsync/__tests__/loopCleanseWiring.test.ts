@@ -227,4 +227,16 @@ describe('/cleanse 与 cleanse RPC 入口', () => {
     expect(res.ok).toBe(false);
     expect(res.error).toBe('run-not-found');
   });
+
+  it('cleanse:control 参数非法拒绝', async () => {
+    const res = await chatRpc(makeChatProps('cleanse:control', [{ runId: 'run-1', action: 'flush' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('invalid-cleanse-payload');
+  });
+
+  it('cleanse:control 未知或已结束运行返回 run-not-active', async () => {
+    const res = await chatRpc(makeChatProps('cleanse:control', [{ runId: 'run-none', action: 'pause' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('run-not-active');
+  });
 });

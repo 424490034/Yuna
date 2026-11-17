@@ -16,6 +16,11 @@ export type CleanseParserKind =
   | 'tsc'
   | 'eslint'
   | 'stylelint'
+  | 'kotlin'
+  | 'gradle'
+  | 'javac'
+  | 'dotnet'
+  | 'clang-tidy'
   | 'generic';
 
 /** 检查器进程输出（送入解析器的原始素材） */
@@ -53,7 +58,7 @@ export type CleanseProbe = (names: readonly string[]) => Promise<ReadonlyMap<str
 
 /** 检查器表条目：一门语言的一个检查器（数据驱动，新增语言只加表） */
 export interface CleanseCheckerEntry {
-  /** 家族前缀（用于发现结果 id，如 rust/go/python/jsts/css） */
+  /** 家族前缀（用于发现结果 id，如 rust/go/python/jsts/css/jvm） */
   family: string;
   /** 条目短名（如 clippy、ruff） */
   id: string;
@@ -69,12 +74,16 @@ export interface CleanseCheckerEntry {
   sourceExtensions?: string[];
   /** 二进制通道：按序探测的可执行名 */
   binaries: string[];
+  /** 包装器文件：优先于二进制探测（按序命中，如 gradlew/gradlew.bat） */
+  wrapperFiles?: string[];
   /** 发现/诊断命令参数（二进制名之后的部分） */
   args: string[];
   /** 验证命令参数（修复后重跑用；缺省复用 args） */
   verifyArgs?: string[];
   /** 输出解析格式 */
   parser: CleanseParserKind;
+  /** 测试套件检查器：默认不参与常规清理，需显式开启 includeTests */
+  testsOnly?: boolean;
 }
 
 /** 发现结果：项目内可实际执行的检查器 */
@@ -105,4 +114,24 @@ export interface DiscoveredChecker {
 export interface CleanseDiscoveryOptions {
   /** 二进制探测函数；缺省用 where/which 真实探测 */
   probeBinaries?: CleanseProbe;
+  /** 同时纳入测试套件检查器（缺省不纳��，避免清理时跑全量测试） */
+  includeTests?: boolean;
+}
+
+/** 缺失/跳过检查器记录（清单通道：明确提示不可用检查器与原因） */
+export interface CleanseSkippedChecker {
+  /** 展示名（含命中根目录） */
+  label: string;
+  /** 语言显示名 */
+  language: string;
+  /** 跳过原因（可执行缺失等） */
+  reason: string;
+}
+
+/** 检查器发现结果（检出清单 + 缺失清单双通道） */
+export interface CleanseDiscoveryResult {
+  /** 可实际执行的检查器 */
+  checkers: DiscoveredChecker[];
+  /** 因可执行缺失跳过的检查器（明确提示，不静默丢弃） */
+  skipped: CleanseSkippedChecker[];
 }

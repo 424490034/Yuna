@@ -28,6 +28,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: ['test', '--no-fail-fast'],
     verifyArgs: ['test', '--no-fail-fast'],
     parser: 'rust-test',
+    testsOnly: true,
   },
   // Go：go.mod 标记 + go 二进制；golangci 配置文件单独标记
   {
@@ -89,6 +90,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: ['-q', '--tb=short'],
     verifyArgs: ['-q', '--tb=short'],
     parser: 'pytest',
+    testsOnly: true,
   },
   // JS/TS：package.json / tsconfig / eslint 配置标记
   {
@@ -124,6 +126,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: [],
     verifyArgs: [],
     parser: 'pytest',
+    testsOnly: true,
   },
   // CSS：stylelint 配置标记
   {
@@ -136,5 +139,60 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: ['**/*.{css,scss,sass,less}', '--formatter', 'json', '--allow-empty-input'],
     verifyArgs: ['**/*.{css,scss,sass,less}', '--formatter', 'json', '--allow-empty-input'],
     parser: 'stylelint',
+  },
+  // JVM（Java/Kotlin/Scala）：Gradle 构建标记，优先用工程内包装器
+  {
+    family: 'jvm',
+    id: 'gradle-check',
+    label: 'Gradle check',
+    language: 'JVM',
+    markerFiles: ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'],
+    sourceExtensions: ['.java', '.kt', '.kts', '.scala'],
+    binaries: ['gradle'],
+    wrapperFiles: ['gradlew', 'gradlew.bat', 'gradlew.cmd'],
+    args: ['check', '-x', 'test', '--console=plain', '--no-daemon'],
+    verifyArgs: ['check', '-x', 'test', '--console=plain', '--no-daemon'],
+    parser: 'gradle',
+  },
+  // JVM：Maven 构建标记，优先用工程内包装器
+  {
+    family: 'jvm',
+    id: 'maven-verify',
+    label: 'Maven verify',
+    language: 'JVM',
+    markerFiles: ['pom.xml'],
+    sourceExtensions: ['.java', '.kt'],
+    binaries: ['mvn'],
+    wrapperFiles: ['mvnw', 'mvnw.cmd'],
+    args: ['-q', '-DskipTests', '-DskipITs', 'verify'],
+    verifyArgs: ['-q', '-DskipTests', '-DskipITs', 'verify'],
+    parser: 'javac',
+  },
+  // C/C++：编译数据库标记 + clang-tidy 批跑器
+  {
+    family: 'cpp',
+    id: 'clang-tidy',
+    label: 'clang-tidy',
+    language: 'C/C++',
+    markerFiles: ['compile_commands.json'],
+    sourceExtensions: ['.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'],
+    binaries: ['run-clang-tidy', 'run-clang-tidy.py'],
+    args: ['-quiet', '-p', '.'],
+    verifyArgs: ['-quiet', '-p', '.'],
+    parser: 'clang-tidy',
+  },
+  // .NET：解决方案/工程标记 + dotnet build
+  {
+    family: 'dotnet',
+    id: 'dotnet-build',
+    label: 'dotnet build',
+    language: '.NET',
+    markerPattern:
+      '(?:^|[/\\\\])(?:[^/\\\\]+\\.(?:sln|slnx|csproj|fsproj|vbproj))$',
+    sourceExtensions: ['.cs', '.fs', '.vb'],
+    binaries: ['dotnet'],
+    args: ['build', '--no-restore', '--nologo', '--verbosity', 'quiet'],
+    verifyArgs: ['build', '--no-restore', '--nologo', '--verbosity', 'quiet'],
+    parser: 'dotnet',
   },
 ];

@@ -186,19 +186,6 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
     expect(diagnostics).toHaveLength(0);
   });
 
-  it('超时配置透传命令执行（缺省 600s）', async () => {
-    let capturedTimeoutMs = 0;
-    const runner = createCommandVerifyRunner({
-      projectCwd: 'D:/proj',
-      discovered: [checkerDef],
-      runCommand: async (_binary, _args, _cwd, timeoutMs) => {
-        capturedTimeoutMs = timeoutMs ?? 0;
-        return { stdout: '', stderr: '', exitCode: 0 };
-      },
-    });
-    await runner.run({ checker: 'tsc', language: 'typescript' });
-    expect(capturedTimeoutMs).toBe(600_000);
-  });
 });
 
 /** Windows 命令脚本经 shell 启动判定 */

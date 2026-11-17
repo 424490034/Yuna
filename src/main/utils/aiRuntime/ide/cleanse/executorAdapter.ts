@@ -43,6 +43,37 @@ const VERIFY_COMMAND_TIMEOUT_MS = 600_000;
 /** 验证命令输出捕获上限（字节；与 git 封装同档防大输出爆内存） */
 const VERIFY_COMMAND_MAX_BUFFER = 32 * 1024 * 1024;
 
+/** 验证检查器名别名（语言族名 → 发现条目 id 段/可执行名） */
+const VERIFY_CHECKER_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  'cargo-clippy': ['clippy', 'cargo'],
+  'golangci-lint': ['golangci'],
+  gradle: ['gradle-check', 'maven-verify'],
+  dotnet: ['dotnet-build'],
+};
+
+/** 去掉可执行扩展名（Windows 包装器 .cmd/.bat/.exe） */
+function binaryStem(binary: string): string {
+  return path.basename(binary).replace(/\.(?:exe|cmd|bat)$/i, '');
+}
+
+/** 在已发现清单中按检查器名或别名命中条目 */
+function findVerifyTarget(
+  discovered: readonly DiscoveredChecker[],
+  checkerName: string,
+): DiscoveredChecker | undefined {
+  const names = [checkerName, ...(VERIFY_CHECKER_ALIASES[checkerName] ?? [])];
+  for (const name of names) {
+    const entry = discovered.find(
+      (item) =>
+        item.id.split(':').includes(name) ||
+        binaryStem(item.binary) === name ||
+        item.label.toLowerCase() === name.toLowerCase(),
+    );
+    if (entry) return entry;
+  }
+  return undefined;
+}
+
 /** 子代理派发请求（修复执行器向子代理基建提交的最小契约） */
 export interface CleanseSubagentRequest {
   /** 修复任务书（批上下文提示词，含诊断定位与语言约束） */
@@ -150,8 +181,8 @@ export function createCommandVerifyRunner(deps: CleanseVerifyRunnerDeps): Cleans
   const discovered = deps.discovered ?? [];
   return {
     async run(checker: CleanseVerifyChecker): Promise<CleanseDiagnostic[]> {
-      // info 按检查器名命中清单：验证只重跑已发现且可执行的检查器
-      const entry = discovered.find((item) => item.id.includes(`:${checker.checker}:`) || path.basename(item.binary) === checker.checker);
+      // info 按检查器名/别名命中清单：验证只重跑已发现且可执行的检查器
+      const entry = findVerifyTarget(discovered, checker.checker);
       if (!entry) {
         return [];
       }
