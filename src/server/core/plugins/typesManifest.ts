@@ -69,6 +69,8 @@ export type PluginSignatureStatus =
   | 'missing'
   | 'invalid'
   | 'untrusted'
+  | 'revoked'
+  | 'expired'
   | 'error';
 
 /** 包完整性状态 */

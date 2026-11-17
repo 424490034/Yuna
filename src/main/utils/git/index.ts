@@ -1,8 +1,9 @@
 import { exec } from 'child_process';
-import simpleGit, {
-  BranchSummary,
-  DefaultLogFields,
-  SimpleGit,
+import {
+  simpleGit,
+  type BranchSummary,
+  type DefaultLogFields,
+  type SimpleGit,
 } from 'simple-git';
 
 /**

@@ -399,6 +399,23 @@ FunctionEnd
     WriteRegStr HKCR "Applications\yuna.exe\shell\open\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
     WriteRegStr HKCR "Applications\yuna.exe\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
 
+    ; 下载中心协议与种子文件关联指向当前安装目录
+    WriteRegStr HKCR "yuna" "" "URL:yuna"
+    WriteRegStr HKCR "yuna" "URL Protocol" ""
+    WriteRegStr HKCR "yuna\shell\open\command" "" '"$INSTDIR\yuna.exe" "%1"'
+    WriteRegStr HKCR "magnet" "" "URL:magnet"
+    WriteRegStr HKCR "magnet" "URL Protocol" ""
+    WriteRegStr HKCR "magnet\shell\open\command" "" '"$INSTDIR\yuna.exe" "%1"'
+    WriteRegStr HKCR ".torrent\OpenWithProgids" "Yuna.torrent" ""
+
+    ; 清理开发环境写入的当前用户 yuna 协议覆盖
+    ReadRegStr $R9 HKCU "Software\Classes\yuna\shell\open\command" ""
+    ${if} $R9 != '"$INSTDIR\yuna.exe" "%1"'
+        WriteRegStr HKCU "Software\Classes\yuna" "" "URL:yuna"
+        WriteRegStr HKCU "Software\Classes\yuna" "URL Protocol" ""
+        WriteRegStr HKCU "Software\Classes\yuna\shell\open\command" "" '"$INSTDIR\yuna.exe" "%1"'
+    ${endif}
+
     ; 添加对特定文件类型的支持
     ; ncm为默认操作方式注册
     WriteRegStr HKCR ".ncm" "" "ncm_file"
@@ -617,6 +634,21 @@ FunctionEnd
 
     ; 删除打开方式支持
     DeleteRegKey HKCR "Applications\yuna.exe"
+
+    ; 删除下载中心协议与种子文件关联
+    ReadRegStr $R9 HKCR "yuna\shell\open\command" ""
+    ${if} $R9 == '"$INSTDIR\yuna.exe" "%1"'
+        DeleteRegKey HKCR "yuna"
+    ${endif}
+    ReadRegStr $R9 HKCR "magnet\shell\open\command" ""
+    ${if} $R9 == '"$INSTDIR\yuna.exe" "%1"'
+        DeleteRegKey HKCR "magnet"
+    ${endif}
+    DeleteRegValue HKCR ".torrent\OpenWithProgids" "Yuna.torrent"
+    ReadRegStr $R9 HKCU "Software\Classes\yuna\shell\open\command" ""
+    ${if} $R9 == '"$INSTDIR\yuna.exe" "%1"'
+        DeleteRegKey HKCU "Software\Classes\yuna"
+    ${endif}
 
     ; 删除特定文件类型支持
 

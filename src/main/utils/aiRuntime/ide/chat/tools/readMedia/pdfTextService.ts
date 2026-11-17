@@ -6,6 +6,7 @@
 
 import { readFile, stat } from 'node:fs/promises';
 
+import { loadPdfJs } from '../../../../../pdf/pdfjsLoader';
 import {
   buildPdfTextValue,
   DEFAULT_PDF_LIMITS,
@@ -23,8 +24,7 @@ import { mediaReadFailure, type MediaReadResult } from './mediaReadCoreTypes';
 /** 默认解析器加载：动态导入 pdfjs-dist，缺失时返回 null */
 const defaultPdfLoader: PdfParserLoader = async () => {
   try {
-    const module = await import('pdfjs-dist');
-    return module as unknown as PdfParserModule;
+    return (await loadPdfJs()) as unknown as PdfParserModule;
   } catch {
     return null;
   }
@@ -77,7 +77,6 @@ export async function extractPdfText(input: {
   }
   let document: PdfParserDocument | null = null;
   try {
-    parser.GlobalWorkerOptions.workerSrc = '';
     document = await parser.getDocument({
       data: new Uint8Array(fileBytes),
       useSystemFonts: true,

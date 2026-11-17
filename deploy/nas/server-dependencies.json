@@ -7,16 +7,20 @@
     "@motrix/nat-api": "0.3.4",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "axios": "1.18.1",
+    "axios": "1.21.1",
     "default-gateway": "6.0.3",
     "express": "4.22.2",
     "ipaddr.js": "2.4.0",
     "quickjs-wasi": "3.0.2",
     "semver": "7.8.5",
-    "tar": "7.5.19",
+    "tar": "7.5.23",
     "ws": "8.21.0",
     "yauzl": "2.10.0",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "proxy-addr": "2.0.8",
+    "body-parser": "1.20.9"
   },
   "devDependencies": {
     "@types/express": "5.0.6",

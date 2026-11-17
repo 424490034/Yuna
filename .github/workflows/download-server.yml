@@ -48,6 +48,9 @@ jobs:
       - name: Server Jest tests
         run: pnpm exec jest src/server --runInBand
 
+      - name: PDF extraction smoke
+        run: pnpm run smoke:pdf
+
       - name: Download CLI tests
         run: pnpm --dir tools/download-cli test
 

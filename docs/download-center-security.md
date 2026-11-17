@@ -61,7 +61,14 @@
 | 未配置可信代理时忽略转发头 | 防止伪造 IP | 反向代理部署时显式配置可信代理 |
 | 历史签名与读取存在本地 TOCTOU | 本地文件系统能力 | 受控安装目录与操作系统 ACL |
 | 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记 `Unsigned`；新安装与更新默认拒绝 |
-| 依赖审计存在高危/严重项 | 官方 registry 快照 `2026-11-17`：critical 3、high 92、moderate 95、low 16；包含 `simple-git`、`proxy-addr`、`@modelcontextprotocol/sdk`、`axios`、`sharp`、`undici` 等 | 修复需升级依赖并更新 lockfile，当前仓库规则禁止修改 lockfile；待用户批准后升级并用 `pnpm run security:audit` 复核 |
+| 依赖审计中危项 | 官方 registry 快照 `2026-11-17`：critical 0、high 0、moderate 23、low 2 | 中危按发布节奏继续升级；每次发布执行 `pnpm run security:audit` 并归档，出现 critical/high 时阻断 |
+
+### 7.1 依赖治理
+
+- 直接依赖已升级到修复版本：`simple-git@4.1`、`@modelcontextprotocol/sdk@1.32`、`axios@1.21`、`sharp@0.35`、`undici@7.30`、`zod@4.6`、`tar@7.5.23`、`music-metadata@11.16`、`systeminformation@5.33`、`node-forge@1.4.3`、`pdfjs-dist@4.10`、`socket.io@4.8`、`@tiptap/*@3.34`。
+- 传递依赖通过 `pnpm.overrides` 固定到修复版本：`proxy-addr`、`adm-zip`、`body-parser@1`、`brace-expansion@1`、`follow-redirects`、`fstream`、`js-yaml@3/4`、`sharp`、`axios`。
+- `xlsx` 的 npm 版本无修复版本，改为 SheetJS 官方发布包 `0.20.3`。
+- `pdfjs-dist` 升级为 ESM legacy 构建；Jest 无法直接加载 `.mjs`，真实抽取改由 `pnpm run smoke:pdf` 在 Node/CI 中验证。
 
 ## 8. 回归用例
 

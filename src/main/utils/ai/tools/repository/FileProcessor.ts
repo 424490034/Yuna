@@ -4,6 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { aiLogger } from '../../../logger';
+import { loadPdfJs } from '../../../pdf/pdfjsLoader';
 
 // info 支持的文件处理器类型
 export type FileProcessorType = 'pdf' | 'docx' | 'xlsx' | 'csv' | 'text' | 'html' | 'json';
@@ -36,8 +37,7 @@ export class PdfProcessor implements FileProcessor {
   async process(filePath: string): Promise<FileProcessingResult> {
     try {
       // info 动态导入 pdfjs-dist（避免 Worker 加载）
-      const pdfjs = await import('pdfjs-dist');
-      pdfjs.GlobalWorkerOptions.workerSrc = '';
+      const pdfjs = await loadPdfJs();
 
       const doc = await pdfjs.getDocument(filePath).promise;
       const texts: string[] = [];
