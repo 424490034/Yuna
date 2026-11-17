@@ -2632,6 +2632,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.pluginEnabled': 'Plugin enabled.',
   'settings.plugins.pluginDisabled': 'Plugin disabled.',
   'settings.plugins.confirmUninstallPlugin': 'Uninstall plugin "{{name}}"?',
+  'settings.plugins.uninstallKeptHint':
+    'Plugin "{{name}}" is still referenced by another project. Uninstalling keeps the files on disk and only removes the current install record.',
   'settings.plugins.uninstallPluginTitle': 'Uninstall plugin',
   'settings.plugins.pluginUninstalled': 'Plugin uninstalled.',
   'settings.plugins.installedTitle': 'Installed plugins',

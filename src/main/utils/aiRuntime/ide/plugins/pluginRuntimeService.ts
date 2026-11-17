@@ -191,7 +191,7 @@ function commandItemsFromLegacyManifest(params: {
 }
 
 /** 读取单插件贡献（双生态 + 自有格式；停用插件返回 null） */
-function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
+export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
   const manifestPath = resolvePluginManifestPathSync(pluginDir);
   if (!manifestPath) {
     return null;

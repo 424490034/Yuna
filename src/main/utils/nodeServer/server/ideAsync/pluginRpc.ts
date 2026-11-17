@@ -23,6 +23,7 @@ import {
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
+  reloadPluginRuntime,
   setPluginEnabled,
   setPluginMcpOverride,
   setUserPluginsRoot,
@@ -98,6 +99,22 @@ async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; erro
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** 校验待卸载目录位于用户/项目插件根内 */
+async function resolveUninstallDir(
+  installDir: string,
+  yunaWinId: string,
+): Promise<{ ok: true; dir: string } | { ok: false; error: string }> {
+  const userRoot = path.resolve(getUserPluginsRoot());
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const resolved = path.resolve(installDir);
+  const insideUserRoot = resolved.startsWith(userRoot);
+  const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
+  if (!insideUserRoot && !insideProjectRoot) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
+  return { ok: true, dir: resolved };
 }
 
 /** /ide/plugin/rpc 入口 */
@@ -266,39 +283,88 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, installDir: result.installDir };
     }
 
-    // info 启停插件（存储偏好 + 安装元数据双写，运行态缓存失效）
+    // info 启停插件（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚）
     case 'plugins:setEnabled': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       const enabled = payloadField(payload, 'enabled') === true;
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
-      await setPluginEnabled(installDir, enabled, yunaWinId);
+      const result = await setPluginEnabled(installDir, enabled, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
       broadcastPluginsChanged();
       return { ok: true };
     }
 
-    // info 卸载插件（删目录 + 清记录）
+    // info 热重载插件运行时（配置变更后无需重启进程）
+    case 'plugins:reload': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const result = await reloadPluginRuntime(installDir, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true };
+    }
+
+    // info 卸载插件（删目录 + 清记录）；dryRun 只校验并返回预览结果
     case 'plugins:uninstall': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
       // info 安全校验：仅允许卸载用户/项目插件根内的目录（project 域安装的插件也要能卸载）
-      const userRoot = path.resolve(getUserPluginsRoot());
-      const projectRoot = await getProjectPluginsRoot(yunaWinId);
-      const resolved = path.resolve(installDir);
-      const insideUserRoot = resolved.startsWith(userRoot);
-      const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
-      if (!insideUserRoot && !insideProjectRoot) {
-        return { ok: false, error: 'install-dir-outside-plugins-root' };
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
       }
-      const r = await uninstallPlugin(resolved);
+      const dryRun = payloadField(payload, 'dryRun') === true;
+      const r = await uninstallPlugin(resolved.dir, { dryRun });
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
-      broadcastPluginsChanged();
-      return { ok: true };
+      if (!dryRun) {
+        broadcastPluginsChanged();
+      }
+      return {
+        ok: true,
+        ...(dryRun
+          ? {
+              dryRun: true,
+              wouldDelete: r.wouldDelete === true,
+              ...(r.kept ? { kept: true } : {}),
+              ...(r.reason ? { reason: r.reason } : {}),
+            }
+          : {}),
+      };
+    }
+
+    // info 卸载预览（dry-run：引用保护/路径校验与真实卸载一致，不落盘）
+    case 'plugins:previewUninstall': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const r = await uninstallPlugin(resolved.dir, { dryRun: true });
+      if (!r.ok) {
+        return { ok: false, error: r.error };
+      }
+      return {
+        ok: true,
+        dryRun: true,
+        wouldDelete: r.wouldDelete === true,
+        ...(r.kept ? { kept: true } : {}),
+        ...(r.reason ? { reason: r.reason } : {}),
+      };
     }
 
     // info 原生目录选择（用户插件根 / 安装来源）

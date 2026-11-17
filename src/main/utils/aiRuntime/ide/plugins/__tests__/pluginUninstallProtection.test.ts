@@ -113,4 +113,39 @@ describe('uninstallPlugin 跨项目引用保护', () => {
     // info 失效项目根（不存在）不阻断删除并从索引剔除
     expect(readIndexedProjectPluginRoots()).not.toContain(path.resolve(missingRoot));
   });
+
+  it('dry-run 只预览删除，不改目录与索引', async () => {
+    const userRoot = await createTempDir('yuna-uninstall-user-');
+    const sourceDir = await createSourcePlugin('preview-plug');
+    setUserPluginsRoot(userRoot);
+    await installPluginFromDirectory(sourceDir);
+    const installDir = path.join(userRoot, 'preview-plug');
+    registerProjectPluginRoot(await createTempDir('yuna-uninstall-other-'));
+
+    const preview = await uninstallPlugin(installDir, { dryRun: true });
+    expect(preview).toEqual({ ok: true, dryRun: true, wouldDelete: true });
+    await expect(fs.stat(path.join(installDir, 'async.plugin.json'))).resolves.toBeTruthy();
+    expect(readIndexedProjectPluginRoots()).toHaveLength(1);
+  });
+
+  it('dry-run 在引用保护命中时报告保留原因', async () => {
+    const userRoot = await createTempDir('yuna-uninstall-user-');
+    const sourceDir = await createSourcePlugin('keep-preview-plug');
+    setUserPluginsRoot(userRoot);
+    await installPluginFromDirectory(sourceDir);
+    const installDir = path.join(userRoot, 'keep-preview-plug');
+    const brokenRoot = path.join(await createTempDir('yuna-uninstall-broken-'), 'not-a-dir');
+    await fs.writeFile(brokenRoot, 'x', 'utf-8');
+    registerProjectPluginRoot(brokenRoot);
+
+    const preview = await uninstallPlugin(installDir, { dryRun: true });
+    expect(preview).toEqual({
+      ok: true,
+      dryRun: true,
+      wouldDelete: false,
+      kept: true,
+      reason: 'registry-unreadable',
+    });
+    await expect(fs.stat(path.join(installDir, 'async.plugin.json'))).resolves.toBeTruthy();
+  });
 });

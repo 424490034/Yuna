@@ -492,10 +492,32 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 
 	const handleUninstall = useCallback(
 		async (installDir: string, pluginName: string) => {
-			// 确认弹窗改 antd Modal（阻塞式 window.confirm 会冻结 renderer）
+			if (!shell) {
+				return;
+			}
+			// info 卸载前 dry-run：与真实卸载共用引用保护判定，提前告知目录是否保留
+			let wouldDelete = true;
+			try {
+				const preview = (await shell.invoke('plugins:previewUninstall', { installDir })) as {
+					ok?: boolean;
+					error?: string;
+					wouldDelete?: boolean;
+				};
+				if (!preview?.ok) {
+					setToastText('error', preview?.error || t('settings.plugins.operationFailed'));
+					return;
+				}
+				wouldDelete = preview.wouldDelete !== false;
+			} catch (error) {
+				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
+				return;
+			}
+			// 确认弹窗统一走 antd Modal（阻塞式 window.confirm 会冻结 renderer）
 			setPendingConfirm({
 				title: t('settings.plugins.uninstallPluginTitle'),
-				content: t('settings.plugins.confirmUninstallPlugin', { name: pluginName }),
+				content: wouldDelete
+					? t('settings.plugins.confirmUninstallPlugin', { name: pluginName })
+					: t('settings.plugins.uninstallKeptHint', { name: pluginName }),
 				onConfirm: () =>
 					invokePluginAction(
 						`uninstall:${installDir}`,
@@ -505,7 +527,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					),
 			});
 		},
-		[invokePluginAction, t]
+		[invokePluginAction, shell, setToastText, t]
 	);
 
 	const handlePickUserDirectory = useCallback(async () => {

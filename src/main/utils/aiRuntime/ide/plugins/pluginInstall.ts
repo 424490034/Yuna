@@ -18,6 +18,7 @@ import {
 } from './marketplaceSources';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
+  isLegacyYunaManifestPath,
   isPathInsideRoot,
   isRecognizedPluginDirectorySync,
   pluginContentRootFromManifestPath,
@@ -30,6 +31,8 @@ import {
   type YunaPluginInstallMeta,
 } from './pluginFs';
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
+import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
+import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -237,7 +240,11 @@ function marketplaceRootFromManifestPath(manifestPath: string, pluginRootSetting
 }
 
 /** 读取市场清单结构化数据（损坏返回 null） */
-export function loadMarketplaceManifestFile(manifestPath: string): { manifest: MarketplaceManifestData; plugins: MarketplacePluginEntry[] } | null {
+export function loadMarketplaceManifestFile(manifestPath: string): {
+  manifest: MarketplaceManifestData;
+  plugins: MarketplacePluginEntry[];
+  errors: string[];
+} | null {
   const raw = readJsonFile<unknown>(manifestPath);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return null;
@@ -246,7 +253,9 @@ export function loadMarketplaceManifestFile(manifestPath: string): { manifest: M
   if (!Array.isArray(manifest.plugins)) {
     return null;
   }
-  return { manifest, plugins: manifest.plugins as MarketplacePluginEntry[] };
+  // info 条目统一去重：非法/不可解释源在读取阶段即被拒绝
+  const parsed = parseMarketplaceCatalogPlugins(manifest.plugins);
+  return { manifest, plugins: parsed.plugins, errors: parsed.errors };
 }
 
 /** 市场安装参数（对象入参） */
@@ -273,11 +282,24 @@ interface MaterializePluginSourceParams {
   marketplaceManifestPath: string;
 }
 
+/** 校验自有格式清单字段（双生态清单保持宽松兼容） */
+function assertLegacyManifestValid(dir: string): void {
+  const manifestPath = resolvePluginManifestPathSync(dir);
+  if (!manifestPath || !isLegacyYunaManifestPath(manifestPath)) {
+    return;
+  }
+  const result = validatePluginManifest(readJsonFile<unknown>(manifestPath));
+  if (!result.ok) {
+    throw new Error(`Plugin manifest is invalid at ${manifestPath}: ${result.errors.join('; ')}`);
+  }
+}
+
 /** 校验目录内是否具备可安装的插件元数据 */
 function assertInstallablePluginDir(dir: string, params: MaterializePluginSourceParams, label: string): void {
   if (!isRecognizedPluginDirectorySync(dir) && !canSynthesizePluginMetadata(params.entry)) {
     throw new Error(`${label} is missing plugin metadata: ${dir}`);
   }
+  assertLegacyManifestValid(dir);
 }
 
 /** 物化远程插件源（克隆到临时目录） */
@@ -514,11 +536,14 @@ export async function validateMarketplacePluginInstall(params: InstallMarketplac
 }
 
 /** 安装市场插件（复制 → 合成元数据 → 校验 → 写 meta → 递增发现版本） */
-export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string }> {
+export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string; disabled: boolean }> {
   const context = await loadMarketplaceInstallContext(params);
   const targetDir = context.targetDir;
   const targetRoot = context.targetRoot;
   const pluginEntry = context.entry;
+  // info 重装/升级沿用原停用状态，避免升级把已停用插件重新启用
+  const previousMeta = readYunaPluginInstallMetaSync(targetDir);
+  const disabled = previousMeta?.disabled === true;
   const staged = await materializePluginSourceToTemp({
     marketplaceName: params.marketplaceName,
     manifest: context.manifest,
@@ -532,6 +557,13 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     if (!isPathInsideRoot(targetDir, targetRoot)) {
       throw new Error(`Refusing to install outside the plugins directory: ${targetDir}`);
     }
+    // info 安装版本与升级预览共用目录版本解析（清单版本优先于条目版本）
+    const installedVersion = resolveCatalogVersionForEntry({
+      manifestPath: context.manifestPath,
+      manifest: context.manifest,
+      entry: pluginEntry,
+      stagedDir: staged.stageDir,
+    }).version;
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
       copyPathReplacing(staged.stageDir, targetDir);
     }
@@ -543,21 +575,28 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       pluginId: `${params.pluginName}@${params.marketplaceName}`,
       pluginName: params.pluginName,
       marketplaceName: params.marketplaceName,
-      version: asTrimmedString(pluginEntry.version) ?? undefined,
+      version: installedVersion ?? undefined,
       installedAt: new Date().toISOString(),
       sourceKind: normalizePluginSourceKind(pluginEntry.source),
-      disabled: false,
+      disabled,
     });
     bumpPluginDiscoveryVersion();
-    return { installDir: targetDir };
+    return { installDir: targetDir, disabled };
   } finally {
     staged.cleanup();
   }
 }
 
-/** 清单 source 字段 → 来源类型枚举（字符串视为 relative） */
+/** 清单 source 字段 → 来源类型枚举（字符串按相对 / git: / URL 区分） */
 export function normalizePluginSourceKind(source: unknown): string {
   if (typeof source === 'string') {
+    const trimmed = source.trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+      return 'url';
+    }
+    if (/^git:(?!\/\/)/i.test(trimmed)) {
+      return 'git';
+    }
     return 'relative';
   }
   if (!source || typeof source !== 'object' || Array.isArray(source)) {

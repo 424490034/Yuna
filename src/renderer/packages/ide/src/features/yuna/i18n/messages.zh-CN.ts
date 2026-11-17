@@ -2599,6 +2599,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.pluginEnabled': '插件已启用。',
   'settings.plugins.pluginDisabled': '插件已停用。',
   'settings.plugins.confirmUninstallPlugin': '确定要卸载插件 “{{name}}” 吗？',
+  'settings.plugins.uninstallKeptHint': '插件 “{{name}}” 仍被其他项目引用：卸载会保留磁盘目录，仅移除当前安装记录。',
   'settings.plugins.uninstallPluginTitle': '卸载插件',
   'settings.plugins.pluginUninstalled': '插件已卸载。',
   'settings.plugins.installedTitle': '已安装插件',
