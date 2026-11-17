@@ -18,6 +18,7 @@ import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/sett
 import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
 import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
 import { normalizeIdeAuxiliaryModelPolicy } from '../../../../../shared/ide/auxiliaryModelPolicy';
+import { normalizeMcpStartupTimeoutSettings } from '../../../aiRuntime/mcp/mcpStartupSettings';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -440,6 +441,8 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
             },
           }
         : withAuxiliaryPatch;
+    // info workspace 层同样归一 MCP 启动窗口字段
+    normalizeMcpStartupTimeoutSettings(withWaitPatch);
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
     // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {
@@ -480,6 +483,8 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       }
       return { ok: true };
     }
+    // info MCP 启动窗口写入前归一（非法值移除，保证 MCP manager 与 ACP 读到同一份合法值）
+    normalizeMcpStartupTimeoutSettings(settingsPatch);
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
     const merged = mergeSettings(
       settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as

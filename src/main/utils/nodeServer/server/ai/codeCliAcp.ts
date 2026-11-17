@@ -595,6 +595,15 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
       pendingCredentialOverrides.set(threadId, credentialSource);
     }
     try {
+      // info ACP 会话建连前先跑有界 MCP 启动窗口：慢 server 不阻塞会话创建，
+      // info 窗口外仍在途的连接在会话关闭时由 cancelAcpMcpStartup 关闭
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { startAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+        await startAcpMcpStartup(threadId);
+      } catch {
+        // info MCP 启动窗口不可用时不影响 ACP 会话创建
+      }
       const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
       // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
       try {
@@ -863,6 +872,14 @@ export async function acpCloseHandler(rawInput: unknown): Promise<{ ok: true } |
   try {
     const input = unwrapInput<{ threadId: string }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
+    // info 先取消 MCP 启动窗口：窗口外迟到的连接在落定后立即关闭，不留孤儿
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { cancelAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+      cancelAcpMcpStartup(threadId);
+    } catch {
+      // info MCP 启动窗口不可用时无需清理
+    }
     await getService().closeSession(threadId);
     // info 终端域路由标记随会话关闭解除（防进程级粘滞抑制后续 binding 持久化）
     unmarkTerminalRoutedThread(threadId);
