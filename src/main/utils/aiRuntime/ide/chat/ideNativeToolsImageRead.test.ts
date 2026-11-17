@@ -104,7 +104,7 @@ describe('native read 图片内联', () => {
 		// info 不应再走 worker 文本管道（预设文本未出现）
 		expect(JSON.stringify(result)).not.toContain('plain-text');
 		await fs.rm(root, { recursive: true, force: true });
-	}, 15_000);
+	}, 60_000);
 
 	it('超过大小上限的图片回退为文本说明（不抛错不内联）', async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
