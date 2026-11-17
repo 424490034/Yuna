@@ -73,13 +73,24 @@ describe('pluginSourceResolver 字符串源', () => {
     expect(resolved).toEqual({ kind: 'git', url: 'https://example.com/foo/bar.git' });
   });
 
+  it('http(s) 字符串源按远程 Git 源解析', () => {
+    expect(resolvePluginStringSource('https://example.com/foo/bar.git', { contentRoot, pluginRoot })).toEqual({
+      kind: 'git',
+      url: 'https://example.com/foo/bar.git',
+    });
+    expect(resolvePluginStringSource('https://github.com/foo/bar#v2', { contentRoot, pluginRoot })).toEqual({
+      kind: 'github',
+      repo: 'foo/bar',
+      ref: 'v2',
+    });
+  });
+
   it('越出根目录的路径被拒绝', () => {
     expect(() => resolvePluginStringSource('../outside', { contentRoot, pluginRoot })).toThrow(/outside/);
   });
 
-  it('绝对路径与远程地址必须使用既定写法', () => {
+  it('绝对路径必须使用相对写法', () => {
     expect(() => resolvePluginStringSource(contentRoot, { contentRoot, pluginRoot })).toThrow(/relative/);
-    expect(() => resolvePluginStringSource('https://example.com/p.git', { contentRoot, pluginRoot })).toThrow(/git:/);
   });
 
   it('目录不存在时报错', () => {

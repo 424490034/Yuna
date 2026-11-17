@@ -46,6 +46,7 @@ import {
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
+import { parseMarketplaceCatalogPlugins } from './pluginCatalog';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import {
   addLocalDirectoryMarketplace,
@@ -433,7 +434,8 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
     if (!raw || !Array.isArray(raw.plugins)) {
       throw new Error('marketplace-manifest-unreadable');
     }
-    const pluginViews = (raw.plugins as Array<Record<string, unknown>>)
+    const catalog = parseMarketplaceCatalogPlugins(raw.plugins);
+    const pluginViews = catalog.plugins
       .map((item) => pluginViewFromEntry(item as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name))
       .filter((view): view is NonNullable<typeof view> => view != null)
       .sort((a, b) => a.name.localeCompare(b.name));
