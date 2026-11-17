@@ -89,6 +89,23 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
       commandsRoot: path.join(home, '.claude', 'commands'),
       agentsRoot: path.join(home, '.claude', 'agents'),
     },
+    // info 用户级 .cursor 技能（provider 粒度启停与注入同源）
+    {
+      source: 'user',
+      provider: 'cursor',
+      skillsRoot: path.join(home, '.cursor', 'skills'),
+    },
+    // info 用户级 .opencode 技能（官方单数 skill，兼容复数 skills）
+    {
+      source: 'user',
+      provider: 'opencode',
+      skillsRoot: path.join(home, '.opencode', 'skill'),
+    },
+    {
+      source: 'user',
+      provider: 'opencode',
+      skillsRoot: path.join(home, '.opencode', 'skills'),
+    },
   ];
   if (workspaceRoot?.trim()) {
     const root = path.resolve(workspaceRoot);
@@ -106,6 +123,23 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
       skillsRoot: path.join(root, '.claude', 'skills'),
       commandsRoot: path.join(root, '.claude', 'commands'),
       agentsRoot: path.join(root, '.claude', 'agents'),
+    });
+    // info 项目级 .cursor 技能（provider 粒度启停与注入同源）
+    sources.push({
+      source: 'project',
+      provider: 'cursor',
+      skillsRoot: path.join(root, '.cursor', 'skills'),
+    });
+    // info 项目级 .opencode 技能（官方单数 skill，兼容复数 skills）
+    sources.push({
+      source: 'project',
+      provider: 'opencode',
+      skillsRoot: path.join(root, '.opencode', 'skill'),
+    });
+    sources.push({
+      source: 'project',
+      provider: 'opencode',
+      skillsRoot: path.join(root, '.opencode', 'skills'),
     });
   }
   return sources;

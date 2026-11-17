@@ -6,6 +6,7 @@ import {
   resolveSkillDescription,
   sanitizeSkillDescription,
   SKILL_DESCRIPTION_MAX_CHARS,
+  truncateSkillDescription,
 } from '../skillDescriptionCore';
 
 describe('sanitizeSkillDescription', () => {
@@ -36,6 +37,30 @@ describe('deriveSkillDescriptionFromBody', () => {
 
   it('正文只有标题时返回空串', () => {
     expect(deriveSkillDescriptionFromBody('## 触发条件\n## 执行步骤\n')).toBe('');
+  });
+});
+
+describe('truncateSkillDescription', () => {
+  it('自定义预算下英文按词边界截断，不截半个词', () => {
+    const text = `${'a'.repeat(30)} ${'bravo '.repeat(20)}`;
+    const capped = truncateSkillDescription(text, 80);
+    expect(capped.endsWith('…')).toBe(true);
+    const cut = capped.slice(0, -1);
+    expect(text.startsWith(cut)).toBe(true);
+    expect(text.charAt(cut.length)).toBe(' ');
+  });
+
+  it('中英混排时保留完整英文词，中文按预算兜底', () => {
+    const text = `${'描'.repeat(10)} ${'charlie '.repeat(20)}`;
+    const capped = truncateSkillDescription(text, 50);
+    const cut = capped.slice(0, -1);
+    expect(capped.endsWith('…')).toBe(true);
+    expect(text.startsWith(cut)).toBe(true);
+    expect(text.charAt(cut.length)).toBe(' ');
+  });
+
+  it('未超预算时原样返回', () => {
+    expect(truncateSkillDescription('short text', 80)).toBe('short text');
   });
 });
 

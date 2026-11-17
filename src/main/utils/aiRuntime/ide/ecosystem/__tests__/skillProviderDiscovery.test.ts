@@ -4,7 +4,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { discoverEcosystem, invalidateEcosystemDiscoveryCache } from '../ecosystemDiscoveryService';
+import {
+  createEcosystemScanSources,
+  discoverEcosystem,
+  invalidateEcosystemDiscoveryCache,
+} from '../ecosystemDiscoveryService';
 import type { EcosystemScanSource } from '../ecosystemScanCore';
 
 /** 临时工作区根 */
@@ -47,6 +51,17 @@ function findSkill(
 }
 
 describe('discoverEcosystem provider 粒度', () => {
+  it('内置发现来源覆盖 cursor/opencode 等已登记 provider', () => {
+    const sources = createEcosystemScanSources(root);
+    const providers = new Set(sources.map((item) => item.provider));
+    expect(providers.has('cursor')).toBe(true);
+    expect(providers.has('opencode')).toBe(true);
+    const opencodeDirs = sources
+      .filter((item) => item.provider === 'opencode')
+      .map((item) => path.basename(item.skillsRoot ?? ''));
+    expect(opencodeDirs).toEqual(expect.arrayContaining(['skill', 'skills']));
+  });
+
   it('同名冲突按 provider 优先级裁决并暴露遮挡项', async () => {
     await writeSkill('user/skills/shared/SKILL.md', '用户版');
     await writeSkill('project/skills/shared/SKILL.md', '项目版');

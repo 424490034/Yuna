@@ -399,6 +399,10 @@ import {
 } from '../hooks/hooksService';
 import { createToolHookRuntime, type ToolHookRuntime } from '../hooks/toolHooksCore';
 import {
+  buildHookContextScopeKey,
+  takeHookAdditionalContext,
+} from '../hooks/hookContextCore';
+import {
   buildPendingPatchesForThread,
   captureShellGitState,
   recordShellWorkspaceSnapshots,
@@ -1350,6 +1354,12 @@ import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
 } from './skillManualOnlyCore';
+import {
+  resolveSkillSessionNotice,
+  resolveStableSkillsIndexBlock,
+  type SkillIndexSnapshotState,
+  type SkillSessionNoticeState,
+} from './skillSessionNoticeCore';
 // info 子代理上下文规则过滤：按 basename 排除 AGENTS.md（默认），保留 RULES/alwaysApply
 import { filterSubagentContextRules } from './subagentContextRuleCore';
 import {
@@ -5860,6 +5870,36 @@ function syncProcessSkills(
 }
 
 /**
+ * 稳定线程技能展示面：
+ * - 技能索引块冻结为会话起始字节，描述变化不再重写 system 前缀；
+ * - 技能新增/描述变化/移除以增量公告进入轮次易变尾。
+ *
+ * @param params 线程、装配技能与当前索引块
+ * @returns 稳定索引块与会话公告
+ */
+function stabilizeThreadSkillPresentation(params: {
+  threadId?: string;
+  skills: readonly AgentPrepSkill[];
+  skillsIndexBlock: string | null;
+}): { skillsIndexBlock: string | null; notice: string | null } {
+  const { threadId } = params;
+  if (!threadId) {
+    return { skillsIndexBlock: params.skillsIndexBlock, notice: null };
+  }
+  const index = resolveStableSkillsIndexBlock(
+    threadSkillIndexSnapshot.get(threadId),
+    params.skillsIndexBlock,
+  );
+  threadSkillIndexSnapshot.set(threadId, index.state);
+  const notice = resolveSkillSessionNotice({
+    state: threadSkillSessionNotice.get(threadId),
+    skills: params.skills,
+  });
+  threadSkillSessionNotice.set(threadId, notice.state);
+  return { skillsIndexBlock: index.block, notice: notice.notice };
+}
+
+/**
  * 重跑技能收集（skill:// 重发现缝）：磁盘 → 设置域补位 → 插件合并 → 宿主继承，
  * 与轮次装配同序；供 setSkillRediscoveryHook 注入（读取时清单漂移即重同步）。
  * @param workspaceRoot 工作区根
@@ -6081,6 +6121,12 @@ async function buildTurnSystemAppend(
         `rules=${prep.rulesSystemBlock?.length ?? 0} configured=${(prep.configuredRuleBlocks ?? []).reduce((n, b) => n + b.length, 0)} ` +
         `rulesIndex=${prep.rulesIndexBlock?.length ?? 0}`,
     );
+    // info 技能会话公告与索引前缀冻结：描述变化只发增量公告，不重写 system 技能索引
+    const skillPresentation = stabilizeThreadSkillPresentation({
+      ...(threadId ? { threadId } : {}),
+      skills,
+      skillsIndexBlock: prep.skillsIndexBlock,
+    });
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
     if (skillHitForStats) {
@@ -6147,8 +6193,12 @@ async function buildTurnSystemAppend(
       volatileBlocks.push(prep.modelMentionBlock);
     }
     // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
-    if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
-      stableBlocks.push(prep.skillsIndexBlock);
+    if (skillPresentation.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
+      stableBlocks.push(skillPresentation.skillsIndexBlock);
+    }
+    // info 技能会话公告：新增/描述更新/移除进入轮次易变尾，system 前缀保持会话起始快照
+    if (skillPresentation.notice) {
+      turnContextBlocks.push(skillPresentation.notice);
     }
     if (prep.rulesSystemBlock) {
       stableBlocks.push(prep.rulesSystemBlock);
@@ -6213,7 +6263,7 @@ async function buildTurnSystemAppend(
       preparedUserText: prep.userText,
       rulesSystemBlock: prep.rulesSystemBlock,
       configuredRuleBlocks: prep.configuredRuleBlocks,
-      skillsIndexBlock: prep.skillsIndexBlock,
+      skillsIndexBlock: skillPresentation.skillsIndexBlock,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
       ...(skillHitForStats
         ? { usedSkillSlug: skillHitForStats.skill.slug }
@@ -6853,6 +6903,7 @@ async function buildTurnToolHookRuntime(params: {
     config: config.config,
     workspaceRoot,
     sessionId: threadId,
+    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
     signal: interaction.signal,
     ensureApproved: () =>
       requestWorkspaceHooksApproval({
@@ -13495,58 +13546,67 @@ export async function buildIdeToolSet(
                         SUBAGENT_TOTAL_STEP_LIMIT,
                       ...(requestBudgetStopWhen ? [requestBudgetStopWhen] : []),
                     ],
-                    ...((() => {
-                      if (!budgetPrepareStep && !requestBudgetPrepareStep) {
-                        return {};
+                    prepareStep: async (params: {
+                      messages: ModelMessage[];
+                      steps?: readonly unknown[];
+                    }): Promise<{
+                      messages?: ModelMessage[];
+                      activeTools?: never[];
+                      toolChoice?: 'none';
+                    } | undefined> => {
+                      await waitBeforeModelCall({ threadId, signal: controller.signal });
+                      // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
+                      if (controller.signal.aborted) {
+                        controller.signal.throwIfAborted();
                       }
-                      // info 进程级暂停门：子代理模型调用前同样驻留（子代理与主会话共用同一门）
-                      return {
-                        prepareStep: async (params: {
-                          messages: ModelMessage[];
-                          steps?: readonly unknown[];
-                        }): Promise<{
-                          messages?: ModelMessage[];
-                          activeTools?: never[];
-                          toolChoice?: 'none';
-                        } | undefined> => {
-                          await waitBeforeModelCall({ threadId, signal: controller.signal });
-                          // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
-                          if (controller.signal.aborted) {
-                            controller.signal.throwIfAborted();
-                          }
-                          // info 步数提醒先追加，再交给请求预算判断是否强制收尾
-                          const stepNext = budgetPrepareStep
-                            ? await budgetPrepareStep(params)
-                            : undefined;
-                          const messagesAfterStep = stepNext?.messages ?? params.messages;
-                          const requestNext = requestBudgetPrepareStep
-                            ? requestBudgetPrepareStep({
-                                messages: messagesAfterStep,
-                                steps: params.steps,
-                              })
-                            : undefined;
-                          const messages = requestNext?.messages ?? messagesAfterStep;
-                          const merged = {
-                            ...(stepNext ?? {}),
-                            ...(requestNext ?? {}),
-                          };
-                          if (!subAnthropicCacheEnabled) {
-                            if (!stepNext && !requestNext) {
-                              return undefined;
-                            }
-                            return { ...merged, messages };
-                          }
-                          // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
-                          return {
-                            ...merged,
-                            messages: applyAnthropicCacheBreakpoints([...messages], {
-                              messageBudget: 2,
-                              ttlMode: subPromptCacheTtl,
-                            }),
-                          };
-                        },
+                      // info 子代理钩子附加上下文：按会话+代理作用域消费，注入下一 step
+                      const subHookContexts = takeHookAdditionalContext(
+                        buildHookContextScopeKey({ threadId, agentId: task.id }),
+                      );
+                      const hookMessages: ModelMessage[] =
+                        subHookContexts.length > 0
+                          ? [
+                              {
+                                role: 'user',
+                                content: `【钩子附加上下文】\n\n${subHookContexts.join('\n\n')}`,
+                              },
+                            ]
+                          : [];
+                      const baseMessages =
+                        hookMessages.length > 0
+                          ? [...params.messages, ...hookMessages]
+                          : params.messages;
+                      // info 步数提醒先追加，再交给请求预算判断是否强制收尾
+                      const stepNext = budgetPrepareStep
+                        ? await budgetPrepareStep({ ...params, messages: baseMessages })
+                        : undefined;
+                      const messagesAfterStep = stepNext?.messages ?? baseMessages;
+                      const requestNext = requestBudgetPrepareStep
+                        ? requestBudgetPrepareStep({
+                            messages: messagesAfterStep,
+                            steps: params.steps,
+                          })
+                        : undefined;
+                      const messages = requestNext?.messages ?? messagesAfterStep;
+                      const merged = {
+                        ...(stepNext ?? {}),
+                        ...(requestNext ?? {}),
                       };
-                    })()),
+                      if (!subAnthropicCacheEnabled) {
+                        if (!stepNext && !requestNext && hookMessages.length === 0) {
+                          return undefined;
+                        }
+                        return { ...merged, messages };
+                      }
+                      // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
+                      return {
+                        ...merged,
+                        messages: applyAnthropicCacheBreakpoints([...messages], {
+                          messageBudget: 2,
+                          ttlMode: subPromptCacheTtl,
+                        }),
+                      };
+                    },
                   };
                 })(),
                 abortSignal: controller.signal,
@@ -16730,11 +16790,20 @@ const threadBaseSystemCache = createThreadScopedSnapshotCache<{
 /** 线程级记忆召回块快照（线程内只召回一次，跨轮复用同一块字节，消除每轮辅助模型调用） */
 const threadRecallBlockCache = createThreadScopedSnapshotCache<string>();
 
+/** 线程级技能索引前缀快照（会话起始字节恒定，描述变化不重写 system 前缀） */
+const threadSkillIndexSnapshot = createThreadScopedRegistry<SkillIndexSnapshotState>(500);
+
+/** 线程级技能会话公告基线（只公告新增/更新/移除差异） */
+const threadSkillSessionNotice = createThreadScopedRegistry<SkillSessionNoticeState>(500);
+
 /** 提示词覆盖变更联动：清空线程级上下文快照与工具定义/describe 缓存（下一轮按新指纹重建，保证覆盖文本生效） */
 export function clearThreadWorkspaceContextCache(): void {
   threadWorkspaceContextCache.clear();
   threadBaseSystemCache.clear();
   threadRecallBlockCache.clear();
+  // info 技能索引/公告基线同步清空：设置变更后按新技能面重建，避免旧快照继续冻结
+  threadSkillIndexSnapshot.clear();
+  threadSkillSessionNotice.clear();
   clearIdeToolDefCaches();
   clearIdeNativeDescribeCache();
 }
@@ -22444,6 +22513,18 @@ export async function runIdeChatTurn(
           consumedLoopRedirectTexts.push(loopRedirect);
           contextEntries = appendPendingSteer(contextEntries, loopRedirect);
           aiLogger.warn(`[ide-agent] 跨轮循环重定向注入: threadId=${threadId}`);
+        }
+        // info 钩子附加上下文注入：工具边界采集的 passive context 在下一 step 进入模型上下文
+        const hookContexts = takeHookAdditionalContext(
+          buildHookContextScopeKey({ threadId }),
+        );
+        if (hookContexts.length > 0) {
+          const hookContextText = `【钩子附加上下文】\n\n${hookContexts.join('\n\n')}`;
+          consumedAsyncResultTexts.push(hookContextText);
+          contextEntries = appendPendingSteer(contextEntries, hookContextText);
+          aiLogger.info(
+            `[ide-agent] 钩子附加上下文注入: threadId=${threadId}, count=${hookContexts.length}`,
+          );
         }
         // info 内核 LSP 延迟诊断注入：原子取出本线程缓冲的迟到诊断（edit/write 后慢服务器回推），追加为旁注
         const kernelDiagnostics = takeKernelDeferredDiagnostics(threadId);
