@@ -10,7 +10,8 @@
 |---|---|
 | `pnpm run typecheck` | PASS |
 | `pnpm exec eslint <改动文件>` | PASS |
-| `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__ --runInBand` | PASS（13 套件 / 89 用例） |
+| `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__ --runInBand` | PASS（真实用例默认跳过） |
+| 全部相关套件（computer + 审批 + 工具） | PASS（16 套件 / 100 用例，1 个真实用例默认跳过） |
 | `pnpm exec jest src/main/utils/aiRuntime/core/tools/__tests__/ToolPolicySnapshot.computerControl.test.ts` | PASS |
 | `pnpm exec jest src/main/utils/ai/tools/computer/__tests__ --runInBand` | PASS |
 | `pnpm run rules:check` | PASS |
