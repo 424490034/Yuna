@@ -14,14 +14,22 @@ import {
 	type PromptTemplateMenuItem,
 	type SlashMenuEntry,
 	type SlashMenuRowItem,
+	type SubcommandMenuRow,
 } from '../utils/composerSlashCommands';
 import type { ComposerClientCommandAction } from '../utils/composerClientCommands';
+import { shouldIgnoreComposerKeyForIme } from '../utils/composerImeGuard';
+import {
+	filterSubcommandEntries,
+	resolveSubcommandCompletion,
+	type SubcommandCompletionContext,
+} from '../utils/composerSubcommandCompletion';
 import type { ComposerMcpAssetSelection } from '../components/panel/useComposerMcpAssets';
 import { parseMcpPromptTokens } from '../utils/composerMcpAssets';
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import {
+	applyComposerTextInsert,
 	applySlashTokenInsert,
 	createSkillInvokeChipElement,
 	createSlashCommandChipElement,
@@ -41,7 +49,8 @@ type RichRefs = {
 /** 键盘/选中面向的可执行行（不含分组标题） */
 export type ComposerMenuActionRow =
 	| { kind: 'command'; row: SlashMenuRowItem }
-	| { kind: 'skill'; row: SkillInvokeMenuItem };
+	| { kind: 'skill'; row: SkillInvokeMenuItem }
+	| { kind: 'subcommand'; row: SubcommandMenuRow };
 
 export function useComposerSlashCommand(
 	getSegmentsSetter: (slot: AtComposerSlot) => React.Dispatch<React.SetStateAction<ComposerSegment[]>>,
@@ -72,6 +81,9 @@ export function useComposerSlashCommand(
 	const [preferSkills, setPreferSkills] = useState(false);
 	const [slashHighlight, setSlashHighlight] = useState(0);
 	const [slashCaretRect, setSlashCaretRect] = useState<CaretRectSnapshot | null>(null);
+	const [subcommandCtx, setSubcommandCtx] = useState<SubcommandCompletionContext | null>(null);
+	const subcommandCtxRef = useRef<SubcommandCompletionContext | null>(null);
+	subcommandCtxRef.current = subcommandCtx;
 	const lastSlashQueryRef = useRef('');
 
 	const mergedEntries = useMemo(
@@ -94,17 +106,41 @@ export function useComposerSlashCommand(
 		[opts.skills, slashQuery]
 	);
 
+	/** 子命令候选行（仅在子命令补全上下文存在时生效） */
+	const subcommandRows = useMemo<SubcommandMenuRow[]>(() => {
+		if (!subcommandCtx) {
+			return [];
+		}
+		const entry = mergedEntries.find((item) => item.name === subcommandCtx.commandName);
+		if (!entry) {
+			return [];
+		}
+		return filterSubcommandEntries(entry, subcommandCtx.query).map((sub) => ({
+			name: sub.name,
+			description: sub.description,
+			...(sub.usage ? { usage: sub.usage } : {}),
+			insertText: `/${entry.name} ${sub.name} `,
+		}));
+	}, [subcommandCtx, mergedEntries]);
+
 	/** 含分组标题的展示行 */
-	const menuRows = useMemo(
-		() =>
-			buildComposerCommandMenuRows({
-				commandRows,
-				skillItems,
-				preferSkills,
-				labels: opts.sectionLabels,
-			}),
-		[commandRows, skillItems, preferSkills, opts.sectionLabels]
-	);
+	const menuRows = useMemo(() => {
+		// info 子命令补全只展示子命令行，不混入命令/技能组
+		if (subcommandCtx) {
+			return subcommandRows.length > 0
+				? [
+						{ kind: 'header' as const, id: 'header-subcommands', label: opts.sectionLabels.commands },
+						...subcommandRows.map((row) => ({ kind: 'subcommand' as const, row })),
+					]
+				: [];
+		}
+		return buildComposerCommandMenuRows({
+			commandRows,
+			skillItems,
+			preferSkills,
+			labels: opts.sectionLabels,
+		});
+	}, [subcommandCtx, subcommandRows, commandRows, skillItems, preferSkills, opts.sectionLabels]);
 
 	/** 可执行行（键盘高亮/选中面向；与 menuRows 顺序一致，跳过标题） */
 	const items = useMemo<ComposerMenuActionRow[]>(
@@ -129,6 +165,7 @@ export function useComposerSlashCommand(
 
 	const closeSlashMenu = useCallback(() => {
 		lastSlashQueryRef.current = '';
+		setSubcommandCtx(null);
 		setSlashOpen(false);
 		setSlashCaretRect(null);
 	}, []);
@@ -153,15 +190,20 @@ export function useComposerSlashCommand(
 			const fullText = domPlainPrefixForAt(root);
 			const beforeCaret = textBeforeCaretForAt(root);
 			const trigger = getSlashCommandTriggerAtCaret(fullText, beforeCaret.length);
-			if (!trigger) {
+			// info 命令名后空格进入子命令补全；普通斜杠 token 仍优先
+			const sub = trigger
+				? null
+				: resolveSubcommandCompletion(fullText, beforeCaret.length, mergedEntries);
+			if (!trigger && !sub) {
 				closeSlashMenu();
 				return;
 			}
-			const q = trigger.query;
+			const q = trigger ? trigger.query : (sub?.query ?? '');
 			const prevQ = lastSlashQueryRef.current;
 			lastSlashQueryRef.current = q;
+			setSubcommandCtx(sub);
 			setSlashQuery(q);
-			setPreferSkills(trigger.dotSlash);
+			setPreferSkills(trigger?.dotSlash ?? false);
 			setSlashCaretRect(snapshotDomRect(getCaretRectFromRichRoot(root)));
 			setSlashOpen(true);
 			if (prevQ !== q) {
@@ -174,7 +216,7 @@ export function useComposerSlashCommand(
 				});
 			}
 		},
-		[closeSlashMenu]
+		[closeSlashMenu, mergedEntries]
 	);
 
 	useEffect(() => {
@@ -189,7 +231,11 @@ export function useComposerSlashCommand(
 			}
 			const fullText = domPlainPrefixForAt(r);
 			const beforeCaret = textBeforeCaretForAt(r);
-			if (!getSlashCommandTriggerAtCaret(fullText, beforeCaret.length)) {
+			const hasRegular = getSlashCommandTriggerAtCaret(fullText, beforeCaret.length) !== null;
+			const hasSubcommand =
+				!hasRegular &&
+				resolveSubcommandCompletion(fullText, beforeCaret.length, mergedEntries) !== null;
+			if (!hasRegular && !hasSubcommand) {
 				closeSlashMenu();
 				return;
 			}
@@ -240,7 +286,7 @@ export function useComposerSlashCommand(
 			}
 			unsubLayout?.();
 		};
-	}, [slashOpen, getRich, closeSlashMenu]);
+	}, [slashOpen, getRich, closeSlashMenu, mergedEntries]);
 
 	const applySlashSelection = useCallback(
 		(picked: ComposerMenuActionRow) => {
@@ -262,6 +308,21 @@ export function useComposerSlashCommand(
 					() => createSkillInvokeChipElement(newSegmentId(), picked.row.slug, picked.row.name),
 					handlers
 				);
+				closeSlashMenu();
+				return;
+			}
+			if (picked.kind === 'subcommand') {
+				// info 子命令：只替换子命令 token，保留命令名与前置正文
+				const ctx = subcommandCtxRef.current;
+				if (ctx) {
+					applyComposerTextInsert(
+						root,
+						ctx.tokenStart,
+						ctx.tokenEnd,
+						picked.row.insertText,
+						handlers
+					);
+				}
 				closeSlashMenu();
 				return;
 			}
@@ -323,6 +384,10 @@ export function useComposerSlashCommand(
 
 	const handleSlashKeyDown = useCallback(
 		(e: React.KeyboardEvent): boolean => {
+			// info 组合输入期间不消费按键，避免 Enter 选命令或方向键抢候选词
+			if (shouldIgnoreComposerKeyForIme(e)) {
+				return false;
+			}
 			if (!slashOpen) {
 				return false;
 			}

@@ -19,6 +19,7 @@ import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAtt
 import { partsToSegments } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf, type ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
+import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
 import { useAcpVisibleBound } from '../../utils/acpStreamStore';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../shared/data/presets/codeCliTools';
 import { CodeCli } from '../../../../../../../../shared/types/codeCli';
@@ -322,6 +323,8 @@ export function ChatComposer({
 	const acpToolName = acpPreset?.name ?? null;
 
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+		// info 输入法组合期间 Enter/方向键属于候选词操作，不交给菜单与发送逻辑
+		if (shouldIgnoreComposerKeyForIme(e)) return;
 		if (slashCommandKeyDown(e)) return;
 		if (atMentionKeyDown(e)) return;
 		if (urlCompletionKeyDown(e)) return;
