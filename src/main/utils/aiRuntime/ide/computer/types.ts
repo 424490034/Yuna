@@ -1,0 +1,139 @@
+// info 电脑控制只读后端的公共类型：平台、权限、显示器、窗口、截图与可访问性节点
+// info 坐标统一使用物理像素，避免多显示器缩放下截图、窗口与控件树坐标不一致
+
+/** 桌面平台标识 */
+export type DesktopPlatform = 'win32' | 'darwin' | 'linux' | 'other';
+
+/** 后端种类 */
+export type DesktopBackendKind = 'windows' | 'unsupported';
+
+/** 权限探测状态 */
+export type DesktopPermissionStatus =
+  | 'granted'
+  | 'denied'
+  | 'unavailable'
+  | 'unsupported'
+  | 'unknown';
+
+/** 平面矩形（本后端统一为物理像素） */
+export interface DesktopRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 显示器信息 */
+export interface DesktopDisplay {
+  id: string;
+  index: number;
+  label: string;
+  primary: boolean;
+  bounds: DesktopRect;
+  workArea: DesktopRect;
+  scaleFactor: number;
+}
+
+/** 会话与锁屏状态 */
+export interface DesktopScreenState {
+  sessionId: number | null;
+  sessionActive: boolean | null;
+  screenLocked: boolean | null;
+  secureDesktop: boolean | null;
+  inputDesktopName: string | null;
+  inputDesktopError: number | null;
+  foregroundHandle: number | null;
+}
+
+/** 电脑控制安全策略 */
+export interface DesktopControlPolicy {
+  approvalKey: 'computer.control';
+  defaultDecision: 'always-ask';
+  inputActionsImplemented: false;
+  interactiveSession: boolean;
+  controlAllowed: boolean;
+  refusalReason: string | null;
+}
+
+/** 能力探测结果 */
+export interface DesktopCapabilities {
+  backend: DesktopBackendKind;
+  platform: DesktopPlatform;
+  capturePermission: DesktopPermissionStatus;
+  windowPermission: DesktopPermissionStatus;
+  axPermission: DesktopPermissionStatus;
+  displayCount: number;
+  screenState: DesktopScreenState;
+  controlPolicy: DesktopControlPolicy;
+  hints: string[];
+  probedAt: string;
+}
+
+/** 窗口信息 */
+export interface DesktopWindow {
+  id: string;
+  handle: number;
+  displayId: string;
+  title: string;
+  className: string;
+  processId: number;
+  processName: string;
+  processPath: string | null;
+  bounds: DesktopRect;
+  minimized: boolean;
+  active: boolean;
+}
+
+/** 运行中的应用（按进程聚合其窗口） */
+export interface DesktopApplication {
+  processId: number;
+  name: string;
+  windowIds: string[];
+  titles: string[];
+}
+
+/** 截图请求 */
+export interface DesktopCaptureRequest {
+  displayId?: string;
+  region?: DesktopRect | null;
+  outputPath?: string;
+}
+
+/** 截图结果 */
+export interface DesktopCapture {
+  displayId: string;
+  path: string;
+  width: number;
+  height: number;
+  coordinateWidth: number;
+  coordinateHeight: number;
+  region: DesktopRect | null;
+  screenState: DesktopScreenState;
+  notice: string | null;
+}
+
+/** 可访问性节点 */
+export interface DesktopAxNode {
+  ref: string;
+  windowId: string;
+  role: string;
+  nativeRole: string;
+  name: string;
+  automationId: string;
+  className: string;
+  value: string | null;
+  bounds: DesktopRect;
+  enabled: boolean;
+  offscreen: boolean;
+  childCount: number;
+  depth: number;
+}
+
+/** 可访问性快照或查询结果 */
+export interface DesktopAxSnapshot {
+  windowId: string;
+  windowTitle: string;
+  nodes: DesktopAxNode[];
+  text: string;
+  truncated: boolean;
+}
