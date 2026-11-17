@@ -32,6 +32,7 @@ import {
 } from './pluginFs';
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
+import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -553,6 +554,13 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     if (!isPathInsideRoot(targetDir, targetRoot)) {
       throw new Error(`Refusing to install outside the plugins directory: ${targetDir}`);
     }
+    // info 安装版本与升级预览共用目录版本解析（清单版本优先于条目版本）
+    const installedVersion = resolveCatalogVersionForEntry({
+      manifestPath: context.manifestPath,
+      manifest: context.manifest,
+      entry: pluginEntry,
+      stagedDir: staged.stageDir,
+    }).version;
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
       copyPathReplacing(staged.stageDir, targetDir);
     }
@@ -564,7 +572,7 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       pluginId: `${params.pluginName}@${params.marketplaceName}`,
       pluginName: params.pluginName,
       marketplaceName: params.marketplaceName,
-      version: asTrimmedString(pluginEntry.version) ?? undefined,
+      version: installedVersion ?? undefined,
       installedAt: new Date().toISOString(),
       sourceKind: normalizePluginSourceKind(pluginEntry.source),
       disabled: false,

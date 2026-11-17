@@ -33,10 +33,12 @@ import {
   loadMarketplaceManifestFile,
   pluginViewFromEntry,
   validateMarketplacePluginInstall,
+  type MarketplaceManifestData,
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
+import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import {
   buildUpgradePreviewRows,
   resolveUpgradeScopes,
@@ -436,7 +438,16 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
     }
     const catalog = parseMarketplaceCatalogPlugins(raw.plugins);
     const pluginViews = catalog.plugins
-      .map((item) => pluginViewFromEntry(item as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name))
+      .map((item) => {
+        // info 面板徽章与升级预览共用目录版本解析（清单版本优先于条目版本）
+        const resolved = resolveCatalogVersionForEntry({
+          manifestPath: entry.manifestPath,
+          manifest: raw as MarketplaceManifestData,
+          entry: item,
+        });
+        const viewEntry = resolved.version ? { ...item, version: resolved.version } : item;
+        return pluginViewFromEntry(viewEntry as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name);
+      })
       .filter((view): view is NonNullable<typeof view> => view != null)
       .sort((a, b) => a.name.localeCompare(b.name));
     const description = typeof raw.metadata?.description === 'string' && raw.metadata.description.trim() ? raw.metadata.description.trim() : null;
@@ -573,7 +584,7 @@ type CatalogVersionResolution = { ok: true; version: string | null } | { ok: fal
 
 /**
  * 解析市场目录中插件当前发布的版本。
- * 本地源未声明版本时按安装落位规则回落 0.0.0；远程源未声明版本时未知（null）。
+ * 本地源按清单版本优先级解析（无版本回落 0.0.0）；远程源未声明版本时未知（null）。
  * @param params 市场名与插件名
  * @returns 版本解析结果
  */
@@ -595,12 +606,13 @@ function readMarketplaceCatalogVersion(params: {
   if (!item) {
     return { ok: false, error: 'plugin-not-in-marketplace' };
   }
-  const declared = typeof item.version === 'string' && item.version.trim() ? item.version.trim() : null;
-  if (declared) {
-    return { ok: true, version: declared };
-  }
-  const isLocalSource = entry.source.kind === 'directory' || entry.source.kind === 'file';
-  return { ok: true, version: isLocalSource ? '0.0.0' : null };
+  // info 预览与真实安装共用目录版本解析，避免清单版本被条目版本掩盖
+  const resolved = resolveCatalogVersionForEntry({
+    manifestPath: entry.manifestPath,
+    manifest: loaded.manifest,
+    entry: item,
+  });
+  return { ok: true, version: resolved.version };
 }
 
 /** 已安装引用筛选（按市场名 + 插件名） */
@@ -698,14 +710,21 @@ export async function upgradeMarketplacePlugin(params: {
 /**
  * 卸载插件（删除目录 + 清除记录 + 缓存失效）。
  * 删除前汇总用户/各项目 registry：仍被引用或 registry 不可读时保留目录，仅清本域记录。
+ * dryRun 只做同样的校验与引用判定，不写存储、不删目录。
  * @param installDir 待卸载安装目录
+ * @param options dryRun 预览开关
  * @returns 卸载结果（kept 表示因引用保护未物理删除）
  */
-export async function uninstallPlugin(installDir: string): Promise<{
+export async function uninstallPlugin(
+  installDir: string,
+  options: { dryRun?: boolean } = {},
+): Promise<{
   ok: boolean;
   error?: string;
   kept?: boolean;
   reason?: 'referenced-by-other-registry' | 'registry-unreadable';
+  dryRun?: boolean;
+  wouldDelete?: boolean;
 }> {
   const resolved = path.resolve(installDir);
   const snapshot = readSnapshot();
@@ -724,6 +743,12 @@ export async function uninstallPlugin(installDir: string): Promise<{
     installDir: resolved,
     snapshots: scans.map((scan) => scan.snapshot),
   });
+  // info dry-run 只报告判定结果，不改目录/存储/索引
+  if (options.dryRun === true) {
+    return decision.delete
+      ? { ok: true, dryRun: true, wouldDelete: true }
+      : { ok: true, dryRun: true, wouldDelete: false, kept: true, ...(decision.reason ? { reason: decision.reason } : {}) };
+  }
   // info 已消失的项目根剔除索引；保留仍可读的根
   const liveRoots = indexedRoots.filter((_root, index) => !scans[index + 1].missing);
   const indexChanged =

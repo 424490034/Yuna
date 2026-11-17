@@ -100,6 +100,22 @@ async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; erro
   }
 }
 
+/** 校验待卸载目录位于用户/项目插件根内 */
+async function resolveUninstallDir(
+  installDir: string,
+  yunaWinId: string,
+): Promise<{ ok: true; dir: string } | { ok: false; error: string }> {
+  const userRoot = path.resolve(getUserPluginsRoot());
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const resolved = path.resolve(installDir);
+  const insideUserRoot = resolved.startsWith(userRoot);
+  const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
+  if (!insideUserRoot && !insideProjectRoot) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
+  return { ok: true, dir: resolved };
+}
+
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -278,27 +294,59 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true };
     }
 
-    // info 卸载插件（删目录 + 清记录）
+    // info 卸载插件（删目录 + 清记录）；dryRun 只校验并返回预览结果
     case 'plugins:uninstall': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
       // info 安全校验：仅允许卸载用户/项目插件根内的目录（project 域安装的插件也要能卸载）
-      const userRoot = path.resolve(getUserPluginsRoot());
-      const projectRoot = await getProjectPluginsRoot(yunaWinId);
-      const resolved = path.resolve(installDir);
-      const insideUserRoot = resolved.startsWith(userRoot);
-      const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
-      if (!insideUserRoot && !insideProjectRoot) {
-        return { ok: false, error: 'install-dir-outside-plugins-root' };
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
       }
-      const r = await uninstallPlugin(resolved);
+      const dryRun = payloadField(payload, 'dryRun') === true;
+      const r = await uninstallPlugin(resolved.dir, { dryRun });
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
-      broadcastPluginsChanged();
-      return { ok: true };
+      if (!dryRun) {
+        broadcastPluginsChanged();
+      }
+      return {
+        ok: true,
+        ...(dryRun
+          ? {
+              dryRun: true,
+              wouldDelete: r.wouldDelete === true,
+              ...(r.kept ? { kept: true } : {}),
+              ...(r.reason ? { reason: r.reason } : {}),
+            }
+          : {}),
+      };
+    }
+
+    // info 卸载预览（dry-run：引用保护/路径校验与真实卸载一致，不落盘）
+    case 'plugins:previewUninstall': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const r = await uninstallPlugin(resolved.dir, { dryRun: true });
+      if (!r.ok) {
+        return { ok: false, error: r.error };
+      }
+      return {
+        ok: true,
+        dryRun: true,
+        wouldDelete: r.wouldDelete === true,
+        ...(r.kept ? { kept: true } : {}),
+        ...(r.reason ? { reason: r.reason } : {}),
+      };
     }
 
     // info 原生目录选择（用户插件根 / 安装来源）

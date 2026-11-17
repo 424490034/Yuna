@@ -163,6 +163,32 @@ describe('copyPathReplacing 原子切换', () => {
 
     expect(fs.readFileSync(target, 'utf8')).toBe('{"v":2}');
   });
+
+  test('切换失败时回滚旧目录，目标仍可用', () => {
+    const source = path.join(tmpDir, 'replace-rollback-src');
+    const target = path.join(tmpDir, 'replace-rollback-target');
+    fs.mkdirSync(source, { recursive: true });
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(source, 'plugin.json'), '{"name":"new"}', 'utf8');
+    fs.writeFileSync(path.join(target, 'plugin.json'), '{"name":"old"}', 'utf8');
+
+    const originalRename = fs.renameSync;
+    const renameSpy = jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).includes('.staging') && String(to) === target) {
+        const error = new Error('EIO: simulated swap failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(from, to);
+    });
+    try {
+      expect(() => copyPathReplacing(source, target)).toThrow(/EIO/);
+    } finally {
+      renameSpy.mockRestore();
+    }
+    // info 切换失败后旧目录被回滚，运行中的插件资源不丢失
+    expect(fs.readFileSync(path.join(target, 'plugin.json'), 'utf8')).toBe('{"name":"old"}');
+  });
 });
 
 describe('残留清扫', () => {
