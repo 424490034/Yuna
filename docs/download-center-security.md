@@ -1,0 +1,82 @@
+# 下载中心安全基线
+
+本文汇总下载中心当前的安全边界、已修复项、接受风险与回归用例，供部署方评估与审计复核。实现细节以代码与测试为准。
+
+## 1. 身份与权限
+
+| 身份 | 能力 |
+| --- | --- |
+| `viewer` | 只读任务、历史、通知；拒绝媒体写入 |
+| `downloader` | 下载写入、管理自己创建的媒体任务；拒绝设置、插件、用户、审计与配对审批 |
+| `operator` / `admin` | 设置、Tracker、NAT、GeoIP、插件、用户、会话、审计、配对与桥接管理 |
+
+- 设备令牌固定降为 `downloader`，不能提升为操作员或管理员。
+- 操作员令牌可换取 HttpOnly 会话 Cookie；浏览器不再保存访问令牌。
+- Cookie 写请求校验 `Sec-Fetch-Site`/`Origin`，跨站请求返回 `403 CSRF_REJECTED`。
+- 所有权限拒绝写入审计；会话、用户、令牌撤销均记录审计事件。
+
+## 2. 令牌与凭据
+
+- 操作员令牌、设备令牌与插件秘密不写入发布物料、日志或备份。
+- 设备令牌只保存 SHA-256 摘要；会话只保存令牌摘要。
+- 媒体任务持久化剥离源站 `headers`/`cookies`，避免凭据落盘。
+- `media-tasks.json`、插件状态、SQLite/WAL 在 POSIX 平台收紧到 `0600`，目录 `0700`。
+- 备份默认排除认证、插件秘密、桥接凭据与审计；需要包含时必须显式开启。
+
+## 3. 路径与文件
+
+- 下载目录受允许目录白名单约束；NAS 路径校验处理大小写与尾斜杠绕过。
+- 目录浏览、BT 文件选择、移动与删除均重新校验目标路径。
+- ZIP 解压按实际写入字节限制总量，避免声明大小与实际大小不一致导致磁盘耗尽。
+- 插件包安装拒绝符号链接、路径穿越与超限归档；签名摘要排除 `plugin.sig`、`.git`、`node_modules`、测试文件与开发密钥。
+
+## 4. 网络出站
+
+- 媒体下载默认拒绝私网与回环主机，客户端解析结果参与校验；本地开发可显式开启。
+- 插件 HTTP 能力按 `hostPermissions` 与私网拦截执行。
+- 远程市场索引要求 HTTPS，限制大小、重定向、超时与回滚；索引与包均校验签名与密钥生命周期。
+- 下载 URL 允许用户配置的私网地址，这是自建 NAS/内网下载的既有能力；部署方应通过网络 ACL 与认证限制入口。
+- Tracker 源地址允许内网地址，供私有 Tracker 分发；仅 operator/admin 可写。
+- `X-Forwarded-For` 只在显式配置 `YUNA_TRUST_PROXY` 时生效；未配置时忽略客户端伪造头，避免限流与审计 IP 污染。
+
+## 5. 插件与市场
+
+- 外部插件默认必须签名；签名缺失、无效、不受信任、密钥撤销或过期均拒绝加载。
+- 信任锚只读，打包环境不读取环境变量或 cwd；轮换通过发布新版本完成。
+- 市场索引、缓存与插件包统一使用 `notBefore`/`notAfter`/`revokedAt` 生命周期。
+- 插件运行在 QuickJS 沙箱，能力声明、授权、HTTP 私网拦截与 FFmpeg 参数校验仍然生效。
+
+## 6. 日志与审计
+
+- 请求日志对 `authorization`、`proxy-authorization`、Cookie 与密钥字段脱敏。
+- 审计记录登录成功/失败、退出、会话撤销、权限拒绝、用户与角色变更、插件与设置变更。
+- 诊断包与备份不包含令牌、密钥、Cookie 或私网地址；导出前按发布说明复核。
+
+## 7. 接受风险
+
+| 风险 | 原因 | 缓解 |
+| --- | --- | --- |
+| 下载 URL 可指向私网 | NAS/内网下载是核心场景 | 仅认证用户可写；入口 ACL；媒体路径单独拒绝私网 |
+| Tracker 源可为内网地址 | 私有 Tracker 列表分发 | 仅 operator/admin；超时与大小限制 |
+| 未配置可信代理时忽略转发头 | 防止伪造 IP | 反向代理部署时显式配置可信代理 |
+| 历史签名与读取存在本地 TOCTOU | 本地文件系统能力 | 受控安装目录与操作系统 ACL |
+| 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记 `Unsigned`；新安装与更新默认拒绝 |
+| 依赖审计端点受镜像限制 | 当前 registry 镜像无 audit API | CI 使用官方 registry 执行 `pnpm audit --prod` 并留存结果 |
+
+## 8. 回归用例
+
+- `src/server/__tests__/deviceScope.test.ts`：设备令牌权限边界。
+- `src/server/__tests__/isolation.test.ts`：租户/用户任务与媒体隔离。
+- `src/server/__tests__/nasAuth.test.ts`、`nasFiles.test.ts`：NAS 路径与身份。
+- `src/server/__tests__/mediaServiceControls.test.ts`、`mediaOwnershipService.test.ts`：媒体权限与凭据剥离。
+- `src/server/__tests__/security.test.ts`、`requestLogging.test.ts`：安全头、日志脱敏与限制。
+- `src/server/__tests__/csrf.test.ts`、`authRoutes.test.ts`：Cookie 会话与 CSRF。
+- `src/server/__tests__/plugins.signature.test.ts`、`pluginCli.test.ts`：签名、撤销、离线市场。
+- `src/server/__tests__/backupService.test.ts`：备份排除秘密与恢复校验。
+
+## 9. 发布前检查
+
+1. 使用官方 registry 执行 `pnpm audit --prod`，高危为 0 或有书面接受记录。
+2. 复核反向代理是否配置可信代理、TLS 与入口 ACL。
+3. 复核备份、诊断包与日志不含令牌、密钥、Cookie、私网地址。
+4. 复核插件信任锚与撤销策略，确认旧密钥已按计划失效。
