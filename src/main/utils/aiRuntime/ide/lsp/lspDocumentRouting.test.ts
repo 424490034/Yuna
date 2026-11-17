@@ -4,6 +4,7 @@ import {
 	lspExtensionOfPath,
 	normalizeLspExtension,
 	routeLspServer,
+	routeLspServers,
 } from './lspDocumentRouting';
 
 /** 构造最小可用的 server 配置 */
@@ -44,6 +45,7 @@ describe('routeLspServer', () => {
 			serverId: 'py',
 			config: servers.py,
 			languageId: 'python',
+			isLinter: false,
 		});
 	});
 
@@ -74,6 +76,34 @@ describe('routeLspServer', () => {
 			alpha: mkServer('dynamic', { '.go': 'go' }),
 		};
 		expect(routeLspServer(servers, 'a.go')?.serverId).toBe('alpha');
+	});
+});
+
+describe('routeLspServers', () => {
+	it('主服务器在前，linter 依次在后', () => {
+		const servers = {
+			eslint: { ...mkServer('dynamic', { '.ts': 'typescript' }), isLinter: true },
+			ts: mkServer('settings', { '.ts': 'typescript' }),
+			biome: { ...mkServer('dynamic', { '.ts': 'typescript' }), isLinter: true },
+		};
+		expect(routeLspServers(servers, 'a.ts').map((route) => route.serverId)).toEqual(['ts', 'biome', 'eslint']);
+		expect(routeLspServers(servers, 'a.ts')[0]!.isLinter).toBe(false);
+	});
+
+	it('只有 linter 时首个 linter 顶替主位', () => {
+		const servers = {
+			eslint: { ...mkServer('dynamic', { '.ts': 'typescript' }), isLinter: true },
+			biome: { ...mkServer('settings', { '.ts': 'typescript' }), isLinter: true },
+		};
+		const routes = routeLspServers(servers, 'a.ts');
+		expect(routes.map((route) => route.serverId)).toEqual(['eslint', 'biome']);
+		expect(routeLspServer(servers, 'a.ts')?.serverId).toBe('eslint');
+	});
+
+	it('无扩展名或无匹配时返回空数组', () => {
+		const servers = { ts: mkServer('settings', { '.ts': 'typescript' }) };
+		expect(routeLspServers(servers, 'Dockerfile')).toEqual([]);
+		expect(routeLspServers(servers, 'a.py')).toEqual([]);
 	});
 });
 

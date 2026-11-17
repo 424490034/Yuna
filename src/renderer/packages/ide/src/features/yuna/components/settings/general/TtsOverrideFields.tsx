@@ -14,6 +14,7 @@ import { TTS_RATE_MAX, TTS_RATE_MIN } from '../../../../../../../../../shared/id
 import { LOCAL_TTS_MODELS } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { useI18n } from '../../../i18n';
 import { VoidSelect } from '../../common/VoidSelect';
+import { KokoroVoiceField } from './KokoroVoiceField';
 import {
 	FieldHint,
 	FieldLabel,
@@ -78,6 +79,8 @@ export function TtsOverrideFields({
 	const localModelOptions = useMemo(
 		() => [
 			{ value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
+			{ value: 'piper-zh', label: t('settings.general.voiceLocalModelPiperZh') },
+			{ value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
 			{ value: 'gptsovits', label: t('settings.general.voiceLocalModelGptSovits') },
 		],
 		[t],
@@ -159,21 +162,30 @@ export function TtsOverrideFields({
 							{LOCAL_TTS_MODELS[effective.localTtsModel]?.description ?? ''}
 						</FieldHint>
 					</FieldRow>
-					<FieldRow>
-						<FieldLabel htmlFor={`tts-override-local-voice-${entryId}`}>
-							{t('settings.general.voiceName')}
-						</FieldLabel>
-						<TextInput
-							id={`tts-override-local-voice-${entryId}`}
-							type="text"
+					{effective.localTtsModel === 'kokoro' ? (
+						<KokoroVoiceField
+							id={`tts-override-kokoro-voice-${entryId}`}
 							value={effective.localTtsVoice}
-							spellCheck={false}
-							placeholder={t('settings.general.voicePlaceholder')}
-							aria-label={t('settings.general.voiceName')}
 							disabled={disabled}
-							onChange={(event) => onApply({ ...draft, localTtsVoice: event.target.value })}
+							onChange={(voice) => onApply({ ...draft, localTtsVoice: voice })}
 						/>
-					</FieldRow>
+					) : (
+						<FieldRow>
+							<FieldLabel htmlFor={`tts-override-local-voice-${entryId}`}>
+								{t('settings.general.voiceName')}
+							</FieldLabel>
+							<TextInput
+								id={`tts-override-local-voice-${entryId}`}
+								type="text"
+								value={effective.localTtsVoice}
+								spellCheck={false}
+								placeholder={t('settings.general.voicePlaceholder')}
+								aria-label={t('settings.general.voiceName')}
+								disabled={disabled}
+								onChange={(event) => onApply({ ...draft, localTtsVoice: event.target.value })}
+							/>
+						</FieldRow>
+					)}
 				</>
 			) : null}
 

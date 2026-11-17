@@ -29,6 +29,26 @@ export interface AutolearnSettingsInput {
 /** 默认工具调用阈值 */
 export const DEFAULT_AUTOLEARN_MIN_TOOL_CALLS = 5;
 
+/** 受管技能写入后的技能清单刷新最小间隔（毫秒，防止高频停轮重复全量重发现） */
+export const AUTOLEARN_SKILL_REFRESH_MIN_INTERVAL_MS = 5_000;
+
+/** 技能清单刷新判定入参 */
+export interface AutolearnSkillRefreshGateInput {
+  /** 距上次刷新的毫秒数（未刷新过传 Infinity 或很大的值） */
+  sinceLastRefreshMs: number;
+  /** 最小间隔（缺省 5s） */
+  minIntervalMs?: number;
+}
+
+/** 判定写入受管技能后是否触发技能清单刷新（节流期内跳过） */
+export function shouldRefreshSkillsAfterLearn(input: AutolearnSkillRefreshGateInput): boolean {
+  const minIntervalMs = input.minIntervalMs ?? AUTOLEARN_SKILL_REFRESH_MIN_INTERVAL_MS;
+  if (!Number.isFinite(minIntervalMs) || minIntervalMs <= 0) {
+    return true;
+  }
+  return input.sinceLastRefreshMs >= minIntervalMs;
+}
+
 /** 受管技能 frontmatter 来源标记 */
 export const MANAGED_SKILL_PROVIDER = 'yuna-managed';
 

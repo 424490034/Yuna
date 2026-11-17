@@ -11,6 +11,8 @@ const recordedActivities: Array<{
 }> = [];
 /** 覆盖率缺口 */
 const activityGaps: number[] = [];
+/** 已提交的任务终态事件 */
+const committedOccurrences: Array<Record<string, unknown>> = [];
 
 /** 持久化任务状态 */
 let persistedStates: Array<{
@@ -23,23 +25,47 @@ let persistedStates: Array<{
 const mockStore = {
   queryTaskStates: jest.fn(() => persistedStates),
   upsertTaskStates: jest.fn(),
-  recordTaskActivity: jest.fn(
+  commitTaskOccurrence: jest.fn(
     (input: {
       gid: string;
-      kind: string;
+      action: string;
+      status: string;
+      name: string;
+      detail: string;
       occurredAt: number;
       accuracy: string;
+      activityKind: string | null;
+      notification: {
+        sourceKey: string;
+        category: string;
+        severity: string;
+        title: string;
+        body: string;
+      } | null;
+      dailyField: string | null;
     }) => {
-      recordedActivities.push(input);
-      return {
+      if (input.activityKind) {
+        recordedActivities.push({
+          gid: input.gid,
+          kind: input.activityKind,
+          occurredAt: input.occurredAt,
+          accuracy: input.accuracy,
+        });
+      }
+      const occurrence = {
+        ...input,
+        occurrenceId:
+          input.notification?.sourceKey ?? `${input.action}:${input.gid}`,
         generation: 'gen-1',
         revision: recordedActivities.length,
-        kind: input.kind,
-        occurredAt: input.occurredAt,
-        accuracy: input.accuracy,
+        dispatchedAt: null,
       };
+      committedOccurrences.push(occurrence);
+      return occurrence;
     },
   ),
+  listUndispatchedTaskOccurrences: jest.fn(() => []),
+  markTaskOccurrenceDispatched: jest.fn(() => true),
   insertActivity: jest.fn(),
   addTaskDay: jest.fn(),
   insertSample: jest.fn(),
@@ -153,10 +179,11 @@ describe('Aria2Monitor 活动耐久统计', () => {
     broadcasts.length = 0;
     recordedActivities.length = 0;
     activityGaps.length = 0;
+    committedOccurrences.length = 0;
     persistedStates = [];
     currentTasks = [];
     engineFails = false;
-    mockStore.recordTaskActivity.mockClear();
+    mockStore.commitTaskOccurrence.mockClear();
     mockStore.upsertTaskStates.mockClear();
     mockStore.markActivityCoverageGap.mockClear();
   });
@@ -193,6 +220,16 @@ describe('Aria2Monitor 活动耐久统计', () => {
       (item) => item.type === 'activity-updated',
     )?.data as Aria2ActivityUpdatedPayload | undefined;
     expect(activityEvent?.revision).toBe(1);
+    expect(mockStore.insertNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceKey: 'task:g1:task-complete',
+        category: 'task-complete',
+        gid: 'g1',
+      }),
+    );
+    expect(mockStore.markTaskOccurrenceDispatched).toHaveBeenCalledWith(
+      'task:g1:task-complete',
+    );
   });
 
   it('稳定后新增任务记录精确提交事件', async () => {

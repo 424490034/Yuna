@@ -22,7 +22,9 @@ import {
   renderMagicKeywordNotice,
   renderRulesIndexBlock,
   renderRulesSystemBlock,
+  resolveSideCommandQuestion,
   stripFrontmatter,
+  type AgentPrepCommand,
 } from '../chat/agentMessagePrepCore';
 
 /** collectDirContextEntries：深层目录规则文件筛选 */
@@ -82,7 +84,8 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
   ];
   const skills = [{ slug: 'code-review', content: '审查步骤正文' }];
   const rules = [
-    { relPath: '.yuna/rules/Style.md', content: '使用中文注释' },
+    // info 规则目录内未声明 alwaysApply 的文件仅进索引，恒注入需显式标记
+    { relPath: '.yuna/rules/Style.md', content: '使用中文注释', alwaysApply: true },
   ];
 
   it('stripFrontmatter 剥离 frontmatter 保留正文', () => {
@@ -124,6 +127,34 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
   it('renderCommandBody 统一宏填充', () => {
     expect(renderCommandBody('部署到 $ARGUMENTS', 'prod')).toBe('部署到 prod');
     expect(renderCommandBody('a {{args}} b {{input}}', 'x')).toBe('a x b x');
+  });
+
+  it('resolveSideCommandQuestion 仅接管 side:true 文件命令并展开参数', () => {
+    const sideCommands: AgentPrepCommand[] = [
+      { name: '侧问', slash: 'ask', body: '解释 $ARGUMENTS', side: true },
+      { name: '普通', slash: 'plain', body: '普通 $ARGUMENTS' },
+    ];
+    const hit = resolveSideCommandQuestion('/ask 这段代码', sideCommands);
+    expect(hit?.command.slash).toBe('ask');
+    expect(hit?.question).toBe('解释 这段代码');
+    // info 无参数时占位为空，不注入占位符
+    expect(resolveSideCommandQuestion('/ask', sideCommands)?.question).toBe('解释');
+    // info 未声明 side 或未命中命令时不接管
+    expect(resolveSideCommandQuestion('/plain x', sideCommands)).toBeNull();
+    expect(resolveSideCommandQuestion('/unknown x', sideCommands)).toBeNull();
+    // info 命令目录宏按正斜杠展开，便于侧问直接读取命令目录内资源
+    const dirCommand: AgentPrepCommand[] = [
+      {
+        name: '目录',
+        slash: 'dir',
+        body: '读取 ${CLAUDE_SKILL_DIR}/ref.md 并回答 $ARGUMENTS',
+        side: true,
+        commandDir: 'C:\\ws\\commands',
+      },
+    ];
+    expect(resolveSideCommandQuestion('/dir 问题', dirCommand)?.question).toBe(
+      '读取 C:/ws/commands/ref.md 并回答 问题',
+    );
   });
 
   it('prepareAgentUserTurn template 展开替换 userText', () => {
@@ -284,8 +315,8 @@ describe('agentMessagePrepCore 注入总量护栏', () => {
 
   it('prepareAgentUserTurn 汇总规则预算降级文案进装配结果', () => {
     const bigRules = [
-      { relPath: 'a.md', content: 'x'.repeat(60_000) },
-      { relPath: 'b.md', content: 'y'.repeat(60_000) },
+      { relPath: 'a.md', content: 'x'.repeat(60_000), alwaysApply: true },
+      { relPath: 'b.md', content: 'y'.repeat(60_000), alwaysApply: true },
     ];
     const prep = prepareAgentUserTurn({
       userText: '正常提问',
@@ -312,9 +343,9 @@ describe('agentMessagePrepCore 注入总量护栏', () => {
   it('renderDiskAlwaysRulesBlock 恒注入桶先去重再预算（被包含副本不注入）', () => {
     // info 两规则正文互为包含（b.md 与 a.md 全同），先到先得仅保留 a.md
     const block = renderDiskAlwaysRulesBlock([
-      { relPath: 'a.md', content: '共享段落一\n\n共享段落二' },
-      { relPath: 'b.md', content: '共享段落一\n\n共享段落二' },
-      { relPath: 'c.md', content: '独立正文' },
+      { relPath: 'a.md', content: '共享段落一\n\n共享段落二', alwaysApply: true },
+      { relPath: 'b.md', content: '共享段落一\n\n共享段落二', alwaysApply: true },
+      { relPath: 'c.md', content: '独立正文', alwaysApply: true },
     ]);
     expect(block).toContain('a.md');
     expect(block).not.toContain('b.md');

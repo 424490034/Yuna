@@ -35,7 +35,20 @@ describe('生态发现去重', () => {
   });
 
   it('空输入返回空结论', () => {
-    expect(dedupeDiscoveredItems([])).toEqual({ items: [], duplicates: [] });
+    expect(dedupeDiscoveredItems([])).toEqual({ items: [], disabled: [], duplicates: [] });
+  });
+
+  it('停用来源不占同名键且单独登记', () => {
+    const result = dedupeDiscoveredItems(
+      [
+        { kind: 'skill', name: 'review', source: 'project', path: '/p', provider: 'claude' },
+        { kind: 'skill', name: 'review', source: 'user', path: '/u', provider: 'user' },
+      ],
+      { isItemDisabled: (item) => item.provider === 'claude' },
+    );
+    expect(result.items.map((item) => item.path)).toEqual(['/u']);
+    expect(result.disabled.map((item) => item.path)).toEqual(['/p']);
+    expect(result.duplicates).toEqual([]);
   });
 });
 

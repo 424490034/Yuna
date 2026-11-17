@@ -64,12 +64,51 @@ node scripts/sign-download-plugin.mjs --dir resources/download-plugins/official/
 
 不新增独立安装逻辑，市场仅作为官方插件包的发现与入口层。
 
-## 5. 后续远程市场扩展点
+## 5. 远程市场
 
-当前实现只覆盖随包分发的官方插件。后续接入远程市场时可在保持现有安装/更新接口不变的前提下扩展：
+远程市场是独立的 HTTPS 静态索引，不与随包官方市场混用。市场源保存在 `userData/download-plugins/marketplace-source.json`，索引缓存保存在同目录的 `marketplace-cache.json`。
 
-- 市场扫描层新增远程索引源，例如 `GET /marketplace/index.json`，将远程条目映射为同一 `DownloadPluginMarketplaceItem` 结构。
-- 为条目补充来源字段（官方内置、远程 URL、镜像），下载到暂存目录后仍交由现有安装逻辑验签与安装。
-- 引入增量更新检查、版本通道（stable/beta）、下载缓存与失败重试。
-- 远程索引需要自身签名或 HTTPS 加固，防止索引被篡改后引导安装恶意包。
-- 渲染侧可增加来源筛选、搜索、排序与详情页，复用当前市场卡片和 `--dl-*` 主题令牌。
+也可以用环境变量固定市场源（优先于本地文件）：`YUNA_PLUGIN_MARKET_URL`、`YUNA_PLUGIN_MARKET_CHANNEL=stable|beta`。
+
+索引格式：
+
+```json
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "example.plugin",
+      "name": "Example Plugin",
+      "version": "1.0.1",
+      "description": "Example description",
+      "author": "Example",
+      "tags": ["beforeCreate"],
+      "homepage": "https://example.com/plugin",
+      "channel": "stable",
+      "package": {
+        "url": "https://example.com/plugin-1.0.1.moext",
+        "sha256": "<64位sha256>",
+        "size": 12345
+      }
+    }
+  ]
+}
+```
+
+约束：
+
+- 索引与包地址仅允许 HTTPS；索引上限 4 MiB、15 秒超时、ETag/304、6 小时 TTL。
+- 包上限 5 MiB，最多 5 次 HTTPS 重定向；下载后必须同时匹配 `size` 与 `sha256`。
+- 包仍必须包含有效 `plugin.sig`，安装/更新复用现有 `readPluginPackage` 与签名校验。
+- 更新强制要求索引版本高于已安装版本；安装已存在插件会被拒绝。
+- `stable` 源只展示 stable 条目；`beta` 源展示 stable + beta。
+- 条目支持 `revoked: true`，已撤销条目在 UI 中禁用安装。
+
+路由：
+
+- `POST /aria2/plugins/marketplace/source`：读写 `{ url, channel }`。
+- `POST /aria2/plugins/marketplace/remote`：读取远程条目与状态。
+- `POST /aria2/plugins/marketplace/remote/install`：`{ id }`。
+- `POST /aria2/plugins/marketplace/remote/update`：`{ id }`。
+
+渲染侧在插件页提供“远程插件市场”区块、市场源 URL/渠道设置、安装与更新按钮；安装/更新期间按钮保持 loading 并禁止并发操作。

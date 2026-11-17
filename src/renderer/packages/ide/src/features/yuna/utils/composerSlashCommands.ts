@@ -238,9 +238,11 @@ export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string)
 	}
 	return entries.filter((c) => {
 		const n = c.name;
+		const normalizedName = n.toLowerCase();
 		const desc = (c.descriptionLiteral ?? '').toLowerCase();
-		const hay = `${n} ${c.id} ${desc}`;
-		return n.startsWith(q) || hay.includes(q);
+		const hay = `${normalizedName} ${c.id.toLowerCase()} ${desc}`;
+		// info 命令名后跟参数时仍保留该条目，供参数位置映射取值
+		return normalizedName.startsWith(q) || q.startsWith(`${normalizedName} `) || hay.includes(q);
 	});
 }
 
@@ -340,7 +342,11 @@ export function getSlashCommandTriggerAtCaret(
 		return null;
 	}
 	const before = fullText.slice(0, caret);
-	const match = /(?:^|[\s"'`(<[{，。；：！？、])((?:\.?[/／]|[．。][/／])[^\s]*)$/u.exec(before);
+	// info MCP 提示命令允许在命令名后带位置参数，其余命令仍以空白终止查询
+	const match =
+		/(?:^|[\s"'`(<[{，。；：！？、])((?:(?:\.?[/／]|[．。][/／])mcp:[^\s]*[ \t]+[^\n]*)|(?:(?:\.?[/／]|[．。][/／])[^\s]*))$/u.exec(
+			before
+		);
 	if (!match) {
 		return null;
 	}
@@ -351,7 +357,11 @@ export function getSlashCommandTriggerAtCaret(
 	}
 	const start = match.index + (match[0].length - tokenBefore.length);
 	// info 光标后的令牌余部也计入替换范围（避免 /sk|ill 只替换 "/sk"）
-	const rest = /^[^\s]*/u.exec(fullText.slice(start))?.[0] ?? tokenBefore;
+	// info MCP 提示命令带参数时替换范围须覆盖参数本身
+	const hasMcpArgs = /(?:^|[/／])mcp:[^\s]*[ \t]+[^\n]*$/u.test(tokenBefore);
+	const rest = hasMcpArgs
+		? tokenBefore
+		: /^[^\s]*/u.exec(fullText.slice(start))?.[0] ?? tokenBefore;
 	return {
 		start,
 		end: start + rest.length,

@@ -1,6 +1,19 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { t } from '../../../i18n';
 import { PluginsPage } from '../index';
+
+/** 导航深链状态 */
+const mockNavState: { pluginId: string | null } = { pluginId: null };
+/** 打开插件详情 mock */
+const mockOpenPluginDetail = jest.fn();
+
+jest.mock('../../../providers/useDownloadCenterNav', () => ({
+  useDownloadCenterNav: () => ({
+    pluginId: mockNavState.pluginId,
+    openPluginDetail: mockOpenPluginDetail,
+  }),
+}));
 
 /** 刷新列表 mock */
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
@@ -17,6 +30,9 @@ const mockUpdatePlugin = jest.fn().mockResolvedValue({ data: {} });
 /** 卸载插件 mock */
 const mockUninstall = jest.fn().mockResolvedValue({ data: {} });
 /** 诊断刷新 mock */
+const mockExecuteCommand = jest.fn().mockResolvedValue({
+  data: { result: 'ok' },
+});
 const mockRefetchDiagnostics = jest.fn().mockResolvedValue(undefined);
 /** 市场刷新 mock */
 const mockRefetchMarket = jest.fn().mockResolvedValue(undefined);
@@ -36,6 +52,7 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
               author: 'Yuna',
               builtin: true,
               hooks: ['beforeCreate'],
+              commands: [{ id: 'echo', title: 'Echo command' }],
               permissions: ['log', 'i18n'],
               config: [
                 {
@@ -60,20 +77,81 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
             ],
             logs: [],
           },
+          {
+            manifest: {
+              id: 'builtin.rename-demo',
+              name: '重命名插件',
+              version: '1.0.0',
+              description: '按规则重命名下载文件',
+              author: 'Yuna',
+              builtin: true,
+              hooks: ['afterComplete'],
+              commands: [],
+              permissions: ['log'],
+              config: [],
+            },
+            enabled: true,
+            config: {},
+            configFields: [],
+            logs: [],
+          },
         ],
       },
     },
     mockRefetch,
   ],
   useDownloadPluginMarketplace: () => [
-    { loading: false, data: { items: [], warnings: [] } },
+    {
+      loading: false,
+      data: {
+        items: [
+          {
+            id: 'builtin.filename-template',
+            name: '文件名模板',
+            version: '1.0.0',
+            description: '按模板生成文件名',
+            author: 'Yuna',
+            packagePath: 'C:/plugins/filename-template',
+            builtinInstalled: true,
+            installedVersion: '1.0.0',
+            updateAvailable: false,
+          },
+        ],
+        warnings: [],
+      },
+    },
     mockRefetchMarket,
   ],
+  useDownloadPluginMarketplaceSource: () => [
+    { loading: false, data: { source: null } },
+    jest.fn().mockResolvedValue(undefined),
+  ],
+  useSaveDownloadPluginMarketplaceSource: () => [{}, jest.fn()],
+  useRefreshDownloadPluginRemoteMarketplace: () => [{}, jest.fn()],
+  useDownloadPluginRemoteMarketplace: () => [
+    {
+      loading: false,
+      data: {
+        status: 'unconfigured',
+        source: null,
+        items: [],
+        error: null,
+        cached: false,
+        fetchedAt: null,
+      },
+    },
+    jest.fn().mockResolvedValue(undefined),
+  ],
+  useInstallDownloadPluginRemote: () => [{}, jest.fn()],
+  useUpdateDownloadPluginRemote: () => [{}, jest.fn()],
   useToggleDownloadPlugin: () => [{}, mockToggle],
   useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
+  useDownloadPluginPermissions: () => [{}, jest.fn()],
+  useUpdateDownloadPluginPermissions: () => [{}, jest.fn()],
   useInstallDownloadPlugin: () => [{}, mockInstall],
   useUpdateDownloadPlugin: () => [{}, mockUpdatePlugin],
   useUninstallDownloadPlugin: () => [{}, mockUninstall],
+  useExecuteDownloadPluginCommand: () => [{}, mockExecuteCommand],
   useDownloadPluginDiagnostics: () => [
     {
       loading: false,
@@ -124,11 +202,42 @@ jest.mock('../../../../../hooks/useMessage', () => ({
 describe('PluginsPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNavState.pluginId = null;
+  });
+
+  it('根据导航插件标识打开指定插件详情', async () => {
+    mockNavState.pluginId = 'builtin.rename-demo';
+    render(<PluginsPage />);
+    expect(await screen.findByText(/builtin\.rename-demo/)).toBeInTheDocument();
+    expect(screen.getByText('按规则重命名下载文件')).toBeInTheDocument();
+  });
+
+  it('非法插件标识回退到插件列表', async () => {
+    mockNavState.pluginId = 'missing.plugin';
+    render(<PluginsPage />);
+    expect(
+      (await screen.findAllByText(/builtin\.filename-template/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText('按模板生成文件名').length).toBeGreaterThan(0);
+  });
+
+  it('点击市场卡片打开插件详情', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(
+      await screen.findByLabelText(
+        t('Open {0} details', { '0': '文件名模板' }),
+      ),
+    );
+    expect(mockOpenPluginDetail).toHaveBeenCalledWith(
+      'builtin.filename-template',
+    );
   });
 
   it('展示插件详情、权限说明与日志', async () => {
     render(<PluginsPage />);
-    expect((await screen.findAllByText('文件名模板')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('文件名模板')).length).toBeGreaterThan(
+      0,
+    );
     expect(screen.getByText('能力与钩子')).toBeInTheDocument();
     expect(screen.getByText('模板已加载')).toBeInTheDocument();
   });
@@ -167,8 +276,27 @@ describe('PluginsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
       expect(mockInstall).toHaveBeenCalledWith({
-        data: { sourcePath: 'C:/plugins/demo' },
+        data: {
+          sourcePath: 'C:/plugins/demo',
+          confirm: false,
+          grants: undefined,
+        },
       });
     });
+  });
+
+  it('执行插件命令并展示结果', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /运行|Run/ }));
+    await waitFor(() => {
+      expect(mockExecuteCommand).toHaveBeenCalledWith({
+        data: {
+          pluginId: 'builtin.filename-template',
+          commandId: 'echo',
+          payload: null,
+        },
+      });
+    });
+    expect(await screen.findByText('ok')).toBeInTheDocument();
   });
 });

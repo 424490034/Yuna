@@ -1,0 +1,653 @@
+/**
+ * 可选 relay 客户端：配置校验、host/guest 双角色、连接状态与重连。
+ * 未配置时完全不连接；连接失败也只影响 relay 状态，不阻塞本地房间。
+ */
+import { collabFail, collabOk, type CollabFrame, type CollabResult } from './types';
+import { buildRoomVerifier, deriveRoomKey, sealJson } from './cryptoCore';
+import {
+  COLLAB_RELAY_PROTOCOL_VERSION,
+  buildRelayFrameMessage,
+  decodeRelayPayload,
+  isRelayMessageForRoom,
+  isRelayMessageForSelf,
+  parseRelayMessage,
+  validateRelayFrameScope,
+  type CollabRelayFrameMessage,
+  type CollabRelayInbound,
+  type CollabRelayJoinMessage,
+  type CollabRelayLeaveMessage,
+  type CollabRelayOutbound,
+  type CollabRelayRole,
+} from './relayProtocolCore';
+
+/** relay 配置 */
+export interface CollabRelayConfig {
+  /** ws/wss 地址 */
+  url: string;
+  /** 可选访问令牌（不会拼进 URL） */
+  token?: string;
+}
+
+/** relay 状态 */
+export type CollabRelayStatus =
+  | 'disabled'
+  | 'unsupported'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
+
+/** 可注入的 socket 抽象（测试不触网） */
+export interface RelaySocketLike {
+  /** 发送文本帧 */
+  send(data: string): void;
+  /** 关闭连接 */
+  close(): void;
+  /** 连接建立回调 */
+  onopen: (() => void) | null;
+  /** 连接关闭回调 */
+  onclose: (() => void) | null;
+  /** 连接错误回调 */
+  onerror: (() => void) | null;
+  /** 消息回调 */
+  onmessage: ((event: { data: unknown }) => void) | null;
+}
+
+/** socket 工厂 */
+export type RelaySocketFactory = (url: string) => RelaySocketLike;
+
+/** relay 房间绑定 */
+export interface CollabRelayRoomBinding {
+  /** 房间标识 */
+  roomId: string;
+  /** 本地参与者标识 */
+  senderId: string;
+  /** 本地角色 */
+  role: CollabRelayRole;
+  /** 显示名（guest 加入时携带） */
+  displayName?: string;
+  /** 房间口令派生密钥（host 或已派生 guest） */
+  key?: Buffer;
+  /** 房间盐（host 提供，guest 用于派生密钥） */
+  salt?: string;
+  /** 口令校验值 */
+  verifier?: string;
+  /** guest 房间口令（收到盐后派生密钥） */
+  passphrase?: string;
+}
+
+/** relay 对端视图 */
+export interface CollabRelayPeer {
+  /** 对端标识 */
+  peerId: string;
+  /** 对端角色 */
+  role: CollabRelayRole;
+  /** 显示名 */
+  displayName: string;
+  /** 最近活跃时间 */
+  lastSeenAt: number;
+}
+
+/** relay 帧元信息 */
+export interface CollabRelayFrameMeta {
+  /** 发送者标识 */
+  senderId: string;
+  /** 发送者角色 */
+  role: CollabRelayRole;
+  /** 是否密封传输 */
+  sealed: boolean;
+}
+
+/** relay 事件回调 */
+export interface CollabRelayClientEvents {
+  /** 连接状态变化 */
+  onStatus?: (status: CollabRelayStatus) => void;
+  /** 收到合法协作帧 */
+  onFrame?: (frame: CollabFrame, meta: CollabRelayFrameMeta) => void;
+  /** 对端加入 */
+  onPeer?: (peer: CollabRelayPeer) => void;
+  /** 对端离开 */
+  onPeerLeft?: (peerId: string) => void;
+  /** 协议/连接错误 */
+  onError?: (code: string, message: string) => void;
+  /** 连接建立（isReconnect 表示断线重连） */
+  onOpen?: (isReconnect: boolean) => void;
+}
+
+/** 重连基础退避毫秒 */
+export const RELAY_RECONNECT_BASE_MS = 500;
+
+/** 重连最大退避毫秒 */
+export const RELAY_RECONNECT_MAX_MS = 15_000;
+
+/** 校验 relay 配置；空 URL 表示未启用 */
+export function normalizeRelayConfig(input: { url?: unknown; token?: unknown }): CollabResult<CollabRelayConfig | undefined> {
+  const rawUrl = typeof input.url === 'string' ? input.url.trim() : '';
+  if (!rawUrl) {
+    return collabOk(undefined);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return collabFail('relay-invalid', 'relay 地址不是合法 URL');
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    return collabFail('relay-invalid', 'relay 地址必须使用 ws:// 或 wss://');
+  }
+  if (parsed.username || parsed.password) {
+    return collabFail('relay-invalid', 'relay 地址不能携带账号信息');
+  }
+  if (parsed.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
+    return collabFail('relay-invalid', '非本机 relay 必须使用 wss://');
+  }
+  const token = typeof input.token === 'string' ? input.token.trim().slice(0, 512) : '';
+  return collabOk({ url: parsed.toString(), ...(token ? { token } : {}) });
+}
+
+/** 使用全局 WebSocket 创建连接 */
+function createDefaultSocket(url: string): RelaySocketLike | null {
+  if (typeof WebSocket === 'undefined') {
+    return null;
+  }
+  return new WebSocket(url) as unknown as RelaySocketLike;
+}
+
+/** 将未知消息数据转为文本 */
+function toMessageText(data: unknown): string | null {
+  if (typeof data === 'string') {
+    return data;
+  }
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(data)) {
+    return data.toString('utf8');
+  }
+  return null;
+}
+
+/** relay 客户端 */
+export class CollabRelayClient {
+  private readonly config: CollabRelayConfig;
+  private readonly socketFactory: RelaySocketFactory;
+  private socket: RelaySocketLike | null = null;
+  private currentStatus: CollabRelayStatus = 'disabled';
+  private closed = false;
+  private binding: CollabRelayRoomBinding | null = null;
+  private events: CollabRelayClientEvents = {};
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private hasConnectedOnce = false;
+  private hostId: string | null = null;
+  private sessionId: string | null = null;
+  private droppedHostFrames = 0;
+  private readonly peers = new Map<string, CollabRelayPeer>();
+
+  constructor(config: CollabRelayConfig, socketFactory?: RelaySocketFactory, events?: CollabRelayClientEvents) {
+    this.config = config;
+    this.socketFactory =
+      socketFactory ??
+      (url => {
+        const socket = createDefaultSocket(url);
+        if (!socket) {
+          throw new Error('当前运行环境不支持 WebSocket');
+        }
+        return socket;
+      });
+    this.events = events ?? {};
+  }
+
+  /** 当前状态 */
+  get status(): CollabRelayStatus {
+    return this.currentStatus;
+  }
+
+  /** 已丢弃的伪造/漂移 host 帧数量（观测用） */
+  get hostFrameDropCount(): number {
+    return this.droppedHostFrames;
+  }
+
+  /** 设置房间绑定（host/guest 角色） */
+  setBinding(binding: CollabRelayRoomBinding): void {
+    this.binding = binding;
+  }
+
+  /** 更新事件回调（构造后可再注入） */
+  setEvents(events: CollabRelayClientEvents): void {
+    this.events = events;
+  }
+
+  /** 当前已发现的对端 */
+  peerViews(): CollabRelayPeer[] {
+    return [...this.peers.values()];
+  }
+
+  /** 建立连接；未配置时保持 disabled，不产生副作用 */
+  connect(): CollabRelayStatus {
+    if (this.closed) {
+      return this.currentStatus;
+    }
+    if (this.currentStatus === 'connecting' || this.currentStatus === 'connected' || this.currentStatus === 'reconnecting') {
+      return this.currentStatus;
+    }
+    this.reconnectAttempts = 0;
+    return this.openSocket(false);
+  }
+
+  /** 本轮是否处于重连计时中 */
+  get reconnecting(): boolean {
+    return this.reconnectTimer !== null;
+  }
+
+  /** 转发协作帧；有房间密钥时 AES-GCM 密封，relay 只看到密文 */
+  sendFrame(frame: CollabFrame, key?: Buffer): boolean {
+    if (this.binding) {
+      return this.publishFrame(frame, key ? { key } : {});
+    }
+    if (!key) {
+      return this.send({ type: 'frame', payload: JSON.stringify(frame) });
+    }
+    return this.send({ type: 'frame', sealed: true, payload: sealJson(key, frame) });
+  }
+
+  /** 发布协作帧（host 广播或 guest 上行） */
+  publishFrame(frame: CollabFrame, options?: { key?: Buffer; targetId?: string }): boolean {
+    const binding = this.binding;
+    if (!binding) {
+      return this.sendFrame(frame, options?.key);
+    }
+    const key = options?.key ?? this.resolveOutboundKey();
+    if (binding.passphrase || binding.key) {
+      if (!key) {
+        return false;
+      }
+      return this.send(
+        buildRelayFrameMessage({
+          roomId: binding.roomId,
+          senderId: binding.senderId,
+          role: binding.role,
+          payload: sealJson(key, frame),
+          sealed: true,
+          ...(binding.salt ? { salt: binding.salt } : {}),
+          ...(binding.verifier ? { verifier: binding.verifier } : {}),
+          ...(options?.targetId ? { targetId: options.targetId } : {}),
+        }),
+      );
+    }
+    return this.send(
+      buildRelayFrameMessage({
+        roomId: binding.roomId,
+        senderId: binding.senderId,
+        role: binding.role,
+        payload: JSON.stringify(frame),
+        ...(options?.targetId ? { targetId: options.targetId } : {}),
+      }),
+    );
+  }
+
+  /** 请求房主重发快照（仅 guest 使用） */
+  requestResync(fromSeq: number): boolean {
+    const binding = this.binding;
+    if (!binding || binding.role !== 'guest') {
+      return false;
+    }
+    return this.publishFrame({
+      v: COLLAB_RELAY_PROTOCOL_VERSION,
+      sessionId: this.sessionId ?? binding.roomId,
+      seq: Math.max(0, Math.floor(fromSeq)),
+      t: 'resync',
+      fromSeq: Math.max(0, Math.floor(fromSeq)),
+    });
+  }
+
+  /** 发送 JSON 消息；未连接时返回 false */
+  send(value: unknown): boolean {
+    if (this.currentStatus !== 'connected' || !this.socket) {
+      return false;
+    }
+    try {
+      this.socket.send(JSON.stringify(value));
+      return true;
+    } catch {
+      this.currentStatus = 'error';
+      return false;
+    }
+  }
+
+  /** 断开连接（幂等） */
+  close(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    this.currentStatus = 'disabled';
+    this.clearReconnectTimer();
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.onmessage = null;
+      try {
+        socket.close();
+      } catch {
+        // 关闭失败不影响本地功能
+      }
+    }
+    this.emitStatus();
+  }
+
+  /** 可对外展示的非敏感状态（不含 token 与完整 URL 查询串） */
+  describe(): { enabled: boolean; status: CollabRelayStatus; origin: string } {
+    let origin = '';
+    try {
+      const parsed = new URL(this.config.url);
+      origin = `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      origin = '';
+    }
+    return { enabled: true, status: this.currentStatus, origin };
+  }
+
+  /** 打开一个新的 socket */
+  private openSocket(isReconnect: boolean): CollabRelayStatus {
+    if (this.closed) {
+      return this.currentStatus;
+    }
+    let socket: RelaySocketLike;
+    try {
+      socket = this.socketFactory(this.config.url);
+    } catch {
+      this.currentStatus = 'unsupported';
+      this.emitStatus();
+      return this.currentStatus;
+    }
+    this.socket = socket;
+    this.setStatus('connecting');
+    socket.onopen = () => {
+      if (this.closed || this.socket !== socket) {
+        return;
+      }
+      this.setStatus('connected');
+      this.reconnectAttempts = 0;
+      if (this.config.token) {
+        this.send({ type: 'auth', token: this.config.token });
+      }
+      this.sendJoin();
+      const wasReconnect = isReconnect || this.hasConnectedOnce;
+      this.hasConnectedOnce = true;
+      this.events.onOpen?.(wasReconnect);
+    };
+    socket.onclose = () => {
+      if (this.closed || this.socket !== socket) {
+        return;
+      }
+      this.socket = null;
+      this.scheduleReconnect();
+    };
+    socket.onerror = () => {
+      if (this.closed || this.socket !== socket) {
+        return;
+      }
+      this.scheduleReconnect();
+    };
+    socket.onmessage = event => {
+      if (this.closed || this.socket !== socket) {
+        return;
+      }
+      this.handleMessage(event.data);
+    };
+    return this.currentStatus;
+  }
+
+  /** 发送加入房间消息 */
+  private sendJoin(): void {
+    const binding = this.binding;
+    if (!binding) {
+      return;
+    }
+    const message: CollabRelayJoinMessage = {
+      v: COLLAB_RELAY_PROTOCOL_VERSION,
+      type: 'join',
+      roomId: binding.roomId,
+      senderId: binding.senderId,
+      role: binding.role,
+      ...(binding.displayName ? { displayName: binding.displayName } : {}),
+    };
+    this.send(message);
+  }
+
+  /** 处理下行消息 */
+  private handleMessage(data: unknown): void {
+    const text = toMessageText(data);
+    if (!text) {
+      this.events.onError?.('invalid-frame', 'relay 消息不是文本帧');
+      return;
+    }
+    const parsed = parseRelayMessage(text);
+    if (!parsed.ok) {
+      this.events.onError?.(parsed.code, parsed.message);
+      return;
+    }
+    const message = parsed.value;
+    const binding = this.binding;
+    if (binding && !isRelayMessageForRoom(message, binding.roomId)) {
+      this.events.onError?.('invalid-field', 'relay 消息房间号不匹配');
+      return;
+    }
+    if (binding && !isRelayMessageForSelf(message, binding.senderId)) {
+      return;
+    }
+    switch (message.type) {
+      case 'peer-joined':
+        this.rememberPeer({
+          peerId: message.senderId,
+          role: message.role,
+          displayName: message.displayName ?? message.senderId,
+          lastSeenAt: Date.now(),
+        });
+        return;
+      case 'peer-left':
+        this.peers.delete(message.senderId);
+        this.events.onPeerLeft?.(message.senderId);
+        return;
+      case 'error':
+        this.events.onError?.(message.code, message.message);
+        return;
+      case 'welcome':
+        return;
+      case 'frame':
+        this.handleFrameMessage(message);
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** 处理帧消息：角色/发送者/密钥/房间边界全部校验后再交给业务层 */
+  private handleFrameMessage(message: CollabRelayFrameMessage): void {
+    const binding = this.binding;
+    if (!binding) {
+      return;
+    }
+    if (message.senderId === binding.senderId) {
+      return;
+    }
+    if (binding.role === 'host' && message.role !== 'guest') {
+      this.events.onError?.('invalid-field', 'host 只接受 guest 上行帧');
+      return;
+    }
+    if (binding.role === 'guest') {
+      // info 握手阶段同样要求 role=host；首个合法 host 帧固定 hostId，之后只接受同一发送者
+      if (message.role !== 'host') {
+        this.droppedHostFrames += 1;
+        this.events.onError?.('invalid-field', 'guest 只接受 host 下行帧');
+        return;
+      }
+      if (this.hostId && this.hostId !== message.senderId) {
+        this.droppedHostFrames += 1;
+        this.events.onError?.('forbidden', 'host 发送者与已绑定身份不一致');
+        return;
+      }
+    }
+    const key = this.resolveInboundKey(message);
+    if (!key.ok) {
+      this.events.onError?.(key.code, key.message);
+      return;
+    }
+    const decoded = decodeRelayPayload(message, key.value);
+    if (!decoded.ok) {
+      this.events.onError?.(decoded.code, decoded.message);
+      return;
+    }
+    const frame = decoded.value;
+    if (frame.t === 'welcome') {
+      this.sessionId = frame.sessionId;
+    }
+    const scope = validateRelayFrameScope(frame, {
+      roomId: binding.roomId,
+      ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+    });
+    if (!scope.ok) {
+      this.events.onError?.(scope.code, scope.message);
+      return;
+    }
+    if (binding.role === 'guest') {
+      // info 仅首个合法 host 帧固定 hostId，后续帧无法再改写 host 身份
+      if (!this.hostId) {
+        this.hostId = message.senderId;
+      }
+      this.rememberPeer({
+        peerId: message.senderId,
+        role: 'host',
+        displayName: message.senderId,
+        lastSeenAt: Date.now(),
+      });
+    } else if (!this.peers.has(message.senderId)) {
+      if (frame.t !== 'hello') {
+        this.events.onError?.('forbidden', '未完成握手的 guest 帧已拒绝');
+        return;
+      }
+      this.rememberPeer({
+        peerId: message.senderId,
+        role: 'guest',
+        displayName: frame.t === 'hello' ? frame.displayName : message.senderId,
+        lastSeenAt: Date.now(),
+      });
+    }
+    this.events.onFrame?.(frame, { senderId: message.senderId, role: message.role, sealed: Boolean(message.sealed) });
+  }
+
+  /** 计算上行帧密钥 */
+  private resolveOutboundKey(): Buffer | undefined {
+    const binding = this.binding;
+    if (!binding) {
+      return undefined;
+    }
+    if (binding.key) {
+      return binding.key;
+    }
+    if (binding.passphrase && binding.salt) {
+      const key = deriveRoomKey(binding.passphrase, binding.salt);
+      binding.key = key;
+      return key;
+    }
+    return undefined;
+  }
+
+  /** 解析下行帧密钥（guest 可依据盐与口令派生） */
+  private resolveInboundKey(message: CollabRelayFrameMessage): CollabResult<Buffer | undefined> {
+    const binding = this.binding;
+    if (!binding) {
+      return collabOk(undefined);
+    }
+    const expectsSealed = Boolean(binding.passphrase || binding.key);
+    if (!message.sealed) {
+      return expectsSealed
+        ? collabFail('invalid-passphrase', '房间已设置口令，必须使用密封帧')
+        : collabOk(undefined);
+    }
+    if (binding.key) {
+      return collabOk(binding.key);
+    }
+    if (!binding.passphrase) {
+      return collabFail('invalid-passphrase', '收到密封帧但本地没有房间口令');
+    }
+    if (!message.salt) {
+      return collabFail('invalid-field', '密封帧缺少房间盐');
+    }
+    const key = deriveRoomKey(binding.passphrase, message.salt);
+    if (message.verifier && buildRoomVerifier(key) !== message.verifier) {
+      return collabFail('invalid-passphrase', '房间口令校验失败');
+    }
+    binding.key = key;
+    binding.salt = message.salt;
+    if (message.verifier) {
+      binding.verifier = message.verifier;
+    }
+    return collabOk(key);
+  }
+
+  /** 记录对端 */
+  private rememberPeer(peer: CollabRelayPeer): void {
+    const existing = this.peers.get(peer.peerId);
+    this.peers.set(peer.peerId, { ...peer, lastSeenAt: Date.now() });
+    if (!existing || existing.displayName !== peer.displayName || existing.role !== peer.role) {
+      this.events.onPeer?.(this.peers.get(peer.peerId) as CollabRelayPeer);
+    }
+  }
+
+  /** 安排有界退避重连 */
+  private scheduleReconnect(): void {
+    if (this.closed || this.reconnectTimer) {
+      return;
+    }
+    this.setStatus('reconnecting');
+    const delay = Math.min(RELAY_RECONNECT_BASE_MS * 2 ** this.reconnectAttempts, RELAY_RECONNECT_MAX_MS);
+    this.reconnectAttempts += 1;
+    const timer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.closed) {
+        this.openSocket(true);
+      }
+    }, delay);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.reconnectTimer = timer;
+  }
+
+  /** 清除重连计时器 */
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  /** 更新状态并通知 */
+  private setStatus(status: CollabRelayStatus): void {
+    if (this.currentStatus === status) {
+      return;
+    }
+    this.currentStatus = status;
+    this.emitStatus();
+  }
+
+  /** 发出状态事件 */
+  private emitStatus(): void {
+    this.events.onStatus?.(this.currentStatus);
+  }
+}
+
+/** 未配置 relay 时的占位状态 */
+export function relayDisabledStatus(): { enabled: false; status: 'disabled'; origin: '' } {
+  return { enabled: false, status: 'disabled', origin: '' };
+}
+
+/** 测试用：构造 guest 离开消息 */
+export function buildRelayLeave(roomId: string, senderId: string): CollabRelayLeaveMessage {
+  return { v: COLLAB_RELAY_PROTOCOL_VERSION, type: 'leave', roomId, senderId };
+}
+
+/** 测试用：导出上行消息类型 */
+export type { CollabRelayInbound, CollabRelayOutbound };

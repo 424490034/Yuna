@@ -45,7 +45,9 @@ function callHost(operation, payload, timeoutMs) {
   if (status !== 0) {
     try {
       const parsed = JSON.parse(text);
-      throw new Error(String(parsed && parsed.message ? parsed.message : text));
+      const message = String(parsed && parsed.message ? parsed.message : text);
+      const code = parsed && parsed.code ? String(parsed.code) : '';
+      throw new Error(code ? code + ': ' + message : message);
     } catch (error) {
       if (error instanceof SyntaxError) {
         throw new Error(text || '宿主调用失败');

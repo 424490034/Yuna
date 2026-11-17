@@ -73,13 +73,19 @@ describe('server config', () => {
     expect(custom.historyPollMs).toBe(3000);
   });
 
-  it('非本机绑定缺少令牌时拒绝启动', () => {
-    expect(() =>
-      loadServerConfig({
-        env: { YUNA_SERVER_HOST: '0.0.0.0' },
-        cwd,
-      }),
-    ).toThrow('YUNA_AUTH_TOKEN');
+  it('非本机绑定缺少环境令牌时仍可启动并交由文件令牌兜底', () => {
+    const config = loadServerConfig({
+      env: { YUNA_SERVER_HOST: '0.0.0.0' },
+      cwd,
+    });
+    expect(config.bindLoopback).toBe(false);
+    expect(config.authToken).toBe('');
+    expect(config.operatorTokenFile).toBe(
+      path.resolve(cwd, 'data', 'operator-token'),
+    );
+    expect(config.deviceTokensFile).toBe(
+      path.resolve(cwd, 'data', 'device-tokens.json'),
+    );
   });
 
   it('非本机绑定提供令牌后可用', () => {
@@ -139,6 +145,20 @@ describe('server config', () => {
     });
     const serialized = JSON.stringify(toPublicConfig(config));
     expect(serialized).not.toContain('user:pass');
+  });
+
+  it('支持 TLS 文件与可信代理配置', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_TLS_CERT_FILE: 'certs/server.crt',
+        YUNA_TLS_KEY_FILE: 'certs/server.key',
+        YUNA_TRUST_PROXY: 'loopback,10.0.0.1',
+      },
+      cwd,
+    });
+    expect(config.tlsCertFile).toBe(path.resolve(cwd, 'certs/server.crt'));
+    expect(config.tlsKeyFile).toBe(path.resolve(cwd, 'certs/server.key'));
+    expect(config.trustProxy).toEqual(['loopback', '10.0.0.1']);
   });
 
   it('正确识别回环地址', () => {

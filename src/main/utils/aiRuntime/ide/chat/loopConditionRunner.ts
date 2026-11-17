@@ -19,6 +19,7 @@ import {
 } from '../../../ai/tools/basics/executeCommandShell';
 import type { LoopConditionConfig } from './loopCommandCore';
 import { detectWindowsPosixShell } from './shellCommandCore';
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
 
 /** 条件单次评估缺省超时（毫秒） */
 export const LOOP_CONDITION_DEFAULT_TIMEOUT_MS = 30_000;
@@ -206,7 +207,8 @@ function runConditionProcess(
     // info cmd 回退需 verbatim 传参：默认引号改写会把命令整体加引号，与 cmd /s 引号剥离互吞（内层引号命令静默 exit 0）
     const child = spawn(shell, args, {
       cwd: cwd ?? process.cwd(),
-      env: process.env,
+      // info 非交互环境：条件命令不会被 pager/编辑器/凭据提示挂起
+      env: buildNonInteractiveEnv({ platform: process.platform }),
       windowsHide: true,
       ...(useCmdFallback ? { windowsVerbatimArguments: true } : {}),
     });

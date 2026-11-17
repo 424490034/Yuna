@@ -30,6 +30,8 @@ export interface IdeAuxiliaryRoleModels {
   slow?: string;
   /** 快速轻量角色（子代理 @smol：scout/探索） */
   smol?: string;
+  /** 实现档（prewalk 判定为实现后，下一轮切换到该角色模型） */
+  implement?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -49,6 +51,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'plan',
   'slow',
   'smol',
+  'implement',
 ];
 
 /**

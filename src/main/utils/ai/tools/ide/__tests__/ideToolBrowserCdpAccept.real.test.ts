@@ -4,7 +4,7 @@
  * 前置：node scripts/bundle-ide-tool.mjs 已产出 build/ide/dist/ide-tool-worker.js
  * 运行：npx cross-env YUAN_OMP_BROWSER_CDP_ACCEPT=1 jest src/main/utils/ai/tools/ide/__tests__/ideToolBrowserCdpAccept.real.test.ts
  *
- * 覆盖：以 app.cdp_url 接管本机已运行的 Chrome → 打开页面 → 标签列举 → 无障碍树读取 → 关闭
+ * 覆盖：以字符串 app 传入 CDP 端点接管本机已运行的 Chrome → 打开页面 → 标签列举 → 无障碍树读取 → 关闭
  * 目的：验证「复用系统 Chrome」通道（用户自己开着的浏览器）真实可用
  */
 import { spawn } from 'node:child_process';
@@ -244,12 +244,12 @@ maybe('外置浏览器 CDP 接入实机验收', () => {
 		expect(browser.length).toBeGreaterThan(0);
 	});
 
-	it('app.cdp_url 接管已运行的浏览器并打开页面', async () => {
+	it('app 传入 CDP 端点接管已运行的浏览器并打开页面', async () => {
 		const result = await callBrowser({
 			action: 'open',
 			name: 'main',
 			url: 'https://example.com',
-			app: { cdp_url: cdpEndpoint },
+			app: cdpEndpoint,
 		});
 		const payload = parseJsonPayload(result);
 		// info kind=connected 表示复用用户既有浏览器实例（而非另起托管实例）

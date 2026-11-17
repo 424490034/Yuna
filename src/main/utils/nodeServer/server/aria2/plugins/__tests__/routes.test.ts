@@ -41,19 +41,29 @@ describe('download plugin package routes', () => {
   beforeAll(async () => {
     tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'yuna-droute-'));
     process.env.YUNA_DOWNLOAD_PLUGIN_HOME = path.join(tempRoot, 'data');
+    process.env.YUNA_DOWNLOAD_PLUGIN_ALLOW_UNSIGNED = '1';
   });
 
   afterAll(async () => {
     disposeDownloadPluginRegistry();
     delete process.env.YUNA_DOWNLOAD_PLUGIN_HOME;
+    delete process.env.YUNA_DOWNLOAD_PLUGIN_ALLOW_UNSIGNED;
     await fsp.rm(tempRoot, { recursive: true, force: true });
   });
 
   it('安装后诊断可见，卸载后恢复内置列表', async () => {
     const sourcePath = await writePlugin();
-    const installed = await installDownloadPlugin({
+    const pending = await installDownloadPlugin({
       requestBody: { body: { sourcePath } },
     } as never);
+    expect(pending.status).toBe('consent-required');
+    const installed = await installDownloadPlugin({
+      requestBody: { body: { sourcePath, confirm: true } },
+    } as never);
+    expect(installed.status).toBe('installed');
+    if (installed.status !== 'installed') {
+      throw new Error('安装未完成');
+    }
     expect(installed.plugin.manifest.id).toBe('example.route');
 
     const diagnostics = await getDownloadPluginDiagnostics();

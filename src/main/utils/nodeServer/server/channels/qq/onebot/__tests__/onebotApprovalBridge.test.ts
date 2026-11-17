@@ -84,7 +84,7 @@ describe('onebotApprovalBridge 注册与卡片', () => {
 
     expect(status).toBe('rejected_overlap');
     expect(respond).toHaveBeenCalledWith('agent:userInputRespond', [
-      { requestId: 'ui-1', answers: {} },
+      { requestId: 'ui-1', aborted: true },
     ]);
     expect(sendCard.mock.calls.at(-1)?.[1]).toContain('已有待处理');
   });
@@ -206,7 +206,7 @@ describe('onebotApprovalBridge 回复回填', () => {
     expect(result.handled).toBe(true);
     expect(result.reply).toContain('已收到回答');
     expect(respond).toHaveBeenCalledWith('agent:userInputRespond', [
-      { requestId: 'ui-2', answers: { q1: '生产' } },
+      { requestId: 'ui-2', data: { q1: '生产' } },
     ]);
   });
 
@@ -345,7 +345,7 @@ describe('onebotApprovalBridge 销毁', () => {
       { approvalId: 'ap-dispose', approved: false },
     ]);
     expect(respond).toHaveBeenCalledWith('agent:userInputRespond', [
-      { requestId: 'ui-dispose', answers: {} },
+      { requestId: 'ui-dispose', aborted: true },
     ]);
     expect(bridge.hasPending('group:1')).toBe(false);
     expect(bridge.hasPending('private:2')).toBe(false);

@@ -21,6 +21,7 @@ import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { resolveProxyFetch } from '../../core/proxyFetch';
+import { systemProxyFetch } from '../../observability/customFetch';
 import {
   resolveEnvProxy,
   resolveProviderProxy,
@@ -34,6 +35,7 @@ type ProxyResolveSource =
   | 'override-custom'
   | 'override-none'
   | 'settings'
+  | 'system-proxy'
   | 'env'
   | 'none';
 
@@ -113,6 +115,11 @@ export function resolveIdeProviderProxy(
     logProxyResolved('settings', settingsResolved, providerKey);
     return settingsResolved;
   }
+  // info 用户显式开启「跟随系统代理」：未配置模型代理时走系统代理（压过环境变量链）
+  if (settingsResolved.useSystemProxy) {
+    logProxyResolved('system-proxy', settingsResolved, providerKey);
+    return settingsResolved;
+  }
 
   // info 设置页未生效 → 环境变量链回退（YUNA_PROXY_<范式> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY）
   const envUrl = resolveEnvProxy(env, providerKey);
@@ -120,6 +127,7 @@ export function resolveIdeProviderProxy(
     const fromEnv: ResolvedProviderProxy = {
       enabled: true,
       url: envUrl,
+      useSystemProxy: false,
       // info 绕过规则不因来源为环境变量而缩水（设置页 noProxy 仍生效 + env NO_PROXY 恒合并）
       noProxyRules: settingsResolved.noProxyRules,
     };
@@ -179,7 +187,11 @@ export async function resolveIdeProviderFetch(
     undefined,
     providerKey,
   );
+  // info 显式模型代理未启用但开启跟随系统代理 → 使用默认会话（系统代理）fetch
   if (!resolved?.url) {
+    if (resolved?.useSystemProxy) {
+      return systemProxyFetch;
+    }
     return fallback;
   }
   const proxied = await resolveProxyFetch(resolved.url, resolved.noProxyRules);

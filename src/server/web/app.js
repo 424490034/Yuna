@@ -41,6 +41,11 @@
     statActive: document.getElementById('stat-active'),
     statWaiting: document.getElementById('stat-waiting'),
     statStopped: document.getElementById('stat-stopped'),
+    pairRefresh: document.getElementById('pair-refresh'),
+    pairEmpty: document.getElementById('pair-empty'),
+    pairList: document.getElementById('pair-list'),
+    pairStatus: document.getElementById('pair-status'),
+    pairError: document.getElementById('pair-error'),
   };
 
   function readStoredToken() {
@@ -93,6 +98,115 @@
   function clearSettingsStatus() {
     elements.settingsStatus.textContent = '';
     elements.settingsStatus.hidden = true;
+  }
+
+  function showPairError(message) {
+    elements.pairError.textContent = message;
+    elements.pairError.hidden = false;
+  }
+
+  function clearPairError() {
+    elements.pairError.textContent = '';
+    elements.pairError.hidden = true;
+  }
+
+  function showPairStatus(message) {
+    elements.pairStatus.textContent = message;
+    elements.pairStatus.hidden = false;
+  }
+
+  function clearPairStatus() {
+    elements.pairStatus.textContent = '';
+    elements.pairStatus.hidden = true;
+  }
+
+  async function decidePair(requestId, approve, button) {
+    clearPairError();
+    clearPairStatus();
+    var original = button.textContent;
+    button.disabled = true;
+    button.textContent = '处理中';
+    try {
+      await api('/api/auth/pair/approve', {
+        method: 'POST',
+        body: JSON.stringify({ requestId: requestId, approve: approve }),
+      });
+      showPairStatus(approve ? '设备已批准' : '设备已拒绝');
+      await loadPairing();
+    } catch (error) {
+      showPairError(error.message || '配对审批失败');
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  function renderPairing(requests) {
+    elements.pairList.textContent = '';
+    elements.pairEmpty.textContent = '暂无待审批设备';
+    elements.pairEmpty.hidden = requests.length > 0;
+    requests.forEach(function (request) {
+      var item = document.createElement('li');
+      item.className = 'pair-item';
+      var body = document.createElement('div');
+      body.className = 'pair-item__body';
+      var code = document.createElement('span');
+      code.className = 'pair-item__code';
+      code.textContent = request.userCode;
+      var meta = document.createElement('span');
+      meta.className = 'pair-item__meta';
+      meta.textContent =
+        request.clientName +
+        ' · ' +
+        new Date(request.createdAt).toLocaleString() +
+        ' 过期';
+      body.appendChild(code);
+      body.appendChild(meta);
+      var actions = document.createElement('div');
+      actions.className = 'pair-item__actions';
+      var approve = document.createElement('button');
+      approve.type = 'button';
+      approve.className = 'button--sm';
+      approve.textContent = '批准';
+      approve.addEventListener('click', function () {
+        decidePair(request.requestId, true, approve);
+      });
+      var deny = document.createElement('button');
+      deny.type = 'button';
+      deny.className = 'button--ghost button--sm';
+      deny.textContent = '拒绝';
+      deny.addEventListener('click', function () {
+        decidePair(request.requestId, false, deny);
+      });
+      actions.appendChild(approve);
+      actions.appendChild(deny);
+      item.appendChild(body);
+      item.appendChild(actions);
+      elements.pairList.appendChild(item);
+    });
+  }
+
+  async function loadPairing() {
+    try {
+      var payload = await api('/api/auth/pair/pending');
+      var requests = payload && Array.isArray(payload.requests) ? payload.requests : [];
+      renderPairing(requests);
+      clearPairError();
+    } catch (error) {
+      if (error.status === 401) {
+        elements.pairList.textContent = '';
+        elements.pairEmpty.hidden = false;
+        elements.pairEmpty.textContent = '需要访问令牌后才能审批配对';
+        return;
+      }
+      if (error.status === 503) {
+        elements.pairList.textContent = '';
+        elements.pairEmpty.hidden = false;
+        elements.pairEmpty.textContent = '需要先配置操作员令牌';
+        return;
+      }
+      showPairError(error.message || '加载待审批设备失败');
+    }
   }
 
   async function api(path, options) {
@@ -315,7 +429,13 @@
 
   async function refreshAll() {
     await loadHealth();
-    await Promise.all([loadConfig(), loadSettings(), loadTasks(), loadStats()]);
+    await Promise.all([
+      loadConfig(),
+      loadSettings(),
+      loadTasks(),
+      loadStats(),
+      loadPairing(),
+    ]);
   }
 
   function schedulePoll() {
@@ -325,7 +445,7 @@
     state.pollTimer = window.setTimeout(async function () {
       if (!document.hidden) {
         await loadHealth();
-        await Promise.all([loadTasks(), loadStats()]);
+        await Promise.all([loadTasks(), loadStats(), loadPairing()]);
       }
       schedulePoll();
     }, POLL_INTERVAL);
@@ -418,6 +538,15 @@
       await refreshAll();
     } finally {
       elements.refresh.disabled = false;
+    }
+  });
+
+  elements.pairRefresh.addEventListener('click', async function () {
+    elements.pairRefresh.disabled = true;
+    try {
+      await loadPairing();
+    } finally {
+      elements.pairRefresh.disabled = false;
     }
   });
 

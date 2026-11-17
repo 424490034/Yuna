@@ -1,7 +1,20 @@
+import { createPluginCrypto } from '../capabilities';
+import type { DownloadPluginFfmpegApi } from '../ffmpeg';
+import type { PluginFsStorage } from '../fsStorage/fsStorage';
+import type { PluginSecretStore } from '../secretStore/secretStore';
+import {
+  FFMPEG_HOST_OPERATIONS,
+  callFfmpegHost,
+} from './ffmpegHostBridge';
+import {
+  STORAGE_HOST_OPERATIONS,
+  callStorageHost,
+} from './storageHostBridge';
 import type {
   DownloadPluginAppApi,
   DownloadPluginCapabilityName,
   DownloadPluginConfig,
+  DownloadPluginDigestAlgorithm,
   DownloadPluginHttpRequest,
   DownloadPluginHttpResponse,
   DownloadPluginLogLevel,
@@ -47,6 +60,14 @@ export interface SandboxHostDependencies {
   translate(key: string, params?: Record<string, string | number>): string;
   /** 受控 HTTP 请求 */
   http(request: DownloadPluginHttpRequest): Promise<DownloadPluginHttpResponse>;
+  /** 插件文件存储 */
+  fsStorage?: PluginFsStorage;
+  /** 插件密钥存储 */
+  secret?: PluginSecretStore;
+  /** 插件 FFmpeg 能力 */
+  ffmpeg?: DownloadPluginFfmpegApi;
+  /** 读取 FFmpeg 运行时信息 */
+  ffmpegInfo?: () => Promise<{ available: boolean; version?: string }>;
 }
 
 /** 沙箱宿主上下文 */
@@ -62,16 +83,39 @@ export interface SandboxHostContext {
 }
 
 /**
- * 创建沙箱宿主调用桥
- * @param context 宿主上下文
+ * Read digest algorithm
+ * @param value Raw value
+ * @returns Supported algorithm
+ */
+const readDigestAlgorithm = (
+  value: unknown,
+): DownloadPluginDigestAlgorithm => {
+  if (value === 'md5' || value === 'sha1' || value === 'sha256') {
+    return value;
+  }
+  throw new Error(`不支持的摘要算法：${String(value)}`);
+};
+
+/**
+ * 创建沙箱宿主调用函数
+ * @param context 调用上下文
  * @returns 宿主调用函数
  */
 export const createSandboxHostCall = (
   context: SandboxHostContext,
 ): SandboxHostCall => {
   const { dependencies } = context;
+  const crypto = createPluginCrypto();
   return async (operation: string, payloadJson: string): Promise<string> => {
     const payload = readPayload(payloadJson);
+    if (STORAGE_HOST_OPERATIONS.has(operation)) {
+      const result = await callStorageHost(operation, payload, context);
+      return JSON.stringify(result === undefined ? null : result);
+    }
+    if (FFMPEG_HOST_OPERATIONS.has(operation)) {
+      const result = await callFfmpegHost(operation, payload, context);
+      return JSON.stringify(result === undefined ? null : result);
+    }
     let value: unknown;
     switch (operation) {
       case 'config':
@@ -171,6 +215,39 @@ export const createSandboxHostCall = (
       case 'http':
         assertPermission(context, 'http');
         value = await dependencies.http(normalizeHttpRequest(payload));
+        break;
+      case 'crypto.digest':
+        assertPermission(context, 'crypto');
+        value = crypto.digest(
+          readDigestAlgorithm(payload.algorithm),
+          readString(payload.data, 'data', MAX_TEXT_LENGTH),
+        );
+        break;
+      case 'crypto.hmac':
+        assertPermission(context, 'crypto');
+        value = crypto.hmac(
+          readDigestAlgorithm(payload.algorithm),
+          readString(payload.key, 'key', MAX_TEXT_LENGTH),
+          readString(payload.data, 'data', MAX_TEXT_LENGTH),
+        );
+        break;
+      case 'crypto.randomBytes':
+        assertPermission(context, 'crypto');
+        value = crypto.randomBytes(
+          typeof payload.length === 'number' ? payload.length : Number.NaN,
+        );
+        break;
+      case 'crypto.base64Encode':
+        assertPermission(context, 'crypto');
+        value = crypto.base64Encode(
+          readString(payload.data, 'data', MAX_TEXT_LENGTH),
+        );
+        break;
+      case 'crypto.base64Decode':
+        assertPermission(context, 'crypto');
+        value = crypto.base64Decode(
+          readString(payload.data, 'data', MAX_TEXT_LENGTH),
+        );
         break;
       default:
         throw new Error(`沙箱不支持宿主操作：${operation}`);

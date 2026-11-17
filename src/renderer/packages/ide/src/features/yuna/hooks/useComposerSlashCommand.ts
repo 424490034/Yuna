@@ -17,6 +17,7 @@ import {
 } from '../utils/composerSlashCommands';
 import type { ComposerClientCommandAction } from '../utils/composerClientCommands';
 import type { ComposerMcpAssetSelection } from '../components/panel/useComposerMcpAssets';
+import { parseMcpPromptTokens } from '../utils/composerMcpAssets';
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
@@ -57,8 +58,11 @@ export function useComposerSlashCommand(
 		sectionLabels: { commands: string; skills: string };
 		/** 执行客户端动作命令（导航/模式切换） */
 		onRunClientCommand?: (action: ComposerClientCommandAction) => void;
-		/** 取回 MCP 提示模板/资源内容（失败返回 null） */
-		onResolveMcpAsset?: (selection: ComposerMcpAssetSelection) => Promise<string | null>;
+		/** 取回 MCP 提示模板/资源内容（失败返回 null）；tokens 为命令名后的位置参数 */
+		onResolveMcpAsset?: (
+			selection: ComposerMcpAssetSelection,
+			tokens?: readonly string[]
+		) => Promise<string | null>;
 	}
 ) {
 	const slashSlotRef = useRef<AtComposerSlot>('bottom');
@@ -269,7 +273,12 @@ export function useComposerSlashCommand(
 				// info MCP 提示模板/资源：先取回内容，成功后替换令牌，失败提示且不插入
 				const resolveAsset = onResolveMcpAssetRef.current;
 				if (resolveAsset) {
-					void resolveAsset(insert)
+					// info 提示模板支持命令名后的位置参数（key=value 与顺序填充）
+					const tokens =
+						insert.type === 'mcp-prompt'
+							? parseMcpPromptTokens(lastSlashQueryRef.current, picked.row.name)
+							: [];
+					void resolveAsset(insert, tokens)
 						.then((text) => {
 							if (!text) {
 								message.error(tRef.current('slashCmd.mcpAssetFailed'));

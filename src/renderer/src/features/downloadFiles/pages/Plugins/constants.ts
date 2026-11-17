@@ -4,6 +4,39 @@ import type {
   DownloadPluginHookName,
 } from '../../../../../../main/utils/downloadPlugins/types';
 
+/** 能力风险等级 */
+export type CapabilityRisk = 'low' | 'medium' | 'high';
+
+/** 能力风险顺序 */
+export const RISK_ORDER: CapabilityRisk[] = ['high', 'medium', 'low'];
+
+/** 风险等级文案 */
+export const CAPABILITY_RISK_TEXT: Record<CapabilityRisk, string> = localized({
+  low: 'Low risk',
+  medium: 'Medium risk',
+  high: 'High risk',
+});
+
+/** 能力风险分组 */
+export const CAPABILITY_RISK: Record<
+  DownloadPluginCapabilityName,
+  CapabilityRisk
+> = {
+  log: 'low',
+  app: 'low',
+  i18n: 'low',
+  storage: 'medium',
+  metadata: 'medium',
+  notify: 'low',
+  http: 'high',
+  crypto: 'medium',
+  ffmpeg: 'high',
+  'fs.storage.read': 'medium',
+  'fs.storage.write': 'high',
+  'secret.read': 'high',
+  'secret.write': 'high',
+};
+
 /** 能力说明 */
 export const CAPABILITY_TEXT: Record<
   DownloadPluginCapabilityName,
@@ -16,6 +49,12 @@ export const CAPABILITY_TEXT: Record<
   metadata: "Read and write current task metadata",
   notify: "Send in-app notification events",
   http: "Send controlled HTTP requests",
+  crypto: "Hash, HMAC, encode and generate random bytes",
+  ffmpeg: "Probe and process local media with the host FFmpeg binary; outputs stay in plugin temporary storage",
+  'fs.storage.read': "Read files inside the plugin storage directory",
+  'fs.storage.write': "Write, rename and delete files inside the plugin storage directory",
+  'secret.read': "Read plugin secrets",
+  'secret.write': "Create, update and delete plugin secrets",
 });
 
 /** 钩子说明 */

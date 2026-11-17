@@ -15,6 +15,12 @@ import {
 } from '../hooksService';
 import type { HookExecOutcome, HookExecutor } from '../hooksRunCore';
 
+jest.mock('../../../../logger', () => ({
+  aiLogger: { warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
+
+import { aiLogger } from '../../../../logger';
+
 /** 临时目录句柄 */
 let root = '';
 /** 审批文件路径 */
@@ -122,6 +128,21 @@ describe('runSessionEndHooks', () => {
     const executor: HookExecutor = async () => outcome({ stdout: '{"note":"done"}' });
     const result = await runSessionEndHooks({ workspaceRoot: root, sessionId: 't1', executor });
     expect(result.notes).toEqual(['done']);
+  });
+
+  it('会话结束钩子的附加上下文显式丢弃并记录', async () => {
+    await writeHooksConfig(JSON.stringify({ hooks: [{ kind: 'session-end', command: 'bye' }] }));
+    const executor: HookExecutor = async () =>
+      outcome({ stdout: '{"additionalContext":"额外规则"}' });
+    await runSessionEndHooks({ workspaceRoot: root, sessionId: 't2', executor });
+    expect(aiLogger.warn as jest.Mock).toHaveBeenCalledWith(
+      expect.stringContaining('hook additional context discarded'),
+      expect.objectContaining({
+        phase: 'session-end',
+        reason: 'no-next-turn-injection',
+        additionalContext: ['额外规则'],
+      }),
+    );
   });
 });
 

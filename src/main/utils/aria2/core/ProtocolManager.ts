@@ -13,6 +13,18 @@ export const MAX_TORRENT_FILE_BYTES = 16 * 1024 * 1024;
 /** 任务 GID 最大长度 */
 export const MAX_TASK_GID_LENGTH = 1024;
 
+import {
+  applyProtocolRegistration,
+  createElectronProtocolAdapter,
+  readProtocolRegistration,
+  PROTOCOL_SCHEMES,
+  REPAIR_PROTOCOL_SCHEMES,
+  type ProtocolActionResult,
+  type ProtocolScheme,
+} from './ProtocolRegistration';
+
+export * from './ProtocolRegistration';
+
 /** 下载中心导航键 */
 export type ProtocolNavKey = 'downloads' | 'settings';
 
@@ -415,6 +427,34 @@ export default class ProtocolManager extends EventEmitter {
         app.removeAsDefaultProtocolClient(protocol);
       }
     });
+  }
+
+  /**
+   * 注册或取消协议，供修复入口复用
+   * @param schemes 目标协议
+   * @param enabled 是否注册
+   * @returns 操作结果
+   */
+  static applyProtocols(
+    schemes: readonly ProtocolScheme[] = REPAIR_PROTOCOL_SCHEMES,
+    enabled = true,
+  ): ProtocolActionResult {
+    return applyProtocolRegistration({
+      schemes,
+      enabled,
+      adapter: createElectronProtocolAdapter(),
+    });
+  }
+
+  /**
+   * 读取协议注册状态
+   * @param schemes 目标协议
+   * @returns 各协议状态
+   */
+  static readProtocolState(
+    schemes: readonly ProtocolScheme[] = PROTOCOL_SCHEMES,
+  ): Record<ProtocolScheme, boolean | null> {
+    return readProtocolRegistration(schemes);
   }
 
   /**

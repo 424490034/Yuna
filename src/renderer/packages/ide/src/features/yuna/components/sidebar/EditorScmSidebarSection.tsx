@@ -27,6 +27,30 @@ import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/repositories/types';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
+import { getExtHostBootStatus, startExtHostBootstrap } from '../../extensions/extHostBoot';
+
+/**
+ * 等待扩展宿主（Monaco 服务覆盖）就绪：
+ * Agent 布局首次打开源代码管理时扩展宿主尚未初始化，提交框直接创建 Monaco 会抛错并导致整页白屏。
+ */
+function useScmExtHostReady(): boolean {
+	const [ready, setReady] = useState(() => getExtHostBootStatus() === 'ready');
+	useEffect(() => {
+		if (ready) {
+			return;
+		}
+		let alive = true;
+		void startExtHostBootstrap().finally(() => {
+			if (alive) {
+				setReady(true);
+			}
+		});
+		return () => {
+			alive = false;
+		};
+	}, [ready]);
+	return ready;
+}
 
 import type { EditorGitPaneProps } from './editorLeftSidebarTypes';
 
@@ -77,6 +101,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
 	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
+	// 扩展宿主就绪前不渲染 SCM 面板，避免 Monaco 服务未初始化导致白屏
+	const extHostReady = useScmExtHostReady();
 	const { gitLines, gitStatusOk, diffLoading, gitBranch, gitBranchList, gitBranchListCurrent } = useAppShellGitMeta();
 	const {
 		gitChangedPaths,
@@ -541,6 +567,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		window.dispatchEvent(new CustomEvent<{ collapsed: boolean }>('yuna:scm-collapse-all', { detail: { collapsed } }));
 	}, []);
 
+	// 扩展宿主未就绪：先展示加载态，避免提交框创建 Monaco 抛错拖垮整页
+	if (!extHostReady) {
+		return (
+			<div className="ref-editor-sidebar-scroll">
+				<div className="ref-quick-open-empty">{t('common.loading')}</div>
+			</div>
+		);
+	}
+
 	return (
 		<>
 			<div className="ref-editor-sidebar-section-bar">
@@ -630,8 +665,9 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					</div>
 				</div>
 			) : (
+				<>
 				<div
-					className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list"
+					className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list ref-editor-sidebar-scroll--scm-changes"
 					// info 空白区域右键弹视图/排序菜单（子行/按钮的右键在其内部自行处理）
 					onContextMenu={onPaneContextMenu}
 					// info 分组/输入框键盘导览（VS Code：Ctrl+Shift+↑/↓ 聚焦分组、Ctrl+Shift+PageUp/PageDown 聚焦输入框）
@@ -652,6 +688,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						}
 					}}
 				>
+					{/* 变更列表独立滚动区：Graph / Repositories 分节固定在下方，不再随仓库列表滚出视口 */}
+					<div className="ref-scm-changes-body">
 					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（主项目与参考项目同级，各自独立折叠）；主项目被隐藏时不渲染 */}
 					{!mainRepoHidden ? (
 						gitUnavailableReason !== 'none' ? (
@@ -713,7 +751,10 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							</div>
 						</div>
 					) : null}
-					{/* info Graph / Repositories 分节：随变更列表滚动，Graph 默认展开，Repositories 默认折叠 */}
+					</div>
+				</div>
+				{/* info Graph / Repositories 固定区：脱离变更滚动区，默认 Graph 展开、Repositories 折叠 */}
+				<div className="ref-scm-side-dock">
 					<ScmGraphSection
 						shell={shell}
 						rootKey={activeGraphRoot.rootKey}
@@ -747,6 +788,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						onActionError={onGitActionError}
 					/>
 				</div>
+				</>
 			)}
 			{/* Git 日志面板：常驻底部命令输出流（默认折叠，展开后增量追加并自动滚动） */}
 			{hasShellAndWorkspace ? (

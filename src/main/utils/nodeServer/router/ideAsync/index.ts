@@ -12,7 +12,19 @@ import ideGitRpc from '../../server/ideAsync/gitRpc'
 import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideAsyncJobRpc from '../../server/ideAsync/asyncJobRpc'
 import ideGoalStateRpc from '../../server/ideAsync/goalStateRpc'
+// info 代理运行时观测（账户池配额 / worker 池统计）
+import ideAgentRuntimeRpc from '../../server/ideAsync/agentRuntimeRpc'
+import ideSessionPackRpc from '../../server/ideAsync/sessionPackRpc'
+import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
+import ideBlobBrokerRpc from '../../server/ideAsync/blobBrokerRpc'
+import ideCollabRpc from '../../server/ideAsync/collabRpc'
+import collabEventsHandler from '../../server/ideAsync/collabEvents'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
+import {
+  handleSecurityScanImport,
+  handleSecurityScanCompare,
+  handleSecurityScanList,
+} from '../../server/ideAsync/securityScanRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
 import ideSettingsActionsRpc from '../../server/ideAsync/settingsActionsRpc'
@@ -25,7 +37,14 @@ import ideMediaFile from '../../server/ideAsync/mediaFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
 import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
-import ideVoiceSpeak, { ideVoiceStop } from '../../server/ideAsync/voiceRpc'
+import ideVoiceSpeak, {
+  ideVoiceCacheClear,
+  ideVoiceCacheStats,
+  ideVoiceStop,
+  ideVoiceStreamEnd,
+  ideVoiceStreamPush,
+  ideVoiceStreamStart,
+} from '../../server/ideAsync/voiceRpc'
 import {
   handleDapSessionList,
   handleDapStack,
@@ -50,7 +69,21 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
   [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
+  // info 代理运行时快照（账户池配额 / worker 池统计）
+  [NodeIPCServerUrl.IdeAgentRuntimeRpc]: ideAgentRuntimeRpc,
+  // info 会话包导出/导入与子会话树/生命周期
+  [NodeIPCServerUrl.IdeSessionPackRpc]: ideSessionPackRpc,
+  // info 分享密封包上传与 gist 令牌管理
+  [NodeIPCServerUrl.IdeShareUploadRpc]: ideShareUploadRpc,
+  // info 图像外链托管统计查询与缓存清理
+  [NodeIPCServerUrl.IdeBlobBrokerRpc]: ideBlobBrokerRpc,
+  // info 协作会话共享（本地房间 RPC + guest SSE 事件流）
+  [NodeIPCServerUrl.IdeCollabRpc]: ideCollabRpc,
+  [NodeIPCServerUrl.IdeCollabEvents]: collabEventsHandler,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
+  [NodeIPCServerUrl.IdeSecurityScanImport]: handleSecurityScanImport,
+  [NodeIPCServerUrl.IdeSecurityScanCompare]: handleSecurityScanCompare,
+  [NodeIPCServerUrl.IdeSecurityScanList]: handleSecurityScanList,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,
   [NodeIPCServerUrl.IdeSettingsActionsRpc]: ideSettingsActionsRpc,
@@ -65,6 +98,11 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
+  [NodeIPCServerUrl.IdeVoiceCacheStats]: ideVoiceCacheStats,
+  [NodeIPCServerUrl.IdeVoiceCacheClear]: ideVoiceCacheClear,
+  [NodeIPCServerUrl.IdeVoiceStreamStart]: ideVoiceStreamStart,
+  [NodeIPCServerUrl.IdeVoiceStreamPush]: ideVoiceStreamPush,
+  [NodeIPCServerUrl.IdeVoiceStreamEnd]: ideVoiceStreamEnd,
   // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）
   [NodeIPCServerUrl.IdeDapSessionList]: handleDapSessionList,
   [NodeIPCServerUrl.IdeDapStack]: handleDapStack,

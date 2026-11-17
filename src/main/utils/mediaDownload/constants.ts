@@ -22,6 +22,10 @@ export const DEFAULT_MEDIA_LIMITS: MediaDownloadLimits = {
   maxActiveTasks: 2,
   /** mux 超时 30 分钟 */
   muxTimeoutMs: 30 * 60 * 1000,
+  /** 单分片自行重试 3 次 */
+  segmentRetries: 3,
+  /** 分片状态轮询 700 毫秒 */
+  segmentPollMs: 700,
 };
 
 /** 支持的输出扩展名 */

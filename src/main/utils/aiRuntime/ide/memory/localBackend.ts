@@ -49,11 +49,13 @@ export function createLocalBackend(): MemoryBackend {
       if (!entrypoint || !entrypoint.trim()) return undefined;
       return createMemoryPromptPreparation({ context: entrypoint });
     },
-    // info 压缩前拼接记忆上下文（摘要前附加记忆入口，截断防预算膨胀）
-    preCompactionContext: async () => {
+    // info 压缩前拼接记忆上下文（摘要前附加记忆入口，截断防预算膨胀；取消后不再读取）
+    preCompactionContext: async (_messages: readonly string[], signal?: AbortSignal) => {
+      if (signal?.aborted) return undefined;
       const cwd = startedCwd;
       if (!cwd) return undefined;
       const entrypoint = await readMemoryEntrypoint(cwd);
+      if (signal?.aborted) return undefined;
       if (!entrypoint || !entrypoint.trim()) return undefined;
       return entrypoint.slice(0, 2000);
     },

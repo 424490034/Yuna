@@ -134,6 +134,8 @@ export interface WebSearchExecutionConfig {
   excludeDomains: string[];
   /** 压缩配置 */
   compression: WebSearchCompressionConfig;
+  /** 检索硬超时（秒；1~300，缺省 60） */
+  timeoutSeconds?: number;
   /** 多源并行搜索开关（未显式指定 providerId 时并发查询全部已配置源；缺省开启） */
   multiSource?: boolean;
 }

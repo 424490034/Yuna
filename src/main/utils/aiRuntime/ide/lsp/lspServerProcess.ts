@@ -31,6 +31,8 @@ export interface LspServerSpec {
 	cwd?: string;
 	/** 附加环境变量（与当前进程环境合并） */
 	env?: Record<string, string>;
+	/** workspace/configuration 回包设置（按 section 键） */
+	settings?: Record<string, unknown>;
 	/** 空闲回收阈值覆盖（毫秒；缺省用 LSP_IDLE_TIMEOUT_MS，测试可调小） */
 	idleTimeoutMs?: number;
 }

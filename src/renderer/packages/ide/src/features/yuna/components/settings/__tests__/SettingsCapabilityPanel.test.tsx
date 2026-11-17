@@ -19,7 +19,7 @@ import {
 	readBaseRuleBody,
 	readStyle,
 	readToken,
-} from './helpers/capabilityStyleGuard';
+} from '../testUtils/capabilityStyleGuard';
 
 /** 默认能力设置 */
 const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', computerEnabled: false };

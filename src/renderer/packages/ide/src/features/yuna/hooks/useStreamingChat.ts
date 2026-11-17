@@ -969,9 +969,44 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		rt.setStreamingThreadId(null);
 	}, []);
 
+	// info 用户「继续」：不追加用户消息，主进程按未回答 prompt 原样续跑或注入隐藏续跑指令
+	const continueTurn = useCallback(async (opts?: { threadId?: string }) => {
+		const rt = runtimeRef.current;
+		const targetThreadId = opts?.threadId ?? rt.currentId;
+		if (!rt.shell || !targetThreadId) {
+			return;
+		}
+		// info 该线程仍在途：继续动作由渲染层禁用，此处兜底防重复派发
+		if (rt.ipcInFlightChatThreadIdRef.current.has(targetThreadId)) {
+			return;
+		}
+		const streamNonce = rt.beginStream(targetThreadId);
+		try {
+			const result = (await rt.shell.invoke('chat:continue', {
+				threadId: targetThreadId,
+				streamNonce,
+			})) as { ok?: boolean; error?: string; code?: string; message?: string };
+			if (!result?.ok) {
+				rt.clearInFlightIpcRouting(targetThreadId);
+				rt.resetStreamingSession({ clearThread: false });
+				rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
+				return;
+			}
+			void rt.refreshThreads();
+		} catch (e) {
+			rt.clearInFlightIpcRouting(targetThreadId);
+			rt.resetStreamingSession({ clearThread: false });
+			const msg = e instanceof Error ? e.message : String(e);
+			if (!/abort/i.test(msg)) {
+				rt.flashComposerAttachErr(msg);
+			}
+		}
+	}, []);
+
 	return {
 		sendMessage,
 		abortActiveStream,
+		continueTurn,
 	};
 }
 

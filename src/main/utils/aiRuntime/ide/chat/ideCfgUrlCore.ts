@@ -11,10 +11,11 @@ import type {
   WriteContext,
 } from './ideUrlRouterTypes';
 import { parseCfgUrl } from './ideCfgParseCore';
-import { cfgDeepEqual, renderCfgLeaf, renderCfgTree, resolveCfgSegments } from './ideCfgRenderCore';
+import { cfgDeepEqual, renderCfgLeaf, renderCfgTree, resolveCfgSegments, type CfgEffectiveValue } from './ideCfgRenderCore';
 import { resolveCfgWrite } from './ideCfgApprovalCore';
-import { allSettings } from '../settings/settingsRegistryCore';
+import { allSettings, type SettingHandle } from '../settings/settingsRegistryCore';
 import { getSessionSettings } from '../settings/sessionOverridesCore';
+import { resolveScopedSettingEffect } from '../settings/settingsScopedService';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 
 // info cfg:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-cfg.md 一致）
@@ -41,6 +42,36 @@ function settingsFor(context?: ResolveContext) {
   return getSessionSettings(threadId);
 }
 
+// info 项目层/路径作用域覆盖：仅在无会话 override/env 遮蔽时生效
+async function resolveScopedOverride(input: {
+  // info 会话分层设置
+  settings: ReturnType<typeof settingsFor>;
+  // info 目标设置项
+  handle: SettingHandle;
+  // info 调用方工作目录
+  cwd?: string;
+}): Promise<CfgEffectiveValue | undefined> {
+  if (!input.cwd) {
+    return undefined;
+  }
+  const existing = input.settings.provenance(input.handle);
+  if (existing === 'runtime' || existing === 'env') {
+    return undefined;
+  }
+  try {
+    const scoped = await resolveScopedSettingEffect({ handle: input.handle, workspaceRoot: input.cwd });
+    if (scoped.provenance === 'project') {
+      return { value: scoped.value, label: 'project config' };
+    }
+    if (scoped.provenance === 'path') {
+      return { value: scoped.value, label: 'path scope' };
+    }
+  } catch {
+    // info 作用域读取失败不阻断 cfg:// 既有读取
+  }
+  return undefined;
+}
+
 // info cfg:// 设置视图 handler
 export class IdeCfgUrlHandler implements ProtocolHandler {
   // info scheme 名
@@ -63,8 +94,18 @@ export class IdeCfgUrlHandler implements ProtocolHandler {
     // info 叶子非默认计入 modified（深比较，键序不敏感）
     let modified = 0;
     if (leaf) {
-      sections.push(renderCfgLeaf(settings, leaf));
-      if (!cfgDeepEqual(settings.get(leaf), leaf.default)) {
+      const effective = await resolveScopedOverride({ settings, handle: leaf, cwd: context?.cwd });
+      // info 作用域覆盖优先；否则非凭证字符串支持 !cmd 命令值解析（失败回退默认值），凭证只脱敏不执行
+      const resolvedValue = !effective && !leaf.isCredential ? await settings.resolve(leaf) : undefined;
+      sections.push(
+        effective
+          ? renderCfgLeaf(settings, leaf, effective)
+          : leaf.isCredential
+            ? renderCfgLeaf(settings, leaf)
+            : renderCfgLeaf(settings, leaf, { value: resolvedValue }),
+      );
+      const leafValue = effective?.value ?? settings.get(leaf);
+      if (!cfgDeepEqual(leafValue, leaf.default)) {
         modified += 1;
       }
     }

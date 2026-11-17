@@ -4,13 +4,15 @@ import { dynamicLogCreate } from '../../../../logger';
 
 const aiToolLogger = dynamicLogCreate('ai-tool');
 import {
-  extractReadableContent,
-  extractBasicHtmlContent,
   htmlToMarkdown,
   markdownToText,
   truncateText,
   type ExtractMode,
 } from '../utils/webFetchUtils';
+import { detectBotWall } from './botWallCore';
+import { createBotWallError } from './botWallError';
+import { extractWithReaderChain } from './readerPipeline';
+import type { ReaderAttempt, ReaderMethod } from './readerChainCore';
 import {
   DEFAULT_CACHE_TTL_MINUTES,
   DEFAULT_TIMEOUT_SECONDS,
@@ -25,6 +27,12 @@ import {
 import { fetchWithSsrFGuard, SsrFBlockedError } from '../utils/fetchGuard';
 import { wrapExternalContent, wrapWebContent } from '../utils/externalContent';
 import { retryAsync, createCircuitBreaker } from '../../../infra';
+import {
+  parseUrlReadTarget,
+  sliceUrlBody,
+  type UrlReadSelector,
+} from './urlReadSelectorCore';
+import { resolveFeedContent } from './feedFetch';
 
 // Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
 function normalizeSecretInput(value: unknown): string {
@@ -61,7 +69,11 @@ const WEB_FETCH_CIRCUIT_BREAKER = createCircuitBreaker({
 });
 
 export const webFetchSchema = z.object({
-  url: z.string().describe('HTTP or HTTPS URL to fetch.'),
+  url: z
+    .string()
+    .describe(
+      'HTTP or HTTPS URL to fetch. Optional line selectors apply to the fetched body: :raw, :N, :N-M, :N+M, :N,M, :-N, :tail, :tail-N, and combinations like :raw:10-20.',
+    ),
   extractMode: z.enum(EXTRACT_MODES).describe('Extraction mode ("markdown" or "text"). Default: "markdown"').optional(),
   maxChars: z.number().describe('Maximum characters to return (truncates when exceeded).').optional(),
   timeoutSeconds: z.number().describe('Timeout in seconds. Default: 30').optional(),
@@ -69,6 +81,7 @@ export const webFetchSchema = z.object({
   maxResponseBytes: z.number().describe('Maximum response bytes to read. Default: 2,000,000').optional(),
   cacheTtlMinutes: z.number().describe('Cache TTL in minutes. Default: 15 (0 disables cache)').optional(),
   readability: z.boolean().describe('Whether to use Readability extraction for HTML. Default: true').optional(),
+  siteReaders: z.boolean().describe('Whether to use site-specific readers (Reddit/docs/SEC). Default: true').optional(),
   userAgent: z.string().describe('Override User-Agent header').optional(),
   firecrawl: z
     .object({
@@ -104,6 +117,7 @@ export const webFetchTool: AnyAgentTool<WebFetchParams> = {
       maxResponseBytes,
       cacheTtlMinutes,
       readability,
+      siteReaders,
       userAgent,
       firecrawl,
     } = params;
@@ -151,9 +165,19 @@ export const webFetchTool: AnyAgentTool<WebFetchParams> = {
         : DEFAULT_FETCH_USER_AGENT;
     const readabilityEnabled =
       typeof readability === 'boolean' ? readability : true;
+    // 站点特化规则默认开启，可显式关闭
+    const siteReadersEnabled =
+      typeof siteReaders === 'boolean' ? siteReaders : true;
+
+    // info URL 尾部选择器：先拆出正文目标，再按行范围/原始模式切片
+    const target = parseUrlReadTarget(url);
+    if (!target) {
+      throw new Error('Invalid URL: the URL is empty.');
+    }
 
     const result = await runWebFetch({
-      url,
+      url: target.url,
+      selector: target.selector,
       extractMode,
       maxChars: resolveMaxChars(
         maxChars,
@@ -166,6 +190,7 @@ export const webFetchTool: AnyAgentTool<WebFetchParams> = {
       cacheTtlMs,
       userAgent: resolvedUserAgent,
       readabilityEnabled,
+      siteReadersEnabled,
       firecrawlEnabled,
       firecrawlApiKey: resolvedFirecrawlApiKey,
       firecrawlBaseUrl: resolvedFirecrawlBaseUrl,
@@ -211,6 +236,7 @@ type FirecrawlRuntimeParams = {
 
 type WebFetchRuntimeParams = FirecrawlRuntimeParams & {
   url: string;
+  selector: UrlReadSelector;
   extractMode: ExtractMode;
   maxChars: number;
   maxResponseBytes: number;
@@ -219,6 +245,7 @@ type WebFetchRuntimeParams = FirecrawlRuntimeParams & {
   cacheTtlMs: number;
   userAgent: string;
   readabilityEnabled: boolean;
+  siteReadersEnabled: boolean;
 };
 
 function resolveMaxChars(
@@ -356,10 +383,13 @@ function buildFirecrawlWebFetchPayload(params: {
   finalUrlFallback: string;
   statusFallback: number;
   extractMode: ExtractMode;
+  selector: UrlReadSelector;
   maxChars: number;
   tookMs: number;
 }): Record<string, unknown> {
-  const wrapped = wrapWebFetchContent(params.firecrawl.text, params.maxChars);
+  // info Firecrawl 返回已抽取正文；行范围选择器在包裹前统一切片
+  const sliced = sliceUrlBody(params.firecrawl.text, params.selector);
+  const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
   const wrappedTitle = params.firecrawl.title
     ? wrapWebFetchField(params.firecrawl.title)
     : undefined;
@@ -397,6 +427,24 @@ function normalizeContentType(
   const trimmed = raw?.trim();
   return trimmed || undefined;
 }
+
+// 把 Fetch Headers 转为识别器使用的普通对象
+function headersToRecord(headers: Headers): Record<string, string> {
+  const record: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    record[key] = value;
+  });
+  return record;
+}
+
+// reader 提取方法对外展示名称
+const READER_METHOD_LABELS: Record<ReaderMethod, string> = {
+  site: 'site-reader',
+  readability: 'readability',
+  firecrawl: 'firecrawl',
+  basic: 'raw-html',
+  plain: 'plain-text',
+};
 
 function resolveFirecrawlEndpoint(baseUrl: string): string {
   const trimmed = baseUrl.trim();
@@ -556,6 +604,7 @@ async function maybeFetchFirecrawlWebFetchPayload(
     finalUrlFallback: params.finalUrlFallback,
     statusFallback: params.statusFallback,
     extractMode: params.extractMode,
+    selector: params.selector,
     maxChars: params.maxChars,
     tookMs: params.tookMs,
   });
@@ -567,7 +616,7 @@ async function runWebFetch(
   params: WebFetchRuntimeParams,
 ): Promise<Record<string, unknown>> {
   const cacheKey = normalizeCacheKey(
-    `fetch:${params.url}:${params.extractMode}:${params.maxChars}`,
+    `fetch:${params.url}:${params.extractMode}:${params.maxChars}:${JSON.stringify(params.selector)}`,
   );
   const cached = readCache(FETCH_CACHE, cacheKey);
   if (cached) {
@@ -675,14 +724,22 @@ async function runWebFetch(
 
   try {
     if (!res.ok) {
-      const payload = await maybeFetchFirecrawlWebFetchPayload({
-        ...params,
-        urlToFetch: params.url,
-        finalUrlFallback: finalUrl,
-        statusFallback: res.status,
-        cacheKey,
-        tookMs: Date.now() - start,
-      });
+      // Firecrawl 换源失败时继续走墙识别，避免掩盖可操作的拦截原因
+      let payload: Record<string, unknown> | null = null;
+      try {
+        payload = await maybeFetchFirecrawlWebFetchPayload({
+          ...params,
+          urlToFetch: params.url,
+          finalUrlFallback: finalUrl,
+          statusFallback: res.status,
+          cacheKey,
+          tookMs: Date.now() - start,
+        });
+      } catch (error) {
+        aiToolLogger.debug(
+          `[web-fetch] Firecrawl fallback failed for ${redactUrlForDebugLog(params.url)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
       if (payload) {
         return payload;
       }
@@ -690,6 +747,15 @@ async function runWebFetch(
         maxBytes: DEFAULT_ERROR_MAX_BYTES,
       });
       const rawDetail = rawDetailResult.text;
+      const wall = detectBotWall({
+        status: res.status,
+        contentType: res.headers.get('content-type'),
+        headers: headersToRecord(res.headers),
+        body: rawDetail,
+      });
+      if (wall.blocked) {
+        throw createBotWallError(wall, res.status);
+      }
       const detail = formatWebFetchErrorDetail({
         detail: rawDetail,
         contentType: res.headers.get('content-type'),
@@ -716,56 +782,83 @@ async function runWebFetch(
       ? `Response body truncated after ${params.maxResponseBytes} bytes.`
       : undefined;
 
+    // 2xx 状态也可能是挑战页，先识别并按换源或可操作错误处理
+    const wall = detectBotWall({
+      status: res.status,
+      contentType,
+      headers: headersToRecord(res.headers),
+      body,
+    });
+
     let title: string | undefined;
     let extractor = 'raw';
     let text = body;
-    if (contentType.includes('text/markdown')) {
+    let readerAttempts: ReaderAttempt[] | undefined;
+    // info raw 模式跳过正文抽取，直接对原始响应体切片
+    const rawMode =
+      params.selector.kind === 'raw' ||
+      (params.selector.kind === 'lines' && params.selector.raw) ||
+      (params.selector.kind === 'tail' && params.selector.raw);
+    // 订阅源识别：未命中反爬墙且非 raw 模式时，直接响应为 RSS/Atom 或页面声明 alternate 订阅链接
+    const feedCandidate =
+      !wall.blocked &&
+      !rawMode &&
+      (/html|xml|rss|atom/i.test(contentType) || body.slice(0, 256).trimStart().startsWith('<'));
+    const feed = feedCandidate
+      ? await resolveFeedContent({
+          html: body,
+          url: finalUrl,
+          contentType,
+          timeoutSeconds: params.timeoutSeconds,
+        })
+      : null;
+    if (wall.blocked) {
+      const firecrawl = params.firecrawlEnabled
+        ? await tryFirecrawlFallback({ ...params, url: finalUrl })
+        : null;
+      if (!firecrawl) {
+        throw createBotWallError(wall, res.status);
+      }
+      text = firecrawl.text;
+      title = firecrawl.title;
+      extractor = 'firecrawl';
+    } else if (rawMode) {
+      extractor = 'raw';
+    } else if (feed) {
+      text = params.extractMode === 'text' ? markdownToText(feed.text) : feed.text;
+      title = feed.title;
+      extractor = 'feed';
+    } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';
       if (params.extractMode === 'text') {
         text = markdownToText(body);
       }
     } else if (contentType.includes('text/html')) {
-      if (params.readabilityEnabled) {
-        const readable = await extractReadableContent({
-          html: body,
-          url: finalUrl,
-          extractMode: params.extractMode,
-        });
-        if (readable?.text) {
-          text = readable.text;
-          title = readable.title;
-          extractor = 'readability';
-        } else {
-          const firecrawl = await tryFirecrawlFallback({
-            ...params,
-            url: finalUrl,
-          });
-          if (firecrawl) {
-            text = firecrawl.text;
-            title = firecrawl.title;
-            extractor = 'firecrawl';
-          } else {
-            const basic = await extractBasicHtmlContent({
-              html: body,
-              extractMode: params.extractMode,
-            });
-            if (basic?.text) {
-              text = basic.text;
-              title = basic.title;
-              extractor = 'raw-html';
-            } else {
-              throw new Error(
-                'Web fetch extraction failed: Readability, Firecrawl, and basic HTML cleanup returned no content.',
-              );
-            }
-          }
-        }
-      } else {
+      const chain = await extractWithReaderChain({
+        url: finalUrl,
+        html: body,
+        extractMode: params.extractMode,
+        readabilityEnabled: params.readabilityEnabled,
+        firecrawlEnabled: params.firecrawlEnabled,
+        siteReadersEnabled: params.siteReadersEnabled,
+        firecrawl: params.firecrawlEnabled
+          ? async () => tryFirecrawlFallback({ ...params, url: finalUrl })
+          : undefined,
+      });
+      if (!chain.ok) {
+        const detail = chain.attempts
+          .map((item) => `${item.method}:${item.reason}`)
+          .join(', ');
         throw new Error(
-          'Web fetch extraction failed: Readability disabled and Firecrawl unavailable.',
+          `Web fetch extraction failed: ${detail || 'no extractor produced content'}.`,
         );
       }
+      text = chain.text;
+      title = chain.title;
+      extractor =
+        chain.method === 'none' ? 'raw-html' : READER_METHOD_LABELS[chain.method];
+      readerAttempts = chain.attempts;
     } else if (contentType.includes('application/json')) {
       try {
         text = JSON.stringify(JSON.parse(body), null, 2);
@@ -775,6 +868,10 @@ async function runWebFetch(
         extractor = 'raw';
       }
     }
+
+    // info 行范围/tail 选择器对抽取后的正文切片；none/raw 原样返回
+    const sliced = sliceUrlBody(text, params.selector);
+    text = sliced.text;
 
     const wrapped = wrapWebFetchContent(text, params.maxChars);
     const wrappedTitle = title ? wrapWebFetchField(title) : undefined;
@@ -787,6 +884,11 @@ async function runWebFetch(
       title: wrappedTitle,
       extractMode: params.extractMode,
       extractor,
+      ...(params.selector.kind !== 'none' ? { readSelector: params.selector } : {}),
+      ...(params.selector.kind === 'lines' || params.selector.kind === 'tail'
+        ? { selectedLines: sliced.selectedLines }
+        : {}),
+      ...(readerAttempts ? { readerAttempts } : {}),
       externalContent: {
         untrusted: true,
         source: 'web_fetch',
@@ -820,7 +922,10 @@ async function tryFirecrawlFallback(
   try {
     const firecrawl = await fetchFirecrawlContent(firecrawlParams);
     return { text: firecrawl.text, title: firecrawl.title };
-  } catch {
+  } catch (error) {
+    aiToolLogger.debug(
+      `[web-fetch] Firecrawl fallback failed for ${redactUrlForDebugLog(params.url)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return null;
   }
 }

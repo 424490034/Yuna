@@ -24,6 +24,8 @@ export interface ContinuationNudgeTexts {
   inlineEdit: string;
   /** 存在未完成 todo 的续跑 */
   unfinishedTodo: string;
+  /** 用户显式「继续」的续跑 */
+  manualContinue: string;
 }
 
 /** 续跑提示词装配入参 */
@@ -62,6 +64,8 @@ export function pickContinuationNudgeText(
       return texts.inlineEdit;
     case 'unfinished-todo':
       return texts.unfinishedTodo;
+    case 'manual-continue':
+      return texts.manualContinue;
     default:
       return texts.emptyStop;
   }

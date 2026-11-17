@@ -9,9 +9,11 @@ export type GlobalProxySettings = {
 	url: string;
 	/** 绕过列表（逗号/空白分隔主机或域名，支持 .suffix 与 host:port 语法） */
 	noProxy: string;
+	/** 未显式配置代理时是否跟随系统代理（缺省/未配置视为关闭；关闭时 AI 请求强制直连） */
+	useSystemProxy?: boolean;
 };
 
-/** 本地下载代理设置（IDE 设置快照顶层 downloadProxySettings 键） */
+/** IDE 内部下载与更新代理设置（不含下载中心任务；IDE 设置快照顶层 downloadProxySettings 键） */
 export type DownloadProxySettings = GlobalProxySettings;
 
 /** 每提供商代理覆盖模式：继承全局 / 直连不代理 / 自定义代理 */
@@ -27,10 +29,12 @@ export type ProviderProxyOverride = {
 
 /** 解析结果（全局与覆盖归并后的有效代理） */
 export type ResolvedProviderProxy = {
-	/** 是否启用代理 */
+	/** 是否启用显式代理 */
 	enabled: boolean;
 	/** enabled=true 时的有效代理地址（已归一化）；enabled=false 时为 undefined */
 	url?: string;
+	/** enabled=false 且未显式关闭时是否跟随系统代理（默认 false → 强制直连） */
+	useSystemProxy: boolean;
 	/** 生效的绕过规则（设置页 noProxy 与环境变量 NO_PROXY/no_proxy 合并去重后的 token 数组） */
 	noProxyRules: string[];
 };
@@ -40,9 +44,10 @@ export const DEFAULT_GLOBAL_PROXY_SETTINGS: GlobalProxySettings = {
 	enabled: false,
 	url: '',
 	noProxy: '',
+	useSystemProxy: false,
 };
 
-/** 本地下载代理默认值（关闭代理） */
+/** IDE 内部下载代理默认值（关闭代理） */
 export const DEFAULT_DOWNLOAD_PROXY_SETTINGS: DownloadProxySettings = {
 	...DEFAULT_GLOBAL_PROXY_SETTINGS,
 };
@@ -104,10 +109,11 @@ export function sanitizeGlobalProxySettings(raw: unknown): GlobalProxySettings {
 		enabled: obj.enabled === true,
 		url: typeof obj.url === 'string' ? obj.url.trim() : '',
 		noProxy: typeof obj.noProxy === 'string' ? obj.noProxy.trim() : '',
+		useSystemProxy: obj.useSystemProxy === true,
 	};
 }
 
-/** 归一化本地下载代理设置：非对象回落默认值，字段逐项净化 */
+/** 归一化 IDE 内部下载代理设置：非对象回落默认值，字段逐项净化 */
 export function sanitizeDownloadProxySettings(raw: unknown): DownloadProxySettings {
 	return sanitizeGlobalProxySettings(raw);
 }
@@ -222,21 +228,30 @@ export function resolveProviderProxy(
 			return {
 				enabled: true,
 				url: normalizeProxyUrl(overrideSafe.url),
+				useSystemProxy: false,
 				noProxyRules,
 			};
 		}
 		// info 自定义地址非法时降级为跟随全局，避免误配置直接断流
 	}
+	// info 覆盖显式直连：即使全局开启系统代理也不跟随
 	if (overrideSafe?.mode === 'none') {
-		return { enabled: false, url: undefined, noProxyRules };
+		return { enabled: false, url: undefined, useSystemProxy: false, noProxyRules };
 	}
 	// info inherit / 缺省 / custom 地址非法降级：跟随全局
 	if (globalSafe.enabled && globalSafe.url && isValidProxyUrl(globalSafe.url)) {
 		return {
 			enabled: true,
 			url: normalizeProxyUrl(globalSafe.url),
+			useSystemProxy: false,
 			noProxyRules,
 		};
 	}
-	return { enabled: false, url: undefined, noProxyRules };
+	// info 未显式配置代理：按全局开关决定是否跟随系统代理（默认关闭 → 直连）
+	return {
+		enabled: false,
+		url: undefined,
+		useSystemProxy: globalSafe.useSystemProxy === true,
+		noProxyRules,
+	};
 }

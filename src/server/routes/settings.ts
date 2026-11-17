@@ -3,7 +3,11 @@ import { HttpError } from '../core/errors';
 import type { ServerSettings } from '../core/settings';
 import { asyncHandler } from '../middleware/asyncHandler';
 import type { RouteDeps } from './deps';
-import { readBodyObject, readRequiredString, readStringArray } from './validation';
+import {
+  readBodyObject,
+  readRequiredString,
+  readStringArray,
+} from './validation';
 
 /**
  * 创建设置与 Tracker 同步路由
@@ -25,8 +29,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
     '/settings',
     asyncHandler(async (req, res) => {
       const body = readBodyObject(req.body);
-      const input: Partial<ServerSettings> = {};
-
+      const input = body as unknown as Partial<ServerSettings>;
       if (Object.prototype.hasOwnProperty.call(body, 'proxyUrl')) {
         if (typeof body.proxyUrl !== 'string') {
           throw new HttpError(400, 'INVALID_BODY', 'proxyUrl 必须为字符串');
@@ -36,7 +39,6 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
       if (Object.prototype.hasOwnProperty.call(body, 'trackers')) {
         input.trackers = readStringArray(body.trackers, 'trackers');
       }
-
       const settings = await deps.core.updateSettings(input);
       res.status(200).json({ settings });
     }),

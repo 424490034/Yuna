@@ -1,9 +1,20 @@
 import { translatePluginMessage } from '../capabilities';
+import {
+  createPluginFsStorage,
+  createPluginSecretStore,
+  resolvePluginFsRoot,
+} from '../dataPaths';
+import {
+  getPluginFfmpegManager,
+  type PluginFfmpegManager,
+} from '../ffmpeg';
 import { emitDownloadPluginNotification } from '../notifyHub';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type {
+  DownloadPluginCapabilityName,
   DownloadPluginCommandHandler,
   DownloadPluginDefinition,
+  DownloadPluginFfmpegScope,
   DownloadPluginHookName,
   DownloadPluginManifest,
   DownloadPluginNotifyEvent,
@@ -13,6 +24,11 @@ import type { SandboxHostDependencies } from '../sandbox/hostBridge';
 import { performSandboxHttp } from '../sandbox/http';
 import { createQuickJsPluginSandbox } from '../sandbox/sandbox';
 import type { PluginSandbox } from '../sandbox/sandboxTypes';
+import { resolveExternalPluginBaseDir } from './recordStore';
+import {
+  buildScriptHookScope,
+  createScriptFfmpegCapability,
+} from './scriptFfmpeg';
 import { readScriptSource } from './scriptEntry';
 import {
   normalizeBeforeCreateResult,
@@ -39,6 +55,14 @@ export interface ScriptPluginDefinitionOptions {
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
   /** 时间源 */
   now?: () => number;
+  /** 解析实际生效权限 */
+  resolvePermissions?: (
+    manifest: DownloadPluginManifest,
+  ) => ReadonlyArray<DownloadPluginCapabilityName>;
+  /** 插件数据根目录 */
+  baseDir?: string;
+  /** FFmpeg 管理器 */
+  ffmpegManager?: PluginFfmpegManager;
 }
 
 /**
@@ -60,11 +84,21 @@ export const createScriptPluginDefinition = (
     notify,
     now = () => Date.now(),
   } = options;
+  const pluginBaseDir = options.baseDir ?? resolveExternalPluginBaseDir();
+  const providedFfmpegManager = options.ffmpegManager;
+  const resolveFfmpegManager = (): PluginFfmpegManager =>
+    providedFfmpegManager ?? getPluginFfmpegManager(pluginBaseDir);
   const scriptEntry = manifest.main;
   if (!scriptEntry) {
     throw new Error(`脚本插件缺少入口：${manifest.id}`);
   }
-  const permissions = new Set(manifest.permissions);
+  /** 每次执行时解析生效权限，确保撤销后立即失效 */
+  const resolveEffectivePermissions = (): Set<DownloadPluginCapabilityName> =>
+    new Set(
+      options.resolvePermissions
+        ? options.resolvePermissions(manifest)
+        : manifest.permissions,
+    );
   const sendNotify =
     notify ??
     ((pluginId: string, event: DownloadPluginNotifyEvent): void => {
@@ -87,31 +121,57 @@ export const createScriptPluginDefinition = (
    */
   const buildDependencies = (
     metadata: Map<string, string>,
-  ): SandboxHostDependencies => ({
-    appendLog: (level, message) =>
-      registry.appendLog(manifest.id, level, message),
-    getConfig: () => registry.getConfig(manifest.id),
-    getStorage: () => registry.getStorage(manifest.id),
-    setStorageItem: (key, value) =>
-      registry.setStorageItem(manifest.id, key, value),
-    deleteStorageItem: (key) => registry.deleteStorageItem(manifest.id, key),
-    getMetadata: () => Object.fromEntries(metadata),
-    setMetadataItem: (key, value) => {
-      metadata.set(key, value);
-    },
-    deleteMetadataItem: (key) => {
-      metadata.delete(key);
-    },
-    notify: (event) => sendNotify(manifest.id, event),
-    appInfo: {
-      name: 'Yuna',
-      version: process.env.npm_package_version ?? '0.0.0',
-      platform: process.platform,
-      locale: 'zh-CN',
-    },
-    translate: (key, params) => translatePluginMessage(key, params),
-    http: performSandboxHttp,
-  });
+    permissions: ReadonlySet<DownloadPluginCapabilityName>,
+    ffmpegScope: DownloadPluginFfmpegScope,
+  ): SandboxHostDependencies => {
+    const fsStorage = createPluginFsStorage(pluginBaseDir, manifest.id);
+    const usesFfmpeg = permissions.has('ffmpeg');
+    return {
+      appendLog: (level, message) =>
+        registry.appendLog(manifest.id, level, message),
+      getConfig: () => registry.getConfig(manifest.id),
+      getStorage: () => registry.getStorage(manifest.id),
+      setStorageItem: (key, value) =>
+        registry.setStorageItem(manifest.id, key, value),
+      deleteStorageItem: (key) =>
+        registry.deleteStorageItem(manifest.id, key),
+      getMetadata: () => Object.fromEntries(metadata),
+      setMetadataItem: (key, value) => {
+        metadata.set(key, value);
+      },
+      deleteMetadataItem: (key) => {
+        metadata.delete(key);
+      },
+      notify: (event) => sendNotify(manifest.id, event),
+      appInfo: {
+        name: 'Yuna',
+        version: process.env.npm_package_version ?? '0.0.0',
+        platform: process.platform,
+        locale: 'zh-CN',
+      },
+      translate: (key, params) => translatePluginMessage(key, params),
+      http: (request) =>
+        performSandboxHttp(request, {
+          hostPermissions: manifest.hostPermissions ?? [],
+          enforce: true,
+        }),
+      fsStorage,
+      secret: createPluginSecretStore(pluginBaseDir, manifest.id),
+      ffmpeg: usesFfmpeg
+        ? createScriptFfmpegCapability({
+            manager: resolveFfmpegManager(),
+            pluginId: manifest.id,
+            storage: fsStorage,
+            storageRoot: resolvePluginFsRoot(pluginBaseDir, manifest.id),
+            permissions,
+            scope: ffmpegScope,
+          })
+        : undefined,
+      ffmpegInfo: usesFfmpeg
+        ? () => resolveFfmpegManager().info()
+        : undefined,
+    };
+  };
 
   /**
    * 执行脚本钩子
@@ -127,13 +187,14 @@ export const createScriptPluginDefinition = (
   ): Promise<unknown> => {
     const scriptSource = await readScriptSource(packageDir, scriptEntry);
     const metadata = new Map<string, string>();
+    const permissions = resolveEffectivePermissions();
     return sandbox.runHook(
       {
         pluginId: manifest.id,
         hook,
         context,
         config: registry.getConfig(manifest.id),
-        permissions: manifest.permissions,
+        permissions: [...permissions],
         scriptSource,
         scopeId,
         timeoutMs: SCRIPT_TIMEOUT_MS,
@@ -143,7 +204,11 @@ export const createScriptPluginDefinition = (
         pluginId: manifest.id,
         permissions,
         writableMetadata: hook === 'beforeCreate',
-        dependencies: buildDependencies(metadata),
+        dependencies: buildDependencies(
+          metadata,
+          permissions,
+          buildScriptHookScope(hook, context),
+        ),
       }),
     );
   };
@@ -160,13 +225,14 @@ export const createScriptPluginDefinition = (
   ): Promise<unknown> => {
     const scriptSource = await readScriptSource(packageDir, scriptEntry);
     const metadata = new Map<string, string>();
+    const permissions = resolveEffectivePermissions();
     return sandbox.runCommand(
       {
         pluginId: manifest.id,
         commandId,
         payload,
         config: registry.getConfig(manifest.id),
-        permissions: manifest.permissions,
+        permissions: [...permissions],
         scriptSource,
         scopeId: `command:${commandId}:${now()}`,
         timeoutMs: SCRIPT_TIMEOUT_MS,
@@ -176,7 +242,9 @@ export const createScriptPluginDefinition = (
         pluginId: manifest.id,
         permissions,
         writableMetadata: false,
-        dependencies: buildDependencies(metadata),
+        dependencies: buildDependencies(metadata, permissions, {
+          mode: 'command',
+        }),
       }),
     );
   };

@@ -8,7 +8,6 @@ import { PageErrorBoundary } from '../components/Shell/PageErrorBoundary';
 import { DashboardPage } from '../pages/Dashboard';
 import { DownloadsPage } from '../pages/Downloads';
 import { CreateTorrentPage } from '../pages/CreateTorrent';
-import { LegacyImportPage } from '../pages/LegacyImport';
 import { PluginsPage } from '../pages/Plugins';
 import { TrackersPage } from '../pages/Trackers';
 import { IntegrationPage } from '../pages/Integration';
@@ -55,7 +54,6 @@ export const Content: React.FC<ContentProps> = ({ action }: ContentProps) => {
     { key: 'dashboard', node: <DashboardPage /> },
     { key: 'downloads', node: <DownloadsPage /> },
     { key: 'createTorrent', node: <CreateTorrentPage /> },
-    { key: 'legacyImport', node: <LegacyImportPage /> },
     { key: 'plugins', node: <PluginsPage /> },
     { key: 'trackers', node: <TrackersPage /> },
     { key: 'integration', node: <IntegrationPage /> },

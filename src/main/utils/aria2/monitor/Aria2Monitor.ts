@@ -21,7 +21,9 @@ import {
 import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
+  type CommitTaskOccurrenceInput,
 } from '../storage/Aria2HistoryStore';
+import { Aria2TaskOccurrenceDispatcher } from '../notice/aria2TaskOccurrenceDispatcher';
 import { getAria2TorrentStore } from '../storage/Aria2TorrentStore';
 import { releaseMissingBtOutputReservations } from '../task/btOutputReservation';
 import {
@@ -35,9 +37,6 @@ import { MonitorEventThrottle } from '../activity/eventThrottle';
 import { TransferStatsAccumulator } from '../activity/transferStats';
 import { publishCompletionShutdownTasks } from '../completionShutdown/taskSnapshot';
 import type {
-  Aria2ActivityAccuracy,
-  Aria2ActivityAction,
-  Aria2ActivityKind,
   Aria2ActivityUpdatedPayload,
   Aria2MonitorEventPayload,
   Aria2MonitorEventType,
@@ -47,6 +46,8 @@ import type {
   Aria2PersistedTaskState,
   Aria2TaskSpeedSample,
   Aria2NotificationSeverity,
+  Aria2TaskOccurrence,
+  Aria2TaskOccurrenceNotification,
   Aria2TaskStatus,
   Aria2TrackerSyncState,
   Aria2TransferStatsUpdatedPayload,
@@ -156,6 +157,8 @@ class Aria2MonitorClass {
   };
   /** 单一系统通知桥 */
   private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 任务终态事件投递器 */
+  private occurrenceDispatcher: Aria2TaskOccurrenceDispatcher | null = null;
   /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
   private taskErrorHandler: ((task: Aria2MonitorTask) => void) | null = null;
   /** 是否已加载完成后关机运行时 */
@@ -322,6 +325,23 @@ class Aria2MonitorClass {
         (payload) => this.emit('transfer-stats-updated', payload),
       );
     }
+    if (!this.occurrenceDispatcher) {
+      this.occurrenceDispatcher = new Aria2TaskOccurrenceDispatcher({
+        getStore: () => getAria2HistoryStore(),
+        consumers: [
+          {
+            name: 'activity',
+            consume: (occurrence) =>
+              this.dispatchActivityOccurrence(occurrence),
+          },
+          {
+            name: 'notification',
+            consume: (occurrence) =>
+              this.dispatchNotificationOccurrence(occurrence),
+          },
+        ],
+      });
+    }
     try {
       this.previousTaskStates = new Map(
         store.queryTaskStates().map((state) => [state.gid, state]),
@@ -350,6 +370,7 @@ class Aria2MonitorClass {
       getAria2HistoryStore().cleanup();
     }, 60 * 60 * 1000);
     void this.loadVersion();
+    void this.occurrenceDispatcher?.drain();
     void this.tick();
   }
 
@@ -376,6 +397,7 @@ class Aria2MonitorClass {
     this.transferThrottle?.dispose();
     this.activityThrottle = null;
     this.transferThrottle = null;
+    this.occurrenceDispatcher = null;
     this.transferAccumulator.reset();
     this.previousTaskStates.clear();
     this.lastTaskStatePersistAt = 0;
@@ -714,15 +736,12 @@ class Aria2MonitorClass {
       const persisted = this.previousTaskStates.get(task.gid);
       if (!this.bootstrapped && persisted) {
         if (task.status === 'complete' && persisted.status !== 'complete') {
-          this.recordActivity('complete', task, 'recovered');
+          this.commitTaskOccurrence({
+            action: 'complete',
+            task,
+            accuracy: 'recovered',
+          });
           this.markActivityGapAt(persisted.updatedAt);
-          this.addNotification(
-            'task-complete',
-            'info',
-            `下载完成：${task.name}`,
-            '',
-            task.gid,
-          );
         }
       }
 
@@ -734,43 +753,26 @@ class Aria2MonitorClass {
       if (!previous) {
         if (task.status === 'complete') {
           // 同一轮询周期内新增并完成，按恢复精度记录避免伪造精确时间
-          this.recordActivity('complete', task, 'recovered');
+          this.commitTaskOccurrence({
+            action: 'complete',
+            task,
+            accuracy: 'recovered',
+          });
         } else if (task.status !== 'removed') {
-          this.recordActivity('add', task);
-          this.addNotification(
-            'task-add',
-            'info',
-            `已添加任务：${task.name}`,
-            '',
-            task.gid,
-          );
+          this.commitTaskOccurrence({ action: 'add', task });
         }
         return;
       }
 
       if (previous.status !== task.status) {
         if (task.status === 'complete') {
-          this.recordActivity(
-            'complete',
+          this.commitTaskOccurrence({
+            action: 'complete',
             task,
-            recovered ? 'recovered' : 'exact',
-          );
-          this.addNotification(
-            'task-complete',
-            'info',
-            `下载完成：${task.name}`,
-            '',
-            task.gid,
-          );
+            accuracy: recovered ? 'recovered' : 'exact',
+          });
         } else if (task.status === 'error') {
-          this.recordActivity('error', task);
-          this.addNotification(
-            'task-error',
-            'error',
-            `下载失败：${task.name}`,
-            task.errorMessage || `错误码 ${task.errorCode}`,
-            task.gid,
-          );
+          this.commitTaskOccurrence({ action: 'error', task });
           try {
             this.taskErrorHandler?.(task);
           } catch (err) {
@@ -780,14 +782,14 @@ class Aria2MonitorClass {
             );
           }
         } else if (task.status === 'removed') {
-          this.recordActivity('remove', task);
+          this.recordTaskRemoval(task);
         }
       }
     });
 
     this.previousTasks.forEach((task, gid) => {
       if (!nextTasks.has(gid) && this.bootstrapped) {
-        this.recordActivity('remove', task);
+        this.recordTaskRemoval(task);
       }
     });
 
@@ -836,72 +838,181 @@ class Aria2MonitorClass {
   }
 
   /**
-   * 记录任务活动
-   * @param action 动作
-   * @param task 任务
-   * @param accuracy 事件精度
+   * 提交任务终态事件并投递
+   * 活动统计、每日统计与事件 outbox 在一次事务内完成
+   * @param input 提交输入
    */
-  private recordActivity(
-    action: Aria2ActivityAction,
-    task: Aria2MonitorTask,
-    accuracy: Aria2ActivityAccuracy = 'exact',
-  ) {
-    const store = getAria2HistoryStore();
-    const occurredAt = Date.now();
-    let kind: Aria2ActivityKind | null = null;
-    if (action === 'add') {
-      kind = 'submitted';
-    } else if (action === 'complete') {
-      kind = 'download_completed';
-    }
+  private commitTaskOccurrence(input: {
+    action: 'add' | 'complete' | 'error';
+    task: Aria2MonitorTask;
+    accuracy?: 'exact' | 'recovered';
+    detail?: string;
+  }) {
+    const notification = this.buildTaskOccurrenceNotification(
+      input.action,
+      input.task,
+    );
+    const accuracy = input.accuracy ?? 'exact';
+    const detail =
+      input.detail ??
+      (input.action === 'complete' && accuracy === 'recovered'
+        ? 'recovered'
+        : input.action === 'error'
+          ? notification.body
+          : '');
+    const occurrenceInput: CommitTaskOccurrenceInput = {
+      gid: input.task.gid,
+      action: input.action,
+      status: input.task.status,
+      name: input.task.name,
+      detail,
+      occurredAt: Date.now(),
+      accuracy,
+      activityKind:
+        input.action === 'add'
+          ? 'submitted'
+          : input.action === 'complete'
+            ? 'download_completed'
+            : null,
+      notification,
+      dailyField:
+        input.action === 'add'
+          ? 'added'
+          : input.action === 'complete'
+            ? 'completed'
+            : 'failed',
+    };
 
     try {
-      if (kind) {
-        const update = store.recordTaskActivity({
-          gid: task.gid,
-          kind,
-          occurredAt,
-          accuracy,
-        });
-        // 重复事件不重复写入旧表与广播
-        if (!update) {
-          return;
-        }
-        store.insertActivity({
-          gid: task.gid,
-          action,
-          status: task.status,
-          name: task.name,
-          detail: accuracy === 'recovered' ? 'recovered' : '',
-          createTime: occurredAt,
-        });
-        if (action === 'add') {
-          store.addTaskDay('added');
-        } else {
-          store.addTaskDay('completed');
-        }
-        this.activityThrottle?.push({
-          type: 'inserted',
-          generation: update.generation,
-          revision: update.revision,
-          kind: update.kind,
-          occurredAt: update.occurredAt,
-          accuracy: update.accuracy,
-        });
-        return;
+      const occurrence = getAria2HistoryStore().commitTaskOccurrence(
+        occurrenceInput,
+      );
+      if (occurrence) {
+        void this.occurrenceDispatcher?.dispatch(occurrence);
       }
+    } catch (err) {
+      // 事件写入失败不应中断轮询，仅记录缺口
+      aria2Logger.warn(
+        '[Yuna-Aria2] commit task occurrence failed:',
+        (err as Error).message,
+      );
+      this.markActivityGapAt(occurrenceInput.occurredAt);
+    }
+  }
 
-      store.insertActivity({
+  /**
+   * 构建任务终态通知
+   * @param action 事件动作
+   * @param task 任务
+   * @returns 通知内容
+   */
+  private buildTaskOccurrenceNotification(
+    action: 'add' | 'complete' | 'error',
+    task: Aria2MonitorTask,
+  ): Aria2TaskOccurrenceNotification {
+    if (action === 'add') {
+      return {
+        sourceKey: `task:${task.gid}:task-add`,
+        category: 'task-add',
+        severity: 'info',
+        title: `已添加任务：${task.name}`,
+        body: '',
+      };
+    }
+    if (action === 'complete') {
+      return {
+        sourceKey: `task:${task.gid}:task-complete`,
+        category: 'task-complete',
+        severity: 'info',
+        title: `下载完成：${task.name}`,
+        body: '',
+      };
+    }
+    return {
+      sourceKey: `task:${task.gid}:task-error`,
+      category: 'task-error',
+      severity: 'error',
+      title: `下载失败：${task.name}`,
+      body: task.errorMessage || `错误码 ${task.errorCode}`,
+    };
+  }
+
+  /**
+   * 投递活动事件
+   * @param occurrence 任务终态事件
+   */
+  private dispatchActivityOccurrence(occurrence: Aria2TaskOccurrence) {
+    if (!occurrence.activityKind) {
+      return;
+    }
+    this.activityThrottle?.push({
+      type: 'inserted',
+      generation: occurrence.generation,
+      revision: occurrence.revision,
+      kind: occurrence.activityKind,
+      occurredAt: occurrence.occurredAt,
+      accuracy: occurrence.accuracy,
+    });
+  }
+
+  /**
+   * 投递站内与系统通知
+   * @param occurrence 任务终态事件
+   */
+  private dispatchNotificationOccurrence(occurrence: Aria2TaskOccurrence) {
+    if (!occurrence.notification) {
+      return;
+    }
+    this.publishNotification({
+      ...occurrence.notification,
+      gid: occurrence.gid,
+      createTime: occurrence.occurredAt,
+    });
+  }
+
+  /**
+   * 写入通知并广播
+   * @param notification 通知内容
+   */
+  private publishNotification(notification: {
+    sourceKey: string;
+    category: Aria2NotificationCategory;
+    severity: Aria2NotificationSeverity;
+    title: string;
+    body: string;
+    gid: string;
+    createTime: number;
+  }) {
+    const store = getAria2HistoryStore();
+    const record = store.insertNotification(notification);
+    // 重复事件不重复写入，也不重复系统弹窗
+    if (!record) {
+      return;
+    }
+
+    this.emit('notification-added', record);
+    this.emit('notifications-changed', {
+      unread: store.countUnread(this.getHiddenNotificationKinds()),
+    });
+    // 系统通知统一经单一桥投递
+    this.getSystemBridge().handle(record);
+  }
+
+  /**
+   * 记录任务移除事件
+   * @param task 任务
+   */
+  private recordTaskRemoval(task: Aria2MonitorTask) {
+    const occurredAt = Date.now();
+    try {
+      getAria2HistoryStore().insertActivity({
         gid: task.gid,
-        action,
+        action: 'remove',
         status: task.status,
         name: task.name,
-        detail: task.errorMessage,
+        detail: '',
         createTime: occurredAt,
       });
-      if (action === 'error') {
-        store.addTaskDay('failed');
-      }
     } catch (err) {
       // 活动写入失败不应中断轮询，仅记录缺口
       aria2Logger.warn(
@@ -1117,9 +1228,8 @@ class Aria2MonitorClass {
     body: string,
     gid: string,
   ) {
-    const store = getAria2HistoryStore();
     const now = Date.now();
-    const record = store.insertNotification({
+    this.publishNotification({
       sourceKey: this.buildNotificationSourceKey(
         category,
         gid,
@@ -1133,17 +1243,6 @@ class Aria2MonitorClass {
       gid,
       createTime: now,
     });
-    // 重复事件不重复写入，也不重复系统弹窗
-    if (!record) {
-      return;
-    }
-
-    this.emit('notification-added', record);
-    this.emit('notifications-changed', {
-      unread: store.countUnread(this.getHiddenNotificationKinds()),
-    });
-    // 系统通知统一经单一桥投递
-    this.getSystemBridge().handle(record);
   }
 
   /**

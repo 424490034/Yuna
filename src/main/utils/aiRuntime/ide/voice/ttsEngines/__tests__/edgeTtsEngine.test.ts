@@ -54,11 +54,19 @@ describe('Edge SSML 构建', () => {
     expect(resolveEdgeLanguage('custom-voice')).toBe('zh-CN');
   });
 
-  it('GEC 令牌为 64 位大写摘要且按 5 分钟窗口稳定', () => {
-    const first = generateSecMsGec(1_700_000_000_000);
-    expect(first).toMatch(/^[0-9A-F]{64}$/);
-    expect(generateSecMsGec(1_700_000_050_000)).toBe(first);
-    expect(generateSecMsGec(1_700_000_300_000)).not.toBe(first);
+  it('GEC v2 令牌与参考实现一致且按 5 分钟窗口稳定', () => {
+    expect(generateSecMsGec(1_700_000_000_000)).toBe(
+      '2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2',
+    );
+    expect(generateSecMsGec(1_763_269_200_000)).toBe(
+      '2E17C8F83E98AB28-28E608A1B22E1453779846FA89078C1B6AE5AB4A3BE8EC8FF4BF742E5AB97B96',
+    );
+    expect(generateSecMsGec(1_700_000_050_000)).toBe(
+      generateSecMsGec(1_700_000_000_000),
+    );
+    expect(generateSecMsGec(1_700_000_300_000)).not.toBe(
+      generateSecMsGec(1_700_000_000_000),
+    );
   });
 });
 
@@ -87,16 +95,23 @@ describe('Edge 合成会话', () => {
 });
 
 describe('Edge 引擎播放', () => {
-  it('合成 mp3 -> 转 wav -> 播放 -> 清理临时文件', async () => {
+  it('合成 mp3 -> 转 wav -> 播放 -> 清理临时文件并写入缓存', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-tts-'));
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-cache-'));
     const synthesize = jest.fn().mockResolvedValue(Buffer.from('mp3'));
-    const convert = jest.fn().mockResolvedValue(undefined);
+    const convert = jest.fn(
+      async (_input: string, output: string): Promise<void> => {
+        await fs.promises.writeFile(output, Buffer.from('wav'));
+      },
+    );
     const play = jest.fn().mockResolvedValue(undefined);
     const engine = createEdgeTtsEngine({
       synthesize,
       convert,
       play,
       tempDir: () => tempDir,
+      cacheDir: () => cacheDir,
+      cachePolicy: () => ({ enabled: true, limitBytes: 10 * 1024 * 1024 }),
     });
 
     await engine.speak({
@@ -116,18 +131,64 @@ describe('Edge 引擎播放', () => {
     const [mp3Path, wavPath] = convert.mock.calls[0] as [string, string];
     expect(mp3Path.endsWith('.mp3')).toBe(true);
     expect(wavPath.endsWith('.wav')).toBe(true);
-    expect(play).toHaveBeenCalledWith(wavPath);
+    expect(play).toHaveBeenCalledWith(expect.stringMatching(/\.wav$/));
+    expect(play.mock.calls[0][0]).toBe(wavPath);
     expect(fs.existsSync(mp3Path)).toBe(false);
     expect(fs.existsSync(wavPath)).toBe(false);
+    expect(fs.readdirSync(cacheDir)).toHaveLength(1);
+  });
+
+  it('相同文本与音色第二次直接播放缓存', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-tts-'));
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-cache-'));
+    const synthesize = jest.fn().mockResolvedValue(Buffer.from('mp3'));
+    const convert = jest.fn(
+      async (_input: string, output: string): Promise<void> => {
+        await fs.promises.writeFile(output, Buffer.from('wav'));
+      },
+    );
+    const play = jest.fn().mockResolvedValue(undefined);
+    const engine = createEdgeTtsEngine({
+      synthesize,
+      convert,
+      play,
+      tempDir: () => tempDir,
+      cacheDir: () => cacheDir,
+      cachePolicy: () => ({ enabled: true, limitBytes: 10 * 1024 * 1024 }),
+    });
+    const profile = {
+      engine: 'edge' as const,
+      edgeVoice: 'zh-CN-XiaoxiaoNeural',
+      localTtsModel: 'mms-en' as const,
+      localTtsVoice: '',
+      systemVoice: '',
+      rate: null,
+      volume: 100,
+    };
+
+    await engine.speak({ text: '开工啦', profile });
+    await engine.speak({ text: '开工啦', profile });
+
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    expect(convert).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(play.mock.calls[1][0]).not.toBe(play.mock.calls[0][0]);
+    expect(fs.readdirSync(cacheDir)).toHaveLength(1);
   });
 
   it('播放音量透传转码', async () => {
-    const convert = jest.fn().mockResolvedValue(undefined);
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-cache-'));
+    const convert = jest.fn(
+      async (_input: string, output: string): Promise<void> => {
+        await fs.promises.writeFile(output, Buffer.from('wav'));
+      },
+    );
     const engine = createEdgeTtsEngine({
       synthesize: jest.fn().mockResolvedValue(Buffer.from('mp3')),
       convert,
       play: jest.fn().mockResolvedValue(undefined),
       tempDir: () => os.tmpdir(),
+      cacheDir: () => cacheDir,
     });
 
     await engine.speak({
@@ -152,10 +213,16 @@ describe('Edge 引擎播放', () => {
 
   it('stop 关闭播放并让在途合成以 TTS_ABORTED 结束', async () => {
     const stopPlayback = jest.fn();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-cache-'));
     let resolveAudio: ((buffer: Buffer) => void) | undefined;
+    let signalStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
     const synthesize = jest.fn(
       () => new Promise<Buffer>((resolve) => {
         resolveAudio = resolve;
+        signalStarted?.();
       }),
     );
     const engine = createEdgeTtsEngine({
@@ -164,6 +231,7 @@ describe('Edge 引擎播放', () => {
       play: jest.fn().mockResolvedValue(undefined),
       stopPlayback,
       tempDir: () => os.tmpdir(),
+      cacheDir: () => cacheDir,
     });
 
     const pending = engine.speak({
@@ -178,7 +246,7 @@ describe('Edge 引擎播放', () => {
         volume: 100,
       },
     });
-    await Promise.resolve();
+    await started;
     engine.stop();
     resolveAudio?.(Buffer.from('late'));
     await expect(pending).rejects.toMatchObject({ code: 'TTS_ABORTED' });

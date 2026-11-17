@@ -1,4 +1,9 @@
 import { getDownloadPluginRegistryAsync } from '../../../../downloadPlugins/registryAccess';
+import {
+  createExternalPluginRecordStore,
+  resolveExternalPluginBaseDir,
+} from '../../../../downloadPlugins/external';
+import { pruneGrants } from '../../../../downloadPlugins/permissions';
 import type { DownloadPluginDescriptor } from '../../../../downloadPlugins/types';
 
 /** 查询插件列表响应 */
@@ -12,5 +17,19 @@ export interface ListDownloadPluginsResponse {
  * @returns 插件列表
  */
 export default async function listDownloadPlugins(): Promise<ListDownloadPluginsResponse> {
-  return { plugins: (await getDownloadPluginRegistryAsync()).list() };
+  const registry = await getDownloadPluginRegistryAsync();
+  const records = createExternalPluginRecordStore(
+    resolveExternalPluginBaseDir(),
+  ).load().plugins;
+  const plugins = registry.list().map((plugin) => {
+    if (plugin.manifest.builtin) {
+      return plugin;
+    }
+    const record = records[plugin.manifest.id];
+    return {
+      ...plugin,
+      grants: pruneGrants(plugin.manifest, record?.grants),
+    };
+  });
+  return { plugins };
 }

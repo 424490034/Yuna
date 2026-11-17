@@ -48,6 +48,7 @@ import {
 	type AgentSubagent,
 	type AgentCostGateSettings,
 	type AgentBlobSettings,
+	type AgentBlobBrokerSettings,
 	type AgentCompactionModelThresholdEntry,
 	type AgentCompactionModelThresholdsSettings,
 } from '../types/agentSettingsTypes';
@@ -62,6 +63,13 @@ import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import {
+	normalizeAccountPoolsSettings,
+	normalizeAnthropicMessageThreadsSettings,
+	normalizePrewalkImplementationSettings,
+	normalizeResponsesWebSocketSettings,
+	normalizeSubagentWorkerSettings,
+} from '../utils/agentRuntimeSettings';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
 import {
@@ -111,6 +119,65 @@ function sanitizeBlob(raw: unknown): AgentBlobSettings | undefined {
 		enabled: section.enabled === true,
 		ttlHours:
 			typeof section.ttlHours === 'number' && Number.isFinite(section.ttlHours) && section.ttlHours > 0
+				? Math.floor(section.ttlHours)
+				: 168,
+	};
+}
+
+/** 图像外链托管分区宽松归一（非法形状回落关闭 + 缺省优先级，与主进程同语义） */
+function sanitizeBlobBroker(raw: unknown): AgentBlobBrokerSettings | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	const section = raw as {
+		enabled?: unknown;
+		priority?: unknown;
+		providerFiles?: unknown;
+		selfHosted?: unknown;
+		cacheCapacityBytes?: unknown;
+		ttlHours?: unknown;
+	};
+	const allowed = new Set(['provider-files', 'self-hosted', 'anonymous']);
+	const priority = Array.isArray(section.priority)
+		? section.priority.filter(
+				(item): item is 'provider-files' | 'self-hosted' | 'anonymous' =>
+					typeof item === 'string' && allowed.has(item),
+			)
+		: [];
+	const files =
+		section.providerFiles && typeof section.providerFiles === 'object'
+			? (section.providerFiles as { openai?: unknown; anthropic?: unknown })
+			: {};
+	const hosted =
+		section.selfHosted && typeof section.selfHosted === 'object'
+			? (section.selfHosted as { endpoint?: unknown; token?: unknown; fieldName?: unknown })
+			: {};
+	return {
+		enabled: section.enabled === true,
+		// info 缺省优先级不含匿名图床（与主进程运行时设置同一真源，fail closed）
+		priority: priority.length > 0 ? [...new Set(priority)] : ['provider-files', 'self-hosted'],
+		providerFiles: {
+			openai: files.openai !== false,
+			anthropic: files.anthropic !== false,
+		},
+		selfHosted: {
+			endpoint: typeof hosted.endpoint === 'string' ? hosted.endpoint : '',
+			token: typeof hosted.token === 'string' ? hosted.token : '',
+			fieldName:
+				typeof hosted.fieldName === 'string' && hosted.fieldName.trim().length > 0
+					? hosted.fieldName.trim()
+					: 'file',
+		},
+		cacheCapacityBytes:
+			typeof section.cacheCapacityBytes === 'number' &&
+			Number.isFinite(section.cacheCapacityBytes) &&
+			section.cacheCapacityBytes >= 0
+				? Math.floor(section.cacheCapacityBytes)
+				: 268435456,
+		ttlHours:
+			typeof section.ttlHours === 'number' &&
+			Number.isFinite(section.ttlHours) &&
+			section.ttlHours >= 0
 				? Math.floor(section.ttlHours)
 				: 168,
 	};
@@ -438,6 +505,7 @@ export function useSettings(
 					importThirdPartyConfigs: true,
 					rules: ur,
 					skills: us,
+					manualSkills: next.manualSkills ?? [],
 					subagents: ua,
 					commands: commandsPersist,
 					shellPermissionMode: next.shellPermissionMode,
@@ -454,6 +522,10 @@ export function useSettings(
 					serviceRegistryLimit: next.serviceRegistryLimit,
 					maxToolRounds: next.maxToolRounds,
 					roundHardTimeoutMs: next.roundHardTimeoutMs,
+					toolApprovalIdleTimeoutMs: next.toolApprovalIdleTimeoutMs,
+					askTimeoutSeconds: next.askTimeoutSeconds,
+					askNotifyEnabled: next.askNotifyEnabled,
+					askReadAloud: next.askReadAloud,
 					cacheWarmingMode: next.cacheWarmingMode,
 					toolPermissionRules: dedupeToolPermissionRules(next.toolPermissionRules ?? []),
 					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
@@ -461,11 +533,22 @@ export function useSettings(
 					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
 					inheritedSkillOverrides: next.inheritedSkillOverrides,
 					capabilitySourceOverrides: next.capabilitySourceOverrides,
+					skillProviderOverrides: next.skillProviderOverrides,
 					costGate: next.costGate,
 					blob: next.blob,
+					blobBroker: next.blobBroker,
 					stableKnowledge: next.stableKnowledge,
 					restrictedFolders: next.restrictedFolders ?? [],
 					compactionModelThresholds: next.compactionModelThresholds,
+					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
+					modelPromptTemplates: next.modelPromptTemplates,
+					modelDelegationTiers: next.modelDelegationTiers,
+					// info 传输 / worker / prewalk / 账户池设置随 agent 域落盘，保存后读取点即时生效
+					responsesWebSocket: next.responsesWebSocket,
+					anthropicMessageThreads: next.anthropicMessageThreads,
+					subagentWorker: next.subagentWorker,
+					prewalkImplementation: next.prewalkImplementation,
+					accountPools: next.accountPools,
 				},
 			});
 		},
@@ -920,16 +1003,24 @@ export function useSettings(
 			hideSecrets: ag?.hideSecrets ?? defs.hideSecrets,
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
 			subagentPerCallModel: ag?.subagentPerCallModel ?? defs.subagentPerCallModel,
+			subagentExcludeAgentsMd: ag?.subagentExcludeAgentsMd ?? defs.subagentExcludeAgentsMd,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
 			// info 四期第八轮扩展域回填（宽松归一：非法形状回落缺省）
 			costGate: sanitizeCostGate(ag?.costGate),
 			blob: sanitizeBlob(ag?.blob),
+			blobBroker: sanitizeBlobBroker(ag?.blobBroker),
 			stableKnowledge: ag?.stableKnowledge === true,
 			restrictedFolders: Array.isArray(ag?.restrictedFolders)
 				? ag.restrictedFolders.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
 				: [],
 			// info 按模型压缩阈值回填（宽松归一：非法形状/条目剔除，数字字段钳制）
 			compactionModelThresholds: sanitizeCompactionModelThresholds(ag?.compactionModelThresholds),
+			// info 运行时设置域回填（宽松归一：非法值回落缺省，未配置保持关闭）
+			responsesWebSocket: normalizeResponsesWebSocketSettings(ag?.responsesWebSocket),
+			anthropicMessageThreads: normalizeAnthropicMessageThreadsSettings(ag?.anthropicMessageThreads),
+			subagentWorker: normalizeSubagentWorkerSettings(ag?.subagentWorker),
+			prewalkImplementation: normalizePrewalkImplementationSettings(ag?.prewalkImplementation),
+			accountPools: normalizeAccountPoolsSettings(ag?.accountPools),
 		});
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）

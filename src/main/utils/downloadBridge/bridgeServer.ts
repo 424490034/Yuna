@@ -11,9 +11,11 @@ import {
   type BridgeSubmissionService,
 } from './bridgeSubmission';
 import { createBridgeHttpApp } from './bridgeHttp';
+import type { BridgeTaskController } from './bridgeTasks';
 import { BridgeConnectionRegistry } from './connectionRegistry';
 import type { DownloadSubmitter } from './downloadSubmit';
 import { BridgeError } from './errors';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import type { PairingService } from './pairingService';
 import type { TrustedClientStore } from './tokenStore';
 import { DOWNLOAD_BRIDGE_PROTOCOL_VERSION } from './types';
@@ -35,10 +37,14 @@ export interface DownloadBridgeServerOptions {
   pairing: PairingService;
   /** 下载提交器 */
   submitter: DownloadSubmitter;
+  /** Optional local task controller */
+  tasks?: BridgeTaskController;
   /** 候选端口 */
   ports?: readonly number[];
   /** 时钟 */
   now?: () => number;
+  /** 获取引擎状态 */
+  getEngineStatus?: () => Promise<MdxpEngineStatus> | MdxpEngineStatus;
 }
 
 /**
@@ -51,6 +57,10 @@ export class DownloadBridgeServer {
   private readonly ports: readonly number[];
   private readonly connections = new BridgeConnectionRegistry();
   private readonly submission: BridgeSubmissionService;
+  private readonly tasks: BridgeTaskController | undefined;
+  private readonly getEngineStatus:
+    | (() => Promise<MdxpEngineStatus> | MdxpEngineStatus)
+    | undefined;
   private httpServer: http.Server | null = null;
   private detachWebSocket: (() => void) | null = null;
   private port: number | null = null;
@@ -59,6 +69,8 @@ export class DownloadBridgeServer {
     this.store = options.store;
     this.pairing = options.pairing;
     this.ports = options.ports ?? DOWNLOAD_BRIDGE_PORTS;
+    this.tasks = options.tasks;
+    this.getEngineStatus = options.getEngineStatus;
     this.submission = createBridgeSubmissionService({
       submitter: options.submitter,
       store: options.store,
@@ -78,9 +90,11 @@ export class DownloadBridgeServer {
       pairing: this.pairing,
       authenticator: createBridgeAuthenticator(this.store),
       submission: this.submission,
+      tasks: this.tasks,
       getPort: () => this.port,
       getHealth: () => this.getHealth(),
       getPairingPhase: () => this.pairing.getPhase(),
+      getEngineStatus: this.getEngineStatus,
     });
     for (const candidate of [...this.ports, 0]) {
       const server = http.createServer(app);
@@ -120,6 +134,14 @@ export class DownloadBridgeServer {
       server.close(() => resolve());
       server.closeAllConnections?.();
     });
+  }
+
+  /**
+   * 请求所有已连接的扩展重载自身（用于扩展文件升级后让 Chrome 立即加载新版本）
+   * @returns 实际发送的连接数
+   */
+  reloadExtensions(): number {
+    return this.connections.sendToAll({ type: 'reload' });
   }
 
   /**

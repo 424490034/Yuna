@@ -19,6 +19,8 @@ import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './reque
 import { applyGatewayRoutingParams, isOpenRouterBaseUrl, supportsStoreParam } from './gatewayRoutingCore';
 // info 原生工具能力剥离（能力位驱动，三条请求构建路径共用）
 import { shouldStripNativeTools, stripNativeToolsFromBody } from './toolCapabilityStrip';
+// info 服务等级降级判定（族钳制 + 端点声明门控 + 成本计数）
+import { resolveServiceTierForRequest } from './serviceTierCore';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -581,9 +583,25 @@ export function buildResponsesBody(
   }
 
   // info service tier 透传（openai 家族：顶层 service_tier 字段；其余家族 Responses 路径不消费）
-  const serviceTier = providerOptions?.openai?.serviceTier;
-  if (typeof serviceTier === 'string' && serviceTier && serviceTier !== 'auto') {
-    body.service_tier = serviceTier;
+  // info 族不支持或端点未声明时降级为省略，默认请求行为不变
+  const advertisedTiers = providerOptions?.openai?.serviceTiers;
+  const serviceTierDecision = resolveServiceTierForRequest({
+    family: 'openai',
+    requested: providerOptions?.openai?.serviceTier,
+    ...(Array.isArray(advertisedTiers)
+      ? {
+          advertisedTiers: advertisedTiers.filter(
+            (tier): tier is string => typeof tier === 'string',
+          ),
+        }
+      : {}),
+  });
+  if (serviceTierDecision.tier) {
+    body.service_tier = serviceTierDecision.tier;
+  } else if (serviceTierDecision.degraded) {
+    aiLogger.info(
+      `[Responses] service tier 降级为默认档: reason=${serviceTierDecision.omittedReason ?? 'unknown'}`,
+    );
   }
 
   // info OpenRouter 网关路由：顶层 provider 字段（order/only）+ session_id 粘性路由

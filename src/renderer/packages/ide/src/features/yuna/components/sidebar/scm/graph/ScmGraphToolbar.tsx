@@ -1,10 +1,12 @@
 /**
  * ScmGraphToolbar — Graph 工具栏：刷新、抓取全部、引用过滤与上游开关。
+ * 全部动作以图标按钮呈现，原文字写入 title / aria-label。
  */
 
 import { memo, useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useI18n } from '../../../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from '../../ScmContextMenu';
+import { ScmCodicon } from '../ScmCodicon';
 import type { GraphRef } from './types';
 
 type Props = {
@@ -72,48 +74,64 @@ export const ScmGraphToolbar = memo(function ScmGraphToolbar({
 		return items;
 	}, [refs, refFilter, t, onSelectRef]);
 
+	// 引用过滤标题（含当前过滤值）
+	const filterTitle = refFilter
+		? `${t('scm.graph.refFilter')}: ${refFilter}`
+		: t('scm.graph.refFilter');
+
 	return (
 		<div className="ref-scm-gv-toolbar">
 			<button
 				type="button"
-				className="ref-scm-gv-tool"
+				className="ref-scm-gv-tool ref-scm-gv-tool--icon"
 				title={t('scm.action.refresh')}
 				aria-label={t('scm.action.refresh')}
 				disabled={loading}
 				onClick={onRefresh}
 			>
-				⟳
-			</button>
-			<button type="button" className="ref-scm-gv-tool" title={t('scm.graph.fetchAll')} onClick={onFetchAll}>
-				{t('scm.graph.fetchAll')}
+				<ScmCodicon name="refresh" />
 			</button>
 			<button
 				type="button"
-				className="ref-scm-gv-tool"
+				className="ref-scm-gv-tool ref-scm-gv-tool--icon"
+				title={t('scm.graph.fetchAll')}
+				aria-label={t('scm.graph.fetchAll')}
+				onClick={onFetchAll}
+			>
+				<ScmCodicon name="cloudUpload" />
+			</button>
+			<button
+				type="button"
+				className="ref-scm-gv-tool ref-scm-gv-tool--icon"
 				aria-haspopup="menu"
-				title={t('scm.graph.refFilter')}
+				title={filterTitle}
+				aria-label={filterTitle}
 				onClick={openFilter}
 			>
-				{refFilter || t('scm.graph.allRefs')}
+				<ScmCodicon name="repo" />
 			</button>
 			{/* 引用过滤启用时上游差异不参与图行，隐藏两个开关 */}
 			{!refFilter ? (
 				<>
 					<button
 						type="button"
-						className={`ref-scm-gv-tool ${showIncoming ? 'is-active' : ''}`}
+						className={`ref-scm-gv-tool ref-scm-gv-tool--icon ${showIncoming ? 'is-active' : ''}`}
 						aria-pressed={showIncoming}
+						title={t('scm.graph.showIncoming')}
+						aria-label={t('scm.graph.showIncoming')}
 						onClick={onToggleIncoming}
 					>
-						{t('scm.graph.showIncoming')}
+						<ScmCodicon name={showIncoming ? 'eye' : 'eyeClosed'} />
 					</button>
 					<button
 						type="button"
-						className={`ref-scm-gv-tool ${showOutgoing ? 'is-active' : ''}`}
+						className={`ref-scm-gv-tool ref-scm-gv-tool--icon ${showOutgoing ? 'is-active' : ''}`}
 						aria-pressed={showOutgoing}
+						title={t('scm.graph.showOutgoing')}
+						aria-label={t('scm.graph.showOutgoing')}
 						onClick={onToggleOutgoing}
 					>
-						{t('scm.graph.showOutgoing')}
+						<ScmCodicon name="cloudUpload" />
 					</button>
 				</>
 			) : null}

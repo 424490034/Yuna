@@ -4,7 +4,9 @@ import { ROUTES } from '../constants.js';
 export async function runStatus(context) {
   const results = [];
   for (const gid of context.positionals) {
-    const data = await context.client.post(ROUTES.status, { gid });
+    const data = context.mdxpClient
+      ? await context.mdxpClient.call('task/get', { taskId: gid })
+      : await context.client.post(ROUTES.status, { gid });
     results.push(data);
   }
 

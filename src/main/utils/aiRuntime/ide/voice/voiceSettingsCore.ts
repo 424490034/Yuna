@@ -42,6 +42,12 @@ export {
   EDGE_TTS_VOICES,
   TTS_ENTRY_IDS,
   DEFAULT_TTS_VOLUME,
+  DEFAULT_TTS_CACHE_ENABLED,
+  DEFAULT_TTS_CACHE_LIMIT_MB,
+  TTS_CACHE_LIMIT_MIN_MB,
+  TTS_CACHE_LIMIT_MAX_MB,
+  normalizeTtsCacheEnabled,
+  normalizeTtsCacheLimitMb,
   resolveTtsProfile,
   hasTtsOverride,
   isTtsEntryId,
@@ -99,6 +105,13 @@ export function resolveVoiceTtsSettings(
 ): VoiceTtsSettings {
   const root = input?.settingsRoot ?? readSettingsRoot();
   return normalizeVoiceTtsSettings(root.voice, root.tts);
+}
+
+/** 解析流式朗读开关：读取 voice 域，默认关闭（不改变既有手动朗读行为） */
+export function resolveStreamReadAloudEnabled(
+  input?: ResolveVoiceSettingsInput,
+): boolean {
+  return resolveVoiceTtsSettings(input).streamReadAloud;
 }
 
 /** 从环境变量读取语速（未设置/非法回落 null） */

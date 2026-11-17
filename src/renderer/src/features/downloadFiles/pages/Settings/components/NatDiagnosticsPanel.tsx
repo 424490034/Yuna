@@ -151,7 +151,7 @@ export const NatDiagnosticsPanel: React.FC = () => {
               </Badge>
             ))}
           </BadgeRow>
-          <RowHint>{t("PCP is currently unavailable; diagnostics rely on UPnP/NAT-PMP capabilities.")}</RowHint>
+          <RowHint>{t("PCP is available when explicitly selected; diagnostics still verify UPnP/NAT-PMP reachability.")}</RowHint>
         </StatusCard>
       </PanelSection>
 

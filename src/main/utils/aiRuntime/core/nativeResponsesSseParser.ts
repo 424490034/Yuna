@@ -9,6 +9,7 @@ import {
   parseCompactionOutputItems,
   validateCompactionItems,
 } from '../ide/chat/nativeCompaction/responsesCompactionParseCore';
+import { buildInBandStreamError } from './inBandStreamErrorCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -22,7 +23,7 @@ interface ResponsesUsage {
   };
 }
 
-interface ResponsesSseEvent {
+export interface ResponsesSseEvent {
   type?: string;
   delta?: string;
   arguments?: string;
@@ -32,6 +33,8 @@ interface ResponsesSseEvent {
   error?: {
     message?: string;
     code?: string;
+    status?: string;
+    details?: unknown[];
   };
   response?: {
     id?: string;
@@ -41,10 +44,29 @@ interface ResponsesSseEvent {
     error?: {
       message?: string;
       code?: string;
+      status?: string;
+      details?: unknown[];
     };
     output?: Array<Record<string, unknown>>;
   };
+  /** 失败/未完成时的结构化明细（部分网关携带 code/message） */
+  status_details?: {
+    type?: string;
+    error?: {
+      message?: string;
+      code?: string;
+    };
+  };
+  incomplete_details?: {
+    reason?: string;
+  };
   item?: Record<string, unknown>;
+}
+
+/** 事件处理附加上下文（响应头等不进入事件载荷的信息） */
+export interface ResponsesEventContext {
+  // info 原始响应头（x-should-retry 供统一重试裁决）
+  headers?: Headers;
 }
 
 interface ResponsesToolCallState {
@@ -56,7 +78,7 @@ interface ResponsesToolCallState {
   completed: boolean;
 }
 
-interface ResponsesStreamState {
+export interface ResponsesStreamState {
   textId: string;
   textStarted: boolean;
   textEnded: boolean;
@@ -296,6 +318,7 @@ function* finishToolCall(
 export function* handleResponsesEvent(
   event: ResponsesSseEvent,
   state: ResponsesStreamState,
+  context?: ResponsesEventContext,
 ): Iterable<LanguageModelV3StreamPart> {
   switch (event.type) {
     case 'response.created':
@@ -349,7 +372,7 @@ export function* handleResponsesEvent(
     case 'error': {
       state.finishReason = mapFinishReason('failed');
       yield createErrorPart(
-        new Error(event.error?.message ?? 'Responses API 流式错误'),
+        buildInBandStreamError(event.error ?? { message: 'Responses API 流式错误' }, context),
       );
       return;
     }
@@ -459,21 +482,63 @@ export function* handleResponsesEvent(
       state.usage = buildUsage(event.response?.usage);
       return;
 
-    case 'response.incomplete':
+    case 'response.incomplete': {
       state.finishReason = mapFinishReason('incomplete');
       state.usage = buildUsage(event.response?.usage);
+      // info 未完成但携带结构化失败明细时按 in-band 错误上报，避免静默按长度截断收尾
+      if (event.status_details?.error) {
+        yield createErrorPart(buildInBandStreamError(event.status_details.error, context));
+      }
       return;
+    }
 
-    case 'response.failed':
+    case 'response.failed': {
       state.finishReason = mapFinishReason('failed');
-      yield createErrorPart(
-        new Error(event.response?.error?.message ?? 'Responses API 调用失败'),
-      );
+      // info 失败载荷可能落在 response.error 或 status_details.error，二者统一归入 in-band 错误
+      const failure =
+        event.response?.error ??
+        event.status_details?.error ??
+        { message: 'Responses API 调用失败', code: event.response?.status };
+      yield createErrorPart(buildInBandStreamError(failure, context));
       return;
+    }
 
     default:
       return;
   }
+}
+
+/**
+ * 流收尾：补齐未关闭的文本/思考块、落定在途工具调用，并产出 finish。
+ * SSE 解析与 WebSocket 帧解码共用，保证两条传输的事件归一完全一致。
+ */
+export function* finalizeResponsesStream(
+  state: ResponsesStreamState,
+): Iterable<LanguageModelV3StreamPart> {
+  if (state.textStarted && !state.textEnded) {
+    yield {
+      type: 'text-end',
+      id: state.textId,
+    };
+  }
+
+  if (state.reasoningStarted) {
+    yield {
+      type: 'reasoning-end',
+      id: state.reasoningId,
+    };
+    state.reasoningStarted = false;
+  }
+
+  for (const toolCall of state.toolCalls.values()) {
+    yield* finishToolCall(toolCall);
+  }
+
+  yield {
+    type: 'finish',
+    usage: state.usage,
+    finishReason: state.finishReason,
+  };
 }
 
 // info 解析 OpenAI Responses API SSE 流
@@ -493,6 +558,7 @@ export async function* parseResponsesSseStream(
     // info 会被未知错误策略重试 3 次且轮转失效）
     (error as unknown as Record<string, unknown>).statusCode = response.status;
     (error as unknown as Record<string, unknown>).status = response.status;
+    (error as unknown as Record<string, unknown>).headers = response.headers;
     yield createErrorPart(error);
     return;
   }
@@ -541,7 +607,7 @@ export async function* parseResponsesSseStream(
       return;
     }
 
-    const parts = handleResponsesEvent(parsed, state);
+    const parts = handleResponsesEvent(parsed, state, { headers: response.headers });
     for (const part of parts) {
       yield part;
     }
@@ -594,29 +660,6 @@ export async function* parseResponsesSseStream(
     reader.releaseLock();
   }
 
-  if (state.textStarted && !state.textEnded) {
-    yield {
-      type: 'text-end',
-      id: state.textId,
-    };
-  }
-
-  // info flush 未闭合的 reasoning（流异常中断时兜底）
-  if (state.reasoningStarted) {
-    yield {
-      type: 'reasoning-end',
-      id: state.reasoningId,
-    };
-    state.reasoningStarted = false;
-  }
-
-  for (const toolCall of state.toolCalls.values()) {
-    yield* finishToolCall(toolCall);
-  }
-
-  yield {
-    type: 'finish',
-    usage: state.usage,
-    finishReason: state.finishReason,
-  };
+  // info 收尾（未闭合块兜底 + finish）走共享实现，WebSocket 通道同源
+  yield* finalizeResponsesStream(state);
 }

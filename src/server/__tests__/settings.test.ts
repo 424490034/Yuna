@@ -13,7 +13,10 @@ import {
 describe('server settings validation', () => {
   it('默认设置为空代理与空 Tracker，且每次返回独立数组', () => {
     const settings = createDefaultSettings();
-    expect(settings).toEqual({ proxyUrl: '', trackers: [] });
+    expect(settings).toMatchObject({ proxyUrl: '', trackers: [] });
+    expect(settings.nat.stunServers.length).toBeGreaterThan(0);
+    expect(settings.geoip.enabled).toBe(false);
+    expect(settings.speedLimit.base).toEqual({ download: 0, upload: 0 });
     settings.trackers.push('udp://tracker.example:6969/announce');
     expect(createDefaultSettings().trackers).toEqual([]);
   });
@@ -92,16 +95,20 @@ describe('server settings validation', () => {
   });
 
   it('合并部分设置并保留未提交字段', () => {
+    const defaults = createDefaultSettings();
     const current = {
-      proxyUrl: '',
+      ...defaults,
       trackers: ['udp://tracker.example:6969/announce'],
     };
-    expect(mergeSettings(current, { proxyUrl: 'socks5://127.0.0.1:1080' })).toEqual({
+    expect(
+      mergeSettings(current, { proxyUrl: 'socks5://127.0.0.1:1080' }),
+    ).toEqual({
+      ...defaults,
       proxyUrl: 'socks5://127.0.0.1:1080',
       trackers: ['udp://tracker.example:6969/announce'],
     });
     expect(mergeSettings(current, { trackers: [] })).toEqual({
-      proxyUrl: '',
+      ...defaults,
       trackers: [],
     });
     expect(() => mergeSettings(current, null as never)).toThrow(HttpError);

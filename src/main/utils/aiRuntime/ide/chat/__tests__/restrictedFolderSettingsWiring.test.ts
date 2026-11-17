@@ -39,4 +39,16 @@ describe('AA4 受限目录设置域接线（readIdeInteractionSettings 读取链
     // info 上下文对象透传 cwd；受限目录相对条目按会话根解析，shell/无路径工具按 cwd 判定
     expect(block).toContain('restrictedFolderCwd');
   });
+
+  it('工具自报 args.cwd 透传受限目录门（shell 与写类同判）', () => {
+    const block = sliceBetween(
+      'export function resolveToolGateDecision(',
+      "if (toolName === 'computer' || toolName === 'browser')",
+    );
+    // info 调用级工作目录进入闸门：不再固定按会话工作区判定
+    expect(block).toContain('args.cwd');
+    expect(block).toContain('shouldGateShellCommand(safety, shellCommand, callCwd)');
+    // info 写类多目标聚合：move/copy 的源与目标逐个过闸，任一命中即询问
+    expect(block).toContain('shouldGateWriteTool(safety, target, callCwd)');
+  });
 });

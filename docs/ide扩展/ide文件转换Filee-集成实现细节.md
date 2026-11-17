@@ -164,7 +164,7 @@ stdout：`ok    <源> -> <输出>` / `fail  <源>: <原因>` / `Converted N of M
 
 ```
 pnpm run package:win:all
-# = node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win
+# = node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win --x64
 ```
 
 ### 9.1 prepare-filee.mjs（打包前置）

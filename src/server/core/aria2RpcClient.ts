@@ -1,5 +1,16 @@
 import type { Aria2TaskRaw } from './taskMapper';
 
+/** aria2 文件原始结构 */
+export type Aria2FileRaw = NonNullable<Aria2TaskRaw['files']>[number];
+
+/** aria2 URI 原始结构 */
+export interface Aria2UriRaw {
+  /** 下载地址 */
+  uri?: string;
+  /** 地址状态 */
+  status?: string;
+}
+
 /** aria2 RPC 客户端配置 */
 export interface Aria2RpcClientOptions {
   /** JSON-RPC 地址 */
@@ -217,6 +228,93 @@ export class Aria2RpcClient {
   }
 
   /**
+   * 获取 aria2 全局选项
+   * @returns 全局选项
+   */
+  getGlobalOption(): Promise<Record<string, string>> {
+    return this.call<Record<string, string>>('aria2.getGlobalOption');
+  }
+
+  /**
+   * 获取任务选项
+   * @param gid 任务 ID
+   * @returns 任务选项
+   */
+  getOption(gid: string): Promise<Record<string, string>> {
+    return this.call<Record<string, string>>('aria2.getOption', [gid]);
+  }
+
+  /**
+   * 获取任务文件列表
+   * @param gid 任务 ID
+   * @returns 文件列表
+   */
+  getFiles(gid: string): Promise<Aria2FileRaw[]> {
+    return this.call<Aria2FileRaw[]>('aria2.getFiles', [gid]);
+  }
+
+  /**
+   * 获取任务 URI 列表
+   * @param gid 任务 ID
+   * @returns URI 列表
+   */
+  getUris(gid: string): Promise<Aria2UriRaw[]> {
+    return this.call<Aria2UriRaw[]>('aria2.getUris', [gid]);
+  }
+
+  /**
+   * 调整任务在等待队列中的位置
+   * @param gid 任务 ID
+   * @param pos 目标位置或偏移
+   * @param how 移动方式
+   * @returns 调整后的位置
+   */
+  changePosition(
+    gid: string,
+    pos: number,
+    how: 'POS_SET' | 'POS_CUR' | 'POS_END',
+  ): Promise<number> {
+    return this.call<number>('aria2.changePosition', [gid, pos, how]);
+  }
+
+  /**
+   * 批量调用多个 aria2 方法
+   * @param methods 方法调用列表
+   * @returns 原始调用结果
+   */
+  multicall(methods: unknown[][]): Promise<unknown[]> {
+    return this.call<unknown[]>('system.multicall', [methods]);
+  }
+
+  /**
+   * 添加种子任务
+   * @param torrent 种子 base64
+   * @param uris 补充下载地址
+   * @param options aria2 选项
+   * @returns 任务 GID
+   */
+  addTorrent(
+    torrent: string,
+    uris: string[],
+    options: Record<string, string | string[]>,
+  ): Promise<string> {
+    return this.call<string>('aria2.addTorrent', [torrent, uris, options]);
+  }
+
+  /**
+   * 添加 Metalink 任务
+   * @param metalink Metalink base64
+   * @param options aria2 选项
+   * @returns GID 列表
+   */
+  addMetalink(
+    metalink: string,
+    options: Record<string, string | string[]>,
+  ): Promise<string[]> {
+    return this.call<string[]>('aria2.addMetalink', [metalink, options]);
+  }
+
+  /**
    * 获取等待任务
    * @param offset 偏移量
    * @param num 数量
@@ -258,7 +356,10 @@ export class Aria2RpcClient {
    * @param options aria2 选项
    * @returns 任务 GID
    */
-  addUri(uris: string[], options: Record<string, string>): Promise<string> {
+  addUri(
+    uris: string[],
+    options: Record<string, string | string[]>,
+  ): Promise<string> {
     return this.call<string>('aria2.addUri', [uris, options]);
   }
 

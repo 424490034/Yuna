@@ -48,6 +48,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   isSubAgentRunning: jest.fn(() => false),
   readIdeSettingsRootSnapshot: jest.fn(() => ({})),
   readAgentSettingsSnapshot: jest.fn(() => ({})),
+  resolveSideCommandForSend: jest.fn(async () => null),
   resumeSubagentFromInit: jest.fn(),
   runBtwQuestion: jest.fn(async () => ({ ok: true })),
   // info 线程结束清理与子代理任务 API（本 mock 环境按无副作用桩，补齐 chatRpc 全部运行时引用）

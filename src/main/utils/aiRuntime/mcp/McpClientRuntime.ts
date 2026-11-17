@@ -24,7 +24,9 @@ import {
   resetReconnectStormState,
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
+import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
+import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
 import {
   buildMcpReplayBlockedMessage,
   classifyMcpReplayRisk,
@@ -51,6 +53,7 @@ import {
   type ToolsCacheConfigInput,
 } from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { resolvePromptArguments } from './promptArgumentsCore';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
 import { IpcMainKey } from '../../../consts';
@@ -96,6 +99,8 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 提示列表拉取失败后的负缓存截止时间（期内不再按需重拉）
+  promptsFetchFailedUntil?: number;
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
   emptyToolsRetryUntil?: number;
   failedToolsRetryUntil?: number;
@@ -112,6 +117,9 @@ const PREWARM_TIMEOUT = 3000;
 // info 重试退避时间常量
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
 const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
+
+// info 提示列表拉取失败的负缓存时长（避免每轮 getPrompt 重复拉取）
+const PROMPTS_NEGATIVE_CACHE_TTL_MS = 30 * 1000;
 
 // info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
@@ -130,8 +138,22 @@ function normalizeMcpInputSchema(raw: unknown): Record<string, unknown> {
     : EMPTY_OBJECT_SCHEMA;
 }
 
+// info 获取提示模板入参（参数超过 3 个统一对象入参）
+export interface McpGetPromptInput {
+  // info server ID
+  serverId: string;
+  // info 提示模板名
+  name: string;
+  // info 显式具名参数（优先）
+  args?: Record<string, string>;
+  // info 用户键入的位置/具名 token（按模板声明顺序映射）
+  tokens?: readonly string[];
+}
+
 class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
+  // info MCP OAuth 共享刷新协调器（同一 server 并发 401 只刷新一次，取消可观察）
+  private oauthRefreshCoordinator = new McpOAuthRefreshCoordinator();
   // info 防止并发重复连接
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
   // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
@@ -710,7 +732,8 @@ class McpClientRuntimeClass {
   // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
   // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
   // info 无需用户交互。失败返回 false（调用方上抛原错误），不影响主流程
-  private async reconnectForAuthRefresh(serverId: string): Promise<boolean> {
+  private async reconnectForAuthRefresh(serverId: string, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
     try {
       // info 401 先在原地用 refresh_token 刷新并持久化，再重连使 transport 拿到新 token
       const managed = this.servers.get(serverId);
@@ -718,9 +741,21 @@ class McpClientRuntimeClass {
       if (config && config.baseUrl) {
         const provider = await this.loadPersistentAuthProvider(config);
         if (provider) {
+          const baseUrl = config.baseUrl;
           try {
-            const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
-            const result = await auth(provider, { serverUrl: new URL(config.baseUrl) });
+            // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
+            const result = await this.oauthRefreshCoordinator.run({
+              key: baseUrl,
+              signal,
+              task: async (refreshSignal) => {
+                const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
+                return auth(provider, {
+                  serverUrl: new URL(baseUrl),
+                  fetchFn: (input, init) =>
+                    fetch(input, { ...init, signal: refreshSignal }),
+                });
+              },
+            });
             aiLogger.info(
               `[McpRuntime] ${config.name} OAuth 原地刷新结果: ${result}`,
             );
@@ -731,6 +766,8 @@ class McpClientRuntimeClass {
           }
         }
       }
+      // info 调用方已取消（工具超时/中止）时不再重建连接
+      if (signal?.aborted) return false;
       await this.disconnect(serverId);
       const info = await this.connect(serverId);
       return info.status === 'connected';
@@ -784,6 +821,8 @@ class McpClientRuntimeClass {
     skipHealthCheck = false,
   ): Promise<McpServerRuntimeInfo> {
     const { config } = managed;
+    // info 建连取消信号：超时/失败时中止在途 stdio 建连（含 Windows PATH 解析）并清理子进程
+    const connectAbort = new AbortController();
 
     try {
       this.setStatus(managed, 'connecting');
@@ -798,11 +837,13 @@ class McpClientRuntimeClass {
       const transport = await runTransportFallback(
         getTransportCandidates(config as unknown as McpServerConfig),
         async (type) => {
-          if (type === undefined) {
-            return createTransport(config as unknown as McpServerConfig, undefined, persistentProvider);
-          }
-          const typedConfig = { ...config, transport: type };
-          return createTransport(typedConfig as unknown as McpServerConfig, undefined, persistentProvider);
+          // info 降级候选覆盖传输类型；signal 贯穿建连，取消时中止在途创建
+          const candidateConfig = type === undefined ? config : { ...config, transport: type };
+          return createTransport({
+            config: candidateConfig as unknown as McpServerConfig,
+            authProvider: persistentProvider,
+            signal: connectAbort.signal,
+          });
         },
         isTransportFallbackError,
       );
@@ -844,11 +885,18 @@ class McpClientRuntimeClass {
           // info 外层 race 的 120s 窗口对 SDK 内部请求不生效
           client.connect(transport, { timeout: timeoutMs }),
           new Promise<never>((_, reject) =>
-            connectTimeout = setTimeout(() => reject(new Error(`连接超时 ${timeoutMs}ms`)), timeoutMs),
+            connectTimeout = setTimeout(() => {
+              // info 超时同时中止在途建连，避免 stdio 子进程/PATH 解析继续存活
+              const timeoutError = new Error(`连接超时 ${timeoutMs}ms`);
+              connectAbort.abort(timeoutError);
+              reject(timeoutError);
+            }, timeoutMs),
           ),
         ]);
       } catch (connectErr) {
         clearTimeout(connectTimeout);
+        // info 建连失败后中止信号（幂等），让在途 stdio 创建尽早退出
+        if (!connectAbort.signal.aborted) connectAbort.abort(connectErr);
         const errMsg = connectErr instanceof Error ? connectErr.message : String(connectErr);
         const errName = connectErr instanceof Error ? connectErr.name : '';
         // info 仅在 SSE/HTTP 传输的 auth 错误时触发 OAuth
@@ -938,6 +986,8 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] ${config.name} 连接成功`);
       return { serverId: config.id, status: 'connected', toolCount: managed.tools.length };
     } catch (err) {
+      // info 失败兜底：中止信号幂等收口，确保在途建连不留悬挂任务
+      if (!connectAbort.signal.aborted) connectAbort.abort(err);
       const errorMsg = err instanceof Error ? err.message : String(err);
       aiLogger.error(`[McpRuntime] ${config.name} 连接失败: ${errorMsg}`);
       // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
@@ -945,8 +995,9 @@ class McpClientRuntimeClass {
       this.setStatus(managed, 'error');
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'error', message: `连接失败: ${errorMsg}` });
       // info 重连链续接（修复退避第一步即断）：健康检查/断线触发的重连失败继续按退避序列重试直至 crashed；
-      // 手动首连（reconnectAttempts=0）不自动续接，由调用方决策
-      if (managed.reconnectAttempts > 0) {
+      // info 建连类失败（DNS/socket-open/拒绝/不可达）即使首次连接也进入退避重试，网络恢复后自动连上；
+      // info 其余首次连接失败（鉴权/协议/配置）仍由调用方决策，不自动续接
+      if (managed.reconnectAttempts > 0 || isRetryableMcpConnectFailure(err)) {
         this.scheduleReconnect(managed);
       }
       return { serverId: config.id, status: 'error', error: errorMsg };
@@ -1152,7 +1203,7 @@ class McpClientRuntimeClass {
             timestamp: Date.now(), level: 'warn',
             message: `工具调用遇 401，尝试凭据刷新后重试: ${toolName}`,
           });
-          const reconnected = await this.reconnectForAuthRefresh(serverId);
+          const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
           if (reconnected) {
             const retryManaged = this.servers.get(serverId);
             if (retryManaged?.client && retryManaged.status === 'connected') {
@@ -1176,7 +1227,7 @@ class McpClientRuntimeClass {
       const challenge = getMcpAuthChallenge(result);
       if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
-        const reconnected = await this.reconnectForAuthRefresh(serverId);
+        const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
         const retryManaged = this.servers.get(serverId);
         if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
           result = await retryManaged.client.callTool(
@@ -1397,17 +1448,34 @@ class McpClientRuntimeClass {
         })));
         cursor = result.nextCursor;
       } while (cursor);
+      // info 拉取成功回写缓存，后续 getPrompt 直接命中声明参数
+      managed.prompts = all;
+      managed.promptsFetchFailedUntil = 0;
       return all;
     } catch {
+      // info 失败登记短 TTL 负缓存，避免每轮调用重复拉取
+      managed.promptsFetchFailedUntil = Date.now() + PROMPTS_NEGATIVE_CACHE_TTL_MS;
       return [];
     }
   }
 
-  // info 获取提示模板内容
-  async getPrompt(serverId: string, name: string, args?: Record<string, string>): Promise<McpPromptContent> {
-    const managed = this.servers.get(serverId);
-    if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
-    const result = await managed.client.getPrompt({ name, arguments: args });
+  // info 获取提示模板内容（声明参数缺失位置映射所需缓存时按需拉取一次）
+  async getPrompt(input: McpGetPromptInput): Promise<McpPromptContent> {
+    const managed = this.servers.get(input.serverId);
+    if (!managed?.client) throw new Error(`MCP server ${input.serverId} 未连接`);
+    const tokens = input.tokens ?? [];
+    const hasPositional = tokens.some((token) => token.length > 0 && token.indexOf('=') <= 0);
+    let declared = managed.prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    // info 仅在确有位置 token 且缓存无声明时拉取列表，负缓存有效期内跳过重拉
+    if (!declared && hasPositional && (managed.promptsFetchFailedUntil ?? 0) <= Date.now()) {
+      const prompts = await this.listDiscoveredPrompts(input.serverId);
+      declared = prompts.find((prompt) => prompt.name === input.name)?.arguments;
+    }
+    const args = resolvePromptArguments(declared, input.args, tokens);
+    const params = Object.keys(args).length > 0
+      ? { name: input.name, arguments: args }
+      : { name: input.name };
+    const result = await managed.client.getPrompt(params);
     return {
       messages: result.messages?.map((m) => ({
         role: m.role,

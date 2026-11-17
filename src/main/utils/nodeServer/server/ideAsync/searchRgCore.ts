@@ -7,6 +7,7 @@
 import { spawn } from 'child_process';
 import * as readline from 'readline';
 import path from 'node:path';
+import { open as openFile } from 'node:fs/promises';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { getBinaryPath } from '../../../binary/binaryResolver';
 import { aiLogger } from '../../../logger';
@@ -80,6 +81,8 @@ export interface RgSearchParams {
 	 * 否则非 UTF-8 文件会被 rg 当二进制直接跳过（表现为搜不到）。
 	 */
 	encoding?: string;
+	/** 按文本搜索二进制文件（rg --text；显式命名二进制路径时启用） */
+	textMode?: boolean;
 	/** 最大命中条数（按行内命中区间计数；超过截断，缺省不限） */
 	maxResults?: number;
 	/** 参与搜索的文件数硬上限（超过即截断并结束进程；缺省不限） */
@@ -252,6 +255,11 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 	const encoding = (input.encoding ?? '').trim().toLowerCase();
 	if (encoding && encoding !== 'utf8' && encoding !== 'utf-8') {
 		args.push('--encoding', encoding);
+	}
+
+	// info 显式命名二进制文件时按文本搜索，避免「点名了却搜不到」的假阴性
+	if (input.textMode === true) {
+		args.push('--text');
 	}
 
 	// info 允许 $ 匹配 CRLF 行尾
@@ -603,6 +611,119 @@ export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStr
 	logRgRunStats(stats);
 	onEvent({ type: 'done', truncated, total: hitCount });
 	return { stats };
+}
+
+/**
+ * 二进制命中探测：以 `--binary --files-with-matches` 复跑同参数检索，
+ * 只返回内容命中的二进制文件路径（最多 maxFiles 条）。
+ * 目录扫描默认跳过二进制；该探测仅在主扫描零命中时用于给出提示。
+ */
+export async function probeBinaryMatches(
+	input: RgSearchParams,
+	abortSignal?: AbortSignal,
+	maxFiles = 5,
+): Promise<string[]> {
+	const rg = await resolveRgPath();
+	// info 复用主参数，剔除 JSON/上下文选项后改为仅列文件名
+	const baseArgs = buildRgArgs(input);
+	const contextFlags = new Set(['--before-context', '--after-context']);
+	const probeArgs: string[] = [];
+	for (let index = 0; index < baseArgs.length; index += 1) {
+		const arg = baseArgs[index];
+		if (arg === undefined) {
+			continue;
+		}
+		if (arg === '--json') {
+			continue;
+		}
+		if (contextFlags.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (arg === '--') {
+			probeArgs.push('--binary', '--files-with-matches', '--no-messages', '--');
+			continue;
+		}
+		probeArgs.push(arg);
+	}
+	return new Promise<string[]>((resolve) => {
+		const matches: string[] = [];
+		// info rg 对绝对搜索根输出绝对路径；统一投影为相对路径供提示展示
+		const toRelative = (value: string): string => {
+			const normalized = path.isAbsolute(value)
+				? path.relative(input.directory, value)
+				: value;
+			return normalized.replace(/\\/g, '/');
+		};
+		let proc: ChildProcessWithoutNullStreams;
+		try {
+			proc = spawn(rg, probeArgs, { cwd: input.directory, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+		} catch {
+			resolve(matches);
+			return;
+		}
+		let buffer = '';
+		// 前 8KB 含 NUL 才归入二进制命中，排除同名查询命中的文本文件
+		const isBinaryFile = async (relative: string): Promise<boolean> => {
+			let handle: Awaited<ReturnType<typeof openFile>> | undefined;
+			try {
+				handle = await openFile(path.resolve(input.directory, relative), 'r');
+				const sample = Buffer.alloc(8 * 1024);
+				const { bytesRead } = await handle.read(sample, 0, sample.byteLength, 0);
+				return sample.subarray(0, bytesRead).includes(0);
+			} catch {
+				return false;
+			} finally {
+				await handle?.close().catch(() => undefined);
+			}
+		};
+		const onAbort = (): void => {
+			proc.kill();
+			resolve([]);
+		};
+		if (abortSignal?.aborted) {
+			onAbort();
+			return;
+		}
+		abortSignal?.addEventListener('abort', onAbort, { once: true });
+		proc.stdout.setEncoding('utf-8');
+		proc.stdout.on('data', (chunk: string) => {
+			buffer += chunk;
+			const lines = buffer.split(/\r?\n/);
+			buffer = lines.pop() ?? '';
+			for (const line of lines) {
+				const trimmed = line.trim();
+				if (trimmed) {
+					const rel = toRelative(trimmed);
+					if (!matches.includes(rel)) {
+						matches.push(rel);
+					}
+				}
+			}
+			if (matches.length >= maxFiles) {
+				proc.kill();
+			}
+		});
+		const settle = async (): Promise<void> => {
+			abortSignal?.removeEventListener('abort', onAbort);
+			const last = buffer.trim();
+			if (last) {
+				const rel = toRelative(last);
+				if (!matches.includes(rel)) {
+					matches.push(rel);
+				}
+			}
+			const binary: string[] = [];
+			for (const candidate of matches.slice(0, maxFiles)) {
+				if (await isBinaryFile(candidate)) {
+					binary.push(candidate);
+				}
+			}
+			resolve(binary);
+		};
+		proc.on('close', () => void settle());
+		proc.on('error', () => resolve([]));
+	});
 }
 
 /** rg 进程退出信息 */

@@ -1,18 +1,15 @@
 /**
- * autoThinkingCore — auto-thinking 难度分类纯核心（洋葱圈 Core 层）
- * ：将用户最近请求交给主模型做一次轻量分类（temperature 0、≤200 token 输出），
- * 按难度映射思考档位——简单问题不浪费推理 token，复杂问题自动升档。
- * LLM 调用由宿主执行，核心只负责提示词构建、响应解析与档位映射（纯函数）。
+ * autoThinkingCore — auto-thinking 难度分类纯核心：宿主执行轻量 LLM 分类，
+ * 核心负责提示词构建、响应解析、档位映射与统一判官候选链执行。
  */
 // info 策略钩子总线：判官拒答（触发候选回退）时发射观测事件（fire-and-forget）
 import { emitObserve } from '../../core/strategy-events/strategyEventBus';
 import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from '../../core/strategy-events/eventTypes';
 // info 统一判官基础设施：缓存 / 冷却 / 熔断 / 执行体（Y5 分类迁移接入）
 import { JudgmentCache, judgmentFingerprint } from '../../core/judgment/judgmentCache';
-import { JudgmentCooldown, JudgmentRunner } from '../../core/judgment/judgmentRunner';
+import { JudgmentCooldown, JudgmentRunner, JudgmentTimeoutCooldown, type JudgmentAttemptResult, type JudgmentCostGate, type JudgmentCostGateEvent, type JudgmentTimeoutEvent } from '../../core/judgment/judgmentRunner';
 import { JudgmentCircuit } from '../../core/judgment/judgmentCircuit';
 import { preprocessTinyMessage } from '../../core/tinyMessagePreprocess';
-
 /** 难度分类结果 */
 export type AutoThinkingDifficulty = 'low' | 'medium' | 'high';
 
@@ -21,31 +18,15 @@ export type AutoThinkingClassification = AutoThinkingDifficulty | 'refusal';
 
 // info 判官拒绝话术特征（判官未按单档位词输出且命中拒绝语义时判定为拒答，触发候选回退）
 const AUTO_THINKING_REFUSAL_PATTERNS: RegExp[] = [
-  /\bcannot\b/i,
-  /\bcan't\b/i,
-  /\bcannot't\b/i,
-  /\bunable\b/i,
-  /\brefuse\b/i,
-  /\bnot able\b/i,
-  /\bwill not\b/i,
-  /\bwon't\b/i,
-  /\bsorry\b/i,
-  /\bapolog/i,
-  /无法/,
-  /不能/,
-  /难以/,
-  /抱歉/,
-  /拒绝/,
-  /不予/,
+  /\bcannot\b/i, /\bcan't\b/i, /\bcannot't\b/i, /\bunable\b/i, /\brefuse\b/i, /\bnot able\b/i,
+  /\bwill not\b/i, /\bwon't\b/i, /\bsorry\b/i, /\bapolog/i, /无法/, /不能/, /难以/, /抱歉/, /拒绝/, /不予/,
 ];
 
 // info 中文/英文档位答案特征（命中即按档位解析，不进入拒答判定）
 const AUTO_THINKING_LEVEL_HINT_PATTERN = /简单|低|容易|复杂|高|困难|\b(?:low|medium|high)\b/;
 
 /**
- * 识别判官拒答输出：不含任何档位答案特征且命中拒绝话术特征时判定为拒答。
- * 档位答案优先（含档位词的响应即便夹带其他表述也按档位解析，不误判为拒答）；
- * 空响应与非档位非拒绝输出不算拒答（分别由宿主空响应分支与 medium 回退既有路径处理）。
+ * 识别判官拒答输出：不含档位词且命中拒绝话术时判定为拒答（档位词优先，不误判）。
  */
 export function isAutoThinkingRefusal(text: string): boolean {
   if (AUTO_THINKING_LEVEL_HINT_PATTERN.test(text)) {
@@ -112,21 +93,14 @@ export function parseAutoThinkingDifficulty(text: string): AutoThinkingClassific
   // info 拒答识别先于兜底映射：拒绝话术不得静默映射成 medium（会跳过候选回退）
   if (isAutoThinkingRefusal(text)) {
     // info 观测：分类器拒答（宿主捕获后回退下一候选模型重试一次）
-    emitObserve(
-      STRATEGY_OBSERVE_ERROR_CLASSIFIED,
-      {
-        phase: 'auto-thinking-classifier',
-        action: 'refusal-fallback',
-        retryable: true,
-        truncated: false,
-        transport: 'classifier',
-        cont: false,
-        reason: '判官输出拒绝话术，回退下一候选模型',
-      },
-      {},
-    );
+    emitObserve(STRATEGY_OBSERVE_ERROR_CLASSIFIED, {
+      phase: 'auto-thinking-classifier', action: 'refusal-fallback', retryable: true,
+      truncated: false, transport: 'classifier', cont: false,
+      reason: '判官输出拒绝话术，回退下一候选模型',
+    }, {});
     return 'refusal';
   }
+
   const normalized = text.toLowerCase();
   const match = /\b(low|medium|high)\b/.exec(normalized);
   if (match) {
@@ -160,11 +134,11 @@ export function resolveAutoThinkingLevel(
 export interface AutoThinkingJudgeCandidate {
   /** 候选标识（模型 ID；缓存/冷却/熔断按此维度隔离） */
   id: string;
-  /** 模型调用体（输入分类提示词，返回原始文本） */
-  run: (prompt: string) => Promise<string>;
+  /** 模型调用体（输入分类提示词与中止信号，返回原始文本或带用量的结果） */
+  run: (prompt: string, signal: AbortSignal) => Promise<string | JudgmentAttemptResult>;
 }
 
-/** 统一判官分类执行体依赖（缓存/冷却/熔断实例组） */
+/** 统一判官分类执行体依赖（缓存/冷却/熔断/超时实例组） */
 export interface AutoThinkingJudgeDeps {
   /** 判定结果缓存（提示词指纹 × 候选 → 档位） */
   cache: JudgmentCache<AutoThinkingDifficulty>;
@@ -172,6 +146,12 @@ export interface AutoThinkingJudgeDeps {
   cooldown: JudgmentCooldown;
   /** 连续拒绝熔断（多候选链防反复撞墙） */
   circuit: JudgmentCircuit;
+  /** 候选超时冷却（卡死候选短时跳过；缺省不冷却，测试可注入隔离实例） */
+  timeout?: JudgmentTimeoutCooldown;
+  /** 单次分类调用硬超时（缺省取分类器既有 4s 上限） */
+  attemptTimeoutMs?: number;
+  /** 超时可观测回调（仅真实超时触发一次） */
+  onTimeout?: (event: JudgmentTimeoutEvent) => void;
 }
 
 /** 统一判官分类入参 */
@@ -184,6 +164,10 @@ export interface AutoThinkingJudgeOptions {
   useCache?: boolean;
   /** 执行体依赖（缺省模块级共享实例，测试可注入隔离实例） */
   deps?: AutoThinkingJudgeDeps;
+  /** 成本门（缺省不设成本门；宿主按线程预算注入） */
+  costGate?: JudgmentCostGate;
+  /** 成本门事件（可观测） */
+  onCostGate?: (event: JudgmentCostGateEvent) => void;
 }
 
 /** 统一判官分类结论 */
@@ -196,11 +180,24 @@ export interface AutoThinkingJudgeOutcome {
   calls: number;
 }
 
-/** 模块级共享判官依赖（生产路径：跨请求复用缓存/冷却/熔断状态） */
+/** 模块级共享判官依赖（生产路径：跨请求复用缓存/冷却/熔断/超时状态） */
 const sharedAutoThinkingJudgeDeps: AutoThinkingJudgeDeps = {
   cache: new JudgmentCache<AutoThinkingDifficulty>(),
   cooldown: new JudgmentCooldown(),
   circuit: new JudgmentCircuit(),
+  timeout: new JudgmentTimeoutCooldown(),
+  attemptTimeoutMs: AUTO_THINKING_CLASSIFIER_TIMEOUT_MS,
+  // info 观测：候选硬超时（冷却窗口内只打点一次，不刷屏）
+  onTimeout: (event) =>
+    emitObserve(
+      STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+      {
+        phase: 'auto-thinking-classifier', action: 'timeout-cooldown', retryable: false,
+        truncated: false, transport: 'classifier', cont: false,
+        reason: `判官候选超时（${event.timeoutMs}ms），冷却 ${event.cooldownMs}ms`,
+      },
+      {},
+    ),
 };
 
 /**
@@ -217,7 +214,11 @@ export async function classifyAutoThinkingViaJudge(
     cache: deps.cache,
     cooldown: deps.cooldown,
     circuit: deps.circuit,
+    timeoutCooldown: deps.timeout,
+    attemptTimeoutMs: deps.attemptTimeoutMs,
+    onTimeout: deps.onTimeout,
   });
+  const costGateOptions = { ...(options.costGate ? { costGate: options.costGate } : {}), ...(options.onCostGate ? { onCostGate: options.onCostGate } : {}) };
   // info 输入预处理与宿主同口径：小模型噪声清洗后再截断包标签
   const prompt = buildAutoThinkingClassifierPrompt(preprocessTinyMessage(options.lastUserText));
   let calls = 0;
@@ -225,14 +226,16 @@ export async function classifyAutoThinkingViaJudge(
     const outcome = await runner.run({
       cacheKey: `${candidate.id}:${judgmentFingerprint(prompt)}`,
       candidateId: candidate.id,
-      run: async () => {
+      ...costGateOptions,
+      run: async (signal) => {
         calls += 1;
-        const text = await candidate.run(prompt);
+        const result = await candidate.run(prompt, signal);
+        const text = typeof result === 'string' ? result : result.text;
         // info 空响应按候选失败处理（与宿主口径一致：换下一候选，不落缓存）
         if (!text.trim()) {
           throw new Error('auto-thinking 分类器空响应');
         }
-        return text;
+        return typeof result === 'string' ? text : result;
       },
       // info 档位映射沿用领域解析：拒答错误由 runner 归入候选失败，换下一候选
       parse: (raw) => resolveAutoThinkingLevel(parseAutoThinkingDifficulty(raw)),

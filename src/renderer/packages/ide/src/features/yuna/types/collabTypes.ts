@@ -1,0 +1,186 @@
+/** 协作会话共享渲染侧类型（与主进程 RPC 响应保持字段一致）。 */
+
+/** 共享范围 */
+export type CollabShareScope = 'session' | 'room';
+
+/** 房间视图 */
+export interface CollabRoomView {
+	/** 房间标识 */
+	roomId: string;
+	/** host 标识 */
+	hostId: string;
+	/** 会话标识 */
+	sessionId: string;
+	/** 共享范围 */
+	scope: CollabShareScope;
+	/** 是否只读 */
+	readOnly: boolean;
+	/** 参与者数量 */
+	participants: number;
+	/** 条目数量 */
+	entryCount: number;
+	/** 快照摘要 */
+	snapshotDigest: string;
+	/** 日志起点序号 */
+	baseSeq: number;
+	/** 最新序号 */
+	nextSeq: number;
+	/** 是否启用 relay */
+	relayEnabled: boolean;
+	/** relay 状态 */
+	relayStatus: string;
+}
+
+/** guest 视图 */
+export interface CollabGuestView {
+	/** guest 标识 */
+	guestId: string;
+	/** 显示名 */
+	displayName: string;
+	/** 是否只读 */
+	readOnly: boolean;
+	/** 已收到条目数 */
+	entryCount: number;
+	/** 已收到最大序号 */
+	lastSeq: number;
+}
+
+/** 共享范围联合 */
+export type CollabFrameScope = 'session' | 'room';
+
+/** 会话消息内容块（渲染层只读取可展示字段） */
+export type CollabMessageBlock =
+	| { type: 'text'; text: string }
+	| { type: 'thinking'; text: string }
+	| { type: 'tool-call'; toolCallId: string; toolName: string; input?: unknown }
+	| { type: 'tool-result'; toolCallId: string; toolName: string; output?: unknown }
+	| { type: 'image'; mediaType: string; data?: string }
+	| { type: 'image-ref'; relPath: string; sha256?: string }
+	| { type: 'file-ref'; relPath: string; isDir?: boolean }
+	| { type: 'compaction'; summary: string; tokensBefore?: number };
+
+/** 会话条目（渲染层只读取消息展示字段） */
+export interface CollabMessageEntry {
+	/** 条目 id */
+	id?: string;
+	/** 父条目 id */
+	parentId?: string | null;
+	/** 时间戳 */
+	timestamp?: number;
+	/** 条目类型 */
+	kind?: string;
+	/** 消息角色 */
+	role?: string;
+	/** 纯文本正文 */
+	content?: string;
+	/** 结构化内容块 */
+	blocks?: CollabMessageBlock[];
+}
+
+/** 增量操作 */
+export interface CollabOpFrame {
+	/** 全局序号 */
+	seq: number;
+	/** 操作类型 */
+	kind: 'entry-append' | 'scope-update';
+	/** 条目 id */
+	entryId?: string;
+	/** 会话条目 */
+	entry?: CollabMessageEntry;
+	/** 共享范围 */
+	scope?: CollabFrameScope;
+}
+
+/** 协作帧公共字段 */
+interface CollabFrameBase {
+	/** 协议版本 */
+	v: number;
+	/** 会话标识 */
+	sessionId: string;
+	/** 帧序号 */
+	seq: number;
+}
+
+/** host 下行帧联合 */
+export type CollabHostFrame =
+	| (CollabFrameBase & {
+			t: 'welcome';
+			roomId: string;
+			entryCount: number;
+			snapshotDigest: string;
+			readOnly: boolean;
+			displayName: string;
+			baseSeq: number;
+	  })
+	| (CollabFrameBase & {
+			t: 'snapshot-chunk';
+			chunkIndex: number;
+			chunkCount: number;
+			entries: CollabMessageEntry[];
+			digest: string;
+			final: boolean;
+	  })
+	| (CollabFrameBase & { t: 'op'; op: CollabOpFrame })
+	| (CollabFrameBase & { t: 'state'; participants: number; scope: CollabFrameScope })
+	| (CollabFrameBase & { t: 'bye'; reason: string })
+	| (CollabFrameBase & { t: 'error'; code: string; message: string; resync?: boolean });
+
+/** 协作 RPC 请求体 */
+export interface CollabRpcBody {
+	/** 动作 */
+	action: string;
+	/** 服务端签发的连接令牌 */
+	connectionToken?: string;
+	/** host 或 guest 标识（仅加入时作为 guest 身份） */
+	actorId?: string;
+	/** 会话标识 */
+	sessionId?: string;
+	/** 房间标识 */
+	roomId?: string;
+	/** guest 标识 */
+	guestId?: string;
+	/** 显示名 */
+	displayName?: string;
+	/** 房间口令 */
+	passphrase?: string;
+	/** 是否只读 */
+	readOnly?: boolean;
+	/** 共享范围 */
+	scope?: CollabShareScope;
+	/** 已收到最大序号 */
+	afterSeq?: number;
+	/** 客户端已确认游标 */
+	ackCursor?: number;
+	/** relay 地址 */
+	relayUrl?: string;
+	/** relay 令牌 */
+	relayToken?: string;
+}
+
+/** 协作 RPC 响应 */
+export interface CollabRpcResponse {
+	/** 是否成功 */
+	ok: boolean;
+	/** 房间视图 */
+	room?: CollabRoomView;
+	/** host 标识 */
+	hostId?: string;
+	/** guest 视图 */
+	guest?: CollabGuestView;
+	/** host 视角的 guest 列表 */
+	guests?: CollabGuestView[];
+	/** 帧列表 */
+	frames?: CollabHostFrame[];
+	/** 服务端签发的连接令牌 */
+	connectionToken?: string;
+	/** 当前角色 */
+	role?: 'host' | 'guest';
+	/** 是否要求重同步 */
+	resync?: boolean;
+	/** 下一次确认游标 */
+	nextCursor?: number;
+	/** 错误码 */
+	code?: string;
+	/** 错误描述 */
+	error?: string;
+}

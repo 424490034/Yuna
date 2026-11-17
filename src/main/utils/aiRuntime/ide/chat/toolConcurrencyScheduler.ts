@@ -14,7 +14,7 @@ export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
 /**
  * shared 类工具白名单：可安全并行的只读/观察类工具（名称与 buildIdeToolSet 的注册名一致）
  * 写类/副作用类/交互类工具（write_file/edit_file/run_command/terminal/browser 系/TodoWrite/
- * TaskStop/close_agent/resume_agent/send_input/request_user_input/ask_plan_question/
+ * TaskStop/close_agent/resume_agent/send_input/ask/ask_plan_question/
  * plan_submit_draft 等）不进白名单，走默认 exclusive 串行屏障
  */
 const IDE_SHARED_CONCURRENCY_TOOLS = new Set([

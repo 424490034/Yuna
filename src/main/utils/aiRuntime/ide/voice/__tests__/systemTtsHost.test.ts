@@ -172,6 +172,52 @@ describe('systemTtsHost', () => {
     expect(runner).not.toHaveBeenCalled();
   });
 
+  it('新会话丢弃旧会话尚未开始的待播片段', async () => {
+    const log: string[] = [];
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async (text: string) => {
+      log.push(text);
+      if (text === 'A1') {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+    });
+    const host = createSystemTtsHost(runner);
+    const first = host.speak('A1', 0, { sessionId: 'a' });
+    const queued = host.speak('A2', 0, { sessionId: 'a' });
+    const latest = host.speak('B1', 0, { sessionId: 'b' });
+
+    expect(host.queue.pending().map((segment) => segment.text)).toEqual(['B1']);
+    gate.release?.();
+    await Promise.all([first, queued, latest]);
+    expect(log).toEqual(['A1', 'B1']);
+  });
+
+  it('旧会话迟到分片不会抢回播放权', async () => {
+    const log: string[] = [];
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async (text: string) => {
+      log.push(text);
+      if (text === 'A1') {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+    });
+    const host = createSystemTtsHost(runner);
+    const first = host.speak('A1', 0, { sessionId: 'a' });
+    const queuedOld = host.speak('A2', 0, { sessionId: 'a' });
+    const latest = host.speak('B1', 0, { sessionId: 'b' });
+    // 旧会话在切换后才到达的后续分片
+    const lateOld = host.speak('A3', 0, { sessionId: 'a' });
+
+    expect(host.queue.pending().map((segment) => segment.text)).toEqual(['B1']);
+    gate.release?.();
+    await Promise.all([first, queuedOld, latest, lateOld]);
+    expect(log).toEqual(['A1', 'B1']);
+  });
+
   it('中断清空待播并结算等待者', async () => {
     const runner = jest.fn().mockImplementation(
       () => new Promise<void>((resolve) => setTimeout(resolve, 20)),

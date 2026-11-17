@@ -52,7 +52,12 @@ const SESSION_KEY_MAX_CHARS = 500;
 const TERMINAL_TITLE_MAX_CHARS = 500;
 
 // info 需要携带信封的 chat 通道（chat:steer 参数为位置参数，不参与）
-const ENVELOPE_CHANNELS: ReadonlySet<string> = new Set(['chat:send', 'queue:enqueue', 'chat:editResend']);
+const ENVELOPE_CHANNELS: ReadonlySet<string> = new Set([
+  'chat:send',
+  'queue:enqueue',
+  'chat:editResend',
+  'chat:continue',
+]);
 
 // info 判断值是否为普通对象（仅对象字面量参与 envelope 合并）
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

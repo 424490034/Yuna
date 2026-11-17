@@ -15,7 +15,7 @@ export type UseAgentSessionActionsParams = {
 	t: TFunction;
 	agentRightSidebarOpen: boolean;
 	agentRightSidebarView: AgentRightSidebarView;
-	setSelectedAgent: (threadId: string, agentId: string | null) => void;
+	setSelectedAgent: (threadId: string, agentId: string | null, scopeAgentIds?: string[]) => void;
 	getAgentSession: (threadId: string | null) => AgentSessionState | null;
 	restoreAgentSession: (
 		threadId: string,
@@ -41,7 +41,7 @@ export type UseAgentSessionActionsParams = {
 };
 
 export type UseAgentSessionActionsResult = {
-	onSelectAgentSession: (agentId: string | null) => void;
+	onSelectAgentSession: (agentId: string | null, scopeAgentIds?: string[]) => void;
 	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
 	onSubmitAgentUserInput: (
 		requestId: string,
@@ -86,11 +86,12 @@ export function useAgentSessionActions(
 	} = params;
 
 	const onSelectAgentSession = useCallback(
-		(agentId: string | null) => {
+		(agentId: string | null, scopeAgentIds?: string[]) => {
 			if (!currentId) {
 				return;
 			}
 			if (!agentId) {
+				// info 关闭详情时同步清空导航作用域，避免下次打开沿用旧分组
 				setSelectedAgent(currentId, null);
 				if (agentRightSidebarView === 'agents') {
 					setAgentRightSidebarOpen(false);
@@ -103,11 +104,12 @@ export function useAgentSessionActions(
 				agentRightSidebarView === 'agents' &&
 				selectedAgentId === agentId
 			) {
+				// info 再次点击同一张卡片视为关闭详情，同时清空导航作用域
 				setSelectedAgent(currentId, null);
 				setAgentRightSidebarOpen(false);
 				return;
 			}
-			setSelectedAgent(currentId, agentId);
+			setSelectedAgent(currentId, agentId, scopeAgentIds);
 			setAgentRightSidebarView('agents');
 			setAgentRightSidebarOpen(true);
 		},
@@ -140,11 +142,13 @@ export function useAgentSessionActions(
 				);
 				return false;
 			}
-			setSelectedAgent(currentId, agentId);
+			// info 发送成功保持当前卡片分组作用域，避免详情导航回弹到整会话
+			const scopeAgentIds = getAgentSession(currentId)?.navScopeAgentIds ?? undefined;
+			setSelectedAgent(currentId, agentId, scopeAgentIds);
 			showTransientToast(true, t('agent.session.sentToast'));
 			return true;
 		},
-		[currentId, shell, showTransientToast, t, setSelectedAgent]
+		[currentId, shell, showTransientToast, t, setSelectedAgent, getAgentSession]
 	);
 
 	const onSubmitAgentUserInput = useCallback(
@@ -154,10 +158,11 @@ export function useAgentSessionActions(
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId,
-				answers: submission.answers,
+				data: submission.data,
 				...(submission.optionNotes?.length
 					? { optionNotes: submission.optionNotes }
 					: {}),
+				...(submission.aborted ? { aborted: true } : {}),
 			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 			if (!result?.ok) {
 				showTransientToast(
@@ -292,7 +297,8 @@ export function useAgentSessionActions(
 				setCurrentId(threadId);
 				await loadMessages(threadId, onMessagesLoaded);
 			}
-			setSelectedAgent(threadId, agentId);
+			// info toast 跳转无卡片分组上下文，导航退化为仅展示被点击的 agent
+			setSelectedAgent(threadId, agentId, [agentId]);
 			setAgentRightSidebarView('agents');
 			setAgentRightSidebarOpen(true);
 		},

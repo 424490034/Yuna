@@ -1,6 +1,10 @@
-// info 会话级冲突登记：按 threadId 隔离冲突块注册表，供 conflict:// 读写寻址
+// info 会话级冲突登记：按工具会话作用域隔离冲突块注册表，供 conflict:// 读写寻址
 import { conflictRegionsEqual } from './ideConflictDetectCore';
 import type { ConflictBlock, ConflictFileScan } from './ideConflictDetectCore';
+import {
+  ambientToolConversationScopeKey,
+  isToolConversationScopeUnderThread,
+} from './toolConversationScopeCore';
 
 // info 冲突登记项（冲突块 + 稳定 id + 所属文件绝对路径）
 export interface ConflictEntry extends ConflictBlock {
@@ -148,22 +152,48 @@ export class ConflictHistory {
   }
 }
 
-// info 会话注册表：threadId → 冲突登记表
+// info 会话注册表：工具会话作用域（或无线程环境的线程键）→ 冲突登记表
 const historiesByThread = new Map<string, ConflictHistory>();
+
+// info 登记表作用域上限（长进程内按作用域有界，淘汰最旧作用域）
+const CONFLICT_HISTORY_SCOPE_MAX_ENTRIES = 64;
+
+// info 当前登记键：工具执行期取环境作用域，非工具直调回退线程键
+function conflictHistoryKey(threadId: string): string {
+  const ambient = ambientToolConversationScopeKey();
+  return ambient !== undefined ? ambient : `${threadId}\u0001`;
+}
 
 // info 取会话冲突登记表（不存在则创建）
 export function getConflictHistory(threadId: string): ConflictHistory {
-  let history = historiesByThread.get(threadId);
+  const key = conflictHistoryKey(threadId);
+  let history = historiesByThread.get(key);
   if (!history) {
     history = new ConflictHistory();
-    historiesByThread.set(threadId, history);
+    historiesByThread.set(key, history);
+    while (historiesByThread.size > CONFLICT_HISTORY_SCOPE_MAX_ENTRIES) {
+      const oldest = historiesByThread.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      historiesByThread.delete(oldest);
+    }
   }
   return history;
 }
 
-// info 清理单会话登记表（会话结束联动）
+// info 清理线程下全部作用域登记表（会话结束联动）
 export function disposeConflictHistory(threadId: string): void {
-  historiesByThread.delete(threadId);
+  for (const key of [...historiesByThread.keys()]) {
+    if (key === threadId || isToolConversationScopeUnderThread(key, threadId)) {
+      historiesByThread.delete(key);
+    }
+  }
+}
+
+// info 清理单个工具会话作用域登记表（advisor 结束/作用域销毁联动）
+export function disposeConflictHistoryScope(scopeKey: string): void {
+  historiesByThread.delete(scopeKey);
 }
 
 // info 清空全部会话登记表（测试用）

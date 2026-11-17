@@ -28,7 +28,7 @@ import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 /** LSP 查询与管理动作 */
 export const lspHandlers: WorkspaceHandlerMap = {
   // info LSP 诊断查询（agent 工具与问题面板数据源；栈 B 通用 LSP 承接；可选 rootKey 指向参考项目）
-  'workspace:lsp:diagnostics': ({ folders, root, args }) => {
+  'workspace:lsp:diagnostics': async ({ folders, root, args }) => {
     const relPath = asString(argAt(args, 0));
     const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 1)));
     if (!lspRoot || !relPath) {
@@ -40,8 +40,16 @@ export const lspHandlers: WorkspaceHandlerMap = {
       if (!filePath) {
         return { ok: false, error: 'path-outside-workspace' };
       }
-      const diagnostics = toLegacyDiagnostics(genericService.getDiagnostics(filePath));
-      return { ok: true, diagnostics, rootKey: lspRoot.rootKey };
+      const pulled = await genericService.pullDiagnostics(lspRoot.absPath, filePath);
+      const diagnostics = toLegacyDiagnostics(pulled.diagnostics);
+      return {
+        ok: true,
+        diagnostics,
+        rootKey: lspRoot.rootKey,
+        ...(pulled.unreported.length > 0 ? { unreported: pulled.unreported } : {}),
+        ...(pulled.unchanged.length > 0 ? { unchanged: pulled.unchanged } : {}),
+        ...(pulled.failed.length > 0 ? { failed: pulled.failed } : {}),
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

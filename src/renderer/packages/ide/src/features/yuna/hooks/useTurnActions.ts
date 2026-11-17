@@ -37,6 +37,8 @@ export interface UseTurnActionsParams {
     parts?: UserMessagePart[],
     messageId?: string
   ) => void;
+  /** 原生续跑入口：让模型接着最近一轮产出继续执行 */
+  onContinueTurn?: (assistantMessageIndex: number) => void;
   /** 打开回退面板 */
   onRewind: (messageId: string) => void;
   /** 从消息分叉 */
@@ -56,9 +58,20 @@ const LABEL_KEYS: Record<TurnActionId, string> = {
   copy: 'agent.turnActions.copy',
   edit: 'agent.turnActions.edit',
   retry: 'agent.turnActions.retry',
+  continue: 'agent.turnActions.continue',
   rewind: 'agent.turnActions.rewind',
   fork: 'agent.turnActions.fork',
 };
+
+/** 最近一条助手消息下标（无助手消息返回 -1） */
+function resolveLastAssistantIndex(messages: readonly ChatMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === 'assistant') {
+      return index;
+    }
+  }
+  return -1;
+}
 
 /** 写入剪贴板：优先平台通道，失败回落浏览器接口 */
 async function writeClipboard(
@@ -91,6 +104,7 @@ export function useTurnActions({
   shell,
   onEditResend,
   onRetryTurn,
+  onContinueTurn,
   onRewind,
   onFork,
 }: UseTurnActionsParams): UseTurnActionsResult {
@@ -108,6 +122,8 @@ export function useTurnActions({
         awaitingReply,
         hasContent: message.content.trim().length > 0,
         retryUserIndex,
+        // info 继续执行挂在最近一条助手消息（末尾旁注消息不参与判定）
+        isLastMessage: index === resolveLastAssistantIndex(messages),
       }).map((item) => ({ ...item, label: t(LABEL_KEYS[item.id]) }));
     },
     [awaitingReply, messages, t]
@@ -136,6 +152,9 @@ export function useTurnActions({
             onRetryTurn?.(retryUserIndex, retryUser.content, retryUser.parts, retryUser.id);
           }
           return;
+        case 'continue':
+          onContinueTurn?.(index);
+          return;
         case 'rewind':
           if (message.id) {
             onRewind(message.id);
@@ -150,7 +169,7 @@ export function useTurnActions({
           return;
       }
     },
-    [messages, onEditResend, onFork, onRetryTurn, onRewind, shell]
+    [messages, onContinueTurn, onEditResend, onFork, onRetryTurn, onRewind, shell]
   );
 
   return { actionsFor, runAction };

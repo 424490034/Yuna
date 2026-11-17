@@ -6,9 +6,15 @@
  * 用户配置的 profile，含 SSH 参数构建与存储密码自动填充）。
  */
 
+import os from 'node:os';
+
 import type { BuiltinTerminalProfileDescriptor } from './terminalBuiltinProfiles';
 import { listBuiltinTerminalProfiles } from './terminalBuiltinProfiles';
 import { getTerminalProfilePassword, hasTerminalProfilePassword } from './terminalProfileSecrets';
+import { resolveSshHostConfig, type SshConfigDirectives } from '../ssh/sshConfigCore';
+import { loadSshConfig } from '../ssh/sshConfigLoaderCore';
+import { buildSshControlArgs, ensureSshControlDir, hasSshControlIntent } from '../ssh/sshControlMasterCore';
+import { mergeSshConnectionConfig } from '../ssh/sshJumpArgsCore';
 
 /** 用户/内置 profile 的结构化形状（渲染层 TerminalProfile 同构子集） */
 type TerminalProfileRecord = BuiltinTerminalProfileDescriptor;
@@ -249,6 +255,41 @@ function quotePosixShellArg(value: string): string {
 	return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
+/** 读取目标主机在用户 ssh_config 中的有效指令（读取失败按空配置处理） */
+function resolveSshConfigForHost(host: string): SshConfigDirectives | undefined {
+  const target = host.trim();
+  if (!target) return undefined;
+  try {
+    return resolveSshHostConfig(loadSshConfig({ home: os.homedir() }), target);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 追加连接复用参数：仅当 ssh_config 表达了复用意图时生效，
+ * 未声明意图或冲突/降级场景保持原有命令行不变。
+ * @param profile 终端 profile
+ * @param config 已解析的 ssh_config 指令
+ * @returns 追加参数
+ */
+function buildSshControlArgsForProfile(
+  profile: TerminalProfileRecord,
+  config: SshConfigDirectives | undefined,
+): string[] {
+  if (!hasSshControlIntent(config)) return [];
+  const plan = buildSshControlArgs({
+    home: os.homedir(),
+    config,
+    extraArgs: parseArgsString(profile.sshExtraArgs),
+    hasPortForwarding: profile.sshForwardedPorts.some((forward) => forward.port > 0),
+  });
+  if (plan.mode !== 'omp' || !plan.controlDir) return plan.args;
+  // info 自建控制目录创建失败时回退到无复用连接，避免 ssh 因路径缺失直接失败
+  if (!ensureSshControlDir(plan.controlDir)) return [];
+  return plan.args;
+}
+
 /** 构建 SSH 连接参数（与渲染层 buildSshConnectionArgs 同源） */
 function buildSshConnectionArgs(
 	profile: TerminalProfileRecord,
@@ -257,6 +298,8 @@ function buildSshConnectionArgs(
 		includeForwarding: boolean;
 		includeRemoteCommand: boolean;
 		portFlag: '-p' | '-P';
+		includeControlMaster?: boolean;
+		config?: SshConfigDirectives;
 	},
 ): string[] {
 	const args: string[] = options.allocateTty ? ['-tt'] : [];
@@ -277,11 +320,23 @@ function buildSshConnectionArgs(
 			break;
 	}
 
-	if (profile.sshProxyCommand.trim()) {
-		args.push('-o', `ProxyCommand=${profile.sshProxyCommand.trim()}`);
+	// info ssh_config 已解析的跳板/代理/用户/端口/身份文件传入执行链路；显式 profile 配置优先
+	const effective = mergeSshConnectionConfig({
+		config: options.config,
+		explicit: {
+			proxyCommand: profile.sshProxyCommand,
+			proxyJump: profile.sshJumpHost,
+			user: profile.sshUser,
+			port: profile.sshPort,
+			identityFiles: collectIdentityFiles(profile),
+		},
+	});
+
+	if (effective.proxyCommand) {
+		args.push('-o', `ProxyCommand=${effective.proxyCommand}`);
 	}
-	if (profile.sshJumpHost.trim()) {
-		args.push('-J', profile.sshJumpHost.trim());
+	if (effective.proxyJump) {
+		args.push('-J', effective.proxyJump);
 	}
 	if (profile.sshKeepAliveInterval > 0) {
 		args.push('-o', `ServerAliveInterval=${profile.sshKeepAliveInterval}`);
@@ -300,16 +355,19 @@ function buildSshConnectionArgs(
 	if (options.includeForwarding) {
 		appendSshForwardingArgs(args, profile.sshForwardedPorts);
 	}
+	if (options.includeControlMaster) {
+		args.push(...buildSshControlArgsForProfile(profile, options.config));
+	}
 
-	for (const identity of collectIdentityFiles(profile)) {
+	for (const identity of effective.identityFiles) {
 		args.push('-i', identity);
 	}
 
-	if (profile.sshPort && profile.sshPort !== 22) {
-		args.push(options.portFlag, String(profile.sshPort));
+	if (effective.port && effective.port !== 22) {
+		args.push(options.portFlag, String(effective.port));
 	}
 
-	const target = [profile.sshUser.trim(), profile.sshHost.trim()].filter(Boolean).join('@');
+	const target = [effective.user, profile.sshHost.trim()].filter(Boolean).join('@');
 	if (target) {
 		args.push(target);
 	}
@@ -322,16 +380,19 @@ function buildSshConnectionArgs(
 
 /** 交互式 SSH 参数（-tt + 转发 + 远端命令） */
 function buildSshArgs(profile: TerminalProfileRecord): string[] {
+	const config = resolveSshConfigForHost(profile.sshHost);
 	return buildSshConnectionArgs(profile, {
 		allocateTty: true,
 		includeForwarding: true,
 		includeRemoteCommand: true,
 		portFlag: '-p',
+		config,
 	});
 }
 
 /** 一次性 SSH 执行参数（远端命令经 sh -lc 包装） */
 function buildSshExecArgs(profile: TerminalProfileRecord, command: string): string[] {
+	const config = resolveSshConfigForHost(profile.sshHost);
 	const remoteCommand = command.trim();
 	if (!remoteCommand) {
 		return buildSshConnectionArgs(profile, {
@@ -339,6 +400,8 @@ function buildSshExecArgs(profile: TerminalProfileRecord, command: string): stri
 			includeForwarding: true,
 			includeRemoteCommand: false,
 			portFlag: '-p',
+			includeControlMaster: true,
+			config,
 		});
 	}
 	return [
@@ -347,6 +410,8 @@ function buildSshExecArgs(profile: TerminalProfileRecord, command: string): stri
 			includeForwarding: true,
 			includeRemoteCommand: false,
 			portFlag: '-p',
+			includeControlMaster: true,
+			config,
 		}),
 		`sh -lc ${quotePosixShellArg(remoteCommand)}`,
 	];

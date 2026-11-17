@@ -6,6 +6,7 @@ import {
   isBinaryDiffChunk,
   normalizeGitFailureMessage,
   parseBranchList,
+  parseTrackingLocalBranch,
   parsePorcelainPath,
   repoRelToWsRel,
   splitUnifiedDiff,
@@ -191,6 +192,18 @@ describe('parseBranchList', () => {
 });
 
 /** buildCreateBranchArgs：新建分支参数不含 -- 分隔符（git 会把 -c 之后的 -- 当成分支名） */
+describe('parseTrackingLocalBranch', () => {
+  it('picks the local branch whose upstream equals the remote ref', () => {
+    const out = ['main\torigin/main', 'feature\torigin/feature', 'dev\t'].join('\n');
+    expect(parseTrackingLocalBranch(out, 'origin/feature')).toBe('feature');
+  });
+
+  it('returns undefined when no local branch tracks the remote ref', () => {
+    const out = ['main\torigin/main', 'dev\t'].join('\n');
+    expect(parseTrackingLocalBranch(out, 'origin/feature')).toBeUndefined();
+  });
+});
+
 describe('buildCreateBranchArgs', () => {
   it('builds switch -c args without the separator', () => {
     expect(buildCreateBranchArgs('feat/x')).toEqual(['switch', '-c', 'feat/x']);

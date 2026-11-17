@@ -122,7 +122,7 @@ export function buildIdePromptDescriptor(args: IdePromptDescriptorArgs): IdeProm
     : new Set<string>([
         'TaskCreate',
         'TodoWrite',
-        'request_user_input',
+        'ask',
         'lsp',
         'lsp_diagnostics',
         'run_command',

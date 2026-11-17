@@ -163,6 +163,8 @@ export type RoleModelSettings = {
 	formatClean?: string;
 	/** 计划模式角色（进入 plan 切换，退出恢复；未配置回落会话模型） */
 	plan?: string;
+	/** 实现档（prewalk 判定为「实现」后，下一轮切换到该角色模型；未配置保持会话模型） */
+	implement?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
@@ -177,6 +179,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'translate',
 	'formatClean',
 	'plan',
+	'implement',
 ];
 
 /**
@@ -219,6 +222,25 @@ export type AgentBlobSettings = {
 	ttlHours?: number;
 };
 
+/** 图像外链托管上传器标识（与主进程 blobBroker/types 同构） */
+export type AgentBlobBrokerUploaderId = 'provider-files' | 'self-hosted' | 'anonymous';
+
+/** 图像外链托管设置（与主进程 blobBroker/settings 同构） */
+export type AgentBlobBrokerSettings = {
+	/** 总开关（缺省关闭） */
+	enabled?: boolean;
+	/** 上传器优先级（按顺序尝试） */
+	priority?: AgentBlobBrokerUploaderId[];
+	/** provider 原生 files 上传开关 */
+	providerFiles?: { openai?: boolean; anthropic?: boolean };
+	/** 自托管 HTTP 上传器设置 */
+	selfHosted?: { endpoint?: string; token?: string; fieldName?: string };
+	/** 缓存容量上限（字节；0=不限） */
+	cacheCapacityBytes?: number;
+	/** 缓存保留窗口（小时；0=不过期） */
+	ttlHours?: number;
+};
+
 /** 按模型压缩阈值覆盖单条目（与主进程 modelCompactionThresholdCore 条目同构） */
 export type AgentCompactionModelThresholdEntry = {
 	/** 模型匹配键：模型 id 或 provider/id 精确值，或 `*` 结尾前缀（精确优先、最长前缀胜出） */
@@ -237,11 +259,84 @@ export type AgentCompactionModelThresholdsSettings = {
 	entries?: AgentCompactionModelThresholdEntry[];
 };
 
+/** 每模型委派档位取值域（与主进程委派档位一致） */
+export type AgentModelDelegationTier = 'eager' | 'balanced' | 'restrained' | 'gated';
+
+/** Responses WebSocket 传输设置（与主进程 agent.responsesWebSocket 同构） */
+export type AgentResponsesWebSocketSettings = {
+	/** 是否启用 WebSocket 传输，缺省关闭 */
+	enabled?: boolean;
+	/** 空闲超时（毫秒） */
+	idleTimeoutMs?: number;
+	/** 失败是否回退 HTTP+SSE，缺省开启 */
+	fallbackEnabled?: boolean;
+	/** 最大重连次数 */
+	maxReconnect?: number;
+};
+
+/** Anthropic message-threads 设置（与主进程 agent.anthropicMessageThreads 同构） */
+export type AgentAnthropicMessageThreadsSettings = {
+	/** 是否启用 message-threads，缺省关闭 */
+	enabled?: boolean;
+	/** 线程失效时是否重建，缺省开启 */
+	rebuildOnInvalid?: boolean;
+};
+
+/** worker 线程子代理执行设置（与主进程 agent.subagentWorker 同构） */
+export type AgentSubagentWorkerSettings = {
+	/** 是否启用 worker 线程执行，缺省关闭 */
+	enabled?: boolean;
+	/** 最大 worker 数（0=按系统资源自动） */
+	maxWorkers?: number;
+	/** 空闲回收时间（毫秒） */
+	idleTimeoutMs?: number;
+};
+
+/** prewalk「实现即交接」门控设置（与主进程 agent.prewalkImplementation 同构） */
+export type AgentPrewalkImplementationSettings = {
+	/** 是否启用实现即交接判定，缺省关闭 */
+	enabled?: boolean;
+};
+
+/** 账户池上限（0 表示不限） */
+export type AgentAccountPoolLimitsSettings = {
+	/** 并发上限 */
+	maxConcurrent?: number;
+	/** 每分钟使用上限 */
+	maxPerMinute?: number;
+	/** 每会话累计上限 */
+	maxPerSession?: number;
+};
+
+/** 命名账户池定义（与主进程 agent.accountPools 同构） */
+export type AgentAccountPoolDefinitionSettings = {
+	/** 池 id */
+	id: string;
+	/** 展示名 */
+	label?: string;
+	/** 池内账户 id 列表 */
+	accounts: string[];
+	/** 上限 */
+	limits?: AgentAccountPoolLimitsSettings;
+};
+
+/** 账户池设置（与主进程 agent.accountPools 同构） */
+export type AgentAccountPoolsSettings = {
+	/** 命名池 */
+	pools?: Record<string, AgentAccountPoolDefinitionSettings>;
+	/** 缺省池 id */
+	defaultPoolId?: string;
+	/** 子代理名 → 池 id（inherit 表示继承主会话） */
+	subagentPools?: Record<string, string>;
+};
+
 export type AgentCustomization = {
 	/** 从工作区 `.yuna/rules`、`.cursor/rules` 等目录导入规则文本 */
 	importThirdPartyConfigs?: boolean;
 	rules?: AgentRule[];
 	skills?: AgentSkill[];
+	/** 仅手动触发技能的 glob 名单：命中 slug/展示名的条目不进模型技能索引，仍可 ./slug 与 skill:// 调用 */
+	manualSkills?: string[];
 	subagents?: AgentSubagent[];
 	commands?: AgentCommand[];
 	/**
@@ -300,6 +395,12 @@ export type AgentCustomization = {
 	roundHardTimeoutMs?: number;
 	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */
 	toolApprovalIdleTimeoutMs?: number;
+	/** ask 表单超时（秒，0/未设置=关闭；非计划模式超时按预选值提交） */
+	askTimeoutSeconds?: number;
+	/** 是否发送 ask 表单系统通知（未设置默认开启） */
+	askNotifyEnabled?: boolean;
+	/** 是否朗读 ask 问题（未设置默认关闭） */
+	askReadAloud?: boolean;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */
 	maxToolRounds?: number;
 	/**
@@ -315,6 +416,8 @@ export type AgentCustomization = {
 	subagentCompletionProbe?: boolean;
 	/** 子代理按调用模型（开启后 TaskCreate 才声明 model 字段；默认关闭） */
 	subagentPerCallModel?: boolean;
+	/** 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply；显式 false 恢复继承） */
+	subagentExcludeAgentsMd?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
 	/** provider 并发上限（同一 provider 在途请求数；0=不限，未设置=不限，环境变量优先） */
@@ -333,12 +436,18 @@ export type AgentCustomization = {
 	costGate?: AgentCostGateSettings;
 	/** blob 附件外置（内容寻址落盘；缺省关闭行为与既有链路一致） */
 	blob?: AgentBlobSettings;
+	/** 图像外链托管（缺省关闭；开启后出站图片优先改写为远端引用） */
+	blobBroker?: AgentBlobBrokerSettings;
 	/** 稳定知识块冻结注入（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作） */
 	stableKnowledge?: boolean;
 	/** 受限目录列表（命中即无论审批档位强制审批；空数组零行为变化） */
 	restrictedFolders?: string[];
 	/** 按模型压缩阈值覆盖（match 支持 id / provider/id 精确与 * 前缀；缺省关闭走内置窗口档位表） */
 	compactionModelThresholds?: AgentCompactionModelThresholdsSettings;
+	/** 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射不覆盖默认提示） */
+	modelPromptTemplates?: Record<string, string>;
+	/** 每模型委派档位（模型子串 → 档位；缺省空映射沿用全局档位） */
+	modelDelegationTiers?: Record<string, AgentModelDelegationTier>;
 	/**
 	 * 压缩展示开关（AC5：缺省开；分隔线关闭时消息流不渲染分隔线条目，
 	 * 节省关闭时分隔线徽标不含节省 token 数）
@@ -355,6 +464,18 @@ export type AgentCustomization = {
 	inheritedSkillOverrides?: Record<string, boolean>;
 	/** 能力源整源启停覆盖（key=user/workspace/plugin/legacy；false=禁用，缺省启用） */
 	capabilitySourceOverrides?: Record<string, boolean>;
+	/** 技能 provider 细粒度启停覆盖（key=workspace/user/claude/cursor/opencode/plugin/builtin；缺省启用） */
+	skillProviderOverrides?: Record<string, boolean>;
+	/** Responses WebSocket 传输（缺省关闭；关闭时保持 HTTP+SSE 链路） */
+	responsesWebSocket?: AgentResponsesWebSocketSettings;
+	/** Anthropic message-threads（缺省关闭；关闭时请求体零改变） */
+	anthropicMessageThreads?: AgentAnthropicMessageThreadsSettings;
+	/** worker 线程子代理执行（缺省关闭；关闭时保持进程内原路径） */
+	subagentWorker?: AgentSubagentWorkerSettings;
+	/** prewalk「实现即交接」门控（缺省关闭） */
+	prewalkImplementation?: AgentPrewalkImplementationSettings;
+	/** 子代理账户池（缺省空池；未配置时零行为变化） */
+	accountPools?: AgentAccountPoolsSettings;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({
@@ -389,6 +510,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	subagentCompletionProbe: true,
 	// info 子代理按调用模型默认关闭（开启后 TaskCreate 才对外声明 model 字段）
 	subagentPerCallModel: false,
+	// info 子代理默认排除 AGENTS.md（保留 RULES/alwaysApply）
+	subagentExcludeAgentsMd: true,
 	// info workpool 并发上限默认 4
 	workpoolMaxConcurrency: 4,
 	// info provider 并发上限默认 4（0=不限；环境变量优先）
@@ -403,6 +526,30 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	compactionDisplay: { showDivider: true, showSavings: true },
 	// info 工具审批空闲超时默认关闭，不改变既有审批阻塞语义
 	toolApprovalIdleTimeoutMs: 0,
+	// info ask 默认不超时、发送通知、不朗读问题（与既有交互语义一致）
+	askTimeoutSeconds: 0,
+	askNotifyEnabled: true,
+	askReadAloud: false,
+	// info 每模型提示配置默认空映射：缺省零覆盖，默认提示与全局档位不变
+	modelPromptTemplates: {},
+	modelDelegationTiers: {},
+	// info 图像外链托管默认关闭；匿名图床默认不进入优先级，需显式加入才启用
+	blobBroker: {
+		enabled: false,
+		priority: ['provider-files', 'self-hosted'],
+		providerFiles: { openai: true, anthropic: true },
+		selfHosted: { endpoint: '', token: '', fieldName: 'file' },
+		cacheCapacityBytes: 268435456,
+		ttlHours: 168,
+	},
+	// info 传输与子代理执行域默认关闭，关闭时行为与既有链路完全一致
+	responsesWebSocket: { enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 },
+	anthropicMessageThreads: { enabled: false, rebuildOnInvalid: true },
+	// info maxWorkers=0 表示按系统资源自动（不强制写固定并发）
+	subagentWorker: { enabled: false, maxWorkers: 0, idleTimeoutMs: 60000 },
+	prewalkImplementation: { enabled: false },
+	// info 账户池默认空表：未配置时保持主会话账户轮转不变
+	accountPools: { pools: {}, subagentPools: {} },
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

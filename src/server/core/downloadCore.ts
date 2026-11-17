@@ -18,12 +18,41 @@ import {
   type ServerSettings,
   type SettingsPersistence,
 } from './settings';
+import {
+  loadBtDuplicateCandidates,
+  formatDuplicateConflict,
+  inspectBtDuplicate,
+} from './btDuplicate';
+import { addTorrentTask, createMemoryTorrentCache, type TorrentCache } from './torrentAdd';
+import { addMetalinkTask } from './metalinkAdd';
+import {
+  batchPauseTasks,
+  batchRemoveTasks,
+  batchResumeTasks,
+  deleteFiles,
+  moveTasks,
+  reAddTasks,
+  stopSeedingTasks,
+} from './taskActions';
+import { extractMagnetInfoHash } from '../../main/utils/aria2/task/btInfoHash';
 import type {
+  AddMetalinkInput,
   AddTaskInput,
+  AddTorrentInput,
+  AddTorrentResult,
+  BatchTaskResult,
+  BtDuplicatePolicy,
+  DeleteFilesInput,
+  DeleteFilesResult,
   DirectoryPolicy,
   DownloadCore,
   EngineInfo,
   GlobalStats,
+  MoveTasksInput,
+  MoveTasksResult,
+  ReAddTaskBatchResult,
+  ReAddTasksInput,
+  StopSeedingBatchResult,
   TaskDto,
   TaskQuery,
 } from './types';
@@ -44,6 +73,12 @@ export interface Aria2DownloadCoreOptions {
   historyStore?: HistoryPersistence;
   /** 历史最大保留条数 */
   maxHistory?: number;
+  /** 种子缓存，未提供时使用进程内存缓存 */
+  torrentCache?: TorrentCache;
+  /** 设置变更回调 */
+  onSettingsChange?: (settings: ServerSettings) => void;
+  /** 任务进入终态回调 */
+  onTerminalTask?: (task: TaskDto) => void;
 }
 
 /**
@@ -93,6 +128,89 @@ const normalizeOut = (raw: string | undefined): string => {
   return value;
 };
 
+/** 允许下发的附加请求头 */
+const SAFE_REQUEST_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'origin',
+  'range',
+  'authorization',
+]);
+
+/** 请求头展示名 */
+const SAFE_REQUEST_HEADER_DISPLAY: Record<string, string> = {
+  accept: 'Accept',
+  'accept-language': 'Accept-Language',
+  origin: 'Origin',
+  range: 'Range',
+  authorization: 'Authorization',
+};
+
+/** Cookie 名称格式 */
+const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * 校验并读取请求头文本
+ * @param value 原始值
+ * @returns 安全文本
+ */
+const normalizeRequestText = (value: string): string => {
+  if (value.length > 8192 || /[\r\n\0]/.test(value)) {
+    throw new HttpError(400, 'INVALID_HEADER', '请求头内容不合法');
+  }
+  return value.trim();
+};
+
+/**
+ * 构建请求选项
+ * @param input 添加任务入参
+ * @returns aria2 请求选项
+ */
+const buildRequestOptions = (
+  input: AddTaskInput,
+): Record<string, string | string[]> => {
+  const result: Record<string, string | string[]> = {};
+  if (input.referrer) {
+    result.referer = normalizeRequestText(input.referrer);
+  }
+  if (input.userAgent) {
+    result['user-agent'] = normalizeRequestText(input.userAgent);
+  }
+  const headerLines: string[] = [];
+  Object.entries(input.headers ?? {}).forEach(([rawName, rawValue]) => {
+    const name = rawName.toLowerCase();
+    if (!SAFE_REQUEST_HEADERS.has(name) || typeof rawValue !== 'string') {
+      return;
+    }
+    headerLines.push(
+      `${SAFE_REQUEST_HEADER_DISPLAY[name]}: ${normalizeRequestText(rawValue)}`,
+    );
+  });
+  const cookieHeader = (input.cookies ?? [])
+    .filter((item) => {
+      if (!item || typeof item.name !== 'string') {
+        return false;
+      }
+      if (!COOKIE_NAME_PATTERN.test(item.name)) {
+        return false;
+      }
+      return (
+        typeof item.value === 'string' &&
+        item.value.length <= 4096 &&
+        !/[;\r\n]/.test(item.value)
+      );
+    })
+    .map((item) => `${item.name}=${item.value}`)
+    .join('; ');
+  if (cookieHeader) {
+    headerLines.push(`Cookie: ${cookieHeader}`);
+  }
+  if (headerLines.length > 0) {
+    result.header = headerLines;
+  }
+  return result;
+};
+
 /**
  * 将 aria2 统计值转换为安全数字
  * @param value 原始字符串
@@ -119,8 +237,14 @@ export class Aria2DownloadCore implements DownloadCore {
   private readonly historyStore?: HistoryPersistence;
   /** 历史最大保留条数 */
   private readonly maxHistory: number;
+  /** 种子缓存 */
+  private readonly torrentCache: TorrentCache;
   /** 设置缓存 */
   private cachedSettings: ServerSettings | null = null;
+  /** 设置变更回调 */
+  private readonly onSettingsChange?: (settings: ServerSettings) => void;
+  /** 任务进入终态回调 */
+  private readonly onTerminalTask?: (task: TaskDto) => void;
   /** 历史读写串行锁 */
   private historyLock: Promise<void> = Promise.resolve();
 
@@ -132,6 +256,9 @@ export class Aria2DownloadCore implements DownloadCore {
     this.settingsStore = options.settingsStore;
     this.historyStore = options.historyStore;
     this.maxHistory = Math.max(1, options.maxHistory ?? 1000);
+    this.torrentCache = options.torrentCache ?? createMemoryTorrentCache();
+    this.onSettingsChange = options.onSettingsChange;
+    this.onTerminalTask = options.onTerminalTask;
   }
 
   /**
@@ -273,20 +400,54 @@ export class Aria2DownloadCore implements DownloadCore {
 
     const options = sanitizeOptions(input.options);
     const dir = await ensureDirectory(this.policy, input.dir);
-    const engineOptions: Record<string, string> = { ...options, dir };
+    const engineOptions: Record<string, string | string[]> = {
+      ...options,
+      ...buildRequestOptions(input),
+      dir,
+    };
     if (out) {
       engineOptions.out = out;
     }
 
+    const duplicatePolicy: BtDuplicatePolicy =
+      input.duplicatePolicy ?? 'reuse';
     const gids: string[] = [];
     for (let index = 0; index < uris.length; index += 1) {
       try {
+        const magnetHash = extractMagnetInfoHash(uris[index]);
+        if (magnetHash) {
+          const candidates = await loadBtDuplicateCandidates(
+            this.rpc,
+            magnetHash,
+          );
+          const admission = inspectBtDuplicate(candidates, {
+            infoHash: magnetHash,
+            saveDir: dir,
+            selectedFiles: [],
+            duplicatePolicy,
+          });
+          if (admission.action === 'conflict') {
+            throw new HttpError(
+              409,
+              'BT_DUPLICATE_CONFLICT',
+              formatDuplicateConflict(admission.conflict),
+            );
+          }
+          if (admission.action === 'reuse') {
+            gids.push(admission.gid);
+            continue;
+          }
+        }
+
         const gid = await this.rpc.addUri([uris[index]], engineOptions);
         if (!gid) {
           throw new Aria2RpcError('aria2 未返回 GID');
         }
         gids.push(gid);
       } catch (error) {
+        if (error instanceof HttpError) {
+          throw error;
+        }
         const message = error instanceof Error ? error.message : '添加任务失败';
         throw new HttpError(
           502,
@@ -296,6 +457,128 @@ export class Aria2DownloadCore implements DownloadCore {
       }
     }
     return gids;
+  }
+
+  /**
+   * 添加种子任务
+   * @param input 添加参数
+   * @returns 添加结果
+   */
+  async addTorrentTasks(input: AddTorrentInput): Promise<AddTorrentResult> {
+    return addTorrentTask(
+      {
+        rpc: this.rpc,
+        policy: this.policy,
+        torrentCache: this.torrentCache,
+        allowedSchemes: this.allowedSchemes,
+        maxTasksPerAdd: this.maxTasksPerAdd,
+      },
+      input,
+    );
+  }
+
+  /**
+   * 添加 Metalink 任务
+   * @param input 添加参数
+   * @returns GID 列表
+   */
+  async addMetalinkTasks(input: AddMetalinkInput): Promise<string[]> {
+    return addMetalinkTask(
+      { rpc: this.rpc, policy: this.policy },
+      input,
+    );
+  }
+
+  /**
+   * 批量暂停任务
+   * @param gids 任务 GID 列表
+   * @returns 批量结果
+   */
+  async batchPause(gids: string[]): Promise<BatchTaskResult> {
+    return batchPauseTasks({ rpc: this.rpc, policy: this.policy, torrentCache: this.torrentCache }, gids);
+  }
+
+  /**
+   * 批量恢复任务
+   * @param gids 任务 GID 列表
+   * @returns 批量结果
+   */
+  async batchResume(gids: string[]): Promise<BatchTaskResult> {
+    return batchResumeTasks({ rpc: this.rpc, policy: this.policy, torrentCache: this.torrentCache }, gids);
+  }
+
+  /**
+   * 批量删除任务
+   * @param gids 任务 GID 列表
+   * @returns 批量结果
+   */
+  async batchRemove(gids: string[]): Promise<BatchTaskResult> {
+    return batchRemoveTasks(
+      {
+        rpc: this.rpc,
+        policy: this.policy,
+        torrentCache: this.torrentCache,
+        removeHistory: (gid) => this.removeHistory(gid),
+      },
+      gids,
+    );
+  }
+
+  /**
+   * 批量移动等待队列任务
+   * @param input 移动参数
+   * @returns 移动结果
+   */
+  async moveTasks(input: MoveTasksInput): Promise<MoveTasksResult> {
+    return moveTasks(
+      { rpc: this.rpc, policy: this.policy, torrentCache: this.torrentCache },
+      input,
+    );
+  }
+
+  /**
+   * 批量重新添加任务
+   * @param input 重加参数
+   * @returns 批量结果
+   */
+  async reAddTasks(input: ReAddTasksInput): Promise<ReAddTaskBatchResult> {
+    return reAddTasks(
+      {
+        rpc: this.rpc,
+        torrentCache: this.torrentCache,
+        removeHistory: (gid) => this.removeHistory(gid),
+      },
+      input,
+    );
+  }
+
+  /**
+   * 批量停止做种
+   * @param gids 任务 GID 列表
+   * @returns 批量结果
+   */
+  async stopSeeding(gids: string[]): Promise<StopSeedingBatchResult> {
+    return stopSeedingTasks(
+      { rpc: this.rpc, policy: this.policy, torrentCache: this.torrentCache },
+      gids,
+    );
+  }
+
+  /**
+   * 批量删除任务及本地文件
+   * @param input 删除参数
+   * @returns 批量结果
+   */
+  async deleteFiles(input: DeleteFilesInput): Promise<DeleteFilesResult> {
+    return deleteFiles(
+      {
+        rpc: this.rpc,
+        policy: this.policy,
+        torrentCache: this.torrentCache,
+        removeHistory: (gid) => this.removeHistory(gid),
+      },
+      input,
+    );
   }
 
   /**
@@ -514,6 +797,7 @@ export class Aria2DownloadCore implements DownloadCore {
         throw new HttpError(500, 'SETTINGS_PERSIST_FAILED', message);
       }
     }
+    this.onSettingsChange?.(copySettings(next));
 
     return copySettings(next);
   }
@@ -550,6 +834,7 @@ export class Aria2DownloadCore implements DownloadCore {
         return;
       }
       const stored = await store.read();
+      const known = new Set(stored.map((record) => record.task.gid));
       const next = mergeHistoryRecords(
         stored,
         incoming,
@@ -557,6 +842,11 @@ export class Aria2DownloadCore implements DownloadCore {
         this.maxHistory,
       );
       await this.persistHistoryIfChanged(stored, next);
+      for (const task of incoming) {
+        if (!known.has(task.gid)) {
+          this.onTerminalTask?.(task);
+        }
+      }
     });
   }
 

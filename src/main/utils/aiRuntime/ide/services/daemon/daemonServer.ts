@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { writeFileAtomicallySync } from '../../../core/atomicFile';
 import { createDaemonLogStore, type DaemonLogStore } from './daemonLogStore';
 import {
 	advanceFailureCount,
@@ -34,7 +35,11 @@ import type {
 import { matchReadinessLog, probePort, resolveServiceSpawnPlan } from './serviceSpawn';
 import { filterLinesByKeyword, readSinceCursor, sliceLines } from './serviceLogCore';
 import { killProcessTree, terminateProcessTree } from './processTree';
-import { hasLiveDaemonPresence, pruneDeadDaemonPresence } from './presenceCore';
+import {
+	hasLiveDaemonPresence,
+	pruneDeadDaemonPresence,
+	pruneDeadDaemonRuntimeDirs,
+} from './presenceCore';
 import { daemonServiceDir, safeServiceName } from './scopeCore';
 
 /** 守护进程选项 */
@@ -121,13 +126,6 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		return store;
 	};
 
-	/** 原子写文件（临时文件 + rename） */
-	const writeFileAtomic = (filePath: string, content: string): void => {
-		const tempPath = `${filePath}.${process.pid}.tmp`;
-		fs.writeFileSync(tempPath, content, 'utf8');
-		fs.renameSync(tempPath, filePath);
-	};
-
 	/** 持久化服务记录（规格先于快照） */
 	const persist = (record: ManagedDaemon): void => {
 		const spec = serializeDaemonSpec(record.spec);
@@ -141,8 +139,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		try {
 			fs.mkdirSync(dir, { recursive: true });
 			// info 规格先于快照：恢复时不允许读到没有规格的快照
-			writeFileAtomic(path.join(dir, DAEMON_SPEC_FILE), spec);
-			writeFileAtomic(path.join(dir, DAEMON_META_FILE), meta);
+			writeFileAtomicallySync(path.join(dir, DAEMON_SPEC_FILE), spec);
+			writeFileAtomicallySync(path.join(dir, DAEMON_META_FILE), meta);
 		} catch (err) {
 			log(`failed to persist daemon ${record.spec.name}: ${String(err)}`);
 			record.persistedSpec = undefined;
@@ -797,6 +795,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 
 	recover();
 	pruneDeadDaemonPresence(options.runtimeDir);
+	pruneDeadDaemonRuntimeDirs(options.runtimeDir, log);
 	loadCompletions();
 
 	return {

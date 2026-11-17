@@ -64,6 +64,31 @@ describe('Responses 原生压缩客户端', () => {
     expect(result.signature).toBe('sig-2');
   });
 
+  it('自定义 Authorization 大小写不敏感覆盖默认 bearer', async () => {
+    let sentHeaders: Record<string, string> | undefined;
+    await executeResponsesCompaction(
+      { ...makeInput(), headers: { Authorization: 'Bearer gateway-token' } },
+      {
+        fetchImpl: async (_url, init) => {
+          sentHeaders = init.headers;
+          return {
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                output: [{ type: 'compaction', summary: '摘要', encrypted_content: 'enc-1' }],
+              }),
+          };
+        },
+        maxAttempts: 1,
+      },
+    );
+    const authKeys = Object.keys(sentHeaders ?? {}).filter(
+      (key) => key.toLowerCase() === 'authorization',
+    );
+    expect(authKeys).toHaveLength(1);
+    expect(sentHeaders?.[authKeys[0] ?? '']).toBe('Bearer gateway-token');
+  });
+
   it('缺签名或多压缩项判失败', async () => {
     const noSignature = await executeResponsesCompaction(makeInput(), {
       fetchImpl: async () => ({

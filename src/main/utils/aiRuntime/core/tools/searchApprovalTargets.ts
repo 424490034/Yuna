@@ -149,7 +149,27 @@ export function grepApprovalCacheTargets(
     cwd,
     splitBase: (root) => root,
     isRecursive: () => true,
+    // info `!glob` 是排除项，不授予任何搜索范围；字面存在的 `!name` 文件仍按文件键审批
+    skipCandidate: (candidate) => isGrepExclusionCandidate(candidate, cwd),
   });
+}
+
+/**
+ * 判定 grep 根候选是否为排除 glob：
+ * 以 `!` 开头且去掉 `!` 后不是磁盘上真实存在的字面路径。
+ */
+export function isGrepExclusionCandidate(candidate: string, cwd: string): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith('!')) {
+    return false;
+  }
+  try {
+    // info 名字本身以 `!` 开头的真实文件仍会被 grep 搜索，需保留审批键
+    fs.statSync(path.resolve(cwd, trimmed));
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**

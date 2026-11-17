@@ -1,18 +1,29 @@
-// info Yuna Browser Relay 主进程侧：扩展安装、状态探活与常用浏览器识别
-// info 扩展以独立目录安装，避免 OMP 自更新覆盖 Yuna 品牌；服务由 IDE worker 启动
+// info Yuna Browser Relay 主进程侧：扩展安装、状态探活、升级判定与常用浏览器识别
+// info 扩展安装在用户数据目录，安装与 relay 自更新共用同一目录；版本以脚本戳为准
 
-import { access, copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
+// info 待生效重载标记：写盘成功但扩展尚未重载时供状态展示
+import { isBrowserRelayReloadPending } from './browserRelayReloadState';
+import {
+  readInstalledRelayExtensionInfo,
+  writeRelayExtensionFiles,
+} from './browserRelayExtensionFiles';
 import {
   classifyRelayProbeResponse,
+  isRelayExtensionProtocolCompatible,
   isRelayVersionMismatch,
   UNREACHABLE_RELAY_PROBE,
   type RelayProbeSnapshot,
 } from '../../../ai/tools/ide/worker/browserRelayState';
+import {
+  isRelayExtensionVersionOlder,
+  planRelayExtensionUpgrade,
+} from '../../../ai/tools/ide/worker/browserRelayUpgrade';
 
 import {
   BROWSER_RELAY_EXTENSION_DIR_NAME,
@@ -20,9 +31,6 @@ import {
   type BrowserRelayBrowserInfo,
   type BrowserRelayStatus,
 } from '../../../../../shared/ide/browserRelay';
-
-/** 扩展文件名（与 OMP relay 扩展一致） */
-const EXTENSION_FILES = ['background.js', 'manifest.json', 'options.html', 'options.js', 'LICENSE'] as const;
 
 /** relay 探活超时（毫秒） */
 const RELAY_PROBE_TIMEOUT_MS = 1500;
@@ -35,43 +43,13 @@ export function resolveBrowserRelayExtensionDir(): string {
 /** 扩展资源目录（开发走仓库 resources，生产走 resourcesPath） */
 export function resolveBrowserRelayExtensionSourceDir(): string {
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'browser-relay-extension');
+    return path.join(process.resourcesPath, 'download-extension');
   }
-  return path.join(process.cwd(), 'resources', 'browser-relay-extension');
+  return path.join(process.cwd(), 'resources', 'download-extension');
 }
 
-/** 判断路径是否存在 */
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await access(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** 读取已安装扩展版本（manifest.version_name） */
-async function readInstalledExtensionVersion(dir: string): Promise<string | undefined> {
-  try {
-    const raw = await readFile(path.join(dir, 'manifest.json'), 'utf8');
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && 'version_name' in parsed) {
-      const value = (parsed as { version_name?: unknown }).version_name;
-      return typeof value === 'string' ? value : undefined;
-    }
-  } catch {
-    // 缺失/损坏按未安装处理
-  }
-  return undefined;
-}
-
-/** 是否已安装 Yuna 扩展（仅检查本地文件，不启动 worker/中继） */
-export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
-  return (await readInstalledExtensionVersion(resolveBrowserRelayExtensionDir())) !== undefined;
-}
-
-/** 探测 relay 服务与扩展连接状态 */
-async function probeRelayService(): Promise<RelayProbeSnapshot> {
+/** 探活 relay 服务与扩展连接状态 */
+export async function probeRelayService(): Promise<RelayProbeSnapshot> {
   try {
     const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/version`, {
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
@@ -88,46 +66,79 @@ async function probeRelayService(): Promise<RelayProbeSnapshot> {
   }
 }
 
+/** 是否已安装 Yuna 扩展（仅检查本地文件，不启动 worker/中继） */
+export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
+  const info = await readInstalledRelayExtensionInfo(resolveBrowserRelayExtensionDir());
+  return info.installed;
+}
+
 /** 构建 relay 状态快照 */
 export async function readBrowserRelayStatus(engineVersion?: string): Promise<BrowserRelayStatus> {
   const extensionDir = resolveBrowserRelayExtensionDir();
-  const installedVersion = await readInstalledExtensionVersion(extensionDir);
+  const info = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService();
   const browser = await detectDefaultBrowser();
-  const installed = installedVersion !== undefined;
+  // info 调用方未提供引擎版本时用 relay 上报版本兜底，避免状态查询触发 worker 启动
+  const effectiveEngineVersion = engineVersion || probe.relayVersion || '';
   const versionMismatch = isRelayVersionMismatch(
     probe.relayVersion,
     probe.extensionVersion,
   );
+  const plan = planRelayExtensionUpgrade({
+    engineVersion: effectiveEngineVersion,
+    ...(info.version ? { installedVersion: info.version } : {}),
+    ...(probe.extensionVersion ? { runningVersion: probe.extensionVersion } : {}),
+    connected: probe.connected,
+    ...(probe.relayProtocol === undefined ? {} : { relayProtocol: probe.relayProtocol }),
+    ...(probe.extensionProtocol === undefined
+      ? {}
+      : { extensionProtocol: probe.extensionProtocol }),
+  });
   const installedOutdated =
-    installed &&
-    typeof engineVersion === 'string' &&
-    engineVersion.length > 0 &&
-    installedVersion !== engineVersion;
+    info.installed && isRelayExtensionVersionOlder(info.version, effectiveEngineVersion);
+  const needsUpdate =
+    installedOutdated || versionMismatch || (info.installed && plan.action === 'reinstall');
+  // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
+  const needsReload =
+    versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
   return {
     service: {
       url: DEFAULT_BROWSER_RELAY_URL,
       running: probe.running,
       connected: probe.connected,
       versionMismatch,
-      extensionNeedsReload: versionMismatch,
+      extensionNeedsReload: needsReload,
+      protocolCompatible: isRelayExtensionProtocolCompatible(probe),
       ...(probe.relayVersion ? { relayVersion: probe.relayVersion } : {}),
       ...(probe.extensionVersion ? { extensionVersion: probe.extensionVersion } : {}),
+      ...(probe.relayProtocol === undefined ? {} : { relayProtocol: probe.relayProtocol }),
+      ...(probe.extensionProtocol === undefined
+        ? {}
+        : { extensionProtocol: probe.extensionProtocol }),
     },
     extension: {
-      installed,
-      ...(installedVersion ? { version: installedVersion } : {}),
+      installed: info.installed,
+      ...(info.version ? { version: info.version } : {}),
+      ...(info.scriptVersion ? { scriptVersion: info.scriptVersion } : {}),
+      ...(info.manifestVersion ? { manifestVersion: info.manifestVersion } : {}),
       dir: extensionDir,
-      needsUpdate: installedOutdated || versionMismatch,
+      needsUpdate,
+      needsReload,
+      reloadCapable: plan.reloadCapable,
+    },
+    upgrade: {
+      action: plan.action,
+      reason: plan.reason,
+      autoReload: plan.autoReload,
     },
     browser,
-    ...(engineVersion ? { engineVersion } : {}),
+    ...(effectiveEngineVersion ? { engineVersion: effectiveEngineVersion } : {}),
   };
 }
 
 /**
  * 安装/更新 Yuna Browser Relay 扩展。
- * 扩展文件从随包 resources 读取，manifest/background 用引擎版本盖章。
+ * 扩展文件从随包 resources 读取，清单与脚本用引擎版本盖章，写入原子覆盖。
  */
 export async function installBrowserRelayExtension(engineVersion: string): Promise<string> {
   if (!engineVersion) {
@@ -135,36 +146,24 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
   }
   const sourceDir = resolveBrowserRelayExtensionSourceDir();
   const targetDir = resolveBrowserRelayExtensionDir();
-  if (!(await pathExists(sourceDir))) {
+  if (!(await canReadSource(sourceDir))) {
     throw new Error(`扩展资源缺失: ${sourceDir}`);
   }
-  await mkdir(targetDir, { recursive: true });
-
-  const manifestRaw = await readFile(path.join(sourceDir, 'manifest.json'), 'utf8');
-  const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
-  manifest.version_name = engineVersion;
-  await writeFile(
-    path.join(targetDir, 'manifest.json'),
-    `${JSON.stringify(manifest, null, '\t')}\n`,
-    'utf8',
-  );
-
-  const backgroundRaw = await readFile(path.join(sourceDir, 'background.js'), 'utf8');
-  const background = backgroundRaw.startsWith('const OMP_INSTALL_VERSION =')
-    ? backgroundRaw
-    : `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};\n${backgroundRaw}`;
-  await writeFile(path.join(targetDir, 'background.js'), background, 'utf8');
-
-  for (const name of EXTENSION_FILES) {
-    if (name === 'manifest.json' || name === 'background.js') {
-      continue;
-    }
-    await copyFile(path.join(sourceDir, name), path.join(targetDir, name));
-  }
-  await cp(path.join(sourceDir, 'icons'), path.join(targetDir, 'icons'), {
-    recursive: true,
-  });
+  await writeRelayExtensionFiles({ sourceDir, targetDir, engineVersion });
   return targetDir;
+}
+
+/** 判断扩展资源目录是否可用 */
+async function canReadSource(sourceDir: string): Promise<boolean> {
+  for (const name of ['manifest.chrome.json', 'manifest.json']) {
+    try {
+      await readFile(path.join(sourceDir, name), 'utf8');
+      return true;
+    } catch {
+      // info 继续尝试兼容清单文件
+    }
+  }
+  return false;
 }
 
 /** 打开常用浏览器扩展管理页；返回是否成功 */

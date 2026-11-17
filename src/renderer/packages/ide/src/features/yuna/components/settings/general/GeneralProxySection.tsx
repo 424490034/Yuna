@@ -41,6 +41,23 @@ export function GeneralProxySection({ value, onChange }: GeneralProxySectionProp
 					<p className="ref-settings-field-hint">{t('settings.general.proxyEnableHint')}</p>
 				</div>
 
+				<div className="ref-settings-field ref-settings-field--toggle">
+					<span>{t('settings.general.proxyUseSystem')}</span>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${value.useSystemProxy ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={value.useSystemProxy}
+						disabled={value.enabled}
+						onClick={() => onChange({ ...value, useSystemProxy: !value.useSystemProxy })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+					<p className="ref-settings-field-hint">
+						{t('settings.general.proxyUseSystemHint')}
+					</p>
+				</div>
+
 				{value.enabled ? (
 					<>
 						<div className="ref-settings-field">

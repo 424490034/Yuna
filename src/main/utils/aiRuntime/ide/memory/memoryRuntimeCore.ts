@@ -1,5 +1,9 @@
 // info 记忆运行时门面：按设置解析后端并转发操作（P3.3）
 import { resolveMemoryBackend } from './resolveMemoryBackend';
+import {
+  isGlobalMemoryScopeAvailable,
+  resolveMemoryWriteScope,
+} from './memoryGlobalScopeCore';
 import type {
   MemoryBackend,
   MemoryBackendOperationContext,
@@ -17,7 +21,11 @@ export class MemoryRuntimeCore {
   // info 已解析后端
   private readonly backend: MemoryBackend;
 
+  // info 设置快照（写入作用域门控数据源）
+  private readonly settings?: Record<string, unknown>;
+
   constructor(settings?: Record<string, unknown>) {
+    this.settings = settings;
     this.backend = resolveMemoryBackend(settings);
   }
 
@@ -55,10 +63,10 @@ export class MemoryRuntimeCore {
       : Promise.resolve(undefined);
   }
 
-  // info 压缩前拼接记忆上下文（后端未实现时返回 undefined）
-  preCompactionContext(messages: readonly string[]): Promise<string | undefined> {
+  // info 压缩前拼接记忆上下文（后端未实现时返回 undefined；signal 随压缩取消）
+  preCompactionContext(messages: readonly string[], signal?: AbortSignal): Promise<string | undefined> {
     return this.backend.preCompactionContext
-      ? this.backend.preCompactionContext(messages)
+      ? this.backend.preCompactionContext(messages, signal)
       : Promise.resolve(undefined);
   }
 
@@ -97,10 +105,22 @@ export class MemoryRuntimeCore {
     return Promise.resolve({ backend: this.backend.id, query, count: 0, items: [] });
   }
 
-  // info 显式保存（不支持时回落空结果）
+  // info 当前设置下是否开放 global 记忆写入（面板/工具据此展示选项）
+  supportsGlobalScope(): boolean {
+    return isGlobalMemoryScopeAvailable(this.settings);
+  }
+
+  // info 显式保存（未开通 global 时拒收 global；不支持保存的后端回落空结果）
   save(context: MemoryBackendOperationContext, input: MemoryBackendSaveInput): Promise<MemoryBackendSaveResult> {
+    const resolved = resolveMemoryWriteScope({
+      settings: this.settings,
+      ...(input.scope ? { requested: input.scope } : {}),
+    });
+    if (!resolved.ok) {
+      return Promise.reject(new Error(resolved.error));
+    }
     if (this.backend.save) {
-      return this.backend.save(context, input);
+      return this.backend.save(context, { ...input, scope: resolved.scope });
     }
     return Promise.resolve({ backend: this.backend.id, stored: 0 });
   }

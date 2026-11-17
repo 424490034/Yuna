@@ -6,9 +6,16 @@
  * 做「到期前 5 分钟刷新 → RMW 写回 store」。刷新失败不阻断轮次（沿用旧 token，
  * 由既有请求错误路径兜底）。
  */
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { customFetch } from '../../observability/customFetch';
+import {
+  runOAuthRefreshWithLease,
+  type OAuthRefreshLeaseContext,
+} from '../../core/oauthRefreshLeaseCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   oauthKindProviderKey,
@@ -123,6 +130,23 @@ function extractCodexClaims(
  * 修复跨实例内存缓存导致读陈旧快照后全量覆盖写回、回滚用户刚写入设置的问题 */
 const store = getIdeYunaSettingsStore();
 
+/** 刷新租约有效期（覆盖网络刷新与写回，超时后允许他进程接管） */
+const REFRESH_LEASE_TTL_MS = 120_000;
+
+/** 等待他进程释放刷新租约的窗口 */
+const REFRESH_LEASE_WAIT_MS = 15_000;
+
+/** 设置存储不可定位时的租约目录回退（进程级临时目录，仅存归属元数据） */
+const DEFAULT_REFRESH_LEASE_DIR = path.join(os.tmpdir(), `yuna-oauth-leases-${process.pid}`);
+
+/** 解析刷新租约目录：与设置存储同目录，确保多进程看到同一把锁 */
+function resolveRefreshLeaseDir(): string {
+  const storePath = (store as unknown as { path?: unknown }).path;
+  return typeof storePath === 'string' && storePath.trim()
+    ? path.join(path.dirname(storePath), 'oauth-refresh-leases')
+    : DEFAULT_REFRESH_LEASE_DIR;
+}
+
 /** in-flight 刷新去重（providerId → 进行中 Promise；并发轮次共享同一次刷新） */
 const inflight = new Map<string, Promise<void>>();
 
@@ -202,8 +226,39 @@ async function dispatchRefresh(
   return refreshAntigravityToken(refreshToken, fetchImpl);
 }
 
-/** 刷新并写回 store（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */
-async function refreshAndPersist(providerId: string, kind: OauthKind, refreshToken: string): Promise<void> {
+/** 刷新请求 */
+interface RefreshRequest {
+  /** provider 标识 */
+  providerId: string;
+  /** OAuth 通道 */
+  kind: OauthKind;
+  /** 待刷新的 refresh token */
+  refreshToken: string;
+  /** 凭据失效强制刷新（401 原地刷新路径） */
+  force?: boolean;
+}
+
+/** 持租约执行的刷新并写回（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */
+async function refreshAndPersistLocked(
+  params: RefreshRequest & { lease: OAuthRefreshLeaseContext },
+): Promise<void> {
+  const { providerId, kind, refreshToken, force, lease } = params;
+  // info 拿到跨进程租约后复查：其他进程可能已完成刷新，避免重复消费 refresh token
+  const current = readSnapshot();
+  const currentProviders = Array.isArray(current.models?.providers)
+    ? (current.models.providers as ProviderRecord[])
+    : [];
+  const currentProvider = currentProviders.find((entry) => entry.id === providerId);
+  const latestTarget = currentProvider ? extractRefreshTarget(currentProvider) : null;
+  if (!latestTarget || latestTarget.kind !== kind) return;
+  // info refresh token 已轮换说明他进程已完成刷新，直接沿用其结果
+  if (latestTarget.refreshToken !== refreshToken) return;
+  if (
+    !force &&
+    !isTokenExpiring(latestTarget.expiresAt, Date.now(), TOKEN_REFRESH_LEAD_MS[kind])
+  ) {
+    return;
+  }
   // info 先定位 provider：代理解析（每提供商覆盖）与写回共用同一记录
   const preSnapshot = readSnapshot();
   const preProviders = Array.isArray(preSnapshot.models?.providers)
@@ -281,10 +336,38 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
       ...(antigravityProjectId ? { projectId: antigravityProjectId } : {}),
     };
   }
+  // info 租约已被他进程接管时放弃写回：避免用旧刷新结果覆盖新凭证
+  if (!lease.isHeld()) {
+    aiLogger.warn(`[ide-token] 刷新租约已失效，放弃写回: providerId=${providerId} kind=${kind}`);
+    return;
+  }
   // info 写回前剥离 mock 泄漏条目（独立实例内存缓存可能为污染态，防瞬态再污染）
   const { next: sanitized } = stripLeakedMockModels(snapshot as unknown as Record<string, unknown>);
   store.set(StoreStorageKey.IdeYunaSettingsStore, sanitized);
   aiLogger.info(`[ide-token] provider 凭证已刷新: providerId=${providerId} kind=${kind}`);
+}
+
+/** 跨进程串行刷新：先取租约；租约目录异常时退化为无租约刷新 */
+async function refreshAndPersist(request: RefreshRequest): Promise<void> {
+  const runTask = (lease: OAuthRefreshLeaseContext): Promise<void> =>
+    refreshAndPersistLocked({ ...request, lease });
+  const outcome = await runOAuthRefreshWithLease<void>({
+    directory: resolveRefreshLeaseDir(),
+    key: request.providerId,
+    ttlMs: REFRESH_LEASE_TTL_MS,
+    waitMs: REFRESH_LEASE_WAIT_MS,
+    task: runTask,
+  });
+  if (outcome.status === 'executed') return;
+  if (outcome.reason === 'busy') {
+    aiLogger.info(
+      `[ide-token] 跨进程刷新租约被占用，沿用他进程结果: providerId=${request.providerId} kind=${request.kind}`,
+    );
+    return;
+  }
+  // info 租约目录不可用不阻断刷新，退化为无租约执行，避免凭证过期死亡
+  aiLogger.warn(`[ide-token] 刷新租约不可用，退化执行: providerId=${request.providerId}`);
+  await runTask({ isHeld: () => true });
 }
 
 /**
@@ -312,11 +395,11 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
       await existing;
       return;
     }
-    const task = refreshAndPersist(
-      provider.id as string,
-      target.kind,
-      target.refreshToken,
-    )
+    const task = refreshAndPersist({
+      providerId: provider.id as string,
+      kind: target.kind,
+      refreshToken: target.refreshToken,
+    })
       .catch((err) => {
         // info 刷新失败沿用旧 token，由请求侧既有错误路径兜底
         aiLogger.warn(
@@ -363,7 +446,12 @@ export async function refreshIdeProviderTokenNow(
   if (existing) {
     await existing;
   } else {
-    const task = refreshAndPersist(providerId, target.kind, target.refreshToken).finally(() => {
+    const task = refreshAndPersist({
+      providerId,
+      kind: target.kind,
+      refreshToken: target.refreshToken,
+      force: true,
+    }).finally(() => {
       inflight.delete(providerId);
     });
     inflight.set(providerId, task);

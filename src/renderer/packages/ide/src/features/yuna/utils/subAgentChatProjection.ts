@@ -5,8 +5,12 @@ import {
 	parseAgentAssistantPayloadRepaired,
 } from './agentStructuredMessage';
 
-// info 去重过滤已拆分至 subAgentReplyDedup，经本文件门面重导出保持既有 import 路径
-export { filterDuplicateSubAgentReplies } from './subAgentReplyDedup';
+// info 去重与复述折叠判定已拆分至 subAgentReplyDedup，经本文件门面重导出保持既有 import 路径
+export {
+	collectCompletedSubAgentReplies,
+	filterDuplicateSubAgentReplies,
+	isSubAgentReplyRestatement,
+} from './subAgentReplyDedup';
 
 /** 落库消息 id 中的时间戳片段（msg-<时间戳>-<角色>-<随机>） */
 const MESSAGE_ID_TIMESTAMP = /^msg-(\d{10,})-/;

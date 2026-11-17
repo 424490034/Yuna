@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 import type { GptSovitsDownloadState } from '../../../../../shared/ide/gptsovits'
+import { downloadToFile } from '../resilientDownload'
 
 /** 安装清单文件名 */
 const MANIFEST_NAME = 'engine.manifest.json'
@@ -126,50 +127,19 @@ async function downloadPart(
   signal?: AbortSignal,
 ): Promise<void> {
   throwIfAborted(signal)
-  let have = 0
-  try {
-    have = (await fsp.stat(file)).size
-  } catch {
-    have = 0
-  }
-  if (have > part.bytes) {
-    await fsp.rm(file, { force: true })
-    have = 0
-  }
-  const res = await fetch(url, {
-    headers: have > 0 ? { range: `bytes=${have}-` } : {},
+  await downloadToFile({
+    urls: [url],
+    dest: file,
+    minBytes: part.bytes,
     ...(signal ? { signal } : {}),
-  })
-  if (!res.ok || (have > 0 && res.status !== 206)) {
-    if (res.status === 416) {
-      await fsp.rm(file, { force: true })
-      return downloadPart(url, file, part, baseOffset, state, signal)
-    }
-    throw new Error(`HTTP ${res.status}`)
-  }
-  const fd = fs.openSync(file, have > 0 ? 'r+' : 'w')
-  let written = have
-  let lastTick = Date.now()
-  let lastBytes = written
-  try {
-    fs.ftruncateSync(fd, have)
-    if (res.body) {
-      for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
-        fs.writeSync(fd, chunk, 0, chunk.length, written)
-        written += chunk.length
-        state.bytesDone = baseOffset + written
-        const now = Date.now()
-        if (now - lastTick > 400) {
-          state.speed = Math.round(((written - lastBytes) / (now - lastTick)) * 1000)
-          lastTick = now
-          lastBytes = written
-        }
+    onProgress: ({ loaded, bytesPerSecond, etaSeconds }) => {
+      state.bytesDone = baseOffset + loaded
+      if (bytesPerSecond !== undefined) {
+        state.speed = bytesPerSecond
       }
-    }
-  } finally {
-    fs.closeSync(fd)
-  }
-  if (written !== part.bytes) throw new Error(`size mismatch ${written}/${part.bytes}`)
+      state.etaSeconds = etaSeconds
+    },
+  })
 }
 
 /** 安装前检查磁盘可用空间（至少 1.1 倍分片总量） */

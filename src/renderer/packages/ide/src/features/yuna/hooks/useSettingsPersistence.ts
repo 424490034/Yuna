@@ -217,6 +217,7 @@ export function useSettingsPersistence(
 				importThirdPartyConfigs: true,
 				rules: agentCustomization.rules ?? [],
 				skills: agentCustomization.skills ?? [],
+				manualSkills: agentCustomization.manualSkills ?? [],
 				subagents: agentCustomization.subagents ?? [],
 				commands: agentCustomization.commands ?? [],
 				shellPermissionMode: agentCustomization.shellPermissionMode,
@@ -246,10 +247,12 @@ export function useSettingsPersistence(
 				hideSecrets: agentCustomization.hideSecrets,
 				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				subagentPerCallModel: agentCustomization.subagentPerCallModel,
+				subagentExcludeAgentsMd: agentCustomization.subagentExcludeAgentsMd,
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
 				capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
+				skillProviderOverrides: agentCustomization.skillProviderOverrides,
 				retryFallbackModel: agentCustomization.retryFallbackModel,
 				retryFallbackOn: agentCustomization.retryFallbackOn,
 				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录
@@ -261,6 +264,15 @@ export function useSettingsPersistence(
 				compactionDisplay: agentCustomization.compactionDisplay,
 				// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
 				toolApprovalIdleTimeoutMs: agentCustomization.toolApprovalIdleTimeoutMs,
+				// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
+				modelPromptTemplates: agentCustomization.modelPromptTemplates,
+				modelDelegationTiers: agentCustomization.modelDelegationTiers,
+				// info 传输 / worker / prewalk / 账户池设置（缺省关闭或空池 = 零行为变化）
+				responsesWebSocket: agentCustomization.responsesWebSocket,
+				anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
+				subagentWorker: agentCustomization.subagentWorker,
+				prewalkImplementation: agentCustomization.prewalkImplementation,
+				accountPools: agentCustomization.accountPools,
 			},
 			editor: editorSettings,
 			team: teamSettings,

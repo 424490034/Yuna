@@ -1,4 +1,5 @@
 import { localized, t } from '../../i18n';
+import { classifyAria2TaskError } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type {
   Aria2MonitorTask,
   DownloadTaskTone,
@@ -165,6 +166,17 @@ export const toTaskView = (
       ? remainingBytes / task.downloadSpeed
       : null;
   const status = task.errorCode !== '0' ? 'error' : task.status;
+  // 是否存在需要诊断的错误
+  const hasTaskError =
+    (Boolean(task.errorCode) && task.errorCode !== '0') ||
+    task.errorMessage.trim().length > 0;
+  // 错误分类与修复建议
+  const errorDiagnosis = hasTaskError
+    ? classifyAria2TaskError({
+        errorCode: task.errorCode,
+        errorMessage: task.errorMessage,
+      })
+    : undefined;
   const isSeeding =
     task.isBitTorrent &&
     task.status === 'active' &&
@@ -188,6 +200,7 @@ export const toTaskView = (
     createdAt,
     finishedAt,
     errorMessage: task.errorMessage,
+    errorDiagnosis,
     isBitTorrent: task.isBitTorrent,
     canManageStorage: task.canManageStorage,
     uris: task.uris ?? [],

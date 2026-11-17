@@ -122,7 +122,7 @@ describe('ChatComposer 语音输入', () => {
   beforeEach(() => {
     resetVoiceTurnSignalForTests();
     lastVoiceParams = null;
-    mockedSttSettings.mockReturnValue({ enabled: false, language: 'auto' });
+    mockedSttSettings.mockReturnValue({ enabled: false, language: 'auto', submitTrigger: 'release' });
     mockedVoiceConversation.mockImplementation((params) => {
       lastVoiceParams = params;
       return makeController();
@@ -139,7 +139,7 @@ describe('ChatComposer 语音输入', () => {
 
   it('语音输入开启时麦克风可点击并开始录音', () => {
     const controller = makeController();
-    mockedSttSettings.mockReturnValue({ enabled: true, language: 'zh' });
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'zh', submitTrigger: 'release' });
     mockedVoiceConversation.mockImplementation((params) => {
       lastVoiceParams = params;
       return controller;
@@ -154,7 +154,7 @@ describe('ChatComposer 语音输入', () => {
 
   it('录音中点击麦克风结束录音并展示高亮态', () => {
     const controller = makeController({ status: 'recording' });
-    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto', submitTrigger: 'release' });
     mockedVoiceConversation.mockReturnValue(controller);
     const { container } = renderComposer(<ChatComposer {...buildProps()} />);
     const mic = container.querySelector<HTMLButtonElement>('[data-role="composer-voice-btn"]');
@@ -163,21 +163,57 @@ describe('ChatComposer 语音输入', () => {
     expect(controller.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('转写完成直接发送并标记语音轮次', () => {
+  it('转写完成直接发送并标记语音轮次', async () => {
     const onSendText = jest.fn();
-    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto', submitTrigger: 'release' });
     renderComposer(<ChatComposer {...buildProps({ onSendText })} />);
 
-    act(() => {
-      lastVoiceParams?.onTranscript('  你好  ');
+    await act(async () => {
+      await lastVoiceParams?.onTranscript('  你好  ');
     });
 
     expect(onSendText).toHaveBeenCalledWith('你好');
     expect(isVoiceTurnPending()).toBe(true);
   });
 
+  it('发送失败时抛回状态机且不标记语音轮次', async () => {
+    const onSendText = jest.fn().mockRejectedValue(new Error('send failed'));
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto', submitTrigger: 'release' });
+    renderComposer(<ChatComposer {...buildProps({ onSendText })} />);
+
+    await expect(lastVoiceParams?.onTranscript('继续')).rejects.toThrow('send failed');
+    expect(isVoiceTurnPending()).toBe(false);
+  });
+
+  it('转写命中填入策略时写入草稿且不标记语音轮次', () => {
+    const onSendText = jest.fn();
+    const setSegments = jest.fn();
+    mockedSttSettings.mockReturnValue({
+      enabled: true,
+      language: 'auto',
+      submitTrigger: 'never',
+    });
+    renderComposer(<ChatComposer {...buildProps({ onSendText, setSegments })} />);
+
+    expect(lastVoiceParams?.submitTrigger).toBe('never');
+    act(() => {
+      lastVoiceParams?.onInsert(' 继续 ');
+    });
+
+    expect(onSendText).not.toHaveBeenCalled();
+    expect(setSegments).toHaveBeenCalledTimes(1);
+    expect(isVoiceTurnPending()).toBe(false);
+    /** 与已有文本衔接时补空格，避免中英文粘连 */
+    const updater = setSegments.mock.calls[0]?.[0] as (
+      prev: Array<{ id: string; kind: 'text'; text: string }>,
+    ) => Array<{ id: string; kind: 'text'; text: string }>;
+    expect(updater([{ id: 'seg-1', kind: 'text', text: '你好' }])).toEqual([
+      { id: 'seg-1', kind: 'text', text: '你好 继续' },
+    ]);
+  });
+
   it('错误信息以可读文本展示', () => {
-    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto', submitTrigger: 'release' });
     mockedVoiceConversation.mockReturnValue(
       makeController({ error: { key: 'app.voiceErrPermission' } }),
     );

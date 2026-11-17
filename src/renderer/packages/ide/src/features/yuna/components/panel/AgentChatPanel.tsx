@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
+import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
 import { AdvisorNoteCard } from './AdvisorNoteCard';
@@ -49,7 +50,7 @@ import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
-import { UserInputRequestDialog } from './UserInputRequestDialog';
+import { AskFormDialog } from './AskFormDialog';
 // info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -137,12 +138,15 @@ import {
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
+	collectCompletedSubAgentReplies,
 	collectCompactionAnchorIndices,
 	filterDuplicateSubAgentReplies,
 	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
 	hasSubAgentContent,
+	isSubAgentReplyRestatement,
 } from '../../utils/subAgentChatProjection';
+import { extractAssistantTextForDisplay } from '../../utils/agentStructuredMessage';
 
 type SharedComposerProps = Omit<
 	ComponentProps<typeof ChatComposer>,
@@ -216,6 +220,8 @@ export type AgentChatPanelProps = {
 		parts?: UserMessagePart[],
 		messageId?: string
 	) => void;
+	/** 原生续跑：让模型接着最近一轮产出继续执行 */
+	onContinueTurn?: (assistantMessageIndex: number) => void;
 	/** 回退/撤销后刷新指定会话消息 */
 	onReloadThreadMessages?: (threadId: string) => Promise<void> | void;
 	/** 分叉后打开新会话 */
@@ -307,7 +313,7 @@ export type AgentChatPanelProps = {
 	teamTurns?: TeamSessionSnapshot[];
 	onSelectTeamExpert: (taskId: string) => void;
 	agentSession: AgentSessionState | null;
-	onSelectAgentSession: (agentId: string | null) => void;
+	onSelectAgentSession: (agentId: string | null, scopeAgentIds?: string[]) => void;
 	onTeamPlanApprove: (proposalId: string, feedback?: string) => void;
 	onTeamPlanReject: (proposalId: string, feedback?: string) => void;
 	onChatPanelDropFiles: (files: File[]) => Promise<void>;
@@ -453,6 +459,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onStartInlineResend,
 	onRetryFailedAssistant,
 	onRetryTurn,
+	onContinueTurn,
 	onReloadThreadMessages,
 	onOpenThread,
 	onOpenWorkspaceFile,
@@ -557,6 +564,36 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
 	);
+	// info 可参与复述折叠的子代理回复（失败/中止不参与，异常说明必须保持可见）
+	const subAgentRepliesForFold = useMemo(
+		() => collectCompletedSubAgentReplies(agentSession?.agentsById),
+		[agentSession?.agentsById]
+	);
+	// info 主要复述子代理回复的父级消息：渲染为一行汇总条，展开后仍可见完整原文
+	const foldedSubAgentMessages = useMemo(() => {
+		const folded = new Map<ChatMessage, string>();
+		if (subAgentRepliesForFold.length === 0) {
+			return folded;
+		}
+		for (const message of chatVisiblePersistedMessages) {
+			if (message.role !== 'assistant') {
+				continue;
+			}
+			// info 失败/中止轮与错误行属于异常说明，不折叠
+			if (message.status === 'failed' || message.status === 'aborted') {
+				continue;
+			}
+			if (isChatAssistantErrorLine(message.content, t)) {
+				continue;
+			}
+			// info 结构化助手消息需先投影为可读文本再判定，原文是 JSON 包络
+			const displayText = extractAssistantTextForDisplay(message.content);
+			if (displayText && isSubAgentReplyRestatement(displayText, subAgentRepliesForFold)) {
+				folded.set(message, displayText);
+			}
+		}
+		return folded;
+	}, [chatVisiblePersistedMessages, subAgentRepliesForFold, t]);
 	// 是否存在活动中子 Agent（Agent 工具产物）：区分「子任务执行中」与主循环「执行工具中」指示文案；
 	// 宿主条目（主循环会话，恒 running）无子任务内容，必须排除，否则文案永远显示「子任务执行中」
 	const hasActiveSubAgent = useMemo(
@@ -755,13 +792,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			<div className="ref-sub-agent-task-card-grid">
 				{gridAgents.map((agent) => {
 					const selected = agentSession?.selectedAgentId === agent.id;
+					// info 点击卡片时以同组 agent id 作为详情导航作用域，避免详情覆盖整会话所有轮次子任务
 					return (
 						<button
 							key={agent.id}
 							type="button"
 							className={`ref-sub-agent-task-card ref-sub-agent-task-card--${agent.status}${selected ? ' is-selected' : ''}`}
 							aria-pressed={selected}
-							onClick={() => onSelectAgentSession(agent.id)}
+							onClick={() => onSelectAgentSession(agent.id, gridAgents.map((item) => item.id))}
 						>
 							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
 								{agentStatusLabel(t, agent.status)}
@@ -858,6 +896,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		shell: appShell,
 		onEditResend: onStartInlineResend,
 		onRetryTurn,
+		onContinueTurn,
 		onRewind: rewindSession.open,
 		onFork: (messageId) => void rewindSession.forkFrom(messageId),
 	});
@@ -2149,7 +2188,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
-			// info 朗读入口仅对完成态且有正文的助手消息展示
+			// info 纯复述子代理回复的父级消息：折叠为一行汇总条，不重复主对话产物
+			const foldedSubAgentText = m.role === 'assistant' ? foldedSubAgentMessages.get(m) : undefined;
+			const foldedSubAgentMessage = foldedSubAgentText !== undefined;
+			// info 朗读入口仅对完成态且有正文的助手消息展示（折叠条不提供朗读）
 			const speakKey = `speak-${conversationRenderKey}-${i}`;
 			const canSpeak =
 				m.role === 'assistant' &&
@@ -2157,6 +2199,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!agentWorkingEmptyAssistant &&
 				!pendingEmptyAssistant &&
 				!isFailedPartial &&
+				!foldedSubAgentMessage &&
 				!isChatAssistantErrorLine(m.content, t) &&
 				!(isLast && awaitingReply);
 
@@ -2200,6 +2243,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									/>
 								) : null}
 							</>
+						) : foldedSubAgentMessage ? (
+							<SubAgentDigestCard content={foldedSubAgentText} />
 						) : (
 							<ChatMarkdown
 								content={m.content}
@@ -2235,21 +2280,40 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id ? (
 							<div className="ref-msg-actions-row">
-								{canSpeak ? (
-									<AssistantSpeakButton
-										state={speechPlayback.stateFor(speakKey)}
-										failed={speechPlayback.failedKey === speakKey}
-										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
-									/>
-								) : null}
-								{i === reviewBarAnchorIndex ? (
-									<ReviewChangesButton
-										visible={reviewChangesVisible}
-										onToggle={handleToggleReviewChanges}
-									/>
-								) : null}
+								<TurnActionsBar
+									items={m.id ? turnActions.actionsFor(i) : []}
+									ariaLabel={turnActionsMenuLabel}
+									onRun={(action) => turnActions.runAction(i, action)}
+									className="ref-turn-actions--assistant"
+									active={
+										(i === reviewBarAnchorIndex && reviewChangesVisible) ||
+										speechPlayback.stateFor(speakKey) === 'playing' ||
+										speechPlayback.stateFor(speakKey) === 'pending'
+									}
+									extraActions={
+										canSpeak || i === reviewBarAnchorIndex ? (
+											<>
+												{canSpeak ? (
+													<AssistantSpeakButton
+														inline
+														state={speechPlayback.stateFor(speakKey)}
+														failed={speechPlayback.failedKey === speakKey}
+														onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+													/>
+												) : null}
+												{i === reviewBarAnchorIndex ? (
+													<ReviewChangesButton
+														inline
+														visible={reviewChangesVisible}
+														onToggle={handleToggleReviewChanges}
+													/>
+												) : null}
+											</>
+										) : undefined
+									}
+								/>
 							</div>
 						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
@@ -2308,13 +2372,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							/>
 						) : null}
 					</div>
-					{m.id ? (
-						<TurnActionsBar
-							items={turnActions.actionsFor(i)}
-							ariaLabel={turnActionsMenuLabel}
-							onRun={(action) => turnActions.runAction(i, action)}
-						/>
-					) : null}
 					{turnActionsMenuIndex === i ? (
 						<TurnActionsContextMenu
 							items={turnActions.actionsFor(i)}
@@ -3178,7 +3235,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 			{hasConversation && userInputRequest ? (
-				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
+				<AskFormDialog
+					request={userInputRequest}
+					onSubmit={onUserInputSubmit}
+					askReadAloud={dividerAgentCustomization.askReadAloud === true}
+				/>
 			) : null}
 
 			{wizardPending?.kind === 'create-skill' ? (

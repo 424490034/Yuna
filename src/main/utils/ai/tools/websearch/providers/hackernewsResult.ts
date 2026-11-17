@@ -123,10 +123,23 @@ export function mapHackerNewsHit(
 ): SearchResultItem | undefined {
   if (!hit.objectID) return undefined;
   const url = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
+  const publishedDate = hit.createdAt;
   if (kind === 'story') {
-    return { title: hit.title || url, url, content: storyContent(hit), sourceInput };
+    return {
+      title: hit.title || url,
+      url,
+      content: storyContent(hit),
+      sourceInput,
+      ...(publishedDate ? { publishedDate } : {}),
+    };
   }
-  return { title: commentTitle(hit), url, content: commentContent(hit), sourceInput };
+  return {
+    title: commentTitle(hit),
+    url,
+    content: commentContent(hit),
+    sourceInput,
+    ...(publishedDate ? { publishedDate } : {}),
+  };
 }
 
 // 合并 story 与 comment：story 占半数槽位，另一类数量不足时互相回填

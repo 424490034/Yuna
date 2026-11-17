@@ -9,7 +9,7 @@ import type {
   WebSearchProviderOverrides,
 } from '../../_shared/webSearchTypes';
 import type { EngineConfig } from '../../websearch/engine';
-import { DEFAULT_TIMEOUT_MS } from '../../websearch/engine';
+import { resolveSearchTimeoutMs } from '../../websearch/timeoutCore';
 import { PROVIDER_IDS } from '../../websearch/providers/registry';
 import { WebSearchConfigStore } from '../../../../nodeServer/store/ai/webSearch';
 import type { WebSearchStoreConfig } from '../../../../nodeServer/store/ai/webSearch';
@@ -21,7 +21,7 @@ const STORE_CONFIG_TTL_MS = 30_000;
 // 显式内存覆盖（设置页保存时写入，优先于库内配置）
 let providerOverrides: WebSearchProviderOverrides = {};
 
-// 执行配置（结果数量/域名过滤/压缩）
+// 执行配置（结果数量/域名过滤/压缩/检索超时）
 let executionConfig: WebSearchExecutionConfig = {
   maxResults: 5,
   excludeDomains: [],
@@ -138,7 +138,10 @@ export async function resolveProviderOverrides(): Promise<WebSearchProviderOverr
 }
 
 // 由覆盖集合构造引擎配置（Key/baseUrl/超时/域名过滤）
-function toEngineConfig(overrides: WebSearchProviderOverrides): EngineConfig {
+function toEngineConfig(
+  overrides: WebSearchProviderOverrides,
+  timeoutSeconds?: unknown,
+): EngineConfig {
   const keysByProvider: Record<string, string> = {};
   const baseUrlByProvider: Record<string, string> = {};
   for (const [id, override] of Object.entries(overrides)) {
@@ -157,12 +160,17 @@ function toEngineConfig(overrides: WebSearchProviderOverrides): EngineConfig {
   return {
     keysByProvider,
     baseUrlByProvider,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
+    // info 显式执行配置 > 库内配置 > 缺省 60s
+    timeoutMs: resolveSearchTimeoutMs(timeoutSeconds ?? executionConfig.timeoutSeconds),
     excludeDomains: executionConfig.excludeDomains,
   };
 }
 
 // 解析引擎配置（首次调用无需用户先保存即可读取库内 Key）
 export async function resolveEngineConfig(): Promise<EngineConfig> {
-  return toEngineConfig(await resolveProviderOverrides());
+  const storeConfig = await loadStoreConfig();
+  return toEngineConfig(
+    await resolveProviderOverrides(),
+    executionConfig.timeoutSeconds ?? storeConfig?.timeoutSeconds,
+  );
 }

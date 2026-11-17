@@ -10,9 +10,9 @@ import { join } from 'node:path';
 // info ideChatService 源码（接线契约断言数据源）
 const chatServiceSource = readFileSync(join(__dirname, '..', 'ideChatService.ts'), 'utf8');
 
-/** 取源码中 anchor 首次出现的下标（缺失时报 -1 便于定位） */
-function indexOfOrThrow(anchor: string): number {
-  const index = chatServiceSource.indexOf(anchor);
+/** 取源码中 anchor 从 from 起首次出现的下标（缺失时报 -1 便于定位） */
+function indexOfOrThrow(anchor: string, from = 0): number {
+  const index = chatServiceSource.indexOf(anchor, from);
   expect(index).toBeGreaterThanOrEqual(0);
   return index;
 }
@@ -98,7 +98,10 @@ describe('子代理成本闸接线（失败/中止轮补账防漏计）', () => 
 
   it('catch 路径以步级累计补账（未入账且门启用时补 costGate recordTurn + 遥测 + 归因 + 观测）', () => {
     const catchIdx = indexOfOrThrow('} catch (err) {\n              // info 异常路径清理：停止超时计时器');
-    const block = chatServiceSource.slice(catchIdx, catchIdx + 2600);
+    // info 以 catch 块内下一个唯一锚点收边界，避免字符窗口随补账字段增长而截断
+    const catchEnd = indexOfOrThrow('// info 中断语义映射：AbortError/中止信号', catchIdx);
+    expect(catchEnd).toBeGreaterThan(catchIdx);
+    const block = chatServiceSource.slice(catchIdx, catchEnd);
     // info 防双计门：try 成功收口（subRoundAccounted）或无门上下文时跳过
     expect(block).toContain('if (subGateArmedRound && !subRoundAccounted && subGateModelIdRound)');
     // info 以步级累计用量聚合补账

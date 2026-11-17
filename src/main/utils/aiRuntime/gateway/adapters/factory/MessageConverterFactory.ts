@@ -66,7 +66,9 @@ export class MessageConverterFactory {
     options: ConverterOptions = {}
   ): IMessageConverter<InputParamsMap[T]> {
     if (format === 'openai') {
-      return new OpenAiMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new OpenAiMessageConverter({
+        capabilities: options.capabilities
+      }) as IMessageConverter<InputParamsMap[T]>
     }
     if (format === 'openai-responses') {
       return new OpenAiResponsesMessageConverter() as IMessageConverter<InputParamsMap[T]>

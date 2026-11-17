@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
+import { disposeSettingsScopedRuntime } from '../../../aiRuntime/ide/settings/settingsScopedService';
 import {
   getYunaWindowSurfaceById,
   focusYunaWindowById,
@@ -94,6 +95,7 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
       const closingRoot = readIdeRootForWindow(yunaWinId);
       if (closingRoot) {
         clearGitContextCacheForRoot(closingRoot);
+        disposeSettingsScopedRuntime(closingRoot);
       }
       registerWindowRoot(yunaWinId, null);
       // info 非 editor 窗口沿用既有全局语义：全局根同步清空（未迁移的全局读者与重启种子依赖）
@@ -107,6 +109,7 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
     const snapshot = readSnapshot();
     if (snapshot.root) {
       clearGitContextCacheForRoot(snapshot.root);
+      disposeSettingsScopedRuntime(snapshot.root);
     }
     snapshot.root = null;
     writeSnapshot(snapshot);

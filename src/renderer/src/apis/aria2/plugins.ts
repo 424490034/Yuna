@@ -1,6 +1,10 @@
 import { useRequest } from '../../hooks/useRequest';
 import { DOWNLOAD_PLUGIN_ROUTES } from '../../../../main/utils/nodeServer/server/aria2/plugins/routes';
 import type {
+  ExecuteDownloadPluginCommandRequest,
+  ExecuteDownloadPluginCommandResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/command';
+import type {
   UpdateDownloadPluginConfigRequest,
   UpdateDownloadPluginConfigResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/config';
@@ -23,6 +27,11 @@ import type {
   GetDownloadPluginLogsResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/logs';
 import type {
+  DownloadPluginPermissionAction,
+  DownloadPluginPermissionsRequest,
+  DownloadPluginPermissionsResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/permissions';
+import type {
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/toggle';
@@ -31,11 +40,22 @@ import type {
   UninstallDownloadPluginResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/uninstall';
 import type {
+  MarketplaceSourceRequest,
+  MarketplaceSourceResponse,
+  RemoteMarketplaceInstallRequest,
+  RemoteMarketplaceInstallResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/remoteMarketplace';
+import type {
+  RemoteMarketplaceResult,
+} from '../../../../main/utils/downloadPlugins/marketplaceRemote/types';
+import type {
   UpdateDownloadPluginRequest,
   UpdateDownloadPluginResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/update';
 
 export type {
+  ExecuteDownloadPluginCommandRequest,
+  ExecuteDownloadPluginCommandResponse,
   UpdateDownloadPluginConfigRequest,
   UpdateDownloadPluginConfigResponse,
   GetDownloadPluginDiagnosticsRequest,
@@ -46,6 +66,14 @@ export type {
   ListDownloadPluginMarketplaceResponse,
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,
+  DownloadPluginPermissionsRequest,
+  DownloadPluginPermissionsResponse,
+  DownloadPluginPermissionAction,
+  MarketplaceSourceRequest,
+  MarketplaceSourceResponse,
+  RemoteMarketplaceInstallRequest,
+  RemoteMarketplaceInstallResponse,
+  RemoteMarketplaceResult,
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,
   UninstallDownloadPluginRequest,
@@ -69,6 +97,66 @@ export const useDownloadPluginMarketplace = () =>
     method: 'post',
     data: null,
   });
+
+/** 读取远程市场源 */
+export const useDownloadPluginMarketplaceSource = () =>
+  useRequest<MarketplaceSourceResponse, null>({
+    url: DOWNLOAD_PLUGIN_ROUTES.marketplaceSource,
+    method: 'post',
+    data: null,
+  });
+
+/** 保存远程市场源 */
+export const useSaveDownloadPluginMarketplaceSource = () =>
+  useRequest<MarketplaceSourceResponse, MarketplaceSourceRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.marketplaceSource,
+      method: 'post',
+      data: { url: '', channel: 'stable' },
+    },
+    { manual: true },
+  );
+
+/** 查询远程市场 */
+export const useDownloadPluginRemoteMarketplace = () =>
+  useRequest<RemoteMarketplaceResult, null>({
+    url: DOWNLOAD_PLUGIN_ROUTES.marketplaceRemote,
+    method: 'post',
+    data: null,
+  });
+
+/** 强制刷新远程市场 */
+export const useRefreshDownloadPluginRemoteMarketplace = () =>
+  useRequest<RemoteMarketplaceResult, null>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteRefresh,
+      method: 'post',
+      data: null,
+    },
+    { manual: true },
+  );
+
+/** 安装远程市场插件 */
+export const useInstallDownloadPluginRemote = () =>
+  useRequest<RemoteMarketplaceInstallResponse, RemoteMarketplaceInstallRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteInstall,
+      method: 'post',
+      data: { id: '' },
+    },
+    { manual: true },
+  );
+
+/** 更新远程市场插件 */
+export const useUpdateDownloadPluginRemote = () =>
+  useRequest<RemoteMarketplaceInstallResponse, RemoteMarketplaceInstallRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteUpdate,
+      method: 'post',
+      data: { id: '' },
+    },
+    { manual: true },
+  );
 
 /** 启用或停用插件 */
 export const useToggleDownloadPlugin = () =>
@@ -102,6 +190,28 @@ export const useDownloadPluginLogs = (id: string, limit = 100) =>
     method: 'post',
     data: { id, limit },
   });
+
+/** 查询插件权限 */
+export const useDownloadPluginPermissions = () =>
+  useRequest<DownloadPluginPermissionsResponse, DownloadPluginPermissionsRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.permissions,
+      method: 'post',
+      data: { id: '', action: 'get' },
+    },
+    { manual: true },
+  );
+
+/** 更新插件权限 */
+export const useUpdateDownloadPluginPermissions = () =>
+  useRequest<DownloadPluginPermissionsResponse, DownloadPluginPermissionsRequest>(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.permissions,
+      method: 'post',
+      data: { id: '', action: 'update', grants: {} },
+    },
+    { manual: true },
+  );
 
 /** 安装外部插件 */
 export const useInstallDownloadPlugin = () =>
@@ -146,3 +256,17 @@ export const useDownloadPluginDiagnostics = () =>
     method: 'post',
     data: {},
   });
+
+/** 执行插件命令 */
+export const useExecuteDownloadPluginCommand = () =>
+  useRequest<
+    ExecuteDownloadPluginCommandResponse,
+    ExecuteDownloadPluginCommandRequest
+  >(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.command,
+      method: 'post',
+      data: { pluginId: '', commandId: '', payload: null },
+    },
+    { manual: true },
+  );

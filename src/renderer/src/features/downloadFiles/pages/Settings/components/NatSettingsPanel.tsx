@@ -33,7 +33,7 @@ const PROTOCOL_OPTIONS = localized([
   { label: "Auto (UPnP + NAT-PMP)", value: 'auto' },
   { label: 'UPnP', value: 'upnp' },
   { label: 'NAT-PMP', value: 'natpmp' },
-  { label: "PCP (currently unavailable)", value: 'pcp' },
+  { label: "PCP", value: 'pcp' },
 ]);
 
 /** 将文本行拆为列表 */
@@ -153,7 +153,7 @@ export const NatSettingsPanel: React.FC = () => {
             ))}
           </BadgeRow>
           <RowHint>
-            {t("PCP is not implemented; selecting PCP falls back to UPnP/NAT-PMP.")}
+            {t("PCP uses RFC 6887 when selected; switch back if your router does not support it.")}
           </RowHint>
         </StatusCard>
       </PanelSection>

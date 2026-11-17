@@ -2,7 +2,7 @@
  * WebSearchProviderDrawer.test — 网页搜索源富配置抽屉契约测试
  * 覆盖：分组渲染 / 外链 / 字段显示条件 / 测试连接状态 / 默认源保存
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
@@ -96,6 +96,28 @@ describe('WebSearchProviderDrawer 网页搜索源抽屉', () => {
     expect(screen.queryByLabelText('SearXNG')).not.toBeInTheDocument();
     expect(screen.getByLabelText('SearXNG Base URL')).toBeInTheDocument();
     expect(screen.getByLabelText('Ollama Base URL')).toBeInTheDocument();
+  });
+
+  // info Keenable 无 Key 时状态为免费，且保留可选 Key 输入
+  it('Keenable 无 Key 时展示免费徽标与可选 Key 输入', () => {
+    renderDrawer();
+    const card = screen.getByText('Keenable').closest('section') as HTMLElement;
+    expect(within(card).getByText('免费')).toBeInTheDocument();
+    expect(within(card).getByLabelText('Keenable')).toBeInTheDocument();
+  });
+
+  // info Keenable 配置 Key 后状态切换为已配置
+  it('Keenable 配置 Key 后展示已配置徽标', () => {
+    const config: WebSearchStoreConfig = {
+      ...BASE_CONFIG,
+      providers: [
+        ...BASE_CONFIG.providers,
+        { id: 'keenable', name: 'Keenable', type: 'search', apiKey: 'keen-key', baseUrl: 'https://api.keenable.ai', enabled: true },
+      ],
+    };
+    renderDrawer({ config });
+    const card = screen.getByText('Keenable').closest('section') as HTMLElement;
+    expect(within(card).getByText('已配置')).toBeInTheDocument();
   });
 
   // info 测试按钮 loading 态后展示耗时与样例

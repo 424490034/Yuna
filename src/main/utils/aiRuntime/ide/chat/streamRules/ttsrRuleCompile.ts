@@ -1,0 +1,174 @@
+/**
+ * 流规则编译
+ *
+ * 把外部配置编译为可执行规则：非法正则只记录问题并跳过该模式，
+ * 其余规则继续生效；白名单存在时仅名单内规则参与匹配。
+ */
+import type {
+  CompiledTtsrStreamRule,
+  TtsrRepeatPolicy,
+  TtsrRuleCompileIssue,
+  TtsrStreamAction,
+  TtsrStreamRule,
+  TtsrStreamSource,
+} from './ttsrRuleTypes';
+
+/** 合法来源集合 */
+const VALID_SOURCES: ReadonlySet<string> = new Set(['text']);
+
+/** 合法动作集合 */
+const VALID_ACTIONS: ReadonlySet<string> = new Set(['warn', 'interrupt', 'replace']);
+
+/** 编译结果 */
+export interface TtsrRuleCompileResult {
+  /** 可执行规则 */
+  rules: CompiledTtsrStreamRule[];
+  /** 被跳过的异常规则问题 */
+  issues: TtsrRuleCompileIssue[];
+}
+
+/** 判断是否合法来源 */
+function isStreamSource(value: string): value is TtsrStreamSource {
+  return VALID_SOURCES.has(value);
+}
+
+/** 判断是否合法动作 */
+function isStreamAction(value: string): value is TtsrStreamAction {
+  return VALID_ACTIONS.has(value);
+}
+
+/** 归一化作用域（缺省仅正文） */
+function normalizeScopes(scope: TtsrStreamRule['scope']): ReadonlySet<TtsrStreamSource> {
+  if (scope === undefined) {
+    return new Set<TtsrStreamSource>(['text']);
+  }
+  const raw = typeof scope === 'string' ? [scope] : [...scope];
+  const scopes = raw.filter(isStreamSource);
+  return new Set(scopes.length > 0 ? scopes : ['text']);
+}
+
+/** 归一化正则标志（自动补 g，移除不支持跨块保留的 y） */
+function normalizeFlags(flags: string | undefined): string {
+  const unique = [...new Set((flags ?? '').split(''))].join('');
+  const withoutSticky = unique.replace(/y/g, '');
+  return withoutSticky.includes('g') ? withoutSticky : `${withoutSticky}g`;
+}
+
+/** 归一化重复策略（缺省 once） */
+function normalizeRepeat(repeat: TtsrRepeatPolicy | undefined): TtsrRepeatPolicy {
+  if (repeat === 'always' || repeat === 'once') {
+    return repeat;
+  }
+  if (typeof repeat === 'number' && Number.isFinite(repeat) && repeat >= 1) {
+    return Math.floor(repeat);
+  }
+  return 'once';
+}
+
+/** 推断动作（缺省按 replacement 判定） */
+function resolveAction(rule: TtsrStreamRule): TtsrStreamAction {
+  if (rule.action !== undefined && isStreamAction(rule.action)) {
+    return rule.action;
+  }
+  return rule.replacement !== undefined ? 'replace' : 'warn';
+}
+
+/** 估算模式最大跨度（用于跨块扫描回退窗口） */
+function estimateMaxPatternChars(pattern: string): number {
+  return Math.min(512, Math.max(16, pattern.length * 2));
+}
+
+/** 归一化模式清单 */
+function normalizePatterns(rule: TtsrStreamRule): string[] {
+  const raw = typeof rule.pattern === 'string' ? [rule.pattern] : [...rule.pattern];
+  return raw.map((item) => item.trim()).filter((item) => item.length > 0);
+}
+
+/**
+ * 编译单条规则
+ *
+ * @param rule 原始规则
+ * @returns 可执行规则与问题清单
+ */
+export function compileTtsrRule(rule: TtsrStreamRule): {
+  compiled?: CompiledTtsrStreamRule;
+  issues: TtsrRuleCompileIssue[];
+} {
+  if (rule.enabled === false) {
+    return { issues: [] };
+  }
+  const patterns = normalizePatterns(rule);
+  if (patterns.length === 0) {
+    return {
+      issues: [{ ruleName: rule.name, pattern: '', reason: '规则缺少有效模式' }],
+    };
+  }
+  const flags = normalizeFlags(rule.flags);
+  const validPatterns: string[] = [];
+  const issues: TtsrRuleCompileIssue[] = [];
+  for (const pattern of patterns) {
+    try {
+      // info 仅做语法校验，实际匹配使用每流独立实例
+      new RegExp(pattern, flags);
+      validPatterns.push(pattern);
+    } catch (error) {
+      issues.push({
+        ruleName: rule.name,
+        pattern,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  if (validPatterns.length === 0) {
+    return { issues };
+  }
+  return {
+    compiled: {
+      name: rule.name,
+      patterns: validPatterns,
+      flags,
+      action: resolveAction(rule),
+      scopes: normalizeScopes(rule.scope),
+      ...(rule.correction?.trim() ? { correction: rule.correction.trim() } : {}),
+      ...(rule.replacement !== undefined ? { replacement: rule.replacement } : {}),
+      repeat: normalizeRepeat(rule.repeat),
+      maxPatternChars: Math.max(...validPatterns.map(estimateMaxPatternChars)),
+    },
+    issues,
+  };
+}
+
+/**
+ * 批量编译规则并应用白名单
+ *
+ * @param input 规则清单与可选白名单
+ * @returns 可执行规则与问题清单
+ */
+export function compileTtsrRules(input: {
+  rules: readonly TtsrStreamRule[];
+  allowRules?: readonly string[];
+}): TtsrRuleCompileResult {
+  const allow =
+    input.allowRules === undefined ? undefined : new Set(input.allowRules.map((name) => name.trim()));
+  const rules: CompiledTtsrStreamRule[] = [];
+  const issues: TtsrRuleCompileIssue[] = [];
+  const seen = new Set<string>();
+  for (const rule of input.rules) {
+    const name = rule.name.trim();
+    if (name.length === 0 || seen.has(name) || (allow !== undefined && !allow.has(name))) {
+      continue;
+    }
+    seen.add(name);
+    const result = compileTtsrRule({ ...rule, name });
+    issues.push(...result.issues);
+    if (result.compiled) {
+      rules.push(result.compiled);
+    }
+  }
+  return { rules, issues };
+}
+
+/** 为单条流克隆规则正则实例（避免并发流共享 lastIndex） */
+export function cloneRuleRegexes(rule: CompiledTtsrStreamRule): RegExp[] {
+  return rule.patterns.map((pattern) => new RegExp(pattern, rule.flags));
+}

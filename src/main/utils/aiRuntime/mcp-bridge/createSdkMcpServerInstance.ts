@@ -198,11 +198,11 @@ export async function createSdkMcpServerInstance(
     const { name, arguments: args } = request.params;
     try {
       logger.info('[SdkMcpBridge] getting prompt', { mcpId, prompt: name });
-      return (await McpClientRuntime.getPrompt(
-        mcpId,
+      return (await McpClientRuntime.getPrompt({
+        serverId: mcpId,
         name,
         args,
-      )) as unknown as ServerResult;
+      })) as unknown as ServerResult;
     } catch (error) {
       logger.error('[SdkMcpBridge] failed to get prompt', {
         mcpId,

@@ -111,9 +111,11 @@ export function detectExactSuffixCycle(
     // info 短环保留 180 字符 / 4 次重复灵敏度；长环与关闭短环灵敏度时要求 3 次重复且 1024 重复字符
     const shortUnit = shortCycle && len <= EXACT_SHORT_MAX_UNIT;
     const minCount = shortUnit ? 4 : 3;
-    const minChars = shortUnit ? EXACT_SHORT_MIN_REPEATED_CHARS : EXACT_LONG_MIN_REPEATED_CHARS;
     if (count < minCount) continue;
     const unit = text.slice(-len);
+    // info 跨行短环按长环字符量级判定：摘要态整行状态重复属正常节律
+    const minChars =
+      shortUnit && !unit.includes('\n') ? EXACT_SHORT_MIN_REPEATED_CHARS : EXACT_LONG_MIN_REPEATED_CHARS;
     if (/\p{L}|\p{Extended_Pictographic}/u.test(unit)) {
       if (len * count >= minChars) return [unit, count];
       continue;

@@ -32,6 +32,10 @@ export interface CompactionPersistDeps {
     signature?: string;
     /** 工具集修订号（可缺省） */
     toolsRevision?: string;
+    /** 压缩产物归属 provider（可缺省） */
+    provider?: string;
+    /** 压缩产物适配器协议（可缺省） */
+    apiProtocol?: string;
     /** provider 报告用量（可缺省） */
     usage?: { inputTokens?: number; outputTokens?: number };
   }) => Promise<{ id: string; parentId: string | null; ok: boolean }>;
@@ -59,6 +63,10 @@ export interface CompactionPersistInput {
   signature?: string;
   /** 工具集修订号（可缺省，工具变更后原生回放失效） */
   toolsRevision?: string;
+  /** 压缩产物归属 provider（可缺省，跨 provider 回放判定） */
+  provider?: string;
+  /** 压缩产物适配器协议（可缺省，provider 绑定载荷判定） */
+  apiProtocol?: string;
   /** provider 报告用量（可缺省） */
   usage?: { inputTokens?: number; outputTokens?: number };
 }
@@ -115,6 +123,8 @@ export async function persistCompactionEntryCore(
     ...(input.line ? { line: input.line } : {}),
     ...(input.signature ? { signature: input.signature } : {}),
     ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.apiProtocol ? { apiProtocol: input.apiProtocol } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
   });
   if (!result.ok) {

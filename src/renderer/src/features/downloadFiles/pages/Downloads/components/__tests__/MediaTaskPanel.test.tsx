@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { setCurrentLocale } from '../../../../i18n';
+import { setCurrentLocale, t } from '../../../../i18n';
 import type { MediaDownloadTask } from '../../../../../../apis/aria2/media';
 import { MediaTaskPanel } from '../MediaTaskPanel';
 
@@ -37,6 +37,20 @@ describe('MediaTaskPanel', () => {
       <MediaTaskPanel tasks={[]} pendingIds={[]} onCancel={jest.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('空态展示新建媒体任务入口', () => {
+    const onCreateTask = jest.fn();
+    render(
+      <MediaTaskPanel
+        tasks={[]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onCreateTask={onCreateTask}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('New media task') }));
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
   });
 
   it('展示文件名、状态、进度、速度与取消按钮', () => {
@@ -80,6 +94,35 @@ describe('MediaTaskPanel', () => {
     expect(screen.getByText('已失败')).toBeInTheDocument();
     expect(screen.getByText('FFmpeg 退出码 1')).toBeInTheDocument();
     expect(screen.queryByText('取消')).not.toBeInTheDocument();
+  });
+
+  it('下载中显示暂停，暂停后显示恢复', () => {
+    const onPause = jest.fn();
+    const onResume = jest.fn();
+    const { rerender } = render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onPause={onPause}
+        onResume={onResume}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Pause') }));
+    expect(onPause).toHaveBeenCalledWith('media-1');
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[createTask({ status: 'paused' })]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onPause={onPause}
+        onResume={onResume}
+      />,
+    );
+    expect(screen.getByText(t('Paused'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('Resume') }));
+    expect(onResume).toHaveBeenCalledWith('media-1');
   });
 
   it('取消中的任务显示 loading', () => {

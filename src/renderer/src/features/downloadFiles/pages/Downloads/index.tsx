@@ -1,5 +1,11 @@
 import { t } from '../../i18n';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
 import type { MenuProps } from 'antd';
@@ -17,9 +23,16 @@ import { useDownloadViewPreferences } from './hooks/useDownloadViewPreferences';
 import { useDownloadsSelection } from './hooks/useDownloadsSelection';
 import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
+import { useDownloadsKeyboard } from './hooks/useDownloadsKeyboard';
+import {
+  DEFAULT_RETRY_MAX_ATTEMPTS,
+  useRetryQueue,
+} from './hooks/useRetryQueue';
 import { DownloadTable } from './components/DownloadTable';
 import { MediaTaskPanel } from './components/MediaTaskPanel';
-import { DownloadsTitle, DownloadsToolbar } from './components/DownloadsToolbar';
+import { DownloadsTitle } from './components/DownloadsTitle';
+import { DownloadsToolbar } from './components/DownloadsToolbar';
+import { RetryQueuePanel } from './components/RetryQueuePanel';
 import { StatusBar } from './components/StatusBar';
 import { Inspector } from './components/Inspector';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -28,7 +41,7 @@ import { MagnetFileSelectionDialog } from './components/MagnetFileSelectionDialo
 import { TaskBatchResultDialog } from './components/TaskBatchResultDialog';
 import type { BtStorageMode } from './components/BtStorageDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
-import type { DownloadTaskView, DownloadTypeFilter } from './types';
+import type { DownloadTaskView } from './types';
 import { useGetTaskFiles } from '../../../../apis/aria2/query';
 import { useProjectOpenExplorer } from '../../../../apis/basicsOrder';
 import { buildTaskPrefill } from '../../components/AddTaskDialog/prefill';
@@ -142,9 +155,7 @@ export const DownloadsPage: React.FC = () => {
   const magnetSelection = useMagnetMetadataSelection();
   const stats = useDownloadStats();
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<DownloadTypeFilter>('all');
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [inspectorVisible, setInspectorVisible] = useState(false);
   // 待确认的操作
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(
     null,
@@ -163,7 +174,36 @@ export const DownloadsPage: React.FC = () => {
     setColumnWidth,
     resetColumns,
     setSort,
+    setInspectorVisible,
+    setStatusFilters,
+    toggleStatusFilter,
+    setTypeFilters,
+    toggleTypeFilter,
+    clearFilters,
   } = useDownloadViewPreferences();
+  const inspectorVisible = preferences.inspectorVisible;
+
+  // 当前筛选与排序后的可见任务，选择与批量操作只能作用于该范围
+  const { sorted, counts, typeCounts } = useMemo(
+    () =>
+      filterAndSortTasks({
+        tasks,
+        statusFilters: preferences.statusFilters,
+        typeFilters: preferences.typeFilters,
+        search,
+        sortColumn: preferences.sortColumn,
+        sortDirection: preferences.sortDirection,
+      }),
+    [
+      tasks,
+      preferences.statusFilters,
+      preferences.typeFilters,
+      search,
+      preferences.sortColumn,
+      preferences.sortDirection,
+    ],
+  );
+
   const {
     selectedIds,
     selected,
@@ -176,7 +216,7 @@ export const DownloadsPage: React.FC = () => {
     clearSelection,
     setSelectedIds,
     setFocusedId,
-  } = useDownloadsSelection(tasks);
+  } = useDownloadsSelection(sorted);
   const {
     pendingIds,
     pauseTask,
@@ -206,6 +246,19 @@ export const DownloadsPage: React.FC = () => {
   const [, purge] = usePurgeTaskResult(true);
   const message = useMessage();
   const { height, ref } = useResizeDetector();
+
+  // 外部导航筛选变化时同步到多选状态筛选
+  const previousNavFilter = useRef(filter);
+  useEffect(() => {
+    if (previousNavFilter.current === filter) {
+      return;
+    }
+    previousNavFilter.current = filter;
+    setStatusFilters(filter === 'all' ? [] : [filter]);
+  }, [filter, setStatusFilters]);
+
+  // 失败任务自动重试队列
+  const retryQueue = useRetryQueue({ tasks, retryTask });
 
   // 任务名称映射
   const taskNameById = useMemo(
@@ -462,26 +515,6 @@ export const DownloadsPage: React.FC = () => {
     ],
   );
 
-  // 过滤与排序
-  const { sorted, counts, typeCounts } = useMemo(
-    () =>
-      filterAndSortTasks({
-        tasks,
-        filter,
-        typeFilter,
-        search,
-        sortColumn: preferences.sortColumn,
-        sortDirection: preferences.sortDirection,
-      }),
-    [
-      tasks,
-      filter,
-      typeFilter,
-      search,
-      preferences.sortColumn,
-      preferences.sortDirection,
-    ],
-  );
 
   // 空态与错误态
   const emptyState = useMemo(() => {
@@ -513,7 +546,7 @@ export const DownloadsPage: React.FC = () => {
         </DownloaderEmpty>
       );
     }
-    if (typeFilter !== 'all' && tasks.length > 0) {
+    if (preferences.typeFilters.length > 0 && tasks.length > 0) {
       return (
         <DownloaderEmpty
           title={t("No tasks of this type")}
@@ -522,14 +555,14 @@ export const DownloadsPage: React.FC = () => {
           <DownloaderButton
             size="xs"
             variant="outline"
-            onClick={() => setTypeFilter('all')}
+            onClick={() => setTypeFilters([])}
           >
             {t("View all types")}
           </DownloaderButton>
         </DownloaderEmpty>
       );
     }
-    if (filter !== 'all' && tasks.length > 0) {
+    if (preferences.statusFilters.length > 0 && tasks.length > 0) {
       return (
         <DownloaderEmpty
           title={t("No tasks match the current filter")}
@@ -543,7 +576,16 @@ export const DownloadsPage: React.FC = () => {
         description={t("Click \"New task\" in the sidebar or drop a link to start downloading")}
       />
     );
-  }, [error, filter, offline, retry, search, tasks.length, typeFilter]);
+  }, [
+    error,
+    offline,
+    preferences.statusFilters.length,
+    preferences.typeFilters.length,
+    retry,
+    search,
+    setTypeFilters,
+    tasks.length,
+  ]);
 
   // 聚焦来自通知的任务
   useEffect(() => {
@@ -557,10 +599,20 @@ export const DownloadsPage: React.FC = () => {
       return;
     }
     setFilter('all');
+    clearFilters();
     setSelectedIds([focusTaskId]);
     setInspectorVisible(true);
     setFocusTaskId(null);
-  }, [focusTaskId, message, setFilter, setFocusTaskId, setSelectedIds, tasks]);
+  }, [
+    clearFilters,
+    focusTaskId,
+    message,
+    setFilter,
+    setFocusTaskId,
+    setInspectorVisible,
+    setSelectedIds,
+    tasks,
+  ]);
 
   const selectedTask = selected[0] ?? null;
   const inspectorEnabled = Boolean(selectedTask);
@@ -687,92 +739,50 @@ export const DownloadsPage: React.FC = () => {
       reseedTask,
       retryTask,
       resumeTask,
+      setInspectorVisible,
       stopSeedingTask,
     ],
   );
 
   // 列表键盘操作
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        target.closest('input, textarea, select, [contenteditable="true"]')
-      ) {
-        return;
-      }
+  const handleKeyboardSelect = useCallback(
+    (taskId: string) => {
+      setSelectedIds([taskId]);
+    },
+    [setSelectedIds],
+  );
+  const handleKeyboardToggleInspector = useCallback(() => {
+    setInspectorVisible(!preferences.inspectorVisible);
+  }, [preferences.inspectorVisible, setInspectorVisible]);
+  const handleKeyboardOpenSettings = useCallback(() => {
+    navigate('settings');
+  }, [navigate]);
+  const handleKeyboardRemove = useCallback((task: DownloadTaskView) => {
+    setConfirmRequest({ kind: 'remove', task });
+  }, []);
+  const handleKeyboardRemoveFiles = useCallback((task: DownloadTaskView) => {
+    setConfirmRequest({ kind: 'remove-files', task });
+  }, []);
+  const handleKeyboardCopyLink = useCallback(
+    (task: DownloadTaskView) => {
+      void handleAction('copy-link', task);
+    },
+    [handleAction],
+  );
 
-      const modifier = event.ctrlKey || event.metaKey;
-      if (modifier && event.key.toLowerCase() === 'a') {
-        event.preventDefault();
-        selectAll();
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 'i') {
-        event.preventDefault();
-        setInspectorVisible((prev) => !prev);
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        openAddTask();
-        return;
-      }
-      if (modifier && event.key === ',') {
-        event.preventDefault();
-        navigate('settings');
-        return;
-      }
-
-      const currentIndex = sorted.findIndex((task) => task.id === focusedId);
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (sorted.length === 0) {
-          return;
-        }
-        const delta = event.key === 'ArrowDown' ? 1 : -1;
-        const nextIndex =
-          currentIndex < 0
-            ? 0
-            : Math.min(sorted.length - 1, Math.max(0, currentIndex + delta));
-        const nextTask = sorted[nextIndex];
-        setSelectedIds([nextTask.id]);
-        setFocusedId(nextTask.id);
-        return;
-      }
-
-      if (!focusedId) {
-        return;
-      }
-      const focusedTask = sorted.find((task) => task.id === focusedId);
-      if (!focusedTask) {
-        return;
-      }
-      if (event.key === 'Delete') {
-        event.preventDefault();
-        setConfirmRequest({ kind: 'remove', task: focusedTask });
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 'c') {
-        event.preventDefault();
-        void handleAction('copy-link', focusedTask);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [
+  useDownloadsKeyboard({
+    tasks: sorted,
     focusedId,
-    handleAction,
-    navigate,
-    openAddTask,
-    selectAll,
-    setFocusedId,
-    setSelectedIds,
-    sorted,
-  ]);
+    onSelectAll: selectAll,
+    onSelect: handleKeyboardSelect,
+    onFocus: setFocusedId,
+    onToggleInspector: handleKeyboardToggleInspector,
+    onOpenAddTask: openAddTask,
+    onOpenSettings: handleKeyboardOpenSettings,
+    onRequestRemove: handleKeyboardRemove,
+    onRequestRemoveFiles: handleKeyboardRemoveFiles,
+    onCopyLink: handleKeyboardCopyLink,
+  });
 
   // 行点击
   const handleRowClick = useCallback(
@@ -780,7 +790,7 @@ export const DownloadsPage: React.FC = () => {
       handleRowSelect(task, event);
       setInspectorVisible(true);
     },
-    [handleRowSelect],
+    [handleRowSelect, setInspectorVisible],
   );
 
   // 批量删除
@@ -979,19 +989,21 @@ export const DownloadsPage: React.FC = () => {
       <PanelShell
         title={
           <DownloadsTitle
-            filter={filter}
+            statusFilters={preferences.statusFilters}
             counts={counts}
             visibleCount={sorted.length}
-            onChangeFilter={setFilter}
+            onToggleStatus={toggleStatusFilter}
+            onClearStatus={() => setStatusFilters([])}
           />
         }
         actions={
           <DownloadsToolbar
             search={search}
             onChangeSearch={setSearch}
-            typeFilter={typeFilter}
+            typeFilters={preferences.typeFilters}
             typeCounts={typeCounts}
-            onChangeTypeFilter={setTypeFilter}
+            onToggleType={toggleTypeFilter}
+            onClearTypes={() => setTypeFilters([])}
             onPauseAll={handlePauseAll}
             onResumeAll={handleResumeAll}
             onPurge={handlePurge}
@@ -1003,7 +1015,7 @@ export const DownloadsPage: React.FC = () => {
             inspectorEnabled={inspectorEnabled}
             inspectorVisible={inspectorVisible}
             busy={bulkBusy}
-            onToggleInspector={() => setInspectorVisible((prev) => !prev)}
+            onToggleInspector={() => setInspectorVisible(!inspectorVisible)}
           />
         }
         footer={
@@ -1074,12 +1086,29 @@ export const DownloadsPage: React.FC = () => {
         contentPadding="0 24px 12px"
       >
         <StatusBar />
+        <RetryQueuePanel
+          entries={retryQueue.entries}
+          paused={retryQueue.paused}
+          retryingIds={retryQueue.retryingIds}
+          pendingCount={retryQueue.pendingCount}
+          exhaustedCount={retryQueue.exhaustedCount}
+          maxAttempts={DEFAULT_RETRY_MAX_ATTEMPTS}
+          onPause={retryQueue.pause}
+          onResume={retryQueue.resume}
+          onClear={retryQueue.clear}
+        />
         <MediaTaskPanel
           tasks={mediaTasks.tasks}
           pendingIds={mediaTasks.pendingIds}
           error={mediaTasks.error}
           onRefresh={() => void mediaTasks.refresh()}
           onCancel={(id) => void mediaTasks.cancelTask(id)}
+          onPause={(id) => void mediaTasks.pauseTask(id)}
+          onResume={(id) => void mediaTasks.resumeTask(id)}
+          onRetry={(id) => void mediaTasks.retryTask(id)}
+          clearing={mediaTasks.clearing}
+          onClear={() => void mediaTasks.clearFinished()}
+          onCreateTask={openAddTask}
         />
         <TableArea ref={ref}>
           {error && tasks.length > 0 ? (

@@ -21,9 +21,14 @@ import {
   applyWavRate,
   encodeWav,
   extractRawAudio,
-  isLocalTtsModelReady,
   type LocalTtsPipelineCallable,
 } from './ttsEngines/localTtsEngine';
+import { splitKokoroChunks } from './ttsEngines/kokoroChunks';
+import {
+  DEFAULT_TTS_SAMPLE_RATE,
+  concatAudioSamples,
+} from './ttsEngines/ttsWav';
+import { isLocalTtsModelReady } from './localTtsReadiness';
 import { loadTtsPipeline } from '../../inference/localVoicePipeline';
 import { TTS_MODELS_DIR } from '../../inference/localModelPaths';
 import { TtsEngineError } from './ttsEngines/types';
@@ -181,8 +186,26 @@ export async function synthesizeLocalWavFile(
   if (LOCAL_TTS_MODELS[model].supportsVoice && profile.localTtsVoice) {
     options.voice = profile.localTtsVoice;
   }
-  const result = await pipeline(text, options);
-  const { samples, sampleRate } = extractRawAudio(result);
+  /** 合成结果样本（Kokoro 分片合并，其余模型整段返回） */
+  let samples: Float32Array;
+  /** 合成结果采样率 */
+  let sampleRate = DEFAULT_TTS_SAMPLE_RATE;
+  if (model === 'kokoro') {
+    /** 分片样本 */
+    const parts: Float32Array[] = [];
+    for (const chunk of splitKokoroChunks(text)) {
+      const result = await pipeline(chunk, options);
+      const audio = extractRawAudio(result);
+      sampleRate = audio.sampleRate;
+      parts.push(audio.samples);
+    }
+    samples = concatAudioSamples(parts);
+  } else {
+    const result = await pipeline(text, options);
+    const audio = extractRawAudio(result);
+    samples = audio.samples;
+    sampleRate = audio.sampleRate;
+  }
   const rawPath = path.join(tempDir(), `local-file-${randomUUID()}-raw.wav`);
   try {
     await fs.promises.writeFile(rawPath, encodeWav(samples, sampleRate, profile.volume));

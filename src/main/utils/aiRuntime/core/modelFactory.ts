@@ -19,6 +19,11 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+// info Anthropic message-threads（opt-in）：SDK 外接管线程状态与失效重建
+import { withAnthropicMessageThreads } from '../ide/chat/anthropicThreads/anthropicThreadFetchCore';
+import { buildAnthropicThreadKey } from '../ide/chat/anthropicThreads/anthropicThreadKeyCore';
+import { createAnthropicThreadChainStore } from '../ide/chat/anthropicThreads/anthropicThreadStoreCore';
+import { resolveAnthropicMessageThreadsConfig } from '../ide/chat/anthropicThreads/anthropicThreadSettingsCore';
 // info openai-responses 端点规范化 + opencode Go 网关会话头（纯函数，便于单测）
 import {
   buildOpencodeSessionHeaders,
@@ -28,7 +33,7 @@ import {
 // info 思考回放护栏：跨模型签名预剥 + 签名类 400 透明重试
 import { withThinkingReplayGuard } from './thinkingReplayGuard';
 import { aiLogger } from '../../logger';
-import { customFetch } from '../observability/customFetch';
+import { customFetch, systemProxyFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（环境变量配置；未配置时零行为变化）
 import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
@@ -43,6 +48,8 @@ import {
 } from './oauthRequestAdapter';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info provider 原生文件占位 URL → Anthropic file_id 请求体改写（无占位时零改动直通）
+import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
 // info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
 import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 // info Anthropic 接口版本覆盖（opt-in；未配置零注入保持 SDK 内置缺省）
@@ -50,6 +57,12 @@ import { buildAnthropicApiVersionHeaders } from './anthropicApiVersionCore';
 // info provider 级停用断言 + 会话亲和头（仅支持端点注入）
 import { assertProviderEnabled } from './providerPolicyCore';
 import { buildSessionAffinityHeaders } from './sessionAffinityCore';
+// info Gemini 请求整形三轴（采样省略 / 输出上限固定；缺省不接管）
+import {
+  hasGoogleRequestBodyShaping,
+  resolveGoogleRequestShapingAxes,
+} from '../compat/googleRequestShapingCore';
+import { createGoogleRequestBodyShapingFetch } from './googleRequestBodyShapingFetch';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -118,18 +131,21 @@ function createSdkRetryFetch(
   providerId?: string,
   apiKeys?: readonly string[],
   rotationReclaimPrimaryKey?: boolean,
+  useSystemProxy?: boolean,
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
   const proxyFetchPromise = hasProxy
     ? resolveProxyFetch(proxyUrl, proxyNoProxy)
     : null;
+  // info 未配置模型代理：默认直连；用户开启跟随系统代理时用默认会话 fetch
+  const directFetch = useSystemProxy ? systemProxyFetch : customFetch;
   const retryFetch = (async (
     url: string | URL | globalThis.Request,
     init?: RequestInit,
   ) => {
     const rawFetch =
-      (hasProxy ? await proxyFetchPromise : null) ?? customFetch;
+      (hasProxy ? await proxyFetchPromise : null) ?? directFetch;
     // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
     const baseFetch =
       providerId && apiKeys && apiKeys.length > 1
@@ -211,34 +227,59 @@ export function createLanguageModel(
       );
       // info 传输层 fetch：OAuth 场景请求形态改写在内层（压缩层置于其外，
       // info 保证改写器看到未压缩字节）；调试 dump 场景不压缩（dump 需见原始 body）
-      const anthropicSdkFetch =
-        debugFetch ??
-        wrapFetchForRequestCompression(
-          oauthToken
-            ? createClaudeOAuthFetch(
-                createSdkRetryFetch(
-                  'AnthropicSDK-OAuth',
-                  config.proxyUrl,
-                  config.proxyNoProxy,
-                  vendorId || 'anthropic',
-                  apiKeys,
-                  config.rotationReclaimPrimaryKey === true,
-                ),
-              )
-            : createSdkRetryFetch(
-                'AnthropicSDK',
-                config.proxyUrl,
-                config.proxyNoProxy,
-                vendorId || 'anthropic',
-                apiKeys,
-                config.rotationReclaimPrimaryKey === true,
-              ),
-          {
-            vendorId: vendorId || 'anthropic',
-            capabilities: config.capabilities,
-            label: 'AnthropicSDK',
-          },
-        );
+      // info 内层重试/fetch 先做 provider 文件占位 URL 改写，再交给压缩层（压缩作用于改写后的请求体）
+      const anthropicRetryFetch = oauthToken
+        ? createClaudeOAuthFetch(
+            createSdkRetryFetch(
+              'AnthropicSDK-OAuth',
+              config.proxyUrl,
+              config.proxyNoProxy,
+              vendorId || 'anthropic',
+              apiKeys,
+              config.rotationReclaimPrimaryKey === true,
+              config.useSystemProxy === true,
+            ),
+          )
+        : createSdkRetryFetch(
+            'AnthropicSDK',
+            config.proxyUrl,
+            config.proxyNoProxy,
+            vendorId || 'anthropic',
+            apiKeys,
+            config.rotationReclaimPrimaryKey === true,
+            config.useSystemProxy === true,
+          );
+      const anthropicSdkFetch = debugFetch
+        ? createProviderFileReferenceFetch(debugFetch, {
+            providerVendorId: vendorId || 'anthropic',
+          })
+        : createProviderFileReferenceFetch(
+            wrapFetchForRequestCompression(anthropicRetryFetch, {
+              vendorId: vendorId || 'anthropic',
+              capabilities: config.capabilities,
+              label: 'AnthropicSDK',
+            }),
+            { providerVendorId: vendorId || 'anthropic' },
+          );
+      // info Anthropic message-threads（opt-in，缺省关闭）：在 fetch 边界改写线上请求，
+      // info 关闭或无会话键时返回原 fetch（请求体零改变）
+      // info 会话链按角色/provider/model 分桶，主轮与子代理/判官共用会话 id 时互不覆盖
+      const anthropicThreadKey = buildAnthropicThreadKey({
+        sessionAffinityId: config.sessionAffinityId,
+        role: config.sessionAffinityRole,
+        providerKey: config.providerKey,
+        modelRef: config.modelRef,
+      });
+      const anthropicFetch = withAnthropicMessageThreads({
+        baseFetch: anthropicSdkFetch as unknown as typeof fetch,
+        ...(anthropicThreadKey ? { threadKey: anthropicThreadKey } : {}),
+        store: createAnthropicThreadChainStore(),
+        config: resolveAnthropicMessageThreadsConfig({
+          overrides: config.transportOverrides?.anthropicMessageThreads,
+        }),
+        // info Claude OAuth（Claude Code 形态）续发仍需携带 system/tools，避免服务端 400
+        resendSystemAndTools: Boolean(oauthToken),
+      });
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
@@ -250,7 +291,7 @@ export function createLanguageModel(
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: anthropicSdkFetch as unknown as typeof fetch,
+        fetch: anthropicFetch,
       });
       // info 官方端点后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
       void prewarmConnectionInBackground({
@@ -273,32 +314,52 @@ export function createLanguageModel(
       // info（v1internal 端点 + {model,project,request} 信封；响应为标准 Gemini SSE 透传）
       const antigravityOauth =
         config.oauthAuth?.provider === 'antigravity' ? config.oauthAuth : null;
-      const google = createGoogleGenerativeAI({
-        apiKey,
-        baseURL: baseUrl || undefined,
-        headers,
-        fetch: antigravityOauth
-          ? createAntigravityOAuthFetch({
-              modelId,
-              projectId: antigravityOauth.projectId ?? '',
-              accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch(
-                'GeminiSDK-OAuth',
-                config.proxyUrl,
-                config.proxyNoProxy,
-                vendorId || 'gemini',
-                apiKeys,
-                config.rotationReclaimPrimaryKey === true,
-              ),
-            })
-          : createSdkRetryFetch(
-              'GeminiSDK',
+      // info 请求整形三轴：仅显式开启时接管出站 JSON，缺省直接使用重试 fetch（零变化）
+      const googleAxes = resolveGoogleRequestShapingAxes(config.capabilities);
+      const googleBaseFetch = antigravityOauth
+        ? createAntigravityOAuthFetch({
+            modelId,
+            projectId: antigravityOauth.projectId ?? '',
+            accessToken: antigravityOauth.accessToken,
+            baseFetch: createSdkRetryFetch(
+              'GeminiSDK-OAuth',
               config.proxyUrl,
               config.proxyNoProxy,
               vendorId || 'gemini',
               apiKeys,
               config.rotationReclaimPrimaryKey === true,
+              config.useSystemProxy === true,
             ),
+          })
+        : createSdkRetryFetch(
+            'GeminiSDK',
+            config.proxyUrl,
+            config.proxyNoProxy,
+            vendorId || 'gemini',
+            apiKeys,
+            config.rotationReclaimPrimaryKey === true,
+            config.useSystemProxy === true,
+          );
+      // info 整形层置于信封/重试层之外：先改写标准 Gemini 请求体，再交给它们发送
+      const googleFetch = hasGoogleRequestBodyShaping(googleAxes)
+        ? createGoogleRequestBodyShapingFetch({
+            baseFetch: googleBaseFetch,
+            axes: googleAxes,
+            ...(config.capabilities?.maxOutputTokens !== undefined
+              ? { modelMaxOutputTokens: config.capabilities.maxOutputTokens }
+              : {}),
+          })
+        : googleBaseFetch;
+      // info 远端图片引用被 provider 拒绝时还原内联 base64 重发（Google 仅涉及 URL 引用）
+      const googleReferenceFetch = createProviderFileReferenceFetch(
+        googleFetch as unknown as typeof fetch,
+        { providerVendorId: vendorId || 'gemini' },
+      );
+      const google = createGoogleGenerativeAI({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+        fetch: googleReferenceFetch as unknown as typeof googleFetch,
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
@@ -339,6 +400,13 @@ export function createLanguageModel(
         traceContext,
         proxyUrl: config.proxyUrl,
         proxyNoProxy: config.proxyNoProxy,
+        useSystemProxy: config.useSystemProxy,
+        // info WebSocket 连接池按会话维度隔离；缺省不启用连接复用
+        sessionAffinityId: config.sessionAffinityId,
+        // info worker 线程传输开关快照：优先于 worker 内设置存储解析
+        ...(config.transportOverrides
+          ? { transportOverrides: config.transportOverrides }
+          : {}),
       });
     }
 
@@ -388,6 +456,7 @@ export function createLanguageModel(
           traceContext,
           proxyUrl: config.proxyUrl,
           proxyNoProxy: config.proxyNoProxy,
+          useSystemProxy: config.useSystemProxy,
           streamIncludeUsage: config.streamIncludeUsage,
         }),
         resolvedBaseUrl,
@@ -444,6 +513,7 @@ export function createEmbeddingModel(
           vendorId || 'openai',
           apiKeys,
           config.rotationReclaimPrimaryKey === true,
+          config.useSystemProxy === true,
         ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
@@ -465,6 +535,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   private readonly proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   private readonly proxyNoProxy?: string[];
+  // info 未配置模型代理时是否跟随系统代理（缺省 false → 强制直连）
+  private readonly useSystemProxy: boolean;
 
   constructor(
     modelId: string,
@@ -475,6 +547,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
       headers?: Record<string, string>;
       proxyUrl?: string;
       proxyNoProxy?: string[];
+      useSystemProxy?: boolean;
     },
   ) {
     this.modelId = modelId;
@@ -484,6 +557,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     this.headers = config.headers;
     this.proxyUrl = config.proxyUrl;
     this.proxyNoProxy = config.proxyNoProxy;
+    this.useSystemProxy = config.useSystemProxy === true;
   }
 
   async doRerank(
@@ -501,9 +575,11 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     const proxyFetchPromise = this.proxyUrl?.trim()
       ? resolveProxyFetch(this.proxyUrl, this.proxyNoProxy)
       : null;
+    // info 未配置模型代理：默认直连；用户开启跟随系统代理时用默认会话 fetch
+    const directFetch = this.useSystemProxy ? systemProxyFetch : customFetch;
     const response = await withLlmTransportRetry(
       async () => {
-        const fetchImpl = (await proxyFetchPromise) ?? customFetch;
+        const fetchImpl = (await proxyFetchPromise) ?? directFetch;
         return fetchImpl(`${this.baseURL}/rerank`, {
           method: 'POST',
           headers: {
@@ -582,5 +658,6 @@ export function createRerankModel(
     headers,
     proxyUrl: config.proxyUrl,
     proxyNoProxy: config.proxyNoProxy,
+    useSystemProxy: config.useSystemProxy,
   });
 }

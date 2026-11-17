@@ -169,6 +169,17 @@ describe('searchApprovalTargets', () => {
       expect(keys).toHaveLength(2);
     });
 
+    it('grep 的 !glob 排除段落不产审批键', () => {
+      expect(grepApprovalCacheTargets(['!vendor'], root)).toBeUndefined();
+      expect(grepApprovalCacheTargets(['!*.test.ts'], root)).toBeUndefined();
+    });
+
+    it('字面存在的 !name 文件仍按文件键审批', () => {
+      const literal = path.join(root, '!vendor');
+      fs.writeFileSync(literal, 'x');
+      expect(grepApprovalCacheTargets(['!vendor'], root)).toEqual([approvalTargetKey(root, '!vendor')]);
+    });
+
     it('skipCandidate 跳过调用方列表语法的无效段', () => {
       const a = path.join(root, 'a');
       fs.mkdirSync(a);

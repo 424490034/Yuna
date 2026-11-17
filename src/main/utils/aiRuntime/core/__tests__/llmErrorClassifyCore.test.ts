@@ -199,6 +199,30 @@ describe('decideTransportRetry 传输层重试统一决策', () => {
     });
   });
 
+  it('账单类额度文案 + x-should-retry true 仍不重试（计费墙不可被头覆盖）', () => {
+    for (const message of [
+      'prepaid balance is used up',
+      'monthly spend limit reached',
+      'usage credits are required',
+    ]) {
+      const error = errWithStatus(429, message);
+      (error as Error & { headers?: Headers }).headers = new Headers({ 'x-should-retry': 'true' });
+      expect(decideTransportRetry(error, 0)).toMatchObject({
+        retryable: false,
+        reason: 'QUOTA_EXHAUSTED',
+      });
+    }
+  });
+
+  it('认证错误 + x-should-retry true 仍不重试（头不得覆盖 auth）', () => {
+    const error = errWithStatus(401, 'Unauthorized');
+    (error as Error & { headers?: Headers }).headers = new Headers({ 'x-should-retry': 'true' });
+    expect(decideTransportRetry(error, 0)).toMatchObject({
+      retryable: false,
+      reason: 'auth',
+    });
+  });
+
   it('Chromium 网络栈瞬态码 → 传输类退避（与 isRetryableTransportError 同口径）', () => {
     const d = decideTransportRetry(new Error('net::ERR_FAILED'), 1);
     expect(d.retryable).toBe(true);

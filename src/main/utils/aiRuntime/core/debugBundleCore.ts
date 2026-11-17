@@ -7,10 +7,29 @@
  * - 输出为纯 JSON 友好结构（可直接落盘或随问题反馈提交）。
  */
 
+import { redactCredentials } from './credentialPatternsCore';
 import { guardOutbound } from './outboundGuardCore';
 
 /** 敏感键名匹配（大小写无关子串） */
-const SENSITIVE_KEY_PATTERNS = ['apikey', 'api_key', 'secret', 'token', 'password', 'authorization', 'cookie'];
+const SENSITIVE_KEY_PATTERNS = [
+  'apikey',
+  'api_key',
+  'secret',
+  'token',
+  'password',
+  'passwd',
+  'pwd',
+  'authorization',
+  'cookie',
+  'credential',
+  'privatekey',
+  'private_key',
+  'connectionstring',
+  'connection_string',
+  'databaseurl',
+  'database_url',
+  'dsn',
+];
 
 /** 掩码占位 */
 export const REDACTED_PLACEHOLDER = '***';
@@ -25,10 +44,24 @@ export interface DebugBundleInput {
   events?: readonly unknown[];
   /** span 聚合 */
   spans?: readonly unknown[];
+  /** 错误信息（Error / 字符串 / 结构化错误） */
+  errors?: readonly unknown[];
   /** 用量归因 */
   usage?: unknown;
   /** 自由备注 */
   notes?: readonly string[];
+}
+
+/** 裁剪计数（仅超限时出现） */
+export interface DebugBundleTruncation {
+  /** 丢弃的事件数 */
+  events: number;
+  /** 丢弃的 span 数 */
+  spans: number;
+  /** 丢弃的错误数 */
+  errors: number;
+  /** 丢弃的备注数 */
+  notes: number;
 }
 
 /** 调试包 */
@@ -43,10 +76,14 @@ export interface DebugBundle {
   events: unknown[];
   /** span 聚合 */
   spans: unknown[];
+  /** 错误信息 */
+  errors: unknown[];
   /** 用量归因 */
   usage?: unknown;
   /** 备注 */
   notes: string[];
+  /** 裁剪计数（仅超限时出现） */
+  truncation?: DebugBundleTruncation;
 }
 
 /**
@@ -72,11 +109,22 @@ export function redactSecrets(value: unknown, depth = 0): unknown {
     return '[depth-limit]';
   }
   if (typeof value === 'string') {
-    // info 形如 sk-xxx / 长随机串的疑似密钥片段统一替换
-    return value.replace(/\b(sk|ak|pk)-[A-Za-z0-9_-]{8,}\b/g, REDACTED_PLACEHOLDER);
+    // info 复用内置形态引擎：JWT/PEM/AWS/GitHub/Slack/数据库 DSN/云厂商 key 统一替换
+    return redactCredentials(value).text;
+  }
+  if (value instanceof Error) {
+    // info 错误对象按名称/消息/堆栈展开，避免落到空对象而漏掉明文
+    return {
+      name: value.name,
+      message: redactCredentials(value.message).text,
+      ...(value.stack ? { stack: redactCredentials(value.stack).text } : {}),
+    };
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactSecrets(item, depth + 1));
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
   }
   if (!value || typeof value !== 'object') {
     return value;
@@ -102,6 +150,7 @@ export function buildDebugBundle(input: DebugBundleInput, now: () => number = Da
     environment: (redactSecrets(input.environment ?? {}) as Record<string, string>),
     events: (redactSecrets(input.events ?? []) as unknown[]),
     spans: (redactSecrets(input.spans ?? []) as unknown[]),
+    errors: (redactSecrets(input.errors ?? []) as unknown[]),
     ...(input.usage === undefined ? {} : { usage: redactSecrets(input.usage) }),
     notes: (input.notes ?? []).map((note) => String(redactSecrets(note))),
   };

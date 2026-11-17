@@ -81,6 +81,7 @@ const createProps = (
   onOpenCliFolder: jest.fn(),
   onCopyExtensionPath: jest.fn(),
   onOpenExtensionFolder: jest.fn(),
+  onInstallExtension: jest.fn(),
   onOpenProtocolSettings: jest.fn(),
   nativeHost: null,
   nativeHostLoading: false,
@@ -116,7 +117,9 @@ describe('IntegrationView', () => {
     expect(screen.getByText('扩展集成')).toBeInTheDocument();
     expect(screen.getByText('http://127.0.0.1:17832')).toBeInTheDocument();
     expect(screen.getByText('ws://127.0.0.1:17832/ws')).toBeInTheDocument();
-    expect(screen.getByText(/安装浏览器扩展后/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '浏览器下载接管' }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/安装 install-0001/)).toBeInTheDocument();
     expect(screen.getByText('在线')).toBeInTheDocument();
   });
@@ -170,6 +173,68 @@ describe('IntegrationView', () => {
     expect(props.onCopyExtensionPath).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '打开扩展目录' }));
     expect(props.onOpenExtensionFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it('准备扩展清单并复制扩展 ID', () => {
+    const onInstallExtension = jest.fn();
+    const onPrepareManifest = jest.fn();
+    const onCopyExtensionId = jest.fn();
+    const onApplyDetectedIds = jest.fn();
+    const onOpenExtensionStore = jest.fn();
+    render(
+      <IntegrationView
+        {...createProps({
+          onInstallExtension,
+          onPrepareManifest,
+          onCopyExtensionId,
+          onApplyDetectedIds,
+          onOpenExtensionStore,
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '安装 / 更新扩展' }));
+    expect(onInstallExtension).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: '准备 Chrome/Edge 清单' }),
+    );
+    expect(onPrepareManifest).toHaveBeenCalledWith('chrome');
+    fireEvent.click(screen.getByRole('button', { name: '准备 Firefox 清单' }));
+    expect(onPrepareManifest).toHaveBeenCalledWith('firefox');
+    fireEvent.click(screen.getByRole('button', { name: '复制扩展 ID' }));
+    expect(onCopyExtensionId).toHaveBeenCalledWith('a'.repeat(32));
+    fireEvent.click(screen.getByRole('button', { name: '填入原生主机' }));
+    expect(onApplyDetectedIds).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Chrome 应用商店' }));
+    expect(onOpenExtensionStore).toHaveBeenCalledWith(
+      'https://chromewebstore.google.com/search/yuna',
+    );
+  });
+
+  it('修复或取消协议注册', () => {
+    const onRepairProtocols = jest.fn();
+    const onUnregisterProtocols = jest.fn();
+    const props = createProps({
+      onRepairProtocols,
+      onUnregisterProtocols,
+    });
+    props.cliIntegration = props.cliIntegration
+      ? {
+          ...props.cliIntegration,
+          protocols: {
+            ...props.cliIntegration.protocols,
+            mo: true,
+            motrix: false,
+          },
+        }
+      : null;
+    render(<IntegrationView {...props} />);
+    expect(screen.getByText('旧版 mo 协议')).toBeInTheDocument();
+    expect(screen.getByText('旧版 motrix 协议')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '修复注册' }));
+    expect(onRepairProtocols).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '取消注册' }));
+    expect(onUnregisterProtocols).toHaveBeenCalledTimes(1);
   });
 
   it('展示系统协议状态并打开默认应用设置', () => {

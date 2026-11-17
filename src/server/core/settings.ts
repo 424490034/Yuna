@@ -1,3 +1,16 @@
+import {
+  DEFAULT_GEOIP_SETTINGS,
+  DEFAULT_NAT_SETTINGS,
+  normalizeGeoIpSettings,
+  normalizeNatSettings,
+  type GeoIpSettings,
+  type NatSettings,
+} from '../../main/utils/aria2/settings';
+import {
+  DEFAULT_SPEED_LIMIT_SETTINGS,
+  normalizeSpeedLimitSettings,
+  type SpeedLimitSettings,
+} from '../../main/utils/aria2/speedLimit';
 import { HttpError } from './errors';
 
 /** 服务可持久化设置 */
@@ -6,6 +19,12 @@ export interface ServerSettings {
   proxyUrl: string;
   /** BT Tracker 列表 */
   trackers: string[];
+  /** NAT 端口映射设置 */
+  nat: NatSettings;
+  /** GeoIP 设置 */
+  geoip: GeoIpSettings;
+  /** 限速设置 */
+  speedLimit: SpeedLimitSettings;
 }
 
 /** 设置读写契约 */
@@ -30,7 +49,17 @@ export const MAX_TRACKERS = 1000;
  * @returns 独立默认设置
  */
 export const createDefaultSettings = (): ServerSettings => {
-  return { proxyUrl: '', trackers: [] };
+  return {
+    proxyUrl: '',
+    trackers: [],
+    nat: {
+      ...DEFAULT_NAT_SETTINGS,
+      stunServers: [...DEFAULT_NAT_SETTINGS.stunServers],
+      portCheckerEndpoints: [...DEFAULT_NAT_SETTINGS.portCheckerEndpoints],
+    },
+    geoip: { ...DEFAULT_GEOIP_SETTINGS },
+    speedLimit: structuredClone(DEFAULT_SPEED_LIMIT_SETTINGS),
+  };
 };
 
 /**
@@ -39,7 +68,7 @@ export const createDefaultSettings = (): ServerSettings => {
  * @returns 设置副本
  */
 export const copySettings = (settings: ServerSettings): ServerSettings => {
-  return { proxyUrl: settings.proxyUrl, trackers: [...settings.trackers] };
+  return structuredClone(settings);
 };
 
 /**
@@ -165,6 +194,16 @@ export const parseTrackerText = (text: string): string[] => {
 };
 
 /**
+ * 读取对象补丁，非对象时返回空补丁
+ * @param value 原始值
+ * @returns 对象补丁
+ */
+const readObjectPatch = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/**
  * 校验并合并部分设置
  * @param current 当前设置
  * @param input 待更新字段
@@ -180,10 +219,19 @@ export const mergeSettings = (
   const record = input as Record<string, unknown>;
   const hasProxy = Object.prototype.hasOwnProperty.call(record, 'proxyUrl');
   const hasTrackers = Object.prototype.hasOwnProperty.call(record, 'trackers');
+  const natPatch = readObjectPatch(record.nat);
+  const geoipPatch = readObjectPatch(record.geoip);
+  const speedLimitPatch = readObjectPatch(record.speedLimit);
   return {
     proxyUrl: hasProxy ? normalizeProxyUrl(record.proxyUrl) : current.proxyUrl,
     trackers: hasTrackers
       ? normalizeTrackers(record.trackers)
       : [...current.trackers],
+    nat: normalizeNatSettings({ ...current.nat, ...natPatch }),
+    geoip: normalizeGeoIpSettings({ ...current.geoip, ...geoipPatch }),
+    speedLimit: normalizeSpeedLimitSettings({
+      ...current.speedLimit,
+      ...speedLimitPatch,
+    }),
   };
 };

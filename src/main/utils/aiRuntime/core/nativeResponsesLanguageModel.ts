@@ -15,13 +15,11 @@ import { projectLeakedThinking } from './leakedThinkingCore';
 // info 流断后台轮询恢复（判定 + 响应解析）
 import { parsePolledResponse, shouldPollForRecovery, type PolledResponsesResult } from './streamPollRecoveryCore';
 import {
-  StripTemplateKwargReasoningEffort,
   buildReasoningEffortRetryBody,
   createReasoningEffortFallbackState,
-  demoteReasoningEffort,
   getReasoningEffortFallback,
-  isReasoningEffortUnsupportedError,
   rememberReasoningEffortFallback,
+  resolveReasoningEffortFallbackDecision,
 } from './reasoningEffortFallbackCore';
 // info Responses 链式续接（previous_response_id 增量上传 + stale 断链自愈）
 import {
@@ -39,9 +37,34 @@ import {
   type ProviderSessionRecord,
 } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
+// info 出站前账户预选：先完成真实 current→selected 切换，再构建链式载荷
+import { createAuthRotationSelector } from './authRotationFetch';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
-import type { ModelCapabilities } from './types';
+// info provider 原生文件占位 URL → Responses input_image.file_id 改写（无占位时零改动直通）
+import { createProviderFileReferenceFetch } from './providerFileReferenceCore';
+import type { AIAssistantRuntimeConfig, ModelCapabilities } from './types';
+// info WebSocket 传输（opt-in）：请求准备与执行编排（鉴权/文件引用/并发/降级）
+import { isStaleResponsesFrame } from './responsesWebSocketChannelCore';
+import { getResponsesWebSocketPool } from './responsesWebSocketPoolCore';
+import {
+  buildResponsesWebSocketPoolOptions,
+  resolveResponsesWebSocketConfig,
+} from './responsesWebSocketSettingsCore';
+import {
+  prepareResponsesWebSocketRequest,
+  resolveResponsesWebSocketEligibility,
+} from './responsesWebSocketRequestCore';
+import { detectElectronSessionProxyActive } from './electronSessionProxyCore';
+import { streamResponsesWebSocketTurn } from './responsesWebSocketTurnCore';
+// info 流断恢复去重（已发文本/工具调用不重复，usage 只记一次）
+import {
+  createRecoveredStreamProgress,
+  dedupeRecoveredStreamParts,
+  recordEmittedStreamPart,
+} from './recoveredStreamDedupCore';
+// info trace 偏好判定（WS 无法生成 http.request span 时不启用，避免观测缺口）
+import { isTracePreferenceEnabled } from '../observability';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -68,8 +91,14 @@ export interface OpenAIResponsesLanguageModelConfig {
   proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info 出站凭证脱敏开关（缺省关闭）
   credentialRedaction?: boolean;
+  // info 会话标识（WebSocket 连接池与链式续接的会话维度；缺省不启用连接复用）
+  sessionAffinityId?: string;
+  // info 传输开关覆盖（worker 线程消费主线程解析结果；缺省读设置存储）
+  transportOverrides?: AIAssistantRuntimeConfig['transportOverrides'];
 }
 
 interface ResponsesUsage {
@@ -143,6 +172,8 @@ async function* captureResponseIdForChain(
   // info 恢复注入：正常路径done后直接结束；异常路径yield恢复事件序列
   let recoveredParts: LanguageModelV3StreamPart[] | null = null;
   let recoveredIndex = 0;
+  // info 已产出进度：恢复事件按此去重，已发出的增量不重复
+  const progress = createRecoveredStreamProgress();
   try {
     for await (const part of stream) {
       firstEventSeen = true;
@@ -151,6 +182,7 @@ async function* captureResponseIdForChain(
         responseId = part.id;
         onResponseId(part.id);
       }
+      recordEmittedStreamPart(progress, part);
       yield part;
     }
   } catch (error) {
@@ -173,10 +205,11 @@ async function* captureResponseIdForChain(
       throw error;
     }
   }
-  // info 恢复事件补发（thinking/text 正文 + finish）
+  // info 恢复事件补发（thinking/text 正文 + finish）：按已产出进度去重
   if (recoveredParts) {
-    for (; recoveredIndex < recoveredParts.length; recoveredIndex++) {
-      yield recoveredParts[recoveredIndex];
+    const dedupedParts = dedupeRecoveredStreamParts(progress, recoveredParts);
+    for (; recoveredIndex < dedupedParts.length; recoveredIndex++) {
+      yield dedupedParts[recoveredIndex];
     }
   }
 }
@@ -353,20 +386,42 @@ export function createOpenAIResponsesLanguageModel(
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
-  const fetchFn: FetchFunction = resolveFetchFn(
-    config.traceContext,
-    config.proxyUrl,
-    config.proxyNoProxy,
-    config.provider,
-    config.apiKeys,
-    {
-      onAccountSwitch: handleAccountSwitch,
-      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
-      ...(config.rotationReclaimPrimaryKey === true
-        ? { reclaimPrimaryKey: true }
-        : {}),
-    },
-  );
+  const fetchFn: FetchFunction = createProviderFileReferenceFetch(
+    resolveFetchFn(
+      config.traceContext,
+      config.proxyUrl,
+      config.proxyNoProxy,
+      config.provider,
+      config.apiKeys,
+      {
+        onAccountSwitch: handleAccountSwitch,
+        // info 真实当前账户：与 preflight 共用同一判定源，避免 HTTP fetch 用主 Key 误判切换来源
+        currentAccountKey: () => activeAccountKey,
+        primaryKey: config.apiKey,
+        // info 主 Key 回收（opt-in）：主账户健康恢复时允许轮转回主，默认关闭保持粘性
+        ...(config.rotationReclaimPrimaryKey === true
+          ? { reclaimPrimaryKey: true }
+          : {}),
+      },
+      // info 未配置模型代理时：用户开启跟随系统代理则走默认会话，否则强制直连
+      config.useSystemProxy === true,
+    ),
+    { providerVendorId: config.provider },
+  ) as FetchFunction;
+
+  // info 出站账户预选（与 fetch 轮转共用账户池）：在构建链式请求体前完成真实
+  // info current→selected 切换，保证 previous_response_id 归属选中账号；同账号不发回调
+  const preflightSelector =
+    config.apiKeys && config.apiKeys.length > 1
+      ? createAuthRotationSelector(config.provider, config.apiKeys, {
+          onAccountSwitch: handleAccountSwitch,
+          currentAccountKey: () => activeAccountKey,
+          primaryKey: config.apiKey,
+          ...(config.rotationReclaimPrimaryKey === true
+            ? { reclaimPrimaryKey: true }
+            : {}),
+        })
+      : undefined;
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
   const effortFallbackState = createReasoningEffortFallbackState();
@@ -381,6 +436,36 @@ export function createOpenAIResponsesLanguageModel(
   );
   // info 官方端点复用标志（思考泄漏投影门控：官方结构化 thinking 不泄漏不包投影）
   const chainLikeOfficialEndpointRef = { current: chainEnabled };
+
+  // info 应用链式续接（HTTP 与 WebSocket 同源）：历史只增时仅发增量 input + previous_response_id
+  const applyChainToPayload = (body: Record<string, unknown>): Record<string, unknown> => {
+    const rawInput = body.input;
+    if (!chainEnabled || !Array.isArray(rawInput)) {
+      return body;
+    }
+    chainInputCountRef.current = rawInput.length;
+    const chained = buildChainedResponsesInput(rawInput, activeChainState());
+    if (chained.previousResponseId) {
+      aiLogger.info(
+        `[ResponsesModel/${config.provider}] 链式续接: prev=${chained.previousResponseId}, 增量=${chained.input.length}/${rawInput.length}`,
+      );
+      return { ...body, input: chained.input, previous_response_id: chained.previousResponseId };
+    }
+    return { ...body, input: chained.input };
+  };
+
+  // info WebSocket 请求体：沿用同一推理力度降级记忆与链式续接，再转为 response.create 帧
+  const buildWebSocketPayload = (body: Record<string, unknown>): Record<string, unknown> => {
+    const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
+    const payload = applyChainToPayload(
+      remembered ? buildReasoningEffortRetryBody(body, remembered) : body,
+    );
+    const wire: Record<string, unknown> = { ...payload, type: 'response.create' };
+    delete wire.stream;
+    delete wire.stream_options;
+    delete wire.background;
+    return wire;
+  };
 
   // info 带推理力度降级 + 链式续接的请求执行：
   // info ① 上游 400 拒绝 reasoning_effort（值/参数/拼写变体）时按降级档重试一次并记忆；
@@ -408,20 +493,11 @@ export function createOpenAIResponsesLanguageModel(
     // info 会话记忆命中：直接应用降级档（若有）后首发
     const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
     let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
+    // info 构建链式载荷前先预选账户：切换回调在此完成，链状态归选中账号所有
+    preflightSelector?.select();
     // info 链式续接（门控通过才执行）：input 为数组且链可续时截去已上报前缀
     const rawInput = payload.input;
-    if (chainEnabled && Array.isArray(rawInput)) {
-      chainInputCountRef.current = rawInput.length;
-      const chained = buildChainedResponsesInput(rawInput, activeChainState());
-      if (chained.previousResponseId) {
-        payload = { ...payload, input: chained.input, previous_response_id: chained.previousResponseId };
-        aiLogger.info(
-          `[ResponsesModel/${config.provider}] 链式续接: prev=${chained.previousResponseId}, 增量=${chained.input.length}/${rawInput.length}`,
-        );
-      } else {
-        payload = { ...payload, input: chained.input };
-      }
-    }
+    payload = applyChainToPayload(payload);
     let response = await post(payload);
 
     if (response.ok) {
@@ -452,28 +528,17 @@ export function createOpenAIResponsesLanguageModel(
       return response;
     }
     const errorBody = await response.text().catch(() => '');
-    if (!isReasoningEffortUnsupportedError(errorBody)) {
-      // info 非 reasoning 拒绝：抛带原始 body 的 HTTP 错误（与原行为一致）
-      throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
-    }
     // info 首次踩坑：确定降级动作并记忆（值降级 / 模板 kwarg 拼写剥离）
-    const templateKwargRejected = errorBody.toLowerCase().includes('chat_template_kwargs');
-    const currentEffort =
-      (payload.reasoning as { effort?: string } | undefined)?.effort ??
-      (payload.chat_template_kwargs as { reasoning_effort?: string } | undefined)?.reasoning_effort ??
-      '';
-    const fallback = templateKwargRejected
-      ? StripTemplateKwargReasoningEffort
-      : demoteReasoningEffort(currentEffort);
-    if (fallback === null) {
-      // info 已是最低档仍被拒：原样抛出（无可降级）
+    const decision = resolveReasoningEffortFallbackDecision(payload, errorBody);
+    if (!decision) {
+      // info 非 reasoning 拒绝或已是最低档：原样抛出（无可降级）
       throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
     }
-    rememberReasoningEffortFallback(effortFallbackState, effortModelKey, fallback);
+    rememberReasoningEffortFallback(effortFallbackState, effortModelKey, decision.fallback);
     aiLogger.warn(
-      `[ResponsesModel/${config.provider}] reasoning_effort 被拒，降级重试: ${templateKwargRejected ? 'chat_template_kwargs 剥离' : `${currentEffort || '<none>'} → ${String(fallback)}`}`,
+      `[ResponsesModel/${config.provider}] reasoning_effort 被拒，降级重试: ${decision.templateKwargRejected ? 'chat_template_kwargs 剥离' : `${decision.currentEffort || '<none>'} → ${String(decision.fallback)}`}`,
     );
-    payload = buildReasoningEffortRetryBody(payload, fallback);
+    payload = buildReasoningEffortRetryBody(payload, decision.fallback);
     response = await post(payload);
     return response;
   };
@@ -493,6 +558,56 @@ export function createOpenAIResponsesLanguageModel(
         0,
       );
     }
+  };
+
+  // info 流断恢复：按响应 id 轮询非流结果（completed 才注入恢复事件；失败原样抛出）
+  const recoverPolledResponse = async (polledId: string): Promise<LanguageModelV3StreamPart[]> => {
+    const pollResponse = await fetchFn(`${cleanBaseUrl}/responses/${polledId}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        ...(config.headers ?? {}),
+      },
+    });
+    if (!pollResponse.ok) {
+      throw new Error(`轮询响应失败: status=${pollResponse.status}`);
+    }
+    const polledBody = (await pollResponse.json()) as PolledResponsesResult;
+    const parsed = parsePolledResponse(polledBody);
+    if (!parsed) {
+      throw new Error(`轮询结果不可恢复: status=${polledBody.status ?? '<unknown>'}`);
+    }
+    const parts: LanguageModelV3StreamPart[] = [];
+    if (parsed.text) {
+      parts.push({ type: 'text-start', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+      parts.push({
+        type: 'text-delta',
+        id: 'recovered',
+        delta: parsed.text,
+      } as unknown as LanguageModelV3StreamPart);
+      parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+    }
+    // info 恢复事件携带 usage（去重层保证只落一次）
+    const polledUsage = parsed.usage;
+    parts.push({
+      type: 'finish',
+      finishReason: { unified: 'stop', raw: parsed.finishReason },
+      usage: {
+        inputTokens: {
+          total: polledUsage?.input_tokens,
+          noCache: polledUsage?.input_tokens,
+          cacheRead: undefined,
+          cacheWrite: undefined,
+        },
+        outputTokens: {
+          total: polledUsage?.output_tokens,
+          text: polledUsage?.output_tokens,
+          reasoning: undefined,
+        },
+        raw: polledUsage as unknown as JSONObject,
+      },
+    } as unknown as LanguageModelV3StreamPart);
+    return parts;
   };
 
   return {
@@ -561,6 +676,104 @@ export function createOpenAIResponsesLanguageModel(
         );
       }
 
+      // info WebSocket 传输（opt-in）：优先 wss；建连/首帧失败时回退同请求 HTTP+SSE
+      const wsConfig = resolveResponsesWebSocketConfig({
+        overrides: config.transportOverrides?.responsesWebSocket,
+      });
+      if (wsConfig.enabled) {
+        // info 默认会话的系统/PAC 代理只能由 Electron 主进程解析；worker/非 Electron 返回 false
+        const systemProxyActive = await detectElectronSessionProxyActive(responsesUrl);
+        // info 代理与 trace 只有 fetch 链路实现：命中时不启用 WS，避免绕过代理/观测
+        const eligibility = resolveResponsesWebSocketEligibility({
+          proxyUrl: config.proxyUrl,
+          traceEnabled: Boolean(config.traceContext) && isTracePreferenceEnabled(),
+          systemProxyActive,
+        });
+        if (eligibility.eligible) {
+          // info 与 fetch 同源：鉴权选择、provider 文件引用改写、鉴权指纹（连接池隔离）
+          const prepared = prepareResponsesWebSocketRequest({
+            provider: config.provider,
+            url: responsesUrl,
+            apiKey: config.apiKey,
+            apiKeys: config.apiKeys,
+            baseHeaders: buildRequestHeaders(config, true),
+            buildBody: () => buildWebSocketPayload(body),
+            rotation: {
+              onAccountSwitch: handleAccountSwitch,
+              // info 真实当前账户：B 冷却回切主 Key 时也要触发切换（不再用主 Key 猜 from）
+              currentAccountKey: () => activeAccountKey,
+              ...(config.rotationReclaimPrimaryKey === true ? { reclaimPrimaryKey: true } : {}),
+            },
+          });
+          const wsStream = streamResponsesWebSocketTurn({
+            url: prepared.url,
+            provider: config.provider,
+            modelId: config.modelId,
+            sessionId: config.sessionAffinityId,
+            headers: prepared.headers,
+            authFingerprint: prepared.authFingerprint,
+            payload: prepared.payload,
+            pool: getResponsesWebSocketPool(buildResponsesWebSocketPoolOptions(wsConfig)),
+            signal: options.abortSignal,
+            fallbackEnabled: wsConfig.fallbackEnabled,
+            fallback: () =>
+              postResponsesWithEffortFallback(
+                body,
+                true,
+                options.abortSignal,
+                `ResponsesModel/${config.provider}`,
+              ),
+            buildHttpError: (fallbackResponse, errorBody) =>
+              buildModelHttpError('ResponsesModel', config, 'doStream', fallbackResponse, errorBody),
+            // info WS 内链失效同样登记 stale 计数，达上限后下次强制全量重放
+            onTerminalFrame: (frame) => {
+              if (frame.type === 'response.failed' && isStaleResponsesFrame(frame)) {
+                registerChainStaleFailure(activeChainState());
+              }
+            },
+            // info 首轮 reasoning_effort 被拒：降级请求体后重试一次（与 fetch 同一决策）
+            planReasoningEffortRetry: (wirePayload, errorText) => {
+              const decision = resolveReasoningEffortFallbackDecision(wirePayload, errorText);
+              if (!decision) {
+                return null;
+              }
+              return {
+                payload: buildReasoningEffortRetryBody(wirePayload, decision.fallback),
+                commit: () => {
+                  rememberReasoningEffortFallback(
+                    effortFallbackState,
+                    effortModelKey,
+                    decision.fallback,
+                  );
+                  aiLogger.warn(
+                    `[ResponsesModel/${config.provider}] WS reasoning_effort 被拒，降级重试: ${decision.templateKwargRejected ? 'chat_template_kwargs 剥离' : `${decision.currentEffort || '<none>'} → ${String(decision.fallback)}`}`,
+                  );
+                },
+              };
+            },
+            onAuthFailure: () => prepared.markFailure(),
+            onOpenSuccess: () => prepared.markSuccess(),
+          });
+          // info 与 SSE 路径同源：思考泄漏投影 + 响应 id 捕获 + 流断轮询恢复
+          const healedWsStream = chainLikeOfficialEndpointRef.current
+            ? wsStream
+            : projectLeakedThinking(wsStream);
+          const wsStreamWithChain = captureResponseIdForChain(
+            healedWsStream,
+            (id) => recordChainSuccess(id),
+            recoverPolledResponse,
+          );
+          return {
+            stream: asyncIterableToStream(wsStreamWithChain),
+            request: { body },
+            response: { headers: {} },
+          };
+        }
+        aiLogger.info(
+          `[ResponsesModel/${config.provider}] WebSocket 跳过（${eligibility.reason}），使用 HTTP+SSE`,
+        );
+      }
+
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）+ 推理力度降级
       const response = await postResponsesWithEffortFallback(
         body,
@@ -593,38 +806,7 @@ export function createOpenAIResponsesLanguageModel(
         healedStream,
         (id) => recordChainSuccess(id),
         // info 流断恢复：按响应 id 轮询非流结果（completed 才注入恢复事件）
-        async (polledId) => {
-          const pollResponse = await fetchFn(`${cleanBaseUrl}/responses/${polledId}`, {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${config.apiKey}`,
-              ...(config.headers ?? {}),
-            },
-          });
-          if (!pollResponse.ok) {
-            throw new Error(`轮询响应失败: status=${pollResponse.status}`);
-          }
-          const body = (await pollResponse.json()) as PolledResponsesResult;
-          const parsed = parsePolledResponse(body);
-          if (!parsed) {
-            throw new Error(`轮询结果不可恢复: status=${body.status ?? '<unknown>'}`);
-          }
-          const parts: LanguageModelV3StreamPart[] = [];
-          if (parsed.text) {
-            parts.push({ type: 'text-start', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
-            parts.push({
-              type: 'text-delta',
-              id: 'recovered',
-              delta: parsed.text,
-            } as unknown as LanguageModelV3StreamPart);
-            parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
-          }
-          parts.push({
-            type: 'finish',
-            finishReason: { unified: 'stop', raw: parsed.finishReason },
-          } as unknown as LanguageModelV3StreamPart);
-          return parts;
-        },
+        recoverPolledResponse,
       );
 
       return {

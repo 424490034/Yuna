@@ -13,6 +13,7 @@ import { pipeline } from 'node:stream/promises';
 import axios from 'axios';
 import { resolveDownloadProxy } from '../../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
+import { downloadToFile } from '../../inference/resilientDownload';
 
 /** 传输层空闲超时（毫秒；大文件下载整体耗时不受限，仅防连接挂死） */
 const TRANSFER_IDLE_TIMEOUT_MS = 120_000;
@@ -35,7 +36,27 @@ export async function downloadFile(
 	onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
 	await fsp.mkdir(path.dirname(destPath), { recursive: true });
-	// info 本地下载代理启用时统一走代理 fetch（Electron session 支持 http/https/socks 与绕过规则）
+	// info Electron 运行时优先走下载中心；失败再回退原有代理/axios 链路
+	const inElectron = Boolean(
+		(process as unknown as { versions?: { electron?: string } }).versions?.electron,
+	);
+	if (inElectron) {
+		try {
+			await downloadToFile({
+				urls: [url],
+				dest: destPath,
+				onProgress: (progress) =>
+					onProgress?.({
+						received: progress.loaded,
+						total: progress.total ?? 0,
+					}),
+			});
+			return;
+		} catch {
+			// info 下载中心不可用或镜像失败，继续原有链路
+		}
+	}
+	// info 下载代理启用时统一走代理 fetch（Electron session 支持 http/https/socks 与绕过规则）
 	const proxy = resolveDownloadProxy();
 	if (proxy.enabled && proxy.url) {
 		await downloadViaProxyFetch(url, destPath, onProgress);

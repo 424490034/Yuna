@@ -22,6 +22,14 @@ let server: DownloadBridgeServer | null = null;
 /** 提交桩 */
 const submitMock = jest.fn();
 
+/** Local task controller mock */
+const tasksMock = {
+  list: jest.fn(),
+  pause: jest.fn(),
+  resume: jest.fn(),
+  remove: jest.fn(),
+};
+
 /** 创建测试桥 */
 const createServer = async (): Promise<DownloadBridgeServer> => {
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'download-bridge-http-'));
@@ -36,6 +44,7 @@ const createServer = async (): Promise<DownloadBridgeServer> => {
     store,
     pairing,
     submitter,
+    tasks: tasksMock,
     ports: [],
   });
   await bridge.start();
@@ -91,6 +100,14 @@ describe('DownloadBridgeServer', () => {
   beforeEach(() => {
     submitMock.mockReset();
     submitMock.mockResolvedValue({ taskId: 'gid-1', duplicate: false });
+    tasksMock.list.mockReset();
+    tasksMock.pause.mockReset();
+    tasksMock.resume.mockReset();
+    tasksMock.remove.mockReset();
+    tasksMock.list.mockResolvedValue({ tasks: [] });
+    tasksMock.pause.mockResolvedValue(undefined);
+    tasksMock.resume.mockResolvedValue(undefined);
+    tasksMock.remove.mockResolvedValue(undefined);
   });
 
   afterEach(async () => {
@@ -178,6 +195,38 @@ describe('DownloadBridgeServer', () => {
     expect(duplicate.body?.duplicate).toBe(true);
     expect(submitMock).toHaveBeenCalledTimes(1);
 
+    const taskHeaders = {
+      origin: ORIGIN,
+      authorization: `Bearer ${token}`,
+    };
+    const taskList = await request(port, '/tasks/list', {
+      body: { status: 'all' },
+      headers: taskHeaders,
+    });
+    expect(taskList.status).toBe(200);
+    expect(tasksMock.list).toHaveBeenCalledWith('all');
+
+    const pause = await request(port, '/tasks/pause', {
+      body: { taskId: 'a'.repeat(16) },
+      headers: taskHeaders,
+    });
+    expect(pause.status).toBe(200);
+    expect(tasksMock.pause).toHaveBeenCalledWith('a'.repeat(16));
+
+    const resume = await request(port, '/tasks/resume', {
+      body: { taskId: 'b'.repeat(16) },
+      headers: taskHeaders,
+    });
+    expect(resume.status).toBe(200);
+    expect(tasksMock.resume).toHaveBeenCalledWith('b'.repeat(16));
+
+    const remove = await request(port, '/tasks/remove', {
+      body: { taskId: 'c'.repeat(16) },
+      headers: taskHeaders,
+    });
+    expect(remove.status).toBe(200);
+    expect(tasksMock.remove).toHaveBeenCalledWith('c'.repeat(16));
+
     const clients = server.listClients();
     expect(clients.clients).toHaveLength(1);
     await server.revokeClient(clients.clients[0].id);
@@ -197,6 +246,12 @@ describe('DownloadBridgeServer', () => {
       headers: { origin: ORIGIN },
     });
     expect(missing.status).toBe(401);
+
+    const missingTasks = await request(port, '/tasks/list', {
+      body: {},
+      headers: { origin: ORIGIN },
+    });
+    expect(missingTasks.status).toBe(401);
 
     const queryToken = await request(port, '/download/submit?token=abc', {
       body: { url: 'https://downloads.example.com/a.bin' },

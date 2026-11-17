@@ -24,8 +24,8 @@ export interface CredentialPattern {
 export interface CredentialPrefixRule {
   /** 前缀正则源 */
   source: string;
-  /** 脱敏方式：到空白 / 到行尾 / Bearer 后 token */
-  mode: 'token' | 'line' | 'bearer-token';
+  /** 脱敏方式：到空白 / Bearer 后长 token */
+  mode: 'token' | 'bearer-token';
 }
 
 /** 左边界（不紧邻标识符字符） */
@@ -33,6 +33,31 @@ const B = '(?<![A-Za-z0-9_-])';
 
 /** 右边界 */
 const E = '(?![A-Za-z0-9_-])';
+
+/** 数据库 DSN 协议族（仅识别带内嵌密码的连接串） */
+const DSN_SCHEMES =
+  'postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql|sqlserver|oracle|clickhouse|cassandra|neo4j|elasticsearch';
+
+/** 数据库 DSN 字面前缀（任一命中才扫描） */
+const DSN_LITERAL_PREFIXES = [
+  'postgres://',
+  'postgresql://',
+  'mysql://',
+  'mariadb://',
+  'mongodb://',
+  'mongodb+srv://',
+  'redis://',
+  'rediss://',
+  'amqp://',
+  'amqps://',
+  'mssql://',
+  'sqlserver://',
+  'oracle://',
+  'clickhouse://',
+  'cassandra://',
+  'neo4j://',
+  'elasticsearch://',
+];
 
 /** 凭据形态清单 */
 export const CREDENTIAL_PATTERNS: readonly CredentialPattern[] = [
@@ -59,6 +84,13 @@ export const CREDENTIAL_PATTERNS: readonly CredentialPattern[] = [
     source: '-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----',
     literalPrefixes: ['-----BEGIN'],
   },
+  { name: 'DatabaseDsn', source: `${B}(?:${DSN_SCHEMES}):\\/\\/[^\\s:@/]+:[^\\s@/]+@[^\\s"'<>]+`, literalPrefixes: DSN_LITERAL_PREFIXES },
+  { name: 'AzureStorageKey', source: `${B}AccountKey=[A-Za-z0-9+/]{40,}={0,2}${E}`, literalPrefixes: ['AccountKey='] },
+  { name: 'AliyunAccessKey', source: `${B}LTAI[A-Za-z0-9]{16,}${E}`, literalPrefixes: ['LTAI'] },
+  { name: 'TencentCloudSecretId', source: `${B}AKID[A-Za-z0-9]{32}${E}`, literalPrefixes: ['AKID'] },
+  { name: 'DigitalOceanToken', source: `${B}dop_v1_[a-f0-9]{64}${E}`, literalPrefixes: ['dop_v1_'] },
+  { name: 'SupabaseToken', source: `${B}sbp_[a-f0-9]{40}${E}`, literalPrefixes: ['sbp_'] },
+  { name: 'GoogleOAuthSecret', source: `${B}GOCSPX-[A-Za-z0-9_-]{20,}${E}`, literalPrefixes: ['GOCSPX-'] },
 ];
 
 /** 流式前缀规则 */
@@ -73,14 +105,14 @@ export const CREDENTIAL_PREFIX_RULES: readonly CredentialPrefixRule[] = [
   { source: 'AKIA', mode: 'token' },
   { source: 'ASIA', mode: 'token' },
   { source: 'AIza', mode: 'token' },
-  { source: 'npm_', mode: 'token' },
+  // info npm_ 需后接足够长度 base62 主体，避免 npm_install 等普通标识符误伤
+  { source: 'npm_[A-Za-z0-9]{12,}', mode: 'token' },
   { source: 'hf_', mode: 'token' },
   { source: 'whsec_', mode: 'token' },
   { source: 'rk_live_', mode: 'token' },
   { source: 'sk_live_', mode: 'token' },
   { source: 'sk_test_', mode: 'token' },
   { source: 'eyJ', mode: 'token' },
-  { source: '-----BEGIN', mode: 'line' },
   { source: 'Bearer ', mode: 'bearer-token' },
 ];
 

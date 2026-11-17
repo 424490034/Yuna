@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useCallback } from 'react';
+import type { MenuProps } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_COLUMNS } from '../../utils';
 import { DownloadsToolbar } from '../DownloadsToolbar';
+import type { DownloaderDropdownProps } from '../../../../components/ui/Menu';
 import type { CompletionShutdownState } from '../StatusBar/types';
 
 /** 关机状态桩（延迟到渲染时读取，避免 mock 工厂提前求值） */
@@ -31,6 +33,100 @@ jest.mock('../StatusBar/useCompletionShutdown', () => ({
 
 jest.mock('../../../../../../hooks/useMessage', () => ({
   useMessage: () => messageMock,
+}));
+
+/** 菜单项类型 */
+type MockMenuItem = NonNullable<MenuProps['items']>[number];
+
+/**
+ * 渲染替身菜单项
+ * @param items 菜单项
+ * @param onSelect 菜单选择回调
+ * @returns 菜单项节点
+ */
+const renderMockMenuItems = (
+  items: MenuProps['items'],
+  onSelect: (key: string) => void,
+): React.ReactNode[] =>
+  (items ?? []).map((item: MockMenuItem, index: number) => {
+    if (!item) {
+      return null;
+    }
+    if (item.type === 'divider') {
+      return <li key={`divider-${index}`} role="separator" />;
+    }
+    if (item.type === 'group') {
+      return (
+        <li key={`group-${index}`}>
+          {renderMockMenuItems(item.children, onSelect)}
+        </li>
+      );
+    }
+    if (item.type === 'submenu') {
+      return (
+        <li key={String(item.key)} role="menuitem" aria-disabled={item.disabled ? 'true' : undefined}>
+          <span>{item.label}</span>
+          <ul>{renderMockMenuItems(item.children, onSelect)}</ul>
+        </li>
+      );
+    }
+    return (
+      <li
+        key={String(item.key)}
+        role="menuitem"
+        aria-disabled={item.disabled ? 'true' : undefined}
+        onClick={item.disabled ? undefined : () => onSelect(String(item.key))}
+      >
+        <span>{item.label}</span>
+      </li>
+    );
+  });
+
+/**
+ * 下拉菜单替身
+ * 保留展开、禁用与选择语义，但不渲染 antd Dropdown，
+ * 避免 @rc-component/overflow 创建无法释放的 MessageChannel 消息端口
+ * @param props 下拉属性
+ * @returns 下拉元素
+ */
+const MockDownloaderDropdown: React.FC<DownloaderDropdownProps> = ({
+  trigger,
+  items,
+  onSelect,
+  disabled = false,
+}: DownloaderDropdownProps) => {
+  const [open, setOpen] = React.useState(false);
+
+  /** 切换展开状态 */
+  const handleTriggerClick = useCallback(() => {
+    if (!disabled) {
+      setOpen((prev) => !prev);
+    }
+  }, [disabled]);
+
+  /** 处理菜单选择 */
+  const handleSelect = useCallback(
+    (key: string) => {
+      setOpen(false);
+      onSelect?.(key);
+    },
+    [onSelect],
+  );
+
+  return (
+    <div>
+      <div onClick={handleTriggerClick}>{trigger}</div>
+      {open ? (
+        <ul role="menu">{renderMockMenuItems(items, handleSelect)}</ul>
+      ) : null}
+    </div>
+  );
+};
+
+jest.mock('../../../../components/ui/Menu', () => ({
+  ...jest.requireActual('../../../../components/ui/Menu'),
+  DownloaderDropdown: (props: DownloaderDropdownProps) =>
+    MockDownloaderDropdown(props),
 }));
 
 /** 关机状态构造 */
@@ -69,9 +165,10 @@ const renderToolbar = () =>
     <DownloadsToolbar
       search=""
       onChangeSearch={jest.fn()}
-      typeFilter="all"
+      typeFilters={[]}
       typeCounts={{ all: 0, http: 0, ftp: 0, bt: 0, magnet: 0, metalink: 0 }}
-      onChangeTypeFilter={jest.fn()}
+      onToggleType={jest.fn()}
+      onClearTypes={jest.fn()}
       onPauseAll={jest.fn()}
       onResumeAll={jest.fn()}
       onPurge={jest.fn()}

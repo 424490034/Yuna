@@ -1,51 +1,47 @@
 /**
- * codeReviewService — 工作区代码审查编排（IO 层）。
+ * codeReviewService — 代码审查编排（IO 层）。
  *
- * 采集 git diff（含未跟踪文本文件）→ 解析并排除无关文件 →
+ * 采集工作区或 PR 目标 diff → 解析并排除无关文件 →
  * 按规模分片并行调用审查模型 → 聚合为 P0-P3 结论。
  */
-
-import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { promisify } from 'node:util';
 
 import { generateText } from 'ai';
 
 import { createLanguageModel } from '../../core/modelFactory';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
-import { matchAdvisorRosterEntry } from '../advisors/advisorRosterCore';
+import {
+  matchAdvisorRosterEntry,
+  resolveRosterAdvisorEntries,
+} from '../advisors/advisorRosterCore';
 import { loadAdvisorRoster } from '../advisors/advisorRosterLoader';
+import { collectPrDiff, collectWorkspaceDiff } from './reviewDiffCollectService';
 import {
   chunkReviewFiles,
   getRecommendedReviewAgentCount,
-  isSensitiveReviewPath,
   parseUnifiedDiff,
   type ReviewDiffSnapshot,
 } from './reviewDiffCore';
 import { buildReviewerUserPrompt, REVIEWER_SYSTEM_PROMPT } from './reviewPromptCore';
 import { mergeReviewerResults, parseReviewerOutput, type ReviewResult } from './reviewResultCore';
 
-const execFileAsync = promisify(execFile);
-
-/** git 命令超时（毫秒） */
-const GIT_TIMEOUT_MS = 15_000;
-
-/** git 输出缓冲上限（字节） */
-const GIT_MAX_BUFFER = 16 * 1024 * 1024;
-
-/** 未跟踪文件读取上限（字节；超出视为二进制/过大跳过） */
-const UNTRACKED_FILE_MAX_BYTES = 200_000;
-
-/** 未跟踪文件数量上限 */
-const UNTRACKED_FILE_MAX_COUNT = 50;
+export { collectWorkspaceDiff, type WorkspaceDiffResult } from './reviewDiffCollectService';
 
 /** 单个审查代理输出 token 上限 */
 const REVIEW_MAX_OUTPUT_TOKENS = 2_000;
 
+/** PR diff 采集上下文 */
+export interface ReviewPrDiffContext {
+  /** 仓库引用 */
+  repo: string;
+  /** PR 编号 */
+  number: number;
+  /** 基准提交 SHA */
+  baseSha: string;
+}
+
 /** 审查请求 */
 export interface CodeReviewRequest {
-  /** 工作区根目录 */
+  /** 工作区根目录（名册与线程作用域） */
   workspaceRoot: string;
   /** 会话线程 id（观测与模型解析透传） */
   threadId: string;
@@ -55,6 +51,12 @@ export interface CodeReviewRequest {
   focus?: string;
   /** 取消信号 */
   signal?: AbortSignal;
+  /** 审查根目录（缺省为 workspaceRoot；外部 checkout / PR 临时 checkout 时提供） */
+  reviewRoot?: string;
+  /** PR diff 上下文（提供时按基准提交采集并冻结代际） */
+  pr?: ReviewPrDiffContext;
+  /** 传给审查模型的仓库定位指令 */
+  repositoryInstruction?: string;
 }
 
 /** 审查结果 */
@@ -87,100 +89,6 @@ const EMPTY_RESULT: ReviewResult = {
   summary: '',
   reviewerCount: 0,
 };
-
-/** git 命令执行结论 */
-interface GitCommandResult {
-  /** 是否执行成功 */
-  ok: boolean;
-  /** 标准输出 */
-  stdout: string;
-  /** 是否因“不是 git 仓库”失败（视为无改动而非采集失败） */
-  notRepo: boolean;
-}
-
-/** 执行 git 命令并区分“非仓库”与真实失败 */
-async function runGit(root: string, args: string[]): Promise<GitCommandResult> {
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', root, ...args], {
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: GIT_MAX_BUFFER,
-      windowsHide: true,
-    });
-    return { ok: true, stdout, notRepo: false };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, stdout: '', notRepo: /not a git repository/i.test(message) };
-  }
-}
-
-/** 读取 git diff（语义为相对 HEAD 的全部改动） */
-async function readGitDiff(root: string): Promise<GitCommandResult> {
-  return runGit(root, ['diff', '--unified=3', 'HEAD']);
-}
-
-/** 列出未跟踪文件（相对路径） */
-async function listUntrackedFiles(root: string): Promise<GitCommandResult> {
-  return runGit(root, ['ls-files', '--others', '--exclude-standard']);
-}
-
-/** 把未跟踪文本文件合成为新文件 diff（二进制/超限返回空串） */
-async function synthesizeUntrackedDiff(root: string, relativePath: string): Promise<string> {
-  // info 敏感文件（密钥/凭据/环境变量）默认不上送审查模型
-  if (isSensitiveReviewPath(relativePath)) {
-    return '';
-  }
-  try {
-    const buffer = await readFile(path.join(root, relativePath));
-    if (buffer.length > UNTRACKED_FILE_MAX_BYTES || buffer.includes(0)) {
-      return '';
-    }
-    const content = buffer.toString('utf8');
-    const lines = content.split(/\r?\n/);
-    return [
-      `diff --git a/${relativePath} b/${relativePath}`,
-      'new file mode 100644',
-      '--- /dev/null',
-      `+++ b/${relativePath}`,
-      `@@ -0,0 +1,${lines.length} @@`,
-      ...lines.map((line) => `+${line}`),
-    ].join('\n');
-  } catch {
-    return '';
-  }
-}
-
-/** 工作区 diff 采集结果 */
-export interface WorkspaceDiffResult {
-  /** 合并后的 diff 文本 */
-  diff: string;
-  /** 是否采集失败（非“无改动”） */
-  failed: boolean;
-}
-
-/** 采集完整 diff 文本（已跟踪改动 + 未跟踪新文件） */
-export async function collectWorkspaceDiff(root: string): Promise<WorkspaceDiffResult> {
-  const tracked = await readGitDiff(root);
-  const untrackedResult = await listUntrackedFiles(root);
-  const failed = (!tracked.ok && !tracked.notRepo) || (!untrackedResult.ok && !untrackedResult.notRepo);
-  if (failed) {
-    return { diff: '', failed: true };
-  }
-  const untracked = untrackedResult.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .slice(0, UNTRACKED_FILE_MAX_COUNT);
-  if (untracked.length === 0) {
-    return { diff: tracked.stdout, failed: false };
-  }
-  const synthesized = await Promise.all(untracked.map((relativePath) => synthesizeUntrackedDiff(root, relativePath)));
-  return {
-    diff: [tracked.stdout, ...synthesized.filter((item) => item.length > 0)]
-      .filter((item) => item.length > 0)
-      .join('\n'),
-    failed: false,
-  };
-}
 
 /** 单组分片审查结论 */
 interface GroupReviewOutcome {
@@ -219,12 +127,20 @@ async function reviewGroup(input: {
  */
 export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promise<CodeReviewOutcome> {
   const roster = await loadAdvisorRoster(request.workspaceRoot);
-  const entry = matchAdvisorRosterEntry(roster, 'reviewer') ?? roster.advisors[0] ?? null;
+  // info 作用域上下文：代码审查以工作区 + 会话为界，任务级条目在无任务上下文时不生效
+  const scopeContext = { workspaceRoot: request.workspaceRoot, threadId: request.threadId };
+  const entry =
+    matchAdvisorRosterEntry(roster, 'reviewer', scopeContext) ??
+    resolveRosterAdvisorEntries(roster, scopeContext)[0] ??
+    null;
   const modelConfig = request.resolveModelConfig(entry?.model ?? '');
   if (!modelConfig) {
     return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-model-missing' };
   }
-  const collected = await collectWorkspaceDiff(request.workspaceRoot);
+  const reviewRoot = request.reviewRoot ?? request.workspaceRoot;
+  const collected = request.pr
+    ? await collectPrDiff({ root: reviewRoot, baseSha: request.pr.baseSha })
+    : await collectWorkspaceDiff(reviewRoot);
   if (collected.failed) {
     return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-diff-failed' };
   }
@@ -232,7 +148,12 @@ export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promis
   if (snapshot.files.length === 0) {
     return { ok: true, result: EMPTY_RESULT, snapshot, failedGroups: 0 };
   }
-  const systemPrompt = [REVIEWER_SYSTEM_PROMPT, roster.instructions, entry?.instructions ?? '']
+  const systemPrompt = [
+    REVIEWER_SYSTEM_PROMPT,
+    request.repositoryInstruction ?? '',
+    roster.instructions,
+    entry?.instructions ?? '',
+  ]
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
     .join('\n\n');

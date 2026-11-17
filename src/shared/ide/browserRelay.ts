@@ -25,12 +25,20 @@ export interface BrowserRelayBrowserInfo {
 export interface BrowserRelayExtensionInfo {
   /** 是否已安装扩展文件 */
   installed: boolean;
-  /** 已安装扩展版本（version_name） */
+  /** 生效版本（脚本版本戳优先，缺省取清单） */
   version?: string;
+  /** 扩展脚本内的版本戳 */
+  scriptVersion?: string;
+  /** 扩展清单 version_name */
+  manifestVersion?: string;
   /** 扩展目录 */
   dir: string;
   /** 是否需要随应用更新重装 */
   needsUpdate: boolean;
+  /** 已安装文件是否需要扩展重载 */
+  needsReload?: boolean;
+  /** 运行中的扩展是否支持自更新重载 */
+  reloadCapable?: boolean;
 }
 
 /** Relay 服务状态 */
@@ -49,6 +57,25 @@ export interface BrowserRelayServiceInfo {
   versionMismatch?: boolean;
   /** 扩展是否需要重载 */
   extensionNeedsReload?: boolean;
+  /** 扩展发现协议是否兼容 */
+  protocolCompatible?: boolean;
+  /** relay 支持的发现协议版本 */
+  relayProtocol?: number;
+  /** 扩展支持的发现协议版本 */
+  extensionProtocol?: number;
+}
+
+/** 扩展升级动作 */
+export type BrowserRelayUpgradeAction = 'none' | 'upgrade' | 'reload' | 'reinstall';
+
+/** 扩展升级判定 */
+export interface BrowserRelayUpgradeInfo {
+  /** 建议动作 */
+  action: BrowserRelayUpgradeAction;
+  /** 判定原因 */
+  reason: string;
+  /** 是否可交由 relay 自动重载 */
+  autoReload: boolean;
 }
 
 /** 完整状态快照 */
@@ -57,6 +84,8 @@ export interface BrowserRelayStatus {
   service: BrowserRelayServiceInfo;
   /** 扩展安装状态 */
   extension: BrowserRelayExtensionInfo;
+  /** 扩展升级判定 */
+  upgrade?: BrowserRelayUpgradeInfo;
   /** 常用浏览器 */
   browser: BrowserRelayBrowserInfo;
   /** 当前引擎版本 */

@@ -5,71 +5,31 @@
  * 请求与通知收发、服务器反向请求应答、进程异常退出时的挂起请求清理与优雅关闭。
  * 进程生命周期委托给 LspServerProcess，本模块不直接操作 child_process。
  */
-// info 显式取 node:timers：jsdom 环境下全局 setTimeout 返回数字而非 Node Timeout，缺 unref 会抛错
-import { setTimeout as nodeSetTimeout } from 'node:timers';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
 import type {
 	Disposable,
-	Logger,
 	MessageConnection,
 	NotificationType,
 	RequestParam,
 	RequestType,
 } from 'vscode-jsonrpc/node';
 import {
-	ConfigurationRequest, ExitNotification, InitializeRequest, InitializedNotification,
-	PublishDiagnosticsNotification, RegistrationRequest, ShutdownRequest, ShowMessageRequest,
-	UnregistrationRequest, WorkDoneProgressCreateRequest,
+	DidChangeWatchedFilesNotification, ExitNotification, InitializeRequest, InitializedNotification,
+	PublishDiagnosticsNotification, ShutdownRequest,
 } from 'vscode-languageserver-protocol';
-import type { InitializeParams, PublishDiagnosticsParams, ServerCapabilities } from 'vscode-languageserver-protocol';
+import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
+import { LspRegistrationBus } from './lspRegistrationBus';
+import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
+import { createProtocolLogger, disposeAll, LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS, withTimeout } from './lspRpcSupport';
+import type { LspClientHandlers } from './lspRpcSupport';
+import type { LspRegistrationListener } from './lspSessionTypes';
 import { LspServerProcess } from './lspServerProcess';
 import type { LspServerSpec } from './lspServerProcess';
 
-/** 单请求默认超时（毫秒；与既有 TS 通道口径一致，超时视为 server 卡死） */
-export const LSP_REQUEST_TIMEOUT_MS = 30_000;
-
-/** 关闭握手超时（毫秒；server 无响应时不阻塞退出流程） */
-export const LSP_SHUTDOWN_TIMEOUT_MS = 3_000;
-
-/** 连接层回调 */
-export interface LspClientHandlers {
-	/** 服务器推送的诊断（textDocument/publishDiagnostics） */
-	onDiagnostics?: (params: PublishDiagnosticsParams) => void;
-	/** 连接层错误（进程异常退出等） */
-	onError?: (error: Error) => void;
-}
-
-/** 构造转发到主进程日志器的协议日志器 */
-function createProtocolLogger(label: string): Logger {
-	const info = (message: string): void => aiLogger.info(`[ide-lsp] ${label} ${message}`);
-	return {
-		error: (message: string) => aiLogger.error(`[ide-lsp] ${label} ${message}`),
-		warn: (message: string) => aiLogger.warn(`[ide-lsp] ${label} ${message}`),
-		info,
-		log: info,
-	};
-}
-
-/** 为 Promise 附加超时，超时后抛出带标签的错误（超时后原响应被忽略） */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = nodeSetTimeout(() => {
-			reject(new Error(`${label} 超时（${timeoutMs}ms）`));
-		}, timeoutMs);
-		if (typeof timer.unref === 'function') timer.unref();
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error: unknown) => {
-				clearTimeout(timer);
-				reject(error instanceof Error ? error : new Error(String(error)));
-			}
-		);
-	});
-}
+// info 超时常量与回调契约由连接支持层维护，此处再导出保持既有引用路径稳定
+export { LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS } from './lspRpcSupport';
+export type { LspClientHandlers } from './lspRpcSupport';
 
 /** 语言服务器 JSON-RPC 客户端（一次性会话：start → 收发 → stop） */
 export class LspJsonRpcClient {
@@ -87,6 +47,10 @@ export class LspJsonRpcClient {
 	private closed = false;
 	/** 连接建立时注册的订阅句柄（诊断与反向请求应答） */
 	private readonly subscriptions: Disposable[] = [];
+	/** 服务器动态注册能力（注册 id → 方法名） */
+	private readonly dynamicRegistrations = new Map<string, string>();
+	/** 动态能力事件总线 */
+	private readonly registrationBus = new LspRegistrationBus();
 	/** 日志器 */
 	private readonly logger = aiLogger;
 
@@ -103,6 +67,26 @@ export class LspJsonRpcClient {
 	/** 服务器能力（未完成握手为 null） */
 	get serverCapabilities(): ServerCapabilities | null {
 		return this.capabilities;
+	}
+
+	/** 当前动态注册的能力方法名（供诊断与测试） */
+	get dynamicCapabilityMethods(): string[] {
+		return [...this.dynamicRegistrations.values()];
+	}
+
+	/** 服务器是否支持拉取诊断（initialize 声明的 diagnosticProvider） */
+	get supportsDocumentDiagnostics(): boolean {
+		return Boolean(this.capabilities?.diagnosticProvider);
+	}
+
+	/** 订阅动态注册能力；握手期已到达的事件在订阅时补发 */
+	onRegistration(listener: LspRegistrationListener): () => void {
+		return this.registrationBus.onRegistration(listener);
+	}
+
+	/** 订阅动态注销能力；握手期已到达的事件在订阅时补发 */
+	onUnregistration(listener: LspRegistrationListener): () => void {
+		return this.registrationBus.onUnregistration(listener);
 	}
 
 	/** 会话是否仍可用（连接存在且进程在运行） */
@@ -126,7 +110,7 @@ export class LspJsonRpcClient {
 			createProtocolLogger(this.spec.serverId)
 		);
 		this.connection = connection;
-		this.registerReverseHandlers(connection);
+		this.registerReverseHandlers(connection, initParams.rootUri ?? null);
 		this.subscribeDiagnostics(connection);
 		connection.listen();
 		const result = await withTimeout(
@@ -159,6 +143,13 @@ export class LspJsonRpcClient {
 		await connection.sendNotification(type, params);
 	}
 
+	/** 向服务器投递外部文件变更（客户端代管 watcher 时使用） */
+	async notifyWatchedFiles(changes: FileEvent[]): Promise<void> {
+		const connection = this.requireConnection(DidChangeWatchedFilesNotification.method);
+		this.process.touch();
+		await connection.sendNotification(DidChangeWatchedFilesNotification.type, { changes });
+	}
+
 	/** 订阅服务器通知，返回可释放句柄 */
 	onNotification<P>(type: NotificationType<P>, handler: (params: P) => void): Disposable {
 		const connection = this.requireConnection(type.method);
@@ -174,7 +165,7 @@ export class LspJsonRpcClient {
 		const connection = this.connection;
 		if (connection) {
 			await this.sendShutdown(connection);
-			this.disposeSubscriptions();
+			disposeAll(this.subscriptions);
 			connection.dispose();
 			this.connection = null;
 		}
@@ -192,7 +183,7 @@ export class LspJsonRpcClient {
 
 	/** 进程退出处理：清理连接与订阅，异常退出时上报（主动关闭不报错） */
 	private handleProcessExit(expected: boolean, code: number | null): void {
-		this.disposeSubscriptions();
+		disposeAll(this.subscriptions);
 		// info 连接销毁会一次性拒绝所有挂起请求，避免调用方永久等待
 		if (this.connection) {
 			this.connection.dispose();
@@ -231,27 +222,16 @@ export class LspJsonRpcClient {
 	}
 
 	/** 注册服务器反向请求应答（未应答会导致服务端等待至超时） */
-	private registerReverseHandlers(connection: MessageConnection): void {
-		// info workspace/configuration：按请求项数量回等长空值数组，服务端据自身默认值降级
-		this.subscriptions.push(
-			connection.onRequest(ConfigurationRequest.type, (params) => params.items.map(() => null))
-		);
-		this.subscriptions.push(connection.onRequest(RegistrationRequest.type, () => undefined));
-		this.subscriptions.push(connection.onRequest(UnregistrationRequest.type, () => undefined));
-		this.subscriptions.push(connection.onRequest(WorkDoneProgressCreateRequest.type, () => undefined));
-		// info 服务器请求展示消息时一律不应答动作，避免弹窗打断编辑
-		this.subscriptions.push(connection.onRequest(ShowMessageRequest.type, () => null));
-	}
-
-	/** 释放全部订阅 */
-	private disposeSubscriptions(): void {
-		while (this.subscriptions.length > 0) {
-			const disposable = this.subscriptions.pop();
-			try {
-				disposable?.dispose();
-			} catch {
-				// 连接已销毁时 dispose 可能抛错，忽略
-			}
-		}
+	private registerReverseHandlers(connection: MessageConnection, rootUri: string | null): void {
+		registerLspReverseHandlers({
+			connection,
+			settings: this.spec.settings,
+			rootUri,
+			subscriptions: this.subscriptions,
+			registrations: this.dynamicRegistrations,
+			getOpenDocument: this.handlers.getOpenDocument,
+			onRegistration: (registration) => this.registrationBus.emitRegistration(registration),
+			onUnregistration: (registration) => this.registrationBus.emitUnregistration(registration),
+		});
 	}
 }

@@ -17,6 +17,8 @@ import {
   getProgress,
 } from '../../utils';
 import { buildSeedingMetrics } from './utils/seeding';
+import { TaskErrorDiagnosis } from './components/TaskErrorDiagnosis';
+import { TaskHistory } from './components/TaskHistory';
 
 /** 卡片网格 */
 const Grid = styled.div`
@@ -66,25 +68,6 @@ const Value = styled.span`
   text-align: right;
 `;
 
-/** 时间线 */
-const Timeline = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-`;
-
-/** 时间线行 */
-const TimelineRow = styled.div`
-  display: grid;
-  grid-template-columns: 96px 80px 1fr;
-  gap: 8px;
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  color: var(--dl-muted-foreground);
-`;
-
 /** 概览属性 */
 export interface OverviewTabProps {
   /** 任务视图 */
@@ -109,7 +92,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   events,
 }: OverviewTabProps) => {
   const progress = getProgress(task);
-  const taskEvents = events.filter((event) => event.gid === task.id);
+  // 错误诊断信息
+  const diagnosis = task.errorDiagnosis;
   // 做种指标
   const seeding = useMemo(
     () => buildSeedingMetrics(task, status, options),
@@ -118,7 +102,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   return (
     <>
-      {task.errorMessage ? (
+      {diagnosis ? (
+        <TaskErrorDiagnosis diagnosis={diagnosis} />
+      ) : task.errorMessage ? (
         <Alert $tone="error">
           <span>{t("Failure reason:")}{' '}{task.errorMessage}</span>
         </Alert>
@@ -241,24 +227,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         </InfoCard>
       </Grid>
 
-      <Timeline>
-        <CardTitle>{t("Task history")}</CardTitle>
-        {taskEvents.length === 0 ? (
-          <TimelineRow>
-            <span>—</span>
-            <span>—</span>
-            <span>{t("No records")}</span>
-          </TimelineRow>
-        ) : (
-          taskEvents.slice(0, 12).map((event) => (
-            <TimelineRow key={event.id}>
-              <span>{formatTaskTime(event.createTime)}</span>
-              <span>{event.action}</span>
-              <span>{event.status || event.detail || '—'}</span>
-            </TimelineRow>
-          ))
-        )}
-      </Timeline>
+      <TaskHistory taskId={task.id} events={events} />
     </>
   );
 };

@@ -441,13 +441,6 @@ export enum NodeIPCServerUrl {
   Aria2ProxyImportSystem = '/aria2/proxy/import-system',
   Aria2ProxyValidate = '/aria2/proxy/validate',
   Aria2ProxyGetApplied = '/aria2/proxy/applied',
-  Aria2LegacyImportDetect = '/aria2/legacy-import/detect',
-  Aria2LegacyImportAddSource = '/aria2/legacy-import/add-source',
-  Aria2LegacyImportScan = '/aria2/legacy-import/scan',
-  Aria2LegacyImportCommit = '/aria2/legacy-import/commit',
-  Aria2LegacyImportReport = '/aria2/legacy-import/report',
-  Aria2LegacyImportCancel = '/aria2/legacy-import/cancel',
-  Aria2LegacyImportActivate = '/aria2/legacy-import/activate',
   Aria2GetCompletionShutdown = '/aria2/shutdown/get-state',
   Aria2SetCompletionShutdown = '/aria2/shutdown/set-enabled',
   Aria2CancelCompletionShutdown = '/aria2/shutdown/cancel',
@@ -460,9 +453,21 @@ export enum NodeIPCServerUrl {
   Aria2DownloadPluginUninstall = '/aria2/plugins/uninstall',
   Aria2DownloadPluginDiagnostics = '/aria2/plugins/diagnostics',
   Aria2DownloadPluginCommand = '/aria2/plugins/command',
+  Aria2DownloadPluginPermissions = '/aria2/plugins/permissions',
   Aria2DownloadPluginMarketplace = '/aria2/plugins/marketplace',
+  Aria2DownloadPluginMarketplaceSource = '/aria2/plugins/marketplace/source',
+  Aria2DownloadPluginMarketplaceRemote = '/aria2/plugins/marketplace/remote',
+  Aria2DownloadPluginMarketplaceRemoteRefresh = '/aria2/plugins/marketplace/remote/refresh',
+  Aria2DownloadPluginMarketplaceRemoteInstall = '/aria2/plugins/marketplace/remote/install',
+  Aria2DownloadPluginMarketplaceRemoteUpdate = '/aria2/plugins/marketplace/remote/update',
   Aria2MediaDownloads = '/aria2/media/downloads',
+  Aria2MediaCreate = '/aria2/media/create',
   Aria2MediaDownloadCancel = '/aria2/media/cancel',
+  Aria2MediaDownloadPause = '/aria2/media/pause',
+  Aria2MediaDownloadResume = '/aria2/media/resume',
+  Aria2MediaDownloadRetry = '/aria2/media/retry',
+  Aria2MediaDownloadClear = '/aria2/media/clear',
+  Aria2MediaToolsInstall = '/aria2/media/tools/install',
   Aria2GetGlobalStats = '/aria2/stats/global',
   Aria2SaveSession = '/aria2/session/save',
   Aria2ShutdownEngine = '/aria2/engine/shutdown',
@@ -1384,8 +1389,26 @@ export enum NodeIPCServerUrl {
   IdeAsyncJobRpc = '/ide/async-job/rpc',
   // info IDE 目标模式状态 RPC（当前线程 goal 快照）
   IdeGoalStateRpc = '/ide/goal-state/rpc',
+  // info IDE 代理运行时 RPC（账户池配额统计 / worker 池统计）
+  IdeAgentRuntimeRpc = '/ide/agent-runtime/rpc',
+  // info IDE 会话包 RPC（导出/导入 .ypack 文件 + 子会话树/生命周期）
+  IdeSessionPackRpc = '/ide/session-pack/rpc',
+  // info IDE 分享上传 RPC（密封包默认本地，gist 需显式开启）
+  IdeShareUploadRpc = '/ide/share-upload/rpc',
+  // info IDE 图像外链托管 RPC（统计查询/缓存清理）
+  IdeBlobBrokerRpc = '/ide/blob-broker/rpc',
+  // info IDE 协作会话 RPC（创建/加入/离开/状态/轮询）
+  IdeCollabRpc = '/ide/collab/rpc',
+  // info IDE 协作 guest 事件流（SSE，长连接推送增量帧）
+  IdeCollabEvents = '/ide/collab/events',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
   IdeContentSearchRpc = '/ide/content-search/rpc',
+  // info IDE 安全扫描 SARIF 导入 RPC（多文件解析并写入项目隔离扫描库）
+  IdeSecurityScanImport = '/ide/security-scan/import',
+  // info IDE 安全扫描跨扫比较 RPC（最近两次或指定两次扫描差异）
+  IdeSecurityScanCompare = '/ide/security-scan/compare',
+  // info IDE 安全扫描保留列举 RPC（扫描元数据与统计）
+  IdeSecurityScanList = '/ide/security-scan/list',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
   IdePluginRpc = '/ide/plugin/rpc',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）
@@ -1410,6 +1433,13 @@ export enum NodeIPCServerUrl {
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）
   IdeVoiceStop = '/ide/voice/stop',
+  // info IDE 语音合成缓存占用统计与清理
+  IdeVoiceCacheStats = '/ide/voice/cache/stats',
+  IdeVoiceCacheClear = '/ide/voice/cache/clear',
+  // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
+  IdeVoiceStreamStart = '/ide/voice/stream/start',
+  IdeVoiceStreamPush = '/ide/voice/stream/push',
+  IdeVoiceStreamEnd = '/ide/voice/stream/end',
   // info IDE 调试会话查询（DAP 会话列表 + 活跃会话）
   IdeDapSessionList = '/ide/dap/session-list',
   // info IDE 调试栈查询（会话/线程 → stackTrace 结构化）

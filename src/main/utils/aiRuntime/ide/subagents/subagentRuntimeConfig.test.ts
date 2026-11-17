@@ -45,6 +45,7 @@ describe('normalizeSubagentRuntime', () => {
       avatar: '🔍',
       heartbeatEnabled: true,
       heartbeatInterval: 15,
+      accountPool: null,
       memory: {
         lastMessages: 20,
         workingMemory: false,
@@ -70,8 +71,14 @@ describe('normalizeSubagentRuntime', () => {
       avatar: '🤖',
       heartbeatEnabled: false,
       heartbeatInterval: null,
+      accountPool: null,
       memory: null,
     });
+  });
+
+  it('账户池引用去空白并保留缺省 null', () => {
+    expect(normalizeSubagentRuntime({ accountPool: ' w5m-pool ' }).accountPool).toBe('w5m-pool');
+    expect(normalizeSubagentRuntime({}).accountPool).toBeNull();
   });
 
   it('非法权限模式/轮次/心跳间隔收敛到安全默认', () => {

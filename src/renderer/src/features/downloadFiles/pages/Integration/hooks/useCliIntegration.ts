@@ -10,6 +10,7 @@ import {
   openExtensionFolder,
   openProtocolSettings,
 } from './cliIntegration';
+import { useCliIntegrationExtras } from './useCliIntegrationExtras';
 
 /**
  * CLI 与系统协议集成控制器
@@ -118,6 +119,13 @@ export const useCliIntegration = () => {
     }
   }, [info?.extension.directory]);
 
+  const extras = useCliIntegrationExtras({
+    messageRef,
+    mountedRef,
+    refreshRef,
+    setPendingAction,
+  });
+
   /** 刷新集成信息并处理 loading */
   const handleRefresh = useCallback(async () => {
     setPendingAction('refresh');
@@ -149,5 +157,6 @@ export const useCliIntegration = () => {
     openProtocolSettings: () => {
       void runOpen('open-protocols', openProtocolSettings);
     },
+    ...extras,
   };
 };

@@ -5,7 +5,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cloneRepo, downloadFile, parseMarketplaceInput } from '../marketplaceSources';
+import {
+  cleanupMarketplaceReplacementResidues,
+  cloneRepo,
+  copyPathReplacing,
+  downloadFile,
+  parseMarketplaceInput,
+} from '../marketplaceSources';
 
 // info mock simple-git（clone 副作用不真实执行）
 const cloneMock = jest.fn().mockResolvedValue(undefined);
@@ -51,6 +57,16 @@ describe('parseMarketplaceInput 五种源解析', () => {
   test('SSH 形式 git 地址 → git 源（支持 #ref）', async () => {
     const src = await parseMarketplaceInput('git@github.com:owner/repo.git#dev');
     expect(src).toMatchObject({ kind: 'git', url: 'git@github.com:owner/repo.git', ref: 'dev' });
+  });
+
+  test('git: GitHub 简写 → github 源', async () => {
+    const src = await parseMarketplaceInput('git:github.com/owner/repo');
+    expect(src).toMatchObject({ kind: 'github', repo: 'owner/repo', raw: 'git:github.com/owner/repo' });
+  });
+
+  test('git: SSH 地址 → git 源（支持 @ref）', async () => {
+    const src = await parseMarketplaceInput('git:git@github.com:owner/repo@v1');
+    expect(src).toMatchObject({ kind: 'git', url: 'git@github.com:owner/repo', ref: 'v1' });
   });
 
   test('https .git 结尾 URL → git 源（剥离 #fragment）', async () => {
@@ -118,5 +134,73 @@ describe('cloneRepo / downloadFile（副作用 mock）', () => {
   test('downloadFile 非 2xx 报错', async () => {
     (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
     await expect(downloadFile('https://example.com/none.json', path.join(tmpDir, 'x.json'))).rejects.toThrow(/404/);
+  });
+});
+
+describe('copyPathReplacing 原子切换', () => {
+  test('目录替换后内容完整且不残留临时目录', () => {
+    const source = path.join(tmpDir, 'replace-src');
+    const target = path.join(tmpDir, 'replace-target');
+    fs.mkdirSync(source, { recursive: true });
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(source, 'plugin.json'), '{"name":"new"}', 'utf8');
+    fs.writeFileSync(path.join(target, 'plugin.json'), '{"name":"old"}', 'utf8');
+
+    copyPathReplacing(source, target);
+
+    expect(fs.readFileSync(path.join(target, 'plugin.json'), 'utf8')).toBe('{"name":"new"}');
+    const leftovers = fs.readdirSync(tmpDir).filter((name) => name.includes('.staging') || name.includes('.previous'));
+    expect(leftovers).toHaveLength(0);
+  });
+
+  test('文件替换覆盖已有内容', () => {
+    const source = path.join(tmpDir, 'replace-src.json');
+    const target = path.join(tmpDir, 'replace-target.json');
+    fs.writeFileSync(source, '{"v":2}', 'utf8');
+    fs.writeFileSync(target, '{"v":1}', 'utf8');
+
+    copyPathReplacing(source, target);
+
+    expect(fs.readFileSync(target, 'utf8')).toBe('{"v":2}');
+  });
+});
+
+describe('残留清扫', () => {
+  test('清理超过时限的本模块残留，保留新鲜与无关目录', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-replace-residue-'));
+    const staleStaging = path.join(root, `demo.${process.pid}.1000.staging`);
+    const stalePrevious = path.join(root, `demo.${process.pid}.1000.previous`);
+    const freshStaging = path.join(root, `demo.${process.pid}.${Date.now()}.staging`);
+    const unrelated = path.join(root, 'other.staging');
+    for (const dir of [staleStaging, stalePrevious, freshStaging, unrelated]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(staleStaging, old, old);
+    fs.utimesSync(stalePrevious, old, old);
+
+    cleanupMarketplaceReplacementResidues(root, { minAgeMs: 10 * 60 * 1000 });
+
+    expect(fs.existsSync(staleStaging)).toBe(false);
+    expect(fs.existsSync(stalePrevious)).toBe(false);
+    expect(fs.existsSync(freshStaging)).toBe(true);
+    expect(fs.existsSync(unrelated)).toBe(true);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test('替换前顺带清理同目标的陈年残留', () => {
+    const source = path.join(tmpDir, 'replace-clean-src');
+    const target = path.join(tmpDir, 'replace-clean-target');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'plugin.json'), '{"name":"new"}', 'utf8');
+    const stale = path.join(tmpDir, `replace-clean-target.${process.pid}.1000.staging`);
+    fs.mkdirSync(stale, { recursive: true });
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(stale, old, old);
+
+    copyPathReplacing(source, target);
+
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.readFileSync(path.join(target, 'plugin.json'), 'utf8')).toBe('{"name":"new"}');
   });
 });

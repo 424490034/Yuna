@@ -10,6 +10,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ffmpeg from 'fluent-ffmpeg';
 import { playWavFile, stopWavPlayback } from './playAudio';
+import {
+  buildTtsCacheKey,
+  findTtsCache,
+  resolveTtsCacheDir,
+  storeTtsCache,
+} from './ttsCache';
+import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import { EDGE_TTS_TIMEOUT_MS, synthesizeEdgeAudio } from './edgeProtocol';
 import {
   TtsEngineError,
@@ -49,6 +56,10 @@ export interface EdgeTtsEngineDeps {
   stopPlayback?: () => void;
   /** 临时目录 */
   tempDir?: () => string;
+  /** 合成缓存目录（缺省 userData/tts-cache） */
+  cacheDir?: () => string;
+  /** 缓存策略（缺省读取语音设置） */
+  cachePolicy?: () => TtsCachePolicy;
   /** 超时毫秒 */
   timeoutMs?: number;
 }
@@ -96,6 +107,8 @@ async function cleanupFiles(files: string[]): Promise<void> {
 export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
   const timeoutMs = deps.timeoutMs ?? EDGE_TTS_TIMEOUT_MS;
   const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  const cacheDir = deps.cacheDir ?? resolveTtsCacheDir;
+  const cachePolicy = deps.cachePolicy ?? resolveTtsCachePolicy;
   const play = deps.play ?? playWavFile;
   const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
   const convert = deps.convert ?? convertToWav;
@@ -129,6 +142,27 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
       }
       aborted = false;
       const voice = context.profile.edgeVoice || FALLBACK_VOICE;
+      const policy = cachePolicy();
+      // info 文本 + 音色 + 语速 + 音量一致时直接播放缓存，跳过在线合成
+      const cacheKey = policy.enabled
+        ? buildTtsCacheKey({
+            engine: 'edge',
+            voice,
+            rate: context.profile.rate,
+            volume: context.profile.volume,
+            text,
+          })
+        : '';
+      const cached = policy.enabled
+        ? await findTtsCache(cacheKey, cacheDir())
+        : null;
+      if (cached) {
+        if (aborted) {
+          throw createAbortError();
+        }
+        await play(cached);
+        return;
+      }
       const base = path.join(tempDir(), `edge-tts-${randomUUID()}`);
       const mp3Path = `${base}.mp3`;
       const wavPath = `${base}.wav`;
@@ -165,7 +199,17 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         if (aborted) {
           throw createAbortError();
         }
-        await play(wavPath);
+        // info 直接播放刚生成的音频，同时并行导出缓存；导出失败不阻断播放
+        const exportPromise = policy.enabled
+          ? storeTtsCache(cacheKey, wavPath, cacheDir(), policy.limitBytes).catch(
+              () => null,
+            )
+          : null;
+        try {
+          await play(wavPath);
+        } finally {
+          await exportPromise;
+        }
       } finally {
         activeAbort = null;
         await cleanupFiles([mp3Path, wavPath]);

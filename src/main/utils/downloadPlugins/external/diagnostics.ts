@@ -8,6 +8,7 @@ import type {
   DownloadPluginHookContribution,
   DownloadPluginInstallRecord,
 } from './externalTypes';
+import { hostPermissionRisk } from './hostPermissions';
 import {
   verifyPackageIntegritySync,
   type PackageIntegrityResult,
@@ -19,6 +20,11 @@ import {
   type PackageSignatureResult,
   type TrustedPluginKey,
 } from './signature';
+import {
+  loadTrustRootStatus,
+  type PluginTrustRootStatus,
+  type TrustRootResolution,
+} from './trustRoot';
 
 /** 复核外部插件包完整性 */
 const resolveIntegrity = (
@@ -94,6 +100,7 @@ const buildDiagnosticsItem = ({
   }));
   const integrity = resolveIntegrity(record, manifest?.builtin);
   const signature = resolveSignature(record, manifest, trustedKeys);
+  const hostPermissions = manifest?.hostPermissions ?? [];
   return {
     id,
     name: manifest?.name ?? record?.id ?? id,
@@ -114,6 +121,11 @@ const buildDiagnosticsItem = ({
     loadError,
     contributions,
     ruleCount: rules.length,
+    hostPermissions,
+    hostPermissionRisk:
+      manifest && hostPermissions.length > 0
+        ? hostPermissionRisk(hostPermissions)
+        : undefined,
     recentLogs: id ? registry.getLogs(id, 20) : [],
   };
 };
@@ -158,6 +170,9 @@ export const buildExternalDiagnostics = ({
   packageRoot,
   now,
   trustedKeys = [],
+  trustRoot,
+  allowUnsigned = false,
+  allowUnsignedSource = 'default',
 }: {
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
@@ -169,7 +184,15 @@ export const buildExternalDiagnostics = ({
   now: () => number;
   /** 可信公钥 */
   trustedKeys?: TrustedPluginKey[];
+  /** 信任根解析结果 */
+  trustRoot?: TrustRootResolution;
+  /** 是否允许未签名插件 */
+  allowUnsigned?: boolean;
+  /** 未签名开关来源 */
+  allowUnsignedSource?: 'option' | 'environment' | 'default';
 }): DownloadPluginDiagnostics => {
+  const trustRootStatus: PluginTrustRootStatus =
+    trustRoot ?? loadTrustRootStatus();
   const state = store.load();
   const items: DownloadPluginDiagnosticsItem[] = registry
     .list()
@@ -201,6 +224,13 @@ export const buildExternalDiagnostics = ({
   return {
     generatedAt: now(),
     packagesRoot: packageRoot,
+    trustRoot: {
+      status: trustRootStatus.status,
+      source: trustRootStatus.source,
+      keyIds: trustRootStatus.keyIds,
+      error: trustRootStatus.error,
+    },
+    signaturePolicy: { allowUnsigned, source: allowUnsignedSource },
     totals: {
       installed: items.length,
       enabled: items.filter((item) => item.enabled).length,

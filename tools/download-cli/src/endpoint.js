@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   DEFAULT_HOST,
   DEFAULT_PORTS,
+  DEFAULT_REMOTE_PORTS,
   ENV,
 } from './constants.js';
 import {
@@ -26,11 +27,11 @@ export function isLocalHost(host) {
   );
 }
 
-// 拒绝非本机地址
-export function assertLocalHost(host) {
-  if (!isLocalHost(host)) {
+// 拒绝非本机地址，显式远程模式除外
+export function assertLocalHost(host, { allowRemote = false } = {}) {
+  if (!allowRemote && !isLocalHost(host)) {
     throw endpointError(
-      `拒绝连接非本机地址：${host}。v1 仅允许 127.0.0.1 / localhost / ::1。`,
+      `拒绝连接非本机地址：${host}。默认仅允许 127.0.0.1 / localhost / ::1；远程模式请使用 --remote 并启用 HTTPS。`,
     );
   }
 }
@@ -79,7 +80,8 @@ export function resolveEndpoint({ cli = {}, env = process.env, deps = {} } = {})
   // 用户 CLI 配置文件
   const configPath =
     cli.config ?? env[ENV.config] ?? getDefaultConfigPath(home);
-  const configExplicit = Boolean(cli.config ?? env[ENV.config]);
+  const configExplicit =
+    Boolean(cli.config ?? env[ENV.config]) && !cli.allowMissingConfig;
   const { config = {} } = readConfigFile(configPath, {
     required: configExplicit,
     fsImpl,
@@ -149,6 +151,7 @@ export function resolveEndpoint({ cli = {}, env = process.env, deps = {} } = {})
   ];
 
   // 解析主机，仅允许本机地址
+  const remote = Boolean(cli.remote);
   const host =
     firstDefined(
       cliSource.host,
@@ -157,9 +160,9 @@ export function resolveEndpoint({ cli = {}, env = process.env, deps = {} } = {})
       ...endpointEntries.map((entry) => entry.host),
       ...discoveredStores.map((entry) => entry.host),
     ) ?? DEFAULT_HOST;
-  assertLocalHost(host);
+  assertLocalHost(host, { allowRemote: remote });
 
-  // 解析协议
+  // 解析协议；远程默认 HTTPS
   const protocol =
     normalizeProtocol(
       firstDefined(
@@ -168,7 +171,12 @@ export function resolveEndpoint({ cli = {}, env = process.env, deps = {} } = {})
         configSource.protocol,
         ...endpointEntries.map((entry) => entry.protocol),
       ),
-    ) ?? 'http';
+    ) ?? (remote ? 'https' : 'http');
+  if (remote && protocol === 'http' && !cli['allow-insecure']) {
+    throw endpointError(
+      '远程连接默认要求 HTTPS；确需明文 HTTP 时请显式使用 --allow-insecure。',
+    );
+  }
 
   // 解析端口：显式端口只尝试一个，否则按发现顺序回退
   const explicitPort = firstDefined(
@@ -185,7 +193,7 @@ export function resolveEndpoint({ cli = {}, env = process.env, deps = {} } = {})
             ...endpointEntries.map((entry) => entry.port),
             ...discoveredStores.map((entry) => entry.port),
             ...discoveredDebug.map((entry) => entry.port),
-            ...DEFAULT_PORTS,
+            ...(remote ? DEFAULT_REMOTE_PORTS : DEFAULT_PORTS),
           ].filter((value) => value !== undefined),
         );
 

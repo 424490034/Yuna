@@ -11,8 +11,28 @@ import path from 'node:path';
 
 import { randomUUID } from 'node:crypto';
 
+import { isDaemonScopeKey } from './scopeCore';
+
 /** 在场标记文件名后缀 */
 const PRESENCE_SUFFIX = '.json';
+
+/** 作用域容器的目录名（<userData>/run/daemons） */
+const DAEMONS_CONTAINER_NAME = 'daemons';
+
+/** 租约文件名（记录守护进程 PID） */
+const LEASE_FILE_NAME = 'lease';
+
+/** 作用域目录回收宽限期（毫秒）：避开正在启动中的作用域 */
+const DAEMON_RUNTIME_STALE_GRACE_MS = 5 * 60_000;
+
+/** 读取错误码（非对象或无 code 时返回 undefined） */
+function errorCodeOf(error: unknown): string | undefined {
+	if (typeof error !== 'object' || error === null || !('code' in error)) {
+		return undefined;
+	}
+	const code: unknown = error.code;
+	return typeof code === 'string' ? code : undefined;
+}
 
 /**
  * 判定进程是否存活。
@@ -121,6 +141,87 @@ export function pruneDeadDaemonPresence(runtimeDir: string): void {
 		} catch {
 			// info 标记损坏：直接移除
 			fs.rmSync(file, { force: true });
+		}
+	}
+}
+
+/**
+ * 读取作用域租约中仍然存活的守护进程 PID。
+ * @param runtimeDir 作用域运行时目录
+ * @returns 存活 PID；缺失、损坏或进程已退出时返回 undefined
+ */
+export function readLiveDaemonLeasePid(runtimeDir: string): number | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(fs.readFileSync(path.join(runtimeDir, LEASE_FILE_NAME), 'utf8'));
+	} catch {
+		// info 租约缺失或损坏：视为无存活守护进程
+		return undefined;
+	}
+	if (typeof parsed !== 'object' || parsed === null || !('pid' in parsed)) {
+		return undefined;
+	}
+	const pid: unknown = parsed.pid;
+	if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) {
+		return undefined;
+	}
+	return isProcessAlive(pid) ? pid : undefined;
+}
+
+/**
+ * 回收同容器内已无主的项目作用域目录。
+ *
+ * 只处理 `<userData>/run/daemons` 下、目录名符合作用域键形态的兄弟目录：
+ * 当前作用域始终跳过；租约仍存活、仍有客户端在场、或刚被访问过的目录都不删除。
+ *
+ * @param currentRuntimeDir 当前作用域运行时目录
+ * @param log 诊断输出
+ */
+export function pruneDeadDaemonRuntimeDirs(
+	currentRuntimeDir: string,
+	log: (message: string) => void = () => undefined,
+): void {
+	const current = path.resolve(currentRuntimeDir);
+	const root = path.dirname(current);
+	// info 只清扫固定容器：调用方传入树外目录时不触碰无关邻居
+	if (path.basename(root) !== DAEMONS_CONTAINER_NAME) {
+		return;
+	}
+	let entries: fs.Dirent[] = [];
+	try {
+		entries = fs.readdirSync(root, { withFileTypes: true });
+	} catch (error) {
+		if (errorCodeOf(error) !== 'ENOENT') {
+			log(`failed to scan daemon runtime root ${root}: ${String(error)}`);
+		}
+		return;
+	}
+	const now = Date.now();
+	for (const entry of entries) {
+		if (!entry.isDirectory() || !isDaemonScopeKey(entry.name)) {
+			continue;
+		}
+		const dir = path.join(root, entry.name);
+		if (path.resolve(dir) === current) {
+			continue;
+		}
+		try {
+			const stat = fs.statSync(dir);
+			if (now - stat.mtimeMs < DAEMON_RUNTIME_STALE_GRACE_MS) {
+				continue;
+			}
+			if (readLiveDaemonLeasePid(dir) !== undefined) {
+				continue;
+			}
+			if (hasLiveDaemonPresence(dir)) {
+				continue;
+			}
+			fs.rmSync(dir, { recursive: true, force: true });
+		} catch (error) {
+			if (errorCodeOf(error) === 'ENOENT') {
+				continue;
+			}
+			log(`failed to prune daemon runtime dir ${dir}: ${String(error)}`);
 		}
 	}
 }

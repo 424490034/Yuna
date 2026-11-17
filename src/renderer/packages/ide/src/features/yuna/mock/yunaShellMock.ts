@@ -91,6 +91,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:steer',
   'chat:pendingInteractions',
   'chat:editResend',
+  'chat:continue',
   // info 用量统计通道：设置面板与桌宠费用 pill 同走 IdeChatRpc，未注册会落 mock 兜底拿不到真实数据
   'usageStats:get',
   'usageStats:range',
@@ -641,6 +642,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:refreshMarketplace',
   'plugins:removeMarketplace',
   'plugins:install',
+  'plugins:previewUpgrade',
+  'plugins:upgrade',
   'plugins:setEnabled',
   'plugins:uninstall',
   'plugins:pickUserDirectory',
@@ -1096,7 +1099,7 @@ const invokeIdeMcp = async (
       resources: channel === 'mcp:listResources' && Array.isArray(data.resources) ? data.resources : [],
     };
   }
-  // info 提示模板内容：载荷 {serverId, name, args}，回包原样透传
+  // info 提示模板内容：载荷 {serverId, name, args, tokens}，回包原样透传
   if (channel === 'mcp:getPrompt') {
     const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
     const serverId = String(payload.serverId ?? '');
@@ -1108,6 +1111,7 @@ const invokeIdeMcp = async (
       serverId,
       name,
       args: (payload.args ?? {}) as Record<string, string>,
+      tokens: Array.isArray(payload.tokens) ? (payload.tokens as string[]) : [],
     });
     if (!resp) {
       return null;
@@ -1882,6 +1886,18 @@ const invokeHandler = async (
       const payload = (args[0] ?? {}) as { threadId?: string; text?: unknown };
       appendMockChatMessage(String(payload.threadId ?? ''), payload.text);
       return { ok: true };
+    }
+    case channel === 'chat:continue': {
+      // info 载荷为对象形状 { threadId, streamNonce }：mock 直接回一条继续结果并收尾
+      const payload = (args[0] ?? {}) as { threadId?: string; streamNonce?: number };
+      const reply = '[Mock] 继续执行';
+      emitChatEvent({
+        threadId: String(payload.threadId ?? ''),
+        type: 'done',
+        text: reply,
+        streamNonce: payload.streamNonce,
+      });
+      return { ok: true, resumed: true };
     }
     case channel === 'chat:abort':
       return { ok: true };

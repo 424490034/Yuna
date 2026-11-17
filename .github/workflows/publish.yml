@@ -23,8 +23,22 @@ jobs:
       PUBLISH: 'always'
 
     strategy:
+      fail-fast: false
+      max-parallel: 1
       matrix:
-        os: [windows-latest]
+        include:
+          - os: windows-latest
+            platform: win
+            platform_id: win32
+            arch: x64
+          - os: macos-latest
+            platform: mac
+            platform_id: darwin
+            arch: x64
+          - os: ubuntu-latest
+            platform: linux
+            platform_id: linux
+            arch: x64
 
     steps:
       - name: Checkout git repo
@@ -47,12 +61,50 @@ jobs:
         run: |
           pnpm run skills:update
 
-      - name: Download bundled binaries (uv / node / ffmpeg / ffprobe / ncmdump-go)
+      - name: Resolve target architecture
+        id: target
+        shell: bash
         run: |
-          pnpm run download:binaries
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            if [ "$(uname -m)" = "arm64" ]; then
+              echo "arch=arm64" >> "$GITHUB_OUTPUT"
+            else
+              echo "arch=x64" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "arch=${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download target bundled binaries
+        shell: bash
+        run: |
+          node scripts/download-binaries.js ${{ matrix.platform_id }} ${{ steps.target.outputs.arch }}
+          pnpm run install:exe
+
+      - name: Prepare Windows Filee runtime
+        if: matrix.platform == 'win'
+        run: |
+          pnpm run prepare:filee
+
+      - name: Prepare macOS aria2 runtime
+        if: matrix.platform == 'mac'
+        run: |
+          brew install aria2
+          mkdir -p assets/aria2/darwin/${{ steps.target.outputs.arch }}/engine
+          cp "$(command -v aria2c)" assets/aria2/darwin/${{ steps.target.outputs.arch }}/engine/aria2c
+          chmod +x assets/aria2/darwin/${{ steps.target.outputs.arch }}/engine/aria2c
+
+      - name: Prepare Linux aria2 runtime
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aria2
+          mkdir -p assets/aria2/linux/${{ steps.target.outputs.arch }}/engine
+          cp /usr/bin/aria2c assets/aria2/linux/${{ steps.target.outputs.arch }}/engine/aria2c
+          chmod +x assets/aria2/linux/${{ steps.target.outputs.arch }}/engine/aria2c
 
       - name: Build and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          pnpm run package
+          pnpm run package:${{ matrix.platform }}:${{ steps.target.outputs.arch }}

@@ -1,8 +1,15 @@
 import { t } from '../../i18n';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { PanelShell } from '../../components/Shell/PanelShell';
 import { DownloaderEmpty, Spinner } from '../../components/ui/Feedback';
 import { useMessage } from '../../../../hooks/useMessage';
+import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import {
   useDownloadPluginDiagnostics,
   useDownloadPluginMarketplace,
@@ -12,16 +19,21 @@ import {
   useUninstallDownloadPlugin,
   useUpdateDownloadPlugin,
   useUpdateDownloadPluginConfig,
+  useUpdateDownloadPluginPermissions,
 } from '../../../../apis/aria2/plugins';
 import type {
   DownloadPluginConfig,
   DownloadPluginDescriptor,
+  PluginConsentPreview,
+  PluginGrantsMap,
 } from '../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadPluginMarketplaceItem } from '../../../../../../main/utils/downloadPlugins/marketplaceTypes';
+import { PluginConsentDialog } from './components/PluginConsentDialog';
 import { PluginDetail } from './components/PluginDetail';
 import { PluginList } from './components/PluginList';
 import { PluginMarketplace } from './components/PluginMarketplace';
 import { PluginPackageActions } from './components/PluginPackageActions';
+import { useRemoteMarketplace } from './hooks/useRemoteMarketplace';
 import { PageLayout, PageToolbar } from './styles';
 
 /**
@@ -35,14 +47,23 @@ export const PluginsPage: React.FC = () => {
     useDownloadPluginDiagnostics();
   const [, togglePlugin] = useToggleDownloadPlugin();
   const [, updateConfig] = useUpdateDownloadPluginConfig();
+  const [, updatePermissions] = useUpdateDownloadPluginPermissions();
   const [, installPlugin] = useInstallDownloadPlugin();
   const [, updatePlugin] = useUpdateDownloadPlugin();
   const [, uninstallPlugin] = useUninstallDownloadPlugin();
   const message = useMessage();
+  const { pluginId, openPluginDetail } = useDownloadCenterNav();
+  const handledPluginId = useRef<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
   const [marketBusyId, setMarketBusyId] = useState<string | null>(null);
+  const [packageConsent, setPackageConsent] = useState<{
+    action: 'install' | 'update';
+    id?: string;
+    sourcePath: string;
+    preview: PluginConsentPreview;
+  } | null>(null);
   const plugins = useMemo(
     () => listResult.data?.plugins ?? [],
     [listResult.data],
@@ -60,8 +81,7 @@ export const PluginsPage: React.FC = () => {
   );
   const active = useMemo(
     () =>
-      plugins.find((plugin) => plugin.manifest.id === activeId) ??
-      plugins[0],
+      plugins.find((plugin) => plugin.manifest.id === activeId) ?? plugins[0],
     [activeId, plugins],
   );
   const enabledCount = useMemo(
@@ -75,6 +95,40 @@ export const PluginsPage: React.FC = () => {
       ),
     [active, diagnosticsResult.data],
   );
+
+  // 消费导航中的插件深链，非法标识回退到插件列表
+  useEffect(() => {
+    if (!pluginId) {
+      handledPluginId.current = null;
+      return;
+    }
+    if (handledPluginId.current === pluginId) {
+      return;
+    }
+    if (listResult.loading && plugins.length === 0) {
+      return;
+    }
+    handledPluginId.current = pluginId;
+    const exists = plugins.some((plugin) => plugin.manifest.id === pluginId);
+    setActiveId(exists ? pluginId : null);
+  }, [listResult.loading, pluginId, plugins]);
+
+  /** 从市场卡片打开插件详情 */
+  const handleOpenDetail = useCallback(
+    (id: string) => {
+      openPluginDetail(id);
+    },
+    [openPluginDetail],
+  );
+
+  /** 远程市场安装或更新后刷新页面数据 */
+  const handleRemoteChanged = useCallback(async () => {
+    await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
+  }, [refetch, refetchDiagnostics, refetchMarket]);
+
+  const remoteMarket = useRemoteMarketplace({
+    onChanged: handleRemoteChanged,
+  });
 
   /**
    * 选择插件
@@ -97,11 +151,13 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, enabled },
         });
         await refetch();
-        message.success(enabled ? t("Plugin enabled") : t("Plugin disabled"));
+        message.success(enabled ? t('Plugin enabled') : t('Plugin disabled'));
       } catch (error) {
         message.error(
           (error as Error).message ||
-            (enabled ? t("Failed to enable plugin") : t("Failed to disable plugin")),
+            (enabled
+              ? t('Failed to enable plugin')
+              : t('Failed to disable plugin')),
         );
       } finally {
         setBusyId(null);
@@ -123,14 +179,41 @@ export const PluginsPage: React.FC = () => {
           data: { id: plugin.manifest.id, patch: config },
         });
         await refetch();
-        message.success(t("Configuration saved"));
+        message.success(t('Configuration saved'));
       } catch (error) {
-        message.error((error as Error).message || t("Failed to save configuration"));
+        message.error(
+          (error as Error).message || t('Failed to save configuration'),
+        );
       } finally {
         setBusyId(null);
       }
     },
     [message, refetch, updateConfig],
+  );
+
+  /** 更新插件可选权限授予 */
+  const handleUpdateGrants = useCallback(
+    async (plugin: DownloadPluginDescriptor, patch: PluginGrantsMap) => {
+      setBusyId(plugin.manifest.id);
+      try {
+        await updatePermissions({
+          data: {
+            id: plugin.manifest.id,
+            action: 'update',
+            grants: patch,
+          },
+        });
+        await refetch();
+        message.success(t('Plugin permissions updated'));
+      } catch (error) {
+        message.error(
+          (error as Error).message || t('Failed to update plugin permissions'),
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [message, refetch, updatePermissions],
   );
 
   /** 刷新诊断快照 */
@@ -140,14 +223,25 @@ export const PluginsPage: React.FC = () => {
 
   /** 安装外部插件 */
   const handleInstall = useCallback(
-    async (sourcePath: string) => {
+    async (sourcePath: string, confirm = false, grants?: PluginGrantsMap) => {
       if (!sourcePath) {
         message.error(t('Plugin path is required'));
         throw new Error('empty plugin path');
       }
       setPackageBusy(true);
       try {
-        await installPlugin({ data: { sourcePath } });
+        const response = await installPlugin({
+          data: { sourcePath, confirm, grants },
+        });
+        if (response.data.status === 'consent-required') {
+          setPackageConsent({
+            action: 'install',
+            sourcePath,
+            preview: response.data.preview,
+          });
+          return;
+        }
+        setPackageConsent(null);
         await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin installed'));
       } catch (error) {
@@ -164,26 +258,63 @@ export const PluginsPage: React.FC = () => {
 
   /** 更新外部插件 */
   const handleUpdate = useCallback(
-    async (id: string, sourcePath: string) => {
+    async (
+      id: string,
+      sourcePath: string,
+      confirm = false,
+      grants?: PluginGrantsMap,
+    ) => {
       if (!sourcePath) {
         message.error(t('Plugin path is required'));
         throw new Error('empty plugin path');
       }
       setPackageBusy(true);
       try {
-        await updatePlugin({ data: { id, sourcePath } });
+        const response = await updatePlugin({
+          data: { id, sourcePath, confirm, grants },
+        });
+        if (response.data.status === 'consent-required') {
+          setPackageConsent({
+            action: 'update',
+            id,
+            sourcePath,
+            preview: response.data.preview,
+          });
+          return;
+        }
+        setPackageConsent(null);
         await Promise.all([refetch(), refetchDiagnostics(), refetchMarket()]);
         message.success(t('Plugin updated'));
       } catch (error) {
-        message.error(
-          (error as Error).message || t('Failed to update plugin'),
-        );
+        message.error((error as Error).message || t('Failed to update plugin'));
         throw error;
       } finally {
         setPackageBusy(false);
       }
     },
     [message, refetch, refetchDiagnostics, refetchMarket, updatePlugin],
+  );
+
+  /** 确认本地插件权限差异 */
+  const handlePackageConsent = useCallback(
+    async (grants: PluginGrantsMap) => {
+      if (!packageConsent) {
+        return;
+      }
+      if (packageConsent.action === 'install') {
+        await handleInstall(packageConsent.sourcePath, true, grants);
+        return;
+      }
+      if (packageConsent.id) {
+        await handleUpdate(
+          packageConsent.id,
+          packageConsent.sourcePath,
+          true,
+          grants,
+        );
+      }
+    },
+    [handleInstall, handleUpdate, packageConsent],
   );
 
   /** 卸载外部插件 */
@@ -240,10 +371,11 @@ export const PluginsPage: React.FC = () => {
 
   return (
     <PanelShell
-      title={t("Plugins")}
+      title={t('Plugins')}
       footer={
         <span>
-          {t("Total")} {plugins.length} {t("plugins ·")} {enabledCount} {t("enabled")}
+          {t('Total')} {plugins.length} {t('plugins ·')} {enabledCount}{' '}
+          {t('enabled')}
         </span>
       }
     >
@@ -254,6 +386,10 @@ export const PluginsPage: React.FC = () => {
         busyId={marketBusyId}
         onInstall={(item) => void handleMarketInstall(item)}
         onUpdate={(item) => void handleMarketUpdate(item)}
+        onOpenDetail={handleOpenDetail}
+        plugins={plugins}
+        onUninstallRemote={handleUninstall}
+        remote={remoteMarket}
       />
       <PageToolbar>
         <PluginPackageActions
@@ -268,8 +404,8 @@ export const PluginsPage: React.FC = () => {
         <Spinner $size={16} />
       ) : plugins.length === 0 ? (
         <DownloaderEmpty
-          title={t("No plugins")}
-          description={t("Built-in plugins appear here after loading")}
+          title={t('No plugins')}
+          description={t('Built-in plugins appear here after loading')}
         />
       ) : (
         <PageLayout>
@@ -290,10 +426,20 @@ export const PluginsPage: React.FC = () => {
               onRefreshDiagnostics={handleRefreshDiagnostics}
               onToggle={handleToggle}
               onSaveConfig={handleSaveConfig}
+              onUpdateGrants={handleUpdateGrants}
             />
           ) : null}
         </PageLayout>
       )}
+      {packageConsent ? (
+        <PluginConsentDialog
+          key={`${packageConsent.sourcePath}-${packageConsent.preview.manifest.version}`}
+          preview={packageConsent.preview}
+          busy={packageBusy}
+          onConfirm={(grants) => void handlePackageConsent(grants)}
+          onCancel={() => setPackageConsent(null)}
+        />
+      ) : null}
     </PanelShell>
   );
 };

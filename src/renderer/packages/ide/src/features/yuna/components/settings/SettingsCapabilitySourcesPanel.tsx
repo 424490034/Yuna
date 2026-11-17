@@ -1,22 +1,25 @@
 /**
- * 能力源面板：按来源列出规则/技能/钩子/MCP/命令，并支持整源启停。
+ * 能力源面板：按来源折叠展示规则/技能/钩子/MCP/命令，并支持整源启停。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Switch } from 'antd';
+import { Button } from 'antd';
 import type { AgentCustomization } from '../../types/agentSettingsTypes';
 import {
-	CAPABILITY_KINDS,
 	CAPABILITY_SOURCE_IDS,
 	isCapabilitySourceEnabled,
 	normalizeCapabilitySourceOverrides,
-	type CapabilityKind,
+	type CapabilityAvailabilityState,
 	type CapabilitySourceGroup,
+	type CapabilitySourceId,
 } from '../../../../../../../../shared/ide/capabilitySources';
 import { useEcosystemRpc } from '../../apis/ecosystem';
 import { useI18n } from '../../i18n';
+import { SettingsCapabilitySourceCard } from './SettingsCapabilitySourceCard';
 
 type Props = {
+	/** 当前智能体配置 */
 	value: AgentCustomization;
+	/** 配置变更 */
 	onChange: (next: AgentCustomization) => void;
 };
 
@@ -38,6 +41,10 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 	const { t } = useI18n();
 	const { data, loading, error, call } = useEcosystemRpc();
 	const [actionError, setActionError] = useState<string | null>(null);
+	/** 已展开的来源卡片（默认全部折叠） */
+	const [expandedSources, setExpandedSources] = useState<ReadonlySet<CapabilitySourceId>>(
+		() => new Set<CapabilitySourceId>(),
+	);
 
 	/** 当前覆盖表 */
 	const overrides = useMemo(
@@ -87,6 +94,9 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 		[data],
 	);
 
+	/** 各来源可用性四态（旧快照缺失时按启停兜底推断） */
+	const availability = useMemo(() => data?.capabilitySources?.availability, [data]);
+
 	/** 切换来源启停 */
 	const toggleSource = useCallback(
 		(source: CapabilitySourceGroup['source'], enabled: boolean) => {
@@ -95,26 +105,31 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 		[onChange, value],
 	);
 
+	/** 切换来源卡片折叠状态 */
+	const toggleExpanded = useCallback((source: CapabilitySourceId) => {
+		setExpandedSources((prev) => {
+			const next = new Set(prev);
+			if (next.has(source)) {
+				next.delete(source);
+			} else {
+				next.add(source);
+			}
+			return next;
+		});
+	}, []);
+
 	const errorText =
-		actionError ??
-		(error instanceof Error ? error.message : error ? String(error) : null);
+		actionError ?? (error instanceof Error ? error.message : error ? String(error) : null);
 
 	return (
 		<div className="ref-settings-panel">
-			<section className="ref-settings-section">
+			<section className="ref-settings-section ref-settings-section--flush">
 				<div className="ref-settings-provider-group-head">
-					<div className="ref-settings-provider-group-title-wrap">
-						<h3 className="ref-settings-provider-group-title">
-							{t('settings.title.capabilities')}
-						</h3>
-					</div>
+					<p className="ref-settings-capability-group-desc">{t('settings.capabilities.lead')}</p>
 					<Button size="small" loading={loading} onClick={() => void refresh()}>
 						{t('settings.capabilities.refresh')}
 					</Button>
 				</div>
-				<p className="ref-settings-capability-group-desc">
-					{t('settings.capabilities.lead')}
-				</p>
 				{errorText ? (
 					<p className="ref-settings-field-hint ref-settings-field-hint--error" role="alert">
 						{errorText}
@@ -127,64 +142,19 @@ export function SettingsCapabilitySourcesPanel({ value, onChange }: Props) {
 					{CAPABILITY_SOURCE_IDS.map((sourceId) => {
 						const group = groups.find((item) => item.source === sourceId);
 						const enabled = isCapabilitySourceEnabled(overrides, sourceId);
-						const entries = group?.entries ?? [];
+						const state: CapabilityAvailabilityState =
+							availability?.[sourceId] ?? (enabled ? 'unprobed' : 'unavailable');
 						return (
-							<div key={sourceId} className="ref-settings-agent-card ref-capability-source-card">
-								<div className="ref-capability-source-head">
-									<div className="ref-capability-source-title">
-										<span className="ref-settings-agent-card-title">
-											{t(`settings.capabilities.source.${sourceId}`)}
-										</span>
-										<span className="ref-settings-field-hint">
-											{t('settings.capabilities.count', { count: entries.length })}
-										</span>
-									</div>
-									<Switch
-										checked={enabled}
-										aria-label={t('settings.capabilities.sourceEnabled')}
-										onChange={(next) => toggleSource(sourceId, next)}
-									/>
-								</div>
-								{enabled ? null : (
-									<p className="ref-settings-field-hint">
-										{t('settings.capabilities.sourceDisabled')}
-									</p>
-								)}
-								{enabled && entries.length === 0 ? (
-									<p className="ref-settings-field-hint">
-										{t('settings.capabilities.empty')}
-									</p>
-								) : null}
-								{CAPABILITY_KINDS.map((kind: CapabilityKind) => {
-									const kindEntries = entries.filter((entry) => entry.kind === kind);
-									if (kindEntries.length === 0) {
-										return null;
-									}
-									return (
-										<div key={`${sourceId}:${kind}`} className="ref-capability-kind-block">
-											<div className="ref-capability-kind-title">
-												{t(`settings.capabilities.kind.${kind}`)}
-											</div>
-											<ul className="ref-capability-entry-list">
-												{kindEntries.map((entry) => (
-													<li
-														key={`${sourceId}:${kind}:${entry.name}:${entry.path ?? ''}`}
-														className="ref-capability-entry"
-														title={entry.path ?? entry.name}
-													>
-														<span className="ref-capability-entry-name">{entry.name}</span>
-														{entry.description ? (
-															<span className="ref-capability-entry-desc">
-																{entry.description}
-															</span>
-														) : null}
-													</li>
-												))}
-											</ul>
-										</div>
-									);
-								})}
-							</div>
+							<SettingsCapabilitySourceCard
+								key={sourceId}
+								sourceId={sourceId}
+								enabled={enabled}
+								entries={group?.entries ?? []}
+								state={state}
+								expanded={expandedSources.has(sourceId)}
+								onToggleExpanded={toggleExpanded}
+								onToggleEnabled={toggleSource}
+							/>
 						);
 					})}
 				</div>

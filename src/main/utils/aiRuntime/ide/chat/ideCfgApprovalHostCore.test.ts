@@ -125,6 +125,7 @@ describe('cfg 审批宿主装配', () => {
     const overrides = new Map<string, unknown>();
     return {
       get: (h) => overrides.get(h.id) ?? h.default,
+      resolve: async (h) => overrides.get(h.id) ?? h.default,
       layered: (h) => overrides.get(h.id) ?? h.default,
       provenance: () => 'default',
       set: () => undefined,

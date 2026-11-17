@@ -79,7 +79,18 @@ describe('external plugin manifest validator', () => {
     const manifest = parseExternalManifest(
       createManifest({
         hooks: ['beforeFinalize', 'afterComplete', 'onError'],
-        permissions: ['log', 'storage', 'metadata', 'notify', 'http'],
+        permissions: [
+          'log',
+          'storage',
+          'metadata',
+          'notify',
+          'http',
+          'crypto',
+          'fs.storage.read',
+          'fs.storage.write',
+          'secret.read',
+          'secret.write',
+        ],
         main: 'main.js',
         rules: undefined,
       }),
@@ -87,6 +98,20 @@ describe('external plugin manifest validator', () => {
     expect(manifest.main).toBe('main.js');
     expect(manifest.rules).toEqual([]);
     expect(manifest.hooks).toEqual(['beforeFinalize', 'afterComplete', 'onError']);
+    expect(manifest.permissions).toContain('fs.storage.read');
+    expect(manifest.permissions).toContain('secret.write');
+  });
+
+  it('拒绝未拆分的存储权限名', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          main: 'main.js',
+          rules: undefined,
+          permissions: ['fs.storage'],
+        }),
+      ),
+    ).toThrow('能力不受支持');
   });
 
   it('解析插件命令并拒绝重复标识', () => {
@@ -137,5 +162,42 @@ describe('external plugin manifest validator', () => {
     expect(() => parseExternalManifest(createManifest({ rules }))).toThrow(
       '规则数量',
     );
+  });
+
+  it('解析引擎约束与网络作用域', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        engines: { yuna: '>=0.0.0 <99.0.0' },
+        hostPermissions: ['https://example.com/api/*', '<all_urls>'],
+      }),
+    );
+    expect(manifest.engines).toEqual({ yuna: '>=0.0.0 <99.0.0' });
+    expect(manifest.hostPermissions).toEqual([
+      'https://example.com/api/*',
+      '<all_urls>',
+    ]);
+  });
+
+  it('拒绝非法引擎约束与网络作用域', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { yuna: 'latest' } }),
+      ),
+    ).toThrow('semver');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { node: '>=18' } }),
+      ),
+    ).toThrow('未知字段');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ hostPermissions: ['example.com/*'] }),
+      ),
+    ).toThrow('网络作用域');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ hostPermissions: 'https://example.com/*' }),
+      ),
+    ).toThrow('必须为数组');
   });
 });

@@ -29,6 +29,18 @@ export interface StructuredQuery {
   sites: string[];
   // -site: 排除站点
   excludedSites: string[];
+  // inurl: 路径限定（多值 OR）
+  inUrl?: string[];
+  // -inurl: 路径排除
+  excludedInUrl?: string[];
+  // filetype:/ext: 文件类型限定
+  fileTypes?: string[];
+  // -filetype: 文件类型排除
+  excludedFileTypes?: string[];
+  // filetype: 限定文件类型（多值 OR）
+  filetypes?: string[];
+  // -filetype: 排除文件类型
+  excludedFiletypes?: string[];
   // after: 起始日期（ISO YYYY-MM-DD）
   after?: string;
   // before: 截止日期（ISO YYYY-MM-DD）
@@ -49,8 +61,14 @@ export interface QuerySyntax {
   or?: boolean;
   // 回拼 site:/-site:
   site?: boolean;
+  // 回拼 inurl:/-inurl: 与 filetype:/-filetype:
+  pathOperators?: boolean;
+  // 回拼 filetype:/-filetype:
+  filetype?: boolean;
   // 回拼 after:/before: 日期边界
   dateRange?: boolean;
+  // 路径型操作符不可用时降级为关键词（HTML 引擎兜底）
+  demotePathOperators?: boolean;
 }
 
 // 引号字符集合
@@ -60,7 +78,19 @@ const QUOTE_CHARS = new Set(['"', '\u201c', '\u201d']);
 const DIRECTIVE_PATTERN = /^(-?)([a-zA-Z][a-zA-Z-]*):(.*)$/;
 
 // 已识别的操作符名称集合
-const DIRECTIVE_NAMES = new Set(['site', 'domain', 'after', 'since', 'before', 'until', 'lang', 'language']);
+const DIRECTIVE_NAMES = new Set([
+  'site',
+  'domain',
+  'after',
+  'since',
+  'before',
+  'until',
+  'lang',
+  'language',
+  'inurl',
+  'filetype',
+  'ext',
+]);
 
 // 判断字符是否为引号
 function isQuote(ch: string): boolean {
@@ -132,6 +162,12 @@ function normalizeSite(value: string): string {
   return site;
 }
 
+// 规范化文件类型值（小写、去前导点，仅保留字母数字）
+function normalizeFiletype(value: string): string | undefined {
+  const ext = value.trim().toLowerCase().replace(/^\./, '');
+  return /^[a-z0-9]+$/.test(ext) ? ext : undefined;
+}
+
 // 取语言标签的主子标签（zh-cn → zh）
 export function primaryLang(lang: string | undefined): string | undefined {
   if (!lang) return undefined;
@@ -146,6 +182,10 @@ export function parseSearchQuery(raw: string): StructuredQuery {
     terms: [],
     sites: [],
     excludedSites: [],
+    fileTypes: [],
+    excludedFileTypes: [],
+    filetypes: [],
+    excludedFiletypes: [],
     hasDirectives: false,
   };
   const tokens = tokenize(raw);
@@ -240,10 +280,35 @@ export function parseSearchQuery(raw: string): StructuredQuery {
           query.before = iso;
           break;
         }
+        // 文件类型域：去掉前导点并按扩展名存储，非法值降级为普通词（同时兼容 fileTypes/filetypes 两套字段）
+        case 'filetype':
+        case 'ext': {
+          const ext = normalizeFiletype(value);
+          if (!ext) {
+            pushTerm(text, false);
+            break;
+          }
+          if (negated) {
+            (query.excludedFileTypes ??= []).push(ext);
+            (query.excludedFiletypes ??= []).push(ext);
+          } else {
+            (query.fileTypes ??= []).push(ext);
+            (query.filetypes ??= []).push(ext);
+          }
+          break;
+        }
         // 语言域：小写存储（方言回拼时取主子标签）
         case 'lang':
         case 'language':
           query.lang = value.toLowerCase();
+          break;
+        // 路径域：HTML 引擎可降级为关键词
+        case 'inurl':
+          if (negated) {
+            (query.excludedInUrl ??= []).push(value);
+          } else {
+            (query.inUrl ??= []).push(value);
+          }
           break;
         default:
           break;

@@ -61,6 +61,12 @@ export interface ModelCapabilities {
    * info 开启后请求侧剥离历史 thoughtSignature、响应侧不再外发签名；缺省 false 保持原样回放。
    */
   base64SkipThoughtSignature?: boolean;
+  /** info Gemini 请求体不携带采样参数（opt-in，缺省保持既有采样参数） */
+  googleOmitSampling?: boolean;
+  /** info Gemini 输出上限固定为模型最大值（opt-in，缺省沿用调用方上限） */
+  googlePinMaxOutputTokens?: boolean;
+  /** info Gemini 原生回放：保留 provider 元数据与思考签名（opt-in，缺省不额外保留） */
+  googleNativeReplay?: boolean;
   /**
    * info 声明端点接受 gzip 压缩请求体（Content-Encoding: gzip）：
    * info 仅官方/已验证端点声明；声明后大请求体自动压缩上传，
@@ -129,6 +135,8 @@ export interface AIAssistantRuntimeConfig {
   // info 代理绕过规则（本地/元数据主机与 NO_PROXY 列表合并后的 token 数组）
   // info 仅在 proxyUrl 存在时生效：命中规则的目标直连不走代理
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（用户显式开启；缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info OAuth 凭证（claude/codex/antigravity 登录 provider；存在时请求走 OAuth 形态适配）
   oauthAuth?: {
     provider: 'claude' | 'codex' | 'antigravity';
@@ -149,6 +157,38 @@ export interface AIAssistantRuntimeConfig {
   credentialRedaction?: boolean;
   // info 会话亲和标识（线程 id）：仅支持的端点按此注入 x-session-id；缺省不注入
   sessionAffinityId?: string;
+  // info 会话亲和角色命名空间（main/subagent:<id>/judge 等）：线程链按角色隔离，缺省视为主轮
+  sessionAffinityRole?: string;
+  // info 传输开关覆盖（仅纯数据；worker 线程不读设置存储，消费主线程解析结果）
+  transportOverrides?: {
+    // info Responses WebSocket 传输开关
+    responsesWebSocket?: {
+      // info 是否启用
+      enabled: boolean;
+      // info 帧间空闲超时
+      idleTimeoutMs: number;
+      // info 失败时是否回退 HTTP+SSE
+      fallbackEnabled: boolean;
+      // info 连续失败上限
+      maxReconnect: number;
+    };
+    // info Anthropic message-threads 开关
+    anthropicMessageThreads?: {
+      // info 是否启用
+      enabled: boolean;
+      // info 线程失效时是否重建
+      rebuildOnInvalid: boolean;
+    };
+  };
+  // info 压缩专用端点/模型覆盖（opt-in，缺省关闭：压缩沿用主模型与主协议）
+  remoteCompaction?: {
+    // info 是否启用压缩专用配置
+    enabled?: boolean;
+    // info 压缩端点协议覆盖
+    api?: string;
+    // info 压缩模型覆盖（允许与主模型不同）
+    model?: string;
+  };
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

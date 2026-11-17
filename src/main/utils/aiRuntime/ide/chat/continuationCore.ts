@@ -77,7 +77,9 @@ export type ContinuationReason =
   | 'budget'
   | 'inline-edit'
   | 'unexpected-stop'
-  | 'unfinished-todo';
+  | 'unfinished-todo'
+  /** 用户显式「继续」且上轮已有产出：走隐藏续跑指令，不新插用户消息 */
+  | 'manual-continue';
 
 /** 续跑守卫上下文（判定输入面） */
 export interface ContinuationGuardContext {

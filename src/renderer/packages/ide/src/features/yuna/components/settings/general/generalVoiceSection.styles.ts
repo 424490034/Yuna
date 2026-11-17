@@ -91,6 +91,30 @@ export const FieldHint = styled.p`
 	line-height: 1.5;
 `;
 
+/** 开关字段行（左文案 + 右开关） */
+export const SwitchRow = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+`;
+
+/** 开关文案列 */
+export const SwitchTextCol = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+`;
+
+/** 开关标题 */
+export const SwitchTitle = styled.div`
+	color: var(--void-fg-0);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.5;
+`;
+
 /** 音量滑杆行 */
 export const SliderRow = styled.div`
 	display: flex;
@@ -208,4 +232,12 @@ export const ResetButton = styled.button`
 		opacity: 0.55;
 		cursor: not-allowed;
 	}
+`;
+
+/** 缓存占用文本 */
+export const CacheUsageText = styled.span`
+	color: var(--void-fg-2);
+	font-size: 12px;
+	line-height: 1.5;
+	font-variant-numeric: tabular-nums;
 `;

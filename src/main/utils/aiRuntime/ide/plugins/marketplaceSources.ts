@@ -12,9 +12,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
-import { resolveMarketplaceManifestPathSync } from './pluginFs';
 import { resolveDownloadProxyEnvOverrides } from '../../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
+import { formatGitError } from './marketplaceErrors';
+import { resolveMarketplaceManifestPathSync } from './pluginFs';
+import { isGitPrefixedSource, normalizeGitPrefixedSource } from './pluginSourceCore';
+
+export { formatGitError, toErrorMessage } from './marketplaceErrors';
 
 /** 市场源结构（kind 决定物化方式） */
 export type MarketplaceSource =
@@ -36,26 +40,6 @@ export interface MaterializedMarketplaceSource {
   cleanup: () => void;
 }
 
-/** 转错误消息（Error 优先取 message） */
-export function toErrorMessage(error: unknown, fallback = 'Unknown error'): string {
-  if (error instanceof Error && error.message.trim()) {
-    return error.message;
-  }
-  return String(error ?? fallback);
-}
-
-/** 从 git/simple-git 错误中提取可读信息（stderr 优先） */
-export function formatGitError(error: unknown, fallback: string): string {
-  const stderr =
-    error && typeof error === 'object' && 'stderr' in error && typeof (error as { stderr?: unknown }).stderr === 'string'
-      ? String((error as { stderr?: string }).stderr).trim()
-      : '';
-  if (stderr) {
-    return stderr;
-  }
-  return toErrorMessage(error, fallback);
-}
-
 /** 名称转安全 slug（目录/文件名用） */
 export function sanitizeSlug(value: string): string {
   const cleaned = String(value ?? '')
@@ -73,6 +57,19 @@ export async function parseMarketplaceInput(input: string): Promise<MarketplaceS
   const trimmed = String(input ?? '').trim();
   if (!trimmed) {
     throw new Error('Marketplace source cannot be empty.');
+  }
+
+  // info git: 前缀：去掉前缀并按地址形态归类（GitHub 简写补齐 HTTPS）
+  if (isGitPrefixedSource(trimmed)) {
+    const normalized = normalizeGitPrefixedSource(trimmed);
+    if (!normalized) {
+      throw new Error('Git source cannot be empty.');
+    }
+    const githubRepo = githubRepoFromGitUrl(normalized.url);
+    if (githubRepo) {
+      return { kind: 'github', repo: githubRepo, ref: normalized.ref, raw: trimmed };
+    }
+    return { kind: 'git', url: normalized.url, ref: normalized.ref, raw: trimmed };
   }
 
   // info SSH 形式 git 地址（git@host:path[#ref]）
@@ -145,6 +142,20 @@ export async function parseMarketplaceInput(input: string): Promise<MarketplaceS
   throw new Error('Unsupported marketplace source. Use owner/repo, a Git URL, a marketplace.json URL, or a local path.');
 }
 
+/** 从 GitHub URL 中提取 owner/repo（非 GitHub 返回 null） */
+function githubRepoFromGitUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== 'github.com' && parsed.hostname !== 'www.github.com') {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/([^/]+\/[^/]+?)(?:\.git)?\/?$/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 浅克隆仓库（--depth 1，ref 存在时指定 --branch） */
 export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string; url?: string; ref?: string }, targetDir: string): Promise<void> {
   const repoUrl = source.kind === 'github' ? `https://github.com/${source.repo}.git` : String(source.url ?? '');
@@ -183,22 +194,11 @@ export function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
 }
 
-/** 复制路径并替换目标（目录复制时剔除 .git） */
-export function copyPathReplacing(sourcePath: string, targetPath: string): void {
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  const stats = fs.statSync(sourcePath);
-  if (stats.isDirectory()) {
-    if (fs.existsSync(targetPath)) {
-      fs.rmSync(targetPath, { recursive: true, force: true });
-    }
-    fs.cpSync(sourcePath, targetPath, {
-      recursive: true,
-      filter: (src) => path.basename(src) !== '.git',
-    });
-    return;
-  }
-  fs.copyFileSync(sourcePath, targetPath);
-}
+export {
+  cleanupMarketplaceReplacementResidues,
+  cleanupReplacementResiduesForTarget,
+  copyPathReplacing,
+} from './marketplaceReplace';
 
 /** 把市场源物化为可读清单（远程源落临时目录；失败时清理临时产物） */
 export async function materializeMarketplaceSourceToTemp(source: MarketplaceSource): Promise<MaterializedMarketplaceSource> {

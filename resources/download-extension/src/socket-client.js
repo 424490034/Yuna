@@ -114,6 +114,14 @@
           socket.close();
           return;
         }
+        if (message.type === 'reload') {
+          // info 升级写入扩展文件后由 Yuna 触发：立即重载以加载新版本
+          var api = global.chrome || global.browser;
+          if (api && api.runtime && typeof api.runtime.reload === 'function') {
+            api.runtime.reload();
+          }
+          return;
+        }
         if (message.type === 'submitResult') {
           var entry = pending.get(message.requestId);
           if (!entry) {

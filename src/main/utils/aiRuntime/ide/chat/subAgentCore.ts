@@ -72,6 +72,12 @@ export interface SubAgentTask {
   completionPercent?: number;
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
   runtime?: unknown;
+  /** worker 线程归属（worker 执行任务时记录；进程内路径缺省） */
+  workerId?: string;
+  /** 账户池归属（配置池时记录；用于配额对账与观测） */
+  accountPoolId?: string;
+  /** 账户池选中的账户 id */
+  accountPoolAccountId?: string;
 }
 
 /** 子任务展示标题：取 prompt 首行截断，空则回退委派定义名/通用名（防止拼接上下文混入卡片标题） */
@@ -170,8 +176,16 @@ export type SubAgentRegistry = {
   restore(data: Record<string, SubAgentTask[]>): void;
 };
 
+/** 注册表选项（终态回调：worker 租约等外部资源随任务收敛释放） */
+export interface SubAgentRegistryOptions {
+  /** 任务进入终态/被移除时回调（taskId 与最终状态） */
+  onTaskSettled?: (taskId: string, status: SubAgentTaskStatus | undefined) => void;
+}
+
 /** 创建注册表（模块级单例由 Service 层持有） */
-export function createSubAgentRegistry(): SubAgentRegistry {
+export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAgentRegistry {
+  /** 终态外部资源收敛回调 */
+  const onTaskSettled = options?.onTaskSettled;
   const byThread = new Map<string, SubAgentTask[]>();
   let seq = 0;
   // info workpool：轮产出结果队列与等待者（无等待者时入队，等待者优先直接派发）
@@ -296,6 +310,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       releaseInputWaiters(taskId);
       releaseRoundWaiters(taskId);
       resolveSettlementWaiters(taskId, status);
+      onTaskSettled?.(taskId, status);
       return true;
     },
     appendLive(taskId, patch) {
@@ -344,6 +359,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
           releaseInputWaiters(task.id);
           releaseRoundWaiters(task.id);
           resolveSettlementWaiters(task.id, 'stopped');
+          onTaskSettled?.(task.id, 'stopped');
           stopped.push(task);
         }
       }
@@ -370,6 +386,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
         releaseRoundWaiters(task.id);
         resolveSettlementWaiters(task.id, undefined);
         roundResults.delete(task.id);
+        onTaskSettled?.(task.id, undefined);
       }
       byThread.delete(threadId);
     },
@@ -588,6 +605,8 @@ export function createSubAgentRegistry(): SubAgentRegistry {
             queuedInputs: _qi,
             completionPercent: _cp,
             keepAlive: _ka,
+            // info worker 归属为进程内运行时态，重启后无意义，不落盘
+            workerId: _wid,
             ...rest
           } = task;
           void _runtime;
@@ -596,6 +615,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
           void _qi;
           void _cp;
           void _ka;
+          void _wid;
           return { ...rest };
         });
       }

@@ -197,9 +197,17 @@ export async function mcpListPromptsHandler({
 export async function mcpGetPromptHandler({
   requestBody,
 }: {
-  requestBody: { body: { serverId: string; name: string; args?: Record<string, string> } };
+  requestBody: {
+    body: {
+      serverId: string;
+      name: string;
+      args?: Record<string, string>;
+      tokens?: string[];
+    };
+  };
 }): Promise<{ data: unknown }> {
-  const content = await getMcpPrompt(requestBody.body.serverId, requestBody.body.name, requestBody.body.args);
+  const { serverId, name, args, tokens } = requestBody.body;
+  const content = await getMcpPrompt({ serverId, name, args, tokens });
   return { data: content };
 }
 

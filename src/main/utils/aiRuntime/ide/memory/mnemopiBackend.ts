@@ -99,8 +99,28 @@ export function createMnemopiBackend(options?: {
 }): MemoryBackend {
   const scoping: MnemopiBankScoping = options?.bankScoping ?? 'per-project';
   // info bank 存储文件路径
-  const storeFile = (agentDir: string, cwd: string): string =>
-    path.join(agentDir, 'mnemopi', `${resolveMnemopiBank(scoping, cwd, options?.bankTag)}.json`);
+  const bankFile = (agentDir: string, bank: string): string =>
+    path.join(agentDir, 'mnemopi', `${bank}.json`);
+  // info 按写入作用域解析存储文件（global 固定落共享 bank）
+  const storeFile = (
+    agentDir: string,
+    cwd: string,
+    scope?: 'project' | 'global',
+  ): string =>
+    bankFile(
+      agentDir,
+      scope === 'global'
+        ? 'global'
+        : resolveMnemopiBank(scoping, cwd, options?.bankTag),
+    );
+  // info 检索覆盖的 bank：per-project 仅本项目；其余模式并入共享 global bank
+  const searchBanks = (cwd: string): string[] => {
+    const banks = [resolveMnemopiBank(scoping, cwd, options?.bankTag)];
+    if (scoping !== 'per-project') {
+      banks.push('global');
+    }
+    return [...new Set(banks)];
+  };
   // info 读取记录（缺失/损坏返回空）
   const readRecords = async (file: string): Promise<MnemopiRecord[]> => {
     try {
@@ -141,9 +161,13 @@ export function createMnemopiBackend(options?: {
       query: string,
       options2?: MemoryBackendSearchOptions,
     ): Promise<MemoryBackendSearchResult> => {
-      const records = await readRecords(storeFile(context.agentDir, context.cwd));
       const lower = query.toLowerCase();
-      const matched = records.filter((record) => record.content.toLowerCase().includes(lower));
+      const matched: MnemopiRecord[] = [];
+      for (const bank of searchBanks(context.cwd)) {
+        const records = await readRecords(bankFile(context.agentDir, bank));
+        matched.push(...records.filter((record) => record.content.toLowerCase().includes(lower)));
+      }
+      matched.sort((left, right) => left.ts - right.ts);
       const limit = options2?.limit ?? matched.length;
       const items = matched.slice(-limit).map((record) => ({
         id: record.id,
@@ -157,7 +181,7 @@ export function createMnemopiBackend(options?: {
       context: MemoryBackendOperationContext,
       input: MemoryBackendSaveInput,
     ): Promise<MemoryBackendSaveResult> => {
-      const file = storeFile(context.agentDir, context.cwd);
+      const file = storeFile(context.agentDir, context.cwd, input.scope);
       const records = await readRecords(file);
       const record: MnemopiRecord = {
         id: randomUUID().slice(0, 8),

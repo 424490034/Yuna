@@ -93,6 +93,77 @@ describe('layeredSettingsCore', () => {
     expect(persisted).toEqual([['a.flag', true]]);
   });
 
+  it('set/override 写入前归一化', () => {
+    registerSetting({
+      id: 'a.count',
+      type: 'number',
+      default: 1,
+      normalize: (value) => (typeof value === 'number' ? Math.max(1, Math.floor(value)) : value),
+    });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.count');
+    if (!handle) throw new Error('handle missing');
+    settings.set(handle, 3.9, 'global');
+    expect(settings.get(handle)).toBe(3);
+    settings.override(handle, 0.5);
+    expect(settings.get(handle)).toBe(1);
+  });
+
+  it('set/override 校验失败抛出且不落层', () => {
+    registerSetting({ id: 'a.count', type: 'number', default: 1 });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.count');
+    if (!handle) throw new Error('handle missing');
+    expect(() => settings.set(handle, 'bad', 'global')).toThrow(/Invalid value for a\.count/);
+    expect(() => settings.override(handle, 'bad')).toThrow(/Invalid value for a\.count/);
+    expect(settings.get(handle)).toBe(1);
+    expect(settings.provenance(handle)).toBe('default');
+  });
+
+  it('resolve 解析 !cmd 命令值', async () => {
+    registerSetting({ id: 'a.secret', type: 'string', default: 'fallback' });
+    const settings = createLayeredSettings({ resolveCommandValue: async () => 'resolved' });
+    const handle = lookupSetting('a.secret');
+    if (!handle) throw new Error('handle missing');
+    settings.override(handle, '!op read item');
+    await expect(settings.resolve(handle)).resolves.toBe('resolved');
+    await expect(settings.resolve(handle)).resolves.toBe('resolved');
+    expect(settings.get(handle)).toBe('!op read item');
+  });
+
+  it('resolve 命令解析失败回退默认值，字面值原样返回', async () => {
+    registerSetting({ id: 'a.secret', type: 'string', default: 'fallback' });
+    registerSetting({ id: 'a.plain', type: 'string', default: 'plain' });
+    const settings = createLayeredSettings({ resolveCommandValue: async () => undefined });
+    const secret = lookupSetting('a.secret');
+    const plain = lookupSetting('a.plain');
+    if (!secret || !plain) throw new Error('handle missing');
+    settings.override(secret, '!op read item');
+    settings.override(plain, 'literal');
+    await expect(settings.resolve(secret)).resolves.toBe('fallback');
+    await expect(settings.resolve(plain)).resolves.toBe('literal');
+  });
+
+  it('resolve 对凭证不执行命令值，直接返回默认值', async () => {
+    registerSetting({ id: 'a.apiKey', type: 'string', default: 'fallback', credential: true });
+    const resolveCommandValue = jest.fn(async () => 'resolved');
+    const settings = createLayeredSettings({ resolveCommandValue });
+    const handle = lookupSetting('a.apiKey');
+    if (!handle) throw new Error('handle missing');
+    settings.override(handle, '!op read item');
+    await expect(settings.resolve(handle)).resolves.toBe('fallback');
+    expect(resolveCommandValue).not.toHaveBeenCalled();
+  });
+
+  it('resolve 对凭证字面值同样返回默认值', async () => {
+    registerSetting({ id: 'a.apiKey', type: 'string', default: 'fallback', credential: true });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.apiKey');
+    if (!handle) throw new Error('handle missing');
+    settings.override(handle, 'literal-secret');
+    await expect(settings.resolve(handle)).resolves.toBe('fallback');
+  });
+
   it('unset 移除全部层后回落 default', () => {
     registerSetting({ id: 'a.flag', type: 'boolean', default: true });
     const settings = createLayeredSettings();

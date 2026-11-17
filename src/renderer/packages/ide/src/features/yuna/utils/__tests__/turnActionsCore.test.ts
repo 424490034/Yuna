@@ -20,7 +20,7 @@ function message(partial: Partial<ChatMessage> & Pick<ChatMessage, 'role'>): Cha
 }
 
 describe('buildTurnActionAvailability', () => {
-  it('用户已落库且空闲时开放五个动作', () => {
+  it('用户已落库且空闲时开放除继续外的五个动作', () => {
     const items = buildTurnActionAvailability({
       role: 'user',
       persisted: true,
@@ -28,21 +28,63 @@ describe('buildTurnActionAvailability', () => {
       hasContent: true,
       retryUserIndex: 0,
     });
-    expect(items.map((item) => item.id)).toEqual(['copy', 'edit', 'retry', 'rewind', 'fork']);
-    expect(items.every((item) => item.enabled)).toBe(true);
+    expect(items.map((item) => item.id)).toEqual([
+      'copy',
+      'edit',
+      'retry',
+      'continue',
+      'rewind',
+      'fork',
+    ]);
+    const enabled = Object.fromEntries(items.map((item) => [item.id, item.enabled]));
+    expect(enabled.continue).toBe(false);
+    expect(enabled.copy).toBe(true);
+    expect(enabled.edit).toBe(true);
+    expect(enabled.retry).toBe(true);
+    expect(enabled.rewind).toBe(true);
+    expect(enabled.fork).toBe(true);
   });
 
-  it('助手消息不开放编辑重发，等待中关闭落库动作', () => {
+  it('末条助手消息空闲时开放继续执行', () => {
+    const items = buildTurnActionAvailability({
+      role: 'assistant',
+      persisted: true,
+      awaitingReply: false,
+      hasContent: true,
+      retryUserIndex: 0,
+      isLastMessage: true,
+    });
+    const enabled = Object.fromEntries(items.map((item) => [item.id, item.enabled]));
+    expect(enabled.continue).toBe(true);
+    expect(enabled.edit).toBe(false);
+  });
+
+  it('非末条助手消息不开放继续执行', () => {
+    const items = buildTurnActionAvailability({
+      role: 'assistant',
+      persisted: true,
+      awaitingReply: false,
+      hasContent: true,
+      retryUserIndex: 0,
+      isLastMessage: false,
+    });
+    const enabled = Object.fromEntries(items.map((item) => [item.id, item.enabled]));
+    expect(enabled.continue).toBe(false);
+  });
+
+  it('助手消息不开放编辑重发，等待中关闭落库动作与继续', () => {
     const items = buildTurnActionAvailability({
       role: 'assistant',
       persisted: true,
       awaitingReply: true,
       hasContent: true,
       retryUserIndex: 0,
+      isLastMessage: true,
     });
     const enabled = Object.fromEntries(items.map((item) => [item.id, item.enabled]));
     expect(enabled.edit).toBe(false);
     expect(enabled.retry).toBe(false);
+    expect(enabled.continue).toBe(false);
     expect(enabled.rewind).toBe(false);
     expect(enabled.fork).toBe(false);
     expect(enabled.copy).toBe(true);

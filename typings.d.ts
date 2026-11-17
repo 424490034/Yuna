@@ -33,6 +33,14 @@ declare module 'rc-util/lib/Dom/*';
 declare module 'pdf-poppler';
 declare module '@motrix/nat-api';
 declare module '@motrix/upnp';
+declare module 'default-gateway' {
+  export interface Gateway {
+    gateway: string;
+    interface: string;
+  }
+  export function v4(): Promise<Gateway>;
+  export function v6(): Promise<Gateway>;
+}
 declare module 'chinese-holidays';
 declare module 'semver';
 declare module '*three.module';

@@ -152,6 +152,87 @@ describe('runAutolearnAfterStop', () => {
   });
 });
 
+describe('runAutolearnAfterStop 技能刷新', () => {
+  beforeEach(() => {
+    clearAutolearnWarnings();
+  });
+
+  /** 构造达到阈值的停轮快照 */
+  const makeSnapshot = (root: string, threadId: string, assistantText = '已完成'): {
+    workspaceRoot: string;
+    threadId: string;
+    userText: string;
+    assistantText: string;
+    toolNames: string[];
+    toolCallCount: number;
+  } => ({
+    workspaceRoot: root,
+    threadId,
+    userText: '实现导出功能',
+    assistantText,
+    toolNames: ['write_file'],
+    toolCallCount: 1,
+  });
+
+  it('受管技能写入后触发会话技能刷新', async () => {
+    const root = await makeWorkspace();
+    const refresh = jest.fn(async () => undefined);
+    const result = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r1'),
+      settings: { enabled: true, minToolCalls: 1 },
+      refreshSkills: refresh,
+      nowMs: 10_000,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.skillSlug).toBeTruthy();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('节流期内不重复刷新，超过间隔后再次刷新', async () => {
+    const root = await makeWorkspace();
+    const refresh = jest.fn(async () => undefined);
+    const settings = { enabled: true, minToolCalls: 1 };
+    await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r2', '已完成'),
+      settings,
+      refreshSkills: refresh,
+      nowMs: 10_000,
+    });
+    await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r3', '已完成并通过测试'),
+      settings,
+      refreshSkills: refresh,
+      nowMs: 12_000,
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r4', '已完成并通过全部测试'),
+      settings,
+      refreshSkills: refresh,
+      nowMs: 20_000,
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('技能刷新失败保留写入结果并产生可见告警', async () => {
+    const root = await makeWorkspace();
+    const refresh = jest.fn(async () => {
+      throw new Error('discovery failed');
+    });
+    const result = await runAutolearnAfterStop({
+      snapshot: makeSnapshot(root, 'r5'),
+      settings: { enabled: true, minToolCalls: 1 },
+      refreshSkills: refresh,
+      nowMs: 10_000,
+    });
+    expect(result.memoryWritten).toBe(true);
+    expect(result.skillSlug).toBeTruthy();
+    expect(result.ok).toBe(false);
+    expect(result.warning).toContain('刷新失败');
+    expect(getAutolearnWarnings().length).toBeGreaterThan(0);
+  });
+});
+
 describe('writeManagedSkill', () => {
   it('重复写入受管技能为更新而非报错', async () => {
     const root = await makeWorkspace();

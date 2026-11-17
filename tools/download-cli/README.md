@@ -1,11 +1,11 @@
-# Yuna 下载中心 CLI（v1）
+# Yuna 下载中心 CLI
 
-`yuna-download` 是 Yuna 下载中心的本地命令行客户端。它直接调用主进程 nodeServer 已有的 aria2 POST 路由，不依赖 Electron，也不要求安装额外运行时依赖。
+`yuna-download` 是 Yuna 下载中心的命令行客户端。本机模式调用主进程 nodeServer 已有的 aria2 POST 路由；远程模式通过 MDXP 兼容 JSON-RPC 连接 Headless 服务，不依赖 Electron。
 
 - 运行环境：Node.js 22+
 - 运行时依赖：无（仅使用 Node 内置 `fetch`、`readline`、`node:test`）
 - 默认连接：`127.0.0.1`
-- 当前版本：v1，仅支持本机回环地址
+- 远程连接：设备码配对 + HTTPS + 设备令牌
 
 ## 安装与运行
 
@@ -181,16 +181,43 @@ yuna-download remove <gid...>
 
 支持一次操作多个 GID。任一任务失败时仍会继续处理其余任务，最终退出码非 0。
 
+## Headless 与远程模式
+
+Headless 服务通过 MDXP 兼容 JSON-RPC 暴露任务能力。首次连接使用设备码配对：
+
+```bash
+# 远程配对，成功后 host/port/protocol/token 写入 ~/.yuna-download-cli.json
+yuna-download pair --remote --host nas.local --port 17800
+
+# 配对后直接使用
+yuna-download list --remote --host nas.local --port 17800
+yuna-download add https://example.com/file.zip --remote --host nas.local --port 17800
+yuna-download watch --stats --remote --host nas.local --port 17800
+```
+
+远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。
+
+MDXP 支持的方法：
+
+- `yuna/initialize`
+- `system/ping`
+- `download/add`（URL / magnet）
+- `task/list`、`task/get`
+- `task/pause`、`task/resume`、`task/remove`
+- `stats/get`、`engine/status`
+
+`watch --stats` 在 MDXP 模式下轮询真实任务列表；SSE 事件流由服务端 `/mdxp/events` 提供，供其他客户端集成。
+
 ## 安全说明
 
-- v1 仅允许连接 `127.0.0.1`、`localhost`、`::1`，其他地址会在发起请求前被拒绝。
+- 默认仅允许连接 `127.0.0.1`、`localhost`、`::1`；远程地址必须显式 `--remote`。
+- 远程模式默认 HTTPS；明文 HTTP 必须显式 `--allow-insecure`。
 - token 只放在请求头，不进入 URL。
-- 推荐通过环境变量、`--token-stdin` 或配置文件提供 token。
+- 推荐通过设备码配对、环境变量、`--token-stdin` 或配置文件提供 token。
 - 如果使用 `--token <token>`，CLI 会在 stderr 提示该参数可能被 shell 历史记录。
 - 使用配置文件或 endpoint/store 文件中的 token 时，CLI 会检查文件权限并给出提示。
 - 应用生成的 endpoint 文件使用 `0600` 权限；Windows 上仅能继承父目录 ACL，CLI 会给出通用提示。
 - token 不会写入日志、URL 或协议链接；endpoint 发现只读取本机文件。
-- HTTPS/TLS 保留为未来远程场景扩展；v1 默认使用 `http`，远程 endpoint 尚未开放。
 
 ## 退出码
 
@@ -227,9 +254,10 @@ node --test
 - 种子文件/磁力链接识别
 - token stdin 与配置文件权限提示
 
-## v1 限制
+## 限制
 
-- 仅支持本机回环地址，不提供远程配对与 TLS。
+- 远程模式默认 HTTPS；明文 HTTP 必须显式 `--allow-insecure`。
+- MDXP 模式暂不支持 `.torrent` 文件，请使用 URL 或磁力链接。
 - `watch --stats` 只统计活动与等待/暂停任务，不包含已完成/已失败任务。
 - `--out` 仅支持 URL；种子任务的文件名由 aria2 处理。
-- 应用侧 `/api` 当前对本机访问不强制校验 token；CLI 仍会按配置转发 token，便于未来远程能力复用。
+- 本机回环默认免密；远程绑定必须使用操作员令牌或设备令牌。

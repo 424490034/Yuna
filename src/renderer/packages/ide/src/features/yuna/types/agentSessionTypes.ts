@@ -16,52 +16,21 @@ export type AgentContextMode = 'none' | 'full' | 'recent_n';
 export type AgentRunProfile = 'explore' | 'full';
 
 import type {
-	UserInputAnswers,
-	UserInputDefaultValue,
-	UserInputFieldKind,
-	UserInputOptionNote,
-	UserInputValidation,
-} from '../../../../../../../shared/ide/userInputForm';
+	AskSubmission,
+	HtmlForm,
+} from '../../../../../../../shared/ide/askForm/types';
 
-export type AgentUserInputChoice = {
-	label: string;
-	description: string;
-};
-
-export type AgentUserInputQuestion = {
-	id: string;
-	header: string;
-	question: string;
-	options?: AgentUserInputChoice[];
-	/** 字段类型（缺省等价既有单选） */
-	kind?: UserInputFieldKind;
-	/** 多选简写（等价 kind=multiple） */
-	multiple?: boolean;
-	/** 字段级校验规则 */
-	validation?: UserInputValidation;
-	/** 文本/数字输入占位符 */
-	placeholder?: string;
-	/** 字段下方辅助说明 */
-	help?: string;
-	/** 字段默认值（预填与超时提交共用） */
-	defaultValue?: UserInputDefaultValue;
-	/** 是否提供自由填写的「其他」项 */
-	allowOther?: boolean;
-	/** 是否允许为任意选项附加备注 */
-	allowNotes?: boolean;
-};
-
-/** 结构化提问提交的答案与选项备注 */
-export type AgentUserInputSubmission = {
-	answers: UserInputAnswers;
-	optionNotes?: UserInputOptionNote[];
-};
+/** ask 表单提交结果（表单数据 + 选项备注） */
+export type AgentUserInputSubmission = AskSubmission;
 
 export type AgentUserInputRequest = {
 	requestId: string;
 	agentId: string;
 	agentTitle: string;
-	questions: AgentUserInputQuestion[];
+	/** 模型原始 HTML */
+	html: string;
+	/** 主进程解析后的表单模型 */
+	form: HtmlForm;
 	createdAt: number;
 	/** true=恢复态门（重启后无活 waiter，可两段式续跑；hydrate 时由快照标注） */
 	interrupted?: boolean;

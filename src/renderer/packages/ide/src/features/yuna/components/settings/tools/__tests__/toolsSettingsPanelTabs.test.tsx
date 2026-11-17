@@ -1,6 +1,6 @@
 /**
  * ToolsSettingsPanel 默认 tab 与按需挂载测试
- * 覆盖：默认落在内置工具 / 未访问的编码 CLI 不挂载 / 切换后才挂载
+ * 覆盖：默认落在内置工具 / 未访问的编码 CLI 不挂载 / 切换后才挂载 / 切走后保留挂载但隐藏
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -20,11 +20,8 @@ jest.mock('../../codeCli/SettingsCodeCliPanel', () => ({ SettingsCodeCliPanel: (
 jest.mock('../../SettingsLanguageServersPanel', () => ({
   SettingsLanguageServersPanel: () => <div>lsp-panel</div>,
 }));
-jest.mock('../LocalModelsPanel', () => ({ LocalModelsPanel: () => <div>localmodels-panel</div> }));
-jest.mock('../filee/FileeSettingsPanel', () => ({
-  FileeSettingsPanel: ({ active }: { active: boolean }) => (
-    <div>{active ? 'filee-panel-active' : 'filee-panel-hidden'}</div>
-  ),
+jest.mock('../SettingsDebugAdaptersPanel', () => ({
+  SettingsDebugAdaptersPanel: () => <div>debug-panel</div>,
 }));
 
 // info 渲染工具设置面板
@@ -42,18 +39,20 @@ describe('ToolsSettingsPanel 默认 tab 与按需挂载', () => {
     const builtinTab = screen.getByRole('tab', { name: /内置工具/ });
     expect(builtinTab).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('builtin-panel')).toBeInTheDocument();
-    // info 未访问的编码 CLI 不应挂载（避免打开设置即加载重面板）
+    // info 未访问的编码 CLI / 调试适配器不应挂载（避免打开设置即加载重面板）
     expect(screen.queryByText('codecli-panel')).not.toBeInTheDocument();
-    expect(screen.queryByText('localmodels-panel')).not.toBeInTheDocument();
+    expect(screen.queryByText('debug-panel')).not.toBeInTheDocument();
   });
 
-  it('首次点击编码 CLI 后才挂载，切回仍保留挂载', async () => {
+  it('首次点击编码 CLI 后才挂载，切回仍保留挂载但隐藏', async () => {
     renderPanel();
     fireEvent.click(screen.getByRole('tab', { name: /编码 CLI/ }));
     expect(await screen.findByText('codecli-panel')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /内置工具/ }));
     // info 已访问过的面板保持挂载（隐藏但不卸载）
     expect(screen.getByText('codecli-panel')).toBeInTheDocument();
+    // info 切走后不再激活：容器隐藏但面板状态保留
+    expect(screen.getByText('codecli-panel')).not.toBeVisible();
   });
 
   it('tab 顺序内置工具在首位', () => {
@@ -62,26 +61,31 @@ describe('ToolsSettingsPanel 默认 tab 与按需挂载', () => {
     expect(tabs[0]).toContain('内置工具');
   });
 
-  it('本地模型 tab 更名为本地模块', () => {
-    renderPanel();
-    expect(screen.getByRole('tab', { name: /本地模块/ })).toBeInTheDocument();
-  });
-
-  it('首次点击转换内核后才挂载，且传入 active', async () => {
-    renderPanel();
-    expect(screen.queryByText('filee-panel-active')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /转换内核/ }));
-    expect(await screen.findByText('filee-panel-active')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /本地模块/ }));
-    // info 切走后仍挂载但 active 为 false
-    expect(screen.getByText('filee-panel-hidden')).toBeInTheDocument();
-  });
-
-  it('转换内核排在本地模块之后', () => {
+  it('仅保留四个工具 tab 且按内置工具/编码 CLI/语言服务器/调试适配器排列', () => {
     renderPanel();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
-    const localIndex = tabs.findIndex((text) => text.includes('本地模块'));
-    const fileeIndex = tabs.findIndex((text) => text.includes('转换内核'));
-    expect(fileeIndex).toBe(localIndex + 1);
+    expect(tabs).toHaveLength(4);
+    expect(tabs).toEqual(['内置工具', '编码 CLI', '语言服务器', '调试适配器']);
+  });
+
+  it('本地模块与转换内核不再是工具面板 tab（已迁往 LocalModelsPanel）', () => {
+    renderPanel();
+    // info 本地模型/转换内核相关 tab 已迁入 LocalModelsPanel 内部 tab，不在工具面板出现
+    expect(screen.queryByRole('tab', { name: /本地模块/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /本地模型/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /转换内核/ })).not.toBeInTheDocument();
+  });
+
+  it('首次点击调试适配器后才挂载，切走后保持挂载但隐藏', async () => {
+    renderPanel();
+    expect(screen.queryByText('debug-panel')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /调试适配器/ }));
+    expect(await screen.findByText('debug-panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /语言服务器/ }));
+    // info 切走后仍挂载但隐藏
+    expect(screen.getByText('debug-panel')).toBeInTheDocument();
+    expect(screen.getByText('debug-panel')).not.toBeVisible();
+    // info 语言服务器首次点击后挂载并展示
+    expect(await screen.findByText('lsp-panel')).toBeVisible();
   });
 });

@@ -122,6 +122,23 @@ describe('resolveGrepPathInput 存在性分区', () => {
     expect(r.missing).toEqual([]);
   });
 
+  it('!glob 排除条目不做存在性硬校验', async () => {
+    const pattern = await resolveGrepPathInput('!*.test.ts', ['/w'], posix, makeProbe([]));
+    expect(pattern.locationEntries).toEqual([]);
+    expect(pattern.missing).toEqual([]);
+    // info 无 glob 元字符的目录排除项同样按排除处理，不能误报缺失
+    const folder = await resolveGrepPathInput('!vendor', ['/w'], posix, makeProbe([]));
+    expect(folder.locationEntries).toEqual([]);
+    expect(folder.missing).toEqual([]);
+  });
+
+  it('字面存在的 !name 路径仍按位置条目检索', async () => {
+    const literalAbs = path.resolve('/w', '!vendor');
+    const r = await resolveGrepPathInput('!vendor', ['/w'], posix, makeProbe([literalAbs]));
+    expect(r.locationEntries).toEqual(['!vendor']);
+    expect(r.missing).toEqual([]);
+  });
+
   it('缺省 path 为 `.` 且视为存在', async () => {
     const rootAbs = path.resolve('/w', '.');
     const r = await resolveGrepPathInput(undefined, ['/w'], posix, makeProbe([rootAbs]));

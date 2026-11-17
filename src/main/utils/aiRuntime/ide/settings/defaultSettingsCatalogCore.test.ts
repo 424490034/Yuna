@@ -78,4 +78,85 @@ describe('defaultSettingsCatalogCore', () => {
       entries: [],
     });
   });
+
+  it('图像外链托管默认关闭且匿名图床不进入缺省优先级（fail closed）', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.blobBroker');
+    expect(setting?.type).toBe('record');
+    expect(setting?.default).toMatchObject({
+      enabled: false,
+      priority: ['provider-files', 'self-hosted'],
+    });
+    expect(setting?.definition.normalize).toBeDefined();
+  });
+
+  it('worker 线程子代理默认 maxWorkers=0（自动），归一保留 0', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.subagentWorker');
+    expect(setting?.default).toMatchObject({ enabled: false, maxWorkers: 0 });
+    expect(setting?.definition.normalize?.({ enabled: true, maxWorkers: 0 })).toEqual({
+      enabled: true,
+      maxWorkers: 0,
+      idleTimeoutMs: 60000,
+    });
+    expect(setting?.definition.normalize?.({ maxWorkers: 99 })).toMatchObject({ maxWorkers: 4 });
+  });
+
+  it('账户池与 prewalk 设置注册归一化并回退缺省', () => {
+    registerCoreSettings();
+    const pools = lookupSetting('agent.accountPools');
+    expect(pools?.default).toEqual({ pools: {}, subagentPools: {} });
+    expect(pools?.definition.normalize?.({ pools: {}, defaultPoolId: 'missing' })).toEqual({
+      pools: {},
+      subagentPools: {},
+    });
+    expect(
+      pools?.definition.normalize?.({
+        pools: { constructor: { accounts: ['a'] } },
+        subagentPools: { ['__proto__']: 'x' },
+        defaultPoolId: 'constructor',
+      }),
+    ).toEqual({ pools: {}, subagentPools: {} });
+    const prewalk = lookupSetting('agent.prewalkImplementation');
+    expect(prewalk?.default).toEqual({ enabled: false });
+    expect(prewalk?.definition.normalize?.({ enabled: 'yes' })).toEqual({ enabled: false });
+  });
+
+  it('每模型提示模板与委派档位默认空映射（缺省零覆盖）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.modelPromptTemplates')?.type).toBe('record');
+    expect(lookupSetting('agent.modelPromptTemplates')?.default).toEqual({});
+    expect(lookupSetting('agent.modelDelegationTiers')?.type).toBe('record');
+    expect(lookupSetting('agent.modelDelegationTiers')?.default).toEqual({});
+  });
+
+  it('流中规则设置默认关闭并注册归一化与校验', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('agent.streamRules');
+    expect(setting?.type).toBe('record');
+    expect(setting?.default).toEqual({ enabled: false, rules: [] });
+    expect(setting?.definition.normalize?.({ enabled: true, holdbackChars: -5, rules: [] })).toMatchObject({
+      enabled: true,
+    });
+    expect(() => setting?.definition.validate?.({ enabled: 'yes' })).toThrow();
+    expect(() => setting?.definition.validate?.({ rules: 'x' })).toThrow();
+    expect(() =>
+      setting?.definition.validate?.({ rules: [{ name: '', pattern: 'X' }] }),
+    ).toThrow();
+    expect(setting?.definition.normalize?.({ rules: [{ name: '', pattern: 'X' }] })).toMatchObject({
+      rules: [],
+    });
+  });
+
+  it('每模型提示配置写入前校验形状与档位取值', () => {
+    registerCoreSettings();
+    const templates = lookupSetting('agent.modelPromptTemplates');
+    const tiers = lookupSetting('agent.modelDelegationTiers');
+    expect(() => templates?.definition.validate?.({ claude: 'custom.base' })).not.toThrow();
+    expect(() => templates?.definition.validate?.({ ' ': 'x' })).toThrow();
+    expect(() => templates?.definition.validate?.({ claude: '' })).toThrow();
+    expect(() => tiers?.definition.validate?.({ claude: 'eager' })).not.toThrow();
+    expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
+    expect(() => tiers?.definition.validate?.(['x'])).toThrow();
+  });
 });

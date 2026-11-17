@@ -6,6 +6,8 @@ export const CLI_VERSION = '1.0.0';
 export const DEFAULT_HOST = '127.0.0.1';
 // 应用生产/开发模式下的 nodeServer 默认端口
 export const DEFAULT_PORTS = [14520, 13114];
+// Headless 服务默认端口
+export const DEFAULT_REMOTE_PORTS = [17800];
 // 请求默认超时时间
 export const DEFAULT_TIMEOUT_MS = 15000;
 // watch 默认轮询间隔

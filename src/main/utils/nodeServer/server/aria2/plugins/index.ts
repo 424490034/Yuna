@@ -4,6 +4,13 @@ import getDownloadPluginLogs from './logs';
 import installDownloadPlugin from './install';
 import listDownloadPlugins from './list';
 import listDownloadPluginMarketplace from './marketplace';
+import manageDownloadPluginPermissions from './permissions';
+import updateOrReadMarketplaceSource, {
+  installRemoteMarketplacePlugin,
+  listRemoteMarketplace,
+  refreshRemoteMarketplace,
+  updateRemoteMarketplacePlugin,
+} from './remoteMarketplace';
 import { DOWNLOAD_PLUGIN_ROUTES } from './routes';
 import toggleDownloadPlugin from './toggle';
 import uninstallDownloadPlugin from './uninstall';
@@ -24,7 +31,16 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.uninstall]: uninstallDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.diagnostics]: getDownloadPluginDiagnostics,
   [DOWNLOAD_PLUGIN_ROUTES.command]: executeDownloadPluginCommand,
+  [DOWNLOAD_PLUGIN_ROUTES.permissions]: manageDownloadPluginPermissions,
   [DOWNLOAD_PLUGIN_ROUTES.marketplace]: listDownloadPluginMarketplace,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceSource]: updateOrReadMarketplaceSource,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemote]: listRemoteMarketplace,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteRefresh]:
+    refreshRemoteMarketplace,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteInstall]:
+    installRemoteMarketplacePlugin,
+  [DOWNLOAD_PLUGIN_ROUTES.marketplaceRemoteUpdate]:
+    updateRemoteMarketplacePlugin,
 };
 
 export {
@@ -55,9 +71,20 @@ export type {
   DownloadPluginMarketplaceWarning,
 } from './marketplace';
 export type {
+  MarketplaceSourceRequest,
+  MarketplaceSourceResponse,
+  RemoteMarketplaceInstallRequest,
+  RemoteMarketplaceInstallResponse,
+} from './remoteMarketplace';
+export type {
   GetDownloadPluginLogsRequest,
   GetDownloadPluginLogsResponse,
 } from './logs';
+export type {
+  DownloadPluginPermissionAction,
+  DownloadPluginPermissionsRequest,
+  DownloadPluginPermissionsResponse,
+} from './permissions';
 export type {
   ToggleDownloadPluginRequest,
   ToggleDownloadPluginResponse,

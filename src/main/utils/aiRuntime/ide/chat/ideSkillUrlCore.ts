@@ -29,6 +29,7 @@ import {
 	isMissingFile,
 	isSkillSuperseded,
 	rediscoverSkills,
+	rediscoverSkillsForUnknownName,
 	type SkillRediscoveryHost,
 } from './ideSkillRediscovery';
 import { getMcpResourceProvider, McpResourceNotFoundError, type McpResourceReader } from './ideMcpUrlCore';
@@ -131,6 +132,43 @@ function findUrlSkill(url: InternalUrl, skills: readonly UrlSkillMeta[]): UrlSki
 		throw new UnknownSkillError(`Unknown skill: ${skillName}\nAvailable: ${availableStr}`);
 	}
 	return { skill, urlPath };
+}
+
+/**
+ * findUrlSkill 的可缺省形态：未知名返回 undefined，其余错误原样上抛。
+ * @param url 已解析 URL
+ * @param skills 技能清单
+ * @returns 命中技能与 URL 内路径；未知名 undefined
+ */
+function findKnownUrlSkill(url: InternalUrl, skills: readonly UrlSkillMeta[]): UrlSkill | undefined {
+	try {
+		return findUrlSkill(url, skills);
+	} catch (error) {
+		if (error instanceof UnknownSkillError) return undefined;
+		throw error;
+	}
+}
+
+/**
+ * 在上下文清单、宿主持有清单与未知名重发现结果中查找 URL 命名的技能：
+ * 持有清单命中更精确的命名空间技能时优先（新发现的 <ns>/<name> 优先于裸名）；
+ * 清单都没有该名时触发重发现（技能在会话启动后新建/安装的场景），
+ * 重发现仍无该名才抛 Unknown skill（可继续走 MCP 兜底）。
+ * @param url 已解析 URL
+ * @param skills 上下文清单
+ * @param host 重发现宿主
+ * @returns 命中技能与 URL 内路径
+ */
+async function findUrlSkillAnew(
+	url: InternalUrl,
+	skills: readonly UrlSkillMeta[],
+	host: SkillRediscoveryHost,
+): Promise<UrlSkill> {
+	const captured = findKnownUrlSkill(url, skills);
+	const current = host.skills !== skills ? findKnownUrlSkill(url, host.skills) : undefined;
+	if (current && (!captured || current.urlPath.length < captured.urlPath.length)) return current;
+	if (captured) return captured;
+	return findUrlSkill(url, await rediscoverSkillsForUnknownName(host));
 }
 
 /**
@@ -269,10 +307,10 @@ async function locateSkillTarget(
 	contain = false,
 ): Promise<LocatedSkillTarget> {
 	const skills = context?.skills ?? getProcessSkills();
-	const named = findUrlSkill(url, skills);
+	const host = contextRediscoveryHost(skills);
+	const named = await findUrlSkillAnew(url, skills, host);
 	let target = await skillTargetPath(url, named, directory, create, contain);
 	let stats = await statIfExists(target.path);
-	const host = contextRediscoveryHost(skills);
 	if (await isStaleTarget(target, stats, host)) {
 		const held = host.skills !== skills ? findStaleSkillStandIn(named.skill, host.skills) : undefined;
 		if (held) {

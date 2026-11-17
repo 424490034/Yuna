@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { OverviewTab } from '../OverviewTab';
 import type { DownloadTaskView } from '../../../types';
 import type { TaskStatus } from '../../../../../../../apis/aria2/query';
+import { classifyAria2TaskError } from '../../../../../../../../../shared/download/taskErrorDiagnosis';
 
 /** 任务视图 */
 const task: DownloadTaskView = {
@@ -78,5 +79,29 @@ describe('OverviewTab', () => {
     expect(screen.getByText('48 小时')).toBeInTheDocument();
 
     jest.restoreAllMocks();
+  });
+
+  it('展示错误分类与修复建议', () => {
+    const failedTask: DownloadTaskView = {
+      ...task,
+      status: 'error',
+      tone: 'error',
+      statusText: '错误',
+      isSeeding: false,
+      errorMessage: 'HTTP 403 Forbidden',
+      errorDiagnosis: classifyAria2TaskError({
+        errorCode: '1',
+        errorMessage: 'HTTP 403 Forbidden',
+      }),
+    };
+
+    render(<OverviewTab task={failedTask} status={status} events={[]} />);
+
+    expect(screen.getByText('需要授权或授权已失效')).toBeInTheDocument();
+    expect(screen.getByText('不可重试')).toBeInTheDocument();
+    expect(
+      screen.getByText(/签名失效时重复重试无效/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/HTTP 403 Forbidden/)).toBeInTheDocument();
   });
 });

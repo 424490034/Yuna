@@ -92,6 +92,8 @@ export type DiskCommandEntry = {
   slash: string;
   body: string;
   invocation?: 'template' | 'prompt';
+  /** 侧路问答命令（frontmatter side: true；发送时走 /btw 侧问答） */
+  side?: boolean;
   description?: string;
 };
 

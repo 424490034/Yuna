@@ -1,10 +1,20 @@
 import path from 'node:path';
 import { app } from 'electron';
+import { Aria2Application } from '../aria2/Aria2Application';
 import { BRIDGE_DIRECTORY_NAME, CLIENTS_STORE_FILENAME } from './constants';
 import { DownloadBridgeServer } from './bridgeServer';
+import {
+  createBridgeTaskController,
+  type BridgeTaskEngineClient,
+} from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import { PairingService } from './pairingService';
-import { disposeSharedMediaDownloader } from './mediaDownload';
+import { registerExtensionReloadSender } from './extensionReload';
+import {
+  disposeSharedMediaDownloader,
+  getSharedMediaDownloader,
+} from './mediaDownload';
 import { TrustedClientStore } from './tokenStore';
 import type { BridgeHealthInfo } from './types';
 
@@ -23,6 +33,36 @@ let runtime: DownloadBridgeRuntime | null = null;
 
 /** 启动中的 Promise，避免并发重复启动 */
 let starting: Promise<void> | null = null;
+
+/**
+ * 读取 aria2 引擎状态
+ * @returns 引擎状态
+ */
+const readEngineStatus = async (): Promise<MdxpEngineStatus> => {
+  const client = Aria2Application.engineClient;
+  if (!client) {
+    return { state: 'stopped', version: null, error: null };
+  }
+  if (!Aria2Application.engineClientReady) {
+    return { state: 'starting', version: null, error: null };
+  }
+  try {
+    const info: unknown = await client.getVersion();
+    const version =
+      info &&
+      typeof info === 'object' &&
+      typeof (info as { version?: unknown }).version === 'string'
+        ? (info as { version: string }).version
+        : null;
+    return { state: 'ready', version, error: null };
+  } catch (error) {
+    return {
+      state: 'failed',
+      version: null,
+      error: error instanceof Error ? error.message : '引擎状态读取失败',
+    };
+  }
+};
 
 /**
  * 启动本地下载桥
@@ -52,9 +92,19 @@ export const startDownloadBridge = async (): Promise<void> => {
           (process as unknown as NodeJS.Process).env
             .YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE === '1',
       }),
+      tasks: createBridgeTaskController({
+        getClient: () =>
+          Aria2Application.engineClient as unknown as
+            | BridgeTaskEngineClient
+            | undefined,
+        getMediaDownloader: getSharedMediaDownloader,
+      }),
+      getEngineStatus: readEngineStatus,
     });
     await server.start();
     runtime = { server, store, pairing };
+    // info 扩展升级后由能力侧请求重载：注册到轻量出口，避免能力模块依赖桥接实现
+    registerExtensionReloadSender(() => runtime?.server.reloadExtensions() ?? 0);
   })();
   try {
     await starting;
@@ -69,6 +119,7 @@ export const startDownloadBridge = async (): Promise<void> => {
 export const stopDownloadBridge = async (): Promise<void> => {
   const current = runtime;
   runtime = null;
+  registerExtensionReloadSender(null);
   disposeSharedMediaDownloader();
   if (!current) {
     return;

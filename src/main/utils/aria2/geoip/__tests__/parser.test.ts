@@ -1,10 +1,13 @@
 import {
   cidrToRange,
+  cidrToRange6,
   deserializeGeoIpDatabase,
   ipv4ToNumber,
+  ipv6ToHex,
   lookupCountryCode,
   parseGeoIpDatabase,
   parseGeoIpLine,
+  parseGeoIpLine6,
   serializeGeoIpDatabase,
 } from '../parser';
 
@@ -45,5 +48,41 @@ describe('GeoIP 解析', () => {
     );
     expect(restored?.ranges).toEqual(database.ranges);
     expect(restored?.version).toBe('v1');
+  });
+
+  it('解析并查询 IPv6 CIDR', () => {
+    expect(ipv6ToHex('2001:db8::1')).toBe(
+      '20010db8000000000000000000000001',
+    );
+    expect(cidrToRange6('2001:db8::/32')?.countryCode).toBe('');
+    expect(parseGeoIpLine6('2001:db8::/32,US')?.countryCode).toBe('US');
+    const parsed = parseGeoIpDatabase(
+      ['2001:db8::/32,US', '1.0.0.0,1.0.0.255,AU'].join('\n'),
+    );
+    expect(parsed.count).toBe(2);
+    expect(lookupCountryCode(parsed.ranges, '2001:db8::1', parsed.ranges6)).toBe(
+      'US',
+    );
+    expect(lookupCountryCode(parsed.ranges, '8.8.8.8', parsed.ranges6)).toBe('');
+  });
+
+  it('序列化保留 IPv6 条目', () => {
+    const database = {
+      ranges: [],
+      ranges6: [
+        {
+          start: '20010db8000000000000000000000000',
+          end: '20010db8ffffffffffffffffffffffff',
+          countryCode: 'US',
+        },
+      ],
+      version: 'v2',
+      source: 'custom',
+      generatedAt: 1,
+    };
+    const restored = deserializeGeoIpDatabase(
+      serializeGeoIpDatabase(database),
+    );
+    expect(restored?.ranges6).toEqual(database.ranges6);
   });
 });

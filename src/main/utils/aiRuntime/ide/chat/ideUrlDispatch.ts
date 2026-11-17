@@ -28,7 +28,7 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
-import { parseXdUrl } from './ideToolLoadModeCore';
+import { parseXdUrl, XD_URL_PREFIX } from './ideToolLoadModeCore';
 import { urlApprovalMatchFields } from '../../core/tools/approvalTargets';
 import {
 	hasMatchingAskRule,
@@ -405,12 +405,24 @@ export async function executeInternalUrlRead(rawPath: string, options: IdeUrlRea
 }
 
 /**
- * write 分流执行：URL → 审批门 → handler/file 写；非 URL 或未激活返回 null。
- * 保留完整内容块（文本 + 图片），供调用方按需透传给模型。
+ * 从审批键提取 xd 设备名（内层审批键用）。
+ * @param policyKey 外层门使用的审批键
+ * @returns 规范设备名；非 xd 键返回 undefined
+ */
+function xdevDeviceKeyOf(policyKey: string): string | undefined {
+	const trimmed = policyKey.trim();
+	if (!trimmed.toLowerCase().startsWith(XD_URL_PREFIX)) return undefined;
+	const name = trimmed.slice(XD_URL_PREFIX.length);
+	return name.length > 0 ? name : undefined;
+}
+
+/**
+ * write 路径执行：URL → 处理链 → handler/file 写入（URL 未被处理返回 null）。
+ * 返回结构化内容块（文本 + 图片），由调用方透传给模型。
  * @param rawPath 模型传入路径
  * @param content 写入内容
- * @param options 分流选项
- * @returns 结果内容块；非 URL/未激活 null
+ * @param options 调用选项
+ * @returns 结构化内容块；非 URL/未处理返回 null
  */
 export async function executeInternalUrlWriteContent(
 	rawPath: string,
@@ -497,9 +509,14 @@ export async function executeInternalUrlWriteContent(
 				return writeErrorResult(`${denial}（${bare}）。`);
 			}
 		}
-		// info 审批通过打标 xdevApproved（内层工具据此短路二次审批）
-		if (options.writeContext?.toolCall?.context) {
+		// info 仅外层门真正承担审批的目标才打标：未挂载的顶层激活设备由内层自行审批
+		if (outerApprovalOwned && options.writeContext?.toolCall?.context) {
 			const ctx: UrlToolContext = { ...options.writeContext.toolCall.context, xdevApproved: true };
+			// info 打标同时写入审批键（规范设备名），内层仅在键与自身一致时短路，防止跨目标复用
+			const deviceKey = xdevDeviceKeyOf(policyKey);
+			if (deviceKey) {
+				ctx.xdevPolicyKey = deviceKey;
+			}
 			options.writeContext.toolCall.context = ctx;
 		}
 		// info via=file scheme（local://）：写由调用方对 locate({create:true}) 路径走文件管道，

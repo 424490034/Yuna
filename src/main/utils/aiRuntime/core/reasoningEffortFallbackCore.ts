@@ -107,6 +107,43 @@ export function isReasoningEffortUnsupportedError(errorText: unknown): boolean {
 	return rejectsValue || rejectsTemplateKwarg || effortValueUnknown;
 }
 
+/** 降级决策（请求体 + 拒绝文案 → 应执行的降级动作） */
+export interface ReasoningEffortFallbackDecision {
+	/** 降级动作（新档位值或拼写剥离哨兵） */
+	fallback: Exclude<ReasoningEffortFallback, null>;
+	/** 是否属于 chat_template_kwargs 拼写被拒 */
+	templateKwargRejected: boolean;
+	/** 当前生效的力度值（空串表示未携带） */
+	currentEffort: string;
+}
+
+/**
+ * 解析降级决策（fetch 与 WebSocket 两条传输共用）：
+ * - 错误文案命中 chat_template_kwargs → 剥离拼写；
+ * - 否则按当前档位秩下降一级；
+ * - 已是最低档返回 null（无可降级，停止重试）。
+ */
+export function resolveReasoningEffortFallbackDecision(
+	body: Record<string, unknown>,
+	errorText: string,
+): ReasoningEffortFallbackDecision | null {
+	if (!isReasoningEffortUnsupportedError(errorText)) {
+		return null;
+	}
+	const templateKwargRejected = errorText.toLowerCase().includes('chat_template_kwargs');
+	const currentEffort =
+		(body.reasoning as { effort?: string } | undefined)?.effort ??
+		(body.chat_template_kwargs as { reasoning_effort?: string } | undefined)?.reasoning_effort ??
+		'';
+	const fallback = templateKwargRejected
+		? StripTemplateKwargReasoningEffort
+		: demoteReasoningEffort(currentEffort);
+	if (fallback === null) {
+		return null;
+	}
+	return { fallback, templateKwargRejected, currentEffort };
+}
+
 /** 查档位秩（未知值回退 medium 秩，保证降级链可用） */
 function rankOf(effort: string): number {
 	const known = effort as ReasoningEffortValue;

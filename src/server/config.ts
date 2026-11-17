@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import type { ServerConfig } from './core/types';
+import { loadAuthConfig, toPublicAuthConfig, type AuthConfig } from './auth/config';
+import { resolveHistoryDbPath } from './history/historyStore';
+import { loadNoticePolicy } from './notice/policy';
 
 /** 默认监听地址，仅允许本机访问 */
 const DEFAULT_HOST = '127.0.0.1';
@@ -26,6 +29,22 @@ const DEFAULT_HISTORY_FILE = 'server-history.json';
 const DEFAULT_MAX_HISTORY = 1000;
 /** 默认历史采集间隔 */
 const DEFAULT_HISTORY_POLL_MS = 10000;
+/** 默认 GeoIP 数据库文件 */
+const DEFAULT_GEOIP_DB_FILE = 'geoip-database.txt';
+/** 默认 NAT 诊断状态文件 */
+const DEFAULT_NAT_DIAGNOSTICS_FILE = 'nat-diagnostics.json';
+/** 默认限速重算间隔 */
+const DEFAULT_SPEED_LIMIT_TICK_MS = 30000;
+/** 默认关闭远程扩展桥 */
+const DEFAULT_REMOTE_EXTENSION_ENABLED = false;
+/** 默认桥接数据子目录名 */
+const DEFAULT_BRIDGE_DATA_DIR = 'bridge';
+
+/** Headless 服务完整配置 */
+export interface HeadlessServerConfig extends ServerConfig {
+  /** 认证配置 */
+  auth: AuthConfig;
+}
 
 /** 配置加载选项 */
 export interface LoadConfigOptions {
@@ -132,6 +151,115 @@ const parseRpcUrl = (raw: string | undefined): string => {
  * @param cwd 工作目录
  * @returns 静态目录绝对路径
  */
+/**
+ * 解析可选文件路径
+ * @param raw 原始环境变量
+ * @param cwd 工作目录
+ * @returns 绝对路径或空字符串
+ */
+const resolveOptionalPath = (raw: string | undefined, cwd: string): string => {
+  const value = (raw || '').trim();
+  return value ? path.resolve(cwd, value) : '';
+};
+
+/**
+ * 解析可信代理配置
+ * 默认关闭；仅允许显式 loopback、true 或逗号分隔地址
+ * @param raw 原始环境变量
+ * @returns Express trust proxy 值
+ */
+const parseTrustProxy = (
+  raw: string | undefined,
+): boolean | string | string[] => {
+  const value = (raw || '').trim();
+  if (!value || value === 'false' || value === '0') {
+    return false;
+  }
+  if (value === 'true') {
+    return true;
+  }
+  if (value === 'loopback') {
+    return 'loopback';
+  }
+  const entries = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (entries.length === 0) {
+    throw new Error(`YUNA_TRUST_PROXY 非法：${value}`);
+  }
+  return entries;
+};
+
+/**
+ * 解析布尔环境变量
+ * @param raw 原始值
+ * @param name 变量名
+ * @param fallback 默认值
+ * @returns 布尔值
+ */
+const parseBooleanFlag = (
+  raw: string | undefined,
+  name: string,
+  fallback: boolean,
+): boolean => {
+  const value = (raw || '').trim().toLowerCase();
+  if (!value) {
+    return fallback;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(value)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(value)) {
+    return false;
+  }
+  throw new Error(`${name} 非法：${raw}`);
+};
+
+/**
+ * 校验并归一化远程扩展公开地址
+ * @param raw 原始地址
+ * @param enabled 是否启用
+ * @returns 归一化地址，未配置时为空串
+ */
+const parseRemoteExtensionPublicUrl = (
+  raw: string | undefined,
+  enabled: boolean,
+): string => {
+  const value = (raw || '').trim();
+  if (!value) {
+    if (enabled) {
+      throw new Error(
+        '启用远程扩展必须设置 YUNA_REMOTE_EXTENSION_PUBLIC_URL',
+      );
+    }
+    return '';
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`YUNA_REMOTE_EXTENSION_PUBLIC_URL 非法：${value}`);
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    throw new Error(
+      `YUNA_REMOTE_EXTENSION_PUBLIC_URL 仅支持 ws/wss：${value}`,
+    );
+  }
+  if (
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    parsed.host === ''
+  ) {
+    throw new Error(`YUNA_REMOTE_EXTENSION_PUBLIC_URL 非法：${value}`);
+  }
+  const basePath =
+    parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.protocol}//${parsed.host}${basePath}`;
+};
+
 const resolveWebDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
   const configured = env.YUNA_WEB_DIR?.trim();
   if (configured) {
@@ -152,7 +280,7 @@ const resolveWebDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
  */
 export const loadServerConfig = (
   options: LoadConfigOptions = {},
-): ServerConfig => {
+): HeadlessServerConfig => {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
   const host = (env.YUNA_SERVER_HOST || DEFAULT_HOST).trim();
@@ -162,11 +290,19 @@ export const loadServerConfig = (
 
   const bindLoopback = isLoopbackHost(host);
   const authToken = (env.YUNA_AUTH_TOKEN || '').trim();
-  if (!bindLoopback && !authToken) {
-    throw new Error(
-      '非本机绑定必须设置 YUNA_AUTH_TOKEN，拒绝无鉴权暴露下载服务',
-    );
-  }
+  const operatorTokenFile = path.resolve(
+    cwd,
+    (env.YUNA_OPERATOR_TOKEN_FILE || '').trim() ||
+      path.join(env.YUNA_DATA_DIR || DEFAULT_DATA_DIR, 'operator-token'),
+  );
+  const deviceTokensFile = path.resolve(
+    cwd,
+    (env.YUNA_DEVICE_TOKENS_FILE || '').trim() ||
+      path.join(env.YUNA_DATA_DIR || DEFAULT_DATA_DIR, 'device-tokens.json'),
+  );
+  const tlsCertFile = resolveOptionalPath(env.YUNA_TLS_CERT_FILE, cwd);
+  const tlsKeyFile = resolveOptionalPath(env.YUNA_TLS_KEY_FILE, cwd);
+  const trustProxy = parseTrustProxy(env.YUNA_TRUST_PROXY);
 
   const downloadDir = path.resolve(
     cwd,
@@ -191,11 +327,40 @@ export const loadServerConfig = (
   const historyFile = historyFileRaw
     ? path.resolve(cwd, historyFileRaw)
     : path.join(dataDir, DEFAULT_HISTORY_FILE);
+  const remoteExtensionEnabled = parseBooleanFlag(
+    env.YUNA_REMOTE_EXTENSION_ENABLED,
+    'YUNA_REMOTE_EXTENSION_ENABLED',
+    DEFAULT_REMOTE_EXTENSION_ENABLED,
+  );
+  const remoteExtensionPublicUrl = parseRemoteExtensionPublicUrl(
+    env.YUNA_REMOTE_EXTENSION_PUBLIC_URL,
+    remoteExtensionEnabled,
+  );
+  const bridgeDataDir = path.resolve(
+    cwd,
+    (env.YUNA_BRIDGE_DATA_DIR || '').trim() ||
+      path.join(dataDir, DEFAULT_BRIDGE_DATA_DIR),
+  );
+  const geoipDbFile = resolveOptionalPath(env.YUNA_GEOIP_DB_FILE, cwd) ||
+    path.join(dataDir, DEFAULT_GEOIP_DB_FILE);
+  const natDiagnosticsFile =
+    resolveOptionalPath(env.YUNA_NAT_DIAGNOSTICS_FILE, cwd) ||
+    path.join(dataDir, DEFAULT_NAT_DIAGNOSTICS_FILE);
+  const speedLimitTickMs = parsePositiveInt(
+    env.YUNA_SPEED_LIMIT_TICK_MS,
+    DEFAULT_SPEED_LIMIT_TICK_MS,
+    'YUNA_SPEED_LIMIT_TICK_MS',
+  );
 
   return {
     host,
     port: parsePort(env.YUNA_SERVER_PORT),
     authToken,
+    operatorTokenFile,
+    deviceTokensFile,
+    tlsCertFile,
+    tlsKeyFile,
+    trustProxy,
     bindLoopback,
     downloadDir,
     allowedDirs,
@@ -226,12 +391,24 @@ export const loadServerConfig = (
       DEFAULT_MAX_HISTORY,
       'YUNA_MAX_HISTORY',
     ),
+    geoipDbFile,
+    natDiagnosticsFile,
+    speedLimitTickMs,
+    remoteExtensionEnabled,
+    remoteExtensionPublicUrl,
+    bridgeDataDir,
     historyPollMs: parsePositiveInt(
       env.YUNA_HISTORY_POLL_MS,
       DEFAULT_HISTORY_POLL_MS,
       'YUNA_HISTORY_POLL_MS',
     ),
     webDir: resolveWebDir(env, cwd),
+    auth: loadAuthConfig(
+      env,
+      cwd,
+      dataDir,
+      Boolean(tlsCertFile && tlsKeyFile),
+    ),
   };
 };
 
@@ -265,6 +442,8 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
       port: config.port,
       bindLoopback: config.bindLoopback,
       authRequired: config.authToken.length > 0,
+      tlsEnabled: Boolean(config.tlsCertFile && config.tlsKeyFile),
+      trustProxy: config.trustProxy,
     },
     download: {
       defaultDir: config.downloadDir,
@@ -280,5 +459,19 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
       maxTaskQuery: config.maxTaskQuery,
       allowedSchemes: config.allowedSchemes,
     },
+    remoteExtension: {
+      enabled: config.remoteExtensionEnabled,
+      publicUrl: config.remoteExtensionPublicUrl || null,
+    },
+    history: {
+      file: config.historyFile,
+      dbFile: resolveHistoryDbPath(config.historyFile),
+      maxRecords: config.maxHistory,
+      pollMs: config.historyPollMs,
+    },
+    notifications: loadNoticePolicy(),
+    auth: toPublicAuthConfig(
+      (config as HeadlessServerConfig).auth ?? loadAuthConfig({}, process.cwd(), config.dataDir, false),
+    ),
   };
 };

@@ -99,6 +99,22 @@
 
       <section class="panel">
         <div class="panel__head">
+          <h2>设备配对</h2>
+          <span class="hint">批准 CLI / 远程设备后发放独立令牌</span>
+        </div>
+        <div class="actions">
+          <button id="pair-refresh" class="button--ghost button--sm" type="button">
+            刷新待审批
+          </button>
+        </div>
+        <div id="pair-empty" class="empty" hidden>暂无待审批设备</div>
+        <ul id="pair-list" class="pair-list"></ul>
+        <div id="pair-status" class="hint" hidden></div>
+        <div id="pair-error" class="alert" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
           <h2>添加下载</h2>
           <span class="hint">每行一个地址，支持 HTTP/HTTPS/FTP/Magnet</span>
         </div>

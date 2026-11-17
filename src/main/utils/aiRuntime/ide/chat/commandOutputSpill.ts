@@ -19,6 +19,7 @@ import {
   sanitizeArtifactToolType,
   type ArtifactIdAllocator,
 } from './artifactOverflowCore';
+import { createInMemoryShellSpillWriter } from './inMemoryArtifactSpill';
 
 /** 溢出判定阈值（字节）：与返回文本截断预算（COMMAND_MAX_OUTPUT_CHARS=100k）一致，字节口径略保守 */
 export const SHELL_SPILL_THRESHOLD_BYTES = 100_000;
@@ -35,7 +36,14 @@ export interface ShellOutputSpillWriter {
   /** 追加原始字节块（stdout/stderr 合并按到达顺序） */
   append(chunk: Buffer): void;
   /** 结束写入并判定：超阈值保留返回 spilled=true；未超删除文件 */
-  finalize(): { spilled: boolean; logRelPath: string; totalBytes: number; elidedBytes: number };
+  finalize(): {
+    spilled: boolean;
+    logRelPath: string;
+    totalBytes: number;
+    elidedBytes: number;
+    /** true 表示产物保存在内存而非落盘 */
+    inMemory?: boolean;
+  };
 }
 
 /** 每个工作区日志目录共享一个编号分配器（进程内缓存，避免每次新建重复扫描目录） */
@@ -51,10 +59,23 @@ function allocatorForDir(dir: string): ArtifactIdAllocator {
   return allocator;
 }
 
-/** 创建落盘写入器（workspaceRoot 缺失时返回 null，调用方跳过落盘） */
-export function createShellOutputSpillWriter(workspaceRoot: string | undefined): ShellOutputSpillWriter | null {
+/**
+ * 创建溢出写入器：有工作区时落盘（格式不变）；无工作区但会话已知时写内存产物，
+ * 由 artifact://<编号> 回读；两者都缺失时返回 null（调用方跳过保留）。
+ */
+export function createShellOutputSpillWriter(
+  workspaceRoot: string | undefined,
+  sessionId?: string,
+): ShellOutputSpillWriter | null {
   if (!workspaceRoot) {
-    return null;
+    if (!sessionId) {
+      return null;
+    }
+    return createInMemoryShellSpillWriter({
+      sessionId,
+      thresholdBytes: SHELL_SPILL_THRESHOLD_BYTES,
+      capping: DEFAULT_ARTIFACT_CAPPING,
+    });
   }
   const dir = nodePath.join(workspaceRoot, SHELL_SPILL_REL_DIR);
   // info 会话内单调编号：扫描既有 <id>.<type>.log 求最大编号 + 1（恢复时不覆盖旧文件）
@@ -74,7 +95,13 @@ export function createShellOutputSpillWriter(workspaceRoot: string | undefined):
       }
       appendFileSync(logPath, chunk);
     },
-    finalize(): { spilled: boolean; logRelPath: string; totalBytes: number; elidedBytes: number } {
+    finalize(): {
+      spilled: boolean;
+      logRelPath: string;
+      totalBytes: number;
+      elidedBytes: number;
+      inMemory?: boolean;
+    } {
       let size = 0;
       try {
         size = statSync(logPath).size;

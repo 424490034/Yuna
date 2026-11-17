@@ -169,7 +169,31 @@ describe('read/write 协议路由分流', () => {
 			});
 			expect(approved).toContain('read memory: a.md');
 			expect(toolCall.context.xdevApproved).toBe(true);
+			// info 打标必须携带规范设备键，供内层按目标匹配
+			expect(toolCall.context.xdevPolicyKey).toBe('memory_search');
 			expect(parseInternalUrl('xd://memory_search').protocol).toBe('xd:');
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+
+	it('write：未挂载的顶层激活设备不由外层打标（内层自行审批）', async () => {
+		const env = await makeEnv();
+		try {
+			// info 未挂载设备的内层审批未被外层代劳，不得预先打标
+			const tool = env.state.tools.get('memory_search');
+			if (tool) tool.approvalTier = () => 'write';
+			env.state.mountedNames.delete('memory_search');
+			(env.state as { isActive: (name: string) => boolean }).isActive = (name) => name === 'memory_search';
+			const toolCall = { id: 'c-active', context: {} as Record<string, unknown> };
+			const out = await executeInternalUrlWrite('xd://memory_search', '{"filename":"a.md"}', {
+				enabled: true,
+				context: env.context,
+				writeContext: { session: env.session, toolCall },
+			});
+			expect(out).toContain('read memory: a.md');
+			expect(toolCall.context.xdevApproved).toBeUndefined();
+			expect(toolCall.context.xdevPolicyKey).toBeUndefined();
 		} finally {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}

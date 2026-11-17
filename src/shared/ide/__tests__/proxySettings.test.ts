@@ -79,8 +79,15 @@ describe('proxySettings', () => {
 				enabled: true,
 				url: 'http://127.0.0.1:7890',
 				noProxy: 'a.com , b.com',
+				useSystemProxy: false,
 			});
 			expect(sanitizeGlobalProxySettings({ enabled: 'true' }).enabled).toBe(false);
+		});
+
+		it('useSystemProxy 仅显式 true 生效', () => {
+			expect(sanitizeGlobalProxySettings({ useSystemProxy: true }).useSystemProxy).toBe(true);
+			expect(sanitizeGlobalProxySettings({ useSystemProxy: 'true' }).useSystemProxy).toBe(false);
+			expect(sanitizeGlobalProxySettings({}).useSystemProxy).toBe(false);
 		});
 	});
 
@@ -122,6 +129,34 @@ describe('proxySettings', () => {
 			);
 			expect(resolved.enabled).toBe(false);
 			expect(resolved.url).toBeUndefined();
+			expect(resolved.useSystemProxy).toBe(false);
+		});
+
+		it('全局关闭但开启跟随系统代理 → 标记使用系统代理', () => {
+			const resolved = resolveProviderProxy(
+				{ enabled: false, url: '', noProxy: '', useSystemProxy: true },
+				undefined
+			);
+			expect(resolved.enabled).toBe(false);
+			expect(resolved.url).toBeUndefined();
+			expect(resolved.useSystemProxy).toBe(true);
+		});
+
+		it('覆盖直连压过全局跟随系统代理', () => {
+			const resolved = resolveProviderProxy(
+				{ enabled: false, url: '', noProxy: '', useSystemProxy: true },
+				{ mode: 'none' }
+			);
+			expect(resolved.useSystemProxy).toBe(false);
+		});
+
+		it('全局显式代理启用时不再跟随系统代理', () => {
+			const resolved = resolveProviderProxy(
+				{ ...globalOn, useSystemProxy: true },
+				undefined
+			);
+			expect(resolved.enabled).toBe(true);
+			expect(resolved.useSystemProxy).toBe(false);
 		});
 
 		it('全局开启但地址非法时视为未启用', () => {

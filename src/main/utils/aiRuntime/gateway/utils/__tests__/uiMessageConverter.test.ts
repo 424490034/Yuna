@@ -154,5 +154,33 @@ describe('uiMessageConverter', () => {
       expect(result).toHaveLength(1);
       expect(result[0].role).toBe('assistant');
     });
+
+    it('原生回放开启时保留 provider 元数据为 providerOptions', () => {
+      const messages: UIMessage[] = [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'reasoning',
+              text: '思考',
+              providerMetadata: { google: { thoughtSignature: 'SIG' } },
+            },
+          ],
+        },
+      ];
+      const result = uiMessagesToModelMessages(messages, {
+        preserveProviderOptions: true,
+      });
+      const content = result[0].content as {
+        type: string;
+        providerOptions?: unknown;
+      }[];
+      expect(content[0]).toEqual({
+        type: 'reasoning',
+        text: '思考',
+        providerOptions: { google: { thoughtSignature: 'SIG' } },
+      });
+    });
   });
 });

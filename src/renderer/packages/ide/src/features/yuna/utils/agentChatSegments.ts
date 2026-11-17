@@ -73,7 +73,7 @@ export type ActivitySegment = {
 	text: string;
 	status: ActivityStatus;
 	/**
-	 * 需要用户在 UI 作答的澄清工具（如 ask_plan_question / request_user_input）。
+	 * 需要用户在 UI 作答的澄清工具（如 ask_plan_question / ask）。
 	 * 供 preflight/outcome 切分：这些内容必须出在 assistant 区，而不可留在可收起的壳内。
 	 */
 	purpose?: 'user_clarification';
@@ -1351,7 +1351,7 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 				mk
 			);
 		}
-		case 'request_user_input': {
+		case 'ask': {
 			return withNestActivity(
 				{
 					type: 'activity',

@@ -8,6 +8,8 @@ import type {
   WebSearchCheckProviderResponse,
 } from '../../../../_shared/webSearchTypes';
 import { extractReadableContent } from '../../../utils/webFetchUtils';
+import { decodeResponseBody } from '../../../utils/webCharsetCore';
+import { readHtmlStreaming } from '../../../webFetch/streamingHtmlFetch';
 
 /**
  * Fetch Provider - 使用 linkedom + Readability 本地解析网页
@@ -18,28 +20,37 @@ import { extractReadableContent } from '../../../utils/webFetchUtils';
 /** 抓取响应体字节上限（200KB，超出即截断） */
 const FETCH_MAX_BYTES = 200 * 1024;
 
+/** 流式正文提取上限：正文 10 万字符、原始 200KB、15 秒 */
+const STREAMING_HTML_LIMITS = {
+  maxChars: 100_000,
+  maxBytes: FETCH_MAX_BYTES,
+  maxDurationMs: 15_000,
+};
+
 /** 流式读取响应体（达到字节上限即截断并取消连接，防大文件全量缓冲内存膨胀） */
 async function readBodyWithLimit(response: Response, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) {
-    return response.text();
+    return decodeResponseBody(new Uint8Array(await response.arrayBuffer()), response.headers.get('content-type'));
   }
-  const decoder = new TextDecoder();
-  let html = '';
+  const contentType = response.headers.get('content-type');
+  const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
       break;
     }
+    chunks.push(value);
     received += value.byteLength;
-    html += decoder.decode(value, { stream: true });
     if (received >= maxBytes) {
       void reader.cancel().catch(() => undefined);
       break;
     }
   }
-  return html;
+  // info 先按字节聚合再按声明字符集解码，避免非 UTF-8 页面乱码
+  const joined = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).subarray(0, maxBytes);
+  return decodeResponseBody(joined, contentType);
 }
 
 export class FetchProvider extends BaseWebSearchProvider {
@@ -82,7 +93,7 @@ export class FetchProvider extends BaseWebSearchProvider {
 
   /**
    * 抓取并解析单个 URL
-   * 流程：规范化 URL → HTTP 请求（200KB 上限流式读取）→ linkedom + Readability 提取正文 → 转 Markdown
+   * 流程：规范化 URL → HTTP 请求 → HTML 流式提取正文（失败回退整页 Readability）→ 返回文本
    * @param url - 目标 URL
    * @param httpOptions - HTTP 请求选项
    * @returns 解析结果
@@ -113,15 +124,32 @@ export class FetchProvider extends BaseWebSearchProvider {
         throw new Error(`HTTP error: ${response.status} ${response.statusText}`);
       }
 
-      // info 200KB 上限流式读取（超出按截断语义处理）
-      const html = await readBodyWithLimit(response, FETCH_MAX_BYTES);
-
-      // 3. linkedom + Readability 提取正文
-      const extracted = await extractReadableContent({
-        html,
-        url: normalizedUrl,
-        extractMode: 'markdown',
-      });
+      // info HTML/XML 优先流式提取正文，失败时回退整页 readability 解析
+      const contentType = response.headers.get('content-type');
+      let extracted: { text: string; title?: string } | null;
+      if (!contentType || /html|xml/i.test(contentType)) {
+        const streamed = await readHtmlStreaming({
+          response,
+          contentType,
+          limits: STREAMING_HTML_LIMITS,
+        });
+        extracted =
+          streamed.mode === 'stream'
+            ? { text: streamed.text, title: streamed.title }
+            : await extractReadableContent({
+                html: streamed.rawHtml,
+                url: normalizedUrl,
+                extractMode: 'markdown',
+              });
+      } else {
+        // info 非 HTML 响应保持原有 200KB 上限读取与整页解析
+        const html = await readBodyWithLimit(response, FETCH_MAX_BYTES);
+        extracted = await extractReadableContent({
+          html,
+          url: normalizedUrl,
+          extractMode: 'markdown',
+        });
+      }
 
       if (!extracted) {
         throw new Error('无法解析网页内容');

@@ -80,6 +80,83 @@ describe('obfuscatorCore', () => {
     ).toBe('off');
   });
 
+  it('env / DSN / 多 provider 条目一并脱敏且可还原', () => {
+    const envValue = 'env-credential-123456';
+    const dsnRaw = 'S3cret%40Passw0rdX';
+    const dsnDecoded = 'S3cret@Passw0rdX';
+    const providerKey = 'sk-provider-abcdefghijklmnop';
+    const obfuscator = createSecretObfuscator({
+      mode: 'obfuscate',
+      key: KEY,
+      secrets: [
+        { name: 'env-secret', value: envValue },
+        { name: 'env-secret', value: dsnRaw },
+        { name: 'env-secret', value: dsnDecoded },
+        { name: 'provider-secret', value: providerKey },
+      ],
+    });
+    const source = `env=${envValue} dsn=${dsnRaw} decoded=${dsnDecoded} provider=${providerKey}`;
+    const outbound = obfuscator.transform(source);
+    expect(outbound).not.toContain(envValue);
+    expect(outbound).not.toContain(dsnRaw);
+    expect(outbound).not.toContain(dsnDecoded);
+    expect(outbound).not.toContain(providerKey);
+    expect(obfuscator.restore(outbound)).toBe(source);
+  });
+
+  it('半截前缀：开启后绕过长度门槛脱敏，且不可还原', () => {
+    const obfuscator = createSecretObfuscator({
+      mode: 'obfuscate',
+      key: KEY,
+      secrets: [{ name: 'api-key', value: SECRET }],
+      redactPrefixes: true,
+    });
+    const partial = 'sk-abc';
+    const outbound = obfuscator.transform(`prefix ${partial} tail`);
+    expect(outbound).not.toContain(partial);
+    expect(outbound).toContain('<secret:credential-prefix>');
+    expect(obfuscator.restore(outbound)).toBe(outbound);
+  });
+
+  it('半截前缀与完整值并存时，完整值占位保持可还原', () => {
+    const obfuscator = createSecretObfuscator({
+      mode: 'obfuscate',
+      key: KEY,
+      secrets: [{ name: 'api-key', value: SECRET }],
+      redactPrefixes: true,
+    });
+    const outbound = obfuscator.transform(`${SECRET} plus sk-abc`);
+    expect(outbound).toContain('<secret:api-key:');
+    expect(outbound).not.toContain('sk-abc');
+    expect(obfuscator.restore(outbound)).toBe(
+      `${SECRET} plus <secret:credential-prefix>`,
+    );
+  });
+
+  it('半截前缀默认关闭，保持既有文本不变', () => {
+    const obfuscator = createSecretObfuscator({
+      mode: 'obfuscate',
+      key: KEY,
+      secrets: [{ name: 'api-key', value: SECRET }],
+    });
+    expect(obfuscator.transform('prefix sk-abc tail')).toBe('prefix sk-abc tail');
+  });
+
+  it('入站还原只认本实例生成的占位：伪造/静态/半截占位原样', () => {
+    const obfuscator = createSecretObfuscator({
+      mode: 'obfuscate',
+      key: KEY,
+      secrets: [{ name: 'api-key', value: SECRET }],
+      redactPrefixes: true,
+    });
+    const forged = [
+      '<secret:api-key:deadbeefdeadbeef>',
+      '<secret:api-key>',
+      '<secret:credential-prefix>',
+    ].join(' ');
+    expect(obfuscator.restore(forged)).toBe(forged);
+  });
+
   it('设置域隐藏密钥开关：开启即启用占位脱敏，环境变量优先', () => {
     const emptyEnv = {} as NodeJS.ProcessEnv;
     expect(resolveSecretTransformSetting(emptyEnv, { hideSecrets: false })).toBe('off');

@@ -3,6 +3,12 @@ import React, { useCallback, useMemo } from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
 import type { MediaDownloadTask } from '../../../../../apis/aria2/media';
 import { formatBytes } from '../utils';
+import { MediaTaskEmptyState } from './MediaTaskEmptyState';
+import {
+  formatMediaDuration,
+  MEDIA_STATUS_LABELS,
+  mediaStatusTone,
+} from './mediaTaskPanelUtils';
 import {
   Actions,
   Body,
@@ -36,52 +42,21 @@ export interface MediaTaskPanelProps {
   error?: string;
   /** 取消任务 */
   onCancel: (id: string) => void;
+  /** 暂停任务 */
+  onPause?: (id: string) => void;
+  /** 恢复任务 */
+  onResume?: (id: string) => void;
+  /** Retry a failed or cancelled task */
+  onRetry?: (id: string) => void;
+  /** Whether finished tasks are being cleared */
+  clearing?: boolean;
+  /** Clear finished tasks */
+  onClear?: () => void;
   /** 刷新任务 */
   onRefresh?: () => void;
+  /** 打开新建媒体任务入口 */
+  onCreateTask?: () => void;
 }
-
-/** 状态文案 */
-const STATUS_LABELS: Record<MediaDownloadTask['status'], string> = {
-  queued: 'Queued',
-  downloading: 'Downloading',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-};
-
-/**
- * 格式化已处理时长
- * @param milliseconds 毫秒
- * @returns 文本
- */
-const formatDuration = (milliseconds: number): string => {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return hours > 0
-    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
-    : `${pad(minutes)}:${pad(seconds)}`;
-};
-
-/**
- * 读取状态色调
- * @param status 状态
- * @returns 颜色
- */
-const statusTone = (status: MediaDownloadTask['status']): string => {
-  if (status === 'completed') {
-    return 'var(--dl-chart-1)';
-  }
-  if (status === 'failed') {
-    return 'var(--dl-destructive)';
-  }
-  if (status === 'cancelled') {
-    return 'var(--dl-muted-foreground)';
-  }
-  return 'var(--dl-foreground)';
-};
 
 /**
  * 媒体下载任务面板
@@ -94,7 +69,13 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   pendingIds,
   error,
   onCancel,
+  onPause,
+  onResume,
+  onRetry,
+  clearing,
+  onClear,
   onRefresh,
+  onCreateTask,
 }: MediaTaskPanelProps) => {
   // 是否全部结束
   const allFinished = useMemo(
@@ -118,7 +99,9 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   );
 
   if (tasks.length === 0) {
-    return null;
+    return onCreateTask ? (
+      <MediaTaskEmptyState onCreateTask={onCreateTask} />
+    ) : null;
   }
 
   return (
@@ -133,11 +116,23 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
             {t('Refresh')}
           </DownloaderButton>
         ) : null}
+        {onClear && allFinished ? (
+          <DownloaderButton
+            size="xs"
+            variant="ghost"
+            loading={Boolean(clearing)}
+            onClick={onClear}
+          >
+            {t('Clear completed records')}
+          </DownloaderButton>
+        ) : null}
       </PanelHeader>
       <TaskList>
         {tasks.map((task) => {
           const running =
-            task.status === 'queued' || task.status === 'downloading';
+            task.status === 'queued' ||
+            task.status === 'downloading' ||
+            task.status === 'paused';
           const pending = pendingIds.includes(task.id);
           return (
             <TaskRow key={task.id}>
@@ -146,8 +141,8 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                 <TitleRow>
                   <Filename title={task.filename}>{task.filename}</Filename>
                   <KindBadge>{task.kind.toUpperCase()}</KindBadge>
-                  <StatusText $tone={statusTone(task.status)}>
-                    {t(STATUS_LABELS[task.status])}
+                  <StatusText $tone={mediaStatusTone(task.status)}>
+                    {t(MEDIA_STATUS_LABELS[task.status])}
                   </StatusText>
                 </TitleRow>
                 <Meta>
@@ -160,7 +155,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                     </span>
                   ) : null}
                   {task.processedMs > 0 ? (
-                    <span>{formatDuration(task.processedMs)}</span>
+                    <span>{formatMediaDuration(task.processedMs)}</span>
                   ) : null}
                   {task.progressPercent !== null ? (
                     <span>{task.progressPercent}%</span>
@@ -183,6 +178,26 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                 )}
               </ProgressTrack>
               <Actions>
+                {task.status === 'downloading' && onPause ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onPause(task.id)}
+                  >
+                    {t('Pause')}
+                  </DownloaderButton>
+                ) : null}
+                {task.status === 'paused' && onResume ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onResume(task.id)}
+                  >
+                    {t('Resume')}
+                  </DownloaderButton>
+                ) : null}
                 {running ? (
                   <DownloaderButton
                     size="xs"
@@ -191,6 +206,16 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                     onClick={() => handleCancel(task.id)}
                   >
                     {t('Cancel')}
+                  </DownloaderButton>
+                ) : onRetry &&
+                  (task.status === 'failed' || task.status === 'cancelled') ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    loading={pending}
+                    onClick={() => onRetry(task.id)}
+                  >
+                    {t('Retry')}
                   </DownloaderButton>
                 ) : null}
               </Actions>

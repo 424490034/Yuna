@@ -160,6 +160,7 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
       ...(request.requestId ? { requestId: request.requestId } : {}),
       ...(request.approvalId ? { approvalId: request.approvalId } : {}),
       ...(request.questionId ? { questionId: request.questionId } : {}),
+      ...(request.options ? { options: request.options } : {}),
     };
     entry.timer = setTimeout(() => {
       void expire(entry);

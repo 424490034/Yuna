@@ -16,9 +16,13 @@ import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
 import { ScmSettingsSection } from './ScmSettingsSection';
 import { SettingsCostGateCard } from './SettingsCostGateCard';
 import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
+import { SettingsBlobBrokerCard } from './SettingsBlobBrokerCard';
 import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
 import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
 import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
+import { SettingsAgentTransportCard } from './SettingsAgentTransportCard';
+import { SettingsAgentSubagentExecutionCard } from './SettingsAgentSubagentExecutionCard';
+import { SettingsAccountPoolCard } from './SettingsAccountPoolCard';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
 /** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
@@ -97,6 +101,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			{ value: '60000', label: t('agentSettings.toolApprovalIdleTimeout60s') },
 			{ value: '120000', label: t('agentSettings.toolApprovalIdleTimeout120s') },
 			{ value: '300000', label: t('agentSettings.toolApprovalIdleTimeout300s') },
+		],
+		[t]
+	);
+
+	/** ask 表单超时档位（秒，0=关闭；默认关闭） */
+	const askTimeoutOptions = useMemo(
+		() => [
+			{ value: '0', label: t('agentSettings.askTimeoutOff') },
+			{ value: '15', label: t('agentSettings.askTimeout15s') },
+			{ value: '30', label: t('agentSettings.askTimeout30s') },
+			{ value: '60', label: t('agentSettings.askTimeout60s') },
+			{ value: '120', label: t('agentSettings.askTimeout120s') },
+			{ value: '300', label: t('agentSettings.askTimeout300s') },
 		],
 		[t]
 	);
@@ -412,6 +429,49 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						options={toolApprovalIdleTimeoutOptions}
 					/>
 				</label>
+				{/* info ask 表单超时：非计划模式超时按预选值提交；默认关闭 */}
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
+					<span>{t('agentSettings.askTimeoutLabel')}</span>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
+						{t('agentSettings.askTimeoutDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.askTimeoutLabel')}
+						value={String(v.askTimeoutSeconds ?? 0)}
+						onChange={(next) => patch({ askTimeoutSeconds: Number(next) })}
+						options={askTimeoutOptions}
+					/>
+				</label>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.askNotifyLabel')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.askNotifyDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.askNotifyEnabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.askNotifyEnabled !== false}
+						onClick={() => patch({ askNotifyEnabled: v.askNotifyEnabled === false })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.askReadAloudLabel')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.askReadAloudDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.askReadAloud === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.askReadAloud === true}
+						onClick={() => patch({ askReadAloud: v.askReadAloud !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.maxToolRoundsLabel')}</span>
@@ -657,6 +717,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
+				{/* info 子代理排除 AGENTS.md：默认排除，RULES/alwaysApply 规则照常继承 */}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentExcludeAgentsMdTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentExcludeAgentsMdDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.subagentExcludeAgentsMd !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.subagentExcludeAgentsMd !== false}
+						onClick={() =>
+							patch({
+								subagentExcludeAgentsMd: v.subagentExcludeAgentsMd === false,
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 			</div>
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
@@ -768,11 +848,17 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			{/* 四期第八轮扩展设置：成本闸预算（X5）/ blob 外置（AB7）/ 稳定知识块（AF5）/ 受限目录（AA4） */}
 			<SettingsCostGateCard value={v} onChange={patch} />
 			<SettingsBlobExternalizationCard value={v} onChange={patch} />
+			<SettingsBlobBrokerCard value={v} onChange={patch} />
 			<SettingsStableKnowledgeCard value={v} onChange={patch} />
 			<SettingsRestrictedFoldersCard value={v} onChange={patch} />
 
 			{/* 按模型压缩阈值覆盖（技术债 #9）：匹配键命中即覆盖内置窗口档位表，缺省关闭零漂移 */}
 			<SettingsCompactionThresholdsCard value={v} onChange={patch} />
+
+			{/* 传输 / 子代理执行 / 账户池：运行时设置域，缺省关闭或空池时零行为变化 */}
+			<SettingsAgentTransportCard value={v} onChange={patch} />
+			<SettingsAgentSubagentExecutionCard value={v} onChange={patch} />
+			<SettingsAccountPoolCard value={v} onChange={patch} />
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />

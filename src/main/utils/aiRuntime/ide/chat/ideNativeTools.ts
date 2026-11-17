@@ -26,7 +26,7 @@ import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import {
-	clearThreadNativeReadResults,
+	clearToolConversationScopeReadResults,
 	getCachedNativeReadResult,
 	hasSeenCurrentVersion,
 	invalidateCachedFileText,
@@ -35,9 +35,11 @@ import {
 	recordNativeReadInFlightHit,
 	setCachedNativeReadResult,
 } from './ideReadFileCache';
-// info 文件生命周期纯核心：原生 write 的读前置判定与结构化错误文本
+// info 文件生命周期内存层：原生 write 的读前判断与结构化错误文本
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
-import { ReadLoopTracker } from './readLoopGuardCore';
+import { guardWriteProjection } from './writeGuardCore';
+import { getReadLoopTrackerForScope } from './readLoopGuardCore';
+import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
@@ -72,6 +74,9 @@ import {
 	renderJsonQueryRead,
 	resolveJsonReadRequest,
 } from './tools/jsonReadIntegration';
+// info read 的 PDF/归档目标：本地解析并回传文本，超大结果落临时文档
+import { parseMediaReadTarget } from './tools/readMedia/mediaReadTargetCore';
+import { readMediaTarget } from './tools/readMedia/readMediaIntegration';
 // info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
 import {
 	buildImageOversizeTextFallback,
@@ -97,20 +102,12 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
 
-/** 线程级 read 重读环路 tracker（跨轮存活，防同文件连环重读） */
-const readLoopTrackersByThread = new Map<string, ReadLoopTracker>();
-
-/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，缓存语义） */
+/** 原生 read 中途去重表（并发相同读共享同一份 worker 执行，防竞争风暴） */
 const nativeReadInFlight = new Map<string, Promise<string>>();
 
-/** 取线程的 read 环路 tracker（懒创建） */
-function getReadLoopTracker(threadId: string): ReadLoopTracker {
-	let tracker = readLoopTrackersByThread.get(threadId);
-	if (!tracker) {
-		tracker = new ReadLoopTracker();
-		readLoopTrackersByThread.set(threadId, tracker);
-	}
-	return tracker;
+/** 取当前工具会话作用域的 read 环路 tracker（主轮/子代理/advisor 各自独立计数） */
+function getReadLoopTracker(threadId: string | undefined) {
+	return getReadLoopTrackerForScope(currentToolStateScopeKey(threadId));
 }
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
@@ -151,7 +148,7 @@ export interface IdeNativeToolOptions {
   resolveGate?: (
     interaction: IdeInteractionContext,
     toolName: string,
-    args: { path?: string; command?: string },
+    args: { path?: string; command?: string; cwd?: string },
   ) => IdeToolGateDecision;
   /** 续跑注入审批消费回调（注入 ideChatService.consumeGateResumeApproval） */
   consumeResume?: (interaction: IdeInteractionContext) => boolean | undefined;
@@ -770,8 +767,20 @@ function buildIdeNativeTool(
         }
       }
       // info file:// URI 归一为本地路径参与判定（传给 worker 的 params 保持原样，维持 IDE 原生行为）
-      const guardPath =
+      let guardPath =
         rawPath && /^file:\/\//i.test(rawPath) ? fileUriToLocalPath(rawPath) : rawPath;
+      // info read 媒体目标（PDF 文本 / 归档清单 / 归档成员）：本地路径由本地层解析，
+      // info 归档成员后缀先剥离再参与白名单校验与路径换算，避免把 `:member` 当成文件名
+      let mediaTargetPath: string | null = null;
+      if (proxyTool.name === 'read' && guardPath && !isIdeUrlTarget(guardPath)) {
+        const mediaTarget = parseMediaReadTarget(guardPath);
+        if (mediaTarget) {
+          mediaTargetPath = guardPath;
+          params = { ...params, path: mediaTarget.filePath };
+          rawPath = mediaTarget.filePath;
+          guardPath = mediaTarget.filePath;
+        }
+      }
       // info 本地绝对路径统一换算（白名单校验 / 防过期编辑门 / seen 登记共用）
       const abs =
         guardPath && !isNonLocalPath(guardPath)
@@ -797,6 +806,16 @@ function buildIdeNativeTool(
           return withUrlSection(
             `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`,
           );
+        }
+      }
+      // info 媒体目标读取（命中白名单后执行）：PDF 文本 / 归档清单 / 归档成员
+      if (mediaTargetPath) {
+        const mediaText = await readMediaTarget({
+          workspaceRoot: options.workspaceRoot,
+          targetPath: mediaTargetPath,
+        });
+        if (mediaText !== null) {
+          return withUrlSection(withConflictPrefixNote(mediaText));
         }
       }
       // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
@@ -831,15 +850,39 @@ function buildIdeNativeTool(
         }
       }
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
+      // info 读投影回声守卫（write）：内容以读截断/列宽通知结尾时拒绝回写。
+      // info 列宽投影无论长度一律拒绝；分页投影仅在短于现文件时拒绝（新建文件放行）。
+      if (proxyTool.name === 'write' && abs && typeof params.content === 'string') {
+        try {
+          const targetStat = await fs.stat(abs);
+          if (targetStat.isFile()) {
+            let existingLength = targetStat.size;
+            try {
+              existingLength = (await fs.readFile(abs, 'utf8')).length;
+            } catch {
+              // info 读取失败时退化为字节长度上界（仍可拦截列宽投影与明显更短的投影）
+            }
+            const projectionGuard = guardWriteProjection(params.content, existingLength);
+            if (projectionGuard.blocked) {
+              return projectionGuard.reason;
+            }
+          }
+        } catch {
+          // info 目标不存在/不可 stat：交由 worker 新建文件路径处理
+        }
+      }
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
         // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）
         const gateKey = IDE_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
         // info bash：命令正文必须进入门（三档策略/命令内容规则/审批卡展示）；此前仅传 path 致 shell 策略被跳过
         const command = proxyTool.name === 'bash' ? String(params.command ?? '') : undefined;
+        // info bash 自报工作目录同样进入受限目录判定（未携带时按会话工作区回落）
+        const callCwd = typeof params.cwd === 'string' ? params.cwd : undefined;
         const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, {
           path: relPath,
           ...(command !== undefined ? { command } : {}),
+          ...(callCwd !== undefined ? { cwd: callCwd } : {}),
         });
         // info CRITICAL 危险命令命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底
         const criticalReason = command !== undefined ? detectCriticalShellCommand(command) : null;
@@ -1111,7 +1154,7 @@ function buildIdeNativeTool(
       // info 与执行前失效链路（invalidateForgeCacheForBashCommand）互不替代
       if (!resultShaped?.isError && proxyTool.name === 'bash') {
         // info bash 可能修改任意文件：清空本线程原生 read 结果缓存
-        clearThreadNativeReadResults(options.threadId ?? '');
+        clearToolConversationScopeReadResults(currentToolStateScopeKey(options.threadId));
         void invalidateForgeCacheForBashResult(
           String(params.command ?? ''),
           options.workspaceRoot,

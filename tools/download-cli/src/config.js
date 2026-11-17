@@ -14,6 +14,21 @@ export function getDefaultConfigPath(home = getHomeDir()) {
   return path.join(home, CONFIG_FILE_NAME);
 }
 
+// 原子写入用户配置，POSIX 权限收紧为 0600
+export function writeConfigFile(filePath, config) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporary = `${filePath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, {
+      mode: 0o600,
+    });
+    fs.renameSync(temporary, filePath);
+    fs.chmodSync(filePath, 0o600);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
 // 读取并解析 JSON 文件，支持缺省/容错模式
 export function readJsonFile(
   filePath,

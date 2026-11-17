@@ -90,6 +90,7 @@ import {
 } from './shell/workspaceLaunchers';
 import { DevProfiler } from './common/devProfiler';
 import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
+import { CodiconFontGlobal } from '../styles/codiconFont';
 
 const EditorMainPanel = lazy(async () => {
   // info Monaco 初始化必须晚于扩展服务编排：加载编辑器分包前先等引导完成（失败也会放行降级）
@@ -560,6 +561,8 @@ export function AppMainWorkspace() {
       workspace={workspaceSlice}
       settings={settingsSlice}
     >
+      {/* codicon 字模全局注入：SCM/分支弹框等图标不依赖资源管理器是否挂载 */}
+      <CodiconFontGlobal />
       {terminalWindowFlag ? (
         <AppTerminalWindowSurface
           startPage={terminalStartPageFlag}
@@ -1606,7 +1609,7 @@ function AppMainWorkspaceInner() {
     setPlanQuestionRequestId(null);
   }, [setPlanQuestion, setPlanQuestionRequestId]);
 
-  const { sendMessage, abortActiveStream } = useStreamingChatControls({
+  const { sendMessage, abortActiveStream, continueTurn } = useStreamingChatControls({
     shell,
     currentId,
     setCurrentId,
@@ -6973,9 +6976,11 @@ function AppMainWorkspaceInner() {
       if (!currentIdRef.current) {
         return;
       }
-      setSelectedAgent(currentIdRef.current, agentId);
+      // info 面板内切换保持当前导航作用域，避免切一次后列表回弹到整会话
+      const scope = getAgentSession(currentIdRef.current)?.navScopeAgentIds ?? undefined;
+      setSelectedAgent(currentIdRef.current, agentId, scope);
     },
-    [setSelectedAgent, currentIdRef],
+    [setSelectedAgent, currentIdRef, getAgentSession],
   );
 
   /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏；
@@ -7291,6 +7296,11 @@ function AppMainWorkspaceInner() {
     },
     [refreshThreads, onSelectThread]
   );
+
+  /** 继续执行：不追加用户消息，让模型接着最近一轮产出继续（未回答 prompt 原样续跑） */
+  const onContinueTurn = useCallback(() => {
+    void continueTurn();
+  }, [continueTurn]);
 
   /** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用内联重发覆盖语义） */
   const onRetryTurn = useCallback(
@@ -7630,6 +7640,7 @@ function AppMainWorkspaceInner() {
     onStartInlineResend,
     onRetryFailedAssistant,
     onRetryTurn,
+    onContinueTurn,
     onReloadThreadMessages: loadMessages,
     onOpenThread: onOpenForkedThread,
     shell,

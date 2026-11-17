@@ -29,8 +29,8 @@ export interface UseComposerSlashExtrasResult {
   mcpEntries: SlashMenuEntry[];
   /** 执行客户端动作命令 */
   runClientCommand: (action: ComposerClientCommandAction) => void;
-  /** 取回 MCP 内容（失败返回 null） */
-  resolveMcpAsset: (selection: ComposerMcpAssetSelection) => Promise<string | null>;
+  /** 取回 MCP 内容（失败返回 null）；tokens 为命令名后的位置参数 */
+  resolveMcpAsset: (selection: ComposerMcpAssetSelection, tokens?: readonly string[]) => Promise<string | null>;
 }
 
 /**
@@ -61,8 +61,8 @@ export function useComposerSlashExtras(
 
   /** 取回 MCP 提示模板/资源内容 */
   const resolveMcpAsset = useCallback(
-    (selection: ComposerMcpAssetSelection): Promise<string | null> =>
-      mcpAssets.resolveAsset(selection),
+    (selection: ComposerMcpAssetSelection, tokens: readonly string[] = []): Promise<string | null> =>
+      mcpAssets.resolveAsset(selection, tokens),
     [mcpAssets]
   );
 

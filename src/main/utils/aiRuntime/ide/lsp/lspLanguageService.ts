@@ -2,72 +2,30 @@
  * lspLanguageService — 通用 LSP 会话的进程级编排。
  *
  * 按工作区根隔离会话（多窗口互不串流）；配置来源由外部注入（插件四层合并 + 已安装并启用的下载型 server）。
- * 文档同步与查询均按文件扩展名路由到对应语言的服务器；无归属时返回 null，由调用方静默降级为纯语法高亮。
+ * 文档同步与诊断按扩展名路由到全部归属服务器（主服务器 + linter），语义查询只走主服务器；
+ * 配置变更时重启会话并保留打开文档，新配置启动失败则回退旧配置。
  */
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import {
-	CodeActionRequest,
-	CompletionRequest,
-	DefinitionRequest,
-	DocumentFormattingRequest,
-	DocumentSymbolRequest,
-	ExecuteCommandRequest,
-	HoverRequest,
-	ImplementationRequest,
-	ReferencesRequest,
-	RenameRequest,
-	TypeDefinitionRequest,
-} from 'vscode-languageserver-protocol';
+import { fileURLToPath } from 'node:url';
+import { DocumentDiagnosticRequest, ExecuteCommandRequest } from 'vscode-languageserver-protocol';
 import type { Diagnostic, PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
-import { resolveFormattingOptions } from './lspFormatOptions';
+import { LspDiagnosticsStore } from './lspDiagnosticsStore';
+import type { LspLanguageServiceOptions, LspReloadOptions } from './lspLanguageServiceOptions';
+import { fileUriOf } from './lspPathUtils';
+import { collectPullOutcomes } from './lspPullDiagnostics';
+import { executeLspQuery } from './lspQueryExecutor';
+import type { LspQueryInput } from './lspQueryTypes';
+import { serversFingerprint } from './lspServerFingerprint';
 import { LspSessionManager } from './lspSessionManager';
 import type { LspSessionStarter } from './lspSessionManager';
 import { createLspSessionStarter } from './lspSessionStarter';
+import { bindWatchedFiles, unbindWatchedFiles } from './lspWatchedFilesBinding';
+import type { WatchedFilesBinding } from './lspWatchedFilesBinding';
 
-/** 支持的语义查询类型 */
-export type LspQueryKind =
-	| 'completion'
-	| 'hover'
-	| 'definition'
-	| 'typeDefinition'
-	| 'implementation'
-	| 'references'
-	| 'rename'
-	| 'codeAction'
-	| 'formatting'
-	| 'documentSymbol';
-
-/** 语义查询入参（line / character 均为 1 起始，与编辑器口径一致） */
-export interface LspQueryInput {
-	/** 工作区根绝对路径 */
-	workspaceRoot: string;
-	/** 目标文件绝对路径 */
-	filePath: string;
-	/** 查询类型 */
-	kind: LspQueryKind;
-	/** 行号（1 起始） */
-	line: number;
-	/** 列号（1 起始） */
-	character: number;
-	/** 新名称（rename 使用） */
-	newName?: string;
-	/** 选中区间结束行（1 起始；codeAction 使用） */
-	endLine?: number;
-	/** 选中区间结束列（1 起始；codeAction 使用） */
-	endCharacter?: number;
-	/** 文档全文（格式化缩进探测使用） */
-	content?: string;
-}
-
-/** 服务构造参数 */
-export interface LspLanguageServiceOptions {
-	/** 解析某工作区生效的 server 配置（异步，可含磁盘读取） */
-	resolveServers: (workspaceRoot: string) => Promise<Record<string, ScopedLspServerConfig>>;
-	/** 会话构造器（缺省走真实 JSON-RPC 客户端；单测注入替身） */
-	createSession?: LspSessionStarter;
-}
+// info 查询契约与路径换算独立维护，此处再导出保持既有引用路径稳定
+export type { LspQueryInput, LspQueryKind } from './lspQueryTypes';
+export type { LspLanguageServiceOptions, LspReloadOptions } from './lspLanguageServiceOptions';
+export { fileUriOf } from './lspPathUtils';
 
 /** 单工作区条目 */
 interface WorkspaceEntry {
@@ -75,29 +33,25 @@ interface WorkspaceEntry {
 	manager: LspSessionManager;
 	/** 初始化完成信号 */
 	ready: Promise<void>;
-}
-
-/** 规范化诊断缓存键（绝对路径 → 小写正斜杠形态，抹平盘符与分隔符差异） */
-function normalizeKey(filePath: string): string {
-	return path.resolve(filePath).replace(/\\/g, '/').toLowerCase();
-}
-
-/** 文档 uri 换算（file 协议；非 file 协议返回空串） */
-export function fileUriOf(absPath: string): string {
-	return pathToFileURL(path.resolve(absPath)).toString();
+	/** 当前生效配置（回退时使用） */
+	servers: Record<string, ScopedLspServerConfig>;
+	/** 配置指纹 */
+	fingerprint: string;
+	/** 文件监听绑定 */
+	binding: WatchedFilesBinding | null;
 }
 
 /** 通用 LSP 会话编排服务 */
 export class LspLanguageService {
 	/** 各工作区条目 */
 	private readonly entries = new Map<string, WorkspaceEntry>();
-	/** 生效配置（初始化时快照，供请求期路由） */
+	/** 生效配置解析器 */
 	private readonly serverResolver: LspLanguageServiceOptions['resolveServers'];
 	/** 会话构造器 */
 	private readonly createSession: LspSessionStarter;
-	/** 诊断缓存（文件规范化路径 → 诊断数组） */
-	private readonly diagnostics = new Map<string, Diagnostic[]>();
-	/** 转向诊断的既有回调（保留扩展点，当前查询式取用） */
+	/** 诊断缓存（推送与拉取分源合并） */
+	private readonly diagnostics = new LspDiagnosticsStore();
+	/** 诊断转发回调 */
 	private readonly diagnosticsListeners = new Set<(serverId: string, params: PublishDiagnosticsParams) => void>();
 
 	constructor(options: LspLanguageServiceOptions) {
@@ -111,18 +65,43 @@ export class LspLanguageService {
 		return () => this.diagnosticsListeners.delete(listener);
 	}
 
-	/** 使配置缓存失效（插件/设置/下载状态变更后调用）；指定根则仅失效该根 */
+	/** 使配置缓存失效并重启会话（保留打开文档；失败回退旧配置） */
 	async invalidate(workspaceRoot?: string): Promise<void> {
-		const roots = workspaceRoot ? [workspaceRoot] : [...this.entries.keys()];
+		await this.reload({ workspaceRoot, force: true });
+	}
+
+	/** 热重载：配置变更时重启服务器，保留文档状态并支持失败回退 */
+	async reload(options: LspReloadOptions = {}): Promise<void> {
+		const roots = options.workspaceRoot ? [options.workspaceRoot] : [...this.entries.keys()];
 		for (const root of roots) {
 			const entry = this.entries.get(root);
-			this.entries.delete(root);
-			if (entry) {
-				await entry.ready.catch(() => undefined);
-				await entry.manager.stopAll();
+			if (!entry) {
+				continue;
 			}
+			await entry.ready.catch(() => undefined);
+			let nextServers: Record<string, ScopedLspServerConfig>;
+			try {
+				nextServers = await this.serverResolver(root);
+			} catch {
+				// info 配置解析失败时保持旧会话与旧配置不变（失败隔离）
+				continue;
+			}
+			const fingerprint = serversFingerprint(nextServers);
+			if (!options.force && fingerprint === entry.fingerprint) {
+				continue;
+			}
+			this.unbindEntry(entry);
+			const result = await entry.manager.restartServers(nextServers);
+			if (result.failed.length > 0) {
+				// info 新配置启动失败：回退旧配置并重建旧会话，旧配置仍可继续服务
+				await entry.manager.restartServers(entry.servers);
+			} else {
+				entry.servers = nextServers;
+				entry.fingerprint = fingerprint;
+			}
+			this.bindEntry(entry, root);
 		}
-		if (!workspaceRoot) {
+		if ([...this.entries.values()].every((entry) => Object.keys(entry.servers).length === 0)) {
 			this.diagnostics.clear();
 		}
 	}
@@ -132,6 +111,9 @@ export class LspLanguageService {
 		const entries = [...this.entries.values()];
 		this.entries.clear();
 		this.diagnostics.clear();
+		for (const entry of entries) {
+			this.unbindEntry(entry);
+		}
 		await Promise.all(
 			entries.map(async (entry) => {
 				await entry.ready.catch(() => undefined);
@@ -140,13 +122,13 @@ export class LspLanguageService {
 		);
 	}
 
-	/** 打开文档并同步到所属会话；无归属返回 false */
+	/** 打开文档并同步到全部归属会话；无归属返回 false */
 	async openDocument(workspaceRoot: string, filePath: string, text: string): Promise<boolean> {
 		const manager = await this.managerFor(workspaceRoot);
 		return manager.openDocument(fileUriOf(filePath), text);
 	}
 
-	/** 同步文档内容变更；无归属返回 false */
+	/** 同步文档变更；无归属返回 false */
 	async changeDocument(workspaceRoot: string, filePath: string, text: string): Promise<boolean> {
 		const manager = await this.managerFor(workspaceRoot);
 		return manager.changeDocument(fileUriOf(filePath), text);
@@ -161,58 +143,7 @@ export class LspLanguageService {
 	/** 执行语义查询；无归属 server 或会话不可用时返回 null */
 	async query(input: LspQueryInput): Promise<unknown> {
 		const manager = await this.managerFor(input.workspaceRoot);
-		const uri = fileUriOf(input.filePath);
-		const position = { line: Math.max(0, input.line - 1), character: Math.max(0, input.character - 1) };
-		const params = { textDocument: { uri }, position };
-		switch (input.kind) {
-			case 'completion':
-				return manager.requestForDocument(uri, CompletionRequest.type, params);
-			case 'hover':
-				return manager.requestForDocument(uri, HoverRequest.type, params);
-			case 'definition':
-				return manager.requestForDocument(uri, DefinitionRequest.type, params);
-			case 'typeDefinition':
-				return manager.requestForDocument(uri, TypeDefinitionRequest.type, params);
-			case 'implementation':
-				return manager.requestForDocument(uri, ImplementationRequest.type, params);
-			case 'references':
-				return manager.requestForDocument(uri, ReferencesRequest.type, {
-					...params,
-					context: { includeDeclaration: true },
-				});
-			case 'rename':
-				// info 重命名：交给服务器产出跨文件 WorkspaceEdit，落盘由编辑器侧应用
-				return manager.requestForDocument(uri, RenameRequest.type, {
-					...params,
-					newName: input.newName ?? '',
-				});
-			case 'codeAction':
-				// info 代码操作：按选中区间请求；诊断上下文由服务器自行补齐
-				return manager.requestForDocument(uri, CodeActionRequest.type, {
-					textDocument: { uri },
-					range: {
-						start: position,
-						end: {
-							line: Math.max(0, (input.endLine ?? input.line) - 1),
-							character: Math.max(0, (input.endCharacter ?? input.character) - 1),
-						},
-					},
-					context: { diagnostics: [] },
-				});
-			case 'formatting':
-				// info 缩进参数按 .editorconfig 与文件既有缩进推导，未命中时回落两空格
-				return manager.requestForDocument(uri, DocumentFormattingRequest.type, {
-					textDocument: { uri },
-					options: await resolveFormattingOptions(input.filePath, input.content),
-				});
-			case 'documentSymbol':
-				// info 文件内符号树（面包屑符号段数据源；无需光标位置）
-				return manager.requestForDocument(uri, DocumentSymbolRequest.type, {
-					textDocument: { uri },
-				});
-			default:
-				return null;
-		}
+		return executeLspQuery(manager, input);
 	}
 
 	/** 执行服务器命令（代码操作等以 command 形式返回时使用） */
@@ -229,22 +160,46 @@ export class LspLanguageService {
 		});
 	}
 
-	/** 取某文件最近的诊断（无缓存返回空数组） */
-	getDiagnostics(filePath: string): Diagnostic[] {
-		return this.diagnostics.get(normalizeKey(filePath)) ?? [];
+	/** 拉取诊断并与推送缓存合并去重；未报告、未变化与失败分别回传 */
+	async pullDiagnostics(
+		workspaceRoot: string,
+		filePath: string
+	): Promise<{ diagnostics: Diagnostic[]; unreported: string[]; unchanged: string[]; failed: string[] }> {
+		const manager = await this.managerFor(workspaceRoot);
+		const uri = fileUriOf(filePath);
+		const outcomes = await manager.requestEachForDocument(uri, {
+			type: DocumentDiagnosticRequest.type,
+			params: { textDocument: { uri } },
+			filter: (session) => session.supportsPullDiagnostics?.() === true,
+		});
+		const collected = collectPullOutcomes(
+			outcomes.map(({ serverId, result, error, startupFailed }) => ({ serverId, report: result, error, startupFailed }))
+		);
+		for (const [serverId, diagnostics] of collected.pulled) {
+			this.diagnostics.ingestPull(serverId, filePath, diagnostics);
+		}
+		const { unreported, unchanged, failed } = collected;
+		return { diagnostics: this.diagnostics.get(filePath), unreported, unchanged, failed };
 	}
 
-	/** 收录服务端推送的诊断（连接层回调入口；按 uri 归属缓存并转发订阅者） */
+	/** 取某文件最近的合并诊断（无缓存返回空数组） */
+	getDiagnostics(filePath: string): Diagnostic[] {
+		return this.diagnostics.get(filePath);
+	}
+
+	/** 收录服务端推送的诊断（按 server 分槽合并后转发订阅者） */
 	ingestDiagnostics(serverId: string, params: PublishDiagnosticsParams): void {
+		let diagnostics = params.diagnostics ?? [];
 		if (params.uri.startsWith('file:')) {
 			try {
-				this.diagnostics.set(normalizeKey(fileURLToPath(params.uri)), params.diagnostics ?? []);
+				diagnostics = this.diagnostics.ingestPush(serverId, fileURLToPath(params.uri), diagnostics);
 			} catch {
-				// info 非法 file uri 无法归属，丢弃缓存但继续转发
+				// info 非法 file uri 无法归属，保留原始诊断继续转发
 			}
 		}
+		const merged = { ...params, diagnostics };
 		for (const listener of this.diagnosticsListeners) {
-			listener(serverId, params);
+			listener(serverId, merged);
 		}
 	}
 
@@ -252,7 +207,13 @@ export class LspLanguageService {
 	private async managerFor(workspaceRoot: string): Promise<LspSessionManager> {
 		let entry = this.entries.get(workspaceRoot);
 		if (!entry) {
-			entry = { manager: null as unknown as LspSessionManager, ready: Promise.resolve() };
+			entry = {
+				manager: null as unknown as LspSessionManager,
+				ready: Promise.resolve(),
+				servers: {},
+				fingerprint: '',
+				binding: null,
+			};
 			this.entries.set(workspaceRoot, entry);
 			entry.ready = this.initEntry(workspaceRoot, entry);
 		}
@@ -260,14 +221,29 @@ export class LspLanguageService {
 		return entry.manager;
 	}
 
-	/** 初始化工作区条目：解析配置并创建会话管理器 */
+	/** 初始化工作区条目：解析配置、创建管理器并绑定动态能力 */
 	private async initEntry(workspaceRoot: string, entry: WorkspaceEntry): Promise<void> {
 		const servers = await this.serverResolver(workspaceRoot);
+		entry.servers = servers;
+		entry.fingerprint = serversFingerprint(servers);
 		entry.manager = new LspSessionManager({
 			servers,
 			workspaceRoot,
 			startSession: this.createSession,
 		});
+		this.bindEntry(entry, workspaceRoot);
 	}
 
+	/** 绑定动态能力：watched-files 注册 → 转发器 */
+	private bindEntry(entry: WorkspaceEntry, workspaceRoot: string): void {
+		entry.binding = bindWatchedFiles(entry.manager, workspaceRoot);
+	}
+
+	/** 解绑动态能力并关闭文件监听 */
+	private unbindEntry(entry: WorkspaceEntry): void {
+		if (entry.binding) {
+			unbindWatchedFiles(entry.binding);
+			entry.binding = null;
+		}
+	}
 }

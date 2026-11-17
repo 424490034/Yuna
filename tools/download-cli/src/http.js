@@ -71,6 +71,8 @@ export function createClient({
     // token 只放在请求头，不进入 URL 与日志
     if (token) {
       headers.token = token;
+      headers['x-yuna-token'] = token;
+      headers.authorization = `Bearer ${token}`;
     }
 
     let response;

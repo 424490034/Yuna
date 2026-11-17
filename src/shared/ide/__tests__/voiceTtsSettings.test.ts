@@ -16,7 +16,13 @@ describe('normalizeVoiceTtsSettings 全局字段', () => {
     expect(settings.systemVoice).toBe('');
     expect(settings.rate).toBeNull();
     expect(settings.volume).toBe(DEFAULT_TTS_VOLUME);
+    expect(settings.streamReadAloud).toBe(false);
     expect(settings.overrides).toEqual({});
+  });
+
+  it('流式朗读开关仅显式 true 生效', () => {
+    expect(normalizeVoiceTtsSettings({ streamReadAloud: true }).streamReadAloud).toBe(true);
+    expect(normalizeVoiceTtsSettings({ streamReadAloud: 'true' }).streamReadAloud).toBe(false);
   });
 
   it('读取新字段并夹取音量', () => {
@@ -70,6 +76,19 @@ describe('normalizeVoiceTtsSettings 入口覆盖', () => {
   it('空覆盖对象直接剔除', () => {
     const settings = normalizeVoiceTtsSettings({ ttsOverrides: { pet: {} } });
     expect(settings.overrides).toEqual({});
+  });
+
+  it('Kokoro 模型与音色写入设置后归一保留', () => {
+    const settings = normalizeVoiceTtsSettings({
+      ttsEngine: 'local',
+      localTtsModel: 'kokoro',
+      localTtsVoice: ' af_bella ',
+      ttsRate: 3,
+    });
+    expect(settings.ttsEngine).toBe('local');
+    expect(settings.localTtsModel).toBe('kokoro');
+    expect(settings.localTtsVoice).toBe('af_bella');
+    expect(settings.rate).toBe(3);
   });
 });
 

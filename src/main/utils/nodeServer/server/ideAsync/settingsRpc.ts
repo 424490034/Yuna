@@ -7,9 +7,15 @@ import type { LogicFuncProps } from '../../router';
 import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import {
+  normalizeModelPromptSettingsFields,
+  notifyModelPromptSettingsChanged,
+} from '../../../aiRuntime/ide/prompts/modelPromptSettings';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
+import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
+import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -32,6 +38,8 @@ export type IdeSettingsRpcReq = {
   settings?: Record<string, unknown>;
   /** set 动作写入层级：global=全局（缺省）/ workspace=当前工作区覆盖层 */
   scope?: 'global' | 'workspace';
+  /** workspace 层写入路径作用域时的命中路径（为空则写项目层） */
+  paths?: string[];
 };
 
 export type IdeSettingsRpcResp = {
@@ -242,6 +250,51 @@ const mergeSettings = (
   return next;
 };
 
+/** 读取设置根中的自托管上传器令牌（缺失/非法返回空串） */
+function readBlobBrokerSelfHostedToken(settings: Record<string, unknown> | undefined): string {
+  const agent = settings?.agent;
+  if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
+    return '';
+  }
+  const broker = (agent as Record<string, unknown>).blobBroker;
+  if (!broker || typeof broker !== 'object' || Array.isArray(broker)) {
+    return '';
+  }
+  const selfHosted = (broker as Record<string, unknown>).selfHosted;
+  if (!selfHosted || typeof selfHosted !== 'object' || Array.isArray(selfHosted)) {
+    return '';
+  }
+  const token = (selfHosted as Record<string, unknown>).token;
+  return typeof token === 'string' ? token : '';
+}
+
+/**
+ * 读取本次写入作用域当前已生效的设置（用于判定令牌是否真的变更）。
+ * 全局作用域读全局存储；工作区作用域叠加该身份下的覆盖层。
+ */
+function readScopePersistedSettings(
+  body: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const globalStored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+  if (body.scope !== 'workspace') {
+    return globalStored;
+  }
+  const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
+  if (!identity) {
+    return globalStored;
+  }
+  const layer = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+    | Record<string, unknown>
+    | undefined;
+  const patch = layer?.[identity];
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return globalStored;
+  }
+  return mergeSettings(globalStored, patch as Record<string, unknown>);
+}
+
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -254,32 +307,98 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       | undefined;
     // info 剥离历史 mock 泄漏条目（幂等；发生剥离时回写，保证全局存储已干净）
     const stripped = stripLeakedMockModels(stored);
-    if (stripped.changed) {
+    // info 自托管令牌迁移：旧明文自动加密，已编码值保持（回写持久化）
+    const migrated = stripped.next
+      ? encryptBlobBrokerSelfHostedTokenInSettings(stripped.next)
+      : null;
+    if (migrated?.changed) {
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, migrated.settings);
+    } else if (stripped.changed) {
       settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
     }
+    const globalSettings = migrated?.settings ?? stripped.next;
     // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局剥离结果）
     // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
-    const overrides = workspaceOverridePatch(
+    const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
+    let overrides = workspaceOverridePatch(
       settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>
         | undefined,
-      readIdeIdentityForWindow(asWinId(body.yunaWinId)),
+      identity,
     );
-    if (Object.keys(overrides).length === 0) {
-      return { ok: true, settings: stripped.next ?? null };
+    // info 工作区覆盖层中的旧明文令牌同样迁移并回写
+    const migratedOverrides = encryptBlobBrokerSelfHostedTokenInSettings(overrides);
+    if (migratedOverrides.changed && identity) {
+      overrides = migratedOverrides.settings;
+      const prevLayer = settingsWorkspaceStore.get(
+        StoreStorageKey.IdeYunaSettingsWorkspaceStore,
+      ) as Record<string, unknown> | undefined;
+      const layer =
+        prevLayer && typeof prevLayer === 'object' && !Array.isArray(prevLayer)
+          ? prevLayer
+          : {};
+      settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
+        ...layer,
+        [identity]: overrides,
+      });
     }
-    return { ok: true, settings: { ...(stripped.next ?? {}), ...overrides } };
+    if (Object.keys(overrides).length === 0) {
+      return { ok: true, settings: globalSettings ?? null };
+    }
+    return { ok: true, settings: { ...(globalSettings ?? {}), ...overrides } };
   }
   if (action === 'set') {
     if (!body.settings || typeof body.settings !== 'object') {
       return { ok: false, error: 'invalid-settings' };
     }
+    // info 每模型提示字段归一：仅显式携带键写入，空值/非法值归一为空映射（清空回退）
+    // info 自托管令牌写入前统一加密（已编码值保持；旧版明文自动加密）
+    const submittedSettings = body.settings as Record<string, unknown>;
+    const encryptedSettings = encryptBlobBrokerSelfHostedTokenInSettings(submittedSettings);
+    // info safeStorage 不可用时仅拒绝“确实变更且非空”的令牌，避免旧明文令牌阻塞其他设置保存
+    if (
+      encryptedSettings.error &&
+      readBlobBrokerSelfHostedToken(submittedSettings) !== '' &&
+      readBlobBrokerSelfHostedToken(submittedSettings) !==
+        readBlobBrokerSelfHostedToken(readScopePersistedSettings(body))
+    ) {
+      return { ok: false, error: `blobBroker-token-${encryptedSettings.error}` };
+    }
+    const incoming = encryptedSettings.settings;
+    const modelPromptPatch = normalizeModelPromptSettingsFields(incoming.agent);
+    const settingsPatch =
+      modelPromptPatch &&
+      incoming.agent &&
+      typeof incoming.agent === 'object' &&
+      !Array.isArray(incoming.agent)
+        ? {
+            ...incoming,
+            agent: {
+              ...(incoming.agent as Record<string, unknown>),
+              ...modelPromptPatch,
+            },
+          }
+        : incoming;
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
     // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {
       const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
       if (!identity) {
         return { ok: false, error: 'no-workspace' };
+      }
+      // info 已注册设置项同步写入项目设置文件：paths 非空写路径作用域，否则写项目层
+      const scopedPaths = Array.isArray(body.paths)
+        ? body.paths.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        : [];
+      try {
+        await persistScopedSettingsPatch({
+          workspaceRoot: readIdeRootForWindow(asWinId(body.yunaWinId)),
+          patch: incoming,
+          layer: scopedPaths.length > 0 ? 'path' : 'project',
+          paths: scopedPaths,
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       const prev = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>
@@ -291,9 +410,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           : {};
       settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
         ...layer,
-        [identity]: mergeSettings(current, body.settings as Record<string, unknown>),
+        [identity]: mergeSettings(current, settingsPatch),
       });
       triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
+      // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
+      if (modelPromptPatch) {
+        await notifyModelPromptSettingsChanged();
+      }
       return { ok: true };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
@@ -301,19 +424,23 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
         | Record<string, unknown>
         | undefined,
-      body.settings as Record<string, unknown>,
+      settingsPatch,
     );
     // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
     const { next } = stripLeakedMockModels(merged);
     settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
+    // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
+    if (modelPromptPatch) {
+      await notifyModelPromptSettingsChanged();
+    }
     // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
-    if ((body.settings as { models?: unknown }).models) {
+    if ((settingsPatch as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
     }
     // info 凭据轮换：models.providers 变更（改 key/baseUrl）时重置账号级状态，
     // info 避免换 key 后仍沿用旧失效配置/模型目录（GAP-6）。经迁移同步到账号库前先行失效，
     // info 与 provider-service.updateAccount 侧互为兜底（两处幂等重复清无害）
-    const modelsDomain = (body.settings as { models?: { providers?: unknown } }).models;
+    const modelsDomain = (settingsPatch as { models?: { providers?: unknown } }).models;
     if (modelsDomain && Array.isArray(modelsDomain.providers) && modelsDomain.providers.length > 0) {
       void import('../../../aiRuntime/core/credentialRotationReset')
         .then(({ resetAccountStateOnCredentialChange }) => {
@@ -324,13 +451,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         });
     }
     // info 非 ui 域变更广播（设置面板按域重取回显；ui 走外观专用通道）
-    for (const domain of Object.keys(body.settings as Record<string, unknown>)) {
+    for (const domain of Object.keys(settingsPatch)) {
       if (domain !== 'ui') {
         broadcastYunaSettingsChanged(domain);
       }
     }
     // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
-    if (Object.prototype.hasOwnProperty.call(body.settings, 'voice')) {
+    if (Object.prototype.hasOwnProperty.call(settingsPatch, 'voice')) {
       void import('../../../petDesktop/petIdeEventBridge')
         .then(({ pushPetVoiceSettingsChanged }) => {
           pushPetVoiceSettingsChanged();
@@ -338,7 +465,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         .catch(() => undefined);
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
-    const ui = (body.settings as { ui?: unknown }).ui;
+    const ui = (settingsPatch as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }

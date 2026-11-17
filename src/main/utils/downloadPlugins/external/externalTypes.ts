@@ -3,9 +3,14 @@ import type {
   DownloadPluginHookName,
   DownloadPluginLogEntry,
   DownloadPluginManifest,
+  PluginConsentPreview,
+  PluginConsentSnapshot,
+  PluginGrantsMap,
 } from '../types';
+import type { HostPermissionRisk } from './hostPermissions';
 import type { PackageIntegrityStatus } from './packageIntegrity';
 import type { PackageSignatureStatus } from './signature';
+import type { PluginTrustRootStatus } from './trustRoot';
 
 /** 外部插件安装来源 */
 export type DownloadPluginSourceType =
@@ -36,6 +41,10 @@ export interface DownloadPluginInstallRecord {
   installedAt: number;
   /** 更新时间 */
   updatedAt: number;
+  /** 可选权限授予记录 */
+  grants?: PluginGrantsMap;
+  /** 上次确认的信任面快照 */
+  consentSnapshot?: PluginConsentSnapshot;
   /** 最近一次加载错误 */
   lastError?: string;
 }
@@ -126,6 +135,10 @@ export interface DownloadPluginDiagnosticsItem {
   contributions: DownloadPluginHookContribution[];
   /** 规则数量 */
   ruleCount: number;
+  /** 网络作用域 */
+  hostPermissions?: string[];
+  /** 网络作用域风险等级 */
+  hostPermissionRisk?: HostPermissionRisk;
   /** 最近日志 */
   recentLogs: DownloadPluginLogEntry[];
 }
@@ -150,12 +163,30 @@ export interface DownloadPluginGraphEdge {
   label: string;
 }
 
+/** 未签名兼容开关来源 */
+export type DownloadPluginUnsignedPolicySource =
+  | 'option'
+  | 'environment'
+  | 'default';
+
+/** 插件签名策略 */
+export interface DownloadPluginSignaturePolicy {
+  /** 是否显式允许未签名插件 */
+  allowUnsigned: boolean;
+  /** 开关来源 */
+  source: DownloadPluginUnsignedPolicySource;
+}
+
 /** 插件诊断快照 */
 export interface DownloadPluginDiagnostics {
   /** 生成时间 */
   generatedAt: number;
   /** 插件包根目录 */
   packagesRoot: string;
+  /** 信任根状态 */
+  trustRoot: PluginTrustRootStatus;
+  /** 签名策略 */
+  signaturePolicy: DownloadPluginSignaturePolicy;
   /** 统计信息 */
   totals: {
     /** 已注册数量 */
@@ -181,6 +212,16 @@ export interface DownloadPluginSyncResult {
   failed: Array<{ id: string; error: string }>;
 }
 
+/** 外部插件安装选项 */
+export interface DownloadPluginInstallOptions {
+  /** 是否强制二次确认 */
+  requireConsent?: boolean;
+  /** 用户是否已确认权限差异 */
+  confirm?: boolean;
+  /** 用户授予的可选权限 */
+  grants?: PluginGrantsMap;
+}
+
 /** 外部插件安装结果 */
 export interface DownloadPluginInstallResult {
   /** 插件描述 */
@@ -188,3 +229,8 @@ export interface DownloadPluginInstallResult {
   /** 安装记录 */
   record: DownloadPluginInstallRecord;
 }
+
+/** 外部插件安装决策结果 */
+export type DownloadPluginInstallOutcome =
+  | { status: 'consent-required'; preview: PluginConsentPreview }
+  | ({ status: 'installed' } & DownloadPluginInstallResult);

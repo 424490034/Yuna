@@ -6,14 +6,18 @@ export const GEOIP_SOURCES: Record<string, GeoIpSourceDescriptor> = {
   'ip-location-db': {
     key: 'ip-location-db',
     label: 'IP Location DB（公共 CSV）',
-    url: 'https://raw.githubusercontent.com/sapics/ip-location-db/main/geo-whois-asn-country/geo-whois-asn-country-ipv4.csv',
+    url: 'https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv',
+    ipv6Url:
+      'https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv',
     direct: true,
     custom: false,
   },
   'dbip-lite': {
     key: 'dbip-lite',
     label: 'DB-IP Lite（公共 CSV）',
-    url: 'https://raw.githubusercontent.com/sapics/ip-location-db/main/dbip-country-lite/dbip-country-lite-ipv4.csv',
+    url: 'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv4.csv',
+    ipv6Url:
+      'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv6.csv',
     direct: true,
     custom: false,
   },
@@ -36,6 +40,18 @@ export const resolveGeoIpUrl = (settings: GeoIpSettings): string | null => {
     return settings.customUrl.trim() || null;
   }
   return GEOIP_SOURCES[settings.source]?.url ?? null;
+};
+
+/** 解析需要下载的全部数据库地址 */
+export const resolveGeoIpUrls = (settings: GeoIpSettings): string[] => {
+  if (settings.source === 'custom') {
+    const url = settings.customUrl.trim();
+    return url ? [url] : [];
+  }
+  const source = GEOIP_SOURCES[settings.source];
+  return [source?.url, source?.ipv6Url].filter(
+    (url): url is string => Boolean(url),
+  );
 };
 
 /**

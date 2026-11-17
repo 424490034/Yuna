@@ -36,6 +36,21 @@ describe('guardWriteProjection（K1 截断投影守卫）', () => {
   });
 });
 
+describe('guardWriteProjection 读截断通知形态', () => {
+  it.each([
+    'x\n[Showing lines 1-40 of 900]',
+    'x\n[Showing 40 of 900 lines]',
+    'x\n[120 more lines in file. Use offset=41 to continue]',
+    'x\n[Line 1 exceeds 4KiB limit. Hashline output requires full lines]',
+  ])('识别并拒绝截断投影：%s', (content) => {
+    expect(guardWriteProjection(content, 50_000).blocked).toBe(true);
+  });
+
+  it('截断通知在内容不短于现文件时放行', () => {
+    expect(guardWriteProjection('x\n[Showing lines 1-40 of 900]', 10).blocked).toBe(false);
+  });
+});
+
 describe('guardReadSelectorWrite（K8a read-selector 守卫）', () => {
   it('路径:行号 selector 且文件不存在 → 阻断', () => {
     expect(guardReadSelectorWrite('a.ts:1-2', false).blocked).toBe(true);

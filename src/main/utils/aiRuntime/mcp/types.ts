@@ -24,6 +24,8 @@ export interface McpServerConfig {
   baseUrl?: string;
   // info sse/http 专用
   headers?: Record<string, string>;
+  // info sse/http 专用：自定义 CA（PEM 内容或 PEM 文件路径，可选）
+  extraCa?: string;
   // info 自动连接
   autoStart: boolean;
   // info 自动批准工具

@@ -9,6 +9,7 @@ import {
   getYunaWindowById,
   resolveYunaWindowHostId,
 } from '../../../../routerWin/ide/yunaAppWindow';
+import { parseAskForm } from '../../../../../../shared/ide/askForm/parse';
 
 jest.mock('../../../../ElectronNotification', () => ({ winNotification: jest.fn() }));
 
@@ -135,7 +136,12 @@ describe('notifyInteractionGateIfNeeded', () => {
       {
         type: 'user_input_request',
         threadId: 't-1',
-        request: { questions: [{ question: '选择哪种方案？' }] },
+        request: {
+          html: '<form><p>选择哪种方案？</p><label><input type="radio" name="plan" value="a"> A</label><label><input type="radio" name="plan" value="b"> B</label></form>',
+          form: parseAskForm(
+            '<form><p>选择哪种方案？</p><label><input type="radio" name="plan" value="a"> A</label><label><input type="radio" name="plan" value="b"> B</label></form>',
+          ),
+        },
       },
       createWindowProbe({ isFocused: false, isMinimized: false }),
     );

@@ -15,6 +15,7 @@ jest.mock('../../../logger', () => ({
 
 import {
   clearAuthRotationState,
+  createAuthRotationSelector,
   extractRequestKey,
   isAuthFailureStatus,
   withAuthKeyRotation,
@@ -167,6 +168,37 @@ describe('authRotationFetch', () => {
     expect(
       extractRequestKey('https://api.test?key=g2', new Headers(), ['g1', 'g2']),
     ).toBe('g2');
+  });
+
+  describe('真实当前账户切换（currentAccountKey）', () => {
+    it('兄弟账号 B 冷却回切主 Key A：以真实 current→selected 触发一次回调', () => {
+      let current = 'k1';
+      const onAccountSwitch = jest.fn();
+      const selector = createAuthRotationSelector('openai', ['k1', 'k2'], {
+        onAccountSwitch,
+        currentAccountKey: () => current,
+        primaryKey: 'k1',
+      });
+      // info 第一轮：主 Key 冷却，选择兄弟账号 k2
+      selector?.markFailure('k1');
+      expect(selector?.select().key).toBe('k2');
+      expect(onAccountSwitch).toHaveBeenLastCalledWith('k1', 'k2');
+      current = 'k2';
+
+      // info 第二轮：主 Key 恢复、兄弟账号冷却，回切主 Key
+      selector?.markSuccess('k1');
+      selector?.markFailure('k2');
+      onAccountSwitch.mockClear();
+      expect(selector?.select().key).toBe('k1');
+      expect(onAccountSwitch).toHaveBeenCalledTimes(1);
+      expect(onAccountSwitch).toHaveBeenCalledWith('k2', 'k1');
+
+      // info 同账号继续选择不重复回调
+      current = 'k1';
+      onAccountSwitch.mockClear();
+      expect(selector?.select().key).toBe('k1');
+      expect(onAccountSwitch).not.toHaveBeenCalled();
+    });
   });
 
   describe('主 Key 回收（opt-in）', () => {

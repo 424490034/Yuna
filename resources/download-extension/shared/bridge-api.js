@@ -36,6 +36,7 @@
       body: JSON.stringify((options && options.body) || {}),
       cache: 'no-store',
       credentials: 'omit',
+      signal: AbortSignal.timeout(15000),
     });
     var data = null;
     try {
@@ -177,28 +178,84 @@
    * @returns {Promise<object>} 提交结果
    */
   async function submitDownload(config, payload) {
+    return requestLocal(config, '/download/submit', payload);
+  }
+
+  /**
+   * Send an authenticated request to the local bridge
+   * @param {object} config Extension config
+   * @param {string} path Route path
+   * @param {object} body Request body
+   * @returns {Promise<object>} Response body
+   */
+  async function requestLocal(config, path, body) {
     if (!config.token) {
-      throw makeError('invalid-token', '尚未完成配对');
+      throw makeError('invalid-token', 'Extension is not paired');
     }
     var port = Number(config.bridgePort);
     if (!policy.isValidPort(port)) {
       port = await findBridgePort(config);
     }
     if (!port) {
-      throw makeError('bridge-unavailable', '未找到本地下载桥');
+      throw makeError('bridge-unavailable', 'Local bridge is unavailable');
     }
-    return requestJson('http://127.0.0.1:' + port, '/download/submit', {
+    return requestJson('http://127.0.0.1:' + port, path, {
       token: config.token,
-      body: payload,
+      body: body || {},
     });
+  }
+
+  /**
+   * List local download tasks
+   * @param {object} config Extension config
+   * @param {object} params List parameters
+   * @returns {Promise<object>} Task list
+   */
+  function listTasks(config, params) {
+    return requestLocal(config, '/tasks/list', params || {});
+  }
+
+  /**
+   * Pause a local task
+   * @param {object} config Extension config
+   * @param {string} taskId Task identifier
+   * @returns {Promise<object>} Result
+   */
+  function pauseTask(config, taskId) {
+    return requestLocal(config, '/tasks/pause', { taskId: taskId });
+  }
+
+  /**
+   * Resume a local task
+   * @param {object} config Extension config
+   * @param {string} taskId Task identifier
+   * @returns {Promise<object>} Result
+   */
+  function resumeTask(config, taskId) {
+    return requestLocal(config, '/tasks/resume', { taskId: taskId });
+  }
+
+  /**
+   * Remove a local task
+   * @param {object} config Extension config
+   * @param {string} taskId Task identifier
+   * @returns {Promise<object>} Result
+   */
+  function removeTask(config, taskId) {
+    return requestLocal(config, '/tasks/remove', { taskId: taskId });
   }
 
   global.YunaBridgeApi = {
     requestJson: requestJson,
+    requestLocal: requestLocal,
     findBridgePort: findBridgePort,
     fetchHealth: fetchHealth,
     pairWithBridge: pairWithBridge,
     submitDownload: submitDownload,
+    listTasks: listTasks,
+    pauseTask: pauseTask,
+    resumeTask: resumeTask,
+    removeTask: removeTask,
     makeError: makeError,
   };
 })(globalThis);

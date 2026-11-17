@@ -178,7 +178,7 @@ describe('调试包', () => {
   });
 
   it('疑似密钥字符串被替换', () => {
-    expect(redactSecrets('key sk-abcdefgh12345678 end')).toBe('key *** end');
+    expect(redactSecrets(`key sk-${'a'.repeat(24)} end`)).toBe('key *** end');
   });
 
   it('组装与序列化', () => {

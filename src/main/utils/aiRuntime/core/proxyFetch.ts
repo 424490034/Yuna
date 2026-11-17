@@ -37,6 +37,19 @@ const proxySessionCache = new Map<string, Promise<ProxySession | null>>();
 // info 裸代理 fetch 缓存（键=归一化 proxyUrl，值=创建 Promise；仅存通道本身，不含规则）
 const proxyFetchCache = new Map<string, Promise<typeof globalThis.fetch | null>>();
 
+// info 运行时注入：worker 线程无法访问 Electron session，强制使用 Node undici 代理
+let proxyRuntimeOverride: 'auto' | 'bun' | 'electron' | 'node' = 'auto';
+
+/**
+ * 注入代理运行时形态。
+ * worker 入口在启动时设为 node，保证代理配置仍按任务生效（而不是静默直连）。
+ */
+export function setProxyFetchRuntime(runtime: 'auto' | 'bun' | 'electron' | 'node'): void {
+	proxyRuntimeOverride = runtime;
+	proxySessionCache.clear();
+	proxyFetchCache.clear();
+}
+
 // info 哈希代理 URL 生成稳定分区名（分区名只允许安全字符）
 function partitionKey(proxyUrl: string): string {
 	let hash = 0;
@@ -185,11 +198,19 @@ async function createBareProxyFetchInner(
 	proxyUrl: string
 ): Promise<typeof globalThis.fetch | null> {
 	// info Bun 运行时：原生 fetch 的 init.proxy 扩展
-	if (isBunRuntime()) {
+	const runtime =
+		proxyRuntimeOverride === 'auto'
+			? isBunRuntime()
+				? 'bun'
+				: process.versions.electron
+					? 'electron'
+					: 'node'
+			: proxyRuntimeOverride;
+	if (runtime === 'bun') {
 		return createBunBareProxyFetch(proxyUrl);
 	}
 	// info Electron 主进程：专用代理 session（Chromium 网络栈处理 CONNECT/SOCKS 隧道与代理认证）
-	if (process.versions.electron) {
+	if (runtime === 'electron') {
 		return createElectronBareProxyFetch(proxyUrl);
 	}
 	// info 裸 Node（测试）：undici ProxyAgent

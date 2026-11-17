@@ -11,6 +11,7 @@
  */
 
 import Store from 'electron-store';
+import { StoreStorageKey } from '../../../../consts';
 
 /** globalThis 挂载键（跨 chunk 打包场景下定位共享实例） */
 export const IDE_YUNA_SETTINGS_GLOBAL_KEY = '__yuna_ide_yuna_settings_store__';
@@ -32,4 +33,25 @@ export function getIdeYunaSettingsStore(): Store<Record<string, unknown>> {
     });
   }
   return container[IDE_YUNA_SETTINGS_GLOBAL_KEY];
+}
+
+/**
+ * 读取 IDE Yuna 智能体设置域（`agent.*`）。
+ * 设置快照挂在 IDE_YUNA_SETTINGS_STORE 根键下，直接按 `agent.x` 取值会读空。
+ */
+export function readIdeYunaAgentSettings(): Record<string, unknown> {
+  try {
+    const snapshot = getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore) as
+      | Record<string, unknown>
+      | undefined;
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+      return {};
+    }
+    const agent = snapshot.agent;
+    return agent && typeof agent === 'object' && !Array.isArray(agent)
+      ? (agent as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }

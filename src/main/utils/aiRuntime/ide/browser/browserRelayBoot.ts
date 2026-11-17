@@ -8,6 +8,7 @@ import {
   isBrowserRelayExtensionInstalled,
   readBrowserRelayStatus,
 } from './browserRelayCore';
+import { ensureBrowserRelayExtensionUpgrade } from './browserRelayUpgradeAssembly';
 
 /** 首次尝试延迟（毫秒；让主窗口与 IDE 初始化先完成） */
 const INITIAL_DELAY_MS = 12_000;
@@ -94,6 +95,14 @@ function shouldAutoConnect(): boolean {
 
 /** 启动 relay 并检查连接状态；连接成功返回 true */
 async function ensureConnectionOnce(): Promise<boolean> {
+  try {
+    const engineVersion = await getIdeToolWorkerClient().getEngineVersion();
+    if (engineVersion) {
+      await ensureBrowserRelayExtensionUpgrade(engineVersion);
+    }
+  } catch {
+    // info 引擎未就绪或升级装配失败：继续原有连接流程，不阻断启动
+  }
   try {
     const result = await getIdeToolWorkerClient().ensureBrowserRelay();
     if (result.connected) {

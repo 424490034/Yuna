@@ -2,6 +2,8 @@ import semver from 'semver';
 import { assertValidManifest } from '../manifest';
 import type { DownloadPluginManifest } from '../types';
 import { parseCommands } from './commandValidator';
+import { parseExternalConfig } from './configValidator';
+import { parseHostPermissions } from './hostPermissions';
 import { parseRules } from './ruleValidator';
 import { assertScriptEntryName } from './scriptEntry';
 
@@ -19,7 +21,10 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'enabled',
   'hooks',
   'permissions',
+  'optionalPermissions',
   'config',
+  'engines',
+  'hostPermissions',
   'rules',
   'main',
   'commands',
@@ -42,13 +47,16 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'metadata',
   'notify',
   'http',
+  'crypto',
+  'ffmpeg',
+  'fs.storage.read',
+  'fs.storage.write',
+  'secret.read',
+  'secret.write',
 ]);
 
 /** 外部插件标识格式 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/;
-
-/** 最大配置字段数量 */
-const MAX_CONFIG_FIELDS = 24;
 
 /** 判断是否为普通对象 */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -87,58 +95,26 @@ const readOptionalString = (
   return readString(value, field, maxLength);
 };
 
-/** 解析配置字段数组 */
-const parseConfig = (value: unknown): DownloadPluginManifest['config'] => {
+/** 解析引擎兼容约束 */
+const parseEngines = (
+  value: unknown,
+): DownloadPluginManifest['engines'] => {
   if (value === undefined) {
-    return [];
+    return undefined;
   }
-  if (!Array.isArray(value)) {
-    throw new Error('清单字段 config 必须为数组');
+  if (!isRecord(value)) {
+    throw new Error('清单字段 engines 必须为对象');
   }
-  if (value.length > MAX_CONFIG_FIELDS) {
-    throw new Error(`配置字段数量超过限制：${MAX_CONFIG_FIELDS}`);
-  }
-  value.forEach((field) => {
-    if (!isRecord(field)) {
-      throw new Error('配置字段必须为对象');
-    }
-    readString(field.key, 'config.key', 64);
-    readString(field.label, 'config.label', 120);
-    readOptionalString(field.description, 'config.description', 500);
-    if (field.options !== undefined) {
-      if (!Array.isArray(field.options) || field.options.length > 50) {
-        throw new Error('配置选项数量不合法');
-      }
-    }
-    const type = field.type;
-    if (
-      type !== 'string' &&
-      type !== 'number' &&
-      type !== 'boolean' &&
-      type !== 'text' &&
-      type !== 'select'
-    ) {
-      throw new Error(`配置字段类型不受支持：${String(type)}`);
-    }
-    if (
-      (type === 'string' || type === 'text' || type === 'select') &&
-      typeof field.defaultValue !== 'string'
-    ) {
-      throw new Error(`配置字段默认值不合法：${String(field.key)}`);
-    }
-    if (type === 'select') {
-      const options = Array.isArray(field.options) ? field.options : [];
-      if (
-        !options.some(
-          (option) =>
-            isRecord(option) && option.value === field.defaultValue,
-        )
-      ) {
-        throw new Error(`下拉默认值不在选项中：${String(field.key)}`);
-      }
+  Object.keys(value).forEach((key) => {
+    if (key !== 'yuna') {
+      throw new Error(`清单 engines 包含未知字段：${key}`);
     }
   });
-  return value as DownloadPluginManifest['config'];
+  const yuna = readString(value.yuna, 'engines.yuna', 128);
+  if (!semver.validRange(yuna)) {
+    throw new Error(`插件 engines.yuna 不是合法 semver 范围：${yuna}`);
+  }
+  return { yuna };
 };
 
 /** 解析外部插件清单 */
@@ -170,6 +146,8 @@ export const parseExternalManifest = (
   if (!semver.valid(version)) {
     throw new Error(`插件版本不合法：${version}`);
   }
+  const engines = parseEngines(value.engines);
+  const hostPermissions = parseHostPermissions(value.hostPermissions);
   const hooks = value.hooks;
   if (!Array.isArray(hooks) || hooks.length === 0) {
     throw new Error('外部插件必须声明至少一个钩子');
@@ -201,6 +179,23 @@ export const parseExternalManifest = (
     }
     permissionSet.add(permission);
   });
+  const optionalPermissions = value.optionalPermissions ?? [];
+  if (!Array.isArray(optionalPermissions)) {
+    throw new Error('清单字段 optionalPermissions 必须为数组');
+  }
+  const optionalSet = new Set<string>();
+  optionalPermissions.forEach((permission) => {
+    if (
+      typeof permission !== 'string' ||
+      !ALLOWED_PERMISSIONS.has(permission)
+    ) {
+      throw new Error(`外部插件可选能力不受支持：${String(permission)}`);
+    }
+    if (permissionSet.has(permission) || optionalSet.has(permission)) {
+      throw new Error(`外部插件可选能力重复或与必需能力冲突：${permission}`);
+    }
+    optionalSet.add(permission);
+  });
   const main =
     value.main === undefined ? undefined : assertScriptEntryName(value.main);
   const rules = value.rules === undefined ? [] : parseRules(value.rules);
@@ -218,11 +213,18 @@ export const parseExternalManifest = (
     enabled: value.enabled !== false,
     hooks: [...hookSet] as DownloadPluginManifest['hooks'],
     permissions: [...permissionSet] as DownloadPluginManifest['permissions'],
-    config: parseConfig(value.config),
+    optionalPermissions: [
+      ...optionalSet,
+    ] as NonNullable<DownloadPluginManifest['optionalPermissions']>,
+    config: parseExternalConfig(value.config),
     apiVersion: 2,
+    hostPermissions,
     rules,
     commands,
   };
+  if (engines) {
+    manifest.engines = engines;
+  }
   if (main) {
     manifest.main = main;
   }

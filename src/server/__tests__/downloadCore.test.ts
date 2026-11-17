@@ -381,7 +381,7 @@ describe('aria2 download core', () => {
   });
 
   it('未配置存储时读取默认设置', async () => {
-    expect(await core.getSettings()).toEqual({ proxyUrl: '', trackers: [] });
+    expect(await core.getSettings()).toEqual(createDefaultSettings());
   });
 
   it('更新设置时调用 changeGlobalOption 并在成功后持久化', async () => {
@@ -403,6 +403,7 @@ describe('aria2 download core', () => {
     });
 
     expect(updated).toEqual({
+      ...createDefaultSettings(),
       proxyUrl: 'socks5://127.0.0.1:1080',
       trackers: ['udp://tracker.example:6969/announce'],
     });
@@ -654,4 +655,34 @@ describe('aria2 download core', () => {
     await historyCore.removeTask('0000000000000000');
     expect(memory.remove).toHaveBeenCalledWith('0000000000000000');
   });
+
+  it('附加请求头与 Cookie 合并到 aria2 选项', async () => {
+    await core.addTasks({
+      uris: ['https://example.com/a.zip'],
+      headers: {
+        Accept: 'application/zip',
+        'X-Ignored': 'no',
+        Authorization: 'Bearer token',
+      },
+      cookies: [
+        { name: 'sid', value: 'abc' },
+        { name: 'bad;name', value: 'x' },
+      ],
+      referrer: 'https://example.com/page',
+      userAgent: 'Agent/1.0',
+    });
+    const call = calls.find((item) => item.method === 'aria2.addUri');
+    expect(call?.params[2]).toEqual(
+      expect.objectContaining({
+        referer: 'https://example.com/page',
+        'user-agent': 'Agent/1.0',
+        header: [
+          'Accept: application/zip',
+          'Authorization: Bearer token',
+          'Cookie: sid=abc',
+        ],
+      }),
+    );
+  });
+
 });

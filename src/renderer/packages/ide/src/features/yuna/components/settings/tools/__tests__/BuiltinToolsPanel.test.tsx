@@ -112,7 +112,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     expect(screen.getByText('查看平台内置工具与各工具的配置项，点卡片展开详情，点「编辑」修改配置')).toBeInTheDocument();
     expect(screen.getByText('网页搜索源')).toBeInTheDocument();
     // info 抽样内置工具卡片
-    expect(screen.getByText('Brave 搜索')).toBeInTheDocument();
+    expect(screen.getByText('网页抓取')).toBeInTheDocument();
     expect(screen.getByText('GitHub CLI')).toBeInTheDocument();
     expect(screen.getByText('文件系统')).toBeInTheDocument();
   });
@@ -121,30 +121,33 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     renderPanel();
     // info 初始未展开：无编辑按钮
     expect(screen.queryAllByRole('button', { name: 'edit-builtin-card' })).toHaveLength(0);
-    // info 展开 Brave 搜索卡片
-    fireEvent.click(screen.getByRole('button', { name: /Brave 搜索/ }));
-    // info 展开 API Key（脱敏展示）
-    expect(screen.getByText('bra****')).toBeInTheDocument();
+    // info 展开网页抓取卡片
+    fireEvent.click(screen.getByRole('button', { name: /^网页抓取/ }));
+    // info 展开后展示配置字段（超时/内容长度/内网开关）
+    expect(screen.getByText('请求超时（毫秒）')).toBeInTheDocument();
+    expect(screen.getByText('最大内容长度（字节）')).toBeInTheDocument();
+    expect(screen.getByText('允许访问内网地址')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'edit-builtin-card' })).toBeInTheDocument();
     // info 再点收起
-    fireEvent.click(screen.getByRole('button', { name: /Brave 搜索/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^网页抓取/ }));
     expect(screen.queryAllByRole('button', { name: 'edit-builtin-card' })).toHaveLength(0);
   });
 
   it('展开的编辑抽屉填写并提交后走内置设置更新通道', async () => {
     renderPanel();
-    // info 展开 Brave 搜索卡片并打开抽屉
-    fireEvent.click(screen.getByRole('button', { name: /Brave 搜索/ }));
+    // info 展开记忆卡片并打开抽屉
+    fireEvent.click(screen.getByRole('button', { name: /^记忆/ }));
     fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
-    // info 抽屉表单出现（API Key 输入框，用 findAll 兼容卡片+抽屉同名标签）
-    const inputs = await screen.findAllByLabelText('API Key', {}, { timeout: 3000 });
-    expect(inputs.length).toBeGreaterThan(0);
-    // info 修改 key 并提交（antd Form 提交按钮）
-    const input = inputs[inputs.length - 1] as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'new-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    // info 抽屉表单出现（知识图谱文件路径输入框）
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 3000 });
+    const input = within(dialog).getByLabelText('知识图谱文件路径') as HTMLInputElement;
+    // info 修改路径并提交（antd Form 提交按钮，限定在抽屉内避免命中 Find 卡片保存按钮）
+    fireEvent.change(input, { target: { value: 'D:\\memory\\graph.json' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s?存$/ }));
     await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith({ data: { patch: { braveSearch: { apiKey: 'new-key' } } } });
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        data: { patch: { memory: { graphFilePath: 'D:\\memory\\graph.json' } } },
+      });
     }, { timeout: 3000 });
     // info 保存成功后重查数据并关闭抽屉
     expect(mockRefetchSettings).toHaveBeenCalled();
@@ -152,19 +155,22 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
 
   it('网页搜索源卡片展开并编辑提交后走搜索配置保存通道', async () => {
     renderPanel();
-    // info 展开网页搜索源卡片（Jina 已配置 key 脱敏展示）
+    // info 展开网页搜索源卡片（仅已配置 Key 的 Jina 出现在卡片内并脱敏展示）
     fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
     expect(screen.getByText('jin****')).toBeInTheDocument();
-    expect(screen.getByText('Tavily')).toBeInTheDocument();
-    // info 预设并集：库中未存的 DeepSeek / 智谱等搜索源同样可配置
-    expect(screen.getByText('DeepSeek 搜索')).toBeInTheDocument();
-    expect(screen.getByText('智谱 AI')).toBeInTheDocument();
-    // info 打开抽屉并修改 Tavily key
+    // info 未配置 Key 的 Tavily 不占用卡片列表展示
+    expect(screen.queryByText('Tavily')).not.toBeInTheDocument();
+    // info 打开抽屉
     fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
-    // info 抽屉表单出现（Tavily 输入框以 label 定位）
-    const tavilyInput = await screen.findByLabelText('Tavily', {}, { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 3000 });
+    // info 抽屉内为预设并集：库中未配置的 Tavily / DeepSeek / 智谱等搜索源同样可配置
+    expect(within(dialog).getByText('Tavily')).toBeInTheDocument();
+    expect(within(dialog).getByText('DeepSeek 搜索')).toBeInTheDocument();
+    expect(within(dialog).getByText('智谱 AI')).toBeInTheDocument();
+    // info 修改 Tavily key（输入框以 provider 名作为可访问名）
+    const tavilyInput = within(dialog).getByLabelText('Tavily') as HTMLInputElement;
     fireEvent.change(tavilyInput, { target: { value: 'tavily-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s?存$/ }));
     await waitFor(() => {
       expect(mockSaveWebSearch).toHaveBeenCalled();
     }, { timeout: 3000 });
@@ -210,9 +216,10 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     // info 打开抽屉并填写 Jina Key 后保存
     fireEvent.click(head);
     fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
-    const jinaInput = await screen.findByLabelText('Jina AI', {}, { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 3000 });
+    const jinaInput = within(dialog).getByLabelText('Jina AI') as HTMLInputElement;
     fireEvent.change(jinaInput, { target: { value: 'new-jina-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s?存$/ }));
     await waitFor(() => expect(mockSaveWebSearch).toHaveBeenCalled());
     // info 徽标与脱敏值立即更新
     await waitFor(() => expect(within(head).getByText('已配置')).toBeInTheDocument());
@@ -237,14 +244,15 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     // info 展开网页搜索源并打开抽屉
     fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
     fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
-    const tavilyInput = await screen.findByLabelText('Tavily', {}, { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 3000 });
+    const tavilyInput = within(dialog).getByLabelText('Tavily') as HTMLInputElement;
     fireEvent.change(tavilyInput, { target: { value: 'bad-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s?存$/ }));
     // info 失败后提示且抽屉仍保留
     await waitFor(() => {
       expect(errorSpy).toHaveBeenCalledWith('保存失败，请稍后重试');
     }, { timeout: 3000 });
-    expect(screen.getByLabelText('Tavily')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Tavily')).toBeInTheDocument();
     errorSpy.mockRestore();
   }, 120000);
 

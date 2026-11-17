@@ -70,6 +70,7 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
     setIrcSendProvider({
       resolveSenderId: () => 'main',
       canSend: () => ({ ok: true }),
+      canBroadcast: () => ({ ok: true }),
       send: async (_from, to) => ({ to, outcome: 'injected' }),
       broadcastTargets: () => [],
     });
@@ -83,6 +84,7 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
     setIrcSendProvider({
       resolveSenderId: () => 'main',
       canSend: () => ({ ok: true }),
+      canBroadcast: () => ({ ok: true }),
       send: async (_from, to) => {
         sent.push(to);
         return { to, outcome: 'injected' };
@@ -98,6 +100,7 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
     setIrcSendProvider({
       resolveSenderId: () => 'main',
       canSend: () => ({ ok: false, error: 'IRC 未启用' }),
+      canBroadcast: () => ({ ok: true }),
       send: async (_from, to) => ({ to, outcome: 'failed' }),
       broadcastTargets: () => [],
     });

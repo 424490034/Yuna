@@ -3,10 +3,12 @@
 import { useI18n } from '../../i18n';
 
 interface Props {
-	/** 当前会话是否正在展示审阅改动 */
+	/** 当前会话是否正在展示更改改动 */
 	visible: boolean;
-	/** 点击切换会话级显隐 */
+	/** 点击切换会话级开关 */
 	onToggle: () => void;
+	/** 内联模式：作为消息操作栏内的图标按钮渲染 */
+	inline?: boolean;
 }
 
 /** 文件差异图标（展示/隐藏共用，激活态由外层类名着色） */
@@ -27,24 +29,35 @@ function DiffIcon() {
 }
 
 /** 助手消息「审阅改动」开关按钮：仅展示图标，文字仅供无障碍读屏 */
-export function ReviewChangesButton({ visible, onToggle }: Props) {
+export function ReviewChangesButton({ visible, onToggle, inline = false }: Props) {
 	const { t } = useI18n();
 	const label = visible ? t('agent.review.toggleHide') : t('agent.review.toggleShow');
+	const button = (
+		<button
+			type="button"
+			className={
+				inline
+					? `ref-turn-actions__btn${visible ? ' is-playing' : ''}`
+					: `ref-speak-btn ref-speak-btn--icon${visible ? ' is-playing' : ''}`
+			}
+			title={label}
+			aria-label={label}
+			aria-pressed={visible}
+			onClick={onToggle}
+		>
+			<span className={inline ? 'ref-turn-actions__icon' : 'ref-speak-icon'} aria-hidden="true">
+				<DiffIcon />
+			</span>
+		</button>
+	);
+
+	if (inline) {
+		return button;
+	}
 
 	return (
 		<div className={`ref-speak-bar ref-speak-bar--review${visible ? ' is-active' : ''}`}>
-			<button
-				type="button"
-				className={`ref-speak-btn ref-speak-btn--icon${visible ? ' is-playing' : ''}`}
-				title={label}
-				aria-label={label}
-				aria-pressed={visible}
-				onClick={onToggle}
-			>
-				<span className="ref-speak-icon" aria-hidden="true">
-					<DiffIcon />
-				</span>
-			</button>
+			{button}
 		</div>
 	);
 }

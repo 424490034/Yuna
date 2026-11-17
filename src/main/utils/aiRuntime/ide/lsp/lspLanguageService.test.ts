@@ -19,21 +19,28 @@ class FakeSession implements LspSessionHandle {
 	readonly requests: Array<{ method: string; params: unknown }> = [];
 	/** 请求固定响应 */
 	response: unknown = null;
+	/** 请求响应工厂（优先于固定响应，可按入参区分响应） */
+	responseFactory: ((params: unknown) => unknown) | null = null;
 
 	/** 会话是否可用 */
 	isRunning(): boolean {
 		return this.running;
 	}
 
-	/** 记录请求并返回固定响应 */
+	/** 记录请求并返回响应（工厂优先） */
 	async request<P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>): Promise<R> {
 		this.requests.push({ method: type.method, params });
-		return this.response as R;
+		return (this.responseFactory ? this.responseFactory(params) : this.response) as R;
 	}
 
 	/** 记录通知 */
 	async notify<P>(type: NotificationType<P>, params: RequestParam<P>): Promise<void> {
 		this.notifications.push({ method: type.method, params });
+	}
+
+	/** 支持拉取诊断 */
+	supportsPullDiagnostics(): boolean {
+		return true;
 	}
 
 	/** 关闭会话 */
@@ -48,10 +55,18 @@ class SessionFactory {
 	calls = 0;
 	/** 创建的会话 */
 	readonly created: FakeSession[] = [];
+	/** 需要启动失败的 serverId */
+	readonly failServerIds = new Set<string>();
+	/** 每次构造收到的配置 */
+	readonly configs: ScopedLspServerConfig[] = [];
 
 	/** 会话构造器 */
-	readonly start = async (): Promise<LspSessionHandle> => {
+	readonly start = async (serverId: string, config: ScopedLspServerConfig): Promise<LspSessionHandle> => {
 		this.calls += 1;
+		this.configs.push(config);
+		if (this.failServerIds.has(serverId)) {
+			throw new Error('boom');
+		}
 		const session = new FakeSession();
 		this.created.push(session);
 		return session;
@@ -139,6 +154,49 @@ describe('LspLanguageService 语义查询', () => {
 		expect((request.params as { context: unknown }).context).toEqual({ includeDeclaration: true });
 	});
 
+	it('codeAction 自动灯泡单请求，显式 source 菜单补取并合并', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		const quickFix = { title: 'Quick Fix', kind: 'quickfix', command: { title: 'Quick Fix', command: 'quickfix' } };
+		const organize = {
+			title: 'Organize Imports',
+			kind: 'source.organizeImports',
+			command: { title: 'Organize Imports', command: 'organize' },
+		};
+		session.responseFactory = (params) => {
+			const only = (params as { context?: { only?: string[] } }).context?.only;
+			return only?.includes('source') ? [organize] : [quickFix];
+		};
+		const base = { workspaceRoot: ROOT, filePath: PY_FILE, kind: 'codeAction' as const, line: 1, character: 1 };
+		await expect(service.query(base)).resolves.toEqual([quickFix]);
+		expect(session.requests.filter((r) => r.method === 'textDocument/codeAction')).toHaveLength(1);
+		session.requests.length = 0;
+		await expect(service.query({ ...base, only: ['source'] })).resolves.toEqual([quickFix, organize]);
+		const requests = session.requests.filter((r) => r.method === 'textDocument/codeAction');
+		expect(requests).toHaveLength(2);
+		expect(requests[0]!.params).toMatchObject({ context: { diagnostics: [] } });
+		expect(requests[1]!.params).toMatchObject({ context: { only: ['source'] } });
+	});
+
+	it('codeAction 显式 only 时只请求一次', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		session.responseFactory = () => [];
+		await service.query({
+			workspaceRoot: ROOT,
+			filePath: PY_FILE,
+			kind: 'codeAction',
+			line: 1,
+			character: 1,
+			only: ['source.organizeImports'],
+		});
+		const requests = session.requests.filter((r) => r.method === 'textDocument/codeAction');
+		expect(requests).toHaveLength(1);
+		expect(requests[0]!.params).toMatchObject({ context: { only: ['source.organizeImports'] } });
+	});
+
 	it('formatting 查询不携带位置且带格式化选项', async () => {
 		const { service, factory } = setup();
 		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'formatting', line: 1, character: 1 });
@@ -187,6 +245,80 @@ describe('LspLanguageService 隔离与诊断', () => {
 		expect(factory.created[0]!.isRunning()).toBe(false);
 		await service.openDocument(ROOT, PY_FILE, 'b');
 		expect(factory.calls).toBe(2);
+	});
+
+	it('多服务器推送诊断按 server 分槽合并去重', () => {
+		const servers = {
+			py: mkServer({ '.py': 'python' }),
+			lint: { ...mkServer({ '.py': 'python' }), isLinter: true },
+		};
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({ resolveServers: async () => servers, createSession: factory.start });
+		const uri = pathToFileURL(PY_FILE).toString();
+		const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+		service.ingestDiagnostics('py', { uri, diagnostics: [{ message: 'm', range }] });
+		service.ingestDiagnostics('lint', { uri, diagnostics: [{ message: 'm', range }] });
+		expect(service.getDiagnostics(PY_FILE)).toHaveLength(1);
+		service.ingestDiagnostics('lint', { uri, diagnostics: [{ message: 'other', range }] });
+		expect(service.getDiagnostics(PY_FILE)).toHaveLength(2);
+	});
+
+	it('配置变更热重载保留打开文档并向新会话补发 didOpen', async () => {
+		let servers: Record<string, ScopedLspServerConfig> = { py: { ...mkServer({ '.py': 'python' }), command: 'old' } };
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({ resolveServers: async () => servers, createSession: factory.start });
+		await service.openDocument(ROOT, PY_FILE, 'print(1)');
+		servers = { py: { ...mkServer({ '.py': 'python' }), command: 'new' } };
+		await service.reload();
+		expect(factory.created[0]!.isRunning()).toBe(false);
+		expect(factory.configs.at(-1)?.command).toBe('new');
+		const replayed = factory.created.at(-1)!.notifications[0]!;
+		expect(replayed.method).toBe('textDocument/didOpen');
+		expect((replayed.params as { textDocument: { text: string } }).textDocument.text).toBe('print(1)');
+	});
+
+	it('新配置启动失败时回退旧配置', async () => {
+		let servers: Record<string, ScopedLspServerConfig> = { py: { ...mkServer({ '.py': 'python' }), command: 'old' } };
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({ resolveServers: async () => servers, createSession: factory.start });
+		await service.openDocument(ROOT, PY_FILE, 'print(1)');
+		factory.failServerIds.add('py');
+		servers = { py: { ...mkServer({ '.py': 'python' }), command: 'new' } };
+		await service.reload({ force: true });
+		expect(factory.configs.map((config) => config.command)).toEqual(['old', 'new', 'old']);
+		factory.failServerIds.clear();
+		await service.openDocument(ROOT, PY_FILE, 'print(2)');
+		expect(factory.configs.at(-1)?.command).toBe('old');
+	});
+
+	it('配置解析失败时保持旧会话运行', async () => {
+		const factory = new SessionFactory();
+		let failResolve = false;
+		const service = new LspLanguageService({
+			resolveServers: async () => {
+				if (failResolve) {
+					throw new Error('boom');
+				}
+				return { py: mkServer({ '.py': 'python' }) };
+			},
+			createSession: factory.start,
+		});
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		failResolve = true;
+		await service.reload({ force: true });
+		expect(factory.created[0]!.isRunning()).toBe(true);
+		expect(factory.calls).toBe(1);
+	});
+
+	it('会话启动失败计入未报告，避免被判定为干净', async () => {
+		const { service, factory } = setup();
+		factory.failServerIds.add('py');
+		await expect(service.pullDiagnostics(ROOT, PY_FILE)).resolves.toEqual({
+			diagnostics: [],
+			unreported: ['py'],
+			unchanged: [],
+			failed: [],
+		});
 	});
 
 	it('stopAll 停止全部会话并清空诊断', async () => {

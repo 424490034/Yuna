@@ -48,6 +48,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   isSubAgentRunning: jest.fn(() => false),
   readIdeSettingsRootSnapshot: jest.fn(() => ({})),
   readAgentSettingsSnapshot: jest.fn(() => ({})),
+  resolveSideCommandForSend: jest.fn(async () => null),
   resumeSubagentFromInit: jest.fn(),
   runBtwQuestion: jest.fn(),
   invalidateTurnWorkspaceFileList: jest.fn(),
@@ -451,5 +452,116 @@ describe('thread 轮次动作 RPC（回退 / 撤销 / 分叉）', () => {
     ).toBe(false);
     expect((await chatRpc(makeChatProps('thread:restoreLeaf', [{}]))).ok).toBe(false);
     expect((await chatRpc(makeChatProps('thread:forkFrom', [{}]))).ok).toBe(false);
+  });
+});
+
+describe('chat:continue RPC（用户继续原生续跑）', () => {
+  it('未回答 prompt：丢弃截断空助手轮后原样续跑并透传流 nonce', async () => {
+    const threadId = await createThread();
+    const emptyAssistant = JSON.stringify({ _asyncAssistant: 1, v: 1, parts: [] });
+    readSnapshot().messages[threadId] = [
+      { id: 'u1', role: 'user', content: '实现登录' },
+      { id: 'a1', role: 'assistant', content: emptyAssistant },
+    ] as SnapshotMessageList;
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId, streamNonce: 91 }]));
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(true);
+    expect(viewContents(threadId)).toEqual(['实现登录']);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      history?: Array<{ role: string; content: string }>;
+      streamNonce?: number;
+    };
+    expect(captured.continuation).toBeFalsy();
+    expect(captured.history?.at(-1)).toMatchObject({ role: 'user' });
+    // info 续跑轮的增量/终态事件沿用该 nonce，缺省会被渲染层陈旧事件过滤丢弃
+    expect(captured.streamNonce).toBe(91);
+  });
+
+  it('已有产出：注入隐藏续跑指令且不改写历史，并透传流 nonce 与特性信封', async () => {
+    const threadId = await createThread();
+    const assistantContent = JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'text', text: '已实现登录' }],
+    });
+    readSnapshot().messages[threadId] = [
+      { id: 'u1', role: 'user', content: '实现登录' },
+      { id: 'a1', role: 'assistant', content: assistantContent },
+    ] as SnapshotMessageList;
+    const res = await chatRpc(
+      makeChatProps('chat:continue', [
+        {
+          threadId,
+          streamNonce: 92,
+          featureType: 'terminal',
+          featureContext: { mode: 'resident' },
+        },
+      ]),
+    );
+    expect(res.ok).toBe(true);
+    expect(res.resumed).toBe(false);
+    expect(viewContents(threadId)).toEqual(['实现登录', assistantContent]);
+    const captured = (jest.mocked(runIdeChatTurn).mock.calls.at(-1)?.[0] ?? {}) as {
+      continuation?: boolean;
+      continuationReason?: string;
+      streamNonce?: number;
+      featureType?: string;
+    };
+    expect(captured.continuation).toBe(true);
+    expect(captured.continuationReason).toBe('manual-continue');
+    expect(captured.streamNonce).toBe(92);
+    // info 终端入口信封随继续轮透传，避免续跑丢失特性上下文
+    expect(captured.featureType).toBe('terminal');
+  });
+
+  it('JSONL 尾部折叠放弃：记录补偿标记并在读取/下次写入前清理空轮', async () => {
+    const threadId = await createThread();
+    const emptyAssistant = JSON.stringify({ _asyncAssistant: 1, v: 1, parts: [] });
+    const file = threadSessionFile(threadId);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    await writeSessionFile(
+      file,
+      { threadId, workspaceKey: threadWorkspaceKey(threadId), title: '测试会话', createdAt: 1 },
+      [
+        { id: 'e-u1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: '实现登录' },
+        { id: 'e-a1', parentId: 'e-u1', timestamp: 2, kind: 'message', role: 'assistant', content: emptyAssistant },
+        { id: 'e-mention', parentId: 'e-a1', timestamp: 3, kind: 'model_mention', agent: 'm1', selector: 'sel-a', name: 'Model A' },
+      ],
+    );
+    readSnapshot().messages[threadId] = [
+      { id: 'e-u1', role: 'user', content: '实现登录' },
+      { id: 'e-a1', role: 'assistant', content: emptyAssistant },
+    ] as SnapshotMessageList;
+    const res = await chatRpc(makeChatProps('chat:continue', [{ threadId, streamNonce: 1 }]));
+    expect(res.ok).toBe(true);
+    // info 尾部有元数据时折叠放弃：保留待补偿标记，读取视图仍不得复活空轮
+    await until(
+      () =>
+        (
+          readSnapshot() as unknown as { pendingTurnDiscards?: Record<string, string[]> }
+        ).pendingTurnDiscards?.[threadId]?.includes('e-a1') === true,
+    );
+    const listed = (await chatRpc(makeChatProps('threads:messages', [threadId]))) as unknown as {
+      messages?: Array<{ id?: string }>;
+    };
+    expect((listed.messages ?? []).map((message) => message.id)).not.toContain('e-a1');
+
+    // info 尾部恢复干净后，下次写入前补偿折叠空轮并清除标记
+    await writeSessionFile(
+      file,
+      { threadId, workspaceKey: threadWorkspaceKey(threadId), title: '测试会话', createdAt: 1 },
+      [
+        { id: 'e-u1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: '实现登录' },
+        { id: 'e-a1', parentId: 'e-u1', timestamp: 2, kind: 'message', role: 'assistant', content: emptyAssistant },
+      ],
+    );
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '继续实现' }]));
+    await until(async () => (await readThreadEntries(threadId)).some((entry) => entry.kind === 'branch_summary'));
+    expect(
+      (
+        readSnapshot() as unknown as { pendingTurnDiscards?: Record<string, string[]> }
+      ).pendingTurnDiscards?.[threadId],
+    ).toBeUndefined();
   });
 });

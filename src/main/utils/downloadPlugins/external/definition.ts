@@ -5,6 +5,7 @@ import type {
   BeforeCreatePluginHook,
   BeforeCreatePluginRequest,
   DownloadPluginApi,
+  DownloadPluginCapabilityName,
   DownloadPluginDefinition,
   DownloadPluginManifest,
   DownloadPluginNotifyEvent,
@@ -17,6 +18,8 @@ import type { PluginSandbox } from '../sandbox/sandboxTypes';
 export interface ExternalDefinitionOptions {
   /** 插件包根目录 */
   packageDir: string;
+  /** 外部插件根目录 */
+  baseDir?: string;
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
   /** 沙箱实现 */
@@ -25,6 +28,10 @@ export interface ExternalDefinitionOptions {
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
   /** 时间源 */
   now?: () => number;
+  /** 解析实际生效权限 */
+  resolvePermissions?: (
+    manifest: DownloadPluginManifest,
+  ) => ReadonlyArray<DownloadPluginCapabilityName>;
 }
 
 /**
@@ -82,6 +89,8 @@ export const buildExternalPluginDefinition = (
         sandbox: options.sandbox,
         notify: options.notify,
         now: options.now,
+        resolvePermissions: options.resolvePermissions,
+        baseDir: options.baseDir,
       })
     : undefined;
   return {

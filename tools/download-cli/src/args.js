@@ -25,6 +25,10 @@ const OPTION_DEFINITIONS = {
   interval: { type: 'string' },
   duration: { type: 'string' },
   once: { type: 'boolean' },
+  mdxp: { type: 'boolean' },
+  remote: { type: 'boolean' },
+  protocol: { type: 'string' },
+  'allow-insecure': { type: 'boolean' },
 };
 
 // 各命令共用的连接类选项
@@ -39,6 +43,10 @@ const COMMON_OPTIONS = [
   'json',
   'help',
   'version',
+  'mdxp',
+  'remote',
+  'protocol',
+  'allow-insecure',
 ];
 
 // 各命令允许的选项白名单
@@ -50,6 +58,7 @@ const COMMAND_OPTIONS = {
   pause: [...COMMON_OPTIONS],
   resume: [...COMMON_OPTIONS],
   remove: [...COMMON_OPTIONS],
+  pair: [...COMMON_OPTIONS],
   help: [...COMMON_OPTIONS],
 };
 
@@ -95,6 +104,13 @@ function normalizeOptions(values) {
   if (options.token !== undefined && options['token-stdin']) {
     throw usageError('不能同时使用 --token 和 --token-stdin');
   }
+  if (
+    options.protocol !== undefined &&
+    options.protocol !== 'http' &&
+    options.protocol !== 'https'
+  ) {
+    throw usageError(`--protocol 无效：${options.protocol}（可选 http / https）`);
+  }
 
   return options;
 }
@@ -115,6 +131,9 @@ function validatePositionals(command, positionals) {
   }
   if (command === 'remove' && positionals.length === 0) {
     throw usageError('remove 至少需要一个 GID');
+  }
+  if (command === 'pair' && positionals.length > 0) {
+    throw usageError('pair 不接受位置参数');
   }
 }
 

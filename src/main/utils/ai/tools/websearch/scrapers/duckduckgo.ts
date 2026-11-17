@@ -3,8 +3,10 @@
  * 无 Key，走 html.duckduckgo.com 的无 JS HTML 前端，解析结果标题/URL/摘要
  */
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from '../providers/types';
+import { HTML_QUERY_SYNTAX, formatQuery } from '../format';
 import { wrapProviderFailure } from '../providers/types';
-import { decodeHtmlText, getText } from '../providers/http';
+import { decodeHtmlText } from '../providers/http';
+import { fetchSearchPage } from './searchPageFetch';
 import { extractClass, extractHref, resolveAbsoluteUrl, toScrapedResult, type ScrapedResult } from './parse';
 
 // DuckDuckGo 无 JS HTML 搜索入口
@@ -77,8 +79,8 @@ export class DuckDuckGoProvider implements SearchProvider {
   // 执行搜索：GET 查询串请求 HTML 前端并解析结果
   async search(parsed: ParsedSearchRequest): Promise<SearchResultItem[]> {
     try {
-      const requestUrl = `${DDG_HTML_URL}?q=${encodeURIComponent(parsed.query)}`;
-      const html = await getText(requestUrl, {
+      const requestUrl = `${DDG_HTML_URL}?q=${encodeURIComponent(formatQuery(parsed.parsed, HTML_QUERY_SYNTAX))}`;
+      const html = await fetchSearchPage(requestUrl, {
         headers: { Referer: 'https://html.duckduckgo.com/' },
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,

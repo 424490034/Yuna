@@ -1,6 +1,143 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
+import {
+  normalizeAccountPoolsSetting,
+  normalizeBlobBrokerSetting,
+  normalizePrewalkImplementationSetting,
+  normalizeSubagentWorkerSetting,
+} from './runtimeSettingsNormalizeCore';
+import { isModelDelegationTier } from '../prompts/modelPromptCore';
+import { resolveIdleMaintenanceConfig } from '../session/sessionIdleMaintenanceCore';
+
+// info 判断写入值是否为普通对象
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// info 每模型提示模板校验：键与值均为非空字符串
+function validateModelPromptTemplates(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.modelPromptTemplates 必须为对象映射');
+  }
+  for (const [pattern, key] of Object.entries(value)) {
+    if (!pattern.trim() || typeof key !== 'string' || !key.trim()) {
+      throw new Error('agent.modelPromptTemplates 的键与值必须为非空字符串');
+    }
+  }
+}
+
+// info 每模型委派档位校验：键非空且档位取值合法
+function validateModelDelegationTiers(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.modelDelegationTiers 必须为对象映射');
+  }
+  for (const [pattern, tier] of Object.entries(value)) {
+    if (!pattern.trim() || !isModelDelegationTier(tier)) {
+      throw new Error('agent.modelDelegationTiers 的键非空且档位必须为 eager/balanced/restrained/gated');
+    }
+  }
+}
+
+// info 非负整数钳制（非数字原样返回，交给类型校验报错）
+function normalizeNonNegativeInt(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : value;
+}
+
+// info 正整数钳制（至少为 1；非数字原样返回）
+function normalizePositiveInt(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : value;
+}
+
+// info 空闲维护配置归一（阈值越界钳制；非对象原样返回交给类型校验）
+function normalizeIdleMaintenance(value: unknown): unknown {
+  return isPlainRecord(value) ? resolveIdleMaintenanceConfig(value) : value;
+}
+
+// info Responses WebSocket 设置归一（缺省关闭；超时与重连次数钳制到保守区间）
+function normalizeResponsesWebSocket(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  return {
+    enabled: value.enabled === true,
+    idleTimeoutMs:
+      typeof value.idleTimeoutMs === 'number' && Number.isFinite(value.idleTimeoutMs)
+        ? Math.min(300000, Math.max(5000, Math.floor(value.idleTimeoutMs)))
+        : 30000,
+    fallbackEnabled: value.fallbackEnabled !== false,
+    maxReconnect:
+      typeof value.maxReconnect === 'number' && Number.isFinite(value.maxReconnect)
+        ? Math.min(5, Math.max(0, Math.floor(value.maxReconnect)))
+        : 2,
+  };
+}
+
+// info Anthropic message-threads 设置归一（缺省关闭；失效重建缺省开启）
+function normalizeAnthropicMessageThreads(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  return {
+    enabled: value.enabled === true,
+    rebuildOnInvalid: value.rebuildOnInvalid !== false,
+  };
+}
+
+// info 单条流规则形状判定（名称非空且模式为字符串或数组）
+function isStreamRuleRecord(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value) || typeof value.name !== 'string' || !value.name.trim()) {
+    return false;
+  }
+  return typeof value.pattern === 'string'
+    ? value.pattern.trim().length > 0
+    : Array.isArray(value.pattern);
+}
+
+// info 流中规则设置校验（形状与关键字段类型）
+function validateStreamRules(value: unknown): void {
+  if (!isPlainRecord(value)) {
+    throw new Error('agent.streamRules 必须为对象');
+  }
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean') {
+    throw new Error('agent.streamRules.enabled 必须为布尔值');
+  }
+  if (value.rules !== undefined && !Array.isArray(value.rules)) {
+    throw new Error('agent.streamRules.rules 必须为数组');
+  }
+  if (value.allowRules !== undefined && !Array.isArray(value.allowRules)) {
+    throw new Error('agent.streamRules.allowRules 必须为数组');
+  }
+  if (Array.isArray(value.rules)) {
+    for (const rule of value.rules) {
+      if (!isStreamRuleRecord(rule)) {
+        throw new Error('agent.streamRules.rules 条目缺少名称或模式');
+      }
+    }
+  }
+}
+
+// info 流中规则设置归一化（缺省关闭、仅保留形状合法规则、钳制缓冲参数）
+function normalizeStreamRules(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  const rules = Array.isArray(value.rules) ? value.rules.filter(isStreamRuleRecord) : [];
+  const allowRules = Array.isArray(value.allowRules)
+    ? value.allowRules.filter((item): item is string => typeof item === 'string')
+    : undefined;
+  return {
+    enabled: value.enabled === true,
+    rules,
+    ...(allowRules ? { allowRules } : {}),
+    ...(typeof value.holdbackChars === 'number'
+      ? { holdbackChars: Math.max(0, Math.floor(value.holdbackChars)) }
+      : {}),
+    ...(typeof value.maxBufferChars === 'number'
+      ? { maxBufferChars: Math.max(1, Math.floor(value.maxBufferChars)) }
+      : {}),
+  };
+}
 
 // info 核心设置声明（id / type / default / description）
 const CORE_SETTINGS: readonly SettingDefinition[] = [
@@ -21,14 +158,16 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
-  { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数' },
+  { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数', normalize: normalizeNonNegativeInt },
   { id: 'agent.mistakeLimitEnabled', type: 'boolean', default: true, description: '错误上限启用' },
   // info 后台
   { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
-  { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限' },
+  { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限', normalize: normalizePositiveInt },
   { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
   // info 子代理按调用模型（默认关闭；开启后 TaskCreate 才对外声明 model 字段）
   { id: 'agent.subagentPerCallModel', type: 'boolean', default: false, description: '子代理按调用模型' },
+  // info 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply 规则）
+  { id: 'agent.subagentExcludeAgentsMd', type: 'boolean', default: true, description: '子代理排除 AGENTS.md' },
   // info xd:// 传输
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
@@ -43,11 +182,11 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.ptyChannelEnabled', type: 'boolean', default: true, description: 'pty 通道能力' },
   { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },
   // info 命令截止时间全局上限（秒；0 = 无全局上限，先封顶再套单工具上下界）
-  { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）' },
+  { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）', normalize: normalizeNonNegativeInt },
   // info 常驻服务能力（默认关闭）：开启后 run_command 可按名注册常驻服务
   { id: 'agent.serviceChannelEnabled', type: 'boolean', default: false, description: '常驻服务能力' },
   // info 常驻服务注册表条目数量上限
-  { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限' },
+  { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限', normalize: normalizePositiveInt },
   // info 成本闸两档美元预算（0=不限；会话档轮前判定，单日档跨日滚动）
   {
     id: 'agent.costGate',
@@ -62,12 +201,83 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     default: { enabled: false, ttlHours: 168 },
     description: 'blob 外置开关与引用保留窗口',
   },
+  // info Responses WebSocket 传输（缺省关闭；关闭时保持 HTTP+SSE 既有链路）
+  {
+    id: 'agent.responsesWebSocket',
+    type: 'record',
+    default: { enabled: false, idleTimeoutMs: 30000, fallbackEnabled: true, maxReconnect: 2 },
+    description: 'Responses WebSocket 传输（开关/空闲超时/失败回退/最大重连）',
+    normalize: normalizeResponsesWebSocket,
+  },
+  // info Anthropic message-threads（缺省关闭；关闭时请求体零改变）
+  {
+    id: 'agent.anthropicMessageThreads',
+    type: 'record',
+    default: { enabled: false, rebuildOnInvalid: true },
+    description: 'Anthropic message-threads（开关/失效重建）',
+    normalize: normalizeAnthropicMessageThreads,
+  },
+  // info 图像外链托管（缺省关闭；关闭时出站图片仍按 base64 内联）
+  {
+    id: 'agent.blobBroker',
+    type: 'record',
+    default: {
+      enabled: false,
+      priority: ['provider-files', 'self-hosted'],
+      providerFiles: { openai: true, anthropic: true },
+      selfHosted: { endpoint: '', token: '', fieldName: 'file' },
+      cacheCapacityBytes: 268435456,
+      ttlHours: 168,
+    },
+    description: '图像外链托管（上传器优先级、自托管端点、缓存容量与 TTL）',
+    normalize: normalizeBlobBrokerSetting,
+  },
+  // info 子代理 worker 线程（缺省关闭；maxWorkers=0 按系统资源自动取保守值）
+  {
+    id: 'agent.subagentWorker',
+    type: 'record',
+    default: { enabled: false, maxWorkers: 0, idleTimeoutMs: 60000 },
+    description: '子代理 worker 线程执行（开关/并发上限/空闲回收）',
+    normalize: normalizeSubagentWorkerSetting,
+  },
+  // info 每子代理账户池（缺省空表，未配置时选择行为不变）
+  {
+    id: 'agent.accountPools',
+    type: 'record',
+    default: { pools: {}, subagentPools: {} },
+    description: '子代理账户池（池定义、默认池与子代理映射）',
+    normalize: normalizeAccountPoolsSetting,
+  },
+  // info prewalk 实现即交接（缺省关闭）
+  {
+    id: 'agent.prewalkImplementation',
+    type: 'record',
+    default: { enabled: false },
+    description: 'prewalk 实现判定门控（实现即交接模型切换）',
+    normalize: normalizePrewalkImplementationSetting,
+  },
   // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
   {
     id: 'agent.compactionModelThresholds',
     type: 'record',
     default: { enabled: false, entries: [] },
     description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
+  // info 每模型提示模板（模型子串 → 提示词目录 key；缺省空映射 = 不覆盖默认提示）
+  {
+    id: 'agent.modelPromptTemplates',
+    type: 'record',
+    default: {},
+    description: '每模型提示模板（模型子串 → 提示词目录 key）',
+    validate: validateModelPromptTemplates,
+  },
+  // info 每模型委派档位（模型子串 → eager/balanced/restrained/gated；缺省空映射 = 沿用全局档位）
+  {
+    id: 'agent.modelDelegationTiers',
+    type: 'record',
+    default: {},
+    description: '每模型委派档位（模型子串 → 委派档位）',
+    validate: validateModelDelegationTiers,
   },
   // info 稳定知识块（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作）
   {
@@ -76,16 +286,43 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     default: false,
     description: '稳定知识块冻结注入开关',
   },
+  // info 流中规则（缺省关闭；开启后在流式正文中匹配并纠偏）
+  {
+    id: 'agent.streamRules',
+    type: 'record',
+    default: { enabled: false, rules: [] },
+    description: '流中规则（默认关闭）',
+    validate: validateStreamRules,
+    normalize: normalizeStreamRules,
+  },
   // info 受限目录审批升级（空数组不改变现状；命中即无论档位强制审批）
   { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
+  // info mnemopi bank 作用域（缺省 per-project；非 per-project 才存在跨项目共享库）
+  {
+    id: 'memory.mnemopiScoping',
+    type: 'enum',
+    default: 'per-project',
+    enumValues: ['per-project', 'global', 'per-project-tagged'],
+    description: '记忆 bank 作用域',
+  },
+  // info 全局记忆写入开关（缺省关闭；显式打开后写入才允许 scope: global）
+  { id: 'memory.globalScope', type: 'boolean', default: false, description: '全局记忆写入开关' },
   // info 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能）
   {
     id: 'agent.autolearn',
     type: 'record',
     default: { enabled: false, minToolCalls: 5 },
     description: '停轮自动学习（记忆经验 + 受管技能）',
+  },
+  // info 会话空闲维护（缺省 5 分钟；只做内存索引轻量清理，不触碰落盘写链）
+  {
+    id: 'agent.idleMaintenance',
+    type: 'record',
+    default: { enabled: true, idleMs: 5 * 60_000 },
+    description: '会话空闲维护阈值（enabled/idleMs）',
+    normalize: normalizeIdleMaintenance,
   },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
@@ -96,6 +333,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info TTS 朗读（/speak 与系统朗读宿主共享解析；voice/rate 未设置时回落环境变量）
   { id: 'tts.voice', type: 'string', default: '', description: '朗读音色' },
   { id: 'tts.rate', type: 'number', default: 0, description: '朗读语速' },
+  // info 项目层 provider 启停过滤（默认关闭；仅项目/路径作用域显式启用时生效）
+  { id: 'models.projectProviderFilterEnabled', type: 'boolean', default: false, description: '项目层 provider 过滤开关' },
+  { id: 'models.projectDisabledProviders', type: 'array', default: [], description: '项目层禁用 provider 列表' },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

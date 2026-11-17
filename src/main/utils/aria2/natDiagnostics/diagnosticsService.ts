@@ -14,6 +14,8 @@ import type {
 } from '../settings/types';
 import { classifyNatType } from './classify';
 import { getNetworkSnapshot } from './networkMonitor';
+import { NAT_DIAGNOSTICS_STORE_VERSION } from './persistence';
+import type { NatDiagnosticsPersistedState } from './persistence';
 import type {
   NatEnginePorts,
   NatMappingStatusView,
@@ -48,6 +50,8 @@ export interface NatDiagnosticsDeps {
   now?: () => number;
   /** 状态变化回调 */
   onChanged?: (snapshot: NatDiagnosticsSnapshot) => void;
+  initialState?: NatDiagnosticsPersistedState | null;
+  persist?: (state: NatDiagnosticsPersistedState) => void;
 }
 
 /**
@@ -116,7 +120,7 @@ const buildRecommendations = (
     items.push('BT 监听端口不可达，请检查路由器端口映射与防火墙');
   }
   if (settings.preferredProtocol === 'pcp') {
-    items.push('当前版本不支持 PCP，已回退到 UPnP/NAT-PMP');
+    items.push('PCP 映射失败时，可切换回 UPnP/NAT-PMP 再试');
   }
   if (settings.stunServers.length === 0) {
     items.push('未配置 STUN 服务，NAT 类型检测不可用');
@@ -159,6 +163,14 @@ export class NatDiagnosticsService {
     this.probeStun = deps.probeStun ?? probeStunServers;
     this.checkPort = deps.checkPort ?? defaultPortCheck;
     this.now = deps.now ?? Date.now;
+    const initial = deps.initialState;
+    if (initial) {
+      this.lastRunAt = initial.lastRunAt;
+      this.nextRunAt = initial.nextRunAt;
+      this.lastError = initial.lastError;
+      this.lastDiagnostic = initial.lastDiagnostic;
+      this.history = initial.history.slice(0, HISTORY_LIMIT);
+    }
   }
 
   /** 读取能力标记 */
@@ -209,6 +221,7 @@ export class NatDiagnosticsService {
       this.phase = 'idle';
     }
     this.emit();
+    this.persistState();
   }
 
   /** 设置变化后重新计算调度 */
@@ -279,8 +292,9 @@ export class NatDiagnosticsService {
     try {
       await this.deps.remap();
     } catch (error) {
-      this.lastError = `网络变化重映射失败：${(error as Error).message}`;
+      this.lastError = `网络变化后映射失败：${(error as Error).message}`;
       this.emit();
+      this.persistState();
     }
   }
 
@@ -395,6 +409,7 @@ export class NatDiagnosticsService {
       : 0;
     this.emit();
     this.schedule();
+    this.persistState();
     return this.getSnapshot();
   }
 
@@ -415,6 +430,7 @@ export class NatDiagnosticsService {
         this.phase = 'idle';
       }
       this.emit();
+      this.persistState();
       return;
     }
     this.nextRunAt = this.now() + settings.diagnosticIntervalSec * 1000;
@@ -426,6 +442,7 @@ export class NatDiagnosticsService {
       this.phase = 'scheduled';
     }
     this.emit();
+    this.persistState();
   }
 
   /** 清理定时器 */
@@ -437,6 +454,24 @@ export class NatDiagnosticsService {
   }
 
   /** 上报状态变化 */
+  private persistState(): void {
+    if (!this.deps.persist) {
+      return;
+    }
+    try {
+      this.deps.persist({
+        version: NAT_DIAGNOSTICS_STORE_VERSION,
+        lastRunAt: this.lastRunAt,
+        nextRunAt: this.nextRunAt,
+        lastError: this.lastError,
+        lastDiagnostic: this.lastDiagnostic,
+        history: [...this.history],
+      });
+    } catch {
+      // 持久化失败不影响诊断主流程
+    }
+  }
+
   private emit(): void {
     this.deps.onChanged?.(this.getSnapshot());
   }

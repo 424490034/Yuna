@@ -26,6 +26,9 @@ export const PROVIDER_LOADERS: Record<string, ProviderLoader> = {
   parallel: () => import('./instanceSources').then((m) => new m.ParallelProvider()),
   tinyfish: () => import('./instanceSources').then((m) => new m.TinyFishProvider()),
   synthetic: () => import('./instanceSources').then((m) => new m.SyntheticProvider()),
+  // 扩展 Key 源（Sofya 必配 Key；Keenable 未配 Key 时可显式走公共端点）
+  sofya: () => import('./apiSourcesExtra').then((m) => new m.SofyaProvider()),
+  keenable: () => import('./apiSourcesExtra').then((m) => new m.KeenableProvider()),
   // 本地/实例源（无需 Key）
   ollama: () => import('./instanceSources').then((m) => new m.OllamaProvider()),
   searxng: () => import('./instanceSources').then((m) => new m.SearxngProvider()),

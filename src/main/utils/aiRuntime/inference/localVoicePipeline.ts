@@ -1,7 +1,7 @@
 ﻿// info 本地语音模型 pipeline 加载与缓存
 // info 下载即加载：首次初始化触发权重下载，成功后实例驻留内存供推理线复用
 // info 下载走可续传 fetch：自动重试、断点续传，边车文件存于缓存目录 .resume
-// info TTS 后端：transformers 原生 pipeline（MMS）与 GPT-SoVITS 本地服务
+// info TTS 后端：transformers 原生 pipeline（MMS）、Kokoro 神经语音与 GPT-SoVITS 本地服务
 
 import path from 'node:path'
 
@@ -15,6 +15,10 @@ import {
 } from '../../../../shared/ide/localVoiceModels'
 import { currentModelSource, mirrorUrlCandidates } from './modelSource'
 import { clearResumeParts, createResumableFetch } from './resilientDownload'
+import { createAria2Fetch } from '../downloadCenter/aria2Fetch'
+import { downloadFetch } from './downloadFetch'
+import { loadKokoroTtsPipeline } from './kokoroPipeline'
+import { disposePiperSessions, loadPiperTtsPipeline } from './piperTtsPipeline'
 
 // info transformers 进度事件结构
 interface TransformersProgress {
@@ -32,6 +36,10 @@ export type VoiceProgressHandler = (payload: {
   loaded?: number
   total?: number
   file?: string
+  /** 实时速度（字节/秒），与下载中心同源 */
+  bytesPerSecond?: number
+  /** 预计剩余秒数，与下载中心同源 */
+  etaSeconds?: number
 }) => void
 
 // info TTS 可调用 pipeline
@@ -54,6 +62,9 @@ const inflight = new Map<string, Promise<AutomaticSpeechRecognitionPipeline | Tt
 // info 记录已上报进度的文件，未知总大小时按文件数递增
 function createProgressReporter(onProgress: VoiceProgressHandler): (info: TransformersProgress) => void {
   const seenFiles = new Set<string>()
+  // info 速度采样（与下载中心同一进度口径）
+  let lastLoaded = 0
+  let lastAt = Date.now()
   return (info) => {
     if (info.status === 'progress' && typeof info.file === 'string') {
       seenFiles.add(info.file)
@@ -68,11 +79,27 @@ function createProgressReporter(onProgress: VoiceProgressHandler): (info: Transf
     } else if (seenFiles.size > 0) {
       percent = Math.min(95, seenFiles.size * 10)
     }
+    const loaded = info.loaded ?? 0
+    const now = Date.now()
+    const elapsed = (now - lastAt) / 1000
+    const bytesPerSecond =
+      elapsed > 0 && loaded > lastLoaded ? Math.round((loaded - lastLoaded) / elapsed) : undefined
+    if (loaded >= lastLoaded) {
+      lastLoaded = loaded
+      lastAt = now
+    }
+    const total = info.total
+    const etaSeconds =
+      bytesPerSecond && total && total > loaded
+        ? Math.max(0, Math.round((total - loaded) / bytesPerSecond))
+        : undefined
     onProgress({
       status: 'downloading',
       percent: Math.max(0, Math.min(100, Math.round(percent))),
       loaded: info.loaded,
-      total: info.total,
+      total,
+      bytesPerSecond,
+      etaSeconds,
       file: info.file,
     })
   }
@@ -94,7 +121,12 @@ async function prepareEnv(cacheDir: string, mirror: string): Promise<{
   env.cacheDir = cacheDir
   env.remoteHost = mirror
   // info 可续传 fetch：自动重试 + Range 断点续传 + 镜像候选切换（HF/ModelScope/自定义镜像互备）
-  env.fetch = createResumableFetch({ partDir: resumePartDir(cacheDir), mirrorUrls: mirrorUrlCandidates })
+  env.fetch = createResumableFetch({
+    partDir: resumePartDir(cacheDir),
+    mirrorUrls: mirrorUrlCandidates,
+    // info 文件下载走下载中心，进度与下载列表一致；不可用时回退直连
+    fetchImpl: createAria2Fetch(downloadFetch),
+  })
   return { pipeline: transformers.pipeline, AutoModel: transformers.AutoModel }
 }
 
@@ -187,7 +219,14 @@ export async function loadTtsPipeline(params: {
   const pending = inflight.get(key)
   if (pending) return (await pending) as TtsPipelineCallable
 
-  const task = loadTransformersTts(params)
+  const spec = LOCAL_TTS_MODELS[params.id]
+  // info Kokoro/Piper 走独立运行时，其余后端复用 transformers 原生 pipeline
+  const task =
+    spec.backend === 'kokoro'
+      ? loadKokoroTtsPipeline(params)
+      : spec.backend === 'piper'
+        ? loadPiperTtsPipeline(params)
+        : loadTransformersTts(params)
 
   inflight.set(key, task)
   try {
@@ -215,6 +254,9 @@ export function peekTtsPipeline(id: LocalTtsModelId): TtsPipelineCallable | unde
 
 // info 卸载并清理 pipeline 缓存
 export async function disposeVoicePipelines(kind?: 'stt' | 'tts'): Promise<void> {
+  if (!kind || kind === 'tts') {
+    disposePiperSessions()
+  }
   const keys = [...pipelines.keys()].filter((key) => !kind || key.startsWith(`${kind}:`))
   for (const key of keys) {
     const pipe = pipelines.get(key)

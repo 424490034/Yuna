@@ -13,6 +13,8 @@ import type { GrepSelection } from './grepRgSelectCore';
 
 import { GREP_RG_PER_FILE_MULTI, GREP_RG_PER_FILE_SINGLE } from './grepRgSelectCore';
 
+import { formatBinaryMatchNote } from './grepBinaryCore';
+
 /** 每文件上限提示最多列出的路径数 */
 const MAX_LISTED_CAPPED_FILES = 5;
 
@@ -40,6 +42,8 @@ export interface GrepNotesInput {
   oversizedTargets?: readonly string[];
   /** 不存在而被跳过的路径 */
   missingPaths?: readonly string[];
+  /** 目录扫描时探测到内容匹配的二进制文件（相对路径） */
+  binaryMatches?: readonly string[];
 }
 
 /**
@@ -80,6 +84,11 @@ export function buildGrepNotes(input: GrepNotesInput): string {
   // 缺失路径：被跳过的不存在路径
   if (input.missingPaths && input.missingPaths.length > 0) {
     notes.push(`\n(Skipped missing paths: ${input.missingPaths.join(', ')})`);
+  }
+
+  // 二进制命中：目录扫描默认跳过，列出探测到匹配的文件供显式点名重搜
+  if (input.binaryMatches && input.binaryMatches.length > 0) {
+    notes.push(formatBinaryMatchNote(input.binaryMatches));
   }
 
   // 文件数上限：任一根因文件数上限中止时提示结果不完整

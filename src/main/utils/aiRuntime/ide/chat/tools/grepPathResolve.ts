@@ -265,6 +265,27 @@ export async function resolveGrepPathInput(
   const locationEntries: string[] = [];
   const missing: string[] = [];
   for (const { basePath, glob } of entries) {
+    // info `!` 条目默认是排除 glob：不做存在性硬校验；
+    // info 仅当磁盘上真有名为 `!name` 的字面路径时才按位置条目检索
+    if (basePath.startsWith('!')) {
+      if (glob) {
+        continue;
+      }
+      const literalCandidates = path.isAbsolute(basePath)
+        ? roots.filter((root) => isPathInsideRoot(root, basePath)).map(() => basePath)
+        : roots.map((root) => path.resolve(root, basePath));
+      let literalExists = false;
+      for (const abs of literalCandidates) {
+        if ((await probe(abs)) === 'exists') {
+          literalExists = true;
+          break;
+        }
+      }
+      if (literalExists) {
+        locationEntries.push(basePath);
+      }
+      continue;
+    }
     if (glob) {
       continue;
     }

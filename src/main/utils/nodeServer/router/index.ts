@@ -503,6 +503,9 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info MCP 连接状态 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧全量快照 + 后续增量
   [NodeIPCServerUrl.McpStatusEvents]: RequestRequestEnum.Get,
 
+  // info 协作 guest 事件流：仅 GET（EventSource 只支持 GET），首帧补发 + 后续增量
+  [NodeIPCServerUrl.IdeCollabEvents]: RequestRequestEnum.Get,
+
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 

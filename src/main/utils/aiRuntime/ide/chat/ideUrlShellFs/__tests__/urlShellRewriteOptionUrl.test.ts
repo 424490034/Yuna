@@ -6,6 +6,23 @@ import * as path from 'node:path';
 
 import { createUrlShellFixture, type UrlShellFixture } from './helpers/urlShellFixture';
 
+/**
+ * 提取命令中某个 `--opt=` 选项的值并去引号。
+ * 引号策略随平台（Windows cmd / 其余 posix），断言只校验语义路径不绑定引号。
+ * @param command 改写后的命令
+ * @param option 选项名（含前缀 --）
+ * @returns 去引号后的选项值；未命中返回空串
+ */
+function optionValueOf(command: string, option: string): string {
+	const prefix = `${option}=`;
+	const start = command.indexOf(prefix);
+	if (start === -1) return '';
+	const rest = command.slice(start + prefix.length);
+	const quoted = /^(?:"([^"]*)"|'([^']*)')/.exec(rest);
+	if (quoted) return quoted[1] ?? quoted[2] ?? '';
+	return rest.split(/\s+/)[0] ?? '';
+}
+
 describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 	let fixture: UrlShellFixture;
 
@@ -21,7 +38,10 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat --include=local://docs/a.md');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toBe(`cat --include="${path.join(fixture.localRoot, 'docs', 'a.md')}"`);
+		expect(prepared.command).toMatch(/^cat --include=/);
+		expect(optionValueOf(prepared.command, '--include')).toBe(
+			path.normalize(path.join(fixture.localRoot, 'docs', 'a.md')),
+		);
 		await session.dispose();
 	});
 
@@ -29,7 +49,10 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat --include=local://docs/nested/*.md');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toBe(`cat --include="${path.join(fixture.localRoot, 'docs', 'nested', 'deep.md')}"`);
+		expect(prepared.command).toMatch(/^cat --include=/);
+		expect(optionValueOf(prepared.command, '--include')).toBe(
+			path.normalize(path.join(fixture.localRoot, 'docs', 'nested', 'deep.md')),
+		);
 		await session.dispose();
 	});
 
@@ -39,8 +62,12 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 			'cat --a=local://hello.txt --b=local://docs/a.md',
 		);
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toBe(
-			`cat --a="${path.join(fixture.localRoot, 'hello.txt')}" --b="${path.join(fixture.localRoot, 'docs', 'a.md')}"`,
+		expect(prepared.command).toMatch(/^cat --a=.* --b=/);
+		expect(optionValueOf(prepared.command, '--a')).toBe(
+			path.normalize(path.join(fixture.localRoot, 'hello.txt')),
+		);
+		expect(optionValueOf(prepared.command, '--b')).toBe(
+			path.normalize(path.join(fixture.localRoot, 'docs', 'a.md')),
 		);
 		await session.dispose();
 	});
@@ -49,7 +76,10 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat "--include=local://hello.txt"');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toContain(`--include="${path.join(fixture.localRoot, 'hello.txt')}"`);
+		expect(prepared.command).toMatch(/^cat --include=/);
+		expect(optionValueOf(prepared.command, '--include')).toBe(
+			path.normalize(path.join(fixture.localRoot, 'hello.txt')),
+		);
 		await session.dispose();
 	});
 

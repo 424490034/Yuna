@@ -42,10 +42,10 @@ describe('能力工具提示词资源', () => {
 			'init_scripts',
 			'downloads',
 			'user_agent',
-			'ignore_https_errors',
-			'allow_file_access',
+			'insecure',
 			'persist',
-			'cdp_url',
+			'argv',
+			'target',
 			'relay',
 		]) {
 			expect(text).toContain(param);
@@ -139,7 +139,7 @@ describe('能力工具提示词资源', () => {
 
 	it('电脑操作条目含方法参数形状（窗口过滤 / 无障碍树 / 接管）', () => {
 		const text = readPromptText('tool.computer');
-		expect(text).toContain('{id?, app?, title?}');
+		expect(text).toContain('{id?, app?, title?, wait?}');
 		expect(text).toContain('elementAt');
 		expect(text).toContain('takeover?');
 		expect(text).toContain('clipboard.read');

@@ -1,6 +1,12 @@
 // info IDE 语音输入设置契约（通用面板持久化域：stt）
 // info 主进程与渲染层共用本文件，避免两侧形状漂移
 
+import {
+  DEFAULT_STT_SUBMIT_TRIGGER,
+  normalizeSttSubmitTrigger,
+  type SttSubmitTrigger,
+} from './sttSubmitTrigger';
+
 /** 语音识别语言：auto=自动检测，zh=中文，en=英文 */
 export type SttLanguage = 'auto' | 'zh' | 'en';
 
@@ -10,10 +16,16 @@ export interface SttSettings {
   enabled: boolean;
   /** 识别语言 */
   language: SttLanguage;
+  /** 转写提交策略 */
+  submitTrigger: SttSubmitTrigger;
 }
 
 /** 语音输入设置默认值（默认关闭，不影响既有使用） */
-export const DEFAULT_STT_SETTINGS: SttSettings = { enabled: false, language: 'auto' };
+export const DEFAULT_STT_SETTINGS: SttSettings = {
+  enabled: false,
+  language: 'auto',
+  submitTrigger: DEFAULT_STT_SUBMIT_TRIGGER,
+};
 
 /** 可选的识别语言 */
 export const STT_LANGUAGES: readonly SttLanguage[] = ['auto', 'zh', 'en'];
@@ -32,6 +44,7 @@ export function normalizeSttSettings(raw?: unknown): SttSettings {
   return {
     enabled: obj.enabled === true,
     language: normalizeSttLanguage(obj.language),
+    submitTrigger: normalizeSttSubmitTrigger(obj.submitTrigger),
   };
 }
 
@@ -39,3 +52,8 @@ export function normalizeSttSettings(raw?: unknown): SttSettings {
 export function resolveSttLanguageCode(language: SttLanguage): string | undefined {
   return language === 'auto' ? undefined : language;
 }
+
+export {
+  STT_SUBMIT_TRIGGER_VALUES,
+  type SttSubmitTrigger,
+} from './sttSubmitTrigger';

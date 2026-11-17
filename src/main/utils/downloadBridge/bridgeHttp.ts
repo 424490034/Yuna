@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { BRIDGE_BODY_LIMIT } from './constants';
 import type { BridgeAuthenticator } from './bridgeAuth';
 import type { BridgeSubmissionService } from './bridgeSubmission';
+import type { BridgeTaskController } from './bridgeTasks';
 import { BridgeError } from './errors';
 import {
   applyCors,
@@ -12,6 +13,11 @@ import {
   readString,
   sendBridgeError,
 } from './httpHelpers';
+import { sendMdxpError } from './mdxpErrors';
+import { MDXP_ERRORS } from './mdxpProtocol';
+import { createMdxpRouter } from './mdxpRouter';
+import { MdxpError } from './mdxpTypes';
+import type { MdxpEngineStatus } from './mdxpTypes';
 import type { PairingService } from './pairingService';
 import {
   assertExtensionOrigin,
@@ -33,12 +39,16 @@ export interface BridgeHttpOptions {
   authenticator: BridgeAuthenticator;
   /** 提交服务 */
   submission: BridgeSubmissionService;
+  /** Local task controller */
+  tasks?: BridgeTaskController;
   /** 获取监听端口 */
   getPort: () => number | null;
   /** 获取桥接状态 */
   getHealth: () => BridgeHealthInfo;
   /** 获取配对阶段 */
   getPairingPhase: () => PairPhase | 'idle';
+  /** 获取引擎状态 */
+  getEngineStatus?: () => Promise<MdxpEngineStatus> | MdxpEngineStatus;
 }
 
 /**
@@ -47,8 +57,16 @@ export interface BridgeHttpOptions {
  * @returns Express 实例
  */
 export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express => {
-  const { pairing, authenticator, submission, getPort, getHealth, getPairingPhase } =
-    options;
+  const {
+    pairing,
+    authenticator,
+    submission,
+    tasks,
+    getPort,
+    getHealth,
+    getPairingPhase,
+    getEngineStatus,
+  } = options;
   const app = express();
   app.disable('x-powered-by');
   app.use(createGuardMiddleware(getPort));
@@ -60,6 +78,18 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
       return;
     }
     if (!applyCors(req, res, true)) {
+      if (req.path === '/mdxp' || req.path === '/mdxp/events') {
+        sendMdxpError(
+          res,
+          null,
+          new MdxpError(
+            MDXP_ERRORS.permissionDenied,
+            '来源不被允许',
+            403,
+          ),
+        );
+        return;
+      }
       res.status(403).json({
         error: { code: 'ORIGIN_REJECTED', message: '来源不被允许' },
       });
@@ -182,11 +212,93 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
     }),
   );
 
+  /**
+   * Require the local task controller
+   * @returns Task controller
+   */
+  const requireTasks = (): BridgeTaskController => {
+    if (!tasks) {
+      throw new BridgeError('bridge-unavailable', '本地任务接口尚未启用', 503);
+    }
+    return tasks;
+  };
+
+  app.post(
+    '/tasks/list',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      const result = await requireTasks().list(readString(body, 'status'));
+      res.status(200).json(result);
+    }),
+  );
+
+  app.post(
+    '/tasks/pause',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().pause(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/tasks/resume',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().resume(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/tasks/remove',
+    wrap(async (req, res) => {
+      authenticator(req);
+      const body = asRecord(req.body);
+      await requireTasks().remove(readString(body, 'taskId') ?? '');
+      res.status(200).json({ ok: true });
+    }),
+  );
+
+  app.use(
+    createMdxpRouter({
+      authenticator,
+      submission,
+      tasks,
+      getHealth,
+      getEngineStatus,
+    }),
+  );
+
   app.use((_req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: '接口不存在' },
     });
   });
+
+  app.use(
+    (
+      error: unknown,
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ) => {
+      if (req.path !== '/mdxp') {
+        next(error);
+        return;
+      }
+      const statusCode = (error as { status?: number }).status === 413 ? 413 : 400;
+      const mdxpError = new MdxpError(
+        statusCode === 413 ? MDXP_ERRORS.invalidRequest : MDXP_ERRORS.parse,
+        statusCode === 413 ? '请求体过大' : '请求体不是合法 JSON',
+        statusCode,
+      );
+      sendMdxpError(res, null, mdxpError);
+    },
+  );
 
   app.use(
     (

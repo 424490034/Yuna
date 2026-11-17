@@ -93,6 +93,7 @@ function makeActions(): ReferenceScmActions {
 		cancelDanger: jest.fn(),
 		listBranches: jest.fn(async () => null),
 		checkoutBranch: jest.fn(async () => true),
+		checkoutRemoteBranch: jest.fn(async () => true),
 		abort: jest.fn(async () => true),
 	};
 }
@@ -134,10 +135,10 @@ describe('ReferenceScmGroup 分离头指针', () => {
 		});
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('提交');
+		expect(button).toHaveAttribute('title', '提交');
 		expect(button).not.toBeDisabled();
-		expect(button).not.toHaveTextContent('发布分支');
-		expect(button).not.toHaveTextContent('同步更改');
+		expect(button.getAttribute('title')).not.toContain('发布分支');
+		expect(button.getAttribute('title')).not.toContain('同步更改');
 		expect(container.querySelector('.ref-scmv-action-more')).toBeNull();
 	});
 
@@ -149,9 +150,9 @@ describe('ReferenceScmGroup 分离头指针', () => {
 		});
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('提交');
+		expect(button).toHaveAttribute('title', '提交');
 		expect(button).toBeDisabled();
-		expect(button).not.toHaveTextContent('发布分支');
-		expect(button).not.toHaveTextContent('同步更改');
+		expect(button.getAttribute('title')).not.toContain('发布分支');
+		expect(button.getAttribute('title')).not.toContain('同步更改');
 	});
 });

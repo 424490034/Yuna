@@ -71,6 +71,8 @@ export interface GrepRgInput {
   after?: number;
   /** 应作为字面路径处理的条目（判定为真实存在的字面路径时不解析 `:N-M` 选择器） */
   literalPaths?: string[];
+  /** 执行层已确认存在且为文件的显式目标（无扩展名文件也适用；目录不得传入） */
+  explicitFilePaths?: readonly string[];
   /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
   searchSettings?: SearchSettings;
 }
@@ -116,6 +118,17 @@ function looksLikeFile(value: string): boolean {
     return false;
   }
   return !hasGlobChars(value) && base.includes('.');
+}
+
+/**
+ * 是否显式文件目标：形似文件（带扩展名），或执行层已确认存在的真实文件。
+ * 无扩展名的目录不会被确认集合命中，因此仍按目录处理。
+ */
+function isExplicitFile(value: string, confirmedFiles: ReadonlySet<string>): boolean {
+  if (hasGlobChars(value)) {
+    return false;
+  }
+  return looksLikeFile(value) || confirmedFiles.has(value);
 }
 
 /**
@@ -167,6 +180,23 @@ export function resolveGrepPathForRoot(pathInput: string | undefined, root: stri
 }
 
 /**
+ * 判断路径列表是否全部为显式命名的文件目标（无目录 / 无 glob / 无类型过滤）。
+ * 仅在此形态下启用文本模式搜索二进制，避免目录扫描被二进制噪声淹没。
+ */
+export function isExplicitFileScope(
+	pathItems: readonly string[],
+	type?: string,
+	glob?: string,
+	explicitFilePaths?: readonly string[],
+): boolean {
+	if (pathItems.length === 0 || type?.trim() || glob?.trim()) {
+		return false;
+	}
+	const confirmedFiles = new Set(explicitFilePaths ?? []);
+	return pathItems.every((item) => item !== '.' && isExplicitFile(item, confirmedFiles));
+}
+
+/**
  * 构建 ripgrep 运行参数与 scope 判定。
  * - 大小写：`case` 缺省 true → `matchCase`；
  * - gitignore：`gitignore` 缺省 true → `respectGitIgnore`；
@@ -180,10 +210,20 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
   const literalPaths = new Set(input.literalPaths ?? []);
   const pathItems: string[] = [];
   const selectors: GrepPathSelector[] = [];
+  // info 用户排除项（`!glob` 路径条目与 glob 参数中的 `!token`）
+  const userExclude: string[] = [];
   for (const raw of rawItems) {
     // info 字面优先：条目判定为真实存在的字面路径时不解析 `:N-M` 选择器
     if (literalPaths.has(raw)) {
       pathItems.push(raw);
+      continue;
+    }
+    // info 非字面存在的 `!` 条目是排除 glob，不进路径目标也不进 include
+    if (raw.startsWith('!')) {
+      const excluded = splitPathSelector(raw.slice(1)).path;
+      if (excluded) {
+        userExclude.push(excluded);
+      }
       continue;
     }
     const split = splitPathSelector(raw);
@@ -193,15 +233,19 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
   }
   // info 位置目标（目录/文件，无 glob）→ pathGlobs（精确锚定）；含 glob 的 path 条目 / type / glob → include
+  const confirmedFiles = new Set(input.explicitFilePaths ?? []);
   const pathGlobs: string[] = [];
   const include: string[] = [];
   for (const item of pathItems) {
     if (item === '.') {
       continue;
     }
-    if (hasGlobChars(item)) {
+    // info 名为 `!name` 的真实文件按字面路径检索（不能被当成排除 glob）
+    if (item.startsWith('!')) {
+      pathGlobs.push(item);
+    } else if (hasGlobChars(item)) {
       include.push(item);
-    } else if (looksLikeFile(item)) {
+    } else if (isExplicitFile(item, confirmedFiles)) {
       pathGlobs.push(item);
     } else {
       pathGlobs.push(`${item}/**`);
@@ -215,19 +259,28 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
       include.push(`*${ext}`);
     }
   }
-  // info 附加 glob 过滤（空格/逗号分隔；含花括号的整体保留）
+  // info 附加 glob 过滤（空格/逗号分隔；含花括号的整体保留；`!token` 进排除集）
   for (const token of (input.glob ?? '').split(/\s+/)) {
     const trimmed = token.trim();
-    if (trimmed) {
-      include.push(trimmed);
+    if (!trimmed) {
+      continue;
     }
+    if (trimmed.startsWith('!')) {
+      const excluded = trimmed.slice(1);
+      if (excluded) {
+        userExclude.push(excluded);
+      }
+      continue;
+    }
+    include.push(trimmed);
   }
 
-  // info 生效范围：开关开启继承 IDE 设置；关闭使用 oh-my-pi 宽口径默认范围
+  // info 生效范围：开关开启继承 IDE 设置；关闭使用宽口径默认范围
   const scope = input.searchSettings ? resolveAiRetrievalScope(input.searchSettings) : null;
-  const exclude = scope
+  const baseExclude = scope
     ? scope.exclude
     : mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE);
+  const exclude = mergeExcludePatterns(baseExclude, userExclude);
   const respectGitIgnore = scope ? scope.respectGitIgnore : (input.gitignore ?? true);
   const userMaxFileBytes = toMaxFileSizeBytes(scope?.maxFileSizeMb ?? 0);
   const maxFileSize =
@@ -263,6 +316,10 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     maxFileSize,
     maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+    // info 显式命名文件按文本搜索；目录/glob 扫描保持 rg 默认跳过二进制
+    ...(isExplicitFileScope(pathItems, input.type, input.glob, input.explicitFilePaths)
+      ? { textMode: true }
+      : {}),
     ...(scope
       ? {
           respectGlobalIgnore: scope.respectGlobalIgnore,
@@ -282,8 +339,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
   // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）
   const singleFileOnly =
     pathItems.length === 1 &&
-    looksLikeFile(pathItems[0]) &&
-    !hasGlobChars(pathItems[0]) &&
+    isExplicitFile(pathItems[0], confirmedFiles) &&
     !input.type?.trim() &&
     !input.glob?.trim();
 

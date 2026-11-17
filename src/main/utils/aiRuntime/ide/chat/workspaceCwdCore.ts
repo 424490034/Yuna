@@ -83,11 +83,11 @@ const CD_TARGET_TERMINATORS: Record<string, true> = {
 };
 
 /**
- * 提取前导 `cd <路径> && ...` 的目录切换。
+ * 提取前导 `cd <路径> && ...` / `cd <路径>; ...` 的目录切换。
  *
- * 只在命令以 `cd ` 开头、路径为单个 token、其后是顶层 `&&` 时提取；
- * 其余形态（重定向、多参数、管道、复合连接、shell 展开、换行）一律返回 null，
- * 由 shell 自行处理。
+ * 只在命令以 `cd ` 开头、路径为单个 token、其后是顶层 `&&` 或 `;` 时提取；
+ * 其余形态（重定向、多参数、管道、`||`、case 终结符、shell 展开、换行）一律返回 null，
+ * 由 shell 自行处理。调用方对 `;` 采用机会式提升：目标目录存在才改写，失败后续跑语义不变。
  *
  * @param command 命令文本
  * @returns 提取结果；不满足条件时为 null
@@ -164,11 +164,17 @@ export function extractLeadingCdCwd(command: string): LeadingCdCwd | null {
 	while (command[index] === ' ' || command[index] === '\t') {
 		index += 1;
 	}
-	// info 必须是顶层 &&（单个 &、||、;、| 或重定向都不是裸 cd <路径>）
-	if (command[index] !== '&' || command[index + 1] !== '&') {
+	// info 必须是顶层 `&&` 或 `;`（单个 &、||、|、case 终结符 ;; / ;& 或重定向都不提取）
+	const andSeparator = command[index] === '&' && command[index + 1] === '&';
+	const semiSeparator =
+		command[index] === ';' &&
+		command[index + 1] !== ';' &&
+		command[index + 1] !== '&' &&
+		command[index + 1] !== '|';
+	if (!andSeparator && !semiSeparator) {
 		return null;
 	}
-	index += 2;
+	index += andSeparator ? 2 : 1;
 	while (command[index] === ' ' || command[index] === '\t') {
 		index += 1;
 	}
@@ -187,8 +193,9 @@ export interface EffectiveCommandPlan {
  * 解析有效执行计划。
  *
  * 规则：显式工作目录参数优先（此时前导 cd 归一化不生效，命令体保持原样）；
- * 未给工作目录时对前导 `cd <路径> &&` 做兜底归一——仅当目标位于工作区内
- * 且确实是已存在目录时才提取并改写命令体，否则命令原样交还 shell。
+ * 未给工作目录时对前导 `cd <路径> &&` / `cd <路径>;` 做兜底归一——仅当目标位于工作区内、
+ * 确实是已存在目录且后续还有命令体时才提取并改写，否则命令原样交还 shell
+ * （`;` 目标不存在或仅切目录时保持原命令与 shell 语义）。
  *
  * @param input 输入（命令 / 显式工作目录 / 工作区根）
  * @returns 有效执行计划
@@ -205,7 +212,9 @@ export function resolveEffectiveCommand(input: {
 		};
 	}
 	const leading = extractLeadingCdCwd(input.command);
-	if (leading) {
+	// info 仅切目录且无后续命令（如 `cd x;`）不提升：空命令体会让审批文案拼出 `cd … && `
+	// info 且结构化 cwd 已含相对路径，再执行原命令会二次 cd（相对路径叠加）；交还 shell 保持原语义
+	if (leading && leading.rest.trim().length > 0) {
 		try {
 			const candidate = resolveWorkspaceCwd(leading.cwd, input.workspaceRoot, {
 				requireDirectory: true,

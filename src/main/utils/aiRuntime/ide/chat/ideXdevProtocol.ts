@@ -23,6 +23,8 @@ import {
 	type XdevDispatch,
 	type XdevState,
 } from './ideXdevCore';
+// info 实现判定：派发时刻固化档位/只读声明，判定侧按 toolCallId 读取
+import { recordPrewalkXdevDispatch } from './prewalk/prewalkXdevDispatchStore';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -51,8 +53,20 @@ const XD_SPEC: SchemeSpec = {
 };
 
 /**
+ * 派生设备审批键：能解析到设备时取规范工具名，使别名/漂移拼写与规范拼写共用
+ * 同一套审批规则；解析失败时退回请求拼写（执行通道随后诚实报错，审批 fail-closed）。
+ * @param state 设备状态
+ * @param requestedName 请求中的设备名
+ * @returns 审批键（xd://<设备名>）
+ */
+function xdevApprovalKey(state: XdevState, requestedName: string): string {
+	const inst = resolveXdevTool(state, requestedName);
+	return `${XD_URL_PREFIX}${inst?.name ?? requestedName}`;
+}
+
+/**
  * 设备写审批档位：解析设备并读取其针对 payload 的参数化档位，
- * policyKey 指向具体设备名（外层门按 `xd://<device>` 粒度匹配规则）。
+ * policyKey 指向规范工具名（外层门按 `xd://<tool>` 粒度匹配规则）。
  * 任何失败 fail-closed 到 exec。
  * @param url 解析后的 xd:// URL
  * @param content 写入内容（JSON args）
@@ -74,13 +88,15 @@ function deviceWriteTier(
 	if (!parsed || parsed.name === null) {
 		return { tier: 'exec', policyKey: XD_SPEC_WRITE_KEY };
 	}
+	// info 审批键只认规范工具名：别名拼写不得另开一套审批规则
+	const policyKey = xdevApprovalKey(state, parsed.name);
+	const inst = resolveXdevTool(state, parsed.name);
 	// info help 派发零副作用：read 档
 	if (content === undefined || /^\s*(\?|help)?\s*$/i.test(content)) {
-		return { tier: 'read', policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+		return { tier: 'read', policyKey };
 	}
 	// info 解析设备并读取参数化档位；未激活设备 fail-closed（执行时会诚实报错）
-	const inst = resolveXdevTool(state, parsed.name);
-	if (!inst) return { tier: 'exec', policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+	if (!inst) return { tier: 'exec', policyKey };
 	let tier: UrlToolTier = 'exec';
 	try {
 		// info args 预解析失败按 exec 处理（执行通道会给出精确错误）
@@ -88,7 +104,7 @@ function deviceWriteTier(
 	} catch {
 		tier = 'exec';
 	}
-	return { tier, policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+	return { tier, policyKey };
 }
 
 /** 通用设备写档 policyKey（无具体设备目标时） */
@@ -251,11 +267,18 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 		if (!toolCall) {
 			throw new Error(`xd://${canonicalName} 只能由 write 工具写入（缺少工具调用上下文）。`);
 		}
+		// info 内层审批键按实际目标规范名派生：入参上下文携带的键一律覆盖，防止跨目标复用
+		const xdevPolicyKey = resolveXdevTool(state, canonicalName)?.name ?? canonicalName;
 		const { result, xdev } = await dispatchXdevTool(state, canonicalName, content, {
 			signal: context?.signal,
 			onUpdate: (partial) => toolCall.onUpdate?.(partial),
 			// info toolCall.id 经上下文透传给内层执行（dispatch 无独立 id 入参，经 context 通道携带）
-			context: { ...(toolCall.context ?? {}), toolCallId: toolCall.id } as Record<string, unknown>,
+			context: { ...(toolCall.context ?? {}), toolCallId: toolCall.id, xdevPolicyKey } as Record<string, unknown>,
+		});
+		// info 实现判定元数据：档位与只读声明在派发时刻固化，供「实现即交接」判定消费
+		recordPrewalkXdevDispatch(toolCall.id, {
+			...(xdev.tier ? { tier: xdev.tier } : {}),
+			...(xdev.readOnlyHint !== undefined ? { readOnlyHint: xdev.readOnlyHint } : {}),
 		});
 		// info 结果内容：文本块 + 设备透传的图片块（截图类设备经 xd:// 也能直达模型）
 		const resultContent: Array<{ type: 'text'; text: string } | { type: 'image'; mimeType?: string; data: string }> = [

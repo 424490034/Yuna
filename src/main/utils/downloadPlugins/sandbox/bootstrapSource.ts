@@ -48,6 +48,100 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
   var http = Object.freeze({
     request: function (options) { return call('http', options || {}); }
   });
+  var crypto = Object.freeze({
+    digest: function (algorithm, data) {
+      return call('crypto.digest', { algorithm: String(algorithm), data: String(data) });
+    },
+    hmac: function (algorithm, key, data) {
+      return call('crypto.hmac', { algorithm: String(algorithm), key: String(key), data: String(data) });
+    },
+    randomBytes: function (length) {
+      return call('crypto.randomBytes', { length: Number(length) });
+    },
+    base64Encode: function (data) {
+      return call('crypto.base64Encode', { data: String(data) });
+    },
+    base64Decode: function (data) {
+      return call('crypto.base64Decode', { data: String(data) });
+    }
+  });
+  var fsStorage = Object.freeze({
+    read: function (path, options) {
+      options = options || {};
+      return call('fsStorage.read', { path: String(path), encoding: options.encoding });
+    },
+    write: function (path, data, options) {
+      options = options || {};
+      call('fsStorage.write', {
+        path: String(path),
+        data: String(data),
+        overwrite: options.overwrite,
+        encoding: options.encoding
+      });
+    },
+    delete: function (path) {
+      return call('fsStorage.delete', { path: String(path) });
+    },
+    rename: function (from, to) {
+      call('fsStorage.rename', { from: String(from), to: String(to) });
+    },
+    exists: function (path) {
+      return call('fsStorage.exists', { path: String(path) });
+    },
+    stat: function (path) {
+      return call('fsStorage.stat', { path: String(path) });
+    },
+    list: function (path) {
+      return call('fsStorage.list', path === undefined ? {} : { path: String(path) });
+    },
+    mkdir: function (path) {
+      call('fsStorage.mkdir', { path: String(path) });
+    },
+    usage: function () {
+      return call('fsStorage.usage', {});
+    }
+  });
+  var secret = Object.freeze({
+    get: function (key) {
+      return call('secret.get', { key: String(key) });
+    },
+    set: function (key, value) {
+      call('secret.set', { key: String(key), value: String(value) });
+    },
+    delete: function (key) {
+      return call('secret.delete', { key: String(key) });
+    },
+    list: function () {
+      return call('secret.list', {});
+    }
+  });
+  var ffmpegInfo = {};
+  try { ffmpegInfo = call('ffmpeg.info', {}) || {}; } catch (error) { /* 忽略信息读取失败 */ }
+  var ffmpeg = Object.freeze({
+    available: Boolean(ffmpegInfo.available),
+    version: ffmpegInfo.version,
+    probe: function (options) {
+      return call('ffmpeg.probe', options || {});
+    },
+    transcode: function (options) {
+      return call('ffmpeg.transcode', options || {});
+    },
+    extractAudio: function (options) {
+      return call('ffmpeg.extractAudio', options || {});
+    },
+    mergeStreams: function (options) {
+      return call('ffmpeg.mergeStreams', options || {});
+    },
+    generateThumbnail: function (options) {
+      return call('ffmpeg.generateThumbnail', options || {});
+    },
+    status: function (id) {
+      return call('ffmpeg.status', { id: String(id) });
+    },
+    abort: function (id) {
+      return call('ffmpeg.abort', { id: String(id) });
+    }
+  });
   function registerHook(name, handler) {
     if (typeof handler !== 'function') {
       throw new Error('插件钩子必须是函数：' + String(name));
@@ -68,6 +162,10 @@ export const SANDBOX_BOOTSTRAP_SOURCE = String.raw`
     storage: storage,
     metadata: metadata,
     http: http,
+    crypto: crypto,
+    fsStorage: fsStorage,
+    secret: secret,
+    ffmpeg: ffmpeg,
     notify: notify,
     hooks: hooks,
     commands: Object.freeze({ register: registerCommand }),

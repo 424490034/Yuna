@@ -5,6 +5,7 @@
 // info 每族覆盖：正命中 + 边界不误伤（截断串、相似前缀、相邻标识符）
 
 import { findCredentials, redactCredentials } from '../credentialPatternsCore';
+import { redactCredentialPrefixes } from '../credentialPrefixCore';
 
 /** 提取文本命中的去重形态名列表（按命中起点排序） */
 function hitNames(text: string): string[] {
@@ -102,5 +103,78 @@ describe('四族联合', () => {
       'AIza' + 'e'.repeat(30),
     ].join('\n');
     expect(hitNames(text)).toEqual(['StripeKey', 'SlackToken', 'SendGridKey', 'GoogleAPIKey']);
+  });
+});
+
+describe('半截前缀脱敏', () => {
+  it('未完整/低熵前缀也整体脱敏，绕过长度与熵门限', () => {
+    const text = 'partial sk-abc and gh p_ short';
+    const output = redactCredentialPrefixes(text, '<secret:credential-prefix>');
+    expect(output.text).toBe(
+      'partial <secret:credential-prefix> and gh p_ short',
+    );
+    expect(output.hits).toBe(1);
+  });
+
+  it('覆盖厂商 token 前缀（sk-/gh/glpat/xox/AKIA/AIza/npm_/hf_/whsec_）', () => {
+    const samples = [
+      'sk-proj-abc',
+      'ghp_abc',
+      'github_pat_abc',
+      'glpat-abc',
+      'xoxb-abc',
+      'AKIAabc',
+      'AIzaabc',
+      'npm_' + 'a'.repeat(12),
+      'hf_abc',
+      'whsec_abc',
+    ];
+    for (const sample of samples) {
+      const output = redactCredentialPrefixes(`value=${sample}`, '***');
+      expect(output.text).toBe('value=***');
+    }
+  });
+
+  it('Bearer 长 token 与完整 PEM 块按规则截断', () => {
+    const bearer = redactCredentialPrefixes(
+      `Authorization: Bearer ${'a'.repeat(20)}`,
+      '***',
+    );
+    expect(bearer.text).toBe('Authorization: Bearer ***');
+    const pem = redactCredentialPrefixes(
+      'head\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\ntail',
+      '***',
+    );
+    expect(pem.text).toBe('head\n***\ntail');
+  });
+
+  it('PEM 缺尾行时仍脱敏 base64 正文', () => {
+    const truncated = redactCredentialPrefixes(
+      'head\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\ntail',
+      '***',
+    );
+    expect(truncated.text).toBe('head\n***\ntail');
+  });
+
+  it('普通文本中的半截前缀不误伤', () => {
+    for (const text of [
+      'Bearer token in prose',
+      'run npm_install',
+      'use -----BEGIN block',
+      'API key prefix is npm_',
+    ]) {
+      expect(redactCredentialPrefixes(text, '***').text).toBe(text);
+    }
+  });
+
+  it('左边界防误伤普通标识符', () => {
+    for (const text of ['task-related', 'desk-lamp', 'disk-usage', 'byJ', 'wxoxb-abc']) {
+      expect(redactCredentialPrefixes(text, '***').text).toBe(text);
+    }
+  });
+
+  it('已生成的占位符不被前缀规则误伤（保留还原能力）', () => {
+    const text = '<secret:api-key:abc123> 与 <secret:credential-prefix>';
+    expect(redactCredentialPrefixes(text, '***').text).toBe(text);
   });
 });

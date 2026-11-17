@@ -27,6 +27,17 @@ function operandOf(command: string): string {
 	return unquoteShellOperand(parts[parts.length - 1] ?? '');
 }
 
+/**
+ * 提取命令中 cd 的目标并去引号。
+ * 引号策略随平台（Windows cmd / 其余 posix），断言只校验语义路径不绑定引号。
+ * @param command 改写后的命令
+ * @returns 去引号后的 cd 目标；未命中返回空串
+ */
+function cdTargetOf(command: string): string {
+	const matched = /(?:^|\s)cd\s+(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(command);
+	return matched?.[1] ?? matched?.[2] ?? matched?.[3] ?? '';
+}
+
 describe('命令通道 URL 文件系统：读路径', () => {
 	let fixture: UrlShellFixture;
 
@@ -77,7 +88,9 @@ describe('命令通道 URL 文件系统：读路径', () => {
 	it('cd local://docs：目标改写为宿主目录且可解析为工作目录', async () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cd local://docs && ls -la');
-		expect(prepared.command).toContain(`cd "${path.join(fixture.localRoot, 'docs')}"`);
+		expect(cdTargetOf(prepared.command)).toBe(
+			path.normalize(path.join(fixture.localRoot, 'docs')),
+		);
 		const cwd = await session.resolveCwd('local://docs');
 		expect(cwd).toBe(path.join(fixture.localRoot, 'docs'));
 		expect((await fs.stat(cwd)).isDirectory()).toBe(true);

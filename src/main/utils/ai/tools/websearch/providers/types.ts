@@ -13,6 +13,8 @@ export interface SearchResultItem {
   content: string;
   // 产生该结果的原始输入（query 或 url）
   sourceInput: string;
+  // 结果发布时间（可缺失；用于日期约束兜底过滤）
+  publishedDate?: string;
 }
 
 // 解析后的搜索请求（供各搜索源消费）

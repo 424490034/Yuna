@@ -178,8 +178,10 @@ export type UrlToolUpdateCallback = (update: {
  * 工具调用上下文（写门打标 xdevApproved 的载体）。
  */
 export interface UrlToolContext {
-	/** 已审批打标：外层写门按设备 tier 审批通过后设置；内层工具据此短路二次审批 */
+	/** 审批标记：外层写门按设备 tier 通过后打标，内层工具据此短路二次审批 */
 	xdevApproved?: boolean;
+	/** 审批键对应的规范设备名：内层工具仅在键与自身规范名一致时短路，防止跨目标复用 */
+	xdevPolicyKey?: string;
 	/** 档位重解析回调：内层工具重新解析 tier 时回写派发元数据 */
 	onXdevTierResolved?: (tier: UrlToolTier) => void;
 	/** 任意扩展载荷 */

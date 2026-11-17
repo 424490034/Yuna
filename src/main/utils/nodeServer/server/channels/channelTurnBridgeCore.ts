@@ -7,6 +7,8 @@
 
 import type { ChannelAdapter, StreamChunk } from './types';
 import type { IdeChatRpcResp } from '../ideAsync/chatRpc';
+import { fieldQuestions } from '../../../../../shared/ide/askForm/data';
+import type { HtmlForm } from '../../../../../shared/ide/askForm/types';
 
 /** 单轮默认超时（毫秒） */
 export const CHANNEL_TURN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -45,8 +47,10 @@ export interface ChannelInteractionRelayRequest {
   summary?: string;
   /** 问题文本（user_input / plan_question） */
   question?: string;
-  /** 首个问题 id（user_input 回填 answers 用） */
+  /** 首个字段 id（user_input 回填 data 用） */
   questionId?: string;
+  /** 选择题选项映射（user_input 回填时按标签找值） */
+  options?: { label: string; value: string }[];
 }
 
 /** 交互门转发函数：返回 true 表示已接管，不再自动拒绝 */
@@ -216,16 +220,37 @@ export function buildInteractionRelayRequest(params: {
   if (type === 'user_input_request') {
     const requestId = readInteractionRequestId(record);
     const request = asRecord(record.request);
-    const rawQuestions = request ? request.questions : undefined;
-    const first = Array.isArray(rawQuestions) ? asRecord(rawQuestions[0]) : null;
-    const question = first ? readText(first, 'question') : readText(record, 'question');
-    const questionId = first ? readText(first, 'id') : '';
+    const form = request ? (request.form as HtmlForm | undefined) : undefined;
+    let question = '';
+    let questionId = '';
+    let options: { label: string; value: string }[] = [];
+    if (form) {
+      const questions = fieldQuestions(form);
+      for (const field of form.fields) {
+        if (!field.name) {
+          continue;
+        }
+        question = questions.get(field) ?? '';
+        questionId = field.name;
+        if (field.kind === 'choice') {
+          options = field.options.map((option) => ({
+            label: option.label.map((span) => span.text).join(''),
+            value: option.value,
+          }));
+        }
+        break;
+      }
+    }
+    if (!question) {
+      question = readText(record, 'question');
+    }
     return {
       type: 'user_input',
       chatId,
       ...(requestId ? { requestId } : {}),
       ...(question ? { question } : {}),
       ...(questionId ? { questionId } : {}),
+      ...(options.length > 0 ? { options } : {}),
     };
   }
   const requestId = readText(record, 'requestId');
@@ -286,7 +311,7 @@ export async function rejectChannelInteraction(params: {
     }
     await runChatRpcAction(
       'agent:userInputRespond',
-      [{ requestId, answers: {} }],
+      [{ requestId, aborted: true }],
       yunaWinId,
     ).catch(() => undefined);
     return;

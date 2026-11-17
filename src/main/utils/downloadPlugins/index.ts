@@ -1,7 +1,14 @@
+import path from 'node:path';
+import { getUserDataPath } from '../aria2/utils';
 import { aria2Logger } from '../logger';
+import {
+  createFinalizeJournal,
+  recoverFinalizeJournal,
+} from './finalizeJournal';
 import { subscribeDownloadPluginTasks } from './monitorBridge';
 import { broadcastDownloadPluginNotification } from './notifyBridge';
 import { addDownloadPluginNotificationListener } from './notifyHub';
+import { createPluginPermissionResolver } from './permissionsStore';
 import {
   disposeDownloadPluginRegistry,
   getDownloadPluginRegistry,
@@ -36,9 +43,19 @@ export const getDownloadPluginRuntime = (): DownloadPluginRuntime => {
   if (!runtime) {
     const currentRegistry = getDownloadPluginRegistry();
     void getDownloadPluginRegistryAsync();
+    const finalizeJournal = createFinalizeJournal(
+      path.resolve(
+        getUserDataPath(),
+        './aria2',
+        'plugin-finalize-journal.json',
+      ),
+    );
+    recoverFinalizeJournal(finalizeJournal);
     runtime = createDownloadPluginRuntime({
       registry: currentRegistry,
       broadcast: broadcastDownloadPluginNotification,
+      resolvePermissions: createPluginPermissionResolver(),
+      finalizeJournal,
     });
     unsubscribe = subscribeDownloadPluginTasks((tasks) => {
       try {

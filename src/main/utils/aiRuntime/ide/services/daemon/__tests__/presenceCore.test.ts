@@ -13,7 +13,9 @@ import {
 	hasLiveDaemonPresence,
 	isProcessAlive,
 	pruneDeadDaemonPresence,
+	pruneDeadDaemonRuntimeDirs,
 	presenceDir,
+	readLiveDaemonLeasePid,
 	registerDaemonPresence,
 } from '../presenceCore';
 
@@ -59,10 +61,84 @@ describe('presenceCore 在场标记', () => {
 		expect(fs.existsSync(path.join(dir, 'dead.json'))).toBe(false);
 	});
 
-	it('忽略非标记文件', () => {
-		const dir = presenceDir(runtimeDir);
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, 'notes.txt'), 'x', 'utf8');
-		expect(hasLiveDaemonPresence(runtimeDir)).toBe(false);
-	});
+  it('忽略非标记文件', () => {
+    const dir = presenceDir(runtimeDir);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'x', 'utf8');
+    expect(hasLiveDaemonPresence(runtimeDir)).toBe(false);
+  });
+});
+
+describe('presenceCore 守护域目录回收', () => {
+  let stateDir: string;
+  let daemonsRoot: string;
+  let currentDir: string;
+
+  beforeEach(() => {
+    stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-daemon-prune-'));
+    daemonsRoot = path.join(stateDir, 'run', 'daemons');
+    currentDir = path.join(daemonsRoot, 'a'.repeat(16));
+    fs.mkdirSync(currentDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it('删除超过宽限期且无主的兄弟作用域目录', () => {
+    const deadDir = path.join(daemonsRoot, 'b'.repeat(16));
+    fs.mkdirSync(deadDir, { recursive: true });
+    fs.utimesSync(deadDir, new Date(0), new Date(0));
+
+    pruneDeadDaemonRuntimeDirs(currentDir);
+
+    expect(fs.existsSync(deadDir)).toBe(false);
+  });
+
+  it('始终保留当前作用域目录', () => {
+    fs.utimesSync(currentDir, new Date(0), new Date(0));
+
+    pruneDeadDaemonRuntimeDirs(currentDir);
+
+    expect(fs.existsSync(currentDir)).toBe(true);
+  });
+
+  it('租约仍存活的目录不回收', () => {
+    const liveDir = path.join(daemonsRoot, 'c'.repeat(16));
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'lease'), JSON.stringify({ pid: process.pid }), 'utf8');
+    fs.utimesSync(liveDir, new Date(0), new Date(0));
+
+    expect(readLiveDaemonLeasePid(liveDir)).toBe(process.pid);
+    pruneDeadDaemonRuntimeDirs(currentDir);
+
+    expect(fs.existsSync(liveDir)).toBe(true);
+  });
+
+  it('宽限期内的目录不回收', () => {
+    const freshDir = path.join(daemonsRoot, 'd'.repeat(16));
+    fs.mkdirSync(freshDir, { recursive: true });
+
+    pruneDeadDaemonRuntimeDirs(currentDir);
+
+    expect(fs.existsSync(freshDir)).toBe(true);
+  });
+
+  it('非作用域容器与非法目录名不回收', () => {
+    const foreignRoot = path.join(stateDir, 'run', 'other');
+    const foreignDir = path.join(foreignRoot, 'e'.repeat(16));
+    fs.mkdirSync(foreignDir, { recursive: true });
+    fs.utimesSync(foreignDir, new Date(0), new Date(0));
+    const nonScopeDir = path.join(daemonsRoot, 'not-a-scope-key');
+    fs.mkdirSync(nonScopeDir, { recursive: true });
+    fs.utimesSync(nonScopeDir, new Date(0), new Date(0));
+    const foreignCurrent = path.join(foreignRoot, 'f'.repeat(16));
+    fs.mkdirSync(foreignCurrent, { recursive: true });
+
+    pruneDeadDaemonRuntimeDirs(foreignCurrent);
+    pruneDeadDaemonRuntimeDirs(currentDir);
+
+    expect(fs.existsSync(foreignDir)).toBe(true);
+    expect(fs.existsSync(nonScopeDir)).toBe(true);
+  });
 });

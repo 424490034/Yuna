@@ -6,11 +6,19 @@ services:
     image: yuna-headless-server:local
     entrypoint: ['/usr/bin/tini', '--', '/usr/local/bin/aria2-entrypoint.sh']
     environment:
-      ARIA2_SECRET: ${ARIA2_SECRET:?请设置 ARIA2_SECRET}
+      ARIA2_SECRET: ${ARIA2_SECRET:?������ ARIA2_SECRET}
       ARIA2_MAX_CONCURRENT_DOWNLOADS: ${ARIA2_MAX_CONCURRENT_DOWNLOADS:-5}
+      YUNA_CONTAINER_ROLE: aria2
     volumes:
       - ./downloads:/downloads
       - ./data/aria2:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
     healthcheck:
       test: ['CMD-SHELL', 'aria2c --version >/dev/null 2>&1 || exit 1']
@@ -41,11 +49,19 @@ services:
       YUNA_MAX_TASKS_PER_ADD: '50'
       YUNA_MAX_TASK_QUERY: '200'
       YUNA_ALLOW_URL_SCHEMES: http,https,ftp,magnet
+      YUNA_CONTAINER_ROLE: server
     ports:
       - '17800:17800'
     volumes:
       - ./downloads:/downloads
       - ./data/server:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
     healthcheck:
       test:

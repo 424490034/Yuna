@@ -1,4 +1,11 @@
 import type { DownloadPluginConfig } from './manifestTypes';
+import type { DownloadPluginFfmpegApi } from './ffmpeg/ffmpegTypes';
+
+export type {
+  DownloadPluginFfmpegApi,
+  DownloadPluginFfmpegMode,
+  DownloadPluginFfmpegScope,
+} from './ffmpeg/ffmpegTypes';
 
 /** 日志级别 */
 export type DownloadPluginLogLevel = 'info' | 'warn' | 'error';
@@ -120,6 +127,105 @@ export interface DownloadPluginHttpApi {
 }
 
 /** 插件能力集合 */
+export type DownloadPluginDigestAlgorithm = 'md5' | 'sha1' | 'sha256';
+
+export interface DownloadPluginCryptoApi {
+  digest(algorithm: DownloadPluginDigestAlgorithm, data: string): string;
+  hmac(
+    algorithm: DownloadPluginDigestAlgorithm,
+    key: string,
+    data: string,
+  ): string;
+  randomBytes(length: number): string;
+  base64Encode(data: string): string;
+  base64Decode(data: string): string;
+}
+
+/** 插件文件存储读取选项 */
+export interface DownloadPluginFsStorageReadOptions {
+  /** 读取编码 */
+  encoding?: 'utf8' | 'base64';
+}
+
+/** 插件文件存储写入选项 */
+export interface DownloadPluginFsStorageWriteOptions
+  extends DownloadPluginFsStorageReadOptions {
+  /** 是否允许覆盖 */
+  overwrite?: boolean;
+}
+
+/** 插件文件信息 */
+export interface DownloadPluginFsStorageStat {
+  /** 字节数 */
+  size: number;
+  /** 是否文件 */
+  isFile: boolean;
+  /** 是否目录 */
+  isDirectory: boolean;
+  /** 修改时间 */
+  mtimeMs: number;
+}
+
+/** 插件目录条目 */
+export interface DownloadPluginFsStorageEntry
+  extends DownloadPluginFsStorageStat {
+  /** 相对路径 */
+  path: string;
+  /** 条目名称 */
+  name: string;
+}
+
+/** 插件存储用量 */
+export interface DownloadPluginFsStorageUsage {
+  /** 已用字节 */
+  bytes: number;
+  /** 文件数量 */
+  files: number;
+  /** 配额字节 */
+  quotaBytes: number;
+}
+
+/** 插件文件存储接口 */
+export interface DownloadPluginFsStorageApi {
+  /** 读取文件 */
+  read(
+    path: string,
+    options?: DownloadPluginFsStorageReadOptions,
+  ): Promise<string>;
+  /** 写入文件 */
+  write(
+    path: string,
+    data: string | Uint8Array,
+    options?: DownloadPluginFsStorageWriteOptions,
+  ): Promise<void>;
+  /** 删除文件 */
+  delete(path: string): Promise<boolean>;
+  /** 重命名文件 */
+  rename(source: string, target: string): Promise<void>;
+  /** 判断路径是否存在 */
+  exists(path: string): Promise<boolean>;
+  /** 读取文件信息 */
+  stat(path: string): Promise<DownloadPluginFsStorageStat>;
+  /** 列出目录条目 */
+  list(path?: string): Promise<DownloadPluginFsStorageEntry[]>;
+  /** 创建目录 */
+  mkdir(path: string): Promise<void>;
+  /** 读取存储用量 */
+  usage(): Promise<DownloadPluginFsStorageUsage>;
+}
+
+/** 插件密钥存储接口 */
+export interface DownloadPluginSecretApi {
+  /** 读取密钥 */
+  get(key: string): Promise<string | null>;
+  /** 写入密钥 */
+  set(key: string, value: string): Promise<void>;
+  /** 删除密钥 */
+  delete(key: string): Promise<boolean>;
+  /** 列出密钥名 */
+  list(): Promise<string[]>;
+}
+
 export interface DownloadPluginCapabilities {
   /** 日志能力 */
   log?: DownloadPluginLogApi;
@@ -135,6 +241,14 @@ export interface DownloadPluginCapabilities {
   notify?: DownloadPluginNotifyApi;
   /** 受控 HTTP 能力 */
   http?: DownloadPluginHttpApi;
+  /** Controlled crypto operations */
+  crypto?: DownloadPluginCryptoApi;
+  /** FFmpeg 媒体处理能力 */
+  ffmpeg?: DownloadPluginFfmpegApi;
+  /** 插件文件存储能力 */
+  fsStorage?: DownloadPluginFsStorageApi;
+  /** 插件密钥存储能力 */
+  secret?: DownloadPluginSecretApi;
 }
 
 /** 插件运行时接口 */

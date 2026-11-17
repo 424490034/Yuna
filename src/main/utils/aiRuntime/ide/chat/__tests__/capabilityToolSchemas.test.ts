@@ -19,7 +19,7 @@ import {
 interface WireProperties {
   action?: { enum?: string[] };
   chain?: { items?: { required?: string[] } };
-  app?: { properties?: Record<string, unknown> };
+  app?: { type?: string };
   viewport?: { properties?: Record<string, unknown> };
 }
 
@@ -32,7 +32,7 @@ function readWire(shape: Record<string, unknown>): WireProperties {
 function readZod(schema: z.ZodType): {
   action?: { enum?: string[] };
   chain?: { items?: { required?: string[] } };
-  app?: { properties?: Record<string, unknown> };
+  app?: { type?: string };
   viewport?: { properties?: Record<string, unknown> };
 } {
   const json = z.toJSONSchema(schema, { io: 'input' }) as {
@@ -54,20 +54,22 @@ describe('能力工具 schema 一致性', () => {
     expect(zod).toEqual(wire);
   });
 
-  it('外置浏览器方法链单步必填字段两侧一致', () => {
+  it('外置浏览器方法链单步：wire 要求 method 与 args，zod 保留 args 默认值', () => {
     const wire = readWire(BROWSER_CAPABILITY_PARAMETERS).chain;
     const zod = readZod(browserCapabilityInputSchema).chain as {
       items?: { required?: string[] };
     };
-    expect(zod.items?.required).toEqual(wire?.items?.required);
+    expect(wire?.items?.required).toEqual(expect.arrayContaining(['method', 'args']));
+    expect(zod.items?.required).toContain('method');
+    // info zod 侧默认 []：顶层工具容错；xd 设备链由 worker 归一
+    expect(zod.items?.required).not.toContain('args');
   });
 
-  it('外置浏览器 app 子参数集合两侧一致', () => {
-    const wire = Object.keys(readWire(BROWSER_CAPABILITY_PARAMETERS).app?.properties ?? {}).sort();
-    const zod = Object.keys(
-      (readZod(browserCapabilityInputSchema).app as { properties?: Record<string, unknown> })?.properties ?? {},
-    ).sort();
-    expect(zod).toEqual(wire);
+  it('外置浏览器 app 在 wire 与 zod 均为字符串后端选择', () => {
+    const wire = readWire(BROWSER_CAPABILITY_PARAMETERS).app;
+    const zod = readZod(browserCapabilityInputSchema).app;
+    expect(wire?.type).toBe('string');
+    expect(zod?.type).toBe('string');
   });
 
   it('外置浏览器 viewport 子参数集合两侧一致', () => {
@@ -93,12 +95,14 @@ describe('能力工具 schema 一致性', () => {
     expect(zod).toEqual(wire);
   });
 
-  it('电脑操作方法链单步必填字段两侧一致', () => {
+  it('电脑操作方法链单步：wire 要求 method 与 args，zod 保留 args 默认值', () => {
     const wire = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain;
     const zod = readZod(computerCapabilityInputSchema).chain as {
       items?: { required?: string[] };
     };
-    expect(zod.items?.required).toEqual(wire?.items?.required);
+    expect(wire?.items?.required).toEqual(expect.arrayContaining(['method', 'args']));
+    expect(zod.items?.required).toContain('method');
+    expect(zod.items?.required).not.toContain('args');
   });
 
   it('两侧顶层必填字段均为 action', () => {
@@ -106,11 +110,11 @@ describe('能力工具 schema 一致性', () => {
     expect(COMPUTER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
   });
 
-  it('方法链单步 args 可省略，解析时默认补空数组', () => {
+  it('方法链单步 args 在 wire 契约必填，zod 解析仍可省略并补空数组', () => {
     const browserStep = readWire(BROWSER_CAPABILITY_PARAMETERS).chain?.items?.required;
     const computerStep = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain?.items?.required;
-    expect(browserStep).not.toContain('args');
-    expect(computerStep).not.toContain('args');
+    expect(browserStep).toContain('args');
+    expect(computerStep).toContain('args');
     const browser = browserCapabilityInputSchema.parse({
       action: 'call',
       chain: [{ method: 'text' }],
@@ -125,10 +129,12 @@ describe('能力工具 schema 一致性', () => {
 
   it('浏览器关键入参齐备（复用系统 Chrome 所需的 CDP / relay 通道）', () => {
     const wire = readWire(BROWSER_CAPABILITY_PARAMETERS);
-    const appProps = Object.keys(wire.app?.properties ?? {});
-    expect(appProps).toEqual(expect.arrayContaining(['path', 'cdp_url', 'relay', 'target']));
+    expect(wire.app?.type).toBe('string');
     expect(Object.keys(wire)).toEqual(
       expect.arrayContaining([
+        'app',
+        'argv',
+        'target',
         'viewport',
         'wait_until',
         'dialogs',
@@ -136,10 +142,11 @@ describe('能力工具 schema 一致性', () => {
         'init_scripts',
         'downloads',
         'user_agent',
-        'ignore_https_errors',
-        'allow_file_access',
+        'insecure',
         'persist',
       ]),
     );
+    expect(Object.keys(wire)).not.toContain('ignore_https_errors');
+    expect(Object.keys(wire)).not.toContain('allow_file_access');
   });
 });

@@ -143,6 +143,8 @@ export async function openServe(mainWindow: BrowserWindow) {
           'x-verify-captcha-code',
           'x-verify-captcha-id',
           'x-verify-sms-type',
+          'x-collab-token',
+          'x-collab-room',
         ].join(','),
       );
       res.set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
