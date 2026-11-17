@@ -9776,18 +9776,19 @@ async function dispatchChatRpcAction(
     case 'cfg:pendingApprovals': {
       return { ok: true, items: listPendingCfgApprovals().map((approvalId) => ({ approvalId })) };
     }
-    // info 用户输入响应（解锁 request_user_input 工具挂起；未命中走快照恢复态门续跑）
+    // info ask 表单响应（解锁 ask 工具挂起；未命中走快照恢复态门续跑）
     case 'agent:userInputRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const requestId = asString(payload.requestId);
       if (!requestId) {
         return { ok: false, error: 'invalid-request-id' };
       }
-      const resolved = resolveUserInput(
-        requestId,
-        payload.answers,
-        payload.optionNotes,
-      );
+      const resolved = resolveUserInput(requestId, {
+        data: payload.data,
+        optionNotes: payload.optionNotes,
+        timedOut: payload.timedOut,
+        aborted: payload.aborted,
+      });
       if (resolved) {
         return { ok: true };
       }

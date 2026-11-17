@@ -105,6 +105,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		[t]
 	);
 
+	/** ask 表单超时档位（秒，0=关闭；默认关闭） */
+	const askTimeoutOptions = useMemo(
+		() => [
+			{ value: '0', label: t('agentSettings.askTimeoutOff') },
+			{ value: '15', label: t('agentSettings.askTimeout15s') },
+			{ value: '30', label: t('agentSettings.askTimeout30s') },
+			{ value: '60', label: t('agentSettings.askTimeout60s') },
+			{ value: '120', label: t('agentSettings.askTimeout120s') },
+			{ value: '300', label: t('agentSettings.askTimeout300s') },
+		],
+		[t]
+	);
+
 	/** 单轮最大工具步数档位（0=不限制；未设置=默认 50，与主进程 resolveAgentMaxStepsFromRaw 语义一致） */
 	const maxToolRoundsOptions = useMemo(
 		() =>
@@ -416,6 +429,49 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						options={toolApprovalIdleTimeoutOptions}
 					/>
 				</label>
+				{/* info ask 表单超时：非计划模式超时按预选值提交；默认关闭 */}
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
+					<span>{t('agentSettings.askTimeoutLabel')}</span>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
+						{t('agentSettings.askTimeoutDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.askTimeoutLabel')}
+						value={String(v.askTimeoutSeconds ?? 0)}
+						onChange={(next) => patch({ askTimeoutSeconds: Number(next) })}
+						options={askTimeoutOptions}
+					/>
+				</label>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.askNotifyLabel')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.askNotifyDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.askNotifyEnabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.askNotifyEnabled !== false}
+						onClick={() => patch({ askNotifyEnabled: v.askNotifyEnabled === false })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.askReadAloudLabel')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.askReadAloudDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.askReadAloud === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.askReadAloud === true}
+						onClick={() => patch({ askReadAloud: v.askReadAloud !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
 				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.maxToolRoundsLabel')}</span>

@@ -390,14 +390,22 @@ describe('buildGateResumeResponse', () => {
 		});
 	});
 
-	it('user_input：answers 透传（缺失回退空对象）', () => {
-		expect(buildGateResumeResponse('user_input', { answers: { q1: 'a' } })).toEqual({
+	it('user_input：aborted 透传（取消不校验字段）', () => {
+		expect(buildGateResumeResponse('user_input', { aborted: true })).toEqual({
 			kind: 'user_input',
-			answers: { q1: 'a' },
+			data: {},
+			aborted: true,
+		});
+	});
+
+	it('user_input：data 透传（缺失回退空对象）', () => {
+		expect(buildGateResumeResponse('user_input', { data: { q1: 'a' } })).toEqual({
+			kind: 'user_input',
+			data: { q1: 'a' },
 		});
 		expect(buildGateResumeResponse('user_input', {})).toEqual({
 			kind: 'user_input',
-			answers: {},
+			data: {},
 		});
 	});
 
@@ -744,25 +752,25 @@ describe('reconcilePendingInteractions 子任务门降级', () => {
 	});
 });
 
-describe('buildGateResumeResponse answers 归一化', () => {
+describe('buildGateResumeResponse data 归一化', () => {
 	it('保留字符串/数字/字符串数组，剔除对象与空值（畸形快照/RPC 载荷防御）', () => {
 		const out = buildGateResumeResponse('user_input', {
-			answers: { a: 'ok', b: 123, c: { d: 1 }, d: null, e: ['x', ''] },
+			data: { a: 'ok', b: 123, c: { d: 1 }, d: null, e: ['x', ''] },
 		});
 		expect(out).toEqual({
 			kind: 'user_input',
-			answers: { a: 'ok', b: 123, e: ['x'] },
+			data: { a: 'ok', b: 123, e: ['x'] },
 		});
 	});
 
-	it('answers 为数组或原始值时退化为空表', () => {
-		expect(buildGateResumeResponse('user_input', { answers: ['x'] })).toEqual({
+	it('data 为数组或原始值时退化为空表', () => {
+		expect(buildGateResumeResponse('user_input', { data: ['x'] })).toEqual({
 			kind: 'user_input',
-			answers: {},
+			data: {},
 		});
-		expect(buildGateResumeResponse('user_input', { answers: 'bad' })).toEqual({
+		expect(buildGateResumeResponse('user_input', { data: 'bad' })).toEqual({
 			kind: 'user_input',
-			answers: {},
+			data: {},
 		});
 	});
 });

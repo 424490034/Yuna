@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/threadTypes';
 import type { ChatStreamPayload, TeamRoleScope, TurnTokenUsage } from '../types/ipcTypes';
 import type { AgentUserInputRequest } from '../types/agentSessionTypes';
+import { fieldQuestions } from '../../../../../../../shared/ide/askForm/data';
 import {
 	applyLiveAgentChatPayload,
 	createEmptyLiveAgentBlocks,
@@ -294,13 +295,20 @@ function clearPendingUserInputState(session: TeamSessionState): void {
 }
 
 function clonePendingUserInput(request: AgentUserInputRequest): AgentUserInputRequest {
-	return {
-		...request,
-		questions: request.questions.map((question) => ({
-			...question,
-			options: (question.options ?? []).map((option) => ({ ...option })),
-		})),
-	};
+	// info 表单模型只读，浅拷贝请求即可避免共享引用被替换
+	return { ...request };
+}
+
+/** 生成 ask 表单命名字段的问题摘要行 */
+function namedQuestionLines(request: AgentUserInputRequest): string[] {
+	if (!Array.isArray(request.form?.fields)) {
+		return [];
+	}
+	const questions = fieldQuestions(request.form);
+	return request.form.fields
+		.filter((field) => field.name)
+		.slice(0, 5)
+		.map((field) => `- ${questions.get(field) ?? field.name}`);
 }
 
 function ensureRoleWorkflow(
@@ -449,7 +457,7 @@ function mutateRoleWorkflowPayload(
 			if (payload.name === 'ask_plan_question') {
 				clearPendingQuestionState(session);
 			}
-			if (payload.name === 'request_user_input') {
+			if (payload.name === 'ask') {
 				clearPendingUserInputState(session);
 			}
 			workflow.liveBlocks = applyLiveAgentChatPayload(workflow.liveBlocks, {
@@ -541,7 +549,7 @@ function mutateRoleWorkflowPayload(
 				const content = [
 					`**${payload.request.agentTitle}**`,
 					'',
-					...payload.request.questions.map((question) => `- ${question.header}: ${question.question}`),
+					...namedQuestionLines(payload.request),
 				].join('\n');
 				const nextMessage: ChatMessage = { role: 'assistant', content };
 				const lastMessage = workflow.messages[workflow.messages.length - 1];

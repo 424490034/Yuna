@@ -50,7 +50,7 @@ import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
-import { UserInputRequestDialog } from './UserInputRequestDialog';
+import { AskFormDialog } from './AskFormDialog';
 // info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -3235,7 +3235,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 			{hasConversation && userInputRequest ? (
-				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
+				<AskFormDialog
+					request={userInputRequest}
+					onSubmit={onUserInputSubmit}
+					askReadAloud={dividerAgentCustomization.askReadAloud === true}
+				/>
 			) : null}
 
 			{wizardPending?.kind === 'create-skill' ? (

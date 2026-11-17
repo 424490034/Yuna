@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { useI18n } from '../../i18n/I18nContext';
+import { AskToolResult } from './AskToolResult';
 
 /** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
 const TOOL_ICONS: Record<string, string> = {
@@ -29,7 +30,7 @@ const TOOL_ICONS: Record<string, string> = {
 	delegate_task: '🤖',
 	Task: '🤖',
 	TaskCreate: '🤖',
-	request_user_input: '💬',
+	ask: '💬',
 	TodoWrite: '📋',
 	workpool: '🧩',
 };
@@ -78,12 +79,10 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 		case 'Task':
 		case 'TaskCreate':
 			return String(args.prompt ?? args.task ?? '').slice(0, 100);
-		case 'request_user_input': {
-			const questions = args.questions;
-			if (Array.isArray(questions)) {
-				return `${questions.length} question${questions.length === 1 ? '' : 's'}`;
-			}
-			return '';
+		case 'ask': {
+			const html = String(args.html ?? '');
+			const controls = (html.match(/<(input|select|textarea)\b/gi) ?? []).length;
+			return `${controls} field${controls === 1 ? '' : 's'}`;
 		}
 		case 'TodoWrite': {
 			const todos = args.todos;
@@ -138,7 +137,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 	/** 是否失败结果：失败默认展开结果区，让错误无需点击即可见 */
 	const isFailure = hasResult && segment.success === false;
 	/** 展开态（参数与结果详情可见性）：失败结果默认展开 */
-	const [expanded, setExpanded] = useState(isFailure);
+	// info ask 结果直接展开，避免用户展开后才看到表单问答
+	const [expanded, setExpanded] = useState(isFailure || segment.name === 'ask');
 	/** 结果全文展开态（超长结果默认截断预览，点击展开全部） */
 	const [resultExpanded, setResultExpanded] = useState(false);
 	/** 上一次失败态：工具从 pending/成功落定为失败时自动展开 */
@@ -151,6 +151,15 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 		}
 		previousFailureRef.current = isFailure;
 	}, [isFailure]);
+
+	// info ask 从等待态变为结果态时自动展开一次
+	const previousHasResultRef = useRef(hasResult);
+	useEffect(() => {
+		if (segment.name === 'ask' && hasResult && !previousHasResultRef.current) {
+			setExpanded(true);
+		}
+		previousHasResultRef.current = hasResult;
+	}, [hasResult, segment.name]);
 
 	const icon = TOOL_ICONS[segment.name] ?? '🔧';
 	const toolKey = `agent.tool.${segment.name}`;
@@ -210,25 +219,31 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 			) : null}
 			{expanded && (
 				<div className="ref-tool-card-body">
-					<div className="ref-tool-card-section">
-						<div className="ref-tool-card-section-title">{t('agent.toolCard.args')}</div>
-						<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
-					</div>
-					{hasResult && (
-					<div className="ref-tool-card-section">
-						<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
-						<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
-						{resultTruncated && (
-							<button
-								type="button"
-								className="ref-tool-card-expand"
-								onClick={() => setResultExpanded((v) => !v)}
-							>
-								{resultExpanded ? t('agent.toolCard.resultCollapse') : t('agent.toolCard.resultExpandAll')}
-							</button>
-						)}
-					</div>
-				)}
+					{segment.name === 'ask' ? (
+						<AskToolResult result={resultText} pending={!hasResult} />
+					) : (
+						<>
+							<div className="ref-tool-card-section">
+								<div className="ref-tool-card-section-title">{t('agent.toolCard.args')}</div>
+								<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
+							</div>
+							{hasResult && (
+								<div className="ref-tool-card-section">
+									<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+									<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
+									{resultTruncated && (
+										<button
+											type="button"
+											className="ref-tool-card-expand"
+											onClick={() => setResultExpanded((v) => !v)}
+										>
+											{resultExpanded ? t('agent.toolCard.resultCollapse') : t('agent.toolCard.resultExpandAll')}
+										</button>
+									)}
+								</div>
+							)}
+						</>
+					)}
 				</div>
 			)}
 		</div>

@@ -499,11 +499,11 @@ describe('useYunaEmbeddedChat', () => {
 
     emit({ type: 'user_input_request', threadId: 't1', request: { requestId: 'u1' } });
     await act(async () => {
-      await result.current.native.onUserInputSubmit?.({ answers: { q1: 'A' } });
+      await result.current.native.onUserInputSubmit?.({ data: { q1: 'A' } });
     });
     expect(shell.invoke).toHaveBeenCalledWith('agent:userInputRespond', {
       requestId: 'u1',
-      answers: { q1: 'A' },
+      data: { q1: 'A' },
     });
     expect(result.current.native.userInputRequest).toBeNull();
   });

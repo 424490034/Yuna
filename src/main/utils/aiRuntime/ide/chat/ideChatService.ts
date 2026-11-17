@@ -750,7 +750,6 @@ import { buildGoalInjectionSection } from '../goals/goalInjection';
 import {
   abortInteractionWaitersForThread,
   abortMainThreadWaitersForThread,
-  normalizeInteractionInput,
   resolveApprovalWaitersForAgent,
   setPendingGateObserverForThread,
   waitToolApproval,
@@ -773,25 +772,26 @@ import {
   type PendingGateResume,
   type PendingGateSink,
 } from './gateResumeCore';
-// info 用户输入答案/备注类型与无 UI 降级构造（续跑与工具结果共用）
-import {
-  buildUserInputHeadlessPayload,
-  resolveUserInputQuestions,
-  type UserInputAnswers,
-  type UserInputOptionNote,
-} from '../../../../../shared/ide/userInputForm';
+// info ask 表单类型与解析（工具执行、续跑与事件载荷共用）
+import { parseAskForm } from '../../../../../shared/ide/askForm/parse';
+import type { AskSubmission } from '../../../../../shared/ide/askForm/types';
+import { resolveAskFormMedia } from './askFormMedia';
+import { readAskSettings } from './askSettings';
 import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
 import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
 import {
   readCapabilitySourceOverridesFromSettings,
   readSkillProviderOverridesFromSettings,
 } from '../ecosystem/capabilitySourcesService';
-// info request_user_input 工具输入契约（与团队规划器共用）
+// info ask 工具输入契约（与团队规划器共用）
 import {
-  REQUEST_USER_INPUT_DESCRIPTION,
-  requestUserInputInputSchema,
-  type RequestUserInputToolInput,
-} from './userInputToolSchema';
+  ASK_HEADLESS_MESSAGE,
+  ASK_NO_NAMED_CONTROLS_ERROR,
+  ASK_TOOL_DESCRIPTION,
+  askInputSchema,
+  formatAskResult,
+  type AskToolInput,
+} from './askToolSchema';
 import {
   buildBudgetTrimMarker,
   compactHistoryForSend,
@@ -6069,13 +6069,18 @@ function consumeGateResumeApproval(
 /** 消费恢复态用户输入响应（命中返回 answers + 备注并置空；非续跑轮返回 undefined） */
 function consumeGateResumeUserInput(
   interaction: IdeInteractionContext,
-): { answers: UserInputAnswers; optionNotes?: UserInputOptionNote[] } | undefined {
+): AskSubmission | undefined {
   if (interaction.gateResume?.kind !== 'user_input') {
     return undefined;
   }
-  const { answers, optionNotes } = interaction.gateResume;
+  const { data, optionNotes, timedOut, aborted } = interaction.gateResume;
   delete interaction.gateResume;
-  return { answers, ...(optionNotes ? { optionNotes } : {}) };
+  return {
+    data,
+    ...(optionNotes ? { optionNotes } : {}),
+    ...(timedOut ? { timedOut } : {}),
+    ...(aborted ? { aborted } : {}),
+  };
 }
 
 /** 消费恢复态计划提问响应（命中返回 answerText/skipped 并置空；非续跑轮返回 undefined） */
@@ -11253,53 +11258,46 @@ export async function buildIdeToolSet(
           executeCreateDirectory(input, lifecycleDeps),
       });
     }
-    // info 用户输入门：模型可主动向用户发起结构化提问（挂起等待渲染层 respond）
+    // info ask 门：模型用 HTML 表单主动向用户提问（挂起等待渲染层提交）
     if (interaction) {
-      set['request_user_input'] = aiTool({
-        ...toolDefs.get('request_user_input', () => ({
-          description: REQUEST_USER_INPUT_DESCRIPTION,
-          inputSchema: requestUserInputInputSchema,
+      set['ask'] = aiTool({
+        ...toolDefs.get('ask', () => ({
+          description: ASK_TOOL_DESCRIPTION,
+          inputSchema: askInputSchema,
         })),
-        execute: async (input: RequestUserInputToolInput): Promise<string> => {
-          const normalized = normalizeInteractionInput(input);
-          if (!normalized.ok) {
-            return `error: ${normalized.error}`;
+        execute: async (input: AskToolInput): Promise<string> => {
+          const rawForm = parseAskForm(input.html);
+          const named = rawForm.fields.filter((field) => field.name);
+          if (named.length === 0) {
+            return ASK_NO_NAMED_CONTROLS_ERROR;
           }
-          // info 续跑注入命中：按恢复响应直接返回答案，跳过二次挂起（SP-1 两段式续跑）
-          const resumedInput = consumeGateResumeUserInput(interaction);
-          if (resumedInput) {
-            return JSON.stringify(
-              {
-                answers: resumedInput.answers,
-                ...(resumedInput.optionNotes?.length
-                  ? { optionNotes: resumedInput.optionNotes }
-                  : {}),
-              },
-              null,
-              2,
-            );
+          // info 续跑注入命中：按恢复响应直接返回答案，跳过二次挂起与图片解析（SP-1 两段式续跑）
+          const resumed = consumeGateResumeUserInput(interaction);
+          if (resumed) {
+            return formatAskResult(resumed);
           }
+          // info 图片与内联 SVG 统一解析成数据 URL，渲染层无需读取本地文件
+          const form = await resolveAskFormMedia(rawForm, {
+            cwd: workspaceRoot ?? process.cwd(),
+            signal: interaction.signal,
+          });
           // info 子任务发起的提问：挂起期间任务标记 waiting_input（面板卡片即时切换，门解除回 running）
+          const askSettings = readAskSettings();
           if (interaction.agentId) {
             markSubAgentTaskWaiting(interaction.agentId, true);
           }
           try {
-            return await waitUserInput({
+            const submission = await waitUserInput({
               threadId: interaction.threadId,
               signal: interaction.signal,
               emit: (req) =>
                 pushIdeChatEvent(interaction.yunaWinId, {
                   type: 'user_input_request',
                   threadId: interaction.threadId,
-                  request: {
-                    requestId: req.requestId,
-                    agentId: req.agentId,
-                    agentTitle: req.agentTitle,
-                    questions: req.questions,
-                    createdAt: req.createdAt,
-                  },
+                  request: req,
                 }),
-              questions: normalized.questions,
+              html: input.html,
+              form,
               // info 子代理发起的提问：透传 agentId/agentTitle，渲染层弹框标注「来自子任务」
               ...(interaction.agentId
                 ? {
@@ -11307,8 +11305,10 @@ export async function buildIdeToolSet(
                     agentTitle: interaction.agentTitle ?? interaction.agentId,
                   }
                 : {}),
-              decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+              // info plan 模式不设超时（与上游语义一致），其余按设置超时 
+              decisionTimeoutMs: mode === 'plan' ? 0 : askSettings.timeoutMs,
             });
+            return formatAskResult(submission);
           } finally {
             if (interaction.agentId) {
               markSubAgentTaskWaiting(interaction.agentId, false);
@@ -11317,22 +11317,13 @@ export async function buildIdeToolSet(
         },
       });
     } else {
-      // info 无 UI 通道降级：不挂起等待，直接按默认值返回并列出仍需人工回答的字段
-      set['request_user_input'] = aiTool({
-        ...toolDefs.get('request_user_input', () => ({
-          description: REQUEST_USER_INPUT_DESCRIPTION,
-          inputSchema: requestUserInputInputSchema,
+      // info 无 UI 通道：保留工具名以共享提示缓存前缀，但明确告知无法等待用户
+      set['ask'] = aiTool({
+        ...toolDefs.get('ask', () => ({
+          description: ASK_TOOL_DESCRIPTION,
+          inputSchema: askInputSchema,
         })),
-        execute: async (input: RequestUserInputToolInput): Promise<string> => {
-          const normalized = normalizeInteractionInput(input);
-          if (!normalized.ok) {
-            return `error: ${normalized.error}`;
-          }
-          const payload = buildUserInputHeadlessPayload(
-            resolveUserInputQuestions(normalized.questions),
-          );
-          return JSON.stringify(payload, null, 2);
-        },
+        execute: async (): Promise<string> => ASK_HEADLESS_MESSAGE,
       });
     }
     // info Edge 独立浏览器宿主下移除：其页面在内置浏览器之外，Playwright 桥接必然失败
@@ -11342,7 +11333,7 @@ export async function buildIdeToolSet(
     }
     // info 计划模式工具组：提问门（3+1 选项协议）与结构化草稿提交（渲染层 PlanReviewPanel 消费）
     // info 提问门仅 plan/team 模式注册：渲染层提问卡仅覆盖这两模式，chat/agent 模式注册即死等
-    // info （无 UI 承载直到轮终态清门）；非计划场景的结构化提问由 request_user_input 承担
+    // info （无 UI 承载直到轮终态清门）；非计划场景的提问由 ask 承担
     if (interaction && (mode === 'plan' || mode === 'team')) {
       set['ask_plan_question'] = aiTool({
         ...toolDefs.get('ask_plan_question', () => ({
@@ -12483,7 +12474,7 @@ export async function buildIdeToolSet(
               // info 子代理工具面补齐终端 CLI 域门控（防派发恢复完整工作区工具面）
               applyThreadTerminalCliModeGating(subToolSet, threadId);
               // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门保留
-              // info 注册 request_user_input，子 agent 可向用户发起结构化提问；其余多轮主循环工具剥离）
+              // info 注册 ask，子 agent 可用 HTML 表单向用户提问；其余多轮主循环工具剥离）
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
               // info run_command/terminal 不剥离（子 agent 与主会话共用三档策略）：子 agent 与主会话共用三档策略与
               // info 同一审批流——ask 档经 agentId 审批事件透传，always 档直行（与主会话一致）
@@ -14228,7 +14219,7 @@ export async function buildIdeToolSet(
       });
       // info 已知取舍：有 TaskUpdate/send_input（向 running 任务追加消息/抢占续跑），
       // IDE 未引入——需要 queuedInputs 队列与流结束后自动续跑机制，改动面大且跨轮挂起风险与
-      // 「子代理不保留 request_user_input」同源；当前以 close+TaskCreate 重派覆盖多数场景
+      // 「子代理不保留 ask」同源；当前以 close+TaskCreate 重派覆盖多数场景
       set['resume_agent'] = aiTool({
         ...toolDefs.get('resume_agent', () => ({
           description:
@@ -15948,7 +15939,7 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '- 调用 write/edit 时，路径参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
   '- 检查代码库优先用 read/glob/grep；除确有必要，不要用 bash 读文件或做文件发现。',
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
-  '- 遇到无法从仓库或当前对话推断的用户决策时，用 request_user_input 向用户提问而不是猜测（单问也可，结构化选项更清晰）；不要自行假设关键设计决策。',
+  '- 遇到无法从仓库或当前对话推断的用户决策时，用 ask 提交 HTML 表单向用户提问而不是猜测（单问也可，结构化选项更清晰）；不要自行假设关键设计决策。',
   '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
   '',
   '## 子任务（TaskCreate/TaskList/TaskGet/TaskOutput/wait_agent/send_input/resume_agent/TaskStop）',
