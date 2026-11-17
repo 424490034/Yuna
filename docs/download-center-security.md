@@ -61,7 +61,7 @@
 | 未配置可信代理时忽略转发头 | 防止伪造 IP | 反向代理部署时显式配置可信代理 |
 | 历史签名与读取存在本地 TOCTOU | 本地文件系统能力 | 受控安装目录与操作系统 ACL |
 | 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记 `Unsigned`；新安装与更新默认拒绝 |
-| 依赖审计端点受镜像限制 | 当前 registry 镜像无 audit API | CI 使用官方 registry 执行 `pnpm audit --prod` 并留存结果 |
+| 依赖审计存在高危/严重项 | 官方 registry 快照 `2026-11-17`：critical 3、high 92、moderate 95、low 16；包含 `simple-git`、`proxy-addr`、`@modelcontextprotocol/sdk`、`axios`、`sharp`、`undici` 等 | 修复需升级依赖并更新 lockfile，当前仓库规则禁止修改 lockfile；待用户批准后升级并用 `pnpm run security:audit` 复核 |
 
 ## 8. 回归用例
 
@@ -76,7 +76,7 @@
 
 ## 9. 发布前检查
 
-1. 使用官方 registry 执行 `pnpm audit --prod`，高危为 0 或有书面接受记录。
+1. 执行 `pnpm run security:audit`：使用官方 registry 审计生产依赖，并写入 `build/security/audit.json` 与 `audit-summary.md`；存在 critical/high 时退出码为 1。高危为 0 或有书面接受记录。
 2. 复核反向代理是否配置可信代理、TLS 与入口 ACL。
 3. 复核备份、诊断包与日志不含令牌、密钥、Cookie、私网地址。
 4. 复核插件信任锚与撤销策略，确认旧密钥已按计划失效。

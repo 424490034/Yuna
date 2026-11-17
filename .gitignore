@@ -47,6 +47,7 @@ build/openclaw-plugins
 build/preinstalled-skills
 build/.preinstalled-skills-cache
 build/legal
+build/security
 dist-electron
 # 扩展宿主（Node 进程）构建期下载的源码与依赖（由 scripts/ext-host-node/build.mjs 自动获取，不入库）
 vendor/ext-host-node
