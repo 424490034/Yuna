@@ -3,7 +3,7 @@
  *
  * 口径：
  * - 模型未安装时抛 LOCAL_TTS_NOT_READY，由调度层回退系统语音；
- * - 文本按句子分片串行合成，片间可响应中断，避免长文本一次性占用推理；
+ * - 文本按句子分片串行合成，首片合成完成即开始播放，后续分片边播边合成；
  * - 合成与播放严格串行，后到请求排队；
  * - 音色与语速由入口 profile 解析后注入，引擎不读取设置。
  */
@@ -22,12 +22,7 @@ import { loadTtsPipeline } from '../../../inference/localVoicePipeline';
 import { isLocalTtsModelReady } from '../localTtsReadiness';
 import { splitKokoroChunks } from './kokoroChunks';
 import { playWavFile, stopWavPlayback } from './playAudio';
-import {
-  DEFAULT_TTS_SAMPLE_RATE,
-  concatAudioSamples,
-  encodeWav,
-  extractRawAudio,
-} from './ttsWav';
+import { encodeWav, extractRawAudio } from './ttsWav';
 import {
   TtsEngineError,
   createAbortError,
@@ -55,6 +50,9 @@ export interface KokoroTtsEngineDeps {
   /** 临时目录 */
   tempDir?: () => string;
 }
+
+/** 已入队未播完的分片上限（控制临时文件与播放进程数） */
+const MAX_PENDING_CHUNKS = 2;
 
 /** 默认 pipeline 加载 */
 async function loadKokoroPipeline(model: LocalTtsModelId): Promise<KokoroPipelineCallable> {
@@ -93,7 +91,7 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     return run;
   };
 
-  /** 合成全部文本分片并播放 */
+  /** 分片合成并逐片播放：首片就绪即播，后续分片边播边合成 */
   const synthesizeAndPlay = async (
     context: TtsSpeakContext,
     epoch: number,
@@ -123,11 +121,56 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     }
     const voice = resolveKokoroVoice(profile.localTtsVoice);
     const speed = rateToKokoroSpeed(profile.rate);
-    const samples: Float32Array[] = [];
-    let sampleRate = DEFAULT_TTS_SAMPLE_RATE;
+    /** 播放链：保证分片按合成顺序播放 */
+    let playback: Promise<void> = Promise.resolve();
+    /** 已入队未播完的分片（用于背压） */
+    const pendingPlays: Promise<void>[] = [];
+    /** 已产出的分片数 */
+    let produced = 0;
+
+    /** 写入一个分片并排入播放链 */
+    const enqueueChunk = async (
+      samples: Float32Array,
+      sampleRate: number,
+    ): Promise<void> => {
+      const filePath = path.join(tempDir(), `kokoro-tts-${randomUUID()}.wav`);
+      try {
+        await fs.promises.writeFile(
+          filePath,
+          encodeWav(samples, sampleRate, profile.volume),
+        );
+      } catch (error) {
+        throw new TtsEngineError(
+          'LOCAL_TTS_FAILED',
+          `Kokoro 音频写入失败：${toErrorMessage(error)}`,
+          error,
+        );
+      }
+      produced += 1;
+      playback = playback
+        .then(async () => {
+          // info 中断后已排队分片直接跳过，不再出声
+          if (epoch !== stopEpoch) {
+            return;
+          }
+          await play(filePath);
+        })
+        .finally(() => {
+          void fs.promises.unlink(filePath).catch(() => undefined);
+        });
+      pendingPlays.push(playback.catch(() => undefined));
+    };
+
     for (const chunk of splitKokoroChunks(context.text)) {
       if (epoch !== stopEpoch) {
         throw createAbortError();
+      }
+      // info 播放积压达到上限时先等最早一片播完，避免分片无限堆积
+      if (pendingPlays.length >= MAX_PENDING_CHUNKS) {
+        const oldest = pendingPlays.shift();
+        if (oldest) {
+          await oldest;
+        }
       }
       let result: unknown;
       try {
@@ -149,41 +192,25 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
         throw createAbortError();
       }
       const audio = extractRawAudio(result);
-      sampleRate = audio.sampleRate;
-      samples.push(audio.samples);
+      await enqueueChunk(audio.samples, audio.sampleRate);
     }
-    if (epoch !== stopEpoch) {
-      throw createAbortError();
-    }
-    const merged = concatAudioSamples(samples);
-    if (merged.length === 0) {
+    if (produced === 0) {
       throw new TtsEngineError('LOCAL_TTS_FAILED', 'Kokoro 未返回音频');
     }
-    const filePath = path.join(tempDir(), `kokoro-tts-${randomUUID()}.wav`);
     try {
-      await fs.promises.writeFile(
-        filePath,
-        encodeWav(merged, sampleRate, profile.volume),
-      );
+      await playback;
+    } catch (error) {
       if (epoch !== stopEpoch) {
         throw createAbortError();
-      }
-      await play(filePath);
-    } catch (error) {
-      if (error instanceof TtsEngineError) {
-        throw error;
       }
       throw new TtsEngineError(
         'LOCAL_TTS_FAILED',
         `Kokoro 播放失败：${toErrorMessage(error)}`,
         error,
       );
-    } finally {
-      try {
-        await fs.promises.unlink(filePath);
-      } catch {
-        // info 文件未创建或已清理
-      }
+    }
+    if (epoch !== stopEpoch) {
+      throw createAbortError();
     }
   };
 
