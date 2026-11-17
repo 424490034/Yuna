@@ -2,9 +2,10 @@
  * nonInteractiveEnvCore — 非交互命令环境统一注入（纯函数）。
  *
  * 目标：让智能体发起的命令不会被分页器、编辑器或凭据管理器的交互界面挂起。
- * - 全平台：分页器指向 cat、编辑器指向 true、关闭终端凭据提示；
- * - Windows：额外关闭 Git Credential Manager 交互并固定 Python UTF-8；
- * - POSIX：固定 C.UTF-8 区域设置，避免排序/数字格式随机器漂移。
+ * - 全平台：分页器指向 cat、编辑器指向 true、关闭终端凭据提示与 GCM 交互；
+ * - Windows：额外固定 Python UTF-8 控制台编码；
+ * - Linux/Windows：固定 C.UTF-8 区域设置，避免排序/数字格式随机器漂移；
+ * - macOS：固定系统可加载的 C 分类 + UTF-8 LC_CTYPE（系统无 C.UTF-8）。
  * 显式传入的 env 始终优先于默认值；Windows 键名按大小写不敏感合并。
  */
 
