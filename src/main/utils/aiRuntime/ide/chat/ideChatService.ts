@@ -1558,8 +1558,11 @@ import {
   TTSR_STREAM_MAX_CORRECTIONS,
   type TtsrStreamCoordinator,
   type TtsrStreamDecision,
+  type TtsrStreamSource,
 } from './streamRules/ttsrStreamCoordinator';
 import { resolveTtsrStreamRuleConfig } from './streamRules/ttsrSettingsCore';
+import { createTtsrAstMatcher } from './streamRules/ttsrAstMatcher';
+import { createTtsrJudge } from './streamRules/ttsrJudgeRunner';
 // info max_tokens 截断续写单轮判据（无可见文本/工具调用时停止，防思考空转烧 token）
 import {
   classifyMaxTokensRoundKind,
@@ -2831,6 +2834,38 @@ function quarantineSubagentReturn(text: string): string {
 }
 
 /** 判官尝试结果：文本 + 归一化用量（供成本门按真实 token 记账，缺失用量不记账） */
+/** 读取工具参数中的首个字符串字段 */
+function readToolStringField(
+  args: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/** 读取工具目标文件路径（用于结构匹配语言推断） */
+function readTtsrToolFilePath(args: Record<string, unknown>): string | undefined {
+  return readToolStringField(args, ['file_path', 'filePath', 'path', 'filename', 'file']);
+}
+
+/** 构建工具快照文本：优先取写入/替换后的源码正文 */
+function buildTtsrToolSnapshot(args: Record<string, unknown>): string | undefined {
+  return readToolStringField(args, [
+    'content',
+    'new_string',
+    'newString',
+    'newText',
+    'text',
+    'code',
+    'source',
+  ]);
+}
+
 function buildJudgeAttemptResult(text: string, usage: LanguageModelUsage): JudgmentAttemptResult {
   const normalized = extractStepUsage({ usage });
   return {
@@ -22249,6 +22284,12 @@ export async function runIdeChatTurn(
     });
     const ttsrCoordinator: TtsrStreamCoordinator = createTtsrStreamCoordinator({
       config: ttsrResolution.config,
+      astMatcher: createTtsrAstMatcher(),
+      // info 判官规则走辅助模型策略；策略关闭时不发起额外模型调用
+      judge: createTtsrJudge({
+        modelConfig: resolution.config,
+        enabled: readIdeAuxiliaryModelPolicy().judge !== 'off',
+      }),
       onTelemetry: (event) => {
         aiLogger.info(
           `[ide-ttsr] ${event.kind} rule=${event.ruleName ?? '-'} action=${event.action ?? '-'} stream=${event.streamKey ?? '-'}${event.reason ? ` reason=${event.reason}` : ''}${event.excerpt ? ` excerpt=${JSON.stringify(event.excerpt)}` : ''}`,
@@ -22260,9 +22301,13 @@ export async function runIdeChatTurn(
     }
     // info 待注入下一步请求尾部的规则纠正提示
     const ttsrPendingNotices: string[] = [];
-    // info 正文是否存在启用规则（缺省关闭时后续投喂直接直通）
+    // info 各来源是否存在启用规则（缺省关闭时后续投喂直接直通）
     const ttsrTextEnabled =
       ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('text');
+    const ttsrThinkingEnabled =
+      ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('thinking');
+    const ttsrToolEnabled =
+      ttsrCoordinator.enabled && ttsrCoordinator.hasRulesForSource('tool');
     // info 本轮已执行的中断纠偏次数
     let ttsrCorrectionRound = 0;
     // info 待续跑的中断纠偏指令
@@ -22283,6 +22328,21 @@ export async function runIdeChatTurn(
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
+    };
+    /** 消费规则中断并记录续跑指令 */
+    const handleTtsrInterrupt = (decision: TtsrStreamDecision): void => {
+      if (!decision.interrupt) {
+        return;
+      }
+      if (ttsrCorrectionRound < TTSR_STREAM_MAX_CORRECTIONS && decision.interruptCorrection) {
+        ttsrCorrectionRound += 1;
+        // info 直接消费规则引擎返回的续跑指令，避免宿主重复拼装
+        pendingTtsrCorrection = decision.interruptCorrection;
+        return;
+      }
+      aiLogger.warn(
+        `[ide-ttsr] 中断纠偏超帽: threadId=${threadId}, attempts=${ttsrCorrectionRound}`,
+      );
     };
     /** 投喂一个正文增量并返回可下发文本 */
     const pushTtsrText = (content: string, final = false): { text: string; interrupt: boolean } => {
@@ -22305,35 +22365,102 @@ export async function runIdeChatTurn(
         )}${decision.text}`;
       }
       emitTtsrDecision(decision);
-      if (!decision.interrupt) {
-        return { text: decision.text, interrupt: false };
+      handleTtsrInterrupt(decision);
+      return { text: decision.text, interrupt: decision.interrupt };
+    };
+    /** 投喂思考/工具来源（只做检测与纠正，不改写下发文本） */
+    const pushTtsrSource = (
+      streamKey: string,
+      source: TtsrStreamSource,
+      content: string,
+      final = false,
+    ): boolean => {
+      if (!ttsrCoordinator.enabled || !ttsrCoordinator.hasRulesForSource(source)) {
+        return false;
       }
-      if (ttsrCorrectionRound < TTSR_STREAM_MAX_CORRECTIONS && decision.interruptCorrection) {
-        ttsrCorrectionRound += 1;
-        // info 直接消费规则引擎返回的续跑指令，避免宿主重复拼装
-        pendingTtsrCorrection = decision.interruptCorrection;
-      } else {
-        aiLogger.warn(
-          `[ide-ttsr] 中断纠偏超帽: threadId=${threadId}, attempts=${ttsrCorrectionRound}`,
-        );
+      const decision = ttsrCoordinator.push({
+        streamKey,
+        source,
+        delta: content,
+        correctionAttempt: ttsrCorrectionRound + 1,
+        correctionMaxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
+        ...(final ? { final: true } : {}),
+      });
+      emitTtsrDecision(decision);
+      handleTtsrInterrupt(decision);
+      return decision.interrupt;
+    };
+    /** 投喂思考增量 */
+    const pushTtsrThinking = (content: string, final = false): boolean =>
+      ttsrThinkingEnabled ? pushTtsrSource('thinking', 'thinking', content, final) : false;
+    /** 投喂工具参数增量 */
+    const pushTtsrToolDelta = (toolCallId: string, delta: string): boolean => {
+      if (!ttsrToolEnabled || !toolCallId || !delta) {
+        return false;
       }
-      return { text: decision.text, interrupt: true };
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', delta);
+    };
+    /** 工具参数结束时冲刷工具流（触发跨块命中） */
+    const flushTtsrToolStream = (toolCallId: string): boolean => {
+      if (!ttsrToolEnabled || !toolCallId) {
+        return false;
+      }
+      return pushTtsrSource(`tool:${toolCallId}`, 'tool', '', true);
+    };
+    /** 工具快照结构匹配（ast-grep） */
+    const pushTtsrToolSnapshot = async (input: {
+      toolCallId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+    }): Promise<boolean> => {
+      if (!ttsrToolEnabled) {
+        return false;
+      }
+      const snapshot = buildTtsrToolSnapshot(input.args);
+      if (!snapshot) {
+        return false;
+      }
+      const filePath = readTtsrToolFilePath(input.args);
+      const decision = await ttsrCoordinator.pushAstSnapshot({
+        streamKey: `tool:${input.toolCallId}`,
+        snapshot,
+        toolName: input.toolName,
+        ...(filePath ? { filePath } : {}),
+        correctionAttempt: ttsrCorrectionRound + 1,
+        correctionMaxAttempts: TTSR_STREAM_MAX_CORRECTIONS,
+      });
+      emitTtsrDecision(decision);
+      handleTtsrInterrupt(decision);
+      return decision.interrupt;
+    };
+    /** 对完成输出执行判官规则 */
+    const runTtsrJudge = async (
+      content: string,
+      subject: string,
+      source: TtsrStreamSource = 'text',
+    ): Promise<void> => {
+      if (!ttsrCoordinator.enabled || content.trim().length === 0) {
+        return;
+      }
+      const decision = await ttsrCoordinator.judgeOutput({ content, subject, source });
+      emitTtsrDecision(decision);
     };
     /** 冲刷规则流滞留尾部 */
     const flushTtsrText = (): void => {
       const result = pushTtsrText('', true);
-      if (!result.text) {
-        return;
+      if (result.text) {
+        textAcc.text += result.text;
+        pushIdeChatEvent(yunaWinId, {
+          type: 'delta',
+          threadId,
+          text: result.text,
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+        feedStreamingReadAloud(threadId, result.text);
+        turnBuilder.appendText(result.text);
       }
-      textAcc.text += result.text;
-      pushIdeChatEvent(yunaWinId, {
-        type: 'delta',
-        threadId,
-        text: result.text,
-        ...(hasNonce ? { streamNonce } : {}),
-      });
-      feedStreamingReadAloud(threadId, result.text);
-      turnBuilder.appendText(result.text);
+      // info 判官规则只在完成后判定，结果作为下一步不中断提示
+      void runTtsrJudge(textAcc.text, '回复', 'text');
     };
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     // info 内联工具协议：在模型中间件层把文本协议还原为原生工具调用（SDK 步进循环内执行）
@@ -23461,7 +23588,9 @@ export async function runIdeChatTurn(
           }
           break;
         }
-        case 'think':
+        case 'think': {
+          // info 流中规则：思考流只做检测与纠正，不改写思考文本
+          const thinkingInterrupt = pushTtsrThinking(evt.content);
           // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
           turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
           // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
@@ -23473,7 +23602,11 @@ export async function runIdeChatTurn(
               ...(hasNonce ? { streamNonce } : {}),
             });
           }
+          if (thinkingInterrupt) {
+            break streamLoop;
+          }
           break;
+        }
         case 'tool-input-start': {
           // info 推测执行：read 类工具参数流起点登记（未启用会话时为 no-op）
           speculativeSession?.onToolInputStart(evt.toolCallId, evt.toolName);
@@ -23494,6 +23627,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-input-delta': {
+          // info 流中规则：工具参数增量进入工具作用域（跨块命中在 tool-call 冲刷）
+          const toolDeltaInterrupt = pushTtsrToolDelta(evt.toolCallId ?? '', evt.delta);
           // info 推测执行：read 类工具参数增量喂入（部分 JSON 提取路径后提前登记候选）
           speculativeSession?.onToolInputDelta(evt.toolCallId, evt.delta);
           // info 参数增量：仅活跃写类工具 + 未超上限（超限静默停止，UI 显示已收到的部分）
@@ -23511,6 +23646,9 @@ export async function runIdeChatTurn(
               index: streamingArgIndex,
               ...(hasNonce ? { streamNonce } : {}),
             });
+          }
+          if (toolDeltaInterrupt) {
+            break streamLoop;
           }
           break;
         }
@@ -23569,6 +23707,16 @@ export async function runIdeChatTurn(
             phase: 'executing',
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 流中规则：参数流结束冲刷工具作用域，并对写类快照做结构匹配
+          const toolRegexInterrupt = flushTtsrToolStream(evt.toolCallId ?? '');
+          const toolAstInterrupt = await pushTtsrToolSnapshot({
+            toolCallId: evt.toolCallId ?? evt.toolName,
+            toolName: evt.toolName,
+            args: (evt.args ?? {}) as Record<string, unknown>,
+          });
+          if (toolRegexInterrupt || toolAstInterrupt) {
+            break streamLoop;
+          }
           break;
         }
         case 'tool-result': {
@@ -23583,6 +23731,8 @@ export async function runIdeChatTurn(
           }
           // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
           const extracted = extractToolResultPayload(evt.result);
+          // info 流中规则：工具完成输出走判官规则（命中只注入下一步提示）
+          void runTtsrJudge(extracted.resultText, `工具 ${evt.toolName} 结果`, 'tool');
           // info 超大结果落盘：写盘 + preview 替换，
           // 模型经 read_file 回读完整原文；失败降级内存截断不中断回合
           const persisted = await persistLargeToolResultIfNeeded({
@@ -24337,6 +24487,8 @@ export async function runIdeChatTurn(
       }).catch(() => undefined);
       // info 流中规则：新响应重新开流，清掉上一响应的中断/缓冲区
       ttsrCoordinator.resetStream('assistant');
+      // info 续跑是新的响应边界，思考流缓冲同步重置（每轮一次抑制不清）
+      ttsrCoordinator.resetStream('thinking');
       streamResult = streamText({
         ...streamBaseParams,
         messages: turnMessages,

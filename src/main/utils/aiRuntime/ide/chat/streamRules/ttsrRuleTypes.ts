@@ -5,8 +5,8 @@
  * 中断续跑或文本替换；全局默认关闭，开启后可再用白名单收窄。
  */
 
-/** 规则匹配的流来源（当前仅正文增量有生产投喂点） */
-export type TtsrStreamSource = 'text';
+/** 规则匹配的流来源（正文 / 思考 / 工具参数） */
+export type TtsrStreamSource = 'text' | 'thinking' | 'tool';
 
 /** 纠偏动作：warn=注入纠正提示，interrupt=中断当前流并续跑，replace=替换命中文本 */
 export type TtsrStreamAction = 'warn' | 'interrupt' | 'replace';
@@ -18,10 +18,14 @@ export type TtsrRepeatPolicy = 'once' | 'always' | number;
 export interface TtsrStreamRule {
   /** 规则唯一名（白名单与遥测使用） */
   name: string;
-  /** 正则表达式源（单条或多条） */
-  pattern: string | readonly string[];
+  /** 正则表达式源（单条或多条；与 astCondition/question 至少一项） */
+  pattern?: string | readonly string[];
   /** 正则标志（缺省自动补 g） */
   flags?: string;
+  /** ast-grep 结构模式（工具快照使用，支持 $NAME/$$$NAME 元变量） */
+  astCondition?: string | readonly string[];
+  /** 判官问题（完成后判定，命中只做不中断提示） */
+  question?: string;
   /** 纠偏动作（缺省按 replacement 推断） */
   action?: TtsrStreamAction;
   /** 生效来源（缺省仅正文） */
@@ -58,6 +62,10 @@ export interface CompiledTtsrStreamRule {
   patterns: readonly string[];
   /** 正则标志 */
   flags: string;
+  /** ast-grep 结构模式清单 */
+  astPatterns: readonly string[];
+  /** 判官问题（存在时不参与流中正则匹配） */
+  question?: string;
   /** 纠偏动作 */
   action: TtsrStreamAction;
   /** 生效来源集合 */
@@ -90,9 +98,9 @@ export interface TtsrStreamMatch {
   action: TtsrStreamAction;
   /** 命中片段（截断） */
   excerpt: string;
-  /** 命中起点（流缓冲内偏移） */
+  /** 命中起点（流缓冲内偏移；结构/判官命中为 -1） */
   start: number;
-  /** 命中终点 */
+  /** 命中终点（流缓冲内偏移；结构/判官命中为 -1） */
   end: number;
   /** 替换是否已生效 */
   applied: boolean;
@@ -154,6 +162,60 @@ export interface TtsrStreamDecision {
   interruptCorrection?: string;
 }
 
+/** ast-grep 匹配输入 */
+export interface TtsrAstMatchInput {
+  /** 工具快照文本 */
+  snapshot: string;
+  /** 结构模式清单 */
+  patterns: readonly string[];
+  /** 关联文件路径（用于推断语言） */
+  filePath?: string;
+  /** 工具名（观测用） */
+  toolName?: string;
+}
+
+/** ast-grep 匹配器（异步，便于走原生/worker 实现） */
+export type TtsrAstMatcher = (input: TtsrAstMatchInput) => Promise<boolean>;
+
+/** 判官输入 */
+export interface TtsrJudgeInput {
+  /** 规则自带问题 */
+  question: string;
+  /** 已完成输出正文 */
+  content: string;
+  /** 输出主题（回复 / 工具调用等） */
+  subject: string;
+}
+
+/** 判官返回值：yes 概率（0~1） */
+export type TtsrJudge = (input: TtsrJudgeInput) => Promise<number>;
+
+/** 结构快照投喂输入 */
+export interface TtsrAstSnapshotInput {
+  /** 流隔离标识 */
+  streamKey: string;
+  /** 工具快照文本 */
+  snapshot: string;
+  /** 工具名 */
+  toolName?: string;
+  /** 关联文件路径 */
+  filePath?: string;
+  /** 中断纠偏当前尝试次数（缺省 1） */
+  correctionAttempt?: number;
+  /** 中断纠偏次数上限（缺省内置上限） */
+  correctionMaxAttempts?: number;
+}
+
+/** 判官输出投喂输入 */
+export interface TtsrJudgeOutputInput {
+  /** 已完成输出正文 */
+  content: string;
+  /** 输出主题 */
+  subject: string;
+  /** 流来源（缺省正文） */
+  source?: TtsrStreamSource;
+}
+
 /** 引擎统计 */
 export interface TtsrStreamStats {
   /** 当前活跃流数 */
@@ -168,6 +230,10 @@ export interface TtsrStreamStats {
   replacements: number;
   /** 迟到命中次数 */
   lateMatches: number;
+  /** 结构命中次数 */
+  astMatches: number;
+  /** 判官命中次数 */
+  judgedMatches: number;
 }
 
 /** 缺省输出滞留字符数 */
@@ -187,3 +253,12 @@ export const TTSR_STREAM_EXCERPT_MAX_CHARS = 120;
 
 /** 每轮中断纠偏上限 */
 export const TTSR_STREAM_MAX_CORRECTIONS = 2;
+
+/** ast-grep 最小快照长度（过短视为无效） */
+export const TTSR_AST_MIN_SNAPSHOT_CHARS = 1;
+
+/** 判官输入正文上限（字符） */
+export const TTSR_JUDGE_MAX_CONTENT_CHARS = 12_000;
+
+/** 判官命中阈值（yes 概率） */
+export const TTSR_JUDGE_THRESHOLD = 0.7;

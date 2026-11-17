@@ -95,14 +95,21 @@ function normalizeAnthropicMessageThreads(value: unknown): unknown {
   };
 }
 
-// info 单条流规则形状判定（名称非空且模式为字符串或数组）
+// info 单条流规则形状判定（名称非空，且正则/结构模式或判官问题至少一项）
 function isStreamRuleRecord(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value) || typeof value.name !== 'string' || !value.name.trim()) {
     return false;
   }
-  return typeof value.pattern === 'string'
-    ? value.pattern.trim().length > 0
-    : Array.isArray(value.pattern);
+  const hasPattern =
+    typeof value.pattern === 'string'
+      ? value.pattern.trim().length > 0
+      : Array.isArray(value.pattern);
+  const hasAst =
+    typeof value.astCondition === 'string'
+      ? value.astCondition.trim().length > 0
+      : Array.isArray(value.astCondition);
+  const hasQuestion = typeof value.question === 'string' && value.question.trim().length > 0;
+  return hasPattern || hasAst || hasQuestion;
 }
 
 // info 流中规则设置校验（形状与关键字段类型）

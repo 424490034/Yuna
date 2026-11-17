@@ -91,7 +91,7 @@ describe('流规则 · 单块多次替换', () => {
 });
 
 describe('流规则 · 并发流隔离', () => {
-  it('不同流的缓冲与抑制状态互不影响', () => {
+  it('不同流缓冲隔离但 once 规则每轮最多一次', () => {
     const coordinator = makeCoordinator();
     const result = feed(coordinator, [
       { key: 'a', delta: 'DANGER' },
@@ -99,17 +99,17 @@ describe('流规则 · 并发流隔离', () => {
       { key: 'a', delta: 'DANGER', final: true },
       { key: 'b', delta: 'DANGER', final: true },
     ]);
-    expect(result.matches).toHaveLength(2);
-    expect(result.matches.map((match) => match.ruleName)).toEqual(['no-danger', 'no-danger']);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].ruleName).toBe('no-danger');
     expect(coordinator.getStats().streams).toBe(0);
   });
 
-  it('单流重置后可以重新触发', () => {
+  it('单流重置不重置每轮一次抑制', () => {
     const coordinator = makeCoordinator();
     feed(coordinator, [{ key: 'a', delta: 'DANGER' }]);
     coordinator.resetStream('a');
     const again = feed(coordinator, [{ key: 'a', delta: 'DANGER', final: true }]);
-    expect(again.matches).toHaveLength(1);
+    expect(again.matches).toEqual([]);
   });
 });
 
