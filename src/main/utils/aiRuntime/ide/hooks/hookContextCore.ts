@@ -13,6 +13,9 @@ export const HOOK_CONTEXT_DISCARD_REASON = 'no-next-turn-injection';
 /** 单作用域待注入上下文上限 */
 export const HOOK_CONTEXT_QUEUE_MAX_ITEMS = 20;
 
+/** 待注入上下文作用域上限（线程/代理维度，FIFO 淘汰防长期会话增长） */
+export const HOOK_CONTEXT_MAX_SCOPES = 200;
+
 /** 上下文队列作用域（会话 + 可选代理 id，主子代理互不串扰） */
 export interface HookContextScope {
   /** 会话线程 id */
@@ -41,6 +44,16 @@ export function enqueueHookAdditionalContext(
 ): void {
   if (!scopeKey || contexts.length === 0) {
     return;
+  }
+  // info 新作用域先做容量保障：超上限按写入顺序淘汰最早作用域
+  if (!pendingHookContexts.has(scopeKey)) {
+    while (pendingHookContexts.size >= HOOK_CONTEXT_MAX_SCOPES) {
+      const oldest = pendingHookContexts.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      pendingHookContexts.delete(oldest.value);
+    }
   }
   const queue = pendingHookContexts.get(scopeKey) ?? [];
   for (const value of contexts) {
