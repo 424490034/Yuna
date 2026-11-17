@@ -163,6 +163,7 @@ import {
 } from '../../../aiRuntime/ide/review/reviewCheckoutService';
 import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTargetCore';
 import { formatReviewReport } from '../../../aiRuntime/ide/review/reviewResultCore';
+import { recordReviewShardUsages } from '../../../aiRuntime/ide/review/reviewCostService';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
@@ -259,7 +260,7 @@ import { splitSpeechChunks } from './voiceRpc';
 // info 语音转写（复用现有 GPT 音频代理）
 import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
 // info 运行时调试包（事件/耗时/用量）
-import { writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
+import { recordTurnUsage, writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
 // info 压缩/等待指标计数器（指标核对数据源）
 import { readMetricsCounters } from '../../../aiRuntime/ide/stats/metricsCountersCore';
 // info 浏览器命令指标（只读进程内窗口）
@@ -624,6 +625,7 @@ import {
   readThreadTurnContextMetrics,
   readUsageStatsRange,
   recordAgentLineDelta,
+  recordUsageEvent,
 } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
@@ -8157,6 +8159,41 @@ function reportReviewOutcome(yunaWinId: string, threadId: string, outcome: CodeR
 }
 
 /**
+ * 把审查分片用量写入父会话：用量事件、成本归因与成本闸三路同键入账，
+ * 同一审查批次的分片重复上报只计一次。
+ */
+function recordReviewOutcomeUsage(
+  threadId: string,
+  reviewId: string,
+  outcome: CodeReviewOutcome,
+): void {
+  if (outcome.shardUsages.length === 0) {
+    return;
+  }
+  recordReviewShardUsages({
+    threadId,
+    reviewId,
+    shards: outcome.shardUsages,
+    sinks: {
+      recordUsageEvent: (event) => recordUsageEvent(event),
+      recordTurnUsage: (input) => {
+        recordTurnUsage(input);
+      },
+      recordCostGateTurn: (input) => {
+        costGateStore.recordTurn({
+          threadId,
+          modelId: input.modelId,
+          usage: input.usage,
+          usageKey: input.usageKey,
+          ...resolveCostGatePricing(),
+          nowMs: input.nowMs,
+        });
+      },
+    },
+  });
+}
+
+/**
  * /review 命令：主进程解析审查目标（工作区 / 外部 checkout / PR），
  * 只读采集 diff 并并行审查，结果作为助手消息返回；修复由用户确认后通过普通轮次执行。
  */
@@ -8201,6 +8238,8 @@ function interceptReviewCommand(yunaWinId: string, threadId: string, args: strin
         ...(repositoryInstruction ? { repositoryInstruction } : {}),
         resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
       });
+      // info 审查分片成本按父会话归集：先入账再回写结论，关闭/失败分片不产生用量
+      recordReviewOutcomeUsage(threadId, randomUUID(), outcome);
       reportReviewOutcome(yunaWinId, threadId, outcome);
     } catch (error) {
       appendCompactCommandResult(
