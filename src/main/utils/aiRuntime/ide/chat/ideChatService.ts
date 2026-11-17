@@ -587,6 +587,7 @@ import {
   type ContextPromptSegment,
   type ContextPromptToolSource,
 } from './contextReportCore';
+import { resolvePromptSourceSlots } from './contextPromptSlotsCore';
 // info 稳定前缀指纹：真实 wire tools/system 字节一致性可观测（工具变更即失效）
 import { computeStablePrefix } from './contextEntries/stablePrefix';
 // info 稳定前缀轮次复用（生产接线）：冻结前缀 + 压缩前缀产物驻留复用
@@ -21967,6 +21968,8 @@ export async function runIdeChatTurn(
       dynamicSegmentId: 'dynamic',
       countTokens: (text) => estimateTextTokens(text, tokenContext),
     });
+    // info 槽位按最终生效段解析一次并随快照记录：报告直接消费区间，不二次扫描防漂移
+    const promptSourceResolution = resolvePromptSourceSlots(promptSegments, promptSources);
     // info 工具定义逐个计量，明细合计不超过工具整体估算
     const promptToolSources: ContextPromptToolSource[] = turnToolNames.map((name) => {
       const tool = (sendTools as Record<string, unknown>)[name];
@@ -21988,6 +21991,7 @@ export async function runIdeChatTurn(
               sources: promptSources,
               tools: promptToolSources,
               toolsBudget: promptToolBudget,
+              resolved: promptSourceResolution,
             },
           }
         : {}),

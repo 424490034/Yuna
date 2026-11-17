@@ -7,6 +7,7 @@ import {
   parsePromptSourceRecords,
   type ContextPromptSegment,
 } from '../contextReportCore';
+import { resolvePromptSourceSlots } from '../contextPromptSlotsCore';
 
 /** 构造分类测试的提示词段 */
 function baseSegments(): ContextPromptSegment[] {
@@ -201,6 +202,64 @@ describe('buildContextSourceReport', () => {
     expect(report.sections.find((section) => section.id === 'instruction-files')?.items).toEqual([]);
     expect(report.sections.find((section) => section.id === 'skills')?.items).toEqual([]);
     expect(formatContextPromptSourceReport(report)).toContain('Notes');
+  });
+
+  it('报告消费装配期槽位并透出与实发一致的区间', () => {
+    const segments = baseSegments();
+    const sources = [
+      {
+        id: 'file-1',
+        category: 'instruction-files' as const,
+        label: 'AGENTS.md',
+        path: 'AGENTS.md',
+        segmentId: 'project',
+        fragment: '--- AGENTS.md ---\nFollow rules',
+        tokens: 20,
+      },
+    ];
+    const resolved = resolvePromptSourceSlots(segments, sources);
+    const report = buildContextSourceReport({ segments, sources, tools: [], resolved });
+    const item = report.sections
+      .find((section) => section.id === 'instruction-files')
+      ?.items[0];
+    expect(item?.range).toEqual({
+      segmentId: 'project',
+      start: segments[1].text.indexOf(sources[0].fragment),
+      end: segments[1].text.indexOf(sources[0].fragment) + sources[0].fragment.length,
+    });
+    expect(
+      segments[1].text.slice(item?.range?.start, item?.range?.end),
+    ).toBe(sources[0].fragment);
+    expect(report.complete).toBe(true);
+  });
+
+  it('已记录槽位为权威：构建后片段文本变化不再重扫', () => {
+    const segments = baseSegments();
+    const recorded = [
+      {
+        id: 'file-1',
+        category: 'instruction-files' as const,
+        label: 'AGENTS.md',
+        path: 'AGENTS.md',
+        segmentId: 'project',
+        fragment: '--- AGENTS.md ---\nFollow rules',
+        tokens: 20,
+      },
+    ];
+    const resolved = resolvePromptSourceSlots(segments, recorded);
+    const report = buildContextSourceReport({
+      segments,
+      sources: [{ ...recorded[0], fragment: 'stale fragment text' }],
+      tools: [],
+      resolved,
+    });
+    const item = report.sections
+      .find((section) => section.id === 'instruction-files')
+      ?.items[0];
+    expect(item?.label).toBe('AGENTS.md');
+    expect(item?.tokens).toBe(20);
+    expect(item?.range?.start).toBe(segments[1].text.indexOf(recorded[0].fragment));
+    expect(report.complete).toBe(true);
   });
 
   it('跨类别合计不超过实际注入量', () => {
