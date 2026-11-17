@@ -1354,6 +1354,12 @@ import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
 } from './skillManualOnlyCore';
+import {
+  resolveSkillSessionNotice,
+  resolveStableSkillsIndexBlock,
+  type SkillIndexSnapshotState,
+  type SkillSessionNoticeState,
+} from './skillSessionNoticeCore';
 // info 子代理上下文规则过滤：按 basename 排除 AGENTS.md（默认），保留 RULES/alwaysApply
 import { filterSubagentContextRules } from './subagentContextRuleCore';
 import {
@@ -5864,6 +5870,36 @@ function syncProcessSkills(
 }
 
 /**
+ * 稳定线程技能展示面：
+ * - 技能索引块冻结为会话起始字节，描述变化不再重写 system 前缀；
+ * - 技能新增/描述变化/移除以增量公告进入轮次易变尾。
+ *
+ * @param params 线程、装配技能与当前索引块
+ * @returns 稳定索引块与会话公告
+ */
+function stabilizeThreadSkillPresentation(params: {
+  threadId?: string;
+  skills: readonly AgentPrepSkill[];
+  skillsIndexBlock: string | null;
+}): { skillsIndexBlock: string | null; notice: string | null } {
+  const { threadId } = params;
+  if (!threadId) {
+    return { skillsIndexBlock: params.skillsIndexBlock, notice: null };
+  }
+  const index = resolveStableSkillsIndexBlock(
+    threadSkillIndexSnapshot.get(threadId),
+    params.skillsIndexBlock,
+  );
+  threadSkillIndexSnapshot.set(threadId, index.state);
+  const notice = resolveSkillSessionNotice({
+    state: threadSkillSessionNotice.get(threadId),
+    skills: params.skills,
+  });
+  threadSkillSessionNotice.set(threadId, notice.state);
+  return { skillsIndexBlock: index.block, notice: notice.notice };
+}
+
+/**
  * 重跑技能收集（skill:// 重发现缝）：磁盘 → 设置域补位 → 插件合并 → 宿主继承，
  * 与轮次装配同序；供 setSkillRediscoveryHook 注入（读取时清单漂移即重同步）。
  * @param workspaceRoot 工作区根
@@ -6085,6 +6121,12 @@ async function buildTurnSystemAppend(
         `rules=${prep.rulesSystemBlock?.length ?? 0} configured=${(prep.configuredRuleBlocks ?? []).reduce((n, b) => n + b.length, 0)} ` +
         `rulesIndex=${prep.rulesIndexBlock?.length ?? 0}`,
     );
+    // info 技能会话公告与索引前缀冻结：描述变化只发增量公告，不重写 system 技能索引
+    const skillPresentation = stabilizeThreadSkillPresentation({
+      ...(threadId ? { threadId } : {}),
+      skills,
+      skillsIndexBlock: prep.skillsIndexBlock,
+    });
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
     if (skillHitForStats) {
@@ -6151,8 +6193,12 @@ async function buildTurnSystemAppend(
       volatileBlocks.push(prep.modelMentionBlock);
     }
     // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
-    if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
-      stableBlocks.push(prep.skillsIndexBlock);
+    if (skillPresentation.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
+      stableBlocks.push(skillPresentation.skillsIndexBlock);
+    }
+    // info 技能会话公告：新增/描述更新/移除进入轮次易变尾，system 前缀保持会话起始快照
+    if (skillPresentation.notice) {
+      turnContextBlocks.push(skillPresentation.notice);
     }
     if (prep.rulesSystemBlock) {
       stableBlocks.push(prep.rulesSystemBlock);
@@ -6217,7 +6263,7 @@ async function buildTurnSystemAppend(
       preparedUserText: prep.userText,
       rulesSystemBlock: prep.rulesSystemBlock,
       configuredRuleBlocks: prep.configuredRuleBlocks,
-      skillsIndexBlock: prep.skillsIndexBlock,
+      skillsIndexBlock: skillPresentation.skillsIndexBlock,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
       ...(skillHitForStats
         ? { usedSkillSlug: skillHitForStats.skill.slug }
@@ -16744,11 +16790,20 @@ const threadBaseSystemCache = createThreadScopedSnapshotCache<{
 /** 线程级记忆召回块快照（线程内只召回一次，跨轮复用同一块字节，消除每轮辅助模型调用） */
 const threadRecallBlockCache = createThreadScopedSnapshotCache<string>();
 
+/** 线程级技能索引前缀快照（会话起始字节恒定，描述变化不重写 system 前缀） */
+const threadSkillIndexSnapshot = createThreadScopedRegistry<SkillIndexSnapshotState>(500);
+
+/** 线程级技能会话公告基线（只公告新增/更新/移除差异） */
+const threadSkillSessionNotice = createThreadScopedRegistry<SkillSessionNoticeState>(500);
+
 /** 提示词覆盖变更联动：清空线程级上下文快照与工具定义/describe 缓存（下一轮按新指纹重建，保证覆盖文本生效） */
 export function clearThreadWorkspaceContextCache(): void {
   threadWorkspaceContextCache.clear();
   threadBaseSystemCache.clear();
   threadRecallBlockCache.clear();
+  // info 技能索引/公告基线同步清空：设置变更后按新技能面重建，避免旧快照继续冻结
+  threadSkillIndexSnapshot.clear();
+  threadSkillSessionNotice.clear();
   clearIdeToolDefCaches();
   clearIdeNativeDescribeCache();
 }

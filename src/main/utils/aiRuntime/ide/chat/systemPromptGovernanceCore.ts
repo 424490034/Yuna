@@ -6,6 +6,7 @@
 
 import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
+import { truncateSkillDescription } from './skillDescriptionCore';
 
 /** 技能索引字节预算（索引块目录级护栏，防超长 description 列表撑爆前缀） */
 export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
@@ -57,7 +58,7 @@ export function renderSkillsIndexBlock(
     const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
     const cappedDesc =
       descriptionCap !== undefined && desc.length > descriptionCap
-        ? `${desc.slice(0, descriptionCap)}…`
+        ? truncateSkillDescription(desc, descriptionCap)
         : desc;
     // info 读取入口统一 skill://（插件/工作区外技能模型无法 glob 定位，
     // skill:// 由协议 handler 按装配清单寻址，覆盖全部来源）
