@@ -8,9 +8,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import type {
-  IdentityProvider,
-  Principal,
+import {
+  createOperatorPrincipal,
+  type IdentityProvider,
+  type Principal,
 } from '../principal';
 import { normalizeRoles, type Role } from '../roles';
 
@@ -155,7 +156,11 @@ const normalizeRecord = (value: unknown): SessionRecord | null => {
     return null;
   }
   const provider: IdentityProvider =
-    value.provider === 'ldap' ? 'ldap' : 'oidc';
+    value.provider === 'operator'
+      ? 'operator'
+      : value.provider === 'ldap'
+        ? 'ldap'
+        : 'oidc';
   return {
     id: value.id,
     tokenHash: value.tokenHash,
@@ -299,6 +304,9 @@ export const createSessionStore = (
       if (timestamp - record.lastSeenAt >= 60 * 1000) {
         record.lastSeenAt = timestamp;
         persist();
+      }
+      if (record.provider === 'operator') {
+        return createOperatorPrincipal('session', record.tenantId);
       }
       return {
         id: record.principalId,

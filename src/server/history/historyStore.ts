@@ -14,6 +14,11 @@ import {
 import { writeFileAtomically } from '../utils/atomicFile';
 import { openSqliteDatabase, type SqliteOpenResult } from './sqliteDriver';
 import {
+  isDatabaseCorruption,
+  quarantineDatabase,
+  type QuarantineResult,
+} from './quarantine';
+import {
   CURRENT_SQLITE_SCHEMA_VERSION,
   HistorySchemaTooNewError,
   JSON_HISTORY_MIGRATION_KEY,
@@ -223,6 +228,10 @@ export class HybridHistoryStore
   private ready: Promise<void> | null = null;
   /** 健康状态 */
   private status: HistoryStoreStatus;
+  /** 最近一次损坏库隔离结果 */
+  private lastQuarantine: QuarantineResult | null = null;
+  /** 是否正在执行一键重建 */
+  private rebuilding = false;
 
   constructor(
     filePath: string,
@@ -269,52 +278,105 @@ export class HybridHistoryStore
    * 初始化 SQLite 并迁移 JSON 历史
    */
   private async initialize(): Promise<void> {
-    let opened: SqliteOpenResult | null = null;
-    try {
-      opened = this.openDatabase(this.dbFile);
+    if (!this.rebuilding) {
+      this.lastQuarantine = null;
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const opened = this.openDatabase(this.dbFile);
       if (!opened.db) {
-        this.markDegraded(opened.error || 'SQLite 不可用');
+        const message = opened.error || 'SQLite 不可用';
+        if (attempt === 0 && this.tryQuarantine(message)) {
+          continue;
+        }
+        this.markDegraded(message);
         return;
       }
-      const store = new SqliteHistoryStore(opened.db, {
-        maxRecords: this.maxRecords,
-        policy: this.policy,
-      });
-      store.init();
-      const records = await this.json.read();
-      const migrated = store.migrateFromJson(records);
-      this.sqlite = store;
-      this.status = {
-        sqliteAvailable: true,
-        degraded: false,
-        driver: opened.driver,
-        dbFile: this.dbFile,
-        error: '',
-        migrationApplied:
-          migrated || store.hasMigration(JSON_HISTORY_MIGRATION_KEY),
-        schemaVersion: store.getSchemaVersion(),
-        supportedSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
-        schemaState: 'ok',
-      };
-    } catch (error) {
-      if (opened?.db) {
+      try {
+        await this.applyOpenedDatabase(opened);
+        return;
+      } catch (error) {
         try {
           opened.db.close();
         } catch {
           // 关闭失败时保留原始异常
         }
+        if (error instanceof HistorySchemaTooNewError) {
+          this.status = {
+            ...this.status,
+            schemaVersion: error.currentVersion,
+            supportedSchemaVersion: error.supportedVersion,
+            schemaState: 'newer',
+          };
+          this.markDegraded(error.message);
+          return;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt === 0 && this.tryQuarantine(message)) {
+          continue;
+        }
+        this.markDegraded(message);
+        return;
       }
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof HistorySchemaTooNewError) {
-        this.status = {
-          ...this.status,
-          schemaVersion: error.currentVersion,
-          supportedSchemaVersion: error.supportedVersion,
-          schemaState: 'newer',
-        };
-      }
-      this.markDegraded(message);
     }
+  }
+
+  /**
+   * 尝试隔离损坏数据库
+   * @param message 打开或初始化错误
+   * @returns 是否已隔离并需要重试
+   */
+  private tryQuarantine(message: string): boolean {
+    if (!isDatabaseCorruption(message)) {
+      return false;
+    }
+    try {
+      const quarantined = quarantineDatabase(this.dbFile);
+      if (!quarantined) {
+        return false;
+      }
+      this.lastQuarantine = quarantined;
+      logWarn(
+        `[yuna-server] 历史数据库已隔离到 ${quarantined.quarantinedPath}`,
+      );
+      return true;
+    } catch (error) {
+      logWarn(
+        `[yuna-server] 历史数据库隔离失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * 应用已打开的数据库并迁移 JSON 历史
+   * @param opened 打开结果
+   */
+  private async applyOpenedDatabase(opened: SqliteOpenResult): Promise<void> {
+    if (!opened.db) {
+      throw new Error(opened.error || 'SQLite 不可用');
+    }
+    const store = new SqliteHistoryStore(opened.db, {
+      maxRecords: this.maxRecords,
+      policy: this.policy,
+    });
+    store.init();
+    const records = await this.json.read();
+    const migrated = store.migrateFromJson(records);
+    this.sqlite = store;
+    this.status = {
+      sqliteAvailable: true,
+      degraded: false,
+      driver: opened.driver,
+      dbFile: this.dbFile,
+      error: '',
+      migrationApplied:
+        migrated || store.hasMigration(JSON_HISTORY_MIGRATION_KEY),
+      schemaVersion: store.getSchemaVersion(),
+      supportedSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+      schemaState: 'ok',
+      quarantineFile: this.lastQuarantine?.quarantinedPath,
+      recovered: this.lastQuarantine !== null,
+    };
   }
 
   /**
@@ -647,6 +709,43 @@ export class HybridHistoryStore
    */
   async getStatus(): Promise<HistoryStoreStatus> {
     await this.ensureReady();
+    return { ...this.status };
+  }
+
+  /**
+   * 隔离当前数据库并依据 JSON 历史重建
+   * @returns 重建后的健康状态
+   */
+  async rebuildDatabase(): Promise<HistoryStoreStatus> {
+    if (this.sqlite) {
+      try {
+        this.sqlite.close();
+      } catch {
+        // 关闭失败时继续隔离
+      }
+      this.sqlite = null;
+    }
+    try {
+      const quarantined = quarantineDatabase(this.dbFile);
+      this.lastQuarantine = quarantined;
+      if (quarantined) {
+        logWarn(
+          `[yuna-server] 历史数据库已隔离到 ${quarantined.quarantinedPath}`,
+        );
+      }
+    } catch (error) {
+      this.lastQuarantine = null;
+      logWarn(
+        `[yuna-server] 历史数据库隔离失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    this.ready = null;
+    this.rebuilding = true;
+    try {
+      await this.ensureReady();
+    } finally {
+      this.rebuilding = false;
+    }
     return { ...this.status };
   }
 

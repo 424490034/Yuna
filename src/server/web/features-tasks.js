@@ -212,6 +212,7 @@
         method: 'GET',
         headers: headers,
         cache: 'no-store',
+        credentials: 'same-origin',
         signal: controller ? controller.signal : undefined,
       });
       if (
@@ -280,12 +281,7 @@
     stopTaskStream();
     var controller = new window.AbortController();
     streamController = controller;
-    var headers = {};
-    var token = ctx.api.getToken ? ctx.api.getToken() : '';
-    if (token) {
-      headers.Authorization = 'Bearer ' + token;
-    }
-    void readTaskStream(controller, headers, buildTasksStreamPath());
+    void readTaskStream(controller, {}, buildTasksStreamPath());
   }
 
   /**

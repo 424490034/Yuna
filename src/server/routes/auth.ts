@@ -190,7 +190,7 @@ const resolveCurrentSession = (
 const auditLoginFailure = (
   services: HeadlessAuthRuntime | undefined,
   req: Request,
-  provider: 'oidc' | 'ldap',
+  provider: 'oidc' | 'ldap' | 'operator',
   reason: string,
 ): void => {
   audit(services, {
@@ -239,6 +239,56 @@ export const createPublicAuthRouter = (
       },
     });
   });
+
+  router.post(
+    '/auth/operator/login',
+    ...rateLimiters(security, 'login'),
+    asyncHandler(async (req, res) => {
+      if (!services) {
+        throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+      }
+      if (!deps.config.authToken) {
+        throw new HttpError(
+          503,
+          'OPERATOR_TOKEN_NOT_CONFIGURED',
+          '操作员令牌未配置',
+        );
+      }
+      const body = readBodyObject(req.body);
+      const token = readRequiredString(body.token, 'token');
+      if (!tokensMatch(deps.config.authToken, token)) {
+        auditLoginFailure(services, req, 'operator', 'invalid-token');
+        recordRateLimitFailure(res);
+        throw new HttpError(401, 'UNAUTHORIZED', '操作员令牌无效');
+      }
+      const issued = services.issueOperatorSession({
+        ip: req.ip ?? '',
+        userAgent: req.header('user-agent') ?? '',
+      });
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookie(issued.token, services.config.cookie),
+      );
+      audit(services, {
+        action: 'login.success',
+        outcome: 'success',
+        principal: {
+          id: issued.principal.id,
+          kind: issued.principal.kind,
+          username: issued.principal.username,
+          tenantId: issued.principal.tenantId,
+        },
+        ip: req.ip ?? '',
+        userAgent: req.header('user-agent') ?? '',
+        target: 'operator',
+      });
+      recordRateLimitSuccess(res);
+      res.status(200).json({
+        principal: toPrincipalSummary(issued.principal),
+        expiresAt: issued.record.expiresAt,
+      });
+    }),
+  );
 
   router.get('/auth/session', (req, res) => {
     const principal = resolvePrincipal(req, deps, services);

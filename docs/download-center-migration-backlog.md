@@ -114,8 +114,8 @@
 | [x] | DC-MIG-092 | CLI 发布包 | 已移除 `private`，补齐发布元数据、`files`、Node 兼容矩阵、SemVer 策略、CHANGELOG、MIT LICENSE 与发布检查脚本；npm tarball 可安装并运行 `--help`，尚未发布到 npm | `npm pack` 可安装；`yuna-download --help` 正常；远程配对/添加/查询/暂停/删除通过；版本与协议文档一致 |
 | [ ] | DC-MIG-093 | 插件 SDK 与开发工具链 | 已新增 TypeScript SDK、`init/validate/package/sign/keygen` CLI、可复现打包与签名校验；示例已由脚手架生成并通过 Headless 清单/签名测试，真实桌面安装 E2E 仍待补 | 第三方可按文档创建插件；脚手架生成可运行；validate/package/sign 通过；示例插件在桌面与 Headless 均可运行 |
 | [ ] | DC-MIG-094 | 插件市场治理与信任锚 | 当前有远程市场、发布者信任、安全公告、更新扫描；仍缺信任锚轮换、签名撤销、私有/离线市场、发布者吊销后的本地处置 | 信任锚可轮换且旧包按策略失效；撤销列表生效；私有市场可配；离线环境可导入/校验 |
-| [ ] | DC-MIG-095 | Web UI 登录与后台管理 | 已新增登录门、令牌/LDAP 登录、OIDC 跳转、退出、用户/角色/会话/审计管理页；操作员令牌仍保存在 localStorage，尚未改为 HttpOnly 会话 Cookie | 浏览器可登录/登出；OIDC/LDAP 流程可用；管理员可管理用户/角色/会话/审计；Cookie 会话有 CSRF 防护 |
-| [ ] | DC-MIG-096 | 备份恢复与数据库结构版本 | 已新增离线 `.tar.gz` 备份/校验/恢复命令、逐文件 SHA-256、默认排除秘密；SQLite 新增 `schema_version` 并对更高版本拒绝写库；损坏库自动隔离与一键重建仍缺 | 可导出/导入配置、历史、通知、插件数据；结构版本不匹配有明确处理；损坏库可降级或恢复 |
+| [x] | DC-MIG-095 | Web UI 登录与后台管理 | 登录门、操作员令牌换 HttpOnly 会话 Cookie、LDAP 登录、OIDC 跳转、退出、用户/角色/会话/审计管理页；浏览器不再保存访问令牌，任务 SSE 复用同源 Cookie | 浏览器可登录/登出；OIDC/LDAP 流程可用；管理员可管理用户/角色/会话/审计；Cookie 会话有 CSRF 防护 |
+| [x] | DC-MIG-096 | 备份恢复与数据库结构版本 | 已新增离线 `.tar.gz` 备份/校验/恢复命令、逐文件 SHA-256、默认排除秘密；SQLite 使用 `schema_version` 并对更高版本拒绝写库；损坏库自动隔离主库与 WAL/SHM、重建后从 JSON 迁移，并提供 `server:history:rebuild` 手动重建 | 可导出/导入配置、历史、通知、插件数据；结构版本不匹配有明确处理；损坏库可降级或恢复 |
 | [ ] | DC-MIG-097 | 优雅关闭与崩溃恢复 | 当前缺少统一关闭编排；需覆盖 aria2 RPC、SSE、WebSocket、插件沙箱、媒体 FFmpeg 子进程、SQLite 写入 | SIGTERM/SIGINT 后无悬挂子进程；未完成媒体任务可恢复；历史/通知不丢；重启后状态一致 |
 | [ ] | DC-MIG-098 | 日志、诊断与可观测性 | 当前服务端日志为普通文本；缺结构化字段、脱敏、轮转、诊断包导出、指标与 readiness | 日志含请求/任务/插件关联字段且无敏感信息；可导出诊断包；`/api/health` 区分存活/就绪；关键指标可查 |
 | [ ] | DC-MIG-099 | API 契约与错误码 | 当前 API 文档为 Markdown 表格，缺 OpenAPI、统一错误码表、分页/限流契约、版本兼容说明 | 产出 OpenAPI；错误码稳定且文档化；分页/限流/幂等契约测试通过；破坏性变更需版本化 |

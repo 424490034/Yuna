@@ -100,6 +100,7 @@
     "server:backup": "tsx src/server/backup/cli.ts create",
     "server:backup:inspect": "tsx src/server/backup/cli.ts inspect",
     "server:restore": "tsx src/server/backup/cli.ts restore",
+    "server:history:rebuild": "tsx src/server/history/rebuildCli.ts",
     "rebuild": "pnpm exec electron-rebuild -f -o better-sqlite3 && node scripts/copy-native-binding.cjs",
     "rebuild-pty": "echo 'skip node-pty rebuild (using prebuilt binaries)'",
     "gyp-configure": "cd src && node-gyp configure",

@@ -1,54 +1,6 @@
 (function (global) {
   'use strict';
 
-  var TOKEN_KEY = 'yuna.headless.token';
-  var token = '';
-
-  /**
-   * 读取本地保存的访问令牌
-   * @returns 令牌字符串
-   */
-  function readStoredToken() {
-    try {
-      return global.localStorage.getItem(TOKEN_KEY) || '';
-    } catch (_error) {
-      return '';
-    }
-  }
-
-  /**
-   * 保存访问令牌
-   * @param value 令牌
-   */
-  function storeToken(value) {
-    try {
-      if (value) {
-        global.localStorage.setItem(TOKEN_KEY, value);
-      } else {
-        global.localStorage.removeItem(TOKEN_KEY);
-      }
-    } catch (_error) {
-      return;
-    }
-  }
-
-  /**
-   * 设置当前访问令牌
-   * @param value 令牌
-   */
-  function setToken(value) {
-    token = (value || '').trim();
-    storeToken(token);
-  }
-
-  /**
-   * 读取当前访问令牌
-   * @returns 令牌字符串
-   */
-  function getToken() {
-    return token;
-  }
-
   /**
    * 发送 JSON API 请求
    * @param path 请求路径
@@ -61,9 +13,6 @@
       { 'Content-Type': 'application/json' },
       requestOptions.headers || {},
     );
-    if (token) {
-      headers.Authorization = 'Bearer ' + token;
-    }
     var response = await global.fetch(path, {
       method: requestOptions.method || 'GET',
       headers: headers,
@@ -115,6 +64,14 @@
     return request('/api/auth/session');
   }
 
+  /** 使用操作员令牌登录 */
+  function loginOperator(token) {
+    return request('/api/auth/operator/login', {
+      method: 'POST',
+      body: JSON.stringify({ token: token }),
+    });
+  }
+
   /** 使用 LDAP 登录 */
   function loginLdap(username, password) {
     return request('/api/auth/ldap/login', {
@@ -130,13 +87,11 @@
 
   global.YunaApi = {
     request: request,
-    setToken: setToken,
-    getToken: getToken,
-    readStoredToken: readStoredToken,
     encodePath: encodePath,
     authStatus: authStatus,
     authProviders: authProviders,
     authSession: authSession,
+    loginOperator: loginOperator,
     loginLdap: loginLdap,
     logout: logout,
   };

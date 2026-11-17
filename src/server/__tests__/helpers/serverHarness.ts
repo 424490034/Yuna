@@ -73,7 +73,11 @@ export const request = (
   targetPort: number,
   route: string,
   options: RequestOptions = {},
-): Promise<{ status: number; body: Record<string, unknown> | null }> => {
+): Promise<{
+  status: number;
+  body: Record<string, unknown> | null;
+  headers: Record<string, string | string[] | undefined>;
+}> => {
   return new Promise((resolve, reject) => {
     const payload =
       options.rawBody !== undefined
@@ -112,7 +116,11 @@ export const request = (
               body = null;
             }
           }
-          resolve({ status: res.statusCode ?? 0, body });
+          resolve({
+            status: res.statusCode ?? 0,
+            body,
+            headers: res.headers,
+          });
         });
       },
     );

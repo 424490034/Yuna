@@ -673,16 +673,18 @@
   }
 
   /**
-   * 保存访问令牌
+   * 使用操作员令牌登录
    * @param event 表单事件
    */
   async function saveToken(event) {
     event.preventDefault();
-    ctx.api.setToken(elements.tokenInput.value.trim());
-    setButtonBusy(elements.tokenSubmit, true, '连接中');
+    setButtonBusy(elements.tokenSubmit, true, '登录中');
     try {
-      await ctx.refreshAll();
-      ctx.notify('访问令牌已保存');
+      await ctx.api.loginOperator(elements.tokenInput.value.trim());
+      ctx.notify('操作员会话已建立');
+      window.location.reload();
+    } catch (error) {
+      ctx.notify(error.message || '操作员令牌登录失败');
     } finally {
       setButtonBusy(elements.tokenSubmit, false);
     }

@@ -22,11 +22,12 @@
     appAlert: document.getElementById('app-alert'),
     appNotice: document.getElementById('app-notice'),
     refreshAll: document.getElementById('refresh-all'),
-    tokenInput: document.getElementById('token'),
     authGate: document.getElementById('auth-gate'),
     appPage: document.getElementById('app-page'),
     authTokenForm: document.getElementById('auth-token-form'),
     authToken: document.getElementById('auth-token'),
+    authTokenSubmit: document.getElementById('auth-token-submit'),
+    authLdapSubmit: document.getElementById('auth-ldap-submit'),
     authError: document.getElementById('auth-error'),
     authOidcRow: document.getElementById('auth-oidc-row'),
     authLdapForm: document.getElementById('auth-ldap-form'),
@@ -176,19 +177,29 @@
       elements.authTokenForm.addEventListener('submit', async function (event) {
         event.preventDefault();
         ui.clearError(elements.authError);
-        api.setToken(elements.authToken ? elements.authToken.value.trim() : '');
-        if (await checkAuth()) {
-          window.location.reload();
-          return;
+        if (elements.authTokenSubmit) {
+          elements.authTokenSubmit.disabled = true;
         }
-        api.setToken('');
-        ui.showError(elements.authError, '令牌无效或权限不足');
+        try {
+          await api.loginOperator(
+            elements.authToken ? elements.authToken.value.trim() : '',
+          );
+          window.location.reload();
+        } catch (error) {
+          ui.showError(elements.authError, error.message || '令牌无效或权限不足');
+          if (elements.authTokenSubmit) {
+            elements.authTokenSubmit.disabled = false;
+          }
+        }
       });
     }
     if (elements.authLdapForm) {
       elements.authLdapForm.addEventListener('submit', async function (event) {
         event.preventDefault();
         ui.clearError(elements.authError);
+        if (elements.authLdapSubmit) {
+          elements.authLdapSubmit.disabled = true;
+        }
         try {
           await api.loginLdap(
             elements.authLdapUsername.value.trim(),
@@ -197,6 +208,9 @@
           window.location.reload();
         } catch (error) {
           ui.showError(elements.authError, error.message || 'LDAP 登录失败');
+          if (elements.authLdapSubmit) {
+            elements.authLdapSubmit.disabled = false;
+          }
         }
       });
     }
@@ -206,9 +220,8 @@
         try {
           await api.logout();
         } catch (_error) {
-          // 本地令牌仍需清理
+          // 退出失败时仍返回登录页
         }
-        api.setToken('');
         window.location.reload();
       });
     }
@@ -395,13 +408,6 @@
    * 启动应用
    */
   async function start() {
-    api.setToken(api.readStoredToken());
-    if (elements.tokenInput) {
-      elements.tokenInput.value = api.getToken();
-    }
-    if (elements.authToken) {
-      elements.authToken.value = api.getToken();
-    }
     initAuthForms();
     if (!(await checkAuth())) {
       return;

@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDeviceTokenStore } from '../auth/deviceTokenStore';
 import { createPairingService } from '../auth/pairing';
+import { createHeadlessAuthRuntime } from '../auth/runtime';
+import { loadServerConfig } from '../config';
 import { request, startHarness } from './helpers/serverHarness';
 
 /** 认证头 */
@@ -72,6 +74,56 @@ describe('auth routes', () => {
       );
       expect(revoke.status).toBe(200);
       expect(store.verify(pollBody.token)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  });
+
+  it('操作员令牌换取 HttpOnly 会话并支持退出', async () => {
+    const config = loadServerConfig({
+      env: { YUNA_DATA_DIR: tempDir, YUNA_AUTH_TOKEN: 'secret-token' },
+      cwd: tempDir,
+    });
+    const runtime = createHeadlessAuthRuntime(config.auth);
+    const harness = await startHarness(
+      { authToken: 'secret-token', dataDir: tempDir },
+      undefined,
+      undefined,
+      runtime,
+    );
+    try {
+      const login = await request(harness.port, '/api/auth/operator/login', {
+        method: 'POST',
+        body: { token: 'secret-token' },
+      });
+      expect(login.status).toBe(200);
+      const setCookie = login.headers['set-cookie'];
+      const cookieHeader = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+      expect(cookieHeader).toContain('HttpOnly');
+      const cookie = (cookieHeader || '').split(';')[0];
+
+      const session = await request(harness.port, '/api/auth/session', {
+        headers: { cookie },
+      });
+      expect(session.status).toBe(200);
+      const principal = session.body?.principal as { roles: string[] };
+      expect(principal.roles).toContain('operator');
+
+      const crossSite = await request(harness.port, '/api/auth/logout', {
+        method: 'POST',
+        headers: { cookie, origin: 'https://evil.example' },
+      });
+      expect(crossSite.status).toBe(403);
+
+      const logout = await request(harness.port, '/api/auth/logout', {
+        method: 'POST',
+        headers: { cookie },
+      });
+      expect(logout.status).toBe(200);
+      const after = await request(harness.port, '/api/auth/session', {
+        headers: { cookie },
+      });
+      expect(after.status).toBe(401);
     } finally {
       await new Promise<void>((resolve) => harness.server.close(() => resolve()));
     }

@@ -619,8 +619,8 @@
       <section class="tab-panel" data-panel="settings" hidden>
         <section class="panel">
           <div class="panel__head">
-            <h2>访问令牌</h2>
-            <span class="hint">本机回环访问可留空</span>
+            <h2>操作员会话</h2>
+            <span class="hint">使用 HttpOnly 会话 Cookie，不在浏览器保存令牌</span>
           </div>
           <form id="token-form" class="form">
             <div class="field">
@@ -632,7 +632,7 @@
                 placeholder="YUNA_AUTH_TOKEN"
               />
             </div>
-            <button id="token-submit" type="submit">保存并连接</button>
+            <button id="token-submit" type="submit">切换操作员会话</button>
           </form>
         </section>
 

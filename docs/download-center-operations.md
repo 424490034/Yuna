@@ -529,7 +529,9 @@ curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:17800/api/history/
 
 - SQLite 使用 `schema_version` 表记录结构版本；当前支持版本为 `1`。
 - 数据库结构版本高于服务支持版本时，历史存储降级为 JSON 并在状态中标记 `schemaState: newer`，不会自动降级数据库。
-- 数据库文件损坏时沿用 JSON 历史降级；自动隔离损坏库与一键重建仍待补齐（`DC-MIG-096` 剩余项）。
+- 数据库文件损坏时自动把主库与 WAL/SHM 隔离为 `server-history.db.corrupt-<时间戳>`，随后新建空库并从 JSON 历史迁移；`GET /api/history/status` 返回 `recovered: true` 与 `quarantineFile`。
+- 需要手动重建时先停止服务，再执行 `pnpm run server:history:rebuild -- --data-dir <数据目录>`；命令会先隔离旧库，再依据 JSON 历史重建，失败时退出码为 `1`。
+- 确认新库可用后再清理隔离文件；隔离文件可能包含历史敏感信息，清理前按本机数据保留策略处理。
 - 恢复仅保证同版本或可迁移版本；跨大版本先升级服务，再恢复归档。
 
 ## 8. 日志与健康探针
@@ -622,7 +624,7 @@ df -h .
 
 - Headless 不是桌面端的完整等价实现，未迁移项见 `docs/headless-server.md` 的「8. 已知限制与下一阶段」。
 - 群晖/fnOS 真实设备、网关字段与 ACL 仍需实机验证（backlog `DC-MIG-005`）。
-- 备份恢复、数据库结构版本与损坏恢复未实现（`DC-MIG-096`）。
+- 备份恢复、数据库结构版本与损坏恢复已实现，跨大版本仍要求先升级服务再恢复（`DC-MIG-096`）。
 - 日志轮转、诊断包与指标接口未实现（`DC-MIG-098`）。
 - API 版本与兼容策略未落地（`DC-MIG-119`）；升级前先备份，避免跨版本复用数据目录。
 - 插件只支持 Yuna 自有生态与 `engines.yuna`，不承诺外部插件格式互通。

@@ -152,6 +152,10 @@ export interface HistoryStoreStatus {
   supportedSchemaVersion?: number;
   /** 数据库结构状态 */
   schemaState?: 'ok' | 'newer' | 'unknown';
+  /** 最近一次损坏库隔离路径 */
+  quarantineFile?: string;
+  /** 是否由损坏库隔离后自动恢复 */
+  recovered?: boolean;
 }
 
 /** 历史查询服务契约 */

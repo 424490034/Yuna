@@ -12,7 +12,12 @@ export type PrincipalSource =
   | 'nas';
 
 /** 外部身份提供方 */
-export type IdentityProvider = 'oidc' | 'ldap' | 'synology' | 'fnos';
+export type IdentityProvider =
+  | 'oidc'
+  | 'ldap'
+  | 'operator'
+  | 'synology'
+  | 'fnos';
 
 /** 请求身份 */
 export interface Principal {

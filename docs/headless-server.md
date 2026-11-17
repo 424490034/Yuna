@@ -110,7 +110,7 @@ src/server/
 | POST | `/api/speed-limit/apply` | 强制重新下发当前生效限速 |
 | POST | `/api/speed-limit/recompute` | 重算限速，档位变化时下发 aria2 |
 | GET | `/api/history?offset=0&limit=100&status=all&from=&to=` | 已停止任务历史；`status` 支持 `all/complete/error/removed`，`from`/`to` 为毫秒时间戳（含起点、不含终点），返回 `{ tasks, total, offset, limit, status, from, to, degraded }` |
-| GET | `/api/history/status` | SQLite 驱动、迁移、降级原因、数据库路径、`schemaVersion` 与 `schemaState` |
+| GET | `/api/history/status` | SQLite 驱动、迁移、降级原因、数据库路径、`schemaVersion`、`schemaState`、`quarantineFile` 与 `recovered` |
 | GET | `/api/history/activity?days=30` | 最近 N 天活动快照，含提交、完成与恢复完成数 |
 | GET | `/api/history/transfer?from=&to=&days=` | 累计与区间传输字节；未提供 `from/to` 时按 `days` 取最近区间 |
 | GET | `/api/notifications?offset=0&limit=50&unread=&silence=&category=&from=&to=&since=` | 通知分页；`silence` 支持 `exclude/include/only`，`since` 用于增量拉取 |
@@ -142,6 +142,7 @@ src/server/
 | GET | `/api/auth/devices` | 操作员读取已配对设备 |
 | DELETE | `/api/auth/devices/:id` | 操作员撤销设备令牌 |
 | GET | `/api/auth/providers` | 公开身份提供方可用性（OIDC/LDAP/会话/设备） |
+| POST | `/api/auth/operator/login` | 操作员令牌换取 HttpOnly 会话 Cookie，body：`{ token }` |
 | GET | `/api/auth/session` | 当前身份（操作员令牌、设备令牌或会话） |
 | GET | `/api/auth/oidc/login?returnTo=/tasks` | 跳转 OIDC 授权，内置 state/nonce/PKCE |
 | GET | `/api/auth/oidc/callback` | OIDC 回调，校验后签发会话 Cookie |
@@ -416,6 +417,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - 驱动优先使用 `better-sqlite3`；ABI 不匹配或模块不可用时自动回退 Node 内置 `node:sqlite`。两者都不可用时记录告警并降级到 JSON 读写，`/api/history/status` 返回 `degraded: true` 与具体原因，下载主流程不受影响。
 - 历史查询按 `recordedAt` 倒序分页；`from` 为包含边界、`to` 为不包含边界。活动接口按自然日聚合，传输接口按 15 分钟分桶累加完成任务的 `completedLength`。
 - SQLite 使用 `schema_version` 表记录结构版本，当前支持版本为 `1`。结构版本高于服务支持版本时拒绝写库并降级到 JSON，`/api/history/status` 返回 `schemaState: "newer"`；不会自动降级数据库。
+- 数据库损坏（`SQLITE_CORRUPT`、`database disk image is malformed`、`file is not a database` 等）时，会把主库与 WAL/SHM 一并重命名为 `<db>.corrupt-<时间戳>`，随后新建空库并从 JSON 历史重新迁移；状态返回 `recovered: true` 与 `quarantineFile`。手动重建执行 `pnpm run server:history:rebuild -- --data-dir <数据目录>`。
 
 离线备份与恢复：
 
@@ -587,7 +589,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 > `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
 
-Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌登录、OIDC 跳转、LDAP 用户名/密码登录、退出登录；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态。
+Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌换取 HttpOnly 会话 Cookie、OIDC 跳转、LDAP 用户名/密码登录、退出登录，浏览器不再保存访问令牌；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态。
 
 ## 5. 安全模型
 
