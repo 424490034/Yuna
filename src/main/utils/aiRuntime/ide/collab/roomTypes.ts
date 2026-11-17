@@ -69,6 +69,8 @@ export interface CollabRoomRecord {
   guests: Map<string, CollabGuestRecord>;
   /** 可选 relay 客户端 */
   relay?: CollabRelayClient;
+  /** 已启用的 relay 配置（换房重建连接用，不对外展示） */
+  relayConfig?: { url: string; token?: string };
 }
 
 /** 房间公共视图（不含口令与密钥） */

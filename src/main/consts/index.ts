@@ -335,6 +335,8 @@ export enum StoreStorageKey {
   IdeYunaSettingsWorkspaceStore = 'IDE_YUNA_SETTINGS_WORKSPACE_STORE',
   IdeYunaTeamStore = 'IDE_YUNA_TEAM_STORE',
   IdeYunaAgentSnapshots = 'IDE_YUNA_AGENT_SNAPSHOTS',
+  // info IDE Yuna 会话置顶标识列表（按会话 id 持久化，跨重启恢复）
+  IdeYunaSessionPins = 'IDE_YUNA_SESSION_PINS',
   // info Yuna 浏览器抓包 AI 分析记录（最近分析列表持久化）
   YunaBrowserAnalysisStore = 'YUNA_BROWSER_ANALYSIS_STORE',
   // info 软件基础配置

@@ -61,10 +61,15 @@ export function auditTurnSplit(
   subagent: readonly UsageAuditEvent[],
   warm: readonly UsageAuditEvent[],
   errors: readonly UsageAuditEvent[],
+  title: readonly UsageAuditEvent[],
   total: number,
 ): MetricsAuditCheck[] {
   return [
-    check('split.total', total, main.length + subagent.length + warm.length + errors.length),
+    check(
+      'split.total',
+      total,
+      main.length + subagent.length + warm.length + errors.length + title.length,
+    ),
   ];
 }
 
@@ -74,10 +79,11 @@ export function auditLatencyReconcile(
   subagent: readonly UsageAuditEvent[],
   warm: readonly UsageAuditEvent[],
   errors: readonly UsageAuditEvent[],
+  title: readonly UsageAuditEvent[],
   latencyTurns: readonly LatencyAuditTurn[],
 ): MetricsAuditCheck[] {
-  /** 单列事件（子代理/预热/失败轮） */
-  const single = [...subagent, ...warm, ...errors];
+  /** 单列事件（子代理/预热/失败轮/标题副调用） */
+  const single = [...subagent, ...warm, ...errors, ...title];
   /** 轮次 id 去重 */
   const uniqueTurnIds = new Set(latencyTurns.map((turn) => turn.turnId)).size;
   return [

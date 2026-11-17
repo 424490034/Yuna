@@ -40,13 +40,14 @@ import {
   type TurnContextMetricsAggregate,
 } from './contextReportCore';
 
-/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮；team=团队轮） */
+/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮；team=团队轮；title=标题副调用） */
 export type IdeUsagePurpose =
   | 'turn'
   | 'cache-warm'
   | 'turn-error'
   | 'subagent'
-  | 'team';
+  | 'team'
+  | 'title';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {

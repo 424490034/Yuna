@@ -17,6 +17,8 @@ export type ThreadInfo = {
 	subtitleFallback?: string;
 	tokenUsage?: { totalInput: number; totalOutput: number };
 	fileStateCount?: number;
+	/** 是否置顶（置顶会话在列表中排在其余会话之前） */
+	pinned?: boolean;
 };
 
 export type ThreadListVersion = {
@@ -326,6 +328,7 @@ export function threadInfoListEqual(a: ThreadInfo[], b: ThreadInfo[]): boolean {
 			(x.fileStateCount ?? 0) !== (y.fileStateCount ?? 0) ||
 			(x.tokenUsage?.totalInput ?? 0) !== (y.tokenUsage?.totalInput ?? 0) ||
 			(x.tokenUsage?.totalOutput ?? 0) !== (y.tokenUsage?.totalOutput ?? 0) ||
+			(x.pinned ?? false) !== (y.pinned ?? false) ||
 			!sameStringList(x.filePaths, y.filePaths)
 		) {
 			return false;
@@ -348,6 +351,7 @@ export function normalizeThreadRow(t: ThreadInfo): ThreadInfo {
 		subtitleFallback: t.subtitleFallback ?? '',
 		tokenUsage: t.tokenUsage,
 		fileStateCount: t.fileStateCount ?? 0,
+		pinned: t.pinned ?? false,
 	};
 }
 

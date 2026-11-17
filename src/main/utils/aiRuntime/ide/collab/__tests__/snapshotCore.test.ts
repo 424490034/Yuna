@@ -2,6 +2,7 @@
  * 快照分块、摘要校验与重试测试。
  */
 import type { CollabEntry, CollabSnapshotChunk } from '../types';
+import { estimateJsonBytes } from '../queueCore';
 import {
   SnapshotReceiver,
   assembleSnapshotChunks,
@@ -73,5 +74,37 @@ describe('collab snapshot', () => {
     expect(assembled.ok).toBe(true);
     const incomplete = assembleSnapshotChunks(chunks.slice(0, 1));
     expect(incomplete.ok).toBe(false);
+  });
+
+  it('按字节预算切块，单块条目数未超限也不得超过帧预算', () => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({
+      id: `e${index}`,
+      kind: 'message',
+      content: 'x'.repeat(400),
+    }));
+    const budget = 1200;
+    const chunks = buildSnapshotChunks(entries, 100, budget);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(estimateJsonBytes(chunk)).toBeLessThanOrEqual(budget);
+      expect(verifySnapshotChunk(chunk)).toBe(true);
+    }
+    const assembled = assembleSnapshotChunks(chunks, snapshotDigest(entries));
+    expect(assembled.ok).toBe(true);
+    if (assembled.ok) {
+      expect(assembled.value).toEqual(entries);
+    }
+  });
+
+  it('单条超预算条目独立成块且不丢失', () => {
+    const entries = [
+      { id: 'small', content: 'ok' },
+      { id: 'huge', content: 'y'.repeat(2000) },
+      { id: 'tail', content: 'ok' },
+    ];
+    const chunks = buildSnapshotChunks(entries, 100, 1024);
+    expect(chunks.length).toBe(3);
+    expect(chunks.map((chunk) => chunk.entries.length)).toEqual([1, 1, 1]);
+    expect(assembleSnapshotChunks(chunks, snapshotDigest(entries)).ok).toBe(true);
   });
 });

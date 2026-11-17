@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react';
-import { IconCheckCircle, IconPencil, IconTrash } from '../common/icons';
+import { IconCheckCircle, IconPencil, IconPin, IconTrash } from '../common/icons';
 import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
@@ -24,6 +24,11 @@ export type ThreadItemProps = {
 	onDeleteThread: (
 		e: React.MouseEvent,
 		id: string,
+		threadWorkspaceRoot?: string | null
+	) => Promise<void>;
+	onToggleThreadPin: (
+		e: React.MouseEvent,
+		thread: ThreadInfo,
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	t: TFunction;
@@ -55,6 +60,7 @@ function ThreadItemImpl(props: ThreadItemProps) {
 		onSelectThread,
 		confirmDeleteId,
 		onDeleteThread,
+		onToggleThreadPin,
 		t,
 	} = props;
 
@@ -169,6 +175,16 @@ function ThreadItemImpl(props: ThreadItemProps) {
 				</button>
 			)}
 			<div className="ref-thread-row-actions">
+				<button
+					type="button"
+					className={`ref-thread-action ${th.pinned ? 'is-pinned' : ''}`}
+					title={th.pinned ? t('common.unpin') : t('common.pin')}
+					aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
+					onMouseDown={(e) => e.preventDefault()}
+					onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
+				>
+					<IconPin className="ref-thread-action-svg" />
+				</button>
 				<button
 					type="button"
 					className="ref-thread-action"

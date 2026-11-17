@@ -4066,6 +4066,7 @@ function AppMainWorkspaceInner() {
     cancelThreadTitleEdit,
     beginThreadTitleEdit,
     onDeleteThread,
+    onToggleThreadPin,
   } = useThreadActions({
     shell,
     workspace,
@@ -7369,6 +7370,7 @@ function AppMainWorkspaceInner() {
         onSelectThread={onSelectThread}
         confirmDeleteId={confirmDeleteId}
         onDeleteThread={onDeleteThread}
+        onToggleThreadPin={onToggleThreadPin}
         t={t}
       />
     ),
@@ -7386,6 +7388,7 @@ function AppMainWorkspaceInner() {
       onSelectThread,
       confirmDeleteId,
       onDeleteThread,
+      onToggleThreadPin,
       workspace,
     ],
   );
@@ -7416,6 +7419,7 @@ function AppMainWorkspaceInner() {
         }}
         confirmDeleteId={confirmDeleteId}
         onDeleteThread={onDeleteThread}
+        onToggleThreadPin={onToggleThreadPin}
         t={t}
       />
     ),
@@ -7437,6 +7441,7 @@ function AppMainWorkspaceInner() {
       onSelectThread,
       confirmDeleteId,
       onDeleteThread,
+      onToggleThreadPin,
       workspace,
     ],
   );

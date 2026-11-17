@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react';
-import { IconPencil, IconTrash } from '../common/icons';
+import { IconPencil, IconPin, IconTrash } from '../common/icons';
 import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
@@ -47,6 +47,11 @@ export type AgentSidebarThreadItemProps = {
 		id: string,
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
+	onToggleThreadPin: (
+		e: React.MouseEvent,
+		thread: ThreadInfo,
+		threadWorkspaceRoot?: string | null
+	) => Promise<void>;
 	t: TFunction;
 };
 
@@ -70,6 +75,7 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 		onSelectThread,
 		confirmDeleteId,
 		onDeleteThread,
+		onToggleThreadPin,
 		t,
 	} = props;
 
@@ -146,6 +152,16 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 				</button>
 			)}
 			<div className="ref-agent-thread-row-actions">
+				<button
+					type="button"
+					className={`ref-agent-thread-action ${th.pinned ? 'is-pinned' : ''}`}
+					title={th.pinned ? t('common.unpin') : t('common.pin')}
+					aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
+					onMouseDown={(e) => e.preventDefault()}
+					onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
+				>
+					<IconPin className="ref-agent-thread-action-svg" />
+				</button>
 				<button
 					type="button"
 					className="ref-agent-thread-action"

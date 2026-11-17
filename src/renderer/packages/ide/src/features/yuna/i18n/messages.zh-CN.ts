@@ -27,6 +27,10 @@ export const messagesZhCN: Record<string, string> = {
   'common.confirmDelete': '确认删除',
   'common.deleteThread': '删除对话',
   'common.renameThread': '重命名对话',
+  'common.pin': '置顶',
+  'common.unpin': '取消置顶',
+  'common.pinThread': '置顶对话',
+  'common.unpinThread': '取消置顶对话',
   'common.threadTitle': '对话标题',
 
   // app shell

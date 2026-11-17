@@ -348,8 +348,18 @@ export class CollabRegistry {
       return switched;
     }
     const next = switched.value;
+    const relayConfig = room.relayConfig ?? {
+      url: this.settings.relayUrl,
+      ...(this.settings.relayToken ? { token: this.settings.relayToken } : {}),
+    };
     this.endRoom(room.roomId, 'host-switched');
     this.fillSnapshot(next, raw);
+    // info 换房沿用原 relay 配置重建连接，远端 guest 可重新加入新房间
+    this.attachRelay(next, {
+      sessionId: input.sessionId,
+      ...(relayConfig.url ? { relayUrl: relayConfig.url } : {}),
+      ...(relayConfig.token ? { relayToken: relayConfig.token } : {}),
+    });
     this.registerRoom(next);
     const guest = createHostPseudoGuest(next);
     const frames = buildInitialFrames(next, guest);
@@ -679,6 +689,7 @@ export class CollabRegistry {
         },
       });
       record.relay = client;
+      record.relayConfig = parsed.value;
       record.relay.connect();
     } catch {
       record.relay = undefined;
