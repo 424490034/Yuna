@@ -40914,3 +40914,81 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	background: var(--void-bg-1);
 	border-bottom-color: var(--void-border-soft);
 }
+
+/* webview 宿主：面板与视图承载（尺寸随容器，明暗主题令牌） */
+.ide-webview-host {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	position: relative;
+	background: var(--void-bg-1);
+}
+.ide-webview-iframe {
+	display: block;
+	flex: 1 1 auto;
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	border: 0;
+	background: var(--void-bg-1);
+	color-scheme: light dark;
+}
+.ide-webview-panel {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	background: var(--void-bg-1);
+}
+.ide-webview-panel-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+.ide-webview-view {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+}
+.ide-webview-view-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--void-border-soft);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-sm);
+}
+.ide-webview-view-title {
+	color: var(--void-fg-1);
+	font-size: var(--void-font-size-md);
+	font-weight: 600;
+}
+.ide-webview-view-description {
+	color: var(--void-fg-3);
+	font-size: var(--void-font-size-sm);
+}
+.ide-webview-view-badge {
+	margin-left: auto;
+	padding: 0 6px;
+	border-radius: var(--void-radius-xs);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs);
+	line-height: 18px;
+}
+.ide-webview-view-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}

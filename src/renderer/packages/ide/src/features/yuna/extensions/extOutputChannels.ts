@@ -1,59 +1,165 @@
 /**
- * extOutputChannels — Output 服务桥（扩展 createOutputChannel 落点 + IDE 内置通道）。
+ * extOutputChannels — Output 官方通道流（日志捕获 + 内置通道 + 控制台双写）。
  *
- * 官方语义（mainThreadOutputService.ts）：
- * - 扩展通道命名：`extension-output-<extensionId>-#<counter>-<label>`；
- * - MainThreadOutputService.$register → registry.registerChannel + $update → channel.update；
- * - 37.3.3 官方包未打包 output contribution（MainThreadOutputService 实现缺失），
- *   故此处提供等价桥：渲染层注册表承接扩展输出，Output 面板直读注册表缓冲。
+ * 数据面（官方 37.3.3 语义）：扩展 append 文本经 ExtHostOutputChannel → MainThreadLogger
+ * 落到主线程 ILoggerService；集成层原为 NullLoggerService（内容被丢弃），故此处包装
+ * loggerService 的 createLogger/getLogger，把同一文本同时写入输出内容源，
+ * 再由 extOutputServiceOverride 的通道按官方 update(mode, till) 增量读取。
+ *
+ * 该包装在安装时动态导入宿主模块（避免模块顶层加载宿主 ESM 依赖），
+ * 且不改动 loggerService 的服务标识，宿主日志行为保持原样。
  */
 
-import { getOutputChannelBufferRegistry, extensionChannelId } from '../utils/outputChannelRegistry';
-
-/** Output 服务桥的单例标记 */
-let installed = false;
-
-/** 控制台转发是否已安装（避免重复包装 console） */
-let consoleForwardInstalled = false;
+import type { ILogger, ILoggerOptions } from '@codingame/monaco-vscode-api/vscode/vs/platform/log/common/log';
+import type { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
+import {
+  createExtOutputServiceOverride,
+  getIdeOutputService,
+  installIdeOutputService,
+  markBuiltinOutputChannels,
+  type IdeOutputService,
+} from './extOutputServiceOverride';
+import {
+  extensionChannelId,
+  getIdeOutputLogStore,
+  getOutputChannelBufferRegistry,
+  type YunaOutputChannelDescriptor,
+} from '../utils/outputChannelRegistry';
 
 /** 扩展宿主控制台前缀（官方 MainThreadConsole 转发到渲染控制台的固定前缀） */
 const EXT_HOST_CONSOLE_PREFIX = '[Extension Host]';
 
-/** 内置通道描述（IDE 内部日志；官方内置通道语义） */
-interface BuiltinChannelSpec {
-  /** 通道 id */
-  id: string;
-  /** 展示名 */
-  label: string;
-}
+/** 扩展宿主日志通道 id（IDE 控制台双写落点） */
+const EXT_HOST_CHANNEL_ID = 'yuna.extHost';
 
-/** IDE 内置通道（git / tsserver 日志等，注册序即下拉序） */
-const BUILTIN_CHANNELS: readonly BuiltinChannelSpec[] = [
-  { id: 'yuna.git', label: 'Git' },
-  { id: 'yuna.tsserver', label: 'TypeScript' },
-  { id: 'yuna.extHost', label: 'Extension Host' },
+/** IDE 内置通道（git / tsserver / 扩展宿主日志；注册序即面板下拉序） */
+export const BUILTIN_OUTPUT_CHANNELS: readonly YunaOutputChannelDescriptor[] = [
+  { id: 'yuna.git', label: 'Git', log: false },
+  { id: 'yuna.tsserver', label: 'TypeScript', log: false },
+  { id: EXT_HOST_CHANNEL_ID, label: 'Extension Host', log: false },
 ];
 
-/** 注册内置通道（幂等） */
+/** 注册内置通道（幂等；须在输出服务装配之后调用，注册事件驱动建通道） */
 export function registerBuiltinOutputChannels(): void {
+  markBuiltinOutputChannels(BUILTIN_OUTPUT_CHANNELS.map((channel) => channel.id));
   const registry = getOutputChannelBufferRegistry();
-  for (const spec of BUILTIN_CHANNELS) {
-    registry.registerChannel({ id: spec.id, label: spec.label, log: false });
+  for (const channel of BUILTIN_OUTPUT_CHANNELS) {
+    registry.registerChannel({ id: channel.id, label: channel.label, log: channel.log });
   }
 }
 
+/** 日志服务最小面（包装 createLogger / getLogger 所需子集） */
+interface CapturableLoggerService {
+  /** 建立日志器 */
+  createLogger(idOrResource: string | URI, options?: ILoggerOptions): ILogger;
+  /** 按资源取日志器 */
+  getLogger(idOrResource: string | URI): ILogger | undefined;
+}
+
+/** 日志捕获是否已安装（幂等） */
+let logCaptureInstalled = false;
+
+/** 日志器包装：文本写入输出内容源，其余行为透传给官方日志器 */
+function wrapOutputLogger(logger: ILogger, resourceKey: string): ILogger {
+  /** 捕获一条文本（官方日志器并行写入，保持原有日志行为） */
+  const capture = (message: string): void => {
+    getIdeOutputLogStore().append(resourceKey, message);
+  };
+  return {
+    onDidChangeLogLevel: logger.onDidChangeLogLevel,
+    getLevel: () => logger.getLevel(),
+    setLevel: (level) => logger.setLevel(level),
+    trace: (message: string) => {
+      capture(message);
+      logger.trace(message);
+    },
+    debug: (message: string) => {
+      capture(message);
+      logger.debug(message);
+    },
+    info: (message: string) => {
+      capture(message);
+      logger.info(message);
+    },
+    warn: (message: string) => {
+      capture(message);
+      logger.warn(message);
+    },
+    error: (message: string | Error) => {
+      capture(typeof message === 'string' ? message : message.message);
+      logger.error(message);
+    },
+    flush: () => logger.flush(),
+    dispose: () => logger.dispose(),
+  };
+}
+
+/** 扩展日志通道（log: true）登记进输出服务（官方 OutputService 同款语义） */
+function registerLogChannel(resource: URI, options?: ILoggerOptions): void {
+  const extensionId = options?.extensionId;
+  if (!extensionId || options.hidden || !options.id) {
+    return;
+  }
+  getIdeOutputService()?.registerChannelDescriptor({
+    id: options.id,
+    label: options.name ?? options.id,
+    log: true,
+    source: { resource },
+    extensionId,
+  });
+}
+
 /**
- * 扩展通道登记：为扩展分配官方命名的通道并返回缓冲句柄。
- * 集成阶段经 extHostEntry 的 override 挂载为 createOutputChannel 落点。
+ * 安装输出日志捕获：包装官方 loggerService 的 createLogger/getLogger，
+ * 使扩展通道文本同时落入输出内容源。幂等；宿主无 loggerService 时静默降级。
  */
+export async function installOutputLogCapture(): Promise<void> {
+  if (logCaptureInstalled) {
+    return;
+  }
+  logCaptureInstalled = true;
+  try {
+    const [{ getService }, { ILoggerService }] = await Promise.all([
+      import('@codingame/monaco-vscode-api'),
+      import('@codingame/monaco-vscode-api/vscode/vs/platform/log/common/log.service'),
+    ]);
+    const loggerService = (await getService(ILoggerService)) as unknown as CapturableLoggerService;
+    /** 资源键 → 包装日志器（官方 getLogger 返回包装实例，$log 才能被捕获） */
+    const wrappedLoggers = new Map<string, ILogger>();
+    const createLogger = loggerService.createLogger.bind(loggerService);
+    const getLogger = loggerService.getLogger.bind(loggerService);
+    loggerService.createLogger = (idOrResource: string | URI, options?: ILoggerOptions) => {
+      const logger = createLogger(idOrResource, options);
+      const resourceKey = idOrResource.toString();
+      const wrapper = wrapOutputLogger(logger, resourceKey);
+      wrappedLoggers.set(resourceKey, wrapper);
+      if (typeof idOrResource !== 'string') {
+        registerLogChannel(idOrResource, options);
+      }
+      return wrapper;
+    };
+    loggerService.getLogger = (idOrResource: string | URI) =>
+      wrappedLoggers.get(idOrResource.toString()) ?? getLogger(idOrResource);
+  } catch {
+    // 测试或极简宿主无日志服务：不捕获文本（通道仍可由全局桥写入）
+    logCaptureInstalled = false;
+  }
+}
+
+/** 取日志捕获是否已安装（自检用） */
+export function isOutputLogCaptureInstalled(): boolean {
+  return logCaptureInstalled;
+}
+
+/** 扩展通道登记（全局桥落点：为扩展分配官方命名并返回写入口） */
 export function registerExtensionOutputChannel(
   extensionId: string,
   label: string,
 ): { id: string; append(value: string): void; appendLine(value: string): void; clear(): void } {
-  const registry = getOutputChannelBufferRegistry();
+  const service = installIdeOutputService();
   const id = extensionChannelId(extensionId, label);
-  registry.registerChannel({ id, label, log: false });
-  const buffer = registry.getChannelBuffer(id);
+  service.registerChannelDescriptor({ id, label, log: false });
+  const buffer = getOutputChannelBufferRegistry().getChannelBuffer(id);
   return {
     id,
     append: (value) => buffer?.append(value),
@@ -64,12 +170,9 @@ export function registerExtensionOutputChannel(
 
 /** consoleForward 双写：IDE 控制台日志同步写入扩展宿主通道 */
 export function forwardConsoleToOutputChannel(level: 'info' | 'warn' | 'error', args: unknown[]): void {
-  const registry = getOutputChannelBufferRegistry();
   // 引导早期即可能写通道：内置通道尚未注册时先补注册，保证首条日志也可回显
-  if (!registry.getChannelBuffer('yuna.extHost')) {
-    registerBuiltinOutputChannels();
-  }
-  const buffer = registry.getChannelBuffer('yuna.extHost');
+  registerBuiltinOutputChannels();
+  const buffer = getOutputChannelBufferRegistry().getChannelBuffer(EXT_HOST_CHANNEL_ID);
   if (!buffer) {
     return;
   }
@@ -79,10 +182,12 @@ export function forwardConsoleToOutputChannel(level: 'info' | 'warn' | 'error', 
   buffer.appendLine(`[${level}] ${line}`);
 }
 
+/** 控制台转发是否已安装（避免重复包装 console） */
+let consoleForwardInstalled = false;
+
 /**
- * 安装控制台转发：把扩展宿主控制台输出（官方 MainThreadConsole 以
- * 「[Extension Host]」前缀写入渲染控制台）双写进 Output 的内置扩展宿主通道。
- * 幂等；控制台非扩展宿主来源的日志不进入通道，避免污染。
+ * 安装控制台转发：把扩展宿主控制台输出（官方 MainThreadConsole 以「[Extension Host]」前缀
+ * 写入渲染控制台）双写进 Output 的扩展宿主通道；幂等，非扩展宿主来源不进入通道。
  */
 export function installConsoleForwardToOutputChannel(): void {
   if (consoleForwardInstalled || typeof console === 'undefined') {
@@ -112,43 +217,34 @@ export function installConsoleForwardToOutputChannel(): void {
   }
 }
 
-/** 运行时输出桥句柄（供扩展侧经全局对象登记通道，扩展 API 面落点） */
-interface ExtOutputBridge {
-  /** 创建扩展输出通道（写入本地注册表，Output 面板可见） */
-  createChannel: typeof registerExtensionOutputChannel;
-  /** 转发控制台日志到扩展宿主通道 */
-  forwardConsole: typeof forwardConsoleToOutputChannel;
-  /** 桥是否已安装 */
-  isInstalled: () => boolean;
-}
-
-/** 全局桥挂载名（扩展桥可经 window.__yunaExtOutput 取用） */
+/** 全局桥挂载名（扩展侧可经 window.__yunaExtOutput 直接登记通道） */
 const EXT_OUTPUT_BRIDGE_GLOBAL = '__yunaExtOutput';
 
-/**
- * getOutputServiceOverride 配置片段（挂载接线用）。
- *
- * 37.3.3 官方包无 output contribution，无法直接复用官方 override；
- * 返回的配置承载「官方 IOutputService 标识 → 本地最小实现」映射，
- * 集成阶段由 extHostEntry 展开进 initialize() 服务集合（见行为对照报告协调请求）。
- */
-export function getOutputServiceOverride(): Record<string, unknown> {
-  installed = true;
-  registerBuiltinOutputChannels();
-  installConsoleForwardToOutputChannel();
-  const bridge: ExtOutputBridge = {
+/** 挂载全局扩展输出桥（无扩展宿主通信面时的兜底入口） */
+function mountExtOutputBridge(service: IdeOutputService): void {
+  (globalThis as Record<string, unknown>)[EXT_OUTPUT_BRIDGE_GLOBAL] = {
     createChannel: registerExtensionOutputChannel,
     forwardConsole: forwardConsoleToOutputChannel,
-    isInstalled: () => installed,
+    isInstalled: () => Boolean(service),
   };
-  // 扩展 API 面落点：全局桥供扩展侧登记通道（无官方 output contribution 时的等价通道）
-  (globalThis as Record<string, unknown>)[EXT_OUTPUT_BRIDGE_GLOBAL] = bridge;
-  return {
-    __yunaOutputBridge: bridge,
-  };
+}
+
+/**
+ * 输出域 initialize 覆盖片段（集成阶段在服务集合冻结前展开进 overrides）。
+ * 同时完成：输出服务装配、内置通道注册、扩展宿主控制台双写、日志捕获与全局桥挂载。
+ */
+export function getOutputServiceOverride(): Record<string, unknown> {
+  const service = installIdeOutputService();
+  registerBuiltinOutputChannels();
+  installConsoleForwardToOutputChannel();
+  mountExtOutputBridge(service);
+  void installOutputLogCapture();
+  return createExtOutputServiceOverride();
 }
 
 /** 测试与重载场景复位（生产不调用） */
 export function resetExtOutputChannelsForTest(): void {
-  installed = false;
+  consoleForwardInstalled = false;
+  logCaptureInstalled = false;
+  delete (globalThis as Record<string, unknown>)[EXT_OUTPUT_BRIDGE_GLOBAL];
 }

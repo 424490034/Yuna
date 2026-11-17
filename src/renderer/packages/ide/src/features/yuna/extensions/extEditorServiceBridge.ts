@@ -42,6 +42,19 @@ export function resetIdeEditorOpener(): void {
   openerDeps = null;
 }
 
+/** 经 IDE 打开链路打开资源（调试钩子与运行态探针使用；未装配返回 false） */
+export async function openIdeResource(resourceUri: string): Promise<boolean> {
+  if (!openerDeps) {
+    return false;
+  }
+  try {
+    await openerDeps.openResourceInIde(resourceUri);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 官方编辑器集合动态探测：从官方 ICodeEditorService 取当前全部编辑器实例。
  *

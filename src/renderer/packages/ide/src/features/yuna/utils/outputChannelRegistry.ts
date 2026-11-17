@@ -1,11 +1,9 @@
 /**
- * outputChannelRegistry — Output 通道注册/聚合（IDE 内置通道 + 扩展通道）。
+ * outputChannelRegistry — Output 通道注册/聚合（IDE 内置通道 + 扩展通道 + 日志内容源）。
  *
- * 官方语义锚定：
- * - 通道注册表（Extension.OutputChannels）：幂等注册 + onDidRegisterChannel/onDidRemoveChannel 事件；
- * - 扩展通道命名：`extension-output-<extensionId>-#<counter>-<label>`（自增计数器按扩展维度维护）；
- * - 内容缓冲：通道内容为追加型文本，超出上限从头丢弃最旧行（官方 OutputChannelModel 按文件承载，
- *   本地缓冲版取固定上限防内存膨胀）。
+ * 官方语义锚定：注册表（Extension.OutputChannels）幂等注册并广播注册/移除事件；
+ * 扩展通道命名 `extension-output-<extensionId>-#<counter>-<label>`（计数器按扩展维度自增）；
+ * 内容为追加型文本，超出上限从头丢弃最旧行（本地缓冲版取固定上限防内存膨胀）。
  */
 
 /** 通道内容缓冲上限（字符数，约 10000 行 × 100 字符量级） */
@@ -35,6 +33,8 @@ export interface YunaOutputChannelBuffer {
   appendLine(value: string): void;
   /** 清空通道内容 */
   clear(): void;
+  /** 整体替换通道内容（官方 replace 语义） */
+  replace(value: string): void;
   /** 当前缓冲全文 */
   getValue(): string;
   /** 订阅内容变更（返回退订函数） */
@@ -67,6 +67,14 @@ class ChannelEntry {
   /** 清空 */
   clear(): void {
     this.value = '';
+    this.notifyChange();
+  }
+
+  /** 整体替换内容（同样受缓冲上限约束，保留尾部） */
+  replace(value: string): void {
+    this.value = value.length > OUTPUT_CHANNEL_BUFFER_LIMIT
+      ? value.slice(value.length - OUTPUT_CHANNEL_BUFFER_LIMIT)
+      : value;
     this.notifyChange();
   }
 
@@ -164,6 +172,62 @@ export function getOutputChannelBufferRegistry(): OutputChannelBufferRegistry {
 export function resetOutputChannelRegistryForTest(): void {
   extensionIdPool.clear();
   singleton = null;
+  logStoreSingleton = null;
+}
+
+/** 输出日志内容条目（追加型文本 + 累计字节数） */
+class OutputLogChunk {
+  /** 已写入文本 */
+  text = '';
+  /** 累计 UTF-8 字节数（官方 till 偏移口径） */
+  bytes = 0;
+}
+
+/** UTF-8 编解码器（偏移换算用；Electron 与测试环境均可用） */
+const logEncoder = new TextEncoder();
+const logDecoder = new TextDecoder();
+
+/**
+ * 输出通道日志内容源：扩展 append 文本经主线程 logger 落到此处，
+ * 官方 update(mode, till) 的 till 即这里累计的字节偏移（两侧口径一致）。
+ */
+export class IdeOutputLogStore {
+  /** 资源串 → 内容条目 */
+  private readonly chunks = new Map<string, OutputLogChunk>();
+
+  /** 追加一条日志文本 */
+  append(resourceKey: string, message: string): void {
+    const chunk = this.chunks.get(resourceKey) ?? { text: '', bytes: 0 };
+    chunk.text += message;
+    chunk.bytes += logEncoder.encode(message).length;
+    this.chunks.set(resourceKey, chunk);
+  }
+
+  /** 累计写入字节数（未写入返回 0） */
+  getByteLength(resourceKey: string): number {
+    return this.chunks.get(resourceKey)?.bytes ?? 0;
+  }
+
+  /** 读取指定字节偏移之后的文本（偏移落在消息边界，越界返回空串） */
+  readFrom(resourceKey: string, byteOffset: number): string {
+    const chunk = this.chunks.get(resourceKey);
+    if (!chunk || byteOffset <= 0) {
+      return chunk?.text ?? '';
+    }
+    const encoded = logEncoder.encode(chunk.text);
+    return byteOffset >= encoded.length ? '' : logDecoder.decode(encoded.slice(byteOffset));
+  }
+}
+
+/** 日志内容存储单例 */
+let logStoreSingleton: IdeOutputLogStore | null = null;
+
+/** 取日志内容存储单例（logger 覆盖与通道读取共用同一实例） */
+export function getIdeOutputLogStore(): IdeOutputLogStore {
+  if (!logStoreSingleton) {
+    logStoreSingleton = new IdeOutputLogStore();
+  }
+  return logStoreSingleton;
 }
 
 /**

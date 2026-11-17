@@ -1,6 +1,7 @@
 /** CDP e2e 基础库：启动/连接/超时/心跳/进程回收 */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 export const CACHE_DIR = path.resolve('node_modules/.cache/yuna-debug');
@@ -17,9 +18,34 @@ export function createWatchdog(ms, onTimeout) {
   return () => clearTimeout(timer);
 }
 
+/** 等待端口释放（渲染层固定加载 3000，端口被占用会连到旧实例） */
+export async function waitPortFree(port, maxMs = 60_000) {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const free = await new Promise((resolve) => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      const finish = (value) => {
+        socket.destroy();
+        resolve(value);
+      };
+      socket.setTimeout(1000);
+      socket.once('connect', () => finish(false));
+      socket.once('error', () => finish(true));
+      socket.once('timeout', () => finish(false));
+    });
+    if (free) {
+      return;
+    }
+    await sleep(1000);
+  }
+  throw new Error(`端口 ${port} 仍被占用，无法启动干净的 IDE 实例`);
+}
+
 /** 启动 IDE 调试进程（等价 start:debug:ide 的环境变量） */
-export function launchIde() {
+export async function launchIde() {
+  await waitPortFree(3000);
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  fs.rmSync(READY_FILE, { force: true });
   const log = fs.openSync(path.join(OUT_DIR, 'vite.log'), 'a');
   const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {
     cwd: process.cwd(),
@@ -68,12 +94,24 @@ export function killTree(pid) {
 
 /** CDP 连接与调用 */
 export async function connectCdp(port, callTimeoutMs = 15_000) {
-  const list = await (
-    await fetch(`http://127.0.0.1:${port}/json/list`, {
-      signal: AbortSignal.timeout(5000),
-    })
-  ).json();
-  const page = list.find((t) => t.type === 'page' && t.title !== 'DevTools');
+  let page = null;
+  let allPages = [];
+  const deadline = Date.now() + 20_000;
+  while (!page && Date.now() < deadline) {
+    const list = await (
+      await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(5000),
+      })
+    ).json();
+    const pages = list.filter((t) => t.type === 'page' && t.title !== 'DevTools');
+    allPages = pages.map((t) => ({ title: t.title, url: t.url }));
+    const idePages = pages.filter((t) => /ide\.html/i.test(t.url));
+    const hostPages = idePages.filter((t) => !/[?&]surface=/.test(t.url));
+    page = hostPages[0] ?? idePages[0] ?? pages[0] ?? null;
+    if (!page) {
+      await sleep(1000);
+    }
+  }
   if (!page) throw new Error('未找到 IDE 页面');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -103,7 +141,7 @@ export async function connectCdp(port, callTimeoutMs = 15_000) {
       });
       ws.send(JSON.stringify({ id, method, params }));
     });
-  return { ws, page, call };
+  return { ws, page, call, allPages };
 }
 
 /** 等待条件成立（有界轮询） */

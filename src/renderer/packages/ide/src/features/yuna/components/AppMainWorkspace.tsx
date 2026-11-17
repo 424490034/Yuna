@@ -211,9 +211,29 @@ import {
 import { useEditorTabInteractions } from '../hooks/useEditorTabInteractions';
 import { useWorkspaceProblems } from '../hooks/useWorkspaceProblems';
 // info 扩展宿主桥：保存脏状态广播、资源打开器与批量编辑落盘的装配入口
-import { notifyIdeDocumentDirtyChanged } from '../extensions/extDocumentSaveBridge';
+import { notifyIdeDocumentDirtyChanged, installIdeDocumentSaveWriter } from '../extensions/extDocumentSaveBridge';
 import { installIdeEditorOpener } from '../extensions/extEditorServiceBridge';
 import { installWorkspaceEditFsBridge } from '../extensions/extWorkspaceEditBridge';
+import { installExtSyncDebugHooks } from '../extensions/extSyncDebugHooks';
+// info 视图宿主桥：扩展视图服务与 IDE 面板/侧栏的显隐、聚焦联动
+import {
+  IDE_VIEW_ID_PROBLEMS,
+  IDE_VIEW_ID_OUTPUT,
+  IDE_VIEW_ID_TERMINAL,
+  IDE_VIEW_ID_DEBUG,
+  onIdeViewVisibilityChanged,
+  registerIdeViewHostHandlers,
+  requestIdeViewFocus,
+} from '../utils/ideViewHostBridge';
+// info Webview 宿主：扩展面板 tab 与视图容器承载
+import { WebviewPanelHost } from './webview/WebviewPanelHost';
+import { WebviewViewHost } from './webview/WebviewViewHost';
+import { installIdeWebviewPanelOpener, disposeIdeWebviewPanel } from './webview/webviewPanelService';
+import type { IdeWebviewPanelOpenRequest } from './webview/webviewPanelService';
+import { registerIdeWebviewViewHost } from './webview/webviewViewService';
+import type { IdeWebviewViewDescriptor } from './webview/webviewViewService';
+import { installIdeWebviewResourceResolver } from './webview/webviewElementTypes';
+import { registerAuxViewContainer, removeAuxViewContainer } from './auxbar/auxViewContainerRegistry';
 import type { TabMarkerLike } from './editor/tabs/tabDecorations';
 import { EditorQuickSwitcher } from './editor/tabs/EditorQuickSwitcher';
 import type { QuickSwitchItem } from './editor/tabs/EditorQuickSwitcher';
@@ -6187,18 +6207,12 @@ function AppMainWorkspaceInner() {
     windowMenuCloseWindow,
   } = useUiZoom({ shell, setUiZoom, setWindowMaximized });
 
-  /** 终端会话退出：移除会话并在清空后隐藏终端面板 */
+  /** 终端会话退出：移除会话（面板保持打开，与扩展视图显隐解耦） */
   const onEditorTerminalSessionExit = useCallback(
     (id: string) => {
-      setEditorTerminalSessions((prev) => {
-        const next = prev.filter((s) => s.id !== id);
-        if (next.length === 0) {
-          setEditorTerminalVisible(false);
-        }
-        return next;
-      });
+      setEditorTerminalSessions((prev) => prev.filter((s) => s.id !== id));
     },
-    [setEditorTerminalSessions, setEditorTerminalVisible],
+    [setEditorTerminalSessions],
   );
 
   /** 菜单栏打开时点击外部收起菜单 */
@@ -9069,7 +9083,180 @@ function AppMainWorkspaceInner() {
         return r?.ok === true;
       },
     });
+    // info 文档保存桥写盘依赖：扩展 document.save() 落盘走 IDE fs 通道（与 WorkspaceEdit 落盘同源）
+    installIdeDocumentSaveWriter({
+      writeFile: async (absPath, content) => {
+        const rel = resolveWorkspaceRel(absPath);
+        const r = (await shellApi.invoke(
+          'fs:writeFile',
+          rel ? rel.rel : absPath,
+          content,
+          '',
+          { rootKey: rel ? rel.rootKey : EXTERNAL_ROOT_KEY },
+        )) as { ok?: boolean };
+        return r?.ok === true;
+      },
+    });
+    // info Webview 资源解析：绝对路径转 file:// URL，已是 URL 的原样返回
+    installIdeWebviewResourceResolver((uri) => {
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(uri)) {
+        return uri;
+      }
+      return `file:///${uri.replace(/\\/g, '/').replace(/^\//, '')}`;
+    });
   }, [shell, folders, workspace, openFileInTab, mainRootAbs]);
+
+  /** 扩展 Webview 面板登记表（panelId → 打开请求；渲染为合成 tab） */
+  const [ideWebviewPanels, setIdeWebviewPanels] = useState<Record<string, IdeWebviewPanelOpenRequest>>({});
+  /** 辅助侧栏容器版本号（扩展容器注册后重挂宿主以刷新容器列表） */
+  const [auxContainerVersion, setAuxContainerVersion] = useState(0);
+  /** Webview 面板合成 tab id 前缀 */
+  const IDE_WEBVIEW_TAB_PREFIX = 'tab:webview-panel:';
+  /** 底部面板视图 id 集合（视图服务联动范围） */
+  const bottomPanelViewIds = useMemo(
+    () => [IDE_VIEW_ID_PROBLEMS, IDE_VIEW_ID_OUTPUT, IDE_VIEW_ID_TERMINAL, IDE_VIEW_ID_DEBUG],
+    [],
+  );
+  /** 当前可见的底部视图（宿主显隐上报维护） */
+  const bottomVisibleViewRef = useRef<string | null>(null);
+
+  // 底部视图显隐上报聚合（EditorBottomPanel → 视图服务 isViewVisible 数据源）
+  useEffect(
+    () =>
+      onIdeViewVisibilityChanged((viewId, visible) => {
+        if (!bottomPanelViewIds.includes(viewId)) {
+          return;
+        }
+        if (visible) {
+          bottomVisibleViewRef.current = viewId;
+        } else if (bottomVisibleViewRef.current === viewId) {
+          bottomVisibleViewRef.current = null;
+        }
+      }),
+    [bottomPanelViewIds],
+  );
+
+  // 视图宿主回调注册：视图服务（扩展 openView/showChannel）→ IDE 底部面板显隐与 tab 切换
+  useEffect(() => {
+    registerIdeViewHostHandlers({
+      isViewVisible: (viewId) => editorTerminalVisible && bottomVisibleViewRef.current === viewId,
+      focusView: (viewId) => {
+        if (!bottomPanelViewIds.includes(viewId)) {
+          return;
+        }
+        setEditorTerminalVisible(true);
+        requestIdeViewFocus(viewId);
+      },
+      closeView: (viewId) => {
+        if (bottomPanelViewIds.includes(viewId)) {
+          setEditorTerminalVisible(false);
+        }
+      },
+    });
+  }, [editorTerminalVisible, setEditorTerminalVisible, bottomPanelViewIds]);
+
+  // 扩展 Webview 面板宿主：打开/关闭 → 合成 tab 与编辑器组联动
+  useEffect(() => {
+    installIdeWebviewPanelOpener({
+      openPanelTab: (request) => {
+        const tabId = `${IDE_WEBVIEW_TAB_PREFIX}${request.panelId}`;
+        setIdeWebviewPanels((prev) => ({ ...prev, [request.panelId]: request }));
+        setOpenTabs((prev) =>
+          prev.some((tab) => tab.id === tabId)
+            ? prev
+            : [...prev, { id: tabId, filePath: request.title, dirty: false, readonly: true }],
+        );
+        editorGroupsApi.openEditorInGroup(editorGroupsApi.activeGroupId, tabId, {
+          preview: request.preserveFocus === true,
+        });
+      },
+      closePanelById: (panelId) => {
+        const tabId = `${IDE_WEBVIEW_TAB_PREFIX}${panelId}`;
+        for (const group of editorGroupsApi.groups) {
+          if (group.tabIds.includes(tabId)) {
+            editorGroupsApi.removeEditorFromGroup(group.id, tabId);
+          }
+        }
+        setOpenTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+        setIdeWebviewPanels((prev) => {
+          if (!(panelId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[panelId];
+          return next;
+        });
+      },
+    });
+    return () => installIdeWebviewPanelOpener(null);
+  }, [editorGroupsApi, setOpenTabs]);
+
+  // 用户关闭 webview 合成 tab → 释放面板实例（幂等，服务侧再走 closePanelById）
+  const webviewTabIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    const alive = new Set(openTabs.map((tab) => tab.id));
+    const removedTabIds = webviewTabIdsRef.current.filter((tabId) => !alive.has(tabId));
+    webviewTabIdsRef.current = openTabs
+      .filter((tab) => tab.id.startsWith(IDE_WEBVIEW_TAB_PREFIX))
+      .map((tab) => tab.id);
+    if (removedTabIds.length === 0) {
+      return;
+    }
+    for (const tabId of removedTabIds) {
+      const panelId = tabId.slice(IDE_WEBVIEW_TAB_PREFIX.length);
+      disposeIdeWebviewPanel(panelId);
+      setIdeWebviewPanels((prev) => {
+        if (!(panelId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[panelId];
+        return next;
+      });
+    }
+  }, [openTabs]);
+
+  // 扩展 WebviewView 宿主：动态注册辅助侧栏容器承载
+  useEffect(() => {
+    registerIdeWebviewViewHost({
+      mountWebviewView: (descriptor: IdeWebviewViewDescriptor) => {
+        const containerId = `extension.webview.${descriptor.viewType}`;
+        // 容器渲染组件（闭包捕获视图描述，标题/描述变更由视图内部订阅）
+        const WebviewViewContainer = () => <WebviewViewHost descriptor={descriptor} />;
+        registerAuxViewContainer({
+          id: containerId,
+          title: descriptor.title,
+          icon: 'browser',
+          render: WebviewViewContainer,
+        });
+        setAuxContainerVersion((version) => version + 1);
+        return () => {
+          removeAuxViewContainer(containerId);
+          setAuxContainerVersion((version) => version + 1);
+        };
+      },
+    });
+    return () => registerIdeWebviewViewHost(null);
+  }, []);
+
+  // 扩展同步 CDP 调试钩子：仅开发环境挂载只读测试面（生产由模块内守卫跳过）
+  useEffect(() => {
+    installExtSyncDebugHooks({
+      activateEditorLayout: () => setLayoutMode('editor'),
+      getLayoutMode: () => layoutMode,
+      openWorkspaceByPath: (path) => openWorkspaceByPathDirect(path),
+      getWorkspaceRoot: () => workspace ?? '',
+      setBottomPanelVisible: (visible) => setEditorTerminalVisible(visible),
+      getBottomPanelVisible: () => editorTerminalVisible,
+    });
+  }, [
+    setLayoutMode,
+    layoutMode,
+    openWorkspaceByPathDirect,
+    workspace,
+    setEditorTerminalVisible,
+    editorTerminalVisible,
+  ]);
 
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
@@ -9102,6 +9289,19 @@ function AppMainWorkspaceInner() {
           const fp = tab?.filePath?.trim() ?? '';
           if (!fp || !tabId || !tab) {
             return null;
+          }
+          // info 扩展 webview 面板 tab：渲染 iframe 承载组件而非文本编辑器
+          if (tabId.startsWith(IDE_WEBVIEW_TAB_PREFIX)) {
+            const panelId = tabId.slice(IDE_WEBVIEW_TAB_PREFIX.length);
+            const panel = ideWebviewPanels[panelId];
+            if (!panel) {
+              return null;
+            }
+            return (
+              <Suspense fallback={<div className="ref-editor-pane-boot" aria-busy="true" />}>
+                <WebviewPanelHost webview={panel.webview} title={panel.title} />
+              </Suspense>
+            );
           }
           const isFocused = groupId === editorGroupsApi.activeGroupId;
           const mediaPreviewActive = isMediaPreviewActive(tab);
@@ -9323,6 +9523,8 @@ function AppMainWorkspaceInner() {
       closeTabsInGroupViaCloseChain,
       quickSwitchOverlayItems,
       fileMenuNewFile,
+      // info 扩展 webview 面板 tab 渲染依赖
+      ideWebviewPanels,
     ],
   );
 
@@ -9443,10 +9645,10 @@ function AppMainWorkspaceInner() {
     onOpenProblem: handleOpenProblem,
   });
 
-  /** 编辑器布局右缘辅助侧栏（隐藏时组件返回 null，网格 auto 列自动收窄为 0） */
+  /** 编辑器布局右缘辅助侧栏（隐藏时组件返回 null，网格 auto 列自动收窄为 0；容器变更后重挂刷新列表） */
   const auxBarElement = useMemo(
-    () => (layoutMode === 'editor' ? <AuxBarHost t={t} /> : null),
-    [layoutMode, t],
+    () => (layoutMode === 'editor' ? <AuxBarHost key={auxContainerVersion} t={t} /> : null),
+    [layoutMode, t, auxContainerVersion],
   );
 
   /** Open Editors 接线（分组映射 + 行/组级动作） */

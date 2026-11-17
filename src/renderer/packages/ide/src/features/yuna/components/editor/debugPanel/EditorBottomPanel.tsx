@@ -14,6 +14,15 @@ import { DebugDockPanel } from '../../debugDock/DebugDockPanel';
 import { ProblemsPanel } from '../panels/ProblemsPanel';
 import { OutputPanel } from '../panels/OutputPanel';
 import { getAcpVisibleThreadId, subscribeAcpStream } from '../../../utils/acpStreamStore';
+import {
+  IDE_VIEW_ID_DEBUG,
+  IDE_VIEW_ID_OUTPUT,
+  IDE_VIEW_ID_PROBLEMS,
+  IDE_VIEW_ID_TERMINAL,
+  consumePendingIdeViewFocus,
+  notifyIdeViewVisibility,
+  onIdeViewFocusRequested,
+} from '../../../utils/ideViewHostBridge';
 import { readLocal, writeLocal } from '../../../utils/localStore';
 import { PANEL_ACTIVE_TAB_KEY, PANEL_MAXIMIZED_KEY, type PanelId } from '../panels/panelRegistry';
 import type { TFunction } from '../../../i18n';
@@ -65,6 +74,22 @@ export interface EditorBottomPanelProps {
   onOpenProblem?: (rel: string, rootKey: string, line: number) => void;
 }
 
+/** 面板 tab → 官方视图 id 映射（扩展侧 viewsService 显隐同步） */
+const PANEL_TAB_VIEW_IDS: Record<PanelId, string> = {
+  problems: IDE_VIEW_ID_PROBLEMS,
+  output: IDE_VIEW_ID_OUTPUT,
+  terminal: IDE_VIEW_ID_TERMINAL,
+  debug: IDE_VIEW_ID_DEBUG,
+};
+
+/** 底部面板承载的全部官方视图 id（面板关闭时统一上报不可见） */
+const BOTTOM_PANEL_VIEW_IDS: readonly string[] = [
+  IDE_VIEW_ID_PROBLEMS,
+  IDE_VIEW_ID_OUTPUT,
+  IDE_VIEW_ID_TERMINAL,
+  IDE_VIEW_ID_DEBUG,
+];
+
 /** 读取持久化的活动面板（非法值回落终端） */
 function readActivePanel(): PanelId {
   const raw = readLocal(PANEL_ACTIVE_TAB_KEY);
@@ -114,6 +139,24 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   // 实际生效的最大化态（宿主接管优先）
   const isMaximized = maximized ?? internalMaximized;
 
+  // 活动 tab 变化：仅当前视图可见，其余上报不可见（扩展侧 viewsService 联动）
+  useEffect(() => {
+    const activeViewId = PANEL_TAB_VIEW_IDS[activeTab];
+    for (const viewId of BOTTOM_PANEL_VIEW_IDS) {
+      notifyIdeViewVisibility(viewId, viewId === activeViewId);
+    }
+  }, [activeTab]);
+
+  // 面板卸载（关闭）：全部视图上报不可见
+  useEffect(
+    () => () => {
+      for (const viewId of BOTTOM_PANEL_VIEW_IDS) {
+        notifyIdeViewVisibility(viewId, false);
+      }
+    },
+    [],
+  );
+
   /** 底栏 tab 集（官方序：问题/输出/终端/调试） */
   const tabs = useMemo<BottomPanelTab[]>(
     () => [
@@ -130,6 +173,35 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     setActiveTab(id);
     writeLocal(PANEL_ACTIVE_TAB_KEY, id);
   }, []);
+
+  // 视图聚焦请求（扩展 showChannel/openView）：切到对应面板 tab
+  useEffect(
+    () =>
+      onIdeViewFocusRequested((viewId) => {
+        consumePendingIdeViewFocus();
+        const panelId = (Object.keys(PANEL_TAB_VIEW_IDS) as PanelId[]).find(
+          (id) => PANEL_TAB_VIEW_IDS[id] === viewId,
+        );
+        if (panelId) {
+          selectTab(panelId);
+        }
+      }),
+    [selectTab],
+  );
+
+  // 面板挂载时补消费未处理的聚焦请求（请求早于挂载时不会丢失）
+  useEffect(() => {
+    const pendingViewId = consumePendingIdeViewFocus();
+    if (!pendingViewId) {
+      return;
+    }
+    const panelId = (Object.keys(PANEL_TAB_VIEW_IDS) as PanelId[]).find(
+      (id) => PANEL_TAB_VIEW_IDS[id] === pendingViewId,
+    );
+    if (panelId) {
+      selectTab(panelId);
+    }
+  }, [selectTab]);
 
   /** 双击分隔条：宿主接管优先，否则内置 toggle + 持久化 */
   const handleToggleMaximized = useCallback((): void => {

@@ -93,6 +93,12 @@ import { createExtDocumentSaveServiceOverride } from './extDocumentSaveBridge';
 import { createExtWorkspaceEditServiceOverride } from './extWorkspaceEditBridge';
 // info Output 服务桥：内置通道注册 + 扩展通道本地落点 + 扩展宿主控制台双写（官方 output contribution 不可用时的等价链路）
 import { forwardConsoleToOutputChannel, getOutputServiceOverride } from './extOutputChannels';
+// info 视图服务桥：视图可见性/聚焦委托 IDE 面板宿主（官方 views 服务缺失时的等价实现）
+import { createExtViewsServiceOverride } from './extViewsServiceOverride';
+// info Webview 宿主：iframe 沙箱承载 createWebviewPanel / webviewView（官方 webview 服务缺失时的等价实现）
+import { createExtWebviewServiceOverride } from './extWebviewServiceOverride';
+// info 未命名文档兼容面：服务集合就绪后挂载模型服务（官方 $tryCreateDocument 依赖同步建模型）
+import { primeIdeUntitledModelService } from './extTextFileServiceCompat';
 
 /** 已安装扩展的登记信息（由主进程注册表提供） */
 export interface ExtInstalledDescriptor {
@@ -345,6 +351,28 @@ async function detectWebOnlyInstalledExtension(deps?: ExtHostBootstrapDeps): Pro
 }
 
 /**
+ * 扩展同步服务覆盖聚合（逐项隔离装配）：
+ * 输出/视图/Webview 三组覆盖各自 try/catch——单项装配异常仅告警降级，
+ * 不得拖垮扩展宿主 initialize（历史教训：文本文件服务缺少编码事件即导致整个宿主引导失败）。
+ */
+function collectExtSyncServiceOverrides(): Record<string, unknown> {
+  const overrides: Record<string, unknown> = {};
+  const groups: Array<{ name: string; create: () => Record<string, unknown> }> = [
+    { name: 'output', create: getOutputServiceOverride },
+    { name: 'views', create: createExtViewsServiceOverride },
+    { name: 'webview', create: createExtWebviewServiceOverride },
+  ];
+  for (const group of groups) {
+    try {
+      Object.assign(overrides, group.create());
+    } catch (error) {
+      console.warn(`[ext-host] ${group.name} 服务覆盖装配失败（降级继续，扩展宿主不受影响）:`, error);
+    }
+  }
+  return overrides;
+}
+
+/**
  * 初始化宿主服务（幂等；失败返回 false 而不抛出，避免拖垮 IDE 启动）。
  *
  * 传入 deps 时会把已保存的扩展配置投影进 vscode 用户配置（P6-2）。
@@ -469,13 +497,22 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				...createExtWorkspaceEditServiceOverride(),
 				// info Output 服务桥：内置通道（Git/TypeScript/Extension Host）注册 + 扩展通道本地登记落点，
 				// info 并把扩展宿主控制台输出双写进 Output 面板（官方 37.3.3 无 output contribution）
-				...getOutputServiceOverride(),
+				...collectExtSyncServiceOverrides(),
 			},
 			container,
 			Object.keys(proposedApiGrants).length > 0
 				? { productConfiguration: { extensionEnabledApiProposals: proposedApiGrants } }
 				: undefined
 		);
+		// info 未命名文档模型服务挂载：服务集合初始化后同步取 IModelService 交给文本文件服务兼容面
+		// info （extensions 的 openTextDocument({content}) / $tryCreateDocument 依赖同步建模型）
+		try {
+			const { StandaloneServices } = await import('@codingame/monaco-vscode-api');
+			const { IModelService } = await import('@codingame/monaco-vscode-api/vscode/vs/editor/common/services/model.service');
+			primeIdeUntitledModelService(StandaloneServices.get(IModelService));
+		} catch (error) {
+			console.warn('[ext-host] 未命名文档模型服务挂载失败（Untitled API 降级）:', error);
+		}
 		// info 语言选择器桥：须在 initialize 之后（取语言特性服务实例）且在任何扩展注册语言特性之前
 		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言
 		await installExtLanguageSelectorBridge();
