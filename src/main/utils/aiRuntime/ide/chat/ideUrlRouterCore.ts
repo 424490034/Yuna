@@ -333,7 +333,14 @@ export class IdeUrlRouter {
 	 */
 	peelWriteSelector(input: string, tool: string): string {
 		const { path, sel } = this.split(input);
-		if (sel === undefined || WHOLE_FILE_SELECTOR_RE.test(sel)) return path;
+		if (sel === undefined) return path;
+		// 设备 URL 的审批按未剥离 URL 判定：剥离 :raw 会把设备调用降级到通用写策略
+		if (this.#registered(path)?.handler.spec.backing === 'device') {
+			throw new Error(
+				`${tool} does not accept the trailing selector ":${sel}" on a device URL. Remove it.`,
+			);
+		}
+		if (WHOLE_FILE_SELECTOR_RE.test(sel)) return path;
 		throw new Error(
 			`${tool} does not accept the trailing selector ":${sel}" — it addresses a whole file. ` +
 				`Remove ":${sel}", or if the filename truly ends with it, percent-encode the ":" as %3A.`,
