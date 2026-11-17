@@ -255,6 +255,7 @@ import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import { createMcpSessionToolViewStore } from '../../mcp/mcpSessionToolViewCore';
 import {
   resolveMcpSessionViewKey,
+  resolveMcpSessionViewScope,
   type McpServerToolCatalogEntry,
   type McpToolViewChangeRecord,
 } from '../../mcp/mcpSessionToolViewTypes';
@@ -7395,9 +7396,15 @@ function resolveMcpToolViewScope(
   interaction?: IdeInteractionContext,
 ): { readonly viewKey: string; readonly seedKey?: string } | null {
   if (!threadId) return null;
-  const viewKey = resolveMcpSessionViewKey({ threadId, agentId: interaction?.agentId });
-  if (!interaction?.agentId) return { viewKey };
-  return { viewKey, seedKey: resolveMcpSessionViewKey({ threadId }) };
+  // info 子代理首次开启时从直接派生者继承；主轮或派生者缺失时回落到主会话
+  const parentAgentId = interaction?.agentId
+    ? subAgentRegistry.get(interaction.agentId)?.spawnerAgentId
+    : undefined;
+  return resolveMcpSessionViewScope({
+    threadId,
+    agentId: interaction?.agentId,
+    parentAgentId,
+  });
 }
 
 /**
@@ -15659,6 +15666,8 @@ export async function buildIdeToolSet(
                   onSessionAbort,
                 );
                 if (viewSessionId) {
+                  // info 等通知触发的工具刷新落库后再取快照，避免本次调用新增的工具被误判为全局增量
+                  await McpClientRuntime.waitForToolListRefresh(server.id);
                   const change = mcpSessionToolViewStore.endCall({
                     sessionId: viewSessionId,
                     serverName: server.name,

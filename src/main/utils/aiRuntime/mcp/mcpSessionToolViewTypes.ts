@@ -135,3 +135,44 @@ export function resolveMcpSessionViewKey(input: {
 }): string {
   return `${input.threadId}|${input.agentId ?? 'main'}`;
 }
+
+/** 会话视图作用域解析入参 */
+export interface McpSessionViewScopeInput {
+  /** 会话线程 id */
+  readonly threadId: string;
+  /** 当前子代理 id；主轮不传 */
+  readonly agentId?: string;
+  /** 直接派生者子代理 id；嵌套派生时传，缺省回落到主会话 */
+  readonly parentAgentId?: string;
+}
+
+/** 会话视图作用域：自身视图键与首次开启时的派生来源 */
+export interface McpSessionViewScope {
+  /** 当前会话的视图键 */
+  readonly viewKey: string;
+  /** 首次开启视图时继承的来源键；主会话不设 */
+  readonly seedKey?: string;
+}
+
+/**
+ * 解析会话视图作用域。
+ * 子代理首次开启时从直接派生者继承已授予工具；主会话不继承任何来源。
+ *
+ * @param input 线程、子代理与直接派生者标识
+ * @returns 视图键与派生来源键
+ */
+export function resolveMcpSessionViewScope(
+  input: McpSessionViewScopeInput,
+): McpSessionViewScope {
+  const viewKey = resolveMcpSessionViewKey({
+    threadId: input.threadId,
+    agentId: input.agentId,
+  });
+  if (!input.agentId) return { viewKey };
+  const parentAgentId = input.parentAgentId?.trim() || undefined;
+  const seedKey = resolveMcpSessionViewKey({
+    threadId: input.threadId,
+    agentId: parentAgentId,
+  });
+  return { viewKey, seedKey };
+}

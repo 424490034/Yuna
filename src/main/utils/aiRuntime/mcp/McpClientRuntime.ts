@@ -54,6 +54,7 @@ import {
 } from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { resolvePromptArguments } from './promptArgumentsCore';
+import { createMcpToolRefreshBarrier } from './mcpToolRefreshBarrier';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
 import { IpcMainKey } from '../../../consts';
@@ -163,6 +164,9 @@ class McpClientRuntimeClass {
 
   // info 进度广播节流记账（serverId:callId → 窗口状态；调用结束冲刷并清理）
   private progressThrottleStates = new Map<string, McpProgressThrottleEntry>();
+
+  // info 工具列表刷新屏障：调用收尾前等待通知触发的在途刷新，避免新增工具被误判为全局增量
+  private toolRefreshBarrier = createMcpToolRefreshBarrier();
 
   // info 工具列表变更回调（由 McpService 注册，通知 ToolRegistry 同步）
   private onToolListChangedCallback: ((serverId: string) => void) | null = null;
@@ -1010,31 +1014,38 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] ${serverId} 工具列表变更，重新发现`);
       mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '工具列表变更，自动刷新' });
       const managed = this.servers.get(serverId);
-      if (managed?.client) {
-        try {
-          // info cursor 分页聚合（与 doConnect 同语义）
-          const all: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
-          let cursor: string | undefined = undefined;
-          do {
-            const result = await managed.client.listTools({ cursor });
-            all.push(...(result.tools || []));
-            cursor = result.nextCursor;
-          } while (cursor);
-          // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
-          this.writeToolsCache(serverId, all.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: normalizeMcpInputSchema(t.inputSchema),
-            // info 注解提取（与连接时工具发现同语义）
-            annotations: extractToolAnnotations(t.annotations),
-            serverId: managed.config.id,
-            serverName: managed.config.name,
-          })));
-          // info 工具列表热更新后同步持久化落库
-          void this.persistToolsCache(serverId, managed.config, managed.tools);
-          // info 通知 ToolRegistry 同步
-          this.notifyToolListChanged(serverId);
-        } catch { /* 静默处理 */ }
+      const client = managed?.client;
+      if (!managed || !client) return;
+      // info 登记刷新任务：调用收尾的视图归属需要等这次刷新落库后再取工具快照
+      const refresh = (async (): Promise<void> => {
+        // info cursor 分页聚合（与 doConnect 同语义）
+        const all: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
+        let cursor: string | undefined = undefined;
+        do {
+          const result = await client.listTools({ cursor });
+          all.push(...(result.tools || []));
+          cursor = result.nextCursor;
+        } while (cursor);
+        // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
+        this.writeToolsCache(serverId, all.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: normalizeMcpInputSchema(t.inputSchema),
+          // info 注解提取（与连接时工具发现同语义）
+          annotations: extractToolAnnotations(t.annotations),
+          serverId: managed.config.id,
+          serverName: managed.config.name,
+        })));
+        // info 工具列表热更新后同步持久化落库
+        void this.persistToolsCache(serverId, managed.config, managed.tools);
+        // info 通知 ToolRegistry 同步
+        this.notifyToolListChanged(serverId);
+      })();
+      this.toolRefreshBarrier.track(serverId, refresh);
+      try {
+        await refresh;
+      } catch {
+        // info 刷新失败保留旧工具快照，由后续同步或重连恢复
       }
     });
 
@@ -1497,6 +1508,11 @@ class McpClientRuntimeClass {
       },
       managed.tools,
     );
+  }
+
+  // info 等待通知触发的工具列表刷新结算（调用收尾的会话视图归属用；永不抛出）
+  async waitForToolListRefresh(serverId: string, timeoutMs?: number): Promise<void> {
+    await this.toolRefreshBarrier.wait(serverId, timeoutMs);
   }
 
   // info 获取 server 日志
