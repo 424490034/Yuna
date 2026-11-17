@@ -151,6 +151,14 @@ export async function unpackSessionArchiveFile(
       workspaceKey: input.workspaceKey,
       threadId: placement.threadId,
     });
+    const artifactsDir = input.artifactsRoot
+      ? path.join(path.resolve(input.artifactsRoot), sanitizeTranscriptFilePart(placement.threadId))
+      : sessionFile.slice(0, -'.jsonl'.length);
+    const artifactCount = await restoreArtifacts(contents.stagingDir, artifactsDir);
+    const storeDir =
+      input.blobStoreDir ?? blobStoreDirForSessionsRoot(sessionRoot);
+    const blobs = await restoreBlobs(contents.stagingDir, storeDir);
+    // info 会话文件最后落盘：附件或 blob 失败时不会留下指向缺失内容的会话
     await fs.mkdir(path.dirname(sessionFile), { recursive: true });
     await fs.writeFile(
       sessionFile,
@@ -160,13 +168,6 @@ export async function unpackSessionArchiveFile(
       }),
       'utf8',
     );
-    const artifactsDir = input.artifactsRoot
-      ? path.join(path.resolve(input.artifactsRoot), sanitizeTranscriptFilePart(placement.threadId))
-      : sessionFile.slice(0, -'.jsonl'.length);
-    const artifactCount = await restoreArtifacts(contents.stagingDir, artifactsDir);
-    const storeDir =
-      input.blobStoreDir ?? blobStoreDirForSessionsRoot(sessionRoot);
-    const blobs = await restoreBlobs(contents.stagingDir, storeDir);
     return {
       threadId: placement.threadId,
       sessionFile,

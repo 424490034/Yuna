@@ -80,10 +80,22 @@ function assertMemberName(name: string, archiveFile: string): void {
 /** 列出归档成员名 */
 async function listArchiveMembers(archiveFile: string): Promise<string[]> {
   const names: string[] = [];
+  let unsafeType: string | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      list({ file: archiveFile, onentry: (entry) => names.push(entry.path) }, [], (error) =>
-        error ? reject(error) : resolve(),
+      list(
+        {
+          file: archiveFile,
+          onentry: (entry) => {
+            if (entry.type !== 'File' && entry.type !== 'Directory') {
+              unsafeType = entry.path;
+              return;
+            }
+            names.push(entry.path);
+          },
+        },
+        [],
+        (error) => (error ? reject(error) : resolve()),
       );
     });
   } catch (error) {
@@ -91,6 +103,9 @@ async function listArchiveMembers(archiveFile: string): Promise<string[]> {
       'INVALID_ARCHIVE',
       `归档损坏或不是合法 tar：${archiveFile}（${error instanceof Error ? error.message : String(error)}）`,
     );
+  }
+  if (unsafeType) {
+    throw new SessionPackError('UNSAFE_ARCHIVE_MEMBER', `归档成员类型不支持：${unsafeType}`);
   }
   for (const name of names) {
     assertMemberName(name, archiveFile);
