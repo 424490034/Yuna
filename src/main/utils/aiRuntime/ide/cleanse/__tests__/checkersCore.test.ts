@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { discoverCleanseCheckers, pickExecutableCandidate } from '../checkersCore';
+import { discoverCleanseCatalog, discoverCleanseCheckers, pickExecutableCandidate } from '../checkersCore';
 import type { CleanseProbe } from '../cleanseTypes';
 
 /** 临时项目目录集合，测试后统一清理 */
@@ -137,6 +137,78 @@ describe('discoverCleanseCheckers', () => {
     const dir = makeProject(['node_modules/pkg/Cargo.toml', 'README.md']);
     const found = await discoverCleanseCheckers(dir, { probeBinaries: allBinaries });
     expect(found).toEqual([]);
+  });
+});
+
+describe('编译型语言检查器扩族', () => {
+  it('build.gradle+.java+gradle→检出 Gradle check（JVM）', async () => {
+    const dir = makeProject(['build.gradle', 'src/main/java/App.java']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('gradle') });
+    const gradle = found.find(item => item.id === 'jvm:gradle-check:.');
+    expect(gradle).toBeDefined();
+    expect(gradle?.language).toBe('JVM');
+    expect(gradle?.parser).toBeDefined();
+  });
+
+  it('settings.gradle.kts+.kt+仅 gradlew.bat 包装器→用包装器检出 Kotlin 检查', async () => {
+    const dir = makeProject(['settings.gradle.kts', 'gradlew.bat', 'src/main/kotlin/App.kt']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: noBinaries });
+    const gradle = found.find(item => item.id === 'jvm:gradle-check:.');
+    expect(gradle).toBeDefined();
+    expect(gradle?.binary).toContain('gradlew.bat');
+  });
+
+  it('pom.xml+.java+mvn→检出 Maven verify（JVM）', async () => {
+    const dir = makeProject(['pom.xml', 'src/main/java/App.java']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('mvn') });
+    expect(found.find(item => item.id === 'jvm:maven-verify:.')).toBeDefined();
+  });
+
+  it('compile_commands.json+.cpp+run-clang-tidy→检出 clang-tidy', async () => {
+    const dir = makeProject(['compile_commands.json', 'src/main.cpp']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('run-clang-tidy') });
+    const tidy = found.find(item => item.id === 'cpp:clang-tidy:.');
+    expect(tidy).toBeDefined();
+    expect(tidy?.language).toBe('C/C++');
+  });
+
+  it('App.sln+.cs+dotnet→检出 dotnet build（.NET）', async () => {
+    const dir = makeProject(['App.sln', 'src/Program.cs']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('dotnet') });
+    const dotnet = found.find(item => item.id === 'dotnet:dotnet-build:.');
+    expect(dotnet).toBeDefined();
+    expect(dotnet?.language).toBe('.NET');
+  });
+});
+
+describe('缺失检查器明确提示', () => {
+  it('Cargo.toml 存在但 cargo 缺失→检出清单为空且 skipped 带可执行缺失原因', async () => {
+    const dir = makeProject(['Cargo.toml', 'src/main.rs']);
+    const result = await discoverCleanseCatalog(dir, { probeBinaries: noBinaries });
+    expect(result.checkers).toEqual([]);
+    const skipped = result.skipped.find(item => item.label.startsWith('cargo clippy'));
+    expect(skipped).toBeDefined();
+    expect(skipped?.language).toBe('Rust');
+    expect(skipped?.reason).toContain('cargo');
+  });
+
+  it('.NET 工程存在但 dotnet 缺失→skipped 明确提示', async () => {
+    const dir = makeProject(['App.csproj', 'Program.cs']);
+    const result = await discoverCleanseCatalog(dir, { probeBinaries: noBinaries });
+    expect(result.skipped.find(item => item.label.startsWith('dotnet build'))).toBeDefined();
+  });
+
+  it('JVM 工程无 gradle 也无包装器→skipped 提示 gradle', async () => {
+    const dir = makeProject(['build.gradle', 'src/main/java/App.java']);
+    const result = await discoverCleanseCatalog(dir, { probeBinaries: noBinaries });
+    expect(result.skipped.find(item => item.label.startsWith('Gradle check'))?.reason).toContain('gradle');
+  });
+
+  it('无相关标记的项目→缺失清单为空（不误报）', async () => {
+    const dir = makeProject(['README.md']);
+    const result = await discoverCleanseCatalog(dir, { probeBinaries: noBinaries });
+    expect(result.checkers).toEqual([]);
+    expect(result.skipped).toEqual([]);
   });
 });
 

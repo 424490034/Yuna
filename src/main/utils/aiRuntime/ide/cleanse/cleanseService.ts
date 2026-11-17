@@ -11,11 +11,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { discoverCleanseCheckers } from './checkersCore';
+import { buildCleanseReportText } from './cleanseSessionTextCore';
+import { resolveCleanseDiscovery } from './discoveryResolve';
 import { runRepairLoop } from './loopCore';
-import { summarizeReport, type CleanseReport } from './reportCore';
+import { summarizeReport } from './reportCore';
 import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
-import type { DiscoveredChecker } from './cleanseTypes';
+import type { CleanseDiscoveryResult, CleanseSkippedChecker, DiscoveredChecker } from './cleanseTypes';
 import type {
   CleanseDiagnostic,
   CleanseLoopSummary,
@@ -35,6 +36,8 @@ export interface CleanseRunSnapshot {
   status: CleanseRunStatus;
   /** 终态汇总（done 时） */
   summary?: CleanseLoopSummary;
+  /** 缺失检查器清单（发现完成后可查） */
+  skipped?: CleanseSkippedChecker[];
   /** 失败原因（failed 时） */
   error?: string;
   startedAt: number;
@@ -49,6 +52,8 @@ export interface CleanseServiceDeps {
   pushEvent: (payload: Record<string, unknown>) => void;
   /** 终态报告追加到会话流（事件不持久化，重载后仍可回看结论） */
   appendResult?: (threadId: string, text: string) => void;
+  /** 检查器完整发现结果（检出 + 缺失；优先于 discoverCheckers） */
+  discoverSuite?: (projectCwd: string) => Promise<CleanseDiscoveryResult>;
   /** 检查器发现（缺省用 checkersCore 真实探测） */
   discoverCheckers?: (projectCwd: string) => Promise<DiscoveredChecker[]>;
   /** 修复执行器构造（缺省用 executorAdapter 子代理接线） */
@@ -88,20 +93,8 @@ export function getCleanseRunSnapshot(runId: string): CleanseRunSnapshot | null 
   return snapshot ? { ...snapshot } : null;
 }
 
-/** 构建会话流报告文案（结论汇总 + 残留明细前 10 条） */
-function buildCleanseReportText(runId: string, report: CleanseReport): string {
-  const lines = [
-    `清理修复已完成（运行 ${runId}）`,
-    `状态：${report.status === 'clean' ? '全部通过' : '仍有残留'}；轮次 ${report.rounds}；初始诊断 ${report.totalInitial} 项；已修复 ${report.totalRepaired} 项；残留 ${report.totalRemaining} 项`,
-  ];
-  for (const diagnostic of report.remainingDiagnostics.slice(0, 10)) {
-    const location = diagnostic.file
-      ? `${diagnostic.file}${diagnostic.line ? `:${diagnostic.line}` : ''}`
-      : '<project>';
-    lines.push(`- ${location} ${diagnostic.rule ?? diagnostic.checker}: ${diagnostic.message}`);
-  }
-  return lines.join('\n');
-}
+/** 构建会话流报告文案（转发文本通道构造，含缺失检查器提示） */
+export { buildCleanseReportText };
 
 /** 落盘快照（写入后浅拷贝返回） */
 function putRun(snapshot: CleanseRunSnapshot): CleanseRunSnapshot {
@@ -170,14 +163,19 @@ export async function startCleanseRun(
   deps.pushEvent({ type: 'cleanse_started', threadId: params.threadId, runId, workspaceRoot });
   // 异步执行；失败统一收敛为 failed 快照与事件，不外泄
   void (async () => {
+    let skipped: CleanseSkippedChecker[] = [];
     try {
-      const discoveredAll = deps.discoverCheckers
-        ? await deps.discoverCheckers(workspaceRoot)
-        : await discoverCleanseCheckers(workspaceRoot);
+      const discovery = await resolveCleanseDiscovery(workspaceRoot, {
+        ...(deps.discoverSuite ? { discoverSuite: deps.discoverSuite } : {}),
+        ...(deps.discoverCheckers ? { discoverCheckers: deps.discoverCheckers } : {}),
+      });
+      skipped = discovery.skipped;
+      const discoveredAll = discovery.checkers;
       // 指定 checkers 子集过滤（按条目 id 前缀匹配）
       const discovered = params.checkers?.length
         ? discoveredAll.filter((item) => params.checkers?.some((name) => item.id.startsWith(name)))
         : discoveredAll;
+      putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'running', skipped, startedAt: runs.get(runId)?.startedAt ?? Date.now() });
       const initial =
         params.initialDiagnostics ??
         (await collectInitialDiagnostics(discovered, workspaceRoot));
@@ -197,16 +195,17 @@ export async function startCleanseRun(
         },
       });
       const report = summarizeReport({ initialDiagnostics: initial, rounds: summary.rounds });
-      putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });
-      deps.pushEvent({ type: 'cleanse_report', threadId: params.threadId, runId, report });
+      putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, skipped, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });
+      deps.pushEvent({ type: 'cleanse_report', threadId: params.threadId, runId, report, skipped });
       // info 报告落会话流：事件只服务实时卡片，重载后仍需可回看的持久结论
-      deps.appendResult?.(params.threadId, buildCleanseReportText(runId, report));
+      deps.appendResult?.(params.threadId, buildCleanseReportText(runId, report, skipped));
     } catch (error) {
       putRun({
         runId,
         threadId: params.threadId,
         workspaceRoot,
         status: 'failed',
+        skipped,
         error: error instanceof Error ? error.message : String(error),
         startedAt: runs.get(runId)?.startedAt ?? Date.now(),
         finishedAt: Date.now(),
