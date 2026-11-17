@@ -1,16 +1,15 @@
 /**
- * blobBroker/upload-chain — 单张图片的有序上传链与缓存写入。
+ * blobBroker/upload-chain — 单张图片的缓存命中与并发去重。
  *
- * 职责：先查内容寻址缓存，未命中时按设置优先级尝试
- * provider 原生文件 → 自托管 → 匿名图床；每次成功即写入缓存与统计，
+ * 职责：先查内容寻址缓存，未命中时按设置优先级委派有序上传；
+ * 同一内容/作用域的进行中上传跨轮复用，成功即写入缓存与统计，
  * 全部失败仅记录原因并返回 null（调用方保留 base64）。
  */
 
-import { aiLogger } from '../../../../logger';
-import { makeProviderFileMarker } from '../../../core/providerFileReferenceCore';
 import { resolveProviderFileProvider } from './provider-files';
 import { filenameForHash, hashImageBytes } from './media';
-import { referenceBytesOf, type BlobBrokerStore } from './store';
+import type { BlobBrokerStore } from './store';
+import { cacheEntryFromRun, runUploaderChain } from './upload-chain-run';
 import type {
 	BlobBrokerProviderContext,
 	BlobBrokerProviderFileProvider,
@@ -67,27 +66,6 @@ export class UploadChain {
 		this.now = options.now;
 	}
 
-	/** 记录一次成功上传并返回引用 */
-	private commit(
-		image: CollectedImage,
-		reference: BlobBrokerReference,
-		remoteBytes: number,
-		scope: string | undefined,
-	): BlobBrokerReference {
-		this.store.record({
-			hash: image.hash,
-			mimeType: image.mimeType,
-			reference,
-			inlineBytes: image.inlineBytes,
-			referenceBytes: referenceBytesOf(reference),
-			remoteBytes,
-			...(scope ? { providerScope: scope } : {}),
-			createdAt: this.now(),
-			lastUsedAt: this.now(),
-		});
-		return reference;
-	}
-
 	/**
 	 * 解析单张图片的外链引用。
 	 * @param image 收集到的图片
@@ -127,13 +105,7 @@ export class UploadChain {
 				this.pending.delete(pendingKey);
 			}
 		};
-		const task = this.upload(
-			image,
-			provider,
-			scope,
-			filenameForHash(image.hash, image.mimeType),
-			signal,
-		).finally(cleanup);
+		const task = this.upload(image, provider, scope, signal).finally(cleanup);
 		this.pending.set(pendingKey, task);
 		// info 中止时立即移除去重项，后续请求可重新发起上传（底层 fetch 同步中止）
 		if (signal) {
@@ -156,122 +128,25 @@ export class UploadChain {
 		image: CollectedImage,
 		provider: BlobBrokerProviderContext,
 		scope: string | undefined,
-		filename: string,
 		signal?: AbortSignal,
 	): Promise<BlobBrokerReference | null> {
-		const providerFileProvider = resolveProviderFileProvider(provider);
-		const canUseProviderFiles = Boolean(
-			providerFileProvider && this.config.providerFiles[providerFileProvider],
-		);
-		const extension = filename.split('.').pop() ?? 'bin';
-		let attempted = false;
-		for (const uploaderId of this.config.priority) {
-			if (signal?.aborted) {
-				return null;
-			}
-			if (uploaderId === 'provider-files') {
-				if (!providerFileProvider || !canUseProviderFiles) {
-					continue;
-				}
-				attempted = true;
-				const result = await this.providerFiles.upload({
-					provider,
-					bytes: image.bytes,
-					mimeType: image.mimeType,
-					filename,
-					...(signal ? { signal } : {}),
-				});
-				if (signal?.aborted) {
-					return null;
-				}
-				if (result) {
-					return this.commit(
-						image,
-						{
-							source: 'provider-file',
-							provider: result.provider,
-							fileId: result.fileId,
-							markerUrl: makeProviderFileMarker(result.provider, result.fileId),
-						},
-						result.bytes,
-						scope,
-					);
-				}
-				this.store.recordFailure('provider-files:upload-failed');
-				aiLogger.warn(
-					`[blob-broker] provider 文件上传失败，继续下一上传器: hash=${image.hash.slice(0, 8)}…`,
-				);
-				continue;
-			}
-			if (uploaderId === 'self-hosted') {
-				if (!this.selfHosted) {
-					continue;
-				}
-				attempted = true;
-				// info 端点非法时上传器为占位，仅记录原因并继续回退，不阻断后续上传器
-				if (this.selfHosted.unavailableReason) {
-					this.store.recordFailure(
-						`self-hosted:${this.selfHosted.unavailableReason}`,
-					);
-					aiLogger.warn(
-						`[blob-broker] 自托管端点不可用（${this.selfHosted.unavailableReason}），继续下一上传器`,
-					);
-					continue;
-				}
-				const result = await this.selfHosted.upload({
-					bytes: image.bytes,
-					mimeType: image.mimeType,
-					filename,
-					extension,
-					...(signal ? { signal } : {}),
-				});
-				if (signal?.aborted) {
-					return null;
-				}
-				if (result) {
-					return this.commit(
-						image,
-						{ source: 'self-hosted', url: result.url },
-						result.bytes,
-						scope,
-					);
-				}
-				this.store.recordFailure('self-hosted:upload-failed');
-				aiLogger.warn(
-					`[blob-broker] 自托管上传失败，继续下一上传器: hash=${image.hash.slice(0, 8)}…`,
-				);
-				continue;
-			}
-			attempted = true;
-			const result = await this.anonymous.upload({
-				bytes: image.bytes,
-				mimeType: image.mimeType,
-				filename,
-				extension,
-				...(signal ? { signal } : {}),
-			});
-			if (signal?.aborted) {
-				return null;
-			}
-			if (result) {
-				return this.commit(
-					image,
-					{ source: 'anonymous', url: result.url },
-					result.bytes,
-					scope,
-				);
-			}
-			this.store.recordFailure('anonymous:upload-failed');
-			aiLogger.warn(
-				`[blob-broker] 匿名图床上传失败: hash=${image.hash.slice(0, 8)}…`,
-			);
+		const result = await runUploaderChain({
+			image,
+			provider,
+			scope,
+			filename: filenameForHash(image.hash, image.mimeType),
+			...(signal ? { signal } : {}),
+			config: this.config,
+			store: this.store,
+			providerFiles: this.providerFiles,
+			selfHosted: this.selfHosted,
+			anonymous: this.anonymous,
+			now: this.now,
+		});
+		if (!result) {
+			return null;
 		}
-		if (!attempted) {
-			this.store.recordFailure('no-uploader-available');
-		}
-		aiLogger.warn(
-			`[blob-broker] 图片外链全部失败，回退 base64: hash=${image.hash.slice(0, 8)}…`,
-		);
-		return null;
+		this.store.record(cacheEntryFromRun(image, result, scope, this.now()));
+		return result.reference;
 	}
 }

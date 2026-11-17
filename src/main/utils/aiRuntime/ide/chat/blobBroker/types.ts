@@ -92,6 +92,8 @@ export interface BlobBrokerCacheEntry {
 	remoteBytes: number;
 	/** provider 文件作用域（仅 provider-file 引用使用） */
 	providerScope?: string;
+	/** 远端租约到期时刻（毫秒；provider 文件自有有效期，到期即不可复用） */
+	expiresAt?: number;
 	/** 首次写入时刻 */
 	createdAt: number;
 	/** 最近命中时刻 */

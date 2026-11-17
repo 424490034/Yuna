@@ -167,4 +167,78 @@ describe('BlobBrokerStore', () => {
 		expect(store.lookup(entry.hash, 'openai:hash:https://api.openai.com/v1')).toBeDefined();
 		expect(store.lookup(entry.hash, 'openai:other:https://api.openai.com/v1')).toBeUndefined();
 	});
+
+	it('活跃引用命中即续期，原到期后仍可命中', () => {
+		let now = 1000;
+		const store = new BlobBrokerStore({
+			filePath: tempIndexPath(),
+			cacheCapacityBytes: 0,
+			ttlMs: 500,
+			now: () => now,
+		});
+		const entry = makeEntry({
+			hash: 'g'.repeat(64),
+			reference: { source: 'anonymous', url: 'https://0x0.st/g.png' },
+			inlineBytes: 10,
+			lastUsedAt: now,
+		});
+		store.record(entry);
+		// info 原到期时刻 1500：先在第 400ms 命中续期
+		now += 400;
+		expect(store.lookup(entry.hash)).toBeDefined();
+		// info 已过原到期时刻，但距最近命中仅 400ms，仍在窗口内
+		now += 400;
+		expect(store.lookup(entry.hash)).toBeDefined();
+	});
+
+	it('provider 文件远端租约到期后命中失败并清出索引', () => {
+		let now = 1000;
+		const store = new BlobBrokerStore({
+			filePath: tempIndexPath(),
+			cacheCapacityBytes: 0,
+			ttlMs: 0,
+			now: () => now,
+		});
+		const entry: BlobBrokerCacheEntry = {
+			...makeEntry({
+				hash: 'h'.repeat(64),
+				reference: {
+					source: 'provider-file',
+					provider: 'anthropic',
+					fileId: 'file-expiring',
+					markerUrl: 'https://yuna-blob-file.invalid/anthropic/file-expiring',
+				},
+				inlineBytes: 50,
+				lastUsedAt: 1000,
+			}),
+			providerScope: 'anthropic:hash:https://api.anthropic.com',
+			expiresAt: 1500,
+		};
+		store.record(entry);
+		expect(store.lookup(entry.hash, 'anthropic:hash:https://api.anthropic.com')).toBeDefined();
+		now = 1501;
+		expect(store.lookup(entry.hash, 'anthropic:hash:https://api.anthropic.com')).toBeUndefined();
+		expect(store.stats().entries).toBe(0);
+	});
+
+	it('sweepExpired 清理全部过期条目并更新条目数', () => {
+		let now = 1000;
+		const store = new BlobBrokerStore({
+			filePath: tempIndexPath(),
+			cacheCapacityBytes: 0,
+			ttlMs: 500,
+			now: () => now,
+		});
+		store.record(
+			makeEntry({
+				hash: 'i'.repeat(64),
+				reference: { source: 'anonymous', url: 'https://0x0.st/i.png' },
+				inlineBytes: 10,
+				lastUsedAt: now,
+			}),
+		);
+		now += 600;
+		expect(store.sweepExpired()).toBe(1);
+		expect(store.stats().entries).toBe(0);
+	});
 });

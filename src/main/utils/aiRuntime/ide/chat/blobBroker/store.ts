@@ -8,24 +8,26 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import type {
 	BlobBrokerCacheEntry,
 	BlobBrokerReference,
-	BlobBrokerSourceStats,
 	BlobBrokerStatsSnapshot,
 } from './types';
 import { referenceTextForStats } from './media';
 import {
 	PERSIST_VERSION,
-	type PersistedIndex,
-	emptySourceStats,
 	emptyStats,
 	isRecord,
 	parseEntry,
 	parseStats,
 } from './storeSnapshot';
+import { BlobBrokerPersistence } from './storePersistence';
+import {
+	applyFailure,
+	applyHit,
+	applyUpload,
+	cloneStats,
+} from './storeStats';
 
 /** 存储构造入参 */
 export interface BlobBrokerStoreOptions {
@@ -41,25 +43,35 @@ export interface BlobBrokerStoreOptions {
 	persistDebounceMs?: number;
 }
 
+/** 过期清扫最小间隔（毫秒）：命中/统计路径可自由调用而不频繁改写索引 */
+const SWEEP_INTERVAL_MS = 60_000;
+
 /** 内容寻址外链缓存与统计存储 */
 export class BlobBrokerStore {
 	private readonly filePath: string;
 	private readonly capacityBytes: number;
 	private readonly ttlMs: number;
 	private readonly now: () => number;
-	private readonly persistDebounceMs: number;
+	private readonly persistence: BlobBrokerPersistence;
 	private readonly entries = new Map<string, BlobBrokerCacheEntry>();
 	private statsValue: BlobBrokerStatsSnapshot;
-	private persistTimer: ReturnType<typeof setTimeout> | null = null;
-	private writeChain: Promise<void> = Promise.resolve();
+	/** 上次过期清扫时刻（限频，避免每次命中都全表扫描） */
+	private lastSweepAt = 0;
 
 	constructor(options: BlobBrokerStoreOptions) {
 		this.filePath = options.filePath;
 		this.capacityBytes = Math.max(0, Math.floor(options.cacheCapacityBytes));
 		this.ttlMs = Math.max(0, Math.floor(options.ttlMs));
 		this.now = options.now ?? Date.now;
-		this.persistDebounceMs = Math.max(0, options.persistDebounceMs ?? 250);
 		this.statsValue = emptyStats(this.now());
+		this.persistence = new BlobBrokerPersistence(
+			this.filePath,
+			Math.max(0, options.persistDebounceMs ?? 250),
+			() => ({
+				entries: [...this.entries.values()],
+				stats: { ...this.statsValue, entries: this.entries.size },
+			}),
+		);
 		this.load();
 	}
 
@@ -93,13 +105,44 @@ export class BlobBrokerStore {
 		this.evict();
 	}
 
-	/** 是否已过期（TTL 按最近命中续期） */
+	/** 是否已过期（TTL 按最近命中续期；远端租约到期同样视为过期） */
 	private expired(entry: BlobBrokerCacheEntry): boolean {
+		if (entry.expiresAt !== undefined && entry.expiresAt <= this.now()) {
+			return true;
+		}
 		return this.ttlMs > 0 && this.now() - entry.lastUsedAt > this.ttlMs;
+	}
+
+	/**
+	 * 清扫过期条目（限频；force 用于显式清理与测试）。
+	 * @param force 忽略限频立即扫描
+	 * @returns 移除条目数
+	 */
+	sweepExpired(force = true): number {
+		const now = this.now();
+		if (!force && now - this.lastSweepAt < SWEEP_INTERVAL_MS) {
+			return 0;
+		}
+		this.lastSweepAt = now;
+		let removed = 0;
+		for (const [hash, entry] of this.entries) {
+			if (!this.expired(entry)) {
+				continue;
+			}
+			this.entries.delete(hash);
+			removed += 1;
+		}
+		if (removed > 0) {
+			this.statsValue.entries = this.entries.size;
+			this.statsValue.updatedAt = now;
+			this.schedulePersist();
+		}
+		return removed;
 	}
 
 	/** 缓存查找（未命中返回 undefined；命中续期并计入统计） */
 	lookup(hash: string, providerScope?: string): BlobBrokerCacheEntry | undefined {
+		this.sweepExpired(false);
 		const entry = this.entries.get(hash);
 		if (!entry) {
 			return undefined;
@@ -118,17 +161,7 @@ export class BlobBrokerStore {
 			return undefined;
 		}
 		entry.lastUsedAt = this.now();
-		const referenceBytes = entry.referenceBytes;
-		this.statsValue.hits += 1;
-		this.statsValue.inlineBytes += entry.inlineBytes;
-		this.statsValue.referenceBytes += referenceBytes;
-		this.statsValue.savedBytes += entry.inlineBytes - referenceBytes;
-		this.sourceStats(entry.reference.source).hits += 1;
-		this.sourceStats(entry.reference.source).inlineBytes += entry.inlineBytes;
-		this.sourceStats(entry.reference.source).referenceBytes += referenceBytes;
-		this.sourceStats(entry.reference.source).savedBytes +=
-			entry.inlineBytes - referenceBytes;
-		this.statsValue.updatedAt = this.now();
+		applyHit(this.statsValue, entry, this.now());
 		this.schedulePersist();
 		return entry;
 	}
@@ -136,28 +169,14 @@ export class BlobBrokerStore {
 	/** 记录一次上传成功（写入缓存并计入统计） */
 	record(entry: BlobBrokerCacheEntry): void {
 		this.entries.set(entry.hash, entry);
-		const referenceBytes = entry.referenceBytes;
-		this.statsValue.uploads += 1;
-		this.statsValue.inlineBytes += entry.inlineBytes;
-		this.statsValue.referenceBytes += referenceBytes;
-		this.statsValue.remoteBytes += entry.remoteBytes;
-		this.statsValue.savedBytes += entry.inlineBytes - referenceBytes;
-		const source = this.sourceStats(entry.reference.source);
-		source.uploads += 1;
-		source.inlineBytes += entry.inlineBytes;
-		source.referenceBytes += referenceBytes;
-		source.savedBytes += entry.inlineBytes - referenceBytes;
-		this.statsValue.updatedAt = this.now();
+		applyUpload(this.statsValue, entry, this.now());
 		this.evict();
 		this.schedulePersist();
 	}
 
 	/** 记录一次上传失败 */
 	recordFailure(reason: string): void {
-		this.statsValue.failures += 1;
-		this.statsValue.failuresByReason[reason] =
-			(this.statsValue.failuresByReason[reason] ?? 0) + 1;
-		this.statsValue.updatedAt = this.now();
+		applyFailure(this.statsValue, reason, this.now());
 		this.schedulePersist();
 	}
 
@@ -173,28 +192,8 @@ export class BlobBrokerStore {
 
 	/** 当前统计快照（缓存条目数取实时值） */
 	stats(): BlobBrokerStatsSnapshot {
-		return {
-			...this.statsValue,
-			entries: this.entries.size,
-			failuresByReason: { ...this.statsValue.failuresByReason },
-			bySource: Object.fromEntries(
-				Object.entries(this.statsValue.bySource).map(([source, value]) => [
-					source,
-					{ ...value },
-				]),
-			),
-		};
-	}
-
-	/** 获取或创建来源统计桶 */
-	private sourceStats(source: string): BlobBrokerSourceStats {
-		const existing = this.statsValue.bySource[source];
-		if (existing) {
-			return existing;
-		}
-		const created = emptySourceStats();
-		this.statsValue.bySource[source] = created;
-		return created;
+		this.sweepExpired(false);
+		return cloneStats(this.statsValue, this.entries.size);
 	}
 
 	/** 按容量上限淘汰最久未命中的条目 */
@@ -224,45 +223,12 @@ export class BlobBrokerStore {
 
 	/** 合并延迟写入 */
 	private schedulePersist(): void {
-		if (this.persistTimer) {
-			return;
-		}
-		this.persistTimer = setTimeout(() => {
-			this.persistTimer = null;
-			void this.persistNow();
-		}, this.persistDebounceMs);
-		this.persistTimer.unref?.();
+		this.persistence.schedule();
 	}
 
 	/** 立即落盘（串行化，失败静默保留内存态） */
 	async flush(): Promise<void> {
-		if (this.persistTimer) {
-			clearTimeout(this.persistTimer);
-			this.persistTimer = null;
-		}
-		await this.persistNow();
-	}
-
-	/** 串行写盘 */
-	private persistNow(): Promise<void> {
-		this.writeChain = this.writeChain
-			.then(() => this.writeSnapshot())
-			.catch(() => undefined);
-		return this.writeChain;
-	}
-
-	/** 写索引快照（临时文件 + 原子改名） */
-	private async writeSnapshot(): Promise<void> {
-		const snapshot: PersistedIndex = {
-			version: PERSIST_VERSION,
-			entries: [...this.entries.values()],
-			stats: { ...this.statsValue, entries: this.entries.size },
-		};
-		const directory = dirname(this.filePath);
-		const temporary = `${this.filePath}.${process.pid}.tmp`;
-		await mkdir(directory, { recursive: true });
-		await writeFile(temporary, JSON.stringify(snapshot), 'utf8');
-		await rename(temporary, this.filePath);
+		await this.persistence.flush();
 	}
 }
 
