@@ -5,7 +5,11 @@ import {
   scanBuiltinPromptCatalogFromDir,
   getBuiltinPrompt,
 } from '../builtinPromptCatalog';
-import { assembleAdaptiveIdeCore } from '../../chat/idePromptAssemblerCore';
+import {
+  assembleAdaptiveIdeCore,
+  assembleAdaptivePromptSections,
+  type IdePromptCapabilityDescriptor,
+} from '../../chat/idePromptAssemblerCore';
 
 /** 仓库内真实资源根（测试运行时定位 repo/resources/builtin-prompts） */
 function repoPromptsRoot(): string {
@@ -66,6 +70,37 @@ describe('五期提示词契约', () => {
     expect(text).toContain('禁止广播：不要使用 `agent://all`');
     expect(text).toContain('仅发送会阻塞你的提问或阻塞/决策报告');
     expect(text).toContain('禁止等待同伴或主会话的进度');
+  });
+
+  it('只读能力（无 grep/glob）仍保留整读与不重复读取指引', () => {
+    const ideCore = promptText('agent.ide.core');
+    const base = promptText('agent.system.base');
+    const descriptor: IdePromptCapabilityDescriptor = {
+      hasWorkspace: true,
+      nativeToolMode: true,
+      mode: 'default',
+      toolNames: new Set(['read', 'edit']),
+    };
+    const assembled = assembleAdaptivePromptSections(descriptor, base, ideCore).join('\n\n');
+    expect(assembled).toContain('batch all independent reads/searches/checks into one turn');
+    expect(assembled).toContain('Read small files whole');
+    expect(assembled).toContain('NEVER re-read content you already have');
+    expect(assembled).toContain('Verify proportionally');
+  });
+
+  it('缺 read 时批量读取执行纪律仍保留，整读指引随能力移除', () => {
+    const ideCore = promptText('agent.ide.core');
+    const base = promptText('agent.system.base');
+    const descriptor: IdePromptCapabilityDescriptor = {
+      hasWorkspace: true,
+      nativeToolMode: true,
+      mode: 'default',
+      toolNames: new Set(['grep', 'glob']),
+    };
+    const assembled = assembleAdaptivePromptSections(descriptor, base, ideCore).join('\n\n');
+    expect(assembled).toContain('batch all independent reads/searches/checks into one turn');
+    expect(assembled).toContain('Verify proportionally');
+    expect(assembled).not.toContain('Read small files whole');
   });
 
   it('结果整形契约随 read 能力门控：缺 read 时整段移除', () => {

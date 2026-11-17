@@ -587,6 +587,7 @@ import {
   type ContextPromptSegment,
   type ContextPromptToolSource,
 } from './contextReportCore';
+import { resolvePromptSourceSlots } from './contextPromptSlotsCore';
 // info 稳定前缀指纹：真实 wire tools/system 字节一致性可观测（工具变更即失效）
 import { computeStablePrefix } from './contextEntries/stablePrefix';
 // info 稳定前缀轮次复用（生产接线）：冻结前缀 + 压缩前缀产物驻留复用
@@ -1530,6 +1531,7 @@ import {
   resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
+import { resolveMagicKeywordThinkingLevel } from './magicKeywordThinkingCore';
 // info 思考块估算口径：无回放能力端点发送即剥离，估算同步排除（与实际请求体一致）
 import {
   decideReasoningStripForProjection,
@@ -20720,6 +20722,8 @@ export async function runIdeChatTurn(
         turnWorkspaceFiles = undefined;
       }
     }
+    // info 无工作区回退路径同样注入魔法关键词隐藏提示（与工作区装配分支同源）
+    const magicKeywordNotice = renderMagicKeywordNotice(detectMagicKeywords(lastUserText));
     const prep: {
       systemAppend: string | null;
       systemAppendStable: string | null;
@@ -20744,7 +20748,7 @@ export async function runIdeChatTurn(
           systemAppend: null,
           systemAppendStable: null,
           subagentsCatalog: '',
-          turnContextBlocks: [],
+          turnContextBlocks: magicKeywordNotice ? [magicKeywordNotice] : [],
           preparedUserText: lastUserText,
           rulesSystemBlock: null,
           configuredRuleBlocks: [],
@@ -22010,6 +22014,8 @@ export async function runIdeChatTurn(
       dynamicSegmentId: 'dynamic',
       countTokens: (text) => estimateTextTokens(text, tokenContext),
     });
+    // info 槽位按最终生效段解析一次并随快照记录：报告直接消费区间，不二次扫描防漂移
+    const promptSourceResolution = resolvePromptSourceSlots(promptSegments, promptSources);
     // info 工具定义逐个计量，明细合计不超过工具整体估算
     const promptToolSources: ContextPromptToolSource[] = turnToolNames.map((name) => {
       const tool = (sendTools as Record<string, unknown>)[name];
@@ -22031,6 +22037,7 @@ export async function runIdeChatTurn(
               sources: promptSources,
               tools: promptToolSources,
               toolsBudget: promptToolBudget,
+              resolved: promptSourceResolution,
             },
           }
         : {}),
@@ -22061,7 +22068,17 @@ export async function runIdeChatTurn(
     // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）。
     // info auto 档位：judge 角色候选链判定请求难度（roleModels.judge → 会话模型）→ 映射低/中/高三档
     // info （全部候选失败回退缺省 high）；auto 不升 max（max 是用户显式选择档），解析档位供本请求全部 thinking 判定使用
-    let effectiveThinkingLevel: IdeThinkingLevel = resolution.thinkingLevel;
+    // info 魔法关键词联动：chillax 只降不升；auto 命中后由本层直接定档，不再进入难度分类
+    const magicThinking = resolveMagicKeywordThinkingLevel({
+      level: resolution.thinkingLevel,
+      keywords: detectMagicKeywords(lastUserText),
+    });
+    let effectiveThinkingLevel: IdeThinkingLevel = magicThinking.level;
+    if (magicThinking.chillaxApplied) {
+      aiLogger.info(
+        `[ide-agent] chillax 思考档位: threadId=${threadId}, from=${resolution.thinkingLevel}, to=${effectiveThinkingLevel}`,
+      );
+    }
     if (effectiveThinkingLevel === 'auto' && lastUserText.trim()) {
       effectiveThinkingLevel = await classifyAutoThinkingLevelViaLlm(
         resolution.config,
