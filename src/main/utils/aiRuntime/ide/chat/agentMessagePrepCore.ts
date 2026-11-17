@@ -21,6 +21,7 @@ import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
+import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
   renderSkillsIndexBlock,
@@ -568,7 +569,11 @@ export function resolveSideCommandQuestion(
 }
 
 /** 魔法关键词合法集合（精确小写独立词；eval kernel 类关键词不适用单代理语义） */
-const MAGIC_KEYWORDS: readonly string[] = ['ultrathink', 'orchestrate'];
+const MAGIC_KEYWORDS: readonly string[] = [
+  'ultrathink',
+  'orchestrate',
+  CHILLAX_MAGIC_KEYWORD,
+];
 
 /** 关键词独立词形边界（左侧禁字母/数字/下划线/`/.\\-@(){:；右侧禁字母/数字/下划线/./(\\-） */
 const KEYWORD_BOUNDARY_RE = (keyword: string): RegExp => {
@@ -616,6 +621,8 @@ const MAGIC_KEYWORD_NOTICES: Record<string, string> = {
   ultrathink: 'Multi-step reasoning: think carefully through the problem before responding.',
   orchestrate:
     'Orchestration request: decompose the task, delegate substantial independent work to subagents in parallel, verify each phase, and continue in the same turn until the request is verifiably complete.',
+  [CHILLAX_MAGIC_KEYWORD]:
+    'Light touch: keep reasoning brief and take the most direct path; skip exhaustive exploration and speculative extras.',
 };
 
 /**
