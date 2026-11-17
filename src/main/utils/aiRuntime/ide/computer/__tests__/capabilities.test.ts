@@ -74,7 +74,7 @@ describe('probeDesktopCapabilities', () => {
     expect(capabilities.screenState.secureDesktop).toBe(false);
     expect(capabilities.controlPolicy.approvalKey).toBe('computer.control');
     expect(capabilities.controlPolicy.defaultDecision).toBe('always-ask');
-    expect(capabilities.controlPolicy.inputActionsImplemented).toBe(false);
+    expect(capabilities.controlPolicy.inputActionsImplemented).toBe(true);
     expect(capabilities.controlPolicy.controlAllowed).toBe(true);
   });
 

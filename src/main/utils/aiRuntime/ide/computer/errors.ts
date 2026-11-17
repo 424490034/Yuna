@@ -14,7 +14,14 @@ export type DesktopErrorCode =
   | 'AX_UNAVAILABLE'
   | 'AX_REF_EXPIRED'
   | 'AX_REF_WINDOW_MISMATCH'
-  | 'INVALID_ARGUMENT';
+  | 'INVALID_ARGUMENT'
+  | 'READ_ONLY'
+  | 'UNATTENDED_SESSION'
+  | 'SCREEN_STATE_UNKNOWN'
+  | 'ESCAPE_STOPPED'
+  | 'CANCELLED'
+  | 'WORKER_EXITED'
+  | 'INPUT_FAILED';
 
 /** 带错误码与提示的桌面错误 */
 export class DesktopError extends Error {
