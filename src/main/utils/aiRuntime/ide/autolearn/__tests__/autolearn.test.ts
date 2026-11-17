@@ -14,8 +14,10 @@ import { listManagedSkillSlugs, writeManagedSkill } from '../managedSkills';
 import {
   clearAutolearnWarnings,
   getAutolearnWarnings,
+  resetAutolearnSkillRefreshThrottle,
   runAutolearnAfterStop,
 } from '../autolearnService';
+import { setSkillRediscoveryHook } from '../../chat/ideSkillRediscovery';
 import { MEMORY_DIR } from '../../memory/memdir';
 
 /** 创建临时工作区 */
@@ -238,6 +240,30 @@ describe('runAutolearnAfterStop 技能刷新', () => {
     });
     expect(next.skipped).toBe('disabled');
     expect(visible).toContain(result.skillSlug);
+  });
+
+  it('未注入刷新回调时使用进程重发现钩子，新技能下一轮可用', async () => {
+    const root = await makeWorkspace();
+    resetAutolearnSkillRefreshThrottle();
+    let visible: string[] = await listManagedSkillSlugs(root);
+    const hook = jest.fn(async () => {
+      visible = await listManagedSkillSlugs(root);
+      return [];
+    });
+    setSkillRediscoveryHook(hook);
+    try {
+      const result = await runAutolearnAfterStop({
+        snapshot: makeSnapshot(root, 'r6-hook'),
+        settings: { enabled: true, minToolCalls: 1 },
+        nowMs: 50_000,
+      });
+      expect(result.skillSlug).toBeTruthy();
+      expect(hook).toHaveBeenCalledTimes(1);
+      expect(visible).toContain(result.skillSlug);
+    } finally {
+      setSkillRediscoveryHook(undefined);
+      resetAutolearnSkillRefreshThrottle();
+    }
   });
 
   it('受管技能内容无变化时不触发刷新', async () => {
