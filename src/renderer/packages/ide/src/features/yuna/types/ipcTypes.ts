@@ -666,11 +666,16 @@ export type UsageStatsAgentDay = { add: number; del: number };
 export type UsageStatsTokenEvent = {
 	at: number;
 	modelId: string;
+	providerId?: string;
+	threadId?: string;
 	input?: number;
 	output?: number;
 	cacheRead?: number;
 	cacheWrite?: number;
 	mode?: string;
+	purpose?: string;
+	background?: boolean;
+	usageKey?: string;
 };
 
 export type UsageStatsGetResponse =

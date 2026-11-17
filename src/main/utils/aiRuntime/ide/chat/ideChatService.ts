@@ -14149,6 +14149,8 @@ export async function buildIdeToolSet(
                     cacheRead: subGateUsage.cacheReadTokens,
                     cacheWrite: subGateUsage.cacheWriteTokens,
                     mode: 'agent',
+                    // info 常驻后台子代理归 background 统计，与前台子代理可区分
+                    ...(task.keepAlive === true ? { background: true } : {}),
                   });
                   // info 成本归因台账：子代理轮用量按父线程/模型/用途归集（与主轮 recordTurnUsage 同口径）
                   recordTurnUsage({
@@ -14421,6 +14423,8 @@ export async function buildIdeToolSet(
                     cacheRead: subErrGateUsage.cacheReadTokens,
                     cacheWrite: subErrGateUsage.cacheWriteTokens,
                     mode: 'agent',
+                    // info 常驻后台子代理失败轮同样归 background 统计
+                    ...(task.keepAlive === true ? { background: true } : {}),
                     ...(buildUsageErrorFields(err) ?? {}),
                   });
                   recordTurnUsage({
@@ -14459,6 +14463,7 @@ export async function buildIdeToolSet(
                     threadId,
                     purpose: 'subagent',
                     mode: 'agent',
+                    background: task.keepAlive === true,
                     error: err,
                   });
                 }

@@ -37052,6 +37052,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-variant-numeric: tabular-nums;
 }
 
+.ref-cost-table-section--wide {
+  grid-column: 1 / -1;
+}
+
+.ref-cost-token-breakdown {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--void-fg-3);
+  white-space: normal;
+}
+
 .ref-price-currency-bar {
   display: flex;
   flex-direction: column;

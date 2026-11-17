@@ -2,7 +2,11 @@
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../../i18n';
 import { useCostDashboard } from '../../../hooks/useCostDashboard';
-import type { CostDashboardData, CostDashboardDetailRow } from '../../../types/costDashboard';
+import type {
+	CostChartGranularity,
+	CostDashboardData,
+	CostDashboardDetailRow,
+} from '../../../types/costDashboard';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../../utils/modelCatalog';
 import {
@@ -57,6 +61,8 @@ export function CostDashboardPanel({
 	const { t } = useI18n();
 	const { data, loading, refresh } = useCostDashboard(period, refreshToken);
 	const [collapsed, setCollapsed] = useState(false);
+	/** 趋势曲线粒度（日/周/月） */
+	const [granularity, setGranularity] = useState<CostChartGranularity>('day');
 
 	/** 模型展示名 */
 	const modelLabel = useCallback(
@@ -134,6 +140,18 @@ export function CostDashboardPanel({
 							))}
 						</div>
 					) : null}
+					<div className="ref-cost-periods" role="group" aria-label={t('settings.costStats.trend')}>
+						{(['day', 'week', 'month'] as const).map((item) => (
+							<button
+								key={item}
+								type="button"
+								className={item === granularity ? 'is-active' : ''}
+								onClick={() => setGranularity(item)}
+							>
+								{t(`settings.costStats.granularity.${item}`)}
+							</button>
+						))}
+					</div>
 					<button type="button" className="ref-cost-refresh" onClick={refresh} disabled={loading}>
 						{t('settings.costStats.refresh')}
 					</button>
@@ -167,7 +185,12 @@ export function CostDashboardPanel({
 					</div>
 					<section className="ref-cost-section" aria-label={t('settings.costStats.trend')}>
 						<h3 className="ref-cost-section-title">{t('settings.costStats.trend')}</h3>
-						<CostTrendChart data={data} fromMs={data.fromMs} toMs={data.toMs} />
+						<CostTrendChart
+							data={data}
+							fromMs={data.fromMs}
+							toMs={data.toMs}
+							granularity={granularity}
+						/>
 					</section>
 					<CostBreakdownTables
 						data={data}
