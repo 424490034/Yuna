@@ -17,6 +17,7 @@ import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConf
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { isFileConfiguredCli } from '../../../../../shared/types/codeCli';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
+import { mergeAcpDeferredPromptBlocks } from '../../../codeCliAcp/acpDeferredPromptCore';
 import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
 import { applyLaunchPolicy } from '../../../codeCliAcp/launch-policy';
 import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime, resolveProviderConfig, resolveProviderConfigBlock } from './codeCli/runtime';
@@ -171,6 +172,75 @@ function getService(): CodeCliAcpService {
           persistIdeAcpBinding(binding);
         } catch {
           // info 存储层不可用（测试环境）：跳过持久化
+        }
+      },
+      // info ACP 用量快照恢复（重载/重启后不重复计历史成本）
+      readAcpUsageSnapshot: (threadId: string) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { readIdeAcpUsage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+          return readIdeAcpUsage(threadId);
+        } catch {
+          return null;
+        }
+      },
+      // info ACP 用量快照落盘（成本归因可回读数据源）
+      persistAcpUsageSnapshot: (threadId: string, snapshot) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { persistIdeAcpUsage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+          persistIdeAcpUsage(threadId, snapshot);
+        } catch {
+          // info 存储层不可用（测试环境）：跳过持久化
+        }
+      },
+      // info 回合末用量增量入账：与内置轮同口径写 usageStats（单次去重键防重放）
+      onAcpUsage: (input) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { recordUsageEvent } = require('../../../aiRuntime/ide/chat/usageStatsService') as typeof import('../../../aiRuntime/ide/chat/usageStatsService');
+          recordUsageEvent({
+            at: input.at,
+            modelId: input.modelId,
+            threadId: input.threadId,
+            purpose: 'turn',
+            input: input.usage.inputTokens,
+            output: input.usage.outputTokens,
+            cacheRead: input.usage.cacheReadTokens,
+            cacheWrite: input.usage.cacheWriteTokens,
+            usageKey: input.usageKey,
+          });
+        } catch {
+          // info 统计层不可用（测试环境）：跳过记账
+        }
+      },
+      // info 线程真实子代理成本（S9 子代理轮事件 → 树成本；与父会话轮重合计入重合部分）
+      readAcpSubagentSpend: (threadId: string) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { readIdeUsageEvents } = require('../../../aiRuntime/ide/chat/usageStatsService') as typeof import('../../../aiRuntime/ide/chat/usageStatsService');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { computeEventCost } = require('../../../petDesktop/petUsageCost') as typeof import('../../../petDesktop/petUsageCost');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { analyzeAcpSubagentSpend } = require('../../../codeCliAcp/acpUsageCostCore') as typeof import('../../../codeCliAcp/acpUsageCostCore');
+          const events = readIdeUsageEvents()
+            .filter((event) => event.threadId === threadId)
+            .map((event) => ({
+              id: event.usageKey ?? `${event.at}:${event.modelId}:${event.purpose ?? 'turn'}`,
+              at: event.at,
+              modelId: event.modelId,
+              inputTokens: event.input ?? 0,
+              outputTokens: event.output ?? 0,
+              cacheReadTokens: event.cacheRead ?? 0,
+              cacheWriteTokens: event.cacheWrite ?? 0,
+              cost: computeEventCost(event, [], undefined).total,
+              ...(event.usageKey ? { usageKey: event.usageKey } : {}),
+              ...(event.purpose ? { purpose: event.purpose } : {}),
+            }));
+          const result = analyzeAcpSubagentSpend(events);
+          return { treeCost: result.treeCost, overlapCost: result.overlapCost };
+        } catch {
+          return null;
         }
       },
       // info 回合终结接线：assistant 正文落库（与内置 agent 历史同构；空文本由存储层跳过）
@@ -562,6 +632,46 @@ function unwrapInput<T>(input: unknown): T {
   return (input ?? {}) as T;
 }
 
+// info 取走线程暂存的后台结果并落可见卡片（合并进下一条 ACP prompt；不自动开轮）
+function takeDeferredResultsForAcp(threadId: string): import('../../../aiRuntime/ide/chat/asyncResultMessage').BuiltAsyncResultMessage[] {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const jobs = require('../../../aiRuntime/ide/chat/ideAsyncJobs') as typeof import('../../../aiRuntime/ide/chat/ideAsyncJobs');
+    const results = jobs.takeDeferredAsyncResults(threadId);
+    if (results.length > 0) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const chat = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+        for (const result of results) {
+          chat.persistDeferredAsyncResultAside(threadId, result);
+        }
+      } catch {
+        // info 存储层不可用：仅注入模型，不落卡片
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+// info prompt 未发出时送回暂存结果（下一轮重试；可见卡片按 jobId 去重）
+function restoreDeferredResultsForAcp(
+  threadId: string,
+  results: readonly import('../../../aiRuntime/ide/chat/asyncResultMessage').BuiltAsyncResultMessage[],
+): void {
+  if (results.length === 0) {
+    return;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const jobs = require('../../../aiRuntime/ide/chat/ideAsyncJobs') as typeof import('../../../aiRuntime/ide/chat/ideAsyncJobs');
+    jobs.restoreDeferredAsyncResults(threadId, results);
+  } catch {
+    // info 恢复失败不阻塞错误上抛
+  }
+}
+
 // info 入参校验：threadId 必填
 function requireThreadId(threadId: unknown): string {
   if (typeof threadId !== 'string' || threadId.length === 0) {
@@ -607,6 +717,14 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
         // info MCP 启动窗口不可用时不影响 ACP 会话创建
       }
       const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
+      // info 外部宿主线程标记：后台结果只暂存到下一轮，不自动开隐形轮
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const jobs = require('../../../aiRuntime/ide/chat/ideAsyncJobs') as typeof import('../../../aiRuntime/ide/chat/ideAsyncJobs');
+        jobs.setAutonomousTurnDeferral(threadId, true);
+      } catch {
+        // info 投递层不可用（测试环境）：跳过标记
+      }
       // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -666,7 +784,14 @@ export async function acpPromptHandler(rawInput: unknown): Promise<{ turnId: str
     if (input.blocks.some((b) => b.type !== 'text')) {
       throw new AcpServiceError('unknown', '仅支持文本消息');
     }
-    // info 用户消息先行落库（binding 元数据进消息 meta；msgId 随响应返回供渲染层对账）
+    // info 上一轮结束后到达的后台结果：并入本轮 prompt（不启动隐形轮），并落可见卡片
+    const mergedResults = takeDeferredResultsForAcp(threadId);
+    // info 合并实现见 acpDeferredPromptCore（去空/去重，结果前置）
+    const dispatchBlocks: AcpPromptBlock[] = mergeAcpDeferredPromptBlocks(
+      input.blocks,
+      mergedResults.map((item) => item.text),
+    );
+    // info 用户消息先行落库（本次用户输入；合并的后台结果另走 aside 卡片）
     const text = input.blocks.map((b) => b.text).join('\n');
     let msgId: string | null = null;
     try {
@@ -684,7 +809,7 @@ export async function acpPromptHandler(rawInput: unknown): Promise<{ turnId: str
     // info 回合产出（message_delta 流）与终结（turn_finished）均经事件流推送
     void (async () => {
       try {
-        await getService().prompt(threadId, input.blocks);
+        await getService().prompt(threadId, dispatchBlocks);
       } catch (error) {
         // info 发送兜底 ensure：无会话时回读持久化 binding 自动重建再发
         if (error instanceof AcpServiceError && error.errorKind === 'unknown' && /no acp session/.test(error.message)) {
@@ -694,13 +819,15 @@ export async function acpPromptHandler(rawInput: unknown): Promise<{ turnId: str
             const persisted = readIdeAcpBinding(threadId);
             if (persisted) {
               await getService().ensureSession(threadId, persisted.cliId);
-              await getService().prompt(threadId, input.blocks);
+              await getService().prompt(threadId, dispatchBlocks);
               return;
             }
           } catch {
             // info 兜底重建仍失败：落入下方统一提示
           }
         }
+        // info 回合未发出：合并的后台结果送回暂存，下一轮重试（可见卡片已按 jobId 去重）
+        restoreDeferredResultsForAcp(threadId, mergedResults);
         // info 后台回合失败：service.sendPromptInternal 已推 turn_finished（含 error），
         // info 此处仅记录日志（无 HTTP 通道可回传）
         // eslint-disable-next-line no-console
@@ -988,6 +1115,16 @@ export async function acpStateHandler(rawInput: unknown): Promise<{
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
     pendingElicitations: PendingElicitation[];
+    usage?: {
+      used?: number;
+      total?: number;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      costAmount?: number;
+      costCurrency?: string;
+    } | null;
   } | null;
 } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
@@ -1063,7 +1200,15 @@ export async function acpEnsureTerminalSession(
     resolvedCwd = cwd;
   }
   markTerminalRoutedThread(checkedThreadId);
-  return getService().ensureSession(checkedThreadId, cliId, resolvedCwd);
+  const init = await getService().ensureSession(checkedThreadId, cliId, resolvedCwd);
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const jobs = require('../../../aiRuntime/ide/chat/ideAsyncJobs') as typeof import('../../../aiRuntime/ide/chat/ideAsyncJobs');
+    jobs.setAutonomousTurnDeferral(checkedThreadId, true);
+  } catch {
+    // info 投递层不可用：跳过标记
+  }
+  return init;
 }
 
 // info 终端域 ACP：开回合（promise 随回合终结收敛；终态经 turn_finished 事件承载）

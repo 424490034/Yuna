@@ -6,6 +6,7 @@ import type {
   AcpCommandDef,
   AcpConfigOption,
   AcpToolCallContent,
+  AcpUsageReport,
   NormalizedAcpUpdate,
 } from '../../../shared/types/codeCliAcp';
 
@@ -56,19 +57,57 @@ function extractText(raw: unknown): string {
   return '';
 }
 
-// info 映射 usage：兼容 {used,size} 简形状与 {inputTokens,outputTokens,totalTokens,size} 富形状
-function mapUsage(raw: Record<string, unknown>): { used?: number; total?: number } | undefined {
-  const used =
-    typeof raw.used === 'number'
-      ? raw.used
-      : typeof raw.totalTokens === 'number'
-        ? raw.totalTokens
-        : undefined;
-  const total = typeof raw.size === 'number' ? raw.size : undefined;
-  if (used === undefined && total === undefined) {
+// info 读取非负有限数值
+function readUsageNumber(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
+}
+
+// info 读取累计成本（金额与币种同时合法才保留）
+function readUsageCost(raw: unknown): AcpUsageReport['cost'] {
+  if (typeof raw !== 'object' || raw === null) {
     return undefined;
   }
-  return { used, total };
+  const cost = raw as { amount?: unknown; currency?: unknown };
+  const amount = readUsageNumber(cost.amount);
+  const currency =
+    typeof cost.currency === 'string' && cost.currency.trim()
+      ? cost.currency.trim().toUpperCase()
+      : undefined;
+  return amount !== undefined && currency ? { amount, currency } : undefined;
+}
+
+// info 映射 usage：兼容 {used,size} 简形状与 {inputTokens,outputTokens,totalTokens,size} 富形状
+function mapUsage(raw: Record<string, unknown>): AcpUsageReport | undefined {
+  const used = readUsageNumber(raw.used) ?? readUsageNumber(raw.totalTokens);
+  const total = readUsageNumber(raw.size) ?? readUsageNumber(raw.total);
+  const inputTokens = readUsageNumber(raw.inputTokens);
+  const outputTokens = readUsageNumber(raw.outputTokens);
+  const cacheReadTokens = readUsageNumber(raw.cacheReadTokens) ?? readUsageNumber(raw.cachedReadTokens);
+  const cacheWriteTokens = readUsageNumber(raw.cacheWriteTokens) ?? readUsageNumber(raw.cachedWriteTokens);
+  const totalTokens = readUsageNumber(raw.totalTokens);
+  const cost = readUsageCost(raw.cost);
+  if (
+    used === undefined &&
+    total === undefined &&
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cacheReadTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    totalTokens === undefined &&
+    cost === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(used !== undefined ? { used } : {}),
+    ...(total !== undefined ? { total } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(cost ? { cost } : {}),
+  };
 }
 
 /**

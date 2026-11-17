@@ -27,6 +27,14 @@ import { repairNpxCache } from './npx-repair';
 import { SessionResumeError } from './resume';
 import { planEviction } from './error-eviction';
 import { projectUpdateToHandshake, snapshotFromSessionInit, type AcpHandshakeSnapshot } from './catalog';
+import {
+  combineAcpSessionTreeCost,
+  diffAcpUsage,
+  normalizeAcpUsageSnapshot,
+  resolveAcpUsageKey,
+  type AcpUsageDelta,
+  type AcpUsageSnapshot,
+} from './acpUsageCostCore';
 
 // info W7 换绑策略常量（design Q8–Q10 固化）
 // info Q8：换绑/关闭旧 CLI 进程立即强杀（进程树），旧 transcript 由宿主保留，不做跨进程复用
@@ -128,6 +136,26 @@ export interface CodeCliAcpServiceDeps {
   onProcessExit?: (pid: number) => void;
   // info elicitation 默认超时（ms，宿主未指定时使用；测试可覆盖）
   elicitationTimeoutMs?: number;
+  // info 读取持久化的会话用量快照（重启/重连恢复基线；缺省不恢复）
+  readAcpUsageSnapshot?: (threadId: string) => AcpUsageSnapshot | null;
+  // info 持久化会话用量快照（累计值；缺省不落盘）
+  persistAcpUsageSnapshot?: (threadId: string, snapshot: AcpUsageSnapshot) => void;
+  // info 回合末用量增量回调（记账到统计/成本归因层）
+  onAcpUsage?: (input: {
+    threadId: string;
+    cliId: CodeCli;
+    modelId: string;
+    usage: Omit<AcpUsageDelta, 'costAmount' | 'costCurrency'>;
+    costAmount?: number;
+    costCurrency?: string;
+    usageKey: string;
+    at: number;
+  }) => void;
+  // info 读取线程真实子代理成本（树成本与父报告重合部分；缺省按 0）
+  readAcpSubagentSpend?: (
+    threadId: string,
+    modelId: string,
+  ) => { treeCost: number; overlapCost: number } | null;
 }
 
 // info 内部会话运行时
@@ -174,6 +202,12 @@ interface SessionRuntime {
   turnAbortTimer: NodeJS.Timeout | null;
   // info 最近一次 spawn 的子进程 pid（退出注销注册表用）
   lastProcessPid: number | null;
+  // info CLI 上报的当前模型（用量/成本归因模型 id 兜底）
+  observedModelId?: string;
+  // info 最近一次会话累计用量快照（CLI 上报）
+  usage: AcpUsageSnapshot | null;
+  // info 已入账的用量快照基线（回合末增量记账依据）
+  accountedUsage: AcpUsageSnapshot | null;
 }
 
 // info ACP 服务错误（携带错误分类供渲染层引导）
@@ -452,6 +486,8 @@ export class CodeCliAcpService {
       gen: 0,
       cwd: resolvedCwd,
     };
+    // info 恢复持久化用量基线（同一对象同时作为当前快照与已入账基线）
+    const restoredUsage = this.deps.readAcpUsageSnapshot?.(threadId) ?? null;
     const runtime: SessionRuntime = {
       binding,
       preset,
@@ -473,6 +509,9 @@ export class CodeCliAcpService {
       turnWarnTimer: null,
       turnAbortTimer: null,
       lastProcessPid: null,
+      // info 恢复基线：重启后同值快照不再重复入账
+      usage: restoredUsage,
+      accountedUsage: restoredUsage,
     };
     // info 空闲挂起控制器（kill 走连接层；门禁含非 active/恢复中/待权限）
     runtime.suspend = createSuspendController({
@@ -496,6 +535,10 @@ export class CodeCliAcpService {
       runtime.conn = await this.buildConnection(runtime);
       const init = await runtime.conn.newSession(resolvedCwd);
       binding.acpSessionId = init.acpSessionId;
+      // info 记录 CLI 上报模型：用量归因在用户未显式选模型时使用
+      if (init.currentModelId) {
+        runtime.observedModelId = init.currentModelId;
+      }
       // info C3：会话初始化能力落库（供连接前渲染模式/模型/配置项/可用命令）
       this.deps.persistHandshake?.(
         binding.cliId,
@@ -561,12 +604,20 @@ export class CodeCliAcpService {
       }
       // info 任何 update 都视为回合活动（重挂无响应看门狗）
       this.bumpTurnActivity(runtime);
+      // info CLI 上报模型同步（用量归因模型兜底；不覆盖用户期望模型 binding.model）
+      if (update.kind === 'config_sync' && update.model) {
+        runtime.observedModelId = update.model;
+      }
       // info C3：能力类更新增量落库（模式/模型/配置项/可用命令）
       const handshakePartial = projectUpdateToHandshake(update);
       if (handshakePartial) {
         this.deps.persistHandshake?.(runtime.binding.cliId, handshakePartial);
       }
-      this.emit(runtime, { update });
+      // info 用量快照：累积落盘 + 下发时并入真实子代理树成本（重合部分只计一次）
+      const outgoing = update.kind === 'config_sync' && update.usage
+        ? this.enrichUsageUpdate(runtime, update)
+        : update;
+      this.emit(runtime, { update: outgoing });
     };
     // info 退出接线：意外退出 error 收敛（1:1 参考语义不自动重 spawn；恢复走 ensureSession）
     (conn as { onExit?: (code: number | null) => void }).onExit = (code: number | null) => {
@@ -607,6 +658,103 @@ export class CodeCliAcpService {
       }
     }
     return conn;
+  }
+
+  // info 线程记账模型 id（优先用户所选模型，缺省回落 CLI 标识）
+  private usageModelId(runtime: SessionRuntime): string {
+    return runtime.binding.model?.trim() || runtime.observedModelId?.trim() || String(runtime.binding.cliId);
+  }
+
+  // info 合并父会话成本与线程真实子代理树成本（无快照返回 undefined）
+  private combinedUsageCost(runtime: SessionRuntime): { amount: number; currency: string } | undefined {
+    const usage = runtime.usage;
+    if (!usage) {
+      return undefined;
+    }
+    let spend: { treeCost: number; overlapCost: number } | null = null;
+    try {
+      spend = this.deps.readAcpSubagentSpend?.(runtime.binding.threadId, this.usageModelId(runtime)) ?? null;
+    } catch {
+      // info 子代理成本读取失败不影响用量下发
+      spend = null;
+    }
+    const combined = combineAcpSessionTreeCost({
+      reportedCost: usage.costAmount ?? null,
+      treeCost: spend?.treeCost ?? 0,
+      overlapCost: spend?.overlapCost ?? 0,
+    });
+    if (!(combined.total > 0)) {
+      return undefined;
+    }
+    return { amount: combined.total, currency: usage.costCurrency ?? 'USD' };
+  }
+
+  // info 用量更新：记录累计快照、落盘，并把合并成本并入下发（含子代理树）
+  private enrichUsageUpdate(
+    runtime: SessionRuntime,
+    update: Extract<NormalizedAcpUpdate, { kind: 'config_sync' }>,
+  ): NormalizedAcpUpdate {
+    const snapshot = normalizeAcpUsageSnapshot(update.usage, this.now());
+    if (!snapshot) {
+      return update;
+    }
+    runtime.usage = snapshot;
+    try {
+      this.deps.persistAcpUsageSnapshot?.(runtime.binding.threadId, snapshot);
+    } catch {
+      // info 快照落盘失败不影响回合
+    }
+    // info 下发统一形状：上下文沿用 used/total，富形状补 token 分腿，成本并入子代理树
+    const cost = this.combinedUsageCost(runtime);
+    return {
+      ...update,
+      usage: {
+        ...(snapshot.contextUsed !== undefined ? { used: snapshot.contextUsed } : {}),
+        ...(snapshot.contextWindow !== undefined ? { total: snapshot.contextWindow } : {}),
+        ...(snapshot.inputTokens > 0 ? { inputTokens: snapshot.inputTokens } : {}),
+        ...(snapshot.outputTokens > 0 ? { outputTokens: snapshot.outputTokens } : {}),
+        ...(snapshot.cacheReadTokens > 0 ? { cacheReadTokens: snapshot.cacheReadTokens } : {}),
+        ...(snapshot.cacheWriteTokens > 0 ? { cacheWriteTokens: snapshot.cacheWriteTokens } : {}),
+        ...(snapshot.totalTokens !== undefined ? { totalTokens: snapshot.totalTokens } : {}),
+        ...(cost ? { cost } : {}),
+      },
+    };
+  }
+
+  // info 回合末用量增量入账（同快照重放/重启回放不重复；零 token 增量不记账）
+  private accountUsage(runtime: SessionRuntime): void {
+    const next = runtime.usage;
+    if (!next) {
+      return;
+    }
+    const delta = diffAcpUsage(runtime.accountedUsage, next);
+    runtime.accountedUsage = next;
+    if (!delta) {
+      return;
+    }
+    const tokens = delta.inputTokens + delta.outputTokens + delta.cacheReadTokens + delta.cacheWriteTokens;
+    if (tokens <= 0) {
+      return;
+    }
+    try {
+      this.deps.onAcpUsage?.({
+        threadId: runtime.binding.threadId,
+        cliId: runtime.binding.cliId,
+        modelId: this.usageModelId(runtime),
+        usage: {
+          inputTokens: delta.inputTokens,
+          outputTokens: delta.outputTokens,
+          cacheReadTokens: delta.cacheReadTokens,
+          cacheWriteTokens: delta.cacheWriteTokens,
+        },
+        ...(delta.costAmount !== undefined ? { costAmount: delta.costAmount } : {}),
+        ...(delta.costCurrency ? { costCurrency: delta.costCurrency } : {}),
+        usageKey: resolveAcpUsageKey(runtime.binding.threadId, next),
+        at: next.updatedAt,
+      });
+    } catch {
+      // info 记账失败不阻塞回合终结
+    }
   }
 
   // info 意外退出处理：1:1 参考语义——error 收敛后停止，恢复入口统一收敛到 ensureSession
@@ -814,6 +962,8 @@ export class CodeCliAcpService {
   // info 回合终结收敛：正文落库（onTurnFinished 回调）+ turn_finished 事件（渲染层恢复历史/收敛等待态）
   private finishTurnInternal(runtime: SessionRuntime, error?: string): void {
     runtime.suspend.notifyTurnEnd();
+    // info 用量增量入账（回合边界；失败/取消同样按已消耗量记账）
+    this.accountUsage(runtime);
     const text = runtime.turnAssistantText;
     runtime.turnAssistantText = '';
     try {
@@ -1287,11 +1437,23 @@ export class CodeCliAcpService {
     supportsYolo: boolean;
     yoloAutoAnswer: boolean;
     authMethods: unknown[];
+    usage: {
+      used?: number;
+      total?: number;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      costAmount?: number;
+      costCurrency?: string;
+    } | null;
   } | null {
     const runtime = this.sessions.get(threadId);
     if (!runtime) {
       return null;
     }
+    // info 合并子代理树后的成本（父报告重合部分只计一次）
+    const usageCost = runtime.usage ? this.combinedUsageCost(runtime) : undefined;
     return {
       state: runtime.state,
       gen: runtime.binding.gen,
@@ -1308,6 +1470,18 @@ export class CodeCliAcpService {
       yoloAutoAnswer: Boolean(runtime.binding.yoloAutoAnswer),
       // info T29：鉴权方法（auth 卡数据源）
       authMethods: runtime.authMethods ?? [],
+      // info 用量/成本回读（重载后由持久化快照恢复；成本含真实子代理树）
+      usage: runtime.usage
+        ? {
+            ...(runtime.usage.contextUsed !== undefined ? { used: runtime.usage.contextUsed } : {}),
+            ...(runtime.usage.contextWindow !== undefined ? { total: runtime.usage.contextWindow } : {}),
+            inputTokens: runtime.usage.inputTokens,
+            outputTokens: runtime.usage.outputTokens,
+            cacheReadTokens: runtime.usage.cacheReadTokens,
+            cacheWriteTokens: runtime.usage.cacheWriteTokens,
+            ...(usageCost ? { costAmount: usageCost.amount, costCurrency: usageCost.currency } : {}),
+          }
+        : null,
     };
   }
 
