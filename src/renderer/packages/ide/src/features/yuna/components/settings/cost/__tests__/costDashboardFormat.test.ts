@@ -2,9 +2,11 @@
 import type { CostDashboardData } from '../../../../types/costDashboard';
 import {
 	buildCostCsv,
+	fillCostBuckets,
 	fillCostDays,
 	formatCostMoney,
 	formatCostTokens,
+	formatUnitPrice,
 } from '../costDashboardFormat';
 
 /** 空 token 桶 */
@@ -45,8 +47,14 @@ const data: CostDashboardData = {
 			turnCount: 1,
 		},
 	],
+	weekly: [],
+	monthly: [],
 	byModel: [],
 	byProvider: [],
+	byPurpose: [],
+	byKind: [],
+	pricing: [],
+	duplicatesSkipped: 0,
 	details: [
 		{
 			at: new Date(2026, 0, 5, 10, 0, 0).getTime(),
@@ -92,6 +100,32 @@ describe('costDashboardFormat', () => {
 		]);
 		expect(rows[0]?.total).toBe(1);
 		expect(rows[1]?.total).toBe(0);
+	});
+
+	it('周/月桶补零并使用共享本地日历键', () => {
+		const weekly = fillCostBuckets(
+			data,
+			new Date(2026, 0, 5, 0, 0, 0).getTime(),
+			new Date(2026, 0, 20, 0, 0, 0).getTime(),
+			'week'
+		);
+		expect(weekly.map((row) => row.bucketKey)).toEqual([
+			'2026-01-05',
+			'2026-01-12',
+			'2026-01-19',
+		]);
+		const monthly = fillCostBuckets(
+			data,
+			new Date(2026, 0, 5, 0, 0, 0).getTime(),
+			new Date(2026, 2, 1, 0, 0, 0).getTime(),
+			'month'
+		);
+		expect(monthly.map((row) => row.bucketKey)).toEqual(['2026-01', '2026-02', '2026-03']);
+	});
+
+	it('单价展示去掉多余零', () => {
+		expect(formatUnitPrice(1.5, 'USD')).toBe('$1.5');
+		expect(formatUnitPrice(0, 'CNY')).toBe('¥0');
 	});
 
 	it('CSV 含币种与逐事件费用', () => {

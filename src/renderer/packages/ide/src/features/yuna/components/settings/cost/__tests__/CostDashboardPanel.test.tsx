@@ -34,6 +34,36 @@ const data: CostDashboardData = {
 			turnCount: 1,
 		},
 	],
+	weekly: [
+		{
+			currency: 'USD',
+			bucketKey: '2026-01-05',
+			startMs: new Date(2026, 0, 5, 0, 0, 0).getTime(),
+			endMs: new Date(2026, 0, 12, 0, 0, 0).getTime(),
+			input: 1,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			total: 1,
+			tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+			turnCount: 1,
+		},
+	],
+	monthly: [
+		{
+			currency: 'USD',
+			bucketKey: '2026-01',
+			startMs: new Date(2026, 0, 1, 0, 0, 0).getTime(),
+			endMs: new Date(2026, 1, 1, 0, 0, 0).getTime(),
+			input: 1,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			total: 1,
+			tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+			turnCount: 1,
+		},
+	],
 	byModel: [
 		{
 			currency: 'USD',
@@ -61,7 +91,47 @@ const data: CostDashboardData = {
 			turnCount: 1,
 		},
 	],
+	byPurpose: [
+		{
+			currency: 'USD',
+			purpose: 'turn',
+			kind: 'turn',
+			input: 1,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			total: 1,
+			tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+			turnCount: 1,
+		},
+	],
+	byKind: [
+		{
+			currency: 'USD',
+			kind: 'turn',
+			input: 1,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			total: 1,
+			tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+			turnCount: 1,
+		},
+	],
+	pricing: [
+		{
+			providerId: 'prov-a',
+			modelId: 'gpt-x',
+			currency: 'USD',
+			inputPerMillion: 1,
+			outputPerMillion: 2,
+			cacheReadPerMillion: 0.1,
+			cacheWritePerMillion: 0.5,
+			source: 'settings',
+		},
+	],
 	details: [],
+	duplicatesSkipped: 0,
 };
 
 /** 可切换的 mock 数据源（jest.mock 工厂只读此引用） */
