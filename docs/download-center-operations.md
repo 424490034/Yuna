@@ -36,6 +36,7 @@ pnpm run package:linux
 - Windows 文件名固定为 `Yuna_Setup_<version>.exe`；macOS 与 Linux 使用 electron-builder 默认命名，以实际文件为准。
 - macOS 包需在 macOS 上生成；其余目标建议在对应系统构建。
 - 只做资源检查而不打包时使用 `pnpm run package:preflight -- --win --x64`。
+- 打包前校验协议、文件关联、NSIS 与额外资源：`pnpm run verify:desktop-package`；该命令只校验 `package.json` 配置，不替代干净系统安装/卸载验收。
 - 当前未配置代码签名与公证；生产分发前需完成签名，详见 [`docs/download-center-release.md`](./download-center-release.md) 第 8 节。
 
 ### 2.2 Windows

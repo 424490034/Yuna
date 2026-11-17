@@ -109,7 +109,7 @@
 
 | 状态 | ID | 任务 | 参考侧 / 当前缺口 | 验收要点 |
 | --- | --- | --- | --- | --- |
-| [ ] | DC-MIG-090 | 桌面安装包与平台安装/卸载验证 | 当前已有 `package`/`package:win`/`package:mac`/`package:linux` 脚本，但未形成下载中心交付验收；需验证协议、文件关联、原生主机、托盘/自启、单实例 | Windows/macOS/Linux 干净环境安装、启动、卸载通过；`magnet:`/`.torrent`/自有协议可唤起；注册表/LaunchAgent/desktop 文件无残留 |
+| [ ] | DC-MIG-090 | 桌面安装包与平台安装/卸载验证 | 已有打包脚本与 `verify:desktop-package` 静态校验，覆盖 `yuna:`/`magnet:` 协议、三平台 `.torrent` 关联、Windows `.yuna-workspace`、Linux MIME/desktop 与 NSIS 配置；干净系统安装、启动、卸载残留、托盘/自启、单实例仍待实机验收 | Windows/macOS/Linux 干净环境安装、启动、卸载通过；`magnet:`/`.torrent`/自有协议可唤起；注册表/LaunchAgent/desktop 文件无残留 |
 | [ ] | DC-MIG-091 | 浏览器扩展可发布产物 | 当前 `resources/download-extension` 有 Chrome/Edge/Firefox 资源与 `build:extension-secure`；缺商店包、版本清单、原生主机 ID 绑定、发布说明 | 三浏览器可加载/安装；原生消息主机配对成功；`test:e2e:extension` 通过；商店/侧载包可复现 |
 | [x] | DC-MIG-092 | CLI 发布包 | 已移除 `private`，补齐发布元数据、`files`、Node 兼容矩阵、SemVer 策略、CHANGELOG、MIT LICENSE 与发布检查脚本；npm tarball 可安装并运行 `--help`，尚未发布到 npm | `npm pack` 可安装；`yuna-download --help` 正常；远程配对/添加/查询/暂停/删除通过；版本与协议文档一致 |
 | [ ] | DC-MIG-093 | 插件 SDK 与开发工具链 | 已新增 TypeScript SDK、`init/validate/package/sign/keygen` CLI、可复现打包与签名校验；示例已由脚手架生成并通过 Headless 清单/签名测试，真实桌面安装 E2E 仍待补 | 第三方可按文档创建插件；脚手架生成可运行；validate/package/sign 通过；示例插件在桌面与 Headless 均可运行 |

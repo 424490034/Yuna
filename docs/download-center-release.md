@@ -267,10 +267,13 @@ pnpm run rules:check
 pnpm run sbom
 node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('build/legal/sbom.spdx.json','utf8'));if(s.spdxVersion!=='SPDX-2.3'||!s.packages?.length)throw new Error('SBOM 无效');console.log('SBOM ok:',s.packages.length)"
 
-# 6. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
+# 6. 校验协议、文件关联与安装器配置
+pnpm run verify:desktop-package
+
+# 7. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
 pnpm run package:preflight -- --win --x64
 
-# 7. 生成桌面安装包（每次只执行实际目标平台）
+# 8. 生成桌面安装包（每次只执行实际目标平台）
 # Windows
 pnpm run package:win
 # macOS
@@ -278,13 +281,13 @@ pnpm run package:mac
 # Linux
 pnpm run package:linux
 
-# 8. Docker 构建与健康检查
+# 9. Docker 构建与健康检查
 docker build -t yuna-headless-server:0.0.3 .
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:17800/api/health/ready
 docker compose down
 
-# 9. 校验发布物料清单
+# 10. 校验发布物料清单
 node scripts/verify-download-release.mjs --manifest release-manifest.json
 ```
 
