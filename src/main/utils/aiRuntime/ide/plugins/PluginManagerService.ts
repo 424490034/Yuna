@@ -539,6 +539,8 @@ export async function installPluginFromDirectory(
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
   const targetDir = path.join(targetRoot, path.basename(sourceDir));
+  // info 重装沿用原停用状态（与市场升级一致）
+  const wasDisabled = readYunaPluginInstallMetaSync(targetDir)?.disabled === true;
   try {
     // info 升级重装按原子替换落位：新版本丢弃的技能目录/文件不残留在旧安装目录
     materializeLocalPluginInstall(sourceDir, targetDir);
@@ -553,7 +555,7 @@ export async function installPluginFromDirectory(
       pluginName: summary.name,
       installedAt: new Date().toISOString(),
       sourceKind: 'local',
-      disabled: false,
+      disabled: wasDisabled,
     });
   } catch {
     // info 元数据写入失败不阻断安装（记录仅影响来源展示）
@@ -563,10 +565,12 @@ export async function installPluginFromDirectory(
     registerProjectPluginRoot(targetRoot);
   }
   bumpPluginDiscoveryVersion();
-  // info 安装完成即激活贡献（激活失败只告警，不回滚已落位的插件目录）
-  const activation = activatePlugin({ installDir: targetDir, scope });
-  if (!activation.ok) {
-    aiLogger.warn(`[ide-plugin] 本地插件安装后激活失败: ${targetDir}（${activation.error}）`);
+  // info 安装完成即激活贡献（停用插件保持停用；激活失败只告警，不回滚已落位目录）
+  if (!wasDisabled) {
+    const activation = activatePlugin({ installDir: targetDir, scope });
+    if (!activation.ok) {
+      aiLogger.warn(`[ide-plugin] 本地插件安装后激活失败: ${targetDir}（${activation.error}）`);
+    }
   }
   return { ok: true };
 }
@@ -892,10 +896,12 @@ export async function installFromMarketplace(params: {
     if (params.scope === 'project') {
       registerProjectPluginRoot(path.dirname(r.installDir));
     }
-    // info 市场安装完成后立即激活贡献（失败只告警，隔离到单个插件）
-    const activation = activatePlugin({ installDir: r.installDir, scope: params.scope });
-    if (!activation.ok) {
-      aiLogger.warn(`[ide-plugin] 市场插件安装后激活失败: ${r.installDir}（${activation.error}）`);
+    // info 市场安装完成后立即激活贡献（停用插件保持停用；失败隔离到单个插件）
+    if (!r.disabled) {
+      const activation = activatePlugin({ installDir: r.installDir, scope: params.scope });
+      if (!activation.ok) {
+        aiLogger.warn(`[ide-plugin] 市场插件安装后激活失败: ${r.installDir}（${activation.error}）`);
+      }
     }
     return { ok: true, installDir: r.installDir };
   } catch (err) {

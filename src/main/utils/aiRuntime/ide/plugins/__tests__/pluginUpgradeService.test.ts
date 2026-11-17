@@ -24,6 +24,7 @@ import {
   clearIdePluginStore,
   installFromMarketplace,
   previewPluginUpgrade,
+  setPluginEnabled,
   setUserPluginsRoot,
   upgradeMarketplacePlugin,
 } from '../PluginManagerService';
@@ -271,5 +272,29 @@ describe('upgradeMarketplacePlugin 真实升级', () => {
     });
     expect(upgraded.ok).toBe(true);
     await expect(readMeta(upgraded.installDir ?? '')).resolves.toMatchObject({ version: '2.0.0' });
+  });
+
+  it('升级保留停用状态', async () => {
+    const userRoot = await createTempDir('yuna-upgrade-user-');
+    await createMarketplace('2.0.0');
+    setUserPluginsRoot(userRoot);
+    const installed = await installFromMarketplace({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(installed.ok).toBe(true);
+    const installDir = installed.installDir ?? '';
+    expect((await setPluginEnabled(installDir, false)).ok).toBe(true);
+
+    const upgraded = await upgradeMarketplacePlugin({
+      marketplaceName: 'upgrade-mkt',
+      pluginName: 'demo',
+      scope: 'user',
+      workspaceRoot: null,
+    });
+    expect(upgraded.ok).toBe(true);
+    await expect(readMeta(installDir)).resolves.toMatchObject({ version: '2.0.0', disabled: true });
   });
 });

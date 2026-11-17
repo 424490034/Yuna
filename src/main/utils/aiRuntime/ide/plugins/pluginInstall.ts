@@ -536,11 +536,14 @@ export async function validateMarketplacePluginInstall(params: InstallMarketplac
 }
 
 /** 安装市场插件（复制 → 合成元数据 → 校验 → 写 meta → 递增发现版本） */
-export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string }> {
+export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string; disabled: boolean }> {
   const context = await loadMarketplaceInstallContext(params);
   const targetDir = context.targetDir;
   const targetRoot = context.targetRoot;
   const pluginEntry = context.entry;
+  // info 重装/升级沿用原停用状态，避免升级把已停用插件重新启用
+  const previousMeta = readYunaPluginInstallMetaSync(targetDir);
+  const disabled = previousMeta?.disabled === true;
   const staged = await materializePluginSourceToTemp({
     marketplaceName: params.marketplaceName,
     manifest: context.manifest,
@@ -575,10 +578,10 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       version: installedVersion ?? undefined,
       installedAt: new Date().toISOString(),
       sourceKind: normalizePluginSourceKind(pluginEntry.source),
-      disabled: false,
+      disabled,
     });
     bumpPluginDiscoveryVersion();
-    return { installDir: targetDir };
+    return { installDir: targetDir, disabled };
   } finally {
     staged.cleanup();
   }
