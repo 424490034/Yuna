@@ -504,6 +504,7 @@ import {
 import {
   acquireSteerSignal,
   enqueueSubagentCompletionDelivery,
+  flushDeferredAsyncResultsToQueue,
   formatIdeBackgroundNotice,
   formatIdeJobRow,
   getAutoBackgroundThresholdMs,
@@ -20172,6 +20173,8 @@ export async function runIdeChatTurn(
     onSettled?.('aborted', '');
     return;
   }
+  // info 外部宿主线程上一轮暂存的后台结果：本轮开轮前并入，保证下轮可见且不重复
+  flushDeferredAsyncResultsToQueue(threadId);
   // info 轮次耗时采集器（chatRpc 创建并透传；缺省不打点）
   const latency = options.latencyCollector;
   // info 安装四类缓存计数读取器（幂等）
