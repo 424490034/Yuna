@@ -1013,6 +1013,7 @@ import {
   resolveSecretTransformSetting,
 } from '../../core/secrets/obfuscatorCore';
 import { loadOrCreatePlaceholderKey } from '../../core/secrets/placeholderKeyCore';
+import { createStreamingPrefixRedactor } from '../../core/secrets/streamingPrefixRedactCore';
 // info 磁盘命令发现：多目录扫描与合并去重
 import {
   DISK_COMMAND_DIRS,
@@ -4597,6 +4598,13 @@ export type { IdeUsageEvent } from './usageStatsService';
 
 /** 读取用量统计开关设置（settings.usageStats） */
 /** 收集 settings 中全部 provider 的凭据值（运行期脱敏范围含未选中 provider） */
+// info 组合流式增量变换：先对原始帧做半截前缀脱敏，再还原本实例生成的占位
+function createDeltaTextTransform(restore: (text: string) => string): (text: string) => string {
+  // info 每条流独立持有吞字状态，避免跨请求串状态
+  const redactor = createStreamingPrefixRedactor();
+  return (text) => restore(redactor.push(text));
+}
+
 function collectConfiguredProviderSecrets(): string[] {
   const snapshot = ideSettingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
     | { models?: { providers?: unknown } }
@@ -23339,7 +23347,12 @@ export async function runIdeChatTurn(
         idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
           ? streamTimeoutConfig.idleMs
           : 0,
-        ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        ...(secretObfuscator
+          ? {
+              transformText: secretObfuscator.restore,
+              transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
+            }
+          : {}),
         // info 思考环护栏按模型档位运行，避免 Claude/摘要态正常推理被误杀
         loopGuardLevel: resolveThinkingLoopGuardLevel({
           providerKey: resolution.config.providerKey,
@@ -23934,7 +23947,12 @@ export async function runIdeChatTurn(
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
             : 0,
-        ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        ...(secretObfuscator
+          ? {
+              transformText: secretObfuscator.restore,
+              transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
+            }
+          : {}),
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -24282,7 +24300,12 @@ export async function runIdeChatTurn(
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
             : 0,
-          ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+          ...(secretObfuscator
+          ? {
+              transformText: secretObfuscator.restore,
+              transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
+            }
+          : {}),
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（流重建路径统一接线）
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -24498,7 +24521,12 @@ export async function runIdeChatTurn(
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
             : 0,
-        ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        ...(secretObfuscator
+          ? {
+              transformText: secretObfuscator.restore,
+              transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
+            }
+          : {}),
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },
@@ -24677,7 +24705,12 @@ export async function runIdeChatTurn(
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
             : 0,
-        ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        ...(secretObfuscator
+          ? {
+              transformText: secretObfuscator.restore,
+              transformDeltaText: createDeltaTextTransform((text) => secretObfuscator.restore(text)),
+            }
+          : {}),
           // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
           onKeepalive: () => timeoutManager.onChunk(),
         },
