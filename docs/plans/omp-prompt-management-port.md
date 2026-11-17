@@ -6,7 +6,7 @@
 | 目标仓库 | `d:\code\me\yuan-platform`（下称「本项目」） |
 | 蓝本仓库 | `d:\code\oh-my-pi`（下称「omp」，monorepo，核心在 `packages/coding-agent/src` 与 `packages/agent/src`） |
 | 策略 | 一次性整体替换（源码级移植，非运行时引包） |
-| 范围 | 提示词管理全链路 + omp 生态全量管理逻辑（skills / 插件 / MCP / 知识库等价物 / 设置 hub / 工作区接入）+ 运行时内核（agent-loop 工具循环 / StablePrefix 上下文缓存 / cache-warmer 预热 / 推测压缩提前量 / 旁路轮预算参数面 / 防御循环边界与恢复链 / 重试退避 / TTSR 条件规则引擎 / subagent 存储边界 / 图片附件管线 / 工具结果截断 / session 分支与摘要 / 报错恢复管线 / token 计数 / 权限三级分层，见 3.13） |
+| 范围 | 提示词管理全链路 + omp 生态全量管理逻辑（skills / 插件 / MCP / 知识库等价物 / 设置 hub / 工作区接入；生态加载链路「发现→解析→过滤→加载→注入→运行时」逐环覆盖见映射表 #37-#40 与摸底 3.4-3.11）+ 运行时内核（agent-loop 工具循环 / StablePrefix 上下文缓存 / cache-warmer 预热 / 推测压缩提前量 / 旁路轮预算参数面 / 防御循环边界与恢复链 / 重试退避 / TTSR 条件规则引擎 / subagent 存储边界 / 图片附件管线 / 工具结果截断 / session 分支与摘要 / 报错恢复管线 / token 计数 / 权限三级分层，见 3.13） |
 | 状态 | 设计定稿，待实施 |
 
 > 文中行号均以当前两仓库工作区快照为准。所有断言均已逐一打开源文件核实，未核实项明确标注「待实施时定位」。
@@ -58,7 +58,7 @@
 
 ### 1.4 目标
 
-- 项目 aiRuntime 的 system prompt 组装、上下文文件发现、规则分桶、技能发现与渲染、MCP 工具接线语义、压缩阈值配置，全部以 omp 对应模块为蓝本重写；
+- 项目 aiRuntime 的 system prompt 组装、上下文文件发现、规则分桶、技能发现与渲染、MCP 工具接线语义、压缩阈值配置，全部以 omp 对应模块为蓝本重写；生态加载链路（发现→解析→过滤→加载→注入→运行时）逐环覆盖（映射表 #1-#40，链路审计补行 #37-#40：skills 过滤内环、MCP 重试判定、memories 注入限额、capability 统一去重 shadow）；
 - 运行时内核以 omp 对应模块为蓝本移植：工具循环无上限续跑（agent-loop）、StablePrefix 冻结前缀（append-only-context）、cache-warmer 预热校准、推测压缩提前量、旁路轮预算参数面、防御性循环边界与轮次恢复链、provider 重试退避、TTSR 条件规则引擎、subagent 存储边界、图片附件管线、工具结果截断、session 分支与摘要、报错恢复管线、token 计数、权限三级分层（见 3.13 摸底、映射表 #20-#36、波次 W3/W4/W6）；
 - `ideChatService` 等外围调用接口保持稳定（经适配层收口，见第六章）；
 - 旧实现（`skillLoader.ts`、`agentMessagePrepCore` 中被替换段）在替换完成后删除，零残留。
@@ -353,7 +353,7 @@ omp 无名为 knowledge 的子系统；其等价物为**记忆/知识三层**：
    - 行为开关（config.ts L46-L70）：`autoRecall`（每轮自动召回）、`autoRetain`（每 N 轮自动留存）、`recallLimit` / `recallContextTurns` / `recallMaxQueryChars` / `injectionTokenLimit`（注入截断 `token*4` chars，L306-L310）；
    - embedding：默认本地模型 `BAAI/bge-base-en-v1.5`，`multilingual` variant 切 `intfloat/multilingual-e5-large`（L89-L91）；LLM 精炼模式 `none|smol|remote`（L37）；
    - 版本兼容实例：bank id 曾按 git root 派生导致同会话目录分裂（#2412）——现派生只依赖 cwd，历史 bank 经 `extendRecallWithLegacyBanks`（L237-L263）扫描救援（仅召回全部行 cwd 均匹配的 bank，上限 64 个，损坏 SQLite 静默跳过）。
-2. **memories（会话沉淀流水线）**：`packages/coding-agent/src/memories/index.ts`——会话 rollout（JSONL session file）经 stage1 抽取（`raw_memory` / `rollout_summary` / `rollout_slug`，L105-L109）→ global phase2 合并（lease/heartbeat/重试作业语义，L30-L50 storage API），prompt 模板在 `prompts/memories/*.md`（L24-L28），token 预算由 `cfgMemories*` 设置组控制（L52-L68）。**这就是「session file / 知识导出」的 omp 等价物：会话文件 → 记忆抽取 → 记忆库 → autoRecall 注入。**
+2. **memories（会话沉淀流水线）**：`packages/coding-agent/src/memories/index.ts`——会话 rollout（JSONL session file）经 stage1 抽取（`raw_memory` / `rollout_summary` / `rollout_slug`，L105-L109）→ global phase2 合并（lease/heartbeat/重试作业语义，L30-L50 storage API），prompt 模板在 `prompts/memories/*.md`（L24-L28），token 预算由 `cfgMemories*` 设置组控制（L52-L68）。**注入面**（L186-L241）：`memory_summary.md` + learned lessons 合并为单一 developer 块（`readPathTemplate` 渲染 L237-L241），两者共享 `summaryInjectionTokenLimit` 单一预算（L223-L235，4 chars/token 折算；summary 耗尽预算时 lessons 直接弃置，空 summary 时 lessons 独占），快照按会话（WeakMap）与按 root（Map + snapshot key）双缓存（L186-L190）。**这就是「session file / 知识导出」的 omp 等价物：会话文件 → 记忆抽取 → 记忆库 → autoRecall 注入。**
 3. **session-memory / sharpshooter**：`session/session-memory.ts` 与 `sharpshooter/backend.ts` 按同一 `projectBankSegment` 目录约定共享项目库（config.ts L218-L220 注释），保证 mnemopi bank 与项目存储 key 一致。
 
 **移植范围界定**：本项目知识库（`workspace-memory` builtin + 记忆召回链路）已有自身实现；本批次只移植**作用域派生语义**（per-project bank id 稳定派生 + 注入 token 上限 + 召回限额配置面）到项目记忆模块的配置层，不替换 SQLite/embedding 运行时（映射表 #17）。
@@ -368,7 +368,7 @@ omp 无名为 knowledge 的子系统；其等价物为**记忆/知识三层**：
    - `contextFiles.extra`（L48-L69）：AGENTS.md 之外的附加指令文件名白名单；`BUILTIN_CONTEXT_FILE_NAMES`（L26-L31）内建名（agents.md/claude.md/gemini.md/copilot-instructions.md）禁止列入（防止双重装载绕过 one-per-depth 遮蔽）；校验拒绝路径分隔符（必须纯文件名，L34-L45）；
    - `contextPromotion.enabled` / `extendedContext`（L76-L103）：上下文溢出升级目标与长窗模式；
    - `compaction.*`（L106-L116 起）：压缩策略设置组（3.7.1 已覆盖阈值部分）。
-3. **来源分层**：设置值经 Settings 实例（`config/settings.ts`）解析 user/project 两级来源；provider 层 user 目录读取统一经 `isUserSourceEnabled` 门控（discovery/helpers.ts L122-L125）——native 之外的 provider 目录（.claude/.codex/...）需显式 opt-in（skills.ts 的 enable*User 细分开关即消费此门控）。
+3. **来源分层**：设置值经 Settings 实例（`config/settings.ts`）解析 user/project 两级来源；provider 层 user 目录读取统一经 `isUserSourceEnabled` 门控（discovery/helpers.ts L122-L125）——native 之外的 provider 目录（.claude/.codex/...）需显式 opt-in（skills.ts 的 enable*User 细分开关即消费此门控）。**per-agent 覆盖维度**（settings.ts）：subagent 会话携带 derived overlays 叠加主会话设置（L951 注释，只允许 subagent 派生层覆盖）；旧 `advisor.subagents` blanket 开关按文件逐层迁移为 per-agent `task.agentAdvisor` on/off（L3626-L3640）——迁移按文件运行，project 层 `false` 在两层迁移后仍胜 global 层 `true`（同层保序）。本项目提示词生态设置面（#18）仅需 user/project 两级 + 注册面校验，per-agent 覆盖维度仅 advisor/model 域存在（3.13 已覆盖 subagent 上下文隔离 #30），不在本批次提示词生态设置范围。
 
 ### 3.11 工作区接入（项目工作区自带 skills/插件/MCP 如何被识别）
 
@@ -383,7 +383,7 @@ omp 的工作区接入不是单一机制，而是**锚点 + 多源 capability �
 | extension 包 | 工作区可放任意包目录并由 `extensions:` 设置指向（含项目级 `extensions` 设置） | extension root 子发现，不遮蔽 `.omp/` 原生配置 | discovery/omp-plugins.ts |
 | 设置 | `.omp/` 下项目级 settings 文件（Settings 实例 project 来源层） | project 胜 user | config/settings.ts、session/context-settings.ts |
 
-**关键结论**：omp 的「工作区自带生态被识别」依赖的是**约定目录 + capability 发现器统一装载**，不存在单独的「工作区注册」步骤；新增一个 provider 目录 = 在 SOURCE_PATHS（discovery/helpers.ts L43-L98）加一项 + provider 实现读目录 + capability 去重承接。
+**关键结论**：omp 的「工作区自带生态被识别」依赖的是**约定目录 + capability 发现器统一装载**，不存在单独的「工作区注册」步骤；新增一个 provider 目录 = 在 SOURCE_PATHS（discovery/helpers.ts L43-L98）加一项 + provider 实现读目录 + capability 去重承接。去重承接的实现在 `capability/index.ts`：provider 按优先级插序（L177-L179，最高先插），装载时统一执行 shadow 三态——key/alias 命中标记 `_shadowed`（L305/L329）、suppressed 条目仍占 dedupe key 防同 key 低优先级条目被释放（L265-L269）、语义等价条目（`equivalent` 判定）也 shadow（L295-L305），禁用行仅在「同为禁用 + 等价」时降级为 shadowed no-op 展示（L297-L305）。这组语义是 M5 suppress 行为与 skills/MCP/规则三链路共享遮蔽判定的单一来源（映射表 #40）。
 
 ### 3.12 项目侧痛点摸底：工作区自带 MCP 无法加载（已知 bug，替换必须修复）
 
@@ -647,8 +647,12 @@ omp 的工作区接入不是单一机制，而是**锚点 + 多源 capability �
 | 34 | `agent/src/agent-loop.ts`（id 修复先于快照 L1589-L1602、重放四步 L3131-L3196、Harmony 重试梯 L1919-L1934）+ `tool-arguments.ts` L22-L50（lenient 保留未知根键、`__parseError` 永不 lenient） | 派发前四步管线 + 参数校验语义（归属 W6，依赖 #20 执行面） | providerStopRecoveryCore/continuationCore 既有恢复预算保留；参数校验语义等价判定 |
 | 35 | `agent/src/tokenizer.ts`（native 映射 L27-L43、o200k_base 兜底与三模式 L138-L144：strict/approximate bytes÷4/upperbound）+ `catalog/src/build.ts`（L62-L65/L341-L343）+ `agent/src/output-budget.ts`（L81 fitOutputTokensToContextWindow） | token 计数 core（native 编码 + 三模式 + 目录权威窗口 + 输出预算收敛；归属 W6） | provider usage 仅定价不计数；bytes/4 永不低估语义等价 |
 | 36 | `agent/src/types.ts`（ToolTier L1084、policy L1113、审批模式 L1281）+ `coding-agent/src/tools/bash.ts` L197-L244（CRITICAL_BASH_PATTERNS 21 条）+ `coding-agent/src/session/acp-permission-gate.ts`（L47/L79-L85 编辑破坏性意图） | `commandCriticalGuard.ts` 条目对照补差（21 条逐条核对，dd 伪设备排除差异补入）+ tier/policy 分层接入 | **条目对照补差行非新增**（3.13.17）；归属 W3 工具面 |
+| 37 | `extensibility/skills.ts` 过滤链：`includeSkills`/`ignoredSkills` glob（include 对最终名、exclude 对 raw 名，L316-L318/L366-L374）+ managed（auto-learn）技能无条件发现且不被禁用高优先级副本遮蔽（L551-L609） | `prompt/skills.ts` 过滤段（#6 范围内定型，独立成行防实现简化） | include/exclude 匹配对象（最终名 vs raw 名）单测；managed 无条件可见单测 | **#6 内环行**；归属 W3 |
+| 38 | `mcp/tool-bridge.ts` 工具调用重试判定：`RETRIABLE_PATTERNS`（L58-L85）网络级/stale session 错误 → 重连一次后单次重试（L54 语义注释） | `mcpToolsCore.ts`/`mcpReplayGuardCore.ts` 校准行（既有防护核心上补重试判定语义） | 命中模式重连恰一次；非命中模式不重试；归属 W5 | **校准行非新增**（3.6.4）；归属 W5 |
+| 39 | `memories/index.ts` 注入面：summary + learned lessons 共享 `summaryInjectionTokenLimit` 单一预算（L223-L235，4 chars/token 折算，预算耗尽 lessons 先弃）、`readPathTemplate` developer 块渲染（L237-L241）、快照按会话/按 root 双缓存（L186-L190） | 记忆召回链路注入限额校准（作用域/限额配置面同 #17 界定，运行时不替换） | summary 与 lessons 合并块不超预算；空 summary 时 lessons 独占预算；**校准行非新增**（3.9） | 归属 W4 |
+| 40 | `capability/index.ts` provider 优先级插序（L177-L179 最高先插）+ 去重 shadow 三态：key/alias 命中标记 `_shadowed`、suppressed 条目仍占 dedupe key 防低优先级填充、equivalence shadow 防同内容重复（L285-L331） | `discoverySources.ts` 之上的 capability 聚合层（#19 与 #6/#15 共同消费的统一去重语义） | 优先级插序单测；suppressed 占 key 单测（与 M5 同语义源）；等价 shadow 单测 | 归属 W2（依赖 #19 目录表） |
 
-> 范围界定：MCP 行（#9-#11、#15）是**语义校准**而非整目录替换——项目 MCP 传输/鉴权/超时防护核心保留（7.3），仅替换其上层的配置发现、命名与注入语义；#15 是「导入制 → 发现制」的链路替换（3.12）。压缩行（#12-#13）与知识库行（#17）只动配置层。插件行（#16）替换管理语义层，市场资产与目录插件数据保留（7.4）。运行时内核行（#20-#30）动轮次循环与缓存运行时：#20 是行为切换（步数门语义变更），#21 是既有冻结器的能力升格，#22 仅参数校准，#23/#24/#29 纯新增，#25 为归属边界声明（不产生代码），#26 在既有恢复预算核上补第三上限，#27 核对既有恢复链并补 willContinue 外发，#28 为插件参数核对，#30 移植 subagent 存储边界（mirror 单连接 + 事件独立路由），#31-#36 为最终批次六项（#32/#36 是校准/补差行，#33/#34/#35 纯新增，#31 收敛散布实现）。
+> 范围界定：MCP 行（#9-#11、#15）是**语义校准**而非整目录替换——项目 MCP 传输/鉴权/超时防护核心保留（7.3），仅替换其上层的配置发现、命名与注入语义；#15 是「导入制 → 发现制」的链路替换（3.12）。压缩行（#12-#13）与知识库行（#17）只动配置层。插件行（#16）替换管理语义层，市场资产与目录插件数据保留（7.4）。运行时内核行（#20-#30）动轮次循环与缓存运行时：#20 是行为切换（步数门语义变更），#21 是既有冻结器的能力升格，#22 仅参数校准，#23/#24/#29 纯新增，#25 为归属边界声明（不产生代码），#26 在既有恢复预算核上补第三上限，#27 核对既有恢复链并补 willContinue 外发，#28 为插件参数核对，#30 移植 subagent 存储边界（mirror 单连接 + 事件独立路由），#31-#36 为最终批次六项（#32/#36 是校准/补差行，#33/#34/#35 纯新增，#31 收敛散布实现）。#37-#40 为生态加载链路覆盖审计补行：#37 是 #6 的过滤内环（防实现简化独立成行），#38/#39 是校准行，#40 是 capability 统一去重语义行（M5 suppress 占 key 的语义源）。
 
 ---
 
@@ -681,6 +685,8 @@ compactionSettings.ts (#12) ──► toolResultEviction.ts (#13，平行支线)
     │        #29 TTSR 条件通道（跨波依赖：#5 ruleBuckets 分流面在 W2 定型，W6 落条件匹配 manager）／ #30 subagent 存储边界（平行支线，骨架已有）
     │        #33 分支树与摘要 ／ #34 重放四步管线（依赖 #20）／ #35 token 计数 core（用量面同域）——最终批并入 W6
     │        生态波次侧：#32 截断校准 + #36 权限补差归 W3；#31 统一图片管线归 W4
+    │        生态加载链路补行：#40 capability 统一去重 shadow（W2，依赖 #19）／ #37 skills 过滤内环（W3，随 #6）
+    │        ／ #39 memories 注入限额（W4，随 #17 配置面）／ #38 MCP 重试判定（W5，随 #10-#11 校准）
 ```
 
 ### 5.2 波次划分
@@ -690,10 +696,10 @@ compactionSettings.ts (#12) ──► toolResultEviction.ts (#13，平行支线)
 | 波次 | 内容 | 说明 |
 | --- | --- | --- |
 | W1 | #1 promptTemplate + #2 templates + #12 compactionSettings | 纯新增，无项目调用点；单测先行（模板 helper 逐个用例、阈值解析逐个用例） |
-| W2 | #19 discoverySources + #3 atImports、#4 contextFiles、#5 ruleBuckets + #18 promptSettings | 纯函数模块与目录表先行（生态行 #15/#16/#6 共同依赖 #19 的锚点与目录表）；ruleBuckets 的 TTSR 适配接口在本波定型（6.2）；promptSettings 注册面先行暴露，供后续波次挂接开关 |
-| W3 | #6 skills + #7 skills 模板 + #16 插件生态 + #32 工具结果截断校准 + #36 权限条目对照补差 | 依赖 W2 的发现/去重形态；frontmatter `inline_body` 兼容在本波落地；pluginRegistry/Manifest/Toggle 按 3.8 语义落地，与 skillLoader 切换共享碰撞/命名空间语义；#32/#36 为生态工具面校准/补差行（3.13.13/3.13.17） |
-| W4 | #14 systemPrompt 组装 + #8 skill:// 数据源切换 + #17 memoryScopeSettings + #31 统一图片管线 + 适配层（6.1/6.3） | **切换点**：ideChatService/agentMessagePrepCore 调用面在本波改接；旧代码在本波末尾删除；#31 收敛散布图片实现（imageSanitization/imageTokensCore/sessionPersistTrimCore）为统一管线（3.13.12） |
-| W5 | #15 mcpSourcePolicy（含 3.12 R1-R4 修复）+ #10-#11 MCP 校准 + #13 toolResultEviction | 与 W2-W4 无编译依赖，可并行推进，但提交仍并入同一批次；#15 切换后 workspaceDiscovery 导入制链路整组删除 |
+| W2 | #19 discoverySources + #3 atImports、#4 contextFiles、#5 ruleBuckets + #18 promptSettings + #40 capability 去重 shadow | 纯函数模块与目录表先行（生态行 #15/#16/#6 共同依赖 #19 的锚点与目录表）；#40 统一去重 shadow 三态在本波落为聚合层纯函数（M5 suppress 与 skills/MCP 遮蔽共享语义源）；ruleBuckets 的 TTSR 适配接口在本波定型（6.2）；promptSettings 注册面先行暴露，供后续波次挂接开关 |
+| W3 | #6 skills + #7 skills 模板 + #16 插件生态 + #32 工具结果截断校准 + #36 权限条目对照补差 + #37 skills 过滤内环 | 依赖 W2 的发现/去重形态；frontmatter `inline_body` 兼容在本波落地；pluginRegistry/Manifest/Toggle 按 3.8 语义落地，与 skillLoader 切换共享碰撞/命名空间语义；#32/#36 为生态工具面校准/补差行（3.13.13/3.13.17）；#37 过滤链（include/exclude + managed 无条件可见）随 #6 同文件落地 |
+| W4 | #14 systemPrompt 组装 + #8 skill:// 数据源切换 + #17 memoryScopeSettings + #31 统一图片管线 + #39 memories 注入限额校准 + 适配层（6.1/6.3） | **切换点**：ideChatService/agentMessagePrepCore 调用面在本波改接；旧代码在本波末尾删除；#31 收敛散布图片实现（imageSanitization/imageTokensCore/sessionPersistTrimCore）为统一管线（3.13.12）；#39 随 #17 配置面同波校准（summary/lessons 共享预算） |
+| W5 | #15 mcpSourcePolicy（含 3.12 R1-R4 修复）+ #10-#11 MCP 校准 + #13 toolResultEviction + #38 MCP 重试判定校准 | 与 W2-W4 无编译依赖，可并行推进，但提交仍并入同一批次；#15 切换后 workspaceDiscovery 导入制链路整组删除；#38 重试判定随 #10 校准同波（与 M7 连接级断路器分层） |
 | W6 | #20 工具循环改造 + #21 StablePrefix 运行时扩展 + #22 cacheWarmerCore 校准 + #23 speculationLead + #24 ephemeralTurnBudget + #26 防御循环边界 + #27 恢复链核对 + #28 重试退避核对 + #29 TTSR 条件通道 + #30 subagent 存储边界 + #33 session 分支与摘要 + #34 报错恢复管线 + #35 token 计数（#25 为归属边界声明，无代码） | 运行时内核波次：#20 切换点在 ideChatService 轮次循环（步数门语义变更 + 残留标记），依赖 W4 已切换的组装面；#26 与 #20 **必须同批落地**——无步数上限的安全配套（无上限 ≠ 无限循环，防御上限先行或同批，禁止只落 #20）；#21 复用 W4 既有冻结器升格快照语义；#22 公式已逐字等价仅参数核对（3.13.3）；#23/#24/#29 纯新增平行支线，其中 #29 依赖 W2 的 #5 ruleBuckets 分流面定型（跨波依赖，条件匹配 manager 本波落地）；#30/#33 同面移植（存储边界 + 分支树）；#34 依赖 #20 执行面（重放四步 + 参数校验语义）；#35 与 StablePrefix/cache-warmer 用量面同域；#27/#28 以核对既有实现为主、补缺口为辅（3.13.8/3.13.9）。**与 W5 的边界**：W5 只动压缩阈值配置层（#12-#13，触发/摘要链路不动），#22/#23 只服务 prompt cache 续期与 lead 带宽派生，#33 切分支摘要仅在分支切换时生成，均不改压缩触发/摘要生成（3.13.6），两波无重叠搬运 |
 
 ### 5.3 提交纪律
@@ -834,16 +840,17 @@ omp 六桶的第 4 桶依赖 `TtsrManager`（条件规则运行时匹配）。�
 | `atImports.test.ts`（新增） | 行首/空白边界 @、围栏与行内代码不展开、尾标点剥离、深度 5/预算 256 封顶、循环链断路 | omp `discovery/at-imports.ts` 语义 |
 | `contextFiles.test.ts`（新增） | user 唯一份、project 每深度一份、additive 旁挂、段落包含去重（连续子序列）、depth 排序 | omp `test/system-prompt-dedup.test.ts` 形态 |
 | `ruleBuckets.test.ts`（新增） | 六桶优先级逐条；disabled 先于一切；TTSR 空管理器退化（condition 规则落入后续桶） | omp `capability/rule-buckets.ts` L44-L85 |
-| `skills.test.ts`（迁移 + 新增） | 碰撞四象限（identical 合并 / authored 胜 installed / custom 胜 provider / 命名空间 + ~N）；hide/manualSkills/includeSkills；**inline_body 技能触发走 user 通道**（迁移现 `messagePrepCore.test.ts` L148-L205、L568-L569 相关断言到新接口） | omp `resolveCollision` L155-L214 |
+| `skills.test.ts`（迁移 + 新增） | 碰撞四象限（identical 合并 / authored 胜 installed / custom 胜 provider / 命名空间 + ~N）；hide/manualSkills/includeSkills；include 匹配最终名 / exclude 匹配 raw 名（#37）；managed 技能不被禁用高优先级副本遮蔽且 authored 同名仍胜（#37）；**inline_body 技能触发走 user 通道**（迁移现 `messagePrepCore.test.ts` L148-L205、L568-L569 相关断言到新接口） | omp `resolveCollision` L155-L214、过滤链 L316-L374、managed L551-L609 |
 | `systemPrompt.test.ts`（新增） | 5s deadline fallback；SYSTEM.md/SYSTEM_TEMPLATE.md 优先级；技能过滤（无 skill reader → 无 skills 段）；尾块分块；composeAppendPrompt 分区 | omp `buildSystemPrompt` |
-| `mcpToolsCore.test.ts`（扩展） | 64-cap + 8 位 hash 稳定性；`mcp__server__tool` 双下划线候选恢复；outbound 三步清洗（intent 剥除/空占位/URL 换路径） | omp tool-bridge L200-L207、L516-L645 |
+| `mcpToolsCore.test.ts`（扩展） | 64-cap + 8 位 hash 稳定性；`mcp__server__tool` 双下划线候选恢复；outbound 三步清洗（intent 剥除/空占位/URL 换路径）；RETRIABLE 判定（命中重连恰一次 / 非命中不重试，#38） | omp tool-bridge L54-L85、L200-L207、L516-L645 |
 | `compactionSettings.test.ts`（新增） | fixed/percent/tokens 三形态解析；模型最长 key 匹配；阈值生效优先级 | omp `config/compaction-threshold.ts` |
 | `toolResultEviction.test.ts`（新增） | 白名单/保护尾/margin 最优切点/stub 通知 | omp advisor 模块 |
-| `pluginRegistry.test.ts`（新增） | 双根枚举 + project 遮蔽 user；lockfile 缺字段回退；`.omp/plugin-overrides.json` disabled/features/settings 三键；不可读包 warn 跳过 | omp loader.ts L69-L285 |
+| `pluginRegistry.test.ts`（新增） | 双根枚举 + project 遮蔽 user；lockfile 缺字段回退；`.omp/plugin-overrides.json` disabled/features/settings 三键；不可读包 warn 跳过；市场注册表生命周期（碰撞拒绝/漂移拒更/移除清缓存，P14） | omp loader.ts L69-L285、manager.ts L139-L248 |
 | `pluginManifest.test.ts`（新增） | omp/pi 双字段解析；feature 默认集（null → default:true）；tools/hooks/commands direct index 限制；extensions 目录展开三级 | omp loader.ts L194-L407 |
 | `mcpSourcePolicy.test.ts`（新增） | 五源发现（mcp/vscode/claude/cursor/opencode）；suppress 名单化；同名冲突保留 key；未信任 stdio 产生 warning 不静默 | omp mcp/config.ts L103-L183 |
-| `memoryScopeSettings.test.ts`（新增） | bank id 稳定派生（同 root 同 id）；64 字符截断加 hash；injectionTokenLimit token*4 截断 | omp mnemopi/config.ts L221-L310 |
+| `memoryScopeSettings.test.ts`（新增） | bank id 稳定派生（同 root 同 id）；64 字符截断加 hash；injectionTokenLimit token*4 截断；summary+lessons 共享预算（summary 耗尽 lessons 先弃，#39）；legacy bank 救援钩子（仅召回、上限 64、损坏跳过，K7） | omp mnemopi/config.ts L221-L310、memories/index.ts L186-L241 |
 | `promptSettings.test.ts`（新增） | contextFiles.extra 拒绝内建名与路径分隔符；register/combine 聚合；ui 元数据完整 | omp context-settings.ts L26-L69 |
+| `discoverySources.test.ts`（新增） | SOURCE_PATHS 目录表逐项；锚点解析；provider 优先级插序；capability shadow 三态（key/alias `_shadowed`、suppressed 占 key、等价 shadow，#40） | omp discovery/helpers.ts L43-L135、capability/index.ts L177-L331 |
 
 现有需同步收缩的测试：`messagePrepCore.test.ts`（技能/规则段断言迁移）、`systemPromptGovernanceCore.test.ts`（`read skill://<slug>` 头指令断言改为 omp 模板语义断言）。
 
@@ -1009,6 +1016,8 @@ rg -n "from.*skillLoader|BUILTIN_NAME_TO_ID" src/                               
 | S8 | 技能注入契约：`<skills>` 索引 + `Matching skill → MUST read skill://<name> first.` 模板（system-prompt.md L42-L49） | 移植版模板（#2 templates/skills） | 模板文本逐字等价；索引行格式等价 | ☐ |
 | S9 | 技能触发全文经 user 通道（skill-notice.md 模板，invocation="user"） | buildSkillPromptMessage | `[IMPORTANT: User invoked ...]` 块结构逐字等价（C1） | ☐ |
 | S10 | autoload 技能（`autoload: true`）随 system prompt 恒注入 | 移植版 autoload 块（prompts/skills/autoload.md 等价） | autoload 技能进 system 而非 user 通道 | ☐ |
+| S11 | `includeSkills`/`ignoredSkills` glob 过滤：include 匹配最终名（默认空 = 全通过）、exclude 匹配 raw 名（skills.ts L316-L318/L366-L374） | `prompt/skills.ts` 过滤段（#37） | include 空集全通过；include/exclude 匹配对象（最终名 vs raw 名）单测 | ☐ |
+| S12 | managed（auto-learn）技能最后入场且无条件可见：不被禁用的高优先级同名副本遮蔽（L551-L609） | 同上（#37） | 禁用高优先级副本不遮蔽 managed；authored 同名仍胜出 | ☐ |
 
 ### 12.2 规则/上下文（索引化核心）
 
@@ -1037,6 +1046,7 @@ rg -n "from.*skillLoader|BUILTIN_NAME_TO_ID" src/                               
 | P11 | 启停分流：市场条目走注册表 / 本地条目走直接开关 | toggle.ts L5-L20 → pluginToggle | 两形态启停均持久（C3） | ☐ |
 | P12 | 插件贡献经 provider（PRIORITY 90 < native 100，不遮蔽原生配置） | omp-plugins.ts L43-L47 → discoverySources extension root | C9 验证原生胜出 | ☐ |
 | P13 | 目录插件扫描回退（显式声明 → 约定目录）保留 | pluginContribution.ts L254-L364 → 6.6-3 汇入发现器 | 无 manifest 目录插件仍被收集（7.4） | ☐ |
+| P14 | 市场注册表生命周期：addMarketplace（三 source 分类 + 同名/大小写碰撞拒绝）、updateMarketplace（上游改名视为漂移拒更）、removeMarketplace（清条目 + 缓存目录）（manager.ts L139-L248） | `pluginRegistry.ts` 市场生命周期段（#16 范围内，3.8.3-1） | 碰撞拒绝；漂移拒更要求先移除；移除后缓存目录清理 | ☐ |
 
 ### 12.4 MCP
 
@@ -1051,6 +1061,7 @@ rg -n "from.*skillLoader|BUILTIN_NAME_TO_ID" src/                               
 | M7 | 重连阶梯 500ms/1s/2s/4s + 断路器 30s/5 次 | mcp/manager.ts L154-L189 → mcpReconnectLadderCore | 参数核对一致；时序 C4 观察 | ☐ |
 | M8 | 工具清单按名排序（sortMCPToolsByName） | mcp/manager.ts L224-L227 | 列表顺序确定性（同输入同序） | ☐ |
 | M9 | 工作区配置发现制生效（替换导入制，3.12） | #15 mcpSourcePolicy | 8.5 全表过；workspaceDiscovery 残留 grep 零命中 | ☐ |
+| M10 | 工具调用重试判定：`RETRIABLE_PATTERNS` 网络级/stale session 错误 → 重连恰一次后单次重试（tool-bridge.ts L58-L85） | `mcpToolsCore.ts`/`mcpReplayGuardCore.ts` 校准（#38） | 命中模式重连恰一次；非命中不重试；与 M7 连接级断路器分层不混用 | ☐ |
 
 ### 12.5 知识库 / 设置 / 工作区
 
@@ -1061,6 +1072,10 @@ rg -n "from.*skillLoader|BUILTIN_NAME_TO_ID" src/                               
 | K3 | 召回限额配置面（recallLimit/recallContextTurns/recallMaxQueryChars） | config.ts L46-L70 | 配置项逐一暴露并可生效 | ☐ |
 | K4 | 设置注册面 register/combine + ui 元数据 | config/registry.ts + context-settings.ts → promptSettings | 任一开关变更触发重建；设置页由元数据生成（C7/C10） | ☐ |
 | K5 | 多根工作区（workspace.additionalDirectories）动态管理 | context-settings.ts L12-L23 | add/remove-dir 行为等价 | ☐ |
+| K6 | memories 注入限额：summary + learned lessons 共享 `summaryInjectionTokenLimit` 单一预算（4 chars/token，summary 耗尽 lessons 先弃），developer 块渲染 + 双缓存（memories/index.ts L186-L241） | 记忆召回注入限额校准（#39，配置面同 #17 界定） | 合并块不超预算；空 summary 时 lessons 独占 | ☐ |
+| K7 | legacy bank 救援：bank id 历史派生缺陷的旧 bank 经 `extendRecallWithLegacyBanks` 扫描召回（全部行 cwd 匹配、上限 64、损坏静默跳过，mnemopi/config.ts L237-L263） | `memoryScopeSettings.ts` 同义救援开关（#17 范围内补行） | 旧 bank 仅召回不写入；损坏库不拖垮主召回 | ☐ |
+| K8 | settings per-agent 覆盖维度：subagent derived overlays 叠加（settings.ts L951）+ `advisor.subagents` → per-agent `task.agentAdvisor` 逐文件迁移同层保序（L3626-L3640） | 不移植进提示词生态设置面（#18 仅 user/project 两级）；per-agent 属 advisor/model 域，#30 subagent 隔离已覆盖上下文侧 | 范围界定确认：#18 不含 per-agent 层；K4 判据不受影响 | ☐ |
+| W4 | provider 优先级插序（最高先插）+ capability 去重 shadow 三态：key/alias `_shadowed`、suppressed 占 dedupe key、equivalence shadow（capability/index.ts L177-L179/L265-L269/L285-L331） | `discoverySources.ts` 之上 capability 聚合层（#40，M5 的语义源） | 优先级插序单测；suppressed 占 key 单测；等价 shadow 单测 | ☐ |
 | W1 | 工作区锚点解析（.omp/ 或 .git/ 向上首见） | helpers.ts → discoverySources | 同输入同锚点；无锚点回退 cwd | ☐ |
 | W2 | 项目级目录全部 cwd-only（getProjectPath L130-L135） | 同上 | 不发生跨工作区误收集 | ☐ |
 | W3 | extension root 作用域隔离（explicit-only 模式下不贡献） | omp-extension-roots.ts L49-L108 | 显式关闭扩展后贡献物消失 | ☐ |
@@ -1095,7 +1110,7 @@ rg -n "from.*skillLoader|BUILTIN_NAME_TO_ID" src/                               
 - 组装：`packages/coding-agent/src/system-prompt.ts`
 - 模板：`packages/coding-agent/src/prompts/system/{system-prompt,project-prompt,custom-system-prompt,user-append,skill-notice}.md`、`packages/coding-agent/src/prompts/skills/{user-invocation,autoload}.md`
 - 渲染引擎：`packages/utils/src/prompt.ts`
-- capability：`packages/coding-agent/src/capability/{context-file,rule-buckets,rule,mcp,system-prompt}.ts`
+- capability：`packages/coding-agent/src/capability/{index,context-file,rule-buckets,rule,mcp,system-prompt}.ts`（index.ts 为 provider 优先级插序与去重 shadow 统一实现，#40）
 - skills：`packages/coding-agent/src/extensibility/skills.ts`
 - @include：`packages/coding-agent/src/discovery/at-imports.ts`
 - skill 协议：`packages/coding-agent/src/internal-urls/skill-protocol.ts`
