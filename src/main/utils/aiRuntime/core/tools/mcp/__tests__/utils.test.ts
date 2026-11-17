@@ -14,8 +14,13 @@ import type { McpCallToolResponse } from '../../../../mcp/types';
 function makeResponse(
   content: McpCallToolResponse['content'],
   isError = false,
+  structuredContent?: unknown,
 ): McpCallToolResponse {
-  return { content, isError };
+  return {
+    content,
+    isError,
+    ...(structuredContent !== undefined ? { structuredContent } : {}),
+  };
 }
 
 describe('mcp/utils: hasMultimodalContent', () => {
@@ -187,5 +192,36 @@ describe('mcp/utils: mcpResultToTextSummary', () => {
       '结束',
     ].join('\n');
     expect(mcpResultToTextSummary(result)).toBe(expected);
+  });
+
+  // info 测试 13: 仅返回 structuredContent 时不能产出空文本
+  it('仅返回 structuredContent 时渲染 JSON 载荷', () => {
+    const result = makeResponse([], false, { rows: [1, 2] });
+    const summary = mcpResultToTextSummary(result);
+    expect(summary).toContain('```json');
+    expect(summary).toContain('"rows"');
+  });
+
+  // info 测试 14: 文本已逐字携带 structuredContent 时不重复渲染
+  it('文本已携带 structuredContent 时不重复渲染', () => {
+    const payload = { ok: true, count: 2 };
+    const result = makeResponse(
+      [{ type: 'text', text: JSON.stringify(payload) }],
+      false,
+      payload,
+    );
+    expect(mcpResultToTextSummary(result)).toBe(JSON.stringify(payload));
+  });
+
+  // info 测试 15: SDK 包装的 JSON 编码标量已出现在文本中时去重
+  it('SDK 包装的 JSON 编码标量不重复渲染', () => {
+    const marker = 'PROBE-MARKER-7f3d';
+    const result = makeResponse(
+      [{ type: 'text', text: JSON.stringify(marker) }],
+      false,
+      { result: marker },
+    );
+    const summary = mcpResultToTextSummary(result);
+    expect(summary.split(marker)).toHaveLength(2);
   });
 });

@@ -240,24 +240,33 @@ const VALID_COMMAND_NAME_REGEX = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/;
 // info 命令查找输出上限
 const MAX_OUTPUT_SIZE = 10240;
 
+/** 取取消原因；无原因时构造 AbortError */
+function resolveAbortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const error = new Error('命令查找已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
 /**
  * 在 shell 环境中查找命令路径。
  * Windows 用 where，Unix 用 command -v；仅接受绝对路径结果（排除别名/函数/内建）。
+ * 传入 signal 时取消会立即结束查找并终止查找子进程。
  */
 export async function findCommandInShellEnv(
   command: string,
   env: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!VALID_COMMAND_NAME_REGEX.test(command)) {
     return null;
   }
-  return new Promise((resolve) => {
-    let resolved = false;
-    const safeResolve = (v: string | null) => {
-      if (resolved) return;
-      resolved = true;
-      resolve(v);
-    };
+  // info 已取消时直接拒绝，避免启动 where/sh 子进程
+  if (signal?.aborted) {
+    throw resolveAbortReason(signal);
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
     const child =
       process.platform === 'win32'
         ? spawn('where', [command], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -265,16 +274,61 @@ export async function findCommandInShellEnv(
             env,
             stdio: ['ignore', 'pipe', 'pipe'],
           });
+
+    /** 终止查找子进程 */
+    const killChild = (): void => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // info 进程已退出，忽略
+      }
+    };
+
+    /** 清理计时器与取消监听 */
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    /** 正常结算为查找结果 */
+    const safeResolve = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    /** 取消结算为拒绝 */
+    const safeReject = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    /** 取消回调：先终止查找进程再拒绝 */
+    const onAbort = (): void => {
+      killChild();
+      safeReject(signal ? resolveAbortReason(signal) : new Error('命令查找已取消'));
+    };
+
     let output = '';
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      killChild();
       safeResolve(null);
     }, COMMAND_LOOKUP_TIMEOUT_MS);
+
+    // info 启动与注册监听之间的取消竞态：立即收口
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     child.stdout.on('data', (d) => {
       if (output.length < MAX_OUTPUT_SIZE) output += d.toString();
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
       if (code !== 0 || !output.trim()) {
         safeResolve(null);
         return;
@@ -295,7 +349,6 @@ export async function findCommandInShellEnv(
       }
     });
     child.on('error', () => {
-      clearTimeout(timer);
       safeResolve(null);
     });
   });

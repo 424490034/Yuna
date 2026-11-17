@@ -49,6 +49,10 @@ const EOF_PATTERN = /\b(?:EPIPE|EOF|CONNECTION CLOSED|TRANSPORT CLOSED|SOCKET CL
 const TIMEOUT_PATTERN = /\b(?:TIMEOUT|TIMED OUT)\b/i;
 /** HTTP 状态特征（允许出现在文案任意位置，仅匹配 3 位状态码） */
 const HTTP_STATUS_PATTERN = /\bHTTP\s+(\d{3})\b/i;
+/** SSE 包装错误特征 */
+const SSE_ERROR_PATTERN = /^SSE error\b/i;
+/** SSE 文案中的状态码（形如 Non-200 status code (401)） */
+const SSE_HTTP_STATUS_PATTERN = /\bstatus code\s*\(?(\d{3})\)?/i;
 /** 明确拒绝特征（鉴权/资源类文案不得归入可重试建连类） */
 const PERMANENT_HTTP_TEXT_PATTERN = /\b(?:UNAUTHORIZED|FORBIDDEN|NOT[\s_-]?FOUND)\b/i;
 
@@ -172,6 +176,18 @@ export function classifyMcpTransportFailure(
   // info 超时：调用方需人工介入，不自动重试
   if (TIMEOUT_PATTERN.test(message)) {
     return buildInfo('timeout', false, stage, code);
+  }
+
+  // info SSE 文案状态码：与 HTTP 状态同等分类，401 等鉴权拒绝不得归入可重试建连
+  const sseStatusMatch = SSE_HTTP_STATUS_PATTERN.exec(message);
+  if (sseStatusMatch) {
+    const status = Number(sseStatusMatch[1]);
+    return buildInfo('http-status', RETRYABLE_HTTP_STATUS.has(status), stage, status);
+  }
+
+  // info SSE 无状态码的建连失败：EventSource 会丢失底层原因，按建连类可重试处理
+  if (SSE_ERROR_PATTERN.test(message) && !PERMANENT_HTTP_TEXT_PATTERN.test(message)) {
+    return buildInfo('connect', true, stage, code);
   }
 
   // info HTTP 状态：仅陈旧的 404/502/503 允许重试

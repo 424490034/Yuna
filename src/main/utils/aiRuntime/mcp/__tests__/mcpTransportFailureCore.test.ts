@@ -177,6 +177,33 @@ describe('classifyMcpTransportFailure 失败分类', () => {
     expect(result.retryable).toBe(false);
   });
 
+  it('SSE 无状态码的建连失败归为 connect 且可重试', () => {
+    const result = classifyMcpTransportFailure(
+      new Error('SSE error: failed to connect'),
+      'connect',
+    );
+    expect(result.kind).toBe('connect');
+    expect(result.retryable).toBe(true);
+  });
+
+  it('SSE 文案携带 401 时不误判为可重试建连', () => {
+    const result = classifyMcpTransportFailure(
+      new Error('SSE error: Non-200 status code (401)'),
+      'connect',
+    );
+    expect(result.kind).toBe('http-status');
+    expect(result.retryable).toBe(false);
+  });
+
+  it('SSE 文案携带 503 时保留可重试分类', () => {
+    const result = classifyMcpTransportFailure(
+      new Error('SSE error: Non-200 status code (503)'),
+      'connect',
+    );
+    expect(result.kind).toBe('http-status');
+    expect(result.retryable).toBe(true);
+  });
+
   it('字符串错误也能分类', () => {
     expect(classifyMcpTransportFailure('getaddrinfo ENOTFOUND host', 'connect').kind).toBe('connect');
   });
