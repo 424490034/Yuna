@@ -6,6 +6,11 @@
 
 import { isAbsolute, join, basename } from 'node:path';
 
+import {
+  buildImageToolResultContent,
+  VIEW_IMAGE_MAX_BYTES,
+  type ImageToolResultContent,
+} from '../../viewImageCore';
 import { READ_OUTPUT_MAX_CHARS } from '../../workspaceToolsCore';
 import {
   formatByteSize,
@@ -17,6 +22,7 @@ import {
 import { listArchiveMembers, readArchiveMember } from './archiveReadService';
 import { formatMediaReadFailure } from './mediaReadCoreTypes';
 import { parseMediaReadTarget } from './mediaReadTargetCore';
+import { renderPdfPageImage } from './pdfPageImageService';
 import { renderPdfText } from './pdfTextCore';
 import { extractPdfText } from './pdfTextService';
 import {
@@ -26,6 +32,9 @@ import {
 
 /** 临时文档相对目录（工作区相对路径，落在 read 白名单内） */
 export const MEDIA_DOCUMENT_REL_DIR = '.yuna/local/media-docs';
+
+/** 媒体读取输出：文本说明或图像多模态内容 */
+export type MediaReadOutput = string | ImageToolResultContent;
 
 /** 编排入参 */
 export interface MediaReadContext {
@@ -84,7 +93,9 @@ async function deliverText(input: {
  * 返回 null 表示目标不是 PDF/归档，调用方继续原读取管道；
  * 媒体目标无论成功失败均返回文本，不再回落。
  */
-export async function readMediaTarget(context: MediaReadContext): Promise<string | null> {
+export async function readMediaTarget(
+  context: MediaReadContext,
+): Promise<MediaReadOutput | null> {
   const target = parseMediaReadTarget(context.targetPath);
   if (!target) {
     return null;
@@ -92,6 +103,33 @@ export async function readMediaTarget(context: MediaReadContext): Promise<string
   const maxOutputChars = Math.max(1_000, context.maxOutputChars ?? READ_OUTPUT_MAX_CHARS);
   const filePath = resolveTargetPath(context.workspaceRoot, target.filePath);
   try {
+    if (target.kind === 'pdf-page') {
+      // info 单页有界渲染：只取请求页，输出长边与体积均有上限
+      const rendered = await renderPdfPageImage({
+        filePath,
+        page: target.page,
+        maxBytes: VIEW_IMAGE_MAX_BYTES,
+      });
+      if (!rendered.ok) {
+        return formatMediaReadFailure({
+          ok: false,
+          errorKind:
+            rendered.kind === 'renderer-missing'
+              ? 'pdf_renderer_unavailable'
+              : rendered.kind === 'out-of-range'
+                ? 'pdf_page_out_of_range'
+                : rendered.kind === 'too-large'
+                  ? 'pdf_page_too_large'
+                  : 'pdf_page_render_failed',
+          message: rendered.message,
+        });
+      }
+      return buildImageToolResultContent(
+        `${target.filePath}:page-${target.page}`,
+        rendered.png.toString('base64'),
+        { sourceMediaType: 'application/pdf', displayMediaType: 'image/png' },
+      );
+    }
     if (target.kind === 'pdf') {
       const result = await extractPdfText({ filePath });
       if (!result.ok) {

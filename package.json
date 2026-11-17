@@ -704,6 +704,7 @@
       "**/node_modules/@img/**/*",
       "**/node_modules/lru-cache/**",
       "**/node_modules/quickjs-wasi/**/*",
+      "**/node_modules/pdf-poppler/**/*",
       "dist-electron/ext-host-node/**"
     ],
     "files": [

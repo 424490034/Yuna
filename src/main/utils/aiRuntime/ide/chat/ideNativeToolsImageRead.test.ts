@@ -108,7 +108,10 @@ describe('native read 图片内联', () => {
 
 	it('超过大小上限的图片回退为文本说明（不抛错不内联）', async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
-		await fs.writeFile(path.join(root, 'big.png'), Buffer.alloc(VIEW_IMAGE_MAX_BYTES + 1, 0));
+		// info 真实 PNG 签名 + 超限体积（文件头识别按魔数，而非扩展名）
+		const bigPng = Buffer.alloc(VIEW_IMAGE_MAX_BYTES + 1, 0);
+		MIN_PNG.copy(bigPng, 0);
+		await fs.writeFile(path.join(root, 'big.png'), bigPng);
 		const entries = await buildReadTool(root, {
 			content: [{ type: 'text', text: 'plain-text' }],
 		});

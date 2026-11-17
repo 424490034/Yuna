@@ -28,6 +28,7 @@ export interface ArchiveMember {
 /** read 媒体目标的解析结果 */
 export type MediaReadTarget =
   | { kind: 'pdf'; filePath: string }
+  | { kind: 'pdf-page'; filePath: string; page: number }
   | { kind: 'archive-list'; filePath: string; format: ArchiveFormat }
   | { kind: 'archive-member'; filePath: string; format: ArchiveFormat; member: string };
 
@@ -43,6 +44,10 @@ export type MediaReadErrorKind =
   | 'file_too_large'
   | 'archive_too_large'
   | 'too_many_members'
+  | 'pdf_renderer_unavailable'
+  | 'pdf_page_render_failed'
+  | 'pdf_page_out_of_range'
+  | 'pdf_page_too_large'
   | 'read_failed';
 
 /** 媒体读取失败结果 */
