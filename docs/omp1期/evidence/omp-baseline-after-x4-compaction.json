@@ -1,16 +1,16 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-17T01:32:23.741Z",
+  "generatedAt": "2026-11-17T05:04:47.367Z",
   "git": {
-    "commit": "260be6d0f",
-    "branch": "port/omp-w7-main"
+    "commit": "281ee1fe4",
+    "branch": "port/omp-w8-verify"
   },
   "runtime": {
     "node": "v24.13.0",
     "platform": "win32",
     "modelId": "ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash",
-    "threadId": "thread-1794879129075-af29c5",
-    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-w7-main",
+    "threadId": "thread-1794891803956-b398c6",
+    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-w8-verify",
     "controls": {
       "speculativeRead": false,
       "latencyTrace": true,
@@ -22,63 +22,75 @@
       "id": "compaction",
       "title": "长上下文压缩",
       "status": "pass",
-      "durationMs": 14635,
-      "replyPreview": "已从模型上下文移除最旧的 1 条消息（原文仍可查看），保留最近 1 条；估算释放约 21701 tokens",
+      "durationMs": 83379,
+      "replyPreview": "已从模型上下文移除最旧的 1 条消息（原文仍可查看），保留最近 3 条；估算释放约 0 tokens",
+      "note": "同会话预热 1 轮后填充并压缩：第 1 轮预热、第 2 轮填充、第 3 轮本地压缩",
       "usage": {
-        "requests": 1,
+        "requests": 2,
         "failed": 0,
-        "inputTokens": 34078,
-        "outputTokens": 2,
-        "cacheReadTokens": 0,
+        "inputTokens": 57920,
+        "outputTokens": 101,
+        "cacheReadTokens": 34176,
         "cacheWriteTokens": 0,
-        "totalTokens": 34080,
+        "totalTokens": 58021,
         "costTotal": 0
       },
       "latency": {
-        "turns": 1,
-        "completed": 1,
+        "turns": 2,
+        "completed": 2,
         "failed": 0,
         "aborted": 0,
-        "durationP50Ms": 8678,
-        "durationP95Ms": 8678,
-        "ttftP50Ms": 8673,
-        "ttftP95Ms": 8673,
-        "inputTokens": 34078,
-        "outputTokens": 2,
-        "cacheReadTokens": 0,
+        "durationP50Ms": 6991,
+        "durationP95Ms": 15020,
+        "ttftP50Ms": 6989,
+        "ttftP95Ms": 15016,
+        "inputTokens": 57920,
+        "outputTokens": 101,
+        "cacheReadTokens": 34176,
         "cacheWriteTokens": 0,
-        "hitRate": 0,
-        "tokensPerSecond": 0.23,
+        "hitRate": 59.01,
+        "tokensPerSecond": 4.59,
         "cache": {
           "turns": [
             {
               "index": 1,
-              "turnId": "turn_mwk0ovmd_1",
-              "inputTokens": 34078,
-              "cacheReadTokens": 0,
+              "turnId": "turn_mwk88jmd_1",
+              "inputTokens": 22576,
+              "cacheReadTokens": 11648,
               "cacheWriteTokens": 0,
-              "hitRate": 0,
-              "cold": true,
-              "warm": false,
+              "hitRate": 51.59,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 2,
+              "turnId": "turn_mwk88vdu_2",
+              "inputTokens": 35344,
+              "cacheReadTokens": 22528,
+              "cacheWriteTokens": 0,
+              "hitRate": 63.74,
+              "cold": false,
+              "warm": true,
               "outcome": "completed"
             }
           ],
-          "coldTurns": 1,
-          "warmTurns": 0,
+          "coldTurns": 0,
+          "warmTurns": 2,
           "unmeasuredTurns": 0,
-          "blendedHitRate": 0,
-          "steadyStateHitRate": null,
-          "steadyStateInputTokens": 0,
-          "steadyStateCacheReadTokens": 0
+          "blendedHitRate": 59.01,
+          "steadyStateHitRate": 59.01,
+          "steadyStateInputTokens": 57920,
+          "steadyStateCacheReadTokens": 34176
         }
       },
       "toolCalls": {},
       "thread": {
-        "turns": 1,
-        "inputTokens": 34078,
-        "cacheReadTokens": 0,
+        "turns": 2,
+        "inputTokens": 57920,
+        "cacheReadTokens": 34176,
         "cacheWriteTokens": 0,
-        "hitRate": 0,
+        "hitRate": 59.01,
         "subagentTurns": 0,
         "subagentInputTokens": 0,
         "subagentCacheReadTokens": 0,
@@ -94,8 +106,8 @@
       {
         "name": "usage.requests",
         "ok": true,
-        "expected": 1,
-        "actual": 1
+        "expected": 2,
+        "actual": 2
       },
       {
         "name": "usage.failed",
@@ -106,20 +118,20 @@
       {
         "name": "usage.inputTokens",
         "ok": true,
-        "expected": 34078,
-        "actual": 34078
+        "expected": 57920,
+        "actual": 57920
       },
       {
         "name": "usage.outputTokens",
         "ok": true,
-        "expected": 2,
-        "actual": 2
+        "expected": 101,
+        "actual": 101
       },
       {
         "name": "usage.cacheReadTokens",
         "ok": true,
-        "expected": 0,
-        "actual": 0
+        "expected": 34176,
+        "actual": 34176
       },
       {
         "name": "usage.cacheWriteTokens",
@@ -130,38 +142,38 @@
       {
         "name": "usage.totalTokens",
         "ok": true,
-        "expected": 34080,
-        "actual": 34080
+        "expected": 58021,
+        "actual": 58021
       },
       {
         "name": "split.total",
         "ok": true,
-        "expected": 1,
-        "actual": 1
+        "expected": 2,
+        "actual": 2
       },
       {
         "name": "latency.uniqueTurnIds",
         "ok": true,
-        "expected": 1,
-        "actual": 1
+        "expected": 2,
+        "actual": 2
       },
       {
         "name": "latency.cacheRead",
         "ok": true,
-        "expected": 0,
-        "actual": 0
+        "expected": 34176,
+        "actual": 34176
       },
       {
         "name": "latency.input",
         "ok": true,
-        "expected": 34078,
-        "actual": 34078
+        "expected": 57920,
+        "actual": 57920
       },
       {
         "name": "latency.output",
         "ok": true,
-        "expected": 2,
-        "actual": 2
+        "expected": 101,
+        "actual": 101
       },
       {
         "name": "counters.compactionTriggered",
@@ -195,34 +207,34 @@
       }
     ],
     "summary": {
-      "usageEvents": 1,
-      "mainTurns": 1,
+      "usageEvents": 2,
+      "mainTurns": 2,
       "subagentTurns": 0,
       "warmRequests": 0,
       "errorTurns": 0,
-      "latencyTurns": 1,
-      "compactionEvaluations": 1,
+      "latencyTurns": 2,
+      "compactionEvaluations": 2,
       "waitWakes": 0,
       "browserCommands": 0
     }
   },
   "totals": {
     "usage": {
-      "requests": 1,
+      "requests": 2,
       "failed": 0,
-      "inputTokens": 34078,
-      "outputTokens": 2,
-      "cacheReadTokens": 0,
+      "inputTokens": 57920,
+      "outputTokens": 101,
+      "cacheReadTokens": 34176,
       "cacheWriteTokens": 0,
-      "totalTokens": 34080,
+      "totalTokens": 58021,
       "costTotal": 0
     },
     "thread": {
-      "turns": 1,
-      "inputTokens": 34078,
-      "cacheReadTokens": 0,
+      "turns": 2,
+      "inputTokens": 57920,
+      "cacheReadTokens": 34176,
       "cacheWriteTokens": 0,
-      "hitRate": 0,
+      "hitRate": 59.01,
       "subagentTurns": 0,
       "subagentInputTokens": 0,
       "subagentCacheReadTokens": 0,
@@ -231,46 +243,57 @@
       "warmCacheReadTokens": 0
     },
     "latency": {
-      "turns": 1,
-      "completed": 1,
+      "turns": 2,
+      "completed": 2,
       "failed": 0,
       "aborted": 0,
-      "durationP50Ms": 8678,
-      "durationP95Ms": 8678,
-      "ttftP50Ms": 8673,
-      "ttftP95Ms": 8673,
-      "inputTokens": 34078,
-      "outputTokens": 2,
-      "cacheReadTokens": 0,
+      "durationP50Ms": 6991,
+      "durationP95Ms": 15020,
+      "ttftP50Ms": 6989,
+      "ttftP95Ms": 15016,
+      "inputTokens": 57920,
+      "outputTokens": 101,
+      "cacheReadTokens": 34176,
       "cacheWriteTokens": 0,
-      "hitRate": 0,
-      "tokensPerSecond": 0.23,
+      "hitRate": 59.01,
+      "tokensPerSecond": 4.59,
       "cache": {
         "turns": [
           {
             "index": 1,
-            "turnId": "turn_mwk0ovmd_1",
-            "inputTokens": 34078,
-            "cacheReadTokens": 0,
+            "turnId": "turn_mwk88jmd_1",
+            "inputTokens": 22576,
+            "cacheReadTokens": 11648,
             "cacheWriteTokens": 0,
-            "hitRate": 0,
-            "cold": true,
-            "warm": false,
+            "hitRate": 51.59,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 2,
+            "turnId": "turn_mwk88vdu_2",
+            "inputTokens": 35344,
+            "cacheReadTokens": 22528,
+            "cacheWriteTokens": 0,
+            "hitRate": 63.74,
+            "cold": false,
+            "warm": true,
             "outcome": "completed"
           }
         ],
-        "coldTurns": 1,
-        "warmTurns": 0,
+        "coldTurns": 0,
+        "warmTurns": 2,
         "unmeasuredTurns": 0,
-        "blendedHitRate": 0,
-        "steadyStateHitRate": null,
-        "steadyStateInputTokens": 0,
-        "steadyStateCacheReadTokens": 0
+        "blendedHitRate": 59.01,
+        "steadyStateHitRate": 59.01,
+        "steadyStateInputTokens": 57920,
+        "steadyStateCacheReadTokens": 34176
       }
     }
   },
   "logs": {
     "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
-    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794879126323"
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794891801008"
   }
 }
