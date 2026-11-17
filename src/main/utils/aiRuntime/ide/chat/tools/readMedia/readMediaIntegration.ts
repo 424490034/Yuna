@@ -1,7 +1,6 @@
 /**
- * readMediaIntegration — read 媒体目标编排层
- * 解析 PDF/归档目标，调用对应服务并把结果交给模型；
- * 超大结果写入工作区临时文档，返回工作区相对路径供 read 回读。
+ * readMediaIntegration — read 媒体目标编排层。
+ * 解析 PDF/归档目标并交给模型；超大结果写临时文档供 read 回读。
  */
 
 import { isAbsolute, join, basename } from 'node:path';
@@ -12,6 +11,8 @@ import {
   type ImageToolResultContent,
 } from '../../viewImageCore';
 import { READ_OUTPUT_MAX_CHARS } from '../../workspaceToolsCore';
+import { parseJsonReadRequest } from '../jsonQueryCore';
+import { renderJsonQueryRead } from '../jsonReadIntegration';
 import {
   formatByteSize,
   isBinaryBuffer,
@@ -25,10 +26,7 @@ import { parseMediaReadTarget } from './mediaReadTargetCore';
 import { renderPdfPageImage } from './pdfPageImageService';
 import { renderPdfText } from './pdfTextCore';
 import { extractPdfText } from './pdfTextService';
-import {
-  TempDocumentStore,
-  type TempDocumentCleanupResult,
-} from './tempDocumentStore';
+import { TempDocumentStore, type TempDocumentCleanupResult } from './tempDocumentStore';
 
 /** 临时文档相对目录（工作区相对路径，落在 read 白名单内） */
 export const MEDIA_DOCUMENT_REL_DIR = '.yuna/local/media-docs';
@@ -171,11 +169,29 @@ export async function readMediaTarget(
         maxOutputChars,
       });
     }
-    const result = await readArchiveMember({
+    const literal = await readArchiveMember({
       filePath,
       format: target.format,
       memberName: target.member,
     });
+    let result = literal;
+    let jsonQuery: { text: string; member: string; request: ReturnType<typeof parseJsonReadRequest> } | null = null;
+    if (!literal.ok && literal.errorKind === 'member_not_found' && target.member.includes('?')) {
+      const queryIndex = target.member.indexOf('?');
+      const baseMember = target.member.slice(0, queryIndex);
+      const request = parseJsonReadRequest(`${target.filePath}:${target.member}`);
+      if (baseMember && request) {
+        const base = await readArchiveMember({
+          filePath,
+          format: target.format,
+          memberName: baseMember,
+        });
+        if (base.ok && !isBinaryBuffer(base.value.buffer)) {
+          result = base;
+          jsonQuery = { text: base.value.buffer.toString('utf8'), member: base.value.member.name, request };
+        }
+      }
+    }
     if (!result.ok) {
       return formatMediaReadFailure(result);
     }
@@ -184,6 +200,22 @@ export async function readMediaTarget(
         archiveName: target.filePath,
         memberName: result.value.member.name,
         bytes: result.value.buffer.length,
+      });
+    }
+    if (jsonQuery?.request) {
+      const rendered = renderJsonQueryRead({
+        text: jsonQuery.text,
+        filePath: `${target.filePath}:${jsonQuery.member}`,
+        request: jsonQuery.request,
+      });
+      if (rendered.error) {
+        return rendered.error;
+      }
+      return deliverText({
+        text: rendered.text,
+        workspaceRoot: context.workspaceRoot,
+        suggestedName: `${basename(jsonQuery.member)}.json.txt`,
+        maxOutputChars,
       });
     }
     return deliverText({
@@ -213,3 +245,5 @@ export async function cleanupWorkspaceTempDocuments(
     return { removed: [], failed: [], scanned: 0 };
   }
 }
+
+

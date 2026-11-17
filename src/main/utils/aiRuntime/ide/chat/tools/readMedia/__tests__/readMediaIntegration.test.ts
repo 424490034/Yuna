@@ -15,6 +15,7 @@ import {
   type MediaReadOutput,
 } from '../readMediaIntegration';
 import { resolvePdfRendererRuntime } from '../pdfPageImageService';
+import { buildAsarFixture } from './helpers/archiveFixtures';
 
 jest.setTimeout(30_000);
 
@@ -53,6 +54,7 @@ async function createZip(largeText = 'hello world'): Promise<void> {
   zip.file('hello.txt', largeText);
   zip.file('bin.dat', Buffer.from([0, 1, 2, 3]));
   zip.file('../evil.txt', 'evil');
+  zip.file('data.json', '{"name":"demo","items":[1,2]}');
   await writeFile(join(workspaceRoot, 'bundle.zip'), await zip.generateAsync({ type: 'nodebuffer' }));
 }
 
@@ -138,6 +140,27 @@ describe('readMediaTarget', () => {
     await createZip();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip:../evil.txt' });
     expect(expectText(text)).toContain('error unsafe_member');
+  });
+
+  it('归档成员支持 JSON 查询选择器', async () => {
+    await createZip();
+    const text = await readMediaTarget({
+      workspaceRoot,
+      targetPath: 'bundle.zip:data.json?q=.name',
+    });
+    expect(expectText(text)).toContain('[bundle.zip:data.json?q=.name]');
+    expect(expectText(text)).toContain('demo');
+  });
+
+  it('asar 成员可列出并读取', async () => {
+    await writeFile(
+      join(workspaceRoot, 'app.asar'),
+      buildAsarFixture([{ name: 'package.json', content: Buffer.from('{"main":"index.js"}') }]),
+    );
+    const list = await readMediaTarget({ workspaceRoot, targetPath: 'app.asar' });
+    expect(expectText(list)).toContain('package.json');
+    const member = await readMediaTarget({ workspaceRoot, targetPath: 'app.asar:package.json' });
+    expect(expectText(member)).toContain('index.js');
   });
 
   it('超大结果按返回的 Path 经 read 白名单可回读全文', async () => {

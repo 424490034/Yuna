@@ -5,9 +5,33 @@
  */
 
 /** 归档格式 */
-export type ArchiveFormat = 'zip' | 'tar';
+export type ArchiveFormat = 'zip' | 'tar' | 'asar' | 'iso';
 
-/** 归档成员元信息（名称统一为 POSIX 分隔符） */
+/** ISO 成员的物理区段 */
+export interface ArchiveIsoExtent {
+  /** 区段起始字节 */
+  start: number;
+  /** 区段字节数 */
+  size: number;
+  /** 交错文件单元大小（扇区数） */
+  fileUnitSize: number;
+  /** 交错间隔大小（扇区数） */
+  interleaveGapSize: number;
+}
+
+/** 成员读取定位信息（归档格式内部使用） */
+export interface ArchiveMemberLocator {
+  /** zip 本地文件头偏移 */
+  zipLocalHeaderOffset?: number;
+  /** asar 打包成员数据绝对偏移 */
+  asarOffset?: number;
+  /** asar 解包成员文件路径 */
+  asarUnpackedPath?: string;
+  /** ISO 成员区段列表 */
+  isoExtents?: readonly ArchiveIsoExtent[];
+}
+
+/** 归档成员元信息（路径统一为 POSIX 分隔符） */
 export interface ArchiveMember {
   /** 成员路径 */
   name: string;
@@ -23,6 +47,8 @@ export interface ArchiveMember {
   encrypted?: boolean;
   /** 压缩方法编号（zip 使用；tar 缺省） */
   compressionMethod?: number;
+  /** 成员读取定位信息 */
+  locator?: ArchiveMemberLocator;
 }
 
 /** read 媒体目标的解析结果 */

@@ -48,6 +48,20 @@ describe('parseMediaReadTarget', () => {
     });
   });
 
+  it('识别 asar/iso 成员目标', () => {
+    expect(parseMediaReadTarget('app.asar:package.json')).toEqual({
+      kind: 'archive-member',
+      filePath: 'app.asar',
+      format: 'asar',
+      member: 'package.json',
+    });
+    expect(parseMediaReadTarget('image.iso')).toEqual({
+      kind: 'archive-list',
+      filePath: 'image.iso',
+      format: 'iso',
+    });
+  });
+
   it('目录名含归档后缀时不误判', () => {
     expect(parseMediaReadTarget('dir.zip/readme.md')).toBeNull();
   });
@@ -75,6 +89,8 @@ describe('detectArchiveFormatByName', () => {
   it('按后缀返回归档格式', () => {
     expect(detectArchiveFormatByName('a.zip')).toBe('zip');
     expect(detectArchiveFormatByName('a.TAR.GZ')).toBe('tar');
+    expect(detectArchiveFormatByName('a.asar')).toBe('asar');
+    expect(detectArchiveFormatByName('a.ISO')).toBe('iso');
     expect(detectArchiveFormatByName('a.txt')).toBeNull();
   });
 });

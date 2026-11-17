@@ -1,17 +1,21 @@
 /**
- * archiveReadService — zip/tar 归档读取服务层
- * 负责文件大小校验、格式分派与成员选择；
- * 解析细节分别由 zip/tar 读取器承担，失败统一转为可读错误。
+ * archiveReadService — zip/tar/asar/iso 归档读取服务层。
+ *
+ * 负责文件校验、索引缓存与成员选择；解析细节由各格式读取器承担，
+ * 失败统一转为可读错误，不向调用方抛出。
  */
 
-import { stat } from 'node:fs/promises';
+import { stat, type Stats } from 'node:fs/promises';
 
+import { archiveIndexCache, type ArchiveCacheIdentity, type ArchiveIndexSnapshot } from './archiveIndexCache';
 import {
   ARCHIVE_MAX_ARCHIVE_BYTES,
   ARCHIVE_MAX_COMPRESSED_MEMBER_BYTES,
   ARCHIVE_MAX_MEMBER_BYTES,
   selectArchiveMember,
 } from './archiveReadCore';
+import { readAsarIndex, readAsarMember } from './asarArchiveReader';
+import { readIsoIndex, readIsoMember } from './isoArchiveReader';
 import {
   mediaReadFailure,
   type ArchiveFormat,
@@ -19,7 +23,7 @@ import {
   type MediaReadResult,
 } from './mediaReadCoreTypes';
 import { readTarIndex, readTarMember } from './tarArchiveReader';
-import { readZipIndex, readZipMember } from './zipArchiveReader';
+import { readZipIndex, readZipMember, type ZipEntry } from './zipArchiveReader';
 
 /** 归档清单结果 */
 export interface ArchiveListValue {
@@ -38,9 +42,7 @@ export interface ArchiveMemberValue {
 }
 
 /** 校验归档文件本身（存在、非目录、大小上限） */
-async function validateArchiveFile(
-  filePath: string,
-): Promise<MediaReadResult<number>> {
+async function validateArchiveFile(filePath: string): Promise<MediaReadResult<Stats>> {
   try {
     const info = await stat(filePath);
     if (!info.isFile()) {
@@ -52,7 +54,7 @@ async function validateArchiveFile(
         `归档大小 ${info.size} 字节，超过上限 ${ARCHIVE_MAX_ARCHIVE_BYTES} 字节`,
       );
     }
-    return { ok: true, value: info.size };
+    return { ok: true, value: info };
   } catch (error) {
     return mediaReadFailure(
       'read_failed',
@@ -61,28 +63,94 @@ async function validateArchiveFile(
   }
 }
 
+/** 从文件状态构造缓存版本标识 */
+function cacheIdentity(info: Stats): ArchiveCacheIdentity {
+  return { ino: info.ino, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size };
+}
+
+/** 按格式读取原始索引 */
+async function loadIndex(input: {
+  filePath: string;
+  format: ArchiveFormat;
+  info: Stats;
+}): Promise<MediaReadResult<ArchiveIndexSnapshot>> {
+  if (input.format === 'zip') {
+    const result = await readZipIndex({ filePath: input.filePath, archiveSize: input.info.size });
+    return result.ok
+      ? { ok: true, value: { members: result.value.entries, truncated: result.value.truncated } }
+      : result;
+  }
+  if (input.format === 'asar') {
+    const result = await readAsarIndex({ filePath: input.filePath, archiveSize: input.info.size });
+    return result.ok
+      ? { ok: true, value: { members: result.value.entries, truncated: result.value.truncated } }
+      : result;
+  }
+  if (input.format === 'iso') {
+    const result = await readIsoIndex({ filePath: input.filePath, archiveSize: input.info.size });
+    return result.ok
+      ? { ok: true, value: { members: result.value.entries, truncated: result.value.truncated } }
+      : result;
+  }
+  const result = await readTarIndex({ filePath: input.filePath });
+  return result.ok
+    ? { ok: true, value: { members: result.value.entries, truncated: result.value.truncated } }
+    : result;
+}
+
+/** 读取归档索引（优先命中 LRU 缓存） */
+async function loadIndexCached(input: {
+  filePath: string;
+  format: ArchiveFormat;
+  info: Stats;
+}): Promise<MediaReadResult<ArchiveIndexSnapshot>> {
+  const identity = cacheIdentity(input.info);
+  const cached = archiveIndexCache.get(input.filePath, identity);
+  if (cached) {
+    return { ok: true, value: cached };
+  }
+  const loaded = await loadIndex(input);
+  if (loaded.ok) {
+    archiveIndexCache.set(input.filePath, identity, loaded.value);
+  }
+  return loaded;
+}
+
 /** 列出归档成员 */
 export async function listArchiveMembers(input: {
   filePath: string;
   format: ArchiveFormat;
 }): Promise<MediaReadResult<ArchiveListValue>> {
-  const sizeResult = await validateArchiveFile(input.filePath);
-  if (!sizeResult.ok) {
-    return sizeResult;
+  const infoResult = await validateArchiveFile(input.filePath);
+  if (!infoResult.ok) {
+    return infoResult;
   }
-  if (input.format === 'zip') {
-    const indexResult = await readZipIndex({
-      filePath: input.filePath,
-      archiveSize: sizeResult.value,
-    });
-    return indexResult.ok
-      ? { ok: true, value: { members: indexResult.value.entries, truncated: indexResult.value.truncated } }
-      : indexResult;
+  const indexResult = await loadIndexCached({
+    filePath: input.filePath,
+    format: input.format,
+    info: infoResult.value,
+  });
+  return indexResult.ok ? { ok: true, value: indexResult.value } : indexResult;
+}
+
+/** 读取 zip 成员（复用缓存索引中的本地头偏移） */
+async function readZipMemberFromIndex(input: {
+  filePath: string;
+  archiveSize: number;
+  member: ArchiveMember;
+  maxBytes: number;
+}): Promise<MediaReadResult<Buffer>> {
+  const offset = input.member.locator?.zipLocalHeaderOffset;
+  if (offset === undefined) {
+    return mediaReadFailure('parse_failed', `zip 成员 ${input.member.name} 缺少本地头偏移`);
   }
-  const indexResult = await readTarIndex({ filePath: input.filePath });
-  return indexResult.ok
-    ? { ok: true, value: { members: indexResult.value.entries, truncated: indexResult.value.truncated } }
-    : indexResult;
+  const entry: ZipEntry = { ...input.member, localHeaderOffset: offset };
+  return readZipMember({
+    filePath: input.filePath,
+    archiveSize: input.archiveSize,
+    entry,
+    maxBytes: input.maxBytes,
+  });
 }
 
 /** 读取归档单个成员 */
@@ -92,18 +160,19 @@ export async function readArchiveMember(input: {
   memberName: string;
   maxBytes?: number;
 }): Promise<MediaReadResult<ArchiveMemberValue>> {
-  const sizeResult = await validateArchiveFile(input.filePath);
-  if (!sizeResult.ok) {
-    return sizeResult;
+  const infoResult = await validateArchiveFile(input.filePath);
+  if (!infoResult.ok) {
+    return infoResult;
   }
-  const listResult = await listArchiveMembers({
+  const indexResult = await loadIndexCached({
     filePath: input.filePath,
     format: input.format,
+    info: infoResult.value,
   });
-  if (!listResult.ok) {
-    return listResult;
+  if (!indexResult.ok) {
+    return indexResult;
   }
-  const selection = selectArchiveMember(listResult.value.members, input.memberName);
+  const selection = selectArchiveMember(indexResult.value.members, input.memberName);
   if (!selection.ok) {
     return selection;
   }
@@ -116,27 +185,33 @@ export async function readArchiveMember(input: {
     );
   }
   if (input.format === 'zip') {
-    if (selected.compressedSize > ARCHIVE_MAX_COMPRESSED_MEMBER_BYTES) {
+    if ((selected.compressedSize ?? 0) > ARCHIVE_MAX_COMPRESSED_MEMBER_BYTES) {
       return mediaReadFailure(
         'member_too_large',
         `成员 ${selected.name} 压缩后 ${selected.compressedSize} 字节，超过读取上限 ${ARCHIVE_MAX_COMPRESSED_MEMBER_BYTES} 字节`,
       );
     }
-    const zipIndex = await readZipIndex({
+    const readResult = await readZipMemberFromIndex({
       filePath: input.filePath,
-      archiveSize: sizeResult.value,
+      archiveSize: infoResult.value.size,
+      member: selected,
+      maxBytes,
     });
-    if (!zipIndex.ok) {
-      return zipIndex;
-    }
-    const entry = zipIndex.value.entries.find((item) => item.name === selected.name);
-    if (!entry) {
-      return mediaReadFailure('member_not_found', `zip 索引中找不到成员: ${selected.name}`);
-    }
-    const readResult = await readZipMember({
+    return readResult.ok ? { ok: true, value: { member: selected, buffer: readResult.value } } : readResult;
+  }
+  if (input.format === 'asar') {
+    const readResult = await readAsarMember({
       filePath: input.filePath,
-      archiveSize: sizeResult.value,
-      entry,
+      archiveSize: infoResult.value.size,
+      entry: selected,
+      maxBytes,
+    });
+    return readResult.ok ? { ok: true, value: { member: selected, buffer: readResult.value } } : readResult;
+  }
+  if (input.format === 'iso') {
+    const readResult = await readIsoMember({
+      filePath: input.filePath,
+      entry: selected,
       maxBytes,
     });
     return readResult.ok ? { ok: true, value: { member: selected, buffer: readResult.value } } : readResult;

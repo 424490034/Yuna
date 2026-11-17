@@ -16,6 +16,8 @@ const ARCHIVE_SUFFIXES: ReadonlyArray<{ suffix: string; format: ArchiveFormat }>
   { suffix: '.tgz', format: 'tar' },
   { suffix: '.tar', format: 'tar' },
   { suffix: '.zip', format: 'zip' },
+  { suffix: '.asar', format: 'asar' },
+  { suffix: '.iso', format: 'iso' },
 ];
 
 /**
