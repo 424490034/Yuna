@@ -125,6 +125,12 @@ describe('ssh:// handler', () => {
 		expect(mockedOpen).toHaveBeenCalledTimes(1);
 	});
 
+	it('/~/ 上跳越出远端 HOME 时拒绝，不允许借 HOME 展开逃逸', async () => {
+		await expect(handler.resolve(parseInternalUrl('ssh://prod/~/../../etc/passwd'))).rejects.toThrow(
+			/remote HOME|escapes/i
+		);
+	});
+
 	it('readDirectory 返回结构化子条目（类型映射）', async () => {
 		mockedList.mockResolvedValue([
 			{ name: 'src', type: 'd', size: 0 },

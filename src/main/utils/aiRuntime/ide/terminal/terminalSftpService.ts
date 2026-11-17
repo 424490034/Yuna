@@ -5,16 +5,26 @@
  * 重命名/删除、远程编辑会话（本地临时文件 + 变更自动回传）等能力。
  */
 
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { shell } from 'electron';
 import SftpClient from 'ssh2-sftp-client';
 import { getTerminalProfilePassword } from './terminalProfileSecrets';
 // 连接池策略：并发上限、空闲回收与断链退避
 import { createSshPool } from '../ssh/sshPoolCore';
+import { joinSshRemotePath, normalizeSshRemotePath } from '../ssh/sshRemotePathCore';
+import {
+	planSftpTunnel,
+	resolveEffectiveSftpTarget,
+	spawnSshTunnel,
+	stopSshTunnel,
+	type SftpEffectiveTarget,
+} from './terminalSftpTunnel';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- ssh2 常量为无类型声明的 CJS 模块，按要求以 require 方式加载 */
 const {
@@ -71,6 +81,8 @@ type TerminalSftpConnection = {
 	client: SftpClient;
 	profile: TerminalSftpProfileSnapshot;
 	editSessionIds: Set<string>;
+	// 跳板/代理隧道子进程（无隧道时缺省）
+	tunnel?: ChildProcess;
 };
 
 // 远程编辑会话实体
@@ -122,11 +134,11 @@ export async function openTerminalSftpConnection(
 	if (!profile || profile.kind !== 'ssh') {
 		return { ok: false, error: 'SFTP 仅支持 SSH 连接。' };
 	}
-	if (profile.sshProxyCommand?.trim()) {
-		return { ok: false, error: '当前 SFTP 面板暂不支持 ProxyCommand。' };
-	}
-	if (profile.sshJumpHost?.trim()) {
-		return { ok: false, error: '当前 SFTP 面板暂不支持 Jump host。' };
+	// info 跳板/代理来自 Profile 显式配置或 ssh_config，合并后在连接前校验
+	const target = resolveEffectiveSftpTarget(profile);
+	const tunnelPlan = planSftpTunnel(target);
+	if (tunnelPlan.kind === 'invalid') {
+		return { ok: false, error: `SSH 跳板/代理配置无效：${tunnelPlan.reason}` };
 	}
 
 	// 密码来源：调用方覆盖值 > Profile 存储密码
@@ -151,26 +163,35 @@ export async function openTerminalSftpConnection(
 		};
 	}
 
-	const client = new SftpClient(`ide-sftp:${profile.sshUser}@${profile.sshHost}`);
+	const client = new SftpClient(`ide-sftp:${target.user}@${target.host}`);
 	// info 连接池：先回收空闲连接，再申请并发名额，超限直接拒绝
 	await sweepIdleSftpConnections();
 	const lease = sftpPool.acquire({
-		host: profile.sshHost,
-		port: profile.sshPort,
-		user: profile.sshUser,
+		host: target.host,
+		port: target.port,
+		user: target.user,
 	});
 	if (!lease) {
 		return { ok: false, error: '同一 SSH 目标的并发连接数已达上限。' };
 	}
+	// info 跳板/代理隧道：先起 stdio 管道，再由 SFTP 客户端在隧道上完成目标认证
+	const tunnel = tunnelPlan.kind === 'command' ? spawnSshTunnel(tunnelPlan) : null;
+	if (tunnelPlan.kind === 'command' && !tunnel) {
+		sftpPool.release(lease.connectionId);
+		return { ok: false, error: 'SSH 跳板/代理隧道进程启动失败。' };
+	}
 	try {
-		await client.connect(buildConnectionConfig(profile, identityFile, password, agent));
-		const initialPath = normalizeRemotePath((await client.cwd().catch(() => '/')) || '/');
+		await client.connect(
+			buildConnectionConfig({ profile, identityFile, password, agent, target, sock: tunnel?.sock })
+		);
+		const initialPath = normalizeSshRemotePath((await client.cwd().catch(() => '/')) || '/');
 		const connectionId = randomUUID();
 		connections.set(connectionId, {
 			id: connectionId,
 			client,
 			profile,
 			editSessionIds: new Set(),
+			...(tunnel ? { tunnel: tunnel.child } : {}),
 		});
 		poolLeaseByConnectionId.set(connectionId, lease.connectionId);
 		connectionIdByPoolLease.set(lease.connectionId, connectionId);
@@ -181,7 +202,8 @@ export async function openTerminalSftpConnection(
 			client.on('close', onLost);
 		}
 		return { ok: true, connectionId, initialPath };
-  } catch (error) {
+	} catch (error) {
+		stopSshTunnel(tunnel?.child);
 		await safeEnd(client);
 		const message = error instanceof Error ? error.message : String(error);
 		if (isAuthenticationError(message)) {
@@ -202,9 +224,9 @@ export async function openTerminalSftpConnection(
 			ok: false,
 			error: message,
 			retryAfterMs: sftpPool.nextRetryDelayForTarget({
-				host: profile.sshHost,
-				port: profile.sshPort,
-				user: profile.sshUser,
+				host: target.host,
+				port: target.port,
+				user: target.user,
 			}),
 		};
 	}
@@ -220,6 +242,7 @@ function handleConnectionLost(connectionId: string): void {
 		closeEditSession(editSessionId);
 	}
 	connections.delete(connectionId);
+	stopSshTunnel(connection.tunnel);
 	const leaseId = poolLeaseByConnectionId.get(connectionId);
 	if (leaseId) {
 		sftpPool.markBroken(leaseId);
@@ -236,10 +259,11 @@ export function getTerminalSftpReconnectDelay(
 	if (!profile || profile.kind !== 'ssh') {
 		return 0;
 	}
+	const target = resolveEffectiveSftpTarget(profile);
 	return sftpPool.nextRetryDelayForTarget({
-		host: profile.sshHost,
-		port: profile.sshPort,
-		user: profile.sshUser,
+		host: target.host,
+		port: target.port,
+		user: target.user,
 	});
 }
 
@@ -253,6 +277,7 @@ export async function closeTerminalSftpConnection(connectionId: string): Promise
 		closeEditSession(editSessionId);
 	}
 	connections.delete(connectionId);
+	stopSshTunnel(connection.tunnel);
 	// info 归还池名额
 	const leaseId = poolLeaseByConnectionId.get(connectionId);
 	if (leaseId) {
@@ -270,7 +295,7 @@ export async function listTerminalSftpDirectory(
 	remotePath: string
 ): Promise<TerminalSftpListEntry[]> {
 	const connection = requireConnection(connectionId);
-	const targetPath = normalizeRemotePath(remotePath);
+	const targetPath = normalizeSshRemotePath(remotePath);
 	const entries = (await connection.client.list(targetPath)) as unknown as Array<Record<string, unknown>>;
 	return entries.map((entry) => mapListEntry(targetPath, entry));
 }
@@ -281,7 +306,7 @@ export async function statTerminalSftpPath(
 	remotePath: string
 ): Promise<TerminalSftpListEntry> {
 	const connection = requireConnection(connectionId);
-	const targetPath = normalizeRemotePath(remotePath);
+	const targetPath = normalizeSshRemotePath(remotePath);
 	const stats = (await connection.client.stat(targetPath)) as unknown as Record<string, unknown>;
 	const type = inferStatType(stats);
 	return {
@@ -297,21 +322,21 @@ export async function statTerminalSftpPath(
 // 解析远程真实路径
 export async function resolveTerminalSftpRealPath(connectionId: string, remotePath: string): Promise<string> {
 	const connection = requireConnection(connectionId);
-	const targetPath = normalizeRemotePath(remotePath);
+	const targetPath = normalizeSshRemotePath(remotePath);
 	const resolved = await connection.client.realPath(targetPath);
-	return normalizeRemotePath(resolved || targetPath);
+	return normalizeSshRemotePath(resolved || targetPath);
 }
 
 // 创建远程目录
 export async function createTerminalSftpDirectory(connectionId: string, remotePath: string): Promise<void> {
 	const connection = requireConnection(connectionId);
-	await connection.client.mkdir(normalizeRemotePath(remotePath), false);
+	await connection.client.mkdir(normalizeSshRemotePath(remotePath), false);
 }
 
 // 删除远程路径（目录或文件，可递归）
 export async function deleteTerminalSftpPath(connectionId: string, remotePath: string, recursive = false): Promise<void> {
 	const connection = requireConnection(connectionId);
-	const targetPath = normalizeRemotePath(remotePath);
+	const targetPath = normalizeSshRemotePath(remotePath);
 	const sftp = connection.client as SftpClient & { lstat?: (remotePath: string) => Promise<unknown> };
 	const rawStats = typeof sftp.lstat === 'function' ? await sftp.lstat(targetPath) : await connection.client.stat(targetPath);
 	const stats = rawStats as unknown as Record<string, unknown>;
@@ -329,7 +354,7 @@ export async function renameTerminalSftpPath(
 	toPath: string
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
-	await connection.client.posixRename(normalizeRemotePath(fromPath), normalizeRemotePath(toPath));
+	await connection.client.posixRename(normalizeSshRemotePath(fromPath), normalizeSshRemotePath(toPath));
 }
 
 // 上传单个文件
@@ -340,7 +365,7 @@ export async function uploadTerminalSftpFile(
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
 	await ensureLocalFile(localPath);
-	await connection.client.put(localPath, normalizeRemotePath(remotePath));
+	await connection.client.put(localPath, normalizeSshRemotePath(remotePath));
 }
 
 // 上传整个目录
@@ -351,7 +376,7 @@ export async function uploadTerminalSftpDirectory(
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
 	await ensureLocalDirectory(localPath);
-	await connection.client.uploadDir(localPath, normalizeRemotePath(remotePath));
+	await connection.client.uploadDir(localPath, normalizeSshRemotePath(remotePath));
 }
 
 // 下载单个文件
@@ -362,7 +387,7 @@ export async function downloadTerminalSftpFile(
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
 	mkdirSync(path.dirname(localPath), { recursive: true });
-	await connection.client.get(normalizeRemotePath(remotePath), localPath);
+	await connection.client.get(normalizeSshRemotePath(remotePath), localPath);
 }
 
 // 下载整个目录
@@ -373,7 +398,7 @@ export async function downloadTerminalSftpDirectory(
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
 	mkdirSync(localPath, { recursive: true });
-	await connection.client.downloadDir(normalizeRemotePath(remotePath), localPath);
+	await connection.client.downloadDir(normalizeSshRemotePath(remotePath), localPath);
 }
 
 // 开启远程编辑会话：下载到本地临时目录并用系统默认程序打开，监听变更自动回传
@@ -392,7 +417,7 @@ export async function startTerminalSftpEditSession(
 	const editSession: TerminalSftpEditSession = {
 		id: editSessionId,
 		connectionId,
-		remotePath: normalizeRemotePath(remotePath),
+		remotePath: normalizeSshRemotePath(remotePath),
 		localPath,
 		tempRoot,
 		mode: typeof mode === 'number' ? mode : null,
@@ -491,6 +516,7 @@ export async function sweepIdleSftpConnections(now = Date.now()): Promise<number
 				closeEditSession(editSessionId);
 			}
 			connections.delete(connectionId);
+			stopSshTunnel(connection.tunnel);
 			await safeEnd(connection.client);
 			closed += 1;
 		}
@@ -546,19 +572,22 @@ function resolveMissingAuthState(
 	return !identityFile && !agent ? 'password' : null;
 }
 
-// 构建 ssh2 连接配置（主机/端口/认证/保活/算法）
-function buildConnectionConfig(
-	profile: TerminalSftpProfileSnapshot,
-	identityFile: string | null,
-	password: string,
-	agent: string | undefined
-): Record<string, unknown> {
+// 构建 ssh2 连接配置（主机/端口/认证/保活/算法；隧道模式用 sock 代替直连）
+function buildConnectionConfig(params: {
+	profile: TerminalSftpProfileSnapshot;
+	identityFile: string | null;
+	password: string;
+	agent: string | undefined;
+	target: SftpEffectiveTarget;
+	sock?: Duplex;
+}): Record<string, unknown> {
+	const { profile, identityFile, password, agent, target } = params;
 	const algorithms = buildAlgorithms(profile.sshAlgorithms);
 	const mode = profile.sshAuthMode || 'auto';
 	const config: Record<string, unknown> = {
-		host: profile.sshHost.trim(),
-		port: profile.sshPort > 0 ? profile.sshPort : 22,
-		username: profile.sshUser.trim(),
+		host: target.host,
+		port: target.port,
+		username: target.user,
 		readyTimeout: profile.sshReadyTimeout && profile.sshReadyTimeout > 0 ? profile.sshReadyTimeout : 20000,
 		keepaliveInterval:
 			profile.sshKeepAliveInterval && profile.sshKeepAliveInterval > 0 ? profile.sshKeepAliveInterval * 1000 : 0,
@@ -566,6 +595,9 @@ function buildConnectionConfig(
 			profile.sshKeepAliveCountMax && profile.sshKeepAliveCountMax > 0 ? profile.sshKeepAliveCountMax : 3,
 		tryKeyboard: mode === 'keyboardInteractive' || mode === 'auto',
 	};
+	if (params.sock) {
+		config.sock = params.sock;
+	}
 	if (Object.keys(algorithms).length > 0) {
 		config.algorithms = algorithms;
 	}
@@ -625,7 +657,7 @@ function filterSupportedAlgorithmList(source: string[] | undefined, supported: S
 function mapListEntry(parentPath: string, entry: Record<string, unknown>): TerminalSftpListEntry {
 	return {
 		name: String(entry.name || ''),
-		fullPath: joinRemotePath(parentPath, String(entry.name || '')),
+		fullPath: joinSshRemotePath(parentPath, String(entry.name || '')),
 		type: String(entry.type || '-'),
 		size: numericOrZero(entry.size),
 		modifyTime: numericOrZero(entry.modifyTime),
@@ -671,34 +703,6 @@ function basenameRemote(remotePath: string): string {
 	const trimmed = remotePath.replace(/\/+$/, '');
 	const segments = trimmed.split('/').filter(Boolean);
 	return segments[segments.length - 1] || '/';
-}
-
-// 规范化远程路径：统一分隔符、消除 . 与 ..、保证以 / 开头
-function normalizeRemotePath(remotePath: string): string {
-	const raw = String(remotePath || '').trim();
-	if (!raw || raw === '.') {
-		return '/';
-	}
-	const input = raw.replace(/\\/g, '/');
-	const absolute = input.startsWith('/') ? input : `/${input}`;
-	const segments = absolute.split('/');
-	const next: string[] = [];
-	for (const segment of segments) {
-		if (!segment || segment === '.') {
-			continue;
-		}
-		if (segment === '..') {
-			next.pop();
-			continue;
-		}
-		next.push(segment);
-	}
-	return `/${next.join('/')}` || '/';
-}
-
-// 拼接远程父路径与子项名称
-function joinRemotePath(basePath: string, name: string): string {
-	return normalizeRemotePath(`${normalizeRemotePath(basePath)}/${String(name || '').replace(/^\/+/, '')}`);
 }
 
 // 校验本地路径为文件

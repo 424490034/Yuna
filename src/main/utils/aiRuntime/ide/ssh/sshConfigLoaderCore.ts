@@ -7,16 +7,19 @@
  * - Include 指向的文件不可读时只记录告警，不中断整体解析。
  */
 import { globSync, readFileSync } from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
   applySshConfigDirective,
   createEmptySshConfigDirectives,
+  resolveSshHostConfig,
   splitSshConfigArgs,
   stripSshConfigComment,
   type SshConfig,
   type SshConfigBlock,
   type SshConfigBlockKind,
+  type SshConfigDirectives,
 } from './sshConfigCore';
 
 /** Include 嵌套上限 */
@@ -201,5 +204,23 @@ export function loadSshConfig(options: SshConfigLoadOptions): SshConfig {
 
 /** 系统配置默认路径 */
 function defaultSystemConfigPath(): string {
-  return process.platform === 'win32' ? 'C:\\ProgramData\\ssh\\ssh_config' : '/etc/ssh/ssh_config';
+	return process.platform === 'win32' ? 'C:\\ProgramData\\ssh\\ssh_config' : '/etc/ssh/ssh_config';
+}
+
+/**
+ * 解析目标主机在当前用户 ssh_config 中的生效指令。
+ * @param host 主机或别名
+ * @param home 用户主目录
+ * @returns 生效指令；读取或解析失败返回 undefined
+ */
+export function resolveSshHostDirectives(host: string, home = os.homedir()): SshConfigDirectives | undefined {
+	const target = host.trim();
+	if (!target) {
+		return undefined;
+	}
+	try {
+		return resolveSshHostConfig(loadSshConfig({ home }), target);
+	} catch {
+		return undefined;
+	}
 }
