@@ -3,7 +3,11 @@
  */
 import { describe, expect, it } from '@jest/globals';
 
-import { buildPdftocairoArgs, PDF_PAGE_MAX_EDGE } from '../pdfPageCore';
+import {
+  buildPdftocairoArgs,
+  classifyPdfRendererDiagnostics,
+  PDF_PAGE_MAX_EDGE,
+} from '../pdfPageCore';
 import { parseMediaReadTarget } from '../mediaReadTargetCore';
 
 describe('PDF 页图目标解析', () => {
@@ -31,6 +35,21 @@ describe('PDF 页图目标解析', () => {
     expect(parseMediaReadTarget('docs/report.pdf:page-0')).toBeNull();
     expect(parseMediaReadTarget('docs/report.pdf:page-x')).toBeNull();
     expect(parseMediaReadTarget('docs/report.pdf:3')).toBeNull();
+  });
+});
+
+describe('classifyPdfRendererDiagnostics', () => {
+  it('识别缺页、损坏与加密诊断', () => {
+    expect(classifyPdfRendererDiagnostics('Syntax Error: Invalid page number 9')).toBe(
+      'page-not-found',
+    );
+    expect(classifyPdfRendererDiagnostics('May not be a PDF file (continuing anyway)')).toBe(
+      'corrupt',
+    );
+    expect(classifyPdfRendererDiagnostics('Document is encrypted, password required')).toBe(
+      'encrypted',
+    );
+    expect(classifyPdfRendererDiagnostics('boom')).toBeNull();
   });
 });
 

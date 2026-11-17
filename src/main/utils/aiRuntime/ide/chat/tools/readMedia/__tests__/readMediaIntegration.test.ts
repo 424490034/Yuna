@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { Document, Packer, Paragraph } from 'docx';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
@@ -15,6 +16,7 @@ import {
   type MediaReadOutput,
 } from '../readMediaIntegration';
 import { resolvePdfRendererRuntime } from '../pdfPageImageService';
+import { buildAsarFixture } from './helpers/archiveFixtures';
 
 jest.setTimeout(30_000);
 
@@ -47,16 +49,34 @@ function expectText(output: MediaReadOutput | null, marker = ''): string {
   return output;
 }
 
+
+/** 生成测试用 DOCX */
+async function createDocx(): Promise<void> {
+  const document = new Document({
+    sections: [{ children: [new Paragraph('Office read body')] }],
+  });
+  await writeFile(join(workspaceRoot, 'report.docx'), await Packer.toBuffer(document));
+}
+
 /** 生成测试用 zip */
 async function createZip(largeText = 'hello world'): Promise<void> {
   const zip = new JSZip();
   zip.file('hello.txt', largeText);
   zip.file('bin.dat', Buffer.from([0, 1, 2, 3]));
   zip.file('../evil.txt', 'evil');
+  zip.file('data.json', '{"name":"demo","items":[1,2]}');
   await writeFile(join(workspaceRoot, 'bundle.zip'), await zip.generateAsync({ type: 'nodebuffer' }));
 }
 
 describe('readMediaTarget', () => {
+  it('抽取 Office 文档文本', async () => {
+    await createDocx();
+    const text = await readMediaTarget({ workspaceRoot, targetPath: 'report.docx' });
+    const delivered = expectText(text, '（Office 文档）');
+    expect(delivered).toContain('Office document: report.docx (docx)');
+    expect(delivered).toContain('Office read body');
+  });
+
   it('非媒体目标返回 null', async () => {
     await expect(
       readMediaTarget({ workspaceRoot, targetPath: 'notes.txt' }),
@@ -88,6 +108,38 @@ describe('readMediaTarget', () => {
     expect(textBlock?.text ?? '').toContain('sample.pdf:page-1');
   });
 
+  it('PDF 缺失时返回明确错误', async () => {
+    const text = await readMediaTarget({ workspaceRoot, targetPath: 'missing.pdf:page-1' });
+    expect(expectText(text)).toContain('error pdf_file_not_found');
+  });
+
+  it('非法页号交回原读取管道', async () => {
+    await createPdf();
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf:page-2001' });
+    expect(output).toBeNull();
+  });
+
+  it('缺页在真实 PDF 上返回缺页错误', async () => {
+    await createPdf();
+    const renderer = resolvePdfRendererRuntime();
+    if (!renderer.available) {
+      return;
+    }
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf:page-2' });
+    expect(expectText(output)).toContain('error pdf_page_not_found');
+  });
+
+  it('损坏 PDF 返回损坏或渲染失败错误', async () => {
+    await writeFile(join(workspaceRoot, 'broken.pdf'), Buffer.from('not a pdf at all'));
+    const renderer = resolvePdfRendererRuntime();
+    if (!renderer.available) {
+      return;
+    }
+    const output = await readMediaTarget({ workspaceRoot, targetPath: 'broken.pdf:page-1' });
+    const text = expectText(output);
+    expect(text).toMatch(/error pdf_(corrupt|page_render_failed)/);
+  });
+
   it('列出归档成员并读取单成员', async () => {
     await createZip();
     const list = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip' });
@@ -106,6 +158,27 @@ describe('readMediaTarget', () => {
     await createZip();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'bundle.zip:../evil.txt' });
     expect(expectText(text)).toContain('error unsafe_member');
+  });
+
+  it('归档成员支持 JSON 查询选择器', async () => {
+    await createZip();
+    const text = await readMediaTarget({
+      workspaceRoot,
+      targetPath: 'bundle.zip:data.json?q=.name',
+    });
+    expect(expectText(text)).toContain('[bundle.zip:data.json?q=.name]');
+    expect(expectText(text)).toContain('demo');
+  });
+
+  it('asar 成员可列出并读取', async () => {
+    await writeFile(
+      join(workspaceRoot, 'app.asar'),
+      buildAsarFixture([{ name: 'package.json', content: Buffer.from('{"main":"index.js"}') }]),
+    );
+    const list = await readMediaTarget({ workspaceRoot, targetPath: 'app.asar' });
+    expect(expectText(list)).toContain('package.json');
+    const member = await readMediaTarget({ workspaceRoot, targetPath: 'app.asar:package.json' });
+    expect(expectText(member)).toContain('index.js');
   });
 
   it('超大结果按返回的 Path 经 read 白名单可回读全文', async () => {
@@ -133,3 +206,5 @@ describe('readMediaTarget', () => {
     expect(cleanup.scanned).toBeGreaterThan(0);
   });
 });
+
+
