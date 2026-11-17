@@ -2,9 +2,12 @@
 // info 配置来源：SubagentRegistry（systemPrompt / modelRef / disabledTools / mcps）
 // info 工具来源：调用方主 Agent 工具池，按父级 + 子级黑名单与 MCP 白名单裁剪
 
+import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import type { FeatureAgentType } from '../../core/agentLifecycle';
 import { getAiRuntimeCore } from '../../core/AiRuntimeCore';
 import { createToolAdapter } from '../../core/toolAdapter';
+import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
+import type { ServiceTierByFamily } from '../../core/serviceTierTypes';
 import type { AgentConfig } from './types';
 import {
   appendMemoryTools,
@@ -53,6 +56,11 @@ export interface SubagentTurnOptions {
   signal?: AbortSignal;
   // info 流式事件回调（直连对话用）
   onChunk?: (chunk: SubagentTurnStreamChunk) => void;
+  // info 服务等级继承：单值设置 + 主代理当前按族选择
+  serviceTier?: {
+    setting?: unknown;
+    inherited?: ServiceTierByFamily;
+  };
 }
 
 // info 单轮执行结果
@@ -65,6 +73,40 @@ export interface SubagentTurnResult {
   error?: string;
   // info 子智能体内部 parts（reasoning / tool-call / tool-result）
   parts: Record<string, unknown>[];
+}
+
+/**
+ * 解析子智能体服务等级 providerOptions。
+ * @param settings 单值设置与继承来源
+ * @param apiProtocol 已解析模型协议（缺省时回读默认运行配置）
+ * @returns 需写入请求的 providerOptions，未启用或不可写时 undefined
+ */
+async function resolveSubagentServiceTierOptions(
+  settings: SubagentTurnOptions['serviceTier'],
+  apiProtocol: string | undefined,
+): Promise<ProviderOptions | undefined> {
+  if (!settings) {
+    return undefined;
+  }
+  let protocol = apiProtocol;
+  if (!protocol) {
+    try {
+      protocol = (await getAiRuntimeCore().resolveRuntimeConfig()).apiProtocol;
+    } catch {
+      return undefined;
+    }
+  }
+  const applied = buildInheritedServiceTierProviderOptions({
+    apiProtocol: protocol,
+    setting: settings.setting ?? 'inherit',
+    inherited: settings.inherited ?? {},
+  });
+  if (applied.degraded) {
+    aiLogger.info(
+      `[subagentTurn] 服务等级降级: family=${applied.family ?? 'unknown'} reason=${applied.omittedReason ?? 'unknown'}`,
+    );
+  }
+  return applied.providerOptions;
 }
 
 // info 执行一次子智能体单轮
@@ -83,6 +125,10 @@ export async function runSubagentTurn(
   appendMemoryTools(toolSet, activeToolNames);
 
   const core = getAiRuntimeCore();
+  const serviceTierProviderOptions = await resolveSubagentServiceTierOptions(
+    options.serviceTier,
+    runtimeConfigOverride?.apiProtocol,
+  );
   const { streamResult } = await core.streamChat({
     systemPrompt,
     userMessage: task,
@@ -91,6 +137,7 @@ export async function runSubagentTurn(
     maxSteps: config.maxTurns && config.maxTurns > 0 ? config.maxTurns : 10,
     abortSignal: signal,
     runtimeConfigOverride,
+    ...(serviceTierProviderOptions ? { providerOptions: serviceTierProviderOptions } : {}),
     requestContext: {
       conversationId,
       subagentId: config.id,

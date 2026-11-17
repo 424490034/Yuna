@@ -20,6 +20,11 @@ import {
 } from './runtimeSettingsNormalizeCore';
 import { isModelDelegationTier } from '../prompts/modelPromptCore';
 import { resolveIdleMaintenanceConfig } from '../session/sessionIdleMaintenanceCore';
+import {
+  normalizeServiceTierSetting,
+  validateServiceTierSetting,
+} from '../../core/serviceTierSettingsValidationCore';
+import { SERVICE_TIER_INHERIT_VALUES } from '../../core/serviceTierTypes';
 
 // info 判断写入值是否为普通对象
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -199,6 +204,31 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.vaultTools', type: 'boolean', default: false, description: 'vault:// Obsidian 库工具开关' },
   // info 提示缓存 TTL（short=5m；long=1h，需端点支持 extended-cache-ttl）
   { id: 'agent.promptCacheTtl', type: 'enum', default: 'short', enumValues: ['short', 'long'], description: '提示缓存 TTL' },
+  // info 服务等级：按供应商族枚举，未知族/未知等级在写入时拒绝
+  {
+    id: 'agent.serviceTier',
+    type: 'record',
+    default: { openai: 'none', anthropic: 'none', google: 'none' },
+    description: '按供应商族设置服务等级',
+    normalize: normalizeServiceTierSetting,
+    validate: validateServiceTierSetting,
+  },
+  // info 子调用服务等级：inherit 沿用主代理当前按族选择
+  {
+    id: 'agent.serviceTierSubagent',
+    type: 'enum',
+    default: 'inherit',
+    enumValues: [...SERVICE_TIER_INHERIT_VALUES],
+    description: '子调用服务等级（inherit 继承主代理）',
+  },
+  // info 顾问服务等级：inherit 沿用主代理当前按族选择
+  {
+    id: 'agent.serviceTierAdvisor',
+    type: 'enum',
+    default: 'inherit',
+    enumValues: [...SERVICE_TIER_INHERIT_VALUES],
+    description: '顾问服务等级（inherit 继承主代理）',
+  },
   // info 命令执行通道能力开关（关闭时对应参数不暴露给模型）
   { id: 'agent.ptyChannelEnabled', type: 'boolean', default: true, description: 'pty 通道能力' },
   { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },

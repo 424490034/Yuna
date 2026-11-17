@@ -1714,6 +1714,8 @@ import {
   buildServiceTierProviderOptions,
   mergeProviderOptions,
 } from '../../core/serviceTierSettingsCore';
+import { buildInheritedServiceTierProviderOptions } from '../../core/serviceTierInheritCore';
+import { readServiceTierRuntimeSettings } from './serviceTierRuntimeSettings';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
 
@@ -25517,6 +25519,18 @@ export async function runIdeChatTurn(
           status: 'running',
           artifactsDir: resolveThreadArtifactsDir(threadId),
         });
+        // info 顾问服务等级：读取单值设置并继承主代理按族选择，写入实际请求
+        const advisorTierSettings = readServiceTierRuntimeSettings();
+        const advisorTierApply = buildInheritedServiceTierProviderOptions({
+          apiProtocol: advisorConfig.apiProtocol,
+          setting: advisorTierSettings.advisor,
+          inherited: advisorTierSettings.main,
+        });
+        if (advisorTierApply.degraded) {
+          aiLogger.info(
+            `[ide-agent] advisor 服务等级降级: family=${advisorTierApply.family ?? 'unknown'} reason=${advisorTierApply.omittedReason ?? 'unknown'}`,
+          );
+        }
         try {
           const notes = await runAdvisorReview({
             modelConfig: advisorConfig,
@@ -25528,6 +25542,9 @@ export async function runIdeChatTurn(
             ...(advisorScopeKey ? { scopeKey: advisorScopeKey } : {}),
             signal: reviewSignal,
             ...(hasAdvisorTools ? { tools: advisorTools } : {}),
+            ...(advisorTierApply.providerOptions
+              ? { providerOptions: advisorTierApply.providerOptions }
+              : {}),
             previouslySeen: advisorSeenFingerprints(threadId),
           });
           // info 结算：代次过期直接丢弃；已取消（信号中止）同样不得写入旁注或投递

@@ -170,4 +170,18 @@ describe('defaultSettingsCatalogCore', () => {
     expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
     expect(() => tiers?.definition.validate?.(['x'])).toThrow();
   });
+
+  it('服务等级设置按族枚举注册且未知值写入被拒绝', () => {
+    registerCoreSettings();
+    const tiers = lookupSetting('agent.serviceTier');
+    const subagent = lookupSetting('agent.serviceTierSubagent');
+    const advisor = lookupSetting('agent.serviceTierAdvisor');
+    expect(tiers?.type).toBe('record');
+    expect(tiers?.default).toEqual({ openai: 'none', anthropic: 'none', google: 'none' });
+    expect(subagent?.default).toBe('inherit');
+    expect(advisor?.default).toBe('inherit');
+    expect(() => tiers?.definition.validate?.({ openai: 'priority', google: 'flex' })).not.toThrow();
+    expect(() => tiers?.definition.validate?.({ mistral: 'priority' })).toThrow();
+    expect(() => tiers?.definition.validate?.({ google: 'ultrafast' })).toThrow();
+  });
 });
