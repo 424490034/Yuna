@@ -128,7 +128,11 @@ async function reviewGroup(input: {
 export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promise<CodeReviewOutcome> {
   const roster = await loadAdvisorRoster(request.workspaceRoot);
   // info 作用域上下文：代码审查以工作区 + 会话为界，任务级条目在无任务上下文时不生效
-  const scopeContext = { workspaceRoot: request.workspaceRoot, threadId: request.threadId };
+  const scopeContext = {
+    workspaceRoot: request.workspaceRoot,
+    threadId: request.threadId,
+    sessionKind: 'main' as const,
+  };
   const entry =
     matchAdvisorRosterEntry(roster, 'reviewer', scopeContext) ??
     resolveRosterAdvisorEntries(roster, scopeContext)[0] ??

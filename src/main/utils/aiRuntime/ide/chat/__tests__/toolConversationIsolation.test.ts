@@ -21,6 +21,7 @@ import { reviveSubagentWithDeps } from '../subagentReviveService';
 import {
   ambientToolConversationScopeKey,
   bindToolSetConversationScope,
+  createAdvisorSessionId,
   resolveToolConversationScopeKey,
   runInToolConversationScope,
   toolConversationScopeThreadId,
@@ -81,6 +82,19 @@ describe('工具会话作用域解析', () => {
     expect(SUBAGENT_SCOPE).not.toBe(ADVISOR_SCOPE);
     expect(toolConversationScopeThreadId(MAIN_SCOPE)).toBe('thread-iso');
     expect(toolConversationScopeThreadId(ADVISOR_SCOPE)).toBe('thread-iso');
+  });
+
+  it('同一毫秒创建多次 advisor 会话仍保持唯一，避免状态串扰', () => {
+    const now = 1700000000000;
+    const first = createAdvisorSessionId('thread-iso', now);
+    const second = createAdvisorSessionId('thread-iso', now);
+    expect(first).not.toBe(second);
+    expect(first.startsWith('advisor:thread-iso:')).toBe(true);
+    expect(
+      toolConversationScopeThreadId(
+        resolveToolConversationScopeKey({ threadId: 'thread-iso', agentId: first }),
+      ),
+    ).toBe('thread-iso');
   });
 
   it('主轮工具集允许外层 advisor 作用域覆盖', async () => {

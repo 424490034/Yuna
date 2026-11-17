@@ -84,8 +84,11 @@ export function fingerprintAdvisorNote(text: string): string {
   return (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-/** 消息内容转文本（string 直取；数组取 text 部分拼接；其余空串） */
-export function modelMessageToText(content: unknown): string {
+/** 推理分片类型（仅用于审阅证据装配，不参与模型请求投影） */
+const REASONING_PART_TYPES = new Set(['reasoning', 'thinking', 'reasoning-delta']);
+
+/** 消息内容转文本（string 直取；数组按开关取 text/reasoning 分片；其余空串） */
+export function modelMessageToText(content: unknown, includeReasoning = true): string {
   if (typeof content === 'string') {
     return content;
   }
@@ -93,7 +96,13 @@ export function modelMessageToText(content: unknown): string {
     return content
       .map((part) => {
         const shaped = part as { type?: string; text?: string };
-        return shaped?.type === 'text' && typeof shaped.text === 'string' ? shaped.text : '';
+        if (typeof shaped?.text !== 'string') {
+          return '';
+        }
+        if (shaped.type === 'text') {
+          return shaped.text;
+        }
+        return includeReasoning && REASONING_PART_TYPES.has(shaped.type ?? '') ? shaped.text : '';
       })
       .filter((text) => text !== '')
       .join('\n');
@@ -101,21 +110,49 @@ export function modelMessageToText(content: unknown): string {
   return '';
 }
 
+/** transcript 装配选项 */
+export interface AdvisorTranscriptOptions {
+  /** 取用的最近消息条数（默认 10） */
+  maxMessages?: number;
+  /** 是否纳入主模型推理（false=只读证据模式），默认 true */
+  includeReasoning?: boolean;
+}
+
+/** 取出消息级推理文本（兼容 reasoning / reasoning_content 字段） */
+function messageReasoningText(message: { reasoning?: unknown; reasoning_content?: unknown }): string {
+  const reasoning = typeof message.reasoning === 'string' ? message.reasoning.trim() : '';
+  const reasoningContent =
+    typeof message.reasoning_content === 'string' ? message.reasoning_content.trim() : '';
+  return [reasoning, reasoningContent].filter(Boolean).join('\n');
+}
+
 /**
  * 装配主轮审阅 transcript：取最近若干消息（role: text）拼接，末尾追加本轮助手最终输出。
  * 仅拼接不截断，有界截断由审阅体（runAdvisorReview 经 buildAdvisorReviewInput）单次完成。
- * @param messages 主轮模型消息（宽松形状，仅取 role/content）
+ * @param messages 主轮模型消息（宽松形状，仅取 role/content/reasoning）
  * @param assistantText 本轮助手最终输出
- * @param maxMessages 取用的最近消息条数（默认 10）
+ * @param options 最近消息窗口与推理纳入开关
  */
 export function buildAdvisorTranscript(
-  messages: ReadonlyArray<{ role?: string; content?: unknown }>,
+  messages: ReadonlyArray<{
+    role?: string;
+    content?: unknown;
+    reasoning?: unknown;
+    reasoning_content?: unknown;
+  }>,
   assistantText: string,
-  maxMessages = 10,
+  options: AdvisorTranscriptOptions = {},
 ): string {
+  const maxMessages = options.maxMessages ?? 10;
+  const includeReasoning = options.includeReasoning !== false;
   const recent = messages.slice(-maxMessages);
   const lines = recent
-    .map((message) => `${message.role ?? 'unknown'}: ${modelMessageToText(message.content)}`.trim())
+    .map((message) => {
+      const text = modelMessageToText(message.content, includeReasoning);
+      const reasoning = includeReasoning ? messageReasoningText(message) : '';
+      const body = [reasoning, text].filter(Boolean).join('\n');
+      return `${message.role ?? 'unknown'}: ${body}`.trim();
+    })
     .filter((line) => line.length > 0);
   if (assistantText.trim()) {
     lines.push(`assistant: ${assistantText.trim()}`);

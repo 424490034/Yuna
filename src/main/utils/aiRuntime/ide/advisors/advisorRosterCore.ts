@@ -9,11 +9,13 @@ import { parse as parseYaml } from 'yaml';
 
 import { normalizeReviewMode, type ReviewMode } from '../chat/reviewPolicyCore';
 import {
+  normalizeAdvisorSessionScope,
   parseAdvisorScopeDeclaration,
   resolveScopedAdvisorEntries,
   resolveScopedAdvisorEntry,
   type AdvisorScopeContext,
   type AdvisorScopeLevel,
+  type AdvisorSessionScope,
 } from './advisorScopeCore';
 
 /** 名册声明的自动升级阈值（null=未声明，沿用设置默认） */
@@ -63,6 +65,10 @@ export interface AdvisorRosterEntry {
   scope?: AdvisorScopeLevel;
   /** 条目作用域键集合（工作区路径 / 会话 id / 任务 id） */
   scopeKeys?: string[];
+  /** 会话类型作用域；缺省表示主轮与子代理均生效 */
+  sessionScope?: AdvisorSessionScope;
+  /** 是否把主模型推理纳入审阅证据；false 表示只读证据模式，缺省为 true */
+  includeReasoning?: boolean;
 }
 
 /** 名册解析结论 */
@@ -119,10 +125,22 @@ function normalizeRosterEntry(raw: unknown, index: number, warnings: string[]): 
     instructions: typeof rec.instructions === 'string' ? rec.instructions.trim() : '',
   };
   // info 作用域为可选字段：未声明时不写入，保持既有条目字段形状
-  const scope = parseAdvisorScopeDeclaration(rec.scope, rec.scopeKeys);
+  // info 会话类型兼容名册 scope 字段的 main/subagent 值，显式 sessionScope 优先
+  const scopeAsSession =
+    rec.scope === 'main' || rec.scope === 'subagent' ? normalizeAdvisorSessionScope(rec.scope) : null;
+  const sessionScope = normalizeAdvisorSessionScope(rec.sessionScope) ?? scopeAsSession;
+  if (sessionScope) {
+    entry.sessionScope = sessionScope;
+  }
+  const locationLevel = scopeAsSession ? undefined : rec.scope;
+  const scope = parseAdvisorScopeDeclaration(locationLevel, rec.scopeKeys);
   if (scope) {
     entry.scope = scope.level;
     entry.scopeKeys = scope.keys;
+  }
+  // info includeReasoning 仅接受布尔值，缺省保持未声明（默认包含推理）
+  if (typeof rec.includeReasoning === 'boolean') {
+    entry.includeReasoning = rec.includeReasoning;
   }
   return entry;
 }
@@ -134,7 +152,8 @@ function normalizeRosterEntry(raw: unknown, index: number, warnings: string[]): 
 export function advisorRosterEntryKey(entry: AdvisorRosterEntry): string {
   const level = entry.scope && entry.scope !== 'global' ? entry.scope : 'global';
   const keys = level === 'global' ? [] : (entry.scopeKeys ?? []);
-  return [entry.name.trim().toLowerCase(), level, ...keys].join('::');
+  const sessionScope = entry.sessionScope ?? 'all';
+  return [entry.name.trim().toLowerCase(), sessionScope, level, ...keys].join('::');
 }
 
 /** 解析名册策略声明（缺失字段保持 null/空串） */
