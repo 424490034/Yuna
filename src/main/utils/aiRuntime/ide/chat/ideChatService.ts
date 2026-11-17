@@ -728,7 +728,12 @@ import {
   type ModelResolveFailureKind,
 } from './modelResolveCore';
 // info 计划角色模型迁移：进入/退出 plan 的目标选择、流式延后与失败回退
-import { resolvePlanModelTransition, runPlanModelTransition } from './planModelTransitionCore';
+import {
+  applyPlanModelOutcomeToThreadState,
+  resolvePlanModelTransition,
+  runPlanModelTransition,
+  type PlanModelTransitionPhase,
+} from './planModelTransitionCore';
 // info 项目层 provider 启停过滤：仅项目/路径层授权，默认关闭
 import {
   buildProjectProviderFilterAudit,
@@ -18440,6 +18445,22 @@ export interface IdePlanExecutePayload {
   fromAbsPath?: string;
 }
 
+/** 计划模型迁移结果（供存储层持久化线程模型状态） */
+export interface PlanModelChangeInfo {
+  /** 迁移阶段 */
+  phase: PlanModelTransitionPhase;
+  /** 本轮实际生效模型 */
+  modelId?: string;
+  /** 进入计划前的模型（退出成功后清空） */
+  previousModelId?: string;
+  /** 是否完成切换 */
+  applied: boolean;
+  /** 是否延后到轮末 */
+  deferred: boolean;
+  /** 切换失败原因 */
+  error?: string;
+}
+
 /** 单轮对话运行入参 */
 export interface IdeChatTurnOptions {
   /** 宿主 IDE 窗口 id（事件推送目标） */
@@ -18450,6 +18471,10 @@ export interface IdeChatTurnOptions {
   latencyCollector?: TurnLatencyCollector;
   /** 渲染层选择的模型条目 id（可选，缺省回退默认模型） */
   modelId?: string;
+  /** 会话记录的计划前模型（退出 plan 时恢复；由线程持久状态透传） */
+  planPreviousModelId?: string;
+  /** 计划模型迁移结果回调（存储层据此持久化线程模型与回退目标） */
+  onPlanModelChange?: (info: PlanModelChangeInfo) => void;
   /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
   mode?: IdeComposerMode;
   /** 本轮特性归属（chatRpc 信封解析透传；缺省 app，且无上下文时不注入） */
@@ -20080,12 +20105,13 @@ export async function runIdeChatTurn(
     (options.mode === 'plan'
       ? resolveIdeAgentModelId(undefined, agentProfile, 'plan')
       : undefined);
-  // info 模式按轮生效，迁移天然发生在轮次边界；isStreaming 分支预留给后续模式热切换
+  // info 模式按轮生效，迁移天然发生在轮次边界；流式中由核心给出延后语义
+  const planPhase: PlanModelTransitionPhase = options.mode === 'plan' ? 'enter' : 'exit';
   const planTransition = resolvePlanModelTransition({
-    phase: options.mode === 'plan' ? 'enter' : 'exit',
+    phase: planPhase,
     currentModelId: options.modelId,
     planModelId: planTargetModelId,
-    previousModelId: options.modelId,
+    previousModelId: options.planPreviousModelId,
     isStreaming: false,
   });
   const planOutcome = await runPlanModelTransition({
@@ -20102,16 +20128,37 @@ export async function runIdeChatTurn(
     },
     log: (message) => aiLogger.warn(`[ide-agent] ${message}`),
   });
-  // info 计划迁移失败且无法回退到原模型时，回落会话模型/默认链路
+  // info 线程级状态折算：进入记录回退目标，退出恢复成功即清空
+  const planThreadState = applyPlanModelOutcomeToThreadState({
+    phase: planPhase,
+    currentModelId: options.modelId,
+    previousModelId: options.planPreviousModelId,
+    outcome: planOutcome,
+  });
+  // info 仅在发生迁移或需清理计划前记录时回写线程状态
+  if (planTransition.kind === 'switch' || (planPhase === 'exit' && !!options.planPreviousModelId)) {
+    options.onPlanModelChange?.({
+      phase: planPhase,
+      ...(planThreadState.modelId ? { modelId: planThreadState.modelId } : {}),
+      ...(planThreadState.previousModelId
+        ? { previousModelId: planThreadState.previousModelId }
+        : {}),
+      applied: planOutcome.applied,
+      deferred: planOutcome.deferred,
+      ...(planOutcome.error ? { error: planOutcome.error } : {}),
+    });
+  }
+  // info 仅在真正发生迁移时采用线程状态；无迁移时沿用既有模型解析链
   const planResolvedModelId =
-    planOutcome.modelId ??
-    (planOutcome.error !== undefined
-      ? options.modelId
-      : resolveIdeAgentModelId(
-          options.modelId,
-          agentProfile,
-          options.mode === 'plan' ? 'plan' : 'chat',
-        ));
+    planTransition.kind === 'switch'
+      ? (planThreadState.modelId ?? options.modelId)
+      : (planOutcome.error !== undefined
+          ? options.modelId
+          : resolveIdeAgentModelId(
+              options.modelId,
+              agentProfile,
+              options.mode === 'plan' ? 'plan' : 'chat',
+            ));
   // info 实现即交接（默认关闭）：上一轮判定为写实现时，本轮切换到实现档；未配置实现档保持会话模型
   // info 待办始终消费（防关闭后再开启时补触发旧判定），仅开关开启时应用切换
   const implementHandoff = consumePrewalkImplementationHandoff(threadId);

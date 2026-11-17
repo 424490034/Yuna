@@ -807,6 +807,8 @@ interface IdeChatThread {
   fileStates?: Record<string, number>;
   /** 线程级模型覆盖（线程记忆的模型条目 id；缺省回落全局默认模型） */
   modelId?: string;
+  /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
+  planPreviousModelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
@@ -6209,6 +6211,29 @@ function dispatchTurn(
     threadId,
     ...(latencyCollector ? { latencyCollector } : {}),
     modelId: effectiveTurnModelId,
+    // info 计划前模型透传（退出 plan 恢复；进入时由迁移结果回写线程记录）
+    ...(threadRecord?.planPreviousModelId
+      ? { planPreviousModelId: threadRecord.planPreviousModelId }
+      : {}),
+    // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）
+    onPlanModelChange: (info) => {
+      const snapshotForModel = readSnapshot();
+      const threadForModel = snapshotForModel.threads.find((item) => item.id === threadId);
+      if (!threadForModel) {
+        return;
+      }
+      if (info.modelId) {
+        threadForModel.modelId = info.modelId;
+      } else {
+        delete threadForModel.modelId;
+      }
+      if (info.previousModelId) {
+        threadForModel.planPreviousModelId = info.previousModelId;
+      } else {
+        delete threadForModel.planPreviousModelId;
+      }
+      writeSnapshot(snapshotForModel);
+    },
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: turnMode,
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
