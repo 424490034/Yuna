@@ -157,6 +157,9 @@ describe('CostDashboardPanel', () => {
 		expect(screen.getAllByText('$1.00').length).toBeGreaterThan(0);
 		expect(screen.getByText('按模型')).toBeInTheDocument();
 		expect(screen.getByText('按提供商')).toBeInTheDocument();
+		expect(screen.getByText('按用途')).toBeInTheDocument();
+		expect(screen.getByText('主轮')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: '按周' })).toBeInTheDocument();
 		expect(screen.getByText('导出 CSV')).toBeInTheDocument();
 	});
 
