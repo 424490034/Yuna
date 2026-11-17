@@ -34,6 +34,7 @@ import {
   pluginViewFromEntry,
   validateMarketplacePluginInstall,
 } from './pluginInstall';
+import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
 import {
@@ -735,12 +736,16 @@ export async function uninstallPlugin(installDir: string): Promise<{
     bumpPluginDiscoveryVersion();
     return { ok: true, kept: true, ...(decision.reason ? { reason: decision.reason } : {}) };
   }
+  // info 记录先解除；物理删除失败只告警，不把已完成的卸载回退成失败
+  writeSnapshot(snapshot);
   try {
     await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    aiLogger.warn(
+      `[ide-plugin] 插件目录删除失败，已解除安装记录: ${err instanceof Error ? err.message : String(err)}`,
+      { path: resolved },
+    );
   }
-  writeSnapshot(snapshot);
   bumpPluginDiscoveryVersion();
   return { ok: true };
 }
