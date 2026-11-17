@@ -53,6 +53,7 @@ function makeController(
   return {
     status: 'idle',
     error: null,
+    preview: '',
     start: jest.fn(async () => undefined),
     stop: jest.fn(async () => undefined),
     cancel: jest.fn(),
@@ -210,6 +211,16 @@ describe('ChatComposer 语音输入', () => {
     expect(updater([{ id: 'seg-1', kind: 'text', text: '你好' }])).toEqual([
       { id: 'seg-1', kind: 'text', text: '你好 继续' },
     ]);
+  });
+
+  it('录音期间展示本地预览文本', () => {
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto', submitTrigger: 'release' });
+    mockedVoiceConversation.mockReturnValue(
+      makeController({ status: 'recording', preview: '正在说的话' }),
+    );
+    const { container } = renderComposer(<ChatComposer {...buildProps()} />);
+    const preview = container.querySelector('[data-role="composer-voice-preview"]');
+    expect(preview?.textContent).toContain('正在说的话');
   });
 
   it('错误信息以可读文本展示', () => {

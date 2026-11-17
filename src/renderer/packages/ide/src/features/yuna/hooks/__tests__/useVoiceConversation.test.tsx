@@ -12,10 +12,13 @@ const mockEndpoint = jest.fn();
 const mockTranscribe = jest.fn();
 /** 中止在途转写替身 */
 const mockCancelTranscribe = jest.fn();
+/** 本地预览替身 */
+const mockPreview = jest.fn();
 
 jest.mock('../../apis/voice', () => ({
   useSttEndpoint: () => [{}, mockEndpoint],
   useSttTranscribe: () => [{}, mockTranscribe, mockCancelTranscribe],
+  useSttPreview: () => [{}, mockPreview],
 }));
 
 /** 当前帧能量（控制是否检测到语音） */
@@ -123,6 +126,8 @@ describe('useVoiceConversation', () => {
     nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
     mockTranscribe.mockReset();
     mockCancelTranscribe.mockReset();
+    mockPreview.mockReset();
+    mockPreview.mockResolvedValue({ data: { ok: true, status: 'ok', text: '' } });
     mockEndpoint.mockReset();
     mockEndpoint.mockImplementation((config: { data: { action: string } }) => {
       if (config.data.action === 'push') {

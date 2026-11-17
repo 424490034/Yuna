@@ -22,6 +22,7 @@ export enum NodeIPCServerUrl {
   AIAudioTTS = '/ai/audio/tts',
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
+  AIAudioSTTPreview = '/ai/audio/sttPreview',
 
   // info AI会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
   AISessionsList = '/ai/sessions/list',
