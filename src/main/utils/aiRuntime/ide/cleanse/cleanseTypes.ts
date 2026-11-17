@@ -16,6 +16,11 @@ export type CleanseParserKind =
   | 'tsc'
   | 'eslint'
   | 'stylelint'
+  | 'kotlin'
+  | 'gradle'
+  | 'javac'
+  | 'dotnet'
+  | 'clang-tidy'
   | 'generic';
 
 /** 检查器进程输出（送入解析器的原始素材） */

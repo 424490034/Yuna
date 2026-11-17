@@ -6,34 +6,17 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { requiresShellExecution } from './executorAdapter';
-import { parseCleanseDiagnostics } from './parsersCore';
+import { checkerFailureDiagnostic, type CleanseCheckResult } from './manifestCore';
+import { parseCleanseDiagnostics, parseCleansePrimary } from './parsersCore';
 import { dedupeDiagnostics } from './parsersShared';
 import { createCleanseStreamParser } from './streamParserCore';
 import type { CleanseDiagnostic } from './types';
 import type { DiscoveredChecker } from './cleanseTypes';
 
+export type { CleanseCheckResult };
+
 /** 检查器命令缺省超时（毫秒；长任务保守上限） */
 const CHECKER_TIMEOUT_MS = 600_000;
-
-/** 单次检查器运行结果（清单通道的结构化条目） */
-export interface CleanseCheckResult {
-  /** 发现结果 id */
-  id: string;
-  /** 展示名 */
-  label: string;
-  /** 语言显示名 */
-  language: string;
-  /** 相对项目根的工作目录 */
-  root: string;
-  /** 展示命令 */
-  command: string;
-  /** 退出码（启动失败为 null） */
-  exitCode: number | null;
-  /** 本次检查解析出的诊断 */
-  diagnostics: CleanseDiagnostic[];
-  /** 启动/执行失败原因 */
-  error?: string;
-}
 
 /** 检查器流式收集汇总 */
 export interface CleanseCheckerStreamSummary {
@@ -118,7 +101,33 @@ export function createCheckerStreamSession(input: {
     },
     finish(exitCode: number | null, error?: string): CleanseCheckResult {
       // info 退出后整段重解析：补上流式切分挂起的尾部内容，并去重
-      const diagnostics = dedupeDiagnostics(parseCleanseDiagnostics(checker.parser, { ...context, stdout, stderr }));
+      const structured = parseCleansePrimary(checker.parser, { ...context, stdout, stderr });
+      if ((exitCode !== null && exitCode !== 0) || error !== undefined) {
+        // info 无可结构化输出时生成失败诊断，保证退出码/错误原因可定位
+        if (structured.length === 0) {
+          const failure = checkerFailureDiagnostic({
+            checker: checker.label,
+            exitCode,
+            output: error ?? `${stderr}\n${stdout}`,
+          });
+          emit([failure]);
+          return {
+            id: checker.id,
+            label: checker.label,
+            language: checker.language,
+            root: checker.root,
+            command: checker.command,
+            exitCode,
+            diagnostics: [failure],
+            ...(error ? { error } : {}),
+          };
+        }
+      }
+      const diagnostics = dedupeDiagnostics(
+        structured.length > 0
+          ? structured
+          : parseCleanseDiagnostics(checker.parser, { ...context, stdout, stderr }),
+      );
       emit(diagnostics);
       return {
         id: checker.id,

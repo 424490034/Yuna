@@ -44,7 +44,7 @@ describe('createCheckerStreamSession', () => {
     expect(result.label).toBe('tsc');
   });
 
-  it('启动失败携带错误原因与空退出码', () => {
+  it('启动失败携带错误原因与可诊断失败条目', () => {
     const session = createCheckerStreamSession({
       checker: makeChecker(),
       projectCwd: 'D:/proj',
@@ -53,7 +53,25 @@ describe('createCheckerStreamSession', () => {
     const result = session.finish(null, 'spawn ENOENT');
     expect(result.exitCode).toBeNull();
     expect(result.error).toBe('spawn ENOENT');
-    expect(result.diagnostics).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].severity).toBe('error');
+    expect(result.diagnostics[0].message).toContain('spawn ENOENT');
+  });
+
+  it('非零退出且输出无法结构化时产出失败诊断', () => {
+    const emitted: string[] = [];
+    const session = createCheckerStreamSession({
+      checker: makeChecker(),
+      projectCwd: 'D:/proj',
+      onDiagnostics: diagnostics => {
+        for (const diagnostic of diagnostics) emitted.push(diagnostic.message);
+      },
+    });
+    session.push('MSB1003: 找不到项目文件\n', '');
+    const result = session.finish(1);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].severity).toBe('error');
+    expect(emitted.some(message => message.includes('MSB1003'))).toBe(true);
   });
 });
 
@@ -92,6 +110,8 @@ describe('collectCheckerDiagnostics', () => {
     const failed = summary.checks.find(check => check.root === 'sub');
     expect(failed?.exitCode).toBeNull();
     expect(failed?.error).toContain('spawn');
-    expect(summary.diagnostics).toHaveLength(1);
+    // info 失败检查器贡献一条可诊断条目，良好检查器诊断不丢
+    expect(summary.diagnostics).toHaveLength(2);
+    expect(summary.diagnostics.some(diagnostic => diagnostic.rule === 'checker-failure')).toBe(true);
   });
 });

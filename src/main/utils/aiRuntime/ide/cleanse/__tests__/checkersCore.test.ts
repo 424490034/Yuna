@@ -147,7 +147,7 @@ describe('编译型语言检查器扩族', () => {
     const gradle = found.find(item => item.id === 'jvm:gradle-check:.');
     expect(gradle).toBeDefined();
     expect(gradle?.language).toBe('JVM');
-    expect(gradle?.parser).toBeDefined();
+    expect(gradle?.parser).toBe('gradle');
   });
 
   it('settings.gradle.kts+.kt+仅 gradlew.bat 包装器→用包装器检出 Kotlin 检查', async () => {
@@ -161,7 +161,9 @@ describe('编译型语言检查器扩族', () => {
   it('pom.xml+.java+mvn→检出 Maven verify（JVM）', async () => {
     const dir = makeProject(['pom.xml', 'src/main/java/App.java']);
     const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('mvn') });
-    expect(found.find(item => item.id === 'jvm:maven-verify:.')).toBeDefined();
+    const maven = found.find(item => item.id === 'jvm:maven-verify:.');
+    expect(maven).toBeDefined();
+    expect(maven?.parser).toBe('javac');
   });
 
   it('compile_commands.json+.cpp+run-clang-tidy→检出 clang-tidy', async () => {
@@ -170,6 +172,7 @@ describe('编译型语言检查器扩族', () => {
     const tidy = found.find(item => item.id === 'cpp:clang-tidy:.');
     expect(tidy).toBeDefined();
     expect(tidy?.language).toBe('C/C++');
+    expect(tidy?.parser).toBe('clang-tidy');
   });
 
   it('App.sln+.cs+dotnet→检出 dotnet build（.NET）', async () => {
@@ -178,6 +181,7 @@ describe('编译型语言检查器扩族', () => {
     const dotnet = found.find(item => item.id === 'dotnet:dotnet-build:.');
     expect(dotnet).toBeDefined();
     expect(dotnet?.language).toBe('.NET');
+    expect(dotnet?.parser).toBe('dotnet');
   });
 });
 

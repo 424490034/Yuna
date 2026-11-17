@@ -23,6 +23,11 @@ const STREAM_FRAMING: Readonly<Record<CleanseParserKind, { stdout: CleanseStream
   tsc: { stdout: 'lines', stderr: 'lines' },
   eslint: { stdout: 'json', stderr: 'json' },
   stylelint: { stdout: 'json', stderr: 'json' },
+  kotlin: { stdout: 'lines', stderr: 'lines' },
+  gradle: { stdout: 'lines', stderr: 'lines' },
+  javac: { stdout: 'lines', stderr: 'lines' },
+  dotnet: { stdout: 'lines', stderr: 'lines' },
+  'clang-tidy': { stdout: 'lines', stderr: 'lines' },
   generic: { stdout: 'lines', stderr: 'lines' },
 };
 

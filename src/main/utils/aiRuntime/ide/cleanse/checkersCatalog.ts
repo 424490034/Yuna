@@ -149,7 +149,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     wrapperFiles: ['gradlew', 'gradlew.bat', 'gradlew.cmd'],
     args: ['check', '-x', 'test', '--console=plain', '--no-daemon'],
     verifyArgs: ['check', '-x', 'test', '--console=plain', '--no-daemon'],
-    parser: 'generic',
+    parser: 'gradle',
   },
   // JVM：Maven 构建标记，优先用工程内包装器
   {
@@ -163,7 +163,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     wrapperFiles: ['mvnw', 'mvnw.cmd'],
     args: ['-q', '-DskipTests', '-DskipITs', 'verify'],
     verifyArgs: ['-q', '-DskipTests', '-DskipITs', 'verify'],
-    parser: 'generic',
+    parser: 'javac',
   },
   // C/C++：编译数据库标记 + clang-tidy 批跑器
   {
@@ -176,7 +176,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     binaries: ['run-clang-tidy', 'run-clang-tidy.py'],
     args: ['-quiet', '-p', '.'],
     verifyArgs: ['-quiet', '-p', '.'],
-    parser: 'generic',
+    parser: 'clang-tidy',
   },
   // .NET：解决方案/工程标记 + dotnet build
   {
@@ -190,6 +190,6 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     binaries: ['dotnet'],
     args: ['build', '--no-restore', '--nologo', '--verbosity', 'quiet'],
     verifyArgs: ['build', '--no-restore', '--nologo', '--verbosity', 'quiet'],
-    parser: 'generic',
+    parser: 'dotnet',
   },
 ];

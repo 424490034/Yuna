@@ -16,6 +16,8 @@ import {
   parseRustClippy,
   parseRustTestPanic,
 } from './parsersJsonFormats';
+import { parseGradleLines, parseJavacLines, parseKotlinLines } from './parsersCompiled';
+import { parseClangTidyLines, parseDotnetLines } from './parsersDotnet';
 import {
   dedupeDiagnostics,
   numberField,
@@ -52,8 +54,19 @@ export function parseCleansePrimary(kind: CleanseParserKind, input: CleanseParse
   }
 }
 
+/** 编译型语言格式 → 解析器（行族实现单独模块，避免入口臃肿） */
+const COMPILED_PARSERS: Partial<Record<CleanseParserKind, (input: CleanseParserInput) => CleanseDiagnostic[]>> = {
+  kotlin: parseKotlinLines,
+  gradle: parseGradleLines,
+  javac: parseJavacLines,
+  dotnet: parseDotnetLines,
+  'clang-tidy': parseClangTidyLines,
+};
+
 /** 按格式分发主解析 */
 function parsePrimary(kind: CleanseParserKind, input: CleanseParserInput): CleanseDiagnostic[] {
+  const compiled = COMPILED_PARSERS[kind];
+  if (compiled) return compiled(input);
   switch (kind) {
     case 'rust':
       return parseRustClippy(input);
@@ -76,6 +89,8 @@ function parsePrimary(kind: CleanseParserKind, input: CleanseParserInput): Clean
     case 'stylelint':
       return parseStylelintJson(input);
     case 'generic':
+      return parseGenericText(input);
+    default:
       return parseGenericText(input);
   }
 }

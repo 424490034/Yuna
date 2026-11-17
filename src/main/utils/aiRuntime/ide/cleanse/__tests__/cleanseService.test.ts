@@ -4,57 +4,10 @@
  * 全程注入 fake 发现/执行器/事件推送，不起真实子进程与子代理。
  */
 
-import {
-  getCleanseRunSnapshot,
-  startCleanseRun,
-  type CleanseRunSnapshot,
-  type CleanseServiceDeps,
-} from '../cleanseService';
+import { getCleanseRunSnapshot, startCleanseRun } from '../cleanseService';
+import { makeDeps, makeDiagnostic, waitForRun } from './helpers/cleanseServiceFixture';
 import type { CleanseDiagnostic, CleanseProgressEvent } from '../types';
 import type { CleanseDiscoveryResult } from '../cleanseTypes';
-
-/** 构造诊断 */
-function makeDiagnostic(file: string, rule: string): CleanseDiagnostic {
-  return { checker: 'tsc', file, line: 1, rule, severity: 'error', message: `msg-${rule}`, language: 'typescript' };
-}
-
-/** 轮询等待快照进入终态（异步运行收尾） */
-async function waitForRun(runId: string): Promise<CleanseRunSnapshot> {
-  for (let i = 0; i < 50; i += 1) {
-    const snapshot = getCleanseRunSnapshot(runId);
-    if (snapshot && snapshot.status !== 'running') {
-      return snapshot;
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error('cleanse run not settled');
-}
-
-/** 构造注入依赖（事件/轮次记录外露便于断言） */
-function makeDeps(): CleanseServiceDeps & {
-  events: Array<Record<string, unknown>>;
-  discovered: number;
-} {
-  const events: Array<Record<string, unknown>> = [];
-  return {
-    events,
-    discovered: 0,
-    threadExists: () => true,
-    pushEvent: (payload) => {
-      events.push(payload);
-    },
-    discoverCheckers: async () => {
-      return [] as unknown as Awaited<ReturnType<NonNullable<CleanseServiceDeps['discoverCheckers']>>>;
-    },
-    buildExecutor: () => ({
-      run: async (batch) => ({ batchIndex: batch.index, success: true, output: '' }),
-    }),
-    buildVerifyRunner: () => ({
-      run: async () => [] as CleanseDiagnostic[],
-    }),
-  };
-}
-
 describe('startCleanseRun 入参校验', () => {
   it('缺工作区根拒绝', async () => {
     const deps = makeDeps();
@@ -204,49 +157,6 @@ describe('startCleanseRun 缺失检查器提示', () => {
     expect(appended[0]).toContain('cargo clippy (.)');
     expect(appended[0]).toContain('executable not found: cargo');
     expect(getCleanseRunSnapshot(res.runId ?? '')?.skipped).toHaveLength(1);
-  });
-});
-
-describe('startCleanseRun 流式收集（CL2）', () => {
-  it('未注入初始诊断时边收边派发：分批诊断各自成批', async () => {
-    const deps = makeDeps();
-    const checker = {
-      id: 'jsts:tsc:.',
-      label: 'tsc',
-      language: 'TypeScript',
-      root: '.',
-      binary: 'tsc',
-      binaries: ['tsc'],
-      args: ['--noEmit'],
-      verifyArgs: ['--noEmit'],
-      parser: 'tsc' as const,
-      command: 'tsc --noEmit',
-    };
-    deps.discoverSuite = async () => ({ checkers: [checker], skipped: [] });
-    const dispatched: number[] = [];
-    deps.buildExecutor = () => ({
-      run: async (batch) => {
-        dispatched.push(batch.diagnosticCount);
-        return { batchIndex: batch.index, success: true, output: '' };
-      },
-    });
-    deps.buildVerifyRunner = () => ({ run: async () => [] });
-    deps.collectCheckerStream = async ({ onDiagnostics }) => {
-      const first = [makeDiagnostic('src/a.ts', 'R1')];
-      const second = [makeDiagnostic('src/b.ts', 'R2')];
-      onDiagnostics(first);
-      onDiagnostics(second);
-      return { checks: [], diagnostics: [...first, ...second] };
-    };
-    const res = await startCleanseRun(deps, { workspaceRoot: 'D:/proj', threadId: 't-stream' });
-    await waitForRun(res.runId ?? '');
-    expect(dispatched).toEqual([1, 1]);
-    const reportEvent = deps.events.find((event) => event.type === 'cleanse_report') as {
-      report?: { status?: string; totalInitial?: number; totalRepaired?: number };
-    };
-    expect(reportEvent.report?.status).toBe('clean');
-    expect(reportEvent.report?.totalInitial).toBe(2);
-    expect(reportEvent.report?.totalRepaired).toBe(2);
   });
 });
 
