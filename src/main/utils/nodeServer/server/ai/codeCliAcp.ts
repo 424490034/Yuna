@@ -926,6 +926,39 @@ export async function acpCloseHandler(rawInput: unknown): Promise<{ ok: true } |
   }
 }
 
+// info /session delete：关闭 ACP 会话并清空线程内容，线程保留为懒后继（不创建空壳会话）
+export async function acpDeleteSessionHandler(rawInput: unknown): Promise<
+  { ok: true; deleted: boolean } | { error: { errorKind: AcpErrorKind; message: string } }
+> {
+  try {
+    const input = unwrapInput<{ threadId: string }>(rawInput);
+    const threadId = requireThreadId(input?.threadId);
+    // info 先取消 MCP 启动窗口（迟到连接关闭，不留孤儿）
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { cancelAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
+      cancelAcpMcpStartup(threadId);
+    } catch {
+      // info MCP 启动窗口不可用时无需清理
+    }
+    // info 删除 ACP 会话（幂等；无会话也成功，不创建后继）
+    await getService().deleteSession(threadId);
+    unmarkTerminalRoutedThread(threadId);
+    // info 清空线程内容并保留懒后继：无内容时侧栏不展示，下一条消息落库后再出现
+    let deleted = false;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { resetIdeAcpThreadAfterDelete } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+      deleted = (await resetIdeAcpThreadAfterDelete(threadId)).deleted;
+    } catch {
+      // info 存储层不可用（测试环境）：仅完成 ACP 层删除
+    }
+    return { ok: true, deleted };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
 // info ACP 开关设置（写 BinaryPreferenceStore）
 export async function acpSetEnabledHandler(rawInput: unknown): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
