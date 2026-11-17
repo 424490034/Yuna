@@ -8,6 +8,7 @@
  */
 import path from 'node:path';
 
+import { KNOWN_CONTRIBUTION_FIELDS } from './pluginContributionExtended';
 import type { MarketplacePluginEntry } from './pluginInstall';
 
 /** 清单校验结果 */
@@ -119,6 +120,11 @@ export function validatePluginManifest(raw: unknown): PluginManifestValidation {
       errors.push('manifest.contribution 必须是对象');
     } else {
       const contribution = raw.contribution;
+      for (const field of Object.keys(contribution)) {
+        if (!KNOWN_CONTRIBUTION_FIELDS.has(field)) {
+          errors.push(`manifest.contribution.${field} 未知贡献类型`);
+        }
+      }
       if (contribution.skillsDir !== undefined && !isNonEmptyString(contribution.skillsDir)) {
         errors.push('contribution.skillsDir 必须是非空字符串');
       }

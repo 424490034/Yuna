@@ -97,6 +97,15 @@ export interface ParsedPluginContributions {
   errors: string[];
 }
 
+/** 自有清单 contribution 支持的字段（其余键一律视为未知贡献类型） */
+export const KNOWN_CONTRIBUTION_FIELDS: ReadonlySet<string> = new Set([
+  'skillsDir',
+  'commands',
+  'tools',
+  'hooks',
+  'settings',
+]);
+
 /** 合法钩子事件 */
 const HOOK_KINDS: ReadonlySet<string> = new Set<HookKind>([
   'pre-tool',
@@ -277,6 +286,12 @@ export function parsePluginExtendedContributions(params: {
     params.contribution && typeof params.contribution === 'object' && !Array.isArray(params.contribution)
       ? (params.contribution as Record<string, unknown>)
       : {};
+  // info 未知贡献类型 fail-loud：只记录错误，不阻断同插件其他已知贡献
+  for (const field of Object.keys(contribution)) {
+    if (!KNOWN_CONTRIBUTION_FIELDS.has(field)) {
+      out.errors.push(`contribution.${field} 未知贡献类型`);
+    }
+  }
   const pluginKey = sanitizeSegment(params.pluginKey) || 'plugin';
   const collect = <T extends { id: string }>(
     group: string,
