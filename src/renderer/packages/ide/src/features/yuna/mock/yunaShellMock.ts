@@ -77,6 +77,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:listDetailsScoped',
   'threads:createScoped',
   'threads:rename',
+  'threads:setPinned',
   'threads:setModelId',
   'threads:clearStaleModelOverrides',
   'threads:delete',
@@ -2371,6 +2372,7 @@ const invokeHandler = async (
     // info 线程与 plan
     case channel === 'threads:delete':
     case channel === 'threads:rename':
+    case channel === 'threads:setPinned':
     case channel === 'plan:saveStructured':
     case channel === 'team:planApprovalRespond':
       return { ok: true };

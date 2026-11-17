@@ -1289,6 +1289,8 @@ import {
   buildThreadTitlePrompt,
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
+// info 标题副调用用量归因（purpose=title，独立于主轮次计费）
+import { recordTitleUsageOnce } from './titleUsageCore';
 import {
   detectMagicKeywords,
   enforceSystemPromptBudget,
@@ -4893,17 +4895,29 @@ async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
     }));
 }
 
+/** 线程标题生成入参 */
+export interface IdeThreadTitleInput {
+  /** 渲染层模型条目 id（可选） */
+  modelId?: string;
+  /** 首条用户消息 */
+  userText?: string;
+  /** 助手首答开头（可选） */
+  assistantPreview?: string;
+  /** 所属会话线程 id（用量归因用） */
+  threadId?: string;
+}
+
 /**
  * 模型生成线程标题（fire-and-forget 收尾用；失败返回 null 由调用方回落截断兜底）
- * @param modelId 渲染层模型条目 id（可选）
- * @param userText 首条用户消息
- * @param assistantPreview 助手首答开头（可选）
+ * 标题请求独立计费，按 purpose=title 入账且同一逻辑请求只入账一次。
+ * @param input 标题生成入参
  */
 export async function generateIdeThreadTitle(
-  modelId?: string,
-  userText = '',
-  assistantPreview?: string,
+  input: IdeThreadTitleInput = {},
 ): Promise<string | null> {
+  const { modelId, threadId } = input;
+  const userText = input.userText ?? '';
+  const assistantPreview = input.assistantPreview;
   try {
     // info 暂停期间不生成标题
     await waitBeforeModelCall({});
@@ -4936,6 +4950,18 @@ export async function generateIdeThreadTitle(
       // info 非关键路径超时保护：网络挂死时 60s 自动放弃（fire-and-forget Promise 不再长期悬置）
       abortSignal: AbortSignal.timeout(60_000),
     });
+    // info 标题副调用独立归因：purpose=title，同会话同输入重复结算只入账一次
+    recordTitleUsageOnce(
+      {
+        ...(threadId ? { threadId } : {}),
+        modelId: resolution.config.modelId,
+        providerId: resolution.config.providerKey,
+        userText,
+        ...(assistantPreview ? { assistantPreview } : {}),
+        usage: extractStepUsage({ usage: res.usage }),
+      },
+      recordUsageEvent,
+    );
     return parseGeneratedThreadTitle(res.text);
   } catch (err) {
     // info 失败留痕（修复零可观测性）：标题降级为截断兜底，失败率需可排查

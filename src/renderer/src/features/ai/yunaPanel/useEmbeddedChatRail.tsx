@@ -316,6 +316,26 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
     [clearConfirmDelete, currentId, refreshThreads, selectThread, shell, visibleThreads, workspaceRoot],
   );
 
+  // info 切换会话置顶：成功刷新后按置顶优先重排历史下拉
+  const handleToggleThreadPin = useCallback(
+    async (event: React.MouseEvent, thread: ThreadInfo) => {
+      event.stopPropagation();
+      if (!shell) {
+        return;
+      }
+      try {
+        const result = await shell.invoke('threads:setPinned', thread.id, !thread.pinned);
+        if (isFailedResult(result)) {
+          return;
+        }
+        await refreshThreads();
+      } catch {
+        await refreshThreads().catch(() => undefined);
+      }
+    },
+    [refreshThreads, shell],
+  );
+
   // info 隐藏历史下拉后切换线程
   const handleSelectThread = useCallback(
     async (threadId: string) => {
@@ -356,6 +376,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
         onSelectThread={handleSelectThread}
         confirmDeleteId={confirmDeleteId}
         onDeleteThread={handleDeleteThread}
+        onToggleThreadPin={handleToggleThreadPin}
         t={t}
       />
     ),
@@ -370,6 +391,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
       editingThreadTitleDraft,
       handleDeleteThread,
       handleSelectThread,
+      handleToggleThreadPin,
       t,
       workspaceRoot,
     ],

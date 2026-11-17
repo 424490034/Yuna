@@ -171,13 +171,15 @@ export function buildMetricsAudit(input: MetricsAuditInput): MetricsAuditReport 
   const warm = scoped.filter((event) => event.purpose === 'cache-warm');
   /** 失败轮事件 */
   const errors = scoped.filter((event) => event.purpose === 'turn-error');
+  /** 标题副调用事件（独立单列，不计入延迟轮次） */
+  const title = scoped.filter((event) => event.purpose === 'title');
   /** 延迟轮次 */
   const latencyTurns = input.latencyTurns ?? [];
   /** 逐项结论 */
   const checks: MetricsAuditCheck[] = [
     ...(input.facts ? auditUsageFacts(scoped, input.facts) : []),
-    ...auditTurnSplit(main, subagent, warm, errors, scoped.length),
-    ...auditLatencyReconcile(scoped, subagent, warm, errors, latencyTurns),
+    ...auditTurnSplit(main, subagent, warm, errors, title, scoped.length),
+    ...auditLatencyReconcile(scoped, subagent, warm, errors, title, latencyTurns),
     ...auditCounters(input.counters),
     ...auditBrowser(input.browser),
   ];

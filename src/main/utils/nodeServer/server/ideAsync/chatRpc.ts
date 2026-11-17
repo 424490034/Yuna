@@ -468,6 +468,9 @@ import {
   resolveThreadArtifactsDir,
   toReadonlySnapshot,
 } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+// info 会话置顶：列表排序与状态持久化
+import { loadPinnedSessionIds, setSessionPinned } from '../../../aiRuntime/ide/chat/sessionPinPersistence';
+import { sortPinnedFirst } from '../../../aiRuntime/ide/chat/sessionPinCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateLastTurnUsage, aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
 import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
@@ -3781,7 +3784,12 @@ async function upgradeThreadTitleByModel(
   modelId?: string,
 ): Promise<void> {
   try {
-    const generated = await generateIdeThreadTitle(modelId, userText, assistantPreview);
+    const generated = await generateIdeThreadTitle({
+      ...(modelId ? { modelId } : {}),
+      threadId,
+      userText,
+      assistantPreview,
+    });
     if (!generated) {
       return;
     }
@@ -3990,7 +3998,11 @@ async function maybeRefreshThreadTitleByDrift(params: {
   if (!drifted) {
     return;
   }
-  const generated = await generateIdeThreadTitle(params.modelId, renderTitleDriftContext(recent));
+  const generated = await generateIdeThreadTitle({
+    ...(params.modelId ? { modelId: params.modelId } : {}),
+    threadId: params.threadId,
+    userText: renderTitleDriftContext(recent),
+  });
   if (!generated) {
     return;
   }
@@ -8875,7 +8887,9 @@ type ThreadSidebarLightRow = {
   isToday: boolean;
   tokenUsage?: { totalInput: number; totalOutput: number };
   fileStateCount: number;
-  /** 线程级模型覆盖（缺省回落全局默认模型） */
+  /** 是否置顶（置顶行排在列表中其余会话之前） */
+  pinned: boolean;
+  /** 线程级模型覆盖（缺省表示全局默认模型） */
   modelId?: string;
 };
 
@@ -8936,7 +8950,9 @@ function buildThreadSidebarLightRow(
       ? { tokenUsage: { totalInput: tu.inputTokens, totalOutput: tu.outputTokens } }
       : {}),
     fileStateCount: t.fileStates ? Object.keys(t.fileStates).length : 0,
-    // info 线程级模型覆盖透传（模型选择器按线程显示）
+    // info 置顶标记由列表入口按持久化置顶集合覆盖
+    pinned: false,
+    // info 线程级模型覆盖透传，供模型选择器随线程显示
     ...(t.modelId ? { modelId: t.modelId } : {}),
   };
 }
@@ -9000,9 +9016,12 @@ async function dispatchChatRpcAction(
       const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       // info 拉取时对账：侧栏可见线程中的孤儿条目收敛（仅可疑状态做活跃判定，纯内存零 IO）
       reconcileStaleAgentSession(snapshot, yunaWinId, scoped.map((t) => t.id));
-      const threads = scoped.map((t) =>
-        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
-      );
+      // info 置顶只看列表展示：焦点回退仍按原始顺序，避免置顶改变当前会话语义
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+        ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
+        pinned: pinnedIds.has(t.id),
+      }));
       const focusedId = resolveScopedCurrentId(snapshot, yunaWinId, scoped);
       return {
         ok: true,
@@ -9017,11 +9036,13 @@ async function dispatchChatRpcAction(
       // info 与 listLight 同源按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
       // info 身份按调用窗口解析（窗口级工作区隔离）
       const raw = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const ordered = sortPinnedFirst(raw, pinnedIds);
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
-      for (const t of raw) {
+      for (const t of ordered) {
         if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
           continue;
         }
@@ -9030,7 +9051,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
-        threads.push(row);
+        threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
         if (
@@ -9062,9 +9083,11 @@ async function dispatchChatRpcAction(
         snapshot,
         identityKeyForExplicitRoot(scopeRoot),
       );
-      const threads = scoped.map((t) =>
-        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
-      );
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+        ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
+        pinned: pinnedIds.has(t.id),
+      }));
       return { ok: true, threads };
     }
     // info 嵌入抽屉线程详情（显式作用域根；摘要增量重算与全量列表同口径）
@@ -9079,11 +9102,13 @@ async function dispatchChatRpcAction(
         snapshot,
         identityKeyForExplicitRoot(scopeRoot),
       );
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const ordered = sortPinnedFirst(raw, pinnedIds);
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 1));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
-      for (const t of raw) {
+      for (const t of ordered) {
         if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
           continue;
         }
@@ -9092,7 +9117,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
-        threads.push(row);
+        threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
         if (
@@ -9126,6 +9151,7 @@ async function dispatchChatRpcAction(
       // info editor 窗口可能是 file/untitled 挂载（身份键非 folder 形态），用全局身份映射会查不到本窗口工作区的线程
       const snapIdentity = readIdeIdentityForWindow(yunaWinId);
       const snapWsRoot = readIdeRootForWindow(yunaWinId);
+      const pinnedIds = new Set(loadPinnedSessionIds());
       const workspaces: Array<{
         requestedPath: string;
         resolvedPath: string | null;
@@ -9138,9 +9164,12 @@ async function dispatchChatRpcAction(
         // info 请求路径 → 身份键映射：当前挂载 root 命中当前身份（untitled/file 态），
         // 其余路径按 folder 键兜底（独立打开的其它历史项目）
         const scoped = resolvedPath
-          ? threadsForWorkspaceRoot(
-              snapshot,
-              identityKeyForPath(snapWsRoot, snapIdentity, resolvedPath)
+          ? sortPinnedFirst(
+              threadsForWorkspaceRoot(
+                snapshot,
+                identityKeyForPath(snapWsRoot, snapIdentity, resolvedPath)
+              ),
+              pinnedIds,
             )
           : [];
         const threads: ThreadSidebarDetailRow[] = [];
@@ -9152,7 +9181,7 @@ async function dispatchChatRpcAction(
             snapshot.messages[t.id] ?? [],
             now
           );
-          threads.push(row);
+          threads.push({ ...row, pinned: pinnedIds.has(t.id) });
           cacheMissesSinceYield += cacheHit ? 0 : 1;
           rowsSinceYield += 1;
           if (
@@ -9270,6 +9299,20 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       return { ok: true };
     }
+    // info 设置/取消会话置顶：置顶记录独立持久化，不改线程更新时间与列表排序依据
+    case 'threads:setPinned': {
+      const threadId = asString(argAt(args, 0));
+      const pinnedArg = argAt(args, 1);
+      if (!threadId || typeof pinnedArg !== 'boolean') {
+        return { ok: false, error: 'invalid-pin-payload' };
+      }
+      const snapshot = readSnapshot();
+      if (!snapshot.threads.some((t) => t.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      const pinned = setSessionPinned(threadId, pinnedArg);
+      return { ok: true, pinned };
+    }
     // info 设置线程级模型覆盖（会话各自记忆模型；空值清除覆盖回落全局默认）
     case 'threads:setModelId': {
       const threadId = asString(argAt(args, 0));
@@ -9329,6 +9372,8 @@ async function dispatchChatRpcAction(
       onIdeThreadEnded(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
+      // info 清掉置顶记录，避免陈旧 id 占用列表容量
+      setSessionPinned(threadId, false);
       const snapshot = readSnapshot();
       // info 先记被删线程归属（焦点回退需在同一工作区内取首个存活线程）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;

@@ -24,6 +24,10 @@ export const messagesEn: Record<string, string> = {
   'common.confirmDelete': 'Confirm delete',
   'common.deleteThread': 'Delete chat',
   'common.renameThread': 'Rename chat',
+  'common.pin': 'Pin',
+  'common.unpin': 'Unpin',
+  'common.pinThread': 'Pin chat',
+  'common.unpinThread': 'Unpin chat',
   'common.threadTitle': 'Chat title',
 
   'app.ipcBrowserOnly': 'Browser preview only',
