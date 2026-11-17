@@ -82,6 +82,8 @@ export interface CleanseCheckerEntry {
   verifyArgs?: string[];
   /** 输出解析格式 */
   parser: CleanseParserKind;
+  /** 测试套件检查器：默认不参与常规清理，需显式开启 includeTests */
+  testsOnly?: boolean;
 }
 
 /** 发现结果：项目内可实际执行的检查器 */
@@ -112,6 +114,8 @@ export interface DiscoveredChecker {
 export interface CleanseDiscoveryOptions {
   /** 二进制探测函数；缺省用 where/which 真实探测 */
   probeBinaries?: CleanseProbe;
+  /** 同时纳入测试套件检查器（缺省不纳��，避免清理时跑全量测试） */
+  includeTests?: boolean;
 }
 
 /** 缺失/跳过检查器记录（清单通道：明确提示不可用检查器与原因） */

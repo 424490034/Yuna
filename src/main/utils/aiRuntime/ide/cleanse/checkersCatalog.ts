@@ -28,6 +28,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: ['test', '--no-fail-fast'],
     verifyArgs: ['test', '--no-fail-fast'],
     parser: 'rust-test',
+    testsOnly: true,
   },
   // Go：go.mod 标记 + go 二进制；golangci 配置文件单独标记
   {
@@ -89,6 +90,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: ['-q', '--tb=short'],
     verifyArgs: ['-q', '--tb=short'],
     parser: 'pytest',
+    testsOnly: true,
   },
   // JS/TS：package.json / tsconfig / eslint 配置标记
   {
@@ -124,6 +126,7 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     args: [],
     verifyArgs: [],
     parser: 'pytest',
+    testsOnly: true,
   },
   // CSS：stylelint 配置标记
   {

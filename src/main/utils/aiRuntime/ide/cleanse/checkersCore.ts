@@ -59,6 +59,8 @@ export async function discoverCleanseCatalog(
   const checkers: DiscoveredChecker[] = [];
   const skipped: CleanseSkippedChecker[] = [];
   for (const entry of CLEANSE_CHECKER_CATALOG) {
+    // info 测试套件检查器默认不纳入清理，避免常规清理触发全量测试
+    if (entry.testsOnly && options.includeTests !== true) continue;
     const roots = matchRoots(entry, files);
     if (roots.length === 0) continue;
     let resolved: ReadonlyMap<string, string | undefined> | undefined;

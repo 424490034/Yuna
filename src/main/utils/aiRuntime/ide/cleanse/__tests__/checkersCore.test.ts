@@ -120,9 +120,15 @@ describe('discoverCleanseCheckers', () => {
     expect(stylelint?.parser).toBe('stylelint');
   });
 
-  it('jest.config.js→检出 jest（无源码门控）', async () => {
+  it('jest.config.js→缺省不纳入清理（测试套件门控）', async () => {
     const dir = makeProject(['jest.config.js', 'package.json']);
     const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('jest') });
+    expect(found.find(item => item.id === 'jsts:jest:.')).toBeUndefined();
+  });
+
+  it('显式开启 includeTests→检出 jest', async () => {
+    const dir = makeProject(['jest.config.js', 'package.json']);
+    const found = await discoverCleanseCheckers(dir, { probeBinaries: onlyBinaries('jest'), includeTests: true });
     const jest_ = found.find(item => item.id === 'jsts:jest:.');
     expect(jest_).toBeDefined();
   });
