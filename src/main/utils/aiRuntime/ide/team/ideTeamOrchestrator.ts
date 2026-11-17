@@ -933,6 +933,8 @@ function recordTeamGenerateUsage(input: {
       recordUsageEvent({
         at: Date.now(),
         modelId: input.modelId,
+        threadId: input.threadId,
+        purpose: 'team',
         input: inputTokens,
         output: outputTokens,
         cacheRead: cacheReadTokens,
@@ -1920,6 +1922,8 @@ async function runExpertTask(
         recordUsageEvent({
           at: Date.now(),
           modelId: resolution.config.modelId,
+          threadId: ctx.record.threadId,
+          purpose: 'team',
           input: inputTokens,
           output: outputTokens,
           cacheRead: cacheReadTokens,

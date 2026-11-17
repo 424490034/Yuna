@@ -20,6 +20,7 @@ import {
 } from '../stats/costAttributionCore';
 import { resolveTurnPrice } from './turnPriceResolution';
 import { buildUsageErrorFields } from './usageErrorCore';
+import { createUsageLedger } from './usageLedgerCore';
 import {
   IncrementalJsonlTail,
   type TailReadResult,
@@ -83,9 +84,18 @@ export interface TurnUsageInput {
   durationMs?: number;
   /** 失败时的原始错误（可选；归因事件保留截断后的错误信息） */
   error?: unknown;
+  /** 逻辑用量去重键（同一轮重入/补账只归因一次；缺省不启用去重） */
+  usageKey?: string;
 }
 
-/** 记录一轮用量并发布事件，返回成本归因结论 */
+/** 归因事件去重账本（容量覆盖长会话轮次与子代理轮次） */
+const turnUsageLedger = createUsageLedger();
+
+/**
+ * 记录一轮用量并发布事件，返回成本归因结论
+ *
+ * 带 usageKey 的重复调用只返回本次归因结果，不再重复发布归因事件。
+ */
 export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
   const errorFields = buildUsageErrorFields(input.error);
   // info 失败轮次记录错误摘要供调试包使用；成功轮次清空陈旧错误
@@ -104,6 +114,10 @@ export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
     resolution.price ? { [input.modelId]: resolution.price } : {},
     resolution.options,
   );
+  // info 同键重复归因：只返回结论，不重复发布事件与日志
+  if (input.usageKey && !turnUsageLedger.claim(input.usageKey)) {
+    return result;
+  }
   emitRuntimeEvent('chat.usage', {
     modelId: input.modelId,
     threadId: input.threadId,

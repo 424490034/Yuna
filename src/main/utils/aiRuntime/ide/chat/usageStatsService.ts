@@ -19,6 +19,7 @@ import {
 } from './usageStatsCore';
 import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
 import { buildUsageErrorFields } from './usageErrorCore';
@@ -39,12 +40,13 @@ import {
   type TurnContextMetricsAggregate,
 } from './contextReportCore';
 
-/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮） */
+/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮；team=团队轮） */
 export type IdeUsagePurpose =
   | 'turn'
   | 'cache-warm'
   | 'turn-error'
-  | 'subagent';
+  | 'subagent'
+  | 'team';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -71,8 +73,10 @@ export interface IdeUsageEvent {
   postCompactTokens?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
-  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集） */
+  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集；team=团队轮流量按父线程归集） */
   purpose?: IdeUsagePurpose;
+  /** 逻辑用量去重键（同一次结算重试/补账只入账一次；旧事件缺省） */
+  usageKey?: string;
   /** 失败时的 provider 错误消息（截断后；成功事件缺省） */
   errorMessage?: string;
   /** 失败时的 provider HTTP 状态码（有则记录） */
@@ -84,6 +88,9 @@ export interface IdeUsageEvent {
 /** 用量事件保留上限（超出淘汰最旧） */
 // info 事件滚动上限（覆盖 62 天保留期，降低淘汰导致的 rollup 与统计失真）；仅模块内使用，不导出
 const MAX_USAGE_EVENTS = 40000;
+
+/** 用量去重账本（按 usageKey 去重；容量与事件上限同量级，防无界增长） */
+const usageEventLedger = createUsageLedger({ maxKeys: MAX_USAGE_EVENTS });
 
 /** 用量保留天数（62 天裁剪；覆盖自然月与 30 天统计区间） */
 const USAGE_RETENTION_DAYS = 62;
@@ -291,6 +298,14 @@ export interface ThreadCacheMetrics {
   subagentCacheReadTokens: number;
   /** 子代理命中率（%）；无输入 null */
   subagentHitRate: number | null;
+  /** 团队轮次请求数（单列，不计入主会话命中率） */
+  teamTurns: number;
+  /** 团队轮输入总量 */
+  teamInputTokens: number;
+  /** 团队轮缓存读取 token */
+  teamCacheReadTokens: number;
+  /** 团队轮命中率（%）；无输入 null */
+  teamHitRate: number | null;
   /** 预热请求数 */
   warmRequests: number;
   /** 预热命中缓存读取 token */
@@ -316,6 +331,9 @@ export function aggregateThreadCacheMetrics(
   let subagentTurns = 0;
   let subagentInputTokens = 0;
   let subagentCacheReadTokens = 0;
+  let teamTurns = 0;
+  let teamInputTokens = 0;
+  let teamCacheReadTokens = 0;
   let warmRequests = 0;
   let warmCacheReadTokens = 0;
   for (const event of events) {
@@ -340,6 +358,13 @@ export function aggregateThreadCacheMetrics(
       subagentCacheReadTokens += event.cacheRead ?? 0;
       continue;
     }
+    // info 团队轮单列统计（与主会话缓存命中口径隔离）
+    if (event.purpose === 'team') {
+      teamTurns += 1;
+      teamInputTokens += event.input ?? 0;
+      teamCacheReadTokens += event.cacheRead ?? 0;
+      continue;
+    }
     turns += 1;
     inputTokens += event.input ?? 0;
     cacheReadTokens += event.cacheRead ?? 0;
@@ -357,6 +382,13 @@ export function aggregateThreadCacheMetrics(
     subagentHitRate:
       subagentInputTokens > 0
         ? Math.round((subagentCacheReadTokens / subagentInputTokens) * 10000) / 100
+        : null,
+    teamTurns,
+    teamInputTokens,
+    teamCacheReadTokens,
+    teamHitRate:
+      teamInputTokens > 0
+        ? Math.round((teamCacheReadTokens / teamInputTokens) * 10000) / 100
         : null,
     warmRequests,
     warmCacheReadTokens,
@@ -414,9 +446,16 @@ export function readThreadTurnContextMetrics(
   return aggregateTurnContextMetrics(samples);
 }
 
-/** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */
+/**
+ * 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘）
+ *
+ * 带 usageKey 的事件按逻辑用量去重：同键重复提交（重试/补账重入）不再入账。
+ */
 export function recordUsageEvent(event: IdeUsageEvent): void {
   if (resolveStorageTarget().mode === 'disabled') {
+    return;
+  }
+  if (event.usageKey && !usageEventLedger.claim(event.usageKey)) {
     return;
   }
   const cutoff = retentionCutoffMs();
@@ -530,6 +569,7 @@ export function clearIdeUsageStore(): void {
   // info 清空即丢弃语义：取消挂起定时器并丢弃未落盘累积，避免旧数据复活写回
   usagePersistCadence.dispose();
   pendingShape = null;
+  usageEventLedger.clear();
   usageStore.delete(StoreStorageKey.IdeYunaUsageStore);
   const target = resolveStorageTarget();
   if (target.mode === 'file') {

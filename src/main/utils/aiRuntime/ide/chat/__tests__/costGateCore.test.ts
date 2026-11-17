@@ -337,6 +337,69 @@ describe('累计与有态宿主', () => {
     ).toBeDefined();
   });
 
+  it('宿主 recordTurn：同一 usageKey 重复结算只计一次，重复快照标记 duplicate', () => {
+    const store = createCostGateStore();
+    const input = {
+      threadId: 't-dedup',
+      modelId: 'test-model',
+      usage: { inputTokens: 1_000_000, outputTokens: 0 },
+      pricing: [price({ input: 1 })],
+      ctx: ctxUsd,
+    };
+    const first = store.recordTurn({ ...input, usageKey: 'subagent:ta-1#round-1' });
+    expect(first.duplicate).toBeUndefined();
+    expect(first.sessionSpent).toBe(1);
+    const second = store.recordTurn({ ...input, usageKey: 'subagent:ta-1#round-1' });
+    expect(second.duplicate).toBe(true);
+    expect(second.turnCost).toBe(0);
+    expect(second.sessionSpent).toBe(1);
+    // info 下一次真正的新用量继续累加
+    const third = store.recordTurn({ ...input, usageKey: 'subagent:ta-1#round-2' });
+    expect(third.duplicate).toBeUndefined();
+    expect(third.sessionSpent).toBe(2);
+  });
+
+  it('宿主 recordTurn：失败/中止补账与新用量同键不双计（补账路径可安全重入）', () => {
+    const store = createCostGateStore();
+    const failedUsage = { inputTokens: 500_000, outputTokens: 0 };
+    const first = store.recordTurn({
+      threadId: 't-abort',
+      modelId: 'test-model',
+      usage: failedUsage,
+      pricing: [price({ input: 1, output: 1 })],
+      ctx: ctxUsd,
+      usageKey: 'subagent:ta-2#round-1',
+    });
+    const replay = store.recordTurn({
+      threadId: 't-abort',
+      modelId: 'test-model',
+      usage: failedUsage,
+      pricing: [price({ input: 1, output: 1 })],
+      ctx: ctxUsd,
+      usageKey: 'subagent:ta-2#round-1',
+    });
+    expect(first.sessionSpent).toBeCloseTo(0.5, 9);
+    expect(replay.duplicate).toBe(true);
+    expect(replay.sessionSpent).toBeCloseTo(first.sessionSpent, 9);
+  });
+
+  it('宿主 recordTurn：去重键按线程隔离，父子会话同键各自入账', () => {
+    const store = createCostGateStore();
+    const base = {
+      modelId: 'test-model',
+      usage: { inputTokens: 1_000_000, outputTokens: 0 },
+      pricing: [price({ input: 1 })],
+      ctx: ctxUsd,
+      usageKey: 'round-1',
+    };
+    const parent = store.recordTurn({ ...base, threadId: 'parent-1' });
+    const child = store.recordTurn({ ...base, threadId: 'child-1' });
+    expect(parent.duplicate).toBeUndefined();
+    expect(child.duplicate).toBeUndefined();
+    expect(parent.sessionSpent).toBe(1);
+    expect(child.sessionSpent).toBe(1);
+  });
+
   it('宿主容量守卫：超出线程上限淘汰最旧线程（防无界增长）', () => {
     const store = createCostGateStore({ maxThreads: 2 });
     const budgets: CostGateBudgets = { currency: 'USD', sessionBudget: 0.1, dailyBudget: 0 };
