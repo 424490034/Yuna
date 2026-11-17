@@ -71,4 +71,30 @@ describe('git:commitSelective', () => {
 		expect(resp.summary).toContain('Selected:');
 		expect(repo.git(['rev-parse', 'HEAD']).trim()).toBe(before);
 	});
+
+	it('only 收敛路径、drop 移除选择后只提交保留内容', async () => {
+		const journal = journalForThread(threadId);
+		await recordTextEdit(journal, {
+			agent: 'main',
+			path: path.join(repo.dir, 'a.txt'),
+			before: repo.read('a.txt'),
+			after: 'one\nAGENT\n',
+		});
+		repo.write('a.txt', 'one\nAGENT\n');
+		await recordTextEdit(journal, {
+			agent: 'main',
+			path: path.join(repo.dir, 'b.txt'),
+			before: null,
+			after: 'b agent\n',
+		});
+		repo.write('b.txt', 'b agent\n');
+
+		const resp = await gitOpsSelectiveHandlers['git:commitSelective'](
+			{ cwd: repo.dir, topLevel: repo.dir, rootKey: 'main' },
+			[{ threadId, agentId: 'main', subject: 'feat: only a', only: ['a.txt'], drop: ['b.txt'] }],
+		);
+		expect(resp).toMatchObject({ ok: true, mode: 'commit', paths: ['a.txt'] });
+		expect(repo.git(['show', 'HEAD:a.txt']).trim()).toBe('one\nAGENT');
+		expect(repo.git(['status', '--porcelain'])).toContain('b.txt');
+	});
 });
