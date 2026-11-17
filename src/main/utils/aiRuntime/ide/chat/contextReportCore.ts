@@ -577,8 +577,11 @@ export function formatContextPromptSourceReport(report: ContextPromptSourceRepor
     }
     for (const item of section.items) {
       const position = item.position ? ` · ${item.position}` : '';
+      const range = item.range
+        ? ` · @${item.range.segmentId}[${item.range.start}-${item.range.end}]`
+        : '';
       const markers = item.markers?.length ? ` · ${item.markers.join(' ')}` : '';
-      lines.push(`    - ${item.label}${position}：${item.tokens} token${markers}`);
+      lines.push(`    - ${item.label}${position}：${item.tokens} token${range}${markers}`);
     }
   }
   if (report.notices.length > 0) {

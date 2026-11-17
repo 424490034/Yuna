@@ -230,6 +230,9 @@ describe('buildContextSourceReport', () => {
     expect(
       segments[1].text.slice(item?.range?.start, item?.range?.end),
     ).toBe(sources[0].fragment);
+    expect(formatContextPromptSourceReport(report)).toContain(
+      `@project[${item?.range?.start}-${item?.range?.end}]`,
+    );
     expect(report.complete).toBe(true);
   });
 
