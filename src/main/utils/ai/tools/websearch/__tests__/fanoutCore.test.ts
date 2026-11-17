@@ -6,6 +6,7 @@ import {
   canonicalResultKey,
   mergeConsensusResults,
   normalizeFanoutBudget,
+  resolveFanoutBudgetForTimeout,
   runFanoutTasks,
   type FanoutTask,
 } from '../fanoutCore';
@@ -37,6 +38,26 @@ describe('normalizeFanoutBudget 预算规范化', () => {
   it('保证硬截止不小于软截止', () => {
     const budget = normalizeFanoutBudget({ softDeadlineMs: 500, hardDeadlineMs: 100 });
     expect(budget.hardDeadlineMs).toBe(500);
+  });
+});
+
+describe('resolveFanoutBudgetForTimeout 超时预算', () => {
+  it('按检索超时设置硬截止并收敛软截止', () => {
+    const budget = resolveFanoutBudgetForTimeout(120_000);
+    expect(budget.hardDeadlineMs).toBe(120_000);
+    expect(budget.softDeadlineMs).toBeLessThanOrEqual(budget.hardDeadlineMs);
+  });
+
+  it('短超时不会把软截止放大到硬截止之外', () => {
+    const budget = resolveFanoutBudgetForTimeout(2_000);
+    expect(budget.softDeadlineMs).toBe(2_000);
+    expect(budget.hardDeadlineMs).toBe(2_000);
+  });
+
+  it('非法超时回退默认预算', () => {
+    const budget = resolveFanoutBudgetForTimeout(undefined);
+    expect(budget.hardDeadlineMs).toBeGreaterThan(0);
+    expect(budget.softDeadlineMs).toBeGreaterThan(0);
   });
 });
 
@@ -73,7 +94,8 @@ describe('runFanoutTasks 扇出调度', () => {
     });
     expect(outcome.successes.map((item) => item.id)).toEqual(['fast']);
     expect(outcome.stragglers).toEqual(['slow']);
-    expect(outcome.timedOut).toBe(true);
+    // info 软截止提前返回不是总超时，不能把仍在运行的源误判为超时失败
+    expect(outcome.timedOut).toBe(false);
   });
 
   it('软截止无成功时继续等到首个成功', async () => {

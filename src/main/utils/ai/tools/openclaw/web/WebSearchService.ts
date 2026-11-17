@@ -9,6 +9,7 @@ import type {
   WebSearchProviderDriver,
   WebSearchCheckProviderRequest,
   WebSearchCheckProviderResponse,
+  WebSearchFailureDetail,
 } from '../../_shared/webSearchTypes';
 import {
   createWebSearchProvider,
@@ -23,6 +24,7 @@ import { CapabilityNotSupportedError } from './utils/errors';
 import {
   runEngineSearch,
   assertEngineOutcome,
+  type ProviderFailureRecord,
 } from '../../websearch/engine';
 import { resolveSearchTimeoutMs } from '../../websearch/timeoutCore';
 import { fetchUrlContents } from '../../websearch/fetch';
@@ -54,6 +56,30 @@ const DEFAULT_PROVIDER_MAP: Partial<
   searchKeywords: 'zhipu',
   fetchUrls: 'fetch',
 };
+
+/**
+ * 失败源记录转响应详情（同源同类失败只保留一条）
+ * @param failures 引擎/扇出失败记录
+ * @returns 去重后的失败源详情
+ */
+function toFailureDetails(failures: readonly ProviderFailureRecord[]): WebSearchFailureDetail[] {
+  const seen = new Set<string>();
+  const details: WebSearchFailureDetail[] = [];
+  for (const failure of failures) {
+    const providerId = failure.providerId.trim();
+    const message = failure.message.replace(/\s+/g, ' ').trim();
+    if (!providerId || !message) {
+      continue;
+    }
+    const key = `${providerId}\u0000${message}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    details.push({ providerId, message: message.slice(0, 240) });
+  }
+  return details;
+}
 
 /**
  * WebSearch 服务
@@ -98,6 +124,7 @@ export class WebSearchService {
         results: fanout.results,
         errors: fanout.failures.map((failure) => `${failure.providerId}: ${failure.message}`),
         providerIds: fanout.providerIds,
+        failures: fanout.failures,
       };
     }
     // 全部失败则抛出
@@ -127,6 +154,7 @@ export class WebSearchService {
         content: item.content,
         sourceInput: item.sourceInput,
       })),
+      ...(merged.failures.length > 0 ? { failures: toFailureDetails(merged.failures) } : {}),
     };
   }
 

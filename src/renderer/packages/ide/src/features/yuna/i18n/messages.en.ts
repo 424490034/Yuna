@@ -2246,6 +2246,7 @@ export const messagesEn: Record<string, string> = {
   'settings.builtinTools.field.listTooltip': 'One directory path per line',
   'settings.builtinTools.ws.intro': 'Providers with a key are preferred; without configuration it falls back to free sources, so web search works out of the box.',
   'settings.builtinTools.ws.defaultProvider': 'Default provider',
+  'settings.builtinTools.ws.timeoutSeconds': 'Search timeout (seconds)',
   'settings.builtinTools.ws.defaultAuto': 'Auto (configured first, free sources fallback)',
   'settings.builtinTools.ws.groupCn': 'Chinese providers',
   'settings.builtinTools.ws.groupGlobal': 'Global providers',

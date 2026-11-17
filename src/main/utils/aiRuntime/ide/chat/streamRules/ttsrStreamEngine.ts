@@ -8,8 +8,11 @@
 import { buildTtsrCorrectionInstruction } from './ttsrCorrectionText';
 import { scanTtsrRule } from './ttsrRuleScanner';
 import {
+  TTSR_STREAM_EXCERPT_MAX_CHARS,
   TTSR_STREAM_MAX_CORRECTIONS,
   type CompiledTtsrStreamRule,
+  type TtsrAstMatcher,
+  type TtsrAstSnapshotInput,
   type TtsrStreamDecision,
   type TtsrStreamMatch,
   type TtsrStreamNotice,
@@ -47,6 +50,8 @@ export interface TtsrStreamEngineOptions {
   holdbackChars: number;
   /** 单流缓冲上限 */
   maxBufferChars: number;
+  /** ast-grep 匹配器（缺省不做结构匹配） */
+  astMatcher?: TtsrAstMatcher;
   /** 遥测回调 */
   onTelemetry?: (event: TtsrStreamTelemetryEvent) => void;
 }
@@ -64,15 +69,22 @@ export class TtsrStreamRuleEngine {
   readonly #holdbackChars: number;
   /** 单流缓冲上限 */
   readonly #maxBufferChars: number;
+  /** ast-grep 匹配器 */
+  readonly #astMatcher?: TtsrAstMatcher;
   /** 遥测回调 */
   readonly #onTelemetry?: (event: TtsrStreamTelemetryEvent) => void;
   /** 活跃流 */
   readonly #streams = new Map<string, StreamRuntime>();
+  /** 本轮已触发过 once 规则的规则名（跨正文/思考/工具流） */
+  readonly #firedOnce = new Set<string>();
+  /** 结构快照去重（流标识 → 上次快照） */
+  readonly #lastAstSnapshots = new Map<string, string>();
 
   constructor(options: TtsrStreamEngineOptions) {
     this.#rules = options.rules;
     this.#holdbackChars = options.holdbackChars;
     this.#maxBufferChars = options.maxBufferChars;
+    this.#astMatcher = options.astMatcher;
     this.#onTelemetry = options.onTelemetry;
   }
 
@@ -103,7 +115,17 @@ export class TtsrStreamRuleEngine {
     const matches: TtsrStreamMatch[] = [];
     const notices: TtsrStreamNotice[] = [];
     for (const rule of this.#rules) {
-      if (!rule.scopes.has(input.source)) {
+      if (!rule.scopes.has(input.source) || rule.question || rule.patterns.length === 0) {
+        continue;
+      }
+      if (rule.repeat === 'once' && this.#firedOnce.has(rule.name)) {
+        this.#emit({
+          kind: 'repeat_suppressed',
+          ruleName: rule.name,
+          streamKey: input.streamKey,
+          source: input.source,
+          action: rule.action,
+        });
         continue;
       }
       const runtime = this.#getRuleRuntime(state, rule);
@@ -116,6 +138,9 @@ export class TtsrStreamRuleEngine {
       });
       matches.push(...scanned.matches);
       notices.push(...scanned.notices);
+      if (scanned.matches.length > 0 && rule.repeat === 'once') {
+        this.#firedOnce.add(rule.name);
+      }
       if (state.interrupted) {
         break;
       }
@@ -129,14 +154,111 @@ export class TtsrStreamRuleEngine {
     });
   }
 
+  /**
+   * 投喂工具快照并执行 ast-grep 结构匹配
+   * @param input 快照与关联文件信息
+   * @returns 命中与校正提示（可中断）
+   */
+  async pushAstSnapshot(input: TtsrAstSnapshotInput): Promise<TtsrStreamDecision> {
+    if (!this.#astMatcher) {
+      return emptyDecision('');
+    }
+    const snapshot = input.snapshot;
+    if (snapshot.trim().length === 0) {
+      return emptyDecision('');
+    }
+    // info 相同快照不重复跑结构匹配（工具参数常只变无关字段）
+    if (this.#lastAstSnapshots.get(input.streamKey) === snapshot) {
+      return emptyDecision('');
+    }
+    this.#lastAstSnapshots.set(input.streamKey, snapshot);
+    const matches: TtsrStreamMatch[] = [];
+    const notices: TtsrStreamNotice[] = [];
+    for (const rule of this.#rules) {
+      if (!rule.scopes.has('tool') || rule.astPatterns.length === 0) {
+        continue;
+      }
+      if (rule.repeat === 'once' && this.#firedOnce.has(rule.name)) {
+        continue;
+      }
+      let matched = false;
+      try {
+        matched = await this.#astMatcher({
+          snapshot,
+          patterns: rule.astPatterns,
+          ...(input.filePath ? { filePath: input.filePath } : {}),
+          ...(input.toolName ? { toolName: input.toolName } : {}),
+        });
+      } catch {
+        this.#emit({
+          kind: 'rule_degraded',
+          ruleName: rule.name,
+          streamKey: input.streamKey,
+          source: 'tool',
+          reason: '结构匹配失败，已跳过',
+        });
+        continue;
+      }
+      if (!matched) {
+        continue;
+      }
+      const action = rule.action === 'replace' ? 'warn' : rule.action;
+      const match: TtsrStreamMatch = {
+        ruleName: rule.name,
+        action,
+        excerpt: snapshot.slice(0, TTSR_STREAM_EXCERPT_MAX_CHARS),
+        start: -1,
+        end: -1,
+        applied: false,
+        ...(rule.action === 'replace' ? { reason: '结构命中不支持替换，降级为提示' } : {}),
+      };
+      matches.push(match);
+      notices.push({
+        ruleName: rule.name,
+        action,
+        excerpt: match.excerpt,
+        correction: rule.correction ?? `请遵守规则「${rule.name}」，修正后继续。`,
+        ...(match.reason ? { reason: match.reason } : {}),
+      });
+      if (rule.repeat === 'once') {
+        this.#firedOnce.add(rule.name);
+      }
+      this.#emit({
+        kind: 'match',
+        ruleName: rule.name,
+        streamKey: input.streamKey,
+        source: 'tool',
+        action,
+        excerpt: match.excerpt,
+      });
+    }
+    if (matches.some((match) => match.action === 'interrupt')) {
+      const interruptNotices = notices.filter((notice) => notice.action === 'interrupt');
+      return {
+        text: '',
+        matches,
+        notices,
+        interrupt: true,
+        interruptCorrection: buildTtsrCorrectionInstruction({
+          notices: interruptNotices,
+          attempt: input.correctionAttempt ?? 1,
+          maxAttempts: input.correctionMaxAttempts ?? TTSR_STREAM_MAX_CORRECTIONS,
+        }),
+      };
+    }
+    return { text: '', matches, notices, interrupt: false };
+  }
+
   /** 清空单条流状态 */
   resetStream(streamKey: string): void {
     this.#streams.delete(streamKey);
+    this.#lastAstSnapshots.delete(streamKey);
   }
 
-  /** 清空全部流状态 */
+  /** 清空全部流状态（每轮一次触发抑制保持不变） */
   resetAll(): void {
     this.#streams.clear();
+    this.#lastAstSnapshots.clear();
   }
 
   /** 取或创建流状态 */
