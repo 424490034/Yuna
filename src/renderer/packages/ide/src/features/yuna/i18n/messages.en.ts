@@ -3004,12 +3004,12 @@ export const messagesEn: Record<string, string> = {
   'settings.general.proxyNoProxy': 'Bypass list',
   'settings.general.proxyNoProxyHint':
   	'Comma- or space-separated hosts/domains that connect directly without the proxy; system NO_PROXY env is honored too. Localhost and private-network addresses always bypass.',
-  'settings.general.downloadProxyTitle': 'Local download proxy',
+  'settings.general.downloadProxyTitle': 'IDE internal download proxy',
   'settings.general.downloadProxyLead':
-  	'Configure a separate proxy for all IDE-internal downloads: local models, the conversion kernel, language servers, extensions, coding CLIs, and more. It is independent of the global model proxy; when disabled it falls back to the environment variable chain YUNA_PROXY → HTTPS_PROXY → ALL_PROXY, and connects directly when none is available.',
-  'settings.general.downloadProxyEnable': 'Enable local download proxy',
+  	'Applies only to IDE-internal download and update requests: local models, extension marketplace, plugin marketplace, language servers, coding CLIs, app updates, and fallback downloads when the Download Center is unavailable. It does not apply to Download Center tasks (configure those under Download Center → Settings → Proxy), and is independent of the global model proxy. When disabled it falls back to the environment variable chain YUNA_PROXY → HTTPS_PROXY → ALL_PROXY, and connects directly when none is available.',
+  'settings.general.downloadProxyEnable': 'Enable IDE internal download proxy',
   'settings.general.downloadProxyEnableHint':
-  	'When enabled, all IDE-internal downloads and download-related metadata requests (dependency manifests, checksums, update checks) go through this proxy by default.',
+  	'When enabled, IDE-internal download/update requests and related metadata requests (dependency manifests, checksums, update checks) go through this proxy by default. Download Center tasks are unaffected.',
   'settings.general.downloadProxyUrl': 'Proxy URL',
   'settings.general.downloadProxyUrlHint':
   	'Supports http:// https:// socks4:// socks5:// schemes, with optional credentials (http://user:pass@host:port).',

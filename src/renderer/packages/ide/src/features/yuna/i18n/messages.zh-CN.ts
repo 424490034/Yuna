@@ -2967,12 +2967,12 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.proxyNoProxy': '绕过列表',
   'settings.general.proxyNoProxyHint':
   	'逗号或空格分隔的主机/域名，命中时不走代理直连；同时兼容系统环境变量 NO_PROXY。localhost 与内网地址默认始终直连。',
-  'settings.general.downloadProxyTitle': '本地下载代理',
+  'settings.general.downloadProxyTitle': 'IDE 内部下载与更新代理',
   'settings.general.downloadProxyLead':
-  	'为 IDE 内部所有下载配置独立代理：本地模型、转换内核、语言服务、扩展与编码 CLI 等。与全局模型代理互不影响；关闭时回退环境变量链 YUNA_PROXY → HTTPS_PROXY → ALL_PROXY，无可用代理则直连。',
-  'settings.general.downloadProxyEnable': '启用本地下载代理',
+  	'仅作用于 IDE 内部的下载与更新请求：本地模型、扩展市场、插件市场、语言服务、编码 CLI 与应用更新，以及下载中心不可用时的回退下载。不作用于下载中心任务（下载任务请在「下载中心 → 设置 → 代理」单独配置）；与全局模型代理也互不影响。关闭时回退环境变量链 YUNA_PROXY → HTTPS_PROXY → ALL_PROXY，无可用代理则直连。',
+  'settings.general.downloadProxyEnable': '启用 IDE 内部下载代理',
   'settings.general.downloadProxyEnableHint':
-  	'开启后，IDE 内部全部下载与下载链路的元数据请求（依赖清单、校验值、更新检查）默认走此代理。',
+  	'开启后，IDE 内部的下载与更新请求以及相关元数据请求（依赖清单、校验值、更新检查）默认走此代理；下载中心任务不受影响。',
   'settings.general.downloadProxyUrl': '代理地址',
   'settings.general.downloadProxyUrlHint':
   	'支持 http:// https:// socks4:// socks5:// 协议，可携带账号密码（http://user:pass@host:port）。',

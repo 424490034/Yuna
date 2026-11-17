@@ -13,7 +13,7 @@ export type GlobalProxySettings = {
 	useSystemProxy?: boolean;
 };
 
-/** 本地下载代理设置（IDE 设置快照顶层 downloadProxySettings 键） */
+/** IDE 内部下载与更新代理设置（不含下载中心任务；IDE 设置快照顶层 downloadProxySettings 键） */
 export type DownloadProxySettings = GlobalProxySettings;
 
 /** 每提供商代理覆盖模式：继承全局 / 直连不代理 / 自定义代理 */
@@ -47,7 +47,7 @@ export const DEFAULT_GLOBAL_PROXY_SETTINGS: GlobalProxySettings = {
 	useSystemProxy: false,
 };
 
-/** 本地下载代理默认值（关闭代理） */
+/** IDE 内部下载代理默认值（关闭代理） */
 export const DEFAULT_DOWNLOAD_PROXY_SETTINGS: DownloadProxySettings = {
 	...DEFAULT_GLOBAL_PROXY_SETTINGS,
 };
@@ -113,7 +113,7 @@ export function sanitizeGlobalProxySettings(raw: unknown): GlobalProxySettings {
 	};
 }
 
-/** 归一化本地下载代理设置：非对象回落默认值，字段逐项净化 */
+/** 归一化 IDE 内部下载代理设置：非对象回落默认值，字段逐项净化 */
 export function sanitizeDownloadProxySettings(raw: unknown): DownloadProxySettings {
 	return sanitizeGlobalProxySettings(raw);
 }

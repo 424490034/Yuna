@@ -297,6 +297,7 @@ export const messagesZhCN: Record<string, string> = {
   "Download limit": "下载限速",
   "Download metadata only": "仅下载元数据",
   "Download progress": "下载进度",
+  "Download Center proxy only affects Download Center tasks; configure IDE-internal downloads and app updates in Settings → General → IDE internal download proxy": "此代理仅作用于下载中心任务；IDE 内部下载与应用更新请在「设置 → 通用 → IDE 内部下载与更新代理」中配置",
   "Download proxy applied": "已应用下载代理",
   "Download speed": "下载速度",
   "Download started": "已开始下载",
