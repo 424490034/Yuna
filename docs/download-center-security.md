@@ -69,6 +69,7 @@
 - 传递依赖通过 `pnpm.overrides` 固定到修复版本：`proxy-addr`、`adm-zip`、`body-parser@1`、`brace-expansion@1`、`follow-redirects`、`fstream`、`js-yaml@3/4`、`sharp`、`axios`。
 - `xlsx` 的 npm 版本无修复版本，改为 SheetJS 官方发布包 `0.20.3`。
 - `pdfjs-dist` 升级为 ESM legacy 构建；Jest 无法直接加载 `.mjs`，真实抽取改由 `pnpm run smoke:pdf` 在 Node/CI 中验证。
+- Docker 生产依赖清单同步升级 `axios`、`tar`、`zod` 并覆盖 `proxy-addr`、`body-parser`；独立 npm 审计快照为 critical 0 / high 0 / moderate 2。
 
 ## 8. 回归用例
 
