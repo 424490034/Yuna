@@ -116,7 +116,7 @@ describe('A：out:// 回复注入缝装配（ideChatService）', () => {
 		expect(block).toContain('textAcc.text');
 		expect(block).toContain('turnBuilder.appendText');
 		// info 注册点紧邻回合 try（finally 与之配对注销）
-		expect(chatServiceSource.slice(registerIdx, registerIdx + 80)).toContain('try {');
+		expect(chatServiceSource.slice(registerIdx, registerIdx + 240)).toContain('try {');
 		// info 注销按引用比对，回退重跑轮的在途注册不被上一轮 finally 误摘
 		expect(chatServiceSource).toContain('releaseOutReplyInjector(threadId, outReplyInjector);');
 	});

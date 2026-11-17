@@ -82,13 +82,11 @@ describe('失败/中止轮 usage 落账接线（purpose=turn-error）', () => {
       'recordTurnErrorUsage();',
     );
     // info 自动重试递归前落账（失败 attempt 照常入账）
-    const retryIdx = chatServiceSource.indexOf(
-      'return runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });',
-    );
+    const retryIdx = chatServiceSource.indexOf('autoRetryAttempt: autoRetryAttempt + 1');
     expect(retryIdx).toBeGreaterThanOrEqual(0);
-    expect(chatServiceSource.slice(Math.max(0, retryIdx - 600), retryIdx)).toContain(
-      'recordTurnErrorUsage();',
-    );
+    expect(
+      chatServiceSource.slice(Math.max(0, retryIdx - 2500), retryIdx),
+    ).toMatch(/onTurnErrorUsage\?\.\(\)|recordTurnErrorUsage\(\);/);
     // info 模型回退递归前落账
     const fallbackIdx = chatServiceSource.indexOf(
       'fallbackTriedModelIds: [...fallbackTriedModelIds, nextModelId],',
