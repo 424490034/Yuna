@@ -13,6 +13,7 @@ import { createHistoryStore } from './history/historyStore';
 import { logError, logInfo } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
 import { createBridgeRuntime } from './bridgeSecure';
+import { closeMdxpEventStreams } from './mdxp/sse';
 
 /**
  * 启动 Headless Server
@@ -116,6 +117,8 @@ const main = async (): Promise<void> => {
   const shutdown = (signal: string): void => {
     logInfo(`received ${signal}, shutting down`);
     clearInterval(historyTimer);
+    // info 先收尾事件流：SSE 长连接不结束会拖住 server.close 直到强制超时
+    closeMdxpEventStreams();
     bridge?.close();
     server.close((error) => {
       if (error) {
