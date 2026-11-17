@@ -1,35 +1,20 @@
 /** 六期 Wave 0 X1 基线采集入口：真实启动 IDE，运行场景并落盘 JSON。 */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createAppClient } from './client';
-
-/** 创建直连 nodeServer 的指标调用器，绕过渲染壳通道缓存。 */
-function createNodeServerInvoker(port: number) {
-  return async (channel: string, ...args: unknown[]): Promise<unknown> => {
-    const response = await fetch(`http://127.0.0.1:${port}/api/ide/chat/rpc`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: channel, args }),
-    });
-    if (!response.ok) {
-      throw new Error(`nodeServer ${channel} 失败: ${response.status}`);
-    }
-    return (await response.json()) as unknown;
-  };
-}
+import { createAppClient, createNodeServerInvoker } from './client';
 import {
   aggregateLatencyTurns,
-  readLatencyTurns,
-  readThreadCacheMetrics,
   readUsageFacts,
-  type BaselineSnapshot,
 } from './metrics';
 import { CACHE_DIR, LAUNCH_LOG, connectCdp, killTree, launchIde, sleep, waitReady } from './runtime';
 import {
-  DEFAULT_SCENARIO_IDS,
+  SUPPORTED_SCENARIO_IDS,
   runScenarios,
-  type ScenarioDeps,
 } from './scenarios';
+import {
+  prepareAuxProbe,
+  type AuxProbeContext,
+} from './auxProbe';
 import {
   assertIdeToolPrerequisites,
   createFixtures,
@@ -41,11 +26,7 @@ import {
   settingsSetPath,
   waitForApp,
 } from './setup';
-
-/** 读取核对项名称（缺失时返回占位）。 */
-function asAuditName(value: unknown): string {
-  return isRecord(value) && typeof value.name === 'string' ? value.name : 'unknown';
-}
+import { createCapture, createScenarioDeps } from './wiring';
 
 /** 执行完整基线采集。 */
 async function main(): Promise<void> {
@@ -55,7 +36,7 @@ async function main(): Promise<void> {
     return;
   }
   const invalid = options.scenarioIds.filter(
-    (id) => !DEFAULT_SCENARIO_IDS.includes(id as (typeof DEFAULT_SCENARIO_IDS)[number]),
+    (id) => !SUPPORTED_SCENARIO_IDS.includes(id as (typeof SUPPORTED_SCENARIO_IDS)[number]),
   );
   if (invalid.length > 0) {
     throw new Error(`未知场景: ${invalid.join(',')}`);
@@ -66,6 +47,15 @@ async function main(): Promise<void> {
   let cdp: Awaited<ReturnType<typeof connectCdp>> | undefined;
   let nodeServerPort = 0;
   let modelId = '';
+  let auxProbe: AuxProbeContext | undefined;
+  // info S6 依赖真实本地端点：先起探针服务，再把账户写入调试 userData 供模型解析链读取
+  if (options.scenarioIds.includes('auxservice')) {
+    const userDataDir = path.resolve('node_modules/.cache/yuna-debug-userdata-omp-baseline');
+    auxProbe = (await prepareAuxProbe(userDataDir)) ?? undefined;
+    if (auxProbe) {
+      console.log(`auxProbe=${auxProbe.accountId}:${auxProbe.port} entry=${auxProbe.entryId}`);
+    }
+  }
   assertIdeToolPrerequisites();
   const launcher = launchIde();
   try {
@@ -106,34 +96,20 @@ async function main(): Promise<void> {
       throw new Error('threads:create 未返回 id');
     }
     await app.invoke('threads:rename', threadId, `OMP-BASELINE-${Date.now()}`);
-    const capture = async (): Promise<BaselineSnapshot> => {
-      const usage = await metricsInvoke('usageStats:range', {
-        fromMs: runStartedAt,
-        toMs: Date.now() + 60_000,
-      });
-      if (isRecord(usage) && usage.ok === false) {
-        throw new Error(`usageStats:range 不可用: ${JSON.stringify(usage).slice(0, 300)}`);
-      }
-      const threadRaw = await metricsInvoke('usageStats:threadMetrics', threadId);
-      const latencyRaw = await metricsInvoke('chat:latencyMetrics', { threadId, limit: 20 });
-      if (options.debug) {
-        console.error('[baseline] threadMetrics', JSON.stringify(threadRaw).slice(0, 800));
-        console.error('[baseline] latencyMetrics', JSON.stringify(latencyRaw).slice(0, 800));
-      }
-      return {
-        usage: readUsageFacts(usage),
-        thread: readThreadCacheMetrics(threadRaw),
-        turns: readLatencyTurns(latencyRaw),
-      };
-    };
-    const deps: ScenarioDeps = {
-      invoke: app.invoke,
-      sendAndWait: (prompt, mode, timeoutMs) =>
-        app.sendAndWait({ threadId, prompt, mode, timeoutMs }),
-      readMessages: () => app.readMessages(threadId),
+    const capture = createCapture({
+      metricsInvoke,
+      threadId,
+      runStartedAt,
+      debug: options.debug,
+    });
+    const deps = createScenarioDeps({
+      app,
       capture,
+      threadId,
       fixtureDir,
-    };
+      workspaceRoot,
+      ...(auxProbe ? { auxProbe } : {}),
+    });
     const results = await runScenarios({ deps, selectedIds: options.scenarioIds });
     const finalCapture = await capture();
     // info 指标核对：账本/事实/延迟/压缩/等待/浏览器一次回读，失败不掩盖场景结果
@@ -198,7 +174,13 @@ async function main(): Promise<void> {
           (entry) => isRecord(entry) && entry.ok === false,
         );
         if (failedChecks.length > 0) {
-          console.log(`auditFailed=${failedChecks.map((entry) => asAuditName(entry)).join(',')}`);
+          console.log(
+            `auditFailed=${failedChecks
+              .map((entry) =>
+                isRecord(entry) && typeof entry.name === 'string' ? entry.name : 'unknown',
+              )
+              .join(',')}`,
+          );
         }
       }
     }
@@ -224,6 +206,13 @@ async function main(): Promise<void> {
       cdp?.ws.close();
     } catch {
       // CDP 已关闭时忽略。
+    }
+    if (auxProbe) {
+      try {
+        auxProbe.restore();
+      } finally {
+        await auxProbe.close();
+      }
     }
     killTree(launcher.pid);
   }

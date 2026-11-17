@@ -2,6 +2,21 @@
 import type { CdpClient } from './runtime';
 import { poll, sleep } from './runtime';
 
+/** 创建直连 nodeServer 的指标调用器，绕过渲染壳通道缓存。 */
+export function createNodeServerInvoker(port: number) {
+  return async (channel: string, ...args: unknown[]): Promise<unknown> => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/ide/chat/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: channel, args }),
+    });
+    if (!response.ok) {
+      throw new Error(`nodeServer ${channel} 失败: ${response.status}`);
+    }
+    return (await response.json()) as unknown;
+  };
+}
+
 /** 应用客户端。 */
 export interface AppClient {
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
@@ -20,40 +35,6 @@ export interface SendAndWaitArgs {
 /** 判断未知值是否为普通对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** 从结构化消息里展开可读文本。 */
-function flattenText(value: unknown, output: string[] = []): string[] {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        flattenText(JSON.parse(trimmed) as unknown, output);
-        return output;
-      } catch {
-        // 普通字符串保留原文。
-      }
-    }
-    if (trimmed) {
-      output.push(trimmed);
-    }
-    return output;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      flattenText(item, output);
-    }
-    return output;
-  }
-  if (!isRecord(value)) {
-    return output;
-  }
-  for (const key of ['text', 'content', 'output', 'parts', 'result']) {
-    if (key in value) {
-      flattenText(value[key], output);
-    }
-  }
-  return output;
 }
 
 /** 只提取 assistant 文本片段，避免工具结果干扰完成判定。 */
@@ -162,7 +143,8 @@ export function createAppClient(args: { cdp: CdpClient; modelId: string }): AppC
           }
           const latency = await readLatencyIds(input.threadId);
           const finished = [...latency].some((turnId) => !beforeLatency.has(turnId));
-          const idleLongEnough = Boolean(stable) && Date.now() - stableAt >= 5000;
+          // info 空闲兜底必须显著长于正常收尾：短兜底会在上一轮尚未记账时提前进入下一轮，导致两轮被合并
+          const idleLongEnough = Boolean(stable) && Date.now() - stableAt >= 60_000;
           return { latest, finished: finished || (idleLongEnough && messages.length > before) };
         },
         (value) => value.finished,
