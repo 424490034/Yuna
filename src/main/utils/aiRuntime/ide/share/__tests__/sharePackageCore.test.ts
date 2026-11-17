@@ -33,6 +33,16 @@ describe('分享包导入导出接口', () => {
     expect(created.text).not.toContain('sk-abcdefghijklmnopqrstuvwxyz');
   });
 
+  it('口令加密创建后可读回一致', () => {
+    const created = createSharePackage(createSampleSnapshot(), { passphrase: '分享口令' });
+    const read = readSharePackage(created.text, { passphrase: '分享口令' });
+
+    expect(created.encrypted).toBe(true);
+    expect(read.encrypted).toBe(true);
+    expect(read.snapshot).toEqual(created.snapshot);
+    expect(created.text).not.toContain('排查登录问题');
+  });
+
   it('可显式关闭脱敏以保留原始载荷', () => {
     const created = createSharePackage(createSampleSnapshot(), { redact: false });
 

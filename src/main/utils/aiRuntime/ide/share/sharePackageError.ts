@@ -14,7 +14,9 @@ export type SharePackageErrorCode =
   | 'INVALID_ENCODING'
   | 'CHECKSUM_MISMATCH'
   | 'PAYLOAD_TOO_LARGE'
-  | 'INVALID_PAYLOAD';
+  | 'INVALID_PAYLOAD'
+  | 'MISSING_PASSPHRASE'
+  | 'DECRYPT_FAILED';
 
 /** 分享包错误 */
 export class SharePackageError extends Error {

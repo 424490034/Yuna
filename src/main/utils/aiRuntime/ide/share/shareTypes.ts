@@ -38,6 +38,12 @@ export interface ShareMessage {
   toolArguments?: Record<string, unknown>;
   /** 工具结果（自由文本） */
   toolResult?: string;
+  /** 模型回放明文载荷（opaque，分享时丢弃） */
+  providerPayload?: unknown;
+  /** 扩展细节载荷（opaque，分享时丢弃） */
+  details?: unknown;
+  /** 扩展数据载荷（opaque，分享时丢弃） */
+  data?: unknown;
 }
 
 /** 可分享快照 */
@@ -54,6 +60,8 @@ export interface ShareSnapshot {
   context: ShareContext;
   /** 消息列表 */
   messages: ShareMessage[];
+  /** 未类型化载荷（opaque，分享时丢弃） */
+  opaque?: Record<string, unknown>;
 }
 
 /** 脱敏统计 */
@@ -82,12 +90,16 @@ export interface ShareRedactionResult {
 export interface ShareSealOptions {
   /** 最大载荷字节数 */
   maxPayloadBytes?: number;
+  /** 加密口令（提供时使用 AES-GCM 加密） */
+  passphrase?: string;
 }
 
 /** 导入选项 */
 export interface ShareOpenOptions {
   /** 最大载荷字节数 */
   maxPayloadBytes?: number;
+  /** 解密口令（加密包必填） */
+  passphrase?: string;
 }
 
 /** 密封结论 */
@@ -98,6 +110,8 @@ export interface ShareSealResult {
   payloadBytes: number;
   /** 载荷校验值 */
   checksum: string;
+  /** 是否 AES-GCM 加密 */
+  encrypted: boolean;
 }
 
 /** 导入结论 */
@@ -110,6 +124,8 @@ export interface ShareOpenResult {
   checksum: string;
   /** 包格式版本 */
   formatVersion: number;
+  /** 是否 AES-GCM 加密 */
+  encrypted: boolean;
 }
 
 /** 创建分享包选项 */
@@ -118,6 +134,8 @@ export interface CreateSharePackageOptions {
   redact?: boolean;
   /** 最大载荷字节数 */
   maxPayloadBytes?: number;
+  /** 加密口令（提供时使用 AES-GCM 加密） */
+  passphrase?: string;
 }
 
 /** 创建分享包结论 */

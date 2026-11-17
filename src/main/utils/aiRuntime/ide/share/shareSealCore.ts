@@ -7,9 +7,13 @@
  * - 所有失败都抛出带稳定错误码的中文错误。
  */
 
-import { createHash } from 'node:crypto';
-
 import { SharePackageError } from './sharePackageError';
+import {
+  openShareCipher,
+  sealShareCipher,
+  shareChecksum,
+  SHARE_ENCRYPTED_VERSION,
+} from './shareCryptoCore';
 import type {
   ShareOpenOptions,
   ShareOpenResult,
@@ -82,19 +86,42 @@ function normalizePackageText(text: string): string {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
 }
 
+/**
+ * 丢弃未类型化载荷
+ *
+ * @param snapshot 原始快照
+ * @returns 仅保留可逐字段处理的结构化快照
+ */
+export function stripOpaqueShareFields(snapshot: ShareSnapshot): ShareSnapshot {
+  const messages = snapshot.messages.map((message) => {
+    const { providerPayload: _providerPayload, details: _details, data: _data, ...rest } = message;
+    return rest;
+  });
+  const { opaque: _opaque, ...rest } = snapshot;
+  return { ...rest, messages };
+}
+
 /** 密封快照为三段文本 */
 export function sealSharePackage(snapshot: ShareSnapshot, options: ShareSealOptions = {}): ShareSealResult {
   const maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
-  const bytes = Buffer.from(JSON.stringify(snapshot), 'utf8');
+  // info opaque 载荷无法逐字段脱敏，密封前统一丢弃
+  const bytes = Buffer.from(JSON.stringify(stripOpaqueShareFields(snapshot)), 'utf8');
   if (bytes.byteLength > maxPayloadBytes) {
     throw new SharePackageError(
       'PAYLOAD_TOO_LARGE',
       `载荷超过上限：${bytes.byteLength} > ${maxPayloadBytes}`,
     );
   }
-  const checksum = createHash('sha256').update(bytes).digest('hex');
+  const passphrase = options.passphrase;
+  if (passphrase !== undefined && passphrase.length > 0) {
+    const bundle = sealShareCipher(bytes, passphrase);
+    const checksum = shareChecksum(bundle);
+    const text = `${SHARE_PACKAGE_MAGIC}/${SHARE_ENCRYPTED_VERSION}\n${bundle.toString('base64url')}\nsha256:${checksum}`;
+    return { text, payloadBytes: bytes.byteLength, checksum, encrypted: true };
+  }
+  const checksum = shareChecksum(bytes);
   const text = `${SHARE_PACKAGE_MAGIC}/${SHARE_PACKAGE_VERSION}\n${bytes.toString('base64url')}\nsha256:${checksum}`;
-  return { text, payloadBytes: bytes.byteLength, checksum };
+  return { text, payloadBytes: bytes.byteLength, checksum, encrypted: false };
 }
 
 /** 解析并校验密封包 */
@@ -113,10 +140,10 @@ export function openSharePackage(text: string, options: ShareOpenOptions = {}): 
     throw new SharePackageError('MALFORMED_PACKAGE', '分享包缺少载荷或校验段');
   }
   const version = Number(header[2]);
-  if (version !== SHARE_PACKAGE_VERSION) {
+  if (version !== SHARE_PACKAGE_VERSION && version !== SHARE_ENCRYPTED_VERSION) {
     throw new SharePackageError(
       'UNSUPPORTED_VERSION',
-      `分享包版本不兼容：${version}（支持 ${SHARE_PACKAGE_VERSION}）`,
+      `分享包版本不兼容：${version}（支持 ${SHARE_PACKAGE_VERSION} / ${SHARE_ENCRYPTED_VERSION}）`,
     );
   }
   const checksumMatch = CHECKSUM_RE.exec(lines[2]);
@@ -131,27 +158,41 @@ export function openSharePackage(text: string, options: ShareOpenOptions = {}): 
   if (bytes.byteLength === 0) {
     throw new SharePackageError('INVALID_ENCODING', '分享包载荷编码非法');
   }
-  if (bytes.byteLength > maxPayloadBytes) {
-    throw new SharePackageError(
-      'PAYLOAD_TOO_LARGE',
-      `载荷超过上限：${bytes.byteLength} > ${maxPayloadBytes}`,
-    );
-  }
-  const actual = createHash('sha256').update(bytes).digest('hex');
+  const actual = shareChecksum(bytes);
   if (actual !== checksumMatch[1]) {
     throw new SharePackageError('CHECKSUM_MISMATCH', '分享包校验和不匹配');
   }
+  const encrypted = version === SHARE_ENCRYPTED_VERSION;
+  let plaintext: Buffer = bytes;
+  if (encrypted) {
+    const passphrase = options.passphrase;
+    if (!passphrase) {
+      throw new SharePackageError('MISSING_PASSPHRASE', '加密分享包需要口令');
+    }
+    try {
+      plaintext = openShareCipher(bytes, passphrase);
+    } catch {
+      throw new SharePackageError('DECRYPT_FAILED', '分享包解密失败：口令错误或载荷损坏');
+    }
+  }
+  if (plaintext.byteLength > maxPayloadBytes) {
+    throw new SharePackageError(
+      'PAYLOAD_TOO_LARGE',
+      `载荷超过上限：${plaintext.byteLength} > ${maxPayloadBytes}`,
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bytes.toString('utf8'));
+    parsed = JSON.parse(plaintext.toString('utf8'));
   } catch {
     throw new SharePackageError('INVALID_PAYLOAD', '载荷不是合法 JSON');
   }
   assertSnapshot(parsed);
   return {
     snapshot: parsed,
-    payloadBytes: bytes.byteLength,
+    payloadBytes: plaintext.byteLength,
     checksum: actual,
     formatVersion: version,
+    encrypted,
   };
 }
