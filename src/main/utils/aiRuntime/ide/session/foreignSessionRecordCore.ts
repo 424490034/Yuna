@@ -48,13 +48,48 @@ export function foreignTimestamp(value: unknown, fallback: number): number {
   return fallback;
 }
 
-/** 压缩空白用于标题与摘要 */
-export function foreignPreview(value: string | undefined): string | undefined {
+/** 去除控制字符与 ANSI 转义序列（按字符码处理，避免控制字符正则） */
+function stripForeignControlChars(value: string): string {
+  let out = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code === 0x1b) {
+      let cursor = index + 1;
+      if (value[cursor] === '[') {
+        cursor += 1;
+        while (cursor < value.length) {
+          const marker = value.charCodeAt(cursor);
+          cursor += 1;
+          if (marker >= 0x40 && marker <= 0x7e) {
+            break;
+          }
+        }
+      }
+      out += ' ';
+      index = cursor - 1;
+      continue;
+    }
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      out += ' ';
+      continue;
+    }
+    out += value[index];
+  }
+  return out;
+}
+
+/** 清洗标题与摘要：去控制字符、折叠空白、去首尾空白 */
+export function foreignCleanText(value: string | undefined): string | undefined {
   if (!value) {
     return undefined;
   }
-  const cleaned = value.replace(/\s+/g, ' ').trim();
+  const cleaned = stripForeignControlChars(value).replace(/\s+/g, ' ').trim();
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+/** 压缩空白用于标题与摘要 */
+export function foreignPreview(value: string | undefined): string | undefined {
+  return foreignCleanText(value);
 }
 
 /**

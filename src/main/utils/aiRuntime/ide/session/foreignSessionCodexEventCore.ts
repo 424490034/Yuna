@@ -8,7 +8,7 @@
  */
 
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
-import { foreignString } from './foreignSessionRecordCore';
+import { foreignPreview, foreignString } from './foreignSessionRecordCore';
 import {
   pushCodexEntry,
   uniqueCodexId,
@@ -41,7 +41,7 @@ export function handleCodexEventMessage(
 ): CodexEventOutcome {
   const type = foreignString(payload, 'type');
   if (type === 'thread_name_updated') {
-    const title = foreignString(payload, 'thread_name');
+    const title = foreignPreview(foreignString(payload, 'thread_name'));
     if (!title) {
       return {};
     }

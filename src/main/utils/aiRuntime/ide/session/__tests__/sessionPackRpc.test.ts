@@ -7,8 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { writeSessionFile } from '../sessionJsonlCore';
-import { sessionFilePath } from '../sessionStoreCore';
+import { sessionFilePath, readSessionEntries } from '../sessionStoreCore';
 import { createFsSessionPackStorage } from '../sessionPackStorage';
+import { BlobRegistry, blobStoreDirForSessionsRoot } from '../../chat/blobRegistryCore';
+import { sanitizeTranscriptFilePart } from '../../chat/subAgentTranscriptCore';
 import {
   handleSessionPackRpc,
   type SessionPackRpcDeps,
@@ -36,6 +38,7 @@ async function prepareDeps(): Promise<{ root: string; deps: SessionPackRpcDeps; 
       sessionRoot,
       foreignClaudeRoot: path.join(root, 'claude'),
       foreignCodexRoot: path.join(root, 'codex'),
+      transcriptsRoot: path.join(root, 'subagent_transcripts'),
     },
   };
 }
@@ -82,6 +85,93 @@ describe('sessionPackRpc 导出与导入', () => {
     expect(imported.payload?.session.threadId).toBe('t1');
     expect(imported.payload?.entries).toHaveLength(1);
     expect(imported.filePath && path.basename(imported.filePath)).toBe('t1.ypack');
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('tar 归档导出真实会话与附件并可再导入', async () => {
+    const { root, deps } = await prepareDeps();
+    const registry = new BlobRegistry({ dir: blobStoreDirForSessionsRoot(deps.sessionRoot) });
+    const blob = registry.putBytes(Buffer.from('附件字节', 'utf8'));
+    expect(blob).not.toBeNull();
+    const blobRef = `blob://${blob?.hash ?? ''}`;
+    const sessionFile = sessionFilePath({ root: deps.sessionRoot, workspaceKey: 'ws-a', threadId: 't1' });
+    await writeSessionFile(
+      sessionFile,
+      { threadId: 't1', workspaceKey: 'ws-a', title: '会话一', createdAt: 1_700_000_000_000 },
+      [
+        {
+          id: 'e1',
+          kind: 'message',
+          parentId: null,
+          timestamp: 1_700_000_000_001,
+          role: 'user',
+          content: `看图 ${blobRef}`,
+        },
+      ],
+    );
+    const artifactsDir = path.join(deps.transcriptsRoot ?? '', sanitizeTranscriptFilePart('t1'));
+    await fs.mkdir(artifactsDir, { recursive: true });
+    await fs.writeFile(path.join(artifactsDir, '__advisor.reviewer.transcript.md'), '顾问轨迹', 'utf8');
+
+    const exported = await handleSessionPackRpc(
+      {
+        action: 'export',
+        format: 'tar',
+        threadId: 't1',
+        workspaceKey: 'ws-a',
+        title: '会话一',
+        createdAt: 1_700_000_000_000,
+        fileName: 't1.tar',
+      },
+      deps,
+    );
+
+    expect(exported.ok).toBe(true);
+    expect(exported.id).toBe('t1');
+    expect(exported.artifactCount).toBe(1);
+    expect(exported.blobCount).toBe(1);
+
+    const imported = await handleSessionPackRpc(
+      { action: 'import', fileName: 't1.tar', workspaceKey: 'ws-b', threadId: 't2' },
+      deps,
+    );
+
+    expect(imported.ok).toBe(true);
+    expect(imported.threadId).toBe('t2');
+    expect(imported.unpackMode).toBe('created');
+    const entries = await readSessionEntries(
+      sessionFilePath({ root: deps.sessionRoot, workspaceKey: 'ws-b', threadId: 't2' }),
+    );
+    expect(entries.some((entry) => entry.kind === 'message')).toBe(true);
+    const restoredArtifact = path.join(
+      deps.transcriptsRoot ?? '',
+      sanitizeTranscriptFilePart('t2'),
+      '__advisor.reviewer.transcript.md',
+    );
+    expect(await fs.readFile(restoredArtifact, 'utf8')).toBe('顾问轨迹');
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('子会话转录动作返回树与损坏上报', async () => {
+    const { root, deps } = await prepareDeps();
+    const threadDir = path.join(deps.transcriptsRoot ?? '', sanitizeTranscriptFilePart('t1'));
+    await fs.mkdir(threadDir, { recursive: true });
+    await fs.writeFile(path.join(threadDir, 'child.transcript.md'), '子会话轨迹', 'utf8');
+    await fs.writeFile(path.join(threadDir, 'broken.jsonl'), 'not a header', 'utf8');
+
+    const result = await handleSessionPackRpc(
+      { action: 'subsession-transcripts', threadId: 't1' },
+      deps,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.transcripts?.records.map((record) => record.key)).toEqual(['child']);
+    expect(result.transcripts?.unreadable.map((item) => item.key)).toEqual(['broken']);
+    expect(result.tree?.roots).toEqual(['child']);
+
+    const treeOnly = await handleSessionPackRpc({ action: 'subsession-tree', threadId: 't1' }, deps);
+    expect(treeOnly.ok).toBe(true);
+    expect(treeOnly.tree?.roots).toEqual(['child']);
     await fs.rm(root, { recursive: true, force: true });
   });
 

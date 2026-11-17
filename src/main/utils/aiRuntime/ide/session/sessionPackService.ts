@@ -19,6 +19,11 @@ import {
   buildSubSessionTree,
 } from './subSessionTreeCore';
 import { applySubSessionLifecycle } from './subSessionLifecycleCore';
+import { collectSubSessionTranscripts } from './subSessionTranscriptCore';
+import type {
+  CollectSubSessionTranscriptsInput,
+  SubSessionTranscriptCollection,
+} from './subSessionTranscriptTypes';
 import type {
   ApplySubSessionLifecycleInput,
   BuildSubSessionTreeOptions,
@@ -126,4 +131,11 @@ export function applySessionPackLifecycle(
   input: ApplySubSessionLifecycleInput,
 ): SubSessionLifecycleResult {
   return applySubSessionLifecycle(input);
+}
+
+/** 收集线程子会话与顾问转录 */
+export async function collectSessionPackTranscripts(
+  input: CollectSubSessionTranscriptsInput,
+): Promise<SubSessionTranscriptCollection> {
+  return collectSubSessionTranscripts(input);
 }
