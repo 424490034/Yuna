@@ -42,6 +42,8 @@ export interface SessionPackRpcDeps {
   foreignClaudeRoot: string;
   /** Codex 外部会话根 */
   foreignCodexRoot: string;
+  /** 子会话/顾问转录根（缺省由会话根派生） */
+  transcriptsRoot?: string;
 }
 
 /** RPC 请求体 */
@@ -60,6 +62,8 @@ export type SessionPackRpcReq = {
   cwd?: string;
   /** 包文件名 */
   fileName?: string;
+  /** 包格式（text=既有文本包，tar=tar 归档） */
+  format?: string;
   /** 附件描述 */
   attachments?: unknown;
   /** 最大载荷字节数 */
@@ -120,6 +124,18 @@ export interface SessionPackRpcResp {
   skipped?: ForeignSkippedRecord[];
   /** 导入面包屑 */
   breadcrumb?: ForeignImportBreadcrumb;
+  /** 归档会话 id */
+  id?: string;
+  /** 归档附件数 */
+  artifactCount?: number;
+  /** 归档 blob 数 */
+  blobCount?: number;
+  /** 本地缺失的 blob 摘要 */
+  missingBlobs?: string[];
+  /** 解包命中去重的 blob 数 */
+  dedupedBlobs?: number;
+  /** 解包落位方式 */
+  unpackMode?: string;
 }
 
 /** 读字符串 */
@@ -136,6 +152,21 @@ export function asFiniteNumber(value: unknown): number | undefined {
 export function defaultFileName(threadId: string): string {
   const safe = threadId.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   return `${safe || 'session'}.ypack`;
+}
+
+/** 规整 tar 归档文件名（线程 id 派生时清洗非法字符） */
+export function defaultArchiveFileName(threadId: string): string {
+  const safe = threadId.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${safe || 'session'}.tar`;
+}
+
+/** 判断请求是否走 tar 归档 */
+export function isArchiveRequest(body: SessionPackRpcReq): boolean {
+  const format = asString(body.format).toLowerCase();
+  if (format === 'tar') {
+    return true;
+  }
+  return asString(body.fileName).toLowerCase().endsWith('.tar');
 }
 
 /** 解析附件列表 */

@@ -14,12 +14,21 @@ import {
   exportSessionPackFile,
   importSessionPackFile,
 } from '../../../aiRuntime/ide/session/sessionPackService';
+import {
+  packSessionArchiveFile,
+  unpackSessionArchiveFile,
+} from '../../../aiRuntime/ide/session/sessionPackArchiveService';
+import { resolveSessionArchiveFile } from '../../../aiRuntime/ide/session/sessionPackPathCore';
+import { sessionFilePath } from '../../../aiRuntime/ide/session/sessionStoreCore';
+import { sanitizeTranscriptFilePart } from '../../../aiRuntime/ide/chat/subAgentTranscriptCore';
 import { listForeignSessions } from '../../../aiRuntime/ide/session/foreignSessionDiscoveryService';
 import { importForeignSession } from '../../../aiRuntime/ide/session/foreignSessionImportService';
 import {
   asFiniteNumber,
   asString,
+  defaultArchiveFileName,
   defaultFileName,
+  isArchiveRequest,
   parseAttachments,
   parseChildPolicy,
   parseForeignSource,
@@ -30,6 +39,85 @@ import {
   type SessionPackRpcReq,
   type SessionPackRpcResp,
 } from './sessionPackRpcShared';
+
+/** 解析转录根目录 */
+function resolveTranscriptsRoot(deps: SessionPackRpcDeps): string {
+  return deps.transcriptsRoot ?? `${deps.sessionRoot}/subagent_transcripts`;
+}
+
+/** 处理 tar 归档导出 */
+async function handleArchiveExport(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const threadId = asString(body.threadId);
+  const workspaceKey = asString(body.workspaceKey);
+  if (!threadId || !workspaceKey) {
+    return { ok: false, error: '归档导出缺少 threadId/workspaceKey' };
+  }
+  const fileName = asString(body.fileName) || defaultArchiveFileName(threadId);
+  const archiveFile = resolveSessionArchiveFile({
+    directory: deps.packsDirectory,
+    fileName,
+  });
+  const sessionFile = sessionFilePath({
+    root: deps.sessionRoot,
+    workspaceKey,
+    threadId,
+  });
+  const artifactsDir = `${resolveTranscriptsRoot(deps)}/${sanitizeTranscriptFilePart(threadId)}`;
+  const cwd = asString(body.cwd);
+  const result = await packSessionArchiveFile({
+    sessionFile,
+    archiveFile,
+    artifactsDir,
+    ...(cwd ? { cwd } : {}),
+  });
+  return {
+    ok: true,
+    path: result.archivePath,
+    id: result.id,
+    artifactCount: result.artifactCount,
+    blobCount: result.blobCount,
+    missingBlobs: result.missingBlobs,
+  };
+}
+
+/** 处理 tar 归档导入 */
+async function handleArchiveImport(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const fileName = asString(body.fileName);
+  const workspaceKey = asString(body.workspaceKey);
+  if (!fileName) {
+    return { ok: false, error: '归档导入缺少 fileName' };
+  }
+  if (!workspaceKey) {
+    return { ok: false, error: '归档导入缺少 workspaceKey' };
+  }
+  const archiveFile = resolveSessionArchiveFile({
+    directory: deps.packsDirectory,
+    fileName,
+  });
+  const threadId = asString(body.threadId);
+  const result = await unpackSessionArchiveFile({
+    archiveFile,
+    sessionRoot: deps.sessionRoot,
+    workspaceKey,
+    artifactsRoot: resolveTranscriptsRoot(deps),
+    ...(threadId ? { threadId } : {}),
+  });
+  return {
+    ok: true,
+    threadId: result.threadId,
+    filePath: result.sessionFile,
+    artifactCount: result.artifactCount,
+    blobCount: result.blobCount,
+    dedupedBlobs: result.dedupedBlobs,
+    unpackMode: result.mode,
+  };
+}
 
 /** 处理导出 */
 async function handleExport(
@@ -160,11 +248,21 @@ export async function handleSessionPackRpc(
 ): Promise<SessionPackRpcResp> {
   const action = asString(body.action);
   try {
+    if (action === 'archive-export') {
+      return await handleArchiveExport(body, deps);
+    }
+    if (action === 'archive-import') {
+      return await handleArchiveImport(body, deps);
+    }
     if (action === 'export') {
-      return await handleExport(body, deps);
+      return isArchiveRequest(body)
+        ? await handleArchiveExport(body, deps)
+        : await handleExport(body, deps);
     }
     if (action === 'import') {
-      return await handleImport(body, deps);
+      return isArchiveRequest(body)
+        ? await handleArchiveImport(body, deps)
+        : await handleImport(body, deps);
     }
     if (action === 'foreign-list') {
       return await handleForeignList(body, deps);

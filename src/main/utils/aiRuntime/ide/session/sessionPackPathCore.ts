@@ -17,6 +17,9 @@ const DRIVE_RE = /^[A-Za-z]:/;
 /** 包文件扩展名 */
 const PACK_EXTENSION = '.ypack';
 
+/** tar 归档扩展名 */
+const ARCHIVE_EXTENSION = '.tar';
+
 /** 抛出路径安全错误 */
 function unsafePath(message: string): never {
   throw new SessionPackError('UNSAFE_PATH', message);
@@ -78,6 +81,26 @@ export function normalizeSessionPackFileName(fileName: string): string {
 }
 
 /**
+ * 规整 tar 归档文件名
+ *
+ * @param fileName 原始文件名
+ * @returns 仅含文件名的 .tar 名称
+ */
+export function normalizeSessionArchiveFileName(fileName: string): string {
+  const raw = typeof fileName === 'string' ? fileName.trim() : '';
+  if (!raw) {
+    return unsafePath('归档文件名不能为空');
+  }
+  if (raw.includes('\0') || raw.includes('/') || raw.includes('\\') || raw.includes('..')) {
+    return unsafePath(`归档文件名非法：${raw}`);
+  }
+  if (!raw.toLowerCase().endsWith(ARCHIVE_EXTENSION)) {
+    return unsafePath(`归档文件名必须为 ${ARCHIVE_EXTENSION}：${raw}`);
+  }
+  return raw;
+}
+
+/**
  * 校验目标路径位于指定目录内
  *
  * @param directory 允许目录
@@ -106,6 +129,23 @@ export function resolveSessionPackFile(input: {
   fileName: string;
 }): string {
   const fileName = normalizeSessionPackFileName(input.fileName);
+  const directory = path.resolve(input.directory);
+  return assertSessionPackPathInside(directory, path.join(directory, fileName));
+}
+
+/**
+ * 解析 tar 归档文件落点
+ *
+ * @param input 归档目录与文件名
+ * @returns 目录内的绝对路径
+ */
+export function resolveSessionArchiveFile(input: {
+  /** 归档目录 */
+  directory: string;
+  /** 归档文件名 */
+  fileName: string;
+}): string {
+  const fileName = normalizeSessionArchiveFileName(input.fileName);
   const directory = path.resolve(input.directory);
   return assertSessionPackPathInside(directory, path.join(directory, fileName));
 }
