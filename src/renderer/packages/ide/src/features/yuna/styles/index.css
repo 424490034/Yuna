@@ -40819,8 +40819,9 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	flex-direction: column;
 	min-width: 0;
 	min-height: 0;
-	background: var(--void-bg-1);
-	border-left: 1px solid var(--void-border);
+	/* 表面取面板软底（与相邻对话栏同一令牌，明暗主题自动切换） */
+	background: var(--surface-panel-bg-soft, var(--void-bg-1));
+	border-left: 1px solid var(--void-border-soft);
 }
 .ref-auxbar-tabs {
 	display: flex;
@@ -40828,8 +40829,9 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	gap: 2px;
 	height: 35px;
 	padding: 0 6px 0 8px;
+	/* 面板头：透明沿用面板软底，仅保留分隔线（避免与对话栏出現两块不同底色） */
+	background: transparent;
 	border-bottom: 1px solid var(--void-border-soft);
-	background: var(--void-bg-2);
 	flex-shrink: 0;
 	overflow-x: auto;
 	scrollbar-width: thin;
@@ -40955,9 +40957,10 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--void-bg-1);
-	border: 1px solid var(--void-border-soft);
-	border-radius: var(--void-radius-sm);
+	/* 视图停靠于面板软底之上：透明承接宿主表面，不画第二层卡片底色/描边 */
+	background: transparent;
+	border: none;
+	border-radius: 0;
 }
 .ide-webview-view-header {
 	display: flex;
