@@ -173,7 +173,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 工作区钩子（默认关闭；首次执行需会话内审批）
   { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
   // info 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位）
-  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥' },
+  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥', env: 'YUAN_HIDE_SECRETS' },
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
@@ -188,7 +188,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply 规则）
   { id: 'agent.subagentExcludeAgentsMd', type: 'boolean', default: true, description: '子代理排除 AGENTS.md' },
   // info xd:// 传输
-  { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
+  { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关', env: 'YUAN_XDEV_TOOLS' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
   // info security:// 扫描结果读取开关（默认关闭；开启后可读本地预检扫描产物）

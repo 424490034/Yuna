@@ -150,7 +150,7 @@ export async function resolveScopedSettingEffect(
 export async function writeScopedSetting(input: WriteScopedSettingInput): Promise<void> {
   const prepared = prepareScopedSettingValue(input.handle, input.value);
   if (!prepared.ok) {
-    throw new Error(`设置值非法：${input.handle.id}（类型 ${input.handle.type}）`);
+    throw new Error(`设置值非法：${input.handle.id}（${prepared.error.message}）`);
   }
   const value = prepared.value;
   if (input.layer === 'path' && (input.paths?.length ?? 0) === 0) {

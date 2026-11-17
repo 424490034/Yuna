@@ -1,8 +1,8 @@
 // info 设置作用域公共类型：文件层快照、路径作用域与解析结果
 import type { SettingHandle } from './settingsRegistryCore';
 
-// info 设置值来源层（优先级由低到高：default < user < project < path）
-export type SettingsValueSource = 'default' | 'user' | 'project' | 'path';
+// info 设置值来源层（优先级由低到高：default < user < project < path；env 最高）
+export type SettingsValueSource = 'default' | 'user' | 'project' | 'path' | 'env';
 
 // info 单条路径作用域：命中前缀 + 该作用域覆盖的设置值
 export interface SettingsPathScope {
@@ -48,6 +48,8 @@ export interface ResolveScopedSettingInput {
   warn?: SettingsWarnSink;
   // info 命令值解析器（缺省由作用域值适配器执行）
   resolveCommand?: (value: string) => Promise<string | undefined>;
+  // info 环境变量（缺省取进程环境）
+  env?: NodeJS.ProcessEnv;
 }
 
 // info 告警接收器：同一告警只输出一次
