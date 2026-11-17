@@ -9,6 +9,7 @@ jest.mock('../systemTtsHost', () => ({
   systemTtsHost: { speak: jest.fn(), stop: jest.fn() },
 }));
 
+import { MAX_SEGMENT } from '../streamingSpeakableCore';
 import { SpeakableStream } from '../streamingSpeakable';
 import { StreamingVocalizer } from '../streamingVocalizer';
 import type { PlaybackSink } from '../streamingPlaybackQueue';
@@ -98,6 +99,17 @@ describe('SpeakableStream', () => {
     expect(all).toContain('docs.example.com');
     expect(all).not.toContain('const x');
     expect(all).not.toContain('example.com/a/b');
+  });
+
+  it('长句按本地合成输入预算切分且每段不超过上限', () => {
+    const stream = new SpeakableStream();
+    const raw = `${'甲'.repeat(MAX_SEGMENT * 3 + 20)}。`;
+    const segments = [...stream.push(raw), ...stream.flush()];
+    expect(segments.length).toBeGreaterThan(1);
+    expect(MAX_SEGMENT).toBeLessThanOrEqual(280);
+    for (const segment of segments) {
+      expect(segment.length).toBeLessThanOrEqual(MAX_SEGMENT);
+    }
   });
 });
 
@@ -189,6 +201,16 @@ describe('StreamingVocalizer', () => {
     vocalizer.push('这是第四句话用来验证背压上限触发丢弃逻辑的一段文字。');
     expect(vocalizer.pendingCount).toBeLessThanOrEqual(2);
     expect(vocalizer.droppedSegments).toBeGreaterThan(0);
+    vocalizer.clear();
+  });
+
+  it('开始新流时即使自身队列空闲也抢占既有播放', () => {
+    const { sink, stop, speak } = createControlledSink();
+    const vocalizer = new StreamingVocalizer({ sink, idleFlushMs: 60_000 });
+    vocalizer.begin();
+    expect(stop).toHaveBeenCalledTimes(1);
+    vocalizer.push(FIRST);
+    expect(speak).toHaveBeenCalledWith(FIRST, { entry: 'readAloud', awaitCompletion: true });
     vocalizer.clear();
   });
 
