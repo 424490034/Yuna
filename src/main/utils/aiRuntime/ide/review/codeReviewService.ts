@@ -67,6 +67,8 @@ export interface CodeReviewOutcome {
   result: ReviewResult;
   /** diff 快照 */
   snapshot: ReviewDiffSnapshot;
+  /** PR diff 冻结代次时刻（毫秒；工作区审查缺省无代次） */
+  diffFetchedAt?: number;
   /** 失败分片数（部分失败时结论可能不完整） */
   failedGroups: number;
   /** 失败原因（ok=false 时） */
@@ -148,9 +150,11 @@ export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promis
   if (collected.failed) {
     return { ok: false, result: EMPTY_RESULT, snapshot: EMPTY_SNAPSHOT, failedGroups: 0, error: 'review-diff-failed' };
   }
+  const diffFetchedAt = collected.fetchedAt;
+  const fetchedAtField = diffFetchedAt !== undefined ? { diffFetchedAt } : {};
   const snapshot = parseUnifiedDiff(collected.diff);
   if (snapshot.files.length === 0) {
-    return { ok: true, result: EMPTY_RESULT, snapshot, failedGroups: 0 };
+    return { ok: true, result: EMPTY_RESULT, snapshot, ...fetchedAtField, failedGroups: 0 };
   }
   const systemPrompt = [
     REVIEWER_SYSTEM_PROMPT,
@@ -176,7 +180,7 @@ export async function runWorkspaceCodeReview(request: CodeReviewRequest): Promis
   const failedGroups = outcomes.filter((outcome) => outcome.failed).length;
   const result = mergeReviewerResults(outcomes.map((outcome) => outcome.result));
   if (failedGroups === outcomes.length) {
-    return { ok: false, result, snapshot, failedGroups, error: 'review-shards-failed' };
+    return { ok: false, result, snapshot, ...fetchedAtField, failedGroups, error: 'review-shards-failed' };
   }
-  return { ok: true, snapshot, result, failedGroups };
+  return { ok: true, snapshot, result, ...fetchedAtField, failedGroups };
 }
