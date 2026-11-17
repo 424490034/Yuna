@@ -124,7 +124,7 @@
 | [ ] | DC-MIG-102 | 性能与规模基准 | 已新增 `bench:download-center` 服务端基准，覆盖 1 万任务、每任务 10 文件、深分页、时间范围、活动、传输与通知，支持 `--strict` 阈值；桌面端滚动/检查器/虚拟列表与大种子/千级 Peer 实机基准仍待补 | 1 万任务、千级 Peer、大种子、长历史下滚动/筛选/检查器无明显卡顿；内存与 CPU 有基线；虚拟列表生效 |
 | [ ] | DC-MIG-103 | 全量安全审计 | 已收口设备令牌越权、桥接管理面、NAS 路径大小写绕过、媒体凭据落盘、ZIP 实际解压总量与日志敏感头；私网下载/追踪源与可信代理仍按当前部署边界保留 | 高危为 0；中危有修复或书面接受；安全回归用例入库；第三方依赖扫描无高危 |
 | [ ] | DC-MIG-104 | 发布物料与合规 | 已有第三方声明、SPDX SBOM 生成、发布物料校验脚本与构建可复现边界；新增 `docs/download-center-privacy.md` 覆盖数据类别、路径、保留期与删除方式；Docker 镜像 SBOM、真实产物校验和回填与二进制 SBOM 覆盖仍待补 | 安装包/镜像附 SBOM 与校验和；许可证与第三方声明完整；隐私说明与数据路径一致 |
-| [ ] | DC-MIG-105 | CI 交付门禁 | 当前 `.github/workflows` 无 Docker/服务端构建门禁；`test.yml` 未覆盖打包预检与 E2E 全链路 | CI 执行 `server:typecheck`、`server:build`、`docker build`、Jest、`test:e2e:extension`、`test:e2e:cli`、`test:e2e:media`、`package:preflight` |
+| [x] | DC-MIG-105 | CI 交付门禁 | `.github/workflows/download-server.yml` 已覆盖 `server:typecheck`、`server:build`、服务端 Jest、CLI 测试、OpenAPI 契约、Docker 构建、扩展/CLI/媒体 E2E 与 `package:preflight`；首次真实 CI 运行与产物留存仍待触发 | CI 执行 `server:typecheck`、`server:build`、`docker build`、Jest、`test:e2e:extension`、`test:e2e:cli`、`test:e2e:media`、`package:preflight` |
 | [ ] | DC-MIG-106 | 安装、部署与运维手册 | 需补齐桌面安装、Headless Docker、NAS、备份恢复、TLS、权限、故障排查、日志导出、版本边界说明 | 新用户按文档可完成安装/部署/排障；文档命令可复制执行；与实现一致 |
 
 ---
