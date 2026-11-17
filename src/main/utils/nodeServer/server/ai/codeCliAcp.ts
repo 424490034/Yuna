@@ -1219,7 +1219,19 @@ export function acpPromptTerminal(threadId: string, text: string): Promise<void>
   if (!service.getSnapshot(checkedThreadId)) {
     return Promise.reject(new AcpServiceError('unknown', 'no acp session'));
   }
-  return service.prompt(checkedThreadId, [{ type: 'text', text }]).then(() => undefined);
+  // info 终端域同样合并上一轮暂存后台结果（外部宿主不开隐形轮）
+  const mergedResults = takeDeferredResultsForAcp(checkedThreadId);
+  const blocks = mergeAcpDeferredPromptBlocks(
+    [{ type: 'text', text }],
+    mergedResults.map((item) => item.text),
+  );
+  return service
+    .prompt(checkedThreadId, blocks)
+    .then(() => undefined)
+    .catch((error: unknown) => {
+      restoreDeferredResultsForAcp(checkedThreadId, mergedResults);
+      throw error;
+    });
 }
 
 // info 终端域 ACP：停止回合（cancel + 3s 升级 kill 由 service 处理）
