@@ -69,6 +69,11 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
             <span className="ref-settings-relay-sep">·</span>
             <span className="ref-settings-relay-warn">{t('settings.externalCalls.relayNeedsUpdate')}</span>
           </>
+        ) : status?.extension.needsReload ? (
+          <>
+            <span className="ref-settings-relay-sep">·</span>
+            <span className="ref-settings-relay-warn">{t('settings.externalCalls.relayNeedsReload')}</span>
+          </>
         ) : null}
       </div>
 

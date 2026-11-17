@@ -27,7 +27,8 @@ Result shapes:
 - A window id is an opaque backend handle: use it as-is, never parse it.
 
 Top level parameters:
-- chain: method chain for call. Each step is { method, args }.
+- chain: method chain for call. Each step is { method, args }; always pass args, using [] for
+  zero-argument methods.
 - code, fn, args: script source, function body and positional arguments for run.
 - read_only: inspection only for run (screenshots and accessibility reads allowed, input blocked).
 - timeout: action timeout in seconds.

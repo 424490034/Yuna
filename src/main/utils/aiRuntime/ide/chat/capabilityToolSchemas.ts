@@ -9,16 +9,6 @@ const browserChainStepSchema = z.object({
   args: z.array(z.unknown()).default([]),
 });
 
-/** 外置浏览器应用模式子参数（启动指定浏览器 / 接入既有 CDP 端点 / 经 relay 驱动用户浏览器） */
-const browserAppSchema = z.object({
-  path: z.string().optional().describe('Browser or Electron executable to launch.'),
-  cdp_url: z.string().optional().describe('Existing CDP endpoint to attach to.'),
-  relay: z.boolean().optional().describe('Drive the user own Chrome through the relay bridge.'),
-  tern: z.boolean().optional().describe('Force or opt out of the picture-in-picture surface.'),
-  args: z.array(z.string()).optional().describe('Extra CLI args for the launched browser.'),
-  target: z.string().optional().describe('Substring used to pick a window of the attached browser.'),
-});
-
 /** 外置浏览器视口子参数 */
 const browserViewportSchema = z.object({
   width: z.number().optional(),
@@ -33,7 +23,19 @@ export const browserCapabilityInputSchema = z.object({
     .describe('Browser action to perform.'),
   name: z.string().optional().describe('Tab name to operate on (defaults to "main").'),
   url: z.string().optional().describe('URL to open (action=open).'),
-  app: browserAppSchema.optional().describe('Application mode for the opened tab.'),
+  app: z
+    .string()
+    .optional()
+    .describe(
+      'Browser to drive: "relay" (the user\'s Chrome through the relay), "tern" (Tern picture-in-picture), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
+    ),
+  argv: z.array(z.string()).optional().describe('Extra CLI args when app is an executable path.'),
+  target: z
+    .string()
+    .optional()
+    .describe(
+      'URL/title substring picking the page to drive; inside Tern, adopts the user\'s browser block (or its id).',
+    ),
   viewport: browserViewportSchema.optional().describe('Viewport of the opened tab.'),
   wait_until: z
     .enum(['load', 'domcontentloaded', 'networkidle0', 'networkidle2'])
@@ -50,8 +52,7 @@ export const browserCapabilityInputSchema = z.object({
     .describe('Document-start JavaScript sources or cwd-relative file paths.'),
   downloads: z.string().optional().describe('Cwd-relative download directory.'),
   user_agent: z.string().optional().describe('Tab user agent override.'),
-  ignore_https_errors: z.boolean().optional().describe('Ignore invalid HTTPS certificates.'),
-  allow_file_access: z.boolean().optional().describe('Allow file URLs to read local files.'),
+  insecure: z.boolean().optional().describe('Ignore invalid HTTPS certificates.'),
   persist: z.boolean().optional().describe('Keep the tab alive across turns.'),
   chain: z
     .array(browserChainStepSchema)

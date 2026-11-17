@@ -2900,6 +2900,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.externalCalls.relayStateConnected': '已连接常用浏览器',
   'settings.externalCalls.browserUnsupported': '未识别到 Chrome / Edge / Brave',
   'settings.externalCalls.relayNeedsUpdate': '扩展需要更新',
+  'settings.externalCalls.relayNeedsReload': '扩展已更新，重载扩展或重启 Chrome 后生效',
   'settings.externalCalls.relayStepInstall': '点击扩展按钮写出最新扩展文件',
   'settings.externalCalls.relayStepOpen': '打开扩展管理页，开启开发者模式并选择「加载已解压的扩展程序」',
   'settings.externalCalls.relayStepReload': '选择扩展目录后回到这里刷新状态；连接成功后即可复用登录态',

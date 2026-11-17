@@ -2934,6 +2934,7 @@ export const messagesEn: Record<string, string> = {
   'settings.externalCalls.relayStateConnected': 'Connected to your browser',
   'settings.externalCalls.browserUnsupported': 'Chrome / Edge / Brave not detected',
   'settings.externalCalls.relayNeedsUpdate': 'Extension update required',
+  'settings.externalCalls.relayNeedsReload': 'Extension updated — reload it or restart Chrome to apply',
   'settings.externalCalls.relayStepInstall': 'Click the extension button to write the latest extension files',
   'settings.externalCalls.relayStepOpen': 'Open the extensions page, enable Developer mode, and choose "Load unpacked"',
   'settings.externalCalls.relayStepReload': 'Select the extension folder, then refresh here; once connected, your sign-in session is reused',

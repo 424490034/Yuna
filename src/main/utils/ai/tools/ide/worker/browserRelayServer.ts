@@ -18,7 +18,14 @@ const RELAY_PORT = 9224;
 const RELAY_URL = `http://127.0.0.1:${RELAY_PORT}`;
 
 /** 扩展安装子目录（与共享常量 BROWSER_RELAY_EXTENSION_DIR_NAME 保持一致） */
-const RELAY_EXTENSION_SUBDIR = path.join('browser-relay', 'extension');
+const ENGINE_RELAY_STAGING_SUBDIR = path.join('browser-relay', 'engine-staging');
+
+/** 解析引擎 relay 自更新资产目录：与 Yuna 扩展安装目录隔离，避免引擎覆盖 Yuna 扩展 */
+export function resolveEngineRelayStagingDir(
+  userDataDir: string | undefined = process.env.YUNA_USER_DATA_DIR,
+): string {
+  return path.join(userDataDir ?? os.tmpdir(), ENGINE_RELAY_STAGING_SUBDIR);
+}
 
 /** relay 探活超时（毫秒） */
 const PROBE_TIMEOUT_MS = 1500;
@@ -49,10 +56,8 @@ export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerH
   return startRelayServer({
     port: RELAY_PORT,
     group: { title: 'Yuna', color: 'cyan' },
-    // info 自更新目录与安装目录一致：relay 才能原地改写扩展并请求重载
-    extensionDir: path.join(
-      process.env.YUNA_USER_DATA_DIR ?? os.tmpdir(),
-      RELAY_EXTENSION_SUBDIR,
-    ),
+    // info 引擎自更新只写 omp 原生扩展资产：用隔离目录，绝不指向 Yuna 扩展安装目录
+    // info Yuna 扩展写盘与重载由主进程自行负责（browserRelayUpgradeAssembly）
+    extensionDir: resolveEngineRelayStagingDir(),
   });
 }

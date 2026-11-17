@@ -156,7 +156,7 @@ describe('browserRelayCore 扩展安装', () => {
     );
   });
 
-  it('扩展可自更新时保留 relay 原地改写路径', async () => {
+  it('扩展在线且文件落后时由应用侧写盘并请求重载（不再交给引擎原地改写）', async () => {
     await installBrowserRelayExtension(ENGINE_VERSION);
     await downgradeInstalledFiles('18.18.8');
     mockFetchBody({
@@ -168,13 +168,13 @@ describe('browserRelayCore 扩展安装', () => {
 
     const result = await ensureBrowserRelayExtensionUpgrade(ENGINE_VERSION);
 
-    expect(result).toMatchObject({ action: 'upgrade', wrote: false });
+    expect(result).toMatchObject({ action: 'upgrade', wrote: true });
     expect(await readInstalledBackground()).toContain(
-      'const OMP_INSTALL_VERSION = "18.18.8";',
+      `const OMP_INSTALL_VERSION = ${JSON.stringify(ENGINE_VERSION)};`,
     );
   });
 
-  it('扩展低于自更新最低版本时由应用侧改写并等待手动重载', async () => {
+  it('扩展低于自更新最低版本时由应用侧改写并请求重载', async () => {
     await installBrowserRelayExtension(ENGINE_VERSION);
     await downgradeInstalledFiles('18.12.0');
     mockFetchBody({

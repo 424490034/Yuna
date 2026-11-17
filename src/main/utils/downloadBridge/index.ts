@@ -10,6 +10,7 @@ import {
 import { createAria2Submitter } from './downloadSubmit';
 import type { MdxpEngineStatus } from './mdxpTypes';
 import { PairingService } from './pairingService';
+import { registerExtensionReloadSender } from './extensionReload';
 import {
   disposeSharedMediaDownloader,
   getSharedMediaDownloader,
@@ -102,6 +103,8 @@ export const startDownloadBridge = async (): Promise<void> => {
     });
     await server.start();
     runtime = { server, store, pairing };
+    // info 扩展升级后由能力侧请求重载：注册到轻量出口，避免能力模块依赖桥接实现
+    registerExtensionReloadSender(() => runtime?.server.reloadExtensions() ?? 0);
   })();
   try {
     await starting;
@@ -116,6 +119,7 @@ export const startDownloadBridge = async (): Promise<void> => {
 export const stopDownloadBridge = async (): Promise<void> => {
   const current = runtime;
   runtime = null;
+  registerExtensionReloadSender(null);
   disposeSharedMediaDownloader();
   if (!current) {
     return;

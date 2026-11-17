@@ -82,7 +82,8 @@ describe('describeCapabilityAction', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'open',
       url: 'https://x.dev',
-      app: { path: 'C:\\apps\\chrome.exe', args: ['--remote-debugging-port=9222'] },
+      app: 'C:\\apps\\chrome.exe',
+      argv: ['--remote-debugging-port=9222'],
     });
     expect(summary).toContain('C:\\apps\\chrome.exe');
     expect(summary).toContain('--remote-debugging-port=9222');
@@ -92,7 +93,7 @@ describe('describeCapabilityAction', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'open',
       url: 'https://x.dev',
-      app: { cdp_url: 'http://127.0.0.1:9222' },
+      app: 'http://127.0.0.1:9222',
     });
     expect(summary).toContain('接管既有调试端点');
   });
@@ -101,20 +102,22 @@ describe('describeCapabilityAction', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'open',
       url: 'https://x.dev',
-      app: { relay: true },
+      app: 'relay',
     });
     expect(summary).toContain('接管用户自己的浏览器');
   });
 
-  it('浏览器打开页提示本地文件访问与证书忽略', () => {
+  it('浏览器打开页提示页面选择与证书忽略', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'open',
       url: 'https://x.dev',
-      allow_file_access: true,
-      ignore_https_errors: true,
+      app: 'chromium',
+      target: 'cart',
+      insecure: true,
     });
-    expect(summary).toContain('允许读取本地文件');
+    expect(summary).toContain('选择页面 cart');
     expect(summary).toContain('忽略 HTTPS 证书错误');
+    expect(summary).not.toContain('允许读取本地文件');
   });
 
   it('桌面键入文本在摘要中展示', () => {
@@ -137,10 +140,10 @@ describe('describeCapabilityAction', () => {
 
   it('浏览器打开页非法风险入参被忽略', () => {
     expect(() =>
-      describeCapabilityAction('browser', { action: 'open', app: 'bad', allow_file_access: 'yes' }),
+      describeCapabilityAction('browser', { action: 'open', app: 'bad', insecure: 'yes' }),
     ).not.toThrow();
     expect(
-      describeCapabilityAction('browser', { action: 'open', app: 'bad', allow_file_access: 'yes' }),
-    ).not.toContain('允许读取本地文件');
+      describeCapabilityAction('browser', { action: 'open', app: 'bad', insecure: 'yes' }),
+    ).not.toContain('忽略 HTTPS 证书错误');
   });
 });

@@ -297,6 +297,8 @@ import {
 } from './capabilityToolSchemas';
 // info 能力调用高风险入参边界校验（可执行文件白名单 / 调试端点回环限制）
 import { checkCapabilityInput } from './capabilityInputGuard';
+// info IDE 接管端点提示：主进程解析真实 CDP 端口后追加到模型可见描述
+import { appendIdeBrowserTargetHint } from './ideBrowserTargetHint';
 import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
@@ -14516,7 +14518,10 @@ export async function buildIdeToolSet(
     delete set['playwright'];
     set['browser'] = declareToolTiers(aiTool({
       // info 描述取提示词目录条目（用户可在提示词面板覆盖；缺失走内置回落）
-      description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
+      // info 端点可用时追加 IDE 接管提示，保证模型可见的 app 取值含真实 CDP URL
+      description: appendIdeBrowserTargetHint(
+        catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
+      ),
       inputSchema: browserCapabilityInputSchema,
       execute: async (input: unknown) => {
         // info 高风险入参边界校验：不合规入参直接拒绝，不进入审批门
