@@ -1317,6 +1317,11 @@ import {
   type IdePromptBlock,
 } from './ideSystemPromptBlocksCore';
 import {
+  createSystemPromptPrefixAnchor,
+  readAnchoredBaseLayout,
+  type SystemPromptPrefixAnchor,
+} from './contextEntries/systemPromptAnchorCore';
+import {
   acquireSessionStableKnowledgeBlock,
   installStableKnowledgeConsolidationBridge,
 } from './stableKnowledgeBlockCore';
@@ -18570,6 +18575,11 @@ export interface IdeChatTurnOptions {
   /** 同模型自动重试计数（内部递归透传；重放安全门预算 IDE_TURN_AUTO_RETRY_MAX） */
   autoRetryAttempt?: number;
   /**
+   * 同轮 system 前缀锚点（自动重试/回退重入透传）：
+   * 首次尝试冻结，重入轮不重写静态前缀，护提供方前缀缓存。
+   */
+  systemPrefixAnchor?: SystemPromptPrefixAnchor;
+  /**
    * 轮末压缩调度回调（usage 背书溢出臂 force 触发；调用方静默压缩+落库）。
    * 缺省时溢出后置臂跳过（仅事件可感知）。
    */
@@ -19791,6 +19801,8 @@ async function tryInlineTurnAutoRetry(params: {
   };
   /** 本轮完整选项（重跑透传；autoRetryAttempt 驱动预算计数） */
   options: IdeChatTurnOptions;
+  /** 同轮 system 前缀锚点（重跑透传；不重写静态前缀） */
+  systemPrefixAnchor?: SystemPromptPrefixAnchor;
   /** 是否携带流序号（中止收尾 done 事件透传） */
   hasNonce: boolean;
   /** 代次受控的终态回调（旧代次迟到结算由外层丢弃） */
@@ -19798,8 +19810,17 @@ async function tryInlineTurnAutoRetry(params: {
   /** 失败 attempt 的 token 入账回调（自愈收尾前调用，防静默丢账） */
   onTurnErrorUsage?: () => void;
 }): Promise<boolean> {
-  const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce, onSettled } =
-    params;
+  const {
+    threadId,
+    controller,
+    turnBuilder,
+    openToolCalls,
+    evt,
+    options,
+    hasNonce,
+    onSettled,
+    systemPrefixAnchor,
+  } = params;
   const autoRetryAttempt = options.autoRetryAttempt ?? 0;
   // info 重建错误对象：RPC details/响应头随事件保留，统一分类才能看到结构化信号
   const retryError = rebuildErrorFromStreamEvent(evt);
@@ -19907,7 +19928,11 @@ async function tryInlineTurnAutoRetry(params: {
     runningTurns.delete(threadId);
   }
   // info 重跑整轮（事件/落库/终态由重跑轮自行收尾；新代次在重跑轮启动时分配）
-  await runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
+  await runIdeChatTurn({
+    ...options,
+    autoRetryAttempt: autoRetryAttempt + 1,
+    ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
+  });
   return true;
 }
 
@@ -20482,6 +20507,9 @@ export async function runIdeChatTurn(
   };
   setOutReplyInjector(threadId, outReplyInjector);
 
+  // info 同轮 system 前缀锚点：try/catch 共用（自动重试/回退重入透传同一冻结前缀）
+  let systemPrefixAnchor: SystemPromptPrefixAnchor | undefined = options.systemPrefixAnchor;
+
   try {
     // info 开启流式朗读时在轮次入口建立会话，关闭时零副作用
     beginStreamingReadAloud(threadId);
@@ -20795,7 +20823,10 @@ export async function runIdeChatTurn(
     }
     let systemHintBlock: string;
     if (threadXdevRuntime) {
-      systemHintBlock = buildXdevDocsSection(threadXdevRuntime);
+      systemHintBlock = buildXdevDocsSection(threadXdevRuntime, {
+        // info MCP roster 变化只改工具段：system 前缀不投影 MCP 分组/路由，护前缀缓存
+        includeMcpRoster: false,
+      });
     } else {
       // info xdev 关闭：协议路由进程级注册兜底（幂等；描述段只依赖注册表与会话事实）
       ensureRouterRegistered();
@@ -20883,45 +20914,59 @@ export async function runIdeChatTurn(
       // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
       modelPromptPlan.fingerprint,
     ].join('\u0001');
-    const baseSystemBlocks = await threadBaseSystemCache.get(baseSystemFingerprint, async () => {
-      // info 无头轮次显式覆盖：非空覆盖替换 IDE 基座提示，空值沿用原构建结果
-      const overrideSystem = resolveHeadlessSystemPrompt('', options.systemPromptOverride);
-      const builtBlocks = overrideSystem
-        ? {
-            staticText: overrideSystem,
-            projectText: '',
-            blocks: [{ bucket: 'static' as const, id: 'override', text: overrideSystem }],
-          }
-        : await buildIdeSystemPrompt(
-            threadId,
-            workspaceRoot,
-            options.planExecute,
-            options.builtinRole,
-            options.mode,
-            options.creatorDetail,
-            options.referenceRoots,
-            agentProfile,
-            contextWindowTokens,
-            maxOutputTokens,
-            turnToolNames,
-            modelPromptPlan,
-          );
-      const identityPrefix = resolveProviderIdentitySettings(
-        resolution.providerIdentity,
-      ).systemPromptPrefix.trim();
-      const identityBlocks: IdePromptBlock[] =
-        identityPrefix && !builtBlocks.staticText.startsWith(identityPrefix)
-          ? [{ bucket: 'static', id: 'providerIdentity', text: identityPrefix }]
-          : [];
-      return {
-        staticText: prependProviderIdentitySystemPrompt(
-          resolution.providerIdentity,
-          builtBlocks.staticText,
-        ),
-        projectText: builtBlocks.projectText,
-        blocks: [...identityBlocks, ...builtBlocks.blocks],
-      };
-    });
+    const baseSystemBlocks = options.systemPrefixAnchor
+      ? readAnchoredBaseLayout(options.systemPrefixAnchor)
+      : await threadBaseSystemCache.get(baseSystemFingerprint, async () => {
+          // info 无头轮次显式覆盖：非空覆盖替换 IDE 基座提示，空值沿用原构建结果
+          const overrideSystem = resolveHeadlessSystemPrompt('', options.systemPromptOverride);
+          const builtBlocks = overrideSystem
+            ? {
+                staticText: overrideSystem,
+                projectText: '',
+                blocks: [{ bucket: 'static' as const, id: 'override', text: overrideSystem }],
+              }
+            : await buildIdeSystemPrompt(
+                threadId,
+                workspaceRoot,
+                options.planExecute,
+                options.builtinRole,
+                options.mode,
+                options.creatorDetail,
+                options.referenceRoots,
+                agentProfile,
+                contextWindowTokens,
+                maxOutputTokens,
+                turnToolNames,
+                modelPromptPlan,
+              );
+          const identityPrefix = resolveProviderIdentitySettings(
+            resolution.providerIdentity,
+          ).systemPromptPrefix.trim();
+          const identityBlocks: IdePromptBlock[] =
+            identityPrefix && !builtBlocks.staticText.startsWith(identityPrefix)
+              ? [{ bucket: 'static', id: 'providerIdentity', text: identityPrefix }]
+              : [];
+          return {
+            staticText: prependProviderIdentitySystemPrompt(
+              resolution.providerIdentity,
+              builtBlocks.staticText,
+            ),
+            projectText: builtBlocks.projectText,
+            blocks: [...identityBlocks, ...builtBlocks.blocks],
+          };
+        });
+    // info 同轮重入：稳定追加段随锚点冻结，MCP roster/规则索引变化不改写 system 前缀
+    if (options.systemPrefixAnchor) {
+      stableAppendForHead = options.systemPrefixAnchor.stableAppend;
+    }
+    systemPrefixAnchor =
+      options.systemPrefixAnchor ??
+      createSystemPromptPrefixAnchor({
+        base: baseSystemBlocks,
+        stableAppend: stableAppendForHead,
+        contextWindowTokens,
+        maxOutputTokens,
+      });
     const baseSystem = [baseSystemBlocks.staticText, baseSystemBlocks.projectText]
       .filter(Boolean)
       .join('\n\n');
@@ -20952,7 +20997,8 @@ export async function runIdeChatTurn(
       );
     } else if (budgetLevel === 'over') {
       // info 超窗降级保底：恒注入规则强制降级为索引重组装，剥离 MCP 指引，追加硬告警块
-      const degraded = workspaceRoot
+      // info 同轮重入已冻结前缀时不重写稳定段（缓存优先；告警仍进动态尾）
+      const degraded = !options.systemPrefixAnchor && workspaceRoot
         ? await buildTurnSystemAppend(
             workspaceRoot,
             lastUserText,
@@ -20966,9 +21012,11 @@ export async function runIdeChatTurn(
         .filter(Boolean)
         .join('\n\n');
       // info 降级重组装同步刷新缓存头稳定段（规则降级为索引；仍并入缓存头）
-      stableAppendForHead = [degraded?.systemAppendStable, systemHintBlock]
-        .filter(Boolean)
-        .join('\n\n');
+      if (!options.systemPrefixAnchor) {
+        stableAppendForHead = [degraded?.systemAppendStable, systemHintBlock]
+          .filter(Boolean)
+          .join('\n\n');
+      }
       // info 降级后仍保留终端/壁纸域提示词（域能力声明不能因溢出降级丢失）
       finalDynamicTail = [
         wallpaperDomainTurn?.systemPromptFragment,
@@ -21014,9 +21062,12 @@ export async function runIdeChatTurn(
       isAnthropicProtocol && isAnthropicPromptCachingEnabled() && !isCacheControlRejected(anthropicEndpointKey);
     // info 统一分块装配：base 静态段 + 规则/技能/xd 稳定段 + 工作区项目段一次预算裁剪，
     // info 规则/技能优先于工作区树/记忆保留；再按 static/project 各自挂缓存断点
+    // info 同轮重入按冻结局算输入裁剪：换模型窗口变化不改写已冻结的静态前缀
     const headBudgetTokens = resolveSystemPromptTokenBudget(
-      contextWindowTokens,
-      maxOutputTokens,
+      options.systemPrefixAnchor
+        ? systemPrefixAnchor?.contextWindowTokens
+        : contextWindowTokens,
+      options.systemPrefixAnchor ? systemPrefixAnchor?.maxOutputTokens : maxOutputTokens,
     );
     const headLayout = composeIdeSystemPromptBlocks(
       [
@@ -23636,6 +23687,7 @@ export async function runIdeChatTurn(
             options,
             hasNonce,
             onSettled,
+            ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
             onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetried) {
@@ -24020,6 +24072,7 @@ export async function runIdeChatTurn(
             options,
             hasNonce,
             onSettled,
+            ...(systemPrefixAnchor ? { systemPrefixAnchor } : {}),
             onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetriedResume) {
@@ -25762,7 +25815,11 @@ export async function runIdeChatTurn(
         }
         // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error），重跑轮独立记账不双计
         recordTurnErrorUsage();
-        return runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
+        return runIdeChatTurn({
+          ...options,
+          autoRetryAttempt: autoRetryAttempt + 1,
+          systemPrefixAnchor,
+        });
       }
     }
     // info 载荷拒绝区分：已知窗口下本地估算仍有 ≥10% 余量、且错误带 413/请求体过大证据时，
@@ -25892,6 +25949,7 @@ export async function runIdeChatTurn(
             overflowPlan: plan,
             overflowAttempts: attempts,
             overflowTriedModelIds: triedModelIds,
+            systemPrefixAnchor,
           });
         }
         attempts.push({ modelId: currentModelId, reason: '上下文压缩未生效' });
@@ -25925,6 +25983,7 @@ export async function runIdeChatTurn(
             ...(options.fallbackTriedModelIds ?? (options.modelId ? [options.modelId] : [])),
             nextModelId,
           ],
+          systemPrefixAnchor,
         });
       }
       overflowExhaustedWarning = buildOverflowExhaustedWarning(attempts);
@@ -25981,6 +26040,7 @@ export async function runIdeChatTurn(
           modelId: nextModelId,
           fallbackAttempt: fallbackAttempt + 1,
           fallbackTriedModelIds: [...fallbackTriedModelIds, nextModelId],
+          systemPrefixAnchor,
         });
       }
     }

@@ -103,6 +103,13 @@ import {
   type CompactionReuseRuntime,
   type ThreadCompactionReuseState,
 } from '../../../aiRuntime/ide/chat/nativeCompaction/compactionReusePersistCore';
+import {
+  appendPlanApprovalRecord,
+  isPlanApprovedForExecution,
+  normalizePlanApprovalRecords,
+  resolveApprovedPlanReference,
+  type PlanApprovalRecord,
+} from '../../../aiRuntime/ide/chat/planApprovalCore';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -439,6 +446,7 @@ import {
 import { aiLogger } from '../../../logger';
 import {
   abortInteractionWaitersForThread,
+  cancelPlanQuestionsForThread,
   listPendingInteractionsForThread,
   resolveFirstChunkGate,
   resolveMistakeLimit,
@@ -869,6 +877,8 @@ interface IdeChatSnapshot {
   plans: Record<string, IdeThreadPlan>;
   /** 每线程已执行 plan 的 pathKey 列表 */
   executedPlanKeys: Record<string, string[]>;
+  /** 每线程计划模式/批准记录（恢复反向重放数据源；仅记录过的批准路径可注入执行参考） */
+  planApprovals: Record<string, PlanApprovalRecord[]>;
   /** 每线程记忆抽取进度（hasExtracted + 抽取时消息总数 + 抽取时工具调用累计数） */
   memoryState: Record<
     string,
@@ -930,6 +940,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   currentIdByWin: {},
   plans: {},
   executedPlanKeys: {},
+  planApprovals: {},
   memoryState: {},
   agentSessions: {},
   compactState: {},
@@ -1029,6 +1040,93 @@ function normalizePendingTurnDiscards(raw: unknown): Record<string, string[]> {
   return result;
 }
 
+/**
+ * 规范化计划批准记录映射（读盘容错：非法项丢弃，空记录不保留键）。
+ * @param raw 原始快照字段
+ * @returns 归一后的线程批准记录映射
+ */
+function normalizePlanApprovalMap(raw: unknown): Record<string, PlanApprovalRecord[]> {
+  const result: Record<string, PlanApprovalRecord[]> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return result;
+  }
+  for (const [threadId, value] of Object.entries(raw as Record<string, unknown>)) {
+    const records = normalizePlanApprovalRecords(value);
+    if (records.length > 0) {
+      result[threadId] = records;
+    }
+  }
+  return result;
+}
+
+/**
+ * 读取线程计划批准记录（缺失为空数组）。
+ * @param threadId 线程 id
+ * @returns 批准记录（时间正序）
+ */
+function readPlanApprovalRecords(threadId: string): PlanApprovalRecord[] {
+  return readSnapshot().planApprovals[threadId] ?? [];
+}
+
+/**
+ * 追加一条计划批准/模式记录（去重由纯核保证；无变化不落盘）。
+ * @param threadId 线程 id
+ * @param record 待追加记录
+ */
+function appendPlanApproval(threadId: string, record: PlanApprovalRecord): void {
+  const snapshot = readSnapshot();
+  const current = snapshot.planApprovals[threadId] ?? [];
+  const next = appendPlanApprovalRecord(current, record);
+  if (next === current) {
+    return;
+  }
+  snapshot.planApprovals[threadId] = next;
+  writeSnapshot(snapshot);
+}
+
+/**
+ * 记录计划模式转换：进入 plan 追加边界；plan → 非 plan 追加暂停边界。
+ * 批准记录由显式批准入口写入，本函数不承担批准语义。
+ * @param threadId 线程 id
+ * @param mode 本轮会话模式
+ */
+function recordPlanModeTransition(threadId: string, mode: string): void {
+  const records = readPlanApprovalRecords(threadId);
+  if (mode === 'plan') {
+    appendPlanApproval(threadId, { mode: 'plan' });
+    return;
+  }
+  const last = records[records.length - 1];
+  if (last?.mode === 'plan') {
+    appendPlanApproval(threadId, { mode: 'plan_paused' });
+  }
+}
+
+/**
+ * 执行参考门禁：仅记录过批准路径/标题的载荷允许注入执行参考。
+ * @param threadId 线程 id
+ * @param planExecute 渲染层执行载荷
+ * @returns 放行载荷；未记录批准时 undefined（并留痕）
+ */
+function gatePlanExecute(
+  threadId: string,
+  planExecute: IdePlanExecutePayload,
+): IdePlanExecutePayload | undefined {
+  const reference = resolveApprovedPlanReference(readPlanApprovalRecords(threadId));
+  const approved = isPlanApprovedForExecution(reference, {
+    path: planExecute.fromAbsPath,
+    title: planExecute.planTitle,
+  });
+  if (!approved) {
+    aiLogger.warn(
+      `[ide-chat] 未记录批准的计划载荷已阻断执行参考注入: thread=${threadId} ` +
+        `path=${planExecute.fromAbsPath ?? '<none>'} title=${planExecute.planTitle ?? '<none>'}`,
+    );
+    return undefined;
+  }
+  return planExecute;
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -1041,6 +1139,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     currentIdByWin: raw?.currentIdByWin ?? EMPTY_SNAPSHOT().currentIdByWin,
     plans: raw?.plans ?? EMPTY_SNAPSHOT().plans,
     executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
+    planApprovals: normalizePlanApprovalMap(raw?.planApprovals),
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: normalizeCompactStateMap(raw?.compactState),
@@ -5988,11 +6087,15 @@ function dispatchTurn(
     noToolsLastTurn;
   const shouldExtract = !!workspaceRoot && messageQuotaMet && toolQuotaMet;
 
-  // info 计划执行载荷透传（存在时计划全文注入 system 上下文）
-  const planExecute =
+  // info 本轮会话模式：计划模式/暂停记录与执行参考门禁共用同一解析结果
+  const turnMode = parseIdeComposerMode(payload.mode);
+  recordPlanModeTransition(threadId, turnMode);
+  // info 计划执行载荷透传（仅记录过批准路径/标题时放行，未批准载荷不注入执行参考）
+  const rawPlanExecute =
     payload.planExecute && typeof payload.planExecute === 'object'
       ? (payload.planExecute as IdePlanExecutePayload)
       : undefined;
+  const planExecute = rawPlanExecute ? gatePlanExecute(threadId, rawPlanExecute) : undefined;
   // info 批准计划落盘工作区 `.yuna/plans/`（既有文件复用；失败不阻断执行）
   if (planExecute) {
     void saveApprovedPlanToWorkspace(workspaceRoot, planExecute).catch((err) => {
@@ -6105,7 +6208,7 @@ function dispatchTurn(
     ...(latencyCollector ? { latencyCollector } : {}),
     modelId: effectiveTurnModelId,
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
-    mode: parseIdeComposerMode(payload.mode),
+    mode: turnMode,
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
     ...(featureTurn ? { featureType: featureTurn.featureType } : {}),
     ...(featureContext ? { featureContext } : {}),
@@ -9092,6 +9195,7 @@ async function dispatchChatRpcAction(
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
+      delete snapshot.planApprovals[threadId];
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
@@ -10450,6 +10554,33 @@ async function dispatchChatRpcAction(
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    }
+    // info 显式计划批准：只有记录过批准路径/标题的载荷才允许注入执行参考
+    case 'plan:approve': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const path = asString(payload.path).trim();
+      const title = asString(payload.title).trim();
+      if (!threadId || (!path && !title)) {
+        return { ok: false, error: 'invalid-plan-approval-payload' };
+      }
+      appendPlanApproval(threadId, {
+        mode: 'none',
+        ...(path ? { approvedPlanFilePath: path } : {}),
+        ...(title ? { approvedPlanTitle: title } : {}),
+      });
+      return { ok: true };
+    }
+    // info 计划暂停：旧批准失效并关闭待审计划提问（离开计划模式时调用）
+    case 'plan:pause': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      appendPlanApproval(threadId, { mode: 'plan_paused' });
+      cancelPlanQuestionsForThread(threadId);
+      return { ok: true };
     }
     // info 结构化 plan 落库（每线程保留最新一份，宽松承载渲染层结构）
     case 'plan:saveStructured': {

@@ -6676,6 +6676,19 @@ function AppMainWorkspaceInner() {
   }, [currentId, messages, messagesThreadId, restoreFileChangesState]);
 
   /**
+   * Plan：离开计划模式即暂停计划（主进程记录暂停边界并关闭待审提问），
+   * 防暂停后旧待审卡仍可被拾起执行。
+   */
+  const prevComposerModeRef = useRef(composerMode);
+  useEffect(() => {
+    const previous = prevComposerModeRef.current;
+    prevComposerModeRef.current = composerMode;
+    if (previous === 'plan' && composerMode !== 'plan' && currentId) {
+      void shell?.invoke('plan:pause', { threadId: currentId }).catch(() => undefined);
+    }
+  }, [composerMode, currentId, shell]);
+
+  /**
    * Plan：切回线程或 loadMessages 完成后，若最后一条仍是带 QUESTIONS 的助手消息则恢复弹窗。
    * 降级为 useEffect（不涉及 DOM 测量/同步布局），消除 messages 变化引起的额外同步 render 轮次。
    */
@@ -6693,11 +6706,10 @@ function AppMainWorkspaceInner() {
       }
       return;
     }
+    // info 离开计划模式即关闭待审提问（暂停语义；不保留跨模式待审卡）
     if (composerMode !== 'plan') {
-      if (resendFromUserIndex !== null || !planQuestionRequestId) {
-        setPlanQuestion(null);
-        setPlanQuestionRequestId(null);
-      }
+      setPlanQuestion(null);
+      setPlanQuestionRequestId(null);
       return;
     }
     if (resendFromUserIndex !== null) {
