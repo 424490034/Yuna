@@ -223,14 +223,17 @@ export function ensurePluginMetadataForInstall(targetDir: string, pluginName: st
   }
 }
 
-/** 市场内容根（清单位置 + metadata.pluginRoot 约束在清单根内） */
+/**
+ * 解析 metadata.pluginRoot（裸名源的基准目录）。
+ * 未声明时返回 null：裸名必须显式声明 pluginRoot，`./` 源仍以市场内容根为基准。
+ */
 function marketplaceRootFromManifestPath(manifestPath: string, pluginRootSetting: unknown): string | null {
-  const baseRoot = pluginContentRootFromManifestPath(manifestPath);
-  if (typeof pluginRootSetting === 'string' && pluginRootSetting.trim()) {
-    const resolved = path.resolve(baseRoot, pluginRootSetting.trim());
-    return isPathInsideRoot(resolved, baseRoot) ? resolved : null;
+  if (typeof pluginRootSetting !== 'string' || !pluginRootSetting.trim()) {
+    return null;
   }
-  return baseRoot;
+  const baseRoot = pluginContentRootFromManifestPath(manifestPath);
+  const resolved = path.resolve(baseRoot, pluginRootSetting.trim());
+  return isPathInsideRoot(resolved, baseRoot) ? resolved : null;
 }
 
 /** 读取市场清单结构化数据（损坏返回 null） */
@@ -393,11 +396,26 @@ function writeInstallMeta(targetDir: string, meta: YunaPluginInstallMeta): void 
   writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), meta);
 }
 
-/** 安装市场插件（复制 → 合成元数据 → 校验 → 写 meta → 递增发现版本） */
-export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string }> {
+/** 市场插件安装上下文（清单、条目、目标根与目标目录） */
+interface MarketplaceInstallContext {
+  /** 市场清单数据 */
+  manifest: MarketplaceManifestData;
+  /** 插件条目 */
+  entry: MarketplacePluginEntry;
+  /** 市场清单文件路径 */
+  manifestPath: string;
+  /** 安装目标根 */
+  targetRoot: string;
+  /** 安装目标目录 */
+  targetDir: string;
+}
+
+/** 载入市场插件安装上下文（真实安装与 dry-run 共用） */
+async function loadMarketplaceInstallContext(
+  params: InstallMarketplacePluginParams,
+): Promise<MarketplaceInstallContext> {
   const { loadKnownMarketplaces } = await import('./marketplaceStore');
-  const config = loadKnownMarketplaces();
-  const marketplaceEntry = config[params.marketplaceName];
+  const marketplaceEntry = loadKnownMarketplaces()[params.marketplaceName];
   if (!marketplaceEntry) {
     throw new Error(`Marketplace not found: ${params.marketplaceName}`);
   }
@@ -405,20 +423,107 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
   if (!loaded) {
     throw new Error(`Marketplace manifest unreadable: ${marketplaceEntry.manifestPath}`);
   }
-  const pluginEntry = loaded.plugins.find(
+  const entry = loaded.plugins.find(
     (item) => typeof item?.name === 'string' && String(item.name).trim() === params.pluginName,
   );
-  if (!pluginEntry) {
+  if (!entry) {
     throw new Error(`Plugin "${params.pluginName}" was not found in marketplace "${params.marketplaceName}".`);
   }
-
   const targetRoot = await resolvePluginInstallRoot(params.scope, params.workspaceRoot);
-  const targetDir = path.join(targetRoot, sanitizeSlug(params.pluginName));
+  return {
+    manifest: loaded.manifest,
+    entry,
+    manifestPath: marketplaceEntry.manifestPath,
+    targetRoot,
+    targetDir: path.join(targetRoot, sanitizeSlug(params.pluginName)),
+  };
+}
+
+/** 判断 git-subdir 子目录是否为仓库内相对路径（越界直接拒绝） */
+function isSafeSubdir(subdir: string): boolean {
+  if (path.isAbsolute(subdir) || /^[a-zA-Z]:[/\\]/.test(subdir)) {
+    return false;
+  }
+  return !subdir.split(/[/\\]/).some((segment) => segment === '..');
+}
+
+/** 校验对象型远程源声明（不克隆、不落盘） */
+function assertRemotePluginSourceDeclaration(sourceObj: PluginRemoteSource, pluginName: string): void {
+  const hasText = (value: unknown): boolean => typeof value === 'string' && value.trim().length > 0;
+  switch (sourceObj.source) {
+    case 'github':
+      if (!hasText(sourceObj.repo)) {
+        throw new Error(`Plugin "${pluginName}" is missing a valid GitHub repo.`);
+      }
+      return;
+    case 'url':
+    case 'git':
+      if (!hasText(sourceObj.url)) {
+        throw new Error(`Plugin "${pluginName}" is missing a valid Git URL.`);
+      }
+      return;
+    case 'git-subdir':
+      if (!hasText(sourceObj.url) || !hasText(sourceObj.path)) {
+        throw new Error(`Plugin "${pluginName}" is missing a valid git-subdir source.`);
+      }
+      if (!isSafeSubdir(String(sourceObj.path).trim())) {
+        throw new Error(`Plugin "${pluginName}" subdirectory resolves outside the repository.`);
+      }
+      return;
+    case 'npm':
+    case 'pip':
+      throw new Error(`Plugin source "${String(sourceObj.source)}" is not supported yet.`);
+    default:
+      throw new Error(`Plugin source "${String(sourceObj.source || 'unknown')}" is not supported.`);
+  }
+}
+
+/**
+ * 校验市场插件安装（dry-run）：与真实安装共用清单读取、目标目录与源解析判定，不复制、不克隆、不写盘。
+ * @param params 市场名 / 插件名 / 安装域 / 工作区根
+ */
+export async function validateMarketplacePluginInstall(params: InstallMarketplacePluginParams): Promise<void> {
+  const context = await loadMarketplaceInstallContext(params);
+  if (!isPathInsideRoot(context.targetDir, context.targetRoot)) {
+    throw new Error(`Refusing to install outside the plugins directory: ${context.targetDir}`);
+  }
+  const source = context.entry.source;
+  if (typeof source === 'string') {
+    const contentRoot = pluginContentRootFromManifestPath(context.manifestPath);
+    const pluginRoot = marketplaceRootFromManifestPath(context.manifestPath, context.manifest.metadata?.pluginRoot);
+    const resolved = resolvePluginStringSource(source, { contentRoot, pluginRoot });
+    if (resolved.kind === 'directory') {
+      assertInstallablePluginDir(
+        resolved.dir,
+        {
+          marketplaceName: params.marketplaceName,
+          manifest: context.manifest,
+          entry: context.entry,
+          marketplaceManifestPath: context.manifestPath,
+        },
+        'Plugin source',
+      );
+    }
+    return;
+  }
+  const sourceObj = source && typeof source === 'object' && !Array.isArray(source) ? (source as PluginRemoteSource) : null;
+  if (!sourceObj) {
+    throw new Error(`Plugin "${String(context.entry.name ?? '')}" has an unsupported source.`);
+  }
+  assertRemotePluginSourceDeclaration(sourceObj, String(context.entry.name ?? params.pluginName));
+}
+
+/** 安装市场插件（复制 → 合成元数据 → 校验 → 写 meta → 递增发现版本） */
+export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string }> {
+  const context = await loadMarketplaceInstallContext(params);
+  const targetDir = context.targetDir;
+  const targetRoot = context.targetRoot;
+  const pluginEntry = context.entry;
   const staged = await materializePluginSourceToTemp({
     marketplaceName: params.marketplaceName,
-    manifest: loaded.manifest,
+    manifest: context.manifest,
     entry: pluginEntry,
-    marketplaceManifestPath: marketplaceEntry.manifestPath,
+    marketplaceManifestPath: context.manifestPath,
   });
   try {
     if (!isRecognizedPluginDirectorySync(staged.stageDir) && !canSynthesizePluginMetadata(pluginEntry)) {

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolvePluginStringSource } from '../pluginSourceResolver';
+import { isMissingDirectoryErrorCode, resolvePluginStringSource } from '../pluginSourceResolver';
 
 /** 探测当前环境是否支持创建目录链接（Windows 用 junction 免提权） */
 function canCreateDirectorySymlink(): boolean {
@@ -84,6 +84,13 @@ describe('pluginSourceResolver 字符串源', () => {
 
   it('目录不存在时报错', () => {
     expect(() => resolvePluginStringSource('missing', { contentRoot, pluginRoot })).toThrow(/does not exist/);
+  });
+
+  it('路径首段被同名文件遮挡（ENOTDIR）按目录缺失回退', () => {
+    fs.mkdirSync(path.join(pluginRoot, 'shadow', 'plugin'), { recursive: true });
+    expect(isMissingDirectoryErrorCode('ENOTDIR')).toBe(true);
+    expect(isMissingDirectoryErrorCode('ENOENT')).toBe(true);
+    expect(isMissingDirectoryErrorCode('EACCES')).toBe(false);
   });
 
   symlinkIt('pluginRoot 内指向外部的符号链接被拒绝', () => {

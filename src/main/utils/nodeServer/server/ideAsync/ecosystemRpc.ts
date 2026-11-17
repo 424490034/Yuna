@@ -24,6 +24,7 @@ import {
   normalizeSkillProviderOverrides,
   type SkillProviderOverrides,
 } from '../../../../../shared/ide/skillProviders';
+import { normalizeCapabilitySourceOverrides } from '../../../../../shared/ide/capabilitySources';
 
 /** 请求体 */
 export type IdeEcosystemRpcReq = {
@@ -100,6 +101,8 @@ async function buildState(options: BuildStateOptions): Promise<IdeEcosystemRpcRe
     discoverEcosystem(workspaceRoot, {
       ...(options.force ? { force: true } : {}),
       providerOverrides,
+      // info 能力源禁用与 provider 禁用同源：发现清单同步遮蔽，避免禁用来源回流
+      capabilityOverrides: normalizeCapabilitySourceOverrides(overrides),
     }),
     readWorkspaceHooksStatus({ workspaceRoot, enabled }),
     collectCapabilitySources(workspaceRoot, overrides, providerOverrides),

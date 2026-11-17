@@ -80,6 +80,24 @@ describe('uninstallPlugin 跨项目引用保护', () => {
     await expect(fs.stat(path.join(userRoot, 'keep-plug', 'async.plugin.json'))).resolves.toBeTruthy();
   });
 
+  it('物理删除失败只告警，不阻断卸载', async () => {
+    const userRoot = await createTempDir('yuna-uninstall-user-');
+    const sourceDir = await createSourcePlugin('busy-plug');
+    setUserPluginsRoot(userRoot);
+    await installPluginFromDirectory(sourceDir);
+    const installDir = path.join(userRoot, 'busy-plug');
+    const rmSpy = jest.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EBUSY: resource busy'));
+    try {
+      const result = await uninstallPlugin(installDir);
+      expect(result).toEqual({ ok: true });
+      expect(rmSpy).toHaveBeenCalled();
+      // info 删除失败时目录保留，但卸载本身成功（记录已清除）
+      await expect(fs.stat(path.join(installDir, 'async.plugin.json'))).resolves.toBeTruthy();
+    } finally {
+      rmSpy.mockRestore();
+    }
+  });
+
   it('失效项目根从索引剔除后正常删除', async () => {
     const userRoot = await createTempDir('yuna-uninstall-user-');
     const sourceDir = await createSourcePlugin('drop-plug');

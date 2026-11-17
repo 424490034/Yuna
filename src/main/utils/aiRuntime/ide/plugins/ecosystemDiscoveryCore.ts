@@ -31,12 +31,30 @@ export interface DiscoveredItem {
   provider?: string;
 }
 
-/** 去重选项 */
+/** 去重选项（四态遮蔽：filter / suppress / isItemDisabled / equivalent） */
 export interface DedupeOptions {
   /** 来源优先级覆盖 */
   priority?: Partial<Record<EcosystemSource, number>>;
+  /** 去重前完全剔除：命中项既不存活也不占用同名键 */
+  filter?: (item: DiscoveredItem) => boolean;
+  /** 剔除但占用同名键：不存活，也不参与等价遮蔽 */
+  suppress?: (item: DiscoveredItem) => boolean;
   /** 停用条目判定：命中项保留登记但不占用同名键 */
   isItemDisabled?: (item: DiscoveredItem) => boolean;
+  /** 跨键等价判定：不同名称视为同一资源，先到者存活 */
+  equivalent?: (left: DiscoveredItem, right: DiscoveredItem) => boolean;
+}
+
+/** 覆盖记录 */
+export interface DedupDuplicate {
+  /** 类型 */
+  kind: EcosystemItemKind;
+  /** 名称 */
+  name: string;
+  /** 占用键的条目（可能已被 suppress，不在结果中） */
+  kept: DiscoveredItem;
+  /** 被覆盖项 */
+  dropped: DiscoveredItem[];
 }
 
 /** 去重结论 */
@@ -45,17 +63,10 @@ export interface DedupResult {
   items: DiscoveredItem[];
   /** 停用来源条目（不占键，供面板排查） */
   disabled: DiscoveredItem[];
+  /** 被 suppress 的条目（占键但不存活） */
+  suppressed: DiscoveredItem[];
   /** 覆盖记录 */
-  duplicates: Array<{
-    /** 类型 */
-    kind: EcosystemItemKind;
-    /** 名称 */
-    name: string;
-    /** 保留项 */
-    kept: DiscoveredItem;
-    /** 被覆盖项 */
-    dropped: DiscoveredItem[];
-  }>;
+  duplicates: DedupDuplicate[];
 }
 
 /** 默认来源优先级（数值越小优先级越高） */
@@ -95,36 +106,70 @@ export function dedupeDiscoveredItems(
     ...DEFAULT_SOURCE_PRIORITY,
     ...(options?.priority ?? {}),
   };
-  const buckets = new Map<string, DiscoveredItem[]>();
+  const dedupeKey = (item: DiscoveredItem): string =>
+    `${item.kind}\u0000${item.name.toLowerCase()}`;
   const disabled: DiscoveredItem[] = [];
+  const suppressed: DiscoveredItem[] = [];
+  const active: DiscoveredItem[] = [];
   for (const item of items) {
+    // info filter 命中的条目当作从未出现：不存活也不占用去重键
+    if (options?.filter?.(item) === true) {
+      continue;
+    }
     // info 停用来源保留登记但不参与同名键竞争，避免遮挡已启用的低优先级来源
     if (options?.isItemDisabled?.(item) === true) {
       disabled.push(item);
       continue;
     }
-    const key = `${item.kind}\u0000${item.name.toLowerCase()}`;
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(item);
-    buckets.set(key, bucket);
+    active.push(item);
   }
+  // info 先按优先级稳定排序，保证高优先级条目先占用去重键
+  active.sort(
+    (left, right) => resolveItemRank(left, priority) - resolveItemRank(right, priority),
+  );
 
+  const claimants = new Map<string, DiscoveredItem>();
   const kept: DiscoveredItem[] = [];
-  const duplicates: DedupResult['duplicates'] = [];
-  for (const bucket of buckets.values()) {
-    const ranked = [...bucket].sort(
-      (left, right) => resolveItemRank(left, priority) - resolveItemRank(right, priority),
-    );
-    const winner = ranked[0];
-    kept.push(winner);
-    if (ranked.length > 1) {
-      duplicates.push({
-        kind: winner.kind,
-        name: winner.name,
-        kept: winner,
-        dropped: ranked.slice(1),
-      });
+  const duplicateMap = new Map<string, DedupDuplicate>();
+  const recordDrop = (winner: DiscoveredItem, dropped: DiscoveredItem): void => {
+    const id = dedupeKey(winner);
+    const existing = duplicateMap.get(id);
+    if (existing) {
+      existing.dropped.push(dropped);
+      return;
     }
+    duplicateMap.set(id, {
+      kind: winner.kind,
+      name: winner.name,
+      kept: winner,
+      dropped: [dropped],
+    });
+  };
+
+  for (const item of active) {
+    const key = dedupeKey(item);
+    // info suppress 条目占用同名键，但不存活、也不参与等价遮蔽
+    if (options?.suppress?.(item) === true) {
+      suppressed.push(item);
+      if (!claimants.has(key)) {
+        claimants.set(key, item);
+      }
+      continue;
+    }
+    const claimant = claimants.get(key);
+    if (claimant) {
+      recordDrop(claimant, item);
+      continue;
+    }
+    const equivalentSurvivor = options?.equivalent
+      ? kept.find((existing) => options.equivalent?.(existing, item) === true)
+      : undefined;
+    if (equivalentSurvivor) {
+      recordDrop(equivalentSurvivor, item);
+      continue;
+    }
+    claimants.set(key, item);
+    kept.push(item);
   }
 
   kept.sort(
@@ -133,5 +178,5 @@ export function dedupeDiscoveredItems(
       left.name.localeCompare(right.name) ||
       resolveItemRank(left, priority) - resolveItemRank(right, priority),
   );
-  return { items: kept, disabled, duplicates };
+  return { items: kept, disabled, suppressed, duplicates: [...duplicateMap.values()] };
 }
