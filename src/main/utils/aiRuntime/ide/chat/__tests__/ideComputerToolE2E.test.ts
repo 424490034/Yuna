@@ -431,7 +431,7 @@ describe('线上 computer 端到端（buildIdeToolSet 驱动）', () => {
     expect(mockController.execute).not.toHaveBeenCalled();
   });
 
-  it('无头请求上下文只允许能力探测', async () => {
+  it('无头请求上下文只允许能力探测与关闭会话', async () => {
     const set = await build();
     const tool = set['computer'] as {
       execute: (input: unknown) => Promise<{ value: Array<{ type: string; text?: string }> }>;
@@ -444,8 +444,13 @@ describe('线上 computer 端到端（buildIdeToolSet 驱动）', () => {
         chain: [{ method: 'type', args: ['x'] }],
       });
       expect(textOf(control)).toContain('无头会话');
+      // info close 只释放会话，无头渠道与渠道门一致放行
+      const closed = await tool.execute({ action: 'close' });
+      expect(textOf(closed)).toContain('"closed": true');
     });
     expect(mockController.execute).not.toHaveBeenCalled();
+    expect(mockController.close).toHaveBeenCalled();
+    expect(mockEndTurn).toHaveBeenCalled();
   });
 
   it('锁屏/安全桌面拒绝打开应用且不执行', async () => {

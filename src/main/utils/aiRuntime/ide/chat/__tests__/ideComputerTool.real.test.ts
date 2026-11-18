@@ -78,6 +78,13 @@ const ACCEPT =
 /** 真实用例入口 */
 const realTest = ACCEPT ? it : it.skip;
 
+/** 是否执行真实输入/剪贴板全链路（会改动系统剪贴板，默认关闭） */
+const IO_ACCEPT =
+  process.env.YUAN_OMP_COMPUTER_TOOL_IO_REAL_ACCEPT === '1' && process.platform === 'win32';
+
+/** 真实输入/剪贴板全链路入口 */
+const realIoTest = IO_ACCEPT ? it : it.skip;
+
 /** 交互上下文 */
 function interaction(): IdeInteractionContext {
   return {
@@ -100,6 +107,56 @@ function interaction(): IdeInteractionContext {
 }
 
 describe('线上 computer 真机只读链路', () => {
+  realIoTest(
+    '真实剪贴板全链路：写入 → 读回 → 恢复原文本',
+    async () => {
+      const set = (await buildIdeToolSet(undefined, 'thread-cu-real', interaction())) as Record<
+        string,
+        unknown
+      >;
+      const tool = set['computer'] as {
+        execute: (input: unknown) => Promise<{ value: Array<{ type: string; text?: string }> }>;
+      };
+      /** 拼接文本块 */
+      const textOf = (result: { value: Array<{ type: string; text?: string }> }): string =>
+        result.value
+          .filter((block) => block.type === 'text')
+          .map((block) => block.text ?? '')
+          .join('\n');
+
+      const original = await tool.execute({
+        action: 'call',
+        chain: [{ method: 'clipboard.read', args: [] }],
+      });
+      const originalBody = JSON.parse(textOf(original)) as { text?: string; truncated?: boolean };
+      const marker = `OMPCHAIN${Date.now()}`;
+      try {
+        const written = await tool.execute({
+          action: 'call',
+          chain: [{ method: 'clipboard.write', args: [marker] }],
+        });
+        expect(textOf(written)).toContain(`"characters": ${marker.length}`);
+        expect(textOf(written)).not.toContain(marker);
+
+        const read = await tool.execute({
+          action: 'call',
+          chain: [{ method: 'clipboard.read', args: [] }],
+        });
+        expect(JSON.parse(textOf(read)).text).toBe(marker);
+      } finally {
+        // info 原文本未超限时恢复，避免污染用户剪贴板
+        if (originalBody.truncated !== true && typeof originalBody.text === 'string') {
+          await tool.execute({
+            action: 'call',
+            chain: [{ method: 'clipboard.write', args: [originalBody.text] }],
+          });
+        }
+        await tool.execute({ action: 'close' });
+      }
+    },
+    60_000,
+  );
+
   realTest(
     '能力探测、显示器、窗口与应用列表均来自本地 Windows 后端',
     async () => {

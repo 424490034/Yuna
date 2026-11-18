@@ -1516,6 +1516,7 @@ import {
   SUBAGENT_STATUS_INSTRUCTION,
 } from './subagentStatusCore';
 import {
+  formatSubagentWaitStatusLine,
   resolveWaitAgentTimeoutMs,
   WAIT_AGENT_DEFAULT_TIMEOUT_MS,
   WAIT_AGENT_MAX_TIMEOUT_MS,
@@ -14971,17 +14972,17 @@ export async function buildIdeToolSet(
                     current.result || '（无输出）',
                   );
                   const readonlyTag = current.readOnly === true ? '（只读聚焦会话）' : '';
-                  return `ok: task completed${readonlyTag} (${current.id})\n${quarantineSubagentReturn(
+                  return `ok: task completed${readonlyTag}\n${quarantineSubagentReturn(
                     formatSubagentResultForModel(report, { agentId: current.id }),
                   )}`;
                 }
                 if (current.status === 'failed' || current.status === 'stopped') {
-                  return `task ${current.status}: ${current.id} — ${current.result ?? '(no detail)'}`;
+                  return formatSubagentWaitStatusLine(current.status, current.result);
                 }
                 if (current.status === 'waiting_input') {
-                  return `task waiting_input: ${current.id} — 等待用户输入；回答后任务会继续运行`;
+                  return formatSubagentWaitStatusLine('waiting_input');
                 }
-                return `task running: ${current.id} — 可用 TaskOutput 读取中间产出，或 TaskStop 停止`;
+                return formatSubagentWaitStatusLine('running');
               })
               .join('\n\n---\n\n');
           // info 已有可唤醒目标：立即报告，不再空等
@@ -15472,14 +15473,15 @@ export async function buildIdeToolSet(
         const request = (input ?? {}) as ComputerToolRequest;
         const readOnly = isComputerReadOnlySession();
         const headless = isComputerHeadlessSession();
-        // info 无头会话只允许只读能力探测，其余动作一律拒绝，避免无 UI 时静默执行
-        if (headless && request.action !== 'capabilities') {
+        // info 无头会话只允许只读能力探测与关闭会话（close 仅释放会话），其余动作一律拒绝
+        // info 与 channelHeadlessGateCore 的无头放行语义保持一致
+        if (headless && request.action !== 'capabilities' && request.action !== 'close') {
           return toModelToolContent({
             isError: true,
             content: [
               {
                 type: 'text',
-                text: '当前为无头会话，仅允许只读能力探测，桌面控制已被拒绝',
+                text: '当前为无头会话，仅允许能力探测与关闭会话，桌面控制已被拒绝',
               },
             ],
           });
