@@ -39,7 +39,7 @@ import {
 } from './core/nat';
 import {
   SpeedLimitService,
-  normalizeSpeedLimitSettings,
+  applySpeedLimitPatch,
 } from './core/speedLimit';
 import { mergeTuningBaseline } from './core/tuning';
 import { NatDiagnosticsStore } from '../main/utils/aria2/natDiagnostics/persistence';
@@ -49,9 +49,17 @@ import {
 } from '../main/utils/downloadPlugins/finalizeJournal';
 import { createHistoryStore } from './history/historyStore';
 import { createShutdownOrchestrator } from './lifecycle';
-import { logError, logInfo, logWarn } from './logger';
+import {
+  configureFileLogging,
+  logError,
+  logInfo,
+  logWarn,
+} from './logger';
 import { createSettingsStore } from './settings/settingsStore';
-import { loadNoticePolicy } from './notice/policy';
+import {
+  buildTaskTerminalNotification,
+  loadNoticePolicy,
+} from './notice/policy';
 import { createBridgeRuntime } from './bridgeSecure';
 import {
   createNasRuntime,
@@ -65,6 +73,15 @@ import {
  */
 const main = async (): Promise<void> => {
   const config = loadServerConfig();
+  configureFileLogging(
+    config.logFile
+      ? {
+          file: config.logFile,
+          maxBytes: config.logMaxBytes,
+          maxFiles: config.logMaxFiles,
+        }
+      : null,
+  );
   await ensureDirectoryExists(config.downloadDir);
   const nasRuntime: NasPlatformRuntime | null =
     config.nas.mode === 'operator' ? null : createNasRuntime(config.nas);
@@ -160,6 +177,10 @@ const main = async (): Promise<void> => {
     },
     allowedSchemes: config.allowedSchemes,
     maxTasksPerAdd: config.maxTasksPerAdd,
+    fileDeletion: {
+      mode: config.deleteMode,
+      trashDir: config.trashDir,
+    },
     settingsStore,
     historyStore,
     torrentCache: torrentStore,
@@ -282,10 +303,8 @@ const main = async (): Promise<void> => {
   const speedLimitService = new SpeedLimitService({
     getSettings: () => currentSettings.speedLimit,
     saveSettings: (patch) => {
-      const next = normalizeSpeedLimitSettings({
-        ...currentSettings.speedLimit,
-        ...patch,
-      });
+      // 深合并补丁，避免局部更新覆盖日程/自适应等兄弟字段
+      const next = applySpeedLimitPatch(currentSettings.speedLimit, patch);
       currentSettings = { ...currentSettings, speedLimit: next };
       void core.updateSettings({ speedLimit: next }).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -322,6 +341,10 @@ const main = async (): Promise<void> => {
       const dto = toMediaHistoryTask(task);
       if (!dto) {
         return;
+      }
+      const notice = buildTaskTerminalNotification(dto);
+      if (notice) {
+        void historyStore.emitNotification(notice);
       }
       void core.recordHistoryTask(dto).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -490,6 +513,9 @@ const main = async (): Promise<void> => {
   logInfo(`aria2 rpc: ${config.aria2RpcUrl}`);
   logInfo(`download dir: ${config.downloadDir}`);
   logInfo(`history file: ${config.historyFile}`);
+  if (config.logFile) {
+    logInfo(`log file: ${config.logFile}`);
+  }
   if (nasRuntime) {
     logInfo(`nas auth mode: ${config.nas.mode}`);
   } else if (!config.authToken) {

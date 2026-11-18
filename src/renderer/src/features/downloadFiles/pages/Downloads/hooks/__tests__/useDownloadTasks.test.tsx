@@ -163,6 +163,19 @@ describe('useDownloadTasks', () => {
     expect(result.current.tasks).toEqual([]);
   });
 
+  it('快照错误缺少信息时使用加载失败兜底文案', async () => {
+    mockedActive.mockReturnValue([
+      { data: undefined, loading: false, error: {} },
+      refetchActive,
+    ]);
+    const { result } = renderHook(() => useDownloadTasks());
+
+    await waitFor(() =>
+      expect(result.current.error).toBe(t('Failed to load downloads')),
+    );
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('任务事件优先于接口快照', async () => {
     mockedActive.mockReturnValue([
       { data: [createTaskInfo({ gid: 'snapshot' })], loading: false },
@@ -244,6 +257,176 @@ describe('useDownloadTasks', () => {
     expect(refetchActive).toHaveBeenCalled();
     expect(refetchWaiting).toHaveBeenCalled();
     expect(refetchStopped).toHaveBeenCalled();
+  });
+
+  it('等待与停止列表分别合并到任务视图', async () => {
+    mockedWaiting.mockReturnValue([
+      {
+        data: [
+          createTaskInfo({
+            gid: 'gid-waiting',
+            status: 'waiting',
+            files: [
+              {
+                index: '1',
+                path: '/downloads/waiting.bin',
+                length: '2048',
+                completedLength: '0',
+                selected: 'true',
+                uris: [],
+              },
+            ],
+          }),
+        ],
+        loading: false,
+      },
+      refetchWaiting,
+    ]);
+    mockedStopped.mockReturnValue([
+      {
+        data: [
+          createTaskInfo({
+            gid: 'gid-stopped',
+            status: 'complete',
+            files: [
+              {
+                index: '1',
+                path: '/downloads/stopped.bin',
+                length: '2048',
+                completedLength: '2048',
+                selected: 'true',
+                uris: [],
+              },
+            ],
+          }),
+        ],
+        loading: false,
+      },
+      refetchStopped,
+    ]);
+    const { result } = renderHook(() => useDownloadTasks());
+
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    const ids = result.current.tasks.map((task) => task.id);
+    expect(ids).toEqual(['gid-waiting', 'gid-stopped']);
+    expect(result.current.tasks[0].name).toBe('waiting.bin');
+    expect(result.current.tasks[1].name).toBe('stopped.bin');
+  });
+
+  it('活动事件只记录添加与完成时间', async () => {
+    mockedActive.mockReturnValue([
+      {
+        data: [
+          createTaskInfo({ gid: 'gid-add' }),
+          createTaskInfo({ gid: 'gid-complete' }),
+        ],
+        loading: false,
+      },
+      refetchActive,
+    ]);
+    mockedActivity.mockReturnValue([
+      {
+        data: {
+          events: [
+            { gid: 'gid-add', action: 'add', createTime: 500 },
+            { gid: 'gid-complete', action: 'complete', createTime: 800 },
+          ],
+        },
+      },
+      refetchActivity,
+    ]);
+    const { result } = renderHook(() => useDownloadTasks());
+
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    const addTask = result.current.tasks.find((task) => task.id === 'gid-add');
+    const completeTask = result.current.tasks.find(
+      (task) => task.id === 'gid-complete',
+    );
+    expect(addTask?.createdAt).toBe(500);
+    expect(addTask?.finishedAt).toBe(0);
+    expect(completeTask?.createdAt).toBe(0);
+    expect(completeTask?.finishedAt).toBe(800);
+  });
+
+  it('引擎离线后清空实时事件并回退快照', async () => {
+    mockedActive.mockReturnValue([
+      { data: [createTaskInfo({ gid: 'snapshot-1' })], loading: false },
+      refetchActive,
+    ]);
+    const { result } = renderHook(() => useDownloadTasks());
+    await waitFor(() => expect(result.current.tasks[0]?.id).toBe('snapshot-1'));
+
+    emit({
+      type: 'task-updated',
+      data: [
+        {
+          gid: 'live-1',
+          name: 'live.zip',
+          status: 'active',
+          totalLength: 100,
+          completedLength: 50,
+          downloadSpeed: 10,
+          uploadSpeed: 0,
+          connections: 1,
+          dir: '/downloads',
+          errorCode: '0',
+          errorMessage: '',
+          isBitTorrent: false,
+          seeder: false,
+          numSeeders: 0,
+          uris: [],
+          createdAt: 0,
+        },
+      ],
+    });
+    expect(result.current.tasks[0]?.id).toBe('live-1');
+
+    emit({ type: 'engine-state', data: { online: false } });
+
+    expect(result.current.offline).toBe(true);
+    expect(result.current.tasks[0]?.id).toBe('snapshot-1');
+  });
+
+  it('重试后重新进入加载态', async () => {
+    const { result } = renderHook(() => useDownloadTasks());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    emit({
+      type: 'task-updated',
+      data: [
+        {
+          gid: 'live-1',
+          name: 'live.zip',
+          status: 'active',
+          totalLength: 100,
+          completedLength: 50,
+          downloadSpeed: 10,
+          uploadSpeed: 0,
+          connections: 1,
+          dir: '/downloads',
+          errorCode: '0',
+          errorMessage: '',
+          isBitTorrent: false,
+          seeder: false,
+          numSeeders: 0,
+          uris: [],
+          createdAt: 0,
+        },
+      ],
+    });
+    expect(result.current.isLoading).toBe(false);
+
+    mockedActive.mockReturnValue([
+      { data: undefined, loading: true },
+      refetchActive,
+    ]);
+    act(() => {
+      result.current.retry();
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(true));
+    expect(result.current.offline).toBe(false);
+    expect(refetchActive).toHaveBeenCalled();
   });
 
   it('卸载时取消事件订阅', () => {

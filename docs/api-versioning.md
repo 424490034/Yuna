@@ -172,10 +172,12 @@ v2 规范中的 `operationId` 必须与 v1 不重复（例如追加 `V2` 后缀�
 | 日期 | API 版本 | 类型 | 变更 | 兼容性 |
 | --- | --- | --- | --- | --- |
 | 2026-11-18 | 1.0.0 | 文档 | 建立 API 版本、弃用与兼容策略；OpenAPI 补充版本说明；接口未变 | 兼容 |
+| 2026-11-18 | 1.0.0 | 文档 | 新增 [`docs/api-error-codes.md`](./api-error-codes.md)，登记稳定错误码、限流/幂等/分页契约与重试建议；接口未变 | 兼容 |
 
 ## 8. 相关文档
 
 - 机器可读契约：[`docs/openapi/headless-server.yaml`](./openapi/headless-server.yaml)
+- 稳定错误码与重试建议：[`docs/api-error-codes.md`](./api-error-codes.md)
 - Headless 接口、环境变量与安全模型：[`docs/headless-server.md`](./headless-server.md)
 - 安装、升级、回滚与数据兼容：[`docs/download-center-operations.md`](./download-center-operations.md)
 - 常见问题与排障：[`docs/download-center-faq.md`](./download-center-faq.md)

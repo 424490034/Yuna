@@ -155,6 +155,10 @@ describe('敏感入口限流与锁定', () => {
         body,
       });
       expect(limited.status).toBe(429);
+      expect(
+        (limited.body?.error as { code?: string } | undefined)?.code,
+      ).toBe('RATE_LIMITED');
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
     } finally {
       await new Promise<void>((resolve) => harness.server.close(() => resolve()));
     }
@@ -215,6 +219,7 @@ describe('敏感入口限流与锁定', () => {
       expect(
         (locked.body?.error as { code?: string } | undefined)?.code,
       ).toBe('RATE_LIMITED_LOCKED');
+      expect(Number(locked.headers['retry-after'])).toBeGreaterThanOrEqual(1);
     } finally {
       await new Promise<void>((resolve) => harness.server.close(() => resolve()));
     }

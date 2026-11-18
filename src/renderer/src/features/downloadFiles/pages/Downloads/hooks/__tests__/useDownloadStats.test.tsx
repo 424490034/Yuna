@@ -20,12 +20,13 @@ const unsubscribe = jest.fn();
 
 /**
  * 注册窗口 IPC 监听
+ * @param result 取消订阅返回值
  * @returns 监听注册函数
  */
-const installIpc = () => {
+const installIpc = (result: unknown = unsubscribe) => {
   const on = jest.fn((_channel: unknown, handler: MonitorListener) => {
     listener = handler;
-    return unsubscribe;
+    return result;
   });
   (window as unknown as { electron: { ipcRenderer: { on: jest.Mock } } }).electron =
     { ipcRenderer: { on } };
@@ -100,6 +101,26 @@ describe('useDownloadStats', () => {
     emit(null);
 
     expect(result.current.downloadSpeed).toBe(0);
+  });
+
+  it('缺少 electron 桥接时使用快照且卸载安全', () => {
+    (window as unknown as { electron?: unknown }).electron = undefined;
+    mockedGetGlobalStats.mockReturnValue([
+      { data: { downloadSpeed: '64', uploadSpeed: '8', numActive: '1' } },
+      jest.fn(),
+    ]);
+    const { result, unmount } = renderHook(() => useDownloadStats());
+
+    expect(result.current.downloadSpeed).toBe(64);
+    expect(result.current.activeCount).toBe(1);
+    expect(() => unmount()).not.toThrow();
+  });
+
+  it('取消订阅返回空时卸载安全', () => {
+    installIpc(undefined);
+    const { unmount } = renderHook(() => useDownloadStats());
+
+    expect(() => unmount()).not.toThrow();
   });
 
   it('卸载时取消事件订阅', () => {

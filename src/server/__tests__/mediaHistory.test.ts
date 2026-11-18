@@ -3,6 +3,7 @@
  */
 import { toMediaHistoryTask } from '../core/media';
 import type { MediaTask } from '../core/media';
+import { buildTaskTerminalNotification } from '../notice/policy';
 
 /**
  * 构造媒体任务测试数据
@@ -73,5 +74,23 @@ describe('媒体任务历史转换', () => {
   it('取消与进行中的任务不进入历史', () => {
     expect(toMediaHistoryTask(createTask({ status: 'cancelled' }))).toBeNull();
     expect(toMediaHistoryTask(createTask({ status: 'downloading' }))).toBeNull();
+  });
+
+  it('media terminal tasks build task notifications', () => {
+    const complete = toMediaHistoryTask(createTask());
+    const failed = toMediaHistoryTask(
+      createTask({ status: 'failed', failureReason: 'media-ffmpeg' }),
+    );
+
+    expect(complete && buildTaskTerminalNotification(complete)).toMatchObject({
+      category: 'task-complete',
+      severity: 'info',
+      gid: 'media:abc123',
+    });
+    expect(failed && buildTaskTerminalNotification(failed)).toMatchObject({
+      category: 'task-error',
+      severity: 'error',
+      gid: 'media:abc123',
+    });
   });
 });

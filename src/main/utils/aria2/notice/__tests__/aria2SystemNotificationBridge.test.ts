@@ -95,6 +95,102 @@ describe('createAria2SystemNotificationBridge', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('任务通知总开关关闭时不投递完成与失败', () => {
+    const { deps, notify } = makeDeps({
+      getPreferences: () => ({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        taskNotification: false,
+      }),
+    });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    bridge.handle(
+      makeRecord({
+        id: 2,
+        category: 'task-error',
+        sourceKey: 'task:g1:task-error',
+      }),
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('系统失败开关关闭时不投递失败通知', () => {
+    const { deps, notify } = makeDeps({
+      getPreferences: () => ({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        notifyOnError: false,
+      }),
+    });
+    createAria2SystemNotificationBridge(deps).handle(
+      makeRecord({
+        category: 'task-error',
+        severity: 'error',
+        sourceKey: 'task:g1:task-error',
+      }),
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('插件与任务添加属于静默分类，不投递系统通知', () => {
+    const { deps, notify } = makeDeps();
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(
+      makeRecord({
+        id: 2,
+        category: 'plugin',
+        sourceKey: null,
+        gid: '',
+      }),
+    );
+    bridge.handle(
+      makeRecord({
+        id: 3,
+        category: 'task-add',
+        sourceKey: 'task:g1:task-add',
+      }),
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('无 sourceKey 时按主键去重', () => {
+    const { deps, notify } = makeDeps();
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord({ sourceKey: null, id: 7 }));
+    bridge.handle(makeRecord({ sourceKey: null, id: 7, title: '重复记录' }));
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('通知展示抛错时记录告警且不向外抛出', () => {
+    const { deps, warn } = makeDeps({
+      notify: jest.fn(() => {
+        throw new Error('toast failed');
+      }),
+    });
+    expect(() =>
+      createAria2SystemNotificationBridge(deps).handle(makeRecord()),
+    ).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      '[Aria2-Notice] 系统通知展示失败',
+      expect.any(Error),
+    );
+  });
+
+  it('通知展示失败后允许同一通知再次投递', () => {
+    const notify = jest
+      .fn<void, [Aria2SystemNotificationPayload]>()
+      .mockImplementationOnce(() => {
+        throw new Error('toast failed');
+      })
+      .mockImplementationOnce(() => undefined);
+    const { deps, warn } = makeDeps({ notify });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    bridge.handle(makeRecord());
+    bridge.handle(makeRecord());
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('完成通知点击优先定位任务文件', async () => {
     const { deps, notify, revealTaskInFolder, showMainWindow, navigateToTask } =
       makeDeps();
@@ -143,6 +239,49 @@ describe('createAria2SystemNotificationBridge', () => {
     expect(showMainWindow).toHaveBeenCalledTimes(1);
     expect(navigateToTask).not.toHaveBeenCalled();
     expect(navigateToDownloads).toHaveBeenCalledTimes(1);
+  });
+
+  it('完成通知对应的任务被移除时回退下载页', () => {
+    const {
+      deps,
+      notify,
+      showMainWindow,
+      navigateToTask,
+      navigateToDownloads,
+      revealTaskInFolder,
+    } = makeDeps({ getTask: () => makeTask({ status: 'removed' }) });
+    createAria2SystemNotificationBridge(deps).handle(makeRecord());
+    notify.mock.calls[0][0].onClick();
+    expect(revealTaskInFolder).not.toHaveBeenCalled();
+    expect(showMainWindow).toHaveBeenCalledTimes(1);
+    expect(navigateToTask).not.toHaveBeenCalled();
+    expect(navigateToDownloads).toHaveBeenCalledTimes(1);
+  });
+
+  it('失败通知点击定位仍存在的任务', () => {
+    const { deps, notify, showMainWindow, navigateToTask } = makeDeps();
+    createAria2SystemNotificationBridge(deps).handle(
+      makeRecord({
+        category: 'task-error',
+        severity: 'error',
+        sourceKey: 'task:g1:task-error',
+      }),
+    );
+    notify.mock.calls[0][0].onClick();
+    expect(showMainWindow).toHaveBeenCalledTimes(1);
+    expect(navigateToTask).toHaveBeenCalledWith('g1');
+  });
+
+  it('dispose 后点击通知不再触发导航', async () => {
+    const { deps, notify, showMainWindow, navigateToTask } = makeDeps();
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    const onClick = notify.mock.calls[0][0].onClick;
+    bridge.dispose();
+    onClick();
+    await Promise.resolve();
+    expect(showMainWindow).not.toHaveBeenCalled();
+    expect(navigateToTask).not.toHaveBeenCalled();
   });
 
   it('dispose 后不再投递', () => {

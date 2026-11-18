@@ -22,10 +22,8 @@ import { DOWNLOAD_BRIDGE_PROTOCOL_VERSION } from './types';
 import type {
   BridgeHealthInfo,
   ClientsListResult,
-  DownloadSubmitResult,
   PairStartResult,
   PairStatusResult,
-  StoredTrustedClient,
 } from './types';
 import { attachBridgeWebSocket } from './wsBridge';
 
@@ -213,19 +211,6 @@ export class DownloadBridgeServer {
    */
   getPairingPhase(): ReturnType<PairingService['getPhase']> {
     return this.pairing.getPhase();
-  }
-
-  /**
-   * 提交下载任务
-   * @param client 已认证客户端
-   * @param payload 扩展提交内容
-   * @returns 任务结果
-   */
-  async submitDownload(
-    client: StoredTrustedClient,
-    payload: Record<string, unknown>,
-  ): Promise<DownloadSubmitResult> {
-    return this.submission.submit(client, payload);
   }
 
   /**

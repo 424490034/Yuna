@@ -279,6 +279,7 @@
     });
     elements.panels.forEach(function (panel) {
       panel.hidden = panel.dataset.panel !== target;
+      panel.setAttribute('aria-hidden', panel.hidden ? 'true' : 'false');
     });
     storeTab(target);
     if (!config.skipActivate && features[target]) {
@@ -341,6 +342,10 @@
    * 初始化标签页事件
    */
   function initTabs() {
+    var tablist = document.querySelector('.tabs[role="tablist"]');
+    if (tablist) {
+      tablist.setAttribute('aria-orientation', 'horizontal');
+    }
     elements.panels.forEach(function (panel) {
       if (!panel.id) {
         panel.id = 'panel-' + panel.dataset.panel;

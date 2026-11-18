@@ -949,16 +949,6 @@ class Aria2ApplicationClass {
   }
 
   /**
-   * 启用或禁用 NAT 端口映射
-   * @param enabled 是否启用
-   * @returns 最新设置快照
-   */
-  async setNatEnabled(enabled: boolean): Promise<Aria2SettingsDomains> {
-    const snapshot = this.saveSettingsDomains({ nat: { enabled } });
-    return snapshot;
-  }
-
-  /**
    * 读取 GeoIP 状态
    * @returns GeoIP 状态
    */

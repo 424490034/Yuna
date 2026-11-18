@@ -2,6 +2,8 @@
 
 本目录产出 Chrome/Edge（Chromium MV3）与 Firefox（MV3）两种扩展包，共用同一套源码，仅在清单差异与后台加载方式上区分。
 
+Safari 不在本发布链路内：本目录不生成 Xcode 工程与 App Store 包，Safari 接入工作见 [`resources/safari-web-extension/README.md`](../safari-web-extension/README.md)。
+
 发布产物由 `pnpm run package:extension`（脚本 `scripts/package-download-extension.mjs`）生成，输出到仓库根目录的 `dist-download-extension/`，该目录不入库。
 
 ## 构建与产物

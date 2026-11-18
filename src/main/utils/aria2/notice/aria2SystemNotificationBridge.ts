@@ -134,10 +134,6 @@ export const createAria2SystemNotificationBridge = (
     if (delivered.has(key)) {
       return;
     }
-    if (delivered.size >= MAX_DELIVERED_KEYS) {
-      delivered.clear();
-    }
-    delivered.add(key);
     try {
       deps.notify({
         title: record.title,
@@ -147,8 +143,14 @@ export const createAria2SystemNotificationBridge = (
         },
       });
     } catch (error) {
+      // 展示失败不登记幂等键，允许后续同一记录重新投递
       deps.warn('[Aria2-Notice] 系统通知展示失败', error);
+      return;
     }
+    if (delivered.size >= MAX_DELIVERED_KEYS) {
+      delivered.clear();
+    }
+    delivered.add(key);
   };
 
   return {

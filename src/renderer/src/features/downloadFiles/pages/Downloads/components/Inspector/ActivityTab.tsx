@@ -3,47 +3,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useQueryTaskActivity } from '../../../../../../apis/aria2/downloader';
 import { DownloaderTheme } from '../../../../styles/tokens';
-import { formatBytes, formatSpeed, formatTaskTime } from '../../utils';
+import { formatTaskTime } from '../../utils';
 import type {
   Aria2ActivityEvent,
   Aria2TaskSpeedSample,
 } from '../../../../../../../../main/utils/aria2/types/monitor';
-
-/** 图表容器 */
-const Chart = styled.div`
-  position: relative;
-  height: 160px;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--dl-muted) 30%, transparent);
-`;
-
-/** 图表画布 */
-const Svg = styled.svg`
-  width: 100%;
-  height: 100%;
-`;
-
-/** 摘要 */
-const Summary = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  color: var(--dl-muted-foreground);
-`;
-
-/** 空态 */
-const Empty = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  font-size: ${DownloaderTheme.fontSize.body};
-  color: var(--dl-muted-foreground);
-`;
+import { ActivityChart } from './components/ActivityChart';
 
 /** 事件时间线 */
 const Timeline = styled.div`
@@ -122,39 +87,11 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
     };
   }, [fetchTaskActivity, gid]);
 
+  // 当前任务事件
   const gidEvents = useMemo(
     () => events.filter((event) => event.gid === gid),
     [events, gid],
   );
-
-  // 生成折线
-  const chart = useMemo(() => {
-    if (samples.length < 2) {
-      return null;
-    }
-    const maxSpeed = Math.max(
-      1,
-      ...samples.map((sample) => Math.max(sample.downloadSpeed, sample.uploadSpeed)),
-    );
-    const width = 1000;
-    const height = 300;
-    const toPoints = (key: 'downloadSpeed' | 'uploadSpeed') =>
-      samples
-        .map((sample, index) => {
-          const x = (index / (samples.length - 1)) * width;
-          const y = height - (sample[key] / maxSpeed) * (height - 20);
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        })
-        .join(' ');
-
-    return {
-      down: toPoints('downloadSpeed'),
-      up: toPoints('uploadSpeed'),
-      maxSpeed,
-    };
-  }, [samples]);
-
-  const latest = samples[samples.length - 1];
 
   return (
     <>
@@ -175,40 +112,7 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
           ))
         )}
       </Timeline>
-      <Summary>
-        <span>{t("Task speed samples")} {samples.length} {t("items")}</span>
-        <span>
-          ↓ {formatSpeed(latest?.downloadSpeed ?? 0)} · ↑{' '}
-          {formatSpeed(latest?.uploadSpeed ?? 0)}
-        </span>
-      </Summary>
-      <Chart>
-        {chart ? (
-          <Svg viewBox="0 0 1000 300" preserveAspectRatio="none">
-            <polyline
-              points={chart.down}
-              fill="none"
-              stroke="hsl(var(--dl-chart-1))"
-              strokeWidth={4}
-              vectorEffect="non-scaling-stroke"
-            />
-            <polyline
-              points={chart.up}
-              fill="none"
-              stroke="hsl(var(--dl-chart-2))"
-              strokeWidth={4}
-              strokeDasharray="10 6"
-              vectorEffect="non-scaling-stroke"
-            />
-          </Svg>
-        ) : (
-          <Empty>{t("Collecting transfer data...")}</Empty>
-        )}
-      </Chart>
-      <Summary>
-        <span>{t("Peak:")}{' '}{formatBytes(chart?.maxSpeed ?? 0)}/s</span>
-        <span>{t("Solid download · dashed upload")}</span>
-      </Summary>
+      <ActivityChart samples={samples} />
     </>
   );
 };

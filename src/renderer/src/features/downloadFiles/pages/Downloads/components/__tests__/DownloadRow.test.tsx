@@ -223,3 +223,18 @@ describe('DownloadRow 插件任务操作菜单', () => {
     expect(findMenuItem(items, 'plugin-actions')).toBeUndefined();
   });
 });
+
+describe('DownloadRow 强制暂停操作', () => {
+  it('活动任务菜单包含强制暂停操作', () => {
+    const keys = collectKeys(buildMenuItems(createTask({ status: 'active' })));
+
+    expect(keys).toContain('pause');
+    expect(keys).toContain('force-pause');
+  });
+
+  it('非活动任务菜单不包含强制暂停操作', () => {
+    const keys = collectKeys(buildMenuItems(createTask({ status: 'paused' })));
+
+    expect(keys).not.toContain('force-pause');
+  });
+});

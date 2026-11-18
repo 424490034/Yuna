@@ -4,6 +4,12 @@
 
 本扩展属于 Yuna 自有生态，只与 Yuna 桌面端和 Yuna Headless Server 配对；不兼容其他下载器的浏览器扩展协议、接管通道或插件格式。
 
+## 支持范围
+
+- 当前支持 Chrome、Edge、Firefox：Chrome 与 Edge 共用 `manifest.chrome.json`，Firefox 使用 `manifest.firefox.json`。
+- **当前不支持 Safari**：未接入 Xcode 工程、未提供 App Store 包，也不在本次验收范围内。
+- 安装器、原生消息主机与远程桥来源校验均未登记 Safari；Safari 接入清单见 [`resources/safari-web-extension/README.md`](../safari-web-extension/README.md)。
+
 ## 目录
 
 - `manifest.chrome.json`：Chrome / Edge（MV3）清单，包含 IDE 浏览器控制与下载接管

@@ -84,7 +84,7 @@ export function winNotification({
     });
   } catch (error) {
     // info 通知失败仅记录日志，不影响业务主链路（窗口/屏幕 API 异常场景）
-getLogger().warn('[winNotification] 通知窗展示失败', error as Error);
+    getLogger().warn('[winNotification] 通知窗展示失败', error as Error);
   }
 }
 
@@ -142,41 +142,58 @@ function showNotifyWindow(options: {
       sandbox: true,
     },
   });
-  const windowId = win.id;
-  // info 点击链路（零 IPC 通路）：页面点击 → window.close() 触发 close 事件；
-  // info 超时/超量回收走 destroy() 不触发 close，两条路径天然互斥
-  if (options.onClick) {
-    const { onClick } = options;
-    win.on('close', (event: Electron.Event) => {
-      // info 仅拦页面发起的首个关闭请求，拦完立即销毁回收
-      event.preventDefault();
-      if (!win.isDestroyed()) {
-        win.destroy();
-      }
-      try {
-        onClick(windowId);
-      } catch {
-        // info 业务回调异常不影响通知窗回收
-      }
+  try {
+    const windowId = win.id;
+    // info 点击链路（零 IPC 通路）：页面点击 → window.close() 触发 close 事件；
+    // info 超时/超量回收走 destroy() 不触发 close，两条路径天然互斥
+    if (options.onClick) {
+      const { onClick } = options;
+      win.on('close', (event: Electron.Event) => {
+        // info 仅拦页面发起的首个关闭请求，拦完立即销毁回收
+        event.preventDefault();
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+        try {
+          onClick(windowId);
+        } catch {
+          // info 业务回调异常不影响通知窗回收
+        }
+      });
+    }
+    // info 窗口销毁时从激活列表移除并收拢剩余通知
+    win.on('closed', () => {
+      removeNotifyEntryAndRestack(win);
     });
+    // info 加载内联 data: 页面：零文件依赖，规避 file:// CORS 与打包资源路径问题
+    void win
+      .loadURL(
+        buildNotificationDataUrl(
+          options.title,
+          options.body,
+          options.iconDataUrl,
+        ),
+      )
+      .catch((error: unknown) => {
+        // info 页面加载失败只记录日志，不影响通知窗回收
+        getLogger().warn('[winNotification] 通知页加载失败', error as Error);
+      });
+    // info 不抢焦点展示：通知出现在失焦场景，必须静默
+    win.showInactive();
+    // info 自动关闭到点回收（autoClose=false 时常驻，与原库语义一致）
+    const closeTimer = options.autoClose
+      ? setTimeout(() => {
+          destroyNotifyWindow(win);
+        }, NOTIFY_DURATION_MS)
+      : setTimeout(() => {}, 0);
+    activeNotifyEntries.unshift({ window: win, closeTimer });
+  } catch (error) {
+    // info 初始化失败时销毁已创建窗口，避免残留不可见窗口
+    if (!win.isDestroyed()) {
+      win.destroy();
+    }
+    getLogger().warn('[winNotification] 通知窗初始化失败', error as Error);
   }
-  // info 窗口销毁时从激活列表移除并收拢剩余通知
-  win.on('closed', () => {
-    removeNotifyEntryAndRestack(win);
-  });
-  // info 加载内联 data: 页面：零文件依赖，规避 file:// CORS 与打包资源路径问题
-  void win.loadURL(
-    buildNotificationDataUrl(options.title, options.body, options.iconDataUrl),
-  );
-  // info 不抢焦点展示：通知出现在失焦场景，必须静默
-  win.showInactive();
-  // info 自动关闭到点回收（autoClose=false 时常驻，与原库语义一致）
-  const closeTimer = options.autoClose
-    ? setTimeout(() => {
-        destroyNotifyWindow(win);
-      }, NOTIFY_DURATION_MS)
-    : setTimeout(() => {}, 0);
-  activeNotifyEntries.unshift({ window: win, closeTimer });
 }
 
 /** 销毁通知窗（清理定时器；closed 监听完成列表清理与重排） */
@@ -256,7 +273,10 @@ function resolveIconDataUrl(iconPath: string): string {
     dataUrl = `data:${mime};base64,${readFileSync(iconPath).toString('base64')}`;
   } catch (error) {
     // info 图标缺失不阻断通知：返回空串由页面隐藏图标列
-getLogger().warn('[winNotification] 图标读取失败，通知降级为无图标', error as Error);
+    getLogger().warn(
+      '[winNotification] 图标读取失败，通知降级为无图标',
+      error as Error,
+    );
   }
   iconDataUrlCache.set(iconPath, dataUrl);
   return dataUrl;

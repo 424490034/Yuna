@@ -41,6 +41,8 @@ const createConfig = (directory: string): ServerConfig => ({
   bindLoopback: true,
   downloadDir: path.join(directory, 'downloads'),
   allowedDirs: [path.join(directory, 'downloads')],
+  deleteMode: 'permanent',
+  trashDir: '',
   aria2RpcUrl: 'http://127.0.0.1:6800/jsonrpc',
   aria2Secret: '',
   aria2TimeoutMs: 1000,

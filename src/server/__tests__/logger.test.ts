@@ -1,7 +1,23 @@
 /**
  * @jest-environment node
  */
-import { logError, logInfo, logWarn, setLogSink } from '../logger';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  configureFileLogging,
+  logError,
+  logInfo,
+  logWarn,
+  readLogTail,
+  setLogSink,
+} from '../logger';
 
 /** 捕获的日志行 */
 let lines: string[] = [];
@@ -15,6 +31,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setLogSink(null);
+  configureFileLogging(null);
   jest.restoreAllMocks();
 });
 
@@ -67,5 +84,81 @@ describe('结构化日志', () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     logInfo('silent');
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe('文件日志轮转', () => {
+  /** 临时目录 */
+  let directory = '';
+
+  beforeEach(() => {
+    directory = mkdtempSync(path.join(os.tmpdir(), 'yuna-log-'));
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('按大小轮转并保留指定数量的历史文件', () => {
+    setLogSink(null);
+    const file = path.join(directory, 'logs', 'server.log');
+    configureFileLogging({ file, maxBytes: 1024, maxFiles: 2 });
+    for (let index = 0; index < 20; index += 1) {
+      logInfo(`line-${index}-${'x'.repeat(120)}`);
+    }
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(`${file}.1`)).toBe(true);
+    expect(existsSync(`${file}.2`)).toBe(true);
+    expect(existsSync(`${file}.3`)).toBe(false);
+    const tail = readLogTail(file, { maxLines: 5 });
+    expect(tail.length).toBeGreaterThan(0);
+    expect(tail[tail.length - 1]).toContain('line-19');
+  });
+
+  it('读取尾部时限制行数并脱敏敏感字段', () => {
+    const file = path.join(directory, 'server.log');
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ msg: 'first' }),
+        JSON.stringify({ msg: 'token=super-secret' }),
+        JSON.stringify({ msg: 'yuna_session=cookie-value' }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    const tail = readLogTail(file, { maxLines: 2 });
+    expect(tail).toHaveLength(2);
+    expect(tail.join('\n')).not.toContain('super-secret');
+    expect(tail.join('\n')).not.toContain('cookie-value');
+    expect(tail.join('\n')).toContain('[REDACTED]');
+  });
+
+  it('写入失败时降级控制台且不抛出异常', () => {
+    const blocker = path.join(directory, 'blocked');
+    writeFileSync(blocker, 'not-a-directory', 'utf8');
+    setLogSink(null);
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    configureFileLogging({
+      file: path.join(blocker, 'server.log'),
+      maxBytes: 1024,
+      maxFiles: 2,
+    });
+    expect(() => logInfo('write-failure')).not.toThrow();
+    expect(errorSpy).toHaveBeenCalled();
+    expect(String(errorSpy.mock.calls[0][0])).toContain('降级');
+  });
+
+  it('关闭文件日志后不再写文件', () => {
+    setLogSink(null);
+    const file = path.join(directory, 'server.log');
+    configureFileLogging({ file, maxBytes: 1024, maxFiles: 2 });
+    logInfo('enabled');
+    configureFileLogging(null);
+    logInfo('disabled');
+    const content = readFileSync(file, 'utf8');
+    expect(content).toContain('enabled');
+    expect(content).not.toContain('disabled');
   });
 });

@@ -42,6 +42,10 @@ import {
   reAddTasks,
   stopSeedingTasks,
 } from './taskActions';
+import {
+  DEFAULT_FILE_DELETION_POLICY,
+  type FileDeletionPolicy,
+} from './fileDeletion';
 import { extractMagnetInfoHash } from '../../main/utils/aria2/task/btInfoHash';
 import type {
   AddMetalinkInput,
@@ -146,6 +150,8 @@ export interface Aria2DownloadCoreOptions {
   getSpeedLimitEffective?: () => { download: number; upload: number };
   /** 任务进入终态终结器，返回更新后的任务或 null */
   onTerminalTask?: (task: TaskDto) => Promise<TaskDto | null>;
+  /** 任务文件删除策略，默认永久删除 */
+  fileDeletion?: FileDeletionPolicy;
 }
 
 /**
@@ -340,6 +346,8 @@ export class Aria2DownloadCore implements DownloadCore {
   };
   /** 任务进入终态终结器 */
   private readonly onTerminalTask?: (task: TaskDto) => Promise<TaskDto | null>;
+  /** 任务文件删除策略 */
+  private readonly fileDeletion: FileDeletionPolicy;
   /** 历史读写串行锁 */
   private historyLock: Promise<void> = Promise.resolve();
 
@@ -355,6 +363,7 @@ export class Aria2DownloadCore implements DownloadCore {
     this.onSettingsChange = options.onSettingsChange;
     this.getSpeedLimitEffective = options.getSpeedLimitEffective;
     this.onTerminalTask = options.onTerminalTask;
+    this.fileDeletion = options.fileDeletion ?? DEFAULT_FILE_DELETION_POLICY;
   }
 
   /**
@@ -860,6 +869,7 @@ export class Aria2DownloadCore implements DownloadCore {
         policy: this.policy,
         torrentCache: this.torrentCache,
         removeHistory: (gid) => this.removeHistory(gid),
+        deletion: this.fileDeletion,
       },
       input,
     );

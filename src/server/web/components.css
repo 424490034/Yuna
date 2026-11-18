@@ -102,7 +102,7 @@ button {
   border: 1px solid transparent;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -142,7 +142,7 @@ button:disabled {
 
 .button--danger:hover {
   border-color: var(--danger);
-  background: rgba(255, 107, 107, 0.08);
+  background: var(--danger-soft-bg);
 }
 
 .button--sm {
@@ -158,7 +158,10 @@ button:disabled {
 }
 
 .table-wrap {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
 }
 
 .tasks {
@@ -253,6 +256,41 @@ button:disabled {
   .stats {
     grid-template-columns: 1fr;
   }
+
+  .panel {
+    padding: 14px;
+  }
+
+  .panel__head {
+    flex-wrap: wrap;
+  }
+
+  button {
+    min-height: var(--control-height);
+  }
+
+  .button--sm {
+    padding: 8px 12px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']),
+  select {
+    min-height: var(--control-height-lg);
+  }
+
+  .tasks {
+    min-width: 640px;
+  }
+
+  .tasks th,
+  .tasks td {
+    padding: 8px 6px;
+  }
+
+  .task-name,
+  .task-dir {
+    max-width: 180px;
+  }
 }
 
 .pair-list {
@@ -339,4 +377,57 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex: none;
+}
+
+@media (max-width: 480px) {
+  .panel {
+    padding: 12px;
+  }
+
+  .stats {
+    gap: 8px;
+  }
+
+  .stat {
+    padding: 10px 12px;
+  }
+
+  .tasks {
+    min-width: 560px;
+  }
+
+  .tasks th,
+  .tasks td {
+    padding: 8px 4px;
+  }
+
+  .task-name,
+  .task-dir {
+    max-width: 140px;
+  }
+
+  .pair-item,
+  .admin-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pair-item__actions,
+  .admin-card__actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .pair-item__actions button,
+  .admin-card__actions button {
+    flex: 1 1 96px;
+  }
+
+  .auth-gate {
+    padding: 12px;
+  }
+
+  .auth-gate__card {
+    padding: 18px;
+  }
 }

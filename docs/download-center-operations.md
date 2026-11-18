@@ -87,6 +87,71 @@ chmod +x Yuna-<version>.AppImage
 - `download-plugins/`：插件市场源与缓存。
 - 下载文件默认写入系统下载目录，新建任务时可改到其他可写目录。
 
+### 2.6 便携模式与数据目录切换
+
+桌面端支持在启动前把 userData 重定向到自定义目录，用于 U 盘、移动硬盘或独立测试环境。目录决策发生在 Electron app ready 之前，优先顺序固定为：
+
+| 优先级 | 来源 | 说明 |
+| --- | --- | --- |
+| 1 | `YUNA_DEBUG_USER_DATA` | 调试脚本专用，出现时覆盖便携设置 |
+| 2 | `YUNA_PORTABLE_DIR` | 便携数据目录环境变量 |
+| 3 | `--portable` / `--portable=<path>` | 便携模式启动参数 |
+| 4 | 默认目录 | 开发态 `%APPDATA%\Yuna-dev` 等独立目录；打包态保持 Electron 默认 userData |
+
+路径规则：
+
+- 打包态未提供路径时使用可执行文件同级 `data` 目录；开发态使用项目根 `portable-data`。
+- 相对路径在打包态基于可执行文件目录解析，在开发态基于项目根目录解析。
+- 绝对路径按原值使用；`YUNA_PORTABLE_DIR` 为空或空白时视为未设置，继续检查启动参数。
+- `--portable` 不消费后续参数，路径必须写成 `--portable=<path>` 或 `--portable=`；后者等价于未指定路径。
+- `--portable` 与 `--portable=<path>` 重复出现时以最后一个为准。
+
+示例（Windows PowerShell）：
+
+```powershell
+$env:YUNA_PORTABLE_DIR = "D:\YunaData"
+.\Yuna.exe
+
+.\Yuna.exe --portable=D:\YunaData
+.\Yuna.exe --portable
+```
+
+示例（macOS / Linux）：
+
+```bash
+YUNA_PORTABLE_DIR=/media/usb/yuna-data ./Yuna-<version>.AppImage
+./Yuna-<version>.AppImage --portable=/media/usb/yuna-data
+./Yuna-<version>.AppImage --portable
+```
+
+切换与备份边界：
+
+- **切换数据目录不会自动复制旧数据。** 新目录为空时以全新配置启动，旧目录保持原样；需要沿用旧配置时先退出应用，再手动复制整个旧 userData 目录到新目录。
+- 备份前必须先完全退出应用，避免复制到写入中的数据库、会话或锁文件。
+- 便携目录包含单实例锁；同一个便携目录同一时间只应运行一个实例。不同便携目录可以并行启动，但下载目录可能相同，需自行避免任务互相覆盖。
+- 便携模式只改变 userData，不迁移下载文件、`Yuna Files` 文档目录或系统下载目录中的内容。
+- macOS 打包态的“可执行文件同级”位于 `.app` 包内部，通常只读，应显式传入可写的 `YUNA_PORTABLE_DIR` 或 `--portable=<path>`。
+
+未验证边界：
+
+- 真实打包产物在 U 盘、只读介质、跨平台文件系统上的启动与写权限。
+- 手动复制旧 userData 后不同版本的配置兼容性。
+- 多个便携实例共享同一下载目录时的任务冲突。
+
+### 2.7 浏览器扩展支持范围
+
+| 浏览器 | 当前支持 | 使用方式 |
+| --- | --- | --- |
+| Chrome | 支持 | 扩展管理页加载 `manifest.chrome.json` 目录，或安装 `package:extension` 产物 |
+| Edge | 支持 | 同 Chrome，加载 `manifest.chrome.json` 目录 |
+| Firefox | 支持 | `about:debugging` 临时载入，或安装 AMO 签名版本 |
+| Safari | **不支持** | 无 Xcode 工程、无 App Store 包，不提供安装与配对流程 |
+
+- 原生消息主机只写入 Chrome、Edge、Firefox 的清单目录，不包含 Safari。
+- 远程扩展桥只接受 Chromium 与 Firefox 来源格式，未登记 Safari 来源。
+- Safari 不在本次验收范围；未来接入所需工作见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)，发布口径见 [`docs/download-center-release.md`](./download-center-release.md) 第 1.1 节。
+- 排障时不要把 Safari 扩展缺失归因于安装失败：当前交付本身不提供该产物。
+
 ## 3. Headless Docker
 
 ### 3.1 前置条件
@@ -421,6 +486,14 @@ ls -l data/server/operator-token data/server/device-tokens.json data/server/auth
 - 服务会对目录做真实路径校验，阻止符号链接逃逸。
 - 下载目录必须已存在且运行账号可写；服务不会在卷丢失时自动重建共享目录。
 
+### 6.4 删除与回收站
+
+- 默认永久删除。配置 `YUNA_TRASH_DIR` 后默认切换为回收站模式，也可用 `YUNA_DELETE_MODE=permanent|trash` 显式覆盖。
+- 回收站文件按 `<YYYYMMDD-HHmmss>-<gid>/` 子目录保存，并保留任务目录内的相对路径；同一时间戳重复删除自动追加序号，不覆盖历史文件。
+- 回收站与下载目录跨文件系统时使用复制后删除源文件；复制或删除失败会回滚目标文件，源文件保持原样。
+- 回收站目录必须提前规划容量与清理周期，避免长期堆积占满磁盘；服务不会自动清空回收站。
+- 删除仍只作用于 `YUNA_ALLOWED_DIRS` 内的普通文件，目录、符号链接与目录外路径会被跳过。
+
 ## 7. 数据目录、备份与恢复
 
 ### 7.1 数据目录
@@ -633,6 +706,7 @@ df -h .
 - Headless 插件安装只接受服务器本地路径（目录、`.zip`、`.yunaext`），不提供远程市场、URL 下载或注册表安装；新安装与更新默认要求签名，升级前已存在的未签名记录仍会加载并在诊断中标记。
 - 桌面安装包未签名/未公证，Docker 镜像未附 SBOM；见 [`docs/download-center-release.md`](./download-center-release.md) 第 8 节。
 - Docker 镜像不含 FFmpeg，媒体合并需自行提供。
+- 浏览器扩展只支持 Chrome、Edge、Firefox；Safari 未接入，详见第 2.7 节。
 - NAS 模式不启用内置 TLS，由平台网关终止。
 
 ### 10.3 升级与回滚边界

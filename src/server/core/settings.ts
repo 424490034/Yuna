@@ -8,8 +8,9 @@ import {
 } from '../../main/utils/aria2/settings';
 import {
   DEFAULT_SPEED_LIMIT_SETTINGS,
-  normalizeSpeedLimitSettings,
+  applySpeedLimitPatch,
   type SpeedLimitSettings,
+  type SpeedLimitSettingsPatch,
 } from '../../main/utils/aria2/speedLimit';
 import {
   createDefaultNotificationSettings,
@@ -462,10 +463,11 @@ export const mergeSettings = (
       : (current.minSuccessRate ?? DEFAULT_MIN_SUCCESS_RATE),
     nat: normalizeNatSettings({ ...current.nat, ...natPatch }),
     geoip: normalizeGeoIpSettings({ ...current.geoip, ...geoipPatch }),
-    speedLimit: normalizeSpeedLimitSettings({
-      ...current.speedLimit,
-      ...speedLimitPatch,
-    }),
+    // 深合并限速补丁，保留未提交的日程、自适应与档位字段
+    speedLimit: applySpeedLimitPatch(
+      current.speedLimit,
+      speedLimitPatch as unknown as SpeedLimitSettingsPatch,
+    ),
     tuning: normalizeTuningSettings({
       ...(current.tuning ?? DEFAULT_TUNING_SETTINGS),
       ...tuningPatch,

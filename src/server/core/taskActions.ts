@@ -1,8 +1,14 @@
 import { existsSync } from 'node:fs';
-import { lstat, realpath, rm } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors';
 import { isPathInside } from './directoryPolicy';
+import {
+  DEFAULT_FILE_DELETION_POLICY,
+  assertFileDeletionPolicy,
+  deleteTaskFiles,
+  type FileDeletionPolicy,
+} from './fileDeletion';
 import { Aria2RpcError, type Aria2RpcClient } from './aria2RpcClient';
 import type { Aria2TaskRaw } from './taskMapper';
 import type { TorrentCache } from './torrentAdd';
@@ -46,6 +52,8 @@ export interface TaskActionDeps {
   torrentCache: TorrentCache;
   /** 删除历史记录 */
   removeHistory?: (gid: string) => Promise<void>;
+  /** 任务文件删除策略 */
+  deletion?: FileDeletionPolicy;
 }
 
 /** 重加任务依赖 */
@@ -575,76 +583,6 @@ const resolveAllowedTaskDir = async (
 };
 
 /**
- * 删除任务目录内的文件
- * @param root 任务目录真实路径
- * @param filePaths 文件路径列表
- * @returns 删除结果
- */
-const deleteTaskFiles = async (
-  root: string,
-  filePaths: readonly string[],
-): Promise<{ deleted: number; failed: number; error: string }> => {
-  let deleted = 0;
-  let failed = 0;
-  let error = '';
-
-  for (const filePath of filePaths) {
-    const target = path.isAbsolute(filePath)
-      ? path.resolve(filePath)
-      : path.resolve(root, filePath);
-    if (!isPathInside(root, target) || target === root) {
-      continue;
-    }
-    let stats;
-    try {
-      stats = await lstat(target);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        continue;
-      }
-      failed += 1;
-      error ||= errorMessage(err, '读取文件信息失败');
-      continue;
-    }
-    // 符号链接可能指向目录外，直接跳过
-    if (stats.isDirectory() || stats.isSymbolicLink()) {
-      continue;
-    }
-
-    let realTarget: string;
-    try {
-      realTarget = await realpath(target);
-    } catch {
-      continue;
-    }
-    if (!isPathInside(root, realTarget) || realTarget === root) {
-      continue;
-    }
-
-    try {
-      await rm(realTarget, { force: true });
-      deleted += 1;
-    } catch (err) {
-      failed += 1;
-      error ||= errorMessage(err, '删除文件失败');
-      continue;
-    }
-
-    let parent = path.dirname(target);
-    while (isPathInside(root, parent) && path.resolve(parent) !== root) {
-      try {
-        await rm(parent, { recursive: false });
-      } catch {
-        break;
-      }
-      parent = path.dirname(parent);
-    }
-  }
-
-  return { deleted, failed, error };
-};
-
-/**
  * 批量删除任务，可选同时删除本地文件
  * @param deps 依赖
  * @param input 删除参数
@@ -656,6 +594,8 @@ export const deleteFiles = async (
 ): Promise<DeleteFilesResult> => {
   const targets = normalizeGids(input.gids);
   const shouldDeleteFiles = input.deleteFiles !== false;
+  const deletion = deps.deletion ?? DEFAULT_FILE_DELETION_POLICY;
+  const actionLabel = deletion.mode === 'trash' ? '移入回收站' : '删除';
   const results: DeleteFilesItemResult[] = [];
   let deletedFileCount = 0;
 
@@ -673,21 +613,29 @@ export const deleteFiles = async (
       const realDir = shouldDeleteFiles
         ? await resolveAllowedTaskDir(deps.policy, dir)
         : '';
+      if (shouldDeleteFiles) {
+        assertFileDeletionPolicy(deletion);
+      }
 
       await removeTaskAnyState(deps.rpc, gid);
       await deps.removeHistory?.(gid);
 
       let deletedFiles = 0;
       if (shouldDeleteFiles) {
-        const fileResult = await deleteTaskFiles(realDir, filePaths);
-        deletedFiles = fileResult.deleted;
+        const fileResult = await deleteTaskFiles({
+          root: realDir,
+          filePaths,
+          policy: deletion,
+          gid,
+        });
+        deletedFiles = fileResult.removed;
         deletedFileCount += deletedFiles;
         if (fileResult.failed > 0) {
           results.push({
             gid,
             success: false,
             deletedFiles,
-            error: `任务已移除，但 ${fileResult.failed} 个文件删除失败：${fileResult.error}`,
+            error: `任务已移除，但 ${fileResult.failed} 个文件${actionLabel}失败：${fileResult.error}`,
           });
           continue;
         }

@@ -32,6 +32,7 @@ const unsubscribe = jest.fn();
 
 /**
  * 注册窗口 IPC 监听
+ * @returns 监听注册函数
  */
 const installIpc = () => {
   const on = jest.fn((_channel: unknown, handler: MonitorListener) => {
@@ -40,6 +41,7 @@ const installIpc = () => {
   });
   (window as unknown as { electron: { ipcRenderer: { on: jest.Mock } } }).electron =
     { ipcRenderer: { on } };
+  return on;
 };
 
 /**
@@ -146,6 +148,65 @@ describe('useMagnetMetadataSelection', () => {
     expect(messageApi.warning).toHaveBeenCalledWith(
       t('Task conflict: {0}', {
         '0': t('A task for the same torrent is already downloading'),
+      }),
+    );
+  });
+
+  it.each([
+    [
+      'selection-mismatch',
+      'The same torrent exists but with a different file selection',
+    ],
+    [
+      'existing-files',
+      'A file with the same name already exists in the target directory',
+    ],
+  ])('冲突原因 %s 映射为可读文案', (reason, reasonText) => {
+    renderHook(() => useMagnetMetadataSelection());
+
+    emit({
+      type: 'bt-duplicate-conflict',
+      data: { reason, infoHash: 'hash', targetDir: '/downloads' },
+    });
+
+    expect(messageApi.warning).toHaveBeenCalledWith(
+      t('Task conflict: {0}', { '0': t(reasonText) }),
+    );
+  });
+
+  it('未知冲突原因回退原始值', () => {
+    renderHook(() => useMagnetMetadataSelection());
+
+    emit({
+      type: 'bt-duplicate-conflict',
+      data: { reason: 'unexpected-reason', infoHash: 'hash', targetDir: '/downloads' },
+    });
+
+    expect(messageApi.warning).toHaveBeenCalledWith(
+      t('Task conflict: {0}', { '0': 'unexpected-reason' }),
+    );
+  });
+
+  it('提示实例变化时重新订阅事件', () => {
+    const on = installIpc();
+    const nextMessage = { ...messageApi, warning: jest.fn() };
+    const { rerender } = renderHook(() => useMagnetMetadataSelection());
+    expect(on).toHaveBeenCalledTimes(1);
+
+    mockedUseMessage.mockReturnValue(nextMessage);
+    rerender();
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(on).toHaveBeenCalledTimes(2);
+
+    emit({
+      type: 'bt-duplicate-conflict',
+      data: { reason: 'existing-files', infoHash: 'hash', targetDir: '/downloads' },
+    });
+
+    expect(nextMessage.warning).toHaveBeenCalledWith(
+      t('Task conflict: {0}', {
+        '0': t('A file with the same name already exists in the target directory'),
       }),
     );
   });

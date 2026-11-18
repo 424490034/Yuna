@@ -56,7 +56,7 @@
           <p class="subtitle">aria2 下载服务 · Web 控制台</p>
         </div>
         <div class="topbar__actions">
-          <div id="engine-status" class="status status--idle">
+          <div id="engine-status" class="status status--idle" role="status" aria-live="polite">
             <span class="status__dot"></span>
             <span id="engine-text">连接中</span>
           </div>
@@ -97,35 +97,82 @@
       <div id="app-notice" class="notice" role="status" aria-live="polite" hidden></div>
 
       <main id="main-content" tabindex="-1">
-        <nav class="tabs" role="tablist" aria-label="控制台分区">
+        <nav
+          class="tabs"
+          role="tablist"
+          aria-label="控制台分区"
+          aria-orientation="horizontal"
+        >
         <button
+          id="tab-download"
           class="tab tab--active"
           type="button"
           role="tab"
           data-tab="download"
           aria-selected="true"
+          aria-controls="panel-download"
+          tabindex="0"
         >
           下载任务
         </button>
-        <button class="tab" type="button" role="tab" data-tab="media" aria-selected="false">
+        <button
+          id="tab-media"
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="media"
+          aria-selected="false"
+          aria-controls="panel-media"
+          tabindex="-1"
+        >
           媒体下载
         </button>
-        <button class="tab" type="button" role="tab" data-tab="history" aria-selected="false">
+        <button
+          id="tab-history"
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="history"
+          aria-selected="false"
+          aria-controls="panel-history"
+          tabindex="-1"
+        >
           历史记录
         </button>
         <button
+          id="tab-notifications"
           class="tab"
           type="button"
           role="tab"
           data-tab="notifications"
           aria-selected="false"
+          aria-controls="panel-notifications"
+          tabindex="-1"
         >
           通知
         </button>
-        <button class="tab" type="button" role="tab" data-tab="plugins" aria-selected="false">
+        <button
+          id="tab-plugins"
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="plugins"
+          aria-selected="false"
+          aria-controls="panel-plugins"
+          tabindex="-1"
+        >
           插件
         </button>
-        <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">
+        <button
+          id="tab-settings"
+          class="tab"
+          type="button"
+          role="tab"
+          data-tab="settings"
+          aria-selected="false"
+          aria-controls="panel-settings"
+          tabindex="-1"
+        >
           设置
         </button>
         <button
@@ -135,13 +182,22 @@
           role="tab"
           data-tab="admin"
           aria-selected="false"
+          aria-controls="panel-admin"
+          tabindex="-1"
           hidden
         >
           管理
         </button>
       </nav>
 
-      <section class="tab-panel" data-panel="download">
+      <section
+        class="tab-panel"
+        data-panel="download"
+        id="panel-download"
+        role="tabpanel"
+        aria-labelledby="tab-download"
+        tabindex="0"
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>添加下载</h2>
@@ -201,7 +257,7 @@
             </div>
             <button id="add-submit" type="submit">开始下载</button>
           </form>
-          <div id="add-error" class="alert" hidden></div>
+          <div id="add-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -283,22 +339,27 @@
           </div>
 
           <div id="tasks-empty" class="empty" hidden>暂无任务</div>
-          <div class="table-wrap">
+          <div
+            class="table-wrap"
+            role="region"
+            aria-label="任务列表"
+            tabindex="0"
+          >
             <table class="tasks" id="tasks-table">
               <thead>
                 <tr>
-                  <th class="cell-select">
+                  <th class="cell-select" scope="col">
                     <input
                       id="task-select-all"
                       type="checkbox"
                       aria-label="选择全部任务"
                     />
                   </th>
-                  <th>名称</th>
-                  <th>进度</th>
-                  <th>大小</th>
-                  <th>速度</th>
-                  <th>操作</th>
+                  <th scope="col">名称</th>
+                  <th scope="col">进度</th>
+                  <th scope="col">大小</th>
+                  <th scope="col">速度</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody id="tasks-body"></tbody>
@@ -319,11 +380,19 @@
               下一页
             </button>
           </div>
-          <div id="tasks-error" class="alert" hidden></div>
+          <div id="tasks-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="media" hidden>
+      <section
+        class="tab-panel"
+        data-panel="media"
+        id="panel-media"
+        role="tabpanel"
+        aria-labelledby="tab-media"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>媒体下载</h2>
@@ -354,7 +423,7 @@
             </div>
             <button id="media-submit" type="submit">创建媒体任务</button>
           </form>
-          <div id="media-error" class="alert" hidden></div>
+          <div id="media-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -382,11 +451,19 @@
           </div>
           <div id="media-list" class="record-list"></div>
           <div id="media-empty" class="empty" hidden>暂无媒体任务</div>
-          <div id="media-list-error" class="alert" hidden></div>
+          <div id="media-list-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="history" hidden>
+      <section
+        class="tab-panel"
+        data-panel="history"
+        id="panel-history"
+        role="tabpanel"
+        aria-labelledby="tab-history"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>历史记录</h2>
@@ -420,11 +497,19 @@
           </div>
           <div id="history-body" class="record-list"></div>
           <div id="history-empty" class="empty" hidden>暂无历史记录</div>
-          <div id="history-error" class="alert" hidden></div>
+          <div id="history-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="notifications" hidden>
+      <section
+        class="tab-panel"
+        data-panel="notifications"
+        id="panel-notifications"
+        role="tabpanel"
+        aria-labelledby="tab-notifications"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>通知</h2>
@@ -571,7 +656,7 @@
               </span>
             </div>
           </form>
-          <div id="notifications-pref-error" class="alert" hidden></div>
+          <div id="notifications-pref-error" class="alert" role="alert" hidden></div>
           <div class="toolbar toolbar--wrap">
             <label class="checkbox-row">
               <input id="notifications-unread-only" type="checkbox" class="row-checkbox" />
@@ -611,11 +696,19 @@
               加载更多
             </button>
           </div>
-          <div id="notifications-error" class="alert" hidden></div>
+          <div id="notifications-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="plugins" hidden>
+      <section
+        class="tab-panel"
+        data-panel="plugins"
+        id="panel-plugins"
+        role="tabpanel"
+        aria-labelledby="tab-plugins"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>插件</h2>
@@ -691,11 +784,19 @@
           </div>
           <div id="plugins-empty" class="empty" hidden>暂无插件</div>
           <div id="plugins-list" class="plugin-list"></div>
-          <div id="plugins-error" class="alert" hidden></div>
+          <div id="plugins-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="settings" hidden>
+      <section
+        class="tab-panel"
+        data-panel="settings"
+        id="panel-settings"
+        role="tabpanel"
+        aria-labelledby="tab-settings"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>操作员会话</h2>
@@ -728,7 +829,7 @@
           <div id="pair-empty" class="empty" hidden>暂无待审批设备</div>
           <ul id="pair-list" class="pair-list"></ul>
           <div id="pair-status" class="hint" hidden></div>
-          <div id="pair-error" class="alert" hidden></div>
+          <div id="pair-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -798,7 +899,7 @@
               </button>
             </div>
           </form>
-          <div id="settings-error" class="alert" hidden></div>
+          <div id="settings-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -845,7 +946,7 @@
             </div>
           </form>
           <div id="speed-status" class="hint"></div>
-          <div id="speed-error" class="alert" hidden></div>
+          <div id="speed-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -993,7 +1094,7 @@
               <button id="tuning-save" type="submit">保存调优参数</button>
             </div>
           </form>
-          <div id="tuning-error" class="alert" hidden></div>
+          <div id="tuning-error" class="alert" role="alert" hidden></div>
           <div class="panel__head">
             <h3>调优建议</h3>
             <span class="hint">根据当前引擎统计、磁盘空间与设置生成</span>
@@ -1003,7 +1104,7 @@
           <div id="tuning-recommendation-empty" class="hint" hidden>
             暂无调优建议
           </div>
-          <div id="tuning-recommendation-error" class="alert" hidden></div>
+          <div id="tuning-recommendation-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -1101,8 +1202,8 @@
             </div>
             <button id="nat-settings-save" type="submit">保存 NAT 设置</button>
           </form>
-          <div id="nat-settings-error" class="alert" hidden></div>
-          <div id="nat-error" class="alert" hidden></div>
+          <div id="nat-settings-error" class="alert" role="alert" hidden></div>
+          <div id="nat-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -1173,7 +1274,7 @@
             </div>
             <button id="geoip-settings-save" type="submit">保存 GeoIP 设置</button>
           </form>
-          <div id="geoip-settings-error" class="alert" hidden></div>
+          <div id="geoip-settings-error" class="alert" role="alert" hidden></div>
           <form id="geoip-form" class="form">
             <div class="form__row">
               <div class="field">
@@ -1188,11 +1289,19 @@
             </div>
           </form>
           <pre id="geoip-result" class="pre" hidden></pre>
-          <div id="geoip-error" class="alert" hidden></div>
+          <div id="geoip-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
 
-      <section class="tab-panel" data-panel="admin" hidden>
+      <section
+        class="tab-panel"
+        data-panel="admin"
+        id="panel-admin"
+        role="tabpanel"
+        aria-labelledby="admin-tab"
+        tabindex="0"
+        hidden
+      >
         <section class="panel">
           <div class="panel__head">
             <h2>用户与角色</h2>
@@ -1202,7 +1311,7 @@
           </div>
           <div id="admin-users" class="record-list"></div>
           <div id="admin-users-empty" class="empty" hidden>暂无用户</div>
-          <div id="admin-users-error" class="alert" hidden></div>
+          <div id="admin-users-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -1214,7 +1323,7 @@
           </div>
           <div id="admin-sessions" class="record-list"></div>
           <div id="admin-sessions-empty" class="empty" hidden>暂无会话</div>
-          <div id="admin-sessions-error" class="alert" hidden></div>
+          <div id="admin-sessions-error" class="alert" role="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -1226,7 +1335,7 @@
           </div>
           <div id="admin-audit" class="record-list"></div>
           <div id="admin-audit-empty" class="empty" hidden>暂无审计记录</div>
-          <div id="admin-audit-error" class="alert" hidden></div>
+          <div id="admin-audit-error" class="alert" role="alert" hidden></div>
         </section>
       </section>
       </main>

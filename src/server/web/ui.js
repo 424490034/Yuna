@@ -331,10 +331,20 @@
     var track = el('div', 'progress__track');
     var bar = el('div', 'progress__bar');
     var percent = task.progress === null ? 0 : Number(task.progress) || 0;
-    bar.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    var clamped = Math.max(0, Math.min(100, percent));
+    bar.style.width = clamped + '%';
     track.appendChild(bar);
     progress.appendChild(track);
     progress.appendChild(el('span', 'progress__text', formatPercent(task.progress)));
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-valuemin', '0');
+    progress.setAttribute('aria-valuemax', '100');
+    progress.setAttribute('aria-valuenow', String(clamped));
+    progress.setAttribute('aria-valuetext', formatPercent(task.progress));
+    progress.setAttribute(
+      'aria-label',
+      (task.name || task.gid || '任务') + ' 下载进度',
+    );
     return progress;
   }
 
@@ -385,6 +395,15 @@
         task.gid,
       ),
     );
+    Array.prototype.forEach.call(
+      actions.querySelectorAll('button'),
+      function (button) {
+        button.setAttribute(
+          'aria-label',
+          button.textContent + ' ' + (task.name || task.gid || '任务'),
+        );
+      },
+    );
     return actions;
   }
 
@@ -404,6 +423,10 @@
     checkbox.className = 'row-checkbox';
     checkbox.dataset.selectGid = task.gid;
     checkbox.checked = Boolean(selected);
+    checkbox.setAttribute(
+      'aria-label',
+      '选择任务 ' + (task.name || task.gid || '任务'),
+    );
     selectCell.appendChild(checkbox);
     row.appendChild(selectCell);
 

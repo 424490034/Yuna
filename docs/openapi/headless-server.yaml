@@ -9,7 +9,8 @@ info:
     鉴权支持操作员令牌、设备令牌与会话 Cookie。令牌可放在
     `Authorization: Bearer <token>` 或 `x-yuna-token` 请求头。
     使用会话 Cookie 发起写请求时需要满足同源校验，CSRF 拒绝返回 `403 CSRF_REJECTED`。
-    统一错误结构为 `{ "error": { "code": string, "message": string } }`。
+    统一错误结构为 `{ "error": { "code": string, "message": string } }`；
+    `code` 为稳定错误码，完整清单、HTTP 状态与重试建议见 `docs/api-error-codes.md`。
 
     版本策略：当前 `/api` 无版本前缀，按 v1 处理；v1 内只做加法兼容，
     破坏性变更通过 `/api/v2` 或新的协议版本发布；弃用周期、旧客户端兼容窗口与
@@ -113,6 +114,112 @@ paths:
                 type: object
                 required: [stats]
                 properties: { stats: { $ref: '#/components/schemas/GlobalStats' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/metrics:
+    get:
+      tags: [health]
+      operationId: getMetrics
+      summary: 读取指标快照
+      description: 返回稳定 JSON 指标，含运行时长、内存、下载/等待/停止任务数、通知计数与引擎状态。仅 operator/admin 可访问。
+      responses:
+        '200':
+          description: 指标快照
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [metrics]
+                properties:
+                  metrics:
+                    type: object
+                    required: [generatedAt, app, uptimeSeconds, memory, engine]
+                    properties:
+                      generatedAt: { type: integer }
+                      app: { type: string, const: yuna-headless-server }
+                      uptimeSeconds: { type: integer, minimum: 0 }
+                      memory:
+                        type: object
+                        required: [rssBytes, heapTotalBytes, heapUsedBytes, externalBytes]
+                        properties:
+                          rssBytes: { type: integer }
+                          heapTotalBytes: { type: integer }
+                          heapUsedBytes: { type: integer }
+                          externalBytes: { type: integer }
+                      engine:
+                        type: object
+                        required: [reachable, version]
+                        properties:
+                          reachable: { type: boolean }
+                          version: { type: [string, 'null'] }
+                      tasks:
+                        type: [object, 'null']
+                        properties:
+                          active: { type: integer }
+                          waiting: { type: integer }
+                          stopped: { type: integer }
+                          stoppedTotal: { type: integer }
+                          downloadSpeed: { type: integer }
+                          uploadSpeed: { type: integer }
+                      notifications:
+                        type: [object, 'null']
+                        properties:
+                          total: { type: integer }
+                          unread: { type: integer }
+                          degraded: { type: boolean }
+                      media:
+                        type: [object, 'null']
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/diagnostics:
+    get:
+      tags: [health]
+      operationId: getDiagnostics
+      summary: 导出诊断包
+      description: 以附件形式返回 JSON 诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照，不含令牌、密钥或 Cookie。仅 operator/admin 可访问。
+      responses:
+        '200':
+          description: 诊断包 JSON
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: 附件文件名
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [app, version, generatedAt, uptimeSeconds, health, config, metrics, logs]
+                properties:
+                  app: { type: string, const: yuna-headless-server }
+                  version: { type: string }
+                  generatedAt: { type: integer }
+                  uptimeSeconds: { type: integer, minimum: 0 }
+                  health:
+                    type: object
+                    required: [status, live, ready, shuttingDown, engine]
+                    properties:
+                      status: { type: string }
+                      live: { type: boolean }
+                      ready: { type: boolean }
+                      shuttingDown: { type: boolean }
+                      engine:
+                        type: object
+                        properties:
+                          reachable: { type: boolean }
+                          version: { type: [string, 'null'] }
+                  config: { type: object }
+                  metrics: { type: object }
+                  logs:
+                    type: object
+                    required: [file, maxLines, tail]
+                    properties:
+                      file: { type: [string, 'null'] }
+                      maxLines: { type: integer }
+                      tail:
+                        type: array
+                        items: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -901,6 +1008,10 @@ paths:
       tags: [tasks]
       operationId: batchDeleteTaskFiles
       summary: 批量删除任务与本地文件
+      description: >-
+        删除前校验任务目录位于 YUNA_ALLOWED_DIRS 白名单内。默认永久删除；
+        配置 YUNA_TRASH_DIR 或 YUNA_DELETE_MODE=trash 时移动到带时间戳与任务标识的
+        回收站子目录。仅处理任务目录内普通文件，跳过目录、符号链接、目录外路径与 .. 逃逸。
       requestBody:
         required: true
         content:
@@ -2419,9 +2530,9 @@ components:
       content:
         application/json: { schema: { $ref: '#/components/schemas/Error' } }
     TooManyRequests:
-      description: 触发限流
+      description: 触发限流；按 `Retry-After` 等待后重试
       headers:
-        Retry-After: { schema: { type: integer }, description: 建议重试等待秒数 }
+        Retry-After: { schema: { type: integer, minimum: 1 }, description: 建议重试等待秒数，最小为 1 }
       content:
         application/json: { schema: { $ref: '#/components/schemas/Error' } }
     InternalError:
@@ -2447,6 +2558,7 @@ components:
   schemas:
     Error:
       type: object
+      description: 统一错误响应；错误码清单与重试建议见 docs/api-error-codes.md
       required: [error]
       additionalProperties: false
       properties:
@@ -2455,8 +2567,12 @@ components:
           required: [code, message]
           additionalProperties: false
           properties:
-            code: { type: string }
-            message: { type: string }
+            code:
+              type: string
+              description: 稳定业务错误码；新增属于兼容变更，未知码按 message 兜底处理
+            message:
+              type: string
+              description: 面向人的错误说明，可能包含上下文，不得作为程序分支依据
     HealthResponse:
       type: object
       required: [status, app, uptimeSeconds, live, ready, engine]
@@ -2516,10 +2632,12 @@ components:
                 - { type: array, items: { type: string } }
         download:
           type: object
-          required: [defaultDir, allowedDirs]
+          required: [defaultDir, allowedDirs, deleteMode, trashDir]
           properties:
             defaultDir: { type: string }
             allowedDirs: { type: array, items: { type: string } }
+            deleteMode: { type: string, enum: [permanent, trash] }
+            trashDir: { type: [string, 'null'] }
         aria2:
           type: object
           required: [rpcUrl, secretConfigured, timeoutMs]
@@ -2915,7 +3033,9 @@ components:
         totalCount: { type: integer }
         successCount: { type: integer }
         failedCount: { type: integer }
-        deletedFileCount: { type: integer }
+        deletedFileCount:
+          type: integer
+          description: 已从任务目录移除的文件数，包含永久删除与移入回收站
     TaskStorageMode:
       type: string
       enum: [move, locate, recheck]

@@ -17,6 +17,19 @@
 
 发布版本号取自 `package.json` 的 `version`，当前为 `0.0.3`。下文示例统一写 `0.0.3`，实际发布时替换为当次版本。
 
+### 1.1 浏览器扩展覆盖范围
+
+| 浏览器 | 当前支持 | 发布形态 |
+| --- | --- | --- |
+| Chrome | 支持 | `manifest.chrome.json`（MV3），可侧载；商店条目与扩展 ID 待补 |
+| Edge | 支持 | 复用 `manifest.chrome.json`（MV3），可侧载；商店条目与扩展 ID 待补 |
+| Firefox | 支持 | `manifest.firefox.json`（MV3），临时载入；AMO 签名待补 |
+| Safari | **不支持** | 未接入 Xcode 工程、未提供 App Store 包、不纳入本次验收 |
+
+- 以实际代码为准：扩展安装器、原生消息主机清单与远程桥来源校验只覆盖 Chrome、Edge、Firefox。
+- Safari 只保留资源骨架，不参与 `build:extension-secure`、`package:extension`、`test:e2e:extension` 与 `DC-MIG-091`、`DC-ACC-010` 的「三浏览器」验收。
+- 发布说明与商店文案不得宣称 Safari 受支持；未来接入所需工作见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)。
+
 ## 2. 许可证与第三方声明
 
 ### 2.1 仓库内既有物料
@@ -28,6 +41,7 @@
 | 安装许可页 | `assets/license.zh_CN.rtf` | Windows NSIS 安装界面展示 |
 | 依赖许可证清单 | `build/legal/THIRD_PARTY_LICENSES.txt` | 由 `pnpm run sbom` 生成，不入库 |
 | SPDX SBOM | `build/legal/sbom.spdx.json` | 由 `pnpm run sbom` 生成，不入库 |
+| 依赖与许可证巡检报告 | `docs/dependency-license-audit.md` | 记录审计日期、环境、漏洞统计、许可证异常、重复依赖与复跑命令 |
 
 ### 2.2 随安装包分发
 
@@ -64,7 +78,20 @@ Test-Path "<安装目录>\resources\THIRD_PARTY_NOTICES.md"
 ```bash
 # 查看生产依赖许可证分组
 pnpm licenses list --prod
+
+# 生产依赖漏洞审计；存在 critical/high 时退出码为 1
+pnpm run security:audit
+
+# 许可证、异常许可证、重复版本与体积巡检
+pnpm run deps:license-audit
 ```
+
+### 2.5 依赖与许可证巡检
+
+- 巡检报告入口：[`docs/dependency-license-audit.md`](./dependency-license-audit.md)。
+- 报告记录审计日期、Node/pnpm 版本、生产依赖漏洞统计、许可证分布与异常、重复依赖、体积风险、已知接受风险与复跑命令。
+- 发布门禁：`pnpm run security:audit` 出现 critical/high 时阻断发布；高危修复或书面接受记录必须写入巡检报告。
+- `pnpm licenses list --prod` 依赖本地 pnpm store 完整；若出现 `ERR_PNPM_MISSING_PACKAGE_INDEX_FILE`，使用 `pnpm run deps:license-audit` 或干净安装后复跑。
 
 ## 3. SBOM 生成与校验
 
@@ -274,29 +301,33 @@ pnpm install --frozen-lockfile
 # 1. 依赖与工作区
 pnpm install --frozen-lockfile
 
-# 2. 服务端类型检查与构建
+# 2. 生产依赖安全与许可证巡检（critical/high 阻断发布）
+pnpm run security:audit
+pnpm run deps:license-audit
+
+# 3. 服务端类型检查与构建
 pnpm run server:typecheck
 pnpm run server:build
 
-# 3. 服务端测试与契约
+# 4. 服务端测试与契约
 pnpm exec jest src/server --runInBand
 pnpm run docs:openapi:check
 
-# 4. 文档与规则
+# 5. 文档与规则
 pnpm run docs:lint
 pnpm run rules:check
 
-# 5. 生成 SBOM 与依赖许可证清单
+# 6. 生成 SBOM 与依赖许可证清单
 pnpm run sbom
 node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('build/legal/sbom.spdx.json','utf8'));if(s.spdxVersion!=='SPDX-2.3'||!s.packages?.length)throw new Error('SBOM 无效');console.log('SBOM ok:',s.packages.length)"
 
-# 6. 校验协议、文件关联与安装器配置
+# 7. 校验协议、文件关联与安装器配置
 pnpm run verify:desktop-package
 
-# 7. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
+# 8. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
 pnpm run package:preflight -- --win --x64
 
-# 8. 生成桌面安装包（每次只执行实际目标平台）
+# 9. 生成桌面安装包（每次只执行实际目标平台）
 # Windows
 pnpm run package:win
 # macOS
@@ -304,13 +335,13 @@ pnpm run package:mac
 # Linux
 pnpm run package:linux
 
-# 9. Docker 构建与健康检查
+# 10. Docker 构建与健康检查
 docker build -t yuna-headless-server:0.0.3 .
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:17800/api/health/ready
 docker compose down
 
-# 10. 生成并校验发布物料清单
+# 11. 生成并校验发布物料清单
 pnpm run release:manifest -- release/build build/legal legal --out release-manifest.json
 node scripts/verify-download-release.mjs --manifest release-manifest.json
 ```
@@ -333,6 +364,7 @@ node scripts/verify-download-release.mjs --manifest release-manifest.json
 | 镜像 digest | 未配置镜像仓库 | 推送后记录 `RepoDigests` 并写入发布说明 |
 | NAS 包校验和 | `INFO`/`manifest` 为占位符 | 打包时回填真实校验和并实机安装验证 |
 | CI 首跑 | 工作流已定义 | 在真实 CI 完成首跑并留存结果 |
+| Safari 扩展 | 未接入 Xcode 工程、无 App Store 包、无配对验证；文档明确不支持 | 如需完整浏览器覆盖，按 `resources/safari-web-extension/README.md` 的接入清单推进后再纳入验收 |
 
 ## 9. 相关文档
 

@@ -179,6 +179,13 @@ describe('web ui helpers', () => {
     expect(button.dataset.mode).toBe('retry');
   });
 
+  it('操作按钮缺少 gid 时不写入任务标识', () => {
+    const button = ui.actionButton('详情', 'button--ghost', 'inspector', '');
+    expect(button.type).toBe('button');
+    expect(button.dataset.action).toBe('inspector');
+    expect(button.dataset.gid).toBeUndefined();
+  });
+
   it('错误与状态写入对空元素安全', () => {
     const error = document.createElement('div');
     ui.showError(error, '出错了');
@@ -304,5 +311,54 @@ describe('web ui helpers', () => {
   it('读取文件并去除 base64 前缀', async () => {
     const file = new File(['hello'], 'a.txt', { type: 'text/plain' });
     await expect(ui.readFileBase64(file)).resolves.toBe('aGVsbG8=');
+  });
+
+  it('读取结果不含逗号时原样返回', async () => {
+    /** 原始 FileReader 构造 */
+    const OriginalReader = window.FileReader;
+    /** 无前缀读取器 */
+    const rawReader = {
+      onerror: null as (() => void) | null,
+      onload: null as (() => void) | null,
+      result: 'raw-base64',
+      readAsDataURL: () => {
+        rawReader.onload?.();
+      },
+    };
+    (window as unknown as { FileReader: unknown }).FileReader = jest.fn(
+      () => rawReader,
+    );
+
+    try {
+      await expect(
+        ui.readFileBase64(new File(['x'], 'a.txt', { type: 'text/plain' })),
+      ).resolves.toBe('raw-base64');
+    } finally {
+      window.FileReader = OriginalReader;
+    }
+  });
+
+  it('读取文件失败时返回错误', async () => {
+    /** 原始 FileReader 构造 */
+    const OriginalReader = window.FileReader;
+    /** 失败读取器 */
+    const failingReader = {
+      onerror: null as (() => void) | null,
+      onload: null as (() => void) | null,
+      readAsDataURL: () => {
+        failingReader.onerror?.();
+      },
+    };
+    (window as unknown as { FileReader: unknown }).FileReader = jest.fn(
+      () => failingReader,
+    );
+
+    try {
+      await expect(
+        ui.readFileBase64(new File(['x'], 'a.txt', { type: 'text/plain' })),
+      ).rejects.toThrow('读取文件失败');
+    } finally {
+      window.FileReader = OriginalReader;
+    }
   });
 });

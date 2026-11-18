@@ -11,6 +11,19 @@
   --danger: #ff6b6b;
   --ok: #3fb950;
   --warn: #d29922;
+  --on-accent: #ffffff;
+  --bg-top: #182235;
+  --danger-soft-bg: rgba(255, 107, 107, 0.08);
+  --danger-soft-border: rgba(255, 107, 107, 0.4);
+  --danger-soft-border-strong: rgba(255, 107, 107, 0.45);
+  --ok-soft-bg: rgba(63, 185, 80, 0.08);
+  --ok-soft-border: rgba(63, 185, 80, 0.4);
+  --warn-soft-border: rgba(210, 153, 34, 0.45);
+  --accent-soft-border: rgba(76, 141, 255, 0.5);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --focus-ring: var(--accent);
+  --control-height: 38px;
+  --control-height-lg: 40px;
   --radius: 10px;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 }
@@ -26,7 +39,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(circle at top, #182235 0%, var(--bg) 45%);
+  background: radial-gradient(circle at top, var(--bg-top) 0%, var(--bg) 45%);
   color: var(--fg);
   font-family:
     'Segoe UI',
@@ -114,9 +127,9 @@ h2 {
 .alert {
   margin-top: 12px;
   padding: 10px 12px;
-  border: 1px solid rgba(255, 107, 107, 0.4);
+  border: 1px solid var(--danger-soft-border);
   border-radius: 8px;
-  background: rgba(255, 107, 107, 0.08);
+  background: var(--danger-soft-bg);
   color: var(--danger);
   font-size: 12px;
 }
@@ -146,14 +159,14 @@ h2 {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -172,6 +185,7 @@ select:focus-visible {
   :root {
     --border: #5b6b82;
     --fg-muted: #c7d2df;
+    --focus-ring: var(--fg);
   }
 }
 
@@ -183,5 +197,28 @@ select:focus-visible {
   .topbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding: 16px 10px 32px;
+    gap: 12px;
+  }
+
+  h1 {
+    font-size: 18px;
+  }
+
+  .topbar {
+    gap: 10px;
+  }
+
+  .status {
+    padding: 5px 10px;
+  }
+
+  .skip-link:focus {
+    left: 8px;
   }
 }

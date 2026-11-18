@@ -22,6 +22,7 @@ import {
   useRemoveTaskResult,
 } from '../../../../../../apis/aria2/query';
 import { useBatchDeleteFiles } from '../../../../../../apis/aria2/downloader';
+import { t } from '../../../../i18n';
 import { useTaskActions } from '../useTaskActions';
 
 jest.mock('../../../../../../apis/aria2/task', () => ({
@@ -297,6 +298,178 @@ describe('useTaskActions', () => {
     });
 
     expect(resultValue).toEqual(response.data);
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('强制暂停失败时清理处理中状态', async () => {
+    forcePauseFetch.mockRejectedValue(new Error('force failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.forcePauseTask('gid-1')).rejects.toThrow(
+        'force failed',
+      );
+    });
+
+    expect(forcePauseFetch).toHaveBeenCalledWith({ data: { gid: 'gid-1' } });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('恢复与重试失败时清理处理中状态', async () => {
+    resumeFetch.mockRejectedValue(new Error('resume failed'));
+    restartFetch.mockRejectedValue(new Error('restart failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.resumeTask('gid-1')).rejects.toThrow(
+        'resume failed',
+      );
+      await expect(result.current.restartTask('gid-2')).rejects.toThrow(
+        'restart failed',
+      );
+    });
+
+    expect(resumeFetch).toHaveBeenCalledWith({ data: { gid: 'gid-1' } });
+    expect(restartFetch).toHaveBeenCalledWith({ data: { gid: 'gid-2' } });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('重新下载与重新做种失败时清理处理中状态', async () => {
+    reAddFetch
+      .mockRejectedValueOnce(new Error('redownload failed'))
+      .mockRejectedValueOnce(new Error('reseed failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.redownloadTask('gid-1')).rejects.toThrow(
+        'redownload failed',
+      );
+      await expect(result.current.reseedTask('gid-2')).rejects.toThrow(
+        'reseed failed',
+      );
+    });
+
+    expect(reAddFetch).toHaveBeenNthCalledWith(1, {
+      data: { gid: 'gid-1', mode: 'redownload', overwrite: false },
+    });
+    expect(reAddFetch).toHaveBeenNthCalledWith(2, {
+      data: { gid: 'gid-2', mode: 'reseed' },
+    });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('停止做种与打开文件失败时清理处理中状态', async () => {
+    stopSeedingFetch.mockRejectedValue(new Error('stop seeding failed'));
+    openFileFetch.mockRejectedValue(new Error('open file failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.stopSeedingTask('gid-1')).rejects.toThrow(
+        'stop seeding failed',
+      );
+      await expect(result.current.openTaskFile('gid-2')).rejects.toThrow(
+        'open file failed',
+      );
+    });
+
+    expect(stopSeedingFetch).toHaveBeenCalledWith({ data: { gid: 'gid-1' } });
+    expect(openFileFetch).toHaveBeenCalledWith({ data: { gid: 'gid-2' } });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('批量删除缺少具体错误时使用兜底文案', async () => {
+    batchDeleteFetch.mockResolvedValue({
+      data: { failedCount: 1, results: [{ success: false }] },
+    });
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(
+        result.current.deleteTasks(['gid-1'], false),
+      ).rejects.toThrow(t('Some task operations failed'));
+    });
+
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('移除已结束任务失败时清理处理中状态', async () => {
+    removeResultFetch.mockRejectedValue(new Error('remove result failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.removeTask('gid-done', 'error')).rejects.toThrow(
+        'remove result failed',
+      );
+    });
+
+    expect(removeResultFetch).toHaveBeenCalledWith({ data: { gid: 'gid-done' } });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('查询类操作失败时清理处理中状态', async () => {
+    checkExistsFetch.mockRejectedValue(new Error('check failed'));
+    magnetFetch.mockRejectedValue(new Error('magnet failed'));
+    prefillFetch.mockRejectedValue(new Error('prefill failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.checkRedownloadTarget('gid-1')).rejects.toThrow(
+        'check failed',
+      );
+      await expect(result.current.fetchTaskMagnet('gid-2')).rejects.toThrow(
+        'magnet failed',
+      );
+      await expect(result.current.fetchTaskPrefill('gid-3')).rejects.toThrow(
+        'prefill failed',
+      );
+    });
+
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('批量暂停与恢复失败时清理处理中状态', async () => {
+    batchPauseFetch.mockRejectedValue(new Error('batch pause failed'));
+    batchResumeFetch.mockRejectedValue(new Error('batch resume failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(
+        result.current.pauseTasks(['gid-1', 'gid-2']),
+      ).rejects.toThrow('batch pause failed');
+      await expect(
+        result.current.resumeTasks(['gid-3']),
+      ).rejects.toThrow('batch resume failed');
+    });
+
+    expect(batchPauseFetch).toHaveBeenCalledWith({
+      data: { gids: ['gid-1', 'gid-2'] },
+    });
+    expect(batchResumeFetch).toHaveBeenCalledWith({ data: { gids: ['gid-3'] } });
+    expect(result.current.pendingIds).toEqual([]);
+  });
+
+  it('批量移除、重试、停止做种与移动失败时清理处理中状态', async () => {
+    batchRemoveFetch.mockRejectedValue(new Error('batch remove failed'));
+    batchReAddFetch.mockRejectedValue(new Error('batch retry failed'));
+    batchStopSeedingFetch.mockRejectedValue(new Error('batch stop failed'));
+    moveFetch.mockRejectedValue(new Error('move failed'));
+    const { result } = renderHook(() => useTaskActions());
+
+    await act(async () => {
+      await expect(result.current.removeTasks(['gid-1'])).rejects.toThrow(
+        'batch remove failed',
+      );
+      await expect(result.current.retryTasks(['gid-2'])).rejects.toThrow(
+        'batch retry failed',
+      );
+      await expect(result.current.stopSeedingTasks(['gid-3'])).rejects.toThrow(
+        'batch stop failed',
+      );
+      await expect(result.current.moveTasks(['gid-4'], 'up')).rejects.toThrow(
+        'move failed',
+      );
+    });
+
     expect(result.current.pendingIds).toEqual([]);
   });
 

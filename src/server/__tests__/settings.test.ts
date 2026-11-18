@@ -8,6 +8,7 @@ import {
   normalizeProxyUrl,
   normalizeTrackers,
   parseTrackerText,
+  type ServerSettings,
 } from '../core/settings';
 
 describe('server settings validation', () => {
@@ -319,6 +320,72 @@ describe('server settings validation', () => {
       byDefault: true,
       silentUnread: false,
     });
+  });
+
+  it('限速补丁深合并并保留未提交的档位与日程字段', () => {
+    const current: ServerSettings = createDefaultSettings();
+    current.speedLimit = {
+      base: { download: 2048, upload: 64 },
+      alt: { download: 512, upload: 32 },
+      turtle: 'auto',
+      auto: {
+        schedule: {
+          enabled: false,
+          from: '22:00',
+          to: '06:00',
+          days: [1, 2],
+        },
+        videoApp: { enabled: true, processNames: ['vlc'] },
+        adaptive: {
+          enabled: true,
+          linkDown: 4000,
+          linkUp: 400,
+          headroomPercent: 50,
+          speedTest: {
+            providers: [],
+            selectedProviderId: '',
+            concurrency: 4,
+            maxDurationSec: 10,
+            maxDataMB: 1024,
+          },
+        },
+      },
+    };
+
+    const scheduleMerged = mergeSettings(current, {
+      speedLimit: {
+        auto: { schedule: { enabled: true, days: [3] } },
+      },
+    } as unknown as Partial<ServerSettings>);
+    expect(scheduleMerged.speedLimit.base).toEqual({
+      download: 2048,
+      upload: 64,
+    });
+    expect(scheduleMerged.speedLimit.alt).toEqual({
+      download: 512,
+      upload: 32,
+    });
+    expect(scheduleMerged.speedLimit.turtle).toBe('auto');
+    expect(scheduleMerged.speedLimit.auto.schedule).toEqual({
+      enabled: true,
+      from: '22:00',
+      to: '06:00',
+      days: [3],
+    });
+    expect(scheduleMerged.speedLimit.auto.videoApp).toEqual({
+      enabled: true,
+      processNames: ['vlc'],
+    });
+    expect(scheduleMerged.speedLimit.auto.adaptive.linkDown).toBe(4000);
+
+    const baseMerged = mergeSettings(current, {
+      speedLimit: { base: { download: 4096 } },
+    } as unknown as Partial<ServerSettings>);
+    expect(baseMerged.speedLimit.base).toEqual({
+      download: 4096,
+      upload: 64,
+    });
+    expect(baseMerged.speedLimit.auto).toEqual(current.speedLimit.auto);
   });
 
   it('拒绝非法静默时段与未读策略', () => {

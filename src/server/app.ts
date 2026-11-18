@@ -43,6 +43,8 @@ import { createSpeedLimitRouter } from './routes/speedLimit';
 import { createMediaRouter } from './routes/media';
 import { createPluginsRouter } from './routes/plugins';
 import { createMdxpRouter } from './mdxp';
+import { createDiagnosticsRouter } from './routes/diagnostics';
+import { createMetricsRouter } from './routes/metrics';
 import { createSettingsRouter } from './routes/settings';
 import { createStatsRouter } from './routes/stats';
 import { createTrackersRouter } from './routes/trackers';
@@ -301,6 +303,8 @@ export const createApp = (options: CreateAppOptions): Express => {
     createAuditRouter(services.audit),
     createConfigRouter(deps),
     createStatsRouter(deps),
+    createMetricsRouter(deps, { history, media: options.media }),
+    createDiagnosticsRouter(deps, { history, media: options.media }),
     createSettingsRouter(deps),
     createTrackersRouter({ service: trackers }),
     createHistoryRouter(deps, history, services),
@@ -357,6 +361,8 @@ export const createApp = (options: CreateAppOptions): Express => {
     });
   app.use('/api/settings', privilegedGuard('settings'));
   app.use('/api/trackers', privilegedGuard('settings'));
+  app.use('/api/diagnostics', privilegedGuard('diagnostics'));
+  app.use('/api/metrics', privilegedGuard('metrics'));
   app.use('/api/nat', privilegedGuard('nat'));
   app.use('/api/geoip', privilegedGuard('geoip'));
   app.use('/api/speed-limit', privilegedGuard('speedLimit'));

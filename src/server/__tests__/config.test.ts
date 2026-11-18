@@ -277,4 +277,82 @@ describe('server config', () => {
     expect(isLoopbackHost('0.0.0.0')).toBe(false);
     expect(isLoopbackHost('192.168.1.10')).toBe(false);
   });
+
+  it('默认永久删除且未配置回收站目录', () => {
+    const config = loadServerConfig({ env: {}, cwd });
+    expect(config.deleteMode).toBe('permanent');
+    expect(config.trashDir).toBe('');
+    const publicConfig = toPublicConfig(config) as {
+      download: { deleteMode: string; trashDir: string | null };
+    };
+    expect(publicConfig.download.deleteMode).toBe('permanent');
+    expect(publicConfig.download.trashDir).toBeNull();
+  });
+
+  it('配置回收站目录时默认使用回收站模式并暴露公共配置', () => {
+    const config = loadServerConfig({
+      env: { YUNA_TRASH_DIR: 'var/trash' },
+      cwd,
+    });
+    expect(config.deleteMode).toBe('trash');
+    expect(config.trashDir).toBe(path.resolve(cwd, 'var/trash'));
+    const publicConfig = toPublicConfig(config) as {
+      download: { deleteMode: string; trashDir: string | null };
+    };
+    expect(publicConfig.download.deleteMode).toBe('trash');
+    expect(publicConfig.download.trashDir).toBe(
+      path.resolve(cwd, 'var/trash'),
+    );
+  });
+
+  it('显式删除模式优先于回收站目录默认值', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_TRASH_DIR: 'var/trash',
+        YUNA_DELETE_MODE: 'permanent',
+      },
+      cwd,
+    });
+    expect(config.deleteMode).toBe('permanent');
+    expect(config.trashDir).toBe(path.resolve(cwd, 'var/trash'));
+  });
+
+  it('拒绝非法删除模式与缺少回收站目录的回收站模式', () => {
+    expect(() =>
+      loadServerConfig({ env: { YUNA_DELETE_MODE: 'delete' }, cwd }),
+    ).toThrow('YUNA_DELETE_MODE');
+    expect(() =>
+      loadServerConfig({ env: { YUNA_DELETE_MODE: 'trash' }, cwd }),
+    ).toThrow('YUNA_TRASH_DIR');
+  });
+
+  it('默认关闭文件日志并解析轮转配置', () => {
+    const fallback = loadServerConfig({ env: {}, cwd });
+    expect(fallback.logFile).toBe('');
+    expect(fallback.logMaxBytes).toBe(10 * 1024 * 1024);
+    expect(fallback.logMaxFiles).toBe(5);
+    expect(
+      (toPublicConfig(fallback) as { logging: { fileEnabled: boolean } })
+        .logging.fileEnabled,
+    ).toBe(false);
+
+    const custom = loadServerConfig({
+      env: {
+        YUNA_LOG_FILE: 'logs/server.log',
+        YUNA_LOG_MAX_BYTES: '2048',
+        YUNA_LOG_MAX_FILES: '2',
+      },
+      cwd,
+    });
+    expect(custom.logFile).toBe(path.resolve(cwd, 'logs/server.log'));
+    expect(custom.logMaxBytes).toBe(2048);
+    expect(custom.logMaxFiles).toBe(2);
+    const publicLogging = (
+      toPublicConfig(custom) as {
+        logging: { fileEnabled: boolean; file: string | null };
+      }
+    ).logging;
+    expect(publicLogging.fileEnabled).toBe(true);
+    expect(publicLogging.file).toBe(path.resolve(cwd, 'logs/server.log'));
+  });
 });

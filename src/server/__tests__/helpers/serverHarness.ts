@@ -454,6 +454,8 @@ export const startHarness = async (
     bindLoopback: true,
     downloadDir: path.join(os.tmpdir(), 'yuna-downloads'),
     allowedDirs: [path.join(os.tmpdir(), 'yuna-downloads')],
+    deleteMode: 'permanent',
+    trashDir: '',
     aria2RpcUrl: 'http://127.0.0.1:6800/jsonrpc',
     aria2Secret: 'rpc-secret',
     aria2TimeoutMs: 1000,

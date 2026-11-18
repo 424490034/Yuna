@@ -6,8 +6,6 @@ import type {
   QueryActivityRequest,
   QueryActivityResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/activity/query';
-import type { ClearActivityRequest } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
-import type { ClearActivityResponse } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
 import type {
   QueryTaskActivityRequest,
   QueryTaskActivityResponse,
@@ -74,19 +72,6 @@ export const useQueryTaskActivity = () =>
       url: NodeIPCServerUrl.Aria2QueryTaskActivity,
       method: 'post',
       data: { gid: '', limit: 120 },
-    },
-    { manual: true },
-  );
-
-/**
- * ������ػ����
- */
-export const useClearActivity = () =>
-  useRequest<ClearActivityResponse, ClearActivityRequest | null>(
-    {
-      url: NodeIPCServerUrl.Aria2ClearActivity,
-      method: 'post',
-      data: null,
     },
     { manual: true },
   );

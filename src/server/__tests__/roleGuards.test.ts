@@ -42,6 +42,8 @@ const PRIVILEGED_PATHS: DeniedCase[] = [
     path: '/api/plugins/install',
     body: { sourcePath: '/nonexistent-plugin' },
   },
+  { target: 'diagnostics', method: 'GET', path: '/api/diagnostics' },
+  { target: 'metrics', method: 'GET', path: '/api/metrics' },
 ];
 
 /** 媒体写操作路径，downloader 可访问自己的任务 */

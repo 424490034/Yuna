@@ -566,6 +566,93 @@ describe('web ui smoke', () => {
     expect(document.getElementById('panel-media')?.hidden).toBe(false);
   });
 
+  it('标签页支持 Home、End 与 ArrowLeft 切换', async () => {
+    const download = document.querySelector<HTMLButtonElement>(
+      '.tab[data-tab="download"]',
+    );
+    const admin = document.getElementById(
+      'admin-tab',
+    ) as HTMLButtonElement | null;
+    expect(download).not.toBeNull();
+    expect(admin).not.toBeNull();
+
+    download?.focus();
+    download?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+    );
+    await flush();
+    expect(admin?.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(admin);
+    expect(document.getElementById('panel-admin')?.hidden).toBe(false);
+
+    admin?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Home', bubbles: true }),
+    );
+    await flush();
+    expect(download?.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(download);
+    expect(document.getElementById('panel-download')?.hidden).toBe(false);
+
+    download?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+    );
+    await flush();
+    expect(admin?.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(admin);
+  });
+
+  it('窄屏关键控件与可访问名称齐全', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="download"]')
+      ?.click();
+    await flush();
+
+    const tableWrap = document.querySelector('.table-wrap');
+    expect(tableWrap?.getAttribute('role')).toBe('region');
+    expect(tableWrap?.getAttribute('aria-label')).toBe('任务列表');
+    expect(tableWrap?.getAttribute('tabindex')).toBe('0');
+    expect(document.getElementById('task-filter')?.getAttribute('aria-label')).toBe(
+      '任务状态筛选',
+    );
+    expect(
+      document.getElementById('task-page-size')?.getAttribute('aria-label'),
+    ).toBe('每页条数');
+    [
+      'pause-all',
+      'resume-all',
+      'batch-pause',
+      'batch-remove',
+      'batch-delete-files',
+      'tasks-prev',
+      'tasks-next',
+    ].forEach((id) => {
+      expect(document.getElementById(id)).not.toBeNull();
+    });
+
+    const checkbox = document.querySelector<HTMLInputElement>(
+      '#tasks-body input[data-select-gid]',
+    );
+    expect(checkbox?.getAttribute('aria-label')).toBe('选择任务 demo.zip');
+    const progress = document.querySelector('#tasks-body .progress');
+    expect(progress?.getAttribute('role')).toBe('progressbar');
+    expect(progress?.getAttribute('aria-valuenow')).toBe('50');
+
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')
+      ?.click();
+    await flush();
+    [
+      'proxy-url',
+      'tracker-source',
+      'speed-base-download',
+      'tuning-split',
+      'nat-preferred-protocol',
+      'geoip-source',
+    ].forEach((id) => {
+      expect(document.getElementById(id)).not.toBeNull();
+    });
+  });
+
   it('回填并保存通知偏好后刷新通知', async () => {
     document
       .querySelector<HTMLButtonElement>('.tab[data-tab="notifications"]')

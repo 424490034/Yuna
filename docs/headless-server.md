@@ -89,7 +89,7 @@ src/server/
 ├── platform/                    # NAS 平台运行时（nas/synology/fnos）
 ├── lifecycle.ts                 # 关闭编排与就绪状态
 ├── middleware/                  # 鉴权、角色校验、安全头、错误处理、异步包装
-├── routes/                      # health/config/stats/settings/trackers/history/notifications/tasks/taskCreate/taskStorage/torrentUpload/auth/users/audit/nat/geoip/speedLimit/media/plugins
+├── routes/                      # health/config/stats/metrics/diagnostics/settings/trackers/history/notifications/tasks/taskCreate/taskStorage/torrentUpload/auth/users/audit/nat/geoip/speedLimit/media/plugins
 └── web/                         # 无构建依赖 HTML/CSS/JS
 ```
 
@@ -99,7 +99,7 @@ src/server/
 
 机器可读契约见 [`docs/openapi/headless-server.yaml`](./openapi/headless-server.yaml)。修改接口后需执行 `pnpm run docs:openapi:check` 校验 OpenAPI 3.1 结构、operationId 唯一性、路径参数、responses 与本地 `$ref`。
 
-当前 `/api` 无版本前缀，按 v1 处理；v1 内只做加法兼容，弃用周期、旧客户端兼容窗口与 `Deprecation`/`Sunset` 约定见 [`docs/api-versioning.md`](./api-versioning.md)。本文只描述接口行为，不重复版本策略。
+当前 `/api` 无版本前缀，按 v1 处理；v1 内只做加法兼容，弃用周期、旧客户端兼容窗口与 `Deprecation`/`Sunset` 约定见 [`docs/api-versioning.md`](./api-versioning.md)。本文只描述接口行为，不重复版本策略。统一错误结构、稳定错误码、分页/限流/幂等契约与重试建议见 [`docs/api-error-codes.md`](./api-error-codes.md)。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -108,6 +108,8 @@ src/server/
 | GET | `/api/health/ready` | 就绪探针，引擎可达且未关闭返回 200，否则 503 |
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
+| GET | `/api/metrics` | 稳定 JSON 指标快照，含运行时长、内存、任务计数、通知计数与引擎状态，仅 operator/admin |
+| GET | `/api/diagnostics` | 可下载诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照，仅 operator/admin |
 | GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速、调优与通知偏好 |
 | PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
 | GET | `/api/settings/tuning` | 读取全局下载调优参数 |
@@ -444,7 +446,9 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - `batch/move` 仅作用于等待队列，返回 `{ moved, unchanged, failed }`，非等待任务标记为 `not-waiting`。
 - `batch/re-add` 支持 `retry`（失败/已移除）、`redownload`（完成/失败）、`reseed`（已完成 BT）；有种子缓存时按种子重建，否则回退到任务 URI 与文件 URI。`redownload` 在目标文件已存在且未显式传 `overwrite: true` 时拒绝。
 - `batch/stop-seeding` 仅对活动任务执行 `forcePause`，非活动任务逐项失败。
-- `batch/delete-files` 默认同时删除本地文件（`deleteFiles: false` 时仅移除任务记录）。删除前会校验任务目录位于 `YUNA_ALLOWED_DIRS` 白名单内；仅删除任务目录内部的普通文件，`..` 逃逸、目录外绝对路径和目录本身都会被跳过，并尽力清理空的父目录。Headless 使用永久删除，不接入系统回收站。
+- `batch/delete-files` 默认同时删除本地文件（`deleteFiles: false` 时仅移除任务记录）。删除前会校验任务目录位于 `YUNA_ALLOWED_DIRS` 白名单内；仅处理任务目录内部的普通文件，`..` 逃逸、目录外绝对路径、符号链接和目录本身都会被跳过，并尽力清理空的父目录。
+- 默认保持永久删除。配置 `YUNA_TRASH_DIR` 后默认切换为回收站模式，也可用 `YUNA_DELETE_MODE=permanent|trash` 显式指定；回收站模式会移动到 `<YUNA_TRASH_DIR>/<YYYYMMDD-HHmmss>-<gid>/` 下并保留任务内相对路径。同一时间戳与任务重复删除时自动追加序号，避免覆盖历史文件。
+- 回收站目标与下载目录跨文件系统时先复制再删除源文件；复制或删除源文件失败会回滚目标文件并保留源文件。回收站目录不可用时任务文件保持原样，并在逐项结果中返回失败原因。
 
 ```bash
 # 添加种子
@@ -698,6 +702,8 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_BRIDGE_DATA_DIR` | `$YUNA_DATA_DIR/bridge` | 远程桥实例与凭据目录 |
 | `YUNA_DOWNLOAD_DIR` | `./downloads` | 默认下载目录 |
 | `YUNA_ALLOWED_DIRS` | 默认目录 | 允许写入的目录白名单，逗号分隔 |
+| `YUNA_DELETE_MODE` | `permanent` | 任务文件删除模式：`permanent` 永久删除，`trash` 移入回收站；配置 `YUNA_TRASH_DIR` 时默认 `trash` |
+| `YUNA_TRASH_DIR` | 空 | 回收站目录；配置后默认启用回收站模式，目录不可用时删除失败且保留源文件 |
 | `YUNA_ARIA2_RPC_URL` | `http://127.0.0.1:6800/jsonrpc` | aria2 JSON-RPC 地址 |
 | `YUNA_ARIA2_SECRET` | 空 | aria2 RPC 密钥 |
 | `YUNA_ARIA2_TIMEOUT_MS` | `5000` | RPC 超时 |
@@ -730,8 +736,13 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_SPEED_LIMIT_TICK_MS` | `60000` | 限速日程重算周期；启动装配作为 `tickMs` 注入 |
 | `YUNA_FFMPEG_PATH` | 自动探测 | Headless 媒体合并使用的 FFmpeg 路径；未设置时依次查找 PATH 与常见安装目录 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
+| `YUNA_LOG_FILE` | 空 | 可选文件日志路径；留空不写文件，设置后按大小轮转 |
+| `YUNA_LOG_MAX_BYTES` | `10485760` | 单个日志文件字节上限；非法值回退默认，区间 1 KiB ~ 1 GiB |
+| `YUNA_LOG_MAX_FILES` | `5` | 保留的轮转文件数量，最多 100 |
 
-> `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
+> `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS`、`YUNA_LOG_*` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
+
+> 文件日志与诊断包：启用 `YUNA_LOG_FILE` 后，结构化 JSON 日志在写入文件时仍复用同一套脱敏规则；达到 `YUNA_LOG_MAX_BYTES` 时轮转为 `server.log.1`、`server.log.2`…，超过 `YUNA_LOG_MAX_FILES` 的最旧文件被删除。写入失败只告警并降级控制台，不影响请求处理。`GET /api/diagnostics` 以附件形式返回 JSON 诊断包，日志尾部会再次脱敏，配置摘要不包含令牌、RPC 密钥或 Cookie；`GET /api/metrics` 返回稳定 JSON 指标，便于外部监控采集。两个接口均要求 operator/admin。
 
 Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌换取 HttpOnly 会话 Cookie、OIDC 跳转、LDAP 用户名/密码登录、退出登录，浏览器不再保存访问令牌；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态；支持跳转主内容、方向键切换标签、弹窗焦点圈定与恢复、可见焦点环、减少动效与高对比度媒体查询。
 

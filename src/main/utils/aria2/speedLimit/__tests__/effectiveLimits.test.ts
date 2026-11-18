@@ -47,6 +47,35 @@ describe('withinWindow', () => {
     ).toBe(true);
   });
 
+  it('普通时段按开始闭区间、结束开区间判定', () => {
+    const schedule = {
+      enabled: true,
+      from: '09:00',
+      to: '12:00',
+      days: [] as number[],
+    };
+    expect(withinWindow(new Date(2026, 0, 5, 9, 0), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 5, 11, 59), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 5, 8, 59), schedule)).toBe(false);
+    expect(withinWindow(new Date(2026, 0, 5, 12, 1), schedule)).toBe(false);
+  });
+
+  it('跨午夜时段覆盖午夜两侧且不包含结束时刻', () => {
+    const schedule = {
+      enabled: true,
+      from: '23:00',
+      to: '07:00',
+      days: [] as number[],
+    };
+    expect(withinWindow(new Date(2026, 0, 5, 23, 0), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 5, 23, 59), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 0, 0), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 6, 59), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 7, 0), schedule)).toBe(false);
+    expect(withinWindow(new Date(2026, 0, 5, 22, 59), schedule)).toBe(false);
+    expect(withinWindow(new Date(2026, 0, 6, 12, 0), schedule)).toBe(false);
+  });
+
   it('按星期过滤', () => {
     const schedule = {
       enabled: true,
@@ -56,6 +85,50 @@ describe('withinWindow', () => {
     };
     expect(withinWindow(new Date(2026, 0, 5, 10, 0), schedule)).toBe(true);
     expect(withinWindow(new Date(2026, 0, 6, 10, 0), schedule)).toBe(false);
+  });
+
+  it('跨午夜时凌晨部分归属开始日，星期过滤按开始日判断', () => {
+    const schedule = {
+      enabled: true,
+      from: '23:00',
+      to: '07:00',
+      days: [1],
+    };
+    expect(withinWindow(new Date(2026, 0, 5, 23, 30), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 2, 0), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 7, 0), schedule)).toBe(false);
+    expect(withinWindow(new Date(2026, 0, 6, 23, 30), schedule)).toBe(false);
+    expect(withinWindow(new Date(2026, 0, 5, 2, 0), schedule)).toBe(false);
+  });
+
+  it('空星期表示每天生效', () => {
+    const schedule = {
+      enabled: true,
+      from: '23:00',
+      to: '07:00',
+      days: [] as number[],
+    };
+    expect(withinWindow(new Date(2026, 0, 5, 23, 30), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 6, 2, 0), schedule)).toBe(true);
+    expect(withinWindow(new Date(2026, 0, 11, 2, 0), schedule)).toBe(true);
+  });
+
+  it('非法时钟不命中窗口，开始非法时也不会误判凌晨生效', () => {
+    const base = { enabled: true, from: '23:00', to: '07:00', days: [] };
+    const invalidClocks = ['', '7:00', '24:00', '23:60', '23-00', 'ab:cd'];
+    for (const from of invalidClocks) {
+      expect(
+        withinWindow(new Date(2026, 0, 6, 2, 0), { ...base, from }),
+      ).toBe(false);
+    }
+    for (const to of invalidClocks) {
+      expect(
+        withinWindow(new Date(2026, 0, 5, 23, 30), { ...base, to }),
+      ).toBe(false);
+    }
+    expect(
+      withinWindow(new Date(2026, 0, 5, 10, 0), { ...base, from: '10:00', to: '10:00' }),
+    ).toBe(false);
   });
 });
 

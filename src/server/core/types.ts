@@ -500,6 +500,10 @@ export interface ServerConfig {
   downloadDir: string;
   /** 允许的下载目录 */
   allowedDirs: string[];
+  /** 任务文件删除模式 */
+  deleteMode: 'permanent' | 'trash';
+  /** 回收站目录，空字符串表示未配置 */
+  trashDir: string;
   /** aria2 JSON-RPC 地址 */
   aria2RpcUrl: string;
   /** aria2 RPC 密钥 */
@@ -530,6 +534,12 @@ export interface ServerConfig {
   natDiagnosticsFile: string;
   /** 限速重算间隔（毫秒） */
   speedLimitTickMs: number;
+  /** 可选文件日志路径，空表示不写文件 */
+  logFile?: string;
+  /** 单个日志文件字节上限 */
+  logMaxBytes?: number;
+  /** 保留的轮转日志文件数量 */
+  logMaxFiles?: number;
   /** 是否启用远程扩展桥 */
   remoteExtensionEnabled: boolean;
   /** 远程扩展公开 WebSocket 地址 */

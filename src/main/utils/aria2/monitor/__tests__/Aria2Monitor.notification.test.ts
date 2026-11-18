@@ -84,6 +84,7 @@ jest.mock('../../utils/taskSamples', () => ({
 }));
 
 import { winNotification } from '../../../ElectronNotification';
+import { aria2Logger } from '../../../logger';
 import { broadcastToAllWindows } from '../../../nodeServer/utils/ipcBroadcast';
 import { Aria2Monitor } from '../Aria2Monitor';
 
@@ -91,12 +92,15 @@ import { Aria2Monitor } from '../Aria2Monitor';
 const winNotificationMock = winNotification as jest.Mock;
 /** 监控事件广播桩 */
 const broadcastMock = broadcastToAllWindows as jest.Mock;
+/** 告警日志桩 */
+const warnMock = aria2Logger.warn as jest.Mock;
 
 describe('Aria2Monitor 通知去重与双通道', () => {
   beforeEach(() => {
     mockLedger.clear();
     mockInsertNotification.mockClear();
     winNotificationMock.mockClear();
+    warnMock.mockClear();
     Aria2Monitor.setNotificationPreferences({
       ...DEFAULT_NOTIFICATION_PREFERENCES,
     });
@@ -140,8 +144,67 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     expect(winNotificationMock).toHaveBeenCalledTimes(1);
   });
 
-  it('插件通知写入站内记录并广播通知事件', () => {
-    Aria2Monitor.addPluginNotification('demo.plugin', {
+  it('系统通知展示抛错时不中断站内写入与事件广播', () => {
+    winNotificationMock.mockImplementationOnce(() => {
+      throw new Error('toast failed');
+    });
+
+    expect(() =>
+      Aria2Monitor.addNotification(
+        'task-complete',
+        'info',
+        '下载完成',
+        '',
+        'g-toast-error',
+      ),
+    ).not.toThrow();
+
+    expect(mockInsertNotification).toHaveBeenCalledTimes(1);
+    const types = broadcastMock.mock.calls.map(
+      (call) => (call[2] as { type?: string } | undefined)?.type,
+    );
+    expect(types).toContain('notification-added');
+    expect(warnMock).toHaveBeenCalledWith(
+      '[Aria2-Notice] 系统通知展示失败',
+      expect.any(Error),
+    );
+  });
+
+  it('通知写入异常时记录日志且不中断主流程', () => {
+    mockInsertNotification.mockImplementationOnce(() => {
+      throw new Error('db down');
+    });
+
+    expect(() =>
+      Aria2Monitor.addNotification(
+        'task-complete',
+        'info',
+        '下载完成',
+        '',
+        'g-store-error',
+      ),
+    ).not.toThrow();
+
+    expect(warnMock).toHaveBeenCalledWith(
+      '[Aria2-Notice] 通知写入失败',
+      expect.any(Error),
+    );
+  });
+
+  it('读取任务添加分类时只写站内记录不弹系统通知', () => {
+    Aria2Monitor.addNotification(
+      'task-add',
+      'info',
+      '已添加任务',
+      '',
+      'g-task-add',
+    );
+
+    expect(mockInsertNotification).toHaveBeenCalledTimes(1);
+    expect(winNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it('插件通知写入站内记录并广播通知事件', () => {    Aria2Monitor.addPluginNotification('demo.plugin', {
       title: '插件提示',
       body: '插件处理完成',
       level: 'warning',

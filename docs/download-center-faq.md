@@ -556,6 +556,7 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 - 群晖/fnOS 为部署骨架，真实设备与网关行为仍需实机验证。
 - Headless 插件安装只接受服务器本地路径；不提供远程市场、URL 下载或注册表安装。
 - 浏览器扩展与插件只支持 Yuna 自有生态；不承诺外部协议或外部插件格式互通。
+- 浏览器扩展当前只支持 Chrome、Edge、Firefox；Safari 未接入 Xcode 工程、无商店包，不在本次验收范围，详见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)。
 
 ## 15. 相关文档
 

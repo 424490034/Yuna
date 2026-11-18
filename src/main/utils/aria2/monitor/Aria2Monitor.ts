@@ -989,19 +989,24 @@ class Aria2MonitorClass {
     gid: string;
     createTime: number;
   }) {
-    const store = getAria2HistoryStore();
-    const record = store.insertNotification(notification);
-    // 重复事件不重复写入，也不重复系统弹窗
-    if (!record) {
-      return;
-    }
+    try {
+      const store = getAria2HistoryStore();
+      const record = store.insertNotification(notification);
+      // 重复事件不重复写入，也不重复系统弹窗
+      if (!record) {
+        return;
+      }
 
-    this.emit('notification-added', record);
-    this.emit('notifications-changed', {
-      unread: store.countUnread(this.getHiddenNotificationKinds()),
-    });
-    // 系统通知统一经单一桥投递
-    this.getSystemBridge().handle(record);
+      this.emit('notification-added', record);
+      this.emit('notifications-changed', {
+        unread: store.countUnread(this.getHiddenNotificationKinds()),
+      });
+      // 系统通知统一经单一桥投递
+      this.getSystemBridge().handle(record);
+    } catch (error) {
+      // 通知写入或广播失败只记录日志，不阻断下载主流程
+      aria2Logger.warn('[Aria2-Notice] 通知写入失败', error);
+    }
   }
 
   /**

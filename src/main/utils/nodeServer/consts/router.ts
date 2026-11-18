@@ -379,8 +379,6 @@ export enum NodeIPCServerUrl {
 
   // info Aria2下载管理模块
   // 应用管理接口
-  Aria2InitApp = '/aria2/app/init',
-  Aria2QuitApp = '/aria2/app/quit',
   Aria2LoadConfig = '/aria2/app/load/config',
   Aria2LoadPreferences = '/aria2/app/load/preferences',
   Aria2LoadDirectoryPreferences = '/aria2/app/load/directory-preferences',
@@ -399,7 +397,6 @@ export enum NodeIPCServerUrl {
   // 任务管理接口 - 添加任务
   Aria2AddUriTask = '/aria2/task/add/uri',
   Aria2AddTorrentTask = '/aria2/task/add/torrent',
-  Aria2AddMetalinkTask = '/aria2/task/add/metalink',
 
   // 任务管理接口 - 任务控制
   Aria2PauseTask = '/aria2/task/pause',
@@ -407,13 +404,11 @@ export enum NodeIPCServerUrl {
   Aria2RestartTask = '/aria2/task/restart',
   Aria2RemoveTask = '/aria2/task/remove',
   Aria2ForcePauseTask = '/aria2/task/force/pause',
-  Aria2ForceRemoveTask = '/aria2/task/force/remove',
   Aria2BatchPauseTask = '/aria2/task/batch/pause',
   Aria2BatchResumeTask = '/aria2/task/batch/resume',
   Aria2BatchRemoveTask = '/aria2/task/batch/remove',
   Aria2PauseAllTask = '/aria2/task/pause/all',
   Aria2ResumeAllTask = '/aria2/task/resume/all',
-  Aria2ForcePauseAllTask = '/aria2/task/force/pause/all',
 
   // 任务管理接口 - 任务查询
   Aria2GetTaskStatus = '/aria2/task/status',
@@ -421,13 +416,9 @@ export enum NodeIPCServerUrl {
   Aria2GetWaitingTaskList = '/aria2/task/waiting/list',
   Aria2GetStoppedTaskList = '/aria2/task/stopped/list',
   Aria2GetTaskFiles = '/aria2/task/files',
-  Aria2GetTaskUris = '/aria2/task/uris',
   Aria2GetTaskOptions = '/aria2/task/options',
   Aria2GetTaskPeers = '/aria2/task/peers',
   Aria2LookupPeerGeo = '/aria2/peer/geo',
-  Aria2GetTaskServers = '/aria2/task/servers',
-  Aria2ChangeTaskPosition = '/aria2/task/position/change',
-  Aria2ChangeTaskUri = '/aria2/task/uri/change',
   Aria2ChangeTaskTrackers = '/aria2/task/trackers/change',
   Aria2ChangeTaskOptions = '/aria2/task/options/change',
   Aria2PurgeTaskResult = '/aria2/task/result/purge',
@@ -446,7 +437,6 @@ export enum NodeIPCServerUrl {
   Aria2CancelBtStorageOperation = '/aria2/task/storage/cancel',
 
   // 配置管理接口
-  Aria2GetGlobalOptions = '/aria2/config/global/options',
   Aria2ChangeGlobalOptions = '/aria2/config/global/options/change',
   Aria2SpeedLimitGetState = '/aria2/speed-limit/state',
   Aria2SpeedLimitSetTurtle = '/aria2/speed-limit/turtle',
@@ -485,35 +475,26 @@ export enum NodeIPCServerUrl {
   Aria2MediaDownloadClear = '/aria2/media/clear',
   Aria2MediaToolsInstall = '/aria2/media/tools/install',
   Aria2GetGlobalStats = '/aria2/stats/global',
-  Aria2SaveSession = '/aria2/session/save',
-  Aria2ShutdownEngine = '/aria2/engine/shutdown',
   Aria2ForceShutdownEngine = '/aria2/engine/shutdown/force',
   Aria2GetVersion = '/aria2/version',
   Aria2GetSessionInfo = '/aria2/session/info',
-  Aria2Multicall = '/aria2/multicall',
 
   // 引擎控制接口
   Aria2GetEngineStatus = '/aria2/engine/status',
-  Aria2StartEngine = '/aria2/engine/start',
-  Aria2StopEngine = '/aria2/engine/stop',
   Aria2RestartEngine = '/aria2/engine/restart',
   Aria2ResetRpcPort = '/aria2/engine/rpc-port/reset',
 
   // 下载中心监控接口
   Aria2QueryActivity = '/aria2/activity/query',
   Aria2QueryTaskActivity = '/aria2/activity/task',
-  Aria2ClearActivity = '/aria2/activity/clear',
   Aria2QueryTransferStats = '/aria2/stats/transfer',
   Aria2QueryNotifications = '/aria2/notification/list',
   Aria2MarkNotificationRead = '/aria2/notification/read',
   Aria2MarkAllNotificationsRead = '/aria2/notification/read/all',
   Aria2RemoveNotification = '/aria2/notification/remove',
   Aria2ClearNotifications = '/aria2/notification/clear',
-  Aria2GetTrackerSources = '/aria2/tracker/sources',
-  Aria2SaveTrackerSources = '/aria2/tracker/sources/save',
   Aria2GetTrackerState = '/aria2/tracker/state',
   Aria2SyncTrackers = '/aria2/tracker/sync',
-  Aria2GetEffectiveTrackers = '/aria2/tracker/effective',
   Aria2SaveTrackerBlacklist = '/aria2/tracker/blacklist/save',
   Aria2ProbeTrackers = '/aria2/tracker/probe',
   Aria2GetTrackerList = '/aria2/tracker/list',
@@ -527,8 +508,6 @@ export enum NodeIPCServerUrl {
   Aria2RunNatDiagnostic = '/aria2/nat/diagnostic/run',
   Aria2GetNatDiagnostics = '/aria2/nat/diagnostic/state',
   Aria2ExportNatDiagnostics = '/aria2/nat/diagnostic/export',
-  Aria2EnableNat = '/aria2/nat/enable',
-  Aria2DisableNat = '/aria2/nat/disable',
   Aria2GetSettingsDomains = '/aria2/settings/domains',
   Aria2SaveSettingsDomains = '/aria2/settings/domains/save',
   Aria2GetGeoIpStatus = '/aria2/geoip/status',
@@ -546,7 +525,6 @@ export enum NodeIPCServerUrl {
   DownloadBridgePairStatus = '/download-bridge/pair/status',
   DownloadBridgeClientsList = '/download-bridge/clients/list',
   DownloadBridgeClientsRevoke = '/download-bridge/clients/revoke',
-  DownloadBridgeDownloadSubmit = '/download-bridge/download/submit',
   DownloadBridgeHealth = '/download-bridge/health',
   DownloadBridgeNativeHostStatus = '/download-bridge/native-host/status',
   DownloadBridgeNativeHostInstall = '/download-bridge/native-host/install',

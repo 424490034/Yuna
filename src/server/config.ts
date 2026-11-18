@@ -4,6 +4,10 @@ import type { ServerConfig } from './core/types';
 import { loadAuthConfig, toPublicAuthConfig, type AuthConfig } from './auth/config';
 import { resolveHistoryDbPath } from './history/historyStore';
 import { loadNoticePolicy } from './notice/policy';
+import {
+  DEFAULT_LOG_MAX_BYTES,
+  DEFAULT_LOG_MAX_FILES,
+} from './logger';
 import { loadNasServerConfig } from './platform/nas/config';
 import type { NasServerConfig } from './platform/nas/types';
 import {
@@ -273,6 +277,27 @@ const resolveOptionalPath = (raw: string | undefined, cwd: string): string => {
  * @param raw 原始环境变量
  * @returns Express trust proxy 值
  */
+/**
+ * 解析任务文件删除模式
+ * 配置回收站目录时默认使用回收站，否则保持永久删除
+ * @param raw 原始配置
+ * @param hasTrashDir 是否配置回收站目录
+ * @returns 删除模式
+ */
+const parseDeleteMode = (
+  raw: string | undefined,
+  hasTrashDir: boolean,
+): 'permanent' | 'trash' => {
+  const value = (raw || '').trim().toLowerCase();
+  if (!value) {
+    return hasTrashDir ? 'trash' : 'permanent';
+  }
+  if (value === 'permanent' || value === 'trash') {
+    return value;
+  }
+  throw new Error(`YUNA_DELETE_MODE 非法：${raw}`);
+};
+
 const parseTrustProxy = (
   raw: string | undefined,
 ): boolean | string | string[] => {
@@ -496,6 +521,11 @@ export const loadServerConfig = (
   );
   let allowedDirs =
     configuredDirs.length > 0 ? configuredDirs : [downloadDir];
+  const trashDir = resolveOptionalPath(env.YUNA_TRASH_DIR, cwd);
+  const deleteMode = parseDeleteMode(env.YUNA_DELETE_MODE, Boolean(trashDir));
+  if (deleteMode === 'trash' && !trashDir) {
+    throw new Error('YUNA_DELETE_MODE=trash 时必须配置 YUNA_TRASH_DIR');
+  }
   const schemes = parseList(env.YUNA_ALLOW_URL_SCHEMES).map((scheme) =>
     scheme.toLowerCase(),
   );
@@ -549,6 +579,21 @@ export const loadServerConfig = (
     DEFAULT_SPEED_LIMIT_TICK_MS,
     'YUNA_SPEED_LIMIT_TICK_MS',
   );
+  const logFile = resolveOptionalPath(env.YUNA_LOG_FILE, cwd);
+  const logMaxBytes = parseByteLimit(
+    env.YUNA_LOG_MAX_BYTES,
+    DEFAULT_LOG_MAX_BYTES,
+    1024,
+    1024 * 1024 * 1024,
+  );
+  const logMaxFiles = Math.min(
+    100,
+    parsePositiveInt(
+      env.YUNA_LOG_MAX_FILES,
+      DEFAULT_LOG_MAX_FILES,
+      'YUNA_LOG_MAX_FILES',
+    ),
+  );
 
   return {
     host,
@@ -562,6 +607,8 @@ export const loadServerConfig = (
     bindLoopback,
     downloadDir,
     allowedDirs,
+    deleteMode,
+    trashDir,
     aria2RpcUrl: parseRpcUrl(env.YUNA_ARIA2_RPC_URL),
     aria2Secret: (env.YUNA_ARIA2_SECRET || '').trim(),
     aria2TimeoutMs: parsePositiveInt(
@@ -598,6 +645,9 @@ export const loadServerConfig = (
     geoipDbFile,
     natDiagnosticsFile,
     speedLimitTickMs,
+    logFile,
+    logMaxBytes,
+    logMaxFiles,
     remoteExtensionEnabled,
     remoteExtensionPublicUrl,
     remoteExtensionAllowedOrigins,
@@ -655,6 +705,8 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
     download: {
       defaultDir: config.downloadDir,
       allowedDirs: config.allowedDirs,
+      deleteMode: config.deleteMode,
+      trashDir: config.trashDir || null,
     },
     aria2: {
       rpcUrl: redactRpcUrl(config.aria2RpcUrl),
@@ -677,6 +729,12 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
       dbFile: resolveHistoryDbPath(config.historyFile),
       maxRecords: config.maxHistory,
       pollMs: config.historyPollMs,
+    },
+    logging: {
+      fileEnabled: Boolean(config.logFile),
+      file: config.logFile || null,
+      maxBytes: config.logMaxBytes ?? DEFAULT_LOG_MAX_BYTES,
+      maxFiles: config.logMaxFiles ?? DEFAULT_LOG_MAX_FILES,
     },
     notifications: loadNoticePolicy(),
     auth: toPublicAuthConfig(

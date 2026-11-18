@@ -9,14 +9,11 @@ import {
   downloadBridgeNativeHostUninstall,
   downloadBridgePairStart,
   downloadBridgePairStatus,
-  downloadBridgeSubmit,
 } from '../../../downloadBridge/handlers';
 import { notifyDownloadOperation } from '../../../aria2/notice/aria2NoticeRuntime';
 import type { DownloadOperationAction } from '../../../aria2/notice/aria2NoticeModel';
 
 // 导入应用管理服务
-import initAria2App from '../../server/aria2/app/initAria2App';
-import quitAria2App from '../../server/aria2/app/quitAria2App';
 import loadConfigFromNativeStore from '../../server/aria2/app/loadConfigFromNativeStore';
 import loadPreferences from '../../server/aria2/app/loadPreferences';
 import loadDirectoryPreferences from '../../server/aria2/app/loadDirectoryPreferences';
@@ -35,19 +32,16 @@ import saveEnginePersistence from '../../server/aria2/advanced/saveEnginePersist
 // 导入任务管理服务
 import addUriTask from '../../server/aria2/task/addUriTask';
 import addTorrentTask from '../../server/aria2/task/addTorrentTask';
-import addMetalinkTask from '../../server/aria2/task/addMetalinkTask';
 import pauseTask from '../../server/aria2/task/pauseTask';
 import resumeTask from '../../server/aria2/task/resumeTask';
 import restartTask from '../../server/aria2/task/restartTask';
 import removeTask from '../../server/aria2/task/removeTask';
 import forcePauseTask from '../../server/aria2/task/forcePauseTask';
-import forceRemoveTask from '../../server/aria2/task/forceRemoveTask';
 import batchPauseTask from '../../server/aria2/task/batchPauseTask';
 import batchResumeTask from '../../server/aria2/task/batchResumeTask';
 import batchRemoveTask from '../../server/aria2/task/batchRemoveTask';
 import pauseAllTask from '../../server/aria2/task/pauseAllTask';
 import resumeAllTask from '../../server/aria2/task/resumeAllTask';
-import forcePauseAllTask from '../../server/aria2/task/forcePauseAllTask';
 import reAddTask from '../../server/aria2/task/reAddTask';
 import stopSeeding from '../../server/aria2/task/stopSeeding';
 import batchReAddTask from '../../server/aria2/task/batchReAddTask';
@@ -64,13 +58,9 @@ import getActiveTaskList from '../../server/aria2/query/getActiveTaskList';
 import getWaitingTaskList from '../../server/aria2/query/getWaitingTaskList';
 import getStoppedTaskList from '../../server/aria2/query/getStoppedTaskList';
 import getTaskFiles from '../../server/aria2/query/getTaskFiles';
-import getTaskUris from '../../server/aria2/query/getTaskUris';
 import getTaskOptions from '../../server/aria2/query/getTaskOptions';
 import getTaskPeers from '../../server/aria2/query/getTaskPeers';
 import lookupPeerGeo from '../../server/aria2/query/lookupPeerGeo';
-import getTaskServers from '../../server/aria2/query/getTaskServers';
-import changeTaskPosition from '../../server/aria2/query/changeTaskPosition';
-import changeTaskUri from '../../server/aria2/query/changeTaskUri';
 import changeTaskTrackers from '../../server/aria2/query/changeTaskTrackers';
 import changeTaskOptions from '../../server/aria2/query/changeTaskOptions';
 import purgeTaskResult from '../../server/aria2/query/purgeTaskResult';
@@ -80,35 +70,25 @@ import getTaskMagnet from '../../server/aria2/query/getTaskMagnet';
 import getTaskRequestPrefill from '../../server/aria2/query/getTaskRequestPrefill';
 
 // 导入配置管理服务
-import getGlobalOptions from '../../server/aria2/config/getGlobalOptions';
 import changeGlobalOptions from '../../server/aria2/config/changeGlobalOptions';
 import getGlobalStats from '../../server/aria2/config/getGlobalStats';
-import saveSession from '../../server/aria2/config/saveSession';
-import shutdownEngine from '../../server/aria2/config/shutdownEngine';
 import forceShutdownEngine from '../../server/aria2/config/forceShutdownEngine';
 import getVersion from '../../server/aria2/config/getVersion';
 import getSessionInfo from '../../server/aria2/config/getSessionInfo';
-import multicall from '../../server/aria2/config/multicall';
 import getEngineStatus from '../../server/aria2/config/getEngineStatus';
-import startEngine from '../../server/aria2/config/startEngine';
-import stopEngine from '../../server/aria2/config/stopEngine';
 import restartEngine from '../../server/aria2/config/restartEngine';
 import resetRpcPort from '../../server/aria2/config/resetRpcPort';
 
 // 下载中心监控接口
 import queryActivity from '../../server/aria2/activity/query';
 import queryTaskActivity from '../../server/aria2/activity/task';
-import clearActivity from '../../server/aria2/activity/clear';
 import queryTransferStats from '../../server/aria2/activity/transfer';
 import queryNotifications from '../../server/aria2/notification/list';
 import markNotificationRead from '../../server/aria2/notification/read';
 import removeNotification from '../../server/aria2/notification/remove';
 import clearNotifications from '../../server/aria2/notification/clear';
-import getTrackerSources from '../../server/aria2/tracker/getSources';
-import saveTrackerSources from '../../server/aria2/tracker/saveSources';
 import getTrackerState from '../../server/aria2/tracker/getState';
 import syncTrackers from '../../server/aria2/tracker/sync';
-import getEffectiveTrackers from '../../server/aria2/tracker/getEffective';
 import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
 import probeTrackers from '../../server/aria2/tracker/probe';
 import getTrackerList from '../../server/aria2/tracker/getList';
@@ -122,8 +102,6 @@ import getNatCapabilities from '../../server/aria2/nat/getCapabilities';
 import runNatDiagnostic from '../../server/aria2/nat/runDiagnostic';
 import getNatDiagnostics from '../../server/aria2/nat/getDiagnostics';
 import exportNatDiagnostics from '../../server/aria2/nat/exportBundle';
-import enableNat from '../../server/aria2/nat/enable';
-import disableNat from '../../server/aria2/nat/disable';
 import getSettingsDomains from '../../server/aria2/settings/getSettings';
 import saveSettingsDomains from '../../server/aria2/settings/saveSettings';
 import getGeoIpStatus from '../../server/aria2/settings/geoipStatus';
@@ -239,18 +217,6 @@ export const aria2Router = {
   // ==================== 应用管理接口 ====================
 
   /**
-   * 初始化Aria2应用程序
-   * 启动Aria2引擎并建立连接
-   */
-  [NodeIPCServerUrl.Aria2InitApp]: initAria2App,
-
-  /**
-   * 退出Aria2应用程序
-   * 停止Aria2引擎并清理资源
-   */
-  [NodeIPCServerUrl.Aria2QuitApp]: quitAria2App,
-
-  /**
    * 从本地存储加载配置
    * 加载用户保存的Aria2配置
    */
@@ -313,12 +279,6 @@ export const aria2Router = {
   [NodeIPCServerUrl.Aria2AddTorrentTask]: withDownloadNotice('add', addTorrentTask),
 
   /**
-   * 添加Metalink下载任务
-   * 支持Metalink元数据文件下载
-   */
-  [NodeIPCServerUrl.Aria2AddMetalinkTask]: withDownloadNotice('add', addMetalinkTask),
-
-  /**
    * 暂停任务
    * 暂停指定GID的下载任务
    */
@@ -349,12 +309,6 @@ export const aria2Router = {
   [NodeIPCServerUrl.Aria2ForcePauseTask]: withDownloadNotice('pause', forcePauseTask),
 
   /**
-   * 强制移除任务
-   * 强制移除指定GID的下载任务
-   */
-  [NodeIPCServerUrl.Aria2ForceRemoveTask]: withDownloadNotice('remove', forceRemoveTask),
-
-  /**
    * 批量暂停任务
    * 批量暂停多个指定GID的下载任务
    */
@@ -383,12 +337,6 @@ export const aria2Router = {
    * 恢复所有暂停的下载任务
    */
   [NodeIPCServerUrl.Aria2ResumeAllTask]: withDownloadNotice('resume', resumeAllTask, true),
-
-  /**
-   * 强制暂停所有任务
-   * 强制暂停所有正在进行的下载任务
-   */
-  [NodeIPCServerUrl.Aria2ForcePauseAllTask]: withDownloadNotice('pause', forcePauseAllTask, true),
 
   // ==================== 任务查询接口 ====================
 
@@ -423,12 +371,6 @@ export const aria2Router = {
   [NodeIPCServerUrl.Aria2GetTaskFiles]: getTaskFiles,
 
   /**
-   * 获取任务URI列表
-   * 获取指定GID任务的URI列表信息
-   */
-  [NodeIPCServerUrl.Aria2GetTaskUris]: getTaskUris,
-
-  /**
    * 获取任务选项
    * 获取指定GID任务的配置选项
    */
@@ -442,24 +384,6 @@ export const aria2Router = {
 
   /** 查询节点地理位置 */
   [NodeIPCServerUrl.Aria2LookupPeerGeo]: lookupPeerGeo,
-
-  /**
-   * 获取任务服务器列表
-   * 获取指定GID任务的服务器列表信息
-   */
-  [NodeIPCServerUrl.Aria2GetTaskServers]: getTaskServers,
-
-  /**
-   * 更改任务位置
-   * 更改指定GID任务在队列中的位置
-   */
-  [NodeIPCServerUrl.Aria2ChangeTaskPosition]: changeTaskPosition,
-
-  /**
-   * 更改任务URI
-   * 更改指定GID任务的URI列表
-   */
-  [NodeIPCServerUrl.Aria2ChangeTaskUri]: changeTaskUri,
 
   /** 修改任务 Tracker */
   [NodeIPCServerUrl.Aria2ChangeTaskTrackers]: changeTaskTrackers,
@@ -536,12 +460,6 @@ export const aria2Router = {
   // ==================== 配置管理接口 ====================
 
   /**
-   * 获取全局配置选项
-   * 获取Aria2引擎的全局配置选项
-   */
-  [NodeIPCServerUrl.Aria2GetGlobalOptions]: getGlobalOptions,
-
-  /**
    * 更改全局配置选项
    * 更改Aria2引擎的全局配置选项
    */
@@ -578,18 +496,6 @@ export const aria2Router = {
   [NodeIPCServerUrl.Aria2GetGlobalStats]: getGlobalStats,
 
   /**
-   * 保存会话
-   * 保存当前会话到文件
-   */
-  [NodeIPCServerUrl.Aria2SaveSession]: saveSession,
-
-  /**
-   * 关闭Aria2引擎
-   * 关闭Aria2引擎进程
-   */
-  [NodeIPCServerUrl.Aria2ShutdownEngine]: shutdownEngine,
-
-  /**
    * 强制关闭Aria2引擎
    * 强制关闭Aria2引擎进程
    */
@@ -607,12 +513,6 @@ export const aria2Router = {
    */
   [NodeIPCServerUrl.Aria2GetSessionInfo]: getSessionInfo,
 
-  /**
-   * 多路复用调用
-   * 在单个请求中执行多个RPC调用
-   */
-  [NodeIPCServerUrl.Aria2Multicall]: multicall,
-
   // ==================== 引擎控制接口 ====================
 
   /**
@@ -620,18 +520,6 @@ export const aria2Router = {
    * 获取Aria2引擎的运行状态
    */
   [NodeIPCServerUrl.Aria2GetEngineStatus]: getEngineStatus,
-
-  /**
-   * 启动引擎
-   * 启动Aria2引擎进程
-   */
-  [NodeIPCServerUrl.Aria2StartEngine]: startEngine,
-
-  /**
-   * 停止引擎
-   * 停止Aria2引擎进程
-   */
-  [NodeIPCServerUrl.Aria2StopEngine]: stopEngine,
 
   /**
    * 重启引擎
@@ -649,9 +537,6 @@ export const aria2Router = {
 
   /** 查询单任务速度采样 */
   [NodeIPCServerUrl.Aria2QueryTaskActivity]: queryTaskActivity,
-
-  /** 清空下载活动数据 */
-  [NodeIPCServerUrl.Aria2ClearActivity]: clearActivity,
 
   /** 查询传输统计 */
   [NodeIPCServerUrl.Aria2QueryTransferStats]: queryTransferStats,
@@ -671,20 +556,11 @@ export const aria2Router = {
   /** 清空通知 */
   [NodeIPCServerUrl.Aria2ClearNotifications]: clearNotifications,
 
-  /** 获取Tracker源 */
-  [NodeIPCServerUrl.Aria2GetTrackerSources]: getTrackerSources,
-
-  /** 保存Tracker源 */
-  [NodeIPCServerUrl.Aria2SaveTrackerSources]: saveTrackerSources,
-
   /** 获取Tracker状态 */
   [NodeIPCServerUrl.Aria2GetTrackerState]: getTrackerState,
 
   /** 立即同步Tracker */
   [NodeIPCServerUrl.Aria2SyncTrackers]: syncTrackers,
-
-  /** 获取有效 Tracker 与黑名单 */
-  [NodeIPCServerUrl.Aria2GetEffectiveTrackers]: getEffectiveTrackers,
 
   /** 保存 Tracker 黑名单 */
   [NodeIPCServerUrl.Aria2SaveTrackerBlacklist]: saveTrackerBlacklist,
@@ -725,12 +601,6 @@ export const aria2Router = {
   /** 导出 NAT 诊断包 */
   [NodeIPCServerUrl.Aria2ExportNatDiagnostics]: exportNatDiagnostics,
 
-  /** 启用 NAT 端口映射 */
-  [NodeIPCServerUrl.Aria2EnableNat]: enableNat,
-
-  /** 禁用 NAT 端口映射 */
-  [NodeIPCServerUrl.Aria2DisableNat]: disableNat,
-
   /** 读取 NAT/GeoIP 设置域 */
   [NodeIPCServerUrl.Aria2GetSettingsDomains]: getSettingsDomains,
 
@@ -765,9 +635,6 @@ export const aria2Router = {
 
   /** 撤销可信扩展 */
   [NodeIPCServerUrl.DownloadBridgeClientsRevoke]: downloadBridgeClientsRevoke,
-
-  /** 本地受信入口提交下载 */
-  [NodeIPCServerUrl.DownloadBridgeDownloadSubmit]: downloadBridgeSubmit,
 
   /** 查询桥接健康状态 */
   [NodeIPCServerUrl.DownloadBridgeHealth]: downloadBridgeHealth,

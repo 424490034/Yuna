@@ -44,6 +44,7 @@ const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
 /** 行操作 */
 export type DownloadRowAction =
   | 'pause'
+  | 'force-pause'
   | 'resume'
   | 'retry'
   | 'retry-with-params'
@@ -204,6 +205,7 @@ export const buildMenuItems = (
 
   if (task.status === 'active') {
     items.push({ key: 'pause', label: t("Pause") });
+    items.push({ key: 'force-pause', label: t("Force pause") });
   }
   if (task.status === 'paused' || task.status === 'waiting') {
     items.push({ key: 'resume', label: t("Resume") });

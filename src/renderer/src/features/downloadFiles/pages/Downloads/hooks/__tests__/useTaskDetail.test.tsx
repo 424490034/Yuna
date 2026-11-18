@@ -103,6 +103,19 @@ describe('useTaskDetail', () => {
     expect(fetchStatus).toHaveBeenCalledTimes(2);
   });
 
+  it('切换 gid 后立即按新任务重新拉取', () => {
+    const { rerender } = renderDetail('gid-1', true);
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+
+    rerender({ nextGid: 'gid-2', nextActive: true });
+
+    expect(fetchStatus).toHaveBeenCalledTimes(2);
+    expect(fetchStatus).toHaveBeenLastCalledWith({ data: { gid: 'gid-2' } });
+    expect(fetchFiles).toHaveBeenLastCalledWith({ data: { gid: 'gid-2' } });
+    expect(fetchPeers).toHaveBeenLastCalledWith({ data: { gid: 'gid-2' } });
+    expect(fetchOptions).toHaveBeenLastCalledWith({ data: { gid: 'gid-2' } });
+  });
+
   it('卸载后清理轮询定时器', () => {
     const { unmount } = renderDetail('gid-1', true);
     expect(jest.getTimerCount()).toBe(1);

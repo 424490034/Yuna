@@ -16,9 +16,10 @@ import {
   formatTaskTime,
   getProgress,
 } from '../../utils';
-import { buildSeedingMetrics } from './utils/seeding';
+import { buildSeedingMetrics, getSeedingAnomalyText } from './utils/seeding';
 import { TaskErrorDiagnosis } from './components/TaskErrorDiagnosis';
 import { TaskHistory } from './components/TaskHistory';
+import { TransferLifecycle } from './components/TransferLifecycle';
 
 /** 卡片网格 */
 const Grid = styled.div`
@@ -109,7 +110,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           <span>{t("Failure reason:")}{' '}{task.errorMessage}</span>
         </Alert>
       ) : null}
+      {seeding.anomaly ? (
+        <Alert $tone="warning">
+          <span>{getSeedingAnomalyText(seeding.anomaly)}</span>
+        </Alert>
+      ) : null}
       <Grid>
+        <TransferLifecycle task={task} status={status} />
         <InfoCard>
           <CardTitle>{t("Transfer")}</CardTitle>
           <Field>
