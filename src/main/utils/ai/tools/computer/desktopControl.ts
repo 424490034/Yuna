@@ -6,7 +6,9 @@ import {
   getDesktopInputController,
   isDesktopError,
   normalizeInputAction,
+  noteComputerActivity,
 } from '../../../aiRuntime/ide/computer';
+import { getRequestContextValue } from '../../../aiRuntime/core/requestContext';
 import { getGlobalPolicySnapshot } from '../../../aiRuntime/core/toolAdapter';
 import { getRequestContext } from '../../../aiRuntime/core/requestContext';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
@@ -126,6 +128,8 @@ export const desktopControl: AnyAgentTool<DesktopControlParams> = {
       return toolError({ message: normalized.reason });
     }
     try {
+      // info 输入动作前持有显示：轮次内维持到轮次结束，轮次外按宽限期
+      noteComputerActivity(getRequestContextValue<string>('conversationId'));
       const outcome = await getDesktopInputController().execute({
         action: normalized.value,
         ...(params.displayId ? { displayId: params.displayId } : {}),

@@ -190,6 +190,11 @@ import {
 import { resolveImageLimitAxes } from '../../compat/providerRequestLimitAxesCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { cleanupComputerCaptures, relocateComputerCaptures } from './computerCaptureLocalizer';
+// info 轮次边界联动显示租约：轮次内电脑操作持有显示，轮次结束立即释放
+import {
+  beginComputerDisplayTurn,
+  endComputerDisplayTurn,
+} from '../computer/displayLifecycle';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
   BlobRegistry,
@@ -22375,6 +22380,8 @@ export async function runIdeChatTurn(
       threadId,
       modelId: resolution.config.modelId,
     });
+    // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
+    beginComputerDisplayTurn(threadId);
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
       threadId,
       modelId: resolution.config.modelId,
@@ -26550,6 +26557,8 @@ export async function runIdeChatTurn(
     await settleInTurnRewind(threadId);
     // info 轮终态清理本轮电脑操作截图，避免工作区目录膨胀；失败不影响收尾
     await cleanupComputerCaptures(workspaceRoot, threadId).catch(() => undefined);
+    // info 轮次结束立即释放显示持有；输入 worker 与会话状态保留供后续轮次复用
+    endComputerDisplayTurn(threadId);
   }
 }
 

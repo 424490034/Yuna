@@ -7,10 +7,12 @@ import { CACHE_PATH } from '../../../../config/folderAssets';
 import {
   createDesktopBackend,
   isDesktopError,
+  noteComputerActivity,
   type DesktopBackend,
   type DesktopCaptureRequest,
   type DesktopRect,
 } from '../../../aiRuntime/ide/computer';
+import { getRequestContextValue } from '../../../aiRuntime/core/requestContext';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';
 
@@ -227,6 +229,10 @@ export const desktopInspect: AnyAgentTool<DesktopInspectParams> = {
   execute: async (params: DesktopInspectParams) => {
     const backend = createDesktopBackend();
     try {
+      // info 只读动作读取真实桌面：按轮次/宽限期持有显示，避免读取中途休眠
+      if (params.action !== 'capabilities') {
+        noteComputerActivity(getRequestContextValue<string>('conversationId'));
+      }
       const details = await executeAction(backend, params);
       return toolOk({ summary: summarize(params.action), details });
     } catch (error) {

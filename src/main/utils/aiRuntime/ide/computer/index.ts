@@ -70,6 +70,22 @@ export {
   killProcessTree,
   spawnPowerShellInputWorker,
 } from './inputWorkerProcess';
+export {
+  beginComputerDisplayTurn,
+  endComputerDisplayTurn,
+  getDisplayLifecycle,
+  noteComputerActivity,
+  pauseComputerDisplayForDialog,
+  resumeComputerDisplayAfterDialog,
+  type DisplayLifecycleStatus,
+  type DisplayTurnPhase,
+} from './displayLifecycle';
+export type {
+  DisplayAwakeHold,
+  DisplayAwakeKeeper,
+  DisplayKeeperKind,
+} from './displayAwake';
+export { createDisplayKeeper, type CreateDisplayKeeperOptions } from './displayKeeper';
 export type {
   DesktopApplication,
   DesktopAxNode,
