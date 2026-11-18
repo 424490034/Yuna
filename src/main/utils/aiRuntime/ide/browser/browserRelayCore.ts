@@ -16,6 +16,7 @@ import {
   readInstalledRelayExtensionInfo,
   writeRelayExtensionFiles,
 } from './browserRelayExtensionFiles';
+import { reclaimStaleBlankRelayTabs } from './browserRelayReclaim';
 import {
   classifyRelayProbeResponse,
   isRelayExtensionProtocolCompatible,
@@ -52,9 +53,11 @@ export function resolveBrowserRelayExtensionSourceDir(): string {
 }
 
 /** 探活 relay 服务与扩展连接状态 */
-export async function probeRelayService(): Promise<RelayProbeSnapshot> {
+export async function probeRelayService(
+  relayUrl: string = DEFAULT_BROWSER_RELAY_URL,
+): Promise<RelayProbeSnapshot> {
   try {
-    const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/version`, {
+    const response = await fetch(`${relayUrl}/json/version`, {
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
     });
     let body: unknown = null;
@@ -78,9 +81,11 @@ interface RelayTabProbeResult {
 }
 
 /** 探活 relay 标签列表（失败按无标签处理，不阻塞状态查询） */
-async function probeRelayTabs(): Promise<RelayTabProbeResult> {
+async function probeRelayTabs(
+  relayUrl: string = DEFAULT_BROWSER_RELAY_URL,
+): Promise<RelayTabProbeResult> {
   try {
-    const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/list`, {
+    const response = await fetch(`${relayUrl}/json/list`, {
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
     });
     if (response.status !== 200) {
@@ -111,11 +116,27 @@ export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
 }
 
 /** 构建 relay 状态快照 */
-export async function readBrowserRelayStatus(engineVersion?: string): Promise<BrowserRelayStatus> {
+export async function readBrowserRelayStatus(
+  engineVersion?: string,
+  options?: { relayUrl?: string },
+): Promise<BrowserRelayStatus> {
+  const relayUrl = options?.relayUrl ?? DEFAULT_BROWSER_RELAY_URL;
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
-  const probe = await probeRelayService();
-  const tabs = probe.connected ? await probeRelayTabs() : { total: 0, staleBlank: [] };
+  const probe = await probeRelayService(relayUrl);
+  let tabs = probe.connected ? await probeRelayTabs(relayUrl) : { total: 0, staleBlank: [] };
+  // info 陈旧空白标签走同一链路真实关闭，再重新探活校验；失败不阻塞状态查询
+  let staleBlankReclaimed = 0;
+  if (tabs.staleBlank.length > 0) {
+    const reclaim = await reclaimStaleBlankRelayTabs({
+      relayUrl,
+      tabs: tabs.staleBlank,
+    });
+    staleBlankReclaimed = reclaim.closed;
+    if (reclaim.attempted > 0) {
+      tabs = await probeRelayTabs(relayUrl);
+    }
+  }
   const browser = await detectDefaultBrowser();
   const staleNote = describeStaleBlankRelayTabs(tabs.staleBlank);
   if (staleNote) {
@@ -145,7 +166,7 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
   const needsReload = versionMismatch || plan.action === 'reload';
   return {
     service: {
-      url: DEFAULT_BROWSER_RELAY_URL,
+      url: relayUrl,
       running: probe.running,
       connected: probe.connected,
       versionMismatch,
@@ -160,6 +181,9 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
       ...(tabs.total > 0 ? { tabCount: tabs.total } : {}),
       ...(tabs.staleBlank.length > 0
         ? { staleBlankTabCount: tabs.staleBlank.length }
+        : {}),
+      ...(staleBlankReclaimed > 0
+        ? { staleBlankReclaimedTabCount: staleBlankReclaimed }
         : {}),
     },
     extension: {

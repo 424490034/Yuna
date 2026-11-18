@@ -102,6 +102,16 @@ export function getSubagentWorkerPoolStats(): SubagentWorkerPoolStats {
       created: 0,
       crashed: 0,
       shutdown: false,
+      activeLeases: 0,
+      queuedAcquires: 0,
+      queueWaitMsTotal: 0,
+      queueWaitMsMax: 0,
+      leaseWaitMsTotal: 0,
+      leaseWaitMsMax: 0,
+      reused: 0,
+      reuseRate: 0,
+      idleReclaimed: 0,
+      healthFailures: 0,
     };
   }
   return poolSingleton.stats();

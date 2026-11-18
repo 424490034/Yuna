@@ -248,6 +248,7 @@
 | [omp-wave4-mainline.md](./evidence/omp-wave4-mainline.md) | W4~W6、BR2~BR5、T6、U3~U7、V2~V7 |
 | [omp-wave5-mainline.md](./evidence/omp-wave5-mainline.md) | S2/S5/S8、C2/C5~C7、D3~D7、T7~T9、BR6/BR7、X2~X5 |
 | [omp-wave6-s10-subagent-e2e.md](./evidence/omp-wave6-s10-subagent-e2e.md) | S10 子代理端到端 |
+| [omp-mainline-audit-closure.md](./evidence/omp-mainline-audit-closure.md) | 主线审计缺口收口：S6/S10/W3/W6/BR4/BR7 真实链路与数值 |
 | [omp-wave6-d357.md](./evidence/omp-wave6-d357.md) | D3~D7 |
 | [omp-wave6-t789.md](./evidence/omp-wave6-t789.md) | T7~T9 |
 | [omp-wave6-c8-cache-compaction.md](./evidence/omp-wave6-c8-cache-compaction.md) | C8 缓存/压缩端到端（数据见 [omp-c8-cache-compaction.json](./evidence/omp-c8-cache-compaction.json)） |

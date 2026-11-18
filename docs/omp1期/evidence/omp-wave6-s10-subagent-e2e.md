@@ -48,6 +48,8 @@ pnpm exec jest subagentFanoutE2E.test.ts ompCacheCompactionE2E.test.ts --runInBa
 
 结果：2 套 / 11 用例通过。
 
+> 真实 worker + 真实流式 provider 补测见 [omp-mainline-audit-closure.md](./omp-mainline-audit-closure.md) §3；本文的 provider 注入路径保留为状态机回归用例。
+
 ## 4. 残余风险
 
 - provider 真实流式响应、worker 线程放置与账户池轮换未在本用例中启动；这些路径由既有 worker/provider 单测覆盖，S10 聚焦任务状态机与事件链。

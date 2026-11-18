@@ -281,6 +281,30 @@ describe('wait 目标选择', () => {
 });
 
 describe('formatWaitOutcome', () => {
+	it('wait_agent timeout uses subject/elapsed/rung/next guidance without internal ids', () => {
+		const english = formatWaitOutcome(
+			'timeout',
+			'the sub-agent task',
+			{ waitedMs: 300_000, rung: 4, nextWindowMs: 300_000 },
+			'en',
+		);
+		expect(english).toContain('the sub-agent task');
+		expect(english).toContain('after 5m');
+		expect(english).toContain('(rung 4)');
+		expect(english).toContain('call wait again');
+		expect(english).not.toMatch(/ta-\d+/);
+		const chinese = formatWaitOutcome(
+			'timeout',
+			'the sub-agent task',
+			{ waitedMs: 300_000, rung: 4, nextWindowMs: 300_000 },
+			'zh-CN',
+		);
+		expect(chinese).toContain('the sub-agent task');
+		expect(chinese).toContain('已等待');
+		expect(chinese).toContain('第 4 档');
+		expect(chinese).toContain('再次调用 wait');
+		expect(chinese).not.toMatch(/ta-\d+/);
+	});
 	it('各类结束原因有可辨文案', () => {
 		expect(formatWaitOutcome('completed', 'the build')).toContain('the build');
 		expect(formatWaitOutcome('message')).toContain('message');

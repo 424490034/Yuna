@@ -26,6 +26,7 @@ import {
   awaitBrowserCommandResult,
   disposeBrowserCommandChannel,
   getBrowserCommandMetrics,
+  getBrowserStaleTargetReason,
 } from '../browserControl';
 import { resetBrowserMetrics } from '../browserMetrics';
 import { makeScriptedWindow } from './helpers/browserControlHarness';
@@ -149,15 +150,63 @@ describe('浏览器控制端到端验收', () => {
     expect(after.orphans).toMatchObject({ total: 0, pendingCommands: 0 });
   });
 
-  it('20 次打开/关闭后孤儿与待回执归零', async () => {
-    const page = makeScriptedWindow(5);
+  it('stale blank 标签：识别后普通命令快速失败，reload 真实恢复并归零', async () => {
+    const page = makeScriptedWindow(6);
+    page.setReply('readPage', 'hang');
+    resolveTargetMock.mockReturnValue({
+      id: 9,
+      getURL: () => 'about:blank',
+      isDestroyed: () => false,
+      executeJavaScript: () => Promise.resolve(1),
+    });
+    probeTargetMock.mockResolvedValue(false);
+    getChildWindowMock.mockReturnValue(page.window);
+
+    const stuck = awaitBrowserCommandResult('host-blank', { type: 'readPage' });
+    await jest.advanceTimersByTimeAsync(3_000);
+    await expect(stuck).resolves.toMatchObject({ errorCode: 'unresponsive' });
+    expect(getBrowserCommandMetrics().orphans).toMatchObject({
+      total: 1,
+      staleTargets: 1,
+      unresponsiveTargets: 1,
+    });
+    expect(getBrowserStaleTargetReason('host-blank')).toContain('about:blank');
+
+    // info 非恢复命令命中陈旧标记时直接失败，不再每次排队等超时
+    const blocked = awaitBrowserCommandResult('host-blank', { type: 'readPage' });
+    await expect(blocked).resolves.toMatchObject({ errorCode: 'stale-target' });
+    expect(getBrowserCommandMetrics().failFast.byReason['stale-target']).toBe(1);
+
+    page.setReply('reload', { ok: true });
+    page.setDelay(10);
+    const reload = awaitBrowserCommandResult('host-blank', { type: 'reload' });
+    await jest.advanceTimersByTimeAsync(10);
+    await expect(reload).resolves.toMatchObject({ ok: true });
+    expect(getBrowserStaleTargetReason('host-blank')).toBeUndefined();
+
+    page.setReply('readPage', { ok: true, result: 'recovered' });
+    page.setDelay(10);
+    const recovered = awaitBrowserCommandResult('host-blank', { type: 'readPage' });
+    await jest.advanceTimersByTimeAsync(10);
+    await expect(recovered).resolves.toMatchObject({ ok: true, result: 'recovered' });
+    expect(getBrowserCommandMetrics().orphans).toMatchObject({
+      total: 0,
+      staleTargets: 0,
+      unresponsiveTargets: 0,
+      pendingCommands: 0,
+      windowBindings: 0,
+    });
+  });
+
+  it('100 次打开/关闭后孤儿与待回执归零', async () => {
+    const page = makeScriptedWindow(7);
     page.setDelay(1);
     page.setReply('navigate', { ok: true });
     page.setReply('closeTab', { ok: true });
     getChildWindowMock.mockReturnValue(page.window);
     const before = getBrowserCommandMetrics();
 
-    for (let index = 0; index < 20; index += 1) {
+    for (let index = 0; index < 100; index += 1) {
       const open = awaitBrowserCommandResult('host-cycle', { type: 'navigate' });
       await jest.advanceTimersByTimeAsync(1);
       await expect(open).resolves.toMatchObject({ ok: true });
@@ -167,8 +216,8 @@ describe('浏览器控制端到端验收', () => {
     }
 
     const after = getBrowserCommandMetrics();
-    expect(after.operations.open.count - before.operations.open.count).toBe(20);
-    expect(after.operations.command.count - before.operations.command.count).toBe(20);
+    expect(after.operations.open.count - before.operations.open.count).toBe(100);
+    expect(after.operations.command.count - before.operations.command.count).toBe(100);
     expect(after.orphans).toEqual({
       total: 0,
       staleTargets: 0,
@@ -176,5 +225,37 @@ describe('浏览器控制端到端验收', () => {
       pendingCommands: 0,
       windowBindings: 0,
     });
-  });
+  }, 30_000);
+
+  it('100 次取消/重启后待回执、绑定与孤儿全零', async () => {
+    for (let index = 0; index < 100; index += 1) {
+      const hanging = makeScriptedWindow(1000 + index * 2);
+      hanging.setReply('readPage', 'hang');
+      getChildWindowMock.mockReturnValue(hanging.window);
+      const pending = awaitBrowserCommandResult('host-cancel-cycle', { type: 'readPage' });
+      expect(getBrowserCommandMetrics().orphans.pendingCommands).toBe(1);
+      disposeBrowserCommandChannel();
+      await expect(pending).resolves.toMatchObject({ errorCode: 'window-destroyed' });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getBrowserCommandMetrics().orphans).toMatchObject({
+        pendingCommands: 0,
+        windowBindings: 0,
+      });
+
+      const restarted = makeScriptedWindow(1001 + index * 2);
+      restarted.setDelay(1);
+      restarted.setReply('getActiveTab', { ok: true, result: { id: `tab-${index}` } });
+      getChildWindowMock.mockReturnValue(restarted.window);
+      const active = awaitBrowserCommandResult('host-cancel-cycle', { type: 'getActiveTab' });
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(active).resolves.toMatchObject({ ok: true });
+      expect(getBrowserCommandMetrics().orphans).toEqual({
+        total: 0,
+        staleTargets: 0,
+        unresponsiveTargets: 0,
+        pendingCommands: 0,
+        windowBindings: 0,
+      });
+    }
+  }, 30_000);
 });

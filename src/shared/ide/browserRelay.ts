@@ -67,6 +67,8 @@ export interface BrowserRelayServiceInfo {
   tabCount?: number;
   /** relay 中停在空白页的陈旧标签数量 */
   staleBlankTabCount?: number;
+  /** 本次状态查询真实关闭的陈旧空白标签数量 */
+  staleBlankReclaimedTabCount?: number;
 }
 
 /** 扩展升级动作 */
