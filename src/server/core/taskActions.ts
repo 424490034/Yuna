@@ -254,12 +254,27 @@ export const stopSeedingTasks = async (
   const results: StopSeedingItemResult[] = [];
   for (const gid of targets) {
     try {
-      const task = await deps.rpc.tellStatus(gid, ['status']);
-      if (task.status !== 'active') {
-        throw new Error('任务不是活动状态，无法停止做种');
+      const task = await deps.rpc.tellStatus(gid, [
+        'status',
+        'bittorrent',
+        'infoHash',
+        'seeder',
+      ]);
+      const isBt =
+        Boolean(task.bittorrent) ||
+        Boolean(task.infoHash) ||
+        task.seeder !== undefined;
+      if (task.status === 'active' || task.status === 'waiting') {
+        await deps.rpc.forcePause(gid);
+        results.push({ gid, success: true, stopped: true, error: '' });
+        continue;
       }
-      await deps.rpc.forcePause(gid);
-      results.push({ gid, success: true, stopped: true, error: '' });
+      // 已暂停或已完成的 BT 任务视为幂等成功，避免重复停止报错
+      if (isBt && (task.status === 'paused' || task.status === 'complete')) {
+        results.push({ gid, success: true, stopped: false, error: '' });
+        continue;
+      }
+      throw new Error('任务当前状态无法停止做种');
     } catch (error) {
       results.push({
         gid,

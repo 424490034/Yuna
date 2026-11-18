@@ -32,6 +32,8 @@ export interface AddTaskFormValues {
   maxUploadLimit?: number;
   /** 分享率 */
   seedRatio?: number;
+  /** 做种时长（分钟） */
+  seedTime?: number;
 }
 
 /** 新建任务预填数据 */

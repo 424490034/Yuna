@@ -4,6 +4,10 @@
  */
 
 import type { ServerSettings, UpdateSettingsOptions } from './settings';
+import type {
+  ApplySeedTargetResult,
+  SeedTargetPatch,
+} from '../../main/utils/aria2/seedTarget';
 
 /** 任务查询状态 */
 export type TaskQueryStatus = 'all' | 'active' | 'waiting' | 'stopped';
@@ -201,7 +205,35 @@ export interface StopSeedingItemResult {
 export interface StopSeedingBatchResult {
   /** 逐项结果 */
   results: StopSeedingItemResult[];
-  /** 任务总数 */
+  /** 总任务数 */
+  totalCount: number;
+  /** 成功数 */
+  successCount: number;
+  /** 失败数 */
+  failedCount: number;
+}
+
+/** 更新单个任务做种目标入参 */
+export interface UpdateSeedTargetInput {
+  /** 任务 GID */
+  gid: string;
+  /** 做种目标补丁 */
+  patch: SeedTargetPatch;
+}
+
+/** 批量更新任务做种目标入参 */
+export interface UpdateSeedTargetsInput {
+  /** 任务 GID 列表 */
+  gids: string[];
+  /** 做种目标补丁 */
+  patch: SeedTargetPatch;
+}
+
+/** 批量更新做种目标结果 */
+export interface UpdateSeedTargetBatchResult {
+  /** 逐项结果 */
+  results: ApplySeedTargetResult[];
+  /** 总任务数 */
   totalCount: number;
   /** 成功数 */
   successCount: number;
@@ -435,6 +467,12 @@ export interface DownloadCore {
   reAddTasks(input: ReAddTasksInput): Promise<ReAddTaskBatchResult>;
   /** 批量停止做种 */
   stopSeeding(gids: string[]): Promise<StopSeedingBatchResult>;
+  /** 更新单个任务做种目标 */
+  updateSeedTarget(input: UpdateSeedTargetInput): Promise<ApplySeedTargetResult>;
+  /** 批量更新任务做种目标 */
+  updateSeedTargets(
+    input: UpdateSeedTargetsInput,
+  ): Promise<UpdateSeedTargetBatchResult>;
   /** 批量删除任务及本地文件 */
   deleteFiles(input: DeleteFilesInput): Promise<DeleteFilesResult>;
   /** 取消任务 */
@@ -524,6 +562,8 @@ export interface ServerConfig {
   settingsFile: string;
   /** 历史文件路径 */
   historyFile: string;
+  /** 终态 journal 文件路径 */
+  terminalJournalFile: string;
   /** 历史最大保留条数 */
   maxHistory: number;
   /** 历史采集间隔（毫秒） */
@@ -548,6 +588,12 @@ export interface ServerConfig {
   remoteExtensionAllowedOrigins?: string[];
   /** 桥接数据目录 */
   bridgeDataDir: string;
+  /** 是否启用残留清理 */
+  cleanupEnabled?: boolean;
+  /** 残留保留天数 */
+  cleanupRetentionDays?: number;
+  /** 残留清理间隔（毫秒） */
+  cleanupIntervalMs?: number;
   /** Web UI 静态目录 */
   webDir: string;
 }

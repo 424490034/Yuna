@@ -23,6 +23,9 @@ export type {
   MediaTrackPlan,
 } from './planTypes';
 
+/** 媒体临时目录前缀 */
+export const MEDIA_TEMP_PREFIX = 'yuna-headless-media-';
+
 /** 媒体任务状态 */
 export type MediaTaskStatus =
   | 'queued'
@@ -238,6 +241,8 @@ export interface MediaService {
     id: string,
     principal?: Principal,
   ): Promise<MediaTask | undefined>;
+  /** 列出未结束任务的临时目录 */
+  listActiveTempDirs?(): string[];
   /** 释放全部运行资源 */
   dispose(): void;
 }

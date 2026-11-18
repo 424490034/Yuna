@@ -1770,4 +1770,9 @@ export const messagesZhCN: Record<string, string> = {
   "No activity samples": "暂无活动采样",
   "Longest remaining time": "最长剩余时间",
   "Remaining size": "剩余大小",
+  "Seed target": "做种目标",
+  "Seed time limit (minutes)": "做种时长上限（分钟）",
+  "Seed target updated": "做种目标已更新",
+  "Failed to update seed target: {0}": "更新做种目标失败：{0}",
+  "Seeding stops automatically when either target is reached. 0 means unlimited.": "达到任一目标后自动停止做种；0 表示不限制。",
 };

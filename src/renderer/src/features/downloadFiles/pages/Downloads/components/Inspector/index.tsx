@@ -18,6 +18,7 @@ import {
   Trash2,
   Users,
   Files,
+  Target,
 } from 'lucide-react';
 import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
 import { DownloaderTabs } from '../../../../components/ui/Tabs';
@@ -38,6 +39,7 @@ import { ActivityTab } from './ActivityTab';
 import { MultiSelectionSummary } from './MultiSelectionSummary';
 import { MultiSelectionActions } from './MultiSelectionActions';
 import { buildSeedingMetrics } from './utils/seeding';
+import { SeedTargetDialog } from './components/SeedTargetDialog';
 
 /** 抽屉根元素 */
 const Root = styled.section<{ $height: number }>`
@@ -164,6 +166,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [tab, setTab] = useState('overview');
   const [pendingAction, setPendingAction] =
     useState<DownloadRowAction | null>(null);
+  const [seedTargetOpen, setSeedTargetOpen] = useState(false);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
   const { status, files, peers, options, refresh } = useTaskDetail(
     task?.id ?? '',
@@ -179,6 +182,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   // 切换任务时回到概览
   useEffect(() => {
     setTab('overview');
+    setSeedTargetOpen(false);
   }, [task?.id]);
 
   // 默认高度
@@ -286,6 +290,11 @@ export const Inspector: React.FC<InspectorProps> = ({
   }
 
   const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
+  const canEditSeedTarget =
+    isBt &&
+    (task.status === 'active' ||
+      task.status === 'paused' ||
+      task.status === 'waiting');
   const isMetalink = task.type === 'metalink';
   const canSelectFiles = isBt || isMetalink;
   // 文件选择只读原因
@@ -428,6 +437,16 @@ export const Inspector: React.FC<InspectorProps> = ({
             <Download /> {t("Re-download")}
           </DownloaderButton>
         ) : null}
+        {canEditSeedTarget ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            disabled={pendingAction !== null}
+            onClick={() => setSeedTargetOpen(true)}
+          >
+            <Target /> {t("Seed target")}
+          </DownloaderButton>
+        ) : null}
         {task.isSeeding ? (
           <DownloaderButton
             size="xs"
@@ -472,6 +491,15 @@ export const Inspector: React.FC<InspectorProps> = ({
           {options?.split ? t("Connections {0}", { "0": options.split }) : ''}
         </span>
       </ActionBar>
+      {canEditSeedTarget ? (
+        <SeedTargetDialog
+          open={seedTargetOpen}
+          task={task}
+          options={options}
+          onClose={() => setSeedTargetOpen(false)}
+          onSaved={() => void refresh()}
+        />
+      ) : null}
     </Root>
   );
 };

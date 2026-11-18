@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import type { Principal } from '../../auth/principal';
 import { canAccessMediaTask, filterAccessibleMediaTasks } from './access';
 import { createMediaTask } from './createTask';
-import { MediaError } from './errors';
+import { isTerminalStatus, MediaError } from './errors';
 import { createProcessFfmpegRunner, resolveHeadlessFfmpegPath } from './ffmpeg';
 import { mergeMediaLimits } from './limits';
 import { probeHeadlessMedia, resolveHeadlessPlan } from './probe';
@@ -193,6 +193,16 @@ export const createMediaService = (deps: MediaServiceDeps): MediaService => {
         path: ffmpeg.path ?? '',
         source: ffmpeg.source,
       };
+    },
+
+    listActiveTempDirs(): string[] {
+      const dirs: string[] = [];
+      for (const task of tasks.values()) {
+        if (task.tempDir && !isTerminalStatus(task.status)) {
+          dirs.push(task.tempDir);
+        }
+      }
+      return dirs;
     },
   };
 };

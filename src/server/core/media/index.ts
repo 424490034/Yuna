@@ -15,6 +15,7 @@ export { createJsonMediaTaskStore } from './taskStore';
 export { createMediaService } from './service';
 export { toMediaHistoryTask } from './history';
 export { DEFAULT_MEDIA_LIMITS, mergeMediaLimits } from './limits';
+export { MEDIA_TEMP_PREFIX } from './types';
 export {
   MediaError,
   isMediaError,

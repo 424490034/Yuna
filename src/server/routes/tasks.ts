@@ -33,6 +33,11 @@ import {
   toPluginOptions,
 } from './taskCreate';
 import {
+  SeedTargetError,
+  normalizeSeedTargetPatch,
+  type SeedTargetPatch,
+} from '../../main/utils/aria2/seedTarget';
+import {
   readBodyObject,
   readGid,
   readNumberArray,
@@ -211,9 +216,31 @@ const readDuplicatePolicy = (
 };
 
 /**
- * 读取当前身份
+ * 读取做种目标补丁
+ * @param body 请求体
+ * @returns 做种目标补丁
+ */
+const readSeedTargetPatch = (
+  body: Record<string, unknown>,
+): SeedTargetPatch => {
+  const source =
+    body.seedTarget && typeof body.seedTarget === 'object'
+      ? (body.seedTarget as Record<string, unknown>)
+      : body;
+  try {
+    return normalizeSeedTargetPatch(source);
+  } catch (error) {
+    if (error instanceof SeedTargetError) {
+      throw new HttpError(400, 'INVALID_SEED_TARGET', error.message);
+    }
+    throw error;
+  }
+};
+
+/**
+ * 获取当前主体
  * @param res 响应
- * @returns 身份或 null
+ * @returns 主体或 null
  */
 const currentPrincipal = (res: Response): Principal | null =>
   readPrincipal(res);
@@ -722,6 +749,20 @@ export const createTasksRouter = (
   );
 
   router.post(
+    '/tasks/batch/seed-target',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const gids = readGidArray(body.gids);
+      const patch = readSeedTargetPatch(body);
+      assertTaskWrite(req, res, services);
+      assertBatchAccess(req, res, services, gids);
+      res.status(200).json(
+        await deps.core.updateSeedTargets({ gids, patch }),
+      );
+    }),
+  );
+
+  router.post(
     '/tasks/batch/delete-files',
     asyncHandler(async (req, res) => {
       const body = readBodyObject(req.body);
@@ -760,6 +801,19 @@ export const createTasksRouter = (
       assertGlobalManage(req, res, services);
       await deps.core.clearStopped();
       res.status(200).json({ cleared: true });
+    }),
+  );
+
+  router.post(
+    '/tasks/:gid/seed-target',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      const patch = readSeedTargetPatch(readBodyObject(req.body));
+      assertTaskWrite(req, res, services);
+      assertTaskAccess(req, res, services, gid);
+      res.status(200).json(
+        await deps.core.updateSeedTarget({ gid, patch }),
+      );
     }),
   );
 

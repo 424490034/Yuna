@@ -53,6 +53,11 @@ const createConfig = (directory: string): ServerConfig => ({
   dataDir: path.join(directory, 'data'),
   settingsFile: path.join(directory, 'data', 'server-settings.json'),
   historyFile: path.join(directory, 'data', 'server-history.json'),
+  terminalJournalFile: path.join(
+    directory,
+    'data',
+    'terminal-finalize-journal.jsonl',
+  ),
   maxHistory: 100,
   historyPollMs: 60000,
   geoipDbFile: path.join(directory, 'data', 'geoip-database.txt'),

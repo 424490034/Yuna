@@ -1,13 +1,19 @@
 import { rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app';
 import { createDeviceTokenStore } from './auth/deviceTokenStore';
 import { provisionOperatorToken } from './auth/operatorToken';
 import { createPairingService } from './auth/pairing';
 import { loadTlsConfig } from './auth/tls';
-import { loadServerConfig } from './config';
+import {
+  DEFAULT_CLEANUP_ENABLED,
+  DEFAULT_CLEANUP_INTERVAL_MS,
+  DEFAULT_CLEANUP_RETENTION_DAYS,
+  loadServerConfig,
+} from './config';
 import type { TaskDto } from './core/types';
 import { applyFinalizeRenameToTask } from './core/finalizeRename';
 import { Aria2DownloadCore } from './core/downloadCore';
@@ -28,6 +34,7 @@ import {
   createHttpSegmentEngine,
   createJsonMediaTaskStore,
   createMediaService,
+  MEDIA_TEMP_PREFIX,
   toMediaHistoryTask,
 } from './core/media';
 import { closeServer } from './http/closeServer';
@@ -42,12 +49,17 @@ import {
   applySpeedLimitPatch,
 } from './core/speedLimit';
 import { mergeTuningBaseline } from './core/tuning';
+import { createSeedTargetEnforcer } from './core/seedTargetEnforcer';
 import { NatDiagnosticsStore } from '../main/utils/aria2/natDiagnostics/persistence';
 import {
   createFinalizeJournal,
   recoverFinalizeJournal,
 } from '../main/utils/downloadPlugins/finalizeJournal';
+import { collectActiveControlProtection } from './cleanup/aria2Control';
+import { createResidualCleanupService } from './cleanup/service';
 import { createHistoryStore } from './history/historyStore';
+import { createTerminalJournal } from './history/terminalJournal';
+import { replayTerminalJournal } from './history/terminalRecovery';
 import { createShutdownOrchestrator } from './lifecycle';
 import {
   configureFileLogging,
@@ -118,6 +130,7 @@ const main = async (): Promise<void> => {
   });
   const settingsStore = createSettingsStore(config.settingsFile);
   const historyStore = createHistoryStore(config.historyFile, config.maxHistory);
+  const terminalJournal = createTerminalJournal(config.terminalJournalFile);
   const torrentStore = createPersistentTorrentStore({
     dataDir: config.dataDir,
     maxBytes: config.maxTorrentUploadBytes,
@@ -183,6 +196,7 @@ const main = async (): Promise<void> => {
     },
     settingsStore,
     historyStore,
+    terminalJournal,
     torrentCache: torrentStore,
     maxHistory: config.maxHistory,
     onSettingsChange: (settings) => {
@@ -199,6 +213,10 @@ const main = async (): Promise<void> => {
       return terminalState.handler(task);
     },
   });
+  const seedTargetEnforcer = createSeedTargetEnforcer({
+    rpc,
+    getDefaultTarget: () => currentSettings.tuning,
+  });
 
   if (await settingsStore.exists()) {
     try {
@@ -210,6 +228,20 @@ const main = async (): Promise<void> => {
       const message = error instanceof Error ? error.message : String(error);
       logError(`应用已保存设置失败：${message}`);
     }
+  }
+
+  try {
+    const replayed = await replayTerminalJournal({
+      journal: terminalJournal,
+      historyStore,
+      maxHistory: config.maxHistory,
+    });
+    if (replayed.recovered > 0) {
+      logInfo(`终态 journal 已恢复 ${replayed.recovered} 条记录`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logWarn(`终态 journal 回放失败：${message}`);
   }
 
   const trackerService = createTrackerService({
@@ -255,9 +287,26 @@ const main = async (): Promise<void> => {
       engineReady = false;
     }
   };
+  /**
+   * 扫描并停止达到做种目标的任务
+   */
+  const enforceSeedTargets = async (): Promise<void> => {
+    try {
+      const events = await seedTargetEnforcer.sweep();
+      events.forEach((event) => {
+        logInfo(
+          `seed target reached: ${event.gid} (${event.reason}, ratio=${event.ratio ?? '-'})`,
+        );
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn(`做种目标扫描失败：${message}`);
+    }
+  };
   void refreshEngineState();
   const engineTimer = setInterval(() => {
     void refreshEngineState();
+    void enforceSeedTargets();
   }, 15000);
   engineTimer.unref();
 
@@ -342,18 +391,32 @@ const main = async (): Promise<void> => {
       if (!dto) {
         return;
       }
-      const notice = buildTaskTerminalNotification(dto);
-      if (notice) {
-        void historyStore.emitNotification(notice);
-      }
-      void core.recordHistoryTask(dto).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        logWarn(`媒体任务历史写入失败：${message}`);
-      });
+      void core
+        .recordHistoryTask(dto)
+        .then(() => {
+          const notice = buildTaskTerminalNotification(dto);
+          if (notice) {
+            void historyStore.emitNotification(notice);
+          }
+        })
+        .catch((error: unknown) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          logWarn(`媒体任务历史写入失败：${message}`);
+        });
     },
   });
+  /** 插件根目录，供清理服务限定边界 */
+  const pluginBaseDir = path.join(config.dataDir, 'plugins');
+  /** 残留清理生效配置 */
+  const cleanupSettings = {
+    enabled: config.cleanupEnabled ?? DEFAULT_CLEANUP_ENABLED,
+    retentionDays:
+      config.cleanupRetentionDays ?? DEFAULT_CLEANUP_RETENTION_DAYS,
+    intervalMs: config.cleanupIntervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS,
+  };
   const pluginManager = createHeadlessPluginManager({
-    baseDir: path.join(config.dataDir, 'plugins'),
+    baseDir: pluginBaseDir,
     notify: (pluginId, event) => {
       const now = Date.now();
       const title = event.title.trim() || `插件通知：${pluginId}`;
@@ -371,6 +434,24 @@ const main = async (): Promise<void> => {
         createTime: now,
       });
     },
+  });
+  /** 残留清理服务，兜底清理过期临时文件与包 */
+  const cleanupService = createResidualCleanupService({
+    config: {
+      enabled: cleanupSettings.enabled,
+      retentionMs: cleanupSettings.retentionDays * 24 * 60 * 60 * 1000,
+      intervalMs: cleanupSettings.intervalMs,
+      downloadDirs: config.allowedDirs,
+      logFile: config.logFile ?? '',
+      pluginBaseDir,
+      tempRoot: os.tmpdir(),
+      tempPrefix: MEDIA_TEMP_PREFIX,
+    },
+    listActiveMediaTempDirs: () =>
+      mediaService.listActiveTempDirs?.() ?? [],
+    listActiveControlProtection: () => collectActiveControlProtection(rpc),
+    listInstalledPackageDirs: () =>
+      pluginManager.list().map((plugin) => plugin.record.packageDir),
   });
   const finalizeJournal = createFinalizeJournal(
     path.join(config.dataDir, 'plugin-finalize-journal.json'),
@@ -523,10 +604,30 @@ const main = async (): Promise<void> => {
   } else if (operatorSource === 'file') {
     logInfo(`operator token file: ${operatorFilePath}`);
   }
+  logInfo(
+    `残留清理: 启用=${cleanupSettings.enabled}，保留=${cleanupSettings.retentionDays} 天，` +
+      `间隔=${Math.round(cleanupSettings.intervalMs / 1000)} 秒`,
+  );
+  cleanupService.start();
+  void cleanupService.run('startup');
 
   const shutdown = createShutdownOrchestrator({
     timeoutMs: 5000,
     steps: [
+      {
+        name: 'cleanup-residual',
+        run: async () => {
+          cleanupService.stop();
+          /** 关闭前清理限时执行，避免阻塞退出 */
+          await Promise.race([
+            cleanupService.run('shutdown'),
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 1500);
+              timer.unref();
+            }),
+          ]);
+        },
+      },
       {
         name: 'stop-timers',
         run: () => {

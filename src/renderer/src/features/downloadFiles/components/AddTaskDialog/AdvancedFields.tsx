@@ -49,7 +49,11 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
           </Form.Item>
           <Label>{t("Share ratio")}</Label>
           <Form.Item name="seedRatio" noStyle>
-            <InputNumber min={0} step={0.1} />
+            <InputNumber min={0} max={100} step={0.1} />
+          </Form.Item>
+          <Label>{t("Seed time (minutes)")}</Label>
+          <Form.Item name="seedTime" noStyle>
+            <InputNumber min={0} max={525600} precision={0} />
           </Form.Item>
         </>
       ) : (

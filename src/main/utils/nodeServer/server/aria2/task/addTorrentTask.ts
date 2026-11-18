@@ -15,6 +15,10 @@ import {
   addParsedBtTask,
   resolveTorrentSelectedFiles,
 } from '../../../../aria2/task/torrentTaskAdd';
+import {
+  SeedTargetError,
+  normalizeSeedOptionValues,
+} from '../../../../aria2/seedTarget';
 
 /**
  * 添加种子任务请求参数
@@ -98,6 +102,16 @@ export default async function addTorrentTask({
   let torrent = request.torrent;
   let uris = request.uris;
   let options = request.options;
+  try {
+    if (options) {
+      normalizeSeedOptionValues(options);
+    }
+  } catch (error) {
+    if (error instanceof SeedTargetError) {
+      throw new Error(error.message);
+    }
+    throw error;
+  }
 
   if (!Aria2Application.engineClient) {
     throw new Error('Aria2引擎客户端未初始化');

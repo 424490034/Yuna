@@ -296,8 +296,20 @@ describe('batch task actions', () => {
 
   it('停止活动任务做种并拒绝非活动任务', async () => {
     const fake = createFakeRpc({
-      active: [{ gid: '1111111111111111', status: 'active' }],
-      stopped: [{ gid: '2222222222222222', status: 'complete' }],
+      active: [
+        {
+          gid: '1111111111111111',
+          status: 'active',
+          infoHash: 'abcdef',
+        },
+      ],
+      stopped: [
+        {
+          gid: '2222222222222222',
+          status: 'complete',
+          infoHash: 'abcdef',
+        },
+      ],
     });
     const core = createCore(fake.rpc, root);
 
@@ -311,12 +323,67 @@ describe('batch task actions', () => {
       success: true,
       stopped: true,
     });
+    // 已完成的 BT 任务属于已经停止，重复停止按幂等成功处理
     expect(result.results[1]).toMatchObject({
       gid: '2222222222222222',
-      success: false,
+      success: true,
       stopped: false,
     });
+    expect(fake.forcePause).toHaveBeenCalledTimes(1);
     expect(fake.forcePause).toHaveBeenCalledWith('1111111111111111');
+  });
+
+  it('等待中的 BT 任务停止做种会执行暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '4444444444444444',
+          status: 'waiting',
+          infoHash: 'abcdef',
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['4444444444444444']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '4444444444444444',
+      success: true,
+      stopped: true,
+    });
+    expect(fake.forcePause).toHaveBeenCalledWith('4444444444444444');
+  });
+
+  it('重复停止已暂停做种任务不产生错误或重复暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '3333333333333333',
+          status: 'paused',
+          infoHash: 'abcdef',
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['3333333333333333']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '3333333333333333',
+      success: true,
+      stopped: false,
+      error: '',
+    });
+    expect(fake.forcePause).not.toHaveBeenCalled();
+
+    // 继续做种走统一恢复路径，暂停任务可正常恢复
+    const resumed = await core.batchResume(['3333333333333333']);
+    expect(resumed.results[0]).toMatchObject({
+      gid: '3333333333333333',
+      success: true,
+    });
+    expect(fake.unpause).toHaveBeenCalledWith('3333333333333333');
   });
 
   it('复用缓存种子重新添加失败任务', async () => {

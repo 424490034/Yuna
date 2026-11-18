@@ -228,6 +228,29 @@ export const createFakeCore = () => {
     successCount: gids.length,
     failedCount: 0,
   }));
+  const updateSeedTarget = jest.fn(
+    async (input: { gid: string; patch: Record<string, number> }) => ({
+      gid: input.gid,
+      success: true,
+      paused: false,
+      applied: input.patch,
+      error: '',
+    }),
+  );
+  const updateSeedTargets = jest.fn(
+    async (input: { gids: string[]; patch: Record<string, number> }) => ({
+      results: input.gids.map((gid) => ({
+        gid,
+        success: true,
+        paused: false,
+        applied: input.patch,
+        error: '',
+      })),
+      totalCount: input.gids.length,
+      successCount: input.gids.length,
+      failedCount: 0,
+    }),
+  );
   const deleteFiles = jest.fn(async (input: DeleteFilesInput) => ({
     results: input.gids.map((gid) => ({
       gid,
@@ -292,6 +315,8 @@ export const createFakeCore = () => {
     moveTasks,
     reAddTasks,
     stopSeeding,
+    updateSeedTarget,
+    updateSeedTargets,
     deleteFiles,
     getTask,
     getTaskInspector,
@@ -323,6 +348,8 @@ export const createFakeCore = () => {
     moveTasks,
     reAddTasks,
     stopSeeding,
+    updateSeedTarget,
+    updateSeedTargets,
     deleteFiles,
     getTask,
     getTaskInspector,
@@ -466,6 +493,11 @@ export const startHarness = async (
     dataDir: path.join(os.tmpdir(), 'yuna-data'),
     settingsFile: path.join(os.tmpdir(), 'yuna-data', 'server-settings.json'),
     historyFile: path.join(os.tmpdir(), 'yuna-data', 'server-history.json'),
+    terminalJournalFile: path.join(
+      os.tmpdir(),
+      'yuna-data',
+      'terminal-finalize-journal.jsonl',
+    ),
     maxHistory: 1000,
     historyPollMs: 10000,
     geoipDbFile: path.join(os.tmpdir(), 'yuna-data', 'geoip-database.txt'),

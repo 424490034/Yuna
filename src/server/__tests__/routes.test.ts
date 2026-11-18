@@ -499,6 +499,32 @@ describe('headless server routes', () => {
     expect(seed.status).toBe(200);
     expect(fake.stopSeeding).toHaveBeenCalledWith(gids);
 
+    const seedTarget = await request(port, '/api/tasks/batch/seed-target', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids, seedRatio: 2, seedTime: 30 },
+    });
+    expect(seedTarget.status).toBe(200);
+    expect(fake.updateSeedTargets).toHaveBeenCalledWith({
+      gids,
+      patch: { seedRatio: 2, seedTime: 30 },
+    });
+
+    const singleSeedTarget = await request(
+      port,
+      `/api/tasks/${gids[0]}/seed-target`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { seedRatio: 3, seedTime: 120 },
+      },
+    );
+    expect(singleSeedTarget.status).toBe(200);
+    expect(fake.updateSeedTarget).toHaveBeenCalledWith({
+      gid: gids[0],
+      patch: { seedRatio: 3, seedTime: 120 },
+    });
+
     const files = await request(port, '/api/tasks/batch/delete-files', {
       method: 'POST',
       headers: authHeaders,

@@ -20,6 +20,10 @@ import { getMagnetMetadataManager } from '../../../../aria2/task/magnetMetadataR
 import { readMagnetMetadataSettings } from '../../../../aria2/task/magnetMetadataOptions';
 import { setMagnetMetadataProviders } from '../../../../aria2/task/magnetMetadataProvider';
 import type { MagnetMetadataEngine } from '../../../../aria2/task/magnetMetadataTypes';
+import {
+  SeedTargetError,
+  normalizeSeedOptionValues,
+} from '../../../../aria2/seedTarget';
 
 /**
  * 添加URI任务请求参数
@@ -115,6 +119,16 @@ export default async function addUriTask({
 }: AddUriTaskProps): Promise<string[]> {
   const request = requestBody.body as AddUriTaskRequest;
   const { duplicatePolicy } = request;
+  try {
+    if (request.options) {
+      normalizeSeedOptionValues(request.options);
+    }
+  } catch (error) {
+    if (error instanceof SeedTargetError) {
+      throw new Error(error.message);
+    }
+    throw error;
+  }
   // 日志只记录数量，避免链接中的签名参数泄露
   aria2Logger.info('[Aria2-Server] 添加URI任务:', {
     uriCount: request.uris.length,

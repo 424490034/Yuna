@@ -279,6 +279,29 @@ docker compose up -d --force-recreate
 - 当前没有跨版本数据目录迁移与镜像版本校验；升级前必须备份 `data/` 与 `downloads/`。
 - 回滚到旧版本时不要混用新版本写入的数据目录。
 
+### 3.8 残留清理
+
+Headless 在启动完成、定时周期以及关闭前执行残留清理；关闭前最多等待 1.5 秒，超时不影响进程退出。
+
+| 目标 | 规则 | 安全边界 |
+| --- | --- | --- |
+| 媒体临时目录 | 删除超过保留期的 `yuna-headless-media-*` 目录 | 仅扫描系统临时目录，跳过符号链接与未结束任务的临时目录 |
+| `.aria2` 控制文件 | 删除超过保留期且未被活动/等待/暂停/错误任务引用的控制文件 | 仅扫描 `YUNA_ALLOWED_DIRS`，校验真实路径在根目录内，跳过符号链接 |
+| 轮转日志 | 删除超过保留期的 `*.log.N`，保留当前日志与最新一份轮转 | 仅限 `YUNA_LOG_FILE` 所在目录 |
+| 插件包 | 删除未被安装记录引用且超过保留期的版本目录与 `.staging` 残留 | 仅限 `YUNA_DATA_DIR/plugins`，跳过符号链接 |
+
+```bash
+# 清理规则：开关 / 保留天数 / 定时间隔（毫秒）
+YUNA_CLEANUP_ENABLED=true
+YUNA_CLEANUP_RETENTION_DAYS=7
+YUNA_CLEANUP_INTERVAL_MS=21600000
+```
+
+- 默认开启，保留 7 天，每 6 小时执行一次；设置为 `false` 时启动、定时与关闭前均跳过。
+- 清理前会读取 aria2 活动、等待、暂停与错误任务；查询失败时跳过 `.aria2` 清理，其余目标继续，并在日志中输出失败摘要。
+- 每次执行输出一条摘要日志，包含触发方式、删除数量、跳过数量、失败数量与释放字节数。
+- 已完成文件、最近文件、活动任务文件不会被删除；清理失败只记录日志，不阻断服务主流程。
+
 ## 4. 群晖与 fnOS
 
 ### 4.1 群晖 DSM
@@ -513,6 +536,7 @@ Headless 主机目录与容器路径：
 | `server-settings.json` | 代理、Tracker、黑名单、探测选项、NAT、GeoIP、限速设置 |
 | `tracker-state.json` | Tracker 健康样本、成功率、最近探测与同步时间 |
 | `server-history.json` / `server-history.db` | 历史 JSON 镜像与 SQLite 库 |
+| `terminal-finalize-journal.jsonl` | 任务终态 durable journal，用于崩溃后恢复终态、活动与传输统计 |
 | `operator-token` | 操作员令牌 |
 | `device-tokens.json` | 设备令牌摘要 |
 | `auth-sessions.json` | 会话摘要 |
@@ -608,6 +632,22 @@ curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:17800/api/history/
 - 需要手动重建时先停止服务，再执行 `pnpm run server:history:rebuild -- --data-dir <数据目录>`；命令会先隔离旧库，再依据 JSON 历史重建，失败时退出码为 `1`。
 - 确认新库可用后再清理隔离文件；隔离文件可能包含历史敏感信息，清理前按本机数据保留策略处理。
 - 恢复仅保证同版本或可迁移版本；跨大版本先升级服务，再恢复归档。
+
+### 7.5 终态 journal 与崩溃恢复
+
+- 任务进入 `complete`/`error`/`removed` 终态时，服务先把快照追加到 `terminal-finalize-journal.jsonl` 并执行 `fsync`，再更新 JSON 历史与 SQLite 活动/传输统计；常规写入成功后写入应用标记，文件随即压缩为空。
+- 路径默认在 `$YUNA_DATA_DIR`，可用 `YUNA_TERMINAL_JOURNAL_FILE` 指向同一数据目录内的其他位置；journal 不含账号密钥，但包含任务名、目录与文件路径，仍应按历史数据保管。
+- 进程在任意阶段崩溃后，下次启动会幂等回放未标记记录；重复启动或重复回放不会重复历史、通知或统计。若崩溃发生在 JSON 历史写成功、SQLite 尚未更新之间，回放会强制重写一次以补齐活动与传输统计。
+- journal 采用逐行 JSON 追加写入，末行截断或个别行损坏时只跳过坏行，其余记录继续恢复；恢复完成后 journal 自动压缩，无需手工清理。
+- 若确认不需要恢复（例如已手动重建历史），可在停服后删除 `terminal-finalize-journal.jsonl`；删除会丢失尚未进入常规历史的终态记录，操作前先备份数据目录。
+
+### 7.6 做种目标与分享率
+
+- 全局默认位于 `tuning.seedRatio`（0–100，0 表示不限制）与 `tuning.seedTime`（0–525600 分钟，0 表示不限制），通过 `PUT /api/settings/tuning` 修改并下发 aria2 全局选项。
+- 新任务可在 `POST /api/tasks` 的 `options` 中传 `seed-ratio` / `seed-time`；桌面端新建任务的高级字段提供同一组选项。
+- 已有任务使用 `POST /api/tasks/:gid/seed-target` 或 `POST /api/tasks/batch/seed-target` 更新；活动任务会先暂停、修改选项、再恢复，暂停/等待任务直接修改。
+- 达到分享率或做种时长任一目标后，aria2 自动停止做种；Headless 每 15 秒扫描活动做种任务，按分享率目标兜底停止，读取选项失败时跳过该任务并记录日志。
+- 手动“停止做种”对活动与等待中的 BT 任务执行暂停，对已暂停/已完成 BT 任务按幂等成功处理；恢复后继续按当前目标做种，需要继续上传时先调高目标。
 
 ## 8. 日志与健康探针
 

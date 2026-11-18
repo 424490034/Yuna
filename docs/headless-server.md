@@ -59,6 +59,8 @@ src/server/
 │   └── settingsStore.ts         # 设置 JSON 原子读写与权限控制
 ├── history/
 │   ├── historyStore.ts          # JSON + SQLite 混合存储、迁移与降级
+│   ├── terminalJournal.ts       # 终态 durable journal（追加 + fsync、压缩）
+│   ├── terminalRecovery.ts      # 启动时幂等回放终态 journal
 │   ├── sqliteDriver.ts          # better-sqlite3 / node:sqlite 驱动适配
 │   ├── sqliteStore.ts           # 任务终态、活动、传输统计 SQLite 查询
 │   ├── query.ts                 # 历史/通知查询参数归一化
@@ -156,7 +158,9 @@ src/server/
 | POST | `/api/tasks/batch/remove` | 批量删除任务记录，body：`{ gids }` |
 | POST | `/api/tasks/batch/move` | 批量移动等待队列，body：`{ gids, direction }`，direction 支持 `up/down/top/bottom` |
 | POST | `/api/tasks/batch/re-add` | 批量重新添加，body：`{ gids, mode, overwrite? }`，mode 支持 `retry/redownload/reseed` |
-| POST | `/api/tasks/batch/stop-seeding` | 批量停止做种，body：`{ gids }` |
+| POST | `/api/tasks/batch/stop-seeding` | 批量停止做种，body：`{ gids }`；活动/等待 BT 任务执行暂停，已暂停/已完成的 BT 任务按幂等成功返回 |
+| POST | `/api/tasks/:gid/seed-target` | 更新单个任务做种目标，body：`{ seedRatio?, seedTime? }`，`seedTime` 单位为分钟，0 表示不限制 |
+| POST | `/api/tasks/batch/seed-target` | 批量更新任务做种目标，body：`{ gids, seedRatio?, seedTime? }` |
 | POST | `/api/tasks/batch/delete-files` | 批量删除任务及本地文件，body：`{ gids, deleteFiles? }`，默认删除文件 |
 | POST | `/api/tasks/pause-all` | 暂停全部活动与等待任务 |
 | POST | `/api/tasks/resume-all` | 恢复全部已暂停任务 |
@@ -445,7 +449,9 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 - `batch/move` 仅作用于等待队列，返回 `{ moved, unchanged, failed }`，非等待任务标记为 `not-waiting`。
 - `batch/re-add` 支持 `retry`（失败/已移除）、`redownload`（完成/失败）、`reseed`（已完成 BT）；有种子缓存时按种子重建，否则回退到任务 URI 与文件 URI。`redownload` 在目标文件已存在且未显式传 `overwrite: true` 时拒绝。
-- `batch/stop-seeding` 仅对活动任务执行 `forcePause`，非活动任务逐项失败。
+- `batch/stop-seeding` 对活动或等待中的 BT 任务执行 `forcePause`；已暂停或已完成的 BT 任务按幂等成功返回 `stopped: false`，不会重复暂停或报错。
+- `:gid/seed-target` 与 `batch/seed-target` 将 `seedRatio`（0–100，0 不限制）和 `seedTime`（0–525600 分钟，0 不限制）写入 aria2 的 `seed-ratio` / `seed-time`。活动任务会先暂停、修改选项、再恢复；暂停或等待任务直接修改。达到任一目标后由 aria2 自动停止做种，服务端定时扫描按分享率兜底；选项读取失败时跳过该任务并记录日志。
+- 新增任务可在 `options` 中直接传 `seed-ratio` / `seed-time`，与桌面端共用同一套范围校验；非法值返回 `400 INVALID_SEED_TARGET`。
 - `batch/delete-files` 默认同时删除本地文件（`deleteFiles: false` 时仅移除任务记录）。删除前会校验任务目录位于 `YUNA_ALLOWED_DIRS` 白名单内；仅处理任务目录内部的普通文件，`..` 逃逸、目录外绝对路径、符号链接和目录本身都会被跳过，并尽力清理空的父目录。
 - 默认保持永久删除。配置 `YUNA_TRASH_DIR` 后默认切换为回收站模式，也可用 `YUNA_DELETE_MODE=permanent|trash` 显式指定；回收站模式会移动到 `<YUNA_TRASH_DIR>/<YYYYMMDD-HHmmss>-<gid>/` 下并保留任务内相对路径。同一时间戳与任务重复删除时自动追加序号，避免覆盖历史文件。
 - 回收站目标与下载目录跨文件系统时先复制再删除源文件；复制或删除源文件失败会回滚目标文件并保留源文件。回收站目录不可用时任务文件保持原样，并在逐项结果中返回失败原因。
@@ -542,6 +548,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - 历史查询按 `recordedAt` 倒序分页；`from` 为包含边界、`to` 为不包含边界。活动接口按自然日聚合，传输接口按 15 分钟分桶累加完成任务的 `completedLength`。
 - SQLite 使用 `schema_version` 表记录结构版本，当前支持版本为 `1`。结构版本高于服务支持版本时拒绝写库并降级到 JSON，`/api/history/status` 返回 `schemaState: "newer"`；不会自动降级数据库。
 - 数据库损坏（`SQLITE_CORRUPT`、`database disk image is malformed`、`file is not a database` 等）时，会把主库与 WAL/SHM 一并重命名为 `<db>.corrupt-<时间戳>`，随后新建空库并从 JSON 历史重新迁移；状态返回 `recovered: true` 与 `quarantineFile`。手动重建执行 `pnpm run server:history:rebuild -- --data-dir <数据目录>`。
+- 任务进入 `complete`/`error`/`removed` 终态时，先把终态快照追加到 `$YUNA_DATA_DIR/terminal-finalize-journal.jsonl`（可由 `YUNA_TERMINAL_JOURNAL_FILE` 覆盖），每行追加后执行 `fsync`，再写入 JSON 历史与 SQLite 统计；常规写入成功后追加应用标记并压缩 journal。启动时幂等回放未标记记录，重复回放不会产生重复历史、重复通知或统计翻倍；JSON 写入成功但 SQLite 未落盘时，回放会强制重放一次以确保活动与传输统计补齐。文件损坏或末行截断时逐行解析，跳过坏行并保留其余可恢复记录。
 
 离线备份与恢复：
 
@@ -715,6 +722,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_SETTINGS_FILE` | `$YUNA_DATA_DIR/server-settings.json` | 代理/Tracker 设置文件路径 |
 | `YUNA_HISTORY_FILE` | `$YUNA_DATA_DIR/server-history.json` | 已停止任务历史 JSON 镜像路径 |
 | `YUNA_HISTORY_DB_FILE` | 由 `YUNA_HISTORY_FILE` 派生同名 `.db` | SQLite 历史库路径 |
+| `YUNA_TERMINAL_JOURNAL_FILE` | `$YUNA_DATA_DIR/terminal-finalize-journal.jsonl` | 终态 durable journal 路径 |
 | `YUNA_MAX_HISTORY` | `1000` | 历史最大保留条数 |
 | `YUNA_HISTORY_POLL_MS` | `10000` | 历史采集间隔（毫秒） |
 | `YUNA_NOTICE_ENABLED` | `true` | 任务通知总开关 |

@@ -255,6 +255,9 @@
 | 400 | `INVALID_BLACKLIST` | Tracker 黑名单元素、数量或协议非法 | 修正黑名单 |
 | 400 | `INVALID_TRACKER_LIST` | Tracker 源未返回有效条目 | 检查订阅源 |
 | 400 | `INVALID_TUNING` | 下载调优字段类型或范围非法 | 修正调优参数 |
+| 400 | `INVALID_SEED_TARGET` | 做种目标字段类型、范围或任务类型非法 | 分享率 0–100、做种时长 0–525600 分钟；仅 BT 任务可设置 |
+| 409 | `SEED_TARGET_CONFLICT` | 任务当前状态不支持修改做种目标 | 在活动、等待或暂停状态重试 |
+| 502 | `SEED_TARGET_UPDATE_FAILED` | aria2 拒绝或无法应用做种目标 | 检查任务状态后重试 |
 | 400 | `INVALID_SPEED_LIMIT` | 限速配置字段类型或取值非法 | 修正限速配置 |
 | 400 | `INVALID_IP` | IP 地址格式非法 | 修正 IP |
 | 400 | `TRACKER_LIST_TOO_LARGE` | Tracker 源响应超过 1MB | 更换订阅源 |

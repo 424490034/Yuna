@@ -1003,6 +1003,57 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/tasks/batch/seed-target:
+    post:
+      tags: [tasks]
+      operationId: batchUpdateSeedTarget
+      summary: 批量更新任务做种目标
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gids]
+              properties:
+                gids: { $ref: '#/components/schemas/GidList' }
+                seedRatio: { type: number, minimum: 0, maximum: 100 }
+                seedTime: { type: integer, minimum: 0, maximum: 525600 }
+      responses:
+        '200':
+          description: 批量更新结果
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/UpdateSeedTargetBatchResult' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/tasks/{gid}/seed-target:
+    post:
+      tags: [tasks]
+      operationId: updateSeedTarget
+      summary: 更新单个任务做种目标
+      parameters:
+        - { name: gid, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seedRatio: { type: number, minimum: 0, maximum: 100 }
+                seedTime: { type: integer, minimum: 0, maximum: 525600 }
+      responses:
+        '200':
+          description: 更新结果
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/UpdateSeedTargetResult' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502': { $ref: '#/components/responses/BadGateway' }
   /api/tasks/batch/delete-files:
     post:
       tags: [tasks]
@@ -3014,6 +3065,27 @@ components:
       required: [results, totalCount, successCount, failedCount]
       properties:
         results: { type: array, items: { $ref: '#/components/schemas/StopSeedingItemResult' } }
+        totalCount: { type: integer }
+        successCount: { type: integer }
+        failedCount: { type: integer }
+    UpdateSeedTargetResult:
+      type: object
+      required: [gid, success, paused, applied, error]
+      properties:
+        gid: { type: string }
+        success: { type: boolean }
+        paused: { type: boolean }
+        applied:
+          type: object
+          properties:
+            seedRatio: { type: number }
+            seedTime: { type: integer }
+        error: { type: string }
+    UpdateSeedTargetBatchResult:
+      type: object
+      required: [results, totalCount, successCount, failedCount]
+      properties:
+        results: { type: array, items: { $ref: '#/components/schemas/UpdateSeedTargetResult' } }
         totalCount: { type: integer }
         successCount: { type: integer }
         failedCount: { type: integer }

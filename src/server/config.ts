@@ -42,6 +42,8 @@ const DEFAULT_DATA_DIR = 'data';
 const DEFAULT_SETTINGS_FILE = 'server-settings.json';
 /** 默认历史文件名 */
 const DEFAULT_HISTORY_FILE = 'server-history.json';
+/** 默认终态 journal 文件名 */
+const DEFAULT_TERMINAL_JOURNAL_FILE = 'terminal-finalize-journal.jsonl';
 /** 默认历史最大保留条数 */
 const DEFAULT_MAX_HISTORY = 1000;
 /** 默认历史采集间隔 */
@@ -52,6 +54,14 @@ const DEFAULT_GEOIP_DB_FILE = 'geoip-database.txt';
 const DEFAULT_NAT_DIAGNOSTICS_FILE = 'nat-diagnostics.json';
 /** 默认限速重算间隔 */
 const DEFAULT_SPEED_LIMIT_TICK_MS = 30000;
+/** 默认启用残留清理 */
+export const DEFAULT_CLEANUP_ENABLED = true;
+/** 默认残留保留天数 */
+export const DEFAULT_CLEANUP_RETENTION_DAYS = 7;
+/** 默认残留清理间隔：6 小时 */
+export const DEFAULT_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** 残留清理间隔下限 */
+const MIN_CLEANUP_INTERVAL_MS = 60 * 1000;
 /** 默认关闭远程扩展桥 */
 const DEFAULT_REMOTE_EXTENSION_ENABLED = false;
 /** 默认桥接数据子目录名 */
@@ -552,6 +562,9 @@ export const loadServerConfig = (
   const historyFile = historyFileRaw
     ? path.resolve(cwd, historyFileRaw)
     : path.join(dataDir, DEFAULT_HISTORY_FILE);
+  const terminalJournalFile =
+    resolveOptionalPath(env.YUNA_TERMINAL_JOURNAL_FILE, cwd) ||
+    path.join(dataDir, DEFAULT_TERMINAL_JOURNAL_FILE);
   const remoteExtensionEnabled = parseBooleanFlag(
     env.YUNA_REMOTE_EXTENSION_ENABLED,
     'YUNA_REMOTE_EXTENSION_ENABLED',
@@ -592,6 +605,24 @@ export const loadServerConfig = (
       env.YUNA_LOG_MAX_FILES,
       DEFAULT_LOG_MAX_FILES,
       'YUNA_LOG_MAX_FILES',
+    ),
+  );
+  const cleanupEnabled = parseBooleanFlag(
+    env.YUNA_CLEANUP_ENABLED,
+    'YUNA_CLEANUP_ENABLED',
+    DEFAULT_CLEANUP_ENABLED,
+  );
+  const cleanupRetentionDays = parsePositiveInt(
+    env.YUNA_CLEANUP_RETENTION_DAYS,
+    DEFAULT_CLEANUP_RETENTION_DAYS,
+    'YUNA_CLEANUP_RETENTION_DAYS',
+  );
+  const cleanupIntervalMs = Math.max(
+    MIN_CLEANUP_INTERVAL_MS,
+    parsePositiveInt(
+      env.YUNA_CLEANUP_INTERVAL_MS,
+      DEFAULT_CLEANUP_INTERVAL_MS,
+      'YUNA_CLEANUP_INTERVAL_MS',
     ),
   );
 
@@ -637,6 +668,7 @@ export const loadServerConfig = (
     dataDir,
     settingsFile,
     historyFile,
+    terminalJournalFile,
     maxHistory: parsePositiveInt(
       env.YUNA_MAX_HISTORY,
       DEFAULT_MAX_HISTORY,
@@ -652,6 +684,9 @@ export const loadServerConfig = (
     remoteExtensionPublicUrl,
     remoteExtensionAllowedOrigins,
     bridgeDataDir,
+    cleanupEnabled,
+    cleanupRetentionDays,
+    cleanupIntervalMs,
     historyPollMs: parsePositiveInt(
       env.YUNA_HISTORY_POLL_MS,
       DEFAULT_HISTORY_POLL_MS,
@@ -735,6 +770,12 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
       file: config.logFile || null,
       maxBytes: config.logMaxBytes ?? DEFAULT_LOG_MAX_BYTES,
       maxFiles: config.logMaxFiles ?? DEFAULT_LOG_MAX_FILES,
+    },
+    cleanup: {
+      enabled: config.cleanupEnabled ?? DEFAULT_CLEANUP_ENABLED,
+      retentionDays:
+        config.cleanupRetentionDays ?? DEFAULT_CLEANUP_RETENTION_DAYS,
+      intervalMs: config.cleanupIntervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS,
     },
     notifications: loadNoticePolicy(),
     auth: toPublicAuthConfig(

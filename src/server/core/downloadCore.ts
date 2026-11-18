@@ -7,10 +7,14 @@ import { mapAria2Task, type Aria2TaskRaw } from './taskMapper';
 import { buildTaskInspector } from './taskInspector';
 import { fetchTrackerList } from './trackerSync';
 import {
+  isTerminalTaskStatus,
   mergeHistoryRecords,
   type HistoryPersistence,
   type HistoryRecord,
+  type TerminalJournalEntry,
+  type TerminalJournalPort,
 } from './history';
+import { logWarn } from '../logger';
 import { normalizeUris } from './uriPolicy';
 import {
   copySettings,
@@ -46,6 +50,11 @@ import {
   DEFAULT_FILE_DELETION_POLICY,
   type FileDeletionPolicy,
 } from './fileDeletion';
+import {
+  updateSeedTarget,
+  updateSeedTargets,
+} from './seedTargetTask';
+import type { ApplySeedTargetResult } from '../../main/utils/aria2/seedTarget';
 import { extractMagnetInfoHash } from '../../main/utils/aria2/task/btInfoHash';
 import type {
   AddMetalinkInput,
@@ -68,6 +77,9 @@ import type {
   StopSeedingBatchResult,
   TaskDto,
   TaskQuery,
+  UpdateSeedTargetBatchResult,
+  UpdateSeedTargetsInput,
+  UpdateSeedTargetInput,
 } from './types';
 
 /** 检查器需要读取的 tellStatus 字段 */
@@ -140,6 +152,8 @@ export interface Aria2DownloadCoreOptions {
   settingsStore?: SettingsPersistence;
   /** 历史持久化，未提供时不保留历史 */
   historyStore?: HistoryPersistence;
+  /** 终态 journal，用于崩溃后恢复终态、活动与传输统计 */
+  terminalJournal?: TerminalJournalPort;
   /** 历史最大保留条数 */
   maxHistory?: number;
   /** 种子缓存，未提供时使用进程内存缓存 */
@@ -331,6 +345,8 @@ export class Aria2DownloadCore implements DownloadCore {
   private readonly settingsStore?: SettingsPersistence;
   /** 历史持久化 */
   private readonly historyStore?: HistoryPersistence;
+  /** 终态 journal */
+  private readonly terminalJournal?: TerminalJournalPort;
   /** 历史最大保留条数 */
   private readonly maxHistory: number;
   /** 种子缓存 */
@@ -358,6 +374,7 @@ export class Aria2DownloadCore implements DownloadCore {
     this.maxTasksPerAdd = options.maxTasksPerAdd;
     this.settingsStore = options.settingsStore;
     this.historyStore = options.historyStore;
+    this.terminalJournal = options.terminalJournal;
     this.maxHistory = Math.max(1, options.maxHistory ?? 1000);
     this.torrentCache = options.torrentCache ?? createMemoryTorrentCache();
     this.onSettingsChange = options.onSettingsChange;
@@ -476,6 +493,97 @@ export class Aria2DownloadCore implements DownloadCore {
   }
 
   /**
+   * 收集需要写入终态 journal 的任务
+   * 仅记录新增或状态发生变化的终态任务，避免重复追加
+   * @param stored 已持久化记录
+   * @param incoming 本次待写入任务
+   * @param now 当前时间
+   * @returns 终态记录
+   */
+  private collectTerminalJournalEntries(
+    stored: HistoryRecord[],
+    incoming: TaskDto[],
+    now: number,
+  ): TerminalJournalEntry[] {
+    if (!this.terminalJournal) {
+      return [];
+    }
+    const previousByGid = new Map(
+      stored.map((record) => [record.task.gid, record]),
+    );
+    const entries: TerminalJournalEntry[] = [];
+    for (const task of incoming) {
+      if (!task.gid || !isTerminalTaskStatus(task.status)) {
+        continue;
+      }
+      const previous = previousByGid.get(task.gid);
+      if (previous && previous.task.status === task.status) {
+        continue;
+      }
+      entries.push({
+        gid: task.gid,
+        status: task.status,
+        occurredAt: previous?.recordedAt ?? now,
+        task,
+      });
+    }
+    return entries;
+  }
+
+  /**
+   * 先写 durable 终态 journal，再更新常规历史、活动与传输统计
+   * journal 写入失败时继续写历史，避免影响主流程
+   * @param stored 已持久化记录
+   * @param incoming 本次待写入任务
+   * @param now 当前时间
+   * @returns 合并后的记录
+   */
+  private async persistHistoryWithJournal(
+    stored: HistoryRecord[],
+    incoming: TaskDto[],
+    now: number,
+  ): Promise<HistoryRecord[]> {
+    const entries = this.collectTerminalJournalEntries(stored, incoming, now);
+    const journaledGids: string[] = [];
+    if (this.terminalJournal && entries.length > 0) {
+      try {
+        if (this.terminalJournal.appendMany) {
+          this.terminalJournal.appendMany(entries);
+          journaledGids.push(...entries.map((entry) => entry.gid));
+        } else {
+          for (const entry of entries) {
+            this.terminalJournal.append(entry);
+            journaledGids.push(entry.gid);
+          }
+        }
+      } catch (error) {
+        journaledGids.length = 0;
+        logWarn(
+          `终态 journal 写入失败：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    const next = mergeHistoryRecords(stored, incoming, now, this.maxHistory);
+    await this.persistHistoryIfChanged(stored, next);
+
+    for (const gid of journaledGids) {
+      try {
+        this.terminalJournal?.markApplied(gid);
+      } catch (error) {
+        logWarn(
+          `终态 journal 标记失败：${gid}：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    return next;
+  }
+
+  /**
    * 记录外部来源的历史任务，按 GID 合并去重
    * @param task 任务快照
    */
@@ -486,13 +594,7 @@ export class Aria2DownloadCore implements DownloadCore {
     }
     await this.withHistoryLock(async () => {
       const stored = await store.read();
-      const next = mergeHistoryRecords(
-        stored,
-        [task],
-        Date.now(),
-        this.maxHistory,
-      );
-      await this.persistHistoryIfChanged(stored, next);
+      await this.persistHistoryWithJournal(stored, [task], Date.now());
     });
   }
 
@@ -858,9 +960,31 @@ export class Aria2DownloadCore implements DownloadCore {
   }
 
   /**
+   * 更新单个任务做种目标
+   * @param input 更新入参
+   * @returns 更新结果
+   */
+  async updateSeedTarget(
+    input: UpdateSeedTargetInput,
+  ): Promise<ApplySeedTargetResult> {
+    return updateSeedTarget({ rpc: this.rpc }, input);
+  }
+
+  /**
+   * 批量更新任务做种目标
+   * @param input 批量更新入参
+   * @returns 批量更新结果
+   */
+  async updateSeedTargets(
+    input: UpdateSeedTargetsInput,
+  ): Promise<UpdateSeedTargetBatchResult> {
+    return updateSeedTargets({ rpc: this.rpc }, input);
+  }
+
+  /**
    * 批量删除任务及本地文件
-   * @param input 删除参数
-   * @returns 批量结果
+   * @param input 删除入参
+   * @returns 删除结果
    */
   async deleteFiles(input: DeleteFilesInput): Promise<DeleteFilesResult> {
     return deleteFiles(
@@ -1148,13 +1272,7 @@ export class Aria2DownloadCore implements DownloadCore {
       }
       const stored = await store.read();
       const prepared = await this.prepareHistoryIncoming(stored, incoming);
-      const next = mergeHistoryRecords(
-        stored,
-        prepared,
-        Date.now(),
-        this.maxHistory,
-      );
-      await this.persistHistoryIfChanged(stored, next);
+      await this.persistHistoryWithJournal(stored, prepared, Date.now());
     });
   }
 
@@ -1197,13 +1315,11 @@ export class Aria2DownloadCore implements DownloadCore {
         stored,
         stopped.map(mapAria2Task),
       );
-      const next = mergeHistoryRecords(
+      const next = await this.persistHistoryWithJournal(
         stored,
         prepared,
         Date.now(),
-        this.maxHistory,
       );
-      await this.persistHistoryIfChanged(stored, next);
       return next
         .slice(query.offset, query.offset + query.limit)
         .map((record) => record.task);
