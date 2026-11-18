@@ -2,8 +2,8 @@
 
 import type { DoctorCheckId } from '../../../../shared/types/doctor';
 
-/** 安全修复类型：配置事务写入 / 连接重连 */
-export type DoctorFixKind = 'config-write' | 'reconnect';
+/** 安全修复类型：配置事务写入 / 连接重连 / 托管二进制安装 / 技能安装 */
+export type DoctorFixKind = 'config-write' | 'reconnect' | 'binary-install' | 'skill-install';
 
 /** 白名单条目 */
 export interface DoctorFixAllowance {
@@ -16,6 +16,8 @@ export interface DoctorFixAllowance {
 const ALLOWANCES: readonly DoctorFixAllowance[] = [
   { checkId: 'opencode-boot-health', fixId: 'cleanup-legacy-plugins', kind: 'config-write' },
   { checkId: 'mcp-servers-connected', fixId: 'restart', kind: 'reconnect' },
+  { checkId: 'runtime-managed-tools', fixId: 'reinstall', kind: 'binary-install' },
+  { checkId: 'runtime-skills-health', fixId: 'import-system-skill', kind: 'skill-install' },
 ];
 
 /** 查询修复组合是否已登记（未登记返回 undefined） */

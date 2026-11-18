@@ -17,6 +17,12 @@ describe('doctor fix whitelist', () => {
       kind: 'config-write',
     });
     expect(findDoctorFixAllowance('mcp-servers-connected', 'restart')).toMatchObject({ kind: 'reconnect' });
+    expect(findDoctorFixAllowance('runtime-managed-tools', 'reinstall')).toMatchObject({
+      kind: 'binary-install',
+    });
+    expect(findDoctorFixAllowance('runtime-skills-health', 'import-system-skill')).toMatchObject({
+      kind: 'skill-install',
+    });
   });
 
   it('未登记的修复项返回 undefined', () => {
