@@ -474,6 +474,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
           message: typeof params.message === 'string' ? params.message : '',
           requestedSchema: params.requestedSchema,
           timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+          url: typeof params.url === 'string' ? params.url : undefined,
         });
         const handler =
           self?.onElicitationRequest ?? input.events.onElicitationRequest ?? null;

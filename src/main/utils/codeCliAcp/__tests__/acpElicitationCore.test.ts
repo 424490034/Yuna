@@ -53,16 +53,30 @@ describe('normalizeAcpElicitation 表单投影', () => {
     expect(result.errors).toContain('字段 bad 类型不受支持');
   });
 
-  it('无表单字段时返回 null 并保留完整文案', () => {
+  it('无表单字段时转为文本回退并保留完整文案', () => {
     const result = normalizeAcpElicitation(formRequest({}, [], '需要在浏览器完成授权'));
-    expect(result.form).toBeNull();
+    expect(result.fallback).toBe(true);
+    expect(result.form?.message).toBe('需要在浏览器完成授权');
+    expect(result.form?.fields.map((field) => field.name)).toEqual(['response']);
     expect(result.errors).toContain('表单没有可渲染字段');
   });
 
-  it('非 form 模式不生成字段（文案完整）', () => {
-    const result = normalizeAcpElicitation({ mode: 'url', message: '打开链接', requestedSchema: undefined });
+  it('非 form 模式保留文案与地址，转为可编辑文本回退', () => {
+    const result = normalizeAcpElicitation({
+      mode: 'url',
+      message: '打开链接',
+      url: 'https://auth.example/start',
+      requestedSchema: undefined,
+    });
+    expect(result.fallback).toBe(true);
+    expect(result.form?.message).toBe('打开链接\n\n链接：https://auth.example/start');
+    expect(result.form?.fields[0]).toMatchObject({ name: 'response', type: 'string' });
+  });
+
+  it('非 form 且无文案/地址时取消（无可保留内容）', () => {
+    const result = normalizeAcpElicitation({ mode: 'url', message: '   ', requestedSchema: undefined });
+    expect(result.fallback).toBe(false);
     expect(result.form).toBeNull();
-    expect(result.errors).toHaveLength(0);
   });
 
   it('消息中与字段标题相同的段落只保留一次，连续重复段落去重', () => {
