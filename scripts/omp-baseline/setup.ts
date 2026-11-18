@@ -212,7 +212,8 @@ export function createFixtures(workspaceRoot: string): string {
 
 /** 等待应用 preload 就绪并返回设置快照。 */
 export async function waitForApp(cdp: CdpClient): Promise<unknown> {
-  const deadline = Date.now() + 60_000;
+  // info 连续多次冷启动时渲染层加载会明显变慢，等待窗口放宽到 120s 避免误判启动失败
+  const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     try {
       const result = await cdp.call('Runtime.evaluate', {

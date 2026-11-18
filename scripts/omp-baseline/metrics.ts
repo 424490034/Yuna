@@ -87,6 +87,10 @@ export interface CacheTurnSummary {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   hitRate: number | null;
+  /** 首 token 延迟（毫秒，用于区分冷轮/热轮的延迟口径） */
+  ttftMs: number | null;
+  /** 轮耗时（毫秒） */
+  durationMs: number;
   cold: boolean;
   warm: boolean;
   outcome: string;
@@ -237,6 +241,8 @@ export function aggregateCacheTurns(turns: LatencyTurn[]): CacheAggregate {
         turn.inputTokens > 0
           ? roundTo((turn.cacheReadTokens / turn.inputTokens) * 100, 2)
           : null,
+      ttftMs: turn.ttftMs,
+      durationMs: turn.durationMs,
       cold,
       warm,
       outcome: turn.outcome,

@@ -191,7 +191,7 @@
 | [38-七期计划](./38-七期计划.md) | **全功能对等收口**：剩余 18 目录 + 7 根文件；9 工作流 / 72 任务 / ≈127 人日；目标加权 ≥96%，最低 90% |
 | [39-七期对照矩阵](./39-七期对照矩阵.md) | **25 单元逐项处置 + 覆盖率计分**：CLI/TUI/Headless、Eval、WebKit/Tern、专业工具、Downloads/Launch/Subprocess、Graph/Stream、AutoResearch/Predict/Tiny、OVNFS 与验收 |
 | [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5 真实链路数值） |
-| [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S6 前后对比：改造前/后真实数值 + S1/S2/S5 未同轮重跑说明 |
+| [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S6 同环境配对重跑（before `109feeee1` / after `0feffc90e`）+ 逐项无回归线判定 |
 
 ## 8. 六期交付索引（WS-X）
 
@@ -200,7 +200,7 @@
 | X1 基线工具 | 已交付 | `scripts/omp-baseline/`；[omp-baseline-full.json](./evidence/omp-baseline-full.json) |
 | X2 指标埋点核对 | 已交付 | `ide/stats/metricsAuditCore.ts`、`metricsCountersCore.ts`、`browser/browserMetricsCore.ts`；`metrics:audit` RPC |
 | X3 门禁矩阵 | 已交付 | `scripts/check-gates.mjs`；`pnpm run check:gates` / `pnpm run check:gates:phase6` |
-| X4 实机证据 | 已交付 | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md)；改造后 S1~S6 数值已归档（S1/S2/S5 沿用上一批真实采集，未同轮重跑） |
+| X4 实机证据 | 已交付（部分环境受限） | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md)；S1~S6 已同环境配对重跑（`omp-baseline-before-x4*.json` / `omp-baseline-after-x4*.json`）。TTFT 5% 线因 provider 噪声未通过判定；S5 浏览器因模型不选 browser 工具未验证 |
 | X5 文档与索引 | 已交付 | 本文档 §7/§8、[36-六期计划](./36-六期计划.md)、[37-六期对照矩阵](./37-六期对照矩阵.md)、[10-风险登记与决策记录](./10-风险登记与决策记录.md) |
 
 > **六期收口结论**：27 工作流 / 203 任务已全部落地并完成批次合并（截至基线提交 `ce7df8be9`）。状态按「代码接线 + 门禁 + 证据文档」三层判定；未受外部环境限制的项均为已交付，标注 `skipped/未实测` 的项见 §8.3，不用估算值回填。
@@ -211,13 +211,13 @@
 |---|---|---|---|---|
 | WS-S | 子代理与任务编排效率 | 已交付 | [首批](./evidence/omp-wave1-swd-t.md)、[第二批](./evidence/omp-wave2-s4-t2-c-v1.md)、[第五批](./evidence/omp-wave5-mainline.md)、[S10](./evidence/omp-wave6-s10-subagent-e2e.md) | S10 在 provider 流式边界注入 dispatch，未接真实 provider 流 |
 | WS-W | 等待与异步唤醒 | 已交付 | [首批](./evidence/omp-wave1-swd-t.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[W4~W6](./evidence/omp-wave4-mainline.md) | X4 S3 使用本地 12s 后台脚本，300s 长窗未复现 |
-| WS-C | 缓存 / 压缩 / 上下文 | 已交付 | [C3/C4](./evidence/omp-wave2-s4-t2-c-v1.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[C2/C5~C7](./evidence/omp-wave5-mainline.md)、[C8](./evidence/omp-wave6-c8-cache-compaction.md) | C8 用真实基线 wire 用量重建指标，未新增同轮实机采集 |
+| WS-C | 缓存 / 压缩 / 上下文 | 已交付 | [C3/C4](./evidence/omp-wave2-s4-t2-c-v1.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[C2/C5~C7](./evidence/omp-wave5-mainline.md)、[C8](./evidence/omp-wave6-c8-cache-compaction.md) | C8 已改为真实长会话压缩采集：压缩期事件循环 p95 7ms 达标；>128k 输入缓存归零待 provider 侧确认 |
 | WS-D | 会话存储与空闲维护 | 已交付 | [D1/D2](./evidence/omp-wave1-swd-t.md)、[D3~D7](./evidence/omp-wave6-d357.md)、[第五批](./evidence/omp-wave5-mainline.md) | 无外部环境阻塞（内核/RPC 验证） |
 | WS-T | 工具 / 读取 / 检索 | 已交付 | [T1/T4](./evidence/omp-wave1-swd-t.md)、[T2](./evidence/omp-wave2-s4-t2-c-v1.md)、[T3/T5](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[T6](./evidence/omp-wave4-mainline.md)、[T7~T9](./evidence/omp-wave6-t789.md) | 无外部环境阻塞（jest/集成验证） |
 | WS-U | 辅助服务治理 | 已交付 | [U1/U2](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[U3~U7](./evidence/omp-wave4-mainline.md)、[U6/U7](./evidence/omp-wave3-u6-u7-v23.md) | S6 判官失败/超时由本地探针端点触发，非远端真实故障 |
 | WS-V | Provider / 传输效率 | 已交付 | [V1](./evidence/omp-wave2-s4-t2-c-v1.md)、[V2/V3](./evidence/omp-wave3-u6-u7-v23.md)、[V4~V7](./evidence/omp-wave4-mainline.md) | 以 jest 传输核用例为证据；逐 provider 真实端点未纳入本轮证据 |
 | WS-BR | 浏览器执行效率 | 已交付 | [BR1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[BR2~BR5](./evidence/omp-wave4-mainline.md)、[BR6](./evidence/omp-wave5-br6-browser-metrics.md)、[BR7](./evidence/omp-wave5-br7-browser-e2e.md) | BR7 为本地页面真实 Playwright，公网反爬页未覆盖 |
-| WS-X | 观测与验收 | 已交付 | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | X4 的 S1/S2/S5 沿用上一批真实采集，未同轮重跑 |
+| WS-X | 观测与验收 | 已交付（部分环境受限） | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | S1~S6 已同环境配对重跑；TTFT 5% 线受 provider 噪声限制未通过判定，S5 浏览器未验证 |
 | WS-E | 扩展 / MCP / 技能 | 已交付 | [E11/E12](./evidence/omp-w15-e12.md) | E1~E10 以合并提交与 jest 套件为证据，未单独出 md；E12 为本机真实 stdio，未接外部第三方 MCP |
 | WS-L | LSP / SSH / DAP / 终端 | 已交付 | [L12](./evidence/omp-w15-l12.md) | 真实 SSH `skipped`（无 sshd 与 `YUNA_SSH_HOST`）；真实 LSP/DAP/终端已实测 |
 | WS-M | 记忆 / 顾问 / 审查 | 已交付 | [M8](./evidence/omp-w15-m8.md) | M1~M7 以合并提交与 jest 套件为证据；真实 GitHub PR 远端与凭证未实测 |
@@ -250,7 +250,7 @@
 | [omp-wave6-s10-subagent-e2e.md](./evidence/omp-wave6-s10-subagent-e2e.md) | S10 子代理端到端 |
 | [omp-wave6-d357.md](./evidence/omp-wave6-d357.md) | D3~D7 |
 | [omp-wave6-t789.md](./evidence/omp-wave6-t789.md) | T7~T9 |
-| [omp-wave6-c8-cache-compaction.md](./evidence/omp-wave6-c8-cache-compaction.md) | C8 缓存/压缩端到端（数据见 [omp-c8-cache-compaction.json](./evidence/omp-c8-cache-compaction.json)） |
+| [omp-wave6-c8-cache-compaction.md](./evidence/omp-wave6-c8-cache-compaction.md) | C8 真实长会话缓存/压缩 + 主进程事件循环采样（数据见 [omp-c8-cache-compaction.json](./evidence/omp-c8-cache-compaction.json)） |
 | [omp-wave5-br6-browser-metrics.md](./evidence/omp-wave5-br6-browser-metrics.md) | BR6 浏览器指标 |
 | [omp-wave5-br7-browser-e2e.md](./evidence/omp-wave5-br7-browser-e2e.md) | BR7 浏览器端到端 |
 | [omp-wave-h4-h6.md](./evidence/omp-wave-h4-h6.md) | H4~H6 语音 |
@@ -274,7 +274,7 @@
 | [omp-w15-r9.md](./evidence/omp-w15-r9.md) | R9 配置/安全/观测 |
 | [omp-w15-dg-doctor.md](./evidence/omp-w15-dg-doctor.md) | DG1~DG4 Doctor |
 | [omp-w15-gl.md](./evidence/omp-w15-gl.md) | GL1~GL4 目标/长程 |
-| [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S6 前后对比（原始 JSON：`omp-baseline-after-x4*.json`、[omp-baseline-full.json](./evidence/omp-baseline-full.json)） |
+| [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S6 同环境配对对比（原始 JSON：`omp-baseline-before-x4*.json`、`omp-baseline-after-x4*.json`；历史基线 [omp-baseline-full.json](./evidence/omp-baseline-full.json)） |
 
 > 早期批次（E1~E10、L1~L11、M1~M7、P1~P9、G1~G9、H1~H3、Q1~Q6、R1~R8、AG1~AG3、CM1~CM3、AP1~AP3、CL1~CL3、MD1~MD3、ST1~ST3、CU1~CU3、PL1~PL6）未单列独立证据 md，验收记录见对应合并提交与 jest 套件；如后续需要逐任务证据，按本目录命名规范补档，不回填估算数值。
 
@@ -286,7 +286,7 @@
 2. **macOS/Linux 真机**：WS-CU 仅 Windows 11 实机；macOS JXA/`screencapture`、Linux X11/Wayland 后端与输入注入 `skipped`。
 3. **ffmpeg/HEIC**：Windows 环境无 ffmpeg 8.1+，HEIC/HEIF 成功解码路径 `skipped`，仅验证缺失提示与降级。
 4. **外部 CLI usage 与真实宿主**：ACP 外部 CLI 的 `usage_update`、真实 Headless 宿主冷启动与远端文件状态未实测。
-5. **S1/S2/S5 同轮重跑**：X4 沿用上一批真实采集，未与本轮 S3/S4/S6 同环境重跑；如需统一批次汇总需补采。
+5. **X4 的 TTFT 5% 无回归线与 S5 浏览器**：S1~S6 已同环境配对重跑；但同代码复跑 TTFT p50 波动 ±22%~47%，当前单机无法压到 5% 判定，记为未通过判定/环境受限。S5 两侧模型均不调用 browser 工具（改用 bash/write），浏览器分位未验证。C8 的 >128k 输入缓存归零需 provider 侧确认。
 6. **实机 UI 走查**：WS-PL/GL/DG/R 的明暗主题间距、空态与对话框未在 Electron 内逐页核对。
 7. **真实 GitHub PR 与远端故障注入**：WS-M 的 PR 远端、WS-U 的远端判官故障均以本地凭证/探针为边界。
 

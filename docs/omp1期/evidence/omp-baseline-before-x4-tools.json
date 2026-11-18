@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-18T09:42:09.002Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "HEAD"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash",
+    "threadId": "thread-1794994833701-baed33",
+    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-x4-before",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "tools",
+      "title": "10 个工具结果",
+      "status": "pass",
+      "durationMs": 95270,
+      "replyPreview": "OMP-FIXTURE-1, OMP-FIXTURE-2, OMP-FIXTURE-3, OMP-FIXTURE-4, OMP-FIXTURE-5, OMP-FIXTURE-6, OMP-FIXTURE-7, OMP-FIXTURE-8, OMP-FIXTURE-9, OMP-FIXTURE-10",
+      "note": "命中 10/10 个 fixture 标记",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 100400,
+        "outputTokens": 1098,
+        "cacheReadTokens": 73728,
+        "cacheWriteTokens": 0,
+        "totalTokens": 101498,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 33718,
+        "durationP95Ms": 33718,
+        "ttftP50Ms": 33339,
+        "ttftP95Ms": 33339,
+        "inputTokens": 100400,
+        "outputTokens": 1098,
+        "cacheReadTokens": 73728,
+        "cacheWriteTokens": 0,
+        "hitRate": 73.43,
+        "tokensPerSecond": 32.56,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwlxktvq_1",
+              "inputTokens": 100400,
+              "cacheReadTokens": 73728,
+              "cacheWriteTokens": 0,
+              "hitRate": 73.43,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 73.43,
+          "steadyStateHitRate": 73.43,
+          "steadyStateInputTokens": 100400,
+          "steadyStateCacheReadTokens": 73728
+        }
+      },
+      "toolCalls": {
+        "glob": 1,
+        "read": 10,
+        "begin_outcome": 1
+      },
+      "thread": {
+        "turns": 1,
+        "inputTokens": 100400,
+        "cacheReadTokens": 73728,
+        "cacheWriteTokens": 0,
+        "hitRate": 73.43,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "audit": {
+    "ok": false,
+    "reason": "metrics-audit-empty"
+  },
+  "totals": {
+    "usage": {
+      "requests": 1,
+      "failed": 0,
+      "inputTokens": 100400,
+      "outputTokens": 1098,
+      "cacheReadTokens": 73728,
+      "cacheWriteTokens": 0,
+      "totalTokens": 101498,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 1,
+      "inputTokens": 100400,
+      "cacheReadTokens": 73728,
+      "cacheWriteTokens": 0,
+      "hitRate": 73.43,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 1,
+      "completed": 1,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 33718,
+      "durationP95Ms": 33718,
+      "ttftP50Ms": 33339,
+      "ttftP95Ms": 33339,
+      "inputTokens": 100400,
+      "outputTokens": 1098,
+      "cacheReadTokens": 73728,
+      "cacheWriteTokens": 0,
+      "hitRate": 73.43,
+      "tokensPerSecond": 32.56,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwlxktvq_1",
+            "inputTokens": 100400,
+            "cacheReadTokens": 73728,
+            "cacheWriteTokens": 0,
+            "hitRate": 73.43,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 1,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 73.43,
+        "steadyStateHitRate": 73.43,
+        "steadyStateInputTokens": 100400,
+        "steadyStateCacheReadTokens": 73728
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794994830899"
+  }
+}

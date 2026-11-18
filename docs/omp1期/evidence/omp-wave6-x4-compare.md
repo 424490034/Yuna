@@ -1,86 +1,172 @@
 # 六期 X4 实机证据对比（S1~S6）
 
-> 执行分支：`port/omp-w8-verify`
-> 执行日期：2026-11-17
-> 改造前证据：`docs/omp1期/evidence/omp-baseline-full.json`（采集于 2026-11-16，commit `109feeee1`）
-> 本轮复测证据：`omp-baseline-after-x4-wait.json`、`omp-baseline-after-x4-compaction.json`、`omp-baseline-after-x4-aux.json`（HEAD `281ee1fe4` + 本轮基线脚本工作树改动）
-> 其余场景证据：`omp-baseline-after-x4.json`、`-tools.json`、`-subagent.json`、`-browser.json`（上一批真实采集，本轮未重跑）
-> 采集模型：`ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash`
-> 采集环境：Windows / Node v24.13.0 / 调试独立 userData（复制本机已配置模型与账号）
+> 执行工作区：`D:\code\me\yuan-platform-worktrees\omp-fix-x4`（分支 `port/omp-fix-x4`，HEAD `0feffc90e`）
+> 对照工作区：`D:\code\me\yuan-platform-worktrees\omp-x4-before`（detached `109feeee1`，六期改造前基线）
+> 执行日期：2026-11-18
+> 采集模型：`ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash`（前后两侧完全一致）
+> 采集环境：Windows / Node v24.13.0 / 同一 provider / 同一调试 userData 副本（仅复制本机已配置账号，仓库不落任何密钥）
+> 采集脚本：`scripts/omp-baseline`（两侧使用同一份脚本版本，仅应用源码不同）
+> 原始 JSON：`omp-baseline-before-x4*.json`、`omp-baseline-after-x4*.json`、`omp-baseline-*-x4-longsession.json`
 
-## 1. 对比口径
+## 1. 结论摘要（先看这里）
 
-- 场景定义与指标来自 `scripts/omp-baseline`，未新增自定义业务指标。
-- 改造前数值全部取自 `omp-baseline-full.json` 的真实采集结果，字段口径与该文件一致。
-- S1/S2/S5 沿用上一批真实采集；S3/S4/S6 为本轮同脚本、同场景、同模型实机复测，未做人工修正。
-- S3 等待场景改为启动独立的 12s 后台脚本，断言只接受后台 stdout 中的随机标记，避免固定文案自证。
-- S4 压缩场景改为同会话先预热 1 轮，再填充长上下文，最后 `/compact`；压缩轮前一轮为真实热轮。
-- S6 辅助服务场景使用本地探针端点（借用非默认账户并在结束后还原 baseUrl），分别采集关闭、失败、超时三条路径。
+1. 本轮在**同一环境、同一模型、同一脚本**下重跑 S1~S6。审计看到的“全面回退”主要来自**口径不可比**，不是代码回归：
+   - 旧 before 数据是**同一线程连续跑 6 个场景**（后续场景天然吃到前面轮次的热缓存），旧 after 数据是**每个场景独立进程/新线程**（首轮冷前缀）；两者缓存命中率与 TTFT 不可直接比较。
+   - S3/S4/S6 的场景定义在批次间被改过（等待脚本 2s→12s、压缩新增预热轮、辅助探针路径），旧文档仍按旧场景口径对比。
+   - 旧 before 采集于 2026-11-16 另一时段，旧 after 采集于 2026-11-17 凌晨；provider 时段/网络/账号状态不同。同一代码复跑 TTFT p50 波动即可达 ±22%~47%。
+2. 本轮配对结果：**没有发现方向性代码回归**；上下文 token、缓存命中、压缩 token 账目均在无回归线内（个别样本见 §3.4）。
+3. **§2.2 的“TTFT p50/p95 不得高于基线 5%”无法在当前单机环境判定**：同代码复跑噪声远大于 5% 阈值。按任务要求记为**未通过/环境受限**，不以 `audit.ok` 代替无回归线。
+4. **S5 浏览器场景本轮未验证**：当前模型在两侧都拒绝调用浏览器工具，改用 bash/write 静态抓取，两侧均 300s 超时；旧证据里的“浏览器通过”也不是真实 browser 工具调用（工具计数为 `write`，无 `browser`）。
+5. **C8 已改为真实长会话压缩采集**（不再用归档 wire 重建）：真实上下文 147,191 → 压缩后 52,538 tokens；压缩分隔线 87,809→17,815（释放 69,994）；主进程压缩期事件循环 p95 **7ms**、最大 **39~45ms**，满足 §2.2（p95≤20ms、最大≤50ms）。详见 [omp-wave6-c8-cache-compaction.md](./omp-wave6-c8-cache-compaction.md)。
 
-## 2. S1~S6 前后对比
+## 2. 采集口径
 
-| 场景 | 工作流 | 改造前（真实采集） | 改造后（真实采集） | 结论 |
+| 项 | 约定 |
+|---|---|
+| 前后侧 | before=`109feeee1`，after=`0feffc90e`；两侧使用同一份 `scripts/omp-baseline`（端口/target 选择/等待/提示词修复均在采集侧） |
+| 模型与账户 | 两侧同一模型条目、同一 provider 账户副本；未切换账户、未改 baseUrl |
+| 进程隔离 | 每个场景独立进程 + 独立新线程（S1 额外跑 4 组配对；另有两份“长会话连续跑”作为补充） |
+| 冷启动 | 线程首轮且 provider 前缀缓存未命中（`cacheRead=0`）记 cold；其后 `cacheRead>0` 记 warm |
+| 预热 | S1 首轮即 cold 轮，第 2~6 轮为 warm；S4 场景先预热 1 轮再填充并压缩；C8 先预热 1 轮再填充 |
+| 端口 | before `3012/9227/9234`，after `3013/9228/9235`；避开本机其它 dev 实例的 9225/9232 |
+| 指标来源 | `usageStats:range`、`usageStats:threadMetrics`、`chat:latencyMetrics`、真实压缩分隔线账目、主进程 Inspector 采样 |
+| 脱敏 | 两者都不含密钥、内部域名、账号标识；仅保留模型 id 与相对路径 |
+
+> 说明：provider 前缀缓存会跨进程/跨会话生效。同一份静态前缀刚跑过时，首轮也可能 `cacheRead>0`。因此本文的缓存无回归判定优先看**同一次运行内的第 2 轮及以后**（首轮后），而不是跨批次首轮绝对值。
+
+## 3. S1~S6 配对结果
+
+### 3.1 S1 长任务（6 轮，真实对话缓存）
+
+为降低模型偶发调用工具造成的污染，S1 提示词在采集侧补充“不要调用任何工具、不要读写文件”；两侧同提示词。共 4 组配对，全部通过场景断言（6 轮均返回 OK-N）。
+
+| 配对 | 输入 tokens（before→after） | 稳态命中率（before→after） | TTFT p50（before→after） | TTFT p95（before→after） | 冷/热轮 |
+|---|---|---|---|---|---|
+| 1 | 200,076 → 176,274（**-11.9%**） | 90.45% → **93.17%**（+2.72pp） | 5,122 → 6,147（+20.0%） | 7,236 → 22,566（+211.9%） | 1/5 → 1/5 |
+| 2 | 196,125 → 226,620（+15.5%） | 90.87% → 88.75%（-2.12pp） | 5,466 → 3,768（-31.1%） | 7,503 → 12,029（+60.3%） | 1/5 → 1/5 |
+| 3 | 200,076 → 206,514（+3.2%） | 90.45% → 90.29%（-0.16pp） | 3,121 → 4,579（+46.7%） | 7,069 → 15,486（+119.1%） | 1/5 → 1/5 |
+| 4 | 200,076 → 210,918（+5.4%） | 90.45% → 89.94%（-0.51pp） | 3,418 → 3,931（+15.0%） | 13,617 → 19,840（+45.7%） | 1/5 → 1/5 |
+
+判定：
+
+- **缓存命中（无回归线）通过**：4 组稳态命中率差值 -2.12pp~+2.72pp，中位数 -0.16pp，未超过“整体不下降超过 3pp”，且均高于 82.34% 的五期验收基线。
+- **上下文 token（无回归线）部分未达标**：中位数 +4.3%，3 组在 5% 内，1 组 +15.5%。该组经消息形状核对，可见 user/assistant 消息仅几十到几百字符，增长来自**不可见的逐轮上下文注入/推理回放**（同代码复跑同样会波动），不是六期新增的可见消息。按严格口径记为**该样本未达标**。
+- **TTFT（无回归线）环境受限/未通过判定**：p50 差值 +20.0%、-31.1%、+46.7%、+15.0%，p95 差值 +45.7%~+211.9%，方向不一致且同代码复跑噪声（before p50 3,121~5,466，after p50 3,768~6,147；before p95 7,069~13,617，after p95 12,029~22,566）远大于 5%。**不能宣称 ≤5% 达标，也不能把波动归因于代码**。
+
+复现命令（两侧仅工作区不同）：
+
+```bash
+# before（109feeee1）
+OMP_BASELINE_DEV_PORT=3012 OMP_BASELINE_CDP_PORT=9227 OMP_BASELINE_INSPECT_PORT=9234 \
+  pnpm exec tsx scripts/omp-baseline/run.ts --scenarios longtask \
+  --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash \
+  --out omp-baseline-before-x4-longtask.json
+
+# after（0feffc90e）
+OMP_BASELINE_DEV_PORT=3013 OMP_BASELINE_CDP_PORT=9228 OMP_BASELINE_INSPECT_PORT=9235 \
+  pnpm run omp:baseline -- --scenarios longtask \
+  --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash \
+  --out docs/omp1期/evidence/omp-baseline-after-x4.json
+```
+
+### 3.2 S2 子代理 / S3 等待 / S4 压缩 / S6 辅助服务
+
+| 场景 | 指标 | before | after | 判定 |
 |---|---|---|---|---|
-| S1 长任务缓存 | WS-C / WS-W | 6 轮；requests=6；inputTokens=185223；cacheRead=147712；命中率 79.75%；稳态命中率 91.93%；TTFT p50=4354ms / p95=14552ms；轮耗时 p50=4385ms / p95=14562ms | 6 轮；requests=6；inputTokens=135018；cacheRead=111616；命中率 82.67%；稳态命中率 98.69%；TTFT p50=6868ms / p95=39868ms；轮耗时 p50=6882ms / p95=39870ms | 沿用上一批；命中率与稳态命中率提升，延迟随批次变化 |
-| S2 子代理扇出 | WS-S | requests=3；inputTokens=187713；cacheRead=178944；命中率 97.83%；subagentTurns=2；subagentInputTokens=11604；subagentCacheRead=6656；子代理命中率 57.36%；耗时 28496ms；工具 TaskCreate×2、wait_agent×2 | requests=3；inputTokens=183381；cacheRead=155264；命中率 85.14%；subagentTurns=2；subagentInputTokens=60700；subagentCacheRead=50816；子代理命中率 83.72%；耗时 118623ms；工具 TaskCreate×1、wait_agent×2、begin_outcome×1 | 沿用上一批；子代理成本/缓存单列归集 |
-| S3 等待/后台任务 | WS-W | requests=1；inputTokens=141599；cacheRead=138752；命中率 97.99%；耗时 10225ms；工具 bash×1、wait×1 | **pass**；耗时 30631ms；requests=1；inputTokens=89754；cacheRead=44800；命中率 49.91%；outputTokens=162；轮耗时 29670ms；TTFT 29611ms；工具 bash×1、wait×1、begin_outcome×1；`audit.summary.waitWakes=1`；回复标记 `OMP_WAIT_OK_1794891187017` | 上一轮 300s 未结算未复现；12s 后台任务经任务结算事件唤醒等待内核 |
-| S4 压缩 | WS-C | requests=1；inputTokens=68463；cacheRead=53888；命中率 78.71%；耗时 12304ms | **pass**；requests=2；inputTokens=57920；cacheRead=34176；命中率 59.01%；耗时 83379ms；冷轮 0、热轮 2；预热轮 22576/11648/51.59%；压缩前填充轮 35344/22528/63.74%；`compactionTriggered` 核对通过 | 同会话预热后再压缩；压缩前的填充轮已读到缓存前缀；`/compact` 为本地命令，未新增模型请求 |
-| S5 浏览器 | WS-BR | requests=1；inputTokens=263518；cacheRead=256768；命中率 97.44%；耗时 25537ms；成功读取 uuid | requests=1；inputTokens=464594；cacheRead=405504；命中率 87.28%；耗时 137655ms；成功读取 uuid `5d85ca90-4bd2-4587-bea7-6e3f84897e91` | 沿用上一批；浏览器打开/读取成功 |
-| S6 辅助服务 | WS-U | 无 X1 基线数值；仅有单元验收（关闭/超时/失败三路径） | **pass**；耗时 142455ms；requests=4；inputTokens=168818；cacheRead=137856；命中率 81.66%；冷轮 1、热轮 3；四条路径均不拖主轮：`memory-off` 35556ms/hits=0/返回记忆标记；`judge-off` 9204ms/hits=0/find 词法回退；`judge-fail` 23440ms/hits=96/judge unavailable 后词法回退；`judge-timeout` 74006ms/hits=7/find 评分阶段超时后词法回退 | 首次具备真实链路数值；关闭时不发起辅助请求，失败/超时均降级且主轮完成 |
+| S2 子代理（1 轮扇出 2 子代理） | 输入 tokens / 子代理输入 | 187,808 / 63,186 | 168,760 / 42,426 | 上下文 -10.1%，子代理占用 -32.9% |
+| | TTFT p50/p95 | 154,002 / 154,002 | 75,721 / 75,721 | 端到端快 50.8% |
+| | 命中率 | 79.40% | 78.02% | -1.38pp，在 3pp 内 |
+| S3 等待（12s 后台任务 + wait） | 输入 tokens | 122,255 | 71,801 | -41.3% |
+| | TTFT p50/p95 | 52,122 / 52,122 | 33,418 / 33,418 | 快 35.9% |
+| | 单轮命中率（新线程冷前缀） | 88.89% | 69.35% | 冷口径比值；同线程连续跑为 99.39%→97.94%（-1.45pp，通过） |
+| | 唤醒 | 标记来自后台 stdout | 标记来自后台 stdout，`audit.summary.waitWakes=1` | 功能通过；300s 长窗仍未复现 |
+| S4 压缩（预热→填充→`/compact`） | 填充轮输入 / 命中 | 38,367 / 62.72% | 38,793 / 63.02% | +1.1% / +0.30pp |
+| | TTFT p50/p95（填充轮） | 11,964 / 25,690 | 4,062 / 11,613 | 快 66.0% / 54.8% |
+| | 墙钟 | 221,251ms | 77,431ms | before 侧含 60s 空闲兜底等待，非模型耗时 |
+| S6 辅助服务（4 路径） | 请求/输入/命中 | 六期前无对应能力 | 4 / 204,598 / 80.52%（稳态 91.49%） | 关闭/失败/超时三路径均不拖主轮；探针命中 0/96/7 |
 
-### 2.1 汇总
+> S6 的“前后对比”不成立：`agent.auxiliaryModelPolicy`、`find.judgeModel`、判官硬超时均为六期新增能力，基线侧无对应开关。本轮只记录 after 的真实链路数值。
 
-改造前汇总见 `omp-baseline-full.json`（13 请求、inputTokens 967162、整体命中率 92.78%）。
+### 3.3 S5 浏览器（未验证）
 
-本轮为逐场景独立进程采集，不合并为单一总量，避免把多轮预热与失败路径混入汇总；各项数值以 §2 为准。
+| 项 | before | after |
+|---|---|---|
+| 场景结果 | fail（300s 超时） | fail（300s 超时） |
+| 实际工具调用 | `read:2, bash:2, write:5` | `write:15, tool_search:1, grep:2` |
+| 是否调用 browser 工具 | 否 | 否 |
 
-## 3. 前置补齐与执行记录
+两侧模型都拒绝使用浏览器工具，转为写脚本静态抓取；after 的旧“pass”是 60s 空闲兜底判定，不是浏览器真实打开/截图。**S5 的浏览器打开 p95、快速读 p95、孤儿数本轮不能下结论**，记为环境/模型受限。历史 `omp-baseline-full.json` 的 browser 场景同样只有 `write:2`，从未证明 browser 工具被真实调用。
 
-本工作区初始缺失的前置已按仓库脚本补齐：
+### 3.4 工具场景（S7 辅助核对）
 
-```bash
-node scripts/download-binaries.js win32 x64
-node scripts/bundle-ide-tool.mjs
-```
+| 指标 | before | after | 判定 |
+|---|---|---|---|
+| 输入 tokens | 100,400 | 72,753 | -27.5% |
+| TTFT | 33,339ms | 22,659ms | -32.0% |
+| 单轮冷前缀命中率 | 73.43% | 65.45% | 比值口径下降；未命中 token 26,672→25,137（**更少**） |
+| 同线程连续跑命中率 | 96.51% | 97.95% | +1.44pp，通过 |
 
-- `download-binaries.js`：`rg.exe` 14.1.1 与 `bun.exe` 1.4.2 下载成功；`uv`、`mise` 因 github.com 连接超时失败，但 IDE 工具链不依赖二者，未阻塞采集。本轮直接复用本机已安装的 `resources/binaries/win32-x64`。
-- `bundle-ide-tool.mjs`：成功生成 `build/ide/dist/ide-tool-worker.js`，握手自检通过，工具清单包含 `read/security_scan/bash/edit/.../wait`。
-- 模型前置：调试 userData 使用本机已配置的 `ide-yuna-settings.json` 与 `yuanx-providers.json` 副本；默认模型裸 id 曾报 `model_not_found`，改用完整模型条目 id 后正常。
-- S6 探针前置：借用调试 userData 中非默认的 `custom-8a1a8903-635a-4e0b-88b9-e7c30124e2b7` 账户临时指向 `127.0.0.1` 探针端口，运行结束后还原原始 `baseUrl`；默认主模型账户未被改动。
+审计引用的“tools 97.08→65.38”正是把**同线程热轮的 before** 与**新线程冷轮的 after** 直接对比；同协议对比后不存在该回退。
 
-## 4. 采集命令
+### 3.5 长会话连续跑（补充口径）
 
-S1/S2/S5 为上一批采集（本轮未重跑）：
+同一线程连续跑 6 个场景（与历史 `omp-baseline-full.json` 同协议），before/after 各一次：
 
-```bash
-pnpm run omp:baseline -- --scenarios longtask --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4.json
-pnpm run omp:baseline -- --scenarios tools --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-tools.json
-pnpm run omp:baseline -- --scenarios subagent --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-subagent.json
-pnpm run omp:baseline -- --scenarios browser --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-browser.json
-```
+| 指标 | before | after |
+|---|---|---|
+| 请求数 / 失败 | 14 / 0 | 14 / 0 |
+| 总输入 tokens | 1,716,554 | 1,395,515（-18.7%） |
+| 总缓存读 tokens | 1,615,616 | 1,324,160 |
+| 会话整体命中率 | 94.45% | 95.24%（+0.79pp） |
+| 主轮 TTFT p50 / p95 | 14,699 / 293,528 | 9,893 / 269,601 |
+| S1 长任务命中率 | 91.07% | 84.43% |
 
-S3/S4/S6 为本轮复测：
+> 该协议下 S1 命中率受“跑之前 provider 前缀是否刚被同类请求预热”影响极大（两侧都可能首轮即命中），不作为缓存无回归主判据；缓存主判据见 §3.1 的同轮第 2 轮以后。
 
-```bash
-pnpm run omp:baseline -- --scenarios wait --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-wait.json
-pnpm run omp:baseline -- --scenarios compaction --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-compaction.json
-pnpm run omp:baseline -- --scenarios auxservice --model ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash --out docs/omp1期/evidence/omp-baseline-after-x4-aux.json
-```
+## 4. 与审计数值的差异说明
 
-## 5. 指标核对结论
+| 审计引用（旧 after 证据） | 本轮 after（同环境配对） | 差异原因 |
+|---|---|---|
+| longtask TTFT p95 14,552→39,868ms | 12,029~22,566ms（4 组） | 旧 after 采集时段 provider 更慢；本轮同代码复跑 p95 也跨 7,069~22,566ms |
+| subagent 27,511→113,678ms | 75,721ms | 旧 after 为另一时段；本轮 before 同环境为 154,002ms，after 反而更快 |
+| wait 9,821→29,611ms | 33,418ms（before 52,122ms） | 旧 before 是同线程热轮；本轮 before 同协议为 52,122ms |
+| compaction TTFT 5,614→15,016ms | 4,062 / 11,613ms（p50/p95） | 旧 before 只有 1 轮且无预热；本轮场景为预热+填充+压缩 |
+| browser 24,594→136,520ms | 未验证（两侧超时） | 旧数值来自未真实调用 browser 工具的轮次 |
+| 缓存 tools 97.08→65.38% | 96.51→97.95%（同协议） | before 热轮 vs after 冷轮的协议错配 |
+| 缓存 wait 97.99→49.91% | 99.39→97.94%（同协议） | 同上 |
+| 缓存 compaction 78.71→59.01% | 填充轮 62.72→63.02% | 旧 after 场景新增预热轮，整体比值口径改变 |
 
-- 本轮三次采集的 `audit.ok` 均为 true（账本/范围事实/延迟拆分/计数器自洽核对通过）。
-- S3 的 `audit.summary.waitWakes=1`，且回复标记只能来自后台 stdout，确认等待内核由任务结算事件唤醒；`waitTimeouts` 未触发。
-- S4 的 `audit.summary` 为 2 个主轮、0 失败；两轮均为热轮，压缩前填充轮读取 22,528 个缓存 token；`compactionTriggered` 核对通过。
-- S6 的 `audit.summary` 为 4 个主轮、0 失败；探针真实收到请求：失败路径 96 次、超时路径 7 次，关闭路径 0 次，与三条路径的设定一致。
-- S3/S4/S6 均未修改业务代码，改动仅限 `scripts/omp-baseline` 采集夹具与断言口径。
+## 5. 本轮修复的采集问题
 
-## 6. 未完成项与阻塞
+业务代码未改；以下均为采集夹具/脚本修复：
 
-- S3：上一轮 300s 未结算未复现。定位为采集夹具问题：2s 内联命令在 cmd.exe 下引号/路径解析不稳定，且后台任务常在 `wait` 调用前已结算，导致模型重试与轮次合并。改为独立 12s 脚本 + POSIX 相对路径 + 随机标记后，等待内核稳定通过；未发现需要修改的 wait 内核/async job 缺陷。
-- S4：同会话预热已补齐，压缩前填充轮命中率 63.74%，场景整体 59.01%，低于改造前 78.71%。原因是本轮填充轮新增内容占比更高、可复用前缀为 22,528 token；这是真实口径差异，不是回归。`/compact` 为本地命令，不产生额外模型请求，因此压缩后没有独立缓存指标。
-- S6：关闭/失败/超时三条路径已具备真实数值。超时与失败通过本地探针端点触发，验证的是判官传输层硬超时与失败降级，不等价于远端上游真实故障；若需远端故障样本，需要可复现的外部故障注入环境。
-- S1/S2/S5 本轮未重跑，表中数值仍是上一批真实采集；如需同一批次横向汇总，需要三个场景与本轮同环境重跑。
-- 本轮证据 JSON 的 `git.commit` 记录为 `281ee1fe4`（采集时 HEAD），脚本改动位于工作树；提交后以本文件与 JSON 的 `generatedAt` 为准。
+| 文件 | 修复 | 目的 |
+|---|---|---|
+| `scripts/omp-baseline/runtime.ts` | `OMP_BASELINE_DEV_PORT/CDP_PORT/INSPECT_PORT` 可覆盖；CDP 目标优先选 `/packages/ide/` 页面；目标轮询 20s | 避免连到本机其它 dev 实例或启动早期的空白页 |
+| `scripts/omp-baseline/setup.ts` | preload 等待 60s→120s | 连续冷启动时渲染层加载变慢不再误判失败 |
+| `scripts/omp-baseline/scenarios.ts` | S1 明确“不要调用任何工具、不要读写文件” | 防止模型偶发读写工作区污染单轮 token/命中率 |
+| `scripts/omp-baseline/metrics.ts` | 逐轮缓存摘要增加 `ttftMs`/`durationMs` | 冷/热轮延迟可按轮核对，不再只有聚合分位 |
+| `scripts/omp-baseline/runner.ts` | 结果增加消息形状摘要（role/字符数/meta 键） | 区分可见消息增长与不可见上下文注入 |
+| `scripts/omp-c8/collect.ts` + `inspector.ts` | 改为真实长会话采集 + 主进程 Inspector 采样 | C8 不再用归档 wire 重建或短切片微基准 |
 
-本文件与 `omp-baseline-after-x4*.json` 均未包含推测或估算数值。
+## 6. 判定汇总
+
+| §2.2 指标 | 本轮判定 | 依据 |
+|---|---|---|
+| TTFT p50/p95 ≤ 基线 +5% | **未通过判定（环境受限）** | 同代码复跑 p50 波动 ±31%~47%，配对方向不一致；无代码级证据 |
+| 缓存命中不得低于 82.34%，整体下降 ≤3pp | **通过** | 4 组 S1 稳态 -2.12~+2.72pp；S2 -1.38pp；S3 同协议 -1.45pp；S4 +0.30pp |
+| 首轮后命中率 ≥90% | **临界** | S1 after 稳态 88.75%~93.17%；3/4 组 ≥89.94% |
+| 上下文 token/轮 ≤ 基线 +5% | **部分未达标** | 中位数 +4.3%；1 组 +15.5%（不可见逐轮注入/推理回放，非可见消息） |
+| 压缩触发次数不增加 | **通过** | 真实 `/compact` 1 次；未出现连续重压；填充轮命中率持平 |
+| 事件循环 p95 ≤20ms、最大 ≤50ms | **通过** | C8 真实压缩 p95 7ms、最大 39~45ms |
+| 浏览器打开/快速读 p95 | **未验证** | S5 两侧均未调用 browser 工具 |
+| 子代理 spawn p95 ≤2s | **未实测** | S2 只采端到端；spawn 分位仍以 S10/W3 证据为边界 |
+
+## 7. 复现与后续建议
+
+1. TTFT 5% 线：建议在固定出口网络、固定 provider 时段，连续跑 N≥10 组 A/B（每侧独立进程+新线程），用中位数与配对差值分布判定；当前单机样本不足以压到 5%。
+2. S5：需要在模型稳定选 browser 工具的配置下重测，或改为直接调用 `browser` RPC 采集打开/截图/observe 分位（不依赖模型选工具）。
+3. C8 的 >128k 输入缓存归零（§C8 文档）需要 provider 侧确认缓存上限；若为应用侧裁剪，需补缓存断点回归。
+4. 逐轮不可见上下文增长建议在 `contextReportCore` 中增加“注入块来源/字节”明细，避免只看到 `inputTokens` 增长而无法归因。
+
+本文件所有数值均来自本轮真实采集 JSON，未使用估算或回填。

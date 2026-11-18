@@ -132,6 +132,8 @@ describe('omp-baseline metrics', () => {
     expect(cache.turns.map((turn) => turn.hitRate)).toEqual([0, 90, 95, null]);
     expect(cache.turns[0]).toMatchObject({ cold: true, warm: false });
     expect(cache.turns[1]).toMatchObject({ cold: false, warm: true });
+    // info 逐轮 ttft/duration 必须保留，冷热轮延迟判定依赖该字段
+    expect(cache.turns[0]).toMatchObject({ ttftMs: 50, durationMs: 100 });
   });
 
   it('递归统计结构化工具调用片段', () => {

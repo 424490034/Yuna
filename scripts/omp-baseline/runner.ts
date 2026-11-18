@@ -10,9 +10,33 @@ import {
 import type {
   ScenarioDefinition,
   ScenarioDeps,
+  ScenarioMessageShape,
   ScenarioOutcome,
   ScenarioResult,
 } from './scenarioTypes';
+
+/** 汇总消息形状，用于判断每轮上下文注入是否增长。 */
+export function summarizeMessageShapes(messages: unknown[]): ScenarioMessageShape[] {
+  return messages.map((message) => {
+    if (typeof message !== 'object' || message === null) {
+      return { role: '', chars: 0, metaKeys: [] };
+    }
+    const record = message as Record<string, unknown>;
+    const role = typeof record.role === 'string' ? record.role : '';
+    const content = record.content;
+    const chars =
+      typeof content === 'string'
+        ? content.length
+        : Array.isArray(content)
+          ? JSON.stringify(content).length
+          : 0;
+    const meta =
+      typeof record.meta === 'object' && record.meta !== null && !Array.isArray(record.meta)
+        ? Object.keys(record.meta as Record<string, unknown>)
+        : [];
+    return { role, chars, metaKeys: meta };
+  });
+}
 
 /** 比较前后工具调用计数，取本次场景新增值。 */
 function diffToolCalls(before: ToolCallCounts, after: ToolCallCounts): ToolCallCounts {
@@ -57,6 +81,7 @@ async function runOne(def: ScenarioDefinition, deps: ScenarioDeps): Promise<Scen
     latency: aggregateLatencyTurns(latencyTurns),
     toolCalls: diffToolCalls(beforeTools, countToolCalls(newMessages)),
     thread: readThreadCacheMetrics(after.thread),
+    messages: summarizeMessageShapes(newMessages),
   };
 }
 
