@@ -109,6 +109,25 @@ describe('buildDiscussionMessages', () => {
     expect(first.content.length).toBeLessThan(8200);
   });
 
+  it('text+attachment 同传：正文 + [附件] 名行 + 内容，名行不重复', () => {
+    // info 回合组装形态：text 已含 [附件] 名行（chat.ts textParts 拼接）
+    const withHeader = makeMsg({
+      id: 'a',
+      text: '看下这个文件\n[附件] b.md',
+      attachment: { name: 'b.md', content: '# 附件正文' },
+    });
+    const out1 = buildDiscussionMessages([withHeader]);
+    expect(out1[0]?.content).toBe('看下这个文件\n[附件] b.md\n# 附件正文');
+    // info 历史直接构造形态：text 不含名行
+    const noHeader = makeMsg({
+      id: 'b',
+      text: '看下这个文件',
+      attachment: { name: 'c.md', content: '# 另一份正文' },
+    });
+    const out2 = buildDiscussionMessages([noHeader]);
+    expect(out2[0]?.content).toBe('看下这个文件\n[附件] c.md\n# 另一份正文');
+  });
+
   it('尾块 [当前讨论状态] 存在且为 user 角色', () => {
     const out = buildDiscussionMessages([makeMsg()], makeRail());
     const last = out[out.length - 1];

@@ -24,14 +24,14 @@ function makeHost(options?: {
   host: DiscussionTurnHost;
   events: DiscussionEvent[];
   messages: DiscussionMessage[];
-  railSets: number;
+  railSetCount: () => number;
   ttsEnqueued: Array<{ sentence: string; epoch: number }>;
 } {
   const events: DiscussionEvent[] = [];
   const messages: DiscussionMessage[] = [
     { id: 'u0', role: 'user', kind: 'text', text: '开场' },
   ];
-  const railSets: { count: number } = { count: 0 };
+  let railSetCount = 0;
   const ttsEnqueued: Array<{ sentence: string; epoch: number }> = [];
   let idSeq = 1;
   const host: DiscussionTurnHost = {
@@ -59,7 +59,7 @@ function makeHost(options?: {
     getTtsEpoch: () => 3,
     getAbortSignal: () => options?.abortSignal,
     setRail: () => {
-      railSets.count += 1;
+      railSetCount += 1;
     },
   };
   // info id 序列注入：闭包计数让每条新消息拿到独立 id
@@ -71,10 +71,8 @@ function makeHost(options?: {
     }
     originalAdd(msg);
   };
-  return { host, events, messages, railSets: railSets.count, ttsEnqueued };
+  return { host, events, messages, railSetCount: () => railSetCount, ttsEnqueued };
 }
-// info railSets 返回的是快照值，断言时改用 host 广播事件判断；保留字段避免破坏形状
-void 0;
 
 /** 构造 mock streamText：逐 delta 吐出指定文本片段 */
 function makeStream(parts: string[]): DiscussionTurnDeps['streamText'] {
@@ -149,21 +147,16 @@ describe('runDiscussionTurn', () => {
   });
 
   it('Rail 提取成功 → setRail + rail 广播', async () => {
-    const { host, events, railSets } = makeHost();
-    let setRailCalled = 0;
-    host.setRail = () => {
-      setRailCalled += 1;
-    };
+    const { host, events, railSetCount } = makeHost();
     const deps: DiscussionTurnDeps = {
       streamText: makeStream(['回复。']),
       generateOnce: async () => railJson(),
     };
     await runDiscussionTurn(host, { text: '问题' }, deps);
-    expect(setRailCalled).toBe(1);
+    expect(railSetCount()).toBe(1);
     const railEvents = events.filter((e): e is Extract<DiscussionEvent, { type: 'rail' }> => e.type === 'rail');
     expect(railEvents.length).toBe(1);
     expect(railEvents[0]?.rail.focus).toBe('新焦点');
-    expect(railSets).toBe(0);
   });
 
   it('Rail 提取失败 → 无 rail 广播', async () => {
@@ -268,5 +261,89 @@ describe('runDiscussionTurn', () => {
     expect(first?.attachment?.name).toBe('a.md');
     const msgEvents = events.filter((e) => e.type === 'message');
     expect(msgEvents.length).toBe(2);
+  });
+
+  it('generateOnce（Rail 提取/变更检测）收到含历史的 messages', async () => {
+    const { host } = makeHost({ rootQuestion: '旧根问题' });
+    const seen: Array<{ prompt: string; messages: { role: string; content: string }[] | undefined }> = [];
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['回复。']),
+      generateOnce: async (params) => {
+        seen.push({ prompt: params.prompt, messages: params.messages });
+        if (params.prompt.includes('changed')) {
+          return '{"changed":false,"newQuestion":""}';
+        }
+        return railJson();
+      },
+    };
+    await runDiscussionTurn(host, { text: '这轮问题' }, deps);
+    // info Rail 提取与变更检测都应携带对话历史（修复前仅 system+prompt，LLM 看不到对话）
+    expect(seen.length).toBe(2);
+    for (const call of seen) {
+      expect(call.messages).toBeDefined();
+      expect(call.messages?.length).toBeGreaterThanOrEqual(2);
+      const contents = call.messages?.map((m) => m.content).join('\n');
+      expect(contents).toContain('开场');
+      expect(contents).toContain('这轮问题');
+      expect(contents).toContain('回复。');
+    }
+    // info 两条辅助生成 prompt 均不含 [当前讨论状态] 尾块（尾块仅注入流式消息）
+    expect(seen[0]?.prompt).not.toContain('[当前讨论状态]');
+    expect(seen[1]?.prompt).not.toContain('[当前讨论状态]');
+  });
+
+  it('流式 streamText 消息含 Rail 状态尾块', async () => {
+    const { host } = makeHost();
+    let streamMessages: { role: string; content: string }[] = [];
+    const baseStream = makeStream(['回复。']);
+    const deps: DiscussionTurnDeps = {
+      streamText: (params) => {
+        streamMessages = params.messages;
+        return baseStream(params);
+      },
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '问题' }, deps);
+    const last = streamMessages[streamMessages.length - 1];
+    expect(last?.role).toBe('user');
+    expect(last?.content).toContain('[当前讨论状态]');
+    expect(last?.content).toContain('导出数据流');
+  });
+
+  it('text+attachment 同传：LLM 输入含正文与附件内容', async () => {
+    const { host } = makeHost();
+    let streamMessages: { role: string; content: string }[] = [];
+    const baseStream = makeStream(['收到。']);
+    const deps: DiscussionTurnDeps = {
+      streamText: (params) => {
+        streamMessages = params.messages;
+        return baseStream(params);
+      },
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '看下这个文件', attachment: { name: 'b.md', content: '# 附件正文' } }, deps);
+    // info 最后一条真实用户消息（排除 Rail 状态尾块——同为 user 角色）
+    const lastUser = streamMessages.filter((m) => m.role === 'user' && !m.content.startsWith('[当前讨论状态]')).at(-1);
+    expect(lastUser?.content).toContain('看下这个文件');
+    expect(lastUser?.content).toContain('[附件] b.md');
+    expect(lastUser?.content).toContain('# 附件正文');
+    // info 附件名行不重复出现（text 已含名行时不再二次追加）
+    expect(lastUser?.content.split('[附件] b.md').length).toBe(2);
+  });
+
+  it('Rail 提取后中断 → 不启动变更检测', async () => {
+    const controller = new AbortController();
+    const { host, events } = makeHost({ rootQuestion: '旧根问题', abortSignal: controller.signal });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['回复。']),
+      generateOnce: async () => {
+        // info Rail 提取期间外部打断（覆盖 await 后、变更检测启动前的 abort 检查）
+        controller.abort();
+        return railJson();
+      },
+    };
+    await runDiscussionTurn(host, { text: '转向' }, deps);
+    expect(events.some((e) => e.type === 'rail')).toBe(true);
+    expect(events.some((e) => e.type === 'pending-change')).toBe(false);
   });
 });

@@ -68,17 +68,23 @@ function splitSentences(text: string): string[] {
   return parts;
 }
 
-/** 将单条消息转为 LLM 文本（file 消息展开 [附件] 块并截断） */
+/** 将单条消息转为 LLM 文本：纯文本直出；file 展开附件块；text+attachment 同传时正文后接附件内容 */
 function messageToContent(msg: DiscussionMessage): string {
   if (msg.kind === 'file' && msg.attachment) {
-    const content = msg.attachment.content.slice(0, ATTACHMENT_MAX_CHARS);
-    return `[附件] ${msg.attachment.name}\n${content}`;
+    // info file 消息：附件名 + 内容（前 8000 字截断）
+    return `[附件] ${msg.attachment.name}\n${msg.attachment.content.slice(0, ATTACHMENT_MAX_CHARS)}`;
+  }
+  if (msg.attachment) {
+    // info text+attachment 同传（Task 6 修复）：正文 + [附件] 名行 + 内容，避免附件正文丢失；名行已含在 text 末尾时不重复
+    const header = `[附件] ${msg.attachment.name}`;
+    const head = msg.text.endsWith(header) ? msg.text : `${msg.text}\n${header}`;
+    return `${head}\n${msg.attachment.content.slice(0, ATTACHMENT_MAX_CHARS)}`;
   }
   return msg.text;
 }
 
 /** Rail 上下文摘要块（消息尾注入，让模型延续最新语境） */
-function railSummaryBlock(rail: DiscussionRail): string {
+export function railSummaryBlock(rail: DiscussionRail): string {
   return [
     '[当前讨论状态]',
     `- 当前焦点：${rail.focus || '未锁定'}`,

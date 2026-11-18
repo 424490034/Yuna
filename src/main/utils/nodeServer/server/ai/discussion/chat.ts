@@ -15,6 +15,7 @@ import {
   buildRailExtractionPrompt,
   parseChangeDetection,
   parseRailJson,
+  railSummaryBlock,
 } from './prompts';
 
 /** 回合输入 */
@@ -55,10 +56,15 @@ export interface DiscussionTurnDeps {
     messages: { role: 'user' | 'assistant'; content: string }[];
     abortSignal?: AbortSignal;
   }) => AsyncIterable<{ type: 'text-delta'; textDelta: string }>;
-  /** 辅助单次生成（Rail 提取/变更检测；默认 generateText 包装） */
-  generateOnce: (params: { system: string; prompt: string; abortSignal?: AbortSignal }) => Promise<string>;
-  /** 模型标签（Rail 芯片展示） */
-  modelLabel?: string;
+  /** 辅助单次生成（Rail 提取/变更检测；默认 generateText 包装，messages 为对话历史） */
+  generateOnce: (params: {
+    system: string;
+    prompt: string;
+    messages?: { role: 'user' | 'assistant'; content: string }[];
+    abortSignal?: AbortSignal;
+  }) => Promise<string>;
+  /** 模型标签（Rail 芯片展示；getter 惰性求值，调用时才解析当前模型） */
+  getModelLabel?: () => string;
 }
 
 /** 根问题未锁定哨兵值（未锁定时不做变更检测） */
@@ -126,8 +132,11 @@ export async function runDiscussionTurn(
 
   const rail = host.getRail();
   const system = buildDiscussionSystemPrompt(host.getDepth(), rail);
-  // info LLM 输入取追加用户消息后的完整历史（含本轮消息，剥离 discarded/截断边界）+ Rail 尾块
-  const llmMessages = toTurnMessages(buildDiscussionMessages(host.getMessages(), rail));
+  // info 流式输入：追加用户消息后的完整历史（剥离 discarded/截断边界）+ Rail 状态尾块
+  const llmMessages = [
+    ...toTurnMessages(buildDiscussionMessages(host.getMessages())),
+    { role: 'user' as const, content: railSummaryBlock(rail) },
+  ];
   const turnId = makeTurnId();
   const segmenter = new SentenceSegmenter();
   const ttsEpoch = host.getTtsEpoch();
@@ -176,11 +185,12 @@ export async function runDiscussionTurn(
   host.addMessage(assistantMsg);
   host.broadcast({ type: 'message', message: assistantMsg });
 
-  // info Rail 提取：await 完成（失败保持原 rail 不广播）
+  // info Rail 提取：await 完成（携带含 assistant 回复的对话历史；失败保持原 rail 不广播）
   try {
     const railText = await deps.generateOnce({
       system,
       prompt: buildRailExtractionPrompt(rail),
+      messages: toTurnMessages(buildDiscussionMessages(host.getMessages())),
       abortSignal,
     });
     const nextRail = parseRailJson(railText);
@@ -190,6 +200,11 @@ export async function runDiscussionTurn(
     }
   } catch {
     // info Rail 提取失败保持原 rail，不打断回合
+  }
+
+  // info Rail 提取后再查中断：已打断则不启动变更检测（Minor 修复：await 后补 abort 检查）
+  if (abortSignal?.aborted) {
+    return;
   }
 
   // info 根问题变更检测：仅锁定后执行；后台并行不阻塞回合返回，8s 超时放弃
@@ -213,6 +228,7 @@ async function detectRootQuestionChange(
     const text = await deps.generateOnce({
       system,
       prompt: buildChangeDetectionPrompt(rail.rootQuestion),
+      messages: toTurnMessages(buildDiscussionMessages(host.getMessages())),
       abortSignal: combined,
     });
     const change = parseChangeDetection(text);
