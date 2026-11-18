@@ -116,7 +116,7 @@ describe('IntegrationView', () => {
     expect(screen.getByText('扩展集成')).toBeInTheDocument();
     expect(screen.getByText('http://127.0.0.1:17832')).toBeInTheDocument();
     expect(screen.getByText('ws://127.0.0.1:17832/ws')).toBeInTheDocument();
-    expect(screen.getByText(/安装浏览器扩展后/)).toBeInTheDocument();
+    expect(screen.getByText(/安装 Yuna 浏览器扩展后/)).toBeInTheDocument();
     expect(screen.getByText(/安装 install-0001/)).toBeInTheDocument();
     expect(screen.getByText('在线')).toBeInTheDocument();
   });

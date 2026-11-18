@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as packageDigest from '../packageDigest';
 import { computePackageDigest } from '../packageDigest';
 import { verifyPackageIntegrity } from '../packageIntegrity';
 
@@ -71,8 +72,9 @@ describe('package integrity', () => {
     const root = await createTempDir();
     const directory = await writePackage(path.join(root, 'pkg'));
     const digest = await computePackageDigest(directory);
+    // info 摘要计算抛错即等价于包内文件读取异常，同时避免直接改写 node:fs/promises 的共享对象
     jest
-      .spyOn(fsp, 'readFile')
+      .spyOn(packageDigest, 'computePackageDigest')
       .mockRejectedValueOnce(new Error('读取失败'));
     const result = await verifyPackageIntegrity(directory, digest);
     expect(result.status).toBe('error');

@@ -216,8 +216,8 @@ describe('WallpaperAiDrawer', () => {
     expect(shell).toHaveAttribute('data-storage-key', 'wallpaper-ai-drawer-width');
     expect(shell).toHaveAttribute('data-visible', 'true');
     expect(shell).toHaveAttribute('data-feature-label', 'WallpaperAiDrawer');
-    // info 壳主题来自主应用主题上下文（默认浅色）
-    expect(shell).toHaveAttribute('data-theme', 'dark');
+    // info 壳主题来自主应用主题上下文（未注入 Provider 时为默认浅色）
+    expect(shell).toHaveAttribute('data-theme', 'white');
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     fireEvent.click(screen.getByLabelText('common.close'));

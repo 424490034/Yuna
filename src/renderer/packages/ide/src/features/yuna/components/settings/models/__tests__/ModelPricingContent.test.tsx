@@ -90,6 +90,8 @@ jest.mock('../../../../hooks/useCostDashboard', () => ({
 			daily: [],
 			byModel: [],
 			byProvider: [],
+			byPurpose: [],
+			pricing: [],
 			details: [],
 		},
 		loading: false,
