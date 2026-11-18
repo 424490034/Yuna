@@ -59,7 +59,7 @@ export function startPcmStream(sampleRate: number): boolean {
   if (clients.size === 0) {
     return false;
   }
-  broadcast({ type: 'stop' });
+  // info 分片合成会多次调用会话说起：不在这里清空队列，避免切断上一片
   broadcast({
     type: 'start',
     sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 24_000,

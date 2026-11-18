@@ -112,16 +112,17 @@ export class PcmStreamPlayer {
     this.#applyGain();
   }
 
-  /** 开始一段连续流 */
+  /** 开始一段连续流（已排定的后续分片继续保持连续） */
   #start(sampleRate: number): void {
-    this.stop();
     this.#sampleRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : DEFAULT_SAMPLE_RATE;
     const context = this.#ensureContext();
     if (!context) {
       return;
     }
-    // info 留出少量调度余量，避免首片与设备时钟竞争
-    this.#nextTime = context.currentTime + 0.02;
+    // info 分片合成会多次开始同一段流：仍在排程内时保留时间线，避免切断上一片
+    if (this.#nextTime <= context.currentTime) {
+      this.#nextTime = context.currentTime + 0.02;
+    }
     this.#applyGain();
     void context.resume().catch(() => undefined);
   }

@@ -129,8 +129,9 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
     systemTtsHost.speak(chunk, 0, options);
-  // info 手动朗读抢占：先取消流式自动朗读，避免两路语音叠加
+  // info 手动朗读抢占：先取消流式自动朗读与旧 PCM 队列，避免两路语音叠加
   cancelStreamingReadAloud();
+  stopPcmStream();
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {
@@ -158,6 +159,7 @@ export async function ideVoiceStreamStart(
 ): Promise<IdeVoiceRpcResp> {
   const body = props?.requestBody?.body ?? {};
   const entry = isTtsEntryId(body.entry) ? body.entry : undefined;
+  stopPcmStream();
   streamingVocalizer.begin(entry ? { entry } : {});
   return { ok: true };
 }

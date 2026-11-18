@@ -90,6 +90,10 @@ describe('PcmStreamPlayer', () => {
     expect(context.sources[0].start).toHaveBeenCalledWith(10.02);
     expect(context.sources[1].start).toHaveBeenCalledWith(10.03);
     expect(player.scheduledUntil).toBeCloseTo(10.04);
+
+    // info 分片合成重复 start 不切断已排程时间线
+    player.handle({ type: 'start', sampleRate: 24_000 });
+    expect(player.scheduledUntil).toBeCloseTo(10.04);
   });
 
   it('增益调整与停止立即生效', () => {

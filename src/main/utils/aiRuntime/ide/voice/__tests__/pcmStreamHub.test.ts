@@ -38,15 +38,14 @@ describe('pcmStreamHub', () => {
     stopPcmStream();
 
     expect(frames.map((frame) => frame.type)).toEqual([
-      'stop',
       'start',
       'chunk',
       'end',
       'gain',
       'stop',
     ]);
-    expect(frames[1]).toMatchObject({ type: 'start', sampleRate: 24_000 });
-    expect(frames[4]).toMatchObject({ type: 'gain', gain: 0.25 });
+    expect(frames[0]).toMatchObject({ type: 'start', sampleRate: 24_000 });
+    expect(frames[3]).toMatchObject({ type: 'gain', gain: 0.25 });
 
     unsubscribe();
     expect(getPcmStreamClientCount()).toBe(0);

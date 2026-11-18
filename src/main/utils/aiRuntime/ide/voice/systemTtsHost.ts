@@ -22,6 +22,7 @@ import { createSystemTtsEngine, type SystemSpeakParams } from './ttsEngines/syst
 import { getActiveWavPlaybackPid } from './ttsEngines/playAudio';
 import type { TtsEngine, TtsSpeakOptions } from './ttsEngines/types';
 import { setProcessAudioGain } from './audioSessionGain';
+import { stopPcmStream } from './pcmStreamHub';
 
 /** 单段朗读参数（音色 / 语速） */
 export type TtsSegmentOptions = TtsSpeakOptions;
@@ -352,6 +353,8 @@ export function createSystemTtsHost(
     stop(): void {
       queue.stop();
       runner.stop?.();
+      // info 新一段朗读开始时同步清空渲染层连续 PCM 队列，避免上一段残留
+      stopPcmStream();
       for (const waiter of waiters.values()) {
         waiter.resolve();
       }
