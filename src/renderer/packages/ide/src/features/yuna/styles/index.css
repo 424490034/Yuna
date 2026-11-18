@@ -41880,5 +41880,168 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-settings-collab-connection--error {
-	color: var(--void-status-danger-text);
+        color: var(--void-status-danger-text);
+}
+
+/* info 语音讨论「生效配置」区块：卡片 + 单选 + 在线表单，仅用 --void-* 令牌 */
+.ref-discussion-voice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg, 12px);
+  background: var(--void-bg-1);
+}
+
+/* 区块标题（14px/600，沿用卡片标题规格） */
+.ref-discussion-voice-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+  line-height: 1.45;
+}
+
+/* 区块说明（12px/弱化色） */
+.ref-discussion-voice-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  line-height: 1.45;
+}
+
+/* 单选组容器 */
+.ref-discussion-voice-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 单选按钮 */
+.ref-discussion-voice-mode-btn {
+  appearance: none;
+  padding: 6px 14px;
+  border: 1px solid var(--void-border);
+  border-radius: 999px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+/* 单选按钮选中态 */
+.ref-discussion-voice-mode-btn.is-selected {
+  border-color: var(--void-accent);
+  background: var(--void-accent-soft);
+  color: var(--void-fg-0);
+}
+
+/* 单选按钮禁用态 */
+.ref-discussion-voice-mode-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 在线表单容器 */
+.ref-discussion-voice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 字段行（标签 + 控件纵向排布） */
+.ref-discussion-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 字段标签（12px/次级前景） */
+.ref-discussion-voice-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--void-fg-2);
+  line-height: 1.5;
+}
+
+/* 文本/密码输入框 */
+.ref-discussion-voice-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 360px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md, 10px);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.35;
+}
+
+/* 输入框聚焦态 */
+.ref-discussion-voice-input:focus {
+  outline: none;
+  border-color: var(--void-input-focus-border, var(--void-fg-3));
+  box-shadow: var(--void-input-focus-shadow, none);
+}
+
+/* 语速数字输入框（窄宽度） */
+.ref-discussion-voice-input--speed {
+  max-width: 96px;
+}
+
+/* 本地/系统模式说明文案 */
+.ref-discussion-voice-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--void-fg-2);
+  line-height: 1.5;
+}
+
+/* 操作行（测试连接按钮 + 结果文案） */
+.ref-discussion-voice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 测试连接按钮 */
+.ref-discussion-voice-test-btn {
+  appearance: none;
+  padding: 6px 14px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md, 10px);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+/* 测试连接按钮禁用（loading 期间） */
+.ref-discussion-voice-test-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 测试结果成功文案 */
+.ref-discussion-voice-result--ok {
+  font-size: 12px;
+  color: var(--void-success, var(--void-accent));
+}
+
+/* 测试结果失败文案 */
+.ref-discussion-voice-result--fail {
+  font-size: 12px;
+  color: var(--void-danger, var(--void-accent));
 }

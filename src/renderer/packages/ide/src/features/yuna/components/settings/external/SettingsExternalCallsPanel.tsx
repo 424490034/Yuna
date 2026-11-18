@@ -21,6 +21,7 @@ import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '.
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { VoiceSynthesisSection } from '../general/VoiceSynthesisSection';
 import { GeneralVoiceInputFields } from '../general/GeneralVoiceInputFields';
+import { DiscussionVoiceSection } from './DiscussionVoiceSection';
 
 /** 外部调用 tab id */
 export type ExternalCallsTabId = 'browser' | 'computer' | 'tts' | 'stt';
@@ -307,11 +308,17 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
         ) : null}
       </SettingsTabBody>
       <SettingsTabBody hidden={tab !== 'tts'}>
-        {visited.has('tts') ? <VoiceSynthesisSection shell={shell} /> : null}
+        {visited.has('tts') ? (
+          <div className="ref-settings-panel">
+            <DiscussionVoiceSection kind="tts" shell={shell} />
+            <VoiceSynthesisSection shell={shell} />
+          </div>
+        ) : null}
       </SettingsTabBody>
       <SettingsTabBody hidden={tab !== 'stt'}>
         {visited.has('stt') ? (
           <div className="ref-settings-panel">
+            <DiscussionVoiceSection kind="stt" shell={shell} />
             <GeneralVoiceInputFields shell={shell} />
           </div>
         ) : null}
