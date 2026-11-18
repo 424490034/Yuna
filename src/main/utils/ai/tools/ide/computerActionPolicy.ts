@@ -13,7 +13,7 @@ export type ComputerActionTier = 'read' | 'exec';
  * - 仅能力探测为固定观察动作；模型无法通过入参扩充该名单
  * - 桌面脚本 run 不在白名单内：脚本可含任意写操作
  */
-export const COMPUTER_READONLY_ACTION_NAMES: readonly string[] = ['capabilities'];
+export const COMPUTER_READONLY_ACTION_NAMES: readonly string[] = ['capabilities', 'close'];
 
 /** 能力动作缺省超时预算（秒）：与上游桌面动作默认预算一致 */
 export const CAPABILITY_ACTION_DEFAULT_TIMEOUT_SEC = 120;

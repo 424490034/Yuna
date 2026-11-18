@@ -42,3 +42,26 @@ describe('无头渠道 desktopControl 门', () => {
     }
   });
 });
+
+describe('无头渠道 online computer 门', () => {
+  /** 以线上 computer 工具名判定 */
+  function decideComputer(action: string) {
+    return resolveChannelHeadlessDecision({
+      toolName: 'computer',
+      input: { action },
+      policy: 'permissive',
+      safety: SAFETY,
+    });
+  }
+
+  it('只允许只读能力探测与关闭会话', () => {
+    expect(decideComputer('capabilities').proceed).toBe(true);
+    expect(decideComputer('close').proceed).toBe(true);
+  });
+
+  it('方法链与脚本一律拒绝', () => {
+    for (const action of ['call', 'run']) {
+      expect(decideComputer(action).proceed).toBe(false);
+    }
+  });
+});

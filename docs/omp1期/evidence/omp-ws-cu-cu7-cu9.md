@@ -1,5 +1,7 @@
 # WS-CU 第三批 CU7~CU9 验收记录
 
+> 统一入口补齐见 [omp-ws-cu-unified-entry.md](./omp-ws-cu-unified-entry.md)；线上 `computer` 已改为本地后端，不再走 worker。
+
 > 日期：2026-11-18
 > 分支：`port/omp-w14-cu`，起点提交 `40a07ea41`
 > 环境：Windows 11 交互式桌面，单显示器 2560x1080，缩放 100%，Node v24.13.0

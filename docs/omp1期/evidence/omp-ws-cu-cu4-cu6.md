@@ -1,5 +1,7 @@
 # WS-CU 第二批 CU4~CU6 验收记录
 
+> 统一入口补齐见 [omp-ws-cu-unified-entry.md](./omp-ws-cu-unified-entry.md)；孤儿 `desktopInspect`/`desktopControl` 已移除。
+
 > 日期：2026-11-18
 > 范围：桌面输入动作、安全门、输入 worker 监督
 > 环境：Windows 11 交互式桌面，单显示器 2560x1080，缩放 100%

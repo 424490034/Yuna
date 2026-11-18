@@ -86,11 +86,13 @@ const WRITE_TOOLS = new Set([
   'generateDailyReport',
   // info 桌面输入注入：默认逐次审批，独立审批键为 computer.control
   'desktopControl',
+  'computer',
 ]);
 
 /** 工具名 → 独立审批键（规则匹配时两个键都参与，任一命中即生效） */
 const APPROVAL_KEY_ALIASES: Readonly<Record<string, string>> = {
   desktopControl: 'computer.control',
+  computer: 'computer.control',
 };
 
 /** 按规则表从后往前匹配工具名，未命中返回 null */
