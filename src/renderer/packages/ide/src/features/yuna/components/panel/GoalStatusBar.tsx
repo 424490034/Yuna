@@ -1,18 +1,19 @@
-/** GoalStatusBar — 线程目标状态条：目标原文、token 预算与运行态。 */
+/** GoalStatusBar — 线程目标状态条：目标原文、token 预算、运行态与用户停止入口 */
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
+import { App } from 'antd';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TFunction } from '../../i18n';
 import { useGoalState } from '../../hooks/useGoalState';
 import type { GoalStatus } from '../../types/goalTypes';
 
-/** 组件参数 */
+/** 组件属性 */
 interface Props {
   /** 当前会话线程 */
   threadId?: string;
 }
 
-/** 目标状态文案 */
+/** 目标状态的文案 */
 function statusLabel(t: TFunction, status: GoalStatus): string {
   switch (status) {
     case 'active':
@@ -30,10 +31,11 @@ function statusLabel(t: TFunction, status: GoalStatus): string {
   }
 }
 
-/** 目标状态条（无目标时不占位） */
+/** 目标状态条（无目标时返回占位空） */
 export function GoalStatusBar({ threadId }: Props) {
   const { t } = useI18n();
-  const state = useGoalState(threadId);
+  const { message } = App.useApp();
+  const { state, stopping, stop } = useGoalState(threadId);
   /** 预算展示数据 */
   const budget = useMemo(() => {
     const goal = state?.goal;
@@ -52,10 +54,23 @@ export function GoalStatusBar({ threadId }: Props) {
     };
   }, [state]);
 
+  /** 停止当前目标（失败给出可见提示） */
+  const handleStop = useCallback(() => {
+    void stop().then((ok) => {
+      if (!ok) {
+        message.error(t('agent.goal.stopFailed'));
+      }
+    });
+  }, [message, stop, t]);
+
   if (!state || state.goal.status === 'dropped') {
     return null;
   }
   const goal = state.goal;
+  /** 仅运行中的目标可停止 */
+  const canStop =
+    state.enabled &&
+    (goal.status === 'active' || goal.status === 'budget-limited');
   return (
     <div
       className="ref-goal-status"
@@ -90,6 +105,20 @@ export function GoalStatusBar({ threadId }: Props) {
               max={budget.total}
             />
           ) : null}
+        </div>
+      ) : null}
+      {canStop ? (
+        <div className="ref-goal-status-actions">
+          <button
+            type="button"
+            className="ref-goal-status-stop"
+            data-loading={stopping ? 'true' : 'false'}
+            disabled={stopping}
+            aria-busy={stopping}
+            onClick={handleStop}
+          >
+            {stopping ? t('agent.goal.stopping') : t('agent.goal.stop')}
+          </button>
         </div>
       ) : null}
     </div>

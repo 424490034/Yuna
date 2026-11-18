@@ -8,6 +8,7 @@ import {
   GOAL_CONTEXT_OPEN,
 } from '../goalInjection';
 import { GoalModeState } from '../goalModeCore';
+import { appendTurnContextToLastUser } from '../../chat/turnContextCore';
 
 /** 构造状态基线 */
 function makeState(status: GoalModeState['goal']['status']): GoalModeState {
@@ -64,5 +65,30 @@ describe('buildGoalInjectionSection', () => {
 
   it('非 active → 空串（不注入）', () => {
     expect(buildGoalInjectionSection(makeState('paused'), true)).toBe('');
+    expect(buildGoalInjectionSection(makeState('complete'), true)).toBe('');
+    expect(buildGoalInjectionSection(makeState('dropped'), true)).toBe('');
+  });
+
+  it('注入只追加末条 user 尾部：system 前缀逐字节不变、原历史不被改写', () => {
+    const system = 'SYSTEM PREFIX: stable instructions';
+    const history = [
+      { role: 'system', content: system },
+      { role: 'user', content: '第一条用户消息' },
+      { role: 'assistant', content: '第一条回复' },
+      { role: 'user', content: '第二条用户消息' },
+    ];
+    const section = buildGoalInjectionSection(makeState('active'), false);
+    const injected = appendTurnContextToLastUser(history, section);
+
+    expect(injected[0]).toEqual(history[0]);
+    expect(injected[0].content).toBe(system);
+    expect(injected[1]).toEqual(history[1]);
+    expect(injected[2]).toEqual(history[2]);
+    expect(injected[3].content.startsWith('第二条用户消息')).toBe(true);
+    expect(injected[3].content.endsWith(section)).toBe(true);
+    // info 单次注入仅追加一个 goal-mode-context 段
+    expect(injected[3].content.split('<goal-mode-context>')).toHaveLength(2);
+    // info 纯函数不改写原始历史
+    expect(history[3].content).toBe('第二条用户消息');
   });
 });

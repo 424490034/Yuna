@@ -40509,6 +40509,32 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   accent-color: var(--void-accent);
 }
 
+.ref-goal-status-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ref-goal-status-stop {
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, var(--void-status-danger) 42%, transparent);
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-status-danger-text);
+  font-size: var(--void-font-size-xs);
+  cursor: pointer;
+}
+
+.ref-goal-status-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);
+}
+
+.ref-goal-status-stop[data-loading='true'],
+.ref-goal-status-stop:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* 后台任务面板 */
 .ref-async-jobs-shell {
   display: flex;

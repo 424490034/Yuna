@@ -19,6 +19,7 @@ import {
   validateTokenBudget,
 } from './goalModeCore';
 import { renderGoalPrompt } from './goalPrompts';
+import { assertGoalTransition } from './goalTransitions';
 
 /** 轮快照（记账基线） */
 interface GoalTurnSnapshot {
@@ -344,6 +345,7 @@ export class GoalModeRuntime {
     if (state.goal.status === 'complete') {
       throw new Error('Goal is already complete.');
     }
+    assertGoalTransition(state.goal.status, 'active');
     state.enabled = true;
     state.mode = 'active';
     state.reason = undefined;
@@ -361,6 +363,9 @@ export class GoalModeRuntime {
     const state = this.#getStateClone();
     if (!state?.goal) {
       return undefined;
+    }
+    if (state.goal.status !== 'paused') {
+      assertGoalTransition(state.goal.status, 'paused');
     }
     state.enabled = false;
     state.mode = 'active';
@@ -385,6 +390,7 @@ export class GoalModeRuntime {
     if (!state?.goal) {
       return undefined;
     }
+    assertGoalTransition(state.goal.status, 'dropped');
     const dropped: Goal = { ...state.goal, status: 'dropped', updatedAt: this.#now() };
     this.#clearActiveAccounting();
     this.#budgetReportedFor = undefined;
@@ -410,6 +416,7 @@ export class GoalModeRuntime {
     if (state.goal.status === 'dropped') {
       throw new Error('cannot complete a dropped goal');
     }
+    assertGoalTransition(state.goal.status, 'complete');
     state.enabled = false;
     state.goal.status = 'complete';
     state.goal.updatedAt = this.#now();
