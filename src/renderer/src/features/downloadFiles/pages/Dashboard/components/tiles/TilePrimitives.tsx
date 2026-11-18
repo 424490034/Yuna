@@ -103,9 +103,12 @@ export const IconButton = styled.button`
 `;
 
 /** 模式按钮组 */
-export const Modes = styled.div<{ $compact?: boolean }>`
+export const Modes = styled.div<{ $compact?: boolean; $columns?: number }>`
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(
+    ${(props) => props.$columns ?? 2},
+    minmax(0, 1fr)
+  );
   gap: ${(props) => (props.$compact ? '6px' : '8px')};
   min-width: 0;
   margin-top: auto;

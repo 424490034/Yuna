@@ -1,4 +1,5 @@
 import { localized, t } from '../../i18n';
+import { getByteUnitBase } from '../../utils/byteUnits';
 import { classifyAria2TaskError } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type {
   Aria2MonitorTask,
@@ -66,11 +67,12 @@ export const formatBytes = (bytes: number, decimals = 1) => {
     return '0 B';
   }
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const base = getByteUnitBase();
   const index = Math.min(
     units.length - 1,
-    Math.floor(Math.log(bytes) / Math.log(1024)),
+    Math.floor(Math.log(bytes) / Math.log(base)),
   );
-  const value = bytes / 1024 ** index;
+  const value = bytes / base ** index;
   return `${value.toFixed(index === 0 ? 0 : decimals)} ${units[index]}`;
 };
 
@@ -197,6 +199,8 @@ export const toTaskView = (
     connections: task.connections,
     etaSeconds,
     dir: task.dir,
+    filePath: task.filePath,
+    errorCode: task.errorCode,
     createdAt,
     finishedAt,
     errorMessage: task.errorMessage,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { setCurrentLocale, t } from '../../../../i18n';
 import type { MediaDownloadTask } from '../../../../../../apis/aria2/media';
 import { MediaTaskPanel } from '../MediaTaskPanel';
@@ -69,7 +69,9 @@ describe('MediaTaskPanel', () => {
     expect(screen.getByText('40%')).toBeInTheDocument();
     expect(screen.getByText(/1\.5x/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('取消'));
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
     expect(onCancel).toHaveBeenCalledWith('media-1');
   });
 
@@ -133,7 +135,196 @@ describe('MediaTaskPanel', () => {
         onCancel={jest.fn()}
       />,
     );
-    const button = screen.getByRole('button', { name: '取消' });
+    const button = screen.getByRole('button', { name: t('Cancel') });
     expect(button).toBeDisabled();
+  });
+
+  it('清理已完成记录前需要二次确认', () => {
+    const onClear = jest.fn();
+    render(
+      <MediaTaskPanel
+        tasks={[createTask({ status: 'completed', progressPercent: 100 })]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onClear={onClear}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: t('Clear completed records') }),
+    );
+    expect(onClear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it('取消确认后保持弹窗与 loading，外部请求结束才关闭', async () => {
+    const onCancel = jest.fn();
+    const { rerender } = render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /确\s*定/ })).toHaveClass(
+      'ant-btn-loading',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={['media-1']}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /确\s*定/ })).toHaveClass(
+      'ant-btn-loading',
+    );
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('清理确认后保持 loading，外部清理结束才关闭', async () => {
+    const onClear = jest.fn();
+    const completedTask = createTask({
+      status: 'completed',
+      progressPercent: 100,
+    });
+    const { rerender } = render(
+      <MediaTaskPanel
+        tasks={[completedTask]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onClear={onClear}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: t('Clear completed records') }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[completedTask]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        clearing
+        onClear={onClear}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /确\s*定/ })).toHaveClass(
+      'ant-btn-loading',
+    );
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[completedTask]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        clearing={false}
+        onClear={onClear}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('异步回调在 Promise 结束前保持 loading', async () => {
+    let resolveCancel: (() => void) | undefined;
+    const onCancel = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+    expect(screen.getByRole('button', { name: /确\s*定/ })).toHaveClass(
+      'ant-btn-loading',
+    );
+
+    resolveCancel?.();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('异步取消失败时保留确认框', async () => {
+    const onCancel = jest.fn(() => Promise.reject(new Error('取消失败')));
+    render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /确\s*定/ })).not.toHaveClass(
+        'ant-btn-loading',
+      );
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('取消失败后关闭确认框并展示错误', async () => {
+    const onCancel = jest.fn();
+    const { rerender } = render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+
+    rerender(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={['media-1']}
+        onCancel={onCancel}
+      />,
+    );
+    rerender(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        error="取消失败"
+        onCancel={onCancel}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('取消失败')).toBeInTheDocument();
   });
 });

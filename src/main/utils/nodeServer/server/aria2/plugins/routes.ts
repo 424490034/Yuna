@@ -6,6 +6,8 @@ export const DOWNLOAD_PLUGIN_ROUTES = {
   toggle: '/aria2/plugins/toggle',
   /** 更新插件配置 */
   config: '/aria2/plugins/config',
+  /** 更新插件排序 */
+  order: '/aria2/plugins/order',
   /** 查询插件日志 */
   logs: '/aria2/plugins/logs',
   /** 安装外部插件 */

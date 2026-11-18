@@ -20,7 +20,6 @@ import {
   Files,
 } from 'lucide-react';
 import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
-import { copyText } from '../../../../../../utils/copy';
 import { DownloaderTabs } from '../../../../components/ui/Tabs';
 import { DownloaderButton } from '../../../../components/ui/Button';
 import { StatusPill } from '../../../../components/ui/Feedback';
@@ -221,13 +220,11 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   // 复制链接
   const handleCopyLink = useCallback(() => {
-    const uris = files.flatMap((file) =>
-      (file.uris ?? []).map((item) => item.uri),
-    );
-    if (uris.length > 0) {
-      copyText([...new Set(uris)].join('\n'));
+    if (!task) {
+      return;
     }
-  }, [files]);
+    void onAction('copy-link', task);
+  }, [onAction, task]);
 
   // 执行任务动作并防止重复提交
   const runAction = useCallback(

@@ -147,8 +147,11 @@ const NavButton = styled.button<{ $active: boolean; $collapsed: boolean }>`
   border: none;
   border-radius: 6px;
   background: ${(props) =>
-    props.$active ? 'var(--dl-sidebar-active)' : 'transparent'};
-  color: var(--dl-sidebar-foreground);
+    props.$active
+      ? 'color-mix(in srgb, var(--dl-accent-strong) 18%, transparent)'
+      : 'transparent'};
+  color: ${(props) =>
+    props.$active ? 'var(--dl-accent-strong)' : 'var(--dl-sidebar-foreground)'};
   font-size: ${DownloaderTheme.fontSize.body};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   cursor: pointer;
@@ -189,8 +192,8 @@ const UnreadBadge = styled.span`
   min-width: 18px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--dl-primary);
-  color: var(--dl-primary-foreground);
+  background: var(--dl-accent-strong);
+  color: var(--dl-accent-contrast);
   font-size: ${DownloaderTheme.fontSize.tiny};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
   line-height: 1;

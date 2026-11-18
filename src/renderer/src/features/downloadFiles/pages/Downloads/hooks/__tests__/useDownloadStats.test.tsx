@@ -1,0 +1,112 @@
+import { act, renderHook } from '@testing-library/react';
+import { useGetGlobalStats } from '../../../../../../apis/aria2/config';
+import { useDownloadStats } from '../useDownloadStats';
+
+jest.mock('../../../../../../apis/aria2/config', () => ({
+  useGetGlobalStats: jest.fn(),
+}));
+
+/** 全局统计请求 hook mock */
+const mockedGetGlobalStats = useGetGlobalStats as jest.Mock;
+
+/** 监控事件监听器 */
+type MonitorListener = (...args: unknown[]) => void;
+
+/** 当前注册的事件监听器 */
+let listener: MonitorListener | null = null;
+
+/** 取消订阅 mock */
+const unsubscribe = jest.fn();
+
+/**
+ * 注册窗口 IPC 监听
+ * @returns 监听注册函数
+ */
+const installIpc = () => {
+  const on = jest.fn((_channel: unknown, handler: MonitorListener) => {
+    listener = handler;
+    return unsubscribe;
+  });
+  (window as unknown as { electron: { ipcRenderer: { on: jest.Mock } } }).electron =
+    { ipcRenderer: { on } };
+  return on;
+};
+
+/**
+ * 派发一条监控事件
+ * @param payload 事件负载
+ */
+const emit = (payload: unknown) => {
+  act(() => {
+    listener?.(payload);
+  });
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  listener = null;
+  mockedGetGlobalStats.mockReturnValue([{ data: undefined }, jest.fn()]);
+  installIpc();
+});
+
+describe('useDownloadStats', () => {
+  it('接口快照缺失时返回零值兜底', () => {
+    const { result } = renderHook(() => useDownloadStats());
+
+    expect(result.current.downloadSpeed).toBe(0);
+    expect(result.current.uploadSpeed).toBe(0);
+    expect(result.current.activeCount).toBe(0);
+    expect(result.current.createTime).toBeGreaterThan(0);
+  });
+
+  it('接口快照存在时转换为数字统计', () => {
+    mockedGetGlobalStats.mockReturnValue([
+      {
+        data: { downloadSpeed: '1024', uploadSpeed: '256', numActive: '3' },
+      },
+      jest.fn(),
+    ]);
+    const { result } = renderHook(() => useDownloadStats());
+
+    expect(result.current.downloadSpeed).toBe(1024);
+    expect(result.current.uploadSpeed).toBe(256);
+    expect(result.current.activeCount).toBe(3);
+  });
+
+  it('统计事件覆盖快照并忽略非统计事件', () => {
+    mockedGetGlobalStats.mockReturnValue([
+      { data: { downloadSpeed: 1, uploadSpeed: 2, numActive: 3 } },
+      jest.fn(),
+    ]);
+    const { result } = renderHook(() => useDownloadStats());
+
+    emit({ type: 'task-updated', data: [] });
+    expect(result.current.downloadSpeed).toBe(1);
+
+    emit({
+      type: 'stats-updated',
+      data: { downloadSpeed: 9, uploadSpeed: 8, activeCount: 7, createTime: 5 },
+    });
+    expect(result.current.downloadSpeed).toBe(9);
+    expect(result.current.uploadSpeed).toBe(8);
+    expect(result.current.activeCount).toBe(7);
+    expect(result.current.createTime).toBe(5);
+  });
+
+  it('空事件负载不会更新统计', () => {
+    const { result } = renderHook(() => useDownloadStats());
+
+    emit(undefined);
+    emit(null);
+
+    expect(result.current.downloadSpeed).toBe(0);
+  });
+
+  it('卸载时取消事件订阅', () => {
+    const { unmount } = renderHook(() => useDownloadStats());
+
+    unmount();
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

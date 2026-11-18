@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import is from 'electron-is';
 import Store from 'electron-store';
-import { randomBytes } from 'node:crypto';
+import { createRpcSecret } from '../advanced/rpcSecret';
 
 import {
   getConfigBasePath,
@@ -15,7 +15,6 @@ import {
   EMPTY_STRING,
   ENGINE_RPC_PORT,
   IP_VERSION,
-  LOGIN_SETTING_OPTIONS,
   NGOSANG_TRACKERS_BEST_IP_URL_CDN,
   NGOSANG_TRACKERS_BEST_URL_CDN,
   XIU2_TRACKERS_BEST_URL_CDN,
@@ -47,13 +46,13 @@ import {
   type GeoIpSettings,
   type NatSettings,
 } from '../settings';
-
-/**
- * 生成RPC访问密钥
- * 使用随机字节生成32位十六进制字符串，避免引擎无鉴权暴露
- * @returns RPC访问密钥
- */
-const createRpcSecret = () => randomBytes(16).toString('hex');
+import {
+  DEFAULT_APP_SETTINGS,
+  OPEN_AT_LOGIN_ARGS,
+  isCloseAction,
+  isTrayTheme,
+  type CloseAction,
+} from '../../appSettings/config';
 
 /**
  * Aria2系统配置类型定义
@@ -171,6 +170,12 @@ export type UserConfig = {
   'engine-session-save-interval': number;
   /** 删除任务文件的方式 */
   'file-deletion-mode': 'trash' | 'permanent';
+  /** 减少动画 */
+  'reduce-motion': boolean;
+  /** 字节单位制 */
+  'byte-units': 'binary' | 'decimal';
+  /** 强调色 */
+  'accent-color': 'blue' | 'teal' | 'violet' | 'amber' | 'rose';
   /** 收藏的目录列表 */
   'favorite-directories': string[];
   /** 隐藏应用菜单栏 */
@@ -193,6 +198,12 @@ export type UserConfig = {
   'new-task-show-downloading': boolean;
   /** 删除任务前不显示确认对话框 */
   'no-confirm-before-delete-task': boolean;
+  /** 点击关闭按钮的行为 */
+  'close-action': CloseAction;
+  /** 退出前确认 */
+  'confirm-before-exit': boolean;
+  /** 启用硬件加速 */
+  'hardware-acceleration': boolean;
   /** 开机自启动 */
   'open-at-login': boolean;
   /** 查询节点地理位置 */
@@ -207,6 +218,8 @@ export type UserConfig = {
   'resume-all-when-app-launched': boolean;
   /** 运行模式 */
   'run-mode': number;
+  /** 启动时最小化 */
+  'start-minimized': boolean;
   /** 显示进度条 */
   'show-progress-bar': boolean;
   /** 任务通知 */
@@ -350,6 +363,9 @@ export default class ConfigManager {
       'engine-sqlite3-history-limit': -1, // sqlite3 历史记录上限，-1 表示不限制
       'engine-session-save-interval': 15, // 文本会话保存间隔（秒）
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
+      'reduce-motion': false, // 默认保留动画
+      'byte-units': 'binary', // 默认使用二进制字节单位
+      'accent-color': 'blue', // 默认蓝色强调色
       'favorite-directories': [], // 收藏目录列表
       'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
       'history-directories': [], // 历史目录列表
@@ -361,6 +377,9 @@ export default class ConfigManager {
       'log-level': 'warn', // 日志级别
       'new-task-show-downloading': true, // 新任务时显示下载页面
       'no-confirm-before-delete-task': false, // 删除任务前显示确认对话框
+      'close-action': 'quit', // 关闭按钮默认退出应用
+      'confirm-before-exit': false, // 默认退出前不确认
+      'hardware-acceleration': true, // 默认启用硬件加速
       'open-at-login': false, // 不开机自启动
       'peer-geo-enable': false, // 默认不查询节点地理位置
       protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
@@ -373,6 +392,7 @@ export default class ConfigManager {
       ), // 双档限速设置域
       'resume-all-when-app-launched': false, // 启动时不恢复所有任务
       'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
+      'start-minimized': false, // 默认正常显示主窗口
       'show-progress-bar': true, // 显示进度条
       'task-notification': true, // 启用任务通知
       'notify-in-app-on-complete': true, // 站内完成通知
@@ -458,9 +478,9 @@ export default class ConfigManager {
   fixUserConfig() {
     // 修复开机自启动配置值
     // 当用户通过系统启动管理删除自启动项时，同步配置状态
-    const openAtLogin = app.getLoginItemSettings(
-      LOGIN_SETTING_OPTIONS,
-    ).openAtLogin;
+    const openAtLogin = app.getLoginItemSettings({
+      args: OPEN_AT_LOGIN_ARGS,
+    }).openAtLogin;
     if (this.getUserConfig('open-at-login') !== openAtLogin) {
       this.setUserConfig('open-at-login', openAtLogin);
     }
@@ -486,6 +506,43 @@ export default class ConfigManager {
     const badgeStyle = this.getUserConfig('notification-badge-style');
     if (!['count', 'dot', 'hidden'].includes(String(badgeStyle))) {
       this.setUserConfig('notification-badge-style', 'count');
+    }
+
+    // 修复宿主应用启动与关闭设置
+    const closeAction = this.getUserConfig('close-action');
+    if (!isCloseAction(closeAction)) {
+      this.setUserConfig('close-action', DEFAULT_APP_SETTINGS.closeAction);
+    }
+    const trayTheme = this.getUserConfig('tray-theme');
+    if (!isTrayTheme(trayTheme)) {
+      this.setUserConfig('tray-theme', DEFAULT_APP_SETTINGS.trayTheme);
+    }
+    (
+      [
+        ['start-minimized', DEFAULT_APP_SETTINGS.startMinimized],
+        ['confirm-before-exit', DEFAULT_APP_SETTINGS.confirmBeforeExit],
+        ['hardware-acceleration', DEFAULT_APP_SETTINGS.hardwareAcceleration],
+      ] as Array<[keyof UserConfig, boolean]>
+    ).forEach(([key, fallback]) => {
+      if (typeof this.getUserConfig(key) !== 'boolean') {
+        this.setUserConfig(key, fallback);
+      }
+    });
+
+    // 修复非法字节单位制
+    const byteUnits = this.getUserConfig('byte-units');
+    if (byteUnits !== 'binary' && byteUnits !== 'decimal') {
+      this.setUserConfig('byte-units', 'binary');
+    }
+
+    // 修复非法强调色
+    const accentColor = this.getUserConfig('accent-color');
+    if (
+      !['blue', 'teal', 'violet', 'amber', 'rose'].includes(
+        String(accentColor),
+      )
+    ) {
+      this.setUserConfig('accent-color', 'blue');
     }
 
     // 修复引擎持久化设置，保证启动参数构建不会收到非法值
@@ -680,6 +737,17 @@ export default class ConfigManager {
       ...this.userConfigDefaults,
       ...this.userConfig.store,
     };
+  }
+
+  /**
+   * 重新生成并持久化 RPC 访问密钥
+   * 仅返回给调用方使用，禁止写入日志
+   * @returns 新生成的密钥
+   */
+  regenerateRpcSecret(): string {
+    const secret = createRpcSecret();
+    this.setSystemConfig('rpc-secret', secret);
+    return secret;
   }
 
   /**

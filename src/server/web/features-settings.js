@@ -72,12 +72,26 @@
       var payload = await ctx.api.request('/api/settings');
       var settings = payload && payload.settings ? payload.settings : {};
       elements.proxyUrl.value = settings.proxyUrl || '';
+      elements.trackerSource.value = settings.sourceUrl || '';
       elements.trackers.value = Array.isArray(settings.trackers)
         ? settings.trackers.join('\n')
         : '';
+      elements.trackerBlacklist.value = Array.isArray(settings.blacklist)
+        ? settings.blacklist.join('\n')
+        : '';
+      elements.trackerProbeEnabled.checked = settings.probeEnabled !== false;
+      elements.trackerAutoSyncHours.value =
+        settings.autoSyncHours === undefined
+          ? '0'
+          : String(settings.autoSyncHours);
+      elements.trackerMinSuccessRate.value =
+        settings.minSuccessRate === undefined
+          ? '0.5'
+          : String(settings.minSuccessRate);
       applySpeedSettings(settings.speedLimit);
       applyNatSettings(settings.nat);
       applyGeoipSettings(settings.geoip);
+      applyTuningSettings(settings.tuning);
     } catch (error) {
       ctx.reportError(error, elements.settingsError, '加载设置失败');
     }
@@ -249,6 +263,362 @@
     elements.speedTurtle.value = settings.turtle || 'off';
   }
 
+  /** 调优字段展示名称 */
+  var TUNING_FIELD_LABELS = {
+    maxConcurrentDownloads: '最大并发下载数',
+    split: '单任务分段数',
+    maxConnectionPerServer: '每服务器最大连接数',
+    minSplitSize: '最小分段大小',
+    diskCache: '磁盘缓存',
+    fileAllocation: '文件分配模式',
+    btMaxPeers: 'BT 单任务最大节点数',
+    btRequestPeerSpeedLimit: '请求节点速度阈值',
+    seedRatio: '做种比例',
+    seedTime: '做种时长',
+    maxOverallDownloadLimit: '全局下载限速基线',
+    maxOverallUploadLimit: '全局上传限速基线',
+  };
+
+  /** 调优表单默认值，空输入时回退 */
+  var TUNING_FORM_DEFAULTS = {
+    maxConcurrentDownloads: 5,
+    split: 5,
+    maxConnectionPerServer: 1,
+    minSplitSizeMib: 20,
+    diskCacheMib: 16,
+    fileAllocation: 'prealloc',
+    btMaxPeers: 55,
+    btRequestPeerSpeedLimitKib: 50,
+    seedRatio: 1,
+    seedTime: 0,
+  };
+
+  /**
+   * 读取数字输入，空值时回退默认
+   * @param input 输入框
+   * @param fallback 默认值
+   * @returns 数字
+   */
+  function readNumber(input, fallback) {
+    if (!input || input.value === '') {
+      return fallback;
+    }
+    var value = Number(input.value);
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  /**
+   * 字节转换为 KiB 数值
+   * @param value 字节数
+   * @returns KiB 数值
+   */
+  function bytesToKibibytes(value) {
+    var number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) {
+      return 0;
+    }
+    return Math.round((number / 1024) * 100) / 100;
+  }
+
+  /**
+   * 将调优设置填充到表单
+   * @param settings 调优设置
+   */
+  function applyTuningSettings(settings) {
+    if (!settings) {
+      return;
+    }
+    elements.tuningMaxConcurrentDownloads.value = String(
+      settings.maxConcurrentDownloads,
+    );
+    elements.tuningSplit.value = String(settings.split);
+    elements.tuningMaxConnectionPerServer.value = String(
+      settings.maxConnectionPerServer,
+    );
+    elements.tuningMinSplitSizeMib.value = String(
+      ui.bytesToMegabytes(settings.minSplitSize),
+    );
+    elements.tuningDiskCacheMib.value = String(
+      ui.bytesToMegabytes(settings.diskCache),
+    );
+    elements.tuningFileAllocation.value =
+      settings.fileAllocation || 'prealloc';
+    elements.tuningBtMaxPeers.value = String(settings.btMaxPeers);
+    elements.tuningBtRequestPeerSpeedLimitKib.value = String(
+      bytesToKibibytes(settings.btRequestPeerSpeedLimit),
+    );
+    elements.tuningSeedRatio.value = String(settings.seedRatio);
+    elements.tuningSeedTime.value = String(settings.seedTime);
+    elements.tuningMaxOverallDownloadLimitMib.value = String(
+      ui.bytesToMegabytes(settings.maxOverallDownloadLimit),
+    );
+    elements.tuningMaxOverallUploadLimitMib.value = String(
+      ui.bytesToMegabytes(settings.maxOverallUploadLimit),
+    );
+  }
+
+  /**
+   * 读取调优表单内容
+   * @returns 调优设置补丁
+   */
+  function collectTuning() {
+    return {
+      maxConcurrentDownloads: readNumber(
+        elements.tuningMaxConcurrentDownloads,
+        TUNING_FORM_DEFAULTS.maxConcurrentDownloads,
+      ),
+      split: readNumber(elements.tuningSplit, TUNING_FORM_DEFAULTS.split),
+      maxConnectionPerServer: readNumber(
+        elements.tuningMaxConnectionPerServer,
+        TUNING_FORM_DEFAULTS.maxConnectionPerServer,
+      ),
+      minSplitSize: ui.megabytesToBytes(
+        readNumber(
+          elements.tuningMinSplitSizeMib,
+          TUNING_FORM_DEFAULTS.minSplitSizeMib,
+        ),
+      ),
+      diskCache: ui.megabytesToBytes(
+        readNumber(
+          elements.tuningDiskCacheMib,
+          TUNING_FORM_DEFAULTS.diskCacheMib,
+        ),
+      ),
+      fileAllocation:
+        elements.tuningFileAllocation.value ||
+        TUNING_FORM_DEFAULTS.fileAllocation,
+      btMaxPeers: readNumber(
+        elements.tuningBtMaxPeers,
+        TUNING_FORM_DEFAULTS.btMaxPeers,
+      ),
+      btRequestPeerSpeedLimit: Math.round(
+        readNumber(
+          elements.tuningBtRequestPeerSpeedLimitKib,
+          TUNING_FORM_DEFAULTS.btRequestPeerSpeedLimitKib,
+        ) * 1024,
+      ),
+      seedRatio: readNumber(
+        elements.tuningSeedRatio,
+        TUNING_FORM_DEFAULTS.seedRatio,
+      ),
+      seedTime: readNumber(
+        elements.tuningSeedTime,
+        TUNING_FORM_DEFAULTS.seedTime,
+      ),
+      maxOverallDownloadLimit: ui.megabytesToBytes(
+        readNumber(elements.tuningMaxOverallDownloadLimitMib, 0),
+      ),
+      maxOverallUploadLimit: ui.megabytesToBytes(
+        readNumber(elements.tuningMaxOverallUploadLimitMib, 0),
+      ),
+    };
+  }
+
+  /**
+   * 保存调优设置
+   * @param event 表单事件
+   */
+  async function saveTuning(event) {
+    event.preventDefault();
+    ui.clearError(elements.tuningError);
+    setButtonBusy(elements.tuningSave, true, '保存中');
+    try {
+      var payload = await ctx.api.request('/api/settings/tuning', {
+        method: 'PUT',
+        body: JSON.stringify({ tuning: collectTuning() }),
+      });
+      var saved = payload && payload.settings ? payload.settings : null;
+      if (saved && saved.tuning) {
+        applyTuningSettings(saved.tuning);
+      }
+      await loadTuningRecommendation({ silent: true });
+      ctx.notify('调优参数已保存');
+    } catch (error) {
+      ctx.reportError(error, elements.tuningError, '保存调优参数失败');
+    } finally {
+      setButtonBusy(elements.tuningSave, false);
+    }
+  }
+
+  /**
+   * 格式化调优字段值
+   * @param field 字段名
+   * @param value 字段值
+   * @returns 展示文本
+   */
+  function formatTuningValue(field, value) {
+    if (
+      field === 'minSplitSize' ||
+      field === 'diskCache' ||
+      field === 'maxOverallDownloadLimit' ||
+      field === 'maxOverallUploadLimit'
+    ) {
+      return ui.bytesToMegabytes(value) + ' MiB';
+    }
+    if (field === 'btRequestPeerSpeedLimit') {
+      return bytesToKibibytes(value) + ' KiB/s';
+    }
+    return String(value);
+  }
+
+  /**
+   * 格式化磁盘字节数
+   * @param value 字节数
+   * @returns 展示文本
+   */
+  function formatDiskBytes(value) {
+    var bytes = Number(value);
+    if (!Number.isFinite(bytes) || bytes < 0) {
+      return '未知';
+    }
+    if (bytes >= 1024 * 1024 * 1024) {
+      return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GiB';
+    }
+    return ui.bytesToMegabytes(bytes) + ' MiB';
+  }
+
+  /**
+   * 渲染磁盘空间信息
+   * @param disk 磁盘空间快照
+   */
+  function renderTuningDisk(disk) {
+    if (!elements.tuningDisk) {
+      return;
+    }
+    if (!disk || !Number.isFinite(Number(disk.totalBytes))) {
+      elements.tuningDisk.textContent = '磁盘探测不可用';
+      elements.tuningDisk.hidden = false;
+      return;
+    }
+    var ratio = Number(disk.freeRatio);
+    var percent = Number.isFinite(ratio) ? Math.round(ratio * 100) : 0;
+    elements.tuningDisk.textContent =
+      '下载目录：' +
+      (disk.path || '未知') +
+      ' · 剩余 ' +
+      formatDiskBytes(disk.freeBytes) +
+      ' / 共 ' +
+      formatDiskBytes(disk.totalBytes) +
+      '（' +
+      percent +
+      '%）';
+    elements.tuningDisk.hidden = false;
+  }
+
+  /**
+   * 渲染调优建议
+   * @param payload 建议响应
+   */
+  function renderTuningRecommendation(payload) {
+    renderTuningDisk(payload ? payload.disk : null);
+    var recommendations =
+      payload && Array.isArray(payload.recommendations)
+        ? payload.recommendations
+        : [];
+    elements.tuningRecommendation.textContent = '';
+    elements.tuningRecommendationEmpty.hidden = recommendations.length > 0;
+    recommendations.forEach(function (recommendation) {
+      if (!recommendation || !recommendation.field) {
+        return;
+      }
+      var item = ui.el('li', 'recommendation-item');
+      var body = ui.el('div', 'recommendation-item__body');
+      var label =
+        TUNING_FIELD_LABELS[recommendation.field] || recommendation.field;
+      body.appendChild(
+        ui.el(
+          'span',
+          'recommendation-item__title',
+          label +
+            '：' +
+            formatTuningValue(
+              recommendation.field,
+              recommendation.currentValue,
+            ) +
+            ' → ' +
+            formatTuningValue(
+              recommendation.field,
+              recommendation.recommendedValue,
+            ),
+        ),
+      );
+      body.appendChild(
+        ui.el(
+          'span',
+          'recommendation-item__reason',
+          recommendation.reason || '',
+        ),
+      );
+      var actions = ui.el('div', 'recommendation-item__actions');
+      var applyButton = ui.el('button', 'button--ghost button--sm', '应用');
+      applyButton.type = 'button';
+      applyButton.addEventListener('click', function () {
+        applyTuningRecommendation(recommendation, applyButton);
+      });
+      actions.appendChild(applyButton);
+      item.appendChild(body);
+      item.appendChild(actions);
+      elements.tuningRecommendation.appendChild(item);
+    });
+  }
+
+  /**
+   * 应用单条调优建议
+   * @param recommendation 建议
+   * @param button 触发按钮
+   */
+  async function applyTuningRecommendation(recommendation, button) {
+    ui.clearError(elements.tuningRecommendationError);
+    setButtonBusy(button, true, '应用中');
+    try {
+      var patch = {};
+      patch[recommendation.field] = recommendation.recommendedValue;
+      var payload = await ctx.api.request('/api/settings/tuning', {
+        method: 'PUT',
+        body: JSON.stringify({ tuning: patch }),
+      });
+      if (payload && payload.settings && payload.settings.tuning) {
+        applyTuningSettings(payload.settings.tuning);
+      }
+      await loadTuningRecommendation({ silent: true });
+      ctx.notify('调优建议已应用');
+    } catch (error) {
+      ctx.reportError(
+        error,
+        elements.tuningRecommendationError,
+        '应用调优建议失败',
+      );
+    } finally {
+      setButtonBusy(button, false);
+    }
+  }
+
+  /**
+   * 加载调优建议
+   * @param options 加载选项
+   */
+  async function loadTuningRecommendation(options) {
+    var config = options || {};
+    if (!config.silent) {
+      ui.clearError(elements.tuningRecommendationError);
+    }
+    try {
+      var payload = await ctx.api.request(
+        '/api/settings/tuning/recommendation',
+      );
+      if (payload && payload.tuning) {
+        applyTuningSettings(payload.tuning);
+      }
+      renderTuningRecommendation(payload || {});
+    } catch (error) {
+      ctx.reportError(
+        error,
+        elements.tuningRecommendationError,
+        '加载调优建议失败',
+      );
+    }
+  }
+
   /**
    * 保存代理与 Tracker 设置
    * @param event 表单事件
@@ -256,14 +626,8 @@
   async function saveSettings(event) {
     event.preventDefault();
     ui.clearError(elements.settingsError);
-    var trackers = elements.trackers.value
-      .split('\n')
-      .map(function (line) {
-        return line.trim();
-      })
-      .filter(function (line) {
-        return line.length > 0;
-      });
+    var trackers = splitLines(elements.trackers.value);
+    var blacklist = splitLines(elements.trackerBlacklist.value);
     setButtonBusy(elements.saveSettings, true, '应用中');
     try {
       await ctx.api.request('/api/settings', {
@@ -271,6 +635,13 @@
         body: JSON.stringify({
           proxyUrl: elements.proxyUrl.value.trim(),
           trackers: trackers,
+          blacklist: blacklist,
+          sourceUrl: elements.trackerSource.value.trim(),
+          probeEnabled: elements.trackerProbeEnabled.checked,
+          autoSyncHours: Number(elements.trackerAutoSyncHours.value || 0),
+          minSuccessRate: Number(
+            elements.trackerMinSuccessRate.value || 0.5,
+          ),
         }),
       });
       await loadSettings({ silent: true });
@@ -297,6 +668,10 @@
       await ctx.api.request('/api/trackers/sync', {
         method: 'POST',
         body: JSON.stringify({ url: url }),
+      });
+      await ctx.api.request('/api/trackers/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ sourceUrl: url }),
       });
       await loadSettings({ silent: true });
       ctx.notify('Tracker 已同步并应用');
@@ -710,6 +1085,12 @@
       proxyUrl: document.getElementById('proxy-url'),
       trackerSource: document.getElementById('tracker-source'),
       trackers: document.getElementById('trackers'),
+      trackerBlacklist: document.getElementById('tracker-blacklist'),
+      trackerProbeEnabled: document.getElementById('tracker-probe-enabled'),
+      trackerAutoSyncHours: document.getElementById('tracker-auto-sync-hours'),
+      trackerMinSuccessRate: document.getElementById(
+        'tracker-min-success-rate',
+      ),
       saveSettings: document.getElementById('save-settings'),
       syncTrackers: document.getElementById('sync-trackers'),
       settingsError: document.getElementById('settings-error'),
@@ -723,6 +1104,43 @@
       speedApply: document.getElementById('speed-apply'),
       speedStatus: document.getElementById('speed-status'),
       speedError: document.getElementById('speed-error'),
+      tuningForm: document.getElementById('tuning-form'),
+      tuningMaxConcurrentDownloads: document.getElementById(
+        'tuning-max-concurrent-downloads',
+      ),
+      tuningSplit: document.getElementById('tuning-split'),
+      tuningMaxConnectionPerServer: document.getElementById(
+        'tuning-max-connection-per-server',
+      ),
+      tuningMinSplitSizeMib: document.getElementById(
+        'tuning-min-split-size-mib',
+      ),
+      tuningDiskCacheMib: document.getElementById('tuning-disk-cache-mib'),
+      tuningFileAllocation: document.getElementById(
+        'tuning-file-allocation',
+      ),
+      tuningBtMaxPeers: document.getElementById('tuning-bt-max-peers'),
+      tuningBtRequestPeerSpeedLimitKib: document.getElementById(
+        'tuning-bt-request-peer-speed-limit-kib',
+      ),
+      tuningSeedRatio: document.getElementById('tuning-seed-ratio'),
+      tuningSeedTime: document.getElementById('tuning-seed-time'),
+      tuningMaxOverallDownloadLimitMib: document.getElementById(
+        'tuning-max-overall-download-limit-mib',
+      ),
+      tuningMaxOverallUploadLimitMib: document.getElementById(
+        'tuning-max-overall-upload-limit-mib',
+      ),
+      tuningSave: document.getElementById('tuning-save'),
+      tuningError: document.getElementById('tuning-error'),
+      tuningDisk: document.getElementById('tuning-disk'),
+      tuningRecommendation: document.getElementById('tuning-recommendation'),
+      tuningRecommendationEmpty: document.getElementById(
+        'tuning-recommendation-empty',
+      ),
+      tuningRecommendationError: document.getElementById(
+        'tuning-recommendation-error',
+      ),
       natStatus: document.getElementById('nat-status'),
       natRun: document.getElementById('nat-run'),
       natRemap: document.getElementById('nat-remap'),
@@ -772,6 +1190,7 @@
     elements.syncTrackers.addEventListener('click', syncTrackers);
     elements.speedForm.addEventListener('submit', saveSpeedLimit);
     elements.speedApply.addEventListener('click', applySpeedLimit);
+    elements.tuningForm.addEventListener('submit', saveTuning);
     elements.natSettingsForm.addEventListener('submit', saveNatSettings);
     elements.geoipSettingsForm.addEventListener('submit', saveGeoipSettings);
     elements.natRun.addEventListener('click', function () {
@@ -817,6 +1236,7 @@
       loadSpeedLimit(options),
       loadNat(options),
       loadGeoip(options),
+      loadTuningRecommendation(options),
       loadPairing(),
     ]);
   }

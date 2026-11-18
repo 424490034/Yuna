@@ -3,7 +3,7 @@
  * 该层不依赖 Electron，便于在 Docker/NAS/纯 Node 环境中复用
  */
 
-import type { ServerSettings } from './settings';
+import type { ServerSettings, UpdateSettingsOptions } from './settings';
 
 /** 任务查询状态 */
 export type TaskQueryStatus = 'all' | 'active' | 'waiting' | 'stopped';
@@ -61,6 +61,24 @@ export interface AddTorrentInput {
   options?: Record<string, unknown>;
   /** 去重策略 */
   duplicatePolicy?: BtDuplicatePolicy;
+  /** 可选输出名称，仅单文件种子生效 */
+  name?: string;
+}
+
+/** 添加原始种子任务入参 */
+export interface AddTorrentBufferInput {
+  /** 种子文件原始字节 */
+  torrent: Buffer;
+  /** 目标目录 */
+  dir?: string;
+  /** 附加的补充下载地址 */
+  uris?: string[];
+  /** 透传给 aria2 的附加选项 */
+  options?: Record<string, unknown>;
+  /** 去重策略 */
+  duplicatePolicy?: BtDuplicatePolicy;
+  /** 可选输出名称，仅单文件种子生效 */
+  name?: string;
 }
 
 /** 添加种子任务结果 */
@@ -241,6 +259,68 @@ export interface TaskFileDto {
   uris: string[];
 }
 
+/** Tracker 检查信息 */
+export interface TaskTrackerDto {
+  /** Tracker 地址 */
+  uri: string;
+  /** Tracker 层级 */
+  tier: number;
+}
+
+/** 对等节点检查信息 */
+export interface TaskPeerDto {
+  /** 节点标识 */
+  peerId: string;
+  /** 节点地址 */
+  ip: string;
+  /** 节点端口 */
+  port: number;
+  /** 是否对当前任务限流 */
+  amChoking: boolean;
+  /** 是否被对端限流 */
+  peerChoking: boolean;
+  /** 下载速度（字节/秒） */
+  downloadSpeed: number;
+  /** 上传速度（字节/秒） */
+  uploadSpeed: number;
+  /** 是否为做种者 */
+  seeder: boolean;
+}
+
+/** 下载服务器检查信息 */
+export interface TaskServerDto {
+  /** 文件序号 */
+  index: number;
+  /** 声明地址 */
+  uri: string;
+  /** 实际地址 */
+  currentUri: string;
+  /** 下载速度（字节/秒） */
+  downloadSpeed: number;
+}
+
+/** 任务地址检查信息 */
+export interface TaskUriDto {
+  /** 下载地址 */
+  uri: string;
+  /** 地址状态 */
+  status: string;
+}
+
+/** 分片位图检查信息 */
+export interface TaskPiecesDto {
+  /** 单个分片长度（字节） */
+  pieceLength: number;
+  /** 分片总数 */
+  numPieces: number;
+  /** 分片位图，可能被截断 */
+  bitfield: string;
+  /** 分片位图是否被截断 */
+  bitfieldTruncated: boolean;
+  /** 已完成分片数，位图完整时计算 */
+  completedPieces?: number;
+}
+
 /** 任务对外数据模型 */
 export interface TaskDto {
   /** aria2 任务 ID */
@@ -285,6 +365,18 @@ export interface TaskDto {
   errorMessage: string;
   /** 文件列表 */
   files: TaskFileDto[];
+  /** Tracker 列表，仅检查接口返回 */
+  trackers?: TaskTrackerDto[];
+  /** 对等节点列表，仅检查接口返回 */
+  peers?: TaskPeerDto[];
+  /** 下载服务器列表，仅检查接口返回 */
+  servers?: TaskServerDto[];
+  /** 安全处理后的任务选项，仅检查接口返回 */
+  options?: Record<string, string>;
+  /** 任务地址列表，仅检查接口返回 */
+  uris?: TaskUriDto[];
+  /** 分片位图信息，仅检查接口返回 */
+  pieces?: TaskPiecesDto;
 }
 
 /** 全局下载统计 */
@@ -319,12 +411,16 @@ export interface DownloadCore {
   listTasks(query: TaskQuery): Promise<TaskDto[]>;
   /** 查询单个任务详情 */
   getTask(gid: string): Promise<TaskDto>;
+  /** 查询任务检查器详情，含 Tracker、节点、分片等可选数据 */
+  getTaskInspector(gid: string): Promise<TaskDto>;
   /** 设置 BT 任务选中的文件 */
   setTaskFiles(gid: string, indexes: number[]): Promise<void>;
   /** 添加任务并返回 GID 列表 */
   addTasks(input: AddTaskInput): Promise<string[]>;
   /** 添加种子任务 */
   addTorrentTasks(input: AddTorrentInput): Promise<AddTorrentResult>;
+  /** 添加原始种子任务 */
+  addTorrentBuffer(input: AddTorrentBufferInput): Promise<AddTorrentResult>;
   /** 添加 Metalink 任务 */
   addMetalinkTasks(input: AddMetalinkInput): Promise<string[]>;
   /** 批量暂停任务 */
@@ -362,7 +458,10 @@ export interface DownloadCore {
   /** 查询代理与 Tracker 设置 */
   getSettings(): Promise<ServerSettings>;
   /** 更新代理与 Tracker 设置 */
-  updateSettings(input: Partial<ServerSettings>): Promise<ServerSettings>;
+  updateSettings(
+    input: Partial<ServerSettings>,
+    options?: UpdateSettingsOptions,
+  ): Promise<ServerSettings>;
   /** 从远程地址同步 Tracker 列表 */
   syncTrackers(url: string): Promise<ServerSettings>;
   /** 查询已停止任务历史 */
@@ -413,6 +512,8 @@ export interface ServerConfig {
   maxTasksPerAdd: number;
   /** 单次查询最大条数 */
   maxTaskQuery: number;
+  /** 原始种子上传最大字节数 */
+  maxTorrentUploadBytes: number;
   /** 数据目录 */
   dataDir: string;
   /** 设置文件路径 */
@@ -433,6 +534,8 @@ export interface ServerConfig {
   remoteExtensionEnabled: boolean;
   /** 远程扩展公开 WebSocket 地址 */
   remoteExtensionPublicUrl: string;
+  /** 远程扩展准入来源白名单，空数组表示不启用额外限制 */
+  remoteExtensionAllowedOrigins?: string[];
   /** 桥接数据目录 */
   bridgeDataDir: string;
   /** Web UI 静态目录 */

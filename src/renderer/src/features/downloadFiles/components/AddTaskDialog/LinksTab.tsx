@@ -16,6 +16,12 @@ import type { AddTaskFormValues } from './types';
 export interface LinksTabProps {
   /** 历史目录 */
   history: string[];
+  /** 收藏目录 */
+  favorites?: string[];
+  /** 切换收藏 */
+  onToggleFavorite?: (directory: string) => void;
+  /** 收藏操作是否进行中 */
+  toggleFavoriteBusy?: boolean;
   /** 是否禁用 */
   disabled?: boolean;
   /** 是否启用剪贴板自动填充 */
@@ -57,6 +63,9 @@ const spliceUrls = (
  */
 export const LinksTab: React.FC<LinksTabProps> = ({
   history,
+  favorites = [],
+  onToggleFavorite,
+  toggleFavoriteBusy = false,
   disabled,
   autoFillClipboard,
   onAutoFillClipboardChange,
@@ -218,7 +227,13 @@ export const LinksTab: React.FC<LinksTabProps> = ({
         onCorrect={handleCorrect}
       />
       <Form.Item name="dir" label={t("Save to")}>
-        <DirectoryInput placeholder={t("Select folder...")} history={history} />
+        <DirectoryInput
+          placeholder={t("Select folder...")}
+          history={history}
+          favorites={favorites}
+          onToggleFavorite={onToggleFavorite}
+          toggleFavoriteBusy={toggleFavoriteBusy}
+        />
       </Form.Item>
     </>
   );

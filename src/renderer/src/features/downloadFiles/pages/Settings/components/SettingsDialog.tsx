@@ -1,5 +1,11 @@
 import { t } from '../../../i18n';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
 import { useDispatch } from 'react-redux';
@@ -13,20 +19,25 @@ import {
 import { useChangeGlobalOptions, useGetVersion, useRestartEngine } from '../../../../../apis/aria2/config';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { DownloaderInput, DownloaderSelect, DownloaderSwitch } from '../../../components/ui/Form';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { Spinner } from '../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../styles/tokens';
-import type { LoadPreferencesResponse } from '../../../../../apis/aria2/app';
+import { normalizeLocale, useI18n } from '../../../i18n';
+import { useDownloadAppearancePreferences } from '../../../providers/DownloadAppearancePreferences';
 import type { SettingCardDef, SettingField } from '../constants';
 import { RESTART_KEYS } from '../constants';
-import { parseConfigNumber } from '../utils';
+import { assessSettingsRisk, parseConfigNumber } from '../utils';
 import { NatSettingsPanel } from './NatSettingsPanel';
 import { NatDiagnosticsPanel } from './NatDiagnosticsPanel';
 import { GeoIpPanel } from './GeoIpPanel';
 import { MediaToolsPanel } from './MediaToolsPanel';
+import { DirectorySettingsPanel } from './DirectorySettingsPanel';
 import { NetworkStatusPanel } from './NetworkStatusPanel';
 import { SpeedLimitSettingsPanel } from './SpeedLimitSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
+import { AdvancedSettingsPanel } from './AdvancedSettingsPanel';
+import { AboutContent } from './AboutContent';
 
 /** 主体 */
 const Body = styled.div`
@@ -96,15 +107,6 @@ const Footer = styled.div`
   border-top: 1px solid var(--dl-border);
 `;
 
-/** 关于信息 */
-const AboutRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: ${DownloaderTheme.fontSize.small};
-`;
-
 /** 值类型 */
 type DraftValue = string | number | boolean;
 
@@ -136,6 +138,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const { containerId } = useWindowWrapperConfigContext();
   const message = useMessage();
   const dispatch = useDispatch();
+  const { setLocale } = useI18n();
+  const { refresh: refreshAppearance } = useDownloadAppearancePreferences();
   const [preferencesResult, refetchPreferences] = useLoadPreferences(true);
   const [, changeOptions] = useChangeGlobalOptions({ options: {} }, true);
   const [, savePreference] = useSavePreference({ preferences: {} }, true);
@@ -145,6 +149,12 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [draft, setDraft] = useState<Record<string, DraftValue>>({});
   const [initial, setInitial] = useState<Record<string, DraftValue>>({});
   const [saving, setSaving] = useState(false);
+  // 放弃未保存更改确认框
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  // 危险设置确认框
+  const [riskConfirmOpen, setRiskConfirmOpen] = useState(false);
+  // 危险设置已确认标记
+  const riskApprovedRef = useRef(false);
   const customCard = [
     'nat',
     'natDiagnostics',
@@ -152,6 +162,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     'speedLimit',
     'proxy',
     'mediaTools',
+    'directories',
   ].includes(card?.id ?? '');
 
   // 打开时加载偏好
@@ -176,6 +187,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           next[field.key] = toBoolean(raw);
         } else if (field.type === 'number') {
           next[field.key] = parseConfigNumber(raw);
+        } else if (field.key === 'locale') {
+          next[field.key] = normalizeLocale(raw) ?? 'zh-CN';
         } else {
           next[field.key] = raw === undefined ? '' : String(raw);
         }
@@ -196,12 +209,55 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     [draft, initial],
   );
 
-  // 保存
-  const handleSave = useCallback(async () => {
-    if (!card || !dirty) {
-      onClose();
+  // 当前设置变更风险
+  const riskFlags = useMemo(
+    () => (card ? assessSettingsRisk(card, draft, initial) : null),
+    [card, draft, initial],
+  );
+
+  // 风险说明
+  const riskReasons = useMemo(() => {
+    if (!riskFlags) {
+      return [];
+    }
+    const reasons: string[] = [];
+    if (riskFlags.permanentDeletion) {
+      reasons.push(
+        t(
+          'Deleting task files will now permanently delete them instead of moving them to the trash.',
+        ),
+      );
+    }
+    if (riskFlags.removeUnselectedFiles) {
+      reasons.push(
+        t(
+          'Unselected files will be deleted automatically when downloads complete.',
+        ),
+      );
+    }
+    if (riskFlags.overwriteExisting) {
+      reasons.push(
+        t(
+          'Existing files may be overwritten without an additional prompt.',
+        ),
+      );
+    }
+    if (riskFlags.restartEngine) {
+      reasons.push(
+        t(
+          'Saving will restart the download engine and interrupt active downloads.',
+        ),
+      );
+    }
+    return reasons;
+  }, [riskFlags]);
+
+  // 保存设置
+  const performSave = useCallback(async () => {
+    if (!card) {
       return;
     }
+    riskApprovedRef.current = false;
     setSaving(true);
     try {
       const systemOptions: Record<string, string> = {};
@@ -268,6 +324,15 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         dispatch({ type: 'STNGTHEME', payload: userUpdates.theme });
       }
 
+      if (typeof userUpdates.locale === 'string') {
+        const nextLocale = normalizeLocale(userUpdates.locale);
+        if (nextLocale) {
+          setLocale(nextLocale);
+        }
+      }
+
+      await refreshAppearance();
+
       if (needRestart) {
         await restartEngine({ data: null });
       }
@@ -283,45 +348,88 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   }, [
     card,
     changeOptions,
-    dirty,
     dispatch,
     draft,
     initial,
     message,
     onClose,
     refetchPreferences,
+    refreshAppearance,
     restartEngine,
     savePreference,
     saveRestartPreference,
+    setLocale,
   ]);
 
+  // 保存前检查危险变更
+  const handleSave = useCallback(async () => {
+    if (!card || !dirty) {
+      onClose();
+      return;
+    }
+    if (
+      riskFlags?.requiresConfirmation &&
+      !riskApprovedRef.current
+    ) {
+      setRiskConfirmOpen(true);
+      return;
+    }
+    await performSave();
+  }, [card, dirty, onClose, performSave, riskFlags]);
+
+  // 请求关闭设置
+  const requestClose = useCallback(() => {
+    if (saving) {
+      return;
+    }
+    if (dirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    onClose();
+  }, [dirty, onClose, saving]);
+
+  // 确认放弃更改
+  const handleDiscardConfirm = useCallback(() => {
+    setDiscardConfirmOpen(false);
+    onClose();
+  }, [onClose]);
+
+  // 确认危险设置并保存
+  const handleRiskConfirm = useCallback(() => {
+    riskApprovedRef.current = true;
+    setRiskConfirmOpen(false);
+    void performSave();
+  }, [performSave]);
+
   return (
-    <Modal
-      open={Boolean(card)}
-      onCancel={onClose}
-      footer={null}
-      title={card?.title ?? ''}
-      width="min(640px, calc(100% - 24px))"
-      centered
-      destroyOnHidden
-      className="dl-add-task-modal"
-      getContainer={() =>
-        containerId
-          ? (document.getElementById(containerId) as HTMLElement)
-          : document.body
-      }
-    >
-      <Body>
+    <>
+      <Modal
+        open={Boolean(card)}
+        onCancel={requestClose}
+        footer={null}
+        title={card?.title ?? ''}
+        width="min(640px, calc(100% - 24px))"
+        centered
+        destroyOnHidden
+        className="dl-add-task-modal"
+        mask={{ closable: !saving }}
+        closable={!saving}
+        keyboard={!saving}
+        getContainer={() =>
+          containerId
+            ? (document.getElementById(containerId) as HTMLElement)
+            : document.body
+        }
+      >
+        <Body>
         {preferencesResult.loading && !customCard ? (
           <div>
             <Spinner $size={14} /> {t("Loading settings...")}
           </div>
         ) : null}
         {card?.id === 'about' ? (
-          <AboutContent
-            version={versionResult.data?.version ?? '—'}
-            engineInfo={preferencesResult.data}
-          />
+          <AboutContent engineVersion={versionResult.data?.version ?? '—'} />
         ) : null}
         {card?.id === 'nat' ? <NatSettingsPanel /> : null}
         {card?.id === 'natDiagnostics' ? <NatDiagnosticsPanel /> : null}
@@ -329,45 +437,72 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         {card?.id === 'speedLimit' ? <SpeedLimitSettingsPanel /> : null}
         {card?.id === 'proxy' ? <ProxySettingsPanel /> : null}
         {card?.id === 'mediaTools' ? <MediaToolsPanel /> : null}
+        {card?.id === 'directories' ? <DirectorySettingsPanel /> : null}
         {card?.id === 'network' ? <NetworkStatusPanel /> : null}
+        {card?.id === 'advanced' ? <AdvancedSettingsPanel /> : null}
         {!customCard
           ? card?.groups.map((group) => (
               <Group key={group.title}>
                 <GroupTitle>{group.title}</GroupTitle>
                 {group.fields.map((field) => (
                   <FieldRow key={field.key}>
-                    <FieldText>
-                      <FieldLabel>{field.label}</FieldLabel>
-                      {field.desc ? <FieldHint>{field.desc}</FieldHint> : null}
-                    </FieldText>
-                    <FieldControl
-                      field={field}
-                      value={draft[field.key]}
-                      onChange={(value) => setField(field.key, value)}
-                    />
+                     <FieldText>
+                       <FieldLabel>{field.label}</FieldLabel>
+                       {field.desc ? <FieldHint>{field.desc}</FieldHint> : null}
+                       {field.disabledReason ? (
+                         <FieldHint>{field.disabledReason}</FieldHint>
+                       ) : null}
+                     </FieldText>
+                     <FieldControl
+                       field={field}
+                       value={draft[field.key]}
+                       disabled={Boolean(field.disabledReason)}
+                       onChange={(value) => setField(field.key, value)}
+                     />
                   </FieldRow>
                 ))}
               </Group>
             ))
           : null}
-      </Body>
-      <Footer>
-        <DownloaderButton size="sm" variant="outline" onClick={onClose}>
-          {t("Close")}
-        </DownloaderButton>
-        {card?.id !== 'about' && !customCard ? (
+        </Body>
+        <Footer>
           <DownloaderButton
             size="sm"
-            variant="primary"
-            loading={saving}
-            disabled={!dirty}
-            onClick={handleSave}
+            variant="outline"
+            onClick={requestClose}
           >
-            {t("Save")}
+            {t("Close")}
           </DownloaderButton>
-        ) : null}
-      </Footer>
-    </Modal>
+          {card?.id !== 'about' && !customCard ? (
+            <DownloaderButton
+              size="sm"
+              variant="primary"
+              loading={saving}
+              disabled={!dirty}
+              onClick={handleSave}
+            >
+              {t("Save")}
+            </DownloaderButton>
+          ) : null}
+        </Footer>
+      </Modal>
+      <ConfirmDialog
+        open={discardConfirmOpen}
+        title={t("Discard unsaved changes?")}
+        content={t("Your changes have not been saved and will be lost.")}
+        danger
+        onConfirm={handleDiscardConfirm}
+        onCancel={() => setDiscardConfirmOpen(false)}
+      />
+      <ConfirmDialog
+        open={riskConfirmOpen}
+        title={t("Confirm risky settings")}
+        content={riskReasons.join(' ')}
+        danger
+        onConfirm={handleRiskConfirm}
+        onCancel={() => setRiskConfirmOpen(false)}
+      />
+    </>
   );
 };
 
@@ -377,6 +512,8 @@ interface FieldControlProps {
   field: SettingField;
   /** 当前值 */
   value?: DraftValue;
+  /** 是否禁用 */
+  disabled: boolean;
   /** 变更 */
   onChange: (value: DraftValue) => void;
 }
@@ -389,6 +526,7 @@ interface FieldControlProps {
 const FieldControl: React.FC<FieldControlProps> = ({
   field,
   value,
+  disabled,
   onChange,
 }: FieldControlProps) => {
   if (field.type === 'switch') {
@@ -396,6 +534,7 @@ const FieldControl: React.FC<FieldControlProps> = ({
       <DownloaderSwitch
         checked={Boolean(value)}
         ariaLabel={field.label}
+        disabled={disabled}
         onChange={(checked) => onChange(checked)}
       />
     );
@@ -406,6 +545,7 @@ const FieldControl: React.FC<FieldControlProps> = ({
       <DownloaderSelect
         options={field.options ?? []}
         value={String(value ?? '')}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       />
     );
@@ -415,6 +555,7 @@ const FieldControl: React.FC<FieldControlProps> = ({
     return (
       <FolderSelectInput
         value={String(value ?? '')}
+        disabled={disabled}
         onChange={(next) => onChange(next ?? '')}
       />
     );
@@ -426,6 +567,7 @@ const FieldControl: React.FC<FieldControlProps> = ({
         type="number"
         min={field.min}
         max={field.max}
+        disabled={disabled}
         value={String(value ?? '')}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -437,6 +579,7 @@ const FieldControl: React.FC<FieldControlProps> = ({
       <DownloaderInput
         type="password"
         autoComplete="new-password"
+        disabled={disabled}
         value={String(value ?? '')}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -445,48 +588,9 @@ const FieldControl: React.FC<FieldControlProps> = ({
 
   return (
     <DownloaderInput
+      disabled={disabled}
       value={String(value ?? '')}
       onChange={(event) => onChange(event.target.value)}
     />
-  );
-};
-
-/** 关于内容属性 */
-interface AboutContentProps {
-  /** 应用版本 */
-  version: string;
-  /** 偏好数据 */
-  engineInfo?: LoadPreferencesResponse;
-}
-
-/**
- * 关于信息
- * @param props 关于属性
- * @returns 关于内容
- */
-const AboutContent: React.FC<AboutContentProps> = ({
-  version,
-  engineInfo,
-}: AboutContentProps) => {
-  return (
-    <Group>
-      <GroupTitle>{t("Download Center")}</GroupTitle>
-      <AboutRow>
-        <span>{t("Apply")}</span>
-        <span>{t("Yuan Platform · Download Center")}</span>
-      </AboutRow>
-      <AboutRow>
-        <span>{t("Engine version")}</span>
-        <span>Aria2 {version}</span>
-      </AboutRow>
-      <AboutRow>
-        <span>{t("RPC port")}</span>
-        <span>{String(engineInfo?.system.rpcListenPort ?? '—')}</span>
-      </AboutRow>
-      <AboutRow>
-        <span>{t("Local data")}</span>
-        <span>{t("Activity and notifications are kept for 7 days / 50MB")}</span>
-      </AboutRow>
-    </Group>
   );
 };

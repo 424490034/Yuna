@@ -136,6 +136,10 @@ omp-*.txt
 output-debug*.txt
 
 # Filee 打包内置产物（由 scripts/prepare-filee.mjs 生成，不入仓库）
+# NAS 打包产物（由 scripts/build-nas-package.ts 生成，不入库）
+release/nas/
+build/nas-*/
+
 resources/filee/
 assets/ffprobe.exe
 assets/video.exe

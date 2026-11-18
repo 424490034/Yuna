@@ -77,6 +77,65 @@ export interface PluginCommand {
   result?: PluginJsonSchema;
 }
 
+/** 任务操作可应用的任务状态 */
+export type PluginOperationStatus =
+  | 'active'
+  | 'waiting'
+  | 'paused'
+  | 'complete'
+  | 'error'
+  | 'removed';
+
+/** 插件任务操作 */
+export interface PluginOperation {
+  /** 操作标识 */
+  id: string;
+  /** 操作标题 */
+  title: string;
+  /** 操作说明 */
+  description?: string;
+  /** 关联命令标识 */
+  command: string;
+  /** 可应用的任务状态，缺省表示全部状态 */
+  statuses?: PluginOperationStatus[];
+  /** 操作参数约束（对象子集） */
+  params?: PluginJsonSchema;
+}
+
+/** 任务快照 */
+export interface PluginTaskSnapshot {
+  /** 任务标识 */
+  gid: string;
+  /** 任务名称 */
+  name: string;
+  /** 任务状态 */
+  status: string;
+  /** 保存目录 */
+  dir: string;
+  /** 文件路径 */
+  filePath: string;
+  /** BT InfoHash，无则为空字符串 */
+  infoHash: string;
+  /** 总字节数 */
+  totalLength: number;
+  /** 已完成字节数 */
+  completedLength: number;
+  /** 错误码 */
+  errorCode: string;
+  /** 错误信息 */
+  errorMessage: string;
+  /** 创建时间 */
+  createdAt: number;
+}
+
+/** 任务操作执行载荷 */
+export interface PluginOperationPayload {
+  /** 任务快照 */
+  task: PluginTaskSnapshot;
+  /** 操作参数 */
+  params: Record<string, string | number | boolean>;
+}
+
 /** 插件规则 */
 export interface PluginRule {
   /** 规则标识 */
@@ -127,6 +186,8 @@ export interface PluginManifest {
   main?: string;
   /** 命令 */
   commands?: PluginCommand[];
+  /** 任务操作 */
+  operations?: PluginOperation[];
 }
 
 /** 钩子请求 */

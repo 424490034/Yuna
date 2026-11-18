@@ -50,8 +50,8 @@ export interface UseTaskTrackerApplyResult {
   cancelEdit: () => void;
   /** 保存编辑 */
   handleSave: () => Promise<void>;
-  /** 应用同步计划 */
-  handleApply: () => Promise<void>;
+  /** 应用编辑后的 Tracker 列表 */
+  handleApply: (trackers: string[]) => Promise<void>;
 }
 
 /** 判断两个 Tracker 集合是否一致 */
@@ -212,18 +212,27 @@ export const useTaskTrackerApply = ({
     }
   }, [applyTrackers, draft, message, plan]);
 
-  // 应用同步计划
-  const handleApply = useCallback(async () => {
-    if (!plan || plan.driftCount === 0 || busy) {
-      return;
-    }
-    setBusy('apply');
-    try {
-      await applyTrackers(plan.nextTrackers, true);
-    } finally {
-      setBusy(null);
-    }
-  }, [applyTrackers, busy, plan]);
+  // 应用编辑后的 Tracker 列表
+  const handleApply = useCallback(
+    async (trackers: string[]) => {
+      if (!plan || busy) {
+        return;
+      }
+      const next = normalizeTaskTrackerList(trackers);
+      // 编辑结果与当前任务一致时无需写入
+      if (sameTrackerSet(next, plan.effective)) {
+        setPreviewOpen(false);
+        return;
+      }
+      setBusy('apply');
+      try {
+        await applyTrackers(next, true);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [applyTrackers, busy, plan],
+  );
 
   return {
     mode,

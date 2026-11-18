@@ -2,7 +2,7 @@
 
 import type { IncomingMessage } from 'node:http';
 import { fromBase64Url } from '../../shared/secureBridge';
-import { isLoopbackHost } from '../config';
+import { isLoopbackHost, normalizeExtensionOrigin } from '../config';
 import type { ServerConfig } from '../core/types';
 import type { BridgeBrowser } from './frames';
 import { BRIDGE_SUBPROTOCOL, NONCE_BYTES } from './protocol';
@@ -45,32 +45,14 @@ const offersSubprotocol = (value: string | string[] | undefined): boolean => {
 const parseExtensionOrigin = (
   value: string,
 ): { browser: BridgeBrowser; origin: string } | null => {
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return null;
-  }
-  const browser: BridgeBrowser | null =
-    parsed.protocol === 'chrome-extension:'
-      ? 'chromium'
-      : parsed.protocol === 'moz-extension:'
-        ? 'firefox'
-        : null;
-  if (
-    browser === null ||
-    parsed.hostname.length === 0 ||
-    parsed.username !== '' ||
-    parsed.password !== '' ||
-    parsed.search !== '' ||
-    parsed.hash !== '' ||
-    (parsed.pathname !== '' && parsed.pathname !== '/')
-  ) {
+  // 复用统一归一化逻辑，非法扩展标识直接拒绝
+  const origin = normalizeExtensionOrigin(value);
+  if (origin === null) {
     return null;
   }
   return {
-    browser,
-    origin: `${parsed.protocol}//${parsed.hostname.toLowerCase()}`,
+    browser: origin.startsWith('chrome-extension://') ? 'chromium' : 'firefox',
+    origin,
   };
 };
 
@@ -150,6 +132,11 @@ export const evaluateBridgeUpgrade = (
   const origin = originHeader === null ? null : parseExtensionOrigin(originHeader);
   if (origin === null) {
     return { ok: false, status: 403, reason: 'invalid-origin' };
+  }
+  // 非空白名单时只放行精确匹配的来源
+  const allowedOrigins = config.remoteExtensionAllowedOrigins ?? [];
+  if (allowedOrigins.length > 0 && !allowedOrigins.includes(origin.origin)) {
+    return { ok: false, status: 403, reason: 'origin-not-allowed' };
   }
   const host = readHeader(req.headers.host);
   if (host === null) {

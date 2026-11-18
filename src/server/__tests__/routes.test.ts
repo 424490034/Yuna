@@ -197,6 +197,49 @@ describe('headless server routes', () => {
     expect(fake.getTask).toHaveBeenCalledWith('0123456789abcdef');
   });
 
+  it('返回任务检查器详情', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: authHeaders },
+    );
+    expect(response.status).toBe(200);
+    const detail = response.body?.task as TaskDto;
+    expect(detail.gid).toBe('0123456789abcdef');
+    expect(detail.trackers).toHaveLength(1);
+    expect(detail.peers).toHaveLength(1);
+    expect(detail.servers).toHaveLength(1);
+    expect(detail.options).toEqual({ 'max-tries': '3' });
+    expect(detail.uris).toHaveLength(1);
+    expect(detail.pieces?.numPieces).toBe(4);
+    expect(fake.getTaskInspector).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('任务检查器拒绝非法 GID 并映射 404', async () => {
+    const fake = await start();
+    const invalid = await request(port, '/api/tasks/not-a-gid/inspector', {
+      headers: authHeaders,
+    });
+    expect(invalid.status).toBe(400);
+    expect(
+      (invalid.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_GID');
+
+    fake.getTaskInspector.mockRejectedValueOnce(
+      new HttpError(404, 'TASK_NOT_FOUND', '任务不存在'),
+    );
+    const missing = await request(
+      port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: authHeaders },
+    );
+    expect(missing.status).toBe(404);
+    expect(
+      (missing.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('TASK_NOT_FOUND');
+  });
+
   it('任务详情存在时将 404 错误映射到响应', async () => {
     const fake = await start();
     fake.getTask.mockRejectedValueOnce(
@@ -515,5 +558,34 @@ describe('headless server routes', () => {
       headers: authHeaders,
     });
     expect(notFound.status).toBe(404);
+  });
+
+  it('相同 Idempotency-Key 只创建一次任务', async () => {
+    const fake = await start();
+    const body = { uris: ['https://example.com/idempotent.zip'] };
+    const first = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body,
+    });
+    const second = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body,
+    });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(second.body).toEqual(first.body);
+    expect(fake.addTasks).toHaveBeenCalledTimes(1);
+
+    const conflict = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body: { uris: ['https://example.com/other.zip'] },
+    });
+    expect(conflict.status).toBe(409);
+    expect(
+      (conflict.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('IDEMPOTENCY_CONFLICT');
   });
 });

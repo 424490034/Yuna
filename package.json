@@ -104,6 +104,7 @@
     "server:restore": "tsx src/server/backup/cli.ts restore",
     "server:history:rebuild": "tsx src/server/history/rebuildCli.ts",
     "bench:download-center": "tsx scripts/bench-download-center.ts",
+    "build:nas": "tsx scripts/build-nas-package.ts",
     "verify:desktop-package": "tsx scripts/verify-desktop-package-cli.ts",
     "release:manifest": "node scripts/generate-release-manifest.mjs",
     "security:audit": "node scripts/security-audit.mjs",

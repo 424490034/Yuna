@@ -229,6 +229,8 @@ describe('IntegrationView', () => {
     fireEvent.click(screen.getByRole('button', { name: '修复注册' }));
     expect(onRepairProtocols).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '取消注册' }));
+    expect(onUnregisterProtocols).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
     expect(onUnregisterProtocols).toHaveBeenCalledTimes(1);
   });
 

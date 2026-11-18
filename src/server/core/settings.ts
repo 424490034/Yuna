@@ -12,23 +12,26 @@ import {
   type SpeedLimitSettings,
 } from '../../main/utils/aria2/speedLimit';
 import {
-  DEFAULT_NOTICE_POLICY,
-  loadNoticePolicy,
-  type NoticePolicy,
-} from '../notice/policy';
+  createDefaultNotificationSettings,
+  mergeNotificationSettings,
+  type NotificationSettings,
+} from './notificationSettings';
+import {
+  DEFAULT_TUNING_SETTINGS,
+  normalizeTuningSettings,
+  type TuningSettings,
+} from './tuning';
 import { HttpError } from './errors';
 
-/** 通知偏好设置 */
-export interface NotificationSettings {
-  /** 通知总开关 */
-  enabled: boolean;
-  /** 完成通知开关 */
-  taskComplete: boolean;
-  /** 失败通知开关 */
-  taskError: boolean;
-  /** 全局静默开关 */
-  silent: boolean;
-}
+export {
+  MAX_NOTIFICATION_DURATION_SEC,
+  MIN_NOTIFICATION_DURATION_SEC,
+  createDefaultNotificationSettings,
+  mergeNotificationSettings,
+  normalizeNotificationSettings,
+  normalizeNotificationSettingsPatch,
+  type NotificationSettings,
+} from './notificationSettings';
 
 /** 服务可持久化设置 */
 export interface ServerSettings {
@@ -36,12 +39,24 @@ export interface ServerSettings {
   proxyUrl: string;
   /** BT Tracker 列表 */
   trackers: string[];
+  /** Tracker 黑名单，命中的条目不参与下发 */
+  blacklist: string[];
+  /** Tracker 订阅源地址，未配置时不保存 */
+  sourceUrl?: string;
+  /** 是否启用 Tracker 健康探测 */
+  probeEnabled: boolean;
+  /** 自动同步间隔小时，0 表示关闭 */
+  autoSyncHours: number;
+  /** 最低成功率阈值，0 到 1 */
+  minSuccessRate: number;
   /** NAT 端口映射设置 */
   nat: NatSettings;
   /** GeoIP 设置 */
   geoip: GeoIpSettings;
   /** 限速设置 */
   speedLimit: SpeedLimitSettings;
+  /** 全局下载调优参数 */
+  tuning: TuningSettings;
   /** 通知偏好设置 */
   notifications: NotificationSettings;
 }
@@ -63,65 +78,26 @@ const TRACKER_PROTOCOLS = new Set(['udp:', 'http:', 'https:']);
 /** Tracker 数量上限 */
 export const MAX_TRACKERS = 1000;
 
-/**
- * 从通知策略提取可持久化偏好
- * @param policy 通知策略
- * @returns 通知偏好
- */
-const toNotificationSettings = (
-  policy: NoticePolicy,
-): NotificationSettings => ({
-  enabled: policy.enabled,
-  taskComplete: policy.taskComplete,
-  taskError: policy.taskError,
-  silent: policy.silent,
-});
+/** 自动同步间隔上限（小时） */
+export const MAX_AUTO_SYNC_HOURS = 24 * 30;
 
-/**
- * 创建默认通知偏好，环境变量作为默认值来源
- * @param env 环境变量集合
- * @returns 通知偏好
- */
-export const createDefaultNotificationSettings = (
-  env: NodeJS.ProcessEnv = process.env,
-): NotificationSettings => {
-  return toNotificationSettings(loadNoticePolicy(env));
-};
+/** 默认启用健康探测 */
+export const DEFAULT_PROBE_ENABLED = true;
 
-/**
- * 校验并归一化通知偏好，缺失字段回退默认值
- * @param value 原始通知偏好
- * @returns 合法通知偏好
- */
-export const normalizeNotificationSettings = (
-  value: unknown,
-): NotificationSettings => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new HttpError(400, 'INVALID_NOTIFICATIONS', 'notifications 必须为对象');
-  }
-  const record = value as Record<string, unknown>;
-  const fallback = DEFAULT_NOTICE_POLICY;
-  const readField = (key: keyof NotificationSettings): boolean => {
-    if (!Object.prototype.hasOwnProperty.call(record, key)) {
-      return fallback[key];
-    }
-    const raw = record[key];
-    if (typeof raw !== 'boolean') {
-      throw new HttpError(
-        400,
-        'INVALID_NOTIFICATIONS',
-        `notifications.${key} 必须为布尔值`,
-      );
-    }
-    return raw;
-  };
-  return {
-    enabled: readField('enabled'),
-    taskComplete: readField('taskComplete'),
-    taskError: readField('taskError'),
-    silent: readField('silent'),
-  };
-};
+/** 默认关闭自动同步 */
+export const DEFAULT_AUTO_SYNC_HOURS = 0;
+
+/** 默认最低成功率 */
+export const DEFAULT_MIN_SUCCESS_RATE = 0.5;
+
+/** Tracker 订阅源协议 */
+const TRACKER_SOURCE_PROTOCOLS = new Set(['http:', 'https:']);
+
+/** 更新设置时的可选下发参数 */
+export interface UpdateSettingsOptions {
+  /** 覆盖下发给引擎的有效 Tracker 列表，不影响持久化内容 */
+  effectiveTrackers?: string[];
+}
 
 /**
  * 创建默认设置
@@ -131,6 +107,10 @@ export const createDefaultSettings = (): ServerSettings => {
   return {
     proxyUrl: '',
     trackers: [],
+    blacklist: [],
+    probeEnabled: DEFAULT_PROBE_ENABLED,
+    autoSyncHours: DEFAULT_AUTO_SYNC_HOURS,
+    minSuccessRate: DEFAULT_MIN_SUCCESS_RATE,
     nat: {
       ...DEFAULT_NAT_SETTINGS,
       stunServers: [...DEFAULT_NAT_SETTINGS.stunServers],
@@ -138,6 +118,7 @@ export const createDefaultSettings = (): ServerSettings => {
     },
     geoip: { ...DEFAULT_GEOIP_SETTINGS },
     speedLimit: structuredClone(DEFAULT_SPEED_LIMIT_SETTINGS),
+    tuning: { ...DEFAULT_TUNING_SETTINGS },
     notifications: createDefaultNotificationSettings(),
   };
 };
@@ -205,21 +186,29 @@ export const normalizeProxyUrl = (value: unknown): string => {
 /**
  * 校验并归一化 Tracker 列表
  * @param value 原始 Tracker 列表
+ * @param options 错误码与字段名
  * @returns 去重后的合法 Tracker
  */
-export const normalizeTrackers = (value: unknown): string[] => {
+const normalizeTrackerList = (
+  value: unknown,
+  options: { code: string; label: string },
+): string[] => {
   if (!Array.isArray(value)) {
-    throw new HttpError(400, 'INVALID_TRACKERS', 'trackers 必须为数组');
+    throw new HttpError(400, options.code, `${options.label} 必须为数组`);
   }
 
   const seen = new Set<string>();
   const result: string[] = [];
   for (const item of value) {
     if (typeof item !== 'string') {
-      throw new HttpError(400, 'INVALID_TRACKERS', 'tracker 必须为字符串');
+      throw new HttpError(400, options.code, `${options.label} 元素必须为字符串`);
     }
     if (hasControlChars(item)) {
-      throw new HttpError(400, 'INVALID_TRACKERS', 'tracker 包含非法控制字符');
+      throw new HttpError(
+        400,
+        options.code,
+        `${options.label} 包含非法控制字符`,
+      );
     }
     const trimmed = item.trim();
     if (!trimmed) {
@@ -230,17 +219,21 @@ export const normalizeTrackers = (value: unknown): string[] => {
     try {
       parsed = new URL(trimmed);
     } catch {
-      throw new HttpError(400, 'INVALID_TRACKERS', `tracker 格式错误：${trimmed}`);
+      throw new HttpError(
+        400,
+        options.code,
+        `${options.label} 格式错误：${trimmed}`,
+      );
     }
     if (!TRACKER_PROTOCOLS.has(parsed.protocol)) {
       throw new HttpError(
         400,
-        'INVALID_TRACKERS',
-        `tracker 协议仅支持 udp/http/https：${parsed.protocol}`,
+        options.code,
+        `${options.label} 协议仅支持 udp/http/https：${parsed.protocol}`,
       );
     }
     if (!parsed.hostname) {
-      throw new HttpError(400, 'INVALID_TRACKERS', 'tracker 缺少主机名');
+      throw new HttpError(400, options.code, `${options.label} 缺少主机名`);
     }
     if (!seen.has(trimmed)) {
       seen.add(trimmed);
@@ -251,11 +244,132 @@ export const normalizeTrackers = (value: unknown): string[] => {
   if (result.length > MAX_TRACKERS) {
     throw new HttpError(
       400,
-      'INVALID_TRACKERS',
-      `tracker 数量不能超过 ${MAX_TRACKERS}`,
+      options.code,
+      `${options.label} 数量不能超过 ${MAX_TRACKERS}`,
     );
   }
   return result;
+};
+
+/**
+ * 校验并归一化 Tracker 列表
+ * @param value 原始 Tracker 列表
+ * @returns 去重后的合法 Tracker
+ */
+export const normalizeTrackers = (value: unknown): string[] =>
+  normalizeTrackerList(value, { code: 'INVALID_TRACKERS', label: 'tracker' });
+
+/**
+ * 校验并归一化 Tracker 黑名单
+ * @param value 原始黑名单
+ * @returns 去重后的合法条目
+ */
+export const normalizeTrackerBlacklist = (value: unknown): string[] =>
+  normalizeTrackerList(value, {
+    code: 'INVALID_BLACKLIST',
+    label: 'blacklist',
+  });
+
+/**
+ * 校验并归一化 Tracker 订阅源地址
+ * @param value 原始地址
+ * @returns 归一化地址，空字符串表示未配置
+ */
+export const normalizeTrackerSourceUrl = (value: unknown): string => {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'INVALID_TRACKER_URL', 'Tracker 源地址必须为字符串');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (hasControlChars(value)) {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_URL',
+      'Tracker 源地址包含非法控制字符',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_URL',
+      `Tracker 源地址格式错误：${trimmed}`,
+    );
+  }
+  if (!TRACKER_SOURCE_PROTOCOLS.has(parsed.protocol)) {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_URL',
+      `Tracker 源仅支持 http/https：${parsed.protocol}`,
+    );
+  }
+  if (!parsed.hostname) {
+    throw new HttpError(400, 'INVALID_TRACKER_URL', 'Tracker 源地址缺少主机名');
+  }
+  if (parsed.username || parsed.password) {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_URL',
+      'Tracker 源地址不能包含账号信息',
+    );
+  }
+  return trimmed;
+};
+
+/**
+ * 校验健康探测开关
+ * @param value 原始值
+ * @returns 是否启用
+ */
+export const normalizeProbeEnabled = (value: unknown): boolean => {
+  if (typeof value !== 'boolean') {
+    throw new HttpError(400, 'INVALID_TRACKER_OPTIONS', 'probeEnabled 必须为布尔值');
+  }
+  return value;
+};
+
+/**
+ * 校验自动同步间隔
+ * @param value 原始值
+ * @returns 0 到 720 之间的整数
+ */
+export const normalizeAutoSyncHours = (value: unknown): number => {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > MAX_AUTO_SYNC_HOURS
+  ) {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_OPTIONS',
+      `autoSyncHours 必须为 0 到 ${MAX_AUTO_SYNC_HOURS} 的整数`,
+    );
+  }
+  return value;
+};
+
+/**
+ * 校验最低成功率
+ * @param value 原始值
+ * @returns 0 到 1 之间的数值
+ */
+export const normalizeMinSuccessRate = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new HttpError(
+      400,
+      'INVALID_TRACKER_OPTIONS',
+      'minSuccessRate 必须为 0 到 1 之间的数值',
+    );
+  }
+  return value;
 };
 
 /**
@@ -299,39 +413,66 @@ export const mergeSettings = (
   const record = input as Record<string, unknown>;
   const hasProxy = Object.prototype.hasOwnProperty.call(record, 'proxyUrl');
   const hasTrackers = Object.prototype.hasOwnProperty.call(record, 'trackers');
+  const hasBlacklist = Object.prototype.hasOwnProperty.call(
+    record,
+    'blacklist',
+  );
+  const hasSourceUrl = Object.prototype.hasOwnProperty.call(record, 'sourceUrl');
+  const hasProbeEnabled = Object.prototype.hasOwnProperty.call(
+    record,
+    'probeEnabled',
+  );
+  const hasAutoSyncHours = Object.prototype.hasOwnProperty.call(
+    record,
+    'autoSyncHours',
+  );
+  const hasMinSuccessRate = Object.prototype.hasOwnProperty.call(
+    record,
+    'minSuccessRate',
+  );
   const natPatch = readObjectPatch(record.nat);
   const geoipPatch = readObjectPatch(record.geoip);
   const speedLimitPatch = readObjectPatch(record.speedLimit);
+  const tuningPatch = readObjectPatch(record.tuning);
   const hasNotifications = Object.prototype.hasOwnProperty.call(
     record,
     'notifications',
   );
-  const rawNotifications = record.notifications;
-  if (
-    hasNotifications &&
-    (!rawNotifications ||
-      typeof rawNotifications !== 'object' ||
-      Array.isArray(rawNotifications))
-  ) {
-    throw new HttpError(400, 'INVALID_NOTIFICATIONS', 'notifications 必须为对象');
-  }
-  const notificationsPatch = hasNotifications
-    ? (rawNotifications as Record<string, unknown>)
-    : {};
+  const notificationsBase =
+    current.notifications ?? createDefaultNotificationSettings();
   return {
     proxyUrl: hasProxy ? normalizeProxyUrl(record.proxyUrl) : current.proxyUrl,
     trackers: hasTrackers
       ? normalizeTrackers(record.trackers)
       : [...current.trackers],
+    blacklist: hasBlacklist
+      ? normalizeTrackerBlacklist(record.blacklist)
+      : [...(current.blacklist ?? [])],
+    sourceUrl: hasSourceUrl
+      ? normalizeTrackerSourceUrl(record.sourceUrl)
+      : current.sourceUrl,
+    probeEnabled: hasProbeEnabled
+      ? normalizeProbeEnabled(record.probeEnabled)
+      : (current.probeEnabled ?? DEFAULT_PROBE_ENABLED),
+    autoSyncHours: hasAutoSyncHours
+      ? normalizeAutoSyncHours(record.autoSyncHours)
+      : (current.autoSyncHours ?? DEFAULT_AUTO_SYNC_HOURS),
+    minSuccessRate: hasMinSuccessRate
+      ? normalizeMinSuccessRate(record.minSuccessRate)
+      : (current.minSuccessRate ?? DEFAULT_MIN_SUCCESS_RATE),
     nat: normalizeNatSettings({ ...current.nat, ...natPatch }),
     geoip: normalizeGeoIpSettings({ ...current.geoip, ...geoipPatch }),
     speedLimit: normalizeSpeedLimitSettings({
       ...current.speedLimit,
       ...speedLimitPatch,
     }),
-    notifications: normalizeNotificationSettings({
-      ...current.notifications,
-      ...notificationsPatch,
+    tuning: normalizeTuningSettings({
+      ...(current.tuning ?? DEFAULT_TUNING_SETTINGS),
+      ...tuningPatch,
     }),
+    notifications: mergeNotificationSettings(
+      notificationsBase,
+      hasNotifications ? record.notifications : {},
+    ),
   };
 };

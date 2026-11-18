@@ -1,7 +1,8 @@
 import { t } from '../../../i18n';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import type { MenuProps } from 'antd';
 import { MoreHorizontal } from 'lucide-react';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { DownloaderDropdown } from '../../../components/ui/Menu';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { ToolbarButton } from '../../../components/Shell/Toolbar';
@@ -31,6 +32,8 @@ export const ToolbarMoreMenu: React.FC<ToolbarMoreMenuProps> = ({
   busy,
 }: ToolbarMoreMenuProps) => {
   const message = useMessage();
+  // 完成后关机确认框
+  const [shutdownConfirmOpen, setShutdownConfirmOpen] = useState(false);
   const {
     active: shutdownActive,
     available: shutdownAvailable,
@@ -81,6 +84,21 @@ export const ToolbarMoreMenu: React.FC<ToolbarMoreMenuProps> = ({
     ],
   );
 
+  // 执行关机开关切换
+  const runShutdownToggle = useCallback(async () => {
+    const wasActive = shutdownActive;
+    const error = await toggleShutdown();
+    if (error) {
+      message.error(error);
+      return;
+    }
+    message.success(
+      wasActive
+        ? t("Cancelled shutdown after completion")
+        : t("Enabled shutdown after completion"),
+    );
+  }, [message, shutdownActive, toggleShutdown]);
+
   // 更多菜单点击
   const handleMoreSelect = useCallback(
     (key: string) => {
@@ -91,35 +109,47 @@ export const ToolbarMoreMenu: React.FC<ToolbarMoreMenuProps> = ({
       } else if (key === 'purge') {
         onPurge();
       } else if (key === 'completion-shutdown') {
-        void (async () => {
-          const wasActive = shutdownActive;
-          const error = await toggleShutdown();
-          if (error) {
-            message.error(error);
-            return;
-          }
-          message.success(
-            wasActive
-              ? t("Cancelled shutdown after completion")
-              : t("Enabled shutdown after completion"),
-          );
-        })();
+        if (!shutdownActive) {
+          setShutdownConfirmOpen(true);
+          return;
+        }
+        void runShutdownToggle();
       }
     },
-    [message, onPauseAll, onPurge, onResumeAll, shutdownActive, toggleShutdown],
+    [onPauseAll, onPurge, onResumeAll, runShutdownToggle, shutdownActive],
   );
 
   return (
-    <DownloaderDropdown
-      trigger={
-        <ToolbarButton
-          label={t("More")}
-          icon={<MoreHorizontal />}
-          disabled={busy || shutdownPending}
-        />
-      }
-      items={moreItems}
-      onSelect={handleMoreSelect}
-    />
+    <>
+      <DownloaderDropdown
+        trigger={
+          <ToolbarButton
+            label={t("More")}
+            icon={<MoreHorizontal />}
+            disabled={busy || shutdownPending}
+          />
+        }
+        items={moreItems}
+        onSelect={handleMoreSelect}
+      />
+      <ConfirmDialog
+        open={shutdownConfirmOpen}
+        title={t("Shut down after completion")}
+        content={t(
+          "Arm automatic shutdown after all downloads finish? The system will shut down automatically; you can cancel before it starts.",
+        )}
+        danger
+        loading={shutdownPending}
+        onConfirm={() => {
+          setShutdownConfirmOpen(false);
+          void runShutdownToggle();
+        }}
+        onCancel={() => {
+          if (!shutdownPending) {
+            setShutdownConfirmOpen(false);
+          }
+        }}
+      />
+    </>
   );
 };

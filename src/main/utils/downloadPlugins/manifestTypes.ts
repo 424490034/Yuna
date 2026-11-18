@@ -1,3 +1,5 @@
+import type { DownloadPluginTaskSnapshot } from './hookTypes';
+
 /** 下载插件钩子名称 */
 export type DownloadPluginHookName =
   | 'beforeCreate'
@@ -118,6 +120,80 @@ export interface DownloadPluginCommand {
   description?: string;
 }
 
+/** 下载插件任务操作可应用的任务状态 */
+export type DownloadPluginOperationStatus =
+  | 'active'
+  | 'waiting'
+  | 'paused'
+  | 'complete'
+  | 'error'
+  | 'removed';
+
+/** 下载插件任务操作参数类型 */
+export type DownloadPluginOperationParamType =
+  | 'string'
+  | 'number'
+  | 'integer'
+  | 'boolean';
+
+/** 下载插件任务操作参数字段 */
+export interface DownloadPluginOperationParamSchema {
+  /** 字段类型 */
+  type: DownloadPluginOperationParamType;
+  /** 字段标题 */
+  title?: string;
+  /** 字段说明 */
+  description?: string;
+  /** 枚举值 */
+  enum?: Array<string | number | boolean>;
+  /** 默认值 */
+  default?: string | number | boolean;
+  /** 数值下限 */
+  minimum?: number;
+  /** 数值上限 */
+  maximum?: number;
+  /** 字符串最小长度 */
+  minLength?: number;
+  /** 字符串最大长度 */
+  maxLength?: number;
+}
+
+/** 下载插件任务操作参数约束 */
+export interface DownloadPluginOperationParamsSchema {
+  /** 固定为对象 */
+  type: 'object';
+  /** 参数字段 */
+  properties: Record<string, DownloadPluginOperationParamSchema>;
+  /** 必填字段 */
+  required?: string[];
+  /** 是否允许额外字段 */
+  additionalProperties?: boolean;
+}
+
+/** 下载插件任务操作 */
+export interface DownloadPluginOperation {
+  /** 操作标识 */
+  id: string;
+  /** 操作标题 */
+  title: string;
+  /** 操作说明 */
+  description?: string;
+  /** 关联命令标识 */
+  command: string;
+  /** 可应用的任务状态，缺省表示全部状态 */
+  statuses?: DownloadPluginOperationStatus[];
+  /** 操作参数约束 */
+  params?: DownloadPluginOperationParamsSchema;
+}
+
+/** 下载插件任务操作执行载荷 */
+export interface DownloadPluginOperationPayload {
+  /** 任务快照 */
+  task: DownloadPluginTaskSnapshot;
+  /** 操作参数 */
+  params: Record<string, string | number | boolean>;
+}
+
 /** 下载插件引擎约束 */
 export interface DownloadPluginEngines {
   /** 兼容的宿主版本 semver 范围 */
@@ -160,4 +236,6 @@ export interface DownloadPluginManifest {
   main?: string;
   /** 插件命令 */
   commands?: DownloadPluginCommand[];
+  /** 任务操作 */
+  operations?: DownloadPluginOperation[];
 }

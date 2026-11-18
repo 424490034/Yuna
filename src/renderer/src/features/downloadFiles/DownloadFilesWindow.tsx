@@ -13,6 +13,7 @@ import { Content } from './layout/Content';
 import { AddTaskDialog } from './components/AddTaskDialog';
 import { WindowDropIngress } from './components/WindowDrop';
 import { useI18n } from './i18n';
+import { useDownloadAppearancePreferences } from './providers/DownloadAppearancePreferences';
 import { DownloadOnboardingGate } from './onboarding';
 
 /**
@@ -24,6 +25,8 @@ export const DownloadFilesWindow = () => {
   const wnapp = useSelector((state: AllReducers) => state.apps.downloadFlat);
   // 当前语言
   const { locale } = useI18n();
+  // 外观偏好
+  const { preferences } = useDownloadAppearancePreferences();
   // redux 派发器
   const dispatch = useDispatch();
   // 窗口容器标识
@@ -39,6 +42,9 @@ export const DownloadFilesWindow = () => {
       data-size={wnapp.size}
       data-max={wnapp.max}
       data-hide={wnapp.hide}
+      data-reduce-motion={preferences.reduceMotion ? 'true' : 'false'}
+      data-accent={preferences.accentColor}
+      data-byte-units={preferences.byteUnits}
       id={containerId}
       $dim={wnapp.size === 'cstm' ? (wnapp.dim ?? null) : null}
       $full={wnapp.size === 'full'}

@@ -13,6 +13,7 @@ export {
 export { createHttpSegmentEngine } from './segmentEngine';
 export { createJsonMediaTaskStore } from './taskStore';
 export { createMediaService } from './service';
+export { toMediaHistoryTask } from './history';
 export { DEFAULT_MEDIA_LIMITS, mergeMediaLimits } from './limits';
 export {
   MediaError,

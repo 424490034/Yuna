@@ -32,6 +32,8 @@ jest.mock('../../../../../apis/aria2/app', () => ({
 
 jest.mock('../../../../../apis/aria2/config', () => ({
   useRestartEngine: () => [null, jest.fn()],
+  useForceShutdownEngine: () => [null, jest.fn()],
+  useResetRpcPort: () => [null, jest.fn()],
   useChangeGlobalOptions: () => [null, jest.fn()],
   useGetEngineStatus: () => [{ data: null }, jest.fn()],
   useGetVersion: () => [{ data: null }, jest.fn()],

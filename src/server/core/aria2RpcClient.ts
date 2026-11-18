@@ -11,6 +11,51 @@ export interface Aria2UriRaw {
   status?: string;
 }
 
+/** aria2 对等节点原始结构 */
+export interface Aria2PeerRaw {
+  /** 节点标识 */
+  peerId?: string;
+  /** 节点地址 */
+  ip?: string;
+  /** 节点端口 */
+  port?: string;
+  /** 节点位图 */
+  bitfield?: string;
+  /** 是否对当前任务限流 */
+  amChoking?: string;
+  /** 是否被对端限流 */
+  peerChoking?: string;
+  /** 下载速度 */
+  downloadSpeed?: string;
+  /** 上传速度 */
+  uploadSpeed?: string;
+  /** 是否为做种者 */
+  seeder?: string;
+}
+
+/** aria2 单文件服务器集合原始结构 */
+export interface Aria2ServerRaw {
+  /** 文件序号 */
+  index?: string;
+  /** 服务器列表 */
+  servers?: Array<{
+    /** 声明地址 */
+    uri?: string;
+    /** 实际地址 */
+    currentUri?: string;
+    /** 下载速度 */
+    downloadSpeed?: string;
+  }>;
+}
+
+/** aria2 Tracker 原始结构 */
+export interface Aria2TrackerRaw {
+  /** Tracker 地址 */
+  announce?: string;
+  /** Tracker 层级 */
+  tier?: string;
+}
+
 /** aria2 RPC 客户端配置 */
 export interface Aria2RpcClientOptions {
   /** JSON-RPC 地址 */
@@ -251,6 +296,24 @@ export class Aria2RpcClient {
    */
   getFiles(gid: string): Promise<Aria2FileRaw[]> {
     return this.call<Aria2FileRaw[]>('aria2.getFiles', [gid]);
+  }
+
+  /**
+   * 获取任务对等节点列表
+   * @param gid 任务 ID
+   * @returns 节点列表
+   */
+  getPeers(gid: string): Promise<Aria2PeerRaw[]> {
+    return this.call<Aria2PeerRaw[]>('aria2.getPeers', [gid]);
+  }
+
+  /**
+   * 获取任务下载服务器列表
+   * @param gid 任务 ID
+   * @returns 服务器分组列表
+   */
+  getServers(gid: string): Promise<Aria2ServerRaw[]> {
+    return this.call<Aria2ServerRaw[]>('aria2.getServers', [gid]);
   }
 
   /**

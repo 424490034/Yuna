@@ -372,14 +372,29 @@ export enum NodeIPCServerUrl {
   ShareFolderEditAutoStartStatus = '/share/folder/edit/auto/start/status',
   ShareFolderEditFolderListenStatus = '/share/folder/edit/folder/listen/status',
 
+  // info 宿主应用级设置
+  AppSettingsLoad = '/app/settings/load',
+  AppSettingsSave = '/app/settings/save',
+  AppRestart = '/app/restart',
+
   // info Aria2下载管理模块
   // 应用管理接口
   Aria2InitApp = '/aria2/app/init',
   Aria2QuitApp = '/aria2/app/quit',
   Aria2LoadConfig = '/aria2/app/load/config',
   Aria2LoadPreferences = '/aria2/app/load/preferences',
+  Aria2LoadDirectoryPreferences = '/aria2/app/load/directory-preferences',
   Aria2SavePreference = '/aria2/app/save/preference',
+  Aria2SaveDirectoryPreferences = '/aria2/app/save/directory-preferences',
   Aria2SaveRestartPreference = '/aria2/app/save/restart-preference',
+  Aria2GetAppInfo = '/aria2/app/info',
+  Aria2OpenAppFolder = '/aria2/app/open-folder',
+  Aria2OpenTaskFolder = '/aria2/task/folder/open',
+  Aria2OpenExternalLink = '/aria2/app/open-external',
+  Aria2GetAdvancedInfo = '/aria2/advanced/info',
+  Aria2RevealRpcSecret = '/aria2/advanced/rpc-secret/reveal',
+  Aria2ResetRpcSecret = '/aria2/advanced/rpc-secret/reset',
+  Aria2SaveEnginePersistence = '/aria2/advanced/engine-persistence',
 
   // 任务管理接口 - 添加任务
   Aria2AddUriTask = '/aria2/task/add/uri',
@@ -447,6 +462,7 @@ export enum NodeIPCServerUrl {
   Aria2DownloadPluginsList = '/aria2/plugins/list',
   Aria2DownloadPluginToggle = '/aria2/plugins/toggle',
   Aria2DownloadPluginConfig = '/aria2/plugins/config',
+  Aria2DownloadPluginOrder = '/aria2/plugins/order',
   Aria2DownloadPluginLogs = '/aria2/plugins/logs',
   Aria2DownloadPluginInstall = '/aria2/plugins/install',
   Aria2DownloadPluginUpdate = '/aria2/plugins/update',
@@ -481,6 +497,7 @@ export enum NodeIPCServerUrl {
   Aria2StartEngine = '/aria2/engine/start',
   Aria2StopEngine = '/aria2/engine/stop',
   Aria2RestartEngine = '/aria2/engine/restart',
+  Aria2ResetRpcPort = '/aria2/engine/rpc-port/reset',
 
   // 下载中心监控接口
   Aria2QueryActivity = '/aria2/activity/query',

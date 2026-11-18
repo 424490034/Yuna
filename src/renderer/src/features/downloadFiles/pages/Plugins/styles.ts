@@ -1,6 +1,16 @@
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../styles/tokens';
 
+/** 页面标签行 */
+export const PageTabsRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+`;
+
 /** 页面工具栏 */
 export const PageToolbar = styled.div`
   display: flex;
@@ -9,6 +19,13 @@ export const PageToolbar = styled.div`
   justify-content: flex-end;
   gap: 8px;
   padding-bottom: 12px;
+`;
+
+/** 搜索框容器 */
+export const SearchField = styled.div`
+  flex: 1 1 240px;
+  max-width: 360px;
+  margin-right: auto;
 `;
 
 /** 页面布局 */
@@ -46,6 +63,30 @@ export const ListHeader = styled.div`
   border-bottom: 1px solid var(--dl-border);
   font-size: ${DownloaderTheme.fontSize.small};
   color: var(--dl-muted-foreground);
+`;
+
+/** 列表头部操作区 */
+export const ListHeaderActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 排序状态提示 */
+export const OrderStatus = styled.div<{ $error?: boolean }>`
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--dl-border);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: ${(props) =>
+    props.$error ? 'var(--dl-destructive)' : 'var(--dl-muted-foreground)'};
+  overflow-wrap: anywhere;
+`;
+
+/** 行内排序操作区 */
+export const OrderControls = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 2px;
 `;
 
 /** 列表滚动区 */
@@ -93,6 +134,13 @@ export const SelectArea = styled.button`
   &:focus-visible {
     box-shadow: 0 0 0 2px var(--dl-focus-ring);
   }
+`;
+
+/** 行操作区 */
+export const RowActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
 `;
 
 /** 行标题 */

@@ -47,6 +47,7 @@ const createConfig = (directory: string): ServerConfig => ({
   allowedSchemes: ['http', 'https', 'magnet'],
   maxTasksPerAdd: 10,
   maxTaskQuery: 50,
+  maxTorrentUploadBytes: 32 * 1024 * 1024,
   dataDir: path.join(directory, 'data'),
   settingsFile: path.join(directory, 'data', 'server-settings.json'),
   historyFile: path.join(directory, 'data', 'server-history.json'),

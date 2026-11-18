@@ -13,8 +13,19 @@
     enabled: true,
     taskComplete: true,
     taskError: true,
+    system: true,
+    plugin: true,
     silent: false,
+    durationSec: 5,
+    silentHours: { enabled: false, start: '22:00', end: '07:00' },
+    unreadPolicy: { byDefault: true, silentUnread: true },
   };
+  /** 聚合时长下限（秒） */
+  var MIN_DURATION_SEC = 1;
+  /** 聚合时长上限（秒） */
+  var MAX_DURATION_SEC = 86400;
+  /** 合法 HH:mm 时间 */
+  var CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
   /**
    * 创建通知条目
@@ -100,10 +111,47 @@
       typeof value.taskError === 'boolean'
         ? value.taskError
         : DEFAULT_PREFERENCES.taskError;
+    elements.prefSystem.checked =
+      typeof value.system === 'boolean'
+        ? value.system
+        : DEFAULT_PREFERENCES.system;
+    elements.prefPlugin.checked =
+      typeof value.plugin === 'boolean'
+        ? value.plugin
+        : DEFAULT_PREFERENCES.plugin;
     elements.prefSilent.checked =
       typeof value.silent === 'boolean'
         ? value.silent
         : DEFAULT_PREFERENCES.silent;
+    var duration = Number(value.durationSec);
+    elements.prefDuration.value =
+      Number.isInteger(duration) &&
+      duration >= MIN_DURATION_SEC &&
+      duration <= MAX_DURATION_SEC
+        ? String(duration)
+        : String(DEFAULT_PREFERENCES.durationSec);
+    var silentHours = value.silentHours || {};
+    elements.prefSilentHoursEnabled.checked =
+      typeof silentHours.enabled === 'boolean'
+        ? silentHours.enabled
+        : DEFAULT_PREFERENCES.silentHours.enabled;
+    elements.prefSilentHoursStart.value = CLOCK_PATTERN.test(
+      silentHours.start,
+    )
+      ? silentHours.start
+      : DEFAULT_PREFERENCES.silentHours.start;
+    elements.prefSilentHoursEnd.value = CLOCK_PATTERN.test(silentHours.end)
+      ? silentHours.end
+      : DEFAULT_PREFERENCES.silentHours.end;
+    var unreadPolicy = value.unreadPolicy || {};
+    elements.prefUnreadByDefault.checked =
+      typeof unreadPolicy.byDefault === 'boolean'
+        ? unreadPolicy.byDefault
+        : DEFAULT_PREFERENCES.unreadPolicy.byDefault;
+    elements.prefSilentUnread.checked =
+      typeof unreadPolicy.silentUnread === 'boolean'
+        ? unreadPolicy.silentUnread
+        : DEFAULT_PREFERENCES.unreadPolicy.silentUnread;
   }
 
   /**
@@ -131,6 +179,31 @@
   async function savePreferences(event) {
     event.preventDefault();
     ui.clearError(elements.prefErrorBox);
+    var durationSec = Number(elements.prefDuration.value);
+    if (
+      !Number.isInteger(durationSec) ||
+      durationSec < MIN_DURATION_SEC ||
+      durationSec > MAX_DURATION_SEC
+    ) {
+      ui.showError(
+        elements.prefErrorBox,
+        '聚合时长需为 ' +
+          MIN_DURATION_SEC +
+          ' 到 ' +
+          MAX_DURATION_SEC +
+          ' 的整数',
+      );
+      return;
+    }
+    var silentStart = elements.prefSilentHoursStart.value.trim();
+    var silentEnd = elements.prefSilentHoursEnd.value.trim();
+    if (
+      !CLOCK_PATTERN.test(silentStart) ||
+      !CLOCK_PATTERN.test(silentEnd)
+    ) {
+      ui.showError(elements.prefErrorBox, '静默时段必须为 HH:mm 时间');
+      return;
+    }
     var idleText = elements.prefSave.textContent;
     elements.prefSave.disabled = true;
     elements.prefSave.textContent = '保存中';
@@ -142,7 +215,19 @@
             enabled: elements.prefEnabled.checked,
             taskComplete: elements.prefTaskComplete.checked,
             taskError: elements.prefTaskError.checked,
+            system: elements.prefSystem.checked,
+            plugin: elements.prefPlugin.checked,
             silent: elements.prefSilent.checked,
+            durationSec: durationSec,
+            silentHours: {
+              enabled: elements.prefSilentHoursEnabled.checked,
+              start: silentStart,
+              end: silentEnd,
+            },
+            unreadPolicy: {
+              byDefault: elements.prefUnreadByDefault.checked,
+              silentUnread: elements.prefSilentUnread.checked,
+            },
           },
         }),
       });
@@ -349,7 +434,25 @@
         'notifications-pref-task-complete',
       ),
       prefTaskError: document.getElementById('notifications-pref-task-error'),
+      prefSystem: document.getElementById('notifications-pref-system'),
+      prefPlugin: document.getElementById('notifications-pref-plugin'),
       prefSilent: document.getElementById('notifications-pref-silent'),
+      prefDuration: document.getElementById('notifications-pref-duration'),
+      prefSilentHoursEnabled: document.getElementById(
+        'notifications-pref-silent-hours-enabled',
+      ),
+      prefSilentHoursStart: document.getElementById(
+        'notifications-pref-silent-hours-start',
+      ),
+      prefSilentHoursEnd: document.getElementById(
+        'notifications-pref-silent-hours-end',
+      ),
+      prefUnreadByDefault: document.getElementById(
+        'notifications-pref-unread-by-default',
+      ),
+      prefSilentUnread: document.getElementById(
+        'notifications-pref-silent-unread',
+      ),
       prefSave: document.getElementById('notifications-pref-save'),
       prefErrorBox: document.getElementById('notifications-pref-error'),
     };

@@ -68,8 +68,8 @@ const sizeStyles = {
 /** 变体样式 */
 const variantStyles = {
   primary: css`
-    background: var(--dl-primary);
-    color: var(--dl-primary-foreground);
+    background: var(--dl-accent-strong);
+    color: var(--dl-accent-contrast);
     border: 1px solid transparent;
 
     &:hover:not(:disabled) {

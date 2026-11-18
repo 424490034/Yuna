@@ -23,6 +23,7 @@
     'task-add': '添加任务',
     engine: '引擎',
     tracker: 'Tracker',
+    plugin: '插件',
   };
 
   var NOTIFICATION_SEVERITY_TEXT = {
@@ -353,6 +354,9 @@
         actionButton('暂停', 'button--ghost button--sm', 'pause', task.gid),
       );
     }
+    actions.appendChild(
+      actionButton('详情', 'button--ghost button--sm', 'inspector', task.gid),
+    );
     if (task.isBt) {
       actions.appendChild(
         actionButton(

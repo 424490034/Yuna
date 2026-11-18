@@ -1,4 +1,4 @@
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
 
 /** 状态栏容器 */
@@ -11,8 +11,8 @@ export const StatusBarRoot = styled.div`
   padding: 4px 0 8px;
 `;
 
-/** 徽标基础容器 */
-export const BadgeBase = styled.span`
+/** 徽标基础样式 */
+const badgeStyles = css`
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -22,6 +22,7 @@ export const BadgeBase = styled.span`
   border: 1px solid var(--dl-border);
   background: var(--dl-secondary);
   color: var(--dl-muted-foreground);
+  font-family: inherit;
   font-size: ${DownloaderTheme.fontSize.tiny};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   font-variant-numeric: tabular-nums;
@@ -31,6 +32,31 @@ export const BadgeBase = styled.span`
     width: 12px;
     height: 12px;
     flex-shrink: 0;
+  }
+`;
+
+/** 徽标基础容器 */
+export const BadgeBase = styled.span`
+  ${badgeStyles}
+`;
+
+/** 可交互徽标 */
+export const BadgeButton = styled.button`
+  ${badgeStyles}
+  cursor: pointer;
+  outline: none;
+
+  &:hover {
+    background: var(--dl-accent);
+    color: var(--dl-foreground);
+  }
+
+  &:active {
+    background: var(--dl-secondary);
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 2px var(--dl-focus-ring);
   }
 `;
 

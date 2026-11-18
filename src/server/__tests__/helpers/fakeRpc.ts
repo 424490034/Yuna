@@ -1,5 +1,7 @@
 import type {
+  Aria2PeerRaw,
   Aria2RpcClient,
+  Aria2ServerRaw,
   Aria2UriRaw,
 } from '../../core/aria2RpcClient';
 import type { Aria2TaskRaw } from '../../core/taskMapper';
@@ -17,6 +19,10 @@ export interface FakeRpcInit {
   options?: Record<string, Record<string, string>>;
   /** 任务 URI */
   uris?: Record<string, Aria2UriRaw[]>;
+  /** 任务对等节点 */
+  peers?: Record<string, Aria2PeerRaw[]>;
+  /** 任务下载服务器 */
+  servers?: Record<string, Aria2ServerRaw[]>;
   /** addUri 返回值 */
   addUriGid?: string;
   /** addTorrent 返回值 */
@@ -89,6 +95,14 @@ export const createFakeRpc = (init: FakeRpcInit = {}) => {
   const getUris = jest.fn(async (gid: string) => {
     record('getUris', [gid]);
     return init.uris?.[gid] ?? [];
+  });
+  const getPeers = jest.fn(async (gid: string) => {
+    record('getPeers', [gid]);
+    return init.peers?.[gid] ?? [];
+  });
+  const getServers = jest.fn(async (gid: string) => {
+    record('getServers', [gid]);
+    return init.servers?.[gid] ?? [];
   });
   const addUri = jest.fn(
     async (uris: string[], options: Record<string, unknown>) => {
@@ -183,6 +197,8 @@ export const createFakeRpc = (init: FakeRpcInit = {}) => {
     getOption,
     getFiles,
     getUris,
+    getPeers,
+    getServers,
     addUri,
     addTorrent,
     addMetalink,
@@ -212,6 +228,8 @@ export const createFakeRpc = (init: FakeRpcInit = {}) => {
     getOption,
     getFiles,
     getUris,
+    getPeers,
+    getServers,
     addUri,
     addTorrent,
     addMetalink,

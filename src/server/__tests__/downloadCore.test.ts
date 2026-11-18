@@ -11,6 +11,7 @@ import { Aria2DownloadCore } from '../core/downloadCore';
 import { createDefaultSettings } from '../core/settings';
 import type { ServerSettings, SettingsPersistence } from '../core/settings';
 import type { HistoryPersistence, HistoryRecord } from '../core/history';
+import type { TaskDto } from '../core/types';
 import { mapAria2Task, type Aria2TaskRaw } from '../core/taskMapper';
 
 /** 原始任务 */
@@ -40,7 +41,28 @@ const btTask: Aria2TaskRaw = {
   seeder: 'true',
   verifiedLength: '256',
   verifyIntegrityPending: 'false',
+  trackers: [{ announce: 'udp://tracker.example:6969/announce', tier: '0' }],
+  uris: [{ uri: 'https://example.com/ubuntu.iso', status: 'used' }],
+  pieceLength: '16384',
+  numPieces: '4',
+  bitfield: 'e0',
   files: [{ index: '1', path: '/downloads/ubuntu.iso', selected: 'true' }],
+};
+
+/** 默认调优下发选项 */
+const defaultTuningOptions = {
+  'max-concurrent-downloads': '5',
+  split: '5',
+  'max-connection-per-server': '1',
+  'min-split-size': '20971520',
+  'disk-cache': '16777216',
+  'file-allocation': 'prealloc',
+  'bt-max-peers': '55',
+  'bt-request-peer-speed-limit': '51200',
+  'seed-ratio': '1',
+  'seed-time': '0',
+  'max-overall-download-limit': '0',
+  'max-overall-upload-limit': '0',
 };
 
 /** RPC 调用记录 */
@@ -106,6 +128,65 @@ const createRpcServer = async () => {
           return;
         }
         respond({ result: btTask });
+        return;
+      }
+      if (payload.method === 'aria2.getOption') {
+        respond({
+          result: {
+            dir: '/downloads',
+            'max-tries': '3',
+            header: 'Authorization: secret',
+            'input-file': '/tmp/a.torrent',
+          },
+        });
+        return;
+      }
+      if (payload.method === 'aria2.getUris') {
+        respond({
+          result: [{ uri: 'https://example.com/ubuntu.iso', status: 'used' }],
+        });
+        return;
+      }
+      if (payload.method === 'aria2.getPeers') {
+        if (payload.params[1] === '9999999999999999') {
+          respond({ error: { code: 1, message: 'not BT task' } });
+          return;
+        }
+        respond({
+          result: [
+            {
+              peerId: 'peer-1',
+              ip: '127.0.0.2',
+              port: '6881',
+              amChoking: 'false',
+              peerChoking: 'false',
+              downloadSpeed: '11',
+              uploadSpeed: '22',
+              seeder: 'true',
+            },
+          ],
+        });
+        return;
+      }
+      if (payload.method === 'aria2.getServers') {
+        if (payload.params[1] === '9999999999999999') {
+          respond({ error: { code: 1, message: 'unsupported' } });
+          return;
+        }
+        respond({
+          result: [
+            {
+              index: '1',
+              servers: [
+                {
+                  uri: 'https://example.com/ubuntu.iso',
+                  currentUri: 'https://example.com/ubuntu.iso',
+                  downloadSpeed: '33',
+                },
+              ],
+            },
+          ],
+        });
         return;
       }
       if (payload.method === 'aria2.changeOption') {
@@ -351,6 +432,57 @@ describe('aria2 download core', () => {
     });
   });
 
+  it('查询任务检查器并聚合 RPC 数据', async () => {
+    const detail = await core.getTaskInspector('1111111111111111');
+    expect(detail.gid).toBe('1111111111111111');
+    expect(detail.trackers).toEqual([
+      { uri: 'udp://tracker.example:6969/announce', tier: 0 },
+    ]);
+    expect(detail.peers).toHaveLength(1);
+    expect(detail.peers?.[0].ip).toBe('127.0.0.2');
+    expect(detail.servers).toHaveLength(1);
+    expect(detail.servers?.[0].downloadSpeed).toBe(33);
+    expect(detail.options).toEqual({
+      dir: '/downloads',
+      'max-tries': '3',
+    });
+    expect(detail.uris).toEqual([
+      { uri: 'https://example.com/ubuntu.iso', status: 'used' },
+    ]);
+    expect(detail.pieces).toMatchObject({
+      pieceLength: 16384,
+      numPieces: 4,
+      bitfield: 'e0',
+      bitfieldTruncated: false,
+      completedPieces: 3,
+    });
+    expect(calls.some((item) => item.method === 'aria2.getPeers')).toBe(true);
+    expect(calls.some((item) => item.method === 'aria2.getServers')).toBe(true);
+    const statusCall = calls
+      .filter((item) => item.method === 'aria2.tellStatus')
+      .pop();
+    expect(statusCall?.params[2]).toEqual(
+      expect.arrayContaining(['trackers', 'uris', 'bitfield']),
+    );
+  });
+
+  it('检查器方法不可用时优雅降级', async () => {
+    const detail = await core.getTaskInspector('9999999999999999');
+    expect(detail.gid).toBe('1111111111111111');
+    expect(detail.peers).toEqual([]);
+    expect(detail.servers).toEqual([]);
+    expect(detail.trackers).toHaveLength(1);
+  });
+
+  it('检查器任务不存在返回 404', async () => {
+    await expect(
+      core.getTaskInspector('0000000000000000'),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'TASK_NOT_FOUND',
+    });
+  });
+
   it('设置任务文件时去重并传入 select-file', async () => {
     await core.setTaskFiles('0123456789abcdef', [3, 1, 3]);
     const call = calls.find((item) => item.method === 'aria2.changeOption');
@@ -415,10 +547,42 @@ describe('aria2 download core', () => {
       {
         'all-proxy': 'socks5://127.0.0.1:1080',
         'bt-tracker': 'udp://tracker.example:6969/announce',
+        'bt-exclude-tracker': '',
+        ...defaultTuningOptions,
       },
     ]);
     expect(memory.write).toHaveBeenCalledWith(updated);
     expect(await settingsCore.getSettings()).toEqual(updated);
+  });
+
+  it('应用黑名单时同时下发 bt-tracker 与 bt-exclude-tracker', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    const updated = await settingsCore.updateSettings({
+      trackers: [
+        'udp://tracker.example:6969/announce',
+        'http://blocked.example/announce',
+      ],
+      blacklist: ['http://blocked.example/announce'],
+    });
+
+    expect(updated.blacklist).toEqual(['http://blocked.example/announce']);
+    const call = calls.find(
+      (item) => item.method === 'aria2.changeGlobalOption',
+    );
+    expect(call?.params[1]).toEqual({
+      'all-proxy': '',
+      'bt-tracker': 'udp://tracker.example:6969/announce',
+      'bt-exclude-tracker': 'http://blocked.example/announce',
+      ...defaultTuningOptions,
+    });
   });
 
   it('设置校验失败时返回 400 且不持久化', async () => {
@@ -504,6 +668,8 @@ describe('aria2 download core', () => {
           'udp://tracker.example:6969/announce',
           'http://tracker.example/announce',
         ].join(','),
+        'bt-exclude-tracker': '',
+        ...defaultTuningOptions,
       });
     } finally {
       await new Promise<void>((resolve) => trackerServer.close(() => resolve()));
@@ -566,6 +732,83 @@ describe('aria2 download core', () => {
     expect(memory.current()[0].task.gid).toBe('0123456789abcdef');
     const call = calls.find((item) => item.method === 'aria2.tellStopped');
     expect(call?.params).toEqual(['token:secret', 0, 10]);
+  });
+
+  it('采集历史时先执行终态终结器并持久化插件路径', async () => {
+    const memory = createMemoryHistory();
+    const finalizer = jest.fn(
+      async (task: TaskDto): Promise<TaskDto> => ({
+        ...task,
+        files: task.files.map((file, index) =>
+          index === 0 ? { ...file, path: '/plugin/out/a.zip' } : file,
+        ),
+      }),
+    );
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+      onTerminalTask: finalizer,
+    });
+
+    await historyCore.captureHistory();
+    await historyCore.captureHistory();
+
+    expect(finalizer).toHaveBeenCalledTimes(1);
+    expect(memory.current()).toHaveLength(1);
+    expect(memory.current()[0].task.files[0].path).toBe('/plugin/out/a.zip');
+  });
+
+  it('终态终结器异常时仍记录原始任务', async () => {
+    const memory = createMemoryHistory();
+    const finalizer = jest.fn(async () => {
+      throw new Error('hook failed');
+    });
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+      onTerminalTask: finalizer,
+    });
+
+    await historyCore.captureHistory();
+
+    expect(memory.current()).toHaveLength(1);
+    expect(memory.current()[0].task.files[0].path).toBe('/downloads/a.zip');
+  });
+
+  it('外部历史任务按 GID 合并去重', async () => {
+    const memory = createMemoryHistory();
+    const historyCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      historyStore: memory.store,
+      maxHistory: 10,
+    });
+    const base = mapAria2Task(rawTask);
+
+    await historyCore.recordHistoryTask({
+      ...base,
+      status: 'error',
+      errorMessage: 'first',
+    });
+    await historyCore.recordHistoryTask({
+      ...base,
+      status: 'complete',
+      errorMessage: '',
+    });
+
+    expect(memory.current()).toHaveLength(1);
+    expect(memory.current()[0].task.gid).toBe(base.gid);
+    expect(memory.current()[0].task.status).toBe('complete');
   });
 
   it('历史存储更新同 GID 快照并保留首次采集时间', async () => {

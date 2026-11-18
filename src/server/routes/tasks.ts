@@ -4,7 +4,7 @@ import { normalizeFileIndexes } from '../core/fileSelection';
 import { normalizeTaskQuery, type TaskQueryInput } from '../core/taskQuery';
 import type { HeadlessAuthRuntime } from '../auth/runtime';
 import type { Principal } from '../auth/principal';
-import { canManageAll, canWriteTasks } from '../auth/roles';
+import { canManageAll } from '../auth/roles';
 import { asyncHandler } from '../middleware/asyncHandler';
 import {
   auditPermissionDenied,
@@ -19,10 +19,19 @@ import type {
   TaskQueryStatus,
 } from '../core/types';
 import type { PluginHookDispatcher } from '../core/plugins';
-import type { BeforeCreatePluginRequest } from '../../main/utils/downloadPlugins/hookTypes';
 import type { NasTaskAccess } from '../platform/nas/task-access';
 import type { NasIdentity } from '../platform/nas/types';
 import type { RouteDeps } from './deps';
+import {
+  createTaskIdempotencyCache,
+  createTaskIdempotencyMiddleware,
+} from './idempotency';
+import {
+  applyBeforeCreate,
+  assertTaskWrite,
+  submitTorrentTask,
+  toPluginOptions,
+} from './taskCreate';
 import {
   readBodyObject,
   readGid,
@@ -210,29 +219,6 @@ const currentPrincipal = (res: Response): Principal | null =>
   readPrincipal(res);
 
 /**
- * 断言具备任务写权限
- * @param req 请求
- * @param res 响应
- * @param services 认证运行时
- * @returns 当前身份
- */
-const assertTaskWrite = (
-  req: Request,
-  res: Response,
-  services?: HeadlessAuthRuntime,
-): Principal | null => {
-  const principal = currentPrincipal(res);
-  if (!services || !principal) {
-    return principal;
-  }
-  if (!canWriteTasks(principal.roles)) {
-    auditPermissionDenied(services.audit, req, principal, 'tasks:write');
-    throw new HttpError(403, 'PERMISSION_DENIED', '权限不足');
-  }
-  return principal;
-};
-
-/**
  * 断言可操作指定任务
  * @param req 请求
  * @param res 响应
@@ -335,6 +321,9 @@ export const createTasksRouter = (
 ): Router => {
   const router = Router();
   const { hooks, nas } = options;
+  const idempotency = createTaskIdempotencyMiddleware(
+    createTaskIdempotencyCache({ ttlMs: 10 * 60 * 1000, maxEntries: 1000 }),
+  );
 
   /**
    * 读取状态对应的任务总数
@@ -521,46 +510,6 @@ export const createTasksRouter = (
     }
   };
 
-  /**
-   * 执行创建前插件钩子并返回合并后的请求
-   * @param request 原始请求
-   * @returns 合并后的请求
-   */
-  const applyBeforeCreate = async (
-    request: BeforeCreatePluginRequest,
-  ): Promise<BeforeCreatePluginRequest> => {
-    if (!hooks) {
-      return request;
-    }
-    const result = await hooks.dispatchBeforeCreate(request);
-    return result.request;
-  };
-
-  /**
-   * 将原始选项转换为插件选项
-   * @param value 原始选项
-   * @returns 插件选项
-   */
-  const toPluginOptions = (
-    value: Record<string, unknown> | undefined,
-  ): BeforeCreatePluginRequest['options'] => {
-    if (!value) {
-      return undefined;
-    }
-    const result: Record<string, string | string[]> = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (typeof item === 'string') {
-        result[key] = item;
-      } else if (
-        Array.isArray(item) &&
-        item.every((entry) => typeof entry === 'string')
-      ) {
-        result[key] = item;
-      }
-    }
-    return Object.keys(result).length > 0 ? result : undefined;
-  };
-
   router.get(
     '/tasks',
     asyncHandler(async (req, res) => {
@@ -586,6 +535,16 @@ export const createTasksRouter = (
   );
 
   router.get(
+    '/tasks/:gid/inspector',
+    asyncHandler(async (req, res) => {
+      const gid = readGid(req.params.gid);
+      assertTaskAccess(req, res, services, gid);
+      const task = await deps.core.getTaskInspector(gid);
+      res.status(200).json({ task });
+    }),
+  );
+
+  router.get(
     '/tasks/:gid',
     asyncHandler(async (req, res) => {
       const gid = readGid(req.params.gid);
@@ -597,6 +556,7 @@ export const createTasksRouter = (
 
   router.post(
     '/tasks',
+    idempotency,
     asyncHandler(async (req, res) => {
       assertTaskWrite(req, res, services);
       const body = readBodyObject(req.body);
@@ -623,7 +583,7 @@ export const createTasksRouter = (
       const requestedDir = readOptionalString(body.dir, 'dir');
       const requestedOptions = readOptions(body.options);
       const requestedOut = readOptionalString(body.out, 'out');
-      const prepared = await applyBeforeCreate({
+      const prepared = await applyBeforeCreate(hooks, {
         taskType: torrent ? 'torrent' : metalink ? 'metalink' : 'uri',
         uris,
         saveDir: requestedDir?.trim() || deps.config.downloadDir,
@@ -638,14 +598,20 @@ export const createTasksRouter = (
         : requestedOut;
 
       if (torrent) {
-        const result = await deps.core.addTorrentTasks({
-          torrent,
-          dir,
-          uris: effectiveUris.length > 0 ? effectiveUris : undefined,
-          options,
-          duplicatePolicy,
-        });
-        claimTasks(services, res, result.gids);
+        const result = await submitTorrentTask(
+          {
+            core: deps.core,
+            services,
+            principal: currentPrincipal(res),
+          },
+          {
+            torrent,
+            dir,
+            uris: effectiveUris,
+            options,
+            duplicatePolicy,
+          },
+        );
         res.status(201).json({
           gids: result.gids,
           count: result.gids.length,

@@ -27,6 +27,12 @@ const PRIVILEGED_PATHS: DeniedCase[] = [
     path: '/api/settings',
     body: { proxyUrl: '' },
   },
+  {
+    target: 'settings',
+    method: 'PUT',
+    path: '/api/trackers/blacklist',
+    body: { blacklist: [] },
+  },
   { target: 'nat', method: 'POST', path: '/api/nat/diagnostics/run' },
   { target: 'geoip', method: 'POST', path: '/api/geoip/reload' },
   { target: 'speedLimit', method: 'POST', path: '/api/speed-limit/recompute' },
@@ -110,6 +116,25 @@ describe('Headless 角色写权限门禁', () => {
     });
     expect(media.status).not.toBe(403);
     expect(media.status).toBeLessThan(400);
+  });
+
+  it('任务检查器遵循任务归属校验', async () => {
+    const denied = await request(
+      harness.port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: cookieHeaders(harness.viewerSession.token) },
+    );
+    expectDenied(denied);
+
+    const allowed = await request(
+      harness.port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: cookieHeaders(harness.adminSession.token) },
+    );
+    expect(allowed.status).toBe(200);
+    expect(
+      (allowed.body?.task as { trackers?: unknown[] } | undefined)?.trackers,
+    ).toHaveLength(1);
   });
 
   it('越权拒绝写入 permission.denied 审计', async () => {

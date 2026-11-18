@@ -91,6 +91,8 @@ export const buildLinkPlan = (
 ): LinkSubmissionPlan => {
   const { lines, activeUris, filename, options } = params;
   const skippedDuplicates: string[] = [];
+  // 记录本次输入中已出现的地址，保证同一地址只生成一个任务
+  const seen = new Set<string>();
   const candidates = lines.filter((line) => {
     if (!line.valid) {
       return false;
@@ -100,6 +102,12 @@ export const buildLinkPlan = (
       skippedDuplicates.push(line.url);
       return false;
     }
+    const key = line.url || raw;
+    if (seen.has(key)) {
+      skippedDuplicates.push(line.url);
+      return false;
+    }
+    seen.add(key);
     return true;
   });
 

@@ -5,6 +5,7 @@ import { YuanPlatformShortcut } from './YuanPlatformShortcut';
 import { DesktopAppShortcut } from './DesktopAppShortcut';
 import { AIAgentAppConfig } from './AIAgentAppConfig';
 import { SecurityPage } from './Security';
+import { ApplicationSettingsPage } from './ApplicationSettings';
 
 export type SettingsPagesCompProps<T = string | Record<string, unknown>> = {
   menuKey: SettingsMenuKeys;
@@ -26,6 +27,7 @@ export const SettingsPagesComp = (props: SettingsPagesCompProps) => {
       [SettingsMenuKeys.DesktopAppShortcut]: <DesktopAppShortcut {...props} />,
       [SettingsMenuKeys.YuanPlatformAIAgentConfig]: <AIAgentAppConfig />,
       [SettingsMenuKeys.Security]: <SecurityPage />,
+      [SettingsMenuKeys.ApplicationSettings]: <ApplicationSettingsPage />,
     }[menuKey as SettingsMenuKeys.YuanPlatformShortcut];
   }, [menuKey, props]);
 

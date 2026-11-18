@@ -7,7 +7,7 @@ import { DownloaderTheme } from '../../../../styles/tokens';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { useTaskActions } from '../../hooks/useTaskActions';
 import type { DownloadTaskView } from '../../types';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 
 /** 动作栏内容 */
 const Root = styled.div`

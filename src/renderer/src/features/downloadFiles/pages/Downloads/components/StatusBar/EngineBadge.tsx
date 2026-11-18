@@ -1,7 +1,8 @@
 import { localized, t } from '../../../../i18n';
 import React from 'react';
 import { Server } from 'lucide-react';
-import { BadgeBase, StatusDot } from './styles';
+import { BadgeTrigger } from './BadgeTrigger';
+import { StatusDot } from './styles';
 import type { EngineBadgeStatus } from './types';
 
 /** 引擎徽标文案 */
@@ -29,6 +30,8 @@ const ENGINE_TONE: Record<
 export interface EngineBadgeProps {
   /** 引擎状态 */
   status: EngineBadgeStatus;
+  /** 打开引擎诊断 */
+  onOpen?: () => void;
 }
 
 /**
@@ -38,10 +41,15 @@ export interface EngineBadgeProps {
  */
 export const EngineBadge: React.FC<EngineBadgeProps> = ({
   status,
+  onOpen,
 }: EngineBadgeProps) => (
-  <BadgeBase title={t("Download engine status")}>
+  <BadgeTrigger
+    title={t("Download engine status")}
+    actionLabel={t("Open engine diagnostics")}
+    onClick={onOpen}
+  >
     <StatusDot $tone={ENGINE_TONE[status]} aria-hidden="true" />
     <Server aria-hidden="true" />
     <span>{ENGINE_TEXT[status]}</span>
-  </BadgeBase>
+  </BadgeTrigger>
 );

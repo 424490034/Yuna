@@ -30,6 +30,7 @@
     authLdapSubmit: document.getElementById('auth-ldap-submit'),
     authError: document.getElementById('auth-error'),
     authOidcRow: document.getElementById('auth-oidc-row'),
+    authOidcLink: document.getElementById('auth-oidc-link'),
     authLdapForm: document.getElementById('auth-ldap-form'),
     authLdapUsername: document.getElementById('auth-ldap-username'),
     authLdapPassword: document.getElementById('auth-ldap-password'),
@@ -173,6 +174,13 @@
 
   /** 初始化登录表单 */
   function initAuthForms() {
+    if (elements.authOidcLink) {
+      var base = api.basePath();
+      elements.authOidcLink.href =
+        api.withBase('/api/auth/oidc/login') +
+        '?returnTo=' +
+        encodeURIComponent((base || '') + '/');
+    }
     if (elements.authTokenForm) {
       elements.authTokenForm.addEventListener('submit', async function (event) {
         event.preventDefault();

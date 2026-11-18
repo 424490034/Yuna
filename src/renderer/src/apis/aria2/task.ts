@@ -18,6 +18,7 @@ import type { BatchResumeTaskRequest } from '../../../../main/utils/nodeServer/s
 import type { BatchRemoveTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchRemoveTask';
 import { RestartTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/restartTask';
 import type {
+  ReAddTaskOverrides,
   ReAddTaskRequest,
   ReAddTaskResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/task/reAddTask';
@@ -51,6 +52,7 @@ import type {
 } from '../../../../main/utils/aria2/types/btStorage';
 
 export type {
+  ReAddTaskOverrides,
   ReAddTaskRequest,
   ReAddTaskResponse,
   StopSeedingRequest,

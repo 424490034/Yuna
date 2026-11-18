@@ -4,6 +4,7 @@ import type { DownloadPluginManifest } from '../types';
 import { parseCommands } from './commandValidator';
 import { parseExternalConfig } from './configValidator';
 import { parseHostPermissions } from './hostPermissions';
+import { parseOperations } from './operationValidator';
 import { parseRules } from './ruleValidator';
 import { assertScriptEntryName } from './scriptEntry';
 
@@ -28,6 +29,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'rules',
   'main',
   'commands',
+  'operations',
 ]);
 
 /** 外部插件允许钩子 */
@@ -225,6 +227,8 @@ export const parseExternalManifest = (
     value.main === undefined ? undefined : assertScriptEntryName(value.main);
   const rules = value.rules === undefined ? [] : parseRules(value.rules);
   const commands = parseCommands(value.commands);
+  const commandIds = new Set(commands.map((command) => command.id));
+  const operations = parseOperations(value.operations, commandIds);
   if (!main && rules.length > 0 && !hookSet.has('beforeCreate')) {
     throw new Error('声明式规则必须声明 beforeCreate 钩子');
   }
@@ -246,6 +250,7 @@ export const parseExternalManifest = (
     hostPermissions,
     rules,
     commands,
+    operations,
   };
   if (engines) {
     manifest.engines = engines;

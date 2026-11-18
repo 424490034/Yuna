@@ -60,6 +60,8 @@ export interface DownloadsToolbarProps {
   sortColumn: DownloadSortColumn;
   /** 排序 */
   onSort: (column: DownloadSortColumn) => void;
+  /** 恢复默认排序 */
+  onResetSort: () => void;
   /** 检查器是否可用 */
   inspectorEnabled: boolean;
   /** 检查器是否可见 */
@@ -90,6 +92,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   onResetColumns,
   sortColumn,
   onSort,
+  onResetSort,
   inspectorEnabled,
   inspectorVisible,
   onToggleInspector,
@@ -146,6 +149,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
           onToggleColumn={onToggleColumn}
           onResetColumns={onResetColumns}
           onSort={onSort}
+          onResetSort={onResetSort}
         />
         <ToolbarButton
           label={inspectorVisible ? t("Hide details") : t("Show details")}

@@ -33,6 +33,10 @@ import {
 } from '../task/magnetMetadataRuntime';
 import { shouldSkipForPendingMagnetMetadata } from '../task/metadataTaskFilter';
 import { appendTaskSample } from '../utils/taskSamples';
+import {
+  clearAppIndicators,
+  syncAppIndicators,
+} from '../../appSettings/indicators';
 import { MonitorEventThrottle } from '../activity/eventThrottle';
 import { TransferStatsAccumulator } from '../activity/transferStats';
 import { publishCompletionShutdownTasks } from '../completionShutdown/taskSnapshot';
@@ -44,6 +48,7 @@ import type {
   Aria2NatStatus,
   Aria2NotificationCategory,
   Aria2PersistedTaskState,
+  Aria2PluginNotificationInput,
   Aria2TaskSpeedSample,
   Aria2NotificationSeverity,
   Aria2TaskOccurrence,
@@ -409,6 +414,7 @@ class Aria2MonitorClass {
     this.tasks = [];
     this.taskSamples.clear();
     resetMagnetMetadataRuntime();
+    clearAppIndicators();
     this.emit('task-updated', []);
     this.setEngineOnline(false, '');
   }
@@ -975,7 +981,7 @@ class Aria2MonitorClass {
    * @param notification 通知内容
    */
   private publishNotification(notification: {
-    sourceKey: string;
+    sourceKey?: string;
     category: Aria2NotificationCategory;
     severity: Aria2NotificationSeverity;
     title: string;
@@ -1101,6 +1107,13 @@ class Aria2MonitorClass {
       uploadSpeed,
       activeCount,
       createTime: now,
+    });
+
+    // info 同步托盘速度与任务栏进度
+    syncAppIndicators({
+      tasks: this.tasks,
+      downloadSpeed,
+      uploadSpeed,
     });
   }
 
@@ -1242,6 +1255,27 @@ class Aria2MonitorClass {
       body,
       gid,
       createTime: now,
+    });
+  }
+
+  /**
+   * 写入插件站内通知
+   * 插件通知只进入站内通知中心，不触发系统弹窗
+   * @param pluginId 插件标识
+   * @param event 通知内容
+   */
+  addPluginNotification(
+    pluginId: string,
+    event: Aria2PluginNotificationInput,
+  ) {
+    const title = event.title.trim() || `插件通知：${pluginId}`;
+    this.publishNotification({
+      category: 'plugin',
+      severity: event.level ?? 'info',
+      title,
+      body: event.body,
+      gid: '',
+      createTime: Date.now(),
     });
   }
 

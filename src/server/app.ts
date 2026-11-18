@@ -45,15 +45,23 @@ import { createPluginsRouter } from './routes/plugins';
 import { createMdxpRouter } from './mdxp';
 import { createSettingsRouter } from './routes/settings';
 import { createStatsRouter } from './routes/stats';
+import { createTrackersRouter } from './routes/trackers';
 import { createTasksRouter } from './routes/tasks';
+import { createTaskStorageRouter } from './routes/taskStorage';
+import { createTorrentUploadRouter } from './routes/torrentUpload';
 import { createHistoryStore } from './history/historyStore';
 import type { HistoryQueryService } from './history/types';
 import type { DownloadCore, ServerConfig } from './core/types';
+import type { StorageService } from './core/btStorage/types';
 import type { NatService } from './core/nat';
 import type { GeoIpService } from './core/geoip';
 import type { SpeedLimitService } from './core/speedLimit';
 import type { MediaService } from './core/media';
 import type { HeadlessPluginManager } from './core/plugins';
+import {
+  createTrackerService,
+  type TrackerService,
+} from './core/tracker';
 import {
   createBridgeOperatorRouter,
   createBridgePublicRouter,
@@ -66,6 +74,8 @@ export interface CreateAppOptions {
   config: ServerConfig;
   /** 下载核心 */
   core: DownloadCore;
+  /** Tracker 服务，未提供时自动创建 */
+  trackers?: TrackerService;
   /** 认证运行时 */
   auth?: AuthRuntime;
   /** 远程扩展桥运行时 */
@@ -86,6 +96,8 @@ export interface CreateAppOptions {
   media?: MediaService;
   /** 插件服务 */
   plugins?: HeadlessPluginManager;
+  /** BT 存储操作服务 */
+  storage?: StorageService;
   /** NAS 平台运行时，仅 NAS 认证模式使用 */
   nas?: NasPlatformRuntime | null;
   /** 公开部署安全配置，未提供时按服务配置或默认值 */
@@ -151,9 +163,18 @@ const resolveSecurityConfig = (options: CreateAppOptions): SecurityConfig => {
  * @returns Express 实例
  */
 export const createApp = (options: CreateAppOptions): Express => {
+  const trackers =
+    options.trackers ??
+    createTrackerService({
+      getSettings: () => options.core.getSettings(),
+      updateSettings: (input, updateOptions) =>
+        options.core.updateSettings(input, updateOptions),
+      stateFile: path.join(options.config.dataDir, 'tracker-state.json'),
+    });
   const deps: RouteDeps = {
     config: options.config,
     core: options.core,
+    trackers,
     auth: options.auth,
     startedAt: options.startedAt ?? Date.now(),
   };
@@ -183,30 +204,6 @@ export const createApp = (options: CreateAppOptions): Express => {
     config: securityConfig,
     audit: services.audit,
   });
-  const app = express();
-
-  app.disable('x-powered-by');
-  app.set('trust proxy', options.config.trustProxy);
-  app.use(securityHeaders);
-  app.use(requestLogger);
-  app.use(createMdxpRouter(deps, security));
-  app.use(express.json({ limit: '100kb' }));
-
-  if (options.bridge) {
-    app.use('/bridge', createBridgePublicRouter(options.bridge));
-  }
-
-  app.use(
-    '/api',
-    createCsrfMiddleware({
-      enabled: securityConfig.csrf.enabled,
-      sessionCookieName: services.config.cookie.name,
-      audit: services.audit,
-    }),
-  );
-  app.use('/api', createHealthRouter(deps));
-  app.use('/api', createPublicAuthRouter(deps, services, security));
-
   const auth = nasRuntime
     ? createNasAuthMiddleware({
         platform: nasRuntime.platform,
@@ -245,6 +242,55 @@ export const createApp = (options: CreateAppOptions): Express => {
         audit: services.audit,
         tenantId: services.config.tenantId,
       });
+  const csrf = createCsrfMiddleware({
+    enabled: securityConfig.csrf.enabled,
+    sessionCookieName: services.config.cookie.name,
+    audit: services.audit,
+  });
+  /** NAS 原始种子上传目录守卫，认证后执行 */
+  const nasTorrentGuard = nasRuntime
+    ? createNasDirectoryGuard({
+        files: nasRuntime.files,
+        defaultDir: options.config.downloadDir,
+        audit: services.audit,
+        paths: ['/'],
+        resolveDirectory: (req, fallback) => {
+          const value = req.query.dir;
+          return typeof value === 'string' && value.trim()
+            ? value.trim()
+            : fallback;
+        },
+      })
+    : undefined;
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', options.config.trustProxy);
+  app.use(securityHeaders);
+  app.use(requestLogger);
+  app.use(createMdxpRouter(deps, security));
+  app.use(
+    '/api/tasks/torrent',
+    createTorrentUploadRouter({
+      config: options.config,
+      core: options.core,
+      hooks: options.plugins,
+      services,
+      auth,
+      csrf,
+      ...(nasTorrentGuard ? { preHandle: nasTorrentGuard } : {}),
+    }),
+  );
+  app.use(express.json({ limit: '100kb' }));
+
+  if (options.bridge) {
+    app.use('/bridge', createBridgePublicRouter(options.bridge));
+  }
+
+  app.use('/api', csrf);
+  app.use('/api', createHealthRouter(deps));
+  app.use('/api', createPublicAuthRouter(deps, services, security));
+
   /** NAS 任务输出访问校验，operator 模式为空 */
   const nasTaskAccess = nasRuntime
     ? new NasTaskAccess(nasRuntime.files, services.ownership)
@@ -256,6 +302,7 @@ export const createApp = (options: CreateAppOptions): Express => {
     createConfigRouter(deps),
     createStatsRouter(deps),
     createSettingsRouter(deps),
+    createTrackersRouter({ service: trackers }),
     createHistoryRouter(deps, history, services),
     createNotificationsRouter(deps, history, services),
     createTasksRouter(deps, services, {
@@ -290,6 +337,16 @@ export const createApp = (options: CreateAppOptions): Express => {
       createNasRouter({ runtime: nasRuntime, taskAccess: nasTaskAccess, deps }),
     );
   }
+  if (options.storage) {
+    protectedRouters.push(
+      createTaskStorageRouter(deps, services, {
+        storage: options.storage,
+        ...(nasTaskAccess
+          ? { nas: { taskAccess: nasTaskAccess, readNasIdentity } }
+          : {}),
+      }),
+    );
+  }
   app.use('/api', auth);
 
   /** 管理面路由守卫，仅 operator/admin 放行 */
@@ -299,7 +356,7 @@ export const createApp = (options: CreateAppOptions): Express => {
       target,
     });
   app.use('/api/settings', privilegedGuard('settings'));
-  app.use('/api/trackers/sync', privilegedGuard('settings'));
+  app.use('/api/trackers', privilegedGuard('settings'));
   app.use('/api/nat', privilegedGuard('nat'));
   app.use('/api/geoip', privilegedGuard('geoip'));
   app.use('/api/speed-limit', privilegedGuard('speedLimit'));

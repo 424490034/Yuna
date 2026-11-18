@@ -19,8 +19,18 @@ import initAria2App from '../../server/aria2/app/initAria2App';
 import quitAria2App from '../../server/aria2/app/quitAria2App';
 import loadConfigFromNativeStore from '../../server/aria2/app/loadConfigFromNativeStore';
 import loadPreferences from '../../server/aria2/app/loadPreferences';
+import loadDirectoryPreferences from '../../server/aria2/app/loadDirectoryPreferences';
 import savePreference from '../../server/aria2/app/savePreference';
+import saveDirectoryPreferences from '../../server/aria2/app/saveDirectoryPreferences';
 import saveRestartPreference from '../../server/aria2/app/saveRestartPreference';
+import getAppInfo from '../../server/aria2/app/getAppInfo';
+import openAppFolder from '../../server/aria2/app/openFolder';
+import openTaskFolder from '../../server/aria2/app/openTaskFolder';
+import openExternalLink from '../../server/aria2/app/openExternal';
+import getAdvancedInfo from '../../server/aria2/advanced/getInfo';
+import revealRpcSecret from '../../server/aria2/advanced/revealRpcSecret';
+import resetRpcSecret from '../../server/aria2/advanced/resetRpcSecret';
+import saveEnginePersistence from '../../server/aria2/advanced/saveEnginePersistence';
 
 // 导入任务管理服务
 import addUriTask from '../../server/aria2/task/addUriTask';
@@ -83,6 +93,7 @@ import getEngineStatus from '../../server/aria2/config/getEngineStatus';
 import startEngine from '../../server/aria2/config/startEngine';
 import stopEngine from '../../server/aria2/config/stopEngine';
 import restartEngine from '../../server/aria2/config/restartEngine';
+import resetRpcPort from '../../server/aria2/config/resetRpcPort';
 
 // 下载中心监控接口
 import queryActivity from '../../server/aria2/activity/query';
@@ -248,14 +259,44 @@ export const aria2Router = {
   /** 读取系统与用户偏好 */
   [NodeIPCServerUrl.Aria2LoadPreferences]: loadPreferences,
 
+  /** 读取收藏与历史目录偏好（不依赖下载引擎） */
+  [NodeIPCServerUrl.Aria2LoadDirectoryPreferences]: loadDirectoryPreferences,
+
   /**
    * 保存偏好设置
    * 保存用户的Aria2偏好配置
    */
   [NodeIPCServerUrl.Aria2SavePreference]: savePreference,
 
+  /** 保存收藏与历史目录偏好（不依赖下载引擎） */
+  [NodeIPCServerUrl.Aria2SaveDirectoryPreferences]: saveDirectoryPreferences,
+
   /** 保存需要重启引擎的配置 */
   [NodeIPCServerUrl.Aria2SaveRestartPreference]: saveRestartPreference,
+
+  /** 读取应用信息（版本、许可证、路径与资源链接） */
+  [NodeIPCServerUrl.Aria2GetAppInfo]: getAppInfo,
+
+  /** 在系统文件管理器中打开应用目录 */
+  [NodeIPCServerUrl.Aria2OpenAppFolder]: openAppFolder,
+
+  /** 在系统文件管理器中定位文件或打开目录 */
+  [NodeIPCServerUrl.Aria2OpenTaskFolder]: openTaskFolder,
+
+  /** 使用系统默认浏览器打开外部链接 */
+  [NodeIPCServerUrl.Aria2OpenExternalLink]: openExternalLink,
+
+  /** 读取高级设置信息（密钥状态、持久化与路径） */
+  [NodeIPCServerUrl.Aria2GetAdvancedInfo]: getAdvancedInfo,
+
+  /** 查看 RPC 密钥 */
+  [NodeIPCServerUrl.Aria2RevealRpcSecret]: revealRpcSecret,
+
+  /** 重置 RPC 密钥 */
+  [NodeIPCServerUrl.Aria2ResetRpcSecret]: resetRpcSecret,
+
+  /** 保存引擎持久化与历史保留设置 */
+  [NodeIPCServerUrl.Aria2SaveEnginePersistence]: saveEnginePersistence,
 
   // ==================== 任务管理接口 ====================
 
@@ -597,6 +638,9 @@ export const aria2Router = {
    * 重启Aria2引擎进程
    */
   [NodeIPCServerUrl.Aria2RestartEngine]: restartEngine,
+
+  /** 恢复默认 RPC 端口 */
+  [NodeIPCServerUrl.Aria2ResetRpcPort]: resetRpcPort,
 
   // ==================== 下载中心监控接口 ====================
 

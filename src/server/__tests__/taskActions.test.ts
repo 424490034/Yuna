@@ -79,6 +79,37 @@ describe('torrent and metalink add', () => {
     });
   });
 
+  it('从原始字节添加种子并保持选项校验', async () => {
+    const fake = createFakeRpc();
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.addTorrentBuffer({
+      torrent: torrent.torrent,
+      dir: root,
+      name: 'renamed.bin',
+    });
+    expect(result).toMatchObject({
+      gids: ['bbbbbbbbbbbbbbbb'],
+      reused: false,
+      infoHash: torrent.infoHash,
+    });
+    expect(fake.addTorrent.mock.calls[0][2]).toMatchObject({
+      dir: root,
+      out: 'renamed.bin',
+    });
+
+    await expect(
+      core.addTorrentBuffer({
+        torrent: torrent.torrent,
+        dir: root,
+        options: { dir: '/tmp' },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'BLOCKED_OPTION' });
+    await expect(
+      core.addTorrentBuffer({ torrent: Buffer.alloc(0), dir: root }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'EMPTY_PAYLOAD' });
+  });
+
   it('拒绝空值、非法 base64 与超限种子', async () => {
     const fake = createFakeRpc();
     const core = createCore(fake.rpc, root);

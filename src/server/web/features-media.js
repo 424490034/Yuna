@@ -215,6 +215,19 @@
   }
 
   /**
+   * 查找当前列表中的媒体任务
+   * @param id 媒体任务标识
+   * @returns 媒体任务
+   */
+  function findMediaTask(id) {
+    return (
+      tasks.find(function (task) {
+        return task && task.id === id;
+      }) || null
+    );
+  }
+
+  /**
    * 执行媒体任务操作
    * @param action 操作
    * @param id 媒体任务标识
@@ -222,6 +235,21 @@
    */
   async function runMediaAction(action, id, trigger) {
     ui.clearError(elements.listError);
+    if (action === 'cancel') {
+      var task = findMediaTask(id);
+      var filename = task && task.filename ? task.filename : id;
+      trigger.disabled = true;
+      var confirmed = await ctx.dialogs.confirm(
+        '取消媒体任务「' +
+          filename +
+          '」后将停止下载并保留已下载的数据，是否继续？',
+        { confirmLabel: '取消任务', danger: true },
+      );
+      if (!confirmed) {
+        trigger.disabled = false;
+        return;
+      }
+    }
     var idleText = trigger.textContent;
     trigger.disabled = true;
     trigger.textContent = '处理中';

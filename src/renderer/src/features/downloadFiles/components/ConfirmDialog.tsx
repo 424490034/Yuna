@@ -1,7 +1,7 @@
-import { t } from '../../../i18n';
+import { t } from '../i18n';
 import React from 'react';
 import { Modal } from 'antd';
-import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
+import { useWindowWrapperConfigContext } from '../../../providers/windowWrapperConfig';
 
 /** 确认对话框属性 */
 export interface ConfirmDialogProps {
@@ -49,7 +49,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       okButtonProps={{ danger }}
       cancelButtonProps={{ disabled: loading }}
       confirmLoading={loading}
-      maskClosable={!loading}
+      mask={{ closable: !loading }}
       closable={!loading}
       centered
       className="dl-confirm-modal"

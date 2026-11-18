@@ -208,7 +208,11 @@
    */
   async function readTaskStream(controller, headers, path) {
     try {
-      var response = await window.fetch(path, {
+      var requestPath =
+        window.YunaApi && window.YunaApi.withBase
+          ? window.YunaApi.withBase(path)
+          : path;
+      var response = await window.fetch(requestPath, {
         method: 'GET',
         headers: headers,
         cache: 'no-store',
@@ -536,6 +540,15 @@
    */
   async function runTaskAction(action, gid, trigger) {
     ui.clearError(elements.tasksError);
+    if (action === 'inspector') {
+      setButtonBusy(trigger, true, '读取中');
+      try {
+        await global.YunaTaskInspector.open(ctx, gid);
+      } finally {
+        setButtonBusy(trigger, false);
+      }
+      return;
+    }
     if (action === 'select-files') {
       await openFileSelection(gid, trigger);
       return;
@@ -618,8 +631,12 @@
       ui.showError(elements.tasksError, '请先选择任务');
       return;
     }
-    if (config.confirmMessage) {
-      var confirmed = await ctx.dialogs.confirm(config.confirmMessage, {
+    var confirmMessage =
+      typeof config.confirmMessage === 'function'
+        ? config.confirmMessage(gids)
+        : config.confirmMessage;
+    if (confirmMessage) {
+      var confirmed = await ctx.dialogs.confirm(confirmMessage, {
         confirmLabel: config.confirmLabel || '确认',
         danger: Boolean(config.danger),
       });
@@ -760,6 +777,7 @@
       tasksError: document.getElementById('tasks-error'),
       selectAll: document.getElementById('task-select-all'),
       selectedCount: document.getElementById('task-selected-count'),
+      statStopped: document.getElementById('stat-stopped'),
       pauseAll: document.getElementById('pause-all'),
       resumeAll: document.getElementById('resume-all'),
       clearStopped: document.getElementById('clear-stopped'),
@@ -872,7 +890,7 @@
       confirmGlobalAction(
         elements.clearStopped,
         '/api/tasks/clear-stopped',
-        '将清理全部已停止任务记录，是否继续？',
+        buildClearStoppedMessage(),
         '已清理已停止任务',
       );
     });
@@ -884,7 +902,13 @@
     });
     elements.batchRemove.addEventListener('click', function () {
       runBatch(elements.batchRemove, '/api/tasks/batch/remove', {}, {
-        confirmMessage: '仅移除所选任务记录，保留本地文件。',
+        confirmMessage: function (gids) {
+          return (
+            '将移除所选 ' +
+            gids.length +
+            ' 个任务的记录，本地已下载文件会保留，是否继续？'
+          );
+        },
         confirmLabel: '移除记录',
         clearSelection: true,
       });
@@ -898,7 +922,13 @@
         '/api/tasks/batch/delete-files',
         { deleteFiles: true },
         {
-          confirmMessage: '将永久删除所选任务及本地文件，且无法撤销。',
+          confirmMessage: function (gids) {
+            return (
+              '将永久删除所选 ' +
+              gids.length +
+              ' 个任务及本地文件，且无法撤销。'
+            );
+          },
           confirmLabel: '删除任务与文件',
           danger: true,
           clearSelection: true,
@@ -943,6 +973,22 @@
     } finally {
       setButtonBusy(button, false);
     }
+  }
+
+  /**
+   * 构建清理已停止任务的确认文本
+   * @returns 确认文本
+   */
+  function buildClearStoppedMessage() {
+    var stoppedText = elements.statStopped
+      ? elements.statStopped.textContent
+      : '';
+    var count = parseInt(stoppedText, 10);
+    var prefix =
+      count > 0
+        ? '将清理已停止的 ' + count + ' 个任务记录'
+        : '将清理全部已停止任务记录';
+    return prefix + '，本地已下载文件会保留，是否继续？';
   }
 
   /**

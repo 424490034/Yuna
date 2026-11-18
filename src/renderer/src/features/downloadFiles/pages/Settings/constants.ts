@@ -4,6 +4,7 @@ import {
   Activity,
   Clapperboard,
   Download,
+  FolderOpen,
   Gauge,
   Globe2,
   Info,
@@ -45,6 +46,8 @@ export interface SettingField {
   min?: number;
   /** 最大值 */
   max?: number;
+  /** 禁用原因，存在时字段不可编辑 */
+  disabledReason?: string;
 }
 
 /** 字段分组 */
@@ -82,7 +85,7 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
   {
     id: 'general',
     title: "General",
-    desc: "App behavior, notifications and startup options",
+    desc: "Download behavior, notifications and task options",
     icon: Settings2,
     groups: [
       {
@@ -155,6 +158,58 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
           },
         ],
       },
+      {
+        title: "Language and display",
+        fields: [
+          {
+            key: 'locale',
+            readKey: 'locale',
+            label: "Language",
+            desc: "Switch the display language immediately",
+            type: 'select',
+            source: 'user',
+            options: [
+              { label: "简体中文", value: 'zh-CN' },
+              { label: 'English', value: 'en' },
+            ],
+          },
+          {
+            key: 'accent-color',
+            readKey: 'accent-color',
+            label: "Accent color",
+            desc: "Highlight color used by buttons and the active sidebar item",
+            type: 'select',
+            source: 'user',
+            options: [
+              { label: "Blue", value: 'blue' },
+              { label: "Teal", value: 'teal' },
+              { label: "Violet", value: 'violet' },
+              { label: "Amber", value: 'amber' },
+              { label: "Rose", value: 'rose' },
+            ],
+          },
+          {
+            key: 'byte-units',
+            readKey: 'byte-units',
+            label: "Byte units",
+            desc: "Binary uses 1024 bytes per unit, decimal uses 1000",
+            type: 'select',
+            source: 'user',
+            options: [
+              { label: "Binary (1 KB = 1024 B)", value: 'binary' },
+              { label: "Decimal (1 KB = 1000 B)", value: 'decimal' },
+            ],
+          },
+          {
+            key: 'reduce-motion',
+            readKey: 'reduce-motion',
+            label: "Reduce motion",
+            desc: "Disable non-essential animations and transitions",
+            type: 'switch',
+            source: 'user',
+          },
+        ],
+      },
     ],
   },
   {
@@ -213,6 +268,13 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
         ],
       },
     ],
+  },
+  {
+    id: 'directories',
+    title: "Download directories",
+    desc: "Manage favorite and recent download directories",
+    icon: FolderOpen,
+    groups: [],
   },
   {
     id: 'bittorrent',

@@ -203,6 +203,8 @@ export interface NotificationInsertInput {
   gid: string;
   /** 是否静默 */
   silent: boolean;
+  /** 是否已读，缺省表示未读 */
+  isRead?: boolean;
   /** 创建时间 */
   createTime: number;
 }

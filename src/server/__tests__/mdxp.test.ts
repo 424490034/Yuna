@@ -91,6 +91,32 @@ describe('mdxp router', () => {
     }
   });
 
+  it('远程提交 torrent 并返回 infoHash', async () => {
+    const harness = await startHarness();
+    try {
+      const response = await rpc(harness.port, 'download/add', {
+        kind: 'torrent',
+        torrent: 'ZGVtbw==',
+        saveDir: '/downloads',
+      });
+      expect(response.status).toBe(200);
+      expect(harness.addTorrentTasks).toHaveBeenCalledWith({
+        torrent: 'ZGVtbw==',
+        dir: '/downloads',
+      });
+      const result = response.body?.result as {
+        gids: string[];
+        infoHash: string;
+        reused: boolean;
+      };
+      expect(result.gids).toEqual([task.gid]);
+      expect(result.infoHash).toBe('a'.repeat(40));
+      expect(result.reused).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  });
+
   it('未知方法返回 JSON-RPC 错误', async () => {
     const harness = await startHarness();
     try {

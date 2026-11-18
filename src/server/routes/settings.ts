@@ -1,7 +1,16 @@
 import { Router } from 'express';
 import { listAllowedDirectory } from '../core/directoryBrowser';
 import { HttpError } from '../core/errors';
-import type { ServerSettings } from '../core/settings';
+import {
+  normalizeNotificationSettingsPatch,
+  type ServerSettings,
+} from '../core/settings';
+import {
+  buildTuningRecommendations,
+  normalizeTuningPatch,
+  probeDiskSpace,
+  type TuningStatsSnapshot,
+} from '../core/tuning';
 import { asyncHandler } from '../middleware/asyncHandler';
 import type { RouteDeps } from './deps';
 import {
@@ -40,6 +49,63 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
   );
 
   router.get(
+    '/settings/tuning',
+    asyncHandler(async (_req, res) => {
+      const settings = await deps.core.getSettings();
+      res.status(200).json({ tuning: settings.tuning });
+    }),
+  );
+
+  router.get(
+    '/settings/tuning/recommendation',
+    asyncHandler(async (_req, res) => {
+      const settings = await deps.core.getSettings();
+      let stats: TuningStatsSnapshot | null = null;
+      try {
+        const global = await deps.core.getStats();
+        stats = {
+          downloadSpeed: global.downloadSpeed,
+          uploadSpeed: global.uploadSpeed,
+          numActive: global.numActive,
+          numWaiting: global.numWaiting,
+          numStopped: global.numStopped,
+          numStoppedTotal: global.numStoppedTotal,
+        };
+      } catch {
+        stats = null;
+      }
+      const disk = await probeDiskSpace(deps.config.downloadDir);
+      const recommendations = buildTuningRecommendations({
+        tuning: settings.tuning,
+        stats,
+        disk,
+      });
+      res.status(200).json({
+        tuning: settings.tuning,
+        stats,
+        disk,
+        recommendations,
+        generatedAt: Date.now(),
+      });
+    }),
+  );
+
+  router.put(
+    '/settings/tuning',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const patchSource = Object.prototype.hasOwnProperty.call(body, 'tuning')
+        ? body.tuning
+        : body;
+      const patch = normalizeTuningPatch(patchSource);
+      const settings = await deps.core.updateSettings({
+        tuning: patch,
+      } as unknown as Partial<ServerSettings>);
+      res.status(200).json({ settings, tuning: settings.tuning });
+    }),
+  );
+
+  router.get(
     '/settings/directories',
     asyncHandler(async (req, res) => {
       const query = req.query as Record<string, unknown>;
@@ -70,6 +136,12 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
       if (Object.prototype.hasOwnProperty.call(body, 'trackers')) {
         input.trackers = readStringArray(body.trackers, 'trackers');
       }
+      if (Object.prototype.hasOwnProperty.call(body, 'notifications')) {
+        normalizeNotificationSettingsPatch(body.notifications);
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'tuning')) {
+        normalizeTuningPatch(body.tuning);
+      }
       const settings = await deps.core.updateSettings(input);
       res.status(200).json({ settings });
     }),
@@ -79,7 +151,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
     '/trackers/sync',
     asyncHandler(async (req, res) => {
       const body = readBodyObject(req.body);
-      const url = readRequiredString(body.url, 'url');
+      const url = readRequiredString(body.url ?? body.sourceUrl, 'url');
       const settings = await deps.core.syncTrackers(url);
       res.status(200).json({ settings });
     }),

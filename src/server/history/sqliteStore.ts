@@ -16,7 +16,7 @@ import type {
 import type { HistoryRecord } from '../core/history';
 import type { TaskDto } from '../core/types';
 import { logWarn } from '../logger';
-import { NoticeSink } from '../notice/noticeSink';
+import { NoticeSink, type NoticeEmitInput } from '../notice/noticeSink';
 import type { NoticePolicy } from '../notice/policy';
 import { SqliteNotificationRepository } from '../notice/sqliteNotificationRepository';
 import type { SqliteDatabase } from './sqliteDriver';
@@ -159,7 +159,16 @@ export class SqliteHistoryStore {
   }
 
   /**
-   * 初始化表结构、元数据与过期清理
+   * 按运行时策略写入任意分类通知
+   * @param input 通知输入
+   * @returns 新通知或 null
+   */
+  emitNotification(input: NoticeEmitInput): NotificationRecord | null {
+    return this.sink.emit(input);
+  }
+
+  /**
+   * 初始化表结构与元数据，启动后立即清理
    * @param now 当前时间
    */
   init(now = Date.now()): void {

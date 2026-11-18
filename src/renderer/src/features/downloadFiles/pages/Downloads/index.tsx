@@ -15,15 +15,21 @@ import { DownloaderDropdown } from '../../components/ui/Menu';
 import { Alert, DownloaderEmpty } from '../../components/ui/Feedback';
 import { formatBytes, formatSpeed } from './utils';
 import { filterAndSortTasks } from './utils/filter';
+import { countPurgeableTasks } from './utils/purge';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { useDownloadTasks } from './hooks/useDownloadTasks';
 import { useMediaTasks } from './hooks/useMediaTasks';
 import { useDownloadStats } from './hooks/useDownloadStats';
 import { useDownloadViewPreferences } from './hooks/useDownloadViewPreferences';
+import {
+  useDownloadDeepLink,
+  useDownloadDeepLinkFocus,
+} from './hooks/useDownloadDeepLink';
 import { useDownloadsSelection } from './hooks/useDownloadsSelection';
 import { useMagnetMetadataSelection } from './hooks/useMagnetMetadataSelection';
 import { useTaskActions } from './hooks/useTaskActions';
 import { useDownloadsKeyboard } from './hooks/useDownloadsKeyboard';
+import { usePluginOperationActions } from './hooks/usePluginOperationActions';
 import {
   DEFAULT_RETRY_MAX_ATTEMPTS,
   useRetryQueue,
@@ -35,16 +41,19 @@ import { DownloadsToolbar } from './components/DownloadsToolbar';
 import { RetryQueuePanel } from './components/RetryQueuePanel';
 import { StatusBar } from './components/StatusBar';
 import { Inspector } from './components/Inspector';
-import { ConfirmDialog } from './components/ConfirmDialog';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { BtStorageDialog } from './components/BtStorageDialog';
 import { MagnetFileSelectionDialog } from './components/MagnetFileSelectionDialog';
 import { TaskBatchResultDialog } from './components/TaskBatchResultDialog';
+import { PluginOperationDialog } from './components/PluginOperationDialog';
+import { RemoveTasksDialog } from './components/RemoveTasksDialog';
+import { RetryWithParamsDialog } from './components/RetryWithParamsDialog';
 import type { BtStorageMode } from './components/BtStorageDialog';
 import type { DownloadRowAction } from './components/DownloadRow';
 import type { DownloadTaskView } from './types';
 import { useGetTaskFiles } from '../../../../apis/aria2/query';
-import { useProjectOpenExplorer } from '../../../../apis/basicsOrder';
-import { buildTaskPrefill } from '../../components/AddTaskDialog/prefill';
+import { useOpenTaskFolder } from '../../../../apis/aria2/app';
+import { filterRetryParamTasks } from './utils/retryParams';
 import {
   buildBatchReAddItems,
   buildBatchStopSeedingItems,
@@ -56,6 +65,10 @@ import {
   summarizeBatchStopSeeding,
   summarizeMoveResult,
 } from './utils/taskActionFeedback';
+import {
+  buildTaskErrorReport,
+  mergeTaskLinks,
+} from './utils/taskLinks';
 import type {
   TaskActionFeedback,
   TaskActionFeedbackTone,
@@ -77,7 +90,8 @@ type ConfirmRequest =
   | { kind: 'redownload'; task: DownloadTaskView; existingPaths: string[] }
   | { kind: 'batch-remove'; gids: string[] }
   | { kind: 'batch-remove-files'; gids: string[] }
-  | { kind: 'batch-redownload'; gids: string[]; existingPaths: string[] };
+  | { kind: 'batch-redownload'; gids: string[]; existingPaths: string[] }
+  | { kind: 'purge' };
 
 /** 批量操作结果 */
 interface BatchResultState {
@@ -147,10 +161,10 @@ export const DownloadsPage: React.FC = () => {
     focusTaskId,
     setFocusTaskId,
     openAddTask,
-    openAddTaskWithPrefill,
     navigate,
   } = useDownloadCenterNav();
   const { tasks, isLoading, error, offline, retry } = useDownloadTasks();
+  const pluginOperations = usePluginOperationActions({ refreshTasks: retry });
   const mediaTasks = useMediaTasks();
   const magnetSelection = useMagnetMetadataSelection();
   const stats = useDownloadStats();
@@ -167,21 +181,42 @@ export const DownloadsPage: React.FC = () => {
     useState<BtStorageRequest | null>(null);
   // 批量操作结果明细
   const [batchResult, setBatchResult] = useState<BatchResultState | null>(null);
+  // 带参数重试任务队列
+  const [retryParamsTasks, setRetryParamsTasks] = useState<
+    DownloadTaskView[] | null
+  >(null);
   const {
     preferences,
     visibleColumns,
     toggleColumn,
     setColumnWidth,
     resetColumns,
+    moveColumn,
     setSort,
+    resetSort,
     setInspectorVisible,
     setStatusFilters,
     toggleStatusFilter,
     setTypeFilters,
     toggleTypeFilter,
-    clearFilters,
   } = useDownloadViewPreferences();
   const inspectorVisible = preferences.inspectorVisible;
+
+  useDownloadDeepLink({
+    search,
+    statusFilters: preferences.statusFilters,
+    typeFilters: preferences.typeFilters,
+    focusTaskId,
+    onSearch: setSearch,
+    onStatus: (value) => {
+      setStatusFilters(value);
+      if (value.length === 1) {
+        setFilter(value[0]);
+      }
+    },
+    onType: setTypeFilters,
+    onFocusTask: setFocusTaskId,
+  });
 
   // 当前筛选与排序后的可见任务，选择与批量操作只能作用于该范围
   const { sorted, counts, typeCounts } = useMemo(
@@ -202,6 +237,12 @@ export const DownloadsPage: React.FC = () => {
       preferences.sortColumn,
       preferences.sortDirection,
     ],
+  );
+
+  // 可清理的已完成、失败与已移除任务数量
+  const purgeableCount = useMemo(
+    () => countPurgeableTasks(tasks),
+    [tasks],
   );
 
   const {
@@ -233,6 +274,7 @@ export const DownloadsPage: React.FC = () => {
     pauseTasks,
     resumeTasks,
     retryTasks,
+    retryTaskWithParams,
     redownloadTasks,
     reseedTasks,
     stopSeedingTasks,
@@ -240,7 +282,7 @@ export const DownloadsPage: React.FC = () => {
     deleteTasks,
   } = useTaskActions();
   const [, fetchFiles] = useGetTaskFiles({ gid: '' });
-  const [, openExplorer] = useProjectOpenExplorer();
+  const [, openTaskFolder] = useOpenTaskFolder();
   const [, pauseAll] = usePauseAllTask();
   const [, resumeAll] = useResumeAllTask();
   const [, purge] = usePurgeTaskResult(true);
@@ -462,6 +504,7 @@ export const DownloadsPage: React.FC = () => {
   const batchActionItems: MenuProps['items'] = useMemo(
     () => [
       { key: 'retry', label: t("Retry") },
+      { key: 'retry-with-params', label: t("Retry with parameters") },
       { key: 'redownload', label: t("Re-download") },
       { key: 'reseed', label: t("Seed again") },
       { key: 'stop-seeding', label: t("Stop seeding") },
@@ -481,6 +524,17 @@ export const DownloadsPage: React.FC = () => {
         case 'retry':
           void handleBatchReAdd('retry');
           break;
+        case 'retry-with-params': {
+          const matches = filterRetryParamTasks(selected);
+          if (matches.length === 0) {
+            message.warning(
+              t("No selected tasks support retrying with parameters"),
+            );
+            break;
+          }
+          setRetryParamsTasks(matches);
+          break;
+        }
         case 'redownload':
           void handleRedownloadSelected();
           break;
@@ -511,6 +565,8 @@ export const DownloadsPage: React.FC = () => {
       handleBatchStopSeeding,
       handleMoveRequest,
       handleRedownloadSelected,
+      message,
+      selected,
       selectedIds,
     ],
   );
@@ -587,32 +643,30 @@ export const DownloadsPage: React.FC = () => {
     tasks.length,
   ]);
 
-  // 聚焦来自通知的任务
-  useEffect(() => {
-    if (!focusTaskId) {
-      return;
-    }
-    const target = tasks.find((task) => task.id === focusTaskId);
-    if (!target) {
-      setFocusTaskId(null);
-      message.warning(t("The linked task was removed"));
-      return;
-    }
-    setFilter('all');
-    clearFilters();
-    setSelectedIds([focusTaskId]);
-    setInspectorVisible(true);
+  // 命中深链任务后选中并聚焦，触发虚拟列表滚动与焦点描边
+  const handleDeepLinkFocus = useCallback(
+    (taskId: string) => {
+      setSelectedIds([taskId]);
+      setFocusedId(taskId);
+      setInspectorVisible(true);
+    },
+    [setFocusedId, setInspectorVisible, setSelectedIds],
+  );
+
+  // 深链任务已删除时提示并清理参数
+  const handleDeepLinkMissing = useCallback(() => {
     setFocusTaskId(null);
-  }, [
-    clearFilters,
+    message.warning(t("The linked task was removed"));
+  }, [message, setFocusTaskId]);
+
+  // 加载完成后应用深链任务，保留 URL 中的 task 参数以便刷新复现
+  useDownloadDeepLinkFocus({
     focusTaskId,
-    message,
-    setFilter,
-    setFocusTaskId,
-    setInspectorVisible,
-    setSelectedIds,
     tasks,
-  ]);
+    loading: isLoading,
+    onFocus: handleDeepLinkFocus,
+    onMissing: handleDeepLinkMissing,
+  });
 
   const selectedTask = selected[0] ?? null;
   const inspectorEnabled = Boolean(selectedTask);
@@ -631,14 +685,9 @@ export const DownloadsPage: React.FC = () => {
           case 'retry':
             await retryTask(task.id);
             break;
-          case 'retry-with-params': {
-            const prefill = await fetchTaskPrefill(task.id);
-            if (!prefill) {
-              throw new Error(t("Failed to get retry parameters"));
-            }
-            openAddTaskWithPrefill(buildTaskPrefill(prefill));
+          case 'retry-with-params':
+            setRetryParamsTasks([task]);
             break;
-          }
           case 'redownload':
             await handleRedownloadRequest(task);
             break;
@@ -680,17 +729,36 @@ export const DownloadsPage: React.FC = () => {
           case 'remove':
             setConfirmRequest({ kind: 'remove', task });
             break;
-          case 'open-folder':
-            await openExplorer({
-              data: { projectLocalPath: `${task.dir}\\`, isSelect: true },
+          case 'open-folder': {
+            const target = task.filePath || task.dir;
+            if (!target) {
+              message.error(t("Failed to open folder"));
+              break;
+            }
+            const result = await openTaskFolder({
+              data: {
+                path: target,
+                select: Boolean(task.filePath),
+              },
             });
+            if (!result.data?.opened) {
+              message.error(result.data?.error || t("Failed to open folder"));
+            }
             break;
+          }
           case 'copy-path':
             copyText(task.dir);
             break;
-          case 'copy-error':
-            copyText(task.errorMessage || t("No error information"));
+          case 'copy-error': {
+            const report = buildTaskErrorReport(task);
+            if (!report) {
+              message.warning(t("No error information"));
+              break;
+            }
+            copyText(report);
+            message.success(t("Error report copied"));
             break;
+          }
           case 'move-top':
             await handleMoveRequest([task.id], 'top');
             break;
@@ -703,16 +771,34 @@ export const DownloadsPage: React.FC = () => {
           case 'move-bottom':
             await handleMoveRequest([task.id], 'bottom');
             break;
-          case 'remove-files':
-            setConfirmRequest({ kind: 'remove-files', task });
-            break;
           case 'copy-link': {
-            const result = await fetchFiles({ data: { gid: task.id } });
-            const files = result.data ?? [];
-            const uris = files.flatMap((file) =>
-              (file.uris ?? []).map((item) => item.uri),
-            );
-            copyText([...new Set(uris)].join('\n'));
+            const [filesResult, magnetResult] = await Promise.allSettled([
+              fetchFiles({ data: { gid: task.id } }),
+              task.isBitTorrent
+                ? fetchTaskMagnet(task.id)
+                : Promise.resolve(null),
+            ]);
+            const fileUris =
+              filesResult.status === 'fulfilled'
+                ? (filesResult.value.data ?? []).flatMap((file) =>
+                    (file.uris ?? []).map((item) => item.uri),
+                  )
+                : [];
+            const magnet =
+              magnetResult.status === 'fulfilled'
+                ? magnetResult.value?.magnet ?? ''
+                : '';
+            const links = mergeTaskLinks({
+              taskUris: task.uris,
+              fileUris,
+              magnet,
+            });
+            if (links.length === 0) {
+              message.warning(t("No available links to copy"));
+              break;
+            }
+            copyText(links.join('\n'));
+            message.success(t("Link copied"));
             break;
           }
           case 'details':
@@ -728,13 +814,11 @@ export const DownloadsPage: React.FC = () => {
     [
       fetchFiles,
       fetchTaskMagnet,
-      fetchTaskPrefill,
       handleMoveRequest,
       handleRedownloadRequest,
       message,
-      openAddTaskWithPrefill,
-      openExplorer,
       openTaskFile,
+      openTaskFolder,
       pauseTask,
       reseedTask,
       retryTask,
@@ -830,17 +914,9 @@ export const DownloadsPage: React.FC = () => {
       setBulkBusy(false);
     }
   }, [message, resumeAll]);
-  const handlePurge = useCallback(async () => {
-    setBulkBusy(true);
-    try {
-      await purge({ data: null });
-      message.success(t("Cleared completed records"));
-    } catch (err) {
-      message.error((err as Error).message || t("Cleanup failed"));
-    } finally {
-      setBulkBusy(false);
-    }
-  }, [message, purge]);
+  const handlePurge = useCallback(() => {
+    setConfirmRequest({ kind: 'purge' });
+  }, []);
 
   // 批量暂停所选任务
   const handlePauseSelected = useCallback(async () => {
@@ -878,18 +954,12 @@ export const DownloadsPage: React.FC = () => {
       return '';
     }
     switch (confirmRequest.kind) {
-      case 'remove':
-        return t("Remove task");
-      case 'remove-files':
-        return t("Remove and delete files");
       case 'redownload':
         return t("Re-download");
-      case 'batch-remove':
-        return t("Remove selected tasks");
-      case 'batch-remove-files':
-        return t("Remove selected tasks and delete files");
       case 'batch-redownload':
         return t("Batch re-download");
+      case 'purge':
+        return t("Clear finished task records");
       default:
         return '';
     }
@@ -900,12 +970,6 @@ export const DownloadsPage: React.FC = () => {
     if (!confirmRequest) {
       return '';
     }
-    if (confirmRequest.kind === 'remove') {
-      return t("Remove \"{0}\"? Downloaded files will not be deleted.", { "0": confirmRequest.task.name });
-    }
-    if (confirmRequest.kind === 'remove-files') {
-      return t("Delete \"{0}\" and its local files? Files will be moved to trash or deleted permanently according to settings.", { "0": confirmRequest.task.name });
-    }
     if (confirmRequest.kind === 'redownload') {
       const path = confirmRequest.existingPaths[0];
       return t("The target file already exists{0}. Overwrite and re-download \"{1}\"? Existing files will be replaced.", { "0": path ? `：${path}` : '', "1": confirmRequest.task.name });
@@ -914,11 +978,13 @@ export const DownloadsPage: React.FC = () => {
       const count = confirmRequest.existingPaths.length;
       return t("{0} target files in the selected tasks already exist. Overwrite and re-download {1} tasks? Existing files will be replaced.", { "0": count, "1": confirmRequest.gids.length });
     }
-    if (confirmRequest.kind === 'batch-remove') {
-      return t("Remove {0} tasks? Downloaded files will not be deleted.", { "0": confirmRequest.gids.length });
+    if (confirmRequest.kind === 'purge') {
+      return t("{0} completed, failed, and removed task records will be cleared. Downloaded files will be kept. Current filters do not limit this action. This cannot be undone.", {
+        "0": purgeableCount,
+      });
     }
-    return t("Delete {0} tasks and their local files? Files will be moved to trash or deleted permanently according to settings.", { "0": confirmRequest.gids.length });
-  }, [confirmRequest]);
+    return '';
+  }, [confirmRequest, purgeableCount]);
 
   // 确认操作
   const handleConfirm = useCallback(async () => {
@@ -927,13 +993,7 @@ export const DownloadsPage: React.FC = () => {
     }
     setConfirmLoading(true);
     try {
-      if (confirmRequest.kind === 'remove') {
-        await removeTask(confirmRequest.task.id, confirmRequest.task.status);
-        message.success(t("Task removed"));
-      } else if (confirmRequest.kind === 'remove-files') {
-        await deleteTasks([confirmRequest.task.id], true);
-        message.success(t("Task and files deleted"));
-      } else if (confirmRequest.kind === 'redownload') {
+      if (confirmRequest.kind === 'redownload') {
         await redownloadTask(confirmRequest.task.id, true);
         message.success(t("Re-download started"));
       } else if (confirmRequest.kind === 'batch-redownload') {
@@ -947,14 +1007,9 @@ export const DownloadsPage: React.FC = () => {
           items,
           summarizeBatchReAdd(response, t("Re-download")),
         );
-      } else if (confirmRequest.kind === 'batch-remove') {
-        await deleteTasks(confirmRequest.gids, false);
-        clearSelection();
-        message.success(t("Task removed"));
-      } else {
-        await deleteTasks(confirmRequest.gids, true);
-        clearSelection();
-        message.success(t("Task and files deleted"));
+      } else if (confirmRequest.kind === 'purge') {
+        await purge({ data: null });
+        message.success(t("Cleared completed records"));
       }
       setConfirmRequest(null);
     } catch (err) {
@@ -963,16 +1018,82 @@ export const DownloadsPage: React.FC = () => {
       setConfirmLoading(false);
     }
   }, [
-    clearSelection,
     confirmRequest,
-    deleteTasks,
     message,
     presentActionResult,
+    purge,
     redownloadTask,
     redownloadTasks,
-    removeTask,
     resolveName,
   ]);
+
+  // 移除任务对话框状态
+  const removeRequest = useMemo(() => {
+    if (!confirmRequest) {
+      return null;
+    }
+    if (
+      confirmRequest.kind === 'remove' ||
+      confirmRequest.kind === 'remove-files'
+    ) {
+      return {
+        tasks: [confirmRequest.task],
+        defaultDeleteFiles: confirmRequest.kind === 'remove-files',
+        batch: false,
+      };
+    }
+    if (
+      confirmRequest.kind === 'batch-remove' ||
+      confirmRequest.kind === 'batch-remove-files'
+    ) {
+      const idSet = new Set(confirmRequest.gids);
+      return {
+        tasks: tasks.filter((task) => idSet.has(task.id)),
+        defaultDeleteFiles: confirmRequest.kind === 'batch-remove-files',
+        batch: true,
+      };
+    }
+    return null;
+  }, [confirmRequest, tasks]);
+
+  // 确认移除任务并按需删除文件
+  const handleRemoveConfirm = useCallback(
+    async (deleteFiles: boolean) => {
+      if (!removeRequest || removeRequest.tasks.length === 0) {
+        setConfirmRequest(null);
+        return;
+      }
+      const gids = removeRequest.tasks.map((task) => task.id);
+      setConfirmLoading(true);
+      try {
+        if (deleteFiles) {
+          await deleteTasks(gids, true);
+          message.success(t("Task and files deleted"));
+        } else if (gids.length === 1) {
+          await removeTask(gids[0], removeRequest.tasks[0].status);
+          message.success(t("Task removed"));
+        } else {
+          await deleteTasks(gids, false);
+          message.success(t("Task removed"));
+        }
+        if (removeRequest.batch) {
+          clearSelection();
+        }
+        setConfirmRequest(null);
+      } catch (err) {
+        message.error((err as Error).message || t("Operation failed"));
+      } finally {
+        setConfirmLoading(false);
+      }
+    },
+    [
+      clearSelection,
+      deleteTasks,
+      message,
+      removeRequest,
+      removeTask,
+    ],
+  );
 
   // 关闭 BT 存储对话框
   const handleBtStorageClose = useCallback(() => {
@@ -1012,6 +1133,7 @@ export const DownloadsPage: React.FC = () => {
             onResetColumns={resetColumns}
             sortColumn={preferences.sortColumn}
             onSort={(column) => setSort(column)}
+            onResetSort={resetSort}
             inspectorEnabled={inspectorEnabled}
             inspectorVisible={inspectorVisible}
             busy={bulkBusy}
@@ -1128,6 +1250,7 @@ export const DownloadsPage: React.FC = () => {
             onSort={(column) => setSort(column)}
             onResizeColumn={setColumnWidth}
             onToggleColumn={toggleColumn}
+            onMoveColumn={moveColumn}
             selectedIds={selectedIds}
             focusedId={focusedId}
             allSelected={allSelected}
@@ -1138,6 +1261,8 @@ export const DownloadsPage: React.FC = () => {
             onRowClick={handleRowClick}
             onToggleRow={toggleTask}
             onAction={handleAction}
+            pluginOperations={pluginOperations.plugins}
+            onPluginOperation={pluginOperations.handleOperation}
             pendingIds={pendingIds}
             height={Math.max(120, (height ?? 360) - 4)}
             loading={isLoading}
@@ -1153,13 +1278,10 @@ export const DownloadsPage: React.FC = () => {
         />
       </PanelShell>
       <ConfirmDialog
-        open={Boolean(confirmRequest)}
+        open={Boolean(confirmRequest) && !removeRequest}
         title={confirmTitle}
         content={confirmContent}
-        danger={
-          confirmRequest?.kind === 'remove-files' ||
-          confirmRequest?.kind === 'batch-remove-files'
-        }
+        danger={confirmRequest?.kind === 'purge'}
         loading={confirmLoading}
         onConfirm={() => void handleConfirm()}
         onCancel={() => {
@@ -1168,6 +1290,30 @@ export const DownloadsPage: React.FC = () => {
           }
         }}
       />
+      {removeRequest ? (
+        <RemoveTasksDialog
+          open
+          tasks={removeRequest.tasks}
+          defaultDeleteFiles={removeRequest.defaultDeleteFiles}
+          loading={confirmLoading}
+          onConfirm={(deleteFiles) => void handleRemoveConfirm(deleteFiles)}
+          onCancel={() => {
+            if (!confirmLoading) {
+              setConfirmRequest(null);
+            }
+          }}
+        />
+      ) : null}
+      {retryParamsTasks ? (
+        <RetryWithParamsDialog
+          open
+          tasks={retryParamsTasks}
+          loadPrefill={fetchTaskPrefill}
+          retry={retryTaskWithParams}
+          onRetried={retry}
+          onClose={() => setRetryParamsTasks(null)}
+        />
+      ) : null}
       {btStorageRequest ? (
         <BtStorageDialog
           key={`${btStorageRequest.task.id}-${btStorageRequest.mode}`}
@@ -1188,6 +1334,13 @@ export const DownloadsPage: React.FC = () => {
         session={magnetSelection.session}
         onClose={magnetSelection.dismiss}
         onConfirmed={magnetSelection.dismiss}
+      />
+      <PluginOperationDialog
+        open={Boolean(pluginOperations.request)}
+        request={pluginOperations.request}
+        submitting={pluginOperations.submitting}
+        onCancel={pluginOperations.cancel}
+        onSubmit={(params) => void pluginOperations.submit(params)}
       />
     </PageRoot>
   );

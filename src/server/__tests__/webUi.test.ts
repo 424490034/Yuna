@@ -77,6 +77,7 @@ describe('web ui helpers', () => {
   it('映射状态、分类与徽标样式', () => {
     expect(ui.historyStatusText('complete')).toBe('已完成');
     expect(ui.notificationCategoryText('task-error')).toBe('任务失败');
+    expect(ui.notificationCategoryText('plugin')).toBe('插件');
     expect(ui.statusBadgeClass('error')).toBe('badge badge--error');
     expect(ui.statusBadgeClass('active')).toBe('badge badge--ok');
     expect(ui.isStoppedStatus('complete')).toBe(true);

@@ -56,6 +56,36 @@ describe('settings store', () => {
     expect(await store.read()).toEqual(createDefaultSettings());
   });
 
+  it('旧版设置文件补全 Tracker 选项默认值', async () => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        proxyUrl: '',
+        trackers: ['udp://tracker.example:6969/announce'],
+      }),
+    );
+    const store = createSettingsStore(filePath);
+    expect(await store.read()).toMatchObject({
+      trackers: ['udp://tracker.example:6969/announce'],
+      blacklist: [],
+      probeEnabled: true,
+      autoSyncHours: 0,
+      minSuccessRate: 0.5,
+      notifications: {
+        enabled: true,
+        taskComplete: true,
+        taskError: true,
+        system: true,
+        plugin: true,
+        silent: false,
+        durationSec: 5,
+        silentHours: { enabled: false, start: '22:00', end: '07:00' },
+        unreadPolicy: { byDefault: true, silentUnread: true },
+      },
+    });
+  });
+
   it('POSIX 下文件权限为 0600', async () => {
     if (process.platform === 'win32') {
       return;

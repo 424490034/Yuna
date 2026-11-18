@@ -11,6 +11,7 @@ import {
   loadNoticePolicy,
   type NoticePolicy,
 } from '../notice/policy';
+import type { NoticeEmitInput } from '../notice/noticeSink';
 import { writeFileAtomically } from '../utils/atomicFile';
 import { openSqliteDatabase, type SqliteOpenResult } from './sqliteDriver';
 import {
@@ -33,6 +34,7 @@ import type {
   HistoryTransferResult,
   NotificationListResult,
   NotificationQuery,
+  NotificationRecord,
 } from './types';
 
 /** 历史文件版本 */
@@ -271,6 +273,26 @@ export class HybridHistoryStore
       this.sqlite.setNoticePolicy(policy);
     } catch (error) {
       this.markDegraded(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /**
+   * 按运行时策略写入任意分类通知
+   * @param input 通知输入
+   * @returns 新通知或 null
+   */
+  async emitNotification(
+    input: NoticeEmitInput,
+  ): Promise<NotificationRecord | null> {
+    await this.ensureReady();
+    if (!this.sqlite) {
+      return null;
+    }
+    try {
+      return this.sqlite.emitNotification(input);
+    } catch (error) {
+      this.markDegraded(error instanceof Error ? error.message : String(error));
+      return null;
     }
   }
 

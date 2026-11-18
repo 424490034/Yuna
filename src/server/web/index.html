@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Yuna Headless Server</title>
-    <link rel="stylesheet" href="/base.css" />
-    <link rel="stylesheet" href="/components.css" />
-    <link rel="stylesheet" href="/features.css" />
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./components.css" />
+    <link rel="stylesheet" href="./features.css" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -479,19 +479,95 @@
                 />
                 失败通知
               </label>
+              <label class="checkbox-row" for="notifications-pref-system">
+                <input
+                  id="notifications-pref-system"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                系统通知
+              </label>
+              <label class="checkbox-row" for="notifications-pref-plugin">
+                <input
+                  id="notifications-pref-plugin"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                插件通知
+              </label>
               <label class="checkbox-row" for="notifications-pref-silent">
                 <input
                   id="notifications-pref-silent"
                   type="checkbox"
                   class="row-checkbox"
                 />
-                静默模式
+                默认静默
+              </label>
+              <label class="inline-field" for="notifications-pref-duration">
+                聚合时长（秒）
+                <input
+                  id="notifications-pref-duration"
+                  type="number"
+                  min="1"
+                  max="86400"
+                  step="1"
+                />
+              </label>
+              <label
+                class="checkbox-row"
+                for="notifications-pref-silent-hours-enabled"
+              >
+                <input
+                  id="notifications-pref-silent-hours-enabled"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                启用静默时段
+              </label>
+              <label
+                class="inline-field"
+                for="notifications-pref-silent-hours-start"
+              >
+                静默开始
+                <input
+                  id="notifications-pref-silent-hours-start"
+                  type="time"
+                />
+              </label>
+              <label
+                class="inline-field"
+                for="notifications-pref-silent-hours-end"
+              >
+                静默结束
+                <input id="notifications-pref-silent-hours-end" type="time" />
+              </label>
+              <label
+                class="checkbox-row"
+                for="notifications-pref-unread-by-default"
+              >
+                <input
+                  id="notifications-pref-unread-by-default"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                新通知默认未读
+              </label>
+              <label
+                class="checkbox-row"
+                for="notifications-pref-silent-unread"
+              >
+                <input
+                  id="notifications-pref-silent-unread"
+                  type="checkbox"
+                  class="row-checkbox"
+                />
+                静默通知保留未读
               </label>
             </div>
             <div class="actions">
               <button id="notifications-pref-save" type="submit">保存偏好</button>
               <span class="hint">
-                偏好保存后仅影响新通知，历史通知不会回溯修改
+                偏好保存后仅影响新通知；静默时段按服务器本地时间生效，聚合时长用于系统与插件重复通知去重
               </span>
             </div>
           </form>
@@ -510,6 +586,7 @@
                 <option value="task-add">添加任务</option>
                 <option value="engine">引擎</option>
                 <option value="tracker">Tracker</option>
+                <option value="plugin">插件</option>
               </select>
             </label>
             <label class="inline-field">
@@ -520,7 +597,7 @@
                 <option value="only">仅静默</option>
               </select>
             </label>
-            <span class="hint">静默偏好默认值来自服务端环境变量，可在此覆盖</span>
+            <span class="hint">静默与未读策略默认值来自服务端环境变量，可在此覆盖</span>
           </div>
           <div id="notifications-body" class="record-list"></div>
           <div id="notifications-empty" class="empty" hidden>暂无通知</div>
@@ -678,6 +755,42 @@
               <label for="trackers">BT Tracker（每行一个）</label>
               <textarea id="trackers" rows="4" spellcheck="false"></textarea>
             </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tracker-blacklist">Tracker 黑名单（每行一个）</label>
+                <textarea
+                  id="tracker-blacklist"
+                  rows="3"
+                  spellcheck="false"
+                ></textarea>
+              </div>
+              <div class="field">
+                <label for="tracker-min-success-rate">最低成功率（0-1）</label>
+                <input
+                  id="tracker-min-success-rate"
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tracker-auto-sync-hours">自动同步间隔（小时，0 关闭）</label>
+                <input
+                  id="tracker-auto-sync-hours"
+                  type="number"
+                  min="0"
+                  max="720"
+                  step="1"
+                />
+              </div>
+              <label class="field">
+                <span>健康探测</span>
+                <input id="tracker-probe-enabled" type="checkbox" />
+              </label>
+            </div>
             <div class="actions">
               <button id="save-settings" type="submit">保存并应用</button>
               <button id="sync-trackers" class="button--ghost" type="button">
@@ -733,6 +846,164 @@
           </form>
           <div id="speed-status" class="hint"></div>
           <div id="speed-error" class="alert" hidden></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2>下载调优</h2>
+            <span class="hint">
+              全局参数作为基线；限速生效时由限速服务即时值优先
+            </span>
+          </div>
+          <form id="tuning-form" class="form">
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-max-concurrent-downloads">最大并发下载数</label>
+                <input
+                  id="tuning-max-concurrent-downloads"
+                  type="number"
+                  min="1"
+                  max="128"
+                  step="1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-split">单任务分段数</label>
+                <input id="tuning-split" type="number" min="1" max="64" step="1" />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-max-connection-per-server">
+                  每服务器最大连接数
+                </label>
+                <input
+                  id="tuning-max-connection-per-server"
+                  type="number"
+                  min="1"
+                  max="64"
+                  step="1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-min-split-size-mib">最小分段大小（MiB）</label>
+                <input
+                  id="tuning-min-split-size-mib"
+                  type="number"
+                  min="1"
+                  max="1024"
+                  step="1"
+                />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-disk-cache-mib">磁盘缓存（MiB，0 关闭）</label>
+                <input
+                  id="tuning-disk-cache-mib"
+                  type="number"
+                  min="0"
+                  max="1024"
+                  step="1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-file-allocation">文件分配模式</label>
+                <select id="tuning-file-allocation">
+                  <option value="none">none</option>
+                  <option value="prealloc">prealloc</option>
+                  <option value="trunc">trunc</option>
+                  <option value="falloc">falloc</option>
+                </select>
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-bt-max-peers">BT 单任务最大节点数</label>
+                <input
+                  id="tuning-bt-max-peers"
+                  type="number"
+                  min="0"
+                  max="2048"
+                  step="1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-bt-request-peer-speed-limit-kib">
+                  请求节点速度阈值（KiB/s）
+                </label>
+                <input
+                  id="tuning-bt-request-peer-speed-limit-kib"
+                  type="number"
+                  min="0"
+                  max="102400"
+                  step="1"
+                />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-seed-ratio">做种比例（0 不限制）</label>
+                <input
+                  id="tuning-seed-ratio"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-seed-time">做种时长（分钟，0 不限制）</label>
+                <input
+                  id="tuning-seed-time"
+                  type="number"
+                  min="0"
+                  max="525600"
+                  step="1"
+                />
+              </div>
+            </div>
+            <div class="form__row">
+              <div class="field">
+                <label for="tuning-max-overall-download-limit-mib">
+                  全局限速基线下载（MiB/s，0 不限制）
+                </label>
+                <input
+                  id="tuning-max-overall-download-limit-mib"
+                  type="number"
+                  min="0"
+                  max="1024"
+                  step="0.1"
+                />
+              </div>
+              <div class="field">
+                <label for="tuning-max-overall-upload-limit-mib">
+                  全局限速基线上传（MiB/s，0 不限制）
+                </label>
+                <input
+                  id="tuning-max-overall-upload-limit-mib"
+                  type="number"
+                  min="0"
+                  max="1024"
+                  step="0.1"
+                />
+              </div>
+            </div>
+            <div class="actions">
+              <button id="tuning-save" type="submit">保存调优参数</button>
+            </div>
+          </form>
+          <div id="tuning-error" class="alert" hidden></div>
+          <div class="panel__head">
+            <h3>调优建议</h3>
+            <span class="hint">根据当前引擎统计、磁盘空间与设置生成</span>
+          </div>
+          <div id="tuning-disk" class="hint tuning-disk" hidden></div>
+          <ul id="tuning-recommendation" class="recommendation-list"></ul>
+          <div id="tuning-recommendation-empty" class="hint" hidden>
+            暂无调优建议
+          </div>
+          <div id="tuning-recommendation-error" class="alert" hidden></div>
         </section>
 
         <section class="panel">
@@ -981,16 +1252,18 @@
       </div>
     </div>
 
-    <script src="/api.js"></script>
-    <script src="/ui.js"></script>
-    <script src="/dialogs.js"></script>
-    <script src="/features-tasks.js"></script>
-    <script src="/features-media.js"></script>
-    <script src="/features-history.js"></script>
-    <script src="/features-notifications.js"></script>
-    <script src="/features-plugins.js"></script>
-    <script src="/features-settings.js"></script>
-    <script src="/features-admin.js"></script>
-    <script src="/app.js"></script>
+    <script src="./api.js"></script>
+    <script src="./ui.js"></script>
+    <script src="./dialogs.js"></script>
+    <script src="./task-inspector-panels.js"></script>
+    <script src="./task-inspector.js"></script>
+    <script src="./features-tasks.js"></script>
+    <script src="./features-media.js"></script>
+    <script src="./features-history.js"></script>
+    <script src="./features-notifications.js"></script>
+    <script src="./features-plugins.js"></script>
+    <script src="./features-settings.js"></script>
+    <script src="./features-admin.js"></script>
+    <script src="./app.js"></script>
   </body>
 </html>

@@ -11,10 +11,11 @@ import type { EngineStatus } from '../../../../main/utils/nodeServer/server/aria
 import type { StartEngineRequest, EngineInfo } from '../../../../main/utils/nodeServer/server/aria2/config/startEngine';
 import type { StopEngineRequest } from '../../../../main/utils/nodeServer/server/aria2/config/stopEngine';
 import type { RestartEngineRequest, EngineInfo as RestartEngineInfo } from '../../../../main/utils/nodeServer/server/aria2/config/restartEngine';
+import type { ResetRpcPortResponse } from '../../../../main/utils/nodeServer/server/aria2/config/resetRpcPort';
 import type { MulticallRequest } from '../../../../main/utils/nodeServer/server/aria2/config/multicall';
 
 // 导出类型定义供外部使用
-export type { GlobalOptions, ChangeGlobalOptionsRequest, GlobalStats, VersionInfo, SessionInfo, EngineStatus, StartEngineRequest, EngineInfo, StopEngineRequest, RestartEngineRequest, MulticallRequest };
+export type { GlobalOptions, ChangeGlobalOptionsRequest, GlobalStats, VersionInfo, SessionInfo, EngineStatus, StartEngineRequest, EngineInfo, StopEngineRequest, RestartEngineRequest, ResetRpcPortResponse, MulticallRequest };
 
 // 获取全局选项
 export const useGetGlobalOptions = (manual = false) =>
@@ -68,6 +69,8 @@ export const useForceShutdownEngine = () =>
   useRequest<string, null>({
     url: NodeIPCServerUrl.Aria2ForceShutdownEngine,
     method: 'post',
+  }, {
+    manual: true,
   });
 
 // 获取版本信息
@@ -129,4 +132,14 @@ export const useRestartEngine = (initConfig?: RestartEngineRequest) =>
     data: initConfig || null,
   },{
     manual: true
+  });
+
+// 恢复默认 RPC 端口
+export const useResetRpcPort = () =>
+  useRequest<ResetRpcPortResponse, null>({
+    url: NodeIPCServerUrl.Aria2ResetRpcPort,
+    method: 'post',
+    data: null,
+  }, {
+    manual: true,
   });

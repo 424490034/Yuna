@@ -17,6 +17,7 @@ import {
   StatusPill,
 } from '../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../styles/tokens';
+import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadColumn, DownloadTaskView } from '../types';
 import {
   buildGridTemplate,
@@ -26,6 +27,10 @@ import {
   getEtaText,
   getProgress,
 } from '../utils';
+import {
+  buildPluginOperationMenuItems,
+  parsePluginOperationKey,
+} from '../utils/pluginOperations';
 
 /** 任务类型图标 */
 const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
@@ -50,7 +55,6 @@ export type DownloadRowAction =
   | 'copy-path'
   | 'copy-error'
   | 'details'
-  | 'remove-files'
   | 'move-top'
   | 'move-up'
   | 'move-down'
@@ -80,6 +84,14 @@ export interface DownloadRowProps {
   onToggle: () => void;
   /** 行操作 */
   onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  /** 可执行任务操作的插件 */
+  pluginOperations?: DownloadPluginDescriptor[];
+  /** 插件任务操作回调 */
+  onPluginOperation?: (
+    pluginId: string,
+    operationId: string,
+    task: DownloadTaskView,
+  ) => void;
 }
 
 /** 行根元素 */
@@ -186,6 +198,7 @@ const CheckCell = styled.div`
  */
 export const buildMenuItems = (
   task: DownloadTaskView,
+  pluginOperations: DownloadPluginDescriptor[] = [],
 ): MenuProps['items'] => {
   const items: MenuProps['items'] = [];
 
@@ -252,13 +265,18 @@ export const buildMenuItems = (
       ? [{ key: 'copy-magnet', label: t("Copy magnet link") }]
       : []),
     { key: 'copy-path', label: t("Copy file path") },
-    ...(task.errorMessage
-      ? [{ key: 'copy-error', label: t("Copy error message") }]
+    ...(task.errorMessage ||
+    task.errorDiagnosis ||
+    (task.errorCode && task.errorCode !== '0')
+      ? [{ key: 'copy-error', label: t("Copy error report") }]
       : []),
     { key: 'details', label: t("View details") },
+  );
+  // 插件任务操作
+  items.push(...(buildPluginOperationMenuItems(task, pluginOperations) ?? []));
+  items.push(
     { type: 'divider' },
     { key: 'remove', label: t("Remove task"), danger: true },
-    { key: 'remove-files', label: t("Remove and delete files"), danger: true },
   );
 
   return items;
@@ -278,6 +296,8 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
   onClick,
   onToggle,
   onAction,
+  pluginOperations = [],
+  onPluginOperation,
 }: DownloadRowProps) => {
   const TypeIconComponent = TYPE_ICONS[task.type];
   const progress = getProgress(task);
@@ -285,9 +305,14 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
   // 菜单点击
   const handleMenuSelect = useCallback(
     (key: string) => {
+      const parsed = parsePluginOperationKey(key);
+      if (parsed) {
+        onPluginOperation?.(parsed.pluginId, parsed.operationId, task);
+        return;
+      }
       onAction(key as DownloadRowAction, task);
     },
-    [onAction, task],
+    [onAction, onPluginOperation, task],
   );
 
   // 复选框点击
@@ -388,7 +413,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           })}
         </Row>
       }
-      items={buildMenuItems(task)}
+      items={buildMenuItems(task, pluginOperations)}
       onSelect={handleMenuSelect}
       align="start"
     />

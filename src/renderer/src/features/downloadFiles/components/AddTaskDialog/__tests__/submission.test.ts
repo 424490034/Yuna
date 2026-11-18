@@ -56,6 +56,32 @@ describe('buildLinkPlan', () => {
     });
   });
 
+  it('同一输入内的重复地址只生成一个请求', () => {
+    const plan = buildLinkPlan({
+      lines: analyzeDownloadInput('https://a/f\nhttps://a/f\nhttps://b/f'),
+      activeUris: new Set(),
+      filename: 'out.bin',
+      options: {},
+    });
+    expect(plan.requests.map((request) => request.url)).toEqual([
+      'https://a/f',
+      'https://b/f',
+    ]);
+    expect(plan.skippedDuplicates).toEqual(['https://a/f']);
+  });
+
+  it('去重后仅剩单条链接时仍应用输出文件名', () => {
+    const plan = buildLinkPlan({
+      lines: analyzeDownloadInput('https://a/f\nhttps://a/f'),
+      activeUris: new Set(),
+      filename: 'out.bin',
+      options: {},
+    });
+    expect(plan.requests).toHaveLength(1);
+    expect(plan.requests[0].outs).toEqual(['out.bin']);
+    expect(plan.skippedDuplicates).toEqual(['https://a/f']);
+  });
+
   it('跳过队列中已存在的链接', () => {
     const plan = buildLinkPlan({
       lines: analyzeDownloadInput('https://a/f\nhttps://b/f'),

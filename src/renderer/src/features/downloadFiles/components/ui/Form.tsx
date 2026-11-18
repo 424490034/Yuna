@@ -186,7 +186,7 @@ const SwitchRoot = styled.button<{ $checked: boolean }>`
   flex-shrink: 0;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: ${(props) => (props.$checked ? 'var(--dl-primary)' : 'var(--dl-input)')};
+  background: ${(props) => (props.$checked ? 'var(--dl-accent-strong)' : 'var(--dl-input)')};
   cursor: pointer;
   transition: background-color 120ms ease;
   outline: none;

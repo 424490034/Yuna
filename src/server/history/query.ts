@@ -22,6 +22,7 @@ const NOTIFICATION_CATEGORY: Aria2NotificationCategory[] = [
   'task-add',
   'engine',
   'tracker',
+  'plugin',
 ];
 
 /** 合法静默过滤 */

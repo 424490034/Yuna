@@ -84,10 +84,13 @@ jest.mock('../../utils/taskSamples', () => ({
 }));
 
 import { winNotification } from '../../../ElectronNotification';
+import { broadcastToAllWindows } from '../../../nodeServer/utils/ipcBroadcast';
 import { Aria2Monitor } from '../Aria2Monitor';
 
 /** 系统通知桩 */
 const winNotificationMock = winNotification as jest.Mock;
+/** 监控事件广播桩 */
+const broadcastMock = broadcastToAllWindows as jest.Mock;
 
 describe('Aria2Monitor 通知去重与双通道', () => {
   beforeEach(() => {
@@ -136,4 +139,43 @@ describe('Aria2Monitor 通知去重与双通道', () => {
     Aria2Monitor.addNotification('task-complete', 'info', '下载完成', '', 'g3');
     expect(winNotificationMock).toHaveBeenCalledTimes(1);
   });
+
+  it('插件通知写入站内记录并广播通知事件', () => {
+    Aria2Monitor.addPluginNotification('demo.plugin', {
+      title: '插件提示',
+      body: '插件处理完成',
+      level: 'warning',
+    });
+
+    expect(mockInsertNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'plugin',
+        severity: 'warning',
+        title: '插件提示',
+        body: '插件处理完成',
+        gid: '',
+      }),
+    );
+    const types = broadcastMock.mock.calls.map(
+      (call) => (call[2] as { type?: string } | undefined)?.type,
+    );
+    expect(types).toContain('notification-added');
+    expect(types).toContain('notifications-changed');
+    expect(winNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['info', 'warning', 'error'] as const)(
+    '插件通知级别 %s 直接映射为站内级别',
+    (level) => {
+      Aria2Monitor.addPluginNotification('demo.plugin', {
+        title: '插件提示',
+        body: '插件处理完成',
+        level,
+      });
+
+      expect(mockInsertNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: level }),
+      );
+    },
+  );
 });

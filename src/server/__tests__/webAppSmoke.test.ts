@@ -60,6 +60,45 @@ const fetchMock = jest.fn(async (input: unknown) => {
   if (url.startsWith('/api/tasks/events')) {
     return okResponse({});
   }
+  if (url.includes('/inspector')) {
+    return okResponse({
+      task: {
+        ...sampleTask,
+        trackers: [
+          { uri: 'udp://tracker.example:6969/announce', tier: 0 },
+        ],
+        peers: [
+          {
+            peerId: 'peer-1',
+            ip: '127.0.0.2',
+            port: 6881,
+            amChoking: false,
+            peerChoking: false,
+            downloadSpeed: 1,
+            uploadSpeed: 2,
+            seeder: true,
+          },
+        ],
+        servers: [
+          {
+            index: 1,
+            uri: 'https://example.com/demo.zip',
+            currentUri: 'https://example.com/demo.zip',
+            downloadSpeed: 3,
+          },
+        ],
+        options: { 'max-tries': '3' },
+        uris: [{ uri: 'https://example.com/demo.zip', status: 'used' }],
+        pieces: {
+          pieceLength: 16384,
+          numPieces: 4,
+          bitfield: 'f0',
+          bitfieldTruncated: false,
+          completedPieces: 4,
+        },
+      },
+    });
+  }
   if (url.startsWith('/api/tasks?') || url === '/api/tasks') {
     const query = new URL(url, 'http://localhost').searchParams;
     return okResponse({
@@ -193,6 +232,41 @@ const fetchMock = jest.fn(async (input: unknown) => {
       ],
     });
   }
+  if (url.includes('/api/settings/tuning/recommendation')) {
+    return okResponse({
+      tuning: {
+        maxConcurrentDownloads: 8,
+        split: 4,
+        maxConnectionPerServer: 8,
+        minSplitSize: 20971520,
+        diskCache: 33554432,
+        fileAllocation: 'prealloc',
+        btMaxPeers: 100,
+        btRequestPeerSpeedLimit: 51200,
+        seedRatio: 0,
+        seedTime: 0,
+        maxOverallDownloadLimit: 0,
+        maxOverallUploadLimit: 0,
+      },
+      stats: {
+        downloadSpeed: 1024,
+        uploadSpeed: 0,
+        numActive: 2,
+        numWaiting: 1,
+        numStopped: 0,
+        numStoppedTotal: 0,
+      },
+      recommendations: [
+        {
+          field: 'seedRatio',
+          currentValue: 0,
+          recommendedValue: 1,
+          reason: '当前未限制做种比例，建议设置为 1.0。',
+        },
+      ],
+      generatedAt: 1,
+    });
+  }
   if (url.includes('/api/settings/directories')) {
     return okResponse({
       listing: {
@@ -210,16 +284,40 @@ const fetchMock = jest.fn(async (input: unknown) => {
       settings: {
         proxyUrl: '',
         trackers: [],
+        blacklist: ['http://blocked.example/announce'],
+        sourceUrl: 'https://example.com/trackers.txt',
+        probeEnabled: false,
+        autoSyncHours: 12,
+        minSuccessRate: 0.8,
         speedLimit: {
           base: { download: 0, upload: 0 },
           alt: { download: 0, upload: 0 },
           turtle: 'off',
         },
+        tuning: {
+          maxConcurrentDownloads: 8,
+          split: 4,
+          maxConnectionPerServer: 8,
+          minSplitSize: 20971520,
+          diskCache: 33554432,
+          fileAllocation: 'prealloc',
+          btMaxPeers: 100,
+          btRequestPeerSpeedLimit: 51200,
+          seedRatio: 0,
+          seedTime: 0,
+          maxOverallDownloadLimit: 0,
+          maxOverallUploadLimit: 0,
+        },
         notifications: {
           enabled: true,
           taskComplete: true,
           taskError: true,
+          system: true,
+          plugin: false,
           silent: false,
+          durationSec: 15,
+          silentHours: { enabled: true, start: '23:00', end: '06:30' },
+          unreadPolicy: { byDefault: false, silentUnread: false },
         },
       },
     });
@@ -317,6 +415,8 @@ describe('web ui smoke', () => {
     requireWeb('../web/api.js');
     requireWeb('../web/ui.js');
     requireWeb('../web/dialogs.js');
+    requireWeb('../web/task-inspector-panels.js');
+    requireWeb('../web/task-inspector.js');
     requireWeb('../web/features-tasks.js');
     requireWeb('../web/features-media.js');
     requireWeb('../web/features-history.js');
@@ -341,6 +441,9 @@ describe('web ui smoke', () => {
     expect(document.getElementById('media-list')).not.toBeNull();
     expect(document.getElementById('history-body')).not.toBeNull();
     expect(document.getElementById('notifications-body')).not.toBeNull();
+    expect(
+      document.querySelector('#notifications-category option[value="plugin"]'),
+    ).not.toBeNull();
     expect(document.getElementById('plugins-list')).not.toBeNull();
     expect(document.getElementById('nat-status')).not.toBeNull();
     expect(fetchMock).toHaveBeenCalled();
@@ -367,6 +470,32 @@ describe('web ui smoke', () => {
       (node) => node.id,
     );
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('打开任务检查器并渲染标签面板', async () => {
+    await flush();
+    const openButton = document.querySelector<HTMLButtonElement>(
+      'button[data-action="inspector"]',
+    );
+    expect(openButton).not.toBeNull();
+    openButton?.click();
+    await flush();
+    expect(document.getElementById('modal')?.hidden).toBe(false);
+    expect(document.querySelector('.inspector')).not.toBeNull();
+    const tabs = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.inspector__tab'),
+    );
+    expect(tabs.length).toBeGreaterThan(0);
+    const trackerTab = tabs.find((tab) => tab.textContent === 'Tracker');
+    expect(trackerTab).toBeDefined();
+    trackerTab?.click();
+    await flush();
+    expect(
+      document.querySelector('.inspector__body')?.textContent,
+    ).toContain('tracker.example');
+    document.getElementById('modal-close')?.click();
+    await flush();
+    expect(document.getElementById('modal')?.hidden).toBe(true);
   });
 
   it('标签页切换只展示一个分区', async () => {
@@ -445,14 +574,54 @@ describe('web ui smoke', () => {
     const enabled = document.getElementById(
       'notifications-pref-enabled',
     ) as HTMLInputElement;
+    const system = document.getElementById(
+      'notifications-pref-system',
+    ) as HTMLInputElement;
+    const plugin = document.getElementById(
+      'notifications-pref-plugin',
+    ) as HTMLInputElement;
     const silent = document.getElementById(
       'notifications-pref-silent',
     ) as HTMLInputElement;
+    const duration = document.getElementById(
+      'notifications-pref-duration',
+    ) as HTMLInputElement;
+    const silentHoursEnabled = document.getElementById(
+      'notifications-pref-silent-hours-enabled',
+    ) as HTMLInputElement;
+    const silentHoursStart = document.getElementById(
+      'notifications-pref-silent-hours-start',
+    ) as HTMLInputElement;
+    const silentHoursEnd = document.getElementById(
+      'notifications-pref-silent-hours-end',
+    ) as HTMLInputElement;
+    const unreadByDefault = document.getElementById(
+      'notifications-pref-unread-by-default',
+    ) as HTMLInputElement;
+    const silentUnread = document.getElementById(
+      'notifications-pref-silent-unread',
+    ) as HTMLInputElement;
     expect(enabled.checked).toBe(true);
+    expect(system.checked).toBe(true);
+    expect(plugin.checked).toBe(false);
     expect(silent.checked).toBe(false);
+    expect(duration.value).toBe('15');
+    expect(silentHoursEnabled.checked).toBe(true);
+    expect(silentHoursStart.value).toBe('23:00');
+    expect(silentHoursEnd.value).toBe('06:30');
+    expect(unreadByDefault.checked).toBe(false);
+    expect(silentUnread.checked).toBe(false);
 
     enabled.checked = false;
+    system.checked = false;
+    plugin.checked = true;
     silent.checked = true;
+    duration.value = '30';
+    silentHoursEnabled.checked = false;
+    silentHoursStart.value = '22:15';
+    silentHoursEnd.value = '07:45';
+    unreadByDefault.checked = true;
+    silentUnread.checked = true;
     const form = document.getElementById(
       'notifications-pref-form',
     ) as HTMLFormElement;
@@ -464,7 +633,7 @@ describe('web ui smoke', () => {
       expect.objectContaining({
         method: 'PUT',
         body: expect.stringContaining(
-          '"notifications":{"enabled":false,"taskComplete":true,"taskError":true,"silent":true}',
+          '"notifications":{"enabled":false,"taskComplete":true,"taskError":true,"system":false,"plugin":true,"silent":true,"durationSec":30,"silentHours":{"enabled":false,"start":"22:15","end":"07:45"},"unreadPolicy":{"byDefault":true,"silentUnread":true}}',
         ),
       }),
     );
@@ -472,6 +641,48 @@ describe('web ui smoke', () => {
       '保存偏好',
     );
     expect(document.getElementById('notifications-body')).not.toBeNull();
+  });
+
+  it('通知聚合时长非法时阻止保存并提示错误', async () => {
+    const duration = document.getElementById(
+      'notifications-pref-duration',
+    ) as HTMLInputElement;
+    duration.value = '0';
+    fetchMock.mockClear();
+    const form = document.getElementById(
+      'notifications-pref-form',
+    ) as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({ method: 'PUT' }),
+    );
+    const error = document.getElementById('notifications-pref-error');
+    expect(error?.hidden).toBe(false);
+    expect(error?.textContent).toContain('聚合时长');
+    duration.value = '30';
+  });
+
+  it('静默时段时间非法时阻止保存并提示错误', async () => {
+    const start = document.getElementById(
+      'notifications-pref-silent-hours-start',
+    ) as HTMLInputElement;
+    start.value = '25:00';
+    fetchMock.mockClear();
+    const form = document.getElementById(
+      'notifications-pref-form',
+    ) as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({ method: 'PUT' }),
+    );
+    const error = document.getElementById('notifications-pref-error');
+    expect(error?.hidden).toBe(false);
+    expect(error?.textContent).toContain('静默时段');
+    start.value = '22:15';
   });
 
   it('保存 NAT 设置并刷新状态', async () => {
@@ -523,6 +734,91 @@ describe('web ui smoke', () => {
     expect(
       fetchMock,
     ).toHaveBeenCalledWith('/api/geoip/status', expect.anything());
+  });
+
+  it('回填并保存 Tracker 黑名单与探测选项', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')
+      ?.click();
+    await flush();
+    expect(
+      (document.getElementById('tracker-blacklist') as HTMLTextAreaElement)
+        .value,
+    ).toBe('http://blocked.example/announce');
+    expect(
+      (document.getElementById('tracker-source') as HTMLInputElement).value,
+    ).toBe('https://example.com/trackers.txt');
+    expect(
+      (document.getElementById('tracker-probe-enabled') as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      (document.getElementById('tracker-auto-sync-hours') as HTMLInputElement)
+        .value,
+    ).toBe('12');
+    expect(
+      (document.getElementById(
+        'tracker-min-success-rate',
+      ) as HTMLInputElement).value,
+    ).toBe('0.8');
+
+    const form = document.getElementById('settings-form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining(
+          '"blacklist":["http://blocked.example/announce"]',
+        ),
+      }),
+    );
+  });
+
+  it('回填并保存下载调优参数并支持应用建议', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')
+      ?.click();
+    await flush();
+    expect(
+      (
+        document.getElementById(
+          'tuning-max-concurrent-downloads',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('8');
+    expect(
+      document.querySelectorAll(
+        '#tuning-recommendation .recommendation-item',
+      ),
+    ).toHaveLength(1);
+
+    (document.getElementById('tuning-split') as HTMLInputElement).value = '6';
+    const form = document.getElementById('tuning-form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/settings/tuning',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"split":6'),
+      }),
+    );
+
+    document
+      .querySelector<HTMLButtonElement>(
+        '#tuning-recommendation .recommendation-item button',
+      )
+      ?.click();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/settings/tuning',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"seedRatio":1'),
+      }),
+    );
   });
 
   it('任务分页展示页码并切换偏移', async () => {
@@ -581,5 +877,130 @@ describe('web ui smoke', () => {
       }),
     );
     expect(document.getElementById('modal')?.hidden).toBe(true);
+  });
+
+  it('取消媒体任务先确认，取消不请求、确认后只请求一次', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="media"]')
+      ?.click();
+    await flush();
+    fetchMock.mockClear();
+    const cancelButton = document.querySelector<HTMLButtonElement>(
+      '#media-list button[data-action="cancel"]',
+    );
+    expect(cancelButton).not.toBeNull();
+
+    cancelButton?.click();
+    await flush();
+    expect(document.getElementById('modal')?.hidden).toBe(false);
+    expect(document.getElementById('modal-body')?.textContent).toContain(
+      'video.mp4',
+    );
+    const cancelActions = document.querySelectorAll<HTMLButtonElement>(
+      '#modal-actions button',
+    );
+    cancelActions[0]?.click();
+    await flush();
+    const cancelledCalls = () =>
+      fetchMock.mock.calls.filter(
+        (call) => String(call[0]) === '/api/media/media-1/cancel',
+      );
+    expect(cancelledCalls()).toHaveLength(0);
+
+    cancelButton?.click();
+    await flush();
+    const confirmActions = document.querySelectorAll<HTMLButtonElement>(
+      '#modal-actions button',
+    );
+    confirmActions[confirmActions.length - 1]?.click();
+    await flush();
+    expect(cancelledCalls()).toHaveLength(1);
+  });
+
+  it('批量移除与批量删除确认包含所选数量', async () => {
+    document
+      .querySelector<HTMLButtonElement>('.tab[data-tab="download"]')
+      ?.click();
+    await flush();
+    const checkbox = document.querySelector<HTMLInputElement>(
+      '#tasks-body input[data-select-gid]',
+    );
+    expect(checkbox).not.toBeNull();
+    if (checkbox) {
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    fetchMock.mockClear();
+
+    document.getElementById('batch-remove')?.click();
+    await flush();
+    expect(document.getElementById('modal-body')?.textContent).toContain(
+      '1 个任务',
+    );
+    expect(document.getElementById('modal-body')?.textContent).toContain(
+      '保留',
+    );
+    const removeActions = document.querySelectorAll<HTMLButtonElement>(
+      '#modal-actions button',
+    );
+    removeActions[0]?.click();
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/tasks/batch/remove',
+      expect.anything(),
+    );
+
+    document.getElementById('batch-delete-files')?.click();
+    await flush();
+    expect(document.getElementById('modal-body')?.textContent).toContain(
+      '1 个任务',
+    );
+    expect(document.getElementById('modal-body')?.textContent).toContain(
+      '本地文件',
+    );
+    const deleteActions = document.querySelectorAll<HTMLButtonElement>(
+      '#modal-actions button',
+    );
+    deleteActions[0]?.click();
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/tasks/batch/delete-files',
+      expect.anything(),
+    );
+  });
+
+  it('清理已停止任务确认包含数量与文件保留说明', async () => {
+    const stopped = document.getElementById('stat-stopped');
+    expect(stopped).not.toBeNull();
+    if (stopped) {
+      stopped.textContent = '3';
+    }
+    document.getElementById('clear-stopped')?.click();
+    await flush();
+    const message = document.getElementById('modal-body')?.textContent || '';
+    expect(message).toContain('3 个');
+    expect(message).toContain('保留');
+    const actions = document.querySelectorAll<HTMLButtonElement>(
+      '#modal-actions button',
+    );
+    actions[0]?.click();
+    await flush();
+    expect(document.getElementById('modal')?.hidden).toBe(true);
+  });
+
+  it('子路径挂载时 API 请求自动补前缀', async () => {
+    window.history.replaceState({}, '', '/yuna/');
+    fetchMock.mockClear();
+    const api = (
+      window as unknown as {
+        YunaApi: { authStatus: () => Promise<unknown> };
+      }
+    ).YunaApi;
+    await api.authStatus();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/yuna/api/auth/status',
+      expect.anything(),
+    );
+    window.history.replaceState({}, '', '/');
   });
 });

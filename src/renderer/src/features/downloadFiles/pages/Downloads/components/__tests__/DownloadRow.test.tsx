@@ -1,6 +1,62 @@
 import type { MenuProps } from 'antd';
 import { buildMenuItems } from '../DownloadRow';
 import type { DownloadTaskView } from '../../types';
+import type { DownloadPluginDescriptor } from '../../../../../../../../main/utils/downloadPlugins/types';
+
+/** 构造插件描述 */
+const createPlugin = (
+  overrides: Partial<DownloadPluginDescriptor> = {},
+): DownloadPluginDescriptor =>
+  ({
+    enabled: true,
+    config: {},
+    configFields: [],
+    logs: [],
+    manifest: {
+      id: 'example.operations',
+      name: '示例插件',
+      version: '1.0.0',
+      description: '',
+      author: '',
+      builtin: false,
+      enabled: true,
+      hooks: ['beforeCreate'],
+      permissions: ['log'],
+      config: [],
+      commands: [{ id: 'inspect', title: '检查' }],
+      operations: [
+        {
+          id: 'inspect-task',
+          title: '检查任务',
+          command: 'inspect',
+          statuses: ['active'],
+        },
+      ],
+    },
+    ...overrides,
+  }) as DownloadPluginDescriptor;
+
+/** 递归查找菜单项 */
+const findMenuItem = (
+  items: MenuProps['items'],
+  key: string,
+): NonNullable<MenuProps['items']>[number] | undefined => {
+  for (const item of items ?? []) {
+    if (!item) {
+      continue;
+    }
+    if ('key' in item && item.key === key) {
+      return item;
+    }
+    if ('children' in item && item.children) {
+      const found = findMenuItem(item.children, key);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return undefined;
+};
 
 /** 构造任务视图 */
 const createTask = (
@@ -70,6 +126,17 @@ describe('DownloadRow 存储菜单', () => {
   });
 });
 
+describe('DownloadRow 移除入口', () => {
+  it('仅保留一个移除任务入口', () => {
+    const keys = collectKeys(buildMenuItems(createTask()));
+    const removeKeys = keys.filter(
+      (key) => key === 'remove' || key === 'remove-files',
+    );
+
+    expect(removeKeys).toEqual(['remove']);
+  });
+});
+
 describe('DownloadRow 文件与链接菜单', () => {
   it('已完成非 BT 任务显示打开文件', () => {
     const keys = collectKeys(
@@ -119,5 +186,40 @@ describe('DownloadRow 文件与链接菜单', () => {
     );
 
     expect(keys).not.toContain('retry-with-params');
+  });
+});
+
+describe('DownloadRow 插件任务操作菜单', () => {
+  it('状态匹配时在插件操作分组展示任务操作', () => {
+    const items = buildMenuItems(createTask({ status: 'active' }), [
+      createPlugin(),
+    ]);
+
+    expect(findMenuItem(items, 'plugin-actions')).toBeDefined();
+    expect(
+      findMenuItem(items, 'plugin-operation:example.operations:inspect-task'),
+    ).toBeDefined();
+  });
+
+  it('任务状态不匹配时不展示插件操作', () => {
+    const items = buildMenuItems(createTask({ status: 'complete' }), [
+      createPlugin(),
+    ]);
+
+    expect(findMenuItem(items, 'plugin-actions')).toBeUndefined();
+  });
+
+  it('插件停用或命令缺失时不展示插件操作', () => {
+    const disabled = buildMenuItems(createTask({ status: 'active' }), [
+      createPlugin({ enabled: false }),
+    ]);
+    expect(findMenuItem(disabled, 'plugin-actions')).toBeUndefined();
+
+    const missingCommand = createPlugin();
+    missingCommand.manifest.commands = [];
+    const items = buildMenuItems(createTask({ status: 'active' }), [
+      missingCommand,
+    ]);
+    expect(findMenuItem(items, 'plugin-actions')).toBeUndefined();
   });
 });

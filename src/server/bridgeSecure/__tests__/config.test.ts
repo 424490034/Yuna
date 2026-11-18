@@ -13,7 +13,23 @@ describe('远程扩展配置', () => {
     const config = loadServerConfig({ env: {}, cwd });
     expect(config.remoteExtensionEnabled).toBe(false);
     expect(config.remoteExtensionPublicUrl).toBe('');
+    expect(config.remoteExtensionAllowedOrigins).toEqual([]);
     expect(config.bridgeDataDir).toBe(path.resolve(cwd, 'data', 'bridge'));
+  });
+
+  it('启用时加载远程扩展来源白名单', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_REMOTE_EXTENSION_ENABLED: 'true',
+        YUNA_REMOTE_EXTENSION_PUBLIC_URL: 'wss://bridge.example',
+        YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS:
+          'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+      cwd,
+    });
+    expect(config.remoteExtensionAllowedOrigins).toEqual([
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ]);
   });
 
   it('启用时接受 wss 公开地址', () => {

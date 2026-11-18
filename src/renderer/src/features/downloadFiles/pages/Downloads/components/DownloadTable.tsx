@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { MenuProps } from 'antd';
@@ -16,6 +16,7 @@ import type {
   DownloadTaskView,
 } from '../types';
 import { buildGridTemplate } from '../utils';
+import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import { DownloadRow, type DownloadRowAction } from './DownloadRow';
 
 /** 表格属性 */
@@ -36,6 +37,8 @@ export interface DownloadTableProps {
   onResizeColumn: (column: DownloadColumnId, width: number) => void;
   /** 切换列可见性 */
   onToggleColumn: (column: DownloadColumnId) => void;
+  /** 移动列顺序 */
+  onMoveColumn: (source: DownloadColumnId, target: DownloadColumnId) => void;
   /** 已选任务 */
   selectedIds: string[];
   /** 焦点任务 */
@@ -52,6 +55,14 @@ export interface DownloadTableProps {
   onToggleRow: (taskId: string) => void;
   /** 行操作 */
   onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  /** 可执行任务操作的插件 */
+  pluginOperations?: DownloadPluginDescriptor[];
+  /** 插件任务操作回调 */
+  onPluginOperation?: (
+    pluginId: string,
+    operationId: string,
+    task: DownloadTaskView,
+  ) => void;
   /** 处理中的任务 */
   pendingIds: string[];
   /** 表格高度 */
@@ -90,11 +101,18 @@ const HeaderRow = styled.div<{ $template: string }>`
 `;
 
 /** 表头单元格 */
-const HeaderCell = styled.div<{ $numeric?: boolean }>`
+const HeaderCell = styled.div<{
+  $numeric?: boolean;
+  $dragging?: boolean;
+  $dragOver?: boolean;
+}>`
   position: relative;
   min-width: 0;
   padding: 0 8px;
   text-align: ${(props) => (props.$numeric ? 'right' : 'left')};
+  opacity: ${(props) => (props.$dragging ? 0.45 : 1)};
+  box-shadow: ${(props) =>
+    props.$dragOver ? 'inset 2px 0 0 var(--dl-focus-ring)' : 'none'};
 `;
 
 /** 排序按钮 */
@@ -176,6 +194,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onSort,
   onResizeColumn,
   onToggleColumn,
+  onMoveColumn,
   selectedIds,
   focusedId,
   allSelected,
@@ -184,12 +203,46 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onRowClick,
   onToggleRow,
   onAction,
+  pluginOperations,
+  onPluginOperation,
   pendingIds,
   height,
   loading,
   empty,
 }: DownloadTableProps) => {
   const template = buildGridTemplate(columns);
+  const [draggingColumn, setDraggingColumn] =
+    useState<DownloadColumnId | null>(null);
+  const [dragOverColumn, setDragOverColumn] =
+    useState<DownloadColumnId | null>(null);
+
+  // 开始拖动列
+  const handleDragStart = useCallback(
+    (event: React.DragEvent, column: DownloadColumn) => {
+      if (column.id === 'name') {
+        event.preventDefault();
+        return;
+      }
+      setDraggingColumn(column.id);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', column.id);
+    },
+    [],
+  );
+
+  // 放置列
+  const handleDrop = useCallback(
+    (event: React.DragEvent, column: DownloadColumn) => {
+      event.preventDefault();
+      const source = event.dataTransfer.getData('text/plain');
+      setDraggingColumn(null);
+      setDragOverColumn(null);
+      if (source) {
+        onMoveColumn(source as DownloadColumnId, column.id);
+      }
+    },
+    [onMoveColumn],
+  );
 
   // 列宽拖拽
   const handleResizeStart = useCallback(
@@ -236,7 +289,25 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         />
       </SelectCell>
       {columns.map((column) => (
-        <HeaderCell key={column.id} $numeric={column.numeric}>
+        <HeaderCell
+          key={column.id}
+          $numeric={column.numeric}
+          $dragging={draggingColumn === column.id}
+          $dragOver={dragOverColumn === column.id}
+          draggable={column.id !== 'name'}
+          onDragStart={(event) => handleDragStart(event, column)}
+          onDragOver={(event) => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            setDragOverColumn(column.id);
+          }}
+          onDragLeave={() => setDragOverColumn(null)}
+          onDrop={(event) => handleDrop(event, column)}
+          onDragEnd={() => {
+            setDraggingColumn(null);
+            setDragOverColumn(null);
+          }}
+        >
           <SortButton
             type="button"
             $active={sortColumn === column.id}
@@ -294,6 +365,8 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           onClick={(event) => onRowClick(task, event)}
           onToggle={() => onToggleRow(task.id)}
           onAction={onAction}
+          pluginOperations={pluginOperations}
+          onPluginOperation={onPluginOperation}
         />
       )}
     />

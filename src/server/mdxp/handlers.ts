@@ -80,9 +80,10 @@ const taskListSchema = z
 /** 添加任务参数 */
 const downloadAddSchema = z
   .object({
-    kind: z.enum(['url', 'magnet']).optional(),
+    kind: z.enum(['url', 'magnet', 'torrent']).optional(),
     uri: z.string().min(1).max(8192).optional(),
     uris: z.array(z.string().min(1).max(8192)).min(1).max(50).optional(),
+    torrent: z.string().min(1).max(4 * 1024 * 1024).optional(),
     saveDir: z.string().min(1).max(4096).optional(),
     filename: z.string().min(1).max(512).optional(),
     headers: z
@@ -371,6 +372,33 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
     [MDXP_METHODS.downloadAdd]: async (params, context) => {
       const input = downloadAddSchema.parse(params);
       const uris = input.uris ?? (input.uri ? [input.uri] : []);
+      if (input.torrent) {
+        if (uris.length > 0) {
+          throw new MdxpError(MDXP_ERRORS.invalidParams, 'torrent 不能与 uris 同时提交', 400);
+        }
+        try {
+          const result = await deps.core.addTorrentTasks({
+            torrent: input.torrent,
+            dir: input.saveDir,
+          });
+          if (deps.ownership && context?.principal) {
+            deps.ownership.claimMany(result.gids, context.principal);
+          }
+          const first = result.gids[0];
+          if (!first) {
+            throw new MdxpError(MDXP_ERRORS.internal, '任务创建失败', 500);
+          }
+          const task = await deps.core.getTask(first);
+          return {
+            task: toMdxpTask(task),
+            gids: result.gids,
+            infoHash: result.infoHash,
+            reused: result.reused,
+          };
+        } catch (error) {
+          return mapError(error);
+        }
+      }
       if (uris.length === 0) {
         throw new MdxpError(MDXP_ERRORS.invalidParams, '缺少下载地址', 400);
       }

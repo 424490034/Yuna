@@ -40,6 +40,10 @@ describe('settings and history routes', () => {
       { method: 'GET', path: '/api/settings' },
       { method: 'PUT', path: '/api/settings' },
       { method: 'POST', path: '/api/trackers/sync' },
+      { method: 'GET', path: '/api/trackers' },
+      { method: 'PUT', path: '/api/trackers/blacklist' },
+      { method: 'PUT', path: '/api/trackers/settings' },
+      { method: 'POST', path: '/api/trackers/probe' },
       { method: 'GET', path: '/api/history' },
     ];
     for (const route of routes) {
@@ -159,6 +163,42 @@ describe('settings and history routes', () => {
     });
   });
 
+  it('写入分类通知偏好与聚合时长', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {
+        notifications: {
+          system: false,
+          plugin: false,
+          silent: true,
+          durationSec: 30,
+        },
+      },
+    });
+    expect(response.status).toBe(200);
+    const defaults = createDefaultSettings();
+    expect(response.body?.settings).toEqual({
+      ...defaults,
+      notifications: {
+        ...defaults.notifications,
+        system: false,
+        plugin: false,
+        silent: true,
+        durationSec: 30,
+      },
+    });
+    expect(fake.updateSettings).toHaveBeenLastCalledWith({
+      notifications: {
+        system: false,
+        plugin: false,
+        silent: true,
+        durationSec: 30,
+      },
+    });
+  });
+
   it('拒绝非法通知偏好', async () => {
     await start();
     const response = await request(port, '/api/settings', {
@@ -170,6 +210,77 @@ describe('settings and history routes', () => {
     expect(
       (response.body?.error as { code?: string } | undefined)?.code,
     ).toBe('INVALID_NOTIFICATIONS');
+  });
+
+  it('拒绝非法通知聚合时长与分类字段', async () => {
+    await start();
+    const invalidDurations = [0, -5, 1.5, 86401];
+    for (const durationSec of invalidDurations) {
+      const response = await request(port, '/api/settings', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: { notifications: { durationSec } },
+      });
+      expect(response.status).toBe(400);
+      expect(
+        (response.body?.error as { code?: string } | undefined)?.code,
+      ).toBe('INVALID_NOTIFICATIONS');
+    }
+    const invalidPlugin = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { notifications: { plugin: 'yes' } },
+    });
+    expect(invalidPlugin.status).toBe(400);
+    expect(
+      (invalidPlugin.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_NOTIFICATIONS');
+  });
+
+  it('写入静默时段与未读策略', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {
+        notifications: {
+          silentHours: { enabled: true, start: '23:00', end: '06:30' },
+          unreadPolicy: { byDefault: false, silentUnread: false },
+        },
+      },
+    });
+    expect(response.status).toBe(200);
+    const defaults = createDefaultSettings();
+    expect(response.body?.settings).toEqual({
+      ...defaults,
+      notifications: {
+        ...defaults.notifications,
+        silentHours: { enabled: true, start: '23:00', end: '06:30' },
+        unreadPolicy: { byDefault: false, silentUnread: false },
+      },
+    });
+    expect(fake.updateSettings).toHaveBeenLastCalledWith({
+      notifications: {
+        silentHours: { enabled: true, start: '23:00', end: '06:30' },
+        unreadPolicy: { byDefault: false, silentUnread: false },
+      },
+    });
+  });
+
+  it('拒绝非法静默时段入参', async () => {
+    await start();
+    const cases = ['24:00', '7:00', '07:60', '', 730];
+    for (const start of cases) {
+      const response = await request(port, '/api/settings', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: { notifications: { silentHours: { start } } },
+      });
+      expect(response.status).toBe(400);
+      expect(
+        (response.body?.error as { code?: string } | undefined)?.code,
+      ).toBe('INVALID_NOTIFICATIONS');
+    }
   });
 
   it('同步 Tracker 列表', async () => {
@@ -187,6 +298,120 @@ describe('settings and history routes', () => {
     expect(fake.syncTrackers).toHaveBeenCalledWith(
       'https://example.com/trackers.txt',
     );
+  });
+
+  it('同步接口支持 sourceUrl 别名', async () => {
+    const fake = await start();
+    const response = await request(port, '/api/trackers/sync', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { sourceUrl: 'https://example.com/trackers.txt' },
+    });
+    expect(response.status).toBe(200);
+    expect(fake.syncTrackers).toHaveBeenCalledWith(
+      'https://example.com/trackers.txt',
+    );
+  });
+
+  it('查询 Tracker 状态并更新黑名单与选项', async () => {
+    await start();
+    const status = await request(port, '/api/trackers', {
+      headers: authHeaders,
+    });
+    expect(status.status).toBe(200);
+    expect(status.body?.trackers).toEqual([]);
+    expect(status.body?.effective).toEqual([]);
+    expect(status.body?.blacklist).toEqual([]);
+    expect(status.body?.lastSyncAt).toBeNull();
+
+    const blacklist = await request(port, '/api/trackers/blacklist', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { blacklist: ['udp://tracker.example:6969/announce'] },
+    });
+    expect(blacklist.status).toBe(200);
+    expect(blacklist.body?.blacklist).toEqual([
+      'udp://tracker.example:6969/announce',
+    ]);
+
+    const settings = await request(port, '/api/trackers/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {
+        sourceUrl: 'https://example.com/trackers.txt',
+        probeEnabled: false,
+        autoSyncHours: 12,
+        minSuccessRate: 0.8,
+      },
+    });
+    expect(settings.status).toBe(200);
+    expect(settings.body?.settings).toMatchObject({
+      sourceUrl: 'https://example.com/trackers.txt',
+      probeEnabled: false,
+      autoSyncHours: 12,
+      minSuccessRate: 0.8,
+    });
+
+    const probe = await request(port, '/api/trackers/probe', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(probe.status).toBe(200);
+  });
+
+  it('Tracker 接口拒绝非法入参', async () => {
+    await start();
+    const invalidBlacklist = await request(
+      port,
+      '/api/trackers/blacklist',
+      {
+        method: 'PUT',
+        headers: authHeaders,
+        body: { blacklist: 'not-an-array' },
+      },
+    );
+    expect(invalidBlacklist.status).toBe(400);
+    expect(
+      (invalidBlacklist.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_BODY');
+
+    const missingBlacklist = await request(
+      port,
+      '/api/trackers/blacklist',
+      {
+        method: 'PUT',
+        headers: authHeaders,
+        body: {},
+      },
+    );
+    expect(missingBlacklist.status).toBe(400);
+    expect(
+      (missingBlacklist.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_BODY');
+
+    const emptySettings = await request(port, '/api/trackers/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {},
+    });
+    expect(emptySettings.status).toBe(400);
+
+    const invalidSource = await request(port, '/api/trackers/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { sourceUrl: 'ftp://tracker.example/list' },
+    });
+    expect(invalidSource.status).toBe(400);
+    expect(
+      (invalidSource.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_TRACKER_URL');
+
+    const invalidHours = await request(port, '/api/trackers/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { autoSyncHours: -1 },
+    });
+    expect(invalidHours.status).toBe(400);
   });
 
   it('同步接口拒绝缺失地址', async () => {

@@ -24,6 +24,7 @@ import {
   BRIDGE_SUBPROTOCOL,
   MAX_WS_PAYLOAD_BYTES,
 } from './protocol';
+import { BridgeUpgradeRateLimiter } from './upgradeRateLimiter';
 
 /** 运行时创建选项 */
 export interface BridgeRuntimeOptions {
@@ -71,6 +72,7 @@ export interface BridgeCredentialSnapshot {
 export class BridgeRuntime {
   private readonly nonceService = new NonceService();
   private readonly pairingCodes = new PairingCodeService();
+  private readonly upgradeLimiter = new BridgeUpgradeRateLimiter();
   private readonly handlers: MdxpHandlers;
   private readonly live = new Map<WebSocket, LiveConnectionInfo>();
   private wss: WebSocketServer | null = null;
@@ -156,6 +158,19 @@ export class BridgeRuntime {
       socket: Duplex,
       head: Buffer,
     ): void => {
+      // 升级预认证限流只信任 socket 地址，忽略可伪造的转发头
+      const verdict = this.upgradeLimiter.check(req.socket.remoteAddress);
+      if (!verdict.allowed) {
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil(verdict.retryAfterMs / 1000),
+        );
+        socket.write(
+          `HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfterSeconds}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+        );
+        socket.destroy();
+        return;
+      }
       const admission = evaluateBridgeUpgrade(
         req,
         this.config,

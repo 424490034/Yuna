@@ -1,5 +1,6 @@
 import { t } from '../../../i18n';
-import React from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { PanelShell } from '../../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { BridgeStatusCard } from './BridgeStatusCard';
@@ -66,6 +67,54 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onUninstallNativeHost,
     onNativeHostIdChange,
   } = props;
+  // 待确认的危险操作
+  const [confirmAction, setConfirmAction] = useState<
+    'native-host' | 'protocols' | null
+  >(null);
+
+  // 请求卸载原生消息主机
+  const requestNativeUninstall = useCallback(() => {
+    setConfirmAction('native-host');
+  }, []);
+
+  // 请求取消协议注册
+  const requestProtocolUnregister = useCallback(() => {
+    setConfirmAction('protocols');
+  }, []);
+
+  // 确认标题
+  const confirmTitle =
+    confirmAction === 'native-host'
+      ? t('Uninstall host')
+      : t('Unregister protocols');
+
+  // 确认文案
+  const confirmContent = useMemo(() => {
+    if (confirmAction === 'native-host') {
+      return t(
+        'Uninstall the native messaging host for all registered browsers? The extension will fall back to the local bridge.',
+      );
+    }
+    return t(
+      'Unregister system protocol handlers? yuna:// and magnet: links will no longer open the download center.',
+    );
+  }, [confirmAction]);
+
+  // 危险操作是否处理中
+  const confirmLoading =
+    confirmAction === 'native-host'
+      ? nativeHostUninstallLoading
+      : cliIntegrationAction === 'unregister-protocols';
+
+  // 确认执行危险操作
+  const handleConfirm = useCallback(() => {
+    if (confirmAction === 'native-host') {
+      onUninstallNativeHost();
+    } else if (confirmAction === 'protocols') {
+      onUnregisterProtocols?.();
+    }
+    setConfirmAction(null);
+  }, [confirmAction, onUninstallNativeHost, onUnregisterProtocols]);
 
   return (
     <PanelShell
@@ -98,7 +147,7 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           message={nativeHostMessage}
           onRefresh={onRefreshNativeHost}
           onInstall={onInstallNativeHost}
-          onUninstall={onUninstallNativeHost}
+          onUninstall={requestNativeUninstall}
           onIdChange={onNativeHostIdChange}
         />
 
@@ -118,7 +167,9 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           onRefresh={onRefreshCliIntegration}
           onOpenSettings={onOpenProtocolSettings}
           onRepairProtocols={onRepairProtocols}
-          onUnregisterProtocols={onUnregisterProtocols}
+          onUnregisterProtocols={
+            onUnregisterProtocols ? requestProtocolUnregister : undefined
+          }
         />
 
         <BridgeStatusCard health={health} />
@@ -147,6 +198,19 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
         containerId={containerId}
         onCancel={onCancelRevoke}
         onConfirm={onConfirmRevoke}
+      />
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmTitle}
+        content={confirmContent}
+        danger
+        loading={confirmLoading}
+        onConfirm={handleConfirm}
+        onCancel={() => {
+          if (!confirmLoading) {
+            setConfirmAction(null);
+          }
+        }}
       />
     </PanelShell>
   );

@@ -38,6 +38,54 @@ FunctionEnd
 !insertmacro yuanCheckProductInstallDir un.YuanCheckProductInstallDir
 !endif
 
+; 仅删除 ProgID 中归属于 Yuna 的菜单与图标键，保留其他程序共享的部分
+!macro yuanDeleteOwnedProgIdKey PROG_ID
+    DeleteRegKey HKCR "${PROG_ID}\shell\Yuna"
+    ReadRegStr $R9 HKCR "${PROG_ID}\DefaultIcon" ""
+    ${if} $R9 == "$INSTDIR\yuna.exe"
+        DeleteRegKey HKCR "${PROG_ID}\DefaultIcon"
+    ${elseIf} $R9 == "$INSTDIR\resources\assets\icon.ico"
+        DeleteRegKey HKCR "${PROG_ID}\DefaultIcon"
+    ${endIf}
+!macroend
+
+; 删除 Yuna 原生消息主机在 Chrome、Edge、Firefox 的注册
+!macro yuanDeleteNativeMessagingHostKeys
+    DeleteRegKey HKCU "SOFTWARE\Google\Chrome\NativeMessagingHosts\com.yuna.download_host"
+    DeleteRegKey HKCU "SOFTWARE\Microsoft\Edge\NativeMessagingHosts\com.yuna.download_host"
+    DeleteRegKey HKCU "SOFTWARE\Mozilla\NativeMessagingHosts\com.yuna.download_host"
+!macroend
+
+; 在 64 位与 32 位注册表视图中清理原生消息主机注册
+!macro yuanDeleteNativeMessagingHosts
+    ${if} ${RunningX64}
+        SetRegView 64
+        !insertmacro yuanDeleteNativeMessagingHostKeys
+        SetRegView 32
+        !insertmacro yuanDeleteNativeMessagingHostKeys
+        SetRegView 64
+    ${else}
+        SetRegView 32
+        !insertmacro yuanDeleteNativeMessagingHostKeys
+    ${endIf}
+!macroend
+
+; 仅当开机启动项数据指向当前安装目录时才删除对应注册表值
+!macro yuanDeleteOwnedRunValue VALUE_NAME
+    ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${VALUE_NAME}"
+    ${if} $R9 != ""
+        ${if} $R9 == "$INSTDIR\yuna.exe"
+            DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${VALUE_NAME}"
+        ${elseIf} $R9 == '"$INSTDIR\yuna.exe"'
+            DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${VALUE_NAME}"
+        ${elseIf} $R9 == "$INSTDIR\yuna.exe --openAsHidden"
+            DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${VALUE_NAME}"
+        ${elseIf} $R9 == '"$INSTDIR\yuna.exe" --openAsHidden'
+            DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${VALUE_NAME}"
+        ${endIf}
+    ${endIf}
+!macroend
+
 !macro customHeader
     ShowInstDetails show
     ShowUninstDetails show
@@ -597,7 +645,7 @@ FunctionEnd
 !macroend
 
 !macro customUnInstall
-    ; 删除通用文件类型支持
+    ; 删除本安装器独占的 Yuna GUID 上下文菜单键
     DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建"
     DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看"
     DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开"
@@ -607,19 +655,19 @@ FunctionEnd
     DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell"
     DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
 
-    ; 删除pdf类文件类型支持
+    ; 删除 pdf 类独占的 GUID 上下文菜单键
     DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看"
     DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩"
     DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell"
     DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}"
 
-    ; 删除音频类文件类型支持
+    ; 删除音频类独占的 GUID 上下文菜单键
     DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看"
     DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码"
     DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell"
     DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
-    ; 删除图像类文件类型支持
+    ; 删除图像类独占的 GUID 上下文菜单键
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看"
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片"
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png"
@@ -629,13 +677,11 @@ FunctionEnd
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell"
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
-    ; 删除文件夹支持（与安装阶段对应）
+    ; 删除文件夹与打开方式入口（Yuna 独占）
     DeleteRegKey HKCR "Directory\shell\Yuna"
-
-    ; 删除打开方式支持
     DeleteRegKey HKCR "Applications\yuna.exe"
 
-    ; 删除下载中心协议与种子文件关联
+    ; 删除下载中心协议与种子文件关联，仅在命令仍指向当前安装目录时删除
     ReadRegStr $R9 HKCR "yuna\shell\open\command" ""
     ${if} $R9 == '"$INSTDIR\yuna.exe" "%1"'
         DeleteRegKey HKCR "yuna"
@@ -650,140 +696,81 @@ FunctionEnd
         DeleteRegKey HKCU "Software\Classes\yuna"
     ${endif}
 
-    ; 删除特定文件类型支持
-
-    ; pdf格式移除
+    ; SystemFileAssociations 仅删除 Yuna 子键，保留其他程序的菜单
     DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell"
-
-    ; flv格式移除
     DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell"
-
-    ; mp4格式移除
     DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell"
-
-    ; mkv格式移除
     DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell"
-
-    ; ncm格式
-    DeleteRegKey HKCR ".ncm"
-    DeleteRegKey HKCR "ncm_file\shell\Yuna"
-    DeleteRegKey HKCR "ncm_file"
-
-    ; m3u8格式
     DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell"
-
-    ; avi格式
     DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell"
-
-    ; mp3格式
     DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell"
-
-    ; wmv格式
     DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell"
-
-    ; flac格式
     DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell"
-
-    ; jpg格式
     DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell"
-
-    ; jpeg格式
     DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell"
-
-    ; png格式
     DeleteRegKey HKCR "SystemFileAssociations\.png\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.png\shell"
-
-    ; gif格式
     DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell"
-
-    ;DeleteRegKey HKCR ".svg"
-    ;DeleteRegKey HKCR "svg_file\shell\Yuna"
-    ;DeleteRegKey HKCR "svg_file"
-
-    ; webp格式
     DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell"
-
-    ; txt格式移除
     DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell"
-
-    ; md格式移除
     DeleteRegKey HKCR "SystemFileAssociations\.md\shell\Yuna"
-    DeleteRegKey HKCR "SystemFileAssociations\.md\shell"
 
-    ; 清理旧版 installer2.nsh 注册的注册表项（旧版使用 *\shell 直接注册和 Yuna_Extended 方式）
-    DeleteRegKey HKCR "Yuna_Extended"
-    DeleteRegKey HKCR "*\shell\Yuna"
+    ; ncm 仅清理 Yuna 专属菜单与图标，不动共享的扩展名键
+    !insertmacro yuanDeleteOwnedProgIdKey ncm_file
+    ReadRegStr $R9 HKCR ".ncm" ""
+    ${if} $R9 == "ncm_file"
+        DeleteRegValue HKCR ".ncm" ""
+    ${endIf}
 
-    ; 清理旧版命名"猿平台"的注册表残留
-    DeleteRegKey HKCR "Directory\shell\猿平台"
-    DeleteRegKey HKCR "*\shell\猿平台"
+    ; 一次性迁移清理：更新安装复用旧卸载器时跳过，避免破坏运行期注册
+    ${ifNot} ${isUpdated}
+        ; 清理旧版直接 ProgID 方式注册的 Yuna 菜单与图标
+        !insertmacro yuanDeleteOwnedProgIdKey flv_file
+        !insertmacro yuanDeleteOwnedProgIdKey mp4_file
+        !insertmacro yuanDeleteOwnedProgIdKey mkv_file
+        !insertmacro yuanDeleteOwnedProgIdKey ogv_file
+        !insertmacro yuanDeleteOwnedProgIdKey m3u8_file
+        !insertmacro yuanDeleteOwnedProgIdKey avi_file
+        !insertmacro yuanDeleteOwnedProgIdKey mp3_file
+        !insertmacro yuanDeleteOwnedProgIdKey wmv_file
+        !insertmacro yuanDeleteOwnedProgIdKey flav_file
+        !insertmacro yuanDeleteOwnedProgIdKey jpg_file
+        !insertmacro yuanDeleteOwnedProgIdKey png_file
+        !insertmacro yuanDeleteOwnedProgIdKey gif_file
+        !insertmacro yuanDeleteOwnedProgIdKey bmp_file
+        !insertmacro yuanDeleteOwnedProgIdKey svg_file
+        !insertmacro yuanDeleteOwnedProgIdKey webp_file
 
-    ; 清理旧版命名"猿平台"的 SystemFileAssociations 注册残留
-    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\猿平台"
-    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
+        ; 清理旧版 *\shell 直接注册和 Yuna_Extended 入口
+        DeleteRegKey HKCR "Yuna_Extended"
+        DeleteRegKey HKCR "*\shell\Yuna"
 
-    ; 清理旧版直接 ProgID 方式注册的文件类型（已在当前版改用 SystemFileAssociations）
-    DeleteRegKey HKCR ".flv"
-    DeleteRegKey HKCR "flv_file"
-    DeleteRegKey HKCR ".mp4"
-    DeleteRegKey HKCR "mp4_file"
-    DeleteRegKey HKCR ".mkv"
-    DeleteRegKey HKCR "mkv_file"
-    DeleteRegKey HKCR ".ncm"
-    DeleteRegKey HKCR "ncm_file"
-    DeleteRegKey HKCR ".ogv"
-    DeleteRegKey HKCR "ogv_file"
-    DeleteRegKey HKCR ".m3u8"
-    DeleteRegKey HKCR "m3u8_file"
-    DeleteRegKey HKCR ".avi"
-    DeleteRegKey HKCR "avi_file"
-    DeleteRegKey HKCR ".mp3"
-    DeleteRegKey HKCR "mp3_file"
-    DeleteRegKey HKCR ".wmv"
-    DeleteRegKey HKCR "wmv_file"
-    DeleteRegKey HKCR ".flav"
-    DeleteRegKey HKCR "flav_file"
-    DeleteRegKey HKCR ".jpg"
-    DeleteRegKey HKCR "jpg_file"
-    DeleteRegKey HKCR ".png"
-    DeleteRegKey HKCR "png_file"
-    DeleteRegKey HKCR ".gif"
-    DeleteRegKey HKCR "gif_file"
-    DeleteRegKey HKCR ".bmp"
-    DeleteRegKey HKCR "bmp_file"
-    DeleteRegKey HKCR ".svg"
-    DeleteRegKey HKCR "svg_file"
-    DeleteRegKey HKCR ".webp"
-    DeleteRegKey HKCR "webp_file"
+        ; 清理旧版命名"猿平台"的残留
+        DeleteRegKey HKCR "Directory\shell\猿平台"
+        DeleteRegKey HKCR "*\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\猿平台"
+        DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
+
+        ; 清理原生消息主机注册，覆盖 32 位与 64 位视图
+        !insertmacro yuanDeleteNativeMessagingHosts
+
+        ; 清理开机启动项，仅删除指向当前安装目录的值
+        !insertmacro yuanDeleteOwnedRunValue "Yuna"
+        !insertmacro yuanDeleteOwnedRunValue "yuna"
+    ${endIf}
 
     ; 删除安装目录：先用系统原生 rd 快速删除 openclaw 及插件的大量小文件，再用 RMDir /r 兜底清理残留
     Push $INSTDIR
@@ -802,7 +789,6 @@ FunctionEnd
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}"
     DeleteRegKey HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
     ; DeleteRegKey HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
-    ; DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Yuna"
 
     ; 刷新资源管理器缓存，应用右键和关联变化
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, i 0, i 0)'

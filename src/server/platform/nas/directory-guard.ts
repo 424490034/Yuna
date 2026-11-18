@@ -1,4 +1,4 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { HttpError } from '../../core/errors';
 import { auditPermissionDenied, readPrincipal } from '../../middleware/auth';
 import type { AuditLog } from '../../auth/audit';
@@ -13,6 +13,10 @@ export interface NasDirectoryGuardOptions {
   defaultDir: string;
   /** 审计日志 */
   audit?: AuditLog | null;
+  /** 需要校验的路径集合，默认任务与媒体创建 */
+  paths?: string[];
+  /** 目录读取函数，默认读取请求体 dir */
+  resolveDirectory?: (req: Request, fallback: string) => string;
 }
 
 /**
@@ -46,13 +50,14 @@ const readDirectory = (body: unknown, fallback: string): string => {
 export const createNasDirectoryGuard = (
   options: NasDirectoryGuardOptions,
 ): RequestHandler => {
+  const targets = options.paths ?? ['/tasks', '/media'];
   return (req, res, next): void => {
     if (req.method !== 'POST') {
       next();
       return;
     }
     const pathname = req.path.toLowerCase().replace(/\/+$/, '') || '/';
-    if (pathname !== '/tasks' && pathname !== '/media') {
+    if (!targets.includes(pathname)) {
       next();
       return;
     }
@@ -61,7 +66,9 @@ export const createNasDirectoryGuard = (
       next(new HttpError(401, 'NAS_IDENTITY_REJECTED', 'NAS 账号校验失败'));
       return;
     }
-    const directory = readDirectory(req.body as unknown, options.defaultDir);
+    const directory = options.resolveDirectory
+      ? options.resolveDirectory(req, options.defaultDir)
+      : readDirectory(req.body as unknown, options.defaultDir);
     void options.files
       .prepareDirectory(identity, directory)
       .then(() => {

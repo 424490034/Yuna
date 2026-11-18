@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   useGetSpeedLimitState,
   useSetSpeedLimitTurtle,
@@ -15,8 +15,11 @@ import { useMessage } from '../../../../../hooks/useMessage';
 export const useSpeedLimit = () => {
   const [stateResult, refetch] = useGetSpeedLimitState();
   const [, setTurtle] = useSetSpeedLimitTurtle();
-  const [pending, setPending] = useState(false);
+  const [pendingMode, setPendingMode] = useState<TurtleState | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const message = useMessage();
+  // 防止重复提交
+  const pendingRef = useRef(false);
 
   // 定时刷新状态，保证日程切换后磁贴同步
   useEffect(() => {
@@ -27,6 +30,8 @@ export const useSpeedLimit = () => {
   }, [refetch]);
 
   const state = stateResult.data;
+  // 是否已取得限速状态
+  const ready = state !== undefined;
   const turtle: TurtleState = state?.turtle ?? 'off';
   const limits = useMemo(
     () => ({
@@ -36,34 +41,48 @@ export const useSpeedLimit = () => {
     [state?.effective.download, state?.effective.upload],
   );
 
-  // 切换低速模式
-  const toggle = useCallback(
-    async (nextLimited: boolean) => {
-      if (pending) {
+  // 切换限速模式并刷新状态
+  const setMode = useCallback(
+    async (mode: TurtleState) => {
+      if (pendingRef.current || mode === turtle) {
         return;
       }
-      setPending(true);
+      pendingRef.current = true;
+      setPendingMode(mode);
+      setError(null);
       try {
-        await setTurtle({
-          data: { turtle: nextLimited ? 'on' : 'off' },
-        });
+        await setTurtle({ data: { turtle: mode } });
         await refetch();
-      } catch (error) {
-        message.error((error as Error).message || t("Failed to switch speed limit"));
+      } catch (err) {
+        const text =
+          (err as Error).message || t('Failed to switch speed limit');
+        setError(text);
+        message.error(text);
       } finally {
-        setPending(false);
+        pendingRef.current = false;
+        setPendingMode(null);
       }
     },
-    [message, pending, refetch, setTurtle],
+    [message, refetch, setTurtle, turtle],
+  );
+
+  // 切换低速模式
+  const toggle = useCallback(
+    (nextLimited: boolean) => setMode(nextLimited ? 'on' : 'off'),
+    [setMode],
   );
 
   return {
     limited: turtle !== 'off',
     toggle,
+    setMode,
     turtle,
     reason: state?.activeReason ?? 'none',
     downloadLimit: limits.download,
     uploadLimit: limits.upload,
-    loading: stateResult.loading || pending,
+    ready,
+    loading: stateResult.loading || pendingMode !== null,
+    pendingMode,
+    error,
   };
 };

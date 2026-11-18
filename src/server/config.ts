@@ -24,6 +24,12 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_TASKS_PER_ADD = 50;
 /** 默认单次查询上限 */
 const DEFAULT_MAX_TASK_QUERY = 200;
+/** 默认原始种子上传上限 32 MiB */
+export const DEFAULT_MAX_TORRENT_UPLOAD_BYTES = 32 * 1024 * 1024;
+/** 原始种子上传下限 1 MiB */
+export const MIN_TORRENT_UPLOAD_BYTES = 1 * 1024 * 1024;
+/** 原始种子上传上限 256 MiB */
+export const MAX_TORRENT_UPLOAD_BYTES = 256 * 1024 * 1024;
 /** 默认可下载协议 */
 const DEFAULT_SCHEMES = ['http', 'https', 'ftp', 'magnet'];
 /** 默认数据目录 */
@@ -46,6 +52,11 @@ const DEFAULT_SPEED_LIMIT_TICK_MS = 30000;
 const DEFAULT_REMOTE_EXTENSION_ENABLED = false;
 /** 默认桥接数据子目录名 */
 const DEFAULT_BRIDGE_DATA_DIR = 'bridge';
+/** Chromium 扩展标识：32 位 a-p */
+const CHROMIUM_EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
+/** Firefox 扩展标识：标准 8-4-4-4-12 十六进制 UUID */
+const FIREFOX_EXTENSION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Headless 服务完整配置 */
 export interface HeadlessServerConfig extends ServerConfig {
@@ -123,6 +134,30 @@ const parsePositiveInt = (
 };
 
 /**
+ * 解析字节上限并收敛到合法区间
+ * @param raw 原始环境变量
+ * @param fallback 默认值
+ * @param min 最小值
+ * @param max 最大值
+ * @returns 字节上限
+ */
+const parseByteLimit = (
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  if (!raw || !raw.trim()) {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, value));
+};
+
+/**
  * 解析逗号分隔列表
  * @param raw 原始环境变量
  * @returns 去空后的列表
@@ -135,6 +170,65 @@ const parseList = (raw: string | undefined): string[] => {
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+};
+
+/**
+ * 归一化扩展来源，非法时返回 null
+ * 仅接受无路径、查询、片段与用户信息的扩展 origin
+ * @param value 原始来源
+ * @returns 小写归一化 origin 或 null
+ */
+export const normalizeExtensionOrigin = (value: string): string | null => {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    (parsed.pathname !== '' && parsed.pathname !== '/')
+  ) {
+    return null;
+  }
+  if (parsed.protocol === 'chrome-extension:') {
+    // Chromium 扩展标识区分大小写，仅接受小写 a-p
+    const id = parsed.hostname;
+    return CHROMIUM_EXTENSION_ID_PATTERN.test(id)
+      ? `chrome-extension://${id}`
+      : null;
+  }
+  if (parsed.protocol === 'moz-extension:') {
+    const id = parsed.hostname.toLowerCase();
+    return FIREFOX_EXTENSION_ID_PATTERN.test(id)
+      ? `moz-extension://${id}`
+      : null;
+  }
+  return null;
+};
+
+/**
+ * 解析远程扩展准入来源白名单
+ * @param raw 原始环境变量
+ * @returns 去重后的合法 origin 列表
+ */
+const parseRemoteExtensionAllowedOrigins = (
+  raw: string | undefined,
+): string[] => {
+  const origins = parseList(raw).map((entry) => {
+    const origin = normalizeExtensionOrigin(entry);
+    if (origin === null) {
+      throw new Error(
+        `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS 非法：${entry}`,
+      );
+    }
+    return origin;
+  });
+  return Array.from(new Set(origins));
 };
 
 /**
@@ -437,6 +531,9 @@ export const loadServerConfig = (
     env.YUNA_REMOTE_EXTENSION_PUBLIC_URL,
     remoteExtensionEnabled,
   );
+  const remoteExtensionAllowedOrigins = parseRemoteExtensionAllowedOrigins(
+    env.YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS,
+  );
   const bridgeDataDir = path.resolve(
     cwd,
     (env.YUNA_BRIDGE_DATA_DIR || '').trim() ||
@@ -484,6 +581,12 @@ export const loadServerConfig = (
       DEFAULT_MAX_TASK_QUERY,
       'YUNA_MAX_TASK_QUERY',
     ),
+    maxTorrentUploadBytes: parseByteLimit(
+      env.YUNA_MAX_TORRENT_UPLOAD_BYTES,
+      DEFAULT_MAX_TORRENT_UPLOAD_BYTES,
+      MIN_TORRENT_UPLOAD_BYTES,
+      MAX_TORRENT_UPLOAD_BYTES,
+    ),
     dataDir,
     settingsFile,
     historyFile,
@@ -497,6 +600,7 @@ export const loadServerConfig = (
     speedLimitTickMs,
     remoteExtensionEnabled,
     remoteExtensionPublicUrl,
+    remoteExtensionAllowedOrigins,
     bridgeDataDir,
     historyPollMs: parsePositiveInt(
       env.YUNA_HISTORY_POLL_MS,
@@ -560,11 +664,13 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
     limits: {
       maxTasksPerAdd: config.maxTasksPerAdd,
       maxTaskQuery: config.maxTaskQuery,
+      maxTorrentUploadBytes: config.maxTorrentUploadBytes,
       allowedSchemes: config.allowedSchemes,
     },
     remoteExtension: {
       enabled: config.remoteExtensionEnabled,
       publicUrl: config.remoteExtensionPublicUrl || null,
+      allowedOrigins: config.remoteExtensionAllowedOrigins ?? [],
     },
     history: {
       file: config.historyFile,

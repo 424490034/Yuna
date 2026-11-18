@@ -9,17 +9,28 @@ import { createPairingService } from './auth/pairing';
 import { loadTlsConfig } from './auth/tls';
 import { loadServerConfig } from './config';
 import type { TaskDto } from './core/types';
+import { applyFinalizeRenameToTask } from './core/finalizeRename';
 import { Aria2DownloadCore } from './core/downloadCore';
 import { Aria2RpcClient } from './core/aria2RpcClient';
+import { createPersistentTorrentStore } from './core/btStorage/torrentStore';
+import { createStorageJournal } from './core/btStorage/journal';
+import { createAria2StorageEngine } from './core/btStorage/engine';
+import { createStorageService } from './core/btStorage/service';
 import { ensureDirectoryExists } from './core/directoryPolicy';
 import { createDefaultSettings, type ServerSettings } from './core/settings';
+import {
+  createTrackerService,
+  TrackerSyncScheduler,
+} from './core/tracker';
 import { GeoIpService } from './core/geoip';
 import {
   assertSafeMediaUrl,
   createHttpSegmentEngine,
   createJsonMediaTaskStore,
   createMediaService,
+  toMediaHistoryTask,
 } from './core/media';
+import { closeServer } from './http/closeServer';
 import { createHeadlessPluginManager } from './core/plugins';
 import {
   HeadlessNatMapping,
@@ -30,7 +41,12 @@ import {
   SpeedLimitService,
   normalizeSpeedLimitSettings,
 } from './core/speedLimit';
+import { mergeTuningBaseline } from './core/tuning';
 import { NatDiagnosticsStore } from '../main/utils/aria2/natDiagnostics/persistence';
+import {
+  createFinalizeJournal,
+  recoverFinalizeJournal,
+} from '../main/utils/downloadPlugins/finalizeJournal';
 import { createHistoryStore } from './history/historyStore';
 import { createShutdownOrchestrator } from './lifecycle';
 import { logError, logInfo, logWarn } from './logger';
@@ -85,6 +101,10 @@ const main = async (): Promise<void> => {
   });
   const settingsStore = createSettingsStore(config.settingsFile);
   const historyStore = createHistoryStore(config.historyFile, config.maxHistory);
+  const torrentStore = createPersistentTorrentStore({
+    dataDir: config.dataDir,
+    maxBytes: config.maxTorrentUploadBytes,
+  });
   let currentSettings: ServerSettings = createDefaultSettings();
 
   /**
@@ -100,6 +120,26 @@ const main = async (): Promise<void> => {
   };
   applyNoticePolicy(currentSettings);
 
+  /**
+   * 生成按聚合时长分桶的通知幂等键
+   * @param prefix 分类前缀
+   * @param detail 通知详情
+   * @param now 当前时间
+   * @returns 幂等键
+   */
+  const buildAggregatedNoticeKey = (
+    prefix: string,
+    detail: string,
+    now: number,
+  ): string => {
+    const windowSec = Math.max(
+      1,
+      currentSettings.notifications.durationSec,
+    );
+    const bucket = Math.floor(now / (windowSec * 1000));
+    return `${prefix}:${detail}:${bucket}`;
+  };
+
   let enginePorts: NatEnginePorts = {
     btPort: 6881,
     dhtPort: 6881,
@@ -107,8 +147,11 @@ const main = async (): Promise<void> => {
   };
   let engineReady = false;
   const terminalState: {
-    handler?: (task: TaskDto) => void;
+    handler?: (task: TaskDto) => Promise<TaskDto | null>;
   } = {};
+  let trackerScheduler: TrackerSyncScheduler | null = null;
+  let speedLimitEffective: (() => { download: number; upload: number }) | null =
+    null;
   const core = new Aria2DownloadCore({
     rpc,
     policy: {
@@ -119,12 +162,21 @@ const main = async (): Promise<void> => {
     maxTasksPerAdd: config.maxTasksPerAdd,
     settingsStore,
     historyStore,
+    torrentCache: torrentStore,
     maxHistory: config.maxHistory,
     onSettingsChange: (settings) => {
       currentSettings = settings;
       applyNoticePolicy(settings);
+      trackerScheduler?.applySettings(settings);
     },
-    onTerminalTask: (task) => terminalState.handler?.(task),
+    getSpeedLimitEffective: () =>
+      speedLimitEffective?.() ?? { download: 0, upload: 0 },
+    onTerminalTask: async (task) => {
+      if (!terminalState.handler) {
+        return null;
+      }
+      return terminalState.handler(task);
+    },
   });
 
   if (await settingsStore.exists()) {
@@ -139,6 +191,32 @@ const main = async (): Promise<void> => {
     }
   }
 
+  const trackerService = createTrackerService({
+    getSettings: () => core.getSettings(),
+    updateSettings: (input, updateOptions) =>
+      core.updateSettings(input, updateOptions),
+    stateFile: path.join(config.dataDir, 'tracker-state.json'),
+  });
+  trackerScheduler = new TrackerSyncScheduler({
+    service: trackerService,
+    getSettings: () => core.getSettings(),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn(`Tracker 定时同步失败：${message}`);
+      const now = Date.now();
+      void historyStore.emitNotification({
+        sourceKey: buildAggregatedNoticeKey('tracker', 'sync-failed', now),
+        category: 'tracker',
+        severity: 'warning',
+        title: 'Tracker 同步失败',
+        body: message,
+        gid: '',
+        createTime: now,
+      });
+    },
+  });
+  trackerScheduler.applySettings(currentSettings);
+
   const refreshEngineState = async (): Promise<void> => {
     try {
       const options = await rpc.getGlobalOption();
@@ -150,6 +228,7 @@ const main = async (): Promise<void> => {
         engineRunning: true,
       };
       engineReady = true;
+      void trackerScheduler?.start();
     } catch {
       enginePorts = { ...enginePorts, engineRunning: false };
       engineReady = false;
@@ -215,11 +294,15 @@ const main = async (): Promise<void> => {
       return next;
     },
     rpc: {
-      changeGlobalOption: (options) => rpc.changeGlobalOption(options),
+      changeGlobalOption: (options) =>
+        rpc.changeGlobalOption(
+          mergeTuningBaseline(options, currentSettings.tuning),
+        ),
     },
     isEngineReady: () => engineReady,
     tickMs: config.speedLimitTickMs,
   });
+  speedLimitEffective = () => speedLimitService.getEffective();
   speedLimitService.start();
 
   const mediaService = createMediaService({
@@ -235,13 +318,44 @@ const main = async (): Promise<void> => {
         await assertSafeMediaUrl(url);
       },
     }),
+    onFinished: (task) => {
+      const dto = toMediaHistoryTask(task);
+      if (!dto) {
+        return;
+      }
+      void core.recordHistoryTask(dto).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logWarn(`媒体任务历史写入失败：${message}`);
+      });
+    },
   });
   const pluginManager = createHeadlessPluginManager({
     baseDir: path.join(config.dataDir, 'plugins'),
+    notify: (pluginId, event) => {
+      const now = Date.now();
+      const title = event.title.trim() || `插件通知：${pluginId}`;
+      void historyStore.emitNotification({
+        sourceKey: buildAggregatedNoticeKey(
+          'plugin',
+          `${pluginId}:${title}`,
+          now,
+        ),
+        category: 'plugin',
+        severity: event.level ?? 'info',
+        title,
+        body: event.body,
+        gid: '',
+        createTime: now,
+      });
+    },
   });
-  terminalState.handler = (task) => {
+  const finalizeJournal = createFinalizeJournal(
+    path.join(config.dataDir, 'plugin-finalize-journal.json'),
+  );
+  recoverFinalizeJournal(finalizeJournal);
+  terminalState.handler = async (task) => {
     if (task.status !== 'complete' && task.status !== 'error') {
-      return;
+      return null;
     }
     const snapshot = {
       gid: task.gid,
@@ -256,35 +370,60 @@ const main = async (): Promise<void> => {
       errorMessage: task.errorMessage,
       createdAt: 0,
     };
-    const report = (error: unknown): void => {
+    try {
+      const result =
+        task.status === 'error'
+          ? await pluginManager.dispatchOnError({
+              task: snapshot,
+              filePath: snapshot.filePath,
+              error: {
+                code: task.errorCode,
+                message: task.errorMessage,
+              },
+            })
+          : await pluginManager.dispatchAfterComplete({
+              task: snapshot,
+              filePath: snapshot.filePath,
+            });
+      const renamed = applyFinalizeRenameToTask(
+        task,
+        result.context.filePath,
+        finalizeJournal,
+      );
+      if (!renamed.applied && renamed.reason) {
+        logWarn(`终态重命名跳过：${renamed.reason}`);
+      }
+      return renamed.task;
+    } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logWarn(`插件终态钩子执行失败：${message}`);
-    };
-    if (task.status === 'error') {
-      void pluginManager
-        .dispatchOnError({
-          task: snapshot,
-          filePath: snapshot.filePath,
-          error: {
-            code: task.errorCode,
-            message: task.errorMessage,
-          },
-        })
-        .catch(report);
-      return;
+      return task;
     }
-    void pluginManager
-      .dispatchAfterComplete({
-        task: snapshot,
-        filePath: snapshot.filePath,
-      })
-      .catch(report);
   };
+
+  const storageService = createStorageService({
+    engine: createAria2StorageEngine(rpc),
+    torrentStore,
+    policy: {
+      defaultDir: config.downloadDir,
+      allowedDirs: config.allowedDirs,
+    },
+    journal: createStorageJournal({
+      filePath: path.join(config.dataDir, 'aria2', 'storage-journal.json'),
+    }),
+  });
+  try {
+    await storageService.recoverInterrupted();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logWarn(`恢复存储操作失败：${message}`);
+  }
 
   const bridge = await createBridgeRuntime({ config, core });
   const app = createApp({
     config,
     core,
+    trackers: trackerService,
     auth: { operatorToken, deviceTokens, pairing },
     bridge,
     nat: natService,
@@ -292,6 +431,7 @@ const main = async (): Promise<void> => {
     speedLimit: speedLimitService,
     media: mediaService,
     plugins: pluginManager,
+    storage: storageService,
     nas: nasRuntime,
   });
   const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);
@@ -366,6 +506,7 @@ const main = async (): Promise<void> => {
         run: () => {
           clearInterval(historyTimer);
           clearInterval(engineTimer);
+          trackerScheduler?.stop();
         },
       },
       {
@@ -405,6 +546,12 @@ const main = async (): Promise<void> => {
         },
       },
       {
+        name: 'dispose-storage',
+        run: () => {
+          storageService.dispose();
+        },
+      },
+      {
         name: 'capture-history',
         run: async () => {
           await core.captureHistory();
@@ -413,15 +560,13 @@ const main = async (): Promise<void> => {
       {
         name: 'close-http-server',
         run: async () => {
-          await new Promise<void>((resolve, reject) => {
-            server.close((error) => {
-              if (error) {
-                reject(error);
-                return;
-              }
-              resolve();
-            });
-          });
+          await closeServer(server);
+        },
+      },
+      {
+        name: 'close-history-store',
+        run: () => {
+          historyStore.close();
         },
       },
       {

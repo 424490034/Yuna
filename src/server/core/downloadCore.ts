@@ -4,6 +4,7 @@ import { ensureDirectory } from './directoryPolicy';
 import { normalizeFileIndexes } from './fileSelection';
 import { sanitizeOptions } from './optionPolicy';
 import { mapAria2Task, type Aria2TaskRaw } from './taskMapper';
+import { buildTaskInspector } from './taskInspector';
 import { fetchTrackerList } from './trackerSync';
 import {
   mergeHistoryRecords,
@@ -17,13 +18,20 @@ import {
   mergeSettings,
   type ServerSettings,
   type SettingsPersistence,
+  type UpdateSettingsOptions,
 } from './settings';
+import { buildTuningOptions } from './tuning';
 import {
   loadBtDuplicateCandidates,
   formatDuplicateConflict,
   inspectBtDuplicate,
 } from './btDuplicate';
-import { addTorrentTask, createMemoryTorrentCache, type TorrentCache } from './torrentAdd';
+import {
+  addTorrentBuffer,
+  addTorrentTask,
+  createMemoryTorrentCache,
+  type TorrentCache,
+} from './torrentAdd';
 import { addMetalinkTask } from './metalinkAdd';
 import {
   batchPauseTasks,
@@ -38,6 +46,7 @@ import { extractMagnetInfoHash } from '../../main/utils/aria2/task/btInfoHash';
 import type {
   AddMetalinkInput,
   AddTaskInput,
+  AddTorrentBufferInput,
   AddTorrentInput,
   AddTorrentResult,
   BatchTaskResult,
@@ -56,6 +65,33 @@ import type {
   TaskDto,
   TaskQuery,
 } from './types';
+
+/** 检查器需要读取的 tellStatus 字段 */
+const INSPECTOR_STATUS_KEYS = [
+  'gid',
+  'status',
+  'totalLength',
+  'completedLength',
+  'uploadLength',
+  'downloadSpeed',
+  'uploadSpeed',
+  'connections',
+  'dir',
+  'files',
+  'bittorrent',
+  'infoHash',
+  'numSeeders',
+  'seeder',
+  'verifiedLength',
+  'verifyIntegrityPending',
+  'errorCode',
+  'errorMessage',
+  'trackers',
+  'uris',
+  'pieceLength',
+  'numPieces',
+  'bitfield',
+];
 
 /** 任务分段加载器 */
 interface TaskSegment {
@@ -106,8 +142,10 @@ export interface Aria2DownloadCoreOptions {
   torrentCache?: TorrentCache;
   /** 设置变更回调 */
   onSettingsChange?: (settings: ServerSettings) => void;
-  /** 任务进入终态回调 */
-  onTerminalTask?: (task: TaskDto) => void;
+  /** 读取当前即时限速，避免调优基线覆盖生效限速 */
+  getSpeedLimitEffective?: () => { download: number; upload: number };
+  /** 任务进入终态终结器，返回更新后的任务或 null */
+  onTerminalTask?: (task: TaskDto) => Promise<TaskDto | null>;
 }
 
 /**
@@ -139,6 +177,29 @@ const toCoreError = (
   }
   const message = error instanceof Error ? error.message : fallbackMessage;
   return new HttpError(502, fallbackCode, message || fallbackMessage);
+};
+
+/**
+ * 按黑名单排除 Tracker，保留原始顺序并去重
+ * @param trackers 配置的 Tracker
+ * @param blacklist 黑名单
+ * @returns 有效 Tracker
+ */
+const excludeTrackers = (
+  trackers: string[],
+  blacklist: string[],
+): string[] => {
+  const blocked = new Set(blacklist);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const tracker of trackers) {
+    if (blocked.has(tracker) || seen.has(tracker)) {
+      continue;
+    }
+    seen.add(tracker);
+    result.push(tracker);
+  }
+  return result;
 };
 
 /**
@@ -272,8 +333,13 @@ export class Aria2DownloadCore implements DownloadCore {
   private cachedSettings: ServerSettings | null = null;
   /** 设置变更回调 */
   private readonly onSettingsChange?: (settings: ServerSettings) => void;
-  /** 任务进入终态回调 */
-  private readonly onTerminalTask?: (task: TaskDto) => void;
+  /** 即时限速读取器 */
+  private readonly getSpeedLimitEffective?: () => {
+    download: number;
+    upload: number;
+  };
+  /** 任务进入终态终结器 */
+  private readonly onTerminalTask?: (task: TaskDto) => Promise<TaskDto | null>;
   /** 历史读写串行锁 */
   private historyLock: Promise<void> = Promise.resolve();
 
@@ -287,6 +353,7 @@ export class Aria2DownloadCore implements DownloadCore {
     this.maxHistory = Math.max(1, options.maxHistory ?? 1000);
     this.torrentCache = options.torrentCache ?? createMemoryTorrentCache();
     this.onSettingsChange = options.onSettingsChange;
+    this.getSpeedLimitEffective = options.getSpeedLimitEffective;
     this.onTerminalTask = options.onTerminalTask;
   }
 
@@ -331,6 +398,93 @@ export class Aria2DownloadCore implements DownloadCore {
       return;
     }
     await this.withHistoryLock(() => this.historyStore?.remove(gid) ?? Promise.resolve());
+  }
+
+  /**
+   * 执行终态终结器，异常时回退原始任务
+   * @param task 终态任务
+   * @returns 终结后的任务
+   */
+  private async finalizeTerminalTask(task: TaskDto): Promise<TaskDto> {
+    if (!this.onTerminalTask) {
+      return task;
+    }
+    try {
+      const finalized = await this.onTerminalTask(task);
+      return finalized ?? task;
+    } catch {
+      return task;
+    }
+  }
+
+  /**
+   * 复用已持久化的文件路径，避免后续采集覆盖终结结果
+   * @param task 本次采集任务
+   * @param previous 已持久化任务
+   * @returns 保留终结路径的任务
+   */
+  private preserveFinalPath(task: TaskDto, previous: TaskDto): TaskDto {
+    const previousPath = previous.files[0]?.path;
+    if (!previousPath || task.files.length === 0) {
+      return task;
+    }
+    return {
+      ...task,
+      files: task.files.map((file, index) =>
+        index === 0 ? { ...file, path: previousPath } : file,
+      ),
+    };
+  }
+
+  /**
+   * 准备待合并的任务快照：新任务先终结，已存在任务保留终结路径
+   * @param stored 已持久化记录
+   * @param incoming 本次采集任务
+   * @returns 去重后的任务快照
+   */
+  private async prepareHistoryIncoming(
+    stored: HistoryRecord[],
+    incoming: TaskDto[],
+  ): Promise<TaskDto[]> {
+    const storedByGid = new Map(
+      stored.map((record) => [record.task.gid, record.task]),
+    );
+    const seen = new Set<string>();
+    const prepared: TaskDto[] = [];
+    for (const task of incoming) {
+      if (!task.gid || seen.has(task.gid)) {
+        continue;
+      }
+      seen.add(task.gid);
+      const previous = storedByGid.get(task.gid);
+      if (previous) {
+        prepared.push(this.preserveFinalPath(task, previous));
+        continue;
+      }
+      prepared.push(await this.finalizeTerminalTask(task));
+    }
+    return prepared;
+  }
+
+  /**
+   * 记录外部来源的历史任务，按 GID 合并去重
+   * @param task 任务快照
+   */
+  async recordHistoryTask(task: TaskDto): Promise<void> {
+    const store = this.historyStore;
+    if (!store || !task.gid) {
+      return;
+    }
+    await this.withHistoryLock(async () => {
+      const stored = await store.read();
+      const next = mergeHistoryRecords(
+        stored,
+        [task],
+        Date.now(),
+        this.maxHistory,
+      );
+      await this.persistHistoryIfChanged(stored, next);
+    });
   }
 
   /**
@@ -428,6 +582,46 @@ export class Aria2DownloadCore implements DownloadCore {
       }
       throw toCoreError(error, 'ARIA2_TASK_STATUS_FAILED', '查询任务详情失败');
     }
+  }
+
+  /**
+   * 查询任务检查器详情
+   * @param gid 任务 ID
+   * @returns 带检查器字段的任务 DTO
+   */
+  async getTaskInspector(gid: string): Promise<TaskDto> {
+    let raw: Aria2TaskRaw;
+    try {
+      raw = await this.rpc.tellStatus(gid, INSPECTOR_STATUS_KEYS);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_TASK_STATUS_FAILED', '查询任务详情失败');
+    }
+
+    const [optionsResult, peersResult, serversResult, urisResult] =
+      await Promise.allSettled([
+        this.rpc.getOption(gid),
+        this.rpc.getPeers(gid),
+        this.rpc.getServers(gid),
+        this.rpc.getUris(gid),
+      ] as const);
+
+    return buildTaskInspector(mapAria2Task(raw), raw, {
+      ...(optionsResult.status === 'fulfilled'
+        ? { options: optionsResult.value }
+        : {}),
+      ...(peersResult.status === 'fulfilled'
+        ? { peers: peersResult.value }
+        : {}),
+      ...(serversResult.status === 'fulfilled'
+        ? { servers: serversResult.value }
+        : {}),
+      ...(urisResult.status === 'fulfilled'
+        ? { uris: urisResult.value }
+        : {}),
+    });
   }
 
   /**
@@ -536,6 +730,26 @@ export class Aria2DownloadCore implements DownloadCore {
    */
   async addTorrentTasks(input: AddTorrentInput): Promise<AddTorrentResult> {
     return addTorrentTask(
+      {
+        rpc: this.rpc,
+        policy: this.policy,
+        torrentCache: this.torrentCache,
+        allowedSchemes: this.allowedSchemes,
+        maxTasksPerAdd: this.maxTasksPerAdd,
+      },
+      input,
+    );
+  }
+
+  /**
+   * 添加原始种子任务
+   * @param input 添加参数
+   * @returns 添加结果
+   */
+  async addTorrentBuffer(
+    input: AddTorrentBufferInput,
+  ): Promise<AddTorrentResult> {
+    return addTorrentBuffer(
       {
         rpc: this.rpc,
         policy: this.policy,
@@ -840,18 +1054,37 @@ export class Aria2DownloadCore implements DownloadCore {
   /**
    * 更新设置：先应用 aria2 全局选项，成功后再持久化
    * @param input 待更新字段
+   * @param options 本次下发覆盖项
    * @returns 更新后的设置
    */
   async updateSettings(
     input: Partial<ServerSettings>,
+    options: UpdateSettingsOptions = {},
   ): Promise<ServerSettings> {
     const current = await this.getSettings();
     const next = mergeSettings(current, input);
+    const effectiveTrackers =
+      options.effectiveTrackers ?? excludeTrackers(next.trackers, next.blacklist);
+
+    // 调优下发全局基线；限速方向生效时由限速服务即时值优先
+    const tuningOptions = buildTuningOptions(next.tuning);
+    const speedLimit = this.getSpeedLimitEffective?.() ?? {
+      download: 0,
+      upload: 0,
+    };
+    if (speedLimit.download > 0) {
+      delete tuningOptions['max-overall-download-limit'];
+    }
+    if (speedLimit.upload > 0) {
+      delete tuningOptions['max-overall-upload-limit'];
+    }
 
     try {
       await this.rpc.changeGlobalOption({
         'all-proxy': next.proxyUrl,
-        'bt-tracker': next.trackers.join(','),
+        'bt-tracker': effectiveTrackers.join(','),
+        'bt-exclude-tracker': next.blacklist.join(','),
+        ...tuningOptions,
       });
     } catch (error) {
       throw toCoreError(error, 'ARIA2_SETTINGS_FAILED', '应用下载设置失败');
@@ -904,19 +1137,14 @@ export class Aria2DownloadCore implements DownloadCore {
         return;
       }
       const stored = await store.read();
-      const known = new Set(stored.map((record) => record.task.gid));
+      const prepared = await this.prepareHistoryIncoming(stored, incoming);
       const next = mergeHistoryRecords(
         stored,
-        incoming,
+        prepared,
         Date.now(),
         this.maxHistory,
       );
       await this.persistHistoryIfChanged(stored, next);
-      for (const task of incoming) {
-        if (!known.has(task.gid)) {
-          this.onTerminalTask?.(task);
-        }
-      }
     });
   }
 
@@ -955,9 +1183,13 @@ export class Aria2DownloadCore implements DownloadCore {
           .map((record) => record.task);
       }
 
-      const next = mergeHistoryRecords(
+      const prepared = await this.prepareHistoryIncoming(
         stored,
         stopped.map(mapAria2Task),
+      );
+      const next = mergeHistoryRecords(
+        stored,
+        prepared,
         Date.now(),
         this.maxHistory,
       );

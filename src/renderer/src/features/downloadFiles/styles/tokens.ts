@@ -83,6 +83,8 @@ export const DownloaderGlobalStyle = createGlobalStyle`
     --dl-upload-fill: #f1f0ff;
     --dl-selection: #e4ebf3;
     --dl-focus-ring: #7388a3;
+    --dl-accent-strong: oklch(0.55 0.18 255);
+    --dl-accent-contrast: oklch(1 0 0);
     --dl-radius: 10px;
     --dl-tile-radius: 18px;
 
@@ -121,6 +123,53 @@ export const DownloaderGlobalStyle = createGlobalStyle`
     --dl-upload-fill: oklch(0.62 0.2 285 / 18%);
     --dl-selection: #303d50;
     --dl-focus-ring: #97aac4;
+    --dl-accent-strong: oklch(0.66 0.17 255);
+    --dl-accent-contrast: oklch(0.145 0 0);
+  }
+
+  .download-center-root[data-accent='blue'] {
+    --dl-accent-strong: oklch(0.55 0.18 255);
+    --dl-accent-contrast: oklch(1 0 0);
+  }
+
+  .download-center-root[data-accent='teal'] {
+    --dl-accent-strong: oklch(0.6 0.13 190);
+    --dl-accent-contrast: oklch(1 0 0);
+  }
+
+  .download-center-root[data-accent='violet'] {
+    --dl-accent-strong: oklch(0.58 0.2 295);
+    --dl-accent-contrast: oklch(1 0 0);
+  }
+
+  .download-center-root[data-accent='amber'] {
+    --dl-accent-strong: oklch(0.72 0.16 70);
+    --dl-accent-contrast: oklch(0.2 0 0);
+  }
+
+  .download-center-root[data-accent='rose'] {
+    --dl-accent-strong: oklch(0.6 0.2 15);
+    --dl-accent-contrast: oklch(1 0 0);
+  }
+
+  .download-center-root[data-reduce-motion='true'] *,
+  .download-center-root[data-reduce-motion='true'] *::before,
+  .download-center-root[data-reduce-motion='true'] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .download-center-root *,
+    .download-center-root *::before,
+    .download-center-root *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   .download-center-root * {

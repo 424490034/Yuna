@@ -2,10 +2,41 @@
   'use strict';
 
   /**
-   * 发送 JSON API 请求
+   * 计算当前页面挂载路径
+   * 根路径返回空串，/yuna/ 返回 /yuna
+   * @returns 挂载路径
+   */
+  function basePath() {
+    var pathname = (global.location && global.location.pathname) || '/';
+    if (pathname === '/' || pathname === '') {
+      return '';
+    }
+    var withoutFile = /\.[^/]+$/.test(pathname)
+      ? pathname.replace(/\/[^/]*$/, '')
+      : pathname;
+    return withoutFile.replace(/\/$/, '');
+  }
+
+  /**
+   * 为根绝对路径补上挂载前缀
+   * @param path 原始路径
+   * @returns 可请求路径
+   */
+  function withBase(path) {
+    if (typeof path !== 'string' || path.charAt(0) !== '/') {
+      return path;
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) {
+      return path;
+    }
+    return basePath() + path;
+  }
+
+  /**
+   * 发起 JSON API 请求
    * @param path 请求路径
    * @param options 请求选项
-   * @returns 解析后的 JSON
+   * @returns 请求结果 JSON
    */
   async function request(path, options) {
     var requestOptions = options || {};
@@ -13,7 +44,7 @@
       { 'Content-Type': 'application/json' },
       requestOptions.headers || {},
     );
-    var response = await global.fetch(path, {
+    var response = await global.fetch(withBase(path), {
       method: requestOptions.method || 'GET',
       headers: headers,
       body: requestOptions.body,
@@ -87,6 +118,8 @@
 
   global.YunaApi = {
     request: request,
+    basePath: basePath,
+    withBase: withBase,
     encodePath: encodePath,
     authStatus: authStatus,
     authProviders: authProviders,

@@ -39,6 +39,7 @@ describe('DownloadTable', () => {
         onSort={jest.fn()}
         onResizeColumn={jest.fn()}
         onToggleColumn={jest.fn()}
+        onMoveColumn={jest.fn()}
         selectedIds={[]}
         focusedId={null}
         allSelected={false}

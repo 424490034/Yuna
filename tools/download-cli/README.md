@@ -268,7 +268,7 @@ yuna-download remove <gid> --remote --host nas.local --port 17800
 yuna-download watch --stats --remote --host nas.local --port 17800
 ```
 
-远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。远程模式暂不支持 `.torrent` 文件，请使用 URL 或磁力链接。
+远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。远程模式支持 URL、磁力链接和 `.torrent` 文件。
 
 MDXP 支持的方法：
 
@@ -330,7 +330,7 @@ node --test
 ## 限制
 
 - 远程模式默认 HTTPS；明文 HTTP 必须显式 `--allow-insecure`。
-- MDXP 模式暂不支持 `.torrent` 文件，请使用 URL 或磁力链接。
+- MDXP 模式支持 `.torrent` 文件，单个文件受服务端 MDXP JSON 体积上限约束。
 - `watch --stats` 只统计活动与等待/暂停任务，不包含已完成/已失败任务。
 - `--out` 仅支持 URL；种子任务的文件名由 aria2 处理。
 - 本机回环默认免密；远程绑定必须使用操作员令牌或设备令牌。

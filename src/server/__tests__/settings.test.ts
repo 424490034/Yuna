@@ -13,7 +13,14 @@ import {
 describe('server settings validation', () => {
   it('默认设置为空代理与空 Tracker，且每次返回独立数组', () => {
     const settings = createDefaultSettings();
-    expect(settings).toMatchObject({ proxyUrl: '', trackers: [] });
+    expect(settings).toMatchObject({
+      proxyUrl: '',
+      trackers: [],
+      blacklist: [],
+      probeEnabled: true,
+      autoSyncHours: 0,
+      minSuccessRate: 0.5,
+    });
     expect(settings.nat.stunServers.length).toBeGreaterThan(0);
     expect(settings.geoip.enabled).toBe(false);
     expect(settings.speedLimit.base).toEqual({ download: 0, upload: 0 });
@@ -21,7 +28,12 @@ describe('server settings validation', () => {
       enabled: true,
       taskComplete: true,
       taskError: true,
+      system: true,
+      plugin: true,
       silent: false,
+      durationSec: 5,
+      silentHours: { enabled: false, start: '22:00', end: '07:00' },
+      unreadPolicy: { byDefault: true, silentUnread: true },
     });
     settings.trackers.push('udp://tracker.example:6969/announce');
     expect(createDefaultSettings().trackers).toEqual([]);
@@ -100,6 +112,71 @@ describe('server settings validation', () => {
     ]);
   });
 
+  it('向后兼容旧设置并补全 Tracker 选项默认值', () => {
+    const settings = mergeSettings(
+      createDefaultSettings(),
+      {
+        proxyUrl: '',
+        trackers: ['udp://tracker.example:6969/announce'],
+      } as never,
+    );
+    expect(settings.blacklist).toEqual([]);
+    expect(settings.sourceUrl).toBeUndefined();
+    expect(settings.probeEnabled).toBe(true);
+    expect(settings.autoSyncHours).toBe(0);
+    expect(settings.minSuccessRate).toBe(0.5);
+    expect(settings.notifications).toMatchObject({
+      system: true,
+      plugin: true,
+      durationSec: 5,
+    });
+  });
+
+  it('校验黑名单与 Tracker 选项', () => {
+    const defaults = createDefaultSettings();
+    expect(
+      mergeSettings(defaults, {
+        trackers: [
+          'udp://tracker.example:6969/announce',
+          'http://other.example/announce',
+        ],
+        blacklist: [
+          'http://other.example/announce',
+          'http://other.example/announce',
+        ],
+        sourceUrl: 'https://example.com/trackers.txt',
+        probeEnabled: false,
+        autoSyncHours: 12,
+        minSuccessRate: 0.8,
+      }),
+    ).toMatchObject({
+      trackers: [
+        'udp://tracker.example:6969/announce',
+        'http://other.example/announce',
+      ],
+      blacklist: ['http://other.example/announce'],
+      sourceUrl: 'https://example.com/trackers.txt',
+      probeEnabled: false,
+      autoSyncHours: 12,
+      minSuccessRate: 0.8,
+    });
+    expect(() => mergeSettings(defaults, { blacklist: [1] as never })).toThrow(
+      HttpError,
+    );
+    expect(() =>
+      mergeSettings(defaults, { sourceUrl: 'ftp://tracker.example/list' }),
+    ).toThrow(HttpError);
+    expect(() => mergeSettings(defaults, { autoSyncHours: -1 })).toThrow(
+      HttpError,
+    );
+    expect(() => mergeSettings(defaults, { minSuccessRate: 2 })).toThrow(
+      HttpError,
+    );
+    expect(() => mergeSettings(defaults, { probeEnabled: 'yes' as never })).toThrow(
+      HttpError,
+    );
+  });
+
   it('合并部分设置并保留未提交字段', () => {
     const defaults = createDefaultSettings();
     const current = {
@@ -140,17 +217,21 @@ describe('server settings validation', () => {
         ...defaults.notifications,
         enabled: false,
         taskError: false,
+        system: false,
       },
     };
     expect(
       mergeSettings(current, {
-        notifications: { taskComplete: false } as never,
+        notifications: { taskComplete: false, plugin: false, durationSec: 30 } as never,
       }).notifications,
     ).toEqual({
       ...defaults.notifications,
       enabled: false,
       taskComplete: false,
       taskError: false,
+      system: false,
+      plugin: false,
+      durationSec: 30,
     });
   });
 
@@ -164,6 +245,117 @@ describe('server settings validation', () => {
     expect(() =>
       mergeSettings(defaults, {
         notifications: { enabled: 'yes' } as never,
+      }),
+    ).toThrow(HttpError);
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { plugin: 1 } as never,
+      }),
+    ).toThrow(HttpError);
+  });
+
+  it('拒绝越界或非整数的通知聚合时长', () => {
+    const defaults = createDefaultSettings();
+    for (const durationSec of [0, -1, 1.5, 86401, '5']) {
+      expect(() =>
+        mergeSettings(defaults, {
+          notifications: { durationSec } as never,
+        }),
+      ).toThrow(HttpError);
+    }
+  });
+
+  it('静默时段与未读策略默认关闭且向后兼容', () => {
+    const defaults = createDefaultSettings();
+    expect(defaults.notifications.silentHours).toEqual({
+      enabled: false,
+      start: '22:00',
+      end: '07:00',
+    });
+    expect(defaults.notifications.unreadPolicy).toEqual({
+      byDefault: true,
+      silentUnread: true,
+    });
+    const merged = mergeSettings(defaults, {
+      notifications: {
+        enabled: false,
+        silent: true,
+        durationSec: 9,
+      } as never,
+    });
+    expect(merged.notifications.silentHours).toEqual(
+      defaults.notifications.silentHours,
+    );
+    expect(merged.notifications.unreadPolicy).toEqual(
+      defaults.notifications.unreadPolicy,
+    );
+  });
+
+  it('静默时段支持跨午夜与嵌套局部更新', () => {
+    const defaults = createDefaultSettings();
+    const current = {
+      ...defaults,
+      notifications: {
+        ...defaults.notifications,
+        silentHours: { enabled: true, start: '22:30', end: '06:30' },
+      },
+    };
+    const merged = mergeSettings(current, {
+      notifications: {
+        silentHours: { start: '23:00' },
+      } as never,
+    });
+    expect(merged.notifications.silentHours).toEqual({
+      enabled: true,
+      start: '23:00',
+      end: '06:30',
+    });
+    const unread = mergeSettings(merged, {
+      notifications: {
+        unreadPolicy: { silentUnread: false },
+      } as never,
+    });
+    expect(unread.notifications.unreadPolicy).toEqual({
+      byDefault: true,
+      silentUnread: false,
+    });
+  });
+
+  it('拒绝非法静默时段与未读策略', () => {
+    const defaults = createDefaultSettings();
+    const invalidTimes = ['24:00', '7:00', '07:60', '7-00', '', 730];
+    for (const start of invalidTimes) {
+      expect(() =>
+        mergeSettings(defaults, {
+          notifications: { silentHours: { start } } as never,
+        }),
+      ).toThrow(HttpError);
+    }
+    for (const end of invalidTimes) {
+      expect(() =>
+        mergeSettings(defaults, {
+          notifications: { silentHours: { end } } as never,
+        }),
+      ).toThrow(HttpError);
+    }
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { silentHours: 'invalid' } as never,
+      }),
+    ).toThrow(HttpError);
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { silentHours: { enabled: 'yes' } } as never,
+      }),
+    ).toThrow(HttpError);
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { unreadPolicy: 'invalid' } as never,
+      }),
+    ).toThrow(HttpError);
+    expect(() =>
+      mergeSettings(defaults, {
+        notifications: { unreadPolicy: { byDefault: 1 } } as never,
       }),
     ).toThrow(HttpError);
   });

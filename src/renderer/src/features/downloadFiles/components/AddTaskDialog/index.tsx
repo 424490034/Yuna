@@ -12,8 +12,9 @@ import { useWindowWrapperConfigContext } from '../../../../providers/windowWrapp
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { DownloaderTabs } from '../ui/Tabs';
 import { DownloaderButton } from '../ui/Button';
-import { useLoadConfig, useLoadPreferences } from '../../../../apis/aria2/app';
+import { useLoadConfig } from '../../../../apis/aria2/app';
 import { useMessage } from '../../../../hooks/useMessage';
+import { useDirectoryPreferences } from '../../hooks/useDirectoryPreferences';
 import { AdvancedFields } from './AdvancedFields';
 import { LinksTab } from './LinksTab';
 import { TorrentTab } from './TorrentTab';
@@ -66,7 +67,13 @@ export const AddTaskDialog: React.FC = () => {
   // 系统入口种子预填串行链，保证多批事件仍按到达顺序入队
   const torrentIngressChain = useRef<Promise<void>>(Promise.resolve());
   const [configResult] = useLoadConfig();
-  const [preferencesResult, refetchPreferences] = useLoadPreferences();
+  const {
+    favorites: directoryFavorites,
+    history: directoryHistory,
+    saving: directorySaving,
+    toggleFavorite: toggleDirectoryFavorite,
+    refresh: refreshDirectoryPreferences,
+  } = useDirectoryPreferences();
   const { uriOwners, hashOwners } = useActiveTaskIndex();
 
   // 默认保存目录
@@ -74,13 +81,20 @@ export const AddTaskDialog: React.FC = () => {
     () => String(configResult.data?.dir ?? ''),
     [configResult.data?.dir],
   );
-  // 历史下载目录
-  const directoryHistory = useMemo(() => {
-    const raw = preferencesResult.data?.user['history-directories'];
-    return Array.isArray(raw)
-      ? raw.filter((item): item is string => typeof item === 'string')
-      : [];
-  }, [preferencesResult.data?.user]);
+
+  // 切换当前目录收藏
+  const handleToggleFavorite = useCallback(
+    async (directory: string) => {
+      if (!directory.trim()) {
+        return;
+      }
+      const ok = await toggleDirectoryFavorite(directory);
+      if (!ok) {
+        message.error(t('Failed to update directory preferences'));
+      }
+    },
+    [message, toggleDirectoryFavorite],
+  );
 
   /** 文件添加后切换到种子页 */
   const handleFilesAdded = useCallback(() => setTab('torrent'), []);
@@ -105,10 +119,10 @@ export const AddTaskDialog: React.FC = () => {
 
   /** 提交成功后的收尾 */
   const handleSubmitted = useCallback(() => {
-    void refetchPreferences({ data: null });
+    void refreshDirectoryPreferences();
     finalizeClose();
     navigate('downloads');
-  }, [finalizeClose, navigate, refetchPreferences]);
+  }, [finalizeClose, navigate, refreshDirectoryPreferences]);
 
   const linksSubmit = useLinksSubmit({
     form,
@@ -321,6 +335,9 @@ export const AddTaskDialog: React.FC = () => {
             {tab === 'links' ? (
               <LinksTab
                 history={directoryHistory}
+                favorites={directoryFavorites}
+                onToggleFavorite={handleToggleFavorite}
+                toggleFavoriteBusy={directorySaving}
                 disabled={busy}
                 autoFillClipboard={autoFill}
                 onAutoFillClipboardChange={setAutoFill}
@@ -331,6 +348,9 @@ export const AddTaskDialog: React.FC = () => {
               <TorrentTab
                 entries={torrentFiles.entries}
                 history={directoryHistory}
+                favorites={directoryFavorites}
+                onToggleFavorite={handleToggleFavorite}
+                toggleFavoriteBusy={directorySaving}
                 onFileChange={torrentFiles.handleFileChange}
                 onRemove={torrentFiles.removeEntry}
                 onSelectionChange={torrentFiles.updateSelection}
