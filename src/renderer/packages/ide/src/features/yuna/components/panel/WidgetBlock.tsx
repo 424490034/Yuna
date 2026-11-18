@@ -10,6 +10,8 @@ import {
 	isWidgetSendPromptMessage,
 	readHostPalette,
 	WIDGET_HEIGHT_INITIAL,
+	WIDGET_HEIGHT_MAX,
+	type WidgetOverflowMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
 
@@ -62,6 +64,15 @@ const WidgetFrame = styled.iframe<{ $loaded: boolean; $height: number }>`
 	height: ${(props) => props.$height}px;
 `;
 
+// info 超限提示条：内容高度超上限被夹取时展示，告知用户 widget 内部可滚动
+const OverflowNotice = styled.div`
+	padding: 6px 12px;
+	font-size: ${FontSize.Small};
+	color: var(--void-fg-2);
+	border-top: 1px solid var(--void-border-soft);
+	background: var(--void-bg-2);
+`;
+
 // info 加载遮罩：iframe onLoad 前占位，避免空白卡片闪烁
 const LoadingMask = styled.div`
 	position: absolute;
@@ -104,6 +115,8 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 	const [height, setHeight] = useState(WIDGET_HEIGHT_INITIAL);
 	// info iframe 加载完成标记（隐藏加载遮罩）
 	const [loaded, setLoaded] = useState(false);
+	// info 内容超限标记：上报高度被上限夹取时置位，恢复 iframe 内部滚动并展示提示
+	const [overflowed, setOverflowed] = useState(false);
 	// info iframe 元素引用（主题下发用）
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -136,7 +149,11 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
-				setHeight(clampWidgetHeight(event.data.height));
+				// info 高度夹取：超上限置超限标记（内部滚动+提示条），正常区间清除标记
+				const raw = event.data.height;
+				const clamped = clampWidgetHeight(raw);
+				setOverflowed(raw > clamped);
+				setHeight(clamped);
 				return;
 			}
 			if (onSendPrompt && isWidgetSendPromptMessage(event.data, nonce)) {
@@ -168,6 +185,16 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 		}
 	}, [loaded, theme, postTheme]);
 
+	// info 超限下发：overflowed 置位时通知 iframe 放开 body 内部滚动（防超限内容被 overflow:hidden 裁死）
+	useEffect(() => {
+		const win = frameRef.current?.contentWindow;
+		if (!loaded || !overflowed || !win) {
+			return;
+		}
+		const message: WidgetOverflowMessage = { source: 'dynamic-ui-host', nonce, type: 'overflow' };
+		win.postMessage(message, '*');
+	}, [loaded, overflowed, nonce]);
+
 	// info iframe 加载完成回调：隐藏遮罩
 	const onFrameLoad = useCallback(() => setLoaded(true), []);
 
@@ -193,6 +220,7 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 					正在加载可视化组件…
 				</LoadingMask>
 			) : null}
+			{overflowed ? <OverflowNotice>内容高度超出展示上限，可在卡片内滚动查看全部</OverflowNotice> : null}
 		</Wrapper>
 	);
 });
