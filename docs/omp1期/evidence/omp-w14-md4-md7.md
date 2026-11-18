@@ -93,7 +93,7 @@ pnpm exec jest \
   --runInBand --testTimeout=60000
 ```
 
-结果：37 个测试文件通过；218 条测试通过，1 条跳过。
+结果：37 个测试文件通过；219 条测试通过，1 条跳过。
 
 ```bash
 pnpm exec eslint <本批改动文件>
