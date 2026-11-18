@@ -172,4 +172,65 @@ describe('DiscussionVoiceSection', () => {
     expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
     expect(screen.getByText('hello')).toBeInTheDocument();
   });
+
+  it('语速键入小数点中间态不被打掉，失焦后归一落盘', async () => {
+    jest.useFakeTimers();
+    try {
+      const shell = makeShell();
+      await renderSection('tts', shell);
+      fireEvent.click(screen.getByRole('radio', { name: '在线模型' }));
+      const speedInput = screen.getByLabelText('语速') as HTMLInputElement;
+      expect(speedInput.value).toBe('1');
+      // info jsdom 对 number input 的 value setter 会净化 "1." 为空串（浏览器键入场景不会），
+      // 故在实例上覆写 value 属性，绕开净化以模拟真实键入的中间态草稿
+      let instanceValue = '1';
+      Object.defineProperty(speedInput, 'value', {
+        configurable: true,
+        get: () => instanceValue,
+        set: (next: string) => {
+          instanceValue = next;
+        },
+      });
+      const typeSpeedValue = (raw: string) => {
+        speedInput.value = raw;
+        speedInput.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      act(() => {
+        typeSpeedValue('1.');
+      });
+      // info 编辑期中间态 "1." 原样保留，未被打掉、未提前钳制
+      expect(speedInput.value).toBe('1.');
+      act(() => {
+        typeSpeedValue('1.2');
+      });
+      expect(speedInput.value).toBe('1.2');
+      // info 失焦触发归一化：值在合法区间则原样落盘
+      fireEvent.blur(speedInput);
+      expect(speedInput.value).toBe('1.2');
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      const readLastSpeed = () => {
+        const setCalls = shell.invoke.mock.calls.filter((call) => call[0] === 'settings:set');
+        const last = setCalls[setCalls.length - 1]?.[1] as
+          | { discussionVoice: { tts: { speed: number } } }
+          | undefined;
+        return last?.discussionVoice.tts.speed;
+      };
+      expect(readLastSpeed()).toBe(1.2);
+      // info 键入超界值 "5."，失焦后钳制为 2 并落盘
+      act(() => {
+        typeSpeedValue('5.');
+      });
+      expect(speedInput.value).toBe('5.');
+      fireEvent.blur(speedInput);
+      expect(speedInput.value).toBe('2');
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(readLastSpeed()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

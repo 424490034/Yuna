@@ -42037,11 +42037,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 /* 测试结果成功文案 */
 .ref-discussion-voice-result--ok {
   font-size: 12px;
-  color: var(--void-success, var(--void-accent));
+  color: var(--void-status-success);
 }
 
 /* 测试结果失败文案 */
 .ref-discussion-voice-result--fail {
   font-size: 12px;
-  color: var(--void-danger, var(--void-accent));
+  color: var(--void-status-danger);
 }

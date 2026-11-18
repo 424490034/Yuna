@@ -2,7 +2,7 @@
  * 「生效配置」在线字段组：stt（协议/Base URL/API Key/模型/语言）与 tts（Base URL/API Key/模型/音色/语速）。
  * 全部受控；复用 VoiceField/VoiceTextInput 压缩标记重复。
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 
 import type { DiscussionSttSettings, DiscussionTtsSettings } from '../../../../../../../../../shared/ide/discussionVoiceSettings';
@@ -143,6 +143,18 @@ interface TtsFieldsProps {
  */
 export function DiscussionVoiceTtsFields({ tts, onChange }: TtsFieldsProps) {
   const { t } = useI18n();
+  // info 语速输入草稿（允许 "1."、"0." 等临时非法中间态，失焦/步进时才归一化落盘）
+  const [speedDraft, setSpeedDraft] = useState(String(tts.speed));
+  // info 上一次落盘的语速值（外部变更时同步草稿的依据）
+  const committedSpeedRef = useRef(tts.speed);
+
+  // info 外部 settings:get 回显/其他途径变更语速时，同步草稿显示
+  useEffect(() => {
+    if (tts.speed !== committedSpeedRef.current) {
+      committedSpeedRef.current = tts.speed;
+      setSpeedDraft(String(tts.speed));
+    }
+  }, [tts.speed]);
 
   /** 文本字段快捷变更 */
   const handleField = useCallback(
@@ -152,15 +164,27 @@ export function DiscussionVoiceTtsFields({ tts, onChange }: TtsFieldsProps) {
     [tts, onChange],
   );
 
-  /** 语速变更（钳制 0.5~2） */
-  const handleSpeed = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const raw = Number(event.target.value);
-      const speed = Number.isFinite(raw) ? Math.min(2, Math.max(0.5, raw)) : 1;
+  /** 归一化语速草稿并落盘（钳制 0.5~2，非法回落 1） */
+  const commitSpeed = useCallback(
+    (draft: string) => {
+      const raw = Number(draft);
+      const speed = draft !== '' && Number.isFinite(raw) ? Math.min(2, Math.max(0.5, raw)) : 1;
+      committedSpeedRef.current = speed;
+      setSpeedDraft(String(speed));
       onChange({ ...tts, speed });
     },
     [tts, onChange],
   );
+
+  /** 语速编辑期：仅更新草稿字符串原样显示，不打断键入 */
+  const handleSpeedDraft = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setSpeedDraft(event.target.value);
+  }, []);
+
+  /** 语速失焦：归一化草稿并落盘 */
+  const handleSpeedBlur = useCallback(() => {
+    commitSpeed(speedDraft);
+  }, [commitSpeed, speedDraft]);
 
   return (
     <>
@@ -184,8 +208,14 @@ export function DiscussionVoiceTtsFields({ tts, onChange }: TtsFieldsProps) {
           min={0.5}
           max={2}
           step={0.1}
-          value={tts.speed}
-          onChange={handleSpeed}
+          value={speedDraft}
+          onChange={handleSpeedDraft}
+          onBlur={handleSpeedBlur}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              commitSpeed(speedDraft);
+            }
+          }}
         />
       </VoiceField>
     </>
