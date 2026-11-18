@@ -7,7 +7,7 @@ import { aiLogger } from '../../../logger';
 import {
   ensureGoalModeSchema,
   migrateLegacyGoalRows,
-  listMountedActiveGoalStates,
+  listMountedGoalStates,
   listGoalStatesByWorkspace,
   getGoalStateById,
 } from './goalModeStore';
@@ -62,9 +62,9 @@ export async function initGoalFrameworkOnBoot(): Promise<void> {
       onGoalStarted: (threadId) => requestGoalContinuation(threadId),
     };
     initGoalCommandHost(commandDeps);
-    // info 恢复重挂：active/budget-limited 残留挂回内存（PAR-19 preserveActiveGoal；
-    // info 不自动续跑——等用户下一条消息触发注入，避免静默消耗）
-    const mounts = await listMountedActiveGoalStates();
+    // info 恢复重挂：active/budget-limited/paused/complete 残留挂回内存（PAR-19 preserveActiveGoal；
+    // info 不自动续跑——等用户下一条消息或恢复动作触发，避免静默消耗）
+    const mounts = await listMountedGoalStates();
     for (const entry of mounts) {
       await remountGoalForThread(entry.threadId, entry.workspaceId).catch((err) => {
         aiLogger.warn(
@@ -73,7 +73,7 @@ export async function initGoalFrameworkOnBoot(): Promise<void> {
       });
     }
     if (mounts.length > 0) {
-      aiLogger.info(`[goalBoot] Goal 恢复重挂完成: ${mounts.length} 个 active 目标`);
+      aiLogger.info(`[goalBoot] Goal 恢复重挂完成: ${mounts.length} 个目标`);
     }
     aiLogger.info('[goalBoot] Goal 主对话模式启动完成');
   } catch (err) {

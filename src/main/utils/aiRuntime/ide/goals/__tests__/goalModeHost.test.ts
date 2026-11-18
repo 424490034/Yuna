@@ -151,6 +151,29 @@ describe('goalModeHost 恢复重挂', () => {
     expect(block.split('恢复注入验证')).toHaveLength(2);
   });
 
+  it('暂停态重启后可恢复：重挂保留 paused，resume 回 active', async () => {
+    const rt = ensureGoalRuntimeForThread('t-host-paused-resume', 'ws-paused-resume');
+    await rt.createGoal({ objective: '暂停恢复验证' });
+    await rt.pauseGoal();
+    disposeGoalThread('t-host-paused-resume');
+    const remounted = await remountGoalForThread('t-host-paused-resume', 'ws-paused-resume');
+    expect(remounted?.goal.status).toBe('paused');
+    expect(remounted?.enabled).toBe(false);
+    const resumed = await getGoalModeRuntimeForThread('t-host-paused-resume')!.resumeGoal();
+    expect(resumed.goal.status).toBe('active');
+    expect(resumed.enabled).toBe(true);
+  });
+
+  it('完成态重启后状态一致：重挂保留 complete', async () => {
+    const rt = ensureGoalRuntimeForThread('t-host-complete-remount', 'ws-complete-remount');
+    await rt.createGoal({ objective: '完成态验证' });
+    await rt.completeGoalFromTool();
+    disposeGoalThread('t-host-complete-remount');
+    const remounted = await remountGoalForThread('t-host-complete-remount', 'ws-complete-remount');
+    expect(remounted?.goal.status).toBe('complete');
+    expect(remounted?.enabled).toBe(false);
+  });
+
   it('中止后重启不恢复状态（无幽灵目标）', async () => {
     const rt = ensureGoalRuntimeForThread('t-host-abort-remount', 'ws-abort-remount');
     await rt.createGoal({ objective: '中止验证' });

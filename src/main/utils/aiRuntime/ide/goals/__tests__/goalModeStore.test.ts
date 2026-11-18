@@ -71,6 +71,7 @@ import {
   upsertGoalState,
   findThreadGoalState,
   listGoalStatesByWorkspace,
+  listMountedGoalStates,
   migrateLegacyGoalRows,
   goalToModeRow,
   rowToModeState,
@@ -163,6 +164,33 @@ describe('goalModeStore DAO', () => {
     const rows = tables.get('goals') ?? [];
     const cleared = rows.filter((r) => r.thread_id === 'thread-clear');
     expect(cleared).toHaveLength(0);
+  });
+
+  it('暂停态持久层可回读并按线程重挂（重启可恢复）', async () => {
+    const paused = makeState({
+      enabled: false,
+      goal: { ...makeState().goal, id: 'goal-paused-1', status: 'paused' },
+    });
+    await upsertGoalState('ws-paused', 'thread-paused', paused);
+    const loaded = await findThreadGoalState('thread-paused');
+    expect(loaded?.goal.status).toBe('paused');
+    expect(loaded?.enabled).toBe(false);
+    const mounts = await listMountedGoalStates();
+    expect(mounts.some((m) => m.threadId === 'thread-paused')).toBe(true);
+  });
+
+  it('完成态持久层可回读并按线程重挂（状态一致）', async () => {
+    const complete = makeState({
+      enabled: false,
+      mode: 'exiting',
+      reason: 'completed',
+      goal: { ...makeState().goal, id: 'goal-complete-1', status: 'complete' },
+    });
+    await upsertGoalState('ws-complete', 'thread-complete', complete);
+    const loaded = await findThreadGoalState('thread-complete');
+    expect(loaded?.goal.status).toBe('complete');
+    const mounts = await listMountedGoalStates();
+    expect(mounts.some((m) => m.threadId === 'thread-complete')).toBe(true);
   });
 
   it('中止落库为 dropped 且不再按线程恢复（无幽灵目标）', async () => {
