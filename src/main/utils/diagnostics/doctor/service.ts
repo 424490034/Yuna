@@ -150,6 +150,13 @@ export class DoctorService {
     return this.state;
   }
 
+  // info 取已完成报告（指定 runId 时必须匹配；导出/复制只允许终态报告）
+  getCompletedReport(runId?: string): DoctorReport | null {
+    if (this.state.status !== 'completed') return null;
+    if (runId && this.state.report.runId !== runId) return null;
+    return this.state.report;
+  }
+
   /** 取消进行中的诊断 */
   cancel(runId: string): DoctorCancelResult {
     if (!this.activeRun || this.activeRun.runId !== runId) return { status: 'not_running' };

@@ -267,6 +267,17 @@ export interface DoctorFixRequest {
   readonly target?: string;
 }
 
+// info 诊断报告导出结果：可直接复制，或已落盘为可交付诊断包
+export type DoctorReportExportResult =
+  | { readonly status: 'ok'; readonly text: string; readonly markdown: string }
+  | { readonly status: 'missing_report' };
+
+// info 诊断包导出结果：归档路径与条目
+export type DoctorBundleExportResult =
+  | { readonly status: 'exported'; readonly path: string; readonly files: readonly string[] }
+  | { readonly status: 'missing_report' }
+  | { readonly status: 'failed'; readonly message: string };
+
 // info 修复结果：stale 表示拒绝执行（运行已被替代 / 报告过期 / 结论已变化）
 export type DoctorFixResult =
   | { readonly status: 'fixed' | 'requires_relaunch'; readonly result: DoctorCheckResult }
