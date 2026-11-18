@@ -11,6 +11,7 @@ import {
 } from '../utils/webFetchUtils';
 import { detectBotWall } from './botWallCore';
 import { createBotWallError } from './botWallError';
+import { renderHtmlWithBrowser } from '../../websearch/jsRenderHost';
 import { extractWithReaderChain } from './readerPipeline';
 import {
   REMOTE_READER_MAX_MS,
@@ -766,6 +767,40 @@ async function runWebFetch(
         body: rawDetail,
       });
       if (wall.blocked) {
+        const rendered = await tryBrowserFetchFallback({
+          url: finalUrl,
+          timeoutMs: params.timeoutSeconds * 1000,
+          extractMode: params.extractMode,
+        });
+        if (rendered) {
+          const sliced = sliceUrlBody(rendered.text, params.selector);
+          const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
+          const payload = {
+            url: params.url,
+            finalUrl: rendered.finalUrl,
+            status: 200,
+            contentType: 'text/html',
+            title: rendered.title ? wrapWebFetchField(rendered.title) : undefined,
+            extractMode: params.extractMode,
+            extractor: 'browser',
+            ...(params.selector.kind !== 'none' ? { readSelector: params.selector } : {}),
+            ...(params.selector.kind === 'lines' || params.selector.kind === 'tail'
+              ? { selectedLines: sliced.selectedLines }
+              : {}),
+            ...(rendered.readerAttempts ? { readerAttempts: rendered.readerAttempts } : {}),
+            externalContent: { untrusted: true, source: 'web_fetch', wrapped: true },
+            truncated: wrapped.truncated,
+            length: wrapped.wrappedLength,
+            rawLength: wrapped.rawLength,
+            wrappedLength: wrapped.wrappedLength,
+            fetchedAt: new Date().toISOString(),
+            tookMs: Date.now() - start,
+            text: wrapped.text,
+            warning: undefined,
+          };
+          writeCache(FETCH_CACHE, cacheKey, payload, params.cacheTtlMs);
+          return payload;
+        }
         throw createBotWallError(wall, res.status);
       }
       const detail = formatWebFetchErrorDetail({
@@ -825,15 +860,27 @@ async function runWebFetch(
         })
       : null;
     if (wall.blocked) {
-      const firecrawl = params.firecrawlEnabled
-        ? await tryFirecrawlFallback({ ...params, url: finalUrl })
-        : null;
-      if (!firecrawl) {
-        throw createBotWallError(wall, res.status);
+      const rendered = await tryBrowserFetchFallback({
+        url: finalUrl,
+        timeoutMs: params.timeoutSeconds * 1000,
+        extractMode: params.extractMode,
+      });
+      if (rendered) {
+        text = rendered.text;
+        title = rendered.title;
+        extractor = 'browser';
+        readerAttempts = rendered.readerAttempts;
+      } else {
+        const firecrawl = params.firecrawlEnabled
+          ? await tryFirecrawlFallback({ ...params, url: finalUrl })
+          : null;
+        if (!firecrawl) {
+          throw createBotWallError(wall, res.status);
+        }
+        text = firecrawl.text;
+        title = firecrawl.title;
+        extractor = 'firecrawl';
       }
-      text = firecrawl.text;
-      title = firecrawl.title;
-      extractor = 'firecrawl';
     } else if (rawMode) {
       extractor = 'raw';
     } else if (feed) {
@@ -924,6 +971,73 @@ async function runWebFetch(
     if (release) {
       await release();
     }
+  }
+}
+
+/** 浏览器 JS 兜底结果 */
+interface BrowserFetchFallbackResult {
+  /** 抽取后的正文 */
+  text: string;
+  /** 页面标题 */
+  title?: string;
+  /** 最终 URL */
+  finalUrl: string;
+  /** reader 链尝试记录 */
+  readerAttempts?: ReaderAttempt[];
+}
+
+/**
+ * 静态抓取遇墙时用隐藏浏览器重新渲染并抽取正文。
+ * @param input 目标地址、超时、抽取模式与取消信号
+ * @returns 兜底结果；渲染失败或仍为墙页时返回 null
+ */
+async function tryBrowserFetchFallback(input: {
+  url: string;
+  timeoutMs: number;
+  extractMode: ExtractMode;
+  signal?: AbortSignal;
+}): Promise<BrowserFetchFallbackResult | null> {
+  try {
+    const page = await renderHtmlWithBrowser({
+      url: input.url,
+      timeoutMs: input.timeoutMs,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    if (!page) {
+      return null;
+    }
+    const wall = detectBotWall({
+      status: 200,
+      contentType: 'text/html',
+      headers: {},
+      body: page.html,
+    });
+    if (wall.blocked) {
+      return null;
+    }
+    const chain = await extractWithReaderChain({
+      url: page.url,
+      html: page.html,
+      extractMode: input.extractMode,
+      readabilityEnabled: true,
+      firecrawlEnabled: false,
+      siteReadersEnabled: true,
+      overallTimeoutMs: input.timeoutMs,
+    });
+    if (!chain.ok) {
+      return null;
+    }
+    return {
+      text: chain.text,
+      ...(chain.title ? { title: chain.title } : {}),
+      finalUrl: page.url,
+      readerAttempts: chain.attempts,
+    };
+  } catch (error) {
+    aiToolLogger.debug(
+      `[web-fetch] 浏览器兜底失败 ${redactUrlForDebugLog(input.url)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
   }
 }
 
