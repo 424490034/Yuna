@@ -6,6 +6,10 @@
  */
 import type { FileEvent } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
+import {
+	recordConnectionFailure,
+	recordConnectionRecovery,
+} from '../observability/connectionObservabilityCore';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import type { LspCapabilityRegistration, LspSessionHandle, LspSessionStarter } from './lspSessionTypes';
 import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
@@ -48,6 +52,8 @@ export class LspSessionPool {
 	private readonly sessionSubscriptions = new Map<string, Array<() => void>>();
 	/** 是否已整体停止 */
 	private stopped = false;
+	/** 启动失败过的服务器（用于重连成功归因，防止把首启也计成重连） */
+	private readonly failedServers = new Set<string>();
 	/** 日志器 */
 	private readonly logger = aiLogger;
 
@@ -123,6 +129,7 @@ export class LspSessionPool {
 			return true;
 		} catch (err: unknown) {
 			this.logger.error(`[ide-lsp] ${serverId} 文件变更通知失败: ${String(err)}`);
+			recordConnectionFailure({ surface: 'lsp', error: err, stage: 'diagnostics' });
 			return false;
 		}
 	}
@@ -182,8 +189,14 @@ export class LspSessionPool {
 			this.disposeSessionSubscriptions(serverId);
 			this.subscribeSessionEvents(serverId, session);
 			await this.onSessionReady?.(serverId, session);
+			// info 先失败后成功视为重连恢复：只统计真实恢复，首启不计入
+			if (this.failedServers.delete(serverId)) {
+				recordConnectionRecovery({ surface: 'lsp' });
+			}
 			return session;
 		} catch (err: unknown) {
+			this.failedServers.add(serverId);
+			recordConnectionFailure({ surface: 'lsp', error: err, stage: 'launch' });
 			this.logger.error(`[ide-lsp] ${serverId} 会话启动失败: ${String(err)}`);
 			return null;
 		} finally {
