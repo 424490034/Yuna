@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { toMediaHistoryTask } from '../core/media';
+import { persistMediaTerminal, toMediaHistoryTask } from '../core/media';
 import type { MediaTask } from '../core/media';
 import { buildTaskTerminalNotification } from '../notice/policy';
 
@@ -74,6 +74,40 @@ describe('媒体任务历史转换', () => {
   it('取消与进行中的任务不进入历史', () => {
     expect(toMediaHistoryTask(createTask({ status: 'cancelled' }))).toBeNull();
     expect(toMediaHistoryTask(createTask({ status: 'downloading' }))).toBeNull();
+  });
+
+  it('媒体终态先写历史成功后再发送通知', async () => {
+    const order: string[] = [];
+    await persistMediaTerminal(
+      {
+        recordHistory: async () => {
+          order.push('history');
+        },
+        emitNotification: async () => {
+          order.push('notice');
+          return null;
+        },
+      },
+      createTask(),
+    );
+
+    expect(order).toEqual(['history', 'notice']);
+  });
+
+  it('历史写入失败时不发送终态通知', async () => {
+    const emitNotification = jest.fn(async () => null);
+    await expect(
+      persistMediaTerminal(
+        {
+          recordHistory: async () => {
+            throw new Error('history failed');
+          },
+          emitNotification,
+        },
+        createTask(),
+      ),
+    ).rejects.toThrow('history failed');
+    expect(emitNotification).not.toHaveBeenCalled();
   });
 
   it('media terminal tasks build task notifications', () => {

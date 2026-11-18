@@ -309,6 +309,19 @@
 | 400 | `PLUGIN_SIGNATURE_MISSING` | 插件包缺少签名文件 | 重新签名插件包 |
 | 400 | `PLUGIN_SIGNATURE_UNTRUSTED` | 插件签名密钥不受信任 | 使用受信密钥签名 |
 | 400 | `PLUGIN_SIGNATURE_INVALID` | 插件签名校验失败 | 重新签名插件包 |
+| 400 | `PLUGIN_SOURCE_INVALID` | 安装来源字段非法、来源歧义或地址指向私网 | 仅提供 `sourcePath`/`url`/`registry` 之一并修正地址 |
+| 400 | `PLUGIN_SOURCE_UNSUPPORTED_URL` | 下载地址不是 http/https | 改用 http 或 https |
+| 400 | `PLUGIN_SOURCE_REDIRECT_LIMIT` | 下载重定向次数超限 | 使用稳定直链 |
+| 400 | `PLUGIN_UPLOAD_INVALID_NAME` | 上传文件名为空、含路径或扩展名不受支持 | 使用基础文件名与 `.zip`/`.yunaext` |
+| 400 | `PLUGIN_UPLOAD_EMPTY` | 上传包为空 | 重新上传完整包 |
+| 400 | `PLUGIN_REGISTRY_PACKAGE_MISSING` | 注册表条目缺少可安装包 | 等待发布方补齐或改用其他来源 |
+| 404 | `PLUGIN_REGISTRY_ENTRY_NOT_FOUND` | 注册表不存在指定插件或版本 | 检查标识与版本 |
+| 409 | `PLUGIN_REGISTRY_REVOKED` | 注册表条目已被撤销 | 改用未撤销版本 |
+| 413 | `PLUGIN_SOURCE_TOO_LARGE` | 远程插件包超过大小上限 | 使用更小的包 |
+| 413 | `PLUGIN_UPLOAD_TOO_LARGE` | 上传插件包超过大小上限 | 压缩包后重试 |
+| 502 | `PLUGIN_SOURCE_DOWNLOAD_FAILED` | 远程插件包下载失败 | 检查网络、证书与地址后重试 |
+| 503 | `PLUGIN_REGISTRY_UNAVAILABLE` | 注册表未配置或索引不可用 | 配置 `marketplace-source.json` 或 `YUNA_PLUGIN_MARKET_URL` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | 上传内容类型不是 zip/yunaext | 使用支持的内容类型 |
 | 400 | `PLUGIN_COMMAND_DEPTH_EXCEEDED` | 插件命令调用深度超限 | 检查插件命令递归调用 |
 | 400 | `PLUGIN_COMMAND_INVALID_ARGUMENTS` | 插件命令参数不符合 schema | 修正命令参数 |
 | 403 | `PLUGIN_COMMAND_NOT_PUBLIC` | 插件命令未公开 | 使用公开命令 |

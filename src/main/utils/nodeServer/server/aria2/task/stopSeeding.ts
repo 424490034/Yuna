@@ -56,6 +56,15 @@ export async function stopSeedingCore({
         seeder?: string;
       }
     | undefined;
+  // 仅 BT 任务允许暂停，避免误停活动的 HTTP 下载
+  const isBt =
+    Boolean(task?.bittorrent) ||
+    Boolean(task?.infoHash) ||
+    task?.seeder !== undefined;
+  if (!isBt) {
+    throw new Error('仅 BT 任务支持停止做种');
+  }
+
   if (task?.status === 'active' || task?.status === 'waiting') {
     await client.forcePauseTask({ gid });
     aria2Logger.info('[Aria2-Server] 停止做种成功:', { gid });
@@ -63,11 +72,7 @@ export async function stopSeedingCore({
   }
 
   // 已暂停或已完成的 BT 任务视为幂等成功，避免重复停止报错
-  const isBt =
-    Boolean(task?.bittorrent) ||
-    Boolean(task?.infoHash) ||
-    task?.seeder !== undefined;
-  if (isBt && (task?.status === 'paused' || task?.status === 'complete')) {
+  if (task?.status === 'paused' || task?.status === 'complete') {
     aria2Logger.info('[Aria2-Server] 做种已停止，跳过重复操作:', { gid });
     return { gid, stopped: false };
   }

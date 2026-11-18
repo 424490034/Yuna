@@ -1,8 +1,9 @@
 import { t } from '../../../../i18n';
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { Tooltip } from 'antd';
 import styled from 'styled-components';
 import type { ActivityCalendarCell } from '../../utils/activityCalendar';
+import { useActivityCalendarKeyboard } from '../../hooks/useActivityCalendarKeyboard';
 import { useWindowWrapperConfigContext } from '../../../../../../providers/windowWrapperConfig';
 
 /** 日历框架 */
@@ -128,14 +129,6 @@ export interface ActivityCalendarProps {
   onSelect: (dateKey: string) => void;
 }
 
-/** 键盘步进映射 */
-const KEY_DELTA: Record<string, number> = {
-  ArrowLeft: -1,
-  ArrowRight: 1,
-  ArrowUp: -7,
-  ArrowDown: 7,
-};
-
 /**
  * 活动日历
  * 支持悬停说明、点击选择与键盘方向键导航
@@ -159,45 +152,48 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     [containerId],
   );
 
-  /**
-   * 键盘导航
-   * @param event 键盘事件
-   */
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      const delta = KEY_DELTA[event.key];
-      if (delta === undefined) {
-        return;
-      }
-      event.preventDefault();
-      const currentIndex = calendar.findIndex(
-        (cell) => cell.dateKey === selectedKey,
-      );
-      const baseIndex = currentIndex >= 0 ? currentIndex : calendar.length - 1;
-      const nextIndex = Math.min(
-        calendar.length - 1,
-        Math.max(0, baseIndex + delta),
-      );
-      const target = calendar[nextIndex];
-      if (!target) {
-        return;
-      }
-      onSelect(target.dateKey);
-      containerRef.current
-        ?.querySelector<HTMLButtonElement>(
-          `[data-date-key="${target.dateKey}"]`,
-        )
-        ?.focus();
-    },
-    [calendar, onSelect, selectedKey],
-  );
+  // 键盘导航
+  const handleKeyDown = useActivityCalendarKeyboard({
+    calendar,
+    selectedKey,
+    onSelect,
+    containerRef,
+  });
+  // 按日历首日计算星期一/三/五所在行
+  const weekdayLabels = useMemo(() => {
+    const dateKey = calendar[0]?.dateKey;
+    if (!dateKey) {
+      return [];
+    }
+    const [year, month, day] = dateKey.split('-').map(Number);
+    if (!year || !month || !day) {
+      return [];
+    }
+    const firstDay = new Date(year, month - 1, day).getDay();
+    return Array.from({ length: 7 }, (_, row) => ({
+      row: row + 1,
+      weekday: (firstDay + row) % 7,
+    }))
+      .filter((item) => [1, 3, 5].includes(item.weekday))
+      .map((item) => ({
+        row: item.row,
+        label:
+          item.weekday === 1
+            ? t('Mon')
+            : item.weekday === 3
+              ? t('Wed')
+              : t('Fri'),
+      }));
+  }, [calendar]);
 
   return (
     <CalendarFrame>
       <WeekdayColumn aria-hidden="true">
-        <WeekdayLabel $row={1}>{t('Mon')}</WeekdayLabel>
-        <WeekdayLabel $row={3}>{t('Wed')}</WeekdayLabel>
-        <WeekdayLabel $row={5}>{t('Fri')}</WeekdayLabel>
+        {weekdayLabels.map((item) => (
+          <WeekdayLabel key={item.row} $row={item.row}>
+            {item.label}
+          </WeekdayLabel>
+        ))}
       </WeekdayColumn>
       <CalendarArea>
         <MonthRow aria-hidden="true">

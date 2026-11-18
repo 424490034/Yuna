@@ -646,8 +646,8 @@ curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:17800/api/history/
 - 全局默认位于 `tuning.seedRatio`（0–100，0 表示不限制）与 `tuning.seedTime`（0–525600 分钟，0 表示不限制），通过 `PUT /api/settings/tuning` 修改并下发 aria2 全局选项。
 - 新任务可在 `POST /api/tasks` 的 `options` 中传 `seed-ratio` / `seed-time`；桌面端新建任务的高级字段提供同一组选项。
 - 已有任务使用 `POST /api/tasks/:gid/seed-target` 或 `POST /api/tasks/batch/seed-target` 更新；活动任务会先暂停、修改选项、再恢复，暂停/等待任务直接修改。
-- 达到分享率或做种时长任一目标后，aria2 自动停止做种；Headless 每 15 秒扫描活动做种任务，按分享率目标兜底停止，读取选项失败时跳过该任务并记录日志。
-- 手动“停止做种”对活动与等待中的 BT 任务执行暂停，对已暂停/已完成 BT 任务按幂等成功处理；恢复后继续按当前目标做种，需要继续上传时先调高目标。
+- 达到分享率或做种时长任一目标后，由 aria2 原生 `seed-ratio` / `seed-time` 自动停止做种并进入完成状态；Headless 每 15 秒扫描活动做种任务，对仍未停止的任务仅记录 warn 依赖 aria2 原生停止，不再强制暂停，避免任务永久停留在暂停态且缺少完成历史；读取选项失败时跳过该任务并记录日志。
+- 手动“停止做种”仅对 BT 任务生效：对活动与等待中的 BT 任务执行暂停，对已暂停/已完成 BT 任务按幂等成功处理，对 HTTP 任务返回明确失败；恢复后继续按当前目标做种，需要继续上传时先调高目标。
 
 ## 8. 日志与健康探针
 

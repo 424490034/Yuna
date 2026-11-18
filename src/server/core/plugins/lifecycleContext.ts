@@ -1,4 +1,5 @@
 import { PluginError } from './errors';
+import type { PluginResolveHost } from './sourceUrlGuard';
 import type {
   PluginPaths,
   PluginRegistry,
@@ -19,6 +20,16 @@ export interface PluginLifecycleContext {
   allowUnsigned: boolean;
   /** 信任根解析结果 */
   trustRoot: TrustRootResolution;
+  /** 远程请求实现 */
+  fetchImpl?: typeof fetch;
+  /** 远程主机解析 */
+  resolveHost?: PluginResolveHost;
+  /** 注册表配置根目录 */
+  marketplaceBaseDir?: string;
+  /** 远程来源包大小上限 */
+  maxSourceBytes?: number;
+  /** 远程来源最大重定向次数 */
+  maxSourceRedirects?: number;
 }
 
 /** 断言信任根可用 */

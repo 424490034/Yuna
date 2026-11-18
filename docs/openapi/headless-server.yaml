@@ -2010,6 +2010,7 @@ paths:
       tags: [plugins]
       operationId: installPlugin
       summary: 安装插件
+      description: '`sourcePath`、`url`、`registry` 三者只能提供其一；URL 仅允许 http/https 且限制重定向与包大小。'
       requestBody:
         required: true
         content:
@@ -2023,8 +2024,56 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/plugins/install/upload:
+    post:
+      tags: [plugins]
+      operationId: uploadPluginPackage
+      summary: 上传插件包安装
+      description: 请求体为 zip/yunaext 原始字节，`filename` 只允许基础文件名与 `.zip`/`.yunaext` 扩展名，默认上限 32 MiB。
+      parameters:
+        - name: filename
+          in: query
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: requireConsent
+          in: query
+          schema: { type: boolean, default: false }
+        - name: confirm
+          in: query
+          schema: { type: boolean, default: false }
+        - name: grants
+          in: query
+          description: URL 编码的 JSON 对象
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: { type: string, format: binary }
+          application/x-zip-compressed:
+            schema: { type: string, format: binary }
+          application/x-yunaext:
+            schema: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: 安装结果
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PluginInstallResult' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/plugins/{pluginId}/update:
     post:
       tags: [plugins]
@@ -2047,7 +2096,55 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/plugins/{pluginId}/update/upload:
+    post:
+      tags: [plugins]
+      operationId: uploadPluginPackageUpdate
+      summary: 上传插件包更新
+      parameters:
+        - $ref: '#/components/parameters/PluginId'
+        - name: filename
+          in: query
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: requireConsent
+          in: query
+          schema: { type: boolean, default: false }
+        - name: confirm
+          in: query
+          schema: { type: boolean, default: false }
+        - name: grants
+          in: query
+          description: URL 编码的 JSON 对象
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: { type: string, format: binary }
+          application/x-zip-compressed:
+            schema: { type: string, format: binary }
+          application/x-yunaext:
+            schema: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 更新结果
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PluginInstallResult' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/plugins/{pluginId}/enable:
     post:
       tags: [plugins]
@@ -3796,7 +3893,7 @@ components:
         id: { type: string }
         version: { type: string }
         sourceType: { type: string, enum: [directory, zip, yunaext] }
-        sourcePath: { type: string }
+        sourcePath: { type: string, description: '本地路径、下载 URL、upload:<文件名> 或 registry:<标识>@<版本>' }
         packageDir: { type: string }
         digest: { type: string }
         signatureStatus: { type: string, enum: [verified, missing, invalid, untrusted, error] }
@@ -3822,11 +3919,22 @@ components:
               - { type: boolean }
         logs: { type: array, items: { $ref: '#/components/schemas/PluginLogEntry' } }
         record: { $ref: '#/components/schemas/PluginInstallRecord' }
+    PluginRegistrySource:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        version: { type: string, maxLength: 64 }
     PluginInstallRequest:
       type: object
-      required: [sourcePath]
+      oneOf:
+        - required: [sourcePath]
+        - required: [url]
+        - required: [registry]
       properties:
-        sourcePath: { type: string }
+        sourcePath: { type: string, description: 服务器本地目录、.zip 或 .yunaext }
+        url: { type: string, description: 仅允许 http/https，限制重定向与包大小 }
+        registry: { $ref: '#/components/schemas/PluginRegistrySource' }
         requireConsent: { type: boolean, default: false }
         confirm: { type: boolean, default: false }
         grants: { type: object, additionalProperties: { type: string, enum: [granted, denied] } }

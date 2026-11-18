@@ -158,7 +158,7 @@ src/server/
 | POST | `/api/tasks/batch/remove` | 批量删除任务记录，body：`{ gids }` |
 | POST | `/api/tasks/batch/move` | 批量移动等待队列，body：`{ gids, direction }`，direction 支持 `up/down/top/bottom` |
 | POST | `/api/tasks/batch/re-add` | 批量重新添加，body：`{ gids, mode, overwrite? }`，mode 支持 `retry/redownload/reseed` |
-| POST | `/api/tasks/batch/stop-seeding` | 批量停止做种，body：`{ gids }`；活动/等待 BT 任务执行暂停，已暂停/已完成的 BT 任务按幂等成功返回 |
+| POST | `/api/tasks/batch/stop-seeding` | 批量停止做种，body：`{ gids }`；仅对 BT 任务生效，活动/等待 BT 任务执行暂停，已暂停/已完成的 BT 任务按幂等成功返回，HTTP 任务返回明确失败 |
 | POST | `/api/tasks/:gid/seed-target` | 更新单个任务做种目标，body：`{ seedRatio?, seedTime? }`，`seedTime` 单位为分钟，0 表示不限制 |
 | POST | `/api/tasks/batch/seed-target` | 批量更新任务做种目标，body：`{ gids, seedRatio?, seedTime? }` |
 | POST | `/api/tasks/batch/delete-files` | 批量删除任务及本地文件，body：`{ gids, deleteFiles? }`，默认删除文件 |
@@ -449,8 +449,8 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 - `batch/move` 仅作用于等待队列，返回 `{ moved, unchanged, failed }`，非等待任务标记为 `not-waiting`。
 - `batch/re-add` 支持 `retry`（失败/已移除）、`redownload`（完成/失败）、`reseed`（已完成 BT）；有种子缓存时按种子重建，否则回退到任务 URI 与文件 URI。`redownload` 在目标文件已存在且未显式传 `overwrite: true` 时拒绝。
-- `batch/stop-seeding` 对活动或等待中的 BT 任务执行 `forcePause`；已暂停或已完成的 BT 任务按幂等成功返回 `stopped: false`，不会重复暂停或报错。
-- `:gid/seed-target` 与 `batch/seed-target` 将 `seedRatio`（0–100，0 不限制）和 `seedTime`（0–525600 分钟，0 不限制）写入 aria2 的 `seed-ratio` / `seed-time`。活动任务会先暂停、修改选项、再恢复；暂停或等待任务直接修改。达到任一目标后由 aria2 自动停止做种，服务端定时扫描按分享率兜底；选项读取失败时跳过该任务并记录日志。
+- `batch/stop-seeding` 仅对 BT 任务生效：对活动或等待中的 BT 任务执行 `forcePause`；已暂停或已完成的 BT 任务按幂等成功返回 `stopped: false`，不会重复暂停或报错；活动或等待中的 HTTP 任务返回单项失败，提示“仅 BT 任务支持停止做种”。
+- `:gid/seed-target` 与 `batch/seed-target` 将 `seedRatio`（0–100，0 不限制）和 `seedTime`（0–525600 分钟，0 不限制）写入 aria2 的 `seed-ratio` / `seed-time`。活动任务会先暂停、修改选项、再恢复；暂停或等待任务直接修改。达到任一目标后由 aria2 原生停止做种并进入完成状态；服务端每 15 秒扫描仅对仍未停止的活动做种任务记录 warn，不再强制暂停，避免任务永久停留在暂停态且缺少完成历史。选项读取失败时跳过该任务并记录日志。
 - 新增任务可在 `options` 中直接传 `seed-ratio` / `seed-time`，与桌面端共用同一套范围校验；非法值返回 `400 INVALID_SEED_TARGET`。
 - `batch/delete-files` 默认同时删除本地文件（`deleteFiles: false` 时仅移除任务记录）。删除前会校验任务目录位于 `YUNA_ALLOWED_DIRS` 白名单内；仅处理任务目录内部的普通文件，`..` 逃逸、目录外绝对路径、符号链接和目录本身都会被跳过，并尽力清理空的父目录。
 - 默认保持永久删除。配置 `YUNA_TRASH_DIR` 后默认切换为回收站模式，也可用 `YUNA_DELETE_MODE=permanent|trash` 显式指定；回收站模式会移动到 `<YUNA_TRASH_DIR>/<YYYYMMDD-HHmmss>-<gid>/` 下并保留任务内相对路径。同一时间戳与任务重复删除时自动追加序号，避免覆盖历史文件。
@@ -976,7 +976,11 @@ pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "s
 - `commands` 在桌面字段基础上扩展 `public`、`params`、`result`：`public` 默认 `false`；`params`/`result` 为受控 JSON Schema 子集（object/array/string/number/integer/boolean、required、additionalProperties、items、min/max、enum），拒绝未知关键字与危险属性名。
 - 新安装与更新默认必须提供 Ed25519 签名 `plugin.sig`，签名载荷绑定 `keyId + id + version + digest`，摘要排除 `plugin.sig` 本身。仅测试或显式迁移场景可通过管理器构造参数 `allowUnsigned: true` 或环境变量 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放开。
 - 签名策略只作用于安装与更新；升级前已持久化且带未签名记录的插件仍会加载，并在诊断中标记为未签名，便于逐步迁移。
-- Headless 安装入口只接受服务器本地 `sourcePath`（目录、`.zip`、`.yunaext`），不提供远程市场索引、URL 下载或注册表安装入口。
+- 安装与更新来源支持四类，同一请求只能提供其一：`sourcePath`（服务器本地目录、`.zip`、`.yunaext`）、`url`（远程下载）、上传（raw `zip`/`yunaext`）、`registry`（已配置市场源中的标识与版本）。所有来源最终都进入同一解包、清单解析、签名校验、暂存与原子替换链路。
+- URL 来源仅允许 `http`/`https`，拒绝凭据、本地与私网地址；最多跟随 5 次重定向，单包上限 32 MiB，下载临时文件写入插件暂存目录，安装结束或失败后删除。
+- 上传来源使用 `POST /api/plugins/install/upload` 与 `POST /api/plugins/:pluginId/update/upload`，请求体为 `application/zip`、`application/x-zip-compressed`、`application/x-yunaext` 或 `application/octet-stream`；`filename` 查询参数必填，只允许基础文件名与 `.zip`/`.yunaext` 扩展名，单包上限 32 MiB，超限返回 413。
+- 注册表来源只接受插件标识与可选版本，禁止传入本地路径；市场索引地址来自 `marketplace-source.json` 或 `YUNA_PLUGIN_MARKET_URL`，索引签名与包摘要均复用现有市场信任锚；`allowUnsigned: true` 进入迁移兼容模式时同样放开未签名索引，但插件包签名仍按当前策略执行。
+- 失败回滚：下载或解包失败不创建安装目录；已移动到版本目录后注册或持久化失败会删除该目录并清理空插件父目录，不留下半安装状态。
 - 信任根默认只使用代码内置只读锚（`BUILTIN_TRUST_ANCHOR`），不读取文件、环境变量或 cwd；管理器可通过 `trustedKeys` 或 `trustAnchor` 显式注入可信公钥，属于显式部署/测试注入而非路径回退。
 - `engines` 只允许 `yuna`：非 Yuna 引擎字段或缺少 `yuna` 的清单在解析阶段直接拒绝并返回 `PLUGIN_ENGINE_UNSUPPORTED`，不提供别名或静默兼容；`engines.yuna` 在清单校验阶段验证 semver 范围，安装/更新时按宿主版本复核，不满足返回 `PLUGIN_ENGINE_INCOMPATIBLE`。
 - `hostPermissions` 在清单阶段解析并在 `http` 能力调用时强制执行；`<all_urls>`、通配协议/主机被视为高风险，诊断中返回 `hostPermissionRisk`。
@@ -1069,20 +1073,40 @@ yuna.commands.register('echo', function (payload) {
 | GET | `/api/plugins` | 列出已安装插件 |
 | GET | `/api/plugins/diagnostics` | 诊断快照：信任根、签名策略、完整性、签名、权限风险、最近日志 |
 | GET | `/api/plugins/:pluginId` | 插件详情 |
-| POST | `/api/plugins/install` | 安装，body：`{ sourcePath, requireConsent?, confirm?, grants? }` |
-| POST | `/api/plugins/:pluginId/update` | 更新，body 同上 |
+| POST | `/api/plugins/install` | 安装，body：`{ sourcePath \| url \| registry, requireConsent?, confirm?, grants? }`，三选一 |
+| POST | `/api/plugins/install/upload` | 安装上传包，raw zip/yunaext，查询参数 `filename`、`requireConsent?`、`confirm?`、`grants?` |
+| POST | `/api/plugins/:pluginId/update` | 更新，body 同安装 |
+| POST | `/api/plugins/:pluginId/update/upload` | 更新上传包，参数同上 |
 | DELETE | `/api/plugins/:pluginId` | 卸载并清理插件数据 |
 | POST | `/api/plugins/:pluginId/enable` | 启用 |
 | POST | `/api/plugins/:pluginId/disable` | 停用 |
 | POST | `/api/plugins/commands/execute` | 执行公开命令，body：`{ name, args }` |
 
-错误码：`PLUGIN_INVALID_MANIFEST`、`PLUGIN_ENGINE_INCOMPATIBLE`、`PLUGIN_SIGNATURE_MISSING`、`PLUGIN_SIGNATURE_UNTRUSTED`、`PLUGIN_SIGNATURE_INVALID`、`PLUGIN_TRUST_ROOT_INVALID`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_NOT_INSTALLED`、`PLUGIN_VERSION_CONFLICT`、`PLUGIN_CONSENT_REQUIRED`、`PLUGIN_DISABLED`、`PLUGIN_COMMAND_NOT_FOUND`、`PLUGIN_COMMAND_NOT_PUBLIC`、`PLUGIN_COMMAND_RATE_LIMITED`、`PLUGIN_COMMAND_DEPTH_EXCEEDED`、`PLUGIN_COMMAND_INVALID_ARGUMENTS`、`PLUGIN_COMMAND_INVALID_RESULT`、`PLUGIN_COMMAND_FAILED`、`PLUGIN_TIMEOUT`、`PLUGIN_CAPABILITY_UNAVAILABLE`、`PLUGIN_STORE_FAILED`。
+错误码：`PLUGIN_INVALID_MANIFEST`、`PLUGIN_ENGINE_INCOMPATIBLE`、`PLUGIN_SIGNATURE_MISSING`、`PLUGIN_SIGNATURE_UNTRUSTED`、`PLUGIN_SIGNATURE_INVALID`、`PLUGIN_TRUST_ROOT_INVALID`、`PLUGIN_SOURCE_INVALID`、`PLUGIN_SOURCE_UNSUPPORTED_URL`、`PLUGIN_SOURCE_TOO_LARGE`、`PLUGIN_SOURCE_DOWNLOAD_FAILED`、`PLUGIN_SOURCE_REDIRECT_LIMIT`、`PLUGIN_UPLOAD_INVALID_NAME`、`PLUGIN_UPLOAD_TOO_LARGE`、`PLUGIN_UPLOAD_EMPTY`、`PLUGIN_REGISTRY_UNAVAILABLE`、`PLUGIN_REGISTRY_ENTRY_NOT_FOUND`、`PLUGIN_REGISTRY_REVOKED`、`PLUGIN_REGISTRY_PACKAGE_MISSING`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_NOT_INSTALLED`、`PLUGIN_VERSION_CONFLICT`、`PLUGIN_CONSENT_REQUIRED`、`PLUGIN_DISABLED`、`PLUGIN_COMMAND_NOT_FOUND`、`PLUGIN_COMMAND_NOT_PUBLIC`、`PLUGIN_COMMAND_RATE_LIMITED`、`PLUGIN_COMMAND_DEPTH_EXCEEDED`、`PLUGIN_COMMAND_INVALID_ARGUMENTS`、`PLUGIN_COMMAND_INVALID_RESULT`、`PLUGIN_COMMAND_FAILED`、`PLUGIN_TIMEOUT`、`PLUGIN_CAPABILITY_UNAVAILABLE`、`PLUGIN_STORE_FAILED`。
 
 ```bash
-# 安装并确认权限
+# 本地路径安装并确认权限
 curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"sourcePath":"/plugins/demo","requireConsent":true,"confirm":true}' \
+  http://127.0.0.1:17800/api/plugins/install
+
+# URL 下载安装
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://plugins.example.com/demo.zip"}' \
+  http://127.0.0.1:17800/api/plugins/install
+
+# 上传包安装
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/zip" \
+  --data-binary @demo.zip \
+  "http://127.0.0.1:17800/api/plugins/install/upload?filename=demo.zip"
+
+# 注册表安装（先配置 marketplace-source.json 或 YUNA_PLUGIN_MARKET_URL）
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"registry":{"id":"demo.plugin","version":"1.0.0"}}' \
   http://127.0.0.1:17800/api/plugins/install
 
 # 诊断与命令
@@ -1096,12 +1120,12 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 ### 10.6 边界与测试
 
-- 当前不包含远程插件市场浏览、自动更新或市场索引安装，也不包含跨插件命令调用宿主操作或插件级定时器；安装只接受服务器本地路径，命令只通过 `yuna.commands.register` 暴露。
+- 当前不包含远程插件市场浏览、自动更新或跨插件命令调用宿主操作，也不包含插件级定时器；注册表安装只按已知标识与版本取包，不提供搜索、分页或任意索引地址覆盖；命令只通过 `yuna.commands.register` 暴露。
 - `http` 能力不会绕过 `hostPermissions`；未声明网络作用域时拒绝访问。
 - 签名校验、完整性复核、权限差异与可选权限语义复用桌面纯逻辑；Electron 专属的 `safeStorage`、用户数据目录与 FFmpeg 管理器已替换为 Headless 实现；插件通知转发到 Headless 通知 sink（写入 Web UI 通知），不接桌面系统通知通道。
 - 定向测试：
 
 ```bash
-pnpm exec jest src/server/__tests__/plugins.manifest.test.ts src/server/__tests__/plugins.signature.test.ts src/server/__tests__/plugins.lifecycle.test.ts src/server/__tests__/plugins.runtime.test.ts src/server/__tests__/plugins.commands.test.ts src/server/__tests__/plugins.routes.test.ts --runInBand
-pnpm exec eslint "src/server/core/plugins/**/*.ts" "src/server/routes/plugins.ts" "src/server/__tests__/plugins.*.test.ts" "src/server/__tests__/helpers/pluginFixtures.ts"
+pnpm exec jest src/server/__tests__/plugins.manifest.test.ts src/server/__tests__/plugins.signature.test.ts src/server/__tests__/plugins.lifecycle.test.ts src/server/__tests__/plugins.runtime.test.ts src/server/__tests__/plugins.commands.test.ts src/server/__tests__/plugins.routes.test.ts src/server/__tests__/plugins.sources.test.ts --runInBand
+pnpm exec eslint "src/server/core/plugins/**/*.ts" "src/server/routes/plugins.ts" "src/server/routes/pluginInstall.ts" "src/server/routes/pluginInstallSource.ts" "src/server/__tests__/plugins.*.test.ts" "src/server/__tests__/helpers/pluginFixtures.ts"
 ```

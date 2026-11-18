@@ -34,7 +34,8 @@
 
 - 媒体下载默认拒绝私网与回环主机，客户端解析结果参与校验；本地开发可显式开启。
 - 插件 HTTP 能力按 `hostPermissions` 与私网拦截执行。
-- 桌面端远程市场索引要求 HTTPS，限制大小、重定向、超时与回滚；索引与包均校验签名与密钥生命周期。Headless 不提供远程市场或 URL/注册表安装入口，插件只从服务器本地路径安装。
+- 桌面端远程市场索引要求 HTTPS，限制大小、重定向、超时与回滚；索引与包均校验签名与密钥生命周期。
+- Headless 插件支持本地路径、URL、上传与注册表四类来源：URL 仅允许 http/https，禁止凭据、本地与私网地址，最多 5 次重定向且单包上限 32 MiB；上传只接受基础 `.zip`/`.yunaext` 文件名与 32 MiB 原始字节；注册表只接受插件标识与版本，索引地址来自既有市场源配置，禁止请求方指定任意索引或本地路径。
 - 下载 URL 允许用户配置的私网地址，这是自建 NAS/内网下载的既有能力；部署方应通过网络 ACL 与认证限制入口。
 - Tracker 源地址允许内网地址，供私有 Tracker 分发；仅 operator/admin 可写。
 - `X-Forwarded-For` 只在显式配置 `YUNA_TRUST_PROXY` 时生效；未配置时忽略客户端伪造头，避免限流与审计 IP 污染。
@@ -47,7 +48,7 @@
 
 - 外部插件的新安装与更新默认必须签名；签名缺失、无效、不受信任、密钥撤销或过期均拒绝安装/更新。升级前已持久化的未签名插件仍可加载，并由诊断标记，便于逐步迁移。
 - 信任锚只读，打包环境不读取环境变量或 cwd；轮换通过发布新版本完成。
-- 桌面端市场索引、缓存与插件包统一使用 `notBefore`/`notAfter`/`revokedAt` 生命周期；Headless 只在安装/更新本地插件包时执行签名校验，不含市场索引与远程包下载。
+- 桌面端市场索引、缓存与插件包统一使用 `notBefore`/`notAfter`/`revokedAt` 生命周期；Headless 在安装/更新时对所有来源执行同一套插件签名校验，注册表来源额外校验索引签名（迁移模式可显式放开未签名索引）、包 SHA-256 与声明大小，且不允许绕过签名策略。
 - 插件运行在 QuickJS 沙箱，能力声明、授权、HTTP 私网拦截与 FFmpeg 参数校验仍然生效。
 
 ## 6. 日志与审计
@@ -65,6 +66,7 @@
 | 未配置可信代理时忽略转发头 | 防止伪造 IP | 反向代理部署时显式配置可信代理 |
 | 历史签名与读取存在本地 TOCTOU | 本地文件系统能力 | 受控安装目录与操作系统 ACL |
 | 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记未签名（Headless 为 `missing`）；新安装与更新默认拒绝 |
+| Headless URL/注册表来源依赖出站网络 | 支持自建分发与市场安装 | 仅 operator/admin 可写；限制协议、私网、重定向与包大小；仍强制签名校验 |
 | 依赖审计中危项 | 官方 registry 快照 `2026-11-17`：critical 0、high 0、moderate 23、low 2 | 中危按发布节奏继续升级；每次发布执行 `pnpm run security:audit` 并归档，出现 critical/high 时阻断 |
 
 ### 7.1 依赖治理
@@ -84,6 +86,7 @@
 - `src/server/__tests__/security.test.ts`、`requestLogging.test.ts`：安全头、日志脱敏与限制。
 - `src/server/__tests__/csrf.test.ts`、`authRoutes.test.ts`：Cookie 会话与 CSRF。
 - `src/server/__tests__/plugins.signature.test.ts`、`pluginCli.test.ts`：签名、撤销、离线市场。
+- `src/server/__tests__/plugins.sources.test.ts`：URL/上传/注册表安装、非法协议、超限包、签名失败与回滚。
 - `src/server/__tests__/backupService.test.ts`：备份排除秘密与恢复校验。
 - `src/server/bridgeSecure/__tests__/upgradeRateLimiter.test.ts`：升级预认证限流窗口、锁定、全局配额与地址归一化。
 

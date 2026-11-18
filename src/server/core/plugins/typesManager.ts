@@ -2,10 +2,12 @@ import type { DownloadPluginNotifyEvent } from '../../../main/utils/downloadPlug
 import type { DownloadPluginFfmpegApi } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegTypes';
 import type { PluginSandbox } from '../../../main/utils/downloadPlugins/sandbox/sandboxTypes';
 import type { TrustedPluginKey } from '../../../main/utils/downloadPlugins/external/trustKeys';
+import type { ResolveHost } from '../../../main/utils/downloadPlugins/marketplaceRemote/urlGuard';
 import type {
   PluginInstallOptions,
   PluginInstallResult,
 } from './typesManifest';
+import type { PluginInstallSource } from './typesSource';
 import type {
   PluginDescriptor,
   PluginDiagnostics,
@@ -26,10 +28,21 @@ export interface HeadlessPluginManager extends HeadlessPluginRuntime {
     sourcePath: string,
     options?: PluginInstallOptions,
   ): Promise<PluginInstallResult>;
+  /** 按来源安装插件 */
+  installSource(
+    source: PluginInstallSource,
+    options?: PluginInstallOptions,
+  ): Promise<PluginInstallResult>;
   /** 更新插件 */
   update(
     pluginId: string,
     sourcePath: string,
+    options?: PluginInstallOptions,
+  ): Promise<PluginInstallResult>;
+  /** 按来源更新插件 */
+  updateSource(
+    pluginId: string,
+    source: PluginInstallSource,
     options?: PluginInstallOptions,
   ): Promise<PluginInstallResult>;
   /** 卸载插件 */
@@ -76,6 +89,16 @@ export interface HeadlessPluginManagerOptions {
   maxCommandDepth?: number;
   /** 命令限流配置 */
   commandRateLimit?: { maxCalls: number; windowMs: number };
+  /** 远程来源请求实现 */
+  fetchImpl?: typeof fetch;
+  /** 远程来源主机解析 */
+  resolveHost?: ResolveHost;
+  /** 注册表配置根目录，缺省为插件根目录 */
+  marketplaceBaseDir?: string;
+  /** 远程来源包大小上限 */
+  maxSourceBytes?: number;
+  /** 远程来源最大重定向次数 */
+  maxSourceRedirects?: number;
 }
 
 /** 插件错误码 */
@@ -83,6 +106,18 @@ export type PluginErrorCode =
   | 'PLUGIN_INVALID_MANIFEST'
   | 'PLUGIN_ENGINE_UNSUPPORTED'
   | 'PLUGIN_ENGINE_INCOMPATIBLE'
+  | 'PLUGIN_SOURCE_INVALID'
+  | 'PLUGIN_SOURCE_UNSUPPORTED_URL'
+  | 'PLUGIN_SOURCE_TOO_LARGE'
+  | 'PLUGIN_SOURCE_DOWNLOAD_FAILED'
+  | 'PLUGIN_SOURCE_REDIRECT_LIMIT'
+  | 'PLUGIN_UPLOAD_INVALID_NAME'
+  | 'PLUGIN_UPLOAD_TOO_LARGE'
+  | 'PLUGIN_UPLOAD_EMPTY'
+  | 'PLUGIN_REGISTRY_UNAVAILABLE'
+  | 'PLUGIN_REGISTRY_ENTRY_NOT_FOUND'
+  | 'PLUGIN_REGISTRY_REVOKED'
+  | 'PLUGIN_REGISTRY_PACKAGE_MISSING'
   | 'PLUGIN_SIGNATURE_MISSING'
   | 'PLUGIN_SIGNATURE_UNTRUSTED'
   | 'PLUGIN_SIGNATURE_INVALID'

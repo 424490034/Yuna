@@ -99,7 +99,7 @@
 | [x] | DC-MIG-047 | Headless 任务 DTO 与检查器数据补齐 | 新增 `GET /api/tasks/:gid/inspector`、Tracker/Peer/Server/URI/Pieces DTO 与脱敏限额；Web UI 详情弹窗展示 Options/Tracker/Peers/URIs/Servers/Pieces | API 可提供 peer/piece/tracker/options 数据；Web UI 可展示对应面板 |
 | [x] | DC-MIG-048 | Headless 活动与终态持久化 | 已新增 `src/server/history/terminalJournal.ts` 与 `terminalRecovery.ts`：终态先追加 JSONL journal 并 `fsync`，再写 JSON 历史与 SQLite 统计，成功后标记应用并压缩；启动时幂等回放，重复回放不重复历史/通知/统计，损坏或截断行安全跳过；路径默认 `$YUNA_DATA_DIR/terminal-finalize-journal.jsonl`，可由 `YUNA_TERMINAL_JOURNAL_FILE` 覆盖 | 进程崩溃后任务终态可恢复；活动统计与传输统计不丢；重启后历史一致 |
 | [x] | DC-MIG-049 | Headless 全局引擎参数与调优建议 | 并发/分片/缓存/Peer/做种等全局参数与确定性调优建议已完成；新增 `probeDiskSpace` 读取下载目录可用空间，低空间建议关闭文件预分配、空间充足时建议恢复 `prealloc`，探测失败自动降级；Web UI 展示磁盘路径与剩余空间 | Headless 可读写并发/分片/缓存等全局参数；可返回磁盘探测后的调优建议 |
-| [ ] | DC-MIG-050 | Headless 插件安装源补齐 | 当前 `src/server/routes/plugins.ts:100-140` 主要支持 `sourcePath`；参考侧支持 github/url/upload/registry | 支持 URL/上传/注册表安装；来源校验、签名校验、卸载回滚完整 |
+| [x] | DC-MIG-050 | Headless 插件安装源补齐 | 已支持 `sourcePath`/`url`/raw 上传/`registry` 四类来源：URL 限 http/https、私网与 5 次重定向、32 MiB；上传限基础文件名与 32 MiB；注册表复用 `marketplace-source.json`/`YUNA_PLUGIN_MARKET_URL` 与信任锚；四类来源统一走解包、清单、签名、暂存与原子替换，失败清理版本目录与空父目录；新增 `plugins.sources.test.ts` | 支持 URL/上传/注册表安装；来源校验、签名校验、卸载回滚完整 |
 | [x] | DC-MIG-051 | 媒体任务接入历史与通知 | 已注入 `onFinished`：完成/失败写入历史，并通过任务终态通知分类生成站内通知；失败原因保留在历史与通知正文 | 媒体任务完成后写历史、发通知；Web UI 可查；失败原因可定位 |
 | [x] | DC-MIG-052 | 通知偏好与分类 UI | 分类开关（完成/失败/系统/插件）、默认静音、聚合窗口、静默时段（支持跨午夜）、未读策略、Web UI 保存与运行时生效已完成 | 可按完成/失败/系统/插件分类开关；静默时段/未读策略可配置；Web UI 生效 |
 
@@ -118,7 +118,7 @@
 | [x] | DC-MIG-096 | 备份恢复与数据库结构版本 | 已新增离线 `.tar.gz` 备份/校验/恢复命令、逐文件 SHA-256、默认排除秘密；SQLite 使用 `schema_version` 并对更高版本拒绝写库；损坏库自动隔离主库与 WAL/SHM、重建后从 JSON 迁移，并提供 `server:history:rebuild` 手动重建 | 可导出/导入配置、历史、通知、插件数据；结构版本不匹配有明确处理；损坏库可降级或恢复 |
 | [ ] | DC-MIG-097 | 优雅关闭与崩溃恢复 | 当前缺少统一关闭编排；需覆盖 aria2 RPC、SSE、WebSocket、插件沙箱、媒体 FFmpeg 子进程、SQLite 写入 | SIGTERM/SIGINT 后无悬挂子进程；未完成媒体任务可恢复；历史/通知不丢；重启后状态一致 |
 | [x] | DC-MIG-098 | 日志、诊断与可观测性 | 结构化 JSON 日志、请求 ID、脱敏、可选文件日志按大小轮转（`YUNA_LOG_*`）已完成；新增 operator/admin 的 `GET /api/diagnostics` 诊断包与 `GET /api/metrics` JSON 指标；health live/ready 已存在。边界：指标非 Prometheus 文本、日志不合并轮转历史 | 日志含请求/任务/插件关联字段且无敏感信息；可导出诊断包；`/api/health` 区分存活/就绪；关键指标可查 |
-| [x] | DC-MIG-099 | API 契约与错误码 | OpenAPI 3.1（112 操作）已存在；新增 `docs/api-error-codes.md` 收录 186 个实际错误码，补 Error schema、429 `Retry-After`、分页/限流/幂等契约测试与版本兼容说明；远程桥/MDXP/部分 429 仍按文档边界处理 | 产出 OpenAPI；错误码稳定且文档化；分页/限流/幂等契约测试通过；破坏性变更需版本化 |
+| [x] | DC-MIG-099 | API 契约与错误码 | OpenAPI 3.1（114 操作）已存在；新增 `docs/api-error-codes.md` 收录 201 个唯一错误码（203 条状态码记录），补 Error schema、429 `Retry-After`、分页/限流/幂等契约测试与版本兼容说明；远程桥/MDXP/部分 429 仍按文档边界处理 | 产出 OpenAPI；错误码稳定且文档化；分页/限流/幂等契约测试通过；破坏性变更需版本化 |
 | [ ] | DC-MIG-100 | 桌面全量国际化 | 当前下载中心仅 zh-CN/en；参考侧有多语言资源；缺复数、日期、字节单位、相对时间本地化 | 语言资源全覆盖；无硬编码文案；复数/日期/字节格式正确；伪语言测试无截断 |
 | [ ] | DC-MIG-101 | 可访问性与主题 | Web UI 已补跳转主内容、方向键标签切换、`tabpanel`/`aria-controls`、弹窗焦点圈定与恢复、`focus-visible`、`prefers-reduced-motion` 与高对比度媒体查询；屏幕阅读器实测、明暗/系统主题跟随仍待补 | 键盘可完成核心流程；焦点可见；对比度达标；`prefers-reduced-motion` 生效；明暗主题无空白/重复区块 |
 | [ ] | DC-MIG-102 | 性能与规模基准 | 已新增 `bench:download-center` 服务端基准，覆盖 1 万任务、每任务 10 文件、深分页、时间范围、活动、传输与通知，支持 `--strict` 阈值；桌面端滚动/检查器/虚拟列表与大种子/千级 Peer 实机基准仍待补 | 1 万任务、千级 Peer、大种子、长历史下滚动/筛选/检查器无明显卡顿；内存与 CPU 有基线；虚拟列表生效 |
@@ -143,13 +143,13 @@
 | [ ] | DC-MIG-067 | 直链预检与最终文件名冲突 | 当前 `UrlDiagnostics.tsx` 仅文本归一化；参考侧有 HEAD/重定向/文件名/大小预检与 final-name-picker | 添加前可预检大小/类型/文件名；重名冲突自动消解并可预览 |
 | [ ] | DC-MIG-068 | 媒体手动合并 | 当前无手动合并入口；参考侧有 manual media merge 与 operations | 可选择分片文件手动合并；校验完整性；失败可重试 |
 | [ ] | DC-MIG-069 | Inspector 活动与传输细节 | 已新增生命周期传输卡、做种起点异常提示、活动图范围切换/最新点与峰值、多选剩余大小/最长 ETA；仍缺拖拽/滚轮缩放与 Electron 实机明暗主题核对 | 活动图可缩放/定位；传输总量与生命周期可见；多选统计完整；做种起点异常有提示 |
-| [ ] | DC-MIG-070 | Dashboard 活动日历交互 | 已补悬停/聚焦明细浮层（antd Tooltip，挂载当前窗口容器），保留方向键导航与选中态；仍缺点击日期定位当天任务/统计 | 日历可键盘导航；悬停显示明细；点击定位当日任务/统计 |
+| [x] | DC-MIG-070 | Dashboard 活动日历交互 | 已补悬停/聚焦明细浮层（antd Tooltip，挂载当前窗口容器），保留方向键导航与选中态；点击或 Enter/Space 可展示当天提交/完成/失败/传输统计，并展示、选中、滚动定位当天任务，无任务时显示空态 | 日历可键盘导航；悬停显示明细；点击定位当日任务/统计 |
 | [x] | DC-MIG-071 | 状态栏徽标可交互 | 限速徽标已接入 Regular / Low speed / Auto 档位菜单，支持当前档位、pending loading、错误与键盘操作；引擎徽标可打开诊断；紧凑 Popover 同步可用 | 点击限速徽标打开档位菜单；点击引擎徽标打开诊断；键盘可操作 |
 | [x] | DC-MIG-072 | 插件排序 / hook rank / contribution index | 插件 order 与 per-hook rank 已持久化并提供接口与测试；贡献索引通过诊断快照提供，无独立查询接口 | 插件顺序可调整并持久化；hook rank 可查询；贡献索引可用于诊断 |
 | [ ] | DC-MIG-073 | Web UI 国际化 | 当前 `src/server/web/index.html` 全中文硬编码；参考 Web UI 复用 i18n 多语言 | Web UI 跟随语言设置；中英文完整；无硬编码文案 |
 | [ ] | DC-MIG-074 | 测试空档补齐 | 已新增 `useDownloadStats`、`useTaskDetail`、`useMagnetMetadataSelection`、`useTaskActions`、`useDownloadTasks`、`web app.js`/`ui.js` 及登录成功/失败、轮询、登出、未知冲突 reason、base64 边界测试；仍缺 Docker 构建前置回归与少量真实引擎行为断言 | 新增 Web UI 冒烟、关键 hook、Docker 构建前置检查；CI 可阻断回归 |
 | [x] | DC-MIG-075 | 超大页面拆分 | Notifications（36 行）、Plugins（105 行）、Downloads（8 行）均已完成页面拆分；Downloads 编排拆为 Content/Footer/EmptyState/Overlays 与 9 个页面 hook，新增/修改业务文件均 ≤250 行 | 按组件/hook 拆分后行为不变；测试通过；无循环依赖 |
-| [x] | DC-MIG-076 | 文档与实现漂移修正 | 已按当前实现修正：NAT/GeoIP/限速由 `src/server/index.ts` 创建服务、`createApp` 在鉴权后挂载 `/api`；补全 `src/server` 目录结构与路由清单；删除“装配层待接入”“容器以 root 运行”“持久化种子缓存为进程内存”“BT 存储操作未迁移”等过时表述；补正历史/通知剩余边界与 MDXP 限制；明确 Headless 插件签名只约束新安装/更新、已持久化未签名记录仍可加载、且无远程市场/URL/注册表安装入口 | 文档只描述当前真实行为；能力、限制、环境变量、验收命令一致 |
+| [x] | DC-MIG-076 | 文档与实现漂移修正 | 已按当前实现修正：NAT/GeoIP/限速由 `src/server/index.ts` 创建服务、`createApp` 在鉴权后挂载 `/api`；补全 `src/server` 目录结构与路由清单；删除“装配层待接入”“容器以 root 运行”“持久化种子缓存为进程内存”“BT 存储操作未迁移”等过时表述；补正历史/通知剩余边界与 MDXP 限制；明确 Headless 插件签名只约束新安装/更新、已持久化未签名记录仍可加载，安装来源与校验边界以 `docs/headless-server.md` 为准 | 文档只描述当前真实行为；能力、限制、环境变量、验收命令一致 |
 | [ ] | DC-MIG-077 | 清理无对应实现的 i18n 残留 | 已新增 `scripts/i18n-usage.ts`、`pnpm run i18n:usage` 与 `docs/i18n-usage-report.md`：1745 key、静态引用 1584（90.8%）、未使用 161（无动态证据 144）、生产未登记 `t()` 25 个；尚未删除/隐藏 key，需人工复核后清理 | 产出 key 使用率报告；删除或隐藏无入口文案；i18n key 与功能一一对应 |
 | [x] | DC-MIG-078 | Safari 扩展与浏览器覆盖 | 已统一文档口径：当前支持 Chrome/Edge/Firefox，Safari 未接入 Xcode 工程、无原生处理器/商店包/来源登记，不纳入本次验收；README、发布、运维、FAQ 与扩展资源说明已同步 | 若需完整浏览器覆盖：Safari 扩展可构建/安装/配对；否则文档明确不支持 |
 | [ ] | DC-MIG-079 | 浏览器扩展身份与配对硬化 | 当前原生主机有 Chrome/Edge/Firefox 清单，但无官方扩展 ID/attestation 校验；参考侧有扩展白名单与来源校验 | 仅允许受信扩展 ID；配对请求可识别来源；拒绝未知扩展 |
@@ -159,7 +159,7 @@
 | [x] | DC-MIG-112 | 限速日程与时区 | 已修复跨午夜星期归属与非法时钟判断，补时区/DST、系统时间跳变、跨天重置、手动覆盖恢复自动测试；Headless 限速补丁改为深合并，API 拒绝非法时钟/星期 | 日程在时区/DST 切换时正确；跨天重置无重复/漏执行；手动覆盖可恢复自动 |
 | [ ] | DC-MIG-113 | 代理模式与认证 | 需验证系统代理、PAC、HTTP/SOCKS、代理认证、no-proxy 列表、代理失效降级 | 各代理模式可连接；认证不落明文日志；no-proxy 生效；代理失效有明确错误与回退 |
 | [ ] | DC-MIG-114 | 文件优先级与重新校验 | 当前 BT 文件选择能力已有；需补齐文件优先级、跳过、完成后重新校验/哈希检查 | 可设置/调整文件优先级；跳过文件不落盘；重新校验结果准确并可修复 |
-| [x] | DC-MIG-115 | 做种目标与分享率 | 全局 `tuning.seedRatio/seedTime`、新任务 `seed-ratio/seed-time`、已有任务 `POST /api/tasks/:gid/seed-target` 与批量接口已接通；aria2 达到目标自动停止，Headless 每 15 秒扫描兜底；停止做种改为幂等，新增共享校验/映射与 Jest | 分享率/时长目标可配置；达到目标自动停止；手动停止/继续行为一致 |
+| [x] | DC-MIG-115 | 做种目标与分享率 | 全局 `tuning.seedRatio/seedTime`、新任务 `seed-ratio/seed-time`、已有任务 `POST /api/tasks/:gid/seed-target` 与批量接口已接通；达到目标由 aria2 原生 `seed-ratio/seed-time` 自动停止并进入完成状态，Headless 每 15 秒扫描仅对仍未停止的活动做种任务记录 warn，不再强制暂停；停止做种仅对 BT 任务生效，HTTP 任务返回明确失败；补 `SEED_TARGET_CONFLICT` 409 映射、桌面活动任务暂停→改做种→恢复、媒体终态先历史后通知、BT 控制文件按 `bittorrent.info.name` 推导保护等 Jest | 分享率/时长目标可配置；达到目标自动停止；手动停止/继续行为一致 |
 | [ ] | DC-MIG-116 | 系统通知权限与跳转 | 已验证完成通知定位文件、失败通知定位任务、任务移除回退下载页、sourceKey 去重与失败后重投；修复通知窗初始化泄漏、loadURL 未捕获、通知写入异常上抛、展示失败误登记去重键。仍缺授权/支持状态可见与桌面静默时段/系统勿扰接入 | 通知授权状态可见；点击可打开对应任务；重复通知合并；免打扰生效 |
 | [ ] | DC-MIG-117 | Web UI 响应式与无障碍 | 已补 720px/480px 断点、表格横向滚动、触摸目标令牌、tab/panel ARIA 关系、表格/进度条/动态操作 a11y；Web 测试通过。仍缺真实移动视口、触屏、Lighthouse/axe 对比度实测 | 手机/窄屏可完成核心操作；键盘可导航；对比度与触摸目标达标 |
 | [x] | DC-MIG-118 | 日志轮转与残留清理 | 已实现启动/定时/关闭前残留清理：媒体临时分片、残留 `.aria2`、过期轮转日志与过期插件包；保护活动/等待/暂停/错误任务控制文件，校验年龄阈值与真实路径边界，跳过符号链接；规则可配置并输出摘要日志，失败不阻断主流程 | 启动/退出/定时清理生效；不误删完成文件；磁盘占用可控 |
@@ -228,7 +228,7 @@
 - `DC-MIG-076`：已修正 `headless-server.md` 的 NAT/GeoIP/限速装配、种子持久化、BT 存储操作、历史/通知剩余边界、容器运行用户与插件签名/市场范围；`download-center-operations.md` 与 `download-center-security.md` 同步补正插件安装来源与签名适用范围。Docker/DSM/CI/签名验证仍未完成，相关表述保持未验证口径。
 - `DC-MIG-097`：新增可测试关闭编排，SIGINT/SIGTERM 幂等，按序停止定时器、NAT、GeoIP、限速、桥接、插件、媒体，最后一次采集历史后关闭 HTTP 服务并清理 NAS socket；崩溃恢复与媒体任务重启续传仍待验证。
 - `DC-MIG-098`：结构化 JSON 日志、请求 ID、脱敏与 `/api/health/live`、`/api/health/ready` 已落地；诊断包导出、日志轮转与指标接口仍待补齐。
-- `DC-MIG-099`：新增 OpenAPI 3.1 契约（112 操作）与 `pnpm run docs:openapi:check`，并补入 health live/ready、tasks SSE 与分页 total；错误码矩阵、分页/限流/幂等契约测试与版本兼容策略仍待补齐。
+- `DC-MIG-099`：新增 OpenAPI 3.1 契约（114 操作）与 `pnpm run docs:openapi:check`，并补入 health live/ready、tasks SSE 与分页 total；错误码矩阵、分页/限流/幂等契约测试与版本兼容策略仍待补齐。
 - `DC-MIG-105`：新增 `.github/workflows/download-server.yml`，覆盖 server/Docker/extension/CLI/media/package preflight；尚未在真实 CI 首跑。
 - `DC-MIG-052`：通知偏好已支持启用、完成、失败、静默四项并持久化；系统/插件分类开关、静默时段与未读策略仍待补齐。
 - `DC-MIG-091`：新增可复现扩展打包脚本与 Chrome/Edge、Firefox zip，校验清单版本、引用文件、manifest 差异与 SHA-256；浏览器侧载/E2E 与商店签名仍待验证。

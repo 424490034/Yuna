@@ -24,7 +24,7 @@ import {
   type DashboardTileId,
   type DashboardTileSpan,
 } from './constants';
-import { selectLiveTasks, selectRecentTasks } from './utils/taskOrder';
+import { selectRecentTasks } from './utils/taskOrder';
 
 /**
  * 仪表盘页
@@ -68,8 +68,6 @@ export const DashboardPage: React.FC = () => {
     () => samples.map((sample) => sample.uploadSpeed),
     [samples],
   );
-  // 实时活动任务
-  const liveTasks = useMemo(() => selectLiveTasks(tasks), [tasks]);
   // 近期任务
   const recentTasks = useMemo(() => selectRecentTasks(tasks), [tasks]);
 
@@ -160,7 +158,7 @@ export const DashboardPage: React.FC = () => {
         node: (
           <ActivityTile
             activity={activity}
-            tasks={liveTasks}
+            tasks={tasks}
             span={spanOf('activity')}
           />
         ),
@@ -181,7 +179,6 @@ export const DashboardPage: React.FC = () => {
       engine,
       error,
       limited,
-      liveTasks,
       nat,
       pendingMode,
       reason,

@@ -7,7 +7,6 @@ import {
 import { HttpError } from '../core/errors';
 import {
   readCommandName,
-  readInstallOptions,
   readPluginId,
   runPluginAction,
 } from '../core/plugins/routeValidation';
@@ -18,10 +17,12 @@ import type {
   PluginInstallOptions,
   PluginInstallRecord,
   PluginInstallResult,
+  PluginInstallSource,
 } from '../core/plugins/types';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { readPrincipal } from '../middleware/auth';
-import { readBodyObject, readRequiredString } from './validation';
+import { registerPluginInstallRoutes } from './pluginInstall';
+import { readBodyObject } from './validation';
 
 /** 默认归属租户标识 */
 const DEFAULT_TENANT_ID = 'default';
@@ -63,10 +64,21 @@ export interface PluginsRouteService {
     sourcePath: string,
     options?: PluginInstallOptions,
   ): Promise<PluginInstallResult>;
+  /** 按来源安装插件 */
+  installSource(
+    source: PluginInstallSource,
+    options?: PluginInstallOptions,
+  ): Promise<PluginInstallResult>;
   /** 更新插件 */
   update(
     pluginId: string,
     sourcePath: string,
+    options?: PluginInstallOptions,
+  ): Promise<PluginInstallResult>;
+  /** 按来源更新插件 */
+  updateSource(
+    pluginId: string,
+    source: PluginInstallSource,
     options?: PluginInstallOptions,
   ): Promise<PluginInstallResult>;
   /** 卸载插件 */
@@ -89,6 +101,8 @@ export interface PluginsRouteDeps {
   plugins: PluginsRouteService;
   /** 可选鉴权中间件 */
   requireAuth?: RequestHandler;
+  /** 上传包大小上限 */
+  maxUploadBytes?: number;
 }
 
 /**
@@ -118,6 +132,16 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
     }
     return plugin;
   };
+
+  registerPluginInstallRoutes(router, {
+    plugins: deps.plugins,
+    requirePlugin: (pluginId, principal) => {
+      requireAccessiblePlugin(pluginId, principal);
+    },
+    ...(deps.maxUploadBytes !== undefined
+      ? { maxUploadBytes: deps.maxUploadBytes }
+      : {}),
+  });
 
   router.get(
     '/plugins',
@@ -151,44 +175,6 @@ export const createPluginsRouter = (deps: PluginsRouteDeps): Router => {
         requireAccessiblePlugin(pluginId, principal),
       );
       res.status(200).json({ plugin });
-    }),
-  );
-
-  router.post(
-    '/plugins/install',
-    asyncHandler(async (req, res) => {
-      const body = readBodyObject(req.body);
-      const sourcePath = readRequiredString(body.sourcePath, 'sourcePath');
-      const principal = readPrincipal(res);
-      const options: PluginInstallOptions = principal
-        ? {
-            ...readInstallOptions(body),
-            owner: { id: principal.id, tenantId: principal.tenantId },
-          }
-        : readInstallOptions(body);
-      const result = await runPluginAction(() =>
-        deps.plugins.install(sourcePath, options),
-      );
-      res.status(201).json(result);
-    }),
-  );
-
-  router.post(
-    '/plugins/:pluginId/update',
-    asyncHandler(async (req, res) => {
-      const pluginId = readPluginId(req.params.pluginId);
-      const body = readBodyObject(req.body);
-      const sourcePath = readRequiredString(body.sourcePath, 'sourcePath');
-      const principal = readPrincipal(res);
-      requireAccessiblePlugin(pluginId, principal);
-      const result = await runPluginAction(() =>
-        deps.plugins.update(
-          pluginId,
-          sourcePath,
-          readInstallOptions(body),
-        ),
-      );
-      res.status(200).json(result);
     }),
   );
 

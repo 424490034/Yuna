@@ -35,7 +35,7 @@ import {
   createJsonMediaTaskStore,
   createMediaService,
   MEDIA_TEMP_PREFIX,
-  toMediaHistoryTask,
+  persistMediaTerminal,
 } from './core/media';
 import { closeServer } from './http/closeServer';
 import { createHeadlessPluginManager } from './core/plugins';
@@ -68,10 +68,7 @@ import {
   logWarn,
 } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
-import {
-  buildTaskTerminalNotification,
-  loadNoticePolicy,
-} from './notice/policy';
+import { loadNoticePolicy } from './notice/policy';
 import { createBridgeRuntime } from './bridgeSecure';
 import {
   createNasRuntime,
@@ -288,16 +285,11 @@ const main = async (): Promise<void> => {
     }
   };
   /**
-   * 扫描并停止达到做种目标的任务
+   * 扫描做种任务并记录目标预警
    */
   const enforceSeedTargets = async (): Promise<void> => {
     try {
-      const events = await seedTargetEnforcer.sweep();
-      events.forEach((event) => {
-        logInfo(
-          `seed target reached: ${event.gid} (${event.reason}, ratio=${event.ratio ?? '-'})`,
-        );
-      });
+      await seedTargetEnforcer.sweep();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logWarn(`做种目标扫描失败：${message}`);
@@ -387,23 +379,16 @@ const main = async (): Promise<void> => {
       },
     }),
     onFinished: (task) => {
-      const dto = toMediaHistoryTask(task);
-      if (!dto) {
-        return;
-      }
-      void core
-        .recordHistoryTask(dto)
-        .then(() => {
-          const notice = buildTaskTerminalNotification(dto);
-          if (notice) {
-            void historyStore.emitNotification(notice);
-          }
-        })
-        .catch((error: unknown) => {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          logWarn(`媒体任务历史写入失败：${message}`);
-        });
+      void persistMediaTerminal(
+        {
+          recordHistory: (dto) => core.recordHistoryTask(dto),
+          emitNotification: (notice) => historyStore.emitNotification(notice),
+        },
+        task,
+      ).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logWarn(`媒体任务终态写入失败：${message}`);
+      });
     },
   });
   /** 插件根目录，供清理服务限定边界 */

@@ -1,5 +1,17 @@
 import type { TaskDto } from '../types';
+import {
+  buildTaskTerminalNotification,
+  type TaskTerminalNotification,
+} from '../../notice/policy';
 import type { MediaTask } from './types';
+
+/** 媒体终态落库依赖 */
+export interface MediaTerminalDeps {
+  /** 写入历史记录 */
+  recordHistory(task: TaskDto): Promise<void>;
+  /** 发送终态通知 */
+  emitNotification(notice: TaskTerminalNotification): Promise<unknown>;
+}
 
 /**
  * 将已结束媒体任务转换为历史任务快照，取消状态返回 null
@@ -38,4 +50,24 @@ export const toMediaHistoryTask = (task: MediaTask): TaskDto | null => {
         ]
       : [],
   };
+};
+
+/**
+ * 处理媒体终态：先写入历史，成功后再发送通知
+ * @param deps 落库依赖
+ * @param task 媒体任务
+ */
+export const persistMediaTerminal = async (
+  deps: MediaTerminalDeps,
+  task: MediaTask,
+): Promise<void> => {
+  const dto = toMediaHistoryTask(task);
+  if (!dto) {
+    return;
+  }
+  await deps.recordHistory(dto);
+  const notice = buildTaskTerminalNotification(dto);
+  if (notice) {
+    await deps.emitNotification(notice);
+  }
 };

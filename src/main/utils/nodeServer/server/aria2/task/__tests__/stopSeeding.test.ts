@@ -21,8 +21,11 @@ describe('stopSeedingCore', () => {
     jest.clearAllMocks();
   });
 
-  it('活动任务执行强制暂停', async () => {
-    engine.fetchTaskItem.mockResolvedValueOnce({ status: 'active' });
+  it('活动 BT 任务执行强制暂停', async () => {
+    engine.fetchTaskItem.mockResolvedValueOnce({
+      status: 'active',
+      infoHash: 'abcdef',
+    });
     const result = await stopSeedingCore({ gid: 'gid-1' });
     expect(result).toEqual({ gid: 'gid-1', stopped: true });
     expect(engine.forcePauseTask).toHaveBeenCalledWith({ gid: 'gid-1' });
@@ -38,6 +41,22 @@ describe('stopSeedingCore', () => {
     expect(engine.forcePauseTask).toHaveBeenCalledWith({ gid: 'gid-waiting' });
   });
 
+  it('活动中的 HTTP 任务拒绝停止且不暂停', async () => {
+    engine.fetchTaskItem.mockResolvedValueOnce({ status: 'active' });
+    await expect(stopSeedingCore({ gid: 'gid-http' })).rejects.toThrow(
+      '仅 BT 任务支持停止做种',
+    );
+    expect(engine.forcePauseTask).not.toHaveBeenCalled();
+  });
+
+  it('等待中的 HTTP 任务拒绝停止且不暂停', async () => {
+    engine.fetchTaskItem.mockResolvedValueOnce({ status: 'waiting' });
+    await expect(stopSeedingCore({ gid: 'gid-http-waiting' })).rejects.toThrow(
+      '仅 BT 任务支持停止做种',
+    );
+    expect(engine.forcePauseTask).not.toHaveBeenCalled();
+  });
+
   it('已完成的 BT 任务按幂等成功返回', async () => {
     engine.fetchTaskItem.mockResolvedValueOnce({
       status: 'complete',
@@ -48,10 +67,10 @@ describe('stopSeedingCore', () => {
     expect(engine.forcePauseTask).not.toHaveBeenCalled();
   });
 
-  it('非 BT 或异常状态拒绝停止', async () => {
+  it('BT 任务异常状态拒绝停止', async () => {
     engine.fetchTaskItem.mockResolvedValueOnce({
       status: 'error',
-      infoHash: '',
+      infoHash: 'abcdef',
     });
     await expect(stopSeedingCore({ gid: 'gid-3' })).rejects.toThrow(
       '任务当前状态无法停止做种',

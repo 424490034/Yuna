@@ -1,65 +1,44 @@
 import { t } from '../../../i18n';
-import React, { useCallback, useMemo, useState } from 'react';
-import styled from 'styled-components';
+import React, { useCallback, useMemo } from 'react';
 import type { DownloadTaskView } from '../../Downloads/types';
 import type { ActivityTileData } from '../hooks/useDashboardData';
+import { useActivityDayView } from '../hooks/useActivityDayView';
 import { useDashboardTaskActions } from '../hooks/useDashboardTaskActions';
-import { DownloaderTheme } from '../../../styles/tokens';
+import { formatBytes } from '../../Downloads/utils';
 import { DashboardTile, TileCaption } from './DashboardTile';
 import { LinkButton } from './tiles/TilePrimitives';
 import { ActivityCalendar } from './activity/ActivityCalendar';
 import { ActivitySummary } from './activity/ActivitySummary';
+import { ActivityTileState } from './activity/ActivityTileState';
+import { DayTaskSection } from './activity/DayTaskSection';
 import { LiveActivitySection } from './activity/LiveActivitySection';
 import {
   buildActivityCalendar,
   buildMonthLabels,
   CALENDAR_DAYS,
   formatCoverageDate,
-  getTodayKey,
 } from '../utils/activityCalendar';
 import {
   getTileContentLevel,
   type DashboardTileSpan,
 } from '../constants';
-import type { DashboardTaskAction } from '../utils/taskOrder';
-
-/** 状态区块 */
-const StateBlock = styled.div`
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 56px;
-  color: var(--dl-muted-foreground);
-  font-size: ${DownloaderTheme.fontSize.micro};
-  text-align: center;
-`;
-
-/** 重试按钮 */
-const RetryButton = styled.button`
-  border: 1px solid var(--dl-border);
-  border-radius: 999px;
-  padding: 1px 10px;
-  background: transparent;
-  color: var(--dl-foreground);
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  cursor: pointer;
-
-  &:hover {
-    border-color: var(--dl-ring);
-  }
-`;
+import {
+  selectLiveTasks,
+  type DashboardTaskAction,
+} from '../utils/taskOrder';
 
 /** 活动磁贴属性 */
 export interface ActivityTileProps {
   /** 活动数据状态 */
   activity: ActivityTileData;
-  /** 实时活动任务 */
+  /** 全部任务 */
   tasks?: DownloadTaskView[];
   /** 磁贴占位 */
   span?: DashboardTileSpan;
+  /** 受控选中日期 */
+  selectedDateKey?: string;
+  /** 选中日期回调 */
+  onSelectDate?: (dateKey: string) => void;
 }
 
 /**
@@ -72,14 +51,17 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
   activity,
   tasks,
   span,
+  selectedDateKey,
+  onSelectDate,
 }: ActivityTileProps) => {
   const { pendingIds, runAction, openTask, openDownloads } =
     useDashboardTaskActions();
-  const [selectedKey, setSelectedKey] = useState<string>(() => getTodayKey());
   const level = getTileContentLevel(span ?? { w: 1, h: 1 });
   const compact = level === 'compact';
   const detailed = level === 'detailed';
   const snapshot = activity.snapshot;
+  // 活动事件
+  const events = useMemo(() => snapshot?.events ?? [], [snapshot?.events]);
 
   // 活动日历
   const calendar = useMemo(
@@ -131,12 +113,26 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
       downloadCompleted: day?.downloadCompleted ?? 0,
     };
   }, [calendar, snapshot]);
-  // 选中日期
-  const selected =
-    calendar.find((day) => day.dateKey === selectedKey) ??
-    calendar[calendar.length - 1];
+  // 当天视图
+  const {
+    selectedDateKey: activeDateKey,
+    selectedCell: selected,
+    dayTasks,
+    dayStats,
+    selectedTaskId,
+    daySectionOpen,
+    selectDate,
+    selectTask,
+    closeDaySection,
+  } = useActivityDayView({
+    calendar,
+    tasks: tasks ?? [],
+    events,
+    selectedDateKey,
+    onSelectDate,
+  });
   // 实时活动任务
-  const liveTasks = useMemo(() => tasks ?? [], [tasks]);
+  const liveTasks = useMemo(() => selectLiveTasks(tasks ?? []), [tasks]);
 
   /**
    * 执行任务操作
@@ -157,27 +153,28 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
   const liveLimit = detailed ? 3 : 2;
 
   const renderContent = () => {
-    if (activity.state === 'loading') {
+    if (activity.state === 'loading' || activity.state === 'unavailable') {
       return (
-        <StateBlock role="status" aria-live="polite">
-          {t('Loading activity data...')}
-        </StateBlock>
-      );
-    }
-    if (activity.state === 'unavailable') {
-      return (
-        <StateBlock role="alert">
-          {t('Activity data unavailable')}
-          <RetryButton type="button" onClick={activity.retry}>
-            {t('Retry')}
-          </RetryButton>
-        </StateBlock>
+        <ActivityTileState state={activity.state} onRetry={activity.retry} />
       );
     }
 
     return (
       <>
-        {!compact ? (
+        {!compact && daySectionOpen ? (
+          <DayTaskSection
+            dateKey={activeDateKey}
+            stats={dayStats}
+            tasks={dayTasks}
+            pendingIds={pendingIds}
+            selectedTaskId={selectedTaskId}
+            compact={compact}
+            onSelectTask={selectTask}
+            onOpenTask={openTask}
+            onAction={handleAction}
+            onShowLive={closeDaySection}
+          />
+        ) : !compact ? (
           <LiveActivitySection
             tasks={liveTasks}
             pendingIds={pendingIds}
@@ -187,14 +184,24 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
           />
         ) : (
           <TileCaption data-testid="activity-live-count">
-            {t('Live activity')} {liveTasks.length}
+            {daySectionOpen
+              ? t(
+                  'Day stats: submitted {0} · completed {1} · failed {2} · transferred {3}',
+                  {
+                    '0': dayStats.submitted,
+                    '1': dayStats.completed,
+                    '2': dayStats.failed,
+                    '3': formatBytes(dayStats.transferredBytes),
+                  },
+                )
+              : `${t('Live activity')} ${liveTasks.length}`}
           </TileCaption>
         )}
         <ActivityCalendar
           calendar={calendar}
           monthLabels={monthLabels}
-          selectedKey={selected?.dateKey ?? selectedKey}
-          onSelect={setSelectedKey}
+          selectedKey={activeDateKey}
+          onSelect={selectDate}
         />
         <ActivitySummary
           compact={compact}

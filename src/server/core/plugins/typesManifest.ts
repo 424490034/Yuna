@@ -151,6 +151,15 @@ export interface PluginInstallOptions {
   grants?: Record<string, 'granted' | 'denied'>;
   /** 安装归属，缺省归内置操作员 */
   owner?: PluginInstallOwner;
+  /** 来源展示标签，仅内部下载来源使用 */
+  sourceLabel?: string;
+  /** 期望安装的插件身份，用于注册表来源校验 */
+  expectedIdentity?: {
+    /** 期望插件标识 */
+    id: string;
+    /** 期望版本，缺省表示不限制 */
+    version?: string;
+  };
 }
 
 /** 插件安装结果 */

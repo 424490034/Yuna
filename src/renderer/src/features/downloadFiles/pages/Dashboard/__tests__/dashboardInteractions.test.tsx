@@ -254,20 +254,25 @@ describe('dashboard interactions', () => {
   it('活动日历支持键盘切换日期', () => {
     render(<ActivityTile activity={activity} span={{ w: 2, h: 2 }} />);
     const todayKey = getTodayKey();
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayKey = toDateKey(yesterday);
+    const weekAgo = new Date();
+    weekAgo.setDate(weekAgo.getDate() - 7);
+    const weekAgoKey = toDateKey(weekAgo);
     const todayCell = document.querySelector(
       `[data-date-key="${todayKey}"]`,
     );
     expect(todayCell).not.toBeNull();
     fireEvent.keyDown(todayCell as Element, { key: 'ArrowLeft' });
+    expect(document.activeElement).toHaveAttribute('data-date-key', weekAgoKey);
+    expect(screen.getByTestId('activity-selected-day').textContent).toContain(
+      weekAgoKey,
+    );
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowDown' });
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 6);
     expect(document.activeElement).toHaveAttribute(
       'data-date-key',
-      yesterdayKey,
-    );
-    expect(screen.getByTestId('activity-selected-day').textContent).toContain(
-      yesterdayKey,
+      toDateKey(yesterday),
     );
   });
 

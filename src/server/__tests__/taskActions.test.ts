@@ -333,6 +333,52 @@ describe('batch task actions', () => {
     expect(fake.forcePause).toHaveBeenCalledWith('1111111111111111');
   });
 
+  it('活动中的 HTTP 任务不得被停止做种暂停', async () => {
+    const fake = createFakeRpc({
+      active: [
+        {
+          gid: '5555555555555555',
+          status: 'active',
+          files: [{ path: path.join(root, 'http.bin') }],
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['5555555555555555']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '5555555555555555',
+      success: false,
+      stopped: false,
+    });
+    expect(result.results[0].error).toContain('仅 BT 任务支持停止做种');
+    expect(fake.forcePause).not.toHaveBeenCalled();
+  });
+
+  it('等待中的 HTTP 任务不得被停止做种暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '6666666666666666',
+          status: 'waiting',
+          files: [{ path: path.join(root, 'http-waiting.bin') }],
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['6666666666666666']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '6666666666666666',
+      success: false,
+      stopped: false,
+    });
+    expect(result.results[0].error).toContain('仅 BT 任务支持停止做种');
+    expect(fake.forcePause).not.toHaveBeenCalled();
+  });
+
   it('等待中的 BT 任务停止做种会执行暂停', async () => {
     const fake = createFakeRpc({
       waiting: [

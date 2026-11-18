@@ -264,13 +264,17 @@ export const stopSeedingTasks = async (
         Boolean(task.bittorrent) ||
         Boolean(task.infoHash) ||
         task.seeder !== undefined;
+      // 仅 BT 任务允许暂停，避免误停活动的 HTTP 下载
+      if (!isBt) {
+        throw new Error('仅 BT 任务支持停止做种');
+      }
       if (task.status === 'active' || task.status === 'waiting') {
         await deps.rpc.forcePause(gid);
         results.push({ gid, success: true, stopped: true, error: '' });
         continue;
       }
       // 已暂停或已完成的 BT 任务视为幂等成功，避免重复停止报错
-      if (isBt && (task.status === 'paused' || task.status === 'complete')) {
+      if (task.status === 'paused' || task.status === 'complete') {
         results.push({ gid, success: true, stopped: false, error: '' });
         continue;
       }

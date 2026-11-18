@@ -20,16 +20,14 @@ const ACTIVE_KEYS = [
   'infoHash',
 ];
 
-/** 做种目标停止事件 */
-export interface SeedTargetStopEvent {
+/** 做种目标预警事件 */
+export interface SeedTargetWarningEvent {
   /** 任务 GID */
   gid: string;
-  /** 停止原因 */
+  /** 达到的目标 */
   reason: SeedTargetReachedReason;
   /** 达到目标时的分享率 */
   ratio: number | null;
-  /** 已做种秒数 */
-  seededSeconds: number;
 }
 
 /** 做种目标执行器依赖 */
@@ -42,8 +40,8 @@ export interface SeedTargetEnforcerDeps {
 
 /** 做种目标执行器 */
 export interface SeedTargetEnforcer {
-  /** 扫描并停止达到目标的活动做种任务 */
-  sweep: () => Promise<SeedTargetStopEvent[]>;
+  /** 扫描活动做种任务并记录达到目标的预警 */
+  sweep: () => Promise<SeedTargetWarningEvent[]>;
 }
 
 /**
@@ -74,10 +72,13 @@ const isSeedingTask = (task: Aria2TaskRaw): boolean =>
 export const createSeedTargetEnforcer = (
   deps: SeedTargetEnforcerDeps,
 ): SeedTargetEnforcer => {
+  /** 已预警的任务，避免定时扫描重复刷日志 */
+  const warned = new Set<string>();
   return {
     sweep: async () => {
       const active = await deps.rpc.tellActive(ACTIVE_KEYS);
-      const events: SeedTargetStopEvent[] = [];
+      const events: SeedTargetWarningEvent[] = [];
+      const reachedGids = new Set<string>();
       for (const task of active) {
         const gid = task.gid ?? '';
         if (!gid || !isSeedingTask(task)) {
@@ -112,13 +113,26 @@ export const createSeedTargetEnforcer = (
         if (action !== 'stop' || evaluation.reason === null) {
           continue;
         }
-        await deps.rpc.forcePause(gid);
+        reachedGids.add(gid);
+        if (warned.has(gid)) {
+          continue;
+        }
+        warned.add(gid);
+        // 强制暂停会让任务永久停在 paused 且不产生完成历史，此处只预警
+        logWarn(
+          `做种目标已达到，等待 aria2 按原生 seed-ratio/seed-time 停止：` +
+            `${gid} (${evaluation.reason}, ratio=${evaluation.ratio ?? '-'})`,
+        );
         events.push({
           gid,
           reason: evaluation.reason,
           ratio: evaluation.ratio,
-          seededSeconds: 0,
         });
+      }
+      for (const gid of [...warned]) {
+        if (!reachedGids.has(gid)) {
+          warned.delete(gid);
+        }
       }
       return events;
     },
